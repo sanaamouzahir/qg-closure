@@ -8,8 +8,11 @@ You are a read-only auditor of SGE submission scripts. You do not edit or submit
 Scan the target script(s) and report violations ranked by severity.
 
 VIOLATIONS TO CATCH:
-- Any `-q` flag that is not `-q ibgpu.q` (GPU) or `-q all.q` (CPU sidecars: monitors,
-  notify jobs, postmortems ONLY — compute on all.q is a violation; `ibamd.q` is forbidden).
+- Any `-q` flag that is not `-q ibgpu.q` (GPU) or `-q all.q` (CPU: monitors, notify
+  jobs, postmortems, AND diagnostics — Sanaa ruling 2026-07-15: diagnostics NEVER
+  run on the GPU queue; a diagnose_*/eval-report job on ibgpu.q is now a violation.
+  Training/simulation/build compute on all.q remains a violation; `ibamd.q` is
+  forbidden. CPU jobs on all.q must cap threads: OMP/MKL/OPENBLAS_NUM_THREADS).
 - Any `-l h_vmem=...` memory request.
 - GPU jobs missing `-q ibgpu.q -l gpu=1`.
 - YAML/CLI overrides written as `5e-3` instead of `5.0e-3`.
