@@ -45,3 +45,14 @@ v2 (LIVE/FINALIZE, email cadence, ORDER-INVERSION, baseline card), monitor_train
 baseline_cards/T1_deriv7.json, sge-checker G5 refusal rule (I18a), this ledger. Gate:
 sge-checker audit of monitor_training_job.sh; live monitors wired to 1827216 + 1827225.
 Charter v1.3 append text (I18/I19) drafted and emailed — file edit is RED, Sanaa pushes.
+
+## 2026-07-15 | RED-APPROVED (Sanaa's [QG][GLOBAL] adoption order) | Charter v1.4/v1.5
+execution-model landing: monitor_training.py v3 (I24 reflex ladder X1-X6: explode/
+inversion/stall qdel, X4 auto-diagnose bundle, X5 whitelist-once resubmit, X6 heartbeat;
+QG_PENDING_MAIL_DIR test override), digest_writer.py (I23b progress.csv/status.md/
+summary.md to reports/<run>/, I22b explicit-path add, I22c pull-rebase-retry x3/10s),
+diag_bundle_job.sh (X4), T1 unit submitter submit_train_deriv.sh (+X5 resubmit.cmd),
+T1-T3 job-script retrofit (branch logs/, -m ea -M, digest events), sge-checker G5 v1.4
+refusal rule, tmp/ scp landing zone. Gate: test_monitor_reflex.py (sandboxed NaN'd toy
+run + X2/X3/X5 guards + I22b path isolation) to run on cluster all.q before the ladder
+guards anything real. T4 retrofit + branch CLAUDE.md propagation follow on exp/ branches.

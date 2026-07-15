@@ -30,8 +30,12 @@ done
 QG_ROOT=/gdata/projects/ml_scope/Closure_modeling/QG-closure
 VENV=$QG_ROOT/qg-env
 QG_DIR=$QG_ROOT/qg-simple-package-stable/src/qg
-LOG_DIR=$QG_DIR/logs
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# CHARTER v1.4 retrofit (T2): raw logs -> <branch>/logs/ (I23a, never committed);
+# start/done/fail digest events -> reports/<jobname>/ (I23b, pushed).
+REPO=${QG_REPO_DIR:-$(cd "$HERE/../.." && pwd)}
+LOG_DIR=$REPO/logs
+DIGEST=$REPO/diagnostics/digest_writer.py
 SCRIPT=$HERE/rollout_timed_pareto.py
 mkdir -p "$LOG_DIR"
 [[ -f "$SCRIPT" ]]            || { echo "ERROR: cannot find $SCRIPT" >&2; exit 1; }
@@ -66,6 +70,8 @@ cat > "$JOB_SCRIPT" <<EOF
 #\$ -l gpu=1
 #\$ -j y
 #\$ -o $LOG_DIR/${JOBNAME}.log
+#\$ -m ea
+#\$ -M ${QG_NOTIFY_EMAIL:-sanaamz@mit.edu}
 #\$ -cwd
 set -e
 source $VENV/bin/activate
@@ -73,15 +79,21 @@ export PYTHONUNBUFFERED=1 MPLBACKEND=Agg
 export MPLCONFIGDIR=$QG_ROOT/.mplcache; mkdir -p "\$MPLCONFIGDIR"
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4
 cd $HERE
+digest() { python "$DIGEST" --repo-dir "$REPO" --run-name "$JOBNAME" \
+    --event "\$1" --job-id "\${JOB_ID:-}" --note "\$2" || true; }
+trap 'digest fail "rollout exited rc=\$? -- raw log: $LOG_DIR/${JOBNAME}.log"' ERR
 echo "[rollout] host=\$HOSTNAME date=\$(date -u +%FT%TZ)"
 echo "[rollout] CUDA_VISIBLE_DEVICES=\${CUDA_VISIBLE_DEVICES:-<unset>}"
 nvidia-smi -L || echo "[rollout] nvidia-smi -L unavailable"
 python -u -c '$GPU_CHECK'
 echo "[rollout] GPU OK -- starting rollout"
+digest start "rollout_timed_pareto ${PYARGS[*]:0:6}..."
 python -u $SCRIPT ${PYARGS[@]+"${PYARGS[@]}"}
+digest done "rollout complete"
 echo "[rollout] done \$(date -u +%FT%TZ)"
 EOF
 chmod +x "$JOB_SCRIPT"
 echo "[rollout] submitting $JOBNAME ..."
 qsub "$JOB_SCRIPT"
-echo "[rollout] log: $LOG_DIR/${JOBNAME}.log"
+echo "[rollout] raw log (cluster-only, I23a): $LOG_DIR/${JOBNAME}.log"
+echo "[rollout] digest (pushed, I23b):        $REPO/reports/$JOBNAME/"

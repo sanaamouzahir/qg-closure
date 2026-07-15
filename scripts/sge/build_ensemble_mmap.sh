@@ -36,7 +36,11 @@ QG_ROOT=/gdata/projects/ml_scope/Closure_modeling/QG-closure
 VENV=$QG_ROOT/qg-env
 QG_DIR=$QG_ROOT/qg-simple-package-stable/src/qg
 SCRIPT_DIR=$QG_DIR/training
-LOG_DIR=$QG_DIR/logs
+# CHARTER v1.4 retrofit (T3): raw logs -> <branch>/logs/ (I23a, never committed);
+# per-member start/done/fail digest events -> reports/<jobname-prefix>/ (I23b).
+REPO=${QG_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}
+LOG_DIR=$REPO/logs
+DIGEST=$REPO/diagnostics/digest_writer.py
 PY=build_training_data_mmap.py
 
 ENSEMBLE_DIR=$QG_DIR/outputs/Step_size_resolution_closure_ensemble
@@ -208,15 +212,22 @@ submit_or_run() {  # $1=member
 #\$ -l gpu=1
 #\$ -j y
 #\$ -o $LOG_DIR/${jobname}.log
+#\$ -m ea
+#\$ -M ${QG_NOTIFY_EMAIL:-sanaamz@mit.edu}
 #\$ -cwd
 set -e
 source $VENV/bin/activate
 export MPLCONFIGDIR=$QG_ROOT/.mplcache; mkdir -p "\$MPLCONFIGDIR"; export MPLBACKEND=Agg
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4
 cd $SCRIPT_DIR
+digest() { python "$DIGEST" --repo-dir "$REPO" --run-name "$JOBNAME_PREFIX" \
+    --event "\$1" --job-id "\${JOB_ID:-}" --note "\$2" || true; }
+trap 'digest fail "$member build exited rc=\$? -- raw log: $LOG_DIR/${jobname}.log"' ERR
 echo "[mmap-build] member=$member host=\$HOSTNAME gpu=\${CUDA_VISIBLE_DEVICES:-none} $(date -u +%FT%TZ)"
 echo "[mmap-build] cmd: python -u $PY ${PYARGS[*]}"
+digest start "$member: build launched (dT=$DELTA_T)"
 python -u $PY ${PYARGS[@]}
+digest done "$member: packed arrays complete"
 echo "[mmap-build] done $(date -u +%FT%TZ)"
 EOF
     chmod +x "$JOB_SCRIPT"

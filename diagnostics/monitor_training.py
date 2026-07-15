@@ -14,6 +14,38 @@ scripts/sge/monitor_training_job.sh:
             (outbox check), exits silently; otherwise it is the safety net that
             produces the postmortem email the live watcher failed to send.
 
+v3 (2026-07-15, CHARTER v1.4 I23/I24, Sanaa's [QG][GLOBAL] order): the monitor
+is now the cluster-side REFLEX ladder -- it ACTS with NO agent present:
+
+  X1 STOP-ON-EXPLODE    EXPLODE trigger (now incl. val > 10x best-so-far) ->
+                        qdel the trainer IMMEDIATELY, digest verdict=EXPLODE,
+                        email [QG][MONITOR][branch].
+  X2 STOP-ON-INVERSION  ORDER-INVERSION persisting X2_PERSIST consecutive eval
+                        rows after epoch 2 -> qdel, verdict=ORDER-INVERSION,
+                        email. (First occurrence still emails an advisory and
+                        keeps watching, as in v2.)
+  X3 STOP-ON-STALL      STALL trigger -> qdel, verdict=STALL, email.
+  X4 AUTO-DIAGNOSE      on ANY of X1-X3: qsub diagnostics/diag_bundle_job.sh on
+                        the last saved checkpoint; the bundle pushes its table
+                        to reports/<run-name>/diag_<trigger>/ and emails it.
+                        Evidence is READY, not requested, when Sanaa looks.
+  X5 AUTO-RESUBMIT      WHITELIST ONLY (node failure / preemption / transient
+                        CUDA-driver signature in the trainer log): run the
+                        --resubmit-cmd file ONCE (marker-guarded), email old+new
+                        ids. NEVER fires on a scientific failure (X1-X3): those
+                        need locally-authored code, so they wait for a session
+                        -- by design, not by limitation.
+  X6 HEARTBEAT          job alive but no new eval row for X6_FACTOR x the
+                        median epoch time -> email verdict=SILENT (once per
+                        silence; re-arms when rows resume).
+
+  DIGEST (I23b): at every new eval epoch and on every verdict change the
+  monitor writes reports/<run-name>/{progress.csv,status.md} under --repo-dir
+  and pushes via digest_writer.py (I22b explicit-path add, I22c retry loop).
+  Anything not X1-X6 waits for the next local session; the monitor never edits
+  code, never changes configs, never picks a fix. --no-reflex restores the v2
+  observe-only behavior (spot checks).
+
 Triggers (each fires at most once; ORDER-INVERSION and the legacy statistical
 triggers email and KEEP WATCHING; EXPLODE and FAIL email and exit):
 
@@ -52,7 +84,9 @@ Usage:
   python monitor_training.py --run-dir <dir-with-log.csv> --branch <branch> \
       [--job-id <sge-id>] [--baseline-card diagnostics/baseline_cards/T1_deriv7.json] \
       [--log <trainer-stdout-log>] [--email you@mit.edu] [--interval 120] \
-      [--cadence 5] [--finalize] [--once] [--exit-on-trigger]
+      [--cadence 5] [--finalize] [--once] [--exit-on-trigger] \
+      [--repo-dir <branch-root>] [--run-name <digest-name>] \
+      [--resubmit-cmd <file>] [--no-reflex] [--no-digest-push]
 """
 import argparse
 import csv
@@ -62,15 +96,22 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import digest_writer as dw  # noqa: E402  (sibling module; I23b digest)
+
 # Shared spool relayed by an mseas cron (reporting/send_pending.sh, every 10 min).
 # The ONLY delivery channel trusted off-mseas: compute-node mailx/sendmail can
 # return rc=0 while the message is silently dropped (no off-node relay).
-PENDING_MAIL_DIR = Path('/gdata/projects/ml_scope/Closure_modeling/QG-closure/'
-                        'reporting/pending_mail')
+# QG_PENDING_MAIL_DIR override exists for the reflex-ladder test harness ONLY
+# (a test must never mail Sanaa).
+PENDING_MAIL_DIR = Path(os.environ.get(
+    'QG_PENDING_MAIL_DIR',
+    '/gdata/projects/ml_scope/Closure_modeling/QG-closure/reporting/pending_mail'))
 
 ORDER_PREFIX = 'val_'
 NON_ORDER_COLS = {'epoch', 'lr', 'train_relL2', 'val_relL2', 'best_val', 'elapsed_s'}
@@ -88,6 +129,26 @@ STALL_EPOCHS = 60
 STALL_LR_FRAC = 0.2
 LR_SANITY_EPOCHS = 10
 FATAL = {'EXPLODE', 'FAIL'}   # email + exit; everything else emails + keeps watching
+
+# ---- I24 reflex-ladder constants (v3) ----
+EXPLODE_X_BEST = 10.0      # X1: pooled val above 10x its best-so-far
+X2_PERSIST = 3             # X2: inversion must persist this many consecutive eval rows
+X6_FACTOR = 3.0            # X6: silence threshold = 3x median epoch time
+X5_MARKER = '.x5_resubmitted'
+X5_WHITELIST = (           # X5: transient node/driver signatures ONLY. Deliberately
+    'uncorrectable ecc error',   # excludes OOM and every scientific failure --
+    'gpu is lost',               # those wait for a session (I24).
+    'gpu has fallen off the bus',
+    'nvml',
+    'cuda error: unknown error',
+    'driver shutting down',
+    'no cuda-capable device is detected',
+    'bus error',
+    'stale file handle',
+    'node failure',
+    'transport endpoint is not connected',
+)
+REFLEX_RUNG = {'EXPLODE': 'X1', 'STALL': 'X3'}   # kind -> rung for single-hit stops
 
 # 6.1 header: config.json keys worth a phone screen, in display order.
 HEADER_KEYS = ('model', 'run_name', 'lr', 'epochs', 'batch_size', 'compute_dtype',
@@ -133,6 +194,7 @@ def fmt_rows(rows, idxs, orders, medians=None):
 # ------------------------------------------------------------------- triggers
 
 def check_explode(orders, rows, card):
+    best = float('inf')
     for r_i, r in enumerate(rows):
         vals = [r.get(c) for c in orders + ['val_relL2', 'train_relL2']]
         if any(v is not None and not math.isfinite(v) for v in vals):
@@ -145,6 +207,13 @@ def check_explode(orders, rows, card):
         if v is not None and v0 and v > EXPLODE_REL_EP0 * v0:
             return ('EXPLODE', f"val_relL2 = {v:.3g} > {EXPLODE_REL_EP0:g}x its ep0 "
                                f"value {v0:.3g} at epoch {int(r['epoch'])}", [0, r_i])
+        if (v is not None and math.isfinite(v) and math.isfinite(best)
+                and v > EXPLODE_X_BEST * best):
+            return ('EXPLODE', f"val_relL2 = {v:.3g} > {EXPLODE_X_BEST:g}x its "
+                               f"best-so-far {best:.3g} at epoch {int(r['epoch'])} "
+                               "(I24 X1)", [r_i])
+        if v is not None and math.isfinite(v):
+            best = min(best, v)
     if len(rows) <= EXPLODE_BASE_EPOCH:
         return None
     base = rows[EXPLODE_BASE_EPOCH]
@@ -194,6 +263,42 @@ def check_order_inversion(orders, rows, card):
                             f"{' < '.join(card['expected_ordering'])})",
                             [max(0, r_i - 2), r_i])
     return None
+
+
+def _inversion_bad(r, orders, medians, factor, ordering):
+    for o in orders:
+        med, v = medians.get(o), r.get(o)
+        if med and v is not None and v > factor * med:
+            return True
+    vs = [r.get(o) for o in ordering]
+    if len(vs) >= 2 and all(v is not None for v in vs):
+        for a in range(len(vs) - 1):
+            if vs[a] > vs[a + 1]:
+                return True
+    return False
+
+
+def inversion_streak(orders, rows, card):
+    """I24 X2: trailing count of consecutive eval rows (epoch > min_ep) that
+    violate the baseline card. X2 qdel fires at >= X2_PERSIST."""
+    if not card or not rows:
+        return 0
+    medians = card_medians(card, orders)
+    if not medians:
+        return 0
+    factor = card.get('inversion_factor', 1.5)
+    min_ep = card.get('inversion_min_epoch', 2)
+    ordering = [ORDER_PREFIX + o for o in card.get('expected_ordering', [])]
+    ordering = [o for o in ordering if o in orders]
+    n = 0
+    for r in reversed(rows):
+        if r.get('epoch', 0) <= min_ep:
+            break
+        if _inversion_bad(r, orders, medians, factor, ordering):
+            n += 1
+        else:
+            break
+    return n
 
 
 def check_oscillate(orders, rows, card):
@@ -420,7 +525,24 @@ def build_body(kind, msg, run_dir, branch, job_id, card, orders, rows, idxs, nex
             + _numbered(next_items) + '\n')
 
 
-def next_for(kind, run_dir):
+def next_for(kind, run_dir, reflex=False):
+    if kind in ('EXPLODE', 'STALL') and reflex:
+        rung = REFLEX_RUNG.get(kind, 'X2')
+        return [f"REFLEX {rung} already qdel'd the trainer; X4 diagnostic bundle qsub'd "
+                f"-- its table lands in reports/<run>/diag_{kind}/ (I24).",
+                "WAITING for a session: code/config fix + resubmit under the same "
+                "template (X5 never refires a scientific failure)."]
+    if kind == 'ORDER-INVERSION' and reflex:
+        return ["REFLEX X2 already qdel'd the trainer (inversion persisted "
+                f"{X2_PERSIST} consecutive evals); X4 bundle qsub'd -> "
+                "reports/<run>/diag_ORDER-INVERSION/.",
+                "WAITING for a session: per-member median-vs-mean read + fix per I18c."]
+    if kind == 'SILENT':
+        return ["I24 X6: job alive but silent -- next session: ssh tail the trainer "
+                "log; suspect NFS stall or an epoch-time regression before qdel."]
+    if kind == 'RESUBMITTED':
+        return ["I24 X5 fired ONCE (marker set). Verify the new unit's job ids in "
+                "qstat next session; a second transient failure waits for judgment."]
     if kind == 'EXPLODE':
         return ["per I14: **QDEL + DIAGNOSE + RESUBMIT** under the same template "
                 "(branch authority; not BLOCKED). Attach this table to the ACTED email."]
@@ -448,6 +570,19 @@ def job_alive(job_id):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
+def median_epoch_time(rows):
+    """I24 X6 helper: median per-epoch seconds from the elapsed_s column.
+    Handles both cumulative (monotone -> diffs) and per-epoch encodings.
+    Returns None when fewer than 3 usable values exist."""
+    el = [r.get('elapsed_s') for r in rows if r.get('elapsed_s') is not None]
+    if len(el) < 3:
+        return None
+    samples = ([b - a for a, b in zip(el, el[1:])]
+               if all(b >= a for a, b in zip(el, el[1:])) else el)
+    samples = [s for s in samples if s > 0]
+    return sorted(samples)[len(samples) // 2] if samples else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--run-dir', required=True, help='dir containing log.csv')
@@ -464,11 +599,24 @@ def main():
                     help='held postmortem mode (-hold_jid): only email if the live watcher did not')
     ap.add_argument('--exit-on-trigger', action='store_true',
                     help='exit 2 on ANY trigger (supervisor-side background use); default: only EXPLODE/FAIL exit')
+    ap.add_argument('--repo-dir',
+                    default=os.environ.get('QG_REPO_DIR') or os.environ.get('SGE_O_WORKDIR', '.'),
+                    help='branch checkout root; digests go to <repo-dir>/reports/<run-name>/ (I23b)')
+    ap.add_argument('--run-name', default=None,
+                    help='digest dir name (default: basename of --run-dir)')
+    ap.add_argument('--resubmit-cmd', default=os.environ.get('QG_RESUBMIT_CMD'),
+                    help='file holding the exact resubmission command of the WHOLE unit (I24 X5)')
+    ap.add_argument('--no-reflex', action='store_true',
+                    help='observe-only v2 behavior: no qdel, no X4/X5/X6, digest still written')
+    ap.add_argument('--no-digest-push', action='store_true',
+                    help='write digests but skip git push (test harness)')
     args = ap.parse_args()
 
     run_dir = str(Path(args.run_dir))
+    run_name = args.run_name or Path(run_dir).name
     log = Path(run_dir) / 'log.csv'
     card = load_card(args.baseline_card)
+    reflex = not args.no_reflex
     fired = set()
     last_mailed_ep = None
     t0 = time.time()
@@ -477,8 +625,100 @@ def main():
     def email(kind, msg, orders, rows, idxs):
         ep = int(rows[-1]['epoch']) if rows else -1
         body = build_body(kind, msg, run_dir, args.branch, args.job_id, card,
-                          orders, rows, idxs, next_for(kind, run_dir))
+                          orders, rows, idxs, next_for(kind, run_dir, reflex))
         send_email(subj(kind, ep), body, args.email, run_dir)
+
+    def digest(verdict, orders, rows, final=False):
+        """I23b: reports/<run-name>/{progress.csv,status.md[,summary.md]} + push."""
+        hdr = param_header(run_dir, args.branch, args.job_id, card).splitlines()
+        try:
+            dw.write_digest(args.repo_dir, run_name, rows, orders, hdr, args.job_id,
+                            verdict, next_for(verdict, run_dir, reflex), final)
+            if not args.no_digest_push:
+                ep = int(rows[-1]['epoch']) if rows else -1
+                dw.push_reports(args.repo_dir, run_name,
+                                f"[cluster][digest] {run_name} ep{ep} {verdict}")
+        except Exception as e:
+            print(f"[monitor] digest write/push failed: {e}", flush=True)
+
+    def qdel_trainer(rung):
+        if not args.job_id:
+            print(f"[monitor] REFLEX {rung}: no --job-id, cannot qdel", flush=True)
+            return
+        r = subprocess.run(['qdel', str(args.job_id)], capture_output=True, text=True)
+        print(f"[monitor] REFLEX {rung}: qdel {args.job_id} rc={r.returncode} "
+              f"{(r.stdout + r.stderr).strip()[:120]}", flush=True)
+
+    def x4_diagnose(trigger):
+        """I24 X4: qsub the standing diagnostic bundle; evidence must be READY."""
+        script = Path(args.repo_dir) / 'diagnostics' / 'diag_bundle_job.sh'
+        if not script.exists() or not shutil.which('qsub'):
+            print(f"[monitor] X4: unavailable (script={script}, "
+                  f"qsub={'yes' if shutil.which('qsub') else 'NO'})", flush=True)
+            return None
+        logdir = Path(args.repo_dir) / 'logs'
+        logdir.mkdir(exist_ok=True)
+        name = f"diagB_{run_name}"[:14]
+        r = subprocess.run(['qsub', '-terse', '-q', 'ibgpu.q', '-l', 'gpu=1',
+                            '-N', name, '-m', 'ea', '-M', args.email,
+                            '-o', str(logdir), '-e', str(logdir),
+                            str(script), run_dir, str(args.repo_dir), run_name,
+                            trigger, args.branch, args.email],
+                           capture_output=True, text=True)
+        jid = r.stdout.strip().split('.')[0] if r.returncode == 0 else None
+        print(f"[monitor] X4: diag bundle -> "
+              f"{jid or (r.stdout + r.stderr).strip()[:200]}", flush=True)
+        return jid
+
+    def reflex_stop(rung, kind, msg, orders, rows, idxs):
+        """X1/X2/X3: qdel NOW, then diagnose (X4), digest, email, exit 2."""
+        qdel_trainer(rung)
+        diag_jid = x4_diagnose(kind)
+        note = (f"REFLEX {rung}: trainer {args.job_id} qdel'd. X4 bundle "
+                f"{('job ' + diag_jid) if diag_jid else 'NOT submitted (script/qsub missing)'}"
+                f" -> reports/{run_name}/diag_{kind}/.\n{msg}")
+        digest(kind, orders, rows, final=True)
+        email(kind, note, orders, rows, idxs)
+        raise SystemExit(2)
+
+    def x5_maybe_resubmit(orders, rows):
+        """I24 X5: whitelist-only, identical unit, ONCE. Returns truthy if the
+        exit was fully handled (email + digest already sent)."""
+        if not args.log or not Path(args.log).exists():
+            return None
+        try:
+            tail = '\n'.join(Path(args.log).read_text(errors='ignore')
+                             .splitlines()[-200:]).lower()
+        except OSError:
+            return None
+        pat = next((p for p in X5_WHITELIST if p in tail), None)
+        if not pat:
+            return None
+        marker = Path(run_dir) / X5_MARKER
+        if marker.exists():
+            email('FAIL', f"transient signature '{pat}' in the log tail but X5 already "
+                          "resubmitted once (marker set); WAITING for a session (I24: "
+                          "X5 fires ONCE).", orders, rows, [])
+            digest('FAIL', orders, rows, final=True)
+            return 'marker'
+        if not args.resubmit_cmd or not Path(args.resubmit_cmd).exists():
+            email('FAIL', f"transient signature '{pat}' matched (X5-eligible) but no "
+                          "--resubmit-cmd file was provided; WAITING for a session "
+                          "to resubmit.", orders, rows, [])
+            digest('FAIL', orders, rows, final=True)
+            return 'no-cmd'
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{datetime.now().isoformat()} pattern={pat} "
+                          f"old_job={args.job_id}\n")
+        r = subprocess.run(['bash', str(args.resubmit_cmd)],
+                           capture_output=True, text=True)
+        out = (r.stdout + r.stderr).strip()
+        email('RESUBMITTED',
+              f"I24 X5: transient signature '{pat}' in the trainer log; resubmitted "
+              f"the IDENTICAL unit ONCE.\nold trainer: {args.job_id}\n"
+              f"resubmit output (job ids):\n{out[-800:]}", orders, rows, [])
+        digest('RESUBMITTED', orders, rows, final=True)
+        return 'resubmitted'
 
     if args.finalize:
         # Safety net: the trainer has exited (we were held on it). If the live
@@ -497,20 +737,30 @@ def main():
             if hits:
                 kind, msg, idxs = hits[0]
                 email(kind, f"(postmortem -- live watcher missed this) {msg}", orders, rows, idxs)
+                digest(kind, orders, rows, final=True)
             else:
                 email('DONE', f"postmortem: {len(rows)} epochs, no trigger; live watcher "
                               "sent no final verdict (investigate why -- I18b).", orders, rows, [])
+                digest('DONE', orders, rows, final=True)
         else:
             email('FAIL', 'postmortem: trainer exited with an empty/absent log.csv '
                           '(died before the first val epoch).', [], [], [])
+            digest('FAIL', [], [], final=True)
         return
 
     print(f"[monitor] watching {log}  branch={args.branch}  job={args.job_id}  "
           f"interval={args.interval:g}s cadence={args.cadence} "
           f"card={args.baseline_card or 'NONE (ORDER-INVERSION disabled)'}", flush=True)
+    print(f"[monitor] reflex={'ON (I24 X1-X6)' if reflex else 'OFF (--no-reflex)'}  "
+          f"digest={Path(args.repo_dir) / 'reports' / run_name}  "
+          f"resubmit-cmd={args.resubmit_cmd or 'NONE (X5 email-only)'}", flush=True)
     if card is None:
         print("[monitor] NOTE: I18d expects a baseline card on every training "
               "template; running without one is a detection gap.", flush=True)
+
+    n_rows_seen = 0
+    last_row_t = time.time()
+    silent_since_row = -1
 
     while True:
         orders, rows = [], []
@@ -526,12 +776,17 @@ def main():
                     fired.add('FAIL')
                     tail = '\n'.join(text.splitlines()[-15:])
                     email('FAIL', f"python traceback in trainer log:\n{tail}", orders, rows, [])
+                    digest('FAIL', orders, rows, final=True)
                     raise SystemExit(3)
             except OSError:
                 pass
 
         if rows:
             cur_ep = int(rows[-1]['epoch'])
+            if len(rows) > n_rows_seen:
+                n_rows_seen = len(rows)
+                last_row_t = time.time()
+                digest('OK', orders, rows)           # I23b: every eval epoch
             # I18b cadence: first val epoch, then every --cadence epochs.
             if last_mailed_ep is None or cur_ep >= last_mailed_ep + args.cadence:
                 tag = 'FIRST-VAL' if last_mailed_ep is None else 'OK'
@@ -546,20 +801,49 @@ def main():
                 if hit:
                     kind, msg, idxs = hit
                     fired.add(chk.__name__)
+                    if reflex and kind in REFLEX_RUNG:
+                        reflex_stop(REFLEX_RUNG[kind], kind, msg, orders, rows, idxs)
                     email(kind, msg, orders, rows, idxs)
                     if kind in FATAL or args.exit_on_trigger:
+                        digest(kind, orders, rows, final=True)
                         raise SystemExit(2)
+            # I24 X2: card violation persisting X2_PERSIST consecutive eval rows.
+            if (reflex and 'X2' not in fired
+                    and inversion_streak(orders, rows, card) >= X2_PERSIST):
+                fired.add('X2')
+                reflex_stop('X2', 'ORDER-INVERSION',
+                            f"baseline-card violation persisted {X2_PERSIST} "
+                            f"consecutive eval rows through epoch {cur_ep} (I24 X2)",
+                            orders, rows, list(range(max(0, len(rows) - X2_PERSIST),
+                                                     len(rows))))
+            # I24 X6: heartbeat -- job alive but the digest stopped advancing.
+            if (reflex and args.job_id and len(rows) >= 3
+                    and silent_since_row != n_rows_seen):
+                med = median_epoch_time(rows)
+                quiet = time.time() - last_row_t
+                if med and quiet > X6_FACTOR * med and job_alive(args.job_id):
+                    silent_since_row = n_rows_seen   # once per silence; re-arms on a new row
+                    email('SILENT', f"no new eval row for {quiet:.0f}s > "
+                                    f"{X6_FACTOR:g}x median epoch time {med:.0f}s while job "
+                                    f"{args.job_id} is still in qstat (I24 X6).",
+                          orders, rows, [])
+                    digest('SILENT', orders, rows)
 
         done = args.job_id is not None and not job_alive(args.job_id)
         expired = (time.time() - t0) > args.max_hours * 3600
         if args.once or done or expired:
             if done and not args.once:
+                handled = x5_maybe_resubmit(orders, rows) if reflex else None
+                if handled:
+                    break
                 if rows:
                     email('DONE', f"trainer left the queue after epoch "
                                   f"{int(rows[-1]['epoch'])}.", orders, rows, [])
+                    digest('DONE', orders, rows, final=True)
                 else:
                     email('FAIL', 'trainer left the queue before its first val epoch '
                                   '(no log.csv rows).', [], [], [])
+                    digest('FAIL', [], [], final=True)
                     raise SystemExit(3)
             break
         time.sleep(args.interval)
