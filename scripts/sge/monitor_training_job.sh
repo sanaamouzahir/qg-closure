@@ -53,10 +53,18 @@ if [[ ! -f "$CARD" ]]; then
     CARD=""
 fi
 
+# v3 (CHARTER v1.4 I23/I24): the monitor carries the reflex ladder and the
+# digest writer. QG_REPO_DIR = branch checkout root (default: submit dir);
+# QG_RESUBMIT_CMD = file with the exact unit resubmission command (X5).
+REPO_DIR=${QG_REPO_DIR:-$SGE_O_WORKDIR}
+
 ARGS=(--run-dir "$RUN_DIR" --branch "$BRANCH" --job-id "$JOB_ID"
-      --email "${QG_NOTIFY_EMAIL:-sanaamz@mit.edu}" --interval 120 --cadence 5)
+      --email "${QG_NOTIFY_EMAIL:-sanaamz@mit.edu}" --interval 120 --cadence 5
+      --repo-dir "$REPO_DIR")
 [[ -n "$CARD" ]] && ARGS+=(--baseline-card "$CARD")
 [[ -n "$TRAINER_LOG" ]] && ARGS+=(--log "$TRAINER_LOG")
 [[ -n "${QG_MONITOR_FINALIZE:-}" ]] && ARGS+=(--finalize)
+[[ -n "${QG_RESUBMIT_CMD:-}" ]] && ARGS+=(--resubmit-cmd "$QG_RESUBMIT_CMD")
+[[ -n "${QG_MONITOR_NO_REFLEX:-}" ]] && ARGS+=(--no-reflex)
 
 python -u "$MONITOR_PY" "${ARGS[@]}"

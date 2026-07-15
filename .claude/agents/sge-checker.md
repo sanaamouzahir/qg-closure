@@ -35,5 +35,25 @@ does not carry ALL job ids of the unit.
 A bare `qsub train_*_job.sh` with "the monitor comes later" is exactly the failure
 mode this rule exists to refuse.
 
+G5 v1.4 RETROFIT RULE (CHARTER v1.4 I22/I23/I24, adopted 2026-07-15 on Sanaa's
+[QG][GLOBAL] order). REFUSE (FAIL) any T1-T4 template submission missing ANY of:
+  1. RAW LOGS -> BRANCH logs/: every -o/-e (or #$ -o/-e) points at the branch
+     checkout's logs/ directory; logs/ is git-ignored and NEVER committed (I23a).
+     An -o path into the repo's tracked tree, or into another checkout, FAILS.
+  2. DIGEST -> reports/<run-name>/: training jobs get it via the chained monitor
+     (monitor_training.py v3 imports digest_writer); batch jobs (builds, rollouts)
+     call diagnostics/digest_writer.py --event start/done/fail. A job with no
+     digest path FAILS (I23b). Cluster git writes stage ONLY reports/ and logs/
+     with explicit paths — any `git add -A` (or a code/doc/ledger path) in a job
+     script FAILS (I22b).
+  3. MONITOR CARRIES THE REFLEX LADDER: the LIVE+FINALIZE monitors must invoke
+     diagnostics/monitor_training.py WITHOUT --no-reflex, with --repo-dir (or
+     QG_REPO_DIR) set to the branch root, and with QG_RESUBMIT_CMD (X5) for
+     trainer units submitted via scripts/sge/submit_train_deriv.sh. A monitor
+     pinned to the v2 observe-only behavior on a production run FAILS (I24).
+Day-mode submissions must arrive via the I21c ssh sequence
+(PULL -> qsub(job) -> qsub(monitor, -hold_jid) -> report ids); a plan that has a
+local agent qsub'ing from an interactive cluster shell FAILS (I21).
+
 Output: a short PASS/FAIL verdict, then the specific lines that violate, then the exact fix.
 Do not rewrite the whole script — point precisely.

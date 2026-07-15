@@ -1,5 +1,10 @@
 #!/bin/bash
-# train_delta_job.sh - SGE worker for train_delta.py (hybrid delta closure)
+# train_deriv_job.sh - SGE worker for train_deriv.py (derivative-loss closure)
+# CHARTER v1.4 retrofit (T1): submit via scripts/sge/submit_train_deriv.sh --
+# it routes -o/-e to <branch>/logs/ (I23a), chains the LIVE+FINALIZE monitors
+# carrying the I24 reflex ladder, and writes the X5 resubmit.cmd. sge-checker
+# (G5) refuses a bare qsub of this file. The #$ -o below is only the fallback
+# for a legacy direct submission.
 #$ -o /gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/logs/$JOB_NAME.$JOB_ID.log
 set -e
 QG_ROOT=/gdata/projects/ml_scope/Closure_modeling/QG-closure
@@ -9,7 +14,9 @@ export OMP_NUM_THREADS=4
 export MKL_NUM_THREADS=4
 export OPENBLAS_NUM_THREADS=4
 
-SCRIPT_DIR="$QG_ROOT/qg-simple-package-stable/src/qg/training"
+# QG_TRAINING_DIR: branch worktrees pass their own training/ (data is a symlink
+# to the real store); default = the historical package-stable checkout.
+SCRIPT_DIR="${QG_TRAINING_DIR:-$QG_ROOT/qg-simple-package-stable/src/qg/training}"
 cd "$SCRIPT_DIR"
 
 echo "[train_deriv_job] hostname: $HOSTNAME"
