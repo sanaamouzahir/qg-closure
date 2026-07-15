@@ -158,7 +158,8 @@ def test_x1():
     check('X1 qdel fired on the trainer', 'qdel 424242' in c)
     check('X1 X4 bundle qsub`d with trigger EXPLODE',
           'diag_bundle_job.sh' in c and 'EXPLODE' in c)
-    check('X1 X4 bundle on ibgpu.q gpu=1', '-q ibgpu.q' in c and 'gpu=1' in c)
+    check('X1 X4 bundle on all.q, never GPU (Sanaa 2026-07-15 ruling)',
+          '-q all.q' in c and 'gpu=1' not in c)
     check('X1 digest verdict=EXPLODE in status.md', status_verdict(repo, 'EXPLODE'))
     check('X1 progress.csv written',
           (repo / 'reports' / 'toyrun' / 'progress.csv').exists())

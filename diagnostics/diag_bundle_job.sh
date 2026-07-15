@@ -11,13 +11,15 @@
 # requested, when Sanaa next looks (I24 X4).
 #
 # args: RUN_DIR REPO_DIR RUN_NAME TRIGGER BRANCH [EMAIL]
-# Submitted with: -q ibgpu.q -l gpu=1 -m ea -M <email> -o/-e <branch>/logs/ (I1/I12)
+# Submitted with: -q all.q -m ea -M <email> -o/-e <branch>/logs/ (I1/I12).
+# CPU on purpose -- diagnostics NEVER run on the GPU queue (Sanaa ruling
+# 2026-07-15); thread caps keep the shared all.q node polite.
 #$ -N diag_bundle
-#$ -q ibgpu.q
-#$ -l gpu=1
+#$ -q all.q
 #$ -j y
 #$ -cwd
 set -uo pipefail
+export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 OPENBLAS_NUM_THREADS=8
 
 QG_ROOT=/gdata/projects/ml_scope/Closure_modeling/QG-closure
 source "$QG_ROOT/qg-env/bin/activate"

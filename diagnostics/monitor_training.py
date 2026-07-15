@@ -659,7 +659,8 @@ def main():
         logdir = Path(args.repo_dir) / 'logs'
         logdir.mkdir(exist_ok=True)
         name = f"diagB_{run_name}"[:14]
-        r = subprocess.run(['qsub', '-terse', '-q', 'ibgpu.q', '-l', 'gpu=1',
+        # all.q: diagnostics NEVER run on the GPU queue (Sanaa ruling 2026-07-15)
+        r = subprocess.run(['qsub', '-terse', '-q', 'all.q',
                             '-N', name, '-m', 'ea', '-M', args.email,
                             '-o', str(logdir), '-e', str(logdir),
                             str(script), run_dir, str(args.repo_dir), run_name,
