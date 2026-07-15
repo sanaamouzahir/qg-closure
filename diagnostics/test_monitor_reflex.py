@@ -66,12 +66,15 @@ def make_sandbox(tag):
     make_stub(bindir, 'mailx', f'cat > /dev/null\necho "mailx $@" >> {calls}')
     make_stub(bindir, 'mail', f'cat > /dev/null\necho "mail $@" >> {calls}')
 
-    # repo with a local bare origin (digest push target, I22 test)
+    # repo with a local bare origin (digest push target, I22 test).
+    # Cluster git is 1.8.3.1: no `git init -b`, no `git -C` (1.8.5+) -- use cwd
+    # and the default branch name throughout.
     repo = sb / 'repo'
     (repo / 'diagnostics').mkdir(parents=True)
     shutil.copy(HERE / 'diag_bundle_job.sh', repo / 'diagnostics' / 'diag_bundle_job.sh')
-    g = lambda *a: subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True)
-    g('init', '-b', 'main')
+    g = lambda *a: subprocess.run(['git', *a], cwd=str(repo),
+                                  capture_output=True, text=True)
+    g('init')
     g('config', 'user.email', 'reflex-test@local')
     g('config', 'user.name', 'reflex-test')
     (repo / 'reports' / '.gitkeep').parent.mkdir()
@@ -162,13 +165,19 @@ def test_x1():
     check('X1 summary.md written (final)',
           (repo / 'reports' / 'toyrun' / 'summary.md').exists())
     check('X1 email in outbox', outbox_has(run_dir, 'EXPLODE'))
-    # I22b: the digest commit in origin touches ONLY reports/<run>/
-    lg = subprocess.run(['git', '-C', str(sb / 'origin.git'), 'log',
-                         '--name-only', '--format=%s', '-3'],
+    # I22b: DIGEST commits in origin touch ONLY reports/<run>/ (the sandbox's
+    # own init commit is out of scope -- attribute files per commit).
+    lg = subprocess.run(['git', 'log', '--name-only', '--format=COMMIT:%s'],
+                        cwd=str(sb / 'origin.git'),
                         capture_output=True, text=True).stdout
-    touched = [ln for ln in lg.splitlines()
-               if ln.strip() and not ln.startswith('[') and ln != 'init']
-    check('D digest pushed to origin', '[cluster][digest] toyrun' in lg, lg[:200])
+    touched, in_digest = [], False
+    for ln in lg.splitlines():
+        if ln.startswith('COMMIT:'):
+            in_digest = ln.startswith('COMMIT:[cluster][digest]')
+        elif ln.strip() and in_digest:
+            touched.append(ln.strip())
+    check('D digest pushed to origin', 'COMMIT:[cluster][digest] toyrun' in lg,
+          lg[:200])
     check('D digest commits touch ONLY reports/toyrun/',
           touched and all(t.startswith('reports/toyrun/') for t in touched),
           str(touched))
