@@ -12,14 +12,14 @@ GO=0; [ "${1:-}" = "--go" ] && GO=1
 q() { if [ "$GO" -eq 1 ]; then qsub "$@"; else echo "[DRY] qsub $*" >&2; echo DRY; fi; }
 cd "$B"; mkdir -p logs
 for G in fpc cape; do
-  RN=piff_${G}_cnn_v3; WARM=runs_piff/piff_${G}_cnn_v2_ext1800/best.pt
+  RN=piff_${G}_cnn_v3; WARM=runs_piff/piff_${G}_cnn_v2_ext1800/best.pt; [ "$G" = fpc ] && WARM=runs_piff/piff_fpc_cnn_v2_ext2100/best.pt
   [ -f ml_closure/$WARM ] || { echo "$G warm MISSING: $WARM" >&2; exit 1; }
   [ -f ml_closure/conf_piff_${G}_cnn_v3.yaml ] || { echo "$G v3 conf MISSING" >&2; exit 1; }
   [ -d ml_closure/runs_piff/$RN ] && { echo "$RN EXISTS - skip"; continue; }
   T=$(q -terse -q ibgpu.q -l gpu=1 -N pW3${G:0:1}_tr -j y -cwd -V -m ea -M sanaamz@mit.edu \
       -o "$B/logs/pW3${G:0:1}_tr.\$JOB_ID.log" scripts/sge/cnn_train_job.sh \
       --config conf_piff_${G}_cnn_v3.yaml --run-name $RN --epochs 2400 \
-      --enscon-beta 0.1 --init-ckpt-grow $WARM)
+      --enscon-beta 0.0 --init-ckpt-grow $WARM)
   TL="$B/logs/pW3${G:0:1}_tr.$T.log"
   ML=$(q -terse -q all.q -N pW3${G:0:1}L -j y -cwd -V -o "$B/logs/pW3${G:0:1}L.\$JOB_ID.log" \
       scripts/sge/piff_monitor_job.sh "$TL" $RN "$T" "$CARD")

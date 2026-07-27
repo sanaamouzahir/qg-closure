@@ -48,25 +48,31 @@ for ri, frames in sorted(fbr.items()):
             & (np.abs(ys[:,None]-r.y_c) <= _f(dc['wake_y_half_D'])*r.D))
     npix = np.zeros(len(LEV)); epix = np.zeros(len(LEV)); ntot = 0; etot = 0.0
     for fi in frames[::args.frame_stride]:
-        x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl = r.full_frame(fi)
+        x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl = r.full_frame(fi)
         with torch.no_grad():
             xg = x[None].to(args.device)
+            rgg = reg_pl[None].to(args.device) if reg_pl is not None else None
             pred_t = model.predict_physical(xg, zeta[None].to(args.device),
                 zeta_dot[None].to(args.device) if model.use_zeta_dot else None,
                 lap_pl[None].to(args.device) if model.use_lap_input else None,
                 psi_pl[None].to(args.device)
-                if getattr(model, 'use_psi_input', False) else None)[0]
+                if getattr(model, 'use_psi_input', False) else None,
+                rgg)[0]
             if IS_GP:
                 b = {'x': x[None], 'y': y[None], 'mask': m[None],
                      'zeta': zeta[None], 'zeta_dot': zeta_dot[None]}
                 if lap_pl is not None:
                     b['lap'] = lap_pl[None]
+                if psi_pl is not None:
+                    b['psi'] = psi_pl[None]
+                if reg_pl is not None:
+                    b['reg'] = reg_pl[None]
                 z, _, _ = gp_inputs_and_residual(model, b, args.device)
                 mu = torch.empty(z.shape[0], device=args.device)
                 for i0 in range(0, z.shape[0], 65536):
                     mu[i0:i0 + 65536] = gp(z[i0:i0 + 65536]).mean
                 mk = m[None].to(args.device)[0]
-                pred_t[mk] = pred_t[mk] + mu * model.sigma_loc(xg)[0][mk]
+                pred_t[mk] = pred_t[mk] + mu * model.sigma_loc(xg, rgg)[0][mk]
             pred = pred_t.cpu().numpy()
         pred = ylp75_taper(pred.astype(np.float64))
         t = y.numpy().astype(np.float64)

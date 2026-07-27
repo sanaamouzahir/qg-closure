@@ -49,7 +49,8 @@ def batches(ds, batch_crops):
     for i0 in range(0, len(idx), batch_crops):
         sel = idx[i0:i0 + batch_crops]
         items = [ds[int(i)] for i in sel]
-        keys = [k for k in ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'lap', 'psi') if k in items[0]]
+        keys = [k for k in ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'lap', 'psi',
+                            'reg') if k in items[0]]
         yield {k: torch.stack([it[k] for it in items]) for k in keys}
 
 
@@ -58,30 +59,55 @@ def sigma_profile(runs, split, conf, n_bins):
     bin over [0, sdf_clip_D] (valid pixels; exact f64 accumulation, no
     sampling — mirrors dataset_piff.target_stats). Empty bins are filled from
     the NEAREST non-empty bin; a floor at 1e-3 * max rms guards the division.
-    Returns (rms[n_bins], counts[n_bins], edges[n_bins+1])."""
+    Returns (rms[n_bins], counts[n_bins], edges[n_bins+1]).
+
+    v3r (Sanaa order 2026-07-27, Kim/Park/Choi JFM 984 A6): with
+    model.use_region_sigma the profile is REGION-RESOLVED — rms per
+    (streamwise region, sdf/D bin), shape (3, n_bins) — so body, formation
+    and rest pixels are each weighted by THEIR OWN region's rms. Statistics
+    always come from THIS conf's runs' train split (each member's own data,
+    never a fixed reference member — the paper's untrained-Re caveat).
+    Empty bins fill from the nearest non-empty bin WITHIN the same region;
+    an entirely empty region row is a hard error."""
+    use_reg = bool(conf.get('model', {}).get('use_region_sigma', False))
     clip_D = _f(conf['data']['sdf_clip_D'])
     edges = np.linspace(0.0, clip_D, n_bins + 1)
-    s2 = np.zeros(n_bins, dtype=np.float64)
-    cnt = np.zeros(n_bins, dtype=np.int64)
+    n_rows = 3 if use_reg else 1
+    s2 = np.zeros(n_rows * n_bins, dtype=np.float64)
+    cnt = np.zeros(n_rows * n_bins, dtype=np.int64)
     per_run_bin = {}          # run -> per-frame-invariant bin index of valid px
     for ri, fi in split_frames(runs, split, conf):
         r = runs[ri]
         if ri not in per_run_bin:
             s = np.clip(r.sdf[r.valid] / r.D, 0.0, clip_D)
             b = np.minimum((s / clip_D * n_bins).astype(np.int64), n_bins - 1)
+            if use_reg:
+                b = r.region[r.valid].astype(np.int64) * n_bins + b
             per_run_bin[ri] = b
         b = per_run_bin[ri]
         U = _f(r.U_snap[fi])
         y = r.pi[fi][r.valid].astype(np.float64) * (r.D * r.D / (U * U))
-        s2 += np.bincount(b, weights=y * y, minlength=n_bins)
-        cnt += np.bincount(b, minlength=n_bins)
+        s2 += np.bincount(b, weights=y * y, minlength=n_rows * n_bins)
+        cnt += np.bincount(b, minlength=n_rows * n_bins)
+    s2 = s2.reshape(n_rows, n_bins)
+    cnt = cnt.reshape(n_rows, n_bins)
     rms = np.sqrt(np.divide(s2, cnt, out=np.zeros_like(s2), where=cnt > 0))
-    nz = np.flatnonzero(cnt > 0)
-    if nz.size == 0:
-        raise ValueError("sigma_profile: no valid pixel in the split")
-    for i in np.flatnonzero(cnt == 0):
-        rms[i] = rms[nz[np.argmin(np.abs(nz - i))]]
-    rms = np.maximum(rms, 1.0e-3 * rms.max())
+    for row in range(n_rows):
+        nz = np.flatnonzero(cnt[row] > 0)
+        if nz.size == 0:
+            raise ValueError(f"sigma_profile: region {row} has no valid pixel "
+                             f"in the split — check region_x_bounds_D vs the "
+                             f"domain/upstream mask")
+        for i in np.flatnonzero(cnt[row] == 0):
+            rms[row, i] = rms[row, nz[np.argmin(np.abs(nz - i))]]
+    # PER-ROW floor (closure-reviewer finding 1, 2026-07-27): a global-max
+    # floor would clamp an entire low-amplitude region (e.g. "rest") up to
+    # 1e-3x the BODY max, deflating its standardized targets and silently
+    # dropping it from the loss — the exact opposite of the region feature.
+    # For the legacy 1-row path this is byte-identical to the old global max.
+    rms = np.maximum(rms, 1.0e-3 * rms.max(axis=1, keepdims=True))
+    if not use_reg:
+        rms, cnt = rms[0], cnt[0]
     return rms, cnt, edges
 
 
@@ -100,8 +126,10 @@ def evaluate(model, ds, device, batch_crops, eval_split_D):
         zd = b['zeta_dot'].to(device) if model.use_zeta_dot else None
         lp = b['lap'].to(device) if model.use_lap_input else None
         ps = b['psi'].to(device) if model.use_psi_input else None
-        yhat_std = model(x, zeta, zd, lp, ps)
-        sig = model.sigma_loc(x)
+        rg = (b['reg'].to(device)
+              if (model.use_region_input or model.use_region_sigma) else None)
+        yhat_std = model(x, zeta, zd, lp, ps, rg)
+        sig = model.sigma_loc(x, rg)
         r_std = (yhat_std - y / sig)[mask]
         sse_std += float((r_std.double() ** 2).sum())
         n_std += int(r_std.numel())
@@ -202,9 +230,12 @@ def main():
         if model.use_lap_input:
             consts.update(model.set_lap_scale(cstats['lap_scale']))
     rms, cnt, edges = sigma_profile(runs, 'train', conf,
-                                    int(model.sig_rms.numel()))
+                                    int(model.sig_rms.shape[-1]))
     consts.update(model.set_sigma_profile(rms))
-    consts['sigma_loc_bin_counts'] = [int(c) for c in cnt]
+    consts['sigma_loc_bin_counts'] = np.asarray(cnt).astype(int).tolist()
+    if model.use_region_sigma:
+        consts['region_x_bounds_D'] = [float(v) for v in
+                                       runs[0].region_bounds]
     if args.init_ckpt:
         wck = torch.load(args.init_ckpt, map_location='cpu', weights_only=False)
         model.load_state_dict(wck['model'])   # strict: any conf drift fails loudly
@@ -225,6 +256,20 @@ def main():
             sd['cnn.convs.0.weight'] = torch.cat([w, pad], dim=1)
             print(f"[train] channel-grow warm start: conv0 {have}->{want} "
                   f"in-ch (new channels ZERO = function preserved at init)")
+        # v3r sigma-profile grow: a pre-region ckpt carries sig_rms (nb,);
+        # this model's buffer is (3, nb). Keep the FRESHLY COMPUTED region
+        # profile (set_sigma_profile above) instead of the ckpt's. NOTE: the
+        # PHYSICAL prediction at init is then Pi_old * sig_new/sig_old per
+        # pixel — an O(1) per-region rescale, NOT exactly function-preserving
+        # (unavoidable: the standardization itself is what changes).
+        if 'sig_rms' in sd and tuple(sd['sig_rms'].shape) != \
+                tuple(model.sig_rms.shape):
+            print(f"[train] channel-grow: ckpt sig_rms "
+                  f"{tuple(sd['sig_rms'].shape)} -> freshly computed "
+                  f"{tuple(model.sig_rms.shape)} (region-resolved sigma_loc; "
+                  f"physical init = old prediction rescaled by "
+                  f"sig_new/sig_old per pixel)")
+            sd['sig_rms'] = model.sig_rms.detach().cpu().clone()
         model.load_state_dict(sd)
         info['init_ckpt_grow'] = str(args.init_ckpt_grow)
         info['init_ckpt_epoch'] = int(wck.get('epoch', -1))
@@ -236,8 +281,15 @@ def main():
     print('[train]', json.dumps(info, indent=2))
     with open(outdir / 'run_info.yaml', 'w') as f:
         yaml.safe_dump(info, f, sort_keys=False)
-    print(f"[train] sigma_loc rms: near(bin0) {rms[0]:.4e} -> far(bin-1) "
-          f"{rms[-1]:.4e} (ratio {rms[0] / rms[-1]:.1f}x); params {nparams:,}")
+    if np.ndim(rms) == 1:
+        print(f"[train] sigma_loc rms: near(bin0) {rms[0]:.4e} -> far(bin-1) "
+              f"{rms[-1]:.4e} (ratio {rms[0] / rms[-1]:.1f}x); "
+              f"params {nparams:,}")
+    else:
+        for nm, row in zip(('body', 'formation', 'rest'), rms):
+            print(f"[train] sigma_loc rms [{nm}]: near(bin0) {row[0]:.4e} -> "
+                  f"far(bin-1) {row[-1]:.4e} (ratio {row[0] / row[-1]:.1f}x)")
+        print(f"[train] params {nparams:,}")
 
     opt = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=wd)
     sched = torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
@@ -262,8 +314,11 @@ def main():
             zd = b['zeta_dot'].to(device) if model.use_zeta_dot else None
             lp = b['lap'].to(device) if model.use_lap_input else None
             ps = b['psi'].to(device) if model.use_psi_input else None
-            yhat_std = model(x, zeta, zd, lp, ps)
-            sig = model.sigma_loc(x)
+            rg = (b['reg'].to(device)
+                  if (model.use_region_input or model.use_region_sigma)
+                  else None)
+            yhat_std = model(x, zeta, zd, lp, ps, rg)
+            sig = model.sigma_loc(x, rg)
             yst = y / sig
             r = (yhat_std - yst)[mask]
             if r.numel() == 0:

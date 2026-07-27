@@ -53,8 +53,33 @@ NOMINAL = {1.0: 0.682689, 2.0: 0.954500, 3.0: 0.997300}
 @torch.no_grad()
 def predict_frame(model, run, frame, device, gp_chunk):
     """Full-frame predictive mean/sigma on masked pixels; returns 2D fields
-    (NaN outside mask) + flat arrays."""
-    x, y, mask, zeta, zeta_dot, g, lap = run.full_frame(frame)
+    (NaN outside mask) + flat arrays. Accepts BOTH model families: the
+    GP-first PiffModel (mean + sigma) and the CNN-only PiffCNN (mean only,
+    sigma = NaN — its uncertainty lives in the separate residual-GP head).
+    The crop tuple is unpacked tolerantly: psi (v3) and reg (v3r) planes are
+    consumed by the CNN branch and ignored by the GP branch."""
+    x, y, mask, zeta, zeta_dot, g, lap, *extra = run.full_frame(frame)
+    psi = extra[0] if len(extra) > 0 else None
+    reg = extra[1] if len(extra) > 1 else None
+    from model_cnn import PiffCNN
+    if isinstance(model, PiffCNN):
+        mu_t = model.predict_physical(
+            x[None].to(device), zeta[None].to(device),
+            zeta_dot[None].to(device) if model.use_zeta_dot else None,
+            lap[None].to(device) if model.use_lap_input else None,
+            psi[None].to(device)
+            if getattr(model, 'use_psi_input', False) else None,
+            reg[None].to(device) if reg is not None else None)[0]
+        m = mask.numpy()
+        truth = y.numpy()
+        mu2 = np.full_like(truth, np.nan)
+        sg2 = np.full_like(truth, np.nan)
+        mu2[m] = mu_t.cpu().numpy()[m]
+        return {'truth': truth, 'mask': m, 'mu2d': mu2, 'sigma2d': sg2,
+                'y': truth[m], 'mu': mu2[m],
+                'sigma': np.full(int(m.sum()), np.nan),
+                'zeta': float(zeta), 't': float(run.times[frame]),
+                'Re': float(run.Re_snap[frame])}
     gpin = model.masked_gp_inputs(
         x[None].to(device), zeta[None].to(device), mask[None].to(device),
         zeta_dot=(zeta_dot[None].to(device) if model.use_zeta_dot else None),

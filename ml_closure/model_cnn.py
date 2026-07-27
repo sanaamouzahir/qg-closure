@@ -38,6 +38,21 @@ class PiffCNN(nn.Module):
         self.use_lap_input = bool(mc.get('use_lap_input', False))
         # v3: psi* = (inv-lap omega)/(U D) as a NONLOCAL input channel
         self.use_psi_input = bool(mc.get('use_psi_input', False))
+        # v3r (Sanaa order 2026-07-27, after Kim/Park/Choi JFM 984 A6): the
+        # 3-region streamwise partition (body / formation / rest, bounds
+        # model.region_x_bounds_D in obstacle units, built in dataset_piff).
+        #   use_region_input: append the indicators (reg==1), (reg==2) as two
+        #     CNN input channels (region 0 implied) -- with sdf (channel 3
+        #     UNCHANGED) the network has a per-region distance variable.
+        #   use_region_sigma: sigma_loc becomes region-resolved -- rms(Pi*)
+        #     per (region, sdf-bin), each pixel standardized by ITS region's
+        #     profile. Loss-side only: model I/O stays U,D-normalized (the
+        #     paper's generalization argument against rms-normalized
+        #     variables is respected).
+        # Both default OFF -> pre-v3r checkpoints byte-identical.
+        self.use_region_input = bool(mc.get('use_region_input', False))
+        self.use_region_sigma = bool(mc.get('use_region_sigma', False))
+        self.n_regions = 3
         cond_dim = 1 + int(self.use_zeta_dot)
         self.cnn = FiLMCNN(in_channels=int(mc['in_channels']),
                            channels=mc['channels'], kernel=int(mc['kernel']),
@@ -53,7 +68,10 @@ class PiffCNN(nn.Module):
         edges = torch.linspace(0.0, self.sdf_clip_D, nb + 1)
         self.register_buffer('sig_edges', edges)
         self.register_buffer('sig_centers', 0.5 * (edges[:-1] + edges[1:]))
-        self.register_buffer('sig_rms', torch.ones(nb))
+        # region-resolved profile is (n_regions, nb); legacy profile is (nb,)
+        self.register_buffer('sig_rms',
+                             torch.ones(self.n_regions, nb)
+                             if self.use_region_sigma else torch.ones(nb))
         self.register_buffer('sig_set', torch.zeros(()))
         self.register_buffer('zdot_sd', torch.ones(()),
                              persistent=self.use_zeta_dot)
@@ -74,7 +92,9 @@ class PiffCNN(nn.Module):
             raise ValueError(f"sigma profile has non-positive bins: {rms.tolist()}")
         self.sig_rms.copy_(rms)
         self.sig_set.fill_(1.0)
-        return {'sigma_loc_rms': [float(v) for v in rms],
+        rec = (rms.tolist() if rms.dim() > 1
+               else [float(v) for v in rms])
+        return {'sigma_loc_rms': rec,
                 'sigma_loc_edges': [float(v) for v in self.sig_edges]}
 
     def set_zdot_sd(self, zdot_sd):
@@ -100,10 +120,12 @@ class PiffCNN(nn.Module):
             return torch.stack([zeta, zeta_dot / self.zdot_sd], dim=-1)  # (B,2)
         return zeta
 
-    def features_in(self, x, lap=None, psi=None):
+    def features_in(self, x, lap=None, psi=None, reg=None):
         """CNN input tensor: 4 canonical channels, +log1p(|lap|/scale) as
-        channel 4 (use_lap_input), +psi* as channel 5 (use_psi_input). sdf
-        stays channel 3 — sigma_loc/region logic read x[:, 3] unchanged."""
+        channel 4 (use_lap_input), +psi* as channel 5 (use_psi_input),
+        +(reg==1),(reg==2) indicators as channels 6,7 (use_region_input;
+        region 0 = body box implied). sdf stays channel 3 — sigma_loc/region
+        logic read x[:, 3] unchanged."""
         cols = [x]
         if self.use_lap_input:
             if lap is None:
@@ -113,17 +135,26 @@ class PiffCNN(nn.Module):
             if psi is None:
                 raise ValueError("use_psi_input=true but psi not supplied")
             cols.append(psi.unsqueeze(1))
+        if self.use_region_input:
+            if reg is None:
+                raise ValueError("use_region_input=true but reg not supplied")
+            cols.append((reg == 1).to(x.dtype).unsqueeze(1))
+            cols.append((reg == 2).to(x.dtype).unsqueeze(1))
         return x if len(cols) == 1 else torch.cat(cols, dim=1)
 
-    def forward(self, x, zeta, zeta_dot=None, lap=None, psi=None):
+    def forward(self, x, zeta, zeta_dot=None, lap=None, psi=None, reg=None):
         """(B,4,H,W),(B,)[,...] -> standardized prediction."""
-        f = self.cnn(self.features_in(x, lap, psi), self._cond(zeta, zeta_dot))
+        f = self.cnn(self.features_in(x, lap, psi, reg),
+                     self._cond(zeta, zeta_dot))
         return self.head(f).squeeze(1)
 
-    def sigma_loc(self, x):
+    def sigma_loc(self, x, reg=None):
         """Per-pixel frozen scale (B,H,W) from input channel 3: s = sdf_star *
         sdf_clip_D clamped to [0, clipD], piecewise-linear in the bin-center
-        rms profile (constant beyond the first/last center)."""
+        rms profile (constant beyond the first/last center). With
+        use_region_sigma the profile is (n_regions, nb) and each pixel reads
+        ITS region's row (reg (B,H,W) long, required — refuse silently-wrong
+        region-blind standardization)."""
         if not bool(self.sig_set):
             raise RuntimeError("sigma_loc profile not set — call "
                                "set_sigma_profile before any prediction")
@@ -132,12 +163,20 @@ class PiffCNN(nn.Module):
         hi = torch.bucketize(s, c).clamp(1, c.numel() - 1)   # right center idx
         lo = hi - 1
         w = (s - c[lo]) / (c[hi] - c[lo])
+        if self.use_region_sigma:
+            if reg is None:
+                raise ValueError("use_region_sigma=true but reg not supplied "
+                                 "to sigma_loc")
+            return ((1.0 - w) * self.sig_rms[reg, lo]
+                    + w * self.sig_rms[reg, hi])
         return (1.0 - w) * self.sig_rms[lo] + w * self.sig_rms[hi]
 
-    def predict_physical(self, x, zeta, zeta_dot=None, lap=None, psi=None):
+    def predict_physical(self, x, zeta, zeta_dot=None, lap=None, psi=None,
+                         reg=None):
         """Physical-units prediction Pi_hat* (B,H,W): standardization inverted
         exactly by the recorded profile."""
-        return self.forward(x, zeta, zeta_dot, lap, psi) * self.sigma_loc(x)
+        return (self.forward(x, zeta, zeta_dot, lap, psi, reg)
+                * self.sigma_loc(x, reg))
 
     # ---- logging ----------------------------------------------------------- #
     def film_norms(self):

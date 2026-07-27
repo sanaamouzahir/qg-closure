@@ -313,7 +313,15 @@ def main():
     model = load_piff_model(ck, args.device, conf=conf)
     model.load_state_dict(ck['model'])
     model.eval()
-    conf.setdefault('model', {})['use_grad_feature'] = model.use_grad_feature
+    conf.setdefault('model', {})['use_grad_feature'] = \
+        getattr(model, 'use_grad_feature', False)
+    # CNN ckpts (v2/v3/v3r): the EVAL conf must ask the dataset for every
+    # input plane the trained model consumes (lap/psi planes, region planes
+    # + bounds) — copied from the CKPT conf, the architecture authority.
+    for k in ('use_lap_feature', 'use_lap_input', 'use_psi_input',
+              'use_region_input', 'use_region_sigma', 'region_x_bounds_D'):
+        if k in ck['conf'].get('model', {}):
+            conf['model'][k] = ck['conf']['model'][k]
     ck_var = ck['conf'].get('data', {}).get('variant')
     if ck_var and not conf['data'].get('variant'):
         conf['data']['variant'] = ck_var

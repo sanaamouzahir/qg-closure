@@ -190,6 +190,17 @@ def load_piff_model(ck, device='cpu', conf=None):
         m = build_from_manifest(man, device=device)
         check_eval_conf(m, conf)
         return m
+    if 'sig_rms' in ck.get('model', {}):
+        # CNN-only checkpoint (train_cnn.PiffCNN): the sig_rms buffer is its
+        # signature — PiffModel records y_mu/y_sd instead. Constructed from
+        # the CKPT's conf (the architecture authority), UNLOADED, so the
+        # caller's load_state_dict/eval lines keep their meaning (same
+        # contract as the plain path). Mean-only model: predict_frame
+        # returns sigma = NaN for it.
+        from model_cnn import PiffCNN
+        print("[loader] CNN-only PiffCNN checkpoint (sig_rms buffer present) "
+              "— sigma-free mean model", flush=True)
+        return PiffCNN(ck['conf']).to(device)
     if is_multitask(ck):
         # coregionalized 2-task head: still an ORDINARY plain PiffModel ckpt, so
         # the construction is identical to the plain return below (the caller

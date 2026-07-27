@@ -249,6 +249,34 @@ class RunData:
         clipD = _f(dc['sdf_clip_D']) * self.D
         self.sdf_star = (np.clip(self.sdf, -clipD, clipD) / clipD).astype(np.float32)
 
+        # v3r streamwise region partition (Sanaa order 2026-07-27; Kim, Park &
+        # Choi JFM 984 A6 (2024): the box -1 <= x/d <= 6 contains ALL distinct
+        # regimes -- BL development, separation, shear-layer roll-up, turbulent
+        # wake). Our finer 3-region split, streamwise in obstacle units:
+        #   region 0 (body):      b0 <= (x-x_c)/D < b1
+        #   region 1 (formation): b1 <= (x-x_c)/D < b2
+        #   region 2 (rest):      (x-x_c)/D < b0  or  >= b2
+        # b = model.region_x_bounds_D, default [-1.5, 1.5, 6.0]. The 6D bound
+        # is validated for the CYLINDER at Re 3900 (the paper); for cape it is
+        # the working default until measured. Static per run (x_c, D from the
+        # manifest); streamwise-only => row-independent columns.
+        mc_ = conf.get('model', {}) or {}
+        self.need_reg = bool(mc_.get('use_region_input', False)
+                             or mc_.get('use_region_sigma', False))
+        self.region_bounds = [float(v) for v in
+                              mc_.get('region_x_bounds_D', [-1.5, 1.5, 6.0])]
+        if self.need_reg:
+            b0, b1, b2 = self.region_bounds
+            if not (b0 < b1 < b2):
+                raise ValueError(f"{self.name}: region_x_bounds_D must be "
+                                 f"strictly increasing: {self.region_bounds}")
+            xrel = ((np.arange(self.Nx) + 0.5) * self.dx - self.x_c) / self.D
+            colreg = np.full(self.Nx, 2, dtype=np.int8)
+            colreg[(xrel >= b0) & (xrel < b1)] = 0
+            colreg[(xrel >= b1) & (xrel < b2)] = 1
+            self.region = np.broadcast_to(
+                colreg[None, :], (self.Ny, self.Nx)).copy()
+
         # sponge exclusion: manifest analytic strips UNION filtered-mask support
         sxf = [_f(v) for v in man['sponge']['x_strip_frac']]
         syf = [_f(v) for v in man['sponge']['y_strip_frac']]
@@ -407,12 +435,18 @@ class RunData:
         if self.need_psi:
             pv = self.psi[frame][sl].astype(np.float64) / (_f(U) * self.D)
             psi = torch.from_numpy(pv.astype(np.float32))
+        reg = None
+        if self.need_reg:
+            # int64 planes: torch advanced indexing (sig_rms[reg, bin]) and
+            # (reg == k) indicator channels both consume long tensors. The
+            # periodic crop wraps the region plane exactly like sdf_star.
+            reg = torch.from_numpy(self.region[sl].astype(np.int64))
         return (torch.from_numpy(x),
                 torch.from_numpy(pi.astype(np.float32)),
                 torch.from_numpy(self.valid[sl]),
                 torch.tensor(self.zeta_snap[frame], dtype=torch.float32),
                 torch.tensor(self.zeta_dot_snap[frame], dtype=torch.float32),
-                g, lap, psi)
+                g, lap, psi, reg)
 
     def full_frame(self, frame):
         """Whole-domain channels/target/mask for a priori eval (model is
@@ -797,7 +831,7 @@ class PiffCropDataset(Dataset):
     def __getitem__(self, i):
         ri, fi, cy, cx = self.table[i]
         r = self.runs[ri]
-        x, y, m, zeta, zeta_dot, g, lap, psi = r.crop(fi, cy, cx, self.size)
+        x, y, m, zeta, zeta_dot, g, lap, psi, reg = r.crop(fi, cy, cx, self.size)
         out = {'x': x, 'y': y, 'mask': m, 'zeta': zeta, 'zeta_dot': zeta_dot,
                'run': int(ri), 'frame': int(fi)}
         if g is not None:
@@ -806,6 +840,8 @@ class PiffCropDataset(Dataset):
             out['lap'] = lap
         if psi is not None:
             out['psi'] = psi
+        if reg is not None:
+            out['reg'] = reg
         return out
 
     def epoch_hash(self):
@@ -814,7 +850,8 @@ class PiffCropDataset(Dataset):
         h.update(self.table.tobytes())
         for i in range(len(self)):
             s = self[i]
-            for k in ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'g', 'lap', 'psi'):
+            for k in ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'g', 'lap', 'psi',
+                      'reg'):
                 if k in s:
                     h.update(s[k].numpy().tobytes())
         return h.hexdigest()

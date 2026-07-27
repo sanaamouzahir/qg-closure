@@ -432,8 +432,15 @@ def main():
     model = load_piff_model(ck, args.device, conf=conf)
     model.load_state_dict(ck['model'])
     model.eval()
-    conf.setdefault('model', {})['use_grad_feature'] = model.use_grad_feature
+    conf.setdefault('model', {})['use_grad_feature'] = \
+        getattr(model, 'use_grad_feature', False)
     conf['model']['use_lap_feature'] = getattr(model, 'use_lap_feature', False)
+    # CNN ckpts (v2/v3/v3r): copy every input-plane switch the trained model
+    # consumes from the CKPT conf so build_runs produces those planes.
+    for k in ('use_lap_feature', 'use_lap_input', 'use_psi_input',
+              'use_region_input', 'use_region_sigma', 'region_x_bounds_D'):
+        if k in ck['conf'].get('model', {}):
+            conf['model'][k] = ck['conf']['model'][k]
     ck_var = ck['conf'].get('data', {}).get('variant')
     if ck_var and not conf['data'].get('variant'):
         conf['data']['variant'] = ck_var
