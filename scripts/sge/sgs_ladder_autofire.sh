@@ -117,9 +117,6 @@ fire_suite() {  # geometry run_name  (eval suite on a champion; marker-guarded)
     qsub -q ibgpu.q -l gpu=1 -N "sE${g:0:1}$(date +%M%S)" -j y -cwd -V \
         -o "$B/logs/suite_eval_$rn.\$JOB_ID.log" scripts/sge/piff_tool_job.sh \
         eval_cnn.py --ckpt "$CK" --pred-filter ylp75 >/dev/null
-    qsub -q ibgpu.q -l gpu=1 -N "sU${g:0:1}$(date +%M%S)" -j y -cwd -V \
-        -o "$B/logs/suite_evalu_$rn.\$JOB_ID.log" scripts/sge/piff_tool_job.sh \
-        eval_cnn.py --ckpt "$CK" >/dev/null
     qsub -q all.q -N "sD${g:0:1}$(date +%M%S)" -j y -cwd -V \
         -o "$B/logs/suite_diag_$rn.\$JOB_ID.log" <<EOF >/dev/null
 #!/bin/bash

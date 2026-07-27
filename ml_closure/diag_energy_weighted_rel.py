@@ -75,7 +75,9 @@ for ri, frames in sorted(fbr.items()):
                 pred_t[mk] = pred_t[mk] + mu * model.sigma_loc(xg, rgg)[0][mk]
             pred = pred_t.cpu().numpy()
         pred = ylp75_taper(pred.astype(np.float64))
-        t = y.numpy().astype(np.float64)
+        # same-filter-both-sides (Sanaa 2026-07-27): truth gets the identical
+        # ylp75 taper the prediction gets — no mismatched-space comparison
+        t = ylp75_taper(y.numpy().astype(np.float64))
         tw, pw = t[wake], pred[wake]
         e2 = tw*tw
         rel = np.abs(pw-tw)/np.maximum(np.abs(tw), 1e-30)
