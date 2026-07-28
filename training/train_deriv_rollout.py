@@ -1108,6 +1108,13 @@ def main():
                         "enstrophy hinge (legacy); 'analytic' = P1(a) "
                         "on-the-fly exact N-derivative supervision of the "
                         "rolled state (free_weight = its weight)")
+    p.add_argument('--vn-probe-iters', type=int, default=1,
+                   help='companion applies per window visit for the jnn/'
+                        'jnnmatch probe (GOAL-001 queue item 2): extra '
+                        'applies reuse the built J-graph (one cheap backward '
+                        'each), sharpening the probe toward the dominant '
+                        'eigendirection before the loss-carrying apply. '
+                        '1 = legacy amortized behavior.')
     p.add_argument('--vn-mode', choices=['analytic', 'jnn', 'jnnmatch'],
                    default='analytic',
                    help='analytic = frozen-i*sigma certificate (assemble_geff, Test-A BLIND); jnn = the network Jacobian amplification via amortized power iteration (Test-A payoff 2026-07-21)')
@@ -1554,7 +1561,8 @@ def main():
                                         rc, steppers[(rc.member, s)],
                                         steppers_anal[(rc.member, s)], vstk,
                                         args.vn_lambda / len(vn_stacks),
-                                        device, _up)
+                                        device, _up,
+                                        probe_iters=args.vn_probe_iters)
                                 rho_rows.append(
                                     (ep, rc.member, s,
                                      'ic' if _vi == 0 else 'dev',
@@ -1563,7 +1571,7 @@ def main():
                                 l_vn, gmax_w, _up = jnn_window_penalty(
                                     rc, steppers[(rc.member, s)], vstk,
                                     args.vn_lambda / len(vn_stacks), device,
-                                    _up)
+                                    _up, probe_iters=args.vn_probe_iters)
                             vn_u_probes[_key] = _up
                         else:
                             l_vn, gmax_w = geff_window_penalty(
