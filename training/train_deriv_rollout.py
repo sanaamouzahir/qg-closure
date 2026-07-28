@@ -415,7 +415,7 @@ def geff_window_penalty(rc: RootCtx, model, omega_stack, stride, vn_lambda,
 
 
 def jnn_window_penalty(rc, one_step, omega_stack, vn_lambda, device,
-                       u_probe, eps=None):
+                       u_probe, eps=None, probe_iters=1):
     """J_NN amplification penalty (2026-07-21, Test-A payoff): the amplification
     factor of the AUGMENTED scheme from the NETWORK'S OWN Jacobian (autodiff),
     replacing the frozen-i*sigma certificate that Test A proved BLIND (it read
@@ -450,6 +450,11 @@ def jnn_window_penalty(rc, one_step, omega_stack, vn_lambda, device,
     # J . u_probe via double backward; create_graph keeps the JVP in theta's graph
     w = torch.zeros_like(y, requires_grad=True)
     (g,) = torch.autograd.grad(y, x, grad_outputs=w, create_graph=True)   # J^T w
+    for _ in range(max(0, probe_iters - 1)):      # multi-apply refinement
+        (ju_r,) = torch.autograd.grad(g, w, grad_outputs=u_probe,
+                                      retain_graph=True)
+        Au_r = torch.cat([ju_r.detach()[None], u_probe[:-1]], 0)
+        u_probe = (Au_r / Au_r.norm().clamp_min(1e-30)).detach()
     (ju,) = torch.autograd.grad(g, w, grad_outputs=u_probe,
                                 create_graph=True)                        # J u_probe (Ny,Nx)
     Au = torch.cat([ju[None], u_probe[:-1]], 0)   # companion apply -> (S,Ny,Nx)
@@ -473,7 +478,7 @@ def jnn_window_penalty(rc, one_step, omega_stack, vn_lambda, device,
 
 
 def jnnmatch_window_penalty(rc, one_step_nn, one_step_anal, omega_stack,
-                            vn_lambda, device, u_probe):
+                            vn_lambda, device, u_probe, probe_iters=1):
     """Jacobian-ACTION matching to the analytic closure (Sanaa directive
     2026-07-28): the network approximates the LTE, and a zero-error network
     reproduces it exactly — so the Jacobian of the NN-augmented step must
@@ -508,6 +513,14 @@ def jnnmatch_window_penalty(rc, one_step_nn, one_step_anal, omega_stack,
     y = aug(one_step_nn, x)
     w = torch.zeros_like(y, requires_grad=True)
     (g,) = torch.autograd.grad(y, x, grad_outputs=w, create_graph=True)
+    # multi-apply probe refinement (queue item 2, GREEN): extra companion
+    # applies reuse the SAME g-graph — one cheap backward each — sharpening
+    # u toward the dominant eigendirection BEFORE the loss-carrying apply
+    for _ in range(max(0, probe_iters - 1)):
+        (ju_r,) = torch.autograd.grad(g, w, grad_outputs=u_probe,
+                                      retain_graph=True)
+        Au_r = torch.cat([ju_r.detach()[None], u_probe[:-1]], 0)
+        u_probe = (Au_r / Au_r.norm().clamp_min(1e-30)).detach()
     (ju_nn,) = torch.autograd.grad(g, w, grad_outputs=u_probe,
                                    create_graph=True)
     # analytic action, grad-free target at the SAME state and probe
