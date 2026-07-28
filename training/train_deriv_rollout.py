@@ -462,7 +462,7 @@ def jnn_window_penalty(rc, one_step, omega_stack, vn_lambda, device,
     # for ALL rho>target -- unlike a hard clamp, which zeroes the gradient on exactly
     # the most-unstable windows. rho clamped only as an inf-safety, far above physical.
     import math
-    _lrho = torch.log(rho.clamp(1e-30, 1e30))
+    _lrho = torch.log(rho.clamp(1e-30, 1e30))  # noqa: E501  (jnn hinge below)
     # VALIDITY MASK (mirrors the analytic cert's |dt*sigma|<=0.5): windows whose
     # amplification is past the frozen-linearization convergence radius are the
     # unlearnable past-DeltaT* states -- exclude them (detached mask -> zero
@@ -470,6 +470,63 @@ def jnn_window_penalty(rc, one_step, omega_stack, vn_lambda, device,
     _valid = (rho <= 50.0).to(rho.dtype).detach()
     loss = vn_lambda * _valid * torch.relu(_lrho - math.log(1.0 - eps)) ** 2
     return loss, float(rho.detach()), u_new
+
+
+def jnnmatch_window_penalty(rc, one_step_nn, one_step_anal, omega_stack,
+                            vn_lambda, device, u_probe):
+    """Jacobian-ACTION matching to the analytic closure (Sanaa directive
+    2026-07-28): the network approximates the LTE, and a zero-error network
+    reproduces it exactly — so the Jacobian of the NN-augmented step must
+    EQUAL the Jacobian of the analytically-closed (r3anal) step, at ANY
+    state. The analytically-closed scheme is STABLE at these coarse dts
+    (stability regions verified in theory), so pushing J_NN toward J_anal
+    pushes the augmented amplification factor to the analytic one — a
+    state-dependent, achievable-by-construction stability target, unlike
+    the fixed 0.98 hinge (which fights legitimate transient growth).
+
+    loss = vn_lambda * ||J_nn u - J_anal u||^2 / ||J_anal u||^2
+    along the persistent probe u (companion shift rows are identical by
+    construction, so matching the row-0 action is the whole difference).
+    J_anal u is GRAD-FREE (no theta in the analytic arm). The probe
+    power-iterates on the NN companion — the dominant direction of the
+    CURRENT network, where a spectral mismatch matters most right now.
+    Returns (loss, rho_nn, rho_anal, u_new); rho_anal is the per-window
+    amplification target for the no-pooling log."""
+    from qg.solver.opt.basis import to_physical
+    S = len(omega_stack)
+
+    def aug(one_step, om_stack):
+        om_list = [om_stack[k:k + 1] for k in range(S)]
+        qc, qm, Nc, Nm, om, ps = init_state(rc, om_list, device)
+        qh_new = one_step(qc, qm, Nc, Nm, om, ps)[0]
+        return to_physical(qh_new)[0]
+
+    x = torch.stack([o.reshape(rc.Ny, rc.Nx) for o in omega_stack],
+                    0).detach()
+    x.requires_grad_(True)
+    # NN action, theta-graph kept
+    y = aug(one_step_nn, x)
+    w = torch.zeros_like(y, requires_grad=True)
+    (g,) = torch.autograd.grad(y, x, grad_outputs=w, create_graph=True)
+    (ju_nn,) = torch.autograd.grad(g, w, grad_outputs=u_probe,
+                                   create_graph=True)
+    # analytic action, grad-free target at the SAME state and probe
+    xa = x.detach().requires_grad_(True)
+    ya = aug(one_step_anal, xa)
+    wa = torch.zeros_like(ya, requires_grad=True)
+    (ga,) = torch.autograd.grad(ya, xa, grad_outputs=wa, create_graph=True)
+    (ju_anal,) = torch.autograd.grad(ga, wa, grad_outputs=u_probe)
+    ju_anal = ju_anal.detach()
+
+    den = ju_anal.norm().clamp_min(1e-30)
+    loss = vn_lambda * ((ju_nn - ju_anal).norm() / den) ** 2
+    unorm = u_probe.norm().clamp_min(1e-30)
+    Au_nn = torch.cat([ju_nn.detach()[None], u_probe[:-1]], 0)
+    Au_an = torch.cat([ju_anal[None], u_probe[:-1]], 0)
+    rho_nn = float(Au_nn.norm() / unorm)
+    rho_anal = float(Au_an.norm() / unorm)
+    u_new = (Au_nn / Au_nn.norm().clamp_min(1e-30)).detach()
+    return loss, rho_nn, rho_anal, u_new
 
 
 def developed_stack(rc: RootCtx, one_step, omega_stack, n_steps, device):
@@ -1038,7 +1095,8 @@ def main():
                         "enstrophy hinge (legacy); 'analytic' = P1(a) "
                         "on-the-fly exact N-derivative supervision of the "
                         "rolled state (free_weight = its weight)")
-    p.add_argument('--vn-mode', choices=['analytic', 'jnn'], default='analytic',
+    p.add_argument('--vn-mode', choices=['analytic', 'jnn', 'jnnmatch'],
+                   default='analytic',
                    help='analytic = frozen-i*sigma certificate (assemble_geff, Test-A BLIND); jnn = the network Jacobian amplification via amortized power iteration (Test-A payoff 2026-07-21)')
     p.add_argument('--vn-lambda', type=float, default=0.0,
                    help="P1(b) von Neumann certificate penalty weight "
@@ -1200,6 +1258,15 @@ def main():
                                              dealias_nn=args.dealias_nn,
                                              nn_grad=True)
                 for rc in rcs for s in strides}
+    steppers_anal = None
+    if args.vn_mode == 'jnnmatch' and args.vn_lambda > 0.0:
+        # the Jacobian-matching TARGET: the analytically-closed (r3anal)
+        # stepper at the same (root, stride) — stable at these dts by the
+        # stability-region theory; grad-free (no theta anywhere in it)
+        steppers_anal = {(rc.member, s): make_stepper(
+            rc, s, model_rec, device, arm='r3anal',
+            dealias_nn=args.dealias_nn, nn_grad=False)
+            for rc in rcs for s in strides}
 
     schedule = parse_schedule(args.unroll_schedule, args.unroll_M, args.epochs)
     trainable = [q for q in model.parameters() if q.requires_grad]
@@ -1431,6 +1498,8 @@ def main():
         tot_stab, n_skip = 0.0, 0
         tot_anc, n_anc = 0.0, 0             # a-priori anchor (multi-objective)
         geff_maxes = []                     # P1(b) certificate histogram data
+        rho_rows = []                       # jnnmatch: PER-WINDOW rows (never
+        #                                     pooled — Sanaa standing rule)
         for c0 in range(0, len(samples), args.batch_size):
             chunk = samples[c0:c0 + args.batch_size]
             optim.zero_grad()
@@ -1458,17 +1527,30 @@ def main():
                             args.vn_developed_steps, device)
                         if dstack is not None:
                             vn_stacks.append(dstack)
-                    for vstk in vn_stacks:
-                        if args.vn_mode == 'jnn':
+                    for _vi, vstk in enumerate(vn_stacks):
+                        if args.vn_mode in ('jnn', 'jnnmatch'):
                             _key = (rc.member, s, len(vstk))
                             _up = vn_u_probes.get(_key)
                             if _up is None:
                                 _up = torch.randn(len(vstk), rc.Ny, rc.Nx,
                                                   dtype=torch.float64, device=device)
                                 _up = _up / _up.norm().clamp_min(1e-30)
-                            l_vn, gmax_w, _up = jnn_window_penalty(
-                                rc, steppers[(rc.member, s)], vstk,
-                                args.vn_lambda / len(vn_stacks), device, _up)
+                            if args.vn_mode == 'jnnmatch':
+                                l_vn, gmax_w, _ranal, _up = \
+                                    jnnmatch_window_penalty(
+                                        rc, steppers[(rc.member, s)],
+                                        steppers_anal[(rc.member, s)], vstk,
+                                        args.vn_lambda / len(vn_stacks),
+                                        device, _up)
+                                rho_rows.append(
+                                    (ep, rc.member, s,
+                                     'ic' if _vi == 0 else 'dev',
+                                     gmax_w, _ranal, float(l_vn.detach())))
+                            else:
+                                l_vn, gmax_w, _up = jnn_window_penalty(
+                                    rc, steppers[(rc.member, s)], vstk,
+                                    args.vn_lambda / len(vn_stacks), device,
+                                    _up)
                             vn_u_probes[_key] = _up
                         else:
                             l_vn, gmax_w = geff_window_penalty(
@@ -1624,7 +1706,19 @@ def main():
             with open(run_dir / 'geff_hist.csv', 'a') as gf:
                 gf.write(f"{ep},{gm.size},{gm.mean():.6f},"
                          f"{np.percentile(gm, 95):.6f},{gm.max():.6f}\n")
-            _vlbl = "J_NN rho" if args.vn_mode == "jnn" else "|G_eff|"
+            if rho_rows:
+                # per-window, per-(member, stride, stack) log — the ONLY
+                # legitimate rho record (no pooled scalars drive decisions)
+                new = not (run_dir / 'rho_by_window.csv').exists()
+                with open(run_dir / 'rho_by_window.csv', 'a') as rf_:
+                    if new:
+                        rf_.write('ep,member,stride,stack,rho_nn,rho_anal,'
+                                  'match_loss\n')
+                    for row in rho_rows:
+                        rf_.write(','.join(str(v) for v in row) + '\n')
+            _vlbl = ("J_NN rho" if args.vn_mode == "jnn"
+                     else "J match rho_nn" if args.vn_mode == "jnnmatch"
+                     else "|G_eff|")
             print(f"[ep {ep:03d}] {_vlbl} max-per-window: mean {gm.mean():.4f} "
                   f"p95 {np.percentile(gm, 95):.4f} max {gm.max():.4f} "
                   f"(target <= {1.0 - wc.EPS_MARGIN})")
