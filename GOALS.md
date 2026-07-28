@@ -6,7 +6,7 @@ never apply them (I32 hard limit).
 
 ---
 
-## GOAL-001 — δR temporal closure: jointly stable and accurate (OPEN — criterion/budget PROPOSED, awaiting Sanaa ratification)
+## GOAL-001 — δR temporal closure: jointly stable and accurate (OPEN — RATIFIED by Sanaa 2026-07-28, incl. tier split and the ranked queue's YELLOW designs)
 
 **One sentence:** the w31-lineage δR closure achieves, in every one of the 41
 (member, ΔT) cells of the S=7 sweep pool, an augmented-scheme amplification
@@ -26,11 +26,11 @@ as the stability-region theory guarantees is achievable.
    ΔT ∈ {5.0e-3, 1.0e-2, 1.5e-2}.
 Evidence pack = the four tables + the winning arm's config/ckpt + campaign log.
 
-**Budget (proposed):** 500 GPU-h total (≈12 training arms at ~35 GPU-h + ~80
+**Budget (ratified):** 500 GPU-h total (≈12 training arms at ~35 GPU-h + ~80
 GPU-h diagnostics); calendar ceiling 3 weeks from ratification; max 2
 concurrent training arms + diagnostics.
 
-**Authority tiers (proposed):**
+**Authority tiers (ratified):**
 - GREEN (auto-launch): single-change arms warm-started from the accuracy
   champion with λ_vn ∈ [1, 30], anchor ∈ [0.4, 4.0] (proportional rule I31),
   vn-developed-steps ∈ [0, 30], loss-mode changes within the existing trainer

@@ -82,3 +82,10 @@ Built: trainer mode `jnnmatch` + launcher (wiener e1af85c); fires on recovery.
 6. [YELLOW, sketch] per-shell spectral-radius matching (match |Ĵ| shell-wise,
    not just along one probe) — if single-probe matching converges but rolled
    stability still fails.
+
+## Ruling (2026-07-28, binding state per I32): Sanaa ratified ALL
+Criterion (4 per-cell gates), budget (500 GPU-h / 3 wk / 2 arms), tier split,
+and the ranked queue as presented — including pre-approval of the two YELLOW
+designs (W2 --nddot-depth override; per-shell spectral matching): they may
+launch WITHOUT re-queuing when ranked up, FD-accuracy trade-off table due with
+the W2 verdict. Loop armed.
