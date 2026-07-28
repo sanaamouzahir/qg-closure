@@ -103,6 +103,22 @@ def main():
         kmag = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
         shell = np.minimum(kmag.astype(np.int64), nsh)
         S_pp = np.zeros(nsh + 1); S_tt = np.zeros(nsh + 1); S_pt = np.zeros(nsh + 1)
+        S_pp_raw = np.zeros(nsh + 1)   # A1: UNMASKED pred spectrum (kept —
+        #                                the online solver receives the haze)
+
+        # A1 (Sanaa order 2026-07-27): dead pixel = |truth| < 1e-3 * member
+        # WAKE rms (truth never exactly 0 in float). The PREDICTION is zeroed
+        # there before spectra + Murphy so the plots are not polluted by the
+        # NN's far-field haze; truth untouched. PLOTTING/diagnostic choice
+        # only — never applied to online predictions, training or eval tables.
+        _s2 = _n = 0.0
+        for fi in frames:
+            U_ = _f(r.U_snap[fi])
+            tw = r.pi[fi][wake_m].astype(np.float64) * (r.D ** 2 / U_ ** 2)
+            _s2 += float((tw ** 2).sum()); _n += tw.size
+        wake_rms = float(np.sqrt(_s2 / max(_n, 1)))
+        dead_thr = 1.0e-3 * wake_rms
+        dead_fracs = []
 
         for fi in frames:
             x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl = \
@@ -116,11 +132,18 @@ def main():
                     reg_pl[None].to(args.device) if reg_pl is not None else None
                 )[0].cpu().numpy().astype(np.float64)
             t = y.numpy().astype(np.float64)
+            dead = np.abs(t) < dead_thr
+            dead_fracs.append(float(dead.mean()))
+            pred_m = np.where(dead, 0.0, pred)     # A1 masked pair (t untouched)
             for key, sel in (('near', near_m), ('wake', wake_m)):
-                per_frame[key].append(murphy(pred[sel], t[sel]))
-            P = np.fft.fft2(pred); T = np.fft.fft2(t)
+                per_frame[key].append(murphy(pred_m[sel], t[sel]))
+            P = np.fft.fft2(pred_m); T = np.fft.fft2(t)
+            Praw = np.fft.fft2(pred)
             S_pp += np.bincount(shell.ravel(), weights=np.abs(P.ravel()) ** 2,
                                 minlength=nsh + 1)
+            S_pp_raw += np.bincount(shell.ravel(),
+                                    weights=np.abs(Praw.ravel()) ** 2,
+                                    minlength=nsh + 1)
             S_tt += np.bincount(shell.ravel(), weights=np.abs(T.ravel()) ** 2,
                                 minlength=nsh + 1)
             S_pt += np.bincount(shell.ravel(),
@@ -140,13 +163,17 @@ def main():
             rows.append({'member': r.name, 'region': key, **med,
                          'share_bias': med['bias2'] / tot,
                          'share_amp': med['amp'] / tot,
-                         'share_shape': med['shape'] / tot})
+                         'share_shape': med['shape'] / tot,
+                         'dead_thr': dead_thr,
+                         'dead_frac': float(np.mean(dead_fracs))})
 
         with np.errstate(invalid='ignore', divide='ignore'):
             amp_k = np.sqrt(S_pp / S_tt)
             coh_k = S_pt / np.sqrt(S_pp * S_tt)
+        dead_frac = float(np.mean(dead_fracs))
         np.savez(outdir / f'spectral_{r.name}.npz', amp_ratio_k=amp_k,
-                 coherence_k=coh_k, S_pp=S_pp, S_tt=S_tt, S_pt=S_pt)
+                 coherence_k=coh_k, S_pp=S_pp, S_tt=S_tt, S_pt=S_pt,
+                 S_pp_raw=S_pp_raw, dead_thr=dead_thr, dead_frac=dead_frac)
 
         fig, axs = plt.subplots(1, 3, figsize=(16, 4.4))
         ax = axs[0]
@@ -160,7 +187,12 @@ def main():
         ax = axs[1]
         k = np.arange(nsh + 1)
         ax.loglog(k[1:], S_tt[1:] / len(frames), 'k-', label=r'$E_{truth}(k)$')
-        ax.loglog(k[1:], S_pp[1:] / len(frames), 'r--', label=r'$E_{pred}(k)$')
+        ax.loglog(k[1:], S_pp[1:] / len(frames), 'r--',
+                  label=r'$E_{pred}(k)$ [dead-px masked]')
+        # A1: unmasked curve KEPT — the online solver receives the haze, so
+        # the raw low-k curve remains the honest guard
+        ax.loglog(k[1:], S_pp_raw[1:] / len(frames), 'r:', alpha=0.6,
+                  label=r'$E_{pred}(k)$ unmasked')
         ax.set_xlabel('k shell'); ax.legend(fontsize=8); ax.grid(alpha=0.3)
         ax.set_title('spectra (pooled frames)', fontsize=9)
         ax = axs[2]
@@ -170,19 +202,24 @@ def main():
         ax.set_ylim(-0.1, 1.5); ax.set_xlabel('k shell')
         ax.legend(fontsize=8); ax.grid(alpha=0.3)
         ax.set_title('per-scale: shape vs amplitude', fontsize=9)
-        fig.suptitle(f'{r.name}  shape-vs-amplitude  {run_name}', fontsize=11)
+        fig.suptitle(
+            f'{r.name}  shape-vs-amplitude  {run_name}  [dead-px masked: '
+            f'|truth|<{dead_thr:.2e} ({100 * dead_frac:.0f}% of px)]',
+            fontsize=10)
         fig.tight_layout()
         fig.savefig(outdir / f'shape_amplitude_{r.name}.png', dpi=140)
         plt.close(fig)
 
     cols = ['member', 'region', 'rho', 'amp_ratio', 'share_shape', 'share_amp',
-            'share_bias', 'mse']
+            'share_bias', 'mse', 'dead_thr', 'dead_frac']
     with open(outdir / 'shape_amplitude.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction='ignore')
         w.writeheader()
         for row in rows:
             w.writerow(row)
-    lines.append(f'{run_name} — shape vs amplitude ({args.split}; medians over frames)')
+    lines.append(f'{run_name} — shape vs amplitude ({args.split}; medians '
+                 f'over frames) [dead-px masked pred: |truth| < 1e-3 * wake '
+                 f'rms per member; unmasked spectrum kept in panels/npz]')
     lines.append(f"{'member':<14}{'region':<7}{'rho':>7}{'amp_ratio':>11}"
                  f"{'shape%':>8}{'amp%':>7}{'bias%':>7}")
     for row in rows:

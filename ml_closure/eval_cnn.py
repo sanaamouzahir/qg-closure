@@ -87,6 +87,27 @@ def ylp75_taper(field, lo=0.70, hi=0.80):
     return np.fft.ifft(F * g[:, None], axis=0).real
 
 
+def iso_taper(field, lo=0.85, hi=0.95):
+    """A2 (Sanaa order 2026-07-27): mild ISOTROPIC cosine taper on the last
+    radial shells — gain 1 below lo*k_Nyquist, 0 above hi*k_Nyquist. Kills the
+    prediction's grid-scale spectral uptick, which SURVIVES ylp75 because that
+    taper is k_y-only (pile-up risk online: Stoffer/Maulik failure mode).
+    Post-processing only — never applied to targets or training. The removed
+    TRUTH energy fraction is measured and printed per member exactly like the
+    ylp75 line (must be << 1)."""
+    Ny, Nx = field.shape
+    fy = np.abs(np.fft.fftfreq(Ny) * Ny) / (Ny / 2.0)
+    fx = np.abs(np.fft.fftfreq(Nx) * Nx) / (Nx / 2.0)
+    km = np.sqrt(fy[:, None] ** 2 + fx[None, :] ** 2)
+    g = np.where(km <= lo, 1.0,
+                 np.where(km >= hi, 0.0,
+                          0.5 * (1.0 + np.cos(np.pi * (km - lo) / (hi - lo)))))
+    return np.fft.ifft2(np.fft.fft2(field) * g).real
+
+
+PRED_FILTERS = {'ylp75': ylp75_taper, 'iso': iso_taper}
+
+
 def main():
     ap = argparse.ArgumentParser(description="per-member eval of a CNN-only ckpt")
     ap.add_argument('--ckpt', required=True)
@@ -97,13 +118,17 @@ def main():
                     help='default results/<geometry>/<run-name>/evaluation')
     ap.add_argument('--eval-split-D', type=float, default=None)
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
-    ap.add_argument('--pred-filter', default='none', choices=['none', 'ylp75'],
-                    help='apply the target-variant ky-taper to the PREDICTION '
-                         '(ylp75: cosine taper 0.70-0.80 kNyquist in y, the '
-                         'same gain the target build used, applied globally). '
-                         'The truth is untouched; the taper-removed truth '
-                         'energy fraction is measured and printed per member '
-                         'to confirm the truth already lacks that band.')
+    ap.add_argument('--pred-filter', default='none',
+                    choices=['none', 'ylp75', 'iso', 'ylp75+iso'],
+                    help='filters applied to the PREDICTION (the truth targets '
+                         'already carry the build-time filter). ylp75: the '
+                         'target-variant ky cosine taper 0.70-0.80 kNyquist; '
+                         'iso: isotropic last-shell taper 0.85-0.95 kNyquist '
+                         '(A2 2026-07-27, kills the grid-scale uptick that '
+                         'survives the ky-only ylp75). Composable with "+". '
+                         'Each filter\'s removed-TRUTH-energy fraction is '
+                         'printed per member (must be << 1, the proof the '
+                         'comparison space is clean).')
     ap.add_argument('--rel-floor', type=float, default=1.0e-2,
                     help='|truth| below this (Pi* units): the error-%% map '
                          'shows 0 there (no divide-by-tiny blow-ups; Sanaa '
@@ -157,6 +182,7 @@ def main():
         frames_by_run.setdefault(ri, []).append(fi)
 
     rows = []
+    nt_by_member = {}            # A3: member -> (net mean, net/rms_truth)
     for ri, frames in sorted(frames_by_run.items()):
         r = runs[ri]
         near_m = r.valid & (r.sdf <= split_D * r.D)
@@ -176,7 +202,10 @@ def main():
         rel = {'near': [], 'far': [], 'wake': []}
         small = {'near': 0, 'far': 0, 'wake': 0}
         panel = None
-        tt_num = tt_den = 0.0        # taper-removed truth energy (diagnostic)
+        filt_names = ([] if args.pred_filter == 'none'
+                      else args.pred_filter.split('+'))
+        tt = {fn: [0.0, 0.0] for fn in filt_names}   # per-filter truth loss
+        nt_frames = []               # A3: per-frame net transfer <pred>-<truth>
         mid_fi = frames[len(frames) // 2]
         for fi in frames:
             x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl = \
@@ -191,12 +220,19 @@ def main():
                     reg_pl[None].to(args.device) if reg_pl is not None else None
                 )[0].cpu().numpy().astype(np.float64)
             y = y.numpy().astype(np.float64)
-            if args.pred_filter == 'ylp75':
-                ty = ylp75_taper(y)
-                tt_num += float(((y - ty) ** 2).sum())
-                tt_den += float((y ** 2).sum())
-                pred = ylp75_taper(pred)
+            for fn in filt_names:
+                f = PRED_FILTERS[fn]
+                ty = f(y)
+                tt[fn][0] += float(((y - ty) ** 2).sum())
+                tt[fn][1] += float((y ** 2).sum())
+                pred = f(pred)
             err = pred - y
+            # A3 (Sanaa 2026-07-27): net transfer <pred>-<truth> over the
+            # valid domain, per frame — MEASURED only; the zero-mean/low-k
+            # projection stays OFF until ruled on (Ross et al. 2023: nonzero
+            # mean forcing destabilizes online runs).
+            nt_frames.append((int(fi), float(r.times[fi]),
+                              float(pred[r.valid].mean() - y[r.valid].mean())))
             for key, sel in (('all', r.valid), ('near', near_m),
                              ('far', far_m), ('wake', wake_m)):
                 e, yy = err[sel], y[sel]
@@ -218,10 +254,21 @@ def main():
                                  for fi in frames])
             small[key] = float((tv < 1.0e-3 * rms_y).mean())
 
-        if args.pred_filter == 'ylp75':
-            print(f'[filter] {r.name}: global ylp75 taper removes '
-                  f'{tt_num / max(tt_den, 1e-300):.3e} of TRUTH energy '
+        for fn in filt_names:
+            print(f'[filter] {r.name}: global {fn} taper removes '
+                  f'{tt[fn][0] / max(tt[fn][1], 1e-300):.3e} of TRUTH energy '
                   f'(must be <<1 for a clean comparison; pred was tapered)')
+        nt = np.array([v for _, _, v in nt_frames])
+        print(f'[net-transfer] {r.name}: <pred>-<truth> mean {nt.mean():+.3e} '
+              f'median {np.median(nt):+.3e} max|.| {np.abs(nt).max():.3e} '
+              f'(/rms_truth: {nt.mean() / max(rms_y, 1e-300):+.3e})')
+        nt_by_member[r.name] = (float(nt.mean()),
+                                float(nt.mean() / max(rms_y, 1e-300)))
+        with open(outdir / f'net_transfer_{r.name}.csv', 'w', newline='') as f:
+            wnt = csv.writer(f)
+            wnt.writerow(['frame', 't', 'net_transfer', 'net_over_rms_truth'])
+            for fi_, t_, v_ in nt_frames:
+                wnt.writerow([fi_, t_, v_, v_ / max(rms_y, 1e-300)])
         stamp = _stamp(r, siblings)
         mdir = outdir / _dirname(r, siblings)
         mdir.mkdir(parents=True, exist_ok=True)
@@ -306,11 +353,16 @@ def main():
 
     # ---- table + mail ----------------------------------------------------- #
     cols = ['member', 'region', 'n_pixels', 'rmse', 'r2', 'rel_median',
-            'rel_p90', 'frac_rel_nonfinite', 'frac_truth_lt_1e3rms']
+            'rel_p90', 'frac_rel_nonfinite', 'frac_truth_lt_1e3rms',
+            'net_transfer_mean', 'net_transfer_over_rms']
     with open(outdir / 'metrics_by_member.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
         for row in rows:
+            if row['region'] == 'all' and row['member'] in nt_by_member:
+                row = dict(row,
+                           net_transfer_mean=nt_by_member[row['member']][0],
+                           net_transfer_over_rms=nt_by_member[row['member']][1])
             w.writerow({c: row.get(c, '') for c in cols})
     lines = [f'{run_name} — per-member eval ({args.split} split, '
              f'near/far at {split_D}D)', '']

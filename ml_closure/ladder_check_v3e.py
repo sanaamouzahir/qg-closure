@@ -39,8 +39,12 @@ def best_val(run_dir):
 
 
 def wake_r2(geometry, run_name):
-    p = (HERE / 'results' / GEOM[geometry] / run_name /
-         'evaluation_predfilter_ylp75' / 'metrics_by_member.csv')
+    # ladder suite evals use ylp75+iso (A2 2026-07-27); plain ylp75 accepted
+    # as fallback for pre-A2 artifacts
+    base = HERE / 'results' / GEOM[geometry] / run_name
+    p = base / 'evaluation_predfilter_ylp75+iso' / 'metrics_by_member.csv'
+    if not p.exists():
+        p = base / 'evaluation_predfilter_ylp75' / 'metrics_by_member.csv'
     if not p.exists():
         sys.exit(f"HOLD: eval artifact {p} missing")
     out = {}
