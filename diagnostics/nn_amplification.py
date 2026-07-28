@@ -116,7 +116,7 @@ from rollout_timed_pareto import (                                  # noqa: E402
 # --------------------------------------------------------------------------- #
 def build_stepper(arm, omega_stack, psi_stack, Delta_T, derivative, L_hat,
                   F_hat, device, model, input_fields, dealias_nn,
-                  closure_apply='folded'):
+                  closure_apply='folded', freeze_sigma=False):
     """Return the EXACT rollout_aposteriori `one_step` for `arm`, with the
     model run WITH autograd (nn_grad=True). return_stepper skips the arm loop
     and hands back only the step closure -- the validated scheme itself."""
@@ -124,6 +124,7 @@ def build_stepper(arm, omega_stack, psi_stack, Delta_T, derivative, L_hat,
                    derivative, L_hat, F_hat, device, model=model,
                    input_fields=input_fields, dealias_nn=dealias_nn,
                    closure_apply=closure_apply, nn_grad=True,
+                   freeze_sigma=freeze_sigma,
                    return_stepper=True)
 
 
@@ -420,7 +421,7 @@ def unit_checks(steppers, aug_steps, base_stack, ic_om, derivative, L_hat,
           flush=True)
     u3_rows = []
     prev = None
-    for eps in (1e-3, 1e-4, 1e-5):
+    for eps in (1e-3, 1e-4, 1e-5, 1e-6, 1e-7):
         e = eps * scale
         with torch.no_grad():
             fd = (aug_steps['closure'](base_stack.detach() + e * v)
@@ -450,9 +451,16 @@ def unit_checks(steppers, aug_steps, base_stack, ic_om, derivative, L_hat,
     r_bare = power_iterate(op_bare, n_iter=args.n_iter, device=device)
     d1 = abs(r_bare['rho'] - vn)
     p1 = d1 < args.u1_tol
-    print(f'  U1 bare operator: rho_power={r_bare["rho"]:.6f} vs '
-          f'analytic vN={vn:.6f}  |diff|={d1:.3e}  (CFL={cfl:.3f} '
-          f'u_rms={urms:.3f})  -> {"PASS" if p1 else "FAIL"}', flush=True)
+    if getattr(args, 'u1_informational', False):
+        print(f'  U1 bare operator: rho_power={r_bare["rho"]:.6f} vs '
+              f'analytic vN={vn:.6f}  |diff|={d1:.3e}  (CFL={cfl:.3f} '
+              f'u_rms={urms:.3f})  -> INFORMATIONAL (not gated; coarse-dt '
+              f'gap = shell-coupled advection physics)', flush=True)
+        p1 = True
+    else:
+        print(f'  U1 bare operator: rho_power={r_bare["rho"]:.6f} vs '
+              f'analytic vN={vn:.6f}  |diff|={d1:.3e}  (CFL={cfl:.3f} '
+              f'u_rms={urms:.3f})  -> {"PASS" if p1 else "FAIL"}', flush=True)
     print(f'      NOTE: the power-iter bare operator carries the FULL '
           f'advection Jacobian (shell-coupled/non-normal); the vN reference '
           f'freezes advection to i*sigma. A small gap is expected physics.',
@@ -515,6 +523,17 @@ def main():
                         'frozen-advection vN operator (see U1 note).')
     p.add_argument('--nn-float64', action=argparse.BooleanOptionalAction,
                    default=True)
+    p.add_argument('--u1-informational', action='store_true',
+                   help='report U1 (bare power-rho vs frozen-vN) without '
+                        'gating on it (Sanaa 2026-07-27: at coarse dt the '
+                        'power iteration sees the full shell-coupled '
+                        'advection Jacobian, so bare-rho > vN is PHYSICS, '
+                        'not harness failure; U0/U2/U3/U4 still gate)')
+    p.add_argument('--freeze-sigma', action='store_true',
+                   help='freeze the cond sigma-hat context at the base state '
+                        '(frozen-conditioning linearization; localizes the U3 '
+                        'FD-JVP gap to the live conditioning pathway, whose '
+                        'arcsin de-bias is near-singular on saturated shells)')
     p.add_argument('--unit-checks-only', action='store_true',
                    help='run U0..U4 and EXIT (gate); no rho reported')
     p.add_argument('--device', type=str, default='cpu')
@@ -583,7 +602,8 @@ def main():
                                ('bare', 'bare')):
         st = build_stepper(real_arm, ic_om, ic_ps, Delta_T, derivative, L_hat,
                            F_hat, device, model, input_fields, args.dealias_nn,
-                           closure_apply=args.closure_apply)
+                           closure_apply=args.closure_apply,
+                           freeze_sigma=args.freeze_sigma)
         steppers[arm_name] = st
         aug_steps[arm_name] = make_aug_step(st, derivative, F_hat, S)
 
