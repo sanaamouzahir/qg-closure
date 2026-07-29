@@ -22,6 +22,16 @@ cd "$M"
 ARMS="none true_closure"
 [ "${R3:-0}" = "1" ] && ARMS="none true_closure nn_closure"
 
+# ORDER F: fDNS force extraction + F3 health certificate (mandatory on the
+# const member BEFORE any cross-arm comparison) — one job per submit,
+# all.q (diagnostics never on GPU)
+qsub -q all.q -N "roFdns" -j y -cwd -V \
+  -o "logs/force_fdns_${MEMBER}_$STAMP.\$JOB_ID.log" \
+  scripts/sge/piff_tool_job.sh force_extraction.py \
+  --run-dir "$RUN_DIR" --ckpt "$CKPT" --t-lo 30.0 \
+  --outdir "reports/force_fdns_${MEMBER}_$STAMP" >/dev/null
+echo "fDNS force extraction submitted (F3 certificate gate)"
+
 for T0 in $ICS; do
   HOLD_IDS=""            # per-IC holds (reviewer note 9)
   for ARM in $ARMS; do
@@ -37,6 +47,14 @@ for T0 in $ICS; do
       -o "logs/${RN}_digest.\$JOB_ID.log" -b y \
       python diagnostics_digest_relay.py "$OD" 2>/dev/null || true
     echo "submitted $RN job $JID"
+    # ORDER F per-arm force extraction (held on the arm; arm eta from the
+    # rollout's coarse config — same run_dir config, coarse dt via
+    # eta_from_config)
+    qsub -q all.q -N "roF$JID" -hold_jid "$JID" -j y -cwd -V \
+      -o "logs/force_${RN}.\$JOB_ID.log" \
+      scripts/sge/piff_tool_job.sh force_extraction.py \
+      --run-dir "$RUN_DIR" --ckpt "$CKPT" --rollout-dir "$OD" \
+      --outdir "reports/force_${RN}" >/dev/null
   done
   if [ "${R3:-0}" = "1" ]; then
     T=${T0/./p}

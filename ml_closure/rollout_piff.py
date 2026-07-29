@@ -158,6 +158,12 @@ def main():
         sys.exit(f"domain length mismatch: solver Lx={Lx_solver} vs "
                  f"dataset Nx*dx={Lx_data}")
     valid_t = torch.from_numpy(r.valid).to(dev)
+    # ORDER F: per-step body integrals INT chi*u dA (term1 numerator; term2
+    # = its d/dt, both assembled post-hoc by force_extraction.py). chi = the
+    # member's filtered obstacle weight — same body definition as the fDNS
+    # extraction, one code path (F4).
+    chi_t = torch.from_numpy(r.chi_obs.astype(np.float64)).to(dev)
+    dA = float(r.dx * r.dy)
     # metrics support = r.valid (closure-reviewer HIGH F1): body interior,
     # sponge and the upstream reflection strip are excluded from the
     # trajectory error and correlation — same support as rollout_metrics,
@@ -203,7 +209,7 @@ def main():
     pw = csv.writer(prog)
     pw.writerow(['step', 't', 'wall_ms', 'energy', 'enstrophy',
                  'mean_raw', 'mean_filt', 'transfer_raw', 'transfer_filt',
-                 'traj_rel_l2', 'corr'])
+                 'traj_rel_l2', 'corr', 'int_chi_u', 'int_chi_v'])
     step_ms = []
     if dev.type == 'cuda':
         torch.cuda.reset_peak_memory_stats()
@@ -242,6 +248,10 @@ def main():
 
         b = forcing.budget if forcing is not None else {}
         omp = to_physical(state.qh)[0]
+        up = to_physical(state.uh)[0].double()
+        vp = to_physical(state.vh)[0].double()
+        icu = float((chi_t * up).sum() * dA)      # ORDER F body integrals
+        icv = float((chi_t * vp).sum() * dA)
         E = float((omp ** 2).mean())          # enstrophy proxy (resolved)
         ph = solver.derivative.inv_laplacian * state.qh
         En = float((to_physical(ph)[0] * (-omp)).mean())   # energy proxy
@@ -276,7 +286,7 @@ def main():
                      f"{E:.6e}",
                      b.get('mean_raw', ''), b.get('mean_filt', ''),
                      b.get('transfer_raw', ''), b.get('transfer_filt', ''),
-                     traj, corr])
+                     traj, corr, f"{icu:.9e}", f"{icv:.9e}"])
     prog.close()
 
     # ---- artifacts + summary --------------------------------------------- #

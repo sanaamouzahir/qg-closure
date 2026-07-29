@@ -196,6 +196,35 @@ class ClosureForcing:
                        if gain is not None else None)
         self.lowk_k1, self.lowk_k2 = float(lowk_k1), float(lowk_k2)
 
+        # LAP-CHANNEL CONSISTENCY one-off check (Sanaa order 2026-07-28):
+        # the rollout lap input is the 5-point FD stencil (training parity —
+        # the stencil version IS the feature; the recorded lap_scale/log1p
+        # are applied inside model.features_in). Document the FD-vs-spectral
+        # correlation on one frame so the choice is on record as deliberate.
+        self.lap_check = None
+        if mode == 'nn_closure' and self.model.use_lap_input:
+            fi = int(np.argmin(np.abs(
+                r.times - _f(self.conf['data']['t_val_lo']))))
+            om = r.omega[fi].astype(np.float64)
+            fd = np.abs(
+                (np.roll(om, -1, 1) + np.roll(om, 1, 1) - 2 * om)
+                / (r.dx * r.dx)
+                + (np.roll(om, -1, 0) + np.roll(om, 1, 0) - 2 * om)
+                / (r.dy * r.dy))
+            ky = 2 * np.pi * np.fft.fftfreq(r.Ny, d=r.dy)
+            kx = 2 * np.pi * np.fft.fftfreq(r.Nx, d=r.dx)
+            k2 = ky[:, None] ** 2 + kx[None, :] ** 2
+            sp = np.abs(np.fft.ifft2(-k2 * np.fft.fft2(om)).real)
+            cc = float(np.corrcoef(fd.ravel(), sp.ravel())[0, 1])
+            rat = float(np.median(sp[fd > np.percentile(fd, 90)]
+                                  / fd[fd > np.percentile(fd, 90)]))
+            self.lap_check = {'frame': fi, 'corr_fd_vs_spectral': cc,
+                              'spectral_over_fd_median_top10pct': rat,
+                              'used': 'FD 5-point stencil (training parity)'}
+            print(f"[lap-check] FD vs spectral |lap|: corr {cc:.4f}, "
+                  f"spectral/FD (top-10% pixels) {rat:.3f} — FD stencil is "
+                  f"the feature (deliberate, on record)")
+
     # ------------------------------------------------------------------ #
     def manifest(self):
         m = {'mode': self.mode, 'member': self.r.name,
@@ -203,7 +232,11 @@ class ClosureForcing:
              'lowk_k1': self.lowk_k1, 'lowk_k2': self.lowk_k2,
              'h2_gate': self.h2, 'dealias_bypass': True,
              'valid_masked': True, 'schedule_interp': 'linear-in-t',
-             'true_series_interp': 'linear-in-t'}
+             'true_series_interp': 'linear-in-t',
+             'lap_channel': 'FD 5-point stencil, training parity '
+                            '(log1p/lap_scale applied in features_in from '
+                            'the ckpt buffer)',
+             'lap_fd_vs_spectral_check': self.lap_check}
         if self.model is not None:
             m['sigma_loc_provenance'] = {
                 'sig_rms_shape': list(self.model.sig_rms.shape),

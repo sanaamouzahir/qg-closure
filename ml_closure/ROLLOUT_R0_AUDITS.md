@@ -103,3 +103,36 @@ supports for the inflow bc.
 R2 (truth injection) fires on cluster recovery AFTER the v3r retrain lands;
 R3 only after the R2 verdict — the submit script enforces the phasing
 (NN arms locked behind R3=1).
+
+## ORDER F (2026-07-28) — force extraction, implemented 2026-07-29
+
+- F1 in `force_extraction.py`: F = (rho/eta) INT chi(u-u_s) dA + rho d/dt
+  INT chi u dA; eta = pde.penalty * dt of the PRODUCING run (matches
+  obstacle.py's `eta = op.params.penalty * op.dt` exactly; for rollout arms
+  the arm manifest's actual dt wins). chi = the stored filtered obstacle
+  weight — the identical body definition on fDNS and arms, ONE code path.
+  Term 2 is computed (centered FD of the stored integral); `--term2-check`
+  reports term2/term1 on FPC-ou; both terms stored separately always.
+- Rollout arms log INT chi*u dA, INT chi*v dA PER STEP (progress.csv
+  int_chi_u/int_chi_v — two masked sums, negligible cost); fDNS uses the
+  stored u,v frames. Extraction assembled post-hoc by the same module.
+- F2: C = 2F/(rho U(t)^2 D), instantaneous U(t) (linear interp, == Pi*
+  convention); dimensional F(t) always stored alongside.
+- F3: C_L-at-f_s / C_D-at-2f_s certificate (periodogram peaks, PASS/FAIL +
+  spectra png); submit chain fires the fDNS extraction on every submit —
+  the certificate exists before any cross-arm read.
+- F4: 2x consecutive 40-cycle windows (stated in cycles), Cd mean + Cl'
+  rms, St from the C_L peak; >3% window disagreement -> LENGTHEN warning
+  (Lehmkuhl); too-short records warned UNQUALIFIED. Modulated members:
+  forces.csv time series is the deliverable, every scalar labeled.
+- F5: impulse form implemented behind --impulse-check; v1 carries NO
+  Noca boundary-flux corrections (stated on output) — indicative only.
+- RECONCILIATION FLAG: the historical Cd/Cl series (scalars.npz read by
+  upstream_effect_on_forces.py) came from cluster-side solve-time code not
+  in the local tree. On recovery: diff it against force_extraction.py and
+  converge to one implementation.
+- LAP-CHANNEL CONSISTENCY (order appendix): rollout lap = the 5-point FD
+  stencil with the ckpt's recorded lap_scale/log1p (applied in
+  features_in) — never spectral. One-off FD-vs-spectral correlation check
+  runs at forcing init on one frame; result recorded in the run manifest
+  (lap_fd_vs_spectral_check) so the choice is on record as deliberate.
