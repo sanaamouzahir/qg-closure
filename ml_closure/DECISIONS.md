@@ -12,3 +12,38 @@ scripts/sge/submit_mean_prediction_diag.sh; QG_DIGEST_RUN start/fail hook in pif
 maps + top-K extreme events [WHERE], k*RMSE + percentile counts + tail SS-shares [HOW MANY],
 activity split quiet/mid/active/near-zero [zero-padding check], Re-constant nan explanation).
 G4: 1 blocker (log hexbin on zeros) fixed + 2 LOW hardened. digest_writer autostash fix.
+
+## 2026-07-29 | Sanaa ruling | REGION-RELATIVE sigma_loc binning (supersedes the sdf-binned v3r rows):
+each region row of the (3 x 24) profile is binned on its OWN normalized coordinate — body
+KEEPS wall-normal clip(sdf,0,2D)/2D (its physical coordinate, per ruling); formation =
+(x_rel-1.5)/4.5 streamwise; rest = periodic streamwise arc 6D -> -1.5D. Bin width =
+region_length/24, so pixels always aggregate with a region_length/24 neighborhood of their
+own regime — consistent normalization under the non-stationary ensemble (formation length
+moves with Re(t)). Cross-region aggregation remains impossible; per-row fill/floor kept.
+Partition CONFIRMED [-1.5, 1.5, 6.0]. One sigma field per geometry (pooled across modulation
+members + train times; per-frame U(t)^2 nondim precedes pooling). Implementation: static sigc
+plane in dataset_piff; sigma_loc(x, reg, sigc) — ONE path for loss/eval/GP; sig_coord_ver
+buffer refuses pre-2026-07-29 region ckpts; v3->v3r warm-grow carries fresh edges (review F1).
+SUPERSEDES the queued sdf-binned v3r arms: on recovery they are killed and v3r restarts from
+the v3 champions with the new profile. Commits c6252fb + b8f3761.
+
+## 2026-07-29 | Sanaa order 2026-07-28 | REGION-SEAM GUARD: sigma_loc is continuous along each
+row's coordinate but discontinuous across region borders (O(1) jump multiplying the physical
+prediction; soft risk — the indicators let the net pre-cancel). (1) MANDATORY first v3r eval:
+border overlays on all field panels + centerline/off-body transects (seam_transects_*.png,
+in eval_cnn). (2) IF a seam shows: partition-of-unity cosine blending, width ~ bin width.
+(3) HARD consistency rule: the SAME (possibly blended) field in training loss, eval
+un-standardization, online — hard-in-loss + blended-at-application = bias ring, refuse.
+(4) blend width/weights recorded in ckpt manifest (sigma_blend_px, currently 0 = hard).
+
+## 2026-07-29 | ORDER H (Sanaa 2026-07-28) | HAZE HANDLING (supersedes "low-k projection stays
+OFF"): the loss-invisible ~1e-2 smooth background (sigma_loc makes it ~free in standardized
+space) is removed by POST-PROCESSING, never a training change. H1 = A1 (dead-px-masked
+spectra, unmasked companion kept). H2 per-member gates BEFORE H3 goes live: |<Pi_truth>|/
+wake_rms (decides whether k=0 joins the kill band, threshold 1e-3) + truth-energy fraction
+k<=k2 (bounds the cost; both printed + in filter_provenance_<member>.json). H3 lowk_taper:
+gain 0 for k<=6, cosine to 12, composable --pred-filter stage; removed truth- AND
+pred-energy fractions printed (pred ~O(1%) = the haze). H4 hard rules: full chain before ANY
+physical-space diagnostic and before the solver online; training filter-free; A3 net
+transfer on RAW and FILTERED (delta = measured haze injection, paper number); chain + params
+in every eval dir. Ladder suite + ladder_check adopt ylp75+iso+lowk. Commit c6252fb.
