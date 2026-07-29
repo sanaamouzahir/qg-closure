@@ -22,7 +22,7 @@ WHERE ANSWERS LIVE (read these before searching anything else):
 HOW TO REACH SANAA — the pending-mail relay (your ONLY channel to her):
 1. Write a file to /gdata/projects/ml_scope/Closure_modeling/QG-closure/reporting/pending_mail/
    named <topic>_<date>.mail with the exact format:
-       To: sanaamz@mit.edu
+       To: <maintainer email — see repo owner>
        Subject: [QG][LIAISON] <short answer-first subject>
        <blank line>
        <body>

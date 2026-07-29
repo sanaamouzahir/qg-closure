@@ -331,10 +331,10 @@ I21 EXECUTION MODEL: LOCAL AGENTS, SSH SUBMISSION.
         priority. Violating this is a RED-tier incident.
     (c) Cluster interaction is NON-INTERACTIVE ssh only, one bounded
         command per call, from the local agent:
-            ssh mseas "<cd> && git pull --rebase && qsub ..."
-            ssh mseas "qstat -u sanaamz"
-            ssh mseas "tail -n 40 <log>" | "grep -n <pattern> <log>"
-            scp mseas:<artifact> ./tmp/
+            ssh <cluster-frontend> "<cd> && git pull --rebase && qsub ..."
+            ssh <cluster-frontend> "qstat -u $USER"
+            ssh <cluster-frontend> "tail -n 40 <log>" | "grep -n <pattern> <log>"
+            scp <cluster-frontend>:<artifact> ./tmp/
         The canonical submission sequence is: PULL -> qsub(job) ->
         qsub(monitor, -hold_jid) -> report job ids. Nothing else.
     (d) Interactive cluster sessions (qlogin) are ephemeral and
@@ -411,7 +411,7 @@ I25 SESSION-OPEN PROTOCOL (how judgment catches up).
     Every local agent session begins with, in order:
       1. git pull
       2. read reports/*/status.md for all runs marked active
-      3. ssh mseas "qstat -u sanaamz"
+      3. ssh <cluster-frontend> "qstat -u $USER"
       4. reconcile: any verdict != OK, or any job in the digest that
          qstat says is gone -> that is the session's first agenda item,
          before anything Sanaa asks for.
@@ -464,9 +464,9 @@ I21 EXECUTION MODEL -- TWO MODES.
     (a) DAY MODE (default; see I26 for hours): ALL agents run on Sanaa's
         local station. No agent process on the cluster, at any nice level.
         Cluster interaction is non-interactive ssh only, per I21(c):
-            ssh mseas "<cd> && git pull --rebase && qsub ..."
-            ssh mseas "qstat -u sanaamz"
-            ssh mseas "tail -n 40 <log>"   |   scp mseas:<artifact> ./tmp/
+            ssh <cluster-frontend> "<cd> && git pull --rebase && qsub ..."
+            ssh <cluster-frontend> "qstat -u $USER"
+            ssh <cluster-frontend> "tail -n 40 <log>"   |   scp <cluster-frontend>:<artifact> ./tmp/
         Canonical submission: PULL -> qsub(job) -> qsub(monitor,
         -hold_jid) -> report job ids.
     (b) NIGHT MODE: agents MAY run cluster-resident (front end), subject
@@ -482,7 +482,7 @@ I26 MODE RULES.
         the clock until revoked.
     (b) LOAD VETO (overrides the clock, always): before launching ANY
         cluster-resident session, check
-            ssh mseas "uptime; who | wc -l"
+            ssh <cluster-frontend> "uptime; who | wc -l"
         If 1-min load average > 2.0 OR interactive users > 4, DAY MODE
         applies regardless of hour. Re-check before each new session, not
         once per night.
