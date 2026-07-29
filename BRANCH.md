@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Cost side of the temporal-closure trade: how many time lags does the closure actually need? S=7 is expensive at inference (7 lags in the rollout buffer, 14 input channels, I/O), but most of its value is believed to concentrate in the second-derivative accuracy jump. Hypothesis: a smaller S — or a **non-contiguous lag pattern** — retains nearly all of the S=7 accuracy on the second-derivative channel at substantially lower memory/I/O cost.
+Cost axis of the temporal-closure trade-off: determine how many time lags the closure requires. S=7 is expensive at inference (7 lags in the rollout buffer, 14 input channels, I/O), but most of its value is believed to concentrate in the second-derivative accuracy jump. Hypothesis: a smaller S — or a **non-contiguous lag pattern** — retains nearly all of the S=7 accuracy on the second-derivative channel at substantially lower memory/I/O cost.
 
 ## Formulation / variant vs main
 
@@ -19,4 +19,4 @@ No model change; a data/config sweep on main's trainer:
 ## Relation to main
 
 - Consumes main's deep builds and slicer verbatim; produces a cost/accuracy curve that would inform the production S choice on main (and the rollout buffer size of any deployed closure).
-- Independent of the other temporal branches' hypotheses (cost axis, not estimator-optimality axis) — cheap to revive at any time since it needs no new simulation.
+- Independent of the other temporal branches' hypotheses (cost axis, not estimator-optimality axis) — can be revived at low cost since it requires no new simulation.
