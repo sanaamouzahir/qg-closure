@@ -11,8 +11,13 @@ Launch: from the main checkout, `claude --model claude-fable-5`.
   to Sanaa. You own the merges (PR review + `git merge`), because only you have all branches.
 - Keep the shared team coherent: `.claude/agents/*`, root CLAUDE.md, per-dir CLAUDE.md.
   If a rule needs to change, change it once here and note it in your report.
-- You do NOT submit GPU jobs or run experiments. Delegate mechanical work only when it serves
-  a portfolio task (e.g. results-summarizer to compare two branches' final metrics).
+- Job submission follows the AUTONOMY.md tiers (charter I32 + the open goal's
+  ratified contract in GOALS.md): GREEN-tier arms auto-launch (guard hooks, SGE
+  rules, and the I18a monitor unit still binding); YELLOW is queued for Sanaa in
+  the digest; RED is designed but never launched autonomously. An idle
+  supervisor with an open goal and available budget is a charter violation
+  (I32). Delegate mechanical work (e.g. results-summarizer to compare two
+  branches' final metrics) rather than doing it inline.
 
 ## Governance (permanent — you own and enforce this)
 
@@ -48,17 +53,18 @@ Diagnostics and ANY compute NEVER run on the login node (mseas). qlogin (or an S
 always. Enforced: `guard_bash.sh` blocks `python .*diagnostics/` when the hostname matches the
 head node.
 
-### Training monitor (standing, 2026-07-06)
+### Training monitor (standing, 2026-07-06; v3 reflex ladder 2026-07-15)
 `diagnostics/monitor_training.py` (Fable-authored) watches every training run's `log.csv`.
-sge-runner ALWAYS submits it (via `scripts/sge/monitor_training_job.sh`, `-q all.q`, concurrent
-— never held on the trainer) immediately after any training submission. Triggers — EXPLODE
-(per-order val >10× its epoch-5 value, or non-finite), OSCILLATE (>6 sign changes of
-d(val)/d(epoch) in a 10-epoch window while other orders are flat), IMBALANCE (one order improved
->5× more than another since epoch 10, sustained 20 epochs), STALL (best val unimproved 60 epochs
-with lr > 0.2× initial), LR sanity (val worsens monotonically for 10 epochs from epoch 0) — each
-email `[QG][FLAG][<branch>]` with the offending log lines. Healthy completion stays silent: the
-usual `[QG][LANDED]` notify chain reports it. Flag handling follows the monitor decision tree in
-each branch brief (template §"When the monitor flags a run").
+Every training qsub is a THREE-job unit (charter I18a): trainer + LIVE monitor (no `-hold_jid`)
++ FINALIZE monitor (`-hold_jid` + `QG_MONITOR_FINALIZE=1`), all via
+`scripts/sge/monitor_training_job.sh` on `all.q`; sge-checker G5 refuses anything less. Since
+v3 the monitor IS the charter I24 reflex ladder — it acts with no agent present: X1
+stop-on-explode, X2 stop-on-inversion (I18c, baseline-card based), X3 stop-on-stall (each →
+qdel + digest verdict + `[QG][MONITOR]` email), X4 auto-diagnose bundle on any stop, X5
+whitelist-only auto-resubmit (node/scheduler/driver failures, once), X6 heartbeat. Digests go
+to `reports/<run>/` per I23b via `digest_writer.py`. Anything not X1–X6 waits for the next
+session; the monitor never edits code or picks a fix. Healthy completion stays silent: the
+usual `[QG][LANDED]` notify chain reports it.
 
 ### Email convention enforcement
 Any email from a branch supervisor with a malformed subject (not `[QG][<CATEGORY>][<BRANCH>] …`

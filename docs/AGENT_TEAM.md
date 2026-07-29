@@ -12,7 +12,7 @@
 - **Subagents are the shared team** in `.claude/agents/` — committed once, inherited by every
   branch. Supervisors delegate to them; they report up, never to you directly.
 
-## The six subagents
+## The seven subagents
 | Agent | Model | You'd invoke it for |
 |---|---|---|
 | sge-runner | Sonnet | "submit the b25 ensemble and chain the post-pipeline + email" |
@@ -21,6 +21,7 @@
 | results-summarizer | Sonnet | "give me the verdict on last night's run" |
 | closure-reviewer | Opus 4.8 | "review the diff I just made in training/" |
 | physics-sanity | Opus 4.8 | "this val looks too low — is it real?" |
+| liaison | Opus 4.8 | fast factual answers from ledgers/configs/logs, emailed to you via the relay while the main agent digs (hired 2026-07-14 under the hiring rule below) |
 
 ## Governance (permanent — set by the global supervisor)
 **Model hierarchy (fixed, never improvised):** Global supervisor = Fable 5 (`claude-fable-5`), one,
@@ -44,11 +45,14 @@ reviews → Fable emails `[QG][FLAG][GLOBAL]` to Sanaa → merge only on her OK.
 **qlogin rule (hard, 2026-07-06):** diagnostics and any compute never run on the login node —
 qlogin or an SGE job first, always. The guard hook blocks `python .*diagnostics/` on the head node.
 
-**Training monitor (2026-07-06):** sge-runner ALWAYS chains `diagnostics/monitor_training.py`
-(via `scripts/sge/monitor_training_job.sh`, concurrent `all.q` job) after any training submission.
-It emails `[QG][FLAG][<branch>]` with offending log lines on EXPLODE / OSCILLATE / IMBALANCE /
-STALL / LR-sanity; healthy completion stays silent (`[QG][LANDED]` comes from the usual chain).
-Flag handling follows the decision tree in every branch brief.
+**Training monitor (2026-07-06; v3 reflex ladder 2026-07-15):** every training submission is a
+THREE-job unit (charter I18a: trainer + LIVE + FINALIZE monitor via
+`scripts/sge/monitor_training_job.sh`, `all.q`; sge-checker G5 refuses less). The monitor
+carries the charter I24 reflex ladder and acts agent-free: X1 stop-on-explode / X2
+stop-on-inversion / X3 stop-on-stall (qdel + digest verdict + `[QG][MONITOR]` email), X4
+auto-diagnose bundle, X5 whitelist-only auto-resubmit, X6 heartbeat. Digests are pushed to
+`reports/<run>/` (I23b). Healthy completion stays silent (`[QG][LANDED]` comes from the usual
+chain); anything not X1–X6 waits for the next session.
 
 **Email convention enforcement:** malformed subjects (not `[QG][<CATEGORY>][<BRANCH>] …` with a
 verbatim category code) are flagged in the next weekly `DIGEST` under "Convention violations",
@@ -74,8 +78,11 @@ The supervisor decomposes and delegates. You approve the yellow/red actions.
 
 ## Controlling autonomy — three layers (weakest to strongest)
 1. **CLAUDE.md (advisory).** Physics rules, conventions. The agent *should* follow; not enforced.
-2. **permissions (`.claude/settings.json`).** `ask` before `qsub`, `git push`, `rm -rf`; `deny`
-   force-push and hard-reset. This is where you set "propose vs act."
+2. **permissions (`.claude/settings.json`).** Per charter I13 (edit autonomy) the committed
+   settings `allow` un-prompted: Edit/Write, `python`, `git add`/`git commit`, `git push` to
+   `exp/*` branches, and the SGE verbs (`qsub`, `qdel`, `qstat`, `qlogin`) — the protections
+   are the gates, ledgers, and hooks, not permission prompts. `deny` covers `git push` to
+   `main` (also hook-blocked) and `rm -rf`. This is where you set "propose vs act."
 3. **hooks (`.claude/hooks/guard_bash.sh`) — HARDCODED, cannot be talked around.** Blocks the
    forbidden SGE flags (`ibamd.q`, `h_vmem`), any push to `main`, float32 in closure commands,
    and `python .*diagnostics/` on the head node (qlogin rule).
