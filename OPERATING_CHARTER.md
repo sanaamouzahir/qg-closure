@@ -556,3 +556,50 @@ If a DAY-MODE ssh workflow repeatedly proves too slow for a recurring
 task (many round-trips for one decision), that is a ratchet item: propose
 either a batched ssh helper script (one call, many reads) or moving that
 task class to NIGHT MODE. Do not silently violate DAY MODE to go faster.
+# CHARTER AMENDMENT v1.6 (landed 2026-07-28 -- codifies the already-cited I28-I32)
+
+Provenance: I28-I31 were promoted from IDEAS.md LESSONS L-04..L-07 (the
+ratchet working as designed) and I32 was ratified as AUTONOMY.md, but the
+invariant numbers were never written into this file -- the lessons->
+invariant hop dangled. This section closes it. I31 had additionally been
+double-booked (IDEAS.md used it for session identity, GOALS.md for the
+proportional-anchor rule); resolved here as I31a/I31b, and the citing
+files updated in the same change. No new policy.
+
+## 3. INVARIANTS -- v1.6 additions
+
+I28 EVIDENCE PACKS. Self-reported "done" is never terminal for a
+    deliverable. Completion claims ship with an evidence pack: diff stat,
+    compile/gate proof, claims-vs-source table as applicable. (From
+    LESSONS L-04.)
+
+I29 PRE-REGISTERED PLANS. A written plan with expected evidence and abort
+    criteria precedes any qsub/training launch. The full IDEAS.md
+    assessment protocol (claim, prior art, tri-objective, expected
+    evidence, cost, kill condition) is this invariant's long form: an
+    idea that cannot state its kill condition is not launched. (From
+    LESSONS L-05.)
+
+I30 NO SILENT ERRORS. Every error closes its session as FIXED or as
+    FLAGGED-to-handoff; a silent unresolved error is a charter violation.
+    (From LESSONS L-06; docs/INCIDENT_LOG.md is the register.)
+
+I31a SESSION IDENTITY. Every session opens by stating its model and role
+    (global supervisor / branch supervisor / subagent) and refuses
+    tasking on a mismatch. (From LESSONS L-07, the
+    direct-Opus-as-supervisor incident. Formerly cited as "I31" in
+    IDEAS.md.)
+
+I31b PROPORTIONAL TRUST-ANCHOR. Any stability/penalty escalation
+    (vn-lambda or analog) requires a proportional trust-anchor
+    escalation in the same change, per the tri-objective law in root
+    CLAUDE.md (Sanaa, 2026-07-23). (Formerly cited as "proportional rule
+    I31" in GOALS.md.)
+
+I32 GOAL-DRIVEN RESEARCH LOOP. The lab's standing state is that every
+    open goal has live experiments against it; an idle supervisor with an
+    open goal and available budget is a charter violation, same class as
+    I30. Full text: AUTONOMY.md (the loop) + GOALS.md (the goal
+    contracts) -- both are part of this charter by reference; their hard
+    limits (GREEN-only auto-launch, budget ceilings, no goal
+    self-modification, same-day escalation) bind as invariants.

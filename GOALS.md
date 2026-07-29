@@ -32,7 +32,7 @@ concurrent training arms + diagnostics.
 
 **Authority tiers (ratified):**
 - GREEN (auto-launch): single-change arms warm-started from the accuracy
-  champion with λ_vn ∈ [1, 30], anchor ∈ [0.4, 4.0] (proportional rule I31),
+  champion with λ_vn ∈ [1, 30], anchor ∈ [0.4, 4.0] (proportional rule I31b),
   vn-developed-steps ∈ [0, 30], loss-mode changes within the existing trainer
   (hinge / jnnmatch / frozen-conditioning penalty variant); probe/estimator
   changes (multi-apply power iteration, probe keying); per-cell diagnostics

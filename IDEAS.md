@@ -134,7 +134,9 @@ playbook is executable, not aspirational. Examples now in force:
 - **L-06** Every error closes the session as FIXED or FLAGGED-to-handoff;
   silent unresolved errors are a charter violation. → I30.
 - **L-07** Session identity check at open: state model + role; refuse tasking
-  on mismatch. → I31. (From the direct-Opus-as-supervisor incident.)
+  on mismatch. → I31a (charter v1.6; the number I31 was double-booked with the
+  proportional-anchor rule, now I31b). (From the direct-Opus-as-supervisor
+  incident.)
 - **L-08** Citations ship with the exact passage to verify; claims about
   others' work ship with their justification; unverified items are flagged,
   never smoothed over. → claims-audit protocol (CLAIMS_AUDIT.md).
