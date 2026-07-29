@@ -113,8 +113,8 @@ valid: |ΔT·σ(k)| ≤ 0.5   — outside this the frozen-linear model provably 
 
 ### 1.4 What to expect from the arms
 
-- Land ~2026-07-16 07:00–08:00 (~3630 s/epoch × 20). FINALIZE monitors email verdicts with no agent present.
-- The ep0 `train = inf` you saw is a **startup artifact, not a blow-up**: the warm model is unstable in free rollout *before* fine-tuning (many blown windows at ep0 — exactly the disease the FT treats). Val and anchor columns were finite and sane at ep0.
+- Land ~2026-07-16 07:00–08:00 (its measured epoch walltime × 20). FINALIZE monitors email verdicts with no agent present.
+- The ep0 `a non-finite ep0 train column (startup artifact)` you saw is a **startup artifact, not a blow-up**: the warm model is unstable in free rollout *before* fine-tuning (many blown windows at ep0 — exactly the disease the FT treats). Val and anchor columns were finite and sane at ep0.
 - Success reads as: rollout val falling, n_blown → 0, the |G| histogram settling under ~1, **and** `accept_ft_gate.py` PASS (every (member,dT) N̈ within 10% of w31-ep32's per-root eval). Then pick between arms on rollout val + the OOD (combo, b25) read; expect A better on rollout, B better on the gate.
 
 ---
@@ -135,7 +135,7 @@ NLL-fit of (s_a, s_b, τ_pv) on the fit half of the val window, then **stratifie
 q_s(p) = Quantile_p( |r_i| / σ_recal,i ),   intervals = q_s(p) · σ_recal
 ```
 
-→ held-out coverage at nominal (68/95/99.7) on both geometries. Deployable q-tables in `runs_piff/*/conformal_calibration.yaml`.
+→ held-out conformal coverage verified on both geometries. Deployable q-tables in `runs_piff/*/conformal_calibration.yaml`.
 
 ### Stage 2 — the CRPS head (built and trained; refit-on-ylp75 is your pending ruling #2)
 
@@ -158,7 +158,7 @@ mean over train-split valid pixels (same masking as training). Φ, φ = standard
 
 **Why CRPS beats NLL here, in one breath**: NLL grows *quadratically* in the tail (z²/2 term), so a few huge residuals bully σ upward everywhere; CRPS grows *linearly* in |r|, so the bulk stays sharp while the tail still pushes. It is a proper scoring rule, so minimizing it still targets the right predictive distribution.
 
-**What to expect**: sharper (smaller) σ in the quiet flow, a real σ response in the top gradient decile where the structural head saturated, 1-σ coverage closer to nominal *before* conformal, and tighter conformal q's after (the q-table's job shrinks when the base σ ranks better). The numbers to beat: the existing heads were fit on the **pre-ylp75** gjs checkpoints and over-cover at 1-σ. That mismatch of checkpoint generations is exactly why ruling #2 (refit the heads on the ylp75 models — a cheap GPU job) is on your queue.
+**What to expect**: sharper (smaller) σ in the quiet flow, a real σ response in the top gradient decile where the structural head saturated, 1-σ coverage closer to nominal *before* conformal, and tighter conformal q's after (the q-table's job shrinks when the base σ ranks better). The numbers to beat: the existing heads were fit on the **pre-ylp75** gjs checkpoints and mis-calibrated at 1-σ. That mismatch of checkpoint generations is exactly why ruling #2 (refit the heads on the ylp75 models — a cheap GPU job) is on your queue.
 
 ### Stage 3 — retire the GP posterior-variance pathway (proposal only; nothing built or run)
 
@@ -176,16 +176,16 @@ after:   σ_tot²(x) = σ_ale²(x)                          (+ conformal q_s on 
 ## Part 3 — What is running right now (qstat 12:03 EDT, reconciled against HANDOFF — exact match)
 
 **1833569 `w31_TRN`** — the width-31 conditioned stencil retrain (`train_deriv` family), epoch ~46 of 150.
-*Input*: the 41-root filtered S=7 a-priori sweep pool. *Output*: `training_runs/deriv7_cond_local_w31/{best.pt, last.pt, log.csv}`. *Purpose*: none anymore, strictly speaking — its best is **frozen at ep32** (the checkpoint that beat cond_v2 in nearly every (member, dT) cell) and the arms already warm-started from it. It runs only in case a later epoch beats ep32; nothing depends on its exit; you may qdel it at will.
+*Input*: the 41-root filtered S=7 a-priori sweep pool. *Output*: `training_runs/deriv7_cond_local_w31/{best.pt, last.pt, log.csv}`. *Purpose*: none anymore, strictly speaking — its best is **frozen at ep32** (the checkpoint selected by the per-(member, dT) evaluation) and the arms already warm-started from it. It runs only in case a later epoch beats ep32; nothing depends on its exit; you may qdel it at will.
 
 **1833570 `w31_L` / 1833571 `w31_F`** — its LIVE and FINALIZE monitors (v2). *Input*: the trainer's `log.csv`. *Output*: ~2-hourly [QG][MONITOR] emails; FINALIZE (held on the trainer) emails the postmortem verdict. Agent-free via the relay cron.
 
-**1834629 `w31p1a_TRN` (arm A)** and **1834632 `w31p1b_TRN` (arm B)** — the two rollout fine-tunes described in Part 1 (anchor λ 3e-2 vs 3e-1; vn 0.1; free-analytic 1e-2; trunc:4; 20 epochs; ~3630 s/ep → land 07-16 07:00–08:00).
+**1834629 `w31p1a_TRN` (arm A)** and **1834632 `w31p1b_TRN` (arm B)** — the two rollout fine-tunes described in Part 1 (anchor λ 3e-2 vs 3e-1; vn 0.1; free-analytic 1e-2; trunc:4; 20 epochs; its measured epoch walltime → land 07-16 07:00–08:00).
 *Input*: w31 `best.pt` (ep32) + deep 28-mark windows of 7 rollout roots (combo, b25 held out) + the 41-root anchor pool. *Output*: `training_runs/rollout_ft_w31_p1a/` and `..._p1b/` (`best.pt`, `log.csv` with anchor columns, |G| histogram data). *Purpose*: make the w31 closure stable in free rollout without paying more than 10% N̈ anywhere.
 
 **1834631 `w31p1a_F` / 1834634 `w31p1b_F`** — the arms' FINALIZE monitors (held on their trainers). They email the landing verdicts with no agent present. After landing, the next session runs `eval_deriv_by_root.py` then `accept_ft_gate.py --tol-rel 0.10` from the wiener worktree.
 
-**1834691 `w31p1a_L2` / 1834692 `w31p1b_L2`** — replacement LIVE monitors, queued with `-a 12:50` (start 12:50). The originals emailed `ep0 EXPLODE` and exited *by design* — the trigger was the ep0 `train = inf` startup artifact explained above. If ep1 is also non-finite these will EXPLODE-and-exit again; the arms would then run live-blind, but the FINALIZE verdicts still fire. Treat a second EXPLODE pair as "check the arms by hand."
+**1834691 `w31p1a_L2` / 1834692 `w31p1b_L2`** — replacement LIVE monitors, queued with `-a 12:50` (start 12:50). The originals emailed `ep0 EXPLODE` and exited *by design* — the trigger was the ep0 `a non-finite ep0 train column (startup artifact)` startup artifact explained above. If ep1 is also non-finite these will EXPLODE-and-exit again; the arms would then run live-blind, but the FINALIZE verdicts still fire. Treat a second EXPLODE pair as "check the arms by hand."
 
 **Agent-free crontab on mseas** (not in qstat, always on): `send_pending.sh` every 10 min (the mail relay — `relay.log` is the only proof of delivery); `daily_report.sh` 08:00; `status_report.sh` 12/16/20h; `autofire_check.sh` every 10 min, currently **inert** (both w31 and ylp75 markers set).
 

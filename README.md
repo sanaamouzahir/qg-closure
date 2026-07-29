@@ -31,7 +31,7 @@ Flow scenarios: forced and decaying β-plane turbulence, and penalized-obstacle 
 A linear-multistep step at coarse ΔT differs from the fine-step reference by a defect whose leading structure is the scheme's local truncation error. For AB2–CN2,
 
 $$
-\tau \;=\; -\tfrac{h^{3}}{12} R_3 \;-\; \tfrac{h^{4}}{24} R_4 \;-\; \cdots,
+\tau \;=\; -\frac{h^{3}}{12} R_3 \;-\; \frac{h^{4}}{24} R_4 \;-\; \cdots,
 \qquad
 R_3 \;=\; L^{3}\omega + L^{2}N + L\dot N - 5\ddot N ,
 $$
@@ -41,7 +41,7 @@ so the closure needs the **time-derivatives of the nonlinear term**, $\dot N, \d
 **Stability is trained, not hoped for.** Writing one closed step as a map on the state history $H_n$, linear stability is governed by the spectral radius of the companion Jacobian $A = \partial \Phi/\partial H$ — a generalized von Neumann amplification factor, evaluated matrix-free by power iteration through the *network's own* Jacobian. Because a zero-error network reproduces the truncation-error correction exactly, its augmented-step Jacobian must equal that of the analytically-closed scheme — which is provably stable at the target step sizes. This yields a Jacobian-matching training term,
 
 $$
-\mathcal{L}_{\text{stab}}
+\mathcal{L}_{\text{match}}
 \;=\;
 \lambda\;
 \frac{\lVert J_{\mathrm{NN}}\,u \;-\; J_{\mathrm{anal}}\,u \rVert^{2}}
@@ -52,7 +52,7 @@ along power-iterated probe directions $u$, evaluated at both true and self-gener
 
 ### Track 2 — spatial closure (Π): subgrid-scale forcing with uncertainty
 
-Filtering the vorticity equation to a coarse grid leaves an unclosed subgrid forcing $\Pi$ — the residual of the filtered advection. The model learns the nondimensionalized forcing $\Pi^{*} = \Pi\, D^{2}/U(t)^{2}$ from filtered fields:
+Filtering the vorticity equation to a coarse grid leaves an unclosed subgrid forcing $\Pi$ (written $\Pi_{FF}$ in the branch documentation) — the residual of the filtered advection. The model learns the nondimensionalized forcing $\Pi^{*} = \Pi\, D^{2}/U(t)^{2}$ from filtered fields:
 
 $$
 \hat\Pi^{*}
@@ -61,7 +61,7 @@ $$
 f_{\theta}\!\big(\bar\omega^{*},\,\bar u^{*},\,\bar v^{*},\,\mathrm{sdf}^{*},\,|\nabla^{2}\bar\omega|^{*},\,\bar\psi^{*};\;\zeta,\dot\zeta\big),
 $$
 
-a compact convolutional network (receptive field sized to the measured locality of the $\Pi$–$\bar\omega$ relation) FiLM-conditioned on the instantaneous Reynolds state $\zeta$ and its rate $\dot\zeta$, with a frozen physically-structured standardization $\sigma_{\text{loc}}$ — the training-set r.m.s. of $\Pi^{*}$ resolved by wall distance and by streamwise flow region (body / formation / developed wake), so that near-wall, transitional and wake physics each carry their own scale in the loss.
+a compact convolutional network (receptive field sized to the measured locality of the $\Pi$–$\bar\omega$ relation) FiLM-conditioned on the instantaneous Reynolds state $\zeta$ and its rate $\dot\zeta$, with a frozen physically-structured standardization $\sigma_{\text{loc}}$ — the training-set r.m.s. of $\Pi^{*}$ resolved by wall distance and by streamwise flow region (body / formation / rest of the domain), so that near-wall, transitional and wake physics each carry their own scale in the loss.
 
 **Where the uncertainty lives.** The irreducible part of $\Pi$ is modeled by a sparse variational Gaussian process on the standardized residual,
 
@@ -86,7 +86,7 @@ The project operates as an **autonomous agent lab** — this is its standing met
 
 - **Goals are contracts.** [`GOALS.md`](GOALS.md) states each open research goal with a falsifiable completion criterion, a compute budget, and an authority tier; [`AUTONOMY.md`](AUTONOMY.md) is the charter amendment under which a supervisor agent keeps live experiments running against every open goal — generating candidate ideas, pre-registering kill conditions, ranking by information per compute-hour, launching within its authority, and killing arms whose kill conditions trip.
 - **A supervised hierarchy executes.** A supervisor plans; specialist subagents submit and monitor cluster jobs, review code with fresh eyes, audit submissions against hard queue rules, and post-process results ([`docs/AGENT_TEAM.md`](docs/AGENT_TEAM.md)). Risk tiers gate what may launch autonomously ([`OPERATING_CHARTER.md`](OPERATING_CHARTER.md)).
-- **Everything is logged; lessons become law.** Every run writes a digest; every campaign keeps a log ([`campaigns/`](campaigns/)); every resolved failure gets an incident entry, and recurring failure classes are promoted into binding rules in the operating playbook ([`CLAUDE.md`](CLAUDE.md), [`docs/LAB_DOCTRINE.md`](docs/)). Decisions and their rationale live in [`DECISIONS.md`](DECISIONS.md).
+- **Everything is logged; lessons become law.** Every run writes a digest; every campaign keeps a log ([`campaigns/`](campaigns/)); every resolved failure gets an incident entry, and recurring failure classes are promoted into binding rules in the operating playbook ([`CLAUDE.md`](CLAUDE.md), [`docs/LAB_DOCTRINE.md`](docs/LAB_DOCTRINE.md)). Decisions and their rationale live in [`DECISIONS.md`](DECISIONS.md).
 
 A cold reader can trace the loop end-to-end: objective in → supervisor plans → subagents execute → runs logged → lessons codified.
 
@@ -103,7 +103,7 @@ A cold reader can trace the loop end-to-end: objective in → supervisor plans �
 | `scripts/sge/` | Cluster submission chains (simulations, training, evaluation ladders) |
 | `campaigns/`, `GOALS.md`, `AUTONOMY.md` | The autonomous-lab layer: goal contracts and campaign logs |
 | `docs/` | Lab doctrine, agent-team design, incident log, reading notes |
-| `legacy/`, `solver_patches/` | Archived earlier iterations; solver port queue |
+| `legacy/`, `staging/`, `solver_patches/`, `vendor_patches/` | Archived iterations; WIP; solver port queue + vendored solver deltas |
 | `external/` | `qg-simple` pseudo-spectral solver (fork, as submodule) |
 
 ## Quick start
