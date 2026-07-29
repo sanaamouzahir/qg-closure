@@ -2,7 +2,7 @@
 
 **Machine-learned temporal and spatial closures for coarse simulations of two-dimensional quasi-geostrophic turbulence with uncertainty quantification.**
 
-Coarse simulations are cheap and wrong; fine simulations are right and unaffordable. This repository develops data-driven **closure models** that make coarse simulations of under-resolved quasi-geostrophic and β-plane flows behave like high resolution ones: a *temporal* closure that lets a coarse time-stepper take large steps with fine-step accuracy and stability, and a *spatial* closure that supplies the subgrid-scale forcing a coarse grid cannot resolve — the latter with calibrated, Gaussian-process-based uncertainty on every prediction. It is PhD research (MIT MSEAS, Mechanical Engineering + CCSE), developed end-to-end by an autonomous multi-agent research lab documented in this repo.
+This repository develops data-driven closure models for under-resolved simulations of two-dimensional quasi-geostrophic and β-plane turbulence, along two axes of coarse-graining. The *temporal* closure corrects the local truncation error of a coarse-timestep IMEX linear-multistep integrator toward its fine-step reference, recovering the reference scheme's accuracy and linear stability at a multiple of the stability-limited step size. The *spatial* closure models the subgrid-scale forcing induced by spatial filtering of the vorticity equation in obstacle-laden, non-stationary flows, with pointwise predictive uncertainty from a sparse variational Gaussian process, calibrated by conformal methods. PhD research (MIT MSEAS, Mechanical Engineering + CCSE), developed end-to-end by an autonomous multi-agent research lab documented in this repository.
 
 ## The mathematics
 
@@ -38,7 +38,7 @@ $$
 
 so the closure needs the **time-derivatives of the nonlinear term**, $\dot N, \ddot N, \dddot N$, which obey an exact chain rule through the flow map (e.g. $\dot N = -J(\dot\psi,\omega) - J(\psi,\dot\omega)$). The model is a *learned discretization*: frozen high-order time-finite-difference stencils over a short state history, learnable spatial-derivative stencils, and a physics-initialized bilinear mixing layer; everything that is exactly known (the powers of $\hat L$, including the nonlocal β term) is applied analytically at inference and never learned. An exact error analysis of this estimator reduces training to a Wiener filtering problem and *derives* how the learned stencils should be conditioned on a measurable per-shell decorrelation rate.
 
-**Stability is trained, not hoped for.** Writing one step of the corrected scheme as a map on the state history $H_n$, linear stability is governed by the spectral radius of the companion Jacobian $A = \partial \Phi/\partial H$ — a generalized von Neumann amplification factor, evaluated matrix-free by power iteration through the *network's own* Jacobian. Because a zero-error network reproduces the truncation-error correction exactly, its augmented-step Jacobian must equal that of the analytically corrected scheme — which is provably stable at the target step sizes. This yields a Jacobian-matching training term,
+**Linear stability of the augmented scheme.** Writing one step of the corrected scheme as a map on the state history $H_n$, linear stability is governed by the spectral radius of the companion Jacobian $A = \partial \Phi/\partial H$ — a generalized von Neumann amplification factor, evaluated matrix-free by power iteration through the *network's own* Jacobian. Because a zero-error network reproduces the truncation-error correction exactly, its augmented-step Jacobian must equal that of the analytically corrected scheme — which is provably stable at the target step sizes. This yields a Jacobian-matching training term,
 
 $$
 \mathcal{L}_{\mathrm{match}} = \lambda \frac{\| J_{\mathrm{NN}} u - J_{\mathrm{anal}} u \|^{2}}{\| J_{\mathrm{anal}} u \|^{2}}
@@ -74,13 +74,13 @@ with an RBF-ARD kernel over the CNN's per-pixel features augmented by $(\zeta, \
 
 ## How this research runs
 
-The project operates as an **autonomous agent lab** — this is its standing method, not tooling trivia:
+The project operates as an autonomous agent lab:
 
 - **Goals are contracts.** [`GOALS.md`](GOALS.md) states each open research goal with a falsifiable completion criterion, a compute budget, and an authority tier; [`AUTONOMY.md`](AUTONOMY.md) is the charter amendment under which a supervisor agent keeps live experiments running against every open goal — generating candidate ideas, pre-registering kill conditions, ranking by information per compute-hour, launching within its authority, and killing arms whose kill conditions trip.
 - **A supervised hierarchy executes.** A supervisor plans; specialist subagents submit and monitor cluster jobs, review code with fresh eyes, audit submissions against hard queue rules, and post-process results ([`docs/AGENT_TEAM.md`](docs/AGENT_TEAM.md)). Risk tiers gate what may launch autonomously ([`OPERATING_CHARTER.md`](OPERATING_CHARTER.md)).
 - **Everything is logged; lessons become law.** Every run writes a digest; every campaign keeps a log ([`campaigns/`](campaigns/)); every resolved failure gets an incident entry, and recurring failure classes are promoted into binding rules in the operating playbook ([`CLAUDE.md`](CLAUDE.md), [`docs/LAB_DOCTRINE.md`](docs/LAB_DOCTRINE.md)). Decisions and their rationale live in [`DECISIONS.md`](DECISIONS.md).
 
-A cold reader can trace the loop end-to-end: objective in → supervisor plans → subagents execute → runs logged → lessons codified.
+The full loop — objective, planning, execution, logged runs, codified lessons — is traceable within the repository.
 
 ## Repository map
 
