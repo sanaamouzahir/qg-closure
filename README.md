@@ -54,7 +54,7 @@ $$
 \hat\Pi^{\ast} = \sigma_{\mathrm{loc}} f_{\theta}(\bar\omega^{\ast}, \bar u^{\ast}, \bar v^{\ast}, \mathrm{sdf}^{\ast}, |\nabla^{2}\bar\omega|^{\ast}, \bar\psi^{\ast}; \zeta, \dot\zeta)
 $$
 
-a compact convolutional network (receptive field sized to the measured locality of the $\Pi$–$\bar\omega$ relation) FiLM-conditioned on the instantaneous Reynolds state $\zeta$ and its rate $\dot\zeta$, with a frozen physically-structured standardization $\sigma_{\text{loc}}$ — the training-set r.m.s. of $\Pi^{*}$ resolved by wall distance and by streamwise flow region (body / formation / rest of the domain), so that near-wall, transitional and wake physics each carry their own scale in the loss.
+a compact convolutional network (receptive field sized to the measured locality of the $\Pi$–$\bar\omega$ relation) FiLM-conditioned on the instantaneous Reynolds state $\zeta$ and its rate $\dot\zeta$, with a frozen physically-structured standardization $\sigma_{\mathrm{loc}}$ — the training-set r.m.s. of $\Pi^{\ast}$ resolved by wall distance and by streamwise flow region (body / formation / rest of the domain), so that near-wall, transitional and wake physics each carry their own scale in the loss.
 
 The irreducible part of $\Pi$ is modeled by a sparse variational Gaussian process on the standardized residual,
 
@@ -70,7 +70,7 @@ with an RBF-ARD kernel over the CNN's per-pixel features augmented by $(\zeta, \
   <em>Turbulent, non-stationary flow past a cylinder: the true subgrid-scale forcing Π* (filtered DNS snapshot; non-stationary statistics).</em>
 </p>
 
-**Publication pointers.** Spatial track: *“Regime-conditioned CNN subgrid-scale closures with uncertainty for turbulent flows past obstacles”* — abstract submitted to the APS Division of Fluid Dynamics Annual Meeting (Mouzahir & Lermusiaux). Temporal track: manuscript in preparation (`paper/`, branch `exp/wiener-conditioning`).
+**Publication pointers.** Spatial track: *“Regime-conditioned CNN subgrid-scale closures with uncertainty for turbulent flows past obstacles”* — abstract submitted to the APS Division of Fluid Dynamics Annual Meeting (Mouzahir & Lermusiaux). Temporal track: manuscript in preparation.
 
 ## How this research runs
 
@@ -86,7 +86,6 @@ A cold reader can trace the loop end-to-end: objective in → supervisor plans �
 
 | Path | Contents |
 |---|---|
-| `paper/` | Manuscript source (temporal track; current version on `exp/wiener-conditioning`) |
 | `Theoretical_guarantees/` | Derivations + verification scripts: truncation-error operators, convergence radius, stability certificates |
 | `training/` | Temporal-closure estimator, offline + rollout fine-tune training, evaluation |
 | `analysis/` | A posteriori rollouts, stability regions, truncation validation |
