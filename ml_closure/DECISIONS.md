@@ -61,3 +61,17 @@ ckpt's CONF (planes/variant) — it can fire on recovery in PARALLEL with the v3
 the nn arm waits for the v3r champion. Deviations D1-D6 + both R0 audits (dealias: source()
 dealiases the patch SUM in both solver generations; Fdot=0: no consumer on the spatial
 rollout path) in ml_closure/ROLLOUT_R0_AUDITS.md. Commits a6139d8 + e1f6fa7.
+
+## 2026-07-29 | ORDER F (Sanaa 2026-07-28) | FORCE EXTRACTION implemented (force_extraction.py):
+F1 volume-penalization route, eta = penalty*dt of the producing run (== obstacle.py's
+coefficient; arm manifest dt wins on override), chi = filtered obstacle weight — ONE body
+definition + ONE code path for fDNS and rollout arms (per-step body integrals logged by the
+runner). Term2 computed always, --term2-check on FPC-ou for the 1% ruling. F2: C=2F/(rho
+U(t)^2 D), instantaneous U(t); dimensional F(t) always stored. F3 2:1 spectral certificate
+gates cross-arm reads (fDNS extraction fires on every rollout submit). F4: windows in
+CYCLES (2x40 + Lehmkuhl lengthen-warning + UNQUALIFIED short-record warning), Cl' rms,
+St from C_L peak; modulated members: time series primary. F5 impulse behind a flag, no
+Noca corrections v1 (stated). LAP CONSISTENCY: rollout lap = FD 5-pt stencil + ckpt
+lap_scale/log1p (never spectral); one-off FD-vs-spectral correlation recorded in the run
+manifest. RECONCILIATION on recovery: converge cluster-side scalars.npz producer with this
+module. Commit 5101013.
