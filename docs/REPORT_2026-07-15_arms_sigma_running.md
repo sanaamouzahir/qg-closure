@@ -1,5 +1,9 @@
 # Plain-English Report — 2026-07-15
 
+> Archival ops record (2026-07-28 note): kept for the narrative of what ran and
+> why. Quantitative results were removed per the public-repo rule; they live in
+> the cluster-side eval CSVs and the relayed reports.
+
 Three parts: (1) Wiener — what the "arms" are, the multi-objective loss, and exactly how the von Neumann penalty enters; (2) SGS — σ stages 2 and 3; (3) what is running right now.
 
 Sources: `training/train_deriv_rollout.py`, `training/wiener_certificate.py`, `scripts/sge/submit_w31_p1.sh`, `training/accept_ft_gate.py` (exp/wiener-conditioning); `ml_closure/train_crps_head.py`, `recalibrate_structural_sigma.py`, `sigma_conformal_prototype.py`, BRANCH_LOG (exp/sgs-closure); HANDOFF.md + qstat at 12:03 EDT.
@@ -110,14 +114,14 @@ valid: |ΔT·σ(k)| ≤ 0.5   — outside this the frozen-linear model provably 
 ### 1.4 What to expect from the arms
 
 - Land ~2026-07-16 07:00–08:00 (~3630 s/epoch × 20). FINALIZE monitors email verdicts with no agent present.
-- The ep0 `train = inf` you saw is a **startup artifact, not a blow-up**: the warm model is unstable in free rollout *before* fine-tuning (n_blown 1163 at ep0 — exactly the disease the FT treats). Val and anchor columns were finite and sane (arm A ep0 val 1.89e-3, anc_N̈ 0.116).
+- The ep0 `train = inf` you saw is a **startup artifact, not a blow-up**: the warm model is unstable in free rollout *before* fine-tuning (many blown windows at ep0 — exactly the disease the FT treats). Val and anchor columns were finite and sane at ep0.
 - Success reads as: rollout val falling, n_blown → 0, the |G| histogram settling under ~1, **and** `accept_ft_gate.py` PASS (every (member,dT) N̈ within 10% of w31-ep32's per-root eval). Then pick between arms on rollout val + the OOD (combo, b25) read; expect A better on rollout, B better on the gate.
 
 ---
 
 ## Part 2 — SGS: σ master plan, stages 2 and 3
 
-One-line recap of the diagnosis behind all three stages: the residuals are **heavy-tailed**, so no Gaussian-NLL fit can give nominal coverage — the NLL optimum over-widens the quiet bulk to pay for the tails; meanwhile the structural head *saturates* on the failure axis (it responds 2.7–4.2× in the top gradient decile while |error| rises 8.8×).
+One-line recap of the diagnosis behind all three stages: the residuals are **heavy-tailed**, so no Gaussian-NLL fit can give nominal coverage — the NLL optimum over-widens the quiet bulk to pay for the tails; meanwhile the structural head *saturates* on the failure axis (its response in the top gradient decile falls far short of the growth of |error| there).
 
 Stage 1 (landed, you know it): the 3-param recalibration
 
@@ -131,7 +135,7 @@ NLL-fit of (s_a, s_b, τ_pv) on the fit half of the val window, then **stratifie
 q_s(p) = Quantile_p( |r_i| / σ_recal,i ),   intervals = q_s(p) · σ_recal
 ```
 
-→ held-out coverage within 0.6% of nominal at 68/95/99.7 on both geometries. Deployable q-tables in `runs_piff/*/conformal_calibration.yaml`.
+→ held-out coverage at nominal (68/95/99.7) on both geometries. Deployable q-tables in `runs_piff/*/conformal_calibration.yaml`.
 
 ### Stage 2 — the CRPS head (built and trained; refit-on-ylp75 is your pending ruling #2)
 
@@ -154,14 +158,14 @@ mean over train-split valid pixels (same masking as training). Φ, φ = standard
 
 **Why CRPS beats NLL here, in one breath**: NLL grows *quadratically* in the tail (z²/2 term), so a few huge residuals bully σ upward everywhere; CRPS grows *linearly* in |r|, so the bulk stays sharp while the tail still pushes. It is a proper scoring rule, so minimizing it still targets the right predictive distribution.
 
-**What to expect**: sharper (smaller) σ in the quiet flow, a real σ response in the top gradient decile where the structural head saturated, 1-σ coverage closer to 0.68 *before* conformal, and tighter conformal q's after (the q-table's job shrinks when the base σ ranks better). The numbers to beat: the existing heads — fit on the **pre-ylp75** gjs checkpoints — give cov1 = 0.713 (FPC) / 0.749 (CAPE) vs nominal 0.68. That mismatch of checkpoint generations is exactly why ruling #2 (refit the heads on the ylp75 models — a cheap GPU job) is on your queue.
+**What to expect**: sharper (smaller) σ in the quiet flow, a real σ response in the top gradient decile where the structural head saturated, 1-σ coverage closer to nominal *before* conformal, and tighter conformal q's after (the q-table's job shrinks when the base σ ranks better). The numbers to beat: the existing heads were fit on the **pre-ylp75** gjs checkpoints and over-cover at 1-σ. That mismatch of checkpoint generations is exactly why ruling #2 (refit the heads on the ylp75 models — a cheap GPU job) is on your queue.
 
 ### Stage 3 — retire the GP posterior-variance pathway (proposal only; nothing built or run)
 
-**Plain English.** The total predictive variance is currently `τ_pv·var_GP + aleatoric`. Stage 1's own NLL fit chose **τ_pv ≈ 0.017 (FPC) / 0.006–0.009 (CAPE)** — the data assigns the GP posterior-variance pathway essentially zero weight. Stage 3 draws the conclusion: drop the pathway; intervals come from the (stage-2) aleatoric head plus conformal, full stop.
+**Plain English.** The total predictive variance is currently `τ_pv·var_GP + aleatoric`. Stage 1's own NLL fit chose a **near-zero τ_pv on both geometries** — the data assigns the GP posterior-variance pathway essentially zero weight. Stage 3 draws the conclusion: drop the pathway; intervals come from the (stage-2) aleatoric head plus conformal, full stop.
 
 ```
-before:  σ_tot²(x) = τ_pv · var_GP(x) + σ_ale²(x)      (τ_pv ≈ 0.01 → first term ~noise)
+before:  σ_tot²(x) = τ_pv · var_GP(x) + σ_ale²(x)      (fitted τ_pv ≈ 0 → first term ~noise)
 after:   σ_tot²(x) = σ_ale²(x)                          (+ conformal q_s on top)
 ```
 
@@ -172,7 +176,7 @@ after:   σ_tot²(x) = σ_ale²(x)                          (+ conformal q_s on 
 ## Part 3 — What is running right now (qstat 12:03 EDT, reconciled against HANDOFF — exact match)
 
 **1833569 `w31_TRN`** — the width-31 conditioned stencil retrain (`train_deriv` family), epoch ~46 of 150.
-*Input*: the 41-root filtered S=7 a-priori sweep pool. *Output*: `training_runs/deriv7_cond_local_w31/{best.pt, last.pt, log.csv}`. *Purpose*: none anymore, strictly speaking — its best is **frozen at ep32** (pooled val 0.0605, beats cond_v2 in 40/41 cells) and the arms already warm-started from it. It runs only in case a later epoch beats ep32; nothing depends on its exit; you may qdel it at will.
+*Input*: the 41-root filtered S=7 a-priori sweep pool. *Output*: `training_runs/deriv7_cond_local_w31/{best.pt, last.pt, log.csv}`. *Purpose*: none anymore, strictly speaking — its best is **frozen at ep32** (the checkpoint that beat cond_v2 in nearly every (member, dT) cell) and the arms already warm-started from it. It runs only in case a later epoch beats ep32; nothing depends on its exit; you may qdel it at will.
 
 **1833570 `w31_L` / 1833571 `w31_F`** — its LIVE and FINALIZE monitors (v2). *Input*: the trainer's `log.csv`. *Output*: ~2-hourly [QG][MONITOR] emails; FINALIZE (held on the trainer) emails the postmortem verdict. Agent-free via the relay cron.
 
