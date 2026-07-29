@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Spatial sub-grid-scale (SGS) closure for **non-stationary** flow past obstacles in the 2D penalized pseudo-spectral solver. Research question: can a learned model predict the a priori SGS forcing Π_FF on the coarse (LES) grid from filtered fields, across a *time-varying* inlet Reynolds number and across geometries (cylinder, cape, and a submarine hull) — and quantify its own uncertainty out of distribution? "Truth" is always the fine-grid penalized-obstacle 2D solution (2D framing is a standing charter rule; literature Cd/St values are context, never validation targets).
+Spatial sub-grid-scale (SGS) closure for **non-stationary** flow past obstacles in the 2D penalized pseudo-spectral solver. Research question: whether a learned model can predict the a priori SGS forcing Π_FF on the coarse (LES) grid from filtered fields, across a *time-varying* inlet Reynolds number and across geometries (cylinder, cape, and a submarine hull), while quantifying its own predictive uncertainty out of distribution. "Truth" is always the fine-grid penalized-obstacle 2D solution (2D framing is a standing charter rule; literature Cd/St values are context, never validation targets).
 
 ## Formulation / variant vs main
 
 Main holds only the stationary Π_FF utilities (`spatial_closure/compute_pi_ff.py`). This branch builds the full non-stationary pipeline:
 
-**Physical setup.** Reynolds modulation through the inlet velocity ONLY, viscosity fixed: ν = U_mid·D/Re_mid, U(t) = ν·Re(t)/D. Five inlet signals (const, sine, ramp, Ornstein-Uhlenbeck, random telegraph), parameters set by the mid-shedding timescale T_shed = D/(St·U_mid); ensemble = 5 modulations × 2 geometries (FPC fine grid 2048², cape 1024²), plus later a DARPA SUBOFF AFF-1 2D hull silhouette and an ellipse-hull "submarine" scenario at cylinder-commons Re_D. Solver hook: an inlet-table BC (`bc.inlet_table: U_of_t.npz`, direct index lookup at step n; bit-identical when absent).
+**Physical setup.** Reynolds modulation through the inlet velocity ONLY, viscosity fixed: ν = U_mid·D/Re_mid, U(t) = ν·Re(t)/D. Five inlet signals (const, sine, ramp, Ornstein-Uhlenbeck, random telegraph), parameters set by the mid-shedding timescale T_shed = D/(St·U_mid); ensemble = 5 modulations × 2 geometries (FPC fine grid 2048², cape 1024²), later extended by a DARPA SUBOFF AFF-1 2D hull silhouette and an ellipse-hull "submarine" scenario at cylinder-commons Re_D. Solver hook: an inlet-table BC (`bc.inlet_table: U_of_t.npz`, direct index lookup at step n; bit-identical when absent).
 
 **Target (a priori SGS forcing), Eq. 8 of arXiv 2508.06678:**
 
@@ -33,7 +33,7 @@ L = (1 − b)·MSE + b·(global enstrophy-transfer error vs a frozen physics tar
 
 6. **v3r** (current): 3-region streamwise partition (body / formation / rest, after Kim, Park & Choi JFM 2024), region-resolved σ_loc (rms per region × sdf-bin, train statistics only, loss-side only) + two region-indicator input channels (zero-pad warm-grow of conv0).
 
-**Evaluation discipline** (Sanaa rulings, DECISIONS.md): error maps only on signal pixels above a member-relative wake-rms floor; same-filter-both-sides spectra (truth tapered with the identical filter the prediction gets); dead-pixel-masked spectra with the unmasked curve kept; isotropic last-shell prediction taper; net-transfer ⟨pred⟩−⟨truth⟩ per member; Murphy bias/amplitude/shape MSE decomposition; PIV-style local-shift registration diagnostics (off-location vs wrong-content). A pre-registered GO/HOLD ladder (`ladder_check_v3e.py`) plus an SGE state machine (`sgs_ladder_autofire.sh`) drives v3r → v3e → suite → verdict mechanically.
+**Evaluation discipline** (Sanaa rulings, DECISIONS.md): error maps only on signal pixels above a member-relative wake-rms floor; same-filter-both-sides spectra (truth tapered with the identical filter the prediction gets); dead-pixel-masked spectra with the unmasked curve kept; isotropic last-shell prediction taper; net-transfer ⟨pred⟩−⟨truth⟩ per member; Murphy bias/amplitude/shape MSE decomposition; PIV-style local-shift registration diagnostics (off-location vs wrong-content). A pre-registered GO/HOLD ladder (`ladder_check_v3e.py`) plus an SGE state machine (`sgs_ladder_autofire.sh`) advances v3r → v3e → suite → verdict without manual intervention.
 
 ## Status
 
