@@ -69,7 +69,7 @@ def batches(ds, batch_crops):
         sel = idx[i0:i0 + batch_crops]
         items = [ds[int(i)] for i in sel]
         keys = [k for k in ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'lap', 'psi',
-                            'reg') if k in items[0]]
+                            'reg', 'sigc') if k in items[0]]
         yield {k: torch.stack([it[k] for it in items]) for k in keys}
 
 
@@ -85,6 +85,8 @@ def gp_inputs_and_residual(cnn, b, device):
     rg = (b['reg'].to(device)
           if (getattr(cnn, 'use_region_input', False)
               or getattr(cnn, 'use_region_sigma', False)) else None)
+    sc = (b['sigc'].to(device)
+          if getattr(cnn, 'use_region_sigma', False) else None)
     f = cnn.cnn(cnn.features_in(x, lp, ps, rg), cnn._cond(zeta, zd))  # (B,F,H,W)
     pred_std = cnn.head(f).squeeze(1)                # (B,H,W)
     fh = f.permute(0, 2, 3, 1)                       # (B,H,W,16)
@@ -94,7 +96,7 @@ def gp_inputs_and_residual(cnn, b, device):
            else torch.zeros_like(zeta)).reshape(-1, 1, 1, 1).expand(B, H, W, 1)
     s = (x[:, 3] * cnn.sdf_clip_D).unsqueeze(-1)     # (B,H,W,1) sdf/D clipped
     z = torch.cat([fh, pred_std.unsqueeze(-1), zcol, zdn, s], dim=-1)
-    r = y / cnn.sigma_loc(x, rg) - pred_std
+    r = y / cnn.sigma_loc(x, rg, sc) - pred_std
     return z[mask], r[mask], pred_std[mask]
 
 

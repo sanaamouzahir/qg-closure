@@ -106,7 +106,7 @@ def main():
         panel = None
         mid_fi = frames[len(frames) // 2]
         for fi in frames:
-            x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl = \
+            x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                 r.full_frame(fi)
             b = {'x': x[None], 'y': y[None], 'mask': m[None],
                  'zeta': zeta[None], 'zeta_dot': zeta_dot[None]}
@@ -116,6 +116,8 @@ def main():
                 b['psi'] = psi_pl[None]
             if reg_pl is not None:
                 b['reg'] = reg_pl[None]
+            if sigc_pl is not None:
+                b['sigc'] = sigc_pl[None]
             with torch.no_grad():
                 z, _, pred_std_m = gp_inputs_and_residual(cnn, b, args.device)
                 mu = torch.empty(z.shape[0], device=args.device)
@@ -127,7 +129,9 @@ def main():
                 xg = x[None].to(args.device)
                 rgg = (reg_pl[None].to(args.device)
                        if reg_pl is not None else None)
-                sig_full = cnn.sigma_loc(xg, rgg)[0]
+                scg = (sigc_pl[None].to(args.device)
+                       if sigc_pl is not None else None)
+                sig_full = cnn.sigma_loc(xg, rgg, scg)[0]
                 # full-field CNN base (same object eval_cnn tapers) + GP
                 # residual correction on valid pixels only
                 pred_t = cnn.predict_physical(
@@ -136,7 +140,7 @@ def main():
                     lap_pl[None].to(args.device) if cnn.use_lap_input else None,
                     psi_pl[None].to(args.device)
                     if getattr(cnn, 'use_psi_input', False) else None,
-                    rgg
+                    rgg, scg
                 )[0]
                 sig_t = torch.zeros_like(sig_full)
                 mk = m[None].to(args.device)[0]

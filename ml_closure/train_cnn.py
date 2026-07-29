@@ -50,7 +50,7 @@ def batches(ds, batch_crops):
         sel = idx[i0:i0 + batch_crops]
         items = [ds[int(i)] for i in sel]
         keys = [k for k in ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'lap', 'psi',
-                            'reg') if k in items[0]]
+                            'reg', 'sigc') if k in items[0]]
         yield {k: torch.stack([it[k] for it in items]) for k in keys}
 
 
@@ -61,17 +61,25 @@ def sigma_profile(runs, split, conf, n_bins):
     the NEAREST non-empty bin; a floor at 1e-3 * max rms guards the division.
     Returns (rms[n_bins], counts[n_bins], edges[n_bins+1]).
 
-    v3r (Sanaa order 2026-07-27, Kim/Park/Choi JFM 984 A6): with
-    model.use_region_sigma the profile is REGION-RESOLVED — rms per
-    (streamwise region, sdf/D bin), shape (3, n_bins) — so body, formation
-    and rest pixels are each weighted by THEIR OWN region's rms. Statistics
+    v3r (Sanaa orders 2026-07-27 + 2026-07-29, Kim/Park/Choi JFM 984 A6):
+    with model.use_region_sigma the profile is REGION-RESOLVED, shape
+    (3, n_bins), and each region row is binned on its OWN REGION-RELATIVE
+    coordinate sigc in [0,1] (dataset_piff: body = wall-normal sdf/clipD,
+    KEPT per ruling; formation/rest = streamwise fraction of the region) —
+    bin width scales with the region (region_length/n_bins), so pixels are
+    always aggregated with a region_length/n_bins neighborhood of their own
+    regime, consistent under the non-stationary ensemble. Cross-region
+    aggregation NEVER happens (flat index = region*n_bins + bin). Statistics
     always come from THIS conf's runs' train split (each member's own data,
     never a fixed reference member — the paper's untrained-Re caveat).
     Empty bins fill from the nearest non-empty bin WITHIN the same region;
     an entirely empty region row is a hard error."""
     use_reg = bool(conf.get('model', {}).get('use_region_sigma', False))
     clip_D = _f(conf['data']['sdf_clip_D'])
-    edges = np.linspace(0.0, clip_D, n_bins + 1)
+    # region path: normalized [0,1] edges (region-relative coordinate);
+    # legacy path: physical sdf/D edges over [0, clipD] — byte-identical
+    edges = (np.linspace(0.0, 1.0, n_bins + 1) if use_reg
+             else np.linspace(0.0, clip_D, n_bins + 1))
     n_rows = 3 if use_reg else 1
     s2 = np.zeros(n_rows * n_bins, dtype=np.float64)
     cnt = np.zeros(n_rows * n_bins, dtype=np.int64)
@@ -79,10 +87,14 @@ def sigma_profile(runs, split, conf, n_bins):
     for ri, fi in split_frames(runs, split, conf):
         r = runs[ri]
         if ri not in per_run_bin:
-            s = np.clip(r.sdf[r.valid] / r.D, 0.0, clip_D)
-            b = np.minimum((s / clip_D * n_bins).astype(np.int64), n_bins - 1)
             if use_reg:
+                s = r.sigc[r.valid].astype(np.float64)
+                b = np.minimum((s * n_bins).astype(np.int64), n_bins - 1)
                 b = r.region[r.valid].astype(np.int64) * n_bins + b
+            else:
+                s = np.clip(r.sdf[r.valid] / r.D, 0.0, clip_D)
+                b = np.minimum((s / clip_D * n_bins).astype(np.int64),
+                               n_bins - 1)
             per_run_bin[ri] = b
         b = per_run_bin[ri]
         U = _f(r.U_snap[fi])
@@ -128,8 +140,9 @@ def evaluate(model, ds, device, batch_crops, eval_split_D):
         ps = b['psi'].to(device) if model.use_psi_input else None
         rg = (b['reg'].to(device)
               if (model.use_region_input or model.use_region_sigma) else None)
+        sc = b['sigc'].to(device) if model.use_region_sigma else None
         yhat_std = model(x, zeta, zd, lp, ps, rg)
-        sig = model.sigma_loc(x, rg)
+        sig = model.sigma_loc(x, rg, sc)
         r_std = (yhat_std - y / sig)[mask]
         sse_std += float((r_std.double() ** 2).sum())
         n_std += int(r_std.numel())
@@ -236,6 +249,17 @@ def main():
     if model.use_region_sigma:
         consts['region_x_bounds_D'] = [float(v) for v in
                                        runs[0].region_bounds]
+        # seam-guard manifest discipline (Sanaa order 2026-07-28): record the
+        # binning coordinate + blend state alongside the rms/edges. blend 0 =
+        # hard region borders; partition-of-unity blending is added ONLY if
+        # the mandatory first-eval seam check shows a border artifact, and
+        # then the SAME blended field must serve loss + eval + online.
+        consts['sigma_coord'] = {
+            'scheme': 'region_relative_v1',
+            'body': 'clip(sdf,0,clipD)/clipD (wall-normal kept per ruling)',
+            'formation': '(x_rel - b1)/(b2 - b1) streamwise',
+            'rest': 'mod(x_rel - b2, Lx/D)/(Lx/D - (b2 - b0)) periodic arc'}
+        consts['sigma_blend_px'] = 0
     if args.init_ckpt:
         wck = torch.load(args.init_ckpt, map_location='cpu', weights_only=False)
         model.load_state_dict(wck['model'])   # strict: any conf drift fails loudly
@@ -317,8 +341,9 @@ def main():
             rg = (b['reg'].to(device)
                   if (model.use_region_input or model.use_region_sigma)
                   else None)
+            sc = b['sigc'].to(device) if model.use_region_sigma else None
             yhat_std = model(x, zeta, zd, lp, ps, rg)
-            sig = model.sigma_loc(x, rg)
+            sig = model.sigma_loc(x, rg, sc)
             yst = y / sig
             r = (yhat_std - yst)[mask]
             if r.numel() == 0:

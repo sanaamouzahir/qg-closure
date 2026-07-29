@@ -76,7 +76,7 @@ model:
   use_lap_input: true      # ...consumed as CNN input channel 4
   use_psi_input: true
   use_region_input: true   # v3r: (reg==1),(reg==2) indicator channels 6,7
-  use_region_sigma: true   # v3r: sigma_loc = rms per (region, sdf-bin)
+  use_region_sigma: true   # v3r: sigma_loc = rms per (region, REGION-RELATIVE bin: body wall-normal sdf/2D; formation/rest streamwise region_length/24 — Sanaa 2026-07-29)
   region_x_bounds_D: [-1.5, 1.5, 6.0]  # body|formation|rest bounds, obstacle units
   # (use_psi_input above: psi* = (inv-lap omega)/(U D), NONLOCAL channel 5)
   sigma_loc_bins: 24         # frozen sdf-binned rms(Pi*) loss weighting

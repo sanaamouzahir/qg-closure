@@ -56,11 +56,13 @@ def predict_frame(model, run, frame, device, gp_chunk):
     (NaN outside mask) + flat arrays. Accepts BOTH model families: the
     GP-first PiffModel (mean + sigma) and the CNN-only PiffCNN (mean only,
     sigma = NaN — its uncertainty lives in the separate residual-GP head).
-    The crop tuple is unpacked tolerantly: psi (v3) and reg (v3r) planes are
-    consumed by the CNN branch and ignored by the GP branch."""
+    The crop tuple is unpacked tolerantly: psi (v3), reg (v3r) and sigc
+    (region-relative sigma_loc coordinate) planes are consumed by the CNN
+    branch and ignored by the GP branch."""
     x, y, mask, zeta, zeta_dot, g, lap, *extra = run.full_frame(frame)
     psi = extra[0] if len(extra) > 0 else None
     reg = extra[1] if len(extra) > 1 else None
+    sigc = extra[2] if len(extra) > 2 else None
     from model_cnn import PiffCNN
     if isinstance(model, PiffCNN):
         mu_t = model.predict_physical(
@@ -69,7 +71,8 @@ def predict_frame(model, run, frame, device, gp_chunk):
             lap[None].to(device) if model.use_lap_input else None,
             psi[None].to(device)
             if getattr(model, 'use_psi_input', False) else None,
-            reg[None].to(device) if reg is not None else None)[0]
+            reg[None].to(device) if reg is not None else None,
+            sigc[None].to(device) if sigc is not None else None)[0]
         m = mask.numpy()
         truth = y.numpy()
         mu2 = np.full_like(truth, np.nan)

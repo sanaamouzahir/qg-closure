@@ -276,6 +276,32 @@ class RunData:
             colreg[(xrel >= b1) & (xrel < b2)] = 1
             self.region = np.broadcast_to(
                 colreg[None, :], (self.Ny, self.Nx)).copy()
+            # sigma_loc binning coordinate sigc in [0,1) per pixel, REGION-
+            # RELATIVE (Sanaa order 2026-07-29): each region row of the
+            # sigma_loc table is binned on its OWN coordinate so bin width
+            # scales with the region (region_length/n_bins) — consistent
+            # normalization neighborhoods under the non-stationary ensemble
+            # (formation length moves with Re(t)).
+            #   body (reg 0):      clip(sdf, 0, clipD)/clipD   [wall-normal
+            #                      KEPT per ruling — its physical coordinate]
+            #   formation (reg 1): (xrel - b1)/(b2 - b1)       [streamwise]
+            #   rest (reg 2):      periodic streamwise arc from b2 wrapping
+            #                      to b0, normalized by (Lx/D - (b2 - b0))
+            # Static per run. Used ONLY for standardization (sigma_profile
+            # accumulation + model.sigma_loc application) — NEVER a CNN input.
+            Lx_D = self.Nx * self.dx / self.D
+            arc = Lx_D - (b2 - b0)
+            if arc <= 0:
+                raise ValueError(f"{self.name}: rest region empty — "
+                                 f"bounds {self.region_bounds} span the "
+                                 f"whole domain (Lx/D={Lx_D:.3f})")
+            col_form = np.clip((xrel - b1) / (b2 - b1), 0.0, 1.0)
+            col_rest = np.mod(xrel - b2, Lx_D) / arc
+            body_c = np.clip(self.sdf, 0.0, clipD) / clipD
+            self.sigc = np.where(
+                self.region == 0, body_c,
+                np.where(self.region == 1, col_form[None, :],
+                         col_rest[None, :])).astype(np.float32)
 
         # sponge exclusion: manifest analytic strips UNION filtered-mask support
         sxf = [_f(v) for v in man['sponge']['x_strip_frac']]
@@ -436,17 +462,21 @@ class RunData:
             pv = self.psi[frame][sl].astype(np.float64) / (_f(U) * self.D)
             psi = torch.from_numpy(pv.astype(np.float32))
         reg = None
+        sigc = None
         if self.need_reg:
             # int64 planes: torch advanced indexing (sig_rms[reg, bin]) and
             # (reg == k) indicator channels both consume long tensors. The
             # periodic crop wraps the region plane exactly like sdf_star.
             reg = torch.from_numpy(self.region[sl].astype(np.int64))
+            # region-relative sigma_loc coordinate (see __init__) — rides
+            # with reg: any consumer standardizing by sigma_loc needs BOTH.
+            sigc = torch.from_numpy(self.sigc[sl])
         return (torch.from_numpy(x),
                 torch.from_numpy(pi.astype(np.float32)),
                 torch.from_numpy(self.valid[sl]),
                 torch.tensor(self.zeta_snap[frame], dtype=torch.float32),
                 torch.tensor(self.zeta_dot_snap[frame], dtype=torch.float32),
-                g, lap, psi, reg)
+                g, lap, psi, reg, sigc)
 
     def full_frame(self, frame):
         """Whole-domain channels/target/mask for a priori eval (model is
@@ -831,7 +861,8 @@ class PiffCropDataset(Dataset):
     def __getitem__(self, i):
         ri, fi, cy, cx = self.table[i]
         r = self.runs[ri]
-        x, y, m, zeta, zeta_dot, g, lap, psi, reg = r.crop(fi, cy, cx, self.size)
+        x, y, m, zeta, zeta_dot, g, lap, psi, reg, sigc = \
+            r.crop(fi, cy, cx, self.size)
         out = {'x': x, 'y': y, 'mask': m, 'zeta': zeta, 'zeta_dot': zeta_dot,
                'run': int(ri), 'frame': int(fi)}
         if g is not None:
@@ -842,6 +873,8 @@ class PiffCropDataset(Dataset):
             out['psi'] = psi
         if reg is not None:
             out['reg'] = reg
+        if sigc is not None:
+            out['sigc'] = sigc
         return out
 
     def epoch_hash(self):
@@ -851,7 +884,7 @@ class PiffCropDataset(Dataset):
         for i in range(len(self)):
             s = self[i]
             for k in ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'g', 'lap', 'psi',
-                      'reg'):
+                      'reg', 'sigc'):
                 if k in s:
                     h.update(s[k].numpy().tobytes())
         return h.hexdigest()

@@ -121,7 +121,7 @@ def main():
         dead_fracs = []
 
         for fi in frames:
-            x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl = \
+            x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                 r.full_frame(fi)
             with torch.no_grad():
                 pred = model.predict_physical(
@@ -129,7 +129,8 @@ def main():
                     zeta_dot[None].to(args.device) if model.use_zeta_dot else None,
                     lap_pl[None].to(args.device) if getattr(model, 'use_lap_input', False) else None,
                     psi_pl[None].to(args.device) if getattr(model, 'use_psi_input', False) else None,
-                    reg_pl[None].to(args.device) if reg_pl is not None else None
+                    reg_pl[None].to(args.device) if reg_pl is not None else None,
+                    sigc_pl[None].to(args.device) if sigc_pl is not None else None
                 )[0].cpu().numpy().astype(np.float64)
             t = y.numpy().astype(np.float64)
             dead = np.abs(t) < dead_thr

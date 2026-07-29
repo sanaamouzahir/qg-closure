@@ -18,6 +18,7 @@ Writes metrics_by_member.csv + summary.md; spools the table as a
 
 import argparse
 import csv
+import json
 import os
 import time
 from pathlib import Path
@@ -105,7 +106,30 @@ def iso_taper(field, lo=0.85, hi=0.95):
     return np.fft.ifft2(np.fft.fft2(field) * g).real
 
 
-PRED_FILTERS = {'ylp75': ylp75_taper, 'iso': iso_taper}
+def lowk_taper(field, k1=6.0, k2=12.0, kill_k0=True):
+    """ORDER H3 (Sanaa 2026-07-28, supersedes 'low-k projection stays OFF'):
+    isotropic LOW-k cosine kill on the PREDICTION — gain 0 for radial shells
+    k <= k1, cosine ramp up to 1 at k2, 1 above (k in integer mode units).
+    Removes the loss-invisible large-scale haze (smooth ~1e-2 background
+    where the true closure is ~0; sigma_loc makes it ~free in standardized
+    space, so the remedy is post-processing, never a training change).
+    kill_k0: include the mean in the kill band ONLY if the member's H2a gate
+    says |<Pi_truth>| is negligible (< 1e-3 x wake RMS); else the band starts
+    at k=1 and the mean is untouched. Composable with ylp75 + iso: the
+    delivered closure is band-limited to the demonstrated-skill range."""
+    ny, nx = field.shape
+    ky = np.fft.fftfreq(ny) * ny
+    kx = np.fft.fftfreq(nx) * nx
+    km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
+    g = np.where(km <= k1, 0.0,
+                 np.where(km >= k2, 1.0,
+                          0.5 * (1.0 - np.cos(np.pi * (km - k1) / (k2 - k1)))))
+    if not kill_k0:
+        g[0, 0] = 1.0
+    return np.fft.ifft2(np.fft.fft2(field) * g).real
+
+
+PRED_FILTERS = {'ylp75': ylp75_taper, 'iso': iso_taper, 'lowk': lowk_taper}
 
 
 def main():
@@ -119,16 +143,24 @@ def main():
     ap.add_argument('--eval-split-D', type=float, default=None)
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     ap.add_argument('--pred-filter', default='none',
-                    choices=['none', 'ylp75', 'iso', 'ylp75+iso'],
-                    help='filters applied to the PREDICTION (the truth targets '
-                         'already carry the build-time filter). ylp75: the '
-                         'target-variant ky cosine taper 0.70-0.80 kNyquist; '
+                    help='"+"-chain of filters applied to the PREDICTION (the '
+                         'truth targets already carry the build-time filter); '
+                         'stages from {ylp75, iso, lowk}, e.g. ylp75+iso+lowk. '
+                         'lowk = ORDER H3 haze kill (k<=k1 zeroed, cosine to '
+                         'k2; k0 kept unless the H2a gate clears it). ylp75: '
+                         'the target-variant ky cosine taper 0.70-0.80 kNyq; '
                          'iso: isotropic last-shell taper 0.85-0.95 kNyquist '
                          '(A2 2026-07-27, kills the grid-scale uptick that '
                          'survives the ky-only ylp75). Composable with "+". '
                          'Each filter\'s removed-TRUTH-energy fraction is '
                          'printed per member (must be << 1, the proof the '
                          'comparison space is clean).')
+    ap.add_argument('--lowk-k1', type=float, default=6.0,
+                    help='H3: last fully-killed radial shell of the lowk '
+                         'stage (mode units)')
+    ap.add_argument('--lowk-k2', type=float, default=12.0,
+                    help='H3: first fully-passed shell (cosine ramp k1..k2); '
+                         'tune so removed TRUTH energy stays << 1 (H2b)')
     ap.add_argument('--rel-floor', type=float, default=1.0e-2,
                     help='|truth| below this (Pi* units): the error-%% map '
                          'shows 0 there (no divide-by-tiny blow-ups; Sanaa '
@@ -145,6 +177,12 @@ def main():
                     help='linear color cap of the error-%% map, in percent')
     ap.add_argument('--no-mail', action='store_true')
     args = ap.parse_args()
+    if args.pred_filter != 'none':
+        bad = [fn for fn in args.pred_filter.split('+')
+               if fn not in PRED_FILTERS]
+        if bad:
+            raise SystemExit(f"--pred-filter: unknown stage(s) {bad}; "
+                             f"known: {sorted(PRED_FILTERS)}")
 
     ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
     conf = load_conf(args.config) if args.config else ck['conf']
@@ -205,10 +243,50 @@ def main():
         filt_names = ([] if args.pred_filter == 'none'
                       else args.pred_filter.split('+'))
         tt = {fn: [0.0, 0.0] for fn in filt_names}   # per-filter truth loss
-        nt_frames = []               # A3: per-frame net transfer <pred>-<truth>
+        pp = {fn: [0.0, 0.0] for fn in filt_names}   # per-filter PRED loss (H3)
+        nt_frames = []   # A3/H4: per-frame net transfer, raw AND filtered
         mid_fi = frames[len(frames) // 2]
+
+        # ORDER H2 gate measurement (per member, precedes the H3 filter):
+        # (a) |<Pi_truth>| over the valid domain in wake-RMS units — decides
+        #     whether the lowk kill band may include k=0 (the mean);
+        # (b) fraction of truth energy in shells k <= lowk_k2 — the bound on
+        #     what lowk can cost the TRUTH (must be << 1). Both printed and
+        #     recorded in the filter provenance.
+        h2 = None
+        if 'lowk' in filt_names:
+            sum_t = np.float64(0.0); n_t = 0
+            s2_wk = np.float64(0.0); n_wk = 0
+            e_low = np.float64(0.0); e_tot = np.float64(0.0)
+            ky_ = np.fft.fftfreq(r.Ny) * r.Ny
+            kx_ = np.fft.fftfreq(r.Nx) * r.Nx
+            km_ = np.sqrt(ky_[:, None] ** 2 + kx_[None, :] ** 2)
+            low_m = km_ <= args.lowk_k2
+            for fi in frames:
+                U_ = _f(r.U_snap[fi])
+                ts = r.pi[fi].astype(np.float64) * (r.D ** 2 / U_ ** 2)
+                sum_t += ts[r.valid].sum(); n_t += int(r.valid.sum())
+                s2_wk += (ts[wake_m] ** 2).sum(); n_wk += int(wake_m.sum())
+                F = np.abs(np.fft.fft2(ts)) ** 2
+                e_low += F[low_m].sum(); e_tot += F.sum()
+            wake_rms_h2 = float(np.sqrt(s2_wk / max(n_wk, 1)))
+            h2 = {'mean_abs_over_wake_rms':
+                  float(abs(sum_t / max(n_t, 1)) / max(wake_rms_h2, 1e-300)),
+                  'truth_energy_frac_k_le_k2': float(e_low / max(e_tot, 1e-300))}
+            h2['kill_k0'] = bool(h2['mean_abs_over_wake_rms'] < 1.0e-3)
+            print(f"[H2] {r.name}: |<Pi_truth>|/wake_rms "
+                  f"{h2['mean_abs_over_wake_rms']:.3e} -> "
+                  f"{'k=0 IN kill band' if h2['kill_k0'] else 'k=0 KEPT'}; "
+                  f"truth energy k<={args.lowk_k2:g}: "
+                  f"{h2['truth_energy_frac_k_le_k2']:.3e}")
+
+        def filt_fn(fn):
+            if fn == 'lowk':
+                return lambda a: lowk_taper(a, args.lowk_k1, args.lowk_k2,
+                                            h2['kill_k0'])
+            return PRED_FILTERS[fn]
         for fi in frames:
-            x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl = \
+            x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                 r.full_frame(fi)
             with torch.no_grad():
                 pred = model.predict_physical(
@@ -217,21 +295,30 @@ def main():
                     lap_pl[None].to(args.device) if model.use_lap_input else None,
                     psi_pl[None].to(args.device)
                     if getattr(model, 'use_psi_input', False) else None,
-                    reg_pl[None].to(args.device) if reg_pl is not None else None
+                    reg_pl[None].to(args.device) if reg_pl is not None else None,
+                    sigc_pl[None].to(args.device) if sigc_pl is not None else None
                 )[0].cpu().numpy().astype(np.float64)
             y = y.numpy().astype(np.float64)
+            pred_raw = pred.copy()       # H4: A3 runs on raw AND filtered
             for fn in filt_names:
-                f = PRED_FILTERS[fn]
+                f = filt_fn(fn)
                 ty = f(y)
                 tt[fn][0] += float(((y - ty) ** 2).sum())
                 tt[fn][1] += float((y ** 2).sum())
-                pred = f(pred)
+                fp = f(pred)
+                pp[fn][0] += float(((pred - fp) ** 2).sum())
+                pp[fn][1] += float((pred ** 2).sum())
+                pred = fp
             err = pred - y
-            # A3 (Sanaa 2026-07-27): net transfer <pred>-<truth> over the
-            # valid domain, per frame — MEASURED only; the zero-mean/low-k
-            # projection stays OFF until ruled on (Ross et al. 2023: nonzero
-            # mean forcing destabilizes online runs).
+            # A3 + ORDER H4 (2026-07-28, supersedes 'projection stays OFF'):
+            # net transfer <pred>-<truth> over the valid domain, per frame,
+            # on BOTH the raw and the filter-chain prediction — the
+            # raw-vs-filtered delta IS the measured haze injection (paper
+            # number). The lowk stage (H3) is the active fix; it only zeroes
+            # the mean when the member's H2a gate cleared it.
             nt_frames.append((int(fi), float(r.times[fi]),
+                              float(pred_raw[r.valid].mean()
+                                    - y[r.valid].mean()),
                               float(pred[r.valid].mean() - y[r.valid].mean())))
             for key, sel in (('all', r.valid), ('near', near_m),
                              ('far', far_m), ('wake', wake_m)):
@@ -257,18 +344,47 @@ def main():
         for fn in filt_names:
             print(f'[filter] {r.name}: global {fn} taper removes '
                   f'{tt[fn][0] / max(tt[fn][1], 1e-300):.3e} of TRUTH energy '
-                  f'(must be <<1 for a clean comparison; pred was tapered)')
-        nt = np.array([v for _, _, v in nt_frames])
-        print(f'[net-transfer] {r.name}: <pred>-<truth> mean {nt.mean():+.3e} '
-              f'median {np.median(nt):+.3e} max|.| {np.abs(nt).max():.3e} '
-              f'(/rms_truth: {nt.mean() / max(rms_y, 1e-300):+.3e})')
-        nt_by_member[r.name] = (float(nt.mean()),
-                                float(nt.mean() / max(rms_y, 1e-300)))
+                  f'(must be <<1 for a clean comparison) and '
+                  f'{pp[fn][0] / max(pp[fn][1], 1e-300):.3e} of PREDICTION '
+                  f'energy' + (' (H3: the haze)' if fn == 'lowk' else ''))
+        ntr = np.array([v for _, _, v, _ in nt_frames])
+        ntf = np.array([v for _, _, _, v in nt_frames])
+        print(f'[net-transfer] {r.name}: RAW <pred>-<truth> mean '
+              f'{ntr.mean():+.3e} median {np.median(ntr):+.3e} '
+              f'max|.| {np.abs(ntr).max():.3e} '
+              f'(/rms_truth {ntr.mean() / max(rms_y, 1e-300):+.3e})')
+        if filt_names:
+            print(f'[net-transfer] {r.name}: FILTERED ({args.pred_filter}) '
+                  f'mean {ntf.mean():+.3e} '
+                  f'(/rms_truth {ntf.mean() / max(rms_y, 1e-300):+.3e}); '
+                  f'raw-filtered delta {ntr.mean() - ntf.mean():+.3e} '
+                  f'= measured haze injection (H4)')
+        nt_by_member[r.name] = (float(ntr.mean()),
+                                float(ntr.mean() / max(rms_y, 1e-300)),
+                                float(ntf.mean()),
+                                float(ntf.mean() / max(rms_y, 1e-300)))
         with open(outdir / f'net_transfer_{r.name}.csv', 'w', newline='') as f:
             wnt = csv.writer(f)
-            wnt.writerow(['frame', 't', 'net_transfer', 'net_over_rms_truth'])
-            for fi_, t_, v_ in nt_frames:
-                wnt.writerow([fi_, t_, v_, v_ / max(rms_y, 1e-300)])
+            wnt.writerow(['frame', 't', 'net_transfer_raw',
+                          'net_transfer_filtered', 'haze_injection',
+                          'net_raw_over_rms_truth', 'net_filt_over_rms_truth'])
+            for fi_, t_, vr_, vf_ in nt_frames:
+                wnt.writerow([fi_, t_, vr_, vf_, vr_ - vf_,
+                              vr_ / max(rms_y, 1e-300),
+                              vf_ / max(rms_y, 1e-300)])
+        # H4: chain composition + parameters recorded in the eval dir (same
+        # discipline as the ylp75 provenance line)
+        prov = {'member': r.name, 'pred_filter_chain': args.pred_filter,
+                'lowk_k1': float(args.lowk_k1), 'lowk_k2': float(args.lowk_k2),
+                'h2_gate': h2,
+                'removed_truth_energy_frac':
+                    {fn: tt[fn][0] / max(tt[fn][1], 1e-300)
+                     for fn in filt_names},
+                'removed_pred_energy_frac':
+                    {fn: pp[fn][0] / max(pp[fn][1], 1e-300)
+                     for fn in filt_names}}
+        with open(outdir / f'filter_provenance_{r.name}.json', 'w') as f:
+            json.dump(prov, f, indent=1)
         stamp = _stamp(r, siblings)
         mdir = outdir / _dirname(r, siblings)
         mdir.mkdir(parents=True, exist_ok=True)
@@ -341,11 +457,56 @@ def main():
         ax.set_xlabel(r'$\log_{10}\,|\hat\Pi-\Pi|/|\Pi|$')
         ax.legend(fontsize=8); ax.grid(alpha=0.3)
         ax.set_title('per-pixel relative error', fontsize=9)
-        note = '' if args.pred_filter == 'none' else '   [pred ylp75-tapered]'
+        # REGION-SEAM GUARD, check 1 of the order (Sanaa 2026-07-28):
+        # sigma_loc is continuous along each region's binning coordinate but
+        # DISCONTINUOUS across region borders — an O(1) jump multiplying the
+        # physical prediction. Overlay the borders on every field panel: a
+        # seam = a visible line artifact along the border. If seen ->
+        # partition-of-unity blending (cosine, ~bin width), SAME field in
+        # loss + eval + online, blend recorded in the manifest.
+        seam_check = bool(getattr(model, 'use_region_sigma', False))
+        if seam_check:
+            bcols = [((r.x_c + b * r.D) / r.dx - 0.5)
+                     for b in r.region_bounds]
+            for ax in (axs[0, 0], axs[0, 1], axs[0, 2], axs[1, 0]):
+                for c0 in bcols:
+                    ax.axvline(c0, color='k', lw=0.6, ls='--', alpha=0.7)
+        note = ('' if args.pred_filter == 'none'
+                else f'   [pred {args.pred_filter}-filtered]')
+        if seam_check:
+            note += '   [region borders dashed]'
         fig.suptitle(f'{stamp}   t={t:.2f}   {run_name}{note}', fontsize=11)
         fig.tight_layout()
         fig.savefig(mdir / f'fields_t{t:.1f}.png', dpi=140)
         plt.close(fig)
+
+        # REGION-SEAM GUARD, check 2: 1-D transects of prediction and truth
+        # crossing every region border (centerline + off-body line). A
+        # sigma_loc seam shows as a jump in the PREDICTION at a border with
+        # no matching jump in the truth.
+        if seam_check:
+            jc = int(round(r.y_c / r.dy - 0.5))            # centerline row
+            jo = int(round((r.y_c + 2.0 * r.D) / r.dy - 0.5)) % r.Ny
+            xs_D = ((np.arange(r.Nx) + 0.5) * r.dx - r.x_c) / r.D
+            figt, axt = plt.subplots(2, 1, figsize=(14, 7), sharex=True)
+            for ax2, j, lab in ((axt[0], jc, 'centerline y=y_c'),
+                                (axt[1], jo, 'off-body y=y_c+2D')):
+                yy_t = np.where(r.valid[j], y[j], np.nan)
+                yy_p = np.where(r.valid[j], pred[j], np.nan)
+                ax2.plot(xs_D, yy_t, lw=0.9, label='truth')
+                ax2.plot(xs_D, yy_p, lw=0.9, label='prediction')
+                for b in r.region_bounds:
+                    ax2.axvline(b, color='k', lw=0.7, ls='--', alpha=0.8)
+                ax2.set_ylabel(r'$\Pi_{FF}^*$')
+                ax2.set_title(f'{lab} — dashed: region borders '
+                              f'{r.region_bounds} (x/D)', fontsize=9)
+                ax2.grid(alpha=0.3); ax2.legend(fontsize=8)
+            axt[1].set_xlabel('x/D (obstacle units)')
+            figt.suptitle(f'{stamp}  region-seam transects  t={t:.2f}  '
+                          f'{run_name}', fontsize=11)
+            figt.tight_layout()
+            figt.savefig(mdir / f'seam_transects_t{t:.1f}.png', dpi=140)
+            plt.close(figt)
         print(f'[eval] {r.name}: ' + '  '.join(
             f"{q['region']} R2 {q['r2']:.4f} relmed "
             f"{q.get('rel_median', float('nan')):.3f}"
@@ -354,15 +515,19 @@ def main():
     # ---- table + mail ----------------------------------------------------- #
     cols = ['member', 'region', 'n_pixels', 'rmse', 'r2', 'rel_median',
             'rel_p90', 'frac_rel_nonfinite', 'frac_truth_lt_1e3rms',
-            'net_transfer_mean', 'net_transfer_over_rms']
+            'net_transfer_mean', 'net_transfer_over_rms',
+            'net_transfer_filtered_mean', 'net_transfer_filtered_over_rms']
     with open(outdir / 'metrics_by_member.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
         for row in rows:
             if row['region'] == 'all' and row['member'] in nt_by_member:
+                nt4 = nt_by_member[row['member']]
                 row = dict(row,
-                           net_transfer_mean=nt_by_member[row['member']][0],
-                           net_transfer_over_rms=nt_by_member[row['member']][1])
+                           net_transfer_mean=nt4[0],
+                           net_transfer_over_rms=nt4[1],
+                           net_transfer_filtered_mean=nt4[2],
+                           net_transfer_filtered_over_rms=nt4[3])
             w.writerow({c: row.get(c, '') for c in cols})
     lines = [f'{run_name} — per-member eval ({args.split} split, '
              f'near/far at {split_D}D)', '']

@@ -5,7 +5,10 @@ Lock this, then re-add the GP head.
 
 Prediction contract:
     yhat_std(x)        = head(FiLMCNN(x; zeta, zeta_dot))          [standardized]
-    Pi_hat(x)          = yhat_std(x) * sigma_loc(sdf(x))           [physical Pi*]
+    Pi_hat(x)          = yhat_std(x) * sigma_loc(x)                [physical Pi*]
+                         (sigma_loc: legacy = sdf-binned profile; region-
+                         resolved = per-(region, region-relative-bin) profile
+                         on the dataset's sigc coordinate)
 sigma_loc is a FROZEN per-pixel scale: the train-split rms of the normalized
 target Pi* binned by sdf/D (piecewise-LINEAR interpolation between bin centers
 — a step profile would print bin seams into the physical field), recorded as
@@ -63,9 +66,23 @@ class PiffCNN(nn.Module):
         self.sdf_clip_D = float(dc.get('sdf_clip_D', 2.0))
         nb = int(mc.get('sigma_loc_bins', 24))
         # sigma_loc profile buffers — recorded in every ckpt (same contract as
-        # PiffModel.y_mu/y_sd). Centers over s = clip(sdf/D, 0, clipD);
-        # sig_rms init 1.0 = identity until set_sigma_profile is called.
-        edges = torch.linspace(0.0, self.sdf_clip_D, nb + 1)
+        # PiffModel.y_mu/y_sd). sig_rms init 1.0 = identity until
+        # set_sigma_profile is called.
+        # LEGACY (no region sigma): centers over s = clip(sdf/D, 0, clipD).
+        # REGION-RELATIVE (Sanaa order 2026-07-29): each region row is binned
+        # on its OWN normalized coordinate sigc in [0,1] (body: wall-normal
+        # sdf/clipD KEPT per ruling; formation/rest: streamwise fraction of
+        # the region, built in dataset_piff) — bin width scales with the
+        # region, so normalization neighborhoods stay regime-consistent under
+        # the non-stationary ensemble. Edges are then [0,1], NOT sdf/D; a
+        # pre-2026-07-29 region ckpt (sdf-binned rows) has no sig_coord_ver
+        # buffer and REFUSES to load (strict state_dict) — never silently
+        # reinterpret an old profile on the new coordinate.
+        if self.use_region_sigma:
+            edges = torch.linspace(0.0, 1.0, nb + 1)
+            self.register_buffer('sig_coord_ver', torch.ones(()))
+        else:
+            edges = torch.linspace(0.0, self.sdf_clip_D, nb + 1)
         self.register_buffer('sig_edges', edges)
         self.register_buffer('sig_centers', 0.5 * (edges[:-1] + edges[1:]))
         # region-resolved profile is (n_regions, nb); legacy profile is (nb,)
@@ -148,35 +165,44 @@ class PiffCNN(nn.Module):
                      self._cond(zeta, zeta_dot))
         return self.head(f).squeeze(1)
 
-    def sigma_loc(self, x, reg=None):
-        """Per-pixel frozen scale (B,H,W) from input channel 3: s = sdf_star *
-        sdf_clip_D clamped to [0, clipD], piecewise-linear in the bin-center
-        rms profile (constant beyond the first/last center). With
-        use_region_sigma the profile is (n_regions, nb) and each pixel reads
-        ITS region's row (reg (B,H,W) long, required — refuse silently-wrong
-        region-blind standardization)."""
+    def sigma_loc(self, x, reg=None, sigc=None):
+        """Per-pixel frozen scale (B,H,W), piecewise-linear in the bin-center
+        rms profile (constant beyond the first/last center).
+        LEGACY path (no region sigma): coordinate from input channel 3,
+        s = sdf_star * sdf_clip_D clamped to [0, clipD].
+        REGION-RELATIVE path (use_region_sigma): coordinate is the dataset's
+        sigc plane in [0,1] (body: wall-normal; formation/rest: streamwise
+        region fraction) and each pixel reads ITS region's row. reg (B,H,W)
+        long AND sigc (B,H,W) float are both required — refuse silently-wrong
+        region-blind or coordinate-blind standardization. ONE code path for
+        training loss, eval un-standardization and the GP residual (the
+        seam-guard consistency rule: hard field in the loss + a different
+        field at application = bias ring along every border)."""
         if not bool(self.sig_set):
             raise RuntimeError("sigma_loc profile not set — call "
                                "set_sigma_profile before any prediction")
         c = self.sig_centers
-        s = (x[:, 3] * self.sdf_clip_D).clamp(float(c[0]), float(c[-1]))
+        if self.use_region_sigma:
+            if reg is None or sigc is None:
+                raise ValueError("use_region_sigma=true: sigma_loc needs BOTH "
+                                 "reg and sigc (region-relative coordinate)")
+            s = sigc.clamp(float(c[0]), float(c[-1]))
+        else:
+            s = (x[:, 3] * self.sdf_clip_D).clamp(float(c[0]), float(c[-1]))
         hi = torch.bucketize(s, c).clamp(1, c.numel() - 1)   # right center idx
         lo = hi - 1
         w = (s - c[lo]) / (c[hi] - c[lo])
         if self.use_region_sigma:
-            if reg is None:
-                raise ValueError("use_region_sigma=true but reg not supplied "
-                                 "to sigma_loc")
             return ((1.0 - w) * self.sig_rms[reg, lo]
                     + w * self.sig_rms[reg, hi])
         return (1.0 - w) * self.sig_rms[lo] + w * self.sig_rms[hi]
 
     def predict_physical(self, x, zeta, zeta_dot=None, lap=None, psi=None,
-                         reg=None):
+                         reg=None, sigc=None):
         """Physical-units prediction Pi_hat* (B,H,W): standardization inverted
         exactly by the recorded profile."""
         return (self.forward(x, zeta, zeta_dot, lap, psi, reg)
-                * self.sigma_loc(x, reg))
+                * self.sigma_loc(x, reg, sigc))
 
     # ---- logging ----------------------------------------------------------- #
     def film_norms(self):
