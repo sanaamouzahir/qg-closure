@@ -1,0 +1,317 @@
+"""
+ORDER R (Sanaa 2026-07-28) — closure forcing for the a-posteriori rollout.
+SPATIAL closure only. The forcing is added to the solver RHS AFTER the
+operator's dealias (R0 dealias rule: our ylp75+iso+lowk chain is the band
+limiter; the advection term keeps its standard 2/3 dealiasing untouched) and
+INSIDE the wrapped source() the AB2 cache consumes, so it rides the explicit
+AB2-extrapolated group (1.5*Pi_n - 0.5*Pi_{n-1}) exactly like the nonlinear
+term. Evaluated EVERY solver step (R0; no freezing/subsampling in v1).
+
+Per-step order of operations (R0, exact):
+  1. inputs from solver state: om, u, v (state.qh/uh/vh), psi (state.ph),
+     |lap om| (spectral laplacian), static sdf*/region/sigc planes,
+     (zeta, zeta_dot) interpolated LINEARLY in t from the member manifest
+     tables (printed at init);
+  2. CNN forward -> standardized Pi_std;
+  3. * sigma_loc(x) (frozen ckpt table, SAME interpolant as eval — one path);
+  4. * U(t)^2/D^2 with the CURRENT inflow speed (linear interp, printed);
+  5. FFT once -> precomputed spectral gain chain ylp75 * iso(A2) * lowk(H3)
+     (three masks, one product, one transform);
+  6. hand the spectral Pi_hat to the wrapped source.
+
+Modes: nn_closure | true_closure (stored Pi(x,t) series, linear in t between
+stored frames — printed) | none (runner never constructs this class).
+
+FLAGGED DEVIATIONS (ORDER R preamble: flag, never improvise silently):
+  D1. The forcing is registered by WRAPPING operator.source in the runner,
+      not by adding a type to the solver tree's fc_library — the fc_library
+      pathway is dealiased with the patch sum (Operator.source dealiases the
+      SUM), so a library forcing cannot bypass the 2/3 mask without editing
+      the shared cluster solver tree. The wrapper achieves bypass + AB2
+      riding with zero solver-tree edits. manifest: dealias_bypass=true.
+  D2. Pi_hat is ZEROED outside the valid mask (body interior + sponge +
+      upstream reflection strip) before the FFT, in BOTH nn and true modes
+      (arm comparability): the CNN is unconstrained there (loss-masked) and
+      the sponge's own damping must not fight an untrained injection.
+      manifest: valid_masked=true.
+  D3. true_closure applies NO extra gain chain: the stored targets already
+      carry the build variant's filter (gaussian_jonly_ylp75).
+"""
+import json
+import time
+
+import numpy as np
+import torch
+
+from dataset_piff import RunData, _f
+from model_cnn import PiffCNN
+
+
+def build_gain_rfft(Ny, Nx, chain, lowk_k1=6.0, lowk_k2=12.0, kill_k0=True):
+    """Combined spectral gain on the solver's rfft grid (Ny, Nx//2+1), mode
+    units — numerically identical to eval_cnn's ylp75_taper / iso_taper /
+    lowk_taper composed, precomputed once. Returns float64 ndarray."""
+    ky = np.fft.fftfreq(Ny) * Ny                  # full axis
+    kx = np.fft.rfftfreq(Nx) * Nx                 # half axis (rfft)
+    km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
+    g = np.ones((Ny, kx.size), dtype=np.float64)
+    stages = [] if chain in (None, '', 'none') else chain.split('+')
+    for fn in stages:
+        if fn == 'ylp75':                          # ky-only, 0.70-0.80 kNyq
+            lo, hi = 0.70 * (Ny // 2), 0.80 * (Ny // 2)
+            a = np.abs(ky)
+            gy = np.where(a <= lo, 1.0,
+                          np.where(a >= hi, 0.0,
+                                   0.5 * (1.0 + np.cos(np.pi * (a - lo)
+                                                       / (hi - lo)))))
+            g *= gy[:, None]
+        elif fn == 'iso':                          # A2, radial 0.85-0.95 kNyq
+            kn = min(Ny, Nx) // 2
+            lo, hi = 0.85 * kn, 0.95 * kn
+            g *= np.where(km <= lo, 1.0,
+                          np.where(km >= hi, 0.0,
+                                   0.5 * (1.0 + np.cos(np.pi * (km - lo)
+                                                       / (hi - lo)))))
+        elif fn == 'lowk':                         # H3, kill k<=k1, ramp to k2
+            gl = np.where(km <= lowk_k1, 0.0,
+                          np.where(km >= lowk_k2, 1.0,
+                                   0.5 * (1.0 - np.cos(np.pi * (km - lowk_k1)
+                                                       / (lowk_k2 - lowk_k1)))))
+            if not kill_k0:
+                gl[0, 0] = 1.0
+            g *= gl
+        else:
+            raise ValueError(f"unknown gain stage {fn!r}")
+    return g
+
+
+class ClosureForcing:
+    """Callable: forcing(state) -> spectral Pi_hat (B, Ny, Nx//2+1) complex,
+    in solver units, ready to add to the wrapped source. Keeps per-step
+    budget scalars (A3 online) and cumulative timers (R5)."""
+
+    def __init__(self, mode, run_dir, ckpt_path=None, device='cuda',
+                 chain='ylp75+iso+lowk', lowk_k1=6.0, lowk_k2=12.0,
+                 to_physical=None, to_spectral=None, laplacian=None):
+        assert mode in ('nn_closure', 'true_closure')
+        self.mode = mode
+        self.device = device
+        self.to_physical = to_physical
+        self.to_spectral = to_spectral
+        self.laplacian = laplacian            # solver spectral -k^2 tensor
+        self.timers = {'cnn_s': 0.0, 'filter_s': 0.0, 'calls': 0}
+        self.budget = {}                      # last-step scalars, runner logs
+
+        if mode == 'nn_closure':
+            if ckpt_path is None:
+                raise ValueError("nn_closure needs --ckpt")
+            ck = torch.load(ckpt_path, map_location='cpu', weights_only=False)
+            self.conf = ck['conf']
+            self.model = PiffCNN(self.conf).to(device)
+            self.model.load_state_dict(ck['model'])
+            self.model.eval()
+        else:
+            # true mode still needs a conf for RunData plane construction;
+            # ckpt optional — fall back to a run-dir-local conf is NOT
+            # supported: pass the ckpt anyway (its conf defines the variant)
+            ck = torch.load(ckpt_path, map_location='cpu', weights_only=False)
+            self.conf = ck['conf']
+            self.model = None
+
+        self.r = RunData(run_dir, self.conf)
+        r = self.r
+        self.D = float(r.D)
+
+        # static planes (device tensors, batch-broadcast at call)
+        f32 = torch.float32
+        self.sdf_star_t = torch.from_numpy(r.sdf_star).to(device, f32)
+        self.valid_t = torch.from_numpy(r.valid).to(device)
+        self.reg_t = (torch.from_numpy(r.region.astype(np.int64)).to(device)
+                      if getattr(r, 'need_reg', False) else None)
+        self.sigc_t = (torch.from_numpy(r.sigc).to(device, f32)
+                       if getattr(r, 'need_reg', False) else None)
+        self.blend_t = (torch.from_numpy(
+            r.upstream_blend.astype(np.float32)).to(device)
+            if r.upstream_blend is not None else None)
+
+        # schedules: LINEAR interpolation in t of the manifest tables
+        # (R1: state the interpolation used)
+        self.times = r.times.astype(np.float64)
+        self.U_tab = np.asarray([_f(v) for v in r.U_snap], dtype=np.float64) \
+            if not isinstance(r.U_snap, np.ndarray) else r.U_snap.astype(np.float64)
+        self.zeta_tab = r.zeta_snap.astype(np.float64)
+        self.zdot_tab = r.zeta_dot_snap.astype(np.float64)
+        print(f"[forcing] schedules U(t), zeta(t), zeta_dot(t): LINEAR "
+              f"interpolation of the manifest tables "
+              f"({self.times[0]:.2f} <= t <= {self.times[-1]:.2f}, "
+              f"{self.times.size} nodes)")
+        if mode == 'true_closure':
+            print("[forcing] true_closure: stored Pi(x,t) series "
+                  f"({self.conf['data'].get('variant')}), LINEAR interpolation "
+                  "in t between bracketing stored frames; no extra gain chain "
+                  "(build-variant filter already in the targets) [D3]")
+
+        # H2 gate (per member, from the stored targets over the val window)
+        # -> kill_k0 for the lowk stage; recorded in the manifest.
+        self.h2 = None
+        gain = None
+        if mode == 'nn_closure':
+            dc = self.conf['data']
+            xs = (np.arange(r.Nx) + 0.5) * r.dx
+            ys = (np.arange(r.Ny) + 0.5) * r.dy
+            wake = (r.valid
+                    & (xs[None, :] >= r.x_c + _f(dc['wake_x_lo_D']) * r.D)
+                    & (xs[None, :] <= r.x_c + _f(dc['wake_x_hi_D']) * r.D)
+                    & (np.abs(ys[:, None] - r.y_c)
+                       <= _f(dc['wake_y_half_D']) * r.D))
+            fis = r.frames_in(_f(dc['t_val_lo']), _f(dc['t_val_hi']) + 1e-9)
+            s_t, n_t, s2w, n_w, e_lo, e_to = 0.0, 0, 0.0, 0, 0.0, 0.0
+            kyf = np.fft.fftfreq(r.Ny) * r.Ny
+            kxf = np.fft.fftfreq(r.Nx) * r.Nx
+            kmf = np.sqrt(kyf[:, None] ** 2 + kxf[None, :] ** 2)
+            lowm = kmf <= lowk_k2
+            for fi in fis:
+                U = _f(r.U_snap[fi])
+                ts = r.pi[fi].astype(np.float64) * (r.D ** 2 / U ** 2)
+                s_t += ts[r.valid].sum(); n_t += int(r.valid.sum())
+                s2w += (ts[wake] ** 2).sum(); n_w += int(wake.sum())
+                F = np.abs(np.fft.fft2(ts)) ** 2
+                e_lo += F[lowm].sum(); e_to += F.sum()
+            wrms = float(np.sqrt(s2w / max(n_w, 1)))
+            self.h2 = {'mean_abs_over_wake_rms':
+                       float(abs(s_t / max(n_t, 1)) / max(wrms, 1e-300)),
+                       'truth_energy_frac_k_le_k2':
+                       float(e_lo / max(e_to, 1e-300))}
+            self.h2['kill_k0'] = bool(
+                self.h2['mean_abs_over_wake_rms'] < 1.0e-3)
+            print(f"[H2] {r.name}: |<Pi>|/wake_rms "
+                  f"{self.h2['mean_abs_over_wake_rms']:.3e} -> "
+                  f"{'k0 killed' if self.h2['kill_k0'] else 'k0 kept'}; "
+                  f"truth energy k<={lowk_k2:g}: "
+                  f"{self.h2['truth_energy_frac_k_le_k2']:.3e}")
+            gain = build_gain_rfft(r.Ny, r.Nx, chain, lowk_k1, lowk_k2,
+                                   self.h2['kill_k0'])
+        self.chain = chain if mode == 'nn_closure' else 'none(true)'
+        self.gain_t = (torch.from_numpy(gain).to(device)
+                       if gain is not None else None)
+        self.lowk_k1, self.lowk_k2 = float(lowk_k1), float(lowk_k2)
+        self.nan_streak = 0
+
+    # ------------------------------------------------------------------ #
+    def manifest(self):
+        m = {'mode': self.mode, 'member': self.r.name,
+             'gain_chain': self.chain,
+             'lowk_k1': self.lowk_k1, 'lowk_k2': self.lowk_k2,
+             'h2_gate': self.h2, 'dealias_bypass': True,
+             'valid_masked': True, 'schedule_interp': 'linear-in-t',
+             'true_series_interp': 'linear-in-t'}
+        if self.model is not None:
+            m['sigma_loc_provenance'] = {
+                'sig_rms_shape': list(self.model.sig_rms.shape),
+                'use_region_sigma': bool(self.model.use_region_sigma),
+                'region_x_bounds_D': [float(v) for v in
+                                      self.r.region_bounds]
+                if getattr(self.r, 'need_reg', False) else None}
+        return m
+
+    def _interp(self, tab, t):
+        return float(np.interp(t, self.times, tab))
+
+    # ------------------------------------------------------------------ #
+    def __call__(self, state):
+        t = float(state.t)
+        if self.mode == 'true_closure':
+            return self._true_forcing(state, t)
+        return self._nn_forcing(state, t)
+
+    def _true_forcing(self, state, t):
+        r = self.r
+        j = int(np.clip(np.searchsorted(self.times, t) - 1,
+                        0, self.times.size - 2))
+        t0, t1 = self.times[j], self.times[j + 1]
+        w = float(np.clip((t - t0) / max(t1 - t0, 1e-12), 0.0, 1.0))
+        pi = ((1.0 - w) * r.pi[j].astype(np.float64)
+              + w * r.pi[j + 1].astype(np.float64))
+        pi_t = torch.from_numpy(pi).to(self.device, state.qh.real.dtype)
+        pi_t = torch.where(self.valid_t, pi_t,
+                           torch.zeros_like(pi_t))          # D2
+        fh = self.to_spectral(pi_t[None])
+        self._budget(state, pi_t[None], fh)
+        return fh
+
+    def _nn_forcing(self, state, t):
+        tic = time.perf_counter()
+        r, D = self.r, self.D
+        U = self._interp(self.U_tab, t)
+        zeta = self._interp(self.zeta_tab, t)
+        zdot = self._interp(self.zdot_tab, t)
+        with torch.no_grad():
+            om = self.to_physical(state.qh)                 # (B,H,W)
+            u = self.to_physical(state.uh)
+            v = self.to_physical(state.vh)
+            psi = self.to_physical(state.ph)
+            oms = (om * (D / U)).float()
+            us = (u / U).float()
+            vs = (v / U).float()
+            if self.blend_t is not None:                    # training conv.
+                wcol = self.blend_t[None, None, :]
+                oms = oms * wcol
+                us = us * wcol + (1.0 - wcol)
+                vs = vs * wcol
+            B = om.shape[0]
+            sdf = self.sdf_star_t[None].expand(B, -1, -1)
+            x = torch.stack([oms, us, vs, sdf], dim=1)      # (B,4,H,W)
+            lap = None
+            if self.model.use_lap_input:
+                lap_h = self.laplacian * state.qh
+                lap = (self.to_physical(lap_h).abs()
+                       * (D ** 3 / U)).float()              # ungated (v3)
+            ps = (psi / (U * D)).float() \
+                if getattr(self.model, 'use_psi_input', False) else None
+            rg = (self.reg_t[None].expand(B, -1, -1)
+                  if self.reg_t is not None else None)
+            sc = (self.sigc_t[None].expand(B, -1, -1)
+                  if self.sigc_t is not None else None)
+            zt = torch.full((B,), zeta, device=self.device,
+                            dtype=torch.float32)
+            zd = (torch.full((B,), zdot, device=self.device,
+                             dtype=torch.float32)
+                  if self.model.use_zeta_dot else None)
+            y_std = self.model(x, zt, zd, lap, ps, rg)      # standardized
+            sig = self.model.sigma_loc(x, rg, sc)           # frozen table
+            pi_phys = (y_std * sig).to(state.qh.real.dtype) \
+                * (U * U / (D * D))                         # solver units
+            pi_phys = torch.where(self.valid_t[None], pi_phys,
+                                  torch.zeros_like(pi_phys))  # D2
+        self.timers['cnn_s'] += time.perf_counter() - tic
+
+        tic = time.perf_counter()
+        fh_raw = self.to_spectral(pi_phys)
+        fh = fh_raw * self.gain_t if self.gain_t is not None else fh_raw
+        self.timers['filter_s'] += time.perf_counter() - tic
+        self.timers['calls'] += 1
+
+        if not torch.isfinite(fh.real).all():
+            self.nan_streak += 1
+        else:
+            self.nan_streak = 0
+        self._budget(state, pi_phys, fh, fh_raw)
+        return fh
+
+    def _budget(self, state, pi_phys, fh, fh_raw=None):
+        """A3 online: net transfer <om Pi> and <Pi>, raw + filtered — the
+        delta is the haze injection. Over the valid domain, physical space
+        (one extra irfft for the filtered field)."""
+        with torch.no_grad():
+            om = self.to_physical(state.qh)
+            v = self.valid_t[None]
+            pf = self.to_physical(fh)
+            nv = float(v.sum())
+            b = {'mean_raw': float(pi_phys[0][self.valid_t].mean()),
+                 'mean_filt': float(pf[0][self.valid_t].mean()),
+                 'transfer_raw': float((om * pi_phys)[0][self.valid_t].mean()),
+                 'transfer_filt': float((om * pf)[0][self.valid_t].mean())}
+            if fh_raw is None:      # true mode: raw == handed field
+                b['mean_raw'] = b['mean_filt']
+                b['transfer_raw'] = b['transfer_filt']
+            self.budget = b

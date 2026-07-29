@@ -1,0 +1,292 @@
+"""
+ORDER R (Sanaa 2026-07-28) — a-posteriori rollout runner, SPATIAL closure only.
+
+Arms (R3): none | true_closure (R2 truth-injection ceiling, Brener protocol)
+| nn_closure. Same IC, same length; the runner does ONE (member, arm, IC) —
+the submit script fans out. R2 gate: true_closure must track filtered DNS
+visibly longer than none from the same IC before any nn arm is read.
+
+Solver construction: the member run dir's saved config.yaml (the exact
+production scenario — obstacle mask, penalty, sponge, inflow schedule) with
+the grid overridden to the coarse resolution (default 256, = training scale).
+dt kept from the config unless --dt (FLAGGED: coarse-grid dt retuning is a
+Sanaa decision, not an agent one).
+
+Coupling: operator.source is WRAPPED — closure term added AFTER the solver's
+dealiased patch sum (R0 dealias bypass) and INSIDE the function the AB2 cache
+consumes (rides the 1.5/-0.5 explicit group). manifest: dealias_bypass=true.
+
+IC: filtered-DNS omega at the stored frame nearest --t0 (default 100.0, val
+window), state.t set to that frame's exact time.
+
+NaN policy (never-again rule): 2 consecutive non-finite steps -> save last
+finite state, NAN_ABORT.txt, exit 9.
+
+Outputs under --outdir (reports convention I23):
+  progress.csv   per step: t, budget scalars, wall_ms; per matched frame:
+                 traj rel-L2, correlation
+  fields.npy     omega_bar at stored-frame cadence (arms comparable)
+  spectra.npz    radial energy+enstrophy spectra every --spec-every frames
+  status.md      <=20-line digest, rewritten as the run progresses
+  summary.md     final: decorrelation times (0.95/0.5), stability ledger,
+                 R5 timing table
+  manifest.json  ckpt, chain, H2 gate, sigma provenance, dt, IC, deviations
+"""
+import argparse
+import csv
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+HERE = Path(__file__).resolve().parent
+
+
+def radial_spectra(om, Ny, Nx):
+    """Radial energy + enstrophy spectra of a physical omega field (H,W).
+    E(k) via psi = -om/k^2; integer shells in mode units."""
+    F = np.fft.fft2(om) / (Ny * Nx)
+    ky = np.fft.fftfreq(Ny) * Ny
+    kx = np.fft.fftfreq(Nx) * Nx
+    km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
+    k2 = km ** 2
+    Z = np.abs(F) ** 2                       # enstrophy density
+    with np.errstate(divide='ignore', invalid='ignore'):
+        E = np.where(k2 > 0, Z / k2, 0.0)    # energy density
+    sh = np.minimum(km.astype(np.int64), min(Ny, Nx) // 2)
+    nsh = min(Ny, Nx) // 2
+    Ek = np.bincount(sh.ravel(), weights=E.ravel(), minlength=nsh + 1)
+    Zk = np.bincount(sh.ravel(), weights=Z.ravel(), minlength=nsh + 1)
+    return Ek, Zk
+
+
+def main():
+    ap = argparse.ArgumentParser(description="ORDER R a-posteriori rollout "
+                                             "(spatial closure)")
+    ap.add_argument('--run-dir', required=True,
+                    help='member sim dir (holds config.yaml + stored fields)')
+    ap.add_argument('--mode', required=True,
+                    choices=['none', 'true_closure', 'nn_closure'])
+    ap.add_argument('--ckpt', default=None,
+                    help='CNN ckpt (required for nn_closure AND true_closure '
+                         '— its conf defines the target variant + planes)')
+    ap.add_argument('--chain', default='ylp75+iso+lowk')
+    ap.add_argument('--lowk-k1', type=float, default=6.0)
+    ap.add_argument('--lowk-k2', type=float, default=12.0)
+    ap.add_argument('--t0', type=float, default=100.0,
+                    help='IC time (nearest stored frame; val window default)')
+    ap.add_argument('--t-end', type=float, default=120.0)
+    ap.add_argument('--coarse-n', type=int, default=256)
+    ap.add_argument('--dt', type=float, default=None,
+                    help='override config dt (FLAG to Sanaa before using)')
+    ap.add_argument('--spec-every', type=int, default=8,
+                    help='spectra cadence in stored-frame hits')
+    ap.add_argument('--outdir', required=True)
+    ap.add_argument('--device',
+                    default='cuda' if torch.cuda.is_available() else 'cpu')
+    ap.add_argument('--profile-steps', type=int, default=50,
+                    help='first N steps individually timed (R5)')
+    args = ap.parse_args()
+
+    outdir = Path(args.outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    # ---- solver from the member's saved production config ---------------- #
+    from omegaconf import OmegaConf
+    cfgp = Path(args.run_dir) / 'config.yaml'
+    if not cfgp.exists():
+        sys.exit(f"{cfgp} missing — cannot reconstruct the scenario")
+    cfg = OmegaConf.load(cfgp)
+    cfg.qg.grid.Nx = args.coarse_n
+    cfg.qg.grid.Ny = args.coarse_n
+    if args.dt is not None:
+        cfg.qg.time.dt = float(args.dt)
+    from qg.solver.qg import QG
+    from qg.solver.opt.basis import to_physical, to_spectral
+    solver = QG(cfg.qg)
+    dt = float(solver.dt)
+    dev = solver.grid.device
+
+    # ---- closure forcing + source wrap ----------------------------------- #
+    sys.path.insert(0, str(HERE))
+    from closure_forcing import ClosureForcing
+    forcing = None
+    if args.mode != 'none':
+        if args.ckpt is None:
+            sys.exit("--ckpt required for closure arms (conf/planes/variant)")
+        forcing = ClosureForcing(
+            args.mode, args.run_dir, ckpt_path=args.ckpt, device=str(dev),
+            chain=args.chain, lowk_k1=args.lowk_k1, lowk_k2=args.lowk_k2,
+            to_physical=to_physical, to_spectral=to_spectral,
+            laplacian=solver.derivative.laplacian)
+        orig_source = solver.operator.source
+        def wrapped_source(state):
+            return orig_source(state) + forcing(state)      # post-dealias
+        solver.operator.source = wrapped_source
+    r = forcing.r if forcing is not None else None
+    if r is None:
+        # arm 'none' still needs the stored fields for IC + trajectory error;
+        # reuse RunData with the ckpt conf (required arg even for none)
+        if args.ckpt is None:
+            sys.exit("--ckpt required (RunData conf for IC/metrics)")
+        ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
+        from dataset_piff import RunData
+        r = RunData(args.run_dir, ck['conf'])
+
+    if (r.Ny, r.Nx) != (args.coarse_n, args.coarse_n):
+        sys.exit(f"stored coarse fields are {r.Ny}x{r.Nx} but --coarse-n="
+                 f"{args.coarse_n} — grids must match for IC + metrics")
+
+    # ---- IC: filtered-DNS state at nearest stored frame to t0 ------------ #
+    fi0 = int(np.argmin(np.abs(r.times - args.t0)))
+    om0 = torch.from_numpy(r.omega[fi0].astype(np.float64)) \
+        .to(dev, torch.float64)[None]                       # (1,H,W)
+    # state via solver.init() then override — the _state signature differs
+    # between solver generations; init() is stable across both
+    state = solver.init()
+    state.qh = to_spectral(om0).to(state.qh.dtype)
+    state.t = float(r.times[fi0])
+    print(f"[rollout] IC = stored frame {fi0} (t={state.t:.4f}); "
+          f"arm={args.mode}; dt={dt:.3e}; horizon t_end={args.t_end}")
+
+    manifest = {'order': 'R', 'arm': args.mode, 'member': r.name,
+                'run_dir': str(args.run_dir), 'ckpt': str(args.ckpt),
+                'coarse_n': args.coarse_n, 'dt': dt,
+                'dt_overridden': args.dt is not None,
+                'ic_frame': fi0, 'ic_t': state.t, 't_end': args.t_end,
+                'deviations': ['D1 source-wrapper (not fc_library)',
+                               'D2 valid-masked forcing',
+                               'D3 true mode: no extra chain']}
+    if forcing is not None:
+        manifest.update(forcing.manifest())
+    with open(outdir / 'manifest.json', 'w') as f:
+        json.dump(manifest, f, indent=1)
+
+    # ---- run loop -------------------------------------------------------- #
+    steps = int(np.ceil((args.t_end - state.t) / dt))
+    frame_times = r.times
+    next_frame = fi0 + 1
+    fields, ftimes = [om0[0].cpu().numpy().astype(np.float32)], [state.t]
+    spectra = {'t': [], 'Ek': [], 'Zk': []}
+    Ek0, Zk0 = radial_spectra(r.omega[fi0].astype(np.float64), r.Ny, r.Nx)
+    spectra['t'].append(state.t); spectra['Ek'].append(Ek0)
+    spectra['Zk'].append(Zk0)
+    decorr = {'0.95': None, '0.5': None}
+    nan_streak, blow_t = 0, None
+    prog = open(outdir / 'progress.csv', 'w', newline='')
+    pw = csv.writer(prog)
+    pw.writerow(['step', 't', 'wall_ms', 'energy', 'enstrophy',
+                 'mean_raw', 'mean_filt', 'transfer_raw', 'transfer_filt',
+                 'traj_rel_l2', 'corr'])
+    step_ms = []
+    if dev.type == 'cuda':
+        torch.cuda.reset_peak_memory_stats()
+
+    def status(line2=''):
+        (outdir / 'status.md').write_text(
+            f"# rollout {r.name} / {args.mode}\n\n"
+            f"t = {state.t:.3f} / {args.t_end} (step dt {dt:.2e})\n\n"
+            f"{line2}\n")
+
+    for it in range(steps):
+        tic = time.perf_counter()
+        solver.step(state)
+        if dev.type == 'cuda' and it < args.profile_steps:
+            torch.cuda.synchronize()
+        ms = 1e3 * (time.perf_counter() - tic)
+        if it < args.profile_steps:
+            step_ms.append(ms)
+
+        finite = bool(torch.isfinite(state.qh.real).all())
+        nan_streak = 0 if finite else nan_streak + 1
+        if nan_streak >= 2:
+            (outdir / 'NAN_ABORT.txt').write_text(
+                f"2 consecutive non-finite steps at t={state.t:.5f} "
+                f"(step {it}); last finite state in last_state.npy\n")
+            np.save(outdir / 'last_state.npy', fields[-1])
+            prog.close()
+            status(f"**NAN ABORT** at t={state.t:.3f}")
+            sys.exit(9)
+        if not finite and blow_t is None:
+            blow_t = state.t
+
+        b = forcing.budget if forcing is not None else {}
+        omp = to_physical(state.qh)[0]
+        E = float((omp ** 2).mean())          # enstrophy proxy (resolved)
+        ph = solver.derivative.inv_laplacian * state.qh
+        En = float((to_physical(ph)[0] * (-omp)).mean())   # energy proxy
+
+        traj, corr = '', ''
+        if next_frame < frame_times.size and \
+                state.t >= frame_times[next_frame] - dt / 2:
+            ref = torch.from_numpy(
+                r.omega[next_frame].astype(np.float64)).to(dev)
+            e = omp.double() - ref
+            traj = float(e.norm() / ref.norm())
+            a = omp.double().flatten() - omp.double().mean()
+            bb = ref.flatten() - ref.mean()
+            corr = float((a @ bb) / (a.norm() * bb.norm() + 1e-300))
+            for thr in ('0.95', '0.5'):
+                if decorr[thr] is None and corr < float(thr):
+                    decorr[thr] = state.t
+            fields.append(omp.float().cpu().numpy())
+            ftimes.append(state.t)
+            if (next_frame - fi0) % args.spec_every == 0:
+                Ek, Zk = radial_spectra(
+                    omp.double().cpu().numpy(), r.Ny, r.Nx)
+                spectra['t'].append(state.t)
+                spectra['Ek'].append(Ek); spectra['Zk'].append(Zk)
+            next_frame += 1
+            status(f"traj rel-L2 {traj:.3f}, corr {corr:.3f} at frame "
+                   f"{next_frame - 1}; decorr95={decorr['0.95']} "
+                   f"decorr50={decorr['0.5']}")
+
+        pw.writerow([it, f"{state.t:.5f}", f"{ms:.2f}", f"{En:.6e}",
+                     f"{E:.6e}",
+                     b.get('mean_raw', ''), b.get('mean_filt', ''),
+                     b.get('transfer_raw', ''), b.get('transfer_filt', ''),
+                     traj, corr])
+    prog.close()
+
+    # ---- artifacts + summary --------------------------------------------- #
+    np.save(outdir / 'fields.npy', np.stack(fields))
+    np.save(outdir / 'field_times.npy', np.array(ftimes))
+    np.savez(outdir / 'spectra.npz', t=np.array(spectra['t']),
+             Ek=np.stack(spectra['Ek']), Zk=np.stack(spectra['Zk']))
+    peak_mb = (torch.cuda.max_memory_allocated() / 2**20
+               if dev.type == 'cuda' else float('nan'))
+    tmr = forcing.timers if forcing is not None else {}
+    calls = max(tmr.get('calls', 0), 1)
+    med_ms = float(np.median(step_ms)) if step_ms else float('nan')
+    lines = [
+        f"# rollout summary — {r.name} / {args.mode}",
+        "",
+        f"horizon reached: t = {state.t:.3f} (target {args.t_end})",
+        f"stability ledger: "
+        + (f"BLOWUP at t={blow_t:.3f}" if blow_t is not None
+           else f"stable to t={state.t:.3f}"),
+        f"decorrelation: corr<0.95 at t={decorr['0.95']}, "
+        f"corr<0.5 at t={decorr['0.5']}",
+        "",
+        "## R5 profiling",
+        f"median step wall (first {len(step_ms)} steps, synced): "
+        f"{med_ms:.2f} ms",
+        f"CNN forward total: {tmr.get('cnn_s', 0):.2f} s "
+        f"({1e3 * tmr.get('cnn_s', 0) / calls:.2f} ms/step)",
+        f"filter chain total: {tmr.get('filter_s', 0):.2f} s "
+        f"({1e3 * tmr.get('filter_s', 0) / calls:.2f} ms/step)",
+        f"peak CUDA memory: {peak_mb:.0f} MiB",
+        "",
+        f"frames matched: {len(ftimes)}; spectra snapshots: "
+        f"{len(spectra['t'])}",
+    ]
+    (outdir / 'summary.md').write_text('\n'.join(lines) + '\n')
+    status('COMPLETE — see summary.md')
+    print('\n'.join(lines))
+
+
+if __name__ == '__main__':
+    main()
