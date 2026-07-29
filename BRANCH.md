@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Generalize the time derivative from a pointwise-in-space linear combination over time lags to a per-order **spatiotemporal convolution**. This is the most expressive form of the time-FD-as-Wiener idea; `exp/free-time-fd` is its rank-0 (pointwise) special case. The question is explicitly cost-conditional: does the extra expressivity buy enough accuracy on the second-derivative channel to justify the parameter/compute increase over the pointwise learnable-FD variant?
+Generalize the time derivative from a pointwise-in-space linear combination over time lags to a per-order **spatiotemporal convolution**. This is the most expressive form of the time-FD-as-Wiener idea; `exp/free-time-fd` is its rank-0 (pointwise) special case. The question is explicitly cost-conditional: whether the added expressivity yields sufficient accuracy gain on the second-derivative channel to justify the parameter/compute increase over the pointwise learnable-FD variant.
 
 ## Formulation / variant vs main
 
@@ -24,4 +24,4 @@ Generalize the time derivative from a pointwise-in-space linear combination over
 ## Relation to main
 
 - Off main's trainer; nothing has flowed back.
-- Strictly downstream of `exp/free-time-fd` in the experiment DAG (its more-expensive follow-on). If free-time-fd is closed negative, this branch's premise weakens and it becomes the natural next archive candidate; if positive, this is the ready-to-go continuation.
+- Strictly downstream of `exp/free-time-fd` in the experiment DAG (its more-expensive follow-on). If free-time-fd is closed negative, this branch's premise weakens and it becomes the natural next archive candidate; if positive, this is the prepared continuation.
