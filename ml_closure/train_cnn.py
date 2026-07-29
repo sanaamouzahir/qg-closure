@@ -286,7 +286,33 @@ def main():
         # PHYSICAL prediction at init is then Pi_old * sig_new/sig_old per
         # pixel — an O(1) per-region rescale, NOT exactly function-preserving
         # (unavoidable: the standardization itself is what changes).
-        if 'sig_rms' in sd and tuple(sd['sig_rms'].shape) != \
+        if model.use_region_sigma and 'sig_coord_ver' not in sd:
+            # ckpt predates the region-relative coordinate (2026-07-29)
+            if tuple(sd.get('sig_rms', torch.empty(0)).shape) == \
+                    tuple(model.sig_rms.shape):
+                # (3, nb) already region-shaped => a pre-2026-07-29 REGION
+                # ckpt whose rows were binned on sdf/D. Its rms values are
+                # meaningless on the new coordinate — refuse; warm from the
+                # v3 (nb,) parent instead (closure-reviewer F1, 2026-07-29).
+                raise SystemExit(
+                    f"--init-ckpt-grow {args.init_ckpt_grow}: region-shaped "
+                    f"sig_rms without sig_coord_ver = pre-region-relative "
+                    f"(sdf-binned) v3r ckpt; its profile cannot be "
+                    f"reinterpreted on the region-relative coordinate. "
+                    f"Warm-grow from the v3 (nb,) parent instead.")
+            print(f"[train] channel-grow: ckpt sig_rms "
+                  f"{tuple(sd['sig_rms'].shape)} -> freshly computed "
+                  f"{tuple(model.sig_rms.shape)} (region-relative sigma_loc; "
+                  f"physical init = old prediction rescaled by "
+                  f"sig_new/sig_old per pixel)")
+            # legacy ckpt buffers would clobber the region model's [0,1]
+            # edges/centers at strict load — carry the model's own values
+            # (closure-reviewer F1, 2026-07-29)
+            sd['sig_rms'] = model.sig_rms.detach().cpu().clone()
+            sd['sig_edges'] = model.sig_edges.detach().cpu().clone()
+            sd['sig_centers'] = model.sig_centers.detach().cpu().clone()
+            sd['sig_coord_ver'] = model.sig_coord_ver.detach().cpu().clone()
+        elif 'sig_rms' in sd and tuple(sd['sig_rms'].shape) != \
                 tuple(model.sig_rms.shape):
             print(f"[train] channel-grow: ckpt sig_rms "
                   f"{tuple(sd['sig_rms'].shape)} -> freshly computed "

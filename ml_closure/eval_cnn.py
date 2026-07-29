@@ -486,11 +486,19 @@ def main():
         # no matching jump in the truth.
         if seam_check:
             jc = int(round(r.y_c / r.dy - 0.5))            # centerline row
-            jo = int(round((r.y_c + 2.0 * r.D) / r.dy - 0.5)) % r.Ny
+            # off-body row: y_c + 2D, flipped to y_c - 2D if it overruns the
+            # domain (cape: y_c near the top; a modulo would wrap the
+            # transect to the opposite wall — closure-reviewer F2)
+            yo = r.y_c + 2.0 * r.D
+            if yo >= r.Ny * r.dy:
+                yo = r.y_c - 2.0 * r.D
+            jo = min(max(int(round(yo / r.dy - 0.5)), 0), r.Ny - 1)
             xs_D = ((np.arange(r.Nx) + 0.5) * r.dx - r.x_c) / r.D
             figt, axt = plt.subplots(2, 1, figsize=(14, 7), sharex=True)
+            off_lab = ('off-body y=y_c+2D' if yo > r.y_c
+                       else 'off-body y=y_c-2D')
             for ax2, j, lab in ((axt[0], jc, 'centerline y=y_c'),
-                                (axt[1], jo, 'off-body y=y_c+2D')):
+                                (axt[1], jo, off_lab)):
                 yy_t = np.where(r.valid[j], y[j], np.nan)
                 yy_p = np.where(r.valid[j], pred[j], np.nan)
                 ax2.plot(xs_D, yy_t, lw=0.9, label='truth')
