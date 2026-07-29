@@ -47,3 +47,17 @@ pred-energy fractions printed (pred ~O(1%) = the haze). H4 hard rules: full chai
 physical-space diagnostic and before the solver online; training filter-free; A3 net
 transfer on RAW and FILTERED (delta = measured haze injection, paper number); chain + params
 in every eval dir. Ladder suite + ladder_check adopt ylp75+iso+lowk. Commit c6252fb.
+
+## 2026-07-29 | ORDER R (Sanaa 2026-07-28) | A-POSTERIORI ROLLOUT PIPELINE built + parked:
+spatial closure only. Coupling: RHS forcing via operator.source WRAPPER — post-dealias
+(bypass, R0 rule; advection dealiasing untouched), inside the AB2 cache's function (rides
+1.5/-0.5 exactly; proven by unit test). CNN every step; per-step order per R0; gain chain
+ylp75+iso+lowk precomputed on the rfft grid (== eval filters to 8e-16); H2 gate per member
+decides k0. true_closure = stored series, linear-in-t, no extra chain (variant filter baked
+in). IC = fDNS frame nearest t0=100. NaN 2-strike abort. Metrics masked to r.valid. Phasing
+ENFORCED by submit script: R2 (none+true, truth-injection gate, FPC-const first) fires by
+default; NN arms + metrics locked behind R3=1 pending the R2 verdict. R2 needs only the
+ckpt's CONF (planes/variant) — it can fire on recovery in PARALLEL with the v3r retrain;
+the nn arm waits for the v3r champion. Deviations D1-D6 + both R0 audits (dealias: source()
+dealiases the patch SUM in both solver generations; Fdot=0: no consumer on the spatial
+rollout path) in ml_closure/ROLLOUT_R0_AUDITS.md. Commits a6139d8 + e1f6fa7.
