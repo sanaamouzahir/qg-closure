@@ -4,8 +4,8 @@
 
 Two coupled research questions on the δR temporal closure (the learned-discretization network that supplies the N-time-derivatives assembling the AB2CN2 ↔ fine-step closure):
 
-1. **Conditioning (the Wiener program).** The trained spatial stencil does double duty: it approximates ∂x, ∂y *and* absorbs the differentiated time-FD error. The theory (repo "Error theory" section) shows the optimal stencil correction is regime-dependent, δ★(k) ∝ −ik·C_m·(ΔT·σ(k; Re, β, μ))^(S−m); a single unconditioned stencil can only fit the pooled mean of δ★ across the (Re, β, μ, ΔT) envelope, so its loss floor is the pooled variance of δ★. Question: does conditioning the stencil on the physical regime — `δ_θ(k) = ΔT^(S−m)·[analytic] × g_θ(k; Re, β, μ)`, with the ΔT power analytic and only g_θ learned — remove that pooled-variance floor?
-2. **A-posteriori stability (the rollout campaign, now GOAL-001 on main).** A closure accurate offline can still destabilize the closed time-stepper in rollout. Question: what training-time objective makes the *closed scheme* (AB2CN2 + analytic closure terms + NN term) stable over long horizons without trading away accuracy?
+1. **Conditioning (the Wiener program).** The trained spatial stencil serves two roles: it approximates ∂x, ∂y and absorbs the differentiated time-FD error. The theory (repo "Error theory" section) shows the optimal stencil correction is regime-dependent, δ★(k) ∝ −ik·C_m·(ΔT·σ(k; Re, β, μ))^(S−m); a single unconditioned stencil can only fit the pooled mean of δ★ across the (Re, β, μ, ΔT) envelope, so its loss floor is the pooled variance of δ★. Question: whether conditioning the stencil on the physical regime — `δ_θ(k) = ΔT^(S−m)·[analytic] × g_θ(k; Re, β, μ)`, with the ΔT power analytic and only g_θ learned — removes that pooled-variance floor.
+2. **A-posteriori stability (the rollout campaign, now GOAL-001 on main).** A closure accurate offline can still destabilize the closed time-stepper in rollout. Question: which training-time objective renders the *closed scheme* (AB2CN2 + analytic closure terms + NN term) stable over long horizons without sacrificing accuracy.
 
 ## Formulation / variants vs main
 
@@ -21,7 +21,7 @@ Main carries the unconditioned multigrid S=7 trainer (offline per-order derivati
 L_stab = Σ_f relu( log Z_ann(f) / Z_ann(f−1) ),   Z_ann = Σ_{|k| > (2/3)(N/2)} |ω̂_k|²
 ```
 
-clamped (`free-cap`) so exploded windows do not set the gradient scale, with non-finite-Z windows counted as blown and skipped before the log.
+clamped (`free-cap`) so that diverged windows do not set the gradient scale, with non-finite-Z windows classified as diverged and excluded before the logarithm.
 
 **(d) Trust-region anchor** (accuracy guard while optimizing stability): per-(member, dT) hinge on the ratio of current offline error to a frozen baseline,
 
@@ -41,7 +41,7 @@ applied to the first two derivative channels only — stability pressure may not
 L_match = λ · ||J_NN u − J_anal u||² / ||J_anal u||²
 ```
 
-This replaces a fixed spectral-radius hinge (which fights legitimate transient growth) with a state-dependent, achievable-by-construction target. Per-window spectral radii of NN and analytic arms are logged per (member, dT), never pooled.
+This replaces a fixed spectral-radius hinge (which penalizes legitimate transient growth) with a state-dependent, achievable-by-construction target. Per-window spectral radii of NN and analytic arms are logged per (member, dT), never pooled.
 
 **(f) A-posteriori diagnostic toolkit** (analysis, defaults byte-identical when flags are off): blow-up instrumentation (per-step per-shell enstrophy, bare RHS, applied closure split into analytic/NN/implicit channels; constant-vs-accelerating growth classification); per-shell dissipative projection of the NN correction, `f_NN|_k ← f_NN|_k − min(0, Re⟨f_NN, ω⟩_k)/||ω_k||²·ω|_k` (removes the enstrophy-injecting radial component shell-wise); folded-vs-postadd closure application (`--closure-apply`, differing at the expected order in ΔT); spectral error profiles ε(k); step-wise two-arm lockstep comparison; transient-growth certificate (ρ vs max‖Aⁿ‖, non-normality audit); truncation-term-ratio analysis tying measured rollout behavior to the modified-equation series.
 
@@ -49,7 +49,7 @@ Also on this branch: the manuscript's stability section (von Neumann amplificati
 
 ## Status
 
-**Active — the flagship temporal-closure branch.** Latest commits (2026-07-28) implement the jnnmatch penalty and probe-refinement plumbing under the GOAL-001 contract just ratified on main. History shows a disciplined ladder: offline conditioned model → rollout-loss trainer with annulus hinge → trust anchor → certificate v2 → J_NN spectral radius → Jacobian-action matching, each step gated (bit-identity, consistency, overfit gates) and each supersession recorded in `DECISIONS.md`.
+**Active — the primary temporal-closure branch.** Latest commits (2026-07-28) implement the jnnmatch penalty and probe-refinement machinery under the GOAL-001 contract ratified on main. The commit history follows a gated ladder: offline conditioned model → rollout-loss trainer with annulus hinge → trust anchor → certificate v2 → J_NN spectral radius → Jacobian-action matching, each step gated (bit-identity, consistency, overfit gates) and each supersession recorded in `DECISIONS.md`.
 
 ## Relation to main
 
