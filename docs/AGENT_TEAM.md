@@ -1,4 +1,4 @@
-# The agent team — how it's wired and how to drive it
+# The agent team — structure and operation
 
 ## Mental model
 - **You** = the PI. Physics-reality authority.
@@ -13,7 +13,7 @@
   branch. Supervisors delegate to them; they report up, never to you directly.
 
 ## The seven subagents
-| Agent | Model | You'd invoke it for |
+| Agent | Model | Invoke for |
 |---|---|---|
 | sge-runner | Sonnet | "submit the b25 ensemble and chain the post-pipeline + email" |
 | sge-checker | Opus 4.7 | auto-runs before submitting a new/edited script |
@@ -83,7 +83,7 @@ The supervisor decomposes and delegates. You approve the yellow/red actions.
    `exp/*` branches, and the SGE verbs (`qsub`, `qdel`, `qstat`, `qlogin`) — the protections
    are the gates, ledgers, and hooks, not permission prompts. `deny` covers `git push` to
    `main` (also hook-blocked) and `rm -rf`. This is where you set "propose vs act."
-3. **hooks (`.claude/hooks/guard_bash.sh`) — HARDCODED, cannot be talked around.** Blocks the
+3. **hooks (`.claude/hooks/guard_bash.sh`) — HARDCODED, cannot be bypassed.** Blocks the
    forbidden SGE flags (`ibamd.q`, `h_vmem`), any push to `main`, float32 in closure commands,
    and `python .*diagnostics/` on the head node (qlogin rule).
 
@@ -98,12 +98,12 @@ Default is YELLOW. Tell your supervisor "you're green on X for this branch" to w
 
 ## Continuity across check-ins
 Each branch has a `BRANCH_LOG.md`. The supervisor reads it at session start and updates it at the
-end — that's how "here's what I want to see next time" persists when you close your laptop.
+end — that is how "here's what I want to see next time" persists between sessions.
 
 ## Notify email
 sge-runner uses `$QG_NOTIFY_EMAIL`. Set it once on the cluster:
 `echo 'export QG_NOTIFY_EMAIL=you@mit.edu' >> ~/.bashrc`. Then sims mail you on end/abort via
-`-m ea -M`, and the post-pipeline auto-fires via `-hold_jid`. No agent babysitting a queue.
+`-m ea -M`, and the post-pipeline auto-fires via `-hold_jid`. No agent polls the queue.
 
 ## The innovation loop
 

@@ -22,7 +22,7 @@ as the stability-region theory guarantees is achievable.
    saved analytic targets), Ṅ not regressed >1.5× vs w31 in any cell.
 3. Same ρ bound at 15-step self-rolled states in 41/41 cells (measured only
    after 1 passes — the acceptance ordering: truth before rolled).
-4. Confirmation: 64-step free rollout on val windows — zero blowups at
+4. Confirmation: 64-step free rollout on val windows — zero blow-ups at
    ΔT ∈ {5.0e-3, 1.0e-2, 1.5e-2}.
 Evidence pack = the four tables + the winning arm's config/ckpt + campaign log.
 

@@ -24,7 +24,7 @@ Each goal is a contract:
    list; literature deltas (P10 runs weekly per open goal, not once). The
    Jacobian-matching arm is the reference example of the expected class: a
    structural idea derived from theory + a failure autopsy, not a hyperparameter
-   nudge.
+   adjustment.
 2. **Assess.** Full IDEAS.md protocol per candidate: claim, expected evidence,
    cost, pre-registered kill condition, prior art (P11). An idea that cannot
    state its kill condition is not launched.

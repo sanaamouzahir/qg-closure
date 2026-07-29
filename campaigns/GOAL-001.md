@@ -15,19 +15,19 @@ iteration: what / why / result / what it changed. Memory is the loop's state.
 ## It-1 (07-21/22): hinge penalty, truth states — jnn_ft_v1 (λ=5, anchor .03)
 Why: Test A proved the analytic-freeze certificate blind (read ~1.0, true
 ~1.8) → penalize the network's OWN Jacobian (autodiff JVP companion, amortized
-power iteration). Result: early versions numerically wild (astronomic ρ̂ at
-ep0) → validity mask + log-space hinge added (369c9d9).
+power iteration). Result: early versions numerically ill-behaved (divergent ρ̂
+magnitudes at ep0) → validity mask + log-space hinge added (369c9d9).
 
 ## It-2 (07-22/23): λ escalation — jnn_ft_l5, l10, l10a04 (λ=10, anchor .4)
 Result: pooled ρ̂ mean settled ≈1.32–1.39 for λ ∈ {5,10} and anchor ∈
-{.03,.4}; free rolls at s3 kept blowing. ANOMALY: λ-insensitivity.
+{.03,.4}; free rollouts at s3 continued to blow up. ANOMALY: λ-insensitivity.
 
 ## It-3 (07-27): diagnosis of the λ-insensitivity (the autopsy that set the loop)
 - Harness first: nn_amplification U3 (JVP≡FD) failed — root cause the LIVE
   σ̂-conditioning arcsin near-singularity on saturated shells; fixed with
   --freeze-sigma + FD eps grid to 1e-7. All gates then PASS (U3 2.4e-5).
-- Certified numbers: warm w31 ρ(truth IC)=2.26, ρ(dev-10)=3.99, roll blows
-  step 22. a04: ρ(IC)=1.28 but ρ(dev-30)=1.88 and climbing.
+- Certified numbers: warm w31 ρ(truth IC)=2.26, ρ(dev-10)=3.99, rollout blows
+  up at step 22. a04: ρ(IC)=1.28 but ρ(dev-30)=1.88 and increasing.
 - a04 accuracy autopsy PER CELL: N̈ degraded in 41/41 (3–20×; b2/b25@1.5e-2
   catastrophic), Ṅ degraded all FRC cells, N⃛ improved 30/41 (optimizer
   traded trained orders for the untrained one). → Sanaa rulings: pooled
@@ -44,10 +44,10 @@ Result: pooled ρ̂ mean settled ≈1.32–1.39 for λ ∈ {5,10} and anchor ∈
 Why: cover the rolled-state manifold. Result (partial, both KILLED by the
 acceptance-ordering ruling): dev15's anchor HELD to ep8 (med
 [.045/.048/.228]) — the dev-state penalty is not the accuracy killer the
-IC-state one was; rollout-val oscillated wildly. Superseded before verdict.
+IC-state one was; rollout-val oscillated strongly. Superseded before verdict.
 
 ## It-5 (07-27): truth-stage hinge with the anchor ruling — t0_a12 (λ=10, anchor 1.2)
-Status: was running at the third cluster outage; fate unknown. SUPERSEDED by
+Status: was running at the third cluster outage; final state unknown. SUPERSEDED by
 It-6 (killed on recovery). Its one datum still wanted: whether anchor 1.2
 holds under the IC-state hinge (a04's failure mode).
 
