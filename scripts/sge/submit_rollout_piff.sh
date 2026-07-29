@@ -16,14 +16,14 @@ ICS=${*:-"100.0"}
 [ "${R3:-0}" = "1" ] && ICS=${*:-"100.0 106.7 113.3"}
 MEMBER=$(basename "$RUN_DIR")
 STAMP=$(date +%m%d%H%M)
-M=$QG_DIR/../../ml_closure 2>/dev/null || M=$(cd "$(dirname "$0")/../../ml_closure" && pwd)
+M=$(cd "$(dirname "$0")/../../ml_closure" && pwd)
 cd "$M"
 
 ARMS="none true_closure"
 [ "${R3:-0}" = "1" ] && ARMS="none true_closure nn_closure"
 
-HOLD_IDS=""
 for T0 in $ICS; do
+  HOLD_IDS=""            # per-IC holds (reviewer note 9)
   for ARM in $ARMS; do
     RN="rollout_${MEMBER}_${ARM}_t${T0/./p}_$STAMP"
     OD="reports/$RN"
@@ -38,10 +38,7 @@ for T0 in $ICS; do
       python diagnostics_digest_relay.py "$OD" 2>/dev/null || true
     echo "submitted $RN job $JID"
   done
-done
-
-if [ "${R3:-0}" = "1" ]; then
-  for T0 in $ICS; do
+  if [ "${R3:-0}" = "1" ]; then
     T=${T0/./p}
     qsub -q all.q -N "roMET$T" -hold_jid "${HOLD_IDS#,}" -j y -cwd -V \
       -o "logs/rollout_metrics_${MEMBER}_t${T}.\$JOB_ID.log" \
@@ -51,8 +48,8 @@ if [ "${R3:-0}" = "1" ]; then
       --nn-dir "reports/rollout_${MEMBER}_nn_closure_t${T}_$STAMP" \
       --run-dir "$RUN_DIR" --ckpt "$CKPT" \
       --outdir "reports/rollout_${MEMBER}_metrics_t${T}_$STAMP"
-    echo "metrics job held on arms for t0=$T0"
-  done
-else
+    echo "metrics job held on this IC's arms for t0=$T0"
+  fi
+done
+[ "${R3:-0}" = "1" ] || \
   echo "R2 phase: none + true_closure only. Read the R2 verdict before R3=1."
-fi

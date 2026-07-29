@@ -106,6 +106,16 @@ def main():
         cfg.qg.time.dt = float(args.dt)
     from qg.solver.qg import QG
     from qg.solver.opt.basis import to_physical, to_spectral
+    # HARD GUARD (closure-reviewer M5): with split_bc the AB2 cache is
+    # shared between split_source and source — the wrapped closure would be
+    # extrapolated against the WRONG history. Refuse.
+    try:
+        if bool(cfg.qg.integrator.split_bc):
+            sys.exit("config has integrator.split_bc=true — the shared AB "
+                     "cache corrupts the closure's 1.5/-0.5 extrapolation; "
+                     "rollout refuses (set split_bc=false)")
+    except AttributeError:
+        pass
     solver = QG(cfg.qg)
     dt = float(solver.dt)
     dev = solver.grid.device
@@ -139,6 +149,19 @@ def main():
     if (r.Ny, r.Nx) != (args.coarse_n, args.coarse_n):
         sys.exit(f"stored coarse fields are {r.Ny}x{r.Nx} but --coarse-n="
                  f"{args.coarse_n} — grids must match for IC + metrics")
+    # domain-length consistency (reviewer note 11): RunData dx comes from the
+    # DATASET manifest, the solver's from config.yaml — they must agree or
+    # every physical scale (sdf, D, stations) silently mismatches
+    Lx_solver = float(solver.grid.Lx)
+    Lx_data = float(r.Nx * r.dx)
+    if abs(Lx_solver - Lx_data) > 1e-8 * max(Lx_solver, 1.0):
+        sys.exit(f"domain length mismatch: solver Lx={Lx_solver} vs "
+                 f"dataset Nx*dx={Lx_data}")
+    valid_t = torch.from_numpy(r.valid).to(dev)
+    # metrics support = r.valid (closure-reviewer HIGH F1): body interior,
+    # sponge and the upstream reflection strip are excluded from the
+    # trajectory error and correlation — same support as rollout_metrics,
+    # so the R2 verdict and the post-hoc analysis read the same number
 
     # ---- IC: filtered-DNS state at nearest stored frame to t0 ------------ #
     fi0 = int(np.argmin(np.abs(r.times - args.t0)))
@@ -205,8 +228,12 @@ def main():
         if nan_streak >= 2:
             (outdir / 'NAN_ABORT.txt').write_text(
                 f"2 consecutive non-finite steps at t={state.t:.5f} "
-                f"(step {it}); last finite state in last_state.npy\n")
-            np.save(outdir / 'last_state.npy', fields[-1])
+                f"(step {it}). blowing_state.npy = the CURRENT (non-finite) "
+                f"field; last_matched_frame.npy = last frame-cadence save "
+                f"(t={ftimes[-1]:.5f}), which may predate the blow-up\n")
+            np.save(outdir / 'blowing_state.npy',
+                    to_physical(state.qh)[0].cpu().numpy())
+            np.save(outdir / 'last_matched_frame.npy', fields[-1])
             prog.close()
             status(f"**NAN ABORT** at t={state.t:.3f}")
             sys.exit(9)
@@ -224,10 +251,11 @@ def main():
                 state.t >= frame_times[next_frame] - dt / 2:
             ref = torch.from_numpy(
                 r.omega[next_frame].astype(np.float64)).to(dev)
-            e = omp.double() - ref
-            traj = float(e.norm() / ref.norm())
-            a = omp.double().flatten() - omp.double().mean()
-            bb = ref.flatten() - ref.mean()
+            ov = omp.double()[valid_t]
+            rv = ref[valid_t]
+            traj = float((ov - rv).norm() / rv.norm())
+            a = ov - ov.mean()
+            bb = rv - rv.mean()
             corr = float((a @ bb) / (a.norm() * bb.norm() + 1e-300))
             for thr in ('0.95', '0.5'):
                 if decorr[thr] is None and corr < float(thr):

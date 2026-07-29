@@ -63,6 +63,28 @@ supports for the inflow bc.
   tooling applied identically to fDNS and to each arm's saved fields —
   wired in the submit chain rather than reimplemented (one extraction code,
   per R4).
+- D6 — arm k0 asymmetry (review note): the nn arm's H2 gate may kill the
+  k=0 mode of the FORCING while the true arm keeps its stored mean (no
+  chain, D3). If the member's H2a gate says the truth mean is negligible
+  (<1e-3 x wake rms — the only case k0 is killed), the asymmetry is below
+  measurement; recorded here so the ceiling comparison is read knowingly.
+
+## Review fixes applied (closure-reviewer on a6139d8)
+- HIGH: in-loop trajectory error + correlation now masked to r.valid (same
+  support as rollout_metrics — body/sponge/upstream excluded); the R2
+  verdict and post-hoc analysis read the same number.
+- M2: lap input channel now the training-parity centered 5-point FD stencil
+  (periodic roll), not the spectral laplacian (grid-scale divergence = OOD
+  input where |lap| is largest). Blend applied to lap per crop() parity;
+  psi deliberately NOT blended (crop() does not blend psi — the review's
+  psi claim was checked and rejected).
+- M5: hard guard — rollout refuses configs with integrator.split_bc=true
+  (shared AB cache would corrupt the closure's 1.5/-0.5 extrapolation).
+- M3: submit script path resolution fixed (script-relative, no dead ||).
+- Note 9: metrics jobs hold on their OWN IC's arms only.
+- Note 11: solver-vs-dataset domain length asserted at startup.
+- NaN dump relabeled: blowing_state.npy (current, non-finite) +
+  last_matched_frame.npy (may predate blow-up).
 
 ## R6 pre-flight checklist state (2026-07-29)
 

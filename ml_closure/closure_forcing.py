@@ -195,7 +195,6 @@ class ClosureForcing:
         self.gain_t = (torch.from_numpy(gain).to(device)
                        if gain is not None else None)
         self.lowk_k1, self.lowk_k2 = float(lowk_k1), float(lowk_k2)
-        self.nan_streak = 0
 
     # ------------------------------------------------------------------ #
     def manifest(self):
@@ -253,8 +252,9 @@ class ClosureForcing:
             oms = (om * (D / U)).float()
             us = (u / U).float()
             vs = (v / U).float()
-            if self.blend_t is not None:                    # training conv.
-                wcol = self.blend_t[None, None, :]
+            wcol = (self.blend_t[None, None, :]
+                    if self.blend_t is not None else None)
+            if wcol is not None:                            # training conv.
                 oms = oms * wcol
                 us = us * wcol + (1.0 - wcol)
                 vs = vs * wcol
@@ -263,11 +263,22 @@ class ClosureForcing:
             x = torch.stack([oms, us, vs, sdf], dim=1)      # (B,4,H,W)
             lap = None
             if self.model.use_lap_input:
-                lap_h = self.laplacian * state.qh
-                lap = (self.to_physical(lap_h).abs()
-                       * (D ** 3 / U)).float()              # ungated (v3)
-            ps = (psi / (U * D)).float() \
-                if getattr(self.model, 'use_psi_input', False) else None
+                # PARITY with training (closure-reviewer M2): the dataset's
+                # lap channel is a centered 5-point FD stencil, periodic —
+                # NOT the spectral laplacian (they diverge at grid scale,
+                # exactly where |lap| is largest). Replicate the stencil.
+                lx = (torch.roll(om, -1, dims=-1) + torch.roll(om, 1, dims=-1)
+                      - 2.0 * om) / (self.r.dx * self.r.dx)
+                ly = (torch.roll(om, -1, dims=-2) + torch.roll(om, 1, dims=-2)
+                      - 2.0 * om) / (self.r.dy * self.r.dy)
+                lap = ((lx + ly).abs() * (D ** 3 / U)).float()  # ungated (v3)
+                if wcol is not None:                        # M4: blend lap
+                    lap = lap * wcol
+            # psi is deliberately NOT blended — the dataset's crop() blends
+            # om/u/v/g/lap only (verified against dataset_piff.crop; the
+            # review's psi-blend claim was checked and is wrong)
+            ps = ((psi / (U * D)).float()
+                  if getattr(self.model, 'use_psi_input', False) else None)
             rg = (self.reg_t[None].expand(B, -1, -1)
                   if self.reg_t is not None else None)
             sc = (self.sigc_t[None].expand(B, -1, -1)
@@ -291,10 +302,6 @@ class ClosureForcing:
         self.timers['filter_s'] += time.perf_counter() - tic
         self.timers['calls'] += 1
 
-        if not torch.isfinite(fh.real).all():
-            self.nan_streak += 1
-        else:
-            self.nan_streak = 0
         self._budget(state, pi_phys, fh, fh_raw)
         return fh
 
