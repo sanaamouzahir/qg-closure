@@ -18,7 +18,7 @@ N^(m) = −Σ_{j=0}^{m} C(m,j) J(ψ^(m−j), ω^(j))
 
 ## Status
 
-**PARKED by explicit design since seeding (2026-07-08).** The brief's standing instruction is "do NOTHING on this branch until Sanaa explicitly starts it" — seed + governance merges only, six commits ahead of main. This is the branch form of the "weight-tied recursion cell" roadmap item in main's CLAUDE.md ("parked as the next amazing step after conditioning").
+**PARKED by explicit design since seeding (2026-07-08).** The brief's standing instruction is that no work occurs on this branch until Sanaa explicitly starts it — seed + governance merges only, six commits ahead of main. This is the branch form of the "weight-tied recursion cell" roadmap item in main's CLAUDE.md, parked pending the conditioning program.
 
 ## Relation to main
 
