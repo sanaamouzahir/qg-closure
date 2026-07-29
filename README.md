@@ -41,24 +41,17 @@ so the closure needs the **time-derivatives of the nonlinear term**, $\dot N, \d
 **Stability is trained, not hoped for.** Writing one step of the corrected scheme as a map on the state history $H_n$, linear stability is governed by the spectral radius of the companion Jacobian $A = \partial \Phi/\partial H$ — a generalized von Neumann amplification factor, evaluated matrix-free by power iteration through the *network's own* Jacobian. Because a zero-error network reproduces the truncation-error correction exactly, its augmented-step Jacobian must equal that of the analytically corrected scheme — which is provably stable at the target step sizes. This yields a Jacobian-matching training term,
 
 $$
-\mathcal{L}_{\text{match}}
- =
-\lambda
-\frac{\| J_{\mathrm{NN}} u  -  J_{\mathrm{anal}} u \rVert^{2}}
-     {\| J_{\mathrm{anal}} u \rVert^{2}},
+\mathcal{L}_{\mathrm{match}} = \lambda \frac{\| J_{\mathrm{NN}} u - J_{\mathrm{anal}} u \|^{2}}{\| J_{\mathrm{anal}} u \|^{2}}
 $$
 
 along power-iterated probe directions $u$, evaluated at both true and self-generated states, alongside a supervised rollout loss and an accuracy anchor on the derivative targets.
 
 ### Track 2 — spatial closure (Π): subgrid-scale forcing with uncertainty
 
-Filtering the vorticity equation to a coarse grid leaves an under-resolved subgrid forcing $\Pi$ (written $\Pi_{FF}$ in the branch documentation) — the residual of the filtered advection. The model learns the nondimensionalized forcing $\Pi^{*} = \Pi  D^{2}/U(t)^{2}$ from filtered fields:
+Filtering the vorticity equation to a coarse grid leaves an under-resolved subgrid forcing $\Pi$ (written $\Pi_{FF}$ in the branch documentation) — the residual of the filtered advection. The model learns the nondimensionalized forcing $\Pi^{\ast} = \Pi D^{2}/U(t)^{2}$ from filtered fields:
 
 $$
-\hat\Pi^{*}
-=
-\sigma_{\text{loc}}
-f_{\theta}\big(\bar\omega^{*}, \bar u^{*}, \bar v^{*}, \mathrm{sdf}^{*}, |\nabla^{2}\bar\omega|^{*}, \bar\psi^{*}; \zeta,\dot\zeta\big),
+\hat\Pi^{\ast} = \sigma_{\mathrm{loc}} f_{\theta}(\bar\omega^{\ast}, \bar u^{\ast}, \bar v^{\ast}, \mathrm{sdf}^{\ast}, |\nabla^{2}\bar\omega|^{\ast}, \bar\psi^{\ast}; \zeta, \dot\zeta)
 $$
 
 a compact convolutional network (receptive field sized to the measured locality of the $\Pi$–$\bar\omega$ relation) FiLM-conditioned on the instantaneous Reynolds state $\zeta$ and its rate $\dot\zeta$, with a frozen physically-structured standardization $\sigma_{\text{loc}}$ — the training-set r.m.s. of $\Pi^{*}$ resolved by wall distance and by streamwise flow region (body / formation / rest of the domain), so that near-wall, transitional and wake physics each carry their own scale in the loss.
@@ -66,8 +59,7 @@ a compact convolutional network (receptive field sized to the measured locality 
 The irreducible part of $\Pi$ is modeled by a sparse variational Gaussian process on the standardized residual,
 
 $$
-r  =  \frac{\Pi^{*} - \hat\Pi^{*}_{\mathrm{CNN}}}{\sigma_{\text{loc}}}
- \sim  \mathcal{GP},
+r = \frac{\Pi^{\ast} - \hat\Pi^{\ast}_{\mathrm{CNN}}}{\sigma_{\mathrm{loc}}} \sim \mathcal{GP}
 $$
 
 with an RBF-ARD kernel over the CNN's per-pixel features augmented by $(\zeta, \dot\zeta, \mathrm{sdf})$ and an inducing-point variational posterior. Pointwise predictive intervals are then made *calibrated* by construction: a light variance recalibration fit by likelihood, followed by split-conformal quantile correction stratified by the local gradient magnitude — so the reported interval widths carry frequentist coverage guarantees rather than raw posterior widths.
