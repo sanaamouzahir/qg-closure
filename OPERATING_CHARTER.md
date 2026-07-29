@@ -227,6 +227,89 @@ Sanaa reads git, not just email. Therefore:
   log doubles as the decision ledger.
 - DECISIONS.md and BRANCH_LOG.md are always pushed same-day; an unpushed
   ledger is a protocol violation (invisible autonomy is not autonomy).
+# CHARTER AMENDMENTS v1.2 / v1.3 (landed retroactively 2026-07-28, reconstructed from the enforcing agents' citations)
+
+Provenance: v1.2 (I16-I17, 2026-07-08) and v1.3 (I18-I19, 2026-07-08;
+template T4, 2026-07-13) were drafted and adopted in practice -- enforced
+by sge-checker (G5 cites "CHARTER v1.3 I18a"), monitor_training.py (I18,
+I18b-d, I19), diagnostics/baseline_cards/ ("per CHARTER v1.3 I18d"), the
+branch SUPERVISOR_BRIEFs ("CHARTER v1.2 ... I16, I17"), and DECISIONS.md
+("Charter v1.3 append text (I18/I19) drafted and emailed -- file edit is
+RED, Sanaa pushes") -- but the charter file edit itself never landed on
+main. This section reconstructs the invariant text from those citations so
+every referenced number resolves in this file. No new policy is introduced
+here.
+
+## 3. INVARIANTS -- v1.2 additions (2026-07-08)
+
+I16 ANOMALY PLAYBOOK. On any surprising result: (1) bug hunt FIRST --
+    prefer the decisive discriminating check (ablation arm, logged
+    diagnostic) over rerunning. (2) No bug => propose-and-execute a
+    remediation ladder, easiest->hardest, ONE variable per rung, A/B
+    against saved refs, stop at first success. (3) Never end an email at
+    "it failed": every anomaly email carries the ladder and the first
+    rung's result. Steps (1)-(2) are GREEN/YELLOW per existing tiers --
+    act, don't ask.
+
+I17 ONE-DOCUMENT RULE. One living document per workstream (one driver per
+    evaluation family, one derivation doc per theory thread, one charter).
+    New content extends the existing doc, overwrite in place, never
+    duplicate; a NEW file requires a reason in DECISIONS.md. Superseded
+    docs are merged-and-deleted. Reports: one email = one self-contained
+    story (6.1 header, finding, ladder, NEXT). Every supervisor -- global
+    included -- keeps a DECISIONS.md ledger (the global ledger was
+    bootstrapped 2026-07-08 under this invariant).
+
+## 3. INVARIANTS -- v1.3 additions (2026-07-08)
+
+I18 MONITORING IS PART OF THE SUBMISSION, not an accessory (the
+    2026-07-08 deriv7_cond_local incident, job 1827034, is the proof
+    case: an order-inverted val ran 6+ epochs and Sanaa caught it from a
+    raw log before any agent did).
+    (a) THREE-JOB UNIT. Every training qsub is trainer + LIVE monitor
+        (scripts/sge/monitor_training_job.sh -> diagnostics/
+        monitor_training.py, submitted WITHOUT -hold_jid, watching the
+        trainer's run_dir) + FINALIZE monitor (same script WITH
+        -hold_jid <trainer> and QG_MONITOR_FINALIZE=1). The
+        [QG][SUBMIT][log] email carries ALL job ids of the unit. Monitor
+        job names must differ from the trainer's and each other's within
+        the first 10 characters (qstat truncation -- the 2026-07-08
+        triple-qdel lesson). sge-checker G5 REFUSES any bare training
+        submission.
+    (b) MONITOR EMAILS DIRECTLY: first val epoch, every cadence epochs,
+        and immediately on any trigger; outbox + qsub-notify fallback
+        where compute-node sendmail is broken. Silence is a violation.
+    (c) ORDER-INVERSION TRIGGER: after epoch 2, any order's val rel-L2
+        exceeding its baseline-card physics-init median by more than the
+        inversion factor, or a violated easy->hard ordering, is a
+        verdict. Loss-level (statistical) triggers alone are structurally
+        blind before ~epoch 10 and are insufficient.
+    (d) BASELINE CARD: every monitored training run passes its template's
+        card (diagnostics/baseline_cards/, JSON on purpose -- I9 YAML
+        float parsing). The card carries the expected curve; the monitor
+        compares against the card, not just against NaN/explosion.
+
+I19 BRANCH->GLOBAL ESCALATION. A monitor-flagged run unresolved within
+    one monitoring cycle escalates [QG][BLOCKED] to Fable the SAME DAY.
+    A branch never sits on a broken run silently.
+
+I20 [reserved]. The v1.3 draft's numbering runs through I20 (v1.4 cites
+    "invariants I1-I20"), but no enforcing agent or ledger cites an I20
+    body; the text is not reconstructible from the repo. Restore from the
+    original drafted email if recovered; until then the number is
+    reserved and MUST NOT be reassigned.
+
+## 4. APPROVED TEMPLATES -- v1.3-era addition (drafted 2026-07-13 under
+Sanaa's ORDER 3, which is its RED approval)
+
+T4  Pi_FF SVGP ensemble training (SGS branch): train_piff.py via
+    piff_train_job.sh on an approved member pool with Step-0 canonical
+    artifacts; grid-winner lr 1.0e-3 / wd 1.0e-5; <= 150 epochs; M=512,
+    crop 64, scale 4; seed 0; run-name piff_<pool>_<variant>. Acceptance
+    = the re-gated T6 (val R2 >= 0.85 within 100 ep) read off the run
+    curve; ORDER-3 conditioning flags (use_zeta_dot / use_grad_feature)
+    are part of the template; acceptance PREDICTIONS written git-visibly
+    BEFORE submission; I18 monitor unit + SGS baseline card mandatory.
 # CHARTER AMENDMENT v1.4 (append to OPERATING_CHARTER.md)
 
 Scope note: this amendment changes WHERE agents run and HOW reactivity is
