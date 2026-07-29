@@ -1,8 +1,8 @@
 # qg-closure
 
-**Machine-learned temporal and spatial closures for coarse simulations of two-dimensional quasi-geostrophic turbulence — with uncertainty.**
+**Machine-learned temporal and spatial closures for coarse simulations of two-dimensional quasi-geostrophic turbulence with uncertainty quantification.**
 
-Coarse simulations are cheap and wrong; fine simulations are right and unaffordable. This repository develops data-driven **closure models** that make coarse simulations of under-resolved quasi-geostrophic and β-plane flows behave like fine ones: a *temporal* closure that lets a coarse time-stepper take large steps with fine-step accuracy and stability, and a *spatial* closure that supplies the subgrid-scale forcing a coarse grid cannot resolve — the latter with calibrated, Gaussian-process-based uncertainty on every prediction. It is PhD research (MIT MSEAS, Mechanical Engineering + CCSE; advisor Prof. Pierre F. J. Lermusiaux), developed end-to-end by an autonomous multi-agent research lab documented in this repo.
+Coarse simulations are cheap and wrong; fine simulations are right and unaffordable. This repository develops data-driven **closure models** that make coarse simulations of under-resolved quasi-geostrophic and β-plane flows behave like high resolution ones: a *temporal* closure that lets a coarse time-stepper take large steps with fine-step accuracy and stability, and a *spatial* closure that supplies the subgrid-scale forcing a coarse grid cannot resolve — the latter with calibrated, Gaussian-process-based uncertainty on every prediction. It is PhD research (MIT MSEAS, Mechanical Engineering + CCSE), developed end-to-end by an autonomous multi-agent research lab documented in this repo.
 
 ## The mathematics
 
@@ -36,7 +36,7 @@ $$
 R_3 \;=\; L^{3}\omega + L^{2}N + L\dot N - 5\ddot N ,
 $$
 
-so the closure needs the **time-derivatives of the nonlinear term**, $\dot N, \ddot N, \dddot N$, which obey an exact chain rule through the flow map (e.g. $\dot N = -J(\dot\psi,\omega) - J(\psi,\dot\omega)$). The model is a *learned discretization*: frozen high-order time-finite-difference stencils over a short state history, learnable spatial-derivative stencils, and a physics-initialized bilinear mixing layer — everything that is exactly known (the powers of $\hat L$, including the nonlocal β term) is applied analytically at inference and never learned. An exact error analysis of this estimator reduces training to a Wiener filtering problem and *derives* how the learned stencils should be conditioned on a measurable per-shell decorrelation rate.
+so the closure needs the **time-derivatives of the nonlinear term**, $\dot N, \ddot N, \dddot N$, which obey an exact chain rule through the flow map (e.g. $\dot N = -J(\dot\psi,\omega) - J(\psi,\dot\omega)$). The model is a *learned discretization*: frozen high-order time-finite-difference stencils over a short state history, learnable spatial-derivative stencils, and a physics-initialized bilinear mixing layer,everything that is exactly known (the powers of $\hat L$, including the nonlocal β term) is applied analytically at inference and never learned. An exact error analysis of this estimator reduces training to a Wiener filtering problem and *derives* how the learned stencils should be conditioned on a measurable per-shell decorrelation rate.
 
 **Stability is trained, not hoped for.** Writing one closed step as a map on the state history $H_n$, linear stability is governed by the spectral radius of the companion Jacobian $A = \partial \Phi/\partial H$ — a generalized von Neumann amplification factor, evaluated matrix-free by power iteration through the *network's own* Jacobian. Because a zero-error network reproduces the truncation-error correction exactly, its augmented-step Jacobian must equal that of the analytically-closed scheme — which is provably stable at the target step sizes. This yields a Jacobian-matching training term,
 
