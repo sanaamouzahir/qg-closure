@@ -3,8 +3,9 @@ CNN-only Pi_FF training (Sanaa order 2026-07-22): FiLM-CNN + 1x1 head, no GP.
 
 Loss (per batch, masked pixels only):
     L = mean_p [ (yhat_std(p) - Pi*(p)/sigma_loc(p))^2 ]
-sigma_loc = FROZEN train-split rms of Pi* binned by sdf/D (computed exactly in
-f64 here, recorded as model buffers). Equal to physical-space MSE weighted by
+sigma_loc = FROZEN train-split rms of Pi* per (region, bin) (accumulated
+exactly in f64 here, STORED as f32 model buffers — the sanctioned spatial-
+track precision). Equal to physical-space MSE weighted by
 1/sigma_loc^2. NOTHING in the weighting is learnable (arm C/D/E lessons: robust
 losses reject the wake signal; learnable noise buys it out).
 
@@ -242,6 +243,14 @@ def main():
             consts.update(model.set_zdot_sd(cstats['zdot_sd']))
         if model.use_lap_input:
             consts.update(model.set_lap_scale(cstats['lap_scale']))
+    # coupled-flag guard (proof-check L3): the model-side use_lap_input and
+    # dataset-side use_lap_feature are separate flags; input without feature
+    # dies later with an opaque KeyError — refuse up front with the cause
+    if model.use_lap_input and not bool(
+            conf.get('model', {}).get('use_lap_feature', False)):
+        raise SystemExit("model.use_lap_input=true requires "
+                         "model.use_lap_feature=true (the dataset builds "
+                         "the |lap| planes) — set both")
     rms, cnt, edges = sigma_profile(runs, 'train', conf,
                                     int(model.sig_rms.shape[-1]))
     consts.update(model.set_sigma_profile(rms))
@@ -435,6 +444,7 @@ def main():
             loss.backward()
             opt.step()
             losses.append(float(loss))
+        lr_used = opt.param_groups[0]['lr']   # lr THIS epoch trained with
         sched.step()
 
         vm = evaluate(model, val_ds, device, bc, eval_split_D)
@@ -445,7 +455,7 @@ def main():
                      ('r2_near', vm['r2_near']), ('r2_far', vm['r2_far']),
                      ('rmse_near', vm['rmse_near']), ('rmse_far', vm['rmse_far']),
                      ('film_dgamma', dg), ('film_beta', bnorm),
-                     ('lr', opt.param_groups[0]['lr'])):
+                     ('lr', lr_used)):
             hist[k].append(v)
 
         # monitor_piff grammar (see module docstring for the slot mapping)

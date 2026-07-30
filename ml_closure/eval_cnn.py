@@ -65,9 +65,12 @@ def _dirname(r, siblings):
 
 
 def _imshow(ax, fld, title, vmin, vmax, cmap='seismic', norm=None):
+    # interpolation='nearest' (proof-check F1): the seam guard looks for a
+    # ~1-px sigma_loc discontinuity at region borders — gaussian imshow
+    # interpolation blurs exactly that out of the field panels
     im = ax.imshow(fld, origin='lower', cmap=cmap, norm=norm,
                    **({} if norm else {'vmin': vmin, 'vmax': vmax}),
-                   aspect='equal', interpolation='gaussian')
+                   aspect='equal', interpolation='nearest')
     ax.set_title(title, fontsize=9)
     ax.set_xticks([]); ax.set_yticks([])
     plt.colorbar(im, ax=ax, fraction=0.046, pad=0.02)
@@ -377,6 +380,10 @@ def main():
         prov = {'member': r.name, 'pred_filter_chain': args.pred_filter,
                 'lowk_k1': float(args.lowk_k1), 'lowk_k2': float(args.lowk_k2),
                 'h2_gate': h2,
+                'h2_caveat': ('full-field fft2 over a non-periodic '
+                              'body/sponge domain — absolute shell-energy '
+                              'fractions carry spectral-leakage bias '
+                              '(symmetric pred/truth ratios unaffected)'),
                 'removed_truth_energy_frac':
                     {fn: tt[fn][0] / max(tt[fn][1], 1e-300)
                      for fn in filt_names},
@@ -471,7 +478,8 @@ def main():
             for ax in (axs[0, 0], axs[0, 1], axs[0, 2], axs[1, 0]):
                 for c0 in bcols:
                     ax.axvline(c0, color='k', lw=0.6, ls='--', alpha=0.7)
-        note = ('' if args.pred_filter == 'none'
+        note = ('   [RAW prediction — no filter chain]'
+                if args.pred_filter == 'none'
                 else f'   [pred {args.pred_filter}-filtered]')
         if seam_check:
             note += '   [region borders dashed]'

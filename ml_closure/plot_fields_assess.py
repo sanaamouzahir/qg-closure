@@ -146,7 +146,7 @@ def main():
         axs[5].set_aspect('equal')
 
         fig.suptitle(
-            f"{run.name}  t={p['t']:.2f}  Re={p['Re']:.0f}   |   "
+            f"[RAW pred] {run.name}  t={p['t']:.2f}  Re={p['Re']:.0f}   |   "
             f"r2={r2:.3f}   RMSE/RMS_truth={rms_e / max(rms_t, 1e-30):.1%}   "
             f"pixels with |err|>0.25 RMS: {frac_bad:.1%}   "
             f"worst-0.1% pixels hold {tail_share:.0%} of squared error   |   "

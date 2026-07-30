@@ -105,6 +105,10 @@ def main():
         S_pp = np.zeros(nsh + 1); S_tt = np.zeros(nsh + 1); S_pt = np.zeros(nsh + 1)
         S_pp_raw = np.zeros(nsh + 1)   # A1: UNMASKED pred spectrum (kept —
         #                                the online solver receives the haze)
+        S_pt_raw = np.zeros(nsh + 1)   # proof-check F3: UNMASKED cross-
+        # spectrum — the dead-px mask injects sharp edges the truth lacks,
+        # ringing the masked coherence/amp at high k; the raw companion is
+        # the control that separates mask artifact from genuine shape loss
 
         # A1 (Sanaa order 2026-07-27): dead pixel = |truth| < 1e-3 * member
         # WAKE rms (truth never exactly 0 in float). The PREDICTION is zeroed
@@ -150,6 +154,9 @@ def main():
             S_pt += np.bincount(shell.ravel(),
                                 weights=(P * np.conj(T)).real.ravel(),
                                 minlength=nsh + 1)
+            S_pt_raw += np.bincount(shell.ravel(),
+                                    weights=(Praw * np.conj(T)).real.ravel(),
+                                    minlength=nsh + 1)
 
         # self-check (verify-before-reporting): terms sum to mse per frame
         for key in ('near', 'wake'):
@@ -171,10 +178,14 @@ def main():
         with np.errstate(invalid='ignore', divide='ignore'):
             amp_k = np.sqrt(S_pp / S_tt)
             coh_k = S_pt / np.sqrt(S_pp * S_tt)
+            amp_k_raw = np.sqrt(S_pp_raw / S_tt)
+            coh_k_raw = S_pt_raw / np.sqrt(S_pp_raw * S_tt)
         dead_frac = float(np.mean(dead_fracs))
         np.savez(outdir / f'spectral_{r.name}.npz', amp_ratio_k=amp_k,
                  coherence_k=coh_k, S_pp=S_pp, S_tt=S_tt, S_pt=S_pt,
-                 S_pp_raw=S_pp_raw, dead_thr=dead_thr, dead_frac=dead_frac)
+                 S_pp_raw=S_pp_raw, S_pt_raw=S_pt_raw,
+                 amp_ratio_k_raw=amp_k_raw, coherence_k_raw=coh_k_raw,
+                 dead_thr=dead_thr, dead_frac=dead_frac)
 
         fig, axs = plt.subplots(1, 3, figsize=(16, 4.4))
         ax = axs[0]
@@ -199,6 +210,12 @@ def main():
         ax = axs[2]
         ax.semilogx(k[1:], coh_k[1:], 'b-', label='coherence (shape)')
         ax.semilogx(k[1:], amp_k[1:], 'r--', label='amp ratio')
+        # F3: unmasked companions — where masked and raw curves diverge, the
+        # divergence is the dead-px mask's own spectral footprint, not physics
+        ax.semilogx(k[1:], coh_k_raw[1:], 'b:', alpha=0.5,
+                    label='coherence unmasked')
+        ax.semilogx(k[1:], amp_k_raw[1:], 'r:', alpha=0.5,
+                    label='amp ratio unmasked')
         ax.axhline(1.0, color='k', lw=0.5)
         ax.set_ylim(-0.1, 1.5); ax.set_xlabel('k shell')
         ax.legend(fontsize=8); ax.grid(alpha=0.3)

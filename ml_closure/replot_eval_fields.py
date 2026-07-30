@@ -219,7 +219,7 @@ def main():
                            extent=[0, run.Lx, 0, run.Ly], aspect='equal', **kw)
             ax.set_title(ttl, fontsize=9)
             fig.colorbar(im, ax=ax, fraction=0.046)
-        fig.suptitle(f"{run.name}  (symlog linthresh = 99th pct |Pi*| = {lt:.3g})",
+        fig.suptitle(f"{run.name}  [RAW prediction - unfiltered]  (symlog linthresh = 99th pct |Pi*| = {lt:.3g})",
                      fontsize=10)
         fig.tight_layout()
         if tag is not None:

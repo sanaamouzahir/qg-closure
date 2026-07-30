@@ -322,7 +322,7 @@ def diagnose_member(model, run, frames, device, args, fig_root, out_root,
     axs[1].axhline(0, lw=0.6, color='k')
     axs[1].set_xlabel('Re(t)'); axs[1].set_ylabel('per-frame bias')
     axs[1].set_title(f"bias vs Re  (pearson {re_err['pearson_Re_bias']:.3f})")
-    fig.suptitle(stamp, fontsize=10)
+    fig.suptitle(stamp + '  [RAW prediction - unfiltered]', fontsize=10)
     savefig(fig, fig_dir / 'error_vs_reynolds_number.png')
 
     fig, ax = plt.subplots(figsize=(6.4, 4.6))

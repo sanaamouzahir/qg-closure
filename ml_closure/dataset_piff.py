@@ -643,6 +643,17 @@ class PiffCropDataset(Dataset):
         self.seed = int(seed)
         dc = conf['data']
         self.size = int(dc['crop'])
+        # crop-border loss erosion (proof-check M1, 2026-07-30): circular
+        # padding on a SUB-DOMAIN crop wraps the crop's own far edge in as
+        # the "neighbor" — a physically distant location. Pixels within the
+        # receptive-field half-width of the crop border therefore see
+        # fabricated convolution context; training them against truth is a
+        # train/eval mismatch (full_frame's wrap IS the true periodic
+        # neighbor). Erode the LOSS mask by rf_half on crop borders; crops
+        # spanning the full domain (full_frame path) are exempt.
+        mc_ = conf.get('model', {}) or {}
+        n_layers = len(mc_.get('channels', [32, 32, 16]))
+        self.border_erode = n_layers * (int(mc_.get('kernel', 5)) // 2)
         self.frames = split_frames(runs, split, conf)
         self.n_crops = int(n_crops if n_crops is not None
                            else dc[f'crops_per_epoch_{split}'])
@@ -863,6 +874,13 @@ class PiffCropDataset(Dataset):
         r = self.runs[ri]
         x, y, m, zeta, zeta_dot, g, lap, psi, reg, sigc = \
             r.crop(fi, cy, cx, self.size)
+        b = self.border_erode
+        if b > 0 and self.size < min(r.Ny, r.Nx):
+            m = m.clone()               # never mutate RunData's arrays
+            m[:b, :] = False
+            m[-b:, :] = False
+            m[:, :b] = False
+            m[:, -b:] = False
         out = {'x': x, 'y': y, 'mask': m, 'zeta': zeta, 'zeta_dot': zeta_dot,
                'run': int(ri), 'frame': int(fi)}
         if g is not None:

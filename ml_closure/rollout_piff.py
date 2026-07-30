@@ -183,14 +183,16 @@ def main():
     # generation (its setter already invalidated).
     if hasattr(state, 'update_uv'):
         state.update_uv()
-    # review F5: frame matching assumes dt << stored-frame spacing; if a
-    # step could jump past two frame times the fields.npy cadence silently
-    # skews. Refuse instead.
-    fsp = float(np.median(np.diff(r.times)))
+    # review F5 (sweep-2 hardening: MIN not median — the loader explicitly
+    # disclaims uniform frame times, and one locally dense pair is enough to
+    # skew the match permanently): a step must never jump past two frame
+    # times within the rollout window.
+    tw = r.times[r.times >= r.times[fi0]]
+    fsp = float(np.min(np.diff(tw))) if tw.size > 1 else float('inf')
     if dt > 0.5 * fsp:
-        sys.exit(f"dt={dt:.3e} > half the stored-frame spacing "
-                 f"({fsp:.3e}) — frame matching would skew; reduce dt or "
-                 f"accept explicitly with a code change")
+        sys.exit(f"dt={dt:.3e} > half the MINIMUM stored-frame spacing in "
+                 f"the rollout window ({fsp:.3e}) — frame matching would "
+                 f"skew; reduce dt or accept explicitly with a code change")
     print(f"[rollout] IC = stored frame {fi0} (t={state.t:.4f}); "
           f"arm={args.mode}; dt={dt:.3e}; horizon t_end={args.t_end}")
 

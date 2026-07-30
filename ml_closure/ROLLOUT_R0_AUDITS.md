@@ -59,6 +59,36 @@ supports for the inflow bc.
   Unavoidable (masking AFTER the chain would reintroduce the high-k content
   the chain removes); the sponge damps the tails. The invariant is
   "masked-then-band-limited", not "identically zero in the body".
+  SWEEP-2 PRECISION (Sanaa Q "is the closure 0 where we masked?"): the
+  answer is ARM-DEPENDENT. TRUE arm: exactly zero in the masked region
+  (hard mask, no gain chain — rfft round-trip preserves the zeros). NN arm:
+  masked-then-band-limited; the narrowest spectral edge (lowk ramp, width
+  ~6 modes) sets the real-space tail scale ~ N/(pi*6) ~ 14 grid cells ~ 1
+  body diameter at few-%-of-peak amplitude, damped by sponge/Brinkman.
+  Additional true-arm note: its hard mask edge is UNDEALIASED (D1 bypass) —
+  a discontinuity at the valid boundary injects some high-k each step;
+  small in practice because the stored Pi is near-zero at the body/sponge
+  boundary, but on record for reading the R2 ceiling.
+
+## Sweep-2 target-provenance findings (2026-07-30)
+- SIGN VERDICT: '+Pi' on the coarse RHS is CORRECT — derived from code:
+  stored Pi = filter(J_fine) - J(omega_bar) with the SAME jacobian_pq the
+  solver integrates; filtered fine PDE => closure = +Pi. Units chain exact
+  (builder writes raw solver units; D^2/U^2 at crop; U^2/D^2 at rollout).
+- FLAG FOR SANAA (target-definition, RED tier — not autonomous): the
+  builder's coarse leg J(omega_bar) is NOT dealiased, but the solver's
+  runtime source IS. True-injection effective RHS = filter(J_fine) -
+  [J_coarse]_{|k|>2/3 kNyq}: the top-third band of the coarse Jacobian is
+  injected every step as spurious grid-scale forcing in the TRUE arm
+  (partially attenuated in the NN arm by iso, k>=0.85kN only). Does not
+  affect sign/stability; means the R2 ceiling does not track fDNS exactly
+  at grid scale. Candidate resolutions: (i) regenerate targets with a
+  dealiased coarse leg (RED — Sanaa ruling), (ii) inject true-Pi inside the
+  dealias for the true arm only (solver-consistent, deviates from D1),
+  (iii) accept + document for R2 (acceptance criterion is robust to it).
+- jonly scope on record: the target corrects the JACOBIAN commutator only
+  (deliberate 2026-07-13 ruling); penalty/bc commutators are not closed —
+  the R2 ceiling is a Jacobian-closure ceiling.
 - D3 — true_closure applies NO extra gain chain: the stored targets already
   carry the build variant's filter (gaussian_jonly_ylp75). The NN chain
   exists to band-limit the NETWORK's output to its demonstrated-skill range;

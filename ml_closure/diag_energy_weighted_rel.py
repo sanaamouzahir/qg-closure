@@ -81,9 +81,14 @@ for ri, frames in sorted(fbr.items()):
                               + mu * model.sigma_loc(xg, rgg, scg)[0][mk])
             pred = pred_t.cpu().numpy()
         pred = ylp75_taper(pred.astype(np.float64))
-        # same-filter-both-sides (Sanaa 2026-07-27): truth gets the identical
-        # ylp75 taper the prediction gets — no mismatched-space comparison
-        t = ylp75_taper(y.numpy().astype(np.float64))
+        # same-filter-both-sides (Sanaa 2026-07-27): both fields must live in
+        # the same (ylp75-filtered) space. Proof-check F5: a ylp75-variant
+        # TARGET already carries the taper from the build — re-applying it
+        # here would give the truth gain g^2 vs the prediction's g. Taper the
+        # truth only when the stored variant is NOT already ylp75-filtered.
+        t = y.numpy().astype(np.float64)
+        if 'ylp75' not in str(dc.get('variant') or ''):
+            t = ylp75_taper(t)
         tw, pw = t[wake], pred[wake]
         e2 = tw*tw
         rel = np.abs(pw-tw)/np.maximum(np.abs(tw), 1e-30)

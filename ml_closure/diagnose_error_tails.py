@@ -162,11 +162,20 @@ def diagnose_member(model, run, frames, device, args, fig_root, out_root,
     cnt2d = M.sum(axis=0).astype(np.float64)
     mae2d = np.where(cnt2d > 0, aeE.sum(axis=0) / np.maximum(cnt2d, 1), np.nan)
     rel2d = mae2d / max(rms_t, 1e-30)
+    # per-pixel RMSE over time (proof-check F2 — Sanaa: 'rmse content per
+    # pixel'; mean|e| understates and mislocates hot-spots for the
+    # heavy-tailed wake errors this script exists to expose)
+    se2d = np.where(M, E.astype(np.float64) ** 2, 0.0).sum(axis=0)
+    rmse2d = np.where(cnt2d > 0,
+                      np.sqrt(se2d / np.maximum(cnt2d, 1)), np.nan)
+    rel_rmse2d = rmse2d / max(rms_t, 1e-30)
     rel_rmse = rmse / max(rms_t, 1e-30)
     np.savez_compressed(
         out_dir / 'fields.npz',
         mean_abs_error=mae2d.astype(np.float32),
         relative_error=rel2d.astype(np.float32),
+        rmse_per_pixel=rmse2d.astype(np.float32),
+        rel_rmse_per_pixel=rel_rmse2d.astype(np.float32),
         exceed_count_gt10x=exceed.astype(np.int32),
         X=X.astype(np.float32), Y=Y.astype(np.float32),
         sdf=SDF.astype(np.float32), rms_truth=rms_t, rmse=rmse)
@@ -237,6 +246,24 @@ def diagnose_member(model, run, frames, device, args, fig_root, out_root,
     ax.set_title(f'{stamp}:\ntime-mean |error| / RMS(true filtered closure) '
                  f'(rel-RMSE {rel_rmse:.3f})', fontsize=9)
     savefig(fig, fig_dir / 'relative_error_map_abs_error_over_rms_truth.png')
+
+    # per-pixel RMSE map (proof-check F2): sqrt(mean_t e^2) per pixel — the
+    # honest hot-spot locator for heavy-tailed errors (mean|e| understates)
+    fig, ax = plt.subplots(figsize=(8.5, 4.6))
+    finr = np.isfinite(rel_rmse2d) & (rel_rmse2d > 0)
+    if finr.any():
+        vmin = max(float(np.nanpercentile(rel_rmse2d[finr], 1)), 1e-6)
+        vmax = float(np.nanmax(rel_rmse2d[finr]))
+        im = ax.imshow(np.where(finr, rel_rmse2d, np.nan), origin='lower',
+                       extent=ext, aspect='equal', cmap='seismic',
+                       norm=LogNorm(vmin=vmin, vmax=max(vmax, vmin * 10)),
+                       interpolation='nearest')
+        plt.colorbar(im, ax=ax, shrink=0.85,
+                     label='RMSE_t(e) / RMS(truth Pi*)')
+    ax.contour(X, Y, SDF, levels=[0.0], colors='k', linewidths=1.0)
+    ax.set_title(f'{stamp}:\nper-pixel RMSE over time / RMS(true filtered '
+                 f'closure) [raw prediction]', fontsize=9)
+    savefig(fig, fig_dir / 'rmse_per_pixel_map.png')
 
     fig, ax = plt.subplots(figsize=(8.5, 4.6))
     sgn = np.array([np.sign(ev['error']) for ev in events])

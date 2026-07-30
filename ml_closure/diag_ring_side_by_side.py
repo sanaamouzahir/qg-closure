@@ -85,7 +85,7 @@ def main():
                      '#4 GP predictive mean']):
                 im = imshow_field(ax, f2d, run, ttl, vmax=vmax)
                 fig.colorbar(im, ax=ax, fraction=0.046)
-            fig.suptitle(f"{geom} {run.name}  t={p['t']:.2f}  Re={p['Re']:.0f} "
+            fig.suptitle(f"[RAW pred] {geom} {run.name}  t={p['t']:.2f}  Re={p['Re']:.0f} "
                          f"— one shared scale from ring-excluded truth "
                          f"(ring saturates by design)")
             fig.tight_layout()

@@ -132,9 +132,11 @@ def main():
         Ek_m = Ek[len(Ek) // 2:].mean(axis=0)
         Ekf = np.stack([radial_spectra(f, r.Ny, r.Nx)[0]
                         for f in fdns[len(fdns) // 2::4]]).mean(axis=0)
-        sel = Ekf > 0
+        # both-sides selection (sweep-2 F3): an exact-zero arm shell where
+        # Ekf>0 would inject log(1e-300) ~ -690 and dominate the distance
+        sel = (Ekf > 0) & (Ek_m > 0)
         spec_d[name] = float(np.mean(
-            (np.log(Ek_m[sel] + 1e-300) - np.log(Ekf[sel])) ** 2))
+            (np.log(Ek_m[sel]) - np.log(Ekf[sel])) ** 2))
     ax.set_xlabel(r'$\bar\omega$'); ax.set_ylabel('pdf')
     ax.grid(alpha=0.3); ax.legend()
     fig.tight_layout(); fig.savefig(outdir / 'pdf_omega.png', dpi=140)
@@ -157,9 +159,18 @@ def main():
     # ---- wake profiles at x/D stations ----------------------------------- #
     xs = (np.arange(r.Nx) + 0.5) * r.dx
     ys = (np.arange(r.Ny) + 0.5) * r.dy
-    fig, axs = plt.subplots(2, len(STATIONS_XD), figsize=(20, 7),
+    # sweep-2 F4: drop stations that fall off-domain or into the last 10% of
+    # the domain (downstream sponge) instead of silently clamping to the
+    # outlet column
+    Lx = r.Nx * r.dx
+    stations = [xD for xD in STATIONS_XD
+                if r.x_c + xD * r.D < 0.9 * Lx]
+    if len(stations) < len(STATIONS_XD):
+        print(f"[metrics] wake stations dropped (off-domain/sponge): "
+              f"{sorted(set(STATIONS_XD) - set(stations))}")
+    fig, axs = plt.subplots(2, len(stations), figsize=(20, 7),
                             sharey='row')
-    for si, xD in enumerate(STATIONS_XD):
+    for si, xD in enumerate(stations):
         ix = int(np.argmin(np.abs(xs - (r.x_c + xD * r.D))))
         yD = (ys - r.y_c) / r.D
         for row, red in ((0, lambda a: a.mean(axis=0)),

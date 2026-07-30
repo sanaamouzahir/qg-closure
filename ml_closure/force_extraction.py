@@ -294,6 +294,16 @@ def main():
                'term2_over_term1_median': t2_frac,
                'f3': ver, 'f4': stats,
                'normalization': 'C = 2F/(rho U(t)^2 D)  [2D: D not D^2]'}
+    if args.rollout_dir:
+        # sweep-2 F5: a ~20-time-unit rollout arm holds ~4 shedding cycles —
+        # the F3 certificate, St and F4 windows need the LONG fDNS record;
+        # on arms they are indicative at best. The F(t) series is the arm
+        # deliverable; scalars carry this label.
+        summary['scalar_caveat'] = ('SHORT ROLLOUT-ARM RECORD: f3/f4/St '
+                                    'indicative only — certify against the '
+                                    'fDNS extraction, compare arms on the '
+                                    'F(t) series')
+        print(f"[F] NOTE: {summary['scalar_caveat']}")
 
     if args.impulse_check:
         xs = (np.arange(r.Nx) + 0.5) * r.dx
