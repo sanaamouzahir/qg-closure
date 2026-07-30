@@ -52,7 +52,13 @@ supports for the inflow bc.
   sponge strips + upstream reflection band) before the FFT, in BOTH nn and
   true modes: the CNN is unconstrained there (loss-masked at training), and
   the sponge's damping must not fight an untrained injection. Recorded as
-  `valid_masked: true`.
+  `valid_masked: true`. PRECISION of the invariant (proof-check F4): the
+  masking precedes the spectral gain chain, and a band-limited field cannot
+  have compact support — the delivered forcing has small smooth tails
+  inside the masked regions (spectral multiply = spatial convolution).
+  Unavoidable (masking AFTER the chain would reintroduce the high-k content
+  the chain removes); the sponge damps the tails. The invariant is
+  "masked-then-band-limited", not "identically zero in the body".
 - D3 — true_closure applies NO extra gain chain: the stored targets already
   carry the build variant's filter (gaussian_jonly_ylp75). The NN chain
   exists to band-limit the NETWORK's output to its demonstrated-skill range;

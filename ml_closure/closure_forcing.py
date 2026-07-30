@@ -9,7 +9,8 @@ term. Evaluated EVERY solver step (R0; no freezing/subsampling in v1).
 
 Per-step order of operations (R0, exact):
   1. inputs from solver state: om, u, v (state.qh/uh/vh), psi (state.ph),
-     |lap om| (spectral laplacian), static sdf*/region/sigc planes,
+     |lap om| (5-point FD stencil, training parity), static sdf*/region/
+     sigc planes,
      (zeta, zeta_dot) interpolated LINEARLY in t from the member manifest
      tables (printed at init);
   2. CNN forward -> standardized Pi_std;
@@ -92,13 +93,12 @@ class ClosureForcing:
 
     def __init__(self, mode, run_dir, ckpt_path=None, device='cuda',
                  chain='ylp75+iso+lowk', lowk_k1=6.0, lowk_k2=12.0,
-                 to_physical=None, to_spectral=None, laplacian=None):
+                 to_physical=None, to_spectral=None):
         assert mode in ('nn_closure', 'true_closure')
         self.mode = mode
         self.device = device
         self.to_physical = to_physical
         self.to_spectral = to_spectral
-        self.laplacian = laplacian            # solver spectral -k^2 tensor
         self.timers = {'cnn_s': 0.0, 'filter_s': 0.0, 'calls': 0}
         self.budget = {}                      # last-step scalars, runner logs
 
@@ -133,6 +133,15 @@ class ClosureForcing:
         self.blend_t = (torch.from_numpy(
             r.upstream_blend.astype(np.float32)).to(device)
             if r.upstream_blend is not None else None)
+        # wall-gate parity (review F2): if the ckpt was trained with the
+        # wallv2 gate, the dataset's lap channel was exp(-max(sdf,0)/D)-gated
+        # BEFORE scaling — replicate exactly, or the near-body lap input is
+        # out-of-distribution precisely where |lap| peaks.
+        self.wall_t = None
+        if bool(self.conf.get('model', {}).get('use_wall_gate', False)):
+            self.wall_t = torch.from_numpy(
+                np.exp(-np.maximum(r.sdf, 0.0) / r.D).astype(np.float32)
+            ).to(device)
 
         # schedules: LINEAR interpolation in t of the manifest tables
         # (R1: state the interpolation used)
@@ -304,7 +313,9 @@ class ClosureForcing:
                       - 2.0 * om) / (self.r.dx * self.r.dx)
                 ly = (torch.roll(om, -1, dims=-2) + torch.roll(om, 1, dims=-2)
                       - 2.0 * om) / (self.r.dy * self.r.dy)
-                lap = ((lx + ly).abs() * (D ** 3 / U)).float()  # ungated (v3)
+                lap = ((lx + ly).abs() * (D ** 3 / U)).float()
+                if self.wall_t is not None:                 # F2: gate parity
+                    lap = lap * self.wall_t[None]
                 if wcol is not None:                        # M4: blend lap
                     lap = lap * wcol
             # psi is deliberately NOT blended — the dataset's crop() blends

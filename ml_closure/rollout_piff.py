@@ -130,8 +130,7 @@ def main():
         forcing = ClosureForcing(
             args.mode, args.run_dir, ckpt_path=args.ckpt, device=str(dev),
             chain=args.chain, lowk_k1=args.lowk_k1, lowk_k2=args.lowk_k2,
-            to_physical=to_physical, to_spectral=to_spectral,
-            laplacian=solver.derivative.laplacian)
+            to_physical=to_physical, to_spectral=to_spectral)
         orig_source = solver.operator.source
         def wrapped_source(state):
             return orig_source(state) + forcing(state)      # post-dealias
@@ -178,6 +177,20 @@ def main():
     state = solver.init()
     state.qh = to_spectral(om0).to(state.qh.dtype)
     state.t = float(r.times[fi0])
+    # review F3: the 0.2.1-era _state has NO lazy-sync setter — without an
+    # explicit resync the FIRST step's Jacobian and closure would read
+    # u/v/psi of the config IC, not om0. Harmless no-op on the new
+    # generation (its setter already invalidated).
+    if hasattr(state, 'update_uv'):
+        state.update_uv()
+    # review F5: frame matching assumes dt << stored-frame spacing; if a
+    # step could jump past two frame times the fields.npy cadence silently
+    # skews. Refuse instead.
+    fsp = float(np.median(np.diff(r.times)))
+    if dt > 0.5 * fsp:
+        sys.exit(f"dt={dt:.3e} > half the stored-frame spacing "
+                 f"({fsp:.3e}) — frame matching would skew; reduce dt or "
+                 f"accept explicitly with a code change")
     print(f"[rollout] IC = stored frame {fi0} (t={state.t:.4f}); "
           f"arm={args.mode}; dt={dt:.3e}; horizon t_end={args.t_end}")
 
