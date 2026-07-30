@@ -332,6 +332,75 @@ class RunData:
             self.upstream_blend = np.clip(
                 (xs - (x_edge - bw)) / bw, 0.0, 1.0).astype(np.float64)
         self.valid = (~strip) & (self.sdf >= 0.0)          # (Ny, Nx) bool
+
+        # DEALIAS CONSISTENCY correction (Sanaa ruling 2026-07-30): the
+        # pre-2026-07-30 target builds computed the coarse leg J(omega_bar)
+        # WITHOUT the solver's dealias, but the runtime Operator.source
+        # zeroes that band — the stored Pi closes a slightly different
+        # equation than the solver integrates. Correct at load:
+        #   Pi' = Pi + kill_band(J(omega_bar)),
+        # so dealias(J) + Pi' = filter(J_fine) exactly on retained modes.
+        # J is rebuilt EXACTLY as the builder's coarse leg (u,v = puv of
+        # omega_bar spectrally — NOT the stored ubar/vbar, which do not
+        # commute with the avg-pool), same conservative-flux recipe, f64;
+        # the kill mask replicates derivative.py: |k| > sqrt(2)*(2/3)*
+        # min(max|kx|, max|ky|). ylp75 variants get the same y-band taper
+        # applied to the correction (variant contract: no target content in
+        # the tapered band). Cached per run+variant; magnitude printed —
+        # the measurement that sizes what the old targets missed.
+        if bool(dc.get('dealias_correct_pi', False)):
+            ctag = f'_{self.variant}' if self.variant else ''
+            corr_cache = self.run_dir / f'PI_DLZCORR_s{self.scale}{ctag}.npy'
+            if corr_cache.exists():
+                corr = np.load(corr_cache)
+                if corr.shape != self.pi.shape:
+                    raise ValueError(f"{corr_cache}: stale shape "
+                                     f"{corr.shape} != {self.pi.shape}")
+            else:
+                ky_ = 2.0 * np.pi * np.fft.fftfreq(self.Ny, d=self.dy)
+                kx_ = 2.0 * np.pi * np.fft.fftfreq(self.Nx, d=self.dx)
+                k2 = ky_[:, None] ** 2 + kx_[None, :] ** 2
+                kcut = np.sqrt(2.0) * (2.0 / 3.0) * min(
+                    np.abs(kx_).max(), np.abs(ky_).max())
+                kill = np.sqrt(k2) > kcut
+                invlap = np.zeros_like(k2)
+                nz = k2 > 0
+                invlap[nz] = -1.0 / k2[nz]
+                gain_y = None
+                if 'ylp75' in str(self.variant or ''):
+                    kN = self.Ny // 2
+                    a = np.abs(np.fft.fftfreq(self.Ny) * self.Ny)
+                    lo, hi = 0.70 * kN, 0.80 * kN
+                    gain_y = np.where(a <= lo, 1.0,
+                                      np.where(a >= hi, 0.0,
+                                               0.5 * (1.0 + np.cos(
+                                                   np.pi * (a - lo)
+                                                   / (hi - lo)))))[:, None]
+                corr = np.empty_like(self.pi)
+                for k in range(self.T):
+                    om = self.omega[k].astype(np.float64)
+                    qh = np.fft.fft2(om)
+                    ph = invlap * qh
+                    u = np.fft.ifft2(-1j * ky_[:, None] * ph).real
+                    v = np.fft.ifft2(1j * kx_[None, :] * ph).real
+                    Jh = (-1j * kx_[None, :] * np.fft.fft2(u * om)
+                          - 1j * ky_[:, None] * np.fft.fft2(v * om))
+                    Ch = np.where(kill, Jh, 0.0)
+                    if gain_y is not None:
+                        Ch = Ch * gain_y
+                    corr[k] = np.fft.ifft2(Ch).real.astype(np.float32)
+                np.save(corr_cache, corr)
+            rms_c = float(np.sqrt((corr[:, self.valid].astype(np.float64)
+                                   ** 2).mean()))
+            rms_p = float(np.sqrt((self.pi[:, self.valid].astype(np.float64)
+                                   ** 2).mean()))
+            print(f"[dlz-corr] {self.name}: |kill-band J| / |Pi| = "
+                  f"{rms_c / max(rms_p, 1e-30):.3e} over valid px "
+                  f"(targets corrected: Pi' = Pi + kill_band(J))")
+            self.pi = self.pi + corr
+            self.dealias_corrected = True
+        else:
+            self.dealias_corrected = False
         # TWO-BAND specialist training (Sanaa GO 2026-07-20). data.band =
         # {name, sdf_lo, sdf_hi} in units of D restricts the TRAIN/VAL valid
         # mask to a signed-distance band, intersected with the mask above.
@@ -913,6 +982,8 @@ def describe(runs, conf, seed):
     return {
         'seed': int(seed),
         'variant': conf['data'].get('variant') or 'sharp-canonical',
+        'dealias_correct_pi': bool(
+            conf['data'].get('dealias_correct_pi', False)),
         'runs': [r.name for r in runs],
         'n_train_frames': len(split_frames(runs, 'train', conf)),
         'n_val_frames': len(split_frames(runs, 'val', conf)),

@@ -13,8 +13,11 @@ integer factor `scale`. The Gaussian bandwidth is set independently by `alpha`
 
 Conventions:
   * chi_bar = filter(chi_FR)  (Option A from project memory).
-  * No 2/3 dealiasing of the kernel calls. The LES filter's sharp cutoff at
-    |k| >= pi/dx_LES already kills modes above coarse-Nyquist.
+  * Kernel calls ARE dealiased with the solver's mask (Sanaa ruling
+    2026-07-30, superseding the original no-dealias choice): the LES cutoff
+    at |k| >= pi/dx_LES covers only the FINE leg; the coarse leg's Jacobian
+    of full-band coarse fields aliases and the runtime solver zeroes that
+    band — the target must close the equation the solver integrates.
   * Outputs live on the coarse (LES) grid as physical-space tensors.
 
 Usage:
@@ -91,7 +94,16 @@ def _sources_on_grid(omega_phys, derivative, dt, penalty, chi_obs, chi_sponge_ra
     """
     Evaluate the SGS-relevant source sum on whatever grid the inputs are on:
         J(psi, omega) + Brinkman(chi_obs, u, v) + Sponge(omega, chi_sponge)
-    Returns spectral-space tensor on the input grid; no dealiasing.
+    Returns spectral-space tensor on the input grid, DEALIASED with the
+    solver's own mask (Sanaa ruling 2026-07-30): the runtime Operator.source
+    dealiases the patch sum, so a target whose coarse leg keeps the alias
+    band closes a different equation than the solver integrates — the
+    top-band of the coarse Jacobian (~16% of J energy on a full-band k^-3
+    field) would be injected as spurious forcing in the true arm. Both legs
+    are dealiased on their own grids; the fine leg's kill band lies beyond
+    the LES coarse cutoff, so this changes the coarse leg only.
+    (Pre-2026-07-30 builds carried the raw sum — corrected at LOAD time by
+    dataset_piff's data.dealias_correct_pi.)
     """
     state = _make_state_from_omega(omega_phys, derivative, dt)
     op = _Op(derivative=derivative, penalty=penalty, dt=dt)
@@ -102,7 +114,7 @@ def _sources_on_grid(omega_phys, derivative, dt, penalty, chi_obs, chi_sponge_ra
         src = src + brinkman_no_slip_penalty(op, state, chi_obs, chi_velocity)
     if chi_sponge_ramp is not None and sponge_eta > 0:
         src = src + Sponge.vorticity_sponge(state, derivative, sponge_eta, chi_sponge_ramp, None, None)
-    return src
+    return derivative.dealias(src)
 
 
 # --------------------------------------------------------------------------- #

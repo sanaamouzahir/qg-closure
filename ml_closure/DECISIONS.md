@@ -75,3 +75,20 @@ Noca corrections v1 (stated). LAP CONSISTENCY: rollout lap = FD 5-pt stencil + c
 lap_scale/log1p (never spectral); one-off FD-vs-spectral correlation recorded in the run
 manifest. RECONCILIATION on recovery: converge cluster-side scalars.npz producer with this
 module. Commit 5101013.
+
+## 2026-07-30 | Sanaa ruling | DEALIAS CONSISTENCY of the Pi targets ("I do not accept" the
+mismatch): VERIFIED FACT (3 ways + numeric): jacobian_pq has NO internal dealias in either
+solver generation (the mask lives ONLY in Operator.source); the builder called it raw and
+documented "no 2/3 dealiasing"; the LES cutoff is at the FULL coarse Nyquist (Gaussian 0.79
+there) so coarse fields are full-band and their Jacobian aliases (~16% of J energy in the
+solver's kill band on a synthetic k^-3 field; solver's cut is radial sqrt(2)*(2/3)*kmax ~ 121
+modes, milder than a classic 2/3 circle). FIX (implemented): (a) builder _sources_on_grid now
+dealiases both legs on their own grids (future builds); (b) LOAD-TIME correction for existing
+stored targets, data.dealias_correct_pi (ON in both v3r confs): Pi' = Pi + kill_band(J(omega_
+bar)), J rebuilt exactly as the builder's coarse leg (puv of omega_bar, NOT stored ubar/vbar),
+ylp75 y-taper applied to the correction on ylp75 variants (variant contract), f64 compute,
+cached PI_DLZCORR_s{scale}_{variant}.npy, magnitude printed per member at first load.
+Identity test: dealias(J) + Pi' == filter(J_fine) to 4e-16; correction confined to the kill
+band to 2e-16. Consequence: v3r trains on corrected targets; sigma_loc recomputed at train
+start; true-injection arm closes the exact solver equation on retained modes. Real-data
+correction magnitude = the [dlz-corr] print at first cluster load.
