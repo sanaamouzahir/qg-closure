@@ -271,6 +271,33 @@ def main():
         wck = torch.load(args.init_ckpt_grow, map_location='cpu',
                          weights_only=False)
         sd = wck['model']
+        # grow is only sound when the child's channel ORDER is the parent's
+        # plus appended channels (features_in emits a fixed order with each
+        # optional block gated) — a same-count reconfig (drop one, add
+        # another) would silently reuse the wrong weights (review F1);
+        # enabling use_zeta_dot changes film_mlp's cond_dim (not growable).
+        def _chan_sig(mc_):
+            sig = ['omega', 'u', 'v', 'sdf']
+            if mc_.get('use_lap_input'):
+                sig.append('lap')
+            if mc_.get('use_psi_input'):
+                sig.append('psi')
+            if mc_.get('use_region_input'):
+                sig += ['reg1', 'reg2']
+            return sig
+        if 'conf' in wck:
+            pmc = wck['conf'].get('model', {})
+            psig, csig = _chan_sig(pmc), _chan_sig(conf['model'])
+            if psig != csig[:len(psig)]:
+                raise SystemExit(
+                    f"--init-ckpt-grow: parent channels {psig} are not a "
+                    f"prefix of child channels {csig} — non-additive "
+                    f"reconfig, weights would map to the wrong inputs")
+            if bool(pmc.get('use_zeta_dot', False)) != \
+                    bool(conf['model'].get('use_zeta_dot', False)):
+                raise SystemExit(
+                    "--init-ckpt-grow: use_zeta_dot differs — film_mlp "
+                    "cond_dim changes shape; not a growable transition")
         w = sd['cnn.convs.0.weight']
         want = model.cnn.convs[0].weight.shape[1]
         have = w.shape[1]
@@ -320,6 +347,21 @@ def main():
                   f"physical init = old prediction rescaled by "
                   f"sig_new/sig_old per pixel)")
             sd['sig_rms'] = model.sig_rms.detach().cpu().clone()
+            # a bin-count change also changes edges/centers shapes — carry
+            # the model's freshly built ones or strict load crashes right
+            # after this success message (review F3)
+            sd['sig_edges'] = model.sig_edges.detach().cpu().clone()
+            sd['sig_centers'] = model.sig_centers.detach().cpu().clone()
+        # newly-enabled ADDITIVE features register persistent buffers the
+        # parent ckpt lacks (lap_scale on first use_lap_input) — inject the
+        # live model's value so strict load succeeds (review F2; the
+        # signature guard above already refused non-additive transitions)
+        msd = model.state_dict()
+        for k in ('lap_scale', 'zdot_sd'):
+            if k in msd and k not in sd:
+                sd[k] = msd[k].clone()
+                print(f"[train] channel-grow: injected new buffer {k} "
+                      f"(set from this run's recorded constants)")
         model.load_state_dict(sd)
         info['init_ckpt_grow'] = str(args.init_ckpt_grow)
         info['init_ckpt_epoch'] = int(wck.get('epoch', -1))

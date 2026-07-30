@@ -16,8 +16,14 @@ ICS=${*:-"100.0"}
 [ "${R3:-0}" = "1" ] && ICS=${*:-"100.0 106.7 113.3"}
 MEMBER=$(basename "$RUN_DIR")
 STAMP=$(date +%m%d%H%M)
-M=$(cd "$(dirname "$0")/../../ml_closure" && pwd)
-cd "$M"
+# submit from the BRANCH ROOT (matches submit_cnn.sh): job-script paths
+# scripts/sge/... resolve here, -o logs/... lands in branch-root logs/ per
+# I23. Tool args (reports/..., runs_piff/...) resolve at RUNTIME under
+# ml_closure because piff_tool_job.sh cd's there — producer and consumers
+# below use the same relative form, so they stay consistent.
+B=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$B"
+mkdir -p logs
 
 ARMS="none true_closure"
 [ "${R3:-0}" = "1" ] && ARMS="none true_closure nn_closure"
@@ -37,15 +43,14 @@ for T0 in $ICS; do
   for ARM in $ARMS; do
     RN="rollout_${MEMBER}_${ARM}_t${T0/./p}_$STAMP"
     OD="reports/$RN"
+    # I23b digest: piff_tool_job's QG_DIGEST_RUN hook emits start/fail
+    # events; rollout_piff writes status.md/summary.md itself
     JID=$(qsub -terse -q ibgpu.q -l gpu=1 -N "ro${ARM:0:2}${T0/.*/}" -j y -cwd -V \
+      -v QG_DIGEST_RUN="$RN" \
       -o "logs/$RN.\$JOB_ID.log" scripts/sge/piff_tool_job.sh \
       rollout_piff.py --run-dir "$RUN_DIR" --mode "$ARM" --ckpt "$CKPT" \
       --t0 "$T0" --outdir "$OD" | tail -1)
     HOLD_IDS="$HOLD_IDS,$JID"
-    # I23 digest monitor per arm
-    qsub -q all.q -N "roM$JID" -hold_jid "$JID" -j y -cwd -V \
-      -o "logs/${RN}_digest.\$JOB_ID.log" -b y \
-      python diagnostics_digest_relay.py "$OD" 2>/dev/null || true
     echo "submitted $RN job $JID"
     # ORDER F per-arm force extraction (held on the arm; arm eta from the
     # rollout's coarse config — same run_dir config, coarse dt via

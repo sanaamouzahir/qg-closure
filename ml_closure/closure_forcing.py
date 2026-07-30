@@ -331,7 +331,16 @@ class ClosureForcing:
 
         tic = time.perf_counter()
         fh_raw = self.to_spectral(pi_phys)
-        fh = fh_raw * self.gain_t if self.gain_t is not None else fh_raw
+        if self.gain_t is not None:
+            # dtype guard (verified empirically): a float64 gain PROMOTES a
+            # complex64 spectral field to complex128 — the wrapped source
+            # would silently upcast the whole simulation after one step.
+            # Cast the gain once to the state's real dtype and cache it.
+            if self.gain_t.dtype != fh_raw.real.dtype:
+                self.gain_t = self.gain_t.to(fh_raw.real.dtype)
+            fh = fh_raw * self.gain_t
+        else:
+            fh = fh_raw
         self.timers['filter_s'] += time.perf_counter() - tic
         self.timers['calls'] += 1
 

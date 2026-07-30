@@ -306,8 +306,8 @@ def main():
 def batches_one(ds, i):
     s = ds[i]
     return {k: s[k].unsqueeze(0) for k in
-            ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'lap', 'psi', 'reg')
-            if k in s}
+            ('x', 'y', 'mask', 'zeta', 'zeta_dot', 'lap', 'psi', 'reg',
+             'sigc') if k in s}
 
 
 if __name__ == '__main__':
