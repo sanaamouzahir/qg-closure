@@ -1549,7 +1549,11 @@ def main():
                             vn_stacks.append(dstack)
                     for _vi, vstk in enumerate(vn_stacks):
                         if args.vn_mode in ('jnn', 'jnnmatch'):
-                            _key = (rc.member, s, len(vstk))
+                            # _vi in the key: the IC stack and the developed
+                            # stack are DIFFERENT operators (same length) —
+                            # sharing one amortized probe mixes their power
+                            # iterations and mislabels the dev rho rows
+                            _key = (rc.member, s, len(vstk), _vi)
                             _up = vn_u_probes.get(_key)
                             if _up is None:
                                 _up = torch.randn(len(vstk), rc.Ny, rc.Nx,
@@ -1632,7 +1636,9 @@ def main():
                     optim.zero_grad()
         optim.zero_grad()
         return (tot / max(nb, 1), tot_stab / max(nb, 1), n_blown, n_skip,
-                geff_maxes, tot_anc / max(n_anc, 1) if n_anc else float('nan'))
+                geff_maxes,
+                tot_anc / max(n_anc, 1) if n_anc else float('nan'),
+                rho_rows)
 
     def val_epoch():
         model.train(False)
@@ -1721,7 +1727,7 @@ def main():
         te0 = time.time()
         M_epoch = schedule[ep]
         (tr, tr_stab, n_blown, n_skip, geff_maxes,
-         tr_anc) = train_epoch(ep, M_epoch, rng)
+         tr_anc, rho_rows) = train_epoch(ep, M_epoch, rng)
         if geff_maxes:
             gm = np.asarray(geff_maxes, dtype=np.float64)
             with open(run_dir / 'geff_hist.csv', 'a') as gf:
