@@ -73,6 +73,9 @@ def build_gain_rfft(Ny, Nx, chain, lowk_k1=6.0, lowk_k2=12.0, kill_k0=True):
                           np.where(km >= hi, 0.0,
                                    0.5 * (1.0 + np.cos(np.pi * (km - lo)
                                                        / (hi - lo)))))
+        elif fn == 'soldlz':                       # solver's exact alias mask
+            kcut = np.sqrt(2.0) * (2.0 / 3.0) * min(Ny // 2, Nx // 2)
+            g *= (km <= kcut).astype(np.float64)
         elif fn == 'lowk':                         # H3, kill k<=k1, ramp to k2
             gl = np.where(km <= lowk_k1, 0.0,
                           np.where(km >= lowk_k2, 1.0,
@@ -118,6 +121,16 @@ class ClosureForcing:
             self.conf = ck['conf']
             self.model = None
 
+        # Sanaa ruling 2026-07-30: ROLLOUT ALWAYS uses the dealias-corrected
+        # targets Pi' = filter(J_fine) - dealias(J(omega_bar)), regardless of
+        # the ckpt's conf generation (R2 fires with the v3 ckpt, whose conf
+        # predates the flag — without this override the true arm would
+        # silently inject the OLD Pi).
+        self.conf.setdefault('data', {})
+        if not self.conf['data'].get('dealias_correct_pi', False):
+            print("[forcing] dealias_correct_pi forced ON for the rollout "
+                  "(ckpt conf predates the 2026-07-30 target ruling)")
+            self.conf['data']['dealias_correct_pi'] = True
         self.r = RunData(run_dir, self.conf)
         r = self.r
         self.D = float(r.D)

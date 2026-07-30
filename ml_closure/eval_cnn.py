@@ -132,7 +132,27 @@ def lowk_taper(field, k1=6.0, k2=12.0, kill_k0=True):
     return np.fft.ifft2(np.fft.fft2(field) * g).real
 
 
-PRED_FILTERS = {'ylp75': ylp75_taper, 'iso': iso_taper, 'lowk': lowk_taper}
+def soldlz_mask(field):
+    """Solver-consistency dealias of the PREDICTION (Sanaa 2026-07-30,
+    pre-registered): the EXACT alias mask the solver applies to its source —
+    zero |k| > sqrt(2)*(2/3)*min(kNx, kNy), radial, sharp (matching
+    derivative.py's in-place zeroing). Candidate REPLACEMENT for the A2 iso
+    taper (0.85-0.95 kN) after the Pi'-retrain verdict: if the network,
+    like the raw Jacobian of coarse fields, aliases above the solver cut,
+    this mask is the consistent remedy everywhere; if the retrain shows
+    clean 120-128 content, neither is needed. Until the verdict the ladder
+    chain keeps iso."""
+    ny, nx = field.shape
+    ky = np.fft.fftfreq(ny) * ny
+    kx = np.fft.fftfreq(nx) * nx
+    km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
+    kcut = np.sqrt(2.0) * (2.0 / 3.0) * min(ny // 2, nx // 2)
+    g = (km <= kcut).astype(np.float64)
+    return np.fft.ifft2(np.fft.fft2(field) * g).real
+
+
+PRED_FILTERS = {'ylp75': ylp75_taper, 'iso': iso_taper, 'lowk': lowk_taper,
+                'soldlz': soldlz_mask}
 
 
 def main():

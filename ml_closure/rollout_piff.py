@@ -142,6 +142,9 @@ def main():
         if args.ckpt is None:
             sys.exit("--ckpt required (RunData conf for IC/metrics)")
         ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
+        # same corrected-target override as ClosureForcing (Sanaa 2026-07-30)
+        # so the none-arm's trajectory metrics read the same Pi' convention
+        ck['conf'].setdefault('data', {})['dealias_correct_pi'] = True
         from dataset_piff import RunData
         r = RunData(args.run_dir, ck['conf'])
 

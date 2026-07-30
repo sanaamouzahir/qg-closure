@@ -92,3 +92,20 @@ Identity test: dealias(J) + Pi' == filter(J_fine) to 4e-16; correction confined 
 band to 2e-16. Consequence: v3r trains on corrected targets; sigma_loc recomputed at train
 start; true-injection arm closes the exact solver equation on retained modes. Real-data
 correction magnitude = the [dlz-corr] print at first cluster load.
+
+## 2026-07-30 | Sanaa ruling | POST-RETRAIN SPECTRAL-BAND VERDICT (pre-registered) + rollout
+target override: (1) ROLLOUT always uses the corrected Pi' (dealias_correct_pi forced ON in
+closure_forcing + the none-arm RunData — the v3 ckpt conf predates the flag; without the
+override R2's true arm would inject the OLD Pi). (2) The v3r retrain on Pi' is ALSO the
+experiment deciding the prediction's high-k policy. Pre-registered rule, read from
+diagnose_shape_amplitude's UNMASKED coherence(k) on the retrained champion:
+  - IF coherence is good up to the coarse grid's representable band (~120-181 radial, the
+    band whose Pi' content is now clean filtered truth): DROP the A2 iso taper (no 0.85 kN
+    removal needed) — ylp75 + lowk only.
+  - IF the network aliases like the raw Jacobian (coherence collapses above the solver cut):
+    REPLACE iso (0.85-0.95 kN) with the solver's EXACT alias mask 'soldlz' (sharp radial cut
+    at sqrt(2)*(2/3)*min(kN) = 120.7 @256) for consistency everywhere; ylp75 + lowk stay.
+    Paper note (mandated): past the grid's sqrt(2)*(2/3) cut the network cannot accurately
+    represent the frequencies even though the filtered truth is clean there.
+'soldlz' stage implemented in PRED_FILTERS + build_gain_rfft (eval==online to 5e-16, kill
+radius 120.7, retained band bit-exact). Ladder chain keeps ylp75+iso+lowk UNTIL the verdict.
