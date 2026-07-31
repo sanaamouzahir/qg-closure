@@ -20,10 +20,12 @@
 # (gate1_job.sh lesson, jobs 1828225-29).
 #
 # Usage:
-#   qsub -N sgs_FPC_<modid> -q ibgpu.q -l gpu=1 [-hold_jid <tables-job>] \
-#        phaseSuboffSail_job.sh qg.grid.Nx=2048 qg.grid.Ny=2048 qg.time.save_rate=1080 \
-#        +qg.bc.inlet_table=<table.npz> +qg.diag.scalar_rate=10 \
+#   qsub -N sgs_FPSub_sail -q ibgpu.q -l gpu=1 [-hold_jid <tables-job>] \
+#        phaseSuboffSail_job.sh qg.grid.Nx=1024 qg.grid.Ny=1024 qg.time.save_rate=1000 \
+#        +qg.diag.scalar_rate=10 +qg.diag.length=1.2566 \
 #        +qg.diag.out=<run-dir>/scalars.npz hydra.run.dir=<run-dir-rel>
+# +qg.diag.length is REQUIRED (non-circular mask; 1824861 crash lesson):
+# reference length = hull_height D = 1.2566, the Re_D convention (cape uses 1.0).
 
 #$ -S /bin/bash
 #$ -cwd
