@@ -83,7 +83,12 @@ nan_check() {  # exit 1 iff readable and containing NaN; unreadable = no verdict
 import sys, numpy as np
 try:
     z = np.load(sys.argv[1])
-    bad = any(np.isnan(z[k]).any() for k in z.files if z[k].dtype.kind == 'f')
+    # U_cyl/Re_cyl: upstream-band diagnostics, NaN BY DESIGN for the suboff
+    # silhouette (band derivation assumes simpler geometry) -- not a flow-
+    # health signal. Flow blow-up still trips on E/Z/Fx/Fy/Cd/Cl/probes.
+    skip = {'U_cyl', 'Re_cyl'}
+    bad = any(np.isnan(z[k]).any() for k in z.files
+              if z[k].dtype.kind == 'f' and k not in skip)
 except Exception:
     sys.exit(0)
 sys.exit(1 if bad else 0)
