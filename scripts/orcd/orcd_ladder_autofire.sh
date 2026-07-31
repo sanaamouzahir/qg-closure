@@ -29,7 +29,10 @@ B=$HOME/qg-closure
 M=$B/ml_closure
 STATE=$M/runs_piff/.ladder_state
 LOCK=/tmp/orcd_ladder_$USER.lock
-BLOCK=600
+# ORCD mit_normal_gpu caps walltime at 6h -> 300-ep blocks (each fits with
+# margin on H200/L40S). The plateau rule below compares PAIRED 600-ep
+# super-blocks, so the recorded <5%-per-600-ep semantics are preserved.
+BLOCK=300
 mkdir -p "$STATE/notes" "$B/logs"
 exec 9>"$LOCK"; flock -n 9 || exit 0
 cd "$B" || exit 1
@@ -72,12 +75,16 @@ champion() {
 }
 
 plateaued() {
-    local bl n prev last
+    # paired 600-ep super-blocks: best over the last TWO 300-ep blocks vs
+    # best over the two before them (>= 4 blocks = the recorded 2x600 minimum)
+    local bl n a b c d prev last
     bl=($(blocks_of "$1"))
     n=${#bl[@]}
-    [ "$n" -ge 2 ] || return 1
-    prev=$(best_of "${bl[$((n - 2))]}")
-    last=$(best_of "${bl[$((n - 1))]}")
+    [ "$n" -ge 4 ] || return 1
+    a=$(best_of "${bl[$((n - 4))]}"); b=$(best_of "${bl[$((n - 3))]}")
+    c=$(best_of "${bl[$((n - 2))]}"); d=$(best_of "${bl[$((n - 1))]}")
+    prev=$(awk "BEGIN{print ($a < $b) ? $a : $b}")
+    last=$(awk "BEGIN{print ($c < $d) ? $c : $d}")
     awk "BEGIN{exit !( ($prev - $last)/$prev < 0.05 )}"
 }
 
@@ -101,8 +108,8 @@ fire_suite() {  # geometry run_name
     sbatch -J "sEv_$rn" -o "$B/logs/suite_eval_$rn.%j.log" \
         scripts/orcd/tool_orcd.sbatch eval_cnn.py --ckpt "$CK" \
         --pred-filter ylp75+iso+lowk >/dev/null
-    # diagnostics: CPU partition (diagnostics-never-GPU)
-    sbatch -J "sDg_$rn" -p mit_normal --gres="" \
+    # diagnostics: CPU partition (diagnostics-never-GPU); 12h CPU cap
+    sbatch -J "sDg_$rn" -p mit_normal --gres="" -t 12:00:00 \
         -o "$B/logs/suite_diag_$rn.%j.log" --wrap "
         source \$HOME/qg-env-piff/bin/activate
         export QG_SGS_DATA_ROOT=\$HOME/qg-data/SGS_closure_ensemble
@@ -120,7 +127,7 @@ fire_suite() {  # geometry run_name
 fire_budgets() {  # geometry  (transfer budgets on filtered TRUTH -- ckpt-free)
     local g=$1 mk=$STATE/budgets_$g
     [ -f "$mk" ] && return 0
-    sbatch -J "tb_$g" -p mit_normal --gres="" -c 8 --mem=64G \
+    sbatch -J "tb_$g" -p mit_normal --gres="" -c 8 --mem=64G -t 12:00:00 \
         -o "$B/logs/transfer_budgets_$g.%j.log" \
         scripts/orcd/tool_orcd.sbatch diag_transfer_budgets.py \
         --conf "conf_piff_${g}_cnn_v3r.yaml" >/dev/null

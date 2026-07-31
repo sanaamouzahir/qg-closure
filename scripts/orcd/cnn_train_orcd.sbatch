@@ -6,7 +6,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH -c 8
 #SBATCH --mem=64G
-#SBATCH -t 24:00:00
+#SBATCH -t 6:00:00
 #SBATCH --mail-user=sanaamz@mit.edu
 #SBATCH --mail-type=FAIL,END
 #SBATCH -o %x.%j.log
