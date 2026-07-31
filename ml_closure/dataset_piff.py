@@ -19,6 +19,7 @@ temporal-closure branch).
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -32,7 +33,25 @@ MACHINE_BLOCK_BEGIN = '<!-- machine-block -->'
 
 def load_conf(path):
     with open(path) as f:
-        return yaml.safe_load(f)
+        conf = yaml.safe_load(f)
+    # ORCD portability (2026-07-31): confs carry mseas-absolute run paths.
+    # If QG_SGS_DATA_ROOT is set AND a run path does not exist locally, its
+    # prefix up to 'SGS_closure_ensemble' is swapped for the env root. On
+    # mseas (env unset / paths exist) this is a no-op — confs stay
+    # byte-identical across clusters, satisfying the identical-inputs
+    # invariant without per-cluster conf copies.
+    root = os.environ.get('QG_SGS_DATA_ROOT')
+    if root and isinstance(conf.get('data', {}).get('runs'), list):
+        anchor = 'SGS_closure_ensemble'
+        remapped = []
+        for p in conf['data']['runs']:
+            if not Path(p).exists() and anchor in str(p):
+                tail = str(p).split(anchor, 1)[1].lstrip('/')
+                remapped.append(str(Path(root) / tail))
+            else:
+                remapped.append(p)
+        conf['data']['runs'] = remapped
+    return conf
 
 
 def _f(x):
