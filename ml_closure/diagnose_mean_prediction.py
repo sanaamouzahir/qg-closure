@@ -143,7 +143,9 @@ def integral_scale(r, prof):
     """Integral of rho dr up to the first zero crossing, plus 1/e crossing."""
     v = np.nan_to_num(prof, nan=0.0)
     zero = np.argmax(v <= 0.0) if (v <= 0.0).any() else len(v)
-    L = float(np.trapz(v[:max(zero, 1)], r[:max(zero, 1)]))
+    # np.trapz was removed in NumPy 2 (ORCD env); np.trapezoid is the rename
+    _trapz = getattr(np, 'trapezoid', getattr(np, 'trapz', None))
+    L = float(_trapz(v[:max(zero, 1)], r[:max(zero, 1)]))
     below = np.argmax(v < 1.0 / np.e) if (v < 1.0 / np.e).any() else len(v) - 1
     return L, float(r[below])
 

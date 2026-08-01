@@ -204,7 +204,9 @@ train_cnn.py penalty flags to $PFLAGS to release stage v3p
     gm=$([ "$g" = fpc ] && echo flow_past_cylinder || echo flow_past_cape)
     ok=1
     for rn in "$v3rc" "$v3pc"; do
-        [ -f "$M/results/$gm/$rn/evaluation_predfilter_ylp75/metrics_by_member.csv" ] || ok=0
+        # NOTE: dir name must match fire_suite's --pred-filter chain exactly
+        # (2026-08-01 fix: stale ylp75-only name kept the gate closed forever)
+        [ -f "$M/results/$gm/$rn/evaluation_predfilter_ylp75+iso+lowk/metrics_by_member.csv" ] || ok=0
     done
     [ "$ok" -eq 1 ] || continue
     if (cd "$M" && source "$HOME/qg-env-piff/bin/activate" \
