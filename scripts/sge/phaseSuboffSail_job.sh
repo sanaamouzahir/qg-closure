@@ -58,8 +58,11 @@ if command -v nvidia-smi >/dev/null 2>&1; then
         --format=csv,noheader -i "$IDLE_GPU"
 fi
 
+# dt overridable via -v QG_SIM_DT=... (Sanaa 2026-07-31: dt 1.0e-4 rerun for
+# the left-boundary reflection; hydra duplicate-override behavior is not
+# relied on -- the env var IS the single dt source).
 COMMON_OVERRIDES=(
-    qg.time.dt=2.5e-4
+    qg.time.dt=${QG_SIM_DT:-2.5e-4}
     qg.time.T=120
     qg.pde.nu=6.4443e-4
     qg.grid.precision=float64

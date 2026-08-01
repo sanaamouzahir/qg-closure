@@ -9,7 +9,8 @@
 set -u
 QG_ROOT=/gdata/projects/ml_scope/Closure_modeling/QG-closure
 QG_DIR=$QG_ROOT/qg-simple-package-stable/src/qg
-RD=$QG_DIR/outputs/SGS_closure_ensemble/FPSub-sail
+RUN=${1:-FPSub-sail}
+RD=$QG_DIR/outputs/SGS_closure_ensemble/$RUN
 B=$QG_ROOT/qg-sgs-closure
 PEND=$QG_ROOT/reporting/pending_mail
 mkdir -p "$PEND"
@@ -22,7 +23,7 @@ VERIFY=$(grep -h "verify" "$REN_LOG" 2>/dev/null | tail -6)
 F=$PEND/FPSubsail_$(date +%s).mail
 {
   echo "To: sanaamz@mit.edu"
-  echo "Subject: [QG][REPORT][sgs] SUBOFF+sail (AFF-2) sim + videos ready"
+  echo "Subject: [QG][REPORT][sgs] SUBOFF+sail (AFF-2) $RUN: sim + videos ready"
   echo
   echo "The DARPA SUBOFF hull-with-sail simulation finished and the videos"
   echo "are rendered. In plain English: this is the submarine silhouette"
