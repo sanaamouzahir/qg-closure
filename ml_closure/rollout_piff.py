@@ -121,7 +121,12 @@ def main():
         pass
     solver = QG(cfg.qg)
     dt = float(solver.dt)
+    # grid.device is a STRING on this solver build ('cuda:0'); the profiling
+    # branches below want a torch.device. Normalize once (2026-08-01 R2
+    # first-fire fix -- was AttributeError: 'str' has no attribute 'type').
     dev = solver.grid.device
+    if not isinstance(dev, torch.device):
+        dev = torch.device(str(dev))
 
     # ---- closure forcing + source wrap ----------------------------------- #
     sys.path.insert(0, str(HERE))
