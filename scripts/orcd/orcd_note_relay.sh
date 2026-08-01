@@ -26,14 +26,24 @@ mail_out() {  # subject body
       echo "$2"; } > "$f"
 }
 
-if ! $ORCD "true" 2>/dev/null; then
+# Socket-liveness gate BEFORE any network attempt: `ssh -O check` consults
+# the local socket file/master only. If the master is dead, a plain $ORCD
+# call would FALL BACK to a direct connection, fail at Duo, and count as an
+# auth failure on ORCD's side -- repeated every 10 min that is exactly how
+# mseas's IP got fail2ban'd on 2026-07-31. Never attempt direct.
+if [ ! -S "$SOCK" ] || \
+   ! ssh -O check -o ControlPath="$SOCK" sanaamz@orcd-login.mit.edu \
+        >/dev/null 2>&1; then
     if [ ! -f "$STATE/socket_down_mailed" ]; then
         touch "$STATE/socket_down_mailed"
-        mail_out "control socket DOWN -- ORCD unmonitored" \
-"The mseas->ORCD ssh control socket is not answering. ORCD jobs keep
-running but no relay/monitoring until it is re-opened:
-  ssh mseas
-  ssh -o ControlMaster=auto -o ControlPath=~/.ssh/cm-orcd -o ControlPersist=yes sanaamz@orcd-login.mit.edu \"echo TUNNEL_UP\""
+        mail_out "control socket DOWN -- ORCD unmonitored (jobs unaffected)" \
+"The mseas->ORCD ssh control socket is gone. ORCD jobs + the ladder cron
+run on ORCD itself and are UNAFFECTED; only monitoring/mail relay pauses.
+The relay now goes dormant (no connection attempts -- avoids the fail2ban
+that hit mseas's IP on 2026-07-31). To restore, from mseas run:
+  ssh -o ControlMaster=auto -o ControlPath=~/.ssh/cm-orcd -o ControlPersist=yes sanaamz@orcd-login.mit.edu \"echo TUNNEL_UP\"
+(password + Duo once; if the connection times out, the IP ban has not
+expired yet -- wait ~1h and retry)"
     fi
     exit 0
 fi
