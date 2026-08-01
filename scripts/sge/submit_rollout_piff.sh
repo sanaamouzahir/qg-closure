@@ -49,7 +49,7 @@ for T0 in $ICS; do
       -v QG_DIGEST_RUN="$RN" \
       -o "logs/$RN.\$JOB_ID.log" scripts/sge/piff_tool_job.sh \
       rollout_piff.py --run-dir "$RUN_DIR" --mode "$ARM" --ckpt "$CKPT" \
-      --t0 "$T0" --outdir "$OD" | tail -1)
+      --coarse-n 512 --t0 "$T0" --outdir "$OD" | tail -1)
     HOLD_IDS="$HOLD_IDS,$JID"
     echo "submitted $RN job $JID"
     # ORDER F per-arm force extraction (held on the arm; arm eta from the

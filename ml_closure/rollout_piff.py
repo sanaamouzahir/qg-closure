@@ -79,7 +79,10 @@ def main():
     ap.add_argument('--t0', type=float, default=100.0,
                     help='IC time (nearest stored frame; val window default)')
     ap.add_argument('--t-end', type=float, default=120.0)
-    ap.add_argument('--coarse-n', type=int, default=256)
+    ap.add_argument('--coarse-n', type=int, default=512,
+                    help='coarse solver grid; 512 = the production scale-4 '
+                         'coarse of the 2048^2 DNS (default was 256 pre-'
+                         '2026-08-01 -- the R2 first-fire guard caught it)')
     ap.add_argument('--dt', type=float, default=None,
                     help='override config dt (FLAG to Sanaa before using)')
     ap.add_argument('--spec-every', type=int, default=8,
