@@ -108,8 +108,10 @@ fire_suite() {  # geometry run_name
     sbatch -J "sEv_$rn" -o "$B/logs/suite_eval_$rn.%j.log" \
         scripts/orcd/tool_orcd.sbatch eval_cnn.py --ckpt "$CK" \
         --pred-filter ylp75+iso+lowk >/dev/null
-    # diagnostics: CPU partition (diagnostics-never-GPU); 12h CPU cap
-    sbatch -J "sDg_$rn" -p mit_normal --gres="" -t 12:00:00 \
+    # diagnostics: CPU partition (diagnostics-never-GPU); 12h CPU cap.
+    # --mem is REQUIRED: the default allocation OOM'd both sDg jobs on the
+    # first plateau (2026-07-31).
+    sbatch -J "sDg_$rn" -p mit_normal --gres="" -t 12:00:00 -c 8 --mem=64G \
         -o "$B/logs/suite_diag_$rn.%j.log" --wrap "
         source \$HOME/qg-env-piff/bin/activate
         export QG_SGS_DATA_ROOT=\$HOME/qg-data/SGS_closure_ensemble
