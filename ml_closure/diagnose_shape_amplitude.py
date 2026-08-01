@@ -84,9 +84,18 @@ def main():
     split_D = _f(conf['data'].get('eval_split_D', 1.25))
     dc = conf['data']
 
+    # GP-residual ckpts store the CNN under 'cnn' (+ 'gp'/'lik'). These
+    # spectra are of the deterministic mean field; the CNN base is the right
+    # object here, and the GP's per-pixel residual + sigma stay the business
+    # of eval_residual_gp (Sanaa 2026-08-01: gpres eval plots).
+    is_gp = 'model' not in ck and 'cnn' in ck
     model = PiffCNN(conf).to(args.device)
-    model.load_state_dict(ck['model'])
+    model.load_state_dict(ck['cnn'] if is_gp else ck['model'])
     model.eval()
+    if is_gp:
+        print('[shape_amplitude] GP-residual ckpt: spectra of the CNN BASE '
+              'mean (GP residual not added -- eval_residual_gp reports the '
+              'corrected mean + sigma)', flush=True)
     runs = build_runs(conf)
 
     outdir = Path(args.outdir) if args.outdir else (
