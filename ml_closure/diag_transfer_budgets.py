@@ -119,7 +119,20 @@ def main():
     ap.add_argument('--conf', required=True)
     ap.add_argument('--stride', type=int, default=1,
                     help='frame stride within the pooling window (default all)')
+    ap.add_argument('--ckpt', default=None,
+                    help='PREDICTED-closure mode (Sanaa 2026-08-01): replace '
+                         "the true Pi' with the model's physical-units "
+                         'prediction per frame. Same budgets, same regions, '
+                         'same nondim -- measures whether the MODEL transfers '
+                         'match the truth budgets. Default None = truth mode, '
+                         'bit-identical legacy.')
+    ap.add_argument('--pred-kcut', type=float, default=None,
+                    help='radial sharp lowpass on the PREDICTION, mode-number '
+                         'shells |k| <= kcut (e.g. 180, 200), applied before '
+                         'the budgets. Requires --ckpt.')
     args = ap.parse_args()
+    if args.pred_kcut is not None and args.ckpt is None:
+        raise SystemExit('--pred-kcut requires --ckpt')
 
     conf = load_conf(args.conf)
     conf = copy.deepcopy(conf)
@@ -130,6 +143,17 @@ def main():
                          "budgets run on corrected Pi'; use a v3r conf")
     t_lo, t_hi = _f(dc['t_train_lo']), _f(dc['t_val_hi'])
     tag = f"transfer_budgets_{Path(args.conf).stem.replace('conf_piff_', '')}"
+    model = None
+    if args.ckpt:
+        import torch
+        from model_cnn import PiffCNN
+        ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
+        model = PiffCNN(ck['conf'])
+        model.load_state_dict(ck['model'])
+        model.eval()
+        tag += '_pred'
+        if args.pred_kcut is not None:
+            tag += f'_k{int(args.pred_kcut)}'
     png_dir = Path('pngs') / tag
     png_dir.mkdir(parents=True, exist_ok=True)
     yml_dir = Path('yamls') / tag
@@ -166,6 +190,12 @@ def main():
 
         frames = [t for t in range(rd.T) if t_lo <= rd.times[t] < t_hi]
         frames = frames[::max(1, args.stride)]
+        kcut_mask = None
+        if args.pred_kcut is not None:
+            kym = np.fft.fftfreq(rd.Ny) * rd.Ny
+            kxm = np.fft.fftfreq(rd.Nx) * rd.Nx
+            kmm = np.sqrt(kym[:, None] ** 2 + kxm[None, :] ** 2)
+            kcut_mask = (kmm <= args.pred_kcut).astype(np.float64)
         print(f"[{rd.name}] {len(frames)} frames in [{t_lo},{t_hi}), "
               f"npix full/body/formation/rest = "
               + '/'.join(str(npix[d]) for d in DOMAIN_NAMES))
@@ -175,7 +205,25 @@ def main():
         for t in frames:
             U = float(rd.U_snap[t])
             om_s = rd.omega[t].astype(np.float64) * (rd.D / U)
-            pi_s = rd.pi[t].astype(np.float64) * (rd.D * rd.D / (U * U))
+            if model is None:
+                pi_phys = rd.pi[t].astype(np.float64)
+            else:
+                import torch
+                x, _, _, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
+                    rd.full_frame(t)
+                with torch.no_grad():
+                    pi_phys = model.predict_physical(
+                        x[None], zeta[None],
+                        zeta_dot[None] if model.use_zeta_dot else None,
+                        lap_pl[None] if getattr(model, 'use_lap_input', False) else None,
+                        psi_pl[None] if getattr(model, 'use_psi_input', False) else None,
+                        reg_pl[None] if reg_pl is not None else None,
+                        sigc_pl[None] if sigc_pl is not None else None
+                    )[0].numpy().astype(np.float64)
+                if kcut_mask is not None:
+                    pi_phys = np.fft.ifft2(
+                        np.fft.fft2(pi_phys) * kcut_mask).real
+            pi_s = pi_phys * (rd.D * rd.D / (U * U))
             # psi* = psi/(U D); invlap acts on omega* -> psi* * D^2
             psi_s = np.fft.ifft2(np.fft.fft2(om_s) * invlap).real / (rd.D * rd.D)
             scal, spec = frame_budgets(om_s, psi_s, pi_s, masks, npix,
