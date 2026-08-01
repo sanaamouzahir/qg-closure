@@ -192,6 +192,22 @@ def main():
                          'beta*mean_crops[(<om* Pi_hat*> - <om* Pi*>)^2] - '
                          'global SGS enstrophy-transfer conservation, frozen '
                          'physics target (no learnable weighting). 0 = off.')
+    ap.add_argument('--transfer-beta', type=float, default=0.0,
+                    help='regional ONE-SIDED transfer matching (decision '
+                         '2026-07-31 from diag_transfer_budgets, Sanaa full-'
+                         'permission session): per region {body,formation,'
+                         'rest} and per quantity {Z=<om*,Pi*>, E=-<psi*,Pi*>},'
+                         ' match batch-pooled pos AND neg one-sided intensity '
+                         'of the prediction to the truth on the same pixels, '
+                         'each term normalized by the truth one-sided scale. '
+                         'Rationale: nets are 3-10%% of one-sided parts '
+                         '(cancellation-blind), body is a NET backscatter '
+                         'source (E_net>0 both geometries), cape rest E_pos '
+                         '= 44%% of body (regional restriction refuted). '
+                         'loss = (1-beta)*MSE + beta*mean(terms); selection '
+                         'val_loss stays unweighted MSE (EnsCon precedent). '
+                         'Requires psi + region inputs. 0 = off (bit-exact '
+                         'legacy path).')
     ap.add_argument('--init-ckpt-grow', default=None,
                     help='warm start from a ckpt with FEWER input channels: '
                          'the first conv is zero-padded for the new channels '
@@ -409,6 +425,7 @@ def main():
         model.train()
         losses = []
         ens_log = []
+        trf_log = []
         for b in batches(train_ds, bc):
             x, y = b['x'].to(device), b['y'].to(device)
             mask, zeta = b['mask'].to(device), b['zeta'].to(device)
@@ -419,6 +436,15 @@ def main():
                   if (model.use_region_input or model.use_region_sigma)
                   else None)
             sc = b['sigc'].to(device) if model.use_region_sigma else None
+            if args.transfer_beta > 0.0:
+                # raw planes for the transfer terms, independent of which
+                # inputs the model itself consumes
+                if 'psi' not in b or 'reg' not in b:
+                    raise SystemExit(
+                        '--transfer-beta needs psi + region planes: enable '
+                        'model.use_psi_input and model.use_region_input')
+                ps_full = b['psi'].to(device)
+                rg_full = b['reg'].to(device)
             yhat_std = model(x, zeta, zd, lp, ps, rg)
             sig = model.sigma_loc(x, rg, sc)
             yst = y / sig
@@ -440,6 +466,33 @@ def main():
                 ens = ((that - ttru) ** 2).mean()
                 loss = (1.0 - args.enscon_beta) * loss + args.enscon_beta * ens
                 ens_log.append(float(ens))
+            if args.transfer_beta > 0.0:
+                # Regional one-sided transfer matching (see --transfer-beta
+                # help). Batch-pooled per (region, quantity, sign): pooling
+                # across the batch stabilizes small-region (body) statistics;
+                # regions absent from this batch's crops are skipped.
+                yhat = yhat_std * sig
+                mk = mask.float()
+                omf = x[:, 0]
+                terms = []
+                for rid in (0, 1, 2):
+                    m = mk * (rg_full == rid).float()
+                    npx = m.sum()
+                    if float(npx) < 1.0:
+                        continue
+                    for qp, qt in ((omf * yhat, omf * y),
+                                   (-ps_full * yhat, -ps_full * y)):
+                        pp = (torch.relu(qp) * m).sum() / npx
+                        pn = (torch.relu(-qp) * m).sum() / npx
+                        tp = (torch.relu(qt) * m).sum() / npx
+                        tn = (torch.relu(-qt) * m).sum() / npx
+                        terms.append(((pp - tp).abs() + (pn - tn).abs())
+                                     / (tp + tn + 1e-12))
+                if terms:
+                    trf = torch.stack(terms).mean()
+                    loss = (1.0 - args.transfer_beta) * loss \
+                        + args.transfer_beta * trf
+                    trf_log.append(float(trf))
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
@@ -466,6 +519,7 @@ def main():
               f"rmse_near {vm['rmse_near']:.3e} rmse_far {vm['rmse_far']:.3e} "
               f"film |dg|={dg:.3e} |b|={bnorm:.3e}"
               + (f"  ens {np.mean(ens_log):.3e}" if ens_log else "")
+              + (f"  trf {np.mean(trf_log):.3e}" if trf_log else "")
               + f"  ({time.time() - t0:.0f}s)",
               flush=True)
 
