@@ -130,6 +130,11 @@ def main():
                     help='radial sharp lowpass on the PREDICTION, mode-number '
                          'shells |k| <= kcut (e.g. 180, 200), applied before '
                          'the budgets. Requires --ckpt.')
+    ap.add_argument('--t-lo', type=float, default=None,
+                    help='pooling-window override (default conf t_train_lo). '
+                         'Window-mismatch test, Sanaa 2026-08-01.')
+    ap.add_argument('--t-hi', type=float, default=None,
+                    help='pooling-window override (default conf t_val_hi).')
     args = ap.parse_args()
     if args.pred_kcut is not None and args.ckpt is None:
         raise SystemExit('--pred-kcut requires --ckpt')
@@ -142,7 +147,13 @@ def main():
         raise ValueError("conf has dealias_correct_pi off -- the ruling says "
                          "budgets run on corrected Pi'; use a v3r conf")
     t_lo, t_hi = _f(dc['t_train_lo']), _f(dc['t_val_hi'])
+    if args.t_lo is not None:
+        t_lo = args.t_lo
+    if args.t_hi is not None:
+        t_hi = args.t_hi
     tag = f"transfer_budgets_{Path(args.conf).stem.replace('conf_piff_', '')}"
+    if args.t_lo is not None or args.t_hi is not None:
+        tag += f"_w{t_lo:g}-{t_hi:g}"
     model = None
     if args.ckpt:
         import torch
