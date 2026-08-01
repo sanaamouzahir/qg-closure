@@ -151,7 +151,7 @@ def main():
         model = PiffCNN(ck['conf'])
         model.load_state_dict(ck['model'])
         model.eval()
-        tag += '_pred'
+        tag += f"_pred_{Path(args.ckpt).resolve().parent.name}"
         if args.pred_kcut is not None:
             tag += f'_k{int(args.pred_kcut)}'
     png_dir = Path('pngs') / tag
