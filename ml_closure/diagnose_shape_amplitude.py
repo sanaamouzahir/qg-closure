@@ -63,7 +63,20 @@ def main():
     ap.add_argument('--outdir', default=None)
     ap.add_argument('--device', default='cpu')
     ap.add_argument('--no-mail', action='store_true')
+    ap.add_argument('--pred-filter', default='none',
+                    help='"+"-chain from eval_cnn.PRED_FILTERS applied to the '
+                         'PREDICTION before Murphy + spectra (filter-ablation '
+                         'study, Sanaa 2026-08-01). Default none = legacy '
+                         'bit-identical path. Output dir gets a '
+                         '_predfilter_<chain> suffix.')
     args = ap.parse_args()
+    filt_fns = []
+    if args.pred_filter != 'none':
+        from eval_cnn import PRED_FILTERS
+        for fn in args.pred_filter.split('+'):
+            if fn not in PRED_FILTERS:
+                raise SystemExit(f'unknown pred-filter stage {fn!r}')
+            filt_fns.append(PRED_FILTERS[fn])
 
     ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
     conf = ck['conf']
@@ -77,7 +90,9 @@ def main():
     runs = build_runs(conf)
 
     outdir = Path(args.outdir) if args.outdir else (
-        HERE / 'results' / 'flow_past_cylinder' / run_name / 'shape_amplitude')
+        HERE / 'results' / 'flow_past_cylinder' / run_name /
+        ('shape_amplitude' if args.pred_filter == 'none'
+         else f'shape_amplitude_predfilter_{args.pred_filter}'))
     outdir.mkdir(parents=True, exist_ok=True)
 
     frames_by_run = {}
@@ -136,6 +151,8 @@ def main():
                     reg_pl[None].to(args.device) if reg_pl is not None else None,
                     sigc_pl[None].to(args.device) if sigc_pl is not None else None
                 )[0].cpu().numpy().astype(np.float64)
+            for _f_fn in filt_fns:          # filter-ablation chain (pred only)
+                pred = _f_fn(pred)
             t = y.numpy().astype(np.float64)
             dead = np.abs(t) < dead_thr
             dead_fracs.append(float(dead.mean()))
