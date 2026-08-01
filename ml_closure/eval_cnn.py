@@ -151,8 +151,24 @@ def soldlz_mask(field):
     return np.fft.ifft2(np.fft.fft2(field) * g).real
 
 
+def sol23_mask(field):
+    """STRICT 2/3 dealias of the PREDICTION (Sanaa 2026-08-01, filter-
+    ablation study): radial sharp cut at (2/3)*min(kNy,kNx) = shell 171 on
+    the 512^2 grid -- the per-axis-2/3-box-INSCRIBED radius, vs soldlz's
+    circumscribed sqrt(2)*(2/3) = 241. Removes the whole 171-256 annulus
+    where the prediction's white-noise floor lives (the near-body halo),
+    which NO other stage touches below 218."""
+    ny, nx = field.shape
+    ky = np.fft.fftfreq(ny) * ny
+    kx = np.fft.fftfreq(nx) * nx
+    km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
+    kcut = (2.0 / 3.0) * min(ny // 2, nx // 2)
+    g = (km <= kcut).astype(np.float64)
+    return np.fft.ifft2(np.fft.fft2(field) * g).real
+
+
 PRED_FILTERS = {'ylp75': ylp75_taper, 'iso': iso_taper, 'lowk': lowk_taper,
-                'soldlz': soldlz_mask}
+                'soldlz': soldlz_mask, 'sol23': sol23_mask}
 
 
 def main():
