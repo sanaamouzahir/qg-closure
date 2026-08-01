@@ -105,6 +105,26 @@ def main():
     cfg = OmegaConf.load(cfgp)
     cfg.qg.grid.Nx = args.coarse_n
     cfg.qg.grid.Ny = args.coarse_n
+    # The saved production config points bc.inlet_table at the ORIGINAL
+    # build-time table (outputs/.../tables/<sig>.npz), which no longer
+    # exists on disk. Every member ships the SAME schedule as U_of_t.npz in
+    # its own run dir (manifest files.u_table) -- repoint there, and fail
+    # loudly if neither is present (2026-08-01 R2 first-fire fix; the
+    # rollout must never silently fall back to a constant inlet).
+    try:
+        tbl = cfg.qg.bc.get('inlet_table', None)
+    except Exception:
+        tbl = None
+    if tbl is not None:
+        local_tbl = Path(args.run_dir) / 'U_of_t.npz'
+        if not Path(str(tbl)).exists():
+            if not local_tbl.exists():
+                sys.exit(f"inlet_table {tbl} missing and no {local_tbl} "
+                         f"fallback -- refusing (inlet schedule is "
+                         f"load-bearing for the modulated members)")
+            cfg.qg.bc.inlet_table = str(local_tbl)
+            print(f"[rollout] inlet_table repointed to {local_tbl} "
+                  f"(build-time table absent)", flush=True)
     if args.dt is not None:
         cfg.qg.time.dt = float(args.dt)
     from qg.solver.qg import QG
