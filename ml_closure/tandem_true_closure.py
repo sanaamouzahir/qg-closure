@@ -271,7 +271,7 @@ def main():
                                  solver_f.derivative)
         _chi_f_raw, _ = _mask_fn_f(solver_f.operator, state_f)
         chi_f = _chi_f_raw.double().squeeze()
-        dA_f = dA / (scale * scale)
+        dA_f = (float(rd.dx) / scale) * (float(rd.dy) / scale)
         # eta exactly as brinkman_*_penalty computes it: op.params.penalty*dt
         try:
             _pen = float(solver_c.operator.params.penalty)
