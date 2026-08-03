@@ -63,6 +63,12 @@ def main():
     ap.add_argument('--coarse-n', type=int, default=512)
     ap.add_argument('--metric-every', type=int, default=100)
     ap.add_argument('--dump-pi', action='store_true')
+    ap.add_argument('--stats', action='store_true',
+                    help='accumulate a-posteriori statistics (Sanaa '
+                         '2026-08-03): mean/rms fields, valid-masked E(k)/'
+                         'Z(k), Brinkman C_D/C_L time series, for the arm '
+                         'state AND the filtered truth')
+    ap.add_argument('--stats-every', type=int, default=10)
     ap.add_argument('--ic-npz', default=None,
                     help='single-frame fine IC (omega/t/frame keys) -- the '
                          'ORCD-portable path; default: auto-discover, then '
@@ -220,6 +226,74 @@ def main():
         kmagc = np.rint(np.sqrt(kyc[:, None] ** 2 +
                                 kyc[None, :] ** 2)).astype(np.int64)
 
+    # ---- a-posteriori statistics accumulators (Sanaa 2026-08-03) --------- #
+    stats = None
+    if args.stats:
+        Nc = args.coarse_n
+        _vm = valid_t.double()               # population: valid mask (L001)
+        _kyc = torch.fft.fftfreq(Nc, device=dev) * Nc
+        _shell = torch.round(torch.sqrt(_kyc[:, None] ** 2 +
+                                        _kyc[None, :] ** 2)).long()
+        nsh = Nc // 2 + 1
+        _shell = torch.clamp(_shell, max=nsh - 1).flatten()
+        # Brinkman chi on the coarse grid: binary disk blurred with the
+        # solver's own 3x3 kernel (solve_mask); static cylinder, u_obs=0.
+        # Same functional applied to arm AND truth -> comparable; absolute
+        # calibration cross-checked by momentum-deficit C_D at analysis.
+        xs_c = (torch.arange(Nc, device=dev, dtype=torch.float64) + 0.5) * rd.dx
+        ys_c = (torch.arange(Nc, device=dev, dtype=torch.float64) + 0.5) * rd.dy
+        disk = (((xs_c[None, :] - rd.x_c) ** 2 + (ys_c[:, None] - rd.y_c) ** 2)
+                <= (rd.D / 2.0) ** 2).double()
+        _kern = torch.tensor([[1, 2, 1], [2, 4, 2], [1, 2, 1]],
+                             dtype=torch.float64, device=dev)[None, None] / 16
+        chi_c = torch.nn.functional.conv2d(disk[None, None], _kern,
+                                           padding='same')[0, 0]
+        _pen = None
+        for _k in ('qg.param.penalty', 'qg.grid.penalty', 'qg.penalty',
+                   'qg.bc.penalty'):
+            _v = OmegaConf.select(cfg, _k, default=None)
+            if _v is not None:
+                _pen = float(_v)
+                break
+        eta_pen = (_pen * dt) if _pen is not None else None
+        if eta_pen is None:
+            print('[tandem][stats] penalty param not found -- Brinkman '
+                  'forces skipped (momentum-deficit C_D still available)',
+                  flush=True)
+        dA = float(rd.dx) * float(rd.dy)
+        stats = {tag: dict(
+            s_om=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
+            s_om2=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
+            s_u=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
+            s_u2=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
+            s_v=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
+            s_v2=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
+            s_Z=torch.zeros(nsh, dtype=torch.float64, device=dev),
+            s_E=torch.zeros(nsh, dtype=torch.float64, device=dev),
+            n=0, forces=[]) for tag in ('arm', 'truth')}
+
+        def _shellsum(P):
+            return torch.bincount(_shell, weights=P.flatten(),
+                                  minlength=nsh)[:nsh]
+
+        def stats_step(tag, om2d, st):
+            a = stats[tag]
+            u2d = to_physical(st.uh)[0].double()
+            v2d = to_physical(st.vh)[0].double()
+            om2d = om2d.double()
+            a['s_om'] += om2d; a['s_om2'] += om2d * om2d
+            a['s_u'] += u2d; a['s_u2'] += u2d * u2d
+            a['s_v'] += v2d; a['s_v2'] += v2d * v2d
+            a['s_Z'] += _shellsum(torch.abs(
+                torch.fft.fft2(om2d * _vm)) ** 2)
+            a['s_E'] += _shellsum(torch.abs(torch.fft.fft2(u2d * _vm)) ** 2
+                                  + torch.abs(torch.fft.fft2(v2d * _vm)) ** 2)
+            a['n'] += 1
+            if eta_pen is not None:
+                a['forces'].append([float(state_f.t),
+                                    float((chi_c * u2d).sum() * dA / eta_pen),
+                                    float((chi_c * v2d).sum() * dA / eta_pen)])
+
     rows = []
     t_wall = time.time()
     vsum = int(rd.valid.sum())
@@ -310,6 +384,13 @@ def main():
                       f'corr={corr:.4f} rel={rel:.3e} '
                       f'corr_k100={corr_lp:.4f} rel_k100={rel_lp:.3e} '
                       f'({(time.time()-t_wall):.0f}s)', flush=True)
+        # ---- a-posteriori statistics (arm state + filtered truth) -------- #
+        if stats is not None and it % args.stats_every == 0:
+            state_tmp.qh = to_spectral(om_bar)
+            state_tmp.update_uv()
+            state_c.update_uv()
+            stats_step('arm', to_physical(state_c.qh)[0], state_c)
+            stats_step('truth', om_bar[0], state_tmp)
         # ---- lockstep, isolated AB caches -------------------------------- #
         qgmod.AB2 = ab_f
         solver_f.step(state_f)
@@ -334,6 +415,25 @@ def main():
             probe_iy=probe_iy.cpu().numpy(), probe_ix=probe_ix.cpu().numpy(),
             probe_region=np.array(probe_reg),
             spec_every10=np.array(pi_spec, dtype=np.float32))
+    if stats is not None:
+        sv = {}
+        for tag in ('arm', 'truth'):
+            a = stats[tag]
+            n = max(a['n'], 1)
+            for key in ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2',
+                        's_Z', 's_E'):
+                sv[f'{tag}_{key}'] = (a[key] / n).cpu().numpy()
+            sv[f'{tag}_n'] = a['n']
+            sv[f'{tag}_forces'] = np.array(a['forces'], dtype=np.float64)
+        sv['chi'] = chi_c.cpu().numpy()
+        sv['geom'] = np.array([float(rd.x_c), float(rd.y_c),
+                               float(rd.dx), float(rd.dy), float(rd.D)])
+        sv['eta_pen'] = eta_pen if eta_pen is not None else np.nan
+        sv['stats_every'] = args.stats_every
+        sv['population'] = 'spectra valid-masked (m^2=m); fields full coarse'
+        np.savez_compressed(outdir / 'stats.npz', **sv)
+        print(f'[tandem] stats.npz written ({stats["arm"]["n"]} samples)',
+              flush=True)
     meta = dict(arm=args.arm, run_dir=str(args.run_dir), t_start=t_start,
                 dt=dt, n_steps=n_steps, scale=scale, alpha=meta_alpha,
                 delta_les=meta_dles, periods=args.periods,

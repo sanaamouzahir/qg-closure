@@ -300,8 +300,13 @@ formulas:
     dealias_c(J_c(G[omega_f], inv_lap(G[omega_f])))"
   corr: "corr(t) = <om_c, om_bar>_valid / (||om_c||_valid ||om_bar||_valid)"
   rel: "rel(t) = ||om_c - om_bar||_valid / ||om_bar||_valid"
-  k100_companions: same, both fields low-passed at k<=100 first (separates
-    large-scale tracking from the dealias band shock)
+  k100_companions: >
+    same, both fields low-passed at k<=100 first (separates large-scale
+    tracking from the dealias band shock). POPULATION NOTE: the low-pass
+    FFT acts on the FULL coarse domain (incl. sponge/strip content), the
+    valid restriction is applied AFTER; identical treatment of both fields
+    and of the twin, but this metric is "low-pass of full-domain field on
+    valid px", not a valid-masked spectral quantity.
   pi_rms: "sqrt(mean(Pi^2 | valid))"
   enstrophy_transfer: "<om,Pi> = mean(om_c * Pi | valid)  per step"
   energy_transfer: "-<psi,Pi> = mean(-psi_c * Pi | valid)  per step"
