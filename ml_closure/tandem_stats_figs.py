@@ -25,7 +25,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 ARMS = ('none', 'raw', 'ylp75')
-CODE_VERSION = 'figs-2ee7c7e'
+CODE_VERSION = 'figs-f902f13-convlock'
 COLS = {'none': '0.4', 'raw': 'tab:blue', 'ylp75': 'tab:red',
         'pres': 'tab:green', 'truth': 'k'}
 

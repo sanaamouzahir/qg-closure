@@ -39,7 +39,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 ARMS = ('none', 'raw', 'ylp75')
-CODE_VERSION = 'verdict-2ee7c7e'
+CODE_VERSION = 'verdict-f902f13-convlock'
 COLS = {'none': '0.4', 'raw': 'tab:blue', 'ylp75': 'tab:red',
         'pres': 'tab:green'}
 
