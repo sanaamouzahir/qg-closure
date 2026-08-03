@@ -249,8 +249,8 @@ def main():
         chi_c = torch.nn.functional.conv2d(disk[None, None], _kern,
                                            padding='same')[0, 0]
         _pen = None
-        for _k in ('qg.param.penalty', 'qg.grid.penalty', 'qg.penalty',
-                   'qg.bc.penalty'):
+        for _k in ('qg.pde.penalty', 'qg.param.penalty', 'qg.grid.penalty',
+                   'qg.penalty', 'qg.bc.penalty'):
             _v = OmegaConf.select(cfg, _k, default=None)
             if _v is not None:
                 _pen = float(_v)
