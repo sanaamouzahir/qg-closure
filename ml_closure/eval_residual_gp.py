@@ -184,14 +184,18 @@ def main():
             t = y.numpy().astype(np.float64)
             err = pred - t
             err_cnn = pred_cnn - t
+            # VALID-masked spectra (Sanaa ruling: valid region only, m^2=m
+            # indicator convention -- the budget population; unmasked FFTs
+            # hid a misleading far-field-haze low-k plateau, 2026-08-03)
+            _vm = r.valid.astype(np.float64)
             S_t += np.bincount(_shell.ravel(),
-                               weights=(np.abs(np.fft.fft2(t)) ** 2).ravel(),
+                               weights=(np.abs(np.fft.fft2(t * _vm)) ** 2).ravel(),
                                minlength=_nsh)[:_nsh]
             S_cnn += np.bincount(_shell.ravel(),
-                                 weights=(np.abs(np.fft.fft2(pred_cnn)) ** 2).ravel(),
+                                 weights=(np.abs(np.fft.fft2(pred_cnn * _vm)) ** 2).ravel(),
                                  minlength=_nsh)[:_nsh]
             S_gp += np.bincount(_shell.ravel(),
-                                weights=(np.abs(np.fft.fft2(pred)) ** 2).ravel(),
+                                weights=(np.abs(np.fft.fft2(pred * _vm)) ** 2).ravel(),
                                 minlength=_nsh)[:_nsh]
             zsc = np.zeros_like(t)
             vv = r.valid & (sig > 0)
@@ -296,7 +300,7 @@ def main():
         axL.loglog(k[1:], S_cnn[1:], 'r--', lw=1.2, label='CNN only')
         axL.loglog(k[1:], S_gp[1:], 'b-', lw=1.0, label='CNN+GP')
         axL.set_xlabel('k shell'); axL.set_title(
-            f'E(k) pooled over {args.split} frames'); axL.legend(fontsize=8)
+            f'E(k) pooled over {args.split} frames [VALID-masked]'); axL.legend(fontsize=8)
         axR.semilogx(k[1:], S_cnn[1:] / np.maximum(S_t[1:], 1e-30), 'r--',
                      lw=1.2, label='CNN only / truth')
         axR.semilogx(k[1:], S_gp[1:] / np.maximum(S_t[1:], 1e-30), 'b-',
