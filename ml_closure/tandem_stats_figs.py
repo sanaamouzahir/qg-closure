@@ -24,7 +24,7 @@ import matplotlib.pyplot as plt
 
 ARMS = ('none', 'raw', 'ylp75')
 COLS = {'none': '0.4', 'raw': 'tab:blue', 'ylp75': 'tab:red',
-        'truth': 'k'}
+        'pres': 'tab:green', 'truth': 'k'}
 
 
 def main():
