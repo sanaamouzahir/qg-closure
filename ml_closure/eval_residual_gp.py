@@ -38,7 +38,7 @@ try:
 except ImportError:
     member_stamp = None
 
-from eval_cnn import _stamp, _dirname, _imshow, ylp75_taper
+from eval_cnn import _stamp, _dirname, _imshow
 
 
 def main():
@@ -52,7 +52,23 @@ def main():
     ap.add_argument('--rel-floor', type=float, default=1.0e-2)
     ap.add_argument('--rel-map-vmax', type=float, default=200.0)
     ap.add_argument('--no-mail', action='store_true')
+    ap.add_argument('--pred-filter', default='ylp75',
+                    help='"+"-chain from eval_cnn.PRED_FILTERS applied to '
+                         'BOTH the CNN-only and CNN+GP predictions; "none" '
+                         '= raw (Sanaa 2026-08-03). Default ylp75 = legacy.')
     args = ap.parse_args()
+    filt_fns = []
+    if args.pred_filter != 'none':
+        from eval_cnn import PRED_FILTERS
+        for fn in args.pred_filter.split('+'):
+            if fn not in PRED_FILTERS:
+                raise SystemExit(f'unknown pred-filter stage {fn!r}')
+            filt_fns.append(PRED_FILTERS[fn])
+
+    def apply_chain(f2d):
+        for fn in filt_fns:
+            f2d = fn(f2d)
+        return f2d
 
     ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
     conf = ck['conf']
@@ -80,7 +96,8 @@ def main():
             else 'flow_past_cylinder')
     outdir = Path(args.outdir) if args.outdir else (
         HERE / 'results' / geom.replace(' ', '_') / run_name /
-        'evaluation_predfilter_ylp75')
+        ('evaluation' if args.pred_filter == 'none'
+         else f'evaluation_predfilter_{args.pred_filter}'))
     outdir.mkdir(parents=True, exist_ok=True)
 
     frames_by_run = {}
@@ -100,11 +117,21 @@ def main():
                   & (np.abs(ys[:, None] - r.y_c) <= _f(dc['wake_y_half_D']) * r.D))
         regions = (('all', r.valid), ('near', near_m), ('far', far_m),
                    ('wake', wake_m))
-        acc = {k: dict(sse=0.0, sy=0.0, sy2=0.0, n=0, c68=0, c95=0, sig=0.0)
+        acc = {k: dict(sse=0.0, sy=0.0, sy2=0.0, n=0, c68=0, c95=0, sig=0.0,
+                       sse_cnn=0.0)
                for k, _ in regions}
         rel = {'near': [], 'far': [], 'wake': []}
         panel = None
         mid_fi = frames[len(frames) // 2]
+        # pooled shell spectra: truth / CNN-only / CNN+GP (Sanaa 2026-08-03:
+        # dashed-CNN spectra check -- does the GP move the spectrum?)
+        _ky = np.fft.fftfreq(r.Ny) * r.Ny
+        _kx = np.fft.fftfreq(r.Nx) * r.Nx
+        _shell = np.rint(np.sqrt(_ky[:, None] ** 2 +
+                                 _kx[None, :] ** 2)).astype(np.int64)
+        _nsh = min(r.Ny, r.Nx) // 2 + 1
+        _shell = np.minimum(_shell, _nsh - 1)
+        S_t = np.zeros(_nsh); S_cnn = np.zeros(_nsh); S_gp = np.zeros(_nsh)
         for fi in frames:
             x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                 r.full_frame(fi)
@@ -146,10 +173,26 @@ def main():
                 mk = m[None].to(args.device)[0]
                 pred_t[mk] = pred_t[mk] + mu * sig_full[mk]
                 sig_t[mk] = var.sqrt() * sig_full[mk]
-            pred = ylp75_taper(pred_t.cpu().numpy().astype(np.float64))
+            # CNN-only companion: pred_t currently holds base + GP on valid
+            # px; reconstruct the base by subtracting the correction we just
+            # added (mu*sig_full on mk) -- zero extra forwards.
+            base_t = pred_t.clone()
+            base_t[mk] = base_t[mk] - mu * sig_full[mk]
+            pred = apply_chain(pred_t.cpu().numpy().astype(np.float64))
+            pred_cnn = apply_chain(base_t.cpu().numpy().astype(np.float64))
             sig = sig_t.cpu().numpy().astype(np.float64)
             t = y.numpy().astype(np.float64)
             err = pred - t
+            err_cnn = pred_cnn - t
+            S_t += np.bincount(_shell.ravel(),
+                               weights=(np.abs(np.fft.fft2(t)) ** 2).ravel(),
+                               minlength=_nsh)[:_nsh]
+            S_cnn += np.bincount(_shell.ravel(),
+                                 weights=(np.abs(np.fft.fft2(pred_cnn)) ** 2).ravel(),
+                                 minlength=_nsh)[:_nsh]
+            S_gp += np.bincount(_shell.ravel(),
+                                weights=(np.abs(np.fft.fft2(pred)) ** 2).ravel(),
+                                minlength=_nsh)[:_nsh]
             zsc = np.zeros_like(t)
             vv = r.valid & (sig > 0)
             zsc[vv] = np.abs(err[vv]) / sig[vv]
@@ -157,6 +200,7 @@ def main():
                 e, yy = err[sel], t[sel]
                 a = acc[key]
                 a['sse'] += float((e * e).sum())
+                a['sse_cnn'] += float((err_cnn[sel] ** 2).sum())
                 a['sy'] += float(yy.sum()); a['sy2'] += float((yy * yy).sum())
                 a['n'] += int(yy.size)
                 a['c68'] += int((zsc[sel] <= 1.0).sum())
@@ -167,7 +211,8 @@ def main():
                 rel[key].append((np.abs(err[sel]) /
                                  np.abs(t[sel])).astype(np.float32))
             if fi == mid_fi:
-                panel = (t, pred, err, sig, float(r.times[fi]))
+                panel = (t, pred, err, sig, float(r.times[fi]),
+                         pred_cnn, err_cnn)
 
         stamp = _stamp(r, siblings)
         mdir = outdir / _dirname(r, siblings)
@@ -179,6 +224,9 @@ def main():
             row = {'member': r.name, 'region': key, 'n_pixels': a['n'],
                    'rmse': float(np.sqrt(a['sse'] / n)),
                    'r2': float(1.0 - (a['sse'] / n) / max(var_t, 1e-30)),
+                   'rmse_cnn': float(np.sqrt(a['sse_cnn'] / n)),
+                   'r2_cnn': float(1.0 - (a['sse_cnn'] / n)
+                                   / max(var_t, 1e-30)),
                    'cov68': a['c68'] / n, 'cov95': a['c95'] / n,
                    'mean_sigma': a['sig'] / n}
             if key in rel:
@@ -189,19 +237,22 @@ def main():
                                rel_p90=float(np.percentile(rv[fin], 90)))
             rows.append(row)
 
-        t, pred, err, sig, tt = panel
+        t, pred, err, sig, tt, pred_cnn, err_cnn = panel
         vm = float(np.percentile(np.abs(t[r.valid]), 99.5))
         at = np.abs(t)
         relmap = np.where(at >= args.rel_floor,
                           100.0 * np.abs(err) / np.maximum(at, args.rel_floor),
                           0.0)
-        for f_ in (t, pred, err, sig, relmap):
+        for f_ in (t, pred, err, sig, relmap, pred_cnn, err_cnn):
             f_[~r.valid] = np.nan
-        fig, axs = plt.subplots(2, 4, figsize=(20, 9))
+        # Sanaa 2026-08-03: CNN-only ALWAYS next to CNN+GP (fields + errors)
+        fig, axs = plt.subplots(2, 5, figsize=(24, 9))
         _imshow(axs[0, 0], t, r'truth $\Pi_{FF}^*$', -vm, vm)
-        _imshow(axs[0, 1], pred, r'prediction (CNN+GP) $\hat\Pi_{FF}^*$', -vm, vm)
-        _imshow(axs[0, 2], err, r'error $\hat\Pi-\Pi$ (same scale)', -vm, vm)
-        _imshow(axs[0, 3], sig, r'predictive $\sigma$ (physical)', 0,
+        _imshow(axs[0, 1], pred_cnn, r'CNN only $\hat\Pi$', -vm, vm)
+        _imshow(axs[0, 2], pred, r'CNN+GP $\hat\Pi$', -vm, vm)
+        _imshow(axs[0, 3], err_cnn, r'error CNN only (same scale)', -vm, vm)
+        _imshow(axs[0, 4], err, r'error CNN+GP (same scale)', -vm, vm)
+        _imshow(axs[1, 4], sig, r'predictive $\sigma$ (physical)', 0,
                 float(np.nanpercentile(sig, 99.5)), cmap='viridis')
         _imshow(axs[1, 0], relmap,
                 r'per-pixel error % ; 0 where $|\Pi|<$' + f'{args.rel_floor:g}',
@@ -232,15 +283,39 @@ def main():
         ax.plot(g, np.exp(-g * g / 2) / np.sqrt(2 * np.pi), 'k-', lw=1)
         ax.set_title(f'z = err/sigma vs N(0,1)  (calibration)', fontsize=9)
         ax.grid(alpha=0.3)
-        fig.suptitle(f'{stamp}   t={tt:.2f}   {run_name}   [pred ylp75-tapered]',
+        fig.suptitle(f'{stamp}   t={tt:.2f}   {run_name}   [pred filter: {args.pred_filter}]',
                      fontsize=11)
         fig.tight_layout()
         fig.savefig(mdir / f'fields_t{tt:.1f}.png', dpi=140)
         plt.close(fig)
+        # pooled spectra: truth vs CNN-only (DASHED) vs CNN+GP -- the
+        # does-the-GP-move-the-spectrum check (Sanaa 2026-08-03)
+        fig2, (axL, axR) = plt.subplots(1, 2, figsize=(12, 4.5))
+        k = np.arange(_nsh)
+        axL.loglog(k[1:], S_t[1:], 'k-', lw=1.4, label='truth')
+        axL.loglog(k[1:], S_cnn[1:], 'r--', lw=1.2, label='CNN only')
+        axL.loglog(k[1:], S_gp[1:], 'b-', lw=1.0, label='CNN+GP')
+        axL.set_xlabel('k shell'); axL.set_title(
+            f'E(k) pooled over {args.split} frames'); axL.legend(fontsize=8)
+        axR.semilogx(k[1:], S_cnn[1:] / np.maximum(S_t[1:], 1e-30), 'r--',
+                     lw=1.2, label='CNN only / truth')
+        axR.semilogx(k[1:], S_gp[1:] / np.maximum(S_t[1:], 1e-30), 'b-',
+                     lw=1.0, label='CNN+GP / truth')
+        axR.axhline(1.0, color='0.5', lw=0.8)
+        axR.set_ylim(0, 2); axR.set_xlabel('k shell')
+        axR.set_title('spectral ratio to truth'); axR.legend(fontsize=8)
+        fig2.suptitle(f'{stamp}  {run_name}  [pred filter: '
+                      f'{args.pred_filter}]', fontsize=10)
+        fig2.tight_layout()
+        fig2.savefig(mdir / 'spectra_cnn_vs_gp.png', dpi=140)
+        plt.close(fig2)
+        np.savez_compressed(mdir / 'spectra_cnn_vs_gp.npz',
+                            k=k, S_truth=S_t, S_cnn=S_cnn, S_gp=S_gp)
         print(f'[eval-gp] {r.name} done')
 
-    cols = ['member', 'region', 'n_pixels', 'rmse', 'r2', 'rel_median',
-            'rel_p90', 'cov68', 'cov95', 'mean_sigma']
+    cols = ['member', 'region', 'n_pixels', 'rmse', 'r2', 'rmse_cnn',
+            'r2_cnn', 'rel_median', 'rel_p90', 'cov68', 'cov95',
+            'mean_sigma']
     with open(outdir / 'metrics_by_member.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction='ignore')
         w.writeheader()
@@ -248,10 +323,11 @@ def main():
             w.writerow({c: row.get(c, '') for c in cols})
     lines = [f'{run_name} - per-member eval CNN+residual-GP ({args.split}, '
              f'near/far at {split_D}D; coverage targets 0.68/0.95)', '']
-    lines.append(f"{'member':<14}{'region':<7}{'R2':>8}{'rel_med':>9}"
-                 f"{'cov68':>7}{'cov95':>7}{'sigma':>10}")
+    lines.append(f"{'member':<14}{'region':<7}{'R2':>8}{'R2_cnn':>8}"
+                 f"{'rel_med':>9}{'cov68':>7}{'cov95':>7}{'sigma':>10}")
     for row in rows:
         lines.append(f"{row['member']:<14}{row['region']:<7}{row['r2']:>8.4f}"
+                     f"{row['r2_cnn']:>8.4f}"
                      f"{row.get('rel_median', float('nan')):>9.3f}"
                      f"{row['cov68']:>7.3f}{row['cov95']:>7.3f}"
                      f"{row['mean_sigma']:>10.3e}")
