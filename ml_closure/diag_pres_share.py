@@ -11,9 +11,13 @@ Population: training valid mask (RunData, ckpt conf -- L001). Also
 reports the near-ring concentration of P_other (share of its energy
 within sdf <= 1D) to test "boundary-localized ring".
 
-Caveat stated: both variants share the identical filter build; the
-jonly dealias-correction (PI_DLZCORR) is NOT applied to either side
-here -- this is the raw stored-build ratio.
+Dealias handling (L007, Sanaa 2026-08-03): in the old full-RHS build the
+Brinkman/sponge legs came through operator.source (already dealiased);
+only the SAVED coarse-J leg lacks the coarse dealias. Both variants share
+that identical raw J machinery, so it cancels exactly in P_other; the
+DENOMINATOR Pi_full is corrected here with the member PI_DLZCORR field
+(Pi' = Pi + kill_band(J_c)) so the ratios are against the dealias-
+consistent closure.
 """
 import argparse
 import csv
@@ -66,6 +70,20 @@ def main():
         zj = np.load(f_jonly)
         pf = zf['pi_ff']
         pj = zj['pi_ff']
+        # coarse-J dealias correction for the denominator (prefer a
+        # non-tapered corr file when present)
+        corrs = sorted(md.glob('PI_DLZCORR*.npy'),
+                       key=lambda q: ('ylp75' in q.name))
+        corr = None
+        if corrs:
+            corr = np.load(corrs[0], mmap_mode='r')
+            if corr.ndim == 4:
+                corr = corr[0]
+            print(f'[pres-share] {name}: denominator corrected with '
+                  f'{corrs[0].name}', flush=True)
+        else:
+            print(f'[pres-share] {name}: NO PI_DLZCORR -- raw denominator',
+                  flush=True)
         if pf.ndim == 4:
             pf = pf[0]
         if pj.ndim == 4:
@@ -80,6 +98,8 @@ def main():
         for i in fr:
             po = pf[i].astype(np.float64) - pj[i].astype(np.float64)
             pfl = pf[i].astype(np.float64)
+            if corr is not None and i < corr.shape[0]:
+                pfl = pfl + corr[i].astype(np.float64)
             pjl = pj[i].astype(np.float64)
             # tendency via the training loader (L004): zeta_dot channel
             zd = rd.full_frame(int(i))[4].numpy().astype(np.float64)
