@@ -45,10 +45,14 @@ import torch
 HERE = Path(__file__).resolve().parent
 
 
-def radial_spectra(om, Ny, Nx):
+def radial_spectra(om, Ny, Nx, mask=None):
     """Radial energy + enstrophy spectra of a physical omega field (H,W).
-    E(k) via psi = -om/k^2; integer shells in mode units."""
-    F = np.fft.fft2(om) / (Ny * Nx)
+    E(k) via psi = -om/k^2; integer shells in mode units.
+    population: mask REQUIRED (L001), valid-indicator m^2=m convention."""
+    if mask is None:
+        raise ValueError('[L001] radial_spectra needs an explicit mask= '
+                         'population (pass rd.valid)')
+    F = np.fft.fft2(om * mask) / (Ny * Nx)  # population: masked (L001)
     ky = np.fft.fftfreq(Ny) * Ny
     kx = np.fft.fftfreq(Nx) * Nx
     km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
@@ -246,7 +250,8 @@ def main():
     next_frame = fi0 + 1
     fields, ftimes = [om0[0].cpu().numpy().astype(np.float32)], [state.t]
     spectra = {'t': [], 'Ek': [], 'Zk': []}
-    Ek0, Zk0 = radial_spectra(r.omega[fi0].astype(np.float64), r.Ny, r.Nx)
+    Ek0, Zk0 = radial_spectra(r.omega[fi0].astype(np.float64), r.Ny, r.Nx,
+                              mask=r.valid)
     spectra['t'].append(state.t); spectra['Ek'].append(Ek0)
     spectra['Zk'].append(Zk0)
     decorr = {'0.95': None, '0.5': None}
@@ -320,7 +325,7 @@ def main():
             ftimes.append(state.t)
             if (next_frame - fi0) % args.spec_every == 0:
                 Ek, Zk = radial_spectra(
-                    omp.double().cpu().numpy(), r.Ny, r.Nx)
+                    omp.double().cpu().numpy(), r.Ny, r.Nx, mask=r.valid)
                 spectra['t'].append(state.t)
                 spectra['Ek'].append(Ek); spectra['Zk'].append(Zk)
             next_frame += 1

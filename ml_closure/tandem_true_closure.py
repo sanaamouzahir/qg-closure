@@ -229,7 +229,12 @@ def main():
                         minlength=args.coarse_n)[:args.coarse_n]
                         .astype(np.float32))
             if args.arm == 'raw':
-                pi_inj = pi_raw
+                # VALID-mask ruling (Sanaa 2026-08-03): the mask exists to
+                # exclude numerically corrupted zones from BOTH inputs and
+                # closure fields -- the raw arm zeroes outside valid exactly
+                # like rollout_piff D2 and the ylp75 arm.
+                pi_inj = torch.where(valid_t, pi_raw[0],
+                                     torch.zeros_like(pi_raw[0]))[None]
             elif args.arm == 'ylp75':
                 z = torch.where(valid_t, pi_raw[0],
                                 torch.zeros_like(pi_raw[0]))

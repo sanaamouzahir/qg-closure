@@ -102,8 +102,8 @@ class MaskedAcf2D:
 
     @staticmethod
     def _corr(a, b):
-        fa = np.fft.rfft2(a)
-        fb = np.fft.rfft2(b)
+        fa = np.fft.rfft2(a)  # population: operator/labeled diagnostic (L001 waiver)
+        fb = np.fft.rfft2(b)  # population: operator/labeled diagnostic (L001 waiver)
         return np.fft.irfft2(fa * np.conj(fb), s=a.shape)
 
     def add(self, f, mask, g=None):

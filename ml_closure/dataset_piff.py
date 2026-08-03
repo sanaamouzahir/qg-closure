@@ -213,7 +213,7 @@ class RunData:
             ps = np.empty_like(self.omega)
             for k in range(self.T):
                 ps[k] = np.fft.ifft2(
-                    np.fft.fft2(self.omega[k].astype(np.float64)) * invlap
+                    np.fft.fft2(self.omega[k].astype(np.float64)) * invlap  # population: target-build/psi operator, full-field by definition (L001 waiver)
                 ).real.astype(np.float32)
             self.psi = ps
         # wallv2 wall gate (Sanaa GO 2026-07-18): multiply the RAW g and lap
@@ -398,12 +398,12 @@ class RunData:
                 corr = np.empty_like(self.pi)
                 for k in range(self.T):
                     om = self.omega[k].astype(np.float64)
-                    qh = np.fft.fft2(om)
+                    qh = np.fft.fft2(om)  # population: target-build/psi operator, full-field by definition (L001 waiver)
                     ph = invlap * qh
                     u = np.fft.ifft2(-1j * ky_[:, None] * ph).real
                     v = np.fft.ifft2(1j * kx_[None, :] * ph).real
-                    Jh = (-1j * kx_[None, :] * np.fft.fft2(u * om)
-                          - 1j * ky_[:, None] * np.fft.fft2(v * om))
+                    Jh = (-1j * kx_[None, :] * np.fft.fft2(u * om)  # population: target-build/psi operator, full-field by definition (L001 waiver)
+                          - 1j * ky_[:, None] * np.fft.fft2(v * om))  # population: target-build/psi operator, full-field by definition (L001 waiver)
                     Ch = np.where(kill, Jh, 0.0)
                     if gain_y is not None:
                         Ch = Ch * gain_y

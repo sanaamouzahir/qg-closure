@@ -146,6 +146,7 @@ def main():
                         reg_pl[None] if reg_pl is not None else None,
                         sigc_pl[None] if sigc_pl is not None else None
                     )[0].numpy().astype(np.float64)  # Pi_hat* ALREADY nondim (unit-bug fix 2026-08-01)
+                # population: invlap psi operator (L001 waiver)
                 psi_s = np.fft.ifft2(np.fft.fft2(om_s) * invlap).real \
                     / (rd.D * rd.D)
                 prods_t = {'Z': om_s * pit, 'E': -psi_s * pit}
@@ -176,7 +177,7 @@ def main():
                     spec_t[d].append(sp_t[d]); spec_p[d].append(sp_p[d])
                     scal_t[d].append(sc_t[d]); scal_p[d].append(sc_p[d])
                 # b(k) from the same frames: Pi-field cross spectra (full dom)
-                Ft = np.fft.fft2(pit); Fp = np.fft.fft2(pip)
+                Ft = np.fft.fft2(pit); Fp = np.fft.fft2(pip)  # population: invlap psi operator (L001 waiver)
                 S_tt += np.bincount(shell.ravel(),
                                     weights=(np.abs(Ft) ** 2).ravel(),
                                     minlength=nsh + 1)

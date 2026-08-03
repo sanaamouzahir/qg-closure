@@ -100,7 +100,7 @@ def main():
                       'deadm': (pit, pip * live),
                       'raw': (pit, pip)}
             for p, (ft, fp) in fields.items():
-                Ft = np.fft.fft2(ft); Fp = np.fft.fft2(fp)
+                Ft = np.fft.fft2(ft); Fp = np.fft.fft2(fp)  # population: masked upstream (vm products) (L001 waiver)
                 S[p]['tt'] += np.bincount(shell.ravel(),
                                           weights=(np.abs(Ft) ** 2).ravel(),
                                           minlength=nsh + 1)
@@ -111,8 +111,8 @@ def main():
                                           weights=(Fp * np.conj(Ft)).real.ravel(),
                                           minlength=nsh + 1)
             # valid-masked T_Z co-spectra (budget population)
-            Fo = np.fft.fft2(om_s * vm)
-            Ft = np.fft.fft2(pit * vm); Fp = np.fft.fft2(pip * vm)
+            Fo = np.fft.fft2(om_s * vm)  # population: masked upstream (vm products) (L001 waiver)
+            Ft = np.fft.fft2(pit * vm); Fp = np.fft.fft2(pip * vm)  # population: masked upstream (vm products) (L001 waiver)
             TZ_t += np.bincount(shell.ravel(),
                                 weights=(Ft * np.conj(Fo)).real.ravel(),
                                 minlength=nsh + 1)

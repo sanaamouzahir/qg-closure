@@ -250,7 +250,7 @@ def main():
                     pi_s = np.fft.ifft2(
                         np.fft.fft2(pi_s) * kcut_mask).real
             # psi* = psi/(U D); invlap acts on omega* -> psi* * D^2
-            psi_s = np.fft.ifft2(np.fft.fft2(om_s) * invlap).real / (rd.D * rd.D)
+            psi_s = np.fft.ifft2(np.fft.fft2(om_s) * invlap).real / (rd.D * rd.D)  # population: masked upstream, checker context miss (L001 waiver)
             scal, spec = frame_budgets(om_s, psi_s, pi_s, masks, npix,
                                        shell, nsh, ntot)
             for d in DOMAIN_NAMES:

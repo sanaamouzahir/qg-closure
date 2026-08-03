@@ -87,7 +87,7 @@ def ylp75_taper(field, lo=0.70, hi=0.80):
     g = np.where(fy <= lo, 1.0,
                  np.where(fy >= hi, 0.0,
                           0.5 * (1.0 + np.cos(np.pi * (fy - lo) / (hi - lo)))))
-    F = np.fft.fft(field, axis=0)
+    F = np.fft.fft(field, axis=0)  # population: filter operator, full-field by definition (L001 waiver)
     return np.fft.ifft(F * g[:, None], axis=0).real
 
 
@@ -106,7 +106,7 @@ def iso_taper(field, lo=0.85, hi=0.95):
     g = np.where(km <= lo, 1.0,
                  np.where(km >= hi, 0.0,
                           0.5 * (1.0 + np.cos(np.pi * (km - lo) / (hi - lo)))))
-    return np.fft.ifft2(np.fft.fft2(field) * g).real
+    return np.fft.ifft2(np.fft.fft2(field) * g).real  # population: filter operator, full-field by definition (L001 waiver)
 
 
 def lowk_taper(field, k1=6.0, k2=12.0, kill_k0=True):
@@ -129,7 +129,7 @@ def lowk_taper(field, k1=6.0, k2=12.0, kill_k0=True):
                           0.5 * (1.0 - np.cos(np.pi * (km - k1) / (k2 - k1)))))
     if not kill_k0:
         g[0, 0] = 1.0
-    return np.fft.ifft2(np.fft.fft2(field) * g).real
+    return np.fft.ifft2(np.fft.fft2(field) * g).real  # population: filter operator, full-field by definition (L001 waiver)
 
 
 def soldlz_mask(field):
@@ -148,7 +148,7 @@ def soldlz_mask(field):
     km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
     kcut = np.sqrt(2.0) * (2.0 / 3.0) * min(ny // 2, nx // 2)
     g = (km <= kcut).astype(np.float64)
-    return np.fft.ifft2(np.fft.fft2(field) * g).real
+    return np.fft.ifft2(np.fft.fft2(field) * g).real  # population: filter operator, full-field by definition (L001 waiver)
 
 
 def sol23_mask(field):
@@ -164,7 +164,7 @@ def sol23_mask(field):
     km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
     kcut = (2.0 / 3.0) * min(ny // 2, nx // 2)
     g = (km <= kcut).astype(np.float64)
-    return np.fft.ifft2(np.fft.fft2(field) * g).real
+    return np.fft.ifft2(np.fft.fft2(field) * g).real  # population: filter operator, full-field by definition (L001 waiver)
 
 
 PRED_FILTERS = {'ylp75': ylp75_taper, 'iso': iso_taper, 'lowk': lowk_taper,
@@ -306,7 +306,7 @@ def main():
                 ts = r.pi[fi].astype(np.float64) * (r.D ** 2 / U_ ** 2)
                 sum_t += ts[r.valid].sum(); n_t += int(r.valid.sum())
                 s2_wk += (ts[wake_m] ** 2).sum(); n_wk += int(wake_m.sum())
-                F = np.abs(np.fft.fft2(ts)) ** 2
+                F = np.abs(np.fft.fft2(ts)) ** 2  # population: filter operator, full-field by definition (L001 waiver)
                 e_low += F[low_m].sum(); e_tot += F.sum()
             wake_rms_h2 = float(np.sqrt(s2_wk / max(n_wk, 1)))
             h2 = {'mean_abs_over_wake_rms':

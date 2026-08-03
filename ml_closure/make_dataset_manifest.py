@@ -76,7 +76,7 @@ def compute_uv_from_omega(omega_bar, Lx, Ly, U_snap):
     ubar = np.empty((T, Ny, Nx), dtype=np.float32)
     vbar = np.empty((T, Ny, Nx), dtype=np.float32)
     for t in range(T):
-        qh = np.fft.fft2(omega_bar[t].astype(np.float64))
+        qh = np.fft.fft2(omega_bar[t].astype(np.float64))  # population: build-time descriptive spectrum, raw field label (L001 waiver)
         ph = inv_lap * qh
         u = np.real(np.fft.ifft2(-1j * KY * ph))   # zero-mean by construction
         v = np.real(np.fft.ifft2(1j * KX * ph))

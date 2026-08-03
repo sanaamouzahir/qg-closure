@@ -168,8 +168,8 @@ def main():
             pred_m = np.where(dead, 0.0, pred)     # A1 masked pair (t untouched)
             for key, sel in (('near', near_m), ('wake', wake_m)):
                 per_frame[key].append(murphy(pred_m[sel], t[sel]))
-            P = np.fft.fft2(pred_m); T = np.fft.fft2(t)
-            Praw = np.fft.fft2(pred)
+            P = np.fft.fft2(pred_m); T = np.fft.fft2(t)  # population: A1 dead-mask + raw pair both labeled (L001 waiver)
+            Praw = np.fft.fft2(pred)  # population: A1 dead-mask + raw pair both labeled (L001 waiver)
             S_pp += np.bincount(shell.ravel(), weights=np.abs(P.ravel()) ** 2,
                                 minlength=nsh + 1)
             S_pp_raw += np.bincount(shell.ravel(),

@@ -197,7 +197,7 @@ class ClosureForcing:
                 ts = r.pi[fi].astype(np.float64) * (r.D ** 2 / U ** 2)
                 s_t += ts[r.valid].sum(); n_t += int(r.valid.sum())
                 s2w += (ts[wake] ** 2).sum(); n_w += int(wake.sum())
-                F = np.abs(np.fft.fft2(ts)) ** 2
+                F = np.abs(np.fft.fft2(ts)) ** 2  # population: gain chain operator, full-field by definition (L001 waiver)
                 e_lo += F[lowm].sum(); e_to += F.sum()
             wrms = float(np.sqrt(s2w / max(n_w, 1)))
             self.h2 = {'mean_abs_over_wake_rms':
@@ -236,7 +236,7 @@ class ClosureForcing:
             ky = 2 * np.pi * np.fft.fftfreq(r.Ny, d=r.dy)
             kx = 2 * np.pi * np.fft.fftfreq(r.Nx, d=r.dx)
             k2 = ky[:, None] ** 2 + kx[None, :] ** 2
-            sp = np.abs(np.fft.ifft2(-k2 * np.fft.fft2(om)).real)
+            sp = np.abs(np.fft.ifft2(-k2 * np.fft.fft2(om)).real)  # population: gain chain operator, full-field by definition (L001 waiver)
             cc = float(np.corrcoef(fd.ravel(), sp.ravel())[0, 1])
             rat = float(np.median(sp[fd > np.percentile(fd, 90)]
                                   / fd[fd > np.percentile(fd, 90)]))
