@@ -197,26 +197,34 @@ def main():
         f = (cv[j - 1] - thr) / max(cv[j - 1] - cv[j], 1e-30)
         return float(tv[j - 1] + f * (tv[j] - tv[j - 1]))
 
-    def fit_growth(tv, cv):
-        """slope of log(1-corr) on the exponential window."""
-        e = 1.0 - cv
-        sel = (e > 1e-3) & (e < 0.5)
+    def fit_sigma(tv, rv):
+        """sigma = d/dt ln(rel) least-squares over the exponential window
+        (rel in (5*rel0, 0.3)). Identity: slope of ln(1-corr) = 2*sigma
+        while amplitudes match (1-corr ~ rel^2/2). Returns nan when the
+        window is empty -- e.g. the ARMS, whose error is continuously
+        FORCED by the model residual and saturates immediately: no
+        exponential window exists and no Lyapunov rate is defined for
+        them (only t_dec is)."""
+        rv = np.asarray(rv)
+        lo = max(5.0 * max(rv[0], 1e-12), 1e-9)
+        sel = (rv > lo) & (rv < 0.3)
         if sel.sum() < 4:
             return float('nan')
-        p = np.polyfit(tv[sel], np.log(e[sel]), 1)
+        p = np.polyfit(tv[sel], np.log(rv[sel]), 1)
         return float(p[0])
 
     fig, (axA, axB) = plt.subplots(1, 2, figsize=(13, 4.8))
-    curves = {a: (arms[a]['t'], arms[a]['corr']) for a in ARMS}
+    curves = {a: (arms[a]['t'], arms[a]['corr'], arms[a]['rel'])
+              for a in ARMS}
     if twin is not None:
-        curves['twin'] = (twin['t'], twin['corr'])
+        curves['twin'] = (twin['t'], twin['corr'], twin['rel'])
     lam = {}
-    for name, (tv, cv) in curves.items():
+    for name, (tv, cv, rv) in curves.items():
         col = COLS.get(name, 'k')
         e = np.maximum(1.0 - cv, 1e-16)
-        lam[name] = fit_growth(tv, cv)
+        lam[name] = fit_sigma(tv, rv)
         axA.semilogy(tv - tv[0], e, color=col, lw=1.3,
-                     label=f'{name} (lambda={lam[name]:.2f}/t)'
+                     label=f'{name} (sigma={lam[name]:.2f}/t)'
                      if np.isfinite(lam[name]) else name)
         axB.plot(tv - tv[0], cv, color=col, lw=1.3, label=name)
     axA.set_xlabel('t - t0'); axA.set_ylabel('1 - corr')
@@ -347,7 +355,7 @@ results:
     lines = [f"tandem verdict  {Path(args.run_dir).name}  t0={t0:.3f}  "
              f"Re(t0)={Re0:.0f}",
              f"{'arm':<8}{'corr':>8}{'rel':>10}{'corr_k100':>11}"
-             f"{'rel_k100':>10}{'tdec96':>8}{'tdec50':>8}{'lambda':>8}"]
+             f"{'rel_k100':>10}{'tdec96':>8}{'tdec50':>8}{'sigma':>8}"]
     for a in ARMS + (('twin',) if twin is not None else ()):
         src = twin if a == 'twin' else arms[a]
         lines.append(f"{a:<8}{src['corr'][-1]:>8.4f}"

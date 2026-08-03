@@ -236,25 +236,32 @@ def main():
                                         _kyc[None, :] ** 2)).long()
         nsh = Nc // 2 + 1
         _shell = torch.clamp(_shell, max=nsh - 1).flatten()
-        # Brinkman chi on the coarse grid: binary disk blurred with the
-        # solver's own 3x3 kernel (solve_mask); static cylinder, u_obs=0.
-        # Same functional applied to arm AND truth -> comparable; absolute
-        # calibration cross-checked by momentum-deficit C_D at analysis.
-        xs_c = (torch.arange(Nc, device=dev, dtype=torch.float64) + 0.5) * rd.dx
-        ys_c = (torch.arange(Nc, device=dev, dtype=torch.float64) + 0.5) * rd.dy
-        disk = (((xs_c[None, :] - rd.x_c) ** 2 + (ys_c[:, None] - rd.y_c) ** 2)
-                <= (rd.D / 2.0) ** 2).double()
-        _kern = torch.tensor([[1, 2, 1], [2, 4, 2], [1, 2, 1]],
-                             dtype=torch.float64, device=dev)[None, None] / 16
-        chi_c = torch.nn.functional.conv2d(disk[None, None], _kern,
-                                           padding='same')[0, 0]
-        _pen = None
-        for _k in ('qg.pde.penalty', 'qg.param.penalty', 'qg.grid.penalty',
-                   'qg.penalty', 'qg.bc.penalty'):
-            _v = OmegaConf.select(cfg, _k, default=None)
-            if _v is not None:
-                _pen = float(_v)
-                break
+        # Brinkman chi: the SOLVER'S OWN mask (Kolomenskiy & Schneider 2009
+        # Eq. 6 -- F = int (chi/eta)(u - u_s) dA integrates the SAME chi
+        # that appears in the momentum equation). Rebuilding a disk from
+        # training geometry put the integral on free stream (C_D ~ -3200
+        # artifact, 2026-08-03) -- capture via the identical solve_mask
+        # factory instead. Static cylinder: u_s = 0; the K&S V_c*xc_ddot
+        # term is absent (fixed obstacle) and MUST return for moving cases.
+        from qg.solver.opt.operator.obstacle import solve_mask as _solve_mask
+        _mask_fn = _solve_mask(solver_c.param.mask, solver_c.grid,
+                               solver_c.derivative)
+        _chi_raw, _us_raw = _mask_fn(solver_c.operator, state_c)
+        chi_c = _chi_raw.double().squeeze()
+        assert chi_c.shape == (Nc, Nc), f'chi shape {chi_c.shape}'
+        _us = _us_raw.double().flatten()
+        us_x = float(_us[0]) if _us.numel() >= 2 else 0.0
+        us_y = float(_us[1]) if _us.numel() >= 2 else 0.0
+        # eta exactly as brinkman_*_penalty computes it: op.params.penalty*dt
+        try:
+            _pen = float(solver_c.operator.params.penalty)
+        except AttributeError:
+            _pen = None
+            for _k in ('qg.pde.penalty', 'qg.param.penalty'):
+                _v = OmegaConf.select(cfg, _k, default=None)
+                if _v is not None:
+                    _pen = float(_v)
+                    break
         eta_pen = (_pen * dt) if _pen is not None else None
         if eta_pen is None:
             print('[tandem][stats] penalty param not found -- Brinkman '
@@ -290,9 +297,11 @@ def main():
                                   + torch.abs(torch.fft.fft2(v2d * _vm)) ** 2)
             a['n'] += 1
             if eta_pen is not None:
-                a['forces'].append([float(state_f.t),
-                                    float((chi_c * u2d).sum() * dA / eta_pen),
-                                    float((chi_c * v2d).sum() * dA / eta_pen)])
+                # K&S Eq. 6, static obstacle: F = int (chi/eta)(u - u_s) dA
+                a['forces'].append([
+                    float(state_f.t),
+                    float((chi_c * (u2d - us_x)).sum() * dA / eta_pen),
+                    float((chi_c * (v2d - us_y)).sum() * dA / eta_pen)])
 
     rows = []
     t_wall = time.time()

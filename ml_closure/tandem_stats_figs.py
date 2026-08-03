@@ -46,6 +46,18 @@ def main():
     S = json.loads((Path(args.raw_dir) / 'summary.json').read_text())
     Nc = int(S['coarse_n'])
     x_c, y_c, dx, dy, D = [float(v) for v in Z['raw']['geom']]
+    ys = (np.arange(Nc) + 0.5) * dy
+    # flow direction + free-stream speed MEASURED from the truth mean field
+    # (solver inlet convention need not be +x; blockage included) -- the
+    # signed U_inf is the reference for both C_D projection and the
+    # momentum-deficit ratio.
+    mu_u_t = Z['raw']['truth_s_u']
+    edir = 1.0 if float(np.mean(mu_u_t)) >= 0 else -1.0
+    band3 = np.abs(ys - y_c) <= 3.0 * D
+    ix_up = int(round((x_c - edir * 5.0 * D) / dx - 0.5)) % Nc
+    U_inf = float(np.mean(mu_u_t[band3, ix_up]))          # signed
+    print(f'[stats-figs] flow direction {"+x" if edir > 0 else "-x"}, '
+          f'measured U_inf = {U_inf:.4f} (signed) at x/D = {-5.0 * edir:g}')
 
     # geometry from the run dir config (dx, centers) via the stored chi
     chi = Z['raw']['chi']
@@ -113,8 +125,11 @@ def main():
             F = zsrc[f'{src}_forces'] if src == 'truth' \
                 else zsrc['arm_forces']
             tv, fx, fy = F[:, 0], F[:, 1], F[:, 2]
+            # drag projected along the MEASURED flow direction (K&S force
+            # is a vector; edir from the truth mean field). FPC-const: U(t)
+            # constant => C_D(t) fluctuation is pure flow unsteadiness.
             qn = 0.5 * U_of(tv) ** 2 * D
-            cd, cl = fx / qn, fy / qn
+            cd, cl = edir * fx / qn, fy / qn
             axs[0].plot(tv, cd, color=COLS[src], lw=0.9, label=src)
             axs[1].plot(tv, cl, color=COLS[src], lw=0.9, label=src)
             # Strouhal from C_L spectrum
@@ -144,14 +159,13 @@ def main():
         lines.append('Brinkman forces unavailable (penalty param not '
                      'found); momentum-deficit C_D only')
 
-    # ---- mean profiles per x/D slice --------------------------------------
-    ys = (np.arange(Nc) + 0.5) * dy
+    # ---- mean profiles per x/D slice (downstream = flow direction) --------
     stations = [float(s) for s in args.stations.split(',')]
     fig, axs = plt.subplots(3, len(stations),
                             figsize=(4.2 * len(stations), 11),
                             sharey='row')
     for j, sD in enumerate(stations):
-        ix = int(round((x_c + sD * D) / dx - 0.5))
+        ix = int(round((x_c + edir * sD * D) / dx - 0.5)) % Nc
         for row, (fld, name) in enumerate(
                 [('s_u', 'mean u'), ('s_u2', 'rms u'), ('s_om', 'mean omega')]):
             ax = axs[row, j]
@@ -179,17 +193,17 @@ def main():
     plt.close(fig)
 
     # ---- momentum-deficit C_D cross-check (control volume, mean wake) -----
-    ixw = int(round((x_c + args.wake_station_D * D) / dx - 0.5))
-    band = np.abs(ys - y_c) <= 3.0 * D
-    Uinf = float(np.mean(U_of(Z['raw']['arm_forces'][:, 0]))) \
-        if have_forces else 2.0
-    lines.append(f'momentum-deficit C_D at x/D={args.wake_station_D:g} '
-                 f'(|y-y_c|<=3D, U_inf={Uinf:.3f}):')
+    ixw = int(round((x_c + edir * args.wake_station_D * D) / dx - 0.5)) % Nc
+    lines.append(f'flow dir {"+x" if edir > 0 else "-x"}; measured U_inf '
+                 f'(signed, upstream truth) = {U_inf:.4f}')
+    lines.append(f'momentum-deficit C_D at downstream x/D='
+                 f'{args.wake_station_D:g} (|y-y_c|<=3D, ratio to signed '
+                 f'U_inf):')
     for src in ('truth',) + ARMS:
         zsrc = Z['raw'] if src == 'truth' else Z[src]
         ub = (zsrc[f'{src}_s_u'] if src == 'truth'
-              else zsrc['arm_s_u'])[band, ixw] / Uinf
-        cd_md = float(2.0 / D * np.sum(ub * (1.0 - ub)) * dx)
+              else zsrc['arm_s_u'])[band3, ixw] / U_inf
+        cd_md = float(2.0 / D * np.sum(ub * (1.0 - ub)) * dy)
         lines.append(f'  {src:<7}{cd_md:>8.3f}')
     lines.append('C_p: deferred -- needs a pressure-Poisson solve in the '
                  'omega-psi formulation')
