@@ -107,6 +107,7 @@ def main():
     # conf/valid mask via the training loader (truth === training pipeline)
     ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
     ck['conf'].setdefault('data', {})['dealias_correct_pi'] = True
+    ck['conf'].setdefault('model', {})['use_region_input'] = True  # rd.region
     rd = RunData(args.run_dir, ck['conf'])
     if (rd.Ny, rd.Nx) != (args.coarse_n, args.coarse_n):
         sys.exit(f'dataset coarse {rd.Ny} != --coarse-n {args.coarse_n}')
