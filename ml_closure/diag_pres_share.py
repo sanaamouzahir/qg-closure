@@ -101,8 +101,19 @@ def main():
             if corr is not None and i < corr.shape[0]:
                 pfl = pfl + corr[i].astype(np.float64)
             pjl = pj[i].astype(np.float64)
-            # tendency via the training loader (L004): zeta_dot channel
-            zd = rd.full_frame(int(i))[4].numpy().astype(np.float64)
+            # tendency via the training loader (L004): zeta_dot channel;
+            # cnn_v3 conf leaves it a 0-dim placeholder -> centered FD of
+            # the loader's zeta frames (same code path, same units)
+            zd_t = rd.full_frame(int(i))[4]
+            if zd_t.ndim >= 2:
+                zd = zd_t.numpy().astype(np.float64)
+            else:
+                i0h = max(int(i) - 1, 0)
+                i1h = min(int(i) + 1, T - 1)
+                z0 = rd.full_frame(i0h)[3].numpy().astype(np.float64)
+                z1 = rd.full_frame(i1h)[3].numpy().astype(np.float64)
+                dt_st = float(rd.times[i1h] - rd.times[i0h])
+                zd = (z1 - z0) / max(dt_st, 1e-30)
             rat.append(rms(po, vm) / max(rms(pfl, vm), 1e-300))
             rat_ring.append(rms(po, ring) / max(rms(pfl, ring), 1e-300))
             rat_tend.append(rms(po, vm) / max(rms(zd, vm), 1e-300))
