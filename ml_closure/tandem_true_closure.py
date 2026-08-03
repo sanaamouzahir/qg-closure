@@ -63,6 +63,10 @@ def main():
     ap.add_argument('--coarse-n', type=int, default=512)
     ap.add_argument('--metric-every', type=int, default=100)
     ap.add_argument('--dump-pi', action='store_true')
+    ap.add_argument('--ic-npz', default=None,
+                    help='single-frame fine IC (omega/t/frame keys) -- the '
+                         'ORCD-portable path; default: auto-discover, then '
+                         'fall back to the DNS_FR series')
     ap.add_argument('--outdir', required=True)
     args = ap.parse_args()
     outdir = Path(args.outdir)
@@ -125,16 +129,37 @@ def main():
     for _attr in ('_gaussian', '_cutoff_x', '_cutoff_y'):
         setattr(filt, _attr, getattr(filt, _attr).to(dev))
 
-    # fine IC: full-res omega at the stored frame nearest t0
-    om_fr = np.load(Path(args.run_dir) / 'DNS_FR_omega.npy', mmap_mode='r')
-    if om_fr.ndim == 4:            # stored as (1, T, H, W)
-        om_fr = om_fr[0]
-    t_fr = np.load(Path(args.run_dir) / 'DNS_FR_times.npy').reshape(-1)
-    i0 = int(np.argmin(np.abs(t_fr - args.t0)))
-    t_start = float(t_fr[i0])
-    om0 = np.array(om_fr[i0], dtype=np.float64)
-    if om0.ndim == 3:
-        om0 = om0[0]
+    # fine IC (ORCD portability, Sanaa 2026-08-03): the DNS_FR series is
+    # needed ONLY for this one frame -- prefer the extracted single-frame
+    # <member>_ic.npz (--ic-npz or auto-discovered next to run_dir / in
+    # $QG_TANDEM_IC_DIR); fall back to the full mseas-resident series.
+    import os
+    ic_npz = args.ic_npz
+    if ic_npz is None:
+        cand = [Path(args.run_dir) / 'tandem_ic_t45.npz']
+        icd = os.environ.get('QG_TANDEM_IC_DIR')
+        if icd:
+            cand.append(Path(icd) / f'{Path(args.run_dir).name}_ic.npz')
+        for c in cand:
+            if c.exists():
+                ic_npz = str(c)
+                break
+    if ic_npz:
+        z_ic = np.load(ic_npz)
+        om0 = np.asarray(z_ic['omega'], dtype=np.float64)
+        t_start = float(z_ic['t'])
+        i0 = int(z_ic['frame'])
+        print(f'[tandem] IC from single-frame npz {ic_npz}', flush=True)
+    else:
+        om_fr = np.load(Path(args.run_dir) / 'DNS_FR_omega.npy', mmap_mode='r')
+        if om_fr.ndim == 4:            # stored as (1, T, H, W)
+            om_fr = om_fr[0]
+        t_fr = np.load(Path(args.run_dir) / 'DNS_FR_times.npy').reshape(-1)
+        i0 = int(np.argmin(np.abs(t_fr - args.t0)))
+        t_start = float(t_fr[i0])
+        om0 = np.array(om_fr[i0], dtype=np.float64)
+        if om0.ndim == 3:
+            om0 = om0[0]
     print(f'[tandem] IC: DNS_FR frame {i0} t={t_start:.4f} '
           f'(requested {args.t0}); dt={dt:g}; scale={scale}', flush=True)
 
