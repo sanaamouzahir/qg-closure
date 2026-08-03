@@ -24,7 +24,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +39,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 ARMS = ('none', 'raw', 'ylp75')
+CODE_VERSION = 'verdict-2ee7c7e'
 COLS = {'none': '0.4', 'raw': 'tab:blue', 'ylp75': 'tab:red',
         'pres': 'tab:green'}
 
@@ -74,6 +77,9 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
+    stamp = (f'{CODE_VERSION} job '
+             f"{os.environ.get('SLURM_JOB_ID', 'local')} "
+             + time.strftime('%Y-%m-%d %H:%M'))
     arms = {'none': read_arm(args.none_dir), 'raw': read_arm(args.raw_dir),
             'ylp75': read_arm(args.ylp75_dir)}
     if args.pres_dir:
@@ -125,7 +131,7 @@ def main():
         if key.startswith('rel'):
             ax.set_yscale('log')
     fig.suptitle(f"tandem true-closure  {Path(args.run_dir).name}  "
-                 f"t0={t0:.3f}  dt={dt:g}  Re(t0)={Re0:.0f}", fontsize=11)
+                 f"t0={t0:.3f}  dt={dt:g}  Re(t0)={Re0:.0f}  [{stamp}]", fontsize=9)
     fig.tight_layout()
     fig.savefig(out / 'verdict_corr_rel.png', dpi=140)
     plt.close(fig)
@@ -244,7 +250,7 @@ def main():
     axB.set_title('decorrelation vs intrinsic twin', fontsize=10)
     axB.grid(alpha=0.3); axB.legend(fontsize=8)
     fig.suptitle(f'error growth diagnostic  {Path(args.run_dir).name}  '
-                 f'[population: valid mask]', fontsize=11)
+                 f'[population: valid mask]  [{stamp}]', fontsize=9)
     fig.tight_layout()
     fig.savefig(out / 'growth_diagnostic.png', dpi=140)
     plt.close(fig)

@@ -14,6 +14,8 @@ the consistency check (same fine trajectory => must match to fp).
 """
 import argparse
 import json
+import os
+import time
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +25,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 ARMS = ('none', 'raw', 'ylp75')
+CODE_VERSION = 'figs-2ee7c7e'
 COLS = {'none': '0.4', 'raw': 'tab:blue', 'ylp75': 'tab:red',
         'pres': 'tab:green', 'truth': 'k'}
 
@@ -42,6 +45,8 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
+    jid = os.environ.get('SLURM_JOB_ID', 'local')
+    stamp = f'{CODE_VERSION} job {jid} ' + time.strftime('%Y-%m-%d %H:%M')
     dirs = {'none': args.none_dir, 'raw': args.raw_dir,
             'ylp75': args.ylp75_dir}
     if args.pres_dir and (Path(args.pres_dir) / 'stats.npz').exists():
@@ -113,14 +118,14 @@ def main():
         axr.set_title(f'{name} ratio to truth', fontsize=10)
         axr.legend(fontsize=8); axr.grid(alpha=0.3)
     fig.suptitle(f'a-posteriori spectra  {Path(args.run_dir).name}  '
-                 f'({S["periods"]} periods)', fontsize=11)
+                 f'({S["periods"]} periods)  [{stamp}]', fontsize=9)
     fig.tight_layout()
     fig.savefig(out / 'spectra_energy_enstrophy.png', dpi=140)
     plt.close(fig)
 
     # ---- forces: C_D(t), C_L(t), Strouhal ---------------------------------
     have_forces = np.isfinite(float(Z['raw']['eta_pen']))
-    lines = [f'tandem a-posteriori stats  {Path(args.run_dir).name}',
+    lines = [f'tandem a-posteriori stats  {Path(args.run_dir).name}  [{stamp}]',
              f'truth-consistency rel(Z_raw, Z_none) = {cons:.2e}']
     if have_forces:
         fig, axs = plt.subplots(1, 3, figsize=(17, 4.5))
@@ -143,18 +148,25 @@ def main():
             # constant => C_D(t) fluctuation is pure flow unsteadiness.
             qn = 0.5 * U_of(tv) ** 2 * D
             cd, cl = edir * fx / qn, fy / qn
+            # STARTUP EXCLUSION (Sanaa 2026-08-03): the coarse IC is
+            # filtered truth, NOT the penalized equilibrium -- the Brinkman
+            # integral is huge until the penalty relaxes it. Stats exclude
+            # t - t0 < 0.1; the full series stays plotted (spike visible).
+            sel = (tv - tv[0]) >= 0.1
             axs[0].plot(tv, cd, color=COLS[src], lw=0.9, label=src)
             axs[1].plot(tv, cl, color=COLS[src], lw=0.9, label=src)
-            # Strouhal from C_L spectrum
+            cds, cls = cd[sel], cl[sel]
+            # Strouhal from C_L spectrum (settled window)
             dtx = float(np.median(np.diff(tv)))
-            P = np.abs(np.fft.rfft(cl - cl.mean())) ** 2  # population: C_L scalar series
-            fr = np.fft.rfftfreq(len(cl), d=dtx)
+            P = np.abs(np.fft.rfft(cls - cls.mean())) ** 2  # population: C_L scalar series
+            fr = np.fft.rfftfreq(len(cls), d=dtx)
             f_pk = float(fr[1:][np.argmax(P[1:])])
             St = f_pk * D / float(np.mean(U_of(tv)))
             axs[2].loglog(fr[1:], P[1:], color=COLS[src], lw=0.9,
                           label=f'{src} St={St:.3f}')
-            st_rows.append((src, float(np.mean(cd)),
-                            float(np.std(cl)), St))
+            st_rows.append((src, float(np.mean(cds)),
+                            float(np.std(cls)), St,
+                            float(np.mean(cd) - np.mean(cds))))
         axs[0].set_title('C_D(t)  [Brinkman integral / (0.5 U(t)^2 D)]',
                          fontsize=9)
         axs[1].set_title('C_L(t)', fontsize=10)
@@ -162,6 +174,7 @@ def main():
         for ax in axs:
             ax.grid(alpha=0.3); ax.legend(fontsize=8)
             ax.set_xlabel('t' if ax is not axs[2] else 'f')
+        fig.suptitle(f'[{stamp}]', fontsize=8, y=0.99)
         fig.tight_layout()
         fig.savefig(out / 'forces_cd_cl.png', dpi=140)
         plt.close(fig)
@@ -169,9 +182,13 @@ def main():
                      'St values at a 3-cycle window have ~0.1 frequency '
                      'resolution + post-decorrelation drift -- do not read '
                      'arm St from this table')
-        lines.append(f"{'src':<7}{'mean_CD':>9}{'std_CL':>9}{'St':>7}")
-        for src, mcd, scl, st in st_rows:
-            lines.append(f'{src:<7}{mcd:>9.3f}{scl:>9.3f}{st:>7.3f}')
+        lines.append(f"{'src':<7}{'mean_CD':>9}{'std_CL':>9}{'St':>7}"
+                     f"{'spikebias':>10}")
+        for src, mcd, scl, st, bias in st_rows:
+            lines.append(f'{src:<7}{mcd:>9.3f}{scl:>9.3f}{st:>7.3f}'
+                         f'{bias:>10.3f}')
+        lines.append('(stats exclude t-t0<0.1 startup; spikebias = '
+                     'full-mean minus settled-mean C_D)')
     else:
         lines.append('Brinkman forces unavailable (penalty param not '
                      'found); momentum-deficit C_D only')
@@ -204,7 +221,7 @@ def main():
             ax.set_ylim(-4, 4)
     axs[0, 0].set_ylabel('(y - y_c)/D')
     fig.suptitle(f'mean profiles per slice  {Path(args.run_dir).name}  '
-                 f'[full coarse field population]', fontsize=11)
+                 f'[full coarse field population]  [{stamp}]', fontsize=9)
     fig.tight_layout()
     fig.savefig(out / 'profiles_slices.png', dpi=140)
     plt.close(fig)
