@@ -55,13 +55,16 @@ def main():
         return full, low
 
     rows = []
+    n_fr = len(rd.times)
     for fi in frames:
-        _, _, _, zeta, zeta_dot, *_ = rd.full_frame(int(fi))
-        pi = rd.pi[int(fi)] if hasattr(rd, 'pi') else None
-        if pi is None:
-            sys.exit('rd.pi unavailable -- check the conf variant')
-        pi = np.asarray(pi, dtype=np.float64)
-        zd = zeta_dot.numpy().astype(np.float64)
+        pi = np.asarray(rd.pi[int(fi)], dtype=np.float64)
+        # tendency = centered FD of stored physical omega (crop idx 4 is a
+        # SCALAR conditioning snap, not the tendency field)
+        i0h = max(int(fi) - 1, 0)
+        i1h = min(int(fi) + 1, n_fr - 1)
+        zd = ((rd.omega[i1h].astype(np.float64)
+               - rd.omega[i0h].astype(np.float64))
+              / max(float(rd.times[i1h] - rd.times[i0h]), 1e-30))
         p_f, p_l = band_rms(pi)
         d_f, d_l = band_rms(zd)
         rows.append([float(rd.times[int(fi)]), p_f, d_f, p_f / d_f,
