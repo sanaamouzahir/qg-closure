@@ -121,7 +121,9 @@ def main():
 
     # fine IC: full-res omega at the stored frame nearest t0
     om_fr = np.load(Path(args.run_dir) / 'DNS_FR_omega.npy', mmap_mode='r')
-    t_fr = np.load(Path(args.run_dir) / 'DNS_FR_times.npy')
+    if om_fr.ndim == 4:            # stored as (1, T, H, W)
+        om_fr = om_fr[0]
+    t_fr = np.load(Path(args.run_dir) / 'DNS_FR_times.npy').reshape(-1)
     i0 = int(np.argmin(np.abs(t_fr - args.t0)))
     t_start = float(t_fr[i0])
     om0 = np.array(om_fr[i0], dtype=np.float64)
