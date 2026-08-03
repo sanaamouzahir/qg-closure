@@ -32,6 +32,8 @@ def main():
     ap.add_argument('--none-dir', required=True)
     ap.add_argument('--raw-dir', required=True)
     ap.add_argument('--ylp75-dir', required=True)
+    ap.add_argument('--pres-dir', default=None,
+                    help='optional Pi+P_res arm stats dir -- 4th curve')
     ap.add_argument('--run-dir', required=True)
     ap.add_argument('--stations', default='1.5,3,5,8')
     ap.add_argument('--wake-station-D', type=float, default=8.0)
@@ -42,7 +44,10 @@ def main():
 
     dirs = {'none': args.none_dir, 'raw': args.raw_dir,
             'ylp75': args.ylp75_dir}
+    if args.pres_dir and (Path(args.pres_dir) / 'stats.npz').exists():
+        dirs['pres'] = args.pres_dir
     Z = {a: np.load(Path(d) / 'stats.npz') for a, d in dirs.items()}
+    arm_names = tuple(dirs.keys())
     S = json.loads((Path(args.raw_dir) / 'summary.json').read_text())
     Nc = int(S['coarse_n'])
     x_c, y_c, dx, dy, D = [float(v) for v in Z['raw']['geom']]
@@ -96,7 +101,7 @@ def main():
         ax, axr = axs[row]
         tru = Z['raw'][f'truth_{skey}']
         ax.loglog(k[1:], tru[1:], 'k-', lw=1.6, label='filtered truth')
-        for a in ARMS:
+        for a in arm_names:
             arm = Z[a][f'arm_{skey}']
             ax.loglog(k[1:], arm[1:], color=COLS[a], lw=1.1, label=a)
             axr.semilogx(k[1:], arm[1:] / np.maximum(tru[1:], 1e-30),
@@ -120,7 +125,7 @@ def main():
     if have_forces:
         fig, axs = plt.subplots(1, 3, figsize=(17, 4.5))
         st_rows = []
-        for src in ('truth',) + ARMS:
+        for src in ('truth',) + arm_names:
             zsrc = Z['raw'] if src == 'truth' else Z[src]
             F = zsrc[f'{src}_forces'] if src == 'truth' \
                 else zsrc['arm_forces']
@@ -169,7 +174,7 @@ def main():
         for row, (fld, name) in enumerate(
                 [('s_u', 'mean u'), ('s_u2', 'rms u'), ('s_om', 'mean omega')]):
             ax = axs[row, j]
-            for src in ('truth',) + ARMS:
+            for src in ('truth',) + arm_names:
                 zsrc = Z['raw'] if src == 'truth' else Z[src]
                 m = zsrc[f'{src}_{fld}'] if src == 'truth' \
                     else zsrc[f'arm_{fld}']
@@ -199,7 +204,7 @@ def main():
     lines.append(f'momentum-deficit C_D at downstream x/D='
                  f'{args.wake_station_D:g} (|y-y_c|<=3D, ratio to signed '
                  f'U_inf):')
-    for src in ('truth',) + ARMS:
+    for src in ('truth',) + arm_names:
         zsrc = Z['raw'] if src == 'truth' else Z[src]
         ub = (zsrc[f'{src}_s_u'] if src == 'truth'
               else zsrc['arm_s_u'])[band3, ixw] / U_inf
