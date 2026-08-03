@@ -60,6 +60,8 @@ def main():
         rd = RunData(str(md), ck['conf'])
         vm = rd.valid
         ring = vm & (rd.sdf <= 1.0 * rd.D)
+        far = vm & (rd.sdf > 2.0 * rd.D)
+        ring_area = float(ring.sum()) / float(vm.sum())
         zf = np.load(f_full)
         zj = np.load(f_jonly)
         pf = zf['pi_ff']
@@ -68,43 +70,65 @@ def main():
             pf = pf[0]
         if pj.ndim == 4:
             pj = pj[0]
-        T = min(pf.shape[0], pj.shape[0])
+        T = min(pf.shape[0], pj.shape[0], len(rd.times))
         fr = range(0, T, args.frame_stride)
-        rat, ringshare = [], []
+
+        def rms(a, sel):
+            return float(np.sqrt(np.mean(a[sel] ** 2))) if sel.any() else 0.0
+
+        rat, rat_ring, rat_tend, far_rel, ringshare = [], [], [], [], []
         for i in fr:
             po = pf[i].astype(np.float64) - pj[i].astype(np.float64)
             pfl = pf[i].astype(np.float64)
-            n_o = np.sqrt(np.sum(po[vm] ** 2))
-            n_f = np.sqrt(np.sum(pfl[vm] ** 2))
-            rat.append(n_o / max(n_f, 1e-300))
-            e_o = np.sum(po[vm] ** 2)
-            ringshare.append(np.sum(po[ring] ** 2) / max(e_o, 1e-300))
-        rat = np.array(rat)
+            pjl = pj[i].astype(np.float64)
+            # tendency via the training loader (L004): zeta_dot channel
+            zd = rd.full_frame(int(i))[4].numpy().astype(np.float64)
+            rat.append(rms(po, vm) / max(rms(pfl, vm), 1e-300))
+            rat_ring.append(rms(po, ring) / max(rms(pfl, ring), 1e-300))
+            rat_tend.append(rms(po, vm) / max(rms(zd, vm), 1e-300))
+            # L004 cancellation check: away from body (and sponge -- vm
+            # excludes it) the common J machinery must cancel; a broad
+            # nonzero here fingers the sponge part / build mismatch
+            far_rel.append(rms(po, far) / max(rms(pjl, far), 1e-300))
+            ringshare.append(np.sum(po[ring] ** 2)
+                             / max(np.sum(po[vm] ** 2), 1e-300))
+        rat, rat_ring = np.array(rat), np.array(rat_ring)
+        rat_tend, far_rel = np.array(rat_tend), np.array(far_rel)
         ringshare = np.array(ringshare)
         rows.append({'member': name, 'n_frames': len(rat),
                      'ratio_median': float(np.median(rat)),
-                     'ratio_min': float(rat.min()),
-                     'ratio_max': float(rat.max()),
-                     'ring_share_median': float(np.median(ringshare)),
-                     'gt_1e-2': bool(np.median(rat) > 1e-2)})
-        print(f'[pres-share] {name}: median {np.median(rat):.3e} '
-              f'(range {rat.min():.3e}-{rat.max():.3e}) '
-              f'ring-share {np.median(ringshare):.2f}', flush=True)
+                     'ratio_ring_median': float(np.median(rat_ring)),
+                     'ratio_tendency_median': float(np.median(rat_tend)),
+                     'far_cancel_median': float(np.median(far_rel)),
+                     'ring_area_frac': ring_area,
+                     'ring_energy_share': float(np.median(ringshare)),
+                     'tend_gt_1e-2': bool(np.median(rat_tend) > 1e-2)})
+        print(f'[pres-share] {name}: glob {np.median(rat):.3e} '
+              f'ring {np.median(rat_ring):.3e} '
+              f'tend {np.median(rat_tend):.3e} '
+              f'far-cancel {np.median(far_rel):.3e}', flush=True)
         del zf, zj, pf, pj
 
     with open(out / 'pres_share.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    lines = ['P_other = Pi_full - Pi_jonly (stored builds); ratio = '
-             '||P_other||/||Pi_full|| on VALID px; vs 1e-2',
-             f"{'member':<14}{'median':>11}{'min':>11}{'max':>11}"
-             f"{'ring1D':>8}{'>1e-2':>7}"]
+    lines = ['P_other = Pi_full - Pi_jonly (stored builds), valid px.',
+             'glob = rms(P_o)/rms(Pi_full); ring = same INSIDE sdf<=1D; '
+             'tend = rms(P_o)/rms(d omega_bar/dt) <- the unit that compares '
+             'to the eps~1e-2 ladder (P_o X% of Pi times Pi Y% of tendency '
+             '=> XY% per step); farcanc = rms(P_o)/rms(Pi_J) at sdf>2D '
+             '(build-machinery cancellation check, should be ~0)',
+             f"{'member':<14}{'glob':>10}{'ring':>10}{'tend':>10}"
+             f"{'farcanc':>10}{'ringA%':>7}{'ringE%':>7}{'t>1e-2':>7}"]
     for r in rows:
-        lines.append(f"{r['member']:<14}{r['ratio_median']:>11.3e}"
-                     f"{r['ratio_min']:>11.3e}{r['ratio_max']:>11.3e}"
-                     f"{r['ring_share_median']:>8.2f}"
-                     f"{str(r['gt_1e-2']):>7}")
+        lines.append(f"{r['member']:<14}{r['ratio_median']:>10.3e}"
+                     f"{r['ratio_ring_median']:>10.3e}"
+                     f"{r['ratio_tendency_median']:>10.3e}"
+                     f"{r['far_cancel_median']:>10.3e}"
+                     f"{100*r['ring_area_frac']:>7.2f}"
+                     f"{100*r['ring_energy_share']:>7.1f}"
+                     f"{str(r['tend_gt_1e-2']):>7}")
     body = '\n'.join(lines)
     (out / 'summary.md').write_text(body + '\n')
     print(body)
