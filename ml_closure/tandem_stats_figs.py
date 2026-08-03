@@ -127,8 +127,16 @@ def main():
         st_rows = []
         for src in ('truth',) + arm_names:
             zsrc = Z['raw'] if src == 'truth' else Z[src]
-            F = zsrc[f'{src}_forces'] if src == 'truth' \
-                else zsrc['arm_forces']
+            if src == 'truth':
+                # FINE-grid Brinkman reference (Sanaa v2): the coarse-chi
+                # integral on the filtered field is invalid (not penalized-
+                # equilibrated; measured 103 vs fine 1.75)
+                F = (zsrc['truth_fine_forces']
+                     if 'truth_fine_forces' in zsrc.files
+                     and zsrc['truth_fine_forces'].size
+                     else zsrc['truth_forces'])
+            else:
+                F = zsrc['arm_forces']
             tv, fx, fy = F[:, 0], F[:, 1], F[:, 2]
             # drag projected along the MEASURED flow direction (K&S force
             # is a vector; edir from the truth mean field). FPC-const: U(t)
