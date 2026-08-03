@@ -135,20 +135,25 @@ def main():
     state_f = solver_f.init()
     state_f.qh = to_spectral(torch.from_numpy(om0)[None].to(dev))
     state_f.update_uv()
-    state_c = solver_c.init()
 
     def filter_field(ph_fine):
         """physical fine (B,H,W) -> physical coarse (B,h,w) via G."""
         return filt.from_physical(ph_fine, output='physical')
 
     om_bar0 = filter_field(to_physical(state_f.qh))
-    state_c.qh = to_spectral(om_bar0)
-    state_c.update_uv()
+    # solver_c.init() is UNUSABLE here: the config's ic callable resolves
+    # against the FIRST-constructed grid (global registry) and returns a
+    # fine-shaped field (smoke 1832732). The tandem overwrites the IC
+    # anyway -- construct the state object directly on the coarse
+    # derivative, bypassing param.ic entirely.
+    _state_cls = type(state_f)
+    state_c = _state_cls(to_spectral(om_bar0), dt, solver_c.derivative)
     for st in (state_f, state_c):
         st.t = t_start
 
-    # temp coarse state for J_c(omega_bar) evaluation
-    state_tmp = solver_c.init()
+    # temp coarse state for J_c(omega_bar) evaluation (same bypass)
+    state_tmp = _state_cls(to_spectral(om_bar0.clone()), dt,
+                           solver_c.derivative)
 
     # injection patch: current Pi (spectral, coarse), refreshed pre-step
     cur = {'pih': None}
