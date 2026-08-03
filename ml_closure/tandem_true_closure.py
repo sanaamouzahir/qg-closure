@@ -260,6 +260,18 @@ def main():
         _us = _us_raw.double().flatten()
         us_x = float(_us[0]) if _us.numel() >= 2 else 0.0
         us_y = float(_us[1]) if _us.numel() >= 2 else 0.0
+        # TRUTH force reference on the FINE grid (Sanaa 2026-08-03 v2):
+        # the Brinkman volume integral is valid ONLY for a field evolved
+        # under that chi/eta -- the penalized u inside settles to O(eta),
+        # so u/eta is O(1). The FILTERED field is not penalized-
+        # equilibrated (G smears boundary-layer u into the ring -> ~50-100x
+        # inflation at eta=penalty*dt). The fine state IS penalized ->
+        # integrate there with the fine solver's own chi.
+        _mask_fn_f = _solve_mask(solver_f.param.mask, solver_f.grid,
+                                 solver_f.derivative)
+        _chi_f_raw, _ = _mask_fn_f(solver_f.operator, state_f)
+        chi_f = _chi_f_raw.double().squeeze()
+        dA_f = dA / (scale * scale)
         # eta exactly as brinkman_*_penalty computes it: op.params.penalty*dt
         try:
             _pen = float(solver_c.operator.params.penalty)
@@ -304,6 +316,7 @@ def main():
             s_Z=torch.zeros(nsh, dtype=torch.float64, device=dev),
             s_E=torch.zeros(nsh, dtype=torch.float64, device=dev),
             n=0, forces=[]) for tag in ('arm', 'truth')}
+        stats['truth_fine_forces'] = []
 
         def _shellsum(P):
             return torch.bincount(_shell, weights=P.flatten(),
@@ -450,6 +463,17 @@ def main():
             state_c.update_uv()
             stats_step('arm', to_physical(state_c.qh)[0], state_c)
             stats_step('truth', om_bar[0], state_tmp)
+            if eta_pen is not None:
+                # physical truth force: FINE penalized state, fine chi
+                state_f.update_uv()
+                _Uf = float(np.interp(float(state_f.t), _utab[0], _utab[1]))
+                _uf = to_physical(state_f.uh)[0].double() + _Uf
+                _vf = to_physical(state_f.vh)[0].double()
+                stats['truth_fine_forces'].append([
+                    float(state_f.t),
+                    float((chi_f * _uf).sum() * dA_f / eta_pen),
+                    float((chi_f * _vf).sum() * dA_f / eta_pen),
+                    _Uf])
         # ---- lockstep, isolated AB caches -------------------------------- #
         qgmod.AB2 = ab_f
         solver_f.step(state_f)
@@ -484,6 +508,8 @@ def main():
                 sv[f'{tag}_{key}'] = (a[key] / n).cpu().numpy()
             sv[f'{tag}_n'] = a['n']
             sv[f'{tag}_forces'] = np.array(a['forces'], dtype=np.float64)
+        sv['truth_fine_forces'] = np.array(stats['truth_fine_forces'],
+                                           dtype=np.float64)
         sv['chi'] = chi_c.cpu().numpy()
         sv['geom'] = np.array([float(rd.x_c), float(rd.y_c),
                                float(rd.dx), float(rd.dy), float(rd.D)])

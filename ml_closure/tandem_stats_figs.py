@@ -157,6 +157,10 @@ def main():
         fig.tight_layout()
         fig.savefig(out / 'forces_cd_cl.png', dpi=140)
         plt.close(fig)
+        lines.append('NOTE: truth force = FINE-grid Brinkman (valid); arm '
+                     'St values at a 3-cycle window have ~0.1 frequency '
+                     'resolution + post-decorrelation drift -- do not read '
+                     'arm St from this table')
         lines.append(f"{'src':<7}{'mean_CD':>9}{'std_CL':>9}{'St':>7}")
         for src, mcd, scl, st in st_rows:
             lines.append(f'{src:<7}{mcd:>9.3f}{scl:>9.3f}{st:>7.3f}')
