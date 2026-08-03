@@ -200,11 +200,38 @@ def main():
     state_tmp = _state_cls(to_spectral(om_bar0.clone()), dt,
                            solver_c.derivative)
 
-    # injection patch: current Pi (spectral, coarse), refreshed pre-step
+    # CONVENTION LOCK (Sanaa 2026-08-03 SS1/SS4): dealias applies to
+    # pseudospectral PRODUCTS at formation (the solver's own terms; the
+    # J_c inside Pi's construction) -- NEVER to assembled fields. Pi
+    # therefore BYPASSES the source dealias: wrap operator.source
+    # (closure_forcing D1 pattern) and add Pi AFTER its dealias, keeping
+    # the (k_dealias, k_Nyq] band alive at injection.
     cur = {'pih': None}
     if args.arm != 'none':
-        solver_c.operator.patch_list.insert(
-            0, lambda op, st: cur['pih'])
+        _orig_source = solver_c.operator.source
+        def _wrapped_source(state):
+            s = _orig_source(state)
+            return s if cur['pih'] is None else s + cur['pih']
+        solver_c.operator.source = _wrapped_source
+
+    # ---- SS0 constants + SS8 startup asserts (code-derived) -------------
+    _sp1 = torch.ones_like(to_spectral(om_bar0))
+    _spd = solver_c.derivative.dealias(_sp1)
+    _kyc0 = torch.fft.fftfreq(args.coarse_n, device=dev) * args.coarse_n
+    _kmag0 = torch.sqrt(_kyc0[:, None] ** 2 + _kyc0[None, :] ** 2)
+    k_dealias = float(_kmag0[(_spd[0].abs() > 0.5)].max())
+    k_nyq = args.coarse_n // 2
+    _tsp = torch.abs(to_spectral(om_bar0)[0])
+    k_truth_max = float(_kmag0[(_tsp > 1e-12)].max())
+    assert k_truth_max >= k_nyq - 2, (
+        f'truth spectrum truncated: max k {k_truth_max} < Nyquist {k_nyq}')
+    band_convention = dict(k_nyq=k_nyq, k_dealias=k_dealias,
+                           injection_dealias=False,
+                           jacobian_dealias='solver_mask',
+                           truth_kmax=k_truth_max)
+    print(f'[convention] k_Nyq={k_nyq} k_dealias={k_dealias:.0f} '
+          f'truth_kmax={k_truth_max:.0f} injection_dealias=False',
+          flush=True)
 
     U_mid = 2.0
     D = float(rd.D)
@@ -417,6 +444,13 @@ def main():
                 pi_inj = None
             if pi_inj is not None:
                 cur['pih'] = to_spectral(pi_inj)
+                if it == 0:
+                    _bb = float(torch.abs(cur['pih'][0])[
+                        _kmag0 > k_dealias].sum())
+                    assert _bb > 0, 'bypass dead: injected Pi has no '                         'content above k_dealias'
+                    print(f'[convention] bypass LIVE: injected Pi band '
+                          f'|coef|sum above k_dealias = {_bb:.3e}',
+                          flush=True)
         # ---- metrics (BEFORE stepping: it=0 row must be the IC) ---------- #
         if it % args.metric_every == 0:
             a = to_physical(state_c.qh)[0][valid_t].double()
@@ -432,8 +466,11 @@ def main():
             if it == 0:
                 _kyl = torch.fft.fftfreq(args.coarse_n,
                                          device=dev) * args.coarse_n
-                _lpmask = (torch.sqrt(_kyl[:, None] ** 2 +
-                                      _kyl[None, :] ** 2) <= 100.0)
+                _kml = torch.sqrt(_kyl[:, None] ** 2 + _kyl[None, :] ** 2)
+                _lpmask = (_kml <= 100.0)
+                # SS5 band companions: (k_dealias, Nyq] = the closure-
+                # forced, nonlinearly-inert band gets its own diagnostic
+                _bandmask = (_kml > k_dealias)
             def _lp(f2d):
                 return torch.fft.ifft2(
                     torch.fft.fft2(f2d) * _lpmask).real
@@ -442,8 +479,19 @@ def main():
             corr_lp = float((al * bl).sum() /
                             (al.norm() * bl.norm()).clamp_min(1e-30))
             rel_lp = float((al - bl).norm() / bl.norm().clamp_min(1e-30))
+            def _bp(f2d):
+                return torch.fft.ifft2(
+                    torch.fft.fft2(f2d) * _bandmask).real
+            ab_ = _bp(to_physical(state_c.qh)[0])[valid_t].double()
+            bb_ = _bp(om_bar[0])[valid_t].double()
+            corr_band = float((ab_ * bb_).sum() /
+                              (ab_.norm() * bb_.norm()).clamp_min(1e-30))
+            # SS9 watch-item: enstrophy accumulation in the injected band
+            zb_ratio = float((ab_.pow(2).sum() /
+                              bb_.pow(2).sum().clamp_min(1e-30)))
             rows.append(dict(step=it, t=float(state_f.t), corr=corr, rel=rel,
                              corr_k100=corr_lp, rel_k100=rel_lp,
+                             corr_band=corr_band, zb_ratio=zb_ratio,
                              pi_rms=float(pi_raw[0][valid_t].double().pow(2)
                                           .mean().sqrt())
                              if args.arm != 'none' or it % args.metric_every == 0
@@ -520,6 +568,7 @@ def main():
         print(f'[tandem] stats.npz written ({stats["arm"]["n"]} samples)',
               flush=True)
     meta = dict(arm=args.arm, run_dir=str(args.run_dir), t_start=t_start,
+                band_convention=band_convention,
                 dt=dt, n_steps=n_steps, scale=scale, alpha=meta_alpha,
                 delta_les=meta_dles, periods=args.periods,
                 coarse_n=args.coarse_n, T_shed=T_shed,
