@@ -56,6 +56,12 @@ def main():
                     help='"+"-chain from eval_cnn.PRED_FILTERS applied to '
                          'BOTH the CNN-only and CNN+GP predictions; "none" '
                          '= raw (Sanaa 2026-08-03). Default ylp75 = legacy.')
+    ap.add_argument('--cal-mode', default='auto',
+                    choices=['auto', 'global', 'region', 'none'],
+                    help='sigma calibration (calibrate_sigma.py writes '
+                         'calibration.npz next to the ckpt): auto = global '
+                         'lambda if the file exists, none otherwise. '
+                         'Raw-sigma coverage is ALWAYS also reported.')
     args = ap.parse_args()
     filt_fns = []
     if args.pred_filter != 'none':
@@ -90,6 +96,23 @@ def main():
     lik.load_state_dict(ck['lik'])
     gp.eval(); lik.eval()
 
+    # sigma calibration (Sanaa 2026-08-03: mandatory pipeline stage; the
+    # marginal likelihood structurally overestimates sigma on heavy tails)
+    cal = None
+    cal_path = Path(args.ckpt).resolve().parent / 'calibration.npz'
+    if args.cal_mode != 'none' and cal_path.exists():
+        cz = np.load(cal_path, allow_pickle=True)
+        cal = {'global': float(cz['lambda_global']),
+               'region': dict(zip([str(s) for s in cz['region_keys']],
+                                  [float(v) for v in cz['lambda_region']])),
+               'mode': ('global' if args.cal_mode in ('auto', 'global')
+                        else 'region')}
+        print(f'[eval-gp] sigma calibration ACTIVE ({cal["mode"]}): '
+              f'lambda_global={cal["global"]:.4f} region={cal["region"]}')
+    elif args.cal_mode in ('global', 'region'):
+        raise SystemExit(f'--cal-mode {args.cal_mode} but {cal_path} missing '
+                         f'-- run calibrate_sigma.py first')
+
     runs = build_runs(conf)
     siblings = [r.name for r in runs]
     geom = (geometry_name(runs[0].name) if member_stamp is not None
@@ -117,8 +140,16 @@ def main():
                   & (np.abs(ys[:, None] - r.y_c) <= _f(dc['wake_y_half_D']) * r.D))
         regions = (('all', r.valid), ('near', near_m), ('far', far_m),
                    ('wake', wake_m))
+        lam_px = None
+        if cal is not None:
+            if cal['mode'] == 'global':
+                lam_px = np.full(r.valid.shape, cal['global'])
+            else:
+                lam_px = np.where(near_m, cal['region']['near'],
+                                  cal['region']['far'])
+                lam_px = np.where(wake_m, cal['region']['wake'], lam_px)
         acc = {k: dict(sse=0.0, sy=0.0, sy2=0.0, n=0, c68=0, c95=0, sig=0.0,
-                       sse_cnn=0.0)
+                       sse_cnn=0.0, c68c=0, c95c=0, sigcal=0.0)
                for k, _ in regions}
         rel = {'near': [], 'far': [], 'wake': []}
         panel = None
@@ -200,6 +231,9 @@ def main():
             zsc = np.zeros_like(t)
             vv = r.valid & (sig > 0)
             zsc[vv] = np.abs(err[vv]) / sig[vv]
+            sig_cal = sig * lam_px if lam_px is not None else sig
+            zsc_c = np.zeros_like(t)
+            zsc_c[vv] = np.abs(err[vv]) / sig_cal[vv]
             for key, sel in regions:
                 e, yy = err[sel], t[sel]
                 a = acc[key]
@@ -210,12 +244,15 @@ def main():
                 a['c68'] += int((zsc[sel] <= 1.0).sum())
                 a['c95'] += int((zsc[sel] <= 2.0).sum())
                 a['sig'] += float(sig[sel].sum())
+                a['c68c'] += int((zsc_c[sel] <= 1.0).sum())
+                a['c95c'] += int((zsc_c[sel] <= 2.0).sum())
+                a['sigcal'] += float(sig_cal[sel].sum())
             for key in ('near', 'far', 'wake'):
                 sel = dict(regions)[key]
                 rel[key].append((np.abs(err[sel]) /
                                  np.abs(t[sel])).astype(np.float32))
             if fi == mid_fi:
-                panel = (t, pred, err, sig, float(r.times[fi]),
+                panel = (t, pred, err, sig_cal, float(r.times[fi]),
                          pred_cnn, err_cnn)
 
         stamp = _stamp(r, siblings)
@@ -232,7 +269,9 @@ def main():
                    'r2_cnn': float(1.0 - (a['sse_cnn'] / n)
                                    / max(var_t, 1e-30)),
                    'cov68': a['c68'] / n, 'cov95': a['c95'] / n,
-                   'mean_sigma': a['sig'] / n}
+                   'mean_sigma': a['sig'] / n,
+                   'cov68_cal': a['c68c'] / n, 'cov95_cal': a['c95c'] / n,
+                   'mean_sigma_cal': a['sigcal'] / n}
             if key in rel:
                 rv = np.concatenate(rel[key]) if rel[key] else np.array([])
                 fin = np.isfinite(rv)
@@ -256,7 +295,9 @@ def main():
         _imshow(axs[0, 2], pred, r'CNN+GP $\hat\Pi$', -vm, vm)
         _imshow(axs[0, 3], err_cnn, r'error CNN only (same scale)', -vm, vm)
         _imshow(axs[0, 4], err, r'error CNN+GP (same scale)', -vm, vm)
-        _imshow(axs[1, 4], sig, r'predictive $\sigma$ (physical)', 0,
+        _sigtitle = (r'predictive $\sigma$ (CALIBRATED, physical)'
+                     if cal is not None else r'predictive $\sigma$ (physical)')
+        _imshow(axs[1, 4], sig, _sigtitle, 0,
                 float(np.nanpercentile(sig, 99.5)), cmap='viridis')
         _imshow(axs[1, 0], relmap,
                 r'per-pixel error % ; 0 where $|\Pi|<$' + f'{args.rel_floor:g}',
@@ -285,7 +326,9 @@ def main():
         ax.hist(zz, bins=100, range=(-5, 5), density=True)
         g = np.linspace(-5, 5, 200)
         ax.plot(g, np.exp(-g * g / 2) / np.sqrt(2 * np.pi), 'k-', lw=1)
-        ax.set_title(f'z = err/sigma vs N(0,1)  (calibration)', fontsize=9)
+        ax.set_title('z = err/sigma vs N(0,1)'
+                     + ('  [sigma calibrated]' if cal is not None
+                        else '  (calibration)'), fontsize=9)
         ax.grid(alpha=0.3)
         fig.suptitle(f'{stamp}   t={tt:.2f}   {run_name}   [pred filter: {args.pred_filter}]',
                      fontsize=11)
@@ -319,7 +362,7 @@ def main():
 
     cols = ['member', 'region', 'n_pixels', 'rmse', 'r2', 'rmse_cnn',
             'r2_cnn', 'rel_median', 'rel_p90', 'cov68', 'cov95',
-            'mean_sigma']
+            'mean_sigma', 'cov68_cal', 'cov95_cal', 'mean_sigma_cal']
     with open(outdir / 'metrics_by_member.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction='ignore')
         w.writeheader()
@@ -327,14 +370,20 @@ def main():
             w.writerow({c: row.get(c, '') for c in cols})
     lines = [f'{run_name} - per-member eval CNN+residual-GP ({args.split}, '
              f'near/far at {split_D}D; coverage targets 0.68/0.95)', '']
+    if cal is not None:
+        lines.append(f'sigma calibration: {cal["mode"]} '
+                     f'lambda_global={cal["global"]:.4f} '
+                     f'region={cal["region"]}')
     lines.append(f"{'member':<14}{'region':<7}{'R2':>8}{'R2_cnn':>8}"
-                 f"{'rel_med':>9}{'cov68':>7}{'cov95':>7}{'sigma':>10}")
+                 f"{'rel_med':>9}{'cov68':>7}{'cov95':>7}{'sigma':>10}"
+                 f"{'c68cal':>8}{'c95cal':>8}")
     for row in rows:
         lines.append(f"{row['member']:<14}{row['region']:<7}{row['r2']:>8.4f}"
                      f"{row['r2_cnn']:>8.4f}"
                      f"{row.get('rel_median', float('nan')):>9.3f}"
                      f"{row['cov68']:>7.3f}{row['cov95']:>7.3f}"
-                     f"{row['mean_sigma']:>10.3e}")
+                     f"{row['mean_sigma']:>10.3e}"
+                     f"{row['cov68_cal']:>8.3f}{row['cov95_cal']:>8.3f}")
     body = '\n'.join(lines)
     (outdir / 'summary.md').write_text(body + '\n')
     print(body)
