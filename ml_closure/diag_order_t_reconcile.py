@@ -132,9 +132,11 @@ def main():
             for t in frames:
                 U = float(rd.U_snap[t])
                 om_s = rd.omega[t].astype(np.float64) * (rd.D / U)
-                pit = rd.pi[t].astype(np.float64) * (rd.D * rd.D / (U * U))
-                x, _, _, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
+                # truth === training target by REUSE (lessons-diagnostic-
+                # integrity; certified reuse==rebuild, jobs 19572816/17)
+                x, pit_t, _, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                     rd.full_frame(t)
+                pit = pit_t.numpy().astype(np.float64)
                 with torch.no_grad():
                     pip = model.predict_physical(
                         x[None], zeta[None],

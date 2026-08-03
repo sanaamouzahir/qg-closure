@@ -176,6 +176,9 @@ def main():
     members = []
     pooled_scal = {d: [] for d in DOMAIN_NAMES}      # per-frame dicts, all members
     pooled_spec = {d: [] for d in DOMAIN_NAMES}
+    pooled_win = []                  # 'train'/'val' per pooled frame (Sanaa
+    #                                  2026-08-01: report split by population)
+    t_tr_hi = _f(dc['t_train_hi'])
 
     for run_dir in dc['runs']:
         rd = RunData(run_dir, conf)
@@ -217,8 +220,12 @@ def main():
             U = float(rd.U_snap[t])
             om_s = rd.omega[t].astype(np.float64) * (rd.D / U)
             if model is None:
-                # stored rd.pi is PHYSICAL -> nondimensionalize here
-                pi_s = rd.pi[t].astype(np.float64) * (rd.D * rd.D / (U * U))
+                # TRUTH === THE TRAINING TARGET, BY REUSE (Sanaa ruling
+                # 2026-08-01, lessons-diagnostic-integrity): consume the
+                # pipeline's own y (full_frame), never rebuild it beside
+                # the pipeline. Certified reuse==rebuild on train+eval
+                # frames by diag_target_reuse_assert (cert 19572816/17).
+                pi_s = rd.full_frame(t)[1].numpy().astype(np.float64)
             else:
                 # UNITS (2026-08-01 Sanaa-caught bug): predict_physical
                 # returns Pi_hat* ALREADY NONDIM (sigma_loc was built from
@@ -251,6 +258,7 @@ def main():
                 mem_spec[d].append(spec[d])
                 pooled_scal[d].append(scal[d])
                 pooled_spec[d].append(spec[d])
+            pooled_win.append('train' if rd.times[t] < t_tr_hi else 'val')
 
         # per-member storage: per-frame scalar series + frame-mean spectra
         store[f'{rd.name}_times'] = rd.times[frames]
@@ -281,17 +289,24 @@ def main():
              "",
              f"{'domain':>10} | {'E_net':>11} {'E_pos':>11} {'E_neg':>11} | "
              f"{'Z_net':>11} {'Z_pos':>11} {'Z_neg':>11}"]
-    for d in DOMAIN_NAMES:
-        row = {}
-        for key in ('E_net', 'E_pos', 'E_neg', 'Z_net', 'Z_pos', 'Z_neg'):
-            v = np.array([s[key] for s in pooled_scal[d]])
-            row[key] = [float(v.mean()), float(v.std())]
-        summary['domains'][d] = row
-        lines.append(f"{d:>10} | "
-                     + ' '.join(f"{row[k][0]:>11.3e}" for k in
-                                ('E_net', 'E_pos', 'E_neg')) + ' | '
-                     + ' '.join(f"{row[k][0]:>11.3e}" for k in
-                                ('Z_net', 'Z_pos', 'Z_neg')))
+    win_arr = np.array(pooled_win)
+    for pop, sel in (('all', np.ones(len(win_arr), bool)),
+                     ('train', win_arr == 'train'), ('val', win_arr == 'val')):
+        blk = 'domains' if pop == 'all' else f'domains_{pop}'
+        summary[blk] = {}
+        lines.append(f"-- population: {pop.upper()} frames "
+                     f"({int(sel.sum())} of {len(win_arr)}) --")
+        for d in DOMAIN_NAMES:
+            row = {}
+            for key in ('E_net', 'E_pos', 'E_neg', 'Z_net', 'Z_pos', 'Z_neg'):
+                v = np.array([s[key] for s in pooled_scal[d]])[sel]
+                row[key] = [float(v.mean()), float(v.std())]
+            summary[blk][d] = row
+            lines.append(f"{d:>10} | "
+                         + ' '.join(f"{row[k][0]:>11.3e}" for k in
+                                    ('E_net', 'E_pos', 'E_neg')) + ' | '
+                         + ' '.join(f"{row[k][0]:>11.3e}" for k in
+                                    ('Z_net', 'Z_pos', 'Z_neg')))
     txt = '\n'.join(lines) + '\n'
     print('\n' + txt)
     (png_dir / f'{tag}.txt').write_text(txt)
