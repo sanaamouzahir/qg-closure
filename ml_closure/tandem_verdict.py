@@ -1,0 +1,261 @@
+"""tandem_verdict.py -- post-run diagnostics + provenance for the tandem
+true-closure trio (Sanaa order 2026-08-03: "once the rollouts are done,
+prepare all the diagnostics as well as a yaml file" recording filters,
+dealiasing, IC time, masking, augmented scheme, formulas, Re at compute
+time, modulation function).
+
+Inputs: the three arm outdirs written by tandem_true_closure.py
+(progress.csv + summary.json; pi_timeseries.npz where --dump-pi ran).
+
+Products in --out:
+  verdict_corr_rel.png      corr(t), rel(t), corr_k100(t), rel_k100(t),
+                            none vs raw vs ylp75  [population: rd.valid]
+  pi_diagnostics.png        Pi rms(t), enstrophy transfer <om,Pi>(t),
+                            energy transfer -<psi,Pi>(t), probe temporal
+                            spectra per region, mean shell spectrum
+  PROVENANCE.yaml           the full experiment record (see fields below)
+  summary.md                terse verdict table
+
+All Pi statistics are valid-mask population by construction (the tandem
+recorded them that way -- L001).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+ARMS = ('none', 'raw', 'ylp75')
+COLS = {'none': '0.4', 'raw': 'tab:blue', 'ylp75': 'tab:red'}
+
+
+def read_arm(d):
+    d = Path(d)
+    rows = list(csv.DictReader(open(d / 'progress.csv')))
+    out = {k: np.array([float(r[k]) for r in rows])
+           for k in rows[0]}
+    out['summary'] = json.loads((d / 'summary.json').read_text())
+    p = d / 'pi_timeseries.npz'
+    out['pi'] = np.load(p) if p.exists() else None
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--none-dir', required=True)
+    ap.add_argument('--raw-dir', required=True)
+    ap.add_argument('--ylp75-dir', required=True)
+    ap.add_argument('--run-dir', required=True,
+                    help='member dir (config.yaml, U_of_t.npz) for Re/U(t)')
+    ap.add_argument('--out', required=True)
+    args = ap.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    arms = {'none': read_arm(args.none_dir), 'raw': read_arm(args.raw_dir),
+            'ylp75': read_arm(args.ylp75_dir)}
+    S = arms['raw']['summary']
+    t0 = float(S['t_start'])
+    dt = float(S['dt'])
+
+    # ---- Re + modulation function at the IC time --------------------------
+    from omegaconf import OmegaConf
+    cfg = OmegaConf.load(Path(args.run_dir) / 'config.yaml')
+    nu = float(cfg.qg.param.nu) if 'nu' in cfg.qg.get('param', {}) else \
+        float(OmegaConf.select(cfg, 'qg.nu', default='nan'))
+    # D from the training loader is authoritative, but avoid a torch dep
+    # here: read it from the dataset manifest params if present, else cfg.
+    D = float(OmegaConf.select(cfg, 'qg.bc.obstacle_D',
+                               default=OmegaConf.select(cfg, 'qg.bc.D',
+                                                        default='nan')))
+    ut = Path(args.run_dir) / 'U_of_t.npz'
+    if ut.exists():
+        uz = np.load(ut)
+        tt, uu = uz[uz.files[0]].reshape(-1), uz[uz.files[1]].reshape(-1)
+        U0 = float(np.interp(t0, tt, uu))
+        modulation = (f'tabulated U(t) [{ut.name}], U(t0)={U0:.4f}, '
+                      f'range [{uu.min():.3f},{uu.max():.3f}]')
+    else:
+        U0 = float(OmegaConf.select(cfg, 'qg.bc.U', default=2.0))
+        modulation = f'constant inflow U={U0}'
+    Re0 = U0 * D / nu if np.isfinite(nu) and np.isfinite(D) else float('nan')
+
+    # ---- verdict figure ----------------------------------------------------
+    fig, axs = plt.subplots(2, 2, figsize=(13, 8))
+    for key, ax, ttl in ((('corr'), axs[0, 0], 'corr(omega_c, omega_bar_f)'),
+                         (('rel'), axs[0, 1], 'rel-L2'),
+                         (('corr_k100'), axs[1, 0], 'corr, k<=100'),
+                         (('rel_k100'), axs[1, 1], 'rel-L2, k<=100')):
+        for a in ARMS:
+            ax.plot(arms[a]['t'], arms[a][key], color=COLS[a], lw=1.3,
+                    label=f"{a} (final {arms[a][key][-1]:.3f})")
+        ax.set_title(ttl + '   [population: valid mask]', fontsize=10)
+        ax.set_xlabel('t'); ax.grid(alpha=0.3); ax.legend(fontsize=8)
+        if key.startswith('rel'):
+            ax.set_yscale('log')
+    fig.suptitle(f"tandem true-closure  {Path(args.run_dir).name}  "
+                 f"t0={t0:.3f}  dt={dt:g}  Re(t0)={Re0:.0f}", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(out / 'verdict_corr_rel.png', dpi=140)
+    plt.close(fig)
+
+    # ---- Pi diagnostics (raw arm's dump) -----------------------------------
+    pz = arms['raw']['pi']
+    if pz is not None:
+        scal = pz['scal']       # [t, rms_valid, omPi_valid, negpsiPi_valid]
+        probes = pz['probes']   # (T, 24)
+        preg = pz['probe_region']
+        spec = pz['spec_every10']
+        fig, axs = plt.subplots(2, 3, figsize=(17, 8))
+        for j, (ttl, ylab) in enumerate(
+                [('Pi rms (valid px)', 'rms'),
+                 ('enstrophy transfer <omega,Pi> (valid)', 'mean om*Pi'),
+                 ('energy transfer -<psi,Pi> (valid)', 'mean -psi*Pi')]):
+            axs[0, j].plot(scal[:, 0], scal[:, j + 1], lw=0.8)
+            axs[0, j].set_title(ttl, fontsize=10)
+            axs[0, j].set_xlabel('t'); axs[0, j].grid(alpha=0.3)
+        # probe temporal spectra per region
+        ax = axs[1, 0]
+        T = probes.shape[0]
+        freqs = np.fft.rfftfreq(T, d=dt)
+        St_f = 0.21 * U0 / D if np.isfinite(D) else None
+        for reg_id, col in ((0, 'tab:red'), (1, 'tab:blue'),
+                            (2, 'tab:green')):
+            sel = preg == reg_id
+            P = np.abs(np.fft.rfft(
+                probes[:, sel] - probes[:, sel].mean(0), axis=0)) ** 2
+            ax.loglog(freqs[1:], P.mean(1)[1:], color=col, lw=1.0,
+                      label=f'region {reg_id}')
+        if St_f:
+            ax.axvline(St_f, color='k', ls='--', lw=0.8,
+                       label=f'f_shed={St_f:.2f}')
+        ax.set_xlabel('f'); ax.set_title(
+            'Pi probe temporal spectra (8 probes/region, valid px)',
+            fontsize=10)
+        ax.legend(fontsize=8); ax.grid(alpha=0.3)
+        # mean spatial shell spectrum + early/late
+        ax = axs[1, 1]
+        k = np.arange(spec.shape[1])
+        nsp = spec.shape[0]
+        ax.loglog(k[1:], spec[:nsp // 5].mean(0)[1:], 'b-', lw=1,
+                  label='first 20%')
+        ax.loglog(k[1:], spec[-nsp // 5:].mean(0)[1:], 'r-', lw=1,
+                  label='last 20%')
+        ax.set_xlabel('k shell')
+        ax.set_title('Pi shell spectrum (full coarse domain FFT of the '
+                     'valid-supported field)', fontsize=9)
+        ax.legend(fontsize=8); ax.grid(alpha=0.3)
+        # cumulative transfers
+        ax = axs[1, 2]
+        ax.plot(scal[:, 0], np.cumsum(scal[:, 2]) * dt, label='int <om,Pi> dt')
+        ax.plot(scal[:, 0], np.cumsum(scal[:, 3]) * dt,
+                label='int -<psi,Pi> dt')
+        ax.set_xlabel('t'); ax.set_title('cumulative transfers', fontsize=10)
+        ax.legend(fontsize=8); ax.grid(alpha=0.3)
+        fig.suptitle(f'true closure Pi diagnostics  '
+                     f'{Path(args.run_dir).name}  [valid-mask population]',
+                     fontsize=11)
+        fig.tight_layout()
+        fig.savefig(out / 'pi_diagnostics.png', dpi=140)
+        plt.close(fig)
+
+    # ---- PROVENANCE.yaml (every field Sanaa listed, from the run itself) ---
+    prov = f"""# tandem true-closure experiment -- full provenance
+# generated by tandem_verdict.py from the runs' own summary.json/config
+member: {Path(args.run_dir).name}
+ic:
+  source: single DNS_FR full-resolution frame (fine solver restarted from it)
+  t_start: {t0}
+  frame_index: {S.get('frame', 'see summary.json')}
+  registration: step-0 corr(omega_c, G[omega_f]) asserted == 1 (passed)
+grids:
+  fine: {int(S['coarse_n']) * int(S['scale'])}^2 DNS
+  coarse: {int(S['coarse_n'])}^2 (scale {int(S['scale'])})
+  dt_both: {dt}   # SAME dt fine and coarse, lockstep -- no interpolation
+filters:
+  target_side_G: >
+    all-Gaussian production filter (make_all_gaussian_filter, byte-same
+    operator as the training-target build): gaussian alpha={S['alpha']}
+    fine-cells o gaussian delta_LES={S['delta_les']} coarse-cells
+    (= {int(float(S['delta_les']) * S['scale'])} fine cells) o avg-pool
+    x{int(S['scale'])}; sharp spectral cutoff DISABLED (P2 variant).
+  arm_none: no injection (chaotic-divergence baseline)
+  arm_raw: Pi_raw injected, valid-mask zeroed, NO further filter
+  arm_ylp75: >
+    valid-mask zero THEN ky-taper 0.70-0.80 k_Nyq (= shells 179-205 at
+    512^2) via eval_cnn.ylp75_taper -- the training target's exact
+    preprocessing, same order of operations.
+dealiasing:
+  fine_jacobian: dealiased ON THE FINE GRID (solver_f.derivative.dealias)
+    BEFORE filtering  # the ruled order: filter(dealias_f(J_f))
+  coarse_jacobian: coarse solver's OWN dealias on its own discrete
+    jacobian_pq (advective-free flux form identical to the solver step)
+  injection: Pi rides the coarse operator's source sum -> passes through
+    the coarse solver's standard dealias inside step() (pre-dealias patch)
+masking:
+  population: training valid mask rd.valid (m^2 = m indicator), from the
+    training pipeline's own RunData  # L001 + L004
+  applied_to: [injected Pi (both arms, zeroed outside), corr/rel metrics,
+    all Pi statistics (rms, transfers, probes)]
+  rationale: mask excludes numerically corrupted zones (sponge/Brinkman);
+    the coarse solver must not be forced there and no metric may read there
+augmented_scheme: >
+  AB2CN2 IMEX; Pi enters the EXPLICIT (AB2) arm as a physical source patched
+  into the operator source sum, evaluated fresh EVERY step at the fine
+  trajectory. Separate AB(2) caches per solver (module-singleton trap);
+  first step = forward Euler via AB cache level-1 degradation.
+formulas:
+  closure: "Pi_raw = G[dealias_f(J_f(omega_f, psi_f))] -
+    dealias_c(J_c(G[omega_f], inv_lap(G[omega_f])))"
+  corr: "corr(t) = <om_c, om_bar>_valid / (||om_c||_valid ||om_bar||_valid)"
+  rel: "rel(t) = ||om_c - om_bar||_valid / ||om_bar||_valid"
+  k100_companions: same, both fields low-passed at k<=100 first (separates
+    large-scale tracking from the dealias band shock)
+  pi_rms: "sqrt(mean(Pi^2 | valid))"
+  enstrophy_transfer: "<om,Pi> = mean(om_c * Pi | valid)  per step"
+  energy_transfer: "-<psi,Pi> = mean(-psi_c * Pi | valid)  per step"
+regime_at_t0:
+  U_t0: {U0}
+  D: {D}
+  nu: {nu}
+  Re_t0: {Re0:.1f}   # Re = U(t0) * D / nu, evaluated AT the IC time
+  T_shed: {S['T_shed']}   # D / (0.21 * U_mid)
+  run_length_periods: {S['periods']}
+modulation_function: {modulation}
+results:
+"""
+    for a in ARMS:
+        sa = arms[a]['summary']
+        prov += (f"  {a}: {{final_corr: {sa['final_corr']:.4f}, "
+                 f"final_rel: {sa['final_rel']:.4e}, "
+                 f"final_corr_k100: {arms[a]['corr_k100'][-1]:.4f}}}\n")
+    (out / 'PROVENANCE.yaml').write_text(prov)
+
+    lines = [f"tandem verdict  {Path(args.run_dir).name}  t0={t0:.3f}  "
+             f"Re(t0)={Re0:.0f}",
+             f"{'arm':<8}{'corr':>8}{'rel':>10}{'corr_k100':>11}"
+             f"{'rel_k100':>10}"]
+    for a in ARMS:
+        lines.append(f"{a:<8}{arms[a]['corr'][-1]:>8.4f}"
+                     f"{arms[a]['rel'][-1]:>10.3e}"
+                     f"{arms[a]['corr_k100'][-1]:>11.4f}"
+                     f"{arms[a]['rel_k100'][-1]:>10.3e}")
+    body = '\n'.join(lines)
+    (out / 'summary.md').write_text(body + '\n')
+    print(body)
+    print(f'[verdict] -> {out}')
+
+
+if __name__ == '__main__':
+    main()
