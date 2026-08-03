@@ -346,6 +346,15 @@ results:
         prov += (f"  {a}: {{final_corr: {sa['final_corr']:.4f}, "
                  f"final_rel: {sa['final_rel']:.4e}, "
                  f"final_corr_k100: {arms[a]['corr_k100'][-1]:.4f}}}\n")
+    bc_ = S.get('band_convention')
+    if bc_:
+        prov += ("band_convention:  # SS0 constants, code-derived + locked "
+                 "rules (Sanaa 2026-08-03)\n")
+        for kk, vv in bc_.items():
+            prov += f"  {kk}: {vv}\n"
+        prov += ("  rule: dealias at pseudospectral product formation only; "
+                 "never on assembled fields (truth, Pi at injection, "
+                 "state)\n")
     prov += "decorrelation:\n"
     for name, d in dec_tbl.items():
         prov += (f"  {name}: {{t_dec_096: {d[0.96]:.3f}, "
