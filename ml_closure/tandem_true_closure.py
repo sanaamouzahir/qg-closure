@@ -1,0 +1,244 @@
+"""tandem_true_closure.py -- ORDER R2b (Sanaa design 2026-08-03): co-running
+fine DNS + coarse solver with the EXACT closure computed on the fly and
+injected every step. No storage cadence, no time interpolation.
+
+Per step (fine and coarse in lockstep, SAME dt):
+  1. step the FINE solver (its own AB2 cache);
+  2. omega_bar = G[omega_fine]  with G = the PRODUCTION all-Gaussian filter
+     (make_all_gaussian_filter REUSED from compute_pi_ff_gaussian_rebuild --
+     alpha=1.5, delta_les=2.0, avg-pool, sharp cutoff disabled: byte-the-same
+     operator as the training-target build);
+  3. J_f = fine dealias(jacobian_pq(fine state))     [dealiased ON THE FINE
+     GRID, then filtered -- the order ruled long ago];
+  4. J_c = coarse dealias(jacobian_pq(temp coarse state built from
+     omega_bar)) -- the COARSE SOLVER'S OWN discrete Jacobian on its own
+     grid, dealiased its way (the classic silent bug avoided);
+  5. Pi_raw = G[J_f] - J_c   (physical, coarse grid, at the FINE trajectory);
+  6. arm 'raw':   inject Pi_raw                     (pipeline verification --
+                  should track filtered DNS at discretization-error level);
+     arm 'ylp75': valid-mask zero THEN ky-taper 0.70-0.80 kNyq (the training
+                  target's preprocessing, Sanaa order of ops) -- measures
+                  what the preprocessing costs dynamically;
+     arm 'none':  no injection (chaotic-divergence baseline);
+  7. the injection is a PATCH on the coarse operator: it rides the solver's
+     own source sum -> coarse dealias -> AB2 exactly like any explicit
+     source. First step: AB(2) cache degrades to level-1 [1] = forward
+     Euler (Sanaa-approved seeding).
+
+AB2 CACHE ISOLATION (tandem-critical): qg.solver.qg.AB2 is a MODULE-LEVEL
+singleton; two solvers stepping in turn would interleave their source
+histories through the shared cache. Each solver gets its own AB(2), swapped
+in around its step() call.
+
+Metrics: corr + rel-L2 (omega_coarse vs omega_bar) on rd.valid, every
+--metric-every steps; step-0 correlation asserted == 1 (registration).
+--dump-pi appends Pi_raw (float32, coarse grid) EVERY step -> temporal
+spectrum of the true closure (storage-cadence design input).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--run-dir', required=True)
+    ap.add_argument('--ckpt', required=True,
+                    help='conf source (variant/valid mask); model not used')
+    ap.add_argument('--arm', required=True, choices=['none', 'raw', 'ylp75'])
+    ap.add_argument('--t0', type=float, default=45.0)
+    ap.add_argument('--periods', type=float, default=3.0,
+                    help='run length in shedding periods T=D/(St*U_mid), St=0.21')
+    ap.add_argument('--coarse-n', type=int, default=512)
+    ap.add_argument('--metric-every', type=int, default=100)
+    ap.add_argument('--dump-pi', action='store_true')
+    ap.add_argument('--outdir', required=True)
+    args = ap.parse_args()
+    outdir = Path(args.outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    from omegaconf import OmegaConf
+    cfgp = Path(args.run_dir) / 'config.yaml'
+    cfg = OmegaConf.load(cfgp)
+    # inlet table repoint (same rule as rollout_piff, 0cb06af)
+    try:
+        tbl = cfg.qg.bc.get('inlet_table', None)
+    except Exception:
+        tbl = None
+    if tbl is not None and not Path(str(tbl)).exists():
+        local_tbl = Path(args.run_dir) / 'U_of_t.npz'
+        if not local_tbl.exists():
+            sys.exit(f'inlet_table {tbl} missing, no {local_tbl}')
+        cfg.qg.bc.inlet_table = str(local_tbl)
+
+    import qg.solver.qg as qgmod
+    from qg.solver.qg import QG
+    from qg.solver.integrator.imex import AB
+    from qg.solver.opt.basis import to_physical, to_spectral
+    from qg.solver.opt.operator.jacobian import jacobian_pq
+    from qg._output.filter import LESFilter
+    from compute_pi_ff_gaussian_rebuild import make_all_gaussian_filter
+    from dataset_piff import RunData
+    from eval_cnn import ylp75_taper
+
+    cfg_f = OmegaConf.merge(cfg)
+    cfg_c = OmegaConf.merge(cfg)
+    Nf = int(cfg.qg.grid.Nx)
+    cfg_c.qg.grid.Nx = args.coarse_n
+    cfg_c.qg.grid.Ny = args.coarse_n
+    scale = Nf // args.coarse_n
+    solver_f = QG(cfg_f.qg)
+    solver_c = QG(cfg_c.qg)
+    dt = float(solver_f.dt)
+    assert abs(dt - float(solver_c.dt)) < 1e-15, 'fine/coarse dt must match'
+    ab_f, ab_c = AB(2), AB(2)      # ISOLATED caches (module singleton trap)
+
+    # conf/valid mask via the training loader (truth === training pipeline)
+    ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
+    ck['conf'].setdefault('data', {})['dealias_correct_pi'] = True
+    rd = RunData(args.run_dir, ck['conf'])
+    if (rd.Ny, rd.Nx) != (args.coarse_n, args.coarse_n):
+        sys.exit(f'dataset coarse {rd.Ny} != --coarse-n {args.coarse_n}')
+    dev = solver_f.grid.device
+    valid_t = torch.from_numpy(rd.valid).to(dev)
+
+    # production filter, literally the build's operator
+    meta_alpha, meta_dles = 1.5, 2.0    # variant meta (gaussian_jonly_ylp75)
+    filt = make_all_gaussian_filter(LESFilter, solver_f.grid,
+                                    solver_f.derivative, scale,
+                                    meta_alpha, meta_dles)
+
+    # fine IC: full-res omega at the stored frame nearest t0
+    om_fr = np.load(Path(args.run_dir) / 'DNS_FR_omega.npy', mmap_mode='r')
+    t_fr = np.load(Path(args.run_dir) / 'DNS_FR_times.npy')
+    i0 = int(np.argmin(np.abs(t_fr - args.t0)))
+    t_start = float(t_fr[i0])
+    om0 = np.array(om_fr[i0], dtype=np.float64)
+    if om0.ndim == 3:
+        om0 = om0[0]
+    print(f'[tandem] IC: DNS_FR frame {i0} t={t_start:.4f} '
+          f'(requested {args.t0}); dt={dt:g}; scale={scale}', flush=True)
+
+    state_f = solver_f.init()
+    state_f.qh = to_spectral(torch.from_numpy(om0)[None].to(dev))
+    state_f.update_uv()
+    state_c = solver_c.init()
+
+    def filter_field(ph_fine):
+        """physical fine (B,H,W) -> physical coarse (B,h,w) via G."""
+        return filt.from_physical(ph_fine, output='physical')
+
+    om_bar0 = filter_field(to_physical(state_f.qh))
+    state_c.qh = to_spectral(om_bar0)
+    state_c.update_uv()
+    for st in (state_f, state_c):
+        st.t = t_start
+
+    # temp coarse state for J_c(omega_bar) evaluation
+    state_tmp = solver_c.init()
+
+    # injection patch: current Pi (spectral, coarse), refreshed pre-step
+    cur = {'pih': None}
+    if args.arm != 'none':
+        solver_c.operator.patch_list.insert(
+            0, lambda op, st: cur['pih'])
+
+    U_mid = 2.0
+    D = float(rd.D)
+    T_shed = D / (0.21 * U_mid)
+    n_steps = int(round(args.periods * T_shed / dt))
+    print(f'[tandem] arm={args.arm}: {n_steps} steps '
+          f'({args.periods} shedding periods, T_shed={T_shed:.3f})', flush=True)
+
+    pi_dump = None
+    if args.dump_pi:
+        pi_dump = np.lib.format.open_memmap(
+            outdir / 'pi_series_f32.npy', mode='w+', dtype=np.float32,
+            shape=(n_steps, args.coarse_n, args.coarse_n))
+
+    rows = []
+    t_wall = time.time()
+    vsum = int(rd.valid.sum())
+    for it in range(n_steps):
+        # ---- exact closure at the FINE trajectory ------------------------ #
+        om_bar = filter_field(to_physical(state_f.qh))
+        if args.arm != 'none' or args.dump_pi or it % args.metric_every == 0:
+            J_f = solver_f.derivative.dealias(
+                jacobian_pq(solver_f.operator, state_f))
+            Jf_bar = filter_field(to_physical(J_f))
+            state_tmp.qh = to_spectral(om_bar)
+            state_tmp.update_uv()
+            J_c = solver_c.derivative.dealias(
+                jacobian_pq(solver_c.operator, state_tmp))
+            pi_raw = Jf_bar - to_physical(J_c)
+            if pi_dump is not None:
+                pi_dump[it] = pi_raw[0].detach().cpu().numpy().astype(np.float32)
+            if args.arm == 'raw':
+                pi_inj = pi_raw
+            elif args.arm == 'ylp75':
+                z = torch.where(valid_t, pi_raw[0],
+                                torch.zeros_like(pi_raw[0]))
+                z = torch.from_numpy(
+                    ylp75_taper(z.detach().cpu().numpy().astype(np.float64))
+                ).to(dev, pi_raw.dtype)[None]
+                pi_inj = z
+            else:
+                pi_inj = None
+            if pi_inj is not None:
+                cur['pih'] = to_spectral(pi_inj)
+        # ---- metrics (BEFORE stepping: it=0 row must be the IC) ---------- #
+        if it % args.metric_every == 0:
+            a = to_physical(state_c.qh)[0][valid_t].double()
+            b = om_bar[0][valid_t].double()
+            corr = float((a * b).sum() /
+                         (a.norm() * b.norm()).clamp_min(1e-30))
+            rel = float((a - b).norm() / b.norm().clamp_min(1e-30))
+            rows.append(dict(step=it, t=float(state_f.t), corr=corr, rel=rel,
+                             pi_rms=float(pi_raw[0][valid_t].double().pow(2)
+                                          .mean().sqrt())
+                             if args.arm != 'none' or it % args.metric_every == 0
+                             else float('nan')))
+            if it == 0:
+                assert corr > 0.999999, f'IC correlation {corr} != 1'
+                print(f'[tandem] IC correlation = {corr:.9f} OK', flush=True)
+            if it % (args.metric_every * 10) == 0:
+                print(f'[tandem] step {it}/{n_steps} t={float(state_f.t):.3f} '
+                      f'corr={corr:.4f} rel={rel:.3e} '
+                      f'({(time.time()-t_wall):.0f}s)', flush=True)
+        # ---- lockstep, isolated AB caches -------------------------------- #
+        qgmod.AB2 = ab_f
+        solver_f.step(state_f)
+        qgmod.AB2 = ab_c
+        solver_c.step(state_c)
+        if not torch.isfinite(state_c.qh).all() or \
+           not torch.isfinite(state_f.qh).all():
+            print(f'[tandem] NON-FINITE at step {it} -- aborting', flush=True)
+            break
+
+    with open(outdir / 'progress.csv', 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        w.writeheader()
+        w.writerows(rows)
+    meta = dict(arm=args.arm, run_dir=str(args.run_dir), t_start=t_start,
+                dt=dt, n_steps=n_steps, scale=scale, alpha=meta_alpha,
+                delta_les=meta_dles, periods=args.periods,
+                coarse_n=args.coarse_n, T_shed=T_shed,
+                final_corr=rows[-1]['corr'], final_rel=rows[-1]['rel'])
+    (outdir / 'summary.json').write_text(json.dumps(meta, indent=1))
+    print(f"[tandem] done: final corr={rows[-1]['corr']:.4f} "
+          f"rel={rows[-1]['rel']:.3e} -> {outdir}", flush=True)
+
+
+if __name__ == '__main__':
+    main()
