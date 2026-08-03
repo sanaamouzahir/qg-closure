@@ -276,6 +276,24 @@ def main():
                   'forces skipped (momentum-deficit C_D still available)',
                   flush=True)
         dA = float(rd.dx) * float(rd.dy)
+        # TOTAL velocity = rotational (update_uv/Biot-Savart, zero-mean) +
+        # U_inf(t) x_hat (K&S Eq. 12). Diagnosed 2026-08-03: stored u had
+        # global mean 1e-18 -> the free stream is NOT in state.uh; forces
+        # on the rotational part alone gave |C_D| ~ 3200 (= chi integral
+        # of -U_inf). Table-interp keeps modulated members correct.
+        _ut = Path(args.run_dir) / 'U_of_t.npz'
+        if _ut.exists():
+            _uz = np.load(_ut)
+            _ks = list(_uz.files)
+            _tk = next((k for k in _ks if k.lower() in ('t', 'times', 'time')),
+                       _ks[0])
+            _ukk = next((k for k in _ks if k.lower() in ('u', 'u_of_t')),
+                        _ks[1 if _ks[0] == _tk else 0])
+            _utab = (_uz[_tk].reshape(-1), _uz[_ukk].reshape(-1))
+        else:
+            _uv = float(OmegaConf.select(cfg, 'qg.bc.inlet_velocity',
+                                         default=2.0))
+            _utab = (np.array([0.0, 1e9]), np.array([_uv, _uv]))
         stats = {tag: dict(
             s_om=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
             s_om2=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
@@ -293,7 +311,8 @@ def main():
 
         def stats_step(tag, om2d, st):
             a = stats[tag]
-            u2d = to_physical(st.uh)[0].double()
+            U_inf = float(np.interp(float(state_f.t), _utab[0], _utab[1]))
+            u2d = to_physical(st.uh)[0].double() + U_inf
             v2d = to_physical(st.vh)[0].double()
             om2d = om2d.double()
             a['s_om'] += om2d; a['s_om2'] += om2d * om2d
@@ -309,7 +328,8 @@ def main():
                 a['forces'].append([
                     float(state_f.t),
                     float((chi_c * (u2d - us_x)).sum() * dA / eta_pen),
-                    float((chi_c * (v2d - us_y)).sum() * dA / eta_pen)])
+                    float((chi_c * (v2d - us_y)).sum() * dA / eta_pen),
+                    U_inf])
 
     rows = []
     t_wall = time.time()
@@ -351,12 +371,12 @@ def main():
                 # The coarse-side eval must not see our own injection
                 # patch -- zero it for the call.
                 Sf = solver_f.operator.source(state_f)
-                if solver_f.operator.split_patch_list:
+                if getattr(solver_f.operator, 'split_patch_list', None):
                     Sf = Sf + solver_f.operator.split_source(state_f)
                 _save = cur['pih']
                 cur['pih'] = torch.zeros_like(state_tmp.qh)
                 Sc = solver_c.operator.source(state_tmp)
-                if solver_c.operator.split_patch_list:
+                if getattr(solver_c.operator, 'split_patch_list', None):
                     Sc = Sc + solver_c.operator.split_source(state_tmp)
                 cur['pih'] = _save
                 defect = filter_field(to_physical(Sf)) - to_physical(Sc)
