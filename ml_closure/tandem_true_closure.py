@@ -217,8 +217,10 @@ def main():
     # ---- SS0 constants + SS8 startup asserts (code-derived) -------------
     _sp1 = torch.ones_like(to_spectral(om_bar0))
     _spd = solver_c.derivative.dealias(_sp1)
+    # spectral layout is rfft2: (Ny, Nx//2+1) -- build the matching k-grid
     _kyc0 = torch.fft.fftfreq(args.coarse_n, device=dev) * args.coarse_n
-    _kmag0 = torch.sqrt(_kyc0[:, None] ** 2 + _kyc0[None, :] ** 2)
+    _kxc0 = torch.fft.rfftfreq(args.coarse_n, device=dev) * args.coarse_n
+    _kmag0 = torch.sqrt(_kyc0[:, None] ** 2 + _kxc0[None, :] ** 2)
     k_dealias = float(_kmag0[(_spd[0].abs() > 0.5)].max())
     k_nyq = args.coarse_n // 2
     _tsp = torch.abs(to_spectral(om_bar0)[0])
