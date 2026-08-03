@@ -72,22 +72,28 @@ def main():
     # ---- Re + modulation function at the IC time --------------------------
     from omegaconf import OmegaConf
     cfg = OmegaConf.load(Path(args.run_dir) / 'config.yaml')
-    nu = float(cfg.qg.param.nu) if 'nu' in cfg.qg.get('param', {}) else \
-        float(OmegaConf.select(cfg, 'qg.nu', default='nan'))
-    # D from the training loader is authoritative, but avoid a torch dep
-    # here: read it from the dataset manifest params if present, else cfg.
-    D = float(OmegaConf.select(cfg, 'qg.bc.obstacle_D',
-                               default=OmegaConf.select(cfg, 'qg.bc.D',
-                                                        default='nan')))
+    nu = float(OmegaConf.select(
+        cfg, 'qg.grid.nu',
+        default=OmegaConf.select(cfg, 'qg.param.nu', default=float('nan'))))
+    # D exactly as the run itself defined it: summary.json records
+    # T_shed = D / (0.21 * U_mid) with U_mid = 2.0 (tandem_true_closure)
+    D = 0.21 * 2.0 * float(S['T_shed'])
     ut = Path(args.run_dir) / 'U_of_t.npz'
     if ut.exists():
         uz = np.load(ut)
-        tt, uu = uz[uz.files[0]].reshape(-1), uz[uz.files[1]].reshape(-1)
+        keys = list(uz.files)
+        tk = next((k for k in keys if k.lower() in ('t', 'times', 'time')),
+                  keys[0])
+        uk = next((k for k in keys if k.lower() in ('u', 'u_of_t', 'vel')),
+                  keys[1 if keys[0] == tk else 0])
+        tt, uu = uz[tk].reshape(-1), uz[uk].reshape(-1)
         U0 = float(np.interp(t0, tt, uu))
-        modulation = (f'tabulated U(t) [{ut.name}], U(t0)={U0:.4f}, '
+        modulation = (f'tabulated U(t) [{ut.name}, keys {tk}/{uk}], '
+                      f'U(t0)={U0:.4f}, '
                       f'range [{uu.min():.3f},{uu.max():.3f}]')
     else:
-        U0 = float(OmegaConf.select(cfg, 'qg.bc.U', default=2.0))
+        U0 = float(OmegaConf.select(cfg, 'qg.bc.inlet_velocity',
+                                    default=2.0))
         modulation = f'constant inflow U={U0}'
     Re0 = U0 * D / nu if np.isfinite(nu) and np.isfinite(D) else float('nan')
 
