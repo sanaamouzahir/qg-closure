@@ -250,7 +250,7 @@ def main():
     plt.close(fig)
 
     dec_tbl = {}
-    for name, (tv, cv) in curves.items():
+    for name, (tv, cv, _rv) in curves.items():
         dec_tbl[name] = {thr: t_dec(tv - tv[0], cv, thr)
                          for thr in (0.96, 0.5)}
     theory = ''
