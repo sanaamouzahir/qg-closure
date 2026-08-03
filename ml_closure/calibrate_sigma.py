@@ -212,6 +212,25 @@ def main():
     AY = np.concatenate(pool_ay)
     RG = np.concatenate(pool_reg)   # 1 near, 2 far, 3 wake(overrides)
 
+    # persist the pooled subsample -- every later calibration question
+    # (rank corr, isotonic, input-conditional) answerable OFFLINE
+    np.savez_compressed(outdir / 'pooled_sample.npz',
+                        z=Z, sigma=SG, abs_y=AY, region=RG)
+
+    def spearman(a, b):
+        ra = np.argsort(np.argsort(a)).astype(np.float64)
+        rb = np.argsort(np.argsort(b)).astype(np.float64)
+        ra -= ra.mean(); rb -= rb.mean()
+        return float((ra * rb).sum() /
+                     max(np.sqrt((ra * ra).sum() * (rb * rb).sum()), 1e-30))
+
+    # sigma-vs-|error| rank correlation per region (does sigma RANK risk?)
+    abs_err = np.abs(Z) * SG
+    srank = {'all': spearman(SG, abs_err)}
+    for code, key in ((1, 'near'), (2, 'far'), (3, 'wake')):
+        sel = RG == code
+        srank[key] = spearman(SG[sel], abs_err[sel]) if sel.any() else np.nan
+
     # ---- ladder fits (pooled over members = one calibration per ckpt) ----
     # exact global fit from the sums (not the subsample)
     tot_sz2 = sum(sums[(m, 'all')]['sz2'] for m in {k[0] for k in sums})
@@ -341,6 +360,8 @@ def main():
              f'N={tot_n})',
              f'lambda_global={lam_global:.4f}  mean_z2_raw='
              f'{tot_sz2 / max(tot_n, 1):.4f}',
+             'spearman(sigma, |err|): ' + '  '.join(
+                 f'{k}={v:.3f}' for k, v in srank.items()),
              'lambda_region: ' + '  '.join(
                  f'{k}={v:.4f}' for k, v in lam_region.items()),
              f'cov68 raw {cov_raw[1]:.3f} -> global {cov_glob[1]:.3f} '
