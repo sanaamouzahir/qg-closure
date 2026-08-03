@@ -118,6 +118,11 @@ def main():
     filt = make_all_gaussian_filter(LESFilter, solver_f.grid,
                                     solver_f.derivative, scale,
                                     meta_alpha, meta_dles)
+    # device hygiene: some grid spectra tensors materialize on CPU (smoke
+    # 1832733 device-mismatch) -- pin every filter internal to the solver
+    # device once
+    for _attr in ('_gaussian', '_cutoff_x', '_cutoff_y'):
+        setattr(filt, _attr, getattr(filt, _attr).to(dev))
 
     # fine IC: full-res omega at the stored frame nearest t0
     om_fr = np.load(Path(args.run_dir) / 'DNS_FR_omega.npy', mmap_mode='r')
