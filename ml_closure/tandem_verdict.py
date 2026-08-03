@@ -37,7 +37,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 ARMS = ('none', 'raw', 'ylp75')
-COLS = {'none': '0.4', 'raw': 'tab:blue', 'ylp75': 'tab:red'}
+COLS = {'none': '0.4', 'raw': 'tab:blue', 'ylp75': 'tab:red',
+        'pres': 'tab:green'}
 
 
 def read_arm(d):
@@ -58,6 +59,9 @@ def main():
     ap.add_argument('--ylp75-dir', required=True)
     ap.add_argument('--run-dir', required=True,
                     help='member dir (config.yaml, U_of_t.npz) for Re/U(t)')
+    ap.add_argument('--pres-dir', default=None,
+                    help='optional Pi+P_res arm outdir (full explicit-'
+                         'source defect) -- ledger item (b) attribution')
     ap.add_argument('--twin-dir', default=None,
                     help='tandem_twin.py outdir -- intrinsic predictability '
                          'overlay; decorrelation times reported as fraction '
@@ -72,6 +76,9 @@ def main():
 
     arms = {'none': read_arm(args.none_dir), 'raw': read_arm(args.raw_dir),
             'ylp75': read_arm(args.ylp75_dir)}
+    if args.pres_dir:
+        arms['pres'] = read_arm(args.pres_dir)
+    arm_names = tuple(arms.keys())
     S = arms['raw']['summary']
     t0 = float(S['t_start'])
     dt = float(S['dt'])
@@ -110,7 +117,7 @@ def main():
                          (('rel'), axs[0, 1], 'rel-L2'),
                          (('corr_k100'), axs[1, 0], 'corr, k<=100'),
                          (('rel_k100'), axs[1, 1], 'rel-L2, k<=100')):
-        for a in ARMS:
+        for a in arm_names:
             ax.plot(arms[a]['t'], arms[a][key], color=COLS[a], lw=1.3,
                     label=f"{a} (final {arms[a][key][-1]:.3f})")
         ax.set_title(ttl + '   [population: valid mask]', fontsize=10)
@@ -215,7 +222,7 @@ def main():
 
     fig, (axA, axB) = plt.subplots(1, 2, figsize=(13, 4.8))
     curves = {a: (arms[a]['t'], arms[a]['corr'], arms[a]['rel'])
-              for a in ARMS}
+              for a in arm_names}
     if twin is not None:
         curves['twin'] = (twin['t'], twin['corr'], twin['rel'])
     lam = {}
@@ -328,7 +335,7 @@ regime_at_t0:
 modulation_function: {modulation}
 results:
 """
-    for a in ARMS:
+    for a in arm_names:
         sa = arms[a]['summary']
         prov += (f"  {a}: {{final_corr: {sa['final_corr']:.4f}, "
                  f"final_rel: {sa['final_rel']:.4e}, "
@@ -342,7 +349,7 @@ results:
         ti = dec_tbl['twin']
         prov += ("intrinsic_normalization:  # fraction of the twin horizon "
                  "(Ross-style)\n")
-        for a in ARMS:
+        for a in arm_names:
             f96 = dec_tbl[a][0.96] / ti[0.96] if ti[0.96] else float('nan')
             f50 = dec_tbl[a][0.5] / ti[0.5] if ti[0.5] else float('nan')
             prov += f"  {a}: {{frac_096: {f96:.2f}, frac_05: {f50:.2f}}}\n"
@@ -356,7 +363,7 @@ results:
              f"Re(t0)={Re0:.0f}",
              f"{'arm':<8}{'corr':>8}{'rel':>10}{'corr_k100':>11}"
              f"{'rel_k100':>10}{'tdec96':>8}{'tdec50':>8}{'sigma':>8}"]
-    for a in ARMS + (('twin',) if twin is not None else ()):
+    for a in arm_names + (('twin',) if twin is not None else ()):
         src = twin if a == 'twin' else arms[a]
         lines.append(f"{a:<8}{src['corr'][-1]:>8.4f}"
                      f"{src['rel'][-1]:>10.3e}"

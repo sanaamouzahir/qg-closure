@@ -56,7 +56,15 @@ def main():
     ap.add_argument('--run-dir', required=True)
     ap.add_argument('--ckpt', required=True,
                     help='conf source (variant/valid mask); model not used')
-    ap.add_argument('--arm', required=True, choices=['none', 'raw', 'ylp75'])
+    ap.add_argument('--arm', required=True,
+                    choices=['none', 'raw', 'ylp75', 'pres'],
+                    help="pres (Sanaa 2026-08-03 decomposition): inject the "
+                         "FULL explicit defect G[S_f] - S_c(omega_bar) with "
+                         "S = dealias(BC + Brinkman + J) -- by linearity "
+                         "exactly Pi + P_res where P_res is the penalty+"
+                         "sponge COMMUTATION residual (G and chi don't "
+                         "commute). Gap raw->pres attributes ledger item "
+                         "(b); gap pres->twin bounds (c)+state-band.")
     ap.add_argument('--t0', type=float, default=45.0)
     ap.add_argument('--periods', type=float, default=3.0,
                     help='run length in shedding periods T=D/(St*U_mid), St=0.21')
@@ -336,7 +344,29 @@ def main():
                         kmagc.ravel(), weights=ph2.ravel(),
                         minlength=args.coarse_n)[:args.coarse_n]
                         .astype(np.float32))
-            if args.arm == 'raw':
+            if args.arm == 'pres':
+                # full explicit-source defect at the fine trajectory:
+                # G[dealias_f(BC_f + Br_f + J_f)] - dealias_c(BC_c + Br_c
+                # + J_c)(omega_bar) = Pi + P_res (linearity of dealias).
+                # The coarse-side eval must not see our own injection
+                # patch -- zero it for the call.
+                Sf = solver_f.operator.source(state_f)
+                if solver_f.operator.split_patch_list:
+                    Sf = Sf + solver_f.operator.split_source(state_f)
+                _save = cur['pih']
+                cur['pih'] = torch.zeros_like(state_tmp.qh)
+                Sc = solver_c.operator.source(state_tmp)
+                if solver_c.operator.split_patch_list:
+                    Sc = Sc + solver_c.operator.split_source(state_tmp)
+                cur['pih'] = _save
+                defect = filter_field(to_physical(Sf)) - to_physical(Sc)
+                # same valid-mask ruling as raw: the sponge-region part of
+                # P_res is excluded BY DESIGN (mask = corrupted zones; the
+                # Brinkman ring's outer, valid part is retained)
+                pi_inj = torch.where(valid_t, defect[0],
+                                     torch.zeros_like(defect[0]))[None]
+                pi_raw = defect            # probes/rms record the injected
+            elif args.arm == 'raw':
                 # VALID-mask ruling (Sanaa 2026-08-03): the mask exists to
                 # exclude numerically corrupted zones from BOTH inputs and
                 # closure fields -- the raw arm zeroes outside valid exactly
