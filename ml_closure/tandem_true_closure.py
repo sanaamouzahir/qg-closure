@@ -248,7 +248,26 @@ def main():
             corr = float((a * b).sum() /
                          (a.norm() * b.norm()).clamp_min(1e-30))
             rel = float((a - b).norm() / b.norm().clamp_min(1e-30))
+            # LOW-PASS companion (k<=100): omega rel-L2 is enstrophy-
+            # weighted (high-k heavy); the coarse dealias kills k>241
+            # content the filtered DNS keeps, so the raw metric can read a
+            # one-time band shock as trajectory error. k<=100 separates
+            # large-scale tracking from band damping (2026-08-03 smoke).
+            if it == 0:
+                _kyl = torch.fft.fftfreq(args.coarse_n,
+                                         device=dev) * args.coarse_n
+                _lpmask = (torch.sqrt(_kyl[:, None] ** 2 +
+                                      _kyl[None, :] ** 2) <= 100.0)
+            def _lp(f2d):
+                return torch.fft.ifft2(
+                    torch.fft.fft2(f2d) * _lpmask).real
+            al = _lp(to_physical(state_c.qh)[0])[valid_t].double()
+            bl = _lp(om_bar[0])[valid_t].double()
+            corr_lp = float((al * bl).sum() /
+                            (al.norm() * bl.norm()).clamp_min(1e-30))
+            rel_lp = float((al - bl).norm() / bl.norm().clamp_min(1e-30))
             rows.append(dict(step=it, t=float(state_f.t), corr=corr, rel=rel,
+                             corr_k100=corr_lp, rel_k100=rel_lp,
                              pi_rms=float(pi_raw[0][valid_t].double().pow(2)
                                           .mean().sqrt())
                              if args.arm != 'none' or it % args.metric_every == 0
@@ -259,6 +278,7 @@ def main():
             if it % (args.metric_every * 10) == 0:
                 print(f'[tandem] step {it}/{n_steps} t={float(state_f.t):.3f} '
                       f'corr={corr:.4f} rel={rel:.3e} '
+                      f'corr_k100={corr_lp:.4f} rel_k100={rel_lp:.3e} '
                       f'({(time.time()-t_wall):.0f}s)', flush=True)
         # ---- lockstep, isolated AB caches -------------------------------- #
         qgmod.AB2 = ab_f
