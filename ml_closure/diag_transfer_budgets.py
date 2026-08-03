@@ -217,13 +217,21 @@ def main():
             U = float(rd.U_snap[t])
             om_s = rd.omega[t].astype(np.float64) * (rd.D / U)
             if model is None:
-                pi_phys = rd.pi[t].astype(np.float64)
+                # stored rd.pi is PHYSICAL -> nondimensionalize here
+                pi_s = rd.pi[t].astype(np.float64) * (rd.D * rd.D / (U * U))
             else:
+                # UNITS (2026-08-01 Sanaa-caught bug): predict_physical
+                # returns Pi_hat* ALREADY NONDIM (sigma_loc was built from
+                # nondim crop targets). Applying D^2/U^2 again suppressed
+                # the prediction by c_t = D^2/U(t)^2 (~0.4 at U=2) and
+                # manufactured the entire "transfer deficit" + the fake
+                # coherence drop (c_t varies per frame in pooled spectra).
+                # The model output is used AS-IS.
                 import torch
                 x, _, _, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                     rd.full_frame(t)
                 with torch.no_grad():
-                    pi_phys = model.predict_physical(
+                    pi_s = model.predict_physical(
                         x[None], zeta[None],
                         zeta_dot[None] if model.use_zeta_dot else None,
                         lap_pl[None] if getattr(model, 'use_lap_input', False) else None,
@@ -232,9 +240,8 @@ def main():
                         sigc_pl[None] if sigc_pl is not None else None
                     )[0].numpy().astype(np.float64)
                 if kcut_mask is not None:
-                    pi_phys = np.fft.ifft2(
-                        np.fft.fft2(pi_phys) * kcut_mask).real
-            pi_s = pi_phys * (rd.D * rd.D / (U * U))
+                    pi_s = np.fft.ifft2(
+                        np.fft.fft2(pi_s) * kcut_mask).real
             # psi* = psi/(U D); invlap acts on omega* -> psi* * D^2
             psi_s = np.fft.ifft2(np.fft.fft2(om_s) * invlap).real / (rd.D * rd.D)
             scal, spec = frame_budgets(om_s, psi_s, pi_s, masks, npix,

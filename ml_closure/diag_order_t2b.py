@@ -92,7 +92,7 @@ def main():
                     psi_pl[None] if getattr(model, 'use_psi_input', False) else None,
                     reg_pl[None] if reg_pl is not None else None,
                     sigc_pl[None] if sigc_pl is not None else None
-                )[0].numpy().astype(np.float64) * (rd.D * rd.D / (U * U))
+                )[0].numpy().astype(np.float64)  # Pi_hat* ALREADY nondim (unit-bug fix 2026-08-01)
             live = (np.abs(pit) >= dead_thr).astype(np.float64)
             fields = {'valid': (pit * vm, pip * vm),
                       'deadm': (pit, pip * live),
