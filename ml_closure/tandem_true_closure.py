@@ -168,11 +168,26 @@ def main():
     print(f'[tandem] arm={args.arm}: {n_steps} steps '
           f'({args.periods} shedding periods, T_shed={T_shed:.3f})', flush=True)
 
-    pi_dump = None
+    # Pi time-series recording (Sanaa 2026-08-03: representative scalars,
+    # NOT full fields -- ~10 MB not 38 GB): per-step valid-px scalars +
+    # region-stratified probe values (temporal spectra of Pi), spatial
+    # shell spectrum every 10th step.
+    probe_iy, probe_ix, probe_reg = [], [], []
+    for reg_id in (0, 1, 2):
+        yy, xx = np.where((rd.region == reg_id) & rd.valid)
+        take = np.linspace(0, len(yy) - 1, 8).astype(int)
+        probe_iy += list(yy[take]); probe_ix += list(xx[take])
+        probe_reg += [reg_id] * len(take)
+    probe_iy = torch.tensor(probe_iy, device=dev)
+    probe_ix = torch.tensor(probe_ix, device=dev)
+    pi_scal = []      # per step: [t, rms, <om,Pi>, -<psi,Pi>]
+    pi_probe = []     # per step: Pi at the 24 probes
+    pi_spec = []      # every 10th step: shell |Pi_h|^2
+    kmagc = None
     if args.dump_pi:
-        pi_dump = np.lib.format.open_memmap(
-            outdir / 'pi_series_f32.npy', mode='w+', dtype=np.float32,
-            shape=(n_steps, args.coarse_n, args.coarse_n))
+        kyc = np.fft.fftfreq(args.coarse_n) * args.coarse_n
+        kmagc = np.rint(np.sqrt(kyc[:, None] ** 2 +
+                                kyc[None, :] ** 2)).astype(np.int64)
 
     rows = []
     t_wall = time.time()
@@ -189,8 +204,24 @@ def main():
             J_c = solver_c.derivative.dealias(
                 jacobian_pq(solver_c.operator, state_tmp))
             pi_raw = Jf_bar - to_physical(J_c)
-            if pi_dump is not None:
-                pi_dump[it] = pi_raw[0].detach().cpu().numpy().astype(np.float32)
+            if args.dump_pi:
+                p0 = pi_raw[0]
+                psi_c = to_physical(state_tmp.ph)[0]
+                om_c = om_bar[0]
+                pv = p0[valid_t].double()
+                pi_scal.append([float(state_f.t),
+                                float(pv.pow(2).mean().sqrt()),
+                                float((om_c[valid_t].double() * pv).mean()),
+                                float(-(psi_c[valid_t].double() * pv).mean())])
+                pi_probe.append(p0[probe_iy, probe_ix].detach().cpu()
+                                .numpy().astype(np.float32))
+                if it % 10 == 0:
+                    ph2 = np.abs(np.fft.fft2(
+                        p0.detach().cpu().numpy())) ** 2
+                    pi_spec.append(np.bincount(
+                        kmagc.ravel(), weights=ph2.ravel(),
+                        minlength=args.coarse_n)[:args.coarse_n]
+                        .astype(np.float32))
             if args.arm == 'raw':
                 pi_inj = pi_raw
             elif args.arm == 'ylp75':
@@ -237,6 +268,16 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
+    if args.dump_pi and pi_scal:
+        np.savez_compressed(
+            outdir / 'pi_timeseries.npz',
+            scal=np.array(pi_scal, dtype=np.float64),
+            scal_cols=np.array(['t', 'rms_valid', 'omPi_valid',
+                                'negpsiPi_valid']),
+            probes=np.array(pi_probe, dtype=np.float32),
+            probe_iy=probe_iy.cpu().numpy(), probe_ix=probe_ix.cpu().numpy(),
+            probe_region=np.array(probe_reg),
+            spec_every10=np.array(pi_spec, dtype=np.float32))
     meta = dict(arm=args.arm, run_dir=str(args.run_dir), t_start=t_start,
                 dt=dt, n_steps=n_steps, scale=scale, alpha=meta_alpha,
                 delta_les=meta_dles, periods=args.periods,
