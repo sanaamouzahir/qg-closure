@@ -77,6 +77,13 @@ def main():
                          'Z(k), Brinkman C_D/C_L time series, for the arm '
                          'state AND the filtered truth')
     ap.add_argument('--stats-every', type=int, default=10)
+    ap.add_argument('--coarse-mask', default='gmask',
+                    choices=['gmask', 'raster'],
+                    help='gmask (DEFAULT, Sanaa retrofit 2026-08-03): '
+                         'coarse Brinkman chi := G[chi_fine], byte-same '
+                         'filter -- consistent with the stored targets '
+                         'chi_obs_bar. raster = legacy independent coarse '
+                         'rasterization (A/B baseline).')
     ap.add_argument('--ic-npz', default=None,
                     help='single-frame fine IC (omega/t/frame keys) -- the '
                          'ORCD-portable path; default: auto-discover, then '
@@ -142,6 +149,36 @@ def main():
     # device once
     for _attr in ('_gaussian', '_cutoff_x', '_cutoff_y'):
         setattr(filt, _attr, getattr(filt, _attr).to(dev))
+
+    # chi_coarse := G[chi_fine] retrofit (Sanaa 2026-08-03): solver-side
+    # choice, valid for OLD data too (chi_fine and G unchanged; the stored
+    # targets' chi_obs_bar used exactly this filtered mask). Replace the
+    # coarse operator's Brinkman patch; the chi-part of the ring
+    # commutator leaves the DYNAMICS, and the coarse force integral
+    # becomes geometry-consistent with the fine truth force.
+    from qg.solver.opt.operator.obstacle import (solve_mask as _sm,
+                                                 brinkman_no_slip_penalty
+                                                 as _bnp)
+    _mf_f = _sm(solver_f.param.mask, solver_f.grid, solver_f.derivative)
+    _chi_f_full, _ = _mf_f(solver_f.operator, None)
+    chi_active = None
+    if args.coarse_mask == 'gmask':
+        _chi_cG = filt.from_physical(
+            _chi_f_full.to(dev, torch.float64))          # (1, h, w)
+        _mf_c = _sm(solver_c.param.mask, solver_c.grid, solver_c.derivative)
+        _chi_c_raster, _ = _mf_c(solver_c.operator, None)
+        _dmax = float((_chi_cG - _chi_c_raster.to(dev, _chi_cG.dtype))
+                      .abs().max())
+        _chi_use = _chi_cG.to(dev, solver_c.grid.ftype)
+        _vel0 = torch.zeros(2, device=dev, dtype=solver_c.grid.ftype)
+        pl = solver_c.operator.patch_list
+        assert len(pl) == 3, f'unexpected coarse patch_list len {len(pl)}'
+        pl[1] = lambda op, st: _bnp(op, st, _chi_use, _vel0)
+        chi_active = _chi_use[0].double()
+        print(f'[mask] coarse chi := G[chi_fine] RETROFIT ACTIVE; '
+              f'max|G[chi_f] - raster| = {_dmax:.3e}', flush=True)
+    else:
+        print('[mask] coarse chi = legacy raster (A/B baseline)', flush=True)
 
     # fine IC (ORCD portability, Sanaa 2026-08-03): the DNS_FR series is
     # needed ONLY for this one frame -- prefer the extracted single-frame
@@ -281,10 +318,14 @@ def main():
         # factory instead. Static cylinder: u_s = 0; the K&S V_c*xc_ddot
         # term is absent (fixed obstacle) and MUST return for moving cases.
         from qg.solver.opt.operator.obstacle import solve_mask as _solve_mask
-        _mask_fn = _solve_mask(solver_c.param.mask, solver_c.grid,
-                               solver_c.derivative)
-        _chi_raw, _us_raw = _mask_fn(solver_c.operator, state_c)
-        chi_c = _chi_raw.double().squeeze()
+        if chi_active is not None:
+            chi_c = chi_active.squeeze()      # G[chi_fine]: same chi the
+            _us_raw = torch.zeros(2, device=dev)   # dynamics now feel
+        else:
+            _mask_fn = _solve_mask(solver_c.param.mask, solver_c.grid,
+                                   solver_c.derivative)
+            _chi_raw, _us_raw = _mask_fn(solver_c.operator, state_c)
+            chi_c = _chi_raw.double().squeeze()
         assert chi_c.shape == (Nc, Nc), f'chi shape {chi_c.shape}'
         _us = _us_raw.double().flatten()
         us_x = float(_us[0]) if _us.numel() >= 2 else 0.0
@@ -571,6 +612,7 @@ def main():
               flush=True)
     meta = dict(arm=args.arm, run_dir=str(args.run_dir), t_start=t_start,
                 band_convention=band_convention,
+                coarse_mask=args.coarse_mask,
                 dt=dt, n_steps=n_steps, scale=scale, alpha=meta_alpha,
                 delta_les=meta_dles, periods=args.periods,
                 coarse_n=args.coarse_n, T_shed=T_shed,
