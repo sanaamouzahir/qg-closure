@@ -97,6 +97,20 @@ def main():
                     help='single-frame fine IC (omega/t/frame keys) -- the '
                          'ORCD-portable path; default: auto-discover, then '
                          'fall back to the DNS_FR series')
+    ap.add_argument('--nn-dealias', action='store_true',
+                    help='case #1 (Sanaa 2026-08-04): dealias the NN '
+                         'injection with the coarse solver mask, like any '
+                         'source term (bypass OFF for this arm).')
+    ap.add_argument('--nn-lowk-cut', type=float, default=0.0,
+                    help='case #3 (revised): zero the NN injection for '
+                         'radial k < CUT (k<5; haze/reflection '
+                         'hypothesis). NN otherwise un-dealiased. 0=off.')
+    ap.add_argument('--jac32', action='store_true',
+                    help='case #2: 3/2-padded DIVERGENCE-form coarse '
+                         'Jacobian (products at 768^2, full-Nyquist), NO '
+                         '2/3 mask on the source sum, NN un-dealiased. '
+                         'Four startup certification asserts hard-gate; '
+                         'results recorded in the manifest.')
     ap.add_argument('--wrap-null', action='store_true',
                     help='item-28 rig control: install the injection '
                          'wrapper and inject EXACT ZEROS every step -- '
@@ -337,6 +351,39 @@ def main():
 
     # temp coarse state for J_c(omega_bar) evaluation (same bypass)
     state_tmp = _mk_state(to_spectral(om_bar0.clone()))
+
+    # ---- case #2: 3/2-padded divergence-form Jacobian (Sanaa 2026-08-04)
+    cert32 = None
+    if args.jac32:
+        from jacobian32 import Jacobian32, certify as _certify32
+        _j32 = Jacobian32(args.coarse_n, dev, solver_c.grid.ftype,
+                          solver_c.derivative.inv_laplacian)
+
+        def _old_j(qh):
+            state_tmp.qh = qh.clone()
+            state_tmp.update_uv()
+            return solver_c.derivative.dealias(
+                jacobian_pq(solver_c.operator, state_tmp))
+        cert32 = _certify32(_j32, _old_j, to_physical, to_spectral,
+                            args.coarse_n, dev)
+        print('[jac32] CERTIFIED: ' + json.dumps(
+            {k: v for k, v in cert32.items() if k != 'scheme'}),
+            flush=True)
+        print('[jac32] ' + cert32['scheme'], flush=True)
+        _plc = solver_c.operator.patch_list
+        assert _plc[-1] is jacobian_pq, (
+            'expected coarse jacobian_pq as the LAST patch -- refusing '
+            'jac32 surgery on an unrecognized patch list')
+        _plc[-1] = lambda op, st: _j32(st.qh)
+        # NO 2/3 mask on anything (spec): replace the dealiasing source
+        # sum with a plain sum BEFORE the injection wrapper captures it
+        _op_c = solver_c.operator
+
+        def _source_nodealias(st):
+            return sum(f(_op_c, st) for f in _op_c.patch_list)
+        solver_c.operator.source = _source_nodealias
+        print('[jac32] coarse source sum: NO dealias (padded J carries '
+              'the aliasing control); NN un-dealiased', flush=True)
 
     # CONVENTION LOCK (Sanaa 2026-08-03 SS1/SS4): dealias applies to
     # pseudospectral PRODUCTS at formation (the solver's own terms; the
@@ -836,6 +883,16 @@ def main():
                     _clip_frac = float(_bs[0][valid_t].double().mean())
                     _pcl = torch.where(_bs, torch.zeros_like(_pcl), _pcl)
                     cur['pih'] = to_spectral(_pcl)
+                if args.nn_dealias:
+                    # case #1: injection dealiased LIKE A SOURCE (clone:
+                    # the solver dealias mutates in place)
+                    cur['pih'] = solver_c.derivative.dealias(
+                        cur['pih'].clone())
+                if args.nn_lowk_cut > 0:
+                    # case #3 (revised): kill radial k < cut only; NO
+                    # dealias otherwise
+                    cur['pih'] = cur['pih'] * (
+                        _kmag0 >= args.nn_lowk_cut)
                 # A5 (Sanaa bug-check list): a single non-finite prediction
                 # must never enter the state and get blamed on dynamics
                 assert bool(torch.isfinite(cur['pih']).all()), (
@@ -845,13 +902,20 @@ def main():
                 if it == 0:
                     _bb = float(torch.abs(cur['pih'][0])[
                         _kmag0 > k_dealias].sum())
-                    # weak guard by design (review B F4): certifies the
-                    # bypass path keeps mask-edge band content, NOT that
-                    # the CNN itself injects meaningful high-k
-                    assert _bb > 0, 'nn bypass dead: injected field empty'
-                    print(f'[convention] nn bypass LIVE (mask-edge band '
-                          f'content present): |coef|sum above k_dealias '
-                          f'= {_bb:.3e}', flush=True)
+                    if args.nn_dealias:
+                        assert _bb == 0.0, ('nn-dealias requested but '
+                                            'band content survived')
+                        print('[convention] nn injection DEALIASED like '
+                              'a source (case #1)', flush=True)
+                    else:
+                        # weak guard by design (review B F4)
+                        assert _bb > 0, 'nn bypass dead: field empty'
+                        print(f'[convention] nn bypass LIVE: |coef|sum '
+                              f'above k_dealias = {_bb:.3e}', flush=True)
+                    if args.nn_lowk_cut > 0:
+                        print(f'[convention] nn low-k cut: k < '
+                              f'{args.nn_lowk_cut:g} zeroed (case #3)',
+                              flush=True)
             else:
                 pi_inj = None
             if pi_inj is not None:
@@ -1241,7 +1305,12 @@ def main():
     if forcing is not None:
         meta['nn'] = {'ckpt': str(args.nn_ckpt), **art_hashes,
                       'forcing_manifest': forcing.manifest(),
-                      'gp_active': forcing.gp is not None}
+                      'gp_active': forcing.gp is not None,
+                      'nn_dealias': bool(args.nn_dealias),
+                      'nn_lowk_cut': float(args.nn_lowk_cut),
+                      'clip_backscatter': bool(args.clip_backscatter)}
+    if cert32 is not None:
+        meta['jac32_certification'] = cert32
     (outdir / 'summary.json').write_text(json.dumps(meta, indent=1))
     print(f"[tandem] done: final corr={rows[-1]['corr']:.4f} "
           f"rel={rows[-1]['rel']:.3e} -> {outdir}", flush=True)
