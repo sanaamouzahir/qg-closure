@@ -56,8 +56,17 @@ def main():
     ap.add_argument('--run-dir', required=True)
     ap.add_argument('--ckpt', required=True,
                     help='conf source (variant/valid mask); model not used')
+    ap.add_argument('--nn-ckpt', default=None,
+                    help='gpres bundle ckpt for the nn/nngp arms (frozen '
+                         'CNN + GP + lik; calibration.npz beside it)')
+    ap.add_argument('--certify-frame', action='store_true',
+                    help='c3pNNGPres section 3: run the t0 certification '
+                         'frame (builder parity, NN/GP path parity, sponge '
+                         'hash, meta constants) standalone and EXIT. Hard '
+                         'stop on any failure.')
     ap.add_argument('--arm', required=True,
-                    choices=['none', 'raw', 'ylp75', 'pres', 'rarm'],
+                    choices=['none', 'raw', 'ylp75', 'pres', 'rarm',
+                             'nn', 'nngp'],
                     help="pres (Sanaa 2026-08-03 decomposition): inject the "
                          "FULL explicit defect G[S_f] - S_c(omega_bar) with "
                          "S = dealias(BC + Brinkman + J) -- by linearity "
@@ -311,6 +320,102 @@ def main():
     # temp coarse state for J_c(omega_bar) evaluation (same bypass)
     state_tmp = _mk_state(to_spectral(om_bar0.clone()))
 
+    # ---- section-3 certification frame (standalone, hard gate) ----------
+    if args.certify_frame:
+        fr_ = forcing.r
+        fi0 = int(np.argmin(np.abs(fr_.times - t_start)))
+        assert abs(float(fr_.times[fi0]) - t_start) < 1e-6, (
+            f't0 {t_start} not a stored frame (nearest {fr_.times[fi0]})')
+        cert = {'fi0': fi0, 't0': t_start}
+        # (a) rollout builders vs training builders, per channel
+        xt, yt, mt, zt_t, zd_t, *rest = fr_.full_frame(fi0)
+        lap_t, psi_t = rest[1], rest[2]
+        with torch.no_grad():
+            x_ro, lap_ro, ps_ro, rg_ro, sc_ro, zt_ro, zd_ro, U0, _ = \
+                forcing._build_inputs(state_c, t_start)
+        chans = ['om_s', 'u_s', 'v_s', 'sdf']
+        tol = 2e-4          # f32 storage vs f64-state compute
+        fails = []
+        for ci, cn in enumerate(chans):
+            d = float((x_ro[0, ci].cpu() - xt[ci]).abs().max())
+            cert[f'builder_maxdiff_{cn}'] = d
+            if d > tol:
+                fails.append(f'{cn}={d:.3e}')
+        if lap_ro is not None and lap_t is not None:
+            d = float((lap_ro[0].cpu() - lap_t).abs().max()
+                      / max(float(lap_t.abs().max()), 1e-30))
+            cert['builder_reldiff_lap'] = d
+            if d > 1e-3:
+                fails.append(f'lap={d:.3e}')
+        if ps_ro is not None and psi_t is not None:
+            d = float((ps_ro[0].cpu() - psi_t).abs().max())
+            cert['builder_maxdiff_psi'] = d
+            if d > tol:
+                fails.append(f'psi={d:.3e}')
+        cert['zeta_diff'] = float(abs(float(zt_ro[0]) - float(zt_t)))
+        # (b) NN forward parity: rollout path vs eval path on the SAME
+        # training-builder inputs
+        with torch.no_grad():
+            fh0 = forcing(state_c)
+            pi_ro = to_physical(fh0)[0]
+            m = forcing.model
+            xg = xt[None].to(dev)
+            pred_nd = m.predict_physical(
+                xg, zt_t[None].to(dev),
+                zd_t[None].to(dev) if m.use_zeta_dot else None,
+                lap_t[None].to(dev) if m.use_lap_input else None,
+                psi_t[None].to(dev)
+                if getattr(m, 'use_psi_input', False) else None,
+                rg_ro, sc_ro)[0]
+            if forcing.gp is not None:
+                mu_e, _ = forcing._gp_mean_sigma(
+                    xg, lap_t[None].to(dev) if m.use_lap_input else None,
+                    psi_t[None].to(dev)
+                    if getattr(m, 'use_psi_input', False) else None,
+                    rg_ro, sc_ro, zt_t[None].to(dev),
+                    zd_t[None].to(dev) if m.use_zeta_dot else None)
+                sig_e = m.sigma_loc(xg, rg_ro, sc_ro)[0]
+                pred_nd[forcing.valid_t] = pred_nd[forcing.valid_t] \
+                    + (mu_e * sig_e[forcing.valid_t]).to(pred_nd.dtype)
+            pi_ev = pred_nd.double() * (U0 * U0 / (forcing.D ** 2))
+            dnn = float((pi_ro[valid_t].double()
+                         - pi_ev[valid_t]).abs().max()
+                        / max(float(pi_ev[valid_t].abs().max()), 1e-30))
+            cert['nn_path_reldiff'] = dnn
+            if dnn > 1e-3:
+                fails.append(f'nn_path={dnn:.3e}')
+            if forcing.gp is not None:
+                with torch.no_grad():
+                    mu_ro, _ = forcing._gp_mean_sigma(
+                        x_ro, lap_ro, ps_ro, rg_ro, sc_ro, zt_ro, zd_ro)
+                dgp = float((mu_ro - mu_e).abs().max()
+                            / max(float(mu_e.abs().max()), 1e-30))
+                cert['gp_mu_reldiff'] = dgp
+                if dgp > 1e-2:
+                    fails.append(f'gp_mu={dgp:.3e}')
+        # (d) sponge hash already hard-asserted at load; (e) meta constants
+        cert['sponge_pde_sha256'] = art_hashes['sponge_pde_sha256']
+        _gz = np.load(sorted(Path(args.run_dir).glob(
+            'DNS_LES*gaussian*.npz'))[0], allow_pickle=True)
+        _meta = json.loads(str(_gz['meta']))
+        cert['meta_alpha'] = float(_meta['alpha'])
+        cert['meta_delta_les'] = float(_meta.get('gauss_delta_les',
+                                                 _meta.get('delta_les')))
+        assert (cert['meta_alpha'], cert['meta_delta_les']) == \
+            (meta_alpha, meta_dles), (
+            f'filter constants {meta_alpha},{meta_dles} != dataset meta '
+            f'{cert["meta_alpha"]},{cert["meta_delta_les"]}')
+        cert['verdict'] = 'PASS' if not fails else 'FAIL: ' + '; '.join(fails)
+        (outdir / 'certify_frame.json').write_text(
+            json.dumps({**cert, **art_hashes}, indent=1))
+        print(f'[certify-frame] {cert["verdict"]}', flush=True)
+        for k, v in cert.items():
+            print(f'[certify-frame]   {k} = {v}', flush=True)
+        if fails:
+            sys.exit('[certify-frame] HARD STOP -- diffs in '
+                     + str(outdir / 'certify_frame.json'))
+        sys.exit(0)
+
     # CONVENTION LOCK (Sanaa 2026-08-03 SS1/SS4): dealias applies to
     # pseudospectral PRODUCTS at formation (the solver's own terms; the
     # J_c inside Pi's construction) -- NEVER to assembled fields. Pi
@@ -324,6 +429,53 @@ def main():
             s = _orig_source(state)
             return s if cur['pih'] is None else s + cur['pih']
         solver_c.operator.source = _wrapped_source
+
+    # ---- c3pNNGPres arms (Sanaa spec 2026-08-04) ------------------------
+    forcing = None
+    art_hashes = {}
+    if args.arm in ('nn', 'nngp') or args.certify_frame:
+        assert args.nn_ckpt, 'nn/nngp arms need --nn-ckpt (gpres bundle)'
+        import hashlib
+        import json as _json
+        from closure_forcing import ClosureForcing
+
+        def _sha(p):
+            h = hashlib.sha256()
+            with open(p, 'rb') as f:
+                for ch in iter(lambda: f.read(1 << 20), b''):
+                    h.update(ch)
+            return h.hexdigest()
+        art_hashes['nn_ckpt_sha256'] = _sha(args.nn_ckpt)
+        _calp = Path(args.nn_ckpt).resolve().parent / 'calibration.npz'
+        art_hashes['calibration_sha256'] = (_sha(_calp) if _calp.exists()
+                                            else None)
+        # section-1 sponge/vintage guard: qg.bc + qg.pde canonical json of
+        # the member config vs the solver's resolved blocks -- refuses any
+        # accidental override drift from the training vintage
+        def _blk(c):
+            return _json.dumps(
+                {'bc': OmegaConf.to_container(c.qg.bc, resolve=True),
+                 'pde': OmegaConf.to_container(c.qg.pde, resolve=True)},
+                sort_keys=True, default=str)
+        _h_run = hashlib.sha256(_blk(cfg).encode()).hexdigest()
+        _h_solver = hashlib.sha256(_blk(cfg_c).encode()).hexdigest()
+        assert _h_run == _h_solver, (
+            'sponge/pde vintage hash mismatch: solver config drifted from '
+            'the training-vintage member config -- REFUSING (section 1)')
+        art_hashes['sponge_pde_sha256'] = _h_run
+        forcing = ClosureForcing(
+            'nn_closure', args.run_dir, ckpt_path=args.nn_ckpt, device=dev,
+            chain='none', gp=(args.arm == 'nngp' or args.certify_frame),
+            to_physical=to_physical, to_spectral=to_spectral)
+        # cross-boundary (L008): TWO independent RunData constructions
+        # (tandem ckpt conf vs nn ckpt conf) must agree on the population
+        assert np.array_equal(forcing.r.valid, rd.valid), (
+            'valid-mask mismatch between the tandem RunData and the nn '
+            'ckpt RunData -- conf drift, refusing')
+        print(f'[nn] gpres bundle {args.nn_ckpt} '
+              f'sha256={art_hashes["nn_ckpt_sha256"][:12]} '
+              f'cal={str(art_hashes["calibration_sha256"])[:12]} '
+              f'sponge={art_hashes["sponge_pde_sha256"][:12]}', flush=True)
 
     # ---- SS0 constants + SS8 startup asserts (code-derived) -------------
     _sp1 = torch.ones_like(to_spectral(om_bar0))
@@ -507,6 +659,9 @@ def main():
     rows = []
     _band_masks = None
     probe_band_rows = []
+    _region_valid_t = (torch.from_numpy(rd.region.astype(np.int64))
+                       .to(dev)[valid_t]
+                       if args.arm in ('nn', 'nngp') else None)
     # rarm state: previous WRAPPED source (S+p) for the AB cache inversion,
     # per-step float-tracking error, R transfer scalars + shell spectra
     rarm_prev_W = None
@@ -585,6 +740,20 @@ def main():
                     ylp75_taper(z.detach().cpu().numpy().astype(np.float64))
                 ).to(dev, pi_raw.dtype)[None]
                 pi_inj = z
+            elif args.arm in ('nn', 'nngp'):
+                # section-4 hook identity: the SAME cur['pih'] injection
+                # point as every other arm -- only the source differs.
+                # ClosureForcing returns spectral, valid-masked, no
+                # dealias, no prediction filter (chain='none').
+                cur['pih'] = forcing(state_c)
+                pi_inj = None
+                if it == 0:
+                    _bb = float(torch.abs(cur['pih'][0])[
+                        _kmag0 > k_dealias].sum())
+                    assert _bb > 0, 'nn bypass dead: no band content'
+                    print(f'[convention] nn bypass LIVE: injected Pi band '
+                          f'|coef|sum above k_dealias = {_bb:.3e}',
+                          flush=True)
             else:
                 pi_inj = None
             if pi_inj is not None:
@@ -632,6 +801,30 @@ def main():
                                     .mean().sqrt())
                        if args.arm != 'none' or it % args.metric_every == 0
                        else float('nan'))
+            if args.arm in ('nn', 'nngp'):
+                # section-7 on-trajectory a-priori drift: Pi_NN(state(t))
+                # vs the on-the-fly TRUE Pi(t) (pi_raw = Jf_bar - J_c);
+                # population: valid mask
+                _pp = to_physical(cur['pih'])[0][valid_t].double()
+                _tt = pi_raw[0][valid_t].double()
+                row['pi_drift_corr'] = float(
+                    (_pp * _tt).sum()
+                    / (_pp.norm() * _tt.norm()).clamp_min(1e-30))
+                row['pi_rms_ratio'] = float(
+                    _pp.pow(2).mean().sqrt()
+                    / _tt.pow(2).mean().sqrt().clamp_min(1e-30))
+                if args.arm == 'nngp' and forcing.last_gp is not None:
+                    # GP calibration coverage on-trajectory (logged, not
+                    # gating): z = (Pi_true - Pi_pred)/sigma_cal per region
+                    _z = ((_tt - _pp)
+                          / forcing.last_gp['sig_gp_phys_cal']
+                          .clamp_min(1e-30))
+                    _regv = _region_valid_t
+                    for _rid in (0, 1, 2):
+                        _sel = _regv == _rid
+                        row[f'z2_reg{_rid}'] = (
+                            float(_z[_sel].pow(2).mean())
+                            if bool(_sel.any()) else float('nan'))
             rows.append(row)
             if it == 0:
                 assert corr > 0.999999, f'IC correlation {corr} != 1'
@@ -811,6 +1004,10 @@ def main():
                 coarse_n=args.coarse_n, T_shed=T_shed,
                 metric_version=tmetrics.METRIC_VERSION,
                 final_corr=rows[-1]['corr'], final_rel=rows[-1]['rel'])
+    if forcing is not None:
+        meta['nn'] = {'ckpt': str(args.nn_ckpt), **art_hashes,
+                      'forcing_manifest': forcing.manifest(),
+                      'gp_active': forcing.gp is not None}
     (outdir / 'summary.json').write_text(json.dumps(meta, indent=1))
     print(f"[tandem] done: final corr={rows[-1]['corr']:.4f} "
           f"rel={rows[-1]['rel']:.3e} -> {outdir}", flush=True)

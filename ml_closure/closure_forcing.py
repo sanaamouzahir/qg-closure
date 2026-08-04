@@ -40,6 +40,7 @@ FLAGGED DEVIATIONS (ORDER R preamble: flag, never improvise silently):
 """
 import json
 import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -96,7 +97,7 @@ class ClosureForcing:
 
     def __init__(self, mode, run_dir, ckpt_path=None, device='cuda',
                  chain='ylp75+iso+lowk', lowk_k1=6.0, lowk_k2=12.0,
-                 to_physical=None, to_spectral=None):
+                 to_physical=None, to_spectral=None, gp=False):
         assert mode in ('nn_closure', 'true_closure')
         self.mode = mode
         self.device = device
@@ -104,6 +105,8 @@ class ClosureForcing:
         self.to_spectral = to_spectral
         self.timers = {'cnn_s': 0.0, 'filter_s': 0.0, 'calls': 0}
         self.budget = {}                      # last-step scalars, runner logs
+        self.gp = None
+        self.last_gp = None
 
         if mode == 'nn_closure':
             if ckpt_path is None:
@@ -111,8 +114,45 @@ class ClosureForcing:
             ck = torch.load(ckpt_path, map_location='cpu', weights_only=False)
             self.conf = ck['conf']
             self.model = PiffCNN(self.conf).to(device)
-            self.model.load_state_dict(ck['model'])
+            # gpres bundles store the frozen CNN under 'cnn'; plain CNN
+            # ckpts under 'model' -- accept both (the bundle IS the
+            # production artifact for the c3pNNGPres run: the GP's own
+            # frozen CNN, not a separately-loaded lookalike)
+            self.model.load_state_dict(ck['model'] if 'model' in ck
+                                       else ck['cnn'])
             self.model.eval()
+            if gp:
+                # GPres mean leg (Sanaa c3pNNGPres spec 2026-08-04): reuse
+                # the PRODUCTION loaders/feature path (train_gp_residual /
+                # eval_residual_gp recipe, L004). Calibration touches sigma
+                # ONLY -- mean injection is CNN + mu*sigma_loc.
+                import gpytorch
+                from train_gp_residual import (ResidualSVGP,
+                                               gp_inputs_and_residual)
+                self._gp_feats = gp_inputs_and_residual
+                assert 'gp' in ck and 'lik' in ck, (
+                    'gp=True needs a gpres bundle ckpt (gp/lik keys)')
+                M = int(ck['n_inducing'])
+                gp_dim = int(ck['gp'][
+                    'variational_strategy.inducing_points'].shape[-1])
+                self.gp = ResidualSVGP(torch.zeros(M, gp_dim)).to(device)
+                self.gp.load_state_dict(ck['gp'])
+                self.lik = gpytorch.likelihoods.GaussianLikelihood(
+                    ).to(device)
+                self.lik.load_state_dict(ck['lik'])
+                self.gp.eval(); self.lik.eval()
+                self.gp_chunk = 200000
+                cal_path = Path(ckpt_path).resolve().parent \
+                    / 'calibration.npz'
+                assert cal_path.exists(), (
+                    f'frozen calibration REQUIRED: {cal_path} missing '
+                    f'(calibrate_sigma.py) -- refusing uncalibrated sigma')
+                cz = np.load(cal_path, allow_pickle=True)
+                self.cal = {'global': float(cz['lambda_global']),
+                            'region': dict(zip(
+                                [str(s) for s in cz['region_keys']],
+                                [float(v) for v in cz['lambda_region']]))}
+                self.cal_path = str(cal_path)
         else:
             # true mode still needs a conf for RunData plane construction;
             # ckpt optional — fall back to a run-dir-local conf is NOT
@@ -173,11 +213,41 @@ class ClosureForcing:
                   "in t between bracketing stored frames; no extra gain chain "
                   "(build-variant filter already in the targets) [D3]")
 
+        # frozen-calibration lambda map (sigma-only; eval_residual_gp
+        # recipe: near/far by sdf split, wake override) -- built once
+        self.lam_t = None
+        if self.gp is not None:
+            dc_ = self.conf['data']
+            split_D = _f(dc_.get('eval_split_D', 1.25))
+            near_m = r.valid & (r.sdf <= split_D * r.D)
+            xs_ = (np.arange(r.Nx) + 0.5) * r.dx
+            ys_ = (np.arange(r.Ny) + 0.5) * r.dy
+            wake_m = (r.valid
+                      & (xs_[None, :] >= r.x_c + _f(dc_['wake_x_lo_D']) * r.D)
+                      & (xs_[None, :] <= r.x_c + _f(dc_['wake_x_hi_D']) * r.D)
+                      & (np.abs(ys_[:, None] - r.y_c)
+                         <= _f(dc_['wake_y_half_D']) * r.D))
+            lam_px = np.where(near_m, self.cal['region'].get(
+                'near', self.cal['global']),
+                self.cal['region'].get('far', self.cal['global']))
+            if 'wake' in self.cal['region']:
+                lam_px = np.where(wake_m, self.cal['region']['wake'], lam_px)
+            self.lam_t = torch.from_numpy(
+                lam_px.astype(np.float32)).to(device)
+            print(f"[gpres] frozen calibration loaded ({self.cal_path}): "
+                  f"lambda_global={self.cal['global']:.4f} "
+                  f"region={self.cal['region']} (sigma-only, logged)")
+
         # H2 gate (per member, from the stored targets over the val window)
         # -> kill_k0 for the lowk stage; recorded in the manifest.
         self.h2 = None
         gain = None
-        if mode == 'nn_closure':
+        if mode == 'nn_closure' and chain in (None, 'none', 'raw'):
+            # c3pNNGPres spec (Sanaa 2026-08-04): NO prediction filter --
+            # the ckpt's target convention is already in the trained
+            # output; inject raw (valid-mask only)
+            chain = 'none'
+        elif mode == 'nn_closure':
             dc = self.conf['data']
             xs = (np.arange(r.Nx) + 0.5) * r.dx
             ys = (np.arange(r.Ny) + 0.5) * r.dy
@@ -293,62 +363,115 @@ class ClosureForcing:
         self._budget(state, pi_t[None], fh)
         return fh
 
-    def _nn_forcing(self, state, t):
-        tic = time.perf_counter()
+    def _build_inputs(self, state, t):
+        """State -> training-parity input planes. SINGLE code path (L009):
+        used by the per-step forcing AND the certification frame."""
         r, D = self.r, self.D
         U = self._interp(self.U_tab, t)
         zeta = self._interp(self.zeta_tab, t)
         zdot = self._interp(self.zdot_tab, t)
+        om = self.to_physical(state.qh)                 # (B,H,W)
+        u = self.to_physical(state.uh)
+        v = self.to_physical(state.vh)
+        psi = self.to_physical(state.ph)
+        oms = (om * (D / U)).float()
+        us = (u / U).float()
+        vs = (v / U).float()
+        wcol = (self.blend_t[None, None, :]
+                if self.blend_t is not None else None)
+        if wcol is not None:                            # training conv.
+            oms = oms * wcol
+            us = us * wcol + (1.0 - wcol)
+            vs = vs * wcol
+        B = om.shape[0]
+        sdf = self.sdf_star_t[None].expand(B, -1, -1)
+        x = torch.stack([oms, us, vs, sdf], dim=1)      # (B,4,H,W)
+        lap = None
+        if self.model.use_lap_input:
+            # PARITY with training (closure-reviewer M2): the dataset's
+            # lap channel is a centered 5-point FD stencil, periodic —
+            # NOT the spectral laplacian (they diverge at grid scale,
+            # exactly where |lap| is largest). Replicate the stencil.
+            lx = (torch.roll(om, -1, dims=-1) + torch.roll(om, 1, dims=-1)
+                  - 2.0 * om) / (self.r.dx * self.r.dx)
+            ly = (torch.roll(om, -1, dims=-2) + torch.roll(om, 1, dims=-2)
+                  - 2.0 * om) / (self.r.dy * self.r.dy)
+            lap = ((lx + ly).abs() * (D ** 3 / U)).float()
+            if self.wall_t is not None:                 # F2: gate parity
+                lap = lap * self.wall_t[None]
+            if wcol is not None:                        # M4: blend lap
+                lap = lap * wcol
+        # psi is deliberately NOT blended — the dataset's crop() blends
+        # om/u/v/g/lap only (verified against dataset_piff.crop; the
+        # review's psi-blend claim was checked and is wrong)
+        ps = ((psi / (U * D)).float()
+              if getattr(self.model, 'use_psi_input', False) else None)
+        rg = (self.reg_t[None].expand(B, -1, -1)
+              if self.reg_t is not None else None)
+        sc = (self.sigc_t[None].expand(B, -1, -1)
+              if self.sigc_t is not None else None)
+        zt = torch.full((B,), zeta, device=self.device,
+                        dtype=torch.float32)
+        zd = (torch.full((B,), zdot, device=self.device,
+                         dtype=torch.float32)
+              if self.model.use_zeta_dot else None)
+        return x, lap, ps, rg, sc, zt, zd, U, om
+
+    def _gp_mean_sigma(self, x, lap, ps, rg, sc, zt, zd):
+        """GPres mean + calibrated sigma at valid px (flattened, valid
+        order). Production feature path (gp_inputs_and_residual); the
+        second CNN forward inside it mirrors eval_residual_gp exactly."""
+        B = x.shape[0]
+        bdict = {'x': x, 'y': torch.zeros(x.shape[0], x.shape[2],
+                                          x.shape[3], device=self.device),
+                 'mask': self.valid_t[None].expand(B, -1, -1),
+                 'zeta': zt}
+        if zd is not None:
+            bdict['zeta_dot'] = zd
+        if lap is not None:
+            bdict['lap'] = lap
+        if ps is not None:
+            bdict['psi'] = ps
+        if rg is not None:
+            bdict['reg'] = rg
+        if sc is not None:
+            bdict['sigc'] = sc
+        z_feat, _, _ = self._gp_feats(self.model, bdict, self.device)
+        mu = torch.empty(z_feat.shape[0], device=self.device)
+        var = torch.empty(z_feat.shape[0], device=self.device)
+        for i0 in range(0, z_feat.shape[0], self.gp_chunk):
+            p = self.lik(self.gp(z_feat[i0:i0 + self.gp_chunk]))
+            mu[i0:i0 + self.gp_chunk] = p.mean
+            var[i0:i0 + self.gp_chunk] = p.variance
+        return mu, var
+
+    def _nn_forcing(self, state, t):
+        tic = time.perf_counter()
+        D = self.D
         with torch.no_grad():
-            om = self.to_physical(state.qh)                 # (B,H,W)
-            u = self.to_physical(state.uh)
-            v = self.to_physical(state.vh)
-            psi = self.to_physical(state.ph)
-            oms = (om * (D / U)).float()
-            us = (u / U).float()
-            vs = (v / U).float()
-            wcol = (self.blend_t[None, None, :]
-                    if self.blend_t is not None else None)
-            if wcol is not None:                            # training conv.
-                oms = oms * wcol
-                us = us * wcol + (1.0 - wcol)
-                vs = vs * wcol
-            B = om.shape[0]
-            sdf = self.sdf_star_t[None].expand(B, -1, -1)
-            x = torch.stack([oms, us, vs, sdf], dim=1)      # (B,4,H,W)
-            lap = None
-            if self.model.use_lap_input:
-                # PARITY with training (closure-reviewer M2): the dataset's
-                # lap channel is a centered 5-point FD stencil, periodic —
-                # NOT the spectral laplacian (they diverge at grid scale,
-                # exactly where |lap| is largest). Replicate the stencil.
-                lx = (torch.roll(om, -1, dims=-1) + torch.roll(om, 1, dims=-1)
-                      - 2.0 * om) / (self.r.dx * self.r.dx)
-                ly = (torch.roll(om, -1, dims=-2) + torch.roll(om, 1, dims=-2)
-                      - 2.0 * om) / (self.r.dy * self.r.dy)
-                lap = ((lx + ly).abs() * (D ** 3 / U)).float()
-                if self.wall_t is not None:                 # F2: gate parity
-                    lap = lap * self.wall_t[None]
-                if wcol is not None:                        # M4: blend lap
-                    lap = lap * wcol
-            # psi is deliberately NOT blended — the dataset's crop() blends
-            # om/u/v/g/lap only (verified against dataset_piff.crop; the
-            # review's psi-blend claim was checked and is wrong)
-            ps = ((psi / (U * D)).float()
-                  if getattr(self.model, 'use_psi_input', False) else None)
-            rg = (self.reg_t[None].expand(B, -1, -1)
-                  if self.reg_t is not None else None)
-            sc = (self.sigc_t[None].expand(B, -1, -1)
-                  if self.sigc_t is not None else None)
-            zt = torch.full((B,), zeta, device=self.device,
-                            dtype=torch.float32)
-            zd = (torch.full((B,), zdot, device=self.device,
-                             dtype=torch.float32)
-                  if self.model.use_zeta_dot else None)
+            x, lap, ps, rg, sc, zt, zd, U, om = self._build_inputs(state, t)
             y_std = self.model(x, zt, zd, lap, ps, rg)      # standardized
             sig = self.model.sigma_loc(x, rg, sc)           # frozen table
             pi_phys = (y_std * sig).to(state.qh.real.dtype) \
                 * (U * U / (D * D))                         # solver units
+            if self.gp is not None:
+                # mean path: CNN + mu*sigma_loc (eval_residual_gp parity);
+                # calibration is sigma-only, LOGGED, never in the mean.
+                mu, var = self._gp_mean_sigma(x, lap, ps, rg, sc, zt, zd)
+                sig_v = sig[0][self.valid_t].double()
+                corr_phys = (mu.double() * sig_v) * (U * U / (D * D))
+                pp0 = pi_phys[0]
+                pp0[self.valid_t] = pp0[self.valid_t] \
+                    + corr_phys.to(pp0.dtype)
+                sig_gp_phys = (var.double().sqrt() * sig_v) \
+                    * (U * U / (D * D))
+                lam_v = self.lam_t[self.valid_t].double()
+                self.last_gp = {
+                    'mu_rms_nd': float(mu.double().pow(2).mean().sqrt()),
+                    'sig_gp_phys': sig_gp_phys,          # valid-order, raw
+                    'sig_gp_phys_cal': sig_gp_phys * lam_v,
+                    'corr_phys_rms': float(
+                        corr_phys.pow(2).mean().sqrt())}
             pi_phys = torch.where(self.valid_t[None], pi_phys,
                                   torch.zeros_like(pi_phys))  # D2
         self.timers['cnn_s'] += time.perf_counter() - tic
