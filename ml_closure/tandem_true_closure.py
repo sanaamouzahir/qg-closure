@@ -97,6 +97,11 @@ def main():
                     help='single-frame fine IC (omega/t/frame keys) -- the '
                          'ORCD-portable path; default: auto-discover, then '
                          'fall back to the DNS_FR series')
+    ap.add_argument('--wrap-null', action='store_true',
+                    help='item-28 rig control: install the injection '
+                         'wrapper and inject EXACT ZEROS every step -- '
+                         'must reproduce a plain none arm bit-for-bit '
+                         '(exercises the wrapper/AB2-cache path).')
     ap.add_argument('--dump-fields', type=int, default=0,
                     help='every N steps store the VALID-MASKED coarse state '
                          'and filtered truth (f32) -> fields.npz, for the '
@@ -340,7 +345,7 @@ def main():
     # (closure_forcing D1 pattern) and add Pi AFTER its dealias, keeping
     # the (k_dealias, k_Nyq] band alive at injection.
     cur = {'pih': None}
-    if args.arm != 'none':
+    if args.arm != 'none' or args.wrap_null:
         _orig_source = solver_c.operator.source
         def _wrapped_source(state):
             s = _orig_source(state)
@@ -815,6 +820,9 @@ def main():
                     ylp75_taper(z.detach().cpu().numpy().astype(np.float64))
                 ).to(dev, pi_raw.dtype)[None]
                 pi_inj = z
+            elif args.wrap_null and args.arm == 'none':
+                cur['pih'] = torch.zeros_like(state_c.qh)
+                pi_inj = None
             elif args.arm in ('nn', 'nngp'):
                 # section-4 hook identity: the SAME cur['pih'] injection
                 # point as every other arm -- only the source differs.
