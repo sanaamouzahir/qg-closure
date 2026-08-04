@@ -267,3 +267,17 @@ code (runs saved only by byte-match to the local worktree). Same cycle:
 **Machine check.** Submit wrapper writes a provenance stamp (git HEAD sha +
 sha256 of deployed `.py` files) into the run dir and refuses heredoc python
 payloads; deployed-vs-stamped hash mismatch checked at session open.
+
+## L018 — runtime-finite-guard
+
+**Invariant.** Every long simulation checks finiteness at the (free)
+scalar recorder and aborts near onset, dumping the last-clean + first
+poisoned frames; postprocessing is gated on a post-sim NaN scan.
+
+**Incidents.** 2026-08-04 no-reflection sweep: four members stepped NaN
+for 16–75 time-units after death; videos of NaN fields rendered silently;
+inlet_rms.txt was the accidental detector.
+
+**Machine check.** torch.isfinite at the scalar recorder (fork port
+queue); scan_nans launcher step gating rerender/build; monitor X1 ingests
+the isfinite flag.
