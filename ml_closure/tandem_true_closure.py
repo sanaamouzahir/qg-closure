@@ -443,21 +443,25 @@ def main():
             fh0 = forcing(state_c)
             pi_ro = to_physical(fh0)[0]
             m = forcing.model
-            xg = xt[None].to(dev)
+            _mdt = forcing.mdt      # full_frame planes are f32; the
+            # in-process model dtype follows the solver default (f64) --
+            # exact upcast, parity preserved
+            xg = xt[None].to(dev, _mdt)
             pred_nd = m.predict_physical(
-                xg, zt_t[None].to(dev),
-                zd_t[None].to(dev) if m.use_zeta_dot else None,
-                lap_t[None].to(dev) if m.use_lap_input else None,
-                psi_t[None].to(dev)
+                xg, zt_t[None].to(dev, _mdt),
+                zd_t[None].to(dev, _mdt) if m.use_zeta_dot else None,
+                lap_t[None].to(dev, _mdt) if m.use_lap_input else None,
+                psi_t[None].to(dev, _mdt)
                 if getattr(m, 'use_psi_input', False) else None,
                 rg_ro, sc_ro)[0]
             if forcing.gp is not None:
                 mu_e, _ = forcing._gp_mean_sigma(
-                    xg, lap_t[None].to(dev) if m.use_lap_input else None,
-                    psi_t[None].to(dev)
+                    xg, lap_t[None].to(dev, _mdt) if m.use_lap_input
+                    else None,
+                    psi_t[None].to(dev, _mdt)
                     if getattr(m, 'use_psi_input', False) else None,
-                    rg_ro, sc_ro, zt_t[None].to(dev),
-                    zd_t[None].to(dev) if m.use_zeta_dot else None)
+                    rg_ro, sc_ro, zt_t[None].to(dev, _mdt),
+                    zd_t[None].to(dev, _mdt) if m.use_zeta_dot else None)
                 sig_e = m.sigma_loc(xg, rg_ro, sc_ro)[0]
                 pred_nd[forcing.valid_t] = pred_nd[forcing.valid_t] \
                     + (mu_e * sig_e[forcing.valid_t]).to(pred_nd.dtype)
