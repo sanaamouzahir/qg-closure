@@ -588,6 +588,7 @@ def main():
     probe_iy = torch.tensor(probe_iy, device=dev)
     probe_ix = torch.tensor(probe_ix, device=dev)
     pi_scal = []      # per step: [t, rms, <om,Pi>, -<psi,Pi>]
+    pinn_spec = []    # nn arms: Pi_NN shell spectra every 10 steps
     pi_probe = []     # per step: Pi at the 24 probes
     pi_spec = []      # every 10th step: shell |Pi_h|^2
     kmagc = None
@@ -769,6 +770,15 @@ def main():
                         kmagc.ravel(), weights=ph2.ravel(),
                         minlength=args.coarse_n)[:args.coarse_n]
                         .astype(np.float32))
+                    if args.arm in ('nn', 'nngp') and cur['pih'] is not None:
+                        # Pi_NN shell spectrum series (post-mortem item 8;
+                        # population: full coarse field, same as pi spec)
+                        _pn2 = np.abs(np.fft.fft2(to_physical(
+                            cur['pih'])[0].detach().cpu().numpy())) ** 2
+                        pinn_spec.append(np.bincount(
+                            kmagc.ravel(), weights=_pn2.ravel(),
+                            minlength=args.coarse_n)[:args.coarse_n]
+                            .astype(np.float32))
             if args.arm == 'pres':
                 # full explicit-source defect at the fine trajectory:
                 # G[dealias_f(BC_f + Br_f + J_f)] - dealias_c(BC_c + Br_c
@@ -866,7 +876,14 @@ def main():
                                     float(_tb[valid_t].double()
                                           .pow(2).sum())])
         # ---- field-pair dump (Sanaa 2026-08-04): VALID-MASKED, f32 ------- #
-        if args.dump_fields and it % args.dump_fields == 0:
+        # early-fine schedule (post-mortem item 12: steps 0/10/100 must
+        # exist): every 10 to step 100, every 100 to step 1000, then the
+        # requested cadence
+        _fd_due = (args.dump_fields and (
+            (it <= 100 and it % 10 == 0)
+            or (it <= 1000 and it % 100 == 0)
+            or it % args.dump_fields == 0))
+        if _fd_due:
             _fa = torch.where(valid_t, to_physical(state_c.qh)[0],
                               torch.zeros_like(om_bar[0]))
             _ft = torch.where(valid_t, om_bar[0],
@@ -941,10 +958,17 @@ def main():
                 # C2: formation-lobe (region 0) mean om*Pi, NN vs true
                 _r0 = _region_valid_t == 0
                 if bool(_r0.any()):
-                    row['c2_form_omPi_nn'] = float(
-                        (_omv * _pinn2d[valid_t].double())[_r0].mean())
-                    row['c2_form_omPi_true'] = float(
-                        (_omv * _ptru2d[valid_t].double())[_r0].mean())
+                    for _tag, _f2 in (('nn', _pinn2d), ('true', _ptru2d)):
+                        _wp0 = (_omv * _f2[valid_t].double())[_r0]
+                        row[f'c2_form_omPi_{_tag}'] = float(_wp0.mean())
+                        # per-lobe pos/neg SEPARATE (L005: no sign-crossing
+                        # net ratios)
+                        row[f'c2_form_omPi_pos_{_tag}'] = (
+                            float(_wp0[_wp0 > 0].mean())
+                            if bool((_wp0 > 0).any()) else 0.0)
+                        row[f'c2_form_omPi_neg_{_tag}'] = (
+                            float(_wp0[_wp0 < 0].mean())
+                            if bool((_wp0 < 0).any()) else 0.0)
                 # B3: regional Pi_NN rms (formation/wake/rest)
                 for _rid in (0, 1, 2):
                     _sr = _region_valid_t == _rid
@@ -972,6 +996,10 @@ def main():
                     row[f'd1_inj_nn_{_bk}'] = float(-(_psi_arm * _bn).mean())
                     row[f'd1_inj_true_{_bk}'] = float(
                         -(_psi_tru * _bt).mean())
+                    # enstrophy leg (Sanaa post-mortem block 1 item 4)
+                    row[f'd1_ens_nn_{_bk}'] = float((_omv * _bn).mean())
+                    row[f'd1_ens_true_{_bk}'] = float(
+                        (om_bar[0][valid_t].double() * _bt).mean())
                 if args.arm == 'nngp' and forcing.last_gp is not None:
                     # GP calibration coverage on-trajectory (logged, not
                     # gating): z = (Pi_true - Pi_pred)/sigma_cal per region
@@ -1085,7 +1113,14 @@ def main():
                            'd1_inj_nn_k5', 'd1_inj_true_k5',
                            'd1_inj_nn_k5_15', 'd1_inj_true_k5_15',
                            'd1_inj_nn_k15_30', 'd1_inj_true_k15_30',
-                           'd1_inj_nn_k30p', 'd1_inj_true_k30p'):
+                           'd1_inj_nn_k30p', 'd1_inj_true_k30p',
+                           'c2_form_omPi_pos_nn', 'c2_form_omPi_neg_nn',
+                           'c2_form_omPi_pos_true',
+                           'c2_form_omPi_neg_true',
+                           'd1_ens_nn_k5', 'd1_ens_true_k5',
+                           'd1_ens_nn_k5_15', 'd1_ens_true_k5_15',
+                           'd1_ens_nn_k15_30', 'd1_ens_true_k15_30',
+                           'd1_ens_nn_k30p', 'd1_ens_true_k30p'):
                     row[_k] = float('nan')
                 if args.clip_backscatter:
                     row['clip_frac'] = float('nan')
@@ -1156,7 +1191,9 @@ def main():
             probes=np.array(pi_probe, dtype=np.float32),
             probe_iy=probe_iy.cpu().numpy(), probe_ix=probe_ix.cpu().numpy(),
             probe_region=np.array(probe_reg),
-            spec_every10=np.array(pi_spec, dtype=np.float32))
+            spec_every10=np.array(pi_spec, dtype=np.float32),
+            pinn_spec_every10=(np.array(pinn_spec, dtype=np.float32)
+                               if pinn_spec else np.zeros(0, np.float32)))
     if stats is not None:
         sv = {}
         for tag in ('arm', 'truth'):
