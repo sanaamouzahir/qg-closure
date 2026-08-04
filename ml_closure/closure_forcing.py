@@ -383,7 +383,12 @@ class ClosureForcing:
         v = self.to_physical(state.vh)
         psi = self.to_physical(state.ph)
         oms = (om * (D / U)).to(self.mdt)
-        us = (u / U).to(self.mdt)
+        # TOTAL velocity convention (certify-frame catch, job 19653063:
+        # u_s max-diff was EXACTLY 1.0): the dataset's u channel is
+        # (u_rot + U_inf)/U -- the solver state carries the ROTATIONAL
+        # velocity only, so add the free stream. v has no mean component
+        # (matched at 6e-8 without correction).
+        us = (u / U + 1.0).to(self.mdt)
         vs = (v / U).to(self.mdt)
         wcol = (self.blend_t[None, None, :]
                 if self.blend_t is not None else None)
