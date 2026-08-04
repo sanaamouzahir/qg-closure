@@ -175,8 +175,13 @@ class ClosureForcing:
         r = self.r
         self.D = float(r.D)
 
-        # static planes (device tensors, batch-broadcast at call)
-        f32 = torch.float32
+        # static planes (device tensors, batch-broadcast at call).
+        # dtype = the CHECKPOINT'S OWN parameter dtype (L002: the artifact
+        # defines its precision -- the v3p-era CNN is float64; hardcoded
+        # f32 casts crashed the certify frame, job 19652153)
+        self.mdt = (next(self.model.parameters()).dtype
+                    if self.model is not None else torch.float32)
+        f32 = self.mdt
         self.sdf_star_t = torch.from_numpy(r.sdf_star).to(device, f32)
         self.valid_t = torch.from_numpy(r.valid).to(device)
         self.reg_t = (torch.from_numpy(r.region.astype(np.int64)).to(device)
@@ -193,8 +198,8 @@ class ClosureForcing:
         self.wall_t = None
         if bool(self.conf.get('model', {}).get('use_wall_gate', False)):
             self.wall_t = torch.from_numpy(
-                np.exp(-np.maximum(r.sdf, 0.0) / r.D).astype(np.float32)
-            ).to(device)
+                np.exp(-np.maximum(r.sdf, 0.0) / r.D)
+            ).to(device, self.mdt)
 
         # schedules: LINEAR interpolation in t of the manifest tables
         # (R1: state the interpolation used)
@@ -377,9 +382,9 @@ class ClosureForcing:
         u = self.to_physical(state.uh)
         v = self.to_physical(state.vh)
         psi = self.to_physical(state.ph)
-        oms = (om * (D / U)).float()
-        us = (u / U).float()
-        vs = (v / U).float()
+        oms = (om * (D / U)).to(self.mdt)
+        us = (u / U).to(self.mdt)
+        vs = (v / U).to(self.mdt)
         wcol = (self.blend_t[None, None, :]
                 if self.blend_t is not None else None)
         if wcol is not None:                            # training conv.
@@ -399,7 +404,7 @@ class ClosureForcing:
                   - 2.0 * om) / (self.r.dx * self.r.dx)
             ly = (torch.roll(om, -1, dims=-2) + torch.roll(om, 1, dims=-2)
                   - 2.0 * om) / (self.r.dy * self.r.dy)
-            lap = ((lx + ly).abs() * (D ** 3 / U)).float()
+            lap = ((lx + ly).abs() * (D ** 3 / U)).to(self.mdt)
             if self.wall_t is not None:                 # F2: gate parity
                 lap = lap * self.wall_t[None]
             if wcol is not None:                        # M4: blend lap
@@ -407,16 +412,16 @@ class ClosureForcing:
         # psi is deliberately NOT blended — the dataset's crop() blends
         # om/u/v/g/lap only (verified against dataset_piff.crop; the
         # review's psi-blend claim was checked and is wrong)
-        ps = ((psi / (U * D)).float()
+        ps = ((psi / (U * D)).to(self.mdt)
               if getattr(self.model, 'use_psi_input', False) else None)
         rg = (self.reg_t[None].expand(B, -1, -1)
               if self.reg_t is not None else None)
         sc = (self.sigc_t[None].expand(B, -1, -1)
               if self.sigc_t is not None else None)
         zt = torch.full((B,), zeta, device=self.device,
-                        dtype=torch.float32)
+                        dtype=self.mdt)
         zd = (torch.full((B,), zdot, device=self.device,
-                         dtype=torch.float32)
+                         dtype=self.mdt)
               if self.model.use_zeta_dot else None)
         return x, lap, ps, rg, sc, zt, zd, U, om
 
@@ -426,7 +431,8 @@ class ClosureForcing:
         second CNN forward inside it mirrors eval_residual_gp exactly."""
         B = x.shape[0]
         bdict = {'x': x, 'y': torch.zeros(x.shape[0], x.shape[2],
-                                          x.shape[3], device=self.device),
+                                          x.shape[3], device=self.device,
+                                          dtype=self.mdt),
                  'mask': self.valid_t[None].expand(B, -1, -1),
                  'zeta': zt}
         if zd is not None:
