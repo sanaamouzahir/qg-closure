@@ -718,6 +718,7 @@ def main():
                                float(rd.dx), float(rd.dy), float(rd.D)])
         sv['eta_pen'] = eta_pen if eta_pen is not None else np.nan
         sv['stats_every'] = args.stats_every
+        sv['n_valid'] = int(valid_t.sum())
         sv['population'] = 'spectra valid-masked (m^2=m); fields full coarse'
         np.savez_compressed(outdir / 'stats.npz', **sv)
         print(f'[tandem] stats.npz written ({stats["arm"]["n"]} samples)',

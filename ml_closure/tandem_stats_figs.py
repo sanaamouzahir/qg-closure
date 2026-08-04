@@ -151,6 +151,53 @@ def main():
     fig.savefig(out / 'spectra_energy_enstrophy.png', dpi=140)
     plt.close(fig)
 
+    # ---- low-k open-loop energy budget (Sanaa 2026-08-04) ----------------
+    # Certificate for the closure arms' low-k over-energization: cumulative
+    # energy injection int -<psi,Pi> dt (recorded per step, valid-px mean)
+    # vs the arm's time-avg low-k (k<=30) KE excess over the none arm.
+    # Open-loop backscatter: recorded Pi injects at the delivery scale
+    # regardless of state -- no feedback to shut it off; it compounds over
+    # periods. Known open-loop limitation, NOT a closure-concept defect
+    # (the state-dependent NN is the fix). Named here, not left to a
+    # referee. Units: energy per valid px (L002: s_E shells are
+    # |fft2(field*vm)|^2 sums -> KE/valid-px = sum/(2 N^2 n_valid)).
+    _bud = {}
+    for a in arm_names:
+        if a == 'none':      # nothing injected -- its scal is diagnostic only
+            continue
+        pt = Path(dirs[a]) / 'pi_timeseries.npz'
+        if pt.exists() and 'n_valid' in Z[a].files:
+            zz = np.load(pt)
+            sc_ = np.asarray(zz['scal'], dtype=np.float64)
+            _bud[a] = (sc_[:, 0], np.cumsum(sc_[:, 3]) * float(S['dt']))
+    if _bud:
+        n_val = int(Z['raw']['n_valid'])
+        Nc2 = float(Nc) ** 2
+        fig, axb = plt.subplots(figsize=(9, 5))
+        klo = 30
+        eno = Z['none']['arm_s_E'][:klo + 1].sum()
+        for a in _bud:
+            tvb, cum = _bud[a]
+            axb.plot(tvb, cum, color=COLS[a], lw=1.3,
+                     label=f'{a}: cumulative -<psi,Pi> injection')
+            exc = (Z[a]['arm_s_E'][:klo + 1].sum() - eno) / (2 * Nc2 * n_val)
+            axb.axhline(exc, color=COLS[a], ls='--', lw=1.0,
+                        label=f'{a}: low-k (k<={klo}) KE excess vs none '
+                              f'(time-avg)')
+        axb.set_xlabel('t')
+        axb.set_ylabel('energy per valid px')
+        axb.set_title('open-loop energy budget: injected vs low-k excess  '
+                      '[population: valid mask]', fontsize=10)
+        axb.grid(alpha=0.3); axb.legend(fontsize=8)
+        fig.suptitle(f'[{stamp}]', fontsize=8, y=0.99)
+        fig.tight_layout()
+        fig.savefig(out / 'energy_budget_lowk.png', dpi=140)
+        plt.close(fig)
+        lines.append('open-loop budget: see energy_budget_lowk.png '
+                     '(cumulative injection vs low-k excess; open-loop '
+                     'backscatter compounds -- known experiment limitation, '
+                     'state-dependent NN is the fix)')
+
     # ---- forces: C_D(t), C_L(t), Strouhal ---------------------------------
     have_forces = np.isfinite(float(Z['raw']['eta_pen']))
     lines = [f'tandem a-posteriori stats  {Path(args.run_dir).name}  [{stamp}]',
@@ -189,16 +236,40 @@ def main():
             axs[0].plot(tv, cd, color=COLS[src], lw=0.9, label=src)
             axs[1].plot(tv, cl, color=COLS[src], lw=0.9, label=src)
             cds, cls = cd[sel], cl[sel]
-            # Strouhal from C_L spectrum (settled window)
+            # Strouhal, PROPER estimator (Sanaa 2026-08-04: the raw-bin
+            # argmax at a 3-cycle window has ~0.07 St grid resolution --
+            # 0.142/0.071 were grid points 2 and 1, an estimator artifact,
+            # not dynamics). Hann + 32x zero-padded periodogram + parabolic
+            # peak interpolation, cross-checked by mean up-crossing period.
             dtx = float(np.median(np.diff(tv)))
-            P = np.abs(np.fft.rfft(cls - cls.mean())) ** 2  # population: C_L scalar series
-            fr = np.fft.rfftfreq(len(cls), d=dtx)
-            f_pk = float(fr[1:][np.argmax(P[1:])])
-            St = f_pk * D / float(np.mean(U_of(tv)))
+            x = (cls - cls.mean()) * np.hanning(len(cls))
+            nfft = int(2 ** np.ceil(np.log2(32 * len(cls))))
+            P = np.abs(np.fft.rfft(x, n=nfft)) ** 2  # population: C_L series
+            fr = np.fft.rfftfreq(nfft, d=dtx)
+            ip = 1 + int(np.argmax(P[1:]))
+            if 1 <= ip < len(P) - 1:      # parabolic refinement
+                a_, b_, c_ = np.log(np.maximum(P[ip - 1:ip + 2], 1e-300))
+                dd = a_ - 2 * b_ + c_
+                f_pk = float(fr[ip] + (0.5 * (a_ - c_) / dd if dd != 0
+                                       else 0.0) * (fr[1] - fr[0]))
+            else:
+                f_pk = float(fr[ip])
+            Um = float(np.mean(U_of(tv)))
+            St = f_pk * D / Um
+            # cross-check: mean period between up-crossings of zero-mean C_L
+            zc = np.flatnonzero((cls[:-1] - cls.mean() < 0)
+                                & (cls[1:] - cls.mean() >= 0))
+            St_zc = (D / Um / (dtx * float(np.mean(np.diff(zc))))
+                     if zc.size >= 3 else float('nan'))
+            n_cyc = f_pk * dtx * len(cls)
+            flag = '' if (np.isfinite(St_zc)
+                          and abs(St - St_zc) / max(St_zc, 1e-9) < 0.10
+                          and n_cyc >= 5) else ' (UNRELIABLE window)'
             axs[2].loglog(fr[1:], P[1:], color=COLS[src], lw=0.9,
-                          label=f'{src} St={St:.3f}')
+                          label=f'{src} St={St:.3f} zc={St_zc:.3f} '
+                                f'{n_cyc:.1f}cyc{flag}')
             st_rows.append((src, float(np.mean(cds)),
-                            float(np.std(cls)), St,
+                            float(np.std(cls)), St, St_zc,
                             float(np.mean(cd) - np.mean(cds))))
         axs[0].set_title('C_D(t)  [Brinkman integral / (0.5 U(t)^2 D)]',
                          fontsize=9)
@@ -211,15 +282,15 @@ def main():
         fig.tight_layout()
         fig.savefig(out / 'forces_cd_cl.png', dpi=140)
         plt.close(fig)
-        lines.append('NOTE: truth force = FINE-grid Brinkman (valid); arm '
-                     'St values at a 3-cycle window have ~0.1 frequency '
-                     'resolution + post-decorrelation drift -- do not read '
-                     'arm St from this table')
+        lines.append('NOTE: truth force = FINE-grid Brinkman (valid); St = '
+                     'padded+interpolated periodogram, zc = up-crossing '
+                     'cross-check (flagged UNRELIABLE if >10% apart or <5 '
+                     'cycles); arm C_L phase drifts after decorrelation')
         lines.append(f"{'src':<7}{'mean_CD':>9}{'std_CL':>9}{'St':>7}"
-                     f"{'spikebias':>10}")
-        for src, mcd, scl, st, bias in st_rows:
+                     f"{'St_zc':>7}{'spikebias':>10}")
+        for src, mcd, scl, st, stzc, bias in st_rows:
             lines.append(f'{src:<7}{mcd:>9.3f}{scl:>9.3f}{st:>7.3f}'
-                         f'{bias:>10.3f}')
+                         f'{stzc:>7.3f}{bias:>10.3f}')
         lines.append('(stats exclude t-t0<0.1 startup; spikebias = '
                      'full-mean minus settled-mean C_D)')
     else:
