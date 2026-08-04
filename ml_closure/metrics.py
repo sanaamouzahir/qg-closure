@@ -103,15 +103,23 @@ def metric_row(a2d, b2d, valid, masks):
     row['corr'], row['rel'] = corr_rel(a2d, b2d, valid)
     row['corr_anom'], row['rel_anom'] = corr_rel(a2d, b2d, valid,
                                                  centered=True)
+    a_tot2 = a2d[valid].double().pow(2).sum().clamp_min(1e-30)
     for key, m in masks.items():
         ab = windowed_bandpass(a2d, valid, m)
         bb = windowed_bandpass(b2d, valid, m)
         c, r = corr_rel(ab, bb, valid)
         row[f'corr_{key}'] = c
         row[f'rel_{key}'] = r
+        ab2 = ab[valid].double().pow(2).sum()
         row[f'zb_{key}'] = float(
-            ab[valid].double().pow(2).sum()
-            / bb[valid].double().pow(2).sum().clamp_min(1e-30))
+            ab2 / bb[valid].double().pow(2).sum().clamp_min(1e-30))
+        # bandfrac: ABSOLUTE band share of the a-field's power -- the
+        # L005 guard for zb. The 2026-08-04 probe showed zb ~ 2e4 was a
+        # floor-over-floor ratio (state band at drive equilibrium ~1e-9
+        # of total vs the truth's G-tail floor); bandfrac states the
+        # numerator's physical size so an empty band can never read as
+        # "2e4x accumulation" again.
+        row[f'bandfrac_{key}'] = float(ab2 / a_tot2)
     # legacy column names so existing readers keep working (same numbers,
     # unified definition; corr_k100/rel_k100 already emitted by the k100
     # band key)
