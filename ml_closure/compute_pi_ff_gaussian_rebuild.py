@@ -164,6 +164,12 @@ def main():
                     om_bar, deriv_LES, dt, src_penalty,
                     None if args.jacobian_only else chi_obs_bar,
                     None if args.jacobian_only else chi_sponge_bar, src_sponge)
+                # L007 / Sanaa 2026-08-03: EVERYTHING coarse gets the
+                # coarse dealias -- the coarse-leg source is a
+                # pseudospectral product on the LES grid. The fine leg is
+                # dealiased on the fine grid inside the production module
+                # and then filtered: never re-dealiased here.
+                src_bar = deriv_LES.dealias(src_bar)
                 ob[t] = om_bar.numpy()
                 pi[t] = (src_f - to_physical(src_bar)).numpy()
                 if t % 50 == 0:
@@ -181,6 +187,7 @@ def main():
             'alpha': args.alpha, 'gauss_delta_les': args.gauss_delta_les,
             'scale': int(scale), 'source': f'{args.name}_FR.npz',
             'times_U_Re_from': canon_path.name,
+            'coarse_leg_dealias': True,
         }
         np.savez_compressed(
             out_path,
