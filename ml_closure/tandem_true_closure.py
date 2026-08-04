@@ -369,11 +369,21 @@ def main():
         _cfg_bc = OmegaConf.to_container(cfg.qg.bc, resolve=True)
         _cfg_pde = OmegaConf.to_container(cfg.qg.pde, resolve=True)
         _mismatch = []
+        # path-valued keys are EXCLUDED from the value comparison (the
+        # ORCD-portability repoint makes them differ legitimately); their
+        # CONTENT is covered separately: inlet_table by RunData's hard
+        # U-cross-check + the sha256 below
+        _path_keys = {'inlet_table'}
         for _sect, _cfg_d in (('bc', _cfg_bc), ('pde', _cfg_pde)):
             _rec = _prm.get(_sect, {})
             for _k, _v in _rec.items():
+                if _k in _path_keys:
+                    continue
                 if _k in _cfg_d and _canon(_cfg_d[_k]) != _canon(_v):
                     _mismatch.append(f'{_sect}.{_k}: run={_v} cfg={_cfg_d[_k]}')
+        _tblp = Path(args.run_dir) / 'U_of_t.npz'
+        if _tblp.exists():
+            art_hashes['inlet_table_sha256'] = _sha(_tblp)
         assert not _mismatch, (
             'sponge/pde vintage MISMATCH between config.yaml and the '
             'as-run DNS_FR_params.yaml -- the rollout solver is NOT the '
