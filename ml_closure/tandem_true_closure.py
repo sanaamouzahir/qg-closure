@@ -97,6 +97,19 @@ def main():
                     help='single-frame fine IC (omega/t/frame keys) -- the '
                          'ORCD-portable path; default: auto-discover, then '
                          'fall back to the DNS_FR series')
+    ap.add_argument('--dump-fields', type=int, default=0,
+                    help='every N steps store the VALID-MASKED coarse state '
+                         'and filtered truth (f32) -> fields.npz, for the '
+                         'field-pair plots (Sanaa 2026-08-04). 0 = off.')
+    ap.add_argument('--clip-backscatter', action='store_true',
+                    help='KPC24-style a-posteriori clip for nn/nngp arms '
+                         '(Sanaa 2026-08-04): zero Pi at pixels where the '
+                         'LOCAL energy transfer to the resolved flow is '
+                         'positive (-psi*Pi > 0, psi from the ARM state; '
+                         'same convention as the budget negpsiPi column). '
+                         'Survival to 3p localizes the instability to the '
+                         'backscatter channel. clip_frac recorded per '
+                         'metric row (population: valid mask).')
     ap.add_argument('--probe-band', action='store_true',
                     help='D5-lite band forensics (audit 2026-08-04): record '
                          'PER STEP the state band power (unwindowed '
@@ -709,6 +722,7 @@ def main():
     rows = []
     _band_masks = None
     probe_band_rows = []
+    field_dump = []
     _region_valid_t = (torch.from_numpy(rd.region.astype(np.int64))
                        .to(dev)[valid_t]
                        if args.arm in ('nn', 'nngp') else None)
@@ -796,6 +810,13 @@ def main():
                 # ClosureForcing returns spectral, valid-masked, no
                 # dealias, no prediction filter (chain='none').
                 cur['pih'] = forcing(state_c)
+                if args.clip_backscatter:
+                    _pcl = to_physical(cur['pih'])
+                    _psc = to_physical(state_c.ph)
+                    _bs = (-(_psc * _pcl)) > 0        # backscatter px
+                    _clip_frac = float(_bs[0][valid_t].double().mean())
+                    _pcl = torch.where(_bs, torch.zeros_like(_pcl), _pcl)
+                    cur['pih'] = to_spectral(_pcl)
                 pi_inj = None
                 if it == 0:
                     _bb = float(torch.abs(cur['pih'][0])[
@@ -838,6 +859,15 @@ def main():
             probe_band_rows.append([it, float(state_f.t), _sb, _wb2, _pb,
                                     float(_tb[valid_t].double()
                                           .pow(2).sum())])
+        # ---- field-pair dump (Sanaa 2026-08-04): VALID-MASKED, f32 ------- #
+        if args.dump_fields and it % args.dump_fields == 0:
+            _fa = torch.where(valid_t, to_physical(state_c.qh)[0],
+                              torch.zeros_like(om_bar[0]))
+            _ft = torch.where(valid_t, om_bar[0],
+                              torch.zeros_like(om_bar[0]))
+            field_dump.append((it, float(state_f.t),
+                               _fa.detach().cpu().numpy().astype(np.float32),
+                               _ft.detach().cpu().numpy().astype(np.float32)))
         # ---- metrics (BEFORE stepping: it=0 row must be the IC) ---------- #
         # A1/A4 (audit 2026-08-04): definitions live in metrics.py (single
         # source, L009); fine early cadence resolves the cliffs.
@@ -857,7 +887,10 @@ def main():
             if args.arm in ('nn', 'nngp'):
                 # section-7 on-trajectory a-priori drift: Pi_NN(state(t))
                 # vs the on-the-fly TRUE Pi(t) (pi_raw = Jf_bar - J_c);
-                # population: valid mask
+                # population: valid mask. Under --clip-backscatter the
+                # drift is of the INJECTED (clipped) field, stated.
+                if args.clip_backscatter:
+                    row['clip_frac'] = _clip_frac
                 _pp = to_physical(cur['pih'])[0][valid_t].double()
                 _tt = pi_raw[0][valid_t].double()
                 row['pi_drift_corr'] = float(
@@ -865,6 +898,23 @@ def main():
                     / (_pp.norm() * _tt.norm()).clamp_min(1e-30))
                 row['pi_rms_ratio'] = float(
                     _pp.pow(2).mean().sqrt()
+                    / _tt.pow(2).mean().sqrt().clamp_min(1e-30))
+                # PURE a-priori along the trajectory (Sanaa 2026-08-04):
+                # Pi_NN evaluated AT THE FILTERED TRUTH STATE (state_tmp
+                # holds om_bar(t_n), uv-synced) vs true Pi at that same
+                # state -- no state-feedback contamination. Separates
+                # off-manifold model sensitivity (drift collapses, apriori
+                # holds) from input breakage (both collapse).
+                _sv_gp = forcing.last_gp
+                with torch.no_grad():
+                    _fh_ap = forcing._nn_forcing(state_tmp, float(state_f.t))
+                forcing.last_gp = _sv_gp
+                _pa = to_physical(_fh_ap)[0][valid_t].double()
+                row['pi_apriori_corr'] = float(
+                    (_pa * _tt).sum()
+                    / (_pa.norm() * _tt.norm()).clamp_min(1e-30))
+                row['pi_apriori_rms_ratio'] = float(
+                    _pa.pow(2).mean().sqrt()
                     / _tt.pow(2).mean().sqrt().clamp_min(1e-30))
                 if args.arm == 'nngp' and forcing.last_gp is not None:
                     # GP calibration coverage on-trajectory (logged, not
@@ -972,6 +1022,10 @@ def main():
                 # the drift/z2 keys as nan, never blank cells
                 row['pi_drift_corr'] = float('nan')
                 row['pi_rms_ratio'] = float('nan')
+                row['pi_apriori_corr'] = float('nan')
+                row['pi_apriori_rms_ratio'] = float('nan')
+                if args.clip_backscatter:
+                    row['clip_frac'] = float('nan')
                 if args.arm == 'nngp':
                     for _rid in (0, 1, 2):
                         row[f'z2_reg{_rid}'] = float('nan')
@@ -1001,6 +1055,17 @@ def main():
             f'inconsistent; localize via the first step where err jumps.')
         print('[rarm] LOOP CERTIFIED: coarse tracks filtered truth to '
               'float precision through the deployed AB2+CN2', flush=True)
+    if args.dump_fields and field_dump:
+        np.savez_compressed(
+            outdir / 'fields.npz',
+            steps=np.array([f[0] for f in field_dump]),
+            t=np.array([f[1] for f in field_dump]),
+            om_arm=np.stack([f[2] for f in field_dump]),
+            om_truth=np.stack([f[3] for f in field_dump]),
+            note='VALID-MASKED (zeroed outside rd.valid) coarse state vs '
+                 'filtered truth, f32 for display; population stated')
+        print(f'[tandem] fields.npz written ({len(field_dump)} pairs)',
+              flush=True)
     if args.probe_band and probe_band_rows:
         np.savez(outdir / 'probe_band.npz',
                  rows=np.array(probe_band_rows, dtype=np.float64),
