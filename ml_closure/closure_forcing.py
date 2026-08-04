@@ -227,14 +227,17 @@ class ClosureForcing:
                       & (xs_[None, :] <= r.x_c + _f(dc_['wake_x_hi_D']) * r.D)
                       & (np.abs(ys_[:, None] - r.y_c)
                          <= _f(dc_['wake_y_half_D']) * r.D))
-            lam_px = np.where(near_m, self.cal['region'].get(
-                'near', self.cal['global']),
-                self.cal['region'].get('far', self.cal['global']))
-            if 'wake' in self.cal['region']:
-                lam_px = np.where(wake_m, self.cal['region']['wake'], lam_px)
+            # cal-mode PARITY with eval_residual_gp's default (review A):
+            # --cal-mode auto maps to GLOBAL lambda there; region lambda is
+            # explicit-opt-in only. Use global so the on-trajectory z2
+            # coverage is comparable to the production eval's numbers.
+            _ = (near_m, wake_m)      # geometry retained for region z2 use
+            lam_px = np.full(r.valid.shape, self.cal['global'])
+            self.cal['mode'] = 'global (auto-parity with eval_residual_gp)'
             self.lam_t = torch.from_numpy(
                 lam_px.astype(np.float32)).to(device)
             print(f"[gpres] frozen calibration loaded ({self.cal_path}): "
+                  f"mode={self.cal['mode']} "
                   f"lambda_global={self.cal['global']:.4f} "
                   f"region={self.cal['region']} (sigma-only, logged)")
 

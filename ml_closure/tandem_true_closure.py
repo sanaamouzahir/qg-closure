@@ -320,6 +320,80 @@ def main():
     # temp coarse state for J_c(omega_bar) evaluation (same bypass)
     state_tmp = _mk_state(to_spectral(om_bar0.clone()))
 
+    # CONVENTION LOCK (Sanaa 2026-08-03 SS1/SS4): dealias applies to
+    # pseudospectral PRODUCTS at formation (the solver's own terms; the
+    # J_c inside Pi's construction) -- NEVER to assembled fields. Pi
+    # therefore BYPASSES the source dealias: wrap operator.source
+    # (closure_forcing D1 pattern) and add Pi AFTER its dealias, keeping
+    # the (k_dealias, k_Nyq] band alive at injection.
+    cur = {'pih': None}
+    if args.arm != 'none':
+        _orig_source = solver_c.operator.source
+        def _wrapped_source(state):
+            s = _orig_source(state)
+            return s if cur['pih'] is None else s + cur['pih']
+        solver_c.operator.source = _wrapped_source
+
+    # ---- c3pNNGPres arms (Sanaa spec 2026-08-04) ------------------------
+    forcing = None
+    art_hashes = {}
+    if args.arm in ('nn', 'nngp') or args.certify_frame:
+        assert args.nn_ckpt, 'nn/nngp arms need --nn-ckpt (gpres bundle)'
+        import hashlib
+        import json as _json
+        from closure_forcing import ClosureForcing
+
+        def _sha(p):
+            h = hashlib.sha256()
+            with open(p, 'rb') as f:
+                for ch in iter(lambda: f.read(1 << 20), b''):
+                    h.update(ch)
+            return h.hexdigest()
+        art_hashes['nn_ckpt_sha256'] = _sha(args.nn_ckpt)
+        _calp = Path(args.nn_ckpt).resolve().parent / 'calibration.npz'
+        art_hashes['calibration_sha256'] = (_sha(_calp) if _calp.exists()
+                                            else None)
+        # section-1 sponge/vintage guard, CROSS-BOUNDARY (review B: the
+        # first version compared cfg to its own clone -- vacuous, L008).
+        # Compare the member config.yaml (what the rollout solver is built
+        # from) against DNS_FR_params.yaml (the AS-RUN record the training
+        # data's fine run wrote) on the physics-vintage keys.
+        import yaml as _yaml
+        _pp = Path(args.run_dir) / 'DNS_FR_params.yaml'
+        assert _pp.exists(), (
+            f'{_pp} missing -- no as-run vintage record to certify against')
+        _prm = _yaml.safe_load(open(_pp))
+
+        def _canon(d):
+            return _json.dumps(d, sort_keys=True, default=str)
+        _cfg_bc = OmegaConf.to_container(cfg.qg.bc, resolve=True)
+        _cfg_pde = OmegaConf.to_container(cfg.qg.pde, resolve=True)
+        _mismatch = []
+        for _sect, _cfg_d in (('bc', _cfg_bc), ('pde', _cfg_pde)):
+            _rec = _prm.get(_sect, {})
+            for _k, _v in _rec.items():
+                if _k in _cfg_d and _canon(_cfg_d[_k]) != _canon(_v):
+                    _mismatch.append(f'{_sect}.{_k}: run={_v} cfg={_cfg_d[_k]}')
+        assert not _mismatch, (
+            'sponge/pde vintage MISMATCH between config.yaml and the '
+            'as-run DNS_FR_params.yaml -- the rollout solver is NOT the '
+            'training vintage, REFUSING (section 1): ' + '; '.join(_mismatch))
+        art_hashes['sponge_pde_sha256'] = hashlib.sha256(
+            (_canon(_cfg_bc) + _canon(_cfg_pde)).encode()).hexdigest()
+        forcing = ClosureForcing(
+            'nn_closure', args.run_dir, ckpt_path=args.nn_ckpt, device=dev,
+            chain='none', gp=(args.arm == 'nngp' or args.certify_frame),
+            to_physical=to_physical, to_spectral=to_spectral)
+        # cross-boundary (L008): TWO independent RunData constructions
+        # (tandem ckpt conf vs nn ckpt conf) must agree on the population
+        assert np.array_equal(forcing.r.valid, rd.valid), (
+            'valid-mask mismatch between the tandem RunData and the nn '
+            'ckpt RunData -- conf drift, refusing')
+        print(f'[nn] gpres bundle {args.nn_ckpt} '
+              f'sha256={art_hashes["nn_ckpt_sha256"][:12]} '
+              f'cal={str(art_hashes["calibration_sha256"])[:12]} '
+              f'sponge={art_hashes["sponge_pde_sha256"][:12]}', flush=True)
+
     # ---- section-3 certification frame (standalone, hard gate) ----------
     if args.certify_frame:
         fr_ = forcing.r
@@ -416,66 +490,6 @@ def main():
                      + str(outdir / 'certify_frame.json'))
         sys.exit(0)
 
-    # CONVENTION LOCK (Sanaa 2026-08-03 SS1/SS4): dealias applies to
-    # pseudospectral PRODUCTS at formation (the solver's own terms; the
-    # J_c inside Pi's construction) -- NEVER to assembled fields. Pi
-    # therefore BYPASSES the source dealias: wrap operator.source
-    # (closure_forcing D1 pattern) and add Pi AFTER its dealias, keeping
-    # the (k_dealias, k_Nyq] band alive at injection.
-    cur = {'pih': None}
-    if args.arm != 'none':
-        _orig_source = solver_c.operator.source
-        def _wrapped_source(state):
-            s = _orig_source(state)
-            return s if cur['pih'] is None else s + cur['pih']
-        solver_c.operator.source = _wrapped_source
-
-    # ---- c3pNNGPres arms (Sanaa spec 2026-08-04) ------------------------
-    forcing = None
-    art_hashes = {}
-    if args.arm in ('nn', 'nngp') or args.certify_frame:
-        assert args.nn_ckpt, 'nn/nngp arms need --nn-ckpt (gpres bundle)'
-        import hashlib
-        import json as _json
-        from closure_forcing import ClosureForcing
-
-        def _sha(p):
-            h = hashlib.sha256()
-            with open(p, 'rb') as f:
-                for ch in iter(lambda: f.read(1 << 20), b''):
-                    h.update(ch)
-            return h.hexdigest()
-        art_hashes['nn_ckpt_sha256'] = _sha(args.nn_ckpt)
-        _calp = Path(args.nn_ckpt).resolve().parent / 'calibration.npz'
-        art_hashes['calibration_sha256'] = (_sha(_calp) if _calp.exists()
-                                            else None)
-        # section-1 sponge/vintage guard: qg.bc + qg.pde canonical json of
-        # the member config vs the solver's resolved blocks -- refuses any
-        # accidental override drift from the training vintage
-        def _blk(c):
-            return _json.dumps(
-                {'bc': OmegaConf.to_container(c.qg.bc, resolve=True),
-                 'pde': OmegaConf.to_container(c.qg.pde, resolve=True)},
-                sort_keys=True, default=str)
-        _h_run = hashlib.sha256(_blk(cfg).encode()).hexdigest()
-        _h_solver = hashlib.sha256(_blk(cfg_c).encode()).hexdigest()
-        assert _h_run == _h_solver, (
-            'sponge/pde vintage hash mismatch: solver config drifted from '
-            'the training-vintage member config -- REFUSING (section 1)')
-        art_hashes['sponge_pde_sha256'] = _h_run
-        forcing = ClosureForcing(
-            'nn_closure', args.run_dir, ckpt_path=args.nn_ckpt, device=dev,
-            chain='none', gp=(args.arm == 'nngp' or args.certify_frame),
-            to_physical=to_physical, to_spectral=to_spectral)
-        # cross-boundary (L008): TWO independent RunData constructions
-        # (tandem ckpt conf vs nn ckpt conf) must agree on the population
-        assert np.array_equal(forcing.r.valid, rd.valid), (
-            'valid-mask mismatch between the tandem RunData and the nn '
-            'ckpt RunData -- conf drift, refusing')
-        print(f'[nn] gpres bundle {args.nn_ckpt} '
-              f'sha256={art_hashes["nn_ckpt_sha256"][:12]} '
-              f'cal={str(art_hashes["calibration_sha256"])[:12]} '
-              f'sponge={art_hashes["sponge_pde_sha256"][:12]}', flush=True)
 
     # ---- SS0 constants + SS8 startup asserts (code-derived) -------------
     _sp1 = torch.ones_like(to_spectral(om_bar0))
@@ -750,10 +764,13 @@ def main():
                 if it == 0:
                     _bb = float(torch.abs(cur['pih'][0])[
                         _kmag0 > k_dealias].sum())
-                    assert _bb > 0, 'nn bypass dead: no band content'
-                    print(f'[convention] nn bypass LIVE: injected Pi band '
-                          f'|coef|sum above k_dealias = {_bb:.3e}',
-                          flush=True)
+                    # weak guard by design (review B F4): certifies the
+                    # bypass path keeps mask-edge band content, NOT that
+                    # the CNN itself injects meaningful high-k
+                    assert _bb > 0, 'nn bypass dead: injected field empty'
+                    print(f'[convention] nn bypass LIVE (mask-edge band '
+                          f'content present): |coef|sum above k_dealias '
+                          f'= {_bb:.3e}', flush=True)
             else:
                 pi_inj = None
             if pi_inj is not None:
@@ -914,6 +931,14 @@ def main():
             row = tmetrics.metric_row(to_physical(state_c.qh)[0], om_bar[0],
                                       valid_t, _band_masks)
             row.update(step=n_steps, t=float(state_f.t), pi_rms=float('nan'))
+            if args.arm in ('nn', 'nngp'):
+                # consistent CSV schema (review B F3): closing row carries
+                # the drift/z2 keys as nan, never blank cells
+                row['pi_drift_corr'] = float('nan')
+                row['pi_rms_ratio'] = float('nan')
+                if args.arm == 'nngp':
+                    for _rid in (0, 1, 2):
+                        row[f'z2_reg{_rid}'] = float('nan')
             rows.append(row)
 
     if args.arm == 'rarm' and rarm_err:
