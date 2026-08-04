@@ -151,7 +151,10 @@ class RunData:
         tab = np.load(self.run_dir / man['files']['u_table'])
         t_tab = np.asarray(tab['t'], dtype=np.float64)
         dt_tab = float(t_tab[1] - t_tab[0])
-        steps = np.rint(self.times / dt_tab).astype(np.int64)
+        # C3 (audit 2026-08-04): index relative to the table's own origin --
+        # a table not starting at t=0 would silently offset zeta_dot
+        # sampling (the U cross-check below only catches modulated members)
+        steps = np.rint((self.times - t_tab[0]) / dt_tab).astype(np.int64)
         if steps.max() >= len(tab['U']):
             raise ValueError(f"{self.name}: snapshot beyond table end")
         U_from_tab = np.asarray(tab['U'], dtype=np.float64)[steps]

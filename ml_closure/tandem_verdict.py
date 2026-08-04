@@ -50,6 +50,11 @@ def read_arm(d):
     out = {k: np.array([float(r[k]) for r in rows])
            for k in rows[0]}
     out['summary'] = json.loads((d / 'summary.json').read_text())
+    # metric-version tag (audit 2026-08-04): v3 = unified metrics.py; the
+    # summary records it from v3 on. Older runs: v2 if the arm carried the
+    # ad6c1b6 valid-zeroed k100 (has corr_band), else v1.
+    out['metric_version'] = int(out['summary'].get(
+        'metric_version', 2 if 'corr_band' in rows[0] else 1))
     p = d / 'pi_timeseries.npz'
     out['pi'] = np.load(p) if p.exists() else None
     return out
@@ -73,6 +78,10 @@ def main():
                     help='fine IC frame -- enables the tau_eddy theory '
                          'estimate (omega_rms based)')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--allow-mixed-metrics', action='store_true',
+                    help='overlay sources with different metric_version '
+                         '(k100/band columns are then NON-comparable across '
+                         'sources; figure is stamped with the mix)')
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -85,6 +94,26 @@ def main():
     if args.pres_dir:
         arms['pres'] = read_arm(args.pres_dir)
     arm_names = tuple(arms.keys())
+    twin = read_arm(args.twin_dir) if args.twin_dir else None
+
+    # ---- metric-version guard (audit 2026-08-04, L009): refuse to mix
+    # metric definitions silently. Full corr/rel are identical across
+    # versions; k100/band columns are NOT (v2 zeroed to valid support,
+    # the pre-fix twin never did).
+    mv = {a: arms[a]['metric_version'] for a in arm_names}
+    if twin is not None:
+        mv['twin'] = twin['metric_version']
+    if len(set(mv.values())) > 1:
+        msg = ('metric-version MIX across sources: '
+               + ', '.join(f'{k}=v{v}' for k, v in mv.items())
+               + ' -- k100/band columns are not comparable between them.')
+        if not args.allow_mixed_metrics:
+            sys.exit('[verdict] ' + msg
+                     + ' Rerun the odd sources or pass '
+                       '--allow-mixed-metrics to overlay anyway.')
+        print('[verdict] WARNING (overlaying anyway): ' + msg, flush=True)
+        stamp += '  [MIXED METRICS: ' + ','.join(
+            f'{k}=v{v}' for k, v in mv.items()) + ']'
     S = arms['raw']['summary']
     t0 = float(S['t_start'])
     dt = float(S['dt'])
@@ -92,9 +121,14 @@ def main():
     # ---- Re + modulation function at the IC time --------------------------
     from omegaconf import OmegaConf
     cfg = OmegaConf.load(Path(args.run_dir) / 'config.yaml')
+    # C3 (audit 2026-08-04): the config path is qg.pde.nu -- the old
+    # grid/param lookups never resolved, printing Re(t0)=nan in every title
     nu = float(OmegaConf.select(
-        cfg, 'qg.grid.nu',
-        default=OmegaConf.select(cfg, 'qg.param.nu', default=float('nan'))))
+        cfg, 'qg.pde.nu',
+        default=OmegaConf.select(
+            cfg, 'qg.grid.nu',
+            default=OmegaConf.select(cfg, 'qg.param.nu',
+                                     default=float('nan')))))
     # D exactly as the run itself defined it: summary.json records
     # T_shed = D / (0.21 * U_mid) with U_mid = 2.0 (tandem_true_closure)
     D = 0.21 * 2.0 * float(S['T_shed'])
@@ -126,6 +160,13 @@ def main():
         for a in arm_names:
             ax.plot(arms[a]['t'], arms[a][key], color=COLS[a], lw=1.3,
                     label=f"{a} (final {arms[a][key][-1]:.3f})")
+            # A3 companion: anomaly (mean-centered) corr kills the
+            # persistent-structure knee -- dashed, same colour
+            if key == 'corr' and 'corr_anom' in arms[a]:
+                ax.plot(arms[a]['t'], arms[a]['corr_anom'], color=COLS[a],
+                        lw=0.9, ls='--', alpha=0.7,
+                        label=f"{a} anom (final "
+                              f"{arms[a]['corr_anom'][-1]:.3f})")
         ax.set_title(ttl + '   [population: valid mask]', fontsize=10)
         ax.set_xlabel('t'); ax.grid(alpha=0.3); ax.legend(fontsize=8)
         if key.startswith('rel'):
@@ -197,7 +238,7 @@ def main():
         plt.close(fig)
 
     # ---- growth diagnostic: chaos vs band-shock vs bias (Sanaa 2026-08-03)
-    twin = read_arm(args.twin_dir) if args.twin_dir else None
+    # (twin already read + version-guarded at the top of main)
 
     def t_dec(tv, cv, thr):
         """first crossing time of corr below thr (linear interp), or nan."""
@@ -362,12 +403,29 @@ results:
                  f"growth_rate: {lam.get(name, float('nan')):.3f}}}\n")
     if twin is not None:
         ti = dec_tbl['twin']
+        # A5: per-band twin sigma when the unified band columns exist
+        band_keys = [k[5:] for k in twin
+                     if k.startswith('corr_k') and not k.endswith('_anom')]
+        if band_keys:
+            prov += "twin_band_sigma:  # d/dt ln(rel_<band>) per radial band\n"
+            for bk in band_keys:
+                rk = f'rel_{bk}'
+                if rk in twin:
+                    s_b = fit_sigma(twin['t'], twin[rk])
+                    prov += f"  {bk}: {s_b:.3f}\n"
         prov += ("intrinsic_normalization:  # fraction of the twin horizon "
                  "(Ross-style)\n")
+        # L016: `if x:` passes NaN (truthy) -- guard with isfinite and say
+        # so out loud when the twin never crossed a threshold
         for a in arm_names:
-            f96 = dec_tbl[a][0.96] / ti[0.96] if ti[0.96] else float('nan')
-            f50 = dec_tbl[a][0.5] / ti[0.5] if ti[0.5] else float('nan')
+            f96 = (dec_tbl[a][0.96] / ti[0.96]
+                   if np.isfinite(ti[0.96]) and ti[0.96] else float('nan'))
+            f50 = (dec_tbl[a][0.5] / ti[0.5]
+                   if np.isfinite(ti[0.5]) and ti[0.5] else float('nan'))
             prov += f"  {a}: {{frac_096: {f96:.2f}, frac_05: {f50:.2f}}}\n"
+        if not (np.isfinite(ti[0.96]) and np.isfinite(ti[0.5])):
+            prov += ("  WARNING: twin never crossed a threshold within the "
+                     "run -- fractions above are nan, NOT normal values\n")
         prov += (f"twin_meta: {{eps: {twin['summary']['eps']}, "
                  f"seed: {twin['summary']['seed']}}}\n")
     if theory:
@@ -386,10 +444,14 @@ results:
                      f"{src['rel_k100'][-1]:>10.3e}"
                      f"{dec_tbl[a][0.96]:>8.3f}{dec_tbl[a][0.5]:>8.3f}"
                      f"{lam.get(a, float('nan')):>8.2f}")
-    if twin is not None and dec_tbl['twin'][0.5]:
+    if twin is not None and np.isfinite(dec_tbl['twin'][0.5]) \
+            and dec_tbl['twin'][0.5]:
         lines.append(f"fraction-of-intrinsic (t_dec 0.5): raw "
                      f"{dec_tbl['raw'][0.5]/dec_tbl['twin'][0.5]:.2f}  "
                      f"none {dec_tbl['none'][0.5]/dec_tbl['twin'][0.5]:.2f}")
+    elif twin is not None:
+        lines.append('fraction-of-intrinsic: UNDEFINED -- twin never '
+                     'decorrelated below 0.5 within the run')
     if theory:
         lines.append('theory: ' + theory)
     body = '\n'.join(lines)

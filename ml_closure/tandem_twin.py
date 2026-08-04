@@ -134,39 +134,42 @@ def main():
     print(f'[twin] {n_steps} steps ({args.periods} periods, '
           f'T_shed={T_shed:.3f}, dt={dt:g})', flush=True)
 
+    # A1/A2 (audit 2026-08-04): the twin's PRIVATE metric copy is deleted --
+    # it had missed the M2 valid-zeroing the arms got in ad6c1b6 (both k100
+    # channels FFT'd sponge/Brinkman content; L009 single-source lesson).
+    # Same module, same bands, same cadence as the arms; per-band sigma is
+    # fit downstream in the verdict.
+    import metrics as tmetrics
+    # twin band suite uses the same radial dealias cut as the arms -- the
+    # COARSE solver's own mask (L011: production artifact, not a 2/3-rule
+    # re-derivation). The twins step the FINE grid; the coarse band
+    # convention applies to the FILTERED fields the metrics see, so build
+    # a coarse solver clone exactly as tandem_true_closure does and read
+    # its dealias.
+    cfg_c = OmegaConf.merge(cfg)
+    cfg_c.qg.grid.Nx = cfg_c.qg.grid.Ny = args.coarse_n
+    _solver_cd = QG(cfg_c.qg)
+    k_dealias = tmetrics.k_dealias_of(_solver_cd.derivative,
+                                      args.coarse_n, dev)
+    del _solver_cd
+    _band_masks = tmetrics.band_masks(args.coarse_n, dev, k_dealias)
+
     rows = []
     t_wall = time.time()
-    _lpmask = None
     for it in range(n_steps):
-        if it % args.metric_every == 0:
+        if tmetrics.metric_due(it, args.metric_every):
             f1 = filt.from_physical(to_physical(state_1.qh),
                                     output='physical')[0]
             f2 = filt.from_physical(to_physical(state_2.qh),
                                     output='physical')[0]
-            a = f2[valid_t].double()
-            b = f1[valid_t].double()
-            corr = float((a * b).sum() /
-                         (a.norm() * b.norm()).clamp_min(1e-30))
-            rel = float((a - b).norm() / b.norm().clamp_min(1e-30))
-            if _lpmask is None:
-                _kyl = torch.fft.fftfreq(args.coarse_n,
-                                         device=dev) * args.coarse_n
-                _lpmask = (torch.sqrt(_kyl[:, None] ** 2 +
-                                      _kyl[None, :] ** 2) <= 100.0)
-
-            def _lp(f2d):
-                return torch.fft.ifft2(torch.fft.fft2(f2d) * _lpmask).real
-            al = _lp(f2)[valid_t].double()
-            bl = _lp(f1)[valid_t].double()
-            corr_lp = float((al * bl).sum() /
-                            (al.norm() * bl.norm()).clamp_min(1e-30))
-            rel_lp = float((al - bl).norm() / bl.norm().clamp_min(1e-30))
-            rows.append(dict(step=it, t=float(state_1.t), corr=corr, rel=rel,
-                             corr_k100=corr_lp, rel_k100=rel_lp))
+            row = tmetrics.metric_row(f2, f1, valid_t, _band_masks)
+            row.update(step=it, t=float(state_1.t))
+            rows.append(row)
             if it % (args.metric_every * 10) == 0:
                 print(f'[twin] step {it}/{n_steps} t={float(state_1.t):.3f} '
-                      f'corr={corr:.6f} rel={rel:.3e} '
-                      f'corr_k100={corr_lp:.6f} ({time.time()-t_wall:.0f}s)',
+                      f"corr={row['corr']:.6f} rel={row['rel']:.3e} "
+                      f"corr_k100={row['corr_k100']:.6f} "
+                      f'({time.time()-t_wall:.0f}s)',
                       flush=True)
         qgmod.AB2 = ab_1
         solver_1.step(state_1)
@@ -185,6 +188,7 @@ def main():
                 t_start=t_start, dt=dt, n_steps=n_steps, scale=scale,
                 eps=args.eps, seed=args.seed, pert0_rel=pert0,
                 periods=args.periods, coarse_n=args.coarse_n, T_shed=T_shed,
+                metric_version=tmetrics.METRIC_VERSION, k_dealias=k_dealias,
                 final_corr=rows[-1]['corr'], final_rel=rows[-1]['rel'])
     (outdir / 'summary.json').write_text(json.dumps(meta, indent=1))
     print(f"[twin] done: final corr={rows[-1]['corr']:.4f} "

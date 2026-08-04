@@ -116,6 +116,7 @@ def main():
     from compute_pi_ff_gaussian_rebuild import make_all_gaussian_filter
     from dataset_piff import RunData
     from eval_cnn import ylp75_taper
+    import metrics as tmetrics       # A1: single-source metric definitions
 
     cfg_f = OmegaConf.merge(cfg)
     cfg_c = OmegaConf.merge(cfg)
@@ -181,10 +182,37 @@ def main():
         _chi_c_raster, _ = _mf_c(solver_c.operator, None)
         _dmax = float((_chi_cG - _chi_c_raster.to(dev, _chi_cG.dtype))
                       .abs().max())
+        # B1 (audit 2026-08-04, L008 cross-boundary assert): the recomputed
+        # G[chi_fine] must equal the STORED chi_obs_bar the targets/valid
+        # mask were built from -- independently-produced artifacts, refuse
+        # to run on mismatch (also catches filter-param drift: wrong
+        # alpha/delta/scale cannot reproduce the stored mask).
+        import numpy as _np
+        _chi_stored = torch.from_numpy(
+            _np.squeeze(_np.asarray(rd.chi_obs, dtype=_np.float64))).to(dev)
+        _dstored = float((_chi_cG[0].double() - _chi_stored).abs().max())
+        assert _dstored <= 1e-6, (
+            f'gmask wiring FAIL: max|G[chi_fine] - stored chi_obs_bar| = '
+            f'{_dstored:.3e} > 1e-6 (f32 disk tolerance). The coarse '
+            f'Brinkman mask would be inconsistent with the stored targets '
+            f'and rd.valid -- check coarse_n/scale/filter params vs the '
+            f'build meta.')
+        print(f'[mask] B1 stored-mask assert OK: '
+              f'max|G[chi_f] - stored chi_obs_bar| = {_dstored:.3e} '
+              f'(f32 tolerance 1e-6)', flush=True)
         _chi_use = _chi_cG.to(dev, solver_c.grid.ftype)
         _vel0 = torch.zeros(2, device=dev, dtype=solver_c.grid.ftype)
         pl = solver_c.operator.patch_list
         assert len(pl) == 3, f'unexpected coarse patch_list len {len(pl)}'
+        # C3 (audit 2026-08-04): pl[1]==Brinkman holds only for
+        # [BC, Brinkman, jacobian_pq]; len==3 is ALSO satisfied by
+        # [BC, forcing, jacobian_pq] when penalty==0 -- identify the term
+        # by config, not by index arithmetic
+        assert OmegaConf.select(cfg, 'qg.forcing', default=None) is None \
+            and float(OmegaConf.select(cfg, 'qg.pde.penalty',
+                                       default=0.0)) > 0, (
+            'pl[1] is not the Brinkman patch for this config '
+            '(forcing present or penalty==0) -- refusing the mask surgery')
         pl[1] = lambda op, st: _bnp(op, st, _chi_use, _vel0)
         chi_active = _chi_use[0].double()
         print(f'[mask] coarse chi := G[chi_fine] RETROFIT ACTIVE; '
@@ -241,13 +269,26 @@ def main():
     # anyway -- construct the state object directly on the coarse
     # derivative, bypassing param.ic entirely.
     _state_cls = type(state_f)
-    state_c = _state_cls(to_spectral(om_bar0), dt, solver_c.derivative)
+    # L012 (audit 2026-08-04): signature-assert the cross-repo _state API --
+    # the deployed solver takes (qh, dt, derivative); the newer fork takes
+    # (qh, dt, flow, derivative). Adapt explicitly; a silent positional
+    # mis-bind would drop the BC/puv flow conditions from sync().
+    import inspect as _inspect
+    _sp = list(_inspect.signature(_state_cls.__init__).parameters)
+    if _sp[1:4] == ['qh', 'dt', 'flow']:
+        def _mk_state(qh):
+            return _state_cls(qh, dt, solver_c.flow, solver_c.derivative)
+    else:
+        assert _sp[1:4] == ['qh', 'dt', 'derivative'], (
+            f'unknown _state signature {_sp} -- refusing to guess (L012)')
+        def _mk_state(qh):
+            return _state_cls(qh, dt, solver_c.derivative)
+    state_c = _mk_state(to_spectral(om_bar0))
     for st in (state_f, state_c):
         st.t = t_start
 
     # temp coarse state for J_c(omega_bar) evaluation (same bypass)
-    state_tmp = _state_cls(to_spectral(om_bar0.clone()), dt,
-                           solver_c.derivative)
+    state_tmp = _mk_state(to_spectral(om_bar0.clone()))
 
     # CONVENTION LOCK (Sanaa 2026-08-03 SS1/SS4): dealias applies to
     # pseudospectral PRODUCTS at formation (the solver's own terms; the
@@ -273,7 +314,10 @@ def main():
     k_dealias = float(_kmag0[(_spd[0].abs() > 0.5)].max())
     k_nyq = args.coarse_n // 2
     _tsp = torch.abs(to_spectral(om_bar0)[0])
-    k_truth_max = float(_kmag0[(_tsp > 1e-12)].max())
+    # C3: RELATIVE floor (norm='forward' coefficients are absolutely tiny
+    # at high k -- an absolute 1e-12 could false-fire on a cleanly
+    # Gaussian-decayed truth)
+    k_truth_max = float(_kmag0[(_tsp > 1e-12 * float(_tsp.max()))].max())
     assert k_truth_max >= k_nyq - 2, (
         f'truth spectrum truncated: max k {k_truth_max} < Nyquist {k_nyq}')
     band_convention = dict(k_nyq=k_nyq, k_dealias=k_dealias,
@@ -298,6 +342,10 @@ def main():
     probe_iy, probe_ix, probe_reg = [], [], []
     for reg_id in (0, 1, 2):
         yy, xx = np.where((rd.region == reg_id) & rd.valid)
+        if len(yy) == 0:      # C3: empty region -> negative linspace crash
+            print(f'[tandem] WARNING: region {reg_id} has no valid pixels '
+                  f'-- no probes placed there', flush=True)
+            continue
         take = np.linspace(0, len(yy) - 1, 8).astype(int)
         probe_iy += list(yy[take]); probe_ix += list(xx[take])
         probe_reg += [reg_id] * len(take)
@@ -436,6 +484,7 @@ def main():
                     U_inf])
 
     rows = []
+    _band_masks = None
     t_wall = time.time()
     vsum = int(rd.valid.sum())
     for it in range(n_steps):
@@ -516,55 +565,22 @@ def main():
                           f'|coef|sum above k_dealias = {_bb:.3e}',
                           flush=True)
         # ---- metrics (BEFORE stepping: it=0 row must be the IC) ---------- #
-        if it % args.metric_every == 0:
-            a = to_physical(state_c.qh)[0][valid_t].double()
-            b = om_bar[0][valid_t].double()
-            corr = float((a * b).sum() /
-                         (a.norm() * b.norm()).clamp_min(1e-30))
-            rel = float((a - b).norm() / b.norm().clamp_min(1e-30))
-            # LOW-PASS companion (k<=100): omega rel-L2 is enstrophy-
-            # weighted (high-k heavy); the coarse dealias kills k>241
-            # content the filtered DNS keeps, so the raw metric can read a
-            # one-time band shock as trajectory error. k<=100 separates
-            # large-scale tracking from band damping (2026-08-03 smoke).
-            if it == 0:
-                _kyl = torch.fft.fftfreq(args.coarse_n,
-                                         device=dev) * args.coarse_n
-                _kml = torch.sqrt(_kyl[:, None] ** 2 + _kyl[None, :] ** 2)
-                _lpmask = (_kml <= 100.0)
-                # SS5 band companions: (k_dealias, Nyq] = the closure-
-                # forced, nonlinearly-inert band gets its own diagnostic
-                _bandmask = (_kml > k_dealias)
-            def _lp(f2d):
-                # M2: zero to the valid support BEFORE the global FFT --
-                # the kernel otherwise smears sponge-zone content into
-                # valid pixels (population: valid-supported field)
-                f2d = torch.where(valid_t, f2d, torch.zeros_like(f2d))
-                return torch.fft.ifft2(
-                    torch.fft.fft2(f2d) * _lpmask).real
-            al = _lp(to_physical(state_c.qh)[0])[valid_t].double()
-            bl = _lp(om_bar[0])[valid_t].double()
-            corr_lp = float((al * bl).sum() /
-                            (al.norm() * bl.norm()).clamp_min(1e-30))
-            rel_lp = float((al - bl).norm() / bl.norm().clamp_min(1e-30))
-            def _bp(f2d):
-                f2d = torch.where(valid_t, f2d, torch.zeros_like(f2d))
-                return torch.fft.ifft2(
-                    torch.fft.fft2(f2d) * _bandmask).real
-            ab_ = _bp(to_physical(state_c.qh)[0])[valid_t].double()
-            bb_ = _bp(om_bar[0])[valid_t].double()
-            corr_band = float((ab_ * bb_).sum() /
-                              (ab_.norm() * bb_.norm()).clamp_min(1e-30))
-            # SS9 watch-item: enstrophy accumulation in the injected band
-            zb_ratio = float((ab_.pow(2).sum() /
-                              bb_.pow(2).sum().clamp_min(1e-30)))
-            rows.append(dict(step=it, t=float(state_f.t), corr=corr, rel=rel,
-                             corr_k100=corr_lp, rel_k100=rel_lp,
-                             corr_band=corr_band, zb_ratio=zb_ratio,
-                             pi_rms=float(pi_raw[0][valid_t].double().pow(2)
-                                          .mean().sqrt())
-                             if args.arm != 'none' or it % args.metric_every == 0
-                             else float('nan')))
+        # A1/A4 (audit 2026-08-04): definitions live in metrics.py (single
+        # source, L009); fine early cadence resolves the cliffs.
+        if tmetrics.metric_due(it, args.metric_every):
+            if _band_masks is None:
+                _band_masks = tmetrics.band_masks(args.coarse_n, dev,
+                                                  k_dealias)
+            row = tmetrics.metric_row(to_physical(state_c.qh)[0], om_bar[0],
+                                      valid_t, _band_masks)
+            corr, rel = row['corr'], row['rel']
+            corr_lp, rel_lp = row['corr_k100'], row['rel_k100']
+            row.update(step=it, t=float(state_f.t),
+                       pi_rms=float(pi_raw[0][valid_t].double().pow(2)
+                                    .mean().sqrt())
+                       if args.arm != 'none' or it % args.metric_every == 0
+                       else float('nan'))
+            rows.append(row)
             if it == 0:
                 assert corr > 0.999999, f'IC correlation {corr} != 1'
                 print(f'[tandem] IC correlation = {corr:.9f} OK', flush=True)
@@ -600,7 +616,19 @@ def main():
            not torch.isfinite(state_f.qh).all():
             print(f'[tandem] NON-FINITE at step {it} -- aborting', flush=True)
             break
+    else:
+        # L016: "final" must be evaluated at the ACTUAL final state -- one
+        # closing row after the last step (old behaviour dropped up to
+        # metric_every-1 evolved steps from the reported finals).
+        if _band_masks is not None:
+            row = tmetrics.metric_row(to_physical(state_c.qh)[0], om_bar[0],
+                                      valid_t, _band_masks)
+            row.update(step=n_steps, t=float(state_f.t), pi_rms=float('nan'))
+            rows.append(row)
 
+    if not rows:
+        sys.exit('[tandem] no metric rows recorded (n_steps too small?) '
+                 '-- refusing to write empty outputs')
     with open(outdir / 'progress.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
@@ -624,7 +652,12 @@ def main():
                         's_Z', 's_E'):
                 sv[f'{tag}_{key}'] = (a[key] / n).cpu().numpy()
             sv[f'{tag}_n'] = a['n']
-            sv[f'{tag}_forces'] = np.array(a['forces'], dtype=np.float64)
+            # C1 (audit 2026-08-04, L010): the coarse-chi force integral on
+            # the filtered (non-penalty-equilibrated) truth field is known
+            # 50-100x inflated -- never store it under a neutral key
+            fkey = (f'{tag}_forces' if tag != 'truth'
+                    else 'truth_forces_UNPHYSICAL_coarsechi_debug')
+            sv[fkey] = np.array(a['forces'], dtype=np.float64)
         sv['truth_fine_forces'] = np.array(stats['truth_fine_forces'],
                                            dtype=np.float64)
         sv['chi'] = chi_c.cpu().numpy()
@@ -643,6 +676,7 @@ def main():
                 dt=dt, n_steps=n_steps, scale=scale, alpha=meta_alpha,
                 delta_les=meta_dles, periods=args.periods,
                 coarse_n=args.coarse_n, T_shed=T_shed,
+                metric_version=tmetrics.METRIC_VERSION,
                 final_corr=rows[-1]['corr'], final_rel=rows[-1]['rel'])
     (outdir / 'summary.json').write_text(json.dumps(meta, indent=1))
     print(f"[tandem] done: final corr={rows[-1]['corr']:.4f} "

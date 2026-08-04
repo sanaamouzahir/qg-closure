@@ -15,6 +15,7 @@ the consistency check (same fine trajectory => must match to fp).
 import argparse
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -87,7 +88,13 @@ def main():
 
     def U_of(tv):
         if t_tab is None:
-            return np.full_like(np.asarray(tv, dtype=float), 2.0)
+            # C3 (audit 2026-08-04): no hardcoded 2.0 -- fall back to the
+            # MEASURED |U_inf| (blockage-included), so both C_D estimates
+            # share a normalization basis when the table is absent
+            print(f'[stats-figs] WARNING: no U_of_t.npz -- C_D normalized '
+                  f'by measured |U_inf|={abs(U_inf):.4f}, not table U',
+                  flush=True)
+            return np.full_like(np.asarray(tv, dtype=float), abs(U_inf))
         return np.interp(tv, t_tab, u_tab)
 
     # consistency check: truth accumulators must agree across arms (same
@@ -138,11 +145,16 @@ def main():
             if src == 'truth':
                 # FINE-grid Brinkman reference (Sanaa v2): the coarse-chi
                 # integral on the filtered field is invalid (not penalized-
-                # equilibrated; measured 103 vs fine 1.75)
-                F = (zsrc['truth_fine_forces']
-                     if 'truth_fine_forces' in zsrc.files
-                     and zsrc['truth_fine_forces'].size
-                     else zsrc['truth_forces'])
+                # equilibrated; measured 103 vs fine 1.75). C1 (audit
+                # 2026-08-04, L010): NO silent fallback to the known-wrong
+                # truth_forces -- hard-fail instead.
+                if not ('truth_fine_forces' in zsrc.files
+                        and zsrc['truth_fine_forces'].size):
+                    sys.exit('[stats-figs] truth_fine_forces missing/empty '
+                             '-- refusing the 50-100x inflated coarse-chi '
+                             'truth_forces fallback (L010). Rerun the arm '
+                             'with fine-force recording.')
+                F = zsrc['truth_fine_forces']
             else:
                 F = zsrc['arm_forces']
             tv, fx, fy = F[:, 0], F[:, 1], F[:, 2]

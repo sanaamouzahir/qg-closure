@@ -144,17 +144,24 @@ def main():
 
     pdf_d = {n: float(np.mean((np.sqrt(pdfs[n]) - np.sqrt(pdf_f)) ** 2))
              for n in pdfs}                      # Hellinger-style
-    ross = {}
+    # C2 (audit 2026-08-04, L015): the composite spec+pdf sum is DROPPED --
+    # the log-spectra leg dominated the pdf leg by 1-2 orders, so the
+    # composite was effectively spectra-only while advertising tails.
+    # Report each leg's Ross-style similarity separately. Populations:
+    # spec leg = full domain (both sides, consistent); pdf leg = valid mask
+    # (both sides, consistent).
+    ross_spec, ross_pdf = {}, {}
     for n in ('true', 'nn'):
-        d_n = spec_d[n] + pdf_d[n]
-        d_0 = spec_d['none'] + pdf_d['none']
-        ross[n] = float(1.0 - d_n / max(d_0, 1e-300))
+        ross_spec[n] = float(1.0 - spec_d[n] / max(spec_d['none'], 1e-300))
+        ross_pdf[n] = float(1.0 - pdf_d[n] / max(pdf_d['none'], 1e-300))
     with open(outdir / 'ross_score.csv', 'w', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['arm', 'ross_similarity', 'spec_dist', 'pdf_dist'])
-        w.writerow(['none', 0.0, spec_d['none'], pdf_d['none']])
+        w.writerow(['arm', 'ross_spec_fulldomain', 'ross_pdf_validmask',
+                    'spec_dist', 'pdf_dist'])
+        w.writerow(['none', 0.0, 0.0, spec_d['none'], pdf_d['none']])
         for n in ('true', 'nn'):
-            w.writerow([n, ross[n], spec_d[n], pdf_d[n]])
+            w.writerow([n, ross_spec[n], ross_pdf[n],
+                        spec_d[n], pdf_d[n]])
 
     # ---- wake profiles at x/D stations ----------------------------------- #
     xs = (np.arange(r.Nx) + 0.5) * r.dx
