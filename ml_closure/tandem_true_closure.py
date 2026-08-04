@@ -135,19 +135,33 @@ def main():
     solver_c = QG(cfg_c.qg)
     dt = float(solver_f.dt)
     assert abs(dt - float(solver_c.dt)) < 1e-15, 'fine/coarse dt must match'
-    # Review 2026-08-03 (M3/H2): the deployed solver keeps one LMS cache
-    # per Integrator (self.int._lms) -- isolation holds BY CONSTRUCTION;
-    # the old module-singleton swap was inert. Assert the real invariants:
-    assert solver_f.int is not solver_c.int, 'shared Integrator!'
-    _lf = getattr(solver_f.int, '_lms', None)
-    _lc = getattr(solver_c.int, '_lms', None)
-    if _lf is not None:
-        assert _lf is not _lc, 'shared LMS cache between solvers!'
+    # Review 2026-08-03 (M3/H2) + L012 correction (2026-08-04, probe job
+    # 19644878 crash): the FORK keeps one LMS cache per Integrator
+    # (self.int._lms) -- there the swap is inert and per-solver identity is
+    # the invariant. The DEPLOYED solver has NO self.int: it steps through
+    # the MODULE-GLOBAL qgmod.AB2, so the qgmod.AB2 = ab_f/ab_c swap below
+    # is LOAD-BEARING cache isolation, not a leftover. Assert per-API:
+    if hasattr(solver_f, 'int'):
+        assert solver_f.int is not solver_c.int, 'shared Integrator!'
+        _lf = getattr(solver_f.int, '_lms', None)
+        _lc = getattr(solver_c.int, '_lms', None)
+        if _lf is not None:
+            assert _lf is not _lc, 'shared LMS cache between solvers!'
+        print('[isolation] fork API: per-solver Integrator caches OK',
+              flush=True)
+    else:
+        print('[isolation] deployed API: module-global AB2 -- the '
+              'qgmod.AB2 swap provides cache isolation (load-bearing)',
+              flush=True)
     # H2: with split_bc the BC and source arms SHARE the cache -> injected
     # pih would leak one-step-stale (weight -1/2) into the BC arm. Our
     # provenance claims a clean single-arm explicit source: enforce it.
-    assert not bool(getattr(solver_c.param.integrator, 'split_bc', False)),         'split_bc=True: injected source would leak into the BC arm '         '(shared LMS cache) -- provenance claim would be false'
-    ab_f, ab_c = AB(2), AB(2)      # retained: harmless, inert
+    assert not bool(OmegaConf.select(cfg_c, 'qg.integrator.split_bc',
+                                     default=False)), \
+        'split_bc=True: injected source would leak into the BC arm ' \
+        '(shared LMS cache) -- provenance claim would be false'
+    ab_f, ab_c = AB(2), AB(2)      # LOAD-BEARING on the deployed solver
+    assert ab_f is not ab_c
 
     # conf/valid mask via the training loader (truth === training pipeline)
     ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
