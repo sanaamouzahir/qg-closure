@@ -127,7 +127,19 @@ def main():
     solver_c = QG(cfg_c.qg)
     dt = float(solver_f.dt)
     assert abs(dt - float(solver_c.dt)) < 1e-15, 'fine/coarse dt must match'
-    ab_f, ab_c = AB(2), AB(2)      # ISOLATED caches (module singleton trap)
+    # Review 2026-08-03 (M3/H2): the deployed solver keeps one LMS cache
+    # per Integrator (self.int._lms) -- isolation holds BY CONSTRUCTION;
+    # the old module-singleton swap was inert. Assert the real invariants:
+    assert solver_f.int is not solver_c.int, 'shared Integrator!'
+    _lf = getattr(solver_f.int, '_lms', None)
+    _lc = getattr(solver_c.int, '_lms', None)
+    if _lf is not None:
+        assert _lf is not _lc, 'shared LMS cache between solvers!'
+    # H2: with split_bc the BC and source arms SHARE the cache -> injected
+    # pih would leak one-step-stale (weight -1/2) into the BC arm. Our
+    # provenance claims a clean single-arm explicit source: enforce it.
+    assert not bool(getattr(solver_c.param.integrator, 'split_bc', False)),         'split_bc=True: injected source would leak into the BC arm '         '(shared LMS cache) -- provenance claim would be false'
+    ab_f, ab_c = AB(2), AB(2)      # retained: harmless, inert
 
     # conf/valid mask via the training loader (truth === training pipeline)
     ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
@@ -373,6 +385,12 @@ def main():
                         _ks[1 if _ks[0] == _tk else 0])
             _utab = (_uz[_tk].reshape(-1), _uz[_ukk].reshape(-1))
         else:
+            if OmegaConf.select(cfg, 'qg.bc.inlet_table',
+                                default=None) is not None:
+                sys.exit('M1: config declares an inlet_table but no '
+                         'U_of_t.npz in run_dir -- refusing the silent '
+                         'constant-U fallback (corrupts every U-dependent '
+                         'statistic for modulated members)')
             _uv = float(OmegaConf.select(cfg, 'qg.bc.inlet_velocity',
                                          default=2.0))
             _utab = (np.array([0.0, 1e9]), np.array([_uv, _uv]))
@@ -403,8 +421,11 @@ def main():
             a['s_v'] += v2d; a['s_v2'] += v2d * v2d
             a['s_Z'] += _shellsum(torch.abs(
                 torch.fft.fft2(om2d * _vm)) ** 2)
-            a['s_E'] += _shellsum(torch.abs(torch.fft.fft2(u2d * _vm)) ** 2
-                                  + torch.abs(torch.fft.fft2(v2d * _vm)) ** 2)
+            # M4: spectra on the ROTATIONAL velocity (U_inf DC excluded --
+            # the uniform stream times the mask spectrum polluted low-k)
+            a['s_E'] += _shellsum(
+                torch.abs(torch.fft.fft2((u2d - U_inf) * _vm)) ** 2
+                + torch.abs(torch.fft.fft2(v2d * _vm)) ** 2)
             a['n'] += 1
             if eta_pen is not None:
                 # K&S Eq. 6, static obstacle: F = int (chi/eta)(u - u_s) dA
@@ -515,6 +536,10 @@ def main():
                 # forced, nonlinearly-inert band gets its own diagnostic
                 _bandmask = (_kml > k_dealias)
             def _lp(f2d):
+                # M2: zero to the valid support BEFORE the global FFT --
+                # the kernel otherwise smears sponge-zone content into
+                # valid pixels (population: valid-supported field)
+                f2d = torch.where(valid_t, f2d, torch.zeros_like(f2d))
                 return torch.fft.ifft2(
                     torch.fft.fft2(f2d) * _lpmask).real
             al = _lp(to_physical(state_c.qh)[0])[valid_t].double()
@@ -523,6 +548,7 @@ def main():
                             (al.norm() * bl.norm()).clamp_min(1e-30))
             rel_lp = float((al - bl).norm() / bl.norm().clamp_min(1e-30))
             def _bp(f2d):
+                f2d = torch.where(valid_t, f2d, torch.zeros_like(f2d))
                 return torch.fft.ifft2(
                     torch.fft.fft2(f2d) * _bandmask).real
             ab_ = _bp(to_physical(state_c.qh)[0])[valid_t].double()
@@ -611,6 +637,7 @@ def main():
         print(f'[tandem] stats.npz written ({stats["arm"]["n"]} samples)',
               flush=True)
     meta = dict(arm=args.arm, run_dir=str(args.run_dir), t_start=t_start,
+                frame=int(i0),
                 band_convention=band_convention,
                 coarse_mask=args.coarse_mask,
                 dt=dt, n_steps=n_steps, scale=scale, alpha=meta_alpha,

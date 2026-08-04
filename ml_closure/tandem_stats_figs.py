@@ -99,15 +99,18 @@ def main():
           f'rel {cons:.2e}')
 
     # ---- spectra: E(k), Z(k) -- truth vs arms (valid-masked) --------------
+    # M5: the accumulator clamps all corner modes (|k| up to sqrt(2)*Nyq)
+    # into the last shell -- drop it from plots/ratios
+    tZr = tZr[:-1]
     k = np.arange(len(tZr))
     fig, axs = plt.subplots(2, 2, figsize=(13, 9))
     for row, (skey, name) in enumerate(
             [('s_E', 'energy E(k)'), ('s_Z', 'enstrophy Z(k)')]):
         ax, axr = axs[row]
-        tru = Z['raw'][f'truth_{skey}']
+        tru = Z['raw'][f'truth_{skey}'][:len(k)]
         ax.loglog(k[1:], tru[1:], 'k-', lw=1.6, label='filtered truth')
         for a in arm_names:
-            arm = Z[a][f'arm_{skey}']
+            arm = Z[a][f'arm_{skey}'][:len(k)]
             ax.loglog(k[1:], arm[1:], color=COLS[a], lw=1.1, label=a)
             axr.semilogx(k[1:], arm[1:] / np.maximum(tru[1:], 1e-30),
                          color=COLS[a], lw=1.1, label=a)

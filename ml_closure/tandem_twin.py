@@ -123,6 +123,9 @@ def main():
     state_2.update_uv()
     for st in (state_1, state_2):
         st.t = t_start
+    # L5 (review): the 1e-8 seed survives only in complex128 -- a silent
+    # downcast would make the twins bit-identical (t_dec=nan)
+    assert state_1.qh.dtype == torch.complex128, state_1.qh.dtype
 
     U_mid = 2.0
     D = float(rd.D)
