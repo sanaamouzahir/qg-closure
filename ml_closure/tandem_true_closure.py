@@ -407,10 +407,32 @@ def main():
     # ---- section-3 certification frame (standalone, hard gate) ----------
     if args.certify_frame:
         fr_ = forcing.r
-        fi0 = int(np.argmin(np.abs(fr_.times - t_start)))
-        assert abs(float(fr_.times[fi0]) - t_start) < 1e-6, (
-            f't0 {t_start} not a stored frame (nearest {fr_.times[fi0]})')
-        cert = {'fi0': fi0, 't0': t_start}
+        # CONTENT-registered frame selection (2026-08-04 finding, job
+        # 19652680): the LES dataset's times axis is shifted ONE SAVE
+        # INTERVAL against its own field content (G[fine IC @45.09] ==
+        # omega_bar[166] == "t=44.82" per the LES axis). Time-indexed
+        # selection lands on the wrong snapshot; register by content and
+        # RECORD the offset -- const members are physics-immune, modulated
+        # members' U/zeta pairing is a separate data-vintage finding.
+        _ob0 = om_bar0[0].detach().cpu().numpy()
+        fi_t = int(np.argmin(np.abs(fr_.times - t_start)))
+        _cands = range(max(0, fi_t - 2), min(len(fr_.times), fi_t + 3))
+        _dc = {fi: float(np.abs(_ob0 - np.asarray(
+            fr_.omega[fi], np.float64)).max()) for fi in _cands}
+        fi0 = min(_dc, key=_dc.get)
+        assert _dc[fi0] < 1e-4, (
+            f'no stored coarse frame matches the IC content '
+            f'(best {fi0}: {_dc[fi0]:.3e}) -- registration broken')
+        if fi0 != fi_t:
+            print(f'[certify-frame] WARNING: times-axis offset -- time '
+                  f'index {fi_t} (t={fr_.times[fi_t]:.4f}) vs CONTENT '
+                  f'index {fi0} (t={fr_.times[fi0]:.4f}); LES times axis '
+                  f'shifted {fi_t - fi0} frame(s) vs field content. '
+                  f'Const member: physics immune. DATA-VINTAGE FLAG for '
+                  f'modulated members.', flush=True)
+        cert = {'fi0': fi0, 'fi0_by_time': fi_t, 't0': t_start,
+                'frame_axis_offset': fi_t - fi0,
+                'content_match_maxdiff': _dc[fi0]}
         # (a) rollout builders vs training builders, per channel
         xt, yt, mt, zt_t, zd_t, *rest = fr_.full_frame(fi0)
         lap_t, psi_t = rest[1], rest[2]
