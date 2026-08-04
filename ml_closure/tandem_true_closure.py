@@ -356,8 +356,12 @@ def main():
     cert32 = None
     if args.jac32:
         from jacobian32 import Jacobian32, certify as _certify32
+        assert not args.nn_dealias, (
+            '--jac32 declares a NO-mask scheme; combining with '
+            '--nn-dealias is contradictory (review F3) -- refusing')
         _j32 = Jacobian32(args.coarse_n, dev, solver_c.grid.ftype,
-                          solver_c.derivative.inv_laplacian)
+                          solver_c.derivative.inv_laplacian,
+                          float(solver_c.grid.Lx), float(solver_c.grid.Ly))
 
         def _old_j(qh):
             state_tmp.qh = qh.clone()
@@ -382,8 +386,11 @@ def main():
         def _source_nodealias(st):
             return sum(f(_op_c, st) for f in _op_c.patch_list)
         solver_c.operator.source = _source_nodealias
-        print('[jac32] coarse source sum: NO dealias (padded J carries '
-              'the aliasing control); NN un-dealiased', flush=True)
+        print('[jac32] coarse source sum: NO dealias per Sanaa spec '
+              '("no 2/3 of anything") -- FLAG (review F2): Brinkman/BC '
+              'products are now alias-uncontrolled too; a '
+              'dealias-non-J-patches variant exists if attribution is '
+              'ambiguous. NN un-dealiased.', flush=True)
 
     # CONVENTION LOCK (Sanaa 2026-08-03 SS1/SS4): dealias applies to
     # pseudospectral PRODUCTS at formation (the solver's own terms; the

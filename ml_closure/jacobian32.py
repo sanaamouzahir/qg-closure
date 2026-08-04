@@ -57,6 +57,10 @@ def _trunc_rfft2(fh, M, N):
     h = N // 2
     out[:, :h, :h + 1] = fh[:, :h, :h + 1]
     out[:, N - h:, :h + 1] = fh[:, M - h:, :h + 1]
+    # review F4: keep the OUTPUT Nyquist line zero too (Hermitian-clean,
+    # symmetric with the input-side zeroing)
+    out[:, h, :] = 0
+    out[:, :, h] = 0
     return out
 
 
@@ -64,15 +68,20 @@ class Jacobian32:
     """Callable replacement for the coarse jacobian patch: J32(qh, psih)
     -> spectral J on the 512^2 grid, divergence form, 3/2-padded."""
 
-    def __init__(self, N, device, ftype, inv_laplacian):
+    def __init__(self, N, device, ftype, inv_laplacian, Lx, Ly):
         self.N = N
         self.M = 3 * N // 2
         self.dev = device
         self.ftype = ftype
         self.inv_lap = inv_laplacian          # (1, N, N//2+1), psi = inv*om
         M = self.M
-        ky = torch.fft.fftfreq(M, device=device).to(ftype) * M
-        kx = torch.fft.rfftfreq(M, device=device).to(ftype) * M
+        # PHYSICAL wavenumbers 2*pi*n/L (review F1: integer mode indices
+        # are domain-blind -- off by (L/2pi)^2 = 16 on the 8*pi domain;
+        # gate (b) is the load-bearing check on this)
+        ky = (torch.fft.fftfreq(M, device=device).to(ftype) * M
+              * (2.0 * np.pi / Ly))
+        kx = (torch.fft.rfftfreq(M, device=device).to(ftype) * M
+              * (2.0 * np.pi / Lx))
         self.iky = (1j * ky[:, None]).to(torch.complex128)
         self.ikx = (1j * kx[None, :]).to(torch.complex128)
 
