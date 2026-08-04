@@ -379,18 +379,20 @@ def main():
             'expected coarse jacobian_pq as the LAST patch -- refusing '
             'jac32 surgery on an unrecognized patch list')
         _plc[-1] = lambda op, st: _j32(st.qh)
-        # NO 2/3 mask on anything (spec): replace the dealiasing source
-        # sum with a plain sum BEFORE the injection wrapper captures it
+        # Sanaa ruling 2026-08-04 (F2 resolution): the no-mask rule
+        # applies to JACOBIAN-LIKE quantities ONLY. BC + Brinkman keep
+        # their coarse dealias (L007 intact); the padded J is added
+        # un-masked on top. Installed BEFORE the injection wrapper
+        # captures source().
         _op_c = solver_c.operator
 
-        def _source_nodealias(st):
-            return sum(f(_op_c, st) for f in _op_c.patch_list)
-        solver_c.operator.source = _source_nodealias
-        print('[jac32] coarse source sum: NO dealias per Sanaa spec '
-              '("no 2/3 of anything") -- FLAG (review F2): Brinkman/BC '
-              'products are now alias-uncontrolled too; a '
-              'dealias-non-J-patches variant exists if attribution is '
-              'ambiguous. NN un-dealiased.', flush=True)
+        def _source_j32(st):
+            s = sum(f(_op_c, st) for f in _op_c.patch_list[:-1])
+            return solver_c.derivative.dealias(s) + _j32(st.qh)
+        solver_c.operator.source = _source_j32
+        print('[jac32] source = dealias(BC + Brinkman) + J32(unmasked); '
+              'no-mask rule is Jacobian-only (Sanaa ruling); NN injection '
+              'un-dealiased (k<5 cut applies)', flush=True)
 
     # CONVENTION LOCK (Sanaa 2026-08-03 SS1/SS4): dealias applies to
     # pseudospectral PRODUCTS at formation (the solver's own terms; the
