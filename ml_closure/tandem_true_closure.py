@@ -88,6 +88,13 @@ def main():
                     help='single-frame fine IC (omega/t/frame keys) -- the '
                          'ORCD-portable path; default: auto-discover, then '
                          'fall back to the DNS_FR series')
+    ap.add_argument('--probe-band', action='store_true',
+                    help='D5-lite band forensics (audit 2026-08-04): record '
+                         'PER STEP the state band power (unwindowed '
+                         'spectral), the valid-windowed band power (the zb '
+                         'numerator), and the injected pih band power -- '
+                         'localizes where band content appears. Use with '
+                         'small --periods.')
     ap.add_argument('--outdir', required=True)
     args = ap.parse_args()
     outdir = Path(args.outdir)
@@ -485,6 +492,7 @@ def main():
 
     rows = []
     _band_masks = None
+    probe_band_rows = []
     t_wall = time.time()
     vsum = int(rd.valid.sum())
     for it in range(n_steps):
@@ -564,6 +572,26 @@ def main():
                     print(f'[convention] bypass LIVE: injected Pi band '
                           f'|coef|sum above k_dealias = {_bb:.3e}',
                           flush=True)
+        # ---- D5-lite band forensics (per step, BEFORE stepping) ---------- #
+        if args.probe_band:
+            if _band_masks is None:
+                _band_masks = tmetrics.band_masks(args.coarse_n, dev,
+                                                  k_dealias)
+            _sb = float(torch.abs(
+                state_c.qh[0][_kmag0 > k_dealias]).pow(2).sum())
+            _wb = tmetrics.windowed_bandpass(
+                to_physical(state_c.qh)[0], valid_t,
+                _band_masks['k240_nyq'])
+            _wb2 = float(_wb[valid_t].double().pow(2).sum())
+            _pb = (float(torch.abs(
+                cur['pih'][0][_kmag0 > k_dealias]).pow(2).sum())
+                   if args.arm != 'none' and cur['pih'] is not None
+                   else 0.0)
+            _tb = tmetrics.windowed_bandpass(
+                om_bar[0], valid_t, _band_masks['k240_nyq'])
+            probe_band_rows.append([it, float(state_f.t), _sb, _wb2, _pb,
+                                    float(_tb[valid_t].double()
+                                          .pow(2).sum())])
         # ---- metrics (BEFORE stepping: it=0 row must be the IC) ---------- #
         # A1/A4 (audit 2026-08-04): definitions live in metrics.py (single
         # source, L009); fine early cadence resolves the cliffs.
@@ -626,6 +654,17 @@ def main():
             row.update(step=n_steps, t=float(state_f.t), pi_rms=float('nan'))
             rows.append(row)
 
+    if args.probe_band and probe_band_rows:
+        np.savez(outdir / 'probe_band.npz',
+                 rows=np.array(probe_band_rows, dtype=np.float64),
+                 cols=np.array(['it', 't', 'state_band_spec_p2',
+                                'state_band_windowed_p2', 'pih_band_p2',
+                                'truth_band_windowed_p2']),
+                 note='spectral = rfft2 forward-norm |coef|^2 sum over '
+                      'kmag>k_dealias (UNWINDOWED); windowed = L013 '
+                      'valid-window band power (zb num/denominator)')
+        print(f'[tandem] probe_band.npz written '
+              f'({len(probe_band_rows)} steps)', flush=True)
     if not rows:
         sys.exit('[tandem] no metric rows recorded (n_steps too small?) '
                  '-- refusing to write empty outputs')
