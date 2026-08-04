@@ -428,6 +428,19 @@ results:
                      "run -- fractions above are nan, NOT normal values\n")
         prov += (f"twin_meta: {{eps: {twin['summary']['eps']}, "
                  f"seed: {twin['summary']['seed']}}}\n")
+        # eps_eff (Sanaa 2026-08-04, recomputed under the post-M2 sigma):
+        # the twin seed that would decorrelate when the arm does --
+        # eps_eff = rel* x exp(-sigma_twin t_dec50), rel* = 1 at corr 0.5
+        # (uncentered corr 0.5 <=> rel ~ 1 for equal-amplitude fields).
+        _sig_tw = lam.get('twin', float('nan'))
+        if np.isfinite(_sig_tw):
+            prov += (f"eps_eff:  # rel*=1 x exp(-sigma_twin*t_dec05), "
+                     f"sigma_twin={_sig_tw:.3f}\n")
+            for a in arm_names:
+                td = dec_tbl[a][0.5]
+                ee = (float(np.exp(-_sig_tw * td)) if np.isfinite(td)
+                      else float('nan'))
+                prov += f"  {a}: {ee:.2e}\n"
     if theory:
         prov += f"theory_estimate: '{theory}'\n"
     (out / 'PROVENANCE.yaml').write_text(prov)
@@ -487,6 +500,16 @@ results:
     elif twin is not None:
         lines.append('fraction-of-intrinsic: UNDEFINED -- twin never '
                      'decorrelated below 0.5 within the run')
+    if twin is not None and np.isfinite(lam.get('twin', float('nan'))):
+        _s = lam['twin']
+        ees = []
+        for a in arm_names:
+            td = dec_tbl[a][0.5]
+            if np.isfinite(td):
+                ees.append(f'{a} {np.exp(-_s * td):.1e}')
+        if ees:
+            lines.append(f'eps_eff (twin-seed equivalent, sigma={_s:.2f}): '
+                         + '  '.join(ees))
     lines.extend(shelf_lines)
     if shelf_lines:
         with open(out / 'PROVENANCE.yaml', 'a') as _pf:

@@ -193,15 +193,21 @@ def main():
         fig.tight_layout()
         fig.savefig(out / 'energy_budget_lowk.png', dpi=140)
         plt.close(fig)
-        lines.append('open-loop budget: see energy_budget_lowk.png '
+        # NOTE: `lines` is initialized later (forces section) -- stash the
+        # note and append it after init (job 19647997 UnboundLocalError)
+        _bud_note = ('open-loop budget: see energy_budget_lowk.png '
                      '(cumulative injection vs low-k excess; open-loop '
                      'backscatter compounds -- known experiment limitation, '
                      'state-dependent NN is the fix)')
+    else:
+        _bud_note = None
 
     # ---- forces: C_D(t), C_L(t), Strouhal ---------------------------------
     have_forces = np.isfinite(float(Z['raw']['eta_pen']))
     lines = [f'tandem a-posteriori stats  {Path(args.run_dir).name}  [{stamp}]',
              f'truth-consistency rel(Z_raw, Z_none) = {cons:.2e}']
+    if _bud_note:
+        lines.append(_bud_note)
     if have_forces:
         fig, axs = plt.subplots(1, 3, figsize=(17, 4.5))
         st_rows = []

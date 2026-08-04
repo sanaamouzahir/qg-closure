@@ -38,6 +38,13 @@ def main():
     ap.add_argument('--eps', type=float, default=1.0e-8)
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--ic-npz', default=None)
+    ap.add_argument('--coarse-model', action='store_true',
+                    help='THIRD decorrelation number (Sanaa 2026-08-04): '
+                         'twin two COARSE solvers from the filtered IC '
+                         '(+eps) -- the coarse model_s OWN chaos rate, '
+                         'separating "coarse is more chaotic" from "coarse '
+                         'is biased". No filtering in the loop; metrics on '
+                         'the coarse states directly.')
     ap.add_argument('--outdir', required=True)
     args = ap.parse_args()
     outdir = Path(args.outdir)
@@ -67,6 +74,9 @@ def main():
     cfg2 = OmegaConf.merge(cfg)
     Nf = int(cfg.qg.grid.Nx)
     scale = Nf // args.coarse_n
+    if args.coarse_model:
+        for c in (cfg1, cfg2):
+            c.qg.grid.Nx = c.qg.grid.Ny = args.coarse_n
     solver_1 = QG(cfg1.qg)
     solver_2 = QG(cfg2.qg)
     dt = float(solver_1.dt)
@@ -78,9 +88,20 @@ def main():
     rd = RunData(args.run_dir, ck['conf'])
     dev = solver_1.grid.device
     valid_t = torch.from_numpy(rd.valid).to(dev)
+    # review #2: the metric fields are coarse_n-shaped in BOTH modes --
+    # a mismatched --coarse-n would mis-broadcast in metric_row
+    assert (rd.Ny, rd.Nx) == (args.coarse_n, args.coarse_n), (
+        f'dataset coarse {(rd.Ny, rd.Nx)} != --coarse-n {args.coarse_n}')
 
-    filt = make_all_gaussian_filter(LESFilter, solver_1.grid,
-                                    solver_1.derivative, scale, 1.5, 2.0)
+    if args.coarse_model:
+        # the filter lives on the FINE grid (only used once, for the IC);
+        # build a throwaway fine solver for its grid/derivative
+        _qf = QG(OmegaConf.merge(cfg).qg)
+        filt = make_all_gaussian_filter(LESFilter, _qf.grid,
+                                        _qf.derivative, scale, 1.5, 2.0)
+    else:
+        filt = make_all_gaussian_filter(LESFilter, solver_1.grid,
+                                        solver_1.derivative, scale, 1.5, 2.0)
     for _attr in ('_gaussian', '_cutoff_x', '_cutoff_y'):
         setattr(filt, _attr, getattr(filt, _attr).to(dev))
 
@@ -108,11 +129,18 @@ def main():
         t_start = float(t_fr[i0])
         om0 = np.array(om_fr[i0], dtype=np.float64)
 
+    if args.coarse_model:
+        # coarse-model twin: perturb the FILTERED (coarse) IC -- the twins
+        # evolve under the coarse model's own dynamics, no injection
+        om0 = filt.from_physical(
+            torch.from_numpy(om0)[None].to(dev),
+            output='physical')[0].cpu().numpy()
     rng = np.random.default_rng(args.seed)
     om0_2 = om0 * (1.0 + args.eps * rng.standard_normal(om0.shape))
     pert0 = float(np.sqrt(np.mean((om0_2 - om0) ** 2)) /
                   np.sqrt(np.mean(om0 ** 2)))
-    print(f'[twin] IC t={t_start:.4f} eps={args.eps:g} '
+    print(f'[twin] {"COARSE-MODEL " if args.coarse_model else ""}IC '
+          f't={t_start:.4f} eps={args.eps:g} '
           f'(realized rel-L2 {pert0:.3e}) seed={args.seed}', flush=True)
 
     state_1 = solver_1.init()
@@ -142,26 +170,34 @@ def main():
     import metrics as tmetrics
     # twin band suite uses the same radial dealias cut as the arms -- the
     # COARSE solver's own mask (L011: production artifact, not a 2/3-rule
-    # re-derivation). The twins step the FINE grid; the coarse band
-    # convention applies to the FILTERED fields the metrics see, so build
-    # a coarse solver clone exactly as tandem_true_closure does and read
-    # its dealias.
-    cfg_c = OmegaConf.merge(cfg)
-    cfg_c.qg.grid.Nx = cfg_c.qg.grid.Ny = args.coarse_n
-    _solver_cd = QG(cfg_c.qg)
-    k_dealias = tmetrics.k_dealias_of(_solver_cd.derivative,
-                                      args.coarse_n, dev)
-    del _solver_cd
+    # re-derivation). Intrinsic mode: twins step the FINE grid, metrics see
+    # FILTERED fields, so a coarse clone supplies the cut. Coarse-model
+    # mode: the twins ARE coarse -- solver_1's own dealias is the cut.
+    if args.coarse_model:
+        k_dealias = tmetrics.k_dealias_of(solver_1.derivative,
+                                          args.coarse_n, dev)
+    else:
+        cfg_c = OmegaConf.merge(cfg)
+        cfg_c.qg.grid.Nx = cfg_c.qg.grid.Ny = args.coarse_n
+        _solver_cd = QG(cfg_c.qg)
+        k_dealias = tmetrics.k_dealias_of(_solver_cd.derivative,
+                                          args.coarse_n, dev)
+        del _solver_cd
     _band_masks = tmetrics.band_masks(args.coarse_n, dev, k_dealias)
 
     rows = []
     t_wall = time.time()
     for it in range(n_steps):
         if tmetrics.metric_due(it, args.metric_every):
-            f1 = filt.from_physical(to_physical(state_1.qh),
-                                    output='physical')[0]
-            f2 = filt.from_physical(to_physical(state_2.qh),
-                                    output='physical')[0]
+            if args.coarse_model:
+                # coarse states ARE the compared fields -- no filtering
+                f1 = to_physical(state_1.qh)[0]
+                f2 = to_physical(state_2.qh)[0]
+            else:
+                f1 = filt.from_physical(to_physical(state_1.qh),
+                                        output='physical')[0]
+                f2 = filt.from_physical(to_physical(state_2.qh),
+                                        output='physical')[0]
             row = tmetrics.metric_row(f2, f1, valid_t, _band_masks)
             row.update(step=it, t=float(state_1.t))
             rows.append(row)
@@ -184,7 +220,8 @@ def main():
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
-    meta = dict(kind='intrinsic_twin', run_dir=str(args.run_dir),
+    meta = dict(kind=('coarse_model_twin' if args.coarse_model
+                      else 'intrinsic_twin'), run_dir=str(args.run_dir),
                 t_start=t_start, dt=dt, n_steps=n_steps, scale=scale,
                 eps=args.eps, seed=args.seed, pert0_rel=pert0,
                 periods=args.periods, coarse_n=args.coarse_n, T_shed=T_shed,

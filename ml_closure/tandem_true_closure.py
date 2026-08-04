@@ -57,7 +57,7 @@ def main():
     ap.add_argument('--ckpt', required=True,
                     help='conf source (variant/valid mask); model not used')
     ap.add_argument('--arm', required=True,
-                    choices=['none', 'raw', 'ylp75', 'pres'],
+                    choices=['none', 'raw', 'ylp75', 'pres', 'rarm'],
                     help="pres (Sanaa 2026-08-03 decomposition): inject the "
                          "FULL explicit defect G[S_f] - S_c(omega_bar) with "
                          "S = dealias(BC + Brinkman + J) -- by linearity "
@@ -507,6 +507,16 @@ def main():
     rows = []
     _band_masks = None
     probe_band_rows = []
+    # rarm state: previous WRAPPED source (S+p) for the AB cache inversion,
+    # per-step float-tracking error, R transfer scalars + shell spectra
+    rarm_prev_W = None
+    rarm_err, rarm_scal, rarm_spec = [], [], []
+    _kmagc_r = None
+    if args.arm == 'rarm':
+        _kyr = np.fft.fftfreq(args.coarse_n) * args.coarse_n
+        _kmagc_r = np.rint(np.sqrt(_kyr[:, None] ** 2 + _kyr[None, :] ** 2)
+                           ).astype(np.int64)
+        _kmagc_r = np.clip(_kmagc_r, 0, args.coarse_n - 1)
     t_wall = time.time()
     vsum = int(rd.valid.sum())
     for it in range(n_steps):
@@ -652,8 +662,53 @@ def main():
         # ---- lockstep, isolated AB caches -------------------------------- #
         qgmod.AB2 = ab_f
         solver_f.step(state_f)
+        if args.arm == 'rarm':
+            # R-ARM (Sanaa D5 spec, fired 2026-08-04): solve for the exact
+            # per-step residual R_n such that the coarse step lands ON the
+            # filtered truth, THROUGH the solver's own AB2+CN2 (deployed
+            # semantics: step0 src_eff = W_0; else 3/2 W_n - 1/2 W_{n-1};
+            # CN2: qh' = [qh(1+dt L/2) + dt src_eff]/(1 - dt L/2)).
+            # Any deviation beyond float precision localizes a mechanical
+            # bug -- this converts "components certified" to "loop
+            # certified".
+            T_next = to_spectral(filter_field(to_physical(state_f.qh)))
+            _Lv = solver_c.implicit_linear_operator.value
+            src_needed = (T_next * (1 - 0.5 * dt * _Lv)
+                          - state_c.qh * (1 + 0.5 * dt * _Lv)) / dt
+            cur['pih'] = None                    # S_n = bare dealiased sum
+            S_n = _orig_source(state_c)
+            if rarm_prev_W is None:              # AB cache startup: [1]
+                p_n = src_needed - S_n
+            else:                                # [3/2, -1/2]
+                p_n = (2.0 / 3.0) * (src_needed + 0.5 * rarm_prev_W) - S_n
+            cur['pih'] = p_n
+            rarm_prev_W = S_n + p_n
+            # transfers of R evaluated on FILTERED fields (Sanaa order):
+            # same scalars as the true-closure eval, SAME time registration
+            # (pre-step t_n fields -- review #1 parity fix): state_tmp
+            # still holds om_bar(t_n) from the closure-calc block above.
+            r_phys = to_physical(p_n)[0]
+            _psb = to_physical(state_tmp.ph)[0]
+            _omb = om_bar[0]
+            rv_ = r_phys[valid_t].double()
+            rarm_scal.append([
+                float(state_f.t),
+                float(rv_.pow(2).mean().sqrt()),
+                float((_omb[valid_t].double() * rv_).mean()),
+                float(-(_psb[valid_t].double() * rv_).mean())])
+            if it % 10 == 0:
+                _rp2 = np.abs(np.fft.fft2(
+                    r_phys.detach().cpu().numpy())) ** 2
+                rarm_spec.append(np.bincount(
+                    _kmagc_r.ravel(), weights=_rp2.ravel(),
+                    minlength=args.coarse_n)[:args.coarse_n]
+                    .astype(np.float32))
         qgmod.AB2 = ab_c
         solver_c.step(state_c)
+        if args.arm == 'rarm':
+            _tden = float(torch.abs(T_next).max())
+            rarm_err.append(float(torch.abs(state_c.qh - T_next).max())
+                            / max(_tden, 1e-300))
         if not torch.isfinite(state_c.qh).all() or \
            not torch.isfinite(state_f.qh).all():
             print(f'[tandem] NON-FINITE at step {it} -- aborting', flush=True)
@@ -668,6 +723,30 @@ def main():
             row.update(step=n_steps, t=float(state_f.t), pi_rms=float('nan'))
             rows.append(row)
 
+    if args.arm == 'rarm' and rarm_err:
+        _re = np.array(rarm_err, dtype=np.float64)
+        np.savez(outdir / 'rarm_timeseries.npz',
+                 scal=np.array(rarm_scal, dtype=np.float64),
+                 scal_cols=np.array(['t', 'rms_R_valid', 'omR_valid',
+                                     'negpsiR_valid']),
+                 err_rel=_re,
+                 spec_every10=np.array(rarm_spec, dtype=np.float32),
+                 note='R = exact per-step residual through deployed AB2+CN2.'
+                      ' Populations (L001): scal = valid mask;'
+                      ' spec_every10 = FULL coarse field (unmasked), like'
+                      ' pi_timeseries spec -- do not compare against'
+                      ' valid-masked spectra.')
+        print(f'[rarm] float-tracking rel err: median {np.median(_re):.3e} '
+              f'max {_re.max():.3e} over {len(_re)} steps', flush=True)
+        # certification: coarse == filtered truth to float precision.
+        # f64 spectral ops through one solve: ~1e-13; 1e-10 ceiling leaves
+        # margin without hiding a real leak (a term bug shows as >1e-6).
+        assert _re.max() < 1e-10, (
+            f'R-ARM CERTIFICATION FAIL: max per-step rel err {_re.max():.3e}'
+            f' >= 1e-10 -- a stepping/injection term is mechanically '
+            f'inconsistent; localize via the first step where err jumps.')
+        print('[rarm] LOOP CERTIFIED: coarse tracks filtered truth to '
+              'float precision through the deployed AB2+CN2', flush=True)
     if args.probe_band and probe_band_rows:
         np.savez(outdir / 'probe_band.npz',
                  rows=np.array(probe_band_rows, dtype=np.float64),
