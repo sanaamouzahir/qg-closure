@@ -121,11 +121,29 @@ def main():
             ax.loglog(k[1:], arm[1:], color=COLS[a], lw=1.1, label=a)
             axr.semilogx(k[1:], arm[1:] / np.maximum(tru[1:], 1e-30),
                          color=COLS[a], lw=1.1, label=a)
-        ax.set_title(f'{name}, time-avg, VALID-masked', fontsize=10)
+        # band-averaged overlay (Sanaa 2026-08-04): mean level per metric
+        # band, drawn as thick translucent steps ON TOP of the shells --
+        # kills valley-shell noise without hiding the shell detail
+        _bands = [(1, 25), (25, 50), (50, 100), (100, 240),
+                  (240, len(k))]
+        for a in arm_names:
+            arm = Z[a][f'arm_{skey}'][:len(k)]
+            for lo, hi in _bands:
+                ax.hlines(arm[lo:hi].mean(), lo, hi - 1, color=COLS[a],
+                          lw=3.0, alpha=0.35)
+                tm = tru[lo:hi].mean()
+                axr.hlines(arm[lo:hi].mean() / max(tm, 1e-30), lo, hi - 1,
+                           color=COLS[a], lw=3.0, alpha=0.35)
+        for lo, hi in _bands:
+            ax.hlines(tru[lo:hi].mean(), lo, hi - 1, color='k', lw=3.0,
+                      alpha=0.35)
+        ax.set_title(f'{name}, time-avg, VALID-masked '
+                     f'(thick steps = band means)', fontsize=10)
         ax.set_xlabel('k shell'); ax.legend(fontsize=8); ax.grid(alpha=0.3)
         axr.axhline(1.0, color='k', lw=0.8)
         axr.set_ylim(0, 2); axr.set_xlabel('k shell')
-        axr.set_title(f'{name} ratio to truth', fontsize=10)
+        axr.set_title(f'{name} ratio to truth (steps = band-mean ratio)',
+                      fontsize=10)
         axr.legend(fontsize=8); axr.grid(alpha=0.3)
     fig.suptitle(f'a-posteriori spectra  {Path(args.run_dir).name}  '
                  f'({S["periods"]} periods)  [{stamp}]', fontsize=9)

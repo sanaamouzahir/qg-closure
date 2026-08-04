@@ -432,6 +432,41 @@ results:
         prov += f"theory_estimate: '{theory}'\n"
     (out / 'PROVENANCE.yaml').write_text(prov)
 
+    # ---- Z-shelf absolute-level certification (Sanaa 2026-08-04) --------
+    # Is the retained-band excess (shells 40-240) REAL -- orders above the
+    # >k_dealias floor -- or floor-scale? Uses the arms' valid-masked s_Z
+    # accumulators (L001 population = valid mask). The >240 zb ratio is
+    # floor-over-floor (L005) and carries no verdict weight; THIS is the
+    # certified statement about small-scale excess in the retained band.
+    shelf_lines = []
+    _dirs = {'none': args.none_dir, 'raw': args.raw_dir,
+             'ylp75': args.ylp75_dir}
+    if args.pres_dir:
+        _dirs['pres'] = args.pres_dir
+    _sp0 = Path(args.raw_dir) / 'stats.npz'
+    if _sp0.exists():
+        def _shelf(sz):
+            sz = np.asarray(sz, dtype=np.float64)[:-1]   # M5 clamp shell
+            lvl = sz[40:241].mean()
+            flo = max(sz[241:].mean() if sz.size > 241 else 0.0, 1e-300)
+            pk = sz[1:].max()
+            return lvl, flo, pk
+        _zt = np.load(_sp0)
+        lt, ft, pt = _shelf(_zt['truth_s_Z'])
+        shelf_lines.append(
+            f"Z-shelf[40,240] truth: level/peak={lt/pt:.2e}, "
+            f"level/floor={lt/ft:.1e}x  [population: valid mask]")
+        for a in _dirs:
+            spa = Path(_dirs[a]) / 'stats.npz'
+            if not spa.exists():
+                continue
+            la, fa, pa = _shelf(np.load(spa)['arm_s_Z'])
+            tag = ('REAL (>>floor)' if np.isfinite(la / fa) and la / fa > 10
+                   else 'floor-scale -- NOT a real shelf')
+            shelf_lines.append(
+                f"Z-shelf[40,240] {a}: level/peak={la/pa:.2e}, "
+                f"level/floor={la/fa:.1e}x, vs truth shelf x{la/lt:.2f} "
+                f"-> {tag}")
     lines = [f"tandem verdict  {Path(args.run_dir).name}  t0={t0:.3f}  "
              f"Re(t0)={Re0:.0f}",
              f"{'arm':<8}{'corr':>8}{'rel':>10}{'corr_k100':>11}"
@@ -452,6 +487,12 @@ results:
     elif twin is not None:
         lines.append('fraction-of-intrinsic: UNDEFINED -- twin never '
                      'decorrelated below 0.5 within the run')
+    lines.extend(shelf_lines)
+    if shelf_lines:
+        with open(out / 'PROVENANCE.yaml', 'a') as _pf:
+            _pf.write('z_shelf_certification:\n')
+            for sl in shelf_lines:
+                _pf.write(f'  - "{sl}"\n')
     if theory:
         lines.append('theory: ' + theory)
     body = '\n'.join(lines)
