@@ -85,7 +85,8 @@ def _steps(x, dt, what):
     return n
 
 
-def signal_re(signal, t, n_wait, dt, seed, re_const, switch_smooth_steps=0):
+def signal_re(signal, t, n_wait, dt, seed, re_const, switch_smooth_steps=0,
+              p_sine=P_SINE):
     """Re(t_n) on the full table grid t (t_n = n*dt). Modulation for n >= n_wait."""
     re = np.full(t.shape, RE_MID, dtype=np.float64)
     tau = t[n_wait:] - t[n_wait]                      # 0, dt, 2dt, ...
@@ -95,7 +96,7 @@ def signal_re(signal, t, n_wait, dt, seed, re_const, switch_smooth_steps=0):
         return re
 
     if signal == 'sine':
-        re[n_wait:] = RE_MID + RE_AMP * np.sin(2.0 * np.pi * tau / P_SINE)
+        re[n_wait:] = RE_MID + RE_AMP * np.sin(2.0 * np.pi * tau / p_sine)
     elif signal == 'chirp':
         # OOD generalization case (Sanaa 2026-07-14): amplitude/band IDENTICAL
         # to sine (Re_mid +- Re_amp), frequency sweeps linearly from the trained
@@ -213,9 +214,15 @@ def main():
                    help='telegraph only: linear ramp over this many solver steps at '
                         'each level switch, incl. the T_wait entry jump (0 = hard '
                         'jump, the pre-2026-07-11 behaviour)')
+    p.add_argument('--p-sine', type=float, default=P_SINE,
+                   help='sine only: period override for OOD-in-frequency tables '
+                        '(charter default 5*T_shed = 14.960; chirp band caps OOD '
+                        'frequency at 3x the trained rate, i.e. P >= P_SINE/3)')
     args = p.parse_args()
     if args.switch_smooth_steps and args.signal != 'telegraph':
         raise SystemExit('--switch-smooth-steps only applies to --signal telegraph')
+    if args.p_sine != P_SINE and args.signal != 'sine':
+        raise SystemExit('--p-sine only applies to --signal sine')
 
     dt, T, t_wait = float(args.dt), float(args.T), float(args.t_wait)
     n_total = _steps(T, dt, 'T')
@@ -225,7 +232,7 @@ def main():
 
     t = np.arange(n_total + 1, dtype=np.float64) * dt
     re = signal_re(args.signal, t, n_wait, dt, args.seed, float(args.re_const),
-                   args.switch_smooth_steps)
+                   args.switch_smooth_steps, p_sine=float(args.p_sine))
     u = U_PER_RE * re
 
     if args.signal != 'const':
@@ -236,7 +243,8 @@ def main():
     meta = dict(signal=args.signal, dt=dt, T=T, T_wait=t_wait, seed=args.seed,
                 re_const=float(args.re_const), D=D, St_ref=ST_REF, U_mid=U_MID,
                 Re_mid=RE_MID, Re_amp=RE_AMP, Re_min=RE_MIN, Re_max=RE_MAX,
-                nu=NU, U_per_Re=U_PER_RE, T_shed_mid=T_SHED_MID, P_sine=P_SINE,
+                nu=NU, U_per_Re=U_PER_RE, T_shed_mid=T_SHED_MID,
+                P_sine=float(args.p_sine),
                 ramp_len=RAMP_LEN, tau_OU=TAU_OU, sigma_OU=SIGMA_OU,
                 tau_dwell=TAU_DWELL, dt_micro=DT_MICRO,
                 chirp_f1_fact=CHIRP_F1_FACT,
