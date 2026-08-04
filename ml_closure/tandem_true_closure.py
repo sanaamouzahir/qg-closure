@@ -721,6 +721,7 @@ def main():
 
     rows = []
     _band_masks = None
+    _d1_masks = None
     probe_band_rows = []
     field_dump = []
     _region_valid_t = (torch.from_numpy(rd.region.astype(np.int64))
@@ -817,6 +818,11 @@ def main():
                     _clip_frac = float(_bs[0][valid_t].double().mean())
                     _pcl = torch.where(_bs, torch.zeros_like(_pcl), _pcl)
                     cur['pih'] = to_spectral(_pcl)
+                # A5 (Sanaa bug-check list): a single non-finite prediction
+                # must never enter the state and get blamed on dynamics
+                assert bool(torch.isfinite(cur['pih']).all()), (
+                    f'Pi_NN non-finite BEFORE injection at step {it} -- '
+                    f'model output, not dynamics')
                 pi_inj = None
                 if it == 0:
                     _bb = float(torch.abs(cur['pih'][0])[
@@ -916,6 +922,56 @@ def main():
                 row['pi_apriori_rms_ratio'] = float(
                     _pa.pow(2).mean().sqrt()
                     / _tt.pow(2).mean().sqrt().clamp_min(1e-30))
+                # ---- standing battery (Sanaa list B3/C1/C2/D1) --------
+                # populations: valid mask; conventions stated per column.
+                _pinn2d = to_physical(cur['pih'])[0]
+                _ptru2d = pi_raw[0]
+                _omv = om_bar[0][valid_t].double()
+                # C1: LOCAL enstrophy backscatter (om_bar*Pi > 0) fraction
+                # + mean positive amplitude, NN vs true (Sanaa convention;
+                # the CLIP uses the ENERGY criterion -psi*Pi>0 -- both
+                # stated, deliberately different)
+                for _tag, _f2 in (('nn', _pinn2d), ('true', _ptru2d)):
+                    _wp = _omv * _f2[valid_t].double()
+                    _pos = _wp > 0
+                    row[f'c1_bsfrac_{_tag}'] = float(_pos.double().mean())
+                    row[f'c1_bsamp_{_tag}'] = (
+                        float(_wp[_pos].mean()) if bool(_pos.any())
+                        else 0.0)
+                # C2: formation-lobe (region 0) mean om*Pi, NN vs true
+                _r0 = _region_valid_t == 0
+                if bool(_r0.any()):
+                    row['c2_form_omPi_nn'] = float(
+                        (_omv * _pinn2d[valid_t].double())[_r0].mean())
+                    row['c2_form_omPi_true'] = float(
+                        (_omv * _ptru2d[valid_t].double())[_r0].mean())
+                # B3: regional Pi_NN rms (formation/wake/rest)
+                for _rid in (0, 1, 2):
+                    _sr = _region_valid_t == _rid
+                    row[f'b3_pinn_rms_reg{_rid}'] = (
+                        float(_pinn2d[valid_t].double()[_sr]
+                              .pow(2).mean().sqrt())
+                        if bool(_sr.any()) else float('nan'))
+                # D1: band-resolved energy injection -<psi,Pi> (k<=5,
+                # 5-15, 15-30, >30; valid-windowed band-pass per L013;
+                # psi = ARM state for NN (actual injection), TRUTH state
+                # for true (reference) -- self-consistent pairs)
+                if _d1_masks is None:
+                    _kmf = tmetrics.kmag_full(args.coarse_n, dev)
+                    _d1_masks = {'k5': _kmf <= 5.0,
+                                 'k5_15': (_kmf > 5.0) & (_kmf <= 15.0),
+                                 'k15_30': (_kmf > 15.0) & (_kmf <= 30.0),
+                                 'k30p': _kmf > 30.0}
+                _psi_arm = to_physical(state_c.ph)[0][valid_t].double()
+                _psi_tru = to_physical(state_tmp.ph)[0][valid_t].double()
+                for _bk, _bm in _d1_masks.items():
+                    _bn = tmetrics.windowed_bandpass(
+                        _pinn2d, valid_t, _bm)[valid_t].double()
+                    _bt = tmetrics.windowed_bandpass(
+                        _ptru2d, valid_t, _bm)[valid_t].double()
+                    row[f'd1_inj_nn_{_bk}'] = float(-(_psi_arm * _bn).mean())
+                    row[f'd1_inj_true_{_bk}'] = float(
+                        -(_psi_tru * _bt).mean())
                 if args.arm == 'nngp' and forcing.last_gp is not None:
                     # GP calibration coverage on-trajectory (logged, not
                     # gating): z = (Pi_true - Pi_pred)/sigma_cal per region
@@ -1020,10 +1076,17 @@ def main():
             if args.arm in ('nn', 'nngp'):
                 # consistent CSV schema (review B F3): closing row carries
                 # the drift/z2 keys as nan, never blank cells
-                row['pi_drift_corr'] = float('nan')
-                row['pi_rms_ratio'] = float('nan')
-                row['pi_apriori_corr'] = float('nan')
-                row['pi_apriori_rms_ratio'] = float('nan')
+                for _k in ('pi_drift_corr', 'pi_rms_ratio',
+                           'pi_apriori_corr', 'pi_apriori_rms_ratio',
+                           'c1_bsfrac_nn', 'c1_bsamp_nn', 'c1_bsfrac_true',
+                           'c1_bsamp_true', 'c2_form_omPi_nn',
+                           'c2_form_omPi_true', 'b3_pinn_rms_reg0',
+                           'b3_pinn_rms_reg1', 'b3_pinn_rms_reg2',
+                           'd1_inj_nn_k5', 'd1_inj_true_k5',
+                           'd1_inj_nn_k5_15', 'd1_inj_true_k5_15',
+                           'd1_inj_nn_k15_30', 'd1_inj_true_k15_30',
+                           'd1_inj_nn_k30p', 'd1_inj_true_k30p'):
+                    row[_k] = float('nan')
                 if args.clip_backscatter:
                     row['clip_frac'] = float('nan')
                 if args.arm == 'nngp':
