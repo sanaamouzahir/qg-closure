@@ -461,9 +461,9 @@ def main():
                 # S4a: perturb only what drifts in rollout -- the state-
                 # derived planes. x = [om*, u*, v*, sdf*]: sdf (geometry)
                 # stays clean. Per-crop amplitude ~U(0, std) so one model
-                # covers the whole drift trajectory. Targets stay clean;
-                # sigma_loc sees the noised x (rollout parity: at
-                # inference it sees the drifted state too).
+                # covers the whole drift trajectory. Targets stay clean.
+                # sigma_loc is unaffected by design (it reads sdf/region
+                # only -- neither is noised).
                 amp = args.input_noise_std * torch.rand(
                     (x.shape[0],), device=device)
 
@@ -472,7 +472,16 @@ def main():
                     return t + a * torch.randn_like(t)
                 x = x.clone()
                 x[:, :3] = _nz(x[:, :3])
-                lp = _nz(lp) if lp is not None else None
+                if lp is not None:
+                    # lap is RAW non-negative |lap(om)|*D^3/U here; the
+                    # model compresses it via log1p(lap/lap_scale) inside
+                    # features_in. Additive noise in raw units would be
+                    # wrong-scaled AND could push log1p below -1 (NaN).
+                    # Perturb in the COMPRESSED domain the model actually
+                    # sees and map back: expm1 > -1 keeps the domain safe
+                    # and the noise is unit-scale in channel space.
+                    ls_ = model.lap_scale
+                    lp = ls_ * torch.expm1(_nz(torch.log1p(lp / ls_)))
                 ps = _nz(ps) if ps is not None else None
             yhat_std = model(x, zeta, zd, lp, ps, rg)
             sig = model.sigma_loc(x, rg, sc)
