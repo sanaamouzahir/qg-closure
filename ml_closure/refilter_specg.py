@@ -279,10 +279,13 @@ def gate_v1(filt, grid, report):
                        H_expect_scalar=H_scalar, H_coarse_over_fine=H_coarse)
         assert abs(H_meas - H_bin) < 1e-9, \
             f"V1 ring {n}: measured Gaussian transfer {H_meas} != binned formula {H_bin}"
-    # Sanaa's expected values (machine-checked canonical): 0.65 / 0.18 / 0.03
+    # Sanaa's expected values (machine-checked canonical): 0.65 / 0.18 / 0.03.
+    # These are quoted to 2 decimals, so the check uses the matching absolute
+    # tolerance (half-unit of the last quoted decimal): exact values are
+    # 0.6531 / 0.1817 / 0.0332 (code-line prediction ~0.65/0.18/0.033).
     for n, exp_v in ((64, 0.65), (128, 0.18), (181, 0.03)):
         got = rows[n]['H_expect_scalar']
-        assert abs(got - exp_v) / exp_v < 0.10, \
+        assert abs(got - exp_v) <= 0.005, \
             f"V1 ring {n}: scalar transfer {got:.4f} vs Sanaa expected {exp_v}"
     # restriction must preserve the ring-64 amplitude (inside the kept square)
     r64 = rows[64]
