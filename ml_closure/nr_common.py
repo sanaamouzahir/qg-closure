@@ -1,0 +1,225 @@
+"""nr_common.py -- shared construction for the noreflection 256^2 rollout
+certification campaign (Sanaa order 2026-08-05, rollout-verification agent).
+
+THE ONE PLACE the coarse rollout solver is built. Convention (ruled):
+  source = dealias(BC + Brinkman) + J32(qh) - U(t)*ikx*qh
+           `------ L007 coarse dealias ----'  `-- Jacobian-only no-mask --'
+* Brinkman chi := the STORED chi_obs_bar (G[chi_fine], gmask convention).
+* J32 = 3/2-padded divergence-form Jacobian (jacobian32.py, certified).
+* The -U(t)*ikx*qh term is the MEAN-FLOW advection RESTORED 2026-08-05:
+  the solver's own jacobian_pq carries U through the BC-pinned state.uh
+  ((Jpq_pinned - Jpq_rot) == -U*ikx*qh, rel 2.7e-15, probe_meanflow.py on
+  ORCD), while J32 derives velocity from psi alone -- the original jac32
+  surgery therefore DROPPED U-advection (|U-term| ~ 1.6x |J_rot| on the
+  t=45 state). The restored term is spectrally diagonal (no aliasing) and
+  belongs to the Jacobian => applied UNMASKED per the Jacobian-only
+  no-mask ruling. U(t) linear-interpolated from the member's inlet table
+  (rig convention 'linear-in-t'); == inlet_velocity for const members.
+* Valid population (L001): chi_obs_bar < 0.5, chi_sponge_bar < 1e-2,
+  x >= xc - 1.5 D, geometry (xc, D) derived from the chi field itself
+  (axis-1 = x, verified against the sponge column profile 2026-08-05).
+Everything f64; states asserted complex128.
+"""
+import hashlib
+import sys
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import torch
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+
+def sha256_file(p, blocks=1 << 20):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for ch in iter(lambda: f.read(blocks), b''):
+            h.update(ch)
+    return h.hexdigest()
+
+
+def npz_frame(npz_path, member_name, idx):
+    """Read ONE frame of a (T, Ny, Nx) f32/f64 array stored UNCOMPRESSED
+    inside an .npz, without loading the whole member (zip-seek pattern).
+    Returns (frame_f64, shape, dtype)."""
+    with zipfile.ZipFile(npz_path) as z:
+        info = z.getinfo(member_name)
+        assert info.compress_type == zipfile.ZIP_STORED, (
+            f'{member_name} is compressed -- zip-seek invalid')
+        with z.open(member_name) as f:
+            version = np.lib.format.read_magic(f)
+            shape, forder, dtype = np.lib.format._read_array_header(f, version)
+            assert not forder and len(shape) >= 3
+            fr_elems = int(np.prod(shape[-2:]))
+            itype = np.dtype(dtype)
+            f.seek(f.tell() + idx * fr_elems * itype.itemsize)
+            buf = f.read(fr_elems * itype.itemsize)
+    fr = np.frombuffer(buf, dtype=itype).reshape(shape[-2:])
+    return fr.astype(np.float64), shape, itype
+
+
+def load_inlet_table(member):
+    zt = np.load(Path(member) / 'U_of_t.npz', allow_pickle=False)
+    return (np.asarray(zt['t'], dtype=np.float64),
+            np.asarray(zt['U'], dtype=np.float64))
+
+
+def valid_mask_from_chi(chi_obs, chi_sp, L):
+    """The dataset valid-mask recipe (L001), geometry FROM the chi field."""
+    N = chi_obs.shape[-1]
+    x = np.arange(N) * float(L) / N
+    yy, xx = np.mgrid[0:chi_obs.shape[0], 0:N]
+    ob = chi_obs > 0.5
+    dxg = float(L) / N
+    xc = float(xx[ob].mean()) * dxg
+    D = 2.0 * np.sqrt(ob.sum() * dxg * dxg / np.pi)
+    valid = (chi_obs < 0.5) & (chi_sp < 1e-2) & (x[None, :] >= xc - 1.5 * D)
+    return valid, xc, D
+
+
+class CoarseRollout:
+    """The certified coarse rollout construction (one instance per run)."""
+
+    def __init__(self, member, product='DNS_LES_s8_specg_jac32_dl15.npz',
+                 device='cpu', with_U=True, N=256):
+        member = Path(member)
+        self.member = member
+        self.product = product
+        torch.set_default_dtype(torch.float64)
+        from omegaconf import OmegaConf
+        cfg = OmegaConf.load(member / 'config.yaml')
+        try:
+            tbl = cfg.qg.bc.get('inlet_table', None)
+        except Exception:
+            tbl = None
+        if tbl is not None and not Path(str(tbl)).exists():
+            cfg.qg.bc.inlet_table = str(member / 'U_of_t.npz')
+        cfg.qg.grid.device = device
+        cfg.qg.grid.Nx = cfg.qg.grid.Ny = N
+        from qg.solver.qg import QG
+        import qg.solver.qg as qgmod
+        from qg.solver.opt.basis import to_physical, to_spectral
+        from qg.solver.opt.operator.obstacle import (
+            brinkman_no_slip_penalty as _bnp)
+        from qg.solver.opt.operator.jacobian import jacobian_pq
+        self.qgmod = qgmod
+        self.to_physical, self.to_spectral = to_physical, to_spectral
+        self.jacobian_pq = jacobian_pq
+        self.cfg = cfg
+        solver = QG(cfg.qg)
+        _ = solver.init()          # compiles param.bc + flow tables
+        self.solver = solver
+        self.dev = device
+        self.N = N
+        dt = None
+        for key in ('qg.time.dt', 'qg.integrator.dt', 'qg.solver.dt',
+                    'qg.dt'):
+            v = OmegaConf.select(cfg, key, default=None)
+            if v is not None:
+                dt = float(v)
+                break
+        assert dt is not None, 'dt key not found in config'
+        self.dt = dt
+
+        z = np.load(member / product)
+        self.z = z
+        self.om_bar = z['omega_bar'][0]          # (T, N, N) f32 on disk
+        self.times = np.asarray(z['times'], dtype=np.float64)
+        chi_obs = np.squeeze(np.asarray(z['chi_obs_bar'], np.float64))
+        chi_sp = np.squeeze(np.asarray(z['chi_sponge_bar'], np.float64))
+        self.chi_obs, self.chi_sp = chi_obs, chi_sp
+        assert self.om_bar.shape[-1] == N and chi_obs.shape == (N, N)
+
+        # gmask Brinkman surgery (stored target-consistent chi)
+        assert np.isfinite(chi_obs).all() and chi_obs.max() > 0.5
+        chi_t = torch.from_numpy(chi_obs)[None].to(device, solver.grid.ftype)
+        vel0 = torch.zeros(2, device=device, dtype=solver.grid.ftype)
+        pl = solver.operator.patch_list
+        assert len(pl) == 3, f'unexpected patch_list len {len(pl)}'
+        assert pl[-1] is jacobian_pq, 'last patch is not jacobian_pq'
+        from omegaconf import OmegaConf as _OC
+        assert _OC.select(cfg, 'qg.forcing', default=None) is None and \
+            float(_OC.select(cfg, 'qg.pde.penalty', default=0.0)) > 0
+        pl[1] = lambda op, st: _bnp(op, st, chi_t, vel0)
+
+        # jac32 + restored mean-flow advection
+        from jacobian32 import Jacobian32
+        self.j32 = Jacobian32(N, device, solver.grid.ftype,
+                              solver.derivative.inv_laplacian,
+                              float(solver.grid.Lx), float(solver.grid.Ly))
+        self.t_tab, self.U_tab = load_inlet_table(member)
+        self.with_U = bool(with_U)
+        op = solver.operator
+        ikx = solver.derivative.dx          # 1j*kx, physical, f64
+
+        def _U_of(t):
+            return float(np.interp(float(t), self.t_tab, self.U_tab))
+        self.U_of = _U_of
+
+        def _source(st):
+            s = sum(f(op, st) for f in op.patch_list[:-1])
+            out = solver.derivative.dealias(s) + self.j32(st.qh)
+            if self.with_U:
+                out = out - _U_of(st.t) * (ikx * st.qh)
+            return out
+        self._base_source = _source
+        solver.operator.source = _source
+        print(f'[nr_common] source = dealias(BC+Brinkman) + J32(unmasked)'
+              f'{" - U(t)*ikx*qh (mean-adv RESTORED)" if with_U else ""}; '
+              f'chi := stored G[chi_fine] (gmask); dt={dt:g} N={N}',
+              flush=True)
+
+        self.valid, self.xc, self.D = valid_mask_from_chi(
+            chi_obs, chi_sp, float(solver.grid.Lx))
+        self.valid_t = torch.from_numpy(self.valid).to(device)
+        print(f'[nr_common] valid px {int(self.valid.sum())} / {N*N} '
+              f'(chi<0.5, sponge<1e-2, x>=xc-1.5D; xc={self.xc:.3f} '
+              f'D={self.D:.3f})', flush=True)
+
+    def frame_index(self, t0):
+        return int(np.argmin(np.abs(self.times - t0)))
+
+    def make_state(self, om2d_f64, t):
+        st = self.solver.init()
+        st.qh = self.to_spectral(
+            torch.from_numpy(np.ascontiguousarray(om2d_f64))[None]
+            .to(self.dev))
+        st.update_uv()
+        st.t = float(t)
+        assert st.qh.dtype == torch.complex128, st.qh.dtype
+        return st
+
+    def metric_pair(self, a2d, b2d):
+        """corr and rel-L2 over the valid population (arrays (N,N) f64)."""
+        av = a2d[self.valid]
+        bv = b2d[self.valid]
+        na, nb = np.linalg.norm(av), np.linalg.norm(bv)
+        corr = float((av * bv).sum() / max(na * nb, 1e-300))
+        rel = float(np.linalg.norm(av - bv) / max(nb, 1e-300))
+        return corr, rel
+
+
+def perturb_omega(om2d, eps, seed, pop_mask):
+    """Sanaa seeding convention 2026-08-05: om + eps*rms*WHITE noise,
+    full-field Gaussian, rms over the stated valid population; the caller
+    re-derives u, v, psi via state.update_uv() (never hand-built)."""
+    rng = np.random.default_rng(seed)
+    rms = float(np.sqrt(np.mean(om2d[pop_mask] ** 2)))
+    pert = om2d + eps * rms * rng.standard_normal(om2d.shape)
+    realized = float(np.linalg.norm((pert - om2d)[pop_mask])
+                     / max(np.linalg.norm(om2d[pop_mask]), 1e-300))
+    return pert, rms, realized
+
+
+def ab_isolated(qgmod, n):
+    """n isolated AB2 caches (module-singleton trap: qg.solver.qg.AB2)."""
+    from qg.solver.integrator.imex import AB
+    return [AB(2) for _ in range(n)]
+
+
+def step_with(qgmod, solver, ab, state):
+    qgmod.AB2 = ab
+    solver.step(state)
