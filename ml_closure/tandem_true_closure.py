@@ -105,6 +105,13 @@ def main():
                     help='case #3 (revised): zero the NN injection for '
                          'radial k < CUT (k<5; haze/reflection '
                          'hypothesis). NN otherwise un-dealiased. 0=off.')
+    ap.add_argument('--nn-band-gain', default='',
+                    help='k-dependent gain on the NN injection: comma list '
+                         'lo:hi:g (ring-index bands, multiplicative). '
+                         'Motivation: the 2026-08-05 v2 band table -- jac32 '
+                         'has the correct transfer SIGN in every robust band '
+                         'but gain 3-116x truth; this divides it back. '
+                         'Applied AFTER --nn-lowk-cut, before injection.')
     ap.add_argument('--jac32', action='store_true',
                     help='case #2: 3/2-padded DIVERGENCE-form coarse '
                          'Jacobian (products at 768^2, full-Nyquist), NO '
@@ -610,6 +617,7 @@ def main():
     _kmag0 = torch.sqrt(_kyc0[:, None] ** 2 + _kxc0[None, :] ** 2)
     k_dealias = float(_kmag0[(_spd[0].abs() > 0.5)].max())
     k_nyq = args.coarse_n // 2
+    _gain2d = None   # lazy cache for --nn-band-gain
     _tsp = torch.abs(to_spectral(om_bar0)[0])
     # C3: RELATIVE floor (norm='forward' coefficients are absolutely tiny
     # at high k -- an absolute 1e-12 could false-fire on a cleanly
@@ -902,6 +910,19 @@ def main():
                     # dealias otherwise
                     cur['pih'] = cur['pih'] * (
                         _kmag0 >= args.nn_lowk_cut)
+                if args.nn_band_gain:
+                    if _gain2d is None:
+                        _gain2d = torch.ones_like(_kmag0)
+                        for _seg in args.nn_band_gain.split(','):
+                            _lo, _hi, _g = _seg.split(':')
+                            _gain2d = torch.where(
+                                (_kmag0 >= float(_lo))
+                                & (_kmag0 < float(_hi)),
+                                torch.full_like(_gain2d, float(_g)),
+                                _gain2d)
+                        print('[convention] nn band-gain ACTIVE: '
+                              + args.nn_band_gain, flush=True)
+                    cur['pih'] = cur['pih'] * _gain2d
                 # A5 (Sanaa bug-check list): a single non-finite prediction
                 # must never enter the state and get blamed on dynamics
                 assert bool(torch.isfinite(cur['pih']).all()), (
