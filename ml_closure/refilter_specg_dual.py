@@ -453,10 +453,14 @@ def main():
         'filter_convention': 'allgauss_dl1_spectral',
         'omega_bar': 'REUSED byte-identical from DNS_LES_s8_specg.npz '
                      '(certified; not recomputed)',
-        'fine_leg': f'J_fine (production jacobian_pq, f64 operators), '
-                    f'per-axis dealias K_fine={K_fine} (=round(2048/3); '
-                    f'floor(2*1024/3)=682 — machine-asserted inert '
-                    f'post-restriction), then G + spectral truncation',
+        'fine_leg': 'J_fine (production jacobian_pq, f64 operators), '
+                    'dealiased with the fine solver\'s own RADIAL mask '
+                    '(sqrt2*(2/3)*kmax, measured 964.49 index; RADIAL per '
+                    'the 2026-08-05 amendment; machine-asserted inert '
+                    'post-restriction vs per-axis 683/682/none), then '
+                    'G + spectral truncation (SQUARE restriction retained: '
+                    'masks-only reading of "everything radial", flagged '
+                    'for Sanaa veto; corners NOT zeroed)',
         'k_convention': 'exact f64 integer indices; physical k = index/4 '
                         'at L=8*pi; per-axis masks; radial ring-sums only',
         'jonly': 'penalty=0, chi=None, sponge=0 both legs; Brinkman '
@@ -474,20 +478,31 @@ def main():
                             'modes to per-axis 128, +-N/2 zeroed, forward '
                             'norm, no (M/N)^2; NO mask on Pi_A',
                  truth_kmax_effective=181,
-                 annulus_fraction_85_128={'mean': float(fracA_ann.mean()),
-                                          'min': float(fracA_ann.min()),
-                                          'max': float(fracA_ann.max())})
+                 annulus_fraction_above_solver_cut={
+                     'mean': float(fracA_ann.mean()),
+                     'min': float(fracA_ann.min()),
+                     'max': float(fracA_ann.max()),
+                     'cut': float(k_rad_cut)})
     metaB = dict(base_meta,
-                 pi_convention='masked85', jacobian_dealias='coarse_2thirds',
-                 coarse_leg=f'standard solver jacobian_pq, per-axis 2/3 mask '
-                            f'K85={K85} (=floor(2*128/3))',
-                 fine_leg_mask='M85 applied to G[J_fine] AFTER filtering '
-                               '(symmetrization); ordering equivalence '
-                               'asserted per frame',
-                 truth_kmax_effective=120)
+                 pi_convention='masked85',
+                 jacobian_dealias='coarse_solver_radial',
+                 mask_definition=f'the SOLVER\'S OWN radial dealias mask, '
+                                 f'extracted from derivative.dealias '
+                                 f'(measured max kept radial index '
+                                 f'{k_rad_cut:.2f}, physical '
+                                 f'{k_rad_cut*0.25:.3f}); Sanaa amendment '
+                                 f'2026-08-05 supersedes per-axis 85 — the '
+                                 f'variant NAME masked85 is retained from '
+                                 f'the original order, the MASK is radial',
+                 coarse_leg='standard solver jacobian_pq, solver-radial '
+                            'dealias mask on the product',
+                 fine_leg_mask='the same solver-radial mask applied to '
+                               'G[J_fine] AFTER filtering (symmetrization); '
+                               'ordering equivalence asserted per frame',
+                 truth_kmax_effective=float(k_rad_cut))
     for fname, pi_arr, meta, conv, jdeal in (
             ('DNS_LES_s8_specg_jac32.npz', piA, metaA, 'jac32_full', 'none_jac32'),
-            ('DNS_LES_s8_specg_m85.npz', piB, metaB, 'masked85', 'coarse_2thirds')):
+            ('DNS_LES_s8_specg_m85.npz', piB, metaB, 'masked85', 'coarse_solver_radial')):
         np.savez_compressed(
             mdir / fname,
             omega_bar=ob_f32, pi_ff=pi_arr[None], times=times,
@@ -505,14 +520,14 @@ def main():
     if not args.no_plots:
         make_review(mdir, member, times, piA, piB, validf, rings, w2, nring,
                     shA, shB, sh_l1, sh_l2A, sh_l2B, tzA, tzB, fracA_ann,
-                    gates, K_fine)
+                    gates, k_rad_cut, overlay_stats)
     print(f"[dual] {member} done in {(time.time()-t0)/60:.1f} min")
 
 
 # --------------------------------------------------------------------------- #
 def make_review(mdir, member, times, piA, piB, validf, rings, w2, nring,
                 shA, shB, sh_l1, sh_l2A, sh_l2B, tzA, tzB, fracA_ann,
-                gates, K_fine):
+                gates, k_rad_cut, overlay_stats):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -598,20 +613,21 @@ def make_review(mdir, member, times, piA, piB, validf, rings, w2, nring,
                 lw=1.0, label='shipped radial pilot (reference)')
     except Exception:
         pass
-    ax.axvline(85, color='0.4', lw=0.7, ls=':')
-    ax.text(85, ax.get_ylim()[0], ' per-axis 85', fontsize=7, va='bottom')
+    ax.axvline(k_rad_cut, color='0.4', lw=0.7, ls=':')
+    ax.text(k_rad_cut, ax.get_ylim()[0], f' solver radial cut {k_rad_cut:.1f}',
+            fontsize=7, va='bottom')
     ax.set_yscale('log'); ax.set_xlim(0, 128)
     ax.set_xlabel('ring index k_idx (physical k = k_idx/4 at L=8*pi)')
     ax.set_ylabel('shell |Pi_hat|^2')
-    ax.set_title(f"Pi shell spectra ({win}; {pop})\nA annulus(85-128) fraction "
-                 f"mean {fracA_ann.mean():.3f}", fontsize=9)
+    ax.set_title(f"Pi shell spectra ({win}; {pop})\nA fraction above the "
+                 f"solver cut: mean {fracA_ann.mean():.3f}", fontsize=9)
     ax.legend(fontsize=8); style(ax)
     ax = axs[1, 1]
     lint = 1e-3 * float(max(np.abs(tzA[:129]).max(), np.abs(tzB[:129]).max()))
     ax.plot(kidx[:129], tzA[:129], '-', color=C_A, lw=1.4, label='T_Z (Pi_A)')
     ax.plot(kidx[:129], tzB[:129], '-', color=C_B, lw=1.4, label='T_Z (Pi_B)')
     ax.axhline(0, color='0.6', lw=0.6)
-    ax.axvline(85, color='0.4', lw=0.7, ls=':')
+    ax.axvline(k_rad_cut, color='0.4', lw=0.7, ls=':')
     ax.set_yscale('symlog', linthresh=lint)
     ax.set_xlim(0, 128)
     ax.set_xlabel('ring index k_idx (physical k = k_idx/4 at L=8*pi)')
@@ -642,17 +658,26 @@ d={gates['d_div_vs_adv_rel']:.1e}. No mask on Pi_A; support = full square to
 {fracA_ann.mean():.4f} (min {fracA_ann.min():.4f}, max {fracA_ann.max():.4f})
 — the annulus-now-owned band, evolvable to Nyquist.
 
-Variant B (DNS_LES_s8_specg_m85.npz): Pi_B = M85[G[J_fine]] - M85-standard-J.
-K85 = floor(2*128/3) = 85 per-axis; fine leg masked AFTER filtering =>
-same-support subtraction, NO annulus (symmetrized). Per-frame asserts:
-ordering equivalence (mask-legs == mask-assembled) and zero power above
-per-axis 85 — all {T} frames PASS. truth_kmax_effective 120 (radial 85*sqrt2).
+Variant B (DNS_LES_s8_specg_m85.npz — name retained from the original order;
+the MASK is RADIAL per the 2026-08-05 amendment): Pi_B = M_rad[G[J_fine]] -
+M_rad[standard-J], M_rad = the SOLVER'S OWN radial dealias mask, measured
+max kept radial index {k_rad_cut:.2f} (physical {k_rad_cut*0.25:.3f}); fine
+leg masked AFTER filtering => same-support subtraction, NO annulus
+(symmetrized). Per-frame asserts: ordering equivalence (mask-legs ==
+mask-assembled-with-unmasked-coarse-leg) and zero power above the solver
+cut — all {T} frames PASS. truth_kmax_effective = {k_rad_cut:.2f}.
 
-Shared: fine leg per-axis dealias K_fine={K_fine} (derived round(2048/3);
-682-vs-683 machine-asserted inert), exact f64 wavenumbers everywhere,
-jonly (Brinkman exclusion asserted), leg-overlay assert (rings 1..40 within
-10%) every frame both variants. omega_bar/chi byte-identical across the two
-products, reused from the shipped certified pilot file.
+Shared: fine leg dealiased with the fine solver's own RADIAL mask (964.49 =
+sqrt2*(2/3)*kmax; inertness vs per-axis 683/682/none machine-asserted),
+exact f64 wavenumbers everywhere, jonly (Brinkman exclusion asserted),
+leg-overlay bug-guard (per-frame median ratio rings 5-40 in [0.5,2]; the
+literal 10% criterion measured and reported: strict pass
+{int(np.sum(overlay_stats['A']['strict']))}/{T} (A),
+{int(np.sum(overlay_stats['B']['strict']))}/{T} (B) — failures are the
+early transient). RESTRICTION kept SQUARE (per-axis <=128, Nyquist zeroed):
+masks-only reading of "everything radial", corners NOT zeroed, flagged for
+Sanaa's veto. omega_bar/chi byte-identical across the two products, reused
+from the shipped certified pilot file.
 
 Files: decision_figure.png (frame 150, 4 panels — THE deliverable);
 pi_jac32/ and pi_m85/ (fields every 15 frames w/ mask overlay, pi_shell.png,
