@@ -726,6 +726,40 @@ def main():
     print(f"[specg] wrote {out_path} (pi range [{pi.min():.3e}, {pi.max():.3e}]) "
           f"in {time.time() - t0:.0f}s")
 
+    # ---- filter-isolated A/B leg (pilot artifact): Eq.5 production filter
+    #      (G1 + sharp cutoff + avg-pool), SAME Jacobian-only + dealias legs.
+    #      Isolates the FILTER change from the definition change (the legacy
+    #      stored DNS_LES.npz Pi is the FULL-SOURCE J+Brinkman commutator,
+    #      ~1/(penalty*dt) amplitudes near the obstacle — orders of magnitude
+    #      above any Jacobian-only Pi; L003 reconciliation). --------------- #
+    if args.ab_old:
+        filt_eq5 = LESFilter(grid_FR, deriv_FR, scale=args.scale, width=args.alpha)
+        pi2 = np.zeros_like(pi)
+        t1 = time.time()
+        with torch.no_grad():
+            for t in range(T):
+                om = torch.tensor(np.ascontiguousarray(omega_FR_np[0, t]),
+                                  dtype=grid_FR.ftype)
+                src_raw = cpf._sources_on_grid(om, deriv_FR, dt, 0.0, None, None, 0.0)
+                src_deal = deriv_FR.dealias(src_raw)
+                src_f2 = filt_eq5.from_spectral(src_deal, output='physical')
+                om_bar2 = filt_eq5.from_physical(om)
+                src_bar2 = cpf._sources_on_grid(om_bar2, deriv_LES, dt, 0.0,
+                                                None, None, 0.0)
+                src_bar2 = coarse_dealias(src_bar2)
+                pi2[t] = (src_f2 - to_physical(src_bar2)).numpy()
+        assert np.isfinite(pi2).all(), "eq5-jonly A/B leg non-finite"
+        pdir = mdir / 'plots_specg'
+        pdir.mkdir(exist_ok=True)
+        np.savez_compressed(
+            pdir / 'PI_EQ5FILTER_JONLY_debug.npz', pi_eq5_jonly=pi2,
+            note=np.array('DEBUG A/B leg: production Eq.5 filter '
+                          '(G1(1.5dx)+sharp cutoff+avg-pool), Jacobian-only, '
+                          'fine+coarse dealias as the shipped specg product; '
+                          'NOT a training target'))
+        print(f"[specg] filter-isolated A/B leg (Eq.5 filter, Jacobian-only) "
+              f"computed in {time.time() - t1:.0f}s")
+
     # ---- post-save artifacts consume the STORED file (verifies the shipped
     #      artifact, not the in-memory arrays) ------------------------------ #
     if not args.no_plots:
@@ -836,47 +870,64 @@ def make_plots_and_spectra(mdir, member, npz_path, ab_old):
         plt.close(fig)
     print(f"[plots] shell + transfer spectra -> {pdir}")
 
-    # ---- A/B: old Eq.5 composite vs new specg Pi shell spectrum ----------- #
+    # ---- A/B: legacy stored vs new specg vs filter-isolated leg ----------- #
     if ab_old:
         old_path = mdir / 'DNS_LES.npz'
         zo = np.load(old_path)
         pi_old = zo['pi_ff'][0]
-        # old vintage may carry the 445-vs-444 extra IC frame: align by count
+        # old vintage carries the same TRAILING final-state extra frame
+        # (same writer, qg.py solution[:,-1]=state.out()) — drop the LAST
         To = pi_old.shape[0]
         if To == len(zo['times']) + 1:
-            pi_old = pi_old[1:]
+            pi_old = pi_old[:To - 1]
             To -= 1
         n_common = min(To, T)
-        # SAME population for both curves (L001/L015): the NEW valid mask
+        # SAME population for all curves (L001/L015): the NEW valid mask
         span = times[n_common - 1] - times[0]
-        sp_old = trapz(
-            np.stack([shell_spectrum(pi_old[t].astype(np.float64), validf, w,
-                                     rings, nring) for t in range(n_common)]),
-            times[:n_common], axis=0) / span
-        sp_new = trapz(
-            np.stack([shell_spectrum(pi[t].astype(np.float64), validf, w,
-                                     rings, nring) for t in range(n_common)]),
-            times[:n_common], axis=0) / span
-        fig, ax = plt.subplots(figsize=(7.2, 4.8))
+
+        def tavg_shell(arr):
+            return trapz(
+                np.stack([shell_spectrum(arr[t].astype(np.float64), validf, w,
+                                         rings, nring) for t in range(n_common)]),
+                times[:n_common], axis=0) / span
+
+        sp_old = tavg_shell(pi_old)
+        sp_new = tavg_shell(pi)
+        dbg_path = pdir / 'PI_EQ5FILTER_JONLY_debug.npz'
+        sp_eq5j = None
+        if dbg_path.exists():
+            sp_eq5j = tavg_shell(np.load(dbg_path)['pi_eq5_jonly'])
+
+        fig, ax = plt.subplots(figsize=(7.6, 5.0))
         ax.plot(kidx[:129], sp_new[:129], 'k-', lw=1.3,
-                label='NEW: allgauss_dl1_spectral (s8_specg)')
-        ax.plot(kidx[:129], sp_old[:129], '-', color='0.55', lw=1.1,
-                label='OLD: Eq.5 composite (cutoff+avg-pool, legacy DNS_LES.npz)')
+                label='NEW shipped: specg filter, JACOBIAN-ONLY Pi')
+        if sp_eq5j is not None:
+            ax.plot(kidx[:129], sp_eq5j[:129], '--', color='0.35', lw=1.1,
+                    label='filter-isolated: Eq.5 filter, JACOBIAN-ONLY Pi (recomputed)')
+        ax.plot(kidx[:129], sp_old[:129], '-', color='0.6', lw=1.1,
+                label='legacy stored: Eq.5 filter, FULL-SOURCE Pi (J+Brinkman)')
         ax.set_yscale('log')
         ax.set_xlim(0, 128)
         ax.set_xlabel('ring index k_idx (physical k = k_idx/4 at L=8*pi)')
         ax.set_ylabel('shell |Pi_hat|^2 (ring-summed, forward norm)')
-        ax.set_title(f"{member}  Pi_FF shell spectrum A/B -- old Eq.5 vs new specg\n"
+        ax.set_title(f"{member}  Pi_FF shell A/B -- legacy vs specg; the legacy "
+                     f"curve differs in BOTH filter AND Pi definition\n"
                      f"common window [{times[0]:.2f}, {times[n_common-1]:.2f}]; "
-                     f"SAME population (new valid mask) for both; {pop_note}",
-                     fontsize=8.5)
-        ax.legend(fontsize=8)
+                     f"SAME population (new valid mask) for all; {pop_note}",
+                     fontsize=8)
+        ax.legend(fontsize=7.5)
         fig.tight_layout()
         fig.savefig(pdir / 'AB_pi_shell_old_eq5_vs_new_specg.png', dpi=130)
         plt.close(fig)
         np.savez(pdir / 'AB_pi_shell.npz', k_idx=kidx, shell_pi_old=sp_old,
-                 shell_pi_new=sp_new, n_common=n_common)
-        print(f"[plots] A/B Pi shell spectrum (old Eq.5 vs new specg) -> "
+                 shell_pi_new=sp_new,
+                 **({'shell_pi_eq5_jonly': sp_eq5j} if sp_eq5j is not None else {}),
+                 n_common=n_common)
+        print("[AB] ring   new(specg,Jonly)   eq5filter(Jonly)   legacy(full-source)")
+        for n in (5, 20, 64, 100, 127):
+            e5 = f"{sp_eq5j[n]:.3e}" if sp_eq5j is not None else "n/a"
+            print(f"[AB] {n:4d}   {sp_new[n]:.3e}   {e5}   {sp_old[n]:.3e}")
+        print(f"[plots] A/B Pi shell spectrum (3-way) -> "
               f"{pdir / 'AB_pi_shell_old_eq5_vs_new_specg.png'}")
 
 
