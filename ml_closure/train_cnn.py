@@ -208,6 +208,18 @@ def main():
                          'val_loss stays unweighted MSE (EnsCon precedent). '
                          'Requires psi + region inputs. 0 = off (bit-exact '
                          'legacy path).')
+    ap.add_argument('--input-noise-std', type=float, default=0.0,
+                    help='S4a robustness fine-tune (RETRAIN_DECISION '
+                         '2026-08-05): train-only Gaussian noise on the '
+                         'STATE-DERIVED planes (x channels except sdf, lap, '
+                         'psi) in standardized space; per-crop amplitude '
+                         '~U(0, this). Targets/val stay clean; geometry '
+                         '(sdf/region) and scalar latents stay clean. '
+                         'Rationale: model is on-manifold perfect but '
+                         'over-fires on drifted rollout states (item 25: '
+                         '744x PDF tail excess); conditional-mean under '
+                         'input noise learns Wiener-style attenuation. '
+                         '0 = off (bit-exact legacy path).')
     ap.add_argument('--init-ckpt-grow', default=None,
                     help='warm start from a ckpt with FEWER input channels: '
                          'the first conv is zero-padded for the new channels '
@@ -445,6 +457,23 @@ def main():
                         'model.use_psi_input and model.use_region_input')
                 ps_full = b['psi'].to(device)
                 rg_full = b['reg'].to(device)
+            if args.input_noise_std > 0.0:
+                # S4a: perturb only what drifts in rollout -- the state-
+                # derived planes. x = [om*, u*, v*, sdf*]: sdf (geometry)
+                # stays clean. Per-crop amplitude ~U(0, std) so one model
+                # covers the whole drift trajectory. Targets stay clean;
+                # sigma_loc sees the noised x (rollout parity: at
+                # inference it sees the drifted state too).
+                amp = args.input_noise_std * torch.rand(
+                    (x.shape[0],), device=device)
+
+                def _nz(t):
+                    a = amp.view([-1] + [1] * (t.dim() - 1))
+                    return t + a * torch.randn_like(t)
+                x = x.clone()
+                x[:, :3] = _nz(x[:, :3])
+                lp = _nz(lp) if lp is not None else None
+                ps = _nz(ps) if ps is not None else None
             yhat_std = model(x, zeta, zd, lp, ps, rg)
             sig = model.sigma_loc(x, rg, sc)
             yst = y / sig
