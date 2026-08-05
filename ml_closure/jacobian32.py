@@ -29,8 +29,10 @@ Startup asserts (hard gates, recorded in the manifest):
      (CONSERVATIVE -- the solver mask cuts at ~241; the 242-255
      annulus is exponentially dead in the test field) -> padded J ==
      the OLD masked-advective J, rtol 1e-12;
- (c) alias test: two axis modes at k=240 -> padded J changes NOTHING
-     below k=200 (the old routine fails via the 480 -> -32 fold);
+ (c) alias test: random near-Nyquist annulus field -> 3/2-padded J ==
+     2x-padded exact reference (alias error is pad-size-dependent),
+     rtol 1e-12, plus a vacuity guard on the reference magnitude
+     (the original single-shell test was analytically zero);
  (d) equivalence: padded divergence-form == padded ADVECTIVE-form
      (u.grad om) to machine precision (differ only by om*div u = 0 --
      free extra certification).
@@ -160,22 +162,57 @@ def certify(j32, old_jacobian, to_physical, to_spectral, N, dev, seed=0):
     assert res['b_lowpass_rel'] < 1e-12, (
         f"(b) low-pass agreement FAIL: rel {res['b_lowpass_rel']:.2e} "
         f"(normalization factor wrong?)")
-    # (c) alias test: two axis modes at k=240
-    gh = torch.zeros_like(fh)
-    gh[:, 0, 240] = 1.0
-    gh[:, 240, 0] = 1.0
-    g = torch.fft.irfft2(gh, s=(N, N), norm='forward')
-    gh = torch.fft.rfft2(g, norm='forward')
-    Jc = j32(gh)
-    below = (km <= 200.0)[None].to(dev)
-    res['c_below200_max'] = float(Jc[below].abs().max())
-    res['c_full_max'] = float(Jc.abs().max())
-    # 1e-10 relative (night calibration: the k=240 pair's J has small
-    # absolute magnitude; 1e-12*full_max fell BELOW roundoff and
-    # false-failed at 1.12e-17 absolute, job 19660943)
-    assert res['c_below200_max'] < 1e-10 * max(res['c_full_max'], 1e-300), (
-        f"(c) alias test FAIL: content below k=200 = "
-        f"{res['c_below200_max']:.2e} vs full {res['c_full_max']:.2e}")
+    # (c) alias-freedom vs a 2N-oversampled reference. The original
+    # two-axis-modes-at-|k|=240 test was VACUOUS: a field whose content
+    # lives on ONE |k| shell has psi = -om/k^2, so J(psi, om) =
+    # -(1/k^2) J(om, om) = 0 analytically -- both operands of the assert
+    # were roundoff, and no tolerance fixes a 0/0 test (failures
+    # 19660943, 19671571; the earlier "tolerance recalibration" treated
+    # the symptom). New gate: random field with content up to the input
+    # Nyquist; alias error is PAD-SIZE-DEPENDENT, so the 3/2-padded
+    # result agreeing with a 2x-padded reference (products <= 510 <
+    # M2-Nyquist 512: exactly representable, alias-free by construction)
+    # to machine precision certifies alias freedom on O(1) content.
+    amp_c = torch.exp(-((km - 200.0) / 30.0) ** 2)
+    ph_c = torch.rand((N, N // 2 + 1), generator=rng) * 2 * np.pi
+    ch_ = (amp_c * torch.exp(1j * ph_c)).to(torch.complex128)[None].to(dev)
+    ch_[:, 0, 0] = 0
+    cph = torch.fft.irfft2(ch_, s=(N, N), norm='forward')
+    ch_ = torch.fft.rfft2(cph, norm='forward')   # enforce Hermitian
+    Jc = j32(ch_)
+    M2 = 2 * N
+    # physical wavenumber unit recovered from j32's own grids (index-1
+    # entries = 2*pi/L exactly; L019 physical-k)
+    dkx = float(j32.ikx[0, 1].imag)
+    dky = float(j32.iky[1, 0].imag)
+    # wavenumbers from EXACT integer indices in f64 -- fftfreq returns
+    # the DEFAULT dtype, and an f32 default rounds k at ~1e-7 relative,
+    # which poisons a 1e-12 gate (each grid size rounds differently)
+    idx_y = torch.arange(M2, device=dev, dtype=torch.float64)
+    idx_y = torch.where(idx_y < M2 // 2, idx_y, idx_y - M2)
+    idx_x = torch.arange(M2 // 2 + 1, device=dev, dtype=torch.float64)
+    iky2 = (1j * (idx_y * dky)).to(torch.complex128)[:, None]
+    ikx2 = (1j * (idx_x * dkx)).to(torch.complex128)[None, :]
+    om2 = _pad_rfft2(ch_, N, M2)
+    ps2 = _pad_rfft2(ch_ * j32.inv_lap, N, M2)
+    u2 = torch.fft.irfft2(-iky2 * ps2, s=(M2, M2), norm='forward')
+    v2 = torch.fft.irfft2(ikx2 * ps2, s=(M2, M2), norm='forward')
+    o2 = torch.fft.irfft2(om2, s=(M2, M2), norm='forward')
+    f2 = (ikx2 * torch.fft.rfft2(u2 * o2, norm='forward')
+          + iky2 * torch.fft.rfft2(v2 * o2, norm='forward'))
+    Jref = -_trunc_rfft2(f2, M2, N)
+    res['c_ref_max'] = float(Jref.abs().max())
+    res['c_rel'] = (float((Jc - Jref).abs().max())
+                    / max(res['c_ref_max'], 1e-300))
+    # vacuity guard FIRST (lesson: a gate whose reference is zero
+    # certifies nothing) -- the annulus field's J is O(k*om^2), far
+    # above this floor unless the test itself broke
+    assert res['c_ref_max'] > 1e-8, (
+        f"(c) VACUOUS: oversampled reference max {res['c_ref_max']:.2e} "
+        f"~ 0; test field construction broken")
+    assert res['c_rel'] < 1e-12, (
+        f"(c) alias test FAIL: 3/2-pad vs 2x-pad rel "
+        f"{res['c_rel']:.2e} (ref max {res['c_ref_max']:.2e})")
     # (d) divergence == advective on the padded grid
     Ja = j32.advective(fh)
     res['d_div_vs_adv_rel'] = (float((J - Ja).abs().max())
