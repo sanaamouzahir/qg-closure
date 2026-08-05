@@ -14,25 +14,32 @@ Two Pi products per member from the SAME certified filtered states:
       NO mask on Pi_A; support = full square to 128; the per-axis 85-128
       band fraction is REPORTED per frame (annulus-now-owned).
 
-  VARIANT B (pi_convention=masked85, jacobian_dealias=coarse_2thirds):
-      Pi_B = M85[ G[J_fine] ] - M85-standard-J( G[omega] )
-      standard solver Jacobian (jacobian_pq flux form) per-axis 2/3 masked,
-      K85 = floor(2*128/3) = 85 (derived, stated in manifest); M85 applied
-      to the FINE leg after filtering => both legs share the per-axis<=85
-      support: NO annulus in B (this is the symmetrization). Mask-placement
-      assert: M85[leg1] - leg2 == M85[leg1 - leg2] to roundoff, per frame.
-      truth_kmax_effective = 120 (radial 85*sqrt2) recorded.
+  VARIANT B (pi_convention=masked85, jacobian_dealias=coarse_solver_radial):
+      Pi_B = M_rad[ G[J_fine] ] - M_rad[ standard-J( G[omega] ) ]
+      standard solver Jacobian (jacobian_pq flux form); mask = the SOLVER'S
+      OWN RADIAL dealias mask on the coarse grid, EXTRACTED from
+      derivative.dealias on a ones field (measured cut ~ radial index 119.7;
+      Sanaa amendment 2026-08-05: "everything radial" — supersedes the
+      per-axis-85 line). M_rad applied to the FINE leg after filtering =>
+      both legs share the solver's radial support: NO annulus in B
+      (symmetrization). Mask-placement assert per frame:
+      M_rad[leg1] - M_rad[leg2] == M_rad[leg1 - leg2_unmasked] to roundoff.
+      truth_kmax_effective = the measured radial cut (stated in manifest).
+      NOTE the spectral RESTRICTION stays the SQUARE (per-axis <= 128,
+      Nyquist zeroed): "everything radial" is read as applying to MASKS;
+      the restriction defines the representable mode set. Reading flagged
+      to Sanaa; corners NOT zeroed pending her veto.
 
 SHARED:
   - Filter unchanged (alpha=1.5, delta_les=1.0, cutoff=none, spectral
     truncation to per-axis <= 128, Nyquist zeroed) — omega_bar is CERTIFIED
     and REUSED from the shipped DNS_LES_s8_specg.npz, never recomputed;
     chi arrays byte-shared across the two outputs.
-  - Fine leg: J(omega)_fine via the production kernel, dealiased PER-AXIS at
-    K_fine = round(N_fine/3) = 683 (derived from THIS grid; note
-    floor(2*1024/3)=682 — the difference is machine-asserted INERT: any
-    per-axis cut >= 129 gives the bitwise-identical restricted product),
-    then filtered+restricted with G. Shared by both variants.
+  - Fine leg: J(omega)_fine via the production kernel, dealiased with the
+    FINE solver's own RADIAL mask (measured 964.49 = sqrt2*(2/3)*kmax of
+    THIS grid — radial per the amendment; any cut >= per-axis 129 is
+    machine-asserted INERT: bitwise-identical restricted product, checked
+    against per-axis 683/682 and no-mask), then filtered+restricted with G. Shared by both variants.
   - All wavenumber arrays exact f64 integer indices (torch default dtype set
     to float64 in this script; the solver Derivative's f32-built spectral
     arrays are OVERRIDDEN with exact-f64 rebuilds, asserted against the
@@ -259,13 +266,23 @@ def main():
     filt = SpecGaussFilter(LESFilter, grid_FR, deriv_FR, 8, 1.5, 1.0,
                            to_physical, to_spectral)
 
-    # ---- masks (per-axis, exact f64 indices) ------------------------------ #
-    K_fine = round(Nx / 3)              # 683 (Sanaa constant, derived)
+    # ---- masks (RADIAL, Sanaa amendment: the solver's own) ---------------- #
+    # coarse: extract the solver's radial dealias mask (k_dealias_of pattern)
+    onesc = torch.ones((1, Nyc, Nxc // 2 + 1), dtype=torch.complex128)
+    kept_c = deriv_LES.dealias(onesc)[0].abs() > 0.5      # bool (256, 129)
+    iyc, ixc = f64_indices(Nyc, Nxc)
+    r_c = np.sqrt(iyc[:, None] ** 2 + ixc[None, :] ** 2)
+    k_rad_cut = float(r_c[kept_c.numpy()].max())          # measured, ~119.71
+    M_rad = kept_c                                        # Variant B mask
+    above_mask = ~kept_c.numpy()
+    print(f"[dual] Variant-B mask: solver radial dealias, measured max kept "
+          f"radial index {k_rad_cut:.2f} (physical {k_rad_cut*0.25:.3f}); "
+          f"n_kept {int(kept_c.sum())}")
+    # fine: the solver's radial mask (inert for the restricted product —
+    # asserted below); K constants retained only for the inertness check
+    K_fine = round(Nx / 3)              # 683 (previous per-axis constant)
     assert K_fine == 683 and K85 == 85, (K_fine, K85)
     M683 = axis_mask(Ny, Nx // 2 + 1, K_fine, K_fine)
-    M85c = axis_mask(Nyc, Nxc // 2 + 1, K85, K85)
-    iyc, ixc = f64_indices(Nyc, Nxc)
-    above85 = ~((np.abs(iyc)[:, None] <= K85) & (ixc[None, :] <= K85))
 
     # ---- jac32 ported to this grid + gates BEFORE any member -------------- #
     j32 = Jacobian32(Nyc, 'cpu', torch.float64, deriv_LES.inv_laplacian,
@@ -289,15 +306,18 @@ def main():
     assert rel_bf > 1e-3, "jonly check: full-source == jonly (dead flag?)"
     print(f"[dual] jonly assert: Brinkman path live (rel {rel_bf:.2e}) and "
           f"EXCLUDED from both legs")
-    # fine-mask inertness: 683 vs 682 vs none — identical restricted product
+    # fine-mask inertness: solver-radial vs per-axis 683/682 vs none —
+    # identical restricted product (all cuts >> the per-axis-128 square)
     l_none = filt.from_spectral(src0.clone(), output='spectral')
     l_683 = filt.from_spectral(src0.clone() * M683, output='spectral')
     M682 = axis_mask(Ny, Nx // 2 + 1, 682, 682)
     l_682 = filt.from_spectral(src0.clone() * M682, output='spectral')
-    assert torch.equal(l_683, l_682) and torch.equal(l_683, l_none), \
-        "fine per-axis mask NOT inert (683/682/none differ post-restriction)"
-    print("[dual] fine-mask inertness: per-axis 683 == 682 == none after "
-          "restriction (bitwise) — constant discrepancy cannot alter Pi")
+    l_rad = filt.from_spectral(deriv_FR.dealias(src0.clone()), output='spectral')
+    assert (torch.equal(l_683, l_682) and torch.equal(l_683, l_none)
+            and torch.equal(l_rad, l_none)), \
+        "fine mask NOT inert (radial/683/682/none differ post-restriction)"
+    print("[dual] fine-mask inertness: solver-radial == per-axis 683 == 682 "
+          "== none after restriction (bitwise) — convention cannot alter Pi")
 
     # ---- main loop --------------------------------------------------------- #
     rings = ring_index(Nyc, Nxc)
@@ -322,22 +342,22 @@ def main():
             om = torch.tensor(np.ascontiguousarray(om_all[0, t]),
                               dtype=torch.float64)
             src = cpf._sources_on_grid(om, deriv_FR, dt, 0.0, None, None, 0.0)
-            src = src * M683                              # per-axis fine dealias
+            src = deriv_FR.dealias(src)          # fine solver RADIAL mask
             leg1_spec = filt.from_spectral(src, output='spectral')  # (1,256,129)
             ob_t = torch.from_numpy(ob_f32[0, t].astype(np.float64))
             qh_bar = to_spectral(ob_t)[None]              # (1,256,129)
             # Variant A: jac32 coarse leg, no mask anywhere
             leg2A_spec = j32(qh_bar)
             piA_spec = leg1_spec - leg2A_spec
-            # Variant B: standard J per-axis-85; fine leg M85 after filtering
+            # Variant B: solver-radial mask on BOTH legs (amendment)
             src_b = cpf._sources_on_grid(ob_t, deriv_LES, dt, 0.0, None, None, 0.0)
-            leg2B_spec = src_b * M85c
-            leg1_m85 = leg1_spec * M85c
+            leg2B_spec = src_b * M_rad
+            leg1_m85 = leg1_spec * M_rad
             piB_spec = leg1_m85 - leg2B_spec
             # mask-placement assert (per frame): mask-legs == mask-ASSEMBLED,
             # where the assembled path uses the UNMASKED coarse leg (the
             # genuinely different ordering; catches a forgotten leg mask)
-            alt = (leg1_spec - src_b) * M85c
+            alt = (leg1_spec - src_b) * M_rad
             dv = float((alt - piB_spec).abs().max())
             ref = float(piB_spec.abs().max())
             assert dv <= 1e-12 * max(ref, 1e-300), \
@@ -346,13 +366,14 @@ def main():
             a1 = leg1_spec[0].numpy(); a2A = leg2A_spec[0].numpy()
             a2B = leg2B_spec[0].numpy(); aA = piA_spec[0].numpy()
             aB = piB_spec[0].numpy(); a1m = leg1_m85[0].numpy()
-            pB_above = float((np.abs(aB[above85]) ** 2).sum())
+            pB_above = float((np.abs(aB[above_mask]) ** 2).sum())
             pB_tot = float((np.abs(aB) ** 2).sum())
             assert pB_above <= 1e-24 * max(pB_tot, 1e-300), \
-                f"B support assert FAIL frame {t}: power above 85 = {pB_above:.2e}"
+                f"B support assert FAIL frame {t}: power above the solver " \
+                f"radial cut = {pB_above:.2e}"
             pA = (np.abs(aA) ** 2) * w2
             pA_tot = float(pA.sum())
-            fracA_ann[t] = float(pA[above85].sum()) / max(pA_tot, 1e-300)
+            fracA_ann[t] = float(pA[above_mask].sum()) / max(pA_tot, 1e-300)
             # leg-overlay gate (Sanaa: legs within 10% below ring 40, per
             # frame). MEASURED REALITY: the 10% holds on developed flow
             # (rings 5-40 ratios 1.01-1.08) but the EARLY TRANSIENT genuinely
