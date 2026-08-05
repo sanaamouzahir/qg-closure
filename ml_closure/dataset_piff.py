@@ -423,6 +423,30 @@ class RunData:
             self.dealias_corrected = True
         else:
             self.dealias_corrected = False
+        # TARGET LOW-K BOX CUT (Sanaa v4-NR ruling 2026-08-05): zero the
+        # target's modes with |kx| < cut AND |ky| < cut (the SQUARE box,
+        # corner ~cut*sqrt2 -- her explicit convention; NOTE this differs
+        # from the deployed injection cut, which is radial |k| < 5).
+        # Applied FULL-FRAME at load, before any cropping (L013: a k<5
+        # cut is meaningless on a crop; here the box modes are exactly
+        # removable). Rationale: low-k Pi content shown unpredictable.
+        # Default 0 = off = bit-exact legacy path.
+        _boxcut = float(dc.get('target_lowk_boxcut', 0) or 0)
+        if _boxcut > 0:
+            kxi = np.fft.rfftfreq(self.Nx) * self.Nx
+            kyi = np.fft.fftfreq(self.Ny) * self.Ny
+            keep = ~((np.abs(kxi)[None, :] < _boxcut)
+                     & (np.abs(kyi)[:, None] < _boxcut))
+            pif = self.pi.astype(np.float64)
+            before = float(np.sqrt((pif ** 2).mean()))
+            pif = np.fft.irfft2(np.fft.rfft2(pif, axes=(-2, -1)) * keep,
+                                s=(self.Ny, self.Nx), axes=(-2, -1))
+            self.pi = pif.astype(self.pi.dtype)
+            after = float(np.sqrt((pif ** 2).mean()))
+            print(f"[boxcut] {self.name}: target |kx|,|ky|<{_boxcut:g} "
+                  f"box zeroed; rms {before:.4e} -> {after:.4e} "
+                  f"({100 * (1 - after / max(before, 1e-30)):.2f}% removed)",
+                  flush=True)
         # TWO-BAND specialist training (Sanaa GO 2026-07-20). data.band =
         # {name, sdf_lo, sdf_hi} in units of D restricts the TRAIN/VAL valid
         # mask to a signed-distance band, intersected with the mask above.
