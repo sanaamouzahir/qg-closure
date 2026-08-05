@@ -514,24 +514,26 @@ def main():
           f"alpha {args.alpha}, delta_les {args.delta_les}")
 
     # ---- frame/time alignment (the 445-vs-444 off-by-one) ----------------- #
+    # VERIFIED against the writer (qg/solver/qg.py, read 2026-08-05): the run
+    # loop fills solution[:, save_index] at t=(save_index+1)*save_dt — slots
+    # 0..T_t-1 correspond EXACTLY to the stored times — then AFTER the loop
+    # `solution[:, -1, ...] = state.out()` overwrites the one extra slot with
+    # the FINAL state at t=T_end, which has NO times entry. The extra frame
+    # is therefore TRAILING and is dropped. (L014: fact + where verified.)
     frame_align = 'aligned'
     if T_om == len(times) + 1:
-        # extra frame: leading IC (t=0) vs trailing final save — discriminate
-        # by norm (IC is the randn energy-0 initial field, ~zero enstrophy)
-        n0 = float(np.linalg.norm(omega_FR_np[0, 0]))
-        n1 = float(np.linalg.norm(omega_FR_np[0, 1]))
-        nmidref = float(np.linalg.norm(omega_FR_np[0, min(10, T_om - 1)]))
-        if n0 < 0.1 * max(n1, nmidref):
-            omega_FR_np = omega_FR_np[:, 1:]
-            frame_align = f'dropped_leading_ic(norm0={n0:.3e},norm1={n1:.3e})'
-        else:
-            raise RuntimeError(
-                f"{member}: {T_om} frames vs {len(times)} times and frame 0 "
-                f"does not look like an IC (|f0|={n0:.3e}, |f1|={n1:.3e}) — "
-                f"alignment unresolved, refusing to guess")
+        omega_FR_np = omega_FR_np[:, :len(times)]   # prefix view, drops final-state frame
+        frame_align = 'dropped_trailing_final_state(qg.py solution[:,-1]=state.out())'
         T_om -= 1
     assert T_om == len(times), f"{member}: frames {T_om} != times {len(times)}"
-    print(f"[specg] frame alignment: {frame_align}")
+    # consistency: the stored times must be the in-loop save grid
+    # (save_index+1)*save_dt, the mapping the drop rule relies on
+    save_dt = float(params['time']['save_rate']) * dt
+    t_expect = (np.arange(1, len(times) + 1, dtype=np.float64)) * save_dt
+    assert np.allclose(times, t_expect, rtol=0, atol=1e-9), \
+        f"{member}: stored times do not match the in-loop save grid " \
+        f"(first diffs {times[:3]} vs {t_expect[:3]}) — alignment rule invalid here"
+    print(f"[specg] frame alignment: {frame_align}; times == (i+1)*{save_dt:.4g} verified")
 
     # ---- NaN-onset truncation (Sanaa ruling; V4) -------------------------- #
     t_cut = args.t_cut if args.t_cut is not None else NAN_TCUT.get(member)
