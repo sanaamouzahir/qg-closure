@@ -281,9 +281,16 @@ def make_plots(mdir, member, npz_path, times, validf, rings, w2, nring,
     zz = np.load(npz_path)
     ob = zz['omega_bar'][0]; pi = zz['pi_ff'][0]
     T = ob.shape[0]
-    pdir = mdir / 'plots_specg_jac32_dl15'
+    # pilot review layout (Sanaa addendum): <member>/plots_specg/, same file
+    # names as the FPC-const pilot folder (for FPC-const the superseded
+    # radial-pilot folder is preserved as plots_specg_radial_pilot/ by the
+    # fleet launcher before this runs)
+    pdir = mdir / 'plots_specg'
     pdir.mkdir(exist_ok=True)
     valid = validf > 0.5
+    pop_note = ('population: valid mask (chi_obs_bar<=0.5 & chi_sponge<=1e-2), '
+                'valid-zeroed windowing (L001/L013)')
+    win = f"window [{times[0]:.2f}, {times[-1]:.2f}], mean over {T} frames"
     for field, name in ((ob, 'omega_bar'), (pi, 'pi_ff')):
         vmax = float(np.percentile(np.abs(field[:, valid]), 99.5))
         for t in range(0, T, 15):
@@ -298,38 +305,50 @@ def make_plots(mdir, member, npz_path, times, validf, rings, w2, nring,
             fig.tight_layout()
             fig.savefig(pdir / f"{name}_f{t:04d}.png", dpi=110)
             plt.close(fig)
+    # omega_bar shell spectrum (addendum) — from the STORED product
+    sh_om = np.zeros(nring)
+    for t in range(T):
+        oh = np.fft.rfft2(ob[t].astype(np.float64) * validf, norm='forward')
+        sh_om += np.bincount(rings.ravel(),
+                             weights=((np.abs(oh) ** 2) * w2).ravel(),
+                             minlength=nring)
+    sh_om /= T
     kidx = np.arange(nring)
-    fig, ax = plt.subplots(figsize=(7, 4.6))
-    ax.plot(kidx[:129], sh[:129], '-', color='#2ca02c', lw=1.3,
-            label='Pi_A (jac32_full, dl=1.5)')
-    ax.axvline(k_rad_cut, color='0.4', lw=0.7, ls=':')
-    ax.set_yscale('log'); ax.set_xlim(0, 128)
-    ax.set_xlabel('ring index k_idx (physical k = k_idx/4 at L=8*pi)')
-    ax.set_ylabel('shell |Pi_hat|^2 (forward norm)')
-    ax.set_title(f"{member} Pi shell — window [{times[0]:.2f},{times[-1]:.2f}]"
-                 f"; valid-zeroed windowing (L001/L013)", fontsize=8.5)
-    ax.legend(fontsize=8); ax.grid(alpha=0.25, lw=0.5)
-    fig.tight_layout(); fig.savefig(pdir / 'pi_shell.png', dpi=130)
-    plt.close(fig)
-    for nm, curve in (('T_Z', tz),
-                      ('T_E', np.concatenate(([0.0],
-                                              tz[1:] / ((kidx[1:] * 0.25) ** 2))))):
+    for arr, nm in ((sh_om, 'omega_bar'), (sh, 'pi_ff')):
+        fig, ax = plt.subplots(figsize=(7, 4.6))
+        ax.plot(kidx[:129], arr[:129], 'k-', lw=1.2,
+                label=f'{nm} (jac32_full dl=1.5)')
+        ax.axvline(k_rad_cut, color='0.4', lw=0.7, ls=':')
+        ax.set_yscale('log'); ax.set_xlim(0, 128)
+        ax.set_xlabel('ring index k_idx (physical k = k_idx/4 at L=8*pi)')
+        ax.set_ylabel(f'shell |{nm}_hat|^2 (ring-summed, forward norm)')
+        ax.set_title(f"{member}  {nm} shell spectrum -- s8_specg jac32 dl=1.5"
+                     f"\n{win}; {pop_note}", fontsize=8.5)
+        ax.legend(fontsize=8); ax.grid(alpha=0.25, lw=0.5)
+        fig.tight_layout()
+        fig.savefig(pdir / f"spectrum_{nm}_specg.png", dpi=130)
+        plt.close(fig)
+    te = np.concatenate(([0.0], tz[1:] / ((kidx[1:] * 0.25) ** 2)))
+    for nm, curve in (('T_Z', tz), ('T_E', te)):
         lint = 1e-3 * float(np.abs(curve[:129]).max())
         fig, ax = plt.subplots(figsize=(7, 4.6))
-        ax.plot(kidx[:129], curve[:129], '-', color='#2ca02c', lw=1.3,
-                label=f'{nm} truth pair')
+        ax.plot(kidx[:129], curve[:129], 'k-', lw=1.2,
+                label=f'{nm} truth (jac32_full dl=1.5)')
         ax.axhline(0, color='0.6', lw=0.6)
         ax.set_yscale('symlog', linthresh=lint)
         ax.set_xlim(0, 128)
-        ax.set_xlabel('ring index k_idx')
+        ax.set_xlabel('ring index k_idx, LINEAR (physical k = k_idx/4 at L=8*pi)')
         ax.set_ylabel(nm)
-        ax.set_title(f"{member} {nm} — dl=1.5 truth pair; linthresh={lint:.2e}",
-                     fontsize=8.5)
+        ax.set_title(f"{member}  {nm} -- dl=1.5 truth pair\n{win}; {pop_note}; "
+                     f"symlog linthresh={lint:.2e}", fontsize=8.5)
         ax.legend(fontsize=8); ax.grid(alpha=0.25, lw=0.5)
-        fig.tight_layout(); fig.savefig(pdir / f'transfer_{nm}.png', dpi=130)
+        fig.tight_layout()
+        fig.savefig(pdir / f"transfer_{nm}_specg.png", dpi=130)
         plt.close(fig)
-    np.savez(pdir / 'spectra.npz', k_idx=kidx, shell_pi=sh, T_Z=tz,
-             window=np.array([times[0], times[-1]]))
+    np.savez(pdir / 'spectra_specg.npz', k_idx=kidx, k_phys=kidx * 0.25,
+             shell_omega_bar=sh_om, shell_pi=sh, T_Z=tz, T_E=te,
+             window=np.array([times[0], times[-1]]),
+             population=np.array(pop_note))
     print(f"[fleet] {member}: plots -> {pdir}")
 
 
