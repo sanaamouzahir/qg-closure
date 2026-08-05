@@ -13,8 +13,9 @@ J = dx(u*om) + dy(v*om), products FIRST, on a padded 768^2 grid:
   4. forward-FFT the fluxes, differentiate spectrally:
      J_hat = i kx F_x_hat + i ky F_y_hat (differentiate/truncate commute:
      both diagonal).
-  5. truncate to the 512^2 mode set -- FULL Nyquist content retained
-     (no sqrt(2)*2/3 mask anywhere in this scheme).
+  5. truncate to the 512^2 mode set -- retains ALL modes below
+     Nyquist; the ambiguous +-N/2 line is zeroed on BOTH ends (F4,
+     Hermitian cleanliness); no 2/3 truncation anywhere.
 Normalization: with the solver's norm='forward' FFT convention the padded
 coefficients are the same Fourier coefficients, so NO (M/N)^2 factor is
 expected -- assert (b) DECIDES empirically (per spec: don't reason, test).
@@ -24,9 +25,10 @@ Startup asserts (hard gates, recorded in the manifest):
      (u derived FROM psi, never independently -- doubles as the
      solenoidality check; divergence form conserves only because
      div u = 0);
- (b) low-pass agreement: field with content strictly below k=170 ->
-     padded J == the OLD masked-advective J, rtol 1e-12 (both fully
-     resolved and inside the old mask: schemes must agree);
+ (b) low-pass agreement: field with content strictly below k=170
+     (CONSERVATIVE -- the solver mask cuts at ~241; the 242-255
+     annulus is exponentially dead in the test field) -> padded J ==
+     the OLD masked-advective J, rtol 1e-12;
  (c) alias test: two axis modes at k=240 -> padded J changes NOTHING
      below k=200 (the old routine fails via the 480 -> -32 fold);
  (d) equivalence: padded divergence-form == padded ADVECTIVE-form
@@ -179,6 +181,7 @@ def certify(j32, old_jacobian, to_physical, to_spectral, N, dev, seed=0):
         f"(d) form equivalence FAIL: {res['d_div_vs_adv_rel']:.2e} "
         f"(solenoidality broken?)")
     res['scheme'] = ('3/2-padded divergence-form J, products at 768^2, '
-                     'full-Nyquist retention, NO 2/3 mask anywhere, '
-                     'norm=forward (no (M/N)^2 factor -- assert b passed)')
+                     'all modes below Nyquist retained (+-N/2 line '
+                     'zeroed both ends, F4), NO 2/3 mask, norm=forward '
+                     '(no (M/N)^2 factor -- assert b passed)')
     return res

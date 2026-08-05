@@ -1179,25 +1179,30 @@ def main():
         # closing row after the last step (old behaviour dropped up to
         # metric_every-1 evolved steps from the reported finals).
         if _band_masks is not None:
+            # M1 (night sweep): om_bar was last computed BEFORE the final
+            # step -- refresh it so 'final' truly compares same-time states
+            om_bar = filter_field(to_physical(state_f.qh))
             row = tmetrics.metric_row(to_physical(state_c.qh)[0], om_bar[0],
                                       valid_t, _band_masks)
             row.update(step=n_steps, t=float(state_f.t), pi_rms=float('nan'))
             if args.arm in ('nn', 'nngp'):
                 # consistent CSV schema (review B F3): closing row carries
                 # the drift/z2 keys as nan, never blank cells
+                _c2keys = (('c2_form_omPi_nn', 'c2_form_omPi_true',
+                            'c2_form_omPi_pos_nn', 'c2_form_omPi_neg_nn',
+                            'c2_form_omPi_pos_true', 'c2_form_omPi_neg_true')
+                           if bool((_region_valid_t == 0).any()) else ())
+                for _k in _c2keys:
+                    row[_k] = float('nan')
                 for _k in ('pi_drift_corr', 'pi_rms_ratio',
                            'pi_apriori_corr', 'pi_apriori_rms_ratio',
                            'c1_bsfrac_nn', 'c1_bsamp_nn', 'c1_bsfrac_true',
-                           'c1_bsamp_true', 'c2_form_omPi_nn',
-                           'c2_form_omPi_true', 'b3_pinn_rms_reg0',
+                           'c1_bsamp_true', 'b3_pinn_rms_reg0',
                            'b3_pinn_rms_reg1', 'b3_pinn_rms_reg2',
                            'd1_inj_nn_k5', 'd1_inj_true_k5',
                            'd1_inj_nn_k5_15', 'd1_inj_true_k5_15',
                            'd1_inj_nn_k15_30', 'd1_inj_true_k15_30',
                            'd1_inj_nn_k30p', 'd1_inj_true_k30p',
-                           'c2_form_omPi_pos_nn', 'c2_form_omPi_neg_nn',
-                           'c2_form_omPi_pos_true',
-                           'c2_form_omPi_neg_true',
                            'd1_ens_nn_k5', 'd1_ens_true_k5',
                            'd1_ens_nn_k5_15', 'd1_ens_true_k5_15',
                            'd1_ens_nn_k15_30', 'd1_ens_true_k15_30',
