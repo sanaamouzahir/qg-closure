@@ -679,6 +679,13 @@ def main():
                           'JACOBIAN-ONLY (Sanaa 2026-08-05); dealias at product '
                           'formation only, never on assembled Pi or filtered fields'),
         'coarse_dealias_convention': coarse_mode,
+        'coarse_dealias_ruling': ('Sanaa 2026-08-05: SOLVER radial mask '
+                                  '(ring ~119.7, extracted from '
+                                  'Derivative.dealias) — the per-axis<=85 '
+                                  'expectation was superseded after the '
+                                  'V3b mismatch characterization '
+                                  '(22638 vs 14706 modes, 7936 differing; '
+                                  'see MASK_MISMATCH_specg.json)'),
         'coarse_dealias_info': report['V3b_coarse_mask'],
         'fine_dealias': report['V3a'],
         'restriction': 'spectral',
