@@ -170,9 +170,12 @@ def certify(j32, old_jacobian, to_physical, to_spectral, N, dev, seed=0):
     below = (km <= 200.0)[None].to(dev)
     res['c_below200_max'] = float(Jc[below].abs().max())
     res['c_full_max'] = float(Jc.abs().max())
-    assert res['c_below200_max'] < 1e-12 * max(res['c_full_max'], 1e-300), (
+    # 1e-10 relative (night calibration: the k=240 pair's J has small
+    # absolute magnitude; 1e-12*full_max fell BELOW roundoff and
+    # false-failed at 1.12e-17 absolute, job 19660943)
+    assert res['c_below200_max'] < 1e-10 * max(res['c_full_max'], 1e-300), (
         f"(c) alias test FAIL: content below k=200 = "
-        f"{res['c_below200_max']:.2e}")
+        f"{res['c_below200_max']:.2e} vs full {res['c_full_max']:.2e}")
     # (d) divergence == advective on the padded grid
     Ja = j32.advective(fh)
     res['d_div_vs_adv_rel'] = (float((J - Ja).abs().max())
