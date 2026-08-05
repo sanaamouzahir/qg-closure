@@ -60,6 +60,9 @@ def main():
     ap.add_argument('--commit', required=True)
     ap.add_argument('--name', default='DNS')
     ap.add_argument('--no-plots', action='store_true')
+    ap.add_argument('--t-cut', type=float, default=None,
+                    help='override the NAN_TCUT table (measured field-NaN '
+                         'onset; keep t strictly below)')
     args = ap.parse_args()
 
     t0 = time.time()
@@ -99,8 +102,9 @@ def main():
     assert np.allclose(times, t_expect, rtol=0, atol=1e-9), \
         f"{member}: stored times not the in-loop save grid"
 
-    # NaN-onset truncation (Sanaa ruling; strict prefix)
-    t_cut = NAN_TCUT.get(member)
+    # NaN-onset truncation (Sanaa ruling; strict prefix; CLI override for a
+    # MEASURED earlier field onset — the in-loop isfinite gate is the net)
+    t_cut = args.t_cut if args.t_cut is not None else NAN_TCUT.get(member)
     if t_cut is not None:
         keep = times < float(t_cut)
         n_keep = int(keep.sum())
