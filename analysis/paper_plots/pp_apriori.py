@@ -42,10 +42,9 @@ def station_cite(sts):
 
 
 def _prov(case):
-    m = case.meta
-    return (f"{case.label} | {m.get('coarse_n')}^2 | "
-            f"{m.get('periods')} shedding periods | metric v"
-            f"{m.get('metric_version')}")
+    # G6: the canvas strip is paper form; the run label and metric version
+    # are recorded in the manifest by pp_style.save (full_provenance).
+    return S.provenance_line(case)
 
 
 def _profile(ax, q, yoD, arm, markevery=9, label=None):
@@ -88,14 +87,13 @@ def fig_A1(case, outdir):
     if case.apriori is None:
         fig = S.gap_card(
             'A1  a-priori closure-term mean profiles at wake stations',
-            'time-averaged spatial fields of Pi, omega*Pi and -psi*Pi. The '
-            'true-closure rollout stores Pi only as valid-pixel SCALARS '
-            '(pi_timeseries.npz: rms, <omega,Pi>, -<psi,Pi>) plus 24 point '
-            'probes and a shell spectrum -- no spatial accumulator, so no '
-            'station profile can be formed.',
-            'add Pi, omega*Pi, -psi*Pi to the stats accumulator (three more '
-            '(Ny,Nx) running means, ~6 MB) -- the same reduction already '
-            'used for s_u/s_om; then this figure renders unchanged.',
+            'the time-mean fields of the SGS forcing and of its '
+            'enstrophy and energy transfer densities. This run keeps the '
+            'forcing only as domain-integrated numbers, 24 point probes '
+            'and a shell spectrum, so no station profile can be formed.',
+            'the same running-mean reduction already applied to the '
+            'velocity moments, applied to those three fields; the figure '
+            'then renders unchanged.',
             'protocol 3.1, bullet 1')
         return S.save(fig, outdir, name, case,
                       caption_text=STATION_CITE, provenance=_prov(case))
@@ -154,13 +152,11 @@ def fig_A2(case, outdir):
     if case.apriori is None:
         fig = S.gap_card(
             'A2  SGS dissipation and backscatter profiles',
-            'eps_SGS(y) and its negative part eps^-_SGS = 0.5(eps - |eps|) '
-            'at the wake stations. Needs the same spatial Pi accumulator as '
-            'A1; the stored valid-pixel scalar <omega,Pi> is a single number '
-            'per step, and the positive/negative split is not recorded.',
-            'accumulate eps = -omega*Pi and the clipped negative part as '
-            'running mean fields; the splitting convention is [KPC24] eq for '
-            'eps^-_SGS, applied pixelwise before averaging.',
+            'the sub-grid dissipation profile and its negative part at '
+            'the wake stations. This run keeps one domain number per step '
+            'and does not record the sign split.',
+            'time-mean fields of the dissipation and of its negative part, '
+            'the split taken pointwise before averaging ([KPC24]).',
             'protocol 3.1, bullet 2')
         return S.save(fig, outdir, name, case, provenance=_prov(case))
 
@@ -324,12 +320,13 @@ def fig_A3(case, outdir):
     for rid in sorted(set(reg.tolist())):
         m = reg == rid
         mu = pr[:, m].mean(axis=1)
-        ax.plot(t, mu, lw=1.0, label=f'{RL.get(rid, rid)}  '
-                                     f'({int(m.sum())} probes)')
+        ax.plot(t, mu, lw=1.0,
+                label=f'{RL.get(rid, rid)}' + r'   ($n_p = %d$)' % m.sum())
     ax.axhline(0.0, color='k', lw=0.8)
-    ax.set_xlabel('$t$'); ax.set_ylabel(r'probe-mean $\Pi$')
-    ax.set_title('region-stratified probe mean of the injected '
-                 r'$\Pi$', fontsize=9.5)
+    ax.set_xlabel(r'$t$')
+    ax.set_ylabel(r'$\langle \Pi \rangle_{\mathrm{probes}}$')
+    ax.set_title(r'$\langle \Pi \rangle_{\mathrm{probes}}(t)$, '
+                 r'by region', fontsize=9.5)
     ax.grid(alpha=0.25, lw=0.5); ax.legend()
     ax2 = axs[1]; ax2.axis('off')
     cell = []
@@ -345,14 +342,14 @@ def fig_A3(case, outdir):
         cell.append([RLT.get(rid, rid), f'{int(m.sum())}',
                      S.fmt(integ / max(t[-1] - t[0], 1e-30), '+.4e'),
                      S.fmt(rob, '.3f'),
-                     'ill-cond. (L005)' if (np.isfinite(rob)
-                                                  and rob < 0.7) else 'ok',
+                     'ill-conditioned' if (np.isfinite(rob)
+                                                 and rob < 0.7) else 'ok',
                      f'{nbad}'])
     tb = ax2.table(cellText=cell,
-                   colLabels=['region', 'n\nprobes',
-                              r'time-avg $\Pi$' + '\n(trapz)',
-                              'sign\nrobustness',
-                              'verdict', 'non-finite\nrows'],
+                   colLabels=['region', r'$n_p$',
+                              r'$\langle \Pi \rangle_t$',
+                              r'$R_{\mathrm{sign}}$',
+                              'verdict', r'$n_{\mathrm{nf}}$'],
                    cellLoc='center', loc='center',
                    colWidths=[0.28, 0.09, 0.17, 0.14, 0.20, 0.12])
     tb.auto_set_font_size(False); tb.set_fontsize(7.6); tb.scale(1, 2.4)
@@ -360,8 +357,8 @@ def fig_A3(case, outdir):
         c.set_linewidth(0.5)
         if i == 0:
             c.set_text_props(fontweight='bold'); c.set_facecolor('#e8e8e8')
-    ax2.set_title('sign robustness per region (>= 0.9 = structure, '
-                  '0.5 = noise)', fontsize=9.5)
+    ax2.set_title(r'$R_{\mathrm{sign}}$ by region '
+                  r'($\geq 0.9$: structure,  $0.5$: noise)', fontsize=9.5)
     fig.suptitle('Shear-layer sign diagnostic  -- REDUCED VARIANT '
                  r'(sign of $\Pi$ itself, region probes)', y=0.99,
                  fontsize=11)
@@ -430,10 +427,9 @@ def fig_A4(case, outdir):
         rows,
         r'A priori correlation $\rho(\Pi, \hat{\Pi})$ per domain region',
         subtitle=r'[PC21] layout; regions are the intervals of $(x - x_c)/D$ '
-                 r'this run itself uses. This run is the true-closure CEILING '
-                 r'arm: it injects the target itself, so it carries no '
-                 r'measurable $\rho$ and the model rows are still to be '
-                 r'filled.')
+                 r'this run itself uses. This run injects the exact $\Pi$, so '
+                 r'it carries no measurable $\rho$ of its own and the model '
+                 r'rows are still to be filled.')
     cap = ('The verification arm of this run is NOT tabulated as a model '
            'row (G3: the paper arm set is fDNS / LES (no model) / '
            'Smagorinsky / LES-NNGP). It injects exactly '
@@ -457,17 +453,18 @@ def fig_A5(case, outdir):
         rel0 = float(p['rel'][0]) if 'rel' in p else np.nan
         fig = S.gap_card(
             'A5  predicted-vs-true 1:1 scatter for Pi',
-            'per-pixel pairs (Pi_true, Pi_pred). No Pi field is stored '
-            '(scalars + 24 probes + shell spectrum only). For the '
-            'true-closure arm the scatter is also DEGENERATE: Pi_pred is '
-            'Pi_true by construction, so every point would sit exactly on '
-            f'the 1:1 line -- certified instead by rel = {S.fmt(rel0, ".3e")} '
-            'at step 0.',
+            'the pointwise pairs of true and modelled SGS forcing. No '
+            'forcing field is stored by this run. For a run that injects '
+            'the exact closure the scatter is also degenerate: the '
+            'modelled forcing IS the true one, so every point would sit on '
+            'the 1:1 line -- certified instead by a normalised error of '
+            f'{S.fmt(rel0, ".3e")} at the first step.',
             # Sanaa: the phrase "valid pixel" appears nowhere on A5. The
             # population is recorded in the metadata and the manifest.
-            'an NN a-priori evaluation writing (Pi_true, Pi_pred) pairs for '
-            'a set of held-out frames; the figure then renders with the '
-            '[SM23] convention (black 1:1 line, one panel per model).',
+            'an a-priori evaluation of the network on held-out frames, '
+            'writing the pointwise true/modelled forcing pairs; the figure '
+            'then renders with the [SM23] convention (black 1:1 line, one '
+            'panel per model).',
             'protocol 3.1, bullet 5')
         return S.save(fig, outdir, name, case, provenance=_prov(case))
 
@@ -524,47 +521,22 @@ def fig_A6(case, outdir):
                                       ('T_E', r'$T_E(k)$')]):
             ax = axs[i, 0]
             tru = ap['transfer']['truth'][q][sel]
-            # LOG-LOG (Sanaa 2026-08-05, supersedes the old linear-x/symlog-y
-            # rule; PLOT_CONVENTIONS.md updated in the same commit). A log
-            # axis has no sign, so |T| is the curve and the SIGN is the
-            # marker: filled ^ where T > 0, open v where T < 0. The bands
-            # where TRUTH is negative are shaded, so the sign structure of
-            # the reference reads at a glance across all arms.
-            mev = max(1, int(np.sum(sel) / 28))
-            ndrop, flat = 0, []
+            # Linear k, symlog on a STATED linthresh -- the original
+            # PLOT_CONVENTIONS rule. (A log-log variant with the sign carried
+            # by a marker was tried on 2026-08-05 and RULED OUT by Sanaa:
+            # signed transfer spectra stay on signed axes.)
+            lts.append(S.symlog(ax, tru))
             for a in arms:
-                y = ap['transfer'][a][q][sel]
-                nd = S.loglog_signed(ax, k[sel], y, a, marker_every=mev)
-                ndrop += nd
-                if nd >= int(np.sum(sel)):
-                    flat.append(S.label_for(a))
-            lobes_t = _sign_lobes(k[sel], tru)
-            neg = [(lo, hi) for (lo, hi, sgn, _s) in lobes_t if sgn < 0]
-            if len(lobes_t) > 1:
-                for lo, hi in neg:
-                    ax.axvspan(lo, hi, color='0.85', alpha=0.5, zorder=0)
-            elif neg:
-                # a single lobe spanning everything would shade the whole
-                # panel and say nothing -- state it instead
-                ax.text(0.015, 0.03, f'fDNS {tex} < 0 at every ring shown',
-                        transform=ax.transAxes, fontsize=8, color='0.35')
-            if flat:
-                ax.text(0.015, 0.10, ', '.join(flat)
-                        + r': $T \equiv 0$, not representable on a log axis',
-                        transform=ax.transAxes, fontsize=8, color='0.35')
-            lts.append(f'{q}: log-log on |T|, sign as marker; {ndrop} '
-                       'points with T = 0 or non-finite are absent from the '
-                       'curves (log axis, never silently zero-filled)')
-            ax.set_xlim(max(k[sel][0], 1), kmax)
-            ax.set_ylabel('$|$' + tex + '$|$')
-            ax.grid(alpha=0.25, lw=0.5, which='both')
+                ax.plot(k[sel], ap['transfer'][a][q][sel], **S.style_for(a))
+            ax.axhline(0.0, color='0.6', lw=0.7)
+            ax.set_xlim(0, kmax)
+            ax.set_ylabel(tex)
+            ax.grid(alpha=0.25, lw=0.5)
             if i == 1:
                 ax.set_xlabel(S.kphys_label(case.L_dom))
-            ax.set_title(('enstrophy' if q == 'T_Z' else 'energy')
-                         + ' transfer spectrum', fontsize=9.5)
+            ax.set_title(tex + r'  ($> 0$: into the ring)', fontsize=9.5)
             if i == 0:
-                ax.legend(handles=S.legend_handles(arms)
-                          + S.sign_marker_handles(), ncol=2, fontsize=8)
+                ax.legend(handles=S.legend_handles(arms), ncol=2, fontsize=8)
             # ---- sign-coherent lobe ratios (L005) ----
             axr = axs[i, 1]
             axr.axis('off')
@@ -585,8 +557,8 @@ def fig_A6(case, outdir):
             n_arm_c = max(len(arms) - 1, 1)
             colw = [0.10, 0.10, 0.10] + [(1.0 - 0.30) / n_arm_c] * n_arm_c
             tb = axr.table(cellText=cell,
-                           colLabels=['ring\nband', 'fDNS\nsign',
-                                      'fDNS\nshare']
+                           colLabels=[r'$k$-lobe', 'sign of' '\n' + 'fDNS',
+                                      r'$w_{\mathrm{lobe}}$']
                                      + [S.label_for(a) for a in arms[1:]],
                            cellLoc='center', loc='center', colWidths=colw)
             tb.auto_set_font_size(False); tb.set_fontsize(7.4)
@@ -596,13 +568,13 @@ def fig_A6(case, outdir):
                 if ii == 0:
                     c.set_text_props(fontweight='bold')
                     c.set_facecolor('#e8e8e8')
-            axr.set_title(f'{tex} ratio to fDNS, SIGN-COHERENT lobes only '
-                          '(L005)', fontsize=9)
+            axr.set_title(f'{tex} ratio to fDNS, on sign-coherent '
+                          r'$k$-lobes only', fontsize=9)
         fig.suptitle('A priori transfer spectra and lobe ratios', y=0.99)
-        _subtitle(fig, r'log-log on $|T(k)|$; the SIGN is the marker: filled '
-                       r'up-triangle where $T > 0$ (into the ring), open '
-                       r'down-triangle where $T < 0$; shaded $k$-bands are '
-                       r'where fDNS itself is negative', y=0.955)
+        _subtitle(fig, r'$T_Z(k) = \mathrm{Re}\,\langle \hat{\bar\omega}^*'
+                       r'\hat\Pi \rangle_{|k|}$,    $T_E(k) = T_Z(k)/k^2$'
+                       r'    |    ratios only on sign-coherent $k$-lobes'
+                       r' with $w_{\mathrm{lobe}} \geq 5\%$', y=0.955)
         fig.tight_layout(rect=(0, 0.055, 1, 0.945))
         cap = (S.population('valid-masked (m x field before the FFT)') + '. '
                + S.WINDOWING + '. ' + '; '.join(lts) + '. '
@@ -638,45 +610,48 @@ def fig_A6(case, outdir):
     ax = axs[0]
     sel = (k >= 1) & (k <= kmax)
     ax.loglog(k[sel], Sbar[sel], color=S.PALETTE[ref], lw=1.3,
-              label=r'$S_\Pi(k)$, time-avg (trapz)')
+              label=r'$S_\Pi(k)$, time mean')
     kd = (case.meta.get('band_convention') or {}).get('k_dealias')
     if kd:
         ax.axvline(float(kd), color='0.4', ls=':', lw=1.0,
-                   label=f'dealias cut $k$ = {float(kd):.1f}')
+                   label=r'$k_{\mathrm{cut}} = %.1f$' % float(kd))
     ax.axvline(case.Nc // 2, color='0.7', ls='--', lw=0.9,
-               label=f'Nyquist ring {case.Nc // 2}')
+               label=r'$k_{\mathrm{Nyq}} = %d$' % (case.Nc // 2))
     ax.set_xlabel(S.kphys_label(case.L_dom))
     ax.set_ylabel(r'$S_\Pi(k) = \sum_{ring}|\hat\Pi|^2$')
-    ax.set_title(r'shell spectrum of the injected $\Pi$', fontsize=9.5)
+    ax.set_title(r'$S_\Pi(k)$, time mean', fontsize=9.5)
     ax.grid(alpha=0.25, lw=0.5, which='both'); ax.legend(fontsize=8)
     ax2 = axs[1]; ax2.axis('off')
     ax2.text(0.02, 0.97, 'WHAT IS MISSING', fontsize=11, fontweight='bold',
              va='top', color='#7a5c00')
-    ax2.text(0.02, 0.88, '\n'.join([
+    ax2.text(0.02, 0.86, '\n'.join([
         r'The protocol asks for the CROSS spectra',
-        r'   T_Z(k) = Re< omega* . Pi >   and   T_E(k) = T_Z(k)/k_phys^2 .',
+        r'$\quad T_Z(k) = \mathrm{Re}\,\langle \hat{\bar\omega}^*'
+        r'\hat\Pi\rangle_{|k|}, \qquad T_E(k) = T_Z(k)/k^2 .$',
         '',
-        'This run records only the AUTO spectrum |Pi_hat|^2 per ring',
-        '(pi_timeseries.npz: spec_every10, every 10th step).',
-        'An auto spectrum has no sign, so neither the direction of',
-        'transfer nor the lobe decomposition (L005) can be formed',
-        'from it. The left panel is therefore the closest available',
-        'quantity, NOT T_Z.',
+        r'This run records only the AUTO spectrum '
+        r'$S_\Pi(k) = \sum_{|k|} |\hat\Pi|^2$,',
+        r'which is non-negative and therefore carries no direction of',
+        r'transfer: neither the sign of $T_Z$ nor its lobe decomposition',
+        r'can be formed from it. The left panel is the closest available',
+        r'quantity, and it is NOT $T_Z$.',
         '',
-        'SUPPLIED BY: accumulating the two ring-summed cross terms',
-        'Re(conj(omega_hat) * Pi_hat) and -Re(conj(psi_hat) * Pi_hat)',
-        'next to the existing spec_every10 line -- same FFT, two more',
-        'bincounts, no extra transform.',
+        r'SUPPLIED BY: the two ring sums '
+        r'$\mathrm{Re}\,\langle\hat{\bar\omega}^*\hat\Pi\rangle_{|k|}$'
+        r' and',
+        r'$-\mathrm{Re}\,\langle\hat{\bar\psi}^*\hat\Pi\rangle_{|k|}$,'
+        r' recorded beside $S_\Pi(k)$ -- the same',
+        r'transform, two more ring sums, no extra cost.',
         '',
-        'POPULATION WARNING: spec_every10 is computed on the RAW Pi',
-        'field, fft2(p0), with NO valid mask -- unlike s_E / s_Z which',
-        'are valid-zeroed. The two spectra in this suite therefore sit',
-        'on DIFFERENT populations and must not be divided by each other.',
-    ]), fontsize=8.6, va='top', family='monospace')
+        r'NOTE: $S_\Pi(k)$ here is formed on the FULL coarse field, while',
+        r'$E(k)$ and $Z(k)$ elsewhere in this suite are formed on the',
+        r'restricted population; the two are on different footings and',
+        r'are never divided by one another.',
+    ]), fontsize=9.0, va='top')
     fig.suptitle('Transfer spectra -- PARTIAL (auto spectrum only)', y=0.99)
-    _subtitle(fig, r'log-log, as every spectrum in this suite; the injected '
-                   r'$\Pi$ auto-spectrum is positive by construction, so no '
-                   r'sign encoding is needed here', y=0.945)
+    _subtitle(fig, r'$S_\Pi(k) = \sum_{|k|} |\hat\Pi|^2 \geq 0$;    '
+                   r'the signed $T_Z(k)$, $T_E(k)$ are not available from '
+                   r'this run (see below right)', y=0.945)
     fig.tight_layout(rect=(0, 0.055, 1, 0.935))
     cap = (S.population('FULL coarse field -- spec_every10 is an UNMASKED '
                         'fft2, in contrast to the valid-masked E(k), Z(k) '
@@ -713,12 +688,12 @@ def fig_A7(case, outdir):
     if case.apriori is None or 'noise_levels' not in case.apriori:
         fig = S.gap_card(
             'A7  robustness to input noise',
-            'the a-priori profile battery re-evaluated with N(0, sigma^2) '
-            'added to the model INPUTS. Structurally inapplicable to this '
-            'run: the true-closure arm has no learned model and no inputs '
-            'to perturb -- its injection is an exact algebraic identity.',
-            'run the NN a-priori evaluation at sigma/|input|_rms = 0, 0.05, '
-            '0.10 and re-emit A1; [KPC24] fig 7 + eq 4.1 convention.',
+            'the a-priori profiles re-evaluated with Gaussian noise of '
+            'level sigma added to the model inputs. Structurally '
+            'inapplicable here: this run injects the exact closure, so '
+            'there is no learned model and nothing to perturb.',
+            'the same a-priori evaluation of the network at noise levels '
+            'sigma = 0, 0.05, 0.10 of the input rms ([KPC24] fig 7).',
             'protocol 3.1, bullet 7')
         return S.save(fig, outdir, name, case, provenance=_prov(case))
 

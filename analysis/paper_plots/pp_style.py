@@ -25,6 +25,11 @@ in the suite, implemented here so no individual figure can drift):
   G4  regions are named by their MATHEMATICAL interval with the run's own
       bounds -- region_label(); never 'formation' / 'near wake' / 'rest'.
   G5  quantities in titles and axis labels are latexified.
+  G6  MATHEMATICAL/PAPER NOTATION ONLY on the canvas: no code-derived
+      names, no snake_case, no internal jargon anywhere a reader can
+      see -- symbols come from SYMBOLS, arm names from LABELS, and
+      assert_paper_notation() refuses to save a figure that breaks it.
+      (Sanaa order 2026-08-05, batch-1 ruling 4.)
 
 Lessons enforced here so no individual figure has to remember them:
   L001  every figure records an explicit population string -> save(population=)
@@ -38,6 +43,7 @@ guards.  Physics comes from the run's own stored artifacts (L004).
 """
 from __future__ import annotations
 
+import os
 import re
 import textwrap
 from pathlib import Path
@@ -138,10 +144,10 @@ LABELS = {
     # --- verification arms: NOT paper arms.  They exist only on the
     # true-closure certification runs (the injected field IS the target), and
     # they are excluded from every paper figure by paper_arms().
-    'raw': 'true closure injected (verification arm)',
-    'ylp75': 'true closure injected, ylp75 taper (verification arm)',
-    'twin': 'intrinsic twin (fine pair)',
-    'twin_coarse': 'coarse-model twin',
+    'raw': r'exact $\Pi$',
+    'ylp75': r'exact $\Pi$, $y$-tapered',
+    'twin': 'intrinsic pair',
+    'twin_coarse': 'coarse intrinsic pair',
 }
 
 
@@ -154,6 +160,152 @@ def paper_arms(available, include_truth=True):
     Smagorinsky, LES (no model) and LES-NNGP -- nothing else."""
     out = [a for a in PAPER_ARMS if a != 'truth' and a in available]
     return (['truth'] if include_truth else []) + out
+
+
+# --------------------------------------------------------------------------
+# 1b. SYMBOLS -- the suite's notation, in ONE place (G6)
+# --------------------------------------------------------------------------
+# Sanaa order 2026-08-05: every title, axis label, legend entry, table header,
+# annotation and panel caption is in MATHEMATICAL / PAPER form.  No English
+# prose descriptions of quantities, and no code-derived names anywhere a
+# reader can see them.  Where a quantity has no standard symbol one is DEFINED
+# here and used suite-wide, so the notation cannot drift between figures.
+#
+#   key -> (latex symbol, what it means, the code key it corresponds to)
+#
+# The third column exists only for internal traceability; it is exported to
+# NOTATION.md next to the figures and NEVER drawn on one.
+SYMBOLS = {
+    # --- fields -----------------------------------------------------------
+    'omega':      (r'$\bar\omega$', 'filtered vorticity', 'om / s_om'),
+    'psi':        (r'$\bar\psi$', 'filtered streamfunction', 'psi'),
+    'u':          (r'$\bar u$', 'filtered streamwise velocity', 's_u'),
+    'v':          (r'$\bar v$', 'filtered cross-stream velocity', 's_v'),
+    'Pi':         (r'$\Pi$', 'sub-grid forcing (closure term)', 'pi / p0'),
+    'Pi_pred':    (r'$\hat\Pi$', 'modelled sub-grid forcing', 'pi_pred'),
+    'Pi_bar':     (r'$\overline{\Pi}$', 'time-mean sub-grid forcing', '-'),
+    # --- transfer / dissipation -------------------------------------------
+    'omPi':       (r'$\overline{\bar\omega\,\Pi}$',
+                   'enstrophy transfer density', 'omPi'),
+    'negpsiPi':   (r'$\overline{-\bar\psi\,\Pi}$',
+                   'energy transfer density', 'negpsiPi'),
+    'eps':        (r'$\overline{\varepsilon}_{\mathrm{SGS}}$',
+                   'sub-grid dissipation, -omega*Pi', 's_epsZ'),
+    'eps_neg':    (r'$\overline{\varepsilon}^{\,-}_{\mathrm{SGS}}$',
+                   'backscatter part of the dissipation', 's_epsZ_neg'),
+    # --- spectra ----------------------------------------------------------
+    'k':          (r'$k$', 'ring wavenumber index', 'k_idx'),
+    'kphys':      (r'$k_{\mathrm{phys}}$', 'physical wavenumber 2 pi k / L',
+                   'k_phys'),
+    'E':          (r'$E(k)$', 'energy spectrum', 's_E'),
+    'Z':          (r'$Z(k)$', 'enstrophy spectrum', 's_Z'),
+    'T_Z':        (r'$T_Z(k)$', 'enstrophy transfer spectrum', 'T_Z'),
+    'T_E':        (r'$T_E(k)$', 'energy transfer spectrum', 'T_E'),
+    'S_Pi':       (r'$S_\Pi(k)$', 'shell spectrum of the sub-grid forcing',
+                   'spec_every10'),
+    'k_nyq':      (r'$k_{\mathrm{Nyq}}$', 'Nyquist ring', 'k_nyq'),
+    'k_cut':      (r'$k_{\mathrm{cut}}$', 'de-aliasing cut', 'k_dealias'),
+    # --- scores and errors -------------------------------------------------
+    'rho':        (r'$\rho$', 'correlation with the reference', 'corr'),
+    'rho_band':   (r'$\rho_k$', 'correlation restricted to a ring band',
+                   'corr_k25 / corr_k50 / corr_k100'),
+    'rho_anom':   (r"$\rho'$", 'correlation of the fluctuation about the '
+                   'time mean', 'corr_anom'),
+    'L2':         (r'$\mathcal{E}_2(t)$',
+                   'normalised L2 tracking error', 'rel / rel_l2'),
+    'L1':         (r'$\mathcal{E}_1$', 'normalised L1 error of a time-mean '
+                   'field', 'l1'),
+    'R_sign':     (r'$R_{\mathrm{sign}}$',
+                   'fraction of frames carrying the sign of the time '
+                   'integral', '-'),
+    'w_lobe':     (r'$w_{\mathrm{lobe}}$',
+                   'share of the total |truth| carried by a k-lobe', 'share'),
+    'f_band':     (r'$w_k$', 'share of the enstrophy carried by a ring band',
+                   'bandfrac / zb_ratio'),
+    # --- geometry, forces, time -------------------------------------------
+    'xD':         (r'$x/D$', 'streamwise coordinate in diameters', 'x_over_D'),
+    'yD':         (r'$(y - y_c)/D$', 'cross-stream coordinate in diameters',
+                   'y_over_D'),
+    'Nc':         (r'$N_c$', 'coarse grid size', 'coarse_n'),
+    'CD':         (r'$C_D$', 'drag coefficient', 'Cd'),
+    'CL':         (r'$C_L$', 'lift coefficient', 'Cl'),
+    'St':         (r'$\mathrm{St}$', 'Strouhal number', 'St'),
+    'Uinf':       (r'$U_\infty$', 'free-stream speed', 'U'),
+    't':          (r'$t$', 'time', 't'),
+    'tT':         (r'$(t - t_0)/T_{\mathrm{shed}}$',
+                   'time in shedding periods', 't / T_shed'),
+    'sigma':      (r'$\sigma$', 'input-noise level, fraction of the input '
+                   'rms', 'noise_levels'),
+    'n_probe':    (r'$n_p$', 'number of probes', 'probes'),
+    'n_bad':      (r'$n_{\mathrm{nf}}$', 'non-finite entries encountered',
+                   'nbad'),
+}
+
+
+def sym(key):
+    """The latex symbol for a quantity (G6: one notation, one source)."""
+    return SYMBOLS[key][0]
+
+
+def notation_table():
+    """(symbol, meaning, code key) rows for NOTATION.md -- off-figure."""
+    return [(v[0], v[1], v[2]) for v in SYMBOLS.values()]
+
+
+# --------------------------------------------------------------------------
+# 1c. G6 machine check -- a figure cannot ship with code-derived text
+# --------------------------------------------------------------------------
+# Lessons retro rule: a rule that has to be REMEMBERED is a rule that drifts,
+# so G6 is enforced at save() by scanning every Text artist on the finished
+# canvas.  Only the NON-math part of each string is scanned: inside $...$ the
+# author is already writing mathematics, where underscores are subscripts.
+_MATH_SPAN = re.compile(r'\$[^$]*\$')
+_SNAKE = re.compile(r'\b[A-Za-z]+_[A-Za-z0-9_]+\b')
+_FILE = re.compile(r'\.(npz|npy|csv|json|py|md|pt|tgz)\b', re.I)
+_LESSON = re.compile(r'\bL0\d\d\b')
+# words that are ours, not the reader's: run-plumbing names and internal
+# jargon that must never appear on a figure
+_JARGON = re.compile(
+    r'\b(arm|arms|raw|ylp75|twin|twins|none-arm|dump-pi|trapz|fft2|rfft2|'
+    r'bincount|accumulator|memmap|npz|ckpt|checkpoint|valid mask|'
+    r'valid-masked|valid pixels|valid-zeroed|metric_row|progress|'
+    r'stats|summary|meta|config|kwargs|dataframe)\b', re.I)
+_ALLOW = ('MOCK', 'FIXTURE', 'UNVERIFIED', 'DATA GAP')
+
+
+def notation_violations(fig):
+    """Every G6 breach visible on this figure, as (text, reason) pairs."""
+    import matplotlib.text as mtext
+    out = []
+    for t in fig.findobj(mtext.Text):
+        raw = t.get_text()
+        if not raw or not raw.strip():
+            continue
+        if any(a in raw for a in _ALLOW):
+            continue
+        plain = _MATH_SPAN.sub(' ', raw)
+        for rx, why in ((_FILE, 'file name'), (_SNAKE, 'snake_case name'),
+                        (_LESSON, 'internal lesson code'),
+                        (_JARGON, 'internal jargon / code name')):
+            m = rx.search(plain)
+            if m:
+                out.append((' '.join(raw.split())[:90], f'{why}: {m.group(0)}'))
+                break
+    return out
+
+
+def assert_paper_notation(fig, name=''):
+    """G6 gate.  PP_NOTATION=report downgrades it to a printed list, which is
+    how the suite-wide sweep was done; the default is a hard refusal."""
+    v = notation_violations(fig)
+    if not v:
+        return
+    msg = f'G6 notation violations in {name or "figure"}:\n' + '\n'.join(
+        f'    {txt!r}  <- {why}' for txt, why in v)
+    if os.environ.get('PP_NOTATION', 'strict').lower() == 'report':
+        print('[G6] ' + msg)
+        return
+    raise ValueError(msg)
 
 
 def style_for(arm: str, profile: bool = False) -> dict:
@@ -194,6 +346,33 @@ FORCE_NORM = ('forces normalised by the INSTANTANEOUS 0.5 U(t)^2 D '
               '(no reference paper has U(t); stated per [MOD-INLET])')
 CMAP_SIGNED = 'seismic'      # project rule: signed fields
 CMAP_MAG = 'magma'           # protocol 3.2: l1-error maps are magnitudes
+
+
+def provenance_line(case):
+    """The on-canvas provenance strip, in paper notation (G6): grid size and
+    averaging window, nothing else.  The run label and the internal metric
+    version are code-side identifiers -- they are recorded by save() into the
+    PNG metadata and the manifest, never drawn."""
+    m = getattr(case, 'meta', None) or {}
+    n = m.get('coarse_n')
+    bits = []
+    if n:
+        bits.append(r'$N_c = %s^2$' % n)
+    p = m.get('periods')
+    try:
+        p = float(p)
+        bits.append(r'$%g\,T_{\mathrm{shed}}$ averaging window' % p)
+    except (TypeError, ValueError):
+        pass
+    return ',    '.join(bits)
+
+
+def full_provenance(case):
+    """Everything the figure no longer says out loud -- for the manifest."""
+    m = getattr(case, 'meta', None) or {}
+    return (f"{getattr(case, 'label', '')} | coarse {m.get('coarse_n')}^2 | "
+            f"{m.get('periods')} shedding periods | "
+            f"metric version {m.get('metric_version')}")
 
 
 def population(text: str) -> str:
@@ -315,11 +494,11 @@ def kphys_label(L_dom: float) -> str:
     """Ring-index axis label carrying the physical-k conversion (L019)."""
     fac = 2.0 * np.pi / L_dom
     if abs(L_dom - 8.0 * np.pi) < 1e-9:
-        conv = r'$k_{\mathrm{phys}} = 2\pi k_{\mathrm{idx}}/L = k_{\mathrm{idx}}/4$ at $L = 8\pi$'
+        conv = (r'$k_{\mathrm{phys}} = 2\pi k/L = k/4$ at '
+                r'$L = 8\pi$')
     else:
-        conv = (r'$k_{\mathrm{phys}} = 2\pi k_{\mathrm{idx}}/L = %.4f\,k_{\mathrm{idx}}$'
-                % fac)
-    return r'ring index $k_{\mathrm{idx}}$    (' + conv + ')'
+        conv = r'$k_{\mathrm{phys}} = 2\pi k/L = %.4f\,k$' % fac
+    return r'$k$    (' + conv + ')'
 
 
 def kphys(k_idx, L_dom: float):
@@ -351,50 +530,6 @@ def at_step_label(step, n_steps):
         return 'at last sampled row'
     return ('final (true end state)' if int(step) >= int(n_steps)
             else f'at step {int(step)} of {int(n_steps)} (sampled)')
-
-
-def loglog_signed(ax, k, T, arm, marker_every=1, label=None):
-    """Plot a SIGNED spectrum on LOG-LOG axes (Sanaa 2026-08-05: 'spectra in
-    log-log'; this supersedes the linear-x/symlog-y transfer-spectrum rule
-    formerly in PLOT_CONVENTIONS.md, which has been updated to match).
-
-    A log axis cannot carry a sign, so the magnitude is the curve and the
-    sign is a MARKER: |T(k)| as the line, filled up-triangles where T > 0
-    (closure injects into the ring) and open down-triangles where T < 0
-    (closure removes from the ring).  Nothing is hidden and nothing is
-    clipped: zeros/non-finite points are masked out of the line and counted
-    by the caller via guard().
-
-    Returns the number of points that were dropped as non-positive so a
-    caller can report them (L016/L003: never a silent drop)."""
-    k = np.asarray(k, dtype=float)
-    T = np.asarray(T, dtype=float)
-    st = style_for(arm)
-    col = st.get('color', 'tab:gray')
-    mag = np.abs(T)
-    ok = np.isfinite(mag) & (mag > 0)
-    ax.plot(k[ok], mag[ok], color=col, ls=st.get('ls', '-'),
-            lw=st.get('lw', 1.2), zorder=st.get('zorder', 2),
-            label=label if label is not None else label_for(arm))
-    pos = ok & (T > 0)
-    neg = ok & (T < 0)
-    ax.plot(k[pos][::marker_every], mag[pos][::marker_every], ls='none',
-            marker='^', ms=3.4, mfc=col, mec=col,
-            zorder=st.get('zorder', 2) + 0.1)
-    ax.plot(k[neg][::marker_every], mag[neg][::marker_every], ls='none',
-            marker='v', ms=3.4, mfc='none', mec=col, mew=0.9,
-            zorder=st.get('zorder', 2) + 0.1)
-    ax.set_xscale('log')
-    ax.set_yscale('log')
-    return int(np.sum(~ok))
-
-
-def sign_marker_handles():
-    """Legend entries explaining the log-log sign encoding."""
-    return [Line2D([], [], ls='none', marker='^', ms=4.0, mfc='0.25',
-                   mec='0.25', label=r'$T > 0$  (into the ring)'),
-            Line2D([], [], ls='none', marker='v', ms=4.0, mfc='none',
-                   mec='0.25', label=r'$T < 0$  (out of the ring)')]
 
 
 def symlog(ax, ref, frac=1e-3, axis='y'):
@@ -616,6 +751,7 @@ def no_notes(fig):
 # driver turns RECORDS into _manifest.csv + README_POPULATIONS.md, which is
 # where the population statement now lives (G2 removed it from the canvas).
 RECORDS = []
+_pending_notation_check = []
 
 
 def _population_of(case, caption_text, population):
@@ -647,12 +783,15 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
     outdir.mkdir(parents=True, exist_ok=True)
     _strip_codes_in_figure(fig)
     bullets = []
+    _pending_notation_check.append((fig, name))
     if time_averaged and not getattr(fig, '_pp_no_notes', False):
         bullets.append(averaging_note(mark))
     notes_block(fig, bullets)
     if provenance:
         fig.text(0.99, 0.005, provenance, ha='right', va='bottom',
                  fontsize=6.6, color='0.45')
+    _pending_notation_check.clear()
+    assert_paper_notation(fig, name)
     kind = mark_kind(mark)
     spec = MARKS.get(kind)
     if spec is not None:
@@ -675,6 +814,7 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
     fig.savefig(path, metadata=meta)
     plt.close(fig)
     RECORDS.append({'figure': path.name, 'population': pop,
+                    'run_provenance': full_provenance(mark),
                     'on_canvas_notes': notes,
                     'provenance': provenance,
                     'data_provenance': kind,

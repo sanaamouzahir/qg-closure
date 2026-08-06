@@ -28,9 +28,9 @@ NORM_STATEMENT = (
 
 
 def _prov(case):
-    m = case.meta
-    return (f"{case.label} | {m.get('coarse_n')}^2 | "
-            f"{m.get('periods')} shedding periods")
+    # G6: the canvas strip is paper form; the run label and metric version
+    # are recorded in the manifest by pp_style.save (full_provenance).
+    return S.provenance_line(case)
 
 
 def fig_D1(case, outdir):
@@ -38,16 +38,15 @@ def fig_D1(case, outdir):
     if not case.cost:
         fig = S.gap_card(
             'D1  cost table',
-            'wall-time and node-hours per unit physical time for the fine '
-            'DNS, coarse no-model, coarse+Smagorinsky and coarse+NN arms, '
-            'with the NN inference share separated out. This run records no '
-            'timing at all: summary.json carries dt, step count and physics '
-            'metadata only.',
-            'a timing instrument in the rollout harness (cumulative '
-            'wall-clock per t-unit, plus a separate accumulator around the '
-            'closure evaluation) -- already on the protocol open-items list. '
-            '[KPC24] app E splits per-SGS-evaluation and per-timestep rows; '
-            '[KSVM24] pair cost per unit physical time with accuracy.',
+            'wall-time and node-hours per unit physical time for the '
+            'fine DNS, for the coarse run with no model, with Smagorinsky '
+            'and with the network, and the share the network itself takes. '
+            'This run records no timing at all.',
+            'a timing instrument in the rollout: cumulative wall-clock per '
+            'unit physical time, plus a separate one around the closure '
+            'evaluation. [KPC24] app E splits per-evaluation and per-step '
+            'rows; [KSVM24] pair cost per unit physical time with '
+            'accuracy.',
             'protocol 3.4, bullet 1')
         return S.save(fig, outdir, name, case,
                       caption_text=NORM_STATEMENT, provenance=_prov(case))

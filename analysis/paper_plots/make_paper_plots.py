@@ -144,14 +144,30 @@ def main(argv=None):
     with open(out / '_manifest.csv', 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['protocol item', 'function', 'figure', 'status',
-                    'population', 'data provenance', 'on-canvas notes',
-                    'caption (recorded, not drawn)'])
+                    'population', 'data provenance', 'run provenance',
+                    'on-canvas notes', 'caption (recorded, not drawn)'])
         for item, fn, figname, status in manifest:
             r = by_fig.get(figname, {})
             w.writerow([item, fn, figname, status,
                         r.get('population', ''), r.get('data_provenance', ''),
+                        r.get('run_provenance', ''),
                         r.get('on_canvas_notes', ''),
                         r.get('caption_recorded_not_drawn', '')])
+    # G6: the figures speak paper notation only; this is the one place the
+    # symbols are tied back to the code keys they came from.
+    with open(out / 'NOTATION.md', 'w', encoding='utf-8') as f:
+        f.write('# Notation used by this figure set\n\n')
+        f.write('Every symbol on every figure is defined here. The third '
+                'column is internal traceability only -- it never appears '
+                'on a figure (Sanaa, 2026-08-05).\n\n')
+        f.write('| symbol | meaning | recorded quantity |\n')
+        f.write('|---|---|---|\n')
+        for symb, meaning, key in S.notation_table():
+            f.write(f'| {symb} | {meaning} | `{key}` |\n')
+        f.write('\nModel labels: fDNS (filtered DNS reference), '
+                'LES (no model), Smagorinsky, LES-NNGP. Verification runs '
+                'that inject the exact closure are labelled by what they '
+                'inject.\n')
     with open(out / 'README_POPULATIONS.md', 'w', encoding='utf-8') as f:
         f.write('# Populations and captions for this figure set\n\n')
         f.write(f'case: {case.label}\n\n')
@@ -160,6 +176,13 @@ def main(argv=None):
                 'L001 still requires every quantity to state the pixel '
                 'population it was computed on, so the statement lives here '
                 'and in each PNG\'s metadata (`Population`, `Description`).\n\n')
+        f.write('## consistency checks (recorded, not drawn)\n\n')
+        f.write('Identity and provenance checks the suite ran on this case. '
+                'The physics identities appear on figure B7 in paper '
+                'notation; the plumbing counts live here (G6).\n\n')
+        for k, v in case.consistency.items():
+            f.write(f'- `{k}`: {v}\n')
+        f.write('\n')
         for item, fn, figname, status in manifest:
             r = by_fig.get(figname)
             if not r:
@@ -167,6 +190,7 @@ def main(argv=None):
             f.write(f'## {figname}\n\n- protocol item: {item}\n'
                     f'- population: {r["population"]}\n'
                     f'- data provenance: {r["data_provenance"]}\n'
+                    f'- run: {r.get("run_provenance", "")}\n'
                     f'- on-canvas notes: {r["on_canvas_notes"] or "(none)"}\n'
                     f'- caption (recorded, not drawn): '
                     f'{r["caption_recorded_not_drawn"] or "(none)"}\n\n')

@@ -26,10 +26,9 @@ TWINS = ('twin', 'twin_coarse')
 
 
 def _prov(case):
-    m = case.meta
-    return (f"{case.label} | {m.get('coarse_n')}^2 | "
-            f"{m.get('periods')} shedding periods | metric v"
-            f"{m.get('metric_version')}")
+    # G6: the canvas strip is paper form; the run label and metric version
+    # are recorded in the manifest by pp_style.save (full_provenance).
+    return S.provenance_line(case)
 
 
 def _tracked(case):
@@ -80,7 +79,8 @@ def fig_C1(case, outdir):
               + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
                             label=S.label_for(w)) for w in tw],
               fontsize=8, ncol=2)
-    ax.set_title(r'$L_2(t)$, all arms, with the intrinsic-predictability '
+    ax.set_title(r'$\mathcal{E}_2(t)$, every model, against the '
+                 r'intrinsic-predictability '
                  'yardstick', fontsize=9.5)
     # training extent marker (KSVM24 convention) when a trained arm exists
     ext = case.meta.get('training_extent_tau')
@@ -131,7 +131,8 @@ def fig_C1(case, outdir):
         ax2.axhline(1.0, color='k', ls='--', lw=0.9)
         ax2.set_ylabel(r'$L_2^{\rm arm} \, / \, L_2^{\rm twin}$')
         ax2.set_xlabel(r'$(t - t_0) \, / \, T_{\rm shed}$')
-        ax2.set_title('twin-normalised: 1 = the error is entirely intrinsic '
+        ax2.set_title('normalised by the intrinsic pair: 1 = the error is '
+                      'entirely intrinsic '
                       'to the flow', fontsize=9.5)
         ax2.grid(alpha=0.25, lw=0.5, which='both')
     else:
@@ -346,7 +347,7 @@ def fig_C3(case, outdir):
                 label=S.label_for(w))
     ax.set_ylim(-0.15, 1.05)
     ax.set_ylabel(r'corr$(t)$, full band')
-    ax.set_title('full-band correlation with the twin yardstick',
+    ax.set_title(r'full-band $\rho(t)$ with the intrinsic-pair yardstick',
                  fontsize=9.5)
     ax.grid(alpha=0.25, lw=0.5)
     ax.legend(handles=S.legend_handles(arms)
@@ -444,9 +445,11 @@ def fig_C4(case, outdir):
     axs[0].legend(handles=S.legend_handles(arms), fontsize=8, ncol=2)
     for a, fs in rows:
         axs[2].plot([], [], **S.style_for(a),
-                    label=f'{S.label_for(a)}: St = {S.fmt(fs["St"], ".3f")} '
-                          f'(zc {S.fmt(fs["St_zc"], ".3f")}, '
-                          f'{fs["n_cycles"]:.1f} cyc)')
+                    label=(f'{S.label_for(a)}: '
+                           r'$\mathrm{St}$ = ' + S.fmt(fs["St"], ".3f")
+                           + r' (zero-crossing '
+                           + S.fmt(fs["St_zc"], ".3f")
+                           + f', {fs["n_cycles"]:.1f} cycles)'))
     axs[2].legend(fontsize=7.4)
     fig.suptitle('C4  force traces and Strouhal (appendix / diagnostic)',
                  y=0.99)

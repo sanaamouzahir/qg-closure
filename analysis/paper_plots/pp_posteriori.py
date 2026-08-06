@@ -32,10 +32,9 @@ STATIONS_FAR = (3.0, 5.0, 8.0)              # our far-wake extension
 
 
 def _prov(case):
-    m = case.meta
-    return (f"{case.label} | {m.get('coarse_n')}^2 | "
-            f"{m.get('periods')} shedding periods | metric v"
-            f"{m.get('metric_version')}")
+    # G6: the canvas strip is paper form; the run label and metric version
+    # are recorded in the manifest by pp_style.save (full_provenance).
+    return S.provenance_line(case)
 
 
 def _arms(case, include_truth=True):
@@ -371,7 +370,7 @@ def fig_B1(case, outdir):
                          'B1  master a-posteriori statistics',
                          colw=[0.175] + [(1 - 0.175) / (ncw - 1)] * (ncw - 1),
                          subtitle='[KPC24] table 3 layout: truth row first, '
-                                  'then models. C_pb needs a pressure-Poisson '
+                                  'then models. $C_{pb}$ needs a pressure-Poisson '
                                   'solve in the omega-psi formulation and is '
                                   'kept as a column marked deferred, not '
                                   'dropped.',
@@ -694,9 +693,10 @@ def fig_B7(case, outdir):
                     fontsize=7.4, color='#7a5c00', va='top')
         ax.set_ylabel(rf'${which}(k)$')
         ax.grid(alpha=0.25, lw=0.5, which='both')
-        ax.set_title(('rotational energy' if which == 'E' else 'enstrophy')
-                     + ' spectrum, time-avg, VALID-masked '
-                       '(thick steps = band means)', fontsize=9.3)
+        ax.set_title((r'rotational $E(k)$' if which == 'E'
+                      else r'$Z(k)$')
+                     + ', time mean (thick steps = band means)',
+                     fontsize=9.3)
         if row == 0:
             ax.legend(handles=S.legend_handles(['truth'] + arms), ncol=2,
                       fontsize=8)
@@ -744,45 +744,30 @@ def fig_B7(case, outdir):
         else:
             axc.axis('off')
             c = case.consistency
-            txt = ['CONSISTENCY (L003)', '']
+            txt = ['CONSISTENCY CHECK', '']
             if 'parseval_Z' in c:
                 lhs, rhs, rel = c['parseval_Z']
-                txt += [r'Parseval on the enstrophy shells:',
-                        f'  sum_k Z(k)/(2 N^2 n_valid) = {lhs:.10f}',
-                        f'  0.5 <omega^2>_valid        = {rhs:.10f}',
-                        f'  relative difference        = {rel:.2e}', '']
+                txt += [r"Parseval, $\sum_k Z(k)$ against "
+                        r"$\frac{1}{2}\langle\bar\omega^2\rangle$:",
+                        f'  spectral side  = {lhs:.10f}',
+                        f'  physical side  = {rhs:.10f}',
+                        f'  relative diff. = {rel:.2e}', '']
             if 'Zoverk2E_lowk' in c:
                 med, lo, hi = c['Zoverk2E_lowk']
-                txt += ['Z(k) = k_phys^2 E(k), rings 5-30:',
+                txt += [r'$Z(k) = k^2 E(k)$, rings 5-30:',
                         f'  median {med:.4f}, range [{lo:.4f}, {hi:.4f}]',
-                        '  -> the ring index converts as',
-                        '     k_phys = k_idx/4 at L = 8pi (L019),',
-                        '     measured, not assumed.',
-                        f"  identity departs above k = "
-                        f"{S.fmt(c.get('k_identity_break'), '.0f')}.", '',
-                        # headline only -- the full ruling is in the
-                        # caption; an 18-line block here overflowed the
-                        # axis and collided with the panel below
-                        'RESOLVED 2026-08-05 -- NOT an open item.',
-                        '  accumulator CORRECT (unmasked, the same',
-                        '  code holds the identity to 6.8e-3). The',
-                        '  break is the SHARP VALID WINDOW and it is',
-                        '  E\'s alone: Z stays 0.88-1.17, E inflated',
-                        '  x2.5 (k=80) to x17 (Nyquist). REPORTED',
-                        '  E(k) is Z(k)/k_phys^2; raw velocity E(k)',
-                        '  is diagnostic only. Full text in caption.',
+                        f"  identity departs above $k$ = "
+                        f"{S.fmt(c.get('k_identity_break'), '.0f')}", '',
+                        'RESOLVED -- not an open item: the departure is',
+                        'the sharp window acting on the velocity',
+                        r'transform, and it is $E$\'s alone ($Z$ stays',
+                        r'0.88-1.17, $E$ inflated x2.5 at $k = 80$ to',
+                        r'x17 at $k_{\mathrm{Nyq}}$). The reported',
+                        r'$E(k)$ is $Z(k)/k^2$.',
                         '']
-            if 'n_valid_mask' in c:
-                txt += ['valid-mask provenance (L008):',
-                        f"  rebuilt from the training loader: "
-                        f"{c['n_valid_mask']}",
-                        f"  stored in stats.npz          : "
-                        f"{c['n_valid_stats']}",
-                        f"  match: {c['mask_matches']}", '']
-            for a, v in c.items():
-                if a.startswith('truth_agree_'):
-                    txt.append(f'truth accumulator {a[12:]} vs '
-                               f'{case.meta["ref_arm"]}: rel {v:.2e}')
+            # Mask-provenance counts and accumulator agreements are
+            # plumbing, not physics: G6 keeps them off the canvas. They are
+            # printed at render time and recorded in the manifest.
             # The E(k) ruling made this block ~18 lines longer, which
             # overflowed the axis and collided with the identity panel's
             # title below. Shrink and clip to the axis so a future text
@@ -970,7 +955,8 @@ def fig_B10(case, outdir):
             m = np.isfinite(y) & (y > 0) & (kp > 0)      # L016
             axs[0].loglog(kp[m], y[m], ls, color=c, lw=1.2,
                           label=(f"{g['Nc']}$^2$ "
-                                 f"{'truth' if tag == 'truth' else 'arm'}"))
+                                 + (S.label_for('truth') if tag == 'truth'
+                                    else 'coarse run')))
             if f'{tag}_E' in g:
                 e = np.asarray(g[f'{tag}_E'], dtype=float)
                 me = np.isfinite(e) & (e > 0) & (kp > 0)
@@ -989,7 +975,7 @@ def fig_B10(case, outdir):
                         'o-', color='#333333')
     axs[2].set_xlabel('coarse $N$')
     axs[2].set_ylabel('median per-step rel. injection error')
-    axs[2].set_title('R-arm closure residual vs resolution', fontsize=10)
+    axs[2].set_title(r'closure residual against $N_c$', fontsize=10)
     axs[2].grid(alpha=0.25, lw=0.5, which='both')
     fig.suptitle('B10  grid-resolution study', y=0.99)
     fig.tight_layout(rect=(0, 0.10, 1, 0.95))
