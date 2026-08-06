@@ -671,11 +671,24 @@ def main():
     if args.stats:
         Nc = args.coarse_n
         _vm = valid_t.double()               # population: valid mask (L001)
-        _kyc = torch.fft.fftfreq(Nc, device=dev) * Nc
-        _shell = torch.round(torch.sqrt(_kyc[:, None] ** 2 +
-                                        _kyc[None, :] ** 2)).long()
-        nsh = Nc // 2 + 1
-        _shell = torch.clamp(_shell, max=nsh - 1).flatten()
+        # shell binning: metrics.shell_index_fft2 is the single source
+        # (L009); it reproduces the previous inline expression exactly
+        # (rounded integer |k|, corner clamped into shell n//2).
+        _shell, nsh, _shell_cnt = tmetrics.shell_index_fft2(Nc, dev)
+        # E(k) FIX (order 1, Sanaa 2026-08-05 -- metrics.py THE E(k)
+        # RULING). The sharp valid-window inflates the VELOCITY spectrum by
+        # up to 17x at Nyquist (measured against the true spectra in the
+        # synthetic control diag_Ek2.py: 1.15/2.49/9.18/17.1 at k =
+        # 20/80/200/255) while leaving the VORTICITY spectrum clean
+        # (0.88-1.17, no trend) -- velocity is nonlocal in omega and is
+        # still O(1) at the mask edge. Sharp s_Z/s_E are kept BYTE-
+        # UNCHANGED (old overlays stay valid); the apodized companion is
+        # the independent check and E_from_Z = s_Z/k_phys^2 is what the
+        # paper reports.
+        _tap_cells = tmetrics.taper_width_cells(float(rd.D), float(rd.dx))
+        _tap = torch.from_numpy(
+            tmetrics.taper_window(rd.valid, _tap_cells)).to(dev).double()
+        _tap_w2 = float((_tap ** 2).mean())
         # Brinkman chi: the SOLVER'S OWN mask (Kolomenskiy & Schneider 2009
         # Eq. 6 -- F = int (chi/eta)(u - u_s) dA integrates the SAME chi
         # that appears in the momentum equation). Rebuilding a disk from
@@ -757,6 +770,9 @@ def main():
             s_v2=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
             s_Z=torch.zeros(nsh, dtype=torch.float64, device=dev),
             s_E=torch.zeros(nsh, dtype=torch.float64, device=dev),
+            s_Z_ap=torch.zeros(nsh, dtype=torch.float64, device=dev),
+            s_E_ap=torch.zeros(nsh, dtype=torch.float64, device=dev),
+            s_uv=torch.zeros(Nc, Nc, dtype=torch.float64, device=dev),
             n=0, forces=[]) for tag in ('arm', 'truth')}
         stats['truth_fine_forces'] = []
 
@@ -773,6 +789,11 @@ def main():
             a['s_om'] += om2d; a['s_om2'] += om2d * om2d
             a['s_u'] += u2d; a['s_u2'] += u2d * u2d
             a['s_v'] += v2d; a['s_v2'] += v2d * v2d
+            # S12: cross moment, so <u'v'> = s_uv/n - <u><v> is available
+            # (Reynolds shear stress, gap plot B4; also the missing term in
+            # the momentum-deficit drag). Rotational velocity, matching the
+            # M4 convention of the spectra below.
+            a['s_uv'] += (u2d - U_inf) * v2d
             a['s_Z'] += _shellsum(torch.abs(
                 torch.fft.fft2(om2d * _vm)) ** 2)
             # M4: spectra on the ROTATIONAL velocity (U_inf DC excluded --
@@ -780,6 +801,15 @@ def main():
             a['s_E'] += _shellsum(
                 torch.abs(torch.fft.fft2((u2d - U_inf) * _vm)) ** 2
                 + torch.abs(torch.fft.fft2(v2d * _vm)) ** 2)
+            # apodized companion (E(k) RULING item 3): identical fields,
+            # Hann-tapered window instead of the sharp one. Restores
+            # Z = k_phys^2 E to 1-3% for k >= 50 in the control; the
+            # E_from_Z vs E_apod gap is the reported error bar on E.
+            a['s_Z_ap'] += _shellsum(torch.abs(
+                torch.fft.fft2(om2d * _tap)) ** 2)
+            a['s_E_ap'] += _shellsum(
+                torch.abs(torch.fft.fft2((u2d - U_inf) * _tap)) ** 2
+                + torch.abs(torch.fft.fft2(v2d * _tap)) ** 2)
             a['n'] += 1
             if eta_pen is not None:
                 # K&S Eq. 6, static obstacle: F = int (chi/eta)(u - u_s) dA
@@ -1307,9 +1337,28 @@ def main():
             a = stats[tag]
             n = max(a['n'], 1)
             for key in ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2',
-                        's_Z', 's_E'):
+                        's_uv', 's_Z', 's_E', 's_Z_ap', 's_E_ap'):
                 sv[f'{tag}_{key}'] = (a[key] / n).cpu().numpy()
             sv[f'{tag}_n'] = a['n']
+            # E(k) RULING: ship the reported E and the mandatory residual
+            # NEXT TO the raw channels, so no consumer can plot a
+            # contaminated tail without the evidence in the same file.
+            _kps = tmetrics.k_phys_shell(nsh, float(solver_c.grid.Lx))
+            sv[f'{tag}_E_from_Z'] = tmetrics.energy_from_enstrophy(
+                sv[f'{tag}_s_Z'], _kps)
+            sv[f'{tag}_E_from_Z_ap'] = tmetrics.energy_from_enstrophy(
+                sv[f'{tag}_s_Z_ap'], _kps)
+            _r, _kb = tmetrics.spectral_identity_residual(
+                sv[f'{tag}_s_Z'], sv[f'{tag}_s_E'], _kps)
+            _r_ap, _kb_ap = tmetrics.spectral_identity_residual(
+                sv[f'{tag}_s_Z_ap'], sv[f'{tag}_s_E_ap'], _kps)
+            sv[f'{tag}_identity_residual'] = _r
+            sv[f'{tag}_identity_residual_ap'] = _r_ap
+            sv[f'{tag}_k_identity_break'] = _kb
+            sv[f'{tag}_k_identity_break_ap'] = _kb_ap
+            print(f'[tandem][stats] {tag}: Z=k_phys^2 E holds to '
+                  f'k={_kb} (sharp window), k={_kb_ap} (apodized) '
+                  f'of {nsh - 1}', flush=True)
             # C1 (audit 2026-08-04, L010): the coarse-chi force integral on
             # the filtered (non-penalty-equilibrated) truth field is known
             # 50-100x inflated -- never store it under a neutral key
@@ -1324,7 +1373,18 @@ def main():
         sv['eta_pen'] = eta_pen if eta_pen is not None else np.nan
         sv['stats_every'] = args.stats_every
         sv['n_valid'] = int(valid_t.sum())
-        sv['population'] = 'spectra valid-masked (m^2=m); fields full coarse'
+        sv['population'] = ('spectra valid-masked (m^2=m) [sharp] and '
+                            'Hann-tapered on the same valid support '
+                            '[_ap channels]; fields full coarse')
+        sv['shell_count'] = _shell_cnt
+        sv['taper_w2'] = _tap_w2
+        sv['taper_cells'] = _tap_cells
+        # self-describing axes + conventions (L009/L019): a consumer must
+        # never re-derive k_phys or guess the corner handling
+        for _k, _v in tmetrics.spectra_meta(
+                args.coarse_n, float(solver_c.grid.Lx), float(rd.D),
+                float(rd.dx), k_dealias=k_dealias).items():
+            sv[f'spec_{_k}'] = _v
         np.savez_compressed(outdir / 'stats.npz', **sv)
         print(f'[tandem] stats.npz written ({stats["arm"]["n"]} samples)',
               flush=True)
