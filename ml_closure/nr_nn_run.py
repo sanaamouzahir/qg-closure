@@ -111,6 +111,15 @@ def parse_args():
                    help='diagnostic only: skip the case-1 source dealias')
     p.add_argument('--out', required=True, help='output dir name under member')
     p.add_argument('--transient-periods', type=float, default=1.0)
+    p.add_argument('--fine-probe', type=int, default=0,
+                   help='forensics: every N steps append a row to '
+                        'fine_probe.csv with the state and injection rms, '
+                        'the state band content, and (arm=nn) the model '
+                        'evaluated on the DEALIASED state -- the test of '
+                        'whether grid-scale band content in the state (which '
+                        'the filtered-truth training data never carries) is '
+                        'what drives the output inflation. 2 extra CNN '
+                        'forwards per sample: short diagnostic runs only.')
     p.add_argument('--certify-frame', action='store_true',
                    help='input-parity gate only, no rollout')
     return p.parse_args()
@@ -398,6 +407,16 @@ def main():
         st.update_uv()                     # staleness guard (docstring)
         return condition_pi(forcing(st))
 
+    fpcsv = fpw = None
+    if args.fine_probe > 0:
+        fpcsv = open(out / 'fine_probe.csv', 'w', newline='')
+        fpw = csv.writer(fpcsv)
+        fpw.writerow(['step', 't', 'om_rms', 'om_rms_above_kdealias',
+                      'om_bandfrac', 'pi_raw_rms', 'pi_inj_rms',
+                      'pi_raw_rms_on_dealiased_state',
+                      'corr_pi_raw_vs_pi_on_dealiased'])
+    band_hi = (kmag_t > k_dealias_idx)
+
     t_wall = time.time()
     utab_t, utab_U = C.t_tab, C.U_tab
     for it in range(n_steps):
@@ -422,6 +441,44 @@ def main():
                 assert lo == 0.0, 'k-cut requested but low-k content survived'
                 assert float(torch.abs(raw[0]).sum()) > 0, 'model output empty'
         sync(); tm['closure'].append(time.perf_counter() - t0_)
+
+        if fpw is not None and it % args.fine_probe == 0:
+            # registration: EVERYTHING in this row is at t_n (pre-step) --
+            # the state, its band content, and the Pi built from it
+            om_p = to_physical(st_c.qh)[0]
+            e_tot = float(st_c.qh[0].abs().pow(2).sum())
+            e_hi = float(st_c.qh[0][band_hi].abs().pow(2).sum())
+            om_hi = to_physical(st_c.qh * band_hi[None])[0]
+            row_fp = [it, t_n,
+                      float(om_p[valid_t].pow(2).mean().sqrt()),
+                      float(om_hi[valid_t].pow(2).mean().sqrt()),
+                      e_hi / max(e_tot, 1e-300)]
+            if forcing is not None:
+                inj_p = to_physical(pih['v'])[0]
+                raw_p = to_physical(raw)[0]
+                row_fp += [float(raw_p[valid_t].pow(2).mean().sqrt()),
+                           float(inj_p[valid_t].pow(2).mean().sqrt())]
+                if args.arm == 'nn':
+                    # the model on the DEALIASED state: same state minus the
+                    # (k > k_dealias) content the filtered-truth training
+                    # data never carries
+                    st_d = make_state_direct(
+                        solver_c.derivative.dealias(st_c.qh.clone()), dt,
+                        solver_c.derivative, t_n)
+                    _, raw_d = pi_of_state(st_d)
+                    rd_p = to_physical(raw_d)[0]
+                    a_ = raw_p[valid_t].double(); b_ = rd_p[valid_t].double()
+                    row_fp += [float(b_.pow(2).mean().sqrt()),
+                               float((a_ * b_).sum()
+                                     / torch.clamp(a_.norm() * b_.norm(),
+                                                   min=1e-300))]
+                else:
+                    row_fp += ['', '']
+            else:
+                row_fp += ['', '', '', '']
+            fpw.writerow(row_fp)
+            fpcsv.flush()
+
 
         t0_ = time.perf_counter()
         qgmod.AB2 = ab_c
@@ -639,6 +696,8 @@ def main():
         tm['diag'].append(time.perf_counter() - t0_)
 
     fcsv.close(); mcsv.close()
+    if fpcsv is not None:
+        fpcsv.close()
 
     stats_out = {}
     for k, v in A.items():
