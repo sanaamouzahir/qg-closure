@@ -370,15 +370,21 @@ overwrite the certified R-arm'
                 inj = p_nonjac_open + sgs_forcing(st_c)
             if it % STATS_EVERY == 0:
                 _npn = float(p_n.abs().pow(2).sum().sqrt())
+                _has_c = commut is not None
                 _nco = (float(commut.abs().pow(2).sum().sqrt())
-                        if commut is not None else float('nan'))
+                        if _has_c else None)
                 _npj = float(Pi_jac.abs().pow(2).sum().sqrt())
-                _num = (float((p_n.conj() * commut).real.sum())
-                        if commut is not None else float('nan'))
-                _cc = _num / max(_npn * _nco, 1e-300)
+                if _has_c:
+                    _num = float((p_n.conj() * commut).real.sum())
+                    _cc = _num / max(_npn * _nco, 1e-300)
+                    _cs = f'|commut|={_nco:.6e} corr={_cc:+.6f}'
+                else:
+                    # 'n/a', never nan: a NaN on this line must mean a
+                    # real numerical failure, not "this mode does not
+                    # compute it" (L016a).
+                    _cs = '|commut|=n/a corr=n/a'
                 print(f'[split] it={it} |p_n|={_npn:.6e} '
-                      f'|commut|={_nco:.6e} corr={_cc:+.6f} '
-                      f'|Pi_jac|={_npj:.6e}', flush=True)
+                      f'{_cs} |Pi_jac|={_npj:.6e}', flush=True)
         pih['v'] = inj
         prev_W = S_n if inj is None else (S_n + inj)
         sync(); tm['closure'].append(time.perf_counter() - t0_)
