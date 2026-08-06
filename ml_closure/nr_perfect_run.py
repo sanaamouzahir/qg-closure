@@ -26,6 +26,7 @@ sponge<=1e-2, no upstream cut); spectra valid-zeroed (L013).
 """
 import csv
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -57,7 +58,11 @@ def main():
     product = sys.argv[3] if len(sys.argv) > 3 else \
         'DNS_LES_s8_specg_jac32_dl15.npz'
     n_periods = float(sys.argv[4]) if len(sys.argv) > 4 else 21.0
-    out = member / 'NR_perfect_long'
+    out = member / os.environ.get('NR_SGS_OUT', 'NR_perfect_long')
+    assert (os.environ.get('NR_SGS', 'exact') == 'exact'
+            or os.environ.get('NR_SGS_OUT')), \
+        'a non-exact SGS mode must set NR_SGS_OUT -- refusing to \
+overwrite the certified R-arm'
     out.mkdir(parents=True, exist_ok=True)
     torch.set_default_dtype(torch.float64)
     assert torch.cuda.is_available(), 'perfect run needs the GPU'
@@ -129,6 +134,33 @@ def main():
     ab_f, ab_c = AB(2), AB(2)
     pih = {'v': None}
     base = C._base_source
+
+    # ---- HYBRID SGS ARM (2026-08-06, Sanaa). See module docstring.
+    SGS_MODE = os.environ.get('NR_SGS', 'exact').strip().lower()
+    _MODES = ('exact', 'cert', 'p_minus_sgs', 'p_swap_nn',
+              'commut', 'sgsonly', 'nosgs', 'hybrid', 'nn', 'nosource')
+    assert SGS_MODE in _MODES, f'NR_SGS must be one of {_MODES}, got {SGS_MODE!r}'
+    SGS_CLAMP = float(os.environ.get('NR_SGS_CLAMP', '0') or 0)
+    sgs_forcing = None
+    if SGS_MODE in ('nn', 'hybrid', 'p_swap_nn'):
+        rundir = os.environ['NR_SGS_RUNDIR']
+        ckpt = os.environ['NR_SGS_CKPT']
+        from closure_forcing import ClosureForcing
+        sgs_forcing = ClosureForcing(
+            'nn_closure', rundir, ckpt_path=ckpt, device=dev,
+            chain='none', gp=False, to_physical=to_physical,
+            to_spectral=to_spectral)
+        assert SGS_CLAMP == 0, (
+            'F3: y_clamp is not verified to be read by ClosureForcing; '
+            'refusing to set an attribute that may be a silent no-op')
+    print(f'[perfect] SGS_MODE={SGS_MODE} '
+          f'(exact = certified R-arm, bit-identical)', flush=True)
+    print('[patchlist] fine=' +
+          ','.join(getattr(f, '__name__', repr(f))
+                   for f in solver_f.operator.patch_list) +
+          ' | coarse=' +
+          ','.join(getattr(f, '__name__', repr(f))
+                   for f in solver_c.operator.patch_list), flush=True)
 
     def src_inject(st):
         s = base(st)
@@ -277,6 +309,24 @@ def main():
         t_n = t_start + it * dt
         # ---- fine step
         sync(); t0_ = time.perf_counter()
+        # HYBRID: the explicit AB2 group takes its source at t_n, so the
+        # fine Jacobian must be read BEFORE the fine step.
+        Jbar_n = None
+        RHSf_bar_n = None
+        if SGS_MODE not in ('exact', 'nosource'):
+            # F2: st_f.uh is ROTATIONAL here -- step() ends with
+            # update_uv(), and no source() has run on it this iteration.
+            _Jf = jacobian_pq(solver_f.operator, st_f)
+            _Jf = solver_f.derivative.dealias(_Jf)      # fine grid (L007)
+            Jbar_n = filt.from_spectral(_Jf, output='spectral')
+        if SGS_MODE in ('commut', 'nosgs', 'hybrid', 'nn'):
+            # F1: a CLONE -- obstacle.py reassigns state.uh/vh
+            # non-idempotently, so the live fine state must never see an
+            # extra source() call. source() = dealias_f(patches + J_fine).
+            _stp = make_state_direct(st_f.qh.clone(), dt,
+                                     solver_f.derivative, st_f.t)
+            RHSf_bar_n = filt.from_spectral(
+                solver_f.operator.source(_stp), output='spectral')
         qgmod.AB2 = ab_f
         solver_f.step(st_f)
         sync(); tm['fine'].append(time.perf_counter() - t0_)
@@ -294,8 +344,43 @@ def main():
             p_n = src_needed - S_n
         else:
             p_n = (2.0 / 3.0) * (src_needed + 0.5 * prev_W) - S_n
-        pih['v'] = p_n
-        prev_W = S_n + p_n
+        if SGS_MODE == 'exact':
+            inj = p_n
+        elif SGS_MODE == 'nosource':
+            inj = None                            # same-rig no-closure
+        else:
+            Pi_jac = Jbar_n - C.j32(st_c.qh)
+            commut = None if RHSf_bar_n is None else (RHSf_bar_n - S_n)
+            p_nonjac_open = None if commut is None else (commut - Pi_jac)
+            if SGS_MODE == 'cert':
+                inj = (p_n - Pi_jac) + Pi_jac     # == p_n, arithmetic gate
+            elif SGS_MODE == 'p_minus_sgs':
+                inj = p_n - Pi_jac                # CLOSED LOOP (a)
+            elif SGS_MODE == 'p_swap_nn':
+                st_c.update_uv()                  # staleness guard (F2)
+                inj = (p_n - Pi_jac) + sgs_forcing(st_c)   # CLOSED (c)
+            elif SGS_MODE == 'commut':
+                inj = commut
+            elif SGS_MODE == 'sgsonly':
+                inj = Pi_jac                      # Sanaa experiment (b)
+            elif SGS_MODE == 'nosgs':
+                inj = p_nonjac_open
+            else:                                 # 'hybrid' / 'nn'
+                st_c.update_uv()                  # staleness guard (F2)
+                inj = p_nonjac_open + sgs_forcing(st_c)
+            if it % STATS_EVERY == 0:
+                _npn = float(p_n.abs().pow(2).sum().sqrt())
+                _nco = (float(commut.abs().pow(2).sum().sqrt())
+                        if commut is not None else float('nan'))
+                _npj = float(Pi_jac.abs().pow(2).sum().sqrt())
+                _num = (float((p_n.conj() * commut).real.sum())
+                        if commut is not None else float('nan'))
+                _cc = _num / max(_npn * _nco, 1e-300)
+                print(f'[split] it={it} |p_n|={_npn:.6e} '
+                      f'|commut|={_nco:.6e} corr={_cc:+.6f} '
+                      f'|Pi_jac|={_npj:.6e}', flush=True)
+        pih['v'] = inj
+        prev_W = S_n if inj is None else (S_n + inj)
         sync(); tm['closure'].append(time.perf_counter() - t0_)
         # ---- coarse step
         t0_ = time.perf_counter()
