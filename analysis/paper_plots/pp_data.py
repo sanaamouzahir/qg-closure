@@ -175,6 +175,52 @@ class Case:
         convention -- the solver inlet need not be +x)."""
         return 1.0 if float(np.mean(self.truth['s_u'])) >= 0 else -1.0
 
+    @property
+    def U_ref(self):
+        """The member's reference speed U, for the ONE non-dimensionalisation
+        (CONVENTIONS section 3).  Read from the run, in order of directness:
+
+          1. meta['U_mean'] -- the mean of the rig's own recorded inlet
+             series U(t), which is the definition CONVENTIONS names;
+          2. the U column of the stored force table, same series;
+          3. the producer's free-stream measurement on the truth mean field.
+
+        Option 3 is LAST because it is only valid where the stored velocity
+        maps are TOTAL: on a rig that stores the rotational part it measures
+        ~0 and would blow up every non-dimensional quantity.  Returns nan
+        rather than a guess, and the converters propagate the nan so a
+        missing U shows up as an empty panel, never as a wrong number
+        (L002: the constant defines the units of whatever inverts it)."""
+        u = (self.meta or {}).get('U_mean')
+        try:
+            u = float(u)
+            if np.isfinite(u) and u != 0:
+                return abs(u)
+        except (TypeError, ValueError):
+            pass
+        for a in ([self.meta.get('ref_arm')] + list(self.arms)):
+            arm = self.arms.get(a) if a else None
+            if arm is None:
+                continue
+            for key in ('truth_fine_forces', 'arm_forces'):
+                F = arm.stats.get(key)
+                if F is None or np.ndim(F) != 2 or np.shape(F)[1] < 4:
+                    continue
+                col = np.asarray(F, dtype=float)[:, 3]
+                col = col[np.isfinite(col)]
+                if col.size:
+                    return abs(float(col.mean()))
+        if (self.meta or {}).get('u_rotational'):
+            return np.nan          # option 3 is invalid on a rotational rig
+        try:
+            band = np.abs(self.ys - self.y_c) <= 3.0 * self.D
+            ix = int(round((self.x_c - self.edir * 5.0 * self.D) / self.dx
+                           - 0.5)) % self.Nc
+            u = float(np.mean(np.asarray(self.truth['s_u'])[band, ix]))
+            return abs(u) if np.isfinite(u) and u != 0 else np.nan
+        except (KeyError, ValueError, IndexError):
+            return np.nan
+
     def ix_at(self, sD):
         """Column index of station x/D = sD downstream of the body."""
         return int(round((self.x_c + self.edir * sD * self.D) / self.dx
@@ -339,11 +385,18 @@ def _real_provenance(arm_dirs):
 
 
 def load_case(arm_dirs, mask_npz=None, label='', ref_arm='raw',
-              L_dom=8.0 * np.pi, cost=None):
+              L_dom=8.0 * np.pi, cost=None, member=''):
     """arm_dirs: {arm_name: directory}.  Directories that only carry a
-    progress.csv (e.g. the twins) are loaded as progress-only arms."""
+    progress.csv (e.g. the twins) are loaded as progress-only arms.
+
+    `member` (H1) names the ensemble member; it is carried onto every
+    figure and into the manifest.  It is a NAME, not a switch: no code
+    path anywhere in the suite branches on its value."""
     arms, truth, geom, Nc, chi = {}, None, None, None, None
-    meta = {'ref_arm': ref_arm}
+    # H2: the tandem accumulator stores TOTAL velocity maps (unlike the
+    # R-arm recorder), so u* = u/U with no free-stream re-addition.
+    meta = {'ref_arm': ref_arm, 'u_rotational': False,
+            'member_name': str(member or '')}
     for name, d in arm_dirs.items():
         d = Path(d)
         a = Arm(name)
@@ -846,6 +899,11 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
                 n_steps=n_steps, periods=3.0, T_shed=T_shed,
                 t_start=float(tt[0]), metric_version=4, scale=4, coarse_n=N,
                 alpha=1.5, delta_les=2.0, coarse_mask='raster', arm='raw',
+                # H2: the mock accumulates TOTAL velocity (U0 + rotational),
+                # so u* = u/U with no free-stream re-addition; H1: it is its
+                # own named "member" so nothing downstream has to special-case
+                # the mock to find one.
+                u_rotational=False, member_name='MOCK', U_mean=U0,
                 region_bounds=[b0, b1, b2],
                 band_convention={'k_nyq': N // 2, 'k_dealias': 0.94 * N // 2,
                                  'injection_dealias': False})
@@ -860,6 +918,12 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
     case.apriori = _mock_apriori(case, acc, valid, reg, rng, arms)
     case.cost = _mock_cost()
     case.instantaneous = {a: last[a] for a in names}
+    # the snapshot's TIME, in the rig's own layout, so the mock exercises
+    # B9's "Instantaneous vorticity, T = ..." title rather than silently
+    # falling back to the untimed variant (the mock exists to certify the
+    # code path that later renders results).
+    case.instantaneous['frames'] = [
+        {'t': float(tt[0] + phases[-1] * T_shed), 'step': n_steps}]
 
     # S19/S20 velocity probes + S17 grid study: replay the synthetic
     # frames at the probe pixels (only the caller can do this -- `frame`

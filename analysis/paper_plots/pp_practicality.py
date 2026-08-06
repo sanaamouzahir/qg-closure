@@ -80,7 +80,16 @@ def fig_D1(case, outdir):
 def fig_D2(case, outdir):
     """Generalisation protocol: a matrix figure of train / held-out
     deployments.  This is a DESIGN artifact -- it states the protocol, so it
-    is the same on mock and real data by intent."""
+    is the same on mock and real data by intent.
+
+    AWAITING INSTRUCTION (2026-08-06). Sanaa's plot review ends with the
+    line "D2 protocol matrix:" and nothing after it -- the instruction was
+    truncated in transmission. This figure is therefore LEFT AS IT WAS,
+    apart from the global rules that bind every figure (H1/H4: the member
+    travels with the case, the explanatory line is recorded rather than
+    drawn). Guessing what she wanted would produce a protocol statement
+    nobody authored, and a protocol statement is a claim about what the
+    paper will hold out (L014). Ask, then edit."""
     name = 'D2_generalisation_protocol_matrix'
     rows = ['FPC-const (cylinder, constant U)',
             'FPC-ramp / FPC-ou / FPC-tel (modulated U)',
@@ -112,7 +121,7 @@ def fig_D2(case, outdir):
     ax.tick_params(which='minor', length=0)
     ax.set_title('D2  generalisation protocol: train on a subset, deploy on '
                  'held-out members', fontsize=10.5, pad=12)
-    fig.tight_layout(rect=(0, 0.14, 1, 1))
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
     cap = ('Design artifact, identical on mock and real data by intent: it '
            'states the protocol, it does not report a measurement. '
            'Precedents: [SM23] hold out aspect ratio, Re and geometry '

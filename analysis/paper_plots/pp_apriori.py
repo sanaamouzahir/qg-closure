@@ -1,7 +1,9 @@
 """pp_apriori.py -- protocol section 3.1, the A PRIORI battery.
 
 A1  closure-term mean profiles at wake stations      [KPC24 fig 6; PC21]
-A2  SGS dissipation + backscatter profiles           [KPC24 fig 6; PC21]
+A2  SGS dissipation SIGN SPLIT, forward + backscatter [KPC24 fig 6; PC21]
+    (the TOTAL row was A1 row 2 with a sign flip and was removed on
+    2026-08-06 -- see fig_A2's redundancy ruling)
 A3  shear-layer SIGN diagnostic                      [KPC24 -- failure predictor]
 A4  a-priori correlation-coefficient TABLE           [PC21 -- only paper to tabulate]
 A5  predicted-vs-true 1:1 scatter for Pi             [SM23 convention, adapted]
@@ -57,7 +59,7 @@ def _profile(ax, q, yoD, arm, markevery=9, label=None):
 
 def _arms(case, include_truth=True):
     """G3: the a-priori battery shows the PAPER arm set only -- fDNS,
-    LES (no model), Smagorinsky, LES-NNGP.  Verification arms (raw / ylp75 /
+    LES (no model), Smagorinsky, LES-GPNN.  Verification arms (raw / ylp75 /
     twins) certify the rig and never appear in a paper figure."""
     return S.paper_arms(case.arms, include_truth=include_truth)
 
@@ -74,11 +76,32 @@ def _bounds(case):
                                     case.x_over_D)
 
 
+def _region_cols(case):
+    """A4's three bins, in Sanaa's 2026-08-06 wording (body interval, near
+    interval, WAKE) -- with the third name earned from the run's own map
+    rather than asserted (see pp_style.region_is_wake_only)."""
+    b = _bounds(case)
+    wake = S.region_is_wake_only(getattr(case, 'region', None),
+                                 case.x_over_D, b)
+    return S.region_labels(b, wake_only=wake), wake
+
+
 def _subtitle(fig, text, y=0.955, fontsize=9.0):
-    """One line under the title saying what the panel grid IS (Sanaa's A1/A2
-    ask: the reader must not have to infer the row/column structure)."""
-    fig.text(0.5, y, text, ha='center', va='top', fontsize=fontsize,
-             color='0.25')
+    """RETIRED FROM THE CANVAS by H4 (Sanaa, 2026-08-06): "remove the
+    'each panel: ...' line under the title and the descriptions under the
+    plot".  The text is recorded with the figure instead of drawn; the
+    row/column structure it described is written in the LaTeX caption."""
+    S.subtitle(fig, text)
+
+
+def _stations(case, ap):
+    """The wake stations, from the run -- never a constant in this file.
+
+    Order of trust: what the CASE was told (--stations), then what the
+    a-priori bundle recorded, then the reference-paper set. H1: nothing
+    here is member-specific, so any member renders with its own stations."""
+    st = (case.meta or {}).get('station_xD') or ap.get('stations')
+    return [float(s) for s in (st or KPC24_STATIONS)]
 
 
 # --------------------------------------------------------------------------
@@ -99,46 +122,46 @@ def fig_A1(case, outdir):
                       caption_text=STATION_CITE, provenance=_prov(case))
 
     ap = case.apriori
-    sts, yoD = ap['stations'], ap['y_over_D']
-    # (row key, x-axis symbol, what the row IS in words)
-    rows = [('Pi', r'$\overline{\Pi}$',
-             r'mean SGS forcing  $\overline{\Pi}$'),
-            ('omPi', r'$\overline{\omega\,\Pi}$',
-             r'enstrophy transfer density  $\overline{\omega\Pi}$'),
-            ('negpsiPi', r'$\overline{-\psi\,\Pi}$',
-             r'energy transfer density  $\overline{-\psi\Pi}$')]
+    sts, yoD = _stations(case, ap), ap['y_over_D']
+    # Sanaa 2026-08-06 (A1): one title, three row subtitles, and the rows
+    # written as <omega_bar, Pi> and <psi_bar, Pi>. H3: NO overbar on Pi --
+    # the time average is carried by the angle brackets. H2: every row is
+    # non-dimensionalised by the member's own U and D.
+    rows = [('Pi', S.sym('Pi_star'), r'$\Pi$ mean profile',
+             lambda q: S.nd_pi(case, q)),
+            ('omPi', r'$\langle \bar\omega^{*},\, \Pi^{*} \rangle$',
+             'A priori enstrophy transfer',
+             lambda q: S.nd_omPi(case, q)),
+            ('negpsiPi', r'$-\langle \bar\psi^{*},\, \Pi^{*} \rangle$',
+             'A priori energy transfer',
+             lambda q: S.nd_negpsiPi(case, q))]
     fig, axs = plt.subplots(len(rows), len(sts),
                             figsize=(3.9 * len(sts), 3.4 * len(rows)),
-                            sharey=True)
-    for i, (key, tex, rowname) in enumerate(rows):
+                            sharey=True, squeeze=False)
+    for i, (key, tex, rowtitle, nd) in enumerate(rows):
         for j, sD in enumerate(sts):
             ax = axs[i, j]
             for a in _arms(case):
-                if a not in ap['profiles']:
+                if a not in ap['profiles'] or ap['profiles'][a].get(key) is None:
                     continue
-                _profile(ax, ap['profiles'][a][key][j], yoD, a)
+                _profile(ax, nd(ap['profiles'][a][key][j]), yoD, a)
             ax.axvline(0.0, color='0.7', lw=0.7)
             ax.set_ylim(-3, 3)
-            # EVERY panel is self-describing (Sanaa: the 9-panel grid was
-            # unreadable because only the bottom row carried the quantity):
-            # column = station, x-axis = the row's quantity, y = cross-stream.
             ax.set_title(f'$x/D = {sD:g}$', fontsize=9.5)
             ax.set_xlabel(tex)
             if j == 0:
                 ax.set_ylabel(r'$(y - y_c)/D$')
             ax.grid(alpha=0.25, lw=0.5)
-        # row banner on the right-hand edge
-        axs[i, -1].text(1.035, 0.5, rowname, transform=axs[i, -1].transAxes,
-                        rotation=270, ha='left', va='center', fontsize=9.5,
-                        color='0.2')
+        # the row's own subtitle, as a short mathematical banner -- the
+        # three Sanaa named, in order, and nothing else.
+        axs[i, 0].text(0.0, 1.16, rowtitle, transform=axs[i, 0].transAxes,
+                       ha='left', va='bottom', fontsize=10.0, color='0.15')
     axs[0, 0].legend(loc='upper left')
-    fig.suptitle(r'A priori $\overline{\Pi}$ mean profile', y=0.995)
-    _subtitle(fig, 'each panel: the TIME-MEAN profile of one quantity along '
-                   'a cross-stream cut at one wake station    |    columns = '
-                   r'station $x/D$    |    rows = quantity (x-axis symbol, '
-                   'also named at the right edge)', y=0.963)
-    fig.tight_layout(rect=(0, 0.045, 0.975, 0.952))
-    cap = (f"{S.population(ap['population'])}. "
+    fig.suptitle(r'A priori $\Pi$ statistics', y=0.995)
+    _subtitle(fig, 'columns are wake stations x/D; rows are the mean closure '
+                   'profile, the enstrophy transfer and the energy transfer')
+    fig.tight_layout(rect=(0, 0.02, 0.99, 0.945))
+    cap = (f"{S.population(ap['population'])}. {S.ND_STATEMENT} "
            f"Time-avg over {case.meta.get('periods')} shedding periods. "
            f"{station_cite(sts)}. Symbols per protocol 3.0: fDNS = black "
            f"filled circles, LES (no model) = open circles, Smagorinsky = "
@@ -148,79 +171,119 @@ def fig_A1(case, outdir):
 
 # --------------------------------------------------------------------------
 def fig_A2(case, outdir):
+    """SGS dissipation SIGN SPLIT.
+
+    REDUNDANCY RULING (Sanaa asked, 2026-08-06: "not sure how different
+    this is from the <Pi, omega_bar> one").  Read off the code, the answer
+    is: the TOTAL row was redundant, the SPLIT rows are not.
+
+      * A2's old top row plotted `eps` = -omPi -- literally the NEGATIVE of
+        A1's second row, the same accumulator, the same stations, the same
+        population.  Two figures, one quantity, one sign.  It is gone.
+      * The remaining content is the PIXELWISE sign split of that same
+        quantity, taken BEFORE the time average: eps^+ (forward transfer)
+        and eps^- (backscatter).  Averaging destroys the split, so neither
+        part is recoverable from A1's mean -- a station whose mean is ~0
+        can be quiet or can be large forward and large backward transfer
+        cancelling, and only this figure tells them apart.  That
+        distinction is the [KPC24] a-posteriori failure signature, which
+        is the reason the figure exists at all.
+
+    So A2 now shows ONLY what A1 cannot: the two signed parts and the
+    backscatter fraction they imply."""
     name = 'A2_apriori_dissipation_backscatter'
     if case.apriori is None:
         fig = S.gap_card(
-            'A2  SGS dissipation and backscatter profiles',
-            'the sub-grid dissipation profile and its negative part at '
-            'the wake stations. This run keeps one domain number per step '
+            'A2  SGS dissipation sign split (forward and backscatter)',
+            'the pixelwise sign split of the sub-grid dissipation at the '
+            'wake stations. This run keeps one domain number per step '
             'and does not record the sign split.',
-            'time-mean fields of the dissipation and of its negative part, '
-            'the split taken pointwise before averaging ([KPC24]).',
+            'time-mean fields of the positive and negative parts of '
+            '-omega*Pi, the split taken pointwise before averaging '
+            '([KPC24]).',
             'protocol 3.1, bullet 2')
         return S.save(fig, outdir, name, case, provenance=_prov(case))
 
     ap = case.apriori
-    sts, yoD = ap['stations'], ap['y_over_D']
-    rows = [('eps', r'$\overline{\varepsilon}_{\mathrm{SGS}}$',
-             r'TOTAL,  $\varepsilon_{\rm SGS} = -\omega\Pi$'),
-            ('eps_neg', r'$\overline{\varepsilon}^{\,-}_{\mathrm{SGS}}$',
-             r'BACKSCATTER only,  $\varepsilon < 0$')]
+    sts, yoD = _stations(case, ap), ap['y_over_D']
+    arms = _arms(case)
+
+    def part(a, which):
+        """eps^+ / eps^- at every station, in non-dimensional form.
+
+        eps^+ is reconstructed as eps - eps^- when the run stored only the
+        negative part: the split is pointwise and the average is linear, so
+        this is an identity, not an approximation. Returns None when the
+        run stored neither -- never a zero (L010)."""
+        p = ap['profiles'].get(a) or {}
+        if which == 'neg':
+            q = p.get('eps_neg')
+        else:
+            q = p.get('eps_pos')
+            if q is None and p.get('eps') is not None \
+                    and p.get('eps_neg') is not None:
+                q = np.asarray(p['eps']) - np.asarray(p['eps_neg'])
+        return None if q is None else S.nd_omPi(case, q)
+
+    rows = [('pos', r'$\langle \varepsilon^{+}_{\mathrm{SGS}} \rangle^{*}$',
+             r'Forward transfer,  $\varepsilon_{\mathrm{SGS}} > 0$'),
+            ('neg', r'$\langle \varepsilon^{-}_{\mathrm{SGS}} \rangle^{*}$',
+             r'Backscatter,  $\varepsilon_{\mathrm{SGS}} < 0$')]
     fig, axs = plt.subplots(2, len(sts), figsize=(3.9 * len(sts), 7.0),
-                            sharey=True)
-    # The backscatter row needs the sign split of eps = -omega*Pi taken
-    # PIXELWISE BEFORE averaging; a run that only splits the sign of Pi
-    # cannot supply it (the two differ wherever omega changes sign, i.e.
-    # across the wake centreline). Such a run declares the gap rather
-    # than substituting the Pi split (L010).
-    eps_neg_gap = ap.get('eps_neg_gap') if any(
-        ap['profiles'][a].get('eps_neg') is None for a in _arms(case)) else None
-    for i, (key, tex, rowname) in enumerate(rows):
-        axs[i, -1].text(1.035, 0.5, rowname, transform=axs[i, -1].transAxes,
-                        rotation=270, ha='left', va='center', fontsize=9.0,
-                        color='0.2')
+                            sharey=True, squeeze=False)
+    # A run that only splits the sign of Pi cannot supply this (the two
+    # differ wherever omega changes sign, i.e. across the wake centreline).
+    # Such a run declares the gap rather than substituting the Pi split.
+    gap = ap.get('eps_neg_gap') if any(part(a, 'neg') is None for a in arms) \
+        else None
+    for i, (which, tex, rowtitle) in enumerate(rows):
         for j, sD in enumerate(sts):
             ax = axs[i, j]
-            if key == 'eps_neg' and eps_neg_gap:
-                ax.text(0.5, 0.5, 'DATA GAP\n' + r'$\varepsilon^-_{SGS}$'
-                        + '\nsign split of $-\\omega\\Pi$\nnot accumulated',
+            drawn = False
+            for a in arms:
+                q = part(a, which)
+                if q is None:
+                    continue
+                _profile(ax, q[j], yoD, a)
+                drawn = True
+            if not drawn:
+                ax.text(0.5, 0.5, 'DATA GAP\n' + tex + '\nsign split of '
+                        r'$-\bar\omega\,\Pi$' + '\nnot accumulated',
                         ha='center', va='center', transform=ax.transAxes,
                         fontsize=8.5, color='#7a5c00',
                         bbox=dict(boxstyle='round,pad=0.5', fc='#f4f4f0',
                                   ec='#999999', ls='--'))
                 ax.set_xticks([])
-                if j == 0:
-                    ax.set_ylabel(r'$(y - y_c)/D$')
-                continue
-            for a in _arms(case):
-                q = ap['profiles'][a].get(key)
-                if q is None:
-                    continue
-                _profile(ax, q[j], yoD, a)
-            ax.axvline(0.0, color='0.7', lw=0.7)
+            else:
+                ax.axvline(0.0, color='0.7', lw=0.7)
+                ax.grid(alpha=0.25, lw=0.5)
             ax.set_ylim(-3, 3)
-            # Sanaa: the reader could not tell why there are TWO panels per
-            # station. Every panel now names its own station AND quantity;
-            # the pair is (total dissipation, its backscatter part).
             ax.set_title(f'$x/D = {sD:g}$', fontsize=9.5)
             ax.set_xlabel(tex)
             if j == 0:
                 ax.set_ylabel(r'$(y - y_c)/D$')
-            ax.grid(alpha=0.25, lw=0.5)
+        axs[i, 0].text(0.0, 1.16, rowtitle, transform=axs[i, 0].transAxes,
+                       ha='left', va='bottom', fontsize=10.0, color='0.15')
     axs[0, 0].legend(loc='upper left')
-    fig.suptitle('A priori SGS dissipation and backscatter', y=0.995)
-    _subtitle(fig, r'columns = station $x/D$    |    TWO ROWS PER STATION: '
-                   r'top = total $\overline{\varepsilon}_{\rm SGS}$, bottom = '
-                   r'its negative (backscatter) part, the same quantity '
-                   r'restricted to $\varepsilon < 0$', y=0.960)
-    fig.tight_layout(rect=(0, 0.05, 0.975, 0.948))
-    cap = (f"{S.population(ap['population'])}. Backscatter uses the "
-           r"[KPC24] splitting $\varepsilon^- = \frac{1}{2}"
-           r"(\varepsilon - |\varepsilon|)$ applied pixelwise BEFORE "
-           "averaging. A model with a spurious backscatter peak in the "
-           "shear layers is the [KPC24] a-posteriori failure signature."
-           + (' BACKSCATTER ROW UNAVAILABLE ON THIS RUN: ' + eps_neg_gap
-              if eps_neg_gap else ''))
+    fig.suptitle(r'A priori $\varepsilon_{\mathrm{SGS}}$ sign split', y=0.995)
+    _subtitle(fig, 'columns are wake stations x/D; rows are the forward and '
+                   'the backscatter part of the same dissipation, split '
+                   'pointwise before averaging')
+    fig.tight_layout(rect=(0, 0.02, 0.99, 0.945))
+    cap = (f"{S.population(ap['population'])}. {S.ND_STATEMENT} "
+           "Backscatter uses the [KPC24] splitting "
+           r"$\varepsilon^- = \frac{1}{2}(\varepsilon - |\varepsilon|)$ "
+           "applied pixelwise BEFORE averaging. THE TOTAL ROW HAS BEEN "
+           "REMOVED (Sanaa's redundancy question, 2026-08-06): the total "
+           "sub-grid dissipation is -1 x A1's enstrophy-transfer row, the "
+           "same accumulator and the same population, so it was the same "
+           "panel twice. What survives here is what an average cannot "
+           "carry -- a station whose mean transfer is near zero may be "
+           "quiet, or may be large forward and large backward transfer "
+           "cancelling, and only the split tells them apart. A model with "
+           "a spurious backscatter peak in the shear layers is the [KPC24] "
+           "a-posteriori failure signature."
+           + (' SPLIT UNAVAILABLE ON THIS RUN: ' + gap if gap else ''))
     return S.save(fig, outdir, name, case, cap, _prov(case))
 
 
@@ -233,24 +296,28 @@ def fig_A3(case, outdir):
     name = 'A3_shear_layer_sign_diagnostic'
     if case.apriori is not None:
         ap = case.apriori
+        # A3 (Sanaa 2026-08-06): the model set is Smagorinsky / LES / fDNS /
+        # LES-GPNN. paper_arms restricts that set to what the run HAS, so a
+        # verification run still renders instead of showing an empty axis.
         arms = _arms(case)
-        sts = ap['stations']
+        sts = _stations(case, ap)
         fig, axs = plt.subplots(1, 2, figsize=(13.0, 5.0),
                                gridspec_kw={'width_ratios': [1.35, 1]})
         ax = axs[0]
         yoD = ap['y_over_D']
         j = 0                       # formation station = the KPC24 diagnostic
         for a in arms:
-            _profile(ax, ap['profiles'][a]['omPi'][j], yoD, a)
+            _profile(ax, S.nd_omPi(case, ap['profiles'][a]['omPi'][j]), yoD, a)
         ax.axvline(0.0, color='k', lw=0.9)
         ax.set_ylim(-2.2, 2.2)
-        ax.set_xlabel(r'$\overline{\omega\,\Pi}$')
+        # H3: the overbar is on omega, never on Pi.
+        ax.set_xlabel(r'$\langle \bar\omega^{*},\, \Pi^{*} \rangle$')
         ax.set_ylabel(r'$(y - y_c)/D$')
         ax.set_title(r'$x/D = %g$' % sts[j])
         ax.grid(alpha=0.25, lw=0.5)
         ax.legend(loc='upper left')
         # sign table over the two shear-layer lobes.  ROWS ARE THE ARMS
-        # (Sanaa: fDNS / LES (no model) / Smagorinsky / LES-NNGP), columns
+        # (Sanaa: fDNS / LES (no model) / Smagorinsky / LES-GPNN), columns
         # the two lobes.
         ax2 = axs[1]
         lobes = [(r'upper lobe' '\n' r'$0.2 < (y-y_c)/D < 1.2$',
@@ -283,13 +350,11 @@ def fig_A3(case, outdir):
             if i > 0 and jj >= 0 and 'FLIP' in c.get_text().get_text():
                 c.set_facecolor('#f6c6c6')
         fig.suptitle('Shear-layer sign diagnostic', y=0.99)
-        _subtitle(fig, r'SGS energy ($\overline{-\psi\Pi}$) and enstrophy '
-                       r'($\overline{\omega\Pi}$) sign-flip analysis    |    '
-                       r'left: $\overline{\omega\Pi}$ across the wake at one '
-                       r'station    |    right: its lobe means, FLIP = sign '
-                       r'opposite to fDNS', y=0.945)
-        fig.tight_layout(rect=(0, 0.055, 1, 0.935))
-        cap = (f"{S.population(ap['population'])}. "
+        _subtitle(fig, 'left: the enstrophy transfer across the wake at one '
+                       'station; right: its lobe means, FLIP = sign opposite '
+                       'to fDNS')
+        fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+        cap = (f"{S.population(ap['population'])}. {S.ND_STATEMENT} "
                "Lobes are sign-coherent by construction and pre-registered "
                "(L005: never a ratio across a truth sign change). "
                "[KPC24]'s nFU variants flipped the shear-layer stress sign "
@@ -312,20 +377,21 @@ def fig_A3(case, outdir):
     # (The nicknames printed here before were also WRONG for production data:
     # dataset_piff region 0 is the BODY column x/D in [b0, b1), not the
     # formation region, which is id 1.)
-    RL = {r: S.region_label(r, _bounds(case)) for r in (0, 1, 2)}
+    _rl, _wake = _region_cols(case)
+    RL = {r: _rl[r] for r in (0, 1, 2)}
     RLT = RL          # table cells render mathtext too, so one form serves
     fig, axs = plt.subplots(1, 2, figsize=(13.5, 5.0),
                             gridspec_kw={'width_ratios': [1.3, 1]})
     ax = axs[0]
     for rid in sorted(set(reg.tolist())):
         m = reg == rid
-        mu = pr[:, m].mean(axis=1)
-        ax.plot(t, mu, lw=1.0,
+        mu = S.nd_pi(case, pr[:, m].mean(axis=1))
+        ax.plot(S.tau(case, t), mu, lw=1.0,
                 label=f'{RL.get(rid, rid)}' + r'   ($n_p = %d$)' % m.sum())
     ax.axhline(0.0, color='k', lw=0.8)
-    ax.set_xlabel(r'$t$')
-    ax.set_ylabel(r'$\langle \Pi \rangle_{\mathrm{probes}}$')
-    ax.set_title(r'$\langle \Pi \rangle_{\mathrm{probes}}(t)$, '
+    ax.set_xlabel(S.tau_label(case))
+    ax.set_ylabel(r'$\langle \Pi^{*} \rangle_{\mathrm{probes}}$')
+    ax.set_title(r'$\langle \Pi^{*} \rangle_{\mathrm{probes}}$, '
                  r'by region', fontsize=9.5)
     ax.grid(alpha=0.25, lw=0.5); ax.legend()
     ax2 = axs[1]; ax2.axis('off')
@@ -340,14 +406,15 @@ def fig_A3(case, outdir):
         rob = float(np.mean(np.sign(gi.compressed())
                             == np.sign(integ))) if gi.count() else np.nan
         cell.append([RLT.get(rid, rid), f'{int(m.sum())}',
-                     S.fmt(integ / max(t[-1] - t[0], 1e-30), '+.4e'),
+                     S.fmt(S.nd_pi(case, integ / max(t[-1] - t[0], 1e-30)),
+                           '+.4e'),
                      S.fmt(rob, '.3f'),
                      'ill-conditioned' if (np.isfinite(rob)
                                                  and rob < 0.7) else 'ok',
                      f'{nbad}'])
     tb = ax2.table(cellText=cell,
                    colLabels=['region', r'$n_p$',
-                              r'$\langle \Pi \rangle_t$',
+                              r'$\langle \Pi^{*} \rangle_t$',
                               r'$R_{\mathrm{sign}}$',
                               'verdict', r'$n_{\mathrm{nf}}$'],
                    cellLoc='center', loc='center',
@@ -362,11 +429,10 @@ def fig_A3(case, outdir):
     fig.suptitle('Shear-layer sign diagnostic  -- REDUCED VARIANT '
                  r'(sign of $\Pi$ itself, region probes)', y=0.99,
                  fontsize=11)
-    _subtitle(fig, r'SGS energy ($-\psi\Pi$) and enstrophy ($\omega\Pi$) '
-                   r'sign-flip analysis -- this run stores no spatial '
-                   r'$\omega\Pi$ field, so the probe-level sign of $\Pi$ '
-                   r'itself is shown instead', y=0.945)
-    fig.tight_layout(rect=(0, 0.055, 1, 0.930))
+    _subtitle(fig, 'this run stores no spatial enstrophy-transfer field, so '
+                   'the probe-level sign of the closure itself is shown '
+                   'instead')
+    fig.tight_layout(rect=(0, 0.02, 1, 0.94))
     cap = ('REDUCED VARIANT. ' + S.population('valid pixels only -- probes '
            'are drawn from (region & valid)') +
            '. The protocol asks for sign(<omega*Pi>) resolved over the '
@@ -391,7 +457,8 @@ def fig_A4(case, outdir):
     if case.apriori is not None:
         ap = case.apriori
         keys = [0, 1, 2, 'all']
-        cols = S.region_labels(_bounds(case)) + [S.ALL_REGIONS_LABEL]
+        cols, wake = _region_cols(case)
+        cols = cols + [S.ALL_REGIONS_LABEL]
         arms = _arms(case, include_truth=False)
         rows = [[S.label_for('truth') + ' (self)'] + ['1.000'] * len(keys)]
         for a in arms:
@@ -399,14 +466,18 @@ def fig_A4(case, outdir):
                         + [S.fmt(ap['rho'][a][r], '.3f') for r in keys])
         fig = S.table_figure(['model'] + cols, rows,
                              r'A priori correlation $\rho(\Pi, \hat{\Pi})$ '
-                             r'per domain region',
-                             subtitle=r'regions are the intervals of '
-                                      r'$(x - x_c)/D$ this run itself uses; '
-                                      r'layout after [PC21]')
-        cap = (S.population(ap['population']) + '. rho computed over the '
-               'population of each region on the time-mean fields. n/a = the '
-               'model injects an identically zero field (correlation '
-               'undefined, not zero) -- L016: never formatted as a number.')
+                             r'per domain region')
+        cap = (S.population(ap['population']) + '. Bins are the three Sanaa '
+               'named on 2026-08-06: the body interval, the near interval '
+               "and the wake, at this run's own recorded bounds. rho "
+               'computed over the population of each region on the time-mean '
+               'fields. n/a = the model injects an identically zero field '
+               '(correlation undefined, not zero) -- L016: never formatted '
+               'as a number.'
+               + ('' if wake else ' NOTE: this run\'s third region also '
+                  'contains the upstream cut, so it is labelled by its '
+                  'mathematical complement rather than called the wake -- '
+                  'the name is only used where the map earns it (L014).'))
         return S.save(fig, outdir, name, case, cap, prov)
 
     # ---- true-closure arm: rho is degenerate BY CONSTRUCTION --------------
@@ -414,7 +485,7 @@ def fig_A4(case, outdir):
     p = case.arms[ref].prog
     rel0 = float(p['rel'][0]) if 'rel' in p else np.nan
     corr0 = float(p['corr'][0]) if 'corr' in p else np.nan
-    cols = S.region_labels(_bounds(case)) + [S.ALL_REGIONS_LABEL]
+    cols = _region_cols(case)[0] + [S.ALL_REGIONS_LABEL]
     rows = [
         [S.label_for('truth') + ' (self)', '1.000', '1.000', '1.000', '1.000',
          'reference'],
@@ -432,7 +503,7 @@ def fig_A4(case, outdir):
                  r'rows are still to be filled.')
     cap = ('The verification arm of this run is NOT tabulated as a model '
            'row (G3: the paper arm set is fDNS / LES (no model) / '
-           'Smagorinsky / LES-NNGP). It injects exactly '
+           'Smagorinsky / LES-GPNN). It injects exactly '
            'filter(RHS_fine) - RHS_coarse, i.e. its Pi_pred is the '
            'definition of Pi_true, so its rho would be 1 identically and is '
            'not a measurement. The meaningful certification '
@@ -454,9 +525,9 @@ def fig_A5(case, outdir):
         fig = S.gap_card(
             'A5  predicted-vs-true 1:1 scatter for Pi',
             'the pointwise pairs of true and modelled SGS forcing. No '
-            'forcing field is stored by this run. For a run that injects '
-            'the exact closure the scatter is also degenerate: the '
-            'modelled forcing IS the true one, so every point would sit on '
+            'forcing field is stored by this run. For a verification run '
+            'the scatter is also degenerate: the injected forcing IS the '
+            'true one, so every point would sit on '
             'the 1:1 line -- certified instead by a normalised error of '
             f'{S.fmt(rel0, ".3e")} at the first step.',
             # Sanaa: the phrase "valid pixel" appears nowhere on A5. The
@@ -469,31 +540,36 @@ def fig_A5(case, outdir):
         return S.save(fig, outdir, name, case, provenance=_prov(case))
 
     ap = case.apriori
-    arms = _arms(case, include_truth=False)
+    # H5: one SUBPLOT per model, labelled 'm: <model name>'.
+    arms = [a for a in S.panel_models(ap['scatter'], include_truth=False)
+            if a in ap['scatter']]
     fig, axs = plt.subplots(1, len(arms), figsize=(3.1 * len(arms), 3.5),
-                            sharex=True, sharey=True)
-    axs = np.atleast_1d(axs)
-    lim = np.percentile(np.abs(ap['scatter']['truth'][0]), 99.7)
+                            sharex=True, sharey=True, squeeze=False)
+    axs = axs[0]
+    # H2: the 1:1 plane is non-dimensional, so the axis limits are too.
+    lim = float(np.percentile(np.abs(S.nd_pi(case,
+                                             ap['scatter']['truth'][0])), 99.7))
     for ax, a in zip(axs, arms):
         xt, xp = ap['scatter'][a]
-        ax.plot(xt, xp, '.', ms=1.2, alpha=0.28,
+        ax.plot(S.nd_pi(case, xt), S.nd_pi(case, xp), '.', ms=1.2, alpha=0.28,
                 color=S.PALETTE.get(a, 'tab:gray'), rasterized=True)
         ax.plot([-lim, lim], [-lim, lim], 'k-', lw=1.0)   # SM23: black 1:1
         ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
         ax.set_aspect('equal')
         r = ap['rho'][a]['all']
-        ax.set_title(f"{S.label_for(a)}\n" + r'$\rho$ = ' + S.fmt(r, '.3f'),
-                     fontsize=9)
-        ax.set_xlabel(r'$\Pi$')
+        ax.set_title(S.model_panel_label(a) + '\n' + r'$\rho$ = '
+                     + S.fmt(r, '.3f'), fontsize=9)
+        # A5 ruling (2026-08-06): no hat = truth, hat = modelled. Nothing
+        # is called "exact" -- the notation already says which is which.
+        ax.set_xlabel(r'$\Pi^{*}$')
         ax.grid(alpha=0.25, lw=0.5)
-    axs[0].set_ylabel(r'$\hat{\Pi}$')
-    fig.suptitle(r'Predicted vs true SGS forcing, $\hat{\Pi}$ against $\Pi$',
-                 y=0.99)
-    _subtitle(fig, 'one panel per model; black line is 1:1; '
-                   r'$\rho$ is the correlation over the whole domain',
-              y=0.915)
-    fig.tight_layout(rect=(0, 0.075, 1, 0.895))
-    cap = (S.population(ap['population']) + '. Convention from [SM23] figs '
+    axs[0].set_ylabel(r'$\hat{\Pi}^{*}$')
+    fig.suptitle(r'$\hat{\Pi}$ against $\Pi$', y=0.99)
+    _subtitle(fig, 'one panel per model; the black line is 1:1; rho is the '
+                   'correlation over the whole population')
+    fig.tight_layout(rect=(0, 0.02, 1, 0.93))
+    cap = (S.population(ap['population']) + '. ' + S.ND_STATEMENT
+           + ' Convention from [SM23] figs '
            '2-3: black 1:1 line, one panel per model, every sampled grid '
            'point plotted (6000-pixel random subsample, drawn once with a '
            'fixed seed). Points are rasterised; axes are equal-aspect so the '
@@ -517,8 +593,15 @@ def fig_A6(case, outdir):
         fig, axs = plt.subplots(2, 2, figsize=(13.0, 8.4),
                                 gridspec_kw={'width_ratios': [1.5, 1]})
         lts = []
-        for i, (q, tex) in enumerate([('T_Z', r'$T_Z(k)$'),
-                                      ('T_E', r'$T_E(k)$')]):
+        # A6 (Sanaa 2026-08-06): the MATHEMATICAL DEFINITION of each transfer
+        # spectrum is the y-label -- not a subtitle, not a title annotation --
+        # so the reader never has to look elsewhere for what is plotted.
+        for i, (q, tex, ylab) in enumerate([
+                ('T_Z', r'$T_Z(k)$',
+                 r'$T_Z(k) = \mathrm{Re}\,\langle \hat{\bar\omega}^{*}\,'
+                 r'\hat\Pi \rangle_{|k|}$'),
+                ('T_E', r'$T_E(k)$',
+                 r'$T_E(k) = T_Z(k)\,/\,k_{\mathrm{phys}}^{2}$')]):
             ax = axs[i, 0]
             tru = ap['transfer']['truth'][q][sel]
             # Linear k, symlog on a STATED linthresh -- the original
@@ -530,11 +613,11 @@ def fig_A6(case, outdir):
                 ax.plot(k[sel], ap['transfer'][a][q][sel], **S.style_for(a))
             ax.axhline(0.0, color='0.6', lw=0.7)
             ax.set_xlim(0, kmax)
-            ax.set_ylabel(tex)
+            ax.set_ylabel(ylab)
             ax.grid(alpha=0.25, lw=0.5)
             if i == 1:
                 ax.set_xlabel(S.kphys_label(case.L_dom))
-            ax.set_title(tex + r'  ($> 0$: into the ring)', fontsize=9.5)
+            ax.set_title(tex, fontsize=9.5)
             if i == 0:
                 ax.legend(handles=S.legend_handles(arms), ncol=2, fontsize=8)
             # ---- sign-coherent lobe ratios (L005) ----
@@ -547,7 +630,11 @@ def fig_A6(case, outdir):
                 tsum = float(np.sum(tru[m]))
                 # 'pos'/'neg', never '+'/'-': a bare '-' is the placeholder
                 # this suite uses for a value that does not exist.
-                row = [f'{lo}-{hi}', 'pos' if sgn > 0 else 'neg',
+                # CONVENTIONS section 1: lobe edges in PHYSICAL wavenumber,
+                # never a bare ring index.
+                kp_lo, kp_hi = S.kphys([lo, hi], case.L_dom)
+                row = [f'{kp_lo:.2f}-{kp_hi:.2f}',
+                       'pos' if sgn > 0 else 'neg',
                        f'{100 * share:.1f}%']
                 for a in arms[1:]:
                     asum = float(np.sum(ap['transfer'][a][q][sel][m]))
@@ -557,7 +644,8 @@ def fig_A6(case, outdir):
             n_arm_c = max(len(arms) - 1, 1)
             colw = [0.10, 0.10, 0.10] + [(1.0 - 0.30) / n_arm_c] * n_arm_c
             tb = axr.table(cellText=cell,
-                           colLabels=[r'$k$-lobe', 'sign of' '\n' + 'fDNS',
+                           colLabels=[r'$k_{\mathrm{phys}}$-lobe',
+                                      'sign of' '\n' + 'fDNS',
                                       r'$w_{\mathrm{lobe}}$']
                                      + [S.label_for(a) for a in arms[1:]],
                            cellLoc='center', loc='center', colWidths=colw)
@@ -568,14 +656,11 @@ def fig_A6(case, outdir):
                 if ii == 0:
                     c.set_text_props(fontweight='bold')
                     c.set_facecolor('#e8e8e8')
-            axr.set_title(f'{tex} ratio to fDNS, on sign-coherent '
-                          r'$k$-lobes only', fontsize=9)
-        fig.suptitle('A priori transfer spectra and lobe ratios', y=0.99)
-        _subtitle(fig, r'$T_Z(k) = \mathrm{Re}\,\langle \hat{\bar\omega}^*'
-                       r'\hat\Pi \rangle_{|k|}$,    $T_E(k) = T_Z(k)/k^2$'
-                       r'    |    ratios only on sign-coherent $k$-lobes'
-                       r' with $w_{\mathrm{lobe}} \geq 5\%$', y=0.955)
-        fig.tight_layout(rect=(0, 0.055, 1, 0.945))
+            axr.set_title(f'{tex} ratio to fDNS', fontsize=9)
+        fig.suptitle('A priori transfer statistics', y=0.99)
+        _subtitle(fig, 'ratios are formed only on sign-coherent k-lobes '
+                       'carrying at least 5 percent of the total')
+        fig.tight_layout(rect=(0, 0.02, 1, 0.945))
         cap = (S.population('valid-masked (m x field before the FFT)') + '. '
                + S.WINDOWING + '. ' + '; '.join(lts) + '. '
                r'$T_Z(k) = \mathrm{Re}\langle\hat\omega^*\hat\Pi\rangle$ '
@@ -648,11 +733,11 @@ def fig_A6(case, outdir):
         r'restricted population; the two are on different footings and',
         r'are never divided by one another.',
     ]), fontsize=9.0, va='top')
-    fig.suptitle('Transfer spectra -- PARTIAL (auto spectrum only)', y=0.99)
-    _subtitle(fig, r'$S_\Pi(k) = \sum_{|k|} |\hat\Pi|^2 \geq 0$;    '
-                   r'the signed $T_Z(k)$, $T_E(k)$ are not available from '
-                   r'this run (see below right)', y=0.945)
-    fig.tight_layout(rect=(0, 0.055, 1, 0.935))
+    fig.suptitle('A priori transfer statistics -- PARTIAL '
+                 '(auto spectrum only)', y=0.99)
+    _subtitle(fig, 'the signed transfer spectra are not available from this '
+                   'run; the auto spectrum is the closest quantity it has')
+    fig.tight_layout(rect=(0, 0.02, 1, 0.94))
     cap = (S.population('FULL coarse field -- spec_every10 is an UNMASKED '
                         'fft2, in contrast to the valid-masked E(k), Z(k) '
                         'of figure B7') + '. ' + S.TIME_INTEGRAL +
@@ -698,9 +783,10 @@ def fig_A7(case, outdir):
         return S.save(fig, outdir, name, case, provenance=_prov(case))
 
     ap = case.apriori
-    sts, yoD = ap['stations'], ap['y_over_D']
+    sts, yoD = _stations(case, ap), ap['y_over_D']
     levels = ap['noise_levels']
-    models = list(ap['noise'][levels[0]].keys())
+    models = [m for m in S.panel_models(ap['noise'][levels[0]],
+                                        include_truth=False)]
     fig, axs = plt.subplots(len(models), len(sts),
                             figsize=(3.6 * len(sts), 3.3 * len(models)),
                             sharey=True)
@@ -708,9 +794,10 @@ def fig_A7(case, outdir):
     for i, a in enumerate(models):
         for j, sD in enumerate(sts):
             ax = axs[i, j]
-            _profile(ax, ap['profiles']['truth']['Pi'][j], yoD, 'truth')
+            _profile(ax, S.nd_pi(case, ap['profiles']['truth']['Pi'][j]),
+                     yoD, 'truth')
             for li, s in enumerate(levels):
-                ax.plot(ap['noise'][s][a][j], yoD,
+                ax.plot(S.nd_pi(case, ap['noise'][s][a][j]), yoD,
                         color=S.PALETTE.get(a, 'tab:gray'),
                         lw=1.2, alpha=1.0 - 0.28 * li,
                         ls=['-', '--', ':'][li % 3],
@@ -719,17 +806,17 @@ def fig_A7(case, outdir):
             if i == 0:
                 ax.set_title(f'$x/D = {sD:g}$')
             if i == len(models) - 1:
-                ax.set_xlabel(r'$\overline{\Pi}$')
+                ax.set_xlabel(S.sym('Pi_star'))
             if j == 0:
-                ax.set_ylabel(f'{S.label_for(a)}\n' + r'$(y - y_c)/D$')
+                ax.set_ylabel(f'{S.model_panel_label(a)}\n'
+                              + r'$(y - y_c)/D$')
     axs[0, 0].legend(loc='upper left', fontsize=7.5)
     fig.suptitle('A priori robustness to input noise', y=0.995)
-    _subtitle(fig, r'each panel: $\overline{\Pi}$ across the wake at one '
-                   r'station    |    columns = station $x/D$    |    rows = '
-                   r'model (named at the left)    |    line style = input '
-                   r'noise level $\sigma$', y=0.960)
-    fig.tight_layout(rect=(0, 0.05, 1, 0.948))
-    cap = (S.population(ap['population']) + '. Noise added to the model '
+    _subtitle(fig, 'columns are wake stations x/D; rows are models; line '
+                   'style is the input noise level')
+    fig.tight_layout(rect=(0, 0.02, 1, 0.948))
+    cap = (S.population(ap['population']) + '. ' + S.ND_STATEMENT
+           + ' Noise added to the model '
            'INPUTS as N(0, sigma^2) with sigma expressed as a fraction of '
            'the input rms ([KPC24] fig 7 / eq 4.1 convention). Truth (black '
            'circles) is unperturbed and identical in every panel.')

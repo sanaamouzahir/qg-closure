@@ -172,6 +172,15 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
                             periods_declared=meta.get('n_periods'),
                             metric_version=meta.get('metric_version'),
                             U_mean=U_mean, n_stats=n,
+                            # H2: which velocity convention the maps are in
+                            # is a property of the RIG and is recorded, not
+                            # assumed -- this recorder stores the ROTATIONAL
+                            # (mean-free) moment maps with U(t) beside them
+                            # (see this module's docstring), so u* = u/U + 1.
+                            u_rotational=True,
+                            # H1: the member travels with the Case so no
+                            # figure has to be told which one it is.
+                            member_name=_member_name(meta, run),
                             rarm=True))
     case.apriori = _apriori_bundle(run, z, case, per, n, meta)
     case.cost = _cost_bundle(meta)
@@ -186,6 +195,65 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
               f'{case.provenance.get("why")}; every figure will be '
               f'banner-marked', flush=True)
     return case
+
+
+def _member_name(meta, run):
+    """The ensemble member, as the RUN recorded it (H1).
+
+    Every one of these is a member name the rig may have written; the
+    member path is reduced to its leaf. Nothing here defaults to a
+    particular member -- an unrecorded member yields '' and the figures
+    say 'not recorded' rather than naming someone else's run (L014)."""
+    for k in ('member_name', 'member', 'case', 'product'):
+        v = meta.get(k)
+        if v:
+            return str(v).replace('\\', '/').rstrip('/').split('/')[-1]
+    return ''
+
+
+def load_member_tracks(specs):
+    """Per-member tracking curves for the multi-member C1 overlay.
+
+    `specs` is an iterable of 'MEMBER=RUN_DIR' (or bare run dirs, whose
+    member name is then read from the run's own meta).  Only the tracking
+    columns and T_shed are read -- this is deliberately NOT a full Case
+    load, so overlaying ten members costs ten small file reads.
+
+    A member whose directory carries no tracking record is SKIPPED and
+    reported; it is never filled in from a neighbouring member (L010)."""
+    out, skipped = {}, []
+    for spec in specs or []:
+        name, _, d = str(spec).partition('=')
+        if not d:
+            name, d = '', name
+        run = Path(d)
+        meta = {}
+        if (run / 'meta.json').exists():
+            try:
+                meta = json.loads((run / 'meta.json').read_text())
+            except (OSError, ValueError):
+                meta = {}
+        name = name or _member_name(meta, run) or run.name
+        prog = D._read_progress(run / 'progress.csv')
+        if not prog and (run / 'stats.npz').exists():
+            try:
+                z = np.load(run / 'stats.npz', allow_pickle=True)
+                if 'err_rel' in z.files and 'stat_times' in z.files:
+                    tt = np.asarray(z['stat_times'], dtype=float)
+                    er = np.asarray(z['err_rel'], dtype=float)
+                    m = min(len(tt), len(er))
+                    prog = {'t': tt[:m], 'rel': er[:m]}
+            except (OSError, ValueError):
+                prog = {}
+        if not prog or 'rel' not in prog:
+            skipped.append(str(run))
+            continue
+        out[name] = {'prog': prog, 'T_shed': meta.get('T_shed'),
+                     'arm': meta.get('arm') or 'raw'}
+    if skipped:
+        print('[pp_rarm] no tracking record, member(s) SKIPPED (never '
+              'substituted): ' + '; '.join(skipped), flush=True)
+    return out
 
 
 def _provenance(run, meta):

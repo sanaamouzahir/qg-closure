@@ -41,9 +41,39 @@ def _twins(case):
 
 
 def _tau(case, t):
-    T = float(case.meta.get('T_shed') or np.nan)
-    t0 = float(np.asarray(t)[0])
-    return (np.asarray(t) - t0) / T if np.isfinite(T) else np.asarray(t) - t0
+    """H2: (t - t0)/T_shed, from the ONE converter (pp_style.tau)."""
+    return S.tau(case, t)
+
+
+def _members(case):
+    """{member name: {'prog': ..., 'T_shed': ...}} for the C1 overlay.
+
+    H1 + Sanaa's C1 note ("likely multiple curves, one per ensemble
+    member"): extra members arrive through --member-run and are read
+    lazily. The case's OWN member is always the first entry, so a
+    single-member render is the same code path as a ten-member one."""
+    out = {}
+    name = S.member_of(case) or 'this run'
+    out[name] = None                      # sentinel: draw from case.arms
+    for k, v in (getattr(case, 'member_tracks', None) or {}).items():
+        if k != name:
+            out[k] = v
+    return out
+
+
+def _decorr_marks(ax, case):
+    """Draw 1/sigma_c on the tau axis (CONVENTIONS section 7: reference
+    lines, never fits; the rates are read from docs/PAPER_NUMBERS.md).
+
+    Returns the handles so the caller can legend them once."""
+    hs = []
+    for (tex, tv), ls in zip(S.decorrelation_times(case), (':', '-.')):
+        if not np.isfinite(tv):
+            continue
+        ax.axvline(tv, color='tab:red', ls=ls, lw=1.1, alpha=0.85)
+        hs.append(plt.Line2D([], [], color='tab:red', ls=ls, lw=1.1,
+                             label=tex))
+    return hs
 
 
 def _steps_note(case, arm):
@@ -60,91 +90,97 @@ def fig_C1(case, outdir):
     name = 'C1_normalised_L2_error_timeseries'
     arms = _tracked(case)
     tw = _twins(case)
-    fig, axs = plt.subplots(1, 3, figsize=(17.5, 4.8),
-                            gridspec_kw={'width_ratios': [1.2, 1.2, 1]})
-    ax = axs[0]
-    for a in arms:
+    # H5 + Sanaa's C1 note: ONE SUBPLOT PER MODEL, labelled 'm: <name>'.
+    panels = S.panel_models(arms, include_truth=False)
+    members = _members(case)
+    multi = len(members) > 1
+    # CONVENTIONS section 1: bands are labelled in PHYSICAL wavenumber, from
+    # the single converter, never as bare ring indices.
+    bands = [(k, tex) for k, tex, _l, _h in PO._band_table(case)
+             if k in ('k25', 'k100', 'k100_240', 'k240_nyq')]
+    bcols = ['tab:blue', 'tab:green', 'tab:orange', 'tab:red']
+    mcols = plt.cm.plasma(np.linspace(0.05, 0.82, max(len(members), 1)))
+
+    ncol = min(len(panels), 2)
+    nrow = int(np.ceil(len(panels) / ncol))
+    fig, axs = plt.subplots(nrow, ncol, figsize=(7.6 * ncol, 4.3 * nrow),
+                            squeeze=False, sharex=True, sharey=True)
+    axs = axs.ravel()
+    band_handles, mem_handles, decor_handles = [], [], []
+    for ax, a in zip(axs, panels):
         p = case.arms[a].prog
-        g, _ = S.guard(p['rel'])
-        ax.semilogy(_tau(case, p['t']), g, **S.style_for(a))
-    for w in tw:
-        p = case.arms[w].prog
-        g, _ = S.guard(p['rel'])
-        ax.semilogy(_tau(case, p['t']), g, color=S.PALETTE[w], lw=1.1,
-                    ls=':', label=S.label_for(w))
-    ax.set_xlabel(r'$(t - t_0) \, / \, T_{\rm shed}$')
-    ax.set_ylabel(r'normalised $L_2$ error vs filtered truth')
-    ax.grid(alpha=0.25, lw=0.5, which='both')
-    ax.legend(handles=S.legend_handles(arms)
-              + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
-                            label=S.label_for(w)) for w in tw],
-              fontsize=8, ncol=2)
-    ax.set_title(r'$\mathcal{E}_2(t)$, every model, against the '
-                 r'intrinsic-predictability '
-                 'yardstick', fontsize=9.5)
-    # training extent marker (KSVM24 convention) when a trained arm exists
-    ext = case.meta.get('training_extent_tau')
-    if ext:
-        ax.axvspan(0, float(ext), color='0.9', zorder=0)
-        ax.text(float(ext), ax.get_ylim()[1], ' training horizon',
-                va='top', fontsize=8, color='0.35')
-    # ---- band-resolved L2 for the reference arm (the honest headline) ----
-    axb = axs[1]
-    ref = case.meta['ref_arm'] if case.meta['ref_arm'] in arms else arms[0]
-    p = case.arms[ref].prog
-    bands = [('k25', r'$k \leq 25$'), ('k100', r'$k \leq 100$'),
-             ('k100_240', r'$100 < k \leq 240$'),
-             ('k240_nyq', r'$240 < k \leq k_{\rm Nyq}$')]
-    cols = ['tab:blue', 'tab:green', 'tab:orange', 'tab:red']
-    shares = {}
-    for (b, tex), col in zip(bands, cols):
-        if f'rel_{b}' not in p:
-            continue
-        g, _ = S.guard(p[f'rel_{b}'])
-        fr = float(np.nanmedian(p.get(f'bandfrac_{b}', np.array([np.nan]))))
-        shares[b] = fr
-        axb.semilogy(_tau(case, p['t']), g, color=col, lw=1.2,
-                     label=f'{tex}  ({S.fmt(100 * fr, ".1f")}% of $Z$)')
-    gfull, _ = S.guard(p['rel'])
-    axb.semilogy(_tau(case, p['t']), gfull, color='k', lw=1.6,
-                 label='full band')
-    axb.axhline(1.0, color='0.5', ls=':', lw=0.9)
-    axb.set_xlabel(r'$(t - t_0) \, / \, T_{\rm shed}$')
-    axb.set_ylabel(r'normalised $L_2$ error')
-    axb.set_title(f'band-resolved, {S.label_for(ref)}: the full-band number '
-                  'is set by\nbands carrying almost no enstrophy',
-                  fontsize=9.2)
-    axb.grid(alpha=0.25, lw=0.5, which='both')
-    axb.legend(fontsize=7.6)
-    ax2 = axs[2]
-    if tw:
-        pt = case.arms[tw[0]].prog
-        gt, _ = S.guard(pt['rel'])
-        for a in arms:
-            p = case.arms[a].prog
-            g, _ = S.guard(p['rel'])
-            twin_i = np.interp(p['t'], pt['t'], gt.filled(np.nan))
-            with np.errstate(divide='ignore', invalid='ignore'):
-                ratio = np.where(np.isfinite(twin_i) & (twin_i > 0),
-                                 g.filled(np.nan) / twin_i, np.nan)
-            ax2.semilogy(_tau(case, p['t']), ratio, **S.style_for(a))
-        ax2.axhline(1.0, color='k', ls='--', lw=0.9)
-        ax2.set_ylabel(r'$L_2^{\rm arm} \, / \, L_2^{\rm twin}$')
-        ax2.set_xlabel(r'$(t - t_0) \, / \, T_{\rm shed}$')
-        ax2.set_title('normalised by the intrinsic pair: 1 = the error is '
-                      'entirely intrinsic '
-                      'to the flow', fontsize=9.5)
-        ax2.grid(alpha=0.25, lw=0.5, which='both')
-    else:
-        ax2.axis('off')
-        ax2.text(0.5, 0.5, 'no intrinsic-pair run supplied\n(the '
-                 'intrinsic-pair overlay is mandatory in\nevery '
-                 'time-resolved figure -- protocol 3.3)',
-                 ha='center', va='center', fontsize=10, color='#7a5c00',
-                 bbox=dict(boxstyle='round,pad=0.6', fc='#f4f4f0',
-                           ec='#999999', ls='--'))
-    fig.suptitle(r'C1  normalised $L_2(t)$ tracking error', y=0.99)
-    fig.tight_layout(rect=(0, 0.26, 1, 0.94))
+        # ---- one curve per ENSEMBLE MEMBER --------------------------------
+        for (mname, mv), c in zip(members.items(), mcols):
+            if mv is None:
+                tt, rr = p['t'], p['rel']
+                tau_v = _tau(case, tt)
+            else:
+                mp = mv['prog']
+                if 'rel' not in mp:
+                    continue
+                tt, rr = mp['t'], mp['rel']
+                T = mv.get('T_shed')
+                try:
+                    T = float(T)
+                    tau_v = (np.asarray(tt, float)
+                             - float(tt[0])) / T if T > 0 else _tau(case, tt)
+                except (TypeError, ValueError):
+                    tau_v = _tau(case, tt)
+            g, _ = S.guard(rr)
+            h, = ax.semilogy(tau_v, g, color=c, lw=1.3, label=mname)
+            if h.get_label() not in [x.get_label() for x in mem_handles]:
+                mem_handles.append(h)
+        # ---- band decomposition, only where it stays readable -------------
+        # With several members the panel already carries several curves;
+        # adding four bands per member would make it unreadable, so the
+        # decomposition is drawn on the single-member render only and the
+        # caption says which one the reader is looking at (L014).
+        if not multi:
+            for (b, tex), col in zip(bands, bcols):
+                if f'rel_{b}' not in p:
+                    continue
+                gb, _ = S.guard(p[f'rel_{b}'])
+                fr = float(np.nanmedian(
+                    p.get(f'bandfrac_{b}', np.array([np.nan]))))
+                hb, = ax.semilogy(_tau(case, p['t']), gb, color=col, lw=0.9,
+                                  alpha=0.75,
+                                  label=f'{tex}  ({S.fmt(100 * fr, ".1f")}%'
+                                        r' of $Z$)')
+                if hb.get_label() not in [x.get_label()
+                                          for x in band_handles]:
+                    band_handles.append(hb)
+        # ---- the intrinsic-predictability yardstick ----------------------
+        for w in tw:
+            pw = case.arms[w].prog
+            gw, _ = S.guard(pw['rel'])
+            ax.semilogy(_tau(case, pw['t']), gw, color=S.PALETTE[w], lw=1.1,
+                        ls=':', label=S.label_for(w))
+        decor_handles = _decorr_marks(ax, case) or decor_handles
+        ax.axhline(1.0, color='0.5', ls=':', lw=0.9)
+        ax.set_title(S.model_panel_label(a), fontsize=9.8)
+        ax.grid(alpha=0.25, lw=0.5, which='both')
+        # training extent marker (KSVM24 convention)
+        ext = case.meta.get('training_extent_tau')
+        if ext:
+            ax.axvspan(0, float(ext), color='0.9', zorder=0)
+    for ax in axs[len(panels):]:
+        ax.axis('off')
+    for r in range(nrow):
+        axs[r * ncol].set_ylabel(r'$\mathcal{E}_2(t)$')
+    # shared x: only the bottom row of drawn panels carries the label
+    for ax in axs[max(0, len(panels) - ncol):len(panels)]:
+        ax.set_xlabel(S.tau_label(case))
+    handles = (mem_handles + band_handles + decor_handles
+               + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
+                             label=S.label_for(w)) for w in tw])
+    if handles:
+        axs[0].legend(handles=handles, fontsize=7.4, ncol=2, loc='lower right')
+    # Sanaa 2026-08-06 (C1): the title IS the mathematical expression, and it
+    # names the quantity as the normalised L2.
+    fig.suptitle(r'Normalised $L_2(t)$:    $\mathcal{E}_2(t) = '
+                 r'\|\bar\omega_m - \bar\omega_{\mathrm{fDNS}}\|_2 \,/\, '
+                 r'\|\bar\omega_{\mathrm{fDNS}}\|_2$', y=0.995)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.93))
     ends = '; '.join(
         f'{S.label_for(a)} '
         f"{S.fmt(case.arms[a].prog['rel'][-1], '.3e')} "
@@ -153,19 +189,29 @@ def fig_C1(case, outdir):
                         "run's own rel definition (single-source metrics "
                         f"module, metric_version "
                         f"{case.meta.get('metric_version')})") +
-           '. [KSVM24] plot normalised L2(t) against truth with the training '
-           'extent marked; the twin curves are OUR addition and are the '
-           'reason the left panel is readable -- they are the same solver '
-           'restarted from an O(1e-8) perturbation, so they bound how much '
-           'divergence is intrinsic. Values quoted at the last row are '
-           'labelled with their step, never called "final" unless they sit '
-           'at the true end state (L016). End values: ' + ends + '. '
-           'READ THE MIDDLE PANEL BEFORE THE LEFT ONE: the full-band L2 is a '
-           'sum over rings, so it is set by whichever band is worst, not by '
-           'whichever band matters. Each band curve carries its share of the '
-           'enstrophy in its legend entry, so a large error in a band holding '
-           'a fraction of a percent is never mistaken for a large error in '
-           'the flow (L005: a band number is not read without its share).')
+           '. ' + S.ND_STATEMENT +
+           ' One SUBPLOT per model; within a panel, one curve per ENSEMBLE '
+           'MEMBER (Sanaa, 2026-08-06). Members overlaid: '
+           + ', '.join(_members(case)) + '. The vertical red lines are the '
+           'decorrelation times 1/sigma_c, drawn as REFERENCE LINES from '
+           'the pinned rates in docs/PAPER_NUMBERS.md (CONVENTIONS section '
+           '7) -- never fitted here. [KSVM24] plot normalised L2(t) against '
+           'truth with the training extent marked; the twin curves are OUR '
+           'addition -- the same solver restarted from an O(1e-8) '
+           'perturbation, so they bound how much divergence is intrinsic. '
+           'Values quoted at the last row are labelled with their step, '
+           'never called "final" unless they sit at the true end state '
+           '(L016). End values: ' + ends + '. '
+           + ('The band decomposition is drawn as the thin curves: the '
+              'full-band L2 is a sum over rings, so it is set by whichever '
+              'band is worst, not by whichever band matters, and each band '
+              'carries its share of the enstrophy in its legend entry '
+              '(L005: a band number is not read without its share).'
+              if len(_members(case)) <= 1 else
+              'The band decomposition is OMITTED on a multi-member render: '
+              'four bands per member per panel is unreadable, and the '
+              'single-member render carries it. This is a drawing choice, '
+              'not a missing measurement -- the columns are in the run.'))
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=False)   # time-resolved, not an average
 
@@ -190,7 +236,7 @@ def _fig_C2_velocity(case, outdir, name, vp):
         if d.size:
             picks.append(int(np.argmin(d)))
     picks = sorted(set(picks))
-    chans = [('u', r"$u$"), ('v', r"$v$")]
+    chans = [('u', r"$\bar u^{*}$"), ('v', r"$\bar v^{*}$")]
     fig, axs = plt.subplots(len(picks), len(chans),
                             figsize=(7.2 * len(chans), 2.6 * len(picks)),
                             sharex=True, squeeze=False)
@@ -204,10 +250,13 @@ def _fig_C2_velocity(case, outdir, name, vp):
                 key = f'{tag}_{ch}'
                 if key not in vp:
                     continue
-                y = np.asarray(vp[key], dtype=float)[:, ip]
+                # H2: probe velocity is TOTAL, so u* = u/U with no offset;
+                # nd_u would add the free stream a second time.
+                y = np.asarray(vp[key], dtype=float)[:, ip] / S.U_ref(case)
                 g, _ = S.guard(y)                      # L016
-                ax.plot(t, g, label=(S.label_for('truth') if tag == 'truth'
-                                     else S.label_for('raw')), **style)
+                ax.plot(S.tau(case, t), g,
+                        label=(S.label_for('truth') if tag == 'truth'
+                               else S.label_for('raw')), **style)
             ax.grid(alpha=0.25, lw=0.5)
             if i == 0:
                 ax.set_title(tex, fontsize=10)
@@ -216,9 +265,9 @@ def _fig_C2_velocity(case, outdir, name, vp):
                               f'$(y-y_c)/D$={yD[ip]:.1f}', fontsize=8.5)
     axs[0][0].legend(fontsize=8)
     for j in range(len(chans)):
-        axs[-1][j].set_xlabel('$t$')
+        axs[-1][j].set_xlabel(S.tau_label(case))
     fig.suptitle('C2  velocity probe time series', y=0.995)
-    fig.tight_layout(rect=(0, 0.08, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.02, 1, 0.965))
     ntab = len(vp['table'])
     cap = (S.population(f'{ntab} fixed probes, each ASSERTED inside the '
                         'valid mask at record time; any requested probe '
@@ -277,12 +326,13 @@ def fig_C2(case, outdir):
         for a in arms:
             sc = np.asarray(case.arms[a].pi['scal'], dtype=float)
             pr = np.asarray(case.arms[a].pi['probes'], dtype=float)
-            g, _ = S.guard(pr[:, ip])
-            ax.plot(sc[:, 0], g, color=S.PALETTE.get(a, 'gray'), lw=0.8,
+            g, _ = S.guard(S.nd_pi(case, pr[:, ip]))
+            ax.plot(S.tau(case, sc[:, 0]), g,
+                    color=S.PALETTE.get(a, 'gray'), lw=0.8,
                     label=S.label_for(a))
         xo = (ix[ip] + 0.5) * case.dx
         yo = (iy[ip] + 0.5) * case.dy
-        ax.set_ylabel(r'$\Pi$')
+        ax.set_ylabel(S.sym('Pi_star'))
         ax.set_title(f'{REG.get(int(reg[ip]), reg[ip])}  --  probe at '
                      f'$(x - x_c)/D$ = {(xo - case.x_c) / case.D:.2f}, '
                      f'$(y - y_c)/D$ = {(yo - case.y_c) / case.D:.2f}',
@@ -290,10 +340,10 @@ def fig_C2(case, outdir):
         ax.grid(alpha=0.25, lw=0.5)
         ax.axhline(0.0, color='0.6', lw=0.7)
     axs[0].legend(fontsize=8, ncol=len(arms))
-    axs[-1].set_xlabel('$t$')
+    axs[-1].set_xlabel(S.tau_label(case))
     fig.suptitle('C2  single-probe time series  -- REDUCED VARIANT '
                  r'(injected $\Pi$, not $u$)', y=0.995)
-    fig.tight_layout(rect=(0, 0.09, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.02, 1, 0.965))
     cap = ('REDUCED VARIANT. ' +
            S.population('probes are placed only on (region & valid) pixels, '
                         '8 per region, at fixed indices for the whole run') +
@@ -330,11 +380,9 @@ def fig_C3(case, outdir):
             'protocol 3.3, bullet 3')
     arms = _tracked(case)
     tw = _twins(case)
-    bands = [('k25', r'$k \leq 25$'), ('k50', r'$k \leq 50$'),
-             ('k100', r'$k \leq 100$'), ('k100_240', r'$100 < k \leq 240$'),
-             ('k240_nyq', r'$240 < k \leq k_{\rm Nyq}$')]
-    bands = [(b, tex) for b, tex in bands
-             if f'corr_{b}' in case.arms[arms[0]].prog]
+    # CONVENTIONS section 1: PHYSICAL wavenumber in every band label.
+    bands = [(k, tex) for k, tex, _l, _h in PO._band_table(case)
+             if k != 'ratio' and f'corr_{k}' in case.arms[arms[0]].prog]
     fig, axs = plt.subplots(2, 3, figsize=(16.0, 8.0))
     ax = axs[0, 0]
     for a in arms:
@@ -383,10 +431,10 @@ def fig_C3(case, outdir):
         slot.set_ylabel('corr')
         slot.grid(alpha=0.25, lw=0.5)
     for a_ in axs.ravel():
-        a_.set_xlabel(r'$(t - t_0) \, / \, T_{\rm shed}$')
+        a_.set_xlabel(S.tau_label(case))
     fig.suptitle('Correlation with fDNS: full band, anomaly and '
                  'band-resolved', y=0.995)
-    fig.tight_layout(rect=(0, 0.155, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.02, 1, 0.965))
     cap = (S.population('valid-masked; band metrics are computed on '
                         'valid-zeroed fields by the run\'s own metrics '
                         'module') + '. ' + S.WINDOWING +
@@ -396,7 +444,9 @@ def fig_C3(case, outdir):
            'graded statement. The band-fraction in each title is the share '
            'of enstrophy the band carries, so a correlation in a band '
            'holding a negligible share is not over-read. Band boundaries are '
-           'RING INDICES, the run\'s own convention.')
+           'quoted in PHYSICAL wavenumber (CONVENTIONS section 1); the '
+           "stored column names carry the run's ring indices, converted "
+           'once and never shown.')
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=False)   # time-resolved, not an average
 
@@ -413,8 +463,8 @@ def fig_C4(case, outdir):
         except KeyError:
             continue
         st = S.style_for(a)
-        axs[0].plot(t, cd, **st)
-        axs[1].plot(t, cl, **st)
+        axs[0].plot(S.tau(case, t), cd, **st)
+        axs[1].plot(S.tau(case, t), cl, **st)
         fs = PO.force_stats(case, a)
         sel = (t - t[0]) >= 0.1
         cls = cl[sel]
@@ -437,12 +487,12 @@ def fig_C4(case, outdir):
                      fontsize=9.5)
     for i, ax in enumerate(axs):
         ax.grid(alpha=0.25, lw=0.5)
-        ax.set_xlabel('$t$' if i < 2 else '$f$')
-    axs[0].axvspan(axs[0].get_xlim()[0],
-                   axs[0].get_xlim()[0], color='none')
+        ax.set_xlabel(S.tau_label(case) if i < 2 else '$f$')
     t0 = case.forces(arms[0])[0][0]
+    T = S.T_shed(case)
+    w = 0.1 / T if np.isfinite(T) else 0.1
     for ax in axs[:2]:
-        ax.axvspan(t0, t0 + 0.1, color='0.88', zorder=0)
+        ax.axvspan(0.0, w, color='0.88', zorder=0)
     axs[0].legend(handles=S.legend_handles(arms), fontsize=8, ncol=2)
     for a, fs in rows:
         axs[2].plot([], [], **S.style_for(a),
@@ -454,7 +504,7 @@ def fig_C4(case, outdir):
     axs[2].legend(fontsize=7.4)
     fig.suptitle('C4  force traces and Strouhal (appendix / diagnostic)',
                  y=0.99)
-    fig.tight_layout(rect=(0, 0.24, 1, 0.94))
+    fig.tight_layout(rect=(0, 0.03, 1, 0.94))
     cap = (S.population('Brinkman penalisation integral over the obstacle '
                         'ring; the TRUTH force is the FINE-grid integral -- '
                         'the coarse-chi integral on a filtered field is not '

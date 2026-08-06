@@ -28,7 +28,23 @@ import matplotlib.pyplot as plt
 import pp_style as S
 
 STATIONS_NEAR = (1.06, 1.54, 2.02)          # [KPC24] verbatim
-STATIONS_FAR = (3.0, 5.0, 8.0)              # our far-wake extension
+# RETIRED as a default (Sanaa, 2026-08-06, B2-B5): "the x/D ratios must match
+# the ones in the paper references".  3/5/8 were OUR far-wake extension, not a
+# reference set, and mixing them into the profile rows made a six-panel figure
+# whose first three panels were citable and whose last three were not.  The
+# extension is still reachable, per member, through --stations.
+STATIONS_FAR = (3.0, 5.0, 8.0)
+
+
+def _stations(case):
+    """The wake stations for the profile figures.
+
+    H1: read from the run / the command line, defaulting to the REFERENCE
+    stations x/D = 1.06, 1.54, 2.02 ([KPC24], descended from Parnaudeau et
+    al. 2008) -- the same set the a-priori battery uses, so an A-figure and
+    a B-figure at 'station 2' mean the same cut for any member."""
+    st = (case.meta or {}).get('station_xD')
+    return tuple(float(s) for s in st) if st else STATIONS_NEAR
 
 
 def _prov(case):
@@ -447,9 +463,9 @@ def _profile_row(case, outdir, name, title, quantity, tex, stations,
     axs[0].set_ylabel(r'$(y - y_c)/D$')
     fig.legend(handles=S.legend_handles(arms, profile=True),
                loc='lower center', ncol=min(len(arms), 6),
-               bbox_to_anchor=(0.5, 0.085))
+               bbox_to_anchor=(0.5, 0.02))
     fig.suptitle(title, y=0.98)
-    fig.tight_layout(rect=(0, 0.235, 1, 0.945))
+    fig.tight_layout(rect=(0, 0.10, 1, 0.945))
     cap = (S.population(_valid_pop_text(case)) +
            '; grey bands mark transverse segments of the station column that '
            'lie outside the valid population. Symbols per protocol 3.0 '
@@ -462,25 +478,31 @@ def _profile_row(case, outdir, name, title, quantity, tex, stations,
 
 
 def fig_B2(case, outdir):
+    # H2: u* = u/U (+1 where the rig stores the rotational part), so the
+    # free stream sits at 1 on every member regardless of its U(t).
     return _profile_row(
         case, outdir, 'B2_mean_streamwise_velocity_profiles',
         'B2  mean streamwise velocity profiles',
-        lambda a, ix: case.mean_field(a, 'u')[:, ix],
-        r'$\langle u \rangle$', STATIONS_NEAR + STATIONS_FAR,
-        extra_caption='Stations 1.06/1.54/2.02 are [KPC24] verbatim; '
-                      '3/5/8 are our far-wake extension.')
+        lambda a, ix: S.nd_u(case, case.mean_field(a, 'u')[:, ix]),
+        r'$\langle \bar u^{*} \rangle$', _stations(case),
+        extra_caption='Stations are the reference set x/D = 1.06, 1.54, '
+                      '2.02 ([KPC24], after Parnaudeau et al. 2008).')
 
 
 def fig_B3(case, outdir):
+    # the rms is a FLUCTUATION: adding a uniform free stream shifts the mean
+    # and not the fluctuation, so it is scaled by U alone (no +1).
     return _profile_row(
         case, outdir, 'B3_rms_velocity_profiles',
         'B3  rms streamwise velocity fluctuation profiles',
-        lambda a, ix: case.rms_field(a, 'u')[:, ix],
-        r"$u_{rms}$", STATIONS_NEAR + STATIONS_FAR,
+        lambda a, ix: case.rms_field(a, 'u')[:, ix] / S.U_ref(case),
+        r"$\bar u^{*}_{rms}$", _stations(case),
         extra_caption=r'$u_{rms} = \sqrt{\langle u^2\rangle - '
                       r'\langle u\rangle^2}$ from the stored first and '
                       'second moments, clipped at zero (producer '
-                      'convention).')
+                      'convention); scaled by U, with no free-stream '
+                      'offset, because a uniform free stream shifts the '
+                      'mean and not the fluctuation.')
 
 
 def fig_B4(case, outdir):
@@ -489,12 +511,13 @@ def fig_B4(case, outdir):
     the third panel says so instead of showing something else."""
     name = 'B4_reynolds_stress_profiles'
     arms = _arms(case)
-    sts = STATIONS_NEAR
+    sts = _stations(case)
+    U2 = S.U_ref(case) ** 2                 # H2: stresses go as U^2
     fig, axs = plt.subplots(3, len(sts), figsize=(3.5 * len(sts), 10.2),
-                            sharey=True)
-    rows = [("uu", r"$\langle u'u' \rangle$", 'u'),
-            ("vv", r"$\langle v'v' \rangle$", 'v'),
-            ("uv", r"$\langle u'v' \rangle$", None)]
+                            sharey=True, squeeze=False)
+    rows = [("uu", r"$\langle u'u' \rangle / U^{2}$", 'u'),
+            ("vv", r"$\langle v'v' \rangle / U^{2}$", 'v'),
+            ("uv", r"$\langle u'v' \rangle / U^{2}$", None)]
     for i, (key, tex, q) in enumerate(rows):
         for j, sD in enumerate(sts):
             ax = axs[i, j]
@@ -509,7 +532,7 @@ def fig_B4(case, outdir):
                     uv = case.reynolds_stress(a, 'uv')
                     if uv is None:
                         continue
-                    _profile(ax, uv[:, ix], case.y_over_D, a)
+                    _profile(ax, uv[:, ix] / U2, case.y_over_D, a)
                     got = True
                 if got:
                     _shade_invalid(ax, case, ix)
@@ -528,7 +551,7 @@ def fig_B4(case, outdir):
             else:
                 _shade_invalid(ax, case, ix)
                 for a in arms:
-                    _profile(ax, case.var_field(a, q)[:, ix],
+                    _profile(ax, case.var_field(a, q)[:, ix] / U2,
                              case.y_over_D, a)
                 ax.grid(alpha=0.25, lw=0.5)
             if i == 0:
@@ -539,8 +562,9 @@ def fig_B4(case, outdir):
                 ax.set_ylabel(r'$(y - y_c)/D$')
     axs[0, 0].legend(loc='upper left')
     fig.suptitle('B4  resolved Reynolds-stress profiles', y=0.99)
-    fig.tight_layout(rect=(0, 0.10, 1, 0.965))
-    cap = (S.population(_valid_pop_text(case)) + '. ' + _avg_note(case) +
+    fig.tight_layout(rect=(0, 0.02, 1, 0.965))
+    cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
+           + _avg_note(case) +
            ". 2D NOTE, stated rather than silently omitted: this flow has no "
            "spanwise direction, so there is no w component and no "
            r"$\langle w'w' \rangle$ / $\langle u'w' \rangle$ counterpart to "
@@ -561,13 +585,14 @@ def fig_B4(case, outdir):
 def fig_B5(case, outdir):
     name = 'B5_scatter_time_averaged_fields'
     arms = _arms(case, include_truth=False)
-    quants = [('u', r'$\langle u \rangle$', 'mean'),
-              ('v', r'$\langle v \rangle$', 'mean'),
-              ('u', r"$\tau^R_{11} = \langle u'u' \rangle$", 'var'),
-              ('v', r"$\tau^R_{22} = \langle v'v' \rangle$", 'var'),
+    U = S.U_ref(case)
+    quants = [('u', r'$\langle \bar u^{*} \rangle$', 'mean'),
+              ('v', r'$\langle \bar v^{*} \rangle$', 'mean'),
+              ('u', r"$\tau^R_{11} / U^{2}$", 'var'),
+              ('v', r"$\tau^R_{22} / U^{2}$", 'var'),
               # cross moment when the run HAS it (metric v4+), gap only
               # when it genuinely does not -- asked of the Case, never assumed
-              ('uv', r"$\tau^R_{12} = \langle u'v' \rangle$",
+              ('uv', r"$\tau^R_{12} / U^{2}$",
                'cross' if case.reynolds_stress('truth', 'uv') is not None
                else 'gap')]
     m = case.valid if case.valid is not None else np.ones((case.Nc, case.Nc),
@@ -584,9 +609,16 @@ def fig_B5(case, outdir):
             ax.set_xticks([]); ax.set_yticks([])
             ax.set_title(tex, fontsize=9.5)
             continue
-        get = (case.mean_field if kind == 'mean' else
-               case.var_field if kind == 'var' else
-               (lambda arm, _q: case.reynolds_stress(arm, 'uv')))
+        # H2: both axes of a 1:1 plot must be in the SAME non-dimensional
+        # units, so the scaling is applied inside the getter -- once, for
+        # truth and model alike.
+        if kind == 'mean':
+            get = (lambda arm, qq: S.nd_u(case, case.mean_field(arm, qq))
+                   if qq == 'u' else case.mean_field(arm, qq) / U)
+        elif kind == 'var':
+            get = lambda arm, qq: case.var_field(arm, qq) / U ** 2
+        else:
+            get = lambda arm, _q: case.reynolds_stress(arm, 'uv') / U ** 2
         xt = get('truth', q)[m]
         lo = float(np.nanmin(xt)); hi = float(np.nanmax(xt))
         pad = 0.05 * (hi - lo + 1e-12)
@@ -600,16 +632,17 @@ def fig_B5(case, outdir):
         ax.set_xlabel(S.label_for('truth'))
         ax.set_title(tex, fontsize=9.5)
         ax.grid(alpha=0.25, lw=0.5)
-    axs[0].set_ylabel('model (LES)')
+    axs[0].set_ylabel('model')
     h = [plt.Line2D([], [], marker='o', ls='none', ms=4,
-                    color=S.PALETTE.get(a, 'tab:gray'), label=S.label_for(a))
-         for a in arms]
+                    color=S.PALETTE.get(a, 'tab:gray'),
+                    label=S.model_panel_label(a)) for a in arms]
     fig.legend(handles=h, loc='lower center', ncol=len(arms),
                bbox_to_anchor=(0.5, 0.005))
     # G1 (no code) + G3 (the truth is 'fDNS', never also 'filtered truth')
-    fig.suptitle('Time-averaged fields, model vs fDNS', y=0.99)
-    fig.tight_layout(rect=(0, 0.26, 1, 0.94))
-    cap = (S.population(_valid_pop_text(case)) + '. ' + _avg_note(case) +
+    fig.suptitle('Time-averaged fields, model against fDNS', y=0.99)
+    fig.tight_layout(rect=(0, 0.13, 1, 0.94))
+    cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
+           + _avg_note(case) +
            '. [SM23] figs 2-3 convention verbatim: one panel per quantity, '
            'black 1:1 line, every grid point of the population plotted, '
            'models distinguished by colour, equal aspect so the 1:1 line is '
@@ -620,47 +653,68 @@ def fig_B5(case, outdir):
 # ==========================================================================
 def fig_B6(case, outdir):
     name = 'B6_l1_error_maps'
-    arms = _arms(case, include_truth=False)
+    # H5: one SUBPLOT per model, labelled 'm: <model name>'.
+    arms = S.panel_models(
+        [a for a in case.arms if case.arms[a].stats], include_truth=False)
     m = case.valid if case.valid is not None else np.ones((case.Nc, case.Nc),
                                                           bool)
-    U_prod, _, _, _ = free_stream(case)
-    ut = case.mean_field('truth', 'u')
+    ut = S.nd_u(case, case.mean_field('truth', 'u'))
     ext = case.extent()
-    errs = {a: np.abs(case.mean_field(a, 'u') - ut) for a in arms}
+    errs = {a: np.abs(S.nd_u(case, case.mean_field(a, 'u')) - ut)
+            for a in arms}
     vmax = max(float(np.percentile(errs[a][m], 99.5)) for a in arms)
-    fig, axs = plt.subplots(1, len(arms), figsize=(4.4 * len(arms), 3.1),
-                            sharey=True)
-    axs = np.atleast_1d(axs)
+    # the domains are isotropic squares (project rule), and the map now
+    # covers the WHOLE domain, so the panel box is square too -- a wide box
+    # around a square image is where the old layout's white gutters came
+    # from, and they made three panels look like six.
+    fig, axs = plt.subplots(1, len(arms), figsize=(3.9 * len(arms), 4.3),
+                            sharey=True, squeeze=False)
+    axs = axs[0]
     for ax, a in zip(axs, arms):
-        E = np.where(m, errs[a], np.nan)
-        im = S.show_field(ax, E, extent=ext, signed=False,
+        # SPONGES INCLUDED (Sanaa, 2026-08-06): the map is drawn over the
+        # WHOLE domain, uncropped and unblanked, so the upstream cut and the
+        # outflow sponge are visible rather than silently absent -- a reader
+        # could not previously tell that a third of the domain had been
+        # removed from the picture. The valid population still governs the
+        # NUMBER, and its boundary is drawn so the two are never confused.
+        im = S.show_field(ax, errs[a], extent=ext, signed=False,
                           vlim=(0.0, vmax), cmap=S.CMAP_MAG)
+        if case.valid is not None and not case.valid.all():
+            ax.contour(np.linspace(ext[0], ext[1], case.Nc),
+                       np.linspace(ext[2], ext[3], case.Nc),
+                       case.valid.astype(float), levels=[0.5],
+                       colors='#1f78b4', linewidths=0.9, linestyles='--')
         S.draw_obstacle(ax, case.chi, ext, color='k')
-        L1 = float(np.mean(errs[a][m]) / abs(U_prod))
-        ax.set_title(f'{S.label_for(a)}\n' + r'$\ell_1$ = ' +
-                     f'{S.fmt(L1, ".4f")}' + r' $\times\,U_\infty$',
+        L1 = float(np.mean(errs[a][m]))
+        ax.set_title(S.model_panel_label(a) + '\n'
+                     + r'$\mathcal{E}_1 = $ ' + S.fmt(L1, '.4f'),
                      fontsize=9.5)
         ax.set_xlabel(r'$(x - x_c)/D$')
-        ax.set_xlim(-2.5, 10.5)
-        ax.set_ylim(-3.2, 3.2)
     axs[0].set_ylabel(r'$(y - y_c)/D$')
-    cb = fig.colorbar(im, ax=list(axs), fraction=0.022, pad=0.012)
-    cb.set_label(r'$|\langle u\rangle_{\rm LES} - \langle u\rangle_{\rm truth}|$')
-    fig.suptitle(r'B6  $\ell_1$ error maps of the time-averaged streamwise '
-                 'velocity', y=0.995)
-    fig.subplots_adjust(bottom=0.40, top=0.80)
-    cap = (S.population(_valid_pop_text(case)) + '. ' + _avg_note(case) +
-           '; pixels outside the population are left blank (white), never '
-           'painted with a colour that would read as a value. Sequential '
+    S.colorbar_same_size(
+        fig, axs[-1], im,
+        r'$|\bar u^{*}_m - \bar u^{*}_{\mathrm{fDNS}}|$')
+    # Sanaa 2026-08-06 (B6): the mathematical expression of the error IS the
+    # title, and it is written with u_m because the panels are a group of
+    # models, not one named model.
+    fig.suptitle(r'$\mathcal{E}_1 = \langle\, |\bar u^{*}_m - '
+                 r'\bar u^{*}_{\mathrm{fDNS}}|\, \rangle$', y=0.995)
+    fig.tight_layout(rect=(0, 0.07, 1, 0.90))
+    cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
+           + _avg_note(case) +
+           '. THE MAP COVERS THE WHOLE DOMAIN, sponges and upstream cut '
+           'included (Sanaa, 2026-08-06); the dashed line is the boundary of '
+           'the valid population, and only pixels inside it enter the '
+           'integrated number. Sequential '
            f"colormap ('{S.CMAP_MAG}') because the mapped quantity is a "
            f'MAGNITUDE ([SM23] convention); the project default seismic is '
            f'reserved for SIGNED fields (figure B9). Common colour range '
            f'0 to {vmax:.4g}, shared across panels so they are comparable. '
-           'The integrated number in each title is the mean of '
-           '|mean-u(LES) minus mean-u(truth)| over the valid population, '
-           'divided by |U_inf| -- the one-number-per-model summary [SM23] '
-           'pairs with the map. '
-           'Aspect ratio preserved (equal), never stretched.')
+           'The number in each panel title is the mean of the plotted '
+           'magnitude over the valid population -- the one-number-per-model '
+           'summary [SM23] pairs with the map. Aspect ratio preserved '
+           '(equal), never stretched; the colourbar is the same physical '
+           'size as its panel.')
     return S.save(fig, outdir, name, case, cap, _prov(case))
 
 
@@ -674,36 +728,38 @@ def fig_B7(case, outdir):
     bands = [(1, 25), (25, 50), (50, 100), (100, 240), (240, kmax + 1)]
     bands = [(lo, hi) for lo, hi in bands if lo < kmax]
     brk = float(case.consistency.get('k_identity_break', np.nan))
-    fig, axs = plt.subplots(2, 3, figsize=(16.0, 8.6),
-                            gridspec_kw={'width_ratios': [1.35, 1.0, 0.9]})
+    # Sanaa 2026-08-06 (B7): the identity-break PLOT is removed, and so is
+    # the on-canvas "E-vs-Z identity fails" annotation. What is left is the
+    # physics: two spectra and their two ratios. The identity residual is a
+    # numerical-method check, not a result; it stays in the recorded
+    # consistency block, where the plumbing lives (G7).
+    fig, axs = plt.subplots(2, 2, figsize=(12.4, 8.2),
+                            gridspec_kw={'width_ratios': [1.35, 1.0]})
+    BAND_STRIPE = dict(color='tab:blue', lw=5.0, alpha=0.35)
     for row, which in enumerate(['E', 'Z']):
         tru = case.shell('truth', which)
-        ax, axr, axc = axs[row]
+        ax, axr = axs[row]
         ax.loglog(k[sel], tru[sel], **S.style_for('truth'))
         for a in arms:
             ax.loglog(k[sel], case.shell(a, which)[sel], **S.style_for(a))
-        for lo, hi in bands:                    # band means as thick steps
+        for lo, hi in bands:
+            # band means as ONE stripe style, so the legend below the plots
+            # can name it in a single entry (Sanaa: "blue stripe = band
+            # mean"). Per-model stripes in per-model colours were what made
+            # the panel unreadable.
             mm = (k >= lo) & (k < hi)
-            ax.hlines(tru[mm].mean(), lo, hi - 1, color='k', lw=3.0,
-                      alpha=0.30)
-            for a in arms:
-                ax.hlines(case.shell(a, which)[mm].mean(), lo, hi - 1,
-                          color=S.PALETTE.get(a, 'gray'), lw=3.0, alpha=0.30)
+            ax.hlines(tru[mm].mean(), lo, hi - 1, **BAND_STRIPE)
         if which == 'E' and np.isfinite(brk):
-            # the band where E(k) stops obeying Z = k^2 E is shaded on BOTH
-            # the spectrum and its ratio panel, so no reader takes a level or
-            # a ratio from there without seeing the caveat
+            # the band where the reported E(k) rests on a windowed velocity
+            # transform is still SHADED -- the caveat has to survive
+            # somewhere a reader can see it -- but it is no longer captioned
+            # on the canvas.
             for _a in (ax, axr):
                 _a.axvspan(brk, kmax, color='#f3e2c0', alpha=0.55, zorder=0)
-            ax.text(brk * 1.06, ax.get_ylim()[1],
-                    f'  E-vs-Z identity fails above k = {brk:.0f}',
-                    fontsize=7.4, color='#7a5c00', va='top')
         ax.set_ylabel(rf'${which}(k)$')
         ax.grid(alpha=0.25, lw=0.5, which='both')
         ax.set_title((r'rotational $E(k)$' if which == 'E'
-                      else r'$Z(k)$')
-                     + ', time mean (thick steps = band means)',
-                     fontsize=9.3)
+                      else r'$Z(k)$') + ', time mean', fontsize=9.3)
         if row == 0:
             ax.legend(handles=S.legend_handles(['truth'] + arms), ncol=2,
                       fontsize=8)
@@ -713,77 +769,17 @@ def fig_B7(case, outdir):
         axr.axhline(1.0, color='k', lw=0.9, ls='--')
         axr.set_ylim(0, 2)
         axr.grid(alpha=0.25, lw=0.5, which='both')
-        axr.set_ylabel('ratio to truth')
-        axr.set_title(f'{which}(k) / {which}(k)$_{{\\rm truth}}$',
+        axr.set_ylabel('ratio to fDNS')
+        axr.set_title(f'{which}(k) / {which}(k)$_{{\\rm fDNS}}$',
                       fontsize=9.3)
         if row == 1:
             ax.set_xlabel(S.kphys_label(case.L_dom))
             axr.set_xlabel(S.kphys_label(case.L_dom))
-        # ---- consistency panel (L003) ----
-        if which == 'Z':
-            r = case.consistency.get('Zoverk2E_curve')
-            r = (np.asarray(r, dtype=float) if r is not None
-                 else np.full(len(k), np.nan))
-            if r.ndim == 0 or r.size < len(k):
-                r = np.full(len(k), np.nan)
-            axc.semilogx(k[sel], r[sel], '-', color='k', lw=1.1,
-                         label='sharp valid window (diagnostic)')
-            # the apodized companion, where the run recorded it: the fix
-            # and the artifact on one axis (E(k) ruling item 3)
-            r_ap, kb_ap = case.identity_residual('truth', apodized=True)
-            if r_ap is not None and np.size(r_ap) >= len(k):
-                axc.semilogx(k[sel], np.asarray(r_ap)[:len(k)][sel], '-',
-                             color='tab:green', lw=1.1,
-                             label='Hann-apodized window (fix)')
-            axc.axhspan(0.80, 1.25, color='tab:red', alpha=0.07)
-            axc.axhline(1.0, color='tab:red', ls='--', lw=1.0)
-            axc.legend(fontsize=7.0, loc='lower left')
-            if np.isfinite(brk):
-                axc.axvline(brk, color='tab:orange', lw=1.2)
-                axc.text(brk * 1.05, 0.55, f'  identity breaks\n  at k = '
-                         f'{brk:.0f}', fontsize=7.6, color='tab:orange')
-            axc.set_ylim(0, 1.35)
-            axc.set_xlabel(S.kphys_label(case.L_dom))
-            axc.set_ylabel(r'$Z(k) \, / \, (k_{\rm phys}^2 E(k))$')
-            axc.set_title('E-vs-Z identity: holds at low k, breaks above',
-                          fontsize=9.3)
-            axc.grid(alpha=0.25, lw=0.5, which='both')
-        else:
-            axc.axis('off')
-            c = case.consistency
-            txt = ['CONSISTENCY CHECK', '']
-            if 'parseval_Z' in c:
-                lhs, rhs, rel = c['parseval_Z']
-                txt += [r"Parseval, $\sum_k Z(k)$ against "
-                        r"$\frac{1}{2}\langle\bar\omega^2\rangle$:",
-                        f'  spectral side  = {lhs:.10f}',
-                        f'  physical side  = {rhs:.10f}',
-                        f'  relative diff. = {rel:.2e}', '']
-            if 'Zoverk2E_lowk' in c:
-                med, lo, hi = c['Zoverk2E_lowk']
-                txt += [r'$Z(k) = k^2 E(k)$, rings 5-30:',
-                        f'  median {med:.4f}, range [{lo:.4f}, {hi:.4f}]',
-                        f"  identity departs above $k$ = "
-                        f"{S.fmt(c.get('k_identity_break'), '.0f')}", '',
-                        'RESOLVED -- not an open item: the departure is',
-                        'the sharp window acting on the velocity',
-                        r'transform, and it is $E$\'s alone ($Z$ stays',
-                        r'0.88-1.17, $E$ inflated x2.5 at $k = 80$ to',
-                        r'x17 at $k_{\mathrm{Nyq}}$). The reported',
-                        r'$E(k)$ is $Z(k)/k^2$.',
-                        '']
-            # Mask-provenance counts and accumulator agreements are
-            # plumbing, not physics: G6 keeps them off the canvas. They are
-            # printed at render time and recorded in the manifest.
-            # The E(k) ruling made this block ~18 lines longer, which
-            # overflowed the axis and collided with the identity panel's
-            # title below. Shrink and clip to the axis so a future text
-            # addition cannot silently overwrite a neighbouring panel.
-            axc.text(0.0, 1.0, '\n'.join(txt), fontsize=6.5, va='top',
-                     family='monospace', transform=axc.transAxes,
-                     clip_on=True)
+    # the ONE legend Sanaa allowed under the plots
+    fig.legend(handles=[plt.Line2D([], [], label='band mean', **BAND_STRIPE)],
+               loc='lower center', bbox_to_anchor=(0.5, 0.005), ncol=1)
     fig.suptitle('B7  a-posteriori energy and enstrophy spectra', y=0.995)
-    fig.tight_layout(rect=(0, 0.20, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.055, 1, 0.965))
     cap = (S.population('VALID-masked -- the accumulator multiplies each '
                         'field by the validity mask BEFORE the FFT') + '. '
            + _avg_note(case) + ' '
@@ -806,8 +802,23 @@ def fig_B7(case, outdir):
            'levels and ratios inside the shading are therefore NOT read as '
            'physics: the reported energy spectrum is Z(k)/k_phys^2, and the '
            'raw velocity E(k) is a diagnostic channel only. Z(k) is '
-           'confirmed independently by the exact Parseval check at top '
-           'right, and is the spectrum to quote.')
+           'confirmed independently by the Parseval check recorded below, '
+           'and is the spectrum to quote.')
+    # The consistency numbers that used to occupy the third column are
+    # RECORDED here, not lost: the identity residual is a check on the
+    # numerical method, and G7 puts checks in the companion records.
+    c = case.consistency
+    if 'parseval_Z' in c:
+        lhs, rhs, rel = c['parseval_Z']
+        cap += (f' CONSISTENCY (L003): Parseval on the enstrophy shells, '
+                f'spectral side {lhs:.10f} against physical side {rhs:.10f}, '
+                f'relative difference {rel:.2e}.')
+    if 'Zoverk2E_lowk' in c:
+        med, lo, hi = c['Zoverk2E_lowk']
+        cap += (f' Z = k_phys^2 E over rings 5-30: median {med:.4f}, range '
+                f'[{lo:.4f}, {hi:.4f}]; the identity departs above k = '
+                f"{S.fmt(c.get('k_identity_break'), '.0f')}, which is the "
+                f'shaded band on the energy row.')
     return S.save(fig, outdir, name, case, cap, _prov(case))
 
 
@@ -829,17 +840,18 @@ def fig_B8(case, outdir):
     lines = []
     for a, pi in have.items():
         sc = np.asarray(pi['scal'], dtype=float)
-        t = sc[:, 0]
-        for j, (col, tex) in enumerate([
-                (1, r'$\Pi_{rms}$'),
-                (2, r'$\langle \omega\,\Pi \rangle$  '
-                    '(enstrophy injection rate)'),
-                (3, r'$\langle -\psi\,\Pi \rangle$  '
-                    '(energy injection rate)')]):
-            g, nbad = S.guard(sc[:, col])
+        t = S.tau(case, sc[:, 0])
+        # H2/H3: non-dimensional, and no overbar on Pi.
+        for j, (col, tex, nd) in enumerate([
+                (1, r'$\Pi^{*}_{rms}$', lambda q: S.nd_pi(case, q)),
+                (2, r'$\langle \bar\omega^{*},\, \Pi^{*} \rangle$',
+                 lambda q: S.nd_omPi(case, q)),
+                (3, r'$-\langle \bar\psi^{*},\, \Pi^{*} \rangle$',
+                 lambda q: S.nd_negpsiPi(case, q))]):
+            g, nbad = S.guard(nd(sc[:, col]))
             axs[j].plot(t, g, color=S.PALETTE.get(a, 'gray'), lw=0.9,
                         label=S.label_for(a))
-            axs[j].set_xlabel('$t$'); axs[j].set_ylabel(tex)
+            axs[j].set_xlabel(S.tau_label(case)); axs[j].set_ylabel(tex)
             if nbad:
                 lines.append(f'{a}/{tex}: {nbad} non-finite rows masked')
         # cumulative energy injection -> the open-loop budget certificate
@@ -850,7 +862,7 @@ def fig_B8(case, outdir):
         ax.grid(alpha=0.25, lw=0.5); ax.legend(fontsize=8)
         ax.axhline(0.0, color='0.6', lw=0.7)
     fig.suptitle('B8  realised SGS transfer budget (a posteriori)', y=0.99)
-    fig.tight_layout(rect=(0, 0.22, 1, 0.94))
+    fig.tight_layout(rect=(0, 0.03, 1, 0.94))
     cap = (S.population('valid-pixel means (the accumulator restricts these '
                         'scalars to the valid mask)') +
            '. Recorded EVERY step, unlike the tracking metrics. [PC21] uses '
@@ -866,67 +878,110 @@ def fig_B8(case, outdir):
 
 
 # ==========================================================================
+def _snapshot_time(case, inst):
+    """The instant the snapshot panels are drawn at, on the figure's own
+    non-dimensional time axis.
+
+    WHAT "MATCHED" MEANS HERE, since B9's title used to assert it without
+    saying: the rig writes the model field and the filtered-truth field at
+    the SAME solver step of the SAME trajectory, and the step is chosen so
+    that t = t0 + p * T_shed for a pre-registered p (nr_perfect_run.py,
+    snap_phases). So the panels are matched in TIME by construction, which
+    on a single trajectory is the same thing as matched shedding phase --
+    no alignment search is performed and none is needed. Returns None when
+    the run did not record the snapshot time, in which case the title says
+    so rather than printing a phase that was never checked (L014)."""
+    if not inst:
+        return None
+    frames = inst.get('frames') if isinstance(inst, dict) else None
+    t = None
+    if frames:
+        t = frames[-1].get('t')
+    if t is None:
+        return None
+    T = S.T_shed(case)
+    t0 = (case.meta or {}).get('t_start')
+    try:
+        t, t0 = float(t), float(t0)
+    except (TypeError, ValueError):
+        return None
+    return (t - t0) / T if np.isfinite(T) else (t - t0)
+
+
 def fig_B9(case, outdir):
-    """Instantaneous vorticity contours.  When the run stores no snapshots
-    (this is the usual case for a metrics-only rollout) the TIME-MEAN
-    vorticity is shown instead, labelled as such -- the panel layout and the
-    level convention are what this figure is certifying."""
+    """Instantaneous vorticity fields, one panel per model.  When the run
+    stores no snapshots (the usual case for a metrics-only rollout) the
+    TIME-MEAN vorticity is shown instead, labelled as such."""
     name = 'B9_vorticity_fields'
-    arms = _arms(case)
-    inst = getattr(case, 'instantaneous', None)
-    kind = 'instantaneous' if inst else 'time-averaged'
+    # H5: SUBPLOTS over the model set, each labelled 'm: <model name>'.
+    arms = S.panel_models([a for a in case.arms if case.arms[a].stats]
+                          + ['truth'])
+    inst = getattr(case, 'instantaneous', None) or {}
     ext = case.extent()
     m = case.valid if case.valid is not None else np.ones((case.Nc, case.Nc),
                                                           bool)
-    U_prod, _, _, _ = free_stream(case)
-    fields = {}
-    for a in arms:
-        F = inst[a] if inst else case.mean_field(a, 'om')
-        fields[a] = np.where(m, F, np.nan)
-    scale = case.D / abs(U_prod)
+    # A snapshot set that is missing ANY panel is not an instantaneous
+    # comparison: mixing one arm's snapshot with another's time mean would
+    # be a false figure, so it is all or nothing (L010).
+    have_inst = bool(inst) and all(inst.get(a) is not None for a in arms)
+    # H2: omega* = omega D / U, the one convention.
+    fields = {a: S.nd_omega(case, np.where(
+        m, inst[a] if have_inst else case.mean_field(a, 'om'), np.nan))
+        for a in arms}
     vmax = float(np.nanpercentile(np.abs(fields['truth']), 99.0))
-    levels = np.linspace(-vmax * scale, vmax * scale, 13)
-    ncol = 3 if len(arms) > 3 else len(arms)
+    levels = np.linspace(-vmax, vmax, 13)
+    ncol = 2 if len(arms) > 2 else len(arms)
     nrow = int(np.ceil(len(arms) / ncol))
-    fig, axs = plt.subplots(nrow, ncol, figsize=(4.6 * ncol, 2.85 * nrow),
+    fig, axs = plt.subplots(nrow, ncol, figsize=(4.6 * ncol, 4.4 * nrow),
                             sharey=True, sharex=True, squeeze=False)
     axs = axs.ravel()
     for ax, a in zip(axs, arms):
-        im = S.show_field(ax, fields[a] * scale, extent=ext, signed=True,
-                          vlim=(-vmax * scale, vmax * scale))
+        im = S.show_field(ax, fields[a], extent=ext, signed=True,
+                          vlim=(-vmax, vmax))
         S.draw_obstacle(ax, case.chi, ext, color='k')
-        ax.set_title(S.label_for(a), fontsize=9.5)
-        ax.set_xlim(-2.5, 10.5); ax.set_ylim(-3.2, 3.2)
+        ax.set_title(S.model_panel_label(a), fontsize=9.5)
+        # colourbar the same physical size as ITS panel (H5)
+        S.colorbar_same_size(fig, ax, im, S.sym('omega_star'))
     for ax in axs[len(arms):]:
         ax.axis('off')
     for ax in axs[max(0, len(arms) - ncol):len(arms)]:
         ax.set_xlabel(r'$(x - x_c)/D$')
     for r in range(nrow):
         axs[r * ncol].set_ylabel(r'$(y - y_c)/D$')
-    cb = fig.colorbar(im, ax=list(axs), fraction=0.022, pad=0.012)
-    cb.set_label(r'$\omega D / U_\infty$')
-    fig.suptitle(f'B9  {kind} vorticity, matched '
-                 + ('phase' if inst else 'window'), y=0.995)
-    fig.subplots_adjust(bottom=0.26, top=0.86)
-    gapnote = ('' if inst else
+    tau_s = _snapshot_time(case, inst)
+    if have_inst and tau_s is not None:
+        title = (r'Instantaneous vorticity,  $T = %.2f\, T_{\rm shed}$'
+                 % tau_s)
+    elif have_inst:
+        title = 'Instantaneous vorticity'
+    else:
+        title = 'Time-averaged vorticity (no snapshot in this run)'
+    fig.suptitle(title, y=0.995)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+    gapnote = ('' if have_inst else
                ' GAP: this run stores no field snapshots, so the '
-               'INSTANTANEOUS comparison the protocol asks for (matched '
-               'time, or matched phase within a U-window for modulated '
-               'members) cannot be formed; the time-mean is shown in its '
-               'place and is labelled as such in the title. Supplied by '
-               'writing a handful of omega snapshots at matched phase.')
-    cap = (S.population(_valid_pop_text(case)) + '. ' + _avg_note(case) +
-           f'. Signed field, so cmap = seismic centred on zero (project '
-           f'rule), symmetric range '
-           f'{-vmax * scale:.3g} to {vmax * scale:.3g} in units of '
-           r'$\omega D/U_\infty$; equivalent contour levels would be '
+               'INSTANTANEOUS comparison the protocol asks for cannot be '
+               'formed; the time-mean is shown in its place and the title '
+               'says so. Supplied by writing a handful of omega snapshots.')
+    matched = (' The panels are at the SAME instant of the SAME trajectory '
+               '(the rig writes the model and the filtered-truth field at '
+               'one solver step, chosen at a pre-registered fraction of a '
+               'shedding period after the statistics start), which on one '
+               'trajectory is matched shedding phase; no phase-alignment '
+               'search is performed.' if have_inst else '')
+    cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
+           + _avg_note(case) + matched +
+           f' Signed field, so cmap = seismic centred on zero (project '
+           f'rule), symmetric range {-vmax:.3g} to {vmax:.3g} in units of '
+           r'$\omega D/U$; equivalent contour levels would be '
            f'{levels[0]:.2f} to {levels[-1]:.2f} in steps of '
            f'{levels[1] - levels[0]:.2f} ([KPC24] fig 9 states its levels '
            f'explicitly in the caption -- so does this one). Aspect '
-           f'preserved, centred fit.' + gapnote)
+           f'preserved, centred fit; interpolation gaussian; colourbar the '
+           f'same physical size as its panel.' + gapnote)
     # instantaneous fields are not averages; the time-mean fallback is
     return S.save(fig, outdir, name, case, cap, _prov(case),
-                  time_averaged=not inst)
+                  time_averaged=not have_inst)
 
 
 # ==========================================================================
@@ -1002,6 +1057,47 @@ def fig_B10(case, outdir):
 
 
 # ==========================================================================
+BAND_KEYS = ('k25', 'k50', 'k100', 'k100_240', 'k240_nyq')
+
+
+def _band_table(case):
+    """(key, label, k_phys_lo, k_phys_hi) for the run's metric bands.
+
+    CONVENTIONS section 1: band edges are quoted in PHYSICAL wavenumber.
+    The stored column names carry RING INDICES (the legacy scheme the
+    convention explicitly says not to copy forward), so they are converted
+    here, once, and the labels a reader sees are k_phys throughout."""
+    kn = (case.meta.get('band_convention') or {}).get('k_nyq') or case.Nc // 2
+    f = 2.0 * np.pi / float(case.L_dom)
+    spans = {'k25': (0, 25), 'k50': (0, 50), 'k100': (0, 100),
+             'k100_240': (100, 240), 'k240_nyq': (240, float(kn))}
+    out = []
+    for key in BAND_KEYS:
+        lo, hi = spans[key]
+        # The band edges are a FIXED ring scheme; on a coarse grid the upper
+        # ones sit past Nyquist and hold no rings at all. Such a band is
+        # DROPPED rather than labelled with an inverted interval -- printing
+        # "60 < k <= 16" is a false statement about the axis (L014), and it
+        # is exactly what a member with a smaller grid produces.
+        lo, hi = min(float(lo), float(kn)), min(float(hi), float(kn))
+        if hi <= lo:
+            continue
+        lo_p, hi_p = f * lo, f * hi
+        tex = (r'$k_{\mathrm{phys}} \leq %.2f$' % hi_p if lo == 0
+               else r'$%.2f < k_{\mathrm{phys}} \leq %.2f$' % (lo_p, hi_p))
+        out.append((key, tex, lo_p, hi_p))
+    # the past-dealias band: the aliasing control, stored under its own
+    # column name (zb_ratio) rather than a ring range.
+    kd = (case.meta.get('band_convention') or {}).get('k_dealias')
+    try:
+        kd_p = f * float(kd)
+        lbl = r'$k_{\mathrm{phys}} > %.2f$  (past dealias cut)' % kd_p
+    except (TypeError, ValueError):
+        kd_p, lbl = np.nan, 'past dealias cut'
+    out.append(('ratio', lbl, kd_p, f * float(kn)))
+    return out
+
+
 def fig_B11(case, outdir):
     """Stability / clipping / band-budget report.  The band columns of
     progress.csv, read with the L013 leakage control: the none arm's own band
@@ -1028,58 +1124,12 @@ def fig_B11(case, outdir):
     name = 'B11_stability_band_budget_report'
     arms = [a for a in _arms(case, include_truth=False)
             if case.arms[a].prog]
-    bands = ['k25', 'k50', 'k100', 'k100_240', 'k240_nyq']
-    fig, axs = plt.subplots(2, 3, figsize=(16.0, 8.2))
-    ax0 = axs[0, 0]
-    for a in arms:
-        p = case.arms[a].prog
-        g, _ = S.guard(p['zb_ratio'])
-        ax0.semilogy(p['t'], np.abs(g), color=S.PALETTE.get(a, 'gray'),
-                     lw=1.1, label=S.label_for(a))
-    ax0.set_xlabel('$t$'); ax0.set_ylabel(r'$|z_b|$ (past-dealias band)')
-    ax0.set_title('past-dealias band amplitude ratio', fontsize=9.5)
-    ax0.grid(alpha=0.25, lw=0.5); ax0.legend(fontsize=8)
-    for j, b in enumerate(bands[:2]):
-        ax = axs[0, j + 1]
-        for a in arms:
-            p = case.arms[a].prog
-            if f'zb_{b}' not in p:
-                continue
-            g, _ = S.guard(p[f'zb_{b}'])
-            ax.plot(p['t'], g, color=S.PALETTE.get(a, 'gray'), lw=1.0,
-                    label=S.label_for(a))
-        ax.axhline(1.0, color='k', ls='--', lw=0.9)
-        ax.set_xlabel('$t$'); ax.set_ylabel(rf'$z_b$ band {b}')
-        ax.set_title(f'band {b} amplitude ratio to truth', fontsize=9.5)
-        ax.grid(alpha=0.25, lw=0.5)
-    for j, b in enumerate(bands[2:]):
-        ax = axs[1, j]
-        for a in arms:
-            p = case.arms[a].prog
-            if f'zb_{b}' not in p:
-                continue
-            g, _ = S.guard(p[f'zb_{b}'])
-            ax.plot(p['t'], g, color=S.PALETTE.get(a, 'gray'), lw=1.0)
-        ax.axhline(1.0, color='k', ls='--', lw=0.9)
-        ax.set_xlabel('$t$'); ax.set_ylabel(rf'$z_b$ band {b}')
-        ax.set_title(f'band {b} amplitude ratio to truth', fontsize=9.5)
-        ax.grid(alpha=0.25, lw=0.5)
-    # verdict table
-    axv = axs[1, 2]; axv.axis('off')
-    rows = []
-    for a in arms:
-        p = case.arms[a].prog
-        nonfin = sum(int((~np.isfinite(v)).sum()) for k, v in p.items()
-                     if isinstance(v, np.ndarray) and v.dtype.kind == 'f')
-        zb = p.get('zb_ratio')
-        gz, _ = S.guard(zb) if zb is not None else (np.ma.array([]), 0)
-        grew = (float(np.abs(gz).max()) if gz.count() else np.nan)
-        rows.append([S.label_for(a), S.fmt(grew, '.3g'), f'{nonfin}',
-                     'no clipping applied'])
-    if not rows or not rows[0]:
-        plt.close(fig)
+    bands = _band_table(case)
+    bands = [b for b in bands
+             if any(f'zb_{b[0]}' in case.arms[a].prog for a in arms)]
+    if not arms or not bands:
         gf = S.gap_card(
-            'B11  stability / clipping / band-budget report',
+            'B11  stability and band budget',
             'the per-step band-budget columns (corr_<band>, zb_<band>, '
             'bandfrac_<band>) written by the tandem arms to progress.csv. '
             'This run records a per-step relative error but no banded '
@@ -1089,19 +1139,105 @@ def fig_B11(case, outdir):
             'live in ml_closure/metrics.py, only the caller is missing.',
             'protocol 3.2, bullet 11')
         return S.save(gf, outdir, name, case, provenance=_prov(case))
+
+    # ---------------------------------------------------------------- panel 1
+    # ONE axis carrying every band, on a log ratio scale centred at 1, with
+    # the acceptance corridor shaded. The old layout spent five panels on
+    # five flat lines at 1.0 and the reader could not see that they were
+    # flat AT the target rather than merely flat.
+    fig = plt.figure(figsize=(15.6, 7.4))
+    gs = fig.add_gridspec(2, 2, width_ratios=[1.5, 1.0],
+                          height_ratios=[1.0, 0.85], hspace=0.42, wspace=0.24)
+    ax0 = fig.add_subplot(gs[:, 0])
+    cols = plt.cm.viridis(np.linspace(0.05, 0.88, len(bands)))
+    styles = ['-', '--', ':', '-.']
+    for ia, a in enumerate(arms):
+        p = case.arms[a].prog
+        for (key, tex, _lo, _hi), c in zip(bands, cols):
+            if f'zb_{key}' not in p:
+                continue
+            g, _ = S.guard(p[f'zb_{key}'])
+            ax0.plot(S.tau(case, p['t']), np.abs(g), color=c,
+                     ls=styles[ia % len(styles)], lw=1.1)
+    ax0.axhspan(0.8, 1.25, color='0.85', alpha=0.6, zorder=0)
+    ax0.axhline(1.0, color='k', lw=1.0, ls='--')
+    ax0.set_yscale('log')
+    ax0.set_xlabel(S.tau_label(case))
+    ax0.set_ylabel(r'$z_b(k)$   (band amplitude, model / fDNS)')
+    ax0.set_title('band amplitude ratio, every band on one axis',
+                  fontsize=9.6)
+    ax0.grid(alpha=0.25, lw=0.5, which='both')
+    handles = [plt.Line2D([], [], color=c, lw=2.4, label=tex)
+               for (key, tex, _l, _h), c in zip(bands, cols)]
+    handles += [plt.Line2D([], [], color='0.35', lw=1.1,
+                           ls=styles[ia % len(styles)],
+                           label=S.model_panel_label(a))
+                for ia, a in enumerate(arms)]
+    handles += [plt.Line2D([], [], color='0.85', lw=7,
+                           label=r'$0.8 \leq z_b \leq 1.25$')]
+    ax0.legend(handles=handles, fontsize=7.6, ncol=2, loc='best')
+
+    # ---------------------------------------------------------------- panel 2
+    # The BUDGET, as a matrix: how far each band of each model departs from
+    # unity over the whole run. One glance answers "which band, which
+    # model, how badly" -- the question the five time traces did not.
+    axm = fig.add_subplot(gs[0, 1])
+    M = np.full((len(bands), len(arms)), np.nan)
+    for j, a in enumerate(arms):
+        p = case.arms[a].prog
+        for i, (key, _tex, _l, _h) in enumerate(bands):
+            if f'zb_{key}' not in p:
+                continue
+            g, _ = S.guard(p[f'zb_{key}'])
+            v = np.abs(g.compressed())
+            v = v[v > 0]
+            if v.size:
+                M[i, j] = float(np.max(np.abs(np.log10(v))))
+    vm = float(np.nanmax(M)) if np.isfinite(M).any() else 1.0
+    imm = axm.imshow(M, cmap='magma_r', vmin=0.0, vmax=max(vm, 1e-3),
+                     aspect='auto', interpolation='nearest')
+    axm.set_xticks(range(len(arms)), [S.label_for(a) for a in arms],
+                   fontsize=8.0, rotation=28, ha='right')
+    axm.set_yticks(range(len(bands)), [b[1] for b in bands], fontsize=8.0)
+    for i in range(len(bands)):
+        for j in range(len(arms)):
+            if not np.isfinite(M[i, j]):
+                continue
+            axm.text(j, i, f'{10 ** M[i, j]:.2f}', ha='center', va='center',
+                     fontsize=8.0,
+                     color='w' if M[i, j] > 0.55 * max(vm, 1e-3) else 'k')
+    axm.set_title(r'worst $z_b$ excursion over the run', fontsize=9.6)
+    S.colorbar_same_size(fig, axm, imm, r'$\max\,|\log_{10} z_b|$')
+
+    # ---------------------------------------------------------------- panel 3
+    axv = fig.add_subplot(gs[1, 1]); axv.axis('off')
+    rows = []
+    for a in arms:
+        p = case.arms[a].prog
+        nonfin = sum(int((~np.isfinite(v)).sum()) for k, v in p.items()
+                     if isinstance(v, np.ndarray) and v.dtype.kind == 'f')
+        worst = np.nanmax(M[:, arms.index(a)]) if np.isfinite(
+            M[:, arms.index(a)]).any() else np.nan
+        rows.append([S.label_for(a),
+                     S.fmt(10 ** worst if np.isfinite(worst) else np.nan,
+                           '.3g'),
+                     f'{nonfin}',
+                     'stable' if (np.isfinite(worst) and 10 ** worst < 2.0
+                                  and nonfin == 0) else 'inspect'])
     tb = axv.table(cellText=rows,
-                   colLabels=['arm', r'max $|z_b|$', 'non-finite\nentries',
-                              'clipping /\ndivergence'],
+                   colLabels=['model', r'worst $z_b$', 'non-finite\nentries',
+                              'verdict'],
                    cellLoc='center', loc='center',
-                   colWidths=[0.28, 0.18, 0.20, 0.34])
-    tb.auto_set_font_size(False); tb.set_fontsize(7.6); tb.scale(1, 2.2)
+                   colWidths=[0.34, 0.20, 0.22, 0.24])
+    tb.auto_set_font_size(False); tb.set_fontsize(8.0); tb.scale(1, 2.0)
     for (i, j), c in tb.get_celld().items():
         c.set_linewidth(0.5)
         if i == 0:
             c.set_text_props(fontweight='bold'); c.set_facecolor('#e8e8e8')
-    axv.set_title('stability verdict', fontsize=9.5)
-    fig.suptitle('B11  stability, clipping and band-budget report', y=0.995)
-    fig.tight_layout(rect=(0, 0.16, 1, 0.965))
+        elif j == 3 and 'inspect' in c.get_text().get_text():
+            c.set_facecolor('#f6c6c6')
+    axv.set_title('stability verdict', fontsize=9.6)
+    fig.suptitle('B11  stability and band budget', y=0.985)
     bc = case.meta.get('band_convention') or {}
     cap = (S.population('valid-masked band metrics, computed by the run\'s '
                         'own metrics module (single-source, metric_version '
@@ -1110,13 +1246,21 @@ def fig_B11(case, outdir):
            'content of a valid-zeroed field is not the field\'s band '
            'content, so the no-model arm -- which injects nothing -- is the '
            'empty-band control; a band number is only signal where it stands '
-           'clear of that arm. Band edges follow the run\'s stored '
-           f"convention (Nyquist ring {bc.get('k_nyq')}, dealias cut "
+           'clear of that arm. BAND EDGES ARE QUOTED IN PHYSICAL '
+           'WAVENUMBER (CONVENTIONS section 1); the stored column names '
+           'carry ring indices, which are converted once and never shown. '
+           f"Run convention: Nyquist ring {bc.get('k_nyq')}, dealias cut "
            f"{S.fmt(bc.get('k_dealias'), '.1f')}, injection dealias "
-           f"{bc.get('injection_dealias')}). No arm required backscatter "
-           'clipping in this run; [PC21] reports the clipping study as a '
-           'mandatory stability control, so the column stays even when '
-           'empty.')
+           f"{bc.get('injection_dealias')}. REDESIGNED 2026-08-06 (Sanaa: "
+           '"the plot is very unclear"): the five near-identical time '
+           'panels became one axis carrying every band against a shaded '
+           'acceptance corridor, plus a band-by-model matrix of the worst '
+           'excursion over the run and the verdict table. The matrix is '
+           'the readable form of the budget -- it answers which band, '
+           'which model and how far, which the five flat traces did not. '
+           'No model required backscatter clipping in this run; [PC21] '
+           'reports the clipping study as a mandatory stability control, '
+           'so the verdict column stays even when empty.')
     # per-step stability/band traces and verdicts, not averages
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=False)

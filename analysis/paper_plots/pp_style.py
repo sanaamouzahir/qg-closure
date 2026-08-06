@@ -20,7 +20,7 @@ in the suite, implemented here so no individual figure can drift):
       statement L001 requires still exists -- it moves to the PNG metadata,
       to RECORDS and hence to _manifest.csv / README_POPULATIONS.md.
   G3  arm set for paper figures and table rows: fDNS / Smagorinsky /
-      LES (no model) / LES-NNGP -- PAPER_ARMS + paper_arms(). Truth is
+      LES (no model) / LES-GPNN -- PAPER_ARMS + paper_arms(). Truth is
       labelled 'fDNS' and nothing else (never also 'filtered truth').
   G4  regions are named by their MATHEMATICAL interval with the run's own
       bounds -- region_label(); never 'formation' / 'near wake' / 'rest'.
@@ -37,6 +37,26 @@ in the suite, implemented here so no individual figure can drift):
       see -- symbols come from SYMBOLS, arm names from LABELS, and
       assert_paper_notation() refuses to save a figure that breaks it.
       (Sanaa order 2026-08-05, batch-1 ruling 4.)
+
+Sanaa's 2026-08-06 review (PLOT_COMMENTS_2026-08-06.md) adds five GLOBAL
+rules.  All five are implemented HERE, once, so no figure can drift:
+  H1  EVERY script takes ANY ensemble member.  Nothing is hard-coded to
+      one member: the member name travels on the Case (member_of()) and
+      every geometry/scale constant is read from the run.
+  H2  NON-DIMENSIONAL AXES, ONE CONVENTION (CONVENTIONS.md section 3):
+      time (t - t0)/T_shed, streamwise (x - x_c)/D, Pi* = Pi D^2/U^2,
+      omega* = omega D/U, psi* = psi/(U D), u* = u/U (+1 if rotational).
+      tau(), nd_pi(), nd_omega(), nd_psi(), nd_u() are the ONLY converters.
+  H3  NO OVERBAR ON Pi.  Pi denotes the closure; the overbar belongs to
+      omega and psi alone.  assert_no_pi_overbar() refuses a figure that
+      draws one.
+  H4  NO 'each panel: ...' BLURB AND NO DESCRIPTIVE CAPTION ON THE CANVAS.
+      subtitle() and notes_block() RECORD their text; they no longer draw.
+      Captions are written in LaTeX by Sanaa, from the manifest.
+  H5  MODEL SET = Smagorinsky / LES (no model) / fDNS / LES-GPNN, as
+      SUBPLOTS, each labelled 'm: <model name>' -- panel_models() and
+      model_panel_label().  Field panels get a colourbar the same physical
+      size as the plot (colorbar_same_size) and interpolation='gaussian'.
 
 Lessons enforced here so no individual figure has to remember them:
   L001  every figure records an explicit population string -> save(population=)
@@ -142,17 +162,26 @@ DEFAULT_PROFILE_STYLE = dict(ls='-', lw=1.3, marker='none')
 # ONLY 'fDNS' ("filtered truth (fDNS)" said the same thing twice).
 PAPER_ARMS = ('truth', 'none', 'smag', 'nn')
 
+# H5 (Sanaa 2026-08-06): where several models are shown they are SUBPLOTS,
+# in THIS order, each panel labelled 'm: <model name>'.
+PANEL_MODELS = ('smag', 'none', 'truth', 'nn')
+
 LABELS = {
     # --- the paper arm set (G3) ---
     'truth': 'fDNS',
     'none': 'LES (no model)',
     'smag': 'Smagorinsky',
-    'nn': 'LES-NNGP',
+    # renamed on Sanaa's 2026-08-06 review: the model set reads
+    # Smagorinsky / LES / fDNS / LES-GPNN everywhere.
+    'nn': 'LES-GPNN',
     # --- verification arms: NOT paper arms.  They exist only on the
     # true-closure certification runs (the injected field IS the target), and
     # they are excluded from every paper figure by paper_arms().
-    'raw': r'exact $\Pi$',
-    'ylp75': r'exact $\Pi$, $y$-tapered',
+    # A5 ruling (2026-08-06): the word "exact" is retired -- the established
+    # convention is NO HAT = truth, HAT = modelled, so the injected closure
+    # is written with a hat and nothing else is claimed for it.
+    'raw': r'$\hat{\Pi}$ injection',
+    'ylp75': r'$\hat{\Pi}$ injection, $y$-tapered',
     'twin': 'intrinsic pair',
     'twin_coarse': 'coarse intrinsic pair',
 }
@@ -164,7 +193,7 @@ def paper_arms(available, include_truth=True):
     `available` is any container of arm names (Case.arms, a dict, a list).
     Verification arms (raw/ylp75/twin/...) are dropped: they certify the rig,
     they are not models, and Sanaa's rule is that a paper figure shows fDNS,
-    Smagorinsky, LES (no model) and LES-NNGP -- nothing else."""
+    Smagorinsky, LES (no model) and LES-GPNN -- nothing else."""
     out = [a for a in PAPER_ARMS if a != 'truth' and a in available]
     if not out:
         # A verification run carries no model arm at all. Filtering it to
@@ -174,6 +203,34 @@ def paper_arms(available, include_truth=True):
         # comparison a verification artifact exists to make.
         out = [a for a in available if a != 'truth']
     return (['truth'] if include_truth else []) + out
+
+
+def panel_models(available, include_truth=True):
+    """H5: the SUBPLOT model set, in Sanaa's order (Smagorinsky, LES,
+    fDNS, LES-GPNN), restricted to what this run actually has.
+
+    A verification run carries none of the four named models; rather than
+    render an empty grid it shows the model it does have, in the same slot,
+    exactly as paper_arms() does -- an empty figure taught nobody anything
+    and A5 once crashed asking matplotlib for zero columns."""
+    avail = list(available)
+    models = [a for a in PANEL_MODELS if a != 'truth' and a in avail]
+    if not models:
+        models = [a for a in avail if a != 'truth']
+    out = []
+    for a in PANEL_MODELS:
+        if a == 'truth':
+            if include_truth and 'truth' in avail:
+                out.append('truth')
+        elif a in models:
+            out.append(a)
+    out += [a for a in models if a not in out]
+    return out
+
+
+def model_panel_label(arm):
+    """H5: every subplot in a multi-model grid is labelled 'm: <name>'."""
+    return f'm: {label_for(arm)}'
 
 
 # --------------------------------------------------------------------------
@@ -195,17 +252,27 @@ SYMBOLS = {
     'psi':        (r'$\bar\psi$', 'filtered streamfunction', 'psi'),
     'u':          (r'$\bar u$', 'filtered streamwise velocity', 's_u'),
     'v':          (r'$\bar v$', 'filtered cross-stream velocity', 's_v'),
+    # H3 (Sanaa 2026-08-06): NO OVERBAR ON Pi, ever. Pi IS the closure; the
+    # overbar is reserved for the filtered state variables omega and psi.
+    # The time average is carried by the angle brackets, not by a bar.
     'Pi':         (r'$\Pi$', 'sub-grid forcing (closure term)', 'pi / p0'),
     'Pi_pred':    (r'$\hat\Pi$', 'modelled sub-grid forcing', 'pi_pred'),
-    'Pi_bar':     (r'$\overline{\Pi}$', 'time-mean sub-grid forcing', '-'),
+    'Pi_star':    (r'$\Pi^{*}$', 'non-dimensional sub-grid forcing, '
+                   'Pi D^2 / U^2', '-'),
+    'omega_star': (r'$\bar\omega^{*}$',
+                   'non-dimensional filtered vorticity, omega D / U', '-'),
+    'psi_star':   (r'$\bar\psi^{*}$',
+                   'non-dimensional filtered streamfunction, psi/(U D)', '-'),
+    'u_star':     (r'$\bar u^{*}$',
+                   'non-dimensional filtered streamwise velocity, u/U', '-'),
     # --- transfer / dissipation -------------------------------------------
-    'omPi':       (r'$\overline{\bar\omega\,\Pi}$',
+    'omPi':       (r'$\langle \bar\omega,\, \Pi \rangle$',
                    'enstrophy transfer density', 'omPi'),
-    'negpsiPi':   (r'$\overline{-\bar\psi\,\Pi}$',
+    'negpsiPi':   (r'$-\langle \bar\psi,\, \Pi \rangle$',
                    'energy transfer density', 'negpsiPi'),
-    'eps':        (r'$\overline{\varepsilon}_{\mathrm{SGS}}$',
+    'eps':        (r'$\langle \varepsilon_{\mathrm{SGS}} \rangle$',
                    'sub-grid dissipation, -omega*Pi', 's_epsZ'),
-    'eps_neg':    (r'$\overline{\varepsilon}^{\,-}_{\mathrm{SGS}}$',
+    'eps_neg':    (r'$\langle \varepsilon^{\,-}_{\mathrm{SGS}} \rangle$',
                    'backscatter part of the dissipation', 's_epsZ_neg'),
     # --- spectra ----------------------------------------------------------
     'k':          (r'$k$', 'ring wavenumber index', 'k_idx'),
@@ -322,6 +389,196 @@ def assert_paper_notation(fig, name=''):
     raise ValueError(msg)
 
 
+# --------------------------------------------------------------------------
+# 1d. H3 machine check -- Pi never wears an overbar
+# --------------------------------------------------------------------------
+# Sanaa, 2026-08-06: "No dash/overbar on Pi. Pi denotes the closure. The
+# overbar is only ever on omega / psi."  Lessons retro rule 4: a rule that
+# has to be remembered is a rule that drifts, so it is enforced at save()
+# by scanning the finished canvas for \bar\Pi / \overline{\Pi} in any of
+# the forms mathtext accepts.
+_PI_BAR = re.compile(r'\\(?:bar|overline)\s*(?:\{\s*)?\\Pi\b')
+
+
+def pi_overbar_violations(fig):
+    import matplotlib.text as mtext
+    out = []
+    for t in fig.findobj(mtext.Text):
+        s = t.get_text() or ''
+        if _PI_BAR.search(s):
+            out.append(' '.join(s.split())[:90])
+    return out
+
+
+def assert_no_pi_overbar(fig, name=''):
+    v = pi_overbar_violations(fig)
+    if not v:
+        return
+    msg = (f'H3 violation in {name or "figure"} -- Pi is the closure and '
+           f'never carries an overbar:\n' + '\n'.join(f'    {t!r}' for t in v))
+    if os.environ.get('PP_NOTATION', 'strict').lower() == 'report':
+        print('[H3] ' + msg)
+        return
+    raise ValueError(msg)
+
+
+# --------------------------------------------------------------------------
+# 1e. H1/H2 -- the member, and the ONE non-dimensionalisation
+# --------------------------------------------------------------------------
+# CONVENTIONS.md section 3, verbatim and in one place:
+#
+#     Pi*    = Pi * D^2 / U(t)^2        omega* = omega * D / U(t)
+#     u*     = u / U(t) + 1             psi*   = psi / (U(t) D)
+#
+# U comes from the member's own inlet record and D from its own coarse
+# obstacle mask -- never a constant written into a diagnostic (L011), which
+# is also what lets every script take ANY ensemble member (H1).
+def member_of(case):
+    """The ensemble member this Case belongs to, as the run recorded it.
+
+    Returns '' when the run did not record one, so a caller can say
+    'member not recorded' rather than print someone else's name (L014)."""
+    m = getattr(case, 'meta', None) or {}
+    for k in ('member_name', 'member', 'run_member'):
+        v = m.get(k)
+        if v:
+            v = str(v)
+            # a member is often stored as a PATH to the member directory;
+            # the paper wants its name, not the machine it was staged on
+            return v.replace('\\', '/').rstrip('/').split('/')[-1]
+    return ''
+
+
+def U_ref(case):
+    """The member's reference speed U, from the run's own inlet record."""
+    u = getattr(case, 'U_ref', None)
+    try:
+        u = float(u)
+    except (TypeError, ValueError):
+        return np.nan
+    return u if np.isfinite(u) and u != 0 else np.nan
+
+
+def T_shed(case):
+    try:
+        T = float((getattr(case, 'meta', None) or {}).get('T_shed'))
+    except (TypeError, ValueError):
+        return np.nan
+    return T if np.isfinite(T) and T > 0 else np.nan
+
+
+def tau(case, t):
+    """H2 time axis: (t - t0) / T_shed.
+
+    A run that did not record T_shed keeps t - t0 (raw time units) rather
+    than dividing by a borrowed period -- and tau_label() then says so,
+    so the axis label never claims a normalisation that was not applied."""
+    t = np.asarray(t, dtype=float)
+    if t.size == 0:
+        return t
+    T = T_shed(case)
+    t0 = float(t[0])
+    return (t - t0) / T if np.isfinite(T) else (t - t0)
+
+
+def tau_label(case):
+    return (r'$(t - t_0) \, / \, T_{\mathrm{shed}}$' if np.isfinite(T_shed(case))
+            else r'$t - t_0$   ($T_{\mathrm{shed}}$ not recorded)')
+
+
+def nd_pi(case, Pi):
+    """Pi* = Pi D^2 / U^2 (CONVENTIONS section 3)."""
+    U = U_ref(case)
+    return np.asarray(Pi, dtype=float) * (case.D ** 2) / U ** 2
+
+
+def nd_omega(case, om):
+    """omega* = omega D / U."""
+    return np.asarray(om, dtype=float) * case.D / U_ref(case)
+
+
+def nd_psi(case, psi):
+    """psi* = psi / (U D)."""
+    return np.asarray(psi, dtype=float) / (U_ref(case) * case.D)
+
+
+def nd_u(case, u):
+    """u* = u/U, plus 1 when the stored field is ROTATIONAL.
+
+    The rigs differ and the difference is a whole free stream: the R-arm
+    recorder stores mean-free (rotational) moment maps with U(t) beside
+    them, while the tandem accumulator stores the total.  Which one this
+    run stored is READ from the run (meta['u_rotational']), never assumed
+    -- guessing it wrong offsets every velocity profile by U."""
+    rot = bool((getattr(case, 'meta', None) or {}).get('u_rotational'))
+    return np.asarray(u, dtype=float) / U_ref(case) + (1.0 if rot else 0.0)
+
+
+def nd_omPi(case, q):
+    """omega* Pi* -- the enstrophy transfer density in the same units."""
+    U = U_ref(case)
+    return np.asarray(q, dtype=float) * (case.D ** 3) / U ** 3
+
+
+def nd_negpsiPi(case, q):
+    """psi* Pi* -- the energy transfer density in the same units."""
+    U = U_ref(case)
+    return np.asarray(q, dtype=float) * case.D / U ** 3
+
+
+ND_STATEMENT = ('non-dimensionalisation (CONVENTIONS section 3): '
+                'Pi* = Pi D^2/U^2, omega* = omega D/U, psi* = psi/(U D), '
+                'u* = u/U (+1 where the run stores the rotational part), '
+                'time (t - t0)/T_shed, streamwise (x - x_c)/D. U from the '
+                "member's own inlet record, D from its own obstacle mask.")
+
+
+# --------------------------------------------------------------------------
+# 1f. Reference decorrelation rates -- READ, never hardcoded
+# --------------------------------------------------------------------------
+_SIGMA_CACHE = {}
+
+
+def sigma_reference():
+    """{'intrinsic': s, 'coarse': s} in 1/t, parsed from docs/PAPER_NUMBERS.md.
+
+    CONVENTIONS section 7: these are drawn as REFERENCE LINES, never as
+    fits, and they are pinned in that document -- so they are read from it
+    rather than copied into a plotting script, where they would silently
+    go stale the day the pinned numbers change (L004)."""
+    if _SIGMA_CACHE:
+        return dict(_SIGMA_CACHE)
+    doc = Path(__file__).resolve().parents[2] / 'docs' / 'PAPER_NUMBERS.md'
+    try:
+        txt = doc.read_text(encoding='utf-8', errors='ignore')
+    except OSError:
+        return {}
+    for key, pat in (('intrinsic', r'sigma_intrinsic\s*=?\s*([0-9.]+)\s*/\s*t'),
+                     ('coarse', r'sigma_coarse\s*=?\s*([0-9.]+)\s*/\s*t')):
+        m = re.search(pat, txt)
+        if m:
+            _SIGMA_CACHE[key] = float(m.group(1))
+    return dict(_SIGMA_CACHE)
+
+
+def decorrelation_times(case):
+    """(1/sigma) expressed on the figure's own tau axis, per reference rate.
+
+    Returns [(label, tau_value), ...]; empty when the rates or T_shed are
+    unavailable, so a figure omits the marker instead of drawing one at a
+    made-up place."""
+    s = sigma_reference()
+    T = T_shed(case)
+    if not s or not np.isfinite(T):
+        return []
+    out = []
+    for key, tex in (('intrinsic', r'$1/\sigma_c$ (reference system)'),
+                     ('coarse', r'$1/\sigma_c$ (model system)')):
+        if key in s and s[key] > 0:
+            out.append((tex, (1.0 / s[key]) / T))
+    return out
+
+
 def style_for(arm: str, profile: bool = False) -> dict:
     """Line/marker kwargs for an arm.  profile=True uses the paper symbol
     convention (protocol 3.0); otherwise a coloured line."""
@@ -370,6 +627,12 @@ def provenance_line(case):
     m = getattr(case, 'meta', None) or {}
     n = m.get('coarse_n')
     bits = []
+    # H1: the member is part of the figure's identity -- a reader must never
+    # have to ask which one they are looking at, and nothing in this suite
+    # assumes a particular one.
+    mem = member_of(case)
+    if mem:
+        bits.append(mem)
     if n:
         bits.append(r'$N_c = %s^2$' % n)
     p = m.get('periods')
@@ -384,7 +647,8 @@ def provenance_line(case):
 def full_provenance(case):
     """Everything the figure no longer says out loud -- for the manifest."""
     m = getattr(case, 'meta', None) or {}
-    return (f"{getattr(case, 'label', '')} | coarse {m.get('coarse_n')}^2 | "
+    return (f"member {member_of(case) or 'not recorded'} | "
+            f"{getattr(case, 'label', '')} | coarse {m.get('coarse_n')}^2 | "
             f"{m.get('periods')} shedding periods | "
             f"metric version {m.get('metric_version')}")
 
@@ -451,8 +715,31 @@ def region_bounds_from_map(region, x_over_D):
             edge(hi) if hi < x.size else round(float(x[-1]), 2))
 
 
-def region_label(rid, bounds=None, tex=True):
+def region_is_wake_only(region, x_over_D, bounds):
+    """True when region 2 of THIS run's map is purely downstream.
+
+    Sanaa's A4 ruling (2026-08-06) names the third bin 'wake'.  That name
+    is only TRUE if the map's region 2 contains no upstream columns; the
+    production map lumps the upstream cut in with the far field, and
+    calling that 'wake' would be a false claim about half the pixels
+    (L014).  So the name is EARNED here, per run, or not used."""
+    if region is None or bounds is None:
+        return False
+    r = np.asarray(region)
+    x = np.asarray(x_over_D, dtype=float)
+    if r.ndim != 2 or not np.all(r == r[0][None, :]) or r.shape[1] != x.size:
+        return False
+    col = r[0]
+    return not bool(np.any((col == 2) & (x < float(bounds[0]))))
+
+
+def region_label(rid, bounds=None, tex=True, wake_only=False):
     """Interval label for a region id (G4: never 'formation'/'near wake').
+
+    Sanaa 2026-08-06 (A4): the bins are the body interval, the near
+    interval and then the WAKE -- so region 2 reads as the wake wherever
+    the run's own map earns that name (region_is_wake_only), and falls
+    back to the honest complement form where it does not.
 
     With no bounds available the label says so rather than printing the
     default geometry as if it were this run's (L014)."""
@@ -460,18 +747,20 @@ def region_label(rid, bounds=None, tex=True):
         return (f'region {int(rid)} (bounds not recorded by this run)')
     b0, b1, b2 = [float(v) for v in bounds]
     if tex:
-        s = {0: r'$x/D \in [%g,\, %g)$' % (b0, b1),
-             1: r'$x/D \in [%g,\, %g)$' % (b1, b2),
-             2: r'$x/D \notin [%g,\, %g)$' % (b0, b2)}
+        s = {0: r'$%g \leq x/D < %g$' % (b0, b1),
+             1: r'$%g \leq x/D < %g$' % (b1, b2),
+             2: (r'wake,  $x/D \geq %g$' % b2 if wake_only
+                 else r'$x/D \notin [%g,\, %g)$' % (b0, b2))}
     else:
-        s = {0: 'x/D in [%g, %g)' % (b0, b1),
-             1: 'x/D in [%g, %g)' % (b1, b2),
-             2: 'x/D outside [%g, %g)' % (b0, b2)}
+        s = {0: '%g <= x/D < %g' % (b0, b1),
+             1: '%g <= x/D < %g' % (b1, b2),
+             2: ('wake, x/D >= %g' % b2 if wake_only
+                 else 'x/D outside [%g, %g)' % (b0, b2))}
     return s.get(int(rid), f'region {rid}')
 
 
-def region_labels(bounds=None, tex=True):
-    return [region_label(r, bounds, tex) for r in (0, 1, 2)]
+def region_labels(bounds=None, tex=True, wake_only=False):
+    return [region_label(r, bounds, tex, wake_only) for r in (0, 1, 2)]
 
 
 ALL_REGIONS_LABEL = 'all regions'
@@ -562,10 +851,17 @@ def symlog(ax, ref, frac=1e-3, axis='y'):
 # --------------------------------------------------------------------------
 # 4. Field rendering -- aspect-preserving centred fit, seismic for signed
 # --------------------------------------------------------------------------
+# H5 (Sanaa 2026-08-06): field panels are drawn with interpolation='gaussian'
+# and carry a colourbar the SAME PHYSICAL SIZE as the plot.  Both live here so
+# a new field figure gets them without asking.
+FIELD_INTERPOLATION = 'gaussian'
+
+
 def show_field(ax, F, extent=None, signed=True, vlim=None, cmap=None,
-               robust_q=99.5):
+               robust_q=99.5, interpolation=None):
     """imshow with the project's field rules: signed -> 'seismic' centred on
-    zero; magnitude -> sequential; aspect equal (never stretched)."""
+    zero; magnitude -> sequential; aspect equal (never stretched);
+    interpolation 'gaussian' (H5)."""
     F = np.asarray(F, dtype=float)
     finite = F[np.isfinite(F)]
     if vlim is None:
@@ -574,8 +870,24 @@ def show_field(ax, F, extent=None, signed=True, vlim=None, cmap=None,
         vlim = (-s, s) if signed else (0.0, s)
     im = ax.imshow(F, origin='lower', extent=extent, aspect='equal',
                    cmap=cmap or (CMAP_SIGNED if signed else CMAP_MAG),
-                   vmin=vlim[0], vmax=vlim[1], interpolation='nearest')
+                   vmin=vlim[0], vmax=vlim[1],
+                   interpolation=interpolation or FIELD_INTERPOLATION)
+    ax.set_adjustable('box')
     return im
+
+
+def colorbar_same_size(fig, ax, im, label='', size='4.5%', pad=0.09):
+    """A colourbar whose bar is the same physical size as its plot (H5).
+
+    fig.colorbar(..., fraction=) sizes the bar as a fraction of the FIGURE
+    and drifts panel to panel; an axes divider ties the bar to the axes box
+    itself, so the two always match and adding a panel cannot change it."""
+    from mpl_toolkits.axes_grid1 import make_axes_locatable
+    cax = make_axes_locatable(ax).append_axes('right', size=size, pad=pad)
+    cb = fig.colorbar(im, cax=cax)
+    if label:
+        cb.set_label(label)
+    return cb
 
 
 def draw_obstacle(ax, chi, extent, color='k'):
@@ -727,13 +1039,32 @@ BULLET = '• '
 
 
 def notes_block(fig, bullets, y=0.005, fontsize=8.4):
-    """The ONLY text block G2 leaves on the canvas: a short bulleted list.
-    In this batch it carries exactly one item, the averaging statement."""
+    """RETIRED FROM THE CANVAS by H4 (Sanaa, 2026-08-06).
+
+    G2 had already removed the caption block and left this one bulleted
+    line (the averaging statement).  The 2026-08-06 review removes that
+    too: "remove all descriptive captions under plots -- legends go in
+    LaTeX, not in the figure."  The text is still REQUIRED to exist (L001
+    /L014: a time-averaged figure must state its window), so it is
+    recorded on the figure object, travels into the PNG metadata and lands
+    in _manifest.csv / README_POPULATIONS.md, where Sanaa writes the
+    LaTeX caption from it.  Nothing is drawn."""
     if not bullets:
         return
-    body = '\n'.join(BULLET + _demath(b) for b in bullets)
-    fig.text(0.01, y, body, ha='left', va='bottom', fontsize=fontsize,
-             color='0.15', family='serif')
+    fig._pp_notes = [_demath(b) for b in bullets]
+
+
+def subtitle_record(fig, text):
+    """RETIRED FROM THE CANVAS by H4: the 'each panel: ...' explanatory
+    line under a title is gone.  Recorded, never drawn -- the row/column
+    structure it described belongs in the LaTeX caption."""
+    prev = getattr(fig, '_pp_subtitle', '')
+    now = ' '.join(_demath(text).split())
+    fig._pp_subtitle = f'{prev}  |  {now}' if prev else now
+
+
+# name kept short for the figure modules, which call it once each
+subtitle = subtitle_record
 
 
 def averaging_note(case):
@@ -834,6 +1165,7 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
                  fontsize=6.6, color='0.45')
     _pending_notation_check.clear()
     assert_paper_notation(fig, name)
+    assert_no_pi_overbar(fig, name)
     kind = mark_kind(mark)
     spec = MARKS.get(kind)
     if spec is not None:
@@ -843,9 +1175,15 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
     why = getattr(getattr(mark, 'provenance', None), 'get', lambda *_: '')(
         'why', '')
     pop = _population_of(mark, caption_text, population)
-    notes = ' '.join(b for b in bullets)
+    # H4: bullets and the panel-structure subtitle are RECORDED, not drawn.
+    notes = '  |  '.join([b for b in bullets]
+                         + ([getattr(fig, '_pp_subtitle')]
+                            if getattr(fig, '_pp_subtitle', '') else []))
+    member = member_of(mark)
     meta = {'Software': 'qg-closure analysis/paper_plots',
             'DataProvenance': kind,
+            'Member': member or 'not recorded by this run',
+            'NonDimensionalisation': ND_STATEMENT,
             # L001 lives here now (G2 took it off the canvas):
             'Population': pop,
             'Description': ' '.join((caption_text or '').split()),
@@ -856,6 +1194,7 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
     fig.savefig(path, metadata=meta)
     plt.close(fig)
     RECORDS.append({'figure': path.name, 'population': pop,
+                    'member': member,
                     'run_provenance': full_provenance(mark),
                     'on_canvas_notes': notes,
                     'provenance': provenance,
@@ -892,9 +1231,10 @@ def table_figure(colnames, rows, title, subtitle='', colw=None,
             if row_colors[i - 1]:
                 cell.set_facecolor(row_colors[i - 1])
     ax.set_title(title, fontsize=11, pad=16, loc='left')
+    # H4: a table's explanatory line is a descriptive caption. Recorded,
+    # never drawn -- same rule as subtitle() above.
     if subtitle:
-        ax.text(0.0, 1.005, subtitle, transform=ax.transAxes, fontsize=8.2,
-                va='bottom', color='0.3')
+        subtitle_record(fig, subtitle)
     return fig
 
 

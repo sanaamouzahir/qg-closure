@@ -21,9 +21,26 @@ Run FROM this directory (flat sibling imports, repo rule 2).
         --ref-arm raw --label "e4 FPC-const true-closure (raw)" \
         --out "C:/Users/mouza/Downloads/Plots_for_paper_true_closure_injected"
 
+    # ANY ENSEMBLE MEMBER (H1, Sanaa 2026-08-06). --member names it; the
+    # geometry, stations, domain size, U and D all come from the run, so
+    # the same command serves FPC-const, FPC-ou, FPCape-*, FPSub-* ...
+    python make_paper_plots.py --rarm /path/FPC-ou/NR_perfect_long \
+        --member FPC-ou --out /path/Plots_FPC_ou
+
+    # C1 overlays one curve per member; extra members are tracking-only
+    # reads (progress.csv or stat_times/err_rel), so this is cheap.
+    python make_paper_plots.py --rarm /path/FPC-const/NR_perfect_long \
+        --member FPC-const \
+        --member-run FPC-ou=/path/FPC-ou/NR_perfect_long \
+        --member-run FPC-ramp=/path/FPC-ramp/NR_perfect_long \
+        --out /path/Plots_ensemble
+
 Every figure is produced by the SAME function in both modes; the only
 difference is where the Case comes from.  That is the point of the mock: it
 certifies the code path that later renders results.
+
+Conventions live in pp_style.py and nowhere else: G1-G7 (2026-08-05) and
+H1-H5 (2026-08-06).  A figure that needs a new convention adds it THERE.
 """
 from __future__ import annotations
 
@@ -92,6 +109,23 @@ def main(argv=None):
                          'runs for the B10 grid study (physical-k overlay)')
     ap.add_argument('--ref-arm', default='raw')
     ap.add_argument('--label', default='')
+    # H1 (Sanaa 2026-08-06): EVERY script takes ANY ensemble member. The
+    # member is a NAME carried onto the figures and into the manifest --
+    # no code path branches on it, and none of the geometry, stations,
+    # domain size or scaling constants is hard-coded to a particular one.
+    ap.add_argument('--member', default='',
+                    help='ensemble member name for this case (e.g. FPC-const, '
+                         'FPC-ou, FPCape-const, FPSub-...). Read from the '
+                         "run's own meta when omitted.")
+    ap.add_argument('--member-run', action='append', default=[],
+                    metavar='MEMBER=RUN_DIR',
+                    help='repeatable: additional members, overlaid as one '
+                         'curve each on the C1 tracking figure. Bare RUN_DIR '
+                         'is accepted and the name is read from the run.')
+    ap.add_argument('--stations', default='',
+                    help='comma-separated x/D wake stations for the profile '
+                         'figures; default = the reference-paper stations '
+                         'the run itself records.')
     ap.add_argument('--L-dom', type=float, default=None,
                     help='domain size; default 8*pi')
     ap.add_argument('--out', required=True)
@@ -120,9 +154,22 @@ def main(argv=None):
         if args.L_dom:
             kw['L_dom'] = args.L_dom
         case = D.load_case(dirs, mask_npz=args.mask, label=args.label,
-                           ref_arm=args.ref_arm, **kw)
+                           ref_arm=args.ref_arm, member=args.member, **kw)
+
+    # H1: an explicit --member always wins over whatever the run recorded,
+    # so a run staged under a scratch name can still be labelled correctly.
+    if args.member:
+        case.meta['member_name'] = args.member
+    if args.stations:
+        case.meta['station_xD'] = [float(s) for s in
+                                   args.stations.replace(' ', '').split(',')
+                                   if s]
+    if args.member_run:
+        import pp_rarm as R
+        case.member_tracks = R.load_member_tracks(args.member_run)
 
     print(f'[paper_plots] case: {case.label}  mock={case.mock}  '
+          f'member={S.member_of(case) or "(not recorded)"}  '
           f'N={case.Nc}  arms={list(case.arms)}')
     for k, v in case.consistency.items():
         print(f'[consistency] {k}: {v}')
@@ -144,11 +191,12 @@ def main(argv=None):
     with open(out / '_manifest.csv', 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['protocol item', 'function', 'figure', 'status',
-                    'population', 'data provenance', 'run provenance',
-                    'on-canvas notes', 'caption (recorded, not drawn)'])
+                    'member', 'population', 'data provenance',
+                    'run provenance', 'notes (recorded, not drawn)',
+                    'caption (recorded, not drawn)'])
         for item, fn, figname, status in manifest:
             r = by_fig.get(figname, {})
-            w.writerow([item, fn, figname, status,
+            w.writerow([item, fn, figname, status, r.get('member', ''),
                         r.get('population', ''), r.get('data_provenance', ''),
                         r.get('run_provenance', ''),
                         r.get('on_canvas_notes', ''),
@@ -165,12 +213,18 @@ def main(argv=None):
         for symb, meaning, key in S.notation_table():
             f.write(f'| {symb} | {meaning} | `{key}` |\n')
         f.write('\nModel labels: fDNS (filtered DNS reference), '
-                'LES (no model), Smagorinsky, LES-NNGP. Verification runs '
+                'LES (no model), Smagorinsky, LES-GPNN. Verification runs '
                 'that inject the exact closure are labelled by what they '
                 'inject.\n')
     with open(out / 'README_POPULATIONS.md', 'w', encoding='utf-8') as f:
         f.write('# Populations and captions for this figure set\n\n')
         f.write(f'case: {case.label}\n\n')
+        f.write(f'member: {S.member_of(case) or "NOT RECORDED BY THIS RUN"}\n\n')
+        f.write(f'{S.ND_STATEMENT}\n\n')
+        f.write('Sanaa\'s 2026-08-06 canvas rule (H4) removed the last '
+                'on-canvas text -- the "each panel: ..." blurb and the '
+                'averaging bullet. Both are recorded below and in the PNG '
+                'metadata; the LaTeX caption is written from them.\n\n')
         f.write('Sanaa\'s 2026-08-05 canvas rule (G2) removed the population '
                 'block and the caption from the figures themselves. Lesson '
                 'L001 still requires every quantity to state the pixel '
@@ -188,6 +242,7 @@ def main(argv=None):
             if not r:
                 continue
             f.write(f'## {figname}\n\n- protocol item: {item}\n'
+                    f'- member: {r.get("member") or "not recorded"}\n'
                     f'- population: {r["population"]}\n'
                     f'- data provenance: {r["data_provenance"]}\n'
                     f'- run: {r.get("run_provenance", "")}\n'
