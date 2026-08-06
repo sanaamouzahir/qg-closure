@@ -10,8 +10,25 @@ Binding convention sources, in precedence order:
   3. CLAUDE.md project rules (cmap='seismic' for signed fields,
      aspect-preserving centered fit, mathtext \\frac never \\tfrac)
 
+Sanaa's canvas rules (2026-08-05 review, batch 1 -- binding for EVERY figure
+in the suite, implemented here so no individual figure can drift):
+  G1  the figure CODE (A1, B7, ...) lives in the FILENAME, never in a title.
+      strip_code() is applied to the suptitle and to every axes title inside
+      save(), so a future figure that writes 'B7 ...' is cleaned mechanically.
+  G2  the on-canvas caption block is GONE. The only retained on-canvas note
+      is the bulleted averaging statement (notes_block()). The population
+      statement L001 requires still exists -- it moves to the PNG metadata,
+      to RECORDS and hence to _manifest.csv / README_POPULATIONS.md.
+  G3  arm set for paper figures and table rows: fDNS / Smagorinsky /
+      LES (no model) / LES-NNGP -- PAPER_ARMS + paper_arms(). Truth is
+      labelled 'fDNS' and nothing else (never also 'filtered truth').
+  G4  regions are named by their MATHEMATICAL interval with the run's own
+      bounds -- region_label(); never 'formation' / 'near wake' / 'rest'.
+  G5  quantities in titles and axis labels are latexified.
+
 Lessons enforced here so no individual figure has to remember them:
-  L001  every figure carries an explicit population string  -> population()
+  L001  every figure records an explicit population string -> save(population=)
+        (recorded, not drawn -- see G2)
   L013  every spectral artifact states its windowing convention -> WINDOWING
   L016  no scalar is formatted without an np.isfinite guard  -> fmt()/guard()
   L003  helpers never silently drop non-finite rows; they count and report
@@ -107,16 +124,36 @@ PROFILE_STYLE = {
 }
 DEFAULT_PROFILE_STYLE = dict(ls='-', lw=1.3, marker='none')
 
+# G3 (Sanaa 2026-08-05): the paper's arm set is exactly these four, in this
+# order, everywhere -- figures, legends and table rows.  Truth is 'fDNS' and
+# ONLY 'fDNS' ("filtered truth (fDNS)" said the same thing twice).
+PAPER_ARMS = ('truth', 'none', 'smag', 'nn')
+
 LABELS = {
-    'truth': 'filtered truth (fDNS)',
-    'none': 'no model',
+    # --- the paper arm set (G3) ---
+    'truth': 'fDNS',
+    'none': 'LES (no model)',
     'smag': 'Smagorinsky',
-    'raw': 'true closure, raw',
-    'ylp75': 'true closure, ylp75 taper',
-    'nn': 'NN closure',
+    'nn': 'LES-NNGP',
+    # --- verification arms: NOT paper arms.  They exist only on the
+    # true-closure certification runs (the injected field IS the target), and
+    # they are excluded from every paper figure by paper_arms().
+    'raw': 'true closure injected (verification arm)',
+    'ylp75': 'true closure injected, ylp75 taper (verification arm)',
     'twin': 'intrinsic twin (fine pair)',
     'twin_coarse': 'coarse-model twin',
 }
+
+
+def paper_arms(available, include_truth=True):
+    """The G3 arm set, canonical order, restricted to what a run has.
+
+    `available` is any container of arm names (Case.arms, a dict, a list).
+    Verification arms (raw/ylp75/twin/...) are dropped: they certify the rig,
+    they are not models, and Sanaa's rule is that a paper figure shows fDNS,
+    Smagorinsky, LES (no model) and LES-NNGP -- nothing else."""
+    out = [a for a in PAPER_ARMS if a != 'truth' and a in available]
+    return (['truth'] if include_truth else []) + out
 
 
 def style_for(arm: str, profile: bool = False) -> dict:
@@ -160,8 +197,118 @@ CMAP_MAG = 'magma'           # protocol 3.2: l1-error maps are magnitudes
 
 
 def population(text: str) -> str:
-    """Wrap a population statement so every figure carries one (L001)."""
+    """Wrap a population statement (L001).
+
+    G2: this string is no longer DRAWN on the canvas.  It travels with the
+    figure through save(): into the PNG metadata, into RECORDS and from
+    there into _manifest.csv and README_POPULATIONS.md.  The lesson asks
+    that the population be stated, not that it be printed under the axes."""
     return f'population: {text}'
+
+
+# --------------------------------------------------------------------------
+# 2b. Region naming (G4) -- the MATHEMATICAL interval, with the run's bounds
+# --------------------------------------------------------------------------
+# The production region map (ml_closure/dataset_piff.RunData) is
+# STREAMWISE-ONLY: whole columns, split by (x - x_c)/D at bounds
+# b = [b0, b1, b2] (default [-1.5, 1.5, 6.0]):
+#     region 0 : b0 <= x/D <  b1        (the body column)
+#     region 1 : b1 <= x/D <  b2        (downstream column)
+#     region 2 : x/D < b0  or  x/D >= b2
+# Verified against dataset_piff.py lines 288-300 (colreg construction) and
+# against the shipped mask e4_valid_region_fpc_const.npz, whose
+# region_bounds are [-1.5, 1.5, 6.0] and whose region counts are exact
+# multiples of 512 (= whole columns), i.e. row-independent as required.
+REGION_BOUNDS_DEFAULT = (-1.5, 1.5, 6.0)
+
+
+def region_bounds_from_map(region, x_over_D):
+    """Read [b0, b1, b2] off the region MAP itself.
+
+    The production map is column-based (row-independent), so the bounds are
+    exactly the x/D of the 0- and 1-region edges. Used when a run does not
+    record region_bounds in its meta: deriving them from the data keeps the
+    interval labels TRUE for that run (L014 -- a label is a claim), where a
+    hardcoded default would silently assert someone else's geometry.
+    Returns None when the map is absent or not column-based."""
+    if region is None:
+        return None
+    r = np.asarray(region)
+    if r.ndim != 2 or not np.all(r == r[0][None, :]):
+        return None                      # not a streamwise-only map
+    col = r[0]
+    x = np.asarray(x_over_D, dtype=float)
+    if col.shape != x.shape:
+        return None
+    i0 = np.where(col == 0)[0]
+    i1 = np.where(col == 1)[0]
+    if not i0.size or not i1.size:
+        return None
+
+    def edge(i):
+        # production compares CELL CENTRES against the bound, so the bound
+        # itself is only recoverable to within one cell; the cell edge is
+        # the best estimator. Rounded to 2 dp, which is finer than a cell
+        # (0.039 in x/D at 512^2) and coarser than the recovery error.
+        v = 0.5 * (x[i - 1] + x[i]) if i > 0 else x[0]
+        return round(float(v), 2)
+
+    hi = i1[-1] + 1
+    return (edge(i0[0]), edge(i1[0]),
+            edge(hi) if hi < x.size else round(float(x[-1]), 2))
+
+
+def region_label(rid, bounds=None, tex=True):
+    """Interval label for a region id (G4: never 'formation'/'near wake').
+
+    With no bounds available the label says so rather than printing the
+    default geometry as if it were this run's (L014)."""
+    if bounds is None:
+        return (f'region {int(rid)} (bounds not recorded by this run)')
+    b0, b1, b2 = [float(v) for v in bounds]
+    if tex:
+        s = {0: r'$x/D \in [%g,\, %g)$' % (b0, b1),
+             1: r'$x/D \in [%g,\, %g)$' % (b1, b2),
+             2: r'$x/D \notin [%g,\, %g)$' % (b0, b2)}
+    else:
+        s = {0: 'x/D in [%g, %g)' % (b0, b1),
+             1: 'x/D in [%g, %g)' % (b1, b2),
+             2: 'x/D outside [%g, %g)' % (b0, b2)}
+    return s.get(int(rid), f'region {rid}')
+
+
+def region_labels(bounds=None, tex=True):
+    return [region_label(r, bounds, tex) for r in (0, 1, 2)]
+
+
+ALL_REGIONS_LABEL = 'all regions'
+
+
+# --------------------------------------------------------------------------
+# 2c. Titles (G1) -- the figure code belongs to the filename, not the canvas
+# --------------------------------------------------------------------------
+_CODE_RE = re.compile(r'^\s*[A-D]\d{1,2}\b[\s:.\-‐-―]*')
+
+
+def strip_code(s):
+    """Remove a leading figure code ('A1  ...', 'B7 -- ...') from a title."""
+    if not isinstance(s, str):
+        return s
+    return _CODE_RE.sub('', s, count=1)
+
+
+def _strip_codes_in_figure(fig):
+    """Applied inside save() to the suptitle and every axes title, so G1
+    holds for figures written after this batch without further edits."""
+    st = getattr(fig, '_suptitle', None)
+    if st is not None:
+        st.set_text(strip_code(st.get_text()))
+    for ax in fig.axes:
+        # set_text, never set_title: set_title re-applies the rcParams
+        # fontsize/loc defaults and would silently undo per-panel styling.
+        t = ax.title.get_text()
+        if t:
+            ax.title.set_text(strip_code(t))
 
 
 def kphys_label(L_dom: float) -> str:
@@ -204,6 +351,50 @@ def at_step_label(step, n_steps):
         return 'at last sampled row'
     return ('final (true end state)' if int(step) >= int(n_steps)
             else f'at step {int(step)} of {int(n_steps)} (sampled)')
+
+
+def loglog_signed(ax, k, T, arm, marker_every=1, label=None):
+    """Plot a SIGNED spectrum on LOG-LOG axes (Sanaa 2026-08-05: 'spectra in
+    log-log'; this supersedes the linear-x/symlog-y transfer-spectrum rule
+    formerly in PLOT_CONVENTIONS.md, which has been updated to match).
+
+    A log axis cannot carry a sign, so the magnitude is the curve and the
+    sign is a MARKER: |T(k)| as the line, filled up-triangles where T > 0
+    (closure injects into the ring) and open down-triangles where T < 0
+    (closure removes from the ring).  Nothing is hidden and nothing is
+    clipped: zeros/non-finite points are masked out of the line and counted
+    by the caller via guard().
+
+    Returns the number of points that were dropped as non-positive so a
+    caller can report them (L016/L003: never a silent drop)."""
+    k = np.asarray(k, dtype=float)
+    T = np.asarray(T, dtype=float)
+    st = style_for(arm)
+    col = st.get('color', 'tab:gray')
+    mag = np.abs(T)
+    ok = np.isfinite(mag) & (mag > 0)
+    ax.plot(k[ok], mag[ok], color=col, ls=st.get('ls', '-'),
+            lw=st.get('lw', 1.2), zorder=st.get('zorder', 2),
+            label=label if label is not None else label_for(arm))
+    pos = ok & (T > 0)
+    neg = ok & (T < 0)
+    ax.plot(k[pos][::marker_every], mag[pos][::marker_every], ls='none',
+            marker='^', ms=3.4, mfc=col, mec=col,
+            zorder=st.get('zorder', 2) + 0.1)
+    ax.plot(k[neg][::marker_every], mag[neg][::marker_every], ls='none',
+            marker='v', ms=3.4, mfc='none', mec=col, mew=0.9,
+            zorder=st.get('zorder', 2) + 0.1)
+    ax.set_xscale('log')
+    ax.set_yscale('log')
+    return int(np.sum(~ok))
+
+
+def sign_marker_handles():
+    """Legend entries explaining the log-log sign encoding."""
+    return [Line2D([], [], ls='none', marker='^', ms=4.0, mfc='0.25',
+                   mec='0.25', label=r'$T > 0$  (into the ring)'),
+            Line2D([], [], ls='none', marker='v', ms=4.0, mfc='none',
+                   mec='0.25', label=r'$T < 0$  (out of the ring)')]
 
 
 def symlog(ax, ref, frac=1e-3, axis='y'):
@@ -316,8 +507,11 @@ def mark_figure(fig, kind):
         return
     st = getattr(fig, '_suptitle', None)
     if st is not None:
+        # The banner sits ABOVE the canvas (y > 1), so the title only needs
+        # to clear the canvas edge -- nudging it to 0.965 used to drop it
+        # onto the explanatory subtitle line of the A-series grids.
         x, y = st.get_position()
-        st.set_position((x, min(y, 0.965)))
+        st.set_position((x, min(y, 0.992)))
     fig.text(0.5, 1.012, spec['banner'], ha='center', va='bottom',
              fontsize=11, fontweight='bold', color='white',
              bbox=dict(boxstyle='round,pad=0.35', fc=spec['color'],
@@ -372,23 +566,90 @@ def _demath(s):
 
 
 def caption(fig, text, y=0.005, fontsize=7.6, wrap=155):
+    """Kept for the record: this is what USED to be drawn under every figure.
+    G2 retired it from the canvas -- save() routes the same text into the PNG
+    metadata and the manifest instead.  No figure calls this any more."""
     body = '\n'.join(textwrap.wrap(' '.join(_demath(text).split()), wrap))
     fig.text(0.01, y, body, ha='left', va='bottom', fontsize=fontsize,
              color='0.15', family='serif')
 
 
+BULLET = '• '
+
+
+def notes_block(fig, bullets, y=0.005, fontsize=8.4):
+    """The ONLY text block G2 leaves on the canvas: a short bulleted list.
+    In this batch it carries exactly one item, the averaging statement."""
+    if not bullets:
+        return
+    body = '\n'.join(BULLET + _demath(b) for b in bullets)
+    fig.text(0.01, y, body, ha='left', va='bottom', fontsize=fontsize,
+             color='0.15', family='serif')
+
+
+def averaging_note(case):
+    """'Quantities are time averaged over <N> shedding periods'.
+
+    The count is read from the run's own summary (meta['periods']); a run
+    that did not record it says so rather than inventing a number (L016b:
+    a label is a claim about the data)."""
+    p = (getattr(case, 'meta', None) or {}).get('periods')
+    try:
+        p = float(p)
+    except (TypeError, ValueError):
+        p = None
+    if p is None or not np.isfinite(p):
+        return ('Quantities are time averaged over the recorded run window '
+                '(shedding-period count not recorded by this run)')
+    return f'Quantities are time averaged over {p:g} shedding periods'
+
+
+def no_notes(fig):
+    """Mark a figure as one the averaging statement does not apply to
+    (gap cards, instantaneous fields, time traces)."""
+    fig._pp_no_notes = True
+    return fig
+
+
+# Every figure written by the suite is recorded here: the population string
+# L001 demands, the retired caption text, and the provenance line.  The
+# driver turns RECORDS into _manifest.csv + README_POPULATIONS.md, which is
+# where the population statement now lives (G2 removed it from the canvas).
+RECORDS = []
+
+
+def _population_of(case, caption_text, population):
+    if population:
+        return population
+    if caption_text:
+        m = re.search(r'population:\s*(.*?)(?:\.\s|\.$|$)', caption_text,
+                      flags=re.S)
+        if m:
+            return ' '.join(m.group(1).split())
+    meta = getattr(case, 'meta', None) or {}
+    return meta.get('population_stored') or 'NOT STATED BY THIS FIGURE'
+
+
 def save(fig, outdir, name, mark='unverified', caption_text=None,
-         provenance=''):
+         provenance='', population=None, time_averaged=True):
     """Write the figure, marked according to its DATA PROVENANCE.
 
     `mark` is normally the Case itself (Case.mark derives the kind from
-    provenance). A bool is still accepted for backwards compatibility,
+    provenance, and save() also reads meta['periods'] from it for the
+    averaging note). A bool is still accepted for backwards compatibility,
     and anything unrecognised is marked 'unverified' rather than passed
-    through clean -- see the MARKING block above."""
+    through clean -- see the MARKING block above.
+
+    G1/G2 are applied HERE so they cannot drift per figure: figure codes are
+    stripped from the titles, `caption_text` is recorded rather than drawn,
+    and the only on-canvas note is the bulleted averaging statement."""
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    if caption_text:
-        caption(fig, caption_text)
+    _strip_codes_in_figure(fig)
+    bullets = []
+    if time_averaged and not getattr(fig, '_pp_no_notes', False):
+        bullets.append(averaging_note(mark))
+    notes_block(fig, bullets)
     if provenance:
         fig.text(0.99, 0.005, provenance, ha='right', va='bottom',
                  fontsize=6.6, color='0.45')
@@ -400,14 +661,25 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
     path = outdir / (name if name.endswith('.png') else name + '.png')
     why = getattr(getattr(mark, 'provenance', None), 'get', lambda *_: '')(
         'why', '')
+    pop = _population_of(mark, caption_text, population)
+    notes = ' '.join(b for b in bullets)
     meta = {'Software': 'qg-closure analysis/paper_plots',
             'DataProvenance': kind,
+            # L001 lives here now (G2 took it off the canvas):
+            'Population': pop,
+            'Description': ' '.join((caption_text or '').split()),
             'Comment': (spec['meta'] if spec is not None else
                         'real data; conventions per '
                         'docs/paper_evaluation_protocol.md')
             + (f' [{why}]' if why else '')}
     fig.savefig(path, metadata=meta)
     plt.close(fig)
+    RECORDS.append({'figure': path.name, 'population': pop,
+                    'on_canvas_notes': notes,
+                    'provenance': provenance,
+                    'data_provenance': kind,
+                    'caption_recorded_not_drawn':
+                        ' '.join((caption_text or '').split())})
     print(f'[paper_plots] wrote {path}')
     return path
 
@@ -456,17 +728,21 @@ def gap_card(title, what_is_missing, what_would_supply_it, protocol_item,
     ax.text(0.5, 0.86, 'DATA GAP - NOT A RESULT', ha='center', va='top',
             transform=ax.transAxes, fontsize=17, fontweight='bold',
             color='#7a5c00')
-    ax.text(0.5, 0.74, title, ha='center', va='top', transform=ax.transAxes,
-            fontsize=12.5)
+    # G1 also applies to a gap card's title, which is drawn as text rather
+    # than as an axes title and so is not reached by _strip_codes_in_figure.
+    ax.text(0.5, 0.74, strip_code(title), ha='center', va='top',
+            transform=ax.transAxes, fontsize=12.5)
     ax.text(0.06, 0.60, 'protocol item:', transform=ax.transAxes,
             fontsize=9.5, fontweight='bold')
     ax.text(0.24, 0.60, protocol_item, transform=ax.transAxes, fontsize=9.5)
     ax.text(0.06, 0.50, 'missing:', transform=ax.transAxes, fontsize=9.5,
             fontweight='bold')
-    ax.text(0.24, 0.50, '\n'.join(textwrap.wrap(what_is_missing, 96)),
+    ax.text(0.24, 0.50, '\n'.join(textwrap.wrap(what_is_missing, 88)),
             transform=ax.transAxes, fontsize=9.5, va='top')
     ax.text(0.06, 0.28, 'supplied by:', transform=ax.transAxes, fontsize=9.5,
             fontweight='bold')
-    ax.text(0.24, 0.28, '\n'.join(textwrap.wrap(what_would_supply_it, 96)),
+    ax.text(0.24, 0.28, '\n'.join(textwrap.wrap(what_would_supply_it, 88)),
             transform=ax.transAxes, fontsize=9.5, va='top')
-    return fig
+    # A gap card plots nothing, so the averaging statement would be a claim
+    # about data that is not there (L014).
+    return no_notes(fig)

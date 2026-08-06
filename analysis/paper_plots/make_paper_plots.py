@@ -136,10 +136,40 @@ def main(argv=None):
         except Exception as exc:                      # noqa: BLE001
             traceback.print_exc()
             manifest.append((item, fn.__name__, '', f'FAILED: {exc}'))
+    # The population statement L001 demands no longer sits on the canvas
+    # (Sanaa 2026-08-05, G2). It is recorded per figure by pp_style.save and
+    # written out HERE, so the suite still states, for every figure, the
+    # pixel population every quantity in it was computed on.
+    by_fig = {r['figure']: r for r in S.RECORDS}
     with open(out / '_manifest.csv', 'w', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['protocol item', 'function', 'figure', 'status'])
-        w.writerows(manifest)
+        w.writerow(['protocol item', 'function', 'figure', 'status',
+                    'population', 'data provenance', 'on-canvas notes',
+                    'caption (recorded, not drawn)'])
+        for item, fn, figname, status in manifest:
+            r = by_fig.get(figname, {})
+            w.writerow([item, fn, figname, status,
+                        r.get('population', ''), r.get('data_provenance', ''),
+                        r.get('on_canvas_notes', ''),
+                        r.get('caption_recorded_not_drawn', '')])
+    with open(out / 'README_POPULATIONS.md', 'w', encoding='utf-8') as f:
+        f.write('# Populations and captions for this figure set\n\n')
+        f.write(f'case: {case.label}\n\n')
+        f.write('Sanaa\'s 2026-08-05 canvas rule (G2) removed the population '
+                'block and the caption from the figures themselves. Lesson '
+                'L001 still requires every quantity to state the pixel '
+                'population it was computed on, so the statement lives here '
+                'and in each PNG\'s metadata (`Population`, `Description`).\n\n')
+        for item, fn, figname, status in manifest:
+            r = by_fig.get(figname)
+            if not r:
+                continue
+            f.write(f'## {figname}\n\n- protocol item: {item}\n'
+                    f'- population: {r["population"]}\n'
+                    f'- data provenance: {r["data_provenance"]}\n'
+                    f'- on-canvas notes: {r["on_canvas_notes"] or "(none)"}\n'
+                    f'- caption (recorded, not drawn): '
+                    f'{r["caption_recorded_not_drawn"] or "(none)"}\n\n')
     nbad = sum(1 for r in manifest if r[3] != 'ok')
     print(f'[paper_plots] {len(manifest) - nbad}/{len(manifest)} figures '
           f'written to {out}')

@@ -49,7 +49,7 @@ def fig_D1(case, outdir):
             '[KPC24] app E splits per-SGS-evaluation and per-timestep rows; '
             '[KSVM24] pair cost per unit physical time with accuracy.',
             'protocol 3.4, bullet 1')
-        return S.save(fig, outdir, name, case.mark,
+        return S.save(fig, outdir, name, case,
                       caption_text=NORM_STATEMENT, provenance=_prov(case))
 
     rows = []
@@ -74,7 +74,8 @@ def fig_D1(case, outdir):
            ' Cost rows must be measured on the SAME hardware and the same '
            'thread/GPU count or the comparison is meaningless; state the '
            'machine in the paper caption.')
-    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
+    return S.save(fig, outdir, name, case, cap, _prov(case),
+                  time_averaged=False)   # cost/protocol table
 
 
 def fig_D2(case, outdir):
@@ -122,7 +123,8 @@ def fig_D2(case, outdir):
            'A held-out cell is only evidence if NOTHING from that member '
            'entered training, including normalisation constants fitted on '
            'it. ' + NORM_STATEMENT)
-    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
+    return S.save(fig, outdir, name, case, cap, _prov(case),
+                  time_averaged=False)   # cost/protocol table
 
 
 ALL = [fig_D1, fig_D2]

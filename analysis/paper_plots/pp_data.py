@@ -598,13 +598,19 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
     strip[:2, :] = strip[-2:, :] = True
     valid = (~strip) & (r_obst > 0.55 * D)
     yod = (Y - y_c) / D
-    reg = np.zeros((N, N), int)
-    b0, b1, b2 = -1.5, 1.5, 6.0                 # same bound style as the run
-    near = (yod[:, None] >= b0) & (yod[:, None] <= b1)
-    form = near & (xod[None, :] >= 0) & (xod[None, :] <= b2)
-    reg[np.broadcast_to(near, (N, N)) & ~form] = 1
-    reg[form] = 0
-    reg[~np.broadcast_to(near, (N, N))] = 2
+    # Region map: the PRODUCTION rule, copied formula-for-formula from
+    # ml_closure/dataset_piff.RunData (lines 288-300) -- STREAMWISE-ONLY
+    # whole columns split by (x - x_c)/D at region_x_bounds_D, NOT a 2D
+    # y-banded map. Verified against the shipped production mask
+    # e4_valid_region_fpc_const.npz: bounds [-1.5, 1.5, 6.0] and region
+    # pixel counts that are exact multiples of 512 (whole columns).
+    # The mock must carry the production geometry or the interval labels
+    # (pp_style.region_label, G4) would be false on the mock renders.
+    b0, b1, b2 = -1.5, 1.5, 6.0
+    colreg = np.full(N, 2, dtype=int)
+    colreg[(xod >= b0) & (xod < b1)] = 0
+    colreg[(xod >= b1) & (xod < b2)] = 1
+    reg = np.broadcast_to(colreg[None, :], (N, N)).copy()
 
     # --- one frame of the street ------------------------------------------
     T_shed = 3.0
@@ -934,18 +940,20 @@ def _mock_apriori(case, acc, valid, reg, rng, arms):
         idx = np.where(valid.ravel())[0]
         take = rng.choice(idx, size=6000, replace=False)
         scat[a] = (pi_true.ravel()[take], p.ravel()[take])
+        # rho is keyed by REGION ID, never by a region nickname: the labels
+        # are built from the run's own bounds at render time
+        # (pp_style.region_label, G4).
         rho[a] = {}
-        for rid, rname in enumerate(('formation', 'near-wake column',
-                                     'far field')):
+        for rid in (0, 1, 2):
             m = (reg == rid) & valid
             x1, x2 = pi_true[m], p[m]
             if x2.std() < 1e-14:
-                rho[a][rname] = np.nan
+                rho[a][rid] = np.nan
             else:
-                rho[a][rname] = float(np.corrcoef(x1, x2)[0, 1])
+                rho[a][rid] = float(np.corrcoef(x1, x2)[0, 1])
         m = valid
-        rho[a]['all valid'] = (np.nan if p[m].std() < 1e-14 else
-                               float(np.corrcoef(pi_true[m], p[m])[0, 1]))
+        rho[a]['all'] = (np.nan if p[m].std() < 1e-14 else
+                         float(np.corrcoef(pi_true[m], p[m])[0, 1]))
         # transfer spectra on the VALID-ZEROED fields (L001/L013)
         oh = np.fft.fft2(om_t * valid)
         ph = np.fft.fft2(p * valid)
