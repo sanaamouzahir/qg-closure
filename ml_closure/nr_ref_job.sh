@@ -1,0 +1,31 @@
+#!/bin/bash
+#$ -S /bin/bash
+#$ -cwd
+#$ -j y
+# Coarse reference rollout (wave 1 = NO CLOSURE), 256^2, mseas/SGE.
+# Submit with:  qsub -q ibgpu.q -l gpu=1 -N ref_<member> \
+#                    -v MEMBER=<name>,PERIODS=<p>,TFLOOR=<t>,OUT=<dir> \
+#                    nr_ref_job.sh
+# L017: the payload is the tracked file nr_ref_run.py -- never a heredoc.
+set -e
+export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+ROOT=/gdata/projects/ml_scope/Closure_modeling/QG-closure
+ENS=$ROOT/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection
+CODE=$ROOT/qg-sgs-closure/ml_closure
+PY=$ROOT/qg-env-piff/bin/python
+
+: "${MEMBER:?MEMBER not set}"
+: "${PERIODS:?PERIODS not set}"
+: "${TFLOOR:?TFLOOR not set}"
+OUT=${OUT:-NR_ref_none}
+SAVE_EVERY=${SAVE_EVERY:-5000}
+
+cd "$CODE" && echo "[job] $JOB_ID $(date -Is) MEMBER=$MEMBER PERIODS=$PERIODS TFLOOR=$TFLOOR OUT=$OUT SAVE_EVERY=$SAVE_EVERY"
+echo "[job] code_sha=$(cat $CODE/DEPLOY_SHA 2>/dev/null || echo unset)"
+echo "[job] deployed file hashes:" && sha256sum nr_ref_run.py nr_common.py jacobian32.py metrics.py refilter_specg.py nr_ref_job.sh
+export NR_CODE_SHA=$(cat $CODE/DEPLOY_SHA 2>/dev/null || echo unset)
+$PY -c 'import torch; print("[job] cuda:", torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else "-")'
+$PY nr_ref_run.py --member "$ENS/$MEMBER" --arm none \
+  --periods "$PERIODS" --t-floor "$TFLOOR" \
+  --save-every "$SAVE_EVERY" --out "$OUT"
+echo "[job] done $(date -Is) rc=$?"
