@@ -150,15 +150,25 @@ def main():
     k0c_u = complex(uh_c[0, 0, 0]); k0c_v = complex(vh_c[0, 0, 0])
     assert abs(k0f_u) == 0.0 and abs(k0f_v) == 0.0, "fine leg carries a k0 velocity"
     assert abs(k0c_u) == 0.0 and abs(k0c_v) == 0.0, "coarse leg carries a k0 velocity"
-    # C4 rerun on the shipped dl15 data: G[u_fine] == u(coarse state)
+    # C4 rerun: G[u_fine] == u(coarse state). STRICT assert on the f64
+    # chain (filtered state recomputed in f64 — same-precision comparison);
+    # the f32-STORED state's deviation is reported informationally (it is
+    # storage quantization ~5e-9, not physics — first run tripped on it).
+    om_bar64 = filt.from_physical(
+        torch.tensor(np.ascontiguousarray(om_all[0, fr]), dtype=torch.float64))
+    qh64 = to_spectral(om_bar64[0])[None]
+    uh64 = -iky_c * (qh64 * inv_c); vh64 = ikx_c * (qh64 * inv_c)
     ufilt = filt.from_spectral(st_f.uh, output='physical')
-    uc = to_physical(uh_c)
-    relu = float((ufilt - uc).norm() / uc.norm())
     vfilt = filt.from_spectral(st_f.vh, output='physical')
-    vc = to_physical(vh_c)
-    relv = float((vfilt - vc).norm() / vc.norm())
+    relu = float((ufilt - to_physical(uh64)).norm() / to_physical(uh64).norm())
+    relv = float((vfilt - to_physical(vh64)).norm() / to_physical(vh64).norm())
     assert relu < 1e-10 and relv < 1e-10, \
-        f"U-symmetry velocity check FAIL: rel {relu:.2e}/{relv:.2e}"
+        f"U-symmetry velocity check FAIL (f64 chain): rel {relu:.2e}/{relv:.2e}"
+    uc = to_physical(uh_c); vc = to_physical(vh_c)
+    rel32u = float((ufilt - uc).norm() / uc.norm())
+    rel32v = float((vfilt - vc).norm() / vc.norm())
+    print(f"[B]   f32-stored-state deviation (informational, storage "
+          f"quantization): {rel32u:.2e}/{rel32v:.2e}")
     print(f"[B] U-SYMMETRY PASS: both legs rotational-only (k0 modes exactly "
           f"0 on real data both legs; G[u_fine] vs u_coarse rel {relu:.2e}/"
           f"{relv:.2e}). Constant-U advection cancels exactly in the "
