@@ -164,7 +164,7 @@ def fig_C1(case, outdir):
            'enstrophy in its legend entry, so a large error in a band holding '
            'a fraction of a percent is never mistaken for a large error in '
            'the flow (L005: a band number is not read without its share).')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -227,7 +227,7 @@ def _fig_C2_velocity(case, outdir, name, vp):
            'Recorded every 2 steps (no metric-cadence subsampling), which '
            'is why these are denser than C1/C3. Truth = black dashed '
            'throughout, per protocol 3.0.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 def fig_C2(case, outdir):
@@ -257,7 +257,7 @@ def fig_C2(case, outdir):
             'a handful of fixed (y, x) each step -- already on the protocol '
             "open-items list; [KSVM24]'s convention is one worst-baseline "
             'probe location.', 'protocol 3.3, bullet 2')
-        return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
 
     REG = {0: 'formation region', 1: 'near-wake column', 2: 'far field'}
     reg = np.asarray(pi['probe_region'], dtype=int)
@@ -299,7 +299,7 @@ def fig_C2(case, outdir):
            'declared gap and a protocol open item. Every step is recorded '
            '(no metric-cadence subsampling), which is why these curves are '
            'denser than C1/C3.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -312,7 +312,7 @@ def _no_prog_gap(case, outdir, name, title, what, item):
                      'the rig loop into progress.csv; the metric '
                      'definitions already exist, only the caller is '
                      'missing.', item)
-    return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+    return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
 
 
 def fig_C3(case, outdir):
@@ -392,7 +392,7 @@ def fig_C3(case, outdir):
            'of enstrophy the band carries, so a correlation in a band '
            'holding a negligible share is not over-read. Band boundaries are '
            'RING INDICES, the run\'s own convention.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -461,7 +461,7 @@ def fig_C4(case, outdir):
            'against truth -- the statistics of these traces belong in table '
            'B1, and this figure is an appendix diagnostic. Cite the absence '
            'itself when justifying the demotion.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -533,7 +533,7 @@ def fig_C5(case, outdir):
            'never called "final" unless evaluated at the true end state '
            '(L016). Correlation thresholds are read off the same curve '
            'plotted in C3, on the same valid-masked population.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 ALL = [fig_C1, fig_C2, fig_C3, fig_C4, fig_C5]

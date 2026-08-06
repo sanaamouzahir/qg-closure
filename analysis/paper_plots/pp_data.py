@@ -110,9 +110,27 @@ class Case:
     truth: dict                # truth_* accumulators (from the reference arm)
     meta: dict
     consistency: dict = field(default_factory=dict)
+    provenance: dict = field(default_factory=dict)
     apriori: dict | None = None       # populated only where Pi fields exist
     cost: dict | None = None
     notes: list = field(default_factory=list)
+
+    # ---- marking (DATA PROVENANCE, not the invocation flag) --------------
+    @property
+    def mark(self):
+        """The marking kind every figure passes to pp_style.save.
+
+        UNMARKED REQUIRES POSITIVE PROOF (incident 2026-08-05: a synthetic
+        schema fixture rendered clean with metadata reading "real data",
+        because marking keyed on which loader ran). A Case is 'real' only
+        if its loader explicitly recorded provenance['kind'] == 'real'
+        after checking the DATA; a Case that says nothing is
+        'unverified' and gets banner + watermark.
+        """
+        if self.mock:
+            return 'mock'
+        k = (self.provenance or {}).get('kind')
+        return k if k in ('real', 'mock', 'fixture', 'unverified')             else 'unverified'
 
     # ---- geometry helpers (identical formulas to tandem_stats_figs.py) ----
     @property
@@ -307,6 +325,19 @@ def _read_progress(path):
     return out
 
 
+def _real_provenance(arm_dirs):
+    """Marking provenance for a tandem/rollout run: real only when the
+    arm directories actually resolve and carry a stats.npz. Checked
+    against the FILESYSTEM, not against which loader was called
+    (2026-08-05 marking incident)."""
+    got = [k for k, d in arm_dirs.items() if (Path(d) / 'stats.npz').exists()]
+    if got:
+        return {'kind': 'real',
+                'why': 'stats.npz present for arm(s): ' + ','.join(got)}
+    return {'kind': 'unverified',
+            'why': 'no arm directory contains a stats.npz; source unproven'}
+
+
 def load_case(arm_dirs, mask_npz=None, label='', ref_arm='raw',
               L_dom=8.0 * np.pi, cost=None):
     """arm_dirs: {arm_name: directory}.  Directories that only carry a
@@ -359,9 +390,14 @@ def load_case(arm_dirs, mask_npz=None, label='', ref_arm='raw',
 
     case = Case(label=label or ref_arm, mock=False, geom=geom, Nc=Nc,
                 L_dom=L_dom, chi=chi, valid=valid, region=region,
-                arms=arms, truth=truth, meta=meta, cost=cost)
+                arms=arms, truth=truth, meta=meta, cost=cost,
+                provenance=_real_provenance(arm_dirs))
     _consistency(case)
+    if case.mark != 'real':
+        print(f'[pp_data] PROVENANCE: {case.mark.upper()} -- '
+              f'{case.provenance.get("why")}; figures will be marked')
     return case
+
 
 
 def _consistency(case):
@@ -813,6 +849,8 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
     case = Case(label='MOCK synthetic von Karman street', mock=True,
                 geom=geom, Nc=N, L_dom=L, chi=chi, valid=valid, region=reg,
                 arms=A, truth=truth, meta=meta)
+    case.provenance = {'kind': 'mock',
+                       'why': 'make_mock_case: synthetic von Karman street'}
     case.apriori = _mock_apriori(case, acc, valid, reg, rng, arms)
     case.cost = _mock_cost()
     case.instantaneous = {a: last[a] for a in names}

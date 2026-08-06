@@ -169,7 +169,42 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
     case.grid_study = (_grid_study(grid_study_dirs)
                        if grid_study_dirs else None)
     case.consistency = _consistency_rarm(z, per, case, n)
+    case.provenance = _provenance(run, meta)
+    if case.mark != 'real':
+        print(f'[pp_rarm] PROVENANCE: {case.mark.upper()} -- '
+              f'{case.provenance.get("why")}; every figure will be '
+              f'banner-marked', flush=True)
     return case
+
+
+def _provenance(run, meta):
+    """Decide the marking kind BY INSPECTING THE DATA (2026-08-05
+    incident: a synthetic fixture rendered clean because marking keyed on
+    which loader ran). Unmarked requires positive proof, so the checks
+    below must all PASS for 'real'; anything else is marked.
+
+    Positive proof of a real run =
+      (a) the run does not describe itself as a fixture, AND
+      (b) meta carries an L017 provenance stamp (code sha / file hashes /
+          a member path that exists on this machine).
+    """
+    blob = ' '.join(str(meta.get(k, '')).lower()
+                    for k in ('member', 'product', 'ic_npz', 'note'))
+    if 'fixture' in blob or 'synthetic' in blob or 'mock' in blob:
+        return {'kind': 'fixture',
+                'why': f'run self-describes as a fixture '
+                       f'(member={meta.get("member")!r}, '
+                       f'product={meta.get("product")!r})'}
+    stamp = [k for k in ('code_sha', 'git_sha', 'file_hashes', 'provenance',
+                         'code_hashes') if meta.get(k)]
+    member_ok = bool(meta.get('member')) and Path(str(meta['member'])).exists()
+    if stamp or member_ok:
+        return {'kind': 'real',
+                'why': ('provenance stamp ' + ','.join(stamp) if stamp
+                        else f'member path exists: {meta.get("member")}')}
+    return {'kind': 'unverified',
+            'why': 'no L017 code/data provenance stamp in meta.json and the '
+                   'member path does not resolve on this machine'}
 
 
 def _consistency_rarm(z, per, case, n):

@@ -77,7 +77,7 @@ def fig_A1(case, outdir):
             '(Ny,Nx) running means, ~6 MB) -- the same reduction already '
             'used for s_u/s_om; then this figure renders unchanged.',
             'protocol 3.1, bullet 1')
-        return S.save(fig, outdir, name, case.mock,
+        return S.save(fig, outdir, name, case.mark,
                       caption_text=STATION_CITE, provenance=_prov(case))
 
     ap = case.apriori
@@ -112,7 +112,7 @@ def fig_A1(case, outdir):
            f"{station_cite(sts)}. Symbols per protocol 3.0: truth = black filled "
            f"circles, no-model = open circles, Smagorinsky = '+', closures = "
            f"coloured lines. {S.TIME_INTEGRAL}.")
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # --------------------------------------------------------------------------
@@ -129,7 +129,7 @@ def fig_A2(case, outdir):
             'running mean fields; the splitting convention is [KPC24] eq for '
             'eps^-_SGS, applied pixelwise before averaging.',
             'protocol 3.1, bullet 2')
-        return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
 
     ap = case.apriori
     sts, yoD = ap['stations'], ap['y_over_D']
@@ -183,7 +183,7 @@ def fig_A2(case, outdir):
            "shear layers is the [KPC24] a-posteriori failure signature."
            + (' BACKSCATTER ROW UNAVAILABLE ON THIS RUN: ' + eps_neg_gap
               if eps_neg_gap else ''))
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # --------------------------------------------------------------------------
@@ -248,7 +248,7 @@ def fig_A3(case, outdir):
                "[KPC24]'s nFU variants flipped the shear-layer stress sign "
                "a priori and blew the shear layer a posteriori -- this panel "
                "is that predictor.")
-        return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+        return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
     # ---- reduced variant from the stored region probes --------------------
     ref = case.meta['ref_arm']
@@ -257,7 +257,7 @@ def fig_A3(case, outdir):
         fig = S.gap_card('A3  shear-layer sign diagnostic',
                          'no Pi record at all in this run.',
                          'run the arm with --dump-pi.', 'protocol 3.1, bullet 3')
-        return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
     pr = np.asarray(pi['probes'], dtype=float)
     reg = np.asarray(pi['probe_region'], dtype=int)
     t = np.asarray(pi['scal'], dtype=float)[:, 0]
@@ -318,7 +318,7 @@ def fig_A3(case, outdir):
            'value (PLOT_CONVENTIONS). ' + S.TIME_INTEGRAL + '. '
            'GAP: the omega-weighted form needs a spatial omega*Pi '
            'accumulator.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # --------------------------------------------------------------------------
@@ -343,7 +343,7 @@ def fig_A4(case, outdir):
                'pixels of each region on the time-mean fields. n/a = the '
                'model injects an identically zero field (correlation '
                'undefined, not zero) -- L016: never formatted as a number.')
-        return S.save(fig, outdir, name, case.mock, cap, prov)
+        return S.save(fig, outdir, name, case.mark, cap, prov)
 
     # ---- true-closure arm: rho is degenerate BY CONSTRUCTION --------------
     ref = case.meta['ref_arm']
@@ -377,7 +377,7 @@ def fig_A4(case, outdir):
            '(progress.csv row 0) -- machine precision, which is what "the '
            'rig reproduced the loop at 4.3e-16" refers to. '
            + S.population('valid pixels (metric definition, metrics.py)'))
-    return S.save(fig, outdir, name, case.mock, cap, prov)
+    return S.save(fig, outdir, name, case.mark, cap, prov)
 
 
 # --------------------------------------------------------------------------
@@ -400,7 +400,7 @@ def fig_A5(case, outdir):
             'renders with the [SM23] convention (black 1:1 line, one panel '
             'per model).',
             'protocol 3.1, bullet 5')
-        return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
 
     ap = case.apriori
     arms = _arms(case, include_truth=False)
@@ -429,7 +429,7 @@ def fig_A5(case, outdir):
            'point plotted (6000-pixel random subsample, drawn once with a '
            'fixed seed). Points are rasterised; axes are equal-aspect so the '
            '1:1 line is at 45 degrees.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # --------------------------------------------------------------------------
@@ -508,7 +508,7 @@ def fig_A6(case, outdir):
                'Ratios are reported only on pre-registered sign-coherent '
                'lobes carrying >= 5% of |truth| (L005: a band-sum ratio '
                'across a truth sign change is uninterpretable).')
-        return S.save(fig, outdir, name, case.mock, cap, prov)
+        return S.save(fig, outdir, name, case.mark, cap, prov)
 
     # ---- real run: the Pi shell spectrum is what exists -------------------
     ref = case.meta['ref_arm']
@@ -517,7 +517,7 @@ def fig_A6(case, outdir):
         fig = S.gap_card('A6  transfer spectra T_Z(k), T_E(k)',
                          'no Pi spectral record.', 'run with --dump-pi.',
                          'protocol 3.1, bullet 6')
-        return S.save(fig, outdir, name, case.mock, provenance=prov)
+        return S.save(fig, outdir, name, case.mark, provenance=prov)
     sp = np.asarray(pi['spec_every10'], dtype=float)
     kmax = case.Nc // 2
     k = np.arange(sp.shape[1])
@@ -578,7 +578,7 @@ def fig_A6(case, outdir):
            'carry the run pipeline units and are never compared against the '
            "forward-normalised pipeline (PLOT_CONVENTIONS 'UNITS ACROSS "
            "PIPELINES').")
-    return S.save(fig, outdir, name, case.mock, cap, prov)
+    return S.save(fig, outdir, name, case.mark, cap, prov)
 
 
 def _sign_lobes(k, tru, min_share=0.05):
@@ -612,7 +612,7 @@ def fig_A7(case, outdir):
             'run the NN a-priori evaluation at sigma/|input|_rms = 0, 0.05, '
             '0.10 and re-emit A1; [KPC24] fig 7 + eq 4.1 convention.',
             'protocol 3.1, bullet 7')
-        return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
 
     ap = case.apriori
     sts, yoD = ap['stations'], ap['y_over_D']
@@ -646,7 +646,7 @@ def fig_A7(case, outdir):
            'INPUTS as N(0, sigma^2) with sigma expressed as a fraction of '
            'the input rms ([KPC24] fig 7 / eq 4.1 convention). Truth (black '
            'circles) is unperturbed and identical in every panel.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # --------------------------------------------------------------------------
@@ -660,7 +660,7 @@ def fig_A8(case, outdir):
             'the NN training run log (rho and loss per epoch on train and '
             'held-out frames); [PC21] convention.',
             'protocol 3.1, bullet 8')
-        return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
     tr = case.apriori['training']
     fig, axs = plt.subplots(1, 2, figsize=(11.0, 4.2))
     axs[0].plot(tr['epoch'], tr['train_rho'], '-', color='tab:blue',
@@ -689,7 +689,7 @@ def fig_A8(case, outdir):
            '. [PC21] reports train/test rho curves as the a-priori '
            'overfitting control; the dotted line marks the checkpoint '
            'actually deployed.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 ALL = [fig_A1, fig_A2, fig_A3, fig_A4, fig_A5, fig_A6, fig_A7, fig_A8]

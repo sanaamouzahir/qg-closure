@@ -425,7 +425,7 @@ def fig_B1(case, outdir):
            f'up-crossing period; flagged unreliable if the two differ by '
            f'>10% or the window holds <5 cycles. ' + cons + '. '
            + ' '.join(notes))
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -459,7 +459,7 @@ def _profile_row(case, outdir, name, title, quantity, tex, stations,
            f"{case.meta.get('periods')} shedding periods "
            f"({case.meta.get('n_frames')} accumulated frames, every "
            f"{case.meta.get('stats_every')} steps). " + extra_caption)
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 def fig_B2(case, outdir):
@@ -555,7 +555,7 @@ def fig_B4(case, outdir):
               "this run stores only <u>, <u^2>, <v>, <v^2>, so the third "
               "row is a declared gap. One extra running-mean field in the "
               "stats accumulator supplies it (added in metric v4)."))
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -608,7 +608,7 @@ def fig_B5(case, outdir):
            'black 1:1 line, every grid point of the population plotted, '
            'models distinguished by colour, equal aspect so the 1:1 line is '
            'at 45 degrees. Points rasterised.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -655,7 +655,7 @@ def fig_B6(case, outdir):
            'divided by |U_inf| -- the one-number-per-model summary [SM23] '
            'pairs with the map. '
            'Aspect ratio preserved (equal), never stretched.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -807,7 +807,7 @@ def fig_B7(case, outdir):
            'not interpreted until the E accumulator source is confirmed. '
            'Z(k) itself is confirmed independently by the exact Parseval '
            'check in the panel at top right, and is the spectrum to quote.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -821,7 +821,7 @@ def fig_B8(case, outdir):
             'the realised closure terms <omega Pi> and <-psi Pi> over the '
             'run.', 'run the arm with --dump-pi (pi_timeseries.npz).',
             'protocol 3.2, bullet 8')
-        return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
     fig, axs = plt.subplots(1, 3, figsize=(16.0, 4.6))
     dt = float(case.meta.get('dt') or np.nan)
     lines = []
@@ -858,7 +858,7 @@ def fig_B8(case, outdir):
            'transfer rates are the 2D analogue available here (the spatial '
            'profile version needs the accumulator of A1). ' + S.TIME_INTEGRAL
            + '. ' + '  |  '.join(lines))
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -920,7 +920,7 @@ def fig_B9(case, outdir):
            f'{levels[1] - levels[0]:.2f} ([KPC24] fig 9 states its levels '
            f'explicitly in the caption -- so does this one). Aspect '
            f'preserved, centred fit.' + gapnote)
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -938,7 +938,7 @@ def fig_B10(case, outdir):
             "paper's resolution appendix -- rerun B1/B2/B7 on it and overlay "
             '([KPC24] app C, [KSVM24] appendix convention).',
             'protocol 3.2, bullet 10')
-        return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(fig, outdir, name, case.mark, provenance=_prov(case))
 
     # ---- real branch: >= 2 coarse resolutions, same IC, same filter.
     # Spectra are overlaid on the PHYSICAL k axis (L019) -- index shells
@@ -991,7 +991,7 @@ def fig_B10(case, outdir):
         'transform on a sharp-windowed field is inflated up to 17x at '
         'Nyquist and is not plotted here). [KPC24] app C / [KSVM24] '
         'appendix convention.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 # ==========================================================================
@@ -1017,7 +1017,7 @@ def fig_B11(case, outdir):
             'already exist, only the caller is missing.',
             'protocol 3.2, bullet 11')
         return S.save(fig, outdir, 'B11_stability_band_budget_report',
-                      case.mock, provenance=_prov(case))
+                      case.mark, provenance=_prov(case))
     name = 'B11_stability_band_budget_report'
     arms = [a for a in _arms(case, include_truth=False)
             if case.arms[a].prog]
@@ -1081,7 +1081,7 @@ def fig_B11(case, outdir):
             'loop and emit it to progress.csv -- the definitions already '
             'live in ml_closure/metrics.py, only the caller is missing.',
             'protocol 3.2, bullet 11')
-        return S.save(gf, outdir, name, case.mock, provenance=_prov(case))
+        return S.save(gf, outdir, name, case.mark, provenance=_prov(case))
     tb = axv.table(cellText=rows,
                    colLabels=['arm', r'max $|z_b|$', 'non-finite\nentries',
                               'clipping /\ndivergence'],
@@ -1110,7 +1110,7 @@ def fig_B11(case, outdir):
            'clipping in this run; [PC21] reports the clipping study as a '
            'mandatory stability control, so the column stays even when '
            'empty.')
-    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+    return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
 ALL = [fig_B1, fig_B2, fig_B3, fig_B4, fig_B5, fig_B6, fig_B7, fig_B8,

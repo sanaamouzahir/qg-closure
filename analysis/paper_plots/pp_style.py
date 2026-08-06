@@ -257,6 +257,76 @@ def draw_obstacle(ax, chi, extent, color='k'):
 MOCK_BANNER = ('MOCK - SYNTHETIC DATA - PLOT-CONVENTION DEMO ONLY - '
                'NOT A RESULT')
 
+# --------------------------------------------------------------------------
+# MARKING FOLLOWS DATA PROVENANCE, NOT THE INVOCATION FLAG.
+#
+# Incident 2026-08-05 (Sanaa): 26 figures rendered from a SYNTHETIC schema
+# fixture carried no banner and PNG metadata reading "real data", because
+# marking keyed on `case.mock` -- a flag set by WHICH LOADER RAN, not by
+# what the data is. A fixture pushed through the real loader was therefore
+# indistinguishable from a result, and review very nearly started on it.
+#
+# The rule is now inverted: UNMARKED REQUIRES POSITIVE PROOF. A Case is
+# rendered clean only when its loader can demonstrate real provenance;
+# anything unproven is marked, so the failure mode of a new/careless
+# loader is an over-marked figure, never an under-marked one.
+# --------------------------------------------------------------------------
+MARKS = {
+    'real': None,
+    'mock': dict(
+        prefix='MOCK_', water='MOCK', color='#c00000',
+        banner=MOCK_BANNER,
+        meta='MOCK - synthetic data - plot-convention demo only - '
+             'NOT A RESULT'),
+    'fixture': dict(
+        prefix='FIXTURE_', water='FIXTURE', color='#b25000',
+        banner='SCHEMA FIXTURE - SYNTHETIC DATA SHAPED LIKE A REAL RUN - '
+               'NOT A RESULT',
+        meta='SCHEMA FIXTURE - synthetic data written to the output '
+             'schema of a real run to test the loader - NOT A RESULT'),
+    'unverified': dict(
+        prefix='UNVERIFIED_', water='UNVERIFIED', color='#8a6d00',
+        banner='UNVERIFIED PROVENANCE - THIS RUN CARRIES NO PROVENANCE '
+               'STAMP - DO NOT CITE',
+        meta='UNVERIFIED PROVENANCE - the source run carries no code/data '
+             'provenance stamp (L017); treat as untrusted'),
+}
+
+
+def mark_kind(mark):
+    """Normalise a marking argument to a MARKS key.
+
+    'real' is returned ONLY for the explicit string 'real' (or a Case
+    whose .mark says so after inspecting its data). A bare False, None,
+    a missing argument, or anything unrecognised yields 'unverified' and
+    IS MARKED -- the old behaviour, where False meant "clean", is exactly
+    what let a synthetic fixture render as a result on 2026-08-05."""
+    k = getattr(mark, 'mark', mark)
+    if k is True:
+        return 'mock'
+    if isinstance(k, str) and k in MARKS:
+        return k
+    return 'unverified'
+
+
+def mark_figure(fig, kind):
+    """Banner + diagonal watermark for any non-real provenance."""
+    spec = MARKS.get(kind)
+    if spec is None:
+        return
+    st = getattr(fig, '_suptitle', None)
+    if st is not None:
+        x, y = st.get_position()
+        st.set_position((x, min(y, 0.965)))
+    fig.text(0.5, 1.012, spec['banner'], ha='center', va='bottom',
+             fontsize=11, fontweight='bold', color='white',
+             bbox=dict(boxstyle='round,pad=0.35', fc=spec['color'],
+                       ec='none'), zorder=1000)
+    fig.text(0.5, 0.5, spec['water'], ha='center', va='center',
+             fontsize=140 if len(spec['water']) <= 5 else 95,
+             color=spec['color'], alpha=0.10, rotation=30, zorder=999,
+             fontweight='bold')
+
 
 def mark_mock(fig):
     """Red banner + diagonal watermark across the whole canvas.  The banner
@@ -307,9 +377,14 @@ def caption(fig, text, y=0.005, fontsize=7.6, wrap=155):
              color='0.15', family='serif')
 
 
-def save(fig, outdir, name, mock=False, caption_text=None, provenance=''):
-    """Write the figure.  Mock figures get the banner AND an unmistakable
-    filename prefix; PNG metadata records the same."""
+def save(fig, outdir, name, mark='unverified', caption_text=None,
+         provenance=''):
+    """Write the figure, marked according to its DATA PROVENANCE.
+
+    `mark` is normally the Case itself (Case.mark derives the kind from
+    provenance). A bool is still accepted for backwards compatibility,
+    and anything unrecognised is marked 'unverified' rather than passed
+    through clean -- see the MARKING block above."""
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
     if caption_text:
@@ -317,14 +392,20 @@ def save(fig, outdir, name, mock=False, caption_text=None, provenance=''):
     if provenance:
         fig.text(0.99, 0.005, provenance, ha='right', va='bottom',
                  fontsize=6.6, color='0.45')
-    if mock:
-        mark_mock(fig)
-        name = 'MOCK_' + name
+    kind = mark_kind(mark)
+    spec = MARKS.get(kind)
+    if spec is not None:
+        mark_figure(fig, kind)
+        name = spec['prefix'] + name
     path = outdir / (name if name.endswith('.png') else name + '.png')
+    why = getattr(getattr(mark, 'provenance', None), 'get', lambda *_: '')(
+        'why', '')
     meta = {'Software': 'qg-closure analysis/paper_plots',
-            'Comment': (MOCK_BANNER if mock else
+            'DataProvenance': kind,
+            'Comment': (spec['meta'] if spec is not None else
                         'real data; conventions per '
-                        'docs/paper_evaluation_protocol.md')}
+                        'docs/paper_evaluation_protocol.md')
+            + (f' [{why}]' if why else '')}
     fig.savefig(path, metadata=meta)
     plt.close(fig)
     print(f'[paper_plots] wrote {path}')
