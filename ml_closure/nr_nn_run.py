@@ -90,7 +90,15 @@ def signed_log_edges():
 def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument('--member', required=True)
-    p.add_argument('--arm', required=True, choices=['nn', 'none'])
+    p.add_argument('--arm', required=True, choices=['nn', 'none', 'true'],
+                   help="'true' = inject the STORED target itself through the "
+                        "same path and the same case-1 conditioning: the "
+                        "control that separates 'the model is wrong off "
+                        "manifold' from 'this closure object cannot steer "
+                        "this rig'. Never omit it before blaming the model.")
+    p.add_argument('--pi-sign', type=float, default=1.0,
+                   help='diagnostic: multiply the injected Pi by this. -1 '
+                        'is the sign-inversion control.')
     p.add_argument('--ckpt', default=None,
                    help='bare CNN checkpoint (v4-NR best.pt). Required for '
                         'arm=nn; also used by arm=none to build the SAME '
@@ -167,12 +175,14 @@ def main():
     if args.ckpt:
         ck = torch.load(args.ckpt, map_location='cpu', weights_only=False)
         conf = ck['conf']
-    if args.arm == 'nn':
-        forcing = ClosureForcing('nn_closure', str(member), ckpt_path=args.ckpt,
+    if args.arm in ('nn', 'true'):
+        mode = 'nn_closure' if args.arm == 'nn' else 'true_closure'
+        forcing = ClosureForcing(mode, str(member), ckpt_path=args.ckpt,
                                  device=dev, chain='none',
                                  to_physical=to_physical,
                                  to_spectral=to_spectral, gp=False)
         rd = forcing.r
+    if args.arm == 'nn':
         # the model spec: 7 channels, NO lap plane
         assert not forcing.model.use_lap_input, (
             'v4-NR spec is 7 channels with NO lap -- this ckpt wants a lap '
@@ -189,7 +199,7 @@ def main():
               f' psi={forcing.model.use_psi_input} chain={forcing.chain} '
               f'dealias_correct_pi='
               f'{conf["data"].get("dealias_correct_pi")}', flush=True)
-    else:
+    if args.arm == 'none':
         rd = RunData(str(member), conf)
         print('[nn-run] arm=none: no closure injected (baseline); RunData '
               'built with the SAME conf so the truth target path is '
@@ -227,7 +237,7 @@ def main():
         z = raw.clone()
         if not args.no_inject_dealias:
             z = solver_c.derivative.dealias(z)
-        z = z * keep_k
+        z = z * keep_k * args.pi_sign
         return z, raw
 
     # ---- IC: the stored (new-filter) truth frame ------------------------- #
@@ -682,7 +692,7 @@ def main():
         injection=dict(
             convention='case 1',
             dealias=(not args.no_inject_dealias),
-            k_cut_index=args.k_cut,
+            k_cut_index=args.k_cut, pi_sign=args.pi_sign,
             note=('NN output dealiased like a source then radial |k| < '
                   'k_cut (MODE INDEX) zeroed, then added inside the '
                   'wrapped source -> rides the AB2 explicit group. The '
