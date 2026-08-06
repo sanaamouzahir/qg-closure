@@ -25,6 +25,13 @@ in the suite, implemented here so no individual figure can drift):
   G4  regions are named by their MATHEMATICAL interval with the run's own
       bounds -- region_label(); never 'formation' / 'near wake' / 'rest'.
   G5  quantities in titles and axis labels are latexified.
+  G7  PHYSICS ON THE CANVAS, PLUMBING IN THE COMPANION RECORDS. Identities,
+      quantities and verdicts a reader needs stay on the figure, in paper
+      form; provenance counts, accumulator agreements, mask bookkeeping and
+      run identifiers go to _manifest.csv / README_POPULATIONS.md /
+      NOTATION.md and the PNG metadata. Standing authority to apply this
+      wherever the distinction arises (Sanaa, 2026-08-05, ruling on B7) --
+      it is not a per-figure question.
   G6  MATHEMATICAL/PAPER NOTATION ONLY on the canvas: no code-derived
       names, no snake_case, no internal jargon anywhere a reader can
       see -- symbols come from SYMBOLS, arm names from LABELS, and
