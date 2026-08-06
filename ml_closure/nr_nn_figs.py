@@ -41,15 +41,34 @@ _TRAPZ = getattr(np, 'trapezoid', None) or np.trapz
 SIG_COARSE = 0.705
 SIG_INTRINSIC = 0.575
 COL = {'nn': '#1f5fbf', 'none': '#7f7f7f', 'true': '#117733',
-       'trueneg': '#cc6677', 'truth': 'k'}
+       'trueneg': '#cc6677', 'clamp': '#ee7733', 'truth': 'k'}
 LBL = {'nn': 'NN closure (case 1)', 'none': 'no model',
        'true': 'TRUE target injected (control)',
-       'trueneg': 'TRUE target, sign inverted (control)'}
+       'trueneg': 'TRUE target, sign inverted (control)',
+       'clamp': 'NN closure, output clamped'}
 
 
-def load_arm(d):
+def load_arm(d, fallback_meta=None):
+    """A run killed by the L018 finiteness guard has progress.csv (flushed
+    every frame) but NO meta.json / stats.npz (written at the end). Such an
+    arm is loaded PARTIAL: its tracking curve is real data and is plotted;
+    it is excluded from every figure that needs the accumulators, and it is
+    labelled as terminated so no reader mistakes a truncated curve for a
+    completed run."""
     d = Path(d)
-    out = {'dir': d, 'meta': json.loads((d / 'meta.json').read_text())}
+    mp = d / 'meta.json'
+    partial = not mp.exists()
+    if partial:
+        assert fallback_meta is not None, (
+            f'{d} has no meta.json and no reference arm was given')
+        meta = dict(fallback_meta)
+        meta['arm'] = meta.get('arm')
+        meta['PARTIAL'] = ('run terminated before writing meta/stats '
+                           '(L018 non-finite guard); window fields copied '
+                           'from the reference arm of the same window')
+    else:
+        meta = json.loads(mp.read_text())
+    out = {'dir': d, 'meta': meta, 'partial': partial}
     import csv as _csv
     rows = list(_csv.DictReader(open(d / 'progress.csv')))
     cols = {}
@@ -59,6 +78,8 @@ def load_arm(d):
         except (TypeError, ValueError):
             cols[k] = np.array([r[k] for r in rows])
     out['p'] = cols
+    if partial:
+        return out
     out['stats'] = np.load(d / 'stats.npz', allow_pickle=True)
     for opt in ('snapshots', 'joint_hist', 'probes'):
         f = d / f'{opt}.npz'
@@ -89,9 +110,14 @@ def fig_tracking(arms, case, outdir, tag):
     summary = {}
     for nm, a in arms.items():
         t = a['p']['t'] - t0
-        axs[0].plot(t / T, a['p']['corr'], color=COL[nm], lw=1.6, label=LBL[nm])
+        lab = LBL[nm]
+        if nm == 'clamp':
+            _c = (a['meta'].get('injection') or {}).get('y_clamp')
+            lab = f'NN closure, |y_std| clamped at {_c:g}' if _c else lab
+        lab += ' [TERMINATED: non-finite]' if a.get('partial') else ''
+        axs[0].plot(t / T, a['p']['corr'], color=COL[nm], lw=1.6, label=lab)
         axs[1].semilogy(t / T, np.maximum(a['p']['rel'], 1e-16), color=COL[nm],
-                        lw=1.6, label=LBL[nm])
+                        lw=1.6, label=lab)
         e = a['p']['rel']
         # chaos envelopes seeded at the BASELINE arm's first sample: the
         # question is how fast chaos ALONE would grow an error of the size
@@ -145,7 +171,8 @@ def fig_tracking(arms, case, outdir, tag):
     axs[1].legend(fontsize=7)
     for ax in axs:
         ax.grid(alpha=0.3)
-    fig.suptitle(f'population: rig valid mask ({int(ref["stats"]["valid"].sum())}'
+    _rs = next(a for a in arms.values() if not a.get('partial'))
+    fig.suptitle(f'population: rig valid mask ({int(_rs["stats"]["valid"].sum())}'
                  f' px, chi<=0.5 & sponge<=1e-2, no upstream cut);'
                  f' t0={t0:g}, T_shed={T:.3f}', fontsize=8, y=1.02)
     fig.tight_layout()
@@ -153,6 +180,44 @@ def fig_tracking(arms, case, outdir, tag):
                 bbox_inches='tight')
     plt.close(fig)
     return summary
+
+
+def fig_rmsratio(arms, case, outdir, tag):
+    """THE runaway diagnostic: rms(Pi_model)/rms(Pi_truth) evaluated on each
+    arm's OWN state, and the state amplitude itself. Population: training
+    valid mask (the model's own population)."""
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.6))
+    for nm, a in arms.items():
+        t0 = a['meta']['t_start']; T = a['meta']['T_shed']
+        t = (a['p']['t'] - t0) / T
+        if 'apriori_arm_raw_rmsratio' in a['p']:
+            y = a['p']['apriori_arm_raw_rmsratio']
+            if np.nanmax(y) > 0:
+                axs[0].semilogy(t, np.maximum(y, 1e-6), color=COL[nm], lw=1.5,
+                                label=LBL[nm])
+        axs[1].semilogy(t, a['p']['om_arm_rms'], color=COL[nm], lw=1.5,
+                        label=LBL[nm])
+    ref = next(iter(arms.values()))
+    t0 = ref['meta']['t_start']; T = ref['meta']['T_shed']
+    axs[1].semilogy((ref['p']['t'] - t0) / T, ref['p']['om_truth_rms'], 'k--',
+                    lw=1.6, label='filtered truth')
+    axs[0].axhline(1.0, color='k', ls='--', lw=0.9)
+    axs[0].set_ylabel('rms(Pi_model) / rms(Pi_truth), ARM state')
+    axs[0].set_title('closure amplitude on the arm trajectory'
+                     ' (1 = correct; this is the runaway)', fontsize=10)
+    axs[1].set_ylabel('rms(omega_bar)')
+    axs[1].set_title('state amplitude vs filtered truth', fontsize=10)
+    for ax in axs:
+        ax.set_xlabel('(t - t0) / T_shed')
+        ax.grid(alpha=0.3, which='both')
+        ax.legend(fontsize=8)
+    fig.suptitle(f'{case} {tag}: the amplitude story. Population = training '
+                 f'valid mask for the Pi ratio, rig valid mask for the '
+                 f'state rms.', fontsize=9)
+    fig.tight_layout()
+    fig.savefig(outdir / f'fig_rmsratio_{tag}.png', dpi=160,
+                bbox_inches='tight')
+    plt.close(fig)
 
 
 def fig_apriori(arms, case, outdir, tag):
@@ -204,6 +269,10 @@ def _norm(s, n):
 
 
 def fig_spectra(arms, case, outdir, tag):
+    arms = {k: v for k, v in arms.items()
+            if not v.get('partial')}
+    if 'nn' not in arms and 'none' not in arms:
+        return {}
     fig, axs = plt.subplots(1, 2, figsize=(13, 4.6))
     ref = next(iter(arms.values()))
     kidx = np.arange(len(ref['stats']['truth_s_Zk']))
@@ -246,6 +315,10 @@ def fig_spectra(arms, case, outdir, tag):
 
 
 def fig_transfer(arms, case, outdir, tag):
+    arms = {k: v for k, v in arms.items()
+            if not v.get('partial')}
+    if 'nn' not in arms and 'none' not in arms:
+        return {}
     fig, axs = plt.subplots(1, 2, figsize=(13, 4.6))
     ref = next(iter(arms.values()))
     kidx = np.arange(len(ref['stats']['truth_s_TZ']))
@@ -401,17 +474,27 @@ def main():
                     help='optional true-closure control arm')
     ap.add_argument('--trueneg', dest='trueneg_dir', default=None,
                     help='optional sign-inverted control arm')
+    ap.add_argument('--clamp', dest='clamp_dir', default=None,
+                    help='optional clamped-output NN arm')
     ap.add_argument('--tag', required=True)
     ap.add_argument('--outdir', required=True)
     args = ap.parse_args()
     outdir = Path(args.outdir); outdir.mkdir(parents=True, exist_ok=True)
-    arms = {'nn': load_arm(args.nn), 'none': load_arm(args.none_dir)}
+    _none = load_arm(args.none_dir)
+    arms = {'nn': load_arm(args.nn, fallback_meta=_none['meta']),
+            'none': _none}
     if args.true_dir:
-        arms['true'] = load_arm(args.true_dir)
+        arms['true'] = load_arm(args.true_dir, fallback_meta=_none['meta'])
     if args.trueneg_dir:
-        arms['trueneg'] = load_arm(args.trueneg_dir)
-    expect = {'nn': 'nn', 'none': 'none', 'true': 'true', 'trueneg': 'true'}
+        arms['trueneg'] = load_arm(args.trueneg_dir,
+                                   fallback_meta=_none['meta'])
+    if args.clamp_dir:
+        arms['clamp'] = load_arm(args.clamp_dir, fallback_meta=_none['meta'])
+    expect = {'nn': 'nn', 'none': 'none', 'true': 'true', 'trueneg': 'true',
+              'clamp': 'nn'}
     for nm, a in arms.items():
+        if a.get('partial'):
+            continue
         assert a['meta']['arm'] == expect[nm], (
             f'{nm} dir carries arm={a["meta"]["arm"]}')
     if 'trueneg' in arms:
@@ -419,16 +502,20 @@ def main():
     if 'true' in arms:
         assert arms['true']['meta']['injection']['pi_sign'] == 1.0
     m0, m1 = arms['nn']['meta'], arms['none']['meta']
-    for k in ('t_start', 'T_shed', 'dt', 'n_steps', 'product'):
-        assert m0[k] == m1[k], f'arms disagree on {k}: {m0[k]} vs {m1[k]}'
+    if not arms['nn'].get('partial'):
+        for k in ('t_start', 'T_shed', 'dt', 'n_steps', 'product'):
+            assert m0[k] == m1[k], f'arms disagree on {k}: {m0[k]} vs {m1[k]}'
     summ = {'case': args.case, 'tag': args.tag,
             'window': [m0['t_start'], m0['t_end']],
             'periods': m0['periods_done'], 'T_shed': m0['T_shed'],
-            'metric_version': int(arms['nn']['stats'].get(
-                'metric_version', m0.get('metric_version', -1))),
+            'metric_version': int(
+                (arms['nn'].get('stats') or arms['none']['stats']).get(
+                    'metric_version', m0.get('metric_version', -1))),
             'sigma_reference': {'coarse_model_system': SIG_COARSE,
                                 'intrinsic_reference_system': SIG_INTRINSIC,
                                 'source': 'docs/PAPER_NUMBERS.md 65d9638'},
+            'partial_arms': {nm: a['meta'].get('PARTIAL')
+                             for nm, a in arms.items() if a.get('partial')},
             'provenance': {nm: {'code_sha': a['meta']['code_sha'],
                                 'hashes': a['meta']['hashes'],
                                 'ckpt_sha256': a['meta']['ckpt_sha256'],
@@ -438,6 +525,7 @@ def main():
             'injection': m0['injection'],
             'population': m0['population']}
     summ['tracking'] = fig_tracking(arms, args.case, outdir, args.tag)
+    fig_rmsratio(arms, args.case, outdir, args.tag)
     summ['apriori'] = fig_apriori(arms, args.case, outdir, args.tag)
     summ['spectra_band_ratios'] = fig_spectra(arms, args.case, outdir,
                                               args.tag)
