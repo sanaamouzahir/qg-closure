@@ -111,6 +111,38 @@ in README §8.
 
 ---
 
+## D2. The SGS attribution experiment — what it settled
+
+Sanaa's design: take the **certified** R-arm (injecting the exact residual
+`pₙ`, verified 2.4e-16) and corrupt it in exactly one place, with every
+term rebuilt live at time `t` from the fine-truth and coarse-arm states.
+
+Full detail and figure: `FPC/hybrid/README.md`. The conclusion:
+
+**The CNN captures ~80% of the SGS term.** With everything else exact,
+`Π = 0` costs rel 3.20e-4 and `Π = Π_NN` costs 6.32e-5, so
+`|Π_NN − Π_jac|/|Π_jac| = 0.197`. That agrees with the model's a-priori
+correlation of 0.97, which independently predicts 0.245 — an offline
+field comparison and an in-rig dynamical readout reaching the same number.
+
+**The true SGS term alone materially improves tracking:** corr ~0.48 at
+3 periods where no closure has decorrelated to ~0.00, holding 2–6× the
+baseline correlation from t ≈ 48.5 onward.
+
+**So the fault is the model off-manifold, not the missing Brinkman/sponge
+terms.** `Π_jac` keeps reading the true fine field as the arm drifts; the
+CNN sees only the drifted coarse state, and its response inflates (21.6×
+median, up to 42×). That is Sanaa's branch 2.
+
+Two further facts worth carrying forward. The SGS Jacobian is only ~0.3%
+of the injected residual (`|pₙ| ≈ 200` vs `|Π_jac| ≈ 0.5`) — the
+Brinkman/sponge commutator dominates the *magnitude*, but magnitude is
+not leverage, and the attribution above is what settles importance. And
+a concern I raised then refuted by measurement: injecting `Π_jac` also
+band-limits the coarse Jacobian, so the gain might have been an aliasing
+rescue — but the dealiased and un-dealiased no-closure baselines agree
+within noise over 3 periods, so at this horizon the gain is genuine.
+
 ## E. Standing on the last resort
 
 The fix that mattered tonight — dealiasing the rig's own Jacobian — touches
