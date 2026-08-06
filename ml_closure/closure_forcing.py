@@ -97,9 +97,18 @@ class ClosureForcing:
 
     def __init__(self, mode, run_dir, ckpt_path=None, device='cuda',
                  chain='ylp75+iso+lowk', lowk_k1=6.0, lowk_k2=12.0,
-                 to_physical=None, to_spectral=None, gp=False):
+                 to_physical=None, to_spectral=None, gp=False,
+                 y_clamp=None):
+        # y_clamp (rollout agent 2026-08-06, diagnostic; default None = OFF =
+        # bit-identical to every previous run): clamp the STANDARDIZED output
+        # |y_std| <= y_clamp before sigma_loc is applied. This uses only the
+        # frozen training statistics already in the ckpt -- it never looks at
+        # truth -- so it is a legitimate deployable guard, not an oracle. It
+        # exists to answer one question: is the a-posteriori failure ENTIRELY
+        # the off-manifold amplitude inflation, or is the structure wrong too?
         assert mode in ('nn_closure', 'true_closure')
         self.mode = mode
+        self.y_clamp = None if y_clamp is None else float(y_clamp)
         self.device = device
         self.to_physical = to_physical
         self.to_spectral = to_spectral
@@ -348,7 +357,8 @@ class ClosureForcing:
              'lap_channel': 'FD 5-point stencil, training parity '
                             '(log1p/lap_scale applied in features_in from '
                             'the ckpt buffer)',
-             'lap_fd_vs_spectral_check': self.lap_check}
+             'lap_fd_vs_spectral_check': self.lap_check,
+             'y_clamp': self.y_clamp}
         if self.model is not None:
             m['sigma_loc_provenance'] = {
                 'sig_rms_shape': list(self.model.sig_rms.shape),
@@ -477,6 +487,10 @@ class ClosureForcing:
         with torch.no_grad():
             x, lap, ps, rg, sc, zt, zd, U, om = self._build_inputs(state, t)
             y_std = self.model(x, zt, zd, lap, ps, rg)      # standardized
+            if self.y_clamp is not None:
+                self.last_clamp_frac = float(
+                    (y_std.abs() > self.y_clamp).double().mean())
+                y_std = y_std.clamp(-self.y_clamp, self.y_clamp)
             sig = self.model.sigma_loc(x, rg, sc)           # frozen table
             pi_phys = (y_std * sig).to(state.qh.real.dtype) \
                 * (U * U / (D * D))                         # solver units

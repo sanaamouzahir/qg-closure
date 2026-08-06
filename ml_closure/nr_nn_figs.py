@@ -93,15 +93,25 @@ def fig_tracking(arms, case, outdir, tag):
         axs[1].semilogy(t / T, np.maximum(a['p']['rel'], 1e-16), color=COL[nm],
                         lw=1.6, label=LBL[nm])
         e = a['p']['rel']
-        # chaos envelopes seeded at the FIRST sample of THIS arm
-        t1, e1 = t[0], max(e[0], 1e-300)
+        # chaos envelopes seeded at the BASELINE arm's first sample: the
+        # question is how fast chaos ALONE would grow an error of the size
+        # the no-model rig already has after one sample
+        base = arms.get('none', a)
+        t1 = base['p']['t'][0] - base['meta']['t_start']
+        e1 = max(base['p']['rel'][0], 1e-300)
         for sig, ls, c in ((SIG_COARSE, '--', '#cc3311'),
                            (SIG_INTRINSIC, ':', '#009988')):
-            env = np.minimum(e1 * np.exp(sig * (t - t1)), 3.0)
+            env = e1 * np.exp(sig * (t - t1))
+            # STOP the envelope at the saturation level of two decorrelated
+            # fields of equal norm (rel = sqrt(2)); beyond that an
+            # exponential-growth reference is meaningless and a clipped
+            # flat line reads as a plateau that was never measured
+            env = np.where(env <= np.sqrt(2.0), env, np.nan)
             if nm == 'nn':
                 axs[1].semilogy(t / T, env, ls, color=c, lw=1.2,
                                 label=f'chaos envelope {sig:g}/t '
-                                      f'(seed = NN arm at t-t0={t1:.2f})')
+                                      f'(seed = BASELINE at t-t0={t1:.2f}, '
+                                      f'drawn to saturation)')
         # growth-rate fit on the pre-saturation window
         sat = e < 0.7 * np.nanmax(e)
         hi = t[sat][-1] if sat.any() else t[-1]
@@ -126,8 +136,12 @@ def fig_tracking(arms, case, outdir, tag):
     axs[0].set_title(f'{case} {tag}: state correlation vs filtered truth')
     axs[0].legend(fontsize=8)
     axs[1].set_xlabel(r'$(t-t_0)/T_{\rm shed}$')
+    axs[1].axhline(np.sqrt(2.0), color='k', lw=0.6, ls='-.')
     axs[1].set_ylabel(r'rel-$L_2$ error $E(t)$')
-    axs[1].set_title('error growth vs the pinned chaos rates')
+    axs[1].set_title('error growth vs the pinned chaos rates\n'
+                     r'(dash-dot: $\sqrt{2}$ = decorrelated at equal norm;'
+                     ' above it the arm is AMPLITUDE-diverging)',
+                     fontsize=10)
     axs[1].legend(fontsize=7)
     for ax in axs:
         ax.grid(alpha=0.3)
@@ -434,11 +448,27 @@ def main():
 
     # decorrelation table (the question Sanaa asked)
     rows = []
+    _b = arms.get('none', arms['nn'])
+    rows_seed = (float(_b['p']['rel'][0]),
+                 float(_b['p']['t'][0] - _b['meta']['t_start']))
     for nm, a in arms.items():
         tr = summ['tracking'][nm]
         fit = tr['fit'] or {}
         rows.append(dict(
-            arm=nm, first_sample_dt=tr['first_sample_t'],
+            arm=nm,
+            fitted_sigma_IS_NOT_A_LYAPUNOV_RATE=(
+                'the arms start already NEAR saturation (rel ~0.76 at the '
+                'first sample), so this slope measures model/discretization '
+                'error growth, NOT an infinitesimal perturbation. It is NOT '
+                'comparable to the pinned sigma_coarse/sigma_intrinsic, '
+                'which were fitted on twin pairs seeded at eps 1e-8..1e-2. '
+                'The valid chaos statement is the one below.'),
+            not_chaos_limited=(
+                'the baseline reaches rel %.3f at t-t0=%.2f, which no '
+                '%.3f/t exponential can produce from zero seed -- every arm '
+                'here is limited by the coarse system error, not by chaos'
+                % (rows_seed[0], rows_seed[1], SIG_INTRINSIC)),
+            first_sample_dt=tr['first_sample_t'],
             first_sample_rel=tr['first_sample_rel'],
             fitted_sigma=fit.get('sigma'), fit_r2=fit.get('r2'),
             fit_window=f"[{fit.get('lo')}, {fit.get('hi')}]",

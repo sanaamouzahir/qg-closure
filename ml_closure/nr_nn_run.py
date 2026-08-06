@@ -120,6 +120,10 @@ def parse_args():
                         'the filtered-truth training data never carries) is '
                         'what drives the output inflation. 2 extra CNN '
                         'forwards per sample: short diagnostic runs only.')
+    p.add_argument('--y-clamp', type=float, default=None,
+                   help='diagnostic arm: clamp the model STANDARDIZED output '
+                        '|y_std| <= this before sigma_loc. Frozen training '
+                        'statistics only -- never looks at truth.')
     p.add_argument('--certify-frame', action='store_true',
                    help='input-parity gate only, no rollout')
     return p.parse_args()
@@ -189,7 +193,8 @@ def main():
         forcing = ClosureForcing(mode, str(member), ckpt_path=args.ckpt,
                                  device=dev, chain='none',
                                  to_physical=to_physical,
-                                 to_spectral=to_spectral, gp=False)
+                                 to_spectral=to_spectral, gp=False,
+                                 y_clamp=args.y_clamp)
         rd = forcing.r
     if args.arm == 'nn':
         # the model spec: 7 channels, NO lap plane
@@ -762,6 +767,7 @@ def main():
             convention='case 1',
             dealias=(not args.no_inject_dealias),
             k_cut_index=args.k_cut, pi_sign=args.pi_sign,
+            y_clamp=args.y_clamp,
             note=('NN output dealiased like a source then radial |k| < '
                   'k_cut (MODE INDEX) zeroed, then added inside the '
                   'wrapped source -> rides the AB2 explicit group. The '
