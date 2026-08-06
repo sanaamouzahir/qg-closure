@@ -166,11 +166,23 @@ class ClosureForcing:
         # the ckpt's conf generation (R2 fires with the v3 ckpt, whose conf
         # predates the flag — without this override the true arm would
         # silently inject the OLD Pi).
+        # SCOPE FIX (rollout agent 2026-08-06): the override fires ONLY when
+        # the ckpt's conf PREDATES the flag (key absent). A conf that sets
+        # the flag explicitly is respected -- the v4-NR generation sets
+        # dealias_correct_pi: FALSE on purpose (the coarse leg is dealiased
+        # in-build since f071eb8, so the load-time correction would apply a
+        # second, wrong correction and change the target the model was
+        # trained on). Forcing it on unconditionally would have silently
+        # swapped the truth object out from under the a-priori comparison.
         self.conf.setdefault('data', {})
-        if not self.conf['data'].get('dealias_correct_pi', False):
+        if 'dealias_correct_pi' not in self.conf['data']:
             print("[forcing] dealias_correct_pi forced ON for the rollout "
                   "(ckpt conf predates the 2026-07-30 target ruling)")
             self.conf['data']['dealias_correct_pi'] = True
+        else:
+            print(f"[forcing] dealias_correct_pi = "
+                  f"{bool(self.conf['data']['dealias_correct_pi'])} "
+                  f"(explicit in the ckpt conf -- respected)")
         self.r = RunData(run_dir, self.conf)
         r = self.r
         self.D = float(r.D)
