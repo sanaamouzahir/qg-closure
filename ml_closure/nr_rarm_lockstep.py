@@ -52,6 +52,13 @@ def main():
     cfg = OmegaConf.load(member / 'config.yaml')
     if not Path(str(cfg.qg.bc.get('inlet_table', ''))).exists():
         cfg.qg.bc.inlet_table = str(member / 'U_of_t.npz')
+    # COARSE FIRST: the package caches the compiled ic process-globally
+    # (job 19736787 crash); the coarse construction is the only one that
+    # calls solver.init(). Fine/cpu solvers below never call init().
+    C = CoarseRollout(member, product, device=dev, with_U=True)
+    solver_c, dt = C.solver, C.dt
+    assert abs(dt - float(cfg.qg.time.dt)) < 1e-15, 'dt mismatch fine/coarse'
+
     cfg_f = OmegaConf.merge(cfg); cfg_f.qg.grid.device = dev
     import qg.solver.qg as qgmod
     from qg.solver.qg import QG
@@ -59,8 +66,8 @@ def main():
     from qg.solver.opt.basis import to_physical, to_spectral
     from qg._output.filter import LESFilter
     from refilter_specg import SpecGaussFilter
-    solver_f = QG(cfg_f.qg)
-    _ = solver_f.init()
+    from nr_common import make_state_direct
+    solver_f = QG(cfg_f.qg)          # NO init() -- see above
     Nf = int(cfg.qg.grid.Nx)
     scale = Nf // 256
 
@@ -72,18 +79,13 @@ def main():
     filt._gaussian = filt._gaussian.to(dev)
     del qf
 
-    C = CoarseRollout(member, product, device=dev, with_U=True)
-    solver_c, dt = C.solver, C.dt
-    assert abs(dt - float(cfg.qg.time.dt)) < 1e-15, 'dt mismatch fine/coarse'
-
     zic = np.load(ic_npz)
     om0f = np.asarray(zic['omega'], dtype=np.float64)
     t_start = float(zic['t'])
     assert om0f.shape == (Nf, Nf)
-    st_f = solver_f.init()
-    st_f.qh = to_spectral(torch.from_numpy(om0f)[None].to(dev))
-    st_f.update_uv(); st_f.t = t_start
-    assert st_f.qh.dtype == torch.complex128
+    st_f = make_state_direct(
+        to_spectral(torch.from_numpy(om0f)[None].to(dev)),
+        dt, solver_f.derivative, t_start)
 
     qc0 = filt.from_spectral(st_f.qh, output='spectral')
     st_c = C.make_state(to_physical(qc0)[0].cpu().numpy(), t_start)

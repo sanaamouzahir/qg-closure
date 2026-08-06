@@ -46,9 +46,9 @@ def npz_frame(npz_path, member_name, idx):
     inside an .npz, without loading the whole member (zip-seek pattern).
     Returns (frame_f64, shape, dtype)."""
     with zipfile.ZipFile(npz_path) as z:
-        info = z.getinfo(member_name)
-        assert info.compress_type == zipfile.ZIP_STORED, (
-            f'{member_name} is compressed -- zip-seek invalid')
+        # ZIP_STORED members seek in O(1); DEFLATE members seek by
+        # decompressing forward (ZipExtFile.seek, py>=3.7) -- still reads
+        # only up to the target frame, never the whole array
         with z.open(member_name) as f:
             version = np.lib.format.read_magic(f)
             shape, forder, dtype = np.lib.format._read_array_header(f, version)
@@ -68,15 +68,23 @@ def load_inlet_table(member):
 
 
 def valid_mask_from_chi(chi_obs, chi_sp, L):
-    """The dataset valid-mask recipe (L001), geometry FROM the chi field."""
+    """Valid population (L001) for the NORE FLECTION system: obstacle
+    exterior (chi<=0.5) AND outside the sponge (chi_sp<=1e-2). NO upstream
+    cut -- production ruling (Sanaa 2026-08-05) recorded in
+    refilter_specg.build_valid_mask: noreflection members have no
+    reflection issue, reflection-era steps skipped. Equality against the
+    production function is asserted at build (cross-module, L008).
+    Geometry (xc, D) still derived from chi for reporting."""
     N = chi_obs.shape[-1]
-    x = np.arange(N) * float(L) / N
     yy, xx = np.mgrid[0:chi_obs.shape[0], 0:N]
     ob = chi_obs > 0.5
     dxg = float(L) / N
     xc = float(xx[ob].mean()) * dxg
     D = 2.0 * np.sqrt(ob.sum() * dxg * dxg / np.pi)
-    valid = (chi_obs < 0.5) & (chi_sp < 1e-2) & (x[None, :] >= xc - 1.5 * D)
+    valid = (chi_obs <= 0.5) & (chi_sp <= 1e-2)
+    from refilter_specg import build_valid_mask
+    assert np.array_equal(valid, build_valid_mask(chi_obs, chi_sp)), \
+        'nr_common valid mask != production build_valid_mask'
     return valid, xc, D
 
 
@@ -176,20 +184,18 @@ class CoarseRollout:
             chi_obs, chi_sp, float(solver.grid.Lx))
         self.valid_t = torch.from_numpy(self.valid).to(device)
         print(f'[nr_common] valid px {int(self.valid.sum())} / {N*N} '
-              f'(chi<0.5, sponge<1e-2, x>=xc-1.5D; xc={self.xc:.3f} '
-              f'D={self.D:.3f})', flush=True)
+              f'(chi<=0.5 & sponge<=1e-2, NO upstream cut -- production '
+              f'noreflection ruling; xc={self.xc:.3f} D={self.D:.3f})',
+              flush=True)
 
     def frame_index(self, t0):
         return int(np.argmin(np.abs(self.times - t0)))
 
     def make_state(self, om2d_f64, t):
-        st = self.solver.init()
-        st.qh = self.to_spectral(
+        qh0 = self.to_spectral(
             torch.from_numpy(np.ascontiguousarray(om2d_f64))[None]
             .to(self.dev))
-        st.update_uv()
-        st.t = float(t)
-        assert st.qh.dtype == torch.complex128, st.qh.dtype
+        st = make_state_direct(qh0, self.dt, self.solver.derivative, t)
         return st
 
     def metric_pair(self, a2d, b2d):
@@ -212,6 +218,22 @@ def perturb_omega(om2d, eps, seed, pop_mask):
     realized = float(np.linalg.norm((pert - om2d)[pop_mask])
                      / max(np.linalg.norm(om2d[pop_mask]), 1e-300))
     return pert, rms, realized
+
+
+def make_state_direct(qh0, dt, derivative, t):
+    """Direct _state construction, BYPASSING solver.init(): the package
+    caches the compiled ic function process-globally, so the second grid
+    size in one process gets the FIRST grid's ic shape (crash observed
+    job 19736787). L012 signature pin on the 3-arg vintage."""
+    import inspect
+    from qg.solver.opt import basis
+    sig = list(inspect.signature(basis._state.__init__).parameters)
+    assert sig[1:4] == ['qh', 'dt', 'derivative'], (
+        f'_state signature changed ({sig}) -- re-pin before use (L012)')
+    st = basis._state(qh0, dt, derivative)
+    st.t = float(t)
+    assert st.qh.dtype == torch.complex128, st.qh.dtype
+    return st
 
 
 def ab_isolated(qgmod, n):

@@ -178,7 +178,9 @@ def main():
             perturbation=('IC-only: omega + eps*rms(valid)*N(0,1) full-field'
                           ', fixed seed per rung; u,v,psi re-derived via '
                           'update_uv (never hand-built)'),
-            population='valid mask (chi<0.5, sponge<1e-2, x>=xc-1.5D)',
+            population=('valid mask (chi<=0.5 & sponge<=1e-2, NO upstream '
+                        'cut -- production noreflection ruling, '
+                        'refilter_specg.build_valid_mask)'),
             E_t='rel-L2(run_eps, run_0) over valid px',
             spectra='valid-zeroed rfft2 forward, integer rings (L013)',
             penetration=('addendum 2026-08-05: pen_u = mean sqrt((u_rot+U)'

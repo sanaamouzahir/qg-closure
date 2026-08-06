@@ -230,9 +230,10 @@ def main():
             perturbation=('IC-only: omega_fine + eps*rms(valid_fine)*'
                           'N(0,1) full-field, fixed seeds; u,v,psi via '
                           'update_uv'),
-            population_G='coarse valid mask (production build_valid_mask)',
-            population_F='fine valid mask (same recipe at 2048^2, sponge '
-                         'rebuilt via production _per_side_sponge_mask)',
+            population_G=('coarse valid mask (production build_valid_mask:'
+                          ' chi<=0.5 & sponge<=1e-2, no upstream cut)'),
+            population_F=('fine valid mask (same recipe at 2048^2, sponge'
+                          ' rebuilt via production _per_side_sponge_mask)'),
             E_t='rel-L2(G[A], G[B_eps]) over coarse valid px',
             solver='UNMODIFIED fine solver (carries its own U-advection)'),
         hashes={p: sha256_file(HERE / p) for p in
