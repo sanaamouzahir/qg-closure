@@ -137,8 +137,9 @@ def fig_C1(case, outdir):
         ax2.grid(alpha=0.25, lw=0.5, which='both')
     else:
         ax2.axis('off')
-        ax2.text(0.5, 0.5, 'no twin run supplied\n(the twin overlay is '
-                 'mandatory in every\ntime-resolved figure -- protocol 3.3)',
+        ax2.text(0.5, 0.5, 'no intrinsic-pair run supplied\n(the '
+                 'intrinsic-pair overlay is mandatory in\nevery '
+                 'time-resolved figure -- protocol 3.3)',
                  ha='center', va='center', fontsize=10, color='#7a5c00',
                  bbox=dict(boxstyle='round,pad=0.6', fc='#f4f4f0',
                            ec='#999999', ls='--'))

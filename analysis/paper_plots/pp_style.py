@@ -166,6 +166,13 @@ def paper_arms(available, include_truth=True):
     they are not models, and Sanaa's rule is that a paper figure shows fDNS,
     Smagorinsky, LES (no model) and LES-NNGP -- nothing else."""
     out = [a for a in PAPER_ARMS if a != 'truth' and a in available]
+    if not out:
+        # A verification run carries no model arm at all. Filtering it to
+        # nothing would leave an empty figure (A5 asked matplotlib for zero
+        # columns and crashed), so such a case shows what it does have --
+        # its own injected closure against fDNS, which is exactly the
+        # comparison a verification artifact exists to make.
+        out = [a for a in available if a != 'truth']
     return (['truth'] if include_truth else []) + out
 
 
@@ -368,7 +375,7 @@ def provenance_line(case):
     p = m.get('periods')
     try:
         p = float(p)
-        bits.append(r'$%g\,T_{\mathrm{shed}}$ averaging window' % p)
+        bits.append(r'$%.2f\,T_{\mathrm{shed}}$ averaging window' % p)
     except (TypeError, ValueError):
         pass
     return ',    '.join(bits)
@@ -743,7 +750,32 @@ def averaging_note(case):
     if p is None or not np.isfinite(p):
         return ('Quantities are time averaged over the recorded run window '
                 '(shedding-period count not recorded by this run)')
-    return f'Quantities are time averaged over {p:g} shedding periods'
+    return f'Quantities are time averaged over {p:.2f} shedding periods'
+
+
+# Protocol 3.5 targets >= 20 shedding cycles for a constant-inflow member
+# ([KPC24] average 40). The threshold is pre-registered and is NOT relaxed
+# here; what is graduated is the WORDING, so a window that misses by a
+# rounding error is not described in the same terms as one that is half the
+# target -- an unqualified "not converged" on a 19.99-period average would
+# mislead exactly as badly as silence about a 10-period one.
+AVG_TARGET_PERIODS = 20.0
+
+
+def averaging_shortfall(case):
+    p = (getattr(case, 'meta', None) or {}).get('periods')
+    try:
+        p = float(p)
+    except (TypeError, ValueError):
+        return ''
+    if not np.isfinite(p) or p >= AVG_TARGET_PERIODS:
+        return ''
+    if p >= 0.95 * AVG_TARGET_PERIODS:
+        return (f'Averaging window {p:.2f} shedding periods, marginally '
+                f'short of the {AVG_TARGET_PERIODS:g} the protocol targets')
+    return (f'UNDER-AVERAGED: {p:.2f} shedding periods against a target of '
+            f'{AVG_TARGET_PERIODS:g}; time-averaged differences of order the '
+            f'cycle-to-cycle scatter are not resolvable here')
 
 
 def no_notes(fig):
@@ -793,6 +825,9 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
     _pending_notation_check.append((fig, name))
     if time_averaged and not getattr(fig, '_pp_no_notes', False):
         bullets.append(averaging_note(mark))
+        short = averaging_shortfall(mark)
+        if short:
+            bullets.append(short)
     notes_block(fig, bullets)
     if provenance:
         fig.text(0.99, 0.005, provenance, ha='right', va='bottom',

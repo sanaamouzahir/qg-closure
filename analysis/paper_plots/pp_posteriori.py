@@ -565,13 +565,18 @@ def fig_B5(case, outdir):
               ('v', r'$\langle v \rangle$', 'mean'),
               ('u', r"$\tau^R_{11} = \langle u'u' \rangle$", 'var'),
               ('v', r"$\tau^R_{22} = \langle v'v' \rangle$", 'var'),
-              (None, r"$\tau^R_{12} = \langle u'v' \rangle$", 'gap')]
+              # cross moment when the run HAS it (metric v4+), gap only
+              # when it genuinely does not -- asked of the Case, never assumed
+              ('uv', r"$\tau^R_{12} = \langle u'v' \rangle$",
+               'cross' if case.reynolds_stress('truth', 'uv') is not None
+               else 'gap')]
     m = case.valid if case.valid is not None else np.ones((case.Nc, case.Nc),
                                                           bool)
     fig, axs = plt.subplots(1, len(quants), figsize=(3.05 * len(quants), 3.6))
     for ax, (q, tex, kind) in zip(axs, quants):
         if kind == 'gap':
-            ax.text(0.5, 0.5, 'DATA GAP\nno <uv> accumulator',
+            ax.text(0.5, 0.5, 'DATA GAP\n'
+                    r"cross moment $\langle uv \rangle$" '\nnot recorded',
                     ha='center', va='center', transform=ax.transAxes,
                     fontsize=9, color='#7a5c00',
                     bbox=dict(boxstyle='round,pad=0.5', fc='#f4f4f0',
@@ -579,7 +584,9 @@ def fig_B5(case, outdir):
             ax.set_xticks([]); ax.set_yticks([])
             ax.set_title(tex, fontsize=9.5)
             continue
-        get = (case.mean_field if kind == 'mean' else case.var_field)
+        get = (case.mean_field if kind == 'mean' else
+               case.var_field if kind == 'var' else
+               (lambda arm, _q: case.reynolds_stress(arm, 'uv')))
         xt = get('truth', q)[m]
         lo = float(np.nanmin(xt)); hi = float(np.nanmax(xt))
         pad = 0.05 * (hi - lo + 1e-12)
@@ -590,7 +597,7 @@ def fig_B5(case, outdir):
         ax.plot([lo - pad, hi + pad], [lo - pad, hi + pad], 'k-', lw=1.0)
         ax.set_xlim(lo - pad, hi + pad); ax.set_ylim(lo - pad, hi + pad)
         ax.set_aspect('equal')
-        ax.set_xlabel('filtered truth')
+        ax.set_xlabel(S.label_for('truth'))
         ax.set_title(tex, fontsize=9.5)
         ax.grid(alpha=0.25, lw=0.5)
     axs[0].set_ylabel('model (LES)')
@@ -813,7 +820,8 @@ def fig_B8(case, outdir):
         fig = S.gap_card(
             'B8  a-posteriori SGS-term consistency',
             'the realised closure terms <omega Pi> and <-psi Pi> over the '
-            'run.', 'run the arm with --dump-pi (pi_timeseries.npz).',
+            'run.', 'a run that records the realised closure terms '
+            'per step.',
             'protocol 3.2, bullet 8')
         return S.save(fig, outdir, name, case, provenance=_prov(case))
     fig, axs = plt.subplots(1, 3, figsize=(16.0, 4.6))

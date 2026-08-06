@@ -165,7 +165,11 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
                   valid=valid, region=region, arms=arms, truth=truth,
                   meta=dict(meta, n_valid=int(valid.sum()),
                             ref_arm=arm_name, coarse_n=Nc,
-                            periods=meta.get('n_periods'),
+                            # the window actually AVERAGED (stats span /
+                            # T_shed), not the run length the meta declares:
+                            # the transient is excluded from the former
+                            periods=_averaged_periods(z, meta),
+                            periods_declared=meta.get('n_periods'),
                             metric_version=meta.get('metric_version'),
                             U_mean=U_mean, n_stats=n,
                             rarm=True))
@@ -257,15 +261,91 @@ def _consistency_rarm(z, per, case, n):
 
 
 # ------------------------------------------------------------------ geom
+def _averaged_periods(z, meta):
+    """Shedding periods actually covered by the accumulated frames.
+
+    meta['n_periods'] counts from t_start and therefore includes the
+    discarded transient; the statistics span stat_times[0] -> [-1]. A figure
+    that says "averaged over N periods" must quote the second number."""
+    try:
+        t = np.asarray(z['stat_times'], dtype=float)
+        T = float(meta['T_shed'])
+        if t.size > 1 and np.isfinite(T) and T > 0:
+            return float((t[-1] - t[0]) / T)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return meta.get('n_periods')
+
+
 def _geom_from(z, meta, Nc, L_dom):
-    """Geometry from the stored chi, never from a hardcoded disk (L011)."""
+    """Geometry as the RUN recorded it, never a hardcoded disk (L011).
+
+    Three accepted forms, in order of directness:
+      * a stored 5-tuple `geom` (the tandem schema),
+      * meta['geom'], same 5-tuple,
+      * meta['geometry'] = {xc, yc, D, L} -- what nr_perfect_v3 writes.
+        The cell size is L/Nc on both axes; the domains are isotropic
+        squares by project rule, and the run records the single L that
+        makes that true.
+    Anything else is a refusal: the body position is not guessable, and a
+    wrong x_c silently moves every wake station in the suite."""
     if 'geom' in z.files:
         return np.asarray(z['geom'], dtype=float)
     g = meta.get('geom')
     if g:
         return np.asarray(g, dtype=float)
-    raise KeyError('R-arm output carries neither geom nor meta["geom"]; '
-                   'refusing to guess the cylinder position')
+    gg = meta.get('geometry')
+    if isinstance(gg, dict) and {'xc', 'yc', 'D', 'L'} <= set(gg):
+        L = float(gg['L'])
+        d = L / float(Nc)
+        return np.array([float(gg['xc']), float(gg['yc']), d, d,
+                         float(gg['D'])], dtype=float)
+    raise KeyError('R-arm output carries no geometry record (geom, '
+                   'meta["geom"] or meta["geometry"]); refusing to guess '
+                   'the cylinder position')
+
+
+def _penalty_scale(run, meta):
+    """The factor that turns the stored Brinkman integrals into a force.
+
+    Two conventions exist in this project and they are RECIPROCAL, so the
+    factor is never guessed:
+      * meta['eta_pen'] -- the tandem schema; the force is I / eta.
+      * a 'penalty' in the run's own solver config -- this recorder's
+        schema, whose naming_note reads "forces are RAW integrals I_u/I_v
+        (multiply by penalty for the Brinkman proxy)", so the force is
+        I * penalty.
+    The config is the member file beside the run (the one the solver read),
+    so the constant stays data-derived rather than hardcoded in a
+    diagnostic (L011). Absent both, this returns None and C4 declares the
+    gap rather than plotting an unscaled drag (L002: the constant defines
+    the units of whatever inverts it).
+    """
+    eta = meta.get('eta_pen')
+    try:
+        eta = float(eta)
+        if np.isfinite(eta) and eta != 0:
+            return 1.0 / eta
+    except (TypeError, ValueError):
+        pass
+    pen = meta.get('penalty')
+    if pen is None:
+        import re as _re
+        for cand in (run / 'config.yaml', run.parent / 'config.yaml',
+                     run.parent / 'DNS_FR_params.yaml'):
+            if not cand.exists():
+                continue
+            m = _re.search(r'^\s*penalty:\s*([0-9eE eE.+-]+)\s*$',
+                           cand.read_text(encoding='utf-8', errors='ignore'),
+                           flags=_re.M)
+            if m:
+                pen = m.group(1).strip()
+                break
+    try:
+        pen = float(pen)
+    except (TypeError, ValueError):
+        return None
+    return pen if np.isfinite(pen) and pen != 0 else None
 
 
 def _load_forces(run, meta):
@@ -285,14 +365,14 @@ def _load_forces(run, meta):
     if not f.exists():
         return None
     raw = np.genfromtxt(f, delimiter=',', names=True)
-    eta = float(meta.get('eta_pen', np.nan))
-    if not np.isfinite(eta) or eta == 0:
+    scale = _penalty_scale(run, meta)
+    if scale is None:
         return None
     t = np.asarray(raw['t'], dtype=float)
     U = np.asarray(raw['U_inf'], dtype=float)
     Iu = np.asarray(raw['I_u_fine'], dtype=float)
     Iv = np.asarray(raw['I_v_fine'], dtype=float)
-    fx, fy = Iu / eta, Iv / eta
+    fx, fy = Iu * scale, Iv * scale
     if t.size > 2:                       # + term 2 (unsteady)
         fx = fx + np.gradient(Iu, t)
         fy = fy + np.gradient(Iv, t)
@@ -404,15 +484,19 @@ def _scatter_from_joint(run, case):
     arm = TAG_TO_ARM['arm']
     scat = {arm: (pt, pa), 'truth': (pt, pt)}
     reg = np.asarray(j['sub_region']) if 'sub_region' in j.files else None
-    names = ('formation', 'near-wake column', 'far field')
-    rho = {arm: {}, 'truth': {n_: 1.0 for n_ in names}}
-    rho['truth']['all valid'] = 1.0
-    rho[arm]['all valid'] = _corr(pt, pa)
+    # keyed by REGION ID, never by a nickname: the label is built from the
+    # run's own bounds at render time (G4, pp_style.region_label).
+    rho = {arm: {}, 'truth': {rid: 1.0 for rid in (0, 1, 2)}}
+    rho['truth']['all'] = 1.0
+    rho[arm]['all'] = _corr(pt, pa)
     if reg is not None:
         rt = np.tile(reg, sp.shape[0])[g]
-        for rid, nm in enumerate(names):
+        for rid in (0, 1, 2):
             m = rt == rid
-            rho[arm][nm] = _corr(pt[m], pa[m]) if m.sum() > 2 else np.nan
+            rho[arm][rid] = _corr(pt[m], pa[m]) if m.sum() > 2 else np.nan
+    else:
+        for rid in (0, 1, 2):
+            rho[arm][rid] = np.nan
     return scat, rho
 
 
