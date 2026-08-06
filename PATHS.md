@@ -20,6 +20,7 @@ for it rather than running `find` across the cluster.
 | reports | `.../qg-sgs-closure/reports/` |
 | SGE job logs | `.../qg-sgs-closure/ml_closure/logs/` |
 | **coarse reference runs (256², NO CLOSURE)** | `<DNS root>/<MEMBER>/NR_ref_none/` |
+| jac-dealias A/B diagnostic (3 members) | `<DNS root>/<MEMBER>/NR_ref_none_jacdealias/` |
 
 Coarse reference outputs per member (`NR_ref_none/`): `fields.npz`
 (omega,u,v,psi every 5000 steps, f32, + t/step/U_inf/Z_valid/E_valid and
