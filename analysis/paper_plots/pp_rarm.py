@@ -54,7 +54,8 @@ import pp_data as D
 
 TAG_TO_ARM = {'arm': 'raw'}          # the R-arm renders in the 'raw' slot
 MAP_KEYS = ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv',
-            's_Pi', 's_Pi2', 's_Pi_pos', 's_Pi_neg', 's_PiZ', 's_PiE')
+            's_Pi', 's_Pi2', 's_Pi_pos', 's_Pi_neg', 's_PiZ', 's_PiE',
+            's_epsZ_pos', 's_epsZ_neg')
 SHELL_KEYS = ('s_Zk', 's_Ek', 's_TZ', 's_TE',
               's_Zk_ap', 's_Ek_ap', 's_TZ_ap', 's_TE_ap')
 
@@ -140,8 +141,14 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
     # C1's quantity (normalised L2 of arm vs filtered truth). The banded
     # correlation columns that C3/B11 want are NOT recorded, and are not
     # invented here -- those figures declare the gap instead (L010).
-    prog = {}
-    if 'err_rel' in z.files and 'stat_times' in z.files:
+    # progress.csv, when the rig wrote it (perfect-run v3+), carries the
+    # full tandem-schema metric_row -- corr, rel and the banded columns --
+    # which is what B11/C3/C5 need. It is preferred over the err_rel stub
+    # below because it is the SAME metric definition the tandem arms use
+    # (single source, ml_closure/metrics.metric_row), so the two run
+    # families stay comparable (L009).
+    prog = D._read_progress(run / 'progress.csv')
+    if not prog and 'err_rel' in z.files and 'stat_times' in z.files:
         tt = np.asarray(z['stat_times'], dtype=float)
         er = np.asarray(z['err_rel'], dtype=float)
         m = min(len(tt), len(er))
@@ -320,13 +327,18 @@ def _apriori_bundle(run, z, case, per, n, meta):
             'omPi': np.array([omPi[:, j] for j in ix]),
             'negpsiPi': np.array([negpsiPi[:, j] for j in ix]),
             'eps': np.array([eps[:, j] for j in ix]),
-            # A2's negative-part row: the rig splits the sign of Pi
-            # (s_Pi_pos/s_Pi_neg), NOT of eps = -omega*Pi. Those differ
-            # wherever omega changes sign, i.e. exactly across the wake
-            # centreline, so the Pi-split is NOT a substitute and is not
-            # served as one (L010). Flagged for the figure, and one more
-            # accumulator pair closes it.
-            'eps_neg': None,
+            # A2's negative-part row needs the sign split of
+            # eps = -omega*Pi taken PIXELWISE BEFORE averaging. The Pi
+            # split (s_Pi_pos/s_Pi_neg) is NOT a substitute -- the two
+            # differ wherever omega changes sign, i.e. exactly across the
+            # wake centreline -- and is never served as one (L010).
+            # s_epsZ_neg is the real thing, recorded from the rig's
+            # perfect-run v3 onward; older runs get None and A2 declares
+            # the row.
+            'eps_neg': (np.array([d['s_epsZ_neg'][:, j] for j in ix])
+                        if 's_epsZ_neg' in d else None),
+            'eps_pos': (np.array([d['s_epsZ_pos'][:, j] for j in ix])
+                        if 's_epsZ_pos' in d else None),
             'Pi_neg': np.array([d['s_Pi_neg'][:, j] for j in ix])
             if 's_Pi_neg' in d else None,
             'Pi_pos': np.array([d['s_Pi_pos'][:, j] for j in ix])
