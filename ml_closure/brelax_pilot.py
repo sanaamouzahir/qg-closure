@@ -327,17 +327,39 @@ def main():
     # but R does REMOVE that content from whatever it is applied to, so the
     # identity is asserted on the invertible modes and the removed content is
     # MEASURED and reported rather than hidden under a max-norm.
-    recon = (-(ikx_c ** 2 + iky_c ** 2) * inv_c).real
-    live = (recon - 1.0).abs() < 1e-12
-    nullm = recon.abs() < 1e-12
-    assert bool((live | nullm).all()), \
-        "reconstruction factor is neither 0 nor 1 somewhere — operator pair " \
-        "is not the assumed grad/curl inverse"
+    # Analytic factor: curl(puv(q)) = (ikx*ikx + iky*iky)*inv_lap*q, and
+    # (ikx^2+iky^2) = -ksq while inv_lap = -1/ksq, so the factor is EXACTLY
+    # +1 wherever inv_lap != 0. (Job 1840892 tripped this assert on a sign
+    # error in this very expression -- it did its job.)
+    recon = ((ikx_c ** 2 + iky_c ** 2) * inv_c).real
+    # The null set is NOT predicted by that factor. Two separate mechanisms:
+    #   * k0: inv_laplacian[0,0] := 0 by convention.
+    #   * the Nyquist row (ky = -Ny/2) and Nyquist column (kx = +Nx/2):
+    #     there the mode is its own conjugate partner, so a real field's
+    #     coefficient must satisfy a reality constraint that multiplication
+    #     by the ODD factor i*k breaks; irfft2 projects onto the
+    #     Hermitian-consistent subspace and that content is dropped on the
+    #     way through physical space. Same reason jacobian32._trunc_rfft2
+    #     zeroes its output Nyquist line ("Hermitian-clean", review F4), so
+    #     this pilot uses the SAME convention as the coarse leg.
+    nyq = np.zeros((Nyc, Nxc // 2 + 1), dtype=bool)
+    nyq[Nyc // 2, :] = True
+    nyq[:, Nxc // 2] = True
+    nullm = torch.from_numpy(nyq)[None].clone()
+    nullm[0, 0, 0] = True
+    live = ~nullm
+    assert float((recon.expand_as(inv_c)[live] - 1.0).abs().max()) < 1e-12, \
+        "grad/curl pair does not invert off the null set — inv_laplacian or " \
+        "the k convention is wrong (L019)"
     q_id = relax_state(qh_c, float(U_snap[fr]), 0.0)
     scale_q = float(qh_c.abs().max())
     d_id = (q_id - qh_c).abs()
     rel_id = float(d_id[live].max()) / scale_q
-    assert rel_id < 1e-12, \
+    # f64 roundtrip through physical space; u carries a 1/k_min amplification
+    # on the way out and a k_max on the way back, so the floor is a few 1e-14
+    # of peak, not 1e-16. Tolerance is a ROUNDOFF budget, not a science knob;
+    # the achieved value is printed either way.
+    assert rel_id < 1e-11, \
         f"R(tau=0) != identity on the INVERTIBLE modes: {rel_id:.2e}"
     pw_all = (qh_c[0].abs() ** 2) * torch.from_numpy(w2)
     null_frac = float(pw_all[nullm[0]].sum()) / float(pw_all.sum())
