@@ -957,7 +957,7 @@ def fig_B9(case, outdir):
     else:
         title = 'Time-averaged vorticity (no snapshot in this run)'
     fig.suptitle(title, y=0.995)
-    fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+    fig.tight_layout(rect=(0, 0.06, 1, 0.94))
     gapnote = ('' if have_inst else
                ' GAP: this run stores no field snapshots, so the '
                'INSTANTANEOUS comparison the protocol asks for cannot be '
