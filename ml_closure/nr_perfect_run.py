@@ -1,0 +1,505 @@
+"""nr_perfect_run.py -- the LONG 'perfect fake experiment' (coordinator
+order 2026-08-05): fine 2048^2 + coarse 256^2 R-arm lockstep (true
+RHS-difference injection; the coarse trajectory lands on filtered truth
+at machine eps -- certified separately, order 5) run for >= 20 shedding
+periods with the full paper recorder (S1-S28).
+
+Definitions recorded in meta (the plotting loader reads them there too):
+* Pi_arm  := p_n, the INJECTED per-step residual through the deployed
+  AB2+CN2 (the scheme-true closure; SOURCE convention).
+* Pi_truth:= the A-PRIORI product-convention commutator
+  G[dealias_f(J_fine_rot)] - J32(omega_bar) (rotational both legs, the
+  jac32_full convention of DNS_LES_s8_specg_jac32_dl15).
+  The joint histogram / scatter pairs are (Pi_truth, Pi_arm) in THIS
+  sense -- scheme-true vs a-priori closure, stated per S7/S28.
+* arm state == truth state to ~1e-16 by construction (R-arm); both are
+  recorded so the suite's arm/truth loader machinery applies unchanged.
+* u, v moment accumulators are ROTATIONAL (mean-free); U_inf(t) is
+  recorded per stats frame; probe series store TOTAL u = u_rot + U_inf
+  (S14 ambiguity resolved in meta strings).
+* Forces: RAW integrals I_u = sum(chi*u_tot)*dA, I_v = sum(chi*v)*dA
+  (S26; multiply by penalty offline for the Brinkman proxy). Fine-chi
+  columns are the physical ones; coarse-chi columns carry the
+  UNPHYSICAL_ prefix (L010/S25).
+Population: valid = production build_valid_mask (chi<=0.5 &
+sponge<=1e-2, no upstream cut); spectra valid-zeroed (L013).
+"""
+import csv
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from nr_common import CoarseRollout, make_state_direct, sha256_file
+
+STATS_EVERY = 100          # 0.025 t; ~119 stats frames per shedding period
+PROBE_EVERY = 2            # S19
+HIST_SUB_EVERY = 50        # S8: every 50th stats step
+SUB_N = 20000
+SUB_SEED = 7
+REGION_XD = (-1.5, 1.5, 6.0)   # region 0: [-1.5,1.5]D, 1: (1.5,6]D, 2: rest
+
+
+def signed_log_edges():
+    """S7 pre-registered bins: +-logspace(-6,1,60) + zero bin."""
+    pos = np.logspace(-6, 1, 60)
+    return np.concatenate([-pos[::-1], [0.0], pos])   # 121 edges -> 120 bins
+
+
+def main():
+    member = Path(sys.argv[1])
+    ic_npz = Path(sys.argv[2])
+    product = sys.argv[3] if len(sys.argv) > 3 else \
+        'DNS_LES_s8_specg_jac32_dl15.npz'
+    n_periods = float(sys.argv[4]) if len(sys.argv) > 4 else 21.0
+    out = member / 'NR_perfect_long'
+    out.mkdir(parents=True, exist_ok=True)
+    torch.set_default_dtype(torch.float64)
+    assert torch.cuda.is_available(), 'perfect run needs the GPU'
+    dev = 'cuda'
+
+    from omegaconf import OmegaConf
+    cfg = OmegaConf.load(member / 'config.yaml')
+    if not Path(str(cfg.qg.bc.get('inlet_table', ''))).exists():
+        cfg.qg.bc.inlet_table = str(member / 'U_of_t.npz')
+    assert (member / 'U_of_t.npz').exists(), 'S27: inlet table missing'
+
+    # ---- coarse first (process-global ic cache), then fine, then filter
+    C = CoarseRollout(member, product, device=dev, with_U=True)
+    solver_c, dt, N = C.solver, C.dt, C.N
+    import qg.solver.qg as qgmod
+    from qg.solver.qg import QG
+    from qg.solver.integrator.imex import AB
+    from qg.solver.opt.basis import to_physical, to_spectral, puv
+    from qg.solver.opt.operator.jacobian import jacobian_pq
+    from qg._output.filter import LESFilter
+    from qg._input.sources.bc import _per_side_sponge_mask
+    from refilter_specg import SpecGaussFilter
+    cfg_f = OmegaConf.merge(cfg); cfg_f.qg.grid.device = dev
+    solver_f = QG(cfg_f.qg)                    # no init()
+    Nf = int(cfg.qg.grid.Nx)
+    scale = Nf // N
+    cfg_cpu = OmegaConf.merge(cfg); cfg_cpu.qg.grid.device = 'cpu'
+    qf = QG(cfg_cpu.qg)
+    filt = SpecGaussFilter(LESFilter, qf.grid, qf.derivative, scale,
+                           1.5, 1.5, to_physical, to_spectral)
+    filt._gaussian = filt._gaussian.to(dev)
+    del qf
+
+    zic = np.load(ic_npz)
+    om0f = np.asarray(zic['omega'], dtype=np.float64)
+    t_start = float(zic['t'])
+    st_f = make_state_direct(
+        to_spectral(torch.from_numpy(om0f)[None].to(dev)),
+        dt, solver_f.derivative, t_start)
+    qc0 = filt.from_spectral(st_f.qh, output='spectral')
+    st_c = C.make_state(to_physical(qc0)[0].cpu().numpy(), t_start)
+    st_c.qh = qc0.clone(); st_c.update_uv()
+
+    # fine chi + fine areas for physical forces (S25/S26)
+    zfr = np.load(member / 'DNS_FR.npz')
+    chi_f = torch.from_numpy(
+        np.asarray(zfr['chi_obs'], np.float64).squeeze()).to(dev)
+    dA_f = (float(solver_f.grid.Lx) / Nf) ** 2
+    dA_c = (float(solver_c.grid.Lx) / N) ** 2
+    chi_c = torch.from_numpy(C.chi_obs).to(dev)
+    penalty = float(cfg.qg.pde.penalty)
+
+    # ---- geometry, periods, windows (R0/R3)
+    Uv = C.U_of(t_start)
+    D_ob = C.D
+    T_shed = D_ob / (0.21 * Uv)
+    n_steps = int(round(n_periods * T_shed / dt))
+    t0_stats = t_start + T_shed              # transient exclusion: 1 period
+    print(f'[perfect] T_shed={T_shed:.4f} periods={n_periods} '
+          f'steps={n_steps} t_start={t_start:.3f} '
+          f't0_stats={t0_stats:.3f} (transient=1 T_shed)', flush=True)
+
+    # ---- injection wiring (as certified in nr_rarm_lockstep)
+    ab_f, ab_c = AB(2), AB(2)
+    pih = {'v': None}
+    base = C._base_source
+
+    def src_inject(st):
+        s = base(st)
+        return s if pih['v'] is None else s + pih['v']
+    solver_c.operator.source = src_inject
+    Lv = solver_c.implicit_linear_operator.value
+    prev_W = None
+
+    # ---- rings / spectra machinery (S9-S11, S18)
+    iy = np.fft.fftfreq(N) * N
+    ix = np.fft.rfftfreq(N) * N
+    km_idx = np.sqrt(iy[:, None] ** 2 + ix[None, :] ** 2)
+    kint = torch.from_numpy(np.rint(km_idx).astype(np.int64)).to(dev)
+    nk = int(kint.max()) + 1
+    w2 = np.ones((N, N // 2 + 1)); w2[:, 1:] = 2.0; w2[:, -1] = 1.0
+    w2_t = torch.from_numpy(w2).to(dev)
+    kflat = kint.reshape(-1)
+    shell_count = np.bincount(kint.cpu().numpy().ravel(),
+                              minlength=nk)[:nk]
+    L_dom = float(solver_c.grid.Lx)
+    k_phys_shell = np.arange(nk) * 2.0 * np.pi / L_dom
+    ones = torch.ones((1, N, N // 2 + 1), dtype=torch.complex128,
+                      device=dev)
+    kept = solver_c.derivative.dealias(ones.clone())[0].abs() > 0.5
+    k_dealias_idx = float(km_idx[kept.cpu().numpy()].max())
+
+    def shellsum(x2d):                       # x2d real (N, Nh) on dev
+        return torch.bincount(kflat, (x2d * w2_t).reshape(-1),
+                              minlength=nk)[:nk].cpu().numpy()
+
+    valid_t = C.valid_t
+    vmask_t = torch.from_numpy(C.valid.astype(np.float64)).to(dev)
+
+    # regions (x-bands in D units around xc; convention recorded)
+    x1d = np.arange(N) * L_dom / N
+    xd = (x1d - C.xc) / D_ob
+    reg_of_col = np.where(np.abs(xd) <= REGION_XD[1], 0,
+                          np.where((xd > REGION_XD[1])
+                                   & (xd <= REGION_XD[2]), 1, 2))
+    region_map = np.broadcast_to(reg_of_col[None, :], (N, N)).copy()
+
+    # ---- probes (S19/S20)
+    yy = np.arange(N) * L_dom / N
+    ob = C.chi_obs > 0.5
+    yc = float(np.mgrid[0:N, 0:N][0][ob].mean()) * (L_dom / N)
+    probe_spec = [(1, 0), (2, 0), (3, 0), (5, 0), (8, 0),
+                  (1, 1), (1, -1), (3, 1), (3, -1), (5, 1.5), (5, -1.5),
+                  (-1.4, 0), (8, 4)]
+    probes = []
+    for (pxD, pyD) in probe_spec:
+        px = C.xc + pxD * D_ob; py = yc + pyD * D_ob
+        ixp = int(np.argmin(np.abs(x1d - px)))
+        iyp = int(np.argmin(np.abs(yy - py)))
+        if not C.valid[iyp, ixp]:
+            print(f'[perfect] WARN probe ({pxD},{pyD})D -> ({iyp},{ixp}) '
+                  f'outside valid mask -- DROPPED (S20)', flush=True)
+            continue
+        probes.append(dict(xD=pxD, yD=pyD, iy=iyp, ix=ixp,
+                           x=float(x1d[ixp]), y=float(yy[iyp])))
+    piy = torch.tensor([p['iy'] for p in probes], device=dev)
+    pix = torch.tensor([p['ix'] for p in probes], device=dev)
+    n_probe_samp = n_steps // PROBE_EVERY + 2
+    probe_t = np.zeros(n_probe_samp)
+    probe_dat = {f'{tag}_{f}': np.zeros((n_probe_samp, len(probes)),
+                                        np.float32)
+                 for tag in ('arm', 'truth') for f in ('u', 'v', 'om')}
+    np_i = 0
+
+    # ---- accumulators (S1-S6, S12-S13, spectra)
+    Z = lambda: torch.zeros((N, N), dtype=torch.float64, device=dev)
+    tags = ('arm', 'truth')
+    A = {}
+    for tg in tags:
+        for key in ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv',
+                    's_Pi', 's_Pi2', 's_Pi_pos', 's_Pi_neg', 's_PiZ',
+                    's_PiE'):
+            A[f'{tg}_{key}'] = Z()
+        for key in ('s_Zk', 's_Ek', 's_TZ', 's_TE'):
+            A[f'{tg}_{key}'] = np.zeros(nk)
+    A['s_Jf_bar'] = Z(); A['s_Jc'] = Z()
+    n_stats = 0
+    stat_times = []
+    U_series = []
+    err_rel_series = []
+
+    # joint histogram (S7) + subsample (S8)
+    edges = signed_log_edges()
+    nb = len(edges) - 1
+    JH = np.zeros((4, nb, nb), np.float64)      # full + 3 regions
+    rng = np.random.default_rng(SUB_SEED)
+    vidx = np.flatnonzero(C.valid.ravel())
+    sub_idx = np.sort(rng.choice(vidx, size=min(SUB_N, len(vidx)),
+                                 replace=False))
+    sub_pairs = []                              # (t, Pi_truth, Pi_arm) f32
+    region_flat = region_map.ravel()[sub_idx]
+
+    # forces CSV (S25/S26)
+    fcsv = open(out / 'forces.csv', 'w', newline='')
+    fw = csv.writer(fcsv)
+    fw.writerow(['t', 'U_inf', 'I_u_fine', 'I_v_fine',
+                 'UNPHYSICAL_I_u_coarse_chi', 'UNPHYSICAL_I_v_coarse_chi'])
+
+    # snapshots (S15/S16)
+    snap_phases = [0, 0.25, 0.5, 0.75, 1, 2, 3]
+    snap_steps = sorted({int(round((t0_stats + p * T_shed - t_start) / dt))
+                         for p in snap_phases} | {n_steps})
+    snaps = {}
+
+    # timers (S21) + finiteness (R2)
+    tm = {k: [] for k in ('fine', 'filter', 'closure', 'coarse', 'diag')}
+    last_clean = None
+    torch.cuda.reset_peak_memory_stats()
+
+    def sync():
+        torch.cuda.synchronize()
+
+    t_wall = time.time()
+    utab_t, utab_U = C.t_tab, C.U_tab
+    for it in range(n_steps):
+        t_n = t_start + it * dt
+        # ---- fine step
+        sync(); t0_ = time.perf_counter()
+        qgmod.AB2 = ab_f
+        solver_f.step(st_f)
+        sync(); tm['fine'].append(time.perf_counter() - t0_)
+        # ---- filter
+        t0_ = time.perf_counter()
+        T_next = filt.from_spectral(st_f.qh, output='spectral')
+        sync(); tm['filter'].append(time.perf_counter() - t0_)
+        # ---- closure (residual solve)
+        t0_ = time.perf_counter()
+        src_needed = (T_next * (1 - 0.5 * dt * Lv)
+                      - st_c.qh * (1 + 0.5 * dt * Lv)) / dt
+        pih['v'] = None
+        S_n = base(st_c)
+        if prev_W is None:
+            p_n = src_needed - S_n
+        else:
+            p_n = (2.0 / 3.0) * (src_needed + 0.5 * prev_W) - S_n
+        pih['v'] = p_n
+        prev_W = S_n + p_n
+        sync(); tm['closure'].append(time.perf_counter() - t0_)
+        # ---- coarse step
+        t0_ = time.perf_counter()
+        qgmod.AB2 = ab_c
+        solver_c.step(st_c)
+        sync(); tm['coarse'].append(time.perf_counter() - t0_)
+
+        t_np1 = t_start + (it + 1) * dt
+        # ---- diagnostics
+        t0_ = time.perf_counter()
+        # R2 finiteness on the cheapest scalars, every step
+        f_ok = bool(torch.isfinite(st_c.qh[0, 0, 0]).item()
+                    and torch.isfinite(st_f.qh[0, 0, 0]).item())
+        if it % 100 == 0:
+            f_ok = f_ok and bool(torch.isfinite(st_c.qh).all().item()
+                                 and torch.isfinite(st_f.qh).all().item())
+        if not f_ok:
+            print(f'[perfect] NON-FINITE at step {it} t={t_np1:.4f} -- '
+                  f'dumping last-clean + poisoned (L018/R2)', flush=True)
+            np.savez(out / 'nan_dump.npz',
+                     last_clean_arm=last_clean[0],
+                     last_clean_truth=last_clean[1],
+                     poisoned_arm=to_physical(st_c.qh)[0].cpu().numpy(),
+                     poisoned_truth=to_physical(T_next)[0].cpu().numpy(),
+                     step=it, t=t_np1)
+            fcsv.close()
+            sys.exit(3)
+        # probes every PROBE_EVERY steps (TOTAL u; S14 stated)
+        if it % PROBE_EVERY == 0:
+            U_now = float(np.interp(t_np1, utab_t, utab_U))
+            for tg, stx, qh_src in (('arm', st_c, st_c.qh),
+                                    ('truth', None, T_next)):
+                ph_, uh_, vh_ = puv(qh_src, solver_c.derivative)
+                up = to_physical(uh_)[0][piy, pix] + U_now
+                vp = to_physical(vh_)[0][piy, pix]
+                op_ = to_physical(qh_src)[0][piy, pix]
+                probe_dat[f'{tg}_u'][np_i] = up.cpu().numpy()
+                probe_dat[f'{tg}_v'][np_i] = vp.cpu().numpy()
+                probe_dat[f'{tg}_om'][np_i] = op_.cpu().numpy()
+            probe_t[np_i] = t_np1
+            np_i += 1
+        # stats frames
+        if it % STATS_EVERY == 0 and t_np1 >= t0_stats:
+            U_now = float(np.interp(t_np1, utab_t, utab_U))
+            # certification tracking (order-5 continuity over the long run)
+            den = float(torch.abs(T_next).max())
+            err_rel_series.append(
+                float(torch.abs(st_c.qh - T_next).max()) / max(den, 1e-300))
+            # Pi fields: arm = injected p_n; truth = a-priori commutator
+            pi_arm = to_physical(p_n)[0]
+            # fine rotational Jacobian, fine-dealiased, filtered (product
+            # convention); st_f.uh is mean-free at loop bottom (update_uv)
+            Jf = jacobian_pq(solver_f.operator, st_f)
+            Jf = solver_f.derivative.dealias(Jf)
+            Jf_bar = filt.from_spectral(Jf, output='spectral')
+            Jc_sp = C.j32(T_next)
+            pi_tru = to_physical(Jf_bar - Jc_sp)[0]
+            om_tru_sp = T_next
+            om_tru = to_physical(om_tru_sp)[0]
+            ph_t, uh_t, vh_t = puv(om_tru_sp, solver_c.derivative)
+            psi_tru = to_physical(ph_t)[0]
+            for tg, qh_s, pi_ in (('arm', st_c.qh, pi_arm),
+                                  ('truth', om_tru_sp, pi_tru)):
+                ph_, uh_, vh_ = puv(qh_s, solver_c.derivative)
+                om_ = to_physical(qh_s)[0]
+                u_ = to_physical(uh_)[0]
+                v_ = to_physical(vh_)[0]
+                ps_ = to_physical(ph_)[0]
+                A[f'{tg}_s_om'] += om_
+                A[f'{tg}_s_om2'] += om_ ** 2
+                A[f'{tg}_s_u'] += u_
+                A[f'{tg}_s_u2'] += u_ ** 2
+                A[f'{tg}_s_v'] += v_
+                A[f'{tg}_s_v2'] += v_ ** 2
+                A[f'{tg}_s_uv'] += u_ * v_
+                A[f'{tg}_s_Pi'] += pi_
+                A[f'{tg}_s_Pi2'] += pi_ ** 2
+                A[f'{tg}_s_Pi_pos'] += pi_.clamp(min=0)
+                A[f'{tg}_s_Pi_neg'] += pi_.clamp(max=0)
+                A[f'{tg}_s_PiZ'] += om_tru * pi_
+                A[f'{tg}_s_PiE'] += -psi_tru * pi_
+                omh_m = torch.fft.rfft2(om_ * vmask_t, norm='forward')
+                psh_m = torch.fft.rfft2(ps_ * vmask_t, norm='forward')
+                pih_m = torch.fft.rfft2(pi_ * vmask_t, norm='forward')
+                A[f'{tg}_s_Zk'] += shellsum(omh_m.abs() ** 2)
+                # E(k) on ROTATIONAL velocity (M4 convention: U_inf DC
+                # excluded), valid-zeroed like all spectra here
+                A[f'{tg}_s_Ek'] += shellsum(
+                    torch.fft.rfft2(u_ * vmask_t, norm='forward').abs() ** 2
+                    + torch.fft.rfft2(v_ * vmask_t, norm='forward')
+                    .abs() ** 2)
+                A[f'{tg}_s_TZ'] += shellsum(
+                    torch.real(torch.conj(omh_m) * pih_m))
+                A[f'{tg}_s_TE'] += shellsum(
+                    -torch.real(torch.conj(psh_m) * pih_m))
+            A['s_Jf_bar'] += to_physical(Jf_bar)[0]
+            A['s_Jc'] += to_physical(Jc_sp)[0]
+            # joint histogram + subsample
+            pt = pi_tru.cpu().numpy().ravel()
+            pa = pi_arm.cpu().numpy().ravel()
+            vsel = C.valid.ravel()
+            hfull, _, _ = np.histogram2d(pt[vsel], pa[vsel], bins=[edges,
+                                                                   edges])
+            JH[0] += hfull
+            for rgi in (0, 1, 2):
+                rsel = vsel & (region_map.ravel() == rgi)
+                h, _, _ = np.histogram2d(pt[rsel], pa[rsel],
+                                         bins=[edges, edges])
+                JH[1 + rgi] += h
+            if n_stats % HIST_SUB_EVERY == 0:
+                sub_pairs.append(np.stack(
+                    [np.full(len(sub_idx), t_np1, np.float32),
+                     pt[sub_idx].astype(np.float32),
+                     pa[sub_idx].astype(np.float32)]))
+            # forces (raw integrals, S26)
+            st_f.update_uv()
+            uf = to_physical(st_f.uh)[0] + U_now
+            vf = to_physical(st_f.vh)[0]
+            uc = to_physical(st_c.uh)[0] + U_now
+            vc = to_physical(st_c.vh)[0]
+            fw.writerow([t_np1, U_now,
+                         float((chi_f * uf).sum() * dA_f),
+                         float((chi_f * vf).sum() * dA_f),
+                         float((chi_c * uc).sum() * dA_c),
+                         float((chi_c * vc).sum() * dA_c)])
+            fcsv.flush()
+            stat_times.append(t_np1)
+            U_series.append(U_now)
+            n_stats += 1
+            last_clean = (to_physical(st_c.qh)[0].cpu().numpy()
+                          .astype(np.float32),
+                          om_tru.cpu().numpy().astype(np.float32))
+            if n_stats % 200 == 1:
+                print(f'[perfect] t={t_np1:.2f} stats#{n_stats} '
+                      f'err_rel={err_rel_series[-1]:.2e} '
+                      f'({time.time()-t_wall:.0f}s)', flush=True)
+        # snapshots (S15/S16)
+        if (it + 1) in snap_steps:
+            ph_t2, uh_t2, vh_t2 = puv(st_c.qh, solver_c.derivative)
+            snaps[f'step{it+1}'] = dict(
+                t=t_np1, step=it + 1,
+                omega_arm=to_physical(st_c.qh)[0].cpu().numpy()
+                .astype(np.float32),
+                omega_truth=to_physical(T_next)[0].cpu().numpy()
+                .astype(np.float32),
+                Pi=to_physical(p_n)[0].cpu().numpy().astype(np.float32),
+                u=to_physical(uh_t2)[0].cpu().numpy().astype(np.float32),
+                v=to_physical(vh_t2)[0].cpu().numpy().astype(np.float32),
+                psi=to_physical(ph_t2)[0].cpu().numpy().astype(np.float32))
+        tm['diag'].append(time.perf_counter() - t0_)
+
+    fcsv.close()
+    # ---- write products
+    stats_out = {}
+    for k, v in A.items():
+        stats_out[k] = v.cpu().numpy() if torch.is_tensor(v) else v
+    np.savez(out / 'stats.npz', n_stats=n_stats,
+             stat_times=np.array(stat_times), U_series=np.array(U_series),
+             valid=C.valid, region_map=region_map.astype(np.int8),
+             shell_count=shell_count, k_phys_shell=k_phys_shell,
+             k_dealias_idx=k_dealias_idx,
+             err_rel=np.array(err_rel_series), **stats_out)
+    np.savez(out / 'joint_hist.npz', JH=JH, edges=edges,
+             regions='0: |x-xc|<=1.5D; 1: 1.5D<x-xc<=6D; 2: rest '
+                     '(x-bands, region_x_bounds_D convention)',
+             sub_idx=sub_idx, sub_seed=SUB_SEED,
+             sub_region=region_flat.astype(np.int8),
+             sub_pairs=np.array(sub_pairs) if sub_pairs else np.zeros(0))
+    np.savez(out / 'probes.npz', t=probe_t[:np_i],
+             probe_table=json.dumps(probes),
+             **{k: v[:np_i] for k, v in probe_dat.items()})
+    sn = {}
+    for nm, dd in snaps.items():
+        for f, v in dd.items():
+            sn[f'{nm}_{f}'] = v
+    np.savez(out / 'snapshots.npz', **sn)
+
+    def tstat(x):
+        a = np.array(x)
+        return dict(mean=float(a.mean()), median=float(np.median(a)),
+                    p95=float(np.percentile(a, 95)), n=len(a))
+    e = np.array(err_rel_series)
+    meta = dict(
+        member=str(member), product=product, ic_npz=str(ic_npz),
+        t_start=t_start, t0_stats=t0_stats, transient='1 T_shed',
+        T_shed=T_shed, n_periods=n_periods, n_steps=n_steps, dt=dt,
+        steps_per_period=T_shed / dt, stats_every=STATS_EVERY,
+        probe_every=PROBE_EVERY, compute_dtype='float64',
+        device=torch.cuda.get_device_name(0),
+        torch_version=torch.__version__,
+        peak_gpu_mem_GB=torch.cuda.max_memory_allocated() / 1e9,
+        timers_per_step_s={k: tstat(v) for k, v in tm.items()},
+        timers_note=('(a) solver step = coarse; fine timer = the DNS '
+                     'reference cost (S22); (d) diag EXCLUDED from model '
+                     'cost'),
+        fine=dict(N=Nf, dt=dt, steps=n_steps,
+                  wall_s=float(np.sum(tm['fine']))),
+        err_rel=dict(median=float(np.median(e)), max=float(e.max())),
+        Pi_convention=dict(
+            arm='p_n injected exact per-step residual through AB2+CN2 '
+                '(scheme-true closure, SOURCE convention)',
+            truth='a-priori jac32_full commutator '
+                  'G[dealias_f(J_fine_rot)] - J32(omega_bar), rotational '
+                  'both legs (product convention)'),
+        sign_conventions=dict(
+            TZ='s_TZ(k)=shellsum Re{conj(FFT(om*m)) FFT(Pi*m)}; positive '
+               '= injection into the ring',
+            TE='s_TE(k)=shellsum -Re{conj(FFT(psi*m)) FFT(Pi*m)}'),
+        velocity_convention=('moment maps s_u,s_u2,s_v,s_v2,s_uv are '
+                             'ROTATIONAL (mean-free); U_inf(t) stored '
+                             'per stats frame (U_series); probe u is '
+                             'TOTAL u_rot+U_inf; forces I_u use TOTAL u'),
+        population=('valid = production build_valid_mask (chi<=0.5 & '
+                    'sponge<=1e-2, no upstream cut); spectra '
+                    'valid-zeroed (L013)'),
+        windowing='valid-zeroed before FFT on all spectral accumulators',
+        probes=probes, snap_steps=snap_steps,
+        joint_hist_bins='+-logspace(-6,1,60) + zero bin (pre-registered)',
+        geometry=dict(xc=C.xc, yc=yc, D=D_ob, L=L_dom),
+        recorder_version='nr_perfect_v1',
+        naming_note=('single stats.npz, keys <arm|truth>_s_*; tandem '
+                     'loader mapping: arm_s_* ~ old arm stats, '
+                     'truth_s_* ~ old truth stats; forces are RAW '
+                     'integrals I_u/I_v (multiply by penalty for the '
+                     'Brinkman proxy)'),
+        hashes={p: sha256_file(HERE / p) for p in
+                ('nr_common.py', 'jacobian32.py', 'refilter_specg.py',
+                 'nr_perfect_run.py')})
+    (out / 'meta.json').write_text(json.dumps(meta, indent=1))
+    print(f'[perfect] DONE: {n_stats} stats frames, err_rel median '
+          f'{np.median(e):.2e} max {e.max():.2e}, wall '
+          f'{time.time()-t_wall:.0f}s -> {out}', flush=True)
+    assert e.max() < 1e-9, ('perfect run drifted off filtered truth: '
+                            f'{e.max():.3e}')
+
+
+if __name__ == '__main__':
+    main()
