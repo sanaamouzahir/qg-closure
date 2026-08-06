@@ -125,6 +125,11 @@ def parse_args():
                         'multiplies penalty/sponge by the same factor, which '
                         'is what actually moves the explicit stability '
                         'margin -- dt alone does not (see nr_common).')
+    p.add_argument('--jac-dealias', action='store_true',
+                   help="diagnostic: apply the coarse dealias to the J32 "
+                        "Jacobian too, i.e. drop the rig's Jacobian-only "
+                        "no-mask ruling. Tests whether the unmasked padded "
+                        "Jacobian is what destabilises a coarse run.")
     p.add_argument('--pi-alpha', type=float, default=1.0,
                    help='under-relaxation factor on the injected Pi.')
     p.add_argument('--y-clamp', type=float, default=None,
@@ -239,6 +244,23 @@ def main():
     ab_c = AB(2)
     pih = {'v': None}
     base = C._base_source
+    if args.jac_dealias:
+        # rebuild the source with the Jacobian INSIDE the dealias. The
+        # mean-flow term stays unmasked: it is spectrally diagonal
+        # (-U(t) i k_x qh), so it cannot alias.
+        _op = solver_c.operator
+        _ikx = solver_c.derivative.dx
+
+        def _base_jd(st):
+            s_ = sum(f(_op, st) for f in _op.patch_list[:-1]) + C.j32(st.qh)
+            out = solver_c.derivative.dealias(s_)
+            if C.with_U:
+                out = out - C.U_of(st.t) * (_ikx * st.qh)
+            return out
+        base = _base_jd
+        print('[nn-run] --jac-dealias: source = dealias(BC + Brinkman + J32)'
+              ' - U(t) ikx qh  (Jacobian-only no-mask ruling DROPPED for '
+              'this diagnostic run)', flush=True)
 
     def src_inject(st):
         s = base(st)
@@ -781,7 +803,8 @@ def main():
                   'k_cut (MODE INDEX) zeroed, then added inside the '
                   'wrapped source -> rides the AB2 explicit group. The '
                   'rig no-mask rule is Jacobian-only (L007).'),
-            k_dealias_idx=k_dealias_idx),
+            k_dealias_idx=k_dealias_idx,
+            jacobian_dealiased=bool(args.jac_dealias)),
         forcing_manifest=(forcing.manifest() if forcing else None),
         Pi_convention=dict(
             arm=('model Pi through closure_forcing.ClosureForcing '
