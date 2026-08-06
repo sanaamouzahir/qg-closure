@@ -94,13 +94,10 @@ from compute_pi_ff_gaussian_rebuild import load_cpf
 from jacobian32 import Jacobian32
 from make_dataset_manifest import compute_uv_from_omega
 from refilter_specg import (SpecGaussFilter, f64_indices, ring_index,
-                            rfft2_weights, SPONGE_THRESH, build_valid_mask)
+                            rfft2_weights, SPONGE_THRESH, build_valid_mask,
+                            trapz as _trapz)
 from refilter_specg_dual import f64_override_derivative
 from refilter_specg_dlsweep import transfer_check
-
-# np.trapz was removed/renamed in NumPy 2 (mseas venv is 2.2.6, which still
-# carries both); bind the surviving name once rather than per call.
-_trapz = getattr(np, 'trapezoid', None) or np.trapz
 
 DL = 1.5
 TARGET = 0.015          # interior speed target (fraction of U)
@@ -117,7 +114,10 @@ POPULATION = ('spectra/transfer: valid mask (build_valid_mask(chi_obs_bar,'
               '(L001 population + L013 windowing convention, identical to '
               'the base dl15 product so the A/B legs are comparable); '
               'penetration metrics: chi_obs_bar > 0.5 interior; wall-band '
-              'exterior: chi_obs_bar in (1e-3, 0.5]')
+              'exterior: chi_obs_bar in (1e-3, 0.5]; aliasing probe and the '
+              'B-gate U-advection discriminator: FULL domain, raw unmasked '
+              'spectrum (both operands share it, and masking would leak into '
+              'the very band being measured)')
 
 
 def puv_fields(qh, inv_lap, iky, ikx):
@@ -168,9 +168,17 @@ def main():
     L = float(gp['Lx'])
     zf = np.load(mdir / 'DNS_FR.npz')
     om_all = zf['omega_FR']
+    # FPC-const has NO NaN t-cut (refilter_specg.NAN_TCUT has no entry for it),
+    # so the product keeps every saved frame and DNS_FR carries at most one
+    # extra trailing final-state frame. On a t-cut member this assert FAILS
+    # LOUDLY rather than misaligning silently -- the fleet's cut is a
+    # prefix-keep, so indices would still line up, but this pilot has not been
+    # certified on those members. FPC-const only, by design (Sanaa).
     if om_all.shape[1] == T + 1:
         om_all = om_all[:, :T]
-    assert om_all.shape[1] == T
+    assert om_all.shape[1] == T, (
+        f"frame-count mismatch: DNS_FR has {om_all.shape[1]}, product has {T} "
+        f"— this member is probably NaN-t-cut; pilot is FPC-const-only")
     Ny, Nx = om_all.shape[2], om_all.shape[3]
     dt = float(params['time']['dt'])
 
@@ -191,9 +199,15 @@ def main():
         "L019: j32 kx is not physical 2*pi/L"
     assert abs(float(j32.iky[1, 0].imag) - 2 * np.pi / L) < 1e-13, \
         "L019: j32 ky is not physical 2*pi/L"
-    iky_c = deriv_LES.dy * 1.0            # i ky (1,Ny,Nxh) complex via dy=1j*ky
-    ikx_c = deriv_LES.dx * 1.0
-    inv_c = deriv_LES.inv_laplacian
+    # dy is (1,Ny,1) and dx is (1,1,Nxh) -- they BROADCAST against the
+    # (1,Ny,Nxh) spectral fields (review 2026-08-05 fixed a comment that
+    # claimed both were already (1,Ny,Nxh); L014).
+    iky_c = deriv_LES.dy * 1.0            # i ky, shape (1,Ny,1), complex
+    ikx_c = deriv_LES.dx * 1.0            # i kx, shape (1,1,Nxh), complex
+    inv_c = deriv_LES.inv_laplacian       # real f64, (1,Ny,Nxh), [0,0]=0
+    rings = ring_index(Nyc, Nxc)
+    w2 = np.asarray(rfft2_weights(Nyc, Nxc))
+    nring = int(rings.max()) + 1
 
     # ================= B: U-advection symmetry gate ======================= #
     fr = min(150, T - 1)
@@ -207,15 +221,21 @@ def main():
     uh_c = -iky_c * (qh_c * inv_c)
     vh_c = ikx_c * (qh_c * inv_c)
     k0c_u = complex(uh_c[0, 0, 0]); k0c_v = complex(vh_c[0, 0, 0])
-    # LOAD-BEARING: st_f is the production state jacobian_pq consumes inside
-    # _sources_on_grid; this can genuinely fail if the solver injects U.
+    # BOTH of the next two asserts are STRUCTURAL on the current code path,
+    # by the same mechanism: velocity is built as -i*ky*psih / +i*kx*psih and
+    # ky=kx=0 at the k0 mode, so the k0 velocity is exactly 0 whatever psih
+    # is. (Review 2026-08-05 corrected an earlier comment here that called
+    # the fine-leg one "load-bearing"; traced: _make_state_from_omega -> puv
+    # -> uh = -deriv.dy*ph with deriv.dy = 1j*ky, ky[0]=0. L014.)
+    # They are kept as CROSS-MODULE REGRESSION GUARDS -- they fire if either
+    # leg is ever refactored to carry the free stream in its state -- and the
+    # actual evidence for the U-symmetry verdict is the two controls below.
     assert abs(k0f_u) == 0.0 and abs(k0f_v) == 0.0, "fine leg carries a k0 velocity"
-    # STRUCTURAL (documents, does not guard -- ky=0 at k0 forces this): kept
-    # for the record, backed by the quantization proof + O(1) discriminator
-    # below. Verified against jacobian32.py __call__ (psih = qh*inv_lap;
-    # uh = -iky*psp; vh = ikx*psp) -- same inv_laplacian OBJECT as inv_c.
-    assert j32.inv_lap is inv_c, "j32 is not using deriv_LES.inv_laplacian"
     assert abs(k0c_u) == 0.0 and abs(k0c_v) == 0.0, "coarse leg carries a k0 velocity"
+    # documentation, not a guard: records that the coarse leg's psih uses the
+    # same inv_laplacian this gate inspected (jacobian32.py __call__:
+    # psih = qh*inv_lap; uh = -iky*psp; vh = ikx*psp).
+    assert j32.inv_lap is inv_c, "j32 is not using deriv_LES.inv_laplacian"
     # C4 rerun: G[u_fine] == u(coarse state). STRICT assert on the f64
     # chain (filtered state recomputed in f64 — same-precision comparison);
     # the f32-STORED state's deviation is reported informationally (it is
@@ -295,20 +315,39 @@ def main():
         damp = torch.exp(-penalty * chi_t * tau)
         return curl_hat(u * damp, v * damp, iky_c, ikx_c)
 
-    # tau=0 identity assert (machine check of the puv/curl roundtrip).
-    # R's output is a CURL, so it annihilates the k0 (domain-mean vorticity)
-    # mode by construction -- excluded from the identity assert and reported
-    # separately rather than hidden inside a max-norm that it could not move.
+    # ---- R's STRUCTURAL NULL SPACE (found by job 1840888, which asserted a
+    # blanket identity and tripped at 2.33e-9) ------------------------------ #
+    # R = curl o M_damp o grad_perp inv_lap. Its diagonal reconstruction
+    # factor is recon = -(ikx^2 + iky^2) * inv_lap, which is EXACTLY 1 where
+    # the discrete grad/curl pair is invertible and EXACTLY 0 on its nulls:
+    #   * the k0 mean-vorticity mode (inv_laplacian[0,0] := 0 by convention),
+    #   * the Nyquist row/column, where the odd spectral derivative is zeroed
+    #     to keep irfft2 real.
+    # These are properties of the discrete operators, not of the relaxation --
+    # but R does REMOVE that content from whatever it is applied to, so the
+    # identity is asserted on the invertible modes and the removed content is
+    # MEASURED and reported rather than hidden under a max-norm.
+    recon = (-(ikx_c ** 2 + iky_c ** 2) * inv_c).real
+    live = (recon - 1.0).abs() < 1e-12
+    nullm = recon.abs() < 1e-12
+    assert bool((live | nullm).all()), \
+        "reconstruction factor is neither 0 nor 1 somewhere — operator pair " \
+        "is not the assumed grad/curl inverse"
     q_id = relax_state(qh_c, float(U_snap[fr]), 0.0)
     scale_q = float(qh_c.abs().max())
+    d_id = (q_id - qh_c).abs()
+    rel_id = float(d_id[live].max()) / scale_q
+    assert rel_id < 1e-12, \
+        f"R(tau=0) != identity on the INVERTIBLE modes: {rel_id:.2e}"
+    pw_all = (qh_c[0].abs() ** 2) * torch.from_numpy(w2)
+    null_frac = float(pw_all[nullm[0]].sum()) / float(pw_all.sum())
     k0_rel = float(qh_c[0, 0, 0].abs()) / scale_q
-    d_id = (q_id - qh_c).abs().clone()
-    d_id[0, 0, 0] = 0.0
-    rel_id = float(d_id.max()) / scale_q
-    assert rel_id < 1e-12, f"R(tau=0) != identity (k!=0): {rel_id:.2e}"
-    print(f"[A] R(tau=0) == identity on k!=0 to {rel_id:.2e}; mean-vorticity "
-          f"mode |omega_hat(0,0)|/max = {k0_rel:.2e} is annihilated by R "
-          f"(R returns a curl) — recorded in the manifest")
+    rel_null_amp = float(d_id[nullm].max()) / scale_q
+    print(f"[A] R(tau=0) == identity on invertible modes to {rel_id:.2e}. "
+          f"Structural null space (k0 + Nyquist line): carries "
+          f"{null_frac:.3e} of omega_bar enstrophy, max mode amplitude "
+          f"{rel_null_amp:.2e} of peak (|omega_hat(0,0)|/max = {k0_rel:.2e}) "
+          f"— R removes exactly this, and nothing else, at tau=0")
 
     # ---- CHAIN IDENTITY, cross-boundary form (L008) ----------------------- #
     # The A/B is only meaningful if this script's Pi pipeline at tau=0 IS the
@@ -320,22 +359,28 @@ def main():
     src0 = deriv_FR.dealias(
         cpf._sources_on_grid(om_f0, deriv_FR, dt, 0.0, None, None, 0.0))
     leg1_0 = filt.from_spectral(src0, output='spectral')
-    ob0 = to_physical(relax_state(qh_c, float(U_snap[fr]), 0.0))[0].numpy() \
-        .astype(np.float32)
-    leg2_0 = j32(to_spectral(torch.from_numpy(ob0.astype(np.float64)))[None])
-    pi0 = to_physical(relax_linear(leg1_0, 0.0) - leg2_0)[0].numpy()
+    # (a) the fleet's EXACT path, R nowhere in it, vs the artifact on disk.
+    pi0 = to_physical(leg1_0 - j32(qh_c))[0].numpy()
     den_pi = float(np.abs(pi_old[fr]).max())
     rel_pi0 = float(np.abs(pi0 - pi_old[fr].astype(np.float64)).max()) / den_pi
+    assert rel_pi0 < 1e-6, (
+        f"CHAIN IDENTITY FAIL: this script's Pi pipeline does not reproduce "
+        f"the STORED base product (rel {rel_pi0:.2e}) — the A/B would be "
+        f"comparing two different pipelines, not the effect of R")
+    # (b) what R alone changes at tau=0 (its structural null space, above),
+    # on BOTH the state and the fine leg -- reported, not asserted away.
+    ob0 = to_physical(relax_state(qh_c, float(U_snap[fr]), 0.0))[0].numpy() \
+        .astype(np.float32)
     rel_ob0 = (float(np.abs(ob0.astype(np.float64)
                             - ob_old[fr].astype(np.float64)).max())
                / float(np.abs(ob_old[fr]).max()))
-    assert rel_pi0 < 1e-6 and rel_ob0 < 1e-6, (
-        f"CHAIN IDENTITY FAIL: tau=0 pipeline does not reproduce the STORED "
-        f"base product (pi rel {rel_pi0:.2e}, omega rel {rel_ob0:.2e}) — the "
-        f"A/B would be comparing two different pipelines, not the effect of R")
-    print(f"[A] chain identity vs STORED base product at tau=0 (frame {fr}): "
-          f"pi rel {rel_pi0:.2e}, omega_bar rel {rel_ob0:.2e} PASS "
-          f"(f32 storage floor ~6e-8) — the A/B isolates R alone")
+    l1r = relax_linear(leg1_0, 0.0)
+    rel_leg1_null = float((l1r - leg1_0).abs().max() / leg1_0.abs().max())
+    print(f"[A] chain identity vs STORED base product (frame {fr}): Pi rel "
+          f"{rel_pi0:.2e} PASS (f32 storage floor ~6e-8) — the A/B isolates R "
+          f"alone. R's tau=0 footprint: state {rel_ob0:.2e} (after the f32 "
+          f"store), fine leg {rel_leg1_null:.2e} — the null-space content "
+          f"only")
 
     # ---- penetration metric (certified formula: |u_rot+U|, chi>0.5) ------- #
     # Measured on the ACTUAL RELAXED STATE, i.e. AFTER the curl/inv-laplacian
@@ -441,9 +486,6 @@ def main():
     # ================= build the relaxed product ========================== #
     ob_new = np.zeros_like(ob_old)
     pi_new = np.zeros_like(pi_old)
-    rings = ring_index(Nyc, Nxc)
-    w2 = np.asarray(rfft2_weights(Nyc, Nxc))
-    nring = int(rings.max()) + 1
     valid = build_valid_mask(chi, chi_sp)
     validf = valid.astype(np.float64)
     # PLOT_CONVENTIONS.md (locked 2026-08-05) TIME HANDLING: time-averages are
@@ -456,6 +498,24 @@ def main():
     wall_ext = (chi > 1e-3) & (chi <= 0.5)          # the chi tail outside 0.5
     far = chi <= 1e-6
     wall_stats = {'d_om': [], 'd_sp': [], 'far_dom_max': []}
+    # ---- ALIASING PROBE for R (review 2026-08-05, L007) ------------------- #
+    # Sanaa's R is specified as a POINTWISE physical-space damping,
+    # u <- u*exp(-penalty*chi*tau), and a pointwise product on the coarse grid
+    # is not dealiased -- so R can inject content into the solver's coarse
+    # kill band. The operator is NOT silently changed here (her spec is
+    # explicit); instead the injection is MEASURED against the no-relax
+    # product and reported for her ruling before any fleet re-pass.
+    # Population: RAW unmasked coarse spectrum (no valid-zeroing) -- the
+    # aliasing question is about the field's own band content, and masking
+    # before the FFT would leak into exactly the band being measured (L013).
+    onesc = torch.ones((1, Nyc, Nxc // 2 + 1), dtype=torch.complex128)
+    above = (~(deriv_LES.dealias(onesc)[0].abs() > 0.5)).numpy()
+    alias = {k: np.zeros(T) for k in ('om_old', 'om_new', 'pi_old', 'pi_new')}
+
+    def _above_frac(arr2d):
+        pw = (np.abs(np.fft.rfft2(arr2d.astype(np.float64),
+                                  norm='forward')) ** 2) * w2
+        return float(pw[above].sum()) / max(float(pw.sum()), 1e-300)
     samples = {}
     tl = time.time()
     with torch.no_grad():
@@ -492,6 +552,10 @@ def main():
                     f"chain identity leg-overlay FAIL: median {r5_40:.3f}"
                 print(f"[A] chain-identity leg overlay frame {fr}: median "
                       f"ratio rings 5-40 = {r5_40:.3f} PASS")
+            # aliasing probe (raw unmasked spectrum, see above)
+            for arr, key in ((ob_old[t], 'om_old'), (ob_new[t], 'om_new'),
+                             (pi_old[t], 'pi_old'), (pi_new[t], 'pi_new')):
+                alias[key][t] = _above_frac(arr)
             # exterior effect measurements
             do = ob_new[t].astype(np.float64) - ob_old[t].astype(np.float64)
             om_rms = np.sqrt((ob_old[t].astype(np.float64)[wall_ext] ** 2).mean())
@@ -525,6 +589,16 @@ def main():
     for d in (sh, tzc):
         for k in list(d):
             d[k] = _trapz(d[k], x=times, axis=0) / span
+    alias_m = {k: float(v.mean()) for k, v in alias.items()}
+    print(f"[A] ALIASING PROBE (fraction of energy above the solver coarse "
+          f"dealias cut, raw unmasked spectrum, frame mean):\n"
+          f"[A]   omega_bar  no-relax {alias_m['om_old']:.3e} -> relaxed "
+          f"{alias_m['om_new']:.3e}  (x{alias_m['om_new']/max(alias_m['om_old'],1e-300):.2f})\n"
+          f"[A]   pi_ff      no-relax {alias_m['pi_old']:.3e} -> relaxed "
+          f"{alias_m['pi_new']:.3e}  (x{alias_m['pi_new']/max(alias_m['pi_old'],1e-300):.2f})\n"
+          f"[A]   R is a pointwise coarse-grid product and is NOT dealiased "
+          f"(Sanaa's spec kept verbatim) — this is the measured cost, for "
+          f"her ruling before any fleet re-pass")
     print(f"[A] time-averaging: trapezoid on the frame grid over "
           f"[{times[0]:.2f}, {times[-1]:.2f}] ({T} frames, span {span:.2f}) "
           f"per PLOT_CONVENTIONS.md")
@@ -589,11 +663,32 @@ def main():
             'U_offset_note': 'R on the state is affine (U(t)*curl(damp) '
                              'offset); U̇=0 for FPC-const; fleet decision '
                              'must revisit for time-varying-U members',
-            'mean_vorticity_note': (
-                'R returns a curl, so it annihilates the k0 (domain-mean '
-                'vorticity) mode: the relaxed state has exactly zero mean '
-                'vorticity. Base-product |omega_hat(0,0)|/max at the gate '
-                'frame = %.3e.' % k0_rel),
+            'structural_null_space': {
+                'modes': 'k0 (mean vorticity) + the Nyquist row/column',
+                'why': 'R = curl o M o grad_perp inv_lap; the discrete '
+                       'grad/curl pair has reconstruction factor exactly 0 '
+                       'there (inv_laplacian[0,0]:=0; odd derivative zeroed '
+                       'at Nyquist to keep irfft2 real). R removes exactly '
+                       'this content and nothing else at tau=0.',
+                'enstrophy_fraction_removed': null_frac,
+                'max_null_mode_over_peak': rel_null_amp,
+                'k0_over_peak': k0_rel,
+                'fine_leg_tau0_footprint': rel_leg1_null},
+            'aliasing_probe': {
+                'definition': 'fraction of energy above the solver coarse '
+                              'dealias cut, RAW unmasked coarse spectrum, '
+                              'frame mean',
+                'omega_bar_norelax': alias_m['om_old'],
+                'omega_bar_relaxed': alias_m['om_new'],
+                'pi_ff_norelax': alias_m['pi_old'],
+                'pi_ff_relaxed': alias_m['pi_new'],
+                'note': 'R is a POINTWISE coarse-grid product (Sanaa spec, '
+                        'kept verbatim) and is therefore not dealiased; this '
+                        'is the measured injection into the kill band. OPEN '
+                        'RULING before any fleet re-pass: keep pointwise R, '
+                        'or redefine R := dealias o curl o M o grad_perp '
+                        'inv_lap (still linear, still identical on both '
+                        'legs, L007-consistent).'},
             'chain_identity_vs_stored_base': {
                 'frame': int(fr), 'pi_rel': rel_pi0, 'omega_rel': rel_ob0,
                 'note': 'tau=0 pipeline reproduces the STORED base product '
@@ -652,6 +747,7 @@ def main():
         # L009: the population/windowing statement is written ONCE here and
         # read by the renderer -- never re-typed in the plotting code.
         population=np.array(POPULATION),
+        alias=json.dumps(alias_m),
         member=np.array(member), L_dom=np.array([L]),
         script_sha256=np.array(script_sha), commit=np.array(args.commit),
         tau=np.array([tau]), penalty=np.array([penalty]))
