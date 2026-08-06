@@ -218,7 +218,10 @@ def main():
         F_Ev[i] = float((u_[valid_t].pow(2) + v_[valid_t].pow(2)).mean())
 
     def write_fields(n_d):
-        tmp = out / 'fields.npz.tmp'
+        # NOTE: np.savez APPENDS '.npz' to any path not already ending in
+        # it, so the temp name must already end in .npz or os.replace gets
+        # a path that was never written (caught in the smoke run).
+        tmp = out / '_fields_partial.npz'
         np.savez(tmp, t=F_t[:n_d], step=F_step[:n_d], U_inf=F_U[:n_d],
                  Z_valid=F_Zv[:n_d], E_valid=F_Ev[:n_d],
                  valid=C.valid, chi_obs=C.chi_obs, chi_sponge=C.chi_sp,
