@@ -1,0 +1,130 @@
+# conf_piff_nr_sub_v4.yaml -- v4-NR / T3: SUBMARINE, SINGLE TRAJECTORY.
+# Member: FPSub-sail_3900 (2D SUBOFF hull + sail, Re 3900, steady inflow).
+# Same v4-NR recipe as conf_piff_nr_fpc_v4.yaml (read that file's header for
+# the full delta list and the upstream_reconstruct_inputs deviation, which
+# applies identically here). GEOMETRY and CONDITIONING differ, as follows.
+#
+# ---- FORCED DEVIATION 1: use_zeta_dot MUST be false -------------------------
+# This trajectory has U(t) == 2.0 and Re(t) == 3900 EXACTLY at every frame
+# (measured: U std = 0.0, Re std = 0.0), so zeta == 0 and zeta_dot == 0
+# identically. model.set_zdot_sd refuses a zero-variance pool BY DESIGN
+# ("no zeta_dot variance in the pool -- use_zeta_dot is meaningless, refuse
+# loudly"), so leaving it true would hard-fail at startup. It is switched off.
+# Consequence: cond_dim 2 -> 1; FiLM is retained but conditions on a CONSTANT
+# zeta, so it acts as a learned bias rather than a conditioner. in_channels
+# stays 7 -- this changes only the conditioner, never the input channels.
+# This is the minimum change that lets the spec'd architecture run on a
+# single steady trajectory; it is NOT an architecture choice.
+#
+# ---- GEOMETRY: measured, because no cape/cylinder conf covers this body ----
+# mask.function = suboff2d_sail is not one of the two geometries any existing
+# conf was written for, and the manifest builder's circular/cape rules do not
+# apply. Every constant below is therefore derived from THIS member's own
+# stored chi_obs_bar (certified in its DATASET_MANIFEST.md) plus its config,
+# with the derivation rule TRANSFERRED from the cylinder conf rather than
+# invented:
+#   measured hull: bbox x [2.6016, 13.1063], y [12.0264, 13.6954]
+#                  len_x 10.6029, len_y 1.7671 (the sail is the extra height),
+#                  centroid (7.4980, 12.6439)
+#   D   = mask.hull_height = 1.25660  -- the SUBOFF hull diameter, i.e. the
+#         cross-stream scale. Numerically identical to the FPC cylinder D, so
+#         zeta stays the SAME shared modulation coordinate across geometries.
+#   y_c = mask.y_center * Ly = 12.5664  (certified: measured centroid 12.6439)
+#   x_c = 7.85395 = the MEASURED hull bounding-box centre. An elongated body
+#         has no config-stated streamwise centre and mask.x_nose is the NOSE
+#         (0.1*Lx = 2.5133, certified against the measured nose 2.6016).
+#   half-extent h = (13.1063 - 2.6016)/2 = 5.25235, i.e. h/D = 4.1798.
+#         L/D = 10.6029/1.2566 = 8.44, consistent with the SUBOFF hull.
+#
+#   region_x_bounds_D: the CYLINDER rule transferred, not new numbers. For the
+#   cylinder the body region [-1.5, 1.5]D wraps a body of extent 1.0 D with a
+#   1.0 D margin each side, and the formation region extends 4.5 D beyond it.
+#   Applying the SAME margins to the measured hull:
+#       b0 = -(h/D + 1.0) = -5.18     b1 = +(h/D + 1.0) = +5.18
+#       b2 = b1 + 4.5     = 9.68
+#   so region 0 (body) covers the whole hull plus 1 D of margin, region 1
+#   (formation) is the 4.5 D near wake behind the tail, region 2 is the rest.
+#   Non-degeneracy checked: Lx/D = 20.0006 and the rest arc is
+#   20.0006 - (9.68 + 5.18) = 5.14 D > 0, so no region is empty.
+#
+#   wake box: the same transfer. The cylinder samples [-1.0, 12.0] D about its
+#   centre, i.e. from 0.5 D ahead of the body to 11.5 D behind it:
+#       wake_x_lo_D = -(h/D + 0.5) = -4.68
+#       wake_x_hi_D =  (h/D + 11.5) = 15.68
+#   wake_y_half_D stays 3.0 (both existing confs; the hull is only ~1.4 D
+#   tall, so +-3 D covers the wake). As in the cylinder conf the box may run
+#   past the outlet -- centres wrap and the loss mask handles the sponge.
+#
+#   sdf_clip_D 2.0 and eval_split_D 1.25 are unchanged from both existing
+#   confs (wall-normal scales, geometry-independent by construction).
+#
+# TIME SPLIT: single member, record spans t [0.45, 119.70]; global window used
+# (train [30, 102), val [102, 120]) -- no per-run window needed. Note this is
+# a SINGLE-TRAJECTORY fit: train and val are disjoint time windows of the same
+# run, so val measures temporal generalization only, never cross-run.
+# REPO RULE: floats in explicit-mantissa form (5.0e-3, never 5e-3).
+
+data:
+  variant: specg_jac32_dl15
+  runs:
+    - /home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPSub-sail_3900
+  scale: 8
+  crop: 32
+  wake_frac: 0.8
+  signal_frac: 0.5
+  signal_block: 8
+  eval_split_D: 1.25
+  wake_x_lo_D: -4.68
+  wake_x_hi_D: 15.68
+  wake_y_half_D: 3.0
+  t_train_lo: 30.0
+  t_train_hi: 102.0
+  t_val_lo: 102.0
+  t_val_hi: 120.0
+  lomo_holdout: null
+  sdf_clip_D: 2.0
+  dealias_correct_pi: false
+  target_lowk_boxcut: 5.0
+  upstream_mask_x_lo_D: -5.18     # 1.0 D ahead of the MEASURED nose (-4.18 D);
+                                  # same rule as the cylinder (-1.5 D = 1.0 D
+                                  # ahead of its leading edge). Loss exclusion only.
+  upstream_reconstruct_inputs: false   # NO input rebuild (spec item 1)
+  sponge_thresh: 1.0e-2
+  crops_per_epoch_train: 4096
+  crops_per_epoch_val: 1024
+  batch_crops: 8
+
+zeta:
+  re0: 3900.0
+  re_scale: 1700.0
+  tshed_smooth: 2.992
+
+model:
+  in_channels: 7
+  channels: [64, 64, 32]
+  kernel: 5
+  film: true
+  film_hidden: 16
+  use_zeta_dot: false
+  use_lap_feature: false
+  use_lap_input: false
+  use_psi_input: true
+  use_region_input: true
+  use_region_sigma: true
+  region_x_bounds_D: [-5.18, 5.18, 9.68]
+  sigma_loc_bins: 24
+
+train:
+  lr: 1.0e-3
+  weight_decay: 1.0e-5
+  epochs: 2400
+  t0_restart: 5
+  seed: 0
+  device: cuda
+  outdir: runs_piff
+  num_workers: 0
+
+eval:
+  n_field_snapshots: 6
+  n_zeta_bins: 10
+  sigma_levels: [1.0, 2.0, 3.0]

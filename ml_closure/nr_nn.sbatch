@@ -3,7 +3,7 @@
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:1
 #SBATCH -c 4
-#SBATCH -t 08:00:00
+#SBATCH -t 06:00:00   # mit_normal_gpu hard cap is 6 h
 #SBATCH --mem=64G
 #SBATCH -o slurm_logs/%x.%j.out
 #SBATCH --mail-user=sanaamz@mit.edu --mail-type=FAIL

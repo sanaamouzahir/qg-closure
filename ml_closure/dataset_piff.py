@@ -350,9 +350,28 @@ class RunData:
             # u*=1, v*=0) via an 8-px linear blend — the model's receptive
             # field then sees clean truth, never the reflection artifact.
             # w = 1 -> real data, 0 -> analytic freestream; per-COLUMN weights.
-            bw = 8.0 * self.dx
-            self.upstream_blend = np.clip(
-                (xs - (x_edge - bw)) / bw, 0.0, 1.0).astype(np.float64)
+            #
+            # DECOUPLED from the loss exclusion (v4-NR, 2026-08-05). These are
+            # two separate decisions that this one switch used to bundle:
+            #   (i)  exclude upstream pixels from the LOSS  -- always on here;
+            #   (ii) REBUILD the upstream INPUTS as analytic freestream.
+            # The v4-NR spec rules oppositely on them: item 1 forbids input
+            # reconstruction outright ("no re-imposed v=0/omega=0 anywhere"),
+            # while item 4 keeps the valid-mask policy unchanged (the canonical
+            # training mask excludes obstacle interior, sponge AND the upstream
+            # cut). data.upstream_reconstruct_inputs = false therefore keeps
+            # (i) and drops (ii). Its DEFAULT IS TRUE, so every pre-v4 conf is
+            # bit-identical.
+            # Dropping (i) as well is NOT a neutral alternative: upstream the
+            # target is ~0 while the region-relative sigma_loc collapses (rest
+            # bins ~4.5e-3), so the standardized target -- the quantity the MSE
+            # actually sees -- is amplified to O(1) there and would train the
+            # model on near-zero content. Observed directly in the v4-NR
+            # inspection figures before launch.
+            if bool(dc.get('upstream_reconstruct_inputs', True)):
+                bw = 8.0 * self.dx
+                self.upstream_blend = np.clip(
+                    (xs - (x_edge - bw)) / bw, 0.0, 1.0).astype(np.float64)
         self.valid = (~strip) & (self.sdf >= 0.0)          # (Ny, Nx) bool
 
         # DEALIAS CONSISTENCY correction (Sanaa ruling 2026-07-30): the
@@ -606,9 +625,22 @@ def build_runs(conf):
 def split_frames(runs, split, conf):
     """[(run_idx, frame_idx), ...] for a split. Time split per spec S1.7;
     LOMO hook: data.lomo_holdout = run basename -> that run is val (full usable
-    window), the others are train (train window)."""
+    window), the others are train (train window).
+
+    PER-RUN WINDOWS (v4-NR, 2026-08-05): the noreflection ensemble contains
+    members TRUNCATED at their NaN onset (FPC-ramp t=85.5, FPCape-ou t=90.0,
+    FPCape-ramp t=60.75, FPCape-tel t=50.4 — L018 provenance). One global
+    [t_val_lo, t_val_hi] window therefore selects ZERO val frames for them:
+    they would contribute training data and never be validated, and the
+    pooled val curve would silently describe only the long members. When
+    data.per_run_windows maps a run name -> {train: [lo, hi], val: [lo, hi]}
+    that run uses ITS OWN disjoint time windows; runs absent from the mapping
+    keep the global windows. The split stays BY TIME and disjoint (never
+    random — rule 7). ABSENT (default) => bit-identical to the pre-v4 code.
+    """
     dc = conf['data']
     lomo = dc.get('lomo_holdout')
+    per_run = dc.get('per_run_windows') or {}
     out = []
     for ri, r in enumerate(runs):
         if lomo:
@@ -617,11 +649,28 @@ def split_frames(runs, split, conf):
             lo, hi = ((_f(r.man['window']['t_usable_lo']), _f(dc['t_val_hi']) + 1e-9)
                       if split == 'val' else
                       (_f(dc['t_train_lo']), _f(dc['t_train_hi'])))
+        elif r.name in per_run:
+            w = per_run[r.name]
+            if split not in w:
+                raise ValueError(f"data.per_run_windows[{r.name!r}] has no "
+                                 f"{split!r} window — every listed run needs "
+                                 f"BOTH train and val (no silent drop)")
+            lo, hi = _f(w[split][0]), _f(w[split][1])
+            if split == 'val':
+                hi = hi + 1e-9
+            if lo >= hi:
+                raise ValueError(f"data.per_run_windows[{r.name!r}][{split!r}]"
+                                 f" = [{lo}, {hi}]: empty window")
         elif split == 'train':
             lo, hi = _f(dc['t_train_lo']), _f(dc['t_train_hi'])
         else:
             lo, hi = _f(dc['t_val_lo']), _f(dc['t_val_hi']) + 1e-9
-        out += [(ri, int(fi)) for fi in r.frames_in(lo, hi)]
+        got = r.frames_in(lo, hi)
+        if r.name in per_run and len(got) == 0:
+            raise ValueError(
+                f"{r.name}: per-run {split} window [{lo}, {hi}] selects no "
+                f"frame (record spans [{r.times[0]:.3f}, {r.times[-1]:.3f}])")
+        out += [(ri, int(fi)) for fi in got]
     if not out:
         raise ValueError(f"split {split!r}: no frames (check windows / lomo_holdout)")
     return out
@@ -1025,14 +1074,30 @@ class PiffCropDataset(Dataset):
 
 def describe(runs, conf, seed):
     """Loggable dataset summary (seed logged in every artifact — spec S1.8)."""
+    # per-run frame accounting (v4-NR): with per-run windows the pooled counts
+    # can hide a member contributing zero val frames — state every member's
+    # own train/val contribution explicitly (L001: populations are named).
+    tr_f = split_frames(runs, 'train', conf)
+    va_f = split_frames(runs, 'val', conf)
+    per_run_frames = {}
+    for ri, r in enumerate(runs):
+        ntr = sum(1 for a, _ in tr_f if a == ri)
+        nva = sum(1 for a, _ in va_f if a == ri)
+        per_run_frames[r.name] = {
+            'train': ntr, 'val': nva,
+            't_span': [float(r.times[0]), float(r.times[-1])]}
     return {
         'seed': int(seed),
         'variant': conf['data'].get('variant') or 'sharp-canonical',
         'dealias_correct_pi': bool(
             conf['data'].get('dealias_correct_pi', False)),
+        'target_lowk_boxcut': float(
+            conf['data'].get('target_lowk_boxcut', 0) or 0),
         'runs': [r.name for r in runs],
-        'n_train_frames': len(split_frames(runs, 'train', conf)),
-        'n_val_frames': len(split_frames(runs, 'val', conf)),
+        'per_run_windows': conf['data'].get('per_run_windows') or None,
+        'per_run_frames': per_run_frames,
+        'n_train_frames': len(tr_f),
+        'n_val_frames': len(va_f),
         'N_train_pixels': count_masked_pixels(runs, 'train', conf),
         'N_val_pixels': count_masked_pixels(runs, 'val', conf),
         'valid_per_frame': {r.name: r.n_valid for r in runs},

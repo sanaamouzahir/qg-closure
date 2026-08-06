@@ -1,0 +1,126 @@
+# conf_piff_nr_fpc_v4.yaml -- v4-NR / T1: FPC (CYLINDER) ENSEMBLE, 5 members.
+# Base = v3p architecture (FiLM-CNN [64,64,32], kernel 5, film_hidden 16,
+# 1x1 head) on the NOREFLECTION specg products, per the Sanaa v4-NR retrain
+# spec (2026-08-05) and her night order (2026-08-05).
+#
+# Deltas vs conf_piff_fpc_cnn_v3r.yaml, each spec-mandated:
+#   * data.variant specg_jac32_dl15   (noreflection refilter, Variant A
+#     jac32_full, delta_les 1.5) -- the raw jonly Pi AS SHIPPED
+#   * data.scale 4 -> 8, data.crop 64 -> 32 (same domain fraction at 256^2)
+#   * data.dealias_correct_pi true -> FALSE (no dlz correction; the coarse
+#     leg is dealiased in-build since commit f071eb8)
+#   * NO ylp75 / no taper anywhere (variant is jonly raw)
+#   * data.target_lowk_boxcut 5.0 -- the SQUARE box |kx|<5 AND |ky|<5 zeroed
+#     on the FULL-FRAME target at load, before cropping (Sanaa explicit
+#     convention; differs from the deployed radial |k|<5 injection cut)
+#   * model.use_lap_input / use_lap_feature -> FALSE, in_channels 8 -> 7
+#     (channels = [omega*, u*, v*, sdf*, psi*, reg==1, reg==2])
+#   * FRESH INIT: submit with NO --init-ckpt / --init-ckpt-grow
+#
+# DEVIATION FROM THE SUPPLIED STARTING CONF, DELIBERATE AND REPORTED:
+#   data.upstream_reconstruct_inputs: false  (new switch, default true).
+#   upstream_mask_x_lo_D bundled TWO decisions in dataset_piff.RunData: it
+#   excludes upstream pixels from the LOSS, and it rebuilds the INPUTS
+#   upstream by blending them to analytic freestream (omega* -> 0, u* -> 1,
+#   v* -> 0, 8-px ramp). The v4-NR spec rules OPPOSITELY on the two: item 1
+#   forbids input reconstruction outright ("NO reconstruction of inputs -- no
+#   re-imposed v=0/omega=0 anywhere"), while item 4 keeps the valid-mask
+#   policy unchanged -- and the canonical training mask excludes obstacle
+#   interior, sponge AND the upstream cut. So the loss exclusion STAYS
+#   (upstream_mask_x_lo_D: -1.5, as in v3r) and only the input rebuild is
+#   switched off.
+#   Dropping the loss exclusion as well was tried first and rejected on
+#   evidence: with upstream in the loss, the standardized target
+#   Pi*/sigma_loc -- the quantity the MSE actually minimizes -- shows smooth
+#   O(1-3) structure upstream where the PHYSICAL target is ~0, because the
+#   region-relative sigma_loc collapses to ~4.5e-3 in the upstream "rest"
+#   bins. That trains the model on amplified near-zero content. It was caught
+#   in the pre-launch inspection figures, which is what they are for.
+#
+# GEOMETRY (cylinder) -- every constant certified in DATASET_MANIFEST.md
+# against the stored chi_obs_bar, not inherited from a comment:
+#   D = 2*mask.r = 1.256637; x_c = y_c = Lx/2 = 12.5664 (mask.circular ignores
+#   config x_center; measured mask centroid 12.6091 sits at the domain centre,
+#   NOT at x_center*Lx = 6.2832 -- the discriminating check is in the manifest).
+#   region_x_bounds_D / wake box / sdf_clip_D / eval_split_D are carried
+#   UNCHANGED from conf_piff_fpc_cnn_v3r.yaml (Kim, Park & Choi JFM 984 A6
+#   (2024); the 6D bound is cylinder-validated at Re 3900 -- this IS the
+#   geometry those numbers were tuned for).
+#
+# TIME SPLIT: by time, disjoint, every member contributing BOTH train and val.
+# Four members span t<=119.7-119.88 and use the global window. FPC-ramp is
+# TRUNCATED at its NaN onset (record ends t=85.50, L018) and would get ZERO
+# val frames from the global window, so it carries its own per-run window at
+# the same ~80/20 split of its usable span [30, 85.5].
+# REPO RULE: floats in explicit-mantissa form (5.0e-3, never 5e-3).
+
+data:
+  variant: specg_jac32_dl15
+  runs:
+    - /home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPC-const
+    - /home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPC-sine
+    - /home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPC-ramp
+    - /home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPC-ou
+    - /home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPC-telS-A
+  scale: 8
+  crop: 32
+  wake_frac: 0.8
+  signal_frac: 0.5
+  signal_block: 8
+  eval_split_D: 1.25
+  wake_x_lo_D: -1.0
+  wake_x_hi_D: 12.0
+  wake_y_half_D: 3.0
+  t_train_lo: 30.0
+  t_train_hi: 102.0
+  t_val_lo: 102.0
+  t_val_hi: 120.0
+  per_run_windows:
+    FPC-ramp:
+      train: [30.0, 74.4]
+      val: [74.4, 85.5]
+  lomo_holdout: null
+  sdf_clip_D: 2.0
+  dealias_correct_pi: false
+  target_lowk_boxcut: 5.0
+  upstream_mask_x_lo_D: -1.5      # loss exclusion KEPT (as v3r)
+  upstream_reconstruct_inputs: false   # ...but NO input rebuild (spec item 1)
+  sponge_thresh: 1.0e-2
+  crops_per_epoch_train: 4096
+  crops_per_epoch_val: 1024
+  batch_crops: 8
+
+zeta:
+  re0: 3900.0
+  re_scale: 1700.0
+  tshed_smooth: 2.992
+
+model:
+  in_channels: 7
+  channels: [64, 64, 32]
+  kernel: 5
+  film: true
+  film_hidden: 16
+  use_zeta_dot: true
+  use_lap_feature: false
+  use_lap_input: false
+  use_psi_input: true
+  use_region_input: true
+  use_region_sigma: true
+  region_x_bounds_D: [-1.5, 1.5, 6.0]
+  sigma_loc_bins: 24
+
+train:
+  lr: 1.0e-3
+  weight_decay: 1.0e-5
+  epochs: 2400
+  t0_restart: 5
+  seed: 0
+  device: cuda
+  outdir: runs_piff
+  num_workers: 0
+
+eval:
+  n_field_snapshots: 6
+  n_zeta_bins: 10
+  sigma_levels: [1.0, 2.0, 3.0]

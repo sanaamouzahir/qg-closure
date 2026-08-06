@@ -216,6 +216,7 @@ def main():
     assert rd.pi.shape[0] == len(times), 'target/time axis mismatch'
 
     inj_valid = rd.valid                          # training population
+    inj_valid_t = torch.from_numpy(inj_valid).to('cuda')
     print(f'[nn-run] populations: metric/rig valid {int(C.valid.sum())} px, '
           f'injection/training valid {int(inj_valid.sum())} px, '
           f'training \\ rig = {int((inj_valid & ~C.valid).sum())} px '
@@ -549,26 +550,35 @@ def main():
             row = M.metric_row(om_arm, om_tru, valid_t, bmasks)
             row.update(step=it + 1, t=t_np1, frame=idx, U_inf=U_now)
 
-            def cr(a, b):
-                av, bv = a[valid_t].double(), b[valid_t].double()
+            def cr(a, b, m):
+                av, bv = a[m].double(), b[m].double()
                 na = av.norm(); nbv = bv.norm()
                 return (float((av * bv).sum() / torch.clamp(na * nbv,
                                                             min=1e-300)),
-                        float(nbv / torch.clamp(na, min=1e-300)))
+                        float(av.pow(2).mean().sqrt()
+                              / torch.clamp(bv.pow(2).mean().sqrt(),
+                                            min=1e-300)))
+            # L001: the PRIMARY a-priori population is the TRAINING valid
+            # mask -- the population on which the model is defined and was
+            # scored. On the rig mask ~40% of pixels are upstream, where the
+            # model's Pi is identically zero by construction (D2) and the
+            # target is ~0 too: shared zeros inflate the correlation. The
+            # rig-mask companion is kept for comparability with the state
+            # metrics, suffixed _rigmask.
             for nm, f_ in (('apriori_arm_raw', pi_arm_raw),
                            ('apriori_arm_inj', pi_arm),
                            ('apriori_truth_raw', pi_on_truth),
                            ('apriori_truth_inj', pi_on_truth_inj)):
-                c_, r_ = cr(f_, pi_tru)
+                c_, r_ = cr(f_, pi_tru, inj_valid_t)
                 row[f'{nm}_corr'] = c_
-                row[f'{nm}_rmsratio'] = (
-                    float(f_[valid_t].double().pow(2).mean().sqrt()
-                          / torch.clamp(pi_tru[valid_t].double().pow(2)
-                                        .mean().sqrt(), min=1e-300)))
+                row[f'{nm}_rmsratio'] = r_
+                c2, r2 = cr(f_, pi_tru, valid_t)
+                row[f'{nm}_corr_rigmask'] = c2
+                row[f'{nm}_rmsratio_rigmask'] = r2
             row['pi_truth_rms'] = float(
-                pi_tru[valid_t].double().pow(2).mean().sqrt())
+                pi_tru[inj_valid_t].double().pow(2).mean().sqrt())
             row['pi_inj_rms'] = float(
-                pi_arm[valid_t].double().pow(2).mean().sqrt())
+                pi_arm[inj_valid_t].double().pow(2).mean().sqrt())
             row['om_arm_rms'] = float(
                 om_arm[valid_t].double().pow(2).mean().sqrt())
             row['om_truth_rms'] = float(
@@ -774,6 +784,9 @@ def main():
             metrics=('rig valid mask: chi_obs_bar<=0.5 & '
                      'chi_sponge_bar<=1e-2, no upstream cut '
                      f'({int(C.valid.sum())} px) -- same as NR_perfect_long'),
+            apriori=('a-priori Pi metrics use the TRAINING valid mask '
+                     '(primary); _rigmask columns are the same metric on '
+                     'the rig mask'),
             injection=('training valid mask (RunData.valid: + manifest '
                        'sponge strips + upstream x < x_c - 1.5 D) '
                        f'({int(inj_valid.sum())} px)'),
