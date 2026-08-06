@@ -159,6 +159,16 @@ def main():
                       dt_divisor=args.dt_divisor,
                       dealias_jac=(True if args.jac_dealias else None))
     solver_c, dt, N = C.solver, C.dt, C.N
+
+    # Hou-Li coarse-state filter (env-gated; default OFF = the existing
+    # path bit-identical). ONE implementation, houli.py, shared with
+    # nr_ref_run.py. Applied to the COARSE arm state only -- never to the
+    # stored truth frames, which are the reference we measure against.
+    houli = None
+    if __import__('os').environ.get('NR_HOULI', '0') == '1':
+        from houli import HouLi
+        houli = HouLi(N, dev)
+        print(houli.banner(), flush=True)
     import qg.solver.qg as qgmod
     from qg.solver.integrator.imex import AB
     from qg.solver.opt.basis import to_physical, to_spectral, puv
@@ -539,6 +549,8 @@ def main():
         t0_ = time.perf_counter()
         qgmod.AB2 = ab_c
         solver_c.step(st_c)
+        if houli is not None:
+            houli.apply_(st_c)     # coarse arm state only, never truth
         sync(); tm['coarse'].append(time.perf_counter() - t0_)
         t_np1 = t_start + (it + 1) * dt
 
@@ -825,6 +837,13 @@ def main():
                   'rig no-mask rule is Jacobian-only (L007).'),
             k_dealias_idx=k_dealias_idx,
             jacobian_dealiased=bool(C.dealias_jac)),
+        houli=(None if houli is None else dict(
+            enabled=True, alpha=houli.ALPHA, p=houli.P,
+            k_max_index=houli.k_max,
+            rho_at={f'{f:.2f}Nyq': houli.rho_at(f)
+                    for f in (0.78, 0.85, 0.94, 1.0)},
+            applied='coarse arm state, qh*=rho after every step, update_uv',
+            never='stored truth frames are NOT filtered')),
         forcing_manifest=(forcing.manifest() if forcing else None),
         Pi_convention=dict(
             arm=('model Pi through closure_forcing.ClosureForcing '
