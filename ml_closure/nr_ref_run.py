@@ -136,6 +136,13 @@ def main():
     import metrics as M
     from omegaconf import OmegaConf
 
+    # ---- Hou-Li state filter (env-gated; default OFF = bit-identical) ---- #
+    houli = None
+    if os.environ.get('NR_HOULI', '0') == '1':
+        from houli import HouLi
+        houli = HouLi(N, dev)
+        print(houli.banner(), flush=True)
+
     # ---- closure arm ----------------------------------------------------- #
     # ONE injection path: the rig's existing source hook (the same wrapper
     # pattern nr_nn_run.py uses), never a second RHS route.
@@ -329,6 +336,8 @@ def main():
         st.t = t_start + it * dt
         qgmod.AB2 = ab
         solver.step(st)
+        if houli is not None:
+            houli.apply_(st)          # coarse state only, never the truth
         t_np1 = t_start + (it + 1) * dt
 
         # --- L018 guard ---------------------------------------------------
@@ -422,6 +431,7 @@ def main():
         t_start=t_start, t_end=t_end, periods=periods,
         periods_reduced=reduced, periods_asked=args.periods,
         jacobian_dealiased=bool(C.dealias_jac),
+        houli=(houli is not None),
         C_s=(None if smag is None else smag.C_s))
     (out / 'status.json').write_text(json.dumps(status, indent=1))
 
@@ -455,6 +465,12 @@ def main():
                 "- U(t)*ikx*qh; every parameter from this member's own "
                 'config.yaml + product'),
         jacobian_dealiased=bool(C.dealias_jac),
+        houli=(None if houli is None else dict(
+            enabled=True, alpha=houli.ALPHA, p=houli.P, k_max_index=houli.k_max,
+            rho_at={f'{f:.2f}Nyq': houli.rho_at(f)
+                    for f in (0.78, 0.85, 0.94, 1.0)},
+            applied='coarse state, qh*=rho after every step, then update_uv',
+            never='fine / truth fields are NOT filtered')),
         reference_role=(
             'PRIMARY reference (Sanaa ruling 2026-08-06): the Jacobian '
             'carries the coarse 2/3 dealias mask. Rationale -- with no Pi '
@@ -491,7 +507,8 @@ def main():
         metric_version=M.METRIC_VERSION,
         hashes={p: sha256_file(HERE / p) for p in
                 ('nr_ref_run.py', 'nr_common.py', 'jacobian32.py',
-                 'metrics.py', 'refilter_specg.py', 'smagorinsky.py')})
+                 'metrics.py', 'refilter_specg.py', 'smagorinsky.py',
+                 'houli.py')})
     (out / 'meta.json').write_text(json.dumps(meta, indent=1))
     print(f'[ref] DONE gate={status["gate"]} steps={status["n_steps_done"]}'
           f'/{n_steps} dumps={n_d} wall={time.time() - t_wall:.0f}s -> {out}',

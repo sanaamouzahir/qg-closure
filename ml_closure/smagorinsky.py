@@ -85,9 +85,27 @@ class Smagorinsky:
         self.ikx = (1j * kx[None, :]).to(torch.complex128)
 
     # ---- pieces, exposed so the verifier tests the SAME code ---------- #
+    def nyq_zero(self, fh):
+        """Zero the ambiguous +-N/2 line (jacobian32's F4 convention).
+
+        WHY (found by gate (iv), which failed at 3.0e-07 without this):
+        the Nyquist cosine mode has no representable FIRST derivative, so
+        odd- and even-order spectral operators disagree there. |S| mixes
+        both (S11 from d2/dxdy, S12 from d2/dx2 - d2/dy2), and the coarse
+        state carries real Nyquist content -- the deployed Gaussian
+        (sigma = 1.5 dx_coarse) only damps it to exp(-pi^2*2.25/6) = 2.5%,
+        not to zero. Cleaning the line once on the input makes every
+        operator in this file consistent and takes gate (iv) to machine
+        precision. Same treatment jacobian32 already applies."""
+        g = fh.clone()
+        h = self.N // 2
+        g[..., h, :] = 0
+        g[..., :, h] = 0
+        return g
+
     def strain(self, qh):
         """(S11, S12, |S|) in physical space, shape (B, N, N)."""
-        psih = qh * self.inv_lap
+        psih = self.nyq_zero(qh) * self.inv_lap
         s = (self.N, self.N)
         S11 = torch.fft.irfft2(-self.ikx * self.iky * psih, s=s,
                                norm='forward')
@@ -112,7 +130,7 @@ class Smagorinsky:
         h22 = torch.fft.rfft2(t22, norm='forward')
         fx = self.ikx * h11 + self.iky * h12
         fy = self.ikx * h12 + self.iky * h22
-        return self.ikx * fy - self.iky * fx
+        return self.nyq_zero(self.ikx * fy - self.iky * fx)
 
     def __call__(self, qh):
         S11, S12, Smag = self.strain(qh)
@@ -156,8 +174,10 @@ def certify(sm, qh, dealias=None):
     c = float(nu.mean())
     nuc = torch.full_like(nu, c)
     pic = sm.pi_from(S11, S12, nuc)
-    # (i kx)^2 + (i ky)^2 = -(kx^2 + ky^2) = the laplacian symbol
-    ref = c * (sm.ikx ** 2 + sm.iky ** 2) * qh      # nu * laplacian(omega)
+    # (i kx)^2 + (i ky)^2 = -(kx^2 + ky^2) = the laplacian symbol. The
+    # reference uses the operator's OWN Nyquist-cleaned input, so the gate
+    # tests the operator, not the +-N/2 convention (see nyq_zero).
+    ref = sm.nyq_zero(c * (sm.ikx ** 2 + sm.iky ** 2) * sm.nyq_zero(qh))
     num = float((pic - ref).abs().max())
     den = max(float(ref.abs().max()), 1e-300)
     res['iv_const_nu_identity_rel'] = num / den
