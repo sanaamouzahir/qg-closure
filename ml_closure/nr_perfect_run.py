@@ -161,6 +161,14 @@ def main():
 
     valid_t = C.valid_t
     vmask_t = torch.from_numpy(C.valid.astype(np.float64)).to(dev)
+    # apodized companion window (plotting-agent ruling 2026-08-05: the
+    # sharp valid window inflates the VELOCITY spectrum up to 17x at
+    # Nyquist; Hann ramp of 0.3 D from the valid boundary, width in
+    # DIAMETERS so cross-grid runs taper the same physical annulus)
+    import metrics as M
+    tap = torch.from_numpy(M.taper_window(
+        C.valid, M.taper_width_cells(C.D, L_dom / N))).to(dev)
+    taper_w2 = float((tap ** 2).mean())
 
     # regions (x-bands in D units around xc; convention recorded)
     x1d = np.arange(N) * L_dom / N
@@ -178,6 +186,7 @@ def main():
                   (1, 1), (1, -1), (3, 1), (3, -1), (5, 1.5), (5, -1.5),
                   (-1.4, 0), (8, 4)]
     probes = []
+    probes_dropped = []          # S20: digest-visible, not stdout-only
     for (pxD, pyD) in probe_spec:
         px = C.xc + pxD * D_ob; py = yc + pyD * D_ob
         ixp = int(np.argmin(np.abs(x1d - px)))
@@ -185,6 +194,7 @@ def main():
         if not C.valid[iyp, ixp]:
             print(f'[perfect] WARN probe ({pxD},{pyD})D -> ({iyp},{ixp}) '
                   f'outside valid mask -- DROPPED (S20)', flush=True)
+            probes_dropped.append(dict(xD=pxD, yD=pyD, iy=iyp, ix=ixp))
             continue
         probes.append(dict(xD=pxD, yD=pyD, iy=iyp, ix=ixp,
                            x=float(x1d[ixp]), y=float(yy[iyp])))
@@ -206,7 +216,8 @@ def main():
                     's_Pi', 's_Pi2', 's_Pi_pos', 's_Pi_neg', 's_PiZ',
                     's_PiE'):
             A[f'{tg}_{key}'] = Z()
-        for key in ('s_Zk', 's_Ek', 's_TZ', 's_TE'):
+        for key in ('s_Zk', 's_Ek', 's_TZ', 's_TE',
+                    's_Zk_ap', 's_Ek_ap', 's_TZ_ap', 's_TE_ap'):
             A[f'{tg}_{key}'] = np.zeros(nk)
     A['s_Jf_bar'] = Z(); A['s_Jc'] = Z()
     n_stats = 0
@@ -218,6 +229,10 @@ def main():
     edges = signed_log_edges()
     nb = len(edges) - 1
     JH = np.zeros((4, nb, nb), np.float64)      # full + 3 regions
+    # reviewer MAJOR-1: histogram2d silently DROPS |Pi|>10; count that
+    # mass per region so the offline PDF can state its truncation
+    JH_overflow = np.zeros(4, np.float64)
+    JH_total = np.zeros(4, np.float64)
     rng = np.random.default_rng(SUB_SEED)
     vidx = np.flatnonzero(C.valid.ravel())
     sub_idx = np.sort(rng.choice(vidx, size=min(SUB_N, len(vidx)),
@@ -239,7 +254,10 @@ def main():
 
     # timers (S21) + finiteness (R2)
     tm = {k: [] for k in ('fine', 'filter', 'closure', 'coarse', 'diag')}
-    last_clean = None
+    # reviewer MAJOR-2: initialize from the IC so a transient-phase NaN
+    # still dumps a last-clean pair
+    last_clean = (to_physical(st_c.qh)[0].cpu().numpy().astype(np.float32),
+                  to_physical(qc0)[0].cpu().numpy().astype(np.float32))
     torch.cuda.reset_peak_memory_stats()
 
     def sync():
@@ -356,7 +374,9 @@ def main():
                 pih_m = torch.fft.rfft2(pi_ * vmask_t, norm='forward')
                 A[f'{tg}_s_Zk'] += shellsum(omh_m.abs() ** 2)
                 # E(k) on ROTATIONAL velocity (M4 convention: U_inf DC
-                # excluded), valid-zeroed like all spectra here
+                # excluded), valid-zeroed like all spectra here. SHARP
+                # channel = diagnostic only (17x Nyquist inflation);
+                # E_from_Z is the reported spectrum (metric v4 ruling)
                 A[f'{tg}_s_Ek'] += shellsum(
                     torch.fft.rfft2(u_ * vmask_t, norm='forward').abs() ** 2
                     + torch.fft.rfft2(v_ * vmask_t, norm='forward')
@@ -365,20 +385,38 @@ def main():
                     torch.real(torch.conj(omh_m) * pih_m))
                 A[f'{tg}_s_TE'] += shellsum(
                     -torch.real(torch.conj(psh_m) * pih_m))
+                # apodized companions (Hann-tapered window; the only
+                # channel that cannot be recovered post hoc)
+                omh_a = torch.fft.rfft2(om_ * tap, norm='forward')
+                psh_a = torch.fft.rfft2(ps_ * tap, norm='forward')
+                pih_a = torch.fft.rfft2(pi_ * tap, norm='forward')
+                A[f'{tg}_s_Zk_ap'] += shellsum(omh_a.abs() ** 2)
+                A[f'{tg}_s_Ek_ap'] += shellsum(
+                    torch.fft.rfft2(u_ * tap, norm='forward').abs() ** 2
+                    + torch.fft.rfft2(v_ * tap, norm='forward').abs() ** 2)
+                A[f'{tg}_s_TZ_ap'] += shellsum(
+                    torch.real(torch.conj(omh_a) * pih_a))
+                A[f'{tg}_s_TE_ap'] += shellsum(
+                    -torch.real(torch.conj(psh_a) * pih_a))
             A['s_Jf_bar'] += to_physical(Jf_bar)[0]
             A['s_Jc'] += to_physical(Jc_sp)[0]
             # joint histogram + subsample
             pt = pi_tru.cpu().numpy().ravel()
             pa = pi_arm.cpu().numpy().ravel()
             vsel = C.valid.ravel()
+            ovf = (np.abs(pt) > 10.0) | (np.abs(pa) > 10.0)
             hfull, _, _ = np.histogram2d(pt[vsel], pa[vsel], bins=[edges,
                                                                    edges])
             JH[0] += hfull
+            JH_overflow[0] += float((ovf & vsel).sum())
+            JH_total[0] += float(vsel.sum())
             for rgi in (0, 1, 2):
                 rsel = vsel & (region_map.ravel() == rgi)
                 h, _, _ = np.histogram2d(pt[rsel], pa[rsel],
                                          bins=[edges, edges])
                 JH[1 + rgi] += h
+                JH_overflow[1 + rgi] += float((ovf & rsel).sum())
+                JH_total[1 + rgi] += float(rsel.sum())
             if n_stats % HIST_SUB_EVERY == 0:
                 sub_pairs.append(np.stack(
                     [np.full(len(sub_idx), t_np1, np.float32),
@@ -426,13 +464,28 @@ def main():
     stats_out = {}
     for k, v in A.items():
         stats_out[k] = v.cpu().numpy() if torch.is_tensor(v) else v
+    # metric-v4 ruling: E_from_Z is the REPORTED energy spectrum; the
+    # identity residual is its mandatory companion
+    for tg in tags:
+        stats_out[f'{tg}_E_from_Z'] = M.energy_from_enstrophy(
+            stats_out[f'{tg}_s_Zk'], k_phys_shell)
+        r_, kb_ = M.spectral_identity_residual(
+            stats_out[f'{tg}_s_Zk'], stats_out[f'{tg}_s_Ek'],
+            k_phys_shell)
+        stats_out[f'{tg}_identity_residual'] = r_
+        stats_out[f'{tg}_identity_kbreak'] = kb_
     np.savez(out / 'stats.npz', n_stats=n_stats,
              stat_times=np.array(stat_times), U_series=np.array(U_series),
              valid=C.valid, region_map=region_map.astype(np.int8),
+             taper=tap.cpu().numpy(), taper_w2=taper_w2,
              shell_count=shell_count, k_phys_shell=k_phys_shell,
              k_dealias_idx=k_dealias_idx,
              err_rel=np.array(err_rel_series), **stats_out)
     np.savez(out / 'joint_hist.npz', JH=JH, edges=edges,
+             JH_overflow=JH_overflow, JH_total=JH_total,
+             overflow_note=('histogram2d DROPS |Pi|>10 pairs; '
+                            'JH_overflow/JH_total = dropped fraction per '
+                            'region; sub_pairs are UNCLIPPED'),
              regions='0: |x-xc|<=1.5D; 1: 1.5D<x-xc<=6D; 2: rest '
                      '(x-bands, region_x_bounds_D convention)',
              sub_idx=sub_idx, sub_seed=SUB_SEED,
@@ -487,9 +540,40 @@ def main():
                     'valid-zeroed (L013)'),
         windowing='valid-zeroed before FFT on all spectral accumulators',
         probes=probes, snap_steps=snap_steps,
-        joint_hist_bins='+-logspace(-6,1,60) + zero bin (pre-registered)',
+        joint_hist_bins='+-logspace(-6,1,60) + zero bin (pre-registered); '
+                        '|Pi|>10 dropped, fraction in JH_overflow',
         geometry=dict(xc=C.xc, yc=yc, D=D_ob, L=L_dom),
-        recorder_version='nr_perfect_v1',
+        recorder_version='nr_perfect_v2',
+        metric_version=M.METRIC_VERSION,
+        code_sha=__import__('os').environ.get('NR_CODE_SHA', 'unset'),
+        taper=dict(kind='Hann ramp from valid boundary', taper_D=0.3,
+                   width_cells=M.taper_width_cells(D_ob, L_dom / N),
+                   taper_w2=taper_w2,
+                   note='apodized channels *_ap; E_from_Z is the '
+                        'REPORTED E(k) (metric v4); sharp s_Ek is a '
+                        'diagnostic channel only (17x Nyquist inflation)'),
+        probes_dropped=probes_dropped,
+        review_notes=dict(
+            pi_arm_registration=('Pi_arm = p_n is the PRE-STEP t_n '
+                                 'source; all fields it is paired with '
+                                 '(om_tru, psi_tru, states) are t_{n+1} '
+                                 '-- one-dt skew, dt/T_shed ~ 8e-5, '
+                                 'immaterial but differs from the rig '
+                                 'pre-step parity convention'),
+            arm_s_PiZ=('both tags multiply by TRUTH omega/psi per the '
+                       'S3/S4 spec (omega_bar*Pi); arm state == truth '
+                       'state to ~1e-16 anyway'),
+            err_rel_sampling=('err_rel sampled at stats cadence '
+                              '(every 100 steps, post-transient), not '
+                              'every step; every-step certification = '
+                              'order-5 short run at 1.79e-16'),
+            solver_vintage=('deployed qg solver is the 3-arg _state '
+                            'vintage (L012 pin asserts it); the '
+                            'worktree external/qg-simple checkout is '
+                            '4-arg and NOT what ran'),
+            pi_truth_crosscheck=('recomputed Pi_truth == stored product '
+                                 'pi_ff[166] to rel 3.8e-7 (f32 floor), '
+                                 'L004 check 2026-08-05')),
         naming_note=('single stats.npz, keys <arm|truth>_s_*; tandem '
                      'loader mapping: arm_s_* ~ old arm stats, '
                      'truth_s_* ~ old truth stats; forces are RAW '
