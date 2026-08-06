@@ -142,6 +142,40 @@ class CoarseRollout:
                 OmegaConf.update(cfg, 'qg.pde.penalty', float(_pen) * D)
             if _spg is not None:
                 OmegaConf.update(cfg, 'qg.bc.sponge', float(_spg) * D)
+            # the solver hard-refuses an inlet table whose spacing != the
+            # solver dt ("no runtime interpolation by design", bc.py
+            # _table_velocity). Refine the table onto the divided grid.
+            # For the CONST members in scope U is constant, so this is
+            # EXACT; for a modulated member it is linear-in-t, which is
+            # already this rig's stated U convention (nr_common.U_of uses
+            # np.interp on the same table).
+            _tb = OmegaConf.select(cfg, 'qg.bc.inlet_table', default=None)
+            if _tb is not None:
+                _tp = Path(str(_tb))
+                if not _tp.exists():
+                    _tp = Path(member) / 'U_of_t.npz'
+                _z = np.load(_tp, allow_pickle=False)
+                _t0 = np.asarray(_z['t'], dtype=np.float64)
+                _dt_old = float(_t0[1] - _t0[0])
+                _tn = np.arange(len(_t0) * D - (D - 1)) * (_dt_old / D) + _t0[0]
+                _out = {'t': _tn}
+                for _k in _z.files:
+                    if _k == 't':
+                        continue
+                    _v = np.asarray(_z[_k], dtype=np.float64)
+                    _out[_k] = (np.interp(_tn, _t0, _v) if _v.shape == _t0.shape
+                                else _v)
+                _new = Path(member) / f'U_of_t_dtdiv{D}.npz'
+                np.savez(_new, **_out)
+                OmegaConf.update(cfg, 'qg.bc.inlet_table', str(_new))
+                _umax = float(np.abs(np.asarray(_out['U'])
+                                     - np.interp(_tn, _t0,
+                                                 np.asarray(_z['U'],
+                                                            np.float64))).max())
+                print(f'[nr_common] inlet table refined to dt/{D} '
+                      f'({len(_t0)} -> {len(_tn)} nodes) -> {_new.name}; '
+                      f'const-member exactness check max|U_new - '
+                      f'interp| = {_umax:.3e}', flush=True)
             print(f'[nr_common] dt_divisor={D}: dt/{D}; penalty '
                   f'{_pen}->{None if _pen is None else float(_pen) * D}, '
                   f'sponge {_spg}->'
