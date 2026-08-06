@@ -162,7 +162,16 @@ class CoarseRollout:
                 for _k in _z.files:
                     if _k == 't':
                         continue
-                    _v = np.asarray(_z[_k], dtype=np.float64)
+                    _raw = _z[_k]
+                    # cape-family inlet tables carry a JSON metadata
+                    # STRING (key 'meta'); it is not a time series and
+                    # must be carried through verbatim. Casting it to
+                    # float64 raised ValueError and killed every cape
+                    # dt-divisor run (2026-08-06).
+                    if _raw.dtype.kind in ('U', 'S', 'O'):
+                        _out[_k] = _raw
+                        continue
+                    _v = np.asarray(_raw, dtype=np.float64)
                     _out[_k] = (np.interp(_tn, _t0, _v) if _v.shape == _t0.shape
                                 else _v)
                 _new = Path(member) / f'U_of_t_dtdiv{D}.npz'
