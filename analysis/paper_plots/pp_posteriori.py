@@ -760,22 +760,18 @@ def fig_B7(case, outdir):
                         '     measured, not assumed.',
                         f"  identity departs above k = "
                         f"{S.fmt(c.get('k_identity_break'), '.0f')}.", '',
-                        'RESOLVED 2026-08-05 (metrics.py, THE E(k)',
-                        'RULING) -- this is no longer an open item:',
-                        '  * the accumulator is CORRECT. Unmasked, the',
-                        '    same code satisfies Z = k_phys^2 E to',
-                        '    6.8e-3 over k = 20..Nyquist.',
-                        '  * the break is the SHARP VALID WINDOW, and',
-                        '    it is E\'s alone. Measured against truth:',
-                        '    Z within 0.88-1.17 (no trend); E inflated',
-                        '    x2.5 at k=80, x9 at k=200, x17 at Nyquist.',
-                        '    Velocity is nonlocal in omega (1/r tail)',
-                        '    so it is still O(1) at the mask edge;',
-                        '    omega is compact and nearly zero there.',
-                        '  * REPORTED E(k) is therefore Z(k)/k_phys^2,',
-                        '    identity-consistent by construction. The',
-                        '    raw velocity E(k) is a diagnostic channel',
-                        '    only and never ships without this panel.', '']
+                        # headline only -- the full ruling is in the
+                        # caption; an 18-line block here overflowed the
+                        # axis and collided with the panel below
+                        'RESOLVED 2026-08-05 -- NOT an open item.',
+                        '  accumulator CORRECT (unmasked, the same',
+                        '  code holds the identity to 6.8e-3). The',
+                        '  break is the SHARP VALID WINDOW and it is',
+                        '  E\'s alone: Z stays 0.88-1.17, E inflated',
+                        '  x2.5 (k=80) to x17 (Nyquist). REPORTED',
+                        '  E(k) is Z(k)/k_phys^2; raw velocity E(k)',
+                        '  is diagnostic only. Full text in caption.',
+                        '']
             if 'n_valid_mask' in c:
                 txt += ['valid-mask provenance (L008):',
                         f"  rebuilt from the training loader: "
@@ -787,10 +783,15 @@ def fig_B7(case, outdir):
                 if a.startswith('truth_agree_'):
                     txt.append(f'truth accumulator {a[12:]} vs '
                                f'{case.meta["ref_arm"]}: rel {v:.2e}')
-            axc.text(0.0, 1.0, '\n'.join(txt), fontsize=7.6, va='top',
-                     family='monospace', transform=axc.transAxes)
+            # The E(k) ruling made this block ~18 lines longer, which
+            # overflowed the axis and collided with the identity panel's
+            # title below. Shrink and clip to the axis so a future text
+            # addition cannot silently overwrite a neighbouring panel.
+            axc.text(0.0, 1.0, '\n'.join(txt), fontsize=6.5, va='top',
+                     family='monospace', transform=axc.transAxes,
+                     clip_on=True)
     fig.suptitle('B7  a-posteriori energy and enstrophy spectra', y=0.995)
-    fig.tight_layout(rect=(0, 0.135, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.20, 1, 0.965))
     cap = (S.population('VALID-masked -- the accumulator multiplies each '
                         'field by the validity mask BEFORE the FFT') + '. '
            + _avg_note(case) + ' '
@@ -802,11 +803,19 @@ def fig_B7(case, outdir):
            'forward-normalised pipeline (factor N^4) -- only the ratio '
            'panels, which are unit-free, are cross-pipeline safe. '
            'SHADED BAND: above the marked wavenumber the stored E(k) stops '
-           'satisfying Z = k_phys^2 E, so E and Z are not two views of one '
-           'transform there; E(k) levels and ratios inside the shading are '
-           'not interpreted until the E accumulator source is confirmed. '
-           'Z(k) itself is confirmed independently by the exact Parseval '
-           'check in the panel at top right, and is the spectrum to quote.')
+           'satisfying Z = k_phys^2 E. RESOLVED 2026-08-05 (metrics.py, THE '
+           'E(k) RULING): the accumulator is correct -- unmasked, the same '
+           'code satisfies the identity to 6.8e-3 -- and the departure is '
+           'the SHARP VALID WINDOW acting on E alone, because velocity is '
+           'nonlocal in omega (1/r tail) and is still O(1) at the mask edge '
+           'while omega is compact and nearly zero there. Measured against '
+           'truth, Z stays within 0.88-1.17 with no trend while E is '
+           'inflated x2.5 at k=80, x9 at k=200 and x17 at Nyquist. E(k) '
+           'levels and ratios inside the shading are therefore NOT read as '
+           'physics: the reported energy spectrum is Z(k)/k_phys^2, and the '
+           'raw velocity E(k) is a diagnostic channel only. Z(k) is '
+           'confirmed independently by the exact Parseval check at top '
+           'right, and is the spectrum to quote.')
     return S.save(fig, outdir, name, case.mark, cap, _prov(case))
 
 
