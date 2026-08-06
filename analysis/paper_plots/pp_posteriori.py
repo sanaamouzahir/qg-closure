@@ -501,14 +501,31 @@ def fig_B4(case, outdir):
             ax = axs[i, j]
             ix = case.ix_at(sD)
             if q is None:
-                ax.text(0.5, 0.5,
-                        'DATA GAP\n' + r"$\langle u'v' \rangle$" +
-                        '\nno cross-moment accumulator\n(s_uv) in this run',
-                        ha='center', va='center', transform=ax.transAxes,
-                        fontsize=9, color='#7a5c00',
-                        bbox=dict(boxstyle='round,pad=0.5', fc='#f4f4f0',
-                                  ec='#999999', ls='--'))
-                ax.set_xticks([])
+                # <u'v'> = <uv> - <u><v>, from the s_uv cross accumulator
+                # added in metric v4 (2026-08-05). Runs older than that
+                # return None from Case.reynolds_stress -- never a
+                # fabricated zero (L010) -- and keep the gap box.
+                got = False
+                for a in arms:
+                    uv = case.reynolds_stress(a, 'uv')
+                    if uv is None:
+                        continue
+                    _profile(ax, uv[:, ix], case.y_over_D, a)
+                    got = True
+                if got:
+                    _shade_invalid(ax, case, ix)
+                    ax.axvline(0.0, color='0.7', lw=0.7)
+                    ax.grid(alpha=0.25, lw=0.5)
+                else:
+                    ax.text(0.5, 0.5,
+                            'DATA GAP\n' + r"$\langle u'v' \rangle$" +
+                            '\nno cross-moment accumulator\n(s_uv) in this '
+                            'run\n(added in metric v4)',
+                            ha='center', va='center', transform=ax.transAxes,
+                            fontsize=9, color='#7a5c00',
+                            bbox=dict(boxstyle='round,pad=0.5', fc='#f4f4f0',
+                                      ec='#999999', ls='--'))
+                    ax.set_xticks([])
             else:
                 _shade_invalid(ax, case, ix)
                 for a in arms:
@@ -529,10 +546,15 @@ def fig_B4(case, outdir):
            "spanwise direction, so there is no w component and no "
            r"$\langle w'w' \rangle$ / $\langle u'w' \rangle$ counterpart to "
            "the [SM23] 3D stress set. "
-           r"$\langle u'v' \rangle$ requires accumulating the CROSS moment "
-           "<uv>; the run stores only <u>, <u^2>, <v>, <v^2>, so the third "
-           "row is a declared gap. Supplied by one extra running-mean field "
-           "in the stats accumulator.")
+           + (r"$\langle u'v' \rangle$ = <uv> - <u><v> from the s_uv cross "
+              "accumulator added in metric v4 (2026-08-05); runs older "
+              "than that show a declared gap in the third row instead, "
+              "never a fabricated zero."
+              if case.reynolds_stress('truth', 'uv') is not None else
+              r"$\langle u'v' \rangle$ requires the CROSS moment <uv>; "
+              "this run stores only <u>, <u^2>, <v>, <v^2>, so the third "
+              "row is a declared gap. One extra running-mean field in the "
+              "stats accumulator supplies it (added in metric v4)."))
     return S.save(fig, outdir, name, case.mock, cap, _prov(case))
 
 
@@ -693,8 +715,22 @@ def fig_B7(case, outdir):
         # ---- consistency panel (L003) ----
         if which == 'Z':
             r = case.consistency.get('Zoverk2E_curve')
-            axc.semilogx(k[sel], np.asarray(r)[sel], '-', color='k', lw=1.1)
+            r = (np.asarray(r, dtype=float) if r is not None
+                 else np.full(len(k), np.nan))
+            if r.ndim == 0 or r.size < len(k):
+                r = np.full(len(k), np.nan)
+            axc.semilogx(k[sel], r[sel], '-', color='k', lw=1.1,
+                         label='sharp valid window (diagnostic)')
+            # the apodized companion, where the run recorded it: the fix
+            # and the artifact on one axis (E(k) ruling item 3)
+            r_ap, kb_ap = case.identity_residual('truth', apodized=True)
+            if r_ap is not None and np.size(r_ap) >= len(k):
+                axc.semilogx(k[sel], np.asarray(r_ap)[:len(k)][sel], '-',
+                             color='tab:green', lw=1.1,
+                             label='Hann-apodized window (fix)')
+            axc.axhspan(0.80, 1.25, color='tab:red', alpha=0.07)
             axc.axhline(1.0, color='tab:red', ls='--', lw=1.0)
+            axc.legend(fontsize=7.0, loc='lower left')
             if np.isfinite(brk):
                 axc.axvline(brk, color='tab:orange', lw=1.2)
                 axc.text(brk * 1.05, 0.55, f'  identity breaks\n  at k = '
@@ -722,13 +758,24 @@ def fig_B7(case, outdir):
                         '  -> the ring index converts as',
                         '     k_phys = k_idx/4 at L = 8pi (L019),',
                         '     measured, not assumed.',
-                        f"  BUT the identity BREAKS at k = "
-                        f"{S.fmt(c.get('k_identity_break'), '.0f')}:",
-                        '     E and Z are NOT one transform, so',
-                        '     E(k) above the break is not',
-                        '     interchangeable with Z(k)/k^2 and is',
-                        '     NOT read as physics here. OPEN ITEM:',
-                        "     confirm E's accumulator source.", '']
+                        f"  identity departs above k = "
+                        f"{S.fmt(c.get('k_identity_break'), '.0f')}.", '',
+                        'RESOLVED 2026-08-05 (metrics.py, THE E(k)',
+                        'RULING) -- this is no longer an open item:',
+                        '  * the accumulator is CORRECT. Unmasked, the',
+                        '    same code satisfies Z = k_phys^2 E to',
+                        '    6.8e-3 over k = 20..Nyquist.',
+                        '  * the break is the SHARP VALID WINDOW, and',
+                        '    it is E\'s alone. Measured against truth:',
+                        '    Z within 0.88-1.17 (no trend); E inflated',
+                        '    x2.5 at k=80, x9 at k=200, x17 at Nyquist.',
+                        '    Velocity is nonlocal in omega (1/r tail)',
+                        '    so it is still O(1) at the mask edge;',
+                        '    omega is compact and nearly zero there.',
+                        '  * REPORTED E(k) is therefore Z(k)/k_phys^2,',
+                        '    identity-consistent by construction. The',
+                        '    raw velocity E(k) is a diagnostic channel',
+                        '    only and never ships without this panel.', '']
             if 'n_valid_mask' in c:
                 txt += ['valid-mask provenance (L008):',
                         f"  rebuilt from the training loader: "
@@ -892,7 +939,59 @@ def fig_B10(case, outdir):
             '([KPC24] app C, [KSVM24] appendix convention).',
             'protocol 3.2, bullet 10')
         return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
-    return None
+
+    # ---- real branch: >= 2 coarse resolutions, same IC, same filter.
+    # Spectra are overlaid on the PHYSICAL k axis (L019) -- index shells
+    # are not comparable across grids, and the apodisation width is
+    # specified in diameters so each grid tapers the same physical
+    # annulus (metrics.taper_width_cells).
+    fig, axs = plt.subplots(1, 3, figsize=(14.2, 4.3))
+    cols = plt.cm.viridis(np.linspace(0.15, 0.8, len(grids)))
+    for g, c in zip(grids, cols):
+        kp = np.asarray(g['k_phys'], dtype=float)
+        for tag, ls in (('truth', '--'), ('arm', '-')):
+            key = f'{tag}_Z'
+            if key not in g:
+                continue
+            y = np.asarray(g[key], dtype=float)
+            m = np.isfinite(y) & (y > 0) & (kp > 0)      # L016
+            axs[0].loglog(kp[m], y[m], ls, color=c, lw=1.2,
+                          label=(f"{g['Nc']}$^2$ "
+                                 f"{'truth' if tag == 'truth' else 'arm'}"))
+            if f'{tag}_E' in g:
+                e = np.asarray(g[f'{tag}_E'], dtype=float)
+                me = np.isfinite(e) & (e > 0) & (kp > 0)
+                axs[1].loglog(kp[me], e[me], ls, color=c, lw=1.2)
+    for ax, t in ((axs[0], r'$Z(k)$  enstrophy'),
+                  (axs[1], r'$E(k) = Z(k)/k_{phys}^2$')):
+        ax.set_xlabel(r'$k_{phys} = 2\pi k_{idx}/L$')
+        ax.set_title(t, fontsize=10)
+        ax.grid(alpha=0.25, lw=0.5, which='both')
+    axs[0].legend(fontsize=7.5, ncol=2)
+    Ns = [g['Nc'] for g in grids]
+    er = [g.get('err_rel_median', np.nan) for g in grids]
+    good = np.isfinite(np.asarray(er, dtype=float))
+    if good.any():
+        axs[2].semilogy(np.asarray(Ns)[good], np.asarray(er)[good],
+                        'o-', color='#333333')
+    axs[2].set_xlabel('coarse $N$')
+    axs[2].set_ylabel('median per-step rel. injection error')
+    axs[2].set_title('R-arm closure residual vs resolution', fontsize=10)
+    axs[2].grid(alpha=0.25, lw=0.5, which='both')
+    fig.suptitle('B10  grid-resolution study', y=0.99)
+    fig.tight_layout(rect=(0, 0.10, 1, 0.95))
+    rows = ', '.join(f"{g['Nc']}^2 (valid {100 * g['valid_frac']:.1f}%, "
+                     f"{g['n_stats']} frames)" for g in grids)
+    cap = ('Grids: ' + rows + '. ' + S.population(
+        'each grid uses its OWN stored valid mask; the masks are the same '
+        'physical region but not the same pixel count, so shell levels are '
+        'compared as SHAPES on the physical-k axis, never as absolute '
+        'levels') + '. Solid = arm, dashed = filtered truth. '
+        r'$E(k)$ is $Z(k)/k_{phys}^2$ per the E(k) ruling (the velocity '
+        'transform on a sharp-windowed field is inflated up to 17x at '
+        'Nyquist and is not plotted here). [KPC24] app C / [KSVM24] '
+        'appendix convention.')
+    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
 
 
 # ==========================================================================
@@ -900,6 +999,25 @@ def fig_B11(case, outdir):
     """Stability / clipping / band-budget report.  The band columns of
     progress.csv, read with the L013 leakage control: the none arm's own band
     decay is the control that says whether a band number is signal."""
+    # This battery is built from per-step BAND columns (zb_<band>,
+    # corr_<band>, bandfrac_<band>) in progress.csv. A run that records
+    # only a scalar relative error cannot supply them, and they are not
+    # approximated from a different quantity (L010).
+    if not any(('zb_ratio' in case.arms[a].prog
+                or any(k.startswith('zb_') for k in case.arms[a].prog))
+               for a in case.arms):
+        fig = S.gap_card(
+            'B11  stability / clipping / band-budget report',
+            'the per-step band columns (corr_<band>, zb_<band>, '
+            'bandfrac_<band>) that metrics.metric_row emits to '
+            'progress.csv. This run records a per-step relative error '
+            'only, so no band budget can be formed.',
+            'call ml_closure/metrics.metric_row inside the rig loop and '
+            'write its columns to progress.csv -- the metric definitions '
+            'already exist, only the caller is missing.',
+            'protocol 3.2, bullet 11')
+        return S.save(fig, outdir, 'B11_stability_band_budget_report',
+                      case.mock, provenance=_prov(case))
     name = 'B11_stability_band_budget_report'
     arms = [a for a in _arms(case, include_truth=False)
             if case.arms[a].prog]
@@ -951,6 +1069,19 @@ def fig_B11(case, outdir):
         grew = (float(np.abs(gz).max()) if gz.count() else np.nan)
         rows.append([S.label_for(a), S.fmt(grew, '.3g'), f'{nonfin}',
                      'no clipping applied'])
+    if not rows or not rows[0]:
+        plt.close(fig)
+        gf = S.gap_card(
+            'B11  stability / clipping / band-budget report',
+            'the per-step band-budget columns (corr_<band>, zb_<band>, '
+            'bandfrac_<band>) written by the tandem arms to progress.csv. '
+            'This run records a per-step relative error but no banded '
+            'metric columns, so no band budget can be formed.',
+            'run the band-metric row (metrics.metric_row) inside the rig '
+            'loop and emit it to progress.csv -- the definitions already '
+            'live in ml_closure/metrics.py, only the caller is missing.',
+            'protocol 3.2, bullet 11')
+        return S.save(gf, outdir, name, case.mock, provenance=_prov(case))
     tb = axv.table(cellText=rows,
                    colLabels=['arm', r'max $|z_b|$', 'non-finite\nentries',
                               'clipping /\ndivergence'],

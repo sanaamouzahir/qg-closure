@@ -168,6 +168,68 @@ def fig_C1(case, outdir):
 
 
 # ==========================================================================
+def _fig_C2_velocity(case, outdir, name, vp):
+    """C2 full variant: u(t), v(t) at fixed probes, arm overlaid on truth.
+
+    Probe u is the TOTAL velocity (u_rot + U_inf) per the rig's stated
+    velocity convention -- the free stream is IN these traces, unlike the
+    moment maps, which are rotational. Stated because a reader comparing
+    a probe mean against a profile plot would otherwise see a constant
+    offset and call it a bug."""
+    t = np.asarray(vp['t'], dtype=float)
+    xD = np.asarray(vp['xD'], dtype=float)
+    yD = np.asarray(vp['yD'], dtype=float)
+    # three representative probes: near wake centreline, shear layer, far
+    want = [(1.0, 0.0), (3.0, 1.0), (8.0, 0.0)]
+    picks = []
+    for wx, wy in want:
+        d = (xD - wx) ** 2 + (yD - wy) ** 2
+        if d.size:
+            picks.append(int(np.argmin(d)))
+    picks = sorted(set(picks))
+    chans = [('u', r"$u$"), ('v', r"$v$")]
+    fig, axs = plt.subplots(len(picks), len(chans),
+                            figsize=(7.2 * len(chans), 2.6 * len(picks)),
+                            sharex=True, squeeze=False)
+    for i, ip in enumerate(picks):
+        for j, (ch, tex) in enumerate(chans):
+            ax = axs[i][j]
+            for tag, style in (('truth', dict(color='k', lw=1.1, ls='--')),
+                               ('arm', dict(color=S.PALETTE.get('raw',
+                                                                'tab:blue'),
+                                            lw=0.9))):
+                key = f'{tag}_{ch}'
+                if key not in vp:
+                    continue
+                y = np.asarray(vp[key], dtype=float)[:, ip]
+                g, _ = S.guard(y)                      # L016
+                ax.plot(t, g, label=('filtered truth' if tag == 'truth'
+                                     else S.label_for('raw')), **style)
+            ax.grid(alpha=0.25, lw=0.5)
+            if i == 0:
+                ax.set_title(tex, fontsize=10)
+            if j == 0:
+                ax.set_ylabel(f'$(x-x_c)/D$={xD[ip]:.1f}\n'
+                              f'$(y-y_c)/D$={yD[ip]:.1f}', fontsize=8.5)
+    axs[0][0].legend(fontsize=8)
+    for j in range(len(chans)):
+        axs[-1][j].set_xlabel('$t$')
+    fig.suptitle('C2  velocity probe time series', y=0.995)
+    fig.tight_layout(rect=(0, 0.08, 1, 0.965))
+    ntab = len(vp['table'])
+    cap = (S.population(f'{ntab} fixed probes, each ASSERTED inside the '
+                        'valid mask at record time; any requested probe '
+                        'that landed outside was dropped and is absent '
+                        'from the table rather than moved') +
+           '. Probe velocity is TOTAL (u_rot + U_inf(t)); the time-mean '
+           'moment maps used by B2/B3/B4 are ROTATIONAL, so a probe mean '
+           'and a profile differ by U_inf by construction, not by error. '
+           'Recorded every 2 steps (no metric-cadence subsampling), which '
+           'is why these are denser than C1/C3. Truth = black dashed '
+           'throughout, per protocol 3.0.')
+    return S.save(fig, outdir, name, case.mock, cap, _prov(case))
+
+
 def fig_C2(case, outdir):
     """Single-probe time series.  The protocol asks for u(t) at 2-3 fixed
     probes; this run records Pi at 24 region-stratified probes instead, which
@@ -175,6 +237,17 @@ def fig_C2(case, outdir):
     name = 'C2_probe_timeseries'
     ref = case.meta['ref_arm']
     pi = case.arms[ref].pi
+
+    # ---- FULL VARIANT: velocity probes (u, v, omega) at fixed stations,
+    # arm vs truth. This is what protocol 3.3 bullet 2 actually asks for;
+    # it needs the S19/S20 probe recorder (metric v4 rigs). Probes that
+    # landed outside the valid mask were DROPPED at record time and are
+    # absent from the table -- never silently relocated -- so the panel
+    # count states the coverage.
+    vp = getattr(case, 'probes', None) or {}
+    if vp.get('table') and any(k.startswith('truth_') for k in vp):
+        return _fig_C2_velocity(case, outdir, name, vp)
+
     if not pi or 'probes' not in pi:
         fig = S.gap_card(
             'C2  single-probe time series',
@@ -230,8 +303,26 @@ def fig_C2(case, outdir):
 
 
 # ==========================================================================
+def _no_prog_gap(case, outdir, name, title, what, item):
+    """Shared guard: figures built from per-step metric COLUMNS cannot
+    render on a run that records only a relative error. Declared, never
+    approximated from a different quantity (L010)."""
+    fig = S.gap_card(title, what,
+                     'emit the ml_closure/metrics.metric_row columns from '
+                     'the rig loop into progress.csv; the metric '
+                     'definitions already exist, only the caller is '
+                     'missing.', item)
+    return S.save(fig, outdir, name, case.mock, provenance=_prov(case))
+
+
 def fig_C3(case, outdir):
     name = 'C3_correlation_timeseries_banded'
+    if not any('corr' in case.arms[a].prog for a in case.arms):
+        return _no_prog_gap(
+            case, outdir, 'C3_correlation_timeseries_banded',
+            'C3  corr(t): full-band, band-resolved, anomaly',
+            'the per-step corr/rel metric columns that metrics.metric_row emits to progress.csv. This run records a scalar relative error only, so neither the correlation history nor its banded decomposition exists.',
+            'protocol 3.3, bullet 3')
     arms = _tracked(case)
     tw = _twins(case)
     bands = [('k25', r'$k \leq 25$'), ('k50', r'$k \leq 50$'),
@@ -379,6 +470,12 @@ def fig_C5(case, outdir):
     actually shows.  Pre-registration is the point: the expectations are
     stated by the protocol BEFORE the numbers, and this figure only fills in
     the measured column."""
+    if not any('corr' in case.arms[a].prog for a in case.arms):
+        return _no_prog_gap(
+            case, outdir, 'C5_expectation_register',
+            'C5  pre-registered expectation register',
+            'the per-step corr/rel metric columns that metrics.metric_row emits to progress.csv. This run records a scalar relative error only, so neither the correlation history nor its banded decomposition exists.',
+            'protocol 3.3, bullet 5')
     name = 'C5_expectation_register'
     arms = _tracked(case)
     tw = _twins(case)

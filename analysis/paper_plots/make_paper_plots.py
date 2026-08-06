@@ -5,7 +5,13 @@ Run FROM this directory (flat sibling imports, repo rule 2).
     # Phase 1: conventions demo on synthetic fields
     python make_paper_plots.py --mock --out "C:/Users/mouza/Downloads/Plots_for_paper"
 
-    # Phase 2: the same code on a real run
+    # Phase 2: THE R-ARM VERIFICATION ROLLOUT -- one command, whole suite
+    python make_paper_plots.py         --rarm  /path/to/<member>/NR_perfect_long         --rarm-grid /path/to/<member>/NR_perfect_128         --rarm-grid /path/to/<member>/NR_perfect_512         --label "R-arm verification, FPC-const, 256^2"         --out "C:/Users/mouza/Downloads/Plots_for_paper_R_arm"
+
+    (--rarm-grid is optional and only feeds B10; with none given B10
+    renders its gap card.  Everything else needs only --rarm.)
+
+    # Phase 2b: the older tandem multi-arm layout
     python make_paper_plots.py \
         --arm raw=/path/e4_fpc_const_raw \
         --arm none=/path/e4_fpc_const_none \
@@ -74,6 +80,16 @@ def main(argv=None):
                     help='repeatable: arm name = run directory')
     ap.add_argument('--mask', default=None,
                     help='npz with the PRODUCTION valid/region masks')
+    ap.add_argument('--rarm', default=None, metavar='RUN_DIR',
+                    help='R-ARM verification rollout directory '
+                         '(nr_perfect_run.py output: stats.npz, '
+                         'joint_hist.npz, probes.npz, snapshots.npz, '
+                         'forces.csv, meta.json). Renders the WHOLE suite '
+                         'including A1/A2/A5/A6/B4/B9/B10/C2/D1.')
+    ap.add_argument('--rarm-grid', action='append', default=[],
+                    metavar='RUN_DIR',
+                    help='repeatable: additional coarse-resolution R-arm '
+                         'runs for the B10 grid study (physical-k overlay)')
     ap.add_argument('--ref-arm', default='raw')
     ap.add_argument('--label', default='')
     ap.add_argument('--L-dom', type=float, default=None,
@@ -87,9 +103,13 @@ def main(argv=None):
 
     if args.mock:
         case = D.make_mock_case(N=args.mock_n)
+    elif args.rarm:
+        import pp_rarm as R
+        case = R.load_rarm(args.rarm, label=args.label,
+                           grid_study_dirs=(args.rarm_grid or None))
     else:
         if not args.arm:
-            ap.error('give --mock or at least one --arm NAME=DIR')
+            ap.error('give --mock, --rarm RUN_DIR, or --arm NAME=DIR')
         dirs = {}
         for spec in args.arm:
             if '=' not in spec:

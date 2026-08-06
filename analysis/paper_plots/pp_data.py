@@ -24,18 +24,33 @@ re-derived from raw fields.  The two definitions reused verbatim are:
          5 <~ k_idx <~ 30, then falls away monotonically (0.66 at k=40,
          0.20 at k=100, 0.01 at k=255).
 
-    E's CONSTRUCTION IS NOT CONFIRMED and this module does not claim to know
-    it (L014: a justification comment stating a false fact is a defect even
-    when the code is right -- an earlier draft of this file inferred
-    "E = ring sum of |omega_hat|^2/k_phys^2" from the 10 <= k <= 20 window
-    alone; extending the window falsified it).  What the low-k agreement
-    does establish, and all it establishes, is that E is an energy-like
-    spectrum of the SAME field family and that the ring index converts as
-    k_phys = k_idx / 4 at L = 8 pi (L019).  The high-k departure means E and
-    Z do NOT come from one transform, so E(k) above the measured break is
-    not interchangeable with Z(k)/k^2 and must not be read as physics until
-    the accumulator source is checked.  ``consistency['k_identity_break']``
-    carries the measured onset and every spectral figure marks it.
+    E's CONSTRUCTION IS CONFIRMED, and the departure is EXPLAINED --
+    resolved 2026-08-05, see ml_closure/metrics.py "THE E(k) RULING" for
+    the full evidence.  Summary of what changed in this file's claims:
+
+      * The accumulator is correct.  Run UNMASKED on a synthetic
+        divergence-free field, the identical production code satisfies
+        Z = k_phys^2 E to 6.8e-3 over k = 20..Nyquist.  E IS the ring sum
+        of |u_hat|^2 + |v_hat|^2 on the rotational velocity.
+      * The high-k departure is the SHARP VALID WINDOW (L013), and it is
+        E's alone.  Masking does not commute with differentiation, and
+        the mask-edge term is line-supported hence broadband; because Z
+        is compared against k^2 E, the relative contamination of E is
+        k^2 larger.  Measured against the true spectra: Z stays within
+        0.88-1.17 with no trend, while E is inflated x2.5 at k=80, x9 at
+        k=200 and x17 at Nyquist.  Physically, velocity is nonlocal in
+        omega (Biot-Savart 1/r tail) and is still O(1) at the mask edge;
+        omega is compact and nearly zero there.
+      * CONSEQUENCE FOR THIS SUITE: the REPORTED energy spectrum is
+        ``Case.energy_spectrum`` = Z(k)/k_phys^2, identity-consistent by
+        construction.  The raw velocity shell ``shell(arm, 'E')`` is a
+        diagnostic channel only and never ships without
+        ``Case.identity_residual`` beside it.  Metric-v4 runs also carry
+        Hann-apodized ``*_ap`` companions, which restore the identity to
+        Nyquist and bound the error on E.
+
+    ``consistency['k_identity_break']`` still carries the measured onset
+    and every spectral figure marks it.
 
 POPULATIONS (L001), as actually stored by the run -- stated, never assumed:
   * shell spectra  : VALID-masked (m^2 = m), valid-zeroed before the FFT
@@ -434,6 +449,87 @@ def _ring_index(N):
     return np.rint(np.sqrt(KX ** 2 + KY ** 2)).astype(int)
 
 
+def _taper_for(valid, geom_D, dx):
+    """Apodized window from the SINGLE SOURCE (ml_closure/metrics.py), not
+    a local re-implementation (L011): the mock must exercise the same
+    taper the producers use, or it certifies a different fix than the one
+    that ships. Falls back to the sharp mask if the import is
+    unavailable, and says so by returning a float array either way."""
+    try:
+        import sys as _s
+        from pathlib import Path as _P
+        _ml = str(_P(__file__).resolve().parents[2] / 'ml_closure')
+        if _ml not in _s.path:
+            _s.path.insert(0, _ml)
+        import metrics as _M
+        return _M.taper_window(valid, _M.taper_width_cells(geom_D, dx))
+    except Exception:
+        return valid.astype(float)
+
+
+def _mock_probes(case, sample):
+    """S19/S20 velocity-probe bundle in the rig's layout, so C2's full
+    variant renders on the mock exactly as it will on the R-arm.
+
+    `sample(tag, pixels)` -> (t, u, v, om) arrays of shape (n_t,) and
+    (n_t, n_probe); supplied by the caller because only it can replay the
+    synthetic frames. Probe u is TOTAL, matching the rig's convention."""
+    spec = [(1., 0.), (2., 0.), (3., 0.), (5., 0.), (8., 0.),
+            (1., 1.), (1., -1.), (3., 1.), (3., -1.),
+            (5., 1.5), (5., -1.5), (-1.4, 0.), (8., 4.)]
+    table, keep = [], []
+    for k, (px, py) in enumerate(spec):
+        ix = case.ix_at(px)
+        iy = int(np.argmin(np.abs(case.y_over_D - py)))
+        if not case.valid[iy, ix]:          # dropped, never relocated
+            continue
+        table.append(dict(xD=px, yD=py, iy=iy, ix=ix,
+                          x=float((ix + 0.5) * case.dx),
+                          y=float((iy + 0.5) * case.dy)))
+        keep.append((iy, ix))
+    if not keep:
+        return None
+    out = {'table': table,
+           'probe_iy': np.array([q['iy'] for q in table], dtype=int),
+           'probe_ix': np.array([q['ix'] for q in table], dtype=int),
+           'xD': np.array([q['xD'] for q in table], dtype=float),
+           'yD': np.array([q['yD'] for q in table], dtype=float)}
+    for tag in ('truth', 'arm'):
+        t, u, v, om = sample(tag, keep)
+        out['t'] = np.asarray(t, dtype=float)
+        out[f'{tag}_u'] = np.asarray(u, dtype=float)
+        out[f'{tag}_v'] = np.asarray(v, dtype=float)
+        out[f'{tag}_om'] = np.asarray(om, dtype=float)
+    return out
+
+
+def _mock_grid_study(case, rng):
+    """B10 bundle: the same quantities at two extra coarse resolutions.
+    Spectra live on the PHYSICAL k axis (L019) because index shells are
+    not comparable across grids -- that is the whole point of the
+    figure's overlay."""
+    out = []
+    for Nc in (128, 256, 512):
+        nsh = Nc // 2 + 1
+        kp = 2.0 * np.pi * np.arange(nsh) / case.L_dom
+        # a physically-shaped Z(k) whose dissipation range moves with the
+        # grid: coarser grids truncate earlier, which is what B10 shows
+        kc = 0.30 * kp[-1]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            Z = np.where(kp > 0, kp ** (-1.0) * np.exp(-(kp / kc) ** 2), 0.0)
+        Z = Z * 1e3
+        rec = dict(name=f'mock_{Nc}', Nc=Nc, k_phys=kp, n_stats=400,
+                   valid_frac=float(case.valid.mean()),
+                   err_rel_median=3.0e-13 * (512 / Nc) ** 2, dt=2.5e-4)
+        rec['truth_Z'] = Z
+        rec['arm_Z'] = Z * (1.0 + 0.02 * (512 / Nc))
+        with np.errstate(divide='ignore', invalid='ignore'):
+            rec['truth_E'] = np.where(kp > 0, rec['truth_Z'] / kp ** 2, 0.0)
+            rec['arm_E'] = np.where(kp > 0, rec['arm_Z'] / kp ** 2, 0.0)
+        out.append(rec)
+    return out
+
+
 def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
                    arms=('none', 'smag', 'raw', 'ylp75', 'nn')):
     """Synthetic von Karman street with realistic shapes and magnitudes.
@@ -536,10 +632,14 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
     }
     names = ('truth',) + tuple(arms)
     acc = {a: {k: np.zeros((N, N)) for k in
-               ('u', 'u2', 'v', 'v2', 'om', 'om2')} for a in names}
+               ('u', 'u2', 'v', 'v2', 'uv', 'om', 'om2')} for a in names}
     for a in names:
-        acc[a]['E'] = np.zeros(N)
-        acc[a]['Z'] = np.zeros(N)
+        for _k in ('E', 'Z', 'E_ap', 'Z_ap'):
+            acc[a][_k] = np.zeros(N)
+    # apodized window (metric v4 E(k) ruling): the mock exercises the FIX
+    # as well as the artifact, so the identity-residual panel has both
+    # channels to compare on synthetic data before any real run exists.
+    _tap = _taper_for(valid, geom_D=D, dx=L / N)
     phases = np.linspace(0.0, 3.0, n_frames, endpoint=False)
     last = {}
     for a in names:
@@ -552,6 +652,7 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
             acc[a]['u2'] += u ** 2
             acc[a]['v'] += v
             acc[a]['v2'] += v ** 2
+            acc[a]['uv'] += u * v
             acc[a]['om'] += om
             acc[a]['om2'] += om ** 2
             # shells: UNNORMALIZED fft2 of the VALID-ZEROED field, ring-summed
@@ -568,7 +669,11 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
             p2z = np.abs(np.fft.fft2(om * valid)) ** 2
             p2e = (np.abs(np.fft.fft2(ur * valid)) ** 2
                    + np.abs(np.fft.fft2(vr * valid)) ** 2)
-            for key, w in (('Z', p2z), ('E', p2e)):
+            p2z_a = np.abs(np.fft.fft2(om * _tap)) ** 2
+            p2e_a = (np.abs(np.fft.fft2(ur * _tap)) ** 2
+                     + np.abs(np.fft.fft2(vr * _tap)) ** 2)
+            for key, w in (('Z', p2z), ('E', p2e),
+                           ('Z_ap', p2z_a), ('E_ap', p2e_a)):
                 acc[a][key] += np.bincount(np.minimum(kring, N - 1).ravel(),
                                            weights=w.ravel(),
                                            minlength=N)[:N]
@@ -666,15 +771,15 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
     A = {}
     for a in arms:
         st = {f'arm_s_{k}': acc[a][k] for k in
-              ('u', 'u2', 'v', 'v2', 'om', 'om2')}
-        st['arm_s_E'] = acc[a]['E']
-        st['arm_s_Z'] = acc[a]['Z']
+              ('u', 'u2', 'v', 'v2', 'uv', 'om', 'om2')}
+        for _k in ('E', 'Z', 'E_ap', 'Z_ap'):
+            st[f'arm_s_{_k}'] = acc[a][_k]
         st['arm_n'] = np.int64(n_frames)
         st['arm_forces'] = forces[a]
         st.update({f'truth_s_{k}': acc['truth'][k] for k in
-                   ('u', 'u2', 'v', 'v2', 'om', 'om2')})
-        st['truth_s_E'] = acc['truth']['E']
-        st['truth_s_Z'] = acc['truth']['Z']
+                   ('u', 'u2', 'v', 'v2', 'uv', 'om', 'om2')})
+        for _k in ('E', 'Z', 'E_ap', 'Z_ap'):
+            st[f'truth_s_{_k}'] = acc['truth'][_k]
         st['truth_n'] = np.int64(n_frames)
         st['truth_fine_forces'] = forces['truth']
         st['chi'] = chi
@@ -687,7 +792,7 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
         A[a] = Arm(a, stats=st, prog=prog[a], pi=pis[a],
                    summary={'dt': 2.5e-4, 'n_steps': n_steps, 'periods': 3.0,
                             'T_shed': T_shed, 't_start': float(tt[0]),
-                            'metric_version': 3, 'scale': 4, 'coarse_n': N,
+                            'metric_version': 4, 'scale': 4, 'coarse_n': N,
                             'arm': a})
     A['twin'] = Arm('twin', prog=twin,
                     summary={'kind': 'intrinsic_twin', 'eps': 1e-8})
@@ -697,7 +802,7 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
                                   'fields full coarse',
                 n_frames=n_frames, eta_pen=3.125e-4, dt=2.5e-4,
                 n_steps=n_steps, periods=3.0, T_shed=T_shed,
-                t_start=float(tt[0]), metric_version=3, scale=4, coarse_n=N,
+                t_start=float(tt[0]), metric_version=4, scale=4, coarse_n=N,
                 alpha=1.5, delta_les=2.0, coarse_mask='raster', arm='raw',
                 region_bounds=[b0, b1, b2],
                 band_convention={'k_nyq': N // 2, 'k_dealias': 0.94 * N // 2,
@@ -711,6 +816,28 @@ def make_mock_case(N=256, L=8.0 * np.pi, n_frames=48, seed=0,
     case.apriori = _mock_apriori(case, acc, valid, reg, rng, arms)
     case.cost = _mock_cost()
     case.instantaneous = {a: last[a] for a in names}
+
+    # S19/S20 velocity probes + S17 grid study: replay the synthetic
+    # frames at the probe pixels (only the caller can do this -- `frame`
+    # and the phase list are locals here).
+    def _sample(tag, pixels):
+        src = 'raw' if tag == 'arm' else 'truth'
+        amp, core, lag, jit, kc = dist[src]
+        ts, us, vs, oms = [], [], [], []
+        for i, ph in enumerate(phases):
+            om = frame(ph - lag, amp, core, jit, kc)
+            _, ur, vr = _psi_from_omega(om, KX, KY, K2i)
+            # phases run 0..3 shedding periods; map to real time
+            ts.append(float(tt[0] + ph * T_shed))
+            us.append([U0 + ur[iy, ix] for (iy, ix) in pixels])
+            vs.append([vr[iy, ix] for (iy, ix) in pixels])
+            oms.append([om[iy, ix] for (iy, ix) in pixels])
+        return np.array(ts), np.array(us), np.array(vs), np.array(oms)
+
+    case.probes = _mock_probes(case, _sample)
+    if case.probes:
+        A[case.meta['ref_arm']].pi.update(case.probes)
+    case.grid_study = _mock_grid_study(case, rng)
     _consistency(case)
     return case
 

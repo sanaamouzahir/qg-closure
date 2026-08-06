@@ -21,9 +21,24 @@ import matplotlib.pyplot as plt
 
 import pp_style as S
 
+KPC24_STATIONS = (1.06, 1.54, 2.02)
 STATION_CITE = ('stations x/D = 1.06, 1.54, 2.02 adopted verbatim from '
                 '[KPC24] (descended from Parnaudeau et al. 2008) for '
                 'citability')
+
+
+def station_cite(sts):
+    """L014: the citation is a CLAIM. It is only true when the stations
+    actually plotted are the [KPC24] ones -- a run that records its own
+    station list gets its own list printed, not a borrowed citation."""
+    sts = [float(x) for x in sts]
+    if (len(sts) == len(KPC24_STATIONS)
+            and all(abs(a - b) < 1e-6 for a, b in zip(sts, KPC24_STATIONS))):
+        return STATION_CITE
+    return ('stations x/D = ' + ', '.join(f'{x:g}' for x in sts)
+            + ' as recorded by this run (NOT the [KPC24] set '
+              '1.06/1.54/2.02 -- those are the citable ones and this run '
+              'does not use them)')
 
 
 def _prov(case):
@@ -94,7 +109,7 @@ def fig_A1(case, outdir):
     fig.tight_layout(rect=(0, 0.055, 1, 0.975))
     cap = (f"{S.population(ap['population'])}. "
            f"Time-avg over {case.meta.get('periods')} shedding periods. "
-           f"{STATION_CITE}. Symbols per protocol 3.0: truth = black filled "
+           f"{station_cite(sts)}. Symbols per protocol 3.0: truth = black filled "
            f"circles, no-model = open circles, Smagorinsky = '+', closures = "
            f"coloured lines. {S.TIME_INTEGRAL}.")
     return S.save(fig, outdir, name, case.mock, cap, _prov(case))
@@ -122,11 +137,32 @@ def fig_A2(case, outdir):
             ('eps_neg', r'$\overline{\varepsilon}^{\,-}_{\mathrm{SGS}}$  (backscatter)')]
     fig, axs = plt.subplots(2, len(sts), figsize=(3.6 * len(sts), 6.6),
                             sharey=True)
+    # The backscatter row needs the sign split of eps = -omega*Pi taken
+    # PIXELWISE BEFORE averaging; a run that only splits the sign of Pi
+    # cannot supply it (the two differ wherever omega changes sign, i.e.
+    # across the wake centreline). Such a run declares the gap rather
+    # than substituting the Pi split (L010).
+    eps_neg_gap = ap.get('eps_neg_gap') if any(
+        ap['profiles'][a].get('eps_neg') is None for a in _arms(case)) else None
     for i, (key, tex) in enumerate(rows):
         for j, sD in enumerate(sts):
             ax = axs[i, j]
+            if key == 'eps_neg' and eps_neg_gap:
+                ax.text(0.5, 0.5, 'DATA GAP\n' + r'$\varepsilon^-_{SGS}$'
+                        + '\nsign split of $-\\omega\\Pi$\nnot accumulated',
+                        ha='center', va='center', transform=ax.transAxes,
+                        fontsize=8.5, color='#7a5c00',
+                        bbox=dict(boxstyle='round,pad=0.5', fc='#f4f4f0',
+                                  ec='#999999', ls='--'))
+                ax.set_xticks([])
+                if j == 0:
+                    ax.set_ylabel(r'$(y - y_c)/D$')
+                continue
             for a in _arms(case):
-                _profile(ax, ap['profiles'][a][key][j], yoD, a)
+                q = ap['profiles'][a].get(key)
+                if q is None:
+                    continue
+                _profile(ax, q[j], yoD, a)
             ax.axvline(0.0, color='0.7', lw=0.7)
             ax.set_ylim(-3, 3)
             if i == 0:
@@ -144,7 +180,9 @@ def fig_A2(case, outdir):
            r"[KPC24] splitting $\varepsilon^- = \frac{1}{2}"
            r"(\varepsilon - |\varepsilon|)$ applied pixelwise BEFORE "
            "averaging. A model with a spurious backscatter peak in the "
-           "shear layers is the [KPC24] a-posteriori failure signature.")
+           "shear layers is the [KPC24] a-posteriori failure signature."
+           + (' BACKSCATTER ROW UNAVAILABLE ON THIS RUN: ' + eps_neg_gap
+              if eps_neg_gap else ''))
     return S.save(fig, outdir, name, case.mock, cap, _prov(case))
 
 
@@ -564,7 +602,7 @@ def _sign_lobes(k, tru, min_share=0.05):
 # --------------------------------------------------------------------------
 def fig_A7(case, outdir):
     name = 'A7_robustness_to_input_noise'
-    if case.apriori is None:
+    if case.apriori is None or 'noise_levels' not in case.apriori:
         fig = S.gap_card(
             'A7  robustness to input noise',
             'the a-priori profile battery re-evaluated with N(0, sigma^2) '
