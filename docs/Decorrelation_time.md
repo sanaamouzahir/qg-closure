@@ -65,6 +65,31 @@ rel < 1e-12) now certifies the term is present; it passed at 1.4e-16.
   Certification evidence: `FPC-const/NR_cert/cert_orders123.json` (orders 1–3 PASS,
   gates a–e), run meta.json files carry per-run hashes (L017).
 
+## 2b. Ladder provenance vs the U-advection fix (Sanaa direct question, 2026-08-05)
+
+**ALL adopted coarse-ladder rungs ran AFTER the U-advection fix.** Statement and
+evidence:
+
+- The fix (`source = … + J32(qh) − U(t)·ikx·qh`) is part of `nr_common.py` from its
+  FIRST commit — **0554394** (2026-08-05 19:47 EDT). The construction with the
+  dropped term exists only in the pre-session `nr_none_baseline.py` (ORCD job
+  19735390), which is retained solely as the defect A/B control and feeds NO ladder
+  number.
+- The adopted ladder is ORCD job **19736940** (submitted 20:02 EDT, after the fix
+  commit). Runtime evidence, captured in its slurm log line 1 and in
+  `NR_decorr_coarse/meta.json`:
+  `source = dealias(BC+Brinkman) + J32(unmasked) - U(t)*ikx*qh (mean-adv RESTORED)`;
+  meta `convention.solver` = "gmask Brinkman + jac32 + RESTORED -U(t)*ikx*qh
+  (supersedes job 19735390 which lacked U-advection)". Deployed `nr_common.py`
+  sha256 first-12 `6c6e74a18a38` — byte-identical on ORCD (re-hashed 2026-08-05)
+  and equal to the hash recorded in the run's meta.json.
+- Gate-e (mean-advection parity, rel < 1e-12) **passed at 1.4e-16** in
+  `NR_cert/cert_orders123.json` on the same construction, re-run minutes before
+  the ladder submission. The earlier same-evening ladder (job 19736690, also
+  post-fix) was discarded for the population correction only, not for physics.
+- All five states in one process share the single `CoarseRollout` construction —
+  no per-rung code path exists, so no rung can differ in vintage.
+
 ## 3. PRE-REGISTERED PREDICTION (written before measurement — Sanaa instruction 4)
 
 With the new filter the reference truth carries more small-scale content than the old
