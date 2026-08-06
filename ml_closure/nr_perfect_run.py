@@ -214,7 +214,7 @@ def main():
     for tg in tags:
         for key in ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv',
                     's_Pi', 's_Pi2', 's_Pi_pos', 's_Pi_neg', 's_PiZ',
-                    's_PiE'):
+                    's_PiE', 's_epsZ_pos', 's_epsZ_neg'):
             A[f'{tg}_{key}'] = Z()
         for key in ('s_Zk', 's_Ek', 's_TZ', 's_TE',
                     's_Zk_ap', 's_Ek_ap', 's_TZ_ap', 's_TE_ap'):
@@ -245,6 +245,14 @@ def main():
     fw = csv.writer(fcsv)
     fw.writerow(['t', 'U_inf', 'I_u_fine', 'I_v_fine',
                  'UNPHYSICAL_I_u_coarse_chi', 'UNPHYSICAL_I_v_coarse_chi'])
+
+    # ASK-2 (B11/C3/C5): tandem-schema metric rows at metric cadence
+    # (M.metric_due includes the arms' fine early sampling), same column
+    # names as the tandem arms -> progress.csv next to stats.npz
+    kd_idx = M.k_dealias_of(solver_c.derivative, N, dev)
+    bmasks = M.band_masks(N, dev, kd_idx)
+    mcsv = None
+    mwriter = None
 
     # snapshots (S15/S16)
     snap_phases = [0, 0.25, 0.5, 0.75, 1, 2, 3]
@@ -315,6 +323,19 @@ def main():
                      step=it, t=t_np1)
             fcsv.close()
             sys.exit(3)
+        # tandem-schema metric row (ASK-2); registration: BOTH fields at
+        # t_{n+1} (post-step arm vs post-step filtered fine)
+        if M.metric_due(it, STATS_EVERY) or it == n_steps - 1:
+            mrow = M.metric_row(to_physical(st_c.qh)[0],
+                                to_physical(T_next)[0], valid_t, bmasks)
+            mrow.update(step=it + 1, t=t_np1)
+            if mwriter is None:
+                mcsv = open(out / 'progress.csv', 'w', newline='')
+                mwriter = csv.DictWriter(mcsv,
+                                         fieldnames=list(mrow.keys()))
+                mwriter.writeheader()
+            mwriter.writerow(mrow)
+            mcsv.flush()
         # probes every PROBE_EVERY steps (TOTAL u; S14 stated)
         if it % PROBE_EVERY == 0:
             U_now = float(np.interp(t_np1, utab_t, utab_U))
@@ -369,6 +390,12 @@ def main():
                 A[f'{tg}_s_Pi_neg'] += pi_.clamp(max=0)
                 A[f'{tg}_s_PiZ'] += om_tru * pi_
                 A[f'{tg}_s_PiE'] += -psi_tru * pi_
+                # ASK-1 (A2 backscatter row): sign split of the enstrophy
+                # transfer DENSITY eps = -omega*Pi, pixelwise BEFORE
+                # averaging ([KPC24] eps^-_SGS convention) -- NOT the
+                # same as the Pi sign split wherever omega changes sign
+                A[f'{tg}_s_epsZ_pos'] += torch.clamp(-om_ * pi_, min=0)
+                A[f'{tg}_s_epsZ_neg'] += torch.clamp(-om_ * pi_, max=0)
                 omh_m = torch.fft.rfft2(om_ * vmask_t, norm='forward')
                 psh_m = torch.fft.rfft2(ps_ * vmask_t, norm='forward')
                 pih_m = torch.fft.rfft2(pi_ * vmask_t, norm='forward')
@@ -460,6 +487,8 @@ def main():
         tm['diag'].append(time.perf_counter() - t0_)
 
     fcsv.close()
+    if mcsv is not None:
+        mcsv.close()
     # ---- write products
     stats_out = {}
     for k, v in A.items():
@@ -543,7 +572,13 @@ def main():
         joint_hist_bins='+-logspace(-6,1,60) + zero bin (pre-registered); '
                         '|Pi|>10 dropped, fraction in JH_overflow',
         geometry=dict(xc=C.xc, yc=yc, D=D_ob, L=L_dom),
-        recorder_version='nr_perfect_v2',
+        recorder_version='nr_perfect_v3',
+        ask_additions=dict(
+            epsZ_split=('s_epsZ_pos/neg = pixelwise sign split of '
+                        '-omega*Pi (KPC24 eps_SGS convention), per tag'),
+            metric_rows=('progress.csv: tandem-schema metric_row at '
+                         'M.metric_due(it, 100) cadence + true final '
+                         'step; both fields registered at t_{n+1}')),
         metric_version=M.METRIC_VERSION,
         code_sha=__import__('os').environ.get('NR_CODE_SHA', 'unset'),
         taper=dict(kind='Hann ramp from valid boundary', taper_D=0.3,
