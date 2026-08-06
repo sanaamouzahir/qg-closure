@@ -248,6 +248,23 @@ def main():
     ab_c = AB(2)
     pih = {'v': None}
     base = C._base_source
+
+    # RESTORED 2026-08-06: the conditioned closure in pih['v'] must enter
+    # the TIME STEPPING, not just the diagnostics. Without this wrapper
+    # arm=true / arm=nn integrate the arm=none trajectory bit-identically
+    # (verified: 34/34 state columns, 220/220 rows, max rel diff 0.0).
+    # pih['v'] is None on arm=none => baseline unchanged.
+    def src_inject(st):
+        out = base(st)
+        v = pih['v']
+        if v is not None:
+            out = out + v
+        return out
+
+    solver_c.operator.source = src_inject
+    print('[nn-run] injection wiring ACTIVE: source = base + pi_inj '
+          '(pi_inj=None on arm=none)', flush=True)
+
     iy = np.fft.fftfreq(N) * N
     ix = np.fft.rfftfreq(N) * N
     km_idx = np.sqrt(iy[:, None] ** 2 + ix[None, :] ** 2)
@@ -270,6 +287,28 @@ def main():
     om0 = np.asarray(C.om_bar[i0], dtype=np.float64)
     st_c = C.make_state(om0, t_start)
     st_c.update_uv()                       # staleness guard (see docstring)
+
+    # STANDING GUARD (2026-08-06, after a redeploy silently dropped the
+    # wrapper above and every closure arm integrated the baseline while
+    # still RECORDING a Pi): prove at startup, on the live solver object,
+    # that an injected Pi actually reaches the source. A no-op closure that
+    # still writes plausible diagnostics is the worst failure mode there
+    # is -- it cannot be caught by reading the outputs.
+    if args.arm != 'none':
+        _probe_v = torch.zeros_like(st_c.qh)
+        _probe_v[0, 1, 1] = 1.234e-3 + 0j
+        _s0 = solver_c.operator.source(st_c)
+        pih['v'] = _probe_v
+        _s1 = solver_c.operator.source(st_c)
+        pih['v'] = None
+        _delta = float((_s1 - _s0).abs().max())
+        assert abs(_delta - 1.234e-3) < 1e-12, (
+            f'INJECTION IS NOT WIRED: adding a known Pi changed the solver '
+            f'source by {_delta:.3e}, expected 1.234e-03. arm={args.arm} '
+            f'would integrate the arm=none trajectory while still recording '
+            f'a Pi. Refusing to run.')
+        print(f'[nn-run] injection guard PASSED: a probe Pi of 1.234e-03 '
+              f'moves solver.operator.source by {_delta:.6e}', flush=True)
 
     def truth_state(idx):
         qh = to_spectral(torch.from_numpy(
