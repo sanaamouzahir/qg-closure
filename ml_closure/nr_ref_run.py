@@ -82,12 +82,16 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument('--member', required=True)
     p.add_argument('--product', default='DNS_LES_s8_specg_jac32_dl15.npz')
-    p.add_argument('--arm', default='none', choices=['none'],
-                   help="wave 1 is 'none' (no closure). A Smagorinsky arm "
-                        "must come from a real implementation in the "
-                        "codebase -- none exists as of 2026-08-06, so no "
-                        "smag choice is offered here rather than inventing "
-                        "a coefficient.")
+    p.add_argument('--arm', default='none', choices=['none', 'smag'],
+                   help="'none' = the no-model reference. 'smag' = the 2D "
+                        "Smagorinsky eddy viscosity (smagorinsky.py) and "
+                        "REQUIRES --cs.")
+    p.add_argument('--cs', type=float, default=None,
+                   help='Smagorinsky C_s. NO DEFAULT ON PURPOSE: a missing '
+                        'C_s raises. The coefficient is a scientific choice '
+                        'and is never supplied by this code.')
+    p.add_argument('--no-smag-dealias', action='store_true',
+                   help='diagnostic: skip the coarse dealias of Pi_smag')
     p.add_argument('--periods', type=float, required=True)
     p.add_argument('--t-floor', type=float, required=True,
                    help='developed-flow floor for this member (measured, '
@@ -132,6 +136,34 @@ def main():
     import metrics as M
     from omegaconf import OmegaConf
 
+    # ---- closure arm ----------------------------------------------------- #
+    # ONE injection path: the rig's existing source hook (the same wrapper
+    # pattern nr_nn_run.py uses), never a second RHS route.
+    smag = None
+    smag_cert = None
+    if args.arm == 'smag':
+        from smagorinsky import Smagorinsky, certify as smag_certify
+        if args.cs is None:
+            raise SystemExit(
+                '[ref] --arm smag REQUIRES --cs. There is no default C_s '
+                'and none will be invented; the coefficient is a '
+                'scientific choice.')
+        d_les = float(np.squeeze(C.z['_delta_les']))
+        scale = float(np.squeeze(C.z['_scale']))
+        dx_c = float(solver.grid.Lx) / N
+        # Delta = delta_les * scale * dx_fine == delta_les * dx_coarse:
+        # the SAME sigma2 leg refilter_specg builds the LES Gaussian from.
+        assert abs(d_les * scale * (float(solver.grid.Lx) / (N * scale))
+                   - d_les * dx_c) < 1e-12
+        smag = Smagorinsky(N, dev, solver.grid.ftype,
+                           solver.derivative.inv_laplacian,
+                           float(solver.grid.Lx), float(solver.grid.Ly),
+                           dx_c, d_les, args.cs)
+        print(f'[ref] Smagorinsky arm: C_s={args.cs:g} delta_les={d_les:g} '
+              f'dx_coarse={dx_c:.6f} Delta={smag.Delta:.6f} '
+              f'(C_s*Delta)^2={smag.cd2:.6e}; Pi dealias='
+              f'{not args.no_smag_dealias}', flush=True)
+
     U_nom = OmegaConf.select(C.cfg, 'qg.bc.inlet_velocity', default=None)
     assert U_nom is not None, (
         'qg.bc.inlet_velocity missing from this member config -- T_shed '
@@ -168,8 +200,9 @@ def main():
 
     # ---- recorders ------------------------------------------------------ #
     n_dump = n_steps // args.save_every + 1
-    F = {k: np.zeros((n_dump, N, N), np.float32)
-         for k in ('omega', 'u', 'v', 'psi')}
+    f_keys = ['omega', 'u', 'v', 'psi'] + (['Pi'] if smag is not None
+                                           else [])
+    F = {k: np.zeros((n_dump, N, N), np.float32) for k in f_keys}
     F_t = np.zeros(n_dump)
     F_U = np.zeros(n_dump)
     F_step = np.zeros(n_dump, np.int64)
@@ -199,6 +232,15 @@ def main():
         p2 = (qh[0].abs() ** 2) * w2_t
         return float(p2.sum()), float((p2 * inv_k2).sum())
 
+    def pi_of(qh):
+        """The injected Smagorinsky source, spectral. Dealiased like a
+        source (L007: the rig's no-mask ruling is JACOBIAN-only; Pi_smag
+        is a nonlinear non-Jacobian product and keeps the coarse mask)."""
+        z = smag(qh)
+        if not args.no_smag_dealias:
+            z = solver.derivative.dealias(z)
+        return z
+
     def dump_fields(i, it, t, qh):
         """Write dump slot i. The caller owns the counter (no nonlocal:
         preflight.py cannot model it and a false FAIL trains us to ignore
@@ -216,6 +258,9 @@ def main():
         F_U[i] = C.U_of(t)
         F_Zv[i] = float(om_[valid_t].pow(2).mean())
         F_Ev[i] = float((u_[valid_t].pow(2) + v_[valid_t].pow(2)).mean())
+        if smag is not None:
+            F['Pi'][i] = to_physical(pi_of(qh))[0].cpu().numpy() \
+                .astype(np.float32)
 
     def write_fields(n_d):
         # NOTE: np.savez APPENDS '.npz' to any path not already ending in
@@ -226,7 +271,8 @@ def main():
                  Z_valid=F_Zv[:n_d], E_valid=F_Ev[:n_d],
                  valid=C.valid, chi_obs=C.chi_obs, chi_sponge=C.chi_sp,
                  save_every=args.save_every, dt=dt, N=N, L=L_dom,
-                 has_Pi=False,
+                 has_Pi=(smag is not None), arm=args.arm,
+                 C_s=(np.nan if smag is None else smag.C_s),
                  velocity_convention=('u, v, psi ROTATIONAL (puv from psi); '
                                       'total streamwise u = u + U_inf'),
                  **{k: v[:n_d] for k, v in F.items()})
@@ -239,6 +285,35 @@ def main():
     om0 = np.asarray(C.om_bar[i0], dtype=np.float64)
     st = C.make_state(om0, t_start)
     st.update_uv()
+
+    if smag is not None:
+        _base = C._base_source
+
+        def src_smag(stt):
+            return _base(stt) + pi_of(stt.qh)
+
+        solver.operator.source = src_smag
+        # STANDING GUARD (the 2026-08-06 lesson: a redeploy once dropped
+        # the wrapper and every closure arm silently integrated the
+        # baseline while still RECORDING a Pi). Prove on the live solver
+        # object that the closure reaches the source.
+        _s0 = _base(st)
+        _s1 = solver.operator.source(st)
+        _pi0 = pi_of(st.qh)
+        _d = float((_s1 - _s0 - _pi0).abs().max())
+        _m = float(_pi0.abs().max())
+        # C_s == 0 is the deliberate NULL CONTROL (must reproduce arm=none
+        # bit-for-bit), so |Pi| > 0 is required only for C_s > 0.
+        assert _d == 0.0, (
+            f'INJECTION NOT WIRED: source-base-Pi residual {_d:.3e}. '
+            f'Refusing to run.')
+        assert (_m > 0.0) if smag.C_s > 0 else (_m == 0.0), (
+            f'|Pi|max {_m:.3e} inconsistent with C_s={smag.C_s:g}')
+        print(f'[ref] smag injection guard PASSED: |Pi|max={_m:.6e}, '
+              f'source-base-Pi residual={_d:.1e}', flush=True)
+        smag_cert = smag_certify(smag, st.qh)
+        print('[ref] smag certify: ' + json.dumps(smag_cert), flush=True)
+
     last_clean = (to_physical(st.qh)[0].cpu().numpy().astype(np.float32),
                   t_start, 0)
     dump_fields(n_d, 0, t_start, st.qh)
@@ -345,7 +420,9 @@ def main():
         n_field_dumps=n_d, n_steps_done=(n_steps if poisoned is None
                                          else poisoned['step']),
         t_start=t_start, t_end=t_end, periods=periods,
-        periods_reduced=reduced, periods_asked=args.periods)
+        periods_reduced=reduced, periods_asked=args.periods,
+        jacobian_dealiased=bool(C.dealias_jac),
+        C_s=(None if smag is None else smag.C_s))
     (out / 'status.json').write_text(json.dumps(status, indent=1))
 
     meta = dict(
@@ -374,8 +451,39 @@ def main():
                            'tripwire only, never a physical diagnostic'),
             field_scalars='Z_valid/E_valid on the rig valid mask'),
         solver=('nr_common.CoarseRollout: dealias(BC+Brinkman_gmask) + J32 '
-                '(unmasked) - U(t)*ikx*qh; every parameter from this '
-                "member's own config.yaml + product"),
+                f'({"DEALIASED" if C.dealias_jac else "unmasked"}) '
+                "- U(t)*ikx*qh; every parameter from this member's own "
+                'config.yaml + product'),
+        jacobian_dealiased=bool(C.dealias_jac),
+        reference_role=(
+            'PRIMARY reference (Sanaa ruling 2026-08-06): the Jacobian '
+            'carries the coarse 2/3 dealias mask. Rationale -- with no Pi '
+            'to cancel it, the UNMASKED j32 leaves the grid scale with no '
+            'sink and coarse enstrophy piles up ~5 decades (measured: '
+            'FPC-const Z_valid 0.92 -> 1.15e5), so an unmasked no-model '
+            'run measures a NUMERICAL artifact rather than the absence of '
+            'a closure, and every closure arm would be credited with '
+            'curing something it never addressed. Band-limiting also '
+            'matches the sgsonly arm, whose total-source Jacobian is the '
+            'band-limited G[J_fine]: the two then differ in the CLOSURE '
+            'only. The unmasked companion run (NR_ref_none/) is KEPT as '
+            'the record of what the ruled convention does with no closure; '
+            'the pair is itself a result.'
+            if C.dealias_jac else
+            'SECONDARY / companion record: the ruled Jacobian-unmasked '
+            'convention with NO closure. Aliasing-unstable (enstrophy '
+            'saturates ~5 decades high within <1 shedding period) and NOT '
+            'the baseline for closure comparisons -- use the dealiased '
+            'primary in NR_ref_none_jacdealias/.'),
+        smagorinsky=(None if smag is None else dict(
+            C_s=smag.C_s, delta_les=smag.delta_les,
+            dx_coarse=smag.dx_coarse, Delta=smag.Delta,
+            cd2=smag.cd2, pi_dealiased=(not args.no_smag_dealias),
+            certify=smag_cert,
+            model=('2D strain-rate Smagorinsky nu_t=(C_s*Delta)^2|S|, '
+                   'Pi=curl(div(2 nu_t S)); Delta from the product\'s own '
+                   '_delta_les*_scale*dx_fine (= 1.5 coarse cells). Leith '
+                   'is the 2D-native alternative and is NOT implemented.'))),
         guard=dict(rule='L018', scalar_every=SCALAR_EVERY,
                    full_check_every=FULL_CHECK,
                    max_steps_to_detection=FULL_CHECK),
@@ -383,7 +491,7 @@ def main():
         metric_version=M.METRIC_VERSION,
         hashes={p: sha256_file(HERE / p) for p in
                 ('nr_ref_run.py', 'nr_common.py', 'jacobian32.py',
-                 'metrics.py', 'refilter_specg.py')})
+                 'metrics.py', 'refilter_specg.py', 'smagorinsky.py')})
     (out / 'meta.json').write_text(json.dumps(meta, indent=1))
     print(f'[ref] DONE gate={status["gate"]} steps={status["n_steps_done"]}'
           f'/{n_steps} dumps={n_d} wall={time.time() - t_wall:.0f}s -> {out}',

@@ -19,13 +19,18 @@ PY=$ROOT/qg-env-piff/bin/python
 : "${TFLOOR:?TFLOOR not set}"
 OUT=${OUT:-NR_ref_none}
 SAVE_EVERY=${SAVE_EVERY:-5000}
+ARM=${ARM:-none}
+# CS is passed through ONLY when set. There is no default C_s here and
+# none is invented: --arm smag without --cs makes the payload exit.
+CSARG=""
+if [ -n "${CS:-}" ]; then CSARG="--cs $CS"; fi
 
-cd "$CODE" && echo "[job] $JOB_ID $(date -Is) MEMBER=$MEMBER PERIODS=$PERIODS TFLOOR=$TFLOOR OUT=$OUT SAVE_EVERY=$SAVE_EVERY"
+cd "$CODE" && echo "[job] $JOB_ID $(date -Is) MEMBER=$MEMBER ARM=$ARM CS=${CS:-unset} PERIODS=$PERIODS TFLOOR=$TFLOOR OUT=$OUT SAVE_EVERY=$SAVE_EVERY NR_DEALIAS_JAC=${NR_DEALIAS_JAC:-0}"
 echo "[job] code_sha=$(cat $CODE/DEPLOY_SHA 2>/dev/null || echo unset)"
-echo "[job] deployed file hashes:" && sha256sum nr_ref_run.py nr_common.py jacobian32.py metrics.py refilter_specg.py nr_ref_job.sh
+echo "[job] deployed file hashes:" && sha256sum nr_ref_run.py nr_common.py jacobian32.py metrics.py refilter_specg.py smagorinsky.py nr_ref_job.sh
 export NR_CODE_SHA=$(cat $CODE/DEPLOY_SHA 2>/dev/null || echo unset)
 $PY -c 'import torch; print("[job] cuda:", torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else "-")'
-$PY nr_ref_run.py --member "$ENS/$MEMBER" --arm none \
+$PY nr_ref_run.py --member "$ENS/$MEMBER" --arm "$ARM" $CSARG \
   --periods "$PERIODS" --t-floor "$TFLOOR" \
   --save-every "$SAVE_EVERY" --out "$OUT"
 echo "[job] done $(date -Is) rc=$?"
