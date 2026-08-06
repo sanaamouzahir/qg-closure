@@ -120,6 +120,13 @@ def parse_args():
                         'the filtered-truth training data never carries) is '
                         'what drives the output inflation. 2 extra CNN '
                         'forwards per sample: short diagnostic runs only.')
+    p.add_argument('--dt-divisor', type=int, default=1,
+                   help='integer refinement of the time step. Divides dt AND '
+                        'multiplies penalty/sponge by the same factor, which '
+                        'is what actually moves the explicit stability '
+                        'margin -- dt alone does not (see nr_common).')
+    p.add_argument('--pi-alpha', type=float, default=1.0,
+                   help='under-relaxation factor on the injected Pi.')
     p.add_argument('--y-clamp', type=float, default=None,
                    help='diagnostic arm: clamp the model STANDARDIZED output '
                         '|y_std| <= this before sigma_loc. Frozen training '
@@ -140,7 +147,8 @@ def main():
     if args.arm == 'nn':
         assert args.ckpt, 'arm=nn needs --ckpt'
 
-    C = CoarseRollout(member, args.product, device=dev, with_U=True)
+    C = CoarseRollout(member, args.product, device=dev, with_U=True,
+                      dt_divisor=args.dt_divisor)
     solver_c, dt, N = C.solver, C.dt, C.N
     import qg.solver.qg as qgmod
     from qg.solver.integrator.imex import AB
@@ -252,7 +260,7 @@ def main():
         z = raw.clone()
         if not args.no_inject_dealias:
             z = solver_c.derivative.dealias(z)
-        z = z * keep_k * args.pi_sign
+        z = z * keep_k * args.pi_sign * args.pi_alpha
         return z, raw
 
     # ---- IC: the stored (new-filter) truth frame ------------------------- #
@@ -767,7 +775,8 @@ def main():
             convention='case 1',
             dealias=(not args.no_inject_dealias),
             k_cut_index=args.k_cut, pi_sign=args.pi_sign,
-            y_clamp=args.y_clamp,
+            y_clamp=args.y_clamp, pi_alpha=args.pi_alpha,
+            dt_divisor=args.dt_divisor,
             note=('NN output dealiased like a source then radial |k| < '
                   'k_cut (MODE INDEX) zeroed, then added inside the '
                   'wrapped source -> rides the AB2 explicit group. The '

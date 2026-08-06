@@ -92,7 +92,27 @@ class CoarseRollout:
     """The certified coarse rollout construction (one instance per run)."""
 
     def __init__(self, member, product='DNS_LES_s8_specg_jac32_dl15.npz',
-                 device='cpu', with_U=True, N=256):
+                 device='cpu', with_U=True, N=256, dt_divisor=1):
+        """dt_divisor D (default 1 = bit-identical legacy path).
+
+        WHY IT ALSO SCALES penalty AND sponge (rollout agent 2026-08-06,
+        verified against the deployed solver source, not assumed):
+        both stiff explicit relaxation terms are parameterised in PER-STEP
+        units, not in physical rate units --
+            bc.Sponge.vorticity_sponge:      _eta = sponge * state.dt
+            obstacle.brinkman_no_slip_penalty: eta = penalty * op.dt
+        so each contributes a per-step damping factor ramp/(sponge) and
+        chi/(penalty) whose product with dt is 1/sponge and 1/penalty --
+        INDEPENDENT OF dt. Halving dt alone therefore does NOT improve the
+        explicit stability margin at all: it doubles sigma_max and leaves
+        sigma_max*dt exactly where it was. (Cape: 1/1.025 = 0.976. FPC:
+        1/1.25 = 0.800. Both match the values the rig prints.)
+        Dividing dt by D **and** multiplying penalty and sponge by D keeps
+        the PHYSICAL rates 1/(penalty*dt) and 1/(sponge*dt) invariant while
+        halving the per-step factor to 1/(D*penalty) -- the operator the
+        coarse run integrates is unchanged, only its time discretisation is
+        refined. That is the convention-preserving fix.
+        """
         member = Path(member)
         self.member = member
         self.product = product
@@ -107,6 +127,31 @@ class CoarseRollout:
             cfg.qg.bc.inlet_table = str(member / 'U_of_t.npz')
         cfg.qg.grid.device = device
         cfg.qg.grid.Nx = cfg.qg.grid.Ny = N
+        self.dt_divisor = int(dt_divisor)
+        assert self.dt_divisor >= 1 and float(dt_divisor) == self.dt_divisor,             f'dt_divisor must be a positive integer, got {dt_divisor}'
+        if self.dt_divisor != 1:
+            D = self.dt_divisor
+            for _k in ('qg.time.dt', 'qg.integrator.dt', 'qg.solver.dt',
+                       'qg.dt'):
+                _v = OmegaConf.select(cfg, _k, default=None)
+                if _v is not None:
+                    OmegaConf.update(cfg, _k, float(_v) / D)
+            _pen = OmegaConf.select(cfg, 'qg.pde.penalty', default=None)
+            _spg = OmegaConf.select(cfg, 'qg.bc.sponge', default=None)
+            if _pen is not None:
+                OmegaConf.update(cfg, 'qg.pde.penalty', float(_pen) * D)
+            if _spg is not None:
+                OmegaConf.update(cfg, 'qg.bc.sponge', float(_spg) * D)
+            print(f'[nr_common] dt_divisor={D}: dt/{D}; penalty '
+                  f'{_pen}->{None if _pen is None else float(_pen) * D}, '
+                  f'sponge {_spg}->'
+                  f'{None if _spg is None else float(_spg) * D} '
+                  f'(physical rates 1/(penalty*dt), 1/(sponge*dt) UNCHANGED; '
+                  f'per-step explicit factors 1/penalty, 1/sponge -> '
+                  f'{None if _pen is None else 1.0 / (float(_pen) * D):.4f}, '
+                  f'{None if _spg is None else 1.0 / (float(_spg) * D):.4f} '
+                  f'-- dt alone would NOT move these, see docstring)',
+                  flush=True)
         from qg.solver.qg import QG
         import qg.solver.qg as qgmod
         from qg.solver.opt.basis import to_physical, to_spectral
