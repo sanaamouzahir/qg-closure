@@ -129,7 +129,10 @@ def parse_args():
                    help="diagnostic: apply the coarse dealias to the J32 "
                         "Jacobian too, i.e. drop the rig's Jacobian-only "
                         "no-mask ruling. Tests whether the unmasked padded "
-                        "Jacobian is what destabilises a coarse run.")
+                        "Jacobian is what destabilises a coarse run. "
+                        "Routed through CoarseRollout(dealias_jac=...) so "
+                        "there is ONE implementation, in nr_common, and the "
+                        "banner in the log proves which convention ran.")
     p.add_argument('--pi-alpha', type=float, default=1.0,
                    help='under-relaxation factor on the injected Pi.')
     p.add_argument('--y-clamp', type=float, default=None,
@@ -153,7 +156,8 @@ def main():
         assert args.ckpt, 'arm=nn needs --ckpt'
 
     C = CoarseRollout(member, args.product, device=dev, with_U=True,
-                      dt_divisor=args.dt_divisor)
+                      dt_divisor=args.dt_divisor,
+                      dealias_jac=(True if args.jac_dealias else None))
     solver_c, dt, N = C.solver, C.dt, C.N
     import qg.solver.qg as qgmod
     from qg.solver.integrator.imex import AB
@@ -244,29 +248,6 @@ def main():
     ab_c = AB(2)
     pih = {'v': None}
     base = C._base_source
-    if args.jac_dealias:
-        # rebuild the source with the Jacobian INSIDE the dealias. The
-        # mean-flow term stays unmasked: it is spectrally diagonal
-        # (-U(t) i k_x qh), so it cannot alias.
-        _op = solver_c.operator
-        _ikx = solver_c.derivative.dx
-
-        def _base_jd(st):
-            s_ = sum(f(_op, st) for f in _op.patch_list[:-1]) + C.j32(st.qh)
-            out = solver_c.derivative.dealias(s_)
-            if C.with_U:
-                out = out - C.U_of(st.t) * (_ikx * st.qh)
-            return out
-        base = _base_jd
-        print('[nn-run] --jac-dealias: source = dealias(BC + Brinkman + J32)'
-              ' - U(t) ikx qh  (Jacobian-only no-mask ruling DROPPED for '
-              'this diagnostic run)', flush=True)
-
-    def src_inject(st):
-        s = base(st)
-        return s if pih['v'] is None else s + pih['v']
-    solver_c.operator.source = src_inject
-
     iy = np.fft.fftfreq(N) * N
     ix = np.fft.rfftfreq(N) * N
     km_idx = np.sqrt(iy[:, None] ** 2 + ix[None, :] ** 2)
@@ -804,7 +785,7 @@ def main():
                   'wrapped source -> rides the AB2 explicit group. The '
                   'rig no-mask rule is Jacobian-only (L007).'),
             k_dealias_idx=k_dealias_idx,
-            jacobian_dealiased=bool(args.jac_dealias)),
+            jacobian_dealiased=bool(C.dealias_jac)),
         forcing_manifest=(forcing.manifest() if forcing else None),
         Pi_convention=dict(
             arm=('model Pi through closure_forcing.ClosureForcing '

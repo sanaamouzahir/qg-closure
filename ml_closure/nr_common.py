@@ -25,6 +25,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+import os
 import numpy as np
 import torch
 
@@ -92,7 +93,8 @@ class CoarseRollout:
     """The certified coarse rollout construction (one instance per run)."""
 
     def __init__(self, member, product='DNS_LES_s8_specg_jac32_dl15.npz',
-                 device='cpu', with_U=True, N=256, dt_divisor=1):
+                 device='cpu', with_U=True, N=256, dt_divisor=1,
+                 dealias_jac=None):
         """dt_divisor D (default 1 = bit-identical legacy path).
 
         WHY IT ALSO SCALES penalty AND sponge (rollout agent 2026-08-06,
@@ -255,15 +257,32 @@ class CoarseRollout:
             return float(np.interp(float(t), self.t_tab, self.U_tab))
         self.U_of = _U_of
 
+        # DIAGNOSTIC (2026-08-06): optionally dealias the J32 output with
+        # the solver's own coarse mask. Default OFF = the ruled jac32
+        # no-mask convention, bit-identical to before. Enabled by env
+        # NR_DEALIAS_JAC=1 as the controlled test of whether the blowup
+        # is the un-dealiased Jacobian retaining high-k energy (cape
+        # diverges at ~1.5/t with NO model and with the EXACT target
+        # alike, so it is a scheme property, not a closure failure).
+        # kwarg wins when given, else the env var (coordinator's hook);
+        # ONE mechanism, in the one place the coarse source is built.
+        self.dealias_jac = (bool(dealias_jac) if dealias_jac is not None
+                            else bool(int(os.environ.get(
+                                'NR_DEALIAS_JAC', '0'))))
+
         def _source(st):
             s = sum(f(op, st) for f in op.patch_list[:-1])
-            out = solver.derivative.dealias(s) + self.j32(st.qh)
+            _j = self.j32(st.qh)
+            if self.dealias_jac:
+                _j = solver.derivative.dealias(_j)
+            out = solver.derivative.dealias(s) + _j
             if self.with_U:
                 out = out - _U_of(st.t) * (ikx * st.qh)
             return out
         self._base_source = _source
         solver.operator.source = _source
-        print(f'[nr_common] source = dealias(BC+Brinkman) + J32(unmasked)'
+        print(f'[nr_common] source = dealias(BC+Brinkman) + J32'
+              f'{"(DEALIASED-diag)" if self.dealias_jac else "(unmasked)"}'
               f'{" - U(t)*ikx*qh (mean-adv RESTORED)" if with_U else ""}; '
               f'chi := stored G[chi_fine] (gmask); dt={dt:g} N={N}',
               flush=True)
