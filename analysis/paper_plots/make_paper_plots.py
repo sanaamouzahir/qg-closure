@@ -1,0 +1,130 @@
+"""make_paper_plots.py -- render the whole paper evaluation suite.
+
+Run FROM this directory (flat sibling imports, repo rule 2).
+
+    # Phase 1: conventions demo on synthetic fields
+    python make_paper_plots.py --mock --out "C:/Users/mouza/Downloads/Plots_for_paper"
+
+    # Phase 2: the same code on a real run
+    python make_paper_plots.py \
+        --arm raw=/path/e4_fpc_const_raw \
+        --arm none=/path/e4_fpc_const_none \
+        --arm twin=/path/e4_twin_fpc_const \
+        --arm twin_coarse=/path/e4_coarse_twin_fpc_const \
+        --mask /path/valid_region_fpc_const.npz \
+        --ref-arm raw --label "e4 FPC-const true-closure (raw)" \
+        --out "C:/Users/mouza/Downloads/Plots_for_paper_true_closure_injected"
+
+Every figure is produced by the SAME function in both modes; the only
+difference is where the Case comes from.  That is the point of the mock: it
+certifies the code path that later renders results.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import sys
+import traceback
+from pathlib import Path
+
+import pp_style as S
+import pp_data as D
+import pp_apriori as A
+import pp_posteriori as B
+import pp_timeresolved as C
+import pp_practicality as P
+
+SUITE = [
+    ('3.1 bullet 1  closure-term profiles at wake stations', A.fig_A1),
+    ('3.1 bullet 2  SGS dissipation + backscatter profiles', A.fig_A2),
+    ('3.1 bullet 3  shear-layer sign diagnostic', A.fig_A3),
+    ('3.1 bullet 4  a-priori correlation table', A.fig_A4),
+    ('3.1 bullet 5  predicted-vs-true 1:1 scatter', A.fig_A5),
+    ('3.1 bullet 6  transfer spectra T_Z, T_E + lobe ratios', A.fig_A6),
+    ('3.1 bullet 7  robustness to input noise', A.fig_A7),
+    ('3.1 bullet 8  overfitting check', A.fig_A8),
+    ('3.2 bullet 1  master statistics table', B.fig_B1),
+    ('3.2 bullet 2  mean streamwise-velocity profiles', B.fig_B2),
+    ('3.2 bullet 3  rms velocity fluctuation profiles', B.fig_B3),
+    ('3.2 bullet 4  resolved Reynolds-stress profiles', B.fig_B4),
+    ('3.2 bullet 5  1:1 scatter of time-averaged fields', B.fig_B5),
+    ('3.2 bullet 6  l1-error maps + integrated error', B.fig_B6),
+    ('3.2 bullet 7  energy and enstrophy spectra', B.fig_B7),
+    ('3.2 bullet 8  a-posteriori SGS-term consistency', B.fig_B8),
+    ('3.2 bullet 9  instantaneous vorticity contours', B.fig_B9),
+    ('3.2 bullet 10 grid-resolution study', B.fig_B10),
+    ('3.2 bullet 11 stability / clipping / band report', B.fig_B11),
+    ('3.3 bullet 1  normalised L2(t) + twin overlay', C.fig_C1),
+    ('3.3 bullet 2  single-probe time series', C.fig_C2),
+    ('3.3 bullet 3  corr(t) full-band / banded / anomaly', C.fig_C3),
+    ('3.3 bullet 4  C_D(t), C_L(t), Strouhal', C.fig_C4),
+    ('3.3 bullet 5  pre-registered expectation register', C.fig_C5),
+    ('3.4 bullet 1  cost table', P.fig_D1),
+    ('3.4 bullet 3  generalisation protocol matrix', P.fig_D2),
+]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--mock', action='store_true',
+                    help='render the suite on synthetic fields')
+    ap.add_argument('--mock-n', type=int, default=256)
+    ap.add_argument('--arm', action='append', default=[],
+                    metavar='NAME=DIR',
+                    help='repeatable: arm name = run directory')
+    ap.add_argument('--mask', default=None,
+                    help='npz with the PRODUCTION valid/region masks')
+    ap.add_argument('--ref-arm', default='raw')
+    ap.add_argument('--label', default='')
+    ap.add_argument('--L-dom', type=float, default=None,
+                    help='domain size; default 8*pi')
+    ap.add_argument('--out', required=True)
+    args = ap.parse_args(argv)
+
+    S.apply_style()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    if args.mock:
+        case = D.make_mock_case(N=args.mock_n)
+    else:
+        if not args.arm:
+            ap.error('give --mock or at least one --arm NAME=DIR')
+        dirs = {}
+        for spec in args.arm:
+            if '=' not in spec:
+                ap.error(f'--arm expects NAME=DIR, got {spec!r}')
+            k, v = spec.split('=', 1)
+            dirs[k.strip()] = v.strip()
+        kw = {}
+        if args.L_dom:
+            kw['L_dom'] = args.L_dom
+        case = D.load_case(dirs, mask_npz=args.mask, label=args.label,
+                           ref_arm=args.ref_arm, **kw)
+
+    print(f'[paper_plots] case: {case.label}  mock={case.mock}  '
+          f'N={case.Nc}  arms={list(case.arms)}')
+    for k, v in case.consistency.items():
+        print(f'[consistency] {k}: {v}')
+
+    manifest = []
+    for item, fn in SUITE:
+        try:
+            p = fn(case, out)
+            manifest.append((item, fn.__name__,
+                             Path(p).name if p else '(skipped)', 'ok'))
+        except Exception as exc:                      # noqa: BLE001
+            traceback.print_exc()
+            manifest.append((item, fn.__name__, '', f'FAILED: {exc}'))
+    with open(out / '_manifest.csv', 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['protocol item', 'function', 'figure', 'status'])
+        w.writerows(manifest)
+    nbad = sum(1 for r in manifest if r[3] != 'ok')
+    print(f'[paper_plots] {len(manifest) - nbad}/{len(manifest)} figures '
+          f'written to {out}')
+    return 1 if nbad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

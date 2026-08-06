@@ -336,19 +336,43 @@ def main():
     fig.savefig(out / 'profiles_slices.png', dpi=140)
     plt.close(fig)
 
-    # ---- momentum-deficit C_D cross-check (control volume, mean wake) -----
-    ixw = int(round((x_c + edir * args.wake_station_D * D) / dx - 0.5)) % Nc
+    # ---- wake momentum indicator (NOT a C_D -- see THE C_D RULING in
+    # analysis/paper_plots/pp_posteriori.py, resolved 2026-08-05).
+    # The adopted drag is the Brinkman integral above. This block used to
+    # print a single station and call it "momentum-deficit C_D", which
+    # invited the reader to treat a 71%-discrepant number as a rival
+    # estimate. It is not one: the omega-psi formulation has no pressure
+    # field, so the control-volume balance cannot be closed here, and the
+    # sweep below shows directly that it is not closed -- a station-
+    # independent answer is the signature of a valid CV, and this varies
+    # by ~2.5x with no plateau. Printed as a sweep so the scatter, which
+    # IS the finding, cannot be mistaken for a measurement.
+    # The Reynolds normal-stress term (Antonia & Rajagopalan 1990) is
+    # included: s_u2/s_v2 were stored all along and the old expression
+    # ignored them. Material (0.517 -> 0.604 at x/D = 8), not sufficient.
     lines.append(f'flow dir {"+x" if edir > 0 else "-x"}; measured U_inf '
                  f'(signed, upstream truth) = {U_inf:.4f}')
-    lines.append(f'momentum-deficit C_D at downstream x/D='
-                 f'{args.wake_station_D:g} (|y-y_c|<=3D, ratio to signed '
-                 f'U_inf):')
+    lines.append('wake momentum indicator (NOT C_D; adopted drag is the '
+                 'Brinkman integral) -- station sweep, |y-y_c|<=3D:')
+    _stations = (2., 3., 4., 5., 6., float(args.wake_station_D), 10., 12.)
+    lines.append('  src     ' + ''.join(f'x/D={s:<5.0f}' for s in _stations))
     for src in ('truth',) + arm_names:
         zsrc = Z['raw'] if src == 'truth' else Z[src]
-        ub = (zsrc[f'{src}_s_u'] if src == 'truth'
-              else zsrc['arm_s_u'])[band3, ixw] / U_inf
-        cd_md = float(2.0 / D * np.sum(ub * (1.0 - ub)) * dy)
-        lines.append(f'  {src:<7}{cd_md:>8.3f}')
+        pre = src if src == 'truth' else 'arm'
+        mu_u = zsrc[f'{pre}_s_u']
+        uu = zsrc[f'{pre}_s_u2'] - mu_u ** 2
+        vv = zsrc[f'{pre}_s_v2'] - zsrc[f'{pre}_s_v'] ** 2
+        cells = []
+        for s in _stations:
+            ii = int(round((x_c + edir * s * D) / dx - 0.5)) % Nc
+            ub = mu_u[band3, ii] / U_inf
+            val = float(np.sum(ub * (1.0 - ub)) * dy)
+            val += float(np.sum((vv[band3, ii] - uu[band3, ii])
+                                / U_inf ** 2) * dy)
+            cells.append(2.0 / D * val)
+        arr = np.array(cells)
+        lines.append(f'  {src:<7}' + ''.join(f'{c:>9.3f}' for c in cells)
+                     + f'   spread={np.nanmax(arr) - np.nanmin(arr):.3f}')
     lines.append('C_p: deferred -- needs a pressure-Poisson solve in the '
                  'omega-psi formulation')
     body = '\n'.join(lines)
