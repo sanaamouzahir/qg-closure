@@ -101,8 +101,13 @@ def main():
     st_c = C.make_state(to_physical(qc0)[0].cpu().numpy(), t_start)
     st_c.qh = qc0.clone(); st_c.update_uv()
 
-    # fine chi + fine areas for physical forces (S25/S26)
-    zfr = np.load(member / 'DNS_FR.npz')
+    # fine chi + fine areas for physical forces (S25/S26); the 7GB
+    # DNS_FR.npz lives on mseas only -- the extracted fine_chi_obs.npz
+    # (same array, sha-stamped) is the ORCD-side source
+    chi_src = member / 'fine_chi_obs.npz'
+    if not chi_src.exists():
+        chi_src = member / 'DNS_FR.npz'
+    zfr = np.load(chi_src)
     chi_f = torch.from_numpy(
         np.asarray(zfr['chi_obs'], np.float64).squeeze()).to(dev)
     dA_f = (float(solver_f.grid.Lx) / Nf) ** 2
