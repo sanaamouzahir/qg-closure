@@ -107,6 +107,42 @@ body edge and *change the wake it sheds*, which would show up as a **drift in
 the cost of long-horizon fidelity, and that should be reported rather than
 averaged away.
 
+## TARGETING VERIFIED — measured before the run started
+
+Rather than wait for the queue, the rig was built twice on the **same stored
+state** (FPC-const, t = 45.0900, frame 166, CPU, one `source()` call each) with
+the flag off and on. This verifies the *instrument*, not the experiment.
+
+| term | norm | status |
+|---|---|---|
+| bc + sponge patch | 2.274242e+00 | **UNTOUCHED** |
+| Brinkman patch, RAW | 1.985169e+02 | — |
+| Brinkman patch, ROLLED | 1.952671e+02 | ratio **0.983629** |
+| Brinkman removed | 3.046314e+01 | **15.35% of the term** |
+| J32 | 3.114928e+00 | **UNTOUCHED** |
+| U-advection | 4.079998e+00 | **UNTOUCHED** |
+| total source, flag OFF | 1.966660e+02 | — |
+| total source, flag ON | 1.951503e+02 | Δ = 15.68 = **7.97% of the source** |
+
+**Decisive check.** The difference between the two sources equals
+`dealias(brinkman_rolled − brinkman_raw)` to a relative residual of
+**2.700e-16**. So the rolloff moved the Brinkman channel and nothing else —
+measured, not asserted.
+
+Rolloff shape actually applied: rho = 1.000 at 0.50 Nyq, 0.99527 at 0.78,
+0.90020 at 0.85, 0.023738 at 0.94, 1.53e-13 at 1.00.
+
+**A measurement worth keeping.** The rolloff only bites above ~0.9 Nyquist,
+yet it removes **15.35%** of the Brinkman term's norm. The penalization source
+therefore carries ~15% of its energy in the top decade of the spectrum — which
+is precisely the grid-scale content the 512 study identified as folding into
+the resolved band. The instrument is aimed at a channel that demonstrably
+exists.
+
+*Norm convention:* these are spectral L2 norms of the rfft half-spectrum, not
+the full-frame physical r.m.s. quoted by the 512 study (Brinkman 277.1). The
+two are different reductions of the same field and should not be equated.
+
 ## Verification the log must show (startup, before step 1)
 
 `[houli-brink] TARGETING CHECK at first source() call:` printing
