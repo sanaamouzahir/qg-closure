@@ -158,7 +158,15 @@ exactly what the 512 grid changes.
 
 | arm | job id | out dir |
 |---|---|---|
-| product build | — | `NR512_pad/` |
-| A unmasked | *(pending)* | `NR512_A_unmasked/` |
-| B mask256 | *(pending)* | `NR512_B_mask256/` |
-| twin (as A) | *(pending)* | `NR512_twin_unmasked/` |
+| step-1 probe | **1843417** (`nr512probe2`, ib.q) | `NR512_probe/` |
+| product build | **1843428** (`n512prod`, ib.q, exit 0, 36 s) | `NR512_pad/` |
+| A unmasked | **1843429** (`n512A`, ibgpu.q) | `NR512_A_unmasked/` |
+| B mask256 | **1843430** (`n512B`, ibgpu.q) | `NR512_B_mask256/` |
+| twin (as A) | **1843431** (`n512tw`, ibgpu.q) | `NR512_twin_unmasked/` |
+
+Deployed payload `nr512_arm.py` sha256
+`eb05eba539815ae3dc0e71e8f4836a0661655999c601b6ec4703f4eee6b0d2b7`,
+`NR512_SHA = eb4d7db888feac71820ce04658513d5b609207a0` (this file's commit).
+Padded 512 product round-trip **1.119e-09** over 444 frames.
+All three arms were PENDING when §1–§5 were committed; §6 is the only text
+added after submission.
