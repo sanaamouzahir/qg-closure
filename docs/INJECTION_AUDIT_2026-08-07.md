@@ -11,6 +11,18 @@ Read-only on both clusters. No run was started, stopped or re-run.
 `FPCape-const/NR_SGSBRINK_11P` and `FPSub-sail_3900/NR_SGSBRINK_8P` were
 RUNNING throughout and were not touched.
 
+> **RULINGS RECEIVED AND ACTIONED (Sanaa, 2026-08-07)** — see §11 for the
+> disposition of each.
+> 1. The ×100 magnitude gate is mis-specified → **re-specified as a
+>    PROVENANCE test**, threshold unchanged. Done, 16-case test passing.
+> 2. Commit the deployed code to the branch, do not push → **done**, commit
+>    `a0722b1`, not pushed, not merged.
+> 3. Input mask: change nothing → **nothing changed**; the three options are
+>    in §9 for Sanaa.
+> 4. Population: model assessment on the TRAINING mask; arm-state-vs-truth
+>    may use the rig mask but must NAME it. CONVENTIONS §2 amendment is the
+>    convention-sweep agent's, not mine — **I did not touch CONVENTIONS.md**.
+
 ---
 
 ## 0. Headlines
@@ -46,14 +58,34 @@ I initially inferred "pre-fix" from that number; the launch timestamp
 meta key settle it the other way. The ×100 gate must be read as
 withhold-and-ask, not as a verdict of corruption. §5, §6.
 
-**H5 — The case-1 injection conditioning DESTROYS the D2 valid-masking.**
-`ClosureForcing` zeroes Pi outside the training-valid mask in physical space
-(verified: `max|Pi_raw|` outside = **8.9e-14**), and then `condition_pi()`
-applies a spectral dealias and a radial `k<5` cut, which are non-local. The
-field actually added to the RHS has `max|Pi_inj|` outside the training-valid
-mask = **71.45**, rms outside = **0.96** — against an in-mask truth-Pi rms of
-0.97. **The injected closure is as large outside the mask as the true closure
-is inside it.** §4 arm 4, §6.
+**H5 — THE HEADLINE FINDING (Sanaa promotion 2026-08-07). The case-1
+injection conditioning DESTROYS the D2 valid-masking.** `ClosureForcing`
+zeroes Pi outside the training-valid mask in physical space — verified,
+`max|Pi_raw|` outside = **8.9e-14** — and then `condition_pi()` applies a
+spectral dealias and a radial `k<5` cut. Both are non-local, so they smear
+that physical-space zero back across the whole frame. The field actually
+added to the RHS is **not masked at all**.
+
+**Both denominators, both sampled frames, stated together — they are two true
+statements about the same number, not a contradiction:**
+
+| | frame 3, t = 45.90 | frame 33, t = 54.00 |
+|---|---|---|
+| `rms(Pi_inj)` outside train-valid | **0.960** | **1.085** |
+| `max|Pi_inj|` outside train-valid | **71.45** | **46.84** |
+| `rms(Pi_truth)` INSIDE train-valid | 0.969 | 1.089 |
+| → leak **vs the true closure inside** | **99%** | **100%** |
+| `rms(Pi_inj)` INSIDE train-valid | 13.50 | 19.65 |
+| → leak **vs the arm's own injection** | **7.1%** | **5.5%** |
+| `max|Pi_raw|` outside (D2 as intended) | 8.9e-14 | 1.0e-13 |
+
+Read it as: **the injected closure OUTSIDE the region the model was trained
+on is as large as the true closure INSIDE it** (99–100% of it), while being
+only 5.5–7.1% of the arm's own in-mask injection. The second number is small
+precisely *because* the in-mask injection is itself ~20× over-predicted
+(19.65 against a true 1.089) — the same off-manifold amplitude inflation
+reported in §4 arm 4. Quoting either ratio alone misleads; quote both.
+§4 arm 4, §6.
 
 **H6 — No completed post-fix lockstep NN arm exists.** All three post-fix
 `hybrid` runs died: `NR_HYBRID_20P` non-finite at step 21612, `NR_HYBRID_8P`
@@ -876,3 +908,117 @@ its launch timestamp and its post-fix meta keys. The reconciliation is H4 —
 the ratio is not a discriminator when the Brinkman commutator dominates — and
 it is why that gate needed its docstring corrected rather than its threshold
 moved.
+
+---
+
+## 11. DISPOSITION OF THE 2026-08-07 RULINGS
+
+### Ruling 1 — the x100 gate re-specified as a PROVENANCE test
+
+`analysis/paper_plots/pp_rarm.py::_arm_pi_integrity` now asks *"does the
+recorded model-side Pi equal the INJECTED quantity?"* instead of *"is it
+big?"*. **Threshold unchanged at 100.** Two legs:
+
+**(a) Provenance.** Passes if `recorder_version` is in
+`RECORDERS_STORE_INJECTED` = {`nr_perfect_v4_injrec`, `nr_nn_v2_fieldrec`},
+or if the run's own `meta['Pi_convention']['arm_is_injected_field']` is true.
+**Fails closed** — every pre-fix run lacks both, so absence is evidence.
+`RECORDER_FIX_WINDOW` records the 2026-08-06 22:44:05 -> 2026-08-07 00:17:09
+EDT boundary as the documented classifier for runs that predate the field.
+
+**(b) An empirical identity, chosen per ARM CLASS** — this is the part the
+magnitude test got wrong:
+
+| arm class | members | empirical check | magnitude test? |
+|---|---|---|---|
+| no-injection | `none`, `nosource` | `rms(arm Pi)` must be **exactly 0** | no |
+| `sgs_brink` | `sgs_brink` | producer's own cross-boundary split identity `brink_split.max_rel_residual < 1e-9` | no |
+| closure-comparable | `nn`, `nnonly`, `sgsonly`, `sgsonly_chain` | rms ratio vs `Pi_truth` < 100 | **yes** |
+| source-convention | `exact`, `cert`, `commut`, `nosgs`, `hybrid`, `p_minus_sgs`, `p_swap_nn`, `sgs_brink` | provenance only | **no** |
+
+The `sgs_brink` identity leg is L008-compliant: fine-side and coarse-side
+patches are evaluated independently, so it is a real cross-boundary check and
+not `f(x)==f(x)`.
+
+**What the gate CANNOT do, stated in its own docstring so nobody assumes it
+did.** A full recompute of an injected expression such as
+`Pi_jac = Jbar - j32(qbar)` needs the fine twin, which no run directory
+stores. That check belongs to an audit probe against a live rig, not to the
+plotting loader. The gate verifies provenance plus the identities its inputs
+can actually support.
+
+**Machine check installed** (retro rule — L010 has now recurred):
+`analysis/paper_plots/tests_arm_pi_gate.py`, 16 cases drawn from the real
+runs and their independently-established classification. **16/16 pass.** The
+decisive rows:
+
+| case | gate | expected |
+|---|---|---|
+| `NR_SGSBRINK_20P` post-fix, ratio 225.6 | **PASS** | PASS |
+| same run with a loose split identity (5.8e-2) | FAIL | FAIL |
+| `NR_perfect_long` pre-fix recorder | FAIL (provenance) | FAIL |
+| `NR_E_NOSOURCE` pre-fix, arm Pi 5556 | FAIL | FAIL |
+| post-fix `nosource`, arm Pi exactly 0 | PASS | PASS |
+| post-fix `sgsonly`, ratio 4450 | FAIL (magnitude applies) | FAIL |
+| post-fix `sgsonly`, ratio 0.58 (real `Pi_jac`) | PASS | PASS |
+| post-fix `hybrid`, ratio 1.58e4 | PASS (no magnitude test) | PASS |
+| mseas `NR_ref_nn_houli`, ratio 16.9 | PASS | PASS |
+
+`pp_apriori._require_arm_pi` now names the **right remedy per failure mode**:
+a provenance failure asks for a re-run on the current rig; an identity
+failure says plainly that the recording is fine and the *arm* is what failed
+(L014 — the wrong remedy sends the reader to the wrong fix).
+
+**Status: complete and passing in the working tree, deliberately NOT
+committed.** `pp_rarm.py` and `pp_apriori.py` carry another agent's
+concurrent uncommitted work (+320 and +133 lines); committing them would
+entangle it with Sanaa's review of commit `a0722b1`. Needs sequencing with
+that agent.
+
+### Ruling 2 — deployed code committed to the branch, not pushed
+
+Commit **`a0722b1`**, branch `exp/sgs-closure`, **not pushed, not merged**.
+Four files, nothing else swept in: `ml_closure/nr_perfect_run.py` (738 ->
+1160 lines), `ml_closure/closure_forcing.py`, this document, and the new gate
+test. Provenance byte-hashes per host are enumerated in the commit message.
+The executable injection path is byte-identical to the deployed ORCD file
+(`788bcb47…`); the only deltas are the three metadata/L014 fixes, confirmed
+by a unified diff showing exactly three hunks, all inside the meta dict.
+
+**Still unreconciled and needing a decision:** `ml_closure/nr_nn_run.py` has
+**three** vintages — repo 971 / mseas 1004 / ORCD 882 lines. The two hosts run
+*different* files, so it cannot be fixed by copying one in; it needs a merge
+decision, not a restore.
+
+### Ruling 3 — input mask unchanged
+
+Nothing in the deployed input path was touched. §9 carries the finding and
+the three options. Restating the two halves plainly, because they have
+different answers:
+
+* **OUTPUT / assessment side: Sanaa's requirement is ALREADY SATISFIED** —
+  D2 zeroes the prediction outside the training-valid mask, and the a-priori
+  Pi metrics are computed on that mask as primary. (With the H5 caveat: the
+  *injected* field is no longer masked after conditioning.)
+* **INPUT side: a genuine conflict with her own earlier ruling, not an
+  oversight.** Training feeds raw unmasked full-frame inputs by design;
+  v4-NR sets `upstream_reconstruct_inputs: false` on her item-1 ruling
+  (*"I don't want re-imposed v=0/omega=0 anywhere"*). Enforcing the input
+  half would blank 47.9% of the frame at inference that the network never
+  saw blanked — breaking training/deployment parity rather than restoring
+  it.
+
+### Ruling 4 — population
+
+Decided: **model assessment uses the TRAINING mask** (`RunData.valid`,
+34,136 px on FPC-const); **arm-state-vs-truth-state comparisons may use the
+rig mask but must NAME it**. Current state against that ruling is tabulated
+in §9 — the a-priori Pi metrics already comply; the state and spectral
+accumulators use the rig mask and do name it in `meta['population']`, so they
+comply with the second clause.
+
+**CONVENTIONS §2 is NOT amended by me.** Its formula is the rig mask while
+its label says "training mask"; the amendment (naming both, with pixel
+counts) belongs to the convention-sweep agent. The numbers it needs:
+rig **58,433** px, training **34,136** px, difference **24,297** px, and
+training ⊂ rig strictly (0 px in training \ rig).
