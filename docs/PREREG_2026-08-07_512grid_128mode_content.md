@@ -1,0 +1,164 @@
+# PRE-REGISTRATION — 512-grid coarse arms with 128-mode content (A, B, twin)
+
+Registered **2026-08-07**, before any 512 arm produced a frame. Written and
+committed BEFORE submission; job ids appended in §6 at submit time, nothing
+else edited. Live jobs (mseas `twf_cape` 1843199, `twf_sub` 1843200) were not
+touched.
+
+Payload `ml_closure/nr512_arm.py`, job `ml_closure/nr512_arm_job.sh`,
+step-1 probe `ml_closure/nr512_probe.py` (mseas job **1843417**, artifact
+`<DNS root>/FPC-const/NR512_probe/nr512_probe.json`). `code_sha` is the
+sha256 of the deployed payload, never a job name.
+
+---
+
+## 1. What is being run, and what it actually is
+
+The coarse solver runs on **512²** with its resolved content projected every
+step onto **P₁₂₇ = {|kx| ≤ 127 and |ky| ≤ 127}** — the same mode set the 256²
+arm carries. The extra grid is spectral headroom, not new physics.
+
+| arm | grid | BC+Brinkman treatment | what it isolates |
+|---|---|---|---|
+| **A** `NR512_A_unmasked` | 512, P₁₂₇ | the 512 grid's own coarse dealias only — radial 240.4, **inert** on the box (corner 179.6) | Sanaa's spec literally; carries the L007 repeal |
+| **B** `NR512_B_mask256` | 512, P₁₂₇ | additionally the 256 arm's **own** coarse dealias mask, ported mode-for-mode | the 3.6% of genuine alias-freedom, L007 preserved |
+| **C** `NR_ref_none_jacdealias` | 256 | existing, ruled **primary** reference | baseline |
+| **twin** `NR512_twin_*` | 512, P₁₂₇ | as A | the σ_coarse analogue |
+
+**A − B is the experiment.** Everything else is control.
+
+**This is a penalization-discretization decomposition, not an
+aliasing-vs-chaos one.** Step-1 measured, at t = 45.09 on the real state:
+
+* **J32 is grid-invariant to 2.2e-15.** `jacobian32.py` already pads to
+  `M = 3N/2 = 384` at N = 256, so |k| ≤ 127 products are **already exactly
+  alias-free at 256**. The 512 grid changes **no turbulence term whatsoever**.
+* The Brinkman penalization **dominates the RHS by ~60×** (full-frame rms:
+  Brinkman 277.1, U-advection 5.77, J32 4.40, sponge 3.19, total 276.9).
+  That is the only knob 512 touches.
+* Its change is **14.1%** of the total RHS, decomposing with identity
+  residual **2.4e-18** into **7.1%** true aliasing of the `chi·u` product
+  (**3.6%** of it inside the modes the coarse dealias keeps, i.e. the part
+  that reaches the state) and **13.4%** the coarse dealias no longer being
+  applied to that term.
+
+## 2. Two corrections to the record
+
+Both are the coordinator's, stated at their request so the correction is on
+the record and not only in a head.
+
+**(i) The stated rationale for 512 does not survive.** "512 exceeds the 3/2
+rule's 384, so products become exactly alias-free" was accepted as a benefit
+without checking whether 256 already had the property. It did — the coarse
+Jacobian has been exactly alias-free since `jacobian32.py` was written, and
+gate G3 above settles it at 2.2e-15.
+
+**(ii) A chaos rate was quoted to explain a model-error divergence.** The
+claim "~82% of the arm's decorrelation is intrinsic chaos" was reasoned from
+`sigma_intrinsic = 0.575` against `sigma_coarse = 0.705`. **Those are
+twin-pair perturbation-growth slopes** — two runs of the *same* system
+diverging from *each other*, fitted on `E(t)` over `[2.5, t(E>0.1)]`. The
+arm-vs-truth decorrelation is a different object and never enters that
+window (corr is already 0.578 at t+1.35). `PAPER_NUMBERS.md` says so
+explicitly: *"the no-model arm's fast divergence from truth is NOT chaos …
+it is the O(1) magnitude of the omitted SGS term."* The two numbers are not
+commensurable and no fraction-of-intrinsic may be formed from them. This is
+why the twin pair is run **as its own arm** rather than read off A.
+
+## 3. The prediction (registered; supersedes the coordinator's)
+
+**Superseded prediction (coordinator's, withdrawn):** *the 512 no-closure arm
+decorrelates at a rate between 0.575 and 0.705 per t, closer to 0.575 —
+materially slower than the 256 baseline.* **Reason for withdrawal:** it
+requires aliasing to be a dominant term in the arm's divergence; G3 shows the
+Jacobian has none at 256, and §4 shows the metric is insensitive to precisely
+what 512 changes. It also mixes the two quantities of §2(ii).
+
+**P1 — arm-vs-truth (the primary).** Arms A and B track the 256 primary
+reference `NR_ref_none_jacdealias` to **within ±0.05 in `corr` at every
+truth-paired rung out to 3 T_shed** (rungs t−t₀ = 0.27 … 3.24).
+**Falsified if** either arm improves `corr` by **> 0.05 at ≥ 3 consecutive
+rungs**.
+
+**P2 — decorrelation rate.** The 512 twin σ lands **inside the existing
+coarse rung scatter, 0.633–0.769** (`PAPER_NUMBERS.md` §1), fitted the same
+way (`nr_decorr_analysis.fit_slope`: log-linear on `E(t)` over
+`[2.5, t(E>0.1)]`, per rung, saturated rungs excluded).
+**Falsified if** σ_512 **< 0.63**.
+
+**P3 — attribution (the sharp one).** Any difference that does appear is
+carried by **A − B**, i.e. by the **13.4% L007 repeal**, not by the 3.6% of
+real alias-freedom. Concretely: `|corr_A − corr_B|` exceeds
+`|corr_B − corr_C|` at the majority of rungs out to 3 T_shed.
+**Falsified if** B departs from C by more than A departs from B — which
+would mean alias-freedom in the penalization matters more than the mask
+convention, and would be a finding about our discretization worth writing up
+on its own.
+
+**Stated in advance so it cannot be claimed as a surprise:** A and B *may*
+differ from each other and from C by more than round-off. A 14.1% change to
+the term that is 60× the rest of the RHS is not obviously negligible. P1/P2
+predict it does not move the *decorrelation*; they do not predict the arms
+are identical.
+
+## 4. Prior evidence the predictions rest on
+
+Three existing no-closure arms differ **only** in grid-scale numerics — one
+of them (`NR_ref_none`, unmasked J32) diverges to `om_rms` 323 against
+truth's 1.4, so the span of treatments is far wider than 256→512:
+
+| t−t₀ | `NR_ref_none` | `+Hou-Li` | `+jac-dealias` (**C**) | Smagorinsky 0.15 |
+|---|---|---|---|---|
+| 0.27 | 0.767 | 0.769 | 0.766 | 0.796 |
+| 0.81 | 0.679 | 0.714 | 0.686 | 0.755 |
+| 1.35 | 0.578 | 0.612 | 0.584 | 0.684 |
+| 2.70 | 0.440 | 0.491 | 0.440 | 0.566 |
+
+Spread across grid-scale treatments **≤ 0.05**; a real SGS term moves it
+**0.10**. The metric is not insensitive in general — it is insensitive to
+exactly what the 512 grid changes.
+
+## 5. Conventions and guards fixed in advance
+
+* **Population (§2).** `progress.csv` is scored on **m_rig, 58,433 px**, on
+  the **256 representation** against the **original 256 truth product** — the
+  same population, metric module (`metrics.metric_row`, metric_version 4) and
+  truth object as C, so the comparison is like-for-like. `m_rig_512`
+  (234,216 px) is carried as companion columns, never as the headline.
+  m_train (34,136 px) is named where used.
+* **Round-trip (§1 of the probe).** truncate 512→256 for anything the NN or a
+  metric sees, zero-pad 256→512 for anything injected; both through
+  `jacobian32._trunc_rfft2/_pad_rfft2`. Lossless to **1.1e-9**, floored by
+  the DNS product's f32 disk storage (which leaves 1.4e-11 relative junk on
+  the coarse Nyquist lines that the pad zeroes), not by the operation.
+* **Masks rebuilt for 512**, not reused: production
+  `refilter_specg.build_valid_mask` on the spectrally padded chi fields;
+  m_rig_512 = 234,216 px = 1.0021 × 4 × 58,433 and restricts to m_rig_256 on
+  the shared collocation points with **0 disagreeing pixels**.
+* **D5 guard (mandatory).** P₁₂₇ is applied to the **source** (so the AB2
+  history is in-box) and to the state after every step; the state's
+  out-of-box amplitude is measured **pre-cut** every 25 steps, asserted zero
+  post-cut every step, and `out_of_box_absmax_over_run` is written to meta.
+  Without it 1.48% of J32₅₁₂'s energy per step leaves the box and the arm
+  becomes a different LES.
+* **L008 startup gate.** The re-assembled source is asserted **bitwise equal**
+  to production `nr_common.CoarseRollout._base_source` on the live IC before
+  any mask or projection is added — the two sides are genuinely independent
+  code paths, one of them the production one.
+* **L007.** The coarse dealias is applied to the (BC + Brinkman) sum and never
+  to J32. Nothing filtered is re-dealiased. Arm A's inertness of the 512
+  dealias on the box is **measured** at startup and recorded, not assumed.
+* **§10.** No closure is injected in any of these arms, and nothing stored is
+  injected anywhere: every term is computed at time t from the live state.
+* Preflight (`preflight.py`) clean on `nr512_arm.py` and `nr512_probe.py`
+  before any qsub; `&&` throughout; twin σ fitted with the campaign's own
+  `nr_decorr_analysis.fit_slope`, never by eye off a correlation.
+
+## 6. Job ids (appended at submit time, nothing above edited)
+
+| arm | job id | out dir |
+|---|---|---|
+| product build | — | `NR512_pad/` |
+| A unmasked | *(pending)* | `NR512_A_unmasked/` |
+| B mask256 | *(pending)* | `NR512_B_mask256/` |
+| twin (as A) | *(pending)* | `NR512_twin_unmasked/` |
