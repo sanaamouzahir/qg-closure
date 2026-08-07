@@ -595,6 +595,52 @@ def nd_negpsiPi(case, q):
     return np.asarray(q, dtype=float) * case.D / U ** 3
 
 
+# --------------------------------------------------------------------------
+# Pi CONVENTION MISMATCH -- the largest open defect in the a-priori set
+# --------------------------------------------------------------------------
+# Found 2026-08-06 while auditing Sanaa's "x100 amplitude ratios". It is
+# not x100, it is x1e4-1e5, and it is a UNITS mismatch, not a model error.
+#
+# The recorder's own meta.json says so in as many words:
+#   arm   : "p_n injected per-step residual through AB2+CN2 ... SOURCE
+#            convention"
+#   truth : "a-priori jac32_full commutator G[dealias_f(J_fine_rot)]
+#            - J32(omega_bar) ... PRODUCT convention"
+# A per-step SOURCE is a rate; the commutator is not. Measured on the
+# shipped run over the valid population: mean|Pi| is 6.92e+02 on the model
+# side against 2.12e-02 on the reference side, a factor 3.27e+04 (rms
+# factor 8.97e+03), and sum|T_Z| differs by 1.09e+05. For scale, 1/dt is
+# 4.00e+03 at this run's dt.
+#
+# CONSEQUENCE: every figure that puts the model Pi and the reference Pi on
+# one axis or in one ratio -- the Pi profile, the transfer spectra, the
+# dissipation/backscatter split, the 1:1 Pi scatter -- is comparing two
+# different units, and its "model is 1e5 too large" reading is an artefact
+# of that, not a result. NOTHING IS RESCALED HERE: the conversion belongs
+# to the producer, and inventing one in a diagnostic is precisely the
+# L002 error ("the fitted constant defines the units of whatever inverts
+# it"). The figures state the mismatch instead of hiding or guessing it.
+PI_CONVENTION_NOTE = (
+    'CONVENTION MISMATCH -- READ BEFORE INTERPRETING THIS FIGURE '
+    '(found 2026-08-06). The model Pi and the reference Pi on this figure '
+    'are NOT in the same units, and the run says so itself: its meta '
+    'records the model side as the injected per-step residual in the '
+    'SOURCE convention and the reference side as the a-priori commutator '
+    'G[dealias_f(J_fine_rot)] - J32(omega_bar) in the PRODUCT convention. '
+    'A per-step source is a rate; the commutator is not. Measured over the '
+    'valid population of this run, mean|Pi| is 6.92e+02 on the model side '
+    'against 2.12e-02 on the reference side -- a factor 3.27e+04 (rms '
+    'factor 8.97e+03) -- and sum|T_Z| differs by 1.09e+05; 1/dt is 4.00e+03 '
+    'here for scale. Any magnitude, ratio or 1:1 comparison between the two '
+    'sides therefore reports the convention gap, NOT model error. The SHAPE '
+    'of each curve and the SIGN structure of each lobe remain readable. '
+    "NOTHING HAS BEEN RESCALED: the conversion factor is the producer's to "
+    'state, and manufacturing one inside a diagnostic is the L002 failure '
+    'this project has already paid for once. The fix belongs upstream -- '
+    'either the recorder emits both legs in one convention, or it records '
+    'the factor that maps between them.')
+
+
 ND_STATEMENT = ('non-dimensionalisation (CONVENTIONS section 3): '
                 'Pi* = Pi D^2/U^2, omega* = omega D/U, psi* = psi/(U D), '
                 'u* = u/U (+1 where the run stores the rotational part), '

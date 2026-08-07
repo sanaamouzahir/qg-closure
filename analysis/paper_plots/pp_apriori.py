@@ -478,6 +478,7 @@ def fig_A4(case, outdir):
                   'contains the upstream cut, so it is labelled by its '
                   'mathematical complement rather than called the wake -- '
                   'the name is only used where the map earns it (L014).'))
+        cap = cap + ' ' + S.PI_CONVENTION_NOTE
         return S.save(fig, outdir, name, case, cap, prov)
 
     # ---- true-closure arm: rho is degenerate BY CONSTRUCTION --------------
@@ -508,6 +509,7 @@ def fig_A4(case, outdir):
            'closed-loop reproduction at step 0: '
            f'rel = {S.fmt(rel0, ".3e")}, corr = {S.fmt(corr0, ".12f")}. '
            + S.population('valid pixels (metric definition, metrics.py)'))
+    cap = cap + ' ' + S.PI_CONVENTION_NOTE
     return S.save(fig, outdir, name, case, cap, prov)
 
 
@@ -721,6 +723,7 @@ def fig_A6(case, outdir):
                '5.74e-02 (12.6% of the mass), i.e. a denominator that all '
                'but cancels -- precisely the ratio CONVENTIONS section 6 / '
                'L005 forbids, which the old table broke while citing.')
+        cap = cap + ' ' + S.PI_CONVENTION_NOTE
         return S.save(fig, outdir, name, case, cap, prov)
 
     # ---- real run: the Pi shell spectrum is what exists -------------------
@@ -796,6 +799,7 @@ def fig_A6(case, outdir):
            'carry the run pipeline units and are never compared against the '
            "forward-normalised pipeline (PLOT_CONVENTIONS 'UNITS ACROSS "
            "PIPELINES').")
+    cap = cap + ' ' + S.PI_CONVENTION_NOTE
     return S.save(fig, outdir, name, case, cap, prov)
 
 
