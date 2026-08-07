@@ -93,6 +93,12 @@ def parse_args():
     p.add_argument('--no-smag-dealias', action='store_true',
                    help='diagnostic: skip the coarse dealias of Pi_smag')
     p.add_argument('--periods', type=float, required=True)
+    p.add_argument('--t-start', type=float, default=None,
+                   help='PIN the start to this stored frame time, bypassing '
+                        'the anchor search in choose_start (which always '
+                        'pulls toward ANCHOR_T=45). Must BE a stored frame '
+                        'of the product; the run refuses otherwise. Periods '
+                        'are still reduced to what the record supports.')
     p.add_argument('--t-floor', type=float, required=True,
                    help='developed-flow floor for this member (measured, '
                         'recorded in meta) -- t_start is never chosen below '
@@ -177,6 +183,8 @@ def main():
         'cannot be formed and will NOT be fabricated')
     U_nom = float(U_nom)
     T_shed = C.D / (0.21 * U_nom)
+    T_shed_source = 'D / (0.21 * qg.bc.inlet_velocity) [NOMINAL U]'
+    T_shed_window = None
 
     times = C.times
     dtf = float(times[1] - times[0])
@@ -186,9 +194,42 @@ def main():
     assert abs(stride * dt - dtf) < 1e-12, \
         f'frame cadence {dtf} is not an integer number of steps'
 
-    t_start, periods, reduced = choose_start(times, args.t_floor,
-                                             args.periods, T_shed)
-    i0 = int(np.argmin(np.abs(times - t_start)))
+    if args.t_start is not None:
+        # PINNED start (modulated members: the window must contain the
+        # inflow ramp, which the ANCHOR_T=45 search would never pick).
+        i0 = int(np.argmin(np.abs(times - args.t_start)))
+        assert abs(times[i0] - args.t_start) < 1e-6, (
+            f'--t-start {args.t_start} is not a stored frame of this '
+            f'product (nearest is {times[i0]}); the IC IS a stored frame '
+            f'and will not be interpolated')
+        t_start = float(times[i0])
+        # \bar{T}_shed (Sanaa ruling 2026-08-07): ONE averaged shedding
+        # period, shared with the ORCD lockstep rig through the SAME
+        # nr_common helper on the SAME member files. Computed AFTER
+        # t_start is known and BEFORE periods, since the horizon is
+        # counted in this unit. Default OFF = bit-identical legacy.
+        if os.environ.get('NR_TSHED_MEAN', '0') == '1':
+            from nr_common import mean_shed_period
+            T_shed_window = (t_start, float(times[-1]))
+            T_shed = mean_shed_period(C.t_tab, C.U_tab, C.D, *T_shed_window)
+            T_shed_source = ('MEAN of D/(0.21 U(t)) over [t_start, '
+                             'product record end] -- \\bar{T}_shed, shared '
+                             'with the ORCD lockstep rig (nr_common.'
+                             'mean_shed_period, one definition, both hosts)')
+            print(f'[ref] \\bar(T)_shed={T_shed:.6f} over '
+                  f'[{T_shed_window[0]:.4f}, {T_shed_window[1]:.4f}]; '
+                  f'nominal-U value would be '
+                  f'{C.D / (0.21 * U_nom):.6f}', flush=True)
+        p_max = float(np.floor((float(times[-1]) - t_start) / T_shed))
+        assert p_max >= 1, (
+            f'record [{t_start}, {times[-1]}] holds less than one '
+            f'{T_shed:.4f} period -- refusing')
+        periods = min(float(args.periods), p_max)
+        reduced = bool(periods < float(args.periods))
+    else:
+        t_start, periods, reduced = choose_start(times, args.t_floor,
+                                                 args.periods, T_shed)
+        i0 = int(np.argmin(np.abs(times - t_start)))
     assert abs(times[i0] - t_start) < 1e-9
     n_steps = int(round(periods * T_shed / dt))
     t_end = t_start + n_steps * dt
@@ -209,8 +250,26 @@ def main():
     # fieldrec.FieldRecorder is THE field recorder (shared with
     # nr_nn_run.py); the schema it writes is byte-for-byte the one the
     # already-completed reference fleet wrote.
+    # PHASE-LOCKED field dumps (Sanaa ruling 2026-08-07). CONVENTIONS 3b/8
+    # draws every field panel at 3 T_shed after the start of the averaging
+    # window, and "nearest stored dump" is +-save_every/2 = 0.63 t here --
+    # 0.29 \bar{T}_shed, so two rigs sharing the unit would still draw
+    # DIFFERENT times. These land a frame on the phase EXACTLY, using the
+    # identical expression the ORCD lockstep rig uses (same t_start, same
+    # dt, same T_shed => same step index => directly comparable panels).
+    # Strictly additive: the periodic dumps are untouched and the
+    # trajectory is not affected at all.
+    t0_stats = t_start + T_shed              # 1-period transient, as ORCD
+    SNAP_PHASES = (0, 0.25, 0.5, 0.75, 1, 2, 3)
+    phase_steps = sorted({int(round((t0_stats + p * T_shed - t_start) / dt))
+                          for p in SNAP_PHASES} - {0})
+    phase_steps = [s for s in phase_steps if 0 < s <= n_steps]
+    print(f'[ref] phase-locked dumps at steps {phase_steps} '
+          f'(t = ' + ', '.join(f'{t_start + s * dt:.4f}' for s in phase_steps)
+          + f'); t0_stats={t0_stats:.4f} = t_start + 1 T_shed', flush=True)
+
     from fieldrec import FieldRecorder
-    n_dump = n_steps // args.save_every + 1
+    n_dump = n_steps // args.save_every + 1 + len(phase_steps)
     frec = FieldRecorder(out, N, n_dump, args.save_every, dt, float(
         solver.grid.Lx), C.valid, C.chi_obs, C.chi_sp, args.arm,
         has_Pi=(smag is not None),
@@ -377,7 +436,7 @@ def main():
                           f'({time.time() - t_wall:.0f}s)', flush=True)
 
         # --- field dump ----------------------------------------------------
-        if (it + 1) % args.save_every == 0:
+        if (it + 1) % args.save_every == 0 or (it + 1) in phase_steps:
             dump_fields(it + 1, t_np1, st.qh)
             if frec.n % 20 == 0:
                 frec.write()
@@ -410,7 +469,14 @@ def main():
         member=str(member), arm=args.arm, product=args.product,
         product_sha256=sha256_file(member / args.product),
         N=N, dt=dt, L=L_dom, D=C.D, xc=C.xc, U_nominal=U_nom,
-        T_shed=T_shed, T_shed_formula='D / (0.21 * qg.bc.inlet_velocity)',
+        T_shed=T_shed, T_shed_formula=T_shed_source,
+        T_shed_source=T_shed_source, T_shed_mean_window=T_shed_window,
+        T_shed_nominal_U=float(C.D / (0.21 * U_nom)),
+        U_at_t_start=float(C.U_of(t_start)),
+        t0_stats=t0_stats, snap_phases=list(SNAP_PHASES),
+        phase_dump_steps=phase_steps,
+        phase_dump_times=[t_start + s * dt for s in phase_steps],
+        t_start_pinned=(args.t_start is not None),
         t_floor=args.t_floor, anchor_t=ANCHOR_T,
         t_start=t_start, frame_index_start=i0, frame_dt=dtf, stride=stride,
         n_steps=n_steps, t_end=t_end, periods=periods,

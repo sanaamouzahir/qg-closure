@@ -68,6 +68,48 @@ def load_inlet_table(member):
             np.asarray(zt['U'], dtype=np.float64))
 
 
+def mean_shed_period(t_tab, U_tab, D, t0, t1, St=0.21):
+    r"""\bar{T}_shed -- THE shedding-period unit for MODULATED members.
+
+    Sanaa ruling 2026-08-07: a member whose inflow varies has no single
+    instantaneous shedding period, so every rig uses ONE AVERAGED value,
+    written \bar{T}_{shed} on every axis, and both hosts use the SAME one.
+
+    DEFINITION (stated because it is a choice):
+        \bar{T}_shed = (1/(t1-t0)) * \int_{t0}^{t1} D / (St*U(t)) dt
+    i.e. the time-average of the INSTANTANEOUS shedding period, not
+    D/(St*<U>).  The two differ because 1/U is convex (Jensen): the
+    period-average is the larger of the two, and it is the one that makes
+    "how many sheds fit in this window" come out right, which is what the
+    axis t/\bar{T}_shed is for.
+
+    WINDOW.  Callers pass [t0, t1] = [t_start, last stored frame of the
+    member's own product].  That window is NON-CIRCULAR -- the executed
+    horizon t_end = t_start + P*\bar{T}_shed depends on \bar{T}_shed, so
+    averaging over it would need a fixed point, and the two rigs choose P
+    by different routes (nr_ref_run reduces against the record,
+    nr_perfect_run takes PER) and would then disagree again.  Averaging
+    over the RECORD window depends only on (member, t_start), so both
+    rigs get bit-identical numbers from the member's own files with no
+    value copied between hosts.
+
+    U(t) comes from the member's own inlet table (the same one the solver
+    integrates), so this is exact to the table's own resolution.
+    """
+    t_tab = np.asarray(t_tab, dtype=np.float64)
+    U_tab = np.asarray(U_tab, dtype=np.float64)
+    t0, t1 = float(t0), float(t1)
+    assert t1 > t0, f'empty averaging window [{t0}, {t1}]'
+    m = (t_tab > t0) & (t_tab < t1)
+    tt = np.concatenate(([t0], t_tab[m], [t1]))
+    uu = np.concatenate(([np.interp(t0, t_tab, U_tab)], U_tab[m],
+                         [np.interp(t1, t_tab, U_tab)]))
+    assert np.all(uu > 0), 'inlet table has a non-positive U'
+    Ti = D / (St * uu)
+    trapz = getattr(np, 'trapezoid', None) or np.trapz      # L021 (numpy 2)
+    return float(trapz(Ti, tt) / (t1 - t0))
+
+
 def valid_mask_from_chi(chi_obs, chi_sp, L):
     """Valid population (L001) for the NORE FLECTION system: obstacle
     exterior (chi<=0.5) AND outside the sponge (chi_sp<=1e-2). NO upstream

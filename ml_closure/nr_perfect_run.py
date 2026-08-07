@@ -125,6 +125,28 @@ overwrite the certified R-arm'
     Uv = C.U_of(t_start)
     D_ob = C.D
     T_shed = D_ob / (0.21 * Uv)
+    T_shed_source = 'D / (0.21 * U(t_start)) [INSTANTANEOUS U]'
+    T_shed_window = None
+    # NR_TSHED_MEAN=1 (Sanaa ruling 2026-08-07, modulated members): the
+    # rigs must share ONE shedding-period unit, \bar{T}_shed. The
+    # instantaneous value is meaningless on a member whose U(t) ramps
+    # across the window (FPC-ramp: U 2.0 -> 2.8718 over t in [30, 45], so
+    # D/(0.21 U(t_start)) differs from the mseas rig's nominal-U value by
+    # 42%). Both rigs call the SAME nr_common helper on the SAME member
+    # files -- no number is copied between hosts. Default OFF =
+    # bit-identical to every constant-U run.
+    if int(os.environ.get('NR_TSHED_MEAN', '0') or 0):
+        from nr_common import mean_shed_period
+        T_shed_window = (t_start, float(C.times[-1]))
+        T_shed = mean_shed_period(C.t_tab, C.U_tab, D_ob, *T_shed_window)
+        T_shed_source = ('MEAN of D/(0.21 U(t)) over [t_start, '
+                         'product record end] -- \\bar{T}_shed, shared '
+                         'with the mseas reference rig (nr_common.'
+                         'mean_shed_period, one definition, both hosts)')
+        print(f'[perfect] \\bar(T)_shed={T_shed:.6f} over '
+              f'[{T_shed_window[0]:.4f}, {T_shed_window[1]:.4f}] '
+              f'(instantaneous at t_start would be '
+              f'{D_ob / (0.21 * Uv):.6f}); NR_TSHED_MEAN=1', flush=True)
     n_steps = int(round(n_periods * T_shed / dt))
     t0_stats = t_start + T_shed              # transient exclusion: 1 period
     print(f'[perfect] T_shed={T_shed:.4f} periods={n_periods} '
@@ -1004,7 +1026,11 @@ overwrite the certified R-arm'
     meta = dict(
         member=str(member), product=product, ic_npz=str(ic_npz),
         t_start=t_start, t0_stats=t0_stats, transient='1 T_shed',
-        T_shed=T_shed, n_periods=n_periods, n_steps=n_steps, dt=dt,
+        T_shed=T_shed, T_shed_source=T_shed_source,
+        T_shed_mean_window=T_shed_window,
+        T_shed_instantaneous_at_t_start=float(D_ob / (0.21 * Uv)),
+        U_at_t_start=float(Uv),
+        n_periods=n_periods, n_steps=n_steps, dt=dt,
         steps_per_period=T_shed / dt, stats_every=STATS_EVERY,
         probe_every=PROBE_EVERY, compute_dtype='float64',
         device=torch.cuda.get_device_name(0),
@@ -1148,6 +1174,7 @@ overwrite the certified R-arm'
             NR_DEALIAS_JAC=int(
                 os.environ.get('NR_DEALIAS_JAC', '0') or 0),
             NR_BANDLOG=int(bool(BANDLOG)),
+            NR_TSHED_MEAN=int(os.environ.get('NR_TSHED_MEAN', '0') or 0),
             NR_SNAP_EVERY=_snap_every),
         houli_brink_only=(None if not _brink_only else dict(
             enabled=True, **C.brink_houli,
