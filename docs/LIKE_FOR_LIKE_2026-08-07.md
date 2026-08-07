@@ -84,6 +84,18 @@ exactly as the measured intrinsic divergence rate says it must.
 > predicting **nothing**. Every table below therefore carries the amplitude
 > ratio `a` and a rankability marker. Added 2026-08-07 after the cape/sub
 > Smagorinsky arms landed.
+>
+> **AND: at long horizon, `a` is the ONLY one of `rho`/`eps`/`a` that is
+> comparable across truth legs.** The fDNS extraction measured it directly on
+> `LES-M0` at 20 T_shed: `rho` = **0.480 against the twin** but **-0.096
+> against fDNS**, while `a` = **1.76 vs twin** and **1.71 vs fDNS**.
+> Correlation at long horizon is a *realisation* artefact -- it reports which
+> trajectory of the chaotic attractor you happened to compare against, not
+> model skill. Amplitude is not. So section 1's rule ("no cross-rig comparison
+> beyond ~4 T_shed") applies to `rho` and `eps`; **`a` survives it** and is
+> the one long-horizon number that may be carried across truth legs. At 3
+> T_shed the two truth legs agree to 3 decimals on every case, so the 3 T
+> column is unaffected either way.
 
 All numbers `metrics.metric_row`, metric_version 4, rig valid mask
 (58,433 px), from each run's own `progress.csv`. `rel` = relative L2 (lower
