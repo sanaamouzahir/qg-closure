@@ -276,15 +276,21 @@ def main():
         _pi0 = pi_of(st.qh)
         _d = float((_s1 - _s0 - _pi0).abs().max())
         _m = float(_pi0.abs().max())
-        # C_s == 0 is the deliberate NULL CONTROL (must reproduce arm=none
-        # bit-for-bit), so |Pi| > 0 is required only for C_s > 0.
-        assert _d == 0.0, (
-            f'INJECTION NOT WIRED: source-base-Pi residual {_d:.3e}. '
-            f'Refusing to run.')
+        # RELATIVE tolerance, not exact zero: _pi0 is a SECOND evaluation of
+        # the same operator and cuFFT/reduction ordering is not bitwise
+        # reproducible run-to-run (observed 2.8e-16 on a |Pi| ~ 1e2 field,
+        # which is roundoff, not a wiring fault). A dropped wrapper gives
+        # residual == |Pi|, i.e. rel == 1, so the tight relative gate still
+        # catches the failure it exists for.
+        _rel = _d / max(_m, 1e-300)
+        assert _rel < 1e-10, (
+            f'INJECTION NOT WIRED: source-base-Pi residual {_d:.3e} '
+            f'(rel {_rel:.3e}, |Pi|max {_m:.3e}). Refusing to run.')
         assert (_m > 0.0) if smag.C_s > 0 else (_m == 0.0), (
             f'|Pi|max {_m:.3e} inconsistent with C_s={smag.C_s:g}')
         print(f'[ref] smag injection guard PASSED: |Pi|max={_m:.6e}, '
-              f'source-base-Pi residual={_d:.1e}', flush=True)
+              f'source-base-Pi residual={_d:.1e} (rel {_rel:.1e})',
+              flush=True)
         smag_cert = smag_certify(smag, st.qh)
         print('[ref] smag certify: ' + json.dumps(smag_cert), flush=True)
 
