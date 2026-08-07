@@ -23,6 +23,8 @@ for it rather than running `find` across the cluster.
 | **coarse no-closure, j32 2/3-DEALIASED — PRIMARY reference** | `<DNS root>/<MEMBER>/NR_ref_none_jacdealias/` |
 | coarse no-closure + Hou-Li filter | `<DNS root>/<MEMBER>/NR_ref_none_houli/` |
 | NN arm (nr_fpc_v4) + Hou-Li, FPC-const | `<DNS root>/FPC-const/NR_ref_nn_houli/` |
+| NN + Hou-Li + Pi withheld below k_phys 4 | `<DNS root>/FPC-const/NR_ref_nn_houli_kc4/` |
+| Smagorinsky C_s sweep (3 periods) | `<DNS root>/FPC-const/NR_ref_smag_cs{0.10,0.15,0.20}/` |
 | Smagorinsky a-priori verification | `<DNS root>/FPC-const/NR_smag_verify/smag_verify.json` |
 | 3-way convention comparison | `<DNS root>/FPC-const/NR_ref_compare_FPC-const.json` |
 | jac-dealias 3-period pilot (superseded) | `<DNS root>/<M>/NR_ref_none_jacdealias_pilot3p/` |
