@@ -39,6 +39,7 @@ FLAGGED DEVIATIONS (ORDER R preamble: flag, never improvise silently):
       carry the build variant's filter (gaussian_jonly_ylp75).
 """
 import json
+import os
 import time
 from pathlib import Path
 
@@ -358,7 +359,13 @@ class ClosureForcing:
                             '(log1p/lap_scale applied in features_in from '
                             'the ckpt buffer)',
              'lap_fd_vs_spectral_check': self.lap_check,
-             'y_clamp': self.y_clamp}
+             'y_clamp': self.y_clamp,
+             # CONVENTIONS 10 escape hatch, recorded so it can never be
+             # used silently: if this is 1 in a run's manifest, that run
+             # injected a STORED, frame-interpolated Pi and is NOT an
+             # admissible rollout arm (2026-08-07 injection audit).
+             'stored_injection_allowed': bool(int(
+                 os.environ.get('NR_ALLOW_STORED_INJECTION', '0') or 0))}
         if self.model is not None:
             m['sigma_loc_provenance'] = {
                 'sig_rms_shape': list(self.model.sig_rms.shape),
@@ -379,6 +386,28 @@ class ClosureForcing:
         return self._nn_forcing(state, t)
 
     def _true_forcing(self, state, t):
+        # CONVENTIONS 10 (Sanaa 2026-08-07): nothing STORED is ever
+        # injected during a rollout. This method builds Pi by linear
+        # interpolation of stored frames, so the injected term is sampled
+        # at the save cadence and is decoupled from the state it is meant
+        # to close -- the arm then corresponds to no equation. Legitimate
+        # uses of stored Pi (truth reference for a metric, training
+        # target, post-hoc diagnostic) do not step the solver and can set
+        # the escape hatch.
+        # PROVENANCE (2026-08-07 injection audit, docs/INJECTION_AUDIT_
+        # 2026-08-07.md): this guard was live on BOTH mseas and ORCD
+        # (closure_forcing.py sha256 f6472a80..., identical on the two
+        # hosts) but was ABSENT from this tracked file, so any redeploy
+        # from the repo silently removed it. Do not delete it again.
+        if not int(os.environ.get('NR_ALLOW_STORED_INJECTION', '0') or 0):
+            raise SystemExit(
+                'REFUSED (CONVENTIONS 10): true_closure would inject a '
+                'STORED Pi interpolated between saved frames. Every '
+                'injected term must be recomputed at time t from the live '
+                'states -- use the live sub-grid term '
+                'Pi_jac = Jbar(t) - j32(qbar(t)). If this is a post-hoc '
+                'diagnostic that does NOT step the solver, set '
+                'NR_ALLOW_STORED_INJECTION=1 explicitly.')
         r = self.r
         j = int(np.clip(np.searchsorted(self.times, t) - 1,
                         0, self.times.size - 2))

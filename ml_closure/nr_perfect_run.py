@@ -5,7 +5,8 @@ at machine eps -- certified separately, order 5) run for >= 20 shedding
 periods with the full paper recorder (S1-S28).
 
 Definitions recorded in meta (the plotting loader reads them there too):
-* Pi_arm  := p_n, the INJECTED per-step residual through the deployed
+* Pi_arm  := the field ACTUALLY INJECTED this step (== p_n only for
+  NR_SGS=exact; see the recorder note). Formerly p_n unconditionally,
   AB2+CN2 (the scheme-true closure; SOURCE convention).
 * Pi_truth:= the A-PRIORI product-convention commutator
   G[dealias_f(J_fine_rot)] - J32(omega_bar) (rotational both legs, the
@@ -138,11 +139,19 @@ overwrite the certified R-arm'
     # ---- HYBRID SGS ARM (2026-08-06, Sanaa). See module docstring.
     SGS_MODE = os.environ.get('NR_SGS', 'exact').strip().lower()
     _MODES = ('exact', 'cert', 'p_minus_sgs', 'p_swap_nn',
-              'commut', 'sgsonly', 'nosgs', 'hybrid', 'nn', 'nosource')
+              'commut', 'sgsonly', 'nosgs', 'hybrid', 'nn', 'nosource',
+              'nnonly', 'sgs_brink', 'sgsonly_chain')
     assert SGS_MODE in _MODES, f'NR_SGS must be one of {_MODES}, got {SGS_MODE!r}'
     SGS_CLAMP = float(os.environ.get('NR_SGS_CLAMP', '0') or 0)
+    # sgs_brink: steps over which the exactness of the
+    # Brinkman/BC/mean-adv split is asserted against p_nonjac_open
+    BRINK_VERIFY = int(os.environ.get('NR_BRINK_VERIFY', '200') or 0)
     sgs_forcing = None
-    if SGS_MODE in ('nn', 'hybrid', 'p_swap_nn'):
+    # sgsonly_chain builds ClosureForcing ONLY to borrow its valid
+    # mask (L011: import the production mask, never re-derive it);
+    # the network is never evaluated in that mode.
+    if SGS_MODE in ('nn', 'hybrid', 'p_swap_nn', 'nnonly',
+                    'sgsonly_chain'):
         rundir = os.environ['NR_SGS_RUNDIR']
         ckpt = os.environ['NR_SGS_CKPT']
         from closure_forcing import ClosureForcing
@@ -180,6 +189,136 @@ overwrite the certified R-arm'
     kflat = kint.reshape(-1)
     shell_count = np.bincount(kint.cpu().numpy().ravel(),
                               minlength=nk)[:nk]
+
+    # ---- per-step band-error log (NR_BANDLOG=1); see module docstring
+    BANDLOG = bool(int(os.environ.get('NR_BANDLOG', '0')))
+    bl_eps_f = bl_eps_v = bl_amp_f = bl_den = bl_t = bl_step = None
+    bl_i = 0
+    if BANDLOG:
+        bl_eps_f = np.full((n_steps + 1, nk), np.nan, dtype=np.float32)
+        bl_eps_v = np.full((n_steps + 1, nk), np.nan, dtype=np.float32)
+        bl_amp_f = np.full((n_steps + 1, nk), np.nan, dtype=np.float32)
+        bl_den = np.full((n_steps + 1, nk), np.nan, dtype=np.float32)
+        bl_t = np.full(n_steps + 1, np.nan, dtype=np.float64)
+        bl_step = np.zeros(n_steps + 1, dtype=np.int64)
+        print(f'[bandlog] enabled: {n_steps + 1} steps x {nk} shells '
+              f'(eps full + eps valid-zeroed + amplitude)', flush=True)
+
+    # ---- NR_SGS_KMIN_PHYS: withhold the NN closure below k_phys ----
+    _kmin_phys = float(os.environ.get('NR_SGS_KMIN_PHYS', '0') or 0)
+    _ktap_phys = float(os.environ.get('NR_SGS_KTAPER_PHYS', '0') or 0)
+    sgs_lowcut = None
+    if _kmin_phys > 0:
+        _Lx = float(solver_c.grid.Lx)
+        _kp = 2.0 * np.pi * km_idx / _Lx          # PHYSICAL k per shell cell
+        if _ktap_phys > 0:
+            _w = np.clip((_kp - _kmin_phys) / _ktap_phys, 0.0, 1.0)
+            _m = 0.5 * (1.0 - np.cos(np.pi * _w))   # raised cosine
+        else:
+            _m = (_kp >= _kmin_phys).astype(np.float64)
+        sgs_lowcut = torch.from_numpy(_m).to(dev)
+        print(f'[sgs-lowcut] NN closure withheld below k_phys='
+              f'{_kmin_phys:g} (k_index={_kmin_phys * _Lx / (2 * np.pi):.1f}), '
+              f'taper={_ktap_phys:g}; kept fraction of cells='
+              f'{float(_m.mean()):.3f}', flush=True)
+
+    # ---- NR_SGS_LOWCUT=box: the TRAINING low-k box, on the injection.
+    # The v4 targets were box-zeroed at load, so |kx|<c AND |ky|<c carry
+    # no supervision; injecting the model there is extrapolation onto the
+    # energy-containing band (L001/L004). Same code path as training.
+    _lowcut_form = os.environ.get('NR_SGS_LOWCUT', '').strip().lower()
+    _boxcut = 0.0
+    _boxcut_src = 'n/a'
+    sgs_keep = None
+    if _lowcut_form == 'box':
+        assert sgs_forcing is not None, \
+            'NR_SGS_LOWCUT=box is meaningless without an NN arm'
+        _env_c = float(os.environ.get('NR_SGS_BOXCUT', '0') or 0)
+        if _env_c > 0:
+            _boxcut, _boxcut_src = _env_c, 'env NR_SGS_BOXCUT'
+        else:
+            _ck = torch.load(os.environ['NR_SGS_CKPT'], map_location='cpu',
+                             weights_only=False)
+            _boxcut = float((_ck.get('conf', {}) or {}).get('data', {})
+                            .get('target_lowk_boxcut', 0) or 0)
+            _boxcut_src = 'ckpt conf.data.target_lowk_boxcut'
+            del _ck
+        assert _boxcut > 0, (
+            'NR_SGS_LOWCUT=box but no cut value: the ckpt records no '
+            'conf.data.target_lowk_boxcut and NR_SGS_BOXCUT is unset -- '
+            'refusing to guess the trained-on mode population')
+        from dataset_piff import lowk_box_keep
+        _keep = lowk_box_keep(N, N, _boxcut)         # TRAINING code path
+        # byte-identity against the ruling's literal expression, so a
+        # future edit to the shared helper cannot silently change the
+        # deployed population (prints 0.0 or the run dies)
+        _kxi = np.fft.rfftfreq(N) * N
+        _kyi = np.fft.fftfreq(N) * N
+        _ref = ~((np.abs(_kxi)[None, :] < _boxcut)
+                 & (np.abs(_kyi)[:, None] < _boxcut))
+        _dmax = float(np.abs(_keep.astype(np.float64)
+                             - _ref.astype(np.float64)).max())
+        assert _dmax == 0.0, \
+            f'deployed box keep != training box keep (max diff {_dmax})'
+        sgs_keep = torch.from_numpy(_keep.astype(np.float64)).to(dev)
+        print(f'[sgs-boxcut] BOX |kx|<{_boxcut:g} AND |ky|<{_boxcut:g} '
+              f'(k_phys < {2 * np.pi * _boxcut / float(solver_c.grid.Lx):.4g} '
+              f'on axis, corner {2 * np.pi * _boxcut * np.sqrt(2.0) / float(solver_c.grid.Lx):.4g}) '
+              f'withheld from Pi_NN; cut source: {_boxcut_src}; '
+              f'withheld cells={int((~_keep).sum())}/{_keep.size}; '
+              f'max|deployed_keep - training_keep| = {_dmax:.1f}', flush=True)
+    assert not (sgs_lowcut is not None and sgs_keep is not None), \
+        ('radial NR_SGS_KMIN_PHYS and box NR_SGS_LOWCUT are different mode '
+         'populations -- set one, never both')
+    if sgs_keep is not None:
+        sgs_lowcut = sgs_keep
+
+    # ---- Hou-Li exponential filter (NR_HOULI=1); see module docstring
+    _houli_a = float(os.environ.get('NR_HOULI_ALPHA', '36') or 36)
+    _houli_p = float(os.environ.get('NR_HOULI_POW', '36') or 36)
+    houli = None
+    if int(os.environ.get('NR_HOULI', '0') or 0):
+        _kmax = float(N // 2)                    # coarse Nyquist INDEX
+        _r = np.exp(-_houli_a * (np.minimum(km_idx / _kmax, 1.0)
+                                 ** _houli_p))
+        houli = torch.from_numpy(_r).to(dev)
+        _at = lambda q: float(np.exp(-_houli_a * (q ** _houli_p)))
+        print(f'[hou-li] rho(k)=exp(-{_houli_a:g}(k/{_kmax:g})^{_houli_p:g}) '
+              f'on the COARSE arm each step | rho at 0.78/0.85/0.94/1.0 of '
+              f'Nyquist = {_at(0.78):.4f}/{_at(0.85):.4f}/{_at(0.94):.4f}/'
+              f'{_at(1.0):.2e} | fine twin NOT filtered (it is the truth '
+              f'reference)', flush=True)
+
+    def _shell_sum(x):
+        # multiply BEFORE flattening: w2_t may be (Nh,) or (N, Nh) and
+        # both broadcast against |x|^2 of shape (N, Nh). Flattening first
+        # breaks that and was the original defect.
+        return torch.zeros(nk, dtype=torch.float64, device=dev).index_add_(
+            0, kflat, ((x.abs() ** 2) * w2_t).reshape(-1))
+
+    def _shell_eps(qa, qt):
+        num = _shell_sum(qa[0] - qt[0])
+        den = _shell_sum(qt[0])
+        return torch.sqrt(num / torch.clamp(den, min=1e-300))
+
+    def _shell_amp(qa, qt):
+        return torch.sqrt(_shell_sum(qa[0])
+                          / torch.clamp(_shell_sum(qt[0]), min=1e-300))
+
+    def _bandlog_save():
+        if not BANDLOG or bl_i == 0:
+            return
+        np.savez(out / 'band_error.npz',
+                 eps_full=bl_eps_f[:bl_i], eps_valid=bl_eps_v[:bl_i],
+                 amp_full=bl_amp_f[:bl_i], den_truth=bl_den[:bl_i], t=bl_t[:bl_i],
+                 step=bl_step[:bl_i], k_index=np.arange(nk),
+                 k_phys=(2.0 * np.pi * np.arange(nk)
+                         / float(solver_c.grid.Lx)),
+                 shell_count=shell_count,
+                 note='per-shell, paired at t_{n+1}. eps=||arm-truth||/'
+                      '||truth||; amp=||arm||/||truth||; den_truth=||truth(k)||^2. '
+                      'Band aggregate: eps_band = sqrt(sum(eps^2*den)/sum(den)) '
+                      '-- NEVER a mean of per-shell eps. coh via eps^2=1+amp^2-2*amp*coh')
     L_dom = float(solver_c.grid.Lx)
     k_phys_shell = np.arange(nk) * 2.0 * np.pi / L_dom
     ones = torch.ones((1, N, N // 2 + 1), dtype=torch.complex128,
@@ -275,6 +414,26 @@ overwrite the certified R-arm'
     # forces CSV (S25/S26)
     fcsv = open(out / 'forces.csv', 'w', newline='')
     fw = csv.writer(fcsv)
+    # Pi_NN budget (instrumentation gap found 2026-08-07: ClosureForcing
+    # keeps .budget but nothing ever logged it, so 'is the injection
+    # growing with the state?' could not be answered post-mortem).
+    bver_max = 0.0
+    bcsv = bw = None
+    if SGS_MODE == 'sgs_brink' and BRINK_VERIFY > 0:
+        bcsv = open(out / 'brink_split.csv', 'w', newline='')
+        bw = csv.writer(bcsv)
+        bw.writerow(['step', 't', 'n_p_nonjac_open', 'n_commut_brink',
+                     'n_commut_bc', 'n_mean_adv', 'n_jac_order',
+                     'max_abs_residual', 'rel_residual'])
+        bcsv.flush()
+    pinn_csv = pinn_w = None
+    if sgs_forcing is not None:
+        pinn_csv = open(out / 'pinn.csv', 'w', newline='')
+        pinn_w = csv.writer(pinn_csv)
+        pinn_w.writerow(['step', 't', 'rms_Pi_NN_valid_injected',
+                         'rms_Pi_NN_valid_raw', 'lowk_box_energy_frac_raw',
+                         'rms_omega_arm_valid'])
+        pinn_csv.flush()
     fw.writerow(['t', 'U_inf', 'I_u_fine', 'I_v_fine',
                  'UNPHYSICAL_I_u_coarse_chi', 'UNPHYSICAL_I_v_coarse_chi'])
 
@@ -290,6 +449,13 @@ overwrite the certified R-arm'
     snap_phases = [0, 0.25, 0.5, 0.75, 1, 2, 3]
     snap_steps = sorted({int(round((t0_stats + p * T_shed - t_start) / dt))
                          for p in snap_phases} | {n_steps})
+    _snap_every = int(os.environ.get('NR_SNAP_EVERY', '0') or 0)
+    if _snap_every > 0:
+        snap_steps = sorted(set(snap_steps)
+                            | set(range(_snap_every, n_steps + 1,
+                                        _snap_every)))
+        print(f'[snapshots] every {_snap_every} steps -> {len(snap_steps)} '
+              f'captures (phase-locked frames kept)', flush=True)
     snaps = {}
 
     # timers (S21) + finiteness (R2)
@@ -305,6 +471,20 @@ overwrite the certified R-arm'
 
     t_wall = time.time()
     utab_t, utab_U = C.t_tab, C.U_tab
+    if BANDLOG:
+        # runs AFTER _shell_eps/_shell_amp are bound (see module docstring)
+        _probe = torch.randn(1, N, N // 2 + 1, dtype=torch.complex128,
+                             device=dev)
+        _e0 = _shell_eps(_probe, _probe)
+        _a0 = _shell_amp(_probe, _probe)
+        _pop = torch.from_numpy(shell_count > 0).to(dev)
+        assert torch.allclose(_e0[_pop], torch.zeros_like(_e0[_pop]),
+                              atol=1e-12), 'bandlog self-test: eps(x,x) != 0'
+        assert torch.allclose(_a0[_pop], torch.ones_like(_a0[_pop]),
+                              atol=1e-12), 'bandlog self-test: amp(x,x) != 1'
+        print('[bandlog] self-test OK (eps(x,x)=0, amp(x,x)=1 on all '
+              f'{int(_pop.sum())} populated shells)', flush=True)
+
     for it in range(n_steps):
         t_n = t_start + it * dt
         # ---- fine step
@@ -313,13 +493,39 @@ overwrite the certified R-arm'
         # fine Jacobian must be read BEFORE the fine step.
         Jbar_n = None
         RHSf_bar_n = None
+        brinkf_bar_n = None
+        bcf_bar_n = None
+        jmutf_bar_n = None
+        _brink_ver = (SGS_MODE == 'sgs_brink' and it < BRINK_VERIFY)
+        if SGS_MODE == 'sgs_brink':
+            # F1 clone. The patches are NOT independent: Operator.source
+            # evaluates them IN ORDER on ONE state and the BC patch
+            # mutates st.uh/vh before Brinkman reads them, so Brinkman
+            # must be read after BC on the SAME clone or the split misses
+            # by ~6% (measured, job 19819217). Dealias on the FINE grid,
+            # filter ONCE, never re-dealias (L007).
+            _stb = make_state_direct(st_f.qh.clone(), dt,
+                                     solver_f.derivative, st_f.t)
+            _p0f = solver_f.operator.patch_list[0](solver_f.operator, _stb)
+            _p1f = solver_f.operator.patch_list[1](solver_f.operator, _stb)
+            brinkf_bar_n = filt.from_spectral(
+                solver_f.derivative.dealias(_p1f), output='spectral')
+            if _brink_ver:
+                bcf_bar_n = filt.from_spectral(
+                    solver_f.derivative.dealias(_p0f), output='spectral')
+                # jacobian_pq is LAST in patch_list, so inside source() it
+                # sees the state AFTER the patches -- read it the same way
+                jmutf_bar_n = filt.from_spectral(
+                    solver_f.derivative.dealias(
+                        jacobian_pq(solver_f.operator, _stb)),
+                    output='spectral')
         if SGS_MODE not in ('exact', 'nosource'):
             # F2: st_f.uh is ROTATIONAL here -- step() ends with
             # update_uv(), and no source() has run on it this iteration.
             _Jf = jacobian_pq(solver_f.operator, st_f)
             _Jf = solver_f.derivative.dealias(_Jf)      # fine grid (L007)
             Jbar_n = filt.from_spectral(_Jf, output='spectral')
-        if SGS_MODE in ('commut', 'nosgs', 'hybrid', 'nn'):
+        if SGS_MODE in ('commut', 'nosgs', 'hybrid', 'nn') or _brink_ver:
             # F1: a CLONE -- obstacle.py reassigns state.uh/vh
             # non-idempotently, so the live fine state must never see an
             # extra source() call. source() = dealias_f(patches + J_fine).
@@ -358,16 +564,131 @@ overwrite the certified R-arm'
                 inj = p_n - Pi_jac                # CLOSED LOOP (a)
             elif SGS_MODE == 'p_swap_nn':
                 st_c.update_uv()                  # staleness guard (F2)
-                inj = (p_n - Pi_jac) + sgs_forcing(st_c)   # CLOSED (c)
+                _pnn = sgs_forcing(st_c)
+                if sgs_lowcut is not None:
+                    _pnn = _pnn * sgs_lowcut
+                inj = (p_n - Pi_jac) + _pnn                # CLOSED (c)
             elif SGS_MODE == 'commut':
                 inj = commut
             elif SGS_MODE == 'sgsonly':
                 inj = Pi_jac                      # Sanaa experiment (b)
+            elif SGS_MODE == 'sgsonly_chain':
+                # CONTROL (Sanaa 2026-08-07): the LIVE sub-grid term
+                # through the NN's conditioning, so the ONLY difference
+                # from `sgsonly` is the chain. Pi_jac is re-anchored
+                # every step from the live states -- nothing stored,
+                # nothing interpolated (that is why this is not
+                # ClosureForcing's true_closure mode).
+                # Order matches nnonly: D2 valid-mask zeroing in
+                # PHYSICAL space first, then the radial low-k cut.
+                _pj = to_physical(Pi_jac)
+                _pj = torch.where(sgs_forcing.valid_t[None], _pj,
+                                  torch.zeros_like(_pj))
+                _pjh = to_spectral(_pj)
+                if sgs_lowcut is not None:
+                    _pjh = _pjh * sgs_lowcut
+                inj = _pjh
+            elif SGS_MODE == 'nnonly':
+                # exact counterpart of sgsonly: the MODEL's Pi alone, same
+                # coarse solver, same rig, same live twin. sgsonly vs
+                # nnonly differs in Pi_jac vs Pi_NN and nothing else.
+                st_c.update_uv()                  # staleness guard
+                _p = sgs_forcing(st_c)
+                if sgs_lowcut is not None:
+                    _p = _p * sgs_lowcut
+                inj = _p
+            elif SGS_MODE == 'sgs_brink':
+                # TRUE Jacobian SGS + TRUE Brinkman commutator; the
+                # BC/sponge commutator is deliberately WITHHELD (this arm
+                # exists to decide which of the two makes the slab).
+                _stbc = make_state_direct(st_c.qh.clone(), dt,
+                                          solver_c.derivative, st_c.t)
+                _p0c = solver_c.operator.patch_list[0](solver_c.operator,
+                                                       _stbc)
+                _p1c = solver_c.operator.patch_list[1](solver_c.operator,
+                                                       _stbc)
+                _brink_c = solver_c.derivative.dealias(_p1c)
+                commut_brink = brinkf_bar_n - _brink_c
+                inj = Pi_jac + commut_brink
+                if _brink_ver:
+                    _bc_c = solver_c.derivative.dealias(_p0c)
+                    commut_bc = bcf_bar_n - _bc_c
+                    _madv = ((C.U_of(float(st_c.t))
+                              * (solver_c.derivative.dx * st_c.qh))
+                             if C.with_U else 0.0 * st_c.qh)
+                    _jord = jmutf_bar_n - Jbar_n
+                    _res = p_nonjac_open - (commut_brink + commut_bc
+                                            + _madv + _jord)
+                    _mx = float(_res.abs().max())
+                    _den = max(float(p_nonjac_open.abs().max()), 1e-300)
+                    _rel = _mx / _den
+                    if it == 0:
+                        _q = lambda x: float(x.abs().pow(2).sum().sqrt())
+                        print('[brink-budget] |RHSf_bar|=%.6e '
+                              '|G d(BC_f)|=%.6e |G d(Brink_f)|=%.6e '
+                              '|G d(J_after)|=%.6e |Jbar_pristine|=%.6e '
+                              '|source_decomp_resid|=%.3e'
+                              % (_q(RHSf_bar_n), _q(bcf_bar_n),
+                                 _q(brinkf_bar_n), _q(jmutf_bar_n),
+                                 _q(Jbar_n),
+                                 _q(RHSf_bar_n - (bcf_bar_n + brinkf_bar_n
+                                                  + jmutf_bar_n))),
+                              flush=True)
+                        print('[brink-budget] |p_nonjac|=%.6e '
+                              '|commut_brink|=%.6e |commut_bc|=%.6e '
+                              '|mean_adv|=%.6e |jac_order|=%.6e'
+                              % (_q(p_nonjac_open), _q(commut_brink),
+                                 _q(commut_bc), _q(_madv), _q(_jord)),
+                              flush=True)
+                    bver_max = max(bver_max, _rel)
+                    if bw is not None:
+                        _n = lambda x: float(x.abs().pow(2).sum().sqrt())
+                        bw.writerow([it, '%.6f' % float(st_c.t),
+                                     '%.6e' % _n(p_nonjac_open),
+                                     '%.6e' % _n(commut_brink),
+                                     '%.6e' % _n(commut_bc),
+                                     '%.6e' % _n(_madv),
+                                     '%.6e' % _n(_jord),
+                                     '%.6e' % _mx, '%.6e' % _rel])
+                        bcsv.flush()
+                    assert _rel < 1e-9, (
+                        'sgs_brink split is NOT exact at step '
+                        f'{it}: rel residual {_rel:.3e} '
+                        '(p_nonjac_open != commut_brink + commut_bc '
+                        '+ U i kx omega)')
+                    if it % 50 == 0 or it == BRINK_VERIFY - 1:
+                        print(f'[brink-split] it={it} rel_resid={_rel:.3e} '
+                              f'|p_nonjac|={_n(p_nonjac_open):.6e} '
+                              f'|brink|={_n(commut_brink):.6e} '
+                              f'|bc/sponge|={_n(commut_bc):.6e} '
+                              f'|mean_adv|={_n(_madv):.6e} '
+                              f'|jac_order|={_n(_jord):.6e}', flush=True)
             elif SGS_MODE == 'nosgs':
                 inj = p_nonjac_open
             else:                                 # 'hybrid' / 'nn'
                 st_c.update_uv()                  # staleness guard (F2)
-                inj = p_nonjac_open + sgs_forcing(st_c)
+                _pnn_raw = sgs_forcing(st_c)
+                _pnn = (_pnn_raw if sgs_lowcut is None
+                        else _pnn_raw * sgs_lowcut)
+                inj = p_nonjac_open + _pnn
+                if pinn_w is not None and it % STATS_EVERY == 0:
+                    # population = the training valid mask, on the
+                    # INJECTED field as much as on the losses (L001)
+                    _nv = float(vmask_t.sum())
+                    _e2 = (_pnn_raw.abs() ** 2) * w2_t
+                    _et = float(_e2.sum())
+                    _eb = (float((_e2 * (1.0 - sgs_lowcut)).sum())
+                           if sgs_lowcut is not None else float('nan'))
+                    _pi_i = to_physical(_pnn)[0] * vmask_t
+                    _pi_r = to_physical(_pnn_raw)[0] * vmask_t
+                    _om_a = to_physical(st_c.qh)[0] * vmask_t
+                    pinn_w.writerow(
+                        [it, '%.6f' % (t_start + (it + 1) * dt),
+                         '%.6e' % (float((_pi_i ** 2).sum() / _nv) ** 0.5),
+                         '%.6e' % (float((_pi_r ** 2).sum() / _nv) ** 0.5),
+                         '%.6e' % (_eb / max(_et, 1e-300)),
+                         '%.6e' % (float((_om_a ** 2).sum() / _nv) ** 0.5)])
+                    pinn_csv.flush()
             if it % STATS_EVERY == 0:
                 _npn = float(p_n.abs().pow(2).sum().sqrt())
                 _has_c = commut is not None
@@ -392,7 +713,24 @@ overwrite the certified R-arm'
         t0_ = time.perf_counter()
         qgmod.AB2 = ab_c
         solver_c.step(st_c)
+        if houli is not None:
+            st_c.qh = st_c.qh * houli       # coarse arm only
+            st_c.update_uv()                # keep uh/vh/ph consistent
         sync(); tm['coarse'].append(time.perf_counter() - t0_)
+
+        if BANDLOG:
+            with torch.no_grad():
+                bl_eps_f[bl_i] = _shell_eps(st_c.qh, T_next).cpu().numpy()
+                bl_amp_f[bl_i] = _shell_amp(st_c.qh, T_next).cpu().numpy()
+                bl_den[bl_i] = _shell_sum(T_next[0]).cpu().numpy()
+                _av = to_spectral((to_physical(st_c.qh)[0] * valid_t)[None])
+                _tv = to_spectral((to_physical(T_next)[0] * valid_t)[None])
+                bl_eps_v[bl_i] = _shell_eps(_av, _tv).cpu().numpy()
+            bl_t[bl_i] = t_start + (it + 1) * dt
+            bl_step[bl_i] = it + 1
+            bl_i += 1
+            if bl_i % 500 == 0:
+                _bandlog_save()
 
         t_np1 = t_start + (it + 1) * dt
         # ---- diagnostics
@@ -412,6 +750,7 @@ overwrite the certified R-arm'
                      poisoned_arm=to_physical(st_c.qh)[0].cpu().numpy(),
                      poisoned_truth=to_physical(T_next)[0].cpu().numpy(),
                      step=it, t=t_np1)
+            _bandlog_save()
             fcsv.close()
             sys.exit(3)
         # tandem-schema metric row (ASK-2); registration: BOTH fields at
@@ -449,7 +788,12 @@ overwrite the certified R-arm'
             err_rel_series.append(
                 float(torch.abs(st_c.qh - T_next).max()) / max(den, 1e-300))
             # Pi fields: arm = injected p_n; truth = a-priori commutator
-            pi_arm = to_physical(p_n)[0]
+            # the field actually injected this step, NOT p_n: for every
+            # mode but 'exact' they differ, and p_n is dominated by a
+            # (T-omega)/dt restoring term once the arm drifts.
+            _inj_rec = pih['v']
+            pi_arm = (torch.zeros_like(to_physical(p_n)[0])
+                      if _inj_rec is None else to_physical(_inj_rec)[0])
             # fine rotational Jacobian, fine-dealiased, filtered (product
             # convention); st_f.uh is mean-free at loop bottom (update_uv)
             Jf = jacobian_pq(solver_f.operator, st_f)
@@ -571,10 +915,18 @@ overwrite the certified R-arm'
                 .astype(np.float32),
                 omega_truth=to_physical(T_next)[0].cpu().numpy()
                 .astype(np.float32),
-                Pi=to_physical(p_n)[0].cpu().numpy().astype(np.float32),
+                Pi=((torch.zeros_like(to_physical(p_n)[0])
+                     if pih['v'] is None else to_physical(pih['v'])[0])
+                    .cpu().numpy().astype(np.float32)),
                 u=to_physical(uh_t2)[0].cpu().numpy().astype(np.float32),
                 v=to_physical(vh_t2)[0].cpu().numpy().astype(np.float32),
                 psi=to_physical(ph_t2)[0].cpu().numpy().astype(np.float32))
+            if _snap_every > 0 and len(snaps) % 20 == 0:
+                _sn = {}
+                for _nm, _dd in snaps.items():
+                    for _k2, _v2 in _dd.items():
+                        _sn[f'{_nm}_{_k2}'] = _v2
+                np.savez(out / 'snapshots.npz', **_sn)
         tm['diag'].append(time.perf_counter() - t0_)
 
     fcsv.close()
@@ -642,8 +994,22 @@ overwrite the certified R-arm'
                   wall_s=float(np.sum(tm['fine']))),
         err_rel=dict(median=float(np.median(e)), max=float(e.max())),
         Pi_convention=dict(
-            arm='p_n injected exact per-step residual through AB2+CN2 '
-                '(scheme-true closure, SOURCE convention)',
+            # L014 fix 2026-08-07 (injection audit): this string asserted
+            # "Pi_arm = p_n" while the code (line ~794) records the field
+            # actually injected. A false justification is a defect even
+            # when the code is right -- it is how the next editor
+            # "repairs" correct code back into the bug.
+            arm=('THE FIELD ACTUALLY INJECTED at each step (SOURCE '
+                 'convention), i.e. the NR_SGS branch\'s own `inj`; it '
+                 'equals the exact per-step residual p_n only for '
+                 'NR_SGS=exact/cert. NOTE the scale: any arm whose inj '
+                 'carries the Brinkman commutator is O(200) against a '
+                 'product-convention Pi_truth of O(1) (measured '
+                 'FPC-const t=45.09: |commut_brink|=196.72 vs '
+                 '|Pi_jac|=0.606) -- that is physics, not a recorder '
+                 'fault, and a MAGNITUDE gate must NOT be applied to it. '
+                 'See docs/INJECTION_AUDIT_2026-08-07.md'),
+            arm_is_injected_field=True,
             truth='a-priori jac32_full commutator '
                   'G[dealias_f(J_fine_rot)] - J32(omega_bar), rotational '
                   'both legs (product convention)'),
@@ -663,7 +1029,12 @@ overwrite the certified R-arm'
         joint_hist_bins='+-logspace(-6,1,60) + zero bin (pre-registered); '
                         '|Pi|>10 dropped, fraction in JH_overflow',
         geometry=dict(xc=C.xc, yc=yc, D=D_ob, L=L_dom),
-        recorder_version='nr_perfect_v3',
+        # L009: the 2026-08-06 arm-Pi recorder change (p_n -> the injected
+        # field) shipped WITHOUT a version bump, so pre-fix and post-fix
+        # runs are indistinguishable from their metadata alone and the
+        # 2026-08-07 audit had to separate them by file mtime. Bumped here
+        # so that can never happen again; the gate keys off this string.
+        recorder_version='nr_perfect_v4_injrec',
         ask_additions=dict(
             epsZ_split=('s_epsZ_pos/neg = pixelwise sign split of '
                         '-omega*Pi (KPC24 eps_SGS convention), per tag'),
@@ -672,23 +1043,81 @@ overwrite the certified R-arm'
                          'step; both fields registered at t_{n+1}')),
         metric_version=M.METRIC_VERSION,
         sgs_mode=SGS_MODE,
+        brink_split=(dict(
+            injected=('Pi_jac + (G[dealias_f(Brinkman_fine)] '
+                      '- dealias_c(Brinkman_coarse))'),
+            withheld=('the BC-patch commutator (param.bc bundles SPONGE '
+                      'with the inlet/BC treatment -- they are one solver '
+                      'callable, so the separable split is Brinkman vs '
+                      'BC-patch, not Brinkman vs sponge alone) AND the '
+                      'coarse-only mean-flow restoration U(t) i kx omega'),
+            legs=('fine patch evaluated on a clone (F1), dealiased on the '
+                  'FINE grid, filtered ONCE and never re-dealiased (L007); '
+                  'coarse patch dealiased with the coarse solver mask, the '
+                  'same 0/1 mask _base_source applies to the patch sum'),
+            identity=('p_nonjac_open == commut_brink + commut_bc + '
+                      'U i kx omega asserted in-run for the first '
+                      '%d steps' % BRINK_VERIFY),
+            max_rel_residual=bver_max)
+            if SGS_MODE == 'sgs_brink' else None),
+        sgs_arm_label=(SGS_MODE + (
+            ' + low-k BOX cut on Pi_NN (|kx|,|ky| < %g, the TRAINING '
+            'target_lowk_boxcut population)' % _boxcut
+            if sgs_keep is not None else
+            (' + RADIAL low-k cut on Pi_NN (|k| < k_phys %g) -- NOTE this '
+             'is NOT the training box population' % _kmin_phys
+             if sgs_lowcut is not None else ' (no low-k cut on Pi_NN)'))),
+        lowk_cut=dict(form=('box' if sgs_keep is not None else
+                            ('radial' if sgs_lowcut is not None else 'none')),
+                      value=(_boxcut if sgs_keep is not None else _kmin_phys),
+                      units=('mode index |kx|,|ky|' if sgs_keep is not None
+                             else 'k_phys'),
+                      source=_boxcut_src,
+                      matches_training_population=bool(sgs_keep is not None)),
+        chain_control=(dict(
+            what=('LIVE Pi_jac through the NN arm conditioning: the '
+                  'ClosureForcing D2 valid-mask zeroing in physical '
+                  'space, then the low-k cut, in that order'),
+            valid_mask_applied=True,
+            valid_mask_source=('ClosureForcing.valid_t == '
+                               'RunData.valid: body interior + sponge '
+                               '+ upstream strip; the SAME object the '
+                               'NN arm masks with'),
+            valid_mask_px=int(sgs_forcing.valid_t.sum().item()),
+            lowk_cut_applied=bool(sgs_lowcut is not None),
+            lowk_cut_form=('box' if sgs_keep is not None else
+                           ('radial' if sgs_lowcut is not None
+                            else 'none')),
+            lowk_cut_value=(_boxcut if sgs_keep is not None
+                            else _kmin_phys),
+            lowk_cut_units=('mode index |kx|,|ky|'
+                            if sgs_keep is not None else 'k_phys'),
+            dealias_as_source=False,
+            dealias_note=('this rig has no dealias-as-source step (the '
+                          'mseas nr_nn_run chain does); the control '
+                          'isolates mask + low-k cut only'),
+            houli_applied=bool(houli is not None),
+            reanchored=('Pi_jac recomputed every step from the live '
+                        'fine and coarse states; nothing stored, '
+                        'nothing interpolated'))
+            if SGS_MODE == 'sgsonly_chain' else None),
         sgs_flags=dict(
             NR_SGS=SGS_MODE,
             NR_SGS_OUT=os.environ.get('NR_SGS_OUT', ''),
             NR_SGS_RUNDIR=os.environ.get('NR_SGS_RUNDIR', ''),
             NR_SGS_CKPT=os.environ.get('NR_SGS_CKPT', ''),
             NR_SGS_CLAMP=SGS_CLAMP,
-            NR_SGS_KMIN_PHYS=float(
-                os.environ.get('NR_SGS_KMIN_PHYS', '0') or 0),
-            NR_SGS_KTAPER_PHYS=float(
-                os.environ.get('NR_SGS_KTAPER_PHYS', '0') or 0),
+            NR_SGS_KMIN_PHYS=_kmin_phys,
+            NR_SGS_KTAPER_PHYS=_ktap_phys,
             NR_HOULI=int(os.environ.get('NR_HOULI', '0') or 0),
+            NR_HOULI_ALPHA=_houli_a,
+            NR_HOULI_POW=_houli_p,
             NR_DEALIAS_JAC=int(
                 os.environ.get('NR_DEALIAS_JAC', '0') or 0),
-            NR_BANDLOG=int(os.environ.get('NR_BANDLOG', '0') or 0),
-            NR_SNAP_EVERY=int(os.environ.get('NR_SNAP_EVERY', '0') or 0)),
-        sgs_mode_note=('closure arm actually injected; the mode used to be '
-                       'recoverable only from the slurm log'),
+            NR_BANDLOG=int(bool(BANDLOG)),
+            NR_SNAP_EVERY=_snap_every),
+        sgs_mode_note=('closure arm actually injected; see the NR_SGS'
+                       ' branch table in nr_perfect_run.py'),
         code_sha=__import__('os').environ.get('NR_CODE_SHA', 'unset'),
         taper=dict(kind='Hann ramp from valid boundary', taper_D=0.3,
                    width_cells=M.taper_width_cells(D_ob, L_dom / N),
@@ -698,12 +1127,15 @@ overwrite the certified R-arm'
                         'diagnostic channel only (17x Nyquist inflation)'),
         probes_dropped=probes_dropped,
         review_notes=dict(
-            pi_arm_registration=('Pi_arm = p_n is the PRE-STEP t_n '
-                                 'source; all fields it is paired with '
-                                 '(om_tru, psi_tru, states) are t_{n+1} '
-                                 '-- one-dt skew, dt/T_shed ~ 8e-5, '
-                                 'immaterial but differs from the rig '
-                                 'pre-step parity convention'),
+            # L014 fix 2026-08-07 (injection audit): see Pi_convention.arm
+            pi_arm_registration=('Pi_arm = the field INJECTED at the '
+                                 'PRE-STEP time t_n (== p_n only for '
+                                 'NR_SGS=exact/cert); all fields it is '
+                                 'paired with (om_tru, psi_tru, states) '
+                                 'are t_{n+1} -- one-dt skew, '
+                                 'dt/T_shed ~ 8e-5, immaterial but '
+                                 'differs from the rig pre-step parity '
+                                 'convention'),
             arm_s_PiZ=('both tags multiply by TRUTH omega/psi per the '
                        'S3/S4 spec (omega_bar*Pi); arm state == truth '
                        'state to ~1e-16 anyway'),
@@ -727,11 +1159,23 @@ overwrite the certified R-arm'
                 ('nr_common.py', 'jacobian32.py', 'refilter_specg.py',
                  'nr_perfect_run.py')})
     (out / 'meta.json').write_text(json.dumps(meta, indent=1))
+    _bandlog_save()
     print(f'[perfect] DONE: {n_stats} stats frames, err_rel median '
           f'{np.median(e):.2e} max {e.max():.2e}, wall '
           f'{time.time()-t_wall:.0f}s -> {out}', flush=True)
-    assert e.max() < 1e-9, ('perfect run drifted off filtered truth: '
-                            f'{e.max():.3e}')
+    if SGS_MODE in ('exact', 'cert'):
+        # ONLY these two claim to reproduce filtered truth. Every other
+        # mode is a deliberate corruption and drifts BY DESIGN, so
+        # asserting truth-tracking on them fires on a healthy run after
+        # all output is written (observed on ol_none3P, ol_sgsonly,
+        # bl_nosgs, bl_sgs, kc125, kc4, sgs20_fpc).
+        assert e.max() < 1e-9, ('perfect run drifted off filtered truth: '
+                                f'{e.max():.3e}')
+    else:
+        print(f'[perfect] mode={SGS_MODE}: err_rel median '
+              f'{float(np.median(e)):.3e} max {float(e.max()):.3e} '
+              f'(drift EXPECTED; no truth-tracking assert applies)',
+              flush=True)
 
 
 if __name__ == '__main__':
