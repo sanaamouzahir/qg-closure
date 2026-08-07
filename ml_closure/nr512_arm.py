@@ -24,17 +24,25 @@ WHY (probe 1843417, NR512_probe/nr512_probe.json -- read it before editing):
     So this is a PENALIZATION-DISCRETIZATION decomposition, not an
     aliasing-vs-chaos one.
 
-THE ARMS (this is the whole point -- A minus B isolates the two):
-  A  'unmasked'  BC+Brinkman gets the 512 grid's OWN coarse dealias, which
-                 is radial 240.4 and therefore INERT on the 127 box (the
-                 box corner is 179.6). Measured and printed at startup, not
-                 assumed. This is Sanaa's spec literally, and it carries the
-                 13.4% L007 repeal.
-  B  'mask256'   BC+Brinkman additionally gets the 256 arm's OWN coarse
-                 dealias mask, ported mode-for-mode onto the 512 layout.
-                 L007-preserving; isolates the 3.6% of real alias-freedom.
-  C  (not run here) = the existing 256 NR_ref_none_jacdealias, the RULED
-                 PRIMARY reference (nr_ref_run.py reference_role).
+THE ARMS, AND THE PAIRING RULE. Each 512 arm is compared with the 256 arm
+carrying the SAME mask convention; only then is the residual difference the
+Brinkman aliasing. (First version paired both 512 arms against
+NR_ref_none_jacdealias, which was wrong: A leaves J32 unmasked and
+jacdealias masks it, so that pair differs by the Jacobian mask -- a far
+bigger effect than the thing being measured. Caught from arm B's divergence,
+job 1843433; amendment section 7 of the pre-registration.)
+
+  A   'none'          nothing masked (the 512 coarse dealias is radial 240.4
+                      and INERT on the 127 box, measured at startup).
+                      Sanaa's spec literally.        <-> 256 NR_ref_none
+  B'  'mask256_all'   the 256 arm's OWN coarse dealias mask on BOTH
+                      BC+Brinkman and J32, ported mode-for-mode.
+                      L007-preserving.     <-> 256 NR_ref_none_jacdealias
+  B   'mask256'       mask on BC+Brinkman ONLY, J32 unmasked. Matches NO 256
+                      reference and DIVERGES (rel 36.5 by t+5.4): the corner
+                      band 119.7 -> 179.6 gets a Jacobian source and no
+                      penalization sink at the body. Kept as a finding about
+                      the discretization, not used as a control.
 
 DEALIAS PLACEMENT (L007, fact + how verified). The coarse dealias is applied
 to the (BC + Brinkman) sum and never to J32 -- the ruled jac32 convention,
@@ -189,9 +197,25 @@ class Arm512:
         pz = np.load(Path(member) / PROBE)
         self.k_dealias_256 = float(pz['k_dealias'])
         self.valid256 = np.asarray(pz['valid'], dtype=bool)
+        # T_shed is pinned to the 256 geometry (D = 1.24840877940353), NOT
+        # re-derived from the 512 chi. The chi>0.5 threshold on the finer
+        # grid gives D = 1.241 and T_shed 2.9548 against the campaign's
+        # 2.9724 -- a 0.6% shorter horizon, which would make "20 T_shed"
+        # a different physical time in A/B than in C for no reason.
+        self.D_256 = float(pz['D'])
         self.box = box_mask_512(device)
         self.m256 = (None if mask_mode == 'none'
                      else port_mask_to_512(pz['dealias_mask'], device))
+        # mask256_all also masks J32. Discovered empirically (job 1843433):
+        # masking BC+Brinkman while leaving J32 unmasked leaves the corner
+        # band (radial 119.7 -> 179.6) with a Jacobian SOURCE and no
+        # penalization SINK at the body, and the arm diverges (rel 36.5 by
+        # t+5.4). It is also the wrong control: arm A leaves J32 unmasked,
+        # so A's matched 256 counterpart is NR_ref_none, and the matched
+        # counterpart of a fully-masked 512 arm is NR_ref_none_jacdealias.
+        # Each 512 arm must be paired with the 256 arm that carries the
+        # SAME mask convention; only then is the difference the aliasing.
+        self.mask_j = (mask_mode == 'mask256_all')
         op = C.solver.operator
         ikx = C.solver.derivative.dx
         deriv = C.solver.derivative
@@ -201,7 +225,10 @@ class Arm512:
             s = deriv.dealias(s)                    # L007 on the 512 grid
             if mask is not None:
                 s = s * mask                        # arm B: the 256 mask
-            out = s + C.j32(st.qh) - C.U_of(st.t) * (ikx * st.qh)
+            j = C.j32(st.qh)
+            if mask is not None and self.mask_j:    # arm B': jac too
+                j = j * mask
+            out = s + j - C.U_of(st.t) * (ikx * st.qh)
             return out
         self._assemble = assemble
 
@@ -244,9 +271,15 @@ class Arm512:
         if self.m256 is not None:
             g['maskB_modes_kept_in_box'] = int((self.m256 & self.box).sum())
             g['maskB_modes_in_box'] = int(self.box.sum())
-        # (5) out-of-box energy of the IC
+        # (5) the state handed to certify is EXACTLY in-box. It is exact
+        # because the caller projects first; the pre-projection value is
+        # round-off (the IC reaches the state through irfft2 o rfft2, so
+        # its out-of-box amplitude is ~1e-16 relative, never identically
+        # zero -- the first version asserted == 0.0 here and killed jobs
+        # 1843429/1843430).
         g['ic_out_of_box_absmax'] = float((q * ~self.box).abs().max())
-        assert g['ic_out_of_box_absmax'] == 0.0, 'IC is not band-limited'
+        assert g['ic_out_of_box_absmax'] == 0.0, (
+            'certify() was handed an unprojected state')
         return g
 
 
@@ -273,7 +306,7 @@ def stage_arm(args):
     from omegaconf import OmegaConf
 
     U_nom = float(OmegaConf.select(C.cfg, 'qg.bc.inlet_velocity'))
-    T_shed = C.D / (0.21 * U_nom)
+    T_shed = A.D_256 / (0.21 * U_nom)          # 256 geometry, see Arm512
     times = C.times
     dtf = float(times[1] - times[0])
     stride = int(round(dtf / dt))
@@ -300,8 +333,15 @@ def stage_arm(args):
 
     om0 = np.asarray(C.om_bar[i0], dtype=np.float64)
     st = C.make_state(om0, t_start)
+    ic_oob = out_of_box(st.qh, A.box)
+    ic_rel = ic_oob / max(float(st.qh.abs().max()), 1e-300)
+    assert ic_rel < 1e-12, (
+        f'IC carries real out-of-box content (rel {ic_rel:.3e}) -- the '
+        'padded product is not band-limited to P_127')
+    st.qh = st.qh * A.box                      # P_127 on the IC
     st.update_uv()
     gates = A.certify(st)
+    gates['ic_out_of_box_rel_before_projection'] = ic_rel
     print('[512arm] startup gates: ' + json.dumps(gates), flush=True)
     solver.operator.source = A.src
     # the injection guard the reference rig carries: prove on the LIVE solver
@@ -413,7 +453,11 @@ def stage_arm(args):
         product_state=PAD_PRODUCT,
         product_truth_sha256=sha256_file(member / args.product),
         probe_sha256=sha256_file(member / PROBE),
-        N=N, dt=dt, L=float(solver.grid.Lx), D=C.D, T_shed=T_shed,
+        N=N, dt=dt, L=float(solver.grid.Lx), D_512=C.D, D_256=A.D_256,
+        T_shed=T_shed,
+        T_shed_note='pinned to the 256 geometry so A/B/C span the same '
+                    'physical time; the 512 chi>0.5 threshold would give '
+                    'D 1.241 / T_shed 2.9548 vs the campaign 1.2484 / 2.9724',
         t_start=t_start, frame_index_start=i0, n_steps=n_steps,
         periods=args.periods, startup_gates=gates,
         out_of_box_absmax_over_run=oob_max,
@@ -544,7 +588,7 @@ def main():
     p.add_argument('--product', default='DNS_LES_s8_specg_jac32_dl15.npz')
     p.add_argument('--stage', required=True,
                    choices=['product', 'arm', 'twin'])
-    p.add_argument('--mask', default='none', choices=['none', 'mask256'])
+    p.add_argument('--mask', default='none', choices=['none', 'mask256', 'mask256_all'])
     p.add_argument('--out', default='NR512_A')
     p.add_argument('--periods', type=float, default=20.0)
     p.add_argument('--t-start', type=float, default=45.09)

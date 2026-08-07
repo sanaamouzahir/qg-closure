@@ -164,6 +164,47 @@ exactly what the 512 grid changes.
 | B mask256 | **1843430** (`n512B`, ibgpu.q) | `NR512_B_mask256/` |
 | twin (as A) | **1843431** (`n512tw`, ibgpu.q) | `NR512_twin_unmasked/` |
 
+## 7. AMENDMENT — the A↔C pairing in §1/§3 was WRONG (2026-08-07, after A/B started, before B′ produced a frame)
+
+**Defect, mine.** §1 and §3 compare *both* 512 arms against
+`NR_ref_none_jacdealias`. That arm masks **J32** (`jacobian_dealiased: true`);
+arm A masks nothing. So "A vs C" differs by the **Jacobian mask** — the
+`NR_ref_none` ↔ `NR_ref_none_jacdealias` axis, which is a far larger effect
+than the Brinkman aliasing this experiment exists to measure. A comparison
+that mixes them cannot attribute anything.
+
+**How it surfaced.** Arm B (`mask256`: mask on BC+Brinkman, J32 left
+unmasked) **diverges** — `rel` 36.5 at t+5.4, 188 at t+10.8, 268 at t+16.2,
+`corr` ≈ 0 throughout. That configuration matches no 256 reference: the
+corner band (radial 119.7 → 179.6) receives a Jacobian source and has no
+penalization sink at the body. Reading why B is unlike any 256 arm is what
+exposed that A is unlike C for the same reason.
+
+**Pairing rule, adopted.** Each 512 arm is compared with the 256 arm carrying
+the **same mask convention**; the residual is then the Brinkman aliasing and
+nothing else.
+
+| 512 arm | mask convention | matched 256 arm |
+|---|---|---|
+| **A** `NR512_A_unmasked` | nothing masked | **`NR_ref_none`** |
+| **B′** `NR512_Bp_mask256_all` (job **1843434**) | 256 coarse mask on BC+Brinkman **and** J32 | **`NR_ref_none_jacdealias`** |
+| B `NR512_B_mask256` | mask on BC+Brinkman only | *none* — reported as a finding, not used as a control |
+
+**Predictions are unchanged in substance; only the comparator is corrected.**
+P1 now reads: A tracks `NR_ref_none` and B′ tracks `NR_ref_none_jacdealias`
+to within ±0.05 corr at every rung out to 3 T_shed, falsified by > 0.05
+improvement at ≥ 3 consecutive rungs. P3 now reads: the difference between a
+512 arm and its matched 256 arm (pure aliasing) is smaller than the
+difference between the two mask conventions (`NR_ref_none` vs
+`NR_ref_none_jacdealias`, and A vs B′) — i.e. the mask convention dominates
+the alias-freedom. P2 is untouched.
+
+**Not amended after the fact to fit a result:** at the time of writing, A's
+rungs to 3 T_shed and B's full divergence are known, B′ has not produced a
+frame, and no twin σ has been fitted.
+
+---
+
 Deployed payload `nr512_arm.py` sha256
 `eb05eba539815ae3dc0e71e8f4836a0661655999c601b6ec4703f4eee6b0d2b7`,
 `NR512_SHA = eb4d7db888feac71820ce04658513d5b609207a0` (this file's commit).
