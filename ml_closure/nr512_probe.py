@@ -129,14 +129,20 @@ def source_pieces(C, om2d, t):
     st = C.make_state(np.ascontiguousarray(om2d), t)
     st.update_uv()
     op = C.solver.operator
-    bcbr_raw = sum(f(op, st) for f in op.patch_list[:-1])
+    bc_raw = op.patch_list[0](op, st).clone()        # sponge / BC relaxation
+    br_raw = op.patch_list[1](op, st).clone()        # Brinkman (gmask chi)
+    bcbr_raw = bc_raw + br_raw
     bcbr_dl = C.solver.derivative.dealias(bcbr_raw.clone())
+    bc_dl = C.solver.derivative.dealias(bc_raw.clone())
+    br_dl = C.solver.derivative.dealias(br_raw.clone())
     j = C.j32(st.qh)
     ikx = C.solver.derivative.dx
     uadv = -C.U_of(t) * (ikx * st.qh)
     total = C._base_source(st)
     out = {}
     for k, v in (('bcbr_raw', bcbr_raw), ('bcbr_dealiased', bcbr_dl),
+                 ('bc_raw', bc_raw), ('bc_dealiased', bc_dl),
+                 ('br_raw', br_raw), ('br_dealiased', br_dl),
                  ('j32', j), ('uadv', uadv), ('total', total),
                  ('qh', st.qh)):
         out[k] = v[0].detach().cpu().numpy().astype(np.complex128)
@@ -155,12 +161,24 @@ def stage_s256(args):
     P = source_pieces(C, om0, t0)
     from metrics import k_dealias_of
     kdl = float(k_dealias_of(C.solver.derivative, 256, 'cpu'))
+    # the BOOLEAN mask, not only its radial corner: the solver's cut is
+    # PER-AXIS (|kx|,|ky| <= 85), so a radial threshold at its corner
+    # (~120) would mislabel which modes the 256 arm actually keeps
+    ones = torch.ones((1, 256, 129), dtype=torch.complex128)
+    dmask = (C.solver.derivative.dealias(ones.clone())[0].abs() > 0.5
+             ).cpu().numpy()
     np.savez(outd / 's256.npz', t0=t0, i0=i0, om0=om0,
              chi_obs=C.chi_obs, chi_sp=C.chi_sp, valid=C.valid,
-             k_dealias=kdl, U=C.U_of(t0), dt=C.dt, D=C.D, xc=C.xc,
+             k_dealias=kdl, dealias_mask=dmask,
+             U=C.U_of(t0), dt=C.dt, D=C.D, xc=C.xc,
              L=float(C.solver.grid.Lx), **P)
-    print(f'[s256] solver dealias cut (radial, from the solver mask) '
-          f'k_index={kdl:g}; valid px {int(C.valid.sum())}', flush=True)
+    iyv, ixv = kmag_half(256)
+    kept_y = float(np.broadcast_to(iyv, dmask.shape)[dmask].max())
+    kept_x = float(np.broadcast_to(ixv, dmask.shape)[dmask].max())
+    print(f'[s256] solver dealias mask: per-axis max kept |ky|={kept_y:g} '
+          f'|kx|={kept_x:g}, radial corner {kdl:g}, kept modes '
+          f'{int(dmask.sum())}/{dmask.size}; valid px {int(C.valid.sum())}',
+          flush=True)
 
     # --- the 1-frame spectrally-padded 512 product (derived artifact) ------ #
     pad_path = member / PAD_PRODUCT
@@ -168,8 +186,13 @@ def stage_s256(args):
     om512 = pad_field(om0)
     chi512 = pad_field(C.chi_obs)
     chs512 = pad_field(C.chi_sp)
+    # FLOAT64 on disk, deliberately unlike the DNS product's f32 storage:
+    # an f32 round of the padded field puts a 1e-8 relative perturbation on
+    # the 512 initial state and floors every grid-invariance gate at f32
+    # eps (measured 8.0e-8 in probe v1 -- the gate then certifies nothing
+    # tighter than f32). The comparison must be f64 end to end (rule 3).
     np.savez(pad_path,
-             omega_bar=om512[None, None].astype(np.float32),
+             omega_bar=om512[None, None].astype(np.float64),
              times=np.array([t0], dtype=np.float64),
              chi_obs_bar=chi512.astype(np.float64),
              chi_sponge_bar=chs512.astype(np.float64),
@@ -216,8 +239,9 @@ def stage_cmp(args):
     aky, akx = kmag_half(256)
     krad = np.sqrt(aky ** 2 + akx ** 2)
     kdl = float(a['k_dealias'])
-    lo = krad <= kdl                       # band the 256 arm keeps
-    hi = (krad > kdl)                      # band the 256 arm discards
+    lo = np.asarray(a['dealias_mask'], dtype=bool)   # modes the 256 arm keeps
+    hi = ~lo                                          # modes it discards
+    del krad
     valid256 = a['valid']
     R['population'] = {
         'spectral': 'FULL-FRAME (operator norms of a source term, not a '
@@ -284,34 +308,53 @@ def stage_cmp(args):
                 'alias-free; this gate measures that instead of assuming it'}
 
     # -------- G4: the ONLY term the grid change touches ------------------- #
-    s256 = a['bcbr_dealiased']            # what the 256 arm actually injects
-    s512 = trunc_h(b['bcbr_raw'])         # what the 512 arm would inject
-    d = s512 - s256
     tot = a['total']
-    nb, nt = snorm(s256, w), snorm(tot, w)
+    nt = snorm(tot, w)
     R['G4_bc_brinkman'] = {
-        'norm_bcbr_256_dealiased': nb,
-        'norm_bcbr_512_truncated': snorm(s512, w),
         'norm_total_source_256': nt,
         'norm_J32_256': n256,
-        'rel_change_of_bcbr': snorm(d, w) / max(nb, 1e-300),
-        'rel_change_of_TOTAL_source': snorm(d, w) / max(nt, 1e-300),
-        'aliasing_part_k_le_dealias_over_total':
-            snorm(d * lo, w) / max(nt, 1e-300),
-        'band_restoration_part_k_gt_dealias_over_total':
-            snorm(d * hi, w) / max(nt, 1e-300),
-        'bcbr_256_energy_frac_above_dealias':
-            snorm(s256 * hi, w) / max(nb, 1e-300),
-        'split_note': 'aliasing part = the |k| <= %g band, where BOTH arms '
+        'norm_Uadv_256': snorm(a['uadv'], w),
+        'dealias_mask_modes_kept': int(lo.sum()),
+        'dealias_mask_modes_total': int(lo.size),
+        'split_note': 'aliasing part = modes INSIDE the solver dealias mask '
+                      '(per-axis cut; radial corner %.1f), where both arms '
                       'carry content and the 256 one is contaminated by the '
-                      'aliased product; band-restoration part = %g < |k| <= '
-                      '127, where the 256 arm is identically zero because '
-                      'the coarse 2/3 mask removed it' % (kdl, kdl)}
+                      'aliased product; band-restoration part = modes '
+                      'OUTSIDE it up to the 127 content cut, where the 256 '
+                      'arm is identically zero because the coarse 2/3 mask '
+                      'removed it' % kdl,
+        'terms': {}}
+    for tag, k256, k512 in (('bc_sponge', 'bc_dealiased', 'bc_raw'),
+                            ('brinkman', 'br_dealiased', 'br_raw'),
+                            ('bc+brinkman', 'bcbr_dealiased', 'bcbr_raw')):
+        s256 = a[k256]                       # what the 256 arm injects
+        s512 = trunc_h(b[k512])              # what the 512 arm would inject
+        d = s512 - s256
+        nb = snorm(s256, w)
+        R['G4_bc_brinkman']['terms'][tag] = {
+            'norm_256_dealiased': nb,
+            'norm_512_truncated_to_127': snorm(s512, w),
+            'rel_change_of_this_term': snorm(d, w) / max(nb, 1e-300),
+            'rel_change_of_TOTAL_source': snorm(d, w) / max(nt, 1e-300),
+            'aliasing_part_inside_dealias_mask_over_total':
+                snorm(d * lo, w) / max(nt, 1e-300),
+            'band_restoration_part_outside_mask_over_total':
+                snorm(d * hi, w) / max(nt, 1e-300),
+            'norm_256_outside_dealias_mask_over_own':
+                snorm(s256 * hi, w) / max(nb, 1e-300)}
 
-    # physical-space size of that difference on the named populations
-    dphys = np.fft.irfft2(d, s=(256, 256), norm='forward')
+    # physical-space size of the FULL difference, by population and region
+    d_full = trunc_h(b['bcbr_raw']) - a['bcbr_dealiased']
+    dphys = np.fft.irfft2(d_full, s=(256, 256), norm='forward')
     tphys = np.fft.irfft2(tot, s=(256, 256), norm='forward')
-    pops = {'m_rig': valid256}
+    chi_o, chi_s = a['chi_obs'], a['chi_sp']
+    body = valid256 & (chi_o > 1e-3)
+    spng = valid256 & (chi_o <= 1e-3) & (chi_s > 1e-6)
+    core = valid256 & (chi_o <= 1e-3) & (chi_s <= 1e-6)
+    pops = {'m_rig': valid256,
+            'm_rig_body_halo(chi_obs>1e-3)': body,
+            'm_rig_sponge_halo(chi_sp>1e-6)': spng,
+            'm_rig_core(neither)': core}
     mtr = load_m_train(member)
     if mtr is None:
         R['m_train'] = 'UNAVAILABLE on this host -- reported, not skipped'
@@ -321,14 +364,17 @@ def stage_cmp(args):
                         'subset_of_m_rig': bool((mtr & ~valid256).sum() == 0)}
     R['G4_physical'] = {}
     for pn, pm in pops.items():
+        if int(pm.sum()) == 0:
+            R['G4_physical'][pn] = 'EMPTY region'
+            continue
+        rd = float(np.sqrt((dphys[pm] ** 2).mean()))
+        rt = float(np.sqrt((tphys[pm] ** 2).mean()))
         R['G4_physical'][pn] = {
             'px': int(pm.sum()),
-            'rms_source_difference': float(np.sqrt((dphys[pm] ** 2).mean())),
-            'rms_total_source': float(np.sqrt((tphys[pm] ** 2).mean())),
-            'ratio': float(np.sqrt((dphys[pm] ** 2).mean())
-                           / max(np.sqrt((tphys[pm] ** 2).mean()), 1e-300)),
-            'per_step_domega_rms': float(np.sqrt((dphys[pm] ** 2).mean()))
-                                   * float(a['dt'])}
+            'rms_source_difference': rd,
+            'rms_total_source': rt,
+            'ratio': float(rd / max(rt, 1e-300)),
+            'per_step_domega_rms': rd * float(a['dt'])}
 
     # -------- G5: alias-freedom on a product of KNOWN spectral support ---- #
     R['G5_known_support'] = known_support_alias_gate()
