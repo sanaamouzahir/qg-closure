@@ -231,6 +231,14 @@ def main(argv=None):
                     help='the run directory as it exists on the machine that '
                          'produced it (recorded verbatim as an identifier '
                          'for traceability; never drawn on a figure)')
+    ap.add_argument('--dns-fdns', default=None, metavar='STAGED_NPZ',
+                    help='staged DNS/fDNS moment file: renders the '
+                         'mean-statistics figures with the unfiltered fine '
+                         'field beside the filtered one, each on its own '
+                         'grid.')
+    ap.add_argument('--only', default='',
+                    help='comma-separated figure codes to render (e.g. '
+                         'B2,B3,B4); everything else is left out of the set')
     ap.add_argument('--skip', default='',
                     help='comma-separated figure codes to leave out of this '
                          'set (e.g. C5,D2 -- protocol bookkeeping rather '
@@ -245,6 +253,10 @@ def main(argv=None):
 
     if args.mock:
         case = D.make_mock_case(N=args.mock_n)
+    elif args.dns_fdns:
+        import pp_dnsfdns as DF
+        case = DF.load_dns_fdns(args.dns_fdns, label=args.label,
+                                member=args.member)
     elif args.rarm:
         import pp_rarm as R
         case = R.load_rarm(args.rarm, label=args.label,
@@ -283,9 +295,12 @@ def main(argv=None):
         print(f'[consistency] {k}: {v}')
 
     skip = {s.strip().upper() for s in args.skip.split(',') if s.strip()}
+    only = {s.strip().upper() for s in args.only.split(',') if s.strip()}
     manifest = []
     for item, fn in SUITE:
         code = fn.__name__.replace('fig_', '').upper()
+        if only and code not in only:
+            continue
         if code in skip:
             manifest.append((item, fn.__name__, '', 'EXCLUDED FROM THIS SET'))
             continue

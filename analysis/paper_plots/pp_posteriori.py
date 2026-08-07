@@ -54,16 +54,35 @@ def _prov(case):
 
 
 def _arms(case, include_truth=True):
-    order = [a for a in ('none', 'smag', 'raw', 'ylp75', 'nn')
+    order = [a for a in ('dns', 'none', 'smag', 'raw', 'ylp75', 'nn')
              if a in case.arms and case.arms[a].stats]
     return (['truth'] if include_truth else []) + order
 
 
-def _profile(ax, q, yoD, arm, markevery=11, label=None):
+def _marker_stride(yoD, target=85):
+    """Marker stride chosen from the CURVE'S OWN sampling, not a constant.
+
+    A fixed stride of 11 was tuned on one grid and left the 256-point
+    curves with ~8 symbols inside the plotted +/-4 D window -- too sparse
+    to read a profile shape off, which was Sanaa's complaint about the
+    previous render. This targets ~85 symbols across the full cross-stream
+    extent (~34 inside the window) on any grid."""
+    n = int(np.size(yoD))
+    return max(1, int(round(n / float(target))))
+
+
+def _profile(ax, q, yoD, arm, markevery=None, label=None):
+    # ORIENTATION (Sanaa, 2026-08-06): a profile is the QUANTITY plotted
+    # AGAINST the cross-stream coordinate -- x = (y - y_c)/D, y = the
+    # quantity -- because that is the orientation of the reference papers
+    # these figures are read beside. Every profile in the suite goes
+    # through this helper (and its a-priori twin), so the convention is set
+    # in one place per module and cannot be half-applied.
     st = S.style_for(arm, profile=True)
     if st.get('marker') not in (None, 'none'):
-        st['markevery'] = markevery
-    ax.plot(q, yoD, label=label if label is not None else S.label_for(arm),
+        st['markevery'] = (_marker_stride(yoD) if markevery is None
+                           else markevery)
+    ax.plot(yoD, q, label=label if label is not None else S.label_for(arm),
             **st)
 
 
@@ -81,7 +100,7 @@ def _shade_invalid(ax, case, ix):
     idx = np.concatenate([[0], edges + 1, [len(col)]])
     for a, b in zip(idx[:-1], idx[1:]):
         if inbad[a]:
-            ax.axhspan(yoD[a], yoD[min(b, len(yoD) - 1)], color='0.85',
+            ax.axvspan(yoD[a], yoD[min(b, len(yoD) - 1)], color='0.85',
                        alpha=0.55, lw=0, zorder=0)
 
 
@@ -112,9 +131,13 @@ def _valid_pop_text(case):
         return ('FULL coarse field (no valid mask available in this run\'s '
                 'artifacts)')
     f = case.valid.sum() / case.valid.size
+    # a case whose curves do not all live on the mask's own grid says so
+    # here rather than letting the count be read as covering all of them.
+    extra = (case.meta or {}).get('population_note')
     return (f'valid mask applied at read time, {int(case.valid.sum())} of '
             f'{case.valid.size} pixels ({100 * f:.1f}%); excludes obstacle '
-            'interior, upstream cut and outflow sponge')
+            'interior, upstream cut and outflow sponge'
+            + (f'; {extra}' if extra else ''))
 
 
 # ==========================================================================
@@ -459,21 +482,23 @@ def fig_B1(case, outdir):
 # ==========================================================================
 def _profile_row(case, outdir, name, title, quantity, tex, stations,
                  ylim=(-4, 4), extra_caption=''):
+    # `quantity(arm, station)` -- the STATION, not a column index, because a
+    # figure may carry curves on different grids (DNS beside fDNS) and each
+    # resolves the station in its own array through case.ix_at_for.
     arms = _arms(case)
     fig, axs = plt.subplots(1, len(stations),
-                            figsize=(3.35 * len(stations), 4.4), sharey=True)
+                            figsize=(3.35 * len(stations), 4.4), sharex=True)
     axs = np.atleast_1d(axs)
     for j, sD in enumerate(stations):
         ax = axs[j]
-        ix = case.ix_at(sD)
-        _shade_invalid(ax, case, ix)
+        _shade_invalid(ax, case, case.ix_at(sD))
         for a in arms:
-            _profile(ax, quantity(a, ix), case.y_over_D, a)
+            _profile(ax, quantity(a, sD), case.y_over_D_for(a), a)
         ax.set_title(f'$x/D = {sD:g}$')
-        ax.set_xlabel(tex)
-        ax.set_ylim(*ylim)
+        ax.set_xlabel(r'$(y - y_c)/D$')
+        ax.set_xlim(*ylim)
         ax.grid(alpha=0.25, lw=0.5)
-    axs[0].set_ylabel(r'$(y - y_c)/D$')
+    axs[0].set_ylabel(tex)
     fig.legend(handles=S.legend_handles(arms, profile=True),
                loc='lower center', ncol=min(len(arms), 6),
                bbox_to_anchor=(0.5, 0.02))
@@ -496,8 +521,13 @@ def fig_B2(case, outdir):
     return _profile_row(
         case, outdir, 'B2_mean_streamwise_velocity_profiles',
         'B2  mean streamwise velocity profiles',
-        lambda a, ix: S.nd_u(case, case.mean_field(a, 'u')[:, ix]),
-        r'$\langle \bar u^{*} \rangle$', _stations(case),
+        lambda a, sD: S.nd_u(
+            case, case.mean_field(a, 'u')[:, case.ix_at_for(a, sD)]),
+        # AXIS SPELLED OUT (Sanaa, 2026-08-06): these three figures are read
+        # side by side with a reference paper whose axis is <u>/U, so the
+        # normalisation is written on the axis rather than hidden inside the
+        # starred symbol. Same quantity, u* = u/U.
+        r'$\langle \bar u \rangle \, / \, U$', _stations(case),
         extra_caption='Stations are the reference set x/D = 1.06, 1.54, '
                       '2.02 ([KPC24], after Parnaudeau et al. 2008).')
 
@@ -508,8 +538,9 @@ def fig_B3(case, outdir):
     return _profile_row(
         case, outdir, 'B3_rms_velocity_profiles',
         'B3  rms streamwise velocity fluctuation profiles',
-        lambda a, ix: case.rms_field(a, 'u')[:, ix] / S.U_ref(case),
-        r"$\bar u^{*}_{rms}$", _stations(case),
+        lambda a, sD: (case.rms_field(a, 'u')[:, case.ix_at_for(a, sD)]
+                       / S.U_ref(case)),
+        r"$\bar u_{rms} \, / \, U$", _stations(case),
         extra_caption=r'$u_{rms} = \sqrt{\langle u^2\rangle - '
                       r'\langle u\rangle^2}$ from the stored first and '
                       'second moments, clipped at zero (producer '
@@ -527,7 +558,7 @@ def fig_B4(case, outdir):
     sts = _stations(case)
     U2 = S.U_ref(case) ** 2                 # H2: stresses go as U^2
     fig, axs = plt.subplots(3, len(sts), figsize=(3.5 * len(sts), 10.2),
-                            sharey=True, squeeze=False)
+                            sharex=True, squeeze=False)
     rows = [("uu", r"$\langle u'u' \rangle / U^{2}$", 'u'),
             ("vv", r"$\langle v'v' \rangle / U^{2}$", 'v'),
             ("uv", r"$\langle u'v' \rangle / U^{2}$", None)]
@@ -545,11 +576,12 @@ def fig_B4(case, outdir):
                     uv = case.reynolds_stress(a, 'uv')
                     if uv is None:
                         continue
-                    _profile(ax, uv[:, ix] / U2, case.y_over_D, a)
+                    _profile(ax, uv[:, case.ix_at_for(a, sD)] / U2,
+                             case.y_over_D_for(a), a)
                     got = True
                 if got:
                     _shade_invalid(ax, case, ix)
-                    ax.axvline(0.0, color='0.7', lw=0.7)
+                    ax.axhline(0.0, color='0.7', lw=0.7)
                     ax.grid(alpha=0.25, lw=0.5)
                 else:
                     ax.text(0.5, 0.5,
@@ -560,19 +592,20 @@ def fig_B4(case, outdir):
                             fontsize=9, color='#7a5c00',
                             bbox=dict(boxstyle='round,pad=0.5', fc='#f4f4f0',
                                       ec='#999999', ls='--'))
-                    ax.set_xticks([])
+                    ax.set_yticks([])
             else:
                 _shade_invalid(ax, case, ix)
                 for a in arms:
-                    _profile(ax, case.var_field(a, q)[:, ix] / U2,
-                             case.y_over_D, a)
+                    _profile(ax, (case.var_field(a, q)[:, case.ix_at_for(a, sD)]
+                                  / U2), case.y_over_D_for(a), a)
                 ax.grid(alpha=0.25, lw=0.5)
             if i == 0:
                 ax.set_title(f'$x/D = {sD:g}$')
-            ax.set_xlabel(tex)
-            ax.set_ylim(-4, 4)
+            if i == len(rows) - 1:
+                ax.set_xlabel(r'$(y - y_c)/D$')
+            ax.set_xlim(-4, 4)
             if j == 0:
-                ax.set_ylabel(r'$(y - y_c)/D$')
+                ax.set_ylabel(tex)
     axs[0, 0].legend(loc='upper left')
     fig.suptitle('B4  resolved Reynolds-stress profiles', y=0.99)
     fig.tight_layout(rect=(0, 0.02, 1, 0.965))

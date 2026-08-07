@@ -49,11 +49,18 @@ def _prov(case):
     return S.provenance_line(case)
 
 
-def _profile(ax, q, yoD, arm, markevery=9, label=None):
+def _profile(ax, q, yoD, arm, markevery=None, label=None):
+    # ORIENTATION (Sanaa, 2026-08-06): quantity on y, cross-stream
+    # (y - y_c)/D on x, matching the reference papers these are read
+    # beside. Set here for the whole a-priori battery, as pp_posteriori
+    # sets it for the a-posteriori one.
     st = S.style_for(arm, profile=True)
     if st.get('marker') not in (None, 'none'):
-        st['markevery'] = markevery
-    ax.plot(q, yoD, label=label if label is not None else S.label_for(arm),
+        # one stride rule for the whole suite -- see pp_posteriori
+        from pp_posteriori import _marker_stride
+        st['markevery'] = (_marker_stride(yoD) if markevery is None
+                           else markevery)
+    ax.plot(yoD, q, label=label if label is not None else S.label_for(arm),
             **st)
 
 
@@ -145,12 +152,13 @@ def fig_A1(case, outdir):
                 if a not in ap['profiles'] or ap['profiles'][a].get(key) is None:
                     continue
                 _profile(ax, nd(ap['profiles'][a][key][j]), yoD, a)
-            ax.axvline(0.0, color='0.7', lw=0.7)
-            ax.set_ylim(-3, 3)
+            ax.axhline(0.0, color='0.7', lw=0.7)
+            ax.set_xlim(-3, 3)
             ax.set_title(f'$x/D = {sD:g}$', fontsize=9.5)
-            ax.set_xlabel(tex)
+            if i == len(rows) - 1:
+                ax.set_xlabel(r'$(y - y_c)/D$')
             if j == 0:
-                ax.set_ylabel(r'$(y - y_c)/D$')
+                ax.set_ylabel(tex)
             ax.grid(alpha=0.25, lw=0.5)
         # the row's own subtitle, as a short mathematical banner -- the
         # three Sanaa named, in order, and nothing else.
@@ -253,15 +261,16 @@ def fig_A2(case, outdir):
                         fontsize=8.5, color='#7a5c00',
                         bbox=dict(boxstyle='round,pad=0.5', fc='#f4f4f0',
                                   ec='#999999', ls='--'))
-                ax.set_xticks([])
+                ax.set_yticks([])
             else:
-                ax.axvline(0.0, color='0.7', lw=0.7)
+                ax.axhline(0.0, color='0.7', lw=0.7)
                 ax.grid(alpha=0.25, lw=0.5)
-            ax.set_ylim(-3, 3)
+            ax.set_xlim(-3, 3)
             ax.set_title(f'$x/D = {sD:g}$', fontsize=9.5)
-            ax.set_xlabel(tex)
+            if i == len(rows) - 1:
+                ax.set_xlabel(r'$(y - y_c)/D$')
             if j == 0:
-                ax.set_ylabel(r'$(y - y_c)/D$')
+                ax.set_ylabel(tex)
         axs[i, 0].text(0.0, 1.16, rowtitle, transform=axs[i, 0].transAxes,
                        ha='left', va='bottom', fontsize=10.0, color='0.15')
     axs[0, 0].legend(loc='upper left')
@@ -308,11 +317,11 @@ def fig_A3(case, outdir):
         j = 0                       # formation station = the KPC24 diagnostic
         for a in arms:
             _profile(ax, S.nd_omPi(case, ap['profiles'][a]['omPi'][j]), yoD, a)
-        ax.axvline(0.0, color='k', lw=0.9)
-        ax.set_ylim(-2.2, 2.2)
+        ax.axhline(0.0, color='k', lw=0.9)
+        ax.set_xlim(-2.2, 2.2)
         # H3: the overbar is on omega, never on Pi.
-        ax.set_xlabel(r'$\langle \bar\omega^{*},\, \Pi^{*} \rangle$')
-        ax.set_ylabel(r'$(y - y_c)/D$')
+        ax.set_ylabel(r'$\langle \bar\omega^{*},\, \Pi^{*} \rangle$')
+        ax.set_xlabel(r'$(y - y_c)/D$')
         ax.set_title(r'$x/D = %g$' % sts[j])
         ax.grid(alpha=0.25, lw=0.5)
         ax.legend(loc='upper left')
@@ -843,7 +852,7 @@ def fig_A7(case, outdir):
                                         include_truth=False)]
     fig, axs = plt.subplots(len(models), len(sts),
                             figsize=(3.6 * len(sts), 3.3 * len(models)),
-                            sharey=True)
+                            sharex=True)
     axs = np.atleast_2d(axs)
     for i, a in enumerate(models):
         for j, sD in enumerate(sts):
@@ -851,19 +860,19 @@ def fig_A7(case, outdir):
             _profile(ax, S.nd_pi(case, ap['profiles']['truth']['Pi'][j]),
                      yoD, 'truth')
             for li, s in enumerate(levels):
-                ax.plot(S.nd_pi(case, ap['noise'][s][a][j]), yoD,
+                ax.plot(yoD, S.nd_pi(case, ap['noise'][s][a][j]),
                         color=S.PALETTE.get(a, 'tab:gray'),
                         lw=1.2, alpha=1.0 - 0.28 * li,
                         ls=['-', '--', ':'][li % 3],
                         label=rf'$\sigma$ = {s:g}')
-            ax.set_ylim(-3, 3); ax.grid(alpha=0.25, lw=0.5)
+            ax.set_xlim(-3, 3); ax.grid(alpha=0.25, lw=0.5)
             if i == 0:
                 ax.set_title(f'$x/D = {sD:g}$')
             if i == len(models) - 1:
-                ax.set_xlabel(S.sym('Pi_star'))
+                ax.set_xlabel(r'$(y - y_c)/D$')
             if j == 0:
                 ax.set_ylabel(f'{S.model_panel_label(a)}\n'
-                              + r'$(y - y_c)/D$')
+                              + S.sym('Pi_star'))
     axs[0, 0].legend(loc='upper left', fontsize=7.5)
     fig.suptitle('A priori robustness to input noise', y=0.995)
     _subtitle(fig, 'columns are wake stations x/D; rows are models; line '

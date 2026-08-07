@@ -114,6 +114,13 @@ class Case:
     apriori: dict | None = None       # populated only where Pi fields exist
     cost: dict | None = None
     notes: list = field(default_factory=list)
+    # PER-CURVE GRIDS.  A case is normally single-grid and this stays empty.
+    # It is populated when one figure legitimately carries curves living on
+    # DIFFERENT grids -- DNS on the fine mesh beside fDNS on the coarse one.
+    # Each entry is {'y_over_D': array, 'cols': {station x/D: column index
+    # INTO THAT CURVE'S OWN STORED ARRAY}}; a station the curve does not
+    # carry raises rather than silently borrowing the case grid's column.
+    arm_grids: dict = field(default_factory=dict)
 
     # ---- marking (DATA PROVENANCE, not the invocation flag) --------------
     @property
@@ -172,8 +179,21 @@ class Case:
     @property
     def edir(self):
         """Flow direction MEASURED from the truth mean field (the producer's
-        convention -- the solver inlet need not be +x)."""
-        return 1.0 if float(np.mean(self.truth['s_u'])) >= 0 else -1.0
+        convention -- the solver inlet need not be +x).
+
+        FREE-STREAM OMISSION, fourth of its kind (2026-08-06). A rig that
+        stores the ROTATIONAL velocity has <s_u> = 0 to round-off, so the
+        sign of that mean is numerical noise and this property was a coin
+        flip -- and it decides which side of the body every station column
+        is taken from. Where the run declares the maps rotational, the free
+        stream is added back before the sign is read, exactly as nd_u does.
+        """
+        u = float(np.mean(self.truth['s_u']))
+        if (self.meta or {}).get('u_rotational'):
+            U = self.U_ref
+            if np.isfinite(U):
+                u += U          # inlet speed; the table stores it positive
+        return 1.0 if u >= 0 else -1.0
 
     @property
     def U_ref(self):
@@ -225,6 +245,24 @@ class Case:
         """Column index of station x/D = sD downstream of the body."""
         return int(round((self.x_c + self.edir * sD * self.D) / self.dx
                          - 0.5)) % self.Nc
+
+    # ---- per-curve grid accessors (single-grid cases fall straight through)
+    def y_over_D_for(self, arm):
+        """The cross-stream coordinate THIS curve is sampled on."""
+        g = (self.arm_grids or {}).get(arm)
+        return self.y_over_D if g is None else np.asarray(g['y_over_D'])
+
+    def ix_at_for(self, arm, sD):
+        """Column index of station x/D = sD IN THIS CURVE'S OWN array."""
+        g = (self.arm_grids or {}).get(arm)
+        if g is None:
+            return self.ix_at(sD)
+        cols = g['cols']
+        for k, v in cols.items():
+            if abs(float(k) - float(sD)) < 1e-9:
+                return int(v)
+        raise KeyError(f'{arm}: station x/D = {sD:g} was not accumulated on '
+                       f'its grid (has {sorted(float(k) for k in cols)})')
 
     def extent(self):
         return (self.x_over_D[0], self.x_over_D[-1],

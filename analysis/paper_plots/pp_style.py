@@ -146,6 +146,10 @@ def apply_style() -> None:
 PALETTE = {
     # --- verification arms (shipped tandem producer) ---
     'truth': 'k',
+    # the UNFILTERED fine field. It is not a model and not an arm of a
+    # coarse run: it is the resolved reference the filtered truth is a
+    # filtered copy of, and it lives on its own (finer) grid.
+    'dns': 'tab:blue',
     'none': '0.45',
     'smag': 'tab:green',
     'raw': 'tab:blue',
@@ -168,7 +172,13 @@ PALETTE = {
 # plots; no-model = OPEN circles; DSM/Smagorinsky = plus markers; every other
 # model = coloured line.
 PROFILE_STYLE = {
-    'truth': dict(ls='none', marker='o', ms=3.4, mfc='k', mec='k', color='k'),
+    'truth': dict(ls='none', marker='o', ms=3.4, mfc='k', mec='k', color='k',
+                  zorder=3),
+    # DNS is drawn as a continuous line, fDNS as the protocol's filled
+    # circles on top of it: the two are meant to lie on each other, and a
+    # line under symbols is the only pairing that stays readable when they
+    # do.
+    'dns': dict(ls='-', lw=1.4, marker='none', color='tab:blue', zorder=2),
     'none': dict(ls='none', marker='o', ms=3.8, mfc='none', mec='0.35',
                  color='0.45', mew=0.9),
     'smag': dict(ls='none', marker='+', ms=5.0, mew=1.0, color='tab:green'),
@@ -195,6 +205,7 @@ DISPLAY_LABEL = 'LES-CNN'
 LABELS = {
     # --- the paper model set (G3) ---
     'truth': 'fDNS',
+    'dns': 'DNS',
     'none': 'LES (no model)',
     'smag': 'Smagorinsky',
     # renamed on Sanaa's 2026-08-06 review: the model set reads
