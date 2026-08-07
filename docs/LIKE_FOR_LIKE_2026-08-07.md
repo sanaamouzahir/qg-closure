@@ -79,6 +79,12 @@ exactly as the measured intrinsic divergence rate says it must.
 
 ## 2. THE TABLE — at 3.0 T_shed, the only shared-truth horizon
 
+> **READ SECTION 7 FIRST.** `rel` alone cannot rank any arm whose correlation
+> is near zero: at rho = 0 the minimum achievable `rel` is **1**, attained by
+> predicting **nothing**. Every table below therefore carries the amplitude
+> ratio `a` and a rankability marker. Added 2026-08-07 after the cape/sub
+> Smagorinsky arms landed.
+
 All numbers `metrics.metric_row`, metric_version 4, rig valid mask
 (58,433 px), from each run's own `progress.csv`. `rel` = relative L2 (lower
 better); `corr` = correlation (higher better). **Both are reported: the norm
@@ -188,3 +194,124 @@ Every number here comes from a run's own `progress.csv` via
 `likeforlike_probe.py`, and the twin-vs-DNS test from
 `truth_agreement_probe.py` (both read-only, in the session scratchpad).
 No quantity is re-derived and none is substituted across metrics.
+
+
+---
+
+## 7. THE NORM IS NOT A RANKING WHEN CORRELATION IS LOST
+
+### The identity, and the fact that follows from it
+
+`metrics.corr_rel` is **uncentred** (verified in source, `metrics.py:164-176`):
+
+```
+rho = <arm,truth> / (||arm|| ||truth||)      eps = ||arm - truth|| / ||truth||
+a   = ||arm|| / ||truth||
+```
+
+so CONVENTIONS section 6's identity holds **exactly**:
+
+```
+eps^2 = 1 + a^2 - 2*a*rho
+```
+
+Minimising over amplitude: `d(eps^2)/da = 2a - 2*rho = 0` gives `a = rho`, and
+the minimum is `eps_min = sqrt(1 - rho^2)`.
+
+**At rho = 0 the best achievable `eps` is 1, and it is attained by `a = 0` —
+a DEAD FIELD.** So once correlation is lost, `eps` ranks arms by *how much
+energy they removed*, not by how right they are. An arm nearer 1 is not
+nearer the truth.
+
+### Verification (nothing in the repo had taken this check until today)
+
+The identity was asserted **per cell** on all 20 table cells that carry a
+directly measured amplitude (`om_arm_rms/om_truth_rms`): **0 failures, worst
+residual 4.4e-16.** Where a run did not record the amplitude, `a` is recovered
+by inverting the identity, `a = rho + sqrt(rho^2 - 1 + eps^2)`. The root
+choice was **validated empirically**, not assumed: on all 20 cells with a
+direct measurement the `+` root matches to <= 1.8e-15 while the `-` root is
+wrong by O(1) to O(25), and it is negative (unphysical) in every low-`rho`
+cell.
+
+### What it does to the Smagorinsky verdict
+
+Matched, filtered, at each geometry's own horizon. `!` marks
+`|rho| < 0.2` = **norm not rankable**.
+
+| geometry | arm | rho | eps (`rel`) | **a** | \|a-1\| |
+|---|---|---|---|---|---|
+| FPC 20 T | no closure | +0.0454 ! | 1.4031 | 1.0306 | 0.031 |
+| FPC 20 T | **Smagorinsky** | **-0.1967** ! | 1.4023 | **0.8059** | 0.194 |
+| cape 11 T | no closure | -0.0174 ! | 1.4585 | 1.0444 | 0.044 |
+| cape 11 T | **Smagorinsky** | +0.0091 ! | **1.2477** | **0.7553** | 0.245 |
+| sub 8 T | no closure | +0.1388 ! | 1.5138 | 1.2838 | 0.284 |
+| sub 8 T | **Smagorinsky** | +0.1372 ! | **1.2558** | **0.9092** | 0.091 |
+
+**All six cells are unrankable on the norm.** The apparent 14.5% (cape) and
+17.0% (sub) "improvements" are amplitude reductions:
+
+* **cape** — Smagorinsky pulls the amplitude from 1.044 to **0.755**, i.e.
+  **24.5% below truth**. `eps` falls because the field is quieter, not
+  because it is righter. Correlation is unchanged at ~0 (-0.017 -> +0.009).
+* **FPC** — same mechanism, 1.031 -> **0.806** (19.4% below truth), and the
+  correlation goes *negative*, -0.1967 against no-closure +0.0454.
+* **sub — and this one differs, so it must not be lumped in.** Amplitude
+  moves 1.284 -> **0.909**, i.e. from +28% to -9%; `|a-1|` **improves**
+  0.284 -> 0.091. Smagorinsky genuinely fixes the amplitude here. But
+  correlation is flat (0.1388 -> 0.1372), so it fixes the energy of a field
+  that remains uncorrelated with truth. That is not skill either — it is a
+  correct amplitude on a wrong field.
+
+### The defensible statement
+
+> On FPC, Smagorinsky with the grid-scale filter is indistinguishable from no
+> closure on the norm and *worse* on correlation (-0.197 vs +0.045). On cape
+> it lowers `eps` by damping the field 24.5% below truth amplitude, which is
+> not skill. On the submarine it moves the amplitude from +28% to -9%, which
+> is a real amplitude correction, but leaves correlation unchanged at 0.137 —
+> so it corrects the energy of a field that is still uncorrelated with truth.
+> In no geometry does it add correlated structure.
+
+Not "it helps on cape and sub".
+
+### Without the filter, Smagorinsky is catastrophic on cape and sub
+
+| geometry | arm | rho | eps | a |
+|---|---|---|---|---|
+| FPC 20 T | Smagorinsky, no filter | +0.0245 ! | 4.0199 | 3.918 |
+| cape 11 T | Smagorinsky, no filter | +0.0004 ! | 12.0693 | 12.028 |
+| sub 8 T | Smagorinsky, no filter | +0.0100 ! | 12.6417 | 12.612 |
+
+`a ~ 12` is a twelve-fold over-energised field. The grid-scale filter is not
+a refinement of this arm; it is the only thing keeping it bounded.
+
+### Rankability marker — the rule for every future table
+
+| `|rho|` | status |
+|---|---|
+| < 0.2 | **norm not rankable** — report `rho` and `a`; never rank on `eps` |
+| >= 0.2 | `eps` is meaningful, but still report `a` beside it |
+
+The number is never deleted, only marked. Applying this to the 3 T table in
+section 2: cases 01, 04, 05 and the two no-closure lockstep arms are all
+`!`-marked; cases 02 (rho 0.49), 06 and 07 (rho 1.000) are rankable, and the
+brink-only arm 19830626 is predicted at rho >= 0.49, i.e. comfortably
+rankable.
+
+### Amplitude column for the lockstep arms (`a` by validated inversion)
+
+| case | rho | eps | **a** |
+|---|---|---|---|
+| `02` sgsonly, no filter, 20 T | 0.4795 | 1.5501 | **1.757** |
+| `02` sgsonly, state filter, 3 T | 0.4796 | 1.5962 | **1.813** |
+| lockstep no-closure, filter ON | 0.1326 ! | 1.3570 | 1.060 |
+| lockstep no-closure, filter off | 0.1017 ! | 1.9493 | 1.778 |
+| `03` NN + commutators | 0.0712 ! | 5.8299 | 5.815 |
+| `06` commut | 1.0000 | 0.0000 | **1.000** |
+| `07` sub-grid + Brinkman | 1.0000 | 0.0030 | **1.000** |
+
+The sub-grid arm is **76-81% over-amplitude** at rho ~ 0.48 — it is the only
+non-trivial arm in the set with real correlation, and its failure mode is
+amplitude, not structure. That is the opposite diagnosis from Smagorinsky's,
+and only the `a` column separates them.
