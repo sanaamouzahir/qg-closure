@@ -630,22 +630,93 @@ def sigma_reference():
     return dict(_SIGMA_CACHE)
 
 
+def measured_decorrelation(case, arms=None, level=None):
+    """MEASURED decorrelation time of THIS run, on the figure's tau axis.
+
+    Sanaa, 2026-08-06: "Use the MEASURED value from these runs, not only
+    pinned constants."  This walks the run's own correlation history and
+    returns the first crossing of corr = 1/e, which on the coarse
+    no-closure run of this member lands at t - t0 = 2.97 = 1.00 T_shed.
+
+    Returns [(label, tau, arm), ...] -- one entry per arm that records a
+    correlation history and actually crosses.  An arm that never crosses
+    contributes NOTHING rather than a floor value, because "the run never
+    decorrelated" and "the run decorrelated at the last sample" are
+    different statements (L010)."""
+    lvl = float(np.exp(-1.0)) if level is None else float(level)
+    out = []
+    for a in (arms if arms is not None else list(getattr(case, 'arms', {}))):
+        p = getattr(case.arms.get(a), 'prog', None) or {}
+        if 'corr' not in p or 't' not in p:
+            continue
+        c = np.asarray(p['corr'], dtype=float)
+        t = np.asarray(p['t'], dtype=float)
+        g = np.isfinite(c) & np.isfinite(t)
+        c, t = c[g], t[g]
+        if c.size < 3 or not (c < lvl).any():
+            continue
+        j = int(np.argmax(c < lvl))
+        if j == 0:
+            t_cross = t[0]
+        else:
+            # linear interpolation in t across the crossing sample
+            c0, c1, t0_, t1_ = c[j - 1], c[j], t[j - 1], t[j]
+            w = 0.0 if c1 == c0 else (c0 - lvl) / (c0 - c1)
+            t_cross = t0_ + w * (t1_ - t0_)
+        # tau() is written for ARRAYS (it reads t[0] as the origin), so the
+        # crossing is passed through the run's own time vector rather than
+        # as a bare scalar -- a scalar silently indexed a 0-d array.
+        tau_c = float(np.asarray(tau(case, np.append(t, t_cross)))[-1])
+        out.append((r'measured $1/e$ crossing, ' + label_for(a),
+                    tau_c, a))
+    return out
+
+
 def decorrelation_times(case):
     """(1/sigma) expressed on the figure's own tau axis, per reference rate.
 
     Returns [(label, tau_value), ...]; empty when the rates or T_shed are
     unavailable, so a figure omits the marker instead of drawing one at a
-    made-up place."""
+    made-up place.  These are the PINNED reference rates from
+    docs/PAPER_NUMBERS.md and are labelled as such -- the measured
+    crossing from this run comes from measured_decorrelation()."""
     s = sigma_reference()
     T = T_shed(case)
     if not s or not np.isfinite(T):
         return []
     out = []
-    for key, tex in (('intrinsic', r'$1/\sigma_c$ (reference system)'),
-                     ('coarse', r'$1/\sigma_c$ (model system)')):
+    for key, tex in (('intrinsic', r'pinned $1/\sigma_i$ (reference system)'),
+                     ('coarse', r'pinned $1/\sigma_c$ (model system)')):
         if key in s and s[key] > 0:
             out.append((tex, (1.0 / s[key]) / T))
     return out
+
+
+def mark_decorrelation(ax, case, arms=None, y=0.02):
+    """Draw the decorrelation time on any time-series axis (Sanaa,
+    2026-08-06: "Every time series -- mark the decorrelation time").
+
+    Draws the MEASURED 1/e crossing of this run as a solid rule and the
+    pinned reference rates as dotted rules, each LABELLED with which it is,
+    and returns the handles so a caller can put them in its own legend.
+    Silently draws nothing when neither is available."""
+    handles = []
+    for tex, tau_v, _a in measured_decorrelation(case, arms=arms):
+        if not np.isfinite(tau_v):
+            continue
+        ax.axvline(tau_v, color='#8c1d40', lw=1.1, ls='-', alpha=0.85,
+                   zorder=1)
+        handles.append(Line2D([], [], color='#8c1d40', lw=1.1, ls='-',
+                              label=f'{tex} = {tau_v:.2f} ' +
+                                    r'$T_{\rm shed}$'))
+    for tex, tau_v in decorrelation_times(case):
+        if not np.isfinite(tau_v):
+            continue
+        ax.axvline(tau_v, color='0.35', lw=0.9, ls=':', alpha=0.8, zorder=1)
+        handles.append(Line2D([], [], color='0.35', lw=0.9, ls=':',
+                              label=f'{tex} = {tau_v:.2f} ' +
+                                    r'$T_{\rm shed}$'))
+    return handles
 
 
 def style_for(arm: str, profile: bool = False) -> dict:
@@ -669,8 +740,41 @@ def label_for(arm: str) -> str:
     return LABELS.get(arm, arm)
 
 
-def legend_handles(arms, profile: bool = False):
-    return [Line2D([], [], label=label_for(a), **style_for(a, profile))
+# --------------------------------------------------------------------------
+# CLOSURE-SPECIFIC PLOTS: what the reference curve actually is
+# --------------------------------------------------------------------------
+# Sanaa, 2026-08-06: "Transfers are plotted, but what does the fDNS
+# correspond to? There is no transfer in fDNS since there is no closure
+# model."  She is right, and the curve was mislabelled rather than wrong.
+#
+# T_Z, T_E, <omega,Pi>, <psi,Pi>, eps_SGS and the backscatter split are all
+# properties of a SUB-GRID FORCING FIELD Pi.  fDNS is a filtered DNS state;
+# it runs no closure and therefore has no transfer of its own.  What the
+# black curve carries is the sub-grid forcing DIAGNOSED a priori from the
+# filtered DNS -- the run's meta records it as
+# `G[dealias_f(J_fine)] - J32(omega_bar)`, rotational both legs -- i.e. the
+# reference Pi that a closure is trying to reproduce.  That is a different
+# object from a model arm and it is named as one.
+#
+# Consequence, enforced per figure and not globally (Sanaa's rule): on a
+# CLOSURE-SPECIFIC figure the reference curve is this reference Pi, and the
+# no-closure arms (coarse LES, fDNS-as-a-state) do not appear at all,
+# because they have no Pi to show.  On every other comparison they do.
+PI_REFERENCE_LABEL = r'reference $\Pi$ (diagnosed from fDNS)'
+
+
+def label_for_closure(arm: str) -> str:
+    """Label for a curve on a CLOSURE-SPECIFIC figure (transfers, Pi
+    statistics, backscatter).  'truth' there is not the fDNS state, it is
+    the reference sub-grid forcing diagnosed from it."""
+    if arm == 'truth':
+        return PI_REFERENCE_LABEL
+    return label_for(arm)
+
+
+def legend_handles(arms, profile: bool = False, closure: bool = False):
+    lab = label_for_closure if closure else label_for
+    return [Line2D([], [], label=lab(a), **style_for(a, profile))
             for a in arms]
 
 
@@ -682,6 +786,42 @@ WINDOWING = ('windowing: valid-zeroed (fields x m, m^2 = m) BEFORE the FFT; '
              'physical band of an amputated injection are LEAKAGE-ONLY')
 TIME_INTEGRAL = ('time integrals: trapezoid on the actual metric time grid '
                  '(never mean-of-rows); "average" = trapz / (t_hi - t_lo)')
+
+# ONE recipe string for E(k) and Z(k), written out because Sanaa asked for
+# it in writing (2026-08-06) and because two figures had been carrying
+# mutually inconsistent claims about the binning.  Every statement here was
+# checked against the shipped run's own stats.npz, not inferred.
+SPECTRUM_RECIPE = (
+    'HOW E(k) AND Z(k) ARE COMPUTED. (i) POPULATION: the field is '
+    'multiplied by the training valid mask (m^2 = m; chi_obs <= 0.5 and '
+    'chi_sponge <= 1e-2) and the outside is set to ZERO BEFORE the '
+    'transform -- the same window on truth and on every model, so the '
+    'comparison is like-for-like (CONVENTIONS section 2, L013). Windowing '
+    'convolves the spectrum, so what is shown is the band content of the '
+    'WINDOWED field. (ii) TRANSFORM: a single real-input half-plane FFT of '
+    'the whole 256^2 frame (256 x 129 stored modes = 33,024, verified '
+    'against shell_count.sum()). It is UNNORMALISED -- no 1/N^2 -- so '
+    'absolute levels carry this pipeline\'s units and only ratios are '
+    'comparable across pipelines. (iii) NO kx>0 DOUBLING IS APPLIED: each '
+    'stored mode is counted once. Both sides of every ratio use the same '
+    'convention, so ratios are unaffected; absolute levels are a '
+    'half-spectrum sum and are never compared against a full-plane one. '
+    '(iv) SHELL BINNING: shell index = rint(sqrt(kx^2 + ky^2)) on integer '
+    'mode indices, giving 182 shells (0..181). This run does NOT clamp '
+    'corner modes into a final shell: ring counts fall away smoothly past '
+    'the Nyquist ring 128 (383 modes at ring 128, 220 at 140, 81 at 160, 1 '
+    'at 181), so shells 129-181 are PARTIAL rings sampled only in the '
+    'diagonal directions and are not isotropic shell averages. Only the '
+    'single last shell is dropped by the reader. (v) E(k) IS DERIVED, NOT '
+    'MEASURED: the reported energy spectrum is E(k) = Z(k)/k_phys^2 '
+    '(metrics.py THE E(k) RULING item 2), which holds identically for a '
+    'periodic '
+    'incompressible field and inherits only Z\'s small trendless window '
+    'error. The direct velocity transform is retained as a diagnostic '
+    'channel only -- the sharp valid window inflates it up to 17x at '
+    'Nyquist because velocity is nonlocal in omega and is still O(1) at '
+    'the mask edge. (vi) PHYSICAL k ALWAYS: k_phys = 2 pi k_idx / L, '
+    'L = 8 pi, so k_phys = k_idx/4 (L019).')
 FORCE_NORM = ('forces normalised by the INSTANTANEOUS 0.5 U(t)^2 D '
               '(no reference paper has U(t); stated per [MOD-INLET])')
 CMAP_SIGNED = 'seismic'      # project rule: signed fields

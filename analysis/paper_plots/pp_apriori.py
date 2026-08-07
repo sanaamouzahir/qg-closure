@@ -592,12 +592,22 @@ def fig_A6(case, outdir):
         # A6 (Sanaa 2026-08-06): the MATHEMATICAL DEFINITION of each transfer
         # spectrum is the y-label -- not a subtitle, not a title annotation --
         # so the reader never has to look elsewhere for what is plotted.
+        # Y-LABEL CORRECTED 2026-08-06.  T_E was labelled
+        # "T_E(k) = T_Z(k)/k_phys^2".  That identity is exact for a
+        # PERIODIC UNMASKED field, but the accumulator forms T_E from its
+        # own psi-weighted cross-spectrum on the VALID-MASKED field, and
+        # the mask does not commute with the inverse Laplacian, so the two
+        # are not the same array.  Measured on the shipped run: stored T_E
+        # over T_Z/k_phys^2 is 0.97 at ring 5, 1.80 at ring 20, 6.85 at
+        # ring 25 and opposite in SIGN from ring 40 on. The label now
+        # states what is actually accumulated (L014).
         for i, (q, tex, ylab) in enumerate([
                 ('T_Z', r'$T_Z(k)$',
                  r'$T_Z(k) = \mathrm{Re}\,\langle \hat{\bar\omega}^{*}\,'
                  r'\hat\Pi \rangle_{|k|}$'),
                 ('T_E', r'$T_E(k)$',
-                 r'$T_E(k) = T_Z(k)\,/\,k_{\mathrm{phys}}^{2}$')]):
+                 r'$T_E(k) = -\,\mathrm{Re}\,\langle \hat{\bar\psi}^{*}\,'
+                 r'\hat\Pi \rangle_{|k|}$')]):
             ax = axs[i, 0]
             tru = ap['transfer']['truth'][q][sel]
             # Linear k, symlog on a STATED linthresh -- the original
@@ -615,8 +625,24 @@ def fig_A6(case, outdir):
                 ax.set_xlabel(S.kphys_label(case.L_dom))
             ax.set_title(tex, fontsize=9.5)
             if i == 0:
-                ax.legend(handles=S.legend_handles(arms), ncol=2, fontsize=8)
-            # ---- sign-coherent lobe ratios (L005) ----
+                ax.legend(handles=S.legend_handles(arms, closure=True),
+                          ncol=1, fontsize=8)
+            # ---- sign-coherent lobe comparison (L005) ----
+            # DEFECT FIXED 2026-08-06.  This table printed a RATIO of lobe
+            # SUMS of a signed quantity, and it read -1.40e+05 / 9.59e+04.
+            # Those are not model failures, they are a division by a
+            # near-cancelling denominator: over rings 1-128 the reference
+            # T_Z sums to -7.26e-03 against a total |T_Z| of 5.74e-02, so
+            # the net is 12.6 percent of the mass and the lobe sums sit
+            # near zero by construction.  CONVENTIONS section 6 bans
+            # exactly this ("never as a ratio whose denominator crosses
+            # zero", L005) and the old table broke its own stated rule.
+            # What replaces it answers the question the ratio was meant to:
+            # does the model put transfer of the RIGHT SIGN and the RIGHT
+            # SIZE into each lobe.  Sign agreement is reported as a sign,
+            # size as the ratio of |sums| (a magnitude, whose denominator
+            # is bounded away from zero), and the lobe's own share of the
+            # reference is carried beside them.
             axr = axs[i, 1]
             axr.axis('off')
             lobes = _sign_lobes(k[sel], tru)
@@ -624,25 +650,26 @@ def fig_A6(case, outdir):
             for (lo, hi, sgn, share) in lobes:
                 m = (k[sel] >= lo) & (k[sel] <= hi)
                 tsum = float(np.sum(tru[m]))
-                # 'pos'/'neg', never '+'/'-': a bare '-' is the placeholder
-                # this suite uses for a value that does not exist.
-                # CONVENTIONS section 1: lobe edges in PHYSICAL wavenumber,
-                # never a bare ring index.
                 kp_lo, kp_hi = S.kphys([lo, hi], case.L_dom)
                 row = [f'{kp_lo:.2f}-{kp_hi:.2f}',
                        'pos' if sgn > 0 else 'neg',
                        f'{100 * share:.1f}%']
                 for a in arms[1:]:
                     asum = float(np.sum(ap['transfer'][a][q][sel][m]))
-                    rat = asum / tsum if abs(tsum) > 0 else np.nan
-                    row.append(S.fmt(rat, '.3f') if abs(rat) < 1e3
-                               else S.fmt(rat, '.2e'))
+                    # 'pos'/'neg', never '+'/'-': a bare '-' is the
+                    # placeholder this suite uses for a missing value.
+                    sg = 'pos' if asum > 0 else ('neg' if asum < 0 else '0')
+                    agree = 'same' if (asum * tsum) > 0 else 'OPPOSITE'
+                    mag = (abs(asum) / abs(tsum) if abs(tsum) > 0
+                           else np.nan)
+                    row.append(f'{sg} ({agree})\n' + r'$|{\cdot}|$ x '
+                               + S.fmt(mag, '.3g'))
                 cell.append(row)
             n_arm_c = max(len(arms) - 1, 1)
-            colw = [0.26, 0.14, 0.14] + [(1.0 - 0.54) / n_arm_c] * n_arm_c
+            colw = [0.24, 0.13, 0.13] + [(1.0 - 0.50) / n_arm_c] * n_arm_c
             tb = axr.table(cellText=cell,
                            colLabels=[r'$k_{\mathrm{phys}}$-lobe',
-                                      'sign of' '\n' + 'fDNS',
+                                      'sign of' '\n' + 'reference',
                                       r'$w_{\mathrm{lobe}}$']
                                      + [S.label_for(a) for a in arms[1:]],
                            cellLoc='center', loc='center', colWidths=colw)
@@ -653,21 +680,47 @@ def fig_A6(case, outdir):
                 if ii == 0:
                     c.set_text_props(fontweight='bold')
                     c.set_facecolor('#e8e8e8')
-            axr.set_title(f'{tex} ratio to fDNS', fontsize=9)
+            axr.set_title(f'{tex}: sign and magnitude against the '
+                          'reference', fontsize=9)
         fig.suptitle('A priori transfer statistics', y=0.99)
-        _subtitle(fig, 'ratios are formed only on sign-coherent k-lobes '
-                       'carrying at least 5 percent of the total')
         fig.tight_layout(rect=(0, 0.02, 1, 0.945))
         cap = (S.population('valid-masked (m x field before the FFT)') + '. '
                + S.WINDOWING + '. ' + '; '.join(lts) + '. '
                r'$T_Z(k) = \mathrm{Re}\langle\hat\omega^*\hat\Pi\rangle$ '
-               'ring-summed; '
-               r'$T_E(k) = T_Z(k)/k_{\rm phys}^2 = '
-               r'-\mathrm{Re}\langle\hat\psi^*\hat\Pi\rangle$ '
-               '(L019: PHYSICAL k in the division, never the ring index). '
-               'Ratios are reported only on pre-registered sign-coherent '
-               'lobes carrying >= 5% of |truth| (L005: a band-sum ratio '
-               'across a truth sign change is uninterpretable).')
+               'ring-summed and '
+               r'$T_E(k) = -\mathrm{Re}\langle\hat\psi^*\hat\Pi\rangle$, '
+               'each from its OWN accumulator. '
+               'WHAT THE REFERENCE CURVE IS (Sanaa, 2026-08-06: "there is '
+               'no transfer in fDNS since there is no closure model" -- '
+               'correct, and the curve was mislabelled, not wrong): a '
+               'transfer spectrum is a property of a sub-grid forcing '
+               'field Pi, and fDNS is a STATE, not a closure. The black '
+               'curve is the sub-grid forcing DIAGNOSED a priori from the '
+               'filtered DNS -- the run records it as '
+               'G[dealias_f(J_fine)] - J32(omega_bar), rotational both '
+               'legs -- i.e. the reference Pi a closure is trying to '
+               'reproduce. It is relabelled accordingly and is no longer '
+               'presented as a model case. For the same reason the '
+               'no-closure cases (coarse LES, and fDNS as a state) are '
+               'absent from this figure and from every other '
+               'closure-specific one: they carry no Pi. They do appear on '
+               'every non-closure-specific comparison. '
+               'NOTE ON T_E: the identity T_E = T_Z/k_phys^2 holds for a '
+               'periodic UNMASKED field, but these accumulators run on the '
+               'valid-masked field and the mask does not commute with the '
+               'inverse Laplacian; measured here, stored T_E over '
+               'T_Z/k_phys^2 is 0.97 at ring 5, 1.80 at ring 20, 6.85 at '
+               'ring 25 and OPPOSITE IN SIGN from ring 40 on, so the two '
+               'are reported separately and neither is derived from the '
+               'other (the old y-label asserted the identity: L014). '
+               'LOBE COMPARISON: sign agreement plus a MAGNITUDE ratio on '
+               'pre-registered sign-coherent lobes carrying >= 5% of '
+               '|reference|. The former signed-sum ratio has been removed: '
+               'it read -1.40e+05 and 9.59e+04 purely because the '
+               'reference T_Z nets to -7.26e-03 against a total |T_Z| of '
+               '5.74e-02 (12.6% of the mass), i.e. a denominator that all '
+               'but cancels -- precisely the ratio CONVENTIONS section 6 / '
+               'L005 forbids, which the old table broke while citing.')
         return S.save(fig, outdir, name, case, cap, prov)
 
     # ---- real run: the Pi shell spectrum is what exists -------------------

@@ -659,7 +659,35 @@ def fig_B5(case, outdir):
            '. [SM23] figs 2-3 convention verbatim: one panel per quantity, '
            'black 1:1 line, every grid point of the population plotted, '
            'models distinguished by colour, equal aspect so the 1:1 line is '
-           'at 45 degrees. Points rasterised.')
+           'at 45 degrees. Points rasterised. '
+           'AUDITED 2026-08-06 (Sanaa: this panel "looks extremely weird"). '
+           'Three things were checked and only the last is a caveat. '
+           '(1) POPULATION: both axes are the SAME valid mask, applied to '
+           'numerator and denominator alike -- there is no valid-masked '
+           'against full-frame mixing here. (2) NON-DIMENSIONALISATION: '
+           'applied ONCE, inside a single getter shared by reference and '
+           'model, so neither side is scaled twice; and the free stream IS '
+           'restored (this run stores ROTATIONAL moment maps, the loader '
+           'reads that from the run, and u* = u/U + 1 accordingly -- '
+           'verified, reference u* spans -0.04 to 1.38 and the model -0.25 '
+           'to 1.61). (3) THE REAL CAVEAT -- an obstacle-halo mismatch '
+           'inside the shared population: 498 valid pixels have model '
+           'u* < 0.2 while the reference has u* > 0.6, and they are not '
+           'scattered. They lie in rows 119-137, i.e. precisely the rows the '
+           'obstacle spans, with the largest at the top and bottom shoulder '
+           '(reference u* ~ 1.28 against model u* ~ -0.05 at rows 120 and '
+           '136). The coarse run uses chi_coarse = G[chi_fine], a '
+           'Gaussian-smeared mask that is non-zero a couple of cells beyond '
+           'the geometric body, so the model is Brinkman-dragged toward '
+           'zero at cells the chi <= 0.5 criterion still admits, while the '
+           'reference carries the shoulder acceleration there. Those points '
+           'are a genuine difference between the two systems at the same '
+           'pixels, not a scaling error -- but they are body-halo cells, '
+           'and the vertical streaks they make should be read as such '
+           'rather than as wake statistics. The remaining spread is real: '
+           'this run carries 3.27x the reference enstrophy and 1.72x its '
+           'energy overall, which is why the variance panels sit above the '
+           '1:1 line.')
     return S.save(fig, outdir, name, case, cap, _prov(case))
 
 
@@ -751,12 +779,26 @@ def fig_B7(case, outdir):
     fig, axs = plt.subplots(2, 2, figsize=(12.4, 8.2),
                             gridspec_kw={'width_ratios': [1.35, 1.0]})
     BAND_STRIPE = dict(color='tab:blue', lw=5.0, alpha=0.35)
+
+    # E(k) SOURCE FIXED 2026-08-06.  case.shell(...,'E') is the RAW
+    # sharp-window velocity transform, which metrics.py's E(k) RULING marks
+    # as a diagnostic channel only (inflated up to 17x at Nyquist by the
+    # window) and forbids as a plotted E(k).  The reported energy spectrum
+    # is E_from_Z = Z(k)/k_phys^2, which is identity-consistent by
+    # construction and inherits only Z's small trendless window error.
+    def _spec(arm, which):
+        if which == 'E':
+            e = case.energy_spectrum(arm)
+            if e is not None:
+                return e
+        return case.shell(arm, which)
+
     for row, which in enumerate(['E', 'Z']):
-        tru = case.shell('truth', which)
+        tru = _spec('truth', which)
         ax, axr = axs[row]
         ax.loglog(k[sel], tru[sel], **S.style_for('truth'))
         for a in arms:
-            ax.loglog(k[sel], case.shell(a, which)[sel], **S.style_for(a))
+            ax.loglog(k[sel], _spec(a, which)[sel], **S.style_for(a))
         for lo, hi in bands:
             # band means as ONE stripe style, so the legend below the plots
             # can name it in a single entry (Sanaa: "blue stripe = band
@@ -778,15 +820,47 @@ def fig_B7(case, outdir):
         if row == 0:
             ax.legend(handles=S.legend_handles(['truth'] + arms), ncol=2,
                       fontsize=8)
+        # RATIO PANEL REBUILT 2026-08-06 (Sanaa: "E(k)/E_fdns looks wrong
+        # ... small number divided by small number").  Measured on this run,
+        # she is right: the fDNS denominator carries 97.1 percent of its
+        # total energy below k_phys 5 and 99.96 percent below k_phys 15, and
+        # 134 of the 182 shells hold less than 1e-4 of it each.  The ratio
+        # was drawn on a LINEAR axis clipped to [0, 2] while its true values
+        # run to 14.6 at k_phys 20 -- so most of the curve was off-canvas
+        # with nothing saying so, and what remained on canvas was dominated
+        # by shells with no denominator.
+        # WHAT IS DONE, and why: the ratio is KEPT (it is the quantity that
+        # answers "how much too much energy") but it is (a) drawn on a log
+        # axis over its actual range, (b) drawn SOLID only where the
+        # denominator shell carries at least SHARE_FLOOR of the total and
+        # faint elsewhere, and (c) accompanied by the denominator's own
+        # per-shell share on a twin axis, so the reader can see the
+        # denominator die rather than having to trust a caption about it.
+        SHARE_FLOOR = 1e-4
+        share = tru[sel] / max(float(np.nansum(tru[sel])), 1e-300)
+        ok = share >= SHARE_FLOOR
         for a in arms:
-            axr.semilogx(k[sel], case.shell(a, which)[sel]
-                         / np.maximum(tru[sel], 1e-300), **S.style_for(a))
+            r = _spec(a, which)[sel] / np.maximum(tru[sel], 1e-300)
+            st = S.style_for(a)
+            axr.loglog(k[sel], np.where(ok, r, np.nan), **st)
+            faint = dict(st); faint['alpha'] = 0.28; faint.pop('label', None)
+            axr.loglog(k[sel], np.where(ok, np.nan, r), **faint)
         axr.axhline(1.0, color='k', lw=0.9, ls='--')
-        axr.set_ylim(0, 2)
         axr.grid(alpha=0.25, lw=0.5, which='both')
-        axr.set_ylabel('ratio to fDNS')
-        axr.set_title(f'{which}(k) / {which}(k)$_{{\\rm fDNS}}$',
-                      fontsize=9.3)
+        axr.set_ylabel(f'{which}(k) ratio to fDNS')
+        kd = (case.meta.get('band_convention') or {}).get('k_dealias')
+        if kd:
+            axr.axvline(float(kd), color='0.4', ls=':', lw=1.0)
+        axs2 = axr.twinx()
+        axs2.loglog(k[sel], np.maximum(share, 1e-16), color='#b07030',
+                    lw=0.9, ls='-', alpha=0.75)
+        axs2.axhline(SHARE_FLOOR, color='#b07030', lw=0.8, ls=':')
+        axs2.set_ylabel('fDNS share of this shell', color='#b07030',
+                        fontsize=8.0)
+        axs2.tick_params(axis='y', labelcolor='#b07030', labelsize=7.5)
+        axr.set_title(f'{which}(k) / {which}(k)$_{{\\rm fDNS}}$'
+                      '\n' r'(solid where the fDNS shell carries $\geq$ '
+                      f'{SHARE_FLOOR:g} of the total)', fontsize=9.0)
         if row == 1:
             ax.set_xlabel(S.kphys_label(case.L_dom))
             axr.set_xlabel(S.kphys_label(case.L_dom))
@@ -798,15 +872,21 @@ def fig_B7(case, outdir):
     cap = (S.population('VALID-masked -- the accumulator multiplies each '
                         'field by the validity mask BEFORE the FFT') + '. '
            + _avg_note(case) + ' '
-           + S.WINDOWING + '. Ring binning on the rounded integer radial '
-           'index; the LAST shell is dropped because the accumulator clamps '
-           'every corner mode (|k| up to sqrt(2) x Nyquist) into it. '
-           'Unnormalised fft2, time-averaged, so levels carry this '
+           + S.WINDOWING + '. ' + S.SPECTRUM_RECIPE +
+           ' Unnormalised transform, time-averaged, so levels carry this '
            'pipeline\'s units; absolute levels are never compared with the '
            'forward-normalised pipeline (factor N^4) -- only the ratio '
            'panels, which are unit-free, are cross-pipeline safe. '
-           'SHADED BAND: above the marked wavenumber the stored E(k) stops '
-           'satisfying Z = k_phys^2 E. RESOLVED 2026-08-05 (metrics.py, THE '
+           'E(k) SOURCE CORRECTED 2026-08-06: the energy row now plots the '
+           'REPORTED spectrum E(k) = Z(k)/k_phys^2, not the raw velocity '
+           'transform. The raw channel is what metrics.py THE E(k) RULING '
+           'marks diagnostic-only, and plotting it as E(k) was a direct '
+           'violation of that ruling. '
+           'SHADED BAND: above the marked wavenumber the RAW velocity E(k) '
+           'stops satisfying Z = k_phys^2 E; on the derived spectrum now '
+           'drawn the identity holds by construction, so the shading marks '
+           'only where the raw channel would have been unusable. '
+           'RESOLVED 2026-08-05 (metrics.py, THE '
            'E(k) RULING): the accumulator is correct -- unmasked, the same '
            'code satisfies the identity to 6.8e-3 -- and the departure is '
            'the SHARP VALID WINDOW acting on E alone, because velocity is '
@@ -946,7 +1026,19 @@ def fig_B9(case, outdir):
     fields = {a: S.nd_omega(case, np.where(
         m, inst[a] if have_inst else case.mean_field(a, 'om'), np.nan))
         for a in arms}
+    # SATURATION DISCLOSED 2026-08-06 (Sanaa: "the vorticity field looks
+    # wrong").  The panels share ONE symmetric range taken from the
+    # reference (as they must, for a like-for-like comparison), but on this
+    # run the model's field is genuinely larger than the reference -- rms
+    # ratio 1.76 over the valid population at the plotted instant, and 2-3x
+    # inside the wake band -- so its panel saturates and reads as a solid
+    # slab. The common range STAYS; what was missing is the statement that
+    # a saturated panel is a magnitude the colour bar cannot show. Each
+    # panel now reports its own rms against the reference in its subtitle,
+    # so the reader can tell saturation from structure.
     vmax = float(np.nanpercentile(np.abs(fields['truth']), 99.0))
+    _tr = fields['truth'][np.isfinite(fields['truth'])]
+    _tru_rms = float(np.sqrt(np.mean(_tr ** 2))) if _tr.size else np.nan
     levels = np.linspace(-vmax, vmax, 13)
     ncol = 2 if len(arms) > 2 else len(arms)
     nrow = int(np.ceil(len(arms) / ncol))
@@ -957,7 +1049,13 @@ def fig_B9(case, outdir):
         im = S.show_field(ax, fields[a], extent=ext, signed=True,
                           vlim=(-vmax, vmax))
         S.draw_obstacle(ax, case.chi, ext, color='k')
-        ax.set_title(S.model_panel_label(a), fontsize=9.5)
+        _f = fields[a][np.isfinite(fields[a])]
+        _rms = float(np.sqrt(np.mean(_f ** 2))) if _f.size else np.nan
+        sub = ''
+        if np.isfinite(_rms) and np.isfinite(_tru_rms) and _tru_rms > 0:
+            sub = ('\n' + r'rms $= %.3g$  ($\times %.2f$ fDNS)'
+                   % (_rms, _rms / _tru_rms))
+        ax.set_title(S.model_panel_label(a) + sub, fontsize=9.5)
         # colourbar the same physical size as ITS panel (H5)
         S.colorbar_same_size(fig, ax, im, S.sym('omega_star'))
     for ax in axs[len(arms):]:
@@ -996,7 +1094,26 @@ def fig_B9(case, outdir):
            f'{levels[1] - levels[0]:.2f} ([KPC24] fig 9 states its levels '
            f'explicitly in the caption -- so does this one). Aspect '
            f'preserved, centred fit; interpolation gaussian; colourbar the '
-           f'same physical size as its panel.' + gapnote)
+           f'same physical size as its panel. '
+           'SATURATION, STATED (Sanaa, 2026-08-06, "the vorticity field '
+           'looks wrong"): the panels deliberately share ONE range taken '
+           'from the reference, and on this run the model field exceeds it '
+           '-- so its panel saturates. That is not a plotting artefact and '
+           'it was checked in the raw snapshot rather than inferred: at the '
+           'plotted instant the model/reference rms ratio over the valid '
+           'population is 1.76, the correlation is 0.48, and the excess is '
+           'confined to the rows spanning the obstacle (rms ratio ~1.0 at '
+           'rows 112-118 and 138-144, but 3.2x at row 120 and 2.2x at rows '
+           '124-130), which is the straight-edged band the eye reads as a '
+           'slab. The domain-wide fine ripple is likewise in the data: the '
+           'model carries 4.7 percent of its enstrophy above the 2/3 '
+           'dealias ring against the reference 1.1 percent, a 4.2x '
+           'grid-scale excess. Each panel therefore reports its own rms '
+           'relative to the reference, so a saturated panel cannot be '
+           'mistaken for a matched one. NO LOW-WAVENUMBER CUT IS APPLIED '
+           'ANYWHERE ON THIS PATH: the |kx|,|ky| < 5 box cut belongs solely '
+           "to the network's training-target pipeline and touches no "
+           'rollout field, state spectrum or vorticity map.' + gapnote)
     # instantaneous fields are not averages; the time-mean fallback is
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=not have_inst)
@@ -1084,35 +1201,56 @@ def _band_table(case):
     CONVENTIONS section 1: band edges are quoted in PHYSICAL wavenumber.
     The stored column names carry RING INDICES (the legacy scheme the
     convention explicitly says not to copy forward), so they are converted
-    here, once, and the labels a reader sees are k_phys throughout."""
-    kn = (case.meta.get('band_convention') or {}).get('k_nyq') or case.Nc // 2
+    here, once, and the labels a reader sees are k_phys throughout.
+
+    DEFECT FIXED 2026-08-06 (Sanaa: "x100 amplitude ratios ... looks like
+    we have a bug").  Two separate faults lived here:
+
+      (a) THE EMPTY BAND.  `k240_nyq` spans ring 240 to the Nyquist ring,
+          which on this 256^2 grid is 128 -- an INVERTED, empty interval.
+          The loop below correctly dropped it, and the old code then
+          re-added THE SAME COLUMN under the name `zb_ratio` as a "past
+          dealias cut" entry.  Verified on the shipped run: `zb_ratio` is
+          byte-identical to `zb_k240_nyq` (np.array_equal -> True), and it
+          carries bandfrac ~4.2e-05, i.e. 0.004 percent of the enstrophy.
+          Its "21.30" cell was a ratio of one empty band to another.  A
+          band the table has just rejected as meaningless is not plotted
+          under a different name.
+
+      (b) THE CLAMPED LABEL.  `k100_240` integrates rings 100 to 240; the
+          stored shell axis runs to ring 181 (corner modes past Nyquist),
+          so the band really covers k_phys 25 to 45.25.  Clamping the
+          label to the Nyquist ring printed "25.00 < k_phys <= 32.00",
+          a false statement about the axis (L014) -- and not a benign one:
+          the truth enstrophy share is 7.1e-3 over rings 100-240 against
+          5.2e-3 over rings 100-128.  Labels now use the SHELL axis the
+          accumulator actually filled.
+    """
+    bc = case.meta.get('band_convention') or {}
+    kn = bc.get('k_nyq') or case.Nc // 2
+    # the highest ring the run's own shell axis carries (corner modes push
+    # past Nyquist); fall back to the Nyquist ring when unrecorded.
+    k_top = float(kn)
+    kph = getattr(case, 'k_phys', None)
+    if kph is not None and len(kph):
+        k_top = max(k_top, float(np.max(kph)) * float(case.L_dom)
+                    / (2.0 * np.pi))
     f = 2.0 * np.pi / float(case.L_dom)
     spans = {'k25': (0, 25), 'k50': (0, 50), 'k100': (0, 100),
-             'k100_240': (100, 240), 'k240_nyq': (240, float(kn))}
+             'k100_240': (100, 240), 'k240_nyq': (240, k_top)}
     out = []
     for key in BAND_KEYS:
         lo, hi = spans[key]
-        # The band edges are a FIXED ring scheme; on a coarse grid the upper
-        # ones sit past Nyquist and hold no rings at all. Such a band is
-        # DROPPED rather than labelled with an inverted interval -- printing
-        # "60 < k <= 16" is a false statement about the axis (L014), and it
-        # is exactly what a member with a smaller grid produces.
-        lo, hi = min(float(lo), float(kn)), min(float(hi), float(kn))
+        # A band whose lower edge is already past the last filled ring holds
+        # nothing; it is DROPPED, and -- unlike before -- it is not smuggled
+        # back in under an alias.
+        lo, hi = min(float(lo), k_top), min(float(hi), k_top)
         if hi <= lo:
             continue
         lo_p, hi_p = f * lo, f * hi
         tex = (r'$k_{\mathrm{phys}} \leq %.2f$' % hi_p if lo == 0
                else r'$%.2f < k_{\mathrm{phys}} \leq %.2f$' % (lo_p, hi_p))
         out.append((key, tex, lo_p, hi_p))
-    # the past-dealias band: the aliasing control, stored under its own
-    # column name (zb_ratio) rather than a ring range.
-    kd = (case.meta.get('band_convention') or {}).get('k_dealias')
-    try:
-        kd_p = f * float(kd)
-        lbl = r'$k_{\mathrm{phys}} > %.2f$  (past dealias cut)' % kd_p
-    except (TypeError, ValueError):
-        kd_p, lbl = np.nan, 'past dealias cut'
-    out.append(('ratio', lbl, kd_p, f * float(kn)))
     return out
 
 
@@ -1169,6 +1307,15 @@ def fig_B11(case, outdir):
     ax0 = fig.add_subplot(gs[:, 0])
     cols = plt.cm.viridis(np.linspace(0.05, 0.88, len(bands)))
     styles = ['-', '--', ':', '-.']
+    # UNITS FIX 2026-08-06.  zb is a band ENSTROPHY ratio -- metrics.py
+    # forms it as sum(a_band^2)/sum(b_band^2) on the valid population -- so
+    # it is QUADRATIC in amplitude.  It was drawn and labelled as a "band
+    # amplitude" ratio against a 0.8-1.25 AMPLITUDE corridor, which squares
+    # every excursion the reader sees.  Verified against this run's own
+    # stored spectra: zb_k25 median 2.01 == the band enstrophy ratio 2.01,
+    # while the amplitude ratio there is sqrt(2.01) = 1.42; likewise
+    # zb_k50 2.81 (amplitude 1.68) and zb_k100 3.23 (amplitude 1.80).
+    # The axis now says enstrophy and the amplitude is given beside it.
     for ia, a in enumerate(arms):
         p = case.arms[a].prog
         for (key, tex, _lo, _hi), c in zip(bands, cols):
@@ -1177,12 +1324,14 @@ def fig_B11(case, outdir):
             g, _ = S.guard(p[f'zb_{key}'])
             ax0.plot(S.tau(case, p['t']), np.abs(g), color=c,
                      ls=styles[ia % len(styles)], lw=1.1)
-    ax0.axhspan(0.8, 1.25, color='0.85', alpha=0.6, zorder=0)
+    ax0.axhspan(0.64, 1.5625, color='0.85', alpha=0.6, zorder=0)
     ax0.axhline(1.0, color='k', lw=1.0, ls='--')
     ax0.set_yscale('log')
+    S.mark_decorrelation(ax0, case)
     ax0.set_xlabel(S.tau_label(case))
-    ax0.set_ylabel(r'$z_b(k)$   (band amplitude, model / fDNS)')
-    ax0.set_title('band amplitude ratio, every band on one axis',
+    ax0.set_ylabel(r'$z_b = Z_{\mathrm{model}}(b)\,/\,Z_{\mathrm{fDNS}}(b)$'
+                   '\n' r'(band ENSTROPHY ratio, quadratic in amplitude)')
+    ax0.set_title('band enstrophy ratio, every band on one axis',
                   fontsize=9.6)
     ax0.grid(alpha=0.25, lw=0.5, which='both')
     handles = [plt.Line2D([], [], color=c, lw=2.4, label=tex)
@@ -1192,15 +1341,23 @@ def fig_B11(case, outdir):
                            label=S.model_panel_label(a))
                 for ia, a in enumerate(arms)]
     handles += [plt.Line2D([], [], color='0.85', lw=7,
-                           label=r'$0.8 \leq z_b \leq 1.25$')]
+                           label=r'amplitude within $[0.8,\,1.25]$'
+                                 '\n' r'($z_b \in [0.64,\,1.56]$)')]
     ax0.legend(handles=handles, fontsize=7.6, ncol=2, loc='best')
 
     # ---------------------------------------------------------------- panel 2
     # The BUDGET, as a matrix: how far each band of each model departs from
     # unity over the whole run. One glance answers "which band, which
     # model, how badly" -- the question the five time traces did not.
+    # SIGN FIX 2026-08-06.  The cell used to print 10**max|log10 zb|, which
+    # ERASES THE DIRECTION of the excursion: a band 21x too SMALL printed as
+    # "21.30", indistinguishable from a band 21x too LARGE.  On the shipped
+    # run the "21.30" cell was in fact a DEFICIT (zb ~ 0.047).  The matrix is
+    # now the SIGNED worst excursion -- the zb furthest from unity, keeping
+    # its side -- on a diverging scale centred at zb = 1.
     axm = fig.add_subplot(gs[0, 1])
-    M = np.full((len(bands), len(arms)), np.nan)
+    M = np.full((len(bands), len(arms)), np.nan)      # signed log10 zb
+    W = np.full((len(bands), len(arms)), np.nan)      # band enstrophy share
     for j, a in enumerate(arms):
         p = case.arms[a].prog
         for i, (key, _tex, _l, _h) in enumerate(bands):
@@ -1210,9 +1367,20 @@ def fig_B11(case, outdir):
             v = np.abs(g.compressed())
             v = v[v > 0]
             if v.size:
-                M[i, j] = float(np.max(np.abs(np.log10(v))))
-    vm = float(np.nanmax(M)) if np.isfinite(M).any() else 1.0
-    imm = axm.imshow(M, cmap='magma_r', vmin=0.0, vmax=max(vm, 1e-3),
+                lg = np.log10(v)
+                M[i, j] = float(lg[np.argmax(np.abs(lg))])
+            # L005 GUARD, now drawn rather than merely recorded: bandfrac is
+            # the band's share of the model's own enstrophy.  A ratio formed
+            # on a band holding ~0 of the field is not a stability finding,
+            # and this column is what makes that visible on the canvas.
+            if f'bandfrac_{key}' in p:
+                bg, _ = S.guard(p[f'bandfrac_{key}'])
+                bv = bg.compressed()
+                if bv.size:
+                    W[i, j] = float(np.median(bv))
+    vm = float(np.nanmax(np.abs(M))) if np.isfinite(M).any() else 1.0
+    vm = max(vm, 1e-3)
+    imm = axm.imshow(M, cmap='coolwarm', vmin=-vm, vmax=vm,
                      aspect='auto', interpolation='nearest')
     axm.set_xticks(range(len(arms)), [S.label_for(a) for a in arms],
                    fontsize=8.0, rotation=28, ha='right')
@@ -1221,11 +1389,14 @@ def fig_B11(case, outdir):
         for j in range(len(arms)):
             if not np.isfinite(M[i, j]):
                 continue
-            axm.text(j, i, f'{10 ** M[i, j]:.2f}', ha='center', va='center',
-                     fontsize=8.0,
-                     color='w' if M[i, j] > 0.55 * max(vm, 1e-3) else 'k')
-    axm.set_title(r'worst $z_b$ excursion over the run', fontsize=9.6)
-    S.colorbar_same_size(fig, axm, imm, r'$\max\,|\log_{10} z_b|$')
+            txt = f'{10 ** M[i, j]:.2f}'
+            if np.isfinite(W[i, j]):
+                txt += '\n' + r'$w_b$=' + f'{W[i, j]:.1e}'
+            axm.text(j, i, txt, ha='center', va='center', fontsize=7.4,
+                     color='w' if abs(M[i, j]) > 0.62 * vm else 'k')
+    axm.set_title(r'worst signed $z_b$ excursion, with the band share $w_b$',
+                  fontsize=9.6)
+    S.colorbar_same_size(fig, axm, imm, r'$\log_{10} z_b$  (signed)')
 
     # ---------------------------------------------------------------- panel 3
     axv = fig.add_subplot(gs[1, 1]); axv.axis('off')
@@ -1234,25 +1405,31 @@ def fig_B11(case, outdir):
         p = case.arms[a].prog
         nonfin = sum(int((~np.isfinite(v)).sum()) for k, v in p.items()
                      if isinstance(v, np.ndarray) and v.dtype.kind == 'f')
-        worst = np.nanmax(M[:, arms.index(a)]) if np.isfinite(
-            M[:, arms.index(a)]).any() else np.nan
+        col = M[:, arms.index(a)]
+        worst = (col[np.nanargmax(np.abs(col))] if np.isfinite(col).any()
+                 else np.nan)
+        zb_w = 10 ** worst if np.isfinite(worst) else np.nan
+        # the verdict is quoted in AMPLITUDE (sqrt of the enstrophy ratio),
+        # the same units as the acceptance corridor it is compared against
+        amp_w = np.sqrt(zb_w) if np.isfinite(zb_w) else np.nan
         rows.append([S.label_for(a),
-                     S.fmt(10 ** worst if np.isfinite(worst) else np.nan,
-                           '.3g'),
+                     S.fmt(zb_w, '.3g'), S.fmt(amp_w, '.3g'),
                      f'{nonfin}',
-                     'stable' if (np.isfinite(worst) and 10 ** worst < 2.0
-                                  and nonfin == 0) else 'inspect'])
+                     'stable' if (np.isfinite(amp_w) and amp_w < 1.25
+                                  and amp_w > 0.8 and nonfin == 0)
+                     else 'inspect'])
     tb = axv.table(cellText=rows,
-                   colLabels=['model', r'worst $z_b$', 'non-finite\nentries',
+                   colLabels=['model', r'worst $z_b$',
+                              'worst\namplitude', 'non-finite\nentries',
                               'verdict'],
                    cellLoc='center', loc='center',
-                   colWidths=[0.34, 0.20, 0.22, 0.24])
+                   colWidths=[0.28, 0.17, 0.19, 0.18, 0.18])
     tb.auto_set_font_size(False); tb.set_fontsize(8.0); tb.scale(1, 2.0)
     for (i, j), c in tb.get_celld().items():
         c.set_linewidth(0.5)
         if i == 0:
             c.set_text_props(fontweight='bold'); c.set_facecolor('#e8e8e8')
-        elif j == 3 and 'inspect' in c.get_text().get_text():
+        elif j == 4 and 'inspect' in c.get_text().get_text():
             c.set_facecolor('#f6c6c6')
     axv.set_title('stability verdict', fontsize=9.6)
     fig.suptitle('B11  stability and band budget', y=0.985)
@@ -1273,9 +1450,30 @@ def fig_B11(case, outdir):
            '"the plot is very unclear"): the five near-identical time '
            'panels became one axis carrying every band against a shaded '
            'acceptance corridor, plus a band-by-model matrix of the worst '
-           'excursion over the run and the verdict table. The matrix is '
-           'the readable form of the budget -- it answers which band, '
-           'which model and how far, which the five flat traces did not. '
+           'excursion over the run and the verdict table. '
+           'THREE DEFECTS FIXED 2026-08-06, all of which inflated what a '
+           'reader saw (Sanaa: "x100 amplitude ratios ... seems like we '
+           'have a bug"). (1) EMPTY BAND REMOVED: the "past dealias cut" '
+           'curve and its 21.30 cell came from the column zb_ratio, which '
+           'is byte-identical to zb_k240_nyq (checked: np.array_equal '
+           'True) -- a band spanning ring 240 to the Nyquist ring 128, '
+           'i.e. an inverted, empty interval that _band_table had already '
+           'rejected and the old code re-added under an alias. Its median '
+           'band share is 4.2e-05 of the enstrophy, so its ratio was one '
+           'near-zero over another. (2) BAND LABEL CORRECTED: the k100_240 '
+           'column integrates rings 100-240 on a shell axis that runs to '
+           'ring 181, i.e. k_phys 25 to 45.25; it was labelled "25.00 < '
+           'k_phys <= 32.00" by clamping to Nyquist, and the clamp is not '
+           'benign (truth enstrophy share 7.1e-3 over rings 100-240 versus '
+           '5.2e-3 over rings 100-128). (3) UNITS CORRECTED: zb is a band '
+           'ENSTROPHY ratio, quadratic in amplitude, and was drawn against '
+           'an AMPLITUDE corridor of [0.8, 1.25]; verified against this '
+           "run's own stored spectra (zb_k25 2.01 == band enstrophy ratio "
+           '2.01, amplitude 1.42). The corridor is now stated in both. The '
+           'matrix is additionally SIGNED -- 10**max|log10 zb| printed a '
+           '21x deficit and a 21x excess identically -- and each cell now '
+           'carries the band share w_b, the L005 guard that makes an empty '
+           'band impossible to read as an excursion. '
            'No model required backscatter clipping in this run; [PC21] '
            'reports the clipping study as a mandatory stability control, '
            'so the verdict column stays even when empty.')

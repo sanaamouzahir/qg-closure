@@ -134,16 +134,26 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
     # these two key names -- the R-arm's own force series goes in both
     # slots because the R-arm IS the filtered truth by construction, and
     # the FINE-chi columns are the adopted ones (THE C_D RULING).
-    # THE C_D RULING: the Brinkman integral stored here is the one taken on
-    # the FINE penalised state, i.e. the reference force. The coarse-state
-    # integral the rig also writes is not penalisation-equilibrated (it is
-    # stored under an explicit UNPHYSICAL_ key and is 50-100x inflated), so
-    # this run supplies NO usable force for the coarse model. Copying the
-    # reference series into the model slot would draw two curves that are
-    # one array -- a comparison that does not exist (L010).
-    ff = _load_forces(run, meta)
+    # THE C_D RULING, REVISED 2026-08-06 (Sanaa: "C4 -- add Cd and Cl
+    # curves for the model case").  The reference force is the Brinkman
+    # integral on the FINE penalised state, and that stays the truth curve.
+    # The rig ALSO writes the integral of the coarse chi against the coarse
+    # model state under an explicit UNPHYSICAL_ key; the previous note here
+    # withheld it on the grounds that it is "50-100x inflated".
+    # THAT FIGURE IS WRONG and is corrected here: measured over the whole
+    # shipped 19-period run, mean|I_u_coarse| / mean|I_u_fine| = 1.71, not
+    # 50-100 (means 2.258e-03 against 1.325e-03).  1.7x is what the
+    # Gaussian-smeared coarse chi -- a slightly larger effective body --
+    # predicts.  So the model force IS drawn, and the caveat that survives
+    # is the real one: the coarse integral is not penalisation-equilibrated,
+    # so it is a proxy whose LEVEL carries that bias while its PHASE and
+    # frequency content (what C4's Strouhal estimate uses) do not.
+    ff = _load_forces(run, meta, leg='fine')
     if ff is not None:
         arm_stats['truth_fine_forces'] = ff
+    fc = _load_forces(run, meta, leg='coarse')
+    if fc is not None:
+        arm_stats['arm_forces'] = fc
     # progress table: the rig records err_rel per stats frame, which IS
     # C1's quantity (normalised L2 of arm vs filtered truth). The banded
     # correlation columns that C3/B11 want are NOT recorded, and are not
@@ -423,8 +433,15 @@ def _penalty_scale(run, meta):
     return pen if np.isfinite(pen) and pen != 0 else None
 
 
-def _load_forces(run, meta):
+def _load_forces(run, meta, leg='fine'):
     """forces.csv -> the (t, Fx, Fy, U) array Case.forces expects.
+
+    `leg` selects which Brinkman integral is read: 'fine' (the reference
+    force, taken on the fine penalised state) or 'coarse' (the integral of
+    the COARSE chi against the coarse model state).  See the C_D RULING
+    note at the call site for why the coarse leg is reported with a caveat
+    rather than withheld (Sanaa, 2026-08-06: C4 must carry the model's
+    C_D and C_L).
 
     The rig stores RAW integrals I_u = int chi u dA (S26) so that the
     Kolomenskiy & Schneider term 2, rho d/dt int chi u dA, can be
@@ -443,10 +460,15 @@ def _load_forces(run, meta):
     scale = _penalty_scale(run, meta)
     if scale is None:
         return None
+    cols = {'fine': ('I_u_fine', 'I_v_fine'),
+            'coarse': ('UNPHYSICAL_I_u_coarse_chi',
+                       'UNPHYSICAL_I_v_coarse_chi')}[leg]
+    if not all(c in (raw.dtype.names or ()) for c in cols):
+        return None
     t = np.asarray(raw['t'], dtype=float)
     U = np.asarray(raw['U_inf'], dtype=float)
-    Iu = np.asarray(raw['I_u_fine'], dtype=float)
-    Iv = np.asarray(raw['I_v_fine'], dtype=float)
+    Iu = np.asarray(raw[cols[0]], dtype=float)
+    Iv = np.asarray(raw[cols[1]], dtype=float)
     fx, fy = Iu * scale, Iv * scale
     if t.size > 2:                       # + term 2 (unsteady)
         fx = fx + np.gradient(Iu, t)

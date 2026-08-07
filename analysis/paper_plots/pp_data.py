@@ -338,11 +338,15 @@ class Case:
             key = 'truth_fine_forces'
             src = self.arms[self.meta['ref_arm']].stats
             if key not in src or not np.size(src[key]):
-                # L010: never fall back to the known-inflated coarse-chi field
+                # L010: the reference force is the FINE-state integral and
+                # nothing substitutes for it. (The coarse-chi integral is a
+                # legitimate MODEL-side proxy -- measured at 1.71x the fine
+                # one on this run, not the 50-100x this comment used to
+                # claim -- but it is the model's force, not the truth's.)
                 raise KeyError(
-                    'truth_fine_forces missing/empty -- refusing the 50-100x '
-                    'inflated truth_forces_UNPHYSICAL_coarsechi_debug '
-                    'fallback (L010)')
+                    'truth_fine_forces missing/empty -- refusing to '
+                    'substitute the coarse-chi integral for the reference '
+                    'force (L010)')
             F = np.asarray(src[key], dtype=float)
         else:
             F = np.asarray(self.arms[arm].stats['arm_forces'], dtype=float)
@@ -393,12 +397,28 @@ def load_case(arm_dirs, mask_npz=None, label='', ref_arm='raw',
     figure and into the manifest.  It is a NAME, not a switch: no code
     path anywhere in the suite branches on its value."""
     arms, truth, geom, Nc, chi = {}, None, None, None, None
-    # H2: the tandem accumulator stores TOTAL velocity maps (unlike the
-    # R-arm recorder), so u* = u/U with no free-stream re-addition.
+    # LATENT DEFECT FIXED 2026-08-06.  This flag used to be HARD-CODED False
+    # with a comment asserting "the tandem accumulator stores TOTAL velocity
+    # maps".  Whether the maps are total or rotational is a property of the
+    # RUN, and every run records it: the shipped rollout's meta.json says
+    # "moment maps s_u,s_u2,s_v,s_v2,s_uv are ROTATIONAL (mean-free)".
+    # nd_u() adds the free stream back only when this flag is True, so a
+    # rotational run loaded through THIS path would have had every u* panel
+    # silently shifted down by U -- the same free-stream-omission class of
+    # bug already found twice in this suite (B1's U_min/U reading -52, and
+    # the R-arm velocity panels). It is now READ, never assumed (L002/L014).
     meta = {'ref_arm': ref_arm, 'u_rotational': False,
             'member_name': str(member or '')}
     for name, d in arm_dirs.items():
         d = Path(d)
+        mj = d / 'meta.json'
+        if mj.exists():
+            try:
+                vc = json.loads(mj.read_text()).get('velocity_convention')
+            except (OSError, ValueError):
+                vc = None
+            if isinstance(vc, str) and 'ROTATIONAL' in vc.upper():
+                meta['u_rotational'] = True
         a = Arm(name)
         sp = d / 'stats.npz'
         if sp.exists():

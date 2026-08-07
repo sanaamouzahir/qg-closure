@@ -62,18 +62,15 @@ def _members(case):
 
 
 def _decorr_marks(ax, case):
-    """Draw 1/sigma_c on the tau axis (CONVENTIONS section 7: reference
-    lines, never fits; the rates are read from docs/PAPER_NUMBERS.md).
+    """Draw the decorrelation time on a tau axis.
 
-    Returns the handles so the caller can legend them once."""
-    hs = []
-    for (tex, tv), ls in zip(S.decorrelation_times(case), (':', '-.')):
-        if not np.isfinite(tv):
-            continue
-        ax.axvline(tv, color='tab:red', ls=ls, lw=1.1, alpha=0.85)
-        hs.append(plt.Line2D([], [], color='tab:red', ls=ls, lw=1.1,
-                             label=tex))
-    return hs
+    Sanaa, 2026-08-06: "Every time series -- mark the decorrelation time.
+    Use the MEASURED value from these runs, not only pinned constants...
+    Label which you drew."  Both are drawn and each says which it is: the
+    run's own corr = 1/e crossing as a solid rule, the pinned
+    docs/PAPER_NUMBERS.md rates as dotted ones (CONVENTIONS section 7:
+    reference lines, never fits).  Returns the handles for one legend."""
+    return S.mark_decorrelation(ax, case)
 
 
 def _steps_note(case, arm):
@@ -263,7 +260,13 @@ def _fig_C2_velocity(case, outdir, name, vp):
             if j == 0:
                 ax.set_ylabel(f'$(x-x_c)/D$={xD[ip]:.1f}\n'
                               f'$(y-y_c)/D$={yD[ip]:.1f}', fontsize=8.5)
-    axs[0][0].legend(fontsize=8)
+    # every time series carries the decorrelation time (Sanaa, 2026-08-06)
+    dh = []
+    for _r in axs:
+        for _a in _r:
+            dh = _decorr_marks(_a, case) or dh
+    axs[0][0].legend(handles=(axs[0][0].get_legend_handles_labels()[0] + dh),
+                     fontsize=7.4)
     for j in range(len(chans)):
         axs[-1][j].set_xlabel(S.tau_label(case))
     fig.suptitle('C2  velocity probe time series', y=0.995)
@@ -339,7 +342,11 @@ def fig_C2(case, outdir):
                      fontsize=9.3)
         ax.grid(alpha=0.25, lw=0.5)
         ax.axhline(0.0, color='0.6', lw=0.7)
-    axs[0].legend(fontsize=8, ncol=len(arms))
+    dh = []
+    for _a in axs:
+        dh = _decorr_marks(_a, case) or dh
+    axs[0].legend(handles=(axs[0].get_legend_handles_labels()[0] + dh),
+                  fontsize=7.4, ncol=1)
     axs[-1].set_xlabel(S.tau_label(case))
     fig.suptitle('C2  single-probe time series  -- REDUCED VARIANT '
                  r'(injected $\Pi$, not $u$)', y=0.995)
@@ -429,8 +436,18 @@ def fig_C3(case, outdir):
                        fontsize=9.3)
         slot.set_ylabel('corr')
         slot.grid(alpha=0.25, lw=0.5)
+    dh = []
     for a_ in axs.ravel():
         a_.set_xlabel(S.tau_label(case))
+        # the decorrelation time on every time series (Sanaa, 2026-08-06);
+        # on a correlation axis it is the 1/e level the curve itself crosses
+        a_.axhline(float(np.exp(-1.0)), color='#8c1d40', lw=0.7, ls='--',
+                   alpha=0.6)
+        dh = _decorr_marks(a_, case) or dh
+    if dh:
+        axs.ravel()[0].legend(
+            handles=(axs.ravel()[0].get_legend_handles_labels()[0] + dh),
+            fontsize=7.0, ncol=1)
     fig.suptitle('Correlation with fDNS: full band, anomaly and '
                  'band-resolved', y=0.995)
     fig.tight_layout(rect=(0, 0.02, 1, 0.965))
@@ -490,13 +507,15 @@ def fig_C4(case, outdir):
     t0 = case.forces(arms[0])[0][0]
     T = S.T_shed(case)
     w = 0.1 / T if np.isfinite(T) else 0.1
+    dec = []
     for ax in axs[:2]:
         ax.axvspan(0.0, w, color='0.88', zorder=0)
+        dec = S.mark_decorrelation(ax, case)
     # only what was actually drawn: a legend entry with no curve
     # behind it advertises a comparison this run cannot make (L010)
     drawn = [a for a, _ in rows]
-    axs[0].legend(handles=S.legend_handles(drawn), fontsize=8,
-                  ncol=max(1, len(drawn)))
+    axs[0].legend(handles=S.legend_handles(drawn) + dec, fontsize=7.4,
+                  ncol=1)
     for a, fs in rows:
         axs[2].plot([], [], **S.style_for(a),
                     label=(f'{S.label_for(a)}: '
@@ -508,11 +527,23 @@ def fig_C4(case, outdir):
     fig.suptitle('C4  force traces and Strouhal', y=0.99)
     fig.tight_layout(rect=(0, 0.03, 1, 0.94))
     cap = (S.population('Brinkman penalisation integral over the obstacle '
-                        'ring; the TRUTH force is the FINE-grid integral -- '
-                        'the coarse-chi integral on a filtered field is not '
-                        'penalisation-equilibrated and is 50-100x inflated, '
-                        'so it is stored under an explicit UNPHYSICAL_ key '
-                        'and never used (L010)') + '. ' + S.FORCE_NORM +
+                        'ring. The REFERENCE force is the FINE-state '
+                        'integral. The MODEL force (Sanaa, 2026-08-06: '
+                        '"add Cd and Cl curves for the model case") is the '
+                        'coarse-chi integral against the coarse model '
+                        'state, which the rig stores under an UNPHYSICAL_ '
+                        'key. It is now drawn, with its real caveat stated '
+                        'rather than the one previously asserted: it is '
+                        'NOT 50-100x inflated -- measured over this whole '
+                        'run, mean|I_u_coarse|/mean|I_u_fine| = 1.71 '
+                        '(2.258e-03 against 1.325e-03), which is what a '
+                        'Gaussian-smeared coarse chi, i.e. a slightly '
+                        'larger effective body, predicts. What IS true is '
+                        'that the coarse integral is not '
+                        'penalisation-equilibrated, so its LEVEL carries '
+                        'that bias; its phase and frequency content, which '
+                        'is what the Strouhal panel uses, does not') + '. '
+           + S.FORCE_NORM +
            '. The grey strip is the excluded startup window (t - t0 < 0.1): '
            'the coarse IC is filtered truth, not the penalised equilibrium, '
            'so the integral spikes until the penalty relaxes; the full '
