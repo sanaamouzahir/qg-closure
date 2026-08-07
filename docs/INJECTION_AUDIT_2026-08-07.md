@@ -1022,3 +1022,61 @@ its label says "training mask"; the amendment (naming both, with pixel
 counts) belongs to the convention-sweep agent. The numbers it needs:
 rig **58,433** px, training **34,136** px, difference **24,297** px, and
 training ⊂ rig strictly (0 px in training \ rig).
+
+---
+
+## 12. DELIVERABLE LABEL vs ARM IDENTITY — a deliberate, ruled divergence
+
+Sanaa has ruled (2026-08-07) that the `sgs_brink` arm is labelled
+**`LES-CNN`** in `Final_rollout_constant_results/`. She has been told plainly,
+and accepts, that **this arm contains no network**. She wants the token so it
+sits beside her other LES-CNN models in her own comparison.
+
+**In her deliverable, her token is correct. In this audit document and in any
+provenance record, the arm's true identity stays explicit.** The two are
+allowed to differ; they are not allowed to drift apart silently, which is what
+this section exists to prevent.
+
+| in the deliverable | actual arm | what is injected | evidence |
+|---|---|---|---|
+| **`LES-CNN`** | `NR_SGS=sgs_brink` | `Pi_jac + commut_brink`, i.e. the exact sub-grid Jacobian term **plus** the exact Brinkman commutator, both recomputed every step from the **live fine twin** | `meta.sgs_mode = "sgs_brink"`; **no `ckpt` key**; `NR_SGS_CKPT = ""`; `brink_split` block present |
+| — | — | **no neural network is loaded or evaluated** | `sgs_forcing` is constructed only for `NR_SGS in (nn, hybrid, p_swap_nn, nnonly, sgsonly_chain)` — `sgs_brink` is not in that set (`nr_perfect_run.py:153-154`) |
+
+Three consequences that must travel with the label wherever it is used:
+
+1. **It is an oracle arm, not a model.** Both legs come from a live fine twin
+   that a deployed closure would not have. It is an upper bound, never a peer
+   of `04_nn_houli` or `01_smagorinsky`.
+2. **99.7% of what it injects is the Brinkman commutator, 0.3% is the
+   sub-grid closure** (`|commut_brink|` 196.72 vs `|Pi_jac|` 0.606, FPC-const
+   t = 45.09). Its `corr` 0.9999956 measures the boundary-force term.
+3. **Its `eps` is against its own twin, not the archived DNS** (section 1):
+   at 20 T_shed the twin has `corr` −0.05 with the DNS.
+
+A reader who meets `LES-CNN` in the deliverable and `sgs_brink` here must be
+able to identify them as one run. The mapping above is that identification.
+The coordinator records the same in `docs/FINAL_ROLLOUT_PROVENANCE.md`.
+
+## 13. STROUHAL — withdrawn from plots, with Sanaa's stated cause
+
+Sanaa has forbidden any Strouhal number appearing on a plot (2026-08-07).
+
+Her stated physical reason, recorded here as **her attribution** rather than
+an agent's inference: the campaign is **2D** and uses **Brinkman
+penalization**, and she reports that **Brinkman introduces additional error
+above Re ~ 1000**. FPC-const runs well above that.
+
+This supersedes two items that this campaign had been carrying as open
+anomalies with no attributed cause:
+
+* **The measured St = 0.1547** against the nominal 0.21 used to define
+  `T_shed = D/(0.21 U) = 2.9724`. A "T_shed" on our axes is ~36% shorter than
+  a real shedding period. The nominal unit is retained for continuity and is
+  stated on every figure; it is not silently redefined.
+* **The absent recirculation bubble.**
+
+Both are now attributable to the 2D + penalization regime rather than left
+open. Two things follow and neither is optional: `T_shed` remains a **nominal
+label**, and no figure carries a Strouhal number. Where a shedding timescale
+must be named in text, it is named as the nominal constant with its formula,
+never as a measured St.
