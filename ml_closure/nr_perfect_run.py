@@ -671,6 +671,24 @@ overwrite the certified R-arm'
                          'M.metric_due(it, 100) cadence + true final '
                          'step; both fields registered at t_{n+1}')),
         metric_version=M.METRIC_VERSION,
+        sgs_mode=SGS_MODE,
+        sgs_flags=dict(
+            NR_SGS=SGS_MODE,
+            NR_SGS_OUT=os.environ.get('NR_SGS_OUT', ''),
+            NR_SGS_RUNDIR=os.environ.get('NR_SGS_RUNDIR', ''),
+            NR_SGS_CKPT=os.environ.get('NR_SGS_CKPT', ''),
+            NR_SGS_CLAMP=SGS_CLAMP,
+            NR_SGS_KMIN_PHYS=float(
+                os.environ.get('NR_SGS_KMIN_PHYS', '0') or 0),
+            NR_SGS_KTAPER_PHYS=float(
+                os.environ.get('NR_SGS_KTAPER_PHYS', '0') or 0),
+            NR_HOULI=int(os.environ.get('NR_HOULI', '0') or 0),
+            NR_DEALIAS_JAC=int(
+                os.environ.get('NR_DEALIAS_JAC', '0') or 0),
+            NR_BANDLOG=int(os.environ.get('NR_BANDLOG', '0') or 0),
+            NR_SNAP_EVERY=int(os.environ.get('NR_SNAP_EVERY', '0') or 0)),
+        sgs_mode_note=('closure arm actually injected; the mode used to be '
+                       'recoverable only from the slurm log'),
         code_sha=__import__('os').environ.get('NR_CODE_SHA', 'unset'),
         taper=dict(kind='Hann ramp from valid boundary', taper_D=0.3,
                    width_cells=M.taper_width_cells(D_ob, L_dom / N),
