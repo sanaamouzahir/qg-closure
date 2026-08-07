@@ -141,6 +141,12 @@ def parse_args():
                         'statistics only -- never looks at truth.')
     p.add_argument('--certify-frame', action='store_true',
                    help='input-parity gate only, no rollout')
+    p.add_argument('--save-every', type=int, default=5000,
+                   help='fixed-step FIELD DUMP cadence (solver steps), '
+                        'written through the shared fieldrec.FieldRecorder '
+                        'so this arm stores exactly what the reference '
+                        'fleet stores (omega,u,v,psi[,Pi] + t/step/U_inf/'
+                        'Z_valid/E_valid + masks). 0 disables.')
     return p.parse_args()
 
 
@@ -460,6 +466,19 @@ def main():
     snap_frames = [s for s in snap_frames if 0 <= s <= n_frames]
     snaps = {}
 
+    # fixed-cadence field recorder -- SAME schema/cadence as the reference
+    # fleet (fieldrec.py is the one implementation, imported by both).
+    frec = None
+    if args.save_every > 0:
+        from fieldrec import FieldRecorder
+        frec = FieldRecorder(
+            out, N, n_steps // args.save_every + 1, args.save_every, dt,
+            L_dom, C.valid, C.chi_obs, C.chi_sp, args.arm,
+            has_Pi=(forcing is not None))
+        print(f'[nn-run] field recorder ON: every {args.save_every} steps, '
+              f'{n_steps // args.save_every + 1} dumps, keys={frec.keys}',
+              flush=True)
+
     tm = {k: [] for k in ('closure', 'coarse', 'diag')}
     last_clean = (to_physical(st_c.qh)[0].cpu().numpy().astype(np.float32),
                   om0.astype(np.float32))
@@ -485,6 +504,12 @@ def main():
 
     t_wall = time.time()
     utab_t, utab_U = C.t_tab, C.U_tab
+    if frec is not None:
+        st_c.update_uv()
+        _pi0 = (to_physical(pi_of_state(st_c)[0])[0]
+                if forcing is not None else None)
+        frec.dump(0, t_start, st_c.qh, solver_c.derivative, to_physical,
+                  puv, valid_t, C.U_of(t_start), _pi0)
     for it in range(n_steps):
         t_n = t_start + it * dt
         st_c.t = t_n
@@ -566,6 +591,8 @@ def main():
                      poisoned_arm=to_physical(st_c.qh)[0].cpu().numpy(),
                      step=it, t=t_np1)
             fcsv.close(); mcsv.close()
+            if frec is not None:
+                frec.write()          # L018: keep every clean dump taken
             sys.exit(3)
 
         if it % PROBE_EVERY == 0:
@@ -770,9 +797,20 @@ def main():
                       f'corr={row["corr"]:.4f} rel={row["rel"]:.3f} '
                       f'apriori(arm)={row["apriori_arm_raw_corr"]:.3f} '
                       f'({time.time() - t_wall:.0f}s)', flush=True)
+        if frec is not None and (it + 1) % args.save_every == 0:
+            st_c.t = t_np1
+            _pid = (to_physical(pi_of_state(st_c)[0])[0]
+                    if forcing is not None else None)
+            frec.dump(it + 1, t_np1, st_c.qh, solver_c.derivative,
+                      to_physical, puv, valid_t,
+                      float(np.interp(t_np1, utab_t, utab_U)), _pid)
+            if frec.n % 20 == 0:
+                frec.write()
+
         tm['diag'].append(time.perf_counter() - t0_)
 
     fcsv.close(); mcsv.close()
+    n_fdump = frec.write() if frec is not None else 0
     if fpcsv is not None:
         fpcsv.close()
 
@@ -881,7 +919,9 @@ def main():
         probes=probes, probes_dropped=probes_dropped,
         snap_frames=snap_frames,
         geometry=dict(xc=C.xc, yc=yc, D=D_ob, L=L_dom),
-        recorder_version='nr_nn_v1', metric_version=M.METRIC_VERSION,
+        save_every_steps=args.save_every, n_field_dumps=n_fdump,
+        fields=(None if frec is None else frec.keys),
+        recorder_version='nr_nn_v2_fieldrec', metric_version=M.METRIC_VERSION,
         code_sha=__import__('os').environ.get('NR_CODE_SHA', 'unset'),
         taper=dict(kind='Hann ramp from valid boundary', taper_D=0.3,
                    width_cells=M.taper_width_cells(D_ob, L_dom / N),
@@ -890,7 +930,7 @@ def main():
         hashes={p: sha256_file(HERE / p) for p in
                 ('nr_common.py', 'jacobian32.py', 'nr_nn_run.py',
                  'closure_forcing.py', 'dataset_piff.py', 'model_cnn.py',
-                 'metrics.py')})
+                 'metrics.py', 'houli.py', 'fieldrec.py')})
     (out / 'meta.json').write_text(json.dumps(meta, indent=1))
     print(f'[nn-run] DONE arm={args.arm}: {n_frames} frames, {n_stats} '
           f'stats frames, wall {time.time() - t_wall:.0f}s -> {out}',

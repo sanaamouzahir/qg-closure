@@ -206,16 +206,15 @@ def main():
           flush=True)
 
     # ---- recorders ------------------------------------------------------ #
+    # fieldrec.FieldRecorder is THE field recorder (shared with
+    # nr_nn_run.py); the schema it writes is byte-for-byte the one the
+    # already-completed reference fleet wrote.
+    from fieldrec import FieldRecorder
     n_dump = n_steps // args.save_every + 1
-    f_keys = ['omega', 'u', 'v', 'psi'] + (['Pi'] if smag is not None
-                                           else [])
-    F = {k: np.zeros((n_dump, N, N), np.float32) for k in f_keys}
-    F_t = np.zeros(n_dump)
-    F_U = np.zeros(n_dump)
-    F_step = np.zeros(n_dump, np.int64)
-    F_Zv = np.zeros(n_dump)
-    F_Ev = np.zeros(n_dump)
-    n_d = 0
+    frec = FieldRecorder(out, N, n_dump, args.save_every, dt, float(
+        solver.grid.Lx), C.valid, C.chi_obs, C.chi_sp, args.arm,
+        has_Pi=(smag is not None),
+        C_s=(None if smag is None else smag.C_s))
 
     w2 = np.ones((N, N // 2 + 1)); w2[:, 1:] = 2.0; w2[:, -1] = 1.0
     w2_t = torch.from_numpy(w2).to(dev)
@@ -248,42 +247,10 @@ def main():
             z = solver.derivative.dealias(z)
         return z
 
-    def dump_fields(i, it, t, qh):
-        """Write dump slot i. The caller owns the counter (no nonlocal:
-        preflight.py cannot model it and a false FAIL trains us to ignore
-        the gate)."""
-        ph_, uh_, vh_ = puv(qh, solver.derivative)
-        om_ = to_physical(qh)[0]
-        u_ = to_physical(uh_)[0]
-        v_ = to_physical(vh_)[0]
-        F['omega'][i] = om_.cpu().numpy().astype(np.float32)
-        F['u'][i] = u_.cpu().numpy().astype(np.float32)
-        F['v'][i] = v_.cpu().numpy().astype(np.float32)
-        F['psi'][i] = to_physical(ph_)[0].cpu().numpy().astype(np.float32)
-        F_t[i] = t
-        F_step[i] = it
-        F_U[i] = C.U_of(t)
-        F_Zv[i] = float(om_[valid_t].pow(2).mean())
-        F_Ev[i] = float((u_[valid_t].pow(2) + v_[valid_t].pow(2)).mean())
-        if smag is not None:
-            F['Pi'][i] = to_physical(pi_of(qh))[0].cpu().numpy() \
-                .astype(np.float32)
-
-    def write_fields(n_d):
-        # NOTE: np.savez APPENDS '.npz' to any path not already ending in
-        # it, so the temp name must already end in .npz or os.replace gets
-        # a path that was never written (caught in the smoke run).
-        tmp = out / '_fields_partial.npz'
-        np.savez(tmp, t=F_t[:n_d], step=F_step[:n_d], U_inf=F_U[:n_d],
-                 Z_valid=F_Zv[:n_d], E_valid=F_Ev[:n_d],
-                 valid=C.valid, chi_obs=C.chi_obs, chi_sponge=C.chi_sp,
-                 save_every=args.save_every, dt=dt, N=N, L=L_dom,
-                 has_Pi=(smag is not None), arm=args.arm,
-                 C_s=(np.nan if smag is None else smag.C_s),
-                 velocity_convention=('u, v, psi ROTATIONAL (puv from psi); '
-                                      'total streamwise u = u + U_inf'),
-                 **{k: v[:n_d] for k, v in F.items()})
-        os.replace(tmp, out / 'fields.npz')
+    def dump_fields(it, t, qh):
+        frec.dump(it, t, qh, solver.derivative, to_physical, puv, valid_t,
+                  C.U_of(t),
+                  (to_physical(pi_of(qh))[0] if smag is not None else None))
 
     # ---- integrate ------------------------------------------------------- #
     solver.operator.source = C._base_source          # arm 'none': base only
@@ -323,8 +290,7 @@ def main():
 
     last_clean = (to_physical(st.qh)[0].cpu().numpy().astype(np.float32),
                   t_start, 0)
-    dump_fields(n_d, 0, t_start, st.qh)
-    n_d += 1
+    dump_fields(0, t_start, st.qh)
     Z0, E0 = guard_scalars(st.qh)
     sw.writerow([0, t_start, Z0, E0,
                  float(to_physical(st.qh)[0].abs().max())])
@@ -405,20 +371,19 @@ def main():
                           f'({time.time() - t_wall:.0f}s)', flush=True)
 
         # --- field dump ----------------------------------------------------
-        if (it + 1) % args.save_every == 0 and n_d < n_dump:
-            dump_fields(n_d, it + 1, t_np1, st.qh)
-            n_d += 1
-            if n_d % 20 == 0:
-                write_fields(n_d)
+        if (it + 1) % args.save_every == 0:
+            dump_fields(it + 1, t_np1, st.qh)
+            if frec.n % 20 == 0:
+                frec.write()
 
     scsv.close(); mcsv.close()
-    write_fields(n_d)
+    n_d = frec.write()
 
     # ---- scalars-only NaN scan (the postprocessing gate, L018) ----------- #
     sc = np.genfromtxt(out / 'scalars.csv', delimiter=',', names=True)
     cols = ['Z_spec_fullframe', 'E_spec_fullframe', 'om_absmax_fullframe']
     finite = bool(all(np.isfinite(np.atleast_1d(sc[c])).all() for c in cols))
-    fields_finite = bool(all(np.isfinite(v[:n_d]).all() for v in F.values()))
+    fields_finite = bool(all(np.isfinite(v[:n_d]).all() for v in frec.F.values()))
     status = dict(
         member=member.name, arm=args.arm, out=str(out),
         completed=bool(poisoned is None),
@@ -447,7 +412,7 @@ def main():
         record_end=float(times[-1]), n_truth_frames=n_truth,
         truth_periods_covered=n_truth * dtf / T_shed,
         save_every_steps=args.save_every, n_field_dumps=n_d,
-        fields=['omega', 'u', 'v', 'psi'], has_Pi=False,
+        fields=frec.keys, has_Pi=(smag is not None),
         compute_dtype='float64', storage_dtype_fields='float32',
         device=torch.cuda.get_device_name(0), torch_version=torch.__version__,
         peak_gpu_mem_GB=torch.cuda.max_memory_allocated() / 1e9,
