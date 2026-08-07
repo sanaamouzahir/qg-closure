@@ -289,6 +289,30 @@ overwrite the certified R-arm'
               f'{_at(1.0):.2e} | fine twin NOT filtered (it is the truth '
               f'reference)', flush=True)
 
+    # ---- NR_HOULI_BRINK_ONLY (Sanaa 2026-08-07): the rolloff on the
+    # BRINKMAN SOURCE TERM only, built in nr_common (the one place the
+    # coarse source is assembled). Guards here so the targeting claim is
+    # asserted on the live objects, not just documented.
+    _brink_only = bool(getattr(C, 'brink_only', False))
+    if _brink_only:
+        assert houli is None, (
+            'NR_HOULI_BRINK_ONLY filters the BRINKMAN SOURCE; NR_HOULI '
+            'filters the STATE. They are different experiments and must '
+            'not be combined -- the A/B would confound them.')
+        assert C.brink_rho is not None, 'brink-only requested but no rho'
+        assert SGS_MODE != 'sgs_brink', (
+            'sgs_brink recomputes the coarse Brinkman patch separately for '
+            'its split identity; with the source rolloff active the two '
+            'legs would disagree and the identity assert would fire. Run '
+            'the brink-only filter with sgsonly/commut/nosource, not '
+            'sgs_brink.')
+        print('[houli-brink] guards PASSED: state filter OFF (houli is '
+              f'None), SGS_MODE={SGS_MODE!r} compatible; the Jacobian, the '
+              'sponge/BC patch and the injected closure are untouched by '
+              'construction (nr_common._source applies rho to patch_list[1] '
+              'only, BEFORE the coarse dealias -- L007 still binds)',
+              flush=True)
+
     def _shell_sum(x):
         # multiply BEFORE flattening: w2_t may be (Nh,) or (N, Nh) and
         # both broadcast against |x|^2 of shape (N, Nh). Flattening first
@@ -1120,10 +1144,31 @@ overwrite the certified R-arm'
             NR_HOULI=int(os.environ.get('NR_HOULI', '0') or 0),
             NR_HOULI_ALPHA=_houli_a,
             NR_HOULI_POW=_houli_p,
+            NR_HOULI_BRINK_ONLY=int(_brink_only),
             NR_DEALIAS_JAC=int(
                 os.environ.get('NR_DEALIAS_JAC', '0') or 0),
             NR_BANDLOG=int(bool(BANDLOG)),
             NR_SNAP_EVERY=_snap_every),
+        houli_brink_only=(None if not _brink_only else dict(
+            enabled=True, **C.brink_houli,
+            applied=('rho(k) multiplies the BRINKMAN patch output '
+                     '(patch_list[1], the gmask brinkman_no_slip_penalty) '
+                     'inside nr_common._source, on EVERY source() call, '
+                     'BEFORE the coarse dealias'),
+            never=('the coarse STATE, the Jacobian J32, the BC/sponge patch '
+                   '(patch_list[0]), the injected closure, and the fine '
+                   'twin are all UNFILTERED'),
+            l007=('NOT an L007 exemption: the Brinkman term still receives '
+                  'the coarse dealias with the rest of the patch sum. This '
+                  'rolloff is an ADDITIONAL smoothing on top of it.'),
+            rationale=('512 study, this member t=45.09: source r.m.s. '
+                       'Brinkman 277.1 vs U-adv 5.77, J32 4.40, sponge '
+                       '3.19; aliasing of chi*u (3.6% of RHS) moves the '
+                       'solution more than the L007 band-restoration '
+                       '(13.4%), and J32 is grid-invariant to 2.2e-15. The '
+                       'contamination is penalization content folding into '
+                       'the resolved band, so the rolloff targets that term '
+                       'alone rather than damping resolved dynamics.'))),
         sgs_mode_note=('closure arm actually injected; see the NR_SGS'
                        ' branch table in nr_perfect_run.py'),
         code_sha=__import__('os').environ.get('NR_CODE_SHA', 'unset'),

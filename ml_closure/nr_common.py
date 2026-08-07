@@ -270,8 +270,80 @@ class CoarseRollout:
                             else bool(int(os.environ.get(
                                 'NR_DEALIAS_JAC', '0'))))
 
+        # ---- NR_HOULI_BRINK_ONLY (Sanaa 2026-08-07) ---------------------
+        # Hou-Li rolloff applied to the BRINKMAN PENALIZATION SOURCE ONLY,
+        # before it enters the RHS. NOT the state, NOT the Jacobian, NOT the
+        # sponge/BC patch, NOT the injected closure.
+        #
+        # WHY (512 study, this member, t=45.09): full-frame source r.m.s. is
+        # Brinkman 277.1 vs U-advection 5.77, J32 4.40, sponge 3.19 -- the
+        # penalization dominates the RHS ~60x. The measured harm is ALIASING
+        # of chi*u (3.6% of the RHS) folding penalization content DOWN into
+        # the resolved band, which moves the solution more than the L007
+        # band-restoration (13.4%); and J32 is grid-invariant to 2.2e-15, so
+        # the Jacobian is not the source. Rolling off the penalization term
+        # alone attacks that without damping the resolved dynamics the way a
+        # STATE filter does.
+        #
+        # THIS IS IN ADDITION TO THE COARSE DEALIAS, NOT INSTEAD OF IT. The
+        # Brinkman term still goes through solver.derivative.dealias with the
+        # rest of the patch sum below -- L007 still binds. This is an extra
+        # smoothing on top and must never be read as an L007 exemption.
+        self.brink_rho = None
+        self.brink_only = bool(int(os.environ.get('NR_HOULI_BRINK_ONLY', '0')
+                                   or 0))
+        self._brink_print = False
+        if self.brink_only:
+            assert not int(os.environ.get('NR_HOULI', '0') or 0), (
+                'NR_HOULI (state filter) and NR_HOULI_BRINK_ONLY (source '
+                'filter) are DIFFERENT experiments and are mutually '
+                'exclusive -- set exactly one')
+            _a = float(os.environ.get('NR_HOULI_ALPHA', '36') or 36)
+            _p = float(os.environ.get('NR_HOULI_POW', '36') or 36)
+            _iy = np.fft.fftfreq(N) * N
+            _ix = np.fft.rfftfreq(N) * N
+            _km = np.sqrt(_iy[:, None] ** 2 + _ix[None, :] ** 2)
+            _kmax = float(N // 2)                 # coarse Nyquist INDEX
+            _r = np.exp(-_a * (np.minimum(_km / _kmax, 1.0) ** _p))
+            self.brink_rho = torch.from_numpy(_r).to(device)
+            self.brink_houli = {'alpha': _a, 'p': _p, 'k_max_index': _kmax,
+                                'rho_at': {f'{f:.2f}Nyq':
+                                           float(np.exp(-_a * (f ** _p)))
+                                           for f in (0.78, 0.85, 0.94, 1.0)}}
+            print(f'[houli-brink] rho(k)=exp(-{_a:g}(k/{_kmax:g})^{_p:g}) on '
+                  f'the BRINKMAN PATCH OUTPUT ONLY, every source() call, '
+                  f'BEFORE the coarse dealias (L007 still applies to it); '
+                  f'state NOT filtered, Jacobian NOT filtered, sponge/BC NOT '
+                  f'filtered, injected closure NOT filtered | rho at '
+                  f'0.78/0.85/0.94/1.00 Nyq = '
+                  + '/'.join(f"{self.brink_houli['rho_at'][k]:.4g}"
+                             for k in ('0.78Nyq', '0.85Nyq', '0.94Nyq',
+                                       '1.00Nyq')), flush=True)
+
         def _source(st):
-            s = sum(f(op, st) for f in op.patch_list[:-1])
+            if self.brink_rho is None:
+                # UNCHANGED legacy path, byte-identical to every prior run
+                s = sum(f(op, st) for f in op.patch_list[:-1])
+            else:
+                # Patches are NOT independent: Operator.source evaluates them
+                # IN ORDER on ONE state and the BC patch mutates st.uh/vh
+                # before Brinkman reads them (measured ~6% if reordered), so
+                # patch 0 is evaluated FIRST and patch 1 on the same state.
+                _p0 = op.patch_list[0](op, st)          # BC + sponge
+                _p1 = op.patch_list[1](op, st)          # Brinkman (gmask)
+                _p1f = _p1 * self.brink_rho
+                if not self._brink_print:
+                    self._brink_print = True
+                    _n = lambda x: float(x.abs().pow(2).sum().sqrt())
+                    print(f'[houli-brink] TARGETING CHECK at first source() '
+                          f'call: |bc+sponge|={_n(_p0):.6e} (UNTOUCHED) '
+                          f'|brinkman_raw|={_n(_p1):.6e} -> '
+                          f'|brinkman_rolled|={_n(_p1f):.6e} '
+                          f'(ratio {_n(_p1f) / max(_n(_p1), 1e-300):.6f}) '
+                          f'|J32|={_n(self.j32(st.qh)):.6e} (UNTOUCHED) '
+                          f'|U-adv|={_n(_U_of(st.t) * (ikx * st.qh)):.6e} '
+                          f'(UNTOUCHED)', flush=True)
+                s = _p0 + _p1f
             _j = self.j32(st.qh)
             if self.dealias_jac:
                 _j = solver.derivative.dealias(_j)
