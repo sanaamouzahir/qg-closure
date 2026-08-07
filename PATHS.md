@@ -19,10 +19,26 @@ for it rather than running `find` across the cluster.
 | rollout pull/staging | `.../QG-closure/nn_rollout_pull/` |
 | reports | `.../qg-sgs-closure/reports/` |
 | SGE job logs | `.../qg-sgs-closure/ml_closure/logs/` |
-| **coarse reference runs (256², NO CLOSURE)** | `<DNS root>/<MEMBER>/NR_ref_none/` |
-| jac-dealias A/B diagnostic (3 members) | `<DNS root>/<MEMBER>/NR_ref_none_jacdealias/` |
+| coarse no-closure, ruled j32 UNMASKED (companion record) | `<DNS root>/<MEMBER>/NR_ref_none/` |
+| **coarse no-closure, j32 2/3-DEALIASED — PRIMARY reference** | `<DNS root>/<MEMBER>/NR_ref_none_jacdealias/` |
+| coarse no-closure + Hou-Li filter | `<DNS root>/<MEMBER>/NR_ref_none_houli/` |
+| NN arm (nr_fpc_v4) + Hou-Li, FPC-const | `<DNS root>/FPC-const/NR_ref_nn_houli/` |
+| Smagorinsky a-priori verification | `<DNS root>/FPC-const/NR_smag_verify/smag_verify.json` |
+| 3-way convention comparison | `<DNS root>/FPC-const/NR_ref_compare_FPC-const.json` |
+| jac-dealias 3-period pilot (superseded) | `<DNS root>/<M>/NR_ref_none_jacdealias_pilot3p/` |
+| NN assets copied from ORCD | `<DNS root>/FPC-const/{SDF_s8_specg_jac32_dl15.npy,DATASET_MANIFEST.md}`, ckpt `.../ml_closure/runs_piff/nr_fpc_v4/best.pt` |
 
-Coarse reference outputs per member (`NR_ref_none/`): `fields.npz`
+Grid-scale-sink conventions (env flags on `nr_ref_job.sh` /
+`nr_nn_job.sh`): `NR_DEALIAS_JAC=1` = 2/3 mask on j32; `NR_HOULI=1` =
+Hou-Li `rho(k)=exp(-36 (|k|/128)^36)` on the coarse state after every
+step (`houli.py`; never applied to fine/truth). Both default OFF, so the
+unset path is bit-identical to the ruled convention. **Caveat: rho is a
+PER-STEP factor, so its damping rate is `-ln(rho)/dt` and is therefore
+dt-dependent** — at dt 2.5e-4, 18.8/t at 0.78·Nyq and 414/t at ring 109
+(~47x and ~870x the molecular viscous rate there); members at
+dt 1.25e-4 get twice those rates for the same rho.
+
+Coarse reference outputs per member (`NR_ref_none*/`): `fields.npz`
 (omega,u,v,psi every 5000 steps, f32, + t/step/U_inf/Z_valid/E_valid and
 the masks), `progress.csv` (metric_row vs the stored truth frame),
 `scalars.csv` (L018 guard scalars), `status.json` (NaN gate),

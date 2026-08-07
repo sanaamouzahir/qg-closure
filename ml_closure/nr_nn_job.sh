@@ -19,12 +19,12 @@ PY=$ROOT/qg-env-piff/bin/python
 PER=${PER:-3}
 OUT=${OUT:-NR_ref_nn_houli}
 
-cd "$CODE" && echo "[job] $JOB_ID $(date -Is) MEMBER=$MEMBER ARM=$ARM CKPT=$CKPT T0=$T0 PER=$PER OUT=$OUT NR_HOULI=${NR_HOULI:-0} NR_DEALIAS_JAC=${NR_DEALIAS_JAC:-0} EXTRA=${EXTRA:-}"
+cd "$CODE" && echo "[job] $JOB_ID $(date -Is) MEMBER=$MEMBER ARM=$ARM CKPT=$CKPT T0=$T0 PER=$PER OUT=$OUT NR_HOULI=${NR_HOULI:-0} NR_DEALIAS_JAC=${NR_DEALIAS_JAC:-0} NR_EXTRA=${NR_EXTRA:-}"
 echo "[job] code_sha=$(cat $CODE/DEPLOY_SHA 2>/dev/null || echo unset)"
 echo "[job] deployed file hashes:" && sha256sum nr_nn_run.py nr_common.py houli.py closure_forcing.py dataset_piff.py model_cnn.py model_piff.py metrics.py jacobian32.py nr_nn_job.sh
 echo "[job] ckpt hash:" && sha256sum "$CKPT"
 export NR_CODE_SHA=$(cat $CODE/DEPLOY_SHA 2>/dev/null || echo unset)
 $PY -c 'import torch; print("[job] cuda:", torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else "-")'
 $PY nr_nn_run.py --member "$ENS/$MEMBER" --arm "$ARM" --ckpt "$CKPT" \
-  --t-start "$T0" --periods "$PER" --out "$OUT" ${EXTRA:-}
+  --t-start "$T0" --periods "$PER" --out "$OUT" ${NR_EXTRA:-}
 echo "[job] done $(date -Is)"
