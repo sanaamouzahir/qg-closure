@@ -45,6 +45,9 @@ def main():
     cfg = yaml.safe_load(open(md / 'config.yaml'))
     nu = float(cfg['qg']['pde']['nu'])
     dt = float(cfg['qg']['time']['dt'])
+    # L019 ENFORCEMENT CLAUSE: this script computes a dissipation rate, so
+    # it reads L from the solver grid and the k that meets nu is PHYSICAL.
+    L_dom = float(cfg['qg']['grid']['Lx'])
 
     z = np.load(rp / 'pi_timeseries.npz')
     spec = np.asarray(z['spec_every10'], dtype=np.float64)  # (T10, 512)
@@ -59,7 +62,10 @@ def main():
     t_meas = np.array([float(r['t']) for r in rows])
     zb_meas = np.array([float(r['zb_ratio']) for r in rows])
 
+    # SHELL SELECTION in index (the dealias cut is index-defined, which
+    # CONVENTIONS section 1 permits); the k that MEETS nu is physical.
     shells = np.arange(spec.shape[1], dtype=np.float64)
+    shells_phys = 2.0 * np.pi * shells / L_dom
     band_sh = shells > k_cut
 
     # ---- 1. recorded UNMASKED Pi band amplitude --------------------------
@@ -102,7 +108,17 @@ def main():
           f'truth band denominator bb2 (valid window): {bb2:.3e}')
 
     # ---- 3. per-shell coherent ODE from the stronger of the two drives ---
-    nk2 = nu * shells[band_sh] ** 2
+    # L019 DEFECT FIXED 2026-08-07 (convention sweep). This was
+    #     nk2 = nu * shells[band_sh] ** 2
+    # i.e. physical nu against the squared MODE INDEX, 16x too large at
+    # L = 8*pi. The steady response a ~ P/(nu k^2) is then 16x too small
+    # and zb_pred (a^2) 256x too small, so `ratio = zb_meas/zb_pred` came
+    # out 256x too LARGE and the test was biased hard toward its `BUG`
+    # branch. d1_band_equilibrium.py carried the identical defect biased
+    # toward `MISMATCH`. EVERY D4 NUMBER FROM BEFORE THIS FIX IS VOID, and
+    # the 2026-08-04 band-convention conclusion must not be cited on D1/D4
+    # until both are re-run.
+    nk2 = nu * shells_phys[band_sh] ** 2
     g = (1 - dt * nk2 / 2) / (1 + dt * nk2 / 2)
     # distribute the leakage power across band shells like the recorded
     # spectrum's shape (fallback: flat) -- coherent upper bound either way

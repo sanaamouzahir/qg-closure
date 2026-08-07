@@ -35,6 +35,8 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
+import metrics as M
+
 # L021: numpy 2 removed np.trapz
 _TRAPZ = getattr(np, 'trapezoid', None) or np.trapz
 
@@ -268,6 +270,57 @@ def _norm(s, n):
     return s / max(n, 1)
 
 
+def _k_axis(a, nsh):
+    """(k_phys array, L_dom) for a shell axis of length `nsh`.
+
+    CONVENTIONS section 1: a bare shell index is never plotted as "k". The
+    run stores its own k_phys_shell; it is rebuilt here from the run's L and
+    CHECKED against the stored array so the two can never silently diverge
+    (L009: one implementation)."""
+    L = float(a['meta']['geometry']['L'])
+    kp = M.k_phys_shell(nsh, L)
+    st = a.get('stats')
+    if st is not None and 'k_phys_shell' in st.files:
+        stored = np.asarray(st['k_phys_shell'], dtype=np.float64)
+        n = min(len(stored), nsh)
+        assert np.allclose(stored[:n], kp[:n], rtol=1e-12, atol=1e-12), (
+            'stored k_phys_shell disagrees with metrics.k_phys_shell(nsh, L)')
+    return kp, L
+
+
+def _z_bands(kd_idx, nsh, L_dom):
+    """Radial bands for the Z-ratio table, edges quoted in k_phys.
+
+    FIXED 2026-08-07 (convention sweep). The top band was hardcoded as
+    `za[128:int(kd)]` with kd ~= 120.7 on this grid -- an EMPTY slice, so
+    every `*_Zratio_k128_kd` value was exactly 0.0 whatever the physics did.
+    Consequence: that column in every summary_*.json written before this
+    date is a shipped wrong number (a measured zero that was never
+    measured), not a small band ratio.
+
+    The band between ring 128 and the dealias cut does not exist on a grid
+    whose cut sits BELOW 128, so it is kept and reported as NaN with a
+    stated reason, and the band the run can actually resolve there -- above
+    its OWN dealias cut, via metrics.band_edges_index('k240_nyq', k_dealias)
+    -- is added beside it. Edges never come from a band NAME."""
+    f = 2.0 * np.pi / float(L_dom)
+    kd = float(kd_idx)
+    lo_ad, hi_ad = M.band_edges_index('k240_nyq', kd, n_grid=2 * (nsh - 1))
+    hi_ad = min(float(hi_ad), float(nsh))     # shells are clamped at nsh-1
+    specs = [('low', 1.0, 20.0),
+             ('mid', 20.0, 60.0),
+             ('high', 60.0, 128.0),
+             ('ring128_to_dealias', 128.0, kd),
+             ('above_dealias', float(lo_ad), hi_ad)]
+    out = []
+    for nm, lo, hi in specs:
+        lo_i, hi_i = int(np.ceil(lo)), int(np.ceil(hi))
+        out.append(dict(name=nm, lo_i=lo_i, hi_i=hi_i,
+                        k_index=[lo, hi], k_phys=[lo * f, hi * f],
+                        empty=(hi_i <= lo_i)))
+    return out
+
+
 def fig_spectra(arms, case, outdir, tag):
     arms = {k: v for k, v in arms.items()
             if not v.get('partial')}
@@ -275,42 +328,66 @@ def fig_spectra(arms, case, outdir, tag):
         return {}
     fig, axs = plt.subplots(1, 2, figsize=(13, 4.6))
     ref = next(iter(arms.values()))
-    kidx = np.arange(len(ref['stats']['truth_s_Zk']))
+    nsh = len(ref['stats']['truth_s_Zk'])
+    # FIXED 2026-08-07 (convention sweep): the x axis was the bare ring INDEX
+    # (CONVENTIONS section 1 forbids reporting it as "k"); it is now k_phys.
+    # Same curves, tick values divided by L/2pi = 4 at L = 8*pi.
+    kph, L_dom = _k_axis(ref, nsh)
     for nm, a in arms.items():
         ns = int(a['stats']['n_stats'])
-        axs[0].loglog(kidx[1:], _norm(a['stats']['arm_s_Zk'], ns)[1:],
+        axs[0].loglog(kph[1:], _norm(a['stats']['arm_s_Zk'], ns)[1:],
                       color=COL[nm], lw=1.5, label=LBL[nm])
-        axs[1].loglog(kidx[1:], _norm(a['stats']['arm_E_from_Z'], ns)[1:],
+        axs[1].loglog(kph[1:], _norm(a['stats']['arm_E_from_Z'], ns)[1:],
                       color=COL[nm], lw=1.5, label=LBL[nm])
     ns = int(ref['stats']['n_stats'])
-    axs[0].loglog(kidx[1:], _norm(ref['stats']['truth_s_Zk'], ns)[1:], 'k--',
+    axs[0].loglog(kph[1:], _norm(ref['stats']['truth_s_Zk'], ns)[1:], 'k--',
                   lw=1.6, label='filtered truth')
-    axs[1].loglog(kidx[1:], _norm(ref['stats']['truth_E_from_Z'], ns)[1:],
+    axs[1].loglog(kph[1:], _norm(ref['stats']['truth_E_from_Z'], ns)[1:],
                   'k--', lw=1.6, label='filtered truth')
     kd = float(ref['stats']['k_dealias_idx'])
+    kd_phys = kd * 2.0 * np.pi / L_dom
     for ax, ttl in ((axs[0], r'enstrophy $Z(k)$'),
                     (axs[1], r'energy $E(k)$ (from $Z$, metric v4)')):
-        ax.axvline(kd, color='r', lw=0.8, ls=':')
-        ax.set_xlabel(r'ring index $k_{\rm idx}$  ($k=2\pi k_{\rm idx}/L$)')
+        ax.axvline(kd_phys, color='r', lw=0.8, ls=':')
+        ax.set_xlabel(r'$k_{\rm phys}=2\pi k_{\rm idx}/L$')
         ax.set_title(ttl)
         ax.grid(alpha=0.3, which='both')
         ax.legend(fontsize=8)
     fig.suptitle(f'{case} {tag}: time-averaged spectra, valid-zeroed '
-                 f'windowing; red dotted = dealias index {kd:.0f}',
+                 f'windowing; red dotted = the run\'s own dealias cut '
+                 f'k_phys={kd_phys:.3f} (ring index {kd:.1f}), L={L_dom:.5f}',
                  fontsize=9)
     fig.tight_layout()
     fig.savefig(outdir / f'fig_spectra_{tag}.png', dpi=160,
                 bbox_inches='tight')
     plt.close(fig)
-    zr = {}
+    bands = _z_bands(kd, nsh, L_dom)
+    zr = {'_band_definitions': {
+        b['name']: {'k_phys': [float(b['k_phys'][0]), float(b['k_phys'][1])],
+                    'k_index': [float(b['k_index'][0]),
+                                float(b['k_index'][1])],
+                    'empty_on_this_grid': bool(b['empty'])}
+        for b in bands},
+        '_band_note': (f'edges from the run\'s OWN dealias cut (ring '
+                       f'{kd:.2f}, k_phys {kd_phys:.4f}) and L={L_dom:.6f}, '
+                       f'never from a band name (CONVENTIONS section 1)')}
     for nm, a in arms.items():
         ns = int(a['stats']['n_stats'])
         za = _norm(a['stats']['arm_s_Zk'], ns)
         zt = _norm(a['stats']['truth_s_Zk'], ns)
-        for lo, hi, nmb in ((1, 20, 'k1_20'), (20, 60, 'k20_60'),
-                            (60, 128, 'k60_128'), (128, int(kd), 'k128_kd')):
-            zr[f'{nm}_Zratio_{nmb}'] = float(
-                za[lo:hi].sum() / max(zt[lo:hi].sum(), 1e-300))
+        for b in bands:
+            key = f"{nm}_Zratio_{b['name']}"
+            if b['empty']:
+                # never let an empty slice read as a measured zero
+                zr[key] = float('nan')
+                zr[f'{key}_note'] = (
+                    f"band empty on this grid: ring index "
+                    f"[{b['k_index'][0]:g}, {b['k_index'][1]:g}) contains no "
+                    f"shell because the dealias cut ({kd:.2f}) lies below "
+                    f"the band's lower edge")
+                continue
+            zr[key] = float(za[b['lo_i']:b['hi_i']].sum()
+                            / max(zt[b['lo_i']:b['hi_i']].sum(), 1e-300))
     return zr
 
 
@@ -321,7 +398,9 @@ def fig_transfer(arms, case, outdir, tag):
         return {}
     fig, axs = plt.subplots(1, 2, figsize=(13, 4.6))
     ref = next(iter(arms.values()))
-    kidx = np.arange(len(ref['stats']['truth_s_TZ']))
+    # FIXED 2026-08-07 (convention sweep): ring index -> k_phys on the x axis
+    # (CONVENTIONS section 1). Curves unchanged; tick values / 4 at L = 8*pi.
+    kidx, L_dom = _k_axis(ref, len(ref['stats']['truth_s_TZ']))
     ns = int(ref['stats']['n_stats'])
     tz_t = _norm(ref['stats']['truth_s_TZ'], ns)
     lt = 1e-3 * np.abs(tz_t).max()
@@ -347,11 +426,12 @@ def fig_transfer(arms, case, outdir, tag):
     axs[1].set_yscale('symlog', linthresh=lt2)
     axs[1].set_ylabel(r'$T_E(k)$')
     axs[1].set_title(f'energy transfer (linthresh {lt2:.1e})')
+    kd_phys = (float(ref['stats']['k_dealias_idx'])
+               * 2.0 * np.pi / L_dom)
     for ax in axs:
         ax.axhline(0, color='k', lw=0.5)
-        ax.axvline(float(ref['stats']['k_dealias_idx']), color='r', lw=0.8,
-                   ls=':')
-        ax.set_xlabel(r'ring index $k_{\rm idx}$')
+        ax.axvline(kd_phys, color='r', lw=0.8, ls=':')
+        ax.set_xlabel(r'$k_{\rm phys}=2\pi k_{\rm idx}/L$')
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
     fig.suptitle(f'{case} {tag}: transfer spectra. NOTE both arms carry '
@@ -365,41 +445,117 @@ def fig_transfer(arms, case, outdir, tag):
 
 
 def fig_fields(arms, case, outdir, tag):
+    """Field panels at t0 + 3 T_shed, omega on the FIXED omega* scale.
+
+    THREE FIXES 2026-08-07 (convention sweep):
+      3a  the omega panels used a free per-column 99.5-percentile scale on
+          DIMENSIONAL omega over the FULL frame, i.e. including the Brinkman
+          penalization sheet at the body. That sheet reaches |omega*| ~ 200
+          against a 99th percentile of ~1.7, so the limit was set by
+          not-flow and the wake rendered as empty white. Free vorticity
+          scaling is banned; these panels now use omega* = omega*D/U(t) with
+          metrics.omega_star_vlim and state their saturating fraction.
+      3b/8 the frame was `frames[:6]` -- whatever happened to be saved,
+          which is a different physical time in every run. It is now the
+          stored frame nearest t0 + 3 T_shed, selected by
+          metrics.nearest_frame, and the panel states the actual time. If no
+          stored frame is within 0.25 T_shed the panel is WITHHELD (never
+          silently redrawn at the last stored frame).
+      3b  masked pixels are drawn BLANK, not as data or zero.
+    CONSEQUENCE: these panels are not the same picture as the pre-fix ones
+    -- different frame, different colour scale, different population.
+    """
     for nm, a in arms.items():
-        if 'snapshots' not in a:
+        where = f'{case} {tag} arm={nm} fields'
+        if 'snapshots' not in a or 'stats' not in a:
             continue
         s = a['snapshots']
         frames = sorted({k.split('_')[0] for k in s.files},
                         key=lambda x: int(x.replace('frame', '')))
-        frames = frames[:6]
         if not frames:
             continue
-        has_pi = f'{frames[0]}_Pi_inj' in s.files
+        meta = a['meta']
+        t0 = float(meta['t_start']); T = float(meta['T_shed'])
+        member = Path(str(meta['member'])).name
+        D = float(meta['geometry']['D'])         # from the run's own chi_obs
+        st = a['stats']
+        # population: the STATE panels are arm-state vs truth-state -> rig
+        # mask; the injected-Pi panel is a model field -> training mask.
+        _rig = np.asarray(st['valid'], dtype=bool)
+        _trn = (np.asarray(st['valid_injection'], dtype=bool)
+                if 'valid_injection' in st.files else None)
+        m_state, lbl_state = M.select_population(
+            'state', rig=_rig, training=_trn, where=where)
+        m_model, lbl_model = (None, None)
+        if _trn is not None:
+            m_model, lbl_model = M.select_population(
+                'model', rig=_rig, training=_trn, where=where)
+        times = np.array([float(s[f'{fr}_t']) for fr in frames])
+        try:
+            j, t_act, _ = M.nearest_frame(times, t0 + 3.0 * T,
+                                          tol=0.25 * T, where=where)
+        except ValueError as e:
+            print(f'[figs] WITHHELD fig_fields_{tag}_{nm}: {e}')
+            continue
+        if 'U_inf' not in a['p']:
+            print(f'[figs] WITHHELD fig_fields_{tag}_{nm}: no U_inf column in '
+                  f'progress.csv, so omega* cannot be formed (CONVENTIONS s3)')
+            continue
+        U = float(np.interp(t_act, a['p']['t'], a['p']['U_inf']))
+        if not np.isfinite(U) or U == 0:
+            print(f'[figs] WITHHELD fig_fields_{tag}_{nm}: U(t)={U!r}')
+            continue
+        fr = frames[j]
+
+        vmin, vmax = M.omega_star_vlim('short', member)     # 3 T_shed = short
+        scale_note = M.omega_star_vlim_note('short', member)
+        cmap = plt.get_cmap('seismic').copy()
+        cmap.set_bad('0.85')                                 # masked = blank
+
+        def _blank(f, m):
+            return np.where(m, np.asarray(f, dtype=np.float64), np.nan)
+
+        has_pi = (f'{fr}_Pi_inj' in s.files) and (m_model is not None)
         nrow = 3 if has_pi else 2
-        fig, axs = plt.subplots(nrow, len(frames),
-                               figsize=(3.0 * len(frames), 3.0 * nrow),
-                               squeeze=False)
-        for j, fr in enumerate(frames):
-            om_a = s[f'{fr}_omega_arm']; om_t = s[f'{fr}_omega_truth']
-            v = float(np.percentile(np.abs(om_t), 99.5))
-            for i, (fld, ttl) in enumerate(((om_t, 'truth'), (om_a, LBL[nm]))):
-                axs[i][j].imshow(fld, cmap='seismic', vmin=-v, vmax=v,
-                                 origin='lower', aspect='equal')
-                axs[i][j].set_xticks([]); axs[i][j].set_yticks([])
-                if j == 0:
-                    axs[i][j].set_ylabel(ttl, fontsize=9)
-            if has_pi:
-                pt = s[f'{fr}_Pi_truth']; pa = s[f'{fr}_Pi_inj']
-                vp = float(np.percentile(np.abs(pt), 99.5))
-                axs[2][j].imshow(pa, cmap='seismic', vmin=-vp, vmax=vp,
-                                 origin='lower', aspect='equal')
-                axs[2][j].set_xticks([]); axs[2][j].set_yticks([])
-                if j == 0:
-                    axs[2][j].set_ylabel(r'$\Pi$ injected', fontsize=9)
-            axs[0][j].set_title(fr, fontsize=8)
-        fig.suptitle(f'{case} {tag} arm={nm}: omega (rows 1-2) and injected '
-                     f'Pi (row 3), seismic, common scale per column '
-                     f'(99.5 pct of truth)', fontsize=9)
+        fig, axs = plt.subplots(nrow, 1, figsize=(4.2, 4.0 * nrow),
+                                squeeze=False)
+        om_a = np.asarray(s[f'{fr}_omega_arm'], dtype=np.float64) * (D / U)
+        om_t = np.asarray(s[f'{fr}_omega_truth'], dtype=np.float64) * (D / U)
+        for i, (fld, ttl) in enumerate(((om_t, 'truth'), (om_a, LBL[nm]))):
+            sat = M.saturating_fraction(fld, (vmin, vmax), mask=m_state)
+            im = axs[i][0].imshow(_blank(fld, m_state), cmap=cmap,
+                                  vmin=vmin, vmax=vmax, origin='lower',
+                                  aspect='equal')
+            axs[i][0].set_xticks([]); axs[i][0].set_yticks([])
+            axs[i][0].set_ylabel(r'$\omega^*$ ' + ttl, fontsize=9)
+            axs[i][0].set_title(f'saturating {100 * sat:.2f}% of the '
+                                f'population', fontsize=7)
+            fig.colorbar(im, ax=axs[i][0], fraction=0.046, pad=0.03)
+        if has_pi:
+            pt = np.asarray(s[f'{fr}_Pi_truth'], dtype=np.float64)
+            pa = np.asarray(s[f'{fr}_Pi_inj'], dtype=np.float64)
+            # Pi is not vorticity: section 3a fixes no scale for it, so the
+            # robust symmetric limit stays -- but it is taken on the STATED
+            # population, not the full frame.
+            vp = float(np.percentile(np.abs(pt[m_model]), 99.5))
+            im = axs[2][0].imshow(_blank(pa, m_model), cmap=cmap,
+                                  vmin=-vp, vmax=vp, origin='lower',
+                                  aspect='equal')
+            axs[2][0].set_xticks([]); axs[2][0].set_yticks([])
+            axs[2][0].set_ylabel(r'$\Pi$ injected', fontsize=9)
+            axs[2][0].set_title(f'clim +-{vp:.3g} (99.5 pct of |Pi_truth|)',
+                                fontsize=7)
+            fig.colorbar(im, ax=axs[2][0], fraction=0.046, pad=0.03)
+        _pi_pop = (lbl_model if has_pi else
+                   'n/a -- Pi row withheld (no valid_injection mask stored, '
+                   'or no Pi_inj in the snapshot)')
+        fig.suptitle(
+            f'{case} {tag} arm={nm}: {fr} at t={t_act:.3f} '
+            f'= t0 + {(t_act - t0) / T:.2f} T_shed (target 3.00, '
+            f'CONVENTIONS s3b/8)\n{scale_note}; D={D:.5f} U(t)={U:.5f}\n'
+            f'state population: {lbl_state}\n'
+            f'Pi population: {_pi_pop}',
+            fontsize=8)
         fig.tight_layout()
         fig.savefig(outdir / f'fig_fields_{tag}_{nm}.png', dpi=150,
                     bbox_inches='tight')

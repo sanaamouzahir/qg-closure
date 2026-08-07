@@ -45,25 +45,45 @@ import torch
 HERE = Path(__file__).resolve().parent
 
 
-def radial_spectra(om, Ny, Nx, mask=None):
+def radial_spectra(om, Ny, Nx, mask=None, L_dom=None):
     """Radial energy + enstrophy spectra of a physical omega field (H,W).
-    E(k) via psi = -om/k^2; integer shells in mode units.
-    population: mask REQUIRED (L001), valid-indicator m^2=m convention."""
+
+    population: mask REQUIRED (L001), valid-indicator m^2=m convention;
+    the field is valid-ZEROED before the transform (L013), so what is
+    reported is the band content of the WINDOWED field.
+
+    TWO DEFECTS FIXED 2026-08-07 (both were flagged in metrics.py's L009
+    "producers to keep in sync" note on 2026-08-05 and left unfixed):
+
+      L019  E(k) was Z/k^2 with k the bare MODE INDEX. On L = 8*pi the
+            physical wavenumber is k_idx/4, so the index form understates
+            E(k) by (L/2pi)^2 = 16 at every shell. Z(k) was unaffected.
+            `L_dom` is now required for E and comes from the run's grid.
+      shell binning used km.astype(int64), i.e. FLOOR, while every other
+            spectrum in this project (metrics.shell_index_fft2, the
+            tandem accumulators, pp_data) uses rint. Floor shifts power
+            half a shell downward and made these curves non-overlayable
+            with the rig's own.
+
+    Both are now delegated to ml_closure/metrics.py so there is one
+    implementation (L009). ARTIFACTS AFFECTED: any spectra.npz written by
+    a previous ORDER-R rollout carries the old Ek (16x low, floor-binned);
+    those files are not regenerated here -- see
+    docs/CONVENTION_SWEEP_2026-08-07.md."""
     if mask is None:
         raise ValueError('[L001] radial_spectra needs an explicit mask= '
                          'population (pass rd.valid)')
-    F = np.fft.fft2(om * mask) / (Ny * Nx)  # population: masked (L001)
-    ky = np.fft.fftfreq(Ny) * Ny
-    kx = np.fft.fftfreq(Nx) * Nx
-    km = np.sqrt(ky[:, None] ** 2 + kx[None, :] ** 2)
-    k2 = km ** 2
-    Z = np.abs(F) ** 2                       # enstrophy density
-    with np.errstate(divide='ignore', invalid='ignore'):
-        E = np.where(k2 > 0, Z / k2, 0.0)    # energy density
-    sh = np.minimum(km.astype(np.int64), min(Ny, Nx) // 2)
-    nsh = min(Ny, Nx) // 2
-    Ek = np.bincount(sh.ravel(), weights=E.ravel(), minlength=nsh + 1)
-    Zk = np.bincount(sh.ravel(), weights=Z.ravel(), minlength=nsh + 1)
+    if L_dom is None:
+        raise ValueError('[L019] radial_spectra needs L_dom (the solver '
+                         'grid.Lx) to build E(k) = Z(k)/k_phys^2; the bare '
+                         'mode index is a factor (L/2pi)^2 = 16 wrong at '
+                         'L = 8*pi.')
+    import metrics as _M
+    sh, nsh = _M.shell_index_np(Ny, Nx)
+    # population: masked, valid-zeroed before the transform (L001/L013)
+    Zk = _M.masked_spectrum(np.asarray(om, dtype=np.float64) / (Ny * Nx),
+                            mask=mask, shell=sh, nsh=nsh)
+    Ek = _M.energy_from_enstrophy(Zk, _M.k_phys_shell(nsh, L_dom))
     return Ek, Zk
 
 
@@ -250,8 +270,10 @@ def main():
     next_frame = fi0 + 1
     fields, ftimes = [om0[0].cpu().numpy().astype(np.float32)], [state.t]
     spectra = {'t': [], 'Ek': [], 'Zk': []}
+    # L_dom from the SOLVER GRID, checked equal to the dataset's Nx*dx
+    # above -- never a literal (L019 enforcement clause).
     Ek0, Zk0 = radial_spectra(r.omega[fi0].astype(np.float64), r.Ny, r.Nx,
-                              mask=r.valid)
+                              mask=r.valid, L_dom=Lx_solver)
     spectra['t'].append(state.t); spectra['Ek'].append(Ek0)
     spectra['Zk'].append(Zk0)
     decorr = {'0.95': None, '0.5': None}
@@ -325,7 +347,8 @@ def main():
             ftimes.append(state.t)
             if (next_frame - fi0) % args.spec_every == 0:
                 Ek, Zk = radial_spectra(
-                    omp.double().cpu().numpy(), r.Ny, r.Nx, mask=r.valid)
+                    omp.double().cpu().numpy(), r.Ny, r.Nx, mask=r.valid,
+                    L_dom=Lx_solver)
                 spectra['t'].append(state.t)
                 spectra['Ek'].append(Ek); spectra['Zk'].append(Zk)
             next_frame += 1
@@ -343,8 +366,21 @@ def main():
     # ---- artifacts + summary --------------------------------------------- #
     np.save(outdir / 'fields.npy', np.stack(fields))
     np.save(outdir / 'field_times.npy', np.array(ftimes))
+    # The k axis travels WITH the spectrum (CONVENTIONS section 1 / L019):
+    # a consumer must never have to re-derive it, and a bare index axis is
+    # a factor (L/2pi)^2 = 16 in anything quadratic.
+    import metrics as _M
+    _nsh = np.shape(spectra['Zk'][0])[0]
     np.savez(outdir / 'spectra.npz', t=np.array(spectra['t']),
-             Ek=np.stack(spectra['Ek']), Zk=np.stack(spectra['Zk']))
+             Ek=np.stack(spectra['Ek']), Zk=np.stack(spectra['Zk']),
+             k_idx=np.arange(_nsh),
+             k_phys=_M.k_phys_shell(_nsh, Lx_solver),
+             L_dom=np.float64(Lx_solver),
+             metric_version=np.int64(_M.METRIC_VERSION),
+             population=np.array(_M.POPULATION_STATEMENT),
+             e_convention=np.array(
+                 'Ek = Zk / k_phys^2 (metrics.energy_from_enstrophy, THE '
+                 'E(k) RULING item 2); shells rint-binned, corner clamped'))
     peak_mb = (torch.cuda.max_memory_allocated() / 2**20
                if dev.type == 'cuda' else float('nan'))
     tmr = forcing.timers if forcing is not None else {}

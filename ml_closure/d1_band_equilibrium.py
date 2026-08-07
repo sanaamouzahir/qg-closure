@@ -17,8 +17,18 @@ should match the measured raw-arm zb_ratio plateau (~1.6-2.3e4) if the
 band level is the correct response of the discrete system to legitimate
 forcing -- Sanaa D1: one calculation half-answers item (b).
 
-Quasi-static validity: damping e-folds in ~0.02-0.03 t.u. << T_shed ~ 3,
-so P is effectively constant over the memory of the band.
+Quasi-static validity: damping e-folds in ~0.3-0.5 t.u. << T_shed ~ 3, so
+P is effectively constant over the memory of the band. (Corrected
+2026-08-07: this said 0.02-0.03 t.u., which came from nu*k_index^2. The
+conclusion "<< T_shed" survives; the number was 16x too fast.)
+
+*** VOID-RESULT NOTICE (convention sweep, 2026-08-07). Every number this
+script produced before 2026-08-07 is wrong: nu (physical) was multiplied
+by the squared MODE INDEX, so nu*k^2 was 16x too large and zb_pred, which
+divides by it squared, was 256x too small. That biases the verdict below
+toward MISMATCH, and d4_band_ode.py carries the identical defect biased
+toward BUG. The 2026-08-04 "band damped and legitimate" conclusion must
+not be cited on the strength of D1/D4 until both are re-run. ***
 
 Population: obstacle exterior (SDF >= 0), windowed per the L013 convention
 (metrics.windowed_bandpass semantics: zero outside population, then FFT;
@@ -49,6 +59,10 @@ def main():
     cfg = yaml.safe_load(open(md / 'config.yaml'))
     nu = float(cfg['qg']['pde']['nu'])
     dt = float(cfg['qg']['time']['dt'])
+    # L019 ENFORCEMENT CLAUSE: a script that computes a dissipation rate
+    # reads L from the solver grid. nu is PHYSICAL, so the k it meets must
+    # be physical too (see the k_phys block below).
+    L_dom = float(cfg['qg']['grid']['Lx'])
 
     cands = sorted(md.glob(f'DNS_LES*s{sc}*gaussian*.npz'))
     assert cands, f'no gaussian coarse dataset in {md}'
@@ -68,20 +82,49 @@ def main():
           f'dt={dt}; population SDF>=0 ({sdfs[-1].name}, '
           f'{int(pop.sum())}/{n*n} px)')
 
+    # ------------------------------------------------------------------ #
+    # L019 DEFECT FIXED 2026-08-07 (convention sweep). This block used to
+    # be
+    #     ky = np.fft.fftfreq(n) * n          <- INTEGER mode index
+    #     ...
+    #     nk2_band = nu * km[band] ** 2       <- physical nu, index k
+    #
+    # nu is physical and the solver's operator is L(k) = -nu|k_phys|^2, so
+    # nu*k_index^2 is (L/2pi)^2 = 16x TOO LARGE at L = 8*pi -- and it
+    # enters zb_pred SQUARED, so the predicted band equilibrium came out
+    # 256x TOO SMALL. That biases the verdict below hard toward MISMATCH
+    # (and d4_band_ode's toward BUG, by the same 256x in the same
+    # direction). The printed e-fold was 16x too FAST for the same reason:
+    # the docstring's "~0.02-0.03 t.u." is really ~0.3-0.5 t.u. -- still
+    # << T_shed ~ 3, so the quasi-static argument survives, the number
+    # does not.
+    #
+    # *** ANY D1/D4 NUMBER PRODUCED BEFORE THIS FIX IS VOID. ***
+    #
+    # BAND SELECTION stays in INDEX (the dealias mask is index-defined,
+    # which section 1 explicitly permits); only the k that MEETS nu is
+    # converted. The two are kept in separate variables so they cannot be
+    # confused again.
     ky = np.fft.fftfreq(n) * n
-    km = np.sqrt(ky[:, None] ** 2 + ky[None, :] ** 2)
+    km_idx = np.sqrt(ky[:, None] ** 2 + ky[None, :] ** 2)
+    km_phys = 2.0 * np.pi * km_idx / L_dom
     k_corner = n / 2 * np.sqrt(2.0)
     k_dealias = 2.0 / 3.0 * k_corner   # display; band selection below uses
     # the actual measured cut from the A/B convention record (240.416)
     k_cut = 240.41630560342617 if n == 512 else k_dealias
-    band = km > k_cut
+    band = km_idx > k_cut
+    print(f'[D1] L = {L_dom:.6f}; band cut k_index > {k_cut:.2f} '
+          f'(= k_phys > {2 * np.pi * k_cut / L_dom:.2f}); nu meets '
+          f'k_phys, never the index (L019)')
 
     # scheme numbers for the report
     for kk in (241.0, 300.0, float(k_corner)):
-        nk2 = nu * kk ** 2
+        kp = 2.0 * np.pi * kk / L_dom
+        nk2 = nu * kp ** 2
         g = (1 - dt * nk2 / 2) / (1 + dt * nk2 / 2)
         efold_steps = 1.0 / -np.log(g)
-        print(f'[D1] k={kk:6.1f}: nu*k^2={nk2:7.2f}/t  g={g:.6f}  '
+        print(f'[D1] k_index={kk:6.1f} (k_phys={kp:6.2f}): '
+              f'nu*k_phys^2={nk2:7.2f}/t  g={g:.6f}  '
               f'e-fold {efold_steps:7.1f} steps = {efold_steps*dt:.4f} t.u.')
 
     if tv is not None:
@@ -91,7 +134,7 @@ def main():
     if sel.size > args.max_frames:
         sel = sel[np.linspace(0, sel.size - 1,
                               args.max_frames).astype(int)]
-    nk2_band = nu * km[band] ** 2
+    nk2_band = nu * km_phys[band] ** 2      # PHYSICAL k (L019)
 
     preds, meas_truth = [], []
     for fi in sel:

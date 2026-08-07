@@ -45,18 +45,77 @@ from model_cnn import PiffCNN
 import metrics as M
 
 REGION_NAMES = ('body', 'formation', 'rest')
-# Radial band edges in SHELL INDEX (stated on every table/figure). The
-# DEALIAS-anchored BAND_SPECS in metrics.py need a live solver derivative
-# object to locate the cut; that object does not exist in the a-priori
-# setting, so bands are given explicitly here rather than faked with a
-# hardcoded 2/3 rule (metrics.k_dealias_of documents why that matters).
-BAND_EDGES = ((0.0, 10.0), (10.0, 25.0), (25.0, 50.0),
-              (50.0, 85.0), (85.0, 128.0))
+# Radial band edges DEFINED IN SHELL INDEX, local to this suite.
+#
+# The DEALIAS-anchored BAND_SPECS in metrics.py need a live solver
+# derivative object to locate the cut; that object does not exist in the
+# a-priori setting, so bands are defined explicitly here rather than faked
+# with a hardcoded 2/3 rule (metrics.k_dealias_of documents why that
+# matters). That reason stands, and index-defined selection is kept.
+#
+# FIXED 2026-08-07 (convention sweep). What changed and why:
+#   * the constant was called BAND_EDGES and its values 0-10/10-25/25-50/
+#     50-85/85-128 are the LEGACY band_table ring-index scheme verbatim.
+#     CONVENTIONS section 1 forbids copying that scheme into anything new
+#     and it was being copied into a NEW band_table.csv. Renamed so it can
+#     never be read as the ruled bands.
+#   * the table now carries BOTH k_index and k_phys columns, and the band
+#     LABEL is the k_phys range (section 1: edges are quoted in k_phys).
+#   * the top edge is no longer the literal 128 (which is the corner-dump
+#     shell, not a ring) but the RUN'S OWN dealias cut where the run records
+#     one -- so the top band no longer mixes retained modes with the
+#     zeroed band above the cut. That band's numbers therefore change.
+BAND_EDGES_SHELL_INDEX_LOCAL = ((0.0, 10.0), (10.0, 25.0), (25.0, 50.0),
+                                (50.0, 85.0), (85.0, 'DEALIAS'))
 
 
 def fin(x):
     """L016: no scalar is formatted before it is proven finite."""
     return float(x) if np.isfinite(x) else float('nan')
+
+
+def run_dealias_index(r):
+    """(radial shell index of THIS run's coarse dealias cut, provenance).
+
+    Read from the product's stored meta, where refilter_specg records
+    `coarse_dealias_info.solver_max_radial_index` -- extracted from the
+    solver's own Derivative.dealias mask, never a 2/3 literal. Returns
+    (None, why) when the run records none, so the caller can say what it
+    fell back to instead of inventing a cut."""
+    p = r.run_dir / (f"DNS_LES_s{r.scale}_{r.variant}.npz" if r.variant
+                     else f"DNS_LES_s{r.scale}.npz")
+    if not p.exists():
+        return None, f'{p.name} not present'
+    try:
+        z = np.load(p, allow_pickle=False)
+        if 'meta' not in z.files:
+            return None, f'{p.name} carries no meta'
+        info = (json.loads(str(z['meta'])).get('coarse_dealias_info')
+                or {})
+        v = info.get('solver_max_radial_index')
+        if v is None:
+            return None, (f'{p.name} meta has no '
+                          f'coarse_dealias_info.solver_max_radial_index')
+        return float(v), (f'{p.name}: coarse_dealias_info.'
+                          f'solver_max_radial_index')
+    except Exception as e:                       # noqa: BLE001 - reported
+        return None, f'{p.name}: {type(e).__name__}: {e}'
+
+
+def resolve_bands(k_dealias, nsh, L_dom):
+    """The local index bands with the 'DEALIAS' edge resolved from the run,
+    each carrying its k_index AND k_phys edges (CONVENTIONS section 1)."""
+    f = 2.0 * np.pi / float(L_dom)
+    # nsh-1 is the CORNER-DUMP shell, not a ring (metrics.shell_index_fft2),
+    # so the fallback top edge is that shell's lower boundary.
+    top = float(k_dealias) if k_dealias is not None else float(nsh - 1)
+    out = []
+    for lo, hi in BAND_EDGES_SHELL_INDEX_LOCAL:
+        lo_v = top if lo == 'DEALIAS' else float(lo)
+        hi_v = top if hi == 'DEALIAS' else float(hi)
+        out.append(dict(lo_i=lo_v, hi_i=hi_v, lo_p=lo_v * f, hi_p=hi_v * f,
+                        label=f'{lo_v * f:.3f}-{hi_v * f:.3f}'))
+    return out
 
 
 def load_model(ckpt_path, device):
@@ -186,11 +245,13 @@ def main():
             tz_true_f.append(a.cpu().numpy()); tz_pred_f.append(b.cpu().numpy())
             times.append(float(r.times[fi]))
         nf = len(fr)
+        kd, kd_src = run_dealias_index(r)
         acc[r.name] = dict(
             s_true=(s_true / nf).cpu().numpy(), s_pred=(s_pred / nf).cpu().numpy(),
             s_om=(s_om / nf).cpu().numpy(),
             tz_true=np.array(tz_true_f), tz_pred=np.array(tz_pred_f),
-            times=np.array(times), n_valid=n_valid, recs=recs)
+            times=np.array(times), n_valid=n_valid, recs=recs,
+            k_dealias=kd, k_dealias_src=kd_src)
         per_member[r.name] = dict(
             n_frames=nf, n_valid_px=n_valid,
             t_window=[float(min(times)), float(max(times))],
@@ -208,8 +269,16 @@ def main():
         tt, tp, tvec = A['tz_true'], A['tz_pred'], A['times']
         order = np.argsort(tvec)
         tvec = tvec[order]; tt = tt[order]; tp = tp[order]
-        for (lo, hi) in BAND_EDGES:
-            sel = (k_idx >= lo) & (k_idx < hi)
+        bands = resolve_bands(A['k_dealias'], nsh, L_dom)
+        kd_note = (f"run dealias cut ring {A['k_dealias']:.2f} "
+                   f"(k_phys {A['k_dealias'] * 2 * np.pi / L_dom:.4f}) from "
+                   f"{A['k_dealias_src']}"
+                   if A['k_dealias'] is not None else
+                   f"NO dealias cut recorded by this run "
+                   f"({A['k_dealias_src']}); top edge fell back to the last "
+                   f"RING index {nsh - 1}")
+        for b in bands:
+            sel = (k_idx >= b['lo_i']) & (k_idx < b['hi_i'])
             bt = tt[:, sel].sum(axis=1)
             bp = tp[:, sel].sum(axis=1)
             # trapezoid on the ACTUAL times (never mean-of-rows)
@@ -218,12 +287,16 @@ def main():
             rob_t = float(np.mean(np.sign(bt) == np.sign(it))) if len(bt) else np.nan
             rob_p = float(np.mean(np.sign(bp) == np.sign(ip))) if len(bp) else np.nan
             band_tab.append(dict(
-                member=nm, band=f"{lo:g}-{hi:g}",
+                member=nm, band_k_phys=b['label'],
+                k_phys_lo=fin(b['lo_p']), k_phys_hi=fin(b['hi_p']),
+                k_index_lo=fin(b['lo_i']), k_index_hi=fin(b['hi_i']),
+                n_shells=int(sel.sum()),
                 truth_int=fin(it), pred_int=fin(ip),
                 sign='OK' if np.sign(it) == np.sign(ip) else 'FLIP',
                 amp_ratio=fin(abs(ip) / max(abs(it), 1e-300)),
                 robust_truth=fin(rob_t), robust_pred=fin(rob_p),
-                ill_conditioned=bool(rob_t < 0.7)))
+                ill_conditioned=bool(rob_t < 0.7),
+                band_edge_source=kd_note))
 
     # ============================ FIGURES ================================== #
     pop = ('population: the TRAINING VALID MASK of each member '
@@ -247,13 +320,20 @@ def main():
     plt.close(fig)
 
     # 2. spectra
+    # FIXED 2026-08-07 (convention sweep): the plotted range ended at nsh-1,
+    # which metrics.shell_index_fft2 CLAMPS every corner mode into -- it is a
+    # corner dump, not a ring, so the last point of every curve here was an
+    # artificial pile-up. Dropped, exactly as pp_data.Case.shell does with
+    # `[:-1]`. Consequence: the right-hand end point of every spectrum and
+    # ratio curve in earlier renders of this figure was not a measurement.
+    ksl = slice(1, nsh - 1)
     fig, axs = plt.subplots(1, 2, figsize=(14, 5.5))
     for nm, A in acc.items():
-        axs[0].loglog(k_phys[1:], A['s_true'][1:], lw=1.6, ls='--',
+        axs[0].loglog(k_phys[ksl], A['s_true'][ksl], lw=1.6, ls='--',
                       label=f'{nm} truth')
-        axs[0].loglog(k_phys[1:], A['s_pred'][1:], lw=1.2, label=f'{nm} pred')
+        axs[0].loglog(k_phys[ksl], A['s_pred'][ksl], lw=1.2, label=f'{nm} pred')
         with np.errstate(divide='ignore', invalid='ignore'):
-            axs[1].semilogx(k_phys[1:], A['s_pred'][1:] / A['s_true'][1:],
+            axs[1].semilogx(k_phys[ksl], A['s_pred'][ksl] / A['s_true'][ksl],
                             lw=1.3, label=nm)
     axs[0].set_xlabel(r'$k_{phys}=2\pi k_{idx}/L$'); axs[0].set_ylabel(r'shell power of $\Pi^*$')
     axs[0].set_title('shell spectrum: prediction vs truth'); axs[0].grid(alpha=0.3, which='both')
@@ -268,17 +348,22 @@ def main():
 
     # 3. transfers T_Z and T_E
     fig, axs = plt.subplots(1, 2, figsize=(14, 5.5))
+    # Same corner-dump drop as the spectra panel, and the x axis is k_phys
+    # (CONVENTIONS section 1: never a bare shell index labelled "k" -- the
+    # T_E panel already DIVIDED by physical k while plotting against index).
     for nm, A in acc.items():
         tzt = A['tz_true'].mean(axis=0); tzp = A['tz_pred'].mean(axis=0)
-        axs[0].plot(k_idx[1:], tzt[1:], 'k--', lw=1.4,
+        axs[0].plot(k_phys[ksl], tzt[ksl], 'k--', lw=1.4,
                     label=f'{nm} truth' if nm == list(acc)[0] else None)
-        axs[0].plot(k_idx[1:], tzp[1:], lw=1.1, label=f'{nm} pred')
-        axs[1].plot(k_idx[1:], tzt[1:] / kp2[1:], 'k--', lw=1.4,
+        axs[0].plot(k_phys[ksl], tzp[ksl], lw=1.1, label=f'{nm} pred')
+        axs[1].plot(k_phys[ksl], tzt[ksl] / kp2[ksl], 'k--', lw=1.4,
                     label=f'{nm} truth' if nm == list(acc)[0] else None)
-        axs[1].plot(k_idx[1:], tzp[1:] / kp2[1:], lw=1.1, label=f'{nm} pred')
+        axs[1].plot(k_phys[ksl], tzp[ksl] / kp2[ksl], lw=1.1,
+                    label=f'{nm} pred')
     for ax, ttl in ((axs[0], r'$T_Z(k)=\mathrm{Re}\langle\hat\omega^*\hat\Pi\rangle$'),
                     (axs[1], r'$T_E(k)=T_Z/k_{phys}^2$  (physical $k$, L019)')):
-        ax.axhline(0, color='k', lw=0.8); ax.set_xlabel(r'shell index $k_{idx}$')
+        ax.axhline(0, color='k', lw=0.8)
+        ax.set_xlabel(r'$k_{phys}=2\pi k_{idx}/L$')
         ax.set_title(ttl); ax.grid(alpha=0.3); ax.set_xscale('log')
         ax.legend(fontsize=7)
     fig.suptitle(f"[{args.case}] TRANSFERS — positive = closure injects into "
@@ -313,18 +398,31 @@ def main():
             cells.append(f"{fin(np.nanmedian(cs)):14.4f} "
                          f"{fin(np.nanmedian(rs)):13.4f}")
         lines.append(f"{nm:22s} " + ' '.join(cells))
-    lines += ["", "== TRANSFER BAND TABLE (radial shell-index bands) ==",
+    lines += ["", "== TRANSFER BAND TABLE (bands quoted in k_phys) ==",
+              "   Bands are SELECTED on the radial shell index (no live",
+              "   solver derivative exists a-priori) but are QUOTED in",
+              "   k_phys = 2*pi*k_idx/L, and the k_index edges are the",
+              "   secondary columns (CONVENTIONS section 1). The top edge is",
+              "   the run's OWN dealias cut where the run records one.",
               "   sign OK/FLIP = does the time-integrated band transfer carry",
               "   the truth's sign; amp = |pred|/|truth| of that integral;",
               "   robust = fraction of frames whose instantaneous band sum",
               "   holds the integrated sign (0.5 noise, >=0.9 structure).",
               "   Bands with truth robustness < 0.7 are ILL-CONDITIONED (L005)",
-              "   and are not interpreted.", ""]
-    lines.append(f"{'member':20s} {'band':>10s} {'truth_int':>12s} "
+              "   and are not interpreted."]
+    for nm, A in acc.items():
+        src = next((b['band_edge_source'] for b in band_tab
+                    if b['member'] == nm), '')
+        lines.append(f"   {nm}: {src}")
+    lines.append("")
+    lines.append(f"{'member':20s} {'band(k_phys)':>16s} {'k_index':>13s} "
+                 f"{'nsh':>4s} {'truth_int':>12s} "
                  f"{'pred_int':>12s} {'sign':>5s} {'amp':>8s} "
                  f"{'rob_tru':>8s} {'rob_prd':>8s}  flag")
     for b in band_tab:
-        lines.append(f"{b['member']:20s} {b['band']:>10s} "
+        kidx_lbl = f"{b['k_index_lo']:g}-{b['k_index_hi']:g}"
+        lines.append(f"{b['member']:20s} {b['band_k_phys']:>16s} "
+                     f"{kidx_lbl:>13s} {b['n_shells']:4d} "
                      f"{b['truth_int']:12.4e} {b['pred_int']:12.4e} "
                      f"{b['sign']:>5s} {b['amp_ratio']:8.3f} "
                      f"{b['robust_truth']:8.3f} {b['robust_pred']:8.3f}"
@@ -383,9 +481,19 @@ partition (body / formation / rest).
 - Spectral: fields are zeroed outside the valid mask BEFORE the FFT
   ("valid-zeroed windowing", L013). Windowing convolves the spectrum, so band
   content is that OF THE WINDOWED FIELD; this is stated, not assumed.
-- Shells: `metrics.shell_index_fft2` (rounded integer radial index).
+- Shells: `metrics.shell_index_fft2` (rounded integer radial index). The
+  LAST shell is a corner dump (every corner mode is clamped into it), not a
+  ring, so it is dropped from every curve -- the same `[:-1]`
+  `pp_data.Case.shell` applies.
 - Physical wavenumber: k_phys = 2*pi*k_idx/L with L = {L_dom:.6f} (L019).
-  T_E = T_Z / k_phys^2 divides by PHYSICAL k, never the index.
+  T_E = T_Z / k_phys^2 divides by PHYSICAL k, never the index. Every axis is
+  k_phys.
+- Bands: SELECTED on the shell index (there is no live solver derivative in
+  the a-priori setting, so `metrics.BAND_SPECS`'s DEALIAS edges cannot be
+  resolved through `metrics.k_dealias_of`), but QUOTED in k_phys with the
+  k_index edges as secondary columns, and the top edge is the run's OWN
+  recorded dealias cut. The legacy 0-10/10-25/25-50/50-85/85-128 ring-index
+  scheme is NOT reproduced as a band label (CONVENTIONS section 1).
 - Transfers: T_Z(k) = Re<omega_hat* Pi_hat> ring-summed. Positive = the
   closure injects into that ring, negative = removes.
 - Time: band integrals are trapezoid on the ACTUAL frame times, never

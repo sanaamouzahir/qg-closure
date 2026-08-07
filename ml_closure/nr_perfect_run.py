@@ -1021,6 +1021,14 @@ overwrite the certified R-arm'
                              'ROTATIONAL (mean-free); U_inf(t) stored '
                              'per stats frame (U_series); probe u is '
                              'TOTAL u_rot+U_inf; forces I_u use TOTAL u'),
+        # Convention sweep 2026-08-07 (F7): s_uv and s_u are BOTH
+        # rotational here, so <u'v'> = s_uv/n - <u><v> is correct as
+        # written. Declared rather than left to the consumer to infer --
+        # the tandem rig paired a TOTAL s_u with a ROTATIONAL s_uv, which
+        # leaves a spurious -U<v> that changes sign across the centreline
+        # and is invisible in the stored arrays.
+        # pp_data.Case.reynolds_stress refuses to serve <u'v'> without it.
+        uv_convention='rotational',
         population=('valid = production build_valid_mask (chi<=0.5 & '
                     'sponge<=1e-2, no upstream cut); spectra '
                     'valid-zeroed (L013)'),
@@ -1135,7 +1143,16 @@ overwrite the certified R-arm'
                                  'are t_{n+1} -- one-dt skew, '
                                  'dt/T_shed ~ 8e-5, immaterial but '
                                  'differs from the rig pre-step parity '
-                                 'convention'),
+                                 'convention. THIS RUN IS POST-FIX. Runs '
+                                 'whose meta LACKS this clause predate '
+                                 '2026-08-06 ~23:00 EDT and recorded the '
+                                 'scheme residual p_n under the arm name: '
+                                 'for any NR_SGS other than exact/cert '
+                                 'their Pi_arm and every Pi-derived '
+                                 'channel (s_Pi*, s_PiZ, s_PiE, s_epsZ*) '
+                                 'is a different physical object and is '
+                                 'NOT comparable to a post-fix run '
+                                 '(docs/INJECTION_AUDIT_2026-08-07.md).'),
             arm_s_PiZ=('both tags multiply by TRUTH omega/psi per the '
                        'S3/S4 spec (omega_bar*Pi); arm state == truth '
                        'state to ~1e-16 anyway'),

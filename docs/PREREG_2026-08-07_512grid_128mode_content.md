@@ -164,6 +164,76 @@ exactly what the 512 grid changes.
 | B mask256 | **1843430** (`n512B`, ibgpu.q) | `NR512_B_mask256/` |
 | twin (as A) | **1843431** (`n512tw`, ibgpu.q) | `NR512_twin_unmasked/` |
 
+## 8. OUTCOME (2026-08-07, all four arms complete; `NR512_VERDICT.json`)
+
+**The premise did not hold.** `oob_max = 0.000e+00` on every arm.
+
+| prediction | verdict |
+|---|---|
+| **P1** | **HELD.** A vs `NR_ref_none`: median \|Δcorr\| 0.013, max 0.036. B′ vs `NR_ref_none_jacdealias`: median 0.015, max 0.020. Zero rungs with > 0.05 improvement, let alone 3 consecutive. |
+| **P2** | **literal falsifier FIRED, on a criterion I mis-specified — see below.** |
+| **P3** | **FALSIFIED, and it is the interesting result.** |
+
+**P2, stated honestly.** My falsifier was "σ_512 < 0.63", applied to the
+**minimum over rungs**. The eps = 1e-4 rung came in at 0.575, so by the
+letter it fired. That criterion was badly chosen: the 256 reference's own
+rung scatter has its lower edge *at* 0.633, `PAPER_NUMBERS.md` records ±9.6%
+scatter with **one seed per rung** and names direction sampling as the
+dominant uncertainty. The controlled comparison is **rung-matched**:
+
+| eps | σ_512 | σ_256 (PAPER_NUMBERS) | Δ | fit window / R² |
+|---|---|---|---|---|
+| 1e-8 | 0.660 ± 0.003 | 0.714 | −7.6% | [2.5, 15.0], 0.990 |
+| 1e-4 | 0.575 ± 0.004 | 0.633 | −9.2% | [2.5, 15.0], 0.978 |
+| 1e-2 | 0.828 ± 0.008 | 0.769 | +7.7% | [2.5, 6.35], 0.986 |
+| mean | **0.688** | **0.705** | **−2.4%** | |
+
+Two rungs down ~8%, one up ~8%: a wash, inside the documented single-seed
+scatter, and **not claimable**. t_double 1.008 vs 0.983 — 2.5%. I am
+recording the fired falsifier rather than quietly restating the criterion;
+the criterion was mine and it was wrong, the conclusion it was meant to test
+(no material change in the chaos rate) is unchanged.
+**Caveat stated, not buried:** P₁₂₇ removes ~75% of white-noise variance, so
+the realized perturbations are 4.97e-9 / 4.96e-5 / 4.96e-3 — about **half**
+the 256 twin's at the same nominal eps. Rates are amplitude-independent in
+the linear regime, so the two clean rungs are comparable; the 1e-2 rung
+saturates later and has the shortest window.
+
+**P3 falsified, and this is the finding.** The alias-freedom gap (512 vs its
+matched 256 arm) **exceeds** the mask-convention spread:
+
+| quantity | median \|Δcorr\| |
+|---|---|
+| aliasing, unmasked pair (A vs `NR_ref_none`) | 0.0134 |
+| aliasing, masked pair (B′ vs `NR_ref_none_jacdealias`) | 0.0148 |
+| convention spread on 512 (A vs B′) | 0.0103 |
+| convention spread on 256 (`none` vs `jacdealias`) | 0.0068 |
+
+So **3.6% of the RHS in true aliasing moves the solution more than 13.4% in
+the L007 repeal.** Mechanism, measured in the step-1 probe rather than
+assumed: the aliasing error folds penalization content **down into the
+resolved band**, where it corrupts the wake directly; the band-restoration
+sits entirely in the **corners** (radial 119.7 → 179.6), where truncating a
+body-localised source barely changes the far field. Low-k contamination
+beats high-k truncation. Every one of these numbers is ~0.01, an order of
+magnitude below the 0.05 tolerance and below the 0.10 a real SGS term moves.
+
+**Direction.** The 512 arms are consistently *slightly better*, not worse:
+`rel` is lower at every rung from t+0.81 on (at 3 T_shed, A 1.3345 vs C
+1.3821; B′ 1.3470 vs Cp 1.3803) and B′−Cp is positive at 11 of 12 rungs.
+Real, small, and useless for the stated purpose: `corr` still falls below
+0.5 by ~2.7 t in all four arms. **No longer assessment window.**
+
+**Arm B (mask on BC+Brinkman only, J32 unmasked) DIVERGES** — `rel` 1.49 at
+t+0.81, 13.6 at t+3.24, plateauing ~300. The penalization mask and the
+Jacobian mask must be applied together, or the corner band gets a Jacobian
+source with no sink at the body.
+
+**Step 3 (NN on 512) is NOT run.** The gate was "only if step 2 shows a
+materially slower rate". It does not.
+
+---
+
 ## 7. AMENDMENT — the A↔C pairing in §1/§3 was WRONG (2026-08-07, after A/B started, before B′ produced a frame)
 
 **Defect, mine.** §1 and §3 compare *both* 512 arms against

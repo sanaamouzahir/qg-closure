@@ -791,9 +791,26 @@ def main():
             a['s_v'] += v2d; a['s_v2'] += v2d * v2d
             # S12: cross moment, so <u'v'> = s_uv/n - <u><v> is available
             # (Reynolds shear stress, gap plot B4; also the missing term in
-            # the momentum-deficit drag). Rotational velocity, matching the
-            # M4 convention of the spectra below.
-            a['s_uv'] += (u2d - U_inf) * v2d
+            # the momentum-deficit drag).
+            #
+            # CONVENTION DEFECT FIXED 2026-08-07 (convention sweep, F7).
+            # This line used to accumulate (u2d - U_inf) * v2d, i.e. the
+            # ROTATIONAL product, while s_u two lines above accumulates the
+            # TOTAL u2d. The consumer's central moment is then
+            #     s_uv/n - <u><v> = <u'v'> - U <v>,
+            # so every Reynolds-shear number carried a spurious free-stream
+            # term of order U<v> (U = 2 here) which changes sign across the
+            # centreline and can dominate and FLIP THE SIGN in the wake.
+            # That is the exact 2026-08-07 incident CONVENTIONS section 13
+            # was written after. Both accumulators are now TOTAL, so
+            # <u'v'> = s_uv/n - <u><v> is true as written.
+            #
+            # (Adding a constant to u leaves the CENTRAL cross-moment
+            # unchanged, so total-x-total and rotational-x-rotational are
+            # equally valid -- what is not valid is one of each. The
+            # spectra below stay on the rotational velocity for the
+            # separate M4 reason stated there: excluding the U_inf DC.)
+            a['s_uv'] += u2d * v2d
             a['s_Z'] += _shellsum(torch.abs(
                 torch.fft.fft2(om2d * _vm)) ** 2)
             # M4: spectra on the ROTATIONAL velocity (U_inf DC excluded --
@@ -1376,6 +1393,18 @@ def main():
         sv['population'] = ('spectra valid-masked (m^2=m) [sharp] and '
                             'Hann-tapered on the same valid support '
                             '[_ap channels]; fields full coarse')
+        # CONVENTIONS section 13 / convention sweep F7: the consumer cannot
+        # tell from the arrays whether s_uv pairs with s_u, so the run
+        # DECLARES it. 'total' means s_u, s_v and s_uv are all built from
+        # the total velocity, so <u'v'> = s_uv/n - <u><v> holds as written.
+        # pp_data.Case.reynolds_stress refuses to serve <u'v'> without
+        # this key -- runs written before 2026-08-07 carry a mismatched
+        # pair (s_u total, s_uv rotational) and are correctly withheld.
+        sv['uv_convention'] = 'total'
+        sv['velocity_convention'] = (
+            'moment maps s_u,s_u2,s_v,s_v2,s_uv are TOTAL (u_rot + U_inf); '
+            'spectra s_E/s_E_ap are on the ROTATIONAL velocity (M4: the '
+            'U_inf DC times the mask spectrum polluted low-k)')
         sv['shell_count'] = _shell_cnt
         sv['taper_w2'] = _tap_w2
         sv['taper_cells'] = _tap_cells

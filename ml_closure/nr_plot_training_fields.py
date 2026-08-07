@@ -46,6 +46,7 @@ from matplotlib.patches import Rectangle
 from dataset_piff import load_conf, build_runs, PiffCropDataset, describe, RunData
 from model_cnn import PiffCNN
 from train_cnn import sigma_profile
+import metrics as M
 
 # channel index -> (short label, physical meaning). Order is fixed by
 # PiffCNN.features_in: the 4 canonical planes, then the optional blocks.
@@ -73,9 +74,16 @@ def robust_lim(a, q=0.995):
     return -v, v, q
 
 
-def show(ax, field, title, signed=True, extent=None, cmap=None, q=0.995):
+def show(ax, field, title, signed=True, extent=None, cmap=None, q=0.995,
+         vlim=None):
+    """`vlim=(vmin, vmax)` pins the colour scale instead of deriving it from
+    the field -- required for vorticity, where free scaling is banned
+    (CONVENTIONS section 3a)."""
     f = np.asarray(field, dtype=np.float64)
-    if signed:
+    if vlim is not None:
+        vmin, vmax = float(min(vlim)), float(max(vlim))
+        cm = cmap or 'seismic'
+    elif signed:
         vmin, vmax, _ = robust_lim(f, q)
         cm = cmap or 'seismic'
     else:
@@ -135,9 +143,25 @@ def sigma_for(model, sample):
         return model.sigma_loc(x, reg, sigc)[0].numpy()
 
 
-def card(model, sample, title, outpath, extent=None, population=''):
+def card(model, sample, title, outpath, extent=None, population='',
+         member=None, cut=0.0):
     """One 4x3 card: the 7 network input channels + target + loss mask +
-    sigma_loc + the standardized target the MSE actually sees + a stats box."""
+    sigma_loc + the standardized target the MSE actually sees + a stats box.
+
+    FIXED 2026-08-07 (convention sweep):
+      3a  channel 0 is omega* and was drawn on a free 99.5-percentile scale.
+          CONVENTIONS section 3a bans free vorticity scaling: the percentile
+          is set by the Brinkman sheet at the body, not by flow. It now uses
+          metrics.omega_star_vlim and states its saturating fraction, so
+          every omega* panel this script produced before today is superseded.
+          The panel is deliberately NOT blanked outside the loss mask -- its
+          whole purpose is to show the literal tensor the network receives,
+          body pixels included -- and the panel says so.
+      L014 the TARGET panel's caption asserted a |kx|,|ky|<5 box cut
+          unconditionally, including on runs whose conf sets
+          data.target_lowk_boxcut = 0 (no cut applied). The caption now
+          reports what actually ran.
+    """
     ch = channels_for(model, sample)
     y = sample['y'].numpy().astype(np.float64)
     m = sample['mask'].numpy()
@@ -149,11 +173,23 @@ def card(model, sample, title, outpath, extent=None, population=''):
     for i in range(ch.shape[0]):
         lbl, mean = CHAN_INFO[i] if i < len(CHAN_INFO) else (f'ch{i}', '')
         signed = lbl not in ('reg==1', 'reg==2')
-        show(axs[i], ch[i], f"ch{i}: {lbl}\n{mean}", signed=signed,
-             extent=extent, cmap=None if signed else 'Greys')
+        vlim, extra = None, ''
+        if lbl == 'omega*' and member is not None:
+            # 'long' horizon: a training frame is developed flow, not a
+            # 3 T_shed panel, so the wider of the two ruled scales applies.
+            vlim = M.omega_star_vlim('long', member)
+            sat = M.saturating_fraction(ch[i], vlim, mask=m.astype(bool))
+            extra = ('\n' + M.omega_star_vlim_note('long', member)
+                     + f'\nsaturating {100 * sat:.2f}% of the loss-mask '
+                       f'population; panel NOT blanked (it is the literal '
+                       f'network input)')
+        show(axs[i], ch[i], f"ch{i}: {lbl}\n{mean}{extra}", signed=signed,
+             extent=extent, cmap=None if signed else 'Greys', vlim=vlim)
     k = ch.shape[0]
-    show(axs[k], y, r'TARGET  $\Pi^*=\Pi_{FF}D^2/U^2$' + '\n(after full-frame '
-         r'$|k_x|,|k_y|<5$ box cut)', extent=extent)
+    _cut_txt = (rf'(after full-frame $|k_x|,|k_y|<{cut:g}$ box cut)'
+                if cut > 0 else '(NO low-k box cut: target_lowk_boxcut = 0)')
+    show(axs[k], y, r'TARGET  $\Pi^*=\Pi_{FF}D^2/U^2$' + '\n' + _cut_txt,
+         extent=extent)
     show(axs[k + 1], m.astype(float), 'LOSS MASK (1 = in loss)\n'
          f'{100.0 * m.mean():.1f}% of pixels', signed=False,
          extent=extent, cmap='Greys')
@@ -339,7 +375,8 @@ def main():
              f"U(t)={r.U_snap[fi]:.4f}",
              p, population='population: crop pixels; loss mask = valid '
              '(sponge/body/inlet excluded) eroded by the receptive-field '
-             'half-width on crop borders')
+             'half-width on crop borders',
+             member=r.name, cut=cut)
         figs.append(p.name)
         print(f"[plots] wrote {p.name}", flush=True)
 
@@ -363,7 +400,8 @@ def main():
              population='population: whole domain shown; LOSS MASK panel is '
              'the training valid mask (obstacle interior + sponge + '
              'inlet-relaxation zone excluded). No border erosion on full '
-             'frames (the wrap IS the true periodic neighbour).')
+             'frames (the wrap IS the true periodic neighbour).',
+             member=r.name, cut=cut)
         figs.append(p.name)
         print(f"[plots] wrote {p.name}", flush=True)
 
@@ -391,8 +429,12 @@ def main():
             show(ax, np.where(r.valid, a, np.nan),
                  f"{r.name}  {tag}\nframe {fi}  t={r.times[fi]:.2f}",
                  extent=[0.0, r.Nx * r.dx, 0.0, r.Ny * r.dy])
+    # FIXED 2026-08-07 (convention sweep, L014): this title said "post
+    # box-cut" whatever the conf did; it now states what actually ran.
+    _cut_lbl = (f"post box-cut $|k_x|,|k_y|<{cut:g}$" if cut > 0
+                else "NO low-k box cut (target_lowk_boxcut = 0)")
     fig.suptitle(f"[{args.case}] TARGET $\\Pi^*$ across members and times "
-                 f"(post box-cut, masked to the training valid population)",
+                 f"({_cut_lbl}, masked to the training valid population)",
                  fontsize=13)
     fig.tight_layout(rect=[0, 0, 1, 0.975])
     p = out / 'target_time_montage.png'
