@@ -62,6 +62,7 @@ none-arm is the leakage control).
 import argparse
 import csv
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -171,7 +172,7 @@ def main():
     # nr_ref_run.py. Applied to the COARSE arm state only -- never to the
     # stored truth frames, which are the reference we measure against.
     houli = None
-    if __import__('os').environ.get('NR_HOULI', '0') == '1':
+    if os.environ.get('NR_HOULI', '0') == '1':
         from houli import HouLi
         houli = HouLi(N, dev)
         print(houli.banner(), flush=True)
@@ -286,6 +287,28 @@ def main():
     km_idx = np.sqrt(iy[:, None] ** 2 + ix[None, :] ** 2)
     kmag_t = torch.from_numpy(km_idx).to(dev)
     keep_k = (kmag_t >= args.k_cut)
+
+    # LOW-WAVENUMBER WITHHOLDING (env NR_SGS_KMIN_PHYS, default OFF ->
+    # bit-identical). Below k_phys_min the coarse operator owns the source
+    # outright; at and above it, source = N_coarse + Pi_NN as before.
+    # Implemented by EXTENDING the existing keep_k mask -- one mechanism,
+    # not a second. (Zeroing Pi below the cut and "replacing the sum's
+    # content below the cut with N_coarse's" are identical: both legs are
+    # linear and the mask is diagonal.)
+    # L019: the threshold is PHYSICAL, converted with the solver's own L.
+    L_grid = float(solver_c.grid.Lx)
+    kmin_phys = float(os.environ.get('NR_SGS_KMIN_PHYS', '0') or 0.0)
+    if kmin_phys > 0:
+        k_phys_grid = kmag_t * (2.0 * np.pi / L_grid)
+        low = (k_phys_grid < kmin_phys)
+        keep_k = keep_k & (~low)
+        ring = kmin_phys * L_grid / (2.0 * np.pi)
+        frac = float(low.double().mean())
+        print(f'[sgs-kmin] withholding Pi_NN below k_phys={kmin_phys:g} '
+              f'(= ring index {ring:.2f} at L={L_grid:.6f}); '
+              f'{frac * 100:.3f}% of rfft2 spectral cells withheld '
+              f'({int(low.sum())}/{low.numel()}); the coarse operator owns '
+              f'the source there', flush=True)
     ones = torch.ones((1, N, N // 2 + 1), dtype=torch.complex128, device=dev)
     kept = solver_c.derivative.dealias(ones.clone())[0].abs() > 0.5
     k_dealias_idx = float(km_idx[kept.cpu().numpy()].max())
@@ -874,6 +897,13 @@ def main():
                   'wrapped source -> rides the AB2 explicit group. The '
                   'rig no-mask rule is Jacobian-only (L007).'),
             k_dealias_idx=k_dealias_idx,
+            k_min_phys=kmin_phys,
+            k_min_phys_ring=(None if kmin_phys <= 0
+                             else kmin_phys * L_grid / (2.0 * np.pi)),
+            k_min_phys_note=('Pi_NN withheld below this PHYSICAL radial '
+                             'wavenumber (env NR_SGS_KMIN_PHYS); the coarse '
+                             'operator owns the source there. Folded into '
+                             'the existing keep_k mask -- one mechanism.'),
             jacobian_dealiased=bool(C.dealias_jac)),
         houli=(None if houli is None else dict(
             enabled=True, alpha=houli.ALPHA, p=houli.P,
