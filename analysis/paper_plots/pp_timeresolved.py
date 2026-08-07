@@ -396,7 +396,7 @@ def fig_C3(case, outdir):
                 label=S.label_for(w))
     ax.set_ylim(-0.15, 1.05)
     ax.set_ylabel(r'corr$(t)$, full band')
-    ax.set_title(r'full-band $\rho(t)$ with the intrinsic-pair yardstick',
+    ax.set_title(r'full-band $\rho(t)$',
                  fontsize=9.5)
     ax.grid(alpha=0.25, lw=0.5)
     ax.legend(handles=S.legend_handles(arms)
@@ -412,8 +412,7 @@ def fig_C3(case, outdir):
         ax1.plot(_tau(case, p['t']), g, **S.style_for(a))
     ax1.axhline(0.0, color='k', lw=0.8)
     ax1.set_ylabel(r'corr $-$ corr$_{\rm anomaly}$')
-    ax1.set_title('mean-field contribution: full-band minus '
-                  'centred (anomaly) correlation', fontsize=9.5)
+    ax1.set_title('mean-field contribution', fontsize=9.5)
     ax1.grid(alpha=0.25, lw=0.5)
     slots = [axs[0, 2], axs[1, 0], axs[1, 1], axs[1, 2]]
     for slot, (b, tex) in zip(slots, bands[:len(slots)]):
@@ -493,7 +492,11 @@ def fig_C4(case, outdir):
     w = 0.1 / T if np.isfinite(T) else 0.1
     for ax in axs[:2]:
         ax.axvspan(0.0, w, color='0.88', zorder=0)
-    axs[0].legend(handles=S.legend_handles(arms), fontsize=8, ncol=2)
+    # only what was actually drawn: a legend entry with no curve
+    # behind it advertises a comparison this run cannot make (L010)
+    drawn = [a for a, _ in rows]
+    axs[0].legend(handles=S.legend_handles(drawn), fontsize=8,
+                  ncol=max(1, len(drawn)))
     for a, fs in rows:
         axs[2].plot([], [], **S.style_for(a),
                     label=(f'{S.label_for(a)}: '
@@ -502,8 +505,7 @@ def fig_C4(case, outdir):
                            + S.fmt(fs["St_zc"], ".3f")
                            + f', {fs["n_cycles"]:.1f} cycles)'))
     axs[2].legend(fontsize=7.4)
-    fig.suptitle('C4  force traces and Strouhal (appendix / diagnostic)',
-                 y=0.99)
+    fig.suptitle('C4  force traces and Strouhal', y=0.99)
     fig.tight_layout(rect=(0, 0.03, 1, 0.94))
     cap = (S.population('Brinkman penalisation integral over the obstacle '
                         'ring; the TRUTH force is the FINE-grid integral -- '

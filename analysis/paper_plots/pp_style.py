@@ -85,29 +85,47 @@ from matplotlib.lines import Line2D  # noqa: E402
 # --------------------------------------------------------------------------
 # 0. rcParams -- paper grade
 # --------------------------------------------------------------------------
+# ONE font family and ONE size ladder for the whole suite (Sanaa 2026-08-06):
+#   suptitle 13 > panel title 10.5 > axis label 10 > tick 8.8 > legend 8.5.
+# No figure sets its own sizes; a figure that needs a size changes it HERE.
+FS_SUPTITLE = 13.0
+FS_TITLE = 10.5
+FS_LABEL = 10.0
+FS_TICK = 8.8
+FS_LEGEND = 8.5
+FS_ANNOT = 8.0
+
 RC = {
     'figure.dpi': 120,
-    'savefig.dpi': 200,
+    'savefig.dpi': 330,
     'savefig.bbox': 'tight',
+    'savefig.pad_inches': 0.05,
     'savefig.facecolor': 'white',
+    'pdf.fonttype': 42,
+    'ps.fonttype': 42,
     'font.family': 'serif',
     'font.serif': ['DejaVu Serif'],
     'mathtext.fontset': 'dejavuserif',
-    'font.size': 10.0,
-    'axes.titlesize': 10.0,
-    'axes.labelsize': 10.5,
+    'font.size': FS_LABEL,
+    'axes.titlesize': FS_TITLE,
+    'axes.labelsize': FS_LABEL,
+    'figure.titlesize': FS_SUPTITLE,
     'axes.linewidth': 0.8,
     'axes.grid': False,
-    'xtick.labelsize': 9.0,
-    'ytick.labelsize': 9.0,
+    # no floating 1e-3 offset text hanging off an axis corner
+    'axes.formatter.useoffset': False,
+    'axes.formatter.limits': (-3, 4),
+    'xtick.labelsize': FS_TICK,
+    'ytick.labelsize': FS_TICK,
     'xtick.direction': 'in',
     'ytick.direction': 'in',
     'xtick.top': True,
     'ytick.right': True,
-    'legend.fontsize': 8.5,
+    'legend.fontsize': FS_LEGEND,
     'legend.frameon': False,
     'lines.linewidth': 1.2,
     'figure.autolayout': False,
+    'image.interpolation': 'gaussian',
 }
 
 
@@ -166,25 +184,41 @@ PAPER_ARMS = ('truth', 'none', 'smag', 'nn')
 # in THIS order, each panel labelled 'm: <model name>'.
 PANEL_MODELS = ('smag', 'none', 'truth', 'nn')
 
+# H6 (Sanaa 2026-08-06): ONE configurable display label for the closure
+# curve/field a single-model run carries.  THIS IS THE ONLY PLACE IT IS
+# DEFINED -- change this string (or call set_display_label) and every
+# title, legend, model-subplot label and table row follows.  Campaign
+# scaffolding vocabulary is not paper language and never reaches a
+# reader (BANNED, enforced at save()).
+DISPLAY_LABEL = 'LES-CNN'
+
 LABELS = {
-    # --- the paper arm set (G3) ---
+    # --- the paper model set (G3) ---
     'truth': 'fDNS',
     'none': 'LES (no model)',
     'smag': 'Smagorinsky',
     # renamed on Sanaa's 2026-08-06 review: the model set reads
     # Smagorinsky / LES / fDNS / LES-GPNN everywhere.
     'nn': 'LES-GPNN',
-    # --- verification arms: NOT paper arms.  They exist only on the
-    # true-closure certification runs (the injected field IS the target), and
-    # they are excluded from every paper figure by paper_arms().
-    # A5 ruling (2026-08-06): the word "exact" is retired -- the established
-    # convention is NO HAT = truth, HAT = modelled, so the injected closure
-    # is written with a hat and nothing else is claimed for it.
-    'raw': r'$\hat{\Pi}$ injection',
-    'ylp75': r'$\hat{\Pi}$ injection, $y$-tapered',
+    # --- single-model verification runs: they carry ONE closure field and
+    # it is displayed under DISPLAY_LABEL (H6).  They are excluded from the
+    # four-model paper figures by paper_arms().
+    'raw': DISPLAY_LABEL,
+    'ylp75': DISPLAY_LABEL + r', $y$-tapered',
     'twin': 'intrinsic pair',
     'twin_coarse': 'coarse intrinsic pair',
 }
+
+
+def set_display_label(name):
+    """H6: retarget the one configurable display label at run time."""
+    global DISPLAY_LABEL
+    if not name:
+        return DISPLAY_LABEL
+    DISPLAY_LABEL = str(name)
+    LABELS['raw'] = DISPLAY_LABEL
+    LABELS['ylp75'] = DISPLAY_LABEL + r', $y$-tapered'
+    return DISPLAY_LABEL
 
 
 def paper_arms(available, include_truth=True):
@@ -352,6 +386,41 @@ _JARGON = re.compile(
     r'valid-masked|valid pixels|valid-zeroed|metric_row|progress|'
     r'stats|summary|meta|config|kwargs|dataframe)\b', re.I)
 _ALLOW = ('MOCK', 'FIXTURE', 'UNVERIFIED', 'DATA GAP')
+
+# H6 (Sanaa 2026-08-06, non-negotiable): campaign scaffolding vocabulary is
+# not paper language.  It may appear NOWHERE a reader can see it -- titles,
+# subtitles, axis labels, legends, filenames, colourbar labels, or the
+# companion records.  Lessons rule 4 (a rule that must be remembered is a
+# rule that drifts): enforced mechanically, on the canvas at save() and on
+# every sidecar the driver writes.  Literal identifier fields (a source
+# path, a recorded commit sha) are provenance, not description, and are
+# exempted EXPLICITLY by the caller -- never by weakening this pattern.
+BANNED_WORDS = ('sgs only', 'sgsonly', 'sgs-only', 'exact', 'true closure',
+                'r-arm', 'r arm', 'perfect', 'hybrid', 'arm')
+_BANNED = re.compile(
+    r'(?<![\w])(?:sgs[ _-]?only|exact|true[ _-]+closure|r[-_ ]arm|perfect|'
+    r'hybrid|arms?)(?![\w])', re.I)
+
+
+def banned_terms(text):
+    """Every banned-vocabulary hit in `text` (H6). Empty list = clean."""
+    if not text:
+        return []
+    return [m.group(0) for m in _BANNED.finditer(str(text))]
+
+
+def assert_no_banned_words(fig, name=''):
+    """H6 gate: refuse to save a canvas carrying campaign vocabulary."""
+    import matplotlib.text as mtext
+    bad = []
+    for t in fig.findobj(mtext.Text):
+        hits = banned_terms(t.get_text())
+        if hits:
+            bad.append((' '.join(t.get_text().split())[:90], hits[0]))
+    if bad:
+        raise ValueError(
+            f'H6 banned vocabulary in {name or "figure"}:\n' + '\n'.join(
+                f'    {txt!r}  <- {w!r}' for txt, w in bad))
 
 
 def notation_violations(fig):
@@ -1136,6 +1205,158 @@ def _population_of(case, caption_text, population):
     return meta.get('population_stored') or 'NOT STATED BY THIS FIGURE'
 
 
+def _enforce_size_ladder(fig):
+    """ONE size ladder for the whole suite, applied centrally so no figure
+    can carry its own idiosyncratic sizing (Sanaa 2026-08-06)."""
+    st = getattr(fig, '_suptitle', None)
+    if st is not None:
+        st.set_fontsize(FS_SUPTITLE)
+    for ax in fig.axes:
+        if ax.get_title():
+            ax.title.set_fontsize(FS_TITLE)
+        ax.xaxis.label.set_fontsize(FS_LABEL)
+        ax.yaxis.label.set_fontsize(FS_LABEL)
+        for lab in ax.get_xticklabels() + ax.get_yticklabels():
+            lab.set_fontsize(FS_TICK)
+        leg = ax.get_legend()
+        if leg is not None:
+            for t in leg.get_texts():
+                t.set_fontsize(FS_LEGEND)
+    for leg in getattr(fig, 'legends', []):
+        for t in leg.get_texts():
+            t.set_fontsize(FS_LEGEND)
+
+
+def _fold_exponent_into_labels(fig):
+    """No scientific-notation offset floating at an axis corner: the decade
+    moves INTO the axis label as an explicit x10^n factor."""
+    import matplotlib.ticker as mticker
+    for ax in fig.axes:
+        for which in ('x', 'y'):
+            axis = getattr(ax, f'{which}axis')
+            scale = getattr(ax, f'get_{which}scale')()
+            if scale != 'linear':
+                continue
+            if not isinstance(axis.get_major_formatter(),
+                              mticker.ScalarFormatter):
+                continue
+            if isinstance(axis.get_major_locator(), mticker.FixedLocator):
+                continue
+            lab = axis.label.get_text()
+            if not lab:
+                axis.get_offset_text().set_visible(False)
+                continue
+            lo, hi = getattr(ax, f'get_{which}lim')()
+            m = max(abs(float(lo)), abs(float(hi)))
+            if not np.isfinite(m) or m == 0:
+                continue
+            n = int(np.floor(np.log10(m)))
+            if -2 <= n <= 3:
+                axis.get_offset_text().set_visible(False)
+                continue
+            axis.set_major_formatter(mticker.FuncFormatter(
+                lambda v, _p, e=n: f'{v / 10.0 ** e:g}'))
+            axis.get_offset_text().set_visible(False)
+            axis.label.set_text(lab + r'$\;\times 10^{%d}$' % n)
+
+
+def _tidy_ticks(fig, nbins=5):
+    """Readable at column width: no crowded or colliding tick labels.
+
+    In a multi-panel figure the END ticks of neighbouring panels are the
+    pair that collides, so they are pruned there (standard practice) and
+    kept on a single-panel figure, where they carry the range."""
+    import matplotlib.ticker as mticker
+    multi = len([a for a in fig.axes if a.axison]) > 2
+    for ax in fig.axes:
+        for which in ('x', 'y'):
+            axis = getattr(ax, f'{which}axis')
+            if getattr(ax, f'get_{which}scale')() != 'linear':
+                continue
+            if isinstance(axis.get_major_locator(), mticker.FixedLocator):
+                continue
+            axis.set_major_locator(mticker.MaxNLocator(
+                nbins=(4 if multi else nbins), min_n_ticks=3,
+                prune=('both' if multi else None)))
+
+
+def _close_title_gap(fig):
+    """A single-panel figure must not carry a band of empty canvas between
+    its title and its axes."""
+    st = getattr(fig, '_suptitle', None)
+    axs = [a for a in fig.axes if a.get_visible()]
+    if st is None or not axs or len(axs) > 3:
+        return
+    if any(not a.axison for a in axs):        # tables / matrices
+        return
+    fig.canvas.draw()
+    inv = fig.transFigure.inverted()
+    top = max(a.get_position().y1 for a in axs)
+    for a in axs:
+        t = a.title
+        if t.get_text():
+            bb = inv.transform_bbox(t.get_window_extent(fig.canvas.renderer))
+            top = max(top, bb.y1)
+    x, y = st.get_position()
+    want = min(0.985, top + 0.02)
+    if want < y:
+        st.set_position((x, want))
+        st.set_va('bottom')     # y is the BASELINE of the title, not its top
+
+
+def assert_mathtext_parses(fig, name=''):
+    """Every mathtext label must RENDER, not print its own source.
+
+    An unbalanced '$' on any line is exactly the failure mode that put
+    literal '$-1.48 \\leq x/D$' on a table header, so it is refused here."""
+    import matplotlib.text as mtext
+    bad = []
+    for t in fig.findobj(mtext.Text):
+        s = t.get_text()
+        if '$' not in s:
+            continue
+        for line in s.split('\n'):
+            if line.count('$') % 2:
+                bad.append(' '.join(s.split())[:70])
+                break
+    if bad:
+        raise ValueError(f'unbalanced mathtext in {name or "figure"}: '
+                         + '; '.join(repr(b) for b in bad))
+
+
+def report_text_collisions(fig, name='', frac=0.30):
+    """Machine check for the one defect a reader always notices: two pieces
+    of text printed on top of each other. Reported, per figure, at save."""
+    import matplotlib.text as mtext
+    fig.canvas.draw()
+    r = fig.canvas.renderer
+    items = []
+    for t in fig.findobj(mtext.Text):
+        if not t.get_text().strip() or not t.get_visible():
+            continue
+        try:
+            bb = t.get_window_extent(r)
+        except Exception:                                    # noqa: BLE001
+            continue
+        if bb.width <= 0 or bb.height <= 0:
+            continue
+        items.append((t.get_text(), bb))
+    bad = []
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            (ta, a), (tb, b) = items[i], items[j]
+            ov = (max(0.0, min(a.x1, b.x1) - max(a.x0, b.x0))
+                  * max(0.0, min(a.y1, b.y1) - max(a.y0, b.y0)))
+            if ov > frac * min(a.width * a.height, b.width * b.height):
+                bad.append((' '.join(ta.split())[:40],
+                            ' '.join(tb.split())[:40]))
+    if bad:
+        msg = ('[layout] ' + name + ': overlapping text -> '
+               + '; '.join(f'{a!r} x {b!r}' for a, b in bad[:6]))
+        print(msg.encode('ascii', 'replace').decode('ascii'))
+    return bad
+
+
 def save(fig, outdir, name, mark='unverified', caption_text=None,
          provenance='', population=None, time_averaged=True):
     """Write the figure, marked according to its DATA PROVENANCE.
@@ -1160,18 +1381,26 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
         if short:
             bullets.append(short)
     notes_block(fig, bullets)
-    if provenance:
-        fig.text(0.99, 0.005, provenance, ha='right', va='bottom',
-                 fontsize=6.6, color='0.45')
+    # H7 (Sanaa, 2026-08-06): "I don't want to see text anywhere."  The
+    # provenance strip is RECORDED, never drawn -- it lands in the PNG
+    # metadata, in RECORDS and hence in the sidecar manifest.
+    _tidy_ticks(fig)
+    _fold_exponent_into_labels(fig)
+    _enforce_size_ladder(fig)
+    _close_title_gap(fig)
     _pending_notation_check.clear()
     assert_paper_notation(fig, name)
     assert_no_pi_overbar(fig, name)
+    assert_no_banned_words(fig, name)
+    assert_mathtext_parses(fig, name)
+    report_text_collisions(fig, name)
     kind = mark_kind(mark)
     spec = MARKS.get(kind)
     if spec is not None:
         mark_figure(fig, kind)
         name = spec['prefix'] + name
-    path = outdir / (name if name.endswith('.png') else name + '.png')
+    stem = name[:-4] if name.endswith('.png') else name
+    path = outdir / (stem + '.png')
     why = getattr(getattr(mark, 'provenance', None), 'get', lambda *_: '')(
         'why', '')
     pop = _population_of(mark, caption_text, population)
@@ -1192,8 +1421,14 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
                         'docs/paper_evaluation_protocol.md')
             + (f' [{why}]' if why else '')}
     fig.savefig(path, metadata=meta)
+    # The PDF is what goes into the manuscript; the PNG is for screen
+    # review.  Same basename, same canvas, vector output (Sanaa 2026-08-06).
+    pdf_path = outdir / (stem + '.pdf')
+    fig.savefig(pdf_path, metadata={'Title': stem, 'Creator': meta['Software'],
+                                    'Subject': meta['Description'][:900]})
     plt.close(fig)
     RECORDS.append({'figure': path.name, 'population': pop,
+                    'vector': pdf_path.name,
                     'member': member,
                     'run_provenance': full_provenance(mark),
                     'on_canvas_notes': notes,
@@ -1210,27 +1445,79 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
 # --------------------------------------------------------------------------
 def table_figure(colnames, rows, title, subtitle='', colw=None,
                  figw=None, row_colors=None, fontsize=9.0):
-    """Protocol 3.0 table layout: truth/DNS row first, then models."""
+    """Protocol 3.0 table layout: truth/DNS row first, then models.
+
+    Column widths follow the CONTENT (2026-08-06): a header that does not
+    fit its column used to overprint its neighbour, which is the one defect
+    a table cannot survive.  The canvas is sized to the table, so no band
+    of empty paper hangs below it."""
     ncol = len(colnames)
-    figw = figw or min(3.0 + 1.35 * ncol, 19.0)
-    figh = 1.5 + 0.34 * (len(rows) + 2)
+    body = [[str(c) for c in r] for r in rows]
+
+    def _vis(s):
+        # visual width: mathtext markup does not occupy space on the canvas
+        return re.sub(r'\\mathrm|\\rm|[\\${}^_]', '', str(s))
+
+    def _w(s):
+        return max((len(ln) for ln in _vis(s).split('\n')), default=0)
+
+    def _wrap(s, width=17):
+        """Wrap on spaces that are OUTSIDE mathtext, so a long header uses
+        two lines instead of overprinting its neighbour."""
+        s = str(s)
+        if _w(s) <= width:
+            return s
+        out, line, depth = [], '', 0
+        for tok in s.split(' '):
+            # a break is only legal where the line SO FAR closes its math:
+            # splitting inside $...$ leaves mathtext unparseable and the
+            # label prints as literal source (observed on A4).
+            can_break = (depth == 0)
+            depth = (depth + tok.count('$')) % 2
+            cand = (line + ' ' + tok).strip()
+            if line and can_break and len(_vis(cand)) > width:
+                out.append(line)
+                line = tok
+            else:
+                line = cand
+        if line:
+            out.append(line)
+        return '\n'.join(out)
+
+    colnames = [_wrap(c) for c in colnames]
+    body = [[_wrap(c, 22) for c in r] for r in body]
+    widths = [max([_w(colnames[j])] + [_w(r[j]) for r in body])
+              for j in range(ncol)]
+    widths = [max(6.0, w + 2.6) for w in widths]
+    tot = sum(widths)
+    colw = colw or [w / tot for w in widths]
+    nline = max([max(str(c).count('\n') for c in colnames) + 1]
+                + [max(str(c).count('\n') for c in r) + 1 for r in body])
+    figw = figw or min(max(4.5, 0.115 * tot), 19.0)
+    figh = 0.55 + 0.33 * (len(rows) + 1) + 0.20 * (nline - 1)
     fig, ax = plt.subplots(figsize=(figw, figh))
     ax.axis('off')
-    tab = ax.table(cellText=[[str(c) for c in r] for r in rows],
-                   colLabels=colnames, cellLoc='center', loc='upper center',
+    tab = ax.table(cellText=body,
+                   colLabels=colnames, cellLoc='center', loc='center',
                    colWidths=colw)
     tab.auto_set_font_size(False)
     tab.set_fontsize(fontsize)
     tab.scale(1, 1.45)
+    hdr_lines = max(str(c).count('\n') + 1 for c in colnames)
     for (i, j), cell in tab.get_celld().items():
         cell.set_linewidth(0.5)
+        if hdr_lines > 1 and i == 0:
+            # a wrapped header needs a taller cell or it prints outside it
+            cell.set_height(cell.get_height() * (1.0 + 0.62 *
+                                                 (hdr_lines - 1)))
         if i == 0:
             cell.set_text_props(fontweight='bold')
             cell.set_facecolor('#e8e8e8')
         elif row_colors is not None and (i - 1) < len(row_colors):
             if row_colors[i - 1]:
                 cell.set_facecolor(row_colors[i - 1])
-    ax.set_title(title, fontsize=11, pad=16, loc='left')
+    # G1: the figure code lives in the filename, never in the title.
+    fig.suptitle(strip_code(title), y=0.995)
     # H4: a table's explanatory line is a descriptive caption. Recorded,
     # never drawn -- same rule as subtitle() above.
     if subtitle:
@@ -1238,11 +1525,32 @@ def table_figure(colnames, rows, title, subtitle='', colw=None,
     return fig
 
 
+# H7 (Sanaa 2026-08-06): a publication set contains figures, not notices.
+# When SKIP_GAP_CARDS is on, an unsupported protocol item produces NO file;
+# what is missing and why is recorded in the sidecar manifest instead, so
+# nothing is lost and nothing text-only reaches the reader.
+SKIP_GAP_CARDS = True
+
+
+class GapCard(Exception):
+    """Raised in place of drawing a data-gap notice (H7)."""
+
+    def __init__(self, title, missing, supplied_by, protocol_item):
+        self.title = strip_code(title)
+        self.missing = ' '.join(str(missing).split())
+        self.supplied_by = ' '.join(str(supplied_by).split())
+        self.protocol_item = protocol_item
+        super().__init__(f'NOT SUPPORTED BY THIS RUN -- {self.missing}')
+
+
 def gap_card(title, what_is_missing, what_would_supply_it, protocol_item,
              figsize=(11.0, 5.4)):
     """A figure that says, unmistakably, 'this protocol item has no data in
     this run'.  Better than a silently absent file: the requirement stays
     visible in the folder."""
+    if SKIP_GAP_CARDS:
+        raise GapCard(title, what_is_missing, what_would_supply_it,
+                      protocol_item)
     fig, ax = plt.subplots(figsize=figsize)
     ax.axis('off')
     ax.add_patch(plt.Rectangle((0.01, 0.05), 0.98, 0.86, transform=ax.transAxes,

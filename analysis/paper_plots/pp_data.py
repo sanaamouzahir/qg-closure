@@ -379,9 +379,9 @@ def _real_provenance(arm_dirs):
     got = [k for k, d in arm_dirs.items() if (Path(d) / 'stats.npz').exists()]
     if got:
         return {'kind': 'real',
-                'why': 'stats.npz present for arm(s): ' + ','.join(got)}
+                'why': 'stats.npz present for: ' + ','.join(got)}
     return {'kind': 'unverified',
-            'why': 'no arm directory contains a stats.npz; source unproven'}
+            'why': 'no source directory contains a stats.npz; unproven'}
 
 
 def load_case(arm_dirs, mask_npz=None, label='', ref_arm='raw',

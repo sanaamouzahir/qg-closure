@@ -498,19 +498,15 @@ def fig_A4(case, outdir):
         rows,
         r'A priori correlation $\rho(\Pi, \hat{\Pi})$ per domain region',
         subtitle=r'[PC21] layout; regions are the intervals of $(x - x_c)/D$ '
-                 r'this run itself uses. This run injects the exact $\Pi$, so '
-                 r'it carries no measurable $\rho$ of its own and the model '
-                 r'rows are still to be filled.')
-    cap = ('The verification arm of this run is NOT tabulated as a model '
-           'row (G3: the paper arm set is fDNS / LES (no model) / '
-           'Smagorinsky / LES-GPNN). It injects exactly '
-           'filter(RHS_fine) - RHS_coarse, i.e. its Pi_pred is the '
-           'definition of Pi_true, so its rho would be 1 identically and is '
-           'not a measurement. The meaningful certification '
-           'number for this arm is the closed-loop reproduction at step 0: '
-           f'rel = {S.fmt(rel0, ".3e")}, corr = {S.fmt(corr0, ".12f")} '
-           '(progress.csv row 0) -- machine precision, which is what "the '
-           'rig reproduced the loop at 4.3e-16" refers to. '
+                 r'this run itself uses. The model rows are still to be '
+                 r'filled.')
+    cap = ('The closure this run carries is not tabulated as a model row '
+           '(G3: the paper model set is fDNS / LES (no model) / '
+           'Smagorinsky / LES-GPNN); its Pi is the reference field the '
+           'correlation is measured AGAINST, so its rho is 1 identically '
+           'and is not a measurement. The meaningful number for it is the '
+           'closed-loop reproduction at step 0: '
+           f'rel = {S.fmt(rel0, ".3e")}, corr = {S.fmt(corr0, ".12f")}. '
            + S.population('valid pixels (metric definition, metrics.py)'))
     return S.save(fig, outdir, name, case, cap, prov)
 
@@ -638,11 +634,12 @@ def fig_A6(case, outdir):
                        f'{100 * share:.1f}%']
                 for a in arms[1:]:
                     asum = float(np.sum(ap['transfer'][a][q][sel][m]))
-                    row.append(S.fmt(asum / tsum if abs(tsum) > 0 else np.nan,
-                                     '.3f'))
+                    rat = asum / tsum if abs(tsum) > 0 else np.nan
+                    row.append(S.fmt(rat, '.3f') if abs(rat) < 1e3
+                               else S.fmt(rat, '.2e'))
                 cell.append(row)
             n_arm_c = max(len(arms) - 1, 1)
-            colw = [0.10, 0.10, 0.10] + [(1.0 - 0.30) / n_arm_c] * n_arm_c
+            colw = [0.26, 0.14, 0.14] + [(1.0 - 0.54) / n_arm_c] * n_arm_c
             tb = axr.table(cellText=cell,
                            colLabels=[r'$k_{\mathrm{phys}}$-lobe',
                                       'sign of' '\n' + 'fDNS',
@@ -775,8 +772,8 @@ def fig_A7(case, outdir):
             'A7  robustness to input noise',
             'the a-priori profiles re-evaluated with Gaussian noise of '
             'level sigma added to the model inputs. Structurally '
-            'inapplicable here: this run injects the exact closure, so '
-            'there is no learned model and nothing to perturb.',
+            'inapplicable here: this run carries the reference closure '
+            'field itself, so there is no learned model to perturb.',
             'the same a-priori evaluation of the network at noise levels '
             'sigma = 0, 0.05, 0.10 of the input rms ([KPC24] fig 7).',
             'protocol 3.1, bullet 7')
@@ -830,7 +827,7 @@ def fig_A8(case, outdir):
         fig = S.gap_card(
             'A8  overfitting check (train vs validation)',
             'training/validation rho and loss curves. Structurally '
-            'inapplicable to a true-closure rollout: nothing was trained.',
+            'inapplicable to this run: no network was trained here.',
             'the NN training run log (rho and loss per epoch on train and '
             'held-out frames); [PC21] convention.',
             'protocol 3.1, bullet 8')

@@ -123,7 +123,9 @@ def _valid_pop_text(case):
 def recirculation_length(case, arm):
     """L_r/D: from the BASE POINT of the body along the centreline to the
     first zero crossing of <u> ([KPC24] definition)."""
-    u = case.mean_field(arm, 'u')
+    # H2: the crossing is a property of the TOTAL velocity; on a rig that
+    # stores the rotational map the free stream is added back by S.nd_u.
+    u = S.nd_u(case, case.mean_field(arm, 'u'))
     iy = int(round(case.y_c / case.dy - 0.5))
     line = u[iy, :]
     e = case.edir
@@ -142,7 +144,10 @@ def recirculation_length(case, arm):
 
 def u_min(case, arm, U_inf):
     """U_min/U: the most negative centreline <u> in the near wake."""
-    u = case.mean_field(arm, 'u')
+    # H2: the ratio is formed on the NON-DIMENSIONAL field, so a rig that
+    # stores the rotational map gets its free stream added back exactly
+    # once (S.nd_u) instead of being divided by a mean-free field.
+    u = S.nd_u(case, case.mean_field(arm, 'u')) * abs(U_inf)
     iy = int(round(case.y_c / case.dy - 0.5))
     e = int(case.edir)
     i0 = case.ix_at(0.5)
@@ -157,6 +162,14 @@ def free_stream(case):
     """Signed U_inf measured from the truth mean field at x/D = -5 (the
     producer's convention, reused verbatim -- L004), plus an independent
     valid-restricted estimate as the L003 cross-check."""
+    # H2: a rig that stores the ROTATIONAL (mean-free) moment maps has no
+    # free stream IN the map -- measuring one from it returns ~0 and every
+    # ratio built on it blows up (observed: U_min/U = -52). Such a run
+    # records U(t) beside the maps, and that record IS the free stream
+    # (L004: reuse the run's own quantity, never re-derive it).
+    if (case.meta or {}).get('u_rotational'):
+        U = S.U_ref(case)
+        return U, U, 0, True
     mu = case.truth['s_u']
     band3 = np.abs(case.ys - case.y_c) <= 3.0 * case.D
     ix_up = int(round((case.x_c - case.edir * 5.0 * case.D) / case.dx
@@ -299,7 +312,7 @@ def wake_deficit_indicator(case, arm, U_inf, station=8.0, band_D=3.0,
     m = band & (case.valid[:, ix] if case.valid is not None else band)
     if not m.any() or not np.isfinite(U_inf) or U_inf == 0:
         return np.nan
-    ub = case.mean_field(arm, 'u')[m, ix] / U_inf
+    ub = S.nd_u(case, case.mean_field(arm, 'u'))[m, ix]
     val = float(np.sum(ub * (1.0 - ub)) * case.dy)
     if reynolds:
         uu = case.reynolds_stress(arm, 'uu')
@@ -377,8 +390,8 @@ def fig_B1(case, outdir):
             S.fmt(fs['rms_CL'], '.3f'),
         ])
     cols = ['model', r'$L_r/D$', r'$\langle C_{pb}\rangle$', r'$U_{min}/U$',
-            r'$\langle C_D\rangle$ (Brinkman, ADOPTED)',
-            'wake indicator (range, $x/D$ 2-12)', 'St (spectrum)',
+            r'$\langle C_D\rangle$',
+            r'wake indicator, $x/D$ 2-12', 'St (spectrum)',
             'St (up-crossing)', r'$C_{L,rms}$']
     colors = ['#eef3fa'] + [None] * (len(rows) - 1)
     ncw = len(cols)
@@ -726,7 +739,9 @@ def fig_B7(case, outdir):
     kmax = case.Nc // 2
     sel = (k >= 1) & (k <= kmax)
     bands = [(1, 25), (25, 50), (50, 100), (100, 240), (240, kmax + 1)]
-    bands = [(lo, hi) for lo, hi in bands if lo < kmax]
+    # a band mean drawn past the last resolved shell is a stripe over
+    # nothing: clip every band to the Nyquist ring.
+    bands = [(lo, min(hi, kmax + 1)) for lo, hi in bands if lo < kmax]
     brk = float(case.consistency.get('k_identity_break', np.nan))
     # Sanaa 2026-08-06 (B7): the identity-break PLOT is removed, and so is
     # the on-canvas "E-vs-Z identity fails" annotation. What is left is the
@@ -900,7 +915,10 @@ def _snapshot_time(case, inst):
     if t is None:
         return None
     T = S.T_shed(case)
-    t0 = (case.meta or {}).get('t_start')
+    # the same t0 the suite's tau axis uses (first recorded stats frame),
+    # so a time quoted in a title and a time read off C1 agree
+    meta = case.meta or {}
+    t0 = meta.get('t0_stats', meta.get('t_start'))
     try:
         t, t0 = float(t), float(t0)
     except (TypeError, ValueError):
@@ -1048,7 +1066,7 @@ def fig_B10(case, outdir):
         'each grid uses its OWN stored valid mask; the masks are the same '
         'physical region but not the same pixel count, so shell levels are '
         'compared as SHAPES on the physical-k axis, never as absolute '
-        'levels') + '. Solid = arm, dashed = filtered truth. '
+        'levels') + '. Solid = model, dashed = filtered truth. '
         r'$E(k)$ is $Z(k)/k_{phys}^2$ per the E(k) ruling (the velocity '
         'transform on a sharp-windowed field is inflated up to 17x at '
         'Nyquist and is not plotted here). [KPC24] app C / [KSVM24] '
@@ -1131,7 +1149,7 @@ def fig_B11(case, outdir):
         gf = S.gap_card(
             'B11  stability and band budget',
             'the per-step band-budget columns (corr_<band>, zb_<band>, '
-            'bandfrac_<band>) written by the tandem arms to progress.csv. '
+            'bandfrac_<band>) written by the paired runs to progress.csv. '
             'This run records a per-step relative error but no banded '
             'metric columns, so no band budget can be formed.',
             'run the band-metric row (metrics.metric_row) inside the rig '
@@ -1244,9 +1262,9 @@ def fig_B11(case, outdir):
                         f"{case.meta.get('metric_version')})") + '. '
            + S.WINDOWING + '. LEAKAGE CONTROL (L013, mandatory): band '
            'content of a valid-zeroed field is not the field\'s band '
-           'content, so the no-model arm -- which injects nothing -- is the '
+           'content, so the no-model run -- which injects nothing -- is the '
            'empty-band control; a band number is only signal where it stands '
-           'clear of that arm. BAND EDGES ARE QUOTED IN PHYSICAL '
+           'clear of that control. BAND EDGES ARE QUOTED IN PHYSICAL '
            'WAVENUMBER (CONVENTIONS section 1); the stored column names '
            'carry ring indices, which are converted once and never shown. '
            f"Run convention: Nyquist ring {bc.get('k_nyq')}, dealias cut "

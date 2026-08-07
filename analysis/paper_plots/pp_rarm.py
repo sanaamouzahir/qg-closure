@@ -51,6 +51,7 @@ from pathlib import Path
 import numpy as np
 
 import pp_data as D
+import pp_style as S
 
 TAG_TO_ARM = {'arm': 'raw'}          # the R-arm renders in the 'raw' slot
 MAP_KEYS = ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv',
@@ -64,7 +65,7 @@ def _req(z, key, what):
     """Hard-fail on a missing field rather than substitute a default
     (L010): a silent zero here would render as physics."""
     if key not in getattr(z, 'files', z):
-        raise KeyError(f'{what}: required key {key!r} absent from the R-arm '
+        raise KeyError(f'{what}: required key {key!r} absent from the run '
                        f'output. Present: {sorted(getattr(z, "files", z))[:14]}'
                        f' ... -- the run predates this recorder, do not '
                        f'render it as if it had the field.')
@@ -133,10 +134,16 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
     # these two key names -- the R-arm's own force series goes in both
     # slots because the R-arm IS the filtered truth by construction, and
     # the FINE-chi columns are the adopted ones (THE C_D RULING).
+    # THE C_D RULING: the Brinkman integral stored here is the one taken on
+    # the FINE penalised state, i.e. the reference force. The coarse-state
+    # integral the rig also writes is not penalisation-equilibrated (it is
+    # stored under an explicit UNPHYSICAL_ key and is 50-100x inflated), so
+    # this run supplies NO usable force for the coarse model. Copying the
+    # reference series into the model slot would draw two curves that are
+    # one array -- a comparison that does not exist (L010).
     ff = _load_forces(run, meta)
     if ff is not None:
         arm_stats['truth_fine_forces'] = ff
-        arm_stats['arm_forces'] = ff
     # progress table: the rig records err_rel per stats frame, which IS
     # C1's quantity (normalised L2 of arm vs filtered truth). The banded
     # correlation columns that C3/B11 want are NOT recorded, and are not
@@ -159,7 +166,7 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
     arms = {arm_name: D.Arm(name=arm_name, stats=arm_stats, prog=prog,
                             pi=_probe_bundle(run) or {}, summary=meta)}
 
-    case = D.Case(label=label or f'R-ARM verification  {run.name}',
+    case = D.Case(label=label or _member_name(meta, run),
                   mock=False, geom=geom, Nc=Nc, L_dom=L_dom,
                   chi=_req(z, 'valid', 'stats') * 0.0 + (~valid),
                   valid=valid, region=region, arms=arms, truth=truth,
@@ -183,7 +190,7 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
                             member_name=_member_name(meta, run),
                             rarm=True))
     case.apriori = _apriori_bundle(run, z, case, per, n, meta)
-    case.cost = _cost_bundle(meta)
+    case.cost = _cost_bundle(dict(meta, coarse_n=Nc))
     case.instantaneous = _snapshots(run, case)
     case.probes = case.arms[arm_name].pi
     case.grid_study = (_grid_study(grid_study_dirs)
@@ -368,7 +375,7 @@ def _geom_from(z, meta, Nc, L_dom):
         d = L / float(Nc)
         return np.array([float(gg['xc']), float(gg['yc']), d, d,
                          float(gg['D'])], dtype=float)
-    raise KeyError('R-arm output carries no geometry record (geom, '
+    raise KeyError('the run output carries no geometry record (geom, '
                    'meta["geom"] or meta["geometry"]); refusing to guess '
                    'the cylinder position')
 
@@ -611,7 +618,8 @@ def _snapshots(run, case):
     frames = []
     for st in steps:
         fr = {q: np.asarray(s[f'{st}_{q}'], dtype=float)
-              for q in ('omega_arm', 'omega_truth', 'Pi', 'u', 'v', 'psi')
+              for q in ('omega_arm', 'omega_truth', 'Pi', 'u', 'v', 'psi',
+                        't')
               if f'{st}_{q}' in s.files}
         fr['step'] = int(st[4:])
         frames.append(fr)
@@ -648,7 +656,7 @@ def _cost_bundle(meta):
         rows.append(('fine DNS (truth)', fgrid, fine * per_t, 0.0, np.nan))
     base_model = np.nansum([solver, filt])
     rows.append(('coarse, no model', grid, solver * per_t, 0.0, np.nan))
-    rows.append(('coarse + true closure (R-arm)', grid,
+    rows.append((f'coarse + {S.DISPLAY_LABEL}', grid,
                  (base_model + (clos if np.isfinite(clos) else 0.0)) * per_t,
                  (clos if np.isfinite(clos) else 0.0) * per_t, np.nan))
     return {'rows': rows,
@@ -660,9 +668,9 @@ def _cost_bundle(meta):
                 f"{meta.get('device', 'unspecified')}; dtype "
                 f"{meta.get('compute_dtype', '?')}; peak GPU "
                 f"{meta.get('peak_gpu_mem_GB', float('nan')):.2f} GB. "
-                f"The R-arm's closure share is the cost of ASSEMBLING the "
-                f"exact residual, which upper-bounds a learned closure's "
-                f"forward pass on the same grid -- it is not an NN timing.")}
+                f"The closure share is the cost of ASSEMBLING the "
+                f"reference residual, which upper-bounds a learned "
+                f"closure's forward pass on the same grid.")}
 
 
 # -------------------------------------------------------------- B10 grids

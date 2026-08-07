@@ -46,6 +46,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import json
 import sys
 import traceback
 from pathlib import Path
@@ -87,6 +89,96 @@ SUITE = [
 ]
 
 
+def source_record(case, args):
+    """The literal, machine-checkable identity of the data behind this set.
+
+    The canvas carries a paper-facing display label (pp_style.DISPLAY_LABEL);
+    traceability lives HERE, in identifier fields: the run directory as it
+    exists on disk, the host path it was produced at, the averaged window,
+    the recorded code sha and the digests of every file read. These are
+    identifiers, not descriptive language."""
+    meta = dict(getattr(case, 'meta', {}) or {})
+    run = Path(args.rarm) if args.rarm else None
+    digests = {}
+    if run and run.is_dir():
+        for p in sorted(run.iterdir()):
+            if p.is_file() and p.stat().st_size < 2e9:
+                h = hashlib.sha256()
+                with open(p, 'rb') as fh:
+                    for chunk in iter(lambda: fh.read(1 << 22), b''):
+                        h.update(chunk)
+                digests[p.name] = h.hexdigest()
+    t0 = meta.get('t0_stats')
+    T = meta.get('T_shed')
+    n = meta.get('n_stats')
+    every = meta.get('stats_every')
+    dt = meta.get('dt')
+    t_end = (float(t0) + (float(n) - 1) * float(every) * float(dt)
+             if None not in (t0, n, every, dt) else None)
+    return {
+        'display_label': S.DISPLAY_LABEL,
+        'member': S.member_of(case) or args.member,
+        'source_directory': ((args.source_uri or '').rstrip('/').split('/')[-1]
+                             or (run.name if run else '')),
+        'source_uri': args.source_uri,
+        'source_host_path': str(meta.get('member', '')),
+        'local_staged_path': str(run) if run else '',
+        'shedding_periods_averaged': meta.get('periods'),
+        'shedding_periods_declared': meta.get('periods_declared'),
+        'time_window': (f'{t0} to {t_end}' if t_end is not None else ''),
+        't_start_run': meta.get('t_start'),
+        'T_shed': T, 'dt': dt, 'n_steps': meta.get('n_steps'),
+        'n_stats_frames': n, 'stats_every': every,
+        'coarse_grid': case.Nc, 'domain_L': case.L_dom,
+        'recorder_version': meta.get('recorder_version'),
+        'metric_version': meta.get('metric_version'),
+        'code_sha': meta.get('code_sha'),
+        'source_code_hashes': meta.get('hashes'),
+        'input_digests': json.dumps(digests, sort_keys=True),
+    }
+
+
+def scrub_sidecars(out, exempt_fields=()):
+    """H6 machine check on everything the driver writes.
+
+    Identifier fields listed in `exempt_fields` (a source path, a recorded
+    sha, a digest) are provenance and are skipped BY NAME -- never by
+    weakening the pattern. Returns a list of (file, context, term)."""
+    hits = []
+    for p in sorted(Path(out).glob('*')):
+        if p.suffix.lower() not in ('.md', '.csv', '.json', '.txt'):
+            continue
+        if p.suffix.lower() == '.csv':
+            with open(p, newline='', encoding='utf-8') as f:
+                rd = csv.DictReader(f)
+                for row in rd:
+                    for k, v in row.items():
+                        if k in exempt_fields:
+                            continue
+                        for t in S.banned_terms(v):
+                            hits.append((p.name, f'{k}: {str(v)[:70]}', t))
+            continue
+        if p.suffix.lower() == '.json':
+            obj = json.loads(p.read_text(encoding='utf-8'))
+            for k, v in (obj.items() if isinstance(obj, dict) else []):
+                if k in exempt_fields:
+                    continue
+                for t in S.banned_terms(json.dumps(v)):
+                    hits.append((p.name, f'{k}: {str(v)[:70]}', t))
+            continue
+        for i, line in enumerate(p.read_text(encoding='utf-8').splitlines(), 1):
+            for t in S.banned_terms(line):
+                hits.append((p.name, f'line {i}: {line[:70]}', t))
+    return hits
+
+
+# Identifier fields exempt from the H6 vocabulary scrub: each is a literal
+# path, sha or digest recorded for traceability, never descriptive language.
+EXEMPT_FIELDS = ('source_directory', 'source_uri', 'source_host_path',
+                 'local_staged_path', 'code_sha', 'input_digests',
+                 'source_code_hashes', 'recorder_version')
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--mock', action='store_true',
@@ -108,7 +200,14 @@ def main(argv=None):
                     help='repeatable: additional coarse-resolution R-arm '
                          'runs for the B10 grid study (physical-k overlay)')
     ap.add_argument('--ref-arm', default='raw')
-    ap.add_argument('--label', default='')
+    ap.add_argument('--label', default='',
+                    help='free-text case label; recorded, never drawn')
+    # H6: THE display label -- the single name under which this run's
+    # closure appears in every title, legend, model-subplot label and table
+    # row. Defined once (pp_style.DISPLAY_LABEL) and overridable here.
+    ap.add_argument('--display-label', default=S.DISPLAY_LABEL,
+                    help='name shown on the figures for this run\'s closure '
+                         f'(default: {S.DISPLAY_LABEL})')
     # H1 (Sanaa 2026-08-06): EVERY script takes ANY ensemble member. The
     # member is a NAME carried onto the figures and into the manifest --
     # no code path branches on it, and none of the geometry, stations,
@@ -128,10 +227,19 @@ def main(argv=None):
                          'the run itself records.')
     ap.add_argument('--L-dom', type=float, default=None,
                     help='domain size; default 8*pi')
+    ap.add_argument('--source-uri', default='',
+                    help='the run directory as it exists on the machine that '
+                         'produced it (recorded verbatim as an identifier '
+                         'for traceability; never drawn on a figure)')
+    ap.add_argument('--skip', default='',
+                    help='comma-separated figure codes to leave out of this '
+                         'set (e.g. C5,D2 -- protocol bookkeeping rather '
+                         'than results)')
     ap.add_argument('--out', required=True)
     args = ap.parse_args(argv)
 
     S.apply_style()
+    S.set_display_label(args.display_label)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -174,12 +282,25 @@ def main(argv=None):
     for k, v in case.consistency.items():
         print(f'[consistency] {k}: {v}')
 
+    skip = {s.strip().upper() for s in args.skip.split(',') if s.strip()}
     manifest = []
     for item, fn in SUITE:
+        code = fn.__name__.replace('fig_', '').upper()
+        if code in skip:
+            manifest.append((item, fn.__name__, '', 'EXCLUDED FROM THIS SET'))
+            continue
         try:
             p = fn(case, out)
             manifest.append((item, fn.__name__,
                              Path(p).name if p else '(skipped)', 'ok'))
+        except S.GapCard as gap:
+            # H7: an unsupported protocol item produces no file. What is
+            # missing, and what would supply it, is recorded here.
+            print(f'[paper_plots] {fn.__name__}: not supported by this run '
+                  f'-- {gap.missing}')
+            manifest.append((item, fn.__name__, '',
+                             f'NOT SUPPORTED BY THIS RUN: {gap.missing} '
+                             f'| would be supplied by: {gap.supplied_by}'))
         except Exception as exc:                      # noqa: BLE001
             traceback.print_exc()
             manifest.append((item, fn.__name__, '', f'FAILED: {exc}'))
@@ -187,20 +308,37 @@ def main(argv=None):
     # (Sanaa 2026-08-05, G2). It is recorded per figure by pp_style.save and
     # written out HERE, so the suite still states, for every figure, the
     # pixel population every quantity in it was computed on.
+    # ---- machine-readable source record (paper-facing names on the canvas,
+    # literal identifiers here).  The fields below are IDENTIFIERS -- a path,
+    # a recorded sha, a file digest -- not descriptions; they are the only
+    # place raw run naming is allowed to appear (H6 carve-out, stated).
+    src = source_record(case, args)
+    with open(out / 'SOURCE_RECORD.json', 'w', encoding='utf-8') as f:
+        json.dump(src, f, indent=2, sort_keys=True)
+
     by_fig = {r['figure']: r for r in S.RECORDS}
-    with open(out / '_manifest.csv', 'w', newline='') as f:
+    with open(out / '_manifest.csv', 'w', newline='', encoding='utf-8') as f:
         w = csv.writer(f)
-        w.writerow(['protocol item', 'function', 'figure', 'status',
-                    'member', 'population', 'data provenance',
+        w.writerow(['protocol item', 'function', 'figure', 'vector figure',
+                    'status', 'member', 'population', 'data provenance',
                     'run provenance', 'notes (recorded, not drawn)',
-                    'caption (recorded, not drawn)'])
+                    'caption (recorded, not drawn)',
+                    # --- literal source identifiers (H6 carve-out) ---
+                    'source_directory', 'source_uri', 'source_host_path',
+                    'shedding_periods_averaged', 'time_window',
+                    'code_sha', 'input_digests'])
         for item, fn, figname, status in manifest:
             r = by_fig.get(figname, {})
-            w.writerow([item, fn, figname, status, r.get('member', ''),
+            w.writerow([item, fn, figname, r.get('vector', ''), status,
+                        r.get('member', ''),
                         r.get('population', ''), r.get('data_provenance', ''),
                         r.get('run_provenance', ''),
                         r.get('on_canvas_notes', ''),
-                        r.get('caption_recorded_not_drawn', '')])
+                        r.get('caption_recorded_not_drawn', ''),
+                        src['source_directory'], src['source_uri'],
+                        src['source_host_path'],
+                        src['shedding_periods_averaged'], src['time_window'],
+                        src['code_sha'], src['input_digests']])
     # G6: the figures speak paper notation only; this is the one place the
     # symbols are tied back to the code keys they came from.
     with open(out / 'NOTATION.md', 'w', encoding='utf-8') as f:
@@ -212,10 +350,12 @@ def main(argv=None):
         f.write('|---|---|---|\n')
         for symb, meaning, key in S.notation_table():
             f.write(f'| {symb} | {meaning} | `{key}` |\n')
-        f.write('\nModel labels: fDNS (filtered DNS reference), '
-                'LES (no model), Smagorinsky, LES-GPNN. Verification runs '
-                'that inject the exact closure are labelled by what they '
-                'inject.\n')
+        f.write(f'\nModel labels: fDNS (filtered DNS reference), '
+                f'LES (no model), Smagorinsky, LES-GPNN. A run carrying a '
+                f'single closure field is shown under one display label, '
+                f'set in pp_style.DISPLAY_LABEL (here: {S.DISPLAY_LABEL}); '
+                f'the run it came from is identified in SOURCE_RECORD.json '
+                f'and in the identifier columns of _manifest.csv.\n')
     with open(out / 'README_POPULATIONS.md', 'w', encoding='utf-8') as f:
         f.write('# Populations and captions for this figure set\n\n')
         f.write(f'case: {case.label}\n\n')
@@ -249,10 +389,18 @@ def main(argv=None):
                     f'- on-canvas notes: {r["on_canvas_notes"] or "(none)"}\n'
                     f'- caption (recorded, not drawn): '
                     f'{r["caption_recorded_not_drawn"] or "(none)"}\n\n')
+    hits = scrub_sidecars(out, EXEMPT_FIELDS)
+    if hits:
+        print('[H6] BANNED VOCABULARY IN SIDECARS:')
+        for fn, ctx, term in hits:
+            print(f'    {fn}: {term!r} in {ctx}')
+    else:
+        print('[H6] sidecar vocabulary scrub clean '
+              f'(identifier fields exempt: {", ".join(EXEMPT_FIELDS)})')
     nbad = sum(1 for r in manifest if r[3] != 'ok')
     print(f'[paper_plots] {len(manifest) - nbad}/{len(manifest)} figures '
           f'written to {out}')
-    return 1 if nbad else 0
+    return 1 if (nbad or hits) else 0
 
 
 if __name__ == '__main__':
