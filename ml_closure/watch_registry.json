@@ -1,0 +1,112 @@
+{
+  "_doc": [
+    "Static watch registry for ml_closure/run_watch_fleet.py. One entry per run.",
+    "An entry may be registered BEFORE its job exists: run_watch.py reports",
+    "PENDING and stays silent until the job or its scalar record appears, so the",
+    "two long DNS builds are already covered the instant launch_newcases.sh fires.",
+    "",
+    "job_name is preferred over job_id so the watcher follows a chain (restart",
+    "segment, autofire resubmission) instead of pinning one id.",
+    "",
+    "keff_consec: 1 on the FINE grid because the A1 floor (4.0) is 1.9x the worst",
+    "k_eff any healthy 2048^2 record has ever produced (2.12) and the solver is",
+    "deterministic -- a single record above it is decisive. Coarse entries keep 3",
+    "because their floor is a run-relative multiple of the run's own baseline.",
+    "",
+    "t_spinup 30.0 = nr_make_manifest.py's spin-up cutoff, the strictest floor in",
+    "circulation. Below it the A2 rate rule is disabled because spin-up genuinely",
+    "triples enstrophy at flat energy (Z: 0 -> O(1) while E sits at the free",
+    "stream); A1 covers that window on its own."
+  ],
+  "runs": [
+    {
+      "name": "orcd_tsaLESCNN_FPC-telS-A_NR_SGSBRINK_26P",
+      "run_dir": "/home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPC-telS-A/NR_SGSBRINK_26P",
+      "job_name": "tsaLESCNN",
+      "job_id": "19894193",
+      "scheduler": "slurm",
+      "remote_shell": "ssh -S ~/.ssh/cm-orcd sanaamz@orcd-login.mit.edu",
+      "grid": "coarse",
+      "nx": 256,
+      "target_steps": 585611,
+      "stall_min": 25,
+      "_note": "progress.csv only -- this payload writes no scalars.csv, so E/Z are absent and the X2 S-signature is STRUCTURALLY UNAVAILABLE here. X1 (non-finite in any metric column), X3 and X4 are active. Recommendation for the next generation of this payload: emit scalars.csv with Z_spec_fullframe/E_spec_fullframe exactly as nr_ref_run.py does, which turns X2 on for every arm at zero cost."
+    },
+    {
+      "name": "pfdev_capeshort",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases/FPCape-const_short_dev",
+      "job_name": "pfdev_capeshort",
+      "job_id": "1845242",
+      "scheduler": "sge",
+      "grid": "fine",
+      "nx": 2048,
+      "t_target": 20.0,
+      "t_spinup": 5.0,
+      "keff_consec": 1,
+      "save_rate": 3600,
+      "stall_min": 30
+    },
+    {
+      "name": "pfdev_sub6000",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases/FPSub-sail_6000_dev",
+      "job_name": "pfdev_sub6000",
+      "job_id": "1845243",
+      "scheduler": "sge",
+      "grid": "fine",
+      "nx": 2048,
+      "t_target": 12.0,
+      "t_spinup": 5.0,
+      "keff_consec": 1,
+      "save_rate": 3600,
+      "stall_min": 30
+    },
+    {
+      "name": "sn_capeshort_stabgate",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases",
+      "job_name": "sn_capeshort",
+      "job_id": "1845279",
+      "scheduler": "sge",
+      "done_marker": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases/stabnew_FPCape-const_short.json",
+      "expect_output": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases/stabnew_FPCape-const_short.json",
+      "no_kill": true,
+      "_note": "CHAIN CHILD of 1845242 (hold_jid). SGE releases a hold when the parent LEAVES the queue whatever its exit status, so the only real chain test is whether this child produced its output. no_kill: a short CPU gate job is never worth killing."
+    },
+    {
+      "name": "sn_sub6000_stabgate",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases",
+      "job_name": "sn_sub6000",
+      "job_id": "1845280",
+      "scheduler": "sge",
+      "done_marker": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases/stabnew_FPSub-sail_6000.json",
+      "expect_output": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases/stabnew_FPSub-sail_6000.json",
+      "no_kill": true
+    },
+    {
+      "name": "nc_FPCape-const_short",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short",
+      "job_name": "nc_FPCape-const_short",
+      "scheduler": "sge",
+      "grid": "fine",
+      "nx": 2048,
+      "t_target": 220.5,
+      "t_spinup": 30.0,
+      "keff_consec": 1,
+      "save_rate": 3600,
+      "stall_min": 45,
+      "_note": "PENDING until launch_newcases.sh fires it (-N nc_<member>). Coexists with that script's own ncg_ NaN guard: qdel is idempotent, so two guards cannot conflict; this one adds the pre-NaN S-signature, stall, chain and digest that the ncg_ guard does not have."
+    },
+    {
+      "name": "nc_FPSub-sail_6000",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000",
+      "job_name": "nc_FPSub-sail_6000",
+      "scheduler": "sge",
+      "grid": "fine",
+      "nx": 2048,
+      "t_target": 310.0,
+      "t_spinup": 30.0,
+      "keff_consec": 1,
+      "save_rate": 3600,
+      "stall_min": 45
+    }
+  ]
+}
