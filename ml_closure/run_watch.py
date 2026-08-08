@@ -116,6 +116,7 @@ USAGE
 """
 import argparse
 import csv
+import getpass
 import io
 import json
 import math
@@ -132,6 +133,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'diagnostics'))
 import digest_writer  # noqa: E402  (I23 digest contract lives in ONE module)
 
+# The queue user is resolved IN PYTHON, never left to the shell: cron runs with
+# a minimal environment in which $USER is EMPTY (LOGNAME is set, USER is not),
+# so `qstat -u $USER` became `qstat -u` -> rc 127 on every cron pass. The
+# tri-state guard held every verdict correctly, but the fleet was queue-blind
+# from installation until 2026-08-07 and could not report a completion.
+QUEUE_USER = os.environ.get('USER') or getpass.getuser()
 QG_ROOT = Path('/gdata/projects/ml_scope/Closure_modeling/QG-closure')
 MAIL_SPOOL = QG_ROOT / 'reporting/pending_mail'
 L_DOM = 25.132741228718345          # 8*pi, every geometry (PATHS.md)
@@ -439,10 +446,10 @@ def resolve_job(shell, args):
     # indistinguishable from "qmaster said nothing", so the scheduler's own
     # header is required as the liveness proof.
     if args.scheduler == 'slurm':
-        rc, out = shell.sh('squeue -u $USER -o %i,%j')
+        rc, out = shell.sh(f'squeue -u {args.queue_user} -o %i,%j')
         proof = 'JOBID'
     else:
-        rc, out = shell.sh('qstat -u $USER')
+        rc, out = shell.sh(f'qstat -u {args.queue_user}')
         proof = 'job-ID'
     if rc != 0 or proof not in (out or ''):
         return None, False
@@ -649,6 +656,9 @@ def main():
     ap.add_argument('--mail-spool', default=str(MAIL_SPOOL))
     ap.add_argument('--email', default='sanaamz@mit.edu')
     ap.add_argument('--max-hours', type=float, default=96.0)
+    ap.add_argument('--queue-user', default=QUEUE_USER,
+                    help='user for qstat/squeue; resolved in python because '
+                         'cron leaves $USER empty')
     ap.add_argument('--absent-confirm', type=int, default=2,
                     help='consecutive passes a job must be missing from '
                          'the queue before X4 concludes anything')

@@ -16,7 +16,9 @@
     "t_spinup 30.0 = nr_make_manifest.py's spin-up cutoff, the strictest floor in",
     "circulation. Below it the A2 rate rule is disabled because spin-up genuinely",
     "triples enstrophy at flat energy (Z: 0 -> O(1) while E sits at the free",
-    "stream); A1 covers that window on its own."
+    "stream); A1 covers that window on its own.",
+    "",
+    "Chain companions (ncn/ncb/ncm) carry no_kill: a short CPU chain job is never worth killing, and the only meaningful test for them is whether the artifact they exist to produce actually appeared."
   ],
   "runs": [
     {
@@ -93,7 +95,8 @@
       "keff_consec": 1,
       "save_rate": 3600,
       "stall_min": 45,
-      "_note": "PENDING until launch_newcases.sh fires it (-N nc_<member>). Coexists with that script's own ncg_ NaN guard: qdel is idempotent, so two guards cannot conflict; this one adds the pre-NaN S-signature, stall, chain and digest that the ncg_ guard does not have."
+      "_note": "PENDING until launch_newcases.sh fires it (-N nc_<member>). Coexists with that script's own ncg_ NaN guard: qdel is idempotent, so two guards cannot conflict; this one adds the pre-NaN S-signature, stall, chain and digest that the ncg_ guard does not have.",
+      "job_id": "1845305"
     },
     {
       "name": "nc_FPSub-sail_6000",
@@ -106,7 +109,72 @@
       "t_spinup": 30.0,
       "keff_consec": 1,
       "save_rate": 3600,
-      "stall_min": 45
+      "stall_min": 45,
+      "job_id": "1845293"
+    },
+    {
+      "name": "ncn_FPSub-sail_6000_nangate",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000",
+      "job_name": "ncn_FPSub-sail_6000",
+      "job_id": "1845294",
+      "scheduler": "sge",
+      "no_kill": true,
+      "done_marker": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000/NAN_STATUS.txt",
+      "expect_output": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000/NAN_STATUS.txt",
+      "_note": "post-sim scalars-only NaN gate (scan_nans --run-gate). CHAIN CHILD of the sim; -hold_jid orders but does not gate, so the only real test is whether it produced NAN_STATUS.txt."
+    },
+    {
+      "name": "ncb_FPSub-sail_6000_refilter",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000",
+      "job_name": "ncb_FPSub-sail_6000",
+      "job_id": "1845296",
+      "scheduler": "sge",
+      "no_kill": true,
+      "done_marker": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000/DNS_LES_s8_specg_jac32_dl15.npz",
+      "expect_output": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000/DNS_LES_s8_specg_jac32_dl15.npz",
+      "_note": "THE product. Its arrival is what the nr_ood_launch cron gates the two coarse arms on."
+    },
+    {
+      "name": "ncm_FPSub-sail_6000_manifest",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000",
+      "job_name": "ncm_FPSub-sail_6000",
+      "job_id": "1845297",
+      "scheduler": "sge",
+      "no_kill": true,
+      "done_marker": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000/DATASET_MANIFEST.md",
+      "expect_output": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000/DATASET_MANIFEST.md"
+    },
+    {
+      "name": "ncn_FPCape-const_short_nangate",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short",
+      "job_name": "ncn_FPCape-const_short",
+      "job_id": "1845307",
+      "scheduler": "sge",
+      "no_kill": true,
+      "done_marker": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/NAN_STATUS.txt",
+      "expect_output": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/NAN_STATUS.txt",
+      "_note": "post-sim scalars-only NaN gate (scan_nans --run-gate). CHAIN CHILD of the sim; -hold_jid orders but does not gate, so the only real test is whether it produced NAN_STATUS.txt."
+    },
+    {
+      "name": "ncb_FPCape-const_short_refilter",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short",
+      "job_name": "ncb_FPCape-const_short",
+      "job_id": "1845309",
+      "scheduler": "sge",
+      "no_kill": true,
+      "done_marker": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/DNS_LES_s8_specg_jac32_dl15.npz",
+      "expect_output": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/DNS_LES_s8_specg_jac32_dl15.npz",
+      "_note": "THE product. Its arrival is what the nr_ood_launch cron gates the two coarse arms on."
+    },
+    {
+      "name": "ncm_FPCape-const_short_manifest",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short",
+      "job_name": "ncm_FPCape-const_short",
+      "job_id": "1845310",
+      "scheduler": "sge",
+      "no_kill": true,
+      "done_marker": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/DATASET_MANIFEST.md",
+      "expect_output": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/DATASET_MANIFEST.md"
     }
   ]
 }
