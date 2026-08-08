@@ -427,18 +427,36 @@ def resolve_job(shell, args):
     Re-resolving the name every pass follows the chain; pinning one id would
     report BROKEN the moment a segment handed over.
     """
-    # No inner double quotes in either command: Shell.sh wraps the whole thing
-    # in double quotes for the remote hop, and a nested pair silently truncates
-    # the format string (observed 2026-08-07 against the ORCD socket).
+    # NO PIPELINE, and no inner double quotes. Both matter:
+    #  * a pipeline's exit status is the LAST command's, so
+    #    `qstat -u $USER | tail | awk ...` returns 0 even when qstat itself
+    #    failed -- which defeats the whole tri-state guard and reports a live
+    #    job as vanished. That is not hypothetical: it mailed four false
+    #    BROKENs on 2026-08-07 while all four jobs were sitting in qstat.
+    #  * Shell.sh wraps the command in double quotes for the remote hop, so a
+    #    nested pair silently truncates a -o format string (same day, ORCD).
+    # The command must also PROVE it answered: rc 0 with empty stdout is
+    # indistinguishable from "qmaster said nothing", so the scheduler's own
+    # header is required as the liveness proof.
     if args.scheduler == 'slurm':
-        rc, out = shell.sh('squeue -h -u $USER -o %i,%j')
+        rc, out = shell.sh('squeue -u $USER -o %i,%j')
+        proof = 'JOBID'
     else:
-        rc, out = shell.sh("qstat -u $USER | tail -n +3 | awk '{print $1 \",\" $3}'")
-    if rc != 0:
+        rc, out = shell.sh('qstat -u $USER')
+        proof = 'job-ID'
+    if rc != 0 or proof not in (out or ''):
         return None, False
-    rows = [ln.strip().split(',') for ln in (out or '').splitlines() if ln.strip()]
+    rows = []
+    for ln in (out or '').splitlines():
+        f = ln.replace(',', ' ').split()
+        if len(f) >= 2 and f[0].split('.')[0].isdigit():
+            rows.append([f[0], f[2] if args.scheduler == 'sge' else f[1]])
     if args.job_name:
-        hits = [r[0] for r in rows if len(r) > 1 and r[1] == args.job_name]
+        # SGE truncates the qstat name column (pfdev_capeshort -> pfdev_cape),
+        # so an exact match would silently never fire: compare on the prefix
+        # the queue actually shows.
+        hits = [r[0] for r in rows if len(r) > 1 and r[1]
+                and args.job_name.startswith(r[1])]
         if hits:
             return hits[-1], True
     if args.job_id:
@@ -631,6 +649,9 @@ def main():
     ap.add_argument('--mail-spool', default=str(MAIL_SPOOL))
     ap.add_argument('--email', default='sanaamz@mit.edu')
     ap.add_argument('--max-hours', type=float, default=96.0)
+    ap.add_argument('--absent-confirm', type=int, default=2,
+                    help='consecutive passes a job must be missing from '
+                         'the queue before X4 concludes anything')
     ap.add_argument('--once', action='store_true')
     args = ap.parse_args()
 
@@ -792,6 +813,19 @@ def main():
             break
         if jid is not None or rec is not None:
             st['ever_seen'] = True
+
+        # Absence must be CONFIRMED. One missed queue answer must never be
+        # able to mail a verdict on its own; two independent mechanisms now
+        # have to fail together for that to happen.
+        if alive:
+            st['absent_passes'] = 0
+        else:
+            st['absent_passes'] = int(st.get('absent_passes', 0)) + 1
+            if st['absent_passes'] < args.absent_confirm:
+                print(f'[watch] {args.run_name}: job absent '
+                      f'({st["absent_passes"]}/{args.absent_confirm} passes) '
+                      f'-- holding the verdict', flush=True)
+                alive = True
 
         # ---- X4 VANISHED -> COMPLETE or BROKEN ---------------------------
         if not alive:
