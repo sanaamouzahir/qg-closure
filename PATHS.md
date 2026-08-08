@@ -29,6 +29,62 @@ for it rather than running `find` across the cluster.
 | 3-way convention comparison | `<DNS root>/FPC-const/NR_ref_compare_FPC-const.json` |
 | jac-dealias 3-period pilot (superseded) | `<DNS root>/<M>/NR_ref_none_jacdealias_pilot3p/` |
 | NN assets copied from ORCD | `<DNS root>/FPC-const/{SDF_s8_specg_jac32_dl15.npy,DATASET_MANIFEST.md}`, ckpt `.../ml_closure/runs_piff/nr_fpc_v4/best.pt` |
+| **new-case preflight runs + measurements (2026-08-07)** | `.../src/qg/outputs/PREFLIGHT_newcases/` — `FPCape-const_short/` (APPROVAL CANDIDATE), `FPCape-const_tall/` (superseded), `FPSub-sail_6000/` — short solver runs for geometry + smoke test; plus `geom_cape_short.{json,npz}`, `crop_cape_{old2,short}.npz`, `flow_{FPCape-const,FPSub-sail_3900}.json`, `reflection_AB.json` (left-boundary old-vs-new A/B) |
+| **C2/C4 force + probe extraction (2026-08-07)** | `.../qg-sgs-closure/reports/fp_extract/forces_probes_<MEMBER>.{npz,json}` — produced by `ml_closure/extract_forces_probes.py` via `ml_closure/fp_extract_job.sh` (jobs 1845207/8/9); probe-table stage `ml_closure/fp_stage/<X>_nn/`, ORCD lockstep arm probes relayed to `ml_closure/fp_stage/orcd/probe_arm_<MEMBER>.npz`.  Local copy: `analysis/paper_plots/fp_stage/` |
+| **C4 DNS-side forces + B8 Pi co-spectra (2026-08-07)** | same dir: `forces_dns_<MEMBER>.{npz,json}` (body integral of the UNFILTERED fine 2048² `DNS.npy` against the FINE `chi_obs` from `DNS_FR.npz`) and `pi_cospectra_<MEMBER>.{npz,json}` (truth-side `<omega Pi>`, `-<psi Pi>`, `T_Z(k)`, `T_E(k)` from the product's own `pi_ff`, on `m_train`). Payloads `ml_closure/extract_forces_dns.py` + `ml_closure/extract_pi_cospectra.py`, job `ml_closure/fdns_force_job.sh` (SGE **1845281/2/3**, all `rc = 0`), stamp `ml_closure/DEPLOY_STAMP_dnsforce.txt`. `m_train`/`m_rig` are uploaded to `ml_closure/fp_stage/mask_populations_<MEMBER>.npz` because `m_train` cannot be rebuilt on mseas (it needs the dataset SDF, ORCD-only). Local copy: `analysis/paper_plots/fp_stage/` |
+
+### STORED-ARTIFACT DEFECTS — read before consuming these files
+
+Two defects live in files a consumer will reach for by name. Neither is
+fixed in place (the artifacts are inputs to finished work); both are
+worked around by every current consumer, and this is where the workaround
+is written down.
+
+**D1 — `<MEMBER>/scalars.npz`: `Cd_inst` / `Cl_inst` are normalised by the
+wrong length.** The fine run's own scalar recorder divides by a stored
+`length`, and `length` is **not that body's `D`** on two of three
+geometries:
+
+| member | stored `length` | ruled `D` (CONVENTIONS 3, from the coarse `chi_obs`) | stored coefficient is |
+|---|---|---|---|
+| FPC-const | 1.256637 | 1.2484088 | 1.0066x too large |
+| FPCape-const | **1.0** | 2.6471162 | **2.65x too large** |
+| FPSub-sail_3900 | **1.2566** | 3.9197387 | **3.12x too large** |
+
+Cape's is the `DATASET_MANIFEST.md` `D = 1.0` error propagated into the
+solver's scalar recorder. **The dimensional `Fx` / `Fy` in the same file
+are UNAFFECTED and are correct** — they are `sum(chi*u)*dx*dy/eta` on the
+fine chi as applied. Rule: **never read `Cd_inst`/`Cl_inst`; read `Fx`/`Fy`
+and form `C = 2F/(rho U(t)^2 D)` with the member's own `D` from its coarse
+`chi_obs`** (`nr_common.valid_mask_from_chi`). This is what
+`ml_closure/extract_forces_dns.py` and `analysis/paper_plots/pp_c2c4.py`
+do, and both record the ratio they refused (L002: the fitted constant
+defines the units of whatever inverts it).
+
+**D2 — the raw `DNS.npy` / `DNS_FR.npz` of the FAILED members still carry
+NaN frames past the last clean one; only the refiltered PRODUCT is
+truncated.** Measured 2026-08-07, first non-finite frame of `DNS.npy`
+channel 0 against the product's frame count:
+
+| member | `DNS.npy` frames | product frames | product ends | first NaN frame (index, t) |
+|---|---|---|---|---|
+| FPC-ramp | 267 | 190 | 85.50 | 190, t = 85.95 |
+| FPCape-ou | 267 | 200 | 90.00 | 200, t = 90.45 |
+| FPCape-ramp | 267 | 135 | 60.75 | 135, t = 61.20 |
+| FPCape-tel | 267 | 112 | 50.40 | 112, t = 50.85 |
+
+(`FPC-const_10000` is NaN from t = 0.12 and was qdel'd; the three
+constant-inflow members used by the paper deliverable — FPC-const,
+FPCape-const, FPSub-sail_3900 — are clean end to end, verified frame by
+frame by the same pass.) `DNS_FR.npz['times']` is the FULL 266-entry
+array on every member and does **not** stop at the clean end, so a frame
+count taken from it is not a clean-frame count either.
+
+**Anything globbing raw frames ingests NaN silently** — the pipeline once
+filtered and rendered NaN videos with zero log lines (L018). Rule: gate on
+finiteness per frame, record the last clean index, and truncate; never
+trust the frame count. `extract_forces_dns.py` does this per frame and
+reports `frames_used.truncated_by_nonfinite`.
 
 Grid-scale-sink conventions (env flags on `nr_ref_job.sh` /
 `nr_nn_job.sh`): `NR_DEALIAS_JAC=1` = 2/3 mask on j32; `NR_HOULI=1` =
@@ -102,6 +158,7 @@ the mseas DNS above).
 | a-priori deliverables | `C:\Users\mouza\Downloads\training_new_results\` |
 | paper figures | `C:\Users\mouza\Downloads\Plots_for_paper*\` |
 | training field plots | `C:\Users\mouza\Downloads\training_fields\` |
+| new-DNS-case setup package (2026-08-07) | `C:\Users\mouza\Downloads\newcases_setup\` — approval doc + `FINDING_2026-08-07_left_boundary.md` + `cape_short_geometry_approval.png` + `left_boundary_evidence.png` + the measurement JSONs |
 
 ## Timing constants
 
@@ -110,6 +167,27 @@ the mseas DNS above).
 | FPC-const | 2.9724 | 2.5e-4 | 11,890 |
 | FPCape-const | 6.3027 | 1.25e-4 | 50,422 |
 | FPSub-sail_3900 | 9.3327 | 1.25e-4 | 74,662 |
+| **FPCape-const_short** (new 2026-08-07) | 6.3357 | 1.25e-4 | 50,686 |
+| **FPSub-sail_6000** (new 2026-08-07) | 9.3327 | 1.25e-4 | 74,661 |
+
+New members (launched 2026-08-07), `D` from their own coarse `chi_obs`:
+`FPCape-const_short` D = 2.6609876581600522 (area-preserving short/fat cape,
+`y_scale` 4 -> 2.666667, `x_scale` 1 -> 1.5; aspect 3.076 -> 1.371 is the only
+variable, nu unchanged); `FPSub-sail_6000` D = 3.9197 (same body as the 3900
+member, Re_D 6000 via `nu` = 4.1886667e-4, NOT via U). Horizons **T = 220.5**
+and **T = 310.0** -- 30.07 and 30.00 shedding periods above the manifest
+spin-up cutoff `t_usable_lo` = 30.0, which is the strictest floor in
+circulation (the family developed-flow floors are 18.0 cape / 7.65 sub, so
+>= 30 periods holds under either convention). Run as ONE unsegmented job each
+(`ibgpu.q` has `h_rt = s_rt = INFINITY`), so `times = arange(1,N+1)*0.45` is
+the single monotone axis every product inherits.
+
+**CAVEAT on `FPSub-sail_6000`'s inlet table (L010):** its `Re` column reads
+**3900**, because in this ensemble Re IS the inlet-U axis (`U = (2/3900) Re`)
+and U is deliberately held at 2. The physical Re_D = 6000 is carried by `nu`
+alone. `dataset_piff`'s conditioning `zeta = (Re(t)-3900)/1700` therefore
+reads 0 -- correct as a statement about the inflow, and exactly what makes
+this member OOD.
 
 `T_shed = D / (0.21 * qg.bc.inlet_velocity)`, D from the member's own
 coarse `chi_obs` — reproduces the three constants above exactly. Per

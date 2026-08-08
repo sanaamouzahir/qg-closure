@@ -223,6 +223,25 @@ def main():
         U_proj = pn['value'] * ratio
         S_direct = ab2_stability_index(pn['value'], dtn, nun, dxn)
         S_proj = ab2_stability_index(U_proj, dtn, nun, dxn)
+
+        # ---- put S on the SURVEY's scale before gating on the survey's 0.8 --
+        # My S does not reproduce the survey's absolute values under ANY |U|
+        # convention (sweep spread >= 1.76); only the ORDERING reproduces.  So
+        # the raw number below is NOT comparable to 0.8, and gating it against
+        # 0.8 is a category error -- on my scale FPCape-const scores 2.338 and
+        # would "fail" 0.8 despite a clean 120 t record.
+        #
+        # What IS convention-independent is the RATIO to the parent: S goes as
+        # |U|^4 / nu * dt^3, so S_new/S_parent depends only on the measured
+        # speed ratio and the nu/dt ratios, and the |U| convention cancels.
+        # Anchoring that ratio on the survey's own value for the parent puts
+        # the new case on the scale the 0.8 gate was written for.
+        S_par_mine = ab2_stability_index(
+            pd['value'], float(jp['numerics']['dt']),
+            float(jp['numerics']['nu']), float(jp['grid']['dx']))
+        ratio_to_parent = S_proj / S_par_mine
+        anchor = SURVEY_S.get(par)
+        S_survey_scale = (anchor * ratio_to_parent) if anchor else None
         proj[new] = dict(
             parent=par, window_hi=tw,
             U_new_early=pn['value'], U_parent_early=pp['value'],
@@ -230,7 +249,11 @@ def main():
             U_new_projected=U_proj,
             S_new_early_direct=S_direct, S_new_projected=S_proj,
             S_projected_at_half_dt=S_proj / 8.0,
-            gate=S_GATE, passes=bool(S_proj <= S_GATE),
+            S_parent_mine=S_par_mine, ratio_to_parent=ratio_to_parent,
+            survey_anchor_parent=anchor, S_survey_scale=S_survey_scale,
+            gate=S_GATE,
+            passes=bool(S_survey_scale is not None and S_survey_scale <= S_GATE),
+            passes_by_ordering=bool(S_proj < S_par_mine),
             speed_ratio_vs_parent=pn['value'] / pp['value'])
         print(f'\n[project] {new}  parent {par}  window t <= {tw}')
         print(f'  |U|_max new(early)      = {pn["value"]:.4f}  (t={pn["t"]:.2f})')
@@ -238,9 +261,16 @@ def main():
         print(f'  |U|_max parent(dev)     = {pd["value"]:.4f}  (t={pd["t"]:.2f})')
         print(f'  developed/early ratio   = {ratio:.4f}')
         print(f'  => |U|_max new(dev)     = {U_proj:.4f}')
-        print(f'  => S new(developed)     = {S_proj:.4f}   '
-              f'[gate {S_GATE}]  {"PASS" if S_proj <= S_GATE else "FAIL -> HALVE dt"}')
-        print(f'     S at half dt         = {S_proj / 8.0:.4f}')
+        print(f'  => S new(developed), MY scale = {S_proj:.4f}   '
+              f'(parent {par} on my scale = {S_par_mine:.4f}, '
+              f'ratio {ratio_to_parent:.4f})')
+        print(f'     ordering check: {"SAFER" if S_proj < S_par_mine else "WORSE"} '
+              f'than a parent with a clean 120 t record at the same dt/nu')
+        if S_survey_scale is not None:
+            verdict = 'PASS' if S_survey_scale <= S_GATE else 'FAIL -> HALVE dt'
+            print(f'  => S on the SURVEY scale     = {S_survey_scale:.4f}   '
+                  f'[gate {S_GATE}]  {verdict}')
+        print(f'     S at half dt (my scale) = {S_proj / 8.0:.4f}')
 
     out = dict(key=args.key, t_usable_lo=T_USABLE_LO, gate=S_GATE,
                survey_S=SURVEY_S, survey_died=SURVEY_DIED,
