@@ -38,7 +38,17 @@
 #   case scores above 0.8 its dt is HALVED here (and save_rate DOUBLED, to
 #   hold the stored cadence at 0.45 t) -- see DT_/SR_ below.
 #
-# NaN policy (scripts/sge/CLAUDE.md, L018).  Three layers:
+# NaN policy (scripts/sge/CLAUDE.md, L018).  Every scan uses --run-gate,
+# NOT the default mode.  Measured 2026-08-07: FPSub-sail_3900, an accepted
+# clean 120 t production member, FAILS the default scan on U_cyl/Re_cyl from
+# RECORD 0 -- they are cylinder diagnostics that never apply to a suboff
+# body.  A default-mode gate would build every cape product and no submarine
+# product, forever, for a reason unrelated to the solution.  --run-gate fails
+# on NaN that ONSETS after record 0 (plus any NaN in E/Z).  Validated against
+# the ledger: FPC-ramp onset record 34380 -> t = 85.95 and FPCape-ramp onset
+# record 48825 -> t = 61.03, both reproducing their recorded death times.
+#
+# Three layers:
 #   1. LIVE guard job polls scalars.npz with scan_nans.py and qdel's the
 #      solver within one poll period of the onset.  A qdel'd solver never
 #      reaches its np.save, so no raw NaN frames are written at all.
@@ -107,28 +117,22 @@ source $QG_ROOT/qg-env/bin/activate
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 S=$N/$M/scalars.npz
 POLLS=0
-# hard cap: an Eqw sim keeps qstat -j returning 0 forever, which would pin an
-# all.q slot for the life of the cluster.  2016 x 300 s = 7 days > any run here.
 while qstat -j $JS >/dev/null 2>&1; do
     POLLS=\$((POLLS+1))
-    [ \$POLLS -gt 2016 ] && { echo "[NAN-GUARD] poll cap hit, standing down"; break; }
+    [ \$POLLS -gt 2016 ] && { echo "[NAN-GUARD] poll cap hit"; break; }
     sleep 300
     [ -f "\$S" ] || continue
-    python $B/scan_nans.py "\$S" >/dev/null 2>&1
+    python $B/scan_nans.py --run-gate "\$S" >/dev/null 2>&1
     if [ \$? -eq 2 ]; then
-        echo "[NAN-GUARD] non-finite scalars in \$S at \$(date -u +%FT%TZ) -- qdel $JS"
+        echo "[NAN-GUARD] non-finite in \$S at \$(date -u +%FT%TZ) -- qdel $JS"
         qdel $JS
-        { echo "To: sanaamz\@mit.edu";
-          echo "Subject: [QG][MONITOR][sgs] NaN-KILL: new DNS member $M (job $JS)";
-          echo; echo "The NaN guard killed $M the moment its scalar record went";
-          echo "non-finite. No product was built. run dir: $N/$M";
-          echo "This is the AB2 imaginary-axis mechanism if it is the usual one:";
-          echo "re-check S and halve dt before any resubmission."; } \
-          > $P/\$(date +%Y%m%dT%H%M%S)_nankill_${M}.mail
+        { echo "To: sanaamz@mit.edu";
+          echo "Subject: [QG][MONITOR][sgs] NaN-KILL: $M (job $JS)";
+          echo; echo "run dir: $N/$M"; } > $P/nankill_${M}_\$\$.mail
         exit 2
     fi
 done
-echo "[NAN-GUARD] $M: sim left the queue, guard standing down"
+echo "[NAN-GUARD] $M: sim left the queue, standing down"
 JEOF
 )
 
@@ -140,7 +144,7 @@ JEOF
 #\$ -cwd
 source $QG_ROOT/qg-env/bin/activate
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-python $B/scan_nans.py $N/$M/scalars.npz > $N/$M/NAN_STATUS.txt 2>&1
+python $B/scan_nans.py --run-gate $N/$M/scalars.npz > $N/$M/NAN_STATUS.txt 2>&1
 RC=\$?
 echo "exit \$RC" >> $N/$M/NAN_STATUS.txt
 cat $N/$M/NAN_STATUS.txt
@@ -159,7 +163,7 @@ JEOF
 #\$ -S /bin/bash
 #\$ -cwd
 source $QG_ROOT/qg-env-piff/bin/activate
-python $B/scan_nans.py $N/$M/scalars.npz >/dev/null 2>&1 \
+python $B/scan_nans.py --run-gate $N/$M/scalars.npz >/dev/null 2>&1 \
   || { echo "[gate] $M: scalars not NaN-clean -- skipping rerender"; exit 0; }
 cd $B && python rerender_videos.py outputs/SGS_closure_ensemble_noreflection/$M --name DNS
 JEOF
@@ -174,7 +178,7 @@ JEOF
 #\$ -cwd
 source $QG_ROOT/qg-env/bin/activate
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-python $B/scan_nans.py $N/$M/scalars.npz >/dev/null 2>&1 \
+python $B/scan_nans.py --run-gate $N/$M/scalars.npz >/dev/null 2>&1 \
   || { echo "[gate] $M: scalars not NaN-clean -- NO product built"; exit 0; }
 exec bash $SGE/refilter_fleet_job.sh $N/$M --commit $COMMIT
 JEOF
@@ -187,7 +191,7 @@ JEOF
 #\$ -cwd
 source $QG_ROOT/qg-env/bin/activate
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4
-python $B/scan_nans.py $N/$M/scalars.npz >/dev/null 2>&1 \
+python $B/scan_nans.py --run-gate $N/$M/scalars.npz >/dev/null 2>&1 \
   || { echo "[gate] $M: scalars not NaN-clean -- no manifest, no LANDED mail"; exit 0; }
 cd $ML && python nr_make_manifest.py $N/$M --scale 8 --variant specg_jac32_dl15
 RC=\$?
