@@ -105,15 +105,32 @@ def leg_from_lockstep(path, eta, D, U_of):
     Its `I_u_fine` twin column is NOT read: that is the rig's re-integrated
     fine twin, which separates from the recorded trajectory on the Lyapunov
     clock and is not this member's DNS.
+
+    READ THE RIG'S OWN LABEL.  The column is named
+    `UNPHYSICAL_I_u_coarse_chi` BY THE RIG, and the prefix is earned: this
+    arm injects the Brinkman commutator as part of its closure instead of
+    being penalised against chi_obs_bar the way the `LES` and `SMAG`
+    reference arms are.  Its body integral therefore tracks the FILTERED
+    TRUTH's (~0.166 on FPC-const) rather than a penalised coarse arm's
+    (~0.0027) -- roughly 60-80x apart, and the larger of the two is exactly
+    the filtered-truth object Sanaa ruled out looking at.  So the series is
+    READ and RECORDED with that ratio measured, and the caller is told
+    `same_object_as_penalised_arms=False`; whether it may share a C_D axis
+    is not this function's call to make silently.
     """
     rows = list(csv.DictReader(open(path)))
     if not rows:
         return None, {'why': 'empty lockstep forces.csv'}
-    cols = rows[0].keys()
-    ku = next((k for k in cols if 'coarse_chi' in k and k.endswith('_u')), None)
+    cols = list(rows[0].keys())
+    ku = next((k for k in cols if 'coarse_chi' in k and '_I_u' in k), None)
     if ku is None:
-        return None, {'why': 'no coarse_chi column', 'columns': list(cols)}
-    kv = ku[:-2] + '_v'
+        ku = next((k for k in cols if 'coarse_chi' in k and '_u' in k), None)
+    if ku is None:
+        return None, {'why': 'no coarse_chi column', 'columns': cols}
+    kv = ku.replace('_I_u', '_I_v') if '_I_u' in ku else ku.replace('_u', '_v')
+    if kv not in cols:
+        return None, {'why': 'no matching v column', 'u_column': ku,
+                      'columns': cols}
     t = np.array([float(r['t']) for r in rows])
     Iu = np.array([float(r[ku]) for r in rows])
     Iv = np.array([float(r[kv]) for r in rows])
@@ -124,8 +141,50 @@ def leg_from_lockstep(path, eta, D, U_of):
             dict(source=str(path), coarse_chi_column=ku, eta=eta,
                  n_samples=int(t.size), t0=float(t[0]), t1=float(t[-1]),
                  dt_record=float(np.median(np.diff(t))),
-                 chi='coarse chi_obs_bar (Sanaa 2026-08-10: LES-CNN gets '
-                     'the coarse Brinkman)'))
+                 median_abs_Iu=float(np.median(np.abs(Iu))),
+                 rig_label_unphysical=bool('UNPHYSICAL' in ku),
+                 chi='coarse chi_obs_bar'))
+
+
+def leg_from_dns_scalars(path, D, U_of):
+    """DNS leg at the FINE SOLVER'S OWN in-loop cadence.
+
+    `scalars.npz` is written by the DNS run itself every `scalar_rate` steps
+    -- ~1200 samples per shedding period against the ~11 the stored FIELD
+    record supports.  Only its DIMENSIONAL `Fx`/`Fy` are read.  Its
+    `Cd_inst`/`Cl_inst` are NOT read and never will be: those normalise by
+    `qg.diag.length`, which is not the body D on the cape (1.0 against
+    2.6471) or the submarine (1.2566 against 3.9197).  The normalisation
+    applied here is this module's own, identical to every other leg
+    (L002: the fitted constant defines the units of whatever inverts it).
+
+    The record carries F = I/eta only -- no dI/dt term.  That term was
+    MEASURED on the field-derived DNS leg of these same members at
+    4.9e-5 to 1.3e-4 of term 1, so dropping it is below every other error
+    here; it is stated rather than assumed, and the value travels out.
+    """
+    z = np.load(path, allow_pickle=True)
+    meta = json.loads(str(z['meta']))
+    t = np.asarray(z['t'], np.float64).ravel()
+    Fx = np.asarray(z['Fx'], np.float64).reshape(t.size, -1)[:, 0]
+    Fy = np.asarray(z['Fy'], np.float64).reshape(t.size, -1)[:, 0]
+    U = np.array([U_of(tt) for tt in t])
+    den = U * U * D
+    Uin = np.asarray(z['U_inlet'], np.float64).reshape(t.size, -1)[:, 0]
+    return (dict(t=t, Cd=2.0 * Fx / den, Cl=2.0 * Fy / den, U=U,
+                 Fx=Fx, Fy=Fy),
+            dict(source=str(path), eta=meta.get('eta'),
+                 chi='FINE chi as the solver applied it (in-loop recorder)',
+                 n_samples=int(t.size), t0=float(t[0]), t1=float(t[-1]),
+                 dt_record=float(np.median(np.diff(t))),
+                 force_formula=meta.get('force'),
+                 term2_omitted=True,
+                 term2_over_term1_measured_on_field_leg='4.9e-5 .. 1.3e-4',
+                 solver_length_NOT_used=meta.get('length'),
+                 D_used=D,
+                 U_table_vs_recorded_U_inlet_max_abs=float(
+                     np.abs(U - Uin).max()),
+                 normalisation='THIS module: C = 2F/(rho U(t)^2 D), rho=1'))
 
 
 def reproduction_check(orig_dir, dense_dir):
@@ -178,7 +237,12 @@ def main():
     ap.add_argument('--lockstep-forces', default=None,
                     help='LES-CNN lockstep forces.csv (coarse-chi column)')
     ap.add_argument('--dns-forces', default=None,
-                    help='forces_dns_<member>.npz from extract_forces_dns.py')
+                    help='forces_dns_<member>.npz from extract_forces_dns.py '
+                         '(the fine FIELD leg -- cross-check)')
+    ap.add_argument('--dns-scalars', default=None,
+                    help="the member's scalars.npz -- the fine solver's own "
+                         'in-loop force recorder, ~100x denser. DIMENSIONAL '
+                         'Fx/Fy only; its Cd_inst is never read.')
     ap.add_argument('--t-shed', type=float, default=None)
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
@@ -232,21 +296,54 @@ def main():
                 data[f'LES-CNN_{k}'] = v
         rec['legs']['LES-CNN'] = lrec
 
+    # ---- the DNS leg ----------------------------------------------------
+    # Two producers exist and BOTH are used: the stored fine FIELD record
+    # (validated end to end, but only ~11-21 samples per shedding period)
+    # and the solver's own in-loop recorder (~1200 per period).  The dense
+    # one is drawn; the field one is the cross-check that licenses it, and
+    # the agreement between two independent producers is measured here
+    # rather than inherited (L008).
+    field_leg = None
     if a.dns_forces and Path(a.dns_forces).exists():
         zf = np.load(a.dns_forces, allow_pickle=True)
-        for k in ('t', 'Cd', 'Cl', 'U', 'Fx', 'Fy'):
-            key = f'DNSfield_{k}'
-            if key in zf.files:
-                data[f'DNS_{k}'] = np.asarray(zf[key], np.float64)
+        field_leg = {k: np.asarray(zf[f'DNSfield_{k}'], np.float64)
+                     for k in ('t', 'Cd', 'Cl') if f'DNSfield_{k}' in zf.files}
         rf = json.load(open(str(a.dns_forces).replace('.npz', '.json')))
-        rec['legs']['DNS'] = {
+        rec['DNS_field_leg'] = {
             'source': a.dns_forces, 'eta': rf.get('eta'),
-            'eta_provenance': rf.get('eta_provenance'),
             'chi': rf.get('chi_source'),
             'validated_vs_solver_inloop': rf.get('V_vs_solver_inloop_record'),
-            'n_samples': int(data['DNS_t'].size),
-            'dt_record': float(np.median(np.diff(data['DNS_t']))),
-            't0': float(data['DNS_t'][0]), 't1': float(data['DNS_t'][-1])}
+            'n_samples': int(field_leg['t'].size),
+            'dt_record': float(np.median(np.diff(field_leg['t']))),
+            'role': ('cross-check only; the DRAWN DNS leg is the in-loop '
+                     'record, which is ~100x denser')}
+
+    if a.dns_scalars and Path(a.dns_scalars).exists():
+        leg, lrec = leg_from_dns_scalars(Path(a.dns_scalars), D, U_of)
+        for k, v in leg.items():
+            data[f'DNS_{k}'] = v
+        if field_leg:
+            lo = max(leg['t'][0], field_leg['t'][0])
+            hi = min(leg['t'][-1], field_leg['t'][-1])
+            mf = (field_leg['t'] >= lo) & (field_leg['t'] <= hi)
+            ip = np.interp(field_leg['t'][mf], leg['t'], leg['Cd'])
+            ref = field_leg['Cd'][mf]
+            lrec['vs_field_leg'] = {
+                'n_compared': int(mf.sum()),
+                'mean_ratio_inloop_over_field': float(
+                    ip.mean() / ref.mean()) if ref.mean() else None,
+                'corr': float(np.corrcoef(ip, ref)[0, 1]),
+                'rel_L2': float(np.linalg.norm(ip - ref)
+                                / max(np.linalg.norm(ref), 1e-300)),
+                'note': ('two independent producers of the same quantity: '
+                         'the in-loop recorder from the live state and the '
+                         'stored fine field. They must agree.')}
+        rec['legs']['DNS'] = lrec
+    elif field_leg:
+        for k, v in field_leg.items():
+            data[f'DNS_{k}'] = v
+        rec['legs']['DNS'] = dict(rec.pop('DNS_field_leg'),
+                                  role='DRAWN (no in-loop record available)')
 
     # cadence gate, per leg, against the ruled T_shed
     if a.t_shed:
@@ -261,24 +358,81 @@ def main():
     bad = [k for k, v in data.items() if not np.isfinite(v).all()]
     rec['nonfinite_arrays'] = bad
 
+    # ---- COMMON WINDOW (L001: one population for every leg) -------------
+    # The DNS record spans the whole trajectory (t from 0.27 on FPC-const)
+    # while an arm covers only its own rollout window. Comparing a mean over
+    # the full DNS record with a mean over the arm window compares two
+    # populations, so every scalar below is computed on the INTERSECTION of
+    # the coarse arms' windows and stated with it.
+    arm_toks = [t for t in ('LES', 'SMAG') if f'{t}_t' in data]
+    if arm_toks:
+        w0 = max(float(data[f'{t}_t'][0]) for t in arm_toks)
+        w1 = min(float(data[f'{t}_t'][-1]) for t in arm_toks)
+    else:
+        w0, w1 = -np.inf, np.inf
+    rec['common_window'] = [w0, w1]
+    rec['common_window_periods'] = ((w1 - w0) / a.t_shed) if a.t_shed else None
+    rec['population'] = ('every scalar below is on the COMMON WINDOW '
+                         f'[{w0:.4f}, {w1:.4f}] -- the intersection of the '
+                         'coarse arms\' rollout windows; the DNS record is '
+                         'longer and is restricted to it')
+
     for tok in rec['legs']:
         kc = f'{tok}_Cd'
         if kc in data:
-            cd, cl = data[kc], data[f'{tok}_Cl']
+            m = (data[f'{tok}_t'] >= w0) & (data[f'{tok}_t'] <= w1)
+            if m.sum() < 2:
+                rec['legs'][tok]['why_no_stats'] = 'no overlap with window'
+                continue
+            cd, cl = data[kc][m], data[f'{tok}_Cl'][m]
             rec['legs'][tok].update(
+                n_in_window=int(m.sum()),
                 Cd_mean=float(cd.mean()), Cd_rms_fluct=float(cd.std()),
                 Cl_mean=float(cl.mean()), Cl_rms_fluct=float(cl.std()))
 
-    if 'DNS' in rec['legs'] and 'Cd_mean' in rec['legs']['DNS']:
+    # ---- IS THE LES-CNN LEG THE SAME OBJECT AS THE PENALISED ARMS? ------
+    # Measured, not assumed, and it decides whether it may share the axis.
+    ln = rec['legs'].get('LES-CNN')
+    if ln and 'median_abs_Iu' in ln and 'LES_Iu' in data:
+        ref = float(np.median(np.abs(data['LES_Iu'])))
+        r = ln['median_abs_Iu'] / max(ref, 1e-300)
+        ln['median_abs_Iu_over_LES_arm'] = r
+        ln['same_object_as_penalised_arms'] = bool(0.2 < r < 5.0)
+        ln['comparability_note'] = (
+            'PASS: within a factor 5 of the penalised coarse arms, so the '
+            'same coarse-Brinkman object and it shares the C_D axis.'
+            if ln['same_object_as_penalised_arms'] else
+            f'BLOCKED: its coarse-chi body integral is {r:.1f}x the '
+            'penalised coarse arms\'. This arm injects the Brinkman '
+            'commutator as its closure rather than being penalised against '
+            'chi_obs_bar, so its body integral tracks the FILTERED TRUTH -- '
+            'the very object the 2026-08-10 ruling excludes. It is recorded '
+            'and NOT drawn on the C_D axis; drawing it there would put '
+            'three definitions under one name.')
+        rec['LES-CNN_on_Cd_axis'] = ln['same_object_as_penalised_arms']
+
+    # Ratios are formed ONLY between legs that are the same object -- a
+    # drag from each arm's own Brinkman. A blocked leg's ratio is evidence
+    # for the block and lives on that leg's record with the note attached;
+    # it is kept OUT of these dicts, where a bare number could be quoted as
+    # though the two legs measured the same thing (which is precisely how
+    # "the coarse arm is 128x the DNS" came to be believed).
+    def _ok(tok, r):
+        return ('Cd_mean' in r
+                and r.get('same_object_as_penalised_arms', True) is not False)
+
+    if 'Cd_mean' in rec['legs'].get('DNS', {}):
         b = rec['legs']['DNS']['Cd_mean']
-        rec['Cd_mean_over_DNS'] = {
-            tok: (r['Cd_mean'] / b) for tok, r in rec['legs'].items()
-            if 'Cd_mean' in r and b}
-    if 'LES' in rec['legs'] and 'Cd_mean' in rec['legs'].get('LES', {}):
+        rec['Cd_mean_over_DNS'] = {t: r['Cd_mean'] / b
+                                   for t, r in rec['legs'].items()
+                                   if _ok(t, r) and b}
+    if 'Cd_mean' in rec['legs'].get('LES', {}):
         b = rec['legs']['LES']['Cd_mean']
-        rec['Cd_mean_over_coarse_houli_LES'] = {
-            tok: (r['Cd_mean'] / b) for tok, r in rec['legs'].items()
-            if 'Cd_mean' in r and b}
+        rec['Cd_mean_over_coarse_houli_LES'] = {t: r['Cd_mean'] / b
+                                                for t, r in rec['legs'].items()
+                                                if _ok(t, r) and b}
+    rec['ratios_excluded'] = {t: r.get('comparability_note')
+                              for t, r in rec['legs'].items() if not _ok(t, r)}
 
     np.savez_compressed(out / f'cdcl_{member.name}.npz', **data)
     (out / f'cdcl_{member.name}.json').write_text(

@@ -48,6 +48,35 @@ import arm_palette as P                                         # noqa: E402
 # draw order: reference first so the arms sit on top of it
 ORDER = ('DNS', 'LES', 'SMAG', 'LES-CNN')
 
+# SECONDARY-CUE OVERRIDE FOR `DNS` ON THIS CANVAS, and it is the palette
+# file's own instruction rather than a preference of this module.
+# arm_palette.py assigns `DNS` blue-DASHED and states, in terms:
+#
+#     "`DNS` is not in her list because it never shares a canvas with the
+#      three model arms ... If a future figure ever puts `DNS` beside the
+#      model arms, they must be re-checked."
+#
+# This figure is exactly that figure -- Sanaa's 2026-08-10 ruling makes DNS
+# the reference leg ON the arm axis.  Two problems then need fixing, and
+# both are fixed HERE, in the consumer, so the shared palette module is not
+# altered under another figure's feet:
+#   1. `DNS` and `LES` were the one same-dash pair (both '--', lw 2.0 vs
+#      1.7) -- the exact failure mode the palette's secondary-cue rule
+#      exists to prevent.
+#   2. the palette records `SMAG`/`DNS` at deltaE 14.0 under protanomaly and
+#      `LES-CNN`/`DNS` at 11.7 under tritanomaly, its two sub-15 pairs, and
+#      it flags both as never having shared a canvas. They do now.
+# The fix applies the palette's OWN convention rather than inventing one:
+# there, the REFERENCE leg is the only heavy line (`fDNS` at lw 3.0) and
+# every model arm is thin.  `fDNS` is absent from this canvas by the same
+# ruling, so `DNS` takes that role and its cue -- heavy and solid.  The
+# canvas is then LES dashed, SMAG dash-dot, LES-CNN thin solid, DNS heavy
+# solid: every pair differs in weight or dash as well as hue, and at ~1200
+# samples per shedding period the reference reads as a smooth line instead
+# of the chain of segments a dash pattern degenerates into at that density.
+# Colour and the no-marker law are untouched.
+DNS_OVERRIDE = {'ls': '-', 'lw': 2.4}
+
 MEMBERS = ('FPC-const', 'FPCape-const', 'FPSub-sail_3900',
            'FPC-telS-A', 'FPCape-const_short', 'FPSub-sail_6000')
 
@@ -60,10 +89,20 @@ def load(member, stage):
 
 
 def _legs(z, rec):
-    """(token, t, Cd, Cl) for every leg present, in draw order."""
+    """(token, t, Cd, Cl) for every leg CLEARED for this axis, in draw order.
+
+    A leg is cleared only if it is the same object as the others: a drag
+    coefficient formed from its own Brinkman.  The extractor MEASURES that
+    for the LES-CNN leg (its coarse-chi body integral against the penalised
+    coarse arms') and records the verdict; a leg it blocks is skipped here
+    rather than drawn under a name it does not have.  Three definitions
+    under one token is the one failure this figure exists to avoid.
+    """
     out = []
     for tok in ORDER:
         if '%s_Cd' % tok not in z.files:
+            continue
+        if tok == 'LES-CNN' and rec.get('LES-CNN_on_Cd_axis') is False:
             continue
         out.append((tok, np.asarray(z['%s_t' % tok], float),
                     np.asarray(z['%s_Cd' % tok], float),
@@ -87,7 +126,9 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1):
         if m.sum() < 2:
             continue
         x = (t[m] - t0) / Ts
-        st = P.style(tok)
+        st = dict(P.style(tok))
+        if tok == 'DNS':
+            st.update(DNS_OVERRIDE)
         for ax, y in ((ax_cd, Cd[m]), (ax_cl, Cl[m])):
             ax.plot(x, y, color=st['color'], ls=st['ls'], lw=st['lw'],
                     marker='none', label=(tok if ax is ax_cd else None),
@@ -97,8 +138,40 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1):
     ax_cl.set_xlabel(r'$(t-t_0)/T_{s}$')
     for ax in (ax_cd, ax_cl):
         ax.grid(alpha=0.22)
-        ax.set_xlim((t0 - t0) / Ts, (t1 - t0) / Ts)
+        ax.set_xlim(0.0, (t1 - t0) / Ts)
     ax_cl.axhline(0.0, color='#888888', lw=0.8, zorder=0)
+    _yscale(ax_cd, legs, 2, Ts, t0, t1)
+    _yscale(ax_cl, legs, 3, Ts, t0, t1)
+
+
+def _yscale(ax, legs, which, Ts, t0, t1):
+    """Y limits set by the SETTLED record, with the restart transient left
+    visible and allowed to run off the top.
+
+    An arm restarts from the filtered-truth frame with its body not yet
+    penalised.  Row 0 of the force record is that frame and the extractor
+    drops it (measured at 72-123x the record median), but the Brinkman
+    relaxation still takes a few hundred steps to settle, so the first few
+    samples are a genuine transient of the arm -- part of the solution, not
+    an artifact, and NOT removed.  They are simply not allowed to set the
+    scale: at 1 sample in 1900 they would otherwise squash 20 shedding
+    periods into the lower third of the axis, which is the unreadable form
+    this figure exists to fix.  Limits come from t >= t0 + 1 T_shed, the
+    campaign's own transient allowance (nr_ref_run's t0_stats), and the
+    transient is drawn and clipped rather than hidden.
+    """
+    lo, hi = np.inf, -np.inf
+    for _tok, t, Cd, Cl in legs:
+        y = Cd if which == 2 else Cl
+        m = (t >= t0 + Ts) & (t <= t1)
+        if m.sum() < 2:
+            continue
+        lo = min(lo, float(y[m].min()))
+        hi = max(hi, float(y[m].max()))
+    if not np.isfinite(lo) or hi <= lo:
+        return
+    pad = 0.08 * (hi - lo)
+    ax.set_ylim(lo - pad, hi + pad)
 
 
 def member_figure(member, stage, out):
@@ -149,7 +222,9 @@ def panel_figure(members, stage, out, which='Cd'):
             if m.sum() < 2:
                 continue
             y = (Cd if which == 'Cd' else Cl)[m]
-            st = P.style(tok)
+            st = dict(P.style(tok))
+            if tok == 'DNS':
+                st.update(DNS_OVERRIDE)
             ln, = b.plot((t[m] - t0) / Ts, y, color=st['color'], ls=st['ls'],
                          lw=st['lw'], marker='none')
             handles.setdefault(tok, ln)
@@ -159,6 +234,7 @@ def panel_figure(members, stage, out, which='Cd'):
         b.set_xlabel(r'$(t-t_0)/T_{s}$')
         if which == 'Cl':
             b.axhline(0.0, color='#888888', lw=0.8, zorder=0)
+        _yscale(b, legs, 2 if which == 'Cd' else 3, Ts, t0, t1)
     fig.legend([handles[k] for k in ORDER if k in handles],
                [k for k in ORDER if k in handles],
                loc='upper center', ncol=4, frameon=False, fontsize=10)
