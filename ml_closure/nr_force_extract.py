@@ -399,6 +399,7 @@ def main():
     from omegaconf import OmegaConf
     L = float(OmegaConf.load(member / 'config.yaml').qg.grid.Lx)
     _valid, xc, D = valid_mask_from_chi(chi, chi_sp, L)
+    dA = (L / chi.shape[-1]) ** 2      # cell area, for the fields-free gate
     t_tab, U_tab = load_inlet_table(member)
 
     def U_of(tt):
