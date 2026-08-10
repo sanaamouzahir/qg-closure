@@ -77,6 +77,19 @@ ORDER = ('DNS', 'LES', 'SMAG', 'LES-CNN')
 # Colour and the no-marker law are untouched.
 DNS_OVERRIDE = {'ls': '-', 'lw': 2.4}
 
+# Y-LIMIT PERCENTILES, and the reason they are percentiles rather than the
+# data range.  On the telegraph member the inflow SWITCHES, and every leg --
+# DNS included, where no finite difference is taken at all -- shows a force
+# impulse at each switch: 12 samples of 58526 on the DNS record reach
+# |C_D| ~ 1.4e3 against a median of 1.8.  Those are real (an impulsive
+# change of inflow past a penalised body is a real impulsive force), they
+# are DRAWN, and they are not allowed to set the axis: min/max limits put
+# 26 shedding periods of signal on a 3000-wide axis, which showed as a flat
+# line.  The limits come from percentiles over every drawn leg and the
+# number of samples left off-scale is RECORDED per panel, so a reader is
+# told what the axis excludes instead of having to notice it.
+PCT_LO, PCT_HI = 0.1, 99.9
+
 MEMBERS = ('FPC-const', 'FPCape-const', 'FPSub-sail_3900',
            'FPC-telS-A', 'FPCape-const_short', 'FPSub-sail_6000')
 
@@ -140,11 +153,13 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1):
         ax.grid(alpha=0.22)
         ax.set_xlim(0.0, (t1 - t0) / Ts)
     ax_cl.axhline(0.0, color='#888888', lw=0.8, zorder=0)
-    _yscale(ax_cd, legs, 2, Ts, t0, t1)
-    _yscale(ax_cl, legs, 3, Ts, t0, t1)
+    rc = {'Cd': {}, 'Cl': {}}
+    _yscale(ax_cd, legs, 2, Ts, t0, t1, rc['Cd'])
+    _yscale(ax_cl, legs, 3, Ts, t0, t1, rc['Cl'])
+    return rc
 
 
-def _yscale(ax, legs, which, Ts, t0, t1):
+def _yscale(ax, legs, which, Ts, t0, t1, record=None):
     """Y limits set by the SETTLED record, with the restart transient left
     visible and allowed to run off the top.
 
@@ -160,18 +175,30 @@ def _yscale(ax, legs, which, Ts, t0, t1):
     campaign's own transient allowance (nr_ref_run's t0_stats), and the
     transient is drawn and clipped rather than hidden.
     """
-    lo, hi = np.inf, -np.inf
+    vals = []
     for _tok, t, Cd, Cl in legs:
         y = Cd if which == 2 else Cl
         m = (t >= t0 + Ts) & (t <= t1)
-        if m.sum() < 2:
-            continue
-        lo = min(lo, float(y[m].min()))
-        hi = max(hi, float(y[m].max()))
+        if m.sum() >= 2:
+            vals.append(y[m])
+    if not vals:
+        return
+    allv = np.concatenate(vals)
+    lo, hi = np.percentile(allv, [PCT_LO, PCT_HI])
     if not np.isfinite(lo) or hi <= lo:
         return
     pad = 0.08 * (hi - lo)
-    ax.set_ylim(lo - pad, hi + pad)
+    lo, hi = lo - pad, hi + pad
+    ax.set_ylim(lo, hi)
+    if record is not None:
+        n_out = int(((allv < lo) | (allv > hi)).sum())
+        record.update(y_limits=[float(lo), float(hi)],
+                      y_limits_from=('percentiles %g-%g of every drawn leg '
+                                     'over t >= t0 + 1 T_shed' % (PCT_LO,
+                                                                 PCT_HI)),
+                      n_samples_off_scale=n_out,
+                      n_samples_drawn=int(allv.size),
+                      data_absmax=float(np.abs(allv).max()))
 
 
 def member_figure(member, stage, out):
@@ -181,7 +208,7 @@ def member_figure(member, stage, out):
     Ts = float(rec['T_shed'])
     t0, t1 = _window(legs)
     fig, ax = plt.subplots(2, 1, figsize=(11.0, 6.4), sharex=True)
-    _draw(ax[0], ax[1], legs, Ts, t0, t1)
+    axis_rec = _draw(ax[0], ax[1], legs, Ts, t0, t1)
     ax[0].legend(fontsize=9, ncol=len(legs), frameon=False)
     fig.tight_layout()
     p = os.path.join(out, 'F1_CdCl_%s.png' % member)
@@ -199,7 +226,7 @@ def member_figure(member, stage, out):
             drawn_as='line (colour and dash only; never a marker)')
     return {'member': member, 'png': p, 'T_shed': Ts,
             'window': [t0, t1], 'window_periods': (t1 - t0) / Ts,
-            'legs': rows}
+            'axes': axis_rec, 'legs': rows}
 
 
 def panel_figure(members, stage, out, which='Cd'):

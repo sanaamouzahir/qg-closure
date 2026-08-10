@@ -1,0 +1,226 @@
+{
+ "member": "FPC-telS-A",
+ "D": 1.24840877940353,
+ "xc": 12.550136990903122,
+ "L": 25.132741228718345,
+ "T_shed": 2.815435513740509,
+ "ruling_2026_08_10": "EACH ARM USES ITS OWN BRINKMAN. Reference legs are DNS (fine grid, fine chi, fine eta) and the coarse Hou-Li arm. NO ratio is formed against the filtered truth body integral and none is recorded.",
+ "normalisation": "C = 2F/(rho U(t)^2 D), rho=1, D from the coarse chi_obs (same on every leg), U(t) INSTANTANEOUS from the member inlet table on every leg",
+ "legs": {
+  "LES": {
+   "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-telS-A/NR_ref_none_houli_26p_dense/forces.csv",
+   "eta": 0.00015625,
+   "n_samples": 2342,
+   "dt_record": 0.03125,
+   "t0": 44.581250000000004,
+   "t1": 117.73750000000001,
+   "restart_ic_excess_over_median": 123.37790078846503,
+   "restart_ic_dropped": true,
+   "restart_ic_gate": 10.0,
+   "restart_ic_dropped_before_dIdt": true,
+   "term2_over_term1": 0.00011705214703290894,
+   "accumulator_meta": {
+    "definition": "I_u = SUM chi_obs_bar*(u_rot+U_inf)*dA, I_v = SUM chi_obs_bar*v_rot*dA; F = I/eta + dI/dt; C = 2F/(rho U(t)^2 D), rho = 1",
+    "chi": "the arm OWN coarse chi_obs_bar (its own Brinkman weight)",
+    "eta": 0.00015625,
+    "penalty_effective": 1.25,
+    "dt_effective": 0.000125,
+    "dA": 0.009638285547938826,
+    "force_every_steps": 250,
+    "velocity_convention": "u,v ROTATIONAL (puv from psi); total streamwise u = u_rot + U_inf, applied here",
+    "population": "full frame with the chi_obs_bar weight -- a body integral has no other population; the rig valid mask EXCLUDES the body by construction",
+    "code": "ml_closure/nr_force_acc.py"
+   },
+   "samples_per_T_shed": 90.0939364396963,
+   "resolves_CL": true,
+   "resolves_CD": true,
+   "n_in_window": 2342,
+   "Cd_mean": 2.4270961314001114,
+   "Cd_rms_fluct": 11.950388898086839,
+   "Cl_mean": -0.27547476026264484,
+   "Cl_rms_fluct": 2.1674634603786886
+  },
+  "SMAG": {
+   "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-telS-A/NR_ref_smag_cs0.15_houli_26p_dense/forces.csv",
+   "eta": 0.00015625,
+   "n_samples": 2342,
+   "dt_record": 0.03125,
+   "t0": 44.581250000000004,
+   "t1": 117.73750000000001,
+   "restart_ic_excess_over_median": 121.93358699774718,
+   "restart_ic_dropped": true,
+   "restart_ic_gate": 10.0,
+   "restart_ic_dropped_before_dIdt": true,
+   "term2_over_term1": 0.00012553741615781947,
+   "accumulator_meta": {
+    "definition": "I_u = SUM chi_obs_bar*(u_rot+U_inf)*dA, I_v = SUM chi_obs_bar*v_rot*dA; F = I/eta + dI/dt; C = 2F/(rho U(t)^2 D), rho = 1",
+    "chi": "the arm OWN coarse chi_obs_bar (its own Brinkman weight)",
+    "eta": 0.00015625,
+    "penalty_effective": 1.25,
+    "dt_effective": 0.000125,
+    "dA": 0.009638285547938826,
+    "force_every_steps": 250,
+    "velocity_convention": "u,v ROTATIONAL (puv from psi); total streamwise u = u_rot + U_inf, applied here",
+    "population": "full frame with the chi_obs_bar weight -- a body integral has no other population; the rig valid mask EXCLUDES the body by construction",
+    "code": "ml_closure/nr_force_acc.py"
+   },
+   "samples_per_T_shed": 90.0939364396963,
+   "resolves_CL": true,
+   "resolves_CD": true,
+   "n_in_window": 2342,
+   "Cd_mean": 2.384558528720696,
+   "Cd_rms_fluct": 11.947546912880671,
+   "Cl_mean": -0.05964864053874897,
+   "Cl_rms_fluct": 1.8706588869272514
+  },
+  "LES-CNN": {
+   "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-sgs-closure/ml_closure/fp_stage/telS_nn/forces.csv",
+   "coarse_chi_column": "UNPHYSICAL_I_u_coarse_chi",
+   "eta": 0.00015625,
+   "n_samples": 5631,
+   "t0": 47.375125000000004,
+   "t1": 117.750125,
+   "dt_record": 0.012500000000002842,
+   "median_abs_Iu": 0.22593767945419194,
+   "rig_label_unphysical": true,
+   "chi": "coarse chi_obs_bar",
+   "samples_per_T_shed": 225.2348410991895,
+   "resolves_CL": true,
+   "resolves_CD": true,
+   "n_in_window": 5629,
+   "Cd_mean": 428.298351836843,
+   "Cd_rms_fluct": 247.11274620037298,
+   "Cl_mean": -31.63684517025205,
+   "Cl_rms_fluct": 115.64423971203426,
+   "median_abs_Iu_over_LES_arm": 121.54066574797089,
+   "same_object_as_penalised_arms": false,
+   "comparability_note": "BLOCKED: its coarse-chi body integral is 121.5x the penalised coarse arms'. This arm injects the Brinkman commutator as its closure rather than being penalised against chi_obs_bar, so its body integral tracks the FILTERED TRUTH -- the very object the 2026-08-10 ruling excludes. It is recorded and NOT drawn on the C_D axis; drawing it there would put three definitions under one name."
+  },
+  "DNS": {
+   "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-telS-A/scalars.npz",
+   "eta": 0.00015625,
+   "chi": "FINE chi as the solver applied it (in-loop recorder)",
+   "n_samples": 96000,
+   "t0": 0.0,
+   "t1": 119.99875,
+   "dt_record": 0.0012499999999988631,
+   "force_formula": "Fx = sum(chi*u)*dx*dy/eta on the SMOOTHED chi as applied; source-time u,v incl. mean inlet; see module docstring",
+   "term2_omitted": true,
+   "term2_over_term1_measured_on_field_leg": "4.9e-5 .. 1.3e-4",
+   "solver_length_NOT_used": 1.256637061435918,
+   "D_used": 1.24840877940353,
+   "U_table_vs_recorded_U_inlet_max_abs": 0.0,
+   "normalisation": "THIS module: C = 2F/(rho U(t)^2 D), rho=1",
+   "vs_field_leg": {
+    "n_compared": 266,
+    "mean_ratio_inloop_over_field": 1.0000131976526785,
+    "corr": 0.9999999849199013,
+    "rel_L2": 0.00012000721084534877,
+    "note": "two independent producers of the same quantity: the in-loop recorder from the live state and the stored fine field. They must agree."
+   },
+   "samples_per_T_shed": 2252.3484109944557,
+   "resolves_CL": true,
+   "resolves_CD": true,
+   "n_in_window": 58526,
+   "Cd_mean": 1.8765784587943068,
+   "Cd_rms_fluct": 10.920379102636996,
+   "Cl_mean": 0.05021207231378283,
+   "Cl_rms_fluct": 1.6146519063169316
+  }
+ },
+ "reproduction": {
+  "LES": {
+   "checked": true,
+   "n_common_dumps": 125,
+   "n_orig": 125,
+   "n_dense": 125,
+   "max_dt_at_common": 0.0,
+   "max_rel_diff_omega": 0.0,
+   "max_rel_diff_u": 0.0,
+   "max_rel_diff_v": 0.0,
+   "max_rel_diff_psi": 0.0,
+   "max_rel_diff": 0.0,
+   "tolerance": 1e-05,
+   "pass_": true
+  },
+  "SMAG": {
+   "checked": true,
+   "n_common_dumps": 125,
+   "n_orig": 125,
+   "n_dense": 125,
+   "max_dt_at_common": 0.0,
+   "max_rel_diff_omega": 0.0,
+   "max_rel_diff_u": 0.0,
+   "max_rel_diff_v": 0.0,
+   "max_rel_diff_psi": 0.0,
+   "max_rel_diff": 0.0,
+   "tolerance": 1e-05,
+   "pass_": true
+  }
+ },
+ "DNS_field_leg": {
+  "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-sgs-closure/ml_closure/fp_stage/forces_dns_FPC-telS-A.npz",
+  "eta": 0.00015625,
+  "chi": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-telS-A/DNS_FR.npz['chi_obs'] (FINE)",
+  "validated_vs_solver_inloop": {
+   "record": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-telS-A/scalars.npz",
+   "producer": "the fine run itself, in-loop, from the live state (independent of DNS.npy -- L008)",
+   "window": [
+    45.0,
+    119.7
+   ],
+   "n_compared": 167,
+   "scalars_samples_per_T_shed": 2252.3484109944557,
+   "registration_offsets": {
+    "-1": {
+     "corr_Fx": 0.8037545680753081,
+     "corr_Fy": 0.46322912536985145,
+     "corr_mean": 0.6334918467225797
+    },
+    "0": {
+     "corr_Fx": 0.9999999918807383,
+     "corr_Fy": 0.9999999607910416,
+     "corr_mean": 0.99999997633589
+    },
+    "1": {
+     "corr_Fx": 0.8027121825085584,
+     "corr_Fy": 0.4608413882823533,
+     "corr_mean": 0.6317767853954559
+    }
+   },
+   "registration_best_offset_frames": 0,
+   "corr_Fx": 0.9999999918807383,
+   "corr_Fy": 0.9999999607910416,
+   "mean_ratio_Fx": 1.0000011025551379,
+   "median_ratio_Fx": 0.9999956305607169,
+   "rms_fluct_ratio_Fy": 1.000001856241515,
+   "rel_l2_Fx": 5.6713043879199465e-05,
+   "rel_l2_Fy": 0.00028005419773942803,
+   "note": "the two records differ in TIME SAMPLING (this leg at the field-save cadence, the in-loop record at dt*scalar_rate) and the in-loop record carries no dI/dt term, so exact equality is not expected; correlation and the mean ratio are the check"
+  },
+  "n_samples": 266,
+  "dt_record": 0.45000000000000284,
+  "role": "cross-check only; the DRAWN DNS leg is the in-loop record, which is ~100x denser"
+ },
+ "nonfinite_arrays": [],
+ "common_window": [
+  44.581250000000004,
+  117.73750000000001
+ ],
+ "common_window_periods": 25.983990627015515,
+ "population": "every scalar below is on the COMMON WINDOW [44.5813, 117.7375] -- the intersection of the coarse arms' rollout windows; the DNS record is longer and is restricted to it",
+ "LES-CNN_on_Cd_axis": false,
+ "Cd_mean_over_DNS": {
+  "LES": 1.2933624597606803,
+  "SMAG": 1.2706948209630222,
+  "DNS": 1.0
+ },
+ "Cd_mean_over_coarse_houli_LES": {
+  "LES": 1.0,
+  "SMAG": 0.9824738698524986,
+  "DNS": 0.773178463974466
+ },
+ "ratios_excluded": {
+  "LES-CNN": "BLOCKED: its coarse-chi body integral is 121.5x the penalised coarse arms'. This arm injects the Brinkman commutator as its closure rather than being penalised against chi_obs_bar, so its body integral tracks the FILTERED TRUTH -- the very object the 2026-08-10 ruling excludes. It is recorded and NOT drawn on the C_D axis; drawing it there would put three definitions under one name."
+ }
+}
