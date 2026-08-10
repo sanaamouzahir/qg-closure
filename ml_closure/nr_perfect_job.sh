@@ -14,7 +14,8 @@
 # never -q ibamd.q, never -l h_vmem=...G):
 #   qsub -q ibgpu.q -l gpu=1 -N <name> \
 #        -v MEMBER=<member>,IC=<abs path>,PERIODS=<p>,NR_SGS=sgs_brink,\
-# NR_SGS_OUT=<dir>,NR_TSHED_MEAN=1,NR_HOULI=0,NR_BANDLOG=1,NR_SNAP_EVERY=5000 \
+# NR_SGS_OUT=<dir>,NR_TSHED_MEAN=1,NR_HOULI=0,NR_BANDLOG=1,NR_SNAP_EVERY=5000,\
+# NR_FLUSH_EVERY=50000 \
 #        nr_perfect_job.sh
 #
 # L017: the payload is the tracked file nr_perfect_run.py -- never a
@@ -42,6 +43,13 @@ export NR_HOULI=${NR_HOULI:-0}
 export NR_BANDLOG=${NR_BANDLOG:-0}
 export NR_SNAP_EVERY=${NR_SNAP_EVERY:-5000}
 export NR_DEALIAS_JAC=${NR_DEALIAS_JAC:-0}
+# Periodic partial write of the end-of-loop products. Listed here so the
+# value lands in the job's own flag echo and in meta.sgs_flags rather than
+# living only on the qsub line. The default MIRRORS nr_perfect_run.py's own
+# NR_FLUSH_EVERY default (50000) -- it is deliberately NOT the usual
+# "safe = off" 0: turning flushing off loses a killed run's products, which
+# is the failure this knob exists to prevent.
+export NR_FLUSH_EVERY=${NR_FLUSH_EVERY:-50000}
 export NR_SGS_RUNDIR=${NR_SGS_RUNDIR:-}
 export NR_SGS_CKPT=${NR_SGS_CKPT:-}
 
@@ -76,12 +84,29 @@ esac
 
 cd "$CODE"
 echo "[job] $JOB_ID $(date -Is) MEMBER=$MEMBER IC=$IC PERIODS=$PERIODS"
-echo "[job] NR_SGS=$NR_SGS OUT=$NR_SGS_OUT NR_HOULI=$NR_HOULI NR_TSHED_MEAN=$NR_TSHED_MEAN NR_BANDLOG=$NR_BANDLOG NR_SNAP_EVERY=$NR_SNAP_EVERY NR_DEALIAS_JAC=$NR_DEALIAS_JAC"
-echo "[job] code_sha=$(cat $CODE/DEPLOY_SHA 2>/dev/null || echo unset)"
-echo "[job] deployed file hashes:" && sha256sum \
-  nr_perfect_run.py nr_common.py jacobian32.py refilter_specg.py \
-  metrics.py houli.py nr_perfect_job.sh
-export NR_CODE_SHA=$(sha256sum nr_perfect_run.py | cut -d' ' -f1)
+echo "[job] NR_SGS=$NR_SGS OUT=$NR_SGS_OUT NR_HOULI=$NR_HOULI NR_TSHED_MEAN=$NR_TSHED_MEAN NR_BANDLOG=$NR_BANDLOG NR_SNAP_EVERY=$NR_SNAP_EVERY NR_DEALIAS_JAC=$NR_DEALIAS_JAC NR_FLUSH_EVERY=$NR_FLUSH_EVERY"
+# ---- PROVENANCE (2026-08-10) ------------------------------------------
+# code_sha used to be `cat $CODE/DEPLOY_SHA`, a git commit written by hand
+# at deploy time. That went stale silently: DEPLOY_SHA still read
+# de33db99 (written Aug 7 19:40) after nr_perfect_run.py and
+# closure_forcing.py were replaced twice on Aug 10 -- verified by
+# comparing the file mtimes on mseas. The deployed tree is NOT git-managed
+# there (its .git worktree pointer is broken), so no git sha can honestly
+# describe it. code_sha is therefore DERIVED FROM THE DEPLOYED BYTES at
+# run time, from the same file list that is printed below, so the digest
+# and the manifest cannot disagree and neither can go stale.
+# closure_forcing.py is in the list because nr_perfect_run.py imports it
+# (lazily, at the NR_SGS branch) -- it was missing before and is exactly
+# one of the two files that changed unrecorded.
+CODE_FILES="nr_perfect_run.py nr_common.py jacobian32.py refilter_specg.py
+  metrics.py houli.py closure_forcing.py nr_perfect_job.sh"
+echo "[job] deployed file hashes:" && sha256sum $CODE_FILES
+export NR_CODE_SHA=tree-sha256:$(sha256sum $CODE_FILES | sha256sum \
+  | cut -d' ' -f1)
+echo "[job] code_sha=$NR_CODE_SHA (content digest of the files above; NOT"\
+     "a git commit -- the deployed tree is not git-managed)"
+echo "[job] deploy_tag=$(cat $CODE/DEPLOY_SHA 2>/dev/null || echo unset)"\
+     "(what the deployer last recorded; informational only)"
 $PY -c 'import torch; print("[job] cuda:", torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else "-")'
 free -g | head -2
 
