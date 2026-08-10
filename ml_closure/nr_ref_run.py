@@ -105,6 +105,13 @@ def parse_args():
                         'it')
     p.add_argument('--save-every', type=int, default=5000,
                    help='field-dump cadence in SOLVER STEPS')
+    p.add_argument('--force-every', type=int, default=0,
+                   help='DENSE Brinkman body-integral cadence in SOLVER '
+                        'STEPS (nr_force_acc.ForceAccumulator -> '
+                        'forces.csv). 0 = OFF = bit-identical to a run '
+                        'without it. The force is two scalars per sample, '
+                        'so this decouples the force cadence from the '
+                        '1.25-t.u. field cadence that aliased C_D.')
     p.add_argument('--out', required=True, help='output dir name under member')
     return p.parse_args()
 
@@ -275,6 +282,28 @@ def main():
         has_Pi=(smag is not None),
         C_s=(None if smag is None else smag.C_s))
 
+    # ---- dense force accumulator (Sanaa 2026-08-10) ---------------------- #
+    # OFF by default; when ON it only READS the state, so the trajectory is
+    # unchanged (verified by re-running an arm dense and comparing the
+    # field dumps on the steps the two records share).
+    facc = None
+    if args.force_every > 0:
+        from nr_force_acc import ForceAccumulator
+        from omegaconf import OmegaConf as _OC2
+        # eta of THIS run: the EFFECTIVE penalty (nr_common may rescale it
+        # by dt_divisor) times THIS run's dt. Recorded at source so no
+        # consumer ever rebuilds it from the member config (L002/L011).
+        _pen_eff = float(_OC2.select(C.cfg, 'qg.pde.penalty'))
+        _eta = _pen_eff * dt
+        _dx = float(solver.grid.Lx) / N
+        facc = ForceAccumulator(out, C.chi_obs, _dx * _dx, _eta, _pen_eff,
+                                dt, args.force_every).to(dev)
+        print(f'[ref] force accumulator ON: every {args.force_every} steps '
+              f'(dt_rec={args.force_every * dt:.6g} = '
+              f'{T_shed / (args.force_every * dt):.1f} samples/T_shed), '
+              f'eta={_eta:.6e} (penalty_eff={_pen_eff:g} x dt={dt:g}), '
+              f'dA={_dx * _dx:.6e}', flush=True)
+
     w2 = np.ones((N, N // 2 + 1)); w2[:, 1:] = 2.0; w2[:, -1] = 1.0
     w2_t = torch.from_numpy(w2).to(dev)
     ky = torch.fft.fftfreq(N, device=dev) * N
@@ -356,6 +385,14 @@ def main():
     last_clean = (to_physical(st.qh)[0].cpu().numpy().astype(np.float32),
                   t_start, 0)
     dump_fields(0, t_start, st.qh)
+    if facc is not None:
+        # step 0 IS the restart IC: the state the arm was restarted from,
+        # before its Brinkman penalisation has acted on the body. It is
+        # RECORDED (a record is not a plot) and flagged `is_restart_ic` in
+        # the meta so the extractor can drop it explicitly rather than a
+        # reader having to notice a 72-123x outlier. See nr_ref_run meta.
+        facc.sample(0, t_start, st.qh, solver.derivative, to_physical, puv,
+                    C.U_of(t_start))
     Z0, E0 = guard_scalars(st.qh)
     sw.writerow([0, t_start, Z0, E0,
                  float(to_physical(st.qh)[0].abs().max())])
@@ -435,6 +472,11 @@ def main():
                           f'{row["corr"]:.4f} rel={row["rel"]:.3f} '
                           f'({time.time() - t_wall:.0f}s)', flush=True)
 
+        # --- dense force sample --------------------------------------------
+        if facc is not None and facc.due(it + 1):
+            facc.sample(it + 1, t_np1, st.qh, solver.derivative,
+                        to_physical, puv, C.U_of(t_np1))
+
         # --- field dump ----------------------------------------------------
         if (it + 1) % args.save_every == 0 or (it + 1) in phase_steps:
             dump_fields(it + 1, t_np1, st.qh)
@@ -442,6 +484,10 @@ def main():
                 frec.write()
 
     scsv.close(); mcsv.close()
+    if facc is not None:
+        facc.close()
+        print(f'[ref] force accumulator: {facc.n} samples -> {facc.path}',
+              flush=True)
     n_d = frec.write()
 
     # ---- scalars-only NaN scan (the postprocessing gate, L018) ----------- #
@@ -484,6 +530,23 @@ def main():
         record_end=float(times[-1]), n_truth_frames=n_truth,
         truth_periods_covered=n_truth * dtf / T_shed,
         save_every_steps=args.save_every, n_field_dumps=n_d,
+        force_every_steps=args.force_every,
+        force_record=(None if facc is None else dict(
+            file='forces.csv', n_samples=facc.n,
+            dt_record=args.force_every * dt,
+            samples_per_T_shed=T_shed / (args.force_every * dt),
+            eta=facc.eta, dA=facc.dA, meta=facc.meta,
+            first_row_is_restart_ic=True,
+            restart_ic_note=(
+                'row step=0 is the state the arm was RESTARTED FROM, before '
+                'its own Brinkman penalisation has acted on the body: its '
+                'body integral runs 72-123x the record median and it is '
+                'bit-identical between the no-model and Smagorinsky arms, '
+                'which is only possible because neither closure has acted '
+                'on it yet. It is RECORDED here and EXCLUDED by the '
+                'extractor before the dI/dt finite difference is taken -- '
+                'excluding it afterwards leaves the second sample poisoned '
+                'through the centred difference.'))),
         fields=frec.keys, has_Pi=(smag is not None),
         compute_dtype='float64', storage_dtype_fields='float32',
         device=torch.cuda.get_device_name(0), torch_version=torch.__version__,
@@ -545,7 +608,7 @@ def main():
         hashes={p: sha256_file(HERE / p) for p in
                 ('nr_ref_run.py', 'nr_common.py', 'jacobian32.py',
                  'metrics.py', 'refilter_specg.py', 'smagorinsky.py',
-                 'houli.py')})
+                 'houli.py', 'nr_force_acc.py')})
     (out / 'meta.json').write_text(json.dumps(meta, indent=1))
     print(f'[ref] DONE gate={status["gate"]} steps={status["n_steps_done"]}'
           f'/{n_steps} dumps={n_d} wall={time.time() - t_wall:.0f}s -> {out}',

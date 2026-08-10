@@ -301,8 +301,22 @@ def main():
         cd_dns = _num(zs, 'Cd_inst').ravel()
         cl_dns = _num(zs, 'Cl_inst').ravel()
         data['DNS_t'] = ts
-        data['DNS_Cd'] = cd_dns
-        data['DNS_Cl'] = cl_dns
+        # NOT `DNS_Cd`/`DNS_Cl` (renamed 2026-08-10).  `Cd_inst`/`Cl_inst`
+        # are normalised by the solver's `qg.diag.length`, which is NOT this
+        # body's D on two of the six members -- 1.0 against 2.6471 on the
+        # cape and 1.2566 against 3.9197 on the submarine, i.e. the stored
+        # coefficient is 2.65x and 3.12x too large there.  It shipped under
+        # an authoritative name that every consumer here deliberately
+        # avoided, which is a trap for the next reader rather than a
+        # safeguard (L010/L002: the fitted constant defines the units of
+        # whatever inverts it).  The name now states its own normaliser, and
+        # the length it used travels with it.
+        data['SOLVERLENGTH_Cd'] = cd_dns
+        data['SOLVERLENGTH_Cl'] = cl_dns
+        data['SOLVERLENGTH_length'] = np.asarray(
+            [float(meta_s.get('length', np.nan))], np.float64)
+        data['SOLVERLENGTH_D_ruled'] = np.asarray([float(D)], np.float64)
+        # the DIMENSIONAL force is correct and keeps its name
         data['DNS_Fx'] = _num(zs, 'Fx').ravel()
         data['DNS_Fy'] = _num(zs, 'Fy').ravel()
         if 'probe_u' in zs.files:
@@ -328,9 +342,20 @@ def main():
                                        ** 2).mean())),
             dns_samples_per_T_shed=float(
                 T_shed / np.median(np.diff(ts))))
-        v1['Cd_ratio_fdns_over_dns'] = (v1['fdns_Cd_mean']
-                                        / v1['dns_Cd_mean'])
-        v1['Cl_rms_ratio'] = v1['fdns_Cl_rms'] / max(v1['dns_Cl_rms'], 1e-300)
+        # NO fDNS-OVER-DNS RATIO IS FORMED OR RECORDED (Sanaa, 2026-08-10):
+        # "never look at ratios with fDNS; look at ratios with DNS or with
+        # true coarse". The filtered truth's coarse-chi body integral is not
+        # a drag -- filtering does not commute with the product across a
+        # penalised body -- so a ratio against it measures the filter, not
+        # the closure, and the two ratios that used to live here
+        # (Cd_ratio_fdns_over_dns, Cl_rms_ratio) are REMOVED rather than
+        # left recorded for someone to quote.
+        v1['ratios_against_fdns'] = (
+            'DELIBERATELY ABSENT -- Sanaa ruling 2026-08-10. Each arm uses '
+            'its own Brinkman; reference legs are DNS (fine grid, fine chi, '
+            'fine eta) and the coarse Hou-Li arm. See '
+            'ml_closure/nr_force_extract.py, which is where C_D/C_L now '
+            'come from.')
         v1['D_convention_factor'] = (float(meta_s.get('length', np.nan)) / D)
         # F3 on the DNS record: 400 samples/time-unit, the definitive test
         fL, _, _ = spectrum_peak(cl_dns[mS], ts[mS])
@@ -339,10 +364,10 @@ def main():
         v1['dns_shed_period_over_T_shed_formula'] = (
             float((1.0 / fL) / T_shed) if fL > 0 else np.nan)
         rec['V1_vs_DNS_solvetime_record'] = v1
-        print(f"[V1] DNS Cd mean {v1['dns_Cd_mean']:.4f} vs fDNS-extracted "
-              f"{v1['fdns_Cd_mean']:.4f} -> ratio "
-              f"{v1['Cd_ratio_fdns_over_dns']:.4f}; f_Cd/f_Cl = "
-              f"{v1['dns_f_ratio_Cd_over_Cl']:.3f}", flush=True)
+        print(f"[V1] DNS Cd mean {v1['dns_Cd_mean']:.4f}; fDNS coarse-chi "
+              f"body integral {v1['fdns_Cd_mean']:.4f} (a DIFFERENT object, "
+              f"not a drag -- no ratio between the two is formed); "
+              f"f_Cd/f_Cl = {v1['dns_f_ratio_Cd_over_Cl']:.3f}", flush=True)
     else:
         rec['V1_vs_DNS_solvetime_record'] = (
             'NOT AVAILABLE: this member has no scalars.npz (the fine run '
