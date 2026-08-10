@@ -58,6 +58,24 @@ import matplotlib.pyplot as plt
 
 import pp_style as S
 
+# The profile window is defined ONCE, in the rollout core, and imported
+# here rather than restated: this battery kept a hardcoded symmetric
+# (-4, 4) while fr_sets had already been narrowed to each member's own
+# fluid extent, so the same member's profiles read as truncated in
+# `favorite_plots/posteriori/mean_stats` and complete in `05_COMBINED`.
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                                  '..', 'final_rollout'))
+from fr_core import profile_window as _profile_window   # noqa: E402
+
+
+def _ywin(case, ylim=None):
+    """The cross-stream window for THIS member, or an explicit override."""
+    if ylim is not None:
+        return ylim
+    return _profile_window(case.y_over_D)
+
 # numpy 2 renamed trapz -> trapezoid; both names must keep working, and the
 # suite's time integrals are trapezoids on the metric's own time grid
 # (pp_style.TIME_INTEGRAL), never mean-of-rows and never cumsum*dt.
@@ -621,7 +639,7 @@ def wake_core_values(case, quantity, sD, half_width=0.5):
 
 
 def _profile_row(case, outdir, name, title, quantity, tex, stations,
-                 ylim=(-4, 4), extra_caption='', rows=None,
+                 ylim=None, extra_caption='', rows=None,
                  annotate_core=False, note_2d=False, shade_invalid=True):
     # `quantity(arm, station)` -- the STATION, not a column index, because a
     # figure may carry curves on different grids (DNS beside fDNS) and each
@@ -657,7 +675,7 @@ def _profile_row(case, outdir, name, title, quantity, tex, stations,
                 ax.set_title(f'$x/D = {sD:g}$')
             if i == nrow - 1:
                 ax.set_xlabel(r'$(y - y_c)/D$')
-            ax.set_xlim(*ylim)
+            ax.set_xlim(*_ywin(case, ylim))
             ax.grid(alpha=0.25, lw=0.5)
             if annotate_core:
                 wc = wake_core_values(case, qf, sD)
@@ -870,7 +888,7 @@ def fig_B4(case, outdir):
                 ax.set_title(f'$x/D = {sD:g}$')
             if i == len(rows) - 1:
                 ax.set_xlabel(r'$(y - y_c)/D$')
-            ax.set_xlim(-4, 4)
+            ax.set_xlim(*_ywin(case))
             if j == 0:
                 ax.set_ylabel(tex)
     # SHADED AREAS ARE NAMED IN THE LEGEND, never in prose (Sanaa,
@@ -2560,7 +2578,7 @@ STATION_CMAP = 'viridis'
 
 
 def _profile_all_stations(case, outdir, name, title, quantity, tex,
-                          stations, extra_caption='', ylim=(-4, 4)):
+                          stations, extra_caption='', ylim=None):
     """One panel per ARM; inside each panel, every station on one axes.
 
     The companion to `_profile_row`.  Same `quantity(arm, x/D)` callable,
@@ -2583,7 +2601,7 @@ def _profile_all_stations(case, outdir, name, title, quantity, tex,
         if _shade_invalid(ax, case, case.ix_at(stations[0])):
             shaded = True
         ax.set_title(S.model_panel_label(a), fontsize=9.6)
-        ax.set_xlim(*ylim)
+        ax.set_xlim(*_ywin(case, ylim))
         ax.grid(alpha=0.25, lw=0.5)
     for ax in flat[len(arms):]:
         ax.axis('off')

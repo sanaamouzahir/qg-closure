@@ -241,9 +241,13 @@ def build(out, stations=None):
             b.plot(np.where(~inside, yd_f, np.nan), vf, color=C.COL[C.DNS],
                    lw=0.8, ls='--', alpha=0.30)
             C.shade_wake(b, label=(si == 0))
+            # 2026-08-10: also on the m_rig layout, so a break in the curve
+            # is NAMED (body / sponge) rather than read as missing data.
+            C.shade_column_exclusions(b, ic, label=(si == 0),
+                                      xlim=C.PROFILE_XLIM)
             b.set_title(r'$x/D = %.2f$' % sts[j], fontsize=11.5)
             b.set_xlabel(r'$(y-y_c)/D$')
-            b.set_xlim(-4, 4)
+            b.set_xlim(*C.PROFILE_XLIM)
             if si == 0:
                 b.set_ylabel(lab)
                 b.legend(fontsize=8.6, loc='best')
@@ -259,10 +263,11 @@ def build(out, stations=None):
             f.plot(yd_f, vf, color=C.COL[C.DNS], lw=1.4, ls='--',
                    label=C.DNS)
             C.shade_wake(f, label=(si == 0))
-            C.shade_column_exclusions(f, ic, label=(si == 0))
+            C.shade_column_exclusions(f, ic, label=(si == 0),
+                                      xlim=C.PROFILE_XLIM)
             f.set_title(r'$x/D = %.2f$' % sts[j], fontsize=11.5)
             f.set_xlabel(r'$(y-y_c)/D$')
-            f.set_xlim(-4, 4)
+            f.set_xlim(*C.PROFILE_XLIM)
             if si == 0:
                 f.set_ylabel(lab)
                 f.legend(fontsize=8.6, loc='best')
@@ -275,15 +280,14 @@ def build(out, stations=None):
         for a_, f_, nm in ((ax, fig, 'profile_%s.png' % q),
                            (ax3, fig3, 'profile_%s_pop_fullframe.png' % q)):
             C.shade_wake(a_)
-            if a_ is ax3:
-                for xd in want:
-                    jj = int(np.argmin([abs(s - xd) for s in sts]))
-                    C.shade_column_exclusions(
-                        a_, int(np.argmin(np.abs(xd_c - sts[jj]))),
-                        label=(xd == want[0]))
+            for xd in want:
+                jj = int(np.argmin([abs(s - xd) for s in sts]))
+                C.shade_column_exclusions(
+                    a_, int(np.argmin(np.abs(xd_c - sts[jj]))),
+                    label=(xd == want[0]), xlim=C.PROFILE_XLIM)
             a_.set_xlabel(r'$(y-y_c)/D$')
             a_.set_ylabel(lab)
-            a_.set_xlim(-4, 4)
+            a_.set_xlim(*C.PROFILE_XLIM)
             a_.legend(fontsize=8.2, loc='center left',
                       bbox_to_anchor=(1.01, 0.5))
             f_.tight_layout()

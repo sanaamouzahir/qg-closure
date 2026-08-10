@@ -66,7 +66,10 @@ def fields_row(cases, out, horizon, vlim, name):
     frame; that is asserted against the stored frames, not assumed,
     because one shared fDNS panel would otherwise be wrong.
     """
-    ref = cases[0]
+    # the drawn fDNS panel is the NAMED reference arm's truth frame, not
+    # `cases[0]`'s -- same rule as the curves, so the panel and the profile
+    # can never come from different rigs
+    ref = C.truth_case(cases)
     t = ref.field_t(horizon)
     tru = ref.field(horizon, 'truth')
     keep, times = [], {}
@@ -131,30 +134,22 @@ def profiles(cases, out, prefix='', pop='m_rig'):
     core = np.abs(C.YD) < 0.5
     for q, lab in QUANT:
         fig, ax = plt.subplots(figsize=(8.8, 5.2))
-        seen, labelled = set(), set()
+        labelled = set()
+        ref = C.truth_case(cases)
         for si, xd in enumerate(stations):
-            # EVERY distinct truth average is drawn, in the one fDNS ink.
-            # The arms here do not all share a frame set (48 frames over
-            # 45.09-103.84 for the mseas references, 55 over 46.34-104.54
-            # for the lockstep arm), and those two averages differ by up
-            # to 14.5% in the wake column r.m.s.  Drawing one of them and
-            # calling it the truth for all three would hide that; drawing
-            # both in the same ink shows the spread as spread.
-            for c in cases:
-                key = (c.n, c.t0, xd)
-                if key in seen:
-                    continue
-                seen.add(key)
-                y, vt = c.profile('truth', xd, q, pop=pop)
-                # ONE legend entry per (token, station): the several truth
-                # averages are the same quantity and must not read as
-                # several curves
-                lb = None
-                if (C.TRUTH, xd) not in labelled:
-                    labelled.add((C.TRUTH, xd))
-                    lb = _lab(C.TRUTH, xd)
-                ax.plot(y, vt, color=C.COL[C.TRUTH], lw=2.6, ls=SLS[si],
-                        label=lb)
+            # ONE fDNS curve, from the NAMED reference arm (Sanaa
+            # 2026-08-10).  The arms do not share a frame set, so each
+            # bundle carries its own accumulation of the stored fDNS; the
+            # previous rule drew every distinct one and put two black
+            # curves under one token.  The undrawn window is measured
+            # against this one in `C.truth_provenance`, not discarded.
+            lb = None
+            if (C.TRUTH, xd) not in labelled:
+                labelled.add((C.TRUTH, xd))
+                lb = _lab(C.TRUTH, xd)
+            y, vt = ref.profile('truth', xd, q, pop=pop)
+            ax.plot(y, vt, color=C.COL[C.TRUTH], lw=2.6, ls=SLS[si],
+                    label=lb)
             for c in cases:
                 y, va = c.profile('arm', xd, q, pop=pop)
                 # the recorded core statistic is ALWAYS the m_rig one --
@@ -168,14 +163,18 @@ def profiles(cases, out, prefix='', pop='m_rig'):
                                      arm_core=float(np.nanmean(va_m[core])),
                                      truth_core=float(np.nanmean(vt[core]))))
         C.shade_wake(ax)
-        if pop == 'full':
-            for xd in stations:
-                C.shade_column_exclusions(
-                    ax, int(np.argmin(np.abs(C.XD - xd))),
-                    label=(xd == stations[0]))
+        # the exclusions are shaded on BOTH populations now.  On 'full' the
+        # curve runs through them and the shading says which rows are not
+        # flow; on 'm_rig' the curve BREAKS there and the shading says why.
+        # An unexplained break is what made the cape and submarine panels
+        # read as missing data.
+        for xd in stations:
+            C.shade_column_exclusions(
+                ax, int(np.argmin(np.abs(C.XD - xd))),
+                label=(xd == stations[0]), xlim=C.PROFILE_XLIM)
         ax.set_xlabel(r'$(y-y_c)/D$')
         ax.set_ylabel(lab)
-        ax.set_xlim(-4, 4)
+        ax.set_xlim(*C.PROFILE_XLIM)
         ax.legend(fontsize=8.2, loc='center left', bbox_to_anchor=(1.01, 0.5))
         fig.tight_layout()
         C.save(fig, os.path.join(out, '%sprofile_%s%s.png'
@@ -206,14 +205,10 @@ def profiles_by_station(cases, out, prefix='', pop='m_rig'):
         ax = np.atleast_1d(ax)
         for si, xd in enumerate(stations):
             b = ax[si]
-            seen = set()
-            for c in cases:            # every distinct truth average, one ink
-                if (c.n, c.t0) in seen:
-                    continue
-                seen.add((c.n, c.t0))
-                y, vt = c.profile('truth', xd, q, pop=pop)
-                b.plot(y, vt, color=C.COL[C.TRUTH], lw=2.6, ls='-',
-                       label=C.TRUTH if len(seen) == 1 else None)
+            # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
+            y, vt = C.truth_case(cases).profile('truth', xd, q, pop=pop)
+            b.plot(y, vt, color=C.COL[C.TRUTH], lw=2.6, ls='-',
+                   label=C.TRUTH)
             for c in cases:
                 y, va = c.profile('arm', xd, q, pop=pop)
                 _, vt = c.profile('truth', xd, q)
@@ -225,12 +220,13 @@ def profiles_by_station(cases, out, prefix='', pop='m_rig'):
                                      arm_core=float(np.nanmean(va_m[core])),
                                      truth_core=float(np.nanmean(vt[core]))))
             C.shade_wake(b, label=(si == 0))
-            if pop == 'full':
-                C.shade_column_exclusions(
-                    b, int(np.argmin(np.abs(C.XD - xd))), label=(si == 0))
+            # shaded on both populations -- see the note in `profiles`
+            C.shade_column_exclusions(
+                b, int(np.argmin(np.abs(C.XD - xd))), label=(si == 0),
+                xlim=C.PROFILE_XLIM)
             b.set_title(r'$x/D = %.2f$' % xd, fontsize=11.5)
             b.set_xlabel(r'$(y-y_c)/D$')
-            b.set_xlim(-4, 4)
+            b.set_xlim(*C.PROFILE_XLIM)
             if si == 0:
                 b.set_ylabel(lab)
                 b.legend(fontsize=8.6, loc='best')
@@ -250,13 +246,9 @@ def spectra(cases, out, name='spectra_EZ.png'):
     res = {}
     for j, (what, lab) in enumerate((('E', r'$E(k)$'), ('Z', r'$Z(k)$'))):
         b = ax[j]
-        seen = set()
-        for c in cases:                       # every distinct truth average
-            if (c.n, c.t0) in seen:
-                continue
-            seen.add((c.n, c.t0))
-            b.loglog(k[m], c.spectrum('truth', what)[m], color=C.COL[C.TRUTH],
-                     lw=2.8, label=C.TRUTH if len(seen) == 1 else None)
+        # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
+        b.loglog(k[m], C.truth_case(cases).spectrum('truth', what)[m],
+                 color=C.COL[C.TRUTH], lw=2.8, label=C.TRUTH)
         for c in cases:
             b.loglog(k[m], c.spectrum('arm', what)[m], color=C.COL[c.token],
                      lw=1.5, ls=C.LS[c.token], label=c.token)
@@ -293,17 +285,15 @@ def col_rms(cases, out, name='colrms_omega.png'):
     quantities are ~3e-4 against a wake ~1.3 and a ratio there is two
     negligible numbers divided.
     """
-    t = cases[0].col_rms_omega('truth')
+    # the floor and the drawn truth are now the SAME record, the named
+    # reference arm's -- `cases[0]` was ordering-dependent and could differ
+    # from the curve actually drawn
+    t = C.truth_case(cases).col_rms_omega('truth')
     floor = C.RATIO_FLOOR_FRAC * np.nanmax(t)
     fig, ax = plt.subplots(3, 1, figsize=(8.6, 10.0), sharex=True)
 
-    seen = set()
-    for c in cases:                # every distinct truth average, one ink
-        if (c.n, c.t0) in seen:
-            continue
-        seen.add((c.n, c.t0))
-        ax[0].plot(C.XD, c.col_rms_omega('truth'), color=C.COL[C.TRUTH],
-                   lw=2.8, label=C.TRUTH if len(seen) == 1 else None)
+    # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
+    ax[0].plot(C.XD, t, color=C.COL[C.TRUTH], lw=2.8, label=C.TRUTH)
     lo = np.nanmin(t)
     for c in cases:
         a = c.col_rms_omega('arm')

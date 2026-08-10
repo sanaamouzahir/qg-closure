@@ -26,6 +26,24 @@ D the CONVENTIONS 3 half-height diameter from the coarse chi_obs, and U(t)
 the INSTANTANEOUS inflow from the member's own inlet table.  These are
 PROBES: the traces are raw, with no time-averaging of any kind.
 
+TWO POPULATIONS, AND THEY ARE NOT THE SAME ONE (Sanaa, 2026-08-10).
+
+  DRAWN     every arm over its FULL record, union span, nothing trimmed to
+            anything else.  A trace is a function of time and averages
+            nothing, so it needs no shared window, and cutting one leg back
+            to another's start would discard real recorded signal.  The
+            LES-CNN rig begins recording one shedding period after the
+            penalised arms restart, so that curve begins one period into the
+            axis; that is a fact about the rig and is left visible.
+  AVERAGED   mean C_D, mean C_L and every ratio, on the COMMON window from
+            nr_force_window.settle_window -- the intersection of all four
+            legs, advanced past the penalised arms' measured restart
+            transient.  A mean is only comparable to another mean over the
+            same interval.
+
+Both are written into the figure record, per leg, with the sample counts,
+so a reader can see that the curves span more than the numbers do.
+
 CANVAS RULES.  No English text anywhere on the figure -- axis labels are
 mathtext, and the only words are the arm TOKENS in the legend.  No shedding
 number is printed, quoted or implied: this is a 2D wake with Brinkman
@@ -41,9 +59,15 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt                                 # noqa: E402
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                '..', 'paper_plots'))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(_HERE, '..', 'paper_plots'))
+sys.path.insert(0, os.path.join(_HERE, '..', '..', 'ml_closure'))
 import arm_palette as P                                         # noqa: E402
+# ONE definition of the statistics window, shared with the extractor.  It
+# used to be written here as well as there, and the two copies disagreed
+# about whether the LES-CNN leg bounds it; see nr_force_window's docstring.
+from nr_force_window import (settle_window, leg_stats,          # noqa: E402
+                             block_jackknife_ratio_se, WINDOW_RULE)
 
 # draw order: reference first so the arms sit on top of it
 ORDER = ('DNS', 'LES', 'SMAG', 'LES-CNN')
@@ -123,14 +147,32 @@ def _legs(z, rec):
     return out
 
 
-def _window(legs):
-    """The common time window of the coarse arms: the DNS record is much
-    longer than any arm, and drawing its full span would squeeze every arm
-    into a corner of the axis."""
+def _span(legs):
+    """The DRAWN span, and it is a UNION, not an intersection.
+
+    Sanaa, 2026-08-10: C_D and C_L are plotted as FUNCTIONS OF TIME.  A trace
+    involves no averaging, so nothing about it needs a shared window, and
+    trimming one leg to another's start throws away real recorded signal for
+    nothing.  The LES-CNN lockstep rig simply begins recording one shedding
+    period after the penalised arms restart; that curve therefore begins one
+    period into the axis, which is an honest fact about the rig and is left
+    visible.  Every arm is drawn over its FULL record.
+
+    The one leg that is clipped is DNS, and only at the ends: its record
+    covers the whole trajectory (from t = 0, tens of periods before any arm
+    exists) and drawing all of it would squeeze every arm into a corner of
+    the axis.  Its full extent is written into the record next to the drawn
+    one so the clipping is visible rather than assumed.
+
+    The SUMMARY STATISTICS do not use this span -- they use the common
+    window from nr_force_window.settle_window, which is narrower.  The two
+    are recorded side by side, so a reader can see that the curves span more
+    than the numbers do.
+    """
     arms = [(t[0], t[-1]) for tok, t, _c, _l in legs if tok != 'DNS']
     if not arms:
         arms = [(t[0], t[-1]) for _tok, t, _c, _l in legs]
-    return max(a for a, _b in arms), min(b for _a, b in arms)
+    return min(a for a, _b in arms), max(b for _a, b in arms)
 
 
 def _draw(ax_cd, ax_cl, legs, Ts, t0, t1):
@@ -163,27 +205,38 @@ def _yscale(ax, legs, which, Ts, t0, t1, record=None):
     """Y limits set by the SETTLED record, with the restart transient left
     visible and allowed to run off the top.
 
-    An arm restarts from the filtered-truth frame with its body not yet
-    penalised.  Row 0 of the force record is that frame and the extractor
-    drops it (measured at 72-123x the record median), but the Brinkman
-    relaxation still takes a few hundred steps to settle, so the first few
-    samples are a genuine transient of the arm -- part of the solution, not
-    an artifact, and NOT removed.  They are simply not allowed to set the
-    scale: at 1 sample in 1900 they would otherwise squash 20 shedding
-    periods into the lower third of the axis, which is the unreadable form
-    this figure exists to fix.  Limits come from t >= t0 + 1 T_shed, the
-    campaign's own transient allowance (nr_ref_run's t0_stats), and the
-    transient is drawn and clipped rather than hidden.
+    A penalised arm restarts from the filtered-truth frame with its body not
+    yet damped.  Row 0 of the force record is that frame and the extractor
+    drops it (measured at 72-123x the record median), but the body still has
+    to clear: MEASURED at the first surviving sample, LES/DNS is 2.1x to
+    16.6x its settled value, decaying over 0.03-0.75 T_shed.  That is a
+    genuine transient of the arm -- part of the solution, not an artifact --
+    and it is DRAWN.  It is simply not allowed to set the scale: at a handful
+    of samples in two thousand it would otherwise squash 20 shedding periods
+    into the lower third of the axis, which is the unreadable form this
+    figure exists to fix.
+
+    The allowance is PER LEG and measured from that leg's OWN start, because
+    the legs start at different times: each contributes to the limits only
+    from its own start + 1 T_shed, the campaign's own transient allowance
+    (nr_ref_run's t0_stats) and the same one the statistics window uses.  The
+    count of samples left off-scale is taken over EVERY DRAWN sample, not
+    just the ones that set the limits, so the transient is reported rather
+    than quietly clipped.
     """
-    vals = []
+    vals, drawn = [], []
     for _tok, t, Cd, Cl in legs:
         y = Cd if which == 2 else Cl
-        m = (t >= t0 + Ts) & (t <= t1)
+        d = (t >= t0) & (t <= t1)
+        if d.sum() >= 2:
+            drawn.append(y[d])
+        m = (t >= max(t[0], t0) + Ts) & (t <= t1)
         if m.sum() >= 2:
             vals.append(y[m])
     if not vals:
         return
     allv = np.concatenate(vals)
+    alld = np.concatenate(drawn) if drawn else allv
     lo, hi = np.percentile(allv, [PCT_LO, PCT_HI])
     if not np.isfinite(lo) or hi <= lo:
         return
@@ -191,14 +244,14 @@ def _yscale(ax, legs, which, Ts, t0, t1, record=None):
     lo, hi = lo - pad, hi + pad
     ax.set_ylim(lo, hi)
     if record is not None:
-        n_out = int(((allv < lo) | (allv > hi)).sum())
         record.update(y_limits=[float(lo), float(hi)],
-                      y_limits_from=('percentiles %g-%g of every drawn leg '
-                                     'over t >= t0 + 1 T_shed' % (PCT_LO,
-                                                                 PCT_HI)),
-                      n_samples_off_scale=n_out,
-                      n_samples_drawn=int(allv.size),
-                      data_absmax=float(np.abs(allv).max()))
+                      y_limits_from=('percentiles %g-%g over each leg from '
+                                     'its OWN start + 1 T_shed' % (PCT_LO,
+                                                                   PCT_HI)),
+                      n_samples_off_scale=int(((alld < lo)
+                                               | (alld > hi)).sum()),
+                      n_samples_drawn=int(alld.size),
+                      data_absmax=float(np.abs(alld).max()))
 
 
 def member_figure(member, stage, out):
@@ -206,7 +259,7 @@ def member_figure(member, stage, out):
     legs = _legs(z, rec)
     assert legs, '%s: no legs' % member
     Ts = float(rec['T_shed'])
-    t0, t1 = _window(legs)
+    t0, t1 = _span(legs)                      # DRAWN: union of the arms
     fig, ax = plt.subplots(2, 1, figsize=(11.0, 6.4), sharex=True)
     axis_rec = _draw(ax[0], ax[1], legs, Ts, t0, t1)
     ax[0].legend(fontsize=9, ncol=len(legs), frameon=False)
@@ -214,18 +267,43 @@ def member_figure(member, stage, out):
     p = os.path.join(out, 'F1_CdCl_%s.png' % member)
     fig.savefig(p, dpi=170)
     plt.close(fig)
+
+    # STATISTICS: a different, narrower population from the drawn one, and
+    # the record carries both so nobody has to assume they are the same.
+    data = {k: np.asarray(z[k]) for k in z.files}
+    w0, w1 = settle_window(data, Ts)
     rows = {}
     for tok, t, Cd, Cl in legs:
-        m = (t >= t0) & (t <= t1)
+        m = (t >= w0) & (t <= w1)
+        d = (t >= t0) & (t <= t1)
         rows[tok] = dict(
-            n=int(m.sum()),
+            leg_stats(t, Cd, Cl, w0, w1),
+            n_drawn=int(d.sum()),
             samples_per_T_shed=float(
                 Ts / np.median(np.diff(t[m]))) if m.sum() > 2 else None,
-            Cd_mean=float(Cd[m].mean()), Cd_rms=float(Cd[m].std()),
-            Cl_mean=float(Cl[m].mean()), Cl_rms=float(Cl[m].std()),
             drawn_as='line (colour and dash only; never a marker)')
+        rows[tok]['Cd_rms'] = rows[tok].get('Cd_rms_fluct')
+        rows[tok]['Cl_rms'] = rows[tok].get('Cl_rms_fluct')
+    if 'Cd_mean' in rows.get('DNS', {}) and rows['DNS']['Cd_mean']:
+        b = rows['DNS']['Cd_mean']
+        for tok in rows:
+            if 'Cd_mean' not in rows[tok]:
+                continue
+            rows[tok]['Cd_mean_over_DNS'] = rows[tok]['Cd_mean'] / b
+            if tok != 'DNS':
+                se = block_jackknife_ratio_se(data, tok, 'DNS', w0, w1, Ts)
+                if se is not None:
+                    rows[tok]['Cd_mean_over_DNS_jackknife_se'] = se
     return {'member': member, 'png': p, 'T_shed': Ts,
-            'window': [t0, t1], 'window_periods': (t1 - t0) / Ts,
+            'drawn_span': [t0, t1], 'drawn_span_periods': (t1 - t0) / Ts,
+            'drawn_span_rule': ('UNION of the arms records -- every arm is '
+                                'drawn over its full record and nothing is '
+                                'trimmed to another leg; DNS alone is '
+                                'clipped to this span (its record_extent '
+                                'below is the full one)'),
+            'stats_window': [w0, w1], 'stats_window_periods': (w1 - w0) / Ts,
+            'stats_window_rule': WINDOW_RULE,
+            'curves_span_more_than_the_numbers': True,
             'axes': axis_rec, 'legs': rows}
 
 
@@ -247,7 +325,7 @@ def panel_figure(members, stage, out, which='Cd'):
             continue
         legs = _legs(z, rec)
         Ts = float(rec['T_shed'])
-        t0, t1 = _window(legs)
+        t0, t1 = _span(legs)
         for tok, t, Cd, Cl in legs:
             m = (t >= t0) & (t <= t1)
             if m.sum() < 2:
@@ -295,6 +373,10 @@ def main():
         have.append(m)
     for w in ('Cd', 'Cl'):
         rec['panels'][w] = panel_figure(have, a.stage, a.out, w)
+    # the record ships WITH the figures -- a delivered png whose window and
+    # populations live only in a console log is a png nobody can check
+    with open(os.path.join(a.out, 'figure_record.json'), 'w') as fh:
+        json.dump(rec, fh, indent=1, default=float)
     print(json.dumps(rec, indent=1, default=float))
 
 

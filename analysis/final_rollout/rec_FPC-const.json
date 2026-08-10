@@ -27,7 +27,6 @@
  "sets_built": [
   "01_SMAG",
   "02_LES",
-  "03_fDNS_vs_DNS",
   "04_LES-CNN",
   "05_COMBINED"
  ],
@@ -35,6 +34,108 @@
  "populations": {
   "m_rig": 58433,
   "m_train": 34136
+ },
+ "profile_population": {
+  "population": "m_rig",
+  "population_px": 58433,
+  "population_def": "chi_obs <= 1/2 and chi_sponge <= 1e-2",
+  "quantities": [
+   "u_mean_total",
+   "u_rms",
+   "uu",
+   "uv",
+   "vv",
+   "u_mean_rot"
+  ],
+  "domain_yD": [
+   -10.052906706487102,
+   10.000273687081412
+  ],
+  "half_width_requested": 4.0,
+  "window_drawn_yD": [
+   -4.0,
+   4.0
+  ],
+  "window_is_domain_limited": false,
+  "body_rows_yD": [
+   -0.45883608681902815,
+   0.48484299052537205
+  ],
+  "body_cols_xD": [
+   -0.45883608681902815,
+   0.48484299052537205
+  ],
+  "stations": {
+   "1.06": {
+    "col": 141,
+    "xD_actual": 1.0353224523096052,
+    "fluid_px": 244,
+    "fluid_yD_lo": -10.052906706487102,
+    "fluid_yD_hi": 9.056594609737012,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": null,
+    "exclusions": [
+     {
+      "kind": "sponge",
+      "rows": [
+       244,
+       255
+      ],
+      "yD": [
+       9.09591457129303,
+       10.039593648637428
+      ],
+      "inside_window": false
+     }
+    ]
+   },
+   "1.54": {
+    "col": 147,
+    "xD_actual": 1.5071619909818068,
+    "fluid_px": 244,
+    "fluid_yD_lo": -10.052906706487102,
+    "fluid_yD_hi": 9.056594609737012,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": null,
+    "exclusions": [
+     {
+      "kind": "sponge",
+      "rows": [
+       244,
+       255
+      ],
+      "yD": [
+       9.09591457129303,
+       10.039593648637428
+      ],
+      "inside_window": false
+     }
+    ]
+   },
+   "2.02": {
+    "col": 154,
+    "xD_actual": 2.05764145276604,
+    "fluid_px": 244,
+    "fluid_yD_lo": -10.052906706487102,
+    "fluid_yD_hi": 9.056594609737012,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": null,
+    "exclusions": [
+     {
+      "kind": "sponge",
+      "rows": [
+       244,
+       255
+      ],
+      "yD": [
+       9.09591457129303,
+       10.039593648637428
+      ],
+      "inside_window": false
+     }
+    ]
+   }
+  }
  },
  "sets": {
   "01_SMAG": {
@@ -1982,8 +2083,8 @@
     },
     "colrms": {
      "png": "colrms_omega.png",
-     "floor": 0.08782359502744445,
-     "truth_peak_col_rms": 1.756471900548889,
+     "floor": 0.08913287955932216,
+     "truth_peak_col_rms": 1.782657591186443,
      "arms": {
       "LES-CNN": {
        "peak_ratio": 1.240673924976232,
@@ -2061,155 +2162,6 @@
      "pi_rms_ratio": 293.56963923538547
     }
    }
-  },
-  "03_fDNS_vs_DNS": {
-   "member": "FPC-const",
-   "source": "mean_statistics_source.npz",
-   "staged_member": "FPC-const",
-   "rows": [
-    {
-     "quantity": "u_mean_total",
-     "xD": 1.06,
-     "fDNS_core": 0.3864650867758546,
-     "DNS_core": 0.39137965662489593
-    },
-    {
-     "quantity": "u_mean_total",
-     "xD": 1.54,
-     "fDNS_core": 0.5912531715089477,
-     "DNS_core": 0.5954627995745286
-    },
-    {
-     "quantity": "u_mean_total",
-     "xD": 2.02,
-     "fDNS_core": 0.6835813016054503,
-     "DNS_core": 0.6753837121250033
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 1.06,
-     "fDNS_core": 0.6744248289720878,
-     "DNS_core": 0.7134707929875017
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 1.54,
-     "fDNS_core": 0.4827583965985698,
-     "DNS_core": 0.4975680714812319
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 2.02,
-     "fDNS_core": 0.462355145141063,
-     "DNS_core": 0.47888674985364393
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 1.06,
-     "fDNS_core": 0.8620371120968404,
-     "DNS_core": 0.9246907731766784
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 1.54,
-     "fDNS_core": 0.8583834221753521,
-     "DNS_core": 0.8824711490306286
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 2.02,
-     "fDNS_core": 0.7394432805379962,
-     "DNS_core": 0.770129143500005
-    },
-    {
-     "quantity": "uu",
-     "xD": 1.06,
-     "fDNS_core": 0.457927483877665,
-     "DNS_core": 0.5124251912647275
-    },
-    {
-     "quantity": "uu",
-     "xD": 1.54,
-     "fDNS_core": 0.2347809321127845,
-     "DNS_core": 0.24946127708670546
-    },
-    {
-     "quantity": "uu",
-     "xD": 2.02,
-     "fDNS_core": 0.21430134263542808,
-     "DNS_core": 0.22987517013325728
-    },
-    {
-     "quantity": "vv",
-     "xD": 1.06,
-     "fDNS_core": 0.769529428558264,
-     "DNS_core": 0.8826168150864188
-    },
-    {
-     "quantity": "vv",
-     "xD": 1.54,
-     "fDNS_core": 0.7526908035456679,
-     "DNS_core": 0.793621734750866
-    },
-    {
-     "quantity": "vv",
-     "xD": 2.02,
-     "fDNS_core": 0.5565113223480825,
-     "DNS_core": 0.6027742506049238
-    },
-    {
-     "quantity": "uv",
-     "xD": 1.06,
-     "fDNS_core": 0.10437056360160799,
-     "DNS_core": 0.12142991973210926
-    },
-    {
-     "quantity": "uv",
-     "xD": 1.54,
-     "fDNS_core": 0.07126615138737584,
-     "DNS_core": 0.07816416408522303
-    },
-    {
-     "quantity": "uv",
-     "xD": 2.02,
-     "fDNS_core": 0.06206451511408197,
-     "DNS_core": 0.0685360539687704
-    }
-   ],
-   "n_frames": 278,
-   "window": [
-    45.09,
-    119.88
-   ],
-   "stations_drawn": [
-    1.06,
-    1.54,
-    2.02
-   ],
-   "stations_staged": [
-    -5.0,
-    1.06,
-    1.54,
-    2.02,
-    3.0,
-    5.0,
-    8.0
-   ],
-   "valid_xD_extent": [
-    -9.187867552254733,
-    9.607074071521243
-   ],
-   "fine_cols": [
-    514,
-    1130,
-    1179,
-    1228,
-    1327,
-    1531,
-    1836
-   ],
-   "checks": "{\"member\": \"FPC-const\", \"fine_u_mean_after\": 2.0, \"coarse_u_mean\": 2.0000000000005205, \"coarse_ubar_domain_mean\": 2.0, \"coarse_vbar_domain_mean\": -6.972986e-13, \"D_from_chi_obs\": 1.24840877940353, \"D_nominal_L_over_20\": 1.2566370614359172, \"U_from_inlet_table\": 2.0, \"stations_xD\": [-5.0, 1.06, 1.54, 2.02, 3.0, 5.0, 8.0], \"fine_u_rot_domain_mean\": -1.282069068964109e-17, \"fine_channel2_vs_spectral_u\": 1.7763568394002505e-15, \"fine_staging_D\": 1.24840877940353, \"valid_xD_extent_from_coarse_masks\": [-9.148547590698717, 9.64639403307726], \"valid_xD_extent_from_fine_staging\": \"NOT RECORDED\", \"fine_frame_range\": [166, 444], \"coarse_frame_range\": \"NOT RECORDED BY THIS STAGING RUN\", \"frame_align_corr\": \"NOT MEASURED BY THIS STAGING RUN\"}",
-   "population": "m_rig (58433 px) on the coarse leg; the fine leg is matched physically to the coarse valid cell at each station"
   },
   "05_COMBINED": {
    "arms": [
@@ -3448,6 +3400,46 @@
      },
      "population": "m_rig (58433 px)"
     }
+   },
+   "truth": {
+    "drawn_truth_arm": "LES",
+    "drawn_truth_leg": "fDNS",
+    "drawn_run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-const/NR_ref_none_houli",
+    "n_stats": 48,
+    "window": [
+     45.09,
+     103.84
+    ],
+    "selected": "by token, not by order",
+    "others": [
+     {
+      "arm": "SMAG",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-const/NR_ref_smag_cs0.15_houli_20p",
+      "n_stats": 48,
+      "window": [
+       45.09,
+       103.84
+      ],
+      "same_window_as_drawn": true
+     },
+     {
+      "arm": "LES-CNN",
+      "run_dir": "/home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPC-const/NR_SGSBRINK_20P",
+      "n_stats": 55,
+      "window": [
+       46.34,
+       104.53800000000001
+      ],
+      "same_window_as_drawn": false,
+      "max_rel_diff_vs_drawn": {
+       "u_mean_total": 0.04706824331190006,
+       "u_rms": 0.053566635413724153,
+       "uu": 0.09534836989255203,
+       "uv": 0.16103817652217792,
+       "vv": 0.08711014764522444
+      }
+     }
+    ]
    }
   }
  },
@@ -3457,5 +3449,39 @@
   "strip": null,
   "why": "no valid rows above the topmost fully-blank band"
  },
- "png_count": 283
+ "reflection_display_mask": {
+  "applied": false,
+  "why": "no upstream reflection measured on this member"
+ },
+ "subbody_feature": {
+  "applied": false,
+  "why": "not measured on this member"
+ },
+ "favorite_plots": {
+  "built": true,
+  "layout": "Fpc_cst",
+  "path": "C:\\Users\\mouza\\Downloads\\Final_rollout_constant_results\\FPC\\favorite_plots",
+  "n": 12,
+  "copied": [
+   "priori/A_priori_Pipred_vsPi.png   [<- 06_ABCD_battery/A5_pi_predicted_vs_true_scatter.png]",
+   "posteriori/A_posterioi_scatter_plot_correlation.png   [<- 06_ABCD_battery/B5_scatter_time_averaged_fields_LES-CNN.png]",
+   "posteriori/A_posterioir_corr(omega_truth,omega_pred).png   [<- 06_ABCD_battery/C3_correlation_timeseries.png]",
+   "posteriori/mean_stats/A_posteriori_mean_streamwise_velocity_profiles.png   [<- 06_ABCD_battery/B2_mean_streamwise_velocity_all_stations.png]",
+   "posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png   [<- 06_ABCD_battery/B3_rms_velocity_profiles.png]",
+   "posteriori/mean_stats/A_posteriori_mean_stress_pred.png   [<- 06_ABCD_battery/B4_reynolds_stress_profiles.png]",
+   "posteriori/mean_stats/A_posteriori_spectra.png   [<- 06_ABCD_battery/B7_energy_enstrophy_spectra.png]",
+   "posteriori/mean_stats/colrms_omega.png   [<- 05_COMBINED/colrms_omega.png]",
+   "posteriori/mean_stats/spectra_EZ.png   [<- 05_COMBINED/spectra_EZ.png]",
+   "posteriori/mean_stats/error_spectra_3Tshed.png   [<- 05_COMBINED/error_spectra_3Tshed.png]",
+   "posteriori/field_plots/fields_(t0-T)=20Tshed.png   [<- fields_20Tshed_range3.png, |omega*| <= 3]",
+   "posteriori/field_plots/fields_(t0-T)=3Tshed.png   [<- fields_3Tshed_range1.5.png, |omega*| <= 1.5]"
+  ],
+  "missing": [],
+  "second_order_slots": [
+   "posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png",
+   "posteriori/mean_stats/A_posteriori_mean_stress_pred.png"
+  ],
+  "rule": "priori/ + posteriori/{,field_plots,mean_stats}; her filenames verbatim including the A_posterioi_/A_posterioir_ spellings; a missing source leaves the slot ABSENT, never substituted from another member; field-row range is the CONVENTIONS 3a ~1% pick for that member, recorded per copy."
+ },
+ "png_count": 273
 }

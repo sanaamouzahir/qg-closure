@@ -29,14 +29,116 @@
  "sets_built": [
   "01_SMAG",
   "02_LES",
-  "03_fDNS_vs_DNS",
   "04_LES-CNN",
-  "05_COMBINED"
+  "05_COMBINED",
+  "fieldplots"
  ],
  "partial_build": true,
  "populations": {
   "m_rig": 48027,
   "m_train": 39199
+ },
+ "profile_population": {
+  "population": "m_rig",
+  "population_px": 48027,
+  "population_def": "chi_obs <= 1/2 and chi_sponge <= 1e-2",
+  "quantities": [
+   "u_mean_total",
+   "u_rms",
+   "uu",
+   "uv",
+   "vv",
+   "u_mean_rot"
+  ],
+  "domain_yD": [
+   -0.5300061842217562,
+   8.927291665485205
+  ],
+  "half_width_requested": 4.0,
+  "window_drawn_yD": [
+   -0.5300061842217562,
+   4.0
+  ],
+  "window_is_domain_limited": true,
+  "body_rows_yD": [
+   -0.5300061842217562,
+   0.9534915176930614
+  ],
+  "body_cols_xD": [
+   -0.4889566856398752,
+   0.5124042631526267
+  ],
+  "stations": {
+   "1.06": {
+    "col": 80,
+    "xD_actual": 1.0687159013706833,
+    "fluid_px": 216,
+    "fluid_yD_lo": -0.5300061842217562,
+    "fluid_yD_hi": 8.927291665485205,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": null,
+    "exclusions": [
+     {
+      "kind": "sponge",
+      "rows": [
+       211,
+       250
+      ],
+      "yD": [
+       7.2769004721049715,
+       8.76039817401979
+      ],
+      "inside_window": false
+     }
+    ]
+   },
+   "1.54": {
+    "col": 93,
+    "xD_actual": 1.5508526544929988,
+    "fluid_px": 216,
+    "fluid_yD_lo": -0.5300061842217562,
+    "fluid_yD_hi": 8.927291665485205,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": null,
+    "exclusions": [
+     {
+      "kind": "sponge",
+      "rows": [
+       211,
+       250
+      ],
+      "yD": [
+       7.2769004721049715,
+       8.76039817401979
+      ],
+      "inside_window": false
+     }
+    ]
+   },
+   "2.02": {
+    "col": 106,
+    "xD_actual": 2.032989407615315,
+    "fluid_px": 216,
+    "fluid_yD_lo": -0.5300061842217562,
+    "fluid_yD_hi": 8.927291665485205,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": null,
+    "exclusions": [
+     {
+      "kind": "sponge",
+      "rows": [
+       211,
+       250
+      ],
+      "yD": [
+       7.2769004721049715,
+       8.76039817401979
+      ],
+      "inside_window": false
+     }
+    ]
+   }
+  }
  },
  "sets": {
   "01_SMAG": {
@@ -2050,8 +2152,8 @@
     },
     "colrms": {
      "png": "colrms_omega.png",
-     "floor": 0.3037908000088922,
-     "truth_peak_col_rms": 6.075816000177843,
+     "floor": 0.30250188547240553,
+     "truth_peak_col_rms": 6.05003770944811,
      "arms": {
       "LES-CNN": {
        "peak_ratio": 1.3784308327681472,
@@ -2130,154 +2232,952 @@
     }
    }
   },
-  "03_fDNS_vs_DNS": {
-   "member": "FPCape-const",
-   "source": "mean_statistics_source_FPCape-const.npz",
-   "staged_member": "FPCape-const",
-   "rows": [
-    {
-     "quantity": "u_mean_total",
-     "xD": 1.06,
-     "fDNS_core": -0.06129788807128042,
-     "DNS_core": -0.07538415992997587
-    },
-    {
-     "quantity": "u_mean_total",
-     "xD": 1.54,
-     "fDNS_core": -0.021778402240346592,
-     "DNS_core": -0.029321861322901904
-    },
-    {
-     "quantity": "u_mean_total",
-     "xD": 2.02,
-     "fDNS_core": -0.032206686493084086,
-     "DNS_core": -0.04137229581248802
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 1.06,
-     "fDNS_core": 1.0606274755830567,
-     "DNS_core": 1.0877911256612232
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 1.54,
-     "fDNS_core": 0.9880875953718998,
-     "DNS_core": 1.0145309269319585
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 2.02,
-     "fDNS_core": 0.7421575397104434,
-     "DNS_core": 0.7669520194700369
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 1.06,
-     "fDNS_core": 1.5692274741095698,
-     "DNS_core": 1.5942581293927378
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 1.54,
-     "fDNS_core": 1.4795578934339322,
-     "DNS_core": 1.5112292615939842
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 2.02,
-     "fDNS_core": 1.1234448416361782,
-     "DNS_core": 1.1444209954381246
-    },
-    {
-     "quantity": "uu",
-     "xD": 1.06,
-     "fDNS_core": 1.1694498234831736,
-     "DNS_core": 1.2276753465507397
-    },
-    {
-     "quantity": "uu",
-     "xD": 1.54,
-     "fDNS_core": 1.0032765226566442,
-     "DNS_core": 1.0562044854558825
-    },
-    {
-     "quantity": "uu",
-     "xD": 2.02,
-     "fDNS_core": 0.5622354303056484,
-     "DNS_core": 0.6000914192394865
-    },
-    {
-     "quantity": "vv",
-     "xD": 1.06,
-     "fDNS_core": 2.5629428138067434,
-     "DNS_core": 2.6426424345093875
-    },
-    {
-     "quantity": "vv",
-     "xD": 1.54,
-     "fDNS_core": 2.2385594984202672,
-     "DNS_core": 2.3371713800292144
-    },
-    {
-     "quantity": "vv",
-     "xD": 2.02,
-     "fDNS_core": 1.2863052616707304,
-     "DNS_core": 1.3324322437091012
-    },
-    {
-     "quantity": "uv",
-     "xD": 1.06,
-     "fDNS_core": 0.004206348469499258,
-     "DNS_core": -0.013654082165591944
-    },
-    {
-     "quantity": "uv",
-     "xD": 1.54,
-     "fDNS_core": 0.29106397612095086,
-     "DNS_core": 0.28947238092579464
-    },
-    {
-     "quantity": "uv",
-     "xD": 2.02,
-     "fDNS_core": 0.18772399729876235,
-     "DNS_core": 0.19394950837001587
-    }
-   ],
-   "n_frames": 155,
-   "window": [
-    45.0,
-    114.3
-   ],
-   "stations_drawn": [
-    1.06,
-    1.54,
-    2.02
-   ],
-   "stations_staged": [
-    -1.0,
-    1.06,
-    1.54,
-    2.02,
+  "fieldplots": {
+   "note": "display-only tree; CONVENTIONS 2 metric populations are not affected by anything in it",
+   "fixed_scalings": [
+    1.5,
+    2.0,
     3.0,
-    4.5,
-    6.0
+    5.0,
+    7.0,
+    10.0,
+    20.0,
+    30.0
    ],
-   "valid_xD_extent": [
-    -1.490317634432377,
-    6.817269496290602
-   ],
-   "fine_cols": [
-    193,
-    638,
-    741,
-    845,
-    1056,
-    1380,
-    1703
-   ],
-   "checks": "{\"member\": \"FPCape-const\", \"fine_u_mean_after\": 2.0, \"coarse_u_mean\": 1.9999999999899973, \"coarse_ubar_domain_mean\": 2.0, \"coarse_vbar_domain_mean\": 1.273125e-11, \"D_from_chi_obs\": 2.647116211854253, \"D_nominal_L_over_20\": 1.2566370614359172, \"U_from_inlet_table\": 2.0, \"stations_xD\": [-1.0, 1.06, 1.54, 2.02, 3.0, 4.5, 6.0], \"fine_u_rot_domain_mean\": -1.5677563414140394e-16, \"fine_channel2_vs_spectral_u\": 3.552713678800501e-15, \"fine_staging_D\": 2.647116211854253, \"valid_xD_extent_from_coarse_masks\": [-1.4717739131584417, 6.835813217564538], \"valid_xD_extent_from_fine_staging\": [-1.471774, 6.835813], \"fine_frame_range\": [99, 254], \"coarse_frame_range\": [99, 254], \"frame_align_offsets\": [-1, 0, 1], \"frame_align_corr\": [0.241219597, 0.880661045, 0.323426083], \"frame_align_corr_lap\": [0.150749985, 0.478942835, 0.148404093], \"n_frames_total\": [266, 267]}",
-   "population": "m_rig (48027 px) on the coarse leg; the fine leg is matched physically to the coarse valid cell at each station"
+   "leaves": {
+    "SMAG/T3": {
+     "token": "SMAG",
+     "t": 63.75,
+     "T": 2.9749355032976497,
+     "T_label": 3,
+     "free_max_abs": 41.88960122851194,
+     "scalings": {
+      "free": {
+       "png": "omega_T3_free.png",
+       "vlim": 41.88960122851194,
+       "sat_percent_m_rig": 0.0
+      },
+      "range1.5": {
+       "png": "omega_T3_range1.5.png",
+       "vlim": 1.5,
+       "sat_percent_m_rig": 6.036187977595936
+      },
+      "range2": {
+       "png": "omega_T3_range2.png",
+       "vlim": 2.0,
+       "sat_percent_m_rig": 5.315759885064651
+      },
+      "range3": {
+       "png": "omega_T3_range3.png",
+       "vlim": 3.0,
+       "sat_percent_m_rig": 4.245528556853436
+      },
+      "range5": {
+       "png": "omega_T3_range5.png",
+       "vlim": 5.0,
+       "sat_percent_m_rig": 2.8942053428279926
+      },
+      "range7": {
+       "png": "omega_T3_range7.png",
+       "vlim": 7.0,
+       "sat_percent_m_rig": 1.913506985653903
+      },
+      "range10": {
+       "png": "omega_T3_range10.png",
+       "vlim": 10.0,
+       "sat_percent_m_rig": 0.9973556541112292
+      },
+      "range20": {
+       "png": "omega_T3_range20.png",
+       "vlim": 20.0,
+       "sat_percent_m_rig": 0.1998875632456743
+      },
+      "range30": {
+       "png": "omega_T3_range30.png",
+       "vlim": 30.0,
+       "sat_percent_m_rig": 0.02706810752285173
+      }
+     },
+     "population": "m_rig (48027 px) for the saturating fraction; the panel blanks chi_obs > 0.5 only"
+    },
+    "SMAG/Tend": {
+     "token": "SMAG",
+     "t": 113.75,
+     "T": 10.908096845424716,
+     "T_label": 11,
+     "free_max_abs": 40.175045566733445,
+     "scalings": {
+      "free": {
+       "png": "omega_T11_free.png",
+       "vlim": 40.175045566733445,
+       "sat_percent_m_rig": 0.0
+      },
+      "range1.5": {
+       "png": "omega_T11_range1.5.png",
+       "vlim": 1.5,
+       "sat_percent_m_rig": 6.121556624398776
+      },
+      "range2": {
+       "png": "omega_T11_range2.png",
+       "vlim": 2.0,
+       "sat_percent_m_rig": 5.363649613758927
+      },
+      "range3": {
+       "png": "omega_T11_range3.png",
+       "vlim": 3.0,
+       "sat_percent_m_rig": 4.247610718970579
+      },
+      "range5": {
+       "png": "omega_T11_range5.png",
+       "vlim": 5.0,
+       "sat_percent_m_rig": 3.0295458804422513
+      },
+      "range7": {
+       "png": "omega_T11_range7.png",
+       "vlim": 7.0,
+       "sat_percent_m_rig": 2.1009015761967227
+      },
+      "range10": {
+       "png": "omega_T11_range10.png",
+       "vlim": 10.0,
+       "sat_percent_m_rig": 1.3429945655568742
+      },
+      "range20": {
+       "png": "omega_T11_range20.png",
+       "vlim": 20.0,
+       "sat_percent_m_rig": 0.1124367543256918
+      },
+      "range30": {
+       "png": "omega_T11_range30.png",
+       "vlim": 30.0,
+       "sat_percent_m_rig": 0.024985945405709288
+      }
+     },
+     "population": "m_rig (48027 px) for the saturating fraction; the panel blanks chi_obs > 0.5 only"
+    },
+    "LES_nomodel/T3": {
+     "token": "LES",
+     "t": 63.75,
+     "T": 2.9749355032976497,
+     "T_label": 3,
+     "free_max_abs": 54.42744444564113,
+     "scalings": {
+      "free": {
+       "png": "omega_T3_free.png",
+       "vlim": 54.42744444564113,
+       "sat_percent_m_rig": 0.0
+      },
+      "range1.5": {
+       "png": "omega_T3_range1.5.png",
+       "vlim": 1.5,
+       "sat_percent_m_rig": 8.728423595061113
+      },
+      "range2": {
+       "png": "omega_T3_range2.png",
+       "vlim": 2.0,
+       "sat_percent_m_rig": 7.606138213921336
+      },
+      "range3": {
+       "png": "omega_T3_range3.png",
+       "vlim": 3.0,
+       "sat_percent_m_rig": 5.89460095363025
+      },
+      "range5": {
+       "png": "omega_T3_range5.png",
+       "vlim": 5.0,
+       "sat_percent_m_rig": 3.962354508922065
+      },
+      "range7": {
+       "png": "omega_T3_range7.png",
+       "vlim": 7.0,
+       "sat_percent_m_rig": 2.6672496720594663
+      },
+      "range10": {
+       "png": "omega_T3_range10.png",
+       "vlim": 10.0,
+       "sat_percent_m_rig": 1.626168613488246
+      },
+      "range20": {
+       "png": "omega_T3_range20.png",
+       "vlim": 20.0,
+       "sat_percent_m_rig": 0.45182917941990963
+      },
+      "range30": {
+       "png": "omega_T3_range30.png",
+       "vlim": 30.0,
+       "sat_percent_m_rig": 0.13950486184854352
+      }
+     },
+     "population": "m_rig (48027 px) for the saturating fraction; the panel blanks chi_obs > 0.5 only"
+    },
+    "LES_nomodel/Tend": {
+     "token": "LES",
+     "t": 113.75,
+     "T": 10.908096845424716,
+     "T_label": 11,
+     "free_max_abs": 50.31051146387165,
+     "scalings": {
+      "free": {
+       "png": "omega_T11_free.png",
+       "vlim": 50.31051146387165,
+       "sat_percent_m_rig": 0.0
+      },
+      "range1.5": {
+       "png": "omega_T11_range1.5.png",
+       "vlim": 1.5,
+       "sat_percent_m_rig": 6.85031336539863
+      },
+      "range2": {
+       "png": "omega_T11_range2.png",
+       "vlim": 2.0,
+       "sat_percent_m_rig": 5.636412851104587
+      },
+      "range3": {
+       "png": "omega_T11_range3.png",
+       "vlim": 3.0,
+       "sat_percent_m_rig": 3.835342619776376
+      },
+      "range5": {
+       "png": "omega_T11_range5.png",
+       "vlim": 5.0,
+       "sat_percent_m_rig": 2.3465967060195307
+      },
+      "range7": {
+       "png": "omega_T11_range7.png",
+       "vlim": 7.0,
+       "sat_percent_m_rig": 1.719865908759656
+      },
+      "range10": {
+       "png": "omega_T11_range10.png",
+       "vlim": 10.0,
+       "sat_percent_m_rig": 1.2763653778083162
+      },
+      "range20": {
+       "png": "omega_T11_range20.png",
+       "vlim": 20.0,
+       "sat_percent_m_rig": 0.6121556624398776
+      },
+      "range30": {
+       "png": "omega_T11_range30.png",
+       "vlim": 30.0,
+       "sat_percent_m_rig": 0.28942053428279924
+      }
+     },
+     "population": "m_rig (48027 px) for the saturating fraction; the panel blanks chi_obs > 0.5 only"
+    },
+    "LES_CNN/T3": {
+     "token": "LES-CNN",
+     "t": 63.908,
+     "T": 3.0000042931387716,
+     "T_label": 3,
+     "free_max_abs": 70.09139998939091,
+     "scalings": {
+      "free": {
+       "png": "omega_T3_free.png",
+       "vlim": 70.09139998939091,
+       "sat_percent_m_rig": 0.0
+      },
+      "range1.5": {
+       "png": "omega_T3_range1.5.png",
+       "vlim": 1.5,
+       "sat_percent_m_rig": 8.182897120369791
+      },
+      "range2": {
+       "png": "omega_T3_range2.png",
+       "vlim": 2.0,
+       "sat_percent_m_rig": 6.93568201220147
+      },
+      "range3": {
+       "png": "omega_T3_range3.png",
+       "vlim": 3.0,
+       "sat_percent_m_rig": 5.08463989006184
+      },
+      "range5": {
+       "png": "omega_T3_range5.png",
+       "vlim": 5.0,
+       "sat_percent_m_rig": 3.1919545255793618
+      },
+      "range7": {
+       "png": "omega_T3_range7.png",
+       "vlim": 7.0,
+       "sat_percent_m_rig": 2.3695004893080975
+      },
+      "range10": {
+       "png": "omega_T3_range10.png",
+       "vlim": 10.0,
+       "sat_percent_m_rig": 1.58660753326254
+      },
+      "range20": {
+       "png": "omega_T3_range20.png",
+       "vlim": 20.0,
+       "sat_percent_m_rig": 0.595498365502738
+      },
+      "range30": {
+       "png": "omega_T3_range30.png",
+       "vlim": 30.0,
+       "sat_percent_m_rig": 0.24361296770566554
+      }
+     },
+     "population": "m_rig (48027 px) for the saturating fraction; the panel blanks chi_obs > 0.5 only"
+    },
+    "LES_CNN/Tend": {
+     "token": "LES-CNN",
+     "t": 114.32925,
+     "T": 11.000002519573258,
+     "T_label": 11,
+     "free_max_abs": 72.78337128170878,
+     "scalings": {
+      "free": {
+       "png": "omega_T11_free.png",
+       "vlim": 72.78337128170878,
+       "sat_percent_m_rig": 0.0
+      },
+      "range1.5": {
+       "png": "omega_T11_range1.5.png",
+       "vlim": 1.5,
+       "sat_percent_m_rig": 6.650425802152955
+      },
+      "range2": {
+       "png": "omega_T11_range2.png",
+       "vlim": 2.0,
+       "sat_percent_m_rig": 5.6947133903845755
+      },
+      "range3": {
+       "png": "omega_T11_range3.png",
+       "vlim": 3.0,
+       "sat_percent_m_rig": 4.357965311179129
+      },
+      "range5": {
+       "png": "omega_T11_range5.png",
+       "vlim": 5.0,
+       "sat_percent_m_rig": 2.777604264268016
+      },
+      "range7": {
+       "png": "omega_T11_range7.png",
+       "vlim": 7.0,
+       "sat_percent_m_rig": 2.10714806254815
+      },
+      "range10": {
+       "png": "omega_T11_range10.png",
+       "vlim": 10.0,
+       "sat_percent_m_rig": 1.5178961833968392
+      },
+      "range20": {
+       "png": "omega_T11_range20.png",
+       "vlim": 20.0,
+       "sat_percent_m_rig": 0.6767026880712932
+      },
+      "range30": {
+       "png": "omega_T11_range30.png",
+       "vlim": 30.0,
+       "sat_percent_m_rig": 0.3560497220313574
+      }
+     },
+     "population": "m_rig (48027 px) for the saturating fraction; the panel blanks chi_obs > 0.5 only"
+    },
+    "Combined/T3": {
+     "arms": [
+      "fDNS",
+      "LES",
+      "SMAG",
+      "LES-CNN"
+     ],
+     "panel_times": {
+      "fDNS": [
+       63.75,
+       2.9749355032976497
+      ],
+      "LES": [
+       63.75,
+       2.9749355032976497
+      ],
+      "SMAG": [
+       63.75,
+       2.9749355032976497
+      ],
+      "LES-CNN": [
+       63.908,
+       3.0000042931387716
+      ]
+     },
+     "T_label": 3,
+     "free_max_abs_shared": 79.74272486777893,
+     "scalings": {
+      "shared_free": {
+       "png": "omega_T3_shared_free.png",
+       "vlim": {
+        "fDNS": 79.74272486777893,
+        "LES": 79.74272486777893,
+        "SMAG": 79.74272486777893,
+        "LES-CNN": 79.74272486777893
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.0,
+        "LES": 0.0,
+        "SMAG": 0.0,
+        "LES-CNN": 0.0
+       }
+      },
+      "own_free": {
+       "png": "omega_T3_own_free.png",
+       "vlim": {
+        "fDNS": 79.74272486777893,
+        "LES": 54.42744444564113,
+        "SMAG": 41.88960122851194,
+        "LES-CNN": 70.09139998939091
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.0,
+        "LES": 0.0,
+        "SMAG": 0.0,
+        "LES-CNN": 0.0
+       }
+      },
+      "shared_range1.5": {
+       "png": "omega_T3_shared_range1.5.png",
+       "vlim": {
+        "fDNS": 1.5,
+        "LES": 1.5,
+        "SMAG": 1.5,
+        "LES-CNN": 1.5
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 7.150144710267141,
+        "LES": 8.728423595061113,
+        "SMAG": 6.036187977595936,
+        "LES-CNN": 8.182897120369791
+       }
+      },
+      "own_range1.5": {
+       "png": "omega_T3_own_range1.5.png",
+       "vlim": {
+        "fDNS": 1.5,
+        "LES": 1.5,
+        "SMAG": 1.5,
+        "LES-CNN": 1.5
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 7.150144710267141,
+        "LES": 8.728423595061113,
+        "SMAG": 6.036187977595936,
+        "LES-CNN": 8.182897120369791
+       }
+      },
+      "shared_range2": {
+       "png": "omega_T3_shared_range2.png",
+       "vlim": {
+        "fDNS": 2.0,
+        "LES": 2.0,
+        "SMAG": 2.0,
+        "LES-CNN": 2.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 6.05700959876736,
+        "LES": 7.606138213921336,
+        "SMAG": 5.315759885064651,
+        "LES-CNN": 6.93568201220147
+       }
+      },
+      "own_range2": {
+       "png": "omega_T3_own_range2.png",
+       "vlim": {
+        "fDNS": 2.0,
+        "LES": 2.0,
+        "SMAG": 2.0,
+        "LES-CNN": 2.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 6.05700959876736,
+        "LES": 7.606138213921336,
+        "SMAG": 5.315759885064651,
+        "LES-CNN": 6.93568201220147
+       }
+      },
+      "shared_range3": {
+       "png": "omega_T3_shared_range3.png",
+       "vlim": {
+        "fDNS": 3.0,
+        "LES": 3.0,
+        "SMAG": 3.0,
+        "LES-CNN": 3.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 4.507880983613384,
+        "LES": 5.89460095363025,
+        "SMAG": 4.245528556853436,
+        "LES-CNN": 5.08463989006184
+       }
+      },
+      "own_range3": {
+       "png": "omega_T3_own_range3.png",
+       "vlim": {
+        "fDNS": 3.0,
+        "LES": 3.0,
+        "SMAG": 3.0,
+        "LES-CNN": 3.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 4.507880983613384,
+        "LES": 5.89460095363025,
+        "SMAG": 4.245528556853436,
+        "LES-CNN": 5.08463989006184
+       }
+      },
+      "shared_range5": {
+       "png": "omega_T3_shared_range5.png",
+       "vlim": {
+        "fDNS": 5.0,
+        "LES": 5.0,
+        "SMAG": 5.0,
+        "LES-CNN": 5.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 3.0066420971536845,
+        "LES": 3.962354508922065,
+        "SMAG": 2.8942053428279926,
+        "LES-CNN": 3.1919545255793618
+       }
+      },
+      "own_range5": {
+       "png": "omega_T3_own_range5.png",
+       "vlim": {
+        "fDNS": 5.0,
+        "LES": 5.0,
+        "SMAG": 5.0,
+        "LES-CNN": 5.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 3.0066420971536845,
+        "LES": 3.962354508922065,
+        "SMAG": 2.8942053428279926,
+        "LES-CNN": 3.1919545255793618
+       }
+      },
+      "shared_range7": {
+       "png": "omega_T3_shared_range7.png",
+       "vlim": {
+        "fDNS": 7.0,
+        "LES": 7.0,
+        "SMAG": 7.0,
+        "LES-CNN": 7.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 2.1050659004310077,
+        "LES": 2.6672496720594663,
+        "SMAG": 1.913506985653903,
+        "LES-CNN": 2.3695004893080975
+       }
+      },
+      "own_range7": {
+       "png": "omega_T3_own_range7.png",
+       "vlim": {
+        "fDNS": 7.0,
+        "LES": 7.0,
+        "SMAG": 7.0,
+        "LES-CNN": 7.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 2.1050659004310077,
+        "LES": 2.6672496720594663,
+        "SMAG": 1.913506985653903,
+        "LES-CNN": 2.3695004893080975
+       }
+      },
+      "shared_range10": {
+       "png": "omega_T3_shared_range10.png",
+       "vlim": {
+        "fDNS": 10.0,
+        "LES": 10.0,
+        "SMAG": 10.0,
+        "LES-CNN": 10.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 1.4845815895225603,
+        "LES": 1.626168613488246,
+        "SMAG": 0.9973556541112292,
+        "LES-CNN": 1.58660753326254
+       }
+      },
+      "own_range10": {
+       "png": "omega_T3_own_range10.png",
+       "vlim": {
+        "fDNS": 10.0,
+        "LES": 10.0,
+        "SMAG": 10.0,
+        "LES-CNN": 10.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 1.4845815895225603,
+        "LES": 1.626168613488246,
+        "SMAG": 0.9973556541112292,
+        "LES-CNN": 1.58660753326254
+       }
+      },
+      "shared_range20": {
+       "png": "omega_T3_shared_range20.png",
+       "vlim": {
+        "fDNS": 20.0,
+        "LES": 20.0,
+        "SMAG": 20.0,
+        "LES-CNN": 20.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.6308951214941595,
+        "LES": 0.45182917941990963,
+        "SMAG": 0.1998875632456743,
+        "LES-CNN": 0.595498365502738
+       }
+      },
+      "own_range20": {
+       "png": "omega_T3_own_range20.png",
+       "vlim": {
+        "fDNS": 20.0,
+        "LES": 20.0,
+        "SMAG": 20.0,
+        "LES-CNN": 20.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.6308951214941595,
+        "LES": 0.45182917941990963,
+        "SMAG": 0.1998875632456743,
+        "LES-CNN": 0.595498365502738
+       }
+      },
+      "shared_range30": {
+       "png": "omega_T3_shared_range30.png",
+       "vlim": {
+        "fDNS": 30.0,
+        "LES": 30.0,
+        "SMAG": 30.0,
+        "LES-CNN": 30.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.3081599933370813,
+        "LES": 0.13950486184854352,
+        "SMAG": 0.02706810752285173,
+        "LES-CNN": 0.24361296770566554
+       }
+      },
+      "own_range30": {
+       "png": "omega_T3_own_range30.png",
+       "vlim": {
+        "fDNS": 30.0,
+        "LES": 30.0,
+        "SMAG": 30.0,
+        "LES-CNN": 30.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.3081599933370813,
+        "LES": 0.13950486184854352,
+        "SMAG": 0.02706810752285173,
+        "LES-CNN": 0.24361296770566554
+       }
+      }
+     },
+     "population": "m_rig (48027 px) for the saturating fraction"
+    },
+    "Combined/Tend": {
+     "arms": [
+      "fDNS",
+      "LES",
+      "SMAG",
+      "LES-CNN"
+     ],
+     "panel_times": {
+      "fDNS": [
+       113.75,
+       10.908096845424716
+      ],
+      "LES": [
+       113.75,
+       10.908096845424716
+      ],
+      "SMAG": [
+       113.75,
+       10.908096845424716
+      ],
+      "LES-CNN": [
+       114.32925,
+       11.000002519573258
+      ]
+     },
+     "T_label": 11,
+     "free_max_abs_shared": 72.78337128170878,
+     "scalings": {
+      "shared_free": {
+       "png": "omega_T11_shared_free.png",
+       "vlim": {
+        "fDNS": 72.78337128170878,
+        "LES": 72.78337128170878,
+        "SMAG": 72.78337128170878,
+        "LES-CNN": 72.78337128170878
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.0,
+        "LES": 0.0,
+        "SMAG": 0.0,
+        "LES-CNN": 0.0
+       }
+      },
+      "own_free": {
+       "png": "omega_T11_own_free.png",
+       "vlim": {
+        "fDNS": 62.70079338185293,
+        "LES": 50.31051146387165,
+        "SMAG": 40.175045566733445,
+        "LES-CNN": 72.78337128170878
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.0,
+        "LES": 0.0,
+        "SMAG": 0.0,
+        "LES-CNN": 0.0
+       }
+      },
+      "shared_range1.5": {
+       "png": "omega_T11_shared_range1.5.png",
+       "vlim": {
+        "fDNS": 1.5,
+        "LES": 1.5,
+        "SMAG": 1.5,
+        "LES-CNN": 1.5
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 4.741083140733338,
+        "LES": 6.85031336539863,
+        "SMAG": 6.121556624398776,
+        "LES-CNN": 6.650425802152955
+       }
+      },
+      "own_range1.5": {
+       "png": "omega_T11_own_range1.5.png",
+       "vlim": {
+        "fDNS": 1.5,
+        "LES": 1.5,
+        "SMAG": 1.5,
+        "LES-CNN": 1.5
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 4.741083140733338,
+        "LES": 6.85031336539863,
+        "SMAG": 6.121556624398776,
+        "LES-CNN": 6.650425802152955
+       }
+      },
+      "shared_range2": {
+       "png": "omega_T11_shared_range2.png",
+       "vlim": {
+        "fDNS": 2.0,
+        "LES": 2.0,
+        "SMAG": 2.0,
+        "LES-CNN": 2.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 4.031065858787765,
+        "LES": 5.636412851104587,
+        "SMAG": 5.363649613758927,
+        "LES-CNN": 5.6947133903845755
+       }
+      },
+      "own_range2": {
+       "png": "omega_T11_own_range2.png",
+       "vlim": {
+        "fDNS": 2.0,
+        "LES": 2.0,
+        "SMAG": 2.0,
+        "LES-CNN": 2.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 4.031065858787765,
+        "LES": 5.636412851104587,
+        "SMAG": 5.363649613758927,
+        "LES-CNN": 5.6947133903845755
+       }
+      },
+      "shared_range3": {
+       "png": "omega_T11_shared_range3.png",
+       "vlim": {
+        "fDNS": 3.0,
+        "LES": 3.0,
+        "SMAG": 3.0,
+        "LES-CNN": 3.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 2.98582047598226,
+        "LES": 3.835342619776376,
+        "SMAG": 4.247610718970579,
+        "LES-CNN": 4.357965311179129
+       }
+      },
+      "own_range3": {
+       "png": "omega_T11_own_range3.png",
+       "vlim": {
+        "fDNS": 3.0,
+        "LES": 3.0,
+        "SMAG": 3.0,
+        "LES-CNN": 3.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 2.98582047598226,
+        "LES": 3.835342619776376,
+        "SMAG": 4.247610718970579,
+        "LES-CNN": 4.357965311179129
+       }
+      },
+      "shared_range5": {
+       "png": "omega_T11_shared_range5.png",
+       "vlim": {
+        "fDNS": 5.0,
+        "LES": 5.0,
+        "SMAG": 5.0,
+        "LES-CNN": 5.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 2.0925729277281526,
+        "LES": 2.3465967060195307,
+        "SMAG": 3.0295458804422513,
+        "LES-CNN": 2.777604264268016
+       }
+      },
+      "own_range5": {
+       "png": "omega_T11_own_range5.png",
+       "vlim": {
+        "fDNS": 5.0,
+        "LES": 5.0,
+        "SMAG": 5.0,
+        "LES-CNN": 5.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 2.0925729277281526,
+        "LES": 2.3465967060195307,
+        "SMAG": 3.0295458804422513,
+        "LES-CNN": 2.777604264268016
+       }
+      },
+      "shared_range7": {
+       "png": "omega_T11_shared_range7.png",
+       "vlim": {
+        "fDNS": 7.0,
+        "LES": 7.0,
+        "SMAG": 7.0,
+        "LES-CNN": 7.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 1.6594832073625252,
+        "LES": 1.719865908759656,
+        "SMAG": 2.1009015761967227,
+        "LES-CNN": 2.10714806254815
+       }
+      },
+      "own_range7": {
+       "png": "omega_T11_own_range7.png",
+       "vlim": {
+        "fDNS": 7.0,
+        "LES": 7.0,
+        "SMAG": 7.0,
+        "LES-CNN": 7.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 1.6594832073625252,
+        "LES": 1.719865908759656,
+        "SMAG": 2.1009015761967227,
+        "LES-CNN": 2.10714806254815
+       }
+      },
+      "shared_range10": {
+       "png": "omega_T11_shared_range10.png",
+       "vlim": {
+        "fDNS": 10.0,
+        "LES": 10.0,
+        "SMAG": 10.0,
+        "LES-CNN": 10.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 1.3263372686197348,
+        "LES": 1.2763653778083162,
+        "SMAG": 1.3429945655568742,
+        "LES-CNN": 1.5178961833968392
+       }
+      },
+      "own_range10": {
+       "png": "omega_T11_own_range10.png",
+       "vlim": {
+        "fDNS": 10.0,
+        "LES": 10.0,
+        "SMAG": 10.0,
+        "LES-CNN": 10.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 1.3263372686197348,
+        "LES": 1.2763653778083162,
+        "SMAG": 1.3429945655568742,
+        "LES-CNN": 1.5178961833968392
+       }
+      },
+      "shared_range20": {
+       "png": "omega_T11_shared_range20.png",
+       "vlim": {
+        "fDNS": 20.0,
+        "LES": 20.0,
+        "SMAG": 20.0,
+        "LES-CNN": 20.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.543444312574177,
+        "LES": 0.6121556624398776,
+        "SMAG": 0.1124367543256918,
+        "LES-CNN": 0.6767026880712932
+       }
+      },
+      "own_range20": {
+       "png": "omega_T11_own_range20.png",
+       "vlim": {
+        "fDNS": 20.0,
+        "LES": 20.0,
+        "SMAG": 20.0,
+        "LES-CNN": 20.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.543444312574177,
+        "LES": 0.6121556624398776,
+        "SMAG": 0.1124367543256918,
+        "LES-CNN": 0.6767026880712932
+       }
+      },
+      "shared_range30": {
+       "png": "omega_T11_shared_range30.png",
+       "vlim": {
+        "fDNS": 30.0,
+        "LES": 30.0,
+        "SMAG": 30.0,
+        "LES-CNN": 30.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.25402377829137773,
+        "LES": 0.28942053428279924,
+        "SMAG": 0.024985945405709288,
+        "LES-CNN": 0.3560497220313574
+       }
+      },
+      "own_range30": {
+       "png": "omega_T11_own_range30.png",
+       "vlim": {
+        "fDNS": 30.0,
+        "LES": 30.0,
+        "SMAG": 30.0,
+        "LES-CNN": 30.0
+       },
+       "sat_percent_m_rig": {
+        "fDNS": 0.25402377829137773,
+        "LES": 0.28942053428279924,
+        "SMAG": 0.024985945405709288,
+        "LES-CNN": 0.3560497220313574
+       }
+      }
+     },
+     "population": "m_rig (48027 px) for the saturating fraction"
+    }
+   }
   },
   "05_COMBINED": {
    "arms": [
@@ -3592,6 +4492,46 @@
      },
      "population": "m_rig (48027 px)"
     }
+   },
+   "truth": {
+    "drawn_truth_arm": "LES",
+    "drawn_truth_leg": "fDNS",
+    "drawn_run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const/NR_ref_none_houli_t45",
+    "n_stats": 111,
+    "window": [
+     45.0,
+     113.75
+    ],
+    "selected": "by token, not by order",
+    "others": [
+     {
+      "arm": "SMAG",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const/NR_ref_smag_cs0.15_houli_11p",
+      "n_stats": 111,
+      "window": [
+       45.0,
+       113.75
+      ],
+      "same_window_as_drawn": true
+     },
+     {
+      "arm": "LES-CNN",
+      "run_dir": "/home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPCape-const/NR_SGSBRINK_11P",
+      "n_stats": 118,
+      "window": [
+       45.625,
+       114.32925
+      ],
+      "same_window_as_drawn": false,
+      "max_rel_diff_vs_drawn": {
+       "u_mean_total": 0.017369342921703092,
+       "u_rms": 0.053083118310470696,
+       "uu": 0.07241233031379875,
+       "uv": 0.38560212960425955,
+       "vv": 0.0431859534008763
+      }
+     }
+    ]
    }
   }
  },
@@ -3625,5 +4565,83 @@
   "min_excess": 579.4131582850761,
   "cut": true
  },
- "png_count": 291
+ "reflection_display_mask": {
+  "applied": false,
+  "why": "no upstream reflection measured on this member"
+ },
+ "subbody_feature": {
+  "applied": false,
+  "why": "not measured on this member"
+ },
+ "wall_band_display_mask": {
+  "applied": true,
+  "switch": "WALL_DISPLAY_MASK",
+  "kind": "display-only row zero, ALL LEGS ALIKE (fDNS, LES, SMAG, LES-CNN)",
+  "what": "cosmetic containment of a known defect of the sgs_brink arm (the LES-CNN token) -- NOT a fix",
+  "rule": "rows r with max_{x in chi_obs > 1/2} chi_obs(r, x) < 0.95, on members where chi_obs[0, :] > 1/2 somewhere",
+  "rows": [
+   0,
+   1
+  ],
+  "n_rows": 2,
+  "yD": [
+   -0.5300061842217562,
+   -0.4929187416738857
+  ],
+  "chi_over_body_columns": [
+   0.5142104029655457,
+   0.8814029693603516,
+   0.9895662069320679,
+   1.0002654790878296
+  ],
+  "px_zeroed_in_m_rig": 397,
+  "px_in_m_rig_fraction": 0.00826618360505549,
+  "px_zeroed_in_m_train": 335,
+  "applies_to": "FIELD PLOTS ONLY (fr_core.field_panel, i.e. the fields_*Tshed rows and the fieldplots tree). No other figure family, no profile, no spectrum.",
+  "defect": {
+   "arm": "sgs_brink, delivered as the LES-CNN token; it CONTAINS NO NETWORK -- it is an analytic ablation arm with an incomplete injection",
+   "injects": "Pi_jac + commut_brink",
+   "withheld": "the BC/sponge commutator, DELIBERATELY, per its own code comment in nr_perfect_run.py: \"the BC/sponge commutator is deliberately WITHHELD (this arm exists to decide which of the two makes the slab)\". The mean-advection and jacobian-order terms cancel (both 14.208), so the net omission is that one term.",
+   "how_it_becomes_a_sheet": "|commut_bc| ~ 0.27 against |p_nonjac_open| ~ 960 -- 0.03% of the norm -- but it is single-signed and BOUNDARY-SUPPORTED, so over 554,634 steps it integrates into a wall sheet: accumulated mean omega* at row 0 is +4.48 in the arm against +0.58 in fDNS (LES -0.07, SMAG -0.09), and unlike the truth wall sheet it does not decay downstream",
+   "reference_arm": "NR_COMMUT_11P injects the FULL commutator on the same rig and reproduces the wall row EXACTLY: arm - truth = 0.000 at every one of 277,317 probe samples over the full 69.3 time units, at x/D = 1, 3 and 5",
+   "error_is_stationary": "the sgs_brink wall-probe bias establishes within the first T_shed and then holds -- +1.78 in window 0, then +2.4..+4.2 flat across 11 windows, against -0.02..-0.10 at the interior probes. A saturating boundary offset, not a growing split residual.",
+   "ood_counterpart": "FPCape-const_short (mseas 1851165, NR_SGSBRINK_33P) runs the SAME arm and will carry the same sheet; the band is derived from that member's own chi map, so it is blanked automatically with no edit here"
+  },
+  "still_in_the_scored_population": {
+   "wall_band_px": 397,
+   "wrap_strip_px": 1125,
+   "fraction_of_m_rig": 0.031690507422907944,
+   "what": "the wall band and its periodic image beneath the wall (the wrap strip) are 3.17% of m_rig and REMAIN INSIDE the population every cape metric is scored on. The delivered cape rho, eps and amplitude therefore CONTAIN the defect and stand as delivered -- Sanaa 2026-08-10.",
+   "recorded_fact": "LES-CNN amplitude at 11 T_shed, shells 1-32: 1.222 on m_rig as delivered, 1.114 with the two bands removed. Recorded here as a fact, NOT applied as a correction to any figure or number."
+  },
+  "touches_metrics": false,
+  "note": "COSMETIC CONTAINMENT OF A KNOWN ARM DEFECT, NOT A FIX. Display only, field plots only, and applied to fDNS, LES, SMAG and LES-CNN alike so no arm is made to differ by a masking choice. Every metric reads the RAW field over its CONVENTIONS 2 mask, which includes these rows."
+ },
+ "favorite_plots": {
+  "built": true,
+  "layout": "Fpc_cst",
+  "path": "C:\\Users\\mouza\\Downloads\\Final_rollout_constant_results\\FPCape\\favorite_plots",
+  "n": 12,
+  "copied": [
+   "priori/A_priori_Pipred_vsPi.png   [<- 06_ABCD_battery/A5_pi_predicted_vs_true_scatter.png]",
+   "posteriori/A_posterioi_scatter_plot_correlation.png   [<- 06_ABCD_battery/B5_scatter_time_averaged_fields_LES-CNN.png]",
+   "posteriori/A_posterioir_corr(omega_truth,omega_pred).png   [<- 06_ABCD_battery/C3_correlation_timeseries.png]",
+   "posteriori/mean_stats/A_posteriori_mean_streamwise_velocity_profiles.png   [<- 06_ABCD_battery/B2_mean_streamwise_velocity_all_stations.png]",
+   "posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png   [<- 06_ABCD_battery/B3_rms_velocity_profiles.png]",
+   "posteriori/mean_stats/A_posteriori_mean_stress_pred.png   [<- 06_ABCD_battery/B4_reynolds_stress_profiles.png]",
+   "posteriori/mean_stats/A_posteriori_spectra.png   [<- 06_ABCD_battery/B7_energy_enstrophy_spectra.png]",
+   "posteriori/mean_stats/colrms_omega.png   [<- 05_COMBINED/colrms_omega.png]",
+   "posteriori/mean_stats/spectra_EZ.png   [<- 05_COMBINED/spectra_EZ.png]",
+   "posteriori/mean_stats/error_spectra_3Tshed.png   [<- 05_COMBINED/error_spectra_3Tshed.png]",
+   "posteriori/field_plots/fields_(t0-T)=11Tshed.png   [<- fields_11Tshed_range12.png, |omega*| <= 12]",
+   "posteriori/field_plots/fields_(t0-T)=3Tshed.png   [<- fields_3Tshed_range14.png, |omega*| <= 14]"
+  ],
+  "missing": [],
+  "second_order_slots": [
+   "posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png",
+   "posteriori/mean_stats/A_posteriori_mean_stress_pred.png"
+  ],
+  "rule": "priori/ + posteriori/{,field_plots,mean_stats}; her filenames verbatim including the A_posterioi_/A_posterioir_ spellings; a missing source leaves the slot ABSENT, never substituted from another member; field-row range is the CONVENTIONS 3a ~1% pick for that member, recorded per copy."
+ },
+ "png_count": 279
 }

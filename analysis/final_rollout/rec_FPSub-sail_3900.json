@@ -29,7 +29,6 @@
  "sets_built": [
   "01_SMAG",
   "02_LES",
-  "03_fDNS_vs_DNS",
   "04_LES-CNN",
   "05_COMBINED"
  ],
@@ -37,6 +36,121 @@
  "populations": {
   "m_rig": 47346,
   "m_train": 43028
+ },
+ "profile_population": {
+  "population": "m_rig",
+  "population_px": 47346,
+  "population_def": "chi_obs <= 1/2 and chi_sponge <= 1e-2",
+  "quantities": [
+   "u_mean_total",
+   "u_rms",
+   "uu",
+   "uv",
+   "vv",
+   "u_mean_rot"
+  ],
+  "domain_yD": [
+   -3.2140425081919592,
+   3.172752198492664
+  ],
+  "half_width_requested": 4.0,
+  "window_drawn_yD": [
+   -3.2140425081919592,
+   3.172752198492664
+  ],
+  "window_is_domain_limited": true,
+  "body_rows_yD": [
+   -0.15839955048402188,
+   0.2673867632949529
+  ],
+  "body_cols_xD": [
+   -1.2458910841872195,
+   1.4340580672451517
+  ],
+  "stations": {
+   "1.06": {
+    "col": 118,
+    "xD_actual": 1.0583642609695856,
+    "fluid_px": 207,
+    "fluid_yD_lo": -3.2140425081919592,
+    "fluid_yD_hi": 3.172752198492664,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": true,
+    "exclusions": [
+     {
+      "kind": "body",
+      "rows": [
+       124,
+       132
+      ],
+      "yD": [
+       -0.12083016985646534,
+       0.10458611390887433
+      ],
+      "inside_window": true
+     },
+     {
+      "kind": "sponge",
+      "rows": [
+       211,
+       250
+      ],
+      "yD": [
+       2.0581939065418178,
+       3.0600440566099936
+      ],
+      "inside_window": true
+     }
+    ],
+    "fluid_px_below_body": 124
+   },
+   "1.54": {
+    "col": 137,
+    "xD_actual": 1.5342430822519695,
+    "fluid_px": 216,
+    "fluid_yD_lo": -3.2140425081919592,
+    "fluid_yD_hi": 3.172752198492664,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": null,
+    "exclusions": [
+     {
+      "kind": "sponge",
+      "rows": [
+       211,
+       250
+      ],
+      "yD": [
+       2.0581939065418178,
+       3.0600440566099936
+      ],
+      "inside_window": true
+     }
+    ]
+   },
+   "2.02": {
+    "col": 156,
+    "xD_actual": 2.010121903534353,
+    "fluid_px": 216,
+    "fluid_yD_lo": -3.2140425081919592,
+    "fluid_yD_hi": 3.172752198492664,
+    "solid_to_low_edge": false,
+    "open_flow_below_body": null,
+    "exclusions": [
+     {
+      "kind": "sponge",
+      "rows": [
+       211,
+       250
+      ],
+      "yD": [
+       2.0581939065418178,
+       3.0600440566099936
+      ],
+      "inside_window": true
+     }
+    ]
+   }
+  }
  },
  "sets": {
   "01_SMAG": {
@@ -2050,8 +2164,8 @@
     },
     "colrms": {
      "png": "colrms_omega.png",
-     "floor": 0.19330089207001594,
-     "truth_peak_col_rms": 3.8660178414003186,
+     "floor": 0.19410389241006645,
+     "truth_peak_col_rms": 3.882077848201329,
      "arms": {
       "LES-CNN": {
        "peak_ratio": 1.1289474284329253,
@@ -2129,155 +2243,6 @@
      "pi_rms_ratio": 999.5991296321631
     }
    }
-  },
-  "03_fDNS_vs_DNS": {
-   "member": "FPSub-sail_3900",
-   "source": "mean_statistics_source_FPSub-sail_3900.npz",
-   "staged_member": "FPSub-sail_3900",
-   "rows": [
-    {
-     "quantity": "u_mean_total",
-     "xD": 1.06,
-     "fDNS_core": 0.8187139036439606,
-     "DNS_core": 0.8182101353795214
-    },
-    {
-     "quantity": "u_mean_total",
-     "xD": 1.54,
-     "fDNS_core": 0.7151614978386851,
-     "DNS_core": 0.7146871383705481
-    },
-    {
-     "quantity": "u_mean_total",
-     "xD": 2.02,
-     "fDNS_core": 0.7922935109663719,
-     "DNS_core": 0.7927826471374627
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 1.06,
-     "fDNS_core": 0.16832752645501484,
-     "DNS_core": 0.17799747513442118
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 1.54,
-     "fDNS_core": 0.17754204400176551,
-     "DNS_core": 0.19058693774672
-    },
-    {
-     "quantity": "u_rms",
-     "xD": 2.02,
-     "fDNS_core": 0.22323803096292427,
-     "DNS_core": 0.2337980098857799
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 1.06,
-     "fDNS_core": 0.15925903072963435,
-     "DNS_core": 0.16607048732348553
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 1.54,
-     "fDNS_core": 0.18327807028316004,
-     "DNS_core": 0.1948296333592842
-    },
-    {
-     "quantity": "v_rms",
-     "xD": 2.02,
-     "fDNS_core": 0.26562838951998746,
-     "DNS_core": 0.27715875600309303
-    },
-    {
-     "quantity": "uu",
-     "xD": 1.06,
-     "fDNS_core": 0.05221930065804491,
-     "DNS_core": 0.06031605534515712
-    },
-    {
-     "quantity": "uu",
-     "xD": 1.54,
-     "fDNS_core": 0.04545951504883193,
-     "DNS_core": 0.05147907471021765
-    },
-    {
-     "quantity": "uu",
-     "xD": 2.02,
-     "fDNS_core": 0.0619769755644148,
-     "DNS_core": 0.06847594766607518
-    },
-    {
-     "quantity": "vv",
-     "xD": 1.06,
-     "fDNS_core": 0.05405770045789029,
-     "DNS_core": 0.05977569873312656
-    },
-    {
-     "quantity": "vv",
-     "xD": 1.54,
-     "fDNS_core": 0.05124902624557929,
-     "DNS_core": 0.05705526849056721
-    },
-    {
-     "quantity": "vv",
-     "xD": 2.02,
-     "fDNS_core": 0.08890673824150064,
-     "DNS_core": 0.09772647406708722
-    },
-    {
-     "quantity": "uv",
-     "xD": 1.06,
-     "fDNS_core": -0.0015505661442011412,
-     "DNS_core": -0.0023100851285816513
-    },
-    {
-     "quantity": "uv",
-     "xD": 1.54,
-     "fDNS_core": -0.001391248011950067,
-     "DNS_core": -0.0019470507637245782
-    },
-    {
-     "quantity": "uv",
-     "xD": 2.02,
-     "fDNS_core": -0.009765707435679468,
-     "DNS_core": -0.010285169125820172
-    }
-   ],
-   "n_frames": 166,
-   "window": [
-    45.0,
-    119.25
-   ],
-   "stations_drawn": [
-    1.06,
-    1.54,
-    2.02
-   ],
-   "stations_staged": [
-    -1.0,
-    1.06,
-    1.54,
-    2.02,
-    2.5,
-    3.0,
-    3.5
-   ],
-   "valid_xD_extent": [
-    -1.6215848904627856,
-    3.9887759499190008
-   ],
-   "fine_cols": [
-    286,
-    944,
-    1097,
-    1251,
-    1404,
-    1564,
-    1723
-   ],
-   "checks": "{\"member\": \"FPSub-sail_3900\", \"fine_u_mean_after\": 2.0, \"coarse_u_mean\": 2.0000000000046447, \"coarse_ubar_domain_mean\": 2.0, \"coarse_vbar_domain_mean\": 1.493099e-12, \"D_from_chi_obs\": 3.9197387121417395, \"D_nominal_L_over_20\": 1.2566370614359172, \"U_from_inlet_table\": 2.0, \"stations_xD\": [-1.0, 1.06, 1.54, 2.02, 2.5, 3.0, 3.5], \"fine_u_rot_domain_mean\": -8.61940727125976e-18, \"fine_channel2_vs_spectral_u\": 1.7763568394002505e-15, \"fine_staging_D\": 3.9197387121417395, \"valid_xD_extent_from_coarse_masks\": [-1.6090617635869335, 4.0012990767948535], \"valid_xD_extent_from_fine_staging\": [-1.609062, 4.001299], \"fine_frame_range\": [99, 265], \"coarse_frame_range\": [99, 265], \"frame_align_offsets\": [-1, 0, 1], \"frame_align_corr\": [0.402509638, 0.858234104, 0.401974267], \"frame_align_corr_lap\": [0.263764616, 0.463740717, 0.217471863], \"n_frames_total\": [266, 267]}",
-   "population": "m_rig (47346 px) on the coarse leg; the fine leg is matched physically to the coarse valid cell at each station"
   },
   "05_COMBINED": {
    "arms": [
@@ -3592,6 +3557,46 @@
      },
      "population": "m_rig (47346 px)"
     }
+   },
+   "truth": {
+    "drawn_truth_arm": "LES",
+    "drawn_truth_leg": "fDNS",
+    "drawn_run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_3900/NR_ref_none_houli_t45_8p",
+    "n_stats": 120,
+    "window": [
+     45.0,
+     119.375
+    ],
+    "selected": "by token, not by order",
+    "others": [
+     {
+      "arm": "SMAG",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_3900/NR_ref_smag_cs0.15_houli_8p",
+      "n_stats": 120,
+      "window": [
+       45.0,
+       119.375
+      ],
+      "same_window_as_drawn": true
+     },
+     {
+      "arm": "LES-CNN",
+      "run_dir": "/home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPSub-sail_3900/NR_SGSBRINK_8P",
+      "n_stats": 120,
+      "window": [
+       45.625,
+       115.625
+      ],
+      "same_window_as_drawn": false,
+      "max_rel_diff_vs_drawn": {
+       "u_mean_total": 0.02376552315498631,
+       "u_rms": 0.12992130243572605,
+       "uu": 0.19118134427523703,
+       "uv": 0.3899823972719945,
+       "vv": 0.08593972766764063
+      }
+     }
+    ]
    }
   }
  },
@@ -3625,5 +3630,39 @@
   "min_excess": 0.8945503443150017,
   "cut": false
  },
- "png_count": 291
+ "reflection_display_mask": {
+  "applied": false,
+  "why": "no upstream reflection measured on this member"
+ },
+ "subbody_feature": {
+  "applied": false,
+  "why": "not measured on this member"
+ },
+ "favorite_plots": {
+  "built": true,
+  "layout": "Fpc_cst",
+  "path": "C:\\Users\\mouza\\Downloads\\Final_rollout_constant_results\\FPSub\\favorite_plots",
+  "n": 12,
+  "copied": [
+   "priori/A_priori_Pipred_vsPi.png   [<- 06_ABCD_battery/A5_pi_predicted_vs_true_scatter.png]",
+   "posteriori/A_posterioi_scatter_plot_correlation.png   [<- 06_ABCD_battery/B5_scatter_time_averaged_fields_LES-CNN.png]",
+   "posteriori/A_posterioir_corr(omega_truth,omega_pred).png   [<- 06_ABCD_battery/C3_correlation_timeseries.png]",
+   "posteriori/mean_stats/A_posteriori_mean_streamwise_velocity_profiles.png   [<- 06_ABCD_battery/B2_mean_streamwise_velocity_all_stations.png]",
+   "posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png   [<- 06_ABCD_battery/B3_rms_velocity_profiles.png]",
+   "posteriori/mean_stats/A_posteriori_mean_stress_pred.png   [<- 06_ABCD_battery/B4_reynolds_stress_profiles.png]",
+   "posteriori/mean_stats/A_posteriori_spectra.png   [<- 06_ABCD_battery/B7_energy_enstrophy_spectra.png]",
+   "posteriori/mean_stats/colrms_omega.png   [<- 05_COMBINED/colrms_omega.png]",
+   "posteriori/mean_stats/spectra_EZ.png   [<- 05_COMBINED/spectra_EZ.png]",
+   "posteriori/mean_stats/error_spectra_3Tshed.png   [<- 05_COMBINED/error_spectra_3Tshed.png]",
+   "posteriori/field_plots/fields_(t0-T)=8Tshed.png   [<- fields_8Tshed_range12.png, |omega*| <= 12]",
+   "posteriori/field_plots/fields_(t0-T)=3Tshed.png   [<- fields_3Tshed_range13.png, |omega*| <= 13]"
+  ],
+  "missing": [],
+  "second_order_slots": [
+   "posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png",
+   "posteriori/mean_stats/A_posteriori_mean_stress_pred.png"
+  ],
+  "rule": "priori/ + posteriori/{,field_plots,mean_stats}; her filenames verbatim including the A_posterioi_/A_posterioir_ spellings; a missing source leaves the slot ABSENT, never substituted from another member; field-row range is the CONVENTIONS 3a ~1% pick for that member, recorded per copy."
+ },
+ "png_count": 281
 }

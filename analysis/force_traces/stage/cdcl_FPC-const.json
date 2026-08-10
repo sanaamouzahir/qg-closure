@@ -34,11 +34,18 @@
    "samples_per_T_shed": 95.1168593831261,
    "resolves_CL": true,
    "resolves_CD": true,
-   "n_in_window": 1902,
-   "Cd_mean": 2.670785854222272,
-   "Cd_rms_fluct": 0.3554977701421487,
-   "Cl_mean": -0.13310785807260572,
-   "Cl_rms_fluct": 1.6348042759626455
+   "n_in_window": 1805,
+   "Cd_mean": 2.676328218315593,
+   "Cd_rms_fluct": 0.33935455687753396,
+   "Cl_mean": -0.04886842083267626,
+   "Cl_rms_fluct": 1.6176658885489423,
+   "record_extent": [
+    45.12125,
+    104.5275
+   ],
+   "n_record": 1902,
+   "n_trimmed_to_window": 97,
+   "Cd_over_DNS_jackknife_se": 0.05515228171505385
   },
   "SMAG": {
    "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-const/NR_ref_smag_cs0.15_houli_20p_dense/forces.csv",
@@ -67,11 +74,18 @@
    "samples_per_T_shed": 95.1168593831261,
    "resolves_CL": true,
    "resolves_CD": true,
-   "n_in_window": 1902,
-   "Cd_mean": 2.5344371856270005,
-   "Cd_rms_fluct": 0.2608375050781998,
-   "Cl_mean": -0.08467335893344216,
-   "Cl_rms_fluct": 1.418550191033508
+   "n_in_window": 1805,
+   "Cd_mean": 2.53856781897909,
+   "Cd_rms_fluct": 0.23124304956743047,
+   "Cl_mean": -0.013319450075476053,
+   "Cl_rms_fluct": 1.4061439790263246,
+   "record_extent": [
+    45.12125,
+    104.5275
+   ],
+   "n_record": 1902,
+   "n_trimmed_to_window": 97,
+   "Cd_over_DNS_jackknife_se": 0.04794476830502059
   },
   "LES-CNN": {
    "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-sgs-closure/ml_closure/fp_stage/FPC_nn/forces.csv",
@@ -92,13 +106,20 @@
    },
    "resolves_CL": true,
    "resolves_CD": true,
-   "n_in_window": 2259,
-   "Cd_mean": 1.6978790034890607,
-   "Cd_rms_fluct": 0.3887133788619294,
-   "Cl_mean": -0.13730861341896927,
-   "Cl_rms_fluct": 1.376756900451488,
+   "n_in_window": 2257,
+   "Cd_mean": 1.6981548773825557,
+   "Cd_rms_fluct": 0.388774206568992,
+   "Cl_mean": -0.13816597081678303,
+   "Cl_rms_fluct": 1.3770645079885742,
    "same_object_as_penalised_arms": true,
-   "comparability_note": "PASS: total applied body force (coarse patch + injected commutator) = filtered fine Brinkman force = fine Brinkman force, since the filter preserves k=0 to 2.5e-9. Directly comparable to DNS; the ratio to DNS is the arm error."
+   "comparability_note": "PASS: total applied body force (coarse patch + injected commutator) = filtered fine Brinkman force = fine Brinkman force, since the filter preserves k=0 to 2.5e-9. Directly comparable to DNS; the ratio to DNS is the arm error.",
+   "record_extent": [
+    48.065250000000006,
+    104.51525000000001
+   ],
+   "n_record": 2259,
+   "n_trimmed_to_window": 2,
+   "Cd_over_DNS_jackknife_se": 0.025151561435085398
   },
   "DNS": {
    "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-const/scalars.npz",
@@ -125,11 +146,17 @@
    "samples_per_T_shed": 1188.9607422901577,
    "resolves_CL": true,
    "resolves_CD": true,
-   "n_in_window": 23763,
-   "Cd_mean": 1.6722920251096953,
-   "Cd_rms_fluct": 0.3572338172290761,
-   "Cl_mean": -0.01610189599291461,
-   "Cl_rms_fluct": 1.3872195689648439
+   "n_in_window": 22569,
+   "Cd_mean": 1.6785588483520666,
+   "Cd_rms_fluct": 0.3589331011566741,
+   "Cl_mean": -0.0286359006907641,
+   "Cl_rms_fluct": 1.395794593021429,
+   "record_extent": [
+    0.0,
+    119.9975
+   ],
+   "n_record": 48000,
+   "n_trimmed_to_window": 25431
   }
  },
  "reproduction": {
@@ -208,23 +235,24 @@
  },
  "nonfinite_arrays": [],
  "common_window": [
-  45.12125,
-  104.5275
+  48.0936518557227,
+  104.51525000000001
  ],
- "common_window_periods": 19.985941633573752,
- "population": "every scalar below is on the COMMON WINDOW [45.1213, 104.5275] -- the intersection of the coarse arms' rollout windows; the DNS record is longer and is restricted to it",
+ "common_window_periods": 18.98182038732422,
+ "population": "every scalar below is on the COMMON WINDOW [48.0937, 104.5153] -- see common_window_rule; the legs record different spans and each is restricted to it",
  "LES-CNN_on_Cd_axis": true,
  "Cd_mean_over_DNS": {
-  "LES": 1.5970810206112653,
-  "SMAG": 1.5155470142607133,
-  "LES-CNN": 1.0153005443996463,
+  "LES": 1.5944202498131606,
+  "SMAG": 1.512349609590001,
+  "LES-CNN": 1.011674317555043,
   "DNS": 1.0
  },
  "Cd_mean_over_coarse_houli_LES": {
   "LES": 1.0,
-  "SMAG": 0.9489481088947223,
-  "LES-CNN": 0.6357226285308,
-  "DNS": 0.6261423103113836
+  "SMAG": 0.9485263435203005,
+  "LES-CNN": 0.6345092002397701,
+  "DNS": 0.6271872174962551
  },
- "ratios_excluded": {}
+ "ratios_excluded": {},
+ "common_window_rule": "intersection of EVERY leg (LES-CNN and DNS included), then advanced to at least 1 T_shed past each penalised arm restart (LES, SMAG) to clear the measured body-clearing transient"
 }

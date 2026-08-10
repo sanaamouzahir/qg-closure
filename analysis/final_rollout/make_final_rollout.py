@@ -120,6 +120,10 @@ def main(member, only=None, out_root=None):
            'partial_build': bool(only),
            'populations': {'m_rig': int(C.M_RIG.sum()),
                            'm_train': int(C.M_TRAIN.sum())},
+           # CONVENTIONS 1b: the profile population is off the canvas, so
+           # it lives here -- per station, with the measured fluid extent
+           # that says whether a curve ends at the grid or at a mask.
+           'profile_population': C.profile_provenance(),
            'sets': {}, 'gaps': []}
 
     if '01_SMAG' in want:
@@ -145,13 +149,39 @@ def main(member, only=None, out_root=None):
         rec['sets']['fieldplots'] = FLD.build(os.path.join(root,
                                                            'fieldplots'))
     rec['wrap_strip'] = C.WRAP_REC
+    # DISPLAY ONLY -- the upstream reflection band on FPC-telS-A.  Recorded
+    # here because CONVENTIONS 1b keeps it off the canvas, and because a
+    # display mask that is not written down reads as missing flow.
+    rec['reflection_display_mask'] = C.REFLECT_REC
+    # The feature Sanaa saw UNDER the cylinder: located, measured, and
+    # deliberately NOT zeroed.  Recorded on the same footing as the masks
+    # that ARE applied, because a decision not to mask has to be auditable
+    # too -- otherwise "no entry" and "we never looked" read the same.
+    rec['subbody_feature'] = C.SUBBODY_REC
+    # DISPLAY ONLY -- the wall band on a wall-mounted body (cape).  This one
+    # is COSMETIC CONTAINMENT OF A KNOWN ARM DEFECT, not a fix: the delivered
+    # metrics of this member are scored on m_rig, which still contains those
+    # rows, so every cape rho / eps / amplitude in this record contains the
+    # defect.  The sensitivity is recorded beside it.
+    rec['wall_band_display_mask'] = C.WALL_REC
+    # A wall-mounted member must never be DELIVERED with the band drawn
+    # while the sgs_brink defect stands.  The rule is derived from the
+    # member's own chi map, so `FPCape-const_short` -- the OOD counterpart
+    # running the SAME sgs_brink arm (mseas 1851165, NR_SGSBRINK_33P) --
+    # trips this the moment it is registered, with no edit here.
+    assert not (C.WALL_ROWS is not None and not C.WALL_DISPLAY_MASK), (
+        '%s has a wall-mounted body but WALL_DISPLAY_MASK is off; the '
+        'sgs_brink wall sheet would be delivered drawn' % member)
 
     # ------------------------------------------------------- combined
     if '05_COMBINED' not in want:
         return _finish(rec, root)
     out = os.path.join(root, '05_COMBINED')
     cases = [C.Case(t) for t in ('LES', 'SMAG', 'LES-CNN')]
-    cb = {'arms': [c.token for c in cases], 'figures': {}}
+    cb = {'arms': [c.token for c in cases], 'figures': {},
+          # WHICH fDNS record is drawn, and what the undrawn rig's window
+          # would have given -- one curve on the canvas, both on the record
+          'truth': C.truth_provenance(cases)}
     cb['figures']['profiles'] = S.profiles(cases, out)
     cb['figures']['profiles_by_station'] = S.profiles_by_station(cases, out)
     S.profiles(cases, out, pop='full')
@@ -179,8 +209,44 @@ def main(member, only=None, out_root=None):
     return _finish(rec, root)
 
 
+def _favorites(rec, root):
+    """`favorite_plots/` for THIS case, built as part of the delivery.
+
+    Sanaa's standing rule of 2026-08-10: EVERY case gets this folder, in
+    the layout and naming of her own curation, and it is built by default
+    rather than reapplied by hand.  So it lives on the delivery path here
+    instead of in a separate script anyone can forget to run.
+
+    It is a pure COPY step over figures this build already wrote, so the
+    folder can never disagree with the set it came from.  A partial build
+    (`--only`) will legitimately be missing sources; that is reported into
+    the record, never raised -- refusing to finish a partial build because
+    a favourite is absent would be worse than saying so.
+    """
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                    '..', 'paper_plots'))
+    import make_favorite_plots as FAV                          # noqa: E402
+    case = os.path.basename(root)
+    try:
+        dst, copied, missing, second = FAV.build_fpc_cst(
+            case, os.path.dirname(root))
+    except Exception as e:                    # never fail the delivery on it
+        rec['favorite_plots'] = dict(built=False, error=repr(e))
+        return
+    rec['favorite_plots'] = dict(
+        built=True, layout='Fpc_cst', path=dst, n=len(copied),
+        copied=copied, missing=missing,
+        second_order_slots=second,
+        rule='priori/ + posteriori/{,field_plots,mean_stats}; her filenames '
+             'verbatim including the A_posterioi_/A_posterioir_ spellings; a '
+             'missing source leaves the slot ABSENT, never substituted from '
+             'another member; field-row range is the CONVENTIONS 3a ~1% pick '
+             'for that member, recorded per copy.')
+
+
 def _finish(rec, root):
     """Delivery check, then the provenance record on stdout."""
+    _favorites(rec, root)
     bad = []
     for dirpath, _, files in os.walk(root):
         for fn in files:

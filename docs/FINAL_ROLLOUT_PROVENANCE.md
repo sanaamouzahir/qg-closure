@@ -287,6 +287,37 @@ The complete on-canvas vocabulary; nothing else appears anywhere.
 | `SMAG` | Smagorinsky `C_s = 0.15`, with the grid-scale filter |
 | `LES-CNN` | the `sgs_brink` arm — exact sub-grid term + exact Brinkman commutator, recomputed each step from the live fine twin; **contains no network**.  Sanaa's naming ruling of 2026-08-07, used knowingly so it lines up with her other LES-CNN models.  No collision with the real network arm (`04_nn_houli`), which is not in this deliverable. |
 
+**`sgs_brink` IS AN ABLATION ARM — its injection is INCOMPLETE, by
+construction** (2026-08-10).  It injects `Pi_jac + commut_brink` and
+**deliberately withholds the BC/sponge commutator**, in its own words
+(`nr_perfect_run.py`, `SGS_MODE == 'sgs_brink'`): *"the BC/sponge
+commutator is deliberately WITHHELD (this arm exists to decide which of
+the two makes the slab)"*.  The mean-advection and jacobian-order terms
+cancel (both 14.208), so that one term is the whole omission.  `commut`
+injects the full commutator and is the only complete arm; on the same rig
+it reproduces the cape's wall row exactly (arm − truth = 0.000 at all
+277,317 wall-probe samples over the full 69.3 time units).
+
+The withheld term is **0.03% of the norm** (`|commut_bc|` ≈ 0.27 against
+`|p_nonjac_open|` ≈ 960) — but it is **single-signed and boundary-
+supported**, which is how 554,634 steps of it integrate into a **+4.5
+vorticity sheet on the wall row** of **FPCape-const**, the one member
+whose Brinkman body is mounted on the domain edge (fDNS carries +0.58
+there; LES −0.07, SMAG −0.09).  The affected bands — the wall band and its
+periodic image beneath the wall — are **3.17% of `m_rig`** and **remain
+inside the scored population**, so the delivered cape numbers contain the
+defect and stand as delivered.  Recorded fact, not a correction: LES-CNN
+amplitude at 11 T_shed is 1.222 on `m_rig` as delivered, 1.114 with the
+two bands removed.
+
+On the cape **field plots only**, the band is zeroed on every leg alike
+(`fr_core._wall_rows`, `WALL_DISPLAY_MASK`).  That is **cosmetic
+containment, not a fix**: it changes no computed quantity, no population
+and no metric, and it touches no other figure family.  The band is derived
+from the member's own χ map, so the OOD counterpart `FPCape-const_short`
+(mseas 1851165, `NR_SGSBRINK_33P`), which runs the same arm and will carry
+the same sheet, is blanked automatically with no further edit.
+
 **No Strouhal number is printed anywhere.**  The flow is 2D and
 Brinkman-penalized and Brinkman adds error above Re ~ 1000, so an St on a
 canvas would read as a claim the geometry does not support.
@@ -2585,3 +2616,125 @@ Generalised IN PLACE, never forked (L009): `ml_closure/pull_final7_mseas_geom.py
 New: `ml_closure/{pull_geom_job.sh,make_probe_arm.py,shed_period_probe.py}`,
 `analysis/final_rollout/{add_member_chi.py,make_audit_expect.py}`.
 Nothing was committed or pushed.
+
+# K — THE 2026-08-10 ROUND: THE `1.5` RULING AND THE FEATURE UNDER THE CYLINDER
+
+## K1 — `FPC-telS-A` IS PINNED TO |omega*| <= 1.5 AT BOTH HORIZONS
+
+Sanaa's ruling, and it OVERRIDES the ~1% pick J3 measured (3.0 short,
+2.0 long). It is a TIGHTER scale, so it saturates more and shows MORE, not
+less: on the member's own stored fDNS over `m_rig` the saturating fraction
+is **1.438%** at 3 T_s and **1.157%** at 26 T_s, both within half a point
+of 3a's criterion. The arms saturate 1.15% (LES-CNN, 26 T_s) to 3.26%
+(SMAG, 3 T_s). 1.5 is also FPC-const's ruled short-horizon limit, so the
+telegraph member's panels are now directly comparable with the constant
+member's.
+
+`GEOM['FPC-telS-A']` now carries `vlim_short = vlim_long = (1.5,)`, so
+every panel of sets 01/02/04/05 is drawn at that one limit and the
+favourites' `VLIM` entry is `('1.5', '1.5')`. The 1.5/2/3/5 ladder is NOT
+deleted — it still ships in `fieldplots/`, which exists to be chosen from.
+**The other three members keep their own measured ranges** (FPC 3/1.5,
+cape 12/14, sub 12/13); 1.5 is not propagated to them.
+
+## K2 — THE FEATURE UNDER THE CYLINDER: LOCATED, MEASURED, NOT MASKED
+
+Sanaa reported "a light reflection UNDER the cylinder, in the LES-CNN
+panel", distinct from the upstream COLUMN band of the 2026-08-10 reflection
+mask. It was located before anything was masked.
+
+**Where.** Two patches in the drawn 26 T_s frame:
+
+| patch | rows | cols | (x-x_c)/D | (y-y_c)/D | physical (x, y) | px |
+|---|---|---|---|---|---|---|
+| A | 83-92 | 127-130 | -0.07..+0.17 | -3.53..-2.82 | 12.55, 8.55 | 40 |
+| B | 89-96 | 138-141 | +0.80..+1.04 | -3.05..-2.50 | 13.67, 9.06 | 32 |
+
+i.e. directly beneath the cylinder and just downstream-and-below, ~3 D
+under the body centre. Patch A straddles the body's own grid column
+(the body spans cols 122-134).
+
+**How big.** Peak `|omega*|` in the drawn frame, A / B:
+
+```
+LES-CNN 0.121 / 0.106      LES  0.029 / 0.034
+SMAG    0.027 / 0.024      fDNS 0.006 / 0.002
+```
+
+0.121 is **5.0%** of that frame's wake-core r.m.s. (2.403 over rows
+110-146, cols 140-240) and **0.65%** of its max `|omega*|` (18.74).
+
+**Whose property is it.** A single frame is a PHASE, so the ranking is
+taken from the 125-frame accumulated `*_star` maps, where it reverses:
+
+```
+time-r.m.s. |omega*|, arm / fDNS      patch A          patch B
+LES-CNN                            0.0194 / 0.0024  0.0191 / 0.0018
+LES                                0.0180 / 0.0024  0.0407 / 0.0018
+SMAG                               0.0084 / 0.0024  0.0139 / 0.0018
+```
+
+So it is present in **all three coarse arms** at the same order and is
+**absent from the stored fDNS** (8-23x smaller). It is a property of the
+coarse solution — not of the lockstep arm, and not of the data. It READS
+as LES-CNN-only because that panel is otherwise clean: pixels with
+`|omega*| > 0.05` below `(y-y_c)/D = -1.5` at 26 T_s number **130** for
+LES-CNN against **1,402** for LES and **585** for SMAG.
+
+**What it is not.** The LES/SMAG haze filling the same region IS grid-scale
+ringing — adjacent-cell sign-flip fraction 0.68-0.69 down the columns, a
+checkerboard. The patches are NOT: sign-flip fraction **0.00 in both
+directions**, mean sign +1 (A) and -1 (B) — two smooth single-signed lobes
+of opposite sign, a weak vorticity DIPOLE. It is intermittent, not
+stationary: patch r.m.s. 0.073 in the drawn frame against 0.019
+accumulated. It is also NOT a boundary artifact: this member's
+`chi_sponge` is the two-sided one (cols 0-10 and 251-255) plus the top
+band (rows 244-255), it is <= 2e-5 along the bottom rows, and the patches
+sit 7 D from the bottom edge. **The cape's taper-to-zero mechanism does
+not apply here.** What generates the dipole is not established; the body's
+grid column runs through patch A and a faint smooth thread on that column
+(~0.003 in the arm, 0.001-0.004 in **fDNS itself**) runs the full domain
+height, so an origin at the Brinkman body is plausible and is not claimed.
+
+**Nothing was zeroed.** Both patches lie **entirely inside `m_rig` and
+entirely inside `m_train`** (40 + 32 px). The upstream band was safe to
+blank precisely because it holds 0 `m_train` px; blanking here would hide a
+measured defect of the arm on the very population CONVENTIONS 2 scores the
+model on, and would blank in one panel a feature that stays drawn, larger,
+in LES and SMAG. `fr_core.SUBBODY_DISPLAY_MASK` exists and is `False`; the
+patches, the measurements and the reason are in every build record under
+`subbody_feature`.
+
+## K3 — WHAT ELSE THE TIGHTER SCALE SHOWED
+
+1. The LES and SMAG grid-scale Brinkman ringing now fills the near field on
+   both horizons. It was always there; 1.5 makes it plain. Not masked.
+2. `fDNS` itself carries a faint smooth thread on the body's grid column at
+   `|omega*|` 0.001-0.004, constant with distance over the whole domain
+   height. Below the visible threshold even at 1.5. Not masked.
+
+## K4 — THE OTHER THREE MEMBERS, REDELIVERED
+
+Same display law, verified rather than assumed:
+
+* **body** `chi_obs > 1/2` zeroed on EVERY panel including `fDNS` — 127 px
+  (FPC, telS-A), 571 (cape), 1,252 (sub);
+* **sponge** `chi_sponge > 10^-2` zeroed — 6,976 px (FPC, telS-A), 16,938
+  (cape, sub);
+* **the detached strip** above the interior damping band — cape and sub
+  have the band at rows 211-250 and the undamped rows 251-255 above it:
+  **1,125 px, inside `m_rig`, 0 px inside `m_train`**, zeroed on display.
+  FPC and telS-A have no strip (their band runs 244-255, to the edge).
+
+Both `body` and `sponge` are **0 px inside `m_rig` by construction**
+(`m_rig == (~body) & (~sponge)`, asserted at configure), so zeroing them
+cannot move any metric. Confirmed empirically: the FPC-const build record
+before and after the rebuild agrees on **1,681 of 1,681 numeric fields**,
+and FPC-telS-A on 1,555 of 1,555 (only `png_count` changed, 279 -> 255,
+from dropping the surplus colour ranges).
+
+Profile windows now come from `fr_core.profile_window` on both figure
+engines — cape `(-0.53, +4.00)`, sub `(-3.21, +3.17)`, FPC and telS-A
+`(-4, +4)`. The delivered `posteriori/mean_stats` rows were stale copies
+from 2026-08-08 that still carried the symmetric axis; the cape's is the
+one that showed it, a whole empty half-panel below `y/D = -0.53`.

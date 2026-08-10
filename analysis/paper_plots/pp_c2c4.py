@@ -155,6 +155,21 @@ import fr_core as C                                            # noqa: E402
 # oscillation; below that it is drawn as the MARKERS it actually is, so a
 # canvas can never imply a resolved trace it does not have.
 LINE_MIN_SAMPLES_PER_TS = 8.0
+# A coarse arm's first stored frame is the restart IC (body not yet
+# penalised). Dropped from the force legs when its body integral exceeds
+# this multiple of the record median -- measured, never assumed.
+IC_FRAME_EXCESS = 10.0
+# DRAW THE COARSE ARMS' BODY INTEGRAL ON C4?  Default OFF, and the default
+# is a ruling, not a preference.  This module's own header records the
+# measurement that settled it: the coarse arms are actively penalised
+# against chi_bar, so their body integral is ~33x SMALLER than the filtered
+# truth's (FPC: 5.03e-3 SMAG / 5.16e-3 LES against 1.684e-1 fDNS).  It is a
+# diagnostic OF THE BRINKMAN CLOSURE, not a drag, and putting it on a force
+# axis under an arm token is the L010 trap -- three arms, three definitions,
+# one name.  Sanaa's 2026-08-10 request for continuous coarse Cd/Cl curves
+# is in direct conflict with that ruling, so the capability is built and
+# LEFT OFF pending her word rather than resolved here.
+DRAW_ARM_FORCE_LEGS = False
 
 KEY = {'FPC-const': 'FPC', 'FPCape-const': 'FPCape',
        'FPSub-sail_3900': 'FPSub',
@@ -306,6 +321,54 @@ def _force_legs(member, stage, z, rec):
     m = t >= C.G['t_start']
     legs.append((C.TRUTH, t[m], np.asarray(z['fDNS_Cd'], float)[m],
                  np.asarray(z['fDNS_Cl'], float)[m], None))
+    # THE COARSE ARMS (Sanaa, 2026-08-10).  They were absent from C4
+    # entirely -- only the two truth-side legs were drawn -- so there was no
+    # arm force curve to read at all.  They are the SAME object as the fDNS
+    # leg (coarse chi_obs_bar, coarse eta, same ruled D, same instantaneous
+    # U(t)), so they share its ordinate expression and never the name C_D.
+    #
+    # DRAWN AS CONTINUOUS LINES, ALWAYS.  Their record is the frame cadence
+    # -- 2.4 samples per T_shed on FPC-const, 4.5 on telS-A, 10.1 on cape,
+    # 14.9 on the submarine -- and the C2 probe panels switch to open
+    # markers below 8 samples per T_shed.  That rule is NOT applied here:
+    # the project's plot law is colour and dash only, never markers, and a
+    # scatter of open circles is exactly the unreadable form Sanaa rejected.
+    # The sparseness is real and is recorded per leg as
+    # `samples_per_T_shed`, on the record rather than as dots on a canvas.
+    for tok in (('LES', 'SMAG') if DRAW_ARM_FORCE_LEGS else ()):
+        if '%s_Cd' % tok not in z.files:
+            continue
+        ta = np.asarray(z['%s_t' % tok], float)
+        ma = ta >= C.G['t_start']
+        if ma.sum() < 2:
+            continue
+        ca = np.asarray(z['%s_Cd' % tok], float)[ma]
+        la = np.asarray(z['%s_Cl' % tok], float)[ma]
+        ia = np.asarray(z['%s_Iu' % tok], float)[ma]
+        ta = ta[ma]
+        # THE RESTART IC FRAME IS NOT A SOLUTION SAMPLE.  The first stored
+        # frame of a coarse arm is the state it was restarted from, before
+        # the Brinkman penalisation has damped the body: its body integral
+        # is 72-123x the median of the rest, and it is BIT-IDENTICAL between
+        # the LES and SMAG arms, which is only possible if neither closure
+        # has acted on it yet.  Left in, it sets the y-scale of the whole
+        # panel and flattens the real signal to a line -- exactly the
+        # unreadable form this figure exists to fix.
+        #
+        # It is dropped only when it is MEASURED to be anomalous, never
+        # unconditionally, and the measurement is recorded.
+        drop = 0
+        if len(ia) > 3:
+            med = float(np.median(np.abs(ia[1:])))
+            if med > 0 and abs(ia[0]) > IC_FRAME_EXCESS * med:
+                drop = 1
+        legs.append((tok, ta[drop:], ca[drop:], la[drop:],
+                     {'ic_frame_dropped': bool(drop),
+                      'ic_frame_excess_over_median': (
+                          float(abs(ia[0]) / np.median(np.abs(ia[1:])))
+                          if len(ia) > 3 and np.median(np.abs(ia[1:])) > 0
+                          else None),
+                      'gate': IC_FRAME_EXCESS}))
     return Ts, D, legs
 
 
@@ -322,7 +385,9 @@ def _draw_force(axcol, x, Cd, Cl, tok):
     else:
         labs = (r'$2F_x/(\rho U^2 D)$', r'$2F_y/(\rho U^2 D)$')
     for b, y, lab in ((axcol[0], Cd, labs[0]), (axcol[1], Cl, labs[1])):
-        b.plot(x, y, color=C.COL[tok], lw=1.0, ls='-', label=tok)
+        # colour and dash carry the arm identity -- never a marker
+        b.plot(x, y, color=C.COL[tok], lw=C.LW.get(tok, 1.0),
+               ls=C.LS.get(tok, '-'), label=tok)
         b.axhline(float(np.mean(y)), color='#888888', lw=0.9, ls='--')
         b.set_ylabel(lab)
         b.grid(alpha=0.22)
@@ -362,11 +427,20 @@ def c4(member, stage, out):
         fig.tight_layout()
         C.save(fig, os.path.join(out, 'C4_forces_%s.png' % tok))
         st = _leg_stats(t, Cd, Cl, Ts)
-        st['field'] = ('UNFILTERED fine 2048^2 DNS.npy, FINE chi, fine eta'
-                       if tok == C.DNS else
-                       'FILTERED product 256^2, coarse chi_obs_bar, '
-                       'coarse eta')
-        if rf is not None:
+        st['field'] = (
+            'UNFILTERED fine 2048^2 DNS.npy, FINE chi, fine eta'
+            if tok == C.DNS else
+            'FILTERED product 256^2, coarse chi_obs_bar, coarse eta'
+            if tok == C.TRUTH else
+            # the arms are their OWN solution, not the stored product
+            'ARM solution 256^2, coarse chi_obs_bar, coarse eta')
+        # the record carries the sparseness the canvas no longer shows
+        st['samples_per_T_shed'] = float(
+            Ts / np.median(np.diff(t))) if len(t) > 2 else float('nan')
+        st['drawn_as'] = 'line (colour and dash only; never markers)'
+        if rf is not None and 'ic_frame_dropped' in rf:
+            st.update(rf)
+        elif rf is not None:
             st['validation_vs_solver_inloop'] = rf['V_vs_solver_inloop_record']
             st['fine_chi'] = rf['chi_source']
             st['eta'] = rf['eta']

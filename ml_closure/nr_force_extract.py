@@ -23,9 +23,14 @@ UNPHYSICAL_I_u_coarse_chi for exactly this reason).  The drag is the TOTAL
 force applied, which by construction is the filtered fine Brinkman force;
 the filter preserves k=0 (MEASURED at 1.0 to 2.5e-9 on all three
 geometries), so that equals the fine Brinkman force and the leg is directly
-comparable to DNS.  Measured ratio LES-CNN/DNS: 1.011 FPC-const, 1.062
-cape, 1.071 submarine, 0.957 telS-A -- within 7% on every member, which is
-the arm's error rather than a body-treatment artefact.
+comparable to DNS.  Measured ratio LES-CNN/DNS on the common window (see
+settle_window): 1.012 FPC-const, 1.056 cape, 1.084 submarine 3900, 0.952
+telS-A -- within 9% on every member, which is the arm's error rather than a
+body-treatment artefact.  Those supersede an earlier 1.011/1.062/1.071/0.957,
+which took the LES-CNN mean over that leg's own shorter record while the DNS
+mean ran over the penalised arms' window: two populations, up to 2.9% wrong.
+A 1-shedding-period block jackknife puts the sampling error on these ratios
+at 2.3-6.2%, so they are not meaningful past the second digit.
 
 and the ONE quantity that is NOT built, is not written and must not be
 reintroduced is the body integral of the FILTERED TRUTH against the coarse
@@ -371,6 +376,16 @@ def accumulator_vs_original_fields(orig_dir, forces_csv, chi, dA):
     return out
 
 
+# The window rule and the scalars computed on it live in ONE place --
+# nr_force_window -- because they were previously written twice, in this
+# module and in analysis/force_traces/ft_cdcl.py, and the two copies
+# disagreed about whether the LES-CNN leg bounds the window.  The figure
+# module imports the same functions.
+from nr_force_window import (settle_window, leg_stats,               # noqa: E402,F401
+                             finalize_window_stats, finalize_ratios,
+                             block_jackknife_ratio_se, WINDOW_RULE)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--member', required=True, help='member directory')
@@ -533,36 +548,7 @@ def main():
     rec['nonfinite_arrays'] = bad
 
     # ---- COMMON WINDOW (L001: one population for every leg) -------------
-    # The DNS record spans the whole trajectory (t from 0.27 on FPC-const)
-    # while an arm covers only its own rollout window. Comparing a mean over
-    # the full DNS record with a mean over the arm window compares two
-    # populations, so every scalar below is computed on the INTERSECTION of
-    # the coarse arms' windows and stated with it.
-    arm_toks = [t for t in ('LES', 'SMAG') if f'{t}_t' in data]
-    if arm_toks:
-        w0 = max(float(data[f'{t}_t'][0]) for t in arm_toks)
-        w1 = min(float(data[f'{t}_t'][-1]) for t in arm_toks)
-    else:
-        w0, w1 = -np.inf, np.inf
-    rec['common_window'] = [w0, w1]
-    rec['common_window_periods'] = ((w1 - w0) / a.t_shed) if a.t_shed else None
-    rec['population'] = ('every scalar below is on the COMMON WINDOW '
-                         f'[{w0:.4f}, {w1:.4f}] -- the intersection of the '
-                         'coarse arms\' rollout windows; the DNS record is '
-                         'longer and is restricted to it')
-
-    for tok in rec['legs']:
-        kc = f'{tok}_Cd'
-        if kc in data:
-            m = (data[f'{tok}_t'] >= w0) & (data[f'{tok}_t'] <= w1)
-            if m.sum() < 2:
-                rec['legs'][tok]['why_no_stats'] = 'no overlap with window'
-                continue
-            cd, cl = data[kc][m], data[f'{tok}_Cl'][m]
-            rec['legs'][tok].update(
-                n_in_window=int(m.sum()),
-                Cd_mean=float(cd.mean()), Cd_rms_fluct=float(cd.std()),
-                Cl_mean=float(cl.mean()), Cl_rms_fluct=float(cl.std()))
+    finalize_window_stats(rec, data, a.t_shed)
 
     # ---- IS THE LES-CNN LEG THE SAME OBJECT AS THE PENALISED ARMS? ------
     # Measured, not assumed, and it decides whether it may share the axis.
@@ -595,28 +581,7 @@ def main():
             'three definitions under one name.')
         rec['LES-CNN_on_Cd_axis'] = ln['same_object_as_penalised_arms']
 
-    # Ratios are formed ONLY between legs that are the same object -- a
-    # drag from each arm's own Brinkman. A blocked leg's ratio is evidence
-    # for the block and lives on that leg's record with the note attached;
-    # it is kept OUT of these dicts, where a bare number could be quoted as
-    # though the two legs measured the same thing (which is precisely how
-    # "the coarse arm is 128x the DNS" came to be believed).
-    def _ok(tok, r):
-        return ('Cd_mean' in r
-                and r.get('same_object_as_penalised_arms', True) is not False)
-
-    if 'Cd_mean' in rec['legs'].get('DNS', {}):
-        b = rec['legs']['DNS']['Cd_mean']
-        rec['Cd_mean_over_DNS'] = {t: r['Cd_mean'] / b
-                                   for t, r in rec['legs'].items()
-                                   if _ok(t, r) and b}
-    if 'Cd_mean' in rec['legs'].get('LES', {}):
-        b = rec['legs']['LES']['Cd_mean']
-        rec['Cd_mean_over_coarse_houli_LES'] = {t: r['Cd_mean'] / b
-                                                for t, r in rec['legs'].items()
-                                                if _ok(t, r) and b}
-    rec['ratios_excluded'] = {t: r.get('comparability_note')
-                              for t, r in rec['legs'].items() if not _ok(t, r)}
+    finalize_ratios(rec)
 
     np.savez_compressed(out / f'cdcl_{member.name}.npz', **data)
     (out / f'cdcl_{member.name}.json').write_text(

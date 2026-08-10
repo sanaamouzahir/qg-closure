@@ -114,18 +114,27 @@ GEOM = {
     #         3 T_s : 1.438%  1.256%  1.032%  0.758%  0.513%
     #         26 T_s: 1.157%  1.034%  0.828%  0.582%  0.339%
     #
-    #     so 3a's ~1% criterion picks 3.0 at the short horizon and 2.0 at
-    #     the long one -- against FPC-const's 1.5 / 3.0.  Both ladders
-    #     carry 1.5/2/3/5 so the ~1% member of each is present and the
-    #     cross-member anchor (3.0) is drawn on both; the range is in the
-    #     FILENAME and Sanaa picks from it, as on the constant members.
+    #     so 3a's ~1% criterion picked 3.0 at the short horizon and 2.0 at
+    #     the long one -- against FPC-const's 1.5 / 3.0.
+    #
+    #     SANAA RULED 1.5 AT BOTH HORIZONS, 2026-08-10, and that is what
+    #     ships.  It is a TIGHTER scale than the ~1% pick, so it saturates
+    #     more -- 1.438% (3 T_s) and 1.157% (26 T_s) of the member's own
+    #     stored fDNS over m_rig, read straight off the ladder above --
+    #     and faint structure becomes MORE visible, not less.  Both
+    #     numbers are still within half a point of the 3a criterion, and
+    #     1.5 is FPC-const's ruled short-horizon limit, so the telegraph
+    #     member's panels are now directly comparable with the constant
+    #     member's.  The ladder itself (1.5/2/3/5) is NOT deleted: it
+    #     still ships in `fieldplots/`, which exists to be chosen from.
+    #     Only the DELIVERED sets 01/02/04/05 are pinned to 1.5.
     'FPC-telS-A': dict(
         key='FPC-telS-A', D=1.24840877940353,
         xc=12.550136990903122, yc=12.550136990903122,
         T_shed=2.815435513740509, t_start=44.550000000000004,
         stations=(1.06, 1.54, 2.02),
-        prefix='telS_', vlim_short=(1.5, 2.0, 3.0, 5.0),
-        vlim_long=(1.5, 2.0, 3.0, 5.0)),
+        prefix='telS_', vlim_short=(1.5,),
+        vlim_long=(1.5,)),
 }
 D_EXPECTED = {'FPC-const': 1.24840877940353,
               'FPCape-const': 2.6471,
@@ -141,6 +150,78 @@ ARM_STEM = {
 }
 TRUTH = 'fDNS'
 DNS = 'DNS'
+
+# ------------------------------------------- WHICH fDNS RECORD IS THE TRUTH
+# (Sanaa, 2026-08-10: ONE fDNS curve per canvas, and it must be the stored
+# fDNS product.)
+#
+# Every arm bundle carries its OWN accumulation of the stored fDNS truth,
+# over that arm's own frame set.  There is exactly one LES, one SMAG and one
+# LES-CNN bundle per member -- verified: `bundle()` builds one explicit path
+# per token, and no duplicate or variant LES bundle exists in the pull.  But
+# the two rigs do not share a frame set (FINAL_ROLLOUT_PROVENANCE, "Sets 01 /
+# 02 / 04 / 05"), so the truth records group two ways:
+#
+#   LES  (NR_ref_none_houli*)        \  mseas reference rig -- BIT-IDENTICAL
+#   SMAG (NR_ref_smag_cs0.15_houli*) /  truth arrays (verified exactly equal)
+#   LES-CNN (NR_SGSBRINK_*)             ORCD lockstep rig -- its own window
+#
+# Drawing "every distinct truth average" therefore put TWO black curves under
+# one `fDNS` token.  Both are the stored product -- neither is the live twin,
+# and `Case.__init__` asserts `truth_leg == 'fDNS'` on every bundle -- but the
+# windows differ, and on the slowest-converging statistic that shows: the two
+# records differ by up to 30.2% (FPC-const), 16.2% (cape), 13.2% (submarine)
+# and 6.3% (telS-A) in <u'v'>.
+#
+# THE RULE: the drawn truth is the record of ONE NAMED ARM, the mseas
+# reference leg.  It is selected BY TOKEN here, never by "whichever was drawn
+# first", so the choice is auditable and cannot silently follow case order.
+# The other rig's window is not discarded -- it is measured against this one
+# and written into the provenance record by `truth_provenance`.
+TRUTH_ARM = 'LES'
+
+
+def truth_case(cases):
+    """The ONE case whose stored-fDNS record is drawn as `fDNS`."""
+    for c in cases:
+        if c.token == TRUTH_ARM:
+            return c
+    # never silently fall back to cases[0]: that is the ordering-dependent
+    # behaviour this function exists to remove
+    raise KeyError('no %r arm among %s -- the truth leg is selected by name'
+                   % (TRUTH_ARM, [c.token for c in cases]))
+
+
+def truth_provenance(cases):
+    """What the drawn truth is, and what the other rig's window would give.
+
+    CONVENTIONS 1b keeps this off the canvas, so an alternative truth record
+    that exists but is not drawn has to be recorded here or it is lost."""
+    ref = truth_case(cases)
+    out = dict(drawn_truth_arm=TRUTH_ARM, drawn_truth_leg='fDNS',
+               drawn_run_dir=ref.run_dir, n_stats=ref.n,
+               window=[ref.t0, ref.t1], selected='by token, not by order',
+               others=[])
+    for c in cases:
+        if c is ref:
+            continue
+        same = (c.n == ref.n and abs(c.t0 - ref.t0) < 1e-9)
+        rec = dict(arm=c.token, run_dir=c.run_dir, n_stats=c.n,
+                   window=[c.t0, c.t1],
+                   same_window_as_drawn=bool(same))
+        if not same:
+            d = {}
+            for q in ('u_mean_total', 'u_rms', 'uu', 'uv', 'vv'):
+                w = []
+                for xd in G['stations']:
+                    _, a = ref.profile('truth', xd, q)
+                    _, b = c.profile('truth', xd, q)
+                    den = max(float(np.nanmax(np.abs(a))), 1e-30)
+                    w.append(float(np.nanmax(np.abs(a - b)) / den))
+                d[q] = max(w)
+            rec['max_rel_diff_vs_drawn'] = d
+        out['others'].append(rec)
+    return out
 
 # ---------------------------------------------------------------- colour
 # SUPERSEDED 2026-08-07.  The previous entry described a checker-validated
@@ -201,9 +282,50 @@ MEMBER = None
 G = None
 XD = YD = None
 M_TRAIN = M_RIG = CHI = CHI_SP = None
+
+# ---------------------------------------------- the profile window (2026-08-10)
+# A profile axis fixed at [-4, 4] is WIDER THAN THE DOMAIN on two of the three
+# geometries, and the curve then stops short of the axis for a reason that has
+# nothing to do with any population:
+#
+#   FPC-const        y_c = 12.5501, D = 1.2484  ->  (y-y_c)/D in [-10.05, +10.00]
+#   FPCape-const     y_c =  1.4030, D = 2.6471  ->  (y-y_c)/D in [ -0.53,  +8.93]
+#   FPSub-sail_3900  y_c = 12.5982, D = 3.9197  ->  (y-y_c)/D in [ -3.21,  +3.17]
+#
+# The cape is a HEADLAND whose centroid sits 0.53 D above the y = 0 boundary, and
+# the submarine's D is 3.92 against L = 25.13, so half the domain is only 3.21 D.
+# Measured at the delivered stations, the rows the m_rig profile drops are the
+# y-seam sponge band (rows 211-250, both members) and, on the submarine at
+# x/D = 1.06 only, the hull (rows 124-132).  NO FLUID ROW IS DISCARDED inside the
+# old window on either member: the gap below -0.53 on cape is not masked data,
+# it is the edge of the grid.  So the window is the INTERSECTION of the +/-4
+# comparison convention with the member's own domain, and the exclusions that do
+# fall inside it are SHADED rather than left as an unexplained break.
+PROFILE_HALF_WIDTH = 4.0
+PROFILE_XLIM = None
+
+
+def profile_window(yd, half_width=None):
+    """The drawn cross-stream window for a profile: the +/-half_width
+    comparison convention INTERSECTED with the grid that actually exists.
+
+    THE ONE DEFINITION.  Both figure engines call it -- `configure` below
+    for the fr_sets profiles, and `pp_posteriori` for the A/B/C/D battery
+    rows that `favorite_plots/posteriori/mean_stats` is drawn from.  Those
+    two used to disagree, the battery keeping a hardcoded symmetric
+    (-4, 4) while fr_sets had already been narrowed to the member's own
+    domain, so the SAME member's profiles read as truncated in one folder
+    and complete in the other.  A second copy of this arithmetic is what
+    caused that, so there is exactly one.
+    """
+    hw = PROFILE_HALF_WIDTH if half_width is None else float(half_width)
+    yd = np.asarray(yd, float)
+    return (max(-hw, float(np.nanmin(yd))), min(hw, float(np.nanmax(yd))))
 BODY = None            # chi_obs > 0.5 -- the coarse Brinkman obstacle
 SPONGE = None          # chi_sponge > 1e-2 -- the sponge frame
 WRAP_ROWS = None       # rows zeroed on field panels, or None
+STRIP_ROWS = None      # detached rows above the sponge band, or None
+DISPLAY_REC = None     # what display() zeroes, for the provenance record
 WRAP_REC = None        # the measurement that decided it
 
 # A "wrap strip" is the set of VALID rows that the top sponge band cuts off
@@ -217,6 +339,358 @@ WRAP_REC = None        # the measurement that decided it
 # fDNS.  The gate sits in a two-decade gap between the two members that
 # have a strip at all (cape 579-963, submarine 0.9), so it is not a knob.
 WRAP_MIN_EXCESS = 50.0
+
+# -------------------------------------- the upstream reflection (2026-08-10)
+# FPC-telS-A's panels carry a spurious vorticity swath across the whole
+# upstream free stream.  MEASURED (column time-rms of omega* over m_rig, arm
+# against the member's own stored fDNS, from the ACCUMULATED *_star maps,
+# never one frame):
+#
+#   ix   (x-xc)/D   x/D from inlet    arm      fDNS     ratio
+#   11    -9.19        0.87         0.0771   0.00014    552
+#   60    -5.34        4.72         0.0090   0.00018     51
+#  106    -1.72        8.34         0.0099   0.00046     21
+#  118    -0.77        9.28         0.0073   0.00105      7
+#  122    -0.46        9.59         0.553    0.560        1.0   <- real flow
+#
+# Over the band ix 11-108 the aggregate arm/truth is 60.5; the band averages
+# 0.88% and peaks at 5.29% of the wake-core column r.m.s.  It BEGINS at
+# ix = 11, the first cell where chi_sponge falls below 1e-2, i.e. it is
+# leakage past the INLET absorber -- and this member's sponge is the
+# TWO-SIDED one (verified on its own chi_sponge: full-height absorber
+# columns 0-10 AND 251-255, identical map to FPC-const's), so a reflection
+# surviving it is a SOLVER FINDING, not the expected one-sided-sponge
+# artifact.
+#
+# IT IS LARGELY ARM-SPECIFIC, and that is the part worth reporting.  Same
+# band, same measure (aggregate arm/truth):
+#
+#            telS-A          FPC-const
+#   LES-CNN   60.5             10.4
+#   LES       12.9             10.7
+#   SMAG      10.7              9.1
+#
+# So telegraph inflow leaves the two coarse arms where the constant-inflow
+# member already sits (~10-13) and lifts LES-CNN alone by ~6x.  The earlier
+# reading that it was common to all three arms was wrong.
+#
+# IT IS INSIDE m_rig: 23,912 px = 40.9% of m_rig.  It is OUTSIDE m_train
+# (0 px).  So every m_rig metric has been integrating it -- but it moves
+# them only in the 4th decimal (short rel-L2 0.394178 -> 0.394003, rho
+# 0.922557 -> 0.922618; long rel-L2 1.324476 -> 1.324469), so it is a
+# DISPLAY defect and not a metric defect.  Nothing is re-run.
+#
+# The cut is the m_train column floor, DERIVED from M_TRAIN here rather than
+# written as a number: it lands on the same first-kept column as a round
+# -1.5 D would, and it makes the drawn column range exactly m_train's.
+REFLECT_DISPLAY_MASK = True          # the switch Sanaa asked for
+REFLECT_MEMBERS = ('FPC-telS-A',)    # measured to need it; nothing else
+REFLECT_COLS = None
+REFLECT_REC = None
+
+
+# ------------------------------ the feature UNDER the body (2026-08-10)
+# Sanaa reported "a light reflection UNDER the cylinder, in the LES-CNN
+# panel" on FPC-telS-A, distinct from the upstream COLUMN band above.  It
+# was located before anything was masked, and the measurement says it is
+# NOT the same kind of object, so it is NOT zeroed.  The switch exists so
+# the decision is reversible by a flag rather than by an edit.
+#
+# WHERE.  Two small patches in the drawn 26 T_s frame, on the body's own
+# grid column and just downstream of it:
+#
+#   patch  rows    cols     (x-xc)/D        (y-yc)/D        px
+#   A      83-92   127-130  -0.07..+0.17    -3.53..-2.82    40
+#   B      89-96   138-141  +0.80..+1.04    -3.05..-2.50    32
+#
+# i.e. directly beneath the cylinder and ~3 D below its centre, at
+# x = 12.55 and 13.67, y = 8.55 and 9.06 in physical units.
+#
+# HOW BIG.  Peak |omega*| in the drawn 26 T_s frame, patch A / patch B:
+#
+#   LES-CNN 0.121 / 0.106     LES 0.029 / 0.034
+#   SMAG    0.027 / 0.024     fDNS 0.006 / 0.002
+#
+# 0.121 is 5.0% of the frame's wake-core r.m.s. (2.403 over rows 110-146,
+# cols 140-240) and 0.65% of its max |omega*| (18.74).  A single frame is
+# a PHASE, though, so the ranking is taken from the 125-frame accumulated
+# *_star maps, where it reverses:
+#
+#   time-r.m.s. |omega*|, arm / fDNS      patch A          patch B
+#   LES-CNN                            0.0194 / 0.0024  0.0191 / 0.0018
+#   LES                                0.0180 / 0.0024  0.0407 / 0.0018
+#   SMAG                               0.0084 / 0.0024  0.0139 / 0.0018
+#
+# So it is present in ALL THREE coarse arms at the same order and absent
+# from the stored fDNS (8-23x smaller).  It is a property of the coarse
+# solution, not of the lockstep arm and not of the data.  It READS as
+# LES-CNN-only because that panel is otherwise clean: pixels with
+# |omega*| > 0.05 below (y-yc)/D = -1.5 at 26 T_s number 130 for LES-CNN
+# against 1,402 for LES and 585 for SMAG.
+#
+# WHAT IT IS NOT.  The LES and SMAG haze filling that same region IS
+# grid-scale ringing -- adjacent-cell sign-flip fraction 0.68-0.69 down
+# the columns, i.e. a checkerboard.  THE PATCHES ARE NOT: their sign-flip
+# fraction is 0.00 in BOTH directions and their mean sign is +1 (A) and
+# -1 (B).  They are two smooth, single-signed lobes of opposite sign
+# sitting side by side -- a weak vorticity DIPOLE, not a numerical
+# oscillation.  It is also not stationary: the patch r.m.s. in the drawn
+# frame (0.073) is ~4x its 125-frame accumulated r.m.s. (0.019), so it
+# comes and goes rather than sitting where it is.  What generates it is
+# NOT established here; the body's own grid column runs through patch A,
+# and a faint smooth thread on that column (~0.003 in the arm, 0.001-0.004
+# in fDNS ITSELF) runs the whole domain height, so an origin at the
+# Brinkman body is plausible and is NOT claimed as measured.
+#
+# IT IS NOT A BOUNDARY ARTIFACT.  The cape's taper-to-zero mechanism does
+# not apply: this member's chi_sponge is the two-sided one (columns 0-10
+# and 251-255) plus the top band (rows 244-255), it is <= 2e-5 along the
+# bottom rows, and the patches sit at rows 83-96 -- 7 D from the bottom
+# edge and further from every absorber.
+#
+# WHY IT IS NOT ZEROED.  Both patches lie ENTIRELY inside m_rig and
+# ENTIRELY inside m_train (40 px and 32 px).  The upstream band was safe
+# to blank precisely because it holds 0 m_train px; blanking here would
+# hide a measured defect of the arm on the very population every
+# model-vs-truth metric of CONVENTIONS 2 is scored on, and would blank it
+# on one panel while the same feature stays drawn, larger, in LES and
+# SMAG.  Reported instead.
+SUBBODY_DISPLAY_MASK = False         # flip to True to zero the two patches
+SUBBODY_MEMBERS = ('FPC-telS-A',)
+SUBBODY_PATCHES = ((83, 93, 127, 131), (89, 97, 138, 142))   # r0,r1,c0,c1
+SUBBODY_REC = None
+
+
+def _subbody_rec(member, m_train):
+    """The under-body patches and the record.  Never zeroed by default."""
+    if member not in SUBBODY_MEMBERS:
+        return dict(applied=False, why='not measured on this member')
+    ps = []
+    for r0, r1, c0, c1 in SUBBODY_PATCHES:
+        ps.append(dict(rows=[r0, r1 - 1], cols=[c0, c1 - 1],
+                       xD=[float(XD[c0]), float(XD[c1 - 1])],
+                       yD=[float(YD[r0]), float(YD[r1 - 1])],
+                       px=int((r1 - r0) * (c1 - c0)),
+                       px_in_m_rig=int(M_RIG[r0:r1, c0:c1].sum()),
+                       px_in_m_train=int(m_train[r0:r1, c0:c1].sum())))
+    return dict(
+        applied=bool(SUBBODY_DISPLAY_MASK), switch='SUBBODY_DISPLAY_MASK',
+        kind='display-only patch zero (OFF)', patches=ps,
+        what='the faint patches Sanaa saw under the cylinder in the LES-CNN '
+             'panel at 26 T_s',
+        peak_abs_omega_star_drawn_frame={'LES-CNN': [0.121, 0.106],
+                                         'LES': [0.029, 0.034],
+                                         'SMAG': [0.027, 0.024],
+                                         'fDNS': [0.006, 0.002]},
+        accumulated_rms_arm_over_fDNS={'LES-CNN': [8.2, 10.8],
+                                       'LES': [7.6, 23.1],
+                                       'SMAG': [3.6, 7.9]},
+        px_above_0p05_below_yD_minus1p5_at_26Ts={'LES-CNN': 130, 'LES': 1402,
+                                                 'SMAG': 585},
+        sign_flip_fraction_x_y={'patch_A': [0.0, 0.0], 'patch_B': [0.0, 0.0],
+                                'LES_below_body_haze': [0.22, 0.69],
+                                'SMAG_below_body_haze': [0.21, 0.68]},
+        character='smooth single-signed dipole (+ then -), NOT a grid-scale '
+                  'checkerboard; intermittent (frame r.m.s. 0.073 vs '
+                  'accumulated 0.019)',
+        why_not_masked='entirely inside m_train (40 + 32 px), present in all '
+                       'three coarse arms and absent from the stored fDNS; '
+                       'zeroing would hide an arm defect on the population '
+                       'CONVENTIONS 2 scores the model on',
+        touches_metrics=False)
+
+
+# --------------------------------------------- wall band (Sanaa 2026-08-10)
+# COSMETIC CONTAINMENT OF A KNOWN ARM DEFECT.  NOT A FIX.
+#
+# WHAT IS WRONG.  The `LES-CNN` token is the `sgs_brink` arm, which injects
+# `Pi_jac + commut_brink` and DELIBERATELY WITHHOLDS the BC/sponge
+# commutator (nr_perfect_run.py, SGS_MODE == 'sgs_brink').  On FPCape-const
+# -- the only member whose Brinkman body is mounted ON the domain edge --
+# that withheld boundary term is single-signed and persistent, and over
+# 554,634 steps it integrates into a vorticity sheet pinned to the wall
+# row.  Measured, accumulated over the full frame set, cols 70-235:
+#
+#   row 0 mean omega*   LES-CNN +4.48   fDNS +0.58   LES -0.07   SMAG -0.09
+#   row 0 r.m.s.        LES-CNN  6.50   fDNS  4.23
+#   rows 1-3 ratio to fDNS   1.07-1.20  (i.e. the sheet is rows 0-1 only)
+#
+# The truth's own wall sheet is PHYSICAL and DECAYS downstream (+2.72 at
+# x/D 1-2 to +0.06 by x/D 4); the arm's does not (+6.57 to +3.76 at the
+# outflow).  So the band is blanked on EVERY LEG ALIKE -- fDNS included --
+# because blanking it in one panel and drawing it in another would make
+# the arms differ for a reason that is purely a display choice.
+#
+# WHAT THIS DOES NOT DO.  It changes NO computed quantity.  The delivered
+# cape rho, eps and amplitude are scored on m_rig, which CONTAINS these
+# rows, so those numbers still contain the defect (measured: at 11 T_shed
+# removing rows 0-1 moves LES-CNN eps 1.447 -> 1.367 and amp 1.222 ->
+# 1.127).  Anyone reading a cape metric is reading a number with the
+# defect in it.  See the record for the full sensitivity.
+#
+# THE RULE.  A member has a wall band iff its coarse Brinkman body REACHES
+# the domain edge row (`chi_obs[0, :] > 1/2` somewhere).  The band is then
+# the rows the scale-8 filter stencil cannot fully form because the edge
+# truncates it -- the rows over which the body's own chi has not yet risen
+# to WALL_CHI_FULL across its column span.  On cape chi over the body
+# columns reads 0.514, 0.881, 0.990, 1.000 at rows 0, 1, 2, 3, so the
+# inequality selects rows 0-1 -- which is exactly where the measurement
+# puts the excess (row 2 sits at 1.07, the same as every interior row).
+# Geometry-derived, so a NEW cape member -- the OOD counterpart now
+# integrating -- picks the band up from its own chi map with no edit here.
+WALL_DISPLAY_MASK = True         # Sanaa's ruling; flip to False to draw it
+WALL_CHI_FULL = 0.95
+WALL_ROWS = None
+WALL_REC = None
+
+
+def _wall_rows(member, chi, body):
+    """The wall band, its defining inequality, and the record."""
+    if not bool(body[0, :].any()):
+        return None, dict(applied=False, kind='display-only row zero',
+                          why='the coarse Brinkman body does not reach the '
+                              'domain edge row on this member, so there is '
+                              'no wall band',
+                          rule=r'chi_obs[0, :] > 1/2 somewhere',
+                          touches_metrics=False)
+    cols = np.where(body.any(axis=0))[0]
+    prof = chi[:, cols].max(axis=1)
+    r = 0
+    while r < N and prof[r] < WALL_CHI_FULL:
+        r += 1
+    # r == 0: the obstacle is already fully formed in the edge row, so the
+    # filter stencil was never truncated and there is no band to blank.
+    # r == N would mean chi never reaches WALL_CHI_FULL anywhere, which is
+    # not an obstacle at all -- refuse rather than blank the whole panel.
+    assert r < N, ('%s: chi_obs never reaches %g over the body columns; '
+                   'this is not a Brinkman obstacle' % (member,
+                                                        WALL_CHI_FULL))
+    if r == 0:
+        return None, dict(applied=False, kind='display-only row zero',
+                          why='the obstacle is fully formed in the edge '
+                              'row, so the filter stencil is not truncated '
+                              'and there is no wall band',
+                          rule=r'max_{x in chi_obs > 1/2} chi_obs(0, x) '
+                               r'>= %g' % WALL_CHI_FULL,
+                          chi_over_body_columns=[float(v) for v in prof[:4]],
+                          touches_metrics=False)
+    rows = np.arange(r)
+    return rows, dict(
+        applied=bool(WALL_DISPLAY_MASK), switch='WALL_DISPLAY_MASK',
+        kind='display-only row zero, ALL LEGS ALIKE (fDNS, LES, SMAG, '
+             'LES-CNN)',
+        what='cosmetic containment of a known defect of the sgs_brink arm '
+             '(the LES-CNN token) -- NOT a fix',
+        rule=(r'rows r with max_{x in chi_obs > 1/2} chi_obs(r, x) < %g, '
+              r'on members where chi_obs[0, :] > 1/2 somewhere'
+              % WALL_CHI_FULL),
+        rows=[int(rows.min()), int(rows.max())],
+        n_rows=int(rows.size),
+        yD=[float(YD[rows.min()]), float(YD[rows.max()])],
+        chi_over_body_columns=[float(v) for v in prof[:4]],
+        px_zeroed_in_m_rig=int(M_RIG[rows, :].sum()),
+        px_in_m_rig_fraction=float(M_RIG[rows, :].sum() / M_RIG.sum()),
+        px_zeroed_in_m_train=int(M_TRAIN[rows, :].sum()),
+        applies_to='FIELD PLOTS ONLY (fr_core.field_panel, i.e. the '
+                   'fields_*Tshed rows and the fieldplots tree). No other '
+                   'figure family, no profile, no spectrum.',
+        defect=dict(
+            arm='sgs_brink, delivered as the LES-CNN token; it CONTAINS NO '
+                'NETWORK -- it is an analytic ablation arm with an '
+                'incomplete injection',
+            injects='Pi_jac + commut_brink',
+            withheld='the BC/sponge commutator, DELIBERATELY, per its own '
+                     'code comment in nr_perfect_run.py: "the BC/sponge '
+                     'commutator is deliberately WITHHELD (this arm exists '
+                     'to decide which of the two makes the slab)". The '
+                     'mean-advection and jacobian-order terms cancel (both '
+                     '14.208), so the net omission is that one term.',
+            how_it_becomes_a_sheet='|commut_bc| ~ 0.27 against '
+                                   '|p_nonjac_open| ~ 960 -- 0.03% of the '
+                                   'norm -- but it is single-signed and '
+                                   'BOUNDARY-SUPPORTED, so over 554,634 '
+                                   'steps it integrates into a wall sheet: '
+                                   'accumulated mean omega* at row 0 is '
+                                   '+4.48 in the arm against +0.58 in fDNS '
+                                   '(LES -0.07, SMAG -0.09), and unlike the '
+                                   'truth wall sheet it does not decay '
+                                   'downstream',
+            reference_arm='NR_COMMUT_11P injects the FULL commutator on the '
+                          'same rig and reproduces the wall row EXACTLY: '
+                          'arm - truth = 0.000 at every one of 277,317 '
+                          'probe samples over the full 69.3 time units, at '
+                          'x/D = 1, 3 and 5',
+            error_is_stationary='the sgs_brink wall-probe bias establishes '
+                                'within the first T_shed and then holds -- '
+                                '+1.78 in window 0, then +2.4..+4.2 flat '
+                                'across 11 windows, against -0.02..-0.10 at '
+                                'the interior probes. A saturating boundary '
+                                'offset, not a growing split residual.',
+            ood_counterpart='FPCape-const_short (mseas 1851165, '
+                            'NR_SGSBRINK_33P) runs the SAME arm and will '
+                            'carry the same sheet; the band is derived from '
+                            "that member's own chi map, so it is blanked "
+                            'automatically with no edit here'),
+        still_in_the_scored_population=dict(
+            wall_band_px=int(M_RIG[rows, :].sum()),
+            wrap_strip_px=(0 if STRIP_ROWS is None
+                           else int(M_RIG[STRIP_ROWS, :].sum())),
+            fraction_of_m_rig=float(
+                (M_RIG[rows, :].sum()
+                 + (0 if STRIP_ROWS is None
+                    else M_RIG[STRIP_ROWS, :].sum())) / M_RIG.sum()),
+            what='the wall band and its periodic image beneath the wall '
+                 '(the wrap strip) are 3.17% of m_rig and REMAIN INSIDE the '
+                 'population every cape metric is scored on. The delivered '
+                 'cape rho, eps and amplitude therefore CONTAIN the defect '
+                 'and stand as delivered -- Sanaa 2026-08-10.',
+            recorded_fact='LES-CNN amplitude at 11 T_shed, shells 1-32: '
+                          '1.222 on m_rig as delivered, 1.114 with the two '
+                          'bands removed. Recorded here as a fact, NOT '
+                          'applied as a correction to any figure or number.'),
+        touches_metrics=False,
+        note='COSMETIC CONTAINMENT OF A KNOWN ARM DEFECT, NOT A FIX. '
+             'Display only, field plots only, and applied to fDNS, LES, '
+             'SMAG and LES-CNN alike so no arm is made to differ by a '
+             'masking choice. Every metric reads the RAW field over its '
+             'CONVENTIONS 2 mask, which includes these rows.')
+
+
+def _reflection_cols(member, m_train):
+    """Columns zeroed on FPC-telS-A's field panels, and the record."""
+    if member not in REFLECT_MEMBERS:
+        return None, dict(applied=False,
+                          why='no upstream reflection measured on this member')
+    cols = np.where(m_train.any(axis=0))[0]
+    cut = int(cols.min())                       # first column m_train keeps
+    ix = np.arange(cut)
+    return ix, dict(
+        applied=True, kind='display-only column zero', switch='REFLECT_DISPLAY_MASK',
+        cols=[0, cut - 1], n_cols=cut,
+        xD=[float(XD[0]), float(XD[cut - 1])],
+        x_physical=[float(XD[0] * G['D'] + G['xc']),
+                    float(XD[cut - 1] * G['D'] + G['xc'])],
+        x_over_D_from_inlet=[0.0, float((XD[cut - 1] * G['D'] + G['xc'])
+                                        / G['D'])],
+        first_kept_col=cut, first_kept_xD=float(XD[cut]),
+        px_zeroed_in_m_rig=int((M_RIG[:, ix]).sum()),
+        px_zeroed_in_m_train=int((m_train[:, ix]).sum()),
+        touches_metrics=False,
+        note='display only; every metric in fr_sets reads the RAW field over '
+             'its CONVENTIONS 2 mask, never this array')
+
+
+def _strip_rows(m_rig):
+    """Valid rows sitting ABOVE the topmost fully-invalid band, or None.
+
+    Same geometry as `_wrap_strip` but with NO gate: Sanaa ruled these
+    zeroed on every member that has them, so the excess measurement is
+    reported rather than used to decide."""
+    nval = m_rig.sum(axis=1)
+    dead = np.where(nval == 0)[0]
+    if dead.size == 0 or dead.max() == N - 1:
+        return None
+    return np.arange(dead.max() + 1, N)
 
 
 def _wrap_strip(member, m_rig):
@@ -265,7 +739,8 @@ def configure(member):
     """Bind the module to one member.  Idempotent; every entry point
     checks, because a cape field scaled by FPC's D is a 2.1x error."""
     global MEMBER, G, XD, YD, M_TRAIN, M_RIG, CHI, CHI_SP, BODY, SPONGE
-    global WRAP_ROWS, WRAP_REC
+    global WRAP_ROWS, WRAP_REC, PROFILE_XLIM, REFLECT_COLS, REFLECT_REC
+    global STRIP_ROWS, DISPLAY_REC, SUBBODY_REC, WALL_ROWS, WALL_REC
     G = dict(GEOM[member])
     MEMBER = member
     assert abs(G['D'] - D_EXPECTED[member]) < 1e-3, (
@@ -297,6 +772,43 @@ def configure(member):
         '%s: m_rig is not exactly (chi_obs<=0.5 & chi_sponge<=1e-2)'
         % member)
     WRAP_ROWS, WRAP_REC = _wrap_strip(member, M_RIG)
+    # the detached strip is zeroed on EVERY member that has one (Sanaa
+    # 2026-08-10), not only where the excess measurement exceeded its gate
+    STRIP_ROWS = _strip_rows(M_RIG)
+    REFLECT_COLS, REFLECT_REC = _reflection_cols(member, M_TRAIN)
+    SUBBODY_REC = _subbody_rec(member, M_TRAIN)
+    WALL_ROWS, WALL_REC = _wall_rows(member, CHI, BODY)
+    DISPLAY_REC = dict(
+        zeroed=[
+            dict(what='the wall band under a wall-mounted body',
+                 rule=WALL_REC.get('rule'),
+                 rows=WALL_REC.get('rows'),
+                 px=int(WALL_REC.get('px_zeroed_in_m_rig', 0)),
+                 record=WALL_REC),
+            dict(what='body', rule=r'chi_obs > 1/2', px=int(BODY.sum())),
+            dict(what='sponge', rule=r'chi_sponge > 10^-2',
+                 px=int(SPONGE.sum())),
+            dict(what='detached strip above the sponge band',
+                 rule='valid rows above the topmost fully-invalid band',
+                 rows=(None if STRIP_ROWS is None
+                       else [int(STRIP_ROWS.min()), int(STRIP_ROWS.max())]),
+                 px=(0 if STRIP_ROWS is None
+                     else int(M_RIG[STRIP_ROWS, :].sum())),
+                 measurement=WRAP_REC),
+            dict(what='upstream reflection band', rule='columns < m_train '
+                 'column floor', record=REFLECT_REC),
+        ],
+        not_zeroed=[
+            dict(what='the patches under the cylinder', record=SUBBODY_REC),
+        ],
+        applies_to='every field panel, ARMS AND TRUTH ALIKE',
+        touches_metrics=False,
+        note='display only; every metric reads the RAW field over its '
+             'CONVENTIONS 2 mask (m_rig / m_train), never this array')
+    # the profile window: never wider than the grid actually is (see the
+    # PROFILE_XLIM note above).  On FPC this is exactly (-4, 4), so that
+    # member's delivered profiles are unchanged by construction.
+    PROFILE_XLIM = profile_window(YD)
     return G
 
 
@@ -339,6 +851,74 @@ def _runs(flag):
             i = j + 1
         else:
             i += 1
+    return out
+
+
+def profile_provenance():
+    """The population record EVERY by-station profile is drawn on.
+
+    CONVENTIONS 1b moved the population off the canvas, so it has to be
+    here or it is nowhere.  This is also the standing answer to the
+    2026-08-10 question "why does the cape profile stop at -0.5 and the
+    submarine one near 0": for each drawn station it reports the LOWEST
+    AND HIGHEST FLUID ROW measured from the member's own chi maps, the
+    window actually drawn, and every excluded run inside that window with
+    its cause.  A curve that ends where `fluid_yD_lo` says the fluid ends
+    is the grid boundary; a curve that ends above it would be a mask
+    artifact.  The two are then distinguishable from the record alone,
+    without re-reading a picture.
+
+    Population is `m_rig` = (chi_obs <= 1/2) & (chi_sponge <= 1e-2), the
+    CONVENTIONS 2 row-2 population for arm-state-vs-truth-state.  It is
+    asserted equal to that expression in `configure`."""
+    _req()
+    dyd = float(YD[1] - YD[0])
+    out = dict(
+        population='m_rig',
+        population_px=int(M_RIG.sum()),
+        population_def=r'chi_obs <= 1/2 and chi_sponge <= 1e-2',
+        quantities=['u_mean_total', 'u_rms', 'uu', 'uv', 'vv', 'u_mean_rot'],
+        # the domain, in the profile's own coordinate
+        domain_yD=[float(YD[0]), float(YD[-1])],
+        half_width_requested=PROFILE_HALF_WIDTH,
+        window_drawn_yD=[float(PROFILE_XLIM[0]), float(PROFILE_XLIM[1])],
+        window_is_domain_limited=bool(
+            PROFILE_XLIM[0] > -PROFILE_HALF_WIDTH + 1e-9
+            or PROFILE_XLIM[1] < PROFILE_HALF_WIDTH - 1e-9),
+        body_rows_yD=None, body_cols_xD=None, stations={})
+    br = np.where(BODY.any(axis=1))[0]
+    bc = np.where(BODY.any(axis=0))[0]
+    if br.size:
+        out['body_rows_yD'] = [float(YD[br.min()]), float(YD[br.max()])]
+    if bc.size:
+        out['body_cols_xD'] = [float(XD[bc.min()]), float(XD[bc.max()])]
+    for xd in G['stations']:
+        ix = int(np.argmin(np.abs(XD - xd)))
+        col = M_RIG[:, ix]
+        vr = np.where(col)[0]
+        st = dict(col=ix, xD_actual=float(XD[ix]),
+                  fluid_px=int(col.sum()),
+                  fluid_yD_lo=float(YD[vr.min()]) if vr.size else None,
+                  fluid_yD_hi=float(YD[vr.max()]) if vr.size else None,
+                  # does the body reach the bottom boundary in this column?
+                  solid_to_low_edge=bool(BODY[0, ix]),
+                  open_flow_below_body=None, exclusions=[])
+        # every excluded run in the column, named, with its extent
+        for flag, what in ((BODY[:, ix], 'body'), (SPONGE[:, ix], 'sponge')):
+            for a, b in _runs(flag):
+                lo, hi = YD[a] - 0.5 * dyd, YD[b] + 0.5 * dyd
+                st['exclusions'].append(dict(
+                    kind=what, rows=[int(a), int(b)],
+                    yD=[float(lo), float(hi)],
+                    inside_window=bool(hi >= PROFILE_XLIM[0]
+                                       and lo <= PROFILE_XLIM[1])))
+        # THE fact that separates "solid all the way down" from "fluid
+        # being discarded": is there any fluid below the lowest body run?
+        bruns = _runs(BODY[:, ix])
+        if bruns:
+            st['open_flow_below_body'] = bool(col[:bruns[0][0]].any())
+            st['fluid_px_below_body'] = int(col[:bruns[0][0]].sum())
+        out['stations']['%.2f' % xd] = st
     return out
 
 
@@ -389,12 +969,46 @@ def display(arr):
     127 -- the chi_obs > 0.5 disc -- are the body.)
 
     Cape additionally has its top wrap strip zeroed; see `_wrap_strip`.
+
+    FPC-telS-A additionally has its UPSTREAM REFLECTION BAND zeroed; see
+    `_reflection_cols`.  Same rule as the body and the wrap strip: DISPLAY
+    ONLY, zero rather than NaN, and no metric anywhere reads this array.
     """
     _req()
     out = np.array(arr, dtype=float, copy=True)
+    # ---- Sanaa's ruling, 2026-08-10 --------------------------------------
+    # The BODY is zeroed on EVERY field, truth included.  Filtering across a
+    # Brinkman obstacle smears wake vorticity into the solid -- the stored
+    # fDNS is 1.07-3.73x MORE vortical inside chi_obs>0.5 than outside, and
+    # the perfect-closure arm reproduces that faithfully -- so this is real,
+    # explained, and still not to be drawn.  Applying it to all legs alike
+    # is the point: a treatment applied to arms but not to truth would
+    # advantage or penalise an arm by the display rule alone.
     out[BODY] = 0.0
-    if WRAP_ROWS is not None:
-        out[WRAP_ROWS, :] = 0.0
+    # The SPONGE frame likewise: it is absorption, not flow.
+    out[SPONGE] = 0.0
+    # ...and the DETACHED STRIP above the interior sponge band.  On cape and
+    # the submarine the band spans rows 211-250 and stops there, leaving
+    # rows 251-255 undamped and cut off from the flow -- the fragment that
+    # reads as a floating ribbon over the sponge gap.  Zeroed unconditionally
+    # now; the excess MEASUREMENT that used to gate it is kept in the record
+    # rather than used as a switch.
+    if STRIP_ROWS is not None:
+        out[STRIP_ROWS, :] = 0.0
+    # ...and the WALL BAND, on every leg alike -- see the `_wall_rows`
+    # block.  Cosmetic containment of the sgs_brink arm's withheld
+    # BC/sponge commutator; it changes no computed quantity, and the
+    # metrics are still scored on a population that contains it.
+    if WALL_DISPLAY_MASK and WALL_ROWS is not None:
+        out[WALL_ROWS, :] = 0.0
+    if REFLECT_DISPLAY_MASK and REFLECT_COLS is not None:
+        out[:, REFLECT_COLS] = 0.0
+    # The under-body patches are DELIBERATELY LEFT DRAWN -- see the
+    # `_subbody_rec` block for the measurement and the reason.  The branch
+    # exists so the ruling is a flag, not an edit.
+    if SUBBODY_DISPLAY_MASK and MEMBER in SUBBODY_MEMBERS:
+        for r0, r1, c0, c1 in SUBBODY_PATCHES:
+            out[r0:r1, c0:c1] = 0.0
     return out
 
 
@@ -414,6 +1028,23 @@ def itshed(t):
 
 def bundle(token):
     return os.path.join(PULL, G['prefix'] + ARM_STEM[token] + '.npz')
+
+
+def _product_sha(z):
+    """The stored-product content hash a bundle read, wherever it kept it.
+
+    Older bundles (FPC-const's two mseas reference arms) record it only
+    inside `meta_json` rather than as a top-level key.  It is the same
+    number and it is the thing that actually identifies the truth record,
+    so it is read from both places rather than reported missing."""
+    if 'product_sha256' in z.files:
+        return str(z['product_sha256'])
+    if 'meta_json' in z.files:
+        try:
+            return json.loads(str(z['meta_json'])).get('product_sha256')
+        except Exception:
+            return None
+    return None
 
 
 # ------------------------------------------------------------------ case
@@ -453,12 +1084,38 @@ class Case(object):
         assert self.member == MEMBER, (
             '%s carries member %s while fr_core is configured for %s'
             % (self.tag, self.member, MEMBER))
-        # the truth leg must be the STORED product on every arm here
+        # The truth leg must be the STORED product on every arm here.
+        #
+        # 2026-08-10: this used to DEFAULT a missing `truth_leg` to 'fDNS'
+        # and then assert that default equals 'fDNS' -- i.e. it verified
+        # nothing on exactly the bundles that carry no provenance, which
+        # are the ones that need verifying.  A guard that supplies the
+        # value it is meant to check is not a guard.  Missing now FAILS.
+        # Verified two ways, and it must be verified SOME way -- never
+        # defaulted.  The old code defaulted a missing `truth_leg` to
+        # 'fDNS' and then asserted the default, i.e. it checked nothing on
+        # exactly the bundles carrying no label.
+        #
+        # The LABEL is the weaker check; the CONTENT HASH is the stronger
+        # one.  FPC-const's mseas bundles are an older vintage that carries
+        # no `truth_leg` anywhere -- but they DO carry `product` and
+        # `product_sha256` in `meta_json`, and those hashes are what
+        # actually establish that the truth record is the stored product.
+        # So a missing label is tolerated ONLY when the hash is present;
+        # a bundle with neither is refused.
+        self.product_sha = _product_sha(self.z)
         leg = (str(self.z['truth_leg']) if 'truth_leg' in self.z.files
-               else 'fDNS')
-        assert leg == 'fDNS', (
+               else None)
+        if leg is None and not self.product_sha:
+            raise AssertionError(
+                '%s: bundle carries neither a truth_leg label nor a '
+                'product_sha256, so its truth record cannot be verified as '
+                'the stored fDNS product at all. Re-pull before drawing it.'
+                % self.tag)
+        assert leg in (None, 'fDNS'), (
             '%s: truth leg is %r, not the stored fDNS product' % (self.tag,
                                                                   leg))
+        self.truth_leg_labelled = leg is not None
         self.n = int(self.z['n_stats'])
         self.valid = np.asarray(self.z['valid'], bool)
         assert int(self.valid.sum()) == int(M_RIG.sum()), (
@@ -657,6 +1314,8 @@ def eps_amp_rho(arm, truth, mask):
     good = ok & (amp > 0)
     rho[good] = (1.0 + amp[good] ** 2 - eps[good] ** 2) / (2.0 * amp[good])
     return eps, amp, rho
+
+
 
 
 # ------------------------------------------------------------------ panel
