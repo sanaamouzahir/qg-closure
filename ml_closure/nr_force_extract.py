@@ -439,6 +439,16 @@ def main():
                     'why_not_used': ('penalisation formula on an unpenalised '
                                      'state; a force the arm never feels')}
         rec['legs']['LES-CNN'] = lrec
+    else:
+        # SAY WHICH AND WHY -- never silently drop a leg (Sanaa 2026-08-10).
+        rec['LES-CNN_absent_because'] = (
+            'no lockstep force record exists for this member yet, so the '
+            'TOTAL applied body force (coarse patch + injected commutator) '
+            'cannot be formed. The LES-CNN arms for the two OOD members are '
+            'the runs still in flight (sub6LESCNN on mseas; the cape one '
+            'queued behind it). Nothing is substituted for the leg and the '
+            'other three are drawn as they stand.')
+        print('[LES-CNN] ABSENT: ' + rec['LES-CNN_absent_because'], flush=True)
 
     # ---- the DNS leg ----------------------------------------------------
     # Two producers exist and BOTH are used: the stored fine FIELD record
