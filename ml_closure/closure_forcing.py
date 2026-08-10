@@ -481,14 +481,25 @@ class ClosureForcing:
               if self.model.use_zeta_dot else None)
         return x, lap, ps, rg, sc, zt, zd, U, om
 
-    def _gp_mean_sigma(self, x, lap, ps, rg, sc, zt, zd):
-        """GPres mean + calibrated sigma at valid px (flattened, valid
-        order). Production feature path (gp_inputs_and_residual); the
-        second CNN forward inside it mirrors eval_residual_gp exactly."""
+    def _gp_bdict(self, x, lap, ps, rg, sc, zt, zd, y=None):
+        """Batch dict for the PRODUCTION feature builder
+        (train_gp_residual.gp_inputs_and_residual).
+
+        `y` is the TARGET plane in dataset units (Pi * D^2/U^2, spec
+        S1.2 normalize_fields): pass it and the builder's second return
+        is the production standardized residual y/sigma_loc - pred_std,
+        computed by training's own code path (L004). y=None keeps the
+        historical zeros plane (residual return then unused) and is
+        bit-identical to the pre-2026-08-10 _gp_mean_sigma body.
+
+        Split out (additive refactor, 2026-08-10) so the evaluate-only
+        GP passenger in nr_perfect_run.py can reach the SAME bdict/
+        feature/posterior path instead of assembling a second one."""
         B = x.shape[0]
-        bdict = {'x': x, 'y': torch.zeros(x.shape[0], x.shape[2],
-                                          x.shape[3], device=self.device,
-                                          dtype=self.mdt),
+        bdict = {'x': x,
+                 'y': (torch.zeros(x.shape[0], x.shape[2], x.shape[3],
+                                   device=self.device, dtype=self.mdt)
+                       if y is None else y),
                  'mask': self.valid_t[None].expand(B, -1, -1),
                  'zeta': zt}
         if zd is not None:
@@ -501,7 +512,12 @@ class ClosureForcing:
             bdict['reg'] = rg
         if sc is not None:
             bdict['sigc'] = sc
-        z_feat, _, _ = self._gp_feats(self.model, bdict, self.device)
+        return bdict
+
+    def _gp_posterior(self, z_feat):
+        """Chunked SVGP + likelihood posterior on a (P, gp_dim) feature
+        block -> (mean, variance). Variance is RAW; the frozen
+        calibration lambda is applied by the caller (sigma-only)."""
         mu = torch.empty(z_feat.shape[0], device=self.device)
         var = torch.empty(z_feat.shape[0], device=self.device)
         for i0 in range(0, z_feat.shape[0], self.gp_chunk):
@@ -509,6 +525,15 @@ class ClosureForcing:
             mu[i0:i0 + self.gp_chunk] = p.mean
             var[i0:i0 + self.gp_chunk] = p.variance
         return mu, var
+
+    def _gp_mean_sigma(self, x, lap, ps, rg, sc, zt, zd):
+        """GPres mean + calibrated sigma at valid px (flattened, valid
+        order). Production feature path (gp_inputs_and_residual); the
+        second CNN forward inside it mirrors eval_residual_gp exactly."""
+        z_feat, _, _ = self._gp_feats(
+            self.model, self._gp_bdict(x, lap, ps, rg, sc, zt, zd),
+            self.device)
+        return self._gp_posterior(z_feat)
 
     def _nn_forcing(self, state, t):
         tic = time.perf_counter()
