@@ -24,6 +24,18 @@ Definitions recorded in meta (the plotting loader reads them there too):
   UNPHYSICAL_ prefix (L010/S25).
 Population: valid = production build_valid_mask (chi<=0.5 &
 sponge<=1e-2, no upstream cut); spectra valid-zeroed (L013).
+
+2026-08-10 additions (BOTH default OFF / unchanged-behaviour):
+* NR_GP_PROBE -- an EVALUATE-ONLY GP/CNN passenger. It rides whatever
+  arm is running (built for NR_SGS=sgs_brink, where the injected field
+  is truth) and records what a trained residual-GP WOULD have said.
+  Nothing it computes is ever injected: it reads a CLONE of the coarse
+  state, writes only gp_probe.csv / gp_probe.npz / meta['gp_probe'],
+  and no state update, source term or accumulator reads it.
+* NR_FLUSH_EVERY -- periodic partial write of the end-of-loop products
+  (stats/joint_hist/probes/snapshots/meta) through the SAME writer the
+  final write uses. Partial writes are stamped complete=false with
+  steps_done and t_reached; only the post-loop call sets complete=true.
 """
 import csv
 import json
@@ -51,6 +63,53 @@ def signed_log_edges():
     """S7 pre-registered bins: +-logspace(-6,1,60) + zero bin."""
     pos = np.logspace(-6, 1, 60)
     return np.concatenate([-pos[::-1], [0.0], pos])   # 121 edges -> 120 bins
+
+
+# --------------------------------------------------------------------- #
+# GP-passenger reducers. L016: every one of them selects on np.isfinite
+# EXPLICITLY and returns nan on an empty population -- never a bare truth
+# test, never a silent zero.
+# --------------------------------------------------------------------- #
+def _fin(a):
+    a = np.asarray(a, dtype=np.float64).ravel()
+    return a[np.isfinite(a)]
+
+
+def _pct(a, qs=(10.0, 50.0, 90.0)):
+    f = _fin(a)
+    if f.size == 0:
+        return tuple(float('nan') for _ in qs)
+    return tuple(float(v) for v in np.percentile(f, qs))
+
+
+def _med_abs(a):
+    f = _fin(np.abs(np.asarray(a, dtype=np.float64)))
+    return float(np.median(f)) if f.size else float('nan')
+
+
+def _rms(a):
+    f = _fin(a)
+    return float(np.sqrt((f ** 2).mean())) if f.size else float('nan')
+
+
+def _cov(zs, thr):
+    f = _fin(zs)
+    return float((np.abs(f) <= thr).mean()) if f.size else float('nan')
+
+
+def _atomic_savez(path, **arrays):
+    """Write .tmp.npz then os.replace: a crash DURING a flush can leave a
+    stale complete-stamped file or a stray .tmp, never a half-written
+    archive under the authoritative name."""
+    tmp = str(path) + '.tmp.npz'
+    np.savez(tmp, **arrays)
+    os.replace(tmp, str(path))
+
+
+def _atomic_text(path, text):
+    tmp = str(path) + '.tmp'
+    Path(tmp).write_text(text)
+    os.replace(tmp, str(path))
 
 
 def main():
@@ -192,6 +251,78 @@ overwrite the certified R-arm'
           ' | coarse=' +
           ','.join(getattr(f, '__name__', repr(f))
                    for f in solver_c.operator.patch_list), flush=True)
+
+    # ---- EVALUATE-ONLY GP/CNN PASSENGER (Sanaa 2026-08-10) -----------
+    # Two questions, both asked WITHOUT touching the trajectory:
+    #   Exp 1  frozen CNN at the current coarse state -> Pi_CNN; GP mean
+    #          mu1 + calibrated sigma1 at [state inputs, Pi_CNN].
+    #   Exp 2  same state inputs, Pi-hat slot filled with TRUTH instead
+    #          of the CNN output -> mu2, sigma2. Hypothesis: mu2 ~ 0.
+    # Everything is read-only: see gp_probe_step's docstring.
+    GP_PROBE = bool(int(os.environ.get('NR_GP_PROBE', '0') or 0))
+    GP_EVERY = int(os.environ.get('NR_GP_EVERY', '10') or 10)
+    gp_probe = None
+    gp_pi_keep = None
+    gp_boxcut = 0.0
+    gp_m = gp_m_np = gp_sel_rig = None
+    GP_POPS = ('GPVALID', 'RIGxGPVALID')
+    # 'inj' = the field ACTUALLY INJECTED this step (Sanaa's Pi_true for
+    # the sgs_brink arm: Pi_jac + the Brinkman commutator).
+    # 'jac' = the sub-grid Jacobian commutator ALONE, i.e. the object the
+    # CNN/GP were trained to predict (product convention). The two differ
+    # by ~O(300) in norm on this member, so BOTH are recorded, explicitly
+    # named -- neither is silently substituted for the other.
+    GP_VARIANTS = (('inj', 'jac') if SGS_MODE not in ('exact', 'nosource')
+                   else ('inj',))
+    if GP_PROBE:
+        _gpck = os.environ.get('NR_GP_CKPT', '').strip()
+        assert _gpck, ('NR_GP_PROBE=1 requires NR_GP_CKPT (a gpres bundle: '
+                       'cnn/model + gp + lik + n_inducing, with '
+                       'calibration.npz beside it)')
+        assert Path(_gpck).exists(), f'NR_GP_CKPT does not exist: {_gpck}'
+        _gprd = (os.environ.get('NR_GP_RUNDIR', '').strip()
+                 or os.environ.get('NR_SGS_RUNDIR', '').strip())
+        assert _gprd, ('NR_GP_PROBE=1 needs the member run dir for the '
+                       'production input planes: set NR_GP_RUNDIR (or '
+                       'NR_SGS_RUNDIR)')
+        assert GP_EVERY > 0, 'NR_GP_EVERY must be >= 1'
+        from closure_forcing import ClosureForcing as _CF
+        # chain='none': the passenger NEVER injects, so no prediction
+        # filter is built (and the H2 gate over stored targets is skipped)
+        gp_probe = _CF('nn_closure', _gprd, ckpt_path=_gpck, device=dev,
+                       chain='none', gp=True, to_physical=to_physical,
+                       to_spectral=to_spectral)
+        # calibration is MANDATORY -- ClosureForcing refuses to build the
+        # gp leg without calibration.npz; assert the object it produced so
+        # a future refactor there cannot silently give us raw sigma
+        assert gp_probe.gp is not None and gp_probe.lam_t is not None, \
+            'GP passenger has no calibrated sigma path -- refusing to run'
+        assert tuple(gp_probe.valid_t.shape) == (N, N), (
+            f'GP run-dir grid {tuple(gp_probe.valid_t.shape)} != coarse '
+            f'grid {(N, N)}')
+        gp_m = gp_probe.valid_t                       # TRAINING mask
+        gp_m_np = gp_m.cpu().numpy()
+        # the rig's own certification population, intersected with where
+        # the GP is defined at all (L001: the intersection IS the
+        # population, and it is named as such in every column)
+        gp_sel_rig = C.valid_t[gp_m]
+        # training-parity low-k box cut on the TRUTH plane: the v4 targets
+        # were box-zeroed at load, so the residual the GP was fit to used
+        # a box-cut y. Same helper as training (L004); 0 = no cut.
+        gp_boxcut = float((gp_probe.conf.get('data', {}) or {})
+                          .get('target_lowk_boxcut', 0) or 0)
+        if gp_boxcut > 0:
+            from dataset_piff import lowk_box_keep
+            gp_pi_keep = torch.from_numpy(
+                lowk_box_keep(N, N, gp_boxcut).astype(np.float64)).to(dev)
+        print(f'[gp-probe] EVALUATE-ONLY passenger ON: ckpt={_gpck} '
+              f'rundir={_gprd} every={GP_EVERY} steps; variants='
+              f'{GP_VARIANTS}; populations={GP_POPS} '
+              f'(GPVALID={int(gp_m_np.sum())} px, RIGxGPVALID='
+              f'{int((gp_m_np & C.valid).sum())} px, rig-valid-but-not-GP='
+              f'{int((C.valid & ~gp_m_np).sum())} px NOT evaluated); '
+              f'target_lowk_boxcut={gp_boxcut:g}; NOTHING IS INJECTED',
+              flush=True)
 
     def src_inject(st):
         s = base(st)
@@ -483,6 +614,41 @@ overwrite the certified R-arm'
     fw.writerow(['t', 'U_inf', 'I_u_fine', 'I_v_fine',
                  'UNPHYSICAL_I_u_coarse_chi', 'UNPHYSICAL_I_v_coarse_chi'])
 
+    # ---- gp_probe.csv (evaluate-only passenger; incremental, flushed
+    # every row so a killed run still yields a usable partial record).
+    # EVERY column carries its population suffix (L001):
+    #   _GPVALID      = ClosureForcing.valid_t (RunData.valid) -- the mask
+    #                   the CNN/GP were trained and masked with, and the
+    #                   only place the GP is defined at all
+    #   _RIGxGPVALID  = that mask AND the rig's own certification valid
+    #                   mask (chi<=0.5 & sponge<=1e-2, no upstream cut)
+    # sigma/mu/Pi columns are in SOLVER (physical) units; ratio, z and
+    # coverage are dimensionless.
+    gp_csv = gp_w = None
+    gp_cols = []
+    if GP_PROBE:
+        gp_cols = ['step', 't_probe', 'U_inf']
+        for _P in GP_POPS:
+            gp_cols += [f'n_px_{_P}', f'n_finite_{_P}',
+                        f'sig1_p10_{_P}', f'sig1_p50_{_P}',
+                        f'sig1_p90_{_P}', f'mu1_abs_p50_{_P}',
+                        f'piCNN_abs_p50_{_P}']
+            for _V in GP_VARIANTS:
+                gp_cols += [f'piT_abs_p50_{_V}_{_P}',
+                            f'r_rms_{_V}_{_P}',
+                            f'sig2_p10_{_V}_{_P}', f'sig2_p50_{_V}_{_P}',
+                            f'sig2_p90_{_V}_{_P}',
+                            f'ratio21_p10_{_V}_{_P}',
+                            f'ratio21_p50_{_V}_{_P}',
+                            f'ratio21_p90_{_V}_{_P}',
+                            f'z2mean_{_V}_{_P}', f'cov68_{_V}_{_P}',
+                            f'cov95_{_V}_{_P}',
+                            f'mu2abs_over_piTabs_{_V}_{_P}']
+        gp_csv = open(out / 'gp_probe.csv', 'w', newline='')
+        gp_w = csv.writer(gp_csv)
+        gp_w.writerow(gp_cols)
+        gp_csv.flush()
+
     # ASK-2 (B11/C3/C5): tandem-schema metric rows at metric cadence
     # (M.metric_due includes the arms' fine early sampling), same column
     # names as the tandem arms -> progress.csv next to stats.npz
@@ -531,6 +697,690 @@ overwrite the certified R-arm'
         print('[bandlog] self-test OK (eps(x,x)=0, amp(x,x)=1 on all '
               f'{int(_pop.sum())} populated shells)', flush=True)
 
+    # ================================================================== #
+    # GP PASSENGER -- evaluate only, never injected
+    # ================================================================== #
+    gp_maps = {}
+    gp_wall_s = 0.0
+    gp_n_probes = 0
+    gp_zcheck_done = False
+    gp_resid_rel = float('nan')
+    gp_pihat_col = -1
+    gp_last_step = -1
+
+    def _gp_map(vec_t):
+        """valid-order vector -> full (N,N) f32 map, NaN where the GP is
+        not defined (outside the training mask). NaN is the label, not a
+        number: every reader must gate on np.isfinite (L016)."""
+        m = np.full((N, N), np.nan, dtype=np.float32)
+        m[gp_m_np] = vec_t.detach().cpu().numpy().astype(np.float32)
+        return m
+
+    def gp_probe_step(it_, t_probe, inj_h, pijac_h, want_maps):
+        """EVALUATE-ONLY GP/CNN passenger.
+
+        NOTHING COMPUTED HERE IS EVER INJECTED. Every value produced
+        below lives in a local or in the gp_* recorder containers
+        (gp_maps, gp_probe.csv); none of them is read by `pih`, by
+        `prev_W`, by `inj`, by `base`, by solver_c/solver_f, or by any
+        accumulator in `A`. The coarse state is read through a CLONE
+        (make_state_direct + update_uv), so even the non-idempotent
+        uh/vh mutation a patch call performs cannot reach the live
+        trajectory.
+
+        Registration: the probe runs BEFORE the coarse step, so the
+        state, Pi_CNN and both Pi_true variants are all at t_n -- the
+        same PRE-STEP convention as Pi_arm.
+
+        L007: the coarse state fields are the solver's own (already
+        coarse-dealiased) and the truth variants are used exactly as
+        assembled by the arm -- G[dealias_f(.)] filtered fine-side legs
+        are NOT dealiased again here. The only spectral operation
+        applied is the TRAINING target low-k box cut (parity, not a
+        band limiter), and only when the ckpt declares one.
+        """
+        nonlocal gp_wall_s, gp_n_probes, gp_zcheck_done, gp_resid_rel
+        nonlocal gp_pihat_col, gp_last_step
+        if inj_h is None:                 # NR_SGS=nosource: no truth field
+            return
+        t0g = time.perf_counter()
+        with torch.no_grad():
+            stq = make_state_direct(st_c.qh.clone(), dt,
+                                    solver_c.derivative, t_probe)
+            stq.update_uv()               # u/v/psi from qh on the CLONE
+            x, lap, psi_in, rg, sc, zt, zd, U_, _om = \
+                gp_probe._build_inputs(stq, t_probe)
+            sig = gp_probe.model.sigma_loc(x, rg, sc)      # (B,H,W), nd
+            sig_v = sig[0][gp_m].double()
+            u2d2 = (U_ * U_) / (gp_probe.D * gp_probe.D)   # nd -> solver
+            nd = 1.0 / u2d2                                # solver -> nd
+
+            pairs = [('inj', inj_h)]
+            if 'jac' in GP_VARIANTS and pijac_h is not None:
+                pairs.append(('jac', pijac_h))
+            feats, pi_phys = {}, {}
+            z0 = pred0 = None
+            for nm, fh in pairs:
+                fh_c = fh if gp_pi_keep is None else fh * gp_pi_keep
+                pp = to_physical(fh_c)[0].double()         # solver units
+                pi_phys[nm] = pp
+                y_nd = (pp * nd).to(gp_probe.mdt)[None]    # dataset units
+                z_, r_, pd_ = gp_probe._gp_feats(
+                    gp_probe.model,
+                    gp_probe._gp_bdict(x, lap, psi_in, rg, sc, zt, zd,
+                                       y=y_nd),
+                    dev)
+                feats[nm] = (z_, r_, pd_)
+                if z0 is None:
+                    z0, pred0 = z_, pd_
+                elif not gp_zcheck_done:
+                    assert torch.equal(z_, z0) and torch.equal(pd_, pred0), (
+                        'the GP feature block depends on the target plane '
+                        '-- filling the Pi-hat slot would not be a '
+                        'controlled swap')
+            # feature layout (train_gp_residual.gp_inputs_and_residual):
+            # [cnn features (16), pred_std, zeta, zeta_dot/zdot_sd, sdf/D]
+            # -> the Pi-hat slot is the 4th column from the end. ASSERTED
+            # against the builder's own pred_std, never assumed.
+            i_ph = z0.shape[1] - 4
+            if not gp_zcheck_done:
+                assert torch.equal(z0[:, i_ph], pred0), (
+                    f'column {i_ph} of the {z0.shape[1]}-dim GP feature '
+                    'vector is not pred_std -- refusing to fill the '
+                    'Pi-hat slot blindly')
+                gp_pihat_col = int(i_ph)
+            mu1, var1 = gp_probe._gp_posterior(z0)
+            lam_v = gp_probe.lam_t[gp_m].double()
+            sig1 = (var1.double().sqrt() * lam_v) * sig_v * u2d2
+            mu1_ph = mu1.double() * sig_v * u2d2
+            pi_cnn = pred0.double() * sig_v * u2d2
+
+            res = {}
+            for nm, (_z, r_, _pd) in feats.items():
+                z2 = z0.clone()
+                z2[:, i_ph] = ((pi_phys[nm][gp_m] * nd) / sig_v).to(z2.dtype)
+                mu2, var2 = gp_probe._gp_posterior(z2)
+                sig2 = (var2.double().sqrt() * lam_v) * sig_v * u2d2
+                mu2_ph = mu2.double() * sig_v * u2d2
+                # r = Pi_true - Pi_CNN, from the PRODUCTION residual
+                # (y/sigma_loc - pred_std) rescaled back to solver units
+                r_ph = r_.double() * sig_v * u2d2
+                zsc = (r_ph - mu1_ph) / sig1
+                res[nm] = dict(mu2=mu2_ph, sig2=sig2, z=zsc, r=r_ph,
+                               piT=pi_phys[nm][gp_m])
+            if not gp_zcheck_done:
+                # consistency check before any verdict: the production
+                # residual must equal Pi_true - Pi_CNN pixelwise
+                _d = (res['inj']['r'] - (res['inj']['piT'] - pi_cnn)).abs()
+                _s = res['inj']['piT'].abs().max().clamp_min(1e-300)
+                gp_resid_rel = float((_d.max() / _s).item())
+                assert gp_resid_rel < 1e-5, (
+                    'GP residual identity broken: |r - (Pi_true - Pi_CNN)|'
+                    f' / max|Pi_true| = {gp_resid_rel:.3e} -- units or '
+                    'sigma_loc mismatch')
+                print(f'[gp-probe] startup checks OK at step {it_}: '
+                      f'Pi-hat slot = column {i_ph} of {z0.shape[1]}; '
+                      f'residual identity rel {gp_resid_rel:.2e}; '
+                      f'lambda_cal={gp_probe.cal["global"]:.4f} '
+                      f'({gp_probe.cal["mode"]})', flush=True)
+                gp_zcheck_done = True
+
+            # ---- reduce, per explicitly named population (L001)
+            row = [it_, '%.6f' % t_probe, '%.6f' % U_]
+            sel = {'GPVALID': None, 'RIGxGPVALID': gp_sel_rig}
+            npy = {k: v.cpu().numpy() for k, v in
+                   dict(sig1=sig1, mu1=mu1_ph, cnn=pi_cnn).items()}
+            for nm in res:
+                for k, v in res[nm].items():
+                    npy[f'{nm}_{k}'] = v.cpu().numpy()
+            selnp = {k: (None if v is None else v.cpu().numpy())
+                     for k, v in sel.items()}
+            for P in GP_POPS:
+                s = selnp[P]
+                g = (lambda a: a) if s is None else (lambda a: a[s])
+                s1 = g(npy['sig1'])
+                row += [int(s1.size), int(np.isfinite(s1).sum())]
+                row += ['%.6e' % v for v in _pct(s1)]
+                row += ['%.6e' % _med_abs(g(npy['mu1'])),
+                        '%.6e' % _med_abs(g(npy['cnn']))]
+                for V in GP_VARIANTS:
+                    if V not in res:
+                        row += ['nan'] * 12
+                        continue
+                    piT = g(npy[f'{V}_piT'])
+                    s2 = g(npy[f'{V}_sig2'])
+                    zz = g(npy[f'{V}_z'])
+                    m2 = g(npy[f'{V}_mu2'])
+                    ratio = s2 / np.where(np.isfinite(s1) & (s1 != 0),
+                                          s1, np.nan)
+                    zf = _fin(zz)
+                    row += ['%.6e' % _med_abs(piT),
+                            '%.6e' % _rms(g(npy[f'{V}_r']))]
+                    row += ['%.6e' % v for v in _pct(s2)]
+                    row += ['%.6e' % v for v in _pct(ratio)]
+                    row += ['%.6e' % (float((zf ** 2).mean())
+                                      if zf.size else float('nan')),
+                            '%.6f' % _cov(zz, 1.0),
+                            '%.6f' % _cov(zz, 2.0),
+                            '%.6e' % (_med_abs(m2)
+                                      / max(_med_abs(piT), 1e-300))]
+            assert len(row) == len(gp_cols), (
+                f'gp_probe row has {len(row)} fields but the header '
+                f'declares {len(gp_cols)} -- a column would be '
+                'mislabelled, and a mislabelled population is a lesson '
+                'violation (L001)')
+            gp_w.writerow(row)
+            gp_csv.flush()
+            gp_n_probes += 1
+            gp_last_step = it_
+
+            if want_maps:
+                k = f'step{it_ + 1}'
+                gp_maps[k] = dict(t_probe=np.float64(t_probe),
+                                  U_inf=np.float64(U_),
+                                  sigma1=_gp_map(sig1),
+                                  mu1=_gp_map(mu1_ph),
+                                  Pi_CNN=_gp_map(pi_cnn))
+                for V in res:
+                    gp_maps[k][f'sigma2_{V}'] = _gp_map(res[V]['sig2'])
+                    gp_maps[k][f'mu2_{V}'] = _gp_map(res[V]['mu2'])
+                    gp_maps[k][f'Pi_true_{V}'] = _gp_map(res[V]['piT'])
+        gp_wall_s += time.perf_counter() - t0g
+
+    def _gp_arrays(complete, steps_done, t_reached):
+        a = {}
+        for nm, dd in gp_maps.items():
+            for f_, v_ in dd.items():
+                a[f'{nm}_{f_}'] = v_
+        a.update(
+            complete=bool(complete), steps_done=int(steps_done),
+            t_reached=float(t_reached), n_probes=int(gp_n_probes),
+            last_probe_step=int(gp_last_step),
+            gp_valid_mask=gp_m_np if gp_m_np is not None else np.zeros(0),
+            rig_valid_mask=C.valid,
+            map_steps=np.array(sorted(int(k[4:]) for k in gp_maps),
+                               dtype=np.int64),
+            pihat_column=int(gp_pihat_col),
+            residual_identity_rel=float(gp_resid_rel),
+            note=('EVALUATE ONLY -- nothing here was injected. Maps are '
+                  'full (N,N) f32 with NaN where the GP is undefined '
+                  '(outside gp_valid_mask); gate on np.isfinite. Keys '
+                  "step<k>_* are registered at the PRE-step time "
+                  't_probe = t_{k-1}, matching Pi_arm; the rig snapshot '
+                  'of the same name is post-step t_k. Units: sigma, mu, '
+                  'Pi in SOLVER units. Populations: GPVALID = the '
+                  'training/CNN valid mask; RIGxGPVALID = that AND the '
+                  "rig's certification valid mask."))
+        return a
+
+    # ================================================================== #
+    # ONE serialisation path for the end-of-loop products (L009), called
+    # periodically (NR_FLUSH_EVERY) and once at the end. It is READ-ONLY
+    # on every accumulator: torch tensors go through .cpu().numpy() (a
+    # copy) and numpy accumulators are COPIED on the way into stats_out
+    # (see the FACT note there -- they used to go in by reference, so the
+    # read-onlyness of M.energy_from_enstrophy /
+    # M.spectral_identity_residual was load-bearing; it no longer is).
+    # Nothing here rebinds or mutates A / JH / snaps / probe_dat, so
+    # flushing cannot change the final products.
+    # ================================================================== #
+    FLUSH_EVERY = int(os.environ.get('NR_FLUSH_EVERY', '50000') or 0)
+    flush_wall_s = 0.0
+    n_flush = 0
+
+    def _snap_arrays(complete, steps_done, t_reached):
+        sn = {}
+        for nm, dd in snaps.items():
+            for f_, v_ in dd.items():
+                sn[f'{nm}_{f_}'] = v_
+        sn.update(complete=bool(complete), steps_done=int(steps_done),
+                  t_reached=float(t_reached),
+                  snap_steps=np.array(snap_steps, dtype=np.int64))
+        return sn
+
+    def write_products(complete, steps_done, t_reached):
+        """Write stats/joint_hist/probes/snapshots/meta. `complete=False`
+        marks a PARTIAL accumulation: every file carries complete,
+        steps_done and t_reached so a truncated record can never be read
+        under the same authoritative keys as a finished run (L016 -- a
+        value from a partial flush is 'at step N', never 'final')."""
+        stats_out = {}
+        for k, v in A.items():
+            # FACT (review 2026-08-10): the torch accumulators leave a copy
+            # behind (.cpu().numpy() allocates), but the numpy accumulators
+            # -- every <tag>_s_Zk / s_Ek / s_TZ / s_TE and their _ap twins --
+            # were placed in stats_out BY REFERENCE. stats_out[k] WAS the
+            # live array that the stats block keeps adding into, and it is
+            # then passed to M.energy_from_enstrophy and
+            # M.spectral_identity_residual. Those two are read-only TODAY,
+            # which was the only thing keeping a mid-run flush from
+            # corrupting the accumulation; nothing in the flush path
+            # enforced it. The .copy() removes that dependency on a helper's
+            # current internals -- 182 shells, cost nil.
+            stats_out[k] = (v.cpu().numpy() if torch.is_tensor(v)
+                            else np.array(v, copy=True))
+        # metric-v4 ruling: E_from_Z is the REPORTED energy spectrum; the
+        # identity residual is its mandatory companion
+        for tg in tags:
+            stats_out[f'{tg}_E_from_Z'] = M.energy_from_enstrophy(
+                stats_out[f'{tg}_s_Zk'], k_phys_shell)
+            r_, kb_ = M.spectral_identity_residual(
+                stats_out[f'{tg}_s_Zk'], stats_out[f'{tg}_s_Ek'],
+                k_phys_shell)
+            stats_out[f'{tg}_identity_residual'] = r_
+            stats_out[f'{tg}_identity_kbreak'] = kb_
+        _atomic_savez(
+            out / 'stats.npz', n_stats=n_stats,
+            stat_times=np.array(stat_times), U_series=np.array(U_series),
+            valid=C.valid, region_map=region_map.astype(np.int8),
+            taper=tap.cpu().numpy(), taper_w2=taper_w2,
+            shell_count=shell_count, k_phys_shell=k_phys_shell,
+            k_dealias_idx=k_dealias_idx,
+            err_rel=np.array(err_rel_series),
+            complete=bool(complete), steps_done=int(steps_done),
+            t_reached=float(t_reached), **stats_out)
+        _atomic_savez(
+            out / 'joint_hist.npz', JH=JH, edges=edges,
+            JH_overflow=JH_overflow, JH_total=JH_total,
+            overflow_note=('histogram2d DROPS |Pi|>10 pairs; '
+                           'JH_overflow/JH_total = dropped fraction per '
+                           'region; sub_pairs are UNCLIPPED'),
+            regions='0: |x-xc|<=1.5D; 1: 1.5D<x-xc<=6D; 2: rest '
+                    '(x-bands, region_x_bounds_D convention)',
+            sub_idx=sub_idx, sub_seed=SUB_SEED,
+            sub_region=region_flat.astype(np.int8),
+            sub_pairs=np.array(sub_pairs) if sub_pairs else np.zeros(0),
+            complete=bool(complete), steps_done=int(steps_done),
+            t_reached=float(t_reached))
+        _atomic_savez(
+            out / 'probes.npz', t=probe_t[:np_i],
+            probe_table=json.dumps(probes),
+            complete=bool(complete), steps_done=int(steps_done),
+            t_reached=float(t_reached),
+            **{k: v[:np_i] for k, v in probe_dat.items()})
+        _atomic_savez(out / 'snapshots.npz',
+                      **_snap_arrays(complete, steps_done, t_reached))
+        if GP_PROBE:
+            _atomic_savez(out / 'gp_probe.npz',
+                          **_gp_arrays(complete, steps_done, t_reached))
+        # band_error.npz belongs to the SAME point-in-time snapshot as the
+        # products above. Before this call it was saved only on its own
+        # 500-row cadence and at the two exits, so a kill between writes
+        # left band_error.npz at a different simulation time than
+        # stats/probes/snapshots. Its in-loop cadence calls are kept.
+        _bandlog_save()
+
+        def tstat(x):
+            a = np.array(x)
+            if a.size == 0:
+                return dict(mean=float('nan'), median=float('nan'),
+                            p95=float('nan'), n=0)
+            return dict(mean=float(a.mean()), median=float(np.median(a)),
+                        p95=float(np.percentile(a, 95)), n=len(a))
+        e = np.array(err_rel_series)
+        meta = dict(
+            member=str(member), product=product, ic_npz=str(ic_npz),
+            t_start=t_start, t0_stats=t0_stats, transient='1 T_shed',
+            T_shed=T_shed, T_shed_source=T_shed_source,
+            T_shed_mean_window=T_shed_window,
+            T_shed_instantaneous_at_t_start=float(D_ob / (0.21 * Uv)),
+            U_at_t_start=float(Uv),
+            n_periods=n_periods, n_steps=n_steps, dt=dt,
+            steps_per_period=T_shed / dt, stats_every=STATS_EVERY,
+            probe_every=PROBE_EVERY, compute_dtype='float64',
+            device=torch.cuda.get_device_name(0),
+            torch_version=torch.__version__,
+            peak_gpu_mem_GB=torch.cuda.max_memory_allocated() / 1e9,
+            timers_per_step_s={k: tstat(v) for k, v in tm.items()},
+            timers_note=('(a) solver step = coarse; fine timer = the DNS '
+                         'reference cost (S22); (d) diag EXCLUDED from '
+                         'model cost'),
+            fine=dict(N=Nf, dt=dt, steps=n_steps,
+                      wall_s=float(np.sum(tm['fine']))),
+            err_rel=dict(median=(float(np.median(e)) if e.size
+                                 else float('nan')),
+                         max=(float(e.max()) if e.size else float('nan'))),
+            # ---- PARTIAL-RECORD STAMP (2026-08-10). complete=false means
+            # every accumulated product in this directory is the state AT
+            # STEP steps_done, not the finished run (L016).
+            complete=bool(complete), steps_done=int(steps_done),
+            t_reached=float(t_reached),
+            partial_note=('written by write_products(); the same function '
+                          'produces the final record. complete=false =>'
+                          ' stats/joint_hist/probes/snapshots are a '
+                          'PARTIAL accumulation at step steps_done '
+                          '(t=t_reached) and must not be compared with a '
+                          'finished run.'),
+            flush_every=FLUSH_EVERY, n_partial_flushes=int(n_flush),
+            flush_wall_s=float(flush_wall_s),
+            Pi_convention=dict(
+                # L014 fix 2026-08-07 (injection audit): this string
+                # asserted "Pi_arm = p_n" while the code records the field
+                # actually injected. A false justification is a defect
+                # even when the code is right -- it is how the next editor
+                # "repairs" correct code back into the bug.
+                arm=('THE FIELD ACTUALLY INJECTED at each step (SOURCE '
+                     'convention), i.e. the NR_SGS branch\'s own `inj`; it '
+                     'equals the exact per-step residual p_n only for '
+                     'NR_SGS=exact/cert. NOTE the scale: any arm whose inj '
+                     'carries the Brinkman commutator is O(200) against a '
+                     'product-convention Pi_truth of O(1) (measured '
+                     'FPC-const t=45.09: |commut_brink|=196.72 vs '
+                     '|Pi_jac|=0.606) -- that is physics, not a recorder '
+                     'fault, and a MAGNITUDE gate must NOT be applied to '
+                     'it. See docs/INJECTION_AUDIT_2026-08-07.md'),
+                arm_is_injected_field=True,
+                truth='a-priori jac32_full commutator '
+                      'G[dealias_f(J_fine_rot)] - J32(omega_bar), '
+                      'rotational both legs (product convention)'),
+            sign_conventions=dict(
+                TZ='s_TZ(k)=shellsum Re{conj(FFT(om*m)) FFT(Pi*m)}; '
+                   'positive = injection into the ring',
+                TE='s_TE(k)=shellsum -Re{conj(FFT(psi*m)) FFT(Pi*m)}'),
+            velocity_convention=('moment maps s_u,s_u2,s_v,s_v2,s_uv are '
+                                 'ROTATIONAL (mean-free); U_inf(t) stored '
+                                 'per stats frame (U_series); probe u is '
+                                 'TOTAL u_rot+U_inf; forces I_u use '
+                                 'TOTAL u'),
+            # Convention sweep 2026-08-07 (F7): s_uv and s_u are BOTH
+            # rotational here, so <u'v'> = s_uv/n - <u><v> is correct as
+            # written. Declared rather than left to the consumer to infer
+            # -- the tandem rig paired a TOTAL s_u with a ROTATIONAL s_uv,
+            # which leaves a spurious -U<v> that changes sign across the
+            # centreline and is invisible in the stored arrays.
+            # pp_data.Case.reynolds_stress refuses to serve <u'v'> w/o it.
+            uv_convention='rotational',
+            population=('valid = production build_valid_mask (chi<=0.5 & '
+                        'sponge<=1e-2, no upstream cut); spectra '
+                        'valid-zeroed (L013)'),
+            windowing='valid-zeroed before FFT on all spectral '
+                      'accumulators',
+            probes=probes, snap_steps=snap_steps,
+            joint_hist_bins='+-logspace(-6,1,60) + zero bin '
+                            '(pre-registered); |Pi|>10 dropped, fraction '
+                            'in JH_overflow',
+            geometry=dict(xc=C.xc, yc=yc, D=D_ob, L=L_dom),
+            # L009: the 2026-08-06 arm-Pi recorder change (p_n -> the
+            # injected field) shipped WITHOUT a version bump, so pre-fix
+            # and post-fix runs are indistinguishable from their metadata
+            # alone and the 2026-08-07 audit had to separate them by file
+            # mtime. Bumped here so that can never happen again; the gate
+            # keys off this string.
+            recorder_version='nr_perfect_v4_injrec',
+            ask_additions=dict(
+                epsZ_split=('s_epsZ_pos/neg = pixelwise sign split of '
+                            '-omega*Pi (KPC24 eps_SGS convention), '
+                            'per tag'),
+                metric_rows=('progress.csv: tandem-schema metric_row at '
+                             'M.metric_due(it, 100) cadence + true final '
+                             'step; both fields registered at t_{n+1}')),
+            metric_version=M.METRIC_VERSION,
+            sgs_mode=SGS_MODE,
+            brink_split=(dict(
+                injected=('Pi_jac + (G[dealias_f(Brinkman_fine)] '
+                          '- dealias_c(Brinkman_coarse))'),
+                withheld=('the BC-patch commutator (param.bc bundles '
+                          'SPONGE with the inlet/BC treatment -- they are '
+                          'one solver callable, so the separable split is '
+                          'Brinkman vs BC-patch, not Brinkman vs sponge '
+                          'alone) AND the coarse-only mean-flow '
+                          'restoration U(t) i kx omega'),
+                legs=('fine patch evaluated on a clone (F1), dealiased on '
+                      'the FINE grid, filtered ONCE and never '
+                      're-dealiased (L007); coarse patch dealiased with '
+                      'the coarse solver mask, the same 0/1 mask '
+                      '_base_source applies to the patch sum'),
+                identity=('p_nonjac_open == commut_brink + commut_bc + '
+                          'U i kx omega asserted in-run for the first '
+                          '%d steps' % BRINK_VERIFY),
+                max_rel_residual=bver_max)
+                if SGS_MODE == 'sgs_brink' else None),
+            sgs_arm_label=(SGS_MODE + (
+                ' + low-k BOX cut on Pi_NN (|kx|,|ky| < %g, the TRAINING '
+                'target_lowk_boxcut population)' % _boxcut
+                if sgs_keep is not None else
+                (' + RADIAL low-k cut on Pi_NN (|k| < k_phys %g) -- NOTE '
+                 'this is NOT the training box population' % _kmin_phys
+                 if sgs_lowcut is not None
+                 else ' (no low-k cut on Pi_NN)'))),
+            lowk_cut=dict(form=('box' if sgs_keep is not None else
+                                ('radial' if sgs_lowcut is not None
+                                 else 'none')),
+                          value=(_boxcut if sgs_keep is not None
+                                 else _kmin_phys),
+                          units=('mode index |kx|,|ky|'
+                                 if sgs_keep is not None else 'k_phys'),
+                          source=_boxcut_src,
+                          matches_training_population=bool(
+                              sgs_keep is not None)),
+            chain_control=(dict(
+                what=('LIVE Pi_jac through the NN arm conditioning: the '
+                      'ClosureForcing D2 valid-mask zeroing in physical '
+                      'space, then the low-k cut, in that order'),
+                valid_mask_applied=True,
+                valid_mask_source=('ClosureForcing.valid_t == '
+                                   'RunData.valid: body interior + sponge '
+                                   '+ upstream strip; the SAME object the '
+                                   'NN arm masks with'),
+                valid_mask_px=(int(sgs_forcing.valid_t.sum().item())
+                               if sgs_forcing is not None else None),
+                lowk_cut_applied=bool(sgs_lowcut is not None),
+                lowk_cut_form=('box' if sgs_keep is not None else
+                               ('radial' if sgs_lowcut is not None
+                                else 'none')),
+                lowk_cut_value=(_boxcut if sgs_keep is not None
+                                else _kmin_phys),
+                lowk_cut_units=('mode index |kx|,|ky|'
+                                if sgs_keep is not None else 'k_phys'),
+                dealias_as_source=False,
+                dealias_note=('this rig has no dealias-as-source step '
+                              '(the mseas nr_nn_run chain does); the '
+                              'control isolates mask + low-k cut only'),
+                houli_applied=bool(houli is not None),
+                reanchored=('Pi_jac recomputed every step from the live '
+                            'fine and coarse states; nothing stored, '
+                            'nothing interpolated'))
+                if SGS_MODE == 'sgsonly_chain' else None),
+            # ---- EVALUATE-ONLY GP/CNN PASSENGER (Sanaa 2026-08-10) ----
+            gp_probe=(dict(
+                enabled=True,
+                what=('Exp1: frozen CNN at the coarse state -> Pi_CNN, '
+                      'then GP mean mu1 + CALIBRATED sigma1 at [state '
+                      'inputs, Pi_CNN]. Exp2: same state inputs with the '
+                      'Pi-hat slot filled with TRUTH -> mu2, sigma2; the '
+                      'hypothesis under test is mu2 ~ 0, and sigma2 / '
+                      'sigma2/sigma1 are the answer.'),
+                injected=False,
+                injection_note=('NOTHING from this passenger reaches the '
+                                'state, the source term or any '
+                                'accumulator: it reads a CLONE of the '
+                                'coarse state and writes only '
+                                'gp_probe.csv / gp_probe.npz / this '
+                                'sub-dict.'),
+                ckpt=os.environ.get('NR_GP_CKPT', ''),
+                ckpt_sha256=(sha256_file(Path(
+                    os.environ['NR_GP_CKPT']))
+                    if os.environ.get('NR_GP_CKPT') else None),
+                rundir=(os.environ.get('NR_GP_RUNDIR', '')
+                        or os.environ.get('NR_SGS_RUNDIR', '')),
+                every=GP_EVERY, n_probes=int(gp_n_probes),
+                last_probe_step=int(gp_last_step),
+                wall_s=float(gp_wall_s),
+                calibration=dict(
+                    path=gp_probe.cal_path, mode=gp_probe.cal['mode'],
+                    lambda_global=gp_probe.cal['global'],
+                    lambda_region=gp_probe.cal['region'],
+                    mandatory=('ClosureForcing refuses to build the GP '
+                               'leg without calibration.npz; sigma1 and '
+                               'sigma2 reported here are CALIBRATED '
+                               '(lambda * raw), never raw')),
+                feature_path=('train_gp_residual.gp_inputs_and_residual '
+                              'via ClosureForcing._gp_bdict/_gp_feats '
+                              '(the production 20-dim builder; no '
+                              'hand-built feature vector, L004)'),
+                pihat_column=int(gp_pihat_col),
+                pihat_column_note=('asserted equal to the builder\'s own '
+                                   'pred_std before any substitution'),
+                residual_identity_rel=float(gp_resid_rel),
+                residual_definition=('r = Pi_true - Pi_CNN, taken from '
+                                     'the production residual '
+                                     'y/sigma_loc - pred_std and '
+                                     'rescaled by sigma_loc*U^2/D^2'),
+                z_definition=('z = (r - mu1*sigma_loc*U^2/D^2) / sigma1 '
+                              'with sigma1 CALIBRATED; identical to the '
+                              'standardized (r_std - mu)/ (lambda '
+                              'sqrt(var))'),
+                truth_variants=dict(
+                    inj=('the field ACTUALLY INJECTED this step (the '
+                         'NR_SGS branch\'s own `inj`; for sgs_brink = '
+                         'Pi_jac + the Brinkman commutator) -- Sanaa\'s '
+                         'Pi_true'),
+                    jac=('the sub-grid Jacobian commutator ALONE, '
+                         'Jbar(t) - j32(qbar(t)): the object the CNN/GP '
+                         'were TRAINED on. Recorded alongside because on '
+                         'this member |commut_brink| ~ 300 |Pi_jac|, so '
+                         'the inj variant puts the Pi-hat slot far '
+                         'outside the trained range.'),
+                    available=list(GP_VARIANTS)),
+                target_lowk_boxcut=gp_boxcut,
+                target_lowk_boxcut_note=('training-parity cut applied to '
+                                         'BOTH truth variants when the '
+                                         'ckpt conf declares one '
+                                         '(dataset_piff.lowk_box_keep, '
+                                         'the training code path); 0 = '
+                                         'no cut'),
+                dealias_note=('L007: coarse-grid inputs carry the coarse '
+                              'dealias from the solver itself; the '
+                              'filtered fine-side legs inside the truth '
+                              'variants are NOT dealiased again here'),
+                registration=('PRE-step: state, Pi_CNN and both truth '
+                              'variants are at t_n, the same convention '
+                              'as Pi_arm. Map keys step<k>_* therefore '
+                              'carry t_probe = t_{k-1} while the rig '
+                              'snapshot of the same name is post-step.'),
+                populations=dict(
+                    GPVALID=('ClosureForcing.valid_t (RunData.valid) -- '
+                             'the mask the CNN/GP were trained and masked '
+                             'with; the GP is undefined outside it'),
+                    RIGxGPVALID=('GPVALID AND the rig valid mask '
+                                 '(chi<=0.5 & sponge<=1e-2)'),
+                    n_px_GPVALID=int(gp_m_np.sum()),
+                    n_px_RIGxGPVALID=int((gp_m_np & C.valid).sum()),
+                    n_px_rig_valid_not_GPVALID=int(
+                        (C.valid & ~gp_m_np).sum()),
+                    not_evaluated_note=('rig-valid pixels outside GPVALID '
+                                        'are NOT evaluated -- the GP has '
+                                        'no prediction there')),
+                units=('sigma, mu, Pi columns in SOLVER units; ratio, z '
+                       'and coverage dimensionless'))
+                if GP_PROBE else dict(enabled=False)),
+            sgs_flags=dict(
+                NR_SGS=SGS_MODE,
+                NR_SGS_OUT=os.environ.get('NR_SGS_OUT', ''),
+                NR_SGS_RUNDIR=os.environ.get('NR_SGS_RUNDIR', ''),
+                NR_SGS_CKPT=os.environ.get('NR_SGS_CKPT', ''),
+                NR_SGS_CLAMP=SGS_CLAMP,
+                NR_SGS_KMIN_PHYS=_kmin_phys,
+                NR_SGS_KTAPER_PHYS=_ktap_phys,
+                NR_HOULI=int(os.environ.get('NR_HOULI', '0') or 0),
+                NR_HOULI_ALPHA=_houli_a,
+                NR_HOULI_POW=_houli_p,
+                NR_HOULI_BRINK_ONLY=int(_brink_only),
+                NR_DEALIAS_JAC=int(
+                    os.environ.get('NR_DEALIAS_JAC', '0') or 0),
+                NR_BANDLOG=int(bool(BANDLOG)),
+                NR_TSHED_MEAN=int(
+                    os.environ.get('NR_TSHED_MEAN', '0') or 0),
+                NR_SNAP_EVERY=_snap_every,
+                NR_GP_PROBE=int(bool(GP_PROBE)),
+                NR_GP_EVERY=GP_EVERY,
+                NR_GP_CKPT=os.environ.get('NR_GP_CKPT', ''),
+                NR_GP_RUNDIR=os.environ.get('NR_GP_RUNDIR', ''),
+                NR_FLUSH_EVERY=FLUSH_EVERY),
+            houli_brink_only=(None if not _brink_only else dict(
+                enabled=True, **C.brink_houli,
+                applied=('rho(k) multiplies the BRINKMAN patch output '
+                         '(patch_list[1], the gmask '
+                         'brinkman_no_slip_penalty) inside '
+                         'nr_common._source, on EVERY source() call, '
+                         'BEFORE the coarse dealias'),
+                never=('the coarse STATE, the Jacobian J32, the BC/sponge '
+                       'patch (patch_list[0]), the injected closure, and '
+                       'the fine twin are all UNFILTERED'),
+                l007=('NOT an L007 exemption: the Brinkman term still '
+                      'receives the coarse dealias with the rest of the '
+                      'patch sum. This rolloff is an ADDITIONAL smoothing '
+                      'on top of it.'),
+                rationale=('512 study, this member t=45.09: source r.m.s. '
+                           'Brinkman 277.1 vs U-adv 5.77, J32 4.40, '
+                           'sponge 3.19; aliasing of chi*u (3.6% of RHS) '
+                           'moves the solution more than the L007 '
+                           'band-restoration (13.4%), and J32 is '
+                           'grid-invariant to 2.2e-15. The contamination '
+                           'is penalization content folding into the '
+                           'resolved band, so the rolloff targets that '
+                           'term alone rather than damping resolved '
+                           'dynamics.'))),
+            sgs_mode_note=('closure arm actually injected; see the NR_SGS'
+                           ' branch table in nr_perfect_run.py'),
+            code_sha=os.environ.get('NR_CODE_SHA', 'unset'),
+            taper=dict(kind='Hann ramp from valid boundary', taper_D=0.3,
+                       width_cells=M.taper_width_cells(D_ob, L_dom / N),
+                       taper_w2=taper_w2,
+                       note='apodized channels *_ap; E_from_Z is the '
+                            'REPORTED E(k) (metric v4); sharp s_Ek is a '
+                            'diagnostic channel only (17x Nyquist '
+                            'inflation)'),
+            probes_dropped=probes_dropped,
+            review_notes=dict(
+                # L014 fix 2026-08-07 (injection audit): see
+                # Pi_convention.arm
+                pi_arm_registration=('Pi_arm = the field INJECTED at the '
+                                     'PRE-STEP time t_n (== p_n only for '
+                                     'NR_SGS=exact/cert); all fields it '
+                                     'is paired with (om_tru, psi_tru, '
+                                     'states) are t_{n+1} -- one-dt skew, '
+                                     'dt/T_shed ~ 8e-5, immaterial but '
+                                     'differs from the rig pre-step '
+                                     'parity convention. THIS RUN IS '
+                                     'POST-FIX. Runs whose meta LACKS '
+                                     'this clause predate 2026-08-06 '
+                                     '~23:00 EDT and recorded the scheme '
+                                     'residual p_n under the arm name: '
+                                     'for any NR_SGS other than '
+                                     'exact/cert their Pi_arm and every '
+                                     'Pi-derived channel (s_Pi*, s_PiZ, '
+                                     's_PiE, s_epsZ*) is a different '
+                                     'physical object and is NOT '
+                                     'comparable to a post-fix run '
+                                     '(docs/INJECTION_AUDIT_2026-08-07'
+                                     '.md).'),
+                arm_s_PiZ=('both tags multiply by TRUTH omega/psi per the '
+                           'S3/S4 spec (omega_bar*Pi); arm state == truth '
+                           'state to ~1e-16 anyway'),
+                err_rel_sampling=('err_rel sampled at stats cadence '
+                                  '(every 100 steps, post-transient), not '
+                                  'every step; every-step certification = '
+                                  'order-5 short run at 1.79e-16'),
+                solver_vintage=('deployed qg solver is the 3-arg _state '
+                                'vintage (L012 pin asserts it); the '
+                                'worktree external/qg-simple checkout is '
+                                '4-arg and NOT what ran'),
+                pi_truth_crosscheck=('recomputed Pi_truth == stored '
+                                     'product pi_ff[166] to rel 3.8e-7 '
+                                     '(f32 floor), L004 check '
+                                     '2026-08-05')),
+            naming_note=('single stats.npz, keys <arm|truth>_s_*; tandem '
+                         'loader mapping: arm_s_* ~ old arm stats, '
+                         'truth_s_* ~ old truth stats; forces are RAW '
+                         'integrals I_u/I_v (multiply by penalty for the '
+                         'Brinkman proxy)'),
+            hashes={p: sha256_file(HERE / p) for p in
+                    ('nr_common.py', 'jacobian32.py', 'refilter_specg.py',
+                     'nr_perfect_run.py')})
+        _atomic_text(out / 'meta.json', json.dumps(meta, indent=1))
+        return meta
+
     for it in range(n_steps):
         t_n = t_start + it * dt
         # ---- fine step
@@ -542,6 +1392,10 @@ overwrite the certified R-arm'
         brinkf_bar_n = None
         bcf_bar_n = None
         jmutf_bar_n = None
+        # per-iteration reset so the GP passenger can never read a STALE
+        # Pi_jac from a previous step in a mode that does not compute one
+        # (it is assigned before any use in the branch below)
+        Pi_jac = None
         _brink_ver = (SGS_MODE == 'sgs_brink' and it < BRINK_VERIFY)
         if SGS_MODE == 'sgs_brink':
             # F1 clone. The patches are NOT independent: Operator.source
@@ -755,6 +1609,12 @@ overwrite the certified R-arm'
         pih['v'] = inj
         prev_W = S_n if inj is None else (S_n + inj)
         sync(); tm['closure'].append(time.perf_counter() - t0_)
+        # ---- EVALUATE-ONLY GP passenger (never injected; see the
+        # gp_probe_step docstring). Runs on the PRE-step coarse state, so
+        # it must sit here: after `inj` exists, before solver_c.step. Its
+        # cost is outside every reported timer.
+        if GP_PROBE and (it % GP_EVERY == 0 or (it + 1) in snap_steps):
+            gp_probe_step(it, t_n, inj, Pi_jac, (it + 1) in snap_steps)
         # ---- coarse step
         t0_ = time.perf_counter()
         qgmod.AB2 = ab_c
@@ -798,6 +1658,16 @@ overwrite the certified R-arm'
                      step=it, t=t_np1)
             _bandlog_save()
             fcsv.close()
+            if gp_csv is not None:
+                gp_csv.close()
+            # keep whatever was accumulated up to the poisoned step,
+            # stamped PARTIAL. Guarded: a writer failure here must not
+            # mask the non-finite exit code.
+            try:
+                write_products(False, it + 1, t_np1)
+            except Exception as _we:                      # noqa: BLE001
+                print(f'[perfect] partial write FAILED after NaN: {_we}',
+                      flush=True)
             sys.exit(3)
         # tandem-schema metric row (ASK-2); registration: BOTH fields at
         # t_{n+1} (post-step arm vs post-step filtered fine)
@@ -968,290 +1838,47 @@ overwrite the certified R-arm'
                 v=to_physical(vh_t2)[0].cpu().numpy().astype(np.float32),
                 psi=to_physical(ph_t2)[0].cpu().numpy().astype(np.float32))
             if _snap_every > 0 and len(snaps) % 20 == 0:
-                _sn = {}
-                for _nm, _dd in snaps.items():
-                    for _k2, _v2 in _dd.items():
-                        _sn[f'{_nm}_{_k2}'] = _v2
-                np.savez(out / 'snapshots.npz', **_sn)
+                # same serialiser as the final write; stamped PARTIAL
+                _atomic_savez(out / 'snapshots.npz',
+                              **_snap_arrays(False, it + 1, t_np1))
+                if GP_PROBE:
+                    _atomic_savez(out / 'gp_probe.npz',
+                                  **_gp_arrays(False, it + 1, t_np1))
         tm['diag'].append(time.perf_counter() - t0_)
+        # ---- periodic partial flush of the end-of-loop products, through
+        # the SAME writer the final write uses (read-only on every
+        # accumulator). Placed after the diag timer stops so it cannot
+        # contaminate any reported per-step cost.
+        if FLUSH_EVERY > 0 and (it + 1) % FLUSH_EVERY == 0:
+            _t0f = time.perf_counter()
+            fcsv.flush()
+            if mcsv is not None:
+                mcsv.flush()
+            write_products(False, it + 1, t_np1)
+            flush_wall_s += time.perf_counter() - _t0f
+            n_flush += 1
+            print(f'[flush] PARTIAL products written at step {it + 1} '
+                  f't={t_np1:.4f} (complete=false, {n_stats} stats '
+                  f'frames so far) in {time.perf_counter() - _t0f:.2f}s',
+                  flush=True)
 
     fcsv.close()
     if mcsv is not None:
         mcsv.close()
-    # ---- write products
-    stats_out = {}
-    for k, v in A.items():
-        stats_out[k] = v.cpu().numpy() if torch.is_tensor(v) else v
-    # metric-v4 ruling: E_from_Z is the REPORTED energy spectrum; the
-    # identity residual is its mandatory companion
-    for tg in tags:
-        stats_out[f'{tg}_E_from_Z'] = M.energy_from_enstrophy(
-            stats_out[f'{tg}_s_Zk'], k_phys_shell)
-        r_, kb_ = M.spectral_identity_residual(
-            stats_out[f'{tg}_s_Zk'], stats_out[f'{tg}_s_Ek'],
-            k_phys_shell)
-        stats_out[f'{tg}_identity_residual'] = r_
-        stats_out[f'{tg}_identity_kbreak'] = kb_
-    np.savez(out / 'stats.npz', n_stats=n_stats,
-             stat_times=np.array(stat_times), U_series=np.array(U_series),
-             valid=C.valid, region_map=region_map.astype(np.int8),
-             taper=tap.cpu().numpy(), taper_w2=taper_w2,
-             shell_count=shell_count, k_phys_shell=k_phys_shell,
-             k_dealias_idx=k_dealias_idx,
-             err_rel=np.array(err_rel_series), **stats_out)
-    np.savez(out / 'joint_hist.npz', JH=JH, edges=edges,
-             JH_overflow=JH_overflow, JH_total=JH_total,
-             overflow_note=('histogram2d DROPS |Pi|>10 pairs; '
-                            'JH_overflow/JH_total = dropped fraction per '
-                            'region; sub_pairs are UNCLIPPED'),
-             regions='0: |x-xc|<=1.5D; 1: 1.5D<x-xc<=6D; 2: rest '
-                     '(x-bands, region_x_bounds_D convention)',
-             sub_idx=sub_idx, sub_seed=SUB_SEED,
-             sub_region=region_flat.astype(np.int8),
-             sub_pairs=np.array(sub_pairs) if sub_pairs else np.zeros(0))
-    np.savez(out / 'probes.npz', t=probe_t[:np_i],
-             probe_table=json.dumps(probes),
-             **{k: v[:np_i] for k, v in probe_dat.items()})
-    sn = {}
-    for nm, dd in snaps.items():
-        for f, v in dd.items():
-            sn[f'{nm}_{f}'] = v
-    np.savez(out / 'snapshots.npz', **sn)
-
-    def tstat(x):
-        a = np.array(x)
-        return dict(mean=float(a.mean()), median=float(np.median(a)),
-                    p95=float(np.percentile(a, 95)), n=len(a))
-    e = np.array(err_rel_series)
-    meta = dict(
-        member=str(member), product=product, ic_npz=str(ic_npz),
-        t_start=t_start, t0_stats=t0_stats, transient='1 T_shed',
-        T_shed=T_shed, T_shed_source=T_shed_source,
-        T_shed_mean_window=T_shed_window,
-        T_shed_instantaneous_at_t_start=float(D_ob / (0.21 * Uv)),
-        U_at_t_start=float(Uv),
-        n_periods=n_periods, n_steps=n_steps, dt=dt,
-        steps_per_period=T_shed / dt, stats_every=STATS_EVERY,
-        probe_every=PROBE_EVERY, compute_dtype='float64',
-        device=torch.cuda.get_device_name(0),
-        torch_version=torch.__version__,
-        peak_gpu_mem_GB=torch.cuda.max_memory_allocated() / 1e9,
-        timers_per_step_s={k: tstat(v) for k, v in tm.items()},
-        timers_note=('(a) solver step = coarse; fine timer = the DNS '
-                     'reference cost (S22); (d) diag EXCLUDED from model '
-                     'cost'),
-        fine=dict(N=Nf, dt=dt, steps=n_steps,
-                  wall_s=float(np.sum(tm['fine']))),
-        err_rel=dict(median=float(np.median(e)), max=float(e.max())),
-        Pi_convention=dict(
-            # L014 fix 2026-08-07 (injection audit): this string asserted
-            # "Pi_arm = p_n" while the code (line ~794) records the field
-            # actually injected. A false justification is a defect even
-            # when the code is right -- it is how the next editor
-            # "repairs" correct code back into the bug.
-            arm=('THE FIELD ACTUALLY INJECTED at each step (SOURCE '
-                 'convention), i.e. the NR_SGS branch\'s own `inj`; it '
-                 'equals the exact per-step residual p_n only for '
-                 'NR_SGS=exact/cert. NOTE the scale: any arm whose inj '
-                 'carries the Brinkman commutator is O(200) against a '
-                 'product-convention Pi_truth of O(1) (measured '
-                 'FPC-const t=45.09: |commut_brink|=196.72 vs '
-                 '|Pi_jac|=0.606) -- that is physics, not a recorder '
-                 'fault, and a MAGNITUDE gate must NOT be applied to it. '
-                 'See docs/INJECTION_AUDIT_2026-08-07.md'),
-            arm_is_injected_field=True,
-            truth='a-priori jac32_full commutator '
-                  'G[dealias_f(J_fine_rot)] - J32(omega_bar), rotational '
-                  'both legs (product convention)'),
-        sign_conventions=dict(
-            TZ='s_TZ(k)=shellsum Re{conj(FFT(om*m)) FFT(Pi*m)}; positive '
-               '= injection into the ring',
-            TE='s_TE(k)=shellsum -Re{conj(FFT(psi*m)) FFT(Pi*m)}'),
-        velocity_convention=('moment maps s_u,s_u2,s_v,s_v2,s_uv are '
-                             'ROTATIONAL (mean-free); U_inf(t) stored '
-                             'per stats frame (U_series); probe u is '
-                             'TOTAL u_rot+U_inf; forces I_u use TOTAL u'),
-        # Convention sweep 2026-08-07 (F7): s_uv and s_u are BOTH
-        # rotational here, so <u'v'> = s_uv/n - <u><v> is correct as
-        # written. Declared rather than left to the consumer to infer --
-        # the tandem rig paired a TOTAL s_u with a ROTATIONAL s_uv, which
-        # leaves a spurious -U<v> that changes sign across the centreline
-        # and is invisible in the stored arrays.
-        # pp_data.Case.reynolds_stress refuses to serve <u'v'> without it.
-        uv_convention='rotational',
-        population=('valid = production build_valid_mask (chi<=0.5 & '
-                    'sponge<=1e-2, no upstream cut); spectra '
-                    'valid-zeroed (L013)'),
-        windowing='valid-zeroed before FFT on all spectral accumulators',
-        probes=probes, snap_steps=snap_steps,
-        joint_hist_bins='+-logspace(-6,1,60) + zero bin (pre-registered); '
-                        '|Pi|>10 dropped, fraction in JH_overflow',
-        geometry=dict(xc=C.xc, yc=yc, D=D_ob, L=L_dom),
-        # L009: the 2026-08-06 arm-Pi recorder change (p_n -> the injected
-        # field) shipped WITHOUT a version bump, so pre-fix and post-fix
-        # runs are indistinguishable from their metadata alone and the
-        # 2026-08-07 audit had to separate them by file mtime. Bumped here
-        # so that can never happen again; the gate keys off this string.
-        recorder_version='nr_perfect_v4_injrec',
-        ask_additions=dict(
-            epsZ_split=('s_epsZ_pos/neg = pixelwise sign split of '
-                        '-omega*Pi (KPC24 eps_SGS convention), per tag'),
-            metric_rows=('progress.csv: tandem-schema metric_row at '
-                         'M.metric_due(it, 100) cadence + true final '
-                         'step; both fields registered at t_{n+1}')),
-        metric_version=M.METRIC_VERSION,
-        sgs_mode=SGS_MODE,
-        brink_split=(dict(
-            injected=('Pi_jac + (G[dealias_f(Brinkman_fine)] '
-                      '- dealias_c(Brinkman_coarse))'),
-            withheld=('the BC-patch commutator (param.bc bundles SPONGE '
-                      'with the inlet/BC treatment -- they are one solver '
-                      'callable, so the separable split is Brinkman vs '
-                      'BC-patch, not Brinkman vs sponge alone) AND the '
-                      'coarse-only mean-flow restoration U(t) i kx omega'),
-            legs=('fine patch evaluated on a clone (F1), dealiased on the '
-                  'FINE grid, filtered ONCE and never re-dealiased (L007); '
-                  'coarse patch dealiased with the coarse solver mask, the '
-                  'same 0/1 mask _base_source applies to the patch sum'),
-            identity=('p_nonjac_open == commut_brink + commut_bc + '
-                      'U i kx omega asserted in-run for the first '
-                      '%d steps' % BRINK_VERIFY),
-            max_rel_residual=bver_max)
-            if SGS_MODE == 'sgs_brink' else None),
-        sgs_arm_label=(SGS_MODE + (
-            ' + low-k BOX cut on Pi_NN (|kx|,|ky| < %g, the TRAINING '
-            'target_lowk_boxcut population)' % _boxcut
-            if sgs_keep is not None else
-            (' + RADIAL low-k cut on Pi_NN (|k| < k_phys %g) -- NOTE this '
-             'is NOT the training box population' % _kmin_phys
-             if sgs_lowcut is not None else ' (no low-k cut on Pi_NN)'))),
-        lowk_cut=dict(form=('box' if sgs_keep is not None else
-                            ('radial' if sgs_lowcut is not None else 'none')),
-                      value=(_boxcut if sgs_keep is not None else _kmin_phys),
-                      units=('mode index |kx|,|ky|' if sgs_keep is not None
-                             else 'k_phys'),
-                      source=_boxcut_src,
-                      matches_training_population=bool(sgs_keep is not None)),
-        chain_control=(dict(
-            what=('LIVE Pi_jac through the NN arm conditioning: the '
-                  'ClosureForcing D2 valid-mask zeroing in physical '
-                  'space, then the low-k cut, in that order'),
-            valid_mask_applied=True,
-            valid_mask_source=('ClosureForcing.valid_t == '
-                               'RunData.valid: body interior + sponge '
-                               '+ upstream strip; the SAME object the '
-                               'NN arm masks with'),
-            valid_mask_px=int(sgs_forcing.valid_t.sum().item()),
-            lowk_cut_applied=bool(sgs_lowcut is not None),
-            lowk_cut_form=('box' if sgs_keep is not None else
-                           ('radial' if sgs_lowcut is not None
-                            else 'none')),
-            lowk_cut_value=(_boxcut if sgs_keep is not None
-                            else _kmin_phys),
-            lowk_cut_units=('mode index |kx|,|ky|'
-                            if sgs_keep is not None else 'k_phys'),
-            dealias_as_source=False,
-            dealias_note=('this rig has no dealias-as-source step (the '
-                          'mseas nr_nn_run chain does); the control '
-                          'isolates mask + low-k cut only'),
-            houli_applied=bool(houli is not None),
-            reanchored=('Pi_jac recomputed every step from the live '
-                        'fine and coarse states; nothing stored, '
-                        'nothing interpolated'))
-            if SGS_MODE == 'sgsonly_chain' else None),
-        sgs_flags=dict(
-            NR_SGS=SGS_MODE,
-            NR_SGS_OUT=os.environ.get('NR_SGS_OUT', ''),
-            NR_SGS_RUNDIR=os.environ.get('NR_SGS_RUNDIR', ''),
-            NR_SGS_CKPT=os.environ.get('NR_SGS_CKPT', ''),
-            NR_SGS_CLAMP=SGS_CLAMP,
-            NR_SGS_KMIN_PHYS=_kmin_phys,
-            NR_SGS_KTAPER_PHYS=_ktap_phys,
-            NR_HOULI=int(os.environ.get('NR_HOULI', '0') or 0),
-            NR_HOULI_ALPHA=_houli_a,
-            NR_HOULI_POW=_houli_p,
-            NR_HOULI_BRINK_ONLY=int(_brink_only),
-            NR_DEALIAS_JAC=int(
-                os.environ.get('NR_DEALIAS_JAC', '0') or 0),
-            NR_BANDLOG=int(bool(BANDLOG)),
-            NR_TSHED_MEAN=int(os.environ.get('NR_TSHED_MEAN', '0') or 0),
-            NR_SNAP_EVERY=_snap_every),
-        houli_brink_only=(None if not _brink_only else dict(
-            enabled=True, **C.brink_houli,
-            applied=('rho(k) multiplies the BRINKMAN patch output '
-                     '(patch_list[1], the gmask brinkman_no_slip_penalty) '
-                     'inside nr_common._source, on EVERY source() call, '
-                     'BEFORE the coarse dealias'),
-            never=('the coarse STATE, the Jacobian J32, the BC/sponge patch '
-                   '(patch_list[0]), the injected closure, and the fine '
-                   'twin are all UNFILTERED'),
-            l007=('NOT an L007 exemption: the Brinkman term still receives '
-                  'the coarse dealias with the rest of the patch sum. This '
-                  'rolloff is an ADDITIONAL smoothing on top of it.'),
-            rationale=('512 study, this member t=45.09: source r.m.s. '
-                       'Brinkman 277.1 vs U-adv 5.77, J32 4.40, sponge '
-                       '3.19; aliasing of chi*u (3.6% of RHS) moves the '
-                       'solution more than the L007 band-restoration '
-                       '(13.4%), and J32 is grid-invariant to 2.2e-15. The '
-                       'contamination is penalization content folding into '
-                       'the resolved band, so the rolloff targets that term '
-                       'alone rather than damping resolved dynamics.'))),
-        sgs_mode_note=('closure arm actually injected; see the NR_SGS'
-                       ' branch table in nr_perfect_run.py'),
-        code_sha=__import__('os').environ.get('NR_CODE_SHA', 'unset'),
-        taper=dict(kind='Hann ramp from valid boundary', taper_D=0.3,
-                   width_cells=M.taper_width_cells(D_ob, L_dom / N),
-                   taper_w2=taper_w2,
-                   note='apodized channels *_ap; E_from_Z is the '
-                        'REPORTED E(k) (metric v4); sharp s_Ek is a '
-                        'diagnostic channel only (17x Nyquist inflation)'),
-        probes_dropped=probes_dropped,
-        review_notes=dict(
-            # L014 fix 2026-08-07 (injection audit): see Pi_convention.arm
-            pi_arm_registration=('Pi_arm = the field INJECTED at the '
-                                 'PRE-STEP time t_n (== p_n only for '
-                                 'NR_SGS=exact/cert); all fields it is '
-                                 'paired with (om_tru, psi_tru, states) '
-                                 'are t_{n+1} -- one-dt skew, '
-                                 'dt/T_shed ~ 8e-5, immaterial but '
-                                 'differs from the rig pre-step parity '
-                                 'convention. THIS RUN IS POST-FIX. Runs '
-                                 'whose meta LACKS this clause predate '
-                                 '2026-08-06 ~23:00 EDT and recorded the '
-                                 'scheme residual p_n under the arm name: '
-                                 'for any NR_SGS other than exact/cert '
-                                 'their Pi_arm and every Pi-derived '
-                                 'channel (s_Pi*, s_PiZ, s_PiE, s_epsZ*) '
-                                 'is a different physical object and is '
-                                 'NOT comparable to a post-fix run '
-                                 '(docs/INJECTION_AUDIT_2026-08-07.md).'),
-            arm_s_PiZ=('both tags multiply by TRUTH omega/psi per the '
-                       'S3/S4 spec (omega_bar*Pi); arm state == truth '
-                       'state to ~1e-16 anyway'),
-            err_rel_sampling=('err_rel sampled at stats cadence '
-                              '(every 100 steps, post-transient), not '
-                              'every step; every-step certification = '
-                              'order-5 short run at 1.79e-16'),
-            solver_vintage=('deployed qg solver is the 3-arg _state '
-                            'vintage (L012 pin asserts it); the '
-                            'worktree external/qg-simple checkout is '
-                            '4-arg and NOT what ran'),
-            pi_truth_crosscheck=('recomputed Pi_truth == stored product '
-                                 'pi_ff[166] to rel 3.8e-7 (f32 floor), '
-                                 'L004 check 2026-08-05')),
-        naming_note=('single stats.npz, keys <arm|truth>_s_*; tandem '
-                     'loader mapping: arm_s_* ~ old arm stats, '
-                     'truth_s_* ~ old truth stats; forces are RAW '
-                     'integrals I_u/I_v (multiply by penalty for the '
-                     'Brinkman proxy)'),
-        hashes={p: sha256_file(HERE / p) for p in
-                ('nr_common.py', 'jacobian32.py', 'refilter_specg.py',
-                 'nr_perfect_run.py')})
-    (out / 'meta.json').write_text(json.dumps(meta, indent=1))
+    if gp_csv is not None:
+        gp_csv.close()
+    # ---- write products: the FINAL call of the same writer the
+    # periodic flush uses. complete=true is set exactly here.
+    write_products(True, n_steps, t_start + n_steps * dt)
     _bandlog_save()
+    e = np.array(err_rel_series)
     print(f'[perfect] DONE: {n_stats} stats frames, err_rel median '
           f'{np.median(e):.2e} max {e.max():.2e}, wall '
           f'{time.time()-t_wall:.0f}s -> {out}', flush=True)
+    print(f'[perfect] partial flushes: {n_flush} '
+          f'(every {FLUSH_EVERY} steps, {flush_wall_s:.1f}s total); '
+          f'gp probe: {gp_n_probes} evaluations, {gp_wall_s:.1f}s total, '
+          f'{len(gp_maps)} map captures', flush=True)
     if SGS_MODE in ('exact', 'cert'):
         # ONLY these two claim to reproduce filtered truth. Every other
         # mode is a deliberate corruption and drifts BY DESIGN, so
