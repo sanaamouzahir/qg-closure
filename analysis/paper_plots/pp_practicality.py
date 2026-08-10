@@ -39,8 +39,8 @@ def fig_D1(case, outdir):
         fig = S.gap_card(
             'D1  cost table',
             'wall-time and node-hours per unit physical time for the '
-            'fine DNS, for the coarse run with no model, with Smagorinsky '
-            'and with the network, and the share the network itself takes. '
+            'DNS, for LES, for SMAG and for LES-CNN, and the share the '
+            'closure itself takes. '
             'This run records no timing at all.',
             'a timing instrument in the rollout: cumulative wall-clock per '
             'unit physical time, plus a separate one around the closure '

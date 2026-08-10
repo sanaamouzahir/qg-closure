@@ -69,8 +69,140 @@ def _decorr_marks(ax, case):
     Label which you drew."  Both are drawn and each says which it is: the
     run's own corr = 1/e crossing as a solid rule, the pinned
     docs/PAPER_NUMBERS.md rates as dotted ones (CONVENTIONS section 7:
-    reference lines, never fits).  Returns the handles for one legend."""
-    return S.mark_decorrelation(ax, case)
+    reference lines, never fits).  Returns the handles for one legend.
+
+    AMENDED 2026-08-07 (Sanaa): the MEASURED 1/e-crossing rules and their
+    legend entries are gone -- "remove the measured 1/e annotations; I will
+    put those in a table myself".  The PINNED reference rates stay, because
+    they are reference lines and not a measurement of ours."""
+    return S.mark_decorrelation(ax, case, measured=False)
+
+
+ANCHOR_COL = '#111111'
+
+# The record that travels with every figure carrying the anchor join.  One
+# string, so the three figures cannot state it three different ways (L009).
+_JOIN_NOTE = (
+    'THE t_0 ANCHOR AND THE JOIN (Sanaa 2026-08-07): rho(t_0) = 1 is an '
+    'EXACT IDENTITY, not an estimate -- nr_ref_run.py refuses a t_start '
+    'that is not a stored product frame and builds the coarse IC AS that '
+    'frame, so the arm state and the truth state are the same array there; '
+    'the path through state construction, the spectral round trip and the '
+    'f32 dump was measured at corr 1.000000000000, relative L2 ~1e-17, '
+    'max|d| <= 1.8e-15 (SGE 1845411). Each arm curve is therefore DRAWN '
+    'FROM that point rather than left floating above it, so the canvas '
+    'cannot read as three different initial states. The first segment '
+    'spans exactly one product frame and carries no sample, for one reason '
+    'only: the rig scores a row solely where a stored product frame '
+    'exists, so the metric cadence IS the product frame cadence (0.27 on '
+    'FPC, 0.45 on cape and the submarine). Measured for SMAG and LES, '
+    'whose first dump is at t_start; for the ORCD lockstep arm the first '
+    'snapshot is one period later and its IC file is ORCD-only, so the '
+    'identity holds by the same construction but was not separately '
+    'measured, and is not claimed to have been.')
+
+
+def _anchor(ax, value, tex, log_floor=False):
+    r"""The INITIAL-CONDITION IDENTITY at `t = t_start`, drawn as a point.
+
+    Returns `(handle, y_drawn)`; `y_drawn` is where the marker actually
+    sits, which is the axis FLOOR on a log axis and `value` otherwise, and
+    is what `_join` has to aim the curves at.
+
+    Sanaa 2026-08-07: rho does not start at 1 on these curves, and she
+    asked whether that is a plotting artefact.  It is not -- NO METRIC ROW
+    EXISTS AT `t_start` AT ALL.  The rig scores every row against a stored
+    product frame, so its first row sits one PRODUCT frame after the start
+    (0.27 on FPC, 0.45 on cape and the submarine), by which time rho has
+    genuinely fallen (FPC-const: LES 0.769, SMAG 0.794 at t+0.27).
+
+    Until 2026-08-07 that gap was invisible because `pp_style.tau` put
+    every series' OWN first row at x = 0, which drew this marker on top of
+    the first scored sample rather than a product frame before it -- see
+    `pp_style._tau_origin` and FINAL_ROLLOUT_PROVENANCE H2.  The marker is
+    only in the right place at all because that was fixed.
+
+    The value at `t_start` is nevertheless known exactly, and it is an
+    IDENTITY rather than a measurement: `nr_ref_run` builds the coarse IC
+    AS the stored product frame at `t_start` (`om0 = C.om_bar[i0]`, with
+    `t_start` asserted to BE a stored frame), so arm and truth are the
+    same array there.  MEASURED end to end on the recorded state
+    (2026-08-07, SGE 1845411): the first stored field of `fields.npz` at
+    `t_start` against the product frame is corr 1.000000000000 with
+    relative L2 1.15e-17 / 1.12e-17 / 1.92e-18 on FPC / cape / sub.
+
+    It keeps its own distinct mark -- large, white-filled, heavy dark edge,
+    no arm's ink -- so the point stays identifiable, and it is named in the
+    legend by its VALUE, never as prose.  `log_floor` places it at the
+    bottom of a log axis, where `eps = 0` cannot be drawn at its own
+    ordinate.  Since 2026-08-07 the CURVES ARE JOINED TO IT (`_join`); see
+    that function for why that is a legitimate thing to draw.
+    """
+    if log_floor:
+        lo, hi = ax.get_ylim()
+        y = lo
+        mk = 'v'
+    else:
+        y = value
+        mk = '*'
+    # SANAA 2026-08-07, on why it is there: "so it's super clear that we
+    # start everything from the same initial condition."  It is therefore
+    # drawn LARGE and filled white on a heavy black edge -- one point that
+    # every arm leaves from, readable at a glance and never mistakable for
+    # a sample of any curve (no arm's ink).
+    h, = ax.plot([0.0], [y], marker=mk, ms=(12.0 if log_floor else 17.0),
+                 mfc='white', mec=ANCHOR_COL, mew=2.0, ls='none',
+                 clip_on=False, zorder=7, label=tex)
+    return h, y
+
+
+def _join(ax, tau, g, y_anchor, style):
+    r"""Join ONE arm's curve back to the `t = t_start` anchor.
+
+    SANAA 2026-08-07, and this is the whole reason: *"else it looks like we
+    started from different fields.  We are starting from fDNS at time t0,
+    and therefore we should at least connect the curves to that to clearly
+    show we are starting at rho = 1."*  A detached marker above three
+    curves that begin at 0.77 reads as three different initial states,
+    which is the opposite of what the rig does.
+
+    THIS IS NOT FABRICATED DATA, and the distinction matters enough to
+    write down.  `rho(t_start) = 1` (and `eps(t_start) = 0`) is an EXACT
+    IDENTITY, not an estimate or an extrapolation: `nr_ref_run.py` refuses
+    a `t_start` that is not a stored product frame and then builds the
+    coarse IC AS that frame, so the arm state and the truth state are the
+    SAME ARRAY there.  The path from that identity to the recorder --
+    state construction, spectral round trip, f32 dump -- was measured
+    (SGE 1845411) at corr 1.000000000000, relative L2 ~1e-17, max|d| <=
+    1.8e-15.  The curve genuinely passes through the anchor.
+
+    What the drawn segment does NOT carry is SAMPLES, and it carries none
+    for one reason only: the rig can score a row solely where a stored
+    product frame exists, so the metric cadence IS the product frame
+    cadence (0.27 on FPC, 0.45 on cape and the submarine) and the first
+    scored row is one frame after the start -- 0.0908 `T_shed` on FPC.
+    The lockstep arm reports on its own snapshot clock and its first row is
+    further out (0.4205 `T_shed` on FPC, 0.0992 on cape, 0.0670 on the
+    submarine), so its join is the longest one on the canvas; that is a
+    property of its recorder, not of its solution.  Recorded in
+    `docs/FINAL_ROLLOUT_PROVENANCE.md` (H1, H2) so it is never "corrected"
+    later as invented data.
+
+    Drawn in the ARM'S OWN style, unlabelled, so it reads as the beginning
+    of that arm's line and adds no legend entry.
+    """
+    t = np.asarray(tau, dtype=float)
+    y = np.ma.asarray(g)
+    if t.size == 0 or not np.isfinite(t[0]) or t[0] <= 0.0:
+        return None
+    y0 = float(np.ma.filled(y[:1], np.nan)[0])
+    if not np.isfinite(y0):
+        # no first sample to join TO; never draw a segment to nothing
+        return None
+    st = dict(style)
+    st.pop('label', None)
+    h, = ax.plot([0.0, float(t[0])], [y_anchor, y0], **st)
+    return h
 
 
 def _steps_note(case, arm):
@@ -98,13 +230,24 @@ def fig_C1(case, outdir):
     bcols = ['tab:blue', 'tab:green', 'tab:orange', 'tab:red']
     mcols = plt.cm.plasma(np.linspace(0.05, 0.82, max(len(members), 1)))
 
-    ncol = min(len(panels), 2)
-    nrow = int(np.ceil(len(panels) / ncol))
-    fig, axs = plt.subplots(nrow, ncol, figsize=(7.6 * ncol, 4.3 * nrow),
-                            squeeze=False, sharex=True, sharey=True)
+    # ONE AXES, EVERY MODEL (Sanaa 2026-08-07: "C1 -- one plot for the
+    # three models together").  It used to be one subplot per model, which
+    # made the ranking a comparison across panels; the whole point of a
+    # normalised error is that the arms are on one scale, so they now share
+    # one.  Identity is colour + line style through S.style_for, the
+    # suite's single source, so no arm is identified by colour alone.
+    # The per-band decomposition stays OFF this figure -- four bands x
+    # three arms on one axes is unreadable, and C3 carries the banded view.
+    single = len(members) <= 1
+    fig, axs = plt.subplots(1, 1, figsize=(9.6, 5.2), squeeze=False)
     axs = axs.ravel()
     band_handles, mem_handles, decor_handles = [], [], []
-    for ax, a in zip(axs, panels):
+    arm_handles = []
+    # (tau, values, style) per drawn curve, so every one can be joined back
+    # to the t_start anchor AFTER the log axis has settled its floor
+    to_join = []
+    for a in panels:
+        ax = axs[0]
         p = case.arms[a].prog
         # ---- one curve per ENSEMBLE MEMBER --------------------------------
         for (mname, mv), c in zip(members.items(), mcols):
@@ -119,65 +262,80 @@ def fig_C1(case, outdir):
                 T = mv.get('T_shed')
                 try:
                     T = float(T)
-                    tau_v = (np.asarray(tt, float)
-                             - float(tt[0])) / T if T > 0 else _tau(case, tt)
+                    # SAME ORIGIN RULE as the case's own arms (pp_style.tau,
+                    # corrected 2026-08-07): the member's recorded t_start,
+                    # falling back to its first row only when it has none.
+                    # Self-normalising each track put every member's first
+                    # SCORED row at 0 and therefore on its own clock.
+                    tt_a = np.asarray(tt, float)
+                    try:
+                        t0m = float(mv.get('t_start'))
+                        if not np.isfinite(t0m) or t0m > tt_a[0] + 1e-9:
+                            t0m = float(tt_a[0])
+                    except (TypeError, ValueError):
+                        t0m = float(tt_a[0])
+                    tau_v = (tt_a - t0m) / T if T > 0 else _tau(case, tt)
                 except (TypeError, ValueError):
                     tau_v = _tau(case, tt)
             g, _ = S.guard(rr)
-            h, = ax.semilogy(tau_v, g, color=c, lw=1.3, label=mname)
-            if h.get_label() not in [x.get_label() for x in mem_handles]:
-                mem_handles.append(h)
-        # ---- band decomposition, only where it stays readable -------------
-        # With several members the panel already carries several curves;
-        # adding four bands per member would make it unreadable, so the
-        # decomposition is drawn on the single-member render only and the
-        # caption says which one the reader is looking at (L014).
-        if not multi:
-            for (b, tex), col in zip(bands, bcols):
-                if f'rel_{b}' not in p:
-                    continue
-                gb, _ = S.guard(p[f'rel_{b}'])
-                fr = float(np.nanmedian(
-                    p.get(f'bandfrac_{b}', np.array([np.nan]))))
-                hb, = ax.semilogy(_tau(case, p['t']), gb, color=col, lw=0.9,
-                                  alpha=0.75,
-                                  label=f'{tex}  ({S.fmt(100 * fr, ".1f")}%'
-                                        r' of $Z$)')
-                if hb.get_label() not in [x.get_label()
-                                          for x in band_handles]:
-                    band_handles.append(hb)
-        # ---- the intrinsic-predictability yardstick ----------------------
-        for w in tw:
-            pw = case.arms[w].prog
-            gw, _ = S.guard(pw['rel'])
-            ax.semilogy(_tau(case, pw['t']), gw, color=S.PALETTE[w], lw=1.1,
-                        ls=':', label=S.label_for(w))
-        decor_handles = _decorr_marks(ax, case) or decor_handles
-        ax.axhline(1.0, color='0.5', ls=':', lw=0.9)
-        ax.set_title(S.model_panel_label(a), fontsize=9.8)
-        ax.grid(alpha=0.25, lw=0.5, which='both')
-        # training extent marker (KSVM24 convention)
-        ext = case.meta.get('training_extent_tau')
-        if ext:
-            ax.axvspan(0, float(ext), color='0.9', zorder=0)
-    for ax in axs[len(panels):]:
-        ax.axis('off')
-    for r in range(nrow):
-        axs[r * ncol].set_ylabel(r'$\mathcal{E}_2(t)$')
-    # shared x: only the bottom row of drawn panels carries the label
-    for ax in axs[max(0, len(panels) - ncol):len(panels)]:
-        ax.set_xlabel(S.tau_label(case))
-    handles = (mem_handles + band_handles + decor_handles
+            # ONE AXES: the ARM is what a curve has to be identifiable by,
+            # so a single-member render takes the arm's own style (colour
+            # AND dash pattern, from the one style source) and the member
+            # name stays off the canvas -- it is an identifier, not
+            # notation, and it is in the sidecar, manifest and metadata.
+            if single:
+                st = S.style_for(a)
+                h, = ax.semilogy(tau_v, g, **st)
+                arm_handles.append(h)
+            else:
+                st = dict(color=c, lw=1.3)
+                h, = ax.semilogy(tau_v, g, label=mname, **st)
+                if h.get_label() not in [x.get_label() for x in mem_handles]:
+                    mem_handles.append(h)
+            to_join.append((tau_v, g, st))
+    ax = axs[0]
+    # ---- the intrinsic-predictability yardstick --------------------------
+    for w in tw:
+        pw = case.arms[w].prog
+        gw, _ = S.guard(pw['rel'])
+        ax.semilogy(_tau(case, pw['t']), gw, color=S.PALETTE[w], lw=1.1,
+                    ls=':', label=S.label_for(w))
+    decor_handles = _decorr_marks(ax, case) or decor_handles
+    ax.axhline(1.0, color='0.5', ls=':', lw=0.9)
+    ax.grid(alpha=0.25, lw=0.5, which='both')
+    ext = case.meta.get('training_extent_tau')
+    if ext:
+        ax.axvspan(0, float(ext), color='0.9', zorder=0)
+    # SANAA 2026-08-07: the y axis carries the EXPRESSION of the error,
+    # written out, not a symbol a reader has to look up and not the word.
+    ax.set_ylabel(r'$\epsilon(t) = \|\bar\omega_m - '
+                  r'\bar\omega_{\mathrm{fDNS}}\|_2 \,/\, '
+                  r'\|\bar\omega_{\mathrm{fDNS}}\|_2$', fontsize=11.0)
+    ax.set_xlabel(S.tau_label(case))
+    # the IC identity: eps = 0 at t_start.  A log axis cannot carry 0, so
+    # the marker sits at the BOTTOM OF THE AXIS -- below every drawn sample,
+    # not at a value -- and the legend gives the value it stands for.
+    anch, y_anch = _anchor(ax, 0.0, r'$\epsilon(t_0) = 0$', log_floor=True)
+    # ... and the curves are JOINED DOWN TO IT (Sanaa 2026-08-07) rather
+    # than floating above it -- same treatment as C3, see `_join`.
+    #
+    # The limits are frozen AFTER the anchor and restored after the joins.
+    # Adding the marker makes autoscale drop the floor by one margin, which
+    # is what puts the marker just INSIDE the bottom spine rather than
+    # astride it -- deliberate, because a marker centred on the spine sits
+    # on top of the `0` tick label.  Freezing here keeps the joins (which
+    # end at the marker's own ordinate) from moving it again.
+    _lo, _hi = ax.get_ylim()
+    for _t, _g, _st in to_join:
+        _join(ax, _t, _g, y_anch, _st)
+    ax.set_ylim(_lo, _hi)
+    handles = (S.legend_handles(panels) if single else mem_handles)
+    handles = (handles + [anch] + decor_handles
                + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
                              label=S.label_for(w)) for w in tw])
     if handles:
-        axs[0].legend(handles=handles, fontsize=7.4, ncol=2, loc='lower right')
-    # Sanaa 2026-08-06 (C1): the title IS the mathematical expression, and it
-    # names the quantity as the normalised L2.
-    fig.suptitle(r'Normalised $L_2(t)$:    $\mathcal{E}_2(t) = '
-                 r'\|\bar\omega_m - \bar\omega_{\mathrm{fDNS}}\|_2 \,/\, '
-                 r'\|\bar\omega_{\mathrm{fDNS}}\|_2$', y=0.995)
-    fig.tight_layout(rect=(0, 0.02, 1, 0.93))
+        ax.legend(handles=handles, fontsize=7.8, ncol=2, loc='lower right')
+    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
     ends = '; '.join(
         f'{S.label_for(a)} '
         f"{S.fmt(case.arms[a].prog['rel'][-1], '.3e')} "
@@ -187,8 +345,12 @@ def fig_C1(case, outdir):
                         f"module, metric_version "
                         f"{case.meta.get('metric_version')})") +
            '. ' + S.ND_STATEMENT +
-           ' One SUBPLOT per model; within a panel, one curve per ENSEMBLE '
-           'MEMBER (Sanaa, 2026-08-06). Members overlaid: '
+           ' ONE AXES, EVERY MODEL (Sanaa 2026-08-07, replacing the '
+           'one-subplot-per-model layout of 2026-08-06): a normalised '
+           'error puts the arms on one scale, so they are drawn on one, '
+           'and each arm is identified by colour AND dash pattern from the '
+           'single style source. On a multi-member render the curves are '
+           'one per ENSEMBLE MEMBER instead. Members overlaid: '
            + ', '.join(_members(case)) + '. The vertical red lines are the '
            'decorrelation times 1/sigma_c, drawn as REFERENCE LINES from '
            'the pinned rates in docs/PAPER_NUMBERS.md (CONVENTIONS section '
@@ -199,16 +361,20 @@ def fig_C1(case, outdir):
            'Values quoted at the last row are labelled with their step, '
            'never called "final" unless they sit at the true end state '
            '(L016). End values: ' + ends + '. '
-           + ('The band decomposition is drawn as the thin curves: the '
-              'full-band L2 is a sum over rings, so it is set by whichever '
-              'band is worst, not by whichever band matters, and each band '
-              'carries its share of the enstrophy in its legend entry '
-              '(L005: a band number is not read without its share).'
-              if len(_members(case)) <= 1 else
-              'The band decomposition is OMITTED on a multi-member render: '
-              'four bands per member per panel is unreadable, and the '
-              'single-member render carries it. This is a drawing choice, '
-              'not a missing measurement -- the columns are in the run.'))
+           + _JOIN_NOTE.replace('rho(t_0) = 1 is an', 'eps(t_0) = 0 is an')
+           + ' On this figure the anchor is eps(t_0) = 0, which a log axis '
+             'cannot carry at its own ordinate, so the marker sits at the '
+             'BOTTOM OF THE AXIS -- below every drawn sample, not at a '
+             'value -- and the curves are joined down to it there; the '
+             'legend gives the value it stands for. '
+           + ('The per-band decomposition is NOT drawn on this figure: '
+              'four bands times three arms on one axes is unreadable, and '
+              'C3 carries the banded view of the same columns. A drawing '
+              'choice, not a missing measurement -- the columns are in the '
+              'run. Note what the full-band curve is: a sum over rings, so '
+              'it is set by whichever band is worst, not by whichever band '
+              'matters (L005: a band number is not read without its '
+              'share).'))
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=False)   # time-resolved, not an average
 
@@ -388,25 +554,50 @@ def fig_C3(case, outdir):
     arms = _tracked(case)
     tw = _twins(case)
     # CONVENTIONS section 1: PHYSICAL wavenumber in every band label.
+    # A band panel is drawn where AT LEAST ONE tracked arm carries that
+    # column; inside the panel each arm is drawn only if IT carries it.
+    # (Before 2026-08-07 the band set was chosen from arms[0] alone and
+    # then indexed for every arm, so a set mixing two recorders -- here a
+    # dump-recorder tracking table beside a re-paired per-frame one --
+    # raised KeyError instead of showing the arms that do have the band.)
     bands = [(k, tex) for k, tex, _l, _h in PO._band_table(case)
-             if k != 'ratio' and f'corr_{k}' in case.arms[arms[0]].prog]
-    fig, axs = plt.subplots(2, 3, figsize=(16.0, 8.0))
+             if k != 'ratio' and any(f'corr_{k}' in case.arms[a].prog
+                                     for a in arms)]
+    # LAYOUT IS DERIVED FROM THE BAND COUNT (2026-08-07). It used to be a
+    # fixed 2x3 with four band slots and `bands[:len(slots)]`, so a run
+    # whose metric row carries five bands silently lost the last one --
+    # which, once the top band's edges were resolved correctly, is the
+    # grid-scale band. Panels: full-band, mean-field contribution, then
+    # one per band; unused cells are removed, never left blank.
+    n_panel = 2 + len(bands)
+    ncol = 3 if n_panel <= 6 else 4
+    nrow = int(np.ceil(n_panel / ncol))
+    fig, axs = plt.subplots(nrow, ncol,
+                            figsize=(5.34 * ncol, 4.0 * nrow),
+                            squeeze=False)
     ax = axs[0, 0]
     for a in arms:
         p = case.arms[a].prog
         g, _ = S.guard(p['corr'])
         ax.plot(_tau(case, p['t']), g, **S.style_for(a))
     for w in tw:
+        # the twin is NOT joined to the anchor: it is a perturbed restart,
+        # so rho = 1 there is a near-identity, not the exact one the arms
+        # have by construction, and only the exact one is drawn.
         p = case.arms[w].prog
         g, _ = S.guard(p['corr'])
         ax.plot(_tau(case, p['t']), g, color=S.PALETTE[w], ls=':', lw=1.1,
                 label=S.label_for(w))
     ax.set_ylim(-0.15, 1.05)
-    ax.set_ylabel(r'corr$(t)$, full band')
-    ax.set_title(r'full-band $\rho(t)$',
-                 fontsize=9.5)
+    ax.set_ylabel(r'$\rho(t)$')
+    ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=9.5)
     ax.grid(alpha=0.25, lw=0.5)
-    ax.legend(handles=S.legend_handles(arms)
+    _anch_full, _y0 = _anchor(ax, 1.0, r'$\rho(t_0) = 1$')
+    for a in arms:
+        p = case.arms[a].prog
+        g, _ = S.guard(p['corr'])
+        _join(ax, _tau(case, p['t']), g, _y0, S.style_for(a))
+    ax.legend(handles=S.legend_handles(arms) + [_anch_full]
               + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
                             label=S.label_for(w)) for w in tw],
               fontsize=7.6, ncol=2)
@@ -418,35 +609,76 @@ def fig_C3(case, outdir):
         g, _ = S.guard(p['corr'] - p['corr_anom'])
         ax1.plot(_tau(case, p['t']), g, **S.style_for(a))
     ax1.axhline(0.0, color='k', lw=0.8)
-    ax1.set_ylabel(r'corr $-$ corr$_{\rm anomaly}$')
-    ax1.set_title('mean-field contribution', fontsize=9.5)
+    # both legs are 1 at t_start, so the difference is 0 there
+    _, _y1 = _anchor(ax1, 0.0, r'$\rho(t_0) - \rho_{\rm anom}(t_0) = 0$')
+    for a in arms:
+        p = case.arms[a].prog
+        if 'corr_anom' not in p:
+            continue
+        g, _ = S.guard(p['corr'] - p['corr_anom'])
+        _join(ax1, _tau(case, p['t']), g, _y1, S.style_for(a))
+    ax1.set_ylabel(r'$\rho(t) - \rho_{\rm anom}(t)$')
+    ax1.set_title(r'$\rho - \rho_{\rm anom}$', fontsize=9.5)
     ax1.grid(alpha=0.25, lw=0.5)
-    slots = [axs[0, 2], axs[1, 0], axs[1, 1], axs[1, 2]]
-    for slot, (b, tex) in zip(slots, bands[:len(slots)]):
+    flat = list(axs.ravel())
+    for extra in flat[n_panel:]:
+        extra.remove()
+    flat = flat[:n_panel]
+    slots = flat[2:]
+    missing_bands = {}
+    for slot, (b, tex) in zip(slots, bands):
+        drawn = []
         for a in arms:
             p = case.arms[a].prog
+            if f'corr_{b}' not in p:
+                missing_bands.setdefault(a, []).append(b)
+                continue
             g, _ = S.guard(p[f'corr_{b}'])
             slot.plot(_tau(case, p['t']), g, **S.style_for(a))
-        frac = np.nanmedian(case.arms[arms[0]].prog.get(
-            f'bandfrac_{b}', np.array([np.nan])))
+            drawn.append((_tau(case, p['t']), g, S.style_for(a)))
+        frac = np.nan
+        for a in arms:
+            v = case.arms[a].prog.get(f'bandfrac_{b}')
+            if v is not None and np.isfinite(np.nanmedian(v)):
+                frac = np.nanmedian(v)
+                break
         slot.set_ylim(-0.6, 1.05)
         slot.axhline(0.0, color='0.6', lw=0.7)
-        slot.set_title(f'{tex}   (band holds '
-                       f'{S.fmt(100 * frac, ".1f")}% of the enstrophy)',
-                       fontsize=9.3)
-        slot.set_ylabel('corr')
+        # identical fields at t_start => every BAND-PASSED field is
+        # identical there too, so the anchor is 1 in every band, and every
+        # band curve is joined to it exactly as the full-band one is
+        _, _yb = _anchor(slot, 1.0, r'$\rho(t_0) = 1$')
+        for _t, _g, _st in drawn:
+            _join(slot, _t, _g, _yb, _st)
+        # '.1f' rounded the grid-scale band's share to "0.0%", which reads
+        # as "empty" for a band that carries 4.2e-3 percent -- small, but a
+        # measured number, and the L005 guard only works if it is legible.
+        slot.set_title(f'{tex}   ($w_b$ = '
+                       f'{S.fmt(100 * frac, ".2g")}%)', fontsize=9.3)
+        slot.set_ylabel(r'$\rho(t)$')
         slot.grid(alpha=0.25, lw=0.5)
-    dh = []
-    for a_ in axs.ravel():
+    dh = [plt.Line2D([], [], color='#8c1d40', lw=0.7, ls='--', alpha=0.6,
+                     label=r'$e^{-1}$')]
+    for a_ in flat:
         a_.set_xlabel(S.tau_label(case))
-        # the decorrelation time on every time series (Sanaa, 2026-08-06);
-        # on a correlation axis it is the 1/e level the curve itself crosses
+        # the 1/e LEVEL stays -- it is a reference line (CONVENTIONS 7) and
+        # it is now named in the legend, so no unexplained rule sits on a
+        # canvas that carries no prose.
         a_.axhline(float(np.exp(-1.0)), color='#8c1d40', lw=0.7, ls='--',
                    alpha=0.6)
-        dh = _decorr_marks(a_, case) or dh
+        # EXTEND, never REPLACE: the previous `dh = ... or dh` dropped the
+        # e^-1 entry the moment the pinned marks returned anything, which
+        # would leave the dashed level unnamed on the canvas.
+        for _h in _decorr_marks(a_, case):
+            if _h.get_label() not in [x.get_label() for x in dh]:
+                dh.append(_h)
+    # SANAA 2026-08-07: the "measured 1/e crossing = ... T_shed" rules and
+    # their legend entries come OFF the correlation figures -- she will put
+    # those numbers in a table herself.  `dh` is kept as an empty list so
+    # the legend assembly below stays one code path.
     if dh:
-        axs.ravel()[0].legend(
-            handles=(axs.ravel()[0].get_legend_handles_labels()[0] + dh),
+        flat[0].legend(
+            handles=(flat[0].get_legend_handles_labels()[0] + dh),
             fontsize=7.0, ncol=1)
     fig.suptitle('Correlation with fDNS: full band, anomaly and '
                  'band-resolved', y=0.995)
@@ -462,96 +694,111 @@ def fig_C3(case, outdir):
            'holding a negligible share is not over-read. Band boundaries are '
            'quoted in PHYSICAL wavenumber (CONVENTIONS section 1); the '
            "stored column names carry the run's ring indices, converted "
-           'once and never shown.')
+           'once and never shown. The two top band edges are resolved from '
+           "the run's own recorded dealias cut, not from the literals in "
+           'the column names (corrected 2026-08-07; the previous labels '
+           'overstated one edge by 51 percent and dropped the grid-scale '
+           'band entirely). BAND-METRIC CONVENTION: corr_<band> is formed '
+           'by band-passing the valid-zeroed field and then restricting '
+           'the inner products to valid pixels -- not a shell-space '
+           'cross-spectrum; the two agree to ~0.02 in correlation on the '
+           'low-pass bands and differ by up to 0.15 on the two top bands. '
+           + _JOIN_NOTE)
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=False)   # time-resolved, not an average
 
 
 # ==========================================================================
 def fig_C4(case, outdir):
-    name = 'C4_force_traces_and_strouhal'
+    """C_D(t) and C_L(t) from the Brinkman penalisation integral.
+
+    NO SHEDDING-FREQUENCY PANEL AND NO St ANNOTATION (Sanaa, 2026-08-07,
+    standing ban): the flow is 2D and Brinkman-penalised, and Brinkman adds
+    error above Re ~ 1000, so an St printed here would read as a claim the
+    geometry does not support.  The periodogram existed only to carry it and
+    is gone with it.
+
+    THE REFERENCE LEG.  A force trace is only a comparison if there is a
+    reference to compare against.  On a run whose only fine-state force
+    record belongs to a RE-INTEGRATED TWIN, that reference does not exist:
+    the twin separates from the stored record on the Lyapunov clock, so its
+    C_D(t) past a few shedding periods is a different realisation, not the
+    truth (Sanaa's 2026-08-07 fDNS ruling).  Such a run gets a gap card
+    naming what is missing, never a single unreferenced curve.
+    """
+    name = 'C4_force_traces'
     arms = PO._arms(case)
-    fig, axs = plt.subplots(1, 3, figsize=(16.5, 4.6))
-    rows = []
+    have = []
     for a in arms:
         try:
-            t, cd, cl, U = case.forces(a)
-        except KeyError:
+            case.forces(a)
+            have.append(a)
+        except (KeyError, IndexError, ValueError):
             continue
+    try:
+        case.forces('truth')
+        have_truth = True
+    except (KeyError, IndexError, ValueError):
+        have_truth = False
+    if not have or not have_truth:
+        missing = []
+        if not have_truth:
+            missing.append('a Brinkman force record taken on the STORED '
+                           'fine trajectory (this run family records one '
+                           'only on the re-integrated twin, which is a '
+                           'different realisation beyond a few shedding '
+                           'periods and is therefore not the reference)')
+        absent = [S.label_for(a) for a in arms if a not in have]
+        if absent:
+            missing.append('a force record for ' + ', '.join(absent)
+                           + ' (those runs wrote no force table at all)')
+        raise S.GapCard(
+            'C4  force traces',
+            '; '.join(missing) + '.',
+            'a force recorder on the reference trajectory, and the same '
+            'recorder switched on in the reference arms -- after which this '
+            'figure renders unchanged.',
+            'protocol 3.3, bullet 4')
+
+    fig, axs = plt.subplots(1, 2, figsize=(11.6, 4.6))
+    rows = []
+    for a in (['truth'] + have):
+        t, cd, cl, U = case.forces(a)
         st = S.style_for(a)
         axs[0].plot(S.tau(case, t), cd, **st)
         axs[1].plot(S.tau(case, t), cl, **st)
-        fs = PO.force_stats(case, a)
-        sel = (t - t[0]) >= 0.1
-        cls = cl[sel]
-        cls = cls[np.isfinite(cls)]
-        if cls.size >= 32:
-            dtx = float(np.median(np.diff(t[sel])))
-            x = (cls - cls.mean()) * np.hanning(cls.size)
-            nfft = int(2 ** np.ceil(np.log2(32 * cls.size)))
-            P = np.abs(np.fft.rfft(x, n=nfft)) ** 2
-            fr = np.fft.rfftfreq(nfft, d=dtx)
-            axs[2].loglog(fr[1:], P[1:], **st)
-        rows.append((a, fs))
+        rows.append((a, PO.force_stats(case, a)))
     axs[0].set_ylabel(r'$C_D(t)$')
     axs[1].set_ylabel(r'$C_L(t)$')
-    axs[2].set_ylabel(r'$|\widehat{C_L}|^2$')
-    axs[0].set_title(r'$C_D(t)$, Brinkman integral $/\ '
-                     r'\frac{1}{2} U(t)^2 D$', fontsize=9.5)
-    axs[1].set_title(r'$C_L(t)$', fontsize=9.5)
-    axs[2].set_title(r'$C_L$ periodogram $\rightarrow$ Strouhal',
-                     fontsize=9.5)
-    for i, ax in enumerate(axs):
-        ax.grid(alpha=0.25, lw=0.5)
-        ax.set_xlabel(S.tau_label(case) if i < 2 else '$f$')
-    t0 = case.forces(arms[0])[0][0]
     T = S.T_shed(case)
     w = 0.1 / T if np.isfinite(T) else 0.1
     dec = []
-    for ax in axs[:2]:
+    for ax in axs:
+        ax.grid(alpha=0.25, lw=0.5)
+        ax.set_xlabel(S.tau_label(case))
         ax.axvspan(0.0, w, color='0.88', zorder=0)
         dec = S.mark_decorrelation(ax, case)
-    # only what was actually drawn: a legend entry with no curve
-    # behind it advertises a comparison this run cannot make (L010)
-    drawn = [a for a, _ in rows]
-    axs[0].legend(handles=S.legend_handles(drawn) + dec, fontsize=7.4,
-                  ncol=1)
-    for a, fs in rows:
-        axs[2].plot([], [], **S.style_for(a),
-                    label=(f'{S.label_for(a)}: '
-                           r'$\mathrm{St}$ = ' + S.fmt(fs["St"], ".3f")
-                           + r' (zero-crossing '
-                           + S.fmt(fs["St_zc"], ".3f")
-                           + f', {fs["n_cycles"]:.1f} cycles)'))
-    axs[2].legend(fontsize=7.4)
-    fig.suptitle('C4  force traces and Strouhal', y=0.99)
-    fig.tight_layout(rect=(0, 0.03, 1, 0.94))
+    axs[0].legend(handles=S.legend_handles([a for a, _ in rows]) + dec,
+                  fontsize=7.4, ncol=1)
+    fig.tight_layout()
     cap = (S.population('Brinkman penalisation integral over the obstacle '
-                        'ring. The REFERENCE force is the FINE-state '
-                        'integral. The MODEL force (Sanaa, 2026-08-06: '
-                        '"add Cd and Cl curves for the model case") is the '
-                        'coarse-chi integral against the coarse model '
-                        'state, which the rig stores under an UNPHYSICAL_ '
-                        'key. It is now drawn, with its real caveat stated '
-                        'rather than the one previously asserted: it is '
-                        'NOT 50-100x inflated -- measured over this whole '
-                        'run, mean|I_u_coarse|/mean|I_u_fine| = 1.71 '
-                        '(2.258e-03 against 1.325e-03), which is what a '
-                        'Gaussian-smeared coarse chi, i.e. a slightly '
-                        'larger effective body, predicts. What IS true is '
-                        'that the coarse integral is not '
-                        'penalisation-equilibrated, so its LEVEL carries '
-                        'that bias; its phase and frequency content, which '
-                        'is what the Strouhal panel uses, does not') + '. '
+                        'ring. The REFERENCE force is the fine-state '
+                        'integral; the MODEL force is the coarse-chi '
+                        'integral against the coarse model state, stored '
+                        'by the rig under an UNPHYSICAL_ key. Measured '
+                        'over the whole run, mean|I_u_coarse| / '
+                        'mean|I_u_fine| = 1.71, which is what a '
+                        'Gaussian-smeared coarse chi -- a slightly larger '
+                        'effective body -- predicts; the coarse integral '
+                        'is not penalisation-equilibrated, so its LEVEL '
+                        'carries that bias while its phase does not') + '. '
            + S.FORCE_NORM +
            '. The grey strip is the excluded startup window (t - t0 < 0.1): '
-           'the coarse IC is filtered truth, not the penalised equilibrium, '
-           'so the integral spikes until the penalty relaxes; the full '
-           'series is still drawn so the spike stays visible. DEMOTION '
-           'NOTE, per the protocol: no reference paper overlays force traces '
-           'against truth -- the statistics of these traces belong in table '
-           'B1, and this figure is an appendix diagnostic. Cite the absence '
-           'itself when justifying the demotion.')
+           'the coarse initial state is filtered truth, not the penalised '
+           'equilibrium, so the integral spikes until the penalty relaxes; '
+           'the full series is still drawn so the spike stays visible. No '
+           'shedding-frequency number appears on this canvas or is derived '
+           'from it (standing ban, 2026-08-07).')
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=False)   # time-resolved, not an average
 
@@ -593,10 +840,8 @@ def fig_C5(case, outdir):
                   f'{S.label_for(ref)} {S.fmt(fs_a["mean_CD"], ".3f")} '
                   f'(rel '
                   f'{S.fmt(abs(fs_a["mean_CD"] - fs_t["mean_CD"]) / max(abs(fs_t["mean_CD"]), 1e-30), ".2%")})')
-        st_txt = (f'truth St {S.fmt(fs_t["St"], ".3f")} vs '
-                  f'{S.label_for(ref)} {S.fmt(fs_a["St"], ".3f")}')
     except KeyError as e:
-        cd_txt = st_txt = f'unavailable: {e}'
+        cd_txt = f'unavailable: {e}'
     rows = [
         [r'$C_L$ phase lock', '1-2 shedding cycles',
          f'corr drops below 0.9 at {S.fmt(cross(0.9), ".2f")} '
@@ -604,8 +849,6 @@ def fig_C5(case, outdir):
          'twin ladder + discretisation-defect analysis'],
         [r'$C_D$ mean level', 'immediate (first settled window)', cd_txt,
          '[KPC24] table 3; [SM23] table 2'],
-        ['Strouhal', 'statistics horizon, unlimited', st_txt,
-         'classical benchmark canon'],
         ['long-horizon statistics', 'unlimited horizon',
          'see B1/B2/B7 -- statistics, not tracking', '[SM23] central claim'],
         ['pointwise tracking', 'graded against the twin, never absolute',
@@ -629,4 +872,73 @@ def fig_C5(case, outdir):
                   time_averaged=False)   # time-resolved, not an average
 
 
-ALL = [fig_C1, fig_C2, fig_C3, fig_C4, fig_C5]
+def fig_C3a(case, outdir):
+    """The correlation time series, ONE PLOT, EVERY MODEL.
+
+    Sanaa 2026-08-07: "one plot showing rho(t) for SMAG, LES and LES-CNN
+    together.  Remove the 'measured 1/e crossing' annotations."  Both are
+    done here and in `fig_C3`: no measured-crossing rules, no measured-
+    crossing legend entries, only the 1/e LEVEL as a named reference line
+    (CONVENTIONS 7).  She will tabulate the crossings herself.
+
+    This is the full-band panel of C3 on its own axes -- the SAME `corr`
+    column of the same producer, drawn by the same style source, no metric
+    redefined (L009).
+    """
+    name = 'C3_correlation_timeseries'
+    arms = _tracked(case)
+    if not any('corr' in case.arms[a].prog for a in arms):
+        return None
+    tw = _twins(case)
+    fig, ax = plt.subplots(1, 1, figsize=(9.6, 5.0))
+    ends = []
+    for a in arms:
+        p = case.arms[a].prog
+        if 'corr' not in p:
+            continue
+        g, _ = S.guard(p['corr'])
+        ax.plot(_tau(case, p['t']), g, **S.style_for(a))
+        ends.append('%s %s (%s)' % (S.label_for(a),
+                                    S.fmt(float(p['corr'][-1]), '.3f'),
+                                    _steps_note(case, a)))
+    for w in tw:
+        p = case.arms[w].prog
+        g, _ = S.guard(p['corr'])
+        ax.plot(_tau(case, p['t']), g, color=S.PALETTE[w], ls=':', lw=1.1,
+                label=S.label_for(w))
+    lev = ax.axhline(float(np.exp(-1.0)), color='#8c1d40', lw=0.7, ls='--',
+                     alpha=0.6, label=r'$e^{-1}$')
+    ax.set_ylim(-0.35, 1.05)
+    ax.set_ylabel(r'$\rho(t)$', fontsize=12.0)
+    ax.set_xlabel(S.tau_label(case))
+    ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=10.0)
+    ax.grid(alpha=0.25, lw=0.5)
+    anch, y_anch = _anchor(ax, 1.0, r'$\rho(t_0) = 1$')
+    for a in arms:
+        p = case.arms[a].prog
+        if 'corr' not in p:
+            continue
+        g, _ = S.guard(p['corr'])
+        _join(ax, _tau(case, p['t']), g, y_anch, S.style_for(a))
+    ax.legend(handles=S.legend_handles(arms) + [anch]
+              + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
+                            label=S.label_for(w)) for w in tw] + [lev],
+              fontsize=8.4, ncol=2, loc='upper right')
+    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    cap = (S.population("valid-masked; the run's own corr definition "
+                        '(single-source metrics module, metric_version '
+                        + str(case.meta.get('metric_version')) + ')')
+           + '. ' + S.WINDOWING + '. FULL-BAND CORRELATION, one axes, every '
+             'tracked arm (Sanaa 2026-08-07). FRAMING (protocol 3.3): no '
+             'reference paper reports corr(t), so this is a verification / '
+             'predictability diagnostic and not a model-quality score. The '
+             'measured 1/e-crossing rules and their legend entries have '
+             'been removed at her request; only the 1/e LEVEL is drawn, as '
+             'a named reference line. Last-row values, labelled with their '
+             'step and never called final (L016): ' + '; '.join(ends) + '. '
+           + _JOIN_NOTE)
+    return S.save(fig, outdir, name, case, cap, _prov(case),
+                  time_averaged=False)
+
+
+ALL = [fig_C1, fig_C2, fig_C3, fig_C3a, fig_C4, fig_C5]

@@ -1,0 +1,144 @@
+"""arm_palette.py -- THE ONE DEFINITION of how each arm is drawn.
+
+Sanaa's ruling, 2026-08-07, verbatim:
+
+    fDNS     -- BOLD BLACK   (heavier than the arms; it is the reference)
+    SMAG     -- PURPLE
+    LES      -- DASHED RED
+    LES-CNN  -- GREEN
+
+and, 2026-08-07, her opening of the palette:
+
+    "you can pick colours that are easy to see and inclusive."
+
+The ASSIGNMENT above is what ships and is what she will recognise; the four
+hues are the Okabe-Ito colour-blind-safe versions of it (reddish purple,
+vermillion, bluish green, blue).  See VERIFICATION below -- the values are
+measured into place, not asserted.
+
+`DNS` is not in her list because it never shares a canvas with the three
+model arms -- it appears only beside `fDNS`, in set 03 and on the DNS-side
+force panels.  It is given BLUE, DASHED: blue is the one hue none of the
+four uses, and against `fDNS`'s bold black solid line a dashed blue one is
+unmistakable even in greyscale (weight and dash both differ).
+
+WHY THIS FILE EXISTS (L009).  The campaign has TWO figure engines -- the
+`analysis/final_rollout` sets 01-05 and the `analysis/paper_plots` A/B/C/D
+battery -- and each carried its own colour literals.  A ruling applied to
+one of them would silently not reach the other, which is exactly how a
+style constant comes to differ between two figures of the same run.  Both
+engines now import THIS module, and neither keeps a colour literal for an
+arm.
+
+KEYS.  Two vocabularies are in circulation and both are served here: the
+TOKEN a reader sees (`fDNS`, `SMAG`, `LES`, `LES-CNN`, `DNS`) and the
+internal arm key the battery uses (`truth`, `smag`, `none`, `nn`, `dns`).
+`by_token` and `by_key` are the same five entries under both names, so a
+consumer can never half-apply the ruling.
+
+NO MARKERS ON ARM CURVES (Sanaa, 2026-08-07, second ruling, verbatim):
+
+    "I don't want cross or circles ... everything just a line no dots, it
+     looks weird.  Just the colours change and that's it."
+
+So an arm curve is a LINE and nothing else, and `marker='none'` is part of
+this file's spec rather than a per-figure choice -- the protocol symbol
+convention ([KPC24] / [PC21]: filled circle for truth, open circle for
+no-model, plus for Smagorinsky) is OFF every arm curve in both engines.
+Two things this does NOT govern, because neither is an arm's data series:
+a genuine point cloud (the B5 1:1 scatters) and a single ANNOTATED point
+marking an identity (the `rho(t_0) = 1` / `eps(t_0) = 0` anchor, and the
+`rho(k) < 0.2` not-rankable shells) -- those keep their own marks.
+
+SECONDARY ENCODING -- NOW COMPLETE, and one line of it was earned by the
+image check rather than by the numbers.  Every arm carries a cue besides
+hue: `fDNS` is the only heavy line, `SMAG` is DASH-DOT, `LES` and `DNS` are
+DASHED, `LES-CNN` is the only thin solid.  The dash-dot on `SMAG` is new on
+2026-08-07: with the protocol marker symbols removed, `SMAG` and `LES-CNN`
+were the one all-solid pair on a shared canvas, and although they clear the
+numeric bar below (deltaE 14.8 deutan, better than the 12.9 of the last
+checker-validated set), the deuteranopia SIMULATION OF THE RENDERED PROFILE
+showed them as two greys separated by lightness alone -- legible, but not
+comfortable, and comfort is the point of the ruling.  A dash costs nothing
+now that the markers are gone.
+
+VERIFICATION -- MEASURED, NOT ASSERTED (2026-08-07)
+---------------------------------------------------
+Tool: `colorspacious` 1.1.2 -- Machado/Oliveira/Fernandes (2009) CVD
+simulation at severity 100 (full dichromacy) and CAM02-UCS deltaE.  A
+library, not a local re-implementation of either step (L011).
+
+Worst-pair CAM02-UCS deltaE over the five arms:
+
+    vision          this palette   Sanaa's hand-picked set (superseded)
+    normal              31.7                28.6
+    deuteranomaly       14.8                 4.6
+    protanomaly         14.0                12.4
+    tritanomaly         11.7                10.9
+
+Restricted to pairs that actually SHARE A CANVAS (`DNS` appears only beside
+`fDNS`, in set 03 and the DNS-side force panels), the worst case is
+
+    SMAG vs LES-CNN, deuteranomaly:  deltaE 14.8, of which dJ' = 7.1
+                                     is LIGHTNESS (so it survives greyscale)
+
+which clears the 12.9 of the checker-validated categorical triple this
+campaign used before Sanaa's hand ruling -- i.e. the weakest pair here is
+better than the weakest pair of the last set that passed a checker, and
+3.2x better than the set it replaces.  `SMAG` vs `LES` bottoms out at 16.0
+(tritanomaly) and carries a dash cue as well; every pair involving `fDNS`
+stays above 52 under every simulation.
+
+The two sub-15 pairs that are NOT on this list -- SMAG/DNS 14.0 protan and
+LES-CNN/DNS 11.7 tritan -- never appear together on a canvas.  If a future
+figure ever puts `DNS` beside the model arms, they must be re-checked.
+
+Confirmed by RENDERING and READING: `C3_correlation_timeseries` (SMAG, LES,
+LES-CNN) and `05_COMBINED/profile_u_rms_by_station` (all four) were passed
+through the same simulator AS IMAGES and read under all three deficiencies.
+That image check is what added the dash-dot: the numbers passed and the
+deuteranopia picture did not, quite.
+"""
+
+# token -> (colour, linestyle, linewidth)
+#
+# OKABE-ITO, adopted 2026-08-07 on Sanaa's opening of the palette ("you can
+# pick colours that are easy to see and inclusive").  Her ASSIGNMENT is
+# unchanged and still recognisable -- black / purple / red-dashed / green /
+# blue-dashed -- only the four hues move onto the Okabe-Ito colour-blind-safe
+# set: reddish purple for SMAG, vermillion for LES, bluish green for
+# LES-CNN, blue for DNS.  See the VERIFICATION block below; the measurement
+# is the reason these values and not others.
+_SPEC = {
+    'fDNS':    ('#000000', '-',  3.0),   # black          (unchanged)
+    'SMAG':    ('#CC79A7', '-.', 1.7),   # reddish purple, DASH-DOT (see below)
+    'LES':     ('#D55E00', '--', 1.7),   # vermillion,     dashed
+    'LES-CNN': ('#009E73', '-',  1.7),   # bluish green,   solid
+    'DNS':     ('#0072B2', '--', 2.0),   # blue,           dashed
+}
+
+# Sanaa 2026-08-07: lines only, on every arm, in both engines.
+MARKER = 'none'
+
+# internal arm key -> token
+KEY_TO_TOKEN = {'truth': 'fDNS', 'smag': 'SMAG', 'none': 'LES',
+                'nn': 'LES-CNN', 'dns': 'DNS'}
+
+by_token = {t: dict(color=c, ls=s, lw=w, marker=MARKER)
+            for t, (c, s, w) in _SPEC.items()}
+by_key = {k: dict(by_token[t]) for k, t in KEY_TO_TOKEN.items()}
+
+COLOR = {t: v['color'] for t, v in by_token.items()}
+LS = {t: v['ls'] for t, v in by_token.items()}
+LW = {t: v['lw'] for t, v in by_token.items()}
+
+COLOR_BY_KEY = {k: v['color'] for k, v in by_key.items()}
+LS_BY_KEY = {k: v['ls'] for k, v in by_key.items()}
+LW_BY_KEY = {k: v['lw'] for k, v in by_key.items()}
+
+
+def style(name, **over):
+    """Line kwargs for an arm, by TOKEN or by internal key."""
+    d = dict(by_token.get(name) or by_key.get(name) or {})
+    d.update(over)
+    return d

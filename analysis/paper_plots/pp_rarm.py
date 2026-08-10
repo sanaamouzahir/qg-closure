@@ -54,6 +54,15 @@ import pp_data as D
 import pp_style as S
 
 TAG_TO_ARM = {'arm': 'raw'}          # the R-arm renders in the 'raw' slot
+
+# CONVENTIONS section 8: field panels are drawn at t0 + 3 T_shed, chosen
+# from the frames the run actually stored. THE PAIRING TOLERANCE, stated
+# rather than left implicit: a stored frame further than this from the
+# target is not the 3 T_shed frame, and substituting it silently makes two
+# members' panels incomparable -- which is the defect section 8 exists to
+# stop. On the R-arm rig the saves land exactly on 3 T_shed, so this never
+# binds there; it binds on any run with a coarser save cadence.
+FIELD_FRAME_TOL_PERIODS = 0.25
 MAP_KEYS = ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv',
             's_Pi', 's_Pi2', 's_Pi_pos', 's_Pi_neg', 's_PiZ', 's_PiE',
             's_epsZ_pos', 's_epsZ_neg')
@@ -198,6 +207,20 @@ def load_rarm(run_dir, label='', grid_study_dirs=None):
                             # H1: the member travels with the Case so no
                             # figure has to be told which one it is.
                             member_name=_member_name(meta, run),
+                            # BAND EDGES, 2026-08-07.  The rig extracts the
+                            # dealias cut from the SOLVER'S OWN radial mask
+                            # (metrics.k_dealias_of) and stores it as
+                            # k_dealias_idx; metrics.BAND_SPECS uses that
+                            # value as the 'DEALIAS' edge of the two top
+                            # bands. It was never carried into the Case, so
+                            # every band consumer fell back to the hard-coded
+                            # 512^2-era literal 240 in the COLUMN NAMES and
+                            # mislabelled both bands (see _band_table).
+                            # Read from the run, never assumed (L011/L019).
+                            band_convention={
+                                'k_nyq': Nc // 2,
+                                'k_dealias': float(z['k_dealias_idx'])
+                                if 'k_dealias_idx' in z.files else None},
                             rarm=True))
     case.apriori = _apriori_bundle(run, z, case, per, n, meta)
     case.cost = _cost_bundle(dict(meta, coarse_n=Nc))
@@ -265,7 +288,12 @@ def load_member_tracks(specs):
         if not prog or 'rel' not in prog:
             skipped.append(str(run))
             continue
+        # t_start travels with the track: the tau axis is measured from the
+        # RUN'S start, not from the series' own first row (pp_style.tau,
+        # corrected 2026-08-07), and an overlaid member must obey the same
+        # rule as the case's own arms or the two are on different clocks.
         out[name] = {'prog': prog, 'T_shed': meta.get('T_shed'),
+                     't_start': meta.get('t_start'),
                      'arm': meta.get('arm') or 'raw'}
     if skipped:
         print('[pp_rarm] no tracking record, member(s) SKIPPED (never '
@@ -291,8 +319,19 @@ def _provenance(run, meta):
                 'why': f'run self-describes as a fixture '
                        f'(member={meta.get("member")!r}, '
                        f'product={meta.get("product")!r})'}
+    # SENTINEL DEFEAT FIXED 2026-08-07 (convention sweep, A1). This used to
+    # be `if meta.get(k)`. The rig writes
+    #     code_sha = os.environ.get('NR_CODE_SHA', 'unset')
+    # (nr_perfect_run.py), and the STRING 'unset' is truthy -- so every
+    # perfect-run was classified 'real' on the strength of a stamp that
+    # says, in as many words, that no sha was recorded. The whole L017
+    # marking chain (banner, watermark, PNG DataProvenance) was bypassed on
+    # exactly the runs it exists to catch. Unmarked requires POSITIVE
+    # proof, so a placeholder is now no proof.
+    _NULLS = ('', 'unset', 'none', 'null', 'nan', 'unknown', 'n/a', 'todo')
     stamp = [k for k in ('code_sha', 'git_sha', 'file_hashes', 'provenance',
-                         'code_hashes') if meta.get(k)]
+                         'code_hashes')
+             if str(meta.get(k) or '').strip().lower() not in _NULLS]
     member_ok = bool(meta.get('member')) and Path(str(meta['member'])).exists()
     if stamp or member_ok:
         return {'kind': 'real',
@@ -476,6 +515,206 @@ def _load_forces(run, meta, leg='fine'):
     return np.column_stack([t, fx, fy, U])
 
 
+ARM_PI_RMS_GATE = 100.0
+
+# Recorders that provably store the field ACTUALLY INJECTED on the model
+# side.  `nr_perfect_v3` is the PRE-FIX lockstep recorder and is absent on
+# purpose: it wrote p_n unconditionally.
+RECORDERS_STORE_INJECTED = frozenset({
+    'nr_perfect_v4_injrec',      # lockstep rig, post-2026-08-07 fix
+    'nr_nn_v2_fieldrec',         # nr_nn_run.py -- always stored `inj`
+})
+
+# The fix window, for classifying runs that predate `recorder_version`
+# carrying the information (docs/INJECTION_AUDIT_2026-08-07.md section 5).
+RECORDER_FIX_WINDOW = ('2026-08-06 22:44:05 EDT', '2026-08-07 00:17:09 EDT')
+
+# Arm classes.  The distinction is NOT cosmetic: it decides whether a
+# MAGNITUDE comparison against Pi_truth means anything at all.
+#   closure-comparable -> `inj` IS a sub-grid closure, commensurate with the
+#                         product-convention Pi_truth; a magnitude blow-up is
+#                         evidence of a wrong object.
+#   source-convention  -> `inj` is a full RHS residual carrying the Brinkman
+#                         commutator (|commut_brink| = 196.72 vs |Pi_jac| =
+#                         0.606 on FPC-const at t = 45.09).  It is O(200)
+#                         against a Pi_truth of O(1) BY CONSTRUCTION, so the
+#                         magnitude test is meaningless here and is not run.
+#   no-injection       -> nothing is added; the empirical identity is that
+#                         the recorded Pi must be EXACTLY zero.
+ARM_CLOSURE_COMPARABLE = frozenset({'nn', 'nnonly', 'sgsonly',
+                                    'sgsonly_chain'})
+ARM_SOURCE_CONVENTION = frozenset({'exact', 'cert', 'commut', 'nosgs',
+                                   'hybrid', 'p_minus_sgs', 'p_swap_nn',
+                                   'sgs_brink'})
+ARM_NO_INJECTION = frozenset({'none', 'nosource'})
+
+
+def _arm_pi_integrity(z, n, case, meta=None):
+    """Is the stored MODEL-side Pi actually the closure that was INJECTED?
+
+    RE-SPECIFIED 2026-08-07 (Sanaa ruling 1) from a MAGNITUDE test to a
+    PROVENANCE test.  The magnitude test asked the wrong question: it cannot
+    separate "correctly recorded large quantity" from "wrong object
+    recorded", because an arm injecting the Brinkman commutator is
+    legitimately O(200) against a product-convention Pi_truth of O(1).  It
+    would have withheld NR_SGSBRINK_20P -- post-fix, correctly recorded,
+    ratio 225.5 -- for the wrong reason.  The threshold is UNCHANGED; the
+    question changed.
+
+    THE GATE NOW ASKS TWO THINGS.
+
+    (a) PROVENANCE.  Does the writer provably store `inj` rather than p_n?
+        Satisfied by recorder_version in RECORDERS_STORE_INJECTED, or by
+        the run's own meta['Pi_convention']['arm_is_injected_field'].
+        Fails CLOSED: a run with neither is treated as pre-fix, because
+        every run that predates the fix lacks both.
+
+    (b) AN EMPIRICAL IDENTITY, chosen per arm class, on the run's own data:
+          no-injection    -> rms(arm Pi) must be EXACTLY 0.  This is the
+                             control that first proved the pre-fix runs
+                             corrupt (they scored 4083-5556).
+          sgs_brink       -> the producer's own cross-boundary recompute,
+                             meta['brink_split']['max_rel_residual'], must
+                             be at round-off.  Fine-side and coarse-side
+                             patches are evaluated independently, so this
+                             is a real identity and not f(x)==f(x) (L008).
+                             Measured 4.73e-16 max over 200 steps.
+          closure-compar. -> the magnitude ratio, threshold unchanged.
+          source-conv.    -> NO magnitude test; provenance only, and the
+                             ratio is reported as information.
+
+    WHAT THIS GATE CANNOT DO, stated so nobody assumes it did.  A full
+    recompute of the injected expression (e.g. Pi_jac = Jbar - j32(qbar))
+    needs the fine twin, which no run directory stores.  That check belongs
+    to the audit probe against a live rig, not to the plotting loader.  The
+    gate verifies provenance plus the identities its inputs can support.
+
+    THE DEFECT THIS GUARDS.  The lockstep recorder USED TO write
+    `pi_arm = p_n` unconditionally -- p_n is the closed-loop per-step
+    residual, whose leading term is the restoring (T_{n+1} - omega)/dt and
+    is therefore O(1/dt) larger than any sub-grid closure.  On a run whose
+    injected closure was NOT p_n, `arm_s_Pi` is that residual under a name
+    that reads as the model's closure: an authoritative-looking key holding
+    a different physical object (L010).  Measured: rms(arm Pi) = 4.63e3
+    against rms(reference Pi) = 1.04, correlation -0.10.
+
+    The test is DATA-DERIVED, not flag-derived (L020). `truth_s_Pi` is
+    unaffected and stays.
+    """
+    out = {'ok': True, 'ratio': None, 'why': '',
+           'arm_class': None, 'recorder_version': None,
+           'provenance_ok': None, 'empirical_check': None,
+           'magnitude_test_applies': None}
+    meta_d = meta or {}
+    arm = str(meta_d.get('sgs_mode') or meta_d.get('arm') or '').strip().lower()
+    rec = str(meta_d.get('recorder_version') or '').strip()
+    out['arm_class'], out['recorder_version'] = arm or None, rec or None
+
+    # ---- (a) PROVENANCE: does the writer store `inj` or p_n? -------------
+    pconv = meta_d.get('Pi_convention') or {}
+    prov_ok = (rec in RECORDERS_STORE_INJECTED
+               or bool(pconv.get('arm_is_injected_field')))
+    out['provenance_ok'] = prov_ok
+
+    # `z` is an npz for a rollout and a plain mapping for an a-priori bundle.
+    # ONE gate serves both -- the threshold must not fork per source, or a
+    # second source becomes a second place to quietly relax it.
+    keys = getattr(z, 'files', z)
+    ra = rt = ratio = None
+    if 'arm_s_Pi2' in keys and 'truth_s_Pi2' in keys:
+        v = case.valid
+        a2 = np.asarray(z['arm_s_Pi2'], dtype=float) / n
+        t2 = np.asarray(z['truth_s_Pi2'], dtype=float) / n
+        if v is not None:
+            a2, t2 = a2[v], t2[v]
+        ra = float(np.sqrt(np.mean(a2)))
+        rt = float(np.sqrt(np.mean(t2)))
+        if np.isfinite(ra) and np.isfinite(rt) and rt > 0:
+            ratio = ra / rt
+            out['ratio'] = ratio          # always reported, informational
+
+    # ---- (b) EMPIRICAL IDENTITY, per arm class ---------------------------
+    emp_ok, emp_why, emp_name = True, '', 'none available'
+    if arm in ARM_NO_INJECTION:
+        emp_name = 'no-injection: rms(arm Pi) must be exactly 0'
+        out['magnitude_test_applies'] = False
+        if ra is not None and ra != 0.0:
+            emp_ok = False
+            emp_why = (
+                'this arm injects NOTHING, so its recorded model-side Pi must '
+                'be exactly zero; it is %.4g. That is the scheme residual p_n '
+                "stored under the model's name -- the signature that first "
+                'proved the pre-fix lockstep runs corrupt (they scored '
+                '4083-5556 on this same test).' % ra)
+    elif arm == 'sgs_brink':
+        emp_name = 'sgs_brink: producer cross-boundary split identity'
+        out['magnitude_test_applies'] = False
+        bs = meta_d.get('brink_split') or {}
+        res = bs.get('max_rel_residual')
+        if res is None:
+            emp_ok = False
+            emp_why = (
+                'this sgs_brink run carries no brink_split.max_rel_residual, '
+                'so the identity p_nonjac_open == commut_brink + commut_bc + '
+                'U i kx omega was never verified in-run. Only the post-fix '
+                'rig records it.')
+        elif not (float(res) < 1e-9):
+            emp_ok = False
+            emp_why = (
+                'the in-run Brinkman/BC split identity closes only to '
+                '%.3e, not round-off; the injected decomposition is not '
+                'exact and the arm is not what its name claims.' % float(res))
+    elif arm in ARM_CLOSURE_COMPARABLE:
+        # inj IS a closure, commensurate with Pi_truth -> magnitude means
+        # something. Threshold UNCHANGED (Sanaa ruling 1).
+        emp_name = ('closure-comparable: rms ratio vs Pi_truth < %g'
+                    % ARM_PI_RMS_GATE)
+        out['magnitude_test_applies'] = True
+        if ratio is not None and ratio > ARM_PI_RMS_GATE:
+            emp_ok = False
+            emp_why = (
+                'this arm injects a sub-grid CLOSURE, which is commensurate '
+                'with the product-convention reference, yet the quantity '
+                'stored on the model side has rms %.3g against the '
+                "reference's %.3g -- a factor %.0f. A closure and the "
+                'closure it approximates cannot differ by two orders of '
+                'magnitude, whatever the model.' % (ra, rt, ratio))
+    elif arm in ARM_SOURCE_CONVENTION:
+        emp_name = ('source-convention: magnitude test NOT APPLICABLE '
+                    '(inj carries the Brinkman commutator)')
+        out['magnitude_test_applies'] = False
+    else:
+        out['magnitude_test_applies'] = False
+        emp_name = 'unrecognised arm %r: provenance only' % (arm or None)
+    out['empirical_check'] = emp_name
+
+    # ---- verdict ---------------------------------------------------------
+    if not prov_ok:
+        out['ok'] = False
+        out['why'] = (
+            'a model-side Pi with PROVENANCE. This run declares '
+            'recorder_version %r and no Pi_convention.arm_is_injected_field, '
+            'so it predates the recorder fix (landed between %s and %s) and '
+            'its arm_s_Pi holds the scheme residual p_n, not the closure the '
+            "run injected -- a different physical object under the model's "
+            'name (L010). Its rms ratio to the reference is %s, but note that '
+            'the RATIO IS NOT THE EVIDENCE: an arm injecting the Brinkman '
+            'commutator is legitimately O(200) against a Pi_truth of O(1) '
+            '(|commut_brink| = 196.72 vs |Pi_jac| = 0.606 on FPC-const at '
+            't = 45.09), so magnitude alone can neither convict nor acquit. '
+            'The provenance can. State-side channels (s_om, s_u, s_Zk, s_Ek, '
+            'progress.csv) are UNAFFECTED; only the recorded Pi is wrong.'
+            % (out['recorder_version'], RECORDER_FIX_WINDOW[0],
+               RECORDER_FIX_WINDOW[1],
+               'n/a' if ratio is None else '%.0f' % ratio))
+    elif not emp_ok:
+        out['ok'] = False
+        out['why'] = ('a model-side Pi that passes its own identity '
+                      'check. ' + emp_why
+                      + ' The reference side is unaffected.')
+    return out
+
+
 # --------------------------------------------------------------- a-priori
 def _apriori_bundle(run, z, case, per, n, meta):
     """Fill the 3.1 contract from the rig's spatial Pi accumulators.
@@ -533,6 +772,10 @@ def _apriori_bundle(run, z, case, per, n, meta):
     if sc:
         scat, rho = sc, rh
     return {
+        # meta is REQUIRED: since the 2026-08-07 re-spec the gate is a
+        # PROVENANCE test (recorder_version + arm class), not a magnitude
+        # test, and both live in meta.
+        'arm_pi_integrity': _arm_pi_integrity(z, n, case, meta),
         'stations': list(stations), 'y_over_D': case.y_over_D,
         'profiles': prof, 'scatter': scat, 'rho': rho,
         'transfer': transfer,
@@ -645,9 +888,87 @@ def _snapshots(run, case):
               if f'{st}_{q}' in s.files}
         fr['step'] = int(st[4:])
         frames.append(fr)
-    last = frames[-1]
-    out = {TAG_TO_ARM['arm']: last.get('omega_arm'),
-           'truth': last.get('omega_truth'), 'frames': frames}
+    pick = _field_frame(frames, case)
+    if pick is None:
+        # CONVENTIONS section 8 could not be met on this run. Returning
+        # None makes the field figure a declared GAP rather than a panel
+        # drawn at whatever time happened to be saved (H7/L010).
+        return None
+    out = {TAG_TO_ARM['arm']: pick.get('omega_arm'),
+           'truth': pick.get('omega_truth'),
+           # B9 reads frames[-1] for the panel time, so the CHOSEN frame is
+           # the one it must find there.
+           'frames': [pick]}
+    return out
+
+
+def _field_frame(frames, case):
+    """The frame every FIELD panel is drawn at: 3 T_shed after t0.
+
+    STANDING CONVENTION (Sanaa, 2026-08-07; CONVENTIONS.md section 8).
+    Field panels used to take the LAST stored frame, i.e. a different
+    physical time for every run length -- 19 T_shed here, 10 on the cape
+    member -- so two members' field panels were never comparable and the
+    later ones showed a fully decorrelated arm. Every field panel is now
+    drawn at the SAME elapsed time, 3 T_shed after the start of the
+    averaging window, chosen from the frames the run actually stored.
+
+    THREE DEFECTS FIXED 2026-08-07 (convention sweep, A2/A3/A4):
+
+    (a) t0 fell back from `t0_stats` to `t_start`. On this rig
+        `t0_stats = t_start + T_shed` (nr_perfect_run), so the fallback is
+        EXACTLY ONE SHEDDING PERIOD wrong -- and it was not dead code,
+        because pp_data.load_case copies `t_start` and never `t0_stats`,
+        so every tandem-loaded Case took it silently. Section 8 defines t0
+        as the start of the AVERAGING WINDOW, which is t0_stats. There is
+        no fallback now: a run that did not record it gets no field panel.
+
+    (b) Two branches returned `frames[-1]`. Section 8 is categorical --
+        "Never 'the last stored frame'" -- and the returned frame is what
+        the panel then STATES as its time, so a fallback frame was
+        captioned as though the convention had held.
+
+    (c) The nearest-frame search had no tolerance. A run whose saves
+        straddle 3 T_shed coarsely would return, say, the 1 T_shed frame
+        with nothing said.
+
+    Returns None when the convention cannot be met; the caller raises a
+    GapCard so the figure is WITHHELD rather than drawn at a made-up time.
+    """
+    meta = case.meta or {}
+    T = meta.get('T_shed')
+    t0 = meta.get('t0_stats')
+    if t0 is None:
+        print('[pp_rarm] field panel WITHHELD: this run records no '
+              't0_stats, and t_start is a different instant (one T_shed '
+              'earlier on the R-arm rig) -- CONVENTIONS section 8 defines '
+              't0 as the start of the averaging window.')
+        return None
+    try:
+        T = float(T)
+        t_target = float(t0) + S.FIELD_SNAPSHOT_PERIODS * T
+    except (TypeError, ValueError):
+        print('[pp_rarm] field panel WITHHELD: run records no usable '
+              'T_shed, so 3 T_shed is not locatable.')
+        return None
+    ts = [fr.get('t') for fr in frames]
+    if not ts or any(t is None for t in ts):
+        print('[pp_rarm] field panel WITHHELD: stored frames carry no '
+              'times, so the 3 T_shed frame cannot be identified.')
+        return None
+    ts = np.asarray(ts, dtype=float)
+    j = int(np.argmin(np.abs(ts - t_target)))
+    miss = float(abs(ts[j] - t_target))
+    if miss > FIELD_FRAME_TOL_PERIODS * T:
+        print(f'[pp_rarm] field panel WITHHELD: nearest stored frame to '
+              f'{S.FIELD_SNAPSHOT_PERIODS:g} T_shed (t = {t_target:.4f}) is '
+              f't = {ts[j]:.4f}, {miss / T:.2f} T_shed away -- beyond the '
+              f'{FIELD_FRAME_TOL_PERIODS:g} T_shed pairing tolerance. Two '
+              f'members drawn at different phases are not comparable.')
+        return None
+    out = dict(frames[j])
+    out['_t_target'] = t_target
+    out['_t_miss_periods'] = miss / T
     return out
 
 

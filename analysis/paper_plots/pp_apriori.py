@@ -49,17 +49,14 @@ def _prov(case):
     return S.provenance_line(case)
 
 
-def _profile(ax, q, yoD, arm, markevery=None, label=None):
+def _profile(ax, q, yoD, arm, label=None):
     # ORIENTATION (Sanaa, 2026-08-06): quantity on y, cross-stream
     # (y - y_c)/D on x, matching the reference papers these are read
     # beside. Set here for the whole a-priori battery, as pp_posteriori
     # sets it for the a-posteriori one.
+    # LINES ONLY (Sanaa, 2026-08-07): arm styles carry marker='none' from
+    # `arm_palette`, so no symbol stride is chosen here either.
     st = S.style_for(arm, profile=True)
-    if st.get('marker') not in (None, 'none'):
-        # one stride rule for the whole suite -- see pp_posteriori
-        from pp_posteriori import _marker_stride
-        st['markevery'] = (_marker_stride(yoD) if markevery is None
-                           else markevery)
     ax.plot(yoD, q, label=label if label is not None else S.label_for(arm),
             **st)
 
@@ -111,9 +108,74 @@ def _stations(case, ap):
     return [float(s) for s in (st or KPC24_STATIONS)]
 
 
+def _source_note(case):
+    """What the two curves on a closure figure ARE, for the caption.
+
+    Two sources can fill the 3.1 contract and they are not interchangeable:
+
+      * an A-PRIORI BUNDLE -- the deployed checkpoint applied to HELD-OUT
+        TRUTH states, against the target the training loss itself saw. Both
+        sides are the same physical object in the same units, so the units
+        caveat below does NOT apply and must not be pasted on;
+      * a ROLLOUT arm, whose model side is a per-step SOURCE while its
+        reference side is the PRODUCT-convention commutator -- a real units
+        mismatch that every affected caption has to carry.
+
+    Getting this the wrong way round would either hide a units defect or
+    invent one, so the note is chosen from the source, never assumed."""
+    ap = getattr(case, 'apriori', None) or {}
+    if ap.get('source') != 'apriori_bundle':
+        return S.PI_CONVENTION_NOTE
+    return ' '.join(x for x in (
+        'WHAT IS COMPARED (a priori). ' + str(ap.get('pairing', '')),
+        str(ap.get('kcut_note', '')),
+        str(ap.get('units_note', '')),
+        'CONVENTIONS section 10 (nothing stored is ever injected during a '
+        'rollout) is NOT in play here and this figure is not an exception '
+        'to it: no rollout takes place, nothing is injected into anything, '
+        'and the stored product appears only as the truth REFERENCE the '
+        'measurement is made against -- which is the use that rule '
+        'explicitly preserves. Do not "correct" this into a violation.',
+    ) if x)
+
+
+def _require_arm_pi(case, title, item):
+    """Withhold any figure whose MODEL curve is a closure field, when the
+    run's stored model-side closure has failed the loader's integrity gate
+    (pp_rarm._arm_pi_integrity).
+
+    A figure is withheld rather than drawn-with-a-caveat: the model curve
+    IS the figure here, and a caption cannot unsee a wrong curve. The
+    reference (fDNS-diagnosed) side is unaffected and stays available to
+    any figure that shows it alone. The gap is recorded in the manifest and
+    in the companion record, so the protocol item stays visible (H7).
+    """
+    ig = (case.apriori or {}).get('arm_pi_integrity')
+    if ig and not ig.get('ok', True):
+        # Since the 2026-08-07 re-spec the gate has TWO failure modes and
+        # they need different remedies; naming the wrong one sends the
+        # reader to the wrong fix (L014).
+        if ig.get('provenance_ok') is False:
+            remedy = ('a run whose recorder stores the closure it actually '
+                      'injected on the model side (the field added to the '
+                      'coarse source), rather than the scheme residual p_n '
+                      '-- i.e. recorder_version nr_perfect_v4_injrec or '
+                      'later. Re-running this arm on the current rig is '
+                      'enough; nothing else about this figure changes.')
+        else:
+            remedy = ('an injected closure that passes its own arm-class '
+                      'identity check (%s). The recording provenance is '
+                      'fine here -- what failed is the physical check, so '
+                      'this is a result about the arm, not a bug in the '
+                      'recorder.' % (ig.get('empirical_check') or 'n/a'))
+        raise S.GapCard(title, ig['why'], remedy, item)
+
+
 # --------------------------------------------------------------------------
 def fig_A1(case, outdir):
     name = 'A1_apriori_closure_term_profiles'
+    _require_arm_pi(case, 'A1  a-priori closure-term mean profiles at '
+                    'wake stations', 'protocol 3.1, bullet 1')
     if case.apriori is None:
         fig = S.gap_card(
             'A1  a-priori closure-term mean profiles at wake stations',
@@ -142,9 +204,17 @@ def fig_A1(case, outdir):
             ('negpsiPi', r'$-\langle \bar\psi^{*},\, \Pi^{*} \rangle$',
              'A priori energy transfer',
              lambda q: S.nd_negpsiPi(case, q))]
+    # sharey='row', NOT True (2026-08-07). The three rows are three
+    # DIFFERENT quantities -- Pi, the enstrophy transfer density and the
+    # energy transfer density -- whose magnitudes differ by about an order.
+    # One shared axis let the largest row set the scale and flattened the
+    # other two onto the zero line, so two thirds of the figure carried no
+    # readable information. Sharing WITHIN a row keeps the stations
+    # comparable, which is the comparison the figure is for; across rows
+    # there was never a comparison to preserve (the units differ).
     fig, axs = plt.subplots(len(rows), len(sts),
                             figsize=(3.9 * len(sts), 3.4 * len(rows)),
-                            sharey=True, squeeze=False)
+                            sharey='row', squeeze=False)
     for i, (key, tex, rowtitle, nd) in enumerate(rows):
         for j, sD in enumerate(sts):
             ax = axs[i, j]
@@ -172,8 +242,9 @@ def fig_A1(case, outdir):
     cap = (f"{S.population(ap['population'])}. {S.ND_STATEMENT} "
            f"Time-avg over {case.meta.get('periods')} shedding periods. "
            f"{station_cite(sts)}. Symbols per protocol 3.0: fDNS = black "
-           f"filled circles, LES (no model) = open circles, Smagorinsky = "
+           f"filled circles, LES = open circles, SMAG = "
            f"'+', closures = coloured lines. {S.TIME_INTEGRAL}.")
+    cap = cap + ' ' + _source_note(case)
     return S.save(fig, outdir, name, case, cap, _prov(case))
 
 
@@ -200,6 +271,8 @@ def fig_A2(case, outdir):
     So A2 now shows ONLY what A1 cannot: the two signed parts and the
     backscatter fraction they imply."""
     name = 'A2_apriori_dissipation_backscatter'
+    _require_arm_pi(case, 'A2  a-priori dissipation and backscatter',
+                    'protocol 3.1, bullet 2')
     if case.apriori is None:
         fig = S.gap_card(
             'A2  SGS dissipation sign split (forward and backscatter)',
@@ -293,6 +366,7 @@ def fig_A2(case, outdir):
            "a spurious backscatter peak in the shear layers is the [KPC24] "
            "a-posteriori failure signature."
            + (' SPLIT UNAVAILABLE ON THIS RUN: ' + gap if gap else ''))
+    cap = cap + ' ' + _source_note(case)
     return S.save(fig, outdir, name, case, cap, _prov(case))
 
 
@@ -303,6 +377,8 @@ def fig_A3(case, outdir):
     with its sign robustness IS computable -- rendered instead of a bare gap,
     clearly labelled as the reduced form."""
     name = 'A3_shear_layer_sign_diagnostic'
+    _require_arm_pi(case, 'A3  shear-layer sign diagnostic',
+                    'protocol 3.1, bullet 3')
     if case.apriori is not None:
         ap = case.apriori
         # A3 (Sanaa 2026-08-06): the model set is Smagorinsky / LES / fDNS /
@@ -369,6 +445,7 @@ def fig_A3(case, outdir):
                "[KPC24]'s nFU variants flipped the shear-layer stress sign "
                "a priori and blew the shear layer a posteriori -- this panel "
                "is that predictor.")
+        cap = cap + ' ' + _source_note(case)
         return S.save(fig, outdir, name, case, cap, _prov(case))
 
     # ---- reduced variant from the stored region probes --------------------
@@ -462,6 +539,8 @@ def fig_A3(case, outdir):
 # --------------------------------------------------------------------------
 def fig_A4(case, outdir):
     name = 'A4_apriori_correlation_table'
+    _require_arm_pi(case, 'A4  a-priori correlation table',
+                    'protocol 3.1, bullet 4')
     prov = _prov(case)
     if case.apriori is not None:
         ap = case.apriori
@@ -478,16 +557,27 @@ def fig_A4(case, outdir):
                              r'per domain region')
         cap = (S.population(ap['population']) + '. Bins are the three Sanaa '
                'named on 2026-08-06: the body interval, the near interval '
-               "and the wake, at this run's own recorded bounds. rho "
-               'computed over the population of each region on the time-mean '
-               'fields. n/a = the model injects an identically zero field '
+               "and the wake, at this run's own recorded bounds. "
+               # CLAIM CORRECTED 2026-08-07 (L014). This line used to read
+               # "rho computed ... on the time-mean fields". It never was:
+               # both loaders correlate POINTWISE INSTANTANEOUS pairs
+               # pooled over frames (a fixed-index pixel subsample with a
+               # recorded seed). The two are different numbers -- a
+               # time-mean correlation cannot see the fluctuating part at
+               # all -- and the instantaneous one is what [PC21] tabulates,
+               # so the number is right and only its description was wrong.
+               'rho is computed on POINTWISE INSTANTANEOUS pairs pooled '
+               'over the frames of the window (fixed-index pixel '
+               'subsample, seed recorded with the source), NOT on the '
+               'time-mean fields. n/a = the model injects an identically '
+               'zero field '
                '(correlation undefined, not zero) -- L016: never formatted '
                'as a number.'
                + ('' if wake else ' NOTE: this run\'s third region also '
                   'contains the upstream cut, so it is labelled by its '
                   'mathematical complement rather than called the wake -- '
                   'the name is only used where the map earns it (L014).'))
-        cap = cap + ' ' + S.PI_CONVENTION_NOTE
+        cap = cap + ' ' + _source_note(case)
         return S.save(fig, outdir, name, case, cap, prov)
 
     # ---- true-closure arm: rho is degenerate BY CONSTRUCTION --------------
@@ -511,20 +601,22 @@ def fig_A4(case, outdir):
                  r'this run itself uses. The model rows are still to be '
                  r'filled.')
     cap = ('The closure this run carries is not tabulated as a model row '
-           '(G3: the paper model set is fDNS / LES (no model) / '
-           'Smagorinsky / LES-GPNN); its Pi is the reference field the '
+           '(G3: the paper model set is fDNS / LES / '
+           'SMAG / LES-CNN); its Pi is the reference field the '
            'correlation is measured AGAINST, so its rho is 1 identically '
            'and is not a measurement. The meaningful number for it is the '
            'closed-loop reproduction at step 0: '
            f'rel = {S.fmt(rel0, ".3e")}, corr = {S.fmt(corr0, ".12f")}. '
            + S.population('valid pixels (metric definition, metrics.py)'))
-    cap = cap + ' ' + S.PI_CONVENTION_NOTE
+    cap = cap + ' ' + _source_note(case)
     return S.save(fig, outdir, name, case, cap, prov)
 
 
 # --------------------------------------------------------------------------
 def fig_A5(case, outdir):
     name = 'A5_pi_predicted_vs_true_scatter'
+    _require_arm_pi(case, 'A5  predicted-vs-true 1:1 scatter',
+                    'protocol 3.1, bullet 5')
     if case.apriori is None:
         ref = case.meta['ref_arm']
         p = case.arms[ref].prog
@@ -564,16 +656,22 @@ def fig_A5(case, outdir):
         ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
         ax.set_aspect('equal')
         r = ap['rho'][a]['all']
-        ax.set_title(S.model_panel_label(a) + '\n' + r'$\rho$ = '
-                     + S.fmt(r, '.3f'), fontsize=9)
+        # SANAA 2026-08-07: the `m: <model>` panel label comes OFF A5.  With
+        # one model the panel needs no identifier at all; with several the
+        # bare token still identifies it (CONVENTIONS 1b: tokens, not
+        # sentences).  The figure title is her verbatim string below.
+        ttl = (r'$\rho$ = ' + S.fmt(r, '.3f') if len(arms) == 1
+               else S.label_for(a) + '\n' + r'$\rho$ = ' + S.fmt(r, '.3f'))
+        ax.set_title(ttl, fontsize=9)
         # A5 ruling (2026-08-06): no hat = truth, hat = modelled. Nothing
         # is called "exact" -- the notation already says which is which.
         ax.set_xlabel(r'$\Pi^{*}$')
         ax.grid(alpha=0.25, lw=0.5)
     axs[0].set_ylabel(r'$\hat{\Pi}^{*}$')
-    fig.suptitle(r'$\hat{\Pi}$ against $\Pi$', y=0.99)
-    _subtitle(fig, 'one panel per model; the black line is 1:1; rho is the '
-                   'correlation over the whole population')
+    # SANAA 2026-08-07, VERBATIM.  She asked for this English title on this
+    # one figure, knowingly overriding CONVENTIONS 1b for the string; it is
+    # reproduced exactly and nothing else on the canvas gains prose.
+    fig.suptitle('A priori model evaluation', y=0.99)
     fig.tight_layout(rect=(0, 0.02, 1, 0.93))
     cap = (S.population(ap['population']) + '. ' + S.ND_STATEMENT
            + ' Convention from [SM23] figs '
@@ -581,6 +679,7 @@ def fig_A5(case, outdir):
            'point plotted (6000-pixel random subsample, drawn once with a '
            'fixed seed). Points are rasterised; axes are equal-aspect so the '
            '1:1 line is at 45 degrees.')
+    cap = cap + ' ' + _source_note(case)
     return S.save(fig, outdir, name, case, cap, _prov(case))
 
 
@@ -590,16 +689,27 @@ def fig_A6(case, outdir):
     spectrum, which is |Pi_hat|^2 -- not the cross-spectrum Re<omega* Pi>.
     The available quantity is plotted, the missing one is named."""
     name = 'A6_transfer_spectra_TZ_TE'
+    _require_arm_pi(case, 'A6  a-priori transfer statistics',
+                    'protocol 3.1, bullet 6')
     prov = _prov(case)
     if case.apriori is not None:
         ap = case.apriori
         k = np.asarray(ap['transfer']['k'])
+        # ABSCISSA = PHYSICAL WAVENUMBER (CONVENTIONS section 1, fixed
+        # 2026-08-07): `k` stays the ring index for selection and for the
+        # lobe bookkeeping; only the drawn axis is converted.
+        kx = S.kaxis(k, case.L_dom)      # CONVENTIONS 1a: mode index
         kmax = case.Nc // 2
         sel = (k >= 1) & (k <= kmax)
         arms = _arms(case)
-        fig, axs = plt.subplots(2, 2, figsize=(13.0, 8.4),
-                                gridspec_kw={'width_ratios': [1.5, 1]})
+        # SANAA 2026-08-07: THE TABLES COME OFF A6 ENTIRELY.  The lobe
+        # bookkeeping is still COMPUTED -- it is the L005 guard that keeps
+        # a signed transfer from being read as a ratio -- and it now lives
+        # in the sidecar caption instead of on the canvas.  Two stacked
+        # spectra panels, nothing else.
+        fig, axs = plt.subplots(2, 1, figsize=(9.0, 8.4), squeeze=False)
         lts = []
+        lobe_lines = []
         # A6 (Sanaa 2026-08-06): the MATHEMATICAL DEFINITION of each transfer
         # spectrum is the y-label -- not a subtitle, not a title annotation --
         # so the reader never has to look elsewhere for what is plotted.
@@ -627,13 +737,13 @@ def fig_A6(case, outdir):
             # signed transfer spectra stay on signed axes.)
             lts.append(S.symlog(ax, tru))
             for a in arms:
-                ax.plot(k[sel], ap['transfer'][a][q][sel], **S.style_for(a))
+                ax.plot(kx[sel], ap['transfer'][a][q][sel], **S.style_for(a))
             ax.axhline(0.0, color='0.6', lw=0.7)
-            ax.set_xlim(0, kmax)
+            ax.set_xlim(0, float(S.kaxis(kmax, case.L_dom)))
             ax.set_ylabel(ylab)
             ax.grid(alpha=0.25, lw=0.5)
             if i == 1:
-                ax.set_xlabel(S.kphys_label(case.L_dom))
+                ax.set_xlabel(S.kaxis_label(case.L_dom))
             ax.set_title(tex, fontsize=9.5)
             if i == 0:
                 ax.legend(handles=S.legend_handles(arms, closure=True),
@@ -654,8 +764,6 @@ def fig_A6(case, outdir):
             # size as the ratio of |sums| (a magnitude, whose denominator
             # is bounded away from zero), and the lobe's own share of the
             # reference is carried beside them.
-            axr = axs[i, 1]
-            axr.axis('off')
             lobes = _sign_lobes(k[sel], tru)
             cell = []
             for (lo, hi, sgn, share) in lobes:
@@ -673,29 +781,23 @@ def fig_A6(case, outdir):
                     agree = 'same' if (asum * tsum) > 0 else 'OPPOSITE'
                     mag = (abs(asum) / abs(tsum) if abs(tsum) > 0
                            else np.nan)
-                    row.append(f'{sg} ({agree})\n' + r'$|{\cdot}|$ x '
+                    row.append(f'{sg} ({agree}) |.| x '
                                + S.fmt(mag, '.3g'))
                 cell.append(row)
-            n_arm_c = max(len(arms) - 1, 1)
-            colw = [0.24, 0.13, 0.13] + [(1.0 - 0.50) / n_arm_c] * n_arm_c
-            tb = axr.table(cellText=cell,
-                           colLabels=[r'$k_{\mathrm{phys}}$-lobe',
-                                      'sign of' '\n' + 'reference',
-                                      r'$w_{\mathrm{lobe}}$']
-                                     + [S.label_for(a) for a in arms[1:]],
-                           cellLoc='center', loc='center', colWidths=colw)
-            tb.auto_set_font_size(False); tb.set_fontsize(7.4)
-            tb.scale(1, 2.1)
-            for (ii, jj), c in tb.get_celld().items():
-                c.set_linewidth(0.5)
-                if ii == 0:
-                    c.set_text_props(fontweight='bold')
-                    c.set_facecolor('#e8e8e8')
-            axr.set_title(f'{tex}: sign and magnitude against the '
-                          'reference', fontsize=9)
+            # the lobe bookkeeping goes to the SIDECAR, not the canvas.
+            # CONVENTIONS section 1 still binds here: a lobe edge is a
+            # spectral quantity meeting a physical constant, so it stays in
+            # k_phys even though the drawn axis is the mode index (1a).
+            lobe_lines.append(
+                q + ' sign-coherent lobes (k_phys), reference sign and '
+                'share, then each model: '
+                + ' | '.join('[' + ', '.join(r) + ']' for r in cell))
         fig.suptitle('A priori transfer statistics', y=0.99)
         fig.tight_layout(rect=(0, 0.02, 1, 0.945))
-        cap = (S.population('valid-masked (m x field before the FFT)') + '. '
+        # The population is the SOURCE's, restated verbatim -- writing a
+        # generic "valid-masked" here would have this figure claim a
+        # population it never checked (L001/L014).
+        cap = (S.population(ap['population']) + '. '
                + S.WINDOWING + '. ' + '; '.join(lts) + '. '
                r'$T_Z(k) = \mathrm{Re}\langle\hat\omega^*\hat\Pi\rangle$ '
                'ring-summed and '
@@ -720,8 +822,9 @@ def fig_A6(case, outdir):
                'periodic UNMASKED field, but these accumulators run on the '
                'valid-masked field and the mask does not commute with the '
                'inverse Laplacian; measured here, stored T_E over '
-               'T_Z/k_phys^2 is 0.97 at ring 5, 1.80 at ring 20, 6.85 at '
-               'ring 25 and OPPOSITE IN SIGN from ring 40 on, so the two '
+               'T_Z/k_phys^2 is 0.97 at k_phys 1.25, 1.80 at k_phys 5.00, '
+               '6.85 at k_phys 6.25 and OPPOSITE IN SIGN from k_phys 10 '
+               'on, so the two '
                'are reported separately and neither is derived from the '
                'other (the old y-label asserted the identity: L014). '
                'LOBE COMPARISON: sign agreement plus a MAGNITUDE ratio on '
@@ -731,8 +834,11 @@ def fig_A6(case, outdir):
                'reference T_Z nets to -7.26e-03 against a total |T_Z| of '
                '5.74e-02 (12.6% of the mass), i.e. a denominator that all '
                'but cancels -- precisely the ratio CONVENTIONS section 6 / '
-               'L005 forbids, which the old table broke while citing.')
-        cap = cap + ' ' + S.PI_CONVENTION_NOTE
+               'L005 forbids, which the old table broke while citing. '
+               'THE LOBE TABLES ARE OFF THE CANVAS (Sanaa 2026-08-07) and '
+               'are recorded here instead, unchanged: '
+               + ' ;; '.join(lobe_lines) + '.')
+        cap = cap + ' ' + _source_note(case)
         return S.save(fig, outdir, name, case, cap, prov)
 
     # ---- real run: the Pi shell spectrum is what exists -------------------
@@ -756,17 +862,20 @@ def fig_A6(case, outdir):
                             gridspec_kw={'width_ratios': [1.5, 1]})
     ax = axs[0]
     sel = (k >= 1) & (k <= kmax)
-    ax.loglog(k[sel], Sbar[sel], color=S.PALETTE[ref], lw=1.3,
-              label=r'$S_\Pi(k)$, time mean')
+    kx = S.kaxis(k, case.L_dom)                 # mode index (sec. 1a)
+    ax.loglog(kx[sel], Sbar[sel], color=S.PALETTE[ref], lw=1.3,
+              label=r'$S_\Pi(k)$')
     kd = (case.meta.get('band_convention') or {}).get('k_dealias')
     if kd:
-        ax.axvline(float(kd), color='0.4', ls=':', lw=1.0,
-                   label=r'$k_{\mathrm{cut}} = %.1f$' % float(kd))
-    ax.axvline(case.Nc // 2, color='0.7', ls='--', lw=0.9,
-               label=r'$k_{\mathrm{Nyq}} = %d$' % (case.Nc // 2))
-    ax.set_xlabel(S.kphys_label(case.L_dom))
-    ax.set_ylabel(r'$S_\Pi(k) = \sum_{ring}|\hat\Pi|^2$')
-    ax.set_title(r'$S_\Pi(k)$, time mean', fontsize=9.5)
+        _kdp = float(S.kaxis(float(kd), case.L_dom))
+        ax.axvline(_kdp, color='0.4', ls=':', lw=1.0,
+                   label=r'$k_{\mathrm{cut}} = %.2f$' % _kdp)
+    _knp = float(S.kaxis(case.Nc // 2, case.L_dom))
+    ax.axvline(_knp, color='0.7', ls='--', lw=0.9,
+               label=r'$k_{\mathrm{Nyq}} = %.2f$' % _knp)
+    ax.set_xlabel(S.kaxis_label(case.L_dom))
+    ax.set_ylabel(r'$S_\Pi(k) = \sum_{|k|}|\hat\Pi|^2$')
+    ax.set_title(r'$S_\Pi(k)$', fontsize=9.5)
     ax.grid(alpha=0.25, lw=0.5, which='both'); ax.legend(fontsize=8)
     ax2 = axs[1]; ax2.axis('off')
     ax2.text(0.02, 0.97, 'WHAT IS MISSING', fontsize=11, fontweight='bold',
@@ -808,7 +917,7 @@ def fig_A6(case, outdir):
            'carry the run pipeline units and are never compared against the '
            "forward-normalised pipeline (PLOT_CONVENTIONS 'UNITS ACROSS "
            "PIPELINES').")
-    cap = cap + ' ' + S.PI_CONVENTION_NOTE
+    cap = cap + ' ' + _source_note(case)
     return S.save(fig, outdir, name, case, cap, prov)
 
 
@@ -909,11 +1018,12 @@ def fig_A8(case, outdir):
                     label='train')
     axs[1].semilogy(tr['epoch'], tr['val_loss'], '--', color='tab:red',
                     label='validation')
-    axs[1].set_ylabel('loss')
+    axs[1].set_ylabel(r'$\mathcal{L}$')
     jb = int(np.argmin(tr['val_loss']))
     for ax in axs:
         ax.axvline(tr['epoch'][jb], color='0.5', ls=':', lw=1.0)
-        ax.set_xlabel('epoch'); ax.grid(alpha=0.25, lw=0.5); ax.legend()
+        ax.set_xlabel(r'$n_{\rm epoch}$')
+        ax.grid(alpha=0.25, lw=0.5); ax.legend()
     axs[1].annotate(f'best val at epoch {int(tr["epoch"][jb])}',
                     xy=(tr['epoch'][jb], tr['val_loss'][jb]),
                     xytext=(0.45, 0.72), textcoords='axes fraction',

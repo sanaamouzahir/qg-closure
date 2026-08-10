@@ -290,7 +290,29 @@ class Case:
         'uu'/'vv' come from the variance identity; 'uv' needs the s_uv
         cross moment, which only exists from metric v4 onwards
         (2026-08-05). Returns None -- never a fabricated zero -- when the
-        run predates it, so callers degrade visibly (L010)."""
+        run predates it, so callers degrade visibly (L010).
+
+        CONVENTION GATE ADDED 2026-08-07 (convention sweep, F7). <u'v'> is
+        invariant to adding a constant to u, so an s_uv accumulated on the
+        TOTAL velocity and an s_uv accumulated on the ROTATIONAL one both
+        give the right central moment -- PROVIDED s_u is in the same
+        convention. One of each leaves
+
+            s_uv/n - <u><v>  =  <u'v'> - U <v>,
+
+        a spurious free-stream term of order U<v> which changes sign
+        across the centreline and can dominate and FLIP THE SIGN in the
+        wake. tandem_true_closure shipped exactly that pairing (s_u total,
+        s_uv rotational) until it was fixed today, and no property of the
+        stored arrays reveals it after the fact.
+
+        So the run must now DECLARE the pairing, in meta['uv_convention'].
+        A run that does not is refused (None -> visible data gap, L010)
+        rather than served a number that may be sign-wrong. Runs written
+        before the fix are in that category BY CONSTRUCTION -- their
+        <u'v'> is not recoverable without <v> from the same frames, which
+        they do store, but reconstructing it is a producer job and is not
+        done silently here (L002)."""
         if comp in ('uu', 'vv'):
             return self.var_field(arm, comp[0])
         if comp != 'uv':
@@ -298,6 +320,22 @@ class Case:
         src = self.truth if arm == 'truth' else self.arms[arm].stats
         key = 's_uv' if arm == 'truth' else 'arm_s_uv'
         if key not in getattr(src, 'files', src):
+            return None
+        conv = (self.meta or {}).get('uv_convention')
+        if conv not in ('total', 'rotational'):
+            self.notes.append(
+                "<u'v'> withheld: this run does not declare "
+                "meta['uv_convention'], and an s_uv/s_u convention "
+                "mismatch is sign-wrong but invisible in the stored "
+                "arrays (convention sweep 2026-08-07, F7)")
+            return None
+        u_rot = bool((self.meta or {}).get('u_rotational'))
+        if (conv == 'rotational') != u_rot:
+            self.notes.append(
+                f"<u'v'> withheld: s_uv is {conv} while the mean maps are "
+                f"{'rotational' if u_rot else 'total'} -- the central "
+                f"cross-moment then carries a spurious -U<v> term "
+                f"(convention sweep 2026-08-07, F7)")
             return None
         return (np.asarray(src[key], dtype=float)
                 - self.mean_field(arm, 'u') * self.mean_field(arm, 'v'))

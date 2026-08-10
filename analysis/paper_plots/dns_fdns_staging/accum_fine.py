@@ -36,6 +36,23 @@ different size in a different place.
 while the coarse chi_obs gives 2.6471; anything quadratic in D read from
 that manifest is wrong by up to 7.01x.  The assert makes a manifest read
 impossible to do by accident.
+
+INSTANTANEOUS U(t) -- THE `DATA_STAR` ACCUMULATOR (added 2026-08-08 for
+the modulated-inflow members).  CONVENTIONS 3 non-dimensionalises with
+U(t), not with a mean.  On a constant-inflow member the two are the same
+arithmetic; on FPC-telS-A the telegraph inflow runs U = 1.1282..2.8718
+and a mean-U rescale of a DIMENSIONAL time average is a different
+quantity, which is why combine.py refuses one.  This file therefore emits
+a SECOND accumulator built from u_j/U_j and v_j/U_j, with U_j the stored
+product's own `U_snap[j]` at the same frame index (registration measured
+at offset 0 by accum_coarse.py).  DATA (dimensional) is unchanged, so
+every existing consumer and every delivered figure is untouched.
+
+FINITENESS GATE (L018).  PATHS.md defect D2: the raw DNS.npy of the
+failed members carries NaN frames past the last clean one while the
+refiltered product is truncated, and anything globbing raw frames ingests
+them silently.  Every frame's read columns are checked here and the job
+ABORTS naming the frame index rather than accumulating a NaN.
 """
 import sys
 import base64
@@ -143,16 +160,42 @@ _chan_res = float(np.max(np.abs(_u_spec - np.asarray(mm[0, i0, 2],
 # job's I/O by ~290x against a 59.7 GB memmap for no extra information.
 _urot_mean = float(np.asarray(mm[0, i0, 2], dtype=np.float64).mean())
 
+# U(t) per frame, from the STORED product's own U_snap -- the same array
+# accum_coarse.py reads, so the two legs cannot drift onto two inlet
+# tables.  Frame i of DNS.npy is frame i of the product (registration
+# measured at offset 0, accum_coarse ALIGN_CORR).
+_Usnap = np.asarray(_chi['U_snap'], dtype=np.float64).ravel()
+assert _Usnap.size >= i1, (
+    f'{_member}: U_snap has {_Usnap.size} entries but frames run to {i1}')
+assert np.isfinite(_Usnap[i0:i1]).all() and (_Usnap[i0:i1] > 0).all(), \
+    f'{_member}: non-finite or non-positive U_snap in [{i0}, {i1})'
+
 acc = np.zeros((5, len(cols), N), dtype=np.float64)
+acc_s = np.zeros((5, len(cols), N), dtype=np.float64)
 for i in range(i0, i1):
     u = np.asarray(mm[0, i, 2], dtype=np.float64)[:, cols]
     v = np.asarray(mm[0, i, 3], dtype=np.float64)[:, cols]
+    # L018 / PATHS.md D2: never accumulate a NaN frame silently.
+    if not (np.isfinite(u).all() and np.isfinite(v).all()):
+        raise SystemExit(
+            f'{_member}: DNS.npy frame {i} carries non-finite u/v on the '
+            f'station columns. Refusing to accumulate (PATHS.md defect D2 -- '
+            f'the raw record is NOT truncated at the last clean frame).')
     acc[0] += u.T
     acc[1] += (u * u).T
     acc[2] += v.T
     acc[3] += (v * v).T
     acc[4] += (u * v).T
+    us, vs = u / _Usnap[i], v / _Usnap[i]
+    acc_s[0] += us.T
+    acc_s[1] += (us * us).T
+    acc_s[2] += vs.T
+    acc_s[3] += (vs * vs).T
+    acc_s[4] += (us * vs).T
 sys.stdout.write('NFRAMES %d\n' % (i1 - i0))
+sys.stdout.write('USNAP %.17g %.17g %.17g\n'
+                 % (_Usnap[i0:i1].min(), _Usnap[i0:i1].max(),
+                    _Usnap[i0:i1].mean()))
 # MEMBER and STATIONS travel with the accumulator: the column indices alone
 # are ambiguous across geometries, and a chunk that does not say which body
 # it came from is one member-mixing bug away from a wrong figure (L020 --
@@ -166,3 +209,5 @@ sys.stdout.write('UROT_DOMAIN_MEAN %.17g\n' % _urot_mean)
 sys.stdout.write('CHAN_RESIDUAL %.17g\n' % _chan_res)
 sys.stdout.write('FRAME_RANGE %d %d\n' % (i0, i1))
 sys.stdout.write('DATA ' + base64.b64encode(acc.tobytes()).decode() + '\n')
+sys.stdout.write('DATA_STAR '
+                 + base64.b64encode(acc_s.tobytes()).decode() + '\n')

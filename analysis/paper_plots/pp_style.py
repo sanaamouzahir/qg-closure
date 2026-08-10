@@ -1,8 +1,10 @@
 """pp_style.py -- ONE place where every paper-figure convention lives.
 
 Binding convention sources, in precedence order:
-  1. docs/paper_evaluation_protocol.md  (section 3.0 global conventions;
-     symbol/marker mapping copied from [KPC24] / [PC21] / [SM23])
+  1. docs/paper_evaluation_protocol.md  (section 3.0 global conventions.
+     Its symbol/marker mapping from [KPC24] / [PC21] / [SM23] is NO LONGER
+     drawn: Sanaa ruled arm curves to be lines only on 2026-08-07, and
+     `arm_palette` is where that is set for both figure engines.)
   2. rollout_diags/PLOT_CONVENTIONS.md  (locked 2026-08-05: valid-zeroed
      windowing statement, ring-index axis with physical k, symlog with a
      STATED linthresh, truth dashed black on spectral artifacts, fixed
@@ -81,6 +83,9 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.patches import Patch  # noqa: E402
+from matplotlib.ticker import (FuncFormatter, NullLocator,  # noqa: E402
+                               SymmetricalLogLocator)
 
 # --------------------------------------------------------------------------
 # 0. rcParams -- paper grade
@@ -143,6 +148,8 @@ def apply_style() -> None:
 # overlay on the ones Sanaa has already read; model-case colours follow the
 # locked convention list.  'none' is grey and truth is black in BOTH families,
 # which is the only overlap that matters.  No figure mixes the two families.
+import arm_palette as _AP          # noqa: E402  (THE one arm palette)
+
 PALETTE = {
     # --- verification arms (shipped tandem producer) ---
     'truth': 'k',
@@ -167,22 +174,34 @@ PALETTE = {
     'v3r': 'tab:purple',
     'v4': 'tab:brown',
 }
+# SANAA'S ARM COLOUR RULING, 2026-08-07 -- applied from the ONE definition
+# (arm_palette), never as literals here.  fDNS bold black, SMAG purple,
+# LES dashed red, LES-CNN green, DNS steel-blue dashed.  It overwrites the
+# five paper-arm entries above and leaves the campaign-scaffolding keys
+# alone; those never share a canvas with the paper arms.
+PALETTE.update(_AP.COLOR_BY_KEY)
 
-# protocol 3.0: truth = black FILLED circles (symbols, not a line) in profile
-# plots; no-model = OPEN circles; DSM/Smagorinsky = plus markers; every other
-# model = coloured line.
-PROFILE_STYLE = {
-    'truth': dict(ls='none', marker='o', ms=3.4, mfc='k', mec='k', color='k',
-                  zorder=3),
-    # DNS is drawn as a continuous line, fDNS as the protocol's filled
-    # circles on top of it: the two are meant to lie on each other, and a
-    # line under symbols is the only pairing that stays readable when they
-    # do.
-    'dns': dict(ls='-', lw=1.4, marker='none', color='tab:blue', zorder=2),
-    'none': dict(ls='none', marker='o', ms=3.8, mfc='none', mec='0.35',
-                 color='0.45', mew=0.9),
-    'smag': dict(ls='none', marker='+', ms=5.0, mew=1.0, color='tab:green'),
-}
+# PROFILE FIGURES ARE LINES, NOT SYMBOLS (Sanaa, 2026-08-07, second ruling:
+# "I don't want cross or circles ... everything just a line no dots").  The
+# protocol 3.0 symbol convention -- truth = black FILLED circles, no-model =
+# OPEN circles, DSM/Smagorinsky = PLUS markers -- is therefore no longer
+# drawn on any arm curve, here or in `analysis/final_rollout`.
+#
+# THE DECISION LIVES IN `arm_palette`, NOT HERE (L009).  This table is now
+# nothing but that module's spec plus the two z-orders the profile figures
+# need, so a marker cannot come back on one engine and not the other, and a
+# `profile=True` curve and a `profile=False` curve of the same arm are the
+# same line.  The CVD consequence -- SMAG and LES-CNN lost the protocol
+# symbols that were their second cue -- was measured and answered THERE
+# too, with a dash-dot on SMAG; see `arm_palette`'s VERIFICATION block and
+# FINAL_ROLLOUT_PROVENANCE H3/H4.
+PROFILE_STYLE = {k: dict(v) for k, v in _AP.by_key.items()}
+# fDNS above every model curve: on a verification arm a model can coincide
+# with truth exactly, and truth must stay visible rather than be painted
+# over by whichever curve is drawn last.  DNS sits under fDNS for the same
+# reason -- the two are meant to lie on each other in set 03.
+PROFILE_STYLE['truth'].update(zorder=3)
+PROFILE_STYLE['dns'].update(zorder=2)
 DEFAULT_PROFILE_STYLE = dict(ls='-', lw=1.3, marker='none')
 
 # G3 (Sanaa 2026-08-05): the paper's arm set is exactly these four, in this
@@ -202,15 +221,43 @@ PANEL_MODELS = ('smag', 'none', 'truth', 'nn')
 # reader (BANNED, enforced at save()).
 DISPLAY_LABEL = 'LES-CNN'
 
+# THE BOOBY TRAP THIS FLAG CLOSES (2026-08-07).  `LABELS['raw']` resolves to
+# DISPLAY_LABEL, whose module default names ONE particular closure.  Every
+# single-model run loads into the 'raw' slot, so a run carrying a DIFFERENT
+# closure -- the injected reference commutator, a Smagorinsky arm, anything --
+# rendered silently captioned as that one unless the caller happened to pass
+# --display-label.  A wrong arm name on a paper figure is not recoverable by a
+# reader, and it already cost one figure set its labelling (see the long
+# rollout companion record, section 1).
+#
+# So the default is now INERT: until set_display_label() is called with a
+# non-empty name, asking for the label or the style of a single-model slot
+# RAISES.  Silence is no longer an option; the caller must say what the curve
+# is.  Nothing else changes -- the four named paper arms (fDNS / LES (no
+# model) / Smagorinsky / LES-GPNN) have fixed labels and are unaffected.
+_DISPLAY_LABEL_SET = False
+SINGLE_MODEL_SLOTS = ('raw', 'ylp75')
+
+# CONVENTIONS.md section 8 (Sanaa, 2026-08-07): every FIELD panel in the
+# suite is drawn at 3 T_shed after the start of the averaging window --
+# never "the last stored frame", which is a different physical time in
+# every run and makes two members' field panels incomparable.
+FIELD_SNAPSHOT_PERIODS = 3.0
+
+# TOKENS, 2026-08-07 (Sanaa, final).  The on-canvas vocabulary is exactly
+# fDNS / DNS / LES / SMAG / LES-CNN and nothing else -- no English
+# descriptors ('(no model)' was one), no expanded model names.  These are
+# the same five tokens the delivered rollout sets carry
+# (analysis/final_rollout/fr_core.ARM_STEM), so a reader moving between the
+# two folders meets one naming system.  Changing a token here changes it
+# everywhere: legends, titles, subplot labels, table rows (L009).
 LABELS = {
     # --- the paper model set (G3) ---
     'truth': 'fDNS',
     'dns': 'DNS',
-    'none': 'LES (no model)',
-    'smag': 'Smagorinsky',
-    # renamed on Sanaa's 2026-08-06 review: the model set reads
-    # Smagorinsky / LES / fDNS / LES-GPNN everywhere.
-    'nn': 'LES-GPNN',
+    'none': 'LES',
+    'smag': 'SMAG',
+    'nn': 'LES-CNN',
     # --- single-model verification runs: they carry ONE closure field and
     # it is displayed under DISPLAY_LABEL (H6).  They are excluded from the
     # four-model paper figures by paper_arms().
@@ -222,11 +269,17 @@ LABELS = {
 
 
 def set_display_label(name):
-    """H6: retarget the one configurable display label at run time."""
-    global DISPLAY_LABEL
+    """H6: retarget the one configurable display label at run time.
+
+    Calling this with a non-empty name is what ARMS the single-model slots
+    (see _DISPLAY_LABEL_SET above). Calling it with nothing leaves them
+    inert, so a caller that forgot gets an exception instead of somebody
+    else's closure name on its figures."""
+    global DISPLAY_LABEL, _DISPLAY_LABEL_SET
     if not name:
         return DISPLAY_LABEL
     DISPLAY_LABEL = str(name)
+    _DISPLAY_LABEL_SET = True
     LABELS['raw'] = DISPLAY_LABEL
     LABELS['ylp75'] = DISPLAY_LABEL + r', $y$-tapered'
     return DISPLAY_LABEL
@@ -547,17 +600,71 @@ def T_shed(case):
     return T if np.isfinite(T) and T > 0 else np.nan
 
 
-def tau(case, t):
-    """H2 time axis: (t - t0) / T_shed.
+_TAU_ORIGIN_WARNED = set()
 
-    A run that did not record T_shed keeps t - t0 (raw time units) rather
-    than dividing by a borrowed period -- and tau_label() then says so,
-    so the axis label never claims a normalisation that was not applied."""
+
+def _tau_origin(case, t):
+    """The ZERO of every tau axis: the RUN'S `t_start`, not the series' own
+    first sample.
+
+    CORRECTED 2026-08-07, and the correction is load-bearing.  This used to
+    return `t[0]`, i.e. each series was normalised to ITSELF.  Two things
+    followed, both wrong and both measured on all three delivered members:
+
+      * `x = 0` was the first METRIC ROW, not `t_start`.  The rig scores a
+        row only where a stored product frame exists, so the first row sits
+        one product frame after the start -- 0.0908 `T_shed` on FPC-const,
+        0.0714 on cape, 0.0482 on the submarine.  The `rho(t_0) = 1`
+        anchor was therefore drawn at the abscissa of a sample whose value
+        is 0.77, which is exactly what made the curves look as though they
+        began somewhere else.
+      * arms with different frame sets were drawn on DIFFERENT CLOCKS.  On
+        FPC-const the lockstep arm's first row is `t = 46.34` against the
+        reference arms' `45.36`, so it was shifted left by 0.42 `T_shed`
+        relative to curves it shares an axes with.
+
+    The label has always read `(t - t_0)/T_shed`, and `t_0` means `t_start`
+    everywhere else in this campaign -- CONVENTIONS 3b, `fr_core`, and
+    `pp_c2c4`, which independently computes `(t - G['t_start'])/T_s` for
+    the delivered C2/C4.  Two implementations of one axis disagreed by one
+    product frame (L009); this is the one that was wrong.
+
+    Fallback, stated rather than silent (L010): a case that records no
+    usable `t_start`, or records one AFTER the series begins (so the key
+    does not describe this series), keeps the old `t[0]` origin and says so
+    once on stdout.
+    """
+    meta = getattr(case, 'meta', None) or {}
+    try:
+        ts = float(meta.get('t_start'))
+    except (TypeError, ValueError):
+        ts = None
+    if ts is None or not np.isfinite(ts):
+        return float(t[0])
+    if ts > float(t[0]) + 1e-9:
+        key = (round(ts, 9), round(float(t[0]), 9))
+        if key not in _TAU_ORIGIN_WARNED:
+            _TAU_ORIGIN_WARNED.add(key)
+            print('[pp_style.tau] recorded t_start %.6g is AFTER the first '
+                  'sample %.6g; using the first sample as the axis origin '
+                  'for this series' % (ts, float(t[0])))
+        return float(t[0])
+    return ts
+
+
+def tau(case, t):
+    """H2 time axis: (t - t_start) / T_shed, from the run's own `t_start`.
+
+    A run that did not record T_shed keeps t - t_start (raw time units)
+    rather than dividing by a borrowed period -- and tau_label() then says
+    so, so the axis label never claims a normalisation that was not
+    applied.  The ORIGIN is chosen by `_tau_origin`; read it before
+    changing anything here."""
     t = np.asarray(t, dtype=float)
     if t.size == 0:
         return t
     T = T_shed(case)
-    t0 = float(t[0])
+    t0 = _tau_origin(case, t)
     return (t - t0) / T if np.isfinite(T) else (t - t0)
 
 
@@ -749,7 +856,7 @@ def decorrelation_times(case):
     return out
 
 
-def mark_decorrelation(ax, case, arms=None, y=0.02):
+def mark_decorrelation(ax, case, arms=None, y=0.02, measured=True):
     """Draw the decorrelation time on any time-series axis (Sanaa,
     2026-08-06: "Every time series -- mark the decorrelation time").
 
@@ -757,8 +864,14 @@ def mark_decorrelation(ax, case, arms=None, y=0.02):
     pinned reference rates as dotted rules, each LABELLED with which it is,
     and returns the handles so a caller can put them in its own legend.
     Silently draws nothing when neither is available."""
+    # `measured=False` -- Sanaa 2026-08-07: the "measured 1/e crossing,
+    # <arm> = ... T_shed" rules and their legend entries come off the time
+    # series (she will tabulate those numbers herself).  The PINNED
+    # reference rates stay: they are reference lines, never fits
+    # (CONVENTIONS 7), and they are not a measurement of ours.
     handles = []
-    for tex, tau_v, _a in measured_decorrelation(case, arms=arms):
+    for tex, tau_v, _a in (measured_decorrelation(case, arms=arms)
+                           if measured else []):
         if not np.isfinite(tau_v):
             continue
         ax.axvline(tau_v, color='#8c1d40', lw=1.1, ls='-', alpha=0.85,
@@ -777,23 +890,51 @@ def mark_decorrelation(ax, case, arms=None, y=0.02):
 
 
 def style_for(arm: str, profile: bool = False) -> dict:
-    """Line/marker kwargs for an arm.  profile=True uses the paper symbol
-    convention (protocol 3.0); otherwise a coloured line."""
+    """Line kwargs for an arm: colour, dash and weight, no marker.
+
+    `profile=True` selects the profile table, which since Sanaa's ruling of
+    2026-08-07 differs from the default only in z-order -- the protocol 3.0
+    symbol convention it used to carry is gone, and every arm curve in the
+    suite is a plain line."""
+    _assert_display_label(arm)
     if profile and arm in PROFILE_STYLE:
         return dict(PROFILE_STYLE[arm])
     d = dict(DEFAULT_PROFILE_STYLE)
     d['color'] = PALETTE.get(arm, 'tab:gray')
+    # SANAA 2026-08-07: line STYLE and WEIGHT come from the one palette
+    # too, not only the colour -- 'LES dashed red' is a dash ruling as much
+    # as a colour one, and 'fDNS bold' is a weight ruling.
+    if arm in _AP.by_key:
+        d.update(_AP.by_key[arm])
     if arm == 'truth':
         # spectral / time-series artifacts: truth = black DASHED
         # (PLOT_CONVENTIONS) -- distinct from the profile symbol convention.
         # zorder above every model curve: on a verification arm the model can
         # coincide with truth exactly, and truth must stay visible rather
         # than being painted over by whichever curve is drawn last.
-        d.update(color='k', ls='--', lw=1.5, zorder=5)
+        # fDNS is the REFERENCE and Sanaa ruled it BOLD BLACK SOLID
+        # (2026-08-07), replacing the old black-dashed convention.  zorder
+        # above every model curve: on a verification arm a model can
+        # coincide with truth exactly and truth must stay visible.
+        d.update(_AP.by_key['truth'])
+        d.update(zorder=5)
     return d
 
 
+def _assert_display_label(arm):
+    if arm in SINGLE_MODEL_SLOTS and not _DISPLAY_LABEL_SET:
+        raise RuntimeError(
+            f'arm {arm!r} is a single-model slot: its name on the figures is '
+            f'whatever set_display_label() was told, and it has not been '
+            f'told. Refusing to fall back on the module default '
+            f'({DISPLAY_LABEL!r}), which names one specific closure and '
+            f'would caption this run as that one. Pass --display-label '
+            f'"<the closure this run injected>" (make_paper_plots) or call '
+            f'pp_style.set_display_label(...) before rendering.')
+
+
 def label_for(arm: str) -> str:
+    _assert_display_label(arm)
     return LABELS.get(arm, arm)
 
 
@@ -817,7 +958,7 @@ def label_for(arm: str) -> str:
 # CLOSURE-SPECIFIC figure the reference curve is this reference Pi, and the
 # no-closure arms (coarse LES, fDNS-as-a-state) do not appear at all,
 # because they have no Pi to show.  On every other comparison they do.
-PI_REFERENCE_LABEL = r'reference $\Pi$ (diagnosed from fDNS)'
+PI_REFERENCE_LABEL = r'$\Pi_{\mathrm{fDNS}}$'
 
 
 def label_for_closure(arm: str) -> str:
@@ -833,6 +974,27 @@ def legend_handles(arms, profile: bool = False, closure: bool = False):
     lab = label_for_closure if closure else label_for
     return [Line2D([], [], label=lab(a), **style_for(a, profile))
             for a in arms]
+
+
+# SHADED AREAS ARE IDENTIFIED IN THE LEGEND (Sanaa, 2026-08-07).  English
+# explanations are banned from the canvas, so a shaded band that is not in
+# the legend is simply unexplained -- the reader sees a grey stripe and has
+# nothing to read it by.  Every axvspan/axhspan/fill_between in the suite
+# gets an entry whose text is the MATHEMATICAL identification of the region
+# (a set condition, an interval, a token), never a description of it.
+SHADE_INVALID = ('0.85', 0.55)
+SHADE_CORE = ('0.85', 0.35)
+SHADE_IDENTITY = ('#f3e2c0', 0.55)
+SHADE_STARTUP = ('0.88', 1.0)
+
+
+def shade_handle(spec, label):
+    """The legend entry for one shaded band, keyed to the same colour and
+    alpha the band is drawn with, so the swatch a reader matches is the
+    band itself."""
+    color, alpha = spec
+    return Patch(facecolor=color, edgecolor='none', alpha=alpha,
+                 label=label)
 
 
 # --------------------------------------------------------------------------
@@ -917,6 +1079,132 @@ def full_provenance(case):
             f"{getattr(case, 'label', '')} | coarse {m.get('coarse_n')}^2 | "
             f"{m.get('periods')} shedding periods | "
             f"metric version {m.get('metric_version')}")
+
+
+def population_strip_text(case):
+    """The ONE-LINE population statement that is DRAWN on every figure.
+
+    CONVENTIONS section 2, as amended 2026-08-07: "Every artifact NAMES its
+    mask and its pixel count. There is no default. An unnamed population is
+    a defect."  G2 had moved the population off the canvas into the PNG
+    metadata and the manifest, and that was fine while section 2 named one
+    implicit mask -- it is not fine now that two are in circulation and the
+    choice carries meaning. A reader holding the printed figure must be
+    able to see which pixels it is about.
+
+    It is BUILT HERE from the counts rather than echoing the run's stored
+    population prose, for two reasons: the prose is full of code-side
+    vocabulary that G6/H6 rightly refuse on a canvas, and a count is a
+    fact this function can verify while a sentence is one it would only be
+    forwarding. Returns '' when the run records no count, so a figure says
+    nothing rather than something unchecked (L014).
+    """
+    meta = getattr(case, 'meta', None) or {}
+    valid = getattr(case, 'valid', None)
+    n_val = meta.get('n_valid')
+    if n_val is None and valid is not None:
+        n_val = int(np.asarray(valid, dtype=bool).sum())
+    if n_val is None:
+        return ''
+    n_tot = None
+    if valid is not None:
+        n_tot = int(np.size(valid))
+    elif meta.get('coarse_n'):
+        n_tot = int(meta['coarse_n']) ** 2
+    if not n_tot:
+        return ''
+    frac = 100.0 * float(n_val) / float(n_tot)
+    return (f'population: {int(n_val):,} of {int(n_tot):,} grid cells '
+            f'({frac:.1f}%); obstacle interior and outflow damping region '
+            f'excluded')
+
+
+# CONVENTIONS 1b (Sanaa ruling 2026-08-07): no English prose on any
+# canvas. Permitted on-canvas text is mathematical symbols and units,
+# station values, and short arm tokens. Everything descriptive --
+# population, provenance, horizon, frame count, caveats -- travels in the
+# sidecar and the manifest, which save() writes from caption_text.
+#
+# Implemented here rather than in each figure function so that every
+# figure inherits it, including the ones not yet regenerated.
+MATH_ONLY_CANVAS = True
+
+
+def _strip_canvas_prose(fig):
+    """Remove the figure-level descriptive text 1b forbids.
+
+    Only FIGURE-level text is touched: the suptitle and any fig.text note.
+    Axis labels, panel titles, tick labels, legends and in-axes annotations
+    are left alone -- those are where the permitted math, station values
+    and arm tokens live, and blanket-removing them would strip the figure
+    of its units.
+    """
+    # SANAA-RULED EXEMPTIONS.  Section 1b is her rule and she may suspend
+    # it for a named string; the exemption is a LIST OF EXACT STRINGS, so
+    # it can never widen into "some prose is fine".  Each entry records the
+    # order that granted it.
+    #   'A priori model evaluation'  -- A5, Sanaa 2026-08-07, verbatim
+    SUPTITLE_EXEMPT = ('A priori model evaluation',)
+    if getattr(fig, '_suptitle', None) is not None:
+        if fig._suptitle.get_text().strip() not in SUPTITLE_EXEMPT:
+            fig._suptitle.set_visible(False)
+    # DEFECT FIXED 2026-08-07, found by RENDERING AND READING a canvas.
+    # This used to walk fig.findobj(Text) and hide everything whose
+    # `.axes` attribute was None.  Matplotlib does not set `.axes` on an
+    # AXIS's own artists -- `ax.xaxis.label`, `ax.yaxis.label` and every
+    # tick label have `.axes is None` while `ax.title` does not -- so the
+    # sweep silently removed EVERY axis label and EVERY tick number from
+    # EVERY figure in the suite, and `savefig.bbox='tight'` then cropped
+    # the empty margins away so the loss left no trace on the canvas.
+    # Section 1b removes PROSE, and explicitly keeps "mathematical symbols
+    # and units": a figure with no axis units is not math-only, it is
+    # unreadable.  Only FIGURE-level free text (fig.text / fig.suptitle)
+    # and figure-level legend entries are prose, and only those are
+    # touched now -- by list, never by a `.axes is None` proxy.
+    for t in list(getattr(fig, 'texts', [])):
+        if t is getattr(fig, '_suptitle', None):
+            continue
+        if t.get_text().strip():
+            t.set_visible(False)
+
+
+def draw_population_strip(fig, case, y=None, fontsize=None):
+    """Draw it, once, below the canvas. Applied centrally in save().
+
+    PLACEMENT (2026-08-07): the strip sits at y < 0, OUTSIDE the figure
+    box, exactly as the provenance banner sits at y > 1. savefig uses
+    bbox_inches='tight', so the saved image expands to include it and it
+    cannot land on an axis label. Drawing it inside the box at y = 0.004
+    was tried first and immediately collided with the bottom tick labels
+    of the A4 and A5 panels -- caught by report_text_collisions, which is
+    why that check exists."""
+    txt = population_strip_text(case)
+    if not txt:
+        return ''
+    if y is None:
+        # MEASURED, not guessed: sit below the lowest thing already on the
+        # canvas. A fixed offset works until a figure draws its own legend
+        # or note below the axes (A3 does), and then the strip lands on it.
+        y = -0.012
+        try:
+            import matplotlib.text as mtext
+            fig.canvas.draw()
+            r = fig.canvas.renderer
+            inv = fig.transFigure.inverted()
+            lo = 0.0
+            for t in fig.findobj(mtext.Text):
+                if not t.get_text().strip() or not t.get_visible():
+                    continue
+                bb = inv.transform_bbox(t.get_window_extent(r))
+                lo = min(lo, float(bb.y0))
+            for ax in fig.axes:
+                lo = min(lo, float(ax.get_position().y0))
+            y = min(y, lo - 0.012)
+        except Exception:                                    # noqa: BLE001
+            pass
+    fig.text(0.008, y, txt, ha='left', va='top',
+             fontsize=fontsize or (FS_ANNOT - 0.6), color='0.30')
+    return txt
 
 
 def population(text: str) -> str:
@@ -1060,18 +1348,48 @@ def _strip_codes_in_figure(fig):
 
 
 def kphys_label(L_dom: float) -> str:
-    """Ring-index axis label carrying the physical-k conversion (L019)."""
+    """PHYSICAL-k axis label (CONVENTIONS section 1, L019).
+
+    CORRECTED 2026-08-07.  This used to return an axis titled bare `$k$`
+    with the conversion in parentheses -- i.e. the abscissa was the RING
+    INDEX while the label invited the reader to read it as a wavenumber.
+    CONVENTIONS section 1 forbids exactly that ("Never report a bare mode
+    index as k"; ring index may appear only as a secondary column named
+    k_index).  At L = 8*pi the two differ by a factor 4, and on a spectrum
+    ratio that rises from 1.2 to 14 between index 8 and index 60 the
+    mis-read is up to an order of magnitude.  Every caller now plots
+    Case.k_phys.
+    """
     fac = 2.0 * np.pi / L_dom
     if abs(L_dom - 8.0 * np.pi) < 1e-9:
-        conv = (r'$k_{\mathrm{phys}} = 2\pi k/L = k/4$ at '
-                r'$L = 8\pi$')
+        conv = r'$= 2\pi k_{\mathrm{index}}/L$,  $L = 8\pi$'
     else:
-        conv = r'$k_{\mathrm{phys}} = 2\pi k/L = %.4f\,k$' % fac
-    return r'$k$    (' + conv + ')'
+        conv = (r'$= 2\pi k_{\mathrm{index}}/L = %.4f\,k_{\mathrm{index}}$'
+                % fac)
+    return r'$k_{\mathrm{phys}}$    (' + conv + ')'
 
 
 def kphys(k_idx, L_dom: float):
     return 2.0 * np.pi * np.asarray(k_idx, dtype=float) / float(L_dom)
+
+
+# CONVENTIONS section 1a (Sanaa override, 2026-08-07): SPECTRA AND SHELL
+# PLOTS are drawn against the MODE INDEX -- physical wavenumber "looks a bit
+# odd" on these axes.  The axis is labelled `k` and the conversion
+# k_phys = 2 pi k / L is recorded in the sidecar, so nothing is lost.
+#
+# THIS OVERRIDES SECTION 1 FOR PLOT ABSCISSAE ONLY.  Section 1 still binds
+# wherever a spectral quantity MEETS A PHYSICAL CONSTANT -- a band edge in a
+# table, a dealias ring compared against a viscosity, any quadratic in k --
+# and `kphys` above is still what those call.  That is where the factor
+# (L/2pi)^2 = 16 bites (L019), and that risk is unchanged.
+def kaxis(k_idx, L_dom=None):
+    """The abscissa a spectrum is PLOTTED against: the mode index."""
+    return np.asarray(k_idx, dtype=float)
+
+
+def kaxis_label(L_dom=None) -> str:
+    return r'$k$'
 
 
 # --------------------------------------------------------------------------
@@ -1103,14 +1421,41 @@ def at_step_label(step, n_steps):
 
 def symlog(ax, ref, frac=1e-3, axis='y'):
     """symlog with an explicitly STATED linthresh = frac * max|ref| in the
-    plotted range (PLOT_CONVENTIONS).  Returns the caption fragment."""
+    plotted range (PLOT_CONVENTIONS).  Returns the caption fragment.
+
+    TICK LABELS (2026-08-07): a symlog axis puts decade ticks on BOTH sides
+    of zero AND inside the linear window, and the window is by construction
+    the part of the range declared negligible -- so those ticks land on top
+    of the zero label while carrying nothing a reader can use at that
+    scale.  Their LABELS are blanked; the decades outside the window all
+    keep theirs, so both signed halves stay readable.  Minor ticks are
+    dropped for the same reason.  No datum, limit or scale changes."""
     r, _ = guard(ref)
     m = float(np.max(np.abs(r))) if r.count() else 1.0
     lt = max(frac * m, 1e-300)
+    a = ax.yaxis if axis == 'y' else ax.xaxis
     if axis == 'y':
         ax.set_yscale('symlog', linthresh=lt)
     else:
         ax.set_xscale('symlog', linthresh=lt)
+    _loc = SymmetricalLogLocator(linthresh=lt, base=10.0)
+    _loc.set_params(numticks=9)
+    a.set_major_locator(_loc)
+    a.set_minor_locator(NullLocator())
+    # Inside the linear window the axis is compressed to almost nothing, so
+    # the decade ticks that fall there land on top of the zero label. They
+    # carry no information a reader can use at that scale -- the window is
+    # by construction the part of the range declared negligible -- so their
+    # LABELS are blanked while the ticks themselves stay. Only labels are
+    # affected; no datum and no limit moves.
+    base_fmt = a.get_major_formatter()
+
+    def _blank_inside(v, pos):
+        if v != 0 and abs(v) < lt:
+            return ''
+        return base_fmt(v, pos)
+
+    a.set_major_formatter(FuncFormatter(_blank_inside))
     return f'symlog, linthresh = {lt:.3e} (= {frac:g} x max|truth| shown)'
 
 
@@ -1123,11 +1468,148 @@ def symlog(ax, ref, frac=1e-3, axis='y'):
 FIELD_INTERPOLATION = 'gaussian'
 
 
+# ONE accessor for the shared numeric conventions (L009).  Every helper
+# this suite needs -- the valid-mask definition, central moments, the
+# valid-zeroed spectrum, safe_ratio, the time-pairing guard, the band edges
+# and the section 3a vorticity limits -- lives in ml_closure/metrics.py and
+# is imported through here, so the sys.path dance appears once instead of
+# in four modules.
+_METRICS = None
+
+
+def metrics():
+    """ml_closure.metrics, or None where it is not importable.
+
+    Callers that need a CONVENTION to hold must use require_metrics(); the
+    soft form exists only for optional decorations."""
+    global _METRICS
+    if _METRICS is None:
+        import sys as _s
+        _ml = str(Path(__file__).resolve().parents[2] / 'ml_closure')
+        if _ml not in _s.path:
+            _s.path.insert(0, _ml)
+        try:
+            import metrics as _M
+            _METRICS = _M
+        except Exception:                                    # noqa: BLE001
+            _METRICS = False
+    return _METRICS or None
+
+
+def require_metrics(what=''):
+    m = metrics()
+    if m is None:
+        raise ImportError(
+            f'{what or "this figure"} needs ml_closure/metrics.py (the '
+            f'single source for the population, moment and ratio '
+            f'conventions, L009) and it is not importable. Refusing to '
+            f're-implement a convention locally.')
+    return m
+
+
+# --------------------------------------------------------------------------
+# CONVENTIONS section 3a -- the FIXED vorticity colour scale
+# --------------------------------------------------------------------------
+# Free scaling is BANNED for vorticity.  On the DNS frame omega* ranges
+# -189.9 .. +206.8 while p99(|omega*|) is 1.67, so a full-range map (or a
+# robust percentile chosen per panel) puts 99% of the pixels inside 1% of
+# the colour bar and the field renders as empty white.  The extremes are the
+# Brinkman penalization sheet at the body, not flow.  The two ruled limits
+# and the saturating-fraction measurement live in metrics.py so the paper
+# suite and the scratchpad renderers cannot drift apart.
+def vorticity_norm(horizon, member='FPC'):
+    """(vmin, vmax) for an omega* panel.
+
+    FPC gets Sanaa's ruled pair (+/-3 long, +/-1.5 short). Cape and sub
+    get the PROVISIONAL derived pair -- section 3a forbids transferring
+    FPC's 3, so theirs were derived by the section's own ~1% saturation
+    criterion. Use vorticity_note() for the label the panel must carry."""
+    return require_metrics('vorticity_norm').omega_star_vlim(horizon, member)
+
+
+def vorticity_note(horizon, member='FPC'):
+    """The scale statement a vorticity panel is required to display."""
+    return require_metrics('vorticity_note').omega_star_vlim_note(
+        horizon, member)
+
+
+def vorticity_saturation(field, horizon, *, mask, member='FPC'):
+    """The clipped fraction of the stated population, which section 3a
+    requires a panel to state rather than hide."""
+    M = require_metrics('vorticity_saturation')
+    return M.saturating_fraction(field, M.omega_star_vlim(horizon, member),
+                                 mask=mask)
+
+
+def display_array(F, chi=None, wrap_rows=None):
+    """THE array a field panel DRAWS.  Display only -- never a metric.
+
+    Sanaa's ruling of 2026-08-07, and the reason it is this and not a mask:
+
+      * the panel sets the field to **0** inside the coarse Brinkman
+        obstacle (`chi_obs > 0.5`) and blanks NOTHING else.  On `seismic`
+        centred at zero that is the neutral colour, so the body reads blank
+        against a seamless background and the sponge frame and upstream cut
+        are DRAWN.
+      * `np.nan` is what produced the white halo: `imshow` with
+        `interpolation='gaussian'` BLENDS NaN outward, so every masked
+        region grew a soft collar of undefined pixels and the traced
+        contour sat inside it.  0 interpolates; NaN cannot.  The
+        interpolation is kept -- with no NaN in the array there is nothing
+        for it to spread.
+      * `wrap_rows` is the member-specific periodic-image strip (cape's
+        rows 251-255 carry the Brinkman sheet at the body's base wrapped
+        through the seam, r.m.s. 2.633 against the sponge band's 0.0027).
+        FIELD PANELS ONLY.
+
+    THE DISPLAY MASK AND THE METRIC POPULATION ARE DIFFERENT OBJECTS, ON
+    PURPOSE.  Every number stays on its ruled population (CONVENTIONS 2);
+    this function exists only to build a picture, and the saturating
+    fraction beside it is deliberately measured on the RAW field over the
+    ruled population so that a reported number cannot drift with a display
+    rule.
+    """
+    out = np.array(F, dtype=float, copy=True)
+    if chi is not None:
+        out[np.asarray(chi, dtype=float) > 0.5] = 0.0
+    if wrap_rows is not None and len(np.atleast_1d(wrap_rows)):
+        out[np.asarray(wrap_rows, dtype=int), :] = 0.0
+    return out
+
+
+def show_vorticity(ax, om_star, horizon, *, mask, extent=None, member='FPC',
+                   interpolation=None, chi=None, wrap_rows=None):
+    """THE omega* panel (section 3a + 3b): fixed symmetric seismic scale,
+    zero-centred, origin='lower'.
+
+    Returns (im, saturating_fraction, note).  `mask` is keyword-only with
+    no default because the saturating fraction is a population statement
+    and is measured on the RAW field over that population.  `chi` switches
+    the panel to the ruled display rule (see `display_array`); without it
+    the legacy blanking is used, which is correct only where no chi_obs is
+    available."""
+    vlim = vorticity_norm(horizon, member)
+    F = np.asarray(om_star, dtype=float)
+    frac = vorticity_saturation(F, horizon, mask=mask, member=member)
+    if chi is None:
+        F = np.ma.masked_array(F, mask=~np.asarray(mask, dtype=bool))
+    else:
+        F = display_array(np.where(np.isfinite(F), F, 0.0), chi, wrap_rows)
+    im = show_field(ax, F, extent=extent, signed=True, vlim=vlim,
+                    interpolation=interpolation)
+    return im, frac, vorticity_note(horizon, member)
+
+
 def show_field(ax, F, extent=None, signed=True, vlim=None, cmap=None,
                robust_q=99.5, interpolation=None):
     """imshow with the project's field rules: signed -> 'seismic' centred on
     zero; magnitude -> sequential; aspect equal (never stretched);
-    interpolation 'gaussian' (H5)."""
+    interpolation 'gaussian' (H5).
+
+    `vlim=None` picks a robust per-panel range.  That is legitimate for a
+    Pi or error map and BANNED for vorticity (CONVENTIONS section 3a) --
+    vorticity goes through show_vorticity(), which supplies the ruled fixed
+    scale and the saturating fraction."""
     F = np.asarray(F, dtype=float)
     finite = F[np.isfinite(F)]
     if vlim is None:
@@ -1521,6 +2003,66 @@ def assert_mathtext_parses(fig, name=''):
                          + '; '.join(repr(b) for b in bad))
 
 
+# --------------------------------------------------------------------------
+# CONVENTIONS section 11 machine check -- signed quantities are never on a
+# log axis
+# --------------------------------------------------------------------------
+# "Spectra log-log. Transfers linear, or symlog with the threshold stated."
+# A log axis carrying negative data does not error: matplotlib silently
+# MASKS the negative points, so the backscatter lobe simply disappears and
+# the panel looks clean.  That is the failure this catches -- it inspects
+# the DATA on each axis, not the author's intention.
+_SIGNED_LOG_TOL = 1e-12
+
+
+def signed_on_log_violations(fig):
+    """[(axis, artist label, n_negative)] for every log-scaled axis whose
+    own plotted data carries negative values."""
+    out = []
+    for ax in fig.axes:
+        for which in ('x', 'y'):
+            if getattr(ax, f'get_{which}scale')() != 'log':
+                continue
+            for ln in ax.get_lines():
+                d = np.asarray(getattr(ln, f'get_{which}data')(),
+                               dtype=float)
+                d = d[np.isfinite(d)]
+                n = int((d < -_SIGNED_LOG_TOL).sum())
+                if n:
+                    out.append((which, ln.get_label() or '<unlabelled>', n))
+            for coll in ax.collections:
+                try:
+                    pts = np.asarray(coll.get_offsets(), dtype=float)
+                except Exception:                            # noqa: BLE001
+                    continue
+                if pts.ndim != 2 or pts.shape[1] != 2:
+                    continue
+                d = pts[:, 0 if which == 'x' else 1]
+                d = d[np.isfinite(d)]
+                n = int((d < -_SIGNED_LOG_TOL).sum())
+                if n:
+                    out.append((which, coll.get_label() or '<collection>', n))
+    return out
+
+
+def assert_no_signed_on_log(fig, name=''):
+    """CONVENTIONS section 11 gate, applied at save()."""
+    v = signed_on_log_violations(fig)
+    if not v:
+        return
+    msg = (f'CONVENTIONS section 11 violation in {name or "figure"}: signed '
+           f'data on a LOG axis -- matplotlib drops the negative points '
+           f'silently, so the sign structure (which IS the physics, L005) '
+           f'never reaches the reader. Use a linear axis, or symlog() with '
+           f'its stated linthresh.\n' + '\n'.join(
+               f'    {w}-axis, {lab!r}: {n} negative point(s)'
+               for w, lab, n in v))
+    if os.environ.get('PP_NOTATION', 'strict').lower() == 'report':
+        print('[s11] ' + msg)
+        return
+    raise ValueError(msg)
+
+
 def report_text_collisions(fig, name='', frac=0.30):
     """Machine check for the one defect a reader always notices: two pieces
     of text printed on top of each other. Reported, per figure, at save."""
@@ -1585,11 +2127,23 @@ def save(fig, outdir, name, mark='unverified', caption_text=None,
     _fold_exponent_into_labels(fig)
     _enforce_size_ladder(fig)
     _close_title_gap(fig)
+    # CONVENTIONS 1b (Sanaa ruling 2026-08-07) SUPERSEDES the amendment
+    # that had the population DRAWN. The canvas is math-only; the
+    # population moves to the sidecar/manifest, which already carry it
+    # through caption_text. The requirement did not weaken -- an
+    # UNRECORDED population is still a defect, and that is now asserted
+    # here instead of being satisfied by a strip of text under the axes.
+    drawn_pop = ''
+    if MATH_ONLY_CANVAS:
+        _strip_canvas_prose(fig)
+    else:
+        drawn_pop = draw_population_strip(fig, mark)
     _pending_notation_check.clear()
     assert_paper_notation(fig, name)
     assert_no_pi_overbar(fig, name)
     assert_no_banned_words(fig, name)
     assert_mathtext_parses(fig, name)
+    assert_no_signed_on_log(fig, name)
     report_text_collisions(fig, name)
     kind = mark_kind(mark)
     spec = MARKS.get(kind)

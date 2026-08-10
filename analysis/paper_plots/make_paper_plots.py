@@ -70,18 +70,28 @@ SUITE = [
     ('3.1 bullet 8  overfitting check', A.fig_A8),
     ('3.2 bullet 1  master statistics table', B.fig_B1),
     ('3.2 bullet 2  mean streamwise-velocity profiles', B.fig_B2),
+    ('3.2 bullet 2b mean streamwise-velocity, all stations on one axes',
+     B.fig_B2s),
     ('3.2 bullet 3  rms velocity fluctuation profiles', B.fig_B3),
+    ('3.2 bullet 3b velocity fluctuation, all stations on one axes',
+     B.fig_B3s),
     ('3.2 bullet 4  resolved Reynolds-stress profiles', B.fig_B4),
+    ('3.2 bullet 4b Reynolds stress, all stations on one axes', B.fig_B4s),
     ('3.2 bullet 5  1:1 scatter of time-averaged fields', B.fig_B5),
+    ('3.2 bullet 5b 1:1 scatter, single model, quantity on both axes',
+     B.fig_B5m),
     ('3.2 bullet 6  l1-error maps + integrated error', B.fig_B6),
     ('3.2 bullet 7  energy and enstrophy spectra', B.fig_B7),
     ('3.2 bullet 8  a-posteriori SGS-term consistency', B.fig_B8),
     ('3.2 bullet 9  instantaneous vorticity contours', B.fig_B9),
     ('3.2 bullet 10 grid-resolution study', B.fig_B10),
     ('3.2 bullet 11 stability / clipping / band report', B.fig_B11),
+    ('3.2 bullet 11b band enstrophy ratio, one panel per band',
+     B.fig_B11b),
     ('3.3 bullet 1  normalised L2(t) + twin overlay', C.fig_C1),
     ('3.3 bullet 2  single-probe time series', C.fig_C2),
     ('3.3 bullet 3  corr(t) full-band / banded / anomaly', C.fig_C3),
+    ('3.3 bullet 3b corr(t) full band, one axes, every model', C.fig_C3a),
     ('3.3 bullet 4  C_D(t), C_L(t), Strouhal', C.fig_C4),
     ('3.3 bullet 5  pre-registered expectation register', C.fig_C5),
     ('3.4 bullet 1  cost table', P.fig_D1),
@@ -100,14 +110,21 @@ def source_record(case, args):
     meta = dict(getattr(case, 'meta', {}) or {})
     run = Path(args.rarm) if args.rarm else None
     digests = {}
+
+    def _sha(p):
+        h = hashlib.sha256()
+        with open(p, 'rb') as fh:
+            for chunk in iter(lambda: fh.read(1 << 22), b''):
+                h.update(chunk)
+        return h.hexdigest()
+
     if run and run.is_dir():
         for p in sorted(run.iterdir()):
             if p.is_file() and p.stat().st_size < 2e9:
-                h = hashlib.sha256()
-                with open(p, 'rb') as fh:
-                    for chunk in iter(lambda: fh.read(1 << 22), b''):
-                        h.update(chunk)
-                digests[p.name] = h.hexdigest()
+                digests[p.name] = _sha(p)
+    if args.apriori_bundle:
+        b = Path(args.apriori_bundle)
+        digests[b.name] = _sha(b)
     t0 = meta.get('t0_stats')
     T = meta.get('T_shed')
     n = meta.get('n_stats')
@@ -115,23 +132,43 @@ def source_record(case, args):
     dt = meta.get('dt')
     t_end = (float(t0) + (float(n) - 1) * float(every) * float(dt)
              if None not in (t0, n, every, dt) else None)
+    tw = meta.get('t_window')
+    window = (f'{tw[0]} to {tw[1]}' if tw and len(tw) == 2
+              else (f'{t0} to {t_end}' if t_end is not None else ''))
     return {
-        'display_label': S.DISPLAY_LABEL,
+        # Record the single-model display name ONLY when a caller set one.
+        # Emitting the module default here made a figure set that never
+        # used the single-model slot look as though it carried that
+        # closure -- the same trap the slot itself now refuses (L014).
+        'display_label': (S.DISPLAY_LABEL if S._DISPLAY_LABEL_SET else None),
+        'model_labels': sorted({S.label_for(a)
+                                for a in getattr(case, 'arms', {})}),
         'member': S.member_of(case) or args.member,
         'source_directory': ((args.source_uri or '').rstrip('/').split('/')[-1]
-                             or (run.name if run else '')),
+                             or (run.name if run else '')
+                             or (Path(args.apriori_bundle).name
+                                 if args.apriori_bundle else '')),
         'source_uri': args.source_uri,
         'source_host_path': str(meta.get('member', '')),
-        'local_staged_path': str(run) if run else '',
+        'local_staged_path': str(run) if run else str(args.apriori_bundle
+                                                     or ''),
         'shedding_periods_averaged': meta.get('periods'),
         'shedding_periods_declared': meta.get('periods_declared'),
-        'time_window': (f'{t0} to {t_end}' if t_end is not None else ''),
+        'time_window': window,
         't_start_run': meta.get('t_start'),
         'T_shed': T, 'dt': dt, 'n_steps': meta.get('n_steps'),
         'n_stats_frames': n, 'stats_every': every,
         'coarse_grid': case.Nc, 'domain_L': case.L_dom,
         'recorder_version': meta.get('recorder_version'),
         'metric_version': meta.get('metric_version'),
+        # WHICH CLOSURE THE RUN ACTUALLY INJECTED (added 2026-08-07).
+        # The rig writes it as meta['sgs_mode']; runs produced before that
+        # field existed record null here, and null means UNRECORDED, never
+        # "the default" -- a figure set built on such a run has to have its
+        # arm established from the job that produced it and stated in the
+        # sidecar. Do not infer it from code_sha: that field carried the
+        # launcher's default string, which happened to be a mode name too.
+        'closure_arm_recorded': meta.get('sgs_mode'),
         'code_sha': meta.get('code_sha'),
         'source_code_hashes': meta.get('hashes'),
         'input_digests': json.dumps(digests, sort_keys=True),
@@ -176,7 +213,8 @@ def scrub_sidecars(out, exempt_fields=()):
 # path, sha or digest recorded for traceability, never descriptive language.
 EXEMPT_FIELDS = ('source_directory', 'source_uri', 'source_host_path',
                  'local_staged_path', 'code_sha', 'input_digests',
-                 'source_code_hashes', 'recorder_version')
+                 'source_code_hashes', 'recorder_version',
+                 'closure_arm_recorded')
 
 
 def main(argv=None):
@@ -195,6 +233,13 @@ def main(argv=None):
                          'joint_hist.npz, probes.npz, snapshots.npz, '
                          'forces.csv, meta.json). Renders the WHOLE suite '
                          'including A1/A2/A5/A6/B4/B9/B10/C2/D1.')
+    ap.add_argument('--apriori-bundle', default=None, metavar='BUNDLE_NPZ',
+                    help='a-priori bundle (ml_closure/nr_apriori_bundle.py '
+                         'output): the deployed checkpoint evaluated on '
+                         'HELD-OUT TRUTH frames against the training '
+                         "pipeline's own target. Renders the 3.1 battery "
+                         '(A1-A6). No rollout is involved -- a rollout arm '
+                         'cannot supply an a-priori comparison.')
     ap.add_argument('--rarm-grid', action='append', default=[],
                     metavar='RUN_DIR',
                     help='repeatable: additional coarse-resolution R-arm '
@@ -205,9 +250,17 @@ def main(argv=None):
     # H6: THE display label -- the single name under which this run's
     # closure appears in every title, legend, model-subplot label and table
     # row. Defined once (pp_style.DISPLAY_LABEL) and overridable here.
-    ap.add_argument('--display-label', default=S.DISPLAY_LABEL,
-                    help='name shown on the figures for this run\'s closure '
-                         f'(default: {S.DISPLAY_LABEL})')
+    # NO DEFAULT (2026-08-07). A default here is what let a run be captioned
+    # under a closure it did not inject: argparse filled the field, the style
+    # module accepted it, and nothing anywhere could tell "the caller said so"
+    # from "nobody said anything". A run that carries a single-model arm must
+    # now name it, or pp_style raises. Runs whose arms are the four named
+    # paper ones never touch this.
+    ap.add_argument('--display-label', default='',
+                    help="name shown on the figures for this run's closure "
+                         '(REQUIRED for a run carrying a single-model arm, '
+                         'e.g. --display-label "LES-SGS"; the four named '
+                         'paper arms do not need it)')
     # H1 (Sanaa 2026-08-06): EVERY script takes ANY ensemble member. The
     # member is a NAME carried onto the figures and into the manifest --
     # no code path branches on it, and none of the geometry, stations,
@@ -236,6 +289,17 @@ def main(argv=None):
                          'mean-statistics figures with the unfiltered fine '
                          'field beside the filtered one, each on its own '
                          'grid.')
+    ap.add_argument('--abcd', default=None, metavar='MEMBER',
+                    help='the three-arm constant-inflow comparison for one '
+                         'member (SMAG / LES / LES-CNN against the STORED '
+                         'fDNS), assembled by pp_abcd.load_abcd from the '
+                         'fDNS-scored accumulator bundles plus each run\'s '
+                         'own per-frame series. Renders the B/C/D battery; '
+                         'A1-A6 come from --apriori-bundle and are merged.')
+    ap.add_argument('--abcd-ref', default='smag',
+                    help='which arm supplies the drawn fDNS average for an '
+                         '--abcd case (the arms do not share a frame set; '
+                         'the divergence is measured and recorded)')
     ap.add_argument('--only', default='',
                     help='comma-separated figure codes to render (e.g. '
                          'B2,B3,B4); everything else is left out of the set')
@@ -247,16 +311,29 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     S.apply_style()
+    # The mock carries a synthetic single-model arm and is banner-marked as
+    # a fixture on every page, so naming it is not a provenance claim -- it
+    # gets a neutral name rather than a real closure's, and rather than the
+    # exception a real run now gets for staying silent.
+    if args.mock and not args.display_label:
+        args.display_label = 'closure (illustrative)'
     S.set_display_label(args.display_label)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
     if args.mock:
         case = D.make_mock_case(N=args.mock_n)
+    elif args.abcd:
+        import pp_abcd as AB3
+        case = AB3.load_abcd(args.abcd, ref=args.abcd_ref, label=args.label)
     elif args.dns_fdns:
         import pp_dnsfdns as DF
         case = DF.load_dns_fdns(args.dns_fdns, label=args.label,
                                 member=args.member)
+    elif args.apriori_bundle:
+        import pp_apbundle as AB
+        case = AB.load_apriori_bundle(args.apriori_bundle, label=args.label,
+                                      member=args.member)
     elif args.rarm:
         import pp_rarm as R
         case = R.load_rarm(args.rarm, label=args.label,
@@ -366,9 +443,11 @@ def main(argv=None):
         for symb, meaning, key in S.notation_table():
             f.write(f'| {symb} | {meaning} | `{key}` |\n')
         f.write(f'\nModel labels: fDNS (filtered DNS reference), '
-                f'LES (no model), Smagorinsky, LES-GPNN. A run carrying a '
+                f'LES (no model), SMAG, LES-CNN. A run carrying a '
                 f'single closure field is shown under one display label, '
-                f'set in pp_style.DISPLAY_LABEL (here: {S.DISPLAY_LABEL}); '
+                f'which the caller must name explicitly (here: '
+                f'{S.DISPLAY_LABEL if S._DISPLAY_LABEL_SET else "not used by "
+                                                                "this set"}); '
                 f'the run it came from is identified in SOURCE_RECORD.json '
                 f'and in the identifier columns of _manifest.csv.\n')
     with open(out / 'README_POPULATIONS.md', 'w', encoding='utf-8') as f:
