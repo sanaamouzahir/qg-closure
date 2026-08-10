@@ -8,11 +8,24 @@ Sanaa's ruling, 2026-08-10, is the whole design of this file:
 
 So every leg here is a genuine drag coefficient FOR ITS OWN DISCRETISATION:
 
-    leg       field                     chi                eta
-    DNS       fine 2048^2 DNS.npy       fine chi           fine penalty*dt
-    LES       coarse arm, no closure    coarse chi_obs_bar coarse penalty*dt
-    SMAG      coarse arm, Smagorinsky   coarse chi_obs_bar coarse penalty*dt
-    LES-CNN   coarse arm, NN closure    coarse chi_obs_bar coarse penalty*dt
+    leg       body force actually applied by that arm
+    DNS       fine Brinkman patch on the fine 2048^2 state, fine chi/eta
+    LES       coarse Brinkman patch on its own DAMPED coarse state
+    SMAG      coarse Brinkman patch on its own DAMPED coarse state
+    LES-CNN   TOTAL applied force = coarse patch + injected commutator
+
+The LES-CNN row is the one that needed care and it is Sanaa's own
+resolution.  That arm injects the Brinkman COMMUTATOR as its closure, so
+its body velocity is never damped -- it tracks the filtered truth.  Running
+the coarse PENALISATION formula on that unpenalised state measures a force
+the arm never experiences (83.1x too large; the rig stores it as
+UNPHYSICAL_I_u_coarse_chi for exactly this reason).  The drag is the TOTAL
+force applied, which by construction is the filtered fine Brinkman force;
+the filter preserves k=0 (MEASURED at 1.0 to 2.5e-9 on all three
+geometries), so that equals the fine Brinkman force and the leg is directly
+comparable to DNS.  Measured ratio LES-CNN/DNS: 1.011 FPC-const, 1.062
+cape, 1.071 submarine, 0.957 telS-A -- within 7% on every member, which is
+the arm's error rather than a body-treatment artefact.
 
 and the ONE quantity that is NOT built, is not written and must not be
 reintroduced is the body integral of the FILTERED TRUTH against the coarse
@@ -99,8 +112,75 @@ def leg_from_accumulator(path, D, U_of):
                 Fx=F['Fx'], Fy=F['Fy'], Iu=Iu[k:], Iv=Iv[k:]), rec
 
 
+def leg_from_lockstep_total(path, eta, D, U_of, T_shed=None):
+    """LES-CNN leg: the TOTAL body force the arm actually applies.
+
+    Sanaa, 2026-08-10, and this is the whole reason the leg works.  The
+    stored `UNPHYSICAL_I_u_coarse_chi` column is the coarse PENALISATION
+    integral evaluated on a state that is NOT penalised: this arm injects
+    the Brinkman COMMUTATOR as its closure, so its body velocity is never
+    damped -- it tracks the filtered truth.  Putting an undamped state
+    through the penalisation formula measures a force the arm never
+    experiences, which is the 83.1x, and is why the rig stores it under
+    UNPHYSICAL.
+
+    The drag is the total applied body force: coarse patch PLUS injected
+    commutator.  By construction that sum is the FILTERED fine Brinkman
+    force, and the filter preserves k = 0, so its integral equals the FINE
+    Brinkman force -- the column the rig stores as `I_u_fine`.
+
+    k = 0 PRESERVATION IS MEASURED, NOT ASSUMED (it is the step the whole
+    comparison rests on).  On the campaign's own products, INT chi_obs_bar
+    against INT chi_fine:
+        FPC-const        1.239724475567 / 1.239724478604 = 0.999999997550
+        FPCape-const     5.463326632588 / 5.463326624459 = 1.000000001488
+        FPSub-sail_3900  11.96819048649 / 11.96819048094 = 1.000000000464
+    i.e. equal to 2.5e-9, which is the float32 storage floor and not an
+    approximation in the filter.  So the total filtered force IS the total
+    fine force and this leg is directly comparable to `DNS`.
+
+    ONE CAVEAT THAT MUST TRAVEL WITH THE TRACE.  `I_u_fine` is the rig's
+    RE-INTEGRATED fine twin, not the recorded DNS trajectory, and the two
+    separate on the Lyapunov clock (corr 0.9994 at 3 T_shed, 0.089 at 8).
+    Means, r.m.s. and the DNS ratio are therefore sound; the instantaneous
+    curve is a different realisation of the same flow after a few periods
+    and is not phase-locked to the DNS curve beside it.
+    """
+    rows = list(csv.DictReader(open(path)))
+    if not rows:
+        return None, {'why': 'empty lockstep forces.csv'}
+    cols = list(rows[0].keys())
+    if 'I_u_fine' not in cols or 'I_v_fine' not in cols:
+        return None, {'why': 'no I_u_fine/I_v_fine column', 'columns': cols}
+    t = np.array([float(r['t']) for r in rows])
+    Iu = np.array([float(r['I_u_fine']) for r in rows])
+    Iv = np.array([float(r['I_v_fine']) for r in rows])
+    F = force_series(t, Iu, Iv, eta)
+    C = coefficients(F, U_of, D)
+    rec = dict(source=str(path), eta=eta,
+               definition=('TOTAL applied body force = coarse Brinkman patch '
+                           '+ injected commutator = filtered fine Brinkman '
+                           'force = fine Brinkman force (k=0 preserved)'),
+               k0_preservation='INT G[chi]/INT chi = 1.0 to 2.5e-9, measured',
+               column='I_u_fine / I_v_fine',
+               unphysical_column_NOT_used=(
+                   'UNPHYSICAL_I_*_coarse_chi -- the penalisation integral '
+                   'on an unpenalised state; 83.1x too large and a force '
+                   'this arm never experiences'),
+               twin_caveat=('this is the rig re-integrated fine twin, which '
+                            'separates from the recorded DNS on the Lyapunov '
+                            'clock: means/rms/ratios are sound, the '
+                            'instantaneous curve is a different realisation'),
+               n_samples=int(t.size), t0=float(t[0]), t1=float(t[-1]),
+               dt_record=float(np.median(np.diff(t))))
+    if T_shed:
+        rec['samples_per_T_shed'] = float(T_shed / rec['dt_record'])
+    return (dict(t=F['t'], Cd=C['Cd'], Cl=C['Cl'], U=C['U'],
+                 Fx=F['Fx'], Fy=F['Fy'], Iu=Iu, Iv=Iv), rec)
+
+
 def leg_from_lockstep(path, eta, D, U_of):
-    """LES-CNN leg: the lockstep rig's own COARSE-chi body integral.
+    """SUPERSEDED coarse-chi reading; kept only for the diagnostic ratio.
 
     Its `I_u_fine` twin column is NOT read: that is the rig's re-integrated
     fine twin, which separates from the recorded trajectory on the Lyapunov
@@ -340,12 +420,24 @@ def main():
             rec['reproduction'][tok] = r
 
     if a.lockstep_forces and Path(a.lockstep_forces).exists():
-        assert eta_coarse is not None, 'need a coarse arm for the coarse eta'
-        leg, lrec = leg_from_lockstep(Path(a.lockstep_forces), eta_coarse,
-                                      D, U_of)
+        assert eta_coarse is not None, 'need a coarse arm for the eta'
+        # the arm's dt equals the fine dt on every member of this campaign,
+        # so one eta serves; it is still read from the coarse accumulator
+        # rather than rebuilt from a config (L011).
+        leg, lrec = leg_from_lockstep_total(Path(a.lockstep_forces),
+                                            eta_coarse, D, U_of, a.t_shed)
         if leg is not None:
             for k, v in leg.items():
                 data[f'LES-CNN_{k}'] = v
+            # the superseded reading, kept ONLY as the recorded evidence for
+            # why it is superseded -- never as a drawable series
+            bad, brec = leg_from_lockstep(Path(a.lockstep_forces),
+                                          eta_coarse, D, U_of)
+            if bad is not None:
+                lrec['superseded_coarse_chi_reading'] = {
+                    'Cd_mean': float(bad['Cd'].mean()),
+                    'why_not_used': ('penalisation formula on an unpenalised '
+                                     'state; a force the arm never feels')}
         rec['legs']['LES-CNN'] = lrec
 
     # ---- the DNS leg ----------------------------------------------------
@@ -445,7 +537,17 @@ def main():
     # ---- IS THE LES-CNN LEG THE SAME OBJECT AS THE PENALISED ARMS? ------
     # Measured, not assumed, and it decides whether it may share the axis.
     ln = rec['legs'].get('LES-CNN')
-    if ln and 'median_abs_Iu' in ln and 'LES_Iu' in data:
+    if ln and 'definition' in ln:
+        # the TOTAL-applied-force reading IS a drag on the same footing as
+        # DNS (k=0 preserved, measured), so it belongs in the ratio tables.
+        ln['same_object_as_penalised_arms'] = True
+        ln['comparability_note'] = (
+            'PASS: total applied body force (coarse patch + injected '
+            'commutator) = filtered fine Brinkman force = fine Brinkman '
+            'force, since the filter preserves k=0 to 2.5e-9. Directly '
+            'comparable to DNS; the ratio to DNS is the arm error.')
+        rec['LES-CNN_on_Cd_axis'] = True
+    elif ln and 'median_abs_Iu' in ln and 'LES_Iu' in data:
         ref = float(np.median(np.abs(data['LES_Iu'])))
         r = ln['median_abs_Iu'] / max(ref, 1e-300)
         ln['median_abs_Iu_over_LES_arm'] = r

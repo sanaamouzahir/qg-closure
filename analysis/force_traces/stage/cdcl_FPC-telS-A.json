@@ -75,26 +75,30 @@
   },
   "LES-CNN": {
    "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-sgs-closure/ml_closure/fp_stage/telS_nn/forces.csv",
-   "coarse_chi_column": "UNPHYSICAL_I_u_coarse_chi",
    "eta": 0.00015625,
+   "definition": "TOTAL applied body force = coarse Brinkman patch + injected commutator = filtered fine Brinkman force = fine Brinkman force (k=0 preserved)",
+   "k0_preservation": "INT G[chi]/INT chi = 1.0 to 2.5e-9, measured",
+   "column": "I_u_fine / I_v_fine",
+   "unphysical_column_NOT_used": "UNPHYSICAL_I_*_coarse_chi -- the penalisation integral on an unpenalised state; 83.1x too large and a force this arm never experiences",
+   "twin_caveat": "this is the rig re-integrated fine twin, which separates from the recorded DNS on the Lyapunov clock: means/rms/ratios are sound, the instantaneous curve is a different realisation",
    "n_samples": 5631,
    "t0": 47.375125000000004,
    "t1": 117.750125,
    "dt_record": 0.012500000000002842,
-   "median_abs_Iu": 0.22593767945419194,
-   "rig_label_unphysical": true,
-   "chi": "coarse chi_obs_bar",
    "samples_per_T_shed": 225.2348410991895,
+   "superseded_coarse_chi_reading": {
+    "Cd_mean": 428.25460687552476,
+    "why_not_used": "penalisation formula on an unpenalised state; a force the arm never feels"
+   },
    "resolves_CL": true,
    "resolves_CD": true,
    "n_in_window": 5629,
-   "Cd_mean": 428.298351836843,
-   "Cd_rms_fluct": 247.11274620037298,
-   "Cl_mean": -31.63684517025205,
-   "Cl_rms_fluct": 115.64423971203426,
-   "median_abs_Iu_over_LES_arm": 121.54066574797089,
-   "same_object_as_penalised_arms": false,
-   "comparability_note": "BLOCKED: its coarse-chi body integral is 121.5x the penalised coarse arms'. This arm injects the Brinkman commutator as its closure rather than being penalised against chi_obs_bar, so its body integral tracks the FILTERED TRUTH -- the very object the 2026-08-10 ruling excludes. It is recorded and NOT drawn on the C_D axis; drawing it there would put three definitions under one name."
+   "Cd_mean": 1.7921750694621537,
+   "Cd_rms_fluct": 7.207974948026679,
+   "Cl_mean": -0.07232537467345494,
+   "Cl_rms_fluct": 1.4728390049993718,
+   "same_object_as_penalised_arms": true,
+   "comparability_note": "PASS: total applied body force (coarse patch + injected commutator) = filtered fine Brinkman force = fine Brinkman force, since the filter preserves k=0 to 2.5e-9. Directly comparable to DNS; the ratio to DNS is the arm error."
   },
   "DNS": {
    "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPC-telS-A/scalars.npz",
@@ -209,18 +213,18 @@
  ],
  "common_window_periods": 25.983990627015515,
  "population": "every scalar below is on the COMMON WINDOW [44.5813, 117.7375] -- the intersection of the coarse arms' rollout windows; the DNS record is longer and is restricted to it",
- "LES-CNN_on_Cd_axis": false,
+ "LES-CNN_on_Cd_axis": true,
  "Cd_mean_over_DNS": {
   "LES": 1.2933624597606803,
   "SMAG": 1.2706948209630222,
+  "LES-CNN": 0.9550227229047583,
   "DNS": 1.0
  },
  "Cd_mean_over_coarse_houli_LES": {
   "LES": 1.0,
   "SMAG": 0.9824738698524986,
+  "LES-CNN": 0.7384030019562131,
   "DNS": 0.773178463974466
  },
- "ratios_excluded": {
-  "LES-CNN": "BLOCKED: its coarse-chi body integral is 121.5x the penalised coarse arms'. This arm injects the Brinkman commutator as its closure rather than being penalised against chi_obs_bar, so its body integral tracks the FILTERED TRUTH -- the very object the 2026-08-10 ruling excludes. It is recorded and NOT drawn on the C_D axis; drawing it there would put three definitions under one name."
- }
+ "ratios_excluded": {}
 }
