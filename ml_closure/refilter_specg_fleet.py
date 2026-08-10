@@ -91,11 +91,33 @@ def main():
     L = float(gp['Lx'])
     Nyc, Nxc = Ny // 8, Nx // 8
 
-    # frame/time alignment: trailing final-state frame (writer-verified,
-    # qg.py solution[:,-1]=state.out()) + in-loop grid assert
-    if T_om == len(times) + 1:
+    # frame/time alignment: the writer appends the final state
+    # (qg.py solution[:,-1]=state.out()).  When T/save_dt lands on an EXACT
+    # integer the buffer is preallocated one slot longer than the in-loop
+    # saves that actually fire, and the final state is written into BOTH
+    # remaining slots -- so such a member carries TWO trailing copies.
+    #   FPSub-sail_6000: 310/0.45 = 688.9 -> 689 frames, 688 times (1 tail)
+    #   FPCape-const_short: 220.5/0.45 = 490 exact -> 491 frames, 489 times
+    #     (2 tails; the run stopped at 220.4988 so the 490th save at 220.5
+    #      never fired).
+    # Measured before this branch was widened (SGE job 1847130): on BOTH
+    # members frames[0:len(times)] reproduce the in-loop scalar enstrophy at
+    # times[k] with rel_rms 0.0 / corr 1.0, while shift +-1 gives rel_rms
+    # 0.061 (sub) / 0.070 (cape) -- the retained prefix is aligned, and no
+    # frame is zero or non-finite.  The discarded tail is asserted to be
+    # final-state material, never in-loop data.
+    n_extra = T_om - len(times)
+    if 0 < n_extra <= 2:
+        tail = om_all[:, len(times):]
+        assert np.all(np.isfinite(tail)), \
+            f"{member}: trailing frame(s) not finite -- refusing to drop"
+        for j in range(1, n_extra):
+            assert np.array_equal(tail[:, j], tail[:, 0]), (
+                f"{member}: trailing frame {j} is not a duplicate of the "
+                f"first trailing frame -- that is in-loop data, not a "
+                f"repeated final state; refusing to drop it")
         om_all = om_all[:, :len(times)]
-        T_om -= 1
+        T_om = len(times)
     assert T_om == len(times), f"{member}: frames {T_om} != times {len(times)}"
     save_dt = float(params['time']['save_rate']) * dt
     t_expect = np.arange(1, len(times) + 1, dtype=np.float64) * save_dt

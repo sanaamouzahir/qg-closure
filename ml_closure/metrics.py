@@ -953,7 +953,15 @@ def assert_physical_k(k, L_dom, where='', tol=1e-6):
 D_FROM_CHI = {'FPC': 1.24840877940353,
               'FPCape': 2.6471,
               'FPSub-sail_3900': 3.9197,
-              'FPSub_3900': 3.8439}
+              'FPSub_3900': 3.8439,
+              # New-geometry / new-Re members (Sanaa approved 2026-08-07).
+              # FPSub-sail_6000 is the SAME body as the 3900 member -- only
+              # nu changes -- so it shares its measured D exactly.
+              'FPSub-sail_6000': 3.9197,
+              # FPCape-const_short is the area-preserving short/fat cape;
+              # D measured on its own coarse chi from the preflight run
+              # (PREFLIGHT_newcases/FPCape-const_short), NOT inherited.
+              'FPCape-const_short': 2.6609876581600522}
 D_NOMINAL_BANNED = 1.256637061435918      # L/20; NOT the obstacle diameter
 
 
@@ -962,9 +970,17 @@ def D_of_member(member):
 
     Raises rather than falling back on the nominal L/20: the two differ by
     0.65% on FPC, which is 1.3% in Pi* -- small, silent, and enough to
-    make two figures disagree for no visible reason."""
+    make two figures disagree for no visible reason.
+
+    LONGEST KEY WINS (fix 2026-08-07, Sanaa approved).  The previous
+    hand-ordered tuple put 'FPCape' before 'FPC' but had no slot for a
+    per-member key, so 'FPCape-const_short' silently matched the FAMILY
+    'FPCape' and got 2.6471 instead of its own 2.6610 -- a wrong D served
+    under a correct-looking lookup (L010).  Sorting the keys by descending
+    length makes any member-specific key beat its family by construction,
+    so adding a member can no longer be defeated by the ordering."""
     m = str(member or '')
-    for fam in ('FPSub-sail_3900', 'FPSub_3900', 'FPCape', 'FPC'):
+    for fam in sorted(D_FROM_CHI, key=len, reverse=True):
         if m.startswith(fam):
             return D_FROM_CHI[fam]
     raise KeyError(

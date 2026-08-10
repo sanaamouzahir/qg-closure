@@ -35,6 +35,17 @@
       "_note": "progress.csv only -- this payload writes no scalars.csv, so E/Z are absent and the X2 S-signature is STRUCTURALLY UNAVAILABLE here. X1 (non-finite in any metric column), X3 and X4 are active. Recommendation for the next generation of this payload: emit scalars.csv with Z_spec_fullframe/E_spec_fullframe exactly as nr_ref_run.py does, which turns X2 on for every arm at zero cost."
     },
     {
+      "name": "sub6LESCNN_FPSub-sail_6000_NR_SGSBRINK_32P",
+      "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPSub-sail_6000/NR_SGSBRINK_32P",
+      "job_name": "sub6LESCNN",
+      "scheduler": "sge",
+      "grid": "coarse",
+      "nx": 256,
+      "target_steps": 2389174,
+      "stall_min": 25,
+      "_note": "LES-CNN (NR_SGS=sgs_brink) lockstep arm, fine 2048^2 twin + coarse 256^2, on mseas ibgpu.q rather than ORCD (Sanaa ruling 2026-08-09: 32 periods = 2,389,174 steps ~ 14 h at ORCD's measured 0.0181 s/step, against a 6:00:00 mit_normal_gpu cap and no restart path in nr_perfect_run.py; ibgpu.q h_rt = INFINITY). Window is taken from the two completed coarse arms, not re-derived: t_start 5.850000, T_bar_shed 9.332711219385121, 32 periods, t_end 304.4967590203239. progress.csv only -- this payload writes no scalars.csv, so E and Z are absent and the X2 S-signature is STRUCTURALLY UNAVAILABLE; X1 (non-finite in any metric column), X3 stall and X4 are active, and run_watch states the X2 gap in status.md itself."
+    },
+    {
       "name": "pfdev_capeshort",
       "run_dir": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/PREFLIGHT_newcases/FPCape-const_short_dev",
       "job_name": "pfdev_capeshort",

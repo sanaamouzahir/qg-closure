@@ -249,22 +249,54 @@ def evaluate(member):
     # ---- G4 stability, on the ARM's grid, with a MEASURED |U|max ------- #
     ub, vb = z['ubar'][0], z['vbar'][0]
     Us = np.asarray(z['U_snap']).ravel() if 'U_snap' in z.files else None
+
+    # --- velocity convention: TOTAL or ROTATIONAL? ---------------------- #
+    # The product's `ubar` is the TOTAL velocity -- the free stream is
+    # ALREADY in it (measured: mean(ubar) = 2.000000 exactly on
+    # FPSub-sail_6000, whose inlet is U = 2.0).  Adding Ui on top
+    # double-counts it: this reported |U|max = 7.829 on the COARSE field
+    # where the FINE field measures 6.634, and a filtered field cannot
+    # exceed its source.  That contradiction is what exposed it.  The error
+    # is conservative (S over-estimated, gates only ever stricter), so the
+    # records already published with it stand.
+    # Rotational-vs-total is a REPEAT class (CONVENTIONS 3's `+1`), so per
+    # universal invariant 4 it carries a runtime check, not a comment.
+    _step = max(1, (len(t) - i0) // 8)
+    _u_mean = float(np.asarray(ub[i0::_step], np.float64).mean())
+    _U_ref = float(np.mean(U_tab))
+    _tol = 0.05 * max(abs(_U_ref), 1e-12)
+    _is_total = abs(_u_mean - _U_ref) < _tol
+    _is_rot = abs(_u_mean) < _tol
+    assert _is_total or _is_rot, (
+        'ubar window-mean %.6g matches NEITHER the total-velocity '
+        'convention (free stream %.6g already included) NOR the '
+        'rotational one (~0); refusing to guess whether to add the free '
+        'stream' % (_u_mean, _U_ref))
+
     umax = 0.0
     for i in range(i0, len(t)):
         u = np.asarray(ub[i], np.float64)
         v = np.asarray(vb[i], np.float64)
         Ui = (float(Us[i]) if Us is not None
               else float(np.interp(t[i], t_tab, U_tab)))
-        sp = np.sqrt((u + Ui) ** 2 + v ** 2)
+        sp = (np.sqrt(u ** 2 + v ** 2) if _is_total
+              else np.sqrt((u + Ui) ** 2 + v ** 2))
         umax = max(umax, float(sp[valid].max()))
     S, k_cut = s_number(N_coarse, umax, dt, nu)
     S_in, _ = s_number(N_coarse, float(U_tab.max()), dt, nu)
     rec.update(U_max_measured=umax, k_cut_coarse=k_cut,
                S_coarse_measured=S, S_coarse_inflow=S_in,
                S_margin=float(S_MAX / S) if S > 0 else None,
+               ubar_convention=('total' if _is_total else 'rotational'),
+               ubar_window_mean=_u_mean,
                S_note=('|U|max measured over the rollout window on the '
                        'valid population (the survey-calibrated '
-                       'convention); coarse 256^2 grid, member dt and nu'))
+                       'convention); coarse 256^2 grid, member dt and nu; '
+                       'ubar treated as %s velocity (window mean %.6g vs '
+                       'free stream %.6g)'
+                       % ('TOTAL -- free stream NOT re-added' if _is_total
+                          else 'ROTATIONAL -- free stream added',
+                          _u_mean, _U_ref)))
     if not np.isfinite(S) or S >= S_MAX:                    # L016 finiteness
         rec.update(gate='G4', ok=False,
                    why='S=%.4g >= %.2f -- AB2 imaginary-axis unstable, '
