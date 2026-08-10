@@ -66,8 +66,19 @@ import arm_palette as P                                         # noqa: E402
 # ONE definition of the statistics window, shared with the extractor.  It
 # used to be written here as well as there, and the two copies disagreed
 # about whether the LES-CNN leg bounds it; see nr_force_window's docstring.
-from nr_force_window import (settle_window, leg_stats,          # noqa: E402
-                             block_jackknife_ratio_se, WINDOW_RULE)
+from nr_force_window import (settle_window, settled_window,     # noqa: E402
+                             leg_stats, block_jackknife_ratio_se,
+                             WINDOW_RULE, SETTLED_WINDOW_RULE)
+
+# TWO VIEWS OF THE SAME RECORD (Sanaa, 2026-08-10).  `full` is the delivered
+# figure and is UNCHANGED -- same span, same window, same numbers.  `settled`
+# starts the canvas at the measured end of the restart wash-out and computes
+# its statistics there, so a persistent offset from DNS can be read without
+# the startup over-shoot in the frame.  The settlement time is per member and
+# per leg, from nr_force_window.settled_window; nothing here re-derives it.
+VIEWS = ('full', 'settled')
+PREFIX = {'full': ('F1', 'F2', 'figure_record.json'),
+          'settled': ('F3', 'F4', 'figure_record_post_settlement.json')}
 
 # draw order: reference first so the arms sit on top of it
 ORDER = ('DNS', 'LES', 'SMAG', 'LES-CNN')
@@ -175,7 +186,20 @@ def _span(legs):
     return min(a for a, _b in arms), max(b for _a, b in arms)
 
 
-def _draw(ax_cd, ax_cl, legs, Ts, t0, t1):
+def _settled_span(legs, data, Ts):
+    """(t0, t1) drawn by the `settled` view: the wash-out is off the canvas.
+
+    The right edge is the `full` view's, so the two figures end at the same
+    instant and only differ in where they begin.  The left edge is the
+    measured settlement time, which is the same instant the settled-view
+    statistics start at -- one number, not two.
+    """
+    _f0, f1 = _span(legs)
+    w0, _w1, detail = settled_window(data, Ts)
+    return float(w0), float(f1), detail
+
+
+def _draw(ax_cd, ax_cl, legs, Ts, t0, t1, settle_pad=None):
     for tok, t, Cd, Cl in legs:
         m = (t >= t0) & (t <= t1)
         if m.sum() < 2:
@@ -196,12 +220,12 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1):
         ax.set_xlim(0.0, (t1 - t0) / Ts)
     ax_cl.axhline(0.0, color='#888888', lw=0.8, zorder=0)
     rc = {'Cd': {}, 'Cl': {}}
-    _yscale(ax_cd, legs, 2, Ts, t0, t1, rc['Cd'])
-    _yscale(ax_cl, legs, 3, Ts, t0, t1, rc['Cl'])
+    _yscale(ax_cd, legs, 2, Ts, t0, t1, rc['Cd'], settle_pad)
+    _yscale(ax_cl, legs, 3, Ts, t0, t1, rc['Cl'], settle_pad)
     return rc
 
 
-def _yscale(ax, legs, which, Ts, t0, t1, record=None):
+def _yscale(ax, legs, which, Ts, t0, t1, record=None, settle_pad=None):
     """Y limits set by the SETTLED record, with the restart transient left
     visible and allowed to run off the top.
 
@@ -223,14 +247,24 @@ def _yscale(ax, legs, which, Ts, t0, t1, record=None):
     count of samples left off-scale is taken over EVERY DRAWN sample, not
     just the ones that set the limits, so the transient is reported rather
     than quietly clipped.
+
+    `settle_pad` is that per-leg allowance and defaults to 1 T_shed.  The `settled`
+    view passes 0: its canvas BEGINS at the measured settlement time, so
+    there is no transient left inside the frame to protect the scale from,
+    and a second allowance there would throw away a shedding period of
+    settled signal per leg for nothing.  The percentile limits stay -- they
+    are there for FPC-telS-A's inflow-switch impulses, which are a property
+    of the member and are present at every time, not of the restart.
     """
+    # NB: `pad` further down is the axis margin, a different quantity.
+    settle_pad = Ts if settle_pad is None else settle_pad
     vals, drawn = [], []
     for _tok, t, Cd, Cl in legs:
         y = Cd if which == 2 else Cl
         d = (t >= t0) & (t <= t1)
         if d.sum() >= 2:
             drawn.append(y[d])
-        m = (t >= max(t[0], t0) + Ts) & (t <= t1)
+        m = (t >= max(t[0], t0) + settle_pad) & (t <= t1)
         if m.sum() >= 2:
             vals.append(y[m])
     if not vals:
@@ -246,32 +280,43 @@ def _yscale(ax, legs, which, Ts, t0, t1, record=None):
     if record is not None:
         record.update(y_limits=[float(lo), float(hi)],
                       y_limits_from=('percentiles %g-%g over each leg from '
-                                     'its OWN start + 1 T_shed' % (PCT_LO,
-                                                                   PCT_HI)),
+                                     'its OWN start + %g T_shed'
+                                     % (PCT_LO, PCT_HI,
+                                        settle_pad / Ts if Ts else 0)),
                       n_samples_off_scale=int(((alld < lo)
                                                | (alld > hi)).sum()),
                       n_samples_drawn=int(alld.size),
                       data_absmax=float(np.abs(alld).max()))
 
 
-def member_figure(member, stage, out):
+def member_figure(member, stage, out, view='full'):
     z, rec = load(member, stage)
     legs = _legs(z, rec)
     assert legs, '%s: no legs' % member
     Ts = float(rec['T_shed'])
-    t0, t1 = _span(legs)                      # DRAWN: union of the arms
+    data = {k: np.asarray(z[k]) for k in z.files}
+    if view == 'settled':
+        t0, t1, settle = _settled_span(legs, data, Ts)
+        w0, w1 = t0, min(t1, settled_window(data, Ts)[1])
+        pad = 0.0
+    else:
+        settle = None
+        t0, t1 = _span(legs)                  # DRAWN: union of the arms
+        w0, w1 = settle_window(data, Ts)
+        pad = None
     fig, ax = plt.subplots(2, 1, figsize=(11.0, 6.4), sharex=True)
-    axis_rec = _draw(ax[0], ax[1], legs, Ts, t0, t1)
+    axis_rec = _draw(ax[0], ax[1], legs, Ts, t0, t1, pad)
     ax[0].legend(fontsize=9, ncol=len(legs), frameon=False)
     fig.tight_layout()
-    p = os.path.join(out, 'F1_CdCl_%s.png' % member)
+    p = os.path.join(out, '%s_CdCl_%s.png' % (PREFIX[view][0], member))
     fig.savefig(p, dpi=170)
     plt.close(fig)
 
-    # STATISTICS: a different, narrower population from the drawn one, and
-    # the record carries both so nobody has to assume they are the same.
-    data = {k: np.asarray(z[k]) for k in z.files}
-    w0, w1 = settle_window(data, Ts)
+    # STATISTICS: in the `full` view a different, narrower population from
+    # the drawn one, and the record carries both so nobody has to assume they
+    # are the same.  In the `settled` view the two coincide BY CONSTRUCTION --
+    # the canvas starts where the numbers start -- which is the whole point of
+    # that view and is asserted rather than described.
     rows = {}
     for tok, t, Cd, Cl in legs:
         m = (t >= w0) & (t <= w1)
@@ -294,20 +339,32 @@ def member_figure(member, stage, out):
                 se = block_jackknife_ratio_se(data, tok, 'DNS', w0, w1, Ts)
                 if se is not None:
                     rows[tok]['Cd_mean_over_DNS_jackknife_se'] = se
-    return {'member': member, 'png': p, 'T_shed': Ts,
-            'drawn_span': [t0, t1], 'drawn_span_periods': (t1 - t0) / Ts,
-            'drawn_span_rule': ('UNION of the arms records -- every arm is '
-                                'drawn over its full record and nothing is '
-                                'trimmed to another leg; DNS alone is '
-                                'clipped to this span (its record_extent '
-                                'below is the full one)'),
-            'stats_window': [w0, w1], 'stats_window_periods': (w1 - w0) / Ts,
-            'stats_window_rule': WINDOW_RULE,
-            'curves_span_more_than_the_numbers': True,
-            'axes': axis_rec, 'legs': rows}
+    if view == 'settled':
+        assert abs(t0 - w0) < 1e-9, 'settled view: canvas and window differ'
+    out_rec = {
+        'member': member, 'png': p, 'T_shed': Ts, 'view': view,
+        'drawn_span': [t0, t1], 'drawn_span_periods': (t1 - t0) / Ts,
+        'drawn_span_rule': (
+            ('UNION of the arms records -- every arm is drawn over its full '
+             'record and nothing is trimmed to another leg; DNS alone is '
+             'clipped to this span (its record_extent below is the full one)')
+            if view == 'full' else
+            ('starts at the MEASURED settlement time (see settlement below) '
+             'and ends where the full-record figure ends; every leg is drawn '
+             'over whatever part of its own record falls inside')),
+        'stats_window': [w0, w1], 'stats_window_periods': (w1 - w0) / Ts,
+        'stats_window_rule': (WINDOW_RULE if view == 'full'
+                              else SETTLED_WINDOW_RULE),
+        'curves_span_more_than_the_numbers': view == 'full',
+        'axes': axis_rec, 'legs': rows}
+    if settle is not None:
+        out_rec['settlement'] = settle
+        out_rec['settlement_time_periods_past_published_w0'] = (
+            settle['periods_dropped_vs_published'])
+    return out_rec
 
 
-def panel_figure(members, stage, out, which='Cd'):
+def panel_figure(members, stage, out, which='Cd', view='full'):
     """All six members, one quantity, 3x2."""
     n = max(1, len(members))
     nrow = int(np.ceil(n / 2.0))
@@ -325,7 +382,11 @@ def panel_figure(members, stage, out, which='Cd'):
             continue
         legs = _legs(z, rec)
         Ts = float(rec['T_shed'])
-        t0, t1 = _span(legs)
+        if view == 'settled':
+            t0, t1, _d = _settled_span(
+                legs, {k: np.asarray(z[k]) for k in z.files}, Ts)
+        else:
+            t0, t1 = _span(legs)
         for tok, t, Cd, Cl in legs:
             m = (t >= t0) & (t <= t1)
             if m.sum() < 2:
@@ -343,12 +404,13 @@ def panel_figure(members, stage, out, which='Cd'):
         b.set_xlabel(r'$(t-t_0)/T_{s}$')
         if which == 'Cl':
             b.axhline(0.0, color='#888888', lw=0.8, zorder=0)
-        _yscale(b, legs, 2 if which == 'Cd' else 3, Ts, t0, t1)
+        _yscale(b, legs, 2 if which == 'Cd' else 3, Ts, t0, t1, None,
+                0.0 if view == 'settled' else None)
     fig.legend([handles[k] for k in ORDER if k in handles],
                [k for k in ORDER if k in handles],
                loc='upper center', ncol=4, frameon=False, fontsize=10)
     fig.tight_layout(rect=(0, 0, 1, 0.965))
-    p = os.path.join(out, 'F2_%s_all_members.png' % which)
+    p = os.path.join(out, '%s_%s_all_members.png' % (PREFIX[view][1], which))
     fig.savefig(p, dpi=170)
     plt.close(fig)
     return p
@@ -360,22 +422,25 @@ def main():
     ap.add_argument('--stage', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--member', nargs='*', default=list(MEMBERS))
+    ap.add_argument('--view', default='full', choices=list(VIEWS),
+                    help='full = the delivered figures, unchanged; settled = '
+                         'the same record after the measured wash-out')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    rec = {'members': [], 'panels': {}}
+    rec = {'members': [], 'panels': {}, 'view': a.view}
     have = []
     for m in a.member:
         if not os.path.exists(os.path.join(a.stage, 'cdcl_%s.npz' % m)):
             rec['members'].append({'member': m, 'drawn': False,
                                    'why': 'no cdcl_%s.npz in stage' % m})
             continue
-        rec['members'].append(member_figure(m, a.stage, a.out))
+        rec['members'].append(member_figure(m, a.stage, a.out, a.view))
         have.append(m)
     for w in ('Cd', 'Cl'):
-        rec['panels'][w] = panel_figure(have, a.stage, a.out, w)
+        rec['panels'][w] = panel_figure(have, a.stage, a.out, w, a.view)
     # the record ships WITH the figures -- a delivered png whose window and
     # populations live only in a console log is a png nobody can check
-    with open(os.path.join(a.out, 'figure_record.json'), 'w') as fh:
+    with open(os.path.join(a.out, PREFIX[a.view][2]), 'w') as fh:
         json.dump(rec, fh, indent=1, default=float)
     print(json.dumps(rec, indent=1, default=float))
 

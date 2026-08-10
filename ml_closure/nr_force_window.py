@@ -90,6 +90,146 @@ def settle_window(data, t_shed, toks=LEG_ORDER):
     return w0, w1
 
 
+# ---------------------------------------------------------------------------
+# POST-SETTLEMENT WINDOW (Sanaa, 2026-08-10): the same statistics, with the
+# wash-out excluded by a criterion MEASURED PER MEMBER instead of the flat
+# 1 T_shed allowance above.
+#
+# It lives HERE, beside the rule it refines, for the reason this module
+# exists at all: two consumers, one definition (L009).  `settle_window` is
+# untouched -- the published full-record numbers keep the window they were
+# computed on -- and `settled_window` returns a window that is never EARLIER
+# than it, so the standing exclusion (no statistic within 1 T_shed of a
+# penalised restart) survives as a floor rather than being replaced.
+#
+# THE INSTRUMENT.  Consecutive non-overlapping ONE-SHEDDING-PERIOD block
+# means of C_D from a leg's own record start.  One period is the right block
+# because it removes the shedding oscillation exactly, and it is the same
+# block the jackknife already uses, so the criterion and its error bar are
+# on one scale.  The leg's settled asymptote A is the mean of the blocks in
+# the second half of its own record.
+#
+# THE TEST is ONE-SIDED.  A restart from the filtered truth leaves EXTRA
+# fluid momentum inside the body, so the wash-out is an over-shoot: measured
+# leading-block excess +27% to +39% on the four legs that show one, and no
+# leg anywhere shows a leading DEFICIT that then decays.  A two-sided test
+# would trim ordinary chaotic wander off the front of every window.
+#
+# THE TOLERANCE is 10% and it is not a free parameter: the one-period block
+# jackknife puts the sampling error of these C_D ratios at 2.3-6.2% (10% on
+# FPC-telS-A), so 10% is about twice the error bar on the very numbers the
+# window is being cut for.  A tighter tolerance would trim on differences
+# this campaign cannot measure.  Only the LEADING UNBROKEN RUN of offending
+# blocks is dropped: a block that exceeds the band after the record has once
+# come inside it is chaotic wander, not wash-out, and re-cutting there would
+# be selecting the window on the statistic.
+#
+# WHICH LEGS ARE TESTED, and the reason is measured rather than assumed
+# (L014).  DNS, LES and SMAG: LES and SMAG restart penalised from the
+# filtered truth, and the DNS leg starts impulsively from rest at its own
+# t = 0, which matters only for the two OOD members whose arms restart 0.6
+# and 1.6 T_shed into the DNS record.  The LES-CNN leg is TESTED BY THE SAME
+# RULE and shows no leading excess: its first block sits at 1.00, 0.98, 1.00
+# of DNS on the three constant-inflow members carrying it.  On FPC-telS-A its
+# first block is high, and that is an INFLOW-SWITCH IMPULSE, not a wash-out --
+# the DNS leg spikes to |C_D| ~ 1.4e3 inside the same block.  Those impulses
+# are physics of that member and are kept, so LES-CNN is excluded from the
+# cut and its verdict is recorded instead of acted on.
+SETTLE_TOL = 0.10
+WASHOUT_LEGS = ('DNS', 'LES', 'SMAG')
+
+SETTLED_WINDOW_RULE = (
+    'the window of settle_window (intersection of every leg, advanced '
+    '%g T_shed past each penalised restart), advanced further to the end of '
+    'the leading unbroken run of one-T_shed C_D block means exceeding that '
+    "leg's own settled asymptote by more than %g%%, over legs %s; one-sided "
+    '(the wash-out is an over-shoot); LES-CNN tested and not cut (no leading '
+    'excess -- see module docstring)'
+    % (SETTLE_PERIODS, 100 * SETTLE_TOL, '/'.join(WASHOUT_LEGS)))
+
+
+def period_blocks(t, y, t_shed, t_from=None):
+    """(start times, block means) of consecutive non-overlapping T_shed blocks.
+
+    A block is kept only if it holds more than 3 samples, so a leg recorded at
+    the field cadence cannot contribute a one-sample "mean".
+    """
+    t = np.asarray(t, float)
+    y = np.asarray(y, float)
+    x = float(t[0] if t_from is None else t_from)
+    starts, means = [], []
+    while x + t_shed <= t[-1]:
+        m = (t >= x) & (t < x + t_shed)
+        if m.sum() > 3:
+            starts.append(x)
+            means.append(float(y[m].mean()))
+        x += t_shed
+    return np.asarray(starts, float), np.asarray(means, float)
+
+
+def leg_washout_end(t, Cd, t_shed, tol=SETTLE_TOL):
+    """When this leg's start transient has washed out.  See the block above.
+
+    Returns the settlement TIME plus every number the verdict rests on, so a
+    reader can re-derive it: the asymptote, the block scatter, the leading
+    block excesses, and how many blocks were dropped.
+    """
+    t = np.asarray(t, float)
+    out = {'tol': tol, 't_start': float(t[0]), 't_settle': float(t[0]),
+           'n_blocks_dropped': 0}
+    if not t_shed:
+        out['why'] = 'no T_shed'
+        return out
+    starts, mu = period_blocks(t, Cd, t_shed)
+    if mu.size < 4:
+        out['why'] = 'fewer than 4 whole shedding periods -- not tested'
+        return out
+    late = mu[mu.size // 2:]
+    A = float(late.mean())
+    out['A_late'] = A
+    out['block_sigma_late'] = float(late.std(ddof=1))
+    out['n_blocks'] = int(mu.size)
+    if A == 0:
+        out['why'] = 'zero asymptote'
+        return out
+    exc = mu / A - 1.0
+    out['lead_block_excess'] = [float(v) for v in exc[:4]]
+    n = 0
+    while n < exc.size and exc[n] > tol:
+        n += 1
+    if n >= exc.size // 2:            # never let the test eat the record
+        out['why'] = 'leading run reached half the record -- not cut'
+        return out
+    out['n_blocks_dropped'] = int(n)
+    out['t_settle'] = float(starts[0] + n * t_shed)
+    return out
+
+
+def settled_window(data, t_shed, toks=LEG_ORDER, tol=SETTLE_TOL):
+    """(t0, t1, detail) of the POST-SETTLEMENT statistics window.
+
+    Never earlier than `settle_window`: the standing 1 T_shed exclusion is a
+    floor, and on the members where it already covers the wash-out this
+    returns exactly the published window, which is the finding rather than a
+    no-op.
+    """
+    w0, w1 = settle_window(data, t_shed, toks)
+    detail = {'from_settle_window': [w0, w1], 'rule': SETTLED_WINDOW_RULE,
+              'legs': {}}
+    for tok in toks:
+        if f'{tok}_t' not in data or f'{tok}_Cd' not in data:
+            continue
+        d = leg_washout_end(data[f'{tok}_t'], data[f'{tok}_Cd'], t_shed, tol)
+        d['cuts_the_window'] = tok in WASHOUT_LEGS
+        detail['legs'][tok] = d
+        if tok in WASHOUT_LEGS:
+            w0 = max(w0, d['t_settle'])
+    detail['t_settle'] = w0
+    detail['periods_dropped_vs_published'] = (
+        (w0 - detail['from_settle_window'][0]) / t_shed) if t_shed else None
+    return w0, w1, detail
+
+
 def leg_stats(t, Cd, Cl, w0, w1):
     """Per-leg record extent, contribution to the window, and the means.
 

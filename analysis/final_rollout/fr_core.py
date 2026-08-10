@@ -503,6 +503,20 @@ def _subbody_rec(member, m_train):
 # --------------------------------------------- wall band (Sanaa 2026-08-10)
 # COSMETIC CONTAINMENT OF A KNOWN ARM DEFECT.  NOT A FIX.
 #
+# TREATMENT CHANGED 2026-08-10 (same day, second pass): the band used to be
+# PUNCHED TO ZERO inside a full-height panel, which drew a white slab
+# between the cape and the frame's bottom edge -- Sanaa: the fields "look
+# weird as if they were detached".  The band is now handled by CROPPING
+# THE DRAWN y-WINDOW instead (`DRAW_ROWS` below, consumed by
+# `field_panel`): the wall band rows at the bottom AND the periodic-image
+# strip rows at the top are simply OUTSIDE the drawn window, so no hole is
+# punched anywhere and the body meets the panel floor.  Identical crop on
+# every leg (fDNS, LES, SMAG, LES-CNN); display-only; every metric still
+# reads the raw field over its CONVENTIONS 2 mask, which CONTAINS these
+# rows.  The zeroing branch in `display()` is kept for the non-drawn
+# consumers (the free-limit measurement), and is a no-op on the canvas
+# because the rows it zeroes are never drawn.
+#
 # WHAT IS WRONG.  The `LES-CNN` token is the `sgs_brink` arm, which injects
 # `Pi_jac + commut_brink` and DELIBERATELY WITHHOLDS the BC/sponge
 # commutator (nr_perfect_run.py, SGS_MODE == 'sgs_brink').  On FPCape-const
@@ -542,6 +556,11 @@ WALL_DISPLAY_MASK = True         # Sanaa's ruling; flip to False to draw it
 WALL_CHI_FULL = 0.95
 WALL_ROWS = None
 WALL_REC = None
+# the drawn y-window of every field panel: (row_lo, row_hi) INCLUSIVE, or
+# None for the full frame.  Set in `configure` ONLY on wall-mounted
+# members: bottom = first row above the wall band, top = last row below
+# the detached periodic-image strip.  One window for all four legs.
+DRAW_ROWS = None
 
 
 def _wall_rows(member, chi, body):
@@ -577,8 +596,11 @@ def _wall_rows(member, chi, body):
     rows = np.arange(r)
     return rows, dict(
         applied=bool(WALL_DISPLAY_MASK), switch='WALL_DISPLAY_MASK',
-        kind='display-only row zero, ALL LEGS ALIKE (fDNS, LES, SMAG, '
-             'LES-CNN)',
+        kind='display-only y-WINDOW CROP, ALL LEGS ALIKE (fDNS, LES, SMAG, '
+             'LES-CNN): the wall band and the periodic-image strip are '
+             'outside the drawn window, never punched to zero inside it '
+             '(treatment changed 2026-08-10 -- the zero slab read as the '
+             'cape being detached from the ground)',
         what='cosmetic containment of a known defect of the sgs_brink arm '
              '(the LES-CNN token) -- NOT a fix',
         rule=(r'rows r with max_{x in chi_obs > 1/2} chi_obs(r, x) < %g, '
@@ -741,6 +763,7 @@ def configure(member):
     global MEMBER, G, XD, YD, M_TRAIN, M_RIG, CHI, CHI_SP, BODY, SPONGE
     global WRAP_ROWS, WRAP_REC, PROFILE_XLIM, REFLECT_COLS, REFLECT_REC
     global STRIP_ROWS, DISPLAY_REC, SUBBODY_REC, WALL_ROWS, WALL_REC
+    global DRAW_ROWS
     G = dict(GEOM[member])
     MEMBER = member
     assert abs(G['D'] - D_EXPECTED[member]) < 1e-3, (
@@ -778,9 +801,28 @@ def configure(member):
     REFLECT_COLS, REFLECT_REC = _reflection_cols(member, M_TRAIN)
     SUBBODY_REC = _subbody_rec(member, M_TRAIN)
     WALL_ROWS, WALL_REC = _wall_rows(member, CHI, BODY)
+    # the drawn y-window (wall-mounted members only).  Bottom: the first
+    # row above the wall band.  Top: the last row below the detached
+    # periodic-image strip -- the strip is the OTHER side of the same
+    # periodic seam the wall band sits on, so the two are one cut.  The
+    # sponge band itself stays drawn (as zero), exactly as before.
+    if WALL_DISPLAY_MASK and WALL_ROWS is not None:
+        r_lo = int(WALL_ROWS.max()) + 1
+        r_hi = int(STRIP_ROWS.min()) - 1 if STRIP_ROWS is not None else N - 1
+        DRAW_ROWS = (r_lo, r_hi)
+        WALL_REC['drawn_row_window'] = [r_lo, r_hi]
+        WALL_REC['drawn_yD'] = [float(YD[r_lo]), float(YD[r_hi])]
+        WALL_REC['rows_not_drawn'] = dict(
+            bottom=[0, r_lo - 1],
+            top=(None if STRIP_ROWS is None
+                 else [int(STRIP_ROWS.min()), N - 1]))
+    else:
+        DRAW_ROWS = None
     DISPLAY_REC = dict(
         zeroed=[
-            dict(what='the wall band under a wall-mounted body',
+            dict(what='the wall band under a wall-mounted body (since '
+                      '2026-08-10 handled as a drawn y-window crop, not a '
+                      'zero slab -- see the record)',
                  rule=WALL_REC.get('rule'),
                  rows=WALL_REC.get('rows'),
                  px=int(WALL_REC.get('px_zeroed_in_m_rig', 0)),
@@ -999,6 +1041,11 @@ def display(arr):
     # block.  Cosmetic containment of the sgs_brink arm's withheld
     # BC/sponge commutator; it changes no computed quantity, and the
     # metrics are still scored on a population that contains it.
+    # SINCE 2026-08-10 these rows (and the strip above) are ALSO outside
+    # the drawn y-window on wall-mounted members (`DRAW_ROWS`, applied in
+    # `field_panel`), so this zero never reaches a canvas there; it is
+    # kept for the non-panel consumers of display() (the free-limit
+    # measurement), which must keep ignoring the same rows.
     if WALL_DISPLAY_MASK and WALL_ROWS is not None:
         out[WALL_ROWS, :] = 0.0
     if REFLECT_DISPLAY_MASK and REFLECT_COLS is not None:
@@ -1346,10 +1393,22 @@ def field_panel(ax, fig, raw, token, t, vlim, cbar=True, title=True):
     pop = raw[M_RIG]
     pop = pop[np.isfinite(pop)]
     sat = float(np.sum(np.abs(pop) > vlim) / max(pop.size, 1)) * 100.0
-    im = ax.imshow(display(raw), origin='lower', cmap='seismic',
+    # DRAW_ROWS: on a wall-mounted member the panel draws only the y-window
+    # between the wall band and the periodic-image strip -- the periodic
+    # seam is CUT AT THE FRAME EDGE, not punched to zero inside the canvas
+    # (Sanaa 2026-08-10: the zero slab made the cape read as detached).
+    # Identical window on every leg; the saturating fraction above is
+    # measured on the RAW field over m_rig, unchanged by the window.
+    dr = display(raw)
+    body = CHI
+    if DRAW_ROWS is not None:
+        r_lo, r_hi = DRAW_ROWS
+        dr = dr[r_lo:r_hi + 1, :]
+        body = CHI[r_lo:r_hi + 1, :]
+    im = ax.imshow(dr, origin='lower', cmap='seismic',
                    vmin=-vlim, vmax=vlim, interpolation='gaussian',
                    aspect='equal')
-    ax.contour(CHI, levels=[0.5], colors='k', linewidths=1.3)
+    ax.contour(body, levels=[0.5], colors='k', linewidths=1.3)
     if title:
         ax.set_title('%s        $t/T_s = %d$' % (token, itshed(t)),
                      fontsize=11.5)

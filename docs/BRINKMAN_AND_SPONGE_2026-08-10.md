@@ -229,8 +229,63 @@ haze around it *is* ringing, at 0.68–0.69.
 
 **Population affected:** cape rows 0–1 hold **397 m_rig pixels (0.83%)**; rows
 251–255, the periodic image beneath the wall, hold a further **1,125 px**, also
-inside `m_rig`, carrying arm **+7.61** against fDNS **+1.95**. Combined
-**3.17% of the scored population**.
+inside `m_rig`. Combined **3.17% of the scored population**.
+
+Two figures reported earlier are **superseded** and the corrections are recorded
+here rather than quietly replaced:
+
+- The image-row pair quoted as arm **+7.61** against fDNS **+1.95** could not be
+  reproduced under any stated operator. The measured values, with operator and
+  population stated, are **mean ω\* +2.32 (arm) against +0.68 (fDNS)**, rms
+  **5.75 against 2.84**, over rows 251–255.
+- The wall rows were reported as holding **0 `m_train` pixels**. That is wrong:
+  **335 px are inside `m_train`**. The claim that this region lies entirely
+  outside the training mask does not hold, and any argument resting on it — the
+  upstream reflection band's masking rationale did rest on a genuine 0, this one
+  did not — must be re-read accordingly.
+- A table giving "rows 1–3 at 1.07–1.20×" had silently mixed an rms into a
+  mean-valued column. Both statistics are now stated separately.
+
+### 4.3.1 Mechanism
+
+The cause is the **periodic y-seam**, and it is exact rather than inferred: by
+the rig's machine-closed decomposition the only term separating `sgs_brink` from
+the wall-exact `commut` arm is the withheld BC/sponge commutator, so the sheet
+**is** that term integrated.
+
+The coarse sponge patch is **identically zero on the seam rows**, but the
+**filtered fine** patch is not — the Gaussian wraps across the seam, the same
+wrap that makes coarse χ read 0.514 at row 0. Acting on the single-signed ground
+sheet, that difference is a steady 0.03%-norm **sink that only the truth's budget
+contains**. With v ≈ 0 at the wall and the filter absent from the arm, nothing
+replaces it, so the arm integrates the imbalance to a saturating offset: +1.78
+over the first window, then flat at +2.4 to +4.2 across 554,634 steps.
+
+The slab is one contiguous, smooth, single-signed (+) structure — sign-flip
+fraction 0.00, with 92.8% of excess pixels positive — spanning ground rows 0–1
+behind the cape plus their periodic image at rows 251–255.
+
+| accumulated mean ω*, cols 70–235 | LES-CNN | fDNS | LES | SMAG |
+|---|---|---|---|---|
+| row 0 | +4.48 | +0.58 | −0.07 | −0.09 |
+| row 0, x/D 6–6.85 (outflow) | +3.41 | +0.01 | −0.65 | −0.90 |
+| image rows 251–255 (mean / rms) | +2.32 / 5.75 | +0.68 / 2.84 | +0.44 / 2.07 | +0.43 / 1.90 |
+
+### 4.3.2 Display treatment, and the source fix
+
+Zeroing is replaced by a display-only **y-window crop**: cape panels draw rows
+[2, 250] only, so the seam is cut at the frame edge instead of leaving a punched
+hole, and the cape sits on the panel floor. Applied identically to fDNS, LES,
+SMAG and LES-CNN, derived from χ so the OOD cape inherits it automatically, with
+no metric or population touched.
+
+**At source**, adding `commut_bc` costs about one fine patch evaluation plus one
+filter per step — but doing so **reconstitutes the `commut` arm exactly** (the
+other two withheld terms, `mean_adv` and `jac_order`, are equal and opposite at
+norms 14.208 and 14.208 and cancel). `NR_COMMUT_11P` already ran 11 T̄_shed
+wall-exact, so a re-run would duplicate existing work. A trained closure cannot
+fix this as targeted today: Π_FF contains no `commut_bc` term, and the image rows
+hold no training pixels for it to have learned from.
 
 **Metric effect** (k = 1–32, `m_rig` minus those two bands):
 

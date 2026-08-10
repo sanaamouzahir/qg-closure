@@ -2738,3 +2738,49 @@ engines — cape `(-0.53, +4.00)`, sub `(-3.21, +3.17)`, FPC and telS-A
 `(-4, +4)`. The delivered `posteriori/mean_stats` rows were stale copies
 from 2026-08-08 that still carried the symmetric axis; the cape's is the
 one that showed it, a whole empty half-panel below `y/D = -0.53`.
+
+---
+
+# L — THE 2026-08-10 CAPE WALL-BAND TREATMENT CHANGE (crop, not zero)
+
+## L1 — what changed and why
+
+Sanaa: with the wall band punched to zero the cape field plots "look weird
+as if they were detached".  The zero slab between the cape's foot and the
+frame's bottom edge, and the zeroed periodic-image ribbon at the top, were
+cosmetic containment that made the panel look broken.
+
+The treatment is now a **display-only y-window crop**: on a wall-mounted
+member every field panel draws rows `[2, 250]` only — bottom cut above the
+wall band (rows 0–1), top cut below the detached periodic-image strip
+(rows 251–255).  The periodic seam is cut at the frame edge instead of
+being punched inside the canvas, so the cape meets the panel floor and no
+hole exists anywhere.  Implemented as `fr_core.DRAW_ROWS`, consumed by
+`fr_core.field_panel`; the rule is derived from the member's own chi maps
+(`_wall_rows` + `_strip_rows`), so `FPCape-const_short` (mseas 1851165,
+same sgs_brink arm, still integrating) inherits it with no edit.
+
+- Applied to fDNS, LES, SMAG and LES-CNN IDENTICALLY — no leg is
+  advantaged by a display choice.
+- DISPLAY ONLY.  No computed quantity, no population, no metric changed:
+  every cape rho / eps / amplitude is still scored on `m_rig`, which still
+  CONTAINS rows 0–1 and 251–255 (3.17% of m_rig).  The delivered numbers
+  therefore still contain the sgs_brink defect; the sensitivity is in the
+  `wall_band_display_mask` record (11 T_shed, shells 1–32: eps 1.447 →
+  1.362, amp 1.222 → 1.114 with both bands removed; 3 T_shed immaterial).
+- The saturating fraction stays measured on the RAW field over `m_rig`.
+- The known arm offset stays recorded: accumulated mean omega* at row 0,
+  cols 70–235: LES-CNN +4.48 vs fDNS +0.58 (LES −0.07, SMAG −0.09).
+
+## L2 — what was rebuilt
+
+`FPCape-const` sets 01 / 02 / 04 / 05 / fieldplots (partial build; 03 and
+06_ABCD_battery untouched on disk), `favorite_plots` re-copied (12 + 2
+field rows, nothing missing).  279 PNGs in the rebuilt sets; record in
+`analysis/final_rollout/rec_FPCape-const.json`.  FPC / FPSub / telS-A are
+NOT wall-mounted (`chi_obs[0,:] > 1/2` nowhere), `DRAW_ROWS` stays `None`
+there, and they were not rebuilt — their panels are byte-identical to the
+K-round delivery.
+
+The mechanism attribution and the full quantitative account of the wall
+sheet are in `docs/REPORT_SECTION_cape_wall_sheet_2026-08-10.md`.

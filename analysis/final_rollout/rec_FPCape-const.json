@@ -4576,7 +4576,7 @@
  "wall_band_display_mask": {
   "applied": true,
   "switch": "WALL_DISPLAY_MASK",
-  "kind": "display-only row zero, ALL LEGS ALIKE (fDNS, LES, SMAG, LES-CNN)",
+  "kind": "display-only y-WINDOW CROP, ALL LEGS ALIKE (fDNS, LES, SMAG, LES-CNN): the wall band and the periodic-image strip are outside the drawn window, never punched to zero inside it (treatment changed 2026-08-10 -- the zero slab read as the cape being detached from the ground)",
   "what": "cosmetic containment of a known defect of the sgs_brink arm (the LES-CNN token) -- NOT a fix",
   "rule": "rows r with max_{x in chi_obs > 1/2} chi_obs(r, x) < 0.95, on members where chi_obs[0, :] > 1/2 somewhere",
   "rows": [
@@ -4615,7 +4615,25 @@
    "recorded_fact": "LES-CNN amplitude at 11 T_shed, shells 1-32: 1.222 on m_rig as delivered, 1.114 with the two bands removed. Recorded here as a fact, NOT applied as a correction to any figure or number."
   },
   "touches_metrics": false,
-  "note": "COSMETIC CONTAINMENT OF A KNOWN ARM DEFECT, NOT A FIX. Display only, field plots only, and applied to fDNS, LES, SMAG and LES-CNN alike so no arm is made to differ by a masking choice. Every metric reads the RAW field over its CONVENTIONS 2 mask, which includes these rows."
+  "note": "COSMETIC CONTAINMENT OF A KNOWN ARM DEFECT, NOT A FIX. Display only, field plots only, and applied to fDNS, LES, SMAG and LES-CNN alike so no arm is made to differ by a masking choice. Every metric reads the RAW field over its CONVENTIONS 2 mask, which includes these rows.",
+  "drawn_row_window": [
+   2,
+   250
+  ],
+  "drawn_yD": [
+   -0.45583129912601533,
+   8.741854452745853
+  ],
+  "rows_not_drawn": {
+   "bottom": [
+    0,
+    1
+   ],
+   "top": [
+    251,
+    255
+   ]
+  }
  },
  "favorite_plots": {
   "built": true,
