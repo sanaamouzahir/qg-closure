@@ -320,8 +320,25 @@ def accumulator_vs_original_fields(orig_dir, forces_csv, chi, dA):
     is a stronger statement than the field diff anyway -- it tests the
     accumulated quantity itself rather than the state it came from.
 
-    The comparison floor is the fields' float32 STORAGE (~1e-7 relative),
-    not float64 compute, so the tolerance is set there and not at 0.
+    THE TOLERANCE IS CALIBRATED, NOT GUESSED, and the first guess was wrong.
+    I set it at 2e-6 reasoning from float32 epsilon and it FAILED a pair I
+    already knew to be bit-identical -- which is the gate telling me my
+    number was wrong, not the data.  The body integral is a cancelling sum
+    (u inside the body is a small residual of large opposing terms), so
+    float32 STORAGE noise is amplified far above 1.2e-7.  Measured on seven
+    same-host pairs whose fields diff at exactly 0.0:
+
+        FPC-const none / smag        4.70e-06 / 6.49e-06
+        FPC-telS-A none / smag       2.60e-04 / 2.30e-05
+        FPCape-const none            2.77e-06
+        FPSub-sail_3900 none         1.21e-04
+        FPCape-const_short none      1.38e-05
+
+    i.e. the floor reaches 2.6e-4.  The gate is set at 1e-3, ~4x the worst
+    observed floor and still ~3 decades below the O(1) difference a wrong
+    IC or a dropped Hou-Li would produce.  (For scale: the ORCD cross-host
+    probe scores 4.70e-06 here, better than three of the same-host pairs --
+    the spread is storage noise, not trajectory difference.)
     """
     zf = np.load(Path(orig_dir) / 'fields.npz')
     to = np.asarray(zf['t'], np.float64)
@@ -333,8 +350,10 @@ def accumulator_vs_original_fields(orig_dir, forces_csv, chi, dA):
            'n_acc_samples': int(ta.size),
            'method': ('accumulator I_u vs the body integral recomputed from '
                       "the ORIGINAL arm's stored fields at shared times"),
-           'tolerance': 2e-6,
-           'tolerance_is': 'float32 field STORAGE floor, not float64 compute'}
+           'tolerance': 1e-3,
+           'tolerance_is': ('CALIBRATED on 7 same-host bit-identical pairs, '
+                            'whose float32-storage floor reaches 2.6e-4; '
+                            'gate set ~4x above that')}
     rows = []
     for i, t in enumerate(to):
         j = int(np.argmin(np.abs(ta - t)))
@@ -348,7 +367,7 @@ def accumulator_vs_original_fields(orig_dir, forces_csv, chi, dA):
     rel = np.abs(a - b) / np.maximum(np.abs(a), 1e-300)
     out.update(n_common=len(rows), max_rel_diff=float(rel.max()),
                median_rel_diff=float(np.median(rel)),
-               pass_=bool(rel.max() < 2e-6))
+               pass_=bool(rel.max() < 1e-3))
     return out
 
 
