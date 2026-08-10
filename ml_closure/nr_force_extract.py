@@ -228,6 +228,50 @@ def reproduction_check(orig_dir, dense_dir):
     return out
 
 
+def accumulator_vs_original_fields(orig_dir, forces_csv, chi, dA):
+    """Cross-host reproduction gate, without moving a single field file.
+
+    An arm re-run on ORCD has no `fields.npz` beside the mseas original to
+    diff against, and relaying half a gigabyte of fields between two hosts
+    to check a force record would cost more than the run.  It is not
+    needed: the ORIGINAL arm's stored fields already contain the body
+    integral, so the accumulator's I_u can be checked against the integral
+    recomputed from those fields AT THE TIMES THE TWO RECORDS SHARE.  That
+    is a stronger statement than the field diff anyway -- it tests the
+    accumulated quantity itself rather than the state it came from.
+
+    The comparison floor is the fields' float32 STORAGE (~1e-7 relative),
+    not float64 compute, so the tolerance is set there and not at 0.
+    """
+    zf = np.load(Path(orig_dir) / 'fields.npz')
+    to = np.asarray(zf['t'], np.float64)
+    U = np.asarray(zf['U_inf'], np.float64)
+    u = np.asarray(zf['u'], np.float64) + U[:, None, None]
+    _meta, c = read_forces_csv(forces_csv)
+    ta, Ia = c['t'], c['I_u']
+    out = {'checked': True, 'n_orig_dumps': int(to.size),
+           'n_acc_samples': int(ta.size),
+           'method': ('accumulator I_u vs the body integral recomputed from '
+                      "the ORIGINAL arm's stored fields at shared times"),
+           'tolerance': 2e-6,
+           'tolerance_is': 'float32 field STORAGE floor, not float64 compute'}
+    rows = []
+    for i, t in enumerate(to):
+        j = int(np.argmin(np.abs(ta - t)))
+        if abs(ta[j] - t) > 1e-9:
+            continue
+        rows.append((float((chi * u[i]).sum()) * dA, Ia[j]))
+    if not rows:
+        out.update(pass_=False, why='no shared times')
+        return out
+    a = np.array([r[0] for r in rows]); b = np.array([r[1] for r in rows])
+    rel = np.abs(a - b) / np.maximum(np.abs(a), 1e-300)
+    out.update(n_common=len(rows), max_rel_diff=float(rel.max()),
+               median_rel_diff=float(np.median(rel)),
+               pass_=bool(rel.max() < 2e-6))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--member', required=True, help='member directory')
@@ -285,7 +329,15 @@ def main():
             data[f'{tok}_{k}'] = v
         rec['legs'][tok] = lrec
         if orig:
-            rec['reproduction'][tok] = reproduction_check(orig, dense)
+            r = reproduction_check(orig, dense)
+            if not r.get('checked'):
+                # the dense arm ran on the other host and its fields were
+                # not relayed; check the accumulated quantity itself
+                r = accumulator_vs_original_fields(
+                    orig, Path(dense) / 'forces.csv', chi, dA)
+                r['note'] = ('dense arm has no local fields.npz (ran on the '
+                             'other host); the fields-free gate was used')
+            rec['reproduction'][tok] = r
 
     if a.lockstep_forces and Path(a.lockstep_forces).exists():
         assert eta_coarse is not None, 'need a coarse arm for the coarse eta'

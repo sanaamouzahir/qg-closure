@@ -231,8 +231,12 @@ def member_figure(member, stage, out):
 
 def panel_figure(members, stage, out, which='Cd'):
     """All six members, one quantity, 3x2."""
-    fig, ax = plt.subplots(3, 2, figsize=(14.0, 9.6))
+    n = max(1, len(members))
+    nrow = int(np.ceil(n / 2.0))
+    fig, ax = plt.subplots(nrow, 2, figsize=(14.0, 3.2 * nrow), squeeze=False)
     axf = ax.ravel()
+    for j in range(len(members), axf.size):    # never ship an empty frame
+        axf[j].set_axis_off()
     handles = {}
     for i, member in enumerate(members):
         b = axf[i]
