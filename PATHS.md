@@ -33,6 +33,53 @@ for it rather than running `find` across the cluster.
 | **C2/C4 force + probe extraction (2026-08-07)** | `.../qg-sgs-closure/reports/fp_extract/forces_probes_<MEMBER>.{npz,json}` — produced by `ml_closure/extract_forces_probes.py` via `ml_closure/fp_extract_job.sh` (jobs 1845207/8/9); probe-table stage `ml_closure/fp_stage/<X>_nn/`, ORCD lockstep arm probes relayed to `ml_closure/fp_stage/orcd/probe_arm_<MEMBER>.npz`.  Local copy: `analysis/paper_plots/fp_stage/` |
 | **C4 DNS-side forces + B8 Pi co-spectra (2026-08-07)** | same dir: `forces_dns_<MEMBER>.{npz,json}` (body integral of the UNFILTERED fine 2048² `DNS.npy` against the FINE `chi_obs` from `DNS_FR.npz`) and `pi_cospectra_<MEMBER>.{npz,json}` (truth-side `<omega Pi>`, `-<psi Pi>`, `T_Z(k)`, `T_E(k)` from the product's own `pi_ff`, on `m_train`). Payloads `ml_closure/extract_forces_dns.py` + `ml_closure/extract_pi_cospectra.py`, job `ml_closure/fdns_force_job.sh` (SGE **1845281/2/3**, all `rc = 0`), stamp `ml_closure/DEPLOY_STAMP_dnsforce.txt`. `m_train`/`m_rig` are uploaded to `ml_closure/fp_stage/mask_populations_<MEMBER>.npz` because `m_train` cannot be rebuilt on mseas (it needs the dataset SDF, ORCD-only). Local copy: `analysis/paper_plots/fp_stage/` |
 
+| **truth-leg audit (2026-08-07)** | same dir: `audit_truth_leg.json` — proves every delivered arm bundle's truth accumulators reproduce the STORED product over the frames it names (24 seeded pixel probes bit-identical on all 9), and measures each arm's IC against the product frame at `t_start` (corr 1.000000000000). Payload `ml_closure/audit_truth_leg.py`, job `ml_closure/audit_truth_job.sh` (SGE **1845411**, `rc = 0`). Local copy: `analysis/paper_plots/fp_stage/` |
+
+| **FPC-telS-A OOD deliverable inputs (2026-08-09)** | reduced bundles `nn_rollout_pull/final7_geom/telS_{01_smagorinsky_houli,05_coarse_houli}.npz` (SGE **1847147**, payload `pull_final7_mseas_geom.py`) and, from ORCD, `/home/sanaamz/pull_fdns/telS_07_subgrid_plus_brinkman.npz` (Slurm **19987036**) + `mask_populations_FPC-telS-A.npz` + `apriori_bundles/apriori_FPC-telS-A.npz` (Slurm **19986510**, ckpt `nr_fpc_v4`). C2/C4/B8: `reports/fp_extract/{forces_probes,forces_dns,pi_cospectra}_FPC-telS-A.*` (SGE **1847149 / 1847150**), `ml_closure/fp_stage/probe_arm_FPC-telS-A.npz` (SGE **1847151**, payload `make_probe_arm.py`). Truth-leg audit `reports/fp_extract/audit_truth_leg_FPC-telS-A.json` (SGE **1847153**) -- all three arms PASS. Shedding-period probe `reports/fp_extract/shed_period_FPC-telS-A.json` (SGE **1847156**, payload `shed_period_probe.py`). Set-03 staging SGE **1847137 / 1847138 / 1847139**. Local copies under `analysis/paper_plots/fp_stage/` and `Rollout_final_version_vs_fDNS\_pull\`. |
+
+### MODULATED INFLOW -- `T_shed` IS NOT `D/(0.21 U_nominal)`, AND `U` IS NOT A SCALAR
+
+On a member whose inlet varies, two constants that are interchangeable
+everywhere else stop being so, and a DEFAULT gets both wrong:
+
+* **`T_shed` = the MEAN of `D/(0.21 U(t))` over `[t_start, record end]`**
+  (`nr_common.mean_shed_period`), which both rigs write into their own
+  `meta.json`.  For `FPC-telS-A` that is **2.815435513740509**, against
+  `D/(0.21 x 2)` = 2.9724019 (FPC-const's value) and `D/(0.21 <U>)` =
+  2.4111698.  Re-derived from the member's own inlet table it comes back
+  at 2.815434274, i.e. 4.4e-7 relative.  The MEASURED wake period, from
+  the dimensional in-loop `F_y`, is 2.890 (half-power 2.68-3.42,
+  peak/mean power 2794), 1.027x the defined value; `C_l_inst` and `F_x`
+  instead peak at 18.79 and 37.58, which is the TELEGRAPH (the inlet's
+  own spectrum peaks at 37.575) and not the wake.
+* **`U(t)` is instantaneous in CONVENTIONS 3.**  `FPC-telS-A` runs
+  `U = 1.1282 .. 2.8718` (ratio 2.5455) inside the window, so a mean-U
+  rescale of a dimensional time average is a DIFFERENT QUANTITY.  Every
+  reducer now writes `*_star` accumulators (divide by `U(t)` frame by
+  frame -- by `U` only, never by `D`), each leg on its own clock;
+  `fr_core.Case`, `pp_abcd` and `dns_fdns_staging/combine.py` consume
+  them and set their `U` divisor to exactly 1.  Where `U` is constant
+  the two paths are ASSERTED equal to 1e-12, so the legacy path is a
+  proven special case rather than a second implementation.  See section
+  J of `docs/FINAL_ROLLOUT_PROVENANCE.md`.
+
+### METRIC CADENCE — it is the PRODUCT frame cadence, and it differs by member
+
+`nr_ref_run.py` scores every metric row against a STORED product frame, so
+a row can only exist where a product frame does. Consequence: the tracking
+metrics start one product frame AFTER `t_start`, never at it.
+
+| member | `t_start` | product / metric-row `dt` | first metric row | rho there (LES / SMAG) |
+|---|---|---|---|---|
+| FPC-const | 45.09 | **0.27** | 45.36 (+0.27) | 0.7693 / 0.7940 |
+| FPCape-const | 45.00 | **0.45** | 45.45 (+0.45) | 0.7545 / 0.7669 |
+| FPSub-sail_3900 | 45.00 | **0.45** | 45.45 (+0.45) | 0.5479 / 0.5752 |
+
+`t_start` itself is asserted to BE a stored frame and the coarse IC is
+built AS that frame (`om0 = C.om_bar[i0]`), so `rho = 1` / `eps = 0` there
+are identities; measured end to end through the recorder at corr
+1.000000000000, rel L2 1.15e-17 / 1.12e-17 / 1.92e-18.
+
 ### STORED-ARTIFACT DEFECTS — read before consuming these files
 
 Two defects live in files a consumer will reach for by name. Neither is
@@ -158,6 +205,8 @@ the mseas DNS above).
 | a-priori deliverables | `C:\Users\mouza\Downloads\training_new_results\` |
 | paper figures | `C:\Users\mouza\Downloads\Plots_for_paper*\` |
 | training field plots | `C:\Users\mouza\Downloads\training_fields\` |
+| **final rollout deliverable, CONSTANT members** | `C:\Users\mouza\Downloads\Final_rollout_constant_results\{FPC,FPCape,FPSub}\` -- PNG ONLY. Record: `docs/FINAL_ROLLOUT_PROVENANCE.md` |
+| **final rollout deliverable, OOD members (2026-08-09)** | `C:\Users\mouza\Downloads\Final_rollout_constant_results_OOD_cases\<MEMBER>\` -- PNG ONLY, the same seven folders. `FPC-telS-A` = 291 PNGs. Built with `make_final_rollout.py --member <M> --out <that root>` and `deliver_set06.py --root <that root> --member <M>`. Record: section J of `docs/FINAL_ROLLOUT_PROVENANCE.md` |
 | new-DNS-case setup package (2026-08-07) | `C:\Users\mouza\Downloads\newcases_setup\` — approval doc + `FINDING_2026-08-07_left_boundary.md` + `cape_short_geometry_approval.png` + `left_boundary_evidence.png` + the measurement JSONs |
 
 ## Timing constants
@@ -169,6 +218,7 @@ the mseas DNS above).
 | FPSub-sail_3900 | 9.3327 | 1.25e-4 | 74,662 |
 | **FPCape-const_short** (new 2026-08-07) | 6.3357 | 1.25e-4 | 50,686 |
 | **FPSub-sail_6000** (new 2026-08-07) | 9.3327 | 1.25e-4 | 74,661 |
+| **FPC-telS-A** (telegraph inflow) | **2.815435513740509** | 1.25e-4 | 22,523 |
 
 New members (launched 2026-08-07), `D` from their own coarse `chi_obs`:
 `FPCape-const_short` D = 2.6609876581600522 (area-preserving short/fat cape,
