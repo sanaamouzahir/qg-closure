@@ -97,6 +97,59 @@ Report as a ratio of median `v_GP` (OOD / in-distribution) per geometry, on a
 stated pixel population, with the ARD lengthscales alongside — an axis with a
 very long lengthscale is one the kernel ignores, and cannot contribute novelty.
 
+### Stage 0 findings, 2026-08-10 — not yet measured, but the design changed
+
+The measurement did not run (mseas became unreachable). Three things were
+established first, and two of them invalidate the test as originally specified.
+
+**1. The GP is 36-dimensional with 32 CNN features, not 20-dim with 16.**
+`train_gp_residual.py`'s docstring says "16 frozen CNN features … 20-dim
+RBF-ARD SVGP". Every checkpoint in the campaign is **32 features / 36-dim**
+(`channels: [64,64,32]`). The docstring has been stale for the whole gpres
+campaign; `eval_residual_gp.py` already works around it by reading the dimension
+from the saved inducing points rather than the recorded scalar. The 20-dim
+figure was repeated in reports and is wrong.
+
+**2. `FPC-telS-A` is not OOD for this GP — it is a training member.**
+`piff_fpc_gpres_v3p` has a five-member run list with `lomo_holdout: null`, and
+telS-A is in it. Any "OOD forcing" claim against that checkpoint is void. This
+mirrors the same trap on the a-priori side, where telS-A's A1–A6 panels are held
+out in *time* rather than by member.
+
+**3. Two geometries' checkpoints do not match the campaign's data convention.**
+Every FPC and cape gpres checkpoint is **scale-4 `gaussian_jonly_ylp75`**, while
+the rollout products are **scale-8 `specg_jac32_dl15`**. `RunData` hard-fails on
+the mismatch, so those checkpoints cannot be evaluated on the current products at
+all. `FPCape-const_short` exists only in the scale-8 convention, so it is
+doubly unavailable. **Only the submarine checkpoint (`piff_sub_gpres_v4nr`)
+shares tree, variant and scale with the current data.**
+
+**Replacement design**, requiring no new data and no training: use
+**cross-geometry** as the OOD axis, since it is the only OOD available for FPC
+and cape — submarine checkpoint against {3900 = in-distribution, 6000 = OOD-Re,
+FPC-const and FPCape-const = OOD-geometry}; FPC checkpoint against cape members;
+cape checkpoint against FPC members. For the cape use `v3pn001`, which has the
+lowest val NLL of the retrains (−0.644, against −0.226 / +0.328 / +0.341) —
+`v3p` itself remains the untrained epoch-0 checkpoint.
+
+**The instrument is built and validated**: `ml_closure/stage0_vgp_ood.py`
+reports `gp(z).variance` with the likelihood never applied, on a stated
+population, with pixel counts per row. It was checked two ways — the likelihood
+identity closes to 7.4e-9, and a **positive control separates median
+`v_GP/outputscale` 0.116 near the inducing points from 1.043 far from them, a
+9× spread.** So a flat result would be a real null rather than a broken probe.
+
+**Pre-registration sharpened.** For an RBF kernel `v_GP ≤ outputscale`, so the
+run must report **`v_GP / outputscale`**, not `v_GP`. If that ratio is already
+≈1 in-distribution, the kernel sits at its ceiling and **no OOD member can raise
+it** — that is a *structural* null and must be reported as such, never as "the
+members look alike".
+
+**ARD, cape `v3pn09` last epoch:** `pred_std` 9.80 and `zeta_dot` 4.61 are
+effectively ignored; `sdf_D` 0.356 is the most active axis and `zeta` 2.88
+intermediate; of the 32 CNN features, spanning 0.41–13.03, **eight exceed 5 and
+contribute no novelty**.
+
 ### Stage 1 — make the kernel carry the variance
 
 Constrain the homoscedastic noise (fix it, or fit it on held-out data outside

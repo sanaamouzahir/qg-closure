@@ -26,6 +26,21 @@ Reports per member: median/quantiles of v_GP, the spread WITHIN the member
 (IQR/median), the likelihood noise, and the noise share -- so an OOD/ID ratio
 is always read against its own within-member scatter (item 3 of the order).
 
+INSTRUMENT VALIDATION (L008: independently-produced operands; L011: positive
+control, so a flat result cannot be an instrument bug). Both checked on a
+synthetic ResidualSVGP with the measured hyperparameters (noise 0.0815,
+outputscale 0.00230):
+  * decomposition identity  max |lik(gp(z)).variance - (gp(z).variance +
+    noise)| = 7.4e-9  -- v_GP and noise are exactly the two additive parts.
+  * positive control        a CONFIDENT variational posterior gives median
+    v_GP/outputscale 0.116 near the inducing points vs 1.043 far from them
+    (9x). The probe does separate novelty when novelty is there to separate.
+  * degenerate control      a whitened S = I (an UNTRAINED kernel) gives
+    v_GP == the prior == outputscale everywhere, exactly flat. So
+    v_GP/outputscale ~ 1 on an in-distribution member means the kernel is
+    already at its ceiling and NO OOD member can raise it -- report that as a
+    structural null, never as evidence that the members are alike.
+
 Run FROM ml_closure/ (flat sibling imports), same contract as eval_residual_gp.
 """
 
@@ -41,17 +56,33 @@ import yaml
 import gpytorch  # noqa: F401  (model classes)
 
 from dataset_piff import build_runs, _f
+from metrics import safe_ratio
 from model_cnn import PiffCNN
 from train_gp_residual import ResidualSVGP, gp_inputs_and_residual
 
 HERE = Path(__file__).resolve().parent
 
 
-def frame_indices(times, t_lo, t_hi, n_max):
+def frame_indices(times, t_lo, t_hi, n_max, tail_frac, name):
+    """Frames in [t_lo, t_hi], evenly thinned to n_max.
+
+    OOD members are not guaranteed to span the checkpoint's val window (the
+    noreflection ensemble truncates members at their NaN onset, L018). When the
+    requested window is empty the member's OWN last `tail_frac` of frames is
+    used instead and the substitution is printed AND recorded (t_first/t_last
+    are in every CSV row), never silently applied -- a different physical time
+    window is a stated caveat, not a hidden one."""
     sel = np.flatnonzero((times >= t_lo) & (times <= t_hi))
     if sel.size == 0:
-        raise ValueError(f"no frames in [{t_lo}, {t_hi}]; "
-                         f"member t-span [{times.min():.2f}, {times.max():.2f}]")
+        if tail_frac <= 0:
+            raise ValueError(f"{name}: no frames in [{t_lo}, {t_hi}]; span "
+                             f"[{times.min():.2f}, {times.max():.2f}]")
+        k0 = int(len(times) * (1.0 - tail_frac))
+        sel = np.arange(k0, len(times))
+        print(f"[stage0] WARNING {name}: window [{t_lo}, {t_hi}] empty "
+              f"(member span [{times.min():.2f}, {times.max():.2f}]) -- "
+              f"falling back to its own last {tail_frac:.0%} of frames, "
+              f"t in [{times[k0]:.2f}, {times[-1]:.2f}]", flush=True)
     if sel.size > n_max:
         sel = sel[np.rint(np.linspace(0, sel.size - 1, n_max)).astype(int)]
     return [int(i) for i in sel]
@@ -70,6 +101,9 @@ def main():
     ap.add_argument('--t-hi', type=float, default=None)
     ap.add_argument('--n-frames', type=int, default=8,
                     help='frames per member, evenly spaced in the window')
+    ap.add_argument('--fallback-tail-frac', type=float, default=0.2,
+                    help='if the requested window is empty for a member, use '
+                         'its own last fraction of frames (0 = hard-fail)')
     ap.add_argument('--gp-chunk', type=int, default=65536)
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available()
                     else 'cpu')
@@ -132,8 +166,6 @@ def main():
     rows = []
     per_member_v = {}
     for k, rd in enumerate(args.runs):
-        c2 = json.loads(json.dumps({'data': {}}))  # placeholder, keep linter calm
-        del c2
         conf_k = dict(conf)
         conf_k['data'] = dict(dc)
         conf_k['data']['runs'] = [rd]
@@ -142,7 +174,8 @@ def main():
         r = build_runs(conf_k)[0]
         label = args.labels[k] if args.labels else (
             'ID' if r.name in trained_on else 'OOD')
-        fidx = frame_indices(r.times, t_lo, t_hi, args.n_frames)
+        fidx = frame_indices(r.times, t_lo, t_hi, args.n_frames,
+                             args.fallback_tail_frac, r.name)
         n_valid_px = int(r.valid.sum())
         vals = []
         for fi in fidx:
@@ -177,6 +210,13 @@ def main():
                'vgp_p75': q[3], 'vgp_p95': q[4], 'vgp_mean': float(vv.mean()),
                'vgp_max': float(vv.max()),
                'iqr_over_med': float((q[3] - q[1]) / max(q[2], 1e-30)),
+               # RBF => v_GP is bounded above by the outputscale (the prior
+               # variance, reached far from every inducing point), so this
+               # column IS the headroom: at 1.00 the kernel is already at its
+               # ceiling on THIS member and cannot rise on any OOD member --
+               # a structural null, distinguishable from an empirical one.
+               'outputscale': outscale,
+               'vgp_med_over_outputscale': float(q[2] / max(outscale, 1e-30)),
                'noise': noise,
                'noise_share_at_med': float(noise / (noise + q[2])),
                'sigma_tot_med': float(np.sqrt(noise + q[2]))}
@@ -205,8 +245,17 @@ def main():
     rat = []
     for o in oods:
         for i in ids:
+            # CONVENTIONS S12: the DENOMINATOR's absolute magnitude travels
+            # with every ratio (id_vgp_med / id_vgp_p95 columns below), and
+            # the ratio is only quotable where it is a meaningful fraction of
+            # the kernel's own scale -- compare it against outputscale.
             rat.append({'ckpt': run_name, 'ood': o['member'],
                         'id': i['member'],
+                        'ood_vgp_med': o['vgp_med'], 'id_vgp_med': i['vgp_med'],
+                        'id_vgp_p95': i['vgp_p95'],
+                        'kernel_outputscale': outscale,
+                        'id_vgp_med_over_outputscale':
+                            i['vgp_med'] / outscale,
                         'ratio_med': o['vgp_med'] / i['vgp_med'],
                         'ratio_p95': o['vgp_p95'] / i['vgp_p95'],
                         'ood_iqr_over_med': o['iqr_over_med'],
@@ -222,6 +271,37 @@ def main():
             w.writeheader()
             for rw in rat:
                 w.writerow(rw)
+
+    # CONSISTENCY CHECK (L003): the total predictive sigma rebuilt here from
+    # v_GP + noise must reproduce the checkpoint's OWN recorded val
+    # mean_sigma_std -- an independently produced number (train_gp_residual.
+    # evaluate, likelihood applied, val split). A disagreement means this
+    # script's decomposition of Var is wrong and NOTHING here is reportable.
+    ck_sig = None
+    try:
+        ck_sig = float(ck['val']['mean_sigma_std'])
+    except (KeyError, TypeError):
+        pass
+    if ids and ck_sig is not None:
+        v_id = per_member_v[ids[0]['member']]
+        mine = float(np.sqrt(v_id + noise).mean())
+        ratio = float(safe_ratio(mine, ck_sig, floor=1.0e-6,
+                                 floor_label='ckpt mean_sigma_std')[0])
+        if not np.isfinite(ratio):                          # L016
+            raise SystemExit(f'ckpt mean_sigma_std={ck_sig} below the stated '
+                             f'floor -- unusable as a consistency denominator')
+        print(f"[stage0] CONSISTENCY CHECK vs ckpt val mean_sigma_std: "
+              f"rebuilt sqrt(v_GP+noise) mean = {mine:.4e} on "
+              f"{ids[0]['member']} vs ckpt-recorded {ck_sig:.4e} "
+              f"-> ratio {ratio:.3f} "
+              f"({'OK' if 0.8 <= ratio <= 1.25 else 'MISMATCH -- STOP'})",
+              flush=True)
+        hdr['consistency_check'] = {
+            'ckpt_val_mean_sigma_std': ck_sig,
+            'rebuilt_mean_sigma_std': mine, 'ratio': ratio,
+            'id_member': ids[0]['member']}
+        with open(out / 'vgp_header.yaml', 'w') as f:
+            yaml.safe_dump(hdr, f, sort_keys=False)
     print(f'[stage0] wrote {out}', flush=True)
 
 
