@@ -118,7 +118,45 @@ class ClosureForcing:
         self.gp = None
         self.last_gp = None
 
-        if mode == 'nn_closure':
+        # ---- anchored-ensemble manifest support (UQ METHOD 1 eval side,
+        # 2026-08-11): a .json ckpt_path is an ensemble manifest
+        # (ensemble_eval.load_ensemble). self.model then presents the
+        # member-MEAN prediction through the unchanged PiffCNN-shaped
+        # surface; gp=True routes sigma to the K-member spread instead of
+        # a GP posterior (self.ens_sigma). EVALUATE-ONLY passenger use is
+        # unchanged: nothing computed here is ever injected by the probe.
+        self.is_ensemble = bool(mode == 'nn_closure' and ckpt_path is not None
+                                and str(ckpt_path).endswith('.json'))
+        self.ens_sigma = False
+
+        if mode == 'nn_closure' and self.is_ensemble:
+            from ensemble_eval import load_ensemble
+            self.model, self.conf, self.ens_info = load_ensemble(
+                ckpt_path, device=device)
+            if gp:
+                self.ens_sigma = True
+                # optional post-hoc spread calibration next to the manifest
+                # (same lambda contract as the GP path; sigma-only). Absent
+                # => lambda 1.0, stated loudly -- the ensemble spread is
+                # reported RAW until a calibration exists (L006 applies to
+                # the sigma this replaces too; calibrate before coverage
+                # claims).
+                cal_path = Path(ckpt_path).resolve().parent \
+                    / 'calibration.npz'
+                if cal_path.exists():
+                    cz = np.load(cal_path, allow_pickle=True)
+                    lam = float(cz['lambda_global'])
+                    self.cal_path = str(cal_path)
+                    src = 'calibration.npz beside the manifest'
+                else:
+                    lam = 1.0
+                    self.cal_path = 'none'
+                    src = 'UNCALIBRATED (lambda=1.0; raw member spread)'
+                self.cal = {'global': lam, 'region': {},
+                            'mode': f'ensemble sigma, {src}'}
+                print(f"[ensemble] K={self.model.K} spread sigma; "
+                      f"lambda_global={lam:.4f} ({src})", flush=True)
+        elif mode == 'nn_closure':
             if ckpt_path is None:
                 raise ValueError("nn_closure needs --ckpt")
             ck = torch.load(ckpt_path, map_location='cpu', weights_only=False)
@@ -243,7 +281,7 @@ class ClosureForcing:
         # frozen-calibration lambda map (sigma-only; eval_residual_gp
         # recipe: near/far by sdf split, wake override) -- built once
         self.lam_t = None
-        if self.gp is not None:
+        if self.gp is not None or self.ens_sigma:
             dc_ = self.conf['data']
             split_D = _f(dc_.get('eval_split_D', 1.25))
             near_m = r.valid & (r.sdf <= split_D * r.D)
@@ -260,7 +298,8 @@ class ClosureForcing:
             # coverage is comparable to the production eval's numbers.
             _ = (near_m, wake_m)      # geometry retained for region z2 use
             lam_px = np.full(r.valid.shape, self.cal['global'])
-            self.cal['mode'] = 'global (auto-parity with eval_residual_gp)'
+            if not self.ens_sigma:
+                self.cal['mode'] = 'global (auto-parity with eval_residual_gp)'
             self.lam_t = torch.from_numpy(
                 lam_px.astype(np.float32)).to(device)
             print(f"[gpres] frozen calibration loaded ({self.cal_path}): "
@@ -366,6 +405,12 @@ class ClosureForcing:
              # admissible rollout arm (2026-08-07 injection audit).
              'stored_injection_allowed': bool(int(
                  os.environ.get('NR_ALLOW_STORED_INJECTION', '0') or 0))}
+        if self.is_ensemble:
+            m['ensemble'] = {'K': int(self.model.K),
+                             'manifest': self.ens_info.get('manifest'),
+                             'member_sha256': self.ens_info.get('sha256'),
+                             'sigma_source': 'unbiased K-member spread',
+                             'calibration': getattr(self, 'cal', None)}
         if self.model is not None:
             m['sigma_loc_provenance'] = {
                 'sig_rms_shape': list(self.model.sig_rms.shape),
@@ -535,6 +580,18 @@ class ClosureForcing:
             self.device)
         return self._gp_posterior(z_feat)
 
+    def _ens_mean_sigma(self, x, lap, ps, rg, sc, zt, zd):
+        """Ensemble analog of _gp_mean_sigma, SAME return contract:
+        (mu, var) at valid pixels in valid order, standardized units.
+        mu = 0 (the injected mean is already the member mean via
+        self.model.forward); var = UNBIASED K-member variance -- the
+        deep-ensemble epistemic spread. Calibration lambda is applied by
+        the caller (sigma-only), exactly like the GP path."""
+        stack = self.model.member_stack(x, zt, zd, lap, ps, rg)  # (K,B,H,W)
+        var = stack.var(dim=0, unbiased=True)[0][self.valid_t]
+        mu = torch.zeros_like(var)
+        return mu, var
+
     def _nn_forcing(self, state, t):
         tic = time.perf_counter()
         D = self.D
@@ -548,10 +605,15 @@ class ClosureForcing:
             sig = self.model.sigma_loc(x, rg, sc)           # frozen table
             pi_phys = (y_std * sig).to(state.qh.real.dtype) \
                 * (U * U / (D * D))                         # solver units
-            if self.gp is not None:
+            if self.gp is not None or self.ens_sigma:
                 # mean path: CNN + mu*sigma_loc (eval_residual_gp parity);
                 # calibration is sigma-only, LOGGED, never in the mean.
-                mu, var = self._gp_mean_sigma(x, lap, ps, rg, sc, zt, zd)
+                # Ensemble: mu = 0 (mean already injected via forward),
+                # var = K-member spread -- same contract, one code path
+                # downstream.
+                mu, var = (self._ens_mean_sigma(x, lap, ps, rg, sc, zt, zd)
+                           if self.ens_sigma else
+                           self._gp_mean_sigma(x, lap, ps, rg, sc, zt, zd))
                 sig_v = sig[0][self.valid_t].double()
                 corr_phys = (mu.double() * sig_v) * (U * U / (D * D))
                 pp0 = pi_phys[0]

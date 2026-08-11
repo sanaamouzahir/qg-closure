@@ -261,6 +261,13 @@ overwrite the certified R-arm'
     # Everything is read-only: see gp_probe_step's docstring.
     GP_PROBE = bool(int(os.environ.get('NR_GP_PROBE', '0') or 0))
     GP_EVERY = int(os.environ.get('NR_GP_EVERY', '10') or 10)
+    # ENS_MODE (UQ METHOD 1, 2026-08-11): NR_GP_CKPT may point at an
+    # anchored-ensemble MANIFEST (.json, ensemble_eval schema) instead of a
+    # gpres bundle. Same evaluate-only passenger contract -- NOTHING is
+    # ever injected -- with sigma = the calibrated K-member spread and NO
+    # Pi-hat-slot swap (the ensemble has no feature slot to fill), so it
+    # records the leaner ens_probe.csv/npz schema instead of gp_probe's.
+    ENS_MODE = False
     gp_probe = None
     gp_pi_keep = None
     gp_boxcut = 0.0
@@ -278,8 +285,10 @@ overwrite the certified R-arm'
         _gpck = os.environ.get('NR_GP_CKPT', '').strip()
         assert _gpck, ('NR_GP_PROBE=1 requires NR_GP_CKPT (a gpres bundle: '
                        'cnn/model + gp + lik + n_inducing, with '
-                       'calibration.npz beside it)')
+                       'calibration.npz beside it -- OR an ensemble '
+                       'manifest .json, ensemble_eval schema)')
         assert Path(_gpck).exists(), f'NR_GP_CKPT does not exist: {_gpck}'
+        ENS_MODE = _gpck.endswith('.json')
         _gprd = (os.environ.get('NR_GP_RUNDIR', '').strip()
                  or os.environ.get('NR_SGS_RUNDIR', '').strip())
         assert _gprd, ('NR_GP_PROBE=1 needs the member run dir for the '
@@ -292,11 +301,19 @@ overwrite the certified R-arm'
         gp_probe = _CF('nn_closure', _gprd, ckpt_path=_gpck, device=dev,
                        chain='none', gp=True, to_physical=to_physical,
                        to_spectral=to_spectral)
-        # calibration is MANDATORY -- ClosureForcing refuses to build the
-        # gp leg without calibration.npz; assert the object it produced so
-        # a future refactor there cannot silently give us raw sigma
-        assert gp_probe.gp is not None and gp_probe.lam_t is not None, \
-            'GP passenger has no calibrated sigma path -- refusing to run'
+        if ENS_MODE:
+            # ensemble passenger: sigma = calibrated K-member spread; no
+            # GP object exists (and none is needed)
+            assert getattr(gp_probe, 'is_ensemble', False) \
+                and gp_probe.ens_sigma and gp_probe.lam_t is not None, \
+                'ensemble passenger did not build its spread-sigma path'
+        else:
+            # calibration is MANDATORY -- ClosureForcing refuses to build
+            # the gp leg without calibration.npz; assert the object it
+            # produced so a future refactor there cannot silently give us
+            # raw sigma
+            assert gp_probe.gp is not None and gp_probe.lam_t is not None, \
+                'GP passenger has no calibrated sigma path -- refusing to run'
         assert tuple(gp_probe.valid_t.shape) == (N, N), (
             f'GP run-dir grid {tuple(gp_probe.valid_t.shape)} != coarse '
             f'grid {(N, N)}')
@@ -315,7 +332,9 @@ overwrite the certified R-arm'
             from dataset_piff import lowk_box_keep
             gp_pi_keep = torch.from_numpy(
                 lowk_box_keep(N, N, gp_boxcut).astype(np.float64)).to(dev)
-        print(f'[gp-probe] EVALUATE-ONLY passenger ON: ckpt={_gpck} '
+        print(f'[gp-probe] EVALUATE-ONLY passenger ON '
+              f'({"ANCHORED-ENSEMBLE spread" if ENS_MODE else "gpres"}): '
+              f'ckpt={_gpck} '
               f'rundir={_gprd} every={GP_EVERY} steps; variants='
               f'{GP_VARIANTS}; populations={GP_POPS} '
               f'(GPVALID={int(gp_m_np.sum())} px, RIGxGPVALID='
@@ -626,7 +645,25 @@ overwrite the certified R-arm'
     # coverage are dimensionless.
     gp_csv = gp_w = None
     gp_cols = []
-    if GP_PROBE:
+    if GP_PROBE and ENS_MODE:
+        # ensemble passenger: leaner schema, SEPARATE file (ens_probe.csv)
+        # -- a different column set under the gp_probe.csv name would be a
+        # schema collision for every existing reader (L009).
+        gp_cols = ['step', 't_probe', 'U_inf']
+        for _P in GP_POPS:
+            gp_cols += [f'n_px_{_P}', f'n_finite_{_P}',
+                        f'sigE_p10_{_P}', f'sigE_p50_{_P}',
+                        f'sigE_p90_{_P}', f'piENS_abs_p50_{_P}']
+            for _V in GP_VARIANTS:
+                gp_cols += [f'piT_abs_p50_{_V}_{_P}',
+                            f'r_rms_{_V}_{_P}',
+                            f'z2mean_{_V}_{_P}', f'cov68_{_V}_{_P}',
+                            f'cov95_{_V}_{_P}']
+        gp_csv = open(out / 'ens_probe.csv', 'w', newline='')
+        gp_w = csv.writer(gp_csv)
+        gp_w.writerow(gp_cols)
+        gp_csv.flush()
+    elif GP_PROBE:
         gp_cols = ['step', 't_probe', 'U_inf']
         for _P in GP_POPS:
             gp_cols += [f'n_px_{_P}', f'n_finite_{_P}',
@@ -887,6 +924,109 @@ overwrite the certified R-arm'
                     gp_maps[k][f'Pi_true_{V}'] = _gp_map(res[V]['piT'])
         gp_wall_s += time.perf_counter() - t0g
 
+    def ens_probe_step(it_, t_probe, inj_h, pijac_h, want_maps):
+        """EVALUATE-ONLY ANCHORED-ENSEMBLE passenger (UQ METHOD 1,
+        2026-08-11). Same read-only contract as gp_probe_step: the coarse
+        state is read through a CLONE; every value lands in the gp_*
+        recorder containers only -- nothing reaches `pih`, the solvers or
+        any accumulator. Records the calibrated K-member spread
+        sigma_E = lambda * std_K(Pi_k) * sigma_loc * U^2/D^2 and, per
+        truth variant, z = (Pi_true - Pi_ENS)/sigma_E. There is NO
+        Pi-hat-slot experiment here: the ensemble has no target-
+        conditioned feature slot to fill (that swap is a gpres-only
+        construct). Registration/L007 notes as in gp_probe_step."""
+        nonlocal gp_wall_s, gp_n_probes, gp_zcheck_done, gp_last_step
+        if inj_h is None:                 # NR_SGS=nosource: no truth field
+            return
+        t0g = time.perf_counter()
+        with torch.no_grad():
+            stq = make_state_direct(st_c.qh.clone(), dt,
+                                    solver_c.derivative, t_probe)
+            stq.update_uv()
+            x, lap, psi_in, rg, sc, zt, zd, U_, _om = \
+                gp_probe._build_inputs(stq, t_probe)
+            sig = gp_probe.model.sigma_loc(x, rg, sc)      # (B,H,W), nd
+            sig_v = sig[0][gp_m].double()
+            u2d2 = (U_ * U_) / (gp_probe.D * gp_probe.D)   # nd -> solver
+            stack = gp_probe.model.member_stack(x, zt, zd, lap, psi_in,
+                                                rg)        # (K,B,H,W)
+            mean_std = stack.mean(0)[0][gp_m].double()
+            spread_std = stack.std(0, unbiased=True)[0][gp_m].double()
+            lam_v = gp_probe.lam_t[gp_m].double()
+            pi_ens = mean_std * sig_v * u2d2               # solver units
+            sigE = (spread_std * lam_v * sig_v * u2d2).clamp_min(1e-300)
+            if not gp_zcheck_done:
+                # consistency before any verdict (L003): the wrapper's
+                # forward must BE the member mean the spread is around
+                f0 = gp_probe.model(x, zt, zd, lap, psi_in, rg)[0][gp_m]
+                dmax = float((f0.double() - mean_std).abs().max())
+                assert dmax < 1e-5, (
+                    f'ensemble mean identity broken: max|forward - '
+                    f'member_mean| = {dmax:.3e}')
+                print(f'[ens-probe] startup checks OK at step {it_}: '
+                      f'K={gp_probe.model.K}, forward==member-mean to '
+                      f'{dmax:.2e}; lambda_cal='
+                      f'{gp_probe.cal["global"]:.4f} '
+                      f'({gp_probe.cal["mode"]})', flush=True)
+                gp_zcheck_done = True
+
+            pairs = [('inj', inj_h)]
+            if 'jac' in GP_VARIANTS and pijac_h is not None:
+                pairs.append(('jac', pijac_h))
+            res = {}
+            for nm, fh in pairs:
+                fh_c = fh if gp_pi_keep is None else fh * gp_pi_keep
+                piT = to_physical(fh_c)[0].double()[gp_m]  # solver units
+                r_ph = piT - pi_ens
+                res[nm] = dict(piT=piT, r=r_ph, z=r_ph / sigE)
+
+            # ---- reduce, per explicitly named population (L001)
+            row = [it_, '%.6f' % t_probe, '%.6f' % U_]
+            selnp = {'GPVALID': None,
+                     'RIGxGPVALID': gp_sel_rig.cpu().numpy()}
+            npy = {'sigE': sigE.cpu().numpy(), 'ens': pi_ens.cpu().numpy()}
+            for nm in res:
+                for k, v in res[nm].items():
+                    npy[f'{nm}_{k}'] = v.cpu().numpy()
+            for P in GP_POPS:
+                s = selnp[P]
+                g = (lambda a: a) if s is None else (lambda a: a[s])
+                sE = g(npy['sigE'])
+                row += [int(sE.size), int(np.isfinite(sE).sum())]
+                row += ['%.6e' % v for v in _pct(sE)]
+                row += ['%.6e' % _med_abs(g(npy['ens']))]
+                for V in GP_VARIANTS:
+                    if V not in res:
+                        row += ['nan'] * 5
+                        continue
+                    zz = g(npy[f'{V}_z'])
+                    zf = _fin(zz)
+                    row += ['%.6e' % _med_abs(g(npy[f'{V}_piT'])),
+                            '%.6e' % _rms(g(npy[f'{V}_r'])),
+                            '%.6e' % (float((zf ** 2).mean())
+                                      if zf.size else float('nan')),
+                            '%.6f' % _cov(zz, 1.0),
+                            '%.6f' % _cov(zz, 2.0)]
+            assert len(row) == len(gp_cols), (
+                f'ens_probe row has {len(row)} fields but the header '
+                f'declares {len(gp_cols)} -- a column would be '
+                'mislabelled (L001)')
+            gp_w.writerow(row)
+            gp_csv.flush()
+            gp_n_probes += 1
+            gp_last_step = it_
+
+            if want_maps:
+                k = f'step{it_ + 1}'
+                gp_maps[k] = dict(t_probe=np.float64(t_probe),
+                                  U_inf=np.float64(U_),
+                                  sigma_ens=_gp_map(sigE),
+                                  Pi_ENS=_gp_map(pi_ens))
+                for V in res:
+                    gp_maps[k][f'Pi_true_{V}'] = _gp_map(res[V]['piT'])
+                    gp_maps[k][f'z_{V}'] = _gp_map(res[V]['z'])
+        gp_wall_s += time.perf_counter() - t0g
+
     def _gp_arrays(complete, steps_done, t_reached):
         a = {}
         for nm, dd in gp_maps.items():
@@ -902,9 +1042,14 @@ overwrite the certified R-arm'
                                dtype=np.int64),
             pihat_column=int(gp_pihat_col),
             residual_identity_rel=float(gp_resid_rel),
+            passenger_mode=('anchored_ensemble_spread' if ENS_MODE
+                            else 'gpres'),
             note=('EVALUATE ONLY -- nothing here was injected. Maps are '
-                  'full (N,N) f32 with NaN where the GP is undefined '
-                  '(outside gp_valid_mask); gate on np.isfinite. Keys '
+                  'full (N,N) f32 with NaN where the model is undefined '
+                  '(outside gp_valid_mask); gate on np.isfinite. '
+                  'ENS mode: sigma_ens = calibrated unbiased K-member '
+                  'spread; pihat_column/residual_identity_rel are '
+                  'gpres-only fields (sentinel -1/nan in ENS mode). Keys '
                   "step<k>_* are registered at the PRE-step time "
                   't_probe = t_{k-1}, matching Pi_arm; the rig snapshot '
                   'of the same name is post-step t_k. Units: sigma, mu, '
@@ -1001,7 +1146,8 @@ overwrite the certified R-arm'
         _atomic_savez(out / 'snapshots.npz',
                       **_snap_arrays(complete, steps_done, t_reached))
         if GP_PROBE:
-            _atomic_savez(out / 'gp_probe.npz',
+            _atomic_savez(out / ('ens_probe.npz' if ENS_MODE
+                                 else 'gp_probe.npz'),
                           **_gp_arrays(complete, steps_done, t_reached))
         # band_error.npz belongs to the SAME point-in-time snapshot as the
         # products above. Before this call it was saved only on its own
@@ -1184,6 +1330,20 @@ overwrite the certified R-arm'
             # ---- EVALUATE-ONLY GP/CNN PASSENGER (Sanaa 2026-08-10) ----
             gp_probe=(dict(
                 enabled=True,
+                passenger_mode=('anchored_ensemble_spread' if ENS_MODE
+                                else 'gpres'),
+                ensemble=(dict(
+                    K=int(gp_probe.model.K),
+                    manifest=os.environ.get('NR_GP_CKPT', ''),
+                    member_sha256=gp_probe.ens_info.get('sha256'),
+                    sigma=('lambda * unbiased K-member std * sigma_loc '
+                           '* U^2/D^2'),
+                    no_pihat_slot=('the Exp2 truth-in-the-Pi-hat-slot '
+                                   'swap is a gpres-only construct; the '
+                                   'ensemble records z per truth variant '
+                                   'instead'),
+                    files='ens_probe.csv / ens_probe.npz')
+                    if ENS_MODE else None),
                 what=('Exp1: frozen CNN at the coarse state -> Pi_CNN, '
                       'then GP mean mu1 + CALIBRATED sigma1 at [state '
                       'inputs, Pi_CNN]. Exp2: same state inputs with the '
@@ -1614,7 +1774,8 @@ overwrite the certified R-arm'
         # it must sit here: after `inj` exists, before solver_c.step. Its
         # cost is outside every reported timer.
         if GP_PROBE and (it % GP_EVERY == 0 or (it + 1) in snap_steps):
-            gp_probe_step(it, t_n, inj, Pi_jac, (it + 1) in snap_steps)
+            (ens_probe_step if ENS_MODE else gp_probe_step)(
+                it, t_n, inj, Pi_jac, (it + 1) in snap_steps)
         # ---- coarse step
         t0_ = time.perf_counter()
         qgmod.AB2 = ab_c
@@ -1842,7 +2003,8 @@ overwrite the certified R-arm'
                 _atomic_savez(out / 'snapshots.npz',
                               **_snap_arrays(False, it + 1, t_np1))
                 if GP_PROBE:
-                    _atomic_savez(out / 'gp_probe.npz',
+                    _atomic_savez(out / ('ens_probe.npz' if ENS_MODE
+                                         else 'gp_probe.npz'),
                                   **_gp_arrays(False, it + 1, t_np1))
         tm['diag'].append(time.perf_counter() - t0_)
         # ---- periodic partial flush of the end-of-loop products, through

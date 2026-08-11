@@ -220,6 +220,53 @@ def main():
                          '744x PDF tail excess); conditional-mean under '
                          'input noise learns Wiener-style attenuation. '
                          '0 = off (bit-exact legacy path).')
+    ap.add_argument('--anchor', action='store_true',
+                    help='UQ METHOD 1 (Sanaa program 2026-08-11): anchored '
+                         '(randomized-prior) ensemble member. Adds the '
+                         'Pearce et al. 2020 anchored regularizer '
+                         'strength/(2N)*sum_l ||theta_l-theta0_l||^2/'
+                         'sigma_pl^2 to the data loss (see anchored.py for '
+                         'the exact contract). theta0 = THIS member\'s own '
+                         'fresh init (torch seed derived from '
+                         '--anchor-seed) and is SAVED in every checkpoint. '
+                         'Requires fresh init (no --init-ckpt*) and zero '
+                         'weight decay (L2-to-zero is the regularizer this '
+                         'replaces). Val split/table stays at the base '
+                         'seed so member selection metrics are computed on '
+                         'the SAME fixed val crops across the ensemble; '
+                         'only the init and the train-crop shuffle differ.')
+    ap.add_argument('--anchor-seed', type=int, default=None,
+                    help='ensemble member index k (0..K-1): sets the init '
+                         'seed AND the train-data shuffle seed to '
+                         'seed + 1009*(k+1). Required with --anchor.')
+    ap.add_argument('--anchor-strength', type=float, default=1.0,
+                    help='multiplier on the anchored term (1.0 = the '
+                         'Bayesian per-datum scaling; on the record, '
+                         'never buried).')
+    ap.add_argument('--swag', action='store_true',
+                    help='UQ METHOD 2 (budget fallback): collect SWAG '
+                         'statistics (Maddox et al. 2019) over the last '
+                         'epochs of this run -- running weight mean, '
+                         'diagonal second moment and a rank---swag-rank '
+                         'deviation buffer, written to <outdir>/swag.pt '
+                         'every epoch once collection starts. Sampling/'
+                         'eval side: swag_eval.py.')
+    ap.add_argument('--swag-start', type=int, default=None,
+                    help='first collection epoch (default int(0.75*epochs) '
+                         '-- the last ~25%% of the schedule).')
+    ap.add_argument('--swag-rank', type=int, default=20,
+                    help='columns kept in the SWAG deviation buffer D.')
+    ap.add_argument('--resume', action='store_true',
+                    help='resume from <outdir>/last.pt if present '
+                         '(model + optimizer + scheduler + epoch + best '
+                         '+ anchor/SWAG state). Built for the ORCD 6h '
+                         'partition cap: submit chained jobs with the '
+                         'same --run-name and --resume. A fresh run with '
+                         '--resume and no last.pt starts from scratch. '
+                         'Resume is at an epoch boundary; crop tables are '
+                         'pure functions of (seed, epoch) and batches() '
+                         'is sequential, so the data stream is identical '
+                         'to an unbroken run.')
     ap.add_argument('--init-ckpt-grow', default=None,
                     help='warm start from a ckpt with FEWER input channels: '
                          'the first conv is zero-padded for the new channels '
@@ -249,11 +296,34 @@ def main():
     outdir = Path(args.outdir or (HERE / tc['outdir'])) / args.run_name
     outdir.mkdir(parents=True, exist_ok=True)
 
-    torch.manual_seed(seed)
-    np.random.seed(seed)
+    # ---- anchored-ensemble member seeding (METHOD 1) -------------------- #
+    # init_seed drives BOTH the fresh init (-> theta0_k) and the TRAIN crop
+    # shuffle; the VAL dataset keeps the base seed so every member's val
+    # loss / best.pt selection is computed on the same fixed crop table.
+    init_seed = seed
+    if args.anchor:
+        if args.anchor_seed is None:
+            raise SystemExit('--anchor requires --anchor-seed (member index)')
+        if args.init_ckpt or args.init_ckpt_grow:
+            raise SystemExit('--anchor is fresh-init by definition: drop '
+                             '--init-ckpt/--init-ckpt-grow')
+        if args.weight_decay is not None and _f(args.weight_decay) != 0.0:
+            raise SystemExit('--anchor replaces L2-to-zero with L2-to-'
+                             'anchor: weight decay must be 0 (drop '
+                             '--weight-decay or pass 0)')
+        if wd != 0.0:
+            print(f"[anchor] conf weight_decay {wd:g} overridden to 0 "
+                  f"(anchored regularizer replaces L2; Pearce et al. 2020)")
+            wd = 0.0
+        init_seed = seed + 1009 * (int(args.anchor_seed) + 1)
+        print(f"[anchor] member k={args.anchor_seed}: init/train-shuffle "
+              f"seed {init_seed} (base {seed}); val split stays at base "
+              f"seed", flush=True)
+    torch.manual_seed(init_seed)
+    np.random.seed(init_seed)
 
     runs = build_runs(conf)
-    train_ds = PiffCropDataset(runs, 'train', conf, seed)
+    train_ds = PiffCropDataset(runs, 'train', conf, init_seed)
     val_ds = PiffCropDataset(runs, 'val', conf, seed)   # FIXED for all epochs
     info = describe(runs, conf, seed)
     info.update({'lr': lr, 'weight_decay': wd, 'epochs': epochs,
@@ -264,6 +334,24 @@ def main():
                  'N_train_pixels': count_masked_pixels(runs, 'train', conf)})
 
     model = PiffCNN(conf).to(device)
+    # ---- METHOD 1: capture the anchor at the FRESH init ----------------- #
+    # (parameters only; the recorded-constant buffers installed below are
+    # frozen statistics, not anchored). On --resume the ckpt's own anchor
+    # overrides this capture (the anchor is part of the artifact).
+    anchor = None
+    if args.anchor:
+        from anchored import AnchorPenalty, validate_prior
+        validate_prior(model)     # empirical-vs-analytic init check (L008)
+        anchor = AnchorPenalty(model, n_data=info['N_train_pixels'],
+                               strength=args.anchor_strength)
+        info['anchor'] = {'seed_k': int(args.anchor_seed),
+                          'init_seed': int(init_seed),
+                          'strength': float(args.anchor_strength),
+                          'n_data': int(info['N_train_pixels']),
+                          'n_anchored_tensors': len(anchor.theta0)}
+        print(f"[anchor] captured theta0 over {len(anchor.theta0)} tensors; "
+              f"N={info['N_train_pixels']} strength="
+              f"{args.anchor_strength:g}", flush=True)
     consts = {}
     if model.use_zeta_dot or model.use_lap_input:
         cstats = conditioning_stats(runs, 'train', conf)
@@ -431,13 +519,61 @@ def main():
     best_val = np.inf
     nan_streak = 0
 
-    for ep in range(epochs):
+    # ---- METHOD 2: SWAG collector --------------------------------------- #
+    swag = None
+    swag_start = None
+    if args.swag:
+        from swag import SwagCollector
+        swag_start = (int(args.swag_start) if args.swag_start is not None
+                      else int(0.75 * epochs))
+        swag = SwagCollector(model, rank=int(args.swag_rank))
+        info['swag'] = {'start_epoch': swag_start, 'rank': int(args.swag_rank)}
+        print(f"[swag] collecting from epoch {swag_start} "
+              f"(rank {args.swag_rank}); sampler side: swag_eval.py",
+              flush=True)
+
+    # ---- resume (6h-partition chaining) --------------------------------- #
+    # Optimizer/scheduler/history state is saved only on resume-capable runs
+    # (--anchor/--swag/--resume) so plain-run checkpoints stay byte-compatible
+    # with every existing consumer.
+    resume_capable = bool(args.anchor or args.swag or args.resume)
+    ep_start = 0
+    if args.resume and (outdir / 'last.pt').exists():
+        rck = torch.load(outdir / 'last.pt', map_location='cpu',
+                         weights_only=False)
+        if 'opt' not in rck:
+            raise SystemExit(f"{outdir/'last.pt'}: no optimizer state -- "
+                             f"not a resume-capable checkpoint")
+        model.load_state_dict(rck['model'])
+        opt.load_state_dict(rck['opt'])
+        sched.load_state_dict(rck['sched'])
+        hist = rck['hist']
+        best_val = float(rck['best_val'])
+        ep_start = int(rck['ep_next'])
+        if anchor is not None:
+            if 'anchor' not in rck:
+                raise SystemExit('--anchor --resume: checkpoint carries no '
+                                 'anchor state -- refusing to re-derive '
+                                 'theta0 (the anchor is part of the '
+                                 'artifact)')
+            from anchored import AnchorPenalty
+            anchor = AnchorPenalty(model, n_data=rck['anchor']['n_data'],
+                                   state=rck['anchor'])
+        if swag is not None and 'swag' in rck and rck['swag'] is not None:
+            swag.load_state_dict(rck['swag'])
+        print(f"[resume] {outdir/'last.pt'}: continuing at epoch {ep_start} "
+              f"(best val {best_val:.4e}; swag epochs collected "
+              f"{swag.n_collected if swag is not None else 'n/a'})",
+              flush=True)
+
+    for ep in range(ep_start, epochs):
         t0 = time.time()
         train_ds.set_epoch(ep)
         model.train()
         losses = []
         ens_log = []
         trf_log = []
+        anc_log = []
         for b in batches(train_ds, bc):
             x, y = b['x'].to(device), b['y'].to(device)
             mask, zeta = b['mask'].to(device), b['zeta'].to(device)
@@ -531,6 +667,14 @@ def main():
                     loss = (1.0 - args.transfer_beta) * loss \
                         + args.transfer_beta * trf
                     trf_log.append(float(trf))
+            if anchor is not None:
+                # METHOD 1: anchored term ON TOP of whatever data loss the
+                # flags above assembled; the val metric / best.pt selection
+                # stay unweighted (amp-weight precedent) so members remain
+                # comparable.
+                a_t = anchor.term(model)
+                loss = loss + a_t
+                anc_log.append(float(a_t.detach()))
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
@@ -558,6 +702,7 @@ def main():
               f"film |dg|={dg:.3e} |b|={bnorm:.3e}"
               + (f"  ens {np.mean(ens_log):.3e}" if ens_log else "")
               + (f"  trf {np.mean(trf_log):.3e}" if trf_log else "")
+              + (f"  anc {np.mean(anc_log):.3e}" if anc_log else "")
               + f"  ({time.time() - t0:.0f}s)",
               flush=True)
 
@@ -576,9 +721,30 @@ def main():
             sys.exit(9)
         nan_streak = 1 if ep_bad else 0
 
+        # METHOD 2: collect AFTER the epoch's optimizer steps (one snapshot
+        # per epoch over the tail of the schedule, Maddox et al. cadence)
+        if swag is not None and ep >= swag_start:
+            swag.collect(model)
+            torch.save({'swag': swag.state_dict(),
+                        'model': model.state_dict(), 'conf': conf,
+                        'seed': seed, 'epoch': ep,
+                        'swag_start': swag_start,
+                        'rank': int(args.swag_rank),
+                        'recorded_constants': consts},
+                       outdir / 'swag.pt')
+
         state = {'model': model.state_dict(), 'conf': conf, 'seed': seed,
                  'epoch': ep, 'val': vm, 'lr': lr, 'weight_decay': wd,
                  'recorded_constants': consts}
+        if anchor is not None:
+            state['anchor'] = anchor.state()
+        if resume_capable:
+            state.update({'opt': opt.state_dict(),
+                          'sched': sched.state_dict(), 'hist': hist,
+                          'best_val': float(min(best_val, vm['val_loss'])),
+                          'ep_next': ep + 1,
+                          'swag': (swag.state_dict()
+                                   if swag is not None else None)})
         torch.save(state, outdir / 'last.pt')
         if vm['val_loss'] < best_val:
             best_val = vm['val_loss']

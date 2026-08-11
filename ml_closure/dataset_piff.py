@@ -81,6 +81,20 @@ def normalize_fields(omega, u, v, pi, U, D):
     return omega * (D / U), u / U, v / U, pi * (D * D / (U * U))
 
 
+def lowk_box_keep(Ny, Nx, cut):
+    """Boolean KEEP mask on the rfft grid (Ny, Nx//2+1) for the v4-NR
+    target low-k BOX cut: zero modes with |kx| < cut AND |ky| < cut (mode
+    INDEX units, the square-box convention -- Sanaa v4-NR ruling
+    2026-08-05). Single source for training (RunData boxcut below) and
+    deployment (nr_perfect_run truth-parity cut) -- L009. NOTE: this
+    function was live on ORCD (nr_perfect_run imports it) but absent from
+    the tracked file; restored 2026-08-11 so a redeploy cannot remove it
+    again (the L017 tracked-vs-deployed trap)."""
+    kxi = np.fft.rfftfreq(Nx) * Nx
+    kyi = np.fft.fftfreq(Ny) * Ny
+    return ~((np.abs(kxi)[None, :] < cut) & (np.abs(kyi)[:, None] < cut))
+
+
 def signed_distance(chi_obs, dx, dy):
     """SDF from the filtered obstacle mask: >0 outside, <0 inside, ~0 boundary.
     Physical units. Computed once per run, cached by RunData."""
@@ -452,10 +466,7 @@ class RunData:
         # Default 0 = off = bit-exact legacy path.
         _boxcut = float(dc.get('target_lowk_boxcut', 0) or 0)
         if _boxcut > 0:
-            kxi = np.fft.rfftfreq(self.Nx) * self.Nx
-            kyi = np.fft.fftfreq(self.Ny) * self.Ny
-            keep = ~((np.abs(kxi)[None, :] < _boxcut)
-                     & (np.abs(kyi)[:, None] < _boxcut))
+            keep = lowk_box_keep(self.Ny, self.Nx, _boxcut)
             pif = self.pi.astype(np.float64)
             before = float(np.sqrt((pif ** 2).mean()))
             pif = np.fft.irfft2(np.fft.rfft2(pif, axes=(-2, -1)) * keep,
