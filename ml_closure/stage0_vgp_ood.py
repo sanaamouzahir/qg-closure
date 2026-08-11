@@ -283,7 +283,25 @@ def main():
     except (KeyError, TypeError):
         pass
     if ids and ck_sig is not None:
-        v_id = per_member_v[ids[0]['member']]
+        # POOL OVER EVERY ID MEMBER PRESENT (fix 2026-08-10). This compared the
+        # FIRST id member alone against a statistic the trainer averaged over
+        # ALL its training members' val splits -- different populations, so the
+        # gate fired on a correct decomposition: 0.774 on cape (6 members) and
+        # 0.801 on FPC (4), while the submarine, whose checkpoint has exactly
+        # ONE training member and therefore matching populations, closed to
+        # 0.999. Pooling moves cape to 0.873 and FPC to 0.882, both inside the
+        # band, in the direction and by the magnitude the population
+        # explanation predicts. The submarine single-member case is the control
+        # that shows the Var = v_GP + noise split itself is right.
+        #
+        # A residual gap of ~12% is expected and is NOT slack in the
+        # decomposition: the trainer's val statistic is over random CROPS
+        # inside each member's own val time-window, weighted by that member's
+        # val pixel count, while this probe uses whole frames in one shared
+        # window with equal frames per member. The band stays 0.8-1.25 for that
+        # reason, and the pooled members are listed so the population is never
+        # implicit.
+        v_id = np.concatenate([per_member_v[r['member']] for r in ids])
         mine = float(np.sqrt(v_id + noise).mean())
         ratio = float(safe_ratio(mine, ck_sig, floor=1.0e-6,
                                  floor_label='ckpt mean_sigma_std')[0])
@@ -291,15 +309,17 @@ def main():
             raise SystemExit(f'ckpt mean_sigma_std={ck_sig} below the stated '
                              f'floor -- unusable as a consistency denominator')
         print(f"[stage0] CONSISTENCY CHECK vs ckpt val mean_sigma_std: "
-              f"rebuilt sqrt(v_GP+noise) mean = {mine:.4e} on "
-              f"{ids[0]['member']} vs ckpt-recorded {ck_sig:.4e} "
+              f"rebuilt sqrt(v_GP+noise) mean = {mine:.4e} pooled over "
+              f"{len(ids)} ID member(s) [{', '.join(r['member'] for r in ids)}]"
+              f" ({v_id.size} px) vs ckpt-recorded {ck_sig:.4e} "
               f"-> ratio {ratio:.3f} "
               f"({'OK' if 0.8 <= ratio <= 1.25 else 'MISMATCH -- STOP'})",
               flush=True)
         hdr['consistency_check'] = {
             'ckpt_val_mean_sigma_std': ck_sig,
             'rebuilt_mean_sigma_std': mine, 'ratio': ratio,
-            'id_member': ids[0]['member']}
+            'id_members_pooled': [r['member'] for r in ids],
+            'n_px_pooled': int(v_id.size)}
         with open(out / 'vgp_header.yaml', 'w') as f:
             yaml.safe_dump(hdr, f, sort_keys=False)
     print(f'[stage0] wrote {out}', flush=True)

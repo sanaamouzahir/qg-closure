@@ -302,3 +302,62 @@ u_rms   = sqrt(<u^2> - <u>^2)          NEVER sqrt(<u^2>)
 - Correlations are computed on the CENTRED fields unless the quantity is
   intrinsically zero-mean (vorticity on a periodic domain is; velocity is
   not). State which, per quantity.
+
+## 14. Force coefficients — per-arm body treatment, common windows
+
+Sanaa rulings 2026-08-10, after the LES-CNN "drag" read 83x under the
+penalisation formula and LES/DNS read 5.8x-16.6x at the first sample.
+
+- Each arm's C_D/C_L is computed from the body treatment THAT ARM RUNS:
+  `DNS` = its own fine Brinkman; `LES`/`SMAG` = coarse penalisation on
+  their own damped states; `LES-CNN` (`sgs_brink`) = the TOTAL APPLIED
+  body force (coarse patch + injected commutator = the filtered fine
+  force; comparable to DNS because the filter preserves k=0, verified to
+  2.5e-9). The penalisation integral on the unpenalised sgs_brink state
+  is a force that arm never feels and stays stored only under its
+  `UNPHYSICAL_` key.
+- Never form any ratio against the filtered truth's body integral. The
+  reference for force ratios is `DNS` or the coarse Hou-Li arm.
+- Normalisation is the INSTANTANEOUS `U(t)` on every leg, through the one
+  shared `force_extraction.coefficients` path.
+- TRACES are drawn over each leg's full record (raw probes, no
+  averaging). STATISTICS are computed on the COMMON window across legs.
+  Excluded by rule, not luck: the restart-IC frame (dropped BEFORE any
+  differencing) and every sample within 1 T_shed of a penalised restart,
+  plus the data-driven settlement trim. All window rules live in ONE
+  module, `ml_closure/nr_force_window.py`.
+- Both views are delivered: full-record (F1/F2) and post-settlement (F3).
+- Every quoted ratio travels with its block-jackknife error (2-9% at
+  current record lengths; 10%+ on telS-A). Ratios are not meaningful past
+  the second digit; differences inside the error are not results.
+
+## 15. Field-panel boundary handling (Sanaa approval 2026-08-10)
+
+- The BODY is zeroed on display inside `chi_obs > 0.5` on EVERY panel
+  including the fDNS truth (the filter smears wake vorticity into the
+  body; displaying it invites misreading). Display-only; `m_rig` already
+  excludes the body, so no metric moves.
+- SPONGE regions are zeroed on display, including any undamped rows
+  between an interior damping band and the domain edge (cape/submarine
+  rows 251-255 -- the band spans 211-250 there and the taper reaches
+  0.0002 in the outermost row, so the strip is never absorbed).
+- Where a wall-mounted body meets the periodic y-seam, the panel is
+  CROPPED (cape: draw rows [2, 250]) rather than punched: the seam is cut
+  at the frame edge so the body sits on the panel floor. chi-derived, so
+  new members inherit it; applied to ALL legs identically; recorded in
+  provenance. Approved on the cape set 2026-08-10; every future field
+  plot follows the same handling.
+- All of the above is DISPLAY ONLY. Populations and metrics are never
+  touched by a display mask, and the record states what was blanked and
+  by which inequality.
+
+## 16. Delivery layout
+
+Every case ships a `favorite_plots/` directory in the `Fpc_cst` layout --
+`priori/` + `posteriori/`, each with `field_plots/` and `mean_stats/`,
+filenames matching the reference set. Produced BY the delivery path
+(`make_final_rollout`), not by a hand pass, so new members (including OOD
+cases) come out in the layout with no further instruction. A case missing
+a source figure leaves the slot absent -- never a substitute from another
+member. Vorticity ranges are each member's own CONVENTIONS 3a pick,
+logged per copy, unless Sanaa rules a specific value (telS-A: 1.5).
