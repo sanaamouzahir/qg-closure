@@ -55,6 +55,29 @@ class PiffCNN(nn.Module):
         # Both default OFF -> pre-v3r checkpoints byte-identical.
         self.use_region_input = bool(mc.get('use_region_input', False))
         self.use_region_sigma = bool(mc.get('use_region_sigma', False))
+        # one-model-for-all-geometries channels (Sanaa design 2026-08-11):
+        # with model.geom_channels the DATASET already delivers x with 5
+        # extra static planes at channels 4..8 (nhat_x, nhat_y, kappa*,
+        # chi_obs_bar, sponge-dist*; built by geom_channels.py, one module
+        # for training AND inference — L004). They ride inside x, so
+        # features_in / forward / sigma_loc need no new argument and
+        # x[:, 3] stays sdf_star. The model records the flag so ckpts
+        # round-trip it via the saved conf; in_channels is VALIDATED
+        # against the flag arithmetic below (a wrong count would otherwise
+        # surface as an opaque conv0 shape error mid-batch). Default OFF
+        # => byte-identical state_dict schema (no new buffers/params).
+        self.use_geom_channels = bool(mc.get('geom_channels', False))
+        if self.use_geom_channels:
+            expected = (4 + 5 + int(self.use_lap_input)
+                        + int(self.use_psi_input)
+                        + 2 * int(self.use_region_input))
+            if int(mc['in_channels']) != expected:
+                raise ValueError(
+                    f"model.in_channels={mc['in_channels']} but the flag "
+                    f"arithmetic gives {expected} (4 base + 5 geom + "
+                    f"{int(self.use_lap_input)} lap + "
+                    f"{int(self.use_psi_input)} psi + "
+                    f"{2 * int(self.use_region_input)} region)")
         self.n_regions = 3
         cond_dim = 1 + int(self.use_zeta_dot)
         self.cnn = FiLMCNN(in_channels=int(mc['in_channels']),

@@ -284,6 +284,25 @@ def main():
     args = ap.parse_args()
 
     conf = load_conf(args.config)
+    # ---- staged multi-geometry guard (Sanaa design 2026-08-11) ---------- #
+    # A joint conf (conf_piff_nr_joint_v5*) is STAGED, not launch-ready:
+    # the survey's §4 convention prerequisites (uniform D handling, honest
+    # zeta, geometry-relative windows, y-seam correction —
+    # docs/OBSTACLE_ENCODING_2026-08-11.md) are NOT yet unified. Training
+    # on it before joint.conventions_unified: true would silently pool
+    # inconsistent conventions. L026: the guard FAILS on a missing flag —
+    # it never defaults to pass.
+    jn = conf.get('joint') or {}
+    if bool(jn.get('staged_multi_geometry', False)) and \
+            not bool(jn.get('conventions_unified', False)):
+        raise SystemExit(
+            "REFUSED: this conf is a STAGED multi-geometry experiment "
+            "(joint.staged_multi_geometry: true) and "
+            "joint.conventions_unified is not true. Unify the par.4 "
+            "prerequisites (docs/OBSTACLE_ENCODING_2026-08-11.md: uniform "
+            "D handling, honest zeta, geometry-relative region/wake "
+            "windows, y-seam sponge treatment) and set the flag "
+            "deliberately — never train silently on mixed conventions.")
     tc = conf['train']
     lr = _f(args.lr if args.lr is not None else tc['lr'])
     wd = _f(args.weight_decay if args.weight_decay is not None else tc['weight_decay'])
@@ -323,6 +342,20 @@ def main():
     np.random.seed(init_seed)
 
     runs = build_runs(conf)
+    # data-driven twin of the staged guard above: a run list mixing D
+    # conventions (cape D=1.0 vs cylinder/sub D=1.2566 — survey §4 item 1;
+    # D sets sdf*, sigma_loc bins, region bounds, omega*) is a
+    # multi-geometry pool WHATEVER the conf calls itself. Keyed on the
+    # DATA, not the label (L026/L020 spirit): deleting the marker cannot
+    # sneak a mixed pool past this.
+    d_vals = sorted({round(float(r.D), 6) for r in runs})
+    if len(d_vals) > 1 and not bool(jn.get('conventions_unified', False)):
+        raise SystemExit(
+            f"REFUSED: run list mixes obstacle length scales D={d_vals} "
+            f"(different geometries) without joint.conventions_unified: "
+            f"true — sdf*, sigma_loc, regions and omega* would silently "
+            f"mean different physics per member "
+            f"(docs/OBSTACLE_ENCODING_2026-08-11.md §4).")
     train_ds = PiffCropDataset(runs, 'train', conf, init_seed)
     val_ds = PiffCropDataset(runs, 'val', conf, seed)   # FIXED for all epochs
     info = describe(runs, conf, seed)
@@ -403,6 +436,13 @@ def main():
         # enabling use_zeta_dot changes film_mlp's cond_dim (not growable).
         def _chan_sig(mc_):
             sig = ['omega', 'u', 'v', 'sdf']
+            if mc_.get('geom_channels'):
+                # geom planes sit INSIDE x at channels 4..8 (dataset-built),
+                # so they are NOT appended-at-end: growing a non-geom
+                # parent into a geom child would map its lap/psi/region
+                # weights onto the wrong channels — the prefix test below
+                # must (and does) refuse that transition.
+                sig += ['nhat_x', 'nhat_y', 'kappa', 'chi', 'sponge_dist']
             if mc_.get('use_lap_input'):
                 sig.append('lap')
             if mc_.get('use_psi_input'):

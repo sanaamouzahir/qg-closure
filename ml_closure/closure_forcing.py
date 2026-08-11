@@ -46,6 +46,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+import geom_channels
 from dataset_piff import RunData, _f
 from model_cnn import PiffCNN
 
@@ -260,6 +261,38 @@ class ClosureForcing:
             self.wall_t = torch.from_numpy(
                 np.exp(-np.maximum(r.sdf, 0.0) / r.D)
             ).to(device, self.mdt)
+
+        # geometry-derived channels (one-model-for-all-geometries, Sanaa
+        # design 2026-08-11): RunData built r.geom from the SAME builder
+        # module training uses (geom_channels.py — parity by code reuse,
+        # L004). Static planes, appended to x in _build_inputs at channels
+        # 4..8, exactly the dataset crop() order.
+        self.geom_t = None
+        if getattr(r, 'need_geom', False):
+            # L008 cross-boundary startup assert: one side is the STORED
+            # training-cache artifact loaded from disk, the other a fresh
+            # rebuild from this rollout side's chi/sdf via the builder —
+            # recompute-vs-stored, NOT f(x)==f(x) (RunData's in-memory
+            # r.geom is deliberately not one of the operands).
+            vtag_ = f'_{r.variant}' if r.variant else ''
+            gcache = r.run_dir / f'GEOM_s{r.scale}{vtag_}.npz'
+            stored = np.load(gcache)['geom']
+            rebuilt = geom_channels.build_geom_channels(
+                r.sdf, r.chi_obs, r.chi_sponge, r.dx, r.dy, r.D,
+                _f(self.conf['data']['sdf_clip_D']), r.geom_kappa_clip)
+            gdiff = float(np.max(np.abs(stored.astype(np.float64)
+                                        - rebuilt.astype(np.float64))))
+            if not (np.isfinite(gdiff) and gdiff <= 1.0e-6):
+                raise SystemExit(
+                    f"GEOM PARITY FAILED: stored {gcache.name} vs rollout "
+                    f"rebuild max|diff|={gdiff:.3e} (> 1e-6) — the training "
+                    f"cache and this session's geometry inputs disagree; "
+                    f"refusing to inject on mismatched channels")
+            print(f"[geom] parity check: stored {gcache.name} vs rebuild "
+                  f"max|diff| = {gdiff:.3e} (5 planes, f32) — PASS",
+                  flush=True)
+            if self.model is not None:
+                self.geom_t = torch.from_numpy(r.geom).to(device, self.mdt)
 
         # schedules: LINEAR interpolation in t of the manifest tables
         # (R1: state the interpolation used)
@@ -495,6 +528,12 @@ class ClosureForcing:
         B = om.shape[0]
         sdf = self.sdf_star_t[None].expand(B, -1, -1)
         x = torch.stack([oms, us, vs, sdf], dim=1)      # (B,4,H,W)
+        if self.geom_t is not None:
+            # static geometry planes 4..8, NEVER upstream-blended — the
+            # dataset crop() appends them after the blend for the same
+            # reason (geometry, not state)
+            x = torch.cat([x, self.geom_t[None].expand(B, -1, -1, -1)],
+                          dim=1)                        # (B,9,H,W)
         lap = None
         if self.model.use_lap_input:
             # PARITY with training (closure-reviewer M2): the dataset's

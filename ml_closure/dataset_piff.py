@@ -28,6 +28,8 @@ import yaml
 from scipy.ndimage import distance_transform_edt
 from torch.utils.data import Dataset
 
+import geom_channels
+
 MACHINE_BLOCK_BEGIN = '<!-- machine-block -->'
 
 
@@ -284,6 +286,37 @@ class RunData:
 
         clipD = _f(dc['sdf_clip_D']) * self.D
         self.sdf_star = (np.clip(self.sdf, -clipD, clipD) / clipD).astype(np.float32)
+
+        # ---- geometry-derived channels (one-model-for-all-geometries,
+        # Sanaa design 2026-08-11; docs/OBSTACLE_ENCODING_2026-08-11.md).
+        # model.geom_channels=true appends 5 STATIC planes to x after
+        # sdf_star (channels 4..8): [nhat_x, nhat_y, kappa*, chi_obs_bar,
+        # sponge-distance*], built by geom_channels.build_geom_channels —
+        # the SAME module closure_forcing.py imports (training/inference
+        # parity by code reuse, L004). Channel 3 (sdf_star) is untouched,
+        # so sigma_loc / near-far splits / _pixel_task read x[:, 3]
+        # unchanged. Default OFF => this block does not execute and crop()
+        # emits the byte-identical 4-channel stack (verified: flag-off
+        # epoch_hash on the synthetic member equals the pre-change hash,
+        # tests_geom_channels.py). The kappa clip is CONF-STATED
+        # (model.geom_kappa_clip, no default — a silent default would
+        # hardcode the one number the design says must be on the record).
+        mc_g = conf.get('model', {}) or {}
+        self.need_geom = bool(mc_g.get('geom_channels', False))
+        if self.need_geom:
+            if 'geom_kappa_clip' not in mc_g:
+                raise ValueError(
+                    f"{self.name}: model.geom_channels=true requires an "
+                    f"explicit model.geom_kappa_clip (the documented "
+                    f"symmetric kappa* clip; measured corner values sit at "
+                    f"the one-cell bound D/dx ~ 10-13 at 256^2 — see "
+                    f"geom_channels.py)")
+            self.geom_kappa_clip = _f(mc_g['geom_kappa_clip'])
+            geom_cache = self.run_dir / f'GEOM_s{self.scale}{vtag}.npz'
+            self.geom = geom_channels.load_or_build_cached(
+                geom_cache, self.sdf, self.chi_obs, self.chi_sponge,
+                self.dx, self.dy, self.D, _f(dc['sdf_clip_D']),
+                self.geom_kappa_clip)
 
         # v3r streamwise region partition (Sanaa order 2026-07-27; Kim, Park &
         # Choi JFM 984 A6 (2024): the box -1 <= x/d <= 6 contains ALL distinct
@@ -565,7 +598,9 @@ class RunData:
         return np.where((self.times >= t_lo) & (self.times < t_hi))[0]
 
     def crop(self, frame, cy, cx, size):
-        """Periodic (wrap) crop centered at (cy, cx). Returns x(4,s,s), y(s,s),
+        """Periodic (wrap) crop centered at (cy, cx). Returns x(4,s,s)
+        (x(9,s,s) with model.geom_channels: +[nhat_x, nhat_y, kappa*,
+        chi_obs_bar, sponge-dist*] as channels 4..8), y(s,s),
         mask(s,s), zeta, zeta_dot, g(s,s)|None, lap(s,s)|None — float32 torch
         tensors except mask (bool). g = |grad omega_bar|* = |grad omega_bar| *
         D^2/U (the gradient of omega* in x/D coordinates), None unless
@@ -588,7 +623,13 @@ class RunData:
             om = om * w
             u = u * w + (1.0 - w)
             v = v * w
-        x = np.stack([om, u, v, self.sdf_star[sl]]).astype(np.float32)
+        planes = [om, u, v, self.sdf_star[sl]]
+        if self.need_geom:
+            # static geometry planes (channels 4..8): cropped exactly like
+            # sdf_star, NEVER upstream-blended (geometry, not state — the
+            # same rule that keeps the sdf channel out of the blend above)
+            planes += [self.geom[c][sl] for c in range(self.geom.shape[0])]
+        x = np.stack(planes).astype(np.float32)
         g = None
         if self.need_grad:
             gs = self.gradmag[frame][sl].astype(np.float64) * (self.D * self.D / _f(U))
@@ -1115,6 +1156,11 @@ def describe(runs, conf, seed):
         'lomo_holdout': conf['data'].get('lomo_holdout'),
         'band': (runs[0].band if runs and runs[0].band else None),
         'multitask': bool(conf.get('model', {}).get('multitask', False)),
+        'geom_channels': bool(conf.get('model', {}).get('geom_channels',
+                                                        False)),
+        'geom_kappa_clip': (conf.get('model', {}).get('geom_kappa_clip')
+                            if conf.get('model', {}).get('geom_channels',
+                                                         False) else None),
     }
 
 
