@@ -253,10 +253,14 @@ def leg_from_dns_scalars(path, D, U_of):
     t = np.asarray(z['t'], np.float64).ravel()
     Fx = np.asarray(z['Fx'], np.float64).reshape(t.size, -1)[:, 0]
     Fy = np.asarray(z['Fy'], np.float64).reshape(t.size, -1)[:, 0]
-    U = np.array([U_of(tt) for tt in t])
-    den = U * U * D
+    # THE one shared normalisation path (force_extraction.coefficients,
+    # L009/L002): the in-loop recorder already carries dimensional F, so
+    # only F2 applies -- but it applies through the same imported function
+    # every other leg uses, never as a second inline copy of 2F/(U^2 D).
+    co = coefficients({'t': t, 'Fx': Fx, 'Fy': Fy}, U_of, D)
+    U = co['U']
     Uin = np.asarray(z['U_inlet'], np.float64).reshape(t.size, -1)[:, 0]
-    return (dict(t=t, Cd=2.0 * Fx / den, Cl=2.0 * Fy / den, U=U,
+    return (dict(t=t, Cd=co['Cd'], Cl=co['Cl'], U=U,
                  Fx=Fx, Fy=Fy),
             dict(source=str(path), eta=meta.get('eta'),
                  chi='FINE chi as the solver applied it (in-loop recorder)',

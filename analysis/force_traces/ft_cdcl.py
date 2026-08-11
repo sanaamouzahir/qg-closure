@@ -68,7 +68,8 @@ import arm_palette as P                                         # noqa: E402
 # about whether the LES-CNN leg bounds it; see nr_force_window's docstring.
 from nr_force_window import (settle_window, settled_window,     # noqa: E402
                              leg_stats, block_jackknife_ratio_se,
-                             WINDOW_RULE, SETTLED_WINDOW_RULE)
+                             WINDOW_RULE, SETTLED_WINDOW_RULE,
+                             SETTLE_PERIODS)
 
 # TWO VIEWS OF THE SAME RECORD (Sanaa, 2026-08-10).  `full` is the delivered
 # figure and is UNCHANGED -- same span, same window, same numbers.  `settled`
@@ -257,7 +258,11 @@ def _yscale(ax, legs, which, Ts, t0, t1, record=None, settle_pad=None):
     of the member and are present at every time, not of the restart.
     """
     # NB: `pad` further down is the axis margin, a different quantity.
-    settle_pad = Ts if settle_pad is None else settle_pad
+    # The default allowance is nr_force_window.SETTLE_PERIODS (imported,
+    # never re-written here): the window module is the ONE home of that
+    # figure, and a second literal copy of it in this file is exactly the
+    # two-copies-that-disagreed failure the module exists to prevent.
+    settle_pad = SETTLE_PERIODS * Ts if settle_pad is None else settle_pad
     vals, drawn = [], []
     for _tok, t, Cd, Cl in legs:
         y = Cd if which == 2 else Cl
@@ -329,6 +334,12 @@ def member_figure(member, stage, out, view='full'):
             drawn_as='line (colour and dash only; never a marker)')
         rows[tok]['Cd_rms'] = rows[tok].get('Cd_rms_fluct')
         rows[tok]['Cl_rms'] = rows[tok].get('Cl_rms_fluct')
+    # Ratios only over legs that reached `rows`, i.e. legs `_legs` CLEARED
+    # for this axis -- the same-object guard nr_force_window.finalize_ratios
+    # applies via `_ok` is enforced HERE by `_legs` skipping any blocked
+    # leg before this dict is built (verified: `LES-CNN_on_Cd_axis is
+    # False` -> the token never enters `legs` or `rows`).  The denominator
+    # is DNS, never the filtered-truth body integral (L027).
     if 'Cd_mean' in rows.get('DNS', {}) and rows['DNS']['Cd_mean']:
         b = rows['DNS']['Cd_mean']
         for tok in rows:

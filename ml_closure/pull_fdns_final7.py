@@ -66,8 +66,16 @@ import sys
 
 import numpy as np
 
-DATA = '/home/sanaamz/qg-data/SGS_closure_ensemble_noreflection'
-OUT = '/home/sanaamz/pull_fdns'
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from arm_inventory import require_complete                     # noqa: E402
+
+# Default paths are ORCD's.  The two OOD members' arms run ON MSEAS, so
+# the same script must be runnable there: override via environment, never
+# by editing (the edited copy is how two hosts drift apart).
+DATA = os.environ.get('QG_NR_DATA',
+                      '/home/sanaamz/qg-data/SGS_closure_ensemble_'
+                      'noreflection')
+OUT = os.environ.get('QG_NR_OUT', '/home/sanaamz/pull_fdns')
 PRODUCT = 'DNS_LES_s8_specg_jac32_dl15.npz'
 PANEL_PERIODS = 3.0
 L_DOM = 25.132741228718345
@@ -90,6 +98,15 @@ MEMBERS = {
     # for that reason and the two values are printed.
     'FPC-telS-A': (2.815435513740509, 44.550000000000004, 1.25e-4,
                    1.24840877940353),
+    # OOD members (registered 2026-08-11 ahead of their pulls).  T_shed /
+    # t_start read from the runs' own meta.json (NR_SGSBRINK_33P / _32P
+    # and the reference pairs agree exactly); D: cape_short from its own
+    # preflight chi (metrics.D_FROM_CHI), sail_6000 = same body as
+    # sail_3900.  Their arms run on MSEAS -- see the QG_NR_DATA override.
+    'FPCape-const_short': (6.3356849003810565, 10.35, 1.25e-4,
+                           2.6609876581600522),
+    'FPSub-sail_6000': (9.332711219385121, 5.8500000000000005, 1.25e-4,
+                        3.9197387121417395),
 }
 D_TOL = 1e-3
 
@@ -113,6 +130,15 @@ RUNS = [
      'sgs_brink', None, False),
     ('telS_07_subgrid_plus_brinkman', 'FPC-telS-A', 'NR_SGSBRINK_26P',
      'sgs_brink', 19894193, False),
+    # OOD lockstep arms -- mseas SGE jobs (1851165 cape_short; the sub6000
+    # arm is its queue sibling), not slurm; job id None marks that.  The
+    # L025 gate below refuses these until their meta carries
+    # complete=true, so registering them AHEAD of completion is safe: the
+    # pull picks each one up on its first run after the arm finishes.
+    ('capeS_07_subgrid_plus_brinkman', 'FPCape-const_short',
+     'NR_SGSBRINK_33P', 'sgs_brink', None, False),
+    ('sub6_07_subgrid_plus_brinkman', 'FPSub-sail_6000',
+     'NR_SGSBRINK_32P', 'sgs_brink', None, False),
 ]
 
 MOMENT = ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv')
@@ -568,6 +594,11 @@ def main():
             skipped.append((tag, 'stored product absent for ' + member))
             continue
         try:
+            # L025: completeness is the explicit end-of-run stamp, never
+            # file existence -- the NR_FLUSH_EVERY flush makes every
+            # product file exist from mid-run onward, and a bundle reduced
+            # from a mid-flight arm ships a moving statistics window.
+            require_complete(d, what='pull_fdns_final7 %s' % tag)
             reduce_run(tag, member, run, mode, job, houli, masks)
             ok.append(tag)
         except Exception as e:                                # noqa: BLE001

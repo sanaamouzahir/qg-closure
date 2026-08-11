@@ -403,12 +403,24 @@ def main():
               'columns': list(cols)}
         if key_a:
             Ia = np.array([float(r[key_a]) for r in rows])
-            data['LES-CNN_t'] = tl
-            data['LES-CNN_Iu'] = Ia
-            data['LES-CNN_Iv'] = np.array(
+            # L010/L027: this column is the PENALISATION integral on the
+            # UNPENALISED sgs_brink state -- a force that arm never feels
+            # (83x). It is retained as evidence only, and it must carry the
+            # UNPHYSICAL_ marker its producer gave it: storing it under a
+            # clean arm token would put the known-wrong number one .npz
+            # read away from a force axis.  The arm's REAL force is the
+            # total applied body force in nr_force_extract.py.
+            data['UNPHYSICAL_LES-CNN_t'] = tl
+            data['UNPHYSICAL_LES-CNN_Iu'] = Ia
+            data['UNPHYSICAL_LES-CNN_Iv'] = np.array(
                 [float(r[key_a.replace('_u', '_v')]) for r in rows])
-            data['LES-CNN_U'] = np.array([float(r['U_inf']) for r in rows])
+            data['UNPHYSICAL_LES-CNN_U'] = np.array(
+                [float(r['U_inf']) for r in rows])
             v3['arm_coarse_chi_column'] = key_a
+            v3['arm_coarse_chi_column_stored_as'] = (
+                'UNPHYSICAL_LES-CNN_* -- penalisation integral on the '
+                'unpenalised sgs_brink state; evidence only, never a force '
+                '(L010/L027)')
             v3['resolution'] = resolution(tl, T_shed)
         if key_f:
             If = np.array([float(r[key_f]) for r in rows])

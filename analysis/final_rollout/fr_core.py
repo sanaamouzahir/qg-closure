@@ -135,11 +135,49 @@ GEOM = {
         stations=(1.06, 1.54, 2.02),
         prefix='telS_', vlim_short=(1.5,),
         vlim_long=(1.5,)),
+    # ---- OOD members, registered 2026-08-11 AHEAD of their pulls so the
+    # delivery runs with no manual step the day the rollouts land.
+    #   * t_start / T_shed are the values the members' OWN runs carry
+    #     (meta.json of NR_ref_*_33p / _32p and NR_SGSBRINK_33P / _32P,
+    #     read 2026-08-11; the reference and lockstep rigs agree exactly).
+    #   * D: cape_short measured on its own preflight coarse chi
+    #     (ml_closure/metrics.D_FROM_CHI, PREFLIGHT_newcases); sail_6000 is
+    #     the SAME body as sail_3900 (only nu changes) so it shares its D
+    #     and its xc/yc exactly, the same body-sharing telS-A has with FPC.
+    #   * xc/yc None => DERIVED at configure() from the member's own
+    #     chi_obs by the rig formula (mask centroid), once add_member_chi
+    #     has landed the map -- the fat cape is a NEW body whose centroid
+    #     is measured, never guessed.
+    #   * vlim None => the CONVENTIONS 3a ~1% pick is MEASURED at
+    #     configure() on the member's own stored fDNS over m_rig (3a
+    #     forbids inheriting another member's limit; measuring it is the
+    #     section's own criterion, recorded in the provenance).
+    'FPCape-const_short': dict(
+        key='FPCape-const_short', D=2.6609876581600522,
+        xc=None, yc=None,
+        T_shed=6.3356849003810565, t_start=10.35,
+        stations=(1.06, 1.54, 2.02),
+        prefix='capeS_', vlim_short=None, vlim_long=None),
+    'FPSub-sail_6000': dict(
+        key='FPSub-sail_6000', D=3.9197387121417395,
+        xc=7.4361115448425945, yc=12.598206841829157,
+        T_shed=9.332711219385121, t_start=5.8500000000000005,
+        stations=(1.06, 1.54, 2.02),
+        prefix='sub6_', vlim_short=None, vlim_long=None),
 }
 D_EXPECTED = {'FPC-const': 1.24840877940353,
               'FPCape-const': 2.6471,
               'FPSub-sail_3900': 3.9197,
-              'FPC-telS-A': 1.24840877940353}
+              'FPC-telS-A': 1.24840877940353,
+              'FPCape-const_short': 2.6609876581600522,
+              'FPSub-sail_6000': 3.9197387121417395}
+
+# CONVENTIONS 3a ladder the ~1% pick is chosen from when a member has no
+# ruled/measured vlim yet.  Spans every family's measured picks (FPC 1.5-3,
+# cape/sub 12-14); the pick is the ladder value whose saturating fraction
+# on the member's own stored fDNS over m_rig is closest to 1%.
+VLIM_LADDER = (1.5, 2.0, 3.0, 5.0, 7.0, 10.0, 12.0, 13.0, 14.0, 18.0,
+               20.0, 30.0)
 
 # ------------------------------------------------------------------ arms
 # token -> bundle stem, WITHOUT the member prefix
@@ -770,8 +808,6 @@ def configure(member):
         '%s: D %.6f against the registry %.6f -- the manifest must never be '
         'the source of D' % (member, G['D'], D_EXPECTED[member]))
     dx = L / N
-    XD = (np.arange(N) * dx - G['xc']) / G['D']
-    YD = (np.arange(N) * dx - G['yc']) / G['D']
     mp = np.load(os.path.join(PULL, 'mask_populations_%s.npz' % member),
                  allow_pickle=True)
     M_TRAIN = np.asarray(mp['m_train'], bool)
@@ -785,6 +821,29 @@ def configure(member):
     BODY = CHI > 0.5
     CHI_SP = np.asarray(ch['%s_chi_sponge' % member], float)
     SPONGE = CHI_SP > 1e-2
+    # xc/yc: registered members carry the measured values; a NEW-geometry
+    # member registers None and gets them DERIVED here from its own chi by
+    # the rig formula (mask centroid at i*dx cell coordinates -- verified
+    # to reproduce all three registered members' xc/yc to every printed
+    # digit).  D is likewise re-derived and asserted against the registry,
+    # so a wrong chi map cannot serve a silently wrong geometry.
+    ys, xs = np.nonzero(BODY)
+    xc_meas, yc_meas = float(xs.mean()) * dx, float(ys.mean()) * dx
+    d_meas = 2.0 * np.sqrt(BODY.sum() * dx * dx / np.pi)
+    assert abs(d_meas - G['D']) < 1e-3, (
+        '%s: D from the chi map %.6f against the registry %.6f'
+        % (member, d_meas, G['D']))
+    if G['xc'] is None or G['yc'] is None:
+        G['xc'], G['yc'] = xc_meas, yc_meas
+        G['xc_yc_provenance'] = 'derived from chi_obs at configure (rig ' \
+                                'mask-centroid formula)'
+    else:
+        assert (abs(xc_meas - G['xc']) < 1e-3
+                and abs(yc_meas - G['yc']) < 1e-3), (
+            '%s: chi centroid (%.6f, %.6f) against the registry (%.6f, '
+            '%.6f)' % (member, xc_meas, yc_meas, G['xc'], G['yc']))
+    XD = (np.arange(N) * dx - G['xc']) / G['D']
+    YD = (np.arange(N) * dx - G['yc']) / G['D']
     # L008: m_rig is shipped by a different producer (the rig, via
     # mask_populations_*.npz) than these two chi maps, so this is a real
     # cross-artifact identity and can fail.  It is also the answer to the
@@ -851,7 +910,45 @@ def configure(member):
     # PROFILE_XLIM note above).  On FPC this is exactly (-4, 4), so that
     # member's delivered profiles are unchanged by construction.
     PROFILE_XLIM = profile_window(YD)
+    # vlims: a member registered with None gets the CONVENTIONS 3a ~1%
+    # pick MEASURED on its own stored fDNS over m_rig, at configure time.
+    # 3a forbids inheriting another member's limit; this is the section's
+    # own criterion applied automatically, so a new member needs no hand
+    # measurement before its delivery runs.  Ruled members are untouched.
+    if G['vlim_short'] is None or G['vlim_long'] is None:
+        G.update(_vlim_3a_measure())
     return G
+
+
+def _vlim_3a_measure():
+    """The 3a ~1% vlim pick for the configured member, from its LES
+    bundle's stored fDNS panels.  Returns the vlim_* entries plus the full
+    measured ladder for the provenance record."""
+    p = os.path.join(PULL, G['prefix'] + ARM_STEM['LES'] + '.npz')
+    assert os.path.exists(p), (
+        '%s: no ruled vlim and no LES bundle at %s to measure the '
+        'CONVENTIONS 3a pick on -- pull the member first' % (MEMBER, p))
+    z = np.load(p, allow_pickle=True)
+    out = {'vlim_3a_ladder': {}}
+    for h, slot in (('short', 'vlim_short'), ('long', 'vlim_long')):
+        U = (float(z['%s_U' % h]) if ('%s_U' % h) in z.files
+             else float(np.mean(np.asarray(z['U_series'], float))))
+        w = np.asarray(z['%s_truth' % h], float) * (G['D'] / U)
+        pop = np.abs(w[M_RIG])
+        pop = pop[np.isfinite(pop)]
+        sats = {'%g' % v: float((pop > v).mean() * 100.0)
+                for v in VLIM_LADDER}
+        pick = min(VLIM_LADDER, key=lambda v: abs(sats['%g' % v] - 1.0))
+        # the pick, plus the +/-3 cross-geometry anchor the cape/sub sets
+        # carry (see the FIELD COLOUR RANGES note above)
+        out[slot] = tuple(sorted({float(pick), 3.0}))
+        out['vlim_3a_ladder'][h] = dict(
+            saturation_percent=sats, pick=float(pick),
+            criterion='~1%% of |omega*| saturating on the member\'s own '
+                      'stored fDNS over m_rig (CONVENTIONS 3a)')
+    out['vlim_pick'] = ('%g' % out['vlim_3a_ladder']['long']['pick'],
+                        '%g' % out['vlim_3a_ladder']['short']['pick'])
+    return out
 
 
 # ------------------------------------------------- shaded regions (Sanaa b)
@@ -964,7 +1061,7 @@ def profile_provenance():
     return out
 
 
-def shade_column_exclusions(ax, ix, label=True, xlim=(-4.0, 4.0)):
+def shade_column_exclusions(ax, ix, label=True, xlim='profile'):
     """Mark, on a (y-y_c)/D axis, the segments of column `ix` that are the
     coarse Brinkman body and the sponge.
 
@@ -973,6 +1070,13 @@ def shade_column_exclusions(ax, ix, label=True, xlim=(-4.0, 4.0)):
     flow are named rather than deleted.  A gap in the m_rig version and a
     marked band here are the SAME pixels -- that identity is asserted in
     `configure`."""
+    # the default window is THE one profile window (PROFILE_XLIM), never a
+    # hardcoded symmetric (-4, 4): on cape/submarine the domain is narrower
+    # than +/-4 and a symmetric default would re-admit the assumption
+    # profile_window exists to remove.  Callers may still pass an explicit
+    # window (or None for no clipping).
+    if isinstance(xlim, str):
+        xlim = PROFILE_XLIM
     seen = set()
     for flag, col, lab in ((BODY[:, ix], BODY_COL, BODY_LAB),
                            (SPONGE[:, ix], SPONGE_COL, SPONGE_LAB)):
@@ -1131,6 +1235,22 @@ class Case(object):
         assert self.member == MEMBER, (
             '%s carries member %s while fr_core is configured for %s'
             % (self.tag, self.member, MEMBER))
+        # L025 defense-in-depth: the pulls already gate on the explicit
+        # end-of-run stamp (arm_inventory.require_complete), and a bundle
+        # whose own meta carries complete=false must never be drawn --
+        # its statistics window is a moving target.  Bundles whose meta
+        # predates the stamp carry no key and pass (their rigs wrote
+        # products only post-loop).
+        try:
+            _mj = (json.loads(str(self.z['meta_json']))
+                   if 'meta_json' in self.z.files else {})
+        except Exception:
+            _mj = {}
+        assert _mj.get('complete', True), (
+            '%s: bundle was reduced from a MID-FLIGHT arm (meta '
+            'complete=false, step %s, t=%s). Re-pull after the run '
+            'finishes.' % (self.tag, _mj.get('steps_done'),
+                           _mj.get('t_reached')))
         # The truth leg must be the STORED product on every arm here.
         #
         # 2026-08-10: this used to DEFAULT a missing `truth_leg` to 'fDNS'

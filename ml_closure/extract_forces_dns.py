@@ -348,9 +348,10 @@ def main():
           f"mean ratio Fx {v['mean_ratio_Fx']:.4f} "
           f"best offset {v['registration_best_offset_frames']}", flush=True)
 
-    # coefficients of BOTH, on the ruled D, over the same window
-    Cd_s = 2.0 * Fx_s / (np.array([U_of(x) for x in ts]) ** 2 * D)
-    Cl_s = 2.0 * Fy_s / (np.array([U_of(x) for x in ts]) ** 2 * D)
+    # coefficients of BOTH, on the ruled D, over the same window -- through
+    # the ONE shared normalisation path (L009), never an inline copy
+    _co_s = coefficients({'t': ts, 'Fx': Fx_s, 'Fy': Fy_s}, U_of, D)
+    Cd_s, Cl_s = _co_s['Cd'], _co_s['Cl']
     msc = ts >= t_dev
     clf = C['Cl'][md] - C['Cl'][md].mean()
     rec['stats'] = dict(

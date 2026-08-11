@@ -25,7 +25,8 @@ PULL = r'C:\Users\mouza\Downloads\Rollout_final_version_vs_fDNS\_pull'
 STEM = {'SMAG': '01_smagorinsky_houli', 'LES': '05_coarse_houli',
         'LES-CNN': '07_subgrid_plus_brinkman'}
 PREFIX = {'FPC-const': '', 'FPCape-const': 'cape_',
-          'FPSub-sail_3900': 'sub_', 'FPC-telS-A': 'telS_'}
+          'FPSub-sail_3900': 'sub_', 'FPC-telS-A': 'telS_',
+          'FPCape-const_short': 'capeS_', 'FPSub-sail_6000': 'sub6_'}
 KEYS = ('truth_s_om', 'truth_s_om2', 'truth_s_Zk')
 
 

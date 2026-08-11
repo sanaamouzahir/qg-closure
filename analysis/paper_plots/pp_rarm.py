@@ -957,9 +957,23 @@ def _field_frame(frames, case):
               'times, so the 3 T_shed frame cannot be identified.')
         return None
     ts = np.asarray(ts, dtype=float)
-    j = int(np.argmin(np.abs(ts - t_target)))
-    miss = float(abs(ts[j] - t_target))
-    if miss > FIELD_FRAME_TOL_PERIODS * T:
+    # L024: the selection itself goes through metrics.nearest_frame (the
+    # ONE tolerance-guarded selector); the refusal is kept as a WITHHOLD
+    # rather than a crash because an uncomparable panel is dropped, not
+    # fatal to the rest of the set.
+    import sys as _sys
+    from pathlib import Path as _P
+    _ml = str(_P(__file__).resolve().parents[2] / 'ml_closure')
+    if _ml not in _sys.path:
+        _sys.path.insert(0, _ml)
+    import metrics as _M
+    try:
+        j, _t_act, miss = _M.nearest_frame(
+            ts, t_target, tol=FIELD_FRAME_TOL_PERIODS * T,
+            where='pp_rarm field panel 3 T_shed')
+    except ValueError:
+        j = int(np.argmin(np.abs(ts - t_target)))
+        miss = float(abs(ts[j] - t_target))
         print(f'[pp_rarm] field panel WITHHELD: nearest stored frame to '
               f'{S.FIELD_SNAPSHOT_PERIODS:g} T_shed (t = {t_target:.4f}) is '
               f't = {ts[j]:.4f}, {miss / T:.2f} T_shed away -- beyond the '

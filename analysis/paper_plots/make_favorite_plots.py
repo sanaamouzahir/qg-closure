@@ -232,8 +232,16 @@ SECOND_ORDER = {'A_posteriori_rms_velocity_profiles.png',
                 'A_posteriori_mean_stress_pred.png'}
 
 
-def build_fpc_cst(case, root, clean=True):
-    """`favorite_plots/` in the Fpc_cst layout for ONE case."""
+def build_fpc_cst(case, root, clean=True, vlim=None):
+    """`favorite_plots/` in the Fpc_cst layout for ONE case.
+
+    `vlim` is the (long, short) range pair for a case NOT in the VLIM
+    table: the delivery passes the CONVENTIONS 3a ~1% pick that
+    fr_core.configure measured on the member's own stored fDNS (see
+    `_vlim_3a_measure`), so a new member -- the OOD counterparts now
+    integrating -- ships its favourites with no hand measurement here.
+    A ruled VLIM entry always wins over the passed pair.
+    """
     case_dir = os.path.join(root, case)
     dst = os.path.join(case_dir, 'favorite_plots')
     if clean and os.path.isdir(dst):
@@ -252,8 +260,9 @@ def build_fpc_cst(case, root, clean=True):
         if name in SECOND_ORDER:
             second.append('%s/%s' % (sub, name))
     # the two field rows, into posteriori/field_plots
-    if case in VLIM:
-        vl_long, vl_short = VLIM[case]
+    pair = VLIM.get(case, vlim)
+    if pair is not None:
+        vl_long, vl_short = pair
         rows, row_miss = field_rows(case_dir, vl_long, vl_short)
         for srcname, dstname, n, vl in rows:
             d = os.path.join(dst, 'posteriori', 'field_plots')

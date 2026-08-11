@@ -216,7 +216,15 @@ def cmd_flow(args):
             print(f'[flow] NON-FINITE omega at frame {i} t={t:.3f} '
                   f'-- stopping the scan here (L018)')
             break
-        j = int(np.argmin(np.abs(t_tab - t)))
+        # L024: inlet-table lookup at a frame time.  Tolerance one table
+        # step: an interior frame rounds within half a step; anything
+        # further means the frame lies OUTSIDE the table's coverage and a
+        # clipped/nearest read would serve U from a different time.
+        from metrics import nearest_frame
+        _steptab = (float(np.median(np.diff(t_tab))) if t_tab.size > 1
+                    else np.inf)
+        j, _, _ = nearest_frame(t_tab, t, tol=_steptab,
+                                where='preflight U_of_t table')
         U = float(U_tab[j])
         om = _om_probe                      # already read + finiteness-checked
         u, v = compute_uv_from_omega(om[None], L, L, np.array([U]))

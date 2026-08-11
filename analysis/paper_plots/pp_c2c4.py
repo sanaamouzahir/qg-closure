@@ -174,7 +174,9 @@ DRAW_ARM_FORCE_LEGS = False
 KEY = {'FPC-const': 'FPC', 'FPCape-const': 'FPCape',
        'FPSub-sail_3900': 'FPSub',
        # the OOD members are delivered under their full member name
-       'FPC-telS-A': 'FPC-telS-A'}
+       'FPC-telS-A': 'FPC-telS-A',
+       'FPCape-const_short': 'FPCape-const_short',
+       'FPSub-sail_6000': 'FPSub-sail_6000'}
 # which probes to draw: centreline stations plus one off-axis pair
 WANT = ((1.0, 0.0), (3.0, 0.0), (1.0, 1.0))
 
@@ -458,9 +460,20 @@ def c4(member, stage, out):
     C.save(fig, os.path.join(out, 'C4_forces.png'))
 
     if C.DNS in outrec['legs'] and C.TRUTH in outrec['legs']:
-        a = outrec['legs'][C.TRUTH]['Cd_mean']
-        b = outrec['legs'][C.DNS]['Cd_mean']
-        outrec['fDNS_over_DNS_Cd_mean'] = float(a / b) if b else float('nan')
+        # L027 / Sanaa 2026-08-10: NEVER form a ratio against the filtered
+        # truth's body integral -- that quantity is not a drag (the filter
+        # does not commute with the product across a penalised body), and
+        # ratios of it against DNS are exactly the 127x/41.5x/2165x
+        # figures that were once mis-read as a normalisation bug.  The
+        # `fDNS_over_DNS_Cd_mean` number that used to be recorded here is
+        # REMOVED rather than left for someone to quote; the two legs stay
+        # drawn on their own axes under their own tokens.
+        outrec['ratios_against_fdns'] = (
+            'DELIBERATELY ABSENT (L027, Sanaa 2026-08-10): the filtered '
+            "truth's coarse-chi body integral is a different object from a "
+            'drag; no ratio is formed against it. Force ratios live in '
+            'ml_closure/nr_force_extract.py against DNS or the coarse '
+            'Hou-Li arm.')
         outrec['why_they_differ'] = (
             'the filter does not commute with the product: '
             'INT chi_bar u_bar dA != INT G[chi u] dA = INT chi u dA. '
@@ -530,7 +543,17 @@ def b8(member, stage, out):
     fig.tight_layout()
     C.save(fig, os.path.join(out, 'B8_pi_cospectra.png'))
 
-    j = int(np.argmin(np.abs(x - 3.0)))
+    # L024: x is TIME in T_shed units; the recorded at-3-T_shed sample goes
+    # through the tolerance-guarded selector (fr_core.HORIZON_TOL_TS, the
+    # same horizon tolerance the field panels use).
+    import sys as _sys
+    from pathlib import Path as _P
+    _ml = str(_P(__file__).resolve().parents[2] / 'ml_closure')
+    if _ml not in _sys.path:
+        _sys.path.insert(0, _ml)
+    import metrics as _M
+    j, _, _ = _M.nearest_frame(x, 3.0, tol=C.HORIZON_TOL_TS,
+                               where='pp_c2c4 B8 at_3Tshed')
     return {'drawn': True, 'leg': C.TRUTH,
             'population': r['population_primary'],
             'm_train_px': r['m_train_px'], 'm_rig_px': r['m_rig_px'],

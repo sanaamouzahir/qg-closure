@@ -122,6 +122,23 @@ GEOM = {
                        xc=12.550136990903122, yc=12.550136990903122,
                        T_shed=2.815435513740509, t_start=44.550000000000004,
                        penalty=1.25),
+    # ---- OOD members, registered 2026-08-11 ahead of their pulls (same
+    # entries as fr_core.GEOM; t_start/T_shed from the runs' own meta,
+    # read 2026-08-11).  xc/yc None => adopted from the member's own chi
+    # at load (the fat cape is a NEW body; its centroid is measured, not
+    # guessed).  sail_6000 is the SAME body as sail_3900 (only nu
+    # changes), so it shares xc/yc/D exactly, as telS-A does with FPC.
+    # penalty: both families run 1.025 on the coarse grid (cape_short DNS
+    # eta = 1.28125e-4 = 1.025 x 1.25e-4, from its cdcl record).
+    'FPCape-const_short': dict(key='FPCape-const_short', prefix='capeS_',
+                               D=2.6609876581600522, xc=None, yc=None,
+                               T_shed=6.3356849003810565, t_start=10.35,
+                               penalty=1.025),
+    'FPSub-sail_6000': dict(key='FPSub-sail_6000', prefix='sub6_',
+                            D=3.9197387121417395,
+                            xc=7.4361115448425945, yc=12.598206841829157,
+                            T_shed=9.332711219385121,
+                            t_start=5.8500000000000005, penalty=1.025),
 }
 
 # arm slot -> (bundle stem without the member prefix, series-dir suffix)
@@ -326,13 +343,33 @@ def load_abcd(member, ref='smag', label=''):
     if member not in GEOM:
         raise KeyError(f'unknown member {member!r}; this battery covers '
                        f'{sorted(GEOM)}')
-    G = GEOM[member]
+    # ONE fDNS record (Sanaa 2026-08-10, same rule as fr_core.TRUTH_ARM):
+    # the truth arrays drawn by this battery are `ref`'s own accumulation
+    # of the stored product.  The mseas reference pair (LES == 'none',
+    # SMAG == 'smag') carry BIT-IDENTICAL truth arrays (verified,
+    # fr_core.py truth provenance), so either is THE mseas reference
+    # record.  Any other arm (the ORCD lockstep window differs by up to
+    # 30.2% in <u'v'>) would silently put a second fDNS under the one
+    # token, so it is refused rather than drawn.
+    if ref not in ('smag', 'none'):
+        raise AssertionError(
+            f'--abcd-ref {ref!r}: the truth record must come from the '
+            f"mseas reference pair ('smag' or 'none', bit-identical truth "
+            f'arrays). Another arm rides a different stats window and '
+            f'would draw a second fDNS under the same token.')
+    G = dict(GEOM[member])
     dx = L_DOM / NC
     m_rig, m_train = _masks(member)
     chi = _chi(member)
     D_meas, xc_meas, yc_meas = _geom_from_chi(chi, dx)
     for what, got, want in (('D', D_meas, G['D']), ('x_c', xc_meas, G['xc']),
                             ('y_c', yc_meas, G['yc'])):
+        # a NEW-geometry member registers xc/yc as None and ADOPTS the
+        # chi-derived value here (same rule as fr_core.configure); D is
+        # never None, so a wrong chi map still fails on D
+        if want is None:
+            G['xc' if what == 'x_c' else 'yc'] = got
+            continue
         if abs(got - want) > 1e-3:
             raise AssertionError(
                 f'{member}: {what} measured from the coarse chi_obs is '

@@ -51,6 +51,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import metrics as M                                            # noqa: E402
+
 
 def shell_machinery(N):
     kx = np.fft.rfftfreq(N) * N
@@ -114,7 +116,15 @@ def main():
                 how = 'bundle truth_frame_index'
             else:
                 tt = np.asarray(d['truth_times'], np.float64)
-                j = np.array([int(np.argmin(np.abs(t_p - x))) for x in tt])
+                # L024: temporal selection goes through metrics.nearest_frame
+                # with an explicit tolerance -- half the product frame
+                # spacing, beyond which there IS no matching frame and
+                # pairing silently across the gap is the two-fDNS-curve bug.
+                tolp = 0.5 * out['product_frame_dt']
+                j = np.array([M.nearest_frame(
+                    t_p, x, tol=tolp,
+                    where='%s/%s truth_times' % (member, tok))[0]
+                    for x in tt])
                 how = 'nearest product frame to bundle truth_times'
                 off = float(np.abs(tt - t_p[j]).max())
             r = {'kind': d['kind'], 'truth_leg_declared': d['truth_leg'],
@@ -177,7 +187,11 @@ def main():
             mj = json.load(open(os.path.join(d, 'meta.json')))
             t0 = float(mj['t_start'])
             ta = np.asarray(fz['t'], np.float64).ravel()
-            i0 = int(np.argmin(np.abs(t_p - t0)))
+            # L024: the arm IC must sit ON a product frame; tolerance is
+            # half the product spacing, past which this is a different time.
+            i0, _, _ = M.nearest_frame(
+                t_p, t0, tol=0.5 * out['product_frame_dt'],
+                where='%s arm-IC t_start' % member)
             wa = np.asarray(fz['omega'], np.float64)[0]
             wt = np.asarray(OM[i0], np.float64)
             v = m_rig

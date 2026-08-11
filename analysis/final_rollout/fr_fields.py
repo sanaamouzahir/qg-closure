@@ -83,7 +83,11 @@ def _single(case, out, horizon, hlab):
 def _combined(cases, out, horizon, hlab):
     """fDNS + the arms sharing this horizon, side by side, two colour-bar
     conventions per scaling."""
-    ref = cases[0]
+    # The truth panel is the record of the ONE NAMED arm (fr_core.TRUTH_ARM),
+    # selected by token -- never cases[0].  Order-dependence here is exactly
+    # the behaviour truth_case() exists to remove; the previous cases[0]
+    # only landed on LES because build() happened to order it first.
+    ref = C.truth_case(cases)
     t = ref.field_t(horizon)
     keep = [c for c in cases
             if abs(C.tshed(c.field_t(horizon)) - C.tshed(t))

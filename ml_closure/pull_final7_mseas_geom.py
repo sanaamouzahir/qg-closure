@@ -85,6 +85,7 @@ ENS = os.path.join(ROOT, 'qg-simple-package-stable', 'src', 'qg', 'outputs',
 OUT = os.path.join(ROOT, 'nn_rollout_pull', 'final7_geom')
 sys.path.insert(0, CODE)
 import metrics as M                                            # noqa: E402
+from arm_inventory import require_complete                     # noqa: E402
 
 PRODUCT = 'DNS_LES_s8_specg_jac32_dl15.npz'
 PANEL_PERIODS = 3.0
@@ -100,6 +101,13 @@ MEMBERS = {
     'FPCape-const': (6.302657647272031, 2.647116211854253, 45.0),
     'FPSub-sail_3900': (9.332711219385095, 3.9197387121417395, 45.0),
     'FPC-telS-A': (2.815435513740509, 1.24840877940353, 44.550000000000004),
+    # OOD members, registered 2026-08-11 ahead of their pulls.  T_shed /
+    # t_start from the runs' own meta.json (reference pair and lockstep
+    # agree exactly); D: cape_short measured on its own preflight chi
+    # (metrics.D_FROM_CHI), sail_6000 = the same body as sail_3900.
+    'FPCape-const_short': (6.3356849003810565, 2.6609876581600522, 10.35),
+    'FPSub-sail_6000': (9.332711219385121, 3.9197387121417395,
+                        5.8500000000000005),
 }
 
 # (case tag, member, run dir)
@@ -113,6 +121,15 @@ RUNS = [
     ('telS_01_smagorinsky_houli', 'FPC-telS-A',
      'NR_ref_smag_cs0.15_houli_26p'),
     ('telS_05_coarse_houli', 'FPC-telS-A', 'NR_ref_none_houli_26p'),
+    # OOD reference arms (mseas; complete -- wall_s stamped 2026-08-11)
+    ('capeS_01_smagorinsky_houli', 'FPCape-const_short',
+     'NR_ref_smag_cs0.15_houli_33p'),
+    ('capeS_05_coarse_houli', 'FPCape-const_short',
+     'NR_ref_none_houli_33p'),
+    ('sub6_01_smagorinsky_houli', 'FPSub-sail_6000',
+     'NR_ref_smag_cs0.15_houli_32p'),
+    ('sub6_05_coarse_houli', 'FPSub-sail_6000',
+     'NR_ref_none_houli_32p'),
 ]
 
 MOMENT = ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv')
@@ -150,6 +167,10 @@ def reduce_dumps(tag, member, run):
     t_shed, d_exp, T_START = MEMBERS[member]
     d = os.path.join(ENS, member, run)
     meta = json.load(open(os.path.join(d, 'meta.json')))
+    # L025: gate on the explicit end-of-run evidence (arm_inventory
+    # ladder; for these dump-writing reference arms that is meta wall_s),
+    # never on fields.npz existing -- a mid-flight arm's window is moving.
+    require_complete(d, meta, what='pull_final7_mseas_geom %s' % tag)
     assert abs(float(meta['t_start']) - T_START) < 1e-9, (
         '%s: t_start %.4f, not %.4f -- wrong vintage, its window does not '
         'match the lockstep arms' % (run, float(meta['t_start']), T_START))

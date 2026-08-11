@@ -229,7 +229,11 @@ def _favorites(rec, root):
     case = os.path.basename(root)
     try:
         dst, copied, missing, second = FAV.build_fpc_cst(
-            case, os.path.dirname(root))
+            case, os.path.dirname(root),
+            # a member without a ruled VLIM entry ships the CONVENTIONS 3a
+            # ~1% pick fr_core measured on its own stored fDNS (vlim_pick
+            # is set only on such members)
+            vlim=C.G.get('vlim_pick'))
     except Exception as e:                    # never fail the delivery on it
         rec['favorite_plots'] = dict(built=False, error=repr(e))
         return

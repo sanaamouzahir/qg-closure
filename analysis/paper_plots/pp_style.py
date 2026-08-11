@@ -1159,8 +1159,15 @@ def _strip_canvas_prose(fig):
     # Section 1b removes PROSE, and explicitly keeps "mathematical symbols
     # and units": a figure with no axis units is not math-only, it is
     # unreadable.  Only FIGURE-level free text (fig.text / fig.suptitle)
-    # and figure-level legend entries are prose, and only those are
-    # touched now -- by list, never by a `.axes is None` proxy.
+    # is touched now -- by list, never by a `.axes is None` proxy.
+    # FIGURE-LEVEL LEGENDS (fig.legends) ARE DELIBERATELY NOT TOUCHED:
+    # they carry arm tokens and math entries, and hiding them would strip
+    # the identity off multi-panel canvases.  The consequence -- verified
+    # 2026-08-11 by reading this function against a rendered B7 -- is that
+    # a legend LABEL is never stripped, so every label handed to
+    # fig.legend/ax.legend must itself be math or an arm token (the
+    # 'band mean' string on B7 reached the delivered canvas this way and
+    # was rewritten to its defining operation in pp_posteriori).
     for t in list(getattr(fig, 'texts', [])):
         if t is getattr(fig, '_suptitle', None):
             continue
@@ -1541,7 +1548,8 @@ def vorticity_saturation(field, horizon, *, mask, member='FPC'):
                                  mask=mask)
 
 
-def display_array(F, chi=None, wrap_rows=None):
+def display_array(F, chi=None, wrap_rows=None, chi_sponge=None,
+                  strip_rows=None):
     """THE array a field panel DRAWS.  Display only -- never a metric.
 
     Sanaa's ruling of 2026-08-07, and the reason it is this and not a mask:
@@ -1574,11 +1582,23 @@ def display_array(F, chi=None, wrap_rows=None):
         out[np.asarray(chi, dtype=float) > 0.5] = 0.0
     if wrap_rows is not None and len(np.atleast_1d(wrap_rows)):
         out[np.asarray(wrap_rows, dtype=int), :] = 0.0
+    # CONVENTIONS 15 (2026-08-10): the sponge and any detached strip above
+    # an interior damping band are zeroed on display too.  These two are
+    # OPTIONAL here because this engine's Case objects carry only chi_obs
+    # (stats.npz stores no sponge map); a caller that has the member's
+    # chi_sponge passes it and gets the ruled treatment, a caller that does
+    # not stays on the body-only rule -- the delivered field plots all come
+    # from fr_core.display(), which applies the full section 15 set.
+    if chi_sponge is not None:
+        out[np.asarray(chi_sponge, dtype=float) > 1e-2] = 0.0
+    if strip_rows is not None and len(np.atleast_1d(strip_rows)):
+        out[np.asarray(strip_rows, dtype=int), :] = 0.0
     return out
 
 
 def show_vorticity(ax, om_star, horizon, *, mask, extent=None, member='FPC',
-                   interpolation=None, chi=None, wrap_rows=None):
+                   interpolation=None, chi=None, wrap_rows=None,
+                   chi_sponge=None, strip_rows=None):
     """THE omega* panel (section 3a + 3b): fixed symmetric seismic scale,
     zero-centred, origin='lower'.
 
@@ -1594,7 +1614,8 @@ def show_vorticity(ax, om_star, horizon, *, mask, extent=None, member='FPC',
     if chi is None:
         F = np.ma.masked_array(F, mask=~np.asarray(mask, dtype=bool))
     else:
-        F = display_array(np.where(np.isfinite(F), F, 0.0), chi, wrap_rows)
+        F = display_array(np.where(np.isfinite(F), F, 0.0), chi, wrap_rows,
+                          chi_sponge=chi_sponge, strip_rows=strip_rows)
     im = show_field(ax, F, extent=extent, signed=True, vlim=vlim,
                     interpolation=interpolation)
     return im, frac, vorticity_note(horizon, member)

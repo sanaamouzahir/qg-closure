@@ -77,7 +77,15 @@ def main():
     jz = np.load(d / 'DNS_LES_s4_gaussian_jonly.npz')
     fz = np.load(d / 'DNS_LES_s4_gaussian.npz')
     tt = jz['times'].ravel()
-    k = int(np.argmin(np.abs(tt - FRAME_T)))
+    # L024: FRAME_T names one specific stored frame; half a frame spacing
+    # is the tolerance past which "the frame Sanaa flagged" is not the
+    # frame being drawn.
+    import sys
+    sys.path.insert(0, str(HERE))
+    import metrics as M
+    dtt = float(np.median(np.diff(tt))) if tt.size > 1 else np.inf
+    k, _, _ = M.nearest_frame(tt, FRAME_T, tol=0.5 * dtt,
+                              where='truth_ringing_isolation FRAME_T')
     pij = jz['pi_ff'];  pij = (pij[0] if pij.ndim == 4 else pij)[k]
     pif = fz['pi_ff'];  pif = (pif[0] if pif.ndim == 4 else pif)[k]
     body = pif - pij

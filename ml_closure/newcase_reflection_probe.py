@@ -130,8 +130,14 @@ def one_run(run_dir, frame_from_end=0, name='DNS'):
 
     tab = np.load(Path(run_dir) / 'U_of_t.npz', allow_pickle=True)
     t_tab = np.asarray(tab['t'], dtype=np.float64)
-    U = float(np.asarray(tab['U'], dtype=np.float64)[
-        int(np.argmin(np.abs(t_tab - t)))])
+    # L024: tolerance one table step -- past that the frame is outside the
+    # inlet table's coverage and the nearest U is a different time's U.
+    from metrics import nearest_frame
+    _steptab = (float(np.median(np.diff(t_tab))) if t_tab.size > 1
+                else np.inf)
+    _ju, _, _ = nearest_frame(t_tab, t, tol=_steptab,
+                              where='reflection_probe U_of_t table')
+    U = float(np.asarray(tab['U'], dtype=np.float64)[_ju])
 
     ob = chi > 0.5
     outside = ~ob

@@ -41,6 +41,13 @@ MEMBERS = [
     ('FPCape-const', 'nr_cape_v4', 2.6471),
     ('FPSub-sail_3900', 'nr_sub_v4', 3.9197),
     ('FPC-telS-A', 'nr_fpc_v4', 1.24840877940353),
+    # OOD members (2026-08-11): each takes its FAMILY checkpoint, exactly
+    # as FPC-telS-A takes nr_fpc_v4 -- m_train is that model's own
+    # population on the member (CONVENTIONS 2 row 1).  D: cape_short from
+    # its own preflight chi (metrics.D_FROM_CHI); sail_6000 = same body
+    # as sail_3900.
+    ('FPCape-const_short', 'nr_cape_v4', 2.6609876581600522),
+    ('FPSub-sail_6000', 'nr_sub_v4', 3.9197387121417395),
 ]
 
 

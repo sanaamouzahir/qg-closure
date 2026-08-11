@@ -93,7 +93,15 @@ def main():
     band = km > k_cut
     fsel = np.flatnonzero((tv >= t_meas[0]) & (tv <= t_meas[-1]))
     if fsel.size == 0:
-        fsel = np.array([np.argmin(np.abs(tv - t_meas[0]))])
+        # L024: no stored frame inside the measurement window -- take the
+        # nearest one ONLY if it is within one frame spacing of the window
+        # edge; further than that is a different time and must raise, not
+        # silently substitute.
+        import metrics as M
+        dtv = float(np.median(np.diff(tv))) if tv.size > 1 else np.inf
+        j, _, _ = M.nearest_frame(tv, t_meas[0], tol=dtv,
+                                  where='d4_band_ode leakage frames')
+        fsel = np.array([j])
     fsel = fsel[:: max(1, fsel.size // 6)][:6]
     P2_leak, W2_valid = [], []
     for fi in fsel:

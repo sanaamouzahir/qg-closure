@@ -1465,9 +1465,15 @@ def fig_B7(case, outdir):
     # a legend entry for an absent artist is a claim about a curve that is
     # not there.
     if bands:
-        fig.legend(handles=[plt.Line2D([], [], label='band mean',
-                                       **BAND_STRIPE)],
-                   loc='lower center', bbox_to_anchor=(0.5, 0.005), ncol=1)
+        # CONVENTIONS 1b: the stripe is named by its DEFINING OPERATION in
+        # math, not in prose -- it is the truth spectrum's mean over the
+        # shells between the run's own band edges.  ('band mean' in English
+        # survived here until 2026-08-11; figure legends are not stripped
+        # by _strip_canvas_prose, so the string reached the delivered B7.)
+        fig.legend(handles=[plt.Line2D(
+            [], [], label=r'$\langle\,\cdot\,\rangle_{k_1\leq k<k_2}$',
+            **BAND_STRIPE)],
+            loc='lower center', bbox_to_anchor=(0.5, 0.005), ncol=1)
     fig.suptitle('B7  a-posteriori energy and enstrophy spectra', y=0.995)
     fig.tight_layout(rect=(0, 0.055, 1, 0.965))
     cap = (S.population('VALID-masked -- the accumulator multiplies each '
@@ -1806,7 +1812,13 @@ def fig_B9(case, outdir):
             ax, fields[a], horizon, mask=m, extent=ext, member=member,
             # the ruled display rule: 0 inside chi_obs > 0.5, the
             # member's periodic-image strip zeroed, nothing else blanked
-            chi=case.chi, wrap_rows=getattr(case, 'wrap_rows', None))
+            chi=case.chi, wrap_rows=getattr(case, 'wrap_rows', None),
+            # CONVENTIONS 15: sponge + detached strip zeroed where the
+            # Case carries the maps (stats.npz stores none today, so this
+            # is a no-op until a bundle ships them; the delivered field
+            # plots come from fr_core.display, which has the full set)
+            chi_sponge=getattr(case, 'chi_sponge', None),
+            strip_rows=getattr(case, 'strip_rows', None))
         sat_by_arm[a] = sat
         S.draw_obstacle(ax, case.chi, ext, color='k')
         if _central:
