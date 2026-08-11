@@ -539,11 +539,17 @@ adjoint-closure literature~\cite{sirignano_deep_2023}. Figure
 counterparts; this is what geometric generalization is asked to bridge.
 \end{itemize}
 
+% Geometry overview panels: placeholders render until the approved PNGs land
+% in figs/ (they are being recovered/regenerated; see figure_record.json).
+\newcommand{\geompanel}[1]{\IfFileExists{figs/#1}{%
+\includegraphics[width=0.32\textwidth]{#1}}{%
+\fbox{\parbox[c][0.18\textheight][c]{0.29\textwidth}{\centering
+\texttt{#1}\\ (pending)}}}}
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.32\textwidth]{geom_fpc.png}\hfill
-\includegraphics[width=0.32\textwidth]{geom_cape.png}\hfill
-\includegraphics[width=0.32\textwidth]{geom_sub.png}
+\geompanel{geom_fpc.png}\hfill
+\geompanel{geom_cape.png}\hfill
+\geompanel{geom_sub.png}
 \caption{The three flow configurations (columns: cylinder, cape, submarine).
 Per panel: top row, an in-distribution (IND) training condition; bottom row,
 the corresponding out-of-distribution (OOD) condition (modified geometry,
