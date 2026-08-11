@@ -547,6 +547,94 @@ Stage 4 (give the GP a mean it can actually improve) is now the only *learned*
 route left that addresses the cause, and it should be weighed against simply
 reporting calibrated aleatoric uncertainty plus an input-space in-range flag.
 
+## R8. The R0 caveat, closed: Stage 0 on a TRAINED cape/FPC kernel (job 20136582)
+
+Every cape and FPC row in R2 came from `best.pt`, which is epoch 0 of 100, so the
+strongest claim they supported was about a kernel one epoch from initialisation.
+`last.pt` from the same runs is epoch 99 and its kernel *is* trained — cape ARD
+`pred_std` 1.249, `zeta` 2.993, `zeta_dot` 8.228, features spanning 0.204–9.147;
+FPC `pred_std` 4.008, `zeta` 2.198, features 0.386–8.350. Selection never chose
+it because val NLL is a *sigma-quality* criterion and sigma got worse, which says
+nothing about whether the kernel learned structure. Pre-registered in the job
+script before running: OOD still inside the between-ID scatter would mean the
+null holds and R6 stands; OOD separating only on `last.pt` would mean the null
+was a selection artifact and R6 must be softened.
+
+**The null holds, and harder.** On the trained kernel `v_GP` is essentially
+*constant across every member*:
+
+| geometry | v_GP med, ID range | OOD member | OOD/ID ratios | within-member IQR/med |
+|---|---|---|---|---|
+| cape (7 members) | 1.0363e-04 – 1.0676e-04 | const_short 1.0365e-04 | 0.971 – 1.000 | 0.007 – 0.057 |
+| FPC (5 members) | 1.0319e-04 – 1.1352e-04 | telS-A 1.0481e-04 | 0.923 – 1.016 | 0.008 – 0.051 |
+| submarine (2) | 1.5702e-04 | 6000: 1.5760e-04 | 1.004 | 0.446 |
+
+The between-member spread collapses from **9.3x (cape) / 51x (FPC) at epoch 0 to
+~3% / ~10% at epoch 99**, and the noise share rises to **0.9994 / 0.9987**. The
+epoch-0 kernel sat near its prior, where `v_GP` still tracked the Nystrom gap and
+therefore varied; training drives `outputscale` down — the same abdication R3
+documents — and `v_GP` converges to a small near-uniform constant.
+
+So **the more the kernel trains, the less epistemic structure it carries**, and
+both possible checkpoint selections give a null from opposite ends. R6's verdict
+stands as written, now without the R0 caveat attached.
+
+**The R1 gate fix is validated by this run.** On matched populations the pooled
+consistency check closes to 3–4 significant figures: cape 4.3229e-01 vs recorded
+4.3233e-01 (**ratio 1.000**, 1,881,552 px over 6 members), FPC 2.8202e-01 vs
+2.8222e-01 (**0.999**, 1,092,352 px over 4), submarine 2.7963e-01 vs 2.7981e-01
+(**0.999**). The earlier 0.774/0.801 really were the one-member population
+mismatch and nothing else.
+
+## R9. Ensemble-wide Re audit — the defect is wider than one member
+
+`check_re_consistency.py` (new, read-only) audits all 16 noreflection members.
+It needs no assumed reference length: since `Re = U * D / nu`, the quantity
+`D_implied = Re_snap * nu / U` must be identical for every member of one
+geometry family, so the odd member out identifies itself. Three independent
+sources are read per member — solver `config.yaml` (nu, inlet_velocity), the
+inlet table `U_of_t.npz` (Re(t), U(t)), and the product's `Re_snap`/`U_snap` —
+because a single source can be self-consistently wrong.
+
+| family | members | D_implied median | relative spread | verdict |
+|---|---|---|---|---|
+| FPC | 5 | 1.256638 | 0.0000 | **OK** |
+| FPCape | 7 | 1.256638 | 0.0000 | **OK** |
+| FPSub | 4 | 1.256638 | **7.11** | **INCONSISTENT** |
+
+Two submarine members are wrong, not one:
+
+| member | nu | Re from its own nu, U | shipped Re_snap | zeta used | zeta the physics implies |
+|---|---|---|---|---|---|
+| FPSub-sail_6000 | 4.18867e-04 | **6000.2** | 3900.0 | 0.0000 | **1.2354** |
+| FPSub-sail | 5.0e-03 | **502.7** | 3900.0 | 0.0000 | **−1.9984** |
+
+So `Re_snap` was never member-specific for the submarine geometry — every FPSub
+member ships 3900 regardless of the viscosity its solver ran with, and
+`FPSub-sail` is off by nearly an order of magnitude in Re. `FPSub-sail_3900` and
+`FPSub_3900` are correct.
+
+**Scoping, which matters for tonight's conclusion: FPC and FPCape are clean.**
+Every member of both families returns `D_implied` = 1.256638 to six figures. The
+cape geometry-OOD result — the centrepiece negative finding of R2/R4/R8 — is
+therefore *not* affected by this defect. Only the submarine rows are, and they
+were already withdrawn in R5.
+
+One refinement this surfaces: the Reynolds number is defined on a **fixed
+reference length** 1.256637 (= 2π/5), not on the obstacle. `FPCape-const` and
+`FPCape-const_short` share nu, U and hence nominal Re 3900, so the cape OOD axis
+is purely body size at fixed nominal Re — though the *body-based* Reynolds number
+does differ, 2·1.0/nu = 3104 against 2·1.5/nu = 4656. Either way `zeta` is
+identical for the two members, which is exactly what the extras-axis run measured
+(d2 0.04 vs 0.04, AUROC 0.459): the conditioning carries nothing about the
+geometry change.
+
+**Actions.** Rebuild `Re_snap` and the inlet-table `Re` for `FPSub-sail_6000` and
+`FPSub-sail` from their own nu, or rename the field per L010 so no consumer can
+read a known-wrong Re under an authoritative key. Re-run this audit as a gate
+whenever a member is built. Deliberately NOT done autonomously tonight: it
+rewrites shared production data that a live rollout is reading.
+
 ## R7. Jobs, in order
 
 | job | what | outcome |
@@ -556,6 +644,8 @@ reporting calibrated aleatoric uncertainty plus an input-space in-range flag.
 | 20134998 / 20134999 / 20135000 / 20135001 | Stage 1 refits (sub/cape/FPC n25, sub n05) | kernel abdicates; ep-0 selection |
 | 20135389 | Mahalanobis, all 36 axes | separates every member from every other |
 | 20135559 | Mahalanobis, axis split (cnn / extras) | separation is entirely in 2 zero-variance conditioning axes, via the ridge floor |
+| 20136582 | v_GP on last.pt (trained kernel, ep 99), all 3 geometries | null holds harder; between-member spread collapses to ~3% |
+| (login, CPU) | `check_re_consistency.py` over all 16 members | FPC/FPCape clean; 2 of 4 FPSub members carry wrong Re |
 
 `FPCape-const_short` was relayed mseas -> ORCD (449 MB, md5 verified on both
 sides) and manifested with `nr_make_manifest.py` (geometry checks 2/2 PASS):
