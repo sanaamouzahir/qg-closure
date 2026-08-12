@@ -3200,3 +3200,62 @@ recycle bin (the recycled `_pull` + apriori bundles; chi/mask/bundle files
 merged back, byte-identical provenance) -- no cluster recompute.  The ORCD
 relay socket was down all session (cm-orcd deleted on mseas); nothing was
 written to any cluster.
+
+---
+
+## 2026-08-12 -- ROUND 4: Re(t) FIELD TITLES + BELOW-AXES LEGENDS (Sanaa)
+
+Scope: the `favorite_plots` section of EVERY delivery tree (FPC / FPCape /
+FPSub constants; FPC-telS-A / FPCape-const_short / FPSub-sail_6000 /
+FPSq-chirp OOD) plus the `ieee_oceans26` mirror cases that carry the same
+favourites.  Regeneration records: `analysis/final_rollout/
+rec_regen4_<member>.json`.  The NUMBERS did not move -- only titles and
+legend placement.
+
+1. **Re(t) title on every delivered field figure.**  One template in the
+   engine (`fr_core.re_title`, consumed by `fr_sets.fields` /
+   `fields_row`), member values injected -- never per-figure edits.
+   Line 1: `Re(t) = U(t) h / nu` with the computed value(s); line 2: the
+   member's own U(t) law, h and nu.
+   * h = the FRONTAL HEIGHT Sanaa ruled per member (measured from stored
+     chi): cylinder 1.26, square 1.26, cape 4.03, cape-short 2.75,
+     submarine 1.77 (both Re variants).  NOT the area-equivalent D that
+     rules stations/starring -- the two coexist deliberately.
+   * nu = 6.4443e-4 (modulation charter S2), shared.  FPSub-sail_6000's
+     RUN holds U = 2.00 and reaches Re 6000 by scaling nu; the title
+     states Sanaa's ruled equivalent at the shared nu, U = 3.08
+     (= 2 x 6000/3900) -- identical Re (~8,460).
+   * U(t) laws read from `training/modulation.py` (L002): const 2.00;
+     FPSq-chirp swept sine U = 2.00 + 0.87 sin(2 pi f0 tau (1 + tau/H)),
+     tau = t - 30, H = 90, f0 = 1/14.96 (sweep f0 -> 3 f0; the compact
+     phase uses 0.5(f1 - f0) = f0 exactly), U-range verified against the
+     bundle's own U_series; FPC-telS-A telegraph U in {1.13, 2.87},
+     dwell ~ Exp(11.97).
+   * Computed values on the canvases (rounded to 10): FPC 3,910;
+     FPCape 12,510; FPSub-3900 5,490; cape-short 8,530; sub-6000 8,460;
+     FPSq-chirp [2,210, 5,610]; telS-A {2,210, 5,610}.  rho = 1 is not
+     printed (Sanaa's own worked example omits it; rho also names the
+     correlation on neighbouring canvases).
+2. **Below-axes legends on every delivered mean plot.**  In-axes legends
+   hid curves; every curve figure in the favourites now carries ONE
+   horizontal legend UNDER the axes and no per-axes legend:
+   `fr_sets.spectra` / `col_rms` / `error_spectra` (the rho(k) < 0.2
+   shade keeps its named swatch in the bottom legend), battery `fig_B4`,
+   `fig_B7` (arm entries + identity shade + band stripe folded into the
+   one bottom legend), `fig_C3a`.  B2/B3 (via `_profile_row`) already
+   complied and are unchanged in code; their delivered copies were
+   refreshed with the rest.
+3. **Battery re-render was SURGICAL** (`--only B4,B7,C3A` into
+   `abcd_stage/render_r4/`, then copied over the render tree + delivery).
+   Reason: `training_new_results/apriori_bundles` no longer exists on
+   disk, so a full `--abcd` re-render would silently rebuild the
+   region-dependent figures on the FALLBACK region map instead of the
+   production one (`region_matches_default_bounds: False` on FPC-const).
+   None of B4/B7/C3a consumes the region map, so the three re-rendered
+   figures are unaffected; every other battery figure is byte-untouched.
+4. Mirrors refreshed: `ieee_oceans26` FpC baseline + telegraph, FpCape
+   baseline + short-fat cape, FpSub Re6000, FpSq chirp (12 favourites
+   each; drag_lift / decorrelation extras untouched).  FPSub-sail_3900
+   has no mirror case directory -- nothing to refresh.  The telegraph
+   member is IN scope this round (Sanaa: all delivery trees), unlike the
+   2026-08-12 convention pass above.

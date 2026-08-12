@@ -920,11 +920,14 @@ def fig_C3a(case, outdir):
             continue
         g, _ = S.guard(p['corr'])
         _join(ax, _tau(case, p['t']), g, y_anch, S.style_for(a))
-    ax.legend(handles=S.legend_handles(arms) + [anch]
-              + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
-                            label=S.label_for(w)) for w in tw] + [lev],
-              fontsize=8.4, ncol=2, loc='upper right')
-    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    # SANAA 2026-08-12 (round 4): the upper-right in-axes legend sat on the
+    # curves; ONE horizontal legend UNDER the axes instead, same handles.
+    hs = (S.legend_handles(arms) + [anch]
+          + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
+                        label=S.label_for(w)) for w in tw] + [lev])
+    fig.legend(handles=hs, fontsize=8.8, ncol=min(len(hs), 6),
+               loc='lower center', bbox_to_anchor=(0.5, 0.004))
+    fig.tight_layout(rect=(0, 0.085, 1, 0.97))
     cap = (S.population("valid-masked; the run's own corr definition "
                         '(single-source metrics module, metric_version '
                         + str(case.meta.get('metric_version')) + ')')

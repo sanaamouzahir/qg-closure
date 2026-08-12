@@ -900,10 +900,14 @@ def fig_B4(case, outdir):
                 ax.set_ylabel(tex)
     # SANAA 2026-08-12: the m_rig band (and its legend swatch) is off every
     # mean-profile plot -- see _shade_invalid.
-    axs[0, 0].legend(handles=axs[0, 0].get_legend_handles_labels()[0],
-                     loc='upper left')
+    # SANAA 2026-08-12 (round 4): no in-axes legend on any delivered mean
+    # plot -- the upper-left box sat on the curves.  One horizontal legend
+    # UNDER the axes, same handles as every other profile figure.
+    fig.legend(handles=S.legend_handles(arms, profile=True),
+               loc='lower center', ncol=min(len(arms), 6),
+               bbox_to_anchor=(0.5, 0.004))
     fig.suptitle('B4  resolved Reynolds-stress profiles', y=0.99)
-    fig.tight_layout(rect=(0, 0.02, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.045, 1, 0.965))
     cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
            + _avg_note(case) +
            ". 2D NOTE, stated rather than silently omitted: this flow has no "
@@ -1412,12 +1416,9 @@ def fig_B7(case, outdir):
         ax.grid(alpha=0.25, lw=0.5, which='both')
         ax.set_title((r'$E(k)$' if which == 'E'
                       else r'$Z(k)$'), fontsize=9.3)
-        if row == 0:
-            # SHADED AREAS ARE NAMED IN THE LEGEND (Sanaa 2026-08-07): the
-            # band where the identity Z = k^2 E stops holding is shaded on
-            # both panels, and the entry says which condition it marks.
-            ax.legend(handles=(S.legend_handles(['truth'] + arms)
-                               + shade_entries), ncol=2, fontsize=8)
+        # SANAA 2026-08-12 (round 4): the in-axes legend that sat in the
+        # E(k) panel is gone -- every entry (arms, shaded band, stripe)
+        # moves into the ONE horizontal legend under the axes below.
         # RATIO PANEL REBUILT 2026-08-06 (Sanaa: "E(k)/E_fdns looks wrong
         # ... small number divided by small number").  Measured on this run,
         # she is right: the fDNS denominator carries 97.1 percent of its
@@ -1468,20 +1469,24 @@ def fig_B7(case, outdir):
         if row == 1:
             ax.set_xlabel(S.kaxis_label(case.L_dom))
             axr.set_xlabel(S.kaxis_label(case.L_dom))
-    # the ONE legend Sanaa allowed under the plots -- and only when there is
-    # something to name: with no recorded dealias cut no stripe is drawn, and
-    # a legend entry for an absent artist is a claim about a curve that is
-    # not there.
+    # the ONE legend under the plots (Sanaa; round 4 2026-08-12 folded the
+    # arm entries and the shaded-band entry into it too -- no in-axes
+    # legend anywhere on a delivered mean plot).  The stripe entry is
+    # still drawn only when a stripe exists: a legend entry for an absent
+    # artist is a claim about a curve that is not there.
+    handles = S.legend_handles(['truth'] + arms) + shade_entries
     if bands:
         # CONVENTIONS 1b: the stripe is named by its DEFINING OPERATION in
         # math, not in prose -- it is the truth spectrum's mean over the
         # shells between the run's own band edges.  ('band mean' in English
         # survived here until 2026-08-11; figure legends are not stripped
         # by _strip_canvas_prose, so the string reached the delivered B7.)
-        fig.legend(handles=[plt.Line2D(
+        handles.append(plt.Line2D(
             [], [], label=r'$\langle\,\cdot\,\rangle_{k_1\leq k<k_2}$',
-            **BAND_STRIPE)],
-            loc='lower center', bbox_to_anchor=(0.5, 0.005), ncol=1)
+            **BAND_STRIPE))
+    fig.legend(handles=handles, loc='lower center',
+               bbox_to_anchor=(0.5, 0.005), ncol=min(len(handles), 6),
+               fontsize=9)
     fig.suptitle('B7  a-posteriori energy and enstrophy spectra', y=0.995)
     fig.tight_layout(rect=(0, 0.055, 1, 0.965))
     cap = (S.population('VALID-masked -- the accumulator multiplies each '

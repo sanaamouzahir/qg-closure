@@ -48,11 +48,15 @@ def fields(case, out, horizon, vlim, name):
     fig, ax = plt.subplots(1, 2, figsize=(11.0, 5.4))
     s_t, _ = C.field_panel(ax[0], fig, tru, C.TRUTH, t, vlim)
     s_a, _ = C.field_panel(ax[1], fig, arm, case.token, t, vlim)
-    fig.tight_layout()
+    # Sanaa 2026-08-12 (round 4): every delivered field figure carries the
+    # member's Re(t) title -- one template, values injected (fr_core).
+    fig.suptitle(C.re_title(), fontsize=10.5, y=0.995)
+    fig.tight_layout(rect=(0, 0, 1, 0.885))
     p = C.save(fig, os.path.join(out, name))
     r = float(np.sqrt(np.mean(arm[case.valid] ** 2))
               / np.sqrt(np.mean(tru[case.valid] ** 2)))
     return dict(png=os.path.basename(p), t=t, T=C.tshed(t), vlim=vlim,
+                title=C.re_title(),
                 sat_fDNS=s_t, sat_arm=s_a, rms_ratio=r,
                 blanked='chi_obs > 0.5 only (display); metric population '
                         'unchanged',
@@ -97,9 +101,13 @@ def fields_row(cases, out, horizon, vlim, name):
         # against the one panel drawn on the left
         rms[c.token] = float(np.sqrt(np.mean(w[c.valid] ** 2))
                              / np.sqrt(np.mean(ct[c.valid] ** 2)))
-    fig.tight_layout()
+    # Sanaa 2026-08-12 (round 4): every delivered field figure carries the
+    # member's Re(t) title -- one template, values injected (fr_core).
+    fig.suptitle(C.re_title(), fontsize=11.5, y=0.995)
+    fig.tight_layout(rect=(0, 0, 1, 0.885))
     p = C.save(fig, os.path.join(out, name))
     return dict(png=os.path.basename(p), t_truth_panel=t, T=C.tshed(t),
+                title=C.re_title(),
                 vlim=vlim, arms=[c.token for c in keep],
                 panel_times={k: [v, C.tshed(v)] for k, v in times.items()},
                 sat=sat, rms_ratio_vs_own_truth=rms,
@@ -248,8 +256,12 @@ def spectra(cases, out, name='spectra_EZ.png'):
         b.set_xlabel(r'$k$')
         b.set_ylabel(lab)
         b.grid(alpha=0.22, which='both')
-        b.legend(fontsize=9)
-    fig.tight_layout()
+    # Sanaa 2026-08-12 (round 4): NO in-axes legend on delivered mean
+    # plots (it hides curves).  ONE horizontal legend under the axes.
+    toks = [C.TRUTH] + [c.token for c in cases]
+    fig.legend(handles=C.legend_handles(toks), loc='lower center',
+               ncol=len(toks), fontsize=9.5, bbox_to_anchor=(0.5, 0.0))
+    fig.tight_layout(rect=(0, 0.085, 1, 1))
     p = C.save(fig, os.path.join(out, name))
     # BANDED, never one aggregate.  Each arm against ITS OWN truth average.
     for c in cases:
@@ -297,7 +309,6 @@ def col_rms(cases, out, name='colrms_omega.png'):
     ax[0].set_yscale('log')
     ax[0].set_ylim(0.5 * lo, 30.0 * np.nanmax(t))
     ax[0].set_ylabel(C.COLRMS)
-    ax[0].legend(fontsize=9, loc='upper left', ncol=2)
 
     ax[1].axhline(0, color='#888888', lw=0.8)
     for c in cases:
@@ -305,7 +316,6 @@ def col_rms(cases, out, name='colrms_omega.png'):
                    color=C.COL[c.token], lw=1.5, ls=C.LS[c.token],
                    label=C.DISP(c.token))
     ax[1].set_ylabel(C.COLRMS_DIFF, fontsize=10.5)
-    ax[1].legend(fontsize=9, ncol=3)
 
     ok = t >= floor
     ax[2].axhline(1, color='#888888', lw=0.8)
@@ -328,10 +338,15 @@ def col_rms(cases, out, name='colrms_omega.png'):
             arm_peak_col_rms=float(np.nanmax(a)))
     ax[2].set_ylabel(C.COLRMS_RATIO, fontsize=10.5)
     ax[2].set_xlabel(r'$x/D$')
-    ax[2].legend(fontsize=9, ncol=3)
     for b in ax:
         b.set_xlim(C.XD.min(), C.XD.max())
-    fig.tight_layout()
+    # Sanaa 2026-08-12 (round 4): the three per-panel in-axes legends sat
+    # on the curves; ONE horizontal legend under the axes instead.  The
+    # top panel's entry set (fDNS + arms) covers the lower panels' subset.
+    toks = [C.TRUTH] + [c.token for c in cases]
+    fig.legend(handles=C.legend_handles(toks), loc='lower center',
+               ncol=len(toks), fontsize=9.5, bbox_to_anchor=(0.5, 0.0))
+    fig.tight_layout(rect=(0, 0.045, 1, 1))
     p = C.save(fig, os.path.join(out, name))
     return dict(png=os.path.basename(p), floor=float(floor),
                 truth_peak_col_rms=float(np.nanmax(t)), arms=res,
@@ -394,8 +409,16 @@ def error_spectra(cases, out, horizon, name):
     for b in ax:
         b.set_xlabel(r'$k$')
         b.grid(alpha=0.22, which='both')
-        b.legend(fontsize=9)
-    fig.tight_layout()
+    # Sanaa 2026-08-12 (round 4): in-axes legends off; one horizontal
+    # legend under the axes.  The rho(k) < 0.2 shade keeps its entry here
+    # (a shaded region must stay namable -- fr_core shaded-region rule).
+    from matplotlib.patches import Patch
+    hs = (C.legend_handles([c.token for c in cases])
+          + [Patch(facecolor=C.UNRANK_COL, edgecolor='none', alpha=0.12,
+                   label=C.UNRANK_LAB)])
+    fig.legend(handles=hs, loc='lower center', ncol=len(hs), fontsize=9.5,
+               bbox_to_anchor=(0.5, 0.0))
+    fig.tight_layout(rect=(0, 0.09, 1, 1))
     p = C.save(fig, os.path.join(out, name))
     return dict(png=os.path.basename(p), t=cases[0].field_t(horizon),
                 T=C.tshed(cases[0].field_t(horizon)), arms=res,

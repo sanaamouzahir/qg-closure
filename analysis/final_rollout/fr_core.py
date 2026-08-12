@@ -1228,6 +1228,96 @@ def _req():
         raise RuntimeError('fr_core.configure(<member>) first')
 
 
+# ---------------------- Re(t) FIELD TITLE (Sanaa 2026-08-12, round 4) -----
+# EVERY delivered field figure carries a latexified two-line title:
+#   line 1  Re(t) = U(t) h / nu  with the COMPUTED value(s) for the member
+#   line 2  the member's own U(t) law, h and nu
+# ONE template lives here; per-figure hand edits are forbidden.
+#
+# h is the FRONTAL HEIGHT Sanaa ruled per member (2026-08-12; measured from
+# the stored chi maps).  It is NOT the area-equivalent D above -- D keeps
+# the starring/station scale, h is the bluff-body Reynolds length.  nu is
+# the charter viscosity U_mid * D_charter / Re_mid (training/modulation.py
+# S2), shared by every member.  U(t) laws are READ from the modulation
+# charter, never re-derived (L002):
+#   * const members hold U = 2.00.  FPSub-sail_6000's RUN also holds
+#     U = 2.00 and reaches Re 6000 by scaling nu (fr_core GEOM: same body,
+#     "only nu changes"); Sanaa's ruled title-equivalent at the SHARED nu
+#     is U = 3.08 (= 2 x 6000/3900) -- identical Re, and that is what the
+#     title states.
+#   * FPSq-chirp (swept sine; tables chirp_dt*_T120.npz: modulation over
+#     t in [30, 120]):  U(t) = 2.00 + 0.87 sin(2 pi f0 tau (1 + tau/H)),
+#     tau = t - 30, H = 90, f0 = 1/P_sine = 1/14.96, sweep f0 -> 3 f0
+#     (0.5 (f1 - f0) = f0 exactly, hence the compact phase).  U range
+#     [1.1282, 2.8718] -- VERIFIED 2026-08-12 by reading the pull bundle's
+#     own U_series (sq05_coarse: min 1.128380, max 2.871789).
+#   * FPC-telS-A (telegraph): U in {1.1282, 2.8718}, dwell ~ Exp(11.968)
+#     (telS_05_coarse U_series: min 1.128205, max 2.871795).
+NU_TITLE = 6.4443e-4
+H_FRONTAL = {
+    'FPC-const': 1.26, 'FPC-telS-A': 1.26, 'FPSq-chirp': 1.26,
+    'FPCape-const': 4.03, 'FPCape-const_short': 2.75,
+    'FPSub-sail_3900': 1.77, 'FPSub-sail_6000': 1.77,
+}
+U_LAW = {
+    'FPC-const': ('const', 2.00),
+    'FPCape-const': ('const', 2.00),
+    'FPSub-sail_3900': ('const', 2.00),
+    'FPCape-const_short': ('const', 2.00),
+    'FPSub-sail_6000': ('const', 3.08),
+    'FPSq-chirp': ('sweep', (1.1282, 2.8718)),
+    'FPC-telS-A': ('telegraph', (1.1282, 2.8718)),
+}
+_NU_TEX = r'\nu=6.44\times10^{-4}'
+
+
+def _re_val(u):
+    """U h / nu for the configured member, rounded to the nearest 10."""
+    return int(round(u * H_FRONTAL[MEMBER] / NU_TITLE / 10.0) * 10)
+
+
+def _re_tex(v):
+    return '{:,}'.format(int(v)).replace(',', '{,}')
+
+
+def re_title():
+    """The two-line field title for the configured member."""
+    _req()
+    h = H_FRONTAL[MEMBER]
+    kind, p = U_LAW[MEMBER]
+    if kind == 'const':
+        l1 = r'$Re(t)=U(t)\,h/\nu \approx %s$' % _re_tex(_re_val(p))
+        l2 = (r'$U(t)=%.2f,\;\;\; h=%.2f,\;\;\; %s$' % (p, h, _NU_TEX))
+    elif kind == 'sweep':
+        lo, hi = _re_val(p[0]), _re_val(p[1])
+        l1 = (r'$Re(t)=U(t)\,h/\nu \in [%s,\ %s]$'
+              % (_re_tex(lo), _re_tex(hi)))
+        l2 = (r'$U(t)=2.00+0.87\,\sin[2\pi f_0\tau(1+\tau/H)],\;\;'
+              r'\tau=t-30,\; H=90,\; f_0=1/14.96,\;\; h=%.2f,\;\; %s$'
+              % (h, _NU_TEX))
+    elif kind == 'telegraph':
+        lo, hi = _re_val(p[0]), _re_val(p[1])
+        l1 = (r'$Re(t)=U(t)\,h/\nu \in \{%s,\ %s\}$'
+              % (_re_tex(lo), _re_tex(hi)))
+        l2 = (r'$U(t)\in\{1.13,\ 2.87\},\;\;'
+              r'\Delta t_{\mathrm{dwell}}\sim\mathrm{Exp}(11.97),\;\;'
+              r' h=%.2f,\;\; %s$' % (h, _NU_TEX))
+    else:
+        raise KeyError(kind)
+    return l1 + '\n' + l2
+
+
+def legend_handles(tokens):
+    """Line2D handles for a horizontal figure legend UNDER the axes.
+
+    Sanaa 2026-08-12 (round 4): in-axes curve labels hide curves on the
+    delivered mean plots, so every fr_sets curve figure carries ONE
+    horizontal legend below the axes and NO per-axes legend."""
+    from matplotlib.lines import Line2D
+    return [Line2D([], [], color=COL[t], ls=LS[t], lw=LW[t], label=DISP(t))
+            for t in tokens]
+
+
 def tshed(t):
     return (float(t) - G['t_start']) / G['T_shed']
 
