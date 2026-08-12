@@ -713,3 +713,207 @@ and with extrapolation can obtain still higher convergence},
 	year = {2017},
 	doi = {10.1103/PhysRevFluids.2.114606},
 }
+
+
+% --- merged from 'SGS closure turbulent QG flows.bib' (Sanaa additions) ---
+@article{mouzahir_sparse_nodate,
+	title = {Sparse and {Deep} {Gaussian} {Process} {Closure} {Modeling} for {Non}-{Stationary} {Two}-{Dimensional} β-{Plane} {Vorticity} {Flows} {Past} {Idealized} {Obstacles}},
+	language = {en},
+	author = {Mouzahir, Sanaa and Lermusiaux, P F J},
+	file = {PDF:files/117/Mouzahir and Lermusiaux - Sparse and Deep Gaussian Process Closure Modeling for Non-Stationary Two-Dimensional β-Plane Vortici.pdf:application/pdf},
+}
+
+@article{edeling_reducing_2020,
+	title = {Reducing data-driven dynamical subgrid scale models by physical constraints},
+	volume = {201},
+	issn = {00457930},
+	url = {https://linkinghub.elsevier.com/retrieve/pii/S0045793020300438},
+	doi = {10.1016/j.compfluid.2020.104470},
+	abstract = {Recent years have seen a growing interest in using data-driven (machine-learning) techniques for the construction of cheap surrogate models of turbulent subgrid scale stresses. These stresses display complex spatio-temporal structures, and constitute a diﬃcult surrogate target. In this paper we propose a datapreprocessing step, in which we derive alternative subgrid scale models which are virtually exact for a user-speciﬁed set of spatially integrated quantities of interest. The unclosed component of these new subgrid scale models is of the same size as this set of integrated quantities of interest. As a result, the corresponding training data is massively reduced in size, decreasing the complexity of the subsequent surrogate construction.},
+	language = {en},
+	urldate = {2026-06-02},
+	journal = {Computers \& Fluids},
+	author = {Edeling, Wouter and Crommelin, Daan},
+	month = apr,
+	year = {2020},
+	pages = {104470},
+	file = {PDF:files/126/Edeling and Crommelin - 2020 - Reducing data-driven dynamical subgrid scale models by physical constraints.pdf:application/pdf},
+}
+
+@misc{srinivasan_turbulence_2023,
+	title = {Turbulence closure with small, local neural networks: {Forced} two-dimensional and \$β\$-plane flows},
+	shorttitle = {Turbulence closure with small, local neural networks},
+	url = {http://arxiv.org/abs/2304.05029},
+	doi = {10.48550/arXiv.2304.05029},
+	abstract = {We parameterize sub-grid scale (SGS) ﬂuxes in sinusoidally forced two-dimensional turbulence on the β-plane at high Reynolds numbers (Re∼25000) using simple 2-layer Convolutional Neural Networks (CNN) having only O(1000) parameters, two orders of magnitude smaller than recent studies employing deeper CNNs with 8-10 layers; we obtain stable, accurate, and long-term online or a posteriori solutions at 16X downscaling factors. Our methodology signiﬁcantly improves training eﬃciency and speed of online Large Eddy Simulations (LES) runs, while oﬀering insights into the physics of closure in such turbulent ﬂows. Our approach beneﬁts from extensive hyperparameter searching in learning rate and weight decay coeﬃcient space, as well as the use of cyclical learning rate annealing, which leads to more robust and accurate online solutions compared to ﬁxed learning rates. Our CNNs use either the coarse velocity or the vorticity and strain ﬁelds as inputs, and output the two components of the deviatoric stress tensor, Sd. We minimize a loss between the SGS vorticity ﬂux divergence (computed from the high-resolution solver) and that obtained from the CNN-modeled Sd, without requiring energy or enstrophy preserving constraints. The success of shallow CNNs in accurately parameterizing this class of turbulent ﬂows implies that the SGS stresses have a weak non-local dependence on coarse ﬁelds; it also aligns with our physical conception that small-scales are locally controlled by larger scales such as vortices and their strained ﬁlaments. Furthermore, 2-layer CNN-parameterizations are more likely to be interpretable and generalizable because of their intrinsic low dimensionality.},
+	language = {en},
+	urldate = {2026-06-10},
+	publisher = {arXiv},
+	author = {Srinivasan, Kaushik and Chekroun, Mickael D. and McWilliams, James C.},
+	month = apr,
+	year = {2023},
+	note = {arXiv:2304.05029 [physics.flu-dyn]},
+	keywords = {Physics - Computational Physics, Physics - Fluid Dynamics, Nonlinear Sciences - Chaotic Dynamics, Physics - Geophysics},
+	annote = {Comment: 27 pages, 13 figures},
+	file = {PDF:files/202/Srinivasan et al. - 2023 - Turbulence closure with small, local neural networks Forced two-dimensional and \$β\$-plane flows.pdf:application/pdf},
+}
+
+@misc{frezat_online_2025,
+	title = {Online learning of subgrid-scale models for quasi-geostrophic turbulence in planetary interiors},
+	url = {http://arxiv.org/abs/2511.14581},
+	doi = {10.48550/arXiv.2511.14581},
+	abstract = {The use of machine learning to represent subgrid-scale (SGS) dynamics is now well established in weather forecasting and climate modelling. Recent advances have demonstrated that SGS models trained via ``online'' end-to-end learning -- where the dynamical solver operating on the filtered equations participates in the training -- can outperform traditional physics-based approaches. Most studies, however, have focused on idealised periodic domains, neglecting the mechanical boundaries present e.g. in planetary interiors. To address this issue, we consider two-dimensional quasi-geostrophic turbulent flow in an axisymmetric bounded domain that we model using a pseudo-spectral differentiable solver, thereby enabling online learning. We examine three configurations, varying the geometry (between an exponential container and a spherical shell) and the rotation rate. Flow is driven by a prescribed analytical forcing, allowing for precise control over the energy injection scale and an exact estimate of the power input. We evaluate the accuracy of the online-trained SGS model against the reference direct numerical simulation using integral quantities and spectral diagnostics. In all configurations, we show that an SGS model trained on data spanning only one turnover time remains stable and accurate over integrations at least a hundred times longer than the training period. Moreover, we demonstrate the model's remarkable ability to reproduce slow processes occurring on time scales far exceeding the training duration, such as the inward drift of jets in the spherical shell. These results suggest a promising path towards developing SGS models for planetary and stellar interior dynamics, including dynamo processes.},
+	language = {en},
+	urldate = {2026-06-10},
+	publisher = {arXiv},
+	author = {Frezat, Hugo and Gastine, Thomas and Fournier, Alexandre},
+	month = nov,
+	year = {2025},
+	note = {arXiv:2511.14581 [physics.flu-dyn]},
+	keywords = {Physics - Fluid Dynamics, Computer Science - Machine Learning, Astrophysics - Earth and Planetary Astrophysics},
+	annote = {Comment: 33 pages, 11 figures, submitted for publication in Journal of Fluid Mechanics},
+	file = {PDF:files/205/Frezat et al. - 2025 - Online learning of subgrid-scale models for quasi-geostrophic turbulence in planetary interiors.pdf:application/pdf},
+}
+
+@article{jakhar_analytical_2026,
+	title = {An {Analytical} and {AI}-discovered {Stable}, {Accurate}, and {Generalizable} {Subgrid}-scale {Closure} for {Geophysical} {Turbulence}},
+	volume = {136},
+	issn = {0031-9007, 1079-7114},
+	url = {http://arxiv.org/abs/2509.20365},
+	doi = {10.1103/v28b-5qmp},
+	abstract = {By combining AI and fluid physics, we discover a closed-form closure for 2D turbulence from small direct numerical simulation (DNS) data. Large-eddy simulation (LES) with this closure is accurate and stable, reproducing DNS statistics including those of extremes. We also show that the new closure could be derived from a 4th-order truncated Taylor expansion. Prior analytical and AI-based work only found the 2nd-order expansion, which led to unstable LES. The additional terms emerge only when inter-scale energy transfer is considered alongside standard reconstruction criterion in the sparse-equation discovery.},
+	language = {en},
+	number = {6},
+	urldate = {2026-06-10},
+	journal = {Phys. Rev. Lett.},
+	author = {Jakhar, Karan and Guan, Yifei and Hassanzadeh, Pedram},
+	month = feb,
+	year = {2026},
+	note = {arXiv:2509.20365 [physics.ao-ph]},
+	keywords = {Computer Science - Machine Learning, Physics - Atmospheric and Oceanic Physics},
+	pages = {064201},
+	annote = {Comment: Main manuscript: 6 pages, 3 figures; End Matter: 1 page, 1 figure; Supplementary Information: 7 pages, 5 figures, 2 tables},
+	file = {PDF:files/206/Jakhar et al. - 2026 - An Analytical and AI-discovered Stable, Accurate, and Generalizable Subgrid-scale Closure for Geophy.pdf:application/pdf},
+}
+
+@misc{badri_comparison_2026,
+	title = {Comparison of {Online} {Training} {Methods} for {Data}-{Driven} {Subgrid}-{Scale} {Parameterizations} in {Non}-{Differentiable} {Models}},
+	url = {https://meetingorganizer.copernicus.org/EGU26/EGU26-11475.html},
+	doi = {10.5194/egusphere-egu26-11475},
+	abstract = {Subgrid-scale (SGS) parameterizations remain a leading source of uncertainty in weather and climate models, where they represent the effects of unresolved processes occurring at scales smaller than the model’s grid resolution on the resolved fields. Similar closure problems arise in computational fluid dynamics (CFD), where turbulence models are needed to represent the impact of unresolved scales on the resolved flow. Despite recent progress toward differentiable, hybrid climate models enabled by automatic differentiation, most operational Earth system models (ESMs) remain effectively non-differentiable, limiting systematic online calibration and training.While data-driven closures trained offline can perform well a priori, their performance often deteriorates a posteriori, once coupled to the solver because the coupled setting introduces feedbacks that are absent during offline training. In this study, we treat a controlled CFD turbulence setting as a benchmark for climate-relevant SGS learning and compare two classes of online training strategies for data-driven closures in non-differentiable models: (i) gradient-free ensemble Kalman inversion (EKI), leveraging the robustness and parallelism of ensemble-based inverse methods, and (ii) gradient-based optimization enabled by a learned differentiable emulator. For the emulator, we train a fast neural ODE surrogate of the forward model dynamics that preserves its structure and is differentiable by construction, enabling gradient-based training without modifying the original solver. We then evaluate both approaches using metrics such as accuracy, computational cost, and scalability.},
+	language = {en},
+	urldate = {2026-06-10},
+	author = {Badri, Maha and Groenke, Brian and Gelbrecht, Maximilian and Boers, Niklas},
+	month = mar,
+	year = {2026},
+	file = {PDF:files/211/Badri et al. - 2026 - Comparison of Online Training Methods for Data-Driven Subgrid-Scale Parameterizations in Non-Differe.pdf:application/pdf},
+}
+
+@article{guan_learning_2023,
+	title = {Learning physics-constrained subgrid-scale closures in the small-data regime for stable and accurate {LES}},
+	volume = {443},
+	issn = {01672789},
+	url = {https://linkinghub.elsevier.com/retrieve/pii/S016727892200272X},
+	doi = {10.1016/j.physd.2022.133568},
+	abstract = {We demonstrate how incorporating physics constraints into convolutional neural networks (CNNs) enables learning subgrid-scale (SGS) closures for stable and accurate large-eddy simulations (LES) in the small-data regime (i.e., when the availability of high-quality training data is limited). Using several setups of forced 2D turbulence as the testbeds, we examine the a priori and a posteriori performance of three methods for incorporating physics: 1) data augmentation (DA), 2) CNN with group convolutions (GCNN), and 3) loss functions that enforce a global enstrophy-transfer conservation (EnsCon). While the data-driven closures from physicsagnostic CNNs trained in the big-data regime are accurate and stable, and outperform dynamic Smagorinsky (DSMAG) closures, their performance substantially deteriorate when these CNNs are trained with 40x fewer samples (the small-data regime). An example based on a vortex dipole demonstrates that the physics-agnostic CNN cannot account for never-seen-before samples′ rotational equivariance (symmetry), an important property of the SGS term. This shows a major shortcoming of the physics-agnostic CNN in the small-data regime. We show that CNN with DA and GCNN address this issue and each produce accurate and stable data-driven closures in the small-data regime. Despite its simplicity, DA, which adds appropriately rotated samples to the training set, performs as well or in some cases even better than GCNN, which uses a sophisticated equivariance-preserving architecture. EnsCon, which combines structural modeling with aspect of functional modeling, also produces accurate and stable closures in the small-data regime. Overall, GCNN+EnCon, which combines these two physics constraints, shows the best a posteriori performance in this regime. These results illustrate the power of physics-constrained learning in the small-data regime for accurate and stable LES.},
+	language = {en},
+	urldate = {2026-07-28},
+	journal = {Physica D: Nonlinear Phenomena},
+	author = {Guan, Yifei and Subel, Adam and Chattopadhyay, Ashesh and Hassanzadeh, Pedram},
+	month = jan,
+	year = {2023},
+	pages = {133568},
+	file = {PDF:files/335/Guan et al. - 2023 - Learning physics-constrained subgrid-scale closures in the small-data regime for stable and accurate.pdf:application/pdf},
+}
+
+@article{pawar_priori_2020,
+	title = {A priori analysis on deep learning of subgrid-scale parameterizations for {Kraichnan} turbulence},
+	volume = {34},
+	issn = {0935-4964, 1432-2250},
+	url = {http://link.springer.com/10.1007/s00162-019-00512-z},
+	doi = {10.1007/s00162-019-00512-z},
+	abstract = {In the present study, we investigate different data-driven parameterizations for large eddy simulation of two-dimensional turbulence in the a priori settings. These models utilize resolved ﬂow ﬁeld variables on the coarser grid to estimate the subgrid-scale stresses. We use data-driven closure models based on localized learning that employs a multilayer feedforward artiﬁcial neural network with point-to-point mapping and neighboring stencil data mapping, and convolutional neural network fed by data snapshots of the whole domain. The performance of these data-driven closure models is measured through a probability density function and is compared with the dynamic Smagorinsky model (DSM). The quantitative performance is evaluated using the cross-correlation coefﬁcient between the true and predicted stresses. We analyze different frameworks in terms of the amount of training data, selection of input and output features, their characteristics in modeling with accuracy, and training and deployment computational time. We also demonstrate computational gain that can be achieved using the intelligent eddy viscosity model that learns eddy viscosity computed by the DSM instead of subgrid-scale stresses. We detail the hyperparameters optimization of these models using the grid search algorithm.},
+	language = {en},
+	number = {4},
+	urldate = {2026-07-28},
+	journal = {Theor. Comput. Fluid Dyn.},
+	author = {Pawar, Suraj and San, Omer and Rasheed, Adil and Vedula, Prakash},
+	month = aug,
+	year = {2020},
+	pages = {429--455},
+	file = {PDF:files/337/Pawar et al. - 2020 - A priori analysis on deep learning of subgrid-scale parameterizations for Kraichnan turbulence.pdf:application/pdf},
+}
+
+@article{perezhogin_generative_2023,
+	title = {Generative {Data}‐{Driven} {Approaches} for {Stochastic} {Subgrid} {Parameterizations} in an {Idealized} {Ocean} {Model}},
+	volume = {15},
+	issn = {1942-2466, 1942-2466},
+	url = {https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2023MS003681},
+	doi = {10.1029/2023MS003681},
+	abstract = {Subgrid parameterizations of mesoscale eddies continue to be in demand for climate simulations. These subgrid parameterizations can be powerfully designed using physics and/or data-driven methods, with uncertainty quantification. For example, Guillaumin and Zanna (2021, https://doi.org/10.1029/2021ms002534) proposed a Machine Learning (ML) model that predicts subgrid forcing and its local uncertainty. The major assumption and potential drawback of this model is the statistical independence of stochastic residuals between grid points. Here, we aim to improve the simulation of stochastic forcing with generative models of ML, such as Generative adversarial network (GAN) and Variational autoencoder (VAE). Generative models learn the distribution of subgrid forcing conditioned on the resolved flow directly from data and they can produce new samples from this distribution. Generative models can potentially capture not only the spatial correlation but any statistically significant property of subgrid forcing. We test the proposed stochastic parameterizations offline and online in an idealized ocean model. We show that generative models are able to predict subgrid forcing and its uncertainty with spatially correlated stochastic forcing. Online simulations for a range of resolutions demonstrated that generative models are superior to the baseline ML model at the coarsest resolution.},
+	language = {en},
+	number = {10},
+	urldate = {2026-07-28},
+	journal = {J Adv Model Earth Syst},
+	author = {Perezhogin, Pavel and Zanna, Laure and Fernandez‐Granda, Carlos},
+	month = oct,
+	year = {2023},
+	pages = {e2023MS003681},
+	file = {PDF:files/338/Perezhogin et al. - 2023 - Generative Data‐Driven Approaches for Stochastic Subgrid Parameterizations in an Idealized Ocean Mod.pdf:application/pdf},
+}
+
+@article{guillaumin_stochasticdeep_2021,
+	title = {Stochastic‐{Deep} {Learning} {Parameterization} of {Ocean} {Momentum} {Forcing}},
+	volume = {13},
+	issn = {1942-2466, 1942-2466},
+	url = {https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2021MS002534},
+	doi = {10.1029/2021MS002534},
+	abstract = {Abstract
+            
+              Coupled climate simulations that span several hundred years cannot be run at a high‐enough spatial resolution to resolve mesoscale ocean dynamics. Recently, several studies have considered Deep Learning to parameterize subgrid forcing within macroscale ocean equations using data from ocean‐only simulations with idealized geometry. We present a stochastic Deep Learning parameterization that is trained on data generated by CM2.6, a high‐resolution state‐of‐the‐art coupled climate model. We train a Convolutional Neural Network for the subgrid momentum forcing using macroscale surface velocities from a few selected subdomains with different dynamical regimes. At each location of the coarse grid, rather than predicting a single number for the subgrid momentum forcing, we predict both the mean and standard deviation of a Gaussian probability distribution. This approach requires training our neural network to minimize a negative log‐likelihood loss function rather than the Mean Square Error, which has been the standard in applications of Deep Learning to the problem of parameterizations. Each estimate of the conditional mean subgrid forcing is thus associated with an uncertainty estimate–the standard deviation—which will form the basis for a stochastic subgrid parameterization. Offline tests show that our parameterization generalizes well to the global oceans and a climate with increased
+              
+              levels without further training. We then implement our learned stochastic parameterization in an eddy‐permitting idealized shallow water model. The implementation is stable and improves some statistics of the flow. Our work demonstrates the potential of combining Deep Learning tools with a probabilistic approach in parameterizing unresolved ocean dynamics.
+            
+          , 
+            Plain Language Summary
+            Numerical predictions are pivotal to understanding the impact of climate change. However, those predictions are limited in accuracy by the trade‐off between the models' spatio‐temporal resolution and their time span, due to the large computational cost. Since small‐scale dynamics impact larger‐scale dynamics, a common approach is to use idealized equations, based on the practitioner's understanding of physics, to account for the impact of unresolved small‐scale dynamics on the large‐scale flow. However, this approach has shown its limits. Recently, several studies have considered the use of Deep Learning—a set of techniques designed to learn high‐dimensional complex functions from large amounts of data—to learn the impact of small‐scale dynamics on the large‐scale flow. Here we apply Deep Learning methods using simulated data from a state‐of‐the‐art climate model. Additionally, we account for the uncertainty associated with the learned representation of the impact of the small scales on the large scale. Our tests using this representation in an idealized ocean model show that some metrics are improved. Much work remains to be done to assess the success of Deep Learning in improving climate models.
+          , 
+            Key Points
+            
+              
+                
+                  We use data from a realistic high‐resolution coupled climate model to train a neural network (NN) and perform offline tests
+                
+                
+                  We learn a stochastic parameterization of subgrid momentum forcing with the NN that generalizes well to different regimes and climates
+                
+                
+                  The stochastic parameterization results in a stable implementation in an idealized ocean model that improves the kinetic energy of the flow},
+	language = {en},
+	number = {9},
+	urldate = {2026-07-28},
+	journal = {J Adv Model Earth Syst},
+	author = {Guillaumin, Arthur P. and Zanna, Laure},
+	month = sep,
+	year = {2021},
+	pages = {e2021MS002534},
+	file = {PDF:files/340/Guillaumin and Zanna - 2021 - Stochastic‐Deep Learning Parameterization of Ocean Momentum Forcing.pdf:application/pdf},
+}
+
+@article{zanna_datadriven_2020,
+	title = {Data‐{Driven} {Equation} {Discovery} of {Ocean} {Mesoscale} {Closures}},
+	volume = {47},
+	issn = {0094-8276, 1944-8007},
+	url = {https://agupubs.onlinelibrary.wiley.com/doi/10.1029/2020GL088376},
+	doi = {10.1029/2020GL088376},
+	abstract = {The resolution of climate models is limited by computational cost. Therefore, we must rely on parameterizations to represent processes occurring below the scale resolved by the models. Here, we focus on parameterizations of ocean mesoscale eddies and employ machine learning (ML), namely, relevance vector machines (RVMs) and convolutional neural networks (CNNs), to derive computationally efﬁcient parameterizations from data, which are interpretable and/or encapsulate physics. In particular, we demonstrate the usefulness of the RVM algorithm to reveal closed‐form equations for eddy parameterizations with embedded conservation laws. When implemented in an idealized ocean model, all parameterizations improve the statistics of the coarse‐resolution simulation. The CNN is more stable than the RVM such that its skill in reproducing the high‐resolution simulation is higher than the other schemes; however, the RVM scheme is interpretable. This work shows the potential for new physics‐aware interpretable ML turbulence parameterizations for use in ocean climate models. Plain Language Summary The complexity of numerical models used for future climate projections is limited by their computational cost. Many key processes, such as ocean eddies, are not adequately resolved and must be approximated using parameterizations. However, parameterizations are often imperfect and reduce the accuracy of the simulations. Machine learning is now opening new avenues to improve climate simulations by extracting such parameterizations directly from data, rather than using idealized theories as typically done. We show that efﬁcient modern machine learning algorithms can accurately represent the physics of ocean eddies, can be constrained by physical laws, and can be interpretable. Our results simultaneously open the door to the discovery of new physics from data and the improvement of climate simulations.},
+	language = {en},
+	number = {17},
+	urldate = {2026-07-28},
+	journal = {Geophysical Research Letters},
+	author = {Zanna, Laure and Bolton, Thomas},
+	month = sep,
+	year = {2020},
+	pages = {e2020GL088376},
+	file = {PDF:files/341/Zanna and Bolton - 2020 - Data‐Driven Equation Discovery of Ocean Mesoscale Closures.pdf:application/pdf},
+}

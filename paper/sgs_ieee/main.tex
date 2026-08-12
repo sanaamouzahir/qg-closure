@@ -11,6 +11,8 @@
 \usepackage{booktabs}
 \usepackage{textcomp}
 \usepackage{xcolor}
+\usepackage{caption}
+\captionsetup[table]{position=below,skip=4pt,font=footnotesize,labelfont=sc,justification=centering}
 \usepackage{url}
 \graphicspath{{figs/}}
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
@@ -21,6 +23,10 @@
 \newcommand{\Jac}[2]{J\!\left(#1,#2\right)}
 \newcommand{\sdf}{\mathrm{sdf}}
 \newcommand{\Rey}{\mathrm{Re}}
+\newcommand{\Rebar}{\overline{\Rey}}   % mid-band Reynolds number
+\newcommand{\Ramp}{R_0}                % modulation amplitude
+\newcommand{\Tw}{T_w}                  % spin-up hold time
+\newcommand{\Ts}{T_s}                  % mid-band shedding period
 
 \begin{document}
 
@@ -99,9 +105,14 @@ stoffer_development_2021}, decaying two-dimensional turbulence
 ~\cite{maulik_subgrid_2019,guan_stable_2022,pawar_frame_2023}, forced
 two-dimensional and $\beta$-plane turbulence~\cite{srinivasan_turbulence_2024},
 and quasi-geostrophic and ocean flows~\cite{bolton_applications_2019,
-frezat_posteriori_2022,ross_benchmarking_2023}. Equation-discovery methods have
+frezat_posteriori_2022,ross_benchmarking_2023,zanna_datadriven_2020,
+guillaumin_stochasticdeep_2021}. Equation-discovery methods have
 also been used to recover explicit analytical forms for SGS closures
-~\cite{jakhar_learning_2024}.
+~\cite{jakhar_learning_2024}, most recently yielding stable closed forms
+shown to correspond to higher-order truncated Taylor expansions of the
+filtered nonlinearity~\cite{jakhar_analytical_2026}; analytical closure
+families have likewise been evaluated systematically for quasi-geostrophic
+flows with coastal boundaries~\cite{mseas_qg_coastal_closures}.
 
 Fewer studies address flows past solid obstacles. Neural SGS models have been
 developed for flow past a circular cylinder~\cite{kim_large_2024}, a
@@ -294,35 +305,39 @@ with Gaussian filtering used in LES and data-driven SGS modeling
 ~\cite{zhou_subgrid-scale_2019}. Because the filter is a translation-invariant
 convolution, it commutes with spatial differentiation.
 
-We evaluated $\delta_\ell\in\{1,1.5,2\}$ and use $\delta_\ell=1.5$ in the
-production calculations. At the LES-grid Nyquist wavenumber
-$k_c^{\rm Nyq}=32$, the corresponding transfer function is
+Throughout this paper, wavenumbers are reported as integer Fourier mode
+indices, $k=|\mathbf k|\,L/2\pi$; on the $256^2$ LES grid the Nyquist mode
+is $k_c^{\rm Nyq}=128$. We evaluated $\delta_\ell\in\{1,1.5,2\}$ and use
+$\delta_\ell=1.5$ in the production calculations. At the LES-grid Nyquist
+mode the corresponding transfer function is
 $2.3\times10^{-2}$, compared with $0.18$ for $\delta_\ell=1$ and
-$1.3\times10^{-3}$ for $\delta_\ell=2$. The three transfer functions are
-summarized in Table~\ref{tab:filters} and Fig.~\ref{fig:transfer}.
+$1.3\times10^{-3}$ for $\delta_\ell=2$; the Gaussian attenuates the
+spectrum continuously toward $k_c^{\rm Nyq}$ rather than truncating it. The
+three transfer functions are summarized in Table~\ref{tab:filters} and
+Fig.~\ref{fig:transfer}.
 
 \begin{table}[t]
-\caption{Gaussian filter widths evaluated. The production value is
-$\delta_\ell=1.5$.}
-\label{tab:filters}
 \centering
 \begin{tabular}{lccc}
 \toprule
-Variant & $\delta_\ell$ & $\widehat G(k{=}16)$ & $\widehat G(k_c^{\rm Nyq})$ \\
+Variant & $\delta_\ell$ & $\widehat G(k{=}64)$ & $\widehat G(k_c^{\rm Nyq})$ \\
 \midrule
 Gaussian, wide & 2.0 & $0.19$ & $1.3\times10^{-3}$ \\
 \textbf{Gaussian (used)} & \textbf{1.5} & \textbf{0.39} & $\mathbf{2.3\times10^{-2}}$ \\
 Gaussian, mild & 1.0 & $0.65$ & $0.18$ \\
 \bottomrule
 \end{tabular}
+\caption{Gaussian filter widths evaluated; $k$ is the Fourier mode index
+and $k_c^{\rm Nyq}=128$. The production value is $\delta_\ell=1.5$.}
+\label{tab:filters}
 \end{table}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{filter_transfer.png}
 \caption{Gaussian transfer functions $\widehat G(k)$ for the filter widths in
-Table~\ref{tab:filters}. The vertical line marks the LES-grid Nyquist
-wavenumber $k_c^{\rm Nyq}=32$.}
+Table~\ref{tab:filters}, plotted against the Fourier mode index $k$. The
+vertical line marks the LES-grid Nyquist mode $k_c^{\rm Nyq}=128$.}
 \label{fig:transfer}
 \end{figure}
 
@@ -405,19 +420,22 @@ interaction remains explicit in $\Pi_{\rm B}$.
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{dns_fdns_smearing.png}
-\caption{DNS vorticity (left), Gaussian-filtered vorticity (middle), and the
-reporting convention with the obstacle interior masked (right). Filtering
-extends the boundary vorticity field across the immersed interface over a
-layer of order the filter width.}
+\caption{Left: DNS vorticity over the full domain. Middle: the
+Gaussian-filtered field near the body, where filtering extends the boundary
+vorticity across the immersed interface over a layer of order the filter
+width. Right: the training mask, which excludes the obstacle interior, the
+sponge regions, and the upstream margin; the closure is trained with this
+mask applied.}
 \label{fig:smearing}
 \end{figure}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{mask_sdf_channels.png}
-\caption{Obstacle representation used by the closure: the filtered mask
-$\filt\chi\in[0,1]$ (top) and the clipped signed-distance channel
-$\sdf^\ast\in[-1,1]$ (bottom), Eq.~\eqref{eq:sdf}.}
+\caption{Obstacle representation used by the closure for the three
+geometries. Top: the filtered mask $\filt\chi\in[0,1]$, shown with the
+solid region in black on a white background. Bottom: the clipped
+signed-distance channel $\sdf^\ast\in[-1,1]$ of Eq.~\eqref{eq:sdf}.}
 \label{fig:masksdf}
 \end{figure}
 
@@ -432,14 +450,15 @@ $\sdf^\ast\in[-1,1]$ (bottom), Eq.~\eqref{eq:sdf}.}
 A closure trained at a single operating point learns that operating point.
 Our training ensemble varies the operating point \emph{within every run}:
 the inlet speed follows prescribed modulation signals
-$U(t) = U_{\rm mid}\,\Rey(t)/\Rey_{\rm mid}$, so the instantaneous Reynolds
+$U(t) = U_{\rm mid}\,\Rey(t)/\Rebar$, so the instantaneous Reynolds
 number sweeps the band $\Rey \in [2200, 5600]$ around the midpoint
-$\Rey_{\rm mid} = 3900$ ($U_{\rm mid} = 2$, $D = 2\pi/5 \approx 1.2566$,
-$\nu = U_{\rm mid} D / \Rey_{\rm mid} \approx 6.44\times10^{-4}$). All
-signals hold $\Rey = \Rey_{\rm mid}$ during an initial spin-up
-$t < T_{\rm wait} = 30$ and modulate afterwards. Timescales are expressed in
-the mid-band shedding period $T_{\rm shed} = D/(St\,U_{\rm mid}) = 2.992$
-($St = 0.21$). The five signals (Table~\ref{tab:modulation},
+$\Rebar = 3900$ ($U_{\rm mid} = 2$, $D = 2\pi/5 \approx 1.2566$,
+$\nu = U_{\rm mid} D / \Rebar \approx 6.44\times10^{-4}$). All
+signals hold $\Rey = \Rebar$ during an initial spin-up
+$t < \Tw = 30$ and modulate afterwards. Timescales are expressed in
+the mid-band shedding period $\Ts = D/(St\,U_{\rm mid}) = 2.992$
+($St = 0.21$). The shared physical and modulation parameters are collected
+in Table~\ref{tab:params}. The five signals (Table~\ref{tab:modulation},
 Fig.~\ref{fig:modulation}) are chosen to span qualitatively distinct
 temporal structures: stationarity (const), smooth periodicity (sine), secular
 trend (ramp), colored stochasticity (Ornstein--Uhlenbeck), and discontinuous
@@ -448,35 +467,62 @@ construction, and the closure sees, within training, both quasi-steady
 sheets and transient adjustment after rapid $\Rey$ changes.
 
 \begin{table}[t]
-\caption{Inlet-modulation signals. All modulate $\Rey(t)$ about
-$\Rey_{\rm mid}=3900$ within $[2200,5600]$ after $T_{\rm wait}=30$;
-$T_{\rm shed} = 2.992$.}
-\label{tab:modulation}
+\centering
+\begin{tabular}{clc}
+\toprule
+Symbol & Definition & Value \\
+\midrule
+$D$ & obstacle length scale & $2\pi/5$ \\
+$U_{\rm mid}$ & inlet speed at $\Rebar$ & $2$ \\
+$\nu$ & kinematic viscosity & $6.44\times10^{-4}$ \\
+$\Rebar$ & mid-band Reynolds number & $3900$ \\
+$\Ramp$ & modulation amplitude & $1700$ \\
+$[\Rey_{\min},\Rey_{\max}]$ & modulation band & $[2200,5600]$ \\
+$St$ & reference Strouhal number & $0.21$ \\
+$\Ts$ & shedding period $D/(St\,U_{\rm mid})$ & $2.992$ \\
+$\Tw$ & spin-up hold time & $30$ \\
+\bottomrule
+\end{tabular}
+\caption{Physical and modulation parameters shared by all runs.}
+\label{tab:params}
+\end{table}
+
+\begin{table}[t]
 \centering
 \begin{tabular}{lll}
 \toprule
-Signal & Definition & Parameters \\
+Signal & $\Rey(\tau)$, $\tau = t-\Tw$ & Parameters \\
 \midrule
-const & $\Rey = \Rey_{\rm mid}$ & --- \\
-sine & $\Rey_{\rm mid} + \Rey_{\rm amp}\sin(2\pi\tau/P)$ &
-$P = 5\,T_{\rm shed}$, $\Rey_{\rm amp}{=}1700$ \\
-ramp & linear rise to $\Rey_{\max}$, then hold &
-rise time $15$ \\
-OU & $d\Rey = -\frac{\Rey-\Rey_{\rm mid}}{\tau_{\rm OU}}dt + \sqrt{2}
-\sigma\,dW$ & $\tau_{\rm OU}{=}5T_{\rm shed}$, $\sigma{=}340$ \\
-telegraph & jumps $\Rey_{\max} \leftrightarrow \Rey_{\min}$,
-exp.\ dwell & $\tau_{\rm dwell} = 4\,T_{\rm shed}$ \\
+const & $\Rebar$ & --- \\
+sine & $\Rebar + \Ramp\sin\!\left(2\pi\tau/P\right)$ &
+$P = 5\,\Ts$ \\
+ramp & $\Rebar + (\Rey_{\max}-\Rebar)\min\!\left(\tau/\tau_r,\,1\right)$ &
+$\tau_r = 15$ \\
+OU & $d\Rey = -\dfrac{\Rey-\Rebar}{\tau_{\rm OU}}\,d\tau
++ \sqrt{2}\,\sigma\,dW$ &
+$\tau_{\rm OU} = 5\,\Ts$, $\sigma = 0.2\,\Ramp$ \\
+telegraph & $\Rey \in \{\Rey_{\max},\Rey_{\min}\}$,
+$\ \Delta\tau_{\rm switch} \sim \mathrm{Exp}(\tau_d)$ &
+$\tau_d = 4\,\Ts$ \\
 \midrule
-chirp (OOD) & sine with $f$ sweeping $f_0 \to 3 f_0$ & amplitude as sine \\
+sine$(P_1{\to}P_2)$ & $\Rebar + \Ramp\sin\!\big(2\pi\tau\,
+[f_1 + \tfrac{1}{2}(f_2-f_1)\,\tau/H]\big)$ &
+$f_1 = 1/P$, $f_2 = 3/P$ \\
 \bottomrule
 \end{tabular}
+\caption{Inlet-modulation signals: $\Rey(\tau)\in[2200,5600]$ for
+$t>\Tw$, $\Rey\equiv\Rebar$ for $t\le\Tw$; parameters in
+Table~\ref{tab:params}. The frequency-swept sine
+(bottom row, evaluation only) sweeps the period from $P_1=P$ to
+$P_2=P/3$ over the horizon $H$ at unchanged amplitude.}
+\label{tab:modulation}
 \end{table}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{modulation_signals.png}
 \caption{The modulation ensemble: $\Rey(t)$ for the five training signals
-(seeded realizations for OU and telegraph), $T_{\rm wait}$ marked, band
+(seeded realizations for OU and telegraph), $\Tw$ marked, band
 $[2200,5600]$ shaded. The training data are non-stationary by
 construction.}
 \label{fig:modulation}
@@ -494,15 +540,15 @@ five runs (const, sine, ramp, OU, telegraph), the cape six (adding a
 period-halved sine), and the submarine the constant-$\Rey$ run, for twelve
 training runs total. Each run stores DNS snapshots and their filtered
 counterparts at a cadence of $0.27$--$0.45$ time units ($\sim\!0.1
-T_{\rm shed}$).
+\Ts$).
 
 Because the ensemble design separates the axes of variation, OOD evaluation
 is defined per axis, holding the others fixed:
 \begin{itemize}
 \item \emph{Modulation OOD}: signals with temporal structure absent from
-training --- the chirp (frequency sweeping through $3\times$ the trained
-sine rate at identical amplitude, OOD in time structure only) and
-frequency-shifted sines.
+training --- the frequency-swept sine sine$(P_1{\to}P_2)$
+(period sweeping from the trained $P$ to $P/3$ at identical amplitude,
+OOD in time structure only) and period-shifted sines.
 \item \emph{Reynolds OOD}: constant-$\Rey$ runs outside the trained band,
 e.g.\ $\Rey = 6000 > \Rey_{\max} = 5600$ for the submarine.
 \item \emph{Geometry OOD}: bodies never seen in training --- a shortened,
@@ -512,6 +558,16 @@ adjoint-closure literature~\cite{sirignano_deep_2023}. Figure
 \ref{fig:geometries} shows the trained geometries alongside their OOD
 counterparts; this is what geometric generalization is asked to bridge.
 \end{itemize}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{generalisation_protocol.png}
+\caption{Generalization protocol: training conditions per geometry family
+and the corresponding evaluation conditions along the modulation,
+Reynolds-number, and geometry axes. (Rendering placeholder; the final
+version of this figure will be produced separately.)}
+\label{fig:genprotocol}
+\end{figure*}
 
 % Geometry overview panels: placeholders render until the approved PNGs land
 % in figs/ (they are being recovered/regenerated; see figure_record.json).
@@ -577,8 +633,8 @@ follows the same logic as eddy-viscosity-scaled inputs in
 point magnitude.
 
 The operating point itself enters as a conditioning vector, not as extra
-planes: $\zeta = (\Rey - \Rey_{\rm mid})/\Rey_{\rm amp} \in [-1,1]$ and its
-trend $\dot\zeta$, smoothed over one $T_{\rm shed}$ and standardized by its
+planes: $\zeta = (\Rey - \Rebar)/\Ramp \in [-1,1]$ and its
+trend $\dot\zeta$, smoothed over one $\Ts$ and standardized by its
 training-set scale. $(\zeta, \dot\zeta)$ modulate the network through
 feature-wise linear modulation (FiLM): a two-layer conditioner (hidden
 width 16) maps $(\zeta,\dot\zeta)$ to a per-channel affine transform
@@ -627,8 +683,6 @@ none of the obstacle-flow closures above do), and encodes geometry entirely
 through $\sdf^\ast$ on a fixed Cartesian grid.
 
 \begin{table}[t]
-\caption{Closure architecture and training configuration.}
-\label{tab:arch}
 \centering
 \begin{tabular}{ll}
 \toprule
@@ -649,6 +703,8 @@ Split & time-disjoint per run: train $t\in[30,102]$, val $(102,120]$ \\
 Population & valid mask: no body interior, no sponge, no upstream \\
 \bottomrule
 \end{tabular}
+\caption{Closure architecture and training configuration.}
+\label{tab:arch}
 \end{table}
 
 \subsection{Training procedure}
@@ -665,7 +721,7 @@ rate $10^{-3}$ and weight decay $10^{-5}$. The train/validation split is
 $t \in (102, 120]$): every member contributes both splits, and no
 validation frame is temporally adjacent to a training frame --- a random
 per-frame split would leak, since consecutive stored frames are separated
-by only $\sim\!0.1\,T_{\rm shed}$. The loss is computed on the valid-mask
+by only $\sim\!0.1\,\Ts$. The loss is computed on the valid-mask
 population only (no body interior, no sponge strips, no upstream margin);
 the upstream margin is excluded from the loss but the input fields are
 \emph{not} reconstructed or altered there --- the network sees the honest
@@ -675,9 +731,88 @@ physical constants entering the pipeline ($D$, body center, region bounds,
 mask provenance) are certified against the stored filtered mask of each
 run, never inherited from configuration comments.
 
+% =============================================================================
+\section{A-Posteriori Evaluation Under Distribution Shift}
+\label{sec:results_ood}
+% =============================================================================
+% LAYOUT SKELETON (Sanaa 2026-08-11): these figures establish the rendering,
+% layout, and legend conventions; individual plots may be swapped (e.g. the
+% square-prism case replacing the telegraph cylinder) without changing the
+% layout. Legend convention per the evaluation-protocol survey (KPC24/PC21):
+% filtered truth = black filled circles; no-model LES = open circles;
+% Smagorinsky = plus markers; learned closure = colored line. The embedded
+% plots will be restyled to that convention in the final pass.
+
+We evaluate the closure a posteriori in coarse LES rollouts under the
+distribution shifts of Sec.~\ref{sec:data}: the frequency-modulated cylinder
+flow (temporal-forcing shift) and the shortened, thickened cape
+(geometry shift). In each case the learned-closure LES is compared against
+the filtered DNS reference and the no-model and Smagorinsky baselines, all
+started from the same filtered initial condition and advanced over the full
+record.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{oodA_profiles.png}
+\caption{Temporal-forcing shift (cylinder, frequency-modulated inlet):
+time-averaged streamwise-velocity profiles at fixed wake stations,
+learned-closure LES vs.\ filtered DNS and baselines.}
+\label{fig:oodA_profiles}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{oodA_spectra.png}
+\caption{Temporal-forcing shift (cylinder): energy spectra of the LES
+arms against the filtered DNS reference, reported over the resolved band
+in Fourier mode index.}
+\label{fig:oodA_spectra}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{oodA_corr.png}
+\caption{Temporal-forcing shift (cylinder): vorticity correlation between
+each LES arm and the filtered DNS trajectory over the rollout horizon.}
+\label{fig:oodA_corr}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{oodB_cdcl.png}
+\caption{Geometry shift (shortened cape, never seen in training): drag and
+lift coefficient histories of the LES arms against DNS, normalized by the
+instantaneous inlet velocity.}
+\label{fig:oodB_cdcl}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{oodB_profiles.png}
+\caption{Geometry shift (shortened cape): time-averaged
+streamwise-velocity profiles at fixed stations.}
+\label{fig:oodB_profiles}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{oodB_spectra.png}
+\caption{Geometry shift (shortened cape): energy spectra of the LES arms
+against the filtered DNS reference.}
+\label{fig:oodB_spectra}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{oodB_corr.png}
+\caption{Geometry shift (shortened cape): vorticity correlation between
+each LES arm and the filtered DNS trajectory.}
+\label{fig:oodB_corr}
+\end{figure}
+
 % -----------------------------------------------------------------------------
-% (Draft stops here per instruction: results, a-priori/a-posteriori
-% evaluation, uncertainty, and the cross-geometry model follow in Part II.)
+% (Results text to be written once Sanaa selects the final plot set; the
+% uncertainty section and the cross-geometry model follow.)
 % -----------------------------------------------------------------------------
 
 \section*{Acknowledgment}
