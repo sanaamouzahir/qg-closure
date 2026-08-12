@@ -569,22 +569,19 @@ version of this figure will be produced separately.)}
 \label{fig:genprotocol}
 \end{figure*}
 
-% Geometry overview panels: placeholders render until the approved PNGs land
-% in figs/ (they are being recovered/regenerated; see figure_record.json).
-\newcommand{\geompanel}[1]{\IfFileExists{figs/#1}{%
-\includegraphics[width=0.32\textwidth]{#1}}{%
-\fbox{\parbox[c][0.18\textheight][c]{0.29\textwidth}{\centering
-\texttt{\detokenize{#1}}\\ (pending)}}}}
+% Case-setup figure (primary; case_setup.png supersedes the per-geometry
+% geom_* panels and the case_setup_v1--v3 variants -- 2026-08-12 layout).
 \begin{figure*}[t]
 \centering
-\geompanel{geom_fpc.png}\hfill
-\geompanel{geom_cape.png}\hfill
-\geompanel{geom_sub.png}
-\caption{The three flow configurations (columns: cylinder, cape, submarine).
-Per panel: top row, an in-distribution (IND) training condition; bottom row,
-the corresponding out-of-distribution (OOD) condition (modified geometry,
-Reynolds number, or modulation); DNS vorticity snapshots with the
-instantaneous $\Rey(t)$ history.}
+\includegraphics[width=0.92\textwidth]{case_setup.png}
+\caption{Case setup. Top row: cylinder at constant $\Rey=3900$; cape with
+the ramp $\Rey(t)$ modulation; submarine at $\Rey=3900$. Bottom row: square
+prism with the swept-sine $\mathrm{sine}(P_1\!\to\!P_2)$ modulation; the
+shorter, thicker cape at $\Rey=3900$; submarine at $\Rey=6000$. Each cell
+shows a DNS vorticity snapshot ($\omega D/U(t)$, zero-centered scale) at
+$3\,T_s$ past the member's developed-flow time, with that member's
+$\Rey(t)$ history inset (grey band: the $t\le 30$ spin-up; dotted line:
+the drawn snapshot time).}
 \label{fig:geometries}
 \end{figure*}
 

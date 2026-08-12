@@ -3157,3 +3157,46 @@ sha256-verified; ORCD reachable ONLY via the mseas relay socket.
   the F1 trace).
 - `rec_FPSq-chirp.json` carries the full record (`delivery_completion`
   stamp incl. every job id and gate number above).
+
+---
+
+## 2026-08-12 -- GLOBAL PLOT-CONVENTION REVISION (Sanaa, applied in one pass)
+
+Engine commit `4d230ca` (branch `exp/sgs-closure`); regeneration records
+`analysis/final_rollout/rec_regen_<member>.json` per member.  What changed
+on every regenerated canvas -- the NUMBERS did not move, only the drawing:
+
+1. **0-centred colour on every field panel.**  Root cause of the pale-pink
+   backgrounds: matplotlib's stock 256-entry `seismic` LUT has NO exact
+   white bin -- a symmetric [-v, +v] norm lands 0 on the red side, RGB
+   (255,253,253).  Every signed-field imshow in both engines now uses a
+   257-level LUT (centre bin measured (255,255,255)).
+2. **Relabeling** (reader-facing only; internal tokens/keys unchanged):
+   `LES` -> `LES-NM`, `SMAG` -> `LES-SMAG, C_s=0.15`.  C_s is read from
+   each member's OWN smag run meta (`meta_json.smagorinsky.C_s`, verified
+   0.15 on all seven members) and served by `arm_palette.display` -- the
+   L009 single source both engines and the CdCl module consult.
+3. **No star / no superscript-R on any variable label.**  omega*, Pi*,
+   u*, tau^R_ij are drawn plain (omega, Pi, u, tau_ij); complex-conjugation
+   stars in the transfer labels became overlines.  The quantities are
+   unchanged (still CONVENTIONS 3 non-dimensional); scale bars state the
+   expression (omega D/U) instead of decorating the symbol.
+4. **rho boxes.**  A-posteriori 1:1 scatters (B5m) and the a-priori
+   Pi-vs-Pi scatter (A5): rho moved out of the title into a small box
+   inside the axes, top-left.
+5. **Mean profiles: the m_rig population is OFF the picture.**  Full-frame
+   curves, no grey `not-in-m_rig` band, no body/sponge exclusion shading,
+   no `*_pop_fullframe` duplicates.  METRICS UNCHANGED: every recorded
+   core statistic is still computed on m_rig (fr_sets keeps the explicit
+   m_rig calls; CONVENTIONS 2 populations untouched).
+
+Regenerated in place: the three constant members' `05_COMBINED` +
+`06_ABCD_battery` + `favorite_plots` (scope: favourites; their 01/02/
+fieldplots sets deliberately left at the old conventions), the three OOD
+members' full trees, `CdCl_traces` (both views), and the `ieee_oceans26`
+mirrors (constant baselines + the three OOD cases; the telegraph case is
+out of scope and untouched).  Inputs were recovered from the Windows
+recycle bin (the recycled `_pull` + apriori bundles; chi/mask/bundle files
+merged back, byte-identical provenance) -- no cluster recompute.  The ORCD
+relay socket was down all session (cm-orcd deleted on mseas); nothing was
+written to any cluster.

@@ -12,7 +12,8 @@
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\paperpull\\paper_stage.npz",
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\paperpull\\paper_stage_sidecar.json"
   ],
-  "computed": "REDONE 2026-08-12 per Sanaa, 3 panels: (a) raw 2048^2 DNS omega* over the WHOLE domain at t=54.0000 (fine chi>0.5 blanked -- sharp body); (b) stored fDNS product frame (specg dl=1.5, bounded mseas pull of DNS_LES_s8_specg_jac32_dl15.npz frame 199, t=54.0000) over the FULL domain with a body-zoom INSET (the v0 inset style restored: inset_axes [0.52,0.55,0.44,0.44], zoom window x,y in [10.35,14.75], chi contours 0.1/0.5/0.9, indicate_inset_zoom box drawn on the full panel) -- the filter smearing across the interface; (c) the TRAINING PIXELS (title retitled to plain English \"fDNS training pixels\" per Sanaa; construction unchanged: dataset_piff.RunData.valid rebuilt by the identical code path from the pulled coarse chi/chi_sponge + the member DATASET_MANIFEST machine block, strips x>=0.975, y>=0.950 frac; chi_sponge>1e-2; upstream x < x_c - 1.5 D_man) -- pixel count 34136 == the certified CONVENTIONS s2 value 34,136 (m_rig 58433 == 58,433); excluded pixels gray. omega* = omega D/U, D=1.248409, U=2; scale +-1.5; interpolation=gaussian on ALL field panels (standing convention). DNS/fDNS pairing offset 0.0e+00. Saturating fractions: DNS 0.0100, fDNS(m_rig) 0.0132.",
+  "computed": "REDESIGNED 2026-08-12 per Sanaa/teammates (de-emphasize the smearing): 3 panels, ZOOM INSET REMOVED. (a) raw 2048^2 DNS omega at t=54.0000, fine chi>0.5 blanked white + 0.5 contour; (b) stored fDNS frame (specg dl=1.5, t=54.0000) with the OBSTACLE REGION GAUSSIAN-SMOOTHED: sigma=3.0 coarse cells, blended over a 0.90-D collar (weight clip(1-d/0.90D,0,1)^2 on the EDT distance from the chi>0.5 surface), body interior blanked white (no grey); (c) fDNS training pixels, title and construction unchanged (dataset_piff.RunData.valid rebuilt from the pulled coarse chi/chi_sponge + manifest; 34136 px == the certified 34,136; m_rig 58433 == 58,433; excluded gray). Colorbars 0-CENTRED via the 257-level seismic LUT (exact white at 0). No star superscript on any symbol; the scale is labelled by its expression omega D/U (D=1.248409, U=2), range +-1.5. Saturating fractions: DNS 0.0100, fDNS(m_rig) 0.0132.",
+  "display_only_smoothing": "L013 RECORD: the Gaussian-on-obstacle in panel (b) is COSMETIC, DISPLAY-ONLY, applied to THIS figure and nowhere else. It must never enter any quantitative pipeline: every metric, spectrum, training target and mask in the campaign reads the raw stored fields. Parameters (sigma=3.0 cells, collar 0.90 D) exist only in pp_sgs_ieee_figs.fig_smearing.",
   "fallback": null
  },
  "geometries_overview": {
@@ -44,7 +45,7 @@
     "y_c": 12.566370614359172,
     "x_strip_frac": 0.975,
     "y_strip_frac": 0.95,
-    "source": "DATASET_MANIFEST physics + sponge blocks (D=2r, centre=domain centre, strip fracs verbatim)"
+    "source": "DATASET_MANIFEST physics + sponge blocks"
    },
    "FPCape-const": {
     "sponge_top_y": 20.7148765596077,
@@ -59,7 +60,7 @@
     "l_y": 4.0,
     "l_x": 1.0,
     "base_width_measured": 2.7488935718910694,
-    "source": "DNS_FR_params mask block (x_center=0.2, x_scale=1.0, y_scale=4.0) + measured chi>0.5 bbox"
+    "source": "DNS_FR_params mask block + measured chi>0.5 bbox"
    },
    "FPSub-sail_3900": {
     "sponge_top_y": 20.7148765596077,
@@ -74,11 +75,43 @@
     "y_c": 12.566370614359172,
     "hull_len_measured": 10.602875205865551,
     "hull_height_config": 1.2566,
-    "source": "DNS_FR_params mask block (x_nose=0.1, y_center=0.5, hull_height=1.2566) + measured chi>0.5 bbox"
+    "source": "DNS_FR_params mask block + measured chi>0.5 bbox"
+   }
+  },
+  "sponge_overlay": {
+   "rule": "measured chi_sponge>1e-2 support, EXTENDED to the domain top over the y-seam band (Sanaa 2026-08-12, submarine panel)",
+   "verified_against": "each member's own config.yaml / DNS_FR_params.yaml sponge block (seam_width 0.1 on cape/sub, 0.025 on FPC; the seam absorber sits against the y = L_y boundary; the solver profile tapers to zero AT the edge, which is why the 1e-2 support stopped short), read 2026-08-12",
+   "per_member": {
+    "FPC-const": {
+     "measured_rows": [
+      244,
+      255
+     ],
+     "extended_to_top": false,
+     "y_zone_start": 23.954643983622173
+    },
+    "FPCape-const": {
+     "measured_rows": [
+      211,
+      250
+     ],
+     "extended_to_top": true,
+     "rows_added_at_top": 5,
+     "y_zone_start": 20.7148765596077
+    },
+    "FPSub-sail_3900": {
+     "measured_rows": [
+      211,
+      250
+     ],
+     "extended_to_top": true,
+     "rows_added_at_top": 5,
+     "y_zone_start": 20.7148765596077
+    }
    }
   },
   "annotation_note": "DIMENSIONED 2026-08-12 per Sanaa, in the Suresh Babu/Sadam/Lermusiaux 2025 (arXiv 2508.06678) schematic idiom fetched and audited: red double-headed dimension arrows with symbol labels (solid = config/manifest values, L002; dotted = extents measured on the stored product chi>0.5 bbox, stated as such), blue inlet arrow column + \"Inlet\", yellow sponge overlay = MEASURED chi_sponge>1e-2 support with strip fractions labeled. Row 2 (sdf*) untouched. Values: FPC D/x_c/y_c from the member DATASET_MANIFEST physics block; cape/sub from their DNS_FR_params mask blocks (no DATASET_MANIFEST exists for those members) + measured bboxes; per-member numbers in the annotations dict.",
-  "computed": "RESTYLED 2026-08-11 per Sanaa: chi_obs_bar row now BLACK obstacle on WHITE (cmap gray_r, 1=black, colorbar [0,1]) with the 0.5 contour in black; sdf* row unchanged in structure (seismic, [-1,1]); interpolation=gaussian on both rows (standing convention). chi from the bounded mseas re-pull of the stored product chi_obs_bar (the former local chi_obs_coarse.npz was deleted with its delivery folder); sdf* recomputed by the identical dataset code path (dataset_piff.signed_distance, EDT on chi>0.5, dx=L/256; sdf*=clip(sdf,+-2D)/2D, sdf_clip_D=2.0; D from chi, checked vs registry <0.1%%): FPC-const D=1.248409, FPCape-const D=2.647116, FPSub-sail_3900 D=3.919739. Cape column rows [2,250] (CONVENTIONS 15 crop).",
+  "computed": "RESTYLED 2026-08-11 per Sanaa: chi_obs_bar row now BLACK obstacle on WHITE (cmap gray_r, 1=black, colorbar [0,1]) with the 0.5 contour in black; sdf* row unchanged in structure (seismic, [-1,1]); interpolation=gaussian on both rows (standing convention). chi from the bounded mseas re-pull of the stored product chi_obs_bar (the former local chi_obs_coarse.npz was deleted with its delivery folder); sdf* recomputed by the identical dataset code path (dataset_piff.signed_distance, EDT on chi>0.5, dx=L/256; sdf*=clip(sdf,+-2D)/2D, sdf_clip_D=2.0; D from chi, checked vs registry <0.1%%): FPC-const D=1.248409, FPCape-const D=2.647116, FPSub-sail_3900 D=3.919739. Cape column rows [2,250] (CONVENTIONS 15 crop). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white).",
   "fallback": "sdf* is a local recomputation via the identical code path -- the stored SDF_s8_specg_jac32_dl15.npy lives on ORCD only."
  },
  "filter_transfer.png": {
@@ -90,34 +123,13 @@
   "fallback": null
  },
  "case_setup_v1.png": {
-  "inputs": [
-   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\ov\\data",
-   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\FPSq-chirp\\U_of_t.npz",
-   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\pp_overview_geometry.py"
-  ],
-  "computed": "REGENERATED 2026-08-12 (FPSq-chirp cell real; layout unchanged). IND/OOD case-setup grid in the approved INDcase_OOD_case_setup style (3 geometry columns; IND row = trained condition FPC-const / FPCape-const / FPSub-sail_3900; OOD row = FPSq-chirp (square + swept-sine) / FPCape-const_short (short-fat cape) / FPSub-sail_6000). Fields = the approved-overview staged raw 2048^2 DNS frames (ov/data, staged on mseas 2026-08-11 by pp_overview_stage.py), SHORT horizon ~3 T_s, stamps round(t/T_s) in T_s units; omega* = omega D/U(t) with the member's own D/U; scales FPC +-1.5, cape/sub +-15 (approved); cape top sponge y>=20.715 blanked; Re(t) = U(t) D_c / nu_member (pp_overview_geometry code path -- the stored Re column is NOT trusted, sail_6000 nu differs); interpolation=gaussian; row titles verbatim from the approved figures (square+chirp cell: \"IND Re, OOD flow conditions, OOD geometry\"). Layout variants: v1 fields only + per-column colorbars; v2 + bottom Re(t) row (IND/OOD overlaid); v3 + per-cell Re(t) inset. Panel audit: [{\"member\": \"FPC-const\", \"col\": 0, \"t\": 53.46, \"phase\": 2.9975758435373754, \"U\": 2.0, \"vmax\": 1.5, \"sat_frac\": 0.009645502635391066}, {\"member\": \"FPSq-chirp\", \"col\": 0, \"t\": 35.1, \"phase\": 3.0300604320379962, \"U\": 2.6709323208231974, \"vmax\": 1.5, \"sat_frac\": 0.010906570424723344}, {\"member\": \"FPCape-const\", \"col\": 0, \"t\": 63.9, \"phase\": 2.9987349873240308, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.008487696727819556}, {\"member\": \"FPCape-const_short\", \"col\": 0, \"t\": 30.150000000000002, \"phase\": 3.1251554190785504, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.006364263302172707}, {\"member\": \"FPSub-sail_3900\", \"col\": 0, \"t\": 72.9, \"phase\": 2.9894849786039193, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.007620882077184306}, {\"member\": \"FPSub-sail_6000\", \"col\": 0, \"t\": 33.75, \"phase\": 2.98948497860391, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.0073931718024203875}]",
-  "provenance_fpsq": "FPSq-chirp cell now REAL (2026-08-12): DNS job 1852404 completed on mseas; DNS.npy + DNS_FR.npz + DATASET_MANIFEST.md landed (NAN_STATUS clean, geometry certified in the manifest). Frame staged member-bounded by ov/extract_fpsq.py -- the identical code path as the other five ov/data members -- frame j=78, t=35.10 = 3.03 Tbar_shed past the G5 floor (t_floor=23.85, Tbar_shed=3.712797 from the member's own LOCKSTEP_STAGE_OK.json), U(t_panel)=2.6709 from the member's own inlet table, D=mask.side=1.256637, nu=0.00064443; transferred gzip+base64, sha256 verified (805418adee8a3761...b58c9d2). Re(t) curve = the same deployed U_of_t table via the staged decimated copy (u_t/u_U), pp_overview_geometry code path.",
-  "fallback": null
+  "retired": "2026-08-12, superseded by case_setup.png (new primary layout)"
  },
  "case_setup_v2.png": {
-  "inputs": [
-   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\ov\\data",
-   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\FPSq-chirp\\U_of_t.npz",
-   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\pp_overview_geometry.py"
-  ],
-  "computed": "REGENERATED 2026-08-12 (FPSq-chirp cell real; layout unchanged). IND/OOD case-setup grid in the approved INDcase_OOD_case_setup style (3 geometry columns; IND row = trained condition FPC-const / FPCape-const / FPSub-sail_3900; OOD row = FPSq-chirp (square + swept-sine) / FPCape-const_short (short-fat cape) / FPSub-sail_6000). Fields = the approved-overview staged raw 2048^2 DNS frames (ov/data, staged on mseas 2026-08-11 by pp_overview_stage.py), SHORT horizon ~3 T_s, stamps round(t/T_s) in T_s units; omega* = omega D/U(t) with the member's own D/U; scales FPC +-1.5, cape/sub +-15 (approved); cape top sponge y>=20.715 blanked; Re(t) = U(t) D_c / nu_member (pp_overview_geometry code path -- the stored Re column is NOT trusted, sail_6000 nu differs); interpolation=gaussian; row titles verbatim from the approved figures (square+chirp cell: \"IND Re, OOD flow conditions, OOD geometry\"). Layout variants: v1 fields only + per-column colorbars; v2 + bottom Re(t) row (IND/OOD overlaid); v3 + per-cell Re(t) inset. Panel audit: [{\"member\": \"FPC-const\", \"col\": 0, \"t\": 53.46, \"phase\": 2.9975758435373754, \"U\": 2.0, \"vmax\": 1.5, \"sat_frac\": 0.009645502635391066}, {\"member\": \"FPSq-chirp\", \"col\": 0, \"t\": 35.1, \"phase\": 3.0300604320379962, \"U\": 2.6709323208231974, \"vmax\": 1.5, \"sat_frac\": 0.010906570424723344}, {\"member\": \"FPCape-const\", \"col\": 0, \"t\": 63.9, \"phase\": 2.9987349873240308, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.008487696727819556}, {\"member\": \"FPCape-const_short\", \"col\": 0, \"t\": 30.150000000000002, \"phase\": 3.1251554190785504, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.006364263302172707}, {\"member\": \"FPSub-sail_3900\", \"col\": 0, \"t\": 72.9, \"phase\": 2.9894849786039193, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.007620882077184306}, {\"member\": \"FPSub-sail_6000\", \"col\": 0, \"t\": 33.75, \"phase\": 2.98948497860391, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.0073931718024203875}]",
-  "provenance_fpsq": "FPSq-chirp cell now REAL (2026-08-12): DNS job 1852404 completed on mseas; DNS.npy + DNS_FR.npz + DATASET_MANIFEST.md landed (NAN_STATUS clean, geometry certified in the manifest). Frame staged member-bounded by ov/extract_fpsq.py -- the identical code path as the other five ov/data members -- frame j=78, t=35.10 = 3.03 Tbar_shed past the G5 floor (t_floor=23.85, Tbar_shed=3.712797 from the member's own LOCKSTEP_STAGE_OK.json), U(t_panel)=2.6709 from the member's own inlet table, D=mask.side=1.256637, nu=0.00064443; transferred gzip+base64, sha256 verified (805418adee8a3761...b58c9d2). Re(t) curve = the same deployed U_of_t table via the staged decimated copy (u_t/u_U), pp_overview_geometry code path.",
-  "fallback": null
+  "retired": "2026-08-12, superseded by case_setup.png (new primary layout)"
  },
  "case_setup_v3.png": {
-  "inputs": [
-   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\ov\\data",
-   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\FPSq-chirp\\U_of_t.npz",
-   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\pp_overview_geometry.py"
-  ],
-  "computed": "REGENERATED 2026-08-12 (FPSq-chirp cell real; layout unchanged). IND/OOD case-setup grid in the approved INDcase_OOD_case_setup style (3 geometry columns; IND row = trained condition FPC-const / FPCape-const / FPSub-sail_3900; OOD row = FPSq-chirp (square + swept-sine) / FPCape-const_short (short-fat cape) / FPSub-sail_6000). Fields = the approved-overview staged raw 2048^2 DNS frames (ov/data, staged on mseas 2026-08-11 by pp_overview_stage.py), SHORT horizon ~3 T_s, stamps round(t/T_s) in T_s units; omega* = omega D/U(t) with the member's own D/U; scales FPC +-1.5, cape/sub +-15 (approved); cape top sponge y>=20.715 blanked; Re(t) = U(t) D_c / nu_member (pp_overview_geometry code path -- the stored Re column is NOT trusted, sail_6000 nu differs); interpolation=gaussian; row titles verbatim from the approved figures (square+chirp cell: \"IND Re, OOD flow conditions, OOD geometry\"). Layout variants: v1 fields only + per-column colorbars; v2 + bottom Re(t) row (IND/OOD overlaid); v3 + per-cell Re(t) inset. Panel audit: [{\"member\": \"FPC-const\", \"col\": 0, \"t\": 53.46, \"phase\": 2.9975758435373754, \"U\": 2.0, \"vmax\": 1.5, \"sat_frac\": 0.009645502635391066}, {\"member\": \"FPSq-chirp\", \"col\": 0, \"t\": 35.1, \"phase\": 3.0300604320379962, \"U\": 2.6709323208231974, \"vmax\": 1.5, \"sat_frac\": 0.010906570424723344}, {\"member\": \"FPCape-const\", \"col\": 0, \"t\": 63.9, \"phase\": 2.9987349873240308, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.008487696727819556}, {\"member\": \"FPCape-const_short\", \"col\": 0, \"t\": 30.150000000000002, \"phase\": 3.1251554190785504, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.006364263302172707}, {\"member\": \"FPSub-sail_3900\", \"col\": 0, \"t\": 72.9, \"phase\": 2.9894849786039193, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.007620882077184306}, {\"member\": \"FPSub-sail_6000\", \"col\": 0, \"t\": 33.75, \"phase\": 2.98948497860391, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.0073931718024203875}]",
-  "provenance_fpsq": "FPSq-chirp cell now REAL (2026-08-12): DNS job 1852404 completed on mseas; DNS.npy + DNS_FR.npz + DATASET_MANIFEST.md landed (NAN_STATUS clean, geometry certified in the manifest). Frame staged member-bounded by ov/extract_fpsq.py -- the identical code path as the other five ov/data members -- frame j=78, t=35.10 = 3.03 Tbar_shed past the G5 floor (t_floor=23.85, Tbar_shed=3.712797 from the member's own LOCKSTEP_STAGE_OK.json), U(t_panel)=2.6709 from the member's own inlet table, D=mask.side=1.256637, nu=0.00064443; transferred gzip+base64, sha256 verified (805418adee8a3761...b58c9d2). Re(t) curve = the same deployed U_of_t table via the staged decimated copy (u_t/u_U), pp_overview_geometry code path.",
-  "fallback": null
+  "retired": "2026-08-12, superseded by case_setup.png (new primary layout)"
  },
  "oodC_profiles.png": {
   "inputs": [
@@ -150,6 +162,16 @@
     "2.02": 0.00114325879844146
    }
   },
+  "fallback": null
+ },
+ "case_setup.png": {
+  "inputs": [
+   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\ov\\data",
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\pp_overview_geometry.py",
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\pp_sgs_ieee_figs.py"
+  ],
+  "computed": "NEW PRIMARY case-setup figure, Sanaa 2026-08-12 layout: row 1 = FPC-const (cylinder Re 3900) / FPCape-ramp (cape, ramp Re(t)) / FPSub-sail_3900; row 2 = FPSq-chirp (square, sine(P1->P2)) / FPCape-const_short (short-fat cape) / FPSub-sail_6000.  Fields = staged raw 2048^2 DNS frames at ~3 T_s past each member's own t_floor (ov/data; the FPCape-ramp cell staged 2026-08-12 from its own DNS.npy frame j=82, t=36.90, phase 2.999, via a bounded byte-range read; t_floor 18.0 / T_shed 6.302658 verbatim from its NR_ref_none meta.json); omega D/U(t) with each member's own D and U(t); cape cells crop the top sponge zone (y>=20.715). Colorbars 0-CENTRED (257-level seismic, exact white at 0), per column (columns are geometry families: +-1.5 / +-15 / +-15). Per-cell Re(t) inset with the y-range padded (curve in the lower ~72%) and the tag corner chosen per cell so the box never overlaps the curve; inset placement audit in panel entries. NO star superscripts. Panel audit: [{\"member\": \"FPC-const\", \"t\": 53.46, \"phase\": 2.9975758435373754, \"U\": 2.0, \"vmax\": 1.5, \"sat_frac\": 0.009645502635391066, \"inset_ylim\": [3779.995535390711, 4111.1955353907115], \"inset_tag_corner\": \"right\"}, {\"member\": \"FPCape-ramp\", \"t\": 36.9, \"phase\": 2.9987349873240308, \"U\": 2.401025641025641, \"vmax\": 15.0, \"sat_frac\": 0.00837397784557385, \"inset_ylim\": [3779.995535390711, 6457.192849756509], \"inset_tag_corner\": \"left\"}, {\"member\": \"FPSub-sail_3900\", \"t\": 72.9, \"phase\": 2.9894849786039193, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.007620882077184306, \"inset_ylim\": [3779.995535390711, 4111.1955353907115], \"inset_tag_corner\": \"right\"}, {\"member\": \"FPSq-chirp\", \"t\": 35.1, \"phase\": 3.0300604320379962, \"U\": 2.6709323208231974, \"vmax\": 1.5, \"sat_frac\": 0.010906570424723344, \"inset_ylim\": [2029.9980200320333, 7191.191804005646], \"inset_tag_corner\": \"left\"}, {\"member\": \"FPCape-const_short\", \"t\": 30.150000000000002, \"phase\": 3.1251554190785504, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.006364263302172707, \"inset_ylim\": [3779.995535390711, 4111.1955353907115], \"inset_tag_corner\": \"right\"}, {\"member\": \"FPSub-sail_6000\", \"t\": 33.75, \"phase\": 2.98948497860391, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.0073931718024203875, \"inset_ylim\": [5880.176960540751, 6211.376960540751], \"inset_tag_corner\": \"right\"}]",
+  "supersedes": "case_setup_v1/v2/v3.png (retired 2026-08-12)",
   "fallback": null
  }
 }
