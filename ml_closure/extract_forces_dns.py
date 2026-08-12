@@ -120,6 +120,12 @@ def main():
     ap.add_argument('--member', required=True)
     ap.add_argument('--product', default='DNS_LES_s8_specg_jac32_dl15.npz')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--ref-D', type=float, default=None,
+                    help='coefficient reference-length override (square '
+                         'prism: the manifest side). Default keeps the '
+                         'chi-derived equivalent D byte-identically.')
+    ap.add_argument('--ref-D-source', default='',
+                    help='provenance of --ref-D, recorded in the json')
     ap.add_argument('--t-shed', type=float, default=None,
                     help='the ruled T_shed of this member. DEFAULT is '
                          'D/(0.21 U(t_0)), which is only the ruled value on '
@@ -188,7 +194,11 @@ def main():
     zp = np.load(member / a.product)
     chi_c = np.squeeze(np.asarray(zp['chi_obs_bar'], np.float64))
     chi_sp = np.squeeze(np.asarray(zp['chi_sponge_bar'], np.float64))
-    valid, xc, D = valid_mask_from_chi(chi_c, chi_sp, L)
+    valid, xc, D_chi = valid_mask_from_chi(chi_c, chi_sp, L)
+    # coefficient reference length: chi circle-equivalent by default; a
+    # non-circular body passes its manifest-certified frontal length
+    # (square prism: mask.side) -- SAME override on every extractor (L009).
+    D = float(a.ref_D) if a.ref_D else D_chi
     t_prod = np.asarray(zp['times'], np.float64)
 
     t_tab, U_tab = load_inlet_table(member)
@@ -204,8 +214,12 @@ def main():
     eta = eta_cfg
 
     rec['geometry'] = dict(L=L, Nf=int(Nf), dA_fine=dA_f,
-                           D_ruled_coarse_chi=D, D_fine_chi=D_fine,
-                           D_fine_over_D_ruled=D_fine / D, xc=xc,
+                           D_ruled_coarse_chi=D_chi, D_reference=D,
+                           ref_D_override=(None if not a.ref_D
+                                           else float(a.ref_D)),
+                           ref_D_source=(a.ref_D_source or None),
+                           D_fine_chi=D_fine,
+                           D_fine_over_D_ruled=D_fine / D_chi, xc=xc,
                            T_shed=T_shed,
                            chi_fine_body_px=int((chi_f > 0.5).sum()),
                            chi_fine_support_px=int((chi_f > 0.0).sum()),

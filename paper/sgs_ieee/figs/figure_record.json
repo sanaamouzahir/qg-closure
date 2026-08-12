@@ -123,8 +123,33 @@
   "inputs": [
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\final7"
   ],
-  "computed": "NEW 2026-08-12: geometry+flow OOD (FPSq-chirp square prism) a-posteriori mean-wake profiles under the cylinder family row, stations x/D = 1.06/1.54/2.02 (family ruling). Row 1 FPC-const: fDNS (48-frame stored-product leg of 05_coarse_houli), LES, SMAG (n=48), LES-CNN (07_subgrid_plus_brinkman, the ORCD lockstep arm re-scored against the stored fDNS, n=55 -- the same bundle pp_abcd maps to the nn slot; 04_nn_houli rejected by the L003 check against the delivered B2 render). Row 2 FPSq-chirp: fDNS + LES (sq_none_houli) + SMAG (sq_smag_houli), n=156 dumps over t=[23.85,116.35] (25 Tbar_shed), reduced on mseas by fpsq_final7.py (pull_final7_mseas code path; completeness gate status.json completed+PASS asserted, L025). Nondim: FPC dimensional/U0=2; FPSq *_star accumulators (per-frame U, CONVENTIONS 3/pp_abcd star path) -- never a mean-U rescale. Bundles store SUMS; divided once here (pp_abcd THE DIVISOR rule). Rotational legs verified (full-column means ~1e-11); free stream re-added exactly once. Geometry: FPC = pp_abcd.GEOM; FPSq D=1.4229738718645, xc=yc=12.566370614359172 from the arm meta.json (rig valid_mask_from_chi). Population: member valid mask, invalid pixels NaN (L001). Consistency (L003): fDNS free-stream edges [{\"1.06\": {\"n\": 48, \"ix\": 141, \"edge\": 1.034250057923297, \"umin\": 0.21487943424532807}, \"1.54\": {\"n\": 48, \"ix\": 147, \"edge\": 1.034827802175035, \"umin\": 0.5081142101747294}, \"2.02\": {\"n\": 48, \"ix\": 154, \"edge\": 1.0350838331505656, \"umin\": 0.5983626852200057}}, {\"1.06\": {\"n\": 156, \"ix\": 143, \"edge\": 1.0698264185624708, \"umin\": 0.005063782574314057}, \"1.54\": {\"n\": 156, \"ix\": 150, \"edge\": 1.0712770870260158, \"umin\": 0.07682469079671961}, \"2.02\": {\"n\": 156, \"ix\": 157, \"edge\": 1.0720531526733357, \"umin\": 0.2259791418620899}}]. Legend: fDNS black bullets, no-model open circles, SMAG plus markers, closure colored line (evaluation-protocol convention).",
-  "pending": "LES-CNN square leg: ORCD lockstep twin Slurm 20289456 still RUNNING at build time (~2:55 h left, checked via the mseas relay). Add the closure curve from its stats/product reduction when it lands; layout and legend already reserve its style.",
+  "computed": "COMPLETED 2026-08-12 (LES-CNN square leg added; was pending): geometry+flow OOD (FPSq-chirp square prism) a-posteriori mean-wake profiles under the cylinder family row, stations x/D = 1.06/1.54/2.02 (family ruling). Row 1 FPC-const: fDNS (48-frame stored-product leg of 05_coarse_houli), LES, SMAG (n=48), LES-CNN (07_subgrid_plus_brinkman, the ORCD lockstep arm re-scored against the stored fDNS, n=55 -- the same bundle pp_abcd maps to the nn slot; 04_nn_houli rejected by the L003 check against the delivered B2 render). Row 2 FPSq-chirp: fDNS + LES (sq_none_houli) + SMAG (sq_smag_houli), n=156 dumps over t=[23.85,116.35] (25 Tbar_shed), reduced on mseas by fpsq_final7.py (pull_final7_mseas code path; completeness gate status.json completed+PASS asserted, L025). Nondim: FPC dimensional/U0=2; FPSq *_star accumulators (per-frame U, CONVENTIONS 3/pp_abcd star path) -- never a mean-U rescale. Bundles store SUMS; divided once here (pp_abcd THE DIVISOR rule). Rotational legs verified (full-column means ~1e-11); free stream re-added exactly once. Geometry: FPC = pp_abcd.GEOM; FPSq D=1.4229738718645, xc=yc=12.566370614359172 from the arm meta.json (rig valid_mask_from_chi). Population: member valid mask, invalid pixels NaN (L001). Consistency (L003): fDNS free-stream edges [{\"1.06\": {\"n\": 48, \"ix\": 141, \"edge\": 1.034250057923297, \"umin\": 0.21487943424532807}, \"1.54\": {\"n\": 48, \"ix\": 147, \"edge\": 1.034827802175035, \"umin\": 0.5081142101747294}, \"2.02\": {\"n\": 48, \"ix\": 154, \"edge\": 1.0350838331505656, \"umin\": 0.5983626852200057}}, {\"1.06\": {\"n\": 156, \"ix\": 143, \"edge\": 1.0698264185624708, \"umin\": 0.005063782574314057}, \"1.54\": {\"n\": 156, \"ix\": 150, \"edge\": 1.0712770870260158, \"umin\": 0.07682469079671961}, \"2.02\": {\"n\": 156, \"ix\": 157, \"edge\": 1.0720531526733357, \"umin\": 0.2259791418620899}}]. Legend: fDNS black bullets, no-model open circles, SMAG plus markers, closure colored line (evaluation-protocol convention). Square LES-CNN leg = sq07_subgrid_plus_brinkman (arm leg, *_star path, n=156): the ORCD lockstep twin Slurm 20289456 (NR_SGSBRINK_25P, sacct COMPLETED 0:0, meta complete=true), reduced on ORCD against the stored fDNS by pull_fdns_final7.py (Slurm 20308213, the same code path as the FPC LES-CNN bundle -- L009) and gated by pull_sq07_verify.py (nonfinite=0, window/sha/pairing asserts). Cross-reducer truth check (L003): closure-bundle fDNS vs drawn fDNS max|du*| at the stations = {\"1.06\": 0.011656267960124977, \"1.54\": 0.0032183267023614404, \"2.02\": 0.00114325879844146} (sampling-level; frame sets differ).",
+  "provenance_lescnn_sq": {
+   "slurm_twin": "20289456",
+   "run_dir": "/home/sanaamz/qg-data/SGS_closure_ensemble_noreflection/FPSq-chirp/NR_SGSBRINK_25P",
+   "product": "DNS_LES_s8_specg_jac32_dl15.npz",
+   "product_sha256": "ae7603f3bfa1ca9dff700e1a2c1abf52c1fd59801e8c44312f06ea317427ae8b",
+   "n_stats": 156,
+   "window": [
+    24.475,
+    116.66987499999999
+   ],
+   "T_shed": 3.712797236995479,
+   "t_start": 23.85,
+   "D": 1.4229738718645,
+   "n_m_rig": 58395,
+   "pairing_offset_max": 0.22500000000000142,
+   "U_min": 1.1283802489969303,
+   "U_max": 2.871788582855359,
+   "meta_complete": true,
+   "steps_done": 742559,
+   "t_reached": 116.66987499999999,
+   "truth_vs_drawn_fdns_max": {
+    "1.06": 0.011656267960124977,
+    "1.54": 0.0032183267023614404,
+    "2.02": 0.00114325879844146
+   }
+  },
   "fallback": null
  }
 }

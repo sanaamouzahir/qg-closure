@@ -406,6 +406,19 @@ def main():
                          'in-loop force recorder, ~100x denser. DIMENSIONAL '
                          'Fx/Fy only; its Cd_inst is never read.')
     ap.add_argument('--t-shed', type=float, default=None)
+    ap.add_argument('--ref-D', type=float, default=None,
+                    help='drag/lift REFERENCE LENGTH override.  Default '
+                         '(None) keeps the chi-derived circle-equivalent D '
+                         'byte-identically for every delivered member.  For '
+                         'a non-circular body the coefficient normalisation '
+                         'is the FRONTAL length the manifest certifies '
+                         '(square prism: mask.side), not the equivalent '
+                         'diameter -- pass it here WITH --ref-D-source.  '
+                         'Applied to C_D/C_L on EVERY leg alike (ratios '
+                         'between legs are unchanged by construction).')
+    ap.add_argument('--ref-D-source', default='',
+                    help='provenance of --ref-D (e.g. the manifest line), '
+                         'recorded in the output json')
     ap.add_argument('--out', required=True)
     a = ap.parse_args()
 
@@ -417,24 +430,31 @@ def main():
     chi_sp = np.squeeze(np.asarray(z['chi_sponge_bar'], np.float64))
     from omegaconf import OmegaConf
     L = float(OmegaConf.load(member / 'config.yaml').qg.grid.Lx)
-    _valid, xc, D = valid_mask_from_chi(chi, chi_sp, L)
+    _valid, xc, D_chi = valid_mask_from_chi(chi, chi_sp, L)
+    D = float(a.ref_D) if a.ref_D else D_chi
     dA = (L / chi.shape[-1]) ** 2      # cell area, for the fields-free gate
     t_tab, U_tab = load_inlet_table(member)
 
     def U_of(tt):
         return float(np.interp(float(tt), t_tab, U_tab))
 
-    rec = {'member': member.name, 'D': D, 'xc': xc, 'L': L,
+    rec = {'member': member.name, 'D': D, 'D_chi_equivalent': D_chi,
+           'ref_D_override': (None if not a.ref_D else float(a.ref_D)),
+           'ref_D_source': a.ref_D_source or None,
+           'xc': xc, 'L': L,
            'T_shed': a.t_shed,
            'ruling_2026_08_10': (
                'EACH ARM USES ITS OWN BRINKMAN. Reference legs are DNS '
                '(fine grid, fine chi, fine eta) and the coarse Hou-Li arm. '
                'NO ratio is formed against the filtered truth body '
                'integral and none is recorded.'),
-           'normalisation': ('C = 2F/(rho U(t)^2 D), rho=1, D from the '
-                             'coarse chi_obs (same on every leg), U(t) '
-                             'INSTANTANEOUS from the member inlet table on '
-                             'every leg'),
+           'normalisation': ('C = 2F/(rho U(t)^2 D), rho=1, D = the '
+                             'REFERENCE LENGTH stated in this record (the '
+                             'coarse-chi circle-equivalent unless '
+                             'ref_D_override is set, e.g. the manifest side '
+                             'for a square prism), the SAME scalar on every '
+                             'leg; U(t) INSTANTANEOUS from the member inlet '
+                             'table on every leg'),
            'legs': {}, 'reproduction': {}}
     data = {}
     eta_coarse = None
@@ -447,7 +467,19 @@ def main():
         for k, v in leg.items():
             data[f'{tok}_{k}'] = v
         rec['legs'][tok] = lrec
-        if orig:
+        if orig and (Path(orig).resolve() == Path(dense).resolve()):
+            # ONE run wrote both the dense accumulator and the field dumps
+            # (the FPSq arms): a field-vs-field diff of a file against
+            # itself is vacuous, so the meaningful gate is the accumulated
+            # quantity against the body integral recomputed from the same
+            # run's stored fields -- the stronger statement anyway.
+            r = accumulator_vs_original_fields(
+                orig, Path(dense) / 'forces.csv', chi, dA)
+            r['note'] = ('dense accumulator and field dumps come from the '
+                         'SAME run dir; the fields-free gate is the only '
+                         'non-vacuous reproduction check')
+            rec['reproduction'][tok] = r
+        elif orig:
             r = reproduction_check(orig, dense)
             if not r.get('checked'):
                 # the dense arm ran on the other host and its fields were

@@ -107,6 +107,14 @@ MEMBERS = {
                            2.6609876581600522),
     'FPSub-sail_6000': (9.332711219385121, 5.8500000000000005, 1.25e-4,
                         3.9197387121417395),
+    # FPSq-chirp (square prism, swept-sine inflow; registered 2026-08-12
+    # for the ORCD lockstep twin Slurm 20289456, run NR_SGSBRINK_25P).
+    # T_shed = nr_common.mean_shed_period over [23.85, 119.7], the value
+    # in the member's LOCKSTEP_STAGE_OK.json; the run's own meta carries
+    # 3.7127972369954807 (2.6e-15 relative, inside the 1e-8 assert).
+    # t_start = the G5 developed-flow floor.  D = the stage stamp's
+    # geometry.D, itself the rig chi_obs formula this script re-derives.
+    'FPSq-chirp': (3.712797236995479, 23.85, 1.25e-4, 1.4229738718645),
 }
 D_TOL = 1e-3
 
@@ -139,6 +147,10 @@ RUNS = [
      'NR_SGSBRINK_33P', 'sgs_brink', None, False),
     ('sub6_07_subgrid_plus_brinkman', 'FPSub-sail_6000',
      'NR_SGSBRINK_32P', 'sgs_brink', None, False),
+    # FPSq-chirp ORCD lockstep twin (completed 2026-08-12, sacct 0:0,
+    # meta complete=true steps_done=742559 t_reached=116.66987).
+    ('sq07_subgrid_plus_brinkman', 'FPSq-chirp', 'NR_SGSBRINK_25P',
+     'sgs_brink', 20289456, False),
 ]
 
 MOMENT = ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv')

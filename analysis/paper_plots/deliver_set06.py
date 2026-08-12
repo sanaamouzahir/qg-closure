@@ -38,7 +38,8 @@ KEY = {'FPC-const': 'FPC', 'FPCape-const': 'FPCape',
        # Final_rollout_constant_results_OOD_cases (--root)
        'FPC-telS-A': 'FPC-telS-A',
        'FPCape-const_short': 'FPCape-const_short',
-       'FPSub-sail_6000': 'FPSub-sail_6000'}
+       'FPSub-sail_6000': 'FPSub-sail_6000',
+       'FPSq-chirp': 'FPSq-chirp'}
 # written by pp_c2c4 straight into the delivery folder, never synced
 C2C4 = ('C2_probe_timeseries.png', 'C4_forces.png', 'C4_forces_DNS.png',
         'C4_forces_fDNS.png', 'B8_sgs_transfer_budget_consistency.png',

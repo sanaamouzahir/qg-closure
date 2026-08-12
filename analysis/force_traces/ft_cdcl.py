@@ -127,7 +127,8 @@ DNS_OVERRIDE = {'ls': '-', 'lw': 2.4}
 PCT_LO, PCT_HI = 0.1, 99.9
 
 MEMBERS = ('FPC-const', 'FPCape-const', 'FPSub-sail_3900',
-           'FPC-telS-A', 'FPCape-const_short', 'FPSub-sail_6000')
+           'FPC-telS-A', 'FPCape-const_short', 'FPSub-sail_6000',
+           'FPSq-chirp')
 
 
 def load(member, stage):

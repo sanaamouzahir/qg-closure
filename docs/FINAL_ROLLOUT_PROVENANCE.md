@@ -3015,3 +3015,135 @@ mask == stored rig mask == m_rig, all 47,346 px).  CONSEQUENCE: a
 REBUILD of any OTHER member's sets now requires restoring the recycled
 folder (it still sits in the bin) or re-pulling that member; the
 delivered PNGs themselves are all intact.
+
+# O-round — FPSq-chirp (OOD square prism, sine(P1->P2) swept inlet), 2026-08-12
+
+Delivery of the third OOD member — the first that is OOD on BOTH axes at
+once: a NEW GEOMETRY (axis-aligned square prism, side = the charter
+cylinder D, domain centre) under a NEW MODULATION (swept sine, Re(t)
+2200..5600, U(t) 1.1282..2.8718).  Delivered the day its ORCD lockstep
+twin left the queue.
+
+## O0 — completion verification (L025/L018/L016)
+
+- ORCD lockstep twin, Slurm **20289456** (`NR_SGSBRINK_25P`): sacct
+  COMPLETED 0:0, elapsed 4:37:32, end 2026-08-12T15:38:05.  `meta.json`:
+  `complete = true`, steps_done **742,559** (= the stage estimate
+  exactly), t_reached 116.669875 = t_start 23.85 + 742,559 x 1.25e-4;
+  horizon 25 T̄_shed.  T̄_shed = **3.712797236995479** (MEAN of
+  D/(0.21 U(t)) over [23.85, 119.7], nr_common.mean_shed_period) is
+  byte-identical in the twin's and both reference arms' meta — all three
+  arms share the G5 developed-flow window (LOCKSTEP_STAGE_OK.json).
+- Twin tracking err_rel (arm vs live fine twin, max-norm at stats
+  cadence): median **0.01772**, max 0.10714 (the max is a transient dip;
+  the progress-record rho never drops below 0.9882).
+- Nonfinite scan (scan_nans.py deployed to ORCD, sha-verified): **0**
+  across snapshots/probes/joint_hist/band_error npz and
+  forces/progress/brink_split csv.  `stats.npz` carries exactly the two
+  benign first-sample NaN (`arm_identity_residual[0]` /
+  `truth_identity_residual[0]`) that the DELIVERED cape and sub6 runs
+  carry — the same signature, nothing new.
+- Coarse arms (mseas SGE 1852813 oodLES → `NR_ref_none_houli_25p`,
+  1852814 oodSMAG → `NR_ref_smag_cs0.15_houli_25p`): exit 0, 742,559
+  steps, 156 dumps each, DENSE forces (every 500 steps = 59.4
+  samples/T̄_shed), stamp gate PASS.
+
+## O1 — a concurrency handshake, not an incident
+
+Minutes after the twin completed, the PAPER session (oodC_profiles
+figure) registered the member in `pull_fdns_final7.py` and ran the
+lockstep pull on ORCD (Slurm 20308318, its own gate `pull_sq07_verify`:
+nonfinite 0, n_stats 156, 25.0 periods, pairing offset 0.225 = tol,
+product sha == stage stamp).  Its tag is `sq07_subgrid_plus_brinkman`,
+i.e. member prefix **`sq`** (no underscore).  This delivery ADOPTED that
+namespace (`sq01`/`sq05`/`sq07`, `prefix='sq'` in every registry) and
+REUSED the verified bundle rather than duplicating the pull — one bundle
+namespace, no second copy under a second name.
+
+## O2 — pulls (mseas SGE 1853140/1853146/1853147, ORCD Slurm 20308976)
+
+The sub6 job-script pattern with sq constants; every cross-host hop
+sha256-verified; ORCD reachable ONLY via the mseas relay socket.
+- sq01/sq05 reference bundles: n=156 dumps, `*_star` accumulators ACTIVE
+  (U ratio 2.5451 inside the window; arm-clock vs truth-clock U differ on
+  135/156 frames, max |dU| 0.183 — each leg normalised on its own clock,
+  the telS-A convention).
+- sq07 lockstep bundle: reused from O1 (n=156 paired frames, max offset
+  0.225 t.u. = 0.061 T̄).
+- Force stages: DNS leg validated against the fine solver's own in-loop
+  recorder (corr(Fx)=corr(Fy)=1.0000 at offset 0, <C_D> 1.9855 field vs
+  1.9828 in-loop); cdcl reproduction gates PASS on both coarse arms
+  (accumulator vs the SAME run's stored fields — the two FPSq arms wrote
+  dense forces and field dumps in one run, so the fields-free gate is the
+  non-vacuous one; max rel 1.29e-4 / 5.56e-5 vs the 1e-3 calibrated
+  gate).
+- ORCD leg: masks (m_rig **58,395** / m_train **34,098** px,
+  upstream_diff 23,424, train x/D in [-1.311, 8.348]), a-priori bundle,
+  pi co-spectra (Parseval T_Z 1.94e-16 / T_E 1.02e-15), probe_arm.
+
+## O3 — the two sq-specific rulings, both recorded in the artifacts
+
+- **Drag reference length = the SIDE.**  `C_D = 2F/(rho U(t)^2 D)` with
+  D = **1.256637061435918**, the manifest-certified `mask.side` (the
+  charter cylinder D) — the frontal length of a square is its side, not
+  the chi circle-equivalent (1.4229738718645, which REMAINS the
+  CONVENTIONS-3 starring/station/T̄_shed scale everywhere else).  Applied
+  via the new `--ref-D/--ref-D-source` on ALL THREE force extractors
+  alike (L009), recorded with provenance in every output json; default
+  (no flag) is byte-identical to the old behaviour for every delivered
+  member.  Leg-to-leg Cd ratios are unaffected by construction.
+- **Family checkpoint = nr_fpc_v4** for m_train and the a-priori bundle:
+  the square prism occupies the FPC slot (domain centre, charter-D
+  scale, same modulation coordinate zeta).  This is the family rule's
+  EXTRAPOLATION to a new geometry — no conf lists this member —
+  **FLAGGED FOR SANAA'S RATIFICATION** in `pull_fdns_masks.py` and the
+  delivery record.
+- (Set-06 corollary) the 3a omega* colour family `FPSq` was registered in
+  `ml_closure/metrics.py`: short 3.0 / long 2.0, MEASURED per-horizon on
+  the member's own stored fDNS over m_rig (fr_core ladder; the FPC 2:1
+  rescale is NOT used — long < short is real on a chirp member because
+  the ruled long frame falls at a high-U phase), status provisional.
+
+## O4 — what shipped
+
+- `Final_rollout_constant_results_OOD_cases/FPSq-chirp/`: sets
+  01/02/04/05 (125 PNG) + fieldplots (90) + `06_ABCD_battery` (**32 PNG,
+  IND parity**, B8 truth-side, C2/C4 from pp_c2c4, B9 on the new 3a
+  family) + `favorite_plots` (**12/12**).  **259 PNG total, zero
+  non-PNG.**  Gap: set 03 (no fine column staging — permanent, recorded).
+  01_SMAG `transfer_TZ_3Tshed` DRAWN (m_train, net -0.407); the
+  04_LES-CNN transfer WITHHELD by the CONVENTIONS 9 rms gate
+  (pi_rms_ratio 145.8 vs 100) — the same verdict as cape/sub, a property
+  of the sgs_brink recorder, not of the member.
+- Geometry (all chi-derived at configure): xc = yc = 12.566370614359172
+  (= domain centre, err 0 at the printed digits), D 1.4229738718645,
+  body 165 coarse px; no wall band, no wrap strip.  CONVENTIONS 3a ~1%
+  vlim MEASURED on the member's own stored fDNS: short pick 3
+  (0.867% saturating), long pick 2 (sets also carry the +/-3 anchor).
+- `CdCl_traces/` F1-F4 rebuilt BOTH views, all SEVEN members.
+- **Cd/Cl (L027/L028)**, common settled window [27.625, 116.663] =
+  23.98 T̄_shed, 1-T̄ block jackknife SE:  `Cd_mean/DNS` =
+  **LES-CNN 1.018 +/- 0.108**, LES 1.759 +/- 0.110, SMAG 1.567 +/- 0.117.
+  Leg means: DNS 1.904, LES-CNN 1.938, SMAG 2.985, LES 3.349;  Cl_mean
+  DNS -0.026 / LES-CNN -0.070 / LES -0.047 / SMAG -0.151.  The jackknife
+  SEs are ~11% — the chirp sweeps U^2 by a factor 6.5 inside every
+  block, so block-to-block variance is intrinsically larger than on the
+  constant-inflow members (2.3-6.2%); the ratios are not meaningful past
+  the FIRST decimal here.
+- **A-priori (nr_fpc_v4, --run-dir OOD, 40 held-out val frames
+  t=[102.15, 119.70], population m_train 34,098 px)**: rho_all
+  **0.9153** (regions 0.9143/0.9438/0.9696), corr_median 0.9046,
+  amplitude_ratio_median 0.9896, rel_median 0.4454, per-frame corr in
+  [0.826, 0.934].  Both OOD axes at once and the family model still
+  correlates at 0.92 — below sub6's 0.9532 (body in-distribution) and
+  the fat cape's 0.9342 (family geometry), exactly the ordering the
+  protocol predicts.
+- **rho(t) (arm vs stored fDNS, progress records)**: LES-CNN NEVER
+  decorrelates — rho min 0.9882 / median 0.9999 over the full 25-T̄
+  horizon (rel median 1.6%).  The baselines lose rho = 0.5 within
+  0.48 T̄ (LES) / 0.61 T̄ (SMAG) and sit at 0.11/0.21 by 3 T̄.
+- ieee mirror `ieee_oceans26/FpSq/OOD_case_square_chirp/` (13 PNG, the
+  FpSub OOD layout: favourites + `priori/` + `posteriori/drag_lift/` =
+  the F1 trace).
+- `rec_FPSq-chirp.json` carries the full record (`delivery_completion`
+  stamp incl. every job id and gate number above).

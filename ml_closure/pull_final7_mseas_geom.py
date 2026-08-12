@@ -108,6 +108,17 @@ MEMBERS = {
     'FPCape-const_short': (6.3356849003810565, 2.6609876581600522, 10.35),
     'FPSub-sail_6000': (9.332711219385121, 3.9197387121417395,
                         5.8500000000000005),
+    # FPSq-chirp (square prism, sine(P1->P2) swept modulation), registered
+    # 2026-08-12 the day its arms landed.  T_shed = MEAN of D/(0.21 U(t))
+    # over [t_start, record end] (nr_common.mean_shed_period -- the
+    # modulated-member convention, same as FPC-telS-A; the reference
+    # arms' and the ORCD lockstep's meta carry the identical value).
+    # D = the rig circle-equivalent from the member's own coarse chi_obs
+    # (valid_mask_from_chi) -- NOT the manifest side 1.2566: this D is the
+    # CONVENTIONS 3 starring/station scale, and the arms' own meta carry
+    # it.  t_start = the shared G5 developed-flow floor 23.85
+    # (LOCKSTEP_STAGE_OK.json, all three arms).
+    'FPSq-chirp': (3.712797236995479, 1.4229738718645, 23.85),
 }
 
 # (case tag, member, run dir)
@@ -130,6 +141,13 @@ RUNS = [
      'NR_ref_smag_cs0.15_houli_32p'),
     ('sub6_05_coarse_houli', 'FPSub-sail_6000',
      'NR_ref_none_houli_32p'),
+    # FPSq-chirp reference arms (mseas SGE 1852813/1852814, exit 0,
+    # 742,559 steps, 156 dumps each, gate=PASS).  Tag prefix 'sq' (no
+    # underscore) matches the lockstep bundle 'sq07_subgrid_plus_brinkman'
+    # already produced on ORCD (Slurm 20308318) -- one namespace.
+    ('sq01_smagorinsky_houli', 'FPSq-chirp',
+     'NR_ref_smag_cs0.15_houli_25p'),
+    ('sq05_coarse_houli', 'FPSq-chirp', 'NR_ref_none_houli_25p'),
 ]
 
 MOMENT = ('s_om', 's_om2', 's_u', 's_u2', 's_v', 's_v2', 's_uv')

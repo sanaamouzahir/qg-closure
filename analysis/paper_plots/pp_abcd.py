@@ -139,6 +139,17 @@ GEOM = {
                             xc=7.4361115448425945, yc=12.598206841829157,
                             T_shed=9.332711219385121,
                             t_start=5.8500000000000005, penalty=1.025),
+    # FPSq-chirp -- square prism, swept-sine inlet (registered 2026-08-12;
+    # same entries as fr_core.GEOM).  MODULATED member: the *_star bundle
+    # path fires on the bundle keys, as for FPC-telS-A.  penalty = 1.25
+    # read from the member's own coarse-arm forces.csv header
+    # (penalty_effective 1.25, eta 1.5625e-4 at dt 1.25e-4), not assumed.
+    # D = rig circle-equivalent from the coarse chi (asserted at load);
+    # the manifest side 1.2566 is the cdcl reference length, not this.
+    'FPSq-chirp': dict(key='FPSq-chirp', prefix='sq',
+                       D=1.4229738718645, xc=None, yc=None,
+                       T_shed=3.712797236995479, t_start=23.85,
+                       penalty=1.25),
 }
 
 # arm slot -> (bundle stem without the member prefix, series-dir suffix)

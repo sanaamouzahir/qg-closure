@@ -143,6 +143,12 @@ def main():
     ap.add_argument('--arm', action='append', default=[],
                     help='TOKEN=<run dir> (repeatable), e.g. SMAG=/.../NR_...')
     ap.add_argument('--out', required=True)
+    ap.add_argument('--ref-D', type=float, default=None,
+                    help='coefficient reference-length override (square '
+                         'prism: the manifest side). Default keeps the '
+                         'chi-derived equivalent D byte-identically.')
+    ap.add_argument('--ref-D-source', default='',
+                    help='provenance of --ref-D, recorded in the json')
     ap.add_argument('--t-shed', type=float, default=None,
                     help='the ruled T_shed of this member. DEFAULT is '
                          'D/(0.21 U(t_0)), which is only the ruled value on '
@@ -177,13 +183,20 @@ def main():
     cfg0 = OmegaConf.load(member / 'config.yaml')
     L = float(cfg0.qg.grid.Lx)
     N = chi.shape[-1]
-    valid, xc, D = valid_mask_from_chi(chi, chi_sp, L)
+    valid, xc, D_chi = valid_mask_from_chi(chi, chi_sp, L)
+    # coefficient reference length: chi circle-equivalent by default; a
+    # non-circular body passes its manifest-certified frontal length
+    # (square prism: mask.side) -- SAME override on every extractor (L009).
+    D = float(args.ref_D) if args.ref_D else D_chi
     dA = (L / N) ** 2
     t_tab, U_tab = load_inlet_table(member)
     U_of = lambda tt: float(np.interp(float(tt), t_tab, U_tab))   # noqa: E731
     T_shed = (float(args.t_shed) if args.t_shed else
               D / (0.21 * U_of(t_tab[0] if t_tab.size else 0.0)))
-    rec['geometry'] = dict(D=D, xc=xc, L=L, N=N, dA=dA, T_shed=T_shed,
+    rec['ref_D_override'] = (None if not args.ref_D else float(args.ref_D))
+    rec['ref_D_source'] = args.ref_D_source or None
+    rec['geometry'] = dict(D=D, D_chi_equivalent=D_chi,
+                           xc=xc, L=L, N=N, dA=dA, T_shed=T_shed,
                            chi_body_px=int((chi > 0.5).sum()),
                            chi_support_px=int((chi > 0.01).sum()),
                            chi_integral=float(chi.sum() * dA),

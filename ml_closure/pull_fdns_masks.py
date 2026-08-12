@@ -56,6 +56,14 @@ MEMBERS = [
     # as sail_3900.
     ('FPCape-const_short', 'nr_cape_v4', 2.6609876581600522),
     ('FPSub-sail_6000', 'nr_sub_v4', 3.9197387121417395),
+    # FPSq-chirp: the square prism sits in the FPC slot (domain centre,
+    # charter-D scale, cylinder replaced by a square), so its FAMILY
+    # checkpoint is nr_fpc_v4 -- the OOD-geometry reading of the same rule
+    # that gave FPC-telS-A nr_fpc_v4.  FLAGGED for Sanaa's ratification in
+    # the delivery record: a new GEOMETRY has no conf that lists it, so
+    # this is the registered rule's extrapolation, not a conf lookup.
+    # D = rig circle-equivalent from the member's own coarse chi_obs.
+    ('FPSq-chirp', 'nr_fpc_v4', 1.4229738718645),
 ]
 
 

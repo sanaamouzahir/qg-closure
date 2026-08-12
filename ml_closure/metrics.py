@@ -1020,6 +1020,18 @@ OMEGA_STAR_VLIM_BY_FAMILY = {
     'FPC':    {'long': 3.0,  'short': 1.5,  'status': 'ruled'},
     'FPCape': {'long': 11.0, 'short': 5.5,  'status': 'provisional'},
     'FPSub':  {'long': 12.0, 'short': 6.0,  'status': 'provisional'},
+    # FPSq (square prism, swept-sine inlet): MEASURED on the member's own
+    # stored fDNS over m_rig by the section 3a ~1% criterion at each
+    # horizon separately (fr_core._vlim_3a_measure, 2026-08-12 pull:
+    # short pick 3.0, long pick 2.0) -- NOT the FPC 2:1 rescale, hence
+    # the per-family note override below.  long < short is real on this
+    # member: the ruled long frame falls at a HIGH-U chirp phase while
+    # the 3 T_shed frame falls low, and omega* carries 1/U.
+    'FPSq':   {'long': 2.0,  'short': 3.0,  'status': 'provisional',
+               'note': ('derived per-horizon by the section 3a ~1% '
+                        'saturation criterion on this member\'s own stored '
+                        'fDNS over m_rig (fr_core measurement, 2026-08-12); '
+                        'the FPC 2:1 long:short rescale is NOT used')},
 }
 OMEGA_STAR_HORIZON_NOTE = ('long = full rollout / last frame; short = the '
                            '3 T_shed panels (CONVENTIONS section 3a)')
@@ -1028,7 +1040,7 @@ PROVISIONAL_TAG = 'PROVISIONAL-PENDING-RATIFICATION'
 
 def _omega_family(member):
     m = str(member or '')
-    for fam in ('FPCape', 'FPSub', 'FPC'):       # FPCape before FPC
+    for fam in ('FPCape', 'FPSub', 'FPSq', 'FPC'):   # FPCape/FPSq before FPC
         if m.startswith(fam):
             return fam
     raise KeyError(
@@ -1065,6 +1077,9 @@ def omega_star_vlim_note(horizon, member='FPC'):
     if rec['status'] == 'ruled':
         return (f'omega* fixed {horizon}-horizon scale [-{v:g}, {v:g}] '
                 f'(CONVENTIONS section 3a, ruled)')
+    if 'note' in rec:
+        return (f'omega* fixed {horizon}-horizon scale [-{v:g}, {v:g}] '
+                f'-- {PROVISIONAL_TAG}: {rec["note"]}')
     return (f'omega* fixed {horizon}-horizon scale [-{v:g}, {v:g}] '
             f'-- {PROVISIONAL_TAG}: derived for {fam} by the section 3a '
             f'criterion (~1% saturation of |omega*| on the valid '

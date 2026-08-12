@@ -176,7 +176,8 @@ KEY = {'FPC-const': 'FPC', 'FPCape-const': 'FPCape',
        # the OOD members are delivered under their full member name
        'FPC-telS-A': 'FPC-telS-A',
        'FPCape-const_short': 'FPCape-const_short',
-       'FPSub-sail_6000': 'FPSub-sail_6000'}
+       'FPSub-sail_6000': 'FPSub-sail_6000',
+       'FPSq-chirp': 'FPSq-chirp'}
 # which probes to draw: centreline stations plus one off-axis pair
 WANT = ((1.0, 0.0), (3.0, 0.0), (1.0, 1.0))
 

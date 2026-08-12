@@ -26,7 +26,8 @@ STEM = {'SMAG': '01_smagorinsky_houli', 'LES': '05_coarse_houli',
         'LES-CNN': '07_subgrid_plus_brinkman'}
 PREFIX = {'FPC-const': '', 'FPCape-const': 'cape_',
           'FPSub-sail_3900': 'sub_', 'FPC-telS-A': 'telS_',
-          'FPCape-const_short': 'capeS_', 'FPSub-sail_6000': 'sub6_'}
+          'FPCape-const_short': 'capeS_', 'FPSub-sail_6000': 'sub6_',
+          'FPSq-chirp': 'sq'}
 KEYS = ('truth_s_om', 'truth_s_om2', 'truth_s_Zk')
 
 

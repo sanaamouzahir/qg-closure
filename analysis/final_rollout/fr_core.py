@@ -164,13 +164,42 @@ GEOM = {
         T_shed=9.332711219385121, t_start=5.8500000000000005,
         stations=(1.06, 1.54, 2.02),
         prefix='sub6_', vlim_short=None, vlim_long=None),
+    # FPSq-chirp -- SQUARE PRISM (new geometry) with the swept-sine
+    # (sine(P1->P2)) inlet: BOTH axes are OOD at once.  Registered
+    # 2026-08-12, the day all three arms landed.
+    #   * MODULATED member: U(t) in [1.1282, 2.8718] -- every
+    #     non-dimensionalisation runs through the per-frame `*_star`
+    #     accumulators exactly as on FPC-telS-A (Case keys on the
+    #     bundle's own `arm_s_om2_star`, no name branch).
+    #   * T_shed = MEAN of D/(0.21 U(t)) over [23.85, 119.7]
+    #     (nr_common.mean_shed_period); the two reference arms' and the
+    #     ORCD lockstep's meta all carry this exact value.
+    #   * t_start = 23.85, the G5 developed-flow floor shared by all
+    #     three arms (LOCKSTEP_STAGE_OK.json).
+    #   * D = the rig circle-equivalent from the member's own coarse
+    #     chi_obs -- the CONVENTIONS 3 starring/station scale, asserted
+    #     against the chi map at configure.  The manifest side (1.2566,
+    #     the drag reference length) is a DIFFERENT object and lives in
+    #     the cdcl stage record, not here.
+    #   * xc/yc None => derived from its own chi at configure; vlim
+    #     None => the 3a ~1% pick measured on its own stored fDNS.
+    #   * prefix 'sq' (no underscore) -- matches the ORCD lockstep
+    #     bundle sq07_subgrid_plus_brinkman.npz produced by Slurm
+    #     20308318.
+    'FPSq-chirp': dict(
+        key='FPSq-chirp', D=1.4229738718645,
+        xc=None, yc=None,
+        T_shed=3.712797236995479, t_start=23.85,
+        stations=(1.06, 1.54, 2.02),
+        prefix='sq', vlim_short=None, vlim_long=None),
 }
 D_EXPECTED = {'FPC-const': 1.24840877940353,
               'FPCape-const': 2.6471,
               'FPSub-sail_3900': 3.9197,
               'FPC-telS-A': 1.24840877940353,
               'FPCape-const_short': 2.6609876581600522,
-              'FPSub-sail_6000': 3.9197387121417395}
+              'FPSub-sail_6000': 3.9197387121417395,
+              'FPSq-chirp': 1.4229738718645}
 
 # CONVENTIONS 3a ladder the ~1% pick is chosen from when a member has no
 # ruled/measured vlim yet.  Spans every family's measured picks (FPC 1.5-3,
