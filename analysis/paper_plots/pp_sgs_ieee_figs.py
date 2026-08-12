@@ -156,11 +156,21 @@ def fig_smearing(record):
     gf = np.linspace(0, L, chi_f.shape[0])
     gc = (np.arange(Nx) + 0.5) * dx
 
+    def _white_body(ax, chi, grid_extent):
+        """Paint the body interior EXACT white on top (Sanaa 2026-08-12:
+        the cylinder interior must be white in ALL panels, pixel-identical
+        to the background white).  'nearest' so nothing blends."""
+        ax.imshow(np.ma.masked_where(~(chi > 0.5), np.zeros_like(chi)),
+                  origin='lower', cmap=_white_only(), vmin=0, vmax=1,
+                  extent=grid_extent, interpolation='nearest', zorder=2.5)
+
     ax = axes[0]
     m = np.ma.masked_where(chi_f > 0.5, ws_f)
     im = ax.imshow(m, origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
                    extent=[0, L, 0, L], interpolation=INTERP)
-    ax.contour(gf, gf, chi_f, levels=[0.5], colors='k', linewidths=0.5)
+    _white_body(ax, chi_f, [0, L, 0, L])
+    ax.contour(gf, gf, chi_f, levels=[0.5], colors='k', linewidths=0.5,
+               zorder=3)
     ax.set_title(r'DNS $\omega$', pad=3)
     ax.set_xlabel(r'$x$')
     ax.set_ylabel(r'$y$')
@@ -168,7 +178,9 @@ def fig_smearing(record):
     ax = axes[1]
     ax.imshow(ws_b, origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
               extent=[0, L, 0, L], interpolation=INTERP)
-    ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5)
+    _white_body(ax, chi_c, [0, L, 0, L])
+    ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
+               zorder=3)
     ax.set_title(r'fDNS $\bar\omega$', pad=3)
     ax.set_xlabel(r'$x$')
 
@@ -176,7 +188,9 @@ def fig_smearing(record):
     m = np.ma.masked_where(~m_train, ws_c)
     ax.imshow(m, origin='lower', cmap=cmap_g, vmin=-VL, vmax=VL,
               extent=[0, L, 0, L], interpolation=INTERP)
-    ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5)
+    _white_body(ax, chi_c, [0, L, 0, L])
+    ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
+               zorder=3)
     ax.set_title('fDNS training pixels', pad=3)
     ax.set_xlabel(r'$x$')
 
@@ -223,7 +237,11 @@ def fig_smearing(record):
             'else. It must never enter any quantitative pipeline: every '
             'metric, spectrum, training target and mask in the campaign '
             'reads the raw stored fields. Parameters (sigma=%.1f cells, '
-            'collar %.2f D) exist only in pp_sgs_ieee_figs.fig_smearing.'
+            'collar %.2f D) exist only in pp_sgs_ieee_figs.fig_smearing. '
+            '2026-08-12 second pass (Sanaa): the body interior is painted '
+            'EXACT white on top in ALL THREE panels (nearest-neighbour '
+            'overlay, no blending), pixel-identical to the background '
+            'white -- display-only as above.'
             % (SMOOTH_SIGMA_CELLS, COLLAR_D)),
         fallback=None)
     print('[1] dns_fdns_smearing.png  sat DNS %.4f fDNS %.4f'
@@ -466,14 +484,62 @@ OV.MEMBERS['FPCape-ramp'] = dict(
     t_floor=18.0, T_shed=6.302657647272031, D=2.647116211854253,
     nu=0.00064443, expr=[])
 
+# Panel titles verbatim per Sanaa 2026-08-12 (second pass) -- "Coastal"
+# spelling corrected from her note's "Costal"; every drawn frame is the
+# ~3 T_bar_s one, stated in the title.  Row super-titles below.
+_T3 = r'$t=3\,\bar{T}_s$'
 ROWS = [
-    [('FPC-const', 'cylinder, $Re{=}3900$', 1.5),
-     ('FPCape-ramp', r'cape, ramp $Re(t)$', 15.0),
-     ('FPSub-sail_3900', 'submarine, $Re{=}3900$', 15.0)],
-    [('FPSq-chirp', r'square, $\mathrm{sine}(P_1\!\to\!P_2)$', 1.5),
-     ('FPCape-const_short', 'short-fat cape, $Re{=}3900$', 15.0),
-     ('FPSub-sail_6000', 'submarine, $Re{=}6000$', 15.0)],
+    [('FPC-const', 'Circular island, ' + _T3, 1.5),
+     ('FPCape-ramp', 'Coastal cape, ' + _T3, 15.0),
+     ('FPSub-sail_3900', 'Submarine hull, ' + _T3, 15.0)],
+    [('FPSq-chirp', 'Square body, ' + _T3, 1.5),
+     ('FPCape-const_short', 'Coastal cape, ' + _T3, 15.0),
+     ('FPSub-sail_6000', 'Submarine hull, ' + _T3, 15.0)],
 ]
+ROW_TITLES = ('In distribution ensemble members',
+              'Out of distribution ensemble members')
+
+# ONE drawn y-window for ALL six cells (Sanaa 2026-08-12: the cape column
+# rendered smaller than the others).  The window is the cape top-sponge
+# crop applied uniformly: every panel is then [0, L] x [0, 20.715], so all
+# six aspect-preserved boxes are IDENTICAL -- layout, never stretching.
+# What leaves the frame on the non-cape members is free stream inside or
+# adjacent to their own y-seam sponge zone (their wakes sit at y ~ 8-16).
+Y_TOP = OV.CAPE_SPONGE_Y
+
+# Display-only whites (L013, this canvas only, recorded):
+#  * WHITE-CORE colour mapping: the LUT bins with |omega D/U| <= CORE_FRAC
+#    x vmax render EXACT white, so the near-zero free stream is the same
+#    RGB as the blanked obstacle interior (the 257-LUT centre bin alone is
+#    +-0.4% of vmax, and background haze of ~1% rendered pale pink).
+#  * GAUSSIAN-ON-OBSTACLE in every cell: same technique as
+#    dns_fdns_smearing -- sigma = 3 coarse cells (= 24 fine cells), blended
+#    over a 0.9-D collar on the EDT distance from the chi>0.5 surface.
+CORE_FRAC = 0.012
+SMOOTH_SIGMA_FINE = 24.0
+COLLAR_D_CELL = 0.9
+
+
+def _whitecore(vmax_frac=CORE_FRAC):
+    cmap = SEISMIC0.copy()
+    colors = cmap(np.linspace(0.0, 1.0, 257))
+    x = np.linspace(0.0, 1.0, 257)
+    colors[np.abs(x - 0.5) <= vmax_frac / 2.0] = (1.0, 1.0, 1.0, 1.0)
+    from matplotlib.colors import ListedColormap
+    c = ListedColormap(colors)
+    c.set_bad('white')
+    return c
+
+
+_WHITE_ONLY = None
+
+
+def _white_only():
+    global _WHITE_ONLY
+    if _WHITE_ONLY is None:
+        from matplotlib.colors import ListedColormap
+        _WHITE_ONLY = ListedColormap([(1.0, 1.0, 1.0, 1.0)])
+    return _WHITE_ONLY
 
 
 def _load_ov(member):
@@ -481,10 +547,24 @@ def _load_ov(member):
     return {k: z[k] for k in z.files}
 
 
-def _re_of(member, rec):
-    spec = OV.MEMBERS[member]
+def _u_of(member, rec):
+    """The member's own inlet table U(t), read directly (L002) -- the
+    insets show U(t), NOT Re (Sanaa 2026-08-12: Re is the fleet's nominal
+    dial; U = (2/3900) Re in modulation.py, but nothing here rescales --
+    the table's own U column is plotted)."""
     return (np.asarray(rec['u_t'], np.float64),
-            np.asarray(rec['u_U'], np.float64) * D_CYL / spec['nu'])
+            np.asarray(rec['u_U'], np.float64))
+
+
+def _inflow_arrows(ax, y_lo, y_hi, n=6, x0=0.45, dx_a=1.5):
+    """Standard inflow idiom: a small column of arrows on the left edge,
+    tagged U(t)."""
+    for yv in np.linspace(y_lo, y_hi, n):
+        ax.annotate('', xy=(x0 + dx_a, yv), xytext=(x0, yv),
+                    arrowprops=dict(arrowstyle='-|>', color=INLET_C,
+                                    lw=0.8, shrinkA=0, shrinkB=0))
+    ax.text(x0 + 0.5 * dx_a, y_hi + 0.6, r'$U(t)$', fontsize=5.6,
+            ha='center', va='bottom', color=INLET_C)
 
 
 def _field_cell(ax, member, vmax):
@@ -493,86 +573,91 @@ def _field_cell(ax, member, vmax):
     chi = np.asarray(rec['chi_obs'], np.float64)
     om = np.asarray(rec['omega'][0], np.float64)
     U = float(rec['U_panel'][0])
-    mask_above = OV.CAPE_SPONGE_Y if 'Cape' in member else None
+    Nf = chi.shape[0]
+    dxf = L / Nf
     body = chi > 0.5
-    if mask_above is not None:
-        yyc = np.linspace(0.0, L, chi.shape[0])[:, None]
-        body = body | (yyc >= mask_above)
     ostar = om * (spec['D'] / U)
     sat = float((np.abs(ostar[~body]) > vmax).mean())
-    cmap = SEISMIC0.copy()
-    cmap.set_bad('white')
-    m = np.ma.masked_where(body, ostar)
-    im = ax.imshow(m, origin='lower', cmap=cmap, vmin=-vmax, vmax=vmax,
-                   extent=[0, L, 0, L], interpolation=INTERP)
-    g = np.linspace(0.0, L, chi.shape[0])
-    ax.contour(g, g, chi, levels=[0.5], colors='k', linewidths=0.6)
+    # display-only Gaussian over the obstacle collar (L013; same technique
+    # as dns_fdns_smearing, fine-grid sigma = 24 cells = 3 coarse cells)
+    d_out = distance_transform_edt(~body, sampling=(dxf, dxf))
+    sm = gaussian_filter(ostar, sigma=SMOOTH_SIGMA_FINE)
+    wblend = np.clip(1.0 - d_out / (COLLAR_D_CELL * spec['D']), 0.0,
+                     1.0) ** 2
+    drawn = wblend * sm + (1.0 - wblend) * ostar
+    m = np.ma.masked_where(body, drawn)
+    im = ax.imshow(m, origin='lower', cmap=_whitecore(), vmin=-vmax,
+                   vmax=vmax, extent=[0, L, 0, L], interpolation=INTERP)
+    # obstacle interior painted EXACT white on top (nearest, no blending),
+    # so interior RGB == white-core background RGB by construction
+    ax.imshow(np.ma.masked_where(~body, np.zeros_like(chi)),
+              origin='lower', cmap=_white_only(), vmin=0, vmax=1,
+              extent=[0, L, 0, L], interpolation='nearest', zorder=2.5)
+    g = np.linspace(0.0, L, Nf)
+    ax.contour(g, g, chi, levels=[0.5], colors='k', linewidths=0.6,
+               zorder=3)
     ax.set_aspect('equal')
     ax.set_xlim(0, L)
-    ax.set_ylim(0, L if mask_above is None else mask_above)
+    ax.set_ylim(0, Y_TOP)
     ax.set_xticks([0, 8, 16, 24])
-    ax.set_yticks([0, 8, 16, 24] if mask_above is None else [0, 8, 16])
+    ax.set_yticks([0, 8, 16])
     ax.tick_params(labelsize=5.5, length=2)
+    # inlet arrows: a short column centred on the body's height, kept
+    # clear of the inset (upper right) and the axes frame
+    yc_body = float(np.nonzero(body.any(axis=1))[0].mean()) * dxf
+    y_lo = max(1.2, yc_body - 4.0)
+    y_hi = min(Y_TOP - 3.0, yc_body + 4.0)
+    _inflow_arrows(ax, y_lo, y_hi)
     ph = float(rec['phase'][0])
-    ax.text(0.03, 0.03, r'$%d\,T_s$' % round(ph), transform=ax.transAxes,
-            va='bottom', ha='left', fontsize=6.5,
-            bbox=dict(fc='white', ec='0.6', lw=0.4, alpha=0.9, pad=1.8))
     return im, rec, dict(member=member, t=float(rec['t_panel'][0]),
                          phase=ph, U=U, vmax=vmax, sat_frac=sat)
 
 
-def _place_inset(ax, t, re, t_panel):
-    """The per-cell Re(t) inset, positioned so the box NEVER overlaps its
-    own curve (Sanaa 2026-08-12).
-
-    Mechanics: the y-range is padded so the curve occupies the lower
-    ~72% of the inset, and the 'Re(t)' tag sits in whichever top corner
-    the curve's ends leave free.  The inset BOX itself goes to the field
-    panel corner with the least saturated vorticity underneath (checked
-    against the drawn field), preferring the top-right.
-    """
-    lo, hi = float(re.min()), float(re.max())
-    pad = max(0.05 * (hi - lo), 120.0)
+def _place_inset(t, u):
+    """Inset y-range + tag corner so the box never overlaps its own curve
+    (Sanaa 2026-08-12): the curve occupies the lower ~72% of the inset and
+    the 'U(t)' tag takes whichever top corner the curve leaves free."""
+    lo, hi = float(u.min()), float(u.max())
+    pad = max(0.05 * (hi - lo), 0.08)
     y0, y1 = lo - pad, hi + pad + 0.38 * (hi - lo + 2 * pad)  # headroom
-    # curve height near the left and right thirds decides the tag corner
     n = len(t)
-    left_hi = float(re[: max(1, n // 3)].max())
-    right_hi = float(re[-max(1, n // 3):].max())
-    frac = lambda v: (v - y0) / (y1 - y0)
-    tag = ('left' if frac(left_hi) < frac(right_hi) else 'right')
+    left_hi = float(u[: max(1, n // 3)].max())
+    right_hi = float(u[-max(1, n // 3):].max())
+    tag = ('left' if left_hi < right_hi else 'right')
     return (y0, y1), tag
 
 
 def build_case_setup():
-    fig = plt.figure(figsize=(7.05, 5.6))
-    gs = GridSpec(3, 3, figure=fig, height_ratios=[1, 1, 0.055],
-                  hspace=0.30, wspace=0.18,
-                  left=0.055, right=0.985, top=0.94, bottom=0.075)
+    fig = plt.figure(figsize=(7.5, 4.9))
+    # 3 field columns + a right-side colorbar column (Sanaa 2026-08-12:
+    # colorbar moves to the RIGHT of the grid, not underneath)
+    gs = GridSpec(2, 4, figure=fig, width_ratios=[1, 1, 1, 0.045],
+                  hspace=0.34, wspace=0.16,
+                  left=0.05, right=0.94, top=0.885, bottom=0.075)
     audit = []
-    ims, cells = {}, []
+    ims, cells, axes_rows = {}, [], [[], []]
     for r, row in enumerate(ROWS):
         for j, (member, title, vmax) in enumerate(row):
             ax = fig.add_subplot(gs[r, j])
             im, rec, a = _field_cell(ax, member, vmax)
-            ims[j] = im
-            ax.set_title(title, fontsize=6.4, pad=2.5)
+            ims[(r, j)] = im
+            axes_rows[r].append(ax)
+            ax.set_title(title, fontsize=6.6, pad=2.5)
             if r == 1:
                 ax.set_xlabel(r'$x$')
             if j == 0:
                 ax.set_ylabel(r'$y$')
             cells.append((ax, member, rec, a))
-    # The inset is anchored in the parent's DATA coordinates: aspect='equal'
-    # re-fits the axes box at draw time, and an axes-fraction inset then
-    # floats outside the cropped cape panels.  Data units always land inside
-    # the drawn frame.
+    # U(t) insets, anchored in the parent's DATA coordinates (aspect
+    # re-fits the axes box at draw time; data units always stay inside).
     for ax, member, rec, a in cells:
-        t, re = _re_of(member, rec)
-        (y0, y1), tag = _place_inset(ax, t, re, float(rec['t_panel'][0]))
+        t, u = _u_of(member, rec)
+        (y0, y1), tag = _place_inset(t, u)
         ym = ax.get_ylim()[1]
-        axi = ax.inset_axes([0.575 * L, 0.725 * ym, 0.40 * L, 0.245 * ym],
+        axi = ax.inset_axes([0.575 * L, 0.715 * ym, 0.40 * L, 0.255 * ym],
                             transform=ax.transData)
         axi.patch.set_alpha(0.92)
-        axi.plot(t, re, color='#0072B2', ls='-', lw=0.9)
+        axi.plot(t, u, color='#0072B2', ls='-', lw=0.9)
         axi.axvline(float(rec['t_panel'][0]), color='0.45', ls=':', lw=0.8)
         axi.axvspan(0.0, 30.0, color='0.85', alpha=0.55, lw=0)
         axi.set_ylim(y0, y1)
@@ -581,16 +666,34 @@ def build_case_setup():
         axi.set_xticks([0, 60, 120] if t.max() <= 130 else [0, 150, 300])
         axi.grid(True, alpha=0.25, lw=0.4)
         xt, ha = (0.05, 'left') if tag == 'left' else (0.95, 'right')
-        axi.text(xt, 0.93, r'$Re(t)$', transform=axi.transAxes,
+        axi.text(xt, 0.92, r'$U(t)$', transform=axi.transAxes,
                  fontsize=4.8, va='top', ha=ha)
         a['inset_ylim'] = [y0, y1]
         a['inset_tag_corner'] = tag
+        a['inset_quantity'] = 'U(t), the member inlet table read directly'
         audit.append(a)
-    for j in range(3):
-        cax = fig.add_subplot(gs[2, j])
-        cb = fig.colorbar(ims[j], cax=cax, orientation='horizontal')
-        cb.set_label(r'$\omega\,D/U(t)$', fontsize=6)
-        cb.ax.tick_params(labelsize=5.5)
+    # right-side colorbars: the grid carries two colour scales, one per
+    # geometry-family (+-1.5 bluff-body column, +-15 cape/hull columns);
+    # both bars sit in the right-hand gridspec column, tick ranges state
+    # which is which.
+    cax_top = fig.add_subplot(gs[0, 3])
+    cb1 = fig.colorbar(ims[(0, 0)], cax=cax_top)
+    cb1.set_label(r'$\omega\,D/U(t)$', fontsize=6)
+    cb1.ax.tick_params(labelsize=5.5)
+    cb1.ax.set_title('island,\nsquare', fontsize=5.2, pad=2.5)
+    cax_bot = fig.add_subplot(gs[1, 3])
+    cb2 = fig.colorbar(ims[(0, 1)], cax=cax_bot)
+    cb2.set_label(r'$\omega\,D/U(t)$', fontsize=6)
+    cb2.ax.tick_params(labelsize=5.5)
+    cb2.ax.set_title('cape,\nhull', fontsize=5.2, pad=2.5)
+    # row super-titles (Sanaa's wording, verbatim)
+    fig.canvas.draw()
+    for r in range(2):
+        boxes = [ax.get_position() for ax in axes_rows[r]]
+        x_mid = 0.5 * (min(b.x0 for b in boxes) + max(b.x1 for b in boxes))
+        y_top = max(b.y1 for b in boxes)
+        fig.text(x_mid, y_top + 0.048, ROW_TITLES[r], ha='center',
+                 va='bottom', fontsize=8.2)
     out = os.path.join(FIGS, 'case_setup.png')
     fig.savefig(out, bbox_inches='tight')
     plt.close(fig)
@@ -604,24 +707,39 @@ def fig_case_setup(record):
                 os.path.join(HERE, 'pp_overview_geometry.py'),
                 os.path.join(HERE, 'pp_sgs_ieee_figs.py')],
         computed=(
-            'NEW PRIMARY case-setup figure, Sanaa 2026-08-12 layout: '
-            'row 1 = FPC-const (cylinder Re 3900) / FPCape-ramp (cape, '
-            'ramp Re(t)) / FPSub-sail_3900; row 2 = FPSq-chirp (square, '
-            'sine(P1->P2)) / FPCape-const_short (short-fat cape) / '
-            'FPSub-sail_6000.  Fields = staged raw 2048^2 DNS frames at '
-            '~3 T_s past each member\'s own t_floor (ov/data; the '
-            'FPCape-ramp cell staged 2026-08-12 from its own DNS.npy '
-            'frame j=82, t=36.90, phase 2.999, via a bounded byte-range '
-            'read; t_floor 18.0 / T_shed 6.302658 verbatim from its '
-            'NR_ref_none meta.json); omega D/U(t) with each member\'s '
-            'own D and U(t); cape cells crop the top sponge zone '
-            '(y>=20.715). Colorbars 0-CENTRED (257-level seismic, exact '
-            'white at 0), per column (columns are geometry families: '
-            '+-1.5 / +-15 / +-15). Per-cell Re(t) inset with the y-range '
-            'padded (curve in the lower ~72%) and the tag corner chosen '
-            'per cell so the box never overlaps the curve; inset '
-            'placement audit in panel entries. NO star superscripts. '
-            'Panel audit: ' + json.dumps(audit, default=str)),
+            'SECOND PASS 2026-08-12 per Sanaa review. Layout: row 1 (IND) '
+            '= FPC-const / FPCape-ramp / FPSub-sail_3900, row 2 (OOD) = '
+            'FPSq-chirp / FPCape-const_short / FPSub-sail_6000; panel '
+            'titles "Circular island / Coastal cape / Submarine hull / '
+            'Square body, t=3 Tbar_s" (her "Costal" spelled Coastal); row '
+            'super-titles "In distribution ensemble members" / "Out of '
+            'distribution ensemble members". Fields = staged raw 2048^2 '
+            'DNS frames at ~3 T_s past each member\'s own t_floor '
+            '(FPCape-ramp cell from its own DNS.npy frame j=82, t=36.90, '
+            'phase 2.999; t_floor 18.0 / T_shed 6.302658 from its '
+            'NR_ref_none meta.json). ONE drawn window [0,L]x[0,20.715] '
+            'for ALL cells (the cape sponge crop applied uniformly) so '
+            'the three columns are IDENTICAL aspect-preserved boxes -- '
+            'layout, not stretching; what leaves the non-cape frames is '
+            'free stream in/next to their own y-seam sponge zones. Inlet '
+            'idiom: a column of arrows + U(t) tag on the left edge of '
+            'every cell. INSETS SHOW U(t) (not Re -- fleet Re is the '
+            'nominal dial, U=(2/3900)Re): each member\'s own inlet table '
+            'read directly (L002), y-range padded and tag corner chosen '
+            'so box and curve never collide. Colorbars on the RIGHT of '
+            'the grid: +-1.5 (circular island / square body panels) and '
+            '+-15 (cape / hull panels). Panel audit: '
+            + json.dumps(audit, default=str)),
+        display_only=(
+            'L013 RECORD, this canvas only, never a pipeline input: '
+            '(a) GAUSSIAN-ON-OBSTACLE in every cell (sigma=24 fine cells '
+            '= 3 coarse cells, blended over a 0.9-D collar on the EDT '
+            'distance from chi>0.5 -- the dns_fdns_smearing technique); '
+            '(b) WHITE-CORE colour mapping: LUT bins with |omega D/U| <= '
+            '%.3f x vmax render exact white so the near-zero free stream '
+            'is pixel-identical to the blanked obstacle interior; '
+            '(c) the obstacle interior is painted exact white over the '
+            'field (nearest-neighbour, no blending).' % CORE_FRAC),
         supersedes='case_setup_v1/v2/v3.png (retired 2026-08-12)',
         fallback=None)
     print('[3] case_setup.png')
