@@ -97,8 +97,17 @@ def main():
     times = np.asarray(z['times'], np.float64).reshape(-1)
     chi = np.squeeze(np.asarray(z['chi_obs_bar'], np.float64))
     chi_sp = np.squeeze(np.asarray(z['chi_sponge_bar'], np.float64))
-    om0 = np.asarray(z['omega_bar'][0], np.float64)
-    om1 = np.asarray(z['omega_bar'][-1], np.float64)
+    # omega_bar is stored (1, T, N, N): strip the leading singleton MEMBER
+    # axis exactly as nr_ood_launch does (om = z['omega_bar'][0]). The
+    # pre-fix code indexed the un-stripped array: [0] and [-1] were both
+    # the WHOLE (T,N,N) stack (so "first/last frame" checked the stack
+    # twice), and the G5 loop's om[i][valid] crashed with a boolean-index
+    # mismatch (T=266 vs N=256) -- job 1852611, 2026-08-12.
+    om = z['omega_bar'][0]
+    if om.shape[0] != len(times):
+        fail(m, f'omega_bar frames {om.shape[0]} != times {len(times)}')
+    om0 = np.asarray(om[0], np.float64)
+    om1 = np.asarray(om[-1], np.float64)
     if not (np.isfinite(om0).all() and np.isfinite(om1).all()):
         fail(m, 'product omega_bar first/last frame carries non-finite values')
     if not np.isfinite(times).all():
@@ -117,7 +126,6 @@ def main():
     # operand (Zv over the SAME valid mask on the SAME product frames;
     # long-run median = second half; first frame >= 0.8x) so the lockstep
     # shares the coarse arms' window exactly
-    om = z['omega_bar']
     Zv = np.array([float((np.asarray(om[i], np.float64)[valid] ** 2).mean())
                    for i in range(len(times))])
     med = float(np.median(Zv[len(Zv) // 2:]))
