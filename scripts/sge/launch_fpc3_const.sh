@@ -97,6 +97,11 @@ JS=$(qsub -terse -N nc_$M -o logs/nc_$M.log -j y -q ibgpu.q -l gpu=1 \
 
 # 2. LIVE NaN guard (L018 layer 1). Polls scalars.npz with scan_nans.py
 #    (a FILE, no python heredoc -- L017) and qdel's the solver on onset.
+#    v2 loop (2026-08-12 incident, run FPC3-const): a SINGLE transient
+#    qstat failure must not read as "sim left the queue" -- the original
+#    while-qstat guard (FPSq template) stood down at 23% of a healthy run
+#    on one scheduler hiccup (job 1852903, exit 0, sim still running).
+#    Standdown now requires 3 consecutive qstat failures 20 s apart.
 JG=$(qsub -terse -N ncg_$M -o logs/ncg_$M.log -j y -q all.q <<JEOF
 #!/bin/bash
 #\$ -S /bin/bash
@@ -105,7 +110,13 @@ source $QG_ROOT/qg-env/bin/activate
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 S=$N/$M/scalars.npz
 POLLS=0
-while qstat -j $JS >/dev/null 2>&1; do
+while true; do
+    GONE=0
+    for i in 1 2 3; do
+        if qstat -j $JS >/dev/null 2>&1; then GONE=0; break
+        else GONE=\$((GONE+1)); sleep 20; fi
+    done
+    [ \$GONE -ge 3 ] && break
     POLLS=\$((POLLS+1))
     [ \$POLLS -gt 2016 ] && { echo "[NAN-GUARD] poll cap hit"; break; }
     sleep 300
@@ -120,7 +131,7 @@ while qstat -j $JS >/dev/null 2>&1; do
         exit 2
     fi
 done
-echo "[NAN-GUARD] $M: sim left the queue, standing down"
+echo "[NAN-GUARD] $M: sim left the queue (3x qstat confirm), standing down"
 JEOF
 )
 
