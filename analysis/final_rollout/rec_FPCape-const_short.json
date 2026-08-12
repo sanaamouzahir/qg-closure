@@ -21,7 +21,6 @@
    3.0,
    10.0
   ],
-  "m_train_absent": "checkpoint absent: /gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-sgs-closure/ml_closure/runs_piff/nr_cape_v4/best.pt",
   "xc_yc_provenance": "derived from chi_obs at configure (rig mask-centroid formula)",
   "vlim_3a_ladder": {
    "short": {
@@ -77,7 +76,7 @@
  "partial_build": false,
  "populations": {
   "m_rig": 48021,
-  "m_train": null
+  "m_train": 40833
  },
  "profile_population": {
   "population": "m_rig",
@@ -939,9 +938,15 @@
      "population": "m_rig (48021 px)"
     },
     "transfer_TZ_3Tshed": {
-     "png": null,
-     "withheld": true,
-     "why": "m_train unavailable: checkpoint absent: /gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-sgs-closure/ml_closure/runs_piff/nr_cape_v4/best.pt"
+     "png": "transfer_TZ_3Tshed.png",
+     "pi_rms_ratio": null,
+     "net": -0.37010689090823545,
+     "n_negative_shells": 176,
+     "k_of_min": 64,
+     "min": -0.006446922345692058,
+     "t": 29.357,
+     "T": 2.9999913661831306,
+     "population": "m_train (40833 px)"
     }
    }
   },
@@ -2131,7 +2136,7 @@
     "transfer_TZ_3Tshed": {
      "png": null,
      "withheld": true,
-     "why": "m_train unavailable: checkpoint absent: /gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-sgs-closure/ml_closure/runs_piff/nr_cape_v4/best.pt"
+     "pi_rms_ratio": 355.9212976701111
     }
    }
   },
@@ -4391,26 +4396,34 @@
  "favorite_plots": {
   "built": true,
   "layout": "Fpc_cst",
-  "path": "C:/Users/mouza/Downloads/Final_rollout_constant_results_OOD_cases\\FPCape-const_short\\favorite_plots",
-  "n": 5,
+  "path": "C:\\Users\\mouza\\Downloads\\Final_rollout_constant_results_OOD_cases\\FPCape-const_short\\favorite_plots",
+  "n": 12,
   "copied": [
+   "priori/A_priori_Pipred_vsPi.png   [<- 06_ABCD_battery/A5_pi_predicted_vs_true_scatter.png]",
+   "posteriori/A_posterioi_scatter_plot_correlation.png   [<- 06_ABCD_battery/B5_scatter_time_averaged_fields_LES-CNN.png]",
+   "posteriori/A_posterioir_corr(omega_truth,omega_pred).png   [<- 06_ABCD_battery/C3_correlation_timeseries.png]",
+   "posteriori/mean_stats/A_posteriori_mean_streamwise_velocity_profiles.png   [<- 06_ABCD_battery/B2_mean_streamwise_velocity_all_stations.png]",
+   "posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png   [<- 06_ABCD_battery/B3_rms_velocity_profiles.png]",
+   "posteriori/mean_stats/A_posteriori_mean_stress_pred.png   [<- 06_ABCD_battery/B4_reynolds_stress_profiles.png]",
+   "posteriori/mean_stats/A_posteriori_spectra.png   [<- 06_ABCD_battery/B7_energy_enstrophy_spectra.png]",
    "posteriori/mean_stats/colrms_omega.png   [<- 05_COMBINED/colrms_omega.png]",
    "posteriori/mean_stats/spectra_EZ.png   [<- 05_COMBINED/spectra_EZ.png]",
    "posteriori/mean_stats/error_spectra_3Tshed.png   [<- 05_COMBINED/error_spectra_3Tshed.png]",
    "posteriori/field_plots/fields_(t0-T)=33Tshed.png   [<- fields_33Tshed_range10.png, |omega*| <= 10]",
    "posteriori/field_plots/fields_(t0-T)=3Tshed.png   [<- fields_3Tshed_range10.png, |omega*| <= 10]"
   ],
-  "missing": [
-   "06_ABCD_battery/A5_pi_predicted_vs_true_scatter.png  (for priori/A_priori_Pipred_vsPi.png)",
-   "06_ABCD_battery/B5_scatter_time_averaged_fields_LES-CNN.png  (for posteriori/A_posterioi_scatter_plot_correlation.png)",
-   "06_ABCD_battery/C3_correlation_timeseries.png  (for posteriori/A_posterioir_corr(omega_truth,omega_pred).png)",
-   "06_ABCD_battery/B2_mean_streamwise_velocity_all_stations.png  (for posteriori/mean_stats/A_posteriori_mean_streamwise_velocity_profiles.png)",
-   "06_ABCD_battery/B3_rms_velocity_profiles.png  (for posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png)",
-   "06_ABCD_battery/B4_reynolds_stress_profiles.png  (for posteriori/mean_stats/A_posteriori_mean_stress_pred.png)",
-   "06_ABCD_battery/B7_energy_enstrophy_spectra.png  (for posteriori/mean_stats/A_posteriori_spectra.png)"
+  "missing": [],
+  "second_order_slots": [
+   "posteriori/mean_stats/A_posteriori_rms_velocity_profiles.png",
+   "posteriori/mean_stats/A_posteriori_mean_stress_pred.png"
   ],
-  "second_order_slots": [],
   "rule": "priori/ + posteriori/{,field_plots,mean_stats}; her filenames verbatim including the A_posterioi_/A_posterioir_ spellings; a missing source leaves the slot ABSENT, never substituted from another member; field-row range is the CONVENTIONS 3a ~1% pick for that member, recorded per copy."
  },
- "png_count": 223
+ "png_count": 263,
+ "m_round_completion": {
+  "when": "2026-08-11T20:52:51",
+  "what": "sets 01_SMAG and 04_LES-CNN rebuilt with M_TRAIN present (transfer_TZ_3Tshed no longer withheld); favorite_plots rebuilt to 12/12 (priori/A_priori_Pipred_vsPi.png from the ORCD a-priori bundle); 06_ABCD_battery gained A1/A2/A3/A5/A6 and the truth-side B8 pair. All other sections are the delivery build's.",
+  "mask_producer": "pull_fdns_masks.py FPCape-const_short on ORCD (Slurm 20247095), ckpt runs_piff/nr_cape_v4/best.pt; n_train 40833 of n_rig 48021, upstream_diff 0",
+  "provenance": "docs/FINAL_ROLLOUT_PROVENANCE.md, M4"
+ }
 }

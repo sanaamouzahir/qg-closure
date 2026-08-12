@@ -131,6 +131,17 @@ def main(argv=None):
                     help='0 = every held-out val frame of the member')
     ap.add_argument('--stations', default='',
                     help='comma separated x/D; default = the [KPC24] set')
+    ap.add_argument('--run-dir', default='',
+                    help='OOD-member case (2026-08-11, M-round): evaluate '
+                         'the FAMILY checkpoint on this run directory even '
+                         'though it is not in the checkpoint conf\'s runs '
+                         'list. Same construction as pull_fdns_masks / the '
+                         'deployed ClosureForcing arm: the bundle becomes '
+                         'that model\'s own a-priori measurement on the '
+                         'member (CONVENTIONS 2 row 1). --member must equal '
+                         'the directory basename. Frames still come from '
+                         'split_frames(.., "val", conf), i.e. the conf\'s '
+                         'held-out time window on THIS member\'s record.')
     ap.add_argument('--n-scatter', type=int, default=6000,
                     help='pixels per frame in the 1:1 scatter subsample')
     ap.add_argument('--seed', type=int, default=0)
@@ -149,11 +160,21 @@ def main(argv=None):
     boxcut_trained_with = float(conf['data'].get('target_lowk_boxcut', 0) or 0)
     conf['data']['target_lowk_boxcut'] = 0.0     # NO k<5 cut in a measurement
     allruns = list(conf['data']['runs'])
-    keep = [p for p in allruns if Path(str(p)).name == args.member]
-    if not keep:
-        raise SystemExit(f'--member {args.member!r} is not one of the '
-                         f'checkpoint conf runs: '
-                         f'{[Path(str(p)).name for p in allruns]}')
+    if args.run_dir:
+        # OOD member under its FAMILY checkpoint (see --run-dir help).
+        if Path(args.run_dir).name != args.member:
+            raise SystemExit(f'--run-dir basename {Path(args.run_dir).name!r}'
+                             f' != --member {args.member!r}')
+        if any(Path(str(p)).name == args.member for p in allruns):
+            raise SystemExit(f'{args.member!r} IS in the checkpoint conf '
+                             f'runs -- drop --run-dir and use the conf path')
+        keep = [args.run_dir]
+    else:
+        keep = [p for p in allruns if Path(str(p)).name == args.member]
+        if not keep:
+            raise SystemExit(f'--member {args.member!r} is not one of the '
+                             f'checkpoint conf runs: '
+                             f'{[Path(str(p)).name for p in allruns]}')
     conf['data']['runs'] = keep
 
     runs = build_runs(conf)
@@ -316,6 +337,10 @@ def main(argv=None):
         u_rotational=False,
         boxcut_trained_with=boxcut_trained_with,
         boxcut_applied_here=0.0,
+        # empty string = the member is in the checkpoint's own conf runs;
+        # a path = the OOD-member case (family checkpoint evaluated on a
+        # member outside its training set -- --run-dir help text).
+        ood_run_dir_override=str(args.run_dir or ''),
         rho=rho,
         per_frame=per_frame,
         units=('every field in this bundle is DIMENSIONAL. The pipeline '

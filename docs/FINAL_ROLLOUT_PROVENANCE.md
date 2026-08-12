@@ -2854,3 +2854,55 @@ withheld figures; nothing else moves.
 - `ieee_oceans26/FpCape/OOD_case_Re3900_shorter_and_fatter_cape/`:
   Sanaa's reference layout mirrored (12 PNG; `priori/` absent pending
   ORCD).
+
+## M4 — completion: the M2 re-run, same day (ORCD relay restored)
+
+The relay came back the same evening; the M2 re-run list was executed
+verbatim on ORCD (Slurm 20247095, `mit_normal` CPU, the `apb.sbatch`
+pattern) and the withheld figures rebuilt through the same delivery code
+paths.  Every cross-host hop was md5-verified end to end.
+
+- **Masks**: `pull_fdns_masks.py FPCape-const_short` on ORCD against
+  `runs_piff/nr_cape_v4/best.pt` (the member's data was already staged at
+  `~/qg-data/.../FPCape-const_short` by `relay_capeshort_to_orcd.sh`, plus
+  manifest and SDF).  `m_train` = 40,833 of `m_rig` 48,021 px
+  (difference 7,188, upstream_diff 0, train x/D in [-0.853, 6.563]);
+  D/xc/yc byte-consistent with the M1 values.  The `_pull` mask file was
+  replaced; the delivery-day `m_rig`-only copy is kept beside it as
+  `.bak_mrigonly`.
+- **A-priori bundle**: `nr_apriori_bundle.py` gained the documented
+  `--run-dir` OOD case — the FAMILY checkpoint evaluated on a member
+  outside its conf runs, the same construction `pull_fdns_masks` /
+  the deployed `ClosureForcing` arm already use, recorded in the bundle
+  as `ood_run_dir_override` (CONVENTIONS 2 row 1).  40 held-out val
+  frames, t = [102.15, 119.70] — the conf's global val window on this
+  member's record, the window `relay_capeshort_to_orcd.sh` verified
+  coverage for, and the same window as the IND cape bundle.  rho_all
+  0.9342, corr_median 0.9254, amplitude_ratio_median 0.913, rel_median
+  0.379 with the identity closing to 1e-4 (L003).  Staged local at
+  `training_new_results/apriori_bundles/` (the `_rebuild_set06.sh`
+  AP_DIR).
+- **B8 stage**: `extract_pi_cospectra.py` on ORCD (data, new masks and
+  code co-located), all 489 stored frames, ruled population m_train
+  40,833 px, `--t-shed 6.3356849003810565` (the run's own meta value,
+  L009), Parseval T_Z 4.4e-16 / T_E 9.5e-16.
+- **Figures rebuilt** (engines, never by hand): A1/A2/A3/A5/A6 rendered
+  from the bundle (`--only` F8 guard) and merged; `deliver_set06` →
+  `06_ABCD_battery` now **32 PNG, IND-cape parity**, B8 truth-side
+  order-assert passed.  `make_final_rollout --only 01_SMAG 04_LES-CNN`:
+  `01_SMAG/transfer_TZ_3Tshed.png` DRAWN (m_train population, net
+  -0.370); the 04_LES-CNN transfer stays WITHHELD by the CONVENTIONS 9
+  rms gate — `pi_rms_ratio` 355.9 against the gate of 100, the same
+  verdict as the IND cape (393.4): the sgs_brink recorder stores the
+  scheme residual under the model's name, a property of the arm, not of
+  the population and not of this member.  `favorite_plots` **12/12**
+  (`priori/A_priori_Pipred_vsPi.png` present); delivered tree 263 PNG,
+  PNG-only check passed.
+- **ieee mirror**: `priori/` added (13 PNG; the FpC OOD reference layout
+  carries one); the 12 pre-existing mirror files are byte-identical to
+  the rebuilt favourites.
+- `rec_FPCape-const_short.json` carries the merged record
+  (`m_round_completion` stamp; sets 01/04, populations, geometry,
+  favourites replaced from the completion build).
+- Remaining gap, deliberate: set 03 (no fine 2048² column staging exists
+  for this member — permanent, recorded, not chased).
