@@ -89,14 +89,23 @@ def measure_obstacle(chi, xs, ys, dx, dy):
     }
 
 
-def geometry(mask_cfg, Lx, Ly, meas, dx, dy):
+def geometry(mask_cfg, Lx, Ly, meas, dx, dy, chi=None, xs=None, ys=None):
     """(D, x_c, y_c, provenance, certification) per mask function.
 
     Each branch states WHERE the number comes from and is checked against the
     measurement; a disagreement is a hard failure, never a warning.
+    `chi`, `xs`, `ys` (the stored filtered mask and its axes) are needed only
+    by multi-body branches for per-body presence checks.
     """
     fn = mask_cfg['function']
     checks = []
+
+    def _chi_at(x, y):
+        """chi_obs_bar sampled at the nearest pixel to (x, y) — spatial
+        nearest-pixel lookup (L024 governs TIME selection, not space)."""
+        return float(chi[int(np.argmin(np.abs(ys - y))),
+                         int(np.argmin(np.abs(xs - x)))])
+
     if fn == 'circular':
         D = 2.0 * float(mask_cfg['r'])
         x_c, y_c = Lx / 2.0, Ly / 2.0
@@ -178,10 +187,49 @@ def geometry(mask_cfg, Lx, Ly, meas, dx, dy):
                   f"{meas['x_centroid']:.4f} is closer to x_center*Lx="
                   f"{x_alt:.4f} than to the domain centre {x_c:.4f} — the "
                   f"'square_prism ignores x_center' rule does NOT hold here")
+    elif fn == 'three_cylinder':
+        # FPC3: three discs, each D = 2*mask.r = the charter cylinder D.
+        # Middle disc = the EXACT production FPC cylinder (same r, domain
+        # center); top/bottom pair at x + dx_gap, y +- y_off. (D, x_c, y_c)
+        # are the MIDDLE cylinder's -- the primary body, so zeta stays the
+        # shared modulation coordinate and the lee probe row matches FPC.
+        D = 2.0 * float(mask_cfg['r'])
+        x_c, y_c = Lx / 2.0, Ly / 2.0
+        dx_gap = float(mask_cfg['dx_gap'])
+        y_off = float(mask_cfg['y_off'])
+        prov = ('three_cylinder: D = 2*mask.r (charter cylinder D); '
+                '(x_c, y_c) = MIDDLE cylinder = DOMAIN CENTRE (the exact '
+                'production FPC body; three_cylinder places it at Lx/2, Ly/2 '
+                'by construction, verified here against the stored '
+                'chi_obs_bar); pair at x_c + mask.dx_gap, y_c +- mask.y_off. '
+                'Union-level centroid/area/extent checks plus per-body '
+                'presence checks at all three configured centres')
+        checks += [('x centroid vs 3-body mean x_c + 2/3*dx_gap',
+                    x_c + 2.0 * dx_gap / 3.0, meas['x_centroid'],
+                    TOL_CELLS_CENTROID * dx),
+                   ('y centroid vs symmetry y_c', y_c, meas['y_centroid'],
+                    TOL_CELLS_CENTROID * dy),
+                   ('D_equivalent vs sqrt(3)*D', np.sqrt(3.0) * D,
+                    meas['D_equivalent'], TOL_CELLS_EXTENT * dx),
+                   ('x extent vs dx_gap + D', dx_gap + D, meas['len_x'],
+                    TOL_CELLS_EXTENT * dx),
+                   ('y extent vs 2*y_off + D', 2.0 * y_off + D, meas['len_y'],
+                    TOL_CELLS_EXTENT * dy)]
+        # per-body presence: the filtered mask must be ~1 at each configured
+        # centre and ~0 at the mid/top gap midpoint (the open corridor the
+        # middle wake uses) — this is what union bbox/area cannot distinguish
+        # from e.g. two bodies plus an offset blob.
+        checks += [('chi at middle centre ~ 1', 1.0, _chi_at(x_c, y_c), 0.45),
+                   ('chi at top centre ~ 1', 1.0,
+                    _chi_at(x_c + dx_gap, y_c + y_off), 0.45),
+                   ('chi at bottom centre ~ 1', 1.0,
+                    _chi_at(x_c + dx_gap, y_c - y_off), 0.45),
+                   ('chi at mid/top gap midpoint ~ 0', 0.0,
+                    _chi_at(x_c + dx_gap / 2.0, y_c + y_off / 2.0), 0.05)]
     else:
         _fail(f"unsupported mask.function {fn!r} — refusing to invent geometry "
-              f"(circular | cape | suboff2d_sail | square_prism are certified "
-              f"here)")
+              f"(circular | cape | suboff2d_sail | square_prism | "
+              f"three_cylinder are certified here)")
 
     cert = []
     for label, want, got, tol in checks:
@@ -280,7 +328,10 @@ def main():
     width = float(cfg['bc']['width'])
 
     meas = measure_obstacle(chi_obs[0], xs, ys, dx, dy)
-    D, x_c, y_c, geom_prov, cert = geometry(cfg['mask'], Lx, Ly, meas, dx, dy)
+    D, x_c, y_c, geom_prov, cert = geometry(cfg['mask'], Lx, Ly, meas, dx, dy,
+                                            chi=np.asarray(chi_obs[0],
+                                                           dtype=np.float64),
+                                            xs=xs, ys=ys)
 
     # U(t) cross-check: the table the loader will re-read must reproduce U_snap
     tab = np.load(table)
@@ -335,7 +386,8 @@ def main():
         'table': {'dt': dt_tab, 'len': int(len(tab['U'])), 'meta': tab_meta},
         'physics': {
             'nu': nu, 'D': D, 'r': (float(cfg['mask']['r'])
-                                    if cfg['mask']['function'] == 'circular'
+                                    if cfg['mask']['function'] in
+                                    ('circular', 'three_cylinder')
                                     else None),
             'x_c': x_c, 'y_c': y_c,
             'penalty_factor': penalty, 'sponge_factor': sponge_factor,
