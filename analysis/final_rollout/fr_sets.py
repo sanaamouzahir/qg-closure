@@ -427,6 +427,13 @@ def transfer(case, out, horizon, name):
     pt = case.pi(horizon, 'truth')
     if pa is None:
         return None
+    if C.M_TRAIN is None:
+        # the mask producer's documented absent case (fr_core.configure):
+        # this figure's population is m_train and no substitute population
+        # is admissible, so the figure is WITHHELD and the gap recorded.
+        return dict(png=None, withheld=True,
+                    why='m_train unavailable: %s'
+                        % C.G.get('m_train_absent', 'producer absent case'))
     m = C.M_TRAIN.astype(float)
     ra = float(np.sqrt(np.mean((pa * m) ** 2)))
     gate = None

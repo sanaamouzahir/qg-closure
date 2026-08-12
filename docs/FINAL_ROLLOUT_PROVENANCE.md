@@ -2784,3 +2784,73 @@ K-round delivery.
 
 The mechanism attribution and the full quantitative account of the wall
 sheet are in `docs/REPORT_SECTION_cape_wall_sheet_2026-08-10.md`.
+
+# M-round — FPCape-const_short (OOD fat/short cape), 2026-08-11
+
+First delivery of the OOD cape member, the day its LES-CNN (sgs_brink)
+arm landed (mseas SGE 1851165, capeLESCNN; qacct exit 0 / failed 0).
+
+## M0 — completion verification (L025/L018)
+
+- `NR_SGSBRINK_33P/meta.json`: `complete = true`, steps_done 1,672,621,
+  t_reached 219.427625 = t_start 10.35 + 33 x T_shed 6.3356849 exactly.
+- On-cluster poller `/tmp/watch2.log`: `nonfinite=0` on every pass
+  through the final one; the extract job re-checked `nonfinite_arrays`
+  = [] on all four Cd/Cl legs.
+- The L025 gate (`arm_inventory.require_complete`) ran inside both pulls.
+
+## M1 — pulls (mseas jobs 1852401 / 1852403)
+
+capeS_01 / capeS_05 reference bundles (`pull_final7_mseas_geom`, n=342,
+D_chi 2.6610, short 3.000 T, long 32.948 T), capeS_07 lockstep bundle
+(`pull_fdns_final7` with the QG_NR_DATA override, n=342 paired frames,
+max pairing offset 0.225 t.u. = 0.0355 T, 7 duplicate pairs recorded),
+4-leg Cd/Cl stage (`nr_force_extract`), forces/probes stage
+(`extract_forces_probes` + `make_probe_arm`).  `add_member_chi` verified
+the chi maps reproduce the bundle's stored valid mask (48,021 px) and
+left the 8 pre-existing keys byte-identical.
+
+## M2 — the m_train absence (ORCD outage), and how it is handled
+
+`m_train` for this member is `dataset_piff.RunData.valid` under the
+`nr_cape_v4` checkpoint, which exists ONLY on ORCD; the mseas->ORCD
+control socket was down all evening (the relay cron mailed "socket
+DOWN"), and direct ORCD connections are forbidden (fail2ban, L023).
+`pull_fdns_masks` therefore took its documented ABSENT branch: the mask
+file carries `m_rig` only plus `m_train_why_absent`.  Consumers now
+honour that case instead of crashing (fr_core.configure, pp_abcd._masks:
+M_TRAIN = None); every m_train-population figure is WITHHELD with the
+gap recorded, never drawn on a substitute population:
+- `transfer_TZ_*` (fr_sets), B8 truth-side budget/co-spectra
+  (`extract_pi_cospectra` not run -- its ruled population is m_train),
+  A5 a-priori scatter (needs the ORCD a-priori bundle anyway).
+TO RE-RUN once ORCD returns: `pull_fdns_masks.py FPCape-const_short` on
+ORCD (or with the ckpt relayed), re-pull the mask file, then rebuild the
+withheld figures; nothing else moves.
+
+## M3 — what shipped
+
+- `Final_rollout_constant_results_OOD_cases/FPCape-const_short/`:
+  sets 01/02/04/05 + fieldplots (223 PNG) + `06_ABCD_battery` (25 PNG:
+  21 battery renders, same 21/32 coverage as the delivered IND cape,
+  plus C2/C4 from pp_c2c4) + `favorite_plots` (11 of 12 slots; only
+  `priori/A_priori_Pipred_vsPi.png` absent, ORCD-blocked).  Gap: 03
+  (no fine column staging exists for this member).
+- Geometry all chi-derived at configure: xc 5.0190, yc 0.9329,
+  D 2.6610; wall band rows 0-1, drawn window rows [2,250] (CONVENTIONS
+  15 y-crop, all legs alike), strip rows 251-255; CONVENTIONS 3a ~1%
+  vlim pick MEASURED on the member's own stored fDNS = 10 at both
+  horizons (sets also carry 1.5/2/3/14 (short) and 3/12/18/30 (long)).
+- `Final_rollout_constant_results_OOD_cases/CdCl_traces/`: F1-F4 both
+  views, all six members, LES-CNN leg = TOTAL applied body force (L027).
+  FPCape-const_short common window [16.748, 219.412] (31.99 T_shed):
+  Cd_mean/DNS = LES 1.623 +- 0.023, SMAG 1.590 +- 0.023, LES-CNN
+  1.016 +- 0.019 (1-T_shed block jackknife); Cl_mean DNS 1.153 /
+  LES-CNN 1.276 / LES 3.351 / SMAG 3.253.  The settled view coincides
+  with the full-view stats window on this member (restart wash-out is
+  inside the 1-T_shed allowance).  V2 shedding-ratio check reads
+  f_Cd/f_Cl = 1 (FAIL) exactly as on the IND cape -- a property of the
+  wall-mounted geometry, not of this run.
+- `ieee_oceans26/FpCape/OOD_case_Re3900_shorter_and_fatter_cape/`:
+  Sanaa's reference layout mirrored (12 PNG; `priori/` absent pending
+  ORCD).

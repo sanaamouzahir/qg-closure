@@ -1,38 +1,43 @@
 {
-  "modulation_signals.png": {
-    "inputs": [
-      "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\training\\modulation.py"
-    ],
-    "computed": "signal_re() imported from training/modulation.py (charter constants unchanged); t in [0,120], dt=5.0e-3, T_wait=30, seed=DEFAULT_SEED=20260707; rows const(3900)/sine/ramp/OU/telegraph/chirp; band [2200,5600] shaded, Re_mid=3900 dashed, T_wait dashed",
-    "fallback": null
-  },
-  "dns_fdns_smearing.png": {
-    "inputs": [
-      "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\02_jonly_true_subgrid.npz",
-      "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz"
-    ],
-    "computed": "fDNS omega_bar frame at t=54.0073 (3 T_shed after t_start=45.09, FPC-const, 256^2), omega*=omega D/U with D=1.248409, U=2.0; scale +-1.5 (CONVENTIONS 3a short horizon), seismic, saturating fraction 0.0122; panel (a) body content shown with chi contours 0.1/0.5/0.9 + body zoom inset (interior |omega*| rms 2.554 -- the filter-smeared wake content inside the body); panel (b) display convention chi>0.5 and chi_sponge>1e-2 blanked (CONVENTIONS 15, display only)",
-    "fallback": "NO fine-grid DNS panel: no 2048^2 DNS frame is stored on this machine, the approved overview PNGs (qg_dns_overview_2026-08-10) are not present locally, and mseas is unreachable (ssh timeout, 2 attempts). Figure delivered as the 2-panel fDNS variant (allowed \"2- or 3-panel\"); DNS panel to be added when the approved overview PNGs or mseas access are available."
-  },
-  "geometries_overview": {
-    "inputs": [],
-    "computed": null,
-    "fallback": "NOT PRODUCED. The approved overview PNGs (overview_FPC.png / overview_cape.png / overview_submarine.png from pp_overview_geometry.py) were not found anywhere under C:/Users/mouza/Downloads or the repo, and mseas is unreachable (ssh timeout). They are approved artifacts and must be copied unchanged -- regeneration is explicitly forbidden and the raw 2048^2 DNS inputs are cluster-only, so no local rebuild is possible either. Copy them into paper/sgs_ieee/figs/ when connectivity returns."
-  },
-  "mask_sdf_channels.png": {
-    "inputs": [
-      "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz",
-      "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\dataset_piff.py"
-    ],
-    "computed": "chi_obs_bar (coarse smeared mask, [0,1]) read from chi_obs_coarse.npz; sdf* recomputed locally with the dataset code path (dataset_piff.signed_distance: EDT on chi>0.5, sampling dx=L/256; sdf*=clip(sdf,+-2D)/2D, sdf_clip_D=2.0 from conf_piff_nr_*_v4.yaml; D from chi via nr_common 2*sqrt(area/pi), checked against the PATHS.md registry values to <0.1%): FPC-const D=1.248409, FPCape-const D=2.647116, FPSub-sail_3900 D=3.919739. Cape column drawn rows [2,250] (CONVENTIONS 15 y-seam crop, display only). cmap seismic both rows (project rule); chi colorbar [0,1], sdf* [-1,1]",
-    "fallback": "sdf* is a local recomputation via the identical code path -- the stored SDF_s8_specg_jac32_dl15.npy lives on ORCD only."
-  },
-  "filter_transfer.png": {
-    "inputs": [
-      "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\compute_pi_ff_gaussian_rebuild.py",
-      "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\refilter_specg.py"
-    ],
-    "computed": "analytic transfer functions, exact code forms: G1=exp(-k^2 (1.5 dx_FR)^2/6) (make_all_gaussian_filter / refilter_specg sigma1), G2=exp(-k^2 (dl*8*dx_FR)^2/6), dx_FR=8pi/2048; total G1*G2 for dl=1.0 and dl=1.5; x-axis k_phys=2pi k_idx/L; coarse-grid Nyquist k=32 (k_idx 128) marked -- the specg spectral truncation zeroes everything beyond it. Consistency: dl=1.0 transfer at k_phys 16/32/45.25 = 0.653/0.182/0.033 vs the certified 0.65/0.18/0.03 (refilter_specg gate).",
-    "fallback": null
-  }
+ "modulation_signals.png": {
+  "inputs": [
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\training\\modulation.py"
+  ],
+  "computed": "signal_re() imported from training/modulation.py (charter constants unchanged); t in [0,120], dt=5.0e-3, T_wait=30, seed=DEFAULT_SEED=20260707; rows const(3900)/sine/ramp/OU/telegraph/chirp; band [2200,5600] shaded, Re_mid=3900 dashed, T_wait dashed",
+  "fallback": null
+ },
+ "dns_fdns_smearing.png": {
+  "inputs": [
+   "C:/Users/mouza/Downloads/qg-closure/tmp/wt-sgs/analysis/paper_plots/dns_frame_FPC-const_t54p007.npz",
+   "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\02_jonly_true_subgrid.npz",
+   "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz"
+  ],
+  "computed": "3-panel: (1) raw 2048^2 DNS omega* at t=54.0000 (frame sliced on mseas by metrics.nearest_frame, provenance in the frame npz; fine chi>0.5 blanked -- the sharp body), (2) stored fDNS omega_bar* frame t=54.0000 with the filter-smeared interior SHOWN, chi contours 0.1/0.5/0.9 + body zoom inset, (3) the display convention: chi>0.5 and chi_sponge>1e-2 blanked (CONVENTIONS 15, display only). omega* = omega D/U, D=1.248409, U instantaneous per leg; scale +-1.5 (3a short-horizon pick), seismic, aspect-equal, math-only canvas. DNS/fDNS pairing offset 0.0000 t.u. Saturating fractions: DNS 0.0100, fDNS 0.0132.",
+  "fallback": null
+ },
+ "geometries_overview": {
+  "inputs": [
+   "C:/Users/mouza/Downloads/ieee_oceans26/FpC/INDcase_OOD_case_setup.png",
+   "C:/Users/mouza/Downloads/ieee_oceans26/FpCape/INDcase_OOD_case_setup.png",
+   "C:/Users/mouza/Downloads/ieee_oceans26/FpSubmarine/INDcase_OOD_case_setup.png"
+  ],
+  "computed": "geom_fpc.png / geom_cape.png / geom_sub.png = byte copies of the approved overview panels (md5 44d58335... / 64c26f8e... / 5b117fd3...). COPIED UNCHANGED (md5-verified) from the approved delivery, relocated by Sanaa into C:/Users/mouza/Downloads/ieee_oceans26/<geometry>/INDcase_OOD_case_setup.png (the 2026-08-10 qg_dns_overview folder was a prior location of the same approved pp_overview_geometry.py output). No regeneration performed.",
+  "fallback": null
+ },
+ "mask_sdf_channels.png": {
+  "inputs": [
+   "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz",
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\dataset_piff.py"
+  ],
+  "computed": "chi_obs_bar (coarse smeared mask, [0,1]) read from chi_obs_coarse.npz; sdf* recomputed locally with the dataset code path (dataset_piff.signed_distance: EDT on chi>0.5, sampling dx=L/256; sdf*=clip(sdf,+-2D)/2D, sdf_clip_D=2.0 from conf_piff_nr_*_v4.yaml; D from chi via nr_common 2*sqrt(area/pi), checked against the PATHS.md registry values to <0.1%): FPC-const D=1.248409, FPCape-const D=2.647116, FPSub-sail_3900 D=3.919739. Cape column drawn rows [2,250] (CONVENTIONS 15 y-seam crop, display only). cmap seismic both rows (project rule); chi colorbar [0,1], sdf* [-1,1]",
+  "fallback": "sdf* is a local recomputation via the identical code path -- the stored SDF_s8_specg_jac32_dl15.npy lives on ORCD only."
+ },
+ "filter_transfer.png": {
+  "inputs": [
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\compute_pi_ff_gaussian_rebuild.py",
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\refilter_specg.py"
+  ],
+  "computed": "analytic transfer functions, exact code forms: G1=exp(-k^2 (1.5 dx_FR)^2/6) (make_all_gaussian_filter / refilter_specg sigma1), G2=exp(-k^2 (dl*8*dx_FR)^2/6), dx_FR=8pi/2048; total G1*G2 for dl=1.0 and dl=1.5; x-axis k_phys=2pi k_idx/L; coarse-grid Nyquist k=32 (k_idx 128) marked -- the specg spectral truncation zeroes everything beyond it. Consistency: dl=1.0 transfer at k_phys 16/32/45.25 = 0.653/0.182/0.033 vs the certified 0.65/0.18/0.03 (refilter_specg gate).",
+  "fallback": null
+ }
 }

@@ -23,9 +23,17 @@ import sys
 
 import numpy as np
 
-CODE = '/home/sanaamz/qg-closure/ml_closure'
-DATA = '/home/sanaamz/qg-data/SGS_closure_ensemble_noreflection'
-OUT = '/home/sanaamz/pull_fdns'
+# Defaults are ORCD's.  The two OOD members' data lives ON MSEAS, so the
+# same script must be runnable there: override via environment, never by
+# editing (the same twin-host rule as pull_fdns_final7).  On a host that
+# has the data but NOT the family checkpoint the script takes its own
+# documented absent branch: the mask file is written with m_rig only and
+# `m_train_why_absent` recorded -- never a fabricated m_train.
+CODE = os.environ.get('QG_NR_CODE', '/home/sanaamz/qg-closure/ml_closure')
+DATA = os.environ.get('QG_NR_DATA',
+                      '/home/sanaamz/qg-data/SGS_closure_ensemble_'
+                      'noreflection')
+OUT = os.environ.get('QG_NR_OUT', '/home/sanaamz/pull_fdns')
 PRODUCT = 'DNS_LES_s8_specg_jac32_dl15.npz'
 L_DOM = 25.132741228718345
 sys.path.insert(0, CODE)
@@ -64,7 +72,10 @@ def main():
     import torch
     from closure_forcing import ClosureForcing
     os.makedirs(OUT, exist_ok=True)
+    only = sys.argv[1:] or None
     for member, run, D_exp in MEMBERS:
+        if only and member not in only:
+            continue
         mdir = os.path.join(DATA, member)
         ppath = os.path.join(mdir, PRODUCT)
         if not os.path.exists(ppath):

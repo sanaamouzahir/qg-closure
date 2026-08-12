@@ -119,7 +119,12 @@ def main(member, only=None, out_root=None):
            'sets_built': sorted(want),
            'partial_build': bool(only),
            'populations': {'m_rig': int(C.M_RIG.sum()),
-                           'm_train': int(C.M_TRAIN.sum())},
+                           # None = the mask producer's documented absent
+                           # case (checkpoint unreachable); the reason is
+                           # in geometry.m_train_absent and every m_train
+                           # figure is withheld with the gap recorded.
+                           'm_train': (None if C.M_TRAIN is None
+                                       else int(C.M_TRAIN.sum()))},
            # CONVENTIONS 1b: the profile population is off the canvas, so
            # it lives here -- per station, with the measured fluid extent
            # that says whether a curve ends at the grid or at a mask.

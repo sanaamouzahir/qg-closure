@@ -650,7 +650,8 @@ def _wall_rows(member, chi, body):
         chi_over_body_columns=[float(v) for v in prof[:4]],
         px_zeroed_in_m_rig=int(M_RIG[rows, :].sum()),
         px_in_m_rig_fraction=float(M_RIG[rows, :].sum() / M_RIG.sum()),
-        px_zeroed_in_m_train=int(M_TRAIN[rows, :].sum()),
+        px_zeroed_in_m_train=(None if M_TRAIN is None
+                              else int(M_TRAIN[rows, :].sum())),
         applies_to='FIELD PLOTS ONLY (fr_core.field_panel, i.e. the '
                    'fields_*Tshed rows and the fieldplots tree). No other '
                    'figure family, no profile, no spectrum.',
@@ -810,9 +811,32 @@ def configure(member):
     dx = L / N
     mp = np.load(os.path.join(PULL, 'mask_populations_%s.npz' % member),
                  allow_pickle=True)
-    M_TRAIN = np.asarray(mp['m_train'], bool)
     M_RIG = np.asarray(mp['m_rig'], bool)
-    assert not (M_TRAIN & ~M_RIG).any(), 'm_train must be a subset of m_rig'
+    # m_train comes from the REGISTERED producer (pull_fdns_masks), which
+    # documents an ABSENT case: when the family checkpoint is unreachable
+    # it writes the file WITHOUT the key and records why in `info`, rather
+    # than serving a fabricated population under the real name (L010).
+    # Honour that case here: M_TRAIN = None, the producer's reason travels
+    # into the provenance record, and every m_train-population figure is
+    # WITHHELD with the gap recorded (fr_sets.transfer) -- never drawn on
+    # a substitute population.  First occurrence: FPCape-const_short,
+    # 2026-08-11 -- nr_cape_v4 lives on ORCD only and the ORCD control
+    # socket was down on delivery day.
+    if 'm_train' in mp.files:
+        M_TRAIN = np.asarray(mp['m_train'], bool)
+        assert not (M_TRAIN & ~M_RIG).any(), \
+            'm_train must be a subset of m_rig'
+    else:
+        M_TRAIN = None
+        why = ''
+        if 'info' in mp.files:
+            try:
+                why = json.loads(str(mp['info'])).get('m_train_why_absent',
+                                                      '')
+            except Exception:
+                why = ''
+        G['m_train_absent'] = why or ('the mask producer wrote no m_train '
+                                      'key (checkpoint unreachable)')
     ch = np.load(os.path.join(PULL, 'chi_obs_coarse.npz'))
     CHI = np.asarray(ch['%s_chi_obs' % member], float)
     # the body outline is traced from chi_obs, never from an assumed shape;

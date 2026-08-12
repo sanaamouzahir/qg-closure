@@ -173,6 +173,15 @@ def _bundle(member, stem):
 def _masks(member):
     z = np.load(PULL / f'mask_populations_{member}.npz', allow_pickle=True)
     m_rig = np.asarray(z['m_rig'], dtype=bool)
+    # The producer (pull_fdns_masks) documents an ABSENT case: with the
+    # family checkpoint unreachable it writes the file WITHOUT the key and
+    # records why, never a fabricated population (L010).  Honour it: the
+    # battery's m_rig figures are unaffected, and every m_train-population
+    # figure must withhold (same rule as fr_core.configure).  First
+    # occurrence: FPCape-const_short, 2026-08-11 (nr_cape_v4 is ORCD-only
+    # and the ORCD control socket was down on delivery day).
+    if 'm_train' not in z.files:
+        return m_rig, None
     m_train = np.asarray(z['m_train'], dtype=bool)
     if (m_train & ~m_rig).any():
         raise ValueError(f'{member}: m_train is not a subset of m_rig')
@@ -519,7 +528,8 @@ def load_abcd(member, ref='smag', label=''):
     U_mean = 1.0 if star else U_inlet_mean
     meta = dict(
         ref_arm=ref, member_name=member,
-        n_valid=int(m_rig.sum()), n_m_train=int(m_train.sum()),
+        n_valid=int(m_rig.sum()),
+        n_m_train=(None if m_train is None else int(m_train.sum())),
         stats_every=0, n_frames=int(R.stats['arm_n']),
         n_stats=int(R.stats['arm_n']),
         population_stored=str(R.stats['population']),
@@ -640,7 +650,8 @@ def _consistency(case, arms, ref, m_rig, m_train, D_meas, region_bounds,
     numbers ride onto the figures instead of being assumed."""
     c = {}
     c['n_valid_m_rig'] = int(m_rig.sum())
-    c['n_valid_m_train'] = int(m_train.sum())
+    c['n_valid_m_train'] = (None if m_train is None
+                            else int(m_train.sum()))
     c['D_from_chi_obs'] = float(D_meas)
     c['region_map_source'] = 'dataset_piff.RunData, via the a-priori bundle'
     c['region_bounds_read_off_the_map'] = [float(v) for v in region_bounds]

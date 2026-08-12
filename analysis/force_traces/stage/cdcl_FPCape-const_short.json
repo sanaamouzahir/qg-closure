@@ -34,18 +34,17 @@
    "samples_per_T_shed": 101.3709584060969,
    "resolves_CL": true,
    "resolves_CD": true,
-   "n_in_window": 3243,
-   "Cd_mean": 5.550138341878061,
-   "Cd_rms_fluct": 0.38302715956905625,
-   "Cl_mean": 3.3511853641376663,
-   "Cl_rms_fluct": 1.6085804484152253,
    "record_extent": [
     10.4125,
     219.4125
    ],
    "n_record": 3345,
+   "n_in_window": 3243,
    "n_trimmed_to_window": 102,
-   "Cd_over_DNS_jackknife_se": 0.02344113557644565
+   "Cd_mean": 5.550138341878061,
+   "Cd_rms_fluct": 0.38302715956905625,
+   "Cl_mean": 3.3511853641376663,
+   "Cl_rms_fluct": 1.6085804484152253
   },
   "SMAG": {
    "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/NR_ref_smag_cs0.15_houli_33p_dense/forces.csv",
@@ -74,18 +73,50 @@
    "samples_per_T_shed": 101.3709584060969,
    "resolves_CL": true,
    "resolves_CD": true,
-   "n_in_window": 3243,
-   "Cd_mean": 5.436172356995849,
-   "Cd_rms_fluct": 0.332271535315187,
-   "Cl_mean": 3.2532992819751567,
-   "Cl_rms_fluct": 1.4879686437511124,
    "record_extent": [
     10.4125,
     219.4125
    ],
    "n_record": 3345,
+   "n_in_window": 3243,
    "n_trimmed_to_window": 102,
-   "Cd_over_DNS_jackknife_se": 0.02255484867010897
+   "Cd_mean": 5.436172356995849,
+   "Cd_rms_fluct": 0.332271535315187,
+   "Cl_mean": 3.2532992819751567,
+   "Cl_rms_fluct": 1.4879686437511124
+  },
+  "LES-CNN": {
+   "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/NR_SGSBRINK_33P/forces.csv",
+   "eta": 0.00012812499999999998,
+   "definition": "TOTAL applied body force = coarse Brinkman patch + injected commutator = filtered fine Brinkman force = fine Brinkman force (k=0 preserved)",
+   "k0_preservation": "INT G[chi]/INT chi = 1.0 to 2.5e-9, measured",
+   "column": "I_u_fine / I_v_fine",
+   "unphysical_column_NOT_used": "UNPHYSICAL_I_*_coarse_chi -- the penalisation integral on an unpenalised state; 83.1x too large and a force this arm never experiences",
+   "twin_caveat": "this is the rig re-integrated fine twin, which separates from the recorded DNS on the Lyapunov clock: means/rms/ratios are sound, the instantaneous curve is a different realisation",
+   "n_samples": 16220,
+   "t0": 16.687625,
+   "t1": 219.425125,
+   "dt_record": 0.012500000000002842,
+   "samples_per_T_shed": 506.85479203036925,
+   "superseded_coarse_chi_reading": {
+    "Cd_mean": -1277.8532869348128,
+    "why_not_used": "penalisation formula on an unpenalised state; a force the arm never feels"
+   },
+   "resolves_CL": true,
+   "resolves_CD": true,
+   "record_extent": [
+    16.687625,
+    219.425125
+   ],
+   "n_record": 16220,
+   "n_in_window": 16213,
+   "n_trimmed_to_window": 7,
+   "Cd_mean": 3.4727319028914083,
+   "Cd_rms_fluct": 0.6516650349388089,
+   "Cl_mean": 1.2760337584673824,
+   "Cl_rms_fluct": 1.4325546334849115,
+   "same_object_as_penalised_arms": true,
+   "comparability_note": "PASS: total applied body force (coarse patch + injected commutator) = filtered fine Brinkman force = fine Brinkman force, since the filter preserves k=0 to 2.5e-9. Directly comparable to DNS; the ratio to DNS is the arm error."
   },
   "DNS": {
    "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-simple-package-stable/src/qg/outputs/SGS_closure_ensemble_noreflection/FPCape-const_short/scalars.npz",
@@ -112,17 +143,17 @@
    "samples_per_T_shed": 5068.547920309455,
    "resolves_CL": true,
    "resolves_CD": true,
-   "n_in_window": 162132,
-   "Cd_mean": 3.4196580271847448,
-   "Cd_rms_fluct": 0.6565881228022422,
-   "Cl_mean": 1.1531468737646746,
-   "Cl_rms_fluct": 1.5102193193778781,
    "record_extent": [
     0.0,
     220.49875
    ],
    "n_record": 176400,
-   "n_trimmed_to_window": 14268
+   "n_in_window": 162132,
+   "n_trimmed_to_window": 14268,
+   "Cd_mean": 3.4196580271847448,
+   "Cd_rms_fluct": 0.6565881228022423,
+   "Cl_mean": 1.1531468737646746,
+   "Cl_rms_fluct": 1.5102193193778781
   }
  },
  "reproduction": {
@@ -155,7 +186,6 @@
    "pass_": true
   }
  },
- "LES-CNN_absent_because": "no lockstep force record exists for this member yet, so the TOTAL applied body force (coarse patch + injected commutator) cannot be formed. The LES-CNN arms for the two OOD members are the runs still in flight (sub6LESCNN on mseas; the cape one queued behind it). Nothing is substituted for the leg and the other three are drawn as they stand.",
  "DNS_field_leg": {
   "source": "/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-sgs-closure/ml_closure/fp_stage/forces_dns_FPCape-const_short.npz",
   "eta": 0.00012812499999999998,
@@ -206,17 +236,20 @@
   219.4125
  ],
  "common_window_periods": 31.987751645829135,
+ "common_window_rule": "intersection of EVERY leg (LES-CNN and DNS included), then advanced to at least 1 T_shed past each penalised arm restart (LES, SMAG) to clear the measured body-clearing transient",
  "population": "every scalar below is on the COMMON WINDOW [16.7482, 219.4125] -- see common_window_rule; the legs record different spans and each is restricted to it",
+ "LES-CNN_on_Cd_axis": true,
  "Cd_mean_over_DNS": {
   "LES": 1.623009756460136,
   "SMAG": 1.589683036660602,
+  "LES-CNN": 1.0155202290067458,
   "DNS": 1.0
  },
  "Cd_mean_over_coarse_houli_LES": {
   "LES": 1.0,
   "SMAG": 0.9794661001470373,
+  "LES-CNN": 0.6257018634451375,
   "DNS": 0.6161392413198113
  },
- "ratios_excluded": {},
- "common_window_rule": "intersection of EVERY leg (LES-CNN and DNS included), then advanced to at least 1 T_shed past each penalised arm restart (LES, SMAG) to clear the measured body-clearing transient"
+ "ratios_excluded": {}
 }
