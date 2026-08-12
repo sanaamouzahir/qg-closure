@@ -23,6 +23,19 @@
 # blocks < 5% (and >= 2 completed blocks). val_loss is the unweighted
 # standardized-MSE selection scalar (EnsCon never enters it).
 set -u
+# --- SGE bootstrap (cron runs a non-login shell: no SGE_ROOT, PATH lacks
+# /opt/gridengine/bin/lx-amd64, and this cell runs qmaster on port 536 not
+# the built-in 6444, so PATH alone is not enough and qsub fails looking
+# like a queue error). Same block as run_watch_autofire.sh, which is
+# verified working under a true `env -i` cron environment.
+export SGE_ROOT=${SGE_ROOT:-/opt/gridengine}
+export SGE_CELL=${SGE_CELL:-default}
+# settings.sh appends to MANPATH without defaulting it -> aborts under set -u
+set +u
+[ -r "$SGE_ROOT/$SGE_CELL/common/settings.sh" ] && . "$SGE_ROOT/$SGE_CELL/common/settings.sh"
+set -u
+export PATH=$SGE_ROOT/bin/lx-amd64:/opt/rocks/bin:${PATH:-/usr/bin:/bin}
+export USER=${USER:-$(id -un)}
 QG_ROOT=/gdata/projects/ml_scope/Closure_modeling/QG-closure
 B=$QG_ROOT/qg-sgs-closure
 M=$B/ml_closure
