@@ -55,13 +55,11 @@ def _arm_set(token, out, companions=()):
                 case, out, 'long', v, nm)
     # BOTH profile layouts ship (Sanaa 2026-08-07): all stations on one
     # axes, and one subplot per station with the arms drawn together.
+    # Sanaa 2026-08-12: profiles are FULL-frame now, no m_rig band and no
+    # *_pop_fullframe duplicates (fr_sets module note); recorded core
+    # statistics stay on m_rig inside fr_sets.
     f['profiles'] = S.profiles(cases, out)
     f['profiles_by_station'] = S.profiles_by_station(cases, out)
-    # Sanaa 2026-08-07(a): the same two layouts on the FULL FRAME, body and
-    # sponge shaded and named rather than removed.  Both populations ship;
-    # the m_rig files keep their delivered names.
-    S.profiles(cases, out, pop='full')
-    S.profiles_by_station(cases, out, pop='full')
     f['spectra'] = S.spectra(cases, out)
     f['colrms'] = S.col_rms(cases, out)
     f['error_spectra_3Tshed'] = S.error_spectra(
@@ -189,8 +187,6 @@ def main(member, only=None, out_root=None):
           'truth': C.truth_provenance(cases)}
     cb['figures']['profiles'] = S.profiles(cases, out)
     cb['figures']['profiles_by_station'] = S.profiles_by_station(cases, out)
-    S.profiles(cases, out, pop='full')
-    S.profiles_by_station(cases, out, pop='full')
     cb['figures']['spectra'] = S.spectra(cases, out)
     cb['figures']['colrms'] = S.col_rms(cases, out)
     cb['figures']['error_spectra_3Tshed'] = S.error_spectra(

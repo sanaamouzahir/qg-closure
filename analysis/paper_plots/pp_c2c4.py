@@ -241,12 +241,12 @@ def c2(member, stage, out):
                     continue
                 if sps >= LINE_MIN_SAMPLES_PER_TS:
                     b.plot(x[m], v[m] / U, color=C.COL[tok], lw=C.LW[tok],
-                           ls=C.LS[tok], label=(tok if ri == 0 and ci == 0
+                           ls=C.LS[tok], label=(C.DISP(tok) if ri == 0 and ci == 0
                                                 else None))
                 else:
                     b.plot(x[m], v[m] / U, 'o', ms=3.0, mfc='none',
                            mec=C.COL[tok],
-                           label=(tok if ri == 0 and ci == 0 else None))
+                           label=(C.DISP(tok) if ri == 0 and ci == 0 else None))
                 rows.append(dict(member=member, probe_xD=float(xD[pi]),
                                  probe_yD=float(yD[pi]), token=tok,
                                  component=comp,
@@ -390,7 +390,7 @@ def _draw_force(axcol, x, Cd, Cl, tok):
     for b, y, lab in ((axcol[0], Cd, labs[0]), (axcol[1], Cl, labs[1])):
         # colour and dash carry the arm identity -- never a marker
         b.plot(x, y, color=C.COL[tok], lw=C.LW.get(tok, 1.0),
-               ls=C.LS.get(tok, '-'), label=tok)
+               ls=C.LS.get(tok, '-'), label=C.DISP(tok))
         b.axhline(float(np.mean(y)), color='#888888', lw=0.9, ls='--')
         b.set_ylabel(lab)
         b.grid(alpha=0.22)
@@ -505,15 +505,15 @@ def b8(member, stage, out):
     m = t >= C.G['t_start']
     x = (t[m] - C.G['t_start']) / Ts
     rows = [(np.asarray(z['truth_rmsPi_star'], float)[m],
-             r'$\left[\langle \Pi^{*2}\rangle\right]^{1/2}$'),
+             r'$\left[\langle \Pi^{2}\rangle\right]^{1/2}$'),
             (np.asarray(z['truth_omPi_star'], float)[m],
-             r'$\langle \bar\omega^{*}\,\Pi^{*}\rangle$'),
+             r'$\langle \bar\omega\,\Pi\rangle$'),
             (np.asarray(z['truth_negpsiPi_star'], float)[m],
-             r'$-\langle \bar\psi^{*}\,\Pi^{*}\rangle$')]
+             r'$-\langle \bar\psi\,\Pi\rangle$')]
     fig, ax = plt.subplots(1, 3, figsize=(15.0, 4.3))
     for b, (y, lab) in zip(ax, rows):
         b.axhline(0.0, color='#888888', lw=0.9)
-        b.plot(x, y, color=C.COL[C.TRUTH], lw=1.6, label=C.TRUTH)
+        b.plot(x, y, color=C.COL[C.TRUTH], lw=1.6, label=C.DISP(C.TRUTH))
         b.set_xlabel(r'$(t-t_0)/T_{s}$')
         b.set_ylabel(lab)
         b.grid(alpha=0.22)
@@ -535,7 +535,7 @@ def b8(member, stage, out):
                        r'\overline{\mathcal{F}\{-\bar\psi\}}\,'
                        r'\mathcal{F}\{\Pi\}$')):
         b.axhline(0.0, color='#888888', lw=0.9)
-        b.plot(k, y, color=C.COL[C.TRUTH], lw=1.6, label=C.TRUTH)
+        b.plot(k, y, color=C.COL[C.TRUTH], lw=1.6, label=C.DISP(C.TRUTH))
         b.set_xscale('symlog', linthresh=4.0)
         b.set_xlabel(r'$k$')
         b.set_ylabel(lab, fontsize=10.0)
@@ -572,6 +572,17 @@ def b8(member, stage, out):
 def build(member, stage, root):
     C.configure(member)
     C.style()
+    # register the member's OWN C_s for the SMAG display label (Sanaa
+    # 2026-08-12; L002): read from the SMAG bundle's recorded run meta,
+    # the same source fr_core.Case uses.  This module runs as its own
+    # process (deliver_set06 subprocess), so the registration cannot be
+    # inherited from another loader.
+    import arm_palette as _AP
+    _z = np.load(C.bundle('SMAG'), allow_pickle=True)
+    _sm = (json.loads(str(_z['meta_json'])).get('smagorinsky') or {})
+    assert 'C_s' in _sm, ('%s: SMAG bundle meta carries no smagorinsky.C_s'
+                          % member)
+    _AP.set_smag_cs(_sm['C_s'], source=str(_z['run_dir']))
     out = os.path.join(root, KEY[member], '06_ABCD_battery')
     return {'member': member,
             'C2': c2(member, stage, out),

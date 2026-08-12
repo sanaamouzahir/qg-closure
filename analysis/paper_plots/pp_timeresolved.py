@@ -399,7 +399,7 @@ def _fig_C2_velocity(case, outdir, name, vp):
         if d.size:
             picks.append(int(np.argmin(d)))
     picks = sorted(set(picks))
-    chans = [('u', r"$\bar u^{*}$"), ('v', r"$\bar v^{*}$")]
+    chans = [('u', r"$\bar u$"), ('v', r"$\bar v$")]
     fig, axs = plt.subplots(len(picks), len(chans),
                             figsize=(7.2 * len(chans), 2.6 * len(picks)),
                             sharex=True, squeeze=False)

@@ -131,7 +131,14 @@ def _profile(ax, q, yoD, arm, label=None):
 
 def _shade_invalid(ax, case, ix):
     """Grey the transverse segments where the column is outside the valid
-    population, so a profile can never be read as if it were all valid."""
+    population, so a profile can never be read as if it were all valid.
+
+    SANAA 2026-08-12: the m_rig population band comes OFF every mean-profile
+    plot, entirely -- no grey band and no legend entry.  This function is
+    now a NO-OP by ruling (kept as the one switch so the band cannot come
+    back on one figure and not another; the metric populations of
+    CONVENTIONS 2 are untouched -- only the drawn band is gone)."""
+    return False
     if case.valid is None:
         return False
     col = case.valid[:, ix]
@@ -891,14 +898,10 @@ def fig_B4(case, outdir):
             ax.set_xlim(*_ywin(case))
             if j == 0:
                 ax.set_ylabel(tex)
-    # SHADED AREAS ARE NAMED IN THE LEGEND, never in prose (Sanaa,
-    # 2026-08-07): a grey band a reader cannot identify is an
-    # unexplained mark on a canvas that carries no English.
-    axs[0, 0].legend(
-        handles=(axs[0, 0].get_legend_handles_labels()[0]
-                 + [S.shade_handle(S.SHADE_INVALID,
-                                   r'$\notin m_{\rm rig}$')]),
-        loc='upper left')
+    # SANAA 2026-08-12: the m_rig band (and its legend swatch) is off every
+    # mean-profile plot -- see _shade_invalid.
+    axs[0, 0].legend(handles=axs[0, 0].get_legend_handles_labels()[0],
+                     loc='upper left')
     fig.suptitle('B4  resolved Reynolds-stress profiles', y=0.99)
     fig.tight_layout(rect=(0, 0.02, 1, 0.965))
     cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
@@ -924,13 +927,13 @@ def fig_B5(case, outdir):
     name = 'B5_scatter_time_averaged_fields'
     arms = _arms(case, include_truth=False)
     U = S.U_ref(case)
-    quants = [('u', r'$\langle \bar u^{*} \rangle$', 'mean'),
-              ('v', r'$\langle \bar v^{*} \rangle$', 'mean'),
-              ('u', r"$\tau^R_{11} / U^{2}$", 'var'),
-              ('v', r"$\tau^R_{22} / U^{2}$", 'var'),
+    quants = [('u', r'$\langle \bar u \rangle$', 'mean'),
+              ('v', r'$\langle \bar v \rangle$', 'mean'),
+              ('u', r"$\tau_{11} / U^{2}$", 'var'),
+              ('v', r"$\tau_{22} / U^{2}$", 'var'),
               # cross moment when the run HAS it (metric v4+), gap only
               # when it genuinely does not -- asked of the Case, never assumed
-              ('uv', r"$\tau^R_{12} / U^{2}$",
+              ('uv', r"$\tau_{12} / U^{2}$",
                'cross' if case.reynolds_stress('truth', 'uv') is not None
                else 'gap')]
     m = case.valid if case.valid is not None else np.ones((case.Nc, case.Nc),
@@ -1115,16 +1118,16 @@ def fig_B5m(case, outdir, want='LES-CNN'):
     _sc = ('cross' if case.reynolds_stress('truth', 'uv') is not None
            else 'gap')
     quants = [
-        ('u', 'mean', r'$\langle \widehat{\bar u}^{*} \rangle$',
-         r'$\langle \bar u^{*} \rangle_{\mathrm{fDNS}}$'),
-        ('v', 'mean', r'$\langle \widehat{\bar v}^{*} \rangle$',
-         r'$\langle \bar v^{*} \rangle_{\mathrm{fDNS}}$'),
-        ('u', 'var', r'$\widehat{\tau^R_{11}} / U^{2}$',
-         r'$\tau^R_{11,\,\mathrm{fDNS}} / U^{2}$'),
-        ('v', 'var', r'$\widehat{\tau^R_{22}} / U^{2}$',
-         r'$\tau^R_{22,\,\mathrm{fDNS}} / U^{2}$'),
-        ('uv', _sc, r'$\widehat{\tau^R_{12}} / U^{2}$',
-         r'$\tau^R_{12,\,\mathrm{fDNS}} / U^{2}$')]
+        ('u', 'mean', r'$\langle \widehat{\bar u} \rangle$',
+         r'$\langle \bar u \rangle_{\mathrm{fDNS}}$'),
+        ('v', 'mean', r'$\langle \widehat{\bar v} \rangle$',
+         r'$\langle \bar v \rangle_{\mathrm{fDNS}}$'),
+        ('u', 'var', r'$\widehat{\tau_{11}} / U^{2}$',
+         r'$\tau_{11,\,\mathrm{fDNS}} / U^{2}$'),
+        ('v', 'var', r'$\widehat{\tau_{22}} / U^{2}$',
+         r'$\tau_{22,\,\mathrm{fDNS}} / U^{2}$'),
+        ('uv', _sc, r'$\widehat{\tau_{12}} / U^{2}$',
+         r'$\tau_{12,\,\mathrm{fDNS}} / U^{2}$')]
     m = case.valid if case.valid is not None else np.ones((case.Nc, case.Nc),
                                                           bool)
     fig, axs = plt.subplots(1, len(quants), figsize=(3.25 * len(quants), 3.8))
@@ -1166,7 +1169,12 @@ def fig_B5m(case, outdir, want='LES-CNN'):
         ax.grid(alpha=0.25, lw=0.5)
         r = np.corrcoef(xt[np.isfinite(xt) & np.isfinite(yv)],
                         yv[np.isfinite(xt) & np.isfinite(yv)])[0, 1]
-        ax.set_title(r'$\rho$ = ' + S.fmt(float(r), '.4f'), fontsize=9)
+        # SANAA 2026-08-12: rho comes OFF the title and INTO a small box
+        # inside the axes, top-left.  Same number, same population.
+        ax.text(0.04, 0.96, r'$\rho$ = ' + S.fmt(float(r), '.4f'),
+                transform=ax.transAxes, va='top', ha='left', fontsize=8.5,
+                bbox=dict(boxstyle='round,pad=0.28', fc='white', ec='0.6',
+                          lw=0.6, alpha=0.9), zorder=5)
         drawn.append('%s rho %s' % (ytex, S.fmt(float(r), '.4f')))
     fig.suptitle(S.label_for(a) + r'  against  fDNS', y=0.99)
     fig.tight_layout(rect=(0, 0.02, 1, 0.93))
@@ -1224,12 +1232,12 @@ def fig_B6(case, outdir):
     axs[0].set_ylabel(r'$(y - y_c)/D$')
     S.colorbar_same_size(
         fig, axs[-1], im,
-        r'$|\bar u^{*}_m - \bar u^{*}_{\mathrm{fDNS}}|$')
+        r'$|\bar u_m - \bar u_{\mathrm{fDNS}}|$')
     # Sanaa 2026-08-06 (B6): the mathematical expression of the error IS the
     # title, and it is written with u_m because the panels are a group of
     # models, not one named model.
-    fig.suptitle(r'$\mathcal{E}_1 = \langle\, |\bar u^{*}_m - '
-                 r'\bar u^{*}_{\mathrm{fDNS}}|\, \rangle$', y=0.995)
+    fig.suptitle(r'$\mathcal{E}_1 = \langle\, |\bar u_m - '
+                 r'\bar u_{\mathrm{fDNS}}|\, \rangle$', y=0.995)
     fig.tight_layout(rect=(0, 0.07, 1, 0.90))
     cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
            + _avg_note(case) +
@@ -1595,11 +1603,11 @@ def fig_B8(case, outdir):
         t = S.tau(case, sc[:, 0])
         # H2/H3: non-dimensional, and no overbar on Pi.
         for j, (col, tex, nd) in enumerate([
-                (1, r'$[\langle \Pi^{*2}\rangle]^{1/2}$',
+                (1, r'$[\langle \Pi^{2}\rangle]^{1/2}$',
                  lambda q: S.nd_pi(case, q)),
-                (2, r'$\langle \bar\omega^{*},\, \Pi^{*} \rangle$',
+                (2, r'$\langle \bar\omega,\, \Pi \rangle$',
                  lambda q: S.nd_omPi(case, q)),
-                (3, r'$-\langle \bar\psi^{*},\, \Pi^{*} \rangle$',
+                (3, r'$-\langle \bar\psi,\, \Pi \rangle$',
                  lambda q: S.nd_negpsiPi(case, q))]):
             g, nbad = S.guard(nd(sc[:, col]))
             axs[j].plot(t, g, color=S.PALETTE.get(a, 'gray'), lw=0.9,
@@ -1714,7 +1722,7 @@ def _omega_amplitude(case, arm, mask):
     if not v.size:
         return np.nan, '', ''
     return (float(np.sqrt(np.mean(v ** 2))),
-            r'$[\langle \bar\omega^{*\prime 2} \rangle]^{1/2}$',
+            r'$[\langle \bar\omega^{\prime 2} \rangle]^{1/2}$',
             'central: sqrt(<w^2> - <w>^2) from the stored first and second '
             'moments, then root-mean-squared over the population')
 
@@ -1793,7 +1801,7 @@ def fig_B9(case, outdir):
     _tru_amp, _amp_tex, _amp_what = _omega_amplitude(case, 'truth', m)
     if not np.isfinite(_tru_amp):
         _tru_amp = _omega_second_moment(fields['truth'], m)
-        _amp_tex = r'$[\langle \bar\omega^{*2} \rangle]^{1/2}$'
+        _amp_tex = r'$[\langle \bar\omega^{2} \rangle]^{1/2}$'
         _amp_what = ('UNCENTRED second moment of the drawn map: this run '
                      'does not store the second vorticity moment, so no '
                      'central fluctuation amplitude can be formed and the '
@@ -1839,7 +1847,7 @@ def fig_B9(case, outdir):
         # prose form of the note (which scale, which section ruled it, and
         # on what population the fraction was measured) is recorded in the
         # sidecar through `caption_text`.
-        scale_line = (r'$\bar\omega^{*} \in [%g,\, %g]$' % tuple(vlim))
+        scale_line = (r'$\bar\omega \in [%g,\, %g]$' % tuple(vlim))
         if provisional:
             scale_line += r'$^{\dagger}$'
         if np.isfinite(sat):

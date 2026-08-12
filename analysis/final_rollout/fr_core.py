@@ -306,6 +306,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 '..', 'paper_plots'))
 import arm_palette as _AP                                    # noqa: E402
 COL = dict(_AP.COLOR)
+# SANAA 2026-08-12: what a READER sees for a token goes through the shared
+# display map (L009) -- 'LES' renders as 'LES-NM', 'SMAG' as
+# 'LES-SMAG, C_s=<the member's own recorded value>'.  Internal tokens are
+# unchanged (they key bundles, colours and paths).  C_s reaches the map
+# through Case.__init__, which reads it from the SMAG bundle's own run
+# meta and registers it (L002) -- never a literal here.
+DISP = _AP.display
 # stations are ORDERED (x/D increasing), so they get a sequential ramp of
 # ONE hue rather than categorical hues -- magnitude, not identity.
 STATION_RAMP = ('#9ecae1', '#4292c6', '#08519c')
@@ -1364,6 +1371,20 @@ class Case(object):
         self.k = np.asarray(self.z['k_phys_shell'], float)
         self.sgs_mode = (str(self.z['sgs_mode']) if 'sgs_mode' in self.z.files
                          else json.loads(str(self.z['meta_json'])).get('arm'))
+        # SMAG display label carries the run's OWN C_s (Sanaa 2026-08-12).
+        # Read from the bundle's recorded meta -- the value the run
+        # actually used -- and registered with the shared display map,
+        # which refuses a second, different value (L002).  A SMAG bundle
+        # whose meta carries no smagorinsky block cannot be labelled and
+        # is refused rather than labelled bare.
+        if token == 'SMAG':
+            sm = (json.loads(str(self.z['meta_json']))
+                  .get('smagorinsky') or {})
+            assert 'C_s' in sm, (
+                '%s: SMAG bundle meta carries no smagorinsky.C_s -- the '
+                'label "LES-SMAG, C_s=..." must state the value the run '
+                'used, never a guess' % self.tag)
+            _AP.set_smag_cs(sm['C_s'], source=self.run_dir)
 
     # ---- moments -----------------------------------------------------
     def moments(self, leg):
@@ -1578,12 +1599,18 @@ def field_panel(ax, fig, raw, token, t, vlim, cbar=True, title=True):
         r_lo, r_hi = DRAW_ROWS
         dr = dr[r_lo:r_hi + 1, :]
         body = CHI[r_lo:r_hi + 1, :]
-    im = ax.imshow(dr, origin='lower', cmap='seismic',
+    # SANAA 2026-08-12: 0 must render EXACT WHITE.  The stock 256-entry
+    # seismic LUT has no white bin -- the norm's midpoint falls on the red
+    # side (RGB 255,253,253), which tinted every background pale pink.  A
+    # 257-level LUT puts one bin exactly at the centre, so a symmetric
+    # [-vlim, +vlim] norm maps 0 to pure white.  Measured: cmap(0.5) =
+    # (255,255,255) at 257 levels against (255,253,253) at 256.
+    im = ax.imshow(dr, origin='lower', cmap=plt.get_cmap('seismic', 257),
                    vmin=-vlim, vmax=vlim, interpolation='gaussian',
                    aspect='equal')
     ax.contour(body, levels=[0.5], colors='k', linewidths=1.3)
     if title:
-        ax.set_title('%s        $t/T_s = %d$' % (token, itshed(t)),
+        ax.set_title('%s        $t/T_s = %d$' % (DISP(token), itshed(t)),
                      fontsize=11.5)
     ax.set_xticks([])
     ax.set_yticks([])
@@ -1617,8 +1644,12 @@ def field_panel(ax, fig, raw, token, t, vlim, cbar=True, title=True):
 #   TZ          transfer(): Re{ conj(F{m*omega}) F{m*Pi} } summed on the
 #               ring, with omega the DIMENSIONAL vorticity (the panel
 #               divides the non-dimensionalisation back out).
-_OM = r'\omega^{*}'
-_OMT = r'\omega^{*}_{fDNS}'
+# SANAA 2026-08-12: NO star superscript on any variable, anywhere in the
+# delivery.  The quantity is unchanged (still the CONVENTIONS 3
+# non-dimensionalised vorticity); only the decoration leaves the canvas.
+# The non-dimensionalisation statement lives in the provenance record.
+_OM = r'\omega'
+_OMT = r'\omega_{fDNS}'
 COLRMS = r'$\left[\langle %s{}^{2}\rangle_{y,t}\right]^{1/2}$' % _OM
 COLRMS_DIFF = (r'$\left[\langle %s{}^{2}\rangle_{y,t}\right]^{1/2}-'
                r'\left[\langle %s{}^{2}\rangle_{y,t}\right]^{1/2}$'

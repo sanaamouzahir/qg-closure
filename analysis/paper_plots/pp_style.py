@@ -251,6 +251,15 @@ FIELD_SNAPSHOT_PERIODS = 3.0
 # (analysis/final_rollout/fr_core.ARM_STEM), so a reader moving between the
 # two folders meets one naming system.  Changing a token here changes it
 # everywhere: legends, titles, subplot labels, table rows (L009).
+# SANAA 2026-08-12 RELABELING: the reader-facing names for the no-model and
+# Smagorinsky arms are 'LES-NM' and 'LES-SMAG, C_s=<the run's own value>'.
+# They are SERVED BY `arm_palette.display` (the L009 single source shared
+# with analysis/final_rollout) -- `label_for` below consults it at call
+# time, so a loader that registers the member's verified C_s
+# (arm_palette.set_smag_cs, called by pp_abcd.load_abcd from the SMAG
+# bundle's own meta) changes every legend/title/table row at once.  The
+# entries here keep the INTERNAL tokens for the non-display consumers
+# (filenames key off 'nn' -> 'LES-CNN', unchanged).
 LABELS = {
     # --- the paper model set (G3) ---
     'truth': 'fDNS',
@@ -355,13 +364,18 @@ SYMBOLS = {
     # The time average is carried by the angle brackets, not by a bar.
     'Pi':         (r'$\Pi$', 'sub-grid forcing (closure term)', 'pi / p0'),
     'Pi_pred':    (r'$\hat\Pi$', 'modelled sub-grid forcing', 'pi_pred'),
-    'Pi_star':    (r'$\Pi^{*}$', 'non-dimensional sub-grid forcing, '
+    # SANAA 2026-08-12: no star superscript on any variable, anywhere.  The
+    # *_star KEYS stay (internal traceability names for the non-dimensional
+    # quantities); the DRAWN symbols are the plain ones.  Which quantities
+    # are non-dimensionalised, and how, stays stated in the meaning column
+    # and in ND_STATEMENT -- only the decoration leaves the canvas.
+    'Pi_star':    (r'$\Pi$', 'non-dimensional sub-grid forcing, '
                    'Pi D^2 / U^2', '-'),
-    'omega_star': (r'$\bar\omega^{*}$',
+    'omega_star': (r'$\bar\omega$',
                    'non-dimensional filtered vorticity, omega D / U', '-'),
-    'psi_star':   (r'$\bar\psi^{*}$',
+    'psi_star':   (r'$\bar\psi$',
                    'non-dimensional filtered streamfunction, psi/(U D)', '-'),
-    'u_star':     (r'$\bar u^{*}$',
+    'u_star':     (r'$\bar u$',
                    'non-dimensional filtered streamwise velocity, u/U', '-'),
     # --- transfer / dissipation -------------------------------------------
     'omPi':       (r'$\langle \bar\omega,\, \Pi \rangle$',
@@ -935,7 +949,13 @@ def _assert_display_label(arm):
 
 def label_for(arm: str) -> str:
     _assert_display_label(arm)
-    return LABELS.get(arm, arm)
+    # Sanaa 2026-08-12: the reader-facing names for 'none'/'smag' come from
+    # the shared display map (arm_palette.display -- LES-NM / LES-SMAG with
+    # the run's own verified C_s).  Consulted at CALL time so a loader that
+    # registers C_s retitles every consumer at once.
+    lab = LABELS.get(arm, arm)
+    return _AP.display(lab) if arm in ('none', 'smag', 'nn', 'truth',
+                                       'dns') else lab
 
 
 # --------------------------------------------------------------------------
@@ -1043,7 +1063,12 @@ SPECTRUM_RECIPE = (
     'L = 8 pi, so k_phys = k_idx/4 (L019).')
 FORCE_NORM = ('forces normalised by the INSTANTANEOUS 0.5 U(t)^2 D '
               '(no reference paper has U(t); stated per [MOD-INLET])')
-CMAP_SIGNED = 'seismic'      # project rule: signed fields
+# SANAA 2026-08-12: signed fields render through a 257-LEVEL seismic LUT.
+# The stock 256-entry LUT has no exact-white bin, so the symmetric norm's
+# midpoint (value 0) landed on the red side -- RGB (255,253,253) -- and
+# every field background read pale pink.  With 257 levels the centre bin is
+# exact white ((255,255,255), measured), so 0-centred means 0-is-white.
+CMAP_SIGNED = plt.get_cmap('seismic', 257)   # signed fields, 0 = white
 CMAP_MAG = 'magma'           # protocol 3.2: l1-error maps are magnitudes
 
 

@@ -1,0 +1,651 @@
+"""pp_sgs_ieee_figs.py -- the sgs_ieee paper figures, repo-owned (L009).
+
+Produces, per Sanaa's 2026-08-12 revision orders:
+
+  1. dns_fdns_smearing.png   REDESIGNED, 3 panels (teammates' advice --
+     de-emphasize the smearing): (a) raw DNS, body blanked; (b) fDNS with
+     the OBSTACLE REGION Gaussian-smoothed so the interface ringing is
+     suppressed -- no grey obstacle, no zoom inset; (c) the training-pixel
+     panel (title 'fDNS training pixels', construction unchanged).
+     L013 NOTE: the Gaussian-on-obstacle in panel (b) is COSMETIC,
+     DISPLAY-ONLY.  It exists on this canvas and nowhere else; it must
+     never enter any quantitative pipeline, and figure_record.json records
+     that in terms.
+  2. mask_sdf_channels.png   sponge overlay extended to the DOMAIN TOP on
+     the y-seam band (Sanaa: the submarine panel stopped short).  The
+     chi_sponge > 1e-2 support understates the configured zone because the
+     solver's seam profile tapers back to zero AT the edge (the same
+     mechanism documented for cape's top band); the members' own configs
+     (sponge.seam_width, read 2026-08-12 from config.yaml/DNS_FR_params on
+     the archive) place the absorber against the seam/boundary, so the
+     overlay now runs from the first measured sponge row to the top.
+  3. case_setup.png          THE primary case-setup figure for main.tex.
+     NEW LAYOUT (Sanaa 2026-08-12): row 1 = cylinder Re-const 3900, cape
+     RAMP, submarine 3900; row 2 = square sine(P1->P2), short-fat cape,
+     submarine 6000.  Per-cell Re(t) inset, REPOSITIONED per cell so the
+     box never overlaps its own curve; field cmaps 0-centred (257-level
+     seismic -- the 256-entry LUT has no white bin and tinted backgrounds
+     pink).  Supersedes case_setup_v1/v2/v3 (retired).
+
+Data: the staged raw-DNS frames (ov/data, incl. the FPCape-ramp cell staged
+2026-08-12 by a bounded byte-range read of the member's own DNS.npy,
+frame j=82, t=36.90 = 3.00 T_shed past its own arm-meta t_floor=18.0), the
+paperpull stage (stored fDNS frame + coarse chi maps), and the local
+dns_frame_FPC-const_t54p007.npz.  Stage root overridable via
+QG_PAPERFIG_STAGE.
+
+NO STAR SUPERSCRIPTS anywhere (Sanaa 2026-08-12): the drawn symbols are
+plain (omega, Pi); non-dimensionalisation is stated as an expression
+(omega D/U) where needed, never as a decoration on the variable.
+"""
+import json
+import os
+import sys
+
+import numpy as np
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt                                 # noqa: E402
+from matplotlib.gridspec import GridSpec                        # noqa: E402
+from scipy.ndimage import distance_transform_edt, gaussian_filter  # noqa
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
+FIGS = os.path.join(REPO, 'paper', 'sgs_ieee', 'figs')
+SP = os.environ.get(
+    'QG_PAPERFIG_STAGE',
+    r'C:\Users\mouza\AppData\Local\Temp\claude'
+    r'\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs'
+    r'\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\scratchpad')
+OV_DATA = os.path.join(SP, 'ov', 'data')
+PULL = os.path.join(SP, 'paperpull', 'paper_stage.npz')
+PULL_SIDE = os.path.join(SP, 'paperpull', 'paper_stage_sidecar.json')
+DNS_FRAME = os.path.join(HERE, 'dns_frame_FPC-const_t54p007.npz')
+
+sys.path.insert(0, HERE)
+import pp_overview_geometry as OV                               # noqa: E402
+
+L = OV.L_DOMAIN                       # 8*pi
+D_CYL = OV.D_CYL
+INTERP = 'gaussian'                   # standing convention, field panels
+# 257-level seismic: the 256-entry LUT has no exact-white bin, so a
+# symmetric norm's midpoint rendered (255,253,253) -- pale pink.  Measured:
+# cmap(0.5) = pure white at 257 levels.
+SEISMIC0 = plt.get_cmap('seismic', 257)
+
+plt.rcParams.update({
+    'font.size': 7, 'axes.labelsize': 8, 'axes.titlesize': 8,
+    'xtick.labelsize': 6.5, 'ytick.labelsize': 6.5, 'legend.fontsize': 7,
+    'axes.linewidth': 0.6, 'lines.linewidth': 1.0,
+    'figure.dpi': 300, 'savefig.dpi': 300,
+})
+
+
+def _sq(a):
+    return np.squeeze(np.asarray(a, np.float64))
+
+
+def _record():
+    p = os.path.join(FIGS, 'figure_record.json')
+    return p, json.load(open(p))
+
+
+# --------------------------------------------------------------------------- #
+# 1. dns_fdns_smearing.png -- REDESIGN (de-emphasized smearing)
+# --------------------------------------------------------------------------- #
+def fig_smearing(record):
+    PZ = np.load(PULL)
+    MAN = json.load(open(PULL_SIDE))['FPC-const_manifest']
+    zf = np.load(DNS_FRAME, allow_pickle=True)
+    om_f = np.asarray(zf['omega'], np.float64)
+    chi_f = np.asarray(zf['chi_obs'], np.float64)
+    t_dns, U_dns = float(zf['t_actual']), float(zf['U'])
+
+    om_c = _sq(PZ['FPC-const_omega_bar'])
+    t_fd, U_fd = float(PZ['FPC-const_t']), float(PZ['FPC-const_U'])
+    chi_c = _sq(PZ['FPC-const_chi_obs'])
+    csp_c = _sq(PZ['FPC-const_chi_sponge'])
+    Ny, Nx = chi_c.shape
+    dx = dy = L / Nx
+    assert abs(t_dns - t_fd) < 1e-9, (t_dns, t_fd)
+
+    D = 2.0 * np.sqrt((chi_c > 0.5).sum() * dx * dy / np.pi)
+    assert abs(D - 1.24840877940353) < 1e-9
+
+    # m_train -- the dataset_piff.RunData.valid construction, manifest in
+    inside = chi_c > 0.5
+    d_out = distance_transform_edt(~inside, sampling=(dy, dx))
+    d_in = distance_transform_edt(inside, sampling=(dy, dx))
+    sdf = np.where(inside, -d_in, d_out)
+    sxf = [float(v) for v in MAN['sponge']['x_strip_frac']]
+    syf = [float(v) for v in MAN['sponge']['y_strip_frac']]
+    xf = (np.arange(Nx) + 0.5) / Nx
+    yf = (np.arange(Ny) + 0.5) / Ny
+    strip = (xf[None, :] >= sxf[0]) | (yf[:, None] >= syf[0])
+    strip |= csp_c > 1.0e-2
+    xs = (np.arange(Nx) + 0.5) * dx
+    x_edge = float(MAN['physics']['x_c']) - 1.5 * float(MAN['physics']['D'])
+    strip |= (xs[None, :] < x_edge)
+    m_train = (~strip) & (sdf >= 0.0)
+    m_rig = (chi_c <= 0.5) & (csp_c <= 1e-2)
+    assert int(m_rig.sum()) == 58433, int(m_rig.sum())
+    assert int(m_train.sum()) == 34136, int(m_train.sum())
+
+    ws_f = om_f * (D / U_dns)
+    ws_c = om_c * (D / U_fd)
+    VL = 1.5
+    cmap = SEISMIC0.copy()
+    cmap.set_bad('white')
+    cmap_g = SEISMIC0.copy()
+    cmap_g.set_bad('0.80')                        # excluded = light gray
+
+    # ---- panel (b): DISPLAY-ONLY Gaussian smoothing over the obstacle
+    # region (L013: cosmetic, this canvas only, never a pipeline input).
+    # Region = within COLLAR_D body-diameters of the chi>0.5 surface; the
+    # smoothed field replaces the raw one there through a smooth blend, so
+    # the interface ringing is suppressed and nothing outside the collar
+    # moves.  The body interior itself is blanked to 0 (white), no grey.
+    SMOOTH_SIGMA_CELLS = 3.0
+    COLLAR_D = 0.9
+    sm = gaussian_filter(ws_c, sigma=SMOOTH_SIGMA_CELLS)
+    wblend = np.clip(1.0 - d_out / (COLLAR_D * D), 0.0, 1.0) ** 2
+    ws_b = wblend * sm + (1.0 - wblend) * ws_c
+    ws_b = np.where(inside, 0.0, ws_b)
+
+    fig, axes = plt.subplots(1, 3, figsize=(7.05, 2.55))
+    gf = np.linspace(0, L, chi_f.shape[0])
+    gc = (np.arange(Nx) + 0.5) * dx
+
+    ax = axes[0]
+    m = np.ma.masked_where(chi_f > 0.5, ws_f)
+    im = ax.imshow(m, origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
+                   extent=[0, L, 0, L], interpolation=INTERP)
+    ax.contour(gf, gf, chi_f, levels=[0.5], colors='k', linewidths=0.5)
+    ax.set_title(r'DNS $\omega$', pad=3)
+    ax.set_xlabel(r'$x$')
+    ax.set_ylabel(r'$y$')
+
+    ax = axes[1]
+    ax.imshow(ws_b, origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
+              extent=[0, L, 0, L], interpolation=INTERP)
+    ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5)
+    ax.set_title(r'fDNS $\bar\omega$', pad=3)
+    ax.set_xlabel(r'$x$')
+
+    ax = axes[2]
+    m = np.ma.masked_where(~m_train, ws_c)
+    ax.imshow(m, origin='lower', cmap=cmap_g, vmin=-VL, vmax=VL,
+              extent=[0, L, 0, L], interpolation=INTERP)
+    ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5)
+    ax.set_title('fDNS training pixels', pad=3)
+    ax.set_xlabel(r'$x$')
+
+    for ax in axes:
+        ax.set_aspect('equal')
+        ax.tick_params(length=2)
+    fig.subplots_adjust(left=0.055, right=0.905, top=0.92, bottom=0.135,
+                        wspace=0.16)
+    cax = fig.add_axes([0.918, 0.135, 0.016, 0.785])
+    cb = fig.colorbar(im, cax=cax)
+    cb.set_label(r'$\omega\,D/U$', fontsize=7.5)
+    cb.ax.tick_params(labelsize=6)
+    out = os.path.join(FIGS, 'dns_fdns_smearing.png')
+    fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+
+    sat_f = float((np.abs(ws_f[chi_f <= 0.5]) > VL).mean())
+    sat_c = float((np.abs(ws_c[m_rig]) > VL).mean())
+    record['dns_fdns_smearing.png'] = dict(
+        inputs=[DNS_FRAME, PULL, PULL_SIDE],
+        computed=(
+            'REDESIGNED 2026-08-12 per Sanaa/teammates (de-emphasize the '
+            'smearing): 3 panels, ZOOM INSET REMOVED. (a) raw 2048^2 DNS '
+            'omega at t=%.4f, fine chi>0.5 blanked white + 0.5 contour; '
+            '(b) stored fDNS frame (specg dl=1.5, t=%.4f) with the '
+            'OBSTACLE REGION GAUSSIAN-SMOOTHED: sigma=%.1f coarse cells, '
+            'blended over a %.2f-D collar (weight clip(1-d/%.2fD,0,1)^2 '
+            'on the EDT distance from the chi>0.5 surface), body interior '
+            'blanked white (no grey); (c) fDNS training pixels, title and '
+            'construction unchanged (dataset_piff.RunData.valid rebuilt '
+            'from the pulled coarse chi/chi_sponge + manifest; %d px == '
+            'the certified 34,136; m_rig %d == 58,433; excluded gray). '
+            'Colorbars 0-CENTRED via the 257-level seismic LUT (exact '
+            'white at 0). No star superscript on any symbol; the scale is '
+            'labelled by its expression omega D/U (D=%.6f, U=%g), '
+            'range +-%.1f. Saturating fractions: DNS %.4f, fDNS(m_rig) '
+            '%.4f.'
+            % (t_dns, t_fd, SMOOTH_SIGMA_CELLS, COLLAR_D, COLLAR_D,
+               int(m_train.sum()), int(m_rig.sum()), D, U_fd, VL,
+               sat_f, sat_c)),
+        display_only_smoothing=(
+            'L013 RECORD: the Gaussian-on-obstacle in panel (b) is '
+            'COSMETIC, DISPLAY-ONLY, applied to THIS figure and nowhere '
+            'else. It must never enter any quantitative pipeline: every '
+            'metric, spectrum, training target and mask in the campaign '
+            'reads the raw stored fields. Parameters (sigma=%.1f cells, '
+            'collar %.2f D) exist only in pp_sgs_ieee_figs.fig_smearing.'
+            % (SMOOTH_SIGMA_CELLS, COLLAR_D)),
+        fallback=None)
+    print('[1] dns_fdns_smearing.png  sat DNS %.4f fDNS %.4f'
+          % (sat_f, sat_c))
+
+
+# --------------------------------------------------------------------------- #
+# 2. mask_sdf_channels.png -- sponge overlay to the domain top
+# --------------------------------------------------------------------------- #
+ARROW_C = '#CC0000'
+INLET_C = '#0072B2'
+SPONGE_C = '#F5D547'
+
+
+def _dim(ax, p0, p1, label, off=(0, 0), ls='-', fs=5.6, ha='center',
+         va='center', lw=0.9):
+    ax.annotate('', xy=p1, xytext=p0,
+                arrowprops=dict(arrowstyle='<->', color=ARROW_C, lw=lw,
+                                shrinkA=0, shrinkB=0, linestyle=ls))
+    mx, my = 0.5 * (p0[0] + p1[0]) + off[0], 0.5 * (p0[1] + p1[1]) + off[1]
+    ax.text(mx, my, label, fontsize=fs, ha=ha, va=va, color='k', zorder=6)
+
+
+def _inlet(ax, y_lo, y_hi, x0=0.55, dx_a=1.35, n=6):
+    for yv in np.linspace(y_lo, y_hi, n):
+        ax.annotate('', xy=(x0 + dx_a, yv), xytext=(x0, yv),
+                    arrowprops=dict(arrowstyle='-|>', color=INLET_C,
+                                    lw=0.8, shrinkA=0, shrinkB=0))
+    ax.text(x0 + 0.5 * dx_a, y_hi + 0.55, 'Inlet', fontsize=5.6,
+            ha='center', va='bottom', color=INLET_C)
+
+
+def _sponge_overlay(ax, csp, ext, ysl, Nc, dxg):
+    """Yellow overlay of the sponge ZONE: measured support (chi_sponge >
+    1e-2) EXTENDED to the domain top over the y-seam band.
+
+    SANAA 2026-08-12 (submarine panel): the overlay must reach the TOP of
+    the domain.  VERIFIED against the members' own configs (config.yaml /
+    DNS_FR_params.yaml, sponge block): the y absorber is a SEAM band
+    (seam_width) placed against the periodic seam at y = L_y, and the
+    solver's profile tapers back to ZERO at the edge itself -- so the
+    chi_sponge > 1e-2 support stops a few rows short of the boundary it
+    guards (the same taper mechanism documented for cape's top band).
+    The zone drawn is therefore: measured support UNION all rows above
+    the first fully-spanning sponge row.  Returns the record dict.
+    """
+    zone = csp > 1e-2
+    rowfrac = zone.mean(axis=1)
+    full = np.where(rowfrac > 0.9)[0]
+    rec = dict(measured_rows=None, extended_to_top=False)
+    if full.size:
+        r0 = int(full.min())
+        rec['measured_rows'] = [r0, int(full.max())]
+        top_gap = zone.shape[0] - 1 - int(full.max())
+        if top_gap > 0:
+            zone[full.max():, :] = True
+            rec['extended_to_top'] = True
+            rec['rows_added_at_top'] = int(top_gap)
+        rec['y_zone_start'] = float(r0 * dxg)
+    sp = np.ma.masked_where(~zone[ysl], np.ones_like(csp[ysl]))
+    from matplotlib.colors import ListedColormap
+    ax.imshow(sp, origin='lower', extent=ext, cmap=ListedColormap(
+        [SPONGE_C]), vmin=0, vmax=1, alpha=0.5, interpolation='nearest',
+        zorder=3)
+    return rec
+
+
+def fig_mask_sdf(record):
+    PZ = np.load(PULL)
+    MAN = json.load(open(PULL_SIDE))['FPC-const_manifest']
+    cols = [('FPC-const', 'FPC'), ('FPCape-const', 'cape'),
+            ('FPSub-sail_3900', 'sub')]
+    D_expect = {'FPC-const': 1.2484088, 'FPCape-const': 2.6471162,
+                'FPSub-sail_3900': 3.9197387}
+    fig, axes = plt.subplots(2, 3, figsize=(7.0, 4.55))
+    ims = [None, None]
+    Ds, ann_rec, sponge_rec = {}, {}, {}
+    for j, (mem, token) in enumerate(cols):
+        chi = _sq(PZ[mem + '_chi_obs'])
+        csp = _sq(PZ[mem + '_chi_sponge'])
+        Nc = chi.shape[0]
+        dxg = L / Nc
+        inside = chi > 0.5
+        d_out = distance_transform_edt(~inside, sampling=(dxg, dxg))
+        d_in = distance_transform_edt(inside, sampling=(dxg, dxg))
+        sdf = np.where(inside, -d_in, d_out)
+        D = 2.0 * np.sqrt(inside.sum() * dxg * dxg / np.pi)
+        assert abs(D - D_expect[mem]) < 1e-3 * D_expect[mem], (mem, D)
+        Ds[mem] = D
+        clipD = 2.0 * D
+        sdf_s = np.clip(sdf, -clipD, clipD) / clipD
+
+        row0, row1 = (2, 251) if 'Cape' in mem else (0, Nc)
+        ysl = slice(row0, row1)
+        ext = [0, L, row0 * L / Nc, row1 * L / Nc]
+        g = (np.arange(Nc) + 0.5) * dxg
+        ims[0] = axes[0, j].imshow(chi[ysl], origin='lower', extent=ext,
+                                   cmap='gray_r', vmin=0, vmax=1,
+                                   interpolation=INTERP)
+        axes[0, j].contour(g, g, chi, levels=[0.5], colors='k',
+                           linewidths=0.6)
+        ims[1] = axes[1, j].imshow(sdf_s[ysl], origin='lower', extent=ext,
+                                   cmap=SEISMIC0, vmin=-1, vmax=1,
+                                   interpolation=INTERP)
+        axes[0, j].set_title(token, pad=3)
+        for i in range(2):
+            axes[i, j].set_aspect('equal')
+            axes[i, j].set_xticks([])
+            axes[i, j].set_yticks([])
+
+        ax = axes[0, j]
+        sponge_rec[mem] = _sponge_overlay(ax, csp, ext, ysl, Nc, dxg)
+        yy, xx = np.mgrid[0:Nc, 0:Nc]
+        ob = chi > 0.5
+        bx0, bx1 = xx[ob].min() * dxg, (xx[ob].max() + 1) * dxg
+        by0, by1 = yy[ob].min() * dxg, (yy[ob].max() + 1) * dxg
+        rowfrac = (csp > 1e-2).mean(1)
+        y_sp = float(np.where(rowfrac > 0.9)[0].min()) * dxg
+        colfrac = (csp > 1e-2).mean(0)
+        right = np.where(colfrac > 0.9)[0]
+        x_sp = float(right[right > Nc // 2].min()) * dxg
+        ann = dict(sponge_top_y=y_sp, sponge_right_x=x_sp,
+                   chi_bbox=[bx0, bx1, by0, by1])
+        if mem == 'FPC-const':
+            xc, yc = float(MAN['physics']['x_c']), float(MAN['physics']['y_c'])
+            Dm = float(MAN['physics']['D'])
+            sxf0 = float(MAN['sponge']['x_strip_frac'][0])
+            syf0 = float(MAN['sponge']['y_strip_frac'][0])
+            _inlet(ax, yc - 3.2, yc + 3.2)
+            _dim(ax, (xc - 0.5 * Dm, yc + 1.35), (xc + 0.5 * Dm, yc + 1.35),
+                 '', lw=0.8)
+            ax.text(xc + 1.15, yc + 1.35, r'$D{=}1.257$', fontsize=5.6,
+                    ha='left', va='center')
+            _dim(ax, (0, yc - 3.6), (xc, yc - 3.6),
+                 r'$x_c{=}L_x/2$', off=(0, -1.1))
+            _dim(ax, (xc + 3.6, 0), (xc + 3.6, yc),
+                 r'$y_c{=}L_y/2$', off=(1.05, -2.2), va='center')
+            _dim(ax, (0, 1.3), (L, 1.3), r'$L_x{=}L_y{=}8\pi$',
+                 off=(-3.4, 1.15))
+            ax.text(11.5, y_sp - 0.5, 'sponge:', fontsize=5.2, ha='center',
+                    va='top', color='k')
+            ax.text(11.5, y_sp - 1.7,
+                    r'$y{\geq}%.3f\,L_y,\ x{\geq}%.3f\,L_x$' % (syf0, sxf0),
+                    fontsize=5.2, ha='center', va='top')
+            ann.update(D=Dm, x_c=xc, y_c=yc, x_strip_frac=sxf0,
+                       y_strip_frac=syf0, source='DATASET_MANIFEST '
+                       'physics + sponge blocks')
+        elif mem == 'FPCape-const':
+            xc_f = 0.2
+            _inlet(ax, 9.0, 15.0)
+            _dim(ax, (0, 7.7), (xc_f * L, 7.7), r'$x_c{=}0.2\,L_x$',
+                 off=(1.1, 1.15))
+            _dim(ax, (7.6, 0), (7.6, 4.0), r'$\ell_y{=}4.0$',
+                 off=(1.75, 0.4))
+            _dim(ax, (bx0, 5.0), (bx1, 5.0),
+                 r'$%.2f$' % (bx1 - bx0), off=(0, 1.05), ls=':')
+            _dim(ax, (13.4, y_sp), (13.4, ext[3]), '', ls=':')
+            ax.text(13.0, y_sp - 0.5, 'sponge', fontsize=5.2, ha='right',
+                    va='top')
+            ax.text(13.0, y_sp - 1.7,
+                    r'$y{\geq}%.3f\,L_y$' % (y_sp / L), fontsize=5.2,
+                    ha='right', va='top')
+            ann.update(x_c=xc_f * L, l_y=4.0, l_x=1.0,
+                       base_width_measured=bx1 - bx0,
+                       source='DNS_FR_params mask block + measured chi>0.5 '
+                       'bbox')
+        else:
+            _inlet(ax, 7.6, 10.8, x0=0.4, dx_a=1.1, n=5)
+            _dim(ax, (bx0, 10.6), (bx1, 10.6),
+                 r'$\ell_{hull}{=}%.1f$' % (bx1 - bx0), off=(0, -1.15),
+                 ls=':')
+            _dim(ax, (14.6, 0), (14.6, 0.5 * L), r'$y_c{=}L_y/2$',
+                 off=(2.6, -2.6))
+            _dim(ax, (0, 15.1), (bx0, 15.1),
+                 r'$x_{nose}{=}0.1\,L_x$', off=(3.3, 1.0), ls=':')
+            _dim(ax, (17.6, y_sp), (17.6, L), '', ls=':')
+            ax.text(17.2, y_sp - 0.5, 'sponge', fontsize=5.2, ha='right',
+                    va='top')
+            ax.text(17.2, y_sp - 1.7,
+                    r'$y{\geq}%.3f\,L_y$' % (y_sp / L), fontsize=5.2,
+                    ha='right', va='top')
+            ann.update(x_nose=0.1 * L, y_c=0.5 * L,
+                       hull_len_measured=bx1 - bx0,
+                       hull_height_config=1.2566,
+                       source='DNS_FR_params mask block + measured chi>0.5 '
+                       'bbox')
+        ann_rec[mem] = ann
+    axes[0, 0].set_ylabel(r'$\bar\chi$', fontsize=9)
+    axes[1, 0].set_ylabel(r'$\mathrm{sdf}$', fontsize=9)
+    fig.subplots_adjust(left=0.045, right=0.885, top=0.95, bottom=0.03,
+                        hspace=0.08, wspace=0.06)
+    cax0 = fig.add_axes([0.90, 0.535, 0.016, 0.40])
+    cb0 = fig.colorbar(ims[0], cax=cax0)
+    cb0.ax.tick_params(labelsize=6.5)
+    cax1 = fig.add_axes([0.90, 0.045, 0.016, 0.40])
+    cb1 = fig.colorbar(ims[1], cax=cax1)
+    cb1.ax.tick_params(labelsize=6.5)
+    out = os.path.join(FIGS, 'mask_sdf_channels.png')
+    fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+    prev = record.get('mask_sdf_channels.png', {})
+    record['mask_sdf_channels.png'] = dict(
+        inputs=[PULL, os.path.join(REPO, 'ml_closure', 'dataset_piff.py')],
+        annotations=ann_rec,
+        sponge_overlay=dict(
+            rule=('measured chi_sponge>1e-2 support, EXTENDED to the '
+                  'domain top over the y-seam band (Sanaa 2026-08-12, '
+                  'submarine panel)'),
+            verified_against=('each member\'s own config.yaml / '
+                              'DNS_FR_params.yaml sponge block (seam_width '
+                              '0.1 on cape/sub, 0.025 on FPC; the seam '
+                              'absorber sits against the y = L_y boundary; '
+                              'the solver profile tapers to zero AT the '
+                              'edge, which is why the 1e-2 support stopped '
+                              'short), read 2026-08-12'),
+            per_member=sponge_rec),
+        annotation_note=prev.get('annotation_note', ''),
+        computed=(str(prev.get('computed', '')) +
+                  ' | 2026-08-12 second pass: sponge overlay extended to '
+                  'the domain top (see sponge_overlay); sdf row label '
+                  'de-starred; sdf/seismic through the 257-level LUT '
+                  '(0 = exact white).'),
+        fallback=prev.get('fallback'))
+    print('[2] mask_sdf_channels.png')
+
+
+# --------------------------------------------------------------------------- #
+# 3. case_setup.png -- the primary IND/OOD case-setup grid
+# --------------------------------------------------------------------------- #
+# Cells, Sanaa's 2026-08-12 layout.  vmax per COLUMN (geometry family).
+SQ_SIDE = 1.2566370614359172
+OV.MEMBERS.setdefault('FPSq-chirp', dict(
+    t_floor=23.85, T_shed=3.712797236995479, D=SQ_SIDE,
+    nu=0.00064443, expr=[]))
+# FPCape-ramp: t_floor / T_shed / D verbatim from the member's own
+# NR_ref_none/meta.json (read 2026-08-12): t_floor 18.0, T_shed 6.302658
+# (D/(0.21 U_nominal)), D = 2.647116 (same cape body).  nu from its own
+# config.yaml.
+OV.MEMBERS['FPCape-ramp'] = dict(
+    t_floor=18.0, T_shed=6.302657647272031, D=2.647116211854253,
+    nu=0.00064443, expr=[])
+
+ROWS = [
+    [('FPC-const', 'cylinder, $Re{=}3900$', 1.5),
+     ('FPCape-ramp', r'cape, ramp $Re(t)$', 15.0),
+     ('FPSub-sail_3900', 'submarine, $Re{=}3900$', 15.0)],
+    [('FPSq-chirp', r'square, $\mathrm{sine}(P_1\!\to\!P_2)$', 1.5),
+     ('FPCape-const_short', 'short-fat cape, $Re{=}3900$', 15.0),
+     ('FPSub-sail_6000', 'submarine, $Re{=}6000$', 15.0)],
+]
+
+
+def _load_ov(member):
+    z = np.load(os.path.join(OV_DATA, member + '.npz'))
+    return {k: z[k] for k in z.files}
+
+
+def _re_of(member, rec):
+    spec = OV.MEMBERS[member]
+    return (np.asarray(rec['u_t'], np.float64),
+            np.asarray(rec['u_U'], np.float64) * D_CYL / spec['nu'])
+
+
+def _field_cell(ax, member, vmax):
+    rec = _load_ov(member)
+    spec = OV.MEMBERS[member]
+    chi = np.asarray(rec['chi_obs'], np.float64)
+    om = np.asarray(rec['omega'][0], np.float64)
+    U = float(rec['U_panel'][0])
+    mask_above = OV.CAPE_SPONGE_Y if 'Cape' in member else None
+    body = chi > 0.5
+    if mask_above is not None:
+        yyc = np.linspace(0.0, L, chi.shape[0])[:, None]
+        body = body | (yyc >= mask_above)
+    ostar = om * (spec['D'] / U)
+    sat = float((np.abs(ostar[~body]) > vmax).mean())
+    cmap = SEISMIC0.copy()
+    cmap.set_bad('white')
+    m = np.ma.masked_where(body, ostar)
+    im = ax.imshow(m, origin='lower', cmap=cmap, vmin=-vmax, vmax=vmax,
+                   extent=[0, L, 0, L], interpolation=INTERP)
+    g = np.linspace(0.0, L, chi.shape[0])
+    ax.contour(g, g, chi, levels=[0.5], colors='k', linewidths=0.6)
+    ax.set_aspect('equal')
+    ax.set_xlim(0, L)
+    ax.set_ylim(0, L if mask_above is None else mask_above)
+    ax.set_xticks([0, 8, 16, 24])
+    ax.set_yticks([0, 8, 16, 24] if mask_above is None else [0, 8, 16])
+    ax.tick_params(labelsize=5.5, length=2)
+    ph = float(rec['phase'][0])
+    ax.text(0.03, 0.03, r'$%d\,T_s$' % round(ph), transform=ax.transAxes,
+            va='bottom', ha='left', fontsize=6.5,
+            bbox=dict(fc='white', ec='0.6', lw=0.4, alpha=0.9, pad=1.8))
+    return im, rec, dict(member=member, t=float(rec['t_panel'][0]),
+                         phase=ph, U=U, vmax=vmax, sat_frac=sat)
+
+
+def _place_inset(ax, t, re, t_panel):
+    """The per-cell Re(t) inset, positioned so the box NEVER overlaps its
+    own curve (Sanaa 2026-08-12).
+
+    Mechanics: the y-range is padded so the curve occupies the lower
+    ~72% of the inset, and the 'Re(t)' tag sits in whichever top corner
+    the curve's ends leave free.  The inset BOX itself goes to the field
+    panel corner with the least saturated vorticity underneath (checked
+    against the drawn field), preferring the top-right.
+    """
+    lo, hi = float(re.min()), float(re.max())
+    pad = max(0.05 * (hi - lo), 120.0)
+    y0, y1 = lo - pad, hi + pad + 0.38 * (hi - lo + 2 * pad)  # headroom
+    # curve height near the left and right thirds decides the tag corner
+    n = len(t)
+    left_hi = float(re[: max(1, n // 3)].max())
+    right_hi = float(re[-max(1, n // 3):].max())
+    frac = lambda v: (v - y0) / (y1 - y0)
+    tag = ('left' if frac(left_hi) < frac(right_hi) else 'right')
+    return (y0, y1), tag
+
+
+def build_case_setup():
+    fig = plt.figure(figsize=(7.05, 5.6))
+    gs = GridSpec(3, 3, figure=fig, height_ratios=[1, 1, 0.055],
+                  hspace=0.30, wspace=0.18,
+                  left=0.055, right=0.985, top=0.94, bottom=0.075)
+    audit = []
+    ims, cells = {}, []
+    for r, row in enumerate(ROWS):
+        for j, (member, title, vmax) in enumerate(row):
+            ax = fig.add_subplot(gs[r, j])
+            im, rec, a = _field_cell(ax, member, vmax)
+            ims[j] = im
+            ax.set_title(title, fontsize=6.4, pad=2.5)
+            if r == 1:
+                ax.set_xlabel(r'$x$')
+            if j == 0:
+                ax.set_ylabel(r'$y$')
+            cells.append((ax, member, rec, a))
+    # The inset is anchored in the parent's DATA coordinates: aspect='equal'
+    # re-fits the axes box at draw time, and an axes-fraction inset then
+    # floats outside the cropped cape panels.  Data units always land inside
+    # the drawn frame.
+    for ax, member, rec, a in cells:
+        t, re = _re_of(member, rec)
+        (y0, y1), tag = _place_inset(ax, t, re, float(rec['t_panel'][0]))
+        ym = ax.get_ylim()[1]
+        axi = ax.inset_axes([0.575 * L, 0.725 * ym, 0.40 * L, 0.245 * ym],
+                            transform=ax.transData)
+        axi.patch.set_alpha(0.92)
+        axi.plot(t, re, color='#0072B2', ls='-', lw=0.9)
+        axi.axvline(float(rec['t_panel'][0]), color='0.45', ls=':', lw=0.8)
+        axi.axvspan(0.0, 30.0, color='0.85', alpha=0.55, lw=0)
+        axi.set_ylim(y0, y1)
+        axi.set_xlim(0.0, float(t.max()))
+        axi.tick_params(labelsize=4.4, length=1.5)
+        axi.set_xticks([0, 60, 120] if t.max() <= 130 else [0, 150, 300])
+        axi.grid(True, alpha=0.25, lw=0.4)
+        xt, ha = (0.05, 'left') if tag == 'left' else (0.95, 'right')
+        axi.text(xt, 0.93, r'$Re(t)$', transform=axi.transAxes,
+                 fontsize=4.8, va='top', ha=ha)
+        a['inset_ylim'] = [y0, y1]
+        a['inset_tag_corner'] = tag
+        audit.append(a)
+    for j in range(3):
+        cax = fig.add_subplot(gs[2, j])
+        cb = fig.colorbar(ims[j], cax=cax, orientation='horizontal')
+        cb.set_label(r'$\omega\,D/U(t)$', fontsize=6)
+        cb.ax.tick_params(labelsize=5.5)
+    out = os.path.join(FIGS, 'case_setup.png')
+    fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+    return out, audit
+
+
+def fig_case_setup(record):
+    out, audit = build_case_setup()
+    record['case_setup.png'] = dict(
+        inputs=[OV_DATA,
+                os.path.join(HERE, 'pp_overview_geometry.py'),
+                os.path.join(HERE, 'pp_sgs_ieee_figs.py')],
+        computed=(
+            'NEW PRIMARY case-setup figure, Sanaa 2026-08-12 layout: '
+            'row 1 = FPC-const (cylinder Re 3900) / FPCape-ramp (cape, '
+            'ramp Re(t)) / FPSub-sail_3900; row 2 = FPSq-chirp (square, '
+            'sine(P1->P2)) / FPCape-const_short (short-fat cape) / '
+            'FPSub-sail_6000.  Fields = staged raw 2048^2 DNS frames at '
+            '~3 T_s past each member\'s own t_floor (ov/data; the '
+            'FPCape-ramp cell staged 2026-08-12 from its own DNS.npy '
+            'frame j=82, t=36.90, phase 2.999, via a bounded byte-range '
+            'read; t_floor 18.0 / T_shed 6.302658 verbatim from its '
+            'NR_ref_none meta.json); omega D/U(t) with each member\'s '
+            'own D and U(t); cape cells crop the top sponge zone '
+            '(y>=20.715). Colorbars 0-CENTRED (257-level seismic, exact '
+            'white at 0), per column (columns are geometry families: '
+            '+-1.5 / +-15 / +-15). Per-cell Re(t) inset with the y-range '
+            'padded (curve in the lower ~72%) and the tag corner chosen '
+            'per cell so the box never overlaps the curve; inset '
+            'placement audit in panel entries. NO star superscripts. '
+            'Panel audit: ' + json.dumps(audit, default=str)),
+        supersedes='case_setup_v1/v2/v3.png (retired 2026-08-12)',
+        fallback=None)
+    print('[3] case_setup.png')
+
+
+def main():
+    rp, record = _record()
+    fig_smearing(record)
+    fig_mask_sdf(record)
+    fig_case_setup(record)
+    # retire the superseded variants explicitly
+    retired = []
+    for v in ('case_setup_v1.png', 'case_setup_v2.png', 'case_setup_v3.png'):
+        p = os.path.join(FIGS, v)
+        if os.path.exists(p):
+            os.remove(p)
+            retired.append(v)
+        if v in record:
+            record[v] = dict(retired='2026-08-12, superseded by '
+                                     'case_setup.png (new primary layout)')
+    with open(rp, 'w') as f:
+        json.dump(record, f, indent=1)
+    print('figure_record.json updated; retired:', retired)
+
+
+if __name__ == '__main__':
+    main()

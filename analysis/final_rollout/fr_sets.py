@@ -31,7 +31,7 @@ QUANT = (
 
 
 def _lab(token, xd):
-    return '%s   $x/D = %.2f$' % (token, xd)
+    return '%s   $x/D = %.2f$' % (C.DISP(token), xd)
 
 
 # ------------------------------------------------------------------ fields
@@ -108,14 +108,19 @@ def fields_row(cases, out, horizon, vlim, name):
 
 
 # ---------------------------------------------------------------- profiles
+# SANAA 2026-08-12: the m_rig population COMES OFF the mean-profile plots
+# entirely -- the curve is the FULL-frame one and the body/sponge exclusion
+# shading (the drawn face of ~m_rig) goes with it.  The delivered filenames
+# are unchanged and now carry the full-frame curve; the *_pop_fullframe
+# duplicates are no longer produced (they would be byte-identical).  The
+# RECORDED core statistics are untouched: they are computed on m_rig
+# exactly as before (the explicit pop='m_rig' calls below), so no number
+# moves -- only the picture.
 def _pop_suffix(pop):
-    """The population is in the FILENAME because the canvas may carry no
-    English (CONVENTIONS 1b).  `m_rig` keeps the delivered name so every
-    existing file path is unchanged; the full-frame variant is explicit."""
-    return '' if pop == 'm_rig' else '_pop_fullframe'
+    return ''
 
 
-def profiles(cases, out, prefix='', pop='m_rig'):
+def profiles(cases, out, prefix='', pop='full'):
     """One PNG per quantity, ALL THREE stations on it, (y-y_c)/D on x.
 
     Sanaa's layout, corrected twice: the quantity is on y and the
@@ -153,25 +158,17 @@ def profiles(cases, out, prefix='', pop='m_rig'):
             for c in cases:
                 y, va = c.profile('arm', xd, q, pop=pop)
                 # the recorded core statistic is ALWAYS the m_rig one --
-                # the full-frame variant is a picture, never a number
+                # the drawn full-frame curve is a picture, never a number
                 _, vt = c.profile('truth', xd, q)
                 _, va_m = c.profile('arm', xd, q)
                 ax.plot(y, va, color=C.COL[c.token], lw=1.5, ls=SLS[si],
                         label=_lab(c.token, xd))
-                if pop == 'm_rig':
-                    rows.append(dict(quantity=q, xD=xd, token=c.token, n=c.n,
-                                     arm_core=float(np.nanmean(va_m[core])),
-                                     truth_core=float(np.nanmean(vt[core]))))
+                rows.append(dict(quantity=q, xD=xd, token=c.token, n=c.n,
+                                 arm_core=float(np.nanmean(va_m[core])),
+                                 truth_core=float(np.nanmean(vt[core]))))
         C.shade_wake(ax)
-        # the exclusions are shaded on BOTH populations now.  On 'full' the
-        # curve runs through them and the shading says which rows are not
-        # flow; on 'm_rig' the curve BREAKS there and the shading says why.
-        # An unexplained break is what made the cape and submarine panels
-        # read as missing data.
-        for xd in stations:
-            C.shade_column_exclusions(
-                ax, int(np.argmin(np.abs(C.XD - xd))),
-                label=(xd == stations[0]), xlim=C.PROFILE_XLIM)
+        # Sanaa 2026-08-12: no m_rig band -- the body/sponge exclusion
+        # shading is gone with the m_rig population (see the module note).
         ax.set_xlabel(r'$(y-y_c)/D$')
         ax.set_ylabel(lab)
         ax.set_xlim(*C.PROFILE_XLIM)
@@ -182,7 +179,7 @@ def profiles(cases, out, prefix='', pop='m_rig'):
     return rows
 
 
-def profiles_by_station(cases, out, prefix='', pop='m_rig'):
+def profiles_by_station(cases, out, prefix='', pop='full'):
     """The COMPLEMENTARY layout Sanaa asked for on 2026-08-07: one subplot
     PER STATION, with every compared arm drawn together inside it.
 
@@ -208,22 +205,18 @@ def profiles_by_station(cases, out, prefix='', pop='m_rig'):
             # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
             y, vt = C.truth_case(cases).profile('truth', xd, q, pop=pop)
             b.plot(y, vt, color=C.COL[C.TRUTH], lw=2.6, ls='-',
-                   label=C.TRUTH)
+                   label=C.DISP(C.TRUTH))
             for c in cases:
                 y, va = c.profile('arm', xd, q, pop=pop)
                 _, vt = c.profile('truth', xd, q)
                 _, va_m = c.profile('arm', xd, q)
                 b.plot(y, va, color=C.COL[c.token], lw=1.6, ls=C.LS[c.token],
-                       label=c.token)
-                if pop == 'm_rig':
-                    rows.append(dict(quantity=q, xD=xd, token=c.token, n=c.n,
-                                     arm_core=float(np.nanmean(va_m[core])),
-                                     truth_core=float(np.nanmean(vt[core]))))
+                       label=C.DISP(c.token))
+                rows.append(dict(quantity=q, xD=xd, token=c.token, n=c.n,
+                                 arm_core=float(np.nanmean(va_m[core])),
+                                 truth_core=float(np.nanmean(vt[core]))))
             C.shade_wake(b, label=(si == 0))
-            # shaded on both populations -- see the note in `profiles`
-            C.shade_column_exclusions(
-                b, int(np.argmin(np.abs(C.XD - xd))), label=(si == 0),
-                xlim=C.PROFILE_XLIM)
+            # Sanaa 2026-08-12: no m_rig band on mean profiles (module note)
             b.set_title(r'$x/D = %.2f$' % xd, fontsize=11.5)
             b.set_xlabel(r'$(y-y_c)/D$')
             b.set_xlim(*C.PROFILE_XLIM)
@@ -248,10 +241,10 @@ def spectra(cases, out, name='spectra_EZ.png'):
         b = ax[j]
         # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
         b.loglog(k[m], C.truth_case(cases).spectrum('truth', what)[m],
-                 color=C.COL[C.TRUTH], lw=2.8, label=C.TRUTH)
+                 color=C.COL[C.TRUTH], lw=2.8, label=C.DISP(C.TRUTH))
         for c in cases:
             b.loglog(k[m], c.spectrum('arm', what)[m], color=C.COL[c.token],
-                     lw=1.5, ls=C.LS[c.token], label=c.token)
+                     lw=1.5, ls=C.LS[c.token], label=C.DISP(c.token))
         b.set_xlabel(r'$k$')
         b.set_ylabel(lab)
         b.grid(alpha=0.22, which='both')
@@ -293,13 +286,13 @@ def col_rms(cases, out, name='colrms_omega.png'):
     fig, ax = plt.subplots(3, 1, figsize=(8.6, 10.0), sharex=True)
 
     # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
-    ax[0].plot(C.XD, t, color=C.COL[C.TRUTH], lw=2.8, label=C.TRUTH)
+    ax[0].plot(C.XD, t, color=C.COL[C.TRUTH], lw=2.8, label=C.DISP(C.TRUTH))
     lo = np.nanmin(t)
     for c in cases:
         a = c.col_rms_omega('arm')
         lo = min(lo, np.nanmin(a))
         ax[0].plot(C.XD, a, color=C.COL[c.token], lw=1.5, ls=C.LS[c.token],
-                   label=c.token)
+                   label=C.DISP(c.token))
     ax[0].axhline(floor, color='#999999', lw=0.9, ls=':')
     ax[0].set_yscale('log')
     ax[0].set_ylim(0.5 * lo, 30.0 * np.nanmax(t))
@@ -310,7 +303,7 @@ def col_rms(cases, out, name='colrms_omega.png'):
     for c in cases:
         ax[1].plot(C.XD, c.col_rms_omega('arm') - c.col_rms_omega('truth'),
                    color=C.COL[c.token], lw=1.5, ls=C.LS[c.token],
-                   label=c.token)
+                   label=C.DISP(c.token))
     ax[1].set_ylabel(C.COLRMS_DIFF, fontsize=10.5)
     ax[1].legend(fontsize=9, ncol=3)
 
@@ -322,7 +315,7 @@ def col_rms(cases, out, name='colrms_omega.png'):
         to = c.col_rms_omega('truth')
         rr = np.where(to >= floor, a / np.where(to > 0, to, np.nan), np.nan)
         ax[2].plot(C.XD, rr, color=C.COL[c.token], lw=1.5, ls=C.LS[c.token],
-                   label=c.token)
+                   label=C.DISP(c.token))
         d0 = np.abs(a - to)
         wake = (C.XD >= 1.0) & (C.XD <= 10.0)
         near = wake & (to >= floor)
@@ -371,13 +364,13 @@ def error_spectra(cases, out, horizon, name):
                                 c.field(horizon, 'truth'), C.M_RIG)
         bad = m & np.isfinite(r) & (r < C.RHO_UNRANKABLE)
         ax[0].loglog(k[m], e[m], color=C.COL[c.token], lw=1.6,
-                     ls=C.LS[c.token], label=c.token)
+                     ls=C.LS[c.token], label=C.DISP(c.token))
         ax[0].plot(k[bad], e[bad], 'o', mfc='none', ms=3.2,
                    mec=C.COL[c.token], lw=0)
         ax[1].loglog(k[m], a[m], color=C.COL[c.token], lw=1.6,
-                     ls=C.LS[c.token], label=c.token)
+                     ls=C.LS[c.token], label=C.DISP(c.token))
         ax[2].semilogx(k[m], r[m], color=C.COL[c.token], lw=1.6,
-                       ls=C.LS[c.token], label=c.token)
+                       ls=C.LS[c.token], label=C.DISP(c.token))
         lo = m & (k <= 32)
         res[c.token] = dict(
             eps_k1_32=float(np.nanmean(e[lo])),
@@ -459,9 +452,9 @@ def transfer(case, out, horizon, name):
         tz_t = C.shellsum((np.conj(Ft) * np.fft.rfft2(pt * m,
                                                      norm='forward')).real)
         ax.plot(np.arange(C.NSH), tz_t, color=C.COL[C.TRUTH], lw=2.8,
-                label=C.TRUTH)
+                label=C.DISP(C.TRUTH))
     ax.plot(np.arange(C.NSH), tz_a, color=C.COL[case.token], lw=1.6,
-            ls=C.LS[case.token], label=case.token)
+            ls=C.LS[case.token], label=C.DISP(case.token))
     ax.set_xscale('symlog', linthresh=4.0)
     ax.set_xlabel(r'$k$')
     ax.set_ylabel(C.TZ_LAB, fontsize=10.0)

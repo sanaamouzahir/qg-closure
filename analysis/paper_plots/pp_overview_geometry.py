@@ -161,7 +161,9 @@ def _field_panel(ax, omega, chi, D, U, vmax, mask_above_y=None):
     ostar = omega * (D / U)
     sat = float((np.abs(ostar[~body]) > vmax).mean())
 
-    cmap = plt.get_cmap('seismic').copy()
+    # 257-level LUT: the centre bin is exact white, so 0 renders white
+    # rather than the 256-entry LUT's pale pink (Sanaa 2026-08-12).
+    cmap = plt.get_cmap('seismic', 257).copy()
     cmap.set_bad('white')                       # masked pixels blank, not zero
     m = np.ma.masked_where(body, ostar)
 
@@ -287,7 +289,9 @@ def build(fig_key, data_dir, out_dir):
 
         cax = fig.add_subplot(gs[r, 2])
         cb = fig.colorbar(im, cax=cax)
-        cb.set_label(r'$\omega^{*}=\omega D/U(t)$', fontsize=10)
+        # no star superscript on any variable (Sanaa 2026-08-12); the scale
+        # is stated as its expression
+        cb.set_label(r'$\omega D/U(t)$', fontsize=10)
         cb.ax.tick_params(labelsize=8)
 
         axr = fig.add_subplot(gs[r, 4])

@@ -198,10 +198,10 @@ def fig_A1(case, outdir):
     # non-dimensionalised by the member's own U and D.
     rows = [('Pi', S.sym('Pi_star'), r'$\Pi$ mean profile',
              lambda q: S.nd_pi(case, q)),
-            ('omPi', r'$\langle \bar\omega^{*},\, \Pi^{*} \rangle$',
+            ('omPi', r'$\langle \bar\omega,\, \Pi \rangle$',
              'A priori enstrophy transfer',
              lambda q: S.nd_omPi(case, q)),
-            ('negpsiPi', r'$-\langle \bar\psi^{*},\, \Pi^{*} \rangle$',
+            ('negpsiPi', r'$-\langle \bar\psi,\, \Pi \rangle$',
              'A priori energy transfer',
              lambda q: S.nd_negpsiPi(case, q))]
     # sharey='row', NOT True (2026-08-07). The three rows are three
@@ -306,9 +306,9 @@ def fig_A2(case, outdir):
                 q = np.asarray(p['eps']) - np.asarray(p['eps_neg'])
         return None if q is None else S.nd_omPi(case, q)
 
-    rows = [('pos', r'$\langle \varepsilon^{+}_{\mathrm{SGS}} \rangle^{*}$',
+    rows = [('pos', r'$\langle \varepsilon^{+}_{\mathrm{SGS}} \rangle$',
              r'Forward transfer,  $\varepsilon_{\mathrm{SGS}} > 0$'),
-            ('neg', r'$\langle \varepsilon^{-}_{\mathrm{SGS}} \rangle^{*}$',
+            ('neg', r'$\langle \varepsilon^{-}_{\mathrm{SGS}} \rangle$',
              r'Backscatter,  $\varepsilon_{\mathrm{SGS}} < 0$')]
     fig, axs = plt.subplots(2, len(sts), figsize=(3.9 * len(sts), 7.0),
                             sharey=True, squeeze=False)
@@ -396,7 +396,7 @@ def fig_A3(case, outdir):
         ax.axhline(0.0, color='k', lw=0.9)
         ax.set_xlim(-2.2, 2.2)
         # H3: the overbar is on omega, never on Pi.
-        ax.set_ylabel(r'$\langle \bar\omega^{*},\, \Pi^{*} \rangle$')
+        ax.set_ylabel(r'$\langle \bar\omega,\, \Pi \rangle$')
         ax.set_xlabel(r'$(y - y_c)/D$')
         ax.set_title(r'$x/D = %g$' % sts[j])
         ax.grid(alpha=0.25, lw=0.5)
@@ -476,8 +476,8 @@ def fig_A3(case, outdir):
                 label=f'{RL.get(rid, rid)}' + r'   ($n_p = %d$)' % m.sum())
     ax.axhline(0.0, color='k', lw=0.8)
     ax.set_xlabel(S.tau_label(case))
-    ax.set_ylabel(r'$\langle \Pi^{*} \rangle_{\mathrm{probes}}$')
-    ax.set_title(r'$\langle \Pi^{*} \rangle_{\mathrm{probes}}$, '
+    ax.set_ylabel(r'$\langle \Pi \rangle_{\mathrm{probes}}$')
+    ax.set_title(r'$\langle \Pi \rangle_{\mathrm{probes}}$, '
                  r'by region', fontsize=9.5)
     ax.grid(alpha=0.25, lw=0.5); ax.legend()
     ax2 = axs[1]; ax2.axis('off')
@@ -500,7 +500,7 @@ def fig_A3(case, outdir):
                      f'{nbad}'])
     tb = ax2.table(cellText=cell,
                    colLabels=['region', r'$n_p$',
-                              r'$\langle \Pi^{*} \rangle_t$',
+                              r'$\langle \Pi \rangle_t$',
                               r'$R_{\mathrm{sign}}$',
                               'verdict', r'$n_{\mathrm{nf}}$'],
                    cellLoc='center', loc='center',
@@ -660,14 +660,19 @@ def fig_A5(case, outdir):
         # one model the panel needs no identifier at all; with several the
         # bare token still identifies it (CONVENTIONS 1b: tokens, not
         # sentences).  The figure title is her verbatim string below.
-        ttl = (r'$\rho$ = ' + S.fmt(r, '.3f') if len(arms) == 1
-               else S.label_for(a) + '\n' + r'$\rho$ = ' + S.fmt(r, '.3f'))
-        ax.set_title(ttl, fontsize=9)
+        # SANAA 2026-08-12: rho comes OFF the title and INTO a small box
+        # inside the axes, top-left.  Same number, same population.
+        if len(arms) > 1:
+            ax.set_title(S.label_for(a), fontsize=9)
+        ax.text(0.04, 0.96, r'$\rho$ = ' + S.fmt(r, '.3f'),
+                transform=ax.transAxes, va='top', ha='left', fontsize=8.5,
+                bbox=dict(boxstyle='round,pad=0.28', fc='white', ec='0.6',
+                          lw=0.6, alpha=0.9), zorder=5)
         # A5 ruling (2026-08-06): no hat = truth, hat = modelled. Nothing
         # is called "exact" -- the notation already says which is which.
-        ax.set_xlabel(r'$\Pi^{*}$')
+        ax.set_xlabel(r'$\Pi$')
         ax.grid(alpha=0.25, lw=0.5)
-    axs[0].set_ylabel(r'$\hat{\Pi}^{*}$')
+    axs[0].set_ylabel(r'$\hat{\Pi}$')
     # SANAA 2026-08-07, VERBATIM.  She asked for this English title on this
     # one figure, knowingly overriding CONVENTIONS 1b for the string; it is
     # reproduced exactly and nothing else on the canvas gains prose.
@@ -724,10 +729,10 @@ def fig_A6(case, outdir):
         # states what is actually accumulated (L014).
         for i, (q, tex, ylab) in enumerate([
                 ('T_Z', r'$T_Z(k)$',
-                 r'$T_Z(k) = \mathrm{Re}\,\langle \hat{\bar\omega}^{*}\,'
+                 r'$T_Z(k) = \mathrm{Re}\,\langle \overline{\hat{\bar\omega}}\,'
                  r'\hat\Pi \rangle_{|k|}$'),
                 ('T_E', r'$T_E(k)$',
-                 r'$T_E(k) = -\,\mathrm{Re}\,\langle \hat{\bar\psi}^{*}\,'
+                 r'$T_E(k) = -\,\mathrm{Re}\,\langle \overline{\hat{\bar\psi}}\,'
                  r'\hat\Pi \rangle_{|k|}$')]):
             ax = axs[i, 0]
             tru = ap['transfer']['truth'][q][sel]
@@ -799,9 +804,9 @@ def fig_A6(case, outdir):
         # population it never checked (L001/L014).
         cap = (S.population(ap['population']) + '. '
                + S.WINDOWING + '. ' + '; '.join(lts) + '. '
-               r'$T_Z(k) = \mathrm{Re}\langle\hat\omega^*\hat\Pi\rangle$ '
+               r'$T_Z(k) = \mathrm{Re}\langle\overline{\hat\omega}\hat\Pi\rangle$ '
                'ring-summed and '
-               r'$T_E(k) = -\mathrm{Re}\langle\hat\psi^*\hat\Pi\rangle$, '
+               r'$T_E(k) = -\mathrm{Re}\langle\overline{\hat\psi}\hat\Pi\rangle$, '
                'each from its OWN accumulator. '
                'WHAT THE REFERENCE CURVE IS (Sanaa, 2026-08-06: "there is '
                'no transfer in fDNS since there is no closure model" -- '
@@ -882,7 +887,7 @@ def fig_A6(case, outdir):
              va='top', color='#7a5c00')
     ax2.text(0.02, 0.86, '\n'.join([
         r'The protocol asks for the CROSS spectra',
-        r'$\quad T_Z(k) = \mathrm{Re}\,\langle \hat{\bar\omega}^*'
+        r'$\quad T_Z(k) = \mathrm{Re}\,\langle \overline{\hat{\bar\omega}}'
         r'\hat\Pi\rangle_{|k|}, \qquad T_E(k) = T_Z(k)/k^2 .$',
         '',
         r'This run records only the AUTO spectrum '
@@ -893,9 +898,9 @@ def fig_A6(case, outdir):
         r'quantity, and it is NOT $T_Z$.',
         '',
         r'SUPPLIED BY: the two ring sums '
-        r'$\mathrm{Re}\,\langle\hat{\bar\omega}^*\hat\Pi\rangle_{|k|}$'
+        r'$\mathrm{Re}\,\langle\overline{\hat{\bar\omega}}\hat\Pi\rangle_{|k|}$'
         r' and',
-        r'$-\mathrm{Re}\,\langle\hat{\bar\psi}^*\hat\Pi\rangle_{|k|}$,'
+        r'$-\mathrm{Re}\,\langle\overline{\hat{\bar\psi}}\hat\Pi\rangle_{|k|}$,'
         r' recorded beside $S_\Pi(k)$ -- the same',
         r'transform, two more ring sums, no extra cost.',
         '',

@@ -400,6 +400,20 @@ def load_abcd(member, ref='smag', label=''):
     arms, meta_json, notes, star_arm = {}, {}, [], []
     for slot, stem, suffix in ARMS:
         z = _bundle(member, stem)
+        # SMAG display label carries the run's OWN C_s (Sanaa 2026-08-12),
+        # read from the bundle's recorded meta and registered with the
+        # shared display map (arm_palette; pp_style.label_for consults it).
+        # A SMAG bundle without the value is refused rather than labelled
+        # bare (L002).
+        if slot == 'smag':
+            import arm_palette as _AP
+            _sm = (json.loads(str(z['meta_json'])).get('smagorinsky')
+                   if 'meta_json' in z.files else None) or {}
+            assert 'C_s' in _sm, (
+                f'{member}: SMAG bundle meta carries no smagorinsky.C_s -- '
+                f'the label "LES-SMAG, C_s=..." must state the value the '
+                f'run used, never a guess')
+            _AP.set_smag_cs(_sm['C_s'], source=str(z['run_dir']))
         run = _series_dir(member, suffix)
         n = int(z['n_stats'])
         # THE DIVISOR.  Every `*_s_*` accumulator in these bundles is a SUM
@@ -638,8 +652,9 @@ def _cost(meta_json):
     if np.isfinite(fine):
         rows.append(('DNS', fgrid, fine * per_t, 0.0, np.nan))
     base = np.nansum([solver, filt])
-    rows.append(('LES', grid, base * per_t, 0.0, np.nan))
-    rows.append(('LES-CNN', grid,
+    import arm_palette as _APc
+    rows.append((_APc.display('LES'), grid, base * per_t, 0.0, np.nan))
+    rows.append((_APc.display('LES-CNN'), grid,
                  (base + (clos if np.isfinite(clos) else 0.0)) * per_t,
                  (clos if np.isfinite(clos) else 0.0) * per_t, np.nan))
     return {'rows': rows,

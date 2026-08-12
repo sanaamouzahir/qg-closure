@@ -142,3 +142,66 @@ def style(name, **over):
     d = dict(by_token.get(name) or by_key.get(name) or {})
     d.update(over)
     return d
+
+
+# ---------------------------------------------------------------- display
+# SANAA'S RELABELING, 2026-08-12 -- THE ONE DEFINITION (L009), both engines:
+#
+#     LES   -> LES-NM            (NM = no model)
+#     SMAG  -> LES-SMAG, C_s=<the value the run actually used>
+#
+# The INTERNAL tokens ('LES', 'SMAG', ...) are unchanged: they key bundle
+# stems, colour dicts and file paths, and renaming them would silently
+# detach every existing artifact.  Only what a READER sees moves, and it
+# moves through `display()` below, which every legend/title/annotation
+# call goes through.
+#
+# C_s IS READ FROM THE RUN, NEVER ASSUMED (L002): the loaders
+# (fr_core.Case for the rollout sets, pp_abcd.load_abcd for the battery)
+# call `set_smag_cs()` with the value carried by the member's own SMAG
+# bundle/run metadata, and `display('SMAG')` refuses to serve a bare
+# label once any consumer has asked for the number.  Until a loader has
+# verified it, the label stays 'LES-SMAG' with no number rather than
+# carrying a guessed one.
+_DISPLAY = {
+    'fDNS': 'fDNS',
+    'DNS': 'DNS',
+    'LES': 'LES-NM',
+    'SMAG': 'LES-SMAG',
+    'LES-CNN': 'LES-CNN',
+}
+_SMAG_CS = None
+
+
+def set_smag_cs(cs, source=''):
+    """Record the member's VERIFIED Smagorinsky constant for the label.
+
+    `source` names where the value was read (run dir / meta field) so the
+    L002 verification is auditable.  Setting a different value than one
+    already recorded raises: one canvas never mixes two C_s under one
+    token, and a member change must go through a fresh loader call chain
+    (which passes through here again with the same guard).
+    """
+    global _SMAG_CS
+    cs = float(cs)
+    if _SMAG_CS is not None and abs(_SMAG_CS - cs) > 1e-12:
+        raise AssertionError(
+            'SMAG C_s already recorded as %g; refusing to relabel to %g '
+            '(source %r). Two C_s under one token on one canvas is the '
+            'exact confusion the label exists to prevent.'
+            % (_SMAG_CS, cs, source))
+    _SMAG_CS = cs
+
+
+def display(name):
+    """The label a READER sees for an arm token or internal key.
+
+    Accepts either vocabulary ('SMAG' or 'smag').  Unknown names pass
+    through unchanged -- a caller with a custom display label (e.g. the
+    battery's single-model slot) is not this function's business.
+    """
+    tok = KEY_TO_TOKEN.get(name, name)
+    lab = _DISPLAY.get(tok, name)
+    if tok == 'SMAG' and _SMAG_CS is not None:
+        lab = 'LES-SMAG, $C_s{=}%g$' % _SMAG_CS
+    return lab

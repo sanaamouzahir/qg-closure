@@ -135,6 +135,16 @@ def load(member, stage):
     z = np.load(os.path.join(stage, 'cdcl_%s.npz' % member),
                 allow_pickle=True)
     r = json.load(open(os.path.join(stage, 'cdcl_%s.json' % member)))
+    # SMAG display label carries the run's own C_s (Sanaa 2026-08-12).
+    # Read from the leg's recorded source path -- the run directory the
+    # extractor actually consumed (NR_ref_smag_cs<value>_...), so the
+    # number is the run's, never a literal here (L002).  arm_palette
+    # refuses a second, different value.
+    import re as _re
+    src = ((r.get('legs') or {}).get('SMAG') or {}).get('source', '')
+    m = _re.search(r'smag_cs([0-9.]+?)_', src)
+    if m:
+        P.set_smag_cs(float(m.group(1)), source=src)
     return z, r
 
 
@@ -211,8 +221,12 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1, settle_pad=None):
         if tok == 'DNS':
             st.update(DNS_OVERRIDE)
         for ax, y in ((ax_cd, Cd[m]), (ax_cl, Cl[m])):
+            # legend carries the READER-facing name (Sanaa 2026-08-12:
+            # LES -> LES-NM, SMAG -> LES-SMAG, C_s=<run's own value>);
+            # internal tokens stay the data keys.
             ax.plot(x, y, color=st['color'], ls=st['ls'], lw=st['lw'],
-                    marker='none', label=(tok if ax is ax_cd else None),
+                    marker='none',
+                    label=(P.display(tok) if ax is ax_cd else None),
                     solid_capstyle='round')
     ax_cd.set_ylabel(r'$C_D$')
     ax_cl.set_ylabel(r'$C_L$')
@@ -419,7 +433,7 @@ def panel_figure(members, stage, out, which='Cd', view='full'):
         _yscale(b, legs, 2 if which == 'Cd' else 3, Ts, t0, t1, None,
                 0.0 if view == 'settled' else None)
     fig.legend([handles[k] for k in ORDER if k in handles],
-               [k for k in ORDER if k in handles],
+               [P.display(k) for k in ORDER if k in handles],
                loc='upper center', ncol=4, frameon=False, fontsize=10)
     fig.tight_layout(rect=(0, 0, 1, 0.965))
     p = os.path.join(out, '%s_%s_all_members.png' % (PREFIX[view][1], which))
