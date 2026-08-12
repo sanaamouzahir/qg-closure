@@ -15,9 +15,15 @@ FAIL -> writes  <member>/LOCKSTEP_STAGE_FAIL.txt  and exits 3.  Never trims
         the horizon silently: an over-budget horizon is a FAILURE with the
         max feasible PERIODS stated, for a human to ratify.
 
-Design constants (launch_fpsq_chirp.sh header, 2026-08-11):
-  t_usable_lo = 30.0 (chirp starts at T_wait=30; wake developed ~10 periods)
-  design horizon = 30 usable periods (t 30 -> 120)
+FLOOR + HORIZON == THE COARSE ARMS' (commit 8104716 coordination): the
+mseas LES/SMAG reference arms are auto-launched by nr_ood_launch.py with
+G5's developed-flow floor (first product frame whose valid-masked
+enstrophy reaches 0.8x its long-run median, long-run = second half) and
+P = floor((t_record_end - t_floor)/Tbar).  The lockstep replicates that
+arithmetic OPERAND FOR OPERAND (same product frames, same
+valid_mask_from_chi, same mean_shed_period) so all three arms share one
+window, exactly as telS-A (44.55) and cape-short (10.35) did; if
+NR_OOD_LAUNCH.json already exists, equality with it is ASSERTED.
 Wall model: ORCD mit_normal_gpu L40S, measured 0.018112 s/step
   (FPC-telS-A 585,611 steps, meta timers) + startup/flush overhead.
 
@@ -41,9 +47,7 @@ sys.path.insert(0, str(HERE))
 from nr_common import (load_inlet_table, mean_shed_period, sha256_file,
                        valid_mask_from_chi)
 
-T0_DESIGN = 30.0          # chirp modulation start = usable-flow floor
-PER_CAP = 30              # design horizon (launch_fpsq_chirp.sh: 30.08 usable)
-PER_MIN = 8               # smallest precedent (FPSub 8P); less = broken record
+PER_MIN = 20              # nr_ood_launch.P_MIN -- Sanaa: >= 20 periods
 SEC_PER_STEP = 0.018112   # L40S measured total (fine+filter+closure+coarse+diag)
 WALL_OVERHEAD_S = 1500.0  # startup (solver builds, cuda init) + flushes
 WALL_BUDGET_S = 19800.0   # 5.5 h of the 6 h mit_normal_gpu cap
@@ -109,11 +113,28 @@ def main():
     cfg = OmegaConf.load(m / 'config.yaml')
     dt = float(cfg.qg.time.dt)
 
-    # ---- fine IC frame: nearest DNS_FR frame to the design floor
+    # ---- developed-flow floor: nr_ood_launch G5, replicated operand for
+    # operand (Zv over the SAME valid mask on the SAME product frames;
+    # long-run median = second half; first frame >= 0.8x) so the lockstep
+    # shares the coarse arms' window exactly
+    om = z['omega_bar']
+    Zv = np.array([float((np.asarray(om[i], np.float64)[valid] ** 2).mean())
+                   for i in range(len(times))])
+    med = float(np.median(Zv[len(Zv) // 2:]))
+    hit = np.flatnonzero(Zv >= 0.8 * med)
+    if not len(hit):
+        fail(m, 'G5: no frame reaches 0.8x the long-run median enstrophy')
+    i_floor = int(hit[0])
+    t_start = float(times[i_floor])
+
+    # fine IC frame: the DNS_FR frame at the SAME time (same 0.45 cadence;
+    # tolerance asserted, L024)
     zfr = np.load(m / 'DNS_FR.npz')
     t_fr = np.asarray(zfr['times'], np.float64).reshape(-1)
-    i0 = int(np.argmin(np.abs(t_fr - T0_DESIGN)))
-    t_start = float(t_fr[i0])
+    i0 = int(np.argmin(np.abs(t_fr - t_start)))
+    if abs(float(t_fr[i0]) - t_start) > 1e-6:
+        fail(m, f'fine record has no frame at the G5 floor t={t_start} '
+                f'(nearest {t_fr[i0]}) -- cadences diverged')
     ic_name = 'fine_ic_t' + ('%.2f' % t_start).replace('.', 'p') + '.npz'
 
     # ---- horizon arithmetic, ONE definition (nr_common.mean_shed_period)
@@ -121,11 +142,28 @@ def main():
     t_end_rec = float(times[-1])
     Tbar = mean_shed_period(t_tab, U_tab, D, t_start, t_end_rec)
     per_record = (t_end_rec - t_start) / Tbar
-    periods = min(PER_CAP, int(np.floor(per_record)))
+    periods = int(np.floor(per_record))
     if periods < PER_MIN:
         fail(m, f'only {per_record:.2f} periods fit the record '
                 f'[{t_start:.3f}, {t_end_rec:.3f}] at Tbar={Tbar:.4f} -- '
-                f'below the {PER_MIN}P precedent floor; record too short')
+                f'below P_MIN={PER_MIN} (nr_ood_launch would refuse too)')
+
+    # ---- cross-check against the coarse-arm launcher, if it fired first
+    ool = m / 'NR_OOD_LAUNCH.json'
+    if ool.exists():
+        try:
+            orec = json.loads(ool.read_text())
+        except ValueError:
+            orec = {}
+        o_t0 = orec.get('t_floor')
+        o_P = orec.get('periods')
+        if o_t0 is not None and abs(float(o_t0) - t_start) > 1e-9:
+            fail(m, f'G5 floor {t_start} != coarse-arm launcher t_floor '
+                    f'{o_t0} -- the arms would not share a window (L003: '
+                    f'reconcile before anything runs)')
+        if o_P is not None and int(o_P) != periods:
+            fail(m, f'horizon P={periods} != coarse-arm launcher periods '
+                    f'{o_P} -- reconcile before anything runs')
     n_steps = int(round(periods * Tbar / dt))
     wall_est = n_steps * SEC_PER_STEP + WALL_OVERHEAD_S
     if n_steps > STEP_HARD_CAP or wall_est > WALL_BUDGET_S:
@@ -146,6 +184,12 @@ def main():
         dt=dt, t_start=t_start, ic_frame=i0, ic_name=ic_name,
         t_record_end=t_end_rec, Tbar_shed=float(Tbar),
         Tbar_window=[t_start, t_end_rec],
+        g5=dict(t_floor=t_start, t_floor_frame=i_floor,
+                Z_at_floor=float(Zv[i_floor]), Z_median_longrun=med,
+                floor_rule='first frame with valid-masked enstrophy >= '
+                           '0.8x its long-run (second-half) median -- '
+                           'nr_ood_launch G5, replicated so the ORCD '
+                           'lockstep shares the mseas coarse arms\' window'),
         Tshed_note='charter unit D/(0.21 U), nr_common.mean_shed_period -- '
                    'NOT a physical square-prism Strouhal claim',
         periods=int(periods), periods_record_max=float(per_record),
