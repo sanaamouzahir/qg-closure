@@ -76,6 +76,13 @@ MEMBERS = ('FPCape-const_short', 'FPSub-sail_6000', 'FPSq-chirp')
 SETTLE_S = 300.0          # product must be untouched this long (G1)
 P_MIN = 20                # Sanaa: at least 20 shedding periods
 S_MAX = 1.0               # AB2 imaginary-axis gate (G4)
+# Velocity-convention discriminator tolerance (G4 pre-check), calibrated
+# on the fleet 2026-08-12 (diag_ubar_convention, 6 members incl. all 3
+# OOD): median per-frame |mean_xy(ubar)-U(t)|/U(t) is 7e-11..9e-11
+# (max single frame 4.5e-10) when the convention is total, while the
+# rotational statistic sits at 1.000. 1e-3 is ~7 orders above the
+# measured residual and 3 orders below the wrong-convention value.
+UBAR_TOL = 1.0e-3
 CS = 0.15
 MARKER = '.nr_ood_submitted'
 L_DOM = 25.132741228718345
@@ -309,28 +316,49 @@ def evaluate(member):
     ub, vb = z['ubar'][0], z['vbar'][0]
     Us = np.asarray(z['U_snap']).ravel() if 'U_snap' in z.files else None
 
-    # --- velocity convention: TOTAL or ROTATIONAL? ---------------------- #
+    # --- velocity convention: TOTAL or ROTATIONAL? (frame-by-frame) ----- #
     # The product's `ubar` is the TOTAL velocity -- the free stream is
-    # ALREADY in it (measured: mean(ubar) = 2.000000 exactly on
-    # FPSub-sail_6000, whose inlet is U = 2.0).  Adding Ui on top
-    # double-counts it: this reported |U|max = 7.829 on the COARSE field
-    # where the FINE field measures 6.634, and a filtered field cannot
-    # exceed its source.  That contradiction is what exposed it.  The error
-    # is conservative (S over-estimated, gates only ever stricter), so the
-    # records already published with it stand.
+    # ALREADY in it. Adding Ui on top double-counts it: that reported
+    # |U|max = 7.829 on the COARSE field where the FINE field measures
+    # 6.634, and a filtered field cannot exceed its source.
     # Rotational-vs-total is a REPEAT class (CONVENTIONS 3's `+1`), so per
     # universal invariant 4 it carries a runtime check, not a comment.
-    _step = max(1, (len(t) - i0) // 8)
-    _u_mean = float(np.asarray(ub[i0::_step], np.float64).mean())
-    _U_ref = float(np.mean(U_tab))
-    _tol = 0.05 * max(abs(_U_ref), 1e-12)
-    _is_total = abs(_u_mean - _U_ref) < _tol
-    _is_rot = abs(_u_mean) < _tol
+    #
+    # The check is FRAME-BY-FRAME, not window-mean (fixed 2026-08-12):
+    # the original window-mean test compared a subsampled window mean of
+    # ubar against the FULL-TABLE mean of U and broke on the swept-sine
+    # member FPSq-chirp (2.19648 vs 2.01151 -- two different averaging
+    # windows of a modulated U agree only for const members). Verified on
+    # the fleet (diag_ubar_convention, 2026-08-12, 6 members): the k=0
+    # mode of the rotational part is zero on the periodic domain and the
+    # filter preserves k=0, so under the total convention each frame's
+    # planar mean equals U(t_frame) to ~1e-10 -- per-frame residuals are
+    # sharp where window means are blunt. U at each frame comes from the
+    # SAME source the umax loop uses: U_snap when the product carries it,
+    # else the member's own inlet table via load_inlet_table + np.interp,
+    # the rig's stated linear-in-t convention (L004 -- no new convention).
+    _n = len(t)
+    _um = np.array([float(np.asarray(ub[i], np.float64).mean())
+                    for i in range(i0, _n)])
+    _Ui = (np.asarray(Us, np.float64).ravel()[i0:_n] if Us is not None
+           else np.interp(t[i0:_n], t_tab, U_tab))
+    assert np.isfinite(_Ui).all() and np.all(np.abs(_Ui) > 0), (   # L016
+        'U(t) at analysis-window frames is non-finite or zero -- cannot '
+        'form relative residuals')
+    _e_tot = float(np.median(np.abs(_um - _Ui) / np.abs(_Ui)))
+    _e_rot = float(np.median(np.abs(_um) / np.abs(_Ui)))
+    _is_total = _e_tot < UBAR_TOL
+    _is_rot = _e_rot < UBAR_TOL
     assert _is_total or _is_rot, (
-        'ubar window-mean %.6g matches NEITHER the total-velocity '
-        'convention (free stream %.6g already included) NOR the '
-        'rotational one (~0); refusing to guess whether to add the free '
-        'stream' % (_u_mean, _U_ref))
+        'ubar planar mean tracks NEITHER convention frame-by-frame over '
+        'the analysis window: median |mean_xy(ubar)-U(t)|/U(t) = %.3e '
+        '(total), median |mean_xy(ubar)|/U(t) = %.3e (rotational), '
+        'tol %.1e; refusing to guess whether to add the free stream'
+        % (_e_tot, _e_rot, UBAR_TOL))
+    assert not (_is_total and _is_rot), (
+        'ubar planar mean matches BOTH conventions (medians %.3e / %.3e '
+        '< tol %.1e) -- degenerate U(t)~0 record, refusing to guess'
+        % (_e_tot, _e_rot, UBAR_TOL))
 
     umax = 0.0
     for i in range(i0, len(t)):
@@ -347,15 +375,18 @@ def evaluate(member):
                S_coarse_measured=S, S_coarse_inflow=S_in,
                S_margin=float(S_MAX / S) if S > 0 else None,
                ubar_convention=('total' if _is_total else 'rotational'),
-               ubar_window_mean=_u_mean,
+               ubar_frame_med_rel_total=_e_tot,
+               ubar_frame_med_rel_rot=_e_rot,
+               ubar_tol=UBAR_TOL,
                S_note=('|U|max measured over the rollout window on the '
                        'valid population (the survey-calibrated '
                        'convention); coarse 256^2 grid, member dt and nu; '
-                       'ubar treated as %s velocity (window mean %.6g vs '
-                       'free stream %.6g)'
+                       'ubar treated as %s velocity (frame-by-frame '
+                       'median rel residual: total %.3e, rotational %.3e, '
+                       'tol %.1e)'
                        % ('TOTAL -- free stream NOT re-added' if _is_total
                           else 'ROTATIONAL -- free stream added',
-                          _u_mean, _U_ref)))
+                          _e_tot, _e_rot, UBAR_TOL)))
     if not np.isfinite(S) or S >= S_MAX:                    # L016 finiteness
         rec.update(gate='G4', ok=False,
                    why='S=%.4g >= %.2f -- AB2 imaginary-axis unstable, '
