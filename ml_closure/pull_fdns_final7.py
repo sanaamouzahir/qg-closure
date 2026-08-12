@@ -576,12 +576,27 @@ def reduce_run(tag, member, run, mode, job, houli, masks):
 def main():
     only = sys.argv[1:] or None
     masks = {}
+    rig_only = []
     for m in MEMBERS:
         p = os.path.join(OUT, 'mask_populations_%s.npz' % m)
         if os.path.exists(p):
-            masks[m] = np.asarray(np.load(p, allow_pickle=True)['m_train'],
-                                  bool)
+            z = np.load(p, allow_pickle=True)
+            # The mask producer's documented ABSENT branch (pull_fdns_masks
+            # on a host without the family checkpoint) writes the file with
+            # m_rig ONLY and records m_train_why_absent -- honour that case
+            # instead of crashing on the whole fleet (first hit: the capeS
+            # m_rig-only file left in OUT by capeS_stage2, 2026-08-12
+            # sub6_pulls job 1852870).  L026: an absent m_train is never
+            # defaulted to m_rig; the member is simply reduced maskless,
+            # exactly as if the file were not there.
+            if 'm_train' in z.files:
+                masks[m] = np.asarray(z['m_train'], bool)
+            else:
+                rig_only.append(m)
     print('m_train available for: %s' % (sorted(masks) or 'NONE'), flush=True)
+    if rig_only:
+        print('m_rig-only mask files (producer absent-branch), reduced '
+              'maskless: %s' % sorted(rig_only), flush=True)
     ok, skipped = [], []
     for tag, member, run, mode, job, houli in RUNS:
         if only and tag not in only:

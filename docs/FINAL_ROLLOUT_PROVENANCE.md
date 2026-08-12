@@ -2906,3 +2906,112 @@ paths.  Every cross-host hop was md5-verified end to end.
   favourites replaced from the completion build).
 - Remaining gap, deliberate: set 03 (no fine 2048² column staging exists
   for this member — permanent, recorded, not chased).
+
+# N-round — FPSub-sail_6000 (OOD submarine-no-sail, Re_D 6000), 2026-08-12
+
+Delivery of the second OOD member, the day its LES-CNN (sgs_brink) arm
+left the mseas queue (SGE 1850877 sub6LESCNN + 1850878 sub6LESCNN_fin,
+both qacct exit 0 / failed 0).  One round: unlike the cape, ORCD's relay
+was up all along, so the M2/M4 withheld-then-completed split never
+happened — every m_train figure shipped on delivery day.
+
+## N0 — completion verification (L025/L018/L016)
+
+- `NR_SGSBRINK_32P/meta.json`: `complete = true`, steps_done 2,389,174,
+  t_reached 304.49675 = t_start 5.85 + 32 × T_shed 9.332711219385121
+  exactly; err_rel (twin) median 0.0115 / max 0.0275.
+- Nonfinite scan: 0 across snapshots/probes/joint_hist/band_error npz and
+  forces/progress/brink_split csv.  `stats.npz` carries exactly 2 NaN —
+  `arm_identity_residual[0]` and `truth_identity_residual[0]`, the same
+  benign first-sample pair the DELIVERED cape run carries (compared
+  directly against `NR_SGSBRINK_33P/stats.npz`: identical signature).
+- Member-level `NAN_STATUS.txt`: clean (the two structural
+  `U_cyl`/`Re_cyl` scalars, never finite on any member, noted as such by
+  the scanner itself).
+
+## N1 — the Re-metadata fix (staged 184ddd9, fired this round)
+
+`fix_re_sail6000.sh` had hard-refused while 1850877 was alive; its guard
+passed and it ran on mseas, then the same fix via the relay on the ORCD
+copy.  Both verified closed: Re 3900 → **6000.176961** in
+`U_of_t.npz['Re']` (2,480,001 entries) and the product's `Re_snap`
+(688 frames); `t`, `U` and every non-Re_snap key byte-identical to the
+`*.pre_re_fix` backups; D_implied == charter 1.2566370614 to 1e-9 on
+both hosts.  `DATASET_MANIFEST.md` regenerated on both hosts
+(`nr_make_manifest.py --scale 8 --variant specg_jac32_dl15 --force`,
+geometry checks 2/2 PASS; ORCD's stale nr_make_manifest.py synced to the
+repo vintage first).  Closing audit `check_re_consistency.py`: 17
+members, **0 inconsistent families** (sail_6000 now 6000.18, sail
+502.655 from the earlier fix, all D_implied 1.256637–1.256638).
+Consequence for the model inputs: this member's zeta went 0 → 1.2354,
+i.e. the a-priori bundle below is the FIRST sub6 evaluation with the
+OOD conditioning actually visible to the network.
+
+## N2 — pulls (mseas SGE 1852870/1852871/1852872, ORCD Slurm 20290089)
+
+The capeS job-script pattern verbatim with sub6 constants.  sub6_01/05
+reference bundles (n=485, D_chi 3.9197, short 3.000 T, long 31.944 T,
+velocity total measured), sub6_07 lockstep bundle (n=485 paired frames,
+max offset 0.225 t.u. = 0.0241 T, 6 duplicate pairs, truth_leg='fDNS'
+labeled), 4-leg Cd/Cl stage, forces/probes + probe_arm stage; ORCD:
+masks (m_rig 47,346 / m_train 43,028 under nr_sub_v4, upstream_diff
+669), a-priori bundle, pi co-spectra (Parseval T_Z 1.8e-16, T_E
+3.6e-15).  Two defects found and fixed in flight: (a)
+`pull_fdns_final7.py` crashed on the capeS m_rig-only mask file left in
+OUT by the cape delivery — the loader now honours the producer's
+documented absent branch (skip, never default, L026); (b) ORCD's
+`closure_forcing` chain needed `geom_channels.py`, deployed.  cdcl
+reproduction gates PASS (accumulator vs original fields, max rel 1.9e-4
+< 1e-3 calibrated gate, both arms).
+
+## N3 — what shipped
+
+- `Final_rollout_constant_results_OOD_cases/FPSub-sail_6000/`: sets
+  01/02/04/05 (129 PNG) + fieldplots (90) + 06_ABCD_battery (**32 PNG,
+  IND parity**, B8 truth-side, C2/C4 from pp_c2c4) + favorite_plots
+  (**12/12**).  **263 PNG total, zero non-PNG** — the same count as the
+  completed cape-short delivery.  Gap: set 03 (no fine column staging —
+  permanent, recorded).
+- Geometry: same body as sail_3900 (D 3.9197387121417395, xc 7.4361,
+  yc 12.5982, chi-asserted); no wall band, no wrap-strip cut (the
+  detached-strip measurement scored 0.9 vs the gate of 50, as on
+  sail_3900).  CONVENTIONS 3a ~1% vlim MEASURED on the member's own
+  stored fDNS: long 12 (1.17%), short 13 (0.99%) — the sail_3900 pair,
+  recovered independently by the criterion, not inherited.
+- **Cd/Cl (L027/L028)**, common settled window [15.245, 304.475] =
+  30.99 T_shed, 1-T_shed block jackknife SE:
+  `Cd_mean/DNS` = LES **1.609 ± 0.015**, SMAG **1.479 ± 0.018**,
+  LES-CNN **0.991 ± 0.009**;  Cl_mean DNS 0.690 / LES-CNN 0.695 /
+  SMAG 1.019 / LES −0.016.  The LES-CNN drag is the TOTAL applied body
+  force; nonfinite_arrays = [].
+- **A-priori (family ckpt nr_sub_v4, `--run-dir` OOD construction, 40
+  held-out val frames, population m_train)**: rho_all **0.9532**
+  (regions 0.9534/0.9589/0.9440), corr_median 0.9594,
+  amplitude_ratio_median 0.9532, rel_median 0.2826.  Stronger than the
+  fat cape's 0.9342/0.9254 — the body is in-distribution, only Re moved.
+- `CdCl_traces/` F1–F4 rebuilt both views, all six members; the cape F1
+  reproduced byte-identically (md5) by the rebuild — deterministic
+  engine, nothing else moved.
+- ieee mirrors (13 PNG each, the FpCape OOD layout incl. `priori/` and
+  `posteriori/drag_lift/` = the F1 trace): BOTH
+  `ieee_oceans26/FpSub/OOD_case_Re6000_submarine_no_sail/` (as ordered)
+  AND `ieee_oceans26/FpSubmarine/OOD_case_cstRe6000/` (Sanaa's own
+  pre-created empty skeleton, the layout-consistent location).
+  DUPLICATE PENDING HER RULING — one of the two should be deleted.
+- `rec_FPSub-sail_6000.json` carries the full record
+  (`delivery_completion` stamp).
+
+## N4 — the local staging incident (this round's E0-class event)
+
+`Rollout_final_version_vs_fDNS\_pull\` (316 MB) and
+`training_new_results\` — the delivery engines' input trees — were
+deleted to the Recycle Bin on 2026-08-11 ~22:07, after the cape
+delivery.  They were NOT restored (a Recycle-Bin restore was outside
+this agent's permissions and is Sanaa's call); the sub6 delivery
+re-pulled its own inputs fresh from the clusters into the canonical
+paths.  `chi_obs_coarse.npz` was rebuilt MINIMAL (sub6 keys only, from
+the sub6 bundle, with add_member_chi's own L008 cross-checks — rebuilt
+mask == stored rig mask == m_rig, all 47,346 px).  CONSEQUENCE: a
+REBUILD of any OTHER member's sets now requires restoring the recycled
+folder (it still sits in the bin) or re-pulling that member; the
+delivered PNGs themselves are all intact.
