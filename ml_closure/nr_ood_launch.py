@@ -4,7 +4,10 @@ Sanaa/coordinator order 2026-08-07: the two mseas coarse arms -- LES (no
 closure + Hou-Li) and SMAG (C_s 0.15 + Hou-Li), both on the ruled j32
 convention -- must run on FPCape-const_short and FPSub-sail_6000 AS SOON
 AS each member's refiltered product lands, and must NEVER run against a
-partial or NaN-truncated one.
+partial or NaN-truncated one.  Extended 2026-08-11 to FPSq-chirp (the
+square-prism/chirp OOD member) with the L025 completeness-stamp gate G2b
+(manifest hash-verifies the product; see STAMPED_MEMBERS) and the dense
+force cadence (FORCE_EVERY=500) the earlier arms only got via re-runs.
 
 Run from cron every 15 min. It is cheap by construction: before the
 product exists it exits in milliseconds; after the arms are submitted a
@@ -58,6 +61,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import yaml
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -68,13 +72,25 @@ ENS = (ROOT / 'qg-simple-package-stable/src/qg/outputs/'
        'SGS_closure_ensemble_noreflection')
 CODE = ROOT / 'qg-sgs-closure/ml_closure'
 PRODUCT = 'DNS_LES_s8_specg_jac32_dl15.npz'
-MEMBERS = ('FPCape-const_short', 'FPSub-sail_6000')
+MEMBERS = ('FPCape-const_short', 'FPSub-sail_6000', 'FPSq-chirp')
 SETTLE_S = 300.0          # product must be untouched this long (G1)
 P_MIN = 20                # Sanaa: at least 20 shedding periods
 S_MAX = 1.0               # AB2 imaginary-axis gate (G4)
 CS = 0.15
 MARKER = '.nr_ood_submitted'
 L_DOM = 25.132741228718345
+# Dense-cadence pattern of the OOD arms (d410a91 re-runs, cape-short /
+# sail_6000 <arm>_dense: force_every_steps=500 in every forces.csv header;
+# SAVE_EVERY is nr_ref_job.sh's default made explicit). At dt=1.25e-4 that
+# is dt_rec=0.0625 t.u. -- 50-100+ samples per T_shed on every member,
+# far above the 8/period gate that the field cadence aliased.
+FORCE_EVERY = 500
+SAVE_EVERY = 5000
+# L025: members launched AFTER the stamp rule carry the completeness gate
+# G2b (DATASET_MANIFEST.md hash-verifies the product). The two original
+# OOD members predate per-member manifests on mseas and were launched and
+# marked before this gate existed; their markers make them no-ops anyway.
+STAMPED_MEMBERS = ('FPSq-chirp',)
 
 
 def sha256_file(p, blocks=1 << 22):
@@ -166,6 +182,49 @@ def evaluate(member):
     rec.update(n_frames=int(len(t)), frame_dt=float(d[0]),
                t_first=float(t[0]), t_last=float(t[-1]),
                product_sha256=sha256_file(prod))
+
+    # ---- G2b completeness STAMP (L025/L026) ---------------------------- #
+    # A product file existing is NOT completeness (L025). The stamp is the
+    # DATASET_MANIFEST.md the gated chain writes AFTER the refilter job
+    # finishes, whose machine block records sha256(variant_payload) of the
+    # finished product. Verification is by CONTENT (L008/L026): the hash
+    # recomputed HERE from the file on disk (rec['product_sha256']) must
+    # equal the stamped one -- two independently-produced operands. Missing
+    # manifest = HOLD (the chain has not stamped yet -- never default to
+    # pass, L026); hash mismatch = HARD STOP (the product changed after it
+    # was stamped, a human must look).
+    if member.name in STAMPED_MEMBERS:
+        man = member / 'DATASET_MANIFEST.md'
+        if not man.exists():
+            rec.update(gate='G2b', ok=False,
+                       why='L025 stamp not present yet (DATASET_MANIFEST.md '
+                           'is written by the gated manifest job after the '
+                           'refilter completes) -- holding, not defaulting')
+            return False, rec
+        txt = man.read_text()
+        mark = '<!-- machine-block -->'
+        try:
+            block = txt.split(mark, 1)[1]
+            block = block.split('```yaml', 1)[1].split('```', 1)[0]
+            machine = yaml.safe_load(block)
+            stamped = str(machine['sha256']['variant_payload'])
+        except (IndexError, KeyError, yaml.YAMLError) as e:
+            rec.update(gate='G2b', ok=False, stop=True,
+                       why='DATASET_MANIFEST.md present but its machine '
+                           'block / sha256.variant_payload is unreadable '
+                           '(%r) -- refusing to treat an unparseable stamp '
+                           'as complete (L026)' % e)
+            return False, rec
+        if stamped != rec['product_sha256']:
+            rec.update(gate='G2b', ok=False, stop=True,
+                       why='STAMP MISMATCH: manifest sha256.variant_payload '
+                           '%s != product file sha256 %s -- the product '
+                           'changed after it was stamped. HARD STOP.'
+                       % (stamped[:16], rec['product_sha256'][:16]))
+            return False, rec
+        rec['stamp'] = dict(manifest=str(man.name),
+                            variant_payload_sha256=stamped,
+                            verified='recomputed-from-file == stamped (L008)')
 
     # ---- G3 sponge: -lrs WITH the left strip --------------------------- #
     cfg, bcd, _ = read_cfg(member)
@@ -310,6 +369,13 @@ def evaluate(member):
 def submit(member, rec, dry):
     P = rec['periods']
     t0 = rec['t_floor']
+    # L017: the submission record carries byte-hashes of every payload the
+    # arms will execute, taken at submit time from the deployed tree.
+    rec['payload_sha256'] = {
+        p: sha256_file(CODE / p) for p in
+        ('nr_ref_job.sh', 'nr_ref_run.py', 'nr_common.py', 'jacobian32.py',
+         'metrics.py', 'refilter_specg.py', 'smagorinsky.py', 'houli.py',
+         'nr_force_acc.py')}
     jobs = []
     for name, extra, out in (
             ('LES', [], 'NR_ref_none_houli_%dp' % P),
@@ -317,7 +383,9 @@ def submit(member, rec, dry):
              'NR_ref_smag_cs%.2f_houli_%dp' % (CS, P))):
         v = ['MEMBER=%s' % member.name, 'PERIODS=%d' % P,
              'TFLOOR=%.6f' % t0, 'TSTART=%.6f' % t0,
-             'OUT=%s' % out, 'NR_HOULI=1', 'NR_TSHED_MEAN=1'] + extra
+             'OUT=%s' % out, 'NR_HOULI=1', 'NR_TSHED_MEAN=1',
+             'SAVE_EVERY=%d' % SAVE_EVERY,
+             'FORCE_EVERY=%d' % FORCE_EVERY] + extra
         cmd = ['qsub', '-q', 'ibgpu.q', '-l', 'gpu=1',
                '-N', 'ood%s' % name[:5], '-v', ','.join(v), 'nr_ref_job.sh']
         if dry:

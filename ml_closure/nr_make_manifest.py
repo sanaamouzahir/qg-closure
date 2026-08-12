@@ -147,9 +147,41 @@ def geometry(mask_cfg, Lx, Ly, meas, dx, dy):
                     TOL_CELLS_CENTROID * dy),
                    ('nose vs mask.x_nose*Lx', float(mask_cfg['x_nose']) * Lx,
                     meas['x_lo'], TOL_CELLS_EXTENT * dx)]
+    elif fn == 'square_prism':
+        # FPSq: axis-aligned square prism, side = charter D (the cylinder D),
+        # centred at the DOMAIN CENTRE (deployed square_prism follows the
+        # production FPC convention -- verified pre-launch on the fine chi:
+        # centroid (12.56637, 12.56637) = centre to 2e-15, PREFLIGHT.md sec 2).
+        D = float(mask_cfg['side'])
+        x_c, y_c = Lx / 2.0, Ly / 2.0
+        prov = ('square prism: D = mask.side (the charter cylinder D, so zeta '
+                'stays the shared modulation coordinate); centre = DOMAIN '
+                'CENTRE (square_prism ignores config x_center/y_center, same '
+                'as mask.circular -- verified here against the stored '
+                'chi_obs_bar centroid)')
+        side_area = float(np.sqrt(meas['area']))
+        checks += [('x_c vs centroid', x_c, meas['x_centroid'],
+                    TOL_CELLS_CENTROID * dx),
+                   ('y_c vs centroid', y_c, meas['y_centroid'],
+                    TOL_CELLS_CENTROID * dy),
+                   ('side vs sqrt(filtered area)', D, side_area,
+                    TOL_CELLS_EXTENT * dx),
+                   ('side vs measured x extent', D, meas['len_x'],
+                    TOL_CELLS_EXTENT * dx),
+                   ('side vs measured y extent', D, meas['len_y'],
+                    TOL_CELLS_EXTENT * dy)]
+        # the discriminating check (as for circular): the ignored-config
+        # alternative centre must be WRONG
+        x_alt = float(mask_cfg['x_center']) * Lx
+        if abs(meas['x_centroid'] - x_alt) < abs(meas['x_centroid'] - x_c):
+            _fail(f"square centre ambiguous: measured centroid "
+                  f"{meas['x_centroid']:.4f} is closer to x_center*Lx="
+                  f"{x_alt:.4f} than to the domain centre {x_c:.4f} — the "
+                  f"'square_prism ignores x_center' rule does NOT hold here")
     else:
         _fail(f"unsupported mask.function {fn!r} — refusing to invent geometry "
-              f"(circular | cape | suboff2d_sail are certified here)")
+              f"(circular | cape | suboff2d_sail | square_prism are certified "
+              f"here)")
 
     cert = []
     for label, want, got, tol in checks:
