@@ -3138,10 +3138,20 @@ sha256-verified; ORCD reachable ONLY via the mseas relay socket.
   correlates at 0.92 — below sub6's 0.9532 (body in-distribution) and
   the fat cape's 0.9342 (family geometry), exactly the ordering the
   protocol predicts.
-- **rho(t) (arm vs stored fDNS, progress records)**: LES-CNN NEVER
-  decorrelates — rho min 0.9882 / median 0.9999 over the full 25-T̄
-  horizon (rel median 1.6%).  The baselines lose rho = 0.5 within
-  0.48 T̄ (LES) / 0.61 T̄ (SMAG) and sit at 0.11/0.21 by 3 T̄.
+- **rho(t) — two different quantities, kept apart (L003).**  Against the
+  STORED fDNS product (the drawn corr(omega) figure; LES-CNN from the
+  re-paired bundle rows, its own progress.csv being twin-scored and
+  deliberately unused): LES-CNN holds rho 0.6-0.9 out to ~3 T̄ —
+  rho(3 T̄) = **0.575**, sustained e^-1 crossing ~2.4 T̄ (one chirp-phase
+  dip at 0.67 T̄ recovers) — then sits in the chaotic band (median 0.077
+  beyond 6 T̄), the Lyapunov-limited behaviour every member shows
+  (corr(twin, DNS) itself is 0.9994 at 3 T̄ and 0.089 at 8).  The
+  baselines cross e^-1 by **0.85 T̄** and sit at 0.112 (LES) / 0.211
+  (SMAG) at 3 T̄.  SEPARATELY, arm-vs-LIVE-TWIN tracking (the machinery
+  statement) stays rho >= 0.9882, rel median 1.56%, over all 25 T̄.
+  An earlier draft of this section quoted the twin-tracking curve as
+  truth-decorrelation; the delivered corr(omega) panel exposed the
+  contradiction and it was reconciled before anything shipped.
 - ieee mirror `ieee_oceans26/FpSq/OOD_case_square_chirp/` (13 PNG, the
   FpSub OOD layout: favourites + `priori/` + `posteriori/drag_lift/` =
   the F1 trace).

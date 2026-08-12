@@ -16,7 +16,9 @@ Running record. Supervisor updates this at the end of every session. Newest entr
   SMAG 1.567±0.117 (1-T̄ block jackknife; ~11% SEs intrinsic to the chirp's ×6.5 U² sweep).
   A-priori under nr_fpc_v4 (--run-dir OOD, m_train 34,098 px, 40 val frames): rho_all
   0.9153 (sub6 0.9532 > cape 0.9342 > sq 0.9153 — the protocol's predicted ordering).
-  rho(t): LES-CNN never decorrelates (min 0.988 over 25 T̄) vs LES/SMAG dead by 0.5/0.6 T̄.
+  rho(t) vs STORED fDNS: LES-CNN holds to ~3 T̄ (rho(3T̄)=0.575, e⁻¹ ~2.4 T̄) then chaos-limited;
+  baselines cross e⁻¹ by 0.85 T̄ (0.11/0.21 at 3 T̄). Twin-TRACKING (machinery) stays ≥0.988
+  all 25 T̄ — two different quantities, an early conflation caught by L003 and corrected.
 - sq RULINGS recorded: drag reference length = manifest SIDE 1.2566 (new --ref-D on all
   three force extractors; chi-equivalent 1.4230 stays the starring scale); 3a omega* family
   FPSq short 3.0 / long 2.0 measured per-horizon (provisional). PENDING SANAA: nr_fpc_v4 as
