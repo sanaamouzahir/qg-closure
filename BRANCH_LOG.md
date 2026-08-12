@@ -2,6 +2,30 @@
 
 Running record. Supervisor updates this at the end of every session. Newest entry on top.
 
+## 2026-08-12 — O-ROUND: FPSq-chirp OOD delivery COMPLETE (delivery agent)
+- The double-OOD member (NEW geometry: square prism, side = charter D, domain centre; NEW
+  modulation: swept sine Re 2200–5600) delivered the day its ORCD lockstep twin landed.
+  Twin Slurm 20289456 COMPLETED 0:0 (742,559 steps = estimate, t 23.85→116.67 = 25 T̄ₛ,
+  T̄ₛ 3.712797 shared by all three arms); err_rel median 1.77%; nonfinite 0 (only the known
+  benign stats.npz first-sample pair). Coarse arms 1852813/14 exit 0, dense forces.
+- Delivered: Final_rollout_constant_results_OOD_cases/FPSq-chirp = 259 PNG (01/02/04/05 +
+  fieldplots 90 + 06 battery 32 IND-parity + favorites 12/12, zero non-PNG); CdCl_traces
+  F1–F4 rebuilt 7-member both views; ieee_oceans26/FpSq/OOD_case_square_chirp 13 PNG
+  (FpSub layout). Gap: set 03 (no fine column staging — permanent).
+- HEADLINES: Cd/DNS on the 23.98-T̄ settled window = LES-CNN 1.018±0.108, LES 1.759±0.110,
+  SMAG 1.567±0.117 (1-T̄ block jackknife; ~11% SEs intrinsic to the chirp's ×6.5 U² sweep).
+  A-priori under nr_fpc_v4 (--run-dir OOD, m_train 34,098 px, 40 val frames): rho_all
+  0.9153 (sub6 0.9532 > cape 0.9342 > sq 0.9153 — the protocol's predicted ordering).
+  rho(t): LES-CNN never decorrelates (min 0.988 over 25 T̄) vs LES/SMAG dead by 0.5/0.6 T̄.
+- sq RULINGS recorded: drag reference length = manifest SIDE 1.2566 (new --ref-D on all
+  three force extractors; chi-equivalent 1.4230 stays the starring scale); 3a omega* family
+  FPSq short 3.0 / long 2.0 measured per-horizon (provisional). PENDING SANAA: nr_fpc_v4 as
+  the sq family ckpt is the family rule's extrapolation to a new geometry — ratify or reassign.
+- INCIDENT (I4-class, honest record): the concurrent paper session's commit fd95e6f swept this
+  delivery's staged files into its own commit (shared worktree index). Content correct and
+  pushed; the delivery narrative lives in FINAL_ROLLOUT_PROVENANCE.md §O + rec_FPSq-chirp.json
+  + this entry. Its sq07 bundle namespace (prefix 'sq', pull 20308318) was adopted, not duplicated.
+
 ## 2026-07-22/23 - CNN-FIRST CAMPAIGN: v1 PLATEAU + RESIDUAL-GP LANDED; v2 (capacity+lap) + SUBMARINE FIRED (global supervisor Fable, overnight autonomy)
 - FPC v1 CNN: block loop 0.643->0.389->0.326->0.288->0.266->0.249->0.237 (~1900 ep), plateau
   at ext1800 (4.75%<5%). Per-member R2-all 0.88-0.92; wake energy within 15/25% err: 44-62%/68-78%.
