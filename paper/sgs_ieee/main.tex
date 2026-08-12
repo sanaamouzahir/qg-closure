@@ -17,6 +17,9 @@
 \newcommand{\Jac}[2]{J\!\left(#1,#2\right)}
 \newcommand{\sdf}{\mathrm{sdf}}
 \newcommand{\Rey}{\mathrm{Re}}
+\newcommand{\Tw}{T_{\mathrm{w}}}
+\newcommand{\Ubar}{\bar{U}}
+\newcommand{\Tsh}{T_{\rm shed}}
 
 \begin{document}
 
@@ -41,9 +44,9 @@ by resolving the large scales and modeling the contribution of unresolved fine
 scales through a subgrid-scale (SGS) closure. We present a machine-learned SGS
 closure for two-dimensional incompressible flow past bluff and streamlined
 obstacles in a pseudo-spectral solver with Brinkman volume penalization.
-Reference fields are obtained from filtered DNS using an explicit Gaussian
-convolution, which allows the closure forcing to be evaluated pointwise from
-stored DNS data. The model takes filtered DNS fields and an obstacle
+Reference fields are obtained from filtered DNS using an explicitly applied
+Gaussian filter, which allows the closure forcing to be evaluated pointwise
+from stored DNS data. The model takes filtered DNS fields and an obstacle
 signed-distance representation as inputs. A compact convolutional neural
 network is conditioned on the instantaneous Reynolds number and its temporal
 history, and a sparse variational Gaussian-process head models the residual
@@ -147,13 +150,14 @@ with particular emphasis on generalization, long-time stability, trajectory
 correlation, and the recovery of integral and statistical quantities after
 trajectory decorrelation.
 
-The contributions of this work are twofold. First, we formulate the SGS
-closure problem for pseudo-spectral flow past Brinkman-penalized obstacles so
-that the advective SGS contribution and the Brinkman filter contribution are
-explicit reference targets. Second, we develop a CNN-Gaussian-process closure
-for non-stationary flow and evaluate it a priori and a posteriori under
-distribution shifts in geometry, Reynolds-number regime, and time-dependent
-inlet forcing.
+The main contribution of this work is a CNN-Gaussian-process closure
+framework for non-stationary flow past obstacles that generalizes to unseen
+geometries, Reynolds-number regimes, and time-dependent inlet forcing,
+evaluated a priori and a posteriori under each of these distribution shifts.
+In support of this framework, we formulate the SGS closure problem for
+pseudo-spectral flow past Brinkman-penalized obstacles so that the advective
+SGS contribution and the Brinkman filter contribution are explicit reference
+targets.
 
 % =============================================================================
 \section{Quasi-Geostrophic Turbulence and Simulations}
@@ -194,12 +198,20 @@ The nonlinear advection term is
 $\Jac{\psi}{\omega}
 =(\partial_x\psi)(\partial_y\omega)
 -(\partial_y\psi)(\partial_x\omega)$.
-The inlet velocity $U(t)$ is prescribed in time. With $D$ the characteristic
-obstacle length and $\nu$ the kinematic viscosity, the instantaneous Reynolds
-number is
+The kinematic viscosity is fixed at $\nu=6.4443\times10^{-4}$ in every case,
+and the inlet velocity $U(t)$ is prescribed in time. These two quantities
+define each simulation; no Reynolds number is imposed. Every case, including
+the out-of-distribution evaluations, is therefore specified by its inlet
+history $U(t)$ and its geometry first, and the instantaneous Reynolds number
+follows as a derived quantity,
 \begin{equation*}
-\Rey(t)=\frac{U(t)D}{\nu}.
+\Rey(t)=\frac{U(t)\,h}{\nu},
 \end{equation*}
+with $h$ a reference length of the body. Because $h$ differs between
+geometries, one prescribed $U(t)$ corresponds to a different $\Rey(t)$ for
+every obstacle; Table~\ref{tab:dimensions} reports the measured reference
+lengths and the resulting Reynolds numbers. The frontal height $h$ is the
+convention quoted throughout unless stated otherwise.
 The terms $F_{\rm obs}$ and $F_{\rm sponge}$ impose the solid boundary and the
 aperiodic inflow and outflow treatment, respectively.
 
@@ -222,7 +234,9 @@ F_{\rm sponge}(\chi_{\rm sponge},\omega)
 \left(\omega-\omega_{\rm sponge}\right),
 \end{equation}
 where $\chi_{\rm sponge}$ is nonzero only in the absorbing strips and
-$\omega_{\rm sponge}$ is the prescribed free-stream vorticity. The uniform
+$\omega_{\rm sponge}$ is the prescribed free-stream vorticity. This vorticity
+sponge follows the penalization-based treatment of aperiodic inflow in
+Fourier domains introduced in~\cite{engels_two-dimensional_2013}. The uniform
 inlet velocity is imposed through the zero Fourier mode, following
 ~\cite{kevlahan_computation_2001,mseas_qg_coastal_closures}. In contrast to
 the stationary cases in the companion formulation, $U(t)$ varies during each
@@ -269,11 +283,11 @@ the same volumetric forcing~\cite{verma_computing_2017}, and the accuracy of
 the resulting force evaluation has been characterized analytically
 ~\cite{ueda_asymptotic_2021}.
 
-The time step and penalization parameter are
+The DNS time step and penalization parameter are
 \begin{equation*}
-\Delta t=2.5\times10^{-4},
+\Delta t_{\rm DNS}=2.5\times10^{-4},
 \qquad
-\eta=1.25\,\Delta t
+\eta=1.25\,\Delta t_{\rm DNS}
 \simeq3.1\times10^{-4}.
 \end{equation*}
 The corresponding penalization boundary-layer scale
@@ -316,12 +330,18 @@ N_{\rm LES}=256,
 \delta=\frac{N_{\rm DNS}}{N_{\rm LES}}=8.
 \end{equation*}
 The LES therefore has $64$ times fewer planar degrees of freedom than the DNS.
-Both solvers use the same physical domain, time step, inflow and boundary
-treatment, and Brinkman formulation. Unless an SGS closure is specified, LES
-refers to the coarse solver advanced without an SGS model. This no-closure LES
-and a standard Smagorinsky LES are used as baselines for the learned closure.
-DNS snapshots are filtered to the LES scale to define the reference fields
-and closure terms described next.
+The time steps are
+\begin{equation*}
+\Delta t_{\rm DNS}=2.5\times10^{-4},
+\qquad
+\Delta t_{\rm LES}=1\times10^{-3}.
+\end{equation*}
+Both solvers use the same physical domain, inflow and boundary treatment, and
+Brinkman formulation. Throughout the paper, LES-NM denotes the coarse solver
+advanced with no SGS model, LES-SMAG denotes the coarse solver with a standard
+Smagorinsky closure ($C_s=0.15$), and LES-CNN denotes the coarse solver with
+the learned closure. DNS snapshots are filtered to the LES scale (fDNS) to
+define the reference fields and closure terms described next.
 
 % =============================================================================
 \section{Filtering and the Closure Term}
@@ -369,8 +389,8 @@ calculations use $\delta_\ell=1.5$.
 \centering
 \begin{tabular}{lccc}
 \toprule
-Variant & $\delta_\ell$ & $\widehat G(k{=}16)$ &
-$\widehat G(k_c^{\rm Nyq})$ \\
+Variant & $\delta_\ell$ & $\widehat G(k_c/2)$ &
+$\widehat G(k_c)$ \\
 \midrule
 Gaussian, wide & 2.0 & $0.19$ & $1.3\times10^{-3}$ \\
 \textbf{Gaussian, used} & \textbf{1.5} & \textbf{0.39} &
@@ -378,8 +398,8 @@ $\mathbf{2.3\times10^{-2}}$ \\
 Gaussian, mild & 1.0 & $0.65$ & $0.18$ \\
 \bottomrule
 \end{tabular}
-\caption{Gaussian filter widths evaluated. The LES-grid Nyquist wavenumber is
-$k_c^{\rm Nyq}=32$.}
+\caption{Gaussian filter widths evaluated. Wavenumbers are Fourier mode
+indices; the LES-grid Nyquist mode is $k_c=128$.}
 \label{tab:filters}
 \end{table}
 
@@ -387,8 +407,8 @@ $k_c^{\rm Nyq}=32$.}
 \centering
 \includegraphics[width=\columnwidth]{filter_transfer.png}
 \caption{Gaussian transfer functions $\widehat G(k)$ for the filter widths in
-Table~\ref{tab:filters}. The vertical line marks the LES-grid Nyquist
-wavenumber $k_c^{\rm Nyq}=32$.}
+Table~\ref{tab:filters}, plotted against the Fourier mode index. The vertical
+line marks the LES-grid Nyquist mode $k_c=128$.}
 \label{fig:transfer}
 \end{figure}
 
@@ -438,63 +458,44 @@ The first contribution, $\Pi_{\rm SGS}$, is the advective SGS term. The
 second, $\Pi_{\rm B}$, is the Brinkman filter commutator associated with the
 immersed obstacle. The third, $\Pi_{\rm sp}$, is the corresponding sponge
 commutator. We found the sponge contribution to be small relative to the first
-two and therefore define the modeled closure forcing as
+two and therefore retain
 \begin{equation*}
-\Pi_{\rm ML}
-=
-\Pi_{\rm SGS}+\Pi_{\rm B}.
+\Pi
+\simeq
+\Pi_{\rm SGS}+\Pi_{\rm B}
 \end{equation*}
+as the modeled closure forcing.
 
-Both retained terms are evaluated pointwise from stored DNS fields. This is
-especially important near an immersed obstacle, where filtering interacts
-directly with the body forcing. Kim et al.~\cite{kim_large_2024} use a
-one-sided box filter near the body and exclude body-interior points from
-training. Sirignano and MacArt~\cite{sirignano_deep_2023} include boundary and
-filter-commutation effects in the governing formulation, but learn their
-combined effect through a posteriori optimization of the coarse solver. In
-the present formulation, Gaussian convolution and volumetric Brinkman
-penalization make the advective and body-related contributions directly
-available from DNS. This provides explicit supervised targets and allows the
-two components to be analyzed separately.
+Both retained terms are evaluated pointwise from stored DNS fields. Gaussian
+convolution and volumetric Brinkman penalization make the advective and
+body-related contributions directly available from DNS, providing explicit
+supervised targets and allowing the two components to be analyzed separately.
 
 \subsection{Filtered Fields Near the Immersed Boundary}
 \label{sec:smearing}
 
-A Gaussian convolution extends across the immersed boundary. As a result,
+A Gaussian convolution extends across the immersed boundary, so
 $\filt{\chi}_{\rm obs}$ varies smoothly across the interface and
-$\filt\omega$ is generally nonzero inside the obstacle within a layer of order
-the filter width, as illustrated in Fig.~\ref{fig:smearing}. For a locally
-flat interface, the filtered mask is approximately
-\begin{equation*}
-\filt{\chi}_{\rm obs}
+$\filt\omega$ is generally nonzero inside the obstacle over a layer of order
+the filter width (Fig.~\ref{fig:smearing}); for a locally flat interface,
+$\filt{\chi}_{\rm obs}
 \simeq
 \frac{1}{2}
 \operatorname{erfc}
 \left(
-\frac{\sdf}{\sqrt{2}\sigma_G}
-\right),
-\end{equation*}
-with curvature corrections of order $O(\sigma_G\kappa)$, where $\kappa$ is
-the local boundary curvature.
-
-The interior values produced by filtering are retained as part of the
-filtered field, but they are not interpreted as independent fluid states.
-They are masked in field visualizations and excluded from physical
-statistics. Setting these values to zero after filtering would introduce an
-additional projection at the interface and modify the reference filtered
-equation. Wall-adapted one-sided filters avoid averaging across the solid
-boundary~\cite{kim_large_2024}, but they are not translation-invariant
-convolutions and do not preserve the same global commutation property. We
-therefore retain the Gaussian convolution consistently and account explicitly
-for the body-filter interaction through $\Pi_{\rm B}$.
+\sdf/(\sqrt{2}\sigma_G)
+\right)$.
+These interior values are part of the reference filtered state and are
+retained; they are excluded from the training loss and from physical
+statistics, and the obstacle interior is masked in field visualizations for
+display only. The body-filter interaction is accounted for explicitly through
+$\Pi_{\rm B}$.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{dns_fdns_smearing.png}
-\caption{DNS vorticity, Gaussian-filtered vorticity, and the reporting
-convention with the obstacle interior masked. Filtering extends the boundary
-vorticity field across the immersed interface over a layer of order the filter
-width.}
+\caption{DNS vorticity, Gaussian-filtered vorticity (obstacle interior masked
+for display), and the valid training-pixel population.}
 \label{fig:smearing}
 \end{figure}
 
@@ -516,44 +517,34 @@ Eq.~\eqref{eq:sdf}.}
 \subsection{Time-Dependent Inlet Forcing}
 
 The training ensemble is designed to expose the closure to changing flow
-conditions within individual trajectories. The inlet velocity is prescribed
-from the Reynolds-number history,
+conditions within individual trajectories. One kinematic viscosity
+$\nu=6.4443\times10^{-4}$ and one inlet-velocity law $U(t)$ are prescribed
+per case. The reference speed and modulation amplitude are
 \begin{equation}
 \label{eq:inlet_modulation}
-U(t)
-=
-U_{\rm mid}
-\frac{\Rey(t)}{\Rey_{\rm mid}} .
+\Ubar=2,
+\qquad
+a=0.436,
+\qquad
+U(t)\in\left[(1-a)\Ubar,\,(1+a)\Ubar\right],
 \end{equation}
-The reference operating range is
+so every history evolves in $U(t)\in[1.13,2.87]$. The Reynolds number is not
+an input; it follows for each geometry from $\Rey(t)=U(t)h/\nu$ with the
+body's own reference length (Table~\ref{tab:dimensions}). At the cylinder
+scale $h=1.26$, the midpoint condition $U=\Ubar$ corresponds to
+$\bar{\Rey}=\Ubar h/\nu\simeq3900$. Each simulation begins with a constant
+inlet during spin-up; the modulation starts after
 \begin{equation*}
-\Rey_{\rm mid}=3900,
-\qquad
-\Rey_{\min}=2200,
-\qquad
-\Rey_{\max}=5600.
+\Tw=30.
 \end{equation*}
-The corresponding physical parameters are
-\begin{equation*}
-U_{\rm mid}=2,
-\qquad
-D=\frac{2\pi}{5},
-\qquad
-\nu=\frac{U_{\rm mid}D}{\Rey_{\rm mid}}
-\simeq6.44\times10^{-4}.
-\end{equation*}
-Each simulation begins with a constant inlet during spin-up. The modulation
-starts after
-\begin{equation*}
-T_{\rm wait}=30.
-\end{equation*}
-Time scales are referenced to the shedding period at the midpoint condition,
+Time scales are referenced to the shedding period at the cylinder midpoint
+condition,
 \begin{equation*}
 St=0.21,
 \qquad
-T_{\rm shed}
+\Tsh
 =
-\frac{D}{St\,U_{\rm mid}}
+\frac{h}{St\,\Ubar}
 =2.992.
 \end{equation*}
 
@@ -563,65 +554,70 @@ signals span stationary, smoothly varying, slowly drifting, stochastic, and
 discontinuous forcing. Their definitions are summarized in
 Table~\ref{tab:modulation} and shown in Fig.~\ref{fig:modulation}.
 
-The sinusoidal and Ornstein-Uhlenbeck histories are written as
+The sinusoidal and Ornstein-Uhlenbeck histories are written, with
+$\tau=t-\Tw$, as
 \begin{equation*}
 \begin{aligned}
-\Rey_{\rm sin}(t)
+U_{\sin}(t)
 &=
-\Rey_{\rm mid}
-+\Rey_{\rm amp}
-\sin\left(\frac{2\pi\tau}{P}\right),\\
-d\Rey_{\rm OU}
+\Ubar
+\left[1+a
+\sin\left(\frac{2\pi\tau}{P_1}\right)\right],\\
+dU_{\rm OU}
 &=
--\frac{\Rey_{\rm OU}-\Rey_{\rm mid}}{\tau_{\rm OU}}\,dt
-+\sqrt{2}\sigma\,dW .
+-\frac{U_{\rm OU}-\Ubar}{\tau_{\rm OU}}\,dt
++\sqrt{2}\sigma_U\,dW .
 \end{aligned}
 \end{equation*}
 
 \begin{table}[t]
 \centering
 \scriptsize
-\begin{tabular}{@{}p{0.17\columnwidth}p{0.36\columnwidth}p{0.37\columnwidth}@{}}
+\begin{tabular}{@{}p{0.19\columnwidth}p{0.33\columnwidth}p{0.38\columnwidth}@{}}
 \toprule
 Signal & Temporal structure & Parameters \\
 \midrule
 constant &
 stationary baseline &
-$\Rey=\Rey_{\rm mid}$ \\
-sine &
+$U=\Ubar$ \\
+sine($P_1$) &
 smooth periodic forcing &
-$\Rey_{\rm amp}=1700$, $P=5T_{\rm shed}$ \\
+$a=0.436$, $P_1=5\Tsh$ \\
 ramp &
-linear rise followed by hold &
+linear rise $\Ubar\rightarrow(1+a)\Ubar$, then hold &
 rise time $15$ \\
 OU &
 mean-reverting stochastic forcing &
-$\tau_{\rm OU}=5T_{\rm shed}$, $\sigma=340$ \\
+$\tau_{\rm OU}=5\Tsh$, $\sigma_U=0.2\,a\Ubar$ \\
 telegraph &
-discontinuous switching with exponential dwell &
-$\tau_{\rm dwell}=4T_{\rm shed}$ \\
+two-level switching $U\in\{(1\mp a)\Ubar\}$ with exponential dwell &
+$\tau_{\rm dwell}=4\Tsh$ \\
 \midrule
-chirp, OOD &
-sinusoid with increasing frequency &
-$f_0\rightarrow3f_0$, training-sine amplitude \\
+sine($P_1{\to}P_2$), OOD &
+sinusoid with linearly swept frequency $1/P_1\rightarrow1/P_2$ &
+$P_2=P_1/3$, amplitude $a$ \\
 \bottomrule
 \end{tabular}
-\caption{Inlet histories used for training and out-of-distribution evaluation.}
+\caption{Inlet-velocity histories used for training and out-of-distribution
+evaluation.}
 \label{tab:modulation}
 \end{table}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{modulation_signals.png}
-\caption{Reynolds-number histories used in the modulation ensemble. The
-training signals are shown after the common spin-up interval. Seeded
-realizations are used for the Ornstein-Uhlenbeck and telegraph processes.}
+\caption{Prescribed inlet histories of the modulation ensemble, shown via the
+shared modulation coordinate $\Rey(t)=U(t)h/\nu$ at the cylinder scale
+$h=1.26$. The training signals are shown after the common spin-up interval
+$\Tw$. Seeded realizations are used for the Ornstein-Uhlenbeck and telegraph
+processes.}
 \label{fig:modulation}
 \end{figure}
 
 \subsection{Flow Configurations and OOD Evaluation}
 
-Three obstacle configurations are represented in the training data:
+Three obstacle configurations are represented in the training data
+(Fig.~\ref{fig:geometries}):
 a circular island, a Gaussian coastal cape, and the DARPA SUBOFF submarine
 reference geometry with fairwater. The coastal configuration follows the
 idealized headland setting of~\cite{mseas_qg_coastal_closures}. The training
@@ -636,24 +632,104 @@ N_{\rm sub}&=1,
 N_{\rm total}&=12.
 \end{aligned}
 \end{equation*}
-The island cases use the constant, sine, ramp, Ornstein-Uhlenbeck, and
+The island cases use the constant, sine($P_1$), ramp, Ornstein-Uhlenbeck, and
 telegraph histories. The cape cases add a period-halved sinusoid. The
-submarine training case uses the constant Reynolds-number condition. The snapshot cadence satisfies
+submarine training case uses the constant-inlet condition. The snapshot
+cadence satisfies
 \begin{equation*}
 \Delta t_{\rm save}\in[0.27,0.45]
-\approx0.1T_{\rm shed}.
+\approx0.1\Tsh.
 \end{equation*}
 Each stored DNS field is accompanied by its filtered counterpart.
 
+The solver reads only $\nu=6.4443\times10^{-4}$ and the inlet law $U(t)$; no
+Reynolds-number parameter exists in the code, and every Reynolds number
+quoted in this paper is derived from $\Rey=Uh/\nu$ with a measured body
+dimension. Table~\ref{tab:dimensions} reports, for each member, the frontal
+height $h$ (the primary quoted convention), the area-equivalent diameter
+$D_\chi$, and the streamwise length $\ell$, together with the Reynolds
+numbers they induce at the quoted inlet speed.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\begin{tabular}{@{}l@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{}}
+\toprule
+Member & $U$ & $h$ & $\Rey_h$ & $D_\chi$ & $\Rey_{D_\chi}$ &
+$\ell$ & $\Rey_\ell$ \\
+\midrule
+Circular island & 2.0 & 1.26 & 3900 & 1.25 & 3900 & 1.26 & 3900 \\
+Square prism (OOD) & 2.0 & 1.26 & 3900 & 1.42 & 4400 & 1.26 & 3900 \\
+Coastal cape & 2.0 & 4.03 & 12500 & 2.65 & 8200 & 2.75 & 8500 \\
+Cape, short (OOD) & 2.0 & 2.75 & 8500 & 2.66 & 8300 & 3.93 & 12200 \\
+Submarine hull & 2.0 & 1.77 & 5500 & 3.92 & 12200 & 10.60 & 32900 \\
+Submarine hull (OOD) & 3.08 & 1.77 & 8400 & 3.92 & 18700 & 10.60 & 50600 \\
+\bottomrule
+\end{tabular}
+\caption{Measured reference dimensions and the Reynolds numbers they induce,
+$\Rey_h=Uh/\nu$, $\Rey_{D_\chi}=UD_\chi/\nu$, $\Rey_\ell=U\ell/\nu$
+(rounded), at the quoted inlet speed $U$: the frontal height $h$ is the
+primary convention. Time-modulated members are quoted at $U=\Ubar$.
+Dimensions are measured on each member's stored obstacle mask
+$\filt{\chi}_{\rm obs}$ on the coarse grid ($\pm0.1$).}
+\label{tab:dimensions}
+\end{table}
+
 Out-of-distribution evaluation is organized along three axes. Modulation OOD
 tests use forcing histories with temporal structure absent from training,
-including a chirp and frequency-shifted sinusoids. Reynolds-number OOD tests
-use constant conditions outside the training band, including
-$\Rey=6000$. Geometry OOD tests use bodies absent from the corresponding
-training set, including a shortened and thickened cape and the SUBOFF hull
-without its fairwater. A square prism is reserved as an additional
-sharp-cornered bluff-body test following the setting of
-~\cite{sirignano_deep_2023}.
+including the sine($P_1{\to}P_2$) frequency sweep and period-shifted
+sinusoids. Inlet-speed OOD tests use constant inlet speeds outside the
+training band, including $U=3.08$, evaluated on the submarine geometry
+(Table~\ref{tab:dimensions}). Geometry OOD tests use bodies absent from the
+corresponding training set, including a shortened and thickened cape and the
+SUBOFF hull without its fairwater. A square prism under the
+sine($P_1{\to}P_2$) inlet provides an additional sharp-cornered bluff-body
+test following the setting of~\cite{sirignano_deep_2023}.
+
+Table~\ref{tab:datasets} summarizes the resulting datasets. Training inputs
+are filtered flow fields and static geometry planes on the $256^2$ LES grid,
+sampled as $32^2$ crops; the supervised target is the closure forcing plane
+on the same grid. The out-of-distribution members contribute no training
+data and are used for a priori evaluation and a posteriori LES-CNN rollouts
+only.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\begin{tabular}{@{}p{0.16\columnwidth}p{0.22\columnwidth}p{0.15\columnwidth}p{0.14\columnwidth}p{0.15\columnwidth}@{}}
+\toprule
+Cases & Training & Train size & Prediction & Test size \\
+\midrule
+Circular island (IND, 5 runs) &
+$\filt\omega,\filt u,\filt v,\filt\psi,\sdf$ 2D ($256\times256$),
+$32^2$ crops &
+$\le160$ frames/run, $t\in[30,102)$ &
+$\hat\Pi$ 2D ($256\times256$) &
+$\le40$ frames/run, $t\in(102,120]$ \\
+Coastal cape (IND, 6 runs) &
+as above &
+$\le160$ frames/run, $t\in[30,102)$ &
+$\hat\Pi$ 2D ($256\times256$) &
+$\le40$ frames/run, $t\in(102,120]$ \\
+Submarine hull (IND, 1 run) &
+as above &
+$160$ frames, $t\in[30,102)$ &
+$\hat\Pi$ 2D ($256\times256$) &
+$40$ frames, $t\in(102,120]$ \\
+\midrule
+OOD: square prism sine($P_1{\to}P_2$); cape, short; hull without fairwater;
+submarine $U=3.08$ &
+none (evaluation only) &
+none &
+$\hat\Pi$ and a posteriori rollouts &
+full trajectories \\
+\bottomrule
+\end{tabular}
+\caption{Datasets used for training and evaluation. Each run stores fDNS
+fields at cadence $\Delta t_{\rm save}$; training draws $4096$ train and
+$1024$ validation crops per epoch from the frames in the stated windows.}
+\label{tab:datasets}
+\end{table}
 
 \begin{figure*}[t]
 \centering
@@ -666,7 +742,7 @@ sharp-cornered bluff-body test following the setting of
 \geompanel{geom_sub.png}
 \caption{The three flow configurations used in the study. The upper row shows
 in-distribution conditions and the lower row shows representative
-out-of-distribution changes in geometry, Reynolds number, or inlet forcing.}
+out-of-distribution changes in geometry, inlet speed, or inlet forcing law.}
 \label{fig:geometries}
 \end{figure*}
 
@@ -679,7 +755,7 @@ out-of-distribution changes in geometry, Reynolds number, or inlet forcing.}
 
 The closure operates on filtered fields represented on the LES grid. The flow
 inputs are nondimensionalized using the instantaneous inlet velocity and the
-characteristic obstacle length,
+characteristic obstacle length $D$ of each configuration,
 \begin{equation}
 \label{eq:inputs}
 \begin{aligned}
@@ -700,6 +776,7 @@ characteristic obstacle length,
 \end{aligned}
 \end{equation}
 Geometry is supplied through the clipped signed-distance channel
+(Fig.~\ref{fig:masksdf}),
 \begin{equation}
 \label{eq:sdf}
 \sdf^\ast(\mathbf x)
@@ -714,14 +791,31 @@ Geometry is supplied through the clipped signed-distance channel
 c=2.
 \end{equation}
 The signed distance is measured from the
-$\filt{\chi}_{\rm obs}=0.5$ contour and is negative inside the obstacle. Two
-additional indicator planes identify the body and near-wake regions,
+$\filt{\chi}_{\rm obs}=0.5$ contour and is negative inside the obstacle. The
+signed-distance field is an established geometric encoding for convolutional
+networks applied to arbitrary bluff bodies in two-dimensional channel
+flow~\cite{saini_convolutional_2025}, and its derivatives carry the boundary
+geometry directly: away from the medial axis,
+\begin{equation*}
+|\nabla\,\sdf|=1,
+\qquad
+\left.\nabla\,\sdf\right|_{\partial\Omega_{\rm obs}}=\hat{\mathbf n},
+\qquad
+\left.\nabla^2\sdf\right|_{\partial\Omega_{\rm obs}}=\kappa,
+\end{equation*}
+so first derivatives of the channel give the unit wall-normal
+$\hat{\mathbf n}$ and second derivatives give the local boundary curvature
+$\kappa$. A convolutional stencil therefore recovers wall distance, wall
+orientation, and curvature for bodies it has never seen, which is what makes
+the signed-distance channel the natural carrier of obstacle-shape
+generalization. Two additional indicator planes identify the vortex-formation
+and wake regions,
 \begin{equation*}
 \begin{aligned}
-\Omega_{\rm body}:&
+\Omega_{\rm f}:&
 \quad
 -1.5D\le x-x_c\le1.5D,\\
-\Omega_{\rm wake}:&
+\Omega_{\rm w}:&
 \quad
 1.5D<x-x_c\le6D.
 \end{aligned}
@@ -729,40 +823,50 @@ additional indicator planes identify the body and near-wake regions,
 The remainder of the domain forms the third streamwise region. The network
 therefore receives seven spatial input channels.
 
-The instantaneous flow regime enters separately through the Reynolds-number
+The instantaneous flow regime enters separately through the inlet-speed
 conditioning variables
 \begin{equation}
 \label{eq:conditioning}
 \zeta(t)
 =
-\frac{\Rey(t)-\Rey_{\rm mid}}{\Rey_{\rm amp}},
+\frac{U(t)-\Ubar}{a\Ubar},
 \qquad
 \dot\zeta(t)
 =
-\frac{\mathrm d\zeta}{\mathrm dt}.
+\frac{\mathrm d\zeta}{\mathrm dt},
 \end{equation}
-The trend is smoothed over one $T_{\rm shed}$ and standardized using the
-training data. A two-layer conditioner maps
+which are geometry-independent because the per-body reference length cancels
+in the ratio; $\zeta$ is equivalently the normalized Reynolds-number
+deviation for every geometry. The trend is smoothed over one $\Tsh$ and
+standardized using the training data. A two-layer conditioner maps
 $(\zeta,\dot\zeta)$ to the feature-wise linear modulation parameters applied
 after each convolutional block. The convolutional network is therefore
-conditioned on the instantaneous Reynolds number and its temporal evolution,
+conditioned on the instantaneous flow regime and its temporal evolution,
 while the spatial channels contain the filtered flow state and geometry.
 
-The modeled forcing is
-$\Pi_{\rm ML}=\Pi_{\rm SGS}+\Pi_{\rm B}$.
-It is nondimensionalized as
+The modeled forcing $\Pi=\Pi_{\rm SGS}+\Pi_{\rm B}$
+is nondimensionalized as
 \begin{equation}
 \label{eq:target_norm}
 \Pi^\ast
 =
-\Pi_{\rm ML}\frac{D^2}{U(t)^2}.
+\Pi\frac{D^2}{U(t)^2}.
 \end{equation}
 A frozen spatially varying scale $\sigma_{\rm loc}(\mathbf x)$ is computed
-from the training split using regional root-mean-square statistics. The
-profile is represented with $24$ region-relative bins and piecewise-linear
-interpolation between neighboring bin centers. This avoids discontinuities in
-the reconstructed physical forcing while accounting for the approximately
-$40$-fold amplitude difference between the near-body region and the far wake.
+from the training split using regional root-mean-square statistics: for
+streamwise region $r$ and region-relative bin $b$,
+\begin{equation*}
+\sigma_{r,b}
+=
+\left\langle
+(\Pi^\ast)^2
+\right\rangle_{\mathbf x\in(r,b),\,t\in\rm train}^{1/2},
+\end{equation*}
+and $\sigma_{\rm loc}(\mathbf x)$ interpolates $\sigma_{r(\mathbf x),b}$
+piecewise-linearly between neighboring bin centers. The profile uses $24$
+region-relative bins per region. This avoids discontinuities in the
+reconstructed physical forcing while accounting for the approximately
+$40$-fold amplitude difference between the formation region and the far wake.
 The CNN target is
 \begin{equation*}
 y(\mathbf x,t)
@@ -770,10 +874,8 @@ y(\mathbf x,t)
 \frac{\Pi^\ast(\mathbf x,t)}
 {\sigma_{\rm loc}(\mathbf x)}.
 \end{equation*}
-The same scale is stored with the model and used unchanged during evaluation.
-This normalization balances the large amplitude difference between the
-near-body region and the downstream wake without introducing trainable
-spatial weights.
+The same scale is stored with the model and used unchanged during evaluation;
+nothing in the normalization is trainable.
 
 \subsection{CNN-Gaussian-Process Closure}
 
@@ -802,7 +904,16 @@ prediction is therefore
 =
 \widehat y_{\rm CNN}
 +
-\widehat r_{\rm GP}.
+\widehat r_{\rm GP},
+\end{equation*}
+and the physical-space prediction is recovered exactly by inverting the
+standardization,
+\begin{equation*}
+\widehat\Pi(\mathbf x,t)
+=
+\widehat y(\mathbf x,t)\,
+\sigma_{\rm loc}(\mathbf x)\,
+\frac{U(t)^2}{D^2}.
 \end{equation*}
 This construction retains the spatial expressiveness of the convolutional
 model while assigning the GP component to the remaining structured error.
@@ -833,7 +944,7 @@ Output scale &
 $24$-bin frozen $\sigma_{\rm loc}$ \\
 \midrule
 Loss &
-MSE in standardized space \\
+standardized MSE, Eq.~\eqref{eq:loss} \\
 Optimizer &
 Adam \\
 Learning rate &
@@ -877,11 +988,26 @@ t_{\rm val}\in(102,120].
 \end{equation*}
 This split prevents temporally adjacent snapshots from appearing in different
 sets. Consecutive stored frames are separated by only about
-$0.1T_{\rm shed}$, so random frame-level splitting would introduce substantial
+$0.1\Tsh$, so random frame-level splitting would introduce substantial
 temporal leakage.
 
-The loss is evaluated only on the valid fluid population. The excluded set is
-defined by
+The training loss is the mean-squared error in standardized space over the
+valid fluid population $\mathcal P$ of the sampled crops,
+\begin{equation}
+\label{eq:loss}
+\mathcal L
+=
+\frac{1}{|\mathcal P|}
+\sum_{\mathbf x\in\mathcal P}
+\left[
+\widehat y_{\rm CNN}(\mathbf x,t)
+-
+\frac{\Pi^\ast(\mathbf x,t)}{\sigma_{\rm loc}(\mathbf x)}
+\right]^2,
+\end{equation}
+which equals a physical-space mean-squared error weighted by
+$\sigma_{\rm loc}^{-2}$. The excluded
+set is defined by
 \begin{equation*}
 \filt{\chi}_{\rm obs}>0.5,
 \qquad
