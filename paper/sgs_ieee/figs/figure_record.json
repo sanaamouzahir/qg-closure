@@ -651,43 +651,46 @@
     "data_source": "analytic"
    }
   },
-  "geometry_silhouettes": "Sanaa 2026-08-13: per-member forcing names and geometry names REMOVED from the canvas; each block is identified by a filled silhouette of its own coarse chi_obs > 0.5, cropped tight to the body, drawn to the LEFT of the block and vertically centred on it. True aspect per body (dx == dy, square domain, so the pixel bbox aspect IS the physical aspect); each fitted inside a common 0.30 x 0.38 inch slot, never stretched. No axes, no frame, no text.",
+  "geometry_silhouettes": "Sanaa 2026-08-13: per-member forcing names and geometry names REMOVED from the canvas; each block is identified by a drawing of its own geometry, cropped tight to the body, placed to the LEFT of the block and vertically centred on it. The drawing is the FILLED chi_obs = 0.5 CONTOUR (second pass, same day): filling mask CELLS drew the raster instead of the shape -- the island is ~13 coarse cells across, so every boundary cell read as a square step. chi_obs is graded, so the 0.5 level set carries the sub-cell boundary and contouring it recovers a smooth outline from the same data; it is also the boundary the sdf, D_chi and the field panels already use for the body. Aspect is the extent of the DRAWN polygon, measured, not the cell bbox (quantised to whole cells, and on a 13-cell body wrong by up to ~8%). Each is fitted inside a common 0.30 x 0.38 inch slot, never stretched. No axes, no frame, no text.",
   "silhouettes": {
    "FPC": {
+    "drawn": "filled chi_obs = 0.5 contour",
     "aspect_w_over_h": 1.0,
+    "extent_cells": [
+     12.698,
+     12.698
+    ],
     "box_inches": [
      0.3,
      0.3
-    ],
-    "crop_cells": [
-     13,
-     13
     ],
     "member": "FPC-const",
     "y_centre_fig": 0.7742
    },
    "FPCape": {
-    "aspect_w_over_h": 0.6829268292682927,
-    "box_inches": [
-     0.2595,
-     0.38
+    "drawn": "filled chi_obs = 0.5 contour",
+    "aspect_w_over_h": 0.7026,
+    "extent_cells": [
+     28.319,
+     40.305
     ],
-    "crop_cells": [
-     28,
-     41
+    "box_inches": [
+     0.267,
+     0.38
     ],
     "member": "FPCape-const",
     "y_centre_fig": 0.3833
    },
    "FPSub": {
-    "aspect_w_over_h": 6.0,
+    "drawn": "filled chi_obs = 0.5 contour",
+    "aspect_w_over_h": 6.0106,
+    "extent_cells": [
+     108.191,
+     18.0
+    ],
     "box_inches": [
      0.3,
-     0.05
-    ],
-    "crop_cells": [
-     108,
-     18
+     0.0499
     ],
     "member": "FPSub-sail_3900",
     "y_centre_fig": 0.1092

@@ -10,7 +10,6 @@ import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
 from matplotlib.patches import Rectangle
 from matplotlib.lines import Line2D
-from matplotlib.colors import ListedColormap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -43,42 +42,89 @@ def _mask_facts(chi):
 # Geometry silhouettes (Sanaa 2026-08-13): the per-member forcing names and
 # the geometry names are OFF the canvas; each block is identified by a small
 # drawing of its own coarse obstacle mask instead.  Cropped tight to the
-# body, TRUE aspect (dx == dy and the domain is square, so the cell aspect
-# is 1 and the pixel bbox aspect IS the physical aspect); fitted inside a
-# common slot, never stretched.
+# body, TRUE aspect, fitted inside a common slot, never stretched.
+#
+# The drawing is the FILLED chi_obs = 0.5 CONTOUR, not the filled mask cells
+# (Sanaa 2026-08-13, second pass).  Filling cells drew the raster: the island
+# is only ~13 coarse cells across, so every boundary cell showed as a square
+# step and the disc read as a staircase polygon.  chi_obs is graded -- 3.1k
+# (island) to 16k (hull) cells carry intermediate values -- so the 0.5 level
+# set already contains the sub-cell boundary, and contouring it recovers a
+# smooth outline from the same data.  It is also the RIGHT boundary to draw:
+# chi > 0.5 is the convention the sdf, D_chi and every field panel use for
+# the body, so the silhouette now depicts the same body those describe.
+#
+# Consequence for the aspect: the true extent is the extent of the 0.5
+# CONTOUR, not the cell bbox (which is quantised to whole cells and, on a
+# 13-cell body, wrong by up to ~8%).  It is measured off the drawn polygon.
 SIL_MEMBER = {'FPC': 'FPC-const', 'FPCape': 'FPCape-const',
               'FPSub': 'FPSub-sail_3900'}
 SIL_XC = 0.082          # slot centre, figure fraction
 SIL_W_IN = 0.30         # slot max width, inches
 SIL_H_IN = 0.38         # slot max height, inches
 SIL_COLOR = '0.25'
+SIL_PAD_CELLS = 4       # margin kept around the body so the contour closes
 
 
-def _silhouette(chi):
-    """Tight crop of chi > 0.5 and its true width/height aspect."""
-    body = np.asarray(chi, dtype=np.float64) > 0.5
-    ys, xs = np.where(body)
-    crop = body[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-    return crop, crop.shape[1] / float(crop.shape[0])
+def _sil_field(chi):
+    """The graded chi around the body, with its cell-centre coordinates.
+
+    Cropped to the chi > 0.5 support plus a margin, in CELL units (dx == dy
+    on a square domain, so cell units are physical units up to one common
+    scale and the aspect is unaffected).
+    """
+    c = np.asarray(chi, dtype=np.float64)
+    ys, xs = np.where(c > 0.5)
+    y0 = max(int(ys.min()) - SIL_PAD_CELLS, 0)
+    y1 = min(int(ys.max()) + SIL_PAD_CELLS + 1, c.shape[0])
+    x0 = max(int(xs.min()) - SIL_PAD_CELLS, 0)
+    x1 = min(int(xs.max()) + SIL_PAD_CELLS + 1, c.shape[1])
+    sub = c[y0:y1, x0:x1]
+    return sub, np.arange(x0, x1, dtype=float), np.arange(y0, y1, dtype=float)
+
+
+def _sil_extent(sub, gx, gy):
+    """Bounding box of the FILLED 0.5 contour -- the shape actually drawn.
+
+    Measured off the filled polygon rather than assumed, so a body that
+    runs into the grid edge (the cape meets y = 0) is bounded by what is
+    drawn there, not by an idealisation.
+    """
+    tmp = plt.figure()
+    try:
+        cf = tmp.add_subplot(111).contourf(gx, gy, sub,
+                                           levels=[0.5, sub.max() + 1.0])
+        v = np.concatenate([p.vertices for p in cf.get_paths()
+                            if len(p.vertices)])
+    finally:
+        plt.close(tmp)
+    return (float(v[:, 0].min()), float(v[:, 0].max()),
+            float(v[:, 1].min()), float(v[:, 1].max()))
 
 
 def _draw_silhouette(fig, chi, y_c):
     """Place one silhouette, vertically centred on y_c (figure fraction)."""
-    crop, asp = _silhouette(chi)
+    sub, gx, gy = _sil_field(chi)
+    xlo, xhi, ylo, yhi = _sil_extent(sub, gx, gy)
+    asp = (xhi - xlo) / (yhi - ylo)
     fw, fh = fig.get_size_inches()
     w_in = min(SIL_W_IN, SIL_H_IN * asp)
     h_in = w_in / asp
     w, h = w_in / fw, h_in / fh
     ax = fig.add_axes([SIL_XC - 0.5 * w, y_c - 0.5 * h, w, h])
-    # the axes box already carries the true aspect, so aspect='auto' fills
-    # it exactly -- no stretching, no padding.
-    ax.imshow(np.ma.masked_where(~crop, crop.astype(float)), origin='lower',
-              cmap=ListedColormap([SIL_COLOR]), vmin=0, vmax=1,
-              aspect='auto', interpolation='nearest')
+    ax.contourf(gx, gy, sub, levels=[0.5, sub.max() + 1.0],
+                colors=[SIL_COLOR], antialiased=True)
+    # the axes box already carries the true aspect and the limits are the
+    # drawn polygon's own bounds, so aspect='auto' fills it exactly -- tight
+    # crop, no stretching, no padding.
+    ax.set_xlim(xlo, xhi)
+    ax.set_ylim(ylo, yhi)
+    ax.set_aspect('auto')
     ax.set_axis_off()
-    return dict(aspect_w_over_h=float(asp),
-                box_inches=[round(w_in, 4), round(h_in, 4)],
-                crop_cells=[int(crop.shape[1]), int(crop.shape[0])])
+    return dict(drawn='filled chi_obs = 0.5 contour',
+                aspect_w_over_h=round(float(asp), 4),
+                extent_cells=[round(xhi - xlo, 3), round(yhi - ylo, 3)],
+                box_inches=[round(w_in, 4), round(h_in, 4)])
 
 def _read_conf(name):
     txt = open(os.path.join(CONF, name)).read()
@@ -367,13 +413,21 @@ def fig_train_val_split(record):
         per_member=rows_rec,
         geometry_silhouettes=(
             'Sanaa 2026-08-13: per-member forcing names and geometry names '
-            'REMOVED from the canvas; each block is identified by a filled '
-            'silhouette of its own coarse chi_obs > 0.5, cropped tight to '
-            'the body, drawn to the LEFT of the block and vertically centred '
-            'on it. True aspect per body (dx == dy, square domain, so the '
-            'pixel bbox aspect IS the physical aspect); each fitted inside a '
-            'common %.2f x %.2f inch slot, never stretched. No axes, no '
-            'frame, no text.' % (SIL_W_IN, SIL_H_IN)),
+            'REMOVED from the canvas; each block is identified by a drawing '
+            'of its own geometry, cropped tight to the body, placed to the '
+            'LEFT of the block and vertically centred on it. The drawing is '
+            'the FILLED chi_obs = 0.5 CONTOUR (second pass, same day): '
+            'filling mask CELLS drew the raster instead of the shape -- the '
+            'island is ~13 coarse cells across, so every boundary cell read '
+            'as a square step. chi_obs is graded, so the 0.5 level set '
+            'carries the sub-cell boundary and contouring it recovers a '
+            'smooth outline from the same data; it is also the boundary the '
+            'sdf, D_chi and the field panels already use for the body. '
+            'Aspect is the extent of the DRAWN polygon, measured, not the '
+            'cell bbox (quantised to whole cells, and on a 13-cell body '
+            'wrong by up to ~8%%). Each is fitted inside a common %.2f x '
+            '%.2f inch slot, never stretched. No axes, no frame, no text.'
+            % (SIL_W_IN, SIL_H_IN)),
         silhouettes=sil_rec,
         D_chi={k: float(v) for k, v in D_chi.items()})
 
