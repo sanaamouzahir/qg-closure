@@ -24,8 +24,9 @@ Produces, per Sanaa's 2026-08-12 revision orders:
      RAMP, submarine 3900; row 2 = square sine(P1->P2), short-fat cape,
      submarine 6000.  Per-cell Re(t) inset, REPOSITIONED per cell so the
      box never overlaps its own curve; field cmaps 0-centred (257-level
-     seismic -- the 256-entry LUT has no white bin and tinted backgrounds
-     pink).  Supersedes case_setup_v1/v2/v3 (retired).
+     BWR0 -- the 256-entry LUT has no white bin and tinted backgrounds
+     pink; bwr not seismic, see the BWR0/SEISMIC0 note below).
+     Supersedes case_setup_v1/v2/v3 (retired).
 
 Data: the staged raw-DNS frames (ov/data, incl. the FPCape-ramp cell staged
 2026-08-12 by a bounded byte-range read of the member's own DNS.npy,
@@ -68,10 +69,45 @@ import pp_overview_geometry as OV                               # noqa: E402
 L = OV.L_DOMAIN                       # 8*pi
 D_CYL = OV.D_CYL
 INTERP = 'gaussian'                   # standing convention, field panels
-# 257-level seismic: the 256-entry LUT has no exact-white bin, so a
-# symmetric norm's midpoint rendered (255,253,253) -- pale pink.  Measured:
-# cmap(0.5) = pure white at 257 levels.
+# 257-level LUTs: the 256-entry default has no exact-white CENTRE bin, so
+# a symmetric norm's midpoint rendered (255,253,253) -- pale pink.  At 257
+# levels index 128 is exactly the midpoint; measured cmap(0.5) = (255,255,
+# 255) for BOTH maps below.
+#
+# SANAA 2026-08-12 (colour-map rule): seismic is for ERROR plots; FLOW
+# FIELD plots (vorticity, velocity) use bwr.  The reason is measured, not
+# aesthetic: matplotlib's seismic is NOT mirror-symmetric at its extremes
+# -- its deep-blue end is (0,0,76) against a deep-red end of (128,0,0), a
+# 52/255 asymmetry at saturation, so equal-magnitude negative vorticity
+# reads DARKER than its positive twin.  bwr is exactly mirrored,
+# (0,0,255) / (255,0,0); swapping R<->B across the centre reproduces the
+# LUT to 0/255 over all 128 pairs (verified).  Both LUTs stay in the
+# module: BWR0 for fields, SEISMIC0 for error plots and for the signed-
+# distance row of mask_sdf_channels (an sdf is not a flow field).
 SEISMIC0 = plt.get_cmap('seismic', 257)
+BWR0 = plt.get_cmap('bwr', 257)
+
+
+def _lut8(cmap, i, n=257):
+    """LUT entry i as integer RGB (0-255), the units the PNG is written in."""
+    return np.round(np.asarray(cmap(i)[:3]) * 255.0).astype(int)
+
+
+def _assert_field_lut(cmap=None):
+    """Machine check for the two properties the field maps must have:
+    an EXACT-white centre bin and mirror symmetry of the two signs.
+    Runs at import, so a future LUT edit cannot silently break either."""
+    cmap = BWR0 if cmap is None else cmap
+    mid = _lut8(cmap, 128)
+    assert tuple(mid) == (255, 255, 255), mid
+    worst = max(int(np.abs(_lut8(cmap, 128 - i)[::-1]
+                           - _lut8(cmap, 128 + i)).max())
+                for i in range(1, 129))
+    assert worst == 0, ('field LUT not mirror-symmetric, max %d/255' % worst)
+    return worst
+
+
+_assert_field_lut()
 
 plt.rcParams.update({
     'font.size': 7, 'axes.labelsize': 8, 'axes.titlesize': 8,
@@ -211,9 +247,12 @@ def fig_smearing(record):
     ws_f = om_f * (D / U_dns)
     ws_c = om_c * (D / U_fd)
     VL = 1.5
-    cmap = SEISMIC0.copy()
+    # FIELD panels -> BWR0 (Sanaa 2026-08-12: seismic is for error plots).
+    # All three panels draw the SAME quantity (omega D/U), so all three
+    # take the field map; (c) only differs by its 'excluded' bad-colour.
+    cmap = BWR0.copy()
     cmap.set_bad('white')
-    cmap_g = SEISMIC0.copy()
+    cmap_g = BWR0.copy()
     cmap_g.set_bad('0.80')                        # excluded = light gray
 
     fig, axes = plt.subplots(1, 3, figsize=(7.05, 2.55))
@@ -347,8 +386,13 @@ def fig_smearing(record):
             'construction unchanged (dataset_piff.RunData.valid rebuilt '
             'from the pulled coarse chi/chi_sponge + manifest; %d px == '
             'the certified 34,136; m_rig %d == 58,433; excluded gray). '
-            'Colorbars 0-CENTRED via the 257-level seismic LUT (exact '
-            'white at 0). No star superscript on any symbol; the scale is '
+            'Colorbars 0-CENTRED via the 257-level BWR0 LUT (exact '
+            'white at 0; bwr not seismic -- Sanaa 2026-08-12: seismic is '
+            'for ERROR plots, flow fields use bwr, whose two ends mirror '
+            'exactly (0,0,255)/(255,0,0) where seismic\'s do not '
+            '(0,0,76)/(128,0,0), a 52/255 saturation asymmetry that made '
+            'negative vorticity read darker than its positive twin). '
+            'No star superscript on any symbol; the scale is '
             'labelled by its expression omega D/U (D=%.6f, U=%g), '
             'range +-%.1f. Saturating fractions: DNS %.4f, fDNS(m_rig) '
             '%.4f. | 2026-08-12 ALIASING FIX: raster anti-alias prefilter '
@@ -753,7 +797,10 @@ ANTIALIAS_SIGMA_FINE = 3.0
 
 
 def _whitecore(vmax_frac=CORE_FRAC):
-    cmap = SEISMIC0.copy()
+    # Built on BWR0 (fields), not SEISMIC0 -- Sanaa's 2026-08-12 rule.
+    # The widening is symmetric in x about 0.5 by construction, so the
+    # white core stays balanced on both signs (asserted at import).
+    cmap = BWR0.copy()
     colors = cmap(np.linspace(0.0, 1.0, 257))
     x = np.linspace(0.0, 1.0, 257)
     colors[np.abs(x - 0.5) <= vmax_frac / 2.0] = (1.0, 1.0, 1.0, 1.0)
@@ -1172,7 +1219,21 @@ def fig_case_setup(record):
             'units" are REMOVED from both bars; that rule and the six '
             'v_panel values remain in the main.tex caption, unchanged. '
             'Both bars still run -1..+1 and nothing else on the canvas '
-            'moved. The per-panel nu labels (bottom '
+            'moved. SAME PASS, COLOUR MAP: all six field cells and both '
+            'bars move from seismic to BWR0 (257-level bwr). Sanaa\'s '
+            'rule -- seismic is for ERROR plots, flow fields use bwr -- '
+            'and the reason is measurable: seismic\'s extremes are NOT '
+            'mirrored, (0,0,76) blue end vs (128,0,0) red end = 52/255 '
+            'asymmetry at saturation, so equal-magnitude negative '
+            'vorticity rendered darker than its positive twin; bwr is '
+            'exactly mirrored (0,0,255)/(255,0,0), verified 0/255 over '
+            'all 128 LUT pairs by _assert_field_lut at import. Everything '
+            'else about the mapping is carried over unchanged: 257 levels '
+            'so bin 128 is EXACT white (255,255,255), the CORE_FRAC white-'
+            'core widening (1.2%% of vmax full width, symmetric -- 3 bins, '
+            'one centre + one per sign), symmetric +-v_panel limits, the '
+            'per-panel p99 rule, the anti-alias prefilter, the collar '
+            'smoothing and the exact-white body interiors. The per-panel nu labels (bottom '
             'right) are now ON in the shipped figure: the two submarine '
             'cells are the same geometry at the same U and differ ONLY in '
             'nu. Everything else is unchanged from the fifth pass '
@@ -1209,9 +1270,13 @@ def fig_case_setup(record):
             'vortices in zoomed crops with no ringing benefit (the ring '
             'was already gone from (a)), so per Sanaa\'s guard the wake '
             'was kept. '
-            '(c) WHITE-CORE colour mapping: LUT bins with |omega D/U| <= '
+            '(c) WHITE-CORE colour mapping on the 257-level BWR0 LUT '
+            '(bwr, not seismic -- Sanaa 2026-08-12 field-vs-error rule): '
+            'LUT bins with |omega D/U| <= '
             '%.3f x vmax render exact white so the near-zero free stream '
-            'is pixel-identical to the blanked obstacle interior; '
+            'is pixel-identical to the blanked obstacle interior; the '
+            'widening is symmetric in the LUT coordinate, so the white '
+            'core spans the same number of bins on each sign; '
             '(d) the obstacle interior is painted exact white over the '
             'field (nearest-neighbour, no blending). '
             'VERIFIED on the saved PNG: all six cells cropped around the '
