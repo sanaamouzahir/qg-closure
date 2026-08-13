@@ -273,12 +273,28 @@ that $\Lhull$ denotes one length only. Because $\ellref$ differs between
 geometries, one prescribed $U(t)$ corresponds to a different $\Rey(t)$ for
 every obstacle; Table~\ref{tab:dimensions} reports each member's $\ellref$
 with its symbol and the Reynolds number it induces, together with the two
-other measured extents of the body. Every figure in this paper prints its
+other measured extents of the body, and Fig.~\ref{fig:reflengths} marks each
+of these lengths on the body it belongs to. Every figure in this paper prints its
 member's own symbol -- $\Dcyl$ on the island and square panels, $\Hcape$ on
 the cape panels, $\Lhull$ on the submarine panels -- and never a numerical
 value.
 The terms $F_{\rm obs}$ and $F_{\rm sponge}$ impose the solid boundary and the
 aperiodic inflow and outflow treatment, respectively.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{reference_lengths.png}
+\caption{Reference lengths used to define the Reynolds number for each
+geometry, Eq.~\eqref{eq:ellmap}: the diameter $\Dcyl$ of the circular island,
+the side $\Dcyl$ of the square prism, the protrusion height $\Hcape$ of the
+coastal cape above its base line, and the hull length $\Lhull$ of the DARPA
+SUBOFF submarine. Each body is drawn from its own stored obstacle mask at the
+$\filt{\chi}_{\rm obs}=0.5$ contour; solid arrows mark lengths set by the
+configuration and dotted arrows lengths measured on that mask. Panels are
+drawn at their own scale, so the arrows compare lengths within a panel and
+not between panels; the values are given in Table~\ref{tab:dimensions}.}
+\label{fig:reflengths}
+\end{figure}
 
 \subsection{Boundary and Inflow Conditions}
 
@@ -800,7 +816,8 @@ are filtered flow fields and static geometry planes on the $256^2$ LES grid,
 sampled as $32^2$ crops; the supervised target is the closure forcing plane
 on the same grid. The out-of-distribution members contribute no training
 data and are used for a priori evaluation and a posteriori LES-CNN rollouts
-only.
+only. The split is disjoint in time and is drawn on the simulation timeline
+in Fig.~\ref{fig:trainval}.
 
 \begin{table}[t]
 \centering
@@ -839,6 +856,21 @@ fields at cadence $\Delta t_{\rm save}$; training draws $4096$ train and
 $1024$ validation crops per epoch from the frames in the stated windows.}
 \label{tab:datasets}
 \end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{train_val_split.png}
+\caption{Training and validation windows on the simulation timeline, one bar
+per ensemble member. Training uses the first part of each record and
+validation the remainder, with the spin-up before $t=\Tw=30$ discarded; the
+two windows are disjoint in time, so no frame is shared between them. Four
+members have shorter usable records and carry their own windows at the same
+split fraction of the span they do have.
+The upper axis of each block is that geometry's own shedding period $\Tsh$,
+evaluated at the mean inlet speed $\Ubar$; time-modulated members shed at
+their own mean rate, which differs from it by a few per cent.}
+\label{fig:trainval}
+\end{figure}
 
 \begin{figure*}[t]
 \centering

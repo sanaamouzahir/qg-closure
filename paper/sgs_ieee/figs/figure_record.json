@@ -261,5 +261,314 @@
   "display_only": "L013 RECORD, this canvas only, never a pipeline input -- every metric, spectrum, training target and mask in the campaign reads the raw stored fields; these parameters exist only in pp_sgs_ieee_figs.build_case_setup: (a) RASTER ANTI-ALIAS PREFILTER, added 2026-08-12 (Sanaa: ringing still visible). Gaussian sigma=3.0 fine cells over the WHOLE drawn field, before the collar blend. CAUSE MEASURED, not assumed: a 1-D FFT of a row of FPSq-chirp omega D/U taken 400-900 fine cells UPSTREAM of the body -- entirely outside any collar -- peaks at a wavelength of 2.1 FINE CELLS (grid Nyquist), and each panel rasterises 2048 fine cells into ~570 device px (3.6:1 decimation), so that grid-scale oscillation ALIASED into the visible spokes and cross-bands. It fills the domain at every radius, so no collar width could have removed it; sigma=3 is 1.7x the strict raster-Nyquist prefilter (decimation/2 = 1.8) and suppresses the 2.1-cell ring by ~1e-17 while wake vortex cores (O(20-100) fine cells) keep their structure. (b) GAUSSIAN-ON-OBSTACLE in every cell, STRENGTHENED 2026-08-12 from sigma 24 / collar 0.9 D to sigma=28 fine cells (= 3.5 coarse cells) over a 1.1-D collar, blended by clip(1-d/1.1D,0,1)^2 on the EDT distance from chi>0.5 (the dns_fdns_smearing technique). The collar was NOT widened further: a 1.4-D trial visibly softened the cape near-wake vortices in zoomed crops with no ringing benefit (the ring was already gone from (a)), so per Sanaa's guard the wake was kept. (c) WHITE-CORE colour mapping on the 257-level BWR0 LUT (bwr, not seismic -- Sanaa 2026-08-12 field-vs-error rule): LUT bins with |omega D/U| <= 0.012 x vmax render exact white so the near-zero free stream is pixel-identical to the blanked obstacle interior; the widening is symmetric in the LUT coordinate, so the white core spans the same number of bins on each sign; (d) the obstacle interior is painted exact white over the field (nearest-neighbour, no blending). VERIFIED on the saved PNG: all six cells cropped around the body and read at 1:1 and 3x nearest enlargement -- no ring, spoke or halo band in any cell; wake filaments, shear layers and vortex cores all still resolved.",
   "supersedes": "case_setup_v1/v2/v3.png (retired 2026-08-12)",
   "fallback": null
+ },
+ "reference_lengths.png": {
+  "built": "2026-08-13, pp_desc_figs.fig_reference_lengths",
+  "purpose": "the reference length that defines Re for each geometry: D for the circular island and the square prism, h_c for the coastal cape, L for the DARPA SUBOFF hull",
+  "inputs": [
+   "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz",
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\paper\\sgs_ieee\\main.tex"
+  ],
+  "population": "the chi > 0.5 support of each member's own stored coarse obstacle mask chi_obs (256^2, domain 8*pi); no flow field is drawn and no pixel outside that mask enters any number on the canvas",
+  "drawn": {
+   "circular island": {
+    "symbol": "D",
+    "value": 1.256637061435918,
+    "arrow": "solid (config)"
+   },
+   "square prism": {
+    "symbol": "D",
+    "value": 1.256637061435918,
+    "arrow": "solid (config)"
+   },
+   "coastal cape": {
+    "symbol": "h_c",
+    "value": 4.025165587411922,
+    "arrow": "dotted (measured chi>0.5 bbox)"
+   },
+   "submarine hull": {
+    "symbol": "L",
+    "value": 10.602875205865551,
+    "arrow": "dotted (measured chi>0.5 bbox)"
+   }
+  },
+  "measured_mask_facts": {
+   "FPC-const": {
+    "bx0": 11.977321991811086,
+    "bx1": 13.25359400733194,
+    "by0": 11.977321991811086,
+    "by1": 13.25359400733194,
+    "w": 1.2762720155208527,
+    "h": 1.2762720155208527,
+    "D_chi": 1.24840877940353,
+    "n_px": 127
+   },
+   "FPSq-chirp": {
+    "bx0": 11.977321991811086,
+    "bx1": 13.25359400733194,
+    "by0": 11.977321991811086,
+    "by1": 13.25359400733194,
+    "w": 1.2762720155208527,
+    "h": 1.2762720155208527,
+    "D_chi": 1.4229738718645,
+    "n_px": 165
+   },
+   "FPCape-const": {
+    "bx0": 3.730641276137879,
+    "bx1": 6.4795348480289485,
+    "by0": 0.0,
+    "by1": 4.025165587411922,
+    "w": 2.7488935718910694,
+    "h": 4.025165587411922,
+    "D_chi": 2.647116211854253,
+    "n_px": 571
+   },
+   "FPSub-sail_3900": {
+    "bx0": 2.552544031041707,
+    "bx1": 13.155419236907258,
+    "by0": 11.977321991811086,
+    "by1": 13.744467859455344,
+    "w": 10.602875205865551,
+    "h": 1.767145867644258,
+    "D_chi": 3.9197387121417395,
+    "n_px": 1252
+   }
+  },
+  "how_measured": {
+   "bbox": "physical bounding box of chi > 0.5 on the coarse grid, dx = 8*pi/256 = 0.098175; the +1 cell on the upper edge is the cell width, so a bbox extent is quantised to dx",
+   "D_chi": "2*sqrt(A_chi/pi), A_chi = (#chi>0.5 cells)*dx^2",
+   "D_config": "1.256637061435918 -- the cylinder DATASET_MANIFEST physics.D and, identically, the square prism SIDE (SQ_SIDE in pp_sgs_ieee_figs.py). Used for the two D panels because a correct config value exists.",
+   "h_c": "MEASURED: the cape bbox height above its base line y = 0 (wall-mounted body). Its DATASET_MANIFEST D is 1.2566 -- the CYLINDER D copied through, WRONG for this member (the cape area-equivalent diameter is 2.6471) -- so no manifest length was used for the cape.",
+   "L": "MEASURED: the hull bbox streamwise extent (the same quantity mask_sdf_channels records as hull_len_measured)."
+  },
+  "consistency_check": "every drawn value matches main.tex Table tab:dimensions at the two decimals both are quoted at: island D 1.26 / prism D 1.26 / cape h_c 4.03 (measured 4.0252) / hull L 10.60 (measured 10.6029); the measured D_chi of each mask (1.2484 / 1.4230 / 2.6471 / 3.9197) reproduces the D_chi column of the same table and the D_expect gate of pp_sgs_ieee_figs.fig_mask_sdf to 1e-4",
+  "idiom": "mask_sdf_channels.png dimension idiom (itself the schematic idiom of arXiv 2508.06678): red double-headed arrows, SOLID for config/manifest values and DOTTED for extents measured on the stored chi, dashed extension lines, the symbol printed on the arrow. Bodies are black on white, no field colour, aspect-preserving, each panel at its own zoom (the caption carries the reason).",
+  "symbols_only": "the arrows carry the SYMBOL alone, no numeric value. main.tex states, one paragraph above Eq. eq:ellmap, that every figure in the paper prints its member own symbol \"and never a numerical value\"; printing 1.26/4.03/10.60 on this canvas would have falsified that sentence. The values are measured and recorded here (drawn/measured_mask_facts) and published in Table tab:dimensions, which this figure references.",
+  "no_extra_text": "nothing on the canvas beyond the four dimension symbols; the bodies are named in the caption"
+ },
+ "train_val_split.png": {
+  "built": "2026-08-13, pp_desc_figs.fig_train_val_split",
+  "purpose": "the time-disjoint train/validation protocol of Table tab:datasets drawn on the simulation timeline, one bar per training member",
+  "inputs": [
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_fpc_v4.yaml",
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_cape_v4.yaml",
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_sub_v4.yaml",
+   "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz"
+  ],
+  "population": "the 12 in-distribution training members listed in data.runs of the three v4-NR configs; the OOD members contribute no training data and appear on no bar",
+  "global_window": {
+   "t_train_lo": 30.0,
+   "t_train_hi": 102.0,
+   "t_val_lo": 102.0,
+   "t_val_hi": 120.0,
+   "yaml_keys": [
+    "data.t_train_lo",
+    "data.t_train_hi",
+    "data.t_val_lo",
+    "data.t_val_hi"
+   ],
+   "agreement": "identical in all three v4 confs -- asserted in the builder"
+  },
+  "per_member": {
+   "FPC-const": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     102.0
+    ],
+    "val": [
+     102.0,
+     120.0
+    ],
+    "source": "global window"
+   },
+   "FPC-sine": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     102.0
+    ],
+    "val": [
+     102.0,
+     120.0
+    ],
+    "source": "global window"
+   },
+   "FPC-ramp": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     74.4
+    ],
+    "val": [
+     74.4,
+     85.5
+    ],
+    "source": "per_run_windows override"
+   },
+   "FPC-ou": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     102.0
+    ],
+    "val": [
+     102.0,
+     120.0
+    ],
+    "source": "global window"
+   },
+   "FPC-telS-A": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     102.0
+    ],
+    "val": [
+     102.0,
+     120.0
+    ],
+    "source": "global window"
+   },
+   "FPCape-const": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     102.0
+    ],
+    "val": [
+     102.0,
+     120.0
+    ],
+    "source": "global window"
+   },
+   "FPCape-sine": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     102.0
+    ],
+    "val": [
+     102.0,
+     120.0
+    ],
+    "source": "global window"
+   },
+   "FPCape-sine_Phalf": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     102.0
+    ],
+    "val": [
+     102.0,
+     120.0
+    ],
+    "source": "global window"
+   },
+   "FPCape-ramp": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     54.6
+    ],
+    "val": [
+     54.6,
+     60.75
+    ],
+    "source": "per_run_windows override"
+   },
+   "FPCape-ou": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     78.0
+    ],
+    "val": [
+     78.0,
+     90.0
+    ],
+    "source": "per_run_windows override"
+   },
+   "FPCape-tel": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     46.3
+    ],
+    "val": [
+     46.3,
+     50.4
+    ],
+    "source": "per_run_windows override"
+   },
+   "FPSub-sail_3900": {
+    "spinup": [
+     0.0,
+     30.0
+    ],
+    "train": [
+     30.0,
+     102.0
+    ],
+    "val": [
+     102.0,
+     120.0
+    ],
+    "source": "global window"
+   }
+  },
+  "per_run_windows_note": "four members carry data.per_run_windows overrides because their records are truncated at their own NaN onset (L018) and would take zero validation frames from the global window: FPC-ramp, FPCape-ou, FPCape-ramp, FPCape-tel. Each keeps the same ~80/20 split of its usable span.",
+  "T_shed": {
+   "values": {
+    "FPC": 2.9724018557226906,
+    "FPCape": 6.302657647272031,
+    "FPSub": 9.332711219385095
+   },
+   "D_chi": {
+    "FPC": 1.24840877940353,
+    "FPCape": 2.647116211854253,
+    "FPSub": 3.9197387121417395
+   },
+   "definition": "D_chi/(St*U_bar), St = 0.21, U_bar = 2 -- the campaign charter shedding unit; D_chi measured on each geometry's own stored chi > 0.5",
+   "gate": "asserted to 1e-6 against the per-member T_shed carried by analysis/final_rollout/fr_core.GEOM (2.9724019 / 6.3026576 / 9.3327112)",
+   "caveat": "one T_shed per GEOMETRY, drawn as that panel's top axis. Modulated members shed at their own mean rate -- e.g. FPC-telS-A's run value is 2.8154 against the island panel's 2.9724 -- so the top axis is the geometry's nominal unit at U = U_bar, stated in the caption."
+  },
+  "idiom": "Kim, Park & Choi, JFM 984 A6 (2024), Fig. 4(a): a time axis with the data-extraction window marked on it. Their panel marks ONE window on a C_D/C_L history; ours marks the three-way split (discarded spin-up / train / validation) for every member, since the split -- not the sampling -- is what Table tab:datasets states. Their Fig. 4(b), the spatial extraction box, is already covered by mask_sdf_channels.png and the crop description in Sec. training, so it is not duplicated here.",
+  "consistency_check": "the drawn global window [30,102) train / (102,120] val equals main.tex Table tab:datasets verbatim, and the frame counts that table quotes follow from it at the stated cadence: 72/0.45 = 160 train frames and 18/0.45 = 40 validation frames per untruncated run, matching its \"<=160\" and \"<=40\"",
+  "no_extra_text": "nothing on the canvas beyond the axes, the member names, the geometry names and the three-entry legend"
  }
 }
