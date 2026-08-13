@@ -37,7 +37,8 @@ comparable, rather than silently substituting a different physical time
 
 CONVENTIONS.  s3 non-dimensionalisation (omega* = omega D / U(t), D from
 the member's chi_obs, U(t) from its own inlet table); s3a fixed symmetric
-`seismic` scale, aspect-preserving, origin lower, masked pixels blank;
+0-centred FIELD scale (257-level `bwr` -- seismic is reserved for ERROR
+maps, Sanaa 2026-08-12), aspect-preserving, origin lower, masked pixels blank;
 s1b math-only canvas -- the population and every caveat live in the
 sidecar, not on the figure.
 """
@@ -147,7 +148,7 @@ def load(data_dir, member):
 
 
 def _field_panel(ax, omega, chi, D, U, vmax, mask_above_y=None):
-    """omega* on a fixed symmetric seismic scale, body blanked and outlined.
+    """omega* on a fixed symmetric FIELD scale, body blanked and outlined.
 
     Returns the saturating fraction on the valid population, so the clip is
     reported rather than hidden (CONVENTIONS s3a).  `mask_above_y` blanks the
@@ -162,8 +163,12 @@ def _field_panel(ax, omega, chi, D, U, vmax, mask_above_y=None):
     sat = float((np.abs(ostar[~body]) > vmax).mean())
 
     # 257-level LUT: the centre bin is exact white, so 0 renders white
-    # rather than the 256-entry LUT's pale pink (Sanaa 2026-08-12).
-    cmap = plt.get_cmap('seismic', 257).copy()
+    # rather than the 256-entry LUT's pale pink (Sanaa 2026-08-12a).
+    # bwr not seismic (Sanaa 2026-08-12b): omega* is a FLOW FIELD, and
+    # seismic's ends are not mirror images -- (0,0,76) vs (128,0,0), 52/255
+    # at saturation -- so a negative vortex would read darker than its
+    # positive twin.  seismic is reserved for ERROR maps.
+    cmap = plt.get_cmap('bwr', 257).copy()
     cmap.set_bad('white')                       # masked pixels blank, not zero
     m = np.ma.masked_where(body, ostar)
 

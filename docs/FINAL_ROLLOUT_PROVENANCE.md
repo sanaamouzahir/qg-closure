@@ -3280,3 +3280,114 @@ legend placement.
    has no mirror case directory -- nothing to refresh.  The telegraph
    member is IN scope this round (Sanaa: all delivery trees), unlike the
    2026-08-12 convention pass above.
+
+## 2026-08-13 -- ROUND 6: FIELD/ERROR COLOURMAP SPLIT, seismic -> bwr (Sanaa)
+
+**Sanaa's ruling.** Signed FLOW/FIELD quantities render in `bwr`; `seismic`
+is RESERVED for ERROR/DIFFERENCE maps (prediction-minus-truth, residuals,
+anything whose value IS an error).  This refines the old blanket rule
+(CLAUDE.md rule 10, "cmap='seismic' for signed fields"), which is updated
+in place; `analysis/CLAUDE.md` follows.
+
+**The measured reason (L014), not an aesthetic one.**  matplotlib's
+`seismic` is NOT mirror-symmetric at its extremes: deep-blue end
+`(0,0,76)` against deep-red end `(128,0,0)`, a **52/255** gap at
+saturation (128 - 76; a rendered ramp that does not sample the final bin
+reads 51/255).  So on a vorticity panel the negative lobe of a shed vortex
+reads DARKER than its equal-magnitude positive twin -- a sign asymmetry
+the reader will interpret as physics.  `bwr` is exactly mirrored,
+`(0,0,255)` / `(255,0,0)`; measured mirror mismatch **0/255** over all 128
++/- bin pairs.  Error maps keep seismic: there the asymmetry is harmless
+(the eye reads magnitude), and the darker blue end usefully separates an
+error map from a field map at a glance.
+
+**Two named constants, never one flipped constant.**
+`pp_style.CMAP_FIELD = plt.get_cmap('bwr', 257)` and
+`pp_style.CMAP_ERROR = plt.get_cmap('seismic', 257)`.  `fr_core`
+re-exports both so the two figure engines cannot drift (L009).  The old
+shared name `CMAP_SIGNED` is GONE -- a name that says only "this quantity
+has a sign" cannot carry the field/error distinction, and leaving it would
+have let a future caller pick the wrong map by default.
+
+**257 levels is preserved and load-bearing.**  A 256-entry LUT has no
+centre bin, so a 0-centred norm renders 0 as `(255,253,253)` pale pink.
+At 257 levels bin 128 is exactly the midpoint: measured `cmap(0.5) =
+(255,255,255)` for both maps.  `pp_style.assert_field_lut()` runs AT
+IMPORT and fails the module if a field LUT ever loses its exact-white
+centre bin or its mirror symmetry -- the machine check the second-occurrence
+rule requires, not a prose note.
+
+**Call sites, classified before changing (field -> bwr, error -> seismic):**
+
+| site | quantity | verdict |
+|---|---|---|
+| `pp_style.show_field(signed=True)` (only caller: `show_vorticity`) | omega* | FIELD -> `CMAP_FIELD` |
+| `fr_core.field_panel` imshow (the single imshow in that engine) | omega*, truth and arms | FIELD -> `CMAP_FIELD` |
+| `pp_overview_geometry._field_panel` | omega* DNS overviews | FIELD -> bwr 257 |
+| `pp_style.show_field(signed=False)` -> `CMAP_MAG='magma'` (`pp_posteriori` B6 l1-error maps) | \|error\| magnitude | LEFT -- sequential, not diverging; a magnitude has no sign to mirror |
+| `pp_posteriori` D2 protocol matrix, `cmap='coolwarm'` | categorical protocol grid | LEFT -- not a field, not an error |
+| `pp_sgs_ieee_figs` sdf row of `mask_sdf_channels` (`SEISMIC0`) | signed DISTANCE | LEFT on seismic -- an sdf is not a flow field |
+| `pp_sgs_ieee_figs` black-on-white mask panels | chi indicator | LEFT -- `gray_r`, unsigned |
+
+No error/difference map in either engine was on `CMAP_SIGNED`, so nothing
+had to be moved ONTO seismic; `CMAP_ERROR` exists so the next difference
+map has a correct default to reach for.
+
+**Preserved through the swap, verified:** symmetric 0-centred limits; the
+`_whitecore` widening (case_setup) -- measured 1 bin below centre, the
+centre, 1 bin above, i.e. exactly BALANCED on both signs; the anti-alias
+prefilter, collar smoothing, white body interiors, per-panel p99
+normalization, every label.  No text or annotation was added to any canvas.
+
+**Regeneration (same surgical path as rounds 4/5).**  Records
+`analysis/final_rollout/rec_regen7_<member>.json`:
+
+```
+# constants (default out root)
+python make_final_rollout.py --member <M> --only 05_COMBINED \
+    > rec_regen7_<M>.json 2> err_regen7_<M>.txt
+# OOD members
+python make_final_rollout.py --member <M> --only 05_COMBINED \
+    --out C:\Users\mouza\Downloads\Final_rollout_constant_results_OOD_cases \
+    > rec_regen7_<M>.json 2> err_regen7_<M>.txt
+```
+
+All 7 trees: exit 0, empty stderr, `favorite_plots.n = 12`, `missing = []`,
+`png_count` unchanged (259 / 267 / 267 / 243 / 215 / 211 / 215).  The
+battery was NOT re-rendered -- no battery figure carries an imshow of a
+field (B6 is magma, D2 coolwarm), so the 7 battery-sourced favourite slots
+and A5 are byte-identical to round 5.  A5 remains the round-4 file:
+`training_new_results/apriori_bundles` is still absent, so the a-priori
+figures are NOT regenerable and were not attempted.
+
+**L003 numeric-invariance check:** 4,914 numeric leaves walked regen7 vs
+regen6, **zero** differing at rel_tol 1e-12.  The change is cosmetic; no
+number moved.
+
+**Pixel verification on the delivered PNGs** (14 field favourites, before
+vs after):
+* exact-white pixel count **bit-identical** in all 14 files -- the
+  0-is-white centre survived the swap exactly;
+* `bwr`-locus pixel fraction 72-78% -> 97%+ (residue is gaussian
+  interpolation and the antialiased black body outline);
+* seismic-only dark-blue tail (`r=g=0, 0<B<255`) 54,973 px -> 148 px on
+  FPC 3Tshed -- the asymmetric dark end is gone;
+* end-to-end through `imshow -> savefig -> re-read the PNG bytes` on the
+  exact `CMAP_FIELD` object the engine passes: zero pixel `(255,255,255)`,
+  mirror worst **0/255**; the same probe on `CMAP_ERROR` reads 51/255,
+  which is the asymmetry being avoided.
+
+**Mirrors:** all 8 `ieee_oceans26` case dirs refreshed -- exactly **2 files
+copied per case** (the two `posteriori/field_plots/fields_*Tshed.png`), 10
+per case already byte-identical, `drag_lift` and
+`fDNS_decorrelation_rate*` extras preserved; totals 14/13 PNG per case
+unchanged.
+
+**KNOWN INCONSISTENCY, deliberately out of scope.**  `--only 05_COMBINED`
+rebuilds the 05_COMBINED field rows and the favourites.  The per-arm
+`01_SMAG` / `02_LES` / `04_LES-CNN` field panels and each tree's 90-PNG
+`fieldplots/` chooser also go through `fr_core.field_panel` and are STILL
+ON SEISMIC on disk -- they were deliberately left at the older conventions
+in the 2026-08-12 pass and were not in this round's scope.  They will
+re-render as bwr the moment anyone rebuilds those sets; the fix is
+`--only 01_SMAG 02_LES 04_LES-CNN 05_COMBINED fieldplots` per member.

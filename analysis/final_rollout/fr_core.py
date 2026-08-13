@@ -1029,6 +1029,17 @@ def _vlim_3a_measure():
 # re-export so the two engines cannot drift (L009).  It also picks up the
 # D -> D_chi correction: the axis divides by the area-equivalent diameter.
 import pp_style as _PS                                       # noqa: E402
+# SANAA 2026-08-12 -- THE FIELD/ERROR COLOUR SPLIT, re-exported from pp_style
+# so the two figure engines cannot drift (L009).  CMAP_FIELD = 257-level bwr
+# for signed FLOW FIELDS (vorticity, velocity, Pi); CMAP_ERROR = 257-level
+# seismic for maps whose VALUE IS AN ERROR.  Measured reason (L014): seismic
+# is not mirror-symmetric at saturation -- deep blue (0,0,76) against deep
+# red (128,0,0), a 52/255 gap, so a negative vortex reads darker than its
+# positive twin; bwr is exactly mirrored, (0,0,255)/(255,0,0).  257 levels
+# (not 256) is what puts value 0 on an EXACT-white centre bin.  pp_style
+# asserts both properties at import, so this import is also the check.
+CMAP_FIELD = _PS.CMAP_FIELD
+CMAP_ERROR = _PS.CMAP_ERROR
 WAKE_CORE_LAB = _PS.CORE_LAB
 WAKE_CORE_COL = '#f2c14e'
 BODY_LAB = r'$\chi_{\mathrm{obs}}>1/2$'
@@ -1172,9 +1183,10 @@ def display(arr):
     """The array a FIELD PANEL draws.  DISPLAY ONLY -- see the module head.
 
     Sanaa's ruling of 2026-08-07.  The panel blanks the COARSE BRINKMAN
-    OBSTACLE and nothing else, by setting the field to 0 there; on
-    `seismic` centred at 0 that is the neutral colour, so the body reads
-    blank and its traced outline sits on a seamless background.
+    OBSTACLE and nothing else, by setting the field to 0 there; on the
+    0-centred `CMAP_FIELD` that is the neutral colour -- exact white, since
+    the LUT has 257 levels -- so the body reads blank and its traced outline
+    sits on a seamless background.
 
     What this replaces and why it was wrong: the panel used to NaN out the
     whole `~m_rig` exclusion.  That is far larger than the body -- it is
@@ -1727,7 +1739,8 @@ def field_panel(ax, fig, raw, token, t, vlim, cbar=True, title=True):
     """One omega* panel.  `raw` is the UNMODIFIED omega* field; the panel
     draws `display(raw)` and reports the saturating fraction on `m_rig`.
 
-    seismic, centred at 0, origin lower, the coarse Brinkman obstacle
+    CMAP_FIELD (257-level bwr -- a flow field, not an error map), centred
+    at 0, origin lower, the coarse Brinkman obstacle
     zeroed (and cape's top wrap strip with it), the outline traced in
     BLACK from the member's own chi_obs at the 0.5 contour -- i.e. on the
     Brinkman geometry, which for the cylinder is a circle and for cape and
@@ -1762,13 +1775,20 @@ def field_panel(ax, fig, raw, token, t, vlim, cbar=True, title=True):
         r_lo, r_hi = DRAW_ROWS
         dr = dr[r_lo:r_hi + 1, :]
         body = CHI[r_lo:r_hi + 1, :]
-    # SANAA 2026-08-12: 0 must render EXACT WHITE.  The stock 256-entry
-    # seismic LUT has no white bin -- the norm's midpoint falls on the red
-    # side (RGB 255,253,253), which tinted every background pale pink.  A
+    # SANAA 2026-08-12 (a): 0 must render EXACT WHITE.  The stock 256-entry
+    # LUT has no white bin -- the norm's midpoint falls on the red side
+    # (RGB 255,253,253), which tinted every background pale pink.  A
     # 257-level LUT puts one bin exactly at the centre, so a symmetric
     # [-vlim, +vlim] norm maps 0 to pure white.  Measured: cmap(0.5) =
     # (255,255,255) at 257 levels against (255,253,253) at 256.
-    im = ax.imshow(dr, origin='lower', cmap=plt.get_cmap('seismic', 257),
+    #
+    # SANAA 2026-08-12 (b): this is a FLOW FIELD (omega*), so it takes
+    # CMAP_FIELD (bwr), not CMAP_ERROR (seismic).  seismic's two ends are
+    # not mirror images -- (0,0,76) blue against (128,0,0) red, 52/255 at
+    # saturation -- so on a vorticity panel the negative lobe of a shed
+    # vortex reads stronger than its positive twin purely from the LUT.
+    # bwr is exactly mirrored.  Error/difference maps keep seismic.
+    im = ax.imshow(dr, origin='lower', cmap=CMAP_FIELD,
                    vmin=-vlim, vmax=vlim, interpolation='gaussian',
                    aspect='equal')
     ax.contour(body, levels=[0.5], colors='k', linewidths=1.3)

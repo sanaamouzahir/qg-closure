@@ -9,8 +9,11 @@ Binding convention sources, in precedence order:
      windowing statement, ring-index axis with physical k, symlog with a
      STATED linthresh, truth dashed black on spectral artifacts, fixed
      palette, trapezoid time integrals)
-  3. CLAUDE.md project rules (cmap='seismic' for signed fields,
-     aspect-preserving centered fit, mathtext \\frac never \\tfrac)
+  3. CLAUDE.md project rules (aspect-preserving centered fit, mathtext
+     \\frac never \\tfrac).  Its "cmap='seismic' for signed fields" line is
+     SUPERSEDED by Sanaa's 2026-08-12 ruling: signed FLOW/FIELD quantities
+     use bwr (CMAP_FIELD); seismic (CMAP_ERROR) is reserved for maps whose
+     value IS an error.  See the CMAP_FIELD/CMAP_ERROR block below.
 
 Sanaa's canvas rules (2026-08-05 review, batch 1 -- binding for EVERY figure
 in the suite, implemented here so no individual figure can drift):
@@ -1076,13 +1079,55 @@ SPECTRUM_RECIPE = (
     'L = 8 pi, so k_phys = k_idx/4 (L019).')
 FORCE_NORM = ('forces normalised by the INSTANTANEOUS 0.5 U(t)^2 D '
               '(no reference paper has U(t); stated per [MOD-INLET])')
-# SANAA 2026-08-12: signed fields render through a 257-LEVEL seismic LUT.
+# SANAA 2026-08-12 (a): signed quantities render through a 257-LEVEL LUT.
 # The stock 256-entry LUT has no exact-white bin, so the symmetric norm's
 # midpoint (value 0) landed on the red side -- RGB (255,253,253) -- and
 # every field background read pale pink.  With 257 levels the centre bin is
 # exact white ((255,255,255), measured), so 0-centred means 0-is-white.
-CMAP_SIGNED = plt.get_cmap('seismic', 257)   # signed fields, 0 = white
+#
+# SANAA 2026-08-12 (b) -- THE FIELD/ERROR SPLIT.  Two named maps, never one
+# shared name, because the two jobs have opposite requirements:
+#
+#   CMAP_FIELD (bwr)     signed FLOW/FIELD quantities -- vorticity, velocity,
+#                        stream function, and the Pi/closure fields themselves.
+#   CMAP_ERROR (seismic) quantities whose VALUE IS AN ERROR -- prediction
+#                        minus truth, residuals, difference maps.
+#
+# The reason is measured, not aesthetic (L014).  matplotlib's seismic is NOT
+# mirror-symmetric at its extremes: its deep-blue end is (0,0,76) against a
+# deep-red end of (128,0,0), a 52/255 asymmetry at saturation, so equal-
+# magnitude negative and positive values read with unequal intensity -- on a
+# vorticity panel the negative lobe of a shed vortex looks stronger than its
+# positive twin.  bwr is exactly mirrored, (0,0,255) / (255,0,0), so a field
+# panel makes no sign look heavier than the other.  On an ERROR map that
+# asymmetry is harmless (the eye reads magnitude, and seismic's darker blue
+# end usefully separates the two maps at a glance), so error maps keep it.
+CMAP_FIELD = plt.get_cmap('bwr', 257)        # signed FLOW FIELDS, 0 = white
+CMAP_ERROR = plt.get_cmap('seismic', 257)    # ERROR/DIFFERENCE maps
 CMAP_MAG = 'magma'           # protocol 3.2: l1-error maps are magnitudes
+
+
+def _lut8(cmap, i, n=257):
+    """LUT entry i as integer RGB (0-255) -- the units the PNG is written in."""
+    return np.round(np.asarray(cmap(i)[:3]) * 255.0).astype(int)
+
+
+def assert_field_lut(cmap=CMAP_FIELD):
+    """Machine check (universal invariant 4) for the two properties a field
+    LUT must have: an EXACT-white centre bin, and mirror symmetry of the two
+    signs.  Runs at import, so a future LUT edit cannot silently break either.
+    Returns the worst mirror mismatch in 0-255 units (must be 0)."""
+    mid = _lut8(cmap, 128)
+    assert tuple(mid) == (255, 255, 255), ('field LUT centre not white: %s'
+                                           % (tuple(mid),))
+    worst = max(int(np.abs(_lut8(cmap, 128 - i)[::-1]
+                           - _lut8(cmap, 128 + i)).max())
+                for i in range(1, 129))
+    assert worst == 0, ('field LUT not mirror-symmetric, max %d/255' % worst)
+    return worst
+
+
+assert_field_lut()
 
 
 def provenance_line(case):
@@ -1523,7 +1568,7 @@ def symlog(ax, ref, frac=1e-3, axis='y'):
 
 
 # --------------------------------------------------------------------------
-# 4. Field rendering -- aspect-preserving centred fit, seismic for signed
+# 4. Field rendering -- aspect-preserving centred fit, CMAP_FIELD for signed
 # --------------------------------------------------------------------------
 # H5 (Sanaa 2026-08-06): field panels are drawn with interpolation='gaussian'
 # and carry a colourbar the SAME PHYSICAL SIZE as the plot.  Both live here so
@@ -1611,8 +1656,9 @@ def display_array(F, chi=None, wrap_rows=None, chi_sponge=None,
     Sanaa's ruling of 2026-08-07, and the reason it is this and not a mask:
 
       * the panel sets the field to **0** inside the coarse Brinkman
-        obstacle (`chi_obs > 0.5`) and blanks NOTHING else.  On `seismic`
-        centred at zero that is the neutral colour, so the body reads blank
+        obstacle (`chi_obs > 0.5`) and blanks NOTHING else.  On a diverging
+        map centred at zero that is the neutral colour (exact white in the
+        257-level CMAP_FIELD), so the body reads blank
         against a seamless background and the sponge frame and upstream cut
         are DRAWN.
       * `np.nan` is what produced the white halo: `imshow` with
@@ -1655,8 +1701,9 @@ def display_array(F, chi=None, wrap_rows=None, chi_sponge=None,
 def show_vorticity(ax, om_star, horizon, *, mask, extent=None, member='FPC',
                    interpolation=None, chi=None, wrap_rows=None,
                    chi_sponge=None, strip_rows=None):
-    """THE omega* panel (section 3a + 3b): fixed symmetric seismic scale,
-    zero-centred, origin='lower'.
+    """THE omega* panel (section 3a + 3b): fixed symmetric CMAP_FIELD (bwr)
+    scale, zero-centred, origin='lower'.  Vorticity is a FLOW FIELD, so it
+    takes the mirror-symmetric map, not the error map (Sanaa 2026-08-12).
 
     Returns (im, saturating_fraction, note).  `mask` is keyword-only with
     no default because the saturating fraction is a population statement
@@ -1679,9 +1726,13 @@ def show_vorticity(ax, om_star, horizon, *, mask, extent=None, member='FPC',
 
 def show_field(ax, F, extent=None, signed=True, vlim=None, cmap=None,
                robust_q=99.5, interpolation=None):
-    """imshow with the project's field rules: signed -> 'seismic' centred on
-    zero; magnitude -> sequential; aspect equal (never stretched);
+    """imshow with the project's field rules: signed -> CMAP_FIELD (bwr)
+    centred on zero; magnitude -> sequential; aspect equal (never stretched);
     interpolation 'gaussian' (H5).
+
+    A caller drawing a quantity whose VALUE IS AN ERROR passes
+    `cmap=CMAP_ERROR` explicitly -- `signed=True` alone means "this quantity
+    has a sign", and the default for that is the FIELD map.
 
     `vlim=None` picks a robust per-panel range.  That is legitimate for a
     Pi or error map and BANNED for vorticity (CONVENTIONS section 3a) --
@@ -1694,7 +1745,7 @@ def show_field(ax, F, extent=None, signed=True, vlim=None, cmap=None,
         s = s if s > 0 else 1.0
         vlim = (-s, s) if signed else (0.0, s)
     im = ax.imshow(F, origin='lower', extent=extent, aspect='equal',
-                   cmap=cmap or (CMAP_SIGNED if signed else CMAP_MAG),
+                   cmap=cmap or (CMAP_FIELD if signed else CMAP_MAG),
                    vmin=vlim[0], vmax=vlim[1],
                    interpolation=interpolation or FIELD_INTERPOLATION)
     ax.set_adjustable('box')
