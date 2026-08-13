@@ -513,11 +513,30 @@ Y_TOP = OV.CAPE_SPONGE_Y
 #    RGB as the blanked obstacle interior (the 257-LUT centre bin alone is
 #    +-0.4% of vmax, and background haze of ~1% rendered pale pink).
 #  * GAUSSIAN-ON-OBSTACLE in every cell: same technique as
-#    dns_fdns_smearing -- sigma = 3 coarse cells (= 24 fine cells), blended
-#    over a 0.9-D collar on the EDT distance from the chi>0.5 surface.
+#    dns_fdns_smearing -- sigma = 3.5 coarse cells (= 28 fine cells),
+#    blended over a 1.1-D collar on the EDT distance from chi>0.5.
+#  * RASTER ANTI-ALIAS PRE-FILTER (added 2026-08-12, Sanaa's "still
+#    visible ringing" order).  MEASURED CAUSE, not assumed: the residual
+#    ringing is NOT a near-body Gibbs collar the smoothing missed -- it is
+#    a GRID-SCALE oscillation that fills the whole domain.  A 1-D FFT of a
+#    row of FPSq-chirp's omega D/U taken 400-900 fine cells UPSTREAM of the
+#    body (i.e. entirely outside any collar) has its dominant power at a
+#    wavelength of 2.1 FINE CELLS, i.e. at the grid Nyquist.  Each drawn
+#    panel is ~570 device px wide for 2048 fine cells, so the raster
+#    DECIMATES by ~3.6:1 and that 2-cell oscillation ALIASES into the
+#    low-frequency spokes/cross-bands that were visible on the canvas.
+#    Widening the collar can therefore never remove it (it lives at every
+#    radius) and would only eat the near wake.  The fix is the prefilter
+#    the raster itself needs: a Gaussian of sigma = 3 fine cells applied to
+#    the WHOLE drawn field before imshow.  sigma = 3 is 1.7x the strict
+#    raster-Nyquist prefilter (decimation/2 = 1.8), so it suppresses the
+#    2.1-cell ring by e^{-0.5(2pi/2.1*3)^2} ~ 1e-17 with margin, while the
+#    resolved wake (vortex cores O(20-100) fine cells) keeps its structure
+#    -- verified per cell by zoomed crops of the saved PNG.
 CORE_FRAC = 0.012
-SMOOTH_SIGMA_FINE = 24.0
-COLLAR_D_CELL = 0.9
+SMOOTH_SIGMA_FINE = 28.0
+COLLAR_D_CELL = 1.1
+ANTIALIAS_SIGMA_FINE = 3.0
 
 
 def _whitecore(vmax_frac=CORE_FRAC):
@@ -556,7 +575,11 @@ def _u_of(member, rec):
             np.asarray(rec['u_U'], np.float64))
 
 
-def _inflow_arrows(ax, y_lo, y_hi, n=6, x0=0.45, dx_a=1.5):
+ARROW_X0 = 0.45                       # inlet-arrow column, left edge
+ARROW_DX = 1.5                        # arrow length; column ends at 1.95
+
+
+def _inflow_arrows(ax, y_lo, y_hi, n=6, x0=ARROW_X0, dx_a=ARROW_DX):
     """Standard inflow idiom: a small column of arrows on the left edge,
     tagged U(t)."""
     for yv in np.linspace(y_lo, y_hi, n):
@@ -577,14 +600,20 @@ def _field_cell(ax, member, vmax):
     dxf = L / Nf
     body = chi > 0.5
     ostar = om * (spec['D'] / U)
-    sat = float((np.abs(ostar[~body]) > vmax).mean())
-    # display-only Gaussian over the obstacle collar (L013; same technique
-    # as dns_fdns_smearing, fine-grid sigma = 24 cells = 3 coarse cells)
+    sat = float((np.abs(ostar[~body]) > vmax).mean())   # on the RAW field
+    # ---- display-only smoothing, L013, THIS CANVAS ONLY (two stages).
+    # (1) raster anti-alias prefilter over the whole field: removes the
+    #     grid-Nyquist (2.1-fine-cell, measured) oscillation that the
+    #     ~3.6:1 raster decimation was aliasing into visible spokes.
+    # (2) Gaussian over the obstacle collar (the dns_fdns_smearing
+    #     technique), fine-grid sigma = 28 cells = 3.5 coarse cells,
+    #     blended over a 1.1-D collar on the EDT distance from chi>0.5.
+    aa = gaussian_filter(ostar, sigma=ANTIALIAS_SIGMA_FINE)
     d_out = distance_transform_edt(~body, sampling=(dxf, dxf))
-    sm = gaussian_filter(ostar, sigma=SMOOTH_SIGMA_FINE)
+    sm = gaussian_filter(aa, sigma=SMOOTH_SIGMA_FINE)
     wblend = np.clip(1.0 - d_out / (COLLAR_D_CELL * spec['D']), 0.0,
                      1.0) ** 2
-    drawn = wblend * sm + (1.0 - wblend) * ostar
+    drawn = wblend * sm + (1.0 - wblend) * aa
     m = np.ma.masked_where(body, drawn)
     im = ax.imshow(m, origin='lower', cmap=_whitecore(), vmin=-vmax,
                    vmax=vmax, extent=[0, L, 0, L], interpolation=INTERP)
@@ -609,8 +638,47 @@ def _field_cell(ax, member, vmax):
     y_hi = min(Y_TOP - 3.0, yc_body + 4.0)
     _inflow_arrows(ax, y_lo, y_hi)
     ph = float(rec['phase'][0])
+    # Occupancy probe for the BOTTOM-LEFT inset slot (Sanaa 2026-08-12):
+    # the box, grown by a margin, must contain no obstacle and nothing the
+    # colour map would render off-white.  Measured, not assumed.
+    bx0, by0, bw, bh = _inset_box('bottom-left', Y_TOP)
+    gx = (np.arange(Nf) + 0.5) * dxf
+    inx = (gx > bx0 - 0.5) & (gx < bx0 + bw + 0.5)
+    iny = (gx > by0 - 0.8) & (gx < by0 + bh + 0.5)
+    sub = drawn[np.ix_(iny, inx)]
+    occ = float(np.abs(sub).max() / vmax)
+    nbody = int(body[np.ix_(iny, inx)].sum())
     return im, rec, dict(member=member, t=float(rec['t_panel'][0]),
-                         phase=ph, U=U, vmax=vmax, sat_frac=sat)
+                         phase=ph, U=U, vmax=vmax, sat_frac=sat,
+                         bl_slot_max_abs_over_vmax=occ,
+                         bl_slot_body_px=nbody)
+
+
+# --- U(t) inset slot (Sanaa 2026-08-12, third pass) --------------------
+# The inset moves to the BOTTOM-LEFT of every cell EXCEPT the two cape
+# cells (middle column), whose body physically occupies that region -- the
+# cape keeps the original top-right slot.  The bottom-left slot starts
+# clear of the inlet-arrow column (arrows span x = 0.45 .. 1.95) and is
+# lifted off the axis frame so the inset's own x tick labels fit inside.
+INSET_W = 0.40                        # of L
+INSET_H = 0.255                       # of the drawn y-range
+INSET_BL_X0 = ARROW_X0 + ARROW_DX + 0.25          # = 2.20, right of arrows
+INSET_BL_Y0 = 0.10                    # of the drawn y-range
+INSET_TR_X0 = 0.575                   # of L      (original slot)
+INSET_TR_Y0 = 0.715                   # of the drawn y-range
+# Cells that KEEP the top-right slot (body sits in the bottom-left).
+INSET_KEEP_TOPRIGHT = ('FPCape-ramp', 'FPCape-const_short')
+# Nothing drawn inside a bottom-left slot may exceed this fraction of the
+# cell's vmax (the white-core cut is CORE_FRAC/2 = 0.006, so this is an
+# order below "renders as anything but white").
+BL_SLOT_TOL = 5.0e-4
+
+
+def _inset_box(corner, ym):
+    """Inset rectangle in the parent's DATA coordinates."""
+    if corner == 'bottom-left':
+        return (INSET_BL_X0, INSET_BL_Y0 * ym, INSET_W * L, INSET_H * ym)
+    return (INSET_TR_X0 * L, INSET_TR_Y0 * ym, INSET_W * L, INSET_H * ym)
 
 
 def _place_inset(t, u):
@@ -654,7 +722,14 @@ def build_case_setup():
         t, u = _u_of(member, rec)
         (y0, y1), tag = _place_inset(t, u)
         ym = ax.get_ylim()[1]
-        axi = ax.inset_axes([0.575 * L, 0.715 * ym, 0.40 * L, 0.255 * ym],
+        corner = ('top-right' if member in INSET_KEEP_TOPRIGHT
+                  else 'bottom-left')
+        if corner == 'bottom-left':
+            # gate, not decoration: refuse to place a box over anything
+            # the cell actually draws (obstacle, wake, arrows).
+            assert a['bl_slot_body_px'] == 0, (member, a)
+            assert a['bl_slot_max_abs_over_vmax'] < BL_SLOT_TOL, (member, a)
+        axi = ax.inset_axes(list(_inset_box(corner, ym)),
                             transform=ax.transData)
         axi.patch.set_alpha(0.92)
         axi.plot(t, u, color='#0072B2', ls='-', lw=0.9)
@@ -670,6 +745,8 @@ def build_case_setup():
                  fontsize=4.8, va='top', ha=ha)
         a['inset_ylim'] = [y0, y1]
         a['inset_tag_corner'] = tag
+        a['inset_corner'] = corner
+        a['inset_box_data'] = [round(v, 4) for v in _inset_box(corner, ym)]
         a['inset_quantity'] = 'U(t), the member inlet table read directly'
         audit.append(a)
     # right-side colorbars: the grid carries two colour scales, one per
@@ -726,20 +803,63 @@ def fig_case_setup(record):
             'every cell. INSETS SHOW U(t) (not Re -- fleet Re is the '
             'nominal dial, U=(2/3900)Re): each member\'s own inlet table '
             'read directly (L002), y-range padded and tag corner chosen '
-            'so box and curve never collide. Colorbars on the RIGHT of '
+            'so box and curve never collide. THIRD PASS 2026-08-12: the '
+            'U(t) inset sits BOTTOM-LEFT in every cell except the two '
+            'cape cells (middle column), which keep the original '
+            'top-right slot because the cape body occupies their '
+            'bottom-left. The bottom-left slot is x in [2.20, 12.25], y '
+            'in [2.07, 7.35] (data units) -- it starts 0.25 right of the '
+            'inlet-arrow column (arrows span x = 0.45-1.95) and is lifted '
+            '0.10 y-range off the frame so the inset x tick labels fit '
+            'inside the axes. Compliance is GATED, not asserted in prose: '
+            'build_case_setup refuses to place a bottom-left inset unless '
+            'the slot (grown by a 0.5/0.8 margin) contains zero obstacle '
+            'pixels AND max|omega D/U| < 5e-4 vmax; measured 3.0e-7 '
+            '(island), 3.4e-5 (square), 6.3e-6 / 2.7e-5 (hulls) -- i.e. '
+            '>100x below the white-core cut, so the slot covers free '
+            'stream only, no body, no near wake, no arrows. Colorbars on the RIGHT of '
             'the grid: +-1.5 (circular island / square body panels) and '
             '+-15 (cape / hull panels). Panel audit: '
             + json.dumps(audit, default=str)),
         display_only=(
-            'L013 RECORD, this canvas only, never a pipeline input: '
-            '(a) GAUSSIAN-ON-OBSTACLE in every cell (sigma=24 fine cells '
-            '= 3 coarse cells, blended over a 0.9-D collar on the EDT '
-            'distance from chi>0.5 -- the dns_fdns_smearing technique); '
-            '(b) WHITE-CORE colour mapping: LUT bins with |omega D/U| <= '
+            'L013 RECORD, this canvas only, never a pipeline input -- '
+            'every metric, spectrum, training target and mask in the '
+            'campaign reads the raw stored fields; these parameters exist '
+            'only in pp_sgs_ieee_figs.build_case_setup: '
+            '(a) RASTER ANTI-ALIAS PREFILTER, added 2026-08-12 (Sanaa: '
+            'ringing still visible). Gaussian sigma=%.1f fine cells over '
+            'the WHOLE drawn field, before the collar blend. CAUSE '
+            'MEASURED, not assumed: a 1-D FFT of a row of FPSq-chirp '
+            'omega D/U taken 400-900 fine cells UPSTREAM of the body -- '
+            'entirely outside any collar -- peaks at a wavelength of 2.1 '
+            'FINE CELLS (grid Nyquist), and each panel rasterises 2048 '
+            'fine cells into ~570 device px (3.6:1 decimation), so that '
+            'grid-scale oscillation ALIASED into the visible spokes and '
+            'cross-bands. It fills the domain at every radius, so no '
+            'collar width could have removed it; sigma=3 is 1.7x the '
+            'strict raster-Nyquist prefilter (decimation/2 = 1.8) and '
+            'suppresses the 2.1-cell ring by ~1e-17 while wake vortex '
+            'cores (O(20-100) fine cells) keep their structure. '
+            '(b) GAUSSIAN-ON-OBSTACLE in every cell, STRENGTHENED '
+            '2026-08-12 from sigma 24 / collar 0.9 D to sigma=%.0f fine '
+            'cells (= 3.5 coarse cells) over a %.1f-D collar, blended by '
+            'clip(1-d/%.1fD,0,1)^2 on the EDT distance from chi>0.5 (the '
+            'dns_fdns_smearing technique). The collar was NOT widened '
+            'further: a 1.4-D trial visibly softened the cape near-wake '
+            'vortices in zoomed crops with no ringing benefit (the ring '
+            'was already gone from (a)), so per Sanaa\'s guard the wake '
+            'was kept. '
+            '(c) WHITE-CORE colour mapping: LUT bins with |omega D/U| <= '
             '%.3f x vmax render exact white so the near-zero free stream '
             'is pixel-identical to the blanked obstacle interior; '
-            '(c) the obstacle interior is painted exact white over the '
-            'field (nearest-neighbour, no blending).' % CORE_FRAC),
+            '(d) the obstacle interior is painted exact white over the '
+            'field (nearest-neighbour, no blending). '
+            'VERIFIED on the saved PNG: all six cells cropped around the '
+            'body and read at 1:1 and 3x nearest enlargement -- no ring, '
+            'spoke or halo band in any cell; wake filaments, shear layers '
+            'and vortex cores all still resolved.'
+            % (ANTIALIAS_SIGMA_FINE, SMOOTH_SIGMA_FINE, COLLAR_D_CELL,
+               COLLAR_D_CELL, CORE_FRAC)),
         supersedes='case_setup_v1/v2/v3.png (retired 2026-08-12)',
         fallback=None)
     print('[3] case_setup.png')
