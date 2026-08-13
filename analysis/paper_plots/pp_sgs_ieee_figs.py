@@ -753,16 +753,18 @@ def build_case_setup():
     # geometry-family (+-1.5 bluff-body column, +-15 cape/hull columns);
     # both bars sit in the right-hand gridspec column, tick ranges state
     # which is which.
+    # SANAA 2026-08-12 (fourth pass): the geometry tag text that sat above
+    # each bar ('island, square' / 'cape, hull') is REMOVED.  The bars are
+    # otherwise untouched -- same gridspec cells, same source images (so
+    # same ranges +-1.5 / +-15), same tick labels, same axis label.
     cax_top = fig.add_subplot(gs[0, 3])
     cb1 = fig.colorbar(ims[(0, 0)], cax=cax_top)
     cb1.set_label(r'$\omega\,D/U(t)$', fontsize=6)
     cb1.ax.tick_params(labelsize=5.5)
-    cb1.ax.set_title('island,\nsquare', fontsize=5.2, pad=2.5)
     cax_bot = fig.add_subplot(gs[1, 3])
     cb2 = fig.colorbar(ims[(0, 1)], cax=cax_bot)
     cb2.set_label(r'$\omega\,D/U(t)$', fontsize=6)
     cb2.ax.tick_params(labelsize=5.5)
-    cb2.ax.set_title('cape,\nhull', fontsize=5.2, pad=2.5)
     # row super-titles (Sanaa's wording, verbatim)
     fig.canvas.draw()
     for r in range(2):
@@ -819,7 +821,15 @@ def fig_case_setup(record):
             '>100x below the white-core cut, so the slot covers free '
             'stream only, no body, no near wake, no arrows. Colorbars on the RIGHT of '
             'the grid: +-1.5 (circular island / square body panels) and '
-            '+-15 (cape / hull panels). Panel audit: '
+            '+-15 (cape / hull panels). FOURTH PASS 2026-08-12 (Sanaa, '
+            'insets + smoothing approved): the geometry tag text above the '
+            'bars ("island, square" / "cape, hull") is REMOVED -- which '
+            'panels a bar serves is now carried by its range alone. The '
+            'bars themselves are untouched: same gridspec cells, same '
+            'source images, same +-1.5 / +-15 ranges, same tick labels, '
+            'same omega D/U(t) axis label. Nothing else on the canvas '
+            'changed (verified: panel frames and image size byte-stable '
+            'across the regen). Panel audit: '
             + json.dumps(audit, default=str)),
         display_only=(
             'L013 RECORD, this canvas only, never a pipeline input -- '
