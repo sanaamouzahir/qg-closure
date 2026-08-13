@@ -348,10 +348,11 @@
  },
  "train_val_split.png": {
   "built": "2026-08-13, pp_desc_figs.fig_train_val_split (REDESIGNED)",
-  "purpose": "U(tau) curves per member, one axis each, grouped by geometry",
+  "purpose": "U(t) curves per member, one axis each, grouped by geometry",
   "per_member": {
    "FPC-const": {
     "signal": "const",
+    "forcing_label": "constant",
     "u_bar": 2.0,
     "D_chi": 1.24840877940353,
     "T_shed": 2.9724018557226906,
@@ -376,6 +377,7 @@
    },
    "FPC-sine": {
     "signal": "sine",
+    "forcing_label": "sine($P_1$)",
     "u_bar": 2.0,
     "D_chi": 1.24840877940353,
     "T_shed": 2.9724018557226906,
@@ -400,6 +402,7 @@
    },
    "FPC-ramp": {
     "signal": "ramp",
+    "forcing_label": "ramp",
     "u_bar": 2.0,
     "D_chi": 1.24840877940353,
     "T_shed": 2.9724018557226906,
@@ -424,6 +427,7 @@
    },
    "FPC-ou": {
     "signal": "ou",
+    "forcing_label": "OU",
     "u_bar": 2.0,
     "D_chi": 1.24840877940353,
     "T_shed": 2.9724018557226906,
@@ -448,6 +452,7 @@
    },
    "FPC-telS-A": {
     "signal": "tel",
+    "forcing_label": "telegraph",
     "u_bar": 2.0,
     "D_chi": 1.24840877940353,
     "T_shed": 2.9724018557226906,
@@ -472,6 +477,7 @@
    },
    "FPCape-const": {
     "signal": "const",
+    "forcing_label": "constant",
     "u_bar": 2.0,
     "D_chi": 2.647116211854253,
     "T_shed": 6.302657647272031,
@@ -496,6 +502,7 @@
    },
    "FPCape-sine": {
     "signal": "sine",
+    "forcing_label": "sine($P_1$)",
     "u_bar": 2.0,
     "D_chi": 2.647116211854253,
     "T_shed": 6.302657647272031,
@@ -520,6 +527,7 @@
    },
    "FPCape-sine_Phalf": {
     "signal": "sine_Phalf",
+    "forcing_label": "sine($P_1/2$)",
     "u_bar": 2.0,
     "D_chi": 2.647116211854253,
     "T_shed": 6.302657647272031,
@@ -544,6 +552,7 @@
    },
    "FPCape-ramp": {
     "signal": "ramp",
+    "forcing_label": "ramp",
     "u_bar": 2.0,
     "D_chi": 2.647116211854253,
     "T_shed": 6.302657647272031,
@@ -568,6 +577,7 @@
    },
    "FPCape-ou": {
     "signal": "ou",
+    "forcing_label": "OU",
     "u_bar": 2.0,
     "D_chi": 2.647116211854253,
     "T_shed": 6.302657647272031,
@@ -592,6 +602,7 @@
    },
    "FPCape-tel": {
     "signal": "tel",
+    "forcing_label": "telegraph",
     "u_bar": 2.0,
     "D_chi": 2.647116211854253,
     "T_shed": 6.302657647272031,
@@ -616,6 +627,7 @@
    },
    "FPSub-sail_3900": {
     "signal": "const",
+    "forcing_label": "constant",
     "u_bar": 2.0,
     "D_chi": 3.9197387121417395,
     "T_shed": 9.332711219385095,
@@ -639,10 +651,60 @@
     "data_source": "analytic"
    }
   },
+  "geometry_silhouettes": "Sanaa 2026-08-13: per-member forcing names and geometry names REMOVED from the canvas; each block is identified by a filled silhouette of its own coarse chi_obs > 0.5, cropped tight to the body, drawn to the LEFT of the block and vertically centred on it. True aspect per body (dx == dy, square domain, so the pixel bbox aspect IS the physical aspect); each fitted inside a common 0.30 x 0.38 inch slot, never stretched. No axes, no frame, no text.",
+  "silhouettes": {
+   "FPC": {
+    "aspect_w_over_h": 1.0,
+    "box_inches": [
+     0.3,
+     0.3
+    ],
+    "crop_cells": [
+     13,
+     13
+    ],
+    "member": "FPC-const",
+    "y_centre_fig": 0.7742
+   },
+   "FPCape": {
+    "aspect_w_over_h": 0.6829268292682927,
+    "box_inches": [
+     0.2595,
+     0.38
+    ],
+    "crop_cells": [
+     28,
+     41
+    ],
+    "member": "FPCape-const",
+    "y_centre_fig": 0.3833
+   },
+   "FPSub": {
+    "aspect_w_over_h": 6.0,
+    "box_inches": [
+     0.3,
+     0.05
+    ],
+    "crop_cells": [
+     108,
+     18
+    ],
+    "member": "FPSub-sail_3900",
+    "y_centre_fig": 0.1092
+   }
+  },
   "D_chi": {
    "FPC": 1.24840877940353,
    "FPCape": 2.647116211854253,
    "FPSub": 3.9197387121417395
   }
+ },
+ "generalisation_protocol.png": {
+  "inputs": [
+   "docs/IEEE_reference_papers/generalisation_protocol_.png (the pristine upload, md5 87a74eb08f6ebe21a741d56da874765d)"
+  ],
+  "producer": "analysis/paper_plots/pp_genprot_relabel.py",
+  "computed": "The figure itself was UPLOADED as a finished PNG (commit 8420d08, copied into figs/ by cbece74); no drawing script for it exists in the repo. Sanaa 2026-08-13 asked for three text edits, so they are applied as raster surgery on the pristine upload rather than by redrawing a figure nobody asked to restyle: (1) every Re(t) -> U(t) -- the TRAIN-box subtitle, the x-axis family labels Re^(1)(t) and Re^(5)(t), and line 2 of the \"new modulation\" column label; (2) \"(optional stress test)\" deleted from the third legend entry; (3) \"Re > Re_max\" and \"Re in [Re_min, Re_max]\" LEFT ALONE (they are Reynolds RANGE statements, not the modulation signal). Replacement glyphs: mathtext fontset cm at 220 dpi (the upload is Matplotlib 3.10.8 at 220 dpi, Computer Modern), font size SOLVED per string against the measured ink bbox of the string it replaces (bbox error <= 2.5% in width and height); centred on the old bbox, top-aligned (both strings are paren-bounded, so equal tops imply equal baselines). Each erase box is gated by a pure-background ring assertion, which is what proves the box holds the target glyphs and nothing else. The producer reads the UPLOAD, never its own output, so it is idempotent -- re-running reproduces the shipped PNG byte for byte (verified).",
+  "fallback": null
  }
 }
