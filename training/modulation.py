@@ -182,14 +182,17 @@ def make_plot(out_png, t, re, u, t_wait, title):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
+    # Compute tau = (t - t_0) / T_shed using t_0 = 0 and T_shed_mid
+    t_0 = 0.0
+    tau = (t - t_0) / T_SHED_MID
     fig, ax = plt.subplots(figsize=(9, 4))
-    ax.plot(t, re, color='tab:blue', lw=1.0)
-    ax.set_xlabel('t'); ax.set_ylabel('Re(t)', color='tab:blue')
-    ax.axvline(t_wait, color='k', ls='--', lw=0.8)
-    ax.text(t_wait, ax.get_ylim()[1], ' T_wait', va='top', fontsize=8)
-    ax2 = ax.twinx()
-    ax2.plot(t, D / (ST_REF * u), color='tab:red', lw=1.0, alpha=0.7)
-    ax2.set_ylabel(r'$T_{shed}(t) = D/(St\,U(t))$', color='tab:red')
+    ax.plot(tau, u, color='tab:blue', lw=1.0)
+    ax.set_xlabel(r'$(t - t_0)\,/\,T_{\mathrm{shed}}$')
+    ax.set_ylabel(r'$U(t)$', color='tab:blue')
+    # Mark t_wait on the tau axis
+    tau_wait = (t_wait - t_0) / T_SHED_MID
+    ax.axvline(tau_wait, color='k', ls='--', lw=0.8)
+    ax.text(tau_wait, ax.get_ylim()[1], ' T_wait', va='top', fontsize=8)
     ax.set_title(title)
     fig.tight_layout()
     fig.savefig(out_png, dpi=150)

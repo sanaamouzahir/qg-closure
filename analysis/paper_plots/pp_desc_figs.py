@@ -207,8 +207,13 @@ def fig_train_val_split(record):
             # NOT a time-mean. All modulation is relative to this reference.
             u_bar = 2.0
 
-            # Compute tau using fixed reference velocity
-            tau_arr = t_arr * u_bar / D_chi_val
+            # Compute T_shed = D_chi / (St_ref * U_bar) where St_ref = 0.21
+            ST_REF = 0.21
+            T_shed_val = D_chi_val / (ST_REF * u_bar)
+
+            # Compute tau = (t - t_0) / T_shed using t_0 = 0 (start of time array)
+            t_0 = 0.0
+            tau_arr = (t_arr - t_0) / T_shed_val
 
             # Find indices for coloring
             idx_tr_lo = np.searchsorted(t_arr, tr[0])
@@ -248,6 +253,7 @@ def fig_train_val_split(record):
 
             rows_rec[r] = dict(
                 signal=signal, u_bar=float(u_bar), D_chi=float(D_chi_val),
+                T_shed=float(T_shed_val), t_0=float(t_0),
                 tau_train=tau_train, tau_val=tau_val,
                 t_train=(float(tr[0]), float(tr[1])),
                 t_val=(float(va[0]), float(va[1])),
@@ -268,7 +274,7 @@ def fig_train_val_split(record):
         for ax in block_axes[:-1]:
             ax.set_xticklabels([])
         if block_axes:
-            block_axes[-1].set_xlabel(r'$\tau = t\,\bar{U}/D_\chi$', fontsize=7)
+            block_axes[-1].set_xlabel(r'$(t - t_0)\,/\,T_{\mathrm{shed}}$', fontsize=7)
 
         # Right label: geometry name (on first axis of block)
         if block_axes:
@@ -290,13 +296,13 @@ def fig_train_val_split(record):
               bbox_to_anchor=(0.5, 0.98), handlelength=1.2,
               handleheight=0.5, columnspacing=0.8, handletextpad=0.3)
 
-    # VERIFICATION: Print actual xlim values per block
-    print('\nVERIFICATION: Actual x-limits per block after rendering:')
+    # VERIFICATION: Print actual xlim values per block (in the new tau units)
+    print('\nVERIFICATION: Actual x-limits per block after rendering (tau units):')
     for key in fams:
         if key[0] in all_axes:
             ax_first = all_axes[key[0]][0]
             actual_xlim = ax_first.get_xlim()
-            print(f'  {key[0]:10} expected {block_xlims[key[0]][1]:.2f}, got {actual_xlim[1]:.2f}')
+            print(f'  {key[0]:10} xlim: [{actual_xlim[0]:.2f}, {actual_xlim[1]:.2f}]')
 
     out = os.path.join(FIGS, 'train_val_split.png')
     fig.savefig(out, bbox_inches='tight', facecolor='w')
