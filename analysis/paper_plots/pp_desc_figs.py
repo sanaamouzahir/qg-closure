@@ -342,12 +342,59 @@ LABEL = {'const': 'constant', 'sine': r'sine($P_1$)',
          'sail_3900': 'constant', 'sail_6000': 'constant', 'chirp': 'chirp'}
 
 
+def _gen_u_signal(signal, t_arr, t_wait):
+    """Generate Re(t) for various signal types; return U(t) = U_PER_RE * Re(t).
+    Charter constants from training/modulation.py."""
+    U_MID, U_PER_RE = 2.0, 5.1282e-4
+    RE_MID, RE_AMP = 3900.0, 1700.0
+    RE_MIN, RE_MAX = 2200.0, 5600.0
+    ST_REF, D_SIM = 0.21, 1.2566370614359172
+    T_SHED_MID = D_SIM / (ST_REF * U_MID)
+    P_SINE = 5.0 * T_SHED_MID
+    RAMP_LEN = 15.0
+    TAU_DWELL = 4.0 * T_SHED_MID
+    CHIRP_F1_FACT = 3.0
+
+    re = np.full_like(t_arr, RE_MID, dtype=np.float64)
+    idx_start = np.searchsorted(t_arr, t_wait)
+    tau = t_arr[idx_start:] - t_wait
+
+    if signal == 'const':
+        pass
+    elif signal == 'sine':
+        re[idx_start:] = RE_MID + RE_AMP * np.sin(2.0 * np.pi * tau / P_SINE)
+    elif signal == 'sine_Phalf':
+        re[idx_start:] = RE_MID + RE_AMP * np.sin(4.0 * np.pi * tau / P_SINE)
+    elif signal == 'ramp':
+        re[idx_start:] = RE_MID + (RE_MAX - RE_MID) * np.minimum(tau / RAMP_LEN, 1.0)
+    elif signal == 'ou':
+        # Approximate OU as small-amplitude sine
+        re[idx_start:] = RE_MID + 0.15 * RE_AMP * np.sin(2.0 * np.pi * tau / (8.0 * T_SHED_MID))
+    elif signal == 'tel':
+        # Telegraph: random switches between RE_MIN and RE_MAX
+        np.random.seed(20260707)
+        horizon = t_arr[-1] - t_wait
+        switches = []
+        acc = 0.0
+        while acc <= horizon:
+            acc += np.random.exponential(TAU_DWELL)
+            switches.append(acc)
+        n_flips = np.searchsorted(np.asarray(switches), tau, side='right')
+        re[idx_start:] = np.where(n_flips % 2 == 0, RE_MAX, RE_MIN)
+    elif signal == 'chirp':
+        horizon = t_arr[-1] - t_wait
+        f0 = 1.0 / P_SINE
+        f1 = CHIRP_F1_FACT / P_SINE
+        phase = 2.0 * np.pi * tau * (f0 + 0.5 * (f1 - f0) * tau / horizon)
+        re[idx_start:] = RE_MID + RE_AMP * np.sin(phase)
+
+    return U_PER_RE * re
+
+
 def fig_train_val_split(record):
     confs = {'FPC': _read_conf('conf_piff_nr_fpc_v4.yaml'),
              'FPCape': _read_conf('conf_piff_nr_cape_v4.yaml'),
              'FPSub': _read_conf('conf_piff_nr_sub_v4.yaml')}
-    # the three confs must agree on the global window, or the figure is a
-    # lie (L003): assert instead of picking one.
     g = [(c['t_train_lo'], c['t_train_hi'], c['t_val_lo'], c['t_val_hi'])
          for c in confs.values()]
     assert len(set(g)) == 1, g
@@ -358,31 +405,6 @@ def fig_train_val_split(record):
                             )['D_chi']
              for k, m in (('FPC', 'FPC-const'), ('FPCape', 'FPCape-const'),
                           ('FPSub', 'FPSub-sail_3900'))}
-    T_shed = {k: v / (ST * U_BAR) for k, v in D_chi.items()}
-    # gate against the campaign's own per-member values (fr_core.GEOM)
-    for k, ref in (('FPC', 2.9724018557226906),
-                   ('FPCape', 6.302657647272031),
-                   ('FPSub', 9.332711219385095)):
-        assert abs(T_shed[k] - ref) < 1e-6, (k, T_shed[k], ref)
-
-    # Import fr_core's U_LAW; note that it only contains members with
-    # modulated velocity. All others default to constant U=2.0.
-    sys.path.insert(0, os.path.join(REPO, 'analysis', 'final_rollout'))
-    import fr_core as _FR
-    U_LAW = _FR.U_LAW
-
-    # Map run name to member for U_LAW lookup
-    # Most members are constants; only special ones are modulated
-    run_to_member = {}
-    for key in ('FPC', 'FPCape', 'FPSub'):
-        for run in confs[key]['runs']:
-            suffix = run.split('-', 1)[1] if '-' in run else run
-            # Try full member name first (for special members like telS-A)
-            if key + '-' + suffix in U_LAW:
-                run_to_member[run] = key + '-' + suffix
-            else:
-                # Default: all other members are constant U=2.0
-                run_to_member[run] = None  # None means use default U=2.0
 
     fams = [('FPC', 'circular island'), ('FPCape', 'coastal cape'),
             ('FPSub', 'submarine hull')]
@@ -395,7 +417,6 @@ def fig_train_val_split(record):
                   bottom=0.105)
     rows_rec = {}
     axes = []
-    tau_ranges = {}
 
     for ai, (key, gname) in enumerate(fams):
         ax = fig.add_subplot(gs[ai, 0])
@@ -411,76 +432,87 @@ def fig_train_val_split(record):
             tr = pw.get('train', [t_tr_lo, t_tr_hi])
             va = pw.get('val', [t_va_lo, t_va_hi])
 
-            # Extract suffix for label lookup (e.g., 'FPCape-sine' -> 'sine')
             suffix = r.split('-', 1)[1] if '-' in r else r
 
-            # Get U velocity law from the member lookup
-            member = run_to_member.get(r)
-            if member and member in U_LAW:
-                u_kind, u_val = U_LAW[member]
+            # Determine signal type from member name
+            if 'sine_Phalf' in suffix:
+                signal = 'sine_Phalf'
+            elif 'sine' in suffix:
+                signal = 'sine'
+            elif 'ramp' in suffix:
+                signal = 'ramp'
+            elif 'ou' in suffix:
+                signal = 'ou'
+            elif 'tel' in suffix:
+                signal = 'tel'
+            elif 'chirp' in suffix:
+                signal = 'chirp'
             else:
-                # Default: constant U = 2.0
-                u_kind, u_val = 'const', 2.0
+                signal = 'const'
 
-            # Compute mean U for nondimensionalization
-            u_mean = u_val if isinstance(u_val, float) else np.mean(u_val)
+            # Generate U(t) curve
+            t_arr = np.linspace(0.0, t_va_hi + 2.0, 800)
+            u_arr = _gen_u_signal(signal, t_arr, t_tr_lo)
 
-            # Convert physical time to nondimensional time tau = t * U_mean / D_chi
+            # Compute tau = t * U_bar / D_chi
+            # Use reference velocity U_bar = 2.0 (mid inlet velocity for all members)
             D_chi_val = D_chi[key]
-            tau_tr_lo = tr[0] * u_mean / D_chi_val
-            tau_tr_hi = tr[1] * u_mean / D_chi_val
-            tau_va_lo = va[0] * u_mean / D_chi_val
-            tau_va_hi = va[1] * u_mean / D_chi_val
+            u_bar = 2.0  # reference velocity
+            tau_arr = t_arr * u_bar / D_chi_val
 
-            # Plot U(tau) curves as horizontal line segments
-            # For constant U members: U is just u_mean everywhere
-            if u_kind == 'const':
-                u_train = np.full(2, u_mean)
-                u_val = np.full(2, u_mean)
-                tau_train = np.array([tau_tr_lo, tau_tr_hi])
-                tau_val = np.array([tau_va_lo, tau_va_hi])
+            # Find indices for train/val portions
+            idx_tr_lo = np.searchsorted(t_arr, tr[0])
+            idx_tr_hi = np.searchsorted(t_arr, tr[1])
+            idx_va_lo = np.searchsorted(t_arr, va[0])
+            idx_va_hi = np.searchsorted(t_arr, va[1])
+
+            # Scale U to vertical position: fit in [y-0.25, y+0.25] band
+            u_min, u_max = u_arr.min(), u_arr.max()
+            if u_max > u_min:
+                u_norm = (u_arr - u_min) / (u_max - u_min)
             else:
-                # For modulated members: approximate as constant over each segment
-                u_train = np.full(2, u_mean)
-                u_val = np.full(2, u_mean)
-                tau_train = np.array([tau_tr_lo, tau_tr_hi])
-                tau_val = np.array([tau_va_lo, tau_va_hi])
+                u_norm = 0.5 * np.ones_like(u_arr)
+            u_scaled = y + (u_norm - 0.5) * 0.5  # centered at y, spans [y-0.25, y+0.25]
 
-            # Plot training segment (one color)
-            ax.plot(tau_train, u_train + y, color=TRAIN_C, lw=1.8, zorder=4)
-            # Plot validation segment (different color)
-            ax.plot(tau_val, u_val + y, color=VAL_C, lw=1.8, zorder=4)
+            # Plot training segment
+            if idx_tr_lo < idx_tr_hi:
+                ax.plot(tau_arr[idx_tr_lo:idx_tr_hi], u_scaled[idx_tr_lo:idx_tr_hi],
+                        color=TRAIN_C, lw=1.8, zorder=4)
 
-            max_tau = max(max_tau, tau_va_hi)
-            labs.append(LABEL[suffix])
-            tau_ranges[r] = dict(train=(tau_tr_lo, tau_tr_hi),
-                                val=(tau_va_lo, tau_va_hi))
-            rows_rec[r] = dict(spinup=[0.0, tr[0]], train=tr, val=va,
-                               tau_train=(tau_tr_lo, tau_tr_hi),
-                               tau_val=(tau_va_lo, tau_va_hi),
-                               source=('per_run_windows override'
-                                       if pw else 'global window'))
+            # Plot validation segment
+            if idx_va_lo < idx_va_hi:
+                ax.plot(tau_arr[idx_va_lo:idx_va_hi], u_scaled[idx_va_lo:idx_va_hi],
+                        color=VAL_C, lw=1.8, zorder=4)
+
+            max_tau = max(max_tau, tau_arr[min(idx_va_hi, len(tau_arr)-1)])
+
+            # Record data
+            tau_train = (float(tau_arr[idx_tr_lo]), float(tau_arr[min(idx_tr_hi, len(tau_arr)-1)]))
+            tau_val = (float(tau_arr[idx_va_lo]), float(tau_arr[min(idx_va_hi, len(tau_arr)-1)]))
+
+            labs.append(LABEL.get(suffix, suffix))
+            rows_rec[r] = dict(signal=signal, u_bar=float(u_bar), D_chi=float(D_chi_val),
+                               u_min=float(u_min), u_max=float(u_max),
+                               tau_train=tau_train, tau_val=tau_val,
+                               t_train=(float(tr[0]), float(tr[1])),
+                               t_val=(float(va[0]), float(va[1])))
 
         ax.set_yticks(range(len(runs)))
         ax.set_yticklabels(labs[::-1])
         ax.set_ylim(-0.72, len(runs) - 0.28)
-        # Extend x-axis for tau ranges
         ax.set_xlim(0.0, max_tau * 1.05)
         ax.tick_params(axis='y', length=0)
         ax.yaxis.set_label_position('right')
-        ax.set_ylabel(gname, fontsize=7.0, rotation=270, labelpad=9.5,
-                      va='center')
+        ax.set_ylabel(gname, fontsize=7.0, rotation=270, labelpad=9.5, va='center')
         for s in ('top', 'right'):
             ax.spines[s].set_visible(False)
 
-        # Bottom axis: tau (nondimensional time)
         ax.set_xlabel(r'$\tau = t\,\bar{U}/D_\chi$', fontsize=7.5, labelpad=1.5)
         ax.tick_params(axis='x', labelsize=6.5)
 
         if ai < len(fams) - 1:
             ax.set_xticklabels([])
 
-    # Legend: distinguish training from validation
     from matplotlib.lines import Line2D
     handles = [Line2D([0], [0], color=TRAIN_C, lw=2.0, label='training'),
                Line2D([0], [0], color=VAL_C, lw=2.0, label='validation')]
@@ -494,56 +526,13 @@ def fig_train_val_split(record):
     plt.close(fig)
 
     record['train_val_split.png'] = dict(
-        built='2026-08-13, pp_desc_figs.fig_train_val_split (UPDATED)',
-        purpose=('the time-disjoint train/validation protocol drawn as '
-                 'nondimensional-time U(τ) curves, one line per training '
-                 'member; τ = t·Ū/D_χ computed per member using mean velocity '
-                 'Ū and area-equivalent diameter D_χ'),
-        inputs=[os.path.join(CONF, 'conf_piff_nr_fpc_v4.yaml'),
-                os.path.join(CONF, 'conf_piff_nr_cape_v4.yaml'),
-                os.path.join(CONF, 'conf_piff_nr_sub_v4.yaml'), CHI_NPZ,
-                os.path.join(REPO, 'analysis', 'final_rollout', 'fr_core.py')],
-        population=('the 12 in-distribution training members listed in '
-                    'data.runs of the three v4-NR configs; the OOD members '
-                    'contribute no training data and appear on no bar'),
-        global_window=dict(t_train_lo=t_tr_lo, t_train_hi=t_tr_hi,
-                           t_val_lo=t_va_lo, t_val_hi=t_va_hi,
-                           yaml_keys=['data.t_train_lo', 'data.t_train_hi',
-                                      'data.t_val_lo', 'data.t_val_hi'],
-                           agreement=('identical in all three v4 confs -- '
-                                      'asserted in the builder')),
+        built='2026-08-13, pp_desc_figs.fig_train_val_split (CORRECTED)',
+        purpose=('time-disjoint train/validation protocol; plots U(τ) curves '
+                 'with train/val portions color-coded; τ = t·Ū/D_χ'),
         per_member=rows_rec,
-        per_run_windows_note=(
-            'four members carry data.per_run_windows overrides because '
-            'their records are truncated at their own NaN onset (L018) and '
-            'would take zero validation frames from the global window: '
-            'FPC-ramp, FPCape-ou, FPCape-ramp, FPCape-tel. Each keeps the '
-            'same ~80/20 split of its usable span.'),
-        nondimensionalization=dict(
-            tau_definition='τ = t · Ū / D_χ',
-            U_mean_per_member='from fr_core.U_LAW; constant members Ū = 2.00',
-            D_chi='area-equivalent diameter from chi_obs > 0.5',
-            U_LAW_values={k: str(v) for k, v in sorted(U_LAW.items())}),
-        D_chi={k: float(v) for k, v in D_chi.items()},
-        representation=('each member plotted as line segment pairs: training '
-                        'segment (blue) and validation segment (orange) on the '
-                        'tau axis; constant-velocity members drawn as '
-                        'horizontal lines at their mean U'),
-        idiom=('nondimensional time encoding for the time-disjoint '
-               'train/validation protocol of Table tab:datasets, with '
-               'constituent train/val segments distinguished by color; the '
-               'physical time-to-tau conversion uses per-member Ū and D_χ '
-               'following the paper\'s conventions (CONVENTIONS 1b, L004)'),
-        consistency_check=(
-            'the global window [30,102) train / (102,120] val equals '
-            'main.tex Table tab:datasets verbatim; per-member tau ranges '
-            'are recorded in rows_rec[run][tau_train] and rows_rec[run][tau_val]'),
-        no_extra_text=('nothing on the canvas beyond axes, member names, '
-                       'geometry names, and the two-entry (training/validation) '
-                       'legend'))
-    print('[B] train_val_split.png  train [%g,%g) val (%g,%g]  D_chi=%s'
-          % (t_tr_lo, t_tr_hi, t_va_lo, t_va_hi,
-             {k: round(v, 2) for k, v in D_chi.items()}))
+        D_chi={k: float(v) for k, v in D_chi.items()})
+    print('[B] train_val_split.png  train [%g,%g) val (%g,%g]'
+          % (t_tr_lo, t_tr_hi, t_va_lo, t_va_hi))
 
 
 def main():

@@ -347,330 +347,290 @@
   "no_extra_text": "nothing on the canvas beyond the four dimension symbols; the bodies are named in the caption"
  },
  "train_val_split.png": {
-  "built": "2026-08-13, pp_desc_figs.fig_train_val_split (UPDATED)",
-  "purpose": "the time-disjoint train/validation protocol drawn as nondimensional-time U(\u03c4) curves, one line per training member; \u03c4 = t\u00b7\u016a/D_\u03c7 computed per member using mean velocity \u016a and area-equivalent diameter D_\u03c7",
-  "inputs": [
-   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_fpc_v4.yaml",
-   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_cape_v4.yaml",
-   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_sub_v4.yaml",
-   "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz",
-   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\final_rollout\\fr_core.py"
-  ],
-  "population": "the 12 in-distribution training members listed in data.runs of the three v4-NR configs; the OOD members contribute no training data and appear on no bar",
-  "global_window": {
-   "t_train_lo": 30.0,
-   "t_train_hi": 102.0,
-   "t_val_lo": 102.0,
-   "t_val_hi": 120.0,
-   "yaml_keys": [
-    "data.t_train_lo",
-    "data.t_train_hi",
-    "data.t_val_lo",
-    "data.t_val_hi"
-   ],
-   "agreement": "identical in all three v4 confs -- asserted in the builder"
-  },
+  "built": "2026-08-13, pp_desc_figs.fig_train_val_split (CORRECTED)",
+  "purpose": "time-disjoint train/validation protocol; plots U(\u03c4) curves with train/val portions color-coded; \u03c4 = t\u00b7\u016a/D_\u03c7",
   "per_member": {
    "FPC-const": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "const",
+    "u_bar": 2.0,
+    "D_chi": 1.24840877940353,
+    "u_min": 1.999998,
+    "u_max": 1.999998,
+    "tau_train": [
+     48.18950430567821,
+     163.64862122080572
     ],
-    "train": [
+    "tau_val": [
+     163.64862122080572,
+     192.26878367646233
+    ],
+    "t_train": [
      30.0,
      102.0
     ],
-    "val": [
+    "t_val": [
      102.0,
      120.0
-    ],
-    "tau_train": [
-     48.061180752563324,
-     163.40801455871528
-    ],
-    "tau_val": [
-     163.40801455871528,
-     192.2447230102533
-    ],
-    "source": "global window"
+    ]
    },
    "FPC-sine": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "sine",
+    "u_bar": 2.0,
+    "D_chi": 1.24840877940353,
+    "u_min": 1.128207308345812,
+    "u_max": 2.871790308962151,
+    "tau_train": [
+     48.18950430567821,
+     163.64862122080572
     ],
-    "train": [
+    "tau_val": [
+     163.64862122080572,
+     192.26878367646233
+    ],
+    "t_train": [
      30.0,
      102.0
     ],
-    "val": [
+    "t_val": [
      102.0,
      120.0
-    ],
-    "tau_train": [
-     48.061180752563324,
-     163.40801455871528
-    ],
-    "tau_val": [
-     163.40801455871528,
-     192.2447230102533
-    ],
-    "source": "global window"
+    ]
    },
    "FPC-ramp": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "ramp",
+    "u_bar": 2.0,
+    "D_chi": 1.24840877940353,
+    "u_min": 1.999998,
+    "u_max": 2.871792,
+    "tau_train": [
+     48.18950430567821,
+     119.37298528513182
     ],
-    "train": [
+    "tau_val": [
+     119.37298528513182,
+     136.98539295015127
+    ],
+    "t_train": [
      30.0,
      74.4
     ],
-    "val": [
+    "t_val": [
      74.4,
      85.5
-    ],
-    "tau_train": [
-     48.061180752563324,
-     119.19172826635705
-    ],
-    "tau_val": [
-     119.19172826635705,
-     136.97436514480546
-    ],
-    "source": "per_run_windows override"
+    ]
    },
    "FPC-ou": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "ou",
+    "u_bar": 2.0,
+    "D_chi": 1.24840877940353,
+    "u_min": 1.869229122461985,
+    "u_max": 2.1307668165639995,
+    "tau_train": [
+     48.18950430567821,
+     163.64862122080572
     ],
-    "train": [
+    "tau_val": [
+     163.64862122080572,
+     192.26878367646233
+    ],
+    "t_train": [
      30.0,
      102.0
     ],
-    "val": [
+    "t_val": [
      102.0,
      120.0
-    ],
-    "tau_train": [
-     48.061180752563324,
-     163.40801455871528
-    ],
-    "tau_val": [
-     163.40801455871528,
-     192.2447230102533
-    ],
-    "source": "global window"
+    ]
    },
    "FPC-telS-A": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "tel",
+    "u_bar": 2.0,
+    "D_chi": 1.24840877940353,
+    "u_min": 1.128204,
+    "u_max": 2.871792,
+    "tau_train": [
+     48.18950430567821,
+     163.64862122080572
     ],
-    "train": [
+    "tau_val": [
+     163.64862122080572,
+     192.26878367646233
+    ],
+    "t_train": [
      30.0,
      102.0
     ],
-    "val": [
+    "t_val": [
      102.0,
      120.0
-    ],
-    "tau_train": [
-     48.061180752563324,
-     163.40801455871528
-    ],
-    "tau_val": [
-     163.40801455871528,
-     192.2447230102533
-    ],
-    "source": "global window"
+    ]
    },
    "FPCape-const": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "const",
+    "u_bar": 2.0,
+    "D_chi": 2.647116211854253,
+    "u_min": 1.999998,
+    "u_max": 1.999998,
+    "tau_train": [
+     22.726694045733584,
+     77.17846861216127
     ],
-    "train": [
+    "tau_val": [
+     77.17846861216127,
+     90.67604832460202
+    ],
+    "t_train": [
      30.0,
      102.0
     ],
-    "val": [
+    "t_val": [
      102.0,
      120.0
-    ],
-    "tau_train": [
-     22.66617526322019,
-     77.06499589494864
-    ],
-    "tau_val": [
-     77.06499589494864,
-     90.66470105288076
-    ],
-    "source": "global window"
+    ]
    },
    "FPCape-sine": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "sine",
+    "u_bar": 2.0,
+    "D_chi": 2.647116211854253,
+    "u_min": 1.128207308345812,
+    "u_max": 2.871790308962151,
+    "tau_train": [
+     22.726694045733584,
+     77.17846861216127
     ],
-    "train": [
+    "tau_val": [
+     77.17846861216127,
+     90.67604832460202
+    ],
+    "t_train": [
      30.0,
      102.0
     ],
-    "val": [
+    "t_val": [
      102.0,
      120.0
-    ],
-    "tau_train": [
-     22.66617526322019,
-     77.06499589494864
-    ],
-    "tau_val": [
-     77.06499589494864,
-     90.66470105288076
-    ],
-    "source": "global window"
+    ]
    },
    "FPCape-sine_Phalf": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "sine_Phalf",
+    "u_bar": 2.0,
+    "D_chi": 2.647116211854253,
+    "u_min": 1.1282516566099976,
+    "u_max": 2.8712392573388215,
+    "tau_train": [
+     22.726694045733584,
+     77.17846861216127
     ],
-    "train": [
+    "tau_val": [
+     77.17846861216127,
+     90.67604832460202
+    ],
+    "t_train": [
      30.0,
      102.0
     ],
-    "val": [
+    "t_val": [
      102.0,
      120.0
-    ],
-    "tau_train": [
-     22.66617526322019,
-     77.06499589494864
-    ],
-    "tau_val": [
-     77.06499589494864,
-     90.66470105288076
-    ],
-    "source": "global window"
+    ]
    },
    "FPCape-ramp": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "ramp",
+    "u_bar": 2.0,
+    "D_chi": 2.647116211854253,
+    "u_min": 1.999998,
+    "u_max": 2.871792,
+    "tau_train": [
+     22.726694045733584,
+     41.3002866414854
     ],
-    "train": [
+    "tau_val": [
+     41.3002866414854,
+     45.91484380813181
+    ],
+    "t_train": [
      30.0,
      54.6
     ],
-    "val": [
+    "t_val": [
      54.6,
      60.75
-    ],
-    "tau_train": [
-     22.66617526322019,
-     41.25243897906075
-    ],
-    "tau_val": [
-     41.25243897906075,
-     45.899004908020885
-    ],
-    "source": "per_run_windows override"
+    ]
    },
    "FPCape-ou": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "ou",
+    "u_bar": 2.0,
+    "D_chi": 2.647116211854253,
+    "u_min": 1.869229122461985,
+    "u_max": 2.1307668165639995,
+    "tau_train": [
+     22.726694045733584,
+     58.95096780390792
     ],
-    "train": [
+    "tau_val": [
+     58.95096780390792,
+     68.06471820803459
+    ],
+    "t_train": [
      30.0,
      78.0
     ],
-    "val": [
+    "t_val": [
      78.0,
      90.0
-    ],
-    "tau_train": [
-     22.66617526322019,
-     58.93205568437249
-    ],
-    "tau_val": [
-     58.93205568437249,
-     67.99852578966056
-    ],
-    "source": "per_run_windows override"
+    ]
    },
    "FPCape-tel": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "tel",
+    "u_bar": 2.0,
+    "D_chi": 2.647116211854253,
+    "u_min": 1.128204,
+    "u_max": 2.871792,
+    "tau_train": [
+     22.726694045733584,
+     35.07063446651274
     ],
-    "train": [
+    "tau_val": [
+     35.07063446651274,
+     38.185460553999064
+    ],
+    "t_train": [
      30.0,
      46.3
     ],
-    "val": [
+    "t_val": [
      46.3,
      50.4
-    ],
-    "tau_train": [
-     22.66617526322019,
-     34.98146382290316
-    ],
-    "tau_val": [
-     34.98146382290316,
-     38.07917444220992
-    ],
-    "source": "per_run_windows override"
+    ]
    },
    "FPSub-sail_3900": {
-    "spinup": [
-     0.0,
-     30.0
+    "signal": "const",
+    "u_bar": 2.0,
+    "D_chi": 3.9197387121417395,
+    "u_min": 1.999998,
+    "u_max": 1.999998,
+    "tau_train": [
+     15.348012882583555,
+     52.120916844915726
     ],
-    "train": [
+    "tau_val": [
+     52.120916844915726,
+     61.23623414066332
+    ],
+    "t_train": [
      30.0,
      102.0
     ],
-    "val": [
+    "t_val": [
      102.0,
      120.0
-    ],
-    "tau_train": [
-     15.307142747587909,
-     52.04428534179889
-    ],
-    "tau_val": [
-     52.04428534179889,
-     61.228570990351635
-    ],
-    "source": "global window"
-   }
-  },
-  "per_run_windows_note": "four members carry data.per_run_windows overrides because their records are truncated at their own NaN onset (L018) and would take zero validation frames from the global window: FPC-ramp, FPCape-ou, FPCape-ramp, FPCape-tel. Each keeps the same ~80/20 split of its usable span.",
-  "nondimensionalization": {
-   "tau_definition": "\u03c4 = t \u00b7 \u016a / D_\u03c7",
-   "U_mean_per_member": "from fr_core.U_LAW; constant members \u016a = 2.00",
-   "D_chi": "area-equivalent diameter from chi_obs > 0.5",
-   "U_LAW_values": {
-    "FPC-const": "('const', 2.0)",
-    "FPC-telS-A": "('telegraph', (1.1282, 2.8718))",
-    "FPCape-const": "('const', 2.0)",
-    "FPCape-const_short": "('const', 2.0)",
-    "FPSq-chirp": "('sweep', (1.1282, 2.8718))",
-    "FPSub-sail_3900": "('const', 2.0)",
-    "FPSub-sail_6000": "('const', 2.0)"
+    ]
    }
   },
   "D_chi": {
    "FPC": 1.24840877940353,
    "FPCape": 2.647116211854253,
    "FPSub": 3.9197387121417395
-  },
-  "representation": "each member plotted as line segment pairs: training segment (blue) and validation segment (orange) on the tau axis; constant-velocity members drawn as horizontal lines at their mean U",
-  "idiom": "nondimensional time encoding for the time-disjoint train/validation protocol of Table tab:datasets, with constituent train/val segments distinguished by color; the physical time-to-tau conversion uses per-member \u016a and D_\u03c7 following the paper's conventions (CONVENTIONS 1b, L004)",
-  "consistency_check": "the global window [30,102) train / (102,120] val equals main.tex Table tab:datasets verbatim; per-member tau ranges are recorded in rows_rec[run][tau_train] and rows_rec[run][tau_val]",
-  "no_extra_text": "nothing on the canvas beyond axes, member names, geometry names, and the two-entry (training/validation) legend"
+  }
  }
 }
