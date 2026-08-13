@@ -113,7 +113,7 @@ def main():
     axes[-1].set_xlabel(r'$(t - t_0) \, / \, T_{\mathrm{shed}}$', fontsize=10)
 
     # Set y-label on the left
-    fig.text(0.03, 0.5, '$U$', ha='right', va='center', fontsize=10, rotation=90)
+    fig.text(0.03, 0.5, '$U(t)$', ha='right', va='center', fontsize=10, rotation=90)
 
     fig.tight_layout(rect=[0.05, 0, 1, 1.0])
 
