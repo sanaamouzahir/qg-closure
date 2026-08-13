@@ -203,17 +203,18 @@ def fig_train_val_split(record):
             tr = pw.get('train', [t_tr_lo, t_tr_hi])
             va = pw.get('val', [t_va_lo, t_va_hi])
 
-            # Compute true mean U over the window
-            idx_tr_lo = np.searchsorted(t_arr, tr[0])
-            idx_va_hi = np.searchsorted(t_arr, va[1])
-            u_mean = u_arr[idx_tr_lo:idx_va_hi].mean()
+            # Ū is the fixed reference constant per main.tex (line 618: Ū = 2)
+            # NOT a time-mean. All modulation is relative to this reference.
+            u_bar = 2.0
 
-            # Compute tau
-            tau_arr = t_arr * u_mean / D_chi_val
+            # Compute tau using fixed reference velocity
+            tau_arr = t_arr * u_bar / D_chi_val
 
             # Find indices for coloring
+            idx_tr_lo = np.searchsorted(t_arr, tr[0])
             idx_tr_hi = np.searchsorted(t_arr, tr[1])
             idx_va_lo = np.searchsorted(t_arr, va[0])
+            idx_va_hi = np.searchsorted(t_arr, va[1])
 
             # Create axis for this member
             ax = fig.add_subplot(gs_block[mi, 0])
@@ -246,14 +247,14 @@ def fig_train_val_split(record):
             tau_val = (float(tau_arr[idx_va_lo]), float(tau_arr[min(idx_va_hi, len(tau_arr)-1)]))
 
             rows_rec[r] = dict(
-                signal=signal, u_mean=float(u_mean), D_chi=float(D_chi_val),
+                signal=signal, u_bar=float(u_bar), D_chi=float(D_chi_val),
                 tau_train=tau_train, tau_val=tau_val,
                 t_train=(float(tr[0]), float(tr[1])),
                 t_val=(float(va[0]), float(va[1])),
                 data_source=data_source)
 
-        # Set shared y-limits for this block
-        y_lim = (max(1.0, u_min_block - 0.1), min(3.0, u_max_block + 0.1))
+        # Set shared y-limits for this block (widened to show full curve amplitudes)
+        y_lim = (0.8, 3.2)
         for ax in block_axes:
             ax.set_ylim(y_lim)
             ax.set_yticks([1, 2, 3])
