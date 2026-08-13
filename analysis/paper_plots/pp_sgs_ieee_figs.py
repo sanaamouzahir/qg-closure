@@ -688,6 +688,38 @@ ROW_TITLES = ('In distribution ensemble members',
 # adjacent to their own y-seam sponge zone (their wakes sit at y ~ 8-16).
 Y_TOP = OV.CAPE_SPONGE_Y
 
+# --- per-panel colour limit (Sanaa's ruling 2026-08-12, sixth pass) -------
+# Every cell is normalised by its OWN 99th percentile of |omega D_chi/U(t)|,
+# and both colorbars run -1 .. +1 in those units.  The six v_panel VALUES
+# are stated in the figure CAPTION (main.tex), not on the canvas.
+#
+# POPULATION (L001) -- identical for all six panels, so the six percentiles
+# are comparable: the panel's DRAWN FLUID pixels, i.e. chi_obs <= 0.5 AND
+# y <= Y_TOP (the cape top-sponge crop this figure already applies to every
+# cell) AND x <= X_SPONGE, the most conservative x-sponge edge measured
+# across the fleet, applied uniformly.  ~3.1e6 fine pixels per panel.  The
+# percentile is taken on the RAW stored field, never on the display-smoothed
+# one, and with the same D_chi/U(t) starring the panel draws.
+X_SPONGE = 23.169245820224724
+_P99_CACHE = {}
+
+
+def _p99_vmax(member):
+    """99th percentile of |omega D_chi/U(t)| over the drawn fluid pixels."""
+    if member not in _P99_CACHE:
+        rec = _load_ov(member)
+        spec = OV.MEMBERS[member]
+        chi = np.asarray(rec['chi_obs'], np.float64)
+        om = np.asarray(rec['omega'][0], np.float64)
+        U = float(rec['U_panel'][0])
+        Nf = chi.shape[0]
+        g = (np.arange(Nf) + 0.5) * (L / Nf)
+        pop = ((chi <= 0.5) & (g[:, None] <= Y_TOP)
+               & (g[None, :] <= X_SPONGE))
+        _P99_CACHE[member] = float(np.percentile(
+            np.abs(om[pop]) * (spec['D'] / U), 99.0))
+    return _P99_CACHE[member]
+
 # Display-only whites (L013, this canvas only, recorded):
 #  * WHITE-CORE colour mapping: the LUT bins with |omega D/U| <= CORE_FRAC
 #    x vmax render EXACT white, so the near-zero free stream is the same
@@ -882,17 +914,23 @@ def _nu_label(nu):
     return r'$\nu = %.2f\times10^{%d}$' % (nu / 10.0 ** e, e)
 
 
-def build_case_setup(vmax_by_member=None, out_path=None, annotate_nu=False,
-                     cbar='paired'):
+def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
+                     cbar='normalized'):
     """The case-setup grid.
 
-    Called with no arguments it builds THE SHIPPED FIGURE, byte-stable
-    (verified against md5 7808c55c5ec8a497652c89548e5966dd).  The keyword
-    arguments exist for the 2026-08-12 colour-limit DIAGNOSTIC variants
-    Sanaa asked for, which are written OUTSIDE the repo and never replace
-    the shipped png -- one code path, no forked copy (L009):
+    Called with no arguments it builds THE SHIPPED FIGURE, which since
+    Sanaa's 2026-08-12 ruling is the PER-PANEL-p99 / normalized-bar
+    rendering: each cell is clipped at its own p99 of |omega D_chi/U(t)|
+    over the drawn fluid population (see X_SPONGE / _p99_vmax) and both
+    colorbars run -1 .. +1 in those units.  The six v_panel values are NOT
+    drawn on the canvas -- they live in the figure caption in main.tex.
+    The keyword arguments drive the 2026-08-12 colour-limit DIAGNOSTIC
+    variants, written OUTSIDE the repo -- one code path, no forked copy
+    (L009):
 
-      vmax_by_member  {member: vmax} overriding the ROWS pairing.
+      vmax_by_member  'p99' (default, the shipped rule) computes each
+                      panel's own limit; a {member: vmax} dict forces
+                      limits; None restores the old ROWS column pairing.
       out_path        where to write (default FIGS/case_setup.png).
       annotate_nu     bottom-right per-panel viscosity label.  The two
                       submarine cells are the SAME geometry at the SAME
@@ -917,7 +955,10 @@ def build_case_setup(vmax_by_member=None, out_path=None, annotate_nu=False,
     ims, cells, axes_rows = {}, [], [[], []]
     for r, row in enumerate(ROWS):
         for j, (member, title, vmax) in enumerate(row):
-            if vmax_by_member is not None:
+            if isinstance(vmax_by_member, str):
+                assert vmax_by_member == 'p99', vmax_by_member
+                vmax = _p99_vmax(member)
+            elif vmax_by_member is not None:
                 vmax = float(vmax_by_member[member])
             ax = fig.add_subplot(gs[r, j])
             im, rec, a = _field_cell(ax, member, vmax)
@@ -935,14 +976,13 @@ def build_case_setup(vmax_by_member=None, out_path=None, annotate_nu=False,
                         bbox=dict(facecolor='white', alpha=0.85, pad=1.0,
                                   edgecolor='none'))
                 a['nu'] = nu
-            if cbar == 'normalized':
-                # the bars carry no absolute scale in this mode, so the
-                # panel's own limit must be ON the panel or it means
-                # nothing
-                ax.text(L - 0.35, 1.55, r'$v_{\mathrm{panel}}=%.2f$' % vmax,
-                        fontsize=5.4, ha='right', va='bottom', zorder=6,
-                        bbox=dict(facecolor='white', alpha=0.85, pad=1.0,
-                                  edgecolor='none'))
+            # NO on-canvas v_panel annotation (Sanaa 2026-08-12 ruling):
+            # the per-panel limits are reported in the figure CAPTION.
+            # They stay in the audit record below, so the number that set
+            # each panel's scale is never lost.
+            a['vmax_rule'] = ('p99 of |omega D_chi/U(t)| over the drawn '
+                              'fluid population'
+                              if isinstance(vmax_by_member, str) else 'given')
             cells.append((ax, member, rec, a))
     # U(t) insets, anchored in the parent's DATA coordinates (aspect
     # re-fits the axes box at draw time; data units always stay inside).
@@ -989,7 +1029,12 @@ def build_case_setup(vmax_by_member=None, out_path=None, annotate_nu=False,
         from matplotlib.cm import ScalarMappable
         from matplotlib.colors import Normalize
         src = [ScalarMappable(norm=Normalize(-1, 1), cmap=_whitecore())] * 2
-        lab = r'$\omega\,D_{\chi}/U(t)\;/\;v_{\mathrm{panel}}$'
+        # The bar must read standalone now that the per-panel numbers have
+        # moved to the caption: it states the QUANTITY and the RULE, not a
+        # symbol the canvas no longer defines.
+        lab = (r'$\omega\,D_{\chi}/U(t)$, per-panel'
+               '\n'
+               r'$99^{\mathrm{th}}$-percentile units')
     else:
         src = ([ims[(0, 0)], ims[(0, 0)]] if cbar == 'shared'
                else [ims[(0, 0)], ims[(0, 1)]])
@@ -1092,7 +1137,39 @@ def fig_case_setup(record):
             'rasterisation); every field finite. Frame times land within '
             '0.1 of t_floor+3 T_shed except FPCape-const_short (phase '
             '3.125) and FPSq-chirp (3.030), both limited by their own '
-            '0.45 frame cadence. Panel audit: '
+            '0.45 frame cadence. '
+            'SIXTH PASS 2026-08-12 (Sanaa\'s colour-limit ruling, chosen '
+            'from the four-variant diagnostic study): the shipped figure '
+            'is now PER-PANEL-p99 NORMALIZED. Each cell is clipped at '
+            'v_panel = the 99th percentile of |omega D_chi/U(t)| over its '
+            'OWN drawn fluid population, replacing the old per-column '
+            '+-1.5 / +-15 pairing, and BOTH colorbars run -1 .. +1 in '
+            'those units (two bars cannot represent six scales, so an '
+            'absolute bar would have been a lie). POPULATION for the '
+            'percentile (L001), identical for all six panels so the six '
+            'numbers are comparable: chi_obs <= 0.5 AND y <= 20.715 (the '
+            'cape top-sponge crop this figure already applies to every '
+            'cell) AND x <= 23.169 (the most conservative fleet x-sponge '
+            'edge, applied uniformly); ~3.1e6 fine px per panel; taken on '
+            'the RAW stored field, not the display-smoothed one, with the '
+            'same D_chi/U(t) starring the panel draws. By construction '
+            'exactly 1.00% of each panel\'s fluid pixels saturate '
+            '(verified 1.0000e-2 in every cell). v_panel values: '
+            'FPC-const 2.36, FPCape-ramp 13.63, FPSub-sail_3900 15.11, '
+            'FPSq-chirp 2.71, FPCape-const_short 10.40, FPSub-sail_6000 '
+            '14.57. These numbers are NOT drawn on the canvas (Sanaa: no '
+            'on-canvas v_panel labels) -- they are stated in the figure '
+            'CAPTION in main.tex, and kept per cell in the panel audit '
+            'below. Colorbar label accordingly reads "omega D_chi/U(t), '
+            'per-panel 99th-percentile units" (two lines) so the bar is '
+            'meaningful standalone. The per-panel nu labels (bottom '
+            'right) are now ON in the shipped figure: the two submarine '
+            'cells are the same geometry at the same U and differ ONLY in '
+            'nu. Everything else is unchanged from the fifth pass '
+            '(layout, titles, row super-titles, inlet arrows, U(t) '
+            'insets with the cape pair top-right, obstacle smoothing + '
+            'anti-alias prefilter, white bodies, D_chi starring). '
+            'Panel audit: '
             + json.dumps(audit, default=str)),
         display_only=(
             'L013 RECORD, this canvas only, never a pipeline input -- '

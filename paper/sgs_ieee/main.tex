@@ -866,11 +866,23 @@ regime, or in the temporal structure of the inlet forcing.
 \centering
 \includegraphics[width=\textwidth]{case_setup.png}
 \caption{The ensemble members. Each cell shows one case's obstacle and
-instantaneous filtered vorticity together with its inlet history through
-$\Rey(t)$; the upper row is in distribution and the lower row is the
-out-of-distribution counterpart along one axis at a time. Reynolds numbers
-follow Eq.~\eqref{eq:reynolds} with each geometry's own $\ellref$
-(Table~\ref{tab:dimensions}).}
+instantaneous filtered vorticity together with its inlet history $U(t)$
+(inset, with the panel time marked); the upper row is in distribution and
+the lower row is the out-of-distribution counterpart along one axis at a
+time. Reynolds numbers follow Eq.~\eqref{eq:reynolds} with each geometry's
+own $\ellref$ (Table~\ref{tab:dimensions}). Colour is the starred vorticity
+$\filt\omega\Dchi/U(t)$ of Eq.~\eqref{eq:inputs}, and each panel is
+normalized by its own colour limit $v_{\rm panel}$, the $99$th percentile
+of $|\filt\omega\Dchi/U(t)|$ over that panel's drawn fluid pixels (the
+population outside the obstacle and inside the plotted window, excluding
+the sponge zones); both bars therefore run $-1$ to $+1$ in per-panel units.
+Left to right, the limits are $v_{\rm panel}=2.36$ (circular island),
+$13.63$ (coastal cape) and $15.11$ (submarine hull) in the upper row, and
+$2.71$ (square body), $10.40$ (coastal cape, short) and $14.57$ (submarine
+hull, $\nu=\nuo$) in the lower row. One percent of each panel's fluid
+pixels saturates by construction. The per-panel viscosity is printed in
+each cell, the two hull panels being the same geometry at the same $U$ and
+differing only in $\nu$.}
 \label{fig:casesetup}
 \end{figure*}
 
