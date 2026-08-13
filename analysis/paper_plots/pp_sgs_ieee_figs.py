@@ -944,6 +944,10 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
                                    panel's own vmax -- the honest bar for
                                    a per-panel-limit variant, where two
                                    bars cannot represent six scales.
+
+    In every variant the colorbar label is the QUANTITY ALONE (Sanaa's
+    standing rule: no explanatory text on a canvas -- it goes in the
+    caption).
     """
     fig = plt.figure(figsize=(7.5, 4.9))
     # 3 field columns + a right-side colorbar column (Sanaa 2026-08-12:
@@ -1029,16 +1033,15 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
         from matplotlib.cm import ScalarMappable
         from matplotlib.colors import Normalize
         src = [ScalarMappable(norm=Normalize(-1, 1), cmap=_whitecore())] * 2
-        # The bar must read standalone now that the per-panel numbers have
-        # moved to the caption: it states the QUANTITY and the RULE, not a
-        # symbol the canvas no longer defines.
-        lab = (r'$\omega\,D_{\chi}/U(t)$, per-panel'
-               '\n'
-               r'$99^{\mathrm{th}}$-percentile units')
     else:
         src = ([ims[(0, 0)], ims[(0, 0)]] if cbar == 'shared'
                else [ims[(0, 0)], ims[(0, 1)]])
-        lab = r'$\omega\,D_{\chi}/U(t)$'
+    # SANAA 2026-08-12 (standing rule): the bar states the QUANTITY and
+    # nothing else -- no ", per-panel", no percentile-units line.  The
+    # normalization rule belongs to the figure CAPTION in main.tex, which
+    # already states it and lists the six v_panel values.  Symbol matches
+    # the paper's Eq.(inputs) macro exactly: \filt\omega\Dchi/U(t).
+    lab = r'$\overline{\omega}\,D_{\chi}/U(t)$'
     cax_top = fig.add_subplot(gs[0, 3])
     cb1 = fig.colorbar(src[0], cax=cax_top)
     cb1.set_label(lab, fontsize=6)
@@ -1160,9 +1163,16 @@ def fig_case_setup(record):
             '14.57. These numbers are NOT drawn on the canvas (Sanaa: no '
             'on-canvas v_panel labels) -- they are stated in the figure '
             'CAPTION in main.tex, and kept per cell in the panel audit '
-            'below. Colorbar label accordingly reads "omega D_chi/U(t), '
-            'per-panel 99th-percentile units" (two lines) so the bar is '
-            'meaningful standalone. The per-panel nu labels (bottom '
+            'below. SEVENTH PASS 2026-08-12 (Sanaa, standing rule: never '
+            'put explanatory text on a canvas -- explanations go in the '
+            'caption): the colorbar label is now the QUANTITY ALONE, '
+            'bar\\omega D_chi/U(t), matching the paper macro '
+            '\\filt\\omega\\Dchi/U(t) of Eq.(eq:inputs). The ", '
+            'per-panel" qualifier and the second line "99th-percentile '
+            'units" are REMOVED from both bars; that rule and the six '
+            'v_panel values remain in the main.tex caption, unchanged. '
+            'Both bars still run -1..+1 and nothing else on the canvas '
+            'moved. The per-panel nu labels (bottom '
             'right) are now ON in the shipped figure: the two submarine '
             'cells are the same geometry at the same U and differ ONLY in '
             'nu. Everything else is unchanged from the fifth pass '
