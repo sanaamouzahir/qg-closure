@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
 from matplotlib.patches import Rectangle
 from matplotlib.lines import Line2D
+from matplotlib.colors import ListedColormap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -37,6 +38,47 @@ def _mask_facts(chi):
     ins = chi > 0.5
     dchi = 2.0 * np.sqrt(ins.sum() * dx * dx / np.pi)
     return dict(D_chi=float(dchi))
+
+
+# Geometry silhouettes (Sanaa 2026-08-13): the per-member forcing names and
+# the geometry names are OFF the canvas; each block is identified by a small
+# drawing of its own coarse obstacle mask instead.  Cropped tight to the
+# body, TRUE aspect (dx == dy and the domain is square, so the cell aspect
+# is 1 and the pixel bbox aspect IS the physical aspect); fitted inside a
+# common slot, never stretched.
+SIL_MEMBER = {'FPC': 'FPC-const', 'FPCape': 'FPCape-const',
+              'FPSub': 'FPSub-sail_3900'}
+SIL_XC = 0.082          # slot centre, figure fraction
+SIL_W_IN = 0.30         # slot max width, inches
+SIL_H_IN = 0.38         # slot max height, inches
+SIL_COLOR = '0.25'
+
+
+def _silhouette(chi):
+    """Tight crop of chi > 0.5 and its true width/height aspect."""
+    body = np.asarray(chi, dtype=np.float64) > 0.5
+    ys, xs = np.where(body)
+    crop = body[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    return crop, crop.shape[1] / float(crop.shape[0])
+
+
+def _draw_silhouette(fig, chi, y_c):
+    """Place one silhouette, vertically centred on y_c (figure fraction)."""
+    crop, asp = _silhouette(chi)
+    fw, fh = fig.get_size_inches()
+    w_in = min(SIL_W_IN, SIL_H_IN * asp)
+    h_in = w_in / asp
+    w, h = w_in / fw, h_in / fh
+    ax = fig.add_axes([SIL_XC - 0.5 * w, y_c - 0.5 * h, w, h])
+    # the axes box already carries the true aspect, so aspect='auto' fills
+    # it exactly -- no stretching, no padding.
+    ax.imshow(np.ma.masked_where(~crop, crop.astype(float)), origin='lower',
+              cmap=ListedColormap([SIL_COLOR]), vmin=0, vmax=1,
+              aspect='auto', interpolation='nearest')
+    ax.set_axis_off()
+    return dict(aspect_w_over_h=float(asp),
+                box_inches=[round(w_in, 4), round(h_in, 4)],
+                crop_cells=[int(crop.shape[1]), int(crop.shape[0])])
 
 def _read_conf(name):
     txt = open(os.path.join(CONF, name)).read()
@@ -131,9 +173,9 @@ def fig_train_val_split(record):
     t_tr_lo, t_tr_hi, t_va_lo, t_va_hi = g[0]
 
     z = np.load(CHI_NPZ)
-    D_chi = {k: _mask_facts(np.asarray(z[m + '_chi_obs'], dtype=np.float64))['D_chi']
-             for k, m in (('FPC', 'FPC-const'), ('FPCape', 'FPCape-const'),
-                          ('FPSub', 'FPSub-sail_3900'))}
+    CHI = {k: np.squeeze(np.asarray(z[m + '_chi_obs'], dtype=np.float64))
+           for k, m in SIL_MEMBER.items()}
+    D_chi = {k: _mask_facts(c)['D_chi'] for k, c in CHI.items()}
 
     fams = [('FPC', 'circular island'), ('FPCape', 'coastal cape'),
             ('FPSub', 'submarine hull')]
@@ -238,9 +280,8 @@ def fig_train_val_split(record):
             u_min_block = min(u_min_block, u_arr.min())
             u_max_block = max(u_max_block, u_arr.max())
 
-            # Left label: member name
+            # SANAA 2026-08-13: no per-member forcing name on the canvas.
             lab = LABEL.get(suffix, suffix)
-            ax.set_ylabel(lab, fontsize=6.5, rotation=0, ha='right', va='center', labelpad=50)
 
             # Axis setup
             ax.tick_params(axis='y', labelsize=6)
@@ -252,7 +293,8 @@ def fig_train_val_split(record):
             tau_val = (float(tau_arr[idx_va_lo]), float(tau_arr[min(idx_va_hi, len(tau_arr)-1)]))
 
             rows_rec[r] = dict(
-                signal=signal, u_bar=float(u_bar), D_chi=float(D_chi_val),
+                signal=signal, forcing_label=lab,
+                u_bar=float(u_bar), D_chi=float(D_chi_val),
                 T_shed=float(T_shed_val), t_0=float(t_0),
                 tau_train=tau_train, tau_val=tau_val,
                 t_train=(float(tr[0]), float(tr[1])),
@@ -279,16 +321,14 @@ def fig_train_val_split(record):
                 # Earlier blocks: no xlabel, but tick labels (numbers) remain visible
                 block_axes[-1].set_xlabel('')
 
-        # Right label: geometry name (on first axis of block)
-        if block_axes:
-            block_axes[0].annotate(gname, xy=(1.12, 0.5), xycoords='axes fraction',
-                                  fontsize=7, rotation=270, ha='left', va='center')
+        # SANAA 2026-08-13: no geometry name on the canvas -- the silhouette
+        # drawn to the LEFT of the block identifies it (added after draw).
 
         block_xlims[key] = x_lim
         all_axes[key] = block_axes
 
     # Figure-level labels
-    fig.supylabel(r'$U$', fontsize=7.5, x=0.02)
+    fig.supylabel(r'$U(t)$', fontsize=7.5, x=0.005)
 
     # Legend at top
     from matplotlib.lines import Line2D
@@ -298,6 +338,16 @@ def fig_train_val_split(record):
               loc='upper center', ncol=2, frameon=False,
               bbox_to_anchor=(0.5, 0.98), handlelength=1.2,
               handleheight=0.5, columnspacing=0.8, handletextpad=0.3)
+
+    # Geometry silhouettes, one per block, vertically centred on the block.
+    fig.canvas.draw()
+    sil_rec = {}
+    for key, _ in fams:
+        boxes = [ax.get_position() for ax in all_axes[key]]
+        y_c = 0.5 * (min(b.y0 for b in boxes) + max(b.y1 for b in boxes))
+        sil_rec[key] = _draw_silhouette(fig, CHI[key], y_c)
+        sil_rec[key]['member'] = SIL_MEMBER[key]
+        sil_rec[key]['y_centre_fig'] = round(float(y_c), 4)
 
     # VERIFICATION: Print actual xlim values per block (in the new tau units)
     print('\nVERIFICATION: Actual x-limits per block after rendering (tau units):')
@@ -313,8 +363,18 @@ def fig_train_val_split(record):
 
     record['train_val_split.png'] = dict(
         built='2026-08-13, pp_desc_figs.fig_train_val_split (REDESIGNED)',
-        purpose='U(tau) curves per member, one axis each, grouped by geometry',
+        purpose='U(t) curves per member, one axis each, grouped by geometry',
         per_member=rows_rec,
+        geometry_silhouettes=(
+            'Sanaa 2026-08-13: per-member forcing names and geometry names '
+            'REMOVED from the canvas; each block is identified by a filled '
+            'silhouette of its own coarse chi_obs > 0.5, cropped tight to '
+            'the body, drawn to the LEFT of the block and vertically centred '
+            'on it. True aspect per body (dx == dy, square domain, so the '
+            'pixel bbox aspect IS the physical aspect); each fitted inside a '
+            'common %.2f x %.2f inch slot, never stretched. No axes, no '
+            'frame, no text.' % (SIL_W_IN, SIL_H_IN)),
+        silhouettes=sil_rec,
         D_chi={k: float(v) for k, v in D_chi.items()})
 
     print('[B] train_val_split.png rebuilt with per-member axes')
