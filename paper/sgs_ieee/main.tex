@@ -856,6 +856,35 @@ out-of-distribution changes in geometry, inlet speed, or inlet forcing law.}
 \label{fig:geometries}
 \end{figure*}
 
+The individual ensemble members are shown in Fig.~\ref{fig:casesetup}, which
+places each in-distribution case beside the out-of-distribution case that
+shifts it, and the three evaluation axes are summarized in
+Fig.~\ref{fig:protocol}: every closure is trained on one set of conditions
+and evaluated on cases that differ from it in geometry, in Reynolds-number
+regime, or in the temporal structure of the inlet forcing.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{case_setup.png}
+\caption{The ensemble members. Each cell shows one case's obstacle and
+instantaneous filtered vorticity together with its inlet history through
+$\Rey(t)$; the upper row is in distribution and the lower row is the
+out-of-distribution counterpart along one axis at a time. Reynolds numbers
+follow Eq.~\eqref{eq:reynolds} with each geometry's own $\ellref$
+(Table~\ref{tab:dimensions}).}
+\label{fig:casesetup}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{generalisation_protocol.png}
+\caption{Generalization protocol. Rows are the three distribution shifts
+evaluated -- obstacle geometry, Reynolds-number regime, and inlet forcing
+law -- and columns are the training and evaluation conditions, so that each
+entry states which cases a closure saw and which it is tested on.}
+\label{fig:protocol}
+\end{figure}
+
 % =============================================================================
 \section{Closure Model and Training}
 \label{sec:training}
@@ -863,9 +892,10 @@ out-of-distribution changes in geometry, inlet speed, or inlet forcing law.}
 
 \subsection{Inputs and Normalization}
 
-The closure operates on filtered fields represented on the LES grid. The flow
-inputs are nondimensionalized using the instantaneous inlet velocity and the
-characteristic obstacle length $\Dchi$ of each configuration,
+The closure operates on filtered fields represented on the LES grid. All
+inputs and targets are nondimensionalized by the area-equivalent obstacle
+diameter $\Dchi$, measured from each member's mask. The flow inputs are
+nondimensionalized using the instantaneous inlet velocity and $\Dchi$,
 \begin{equation}
 \label{eq:inputs}
 \begin{aligned}
@@ -1025,6 +1055,8 @@ standardization,
 \sigma_{\rm loc}(\mathbf x)\,
 \frac{U(t)^2}{\Dchi^2}.
 \end{equation*}
+The full architecture and training configuration are collected in
+Table~\ref{tab:arch}.
 This construction retains the spatial expressiveness of the convolutional
 model while assigning the GP component to the remaining structured error.
 
@@ -1133,8 +1165,89 @@ $\sigma_{\rm loc}$ is computed once from the training split and then frozen.
 The Gaussian-process component is trained on the residual defined in
 Eq.~\eqref{eq:gp_residual} using the same train and validation partitions.
 
-% Draft stops here. Results, a-priori and a-posteriori evaluation,
-% uncertainty analysis, and cross-geometry evaluation follow.
+% =============================================================================
+\section{Results}
+\label{sec:results}
+% =============================================================================
+
+\subsection{A Priori Evaluation}
+
+The closure is first evaluated a priori: the network is given filtered DNS
+fields and predicts the closure forcing pointwise, so the prediction
+$\widehat\Pi$ is compared with the reference $\Pi$ of
+Eq.~\eqref{eq:pi} on the same frames, with no rollout in between.
+Fig.~\ref{fig:aprioritrio} shows this comparison for one in-distribution
+case and two cases whose obstacle is absent from the training set. The
+in-distribution circular island reaches a pointwise correlation of $0.98$.
+On the square prism, which introduces sharp corners and is driven by the
+swept inlet at the same time, the correlation is $0.92$; on the shortened
+and thickened cape it is $0.93$. The scatter widens on the
+out-of-distribution bodies but stays centered on the identity line, so the
+degradation is in the variance of the prediction rather than in its
+calibration.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{apriori_corr_trio.png}
+\caption{A priori prediction of the closure forcing. Predicted
+$\widehat\Pi$ against reference $\Pi$, pointwise over the held-out frames
+of each case, with the identity line drawn and the pointwise correlation
+$\rho$ in each panel. The case is named under its panel: the circular
+island is in distribution, the square prism and the short cape are
+out-of-distribution geometries.}
+\label{fig:aprioritrio}
+\end{figure*}
+
+\subsection{A Posteriori Evaluation}
+
+A priori accuracy does not guarantee a usable closure, because the LES
+integrates its own error. The closure is therefore also run inside the
+coarse solver and compared, over the full rollout, with LES-NM and
+LES-SMAG against the filtered DNS. The three figures that follow take one
+out-of-distribution case each and one class of quantity each: resolved
+second-order statistics, integral body forces, and trajectory correlation.
+
+Fig.~\ref{fig:sqstress} shows the resolved Reynolds stresses in the wake of
+the square prism, the geometry with sharp corners and a swept inlet.
+Fig.~\ref{fig:capecdcl} shows the drag and lift coefficients of the short
+cape against the DNS traces, and Fig.~\ref{fig:subcorr} shows the
+correlation between the LES vorticity field and the filtered DNS field as a
+function of time for the submarine at the shifted Reynolds number. Together
+they cover the three distribution shifts of Fig.~\ref{fig:protocol}:
+geometry, forcing law, and Reynolds-number regime.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{res_square_stresses.png}
+\caption{Resolved Reynolds stresses in the wake of the square prism under
+the swept inlet, at the three wake stations, against the filtered DNS.
+Rows are $\langle \bar u'\bar u'\rangle/U^{2}$,
+$\langle \bar v'\bar v'\rangle/U^{2}$ and
+$\langle \bar u'\bar v'\rangle/U^{2}$; the cross-stream coordinate is
+normalized by $\Dchi$.}
+\label{fig:sqstress}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{res_cape_cdcl.png}
+\caption{Drag and lift coefficients of the short cape over the rollout,
+against the DNS traces. Time is in shedding periods measured from the start
+of the evaluation window.}
+\label{fig:capecdcl}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{res_sub6000_correlation.png}
+\caption{Correlation between the LES vorticity field and the filtered DNS
+field against time, for the submarine at the shifted Reynolds number. The
+marked point at $t_0$ is the shared initial condition, at which the
+correlation is one by construction, and the dashed level is $e^{-1}$.}
+\label{fig:subcorr}
+\end{figure}
+
+% Draft continues: uncertainty analysis and cross-geometry evaluation.
 
 \section*{Acknowledgment}
 % TODO(Sanaa): funding + acknowledgments
