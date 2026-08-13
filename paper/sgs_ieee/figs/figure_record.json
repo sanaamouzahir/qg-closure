@@ -105,11 +105,11 @@
  },
  "geometries_overview": {
   "inputs": [
-   "C:/Users/mouza/Downloads/ieee_oceans26/FpC/INDcase_OOD_case_setup.png",
-   "C:/Users/mouza/Downloads/ieee_oceans26/FpCape/INDcase_OOD_case_setup.png",
-   "C:/Users/mouza/Downloads/ieee_oceans26/FpSubmarine/INDcase_OOD_case_setup.png"
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\pp_overview_geometry.py",
+   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\ov\\data",
+   "superseded source of the previous byte copies: C:/Users/mouza/Downloads/ieee_oceans26/{FpC,FpCape,FpSubmarine}/INDcase_OOD_case_setup.png"
   ],
-  "computed": "geom_fpc.png / geom_cape.png / geom_sub.png = byte copies of the approved overview panels (md5 44d58335... / 64c26f8e... / 5b117fd3...). COPIED UNCHANGED (md5-verified) from the approved delivery, relocated by Sanaa into C:/Users/mouza/Downloads/ieee_oceans26/<geometry>/INDcase_OOD_case_setup.png (the 2026-08-10 qg_dns_overview folder was a prior location of the same approved pp_overview_geometry.py output). No regeneration performed.",
+  "computed": "geom_fpc.png / geom_cape.png / geom_sub.png = pp_overview_geometry.py output, REGENERATED 2026-08-13 from the same staged frames as the approved delivery (ov/data, verified: identical t / phase / U per panel, and the Re panels, contours and time stamps of the regenerated figures match the previously shipped copies to max channel deviation 2/255). Until now these files were byte copies of the 2026-08-10 approved delivery (md5 44d58335... / 64c26f8e... / 5b117fd3...), relocated by Sanaa into C:/Users/mouza/Downloads/ieee_oceans26/<geometry>/INDcase_OOD_case_setup.png. Those copies predated two rulings and carried both defects: (i) COLOUR MAP -- they were rendered with seismic (colourbar ends measured on the shipped png: (151,0,0)/(0,0,107)), while omega D/U is a signed FLOW FIELD and takes the mirror-symmetric 257-level bwr (Sanaa 2026-08-12b; seismic is reserved for ERROR maps); the repo producer has emitted bwr since that ruling, so the shipped copies were simply stale. (ii) RASTER ALIASING -- each field panel draws 2048 fine cells into 639-644 saved pixels (decimation 3.20:1 / 3.18:1, MEASURED per panel from its own window extent after the layout is fixed) with no anti-alias prefilter, so the grid-Nyquist oscillation aliased into the radial spokes and speckle that filled the free stream of every panel. Both are closed by this regeneration: the producer now applies the project's existing prefilter rule, sigma = 1.7 x decimation / 2 fine cells = 2.72 (FPC, sub) / 2.70 (cape), the SAME rule and margin as pp_sgs_ieee_figs._prefilter_sigma uses for case_setup.png and dns_fdns_smearing.png (L009). The prefilter is DISPLAY-ONLY (L013): the reported saturating fractions are measured on the RAW field and are unchanged to every printed digit (FPC 0.965/0.922/1.134/0.903 %, cape 0.849/0.918/0.636/0.613 %, sub 0.762/0.705/0.739/0.727 %). Per-panel decimation and sigma are written to panel_audit.json.",
   "fallback": null
  },
  "mask_sdf_channels.png": {
@@ -119,8 +119,20 @@
   ],
   "annotations": {
    "FPC-const": {
-    "sponge_top_y": 23.954643983622173,
-    "sponge_right_x": 24.64186737659494,
+    "sponge_bands_configured": {
+     "x_left": 0.05,
+     "x_right": 0.975,
+     "y_seam": 0.95,
+     "seam_width": 0.025,
+     "manifest_checked": true,
+     "gate_cells": {
+      "x_left": 0.2,
+      "x_right": 0.6,
+      "y_seam": 0.2
+     }
+    },
+    "sponge_top_y_measured": 23.954643983622173,
+    "sponge_right_x_measured": 24.64186737659494,
     "chi_bbox": [
      11.977321991811086,
      13.25359400733194,
@@ -135,8 +147,19 @@
     "source": "DATASET_MANIFEST physics + sponge blocks"
    },
    "FPCape-const": {
-    "sponge_top_y": 20.7148765596077,
-    "sponge_right_x": 23.169245820224724,
+    "sponge_bands_configured": {
+     "x_left": 0.05,
+     "x_right": 0.9,
+     "y_seam": 0.8,
+     "seam_width": 0.1,
+     "gate_cells": {
+      "x_left": 0.2,
+      "x_right": 0.6,
+      "y_seam": 1.2
+     }
+    },
+    "sponge_top_y_measured": 20.7148765596077,
+    "sponge_right_x_measured": 23.169245820224724,
     "chi_bbox": [
      3.730641276137879,
      6.4795348480289485,
@@ -150,8 +173,19 @@
     "source": "DNS_FR_params mask block + measured chi>0.5 bbox"
    },
    "FPSub-sail_3900": {
-    "sponge_top_y": 20.7148765596077,
-    "sponge_right_x": 23.169245820224724,
+    "sponge_bands_configured": {
+     "x_left": 0.05,
+     "x_right": 0.9,
+     "y_seam": 0.8,
+     "seam_width": 0.1,
+     "gate_cells": {
+      "x_left": 0.2,
+      "x_right": 0.6,
+      "y_seam": 1.2
+     }
+    },
+    "sponge_top_y_measured": 20.7148765596077,
+    "sponge_right_x_measured": 23.169245820224724,
     "chi_bbox": [
      2.552544031041707,
      13.155419236907258,
@@ -198,7 +232,17 @@
    }
   },
   "annotation_note": "DIMENSIONED 2026-08-12 per Sanaa, in the Suresh Babu/Sadam/Lermusiaux 2025 (arXiv 2508.06678) schematic idiom fetched and audited: red double-headed dimension arrows with symbol labels (solid = config/manifest values, L002; dotted = extents measured on the stored product chi>0.5 bbox, stated as such), blue inlet arrow column + \"Inlet\", yellow sponge overlay = MEASURED chi_sponge>1e-2 support with strip fractions labeled. Row 2 (sdf*) untouched. Values: FPC D/x_c/y_c from the member DATASET_MANIFEST physics block; cape/sub from their DNS_FR_params mask blocks (no DATASET_MANIFEST exists for those members) + measured bboxes; per-member numbers in the annotations dict.",
-  "computed": "RESTYLED 2026-08-11 per Sanaa: chi_obs_bar row now BLACK obstacle on WHITE (cmap gray_r, 1=black, colorbar [0,1]) with the 0.5 contour in black; sdf* row unchanged in structure (seismic, [-1,1]); interpolation=gaussian on both rows (standing convention). chi from the bounded mseas re-pull of the stored product chi_obs_bar (the former local chi_obs_coarse.npz was deleted with its delivery folder); sdf* recomputed by the identical dataset code path (dataset_piff.signed_distance, EDT on chi>0.5, dx=L/256; sdf*=clip(sdf,+-2D)/2D, sdf_clip_D=2.0; D from chi, checked vs registry <0.1%%): FPC-const D=1.248409, FPCape-const D=2.647116, FPSub-sail_3900 D=3.919739. Cape column rows [2,250] (CONVENTIONS 15 crop). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white).",
+  "sponge_annotation": {
+   "states": "the CONFIGURED bands, all three, on all three panels",
+   "source": "each member's own config.yaml / DNS_FR_params.yaml sponge block: the -lrs BC passes x_left, x_right = 1 - seam_width and seam_width, and the seam band is 2*seam_width wide, so the seam edge is 1 - 2*seam_width. seam_width = 0.025 on the FPC family (FPC / FPSq / telS-A), 0.100 on cape and submarine; x_left = 0.05 on every member (a shared constant, not derived from seam_width -- which is why all three stored left-strip profiles are identical cell for cell). FPC is additionally cross-checked against the DATASET_MANIFEST x_strip_frac / y_strip_frac.",
+   "bands": {
+    "FPC family": "x <= 0.050 Lx, x >= 0.975 Lx, y >= 0.950 Ly",
+    "cape + submarine": "x <= 0.050 Lx, x >= 0.900 Lx, y >= 0.800 Ly"
+   },
+   "gate": "_sponge_bands asserts every configured edge against the member's own stored chi_sponge: scanning outward from mid-domain, the first cell above 1e-4 must land within 1.5 cells of the configured edge. Measured deviations: FPC 0.2/0.6/0.2, cape and hull 0.2/0.6/1.2 cells.",
+   "supersedes": "the cape and submarine panels previously printed y >= 0.824 L_y, which was the MEASURED chi_sponge > 1e-2 crossing (row 211/256), not a band edge -- the cubic seam tent returns to zero at y = L_y, so on a 0.1-wide band the 1e-2 crossing sits ~6 coarse cells inside the true edge. FPC read the manifest instead, so the three panels stated two different quantities. The text also listed one or two of the three bands the yellow overlay has always drawn."
+  },
+  "computed": "RESTYLED 2026-08-11 per Sanaa: chi_obs_bar row now BLACK obstacle on WHITE (cmap gray_r, 1=black, colorbar [0,1]) with the 0.5 contour in black; sdf* row unchanged in structure (seismic, [-1,1]); interpolation=gaussian on both rows (standing convention). chi from the bounded mseas re-pull of the stored product chi_obs_bar (the former local chi_obs_coarse.npz was deleted with its delivery folder); sdf* recomputed by the identical dataset code path (dataset_piff.signed_distance, EDT on chi>0.5, dx=L/256; sdf*=clip(sdf,+-2D)/2D, sdf_clip_D=2.0; D from chi, checked vs registry <0.1%%): FPC-const D=1.248409, FPCape-const D=2.647116, FPSub-sail_3900 D=3.919739. Cape column rows [2,250] (CONVENTIONS 15 crop). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-12 second pass: sponge overlay extended to the domain top (see sponge_overlay); sdf row label de-starred; sdf/seismic through the 257-level LUT (0 = exact white). | 2026-08-13 (Sanaa): sponge annotation now states the CONFIGURED bands and lists all three of them on every panel (see sponge_annotation). The measured 1e-2 crossings keep their two legitimate jobs -- drawing the overlay and anchoring the text block -- and are recorded per member as sponge_top_y_measured / sponge_right_x_measured.",
   "fallback": "sdf* is a local recomputation via the identical code path -- the stored SDF_s8_specg_jac32_dl15.npy lives on ORCD only."
  },
  "filter_transfer.png": {

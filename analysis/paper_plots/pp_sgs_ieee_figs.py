@@ -523,6 +523,89 @@ def _sponge_overlay(ax, csp, ext, ysl, Nc, dxg):
     return rec
 
 
+# --------------------------------------------------------------------------- #
+# CONFIGURED sponge geometry (Sanaa 2026-08-13)
+# --------------------------------------------------------------------------- #
+# The annotation states what the RUN WAS CONFIGURED WITH, never where the
+# smoothed coarse field happens to cross a display threshold.  Before this
+# ruling the cape and submarine panels printed y >= 0.824 L_y, which was
+# `np.where((csp > 1e-2).mean(1) > 0.9)[0].min()` -- row 211/256.  That is
+# not a band edge: the seam absorber is a cubic tent that peaks at
+# y = 1 - seam_width and returns to exactly zero at the seam y = L_y, so on
+# a 0.1-wide band the 1e-2 crossing sits ~6 coarse cells inside the true
+# edge.  The FPC panel never used that path -- it read the manifest -- so
+# the three panels were stating two different quantities.
+#
+# SOURCE: each member's own config.yaml / DNS_FR_params.yaml sponge block.
+# The -lrs BC passes x_left, x_right = 1 - seam_width, and seam_width
+# (ml_closure/nr_ood_launch.py), and the seam band is 2*seam_width wide,
+# hence y >= 1 - 2*seam_width.  x_left is a shared constant, not derived
+# from seam_width: it is the same 0.05 on every member, which is why the
+# three stored left-strip profiles are identical cell for cell.
+SPONGE_X_LEFT = 0.05
+SPONGE_SEAM_W = {'FPC-const': 0.025, 'FPCape-const': 0.100,
+                 'FPSub-sail_3900': 0.100}
+
+
+def _sponge_bands(mem, csp, man=None):
+    """The member's three configured sponge bands, GATED against its own
+    stored chi_sponge.
+
+    The gate is what makes these numbers reportable rather than trusted:
+    each configured edge must coincide with the cell where the stored
+    profile leaves zero.  Scanning outward from mid-domain, the first cell
+    carrying more than 1e-4 must land within 1.5 cells of the configured
+    edge -- tight enough that a wrong seam_width (0.025 vs 0.1 is 19 cells
+    apart) cannot pass, loose enough to absorb the half-cell offset between
+    a cell-centred grid and a continuous band edge.  Measured deviations at
+    the time of writing: 0.2 / 0.6 / 0.2 cells on FPC and 0.2 / 0.6 / 1.2
+    on cape and hull.
+    """
+    w = SPONGE_SEAM_W[mem]
+    b = dict(x_left=SPONGE_X_LEFT, x_right=1.0 - w, y_seam=1.0 - 2.0 * w,
+             seam_width=w)
+    if man is not None:            # only FPC-const ships a manifest here
+        assert abs(float(man['sponge']['x_strip_frac'][0])
+                   - b['x_right']) < 1e-9, (mem, man['sponge'])
+        assert abs(float(man['sponge']['y_strip_frac'][0])
+                   - b['y_seam']) < 1e-9, (mem, man['sponge'])
+        b['manifest_checked'] = True
+    N = csp.shape[0]
+    row, col = csp[N // 2], csp[:, N // 2]
+    edges = (('x_left', b['x_left'],
+              float(np.where(row[:N // 2] > 1e-4)[0].max())),
+             ('x_right', b['x_right'],
+              float(np.where(row[N // 2:] > 1e-4)[0].min() + N // 2)),
+             ('y_seam', b['y_seam'],
+              float(np.where(col[N // 2:] > 1e-4)[0].min() + N // 2)))
+    b['gate_cells'] = {}
+    for name, frac, first in edges:
+        dev = abs(first - frac * N)
+        assert dev <= 1.5, (
+            '%s %s: configured %.3f = cell %.1f but the stored chi_sponge '
+            'leaves zero at cell %.0f (%.1f cells away)'
+            % (mem, name, frac, frac * N, first, dev))
+        b['gate_cells'][name] = round(dev, 2)
+    return b
+
+
+def _sponge_text(ax, x, y, bands, ha):
+    """The sponge annotation: all THREE bands every member has.
+
+    The yellow overlay always drew three -- left inlet strip, right outflow
+    strip, y-seam band -- while the text listed one or two of them, so the
+    drawing and its label disagreed.  Wording style is the one already in
+    use: inequalities in fractions of L_x / L_y.
+    """
+    ax.text(x, y, 'sponge:', fontsize=5.2, ha=ha, va='top', color='k')
+    ax.text(x, y - 1.2,
+            r'$x{\leq}%.3f\,L_x,\ x{\geq}%.3f\,L_x$'
+            % (bands['x_left'], bands['x_right']),
+            fontsize=5.2, ha=ha, va='top')
+    ax.text(x, y - 2.4, r'$y{\geq}%.3f\,L_y$' % bands['y_seam'],
+            fontsize=5.2, ha=ha, va='top')
+
+
 def fig_mask_sdf(record):
     PZ = np.load(PULL)
     MAN = json.load(open(PULL_SIDE))['FPC-const_manifest']
@@ -577,7 +660,14 @@ def fig_mask_sdf(record):
         colfrac = (csp > 1e-2).mean(0)
         right = np.where(colfrac > 0.9)[0]
         x_sp = float(right[right > Nc // 2].min()) * dxg
-        ann = dict(sponge_top_y=y_sp, sponge_right_x=x_sp,
+        # y_sp / x_sp are the MEASURED 1e-2 crossings.  They keep their two
+        # old jobs -- the overlay and where the text block is anchored --
+        # and lose the one they should never have had: being printed as if
+        # they were the band edges.
+        bands = _sponge_bands(mem, csp,
+                              MAN if mem == 'FPC-const' else None)
+        ann = dict(sponge_bands_configured=bands,
+                   sponge_top_y_measured=y_sp, sponge_right_x_measured=x_sp,
                    chi_bbox=[bx0, bx1, by0, by1])
         if mem == 'FPC-const':
             xc, yc = float(MAN['physics']['x_c']), float(MAN['physics']['y_c'])
@@ -595,11 +685,7 @@ def fig_mask_sdf(record):
                  r'$y_c{=}L_y/2$', off=(1.05, -2.2), va='center')
             _dim(ax, (0, 1.3), (L, 1.3), r'$L_x{=}L_y{=}8\pi$',
                  off=(-3.4, 1.15))
-            ax.text(11.5, y_sp - 0.5, 'sponge:', fontsize=5.2, ha='center',
-                    va='top', color='k')
-            ax.text(11.5, y_sp - 1.7,
-                    r'$y{\geq}%.3f\,L_y,\ x{\geq}%.3f\,L_x$' % (syf0, sxf0),
-                    fontsize=5.2, ha='center', va='top')
+            _sponge_text(ax, 11.5, y_sp - 0.5, bands, 'center')
             ann.update(D=Dm, x_c=xc, y_c=yc, x_strip_frac=sxf0,
                        y_strip_frac=syf0, source='DATASET_MANIFEST '
                        'physics + sponge blocks')
@@ -613,11 +699,7 @@ def fig_mask_sdf(record):
             _dim(ax, (bx0, 5.0), (bx1, 5.0),
                  r'$%.2f$' % (bx1 - bx0), off=(0, 1.05), ls=':')
             _dim(ax, (13.4, y_sp), (13.4, ext[3]), '', ls=':')
-            ax.text(13.0, y_sp - 0.5, 'sponge', fontsize=5.2, ha='right',
-                    va='top')
-            ax.text(13.0, y_sp - 1.7,
-                    r'$y{\geq}%.3f\,L_y$' % (y_sp / L), fontsize=5.2,
-                    ha='right', va='top')
+            _sponge_text(ax, 13.0, y_sp - 0.5, bands, 'right')
             ann.update(x_c=xc_f * L, l_y=4.0, l_x=1.0,
                        base_width_measured=bx1 - bx0,
                        source='DNS_FR_params mask block + measured chi>0.5 '
@@ -632,11 +714,7 @@ def fig_mask_sdf(record):
             _dim(ax, (0, 15.1), (bx0, 15.1),
                  r'$x_{nose}{=}0.1\,L_x$', off=(3.3, 1.0), ls=':')
             _dim(ax, (17.6, y_sp), (17.6, L), '', ls=':')
-            ax.text(17.2, y_sp - 0.5, 'sponge', fontsize=5.2, ha='right',
-                    va='top')
-            ax.text(17.2, y_sp - 1.7,
-                    r'$y{\geq}%.3f\,L_y$' % (y_sp / L), fontsize=5.2,
-                    ha='right', va='top')
+            _sponge_text(ax, 17.2, y_sp - 0.5, bands, 'right')
             ann.update(x_nose=0.1 * L, y_c=0.5 * L,
                        hull_len_measured=bx1 - bx0,
                        hull_height_config=1.2566,
@@ -673,11 +751,50 @@ def fig_mask_sdf(record):
                               'short), read 2026-08-12'),
             per_member=sponge_rec),
         annotation_note=prev.get('annotation_note', ''),
+        sponge_annotation=dict(
+            states='the CONFIGURED bands, all three, on all three panels',
+            source=('each member\'s own config.yaml / DNS_FR_params.yaml '
+                    'sponge block: the -lrs BC passes x_left, '
+                    'x_right = 1 - seam_width and seam_width, and the seam '
+                    'band is 2*seam_width wide, so the seam edge is '
+                    '1 - 2*seam_width. seam_width = 0.025 on the FPC family '
+                    '(FPC / FPSq / telS-A), 0.100 on cape and submarine; '
+                    'x_left = 0.05 on every member (a shared constant, not '
+                    'derived from seam_width -- which is why all three '
+                    'stored left-strip profiles are identical cell for '
+                    'cell). FPC is additionally cross-checked against the '
+                    'DATASET_MANIFEST x_strip_frac / y_strip_frac.'),
+            bands={'FPC family': 'x <= 0.050 Lx, x >= 0.975 Lx, '
+                                 'y >= 0.950 Ly',
+                   'cape + submarine': 'x <= 0.050 Lx, x >= 0.900 Lx, '
+                                       'y >= 0.800 Ly'},
+            gate=('_sponge_bands asserts every configured edge against the '
+                  'member\'s own stored chi_sponge: scanning outward from '
+                  'mid-domain, the first cell above 1e-4 must land within '
+                  '1.5 cells of the configured edge. Measured deviations: '
+                  'FPC 0.2/0.6/0.2, cape and hull 0.2/0.6/1.2 cells.'),
+            supersedes=('the cape and submarine panels previously printed '
+                        'y >= 0.824 L_y, which was the MEASURED '
+                        'chi_sponge > 1e-2 crossing (row 211/256), not a '
+                        'band edge -- the cubic seam tent returns to zero '
+                        'at y = L_y, so on a 0.1-wide band the 1e-2 '
+                        'crossing sits ~6 coarse cells inside the true '
+                        'edge. FPC read the manifest instead, so the three '
+                        'panels stated two different quantities. The text '
+                        'also listed one or two of the three bands the '
+                        'yellow overlay has always drawn.')),
         computed=(str(prev.get('computed', '')) +
                   ' | 2026-08-12 second pass: sponge overlay extended to '
                   'the domain top (see sponge_overlay); sdf row label '
                   'de-starred; sdf/seismic through the 257-level LUT '
-                  '(0 = exact white).'),
+                  '(0 = exact white).'
+                  ' | 2026-08-13 (Sanaa): sponge annotation now states the '
+                  'CONFIGURED bands and lists all three of them on every '
+                  'panel (see sponge_annotation). The measured 1e-2 '
+                  'crossings keep their two legitimate jobs -- drawing the '
+                  'overlay and anchoring the text block -- and are recorded '
+                  'per member as sponge_top_y_measured / '
+                  'sponge_right_x_measured.'),
         fallback=prev.get('fallback'))
     print('[2] mask_sdf_channels.png')
 
