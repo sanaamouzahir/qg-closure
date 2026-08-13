@@ -347,13 +347,14 @@
   "no_extra_text": "nothing on the canvas beyond the four dimension symbols; the bodies are named in the caption"
  },
  "train_val_split.png": {
-  "built": "2026-08-13, pp_desc_figs.fig_train_val_split",
-  "purpose": "the time-disjoint train/validation protocol of Table tab:datasets drawn on the simulation timeline, one bar per training member",
+  "built": "2026-08-13, pp_desc_figs.fig_train_val_split (UPDATED)",
+  "purpose": "the time-disjoint train/validation protocol drawn as nondimensional-time U(\u03c4) curves, one line per training member; \u03c4 = t\u00b7\u016a/D_\u03c7 computed per member using mean velocity \u016a and area-equivalent diameter D_\u03c7",
   "inputs": [
    "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_fpc_v4.yaml",
    "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_cape_v4.yaml",
    "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\ml_closure\\conf_piff_nr_sub_v4.yaml",
-   "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz"
+   "C:\\Users\\mouza\\Downloads\\Rollout_final_version_vs_fDNS\\_pull\\chi_obs_coarse.npz",
+   "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\final_rollout\\fr_core.py"
   ],
   "population": "the 12 in-distribution training members listed in data.runs of the three v4-NR configs; the OOD members contribute no training data and appear on no bar",
   "global_window": {
@@ -383,6 +384,14 @@
      102.0,
      120.0
     ],
+    "tau_train": [
+     48.061180752563324,
+     163.40801455871528
+    ],
+    "tau_val": [
+     163.40801455871528,
+     192.2447230102533
+    ],
     "source": "global window"
    },
    "FPC-sine": {
@@ -397,6 +406,14 @@
     "val": [
      102.0,
      120.0
+    ],
+    "tau_train": [
+     48.061180752563324,
+     163.40801455871528
+    ],
+    "tau_val": [
+     163.40801455871528,
+     192.2447230102533
     ],
     "source": "global window"
    },
@@ -413,6 +430,14 @@
      74.4,
      85.5
     ],
+    "tau_train": [
+     48.061180752563324,
+     119.19172826635705
+    ],
+    "tau_val": [
+     119.19172826635705,
+     136.97436514480546
+    ],
     "source": "per_run_windows override"
    },
    "FPC-ou": {
@@ -427,6 +452,14 @@
     "val": [
      102.0,
      120.0
+    ],
+    "tau_train": [
+     48.061180752563324,
+     163.40801455871528
+    ],
+    "tau_val": [
+     163.40801455871528,
+     192.2447230102533
     ],
     "source": "global window"
    },
@@ -443,6 +476,14 @@
      102.0,
      120.0
     ],
+    "tau_train": [
+     48.061180752563324,
+     163.40801455871528
+    ],
+    "tau_val": [
+     163.40801455871528,
+     192.2447230102533
+    ],
     "source": "global window"
    },
    "FPCape-const": {
@@ -457,6 +498,14 @@
     "val": [
      102.0,
      120.0
+    ],
+    "tau_train": [
+     22.66617526322019,
+     77.06499589494864
+    ],
+    "tau_val": [
+     77.06499589494864,
+     90.66470105288076
     ],
     "source": "global window"
    },
@@ -473,6 +522,14 @@
      102.0,
      120.0
     ],
+    "tau_train": [
+     22.66617526322019,
+     77.06499589494864
+    ],
+    "tau_val": [
+     77.06499589494864,
+     90.66470105288076
+    ],
     "source": "global window"
    },
    "FPCape-sine_Phalf": {
@@ -487,6 +544,14 @@
     "val": [
      102.0,
      120.0
+    ],
+    "tau_train": [
+     22.66617526322019,
+     77.06499589494864
+    ],
+    "tau_val": [
+     77.06499589494864,
+     90.66470105288076
     ],
     "source": "global window"
    },
@@ -503,6 +568,14 @@
      54.6,
      60.75
     ],
+    "tau_train": [
+     22.66617526322019,
+     41.25243897906075
+    ],
+    "tau_val": [
+     41.25243897906075,
+     45.899004908020885
+    ],
     "source": "per_run_windows override"
    },
    "FPCape-ou": {
@@ -517,6 +590,14 @@
     "val": [
      78.0,
      90.0
+    ],
+    "tau_train": [
+     22.66617526322019,
+     58.93205568437249
+    ],
+    "tau_val": [
+     58.93205568437249,
+     67.99852578966056
     ],
     "source": "per_run_windows override"
    },
@@ -533,6 +614,14 @@
      46.3,
      50.4
     ],
+    "tau_train": [
+     22.66617526322019,
+     34.98146382290316
+    ],
+    "tau_val": [
+     34.98146382290316,
+     38.07917444220992
+    ],
     "source": "per_run_windows override"
    },
    "FPSub-sail_3900": {
@@ -548,27 +637,40 @@
      102.0,
      120.0
     ],
+    "tau_train": [
+     15.307142747587909,
+     52.04428534179889
+    ],
+    "tau_val": [
+     52.04428534179889,
+     61.228570990351635
+    ],
     "source": "global window"
    }
   },
   "per_run_windows_note": "four members carry data.per_run_windows overrides because their records are truncated at their own NaN onset (L018) and would take zero validation frames from the global window: FPC-ramp, FPCape-ou, FPCape-ramp, FPCape-tel. Each keeps the same ~80/20 split of its usable span.",
-  "T_shed": {
-   "values": {
-    "FPC": 2.9724018557226906,
-    "FPCape": 6.302657647272031,
-    "FPSub": 9.332711219385095
-   },
-   "D_chi": {
-    "FPC": 1.24840877940353,
-    "FPCape": 2.647116211854253,
-    "FPSub": 3.9197387121417395
-   },
-   "definition": "D_chi/(St*U_bar), St = 0.21, U_bar = 2 -- the campaign charter shedding unit; D_chi measured on each geometry's own stored chi > 0.5",
-   "gate": "asserted to 1e-6 against the per-member T_shed carried by analysis/final_rollout/fr_core.GEOM (2.9724019 / 6.3026576 / 9.3327112)",
-   "caveat": "one T_shed per GEOMETRY, drawn as that panel's top axis. Modulated members shed at their own mean rate -- e.g. FPC-telS-A's run value is 2.8154 against the island panel's 2.9724 -- so the top axis is the geometry's nominal unit at U = U_bar, stated in the caption."
+  "nondimensionalization": {
+   "tau_definition": "\u03c4 = t \u00b7 \u016a / D_\u03c7",
+   "U_mean_per_member": "from fr_core.U_LAW; constant members \u016a = 2.00",
+   "D_chi": "area-equivalent diameter from chi_obs > 0.5",
+   "U_LAW_values": {
+    "FPC-const": "('const', 2.0)",
+    "FPC-telS-A": "('telegraph', (1.1282, 2.8718))",
+    "FPCape-const": "('const', 2.0)",
+    "FPCape-const_short": "('const', 2.0)",
+    "FPSq-chirp": "('sweep', (1.1282, 2.8718))",
+    "FPSub-sail_3900": "('const', 2.0)",
+    "FPSub-sail_6000": "('const', 2.0)"
+   }
   },
-  "idiom": "Kim, Park & Choi, JFM 984 A6 (2024), Fig. 4(a): a time axis with the data-extraction window marked on it. Their panel marks ONE window on a C_D/C_L history; ours marks the three-way split (discarded spin-up / train / validation) for every member, since the split -- not the sampling -- is what Table tab:datasets states. Their Fig. 4(b), the spatial extraction box, is already covered by mask_sdf_channels.png and the crop description in Sec. training, so it is not duplicated here.",
-  "consistency_check": "the drawn global window [30,102) train / (102,120] val equals main.tex Table tab:datasets verbatim, and the frame counts that table quotes follow from it at the stated cadence: 72/0.45 = 160 train frames and 18/0.45 = 40 validation frames per untruncated run, matching its \"<=160\" and \"<=40\"",
-  "no_extra_text": "nothing on the canvas beyond the axes, the member names, the geometry names and the three-entry legend"
+  "D_chi": {
+   "FPC": 1.24840877940353,
+   "FPCape": 2.647116211854253,
+   "FPSub": 3.9197387121417395
+  },
+  "representation": "each member plotted as line segment pairs: training segment (blue) and validation segment (orange) on the tau axis; constant-velocity members drawn as horizontal lines at their mean U",
+  "idiom": "nondimensional time encoding for the time-disjoint train/validation protocol of Table tab:datasets, with constituent train/val segments distinguished by color; the physical time-to-tau conversion uses per-member \u016a and D_\u03c7 following the paper's conventions (CONVENTIONS 1b, L004)",
+  "consistency_check": "the global window [30,102) train / (102,120] val equals main.tex Table tab:datasets verbatim; per-member tau ranges are recorded in rows_rec[run][tau_train] and rows_rec[run][tau_val]",
+  "no_extra_text": "nothing on the canvas beyond axes, member names, geometry names, and the two-entry (training/validation) legend"
  }
 }

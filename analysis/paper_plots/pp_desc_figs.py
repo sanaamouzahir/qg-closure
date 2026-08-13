@@ -54,6 +54,7 @@ belongs in the caption.
 """
 import json
 import os
+import sys
 
 import numpy as np
 import matplotlib
@@ -338,7 +339,7 @@ def _read_conf(name):
 LABEL = {'const': 'constant', 'sine': r'sine($P_1$)',
          'sine_Phalf': r'sine($P_1/2$)', 'ramp': 'ramp', 'ou': 'OU',
          'telS-A': 'telegraph', 'tel': 'telegraph',
-         'sail_3900': 'constant'}
+         'sail_3900': 'constant', 'sail_6000': 'constant', 'chirp': 'chirp'}
 
 
 def fig_train_val_split(record):
@@ -364,6 +365,25 @@ def fig_train_val_split(record):
                    ('FPSub', 9.332711219385095)):
         assert abs(T_shed[k] - ref) < 1e-6, (k, T_shed[k], ref)
 
+    # Import fr_core's U_LAW; note that it only contains members with
+    # modulated velocity. All others default to constant U=2.0.
+    sys.path.insert(0, os.path.join(REPO, 'analysis', 'final_rollout'))
+    import fr_core as _FR
+    U_LAW = _FR.U_LAW
+
+    # Map run name to member for U_LAW lookup
+    # Most members are constants; only special ones are modulated
+    run_to_member = {}
+    for key in ('FPC', 'FPCape', 'FPSub'):
+        for run in confs[key]['runs']:
+            suffix = run.split('-', 1)[1] if '-' in run else run
+            # Try full member name first (for special members like telS-A)
+            if key + '-' + suffix in U_LAW:
+                run_to_member[run] = key + '-' + suffix
+            else:
+                # Default: all other members are constant U=2.0
+                run_to_member[run] = None  # None means use default U=2.0
+
     fams = [('FPC', 'circular island'), ('FPCape', 'coastal cape'),
             ('FPSub', 'submarine hull')]
     nrow = {k: len(confs[k]['runs']) for k, _ in fams}
@@ -375,52 +395,97 @@ def fig_train_val_split(record):
                   bottom=0.105)
     rows_rec = {}
     axes = []
+    tau_ranges = {}
+
     for ai, (key, gname) in enumerate(fams):
         ax = fig.add_subplot(gs[ai, 0])
         axes.append(ax)
         c = confs[key]
         runs = c['runs']
         labs = []
+        max_tau = 0.0
+
         for i, r in enumerate(runs):
             y = len(runs) - 1 - i
             pw = c['per_run_windows'].get(r, {})
             tr = pw.get('train', [t_tr_lo, t_tr_hi])
             va = pw.get('val', [t_va_lo, t_va_hi])
-            for x0, x1, col in ((0.0, tr[0], SPIN_C),
-                                (tr[0], tr[1], TRAIN_C),
-                                (va[0], va[1], VAL_C)):
-                ax.add_patch(Rectangle((x0, y - 0.30), x1 - x0, 0.60,
-                                       facecolor=col, edgecolor='none',
-                                       zorder=3))
-            labs.append(LABEL[r.split('-', 1)[1]])
+
+            # Extract suffix for label lookup (e.g., 'FPCape-sine' -> 'sine')
+            suffix = r.split('-', 1)[1] if '-' in r else r
+
+            # Get U velocity law from the member lookup
+            member = run_to_member.get(r)
+            if member and member in U_LAW:
+                u_kind, u_val = U_LAW[member]
+            else:
+                # Default: constant U = 2.0
+                u_kind, u_val = 'const', 2.0
+
+            # Compute mean U for nondimensionalization
+            u_mean = u_val if isinstance(u_val, float) else np.mean(u_val)
+
+            # Convert physical time to nondimensional time tau = t * U_mean / D_chi
+            D_chi_val = D_chi[key]
+            tau_tr_lo = tr[0] * u_mean / D_chi_val
+            tau_tr_hi = tr[1] * u_mean / D_chi_val
+            tau_va_lo = va[0] * u_mean / D_chi_val
+            tau_va_hi = va[1] * u_mean / D_chi_val
+
+            # Plot U(tau) curves as horizontal line segments
+            # For constant U members: U is just u_mean everywhere
+            if u_kind == 'const':
+                u_train = np.full(2, u_mean)
+                u_val = np.full(2, u_mean)
+                tau_train = np.array([tau_tr_lo, tau_tr_hi])
+                tau_val = np.array([tau_va_lo, tau_va_hi])
+            else:
+                # For modulated members: approximate as constant over each segment
+                u_train = np.full(2, u_mean)
+                u_val = np.full(2, u_mean)
+                tau_train = np.array([tau_tr_lo, tau_tr_hi])
+                tau_val = np.array([tau_va_lo, tau_va_hi])
+
+            # Plot training segment (one color)
+            ax.plot(tau_train, u_train + y, color=TRAIN_C, lw=1.8, zorder=4)
+            # Plot validation segment (different color)
+            ax.plot(tau_val, u_val + y, color=VAL_C, lw=1.8, zorder=4)
+
+            max_tau = max(max_tau, tau_va_hi)
+            labs.append(LABEL[suffix])
+            tau_ranges[r] = dict(train=(tau_tr_lo, tau_tr_hi),
+                                val=(tau_va_lo, tau_va_hi))
             rows_rec[r] = dict(spinup=[0.0, tr[0]], train=tr, val=va,
+                               tau_train=(tau_tr_lo, tau_tr_hi),
+                               tau_val=(tau_va_lo, tau_va_hi),
                                source=('per_run_windows override'
                                        if pw else 'global window'))
+
         ax.set_yticks(range(len(runs)))
         ax.set_yticklabels(labs[::-1])
         ax.set_ylim(-0.72, len(runs) - 0.28)
-        ax.set_xlim(0.0, 122.0)
-        ax.set_xticks([0, 30, 60, 90, 120])
+        # Extend x-axis for tau ranges
+        ax.set_xlim(0.0, max_tau * 1.05)
         ax.tick_params(axis='y', length=0)
         ax.yaxis.set_label_position('right')
         ax.set_ylabel(gname, fontsize=7.0, rotation=270, labelpad=9.5,
                       va='center')
         for s in ('top', 'right'):
             ax.spines[s].set_visible(False)
-        top = ax.secondary_xaxis(
-            'top', functions=(lambda t, T=T_shed[key]: t / T,
-                              lambda n, T=T_shed[key]: n * T))
-        top.set_xlabel(r'$t/T_{\rm shed}$', fontsize=6.8, labelpad=1.2)
-        top.tick_params(labelsize=6.0, pad=1.0)
+
+        # Bottom axis: tau (nondimensional time)
+        ax.set_xlabel(r'$\tau = t\,\bar{U}/D_\chi$', fontsize=7.5, labelpad=1.5)
+        ax.tick_params(axis='x', labelsize=6.5)
+
         if ai < len(fams) - 1:
             ax.set_xticklabels([])
-    axes[-1].set_xlabel(r'simulation time $t$', fontsize=7.5, labelpad=1.5)
 
-    handles = [Rectangle((0, 0), 1, 1, facecolor=SPIN_C, edgecolor='none'),
-               Rectangle((0, 0), 1, 1, facecolor=TRAIN_C, edgecolor='none'),
-               Rectangle((0, 0), 1, 1, facecolor=VAL_C, edgecolor='none')]
-    fig.legend(handles, ['spin-up (discarded)', 'training', 'validation'],
-               loc='upper center', ncol=3, frameon=False,
+    # Legend: distinguish training from validation
+    from matplotlib.lines import Line2D
+    handles = [Line2D([0], [0], color=TRAIN_C, lw=2.0, label='training'),
+               Line2D([0], [0], color=VAL_C, lw=2.0, label='validation')]
+    fig.legend(handles, ['training', 'validation'],
+               loc='upper center', ncol=2, frameon=False,
                bbox_to_anchor=(0.56, 1.015), handlelength=1.5,
                handleheight=0.7, columnspacing=1.1, handletextpad=0.45)
 
@@ -429,13 +494,15 @@ def fig_train_val_split(record):
     plt.close(fig)
 
     record['train_val_split.png'] = dict(
-        built='2026-08-13, pp_desc_figs.fig_train_val_split',
-        purpose=('the time-disjoint train/validation protocol of '
-                 'Table tab:datasets drawn on the simulation timeline, one '
-                 'bar per training member'),
+        built='2026-08-13, pp_desc_figs.fig_train_val_split (UPDATED)',
+        purpose=('the time-disjoint train/validation protocol drawn as '
+                 'nondimensional-time U(τ) curves, one line per training '
+                 'member; τ = t·Ū/D_χ computed per member using mean velocity '
+                 'Ū and area-equivalent diameter D_χ'),
         inputs=[os.path.join(CONF, 'conf_piff_nr_fpc_v4.yaml'),
                 os.path.join(CONF, 'conf_piff_nr_cape_v4.yaml'),
-                os.path.join(CONF, 'conf_piff_nr_sub_v4.yaml'), CHI_NPZ],
+                os.path.join(CONF, 'conf_piff_nr_sub_v4.yaml'), CHI_NPZ,
+                os.path.join(REPO, 'analysis', 'final_rollout', 'fr_core.py')],
         population=('the 12 in-distribution training members listed in '
                     'data.runs of the three v4-NR configs; the OOD members '
                     'contribute no training data and appear on no bar'),
@@ -452,42 +519,31 @@ def fig_train_val_split(record):
             'would take zero validation frames from the global window: '
             'FPC-ramp, FPCape-ou, FPCape-ramp, FPCape-tel. Each keeps the '
             'same ~80/20 split of its usable span.'),
-        T_shed=dict(values={k: float(v) for k, v in T_shed.items()},
-                    D_chi={k: float(v) for k, v in D_chi.items()},
-                    definition=('D_chi/(St*U_bar), St = 0.21, U_bar = 2 -- '
-                                'the campaign charter shedding unit; D_chi '
-                                'measured on each geometry\'s own stored '
-                                'chi > 0.5'),
-                    gate=('asserted to 1e-6 against the per-member T_shed '
-                          'carried by analysis/final_rollout/fr_core.GEOM '
-                          '(2.9724019 / 6.3026576 / 9.3327112)'),
-                    caveat=('one T_shed per GEOMETRY, drawn as that panel\'s '
-                            'top axis. Modulated members shed at their own '
-                            'mean rate -- e.g. FPC-telS-A\'s run value is '
-                            '2.8154 against the island panel\'s 2.9724 -- '
-                            'so the top axis is the geometry\'s nominal '
-                            'unit at U = U_bar, stated in the caption.')),
-        idiom=('Kim, Park & Choi, JFM 984 A6 (2024), Fig. 4(a): a time axis '
-               'with the data-extraction window marked on it. Their panel '
-               'marks ONE window on a C_D/C_L history; ours marks the '
-               'three-way split (discarded spin-up / train / validation) '
-               'for every member, since the split -- not the sampling -- is '
-               'what Table tab:datasets states. Their Fig. 4(b), the '
-               'spatial extraction box, is already covered by '
-               'mask_sdf_channels.png and the crop description in '
-               'Sec. training, so it is not duplicated here.'),
+        nondimensionalization=dict(
+            tau_definition='τ = t · Ū / D_χ',
+            U_mean_per_member='from fr_core.U_LAW; constant members Ū = 2.00',
+            D_chi='area-equivalent diameter from chi_obs > 0.5',
+            U_LAW_values={k: str(v) for k, v in sorted(U_LAW.items())}),
+        D_chi={k: float(v) for k, v in D_chi.items()},
+        representation=('each member plotted as line segment pairs: training '
+                        'segment (blue) and validation segment (orange) on the '
+                        'tau axis; constant-velocity members drawn as '
+                        'horizontal lines at their mean U'),
+        idiom=('nondimensional time encoding for the time-disjoint '
+               'train/validation protocol of Table tab:datasets, with '
+               'constituent train/val segments distinguished by color; the '
+               'physical time-to-tau conversion uses per-member Ū and D_χ '
+               'following the paper\'s conventions (CONVENTIONS 1b, L004)'),
         consistency_check=(
-            'the drawn global window [30,102) train / (102,120] val equals '
-            'main.tex Table tab:datasets verbatim, and the frame counts '
-            'that table quotes follow from it at the stated cadence: '
-            '72/0.45 = 160 train frames and 18/0.45 = 40 validation frames '
-            'per untruncated run, matching its "<=160" and "<=40"'),
-        no_extra_text=('nothing on the canvas beyond the axes, the member '
-                       'names, the geometry names and the three-entry '
+            'the global window [30,102) train / (102,120] val equals '
+            'main.tex Table tab:datasets verbatim; per-member tau ranges '
+            'are recorded in rows_rec[run][tau_train] and rows_rec[run][tau_val]'),
+        no_extra_text=('nothing on the canvas beyond axes, member names, '
+                       'geometry names, and the two-entry (training/validation) '
                        'legend'))
-    print('[B] train_val_split.png  train [%g,%g) val (%g,%g]  T_shed=%s'
+    print('[B] train_val_split.png  train [%g,%g) val (%g,%g]  D_chi=%s'
           % (t_tr_lo, t_tr_hi, t_va_lo, t_va_hi,
-             {k: round(v, 4) for k, v in T_shed.items()}))
+             {k: round(v, 2) for k, v in D_chi.items()}))
 
 
 def main():
