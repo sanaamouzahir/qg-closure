@@ -3225,6 +3225,27 @@ legend placement.
      RUN holds U = 2.00 and reaches Re 6000 by scaling nu; the title
      states Sanaa's ruled equivalent at the shared nu, U = 3.08
      (= 2 x 6000/3900) -- identical Re (~8,460).
+     **CORRECTED 2026-08-12 (round 4b, same day):** the U = 3.08
+     title-equivalent violated L016 -- it stated a U that never ran.
+     Per the member's own `DNS_FR_params.yaml` (mseas, read-only):
+     FPSub-sail_6000 ran **U = 2.00 with nu = 4.1887e-4**
+     (= 6.4443e-4 x 3900/6000); every other member ran the shared nu.
+     `fr_core` now carries per-member nu (`NU_RUN`, default `NU_TITLE`)
+     and sub-6000's U law is 2.00.  Its title reads
+     `Re(t) = U(t) h/nu ~ 8,450` / `U(t)=2.00, h=1.77,
+     nu=4.19e-4`.  NOTE the canvas Re moved 8,460 -> 8,450: 8,460 was
+     the artifact of the ROUNDED 3.08 at shared nu (3.08 x 1.77 /
+     6.4443e-4 = 8459.6); the run's own numbers give 2.00 x 1.77 /
+     4.1887e-4 = 8451.3, and the template's nearest-10 rounding prints
+     8,450, coherent with the line-2 values a reader would check.
+     Regeneration: same surgical path as round 4 (`--only 05_COMBINED`
+     into the OOD delivery root; favourites rebuilt by `_finish`),
+     record `rec_regen5_FPSub-sail_6000.json` -- every non-title number
+     verified identical to `rec_regen4_...json` (walked, rel_tol
+     1e-12).  Both ieee mirrors refreshed (`FpSub/
+     OOD_case_Re6000_submarine_no_sail` AND the pending-ruling
+     duplicate `FpSubmarine/OOD_case_cstRe6000`); drag_lift extras
+     untouched.  All other members' titles byte-identical to round 4.
    * U(t) laws read from `training/modulation.py` (L002): const 2.00;
      FPSq-chirp swept sine U = 2.00 + 0.87 sin(2 pi f0 tau (1 + tau/H)),
      tau = t - 30, H = 90, f0 = 1/14.96 (sweep f0 -> 3 f0; the compact

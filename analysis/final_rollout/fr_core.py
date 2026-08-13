@@ -1238,13 +1238,17 @@ def _req():
 # the stored chi maps).  It is NOT the area-equivalent D above -- D keeps
 # the starring/station scale, h is the bluff-body Reynolds length.  nu is
 # the charter viscosity U_mid * D_charter / Re_mid (training/modulation.py
-# S2), shared by every member.  U(t) laws are READ from the modulation
-# charter, never re-derived (L002):
-#   * const members hold U = 2.00.  FPSub-sail_6000's RUN also holds
-#     U = 2.00 and reaches Re 6000 by scaling nu (fr_core GEOM: same body,
-#     "only nu changes"); Sanaa's ruled title-equivalent at the SHARED nu
-#     is U = 3.08 (= 2 x 6000/3900) -- identical Re, and that is what the
-#     title states.
+# S2) for every member EXCEPT where the run itself scaled nu (NU_RUN
+# below).  U(t) laws are READ from the modulation charter, never
+# re-derived (L002):
+#   * const members hold U = 2.00 -- ALL of them, including
+#     FPSub-sail_6000, which reaches Re 6000 by scaling nu, not U
+#     (DNS_FR_params.yaml on mseas: U = 2.00, nu = 4.1887e-4
+#     = 6.4443e-4 x 3900/6000).  CORRECTION 2026-08-12: the round-4
+#     title printed the shared-nu equivalent U = 3.08 -- a U that never
+#     ran (L016 violation).  The title now carries the run's own U and
+#     nu; Re = 2.00 x 1.77 / 4.1887e-4 = 8,451 -> 8,450 on canvas (the
+#     old canvas said 8,460, the rounding artifact of 3.08 ~ 3.0769).
 #   * FPSq-chirp (swept sine; tables chirp_dt*_T120.npz: modulation over
 #     t in [30, 120]):  U(t) = 2.00 + 0.87 sin(2 pi f0 tau (1 + tau/H)),
 #     tau = t - 30, H = 90, f0 = 1/P_sine = 1/14.96, sweep f0 -> 3 f0
@@ -1254,6 +1258,10 @@ def _req():
 #   * FPC-telS-A (telegraph): U in {1.1282, 2.8718}, dwell ~ Exp(11.968)
 #     (telS_05_coarse U_series: min 1.128205, max 2.871795).
 NU_TITLE = 6.4443e-4
+# Members whose RUN scaled nu off the charter value; the member's own
+# DNS_FR_params.yaml is the authority (read on mseas, 2026-08-12).
+# Everyone absent here ran the shared NU_TITLE.
+NU_RUN = {'FPSub-sail_6000': 4.1887e-4}
 H_FRONTAL = {
     'FPC-const': 1.26, 'FPC-telS-A': 1.26, 'FPSq-chirp': 1.26,
     'FPCape-const': 4.03, 'FPCape-const_short': 2.75,
@@ -1264,16 +1272,22 @@ U_LAW = {
     'FPCape-const': ('const', 2.00),
     'FPSub-sail_3900': ('const', 2.00),
     'FPCape-const_short': ('const', 2.00),
-    'FPSub-sail_6000': ('const', 3.08),
+    'FPSub-sail_6000': ('const', 2.00),
     'FPSq-chirp': ('sweep', (1.1282, 2.8718)),
     'FPC-telS-A': ('telegraph', (1.1282, 2.8718)),
 }
-_NU_TEX = r'\nu=6.44\times10^{-4}'
+def _nu():
+    """The viscosity the configured member's run ACTUALLY used."""
+    return NU_RUN.get(MEMBER, NU_TITLE)
+
+
+def _nu_tex():
+    return r'\nu=%.2f\times10^{-4}' % (_nu() * 1e4)
 
 
 def _re_val(u):
     """U h / nu for the configured member, rounded to the nearest 10."""
-    return int(round(u * H_FRONTAL[MEMBER] / NU_TITLE / 10.0) * 10)
+    return int(round(u * H_FRONTAL[MEMBER] / _nu() / 10.0) * 10)
 
 
 def _re_tex(v):
@@ -1287,21 +1301,21 @@ def re_title():
     kind, p = U_LAW[MEMBER]
     if kind == 'const':
         l1 = r'$Re(t)=U(t)\,h/\nu \approx %s$' % _re_tex(_re_val(p))
-        l2 = (r'$U(t)=%.2f,\;\;\; h=%.2f,\;\;\; %s$' % (p, h, _NU_TEX))
+        l2 = (r'$U(t)=%.2f,\;\;\; h=%.2f,\;\;\; %s$' % (p, h, _nu_tex()))
     elif kind == 'sweep':
         lo, hi = _re_val(p[0]), _re_val(p[1])
         l1 = (r'$Re(t)=U(t)\,h/\nu \in [%s,\ %s]$'
               % (_re_tex(lo), _re_tex(hi)))
         l2 = (r'$U(t)=2.00+0.87\,\sin[2\pi f_0\tau(1+\tau/H)],\;\;'
               r'\tau=t-30,\; H=90,\; f_0=1/14.96,\;\; h=%.2f,\;\; %s$'
-              % (h, _NU_TEX))
+              % (h, _nu_tex()))
     elif kind == 'telegraph':
         lo, hi = _re_val(p[0]), _re_val(p[1])
         l1 = (r'$Re(t)=U(t)\,h/\nu \in \{%s,\ %s\}$'
               % (_re_tex(lo), _re_tex(hi)))
         l2 = (r'$U(t)\in\{1.13,\ 2.87\},\;\;'
               r'\Delta t_{\mathrm{dwell}}\sim\mathrm{Exp}(11.97),\;\;'
-              r' h=%.2f,\;\; %s$' % (h, _NU_TEX))
+              r' h=%.2f,\;\; %s$' % (h, _nu_tex()))
     else:
         raise KeyError(kind)
     return l1 + '\n' + l2
