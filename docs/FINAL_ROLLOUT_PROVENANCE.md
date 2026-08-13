@@ -3391,3 +3391,101 @@ ON SEISMIC on disk -- they were deliberately left at the older conventions
 in the 2026-08-12 pass and were not in this round's scope.  They will
 re-render as bwr the moment anyone rebuilds those sets; the fix is
 `--only 01_SMAG 02_LES 04_LES-CNN 05_COMBINED fieldplots` per member.
+
+## 2026-08-13 -- ROUND 7: THE COLOURMAP SWEEP COMPLETED ACROSS EVERY SET
+
+Round 6 converted the favourites and `05_COMBINED` only, which left the
+delivery trees HALF CONVERTED: the per-arm `01_SMAG` / `02_LES` /
+`04_LES-CNN` field panels and the 90-PNG `fieldplots` chooser were still
+rendering seismic on disk and would have flipped silently the next time
+anyone rebuilt them.  This round rebuilds all five field-bearing sets on
+all seven trees.  Records `rec_regen8_<member>.json`.
+
+```
+python make_final_rollout.py --member <M> \
+    --only 01_SMAG 02_LES 04_LES-CNN 05_COMBINED fieldplots \
+    [--out ...Final_rollout_constant_results_OOD_cases] \
+    > rec_regen8_<M>.json 2> err_regen8_<M>.txt
+```
+
+`03_fDNS_vs_DNS` is deliberately NOT in the list: `fr_dns.py` contains no
+`imshow`, no `field_panel` and no `cmap` -- that set draws no colour-mapped
+raster, so no colourmap of any kind reaches it.
+
+All 7: **exit 0, stderr 0 bytes, `favorite_plots.n = 12`, `missing = []`**.
+
+**PNG COUNTS MOVED, AND THIS IS A CLEANUP, NOT A LOSS.**  Four trees lost
+exactly 36 PNGs each -- FPC 259 -> 223, FPCape 267 -> 231, FPSub 267 ->
+231, FPC-telS-A 243 -> 207 -- while the three newest OOD members
+(FPCape-const_short 215, FPSq-chirp 211, FPSub-sail_6000 215) were
+unchanged.  The 36 are the `profile_*_pop_fullframe.png` duplicates, 12 in
+each of `01_SMAG` / `02_LES` / `04_LES-CNN`: leftovers of the SUPERSEDED
+two-population profile convention, where the m_rig-banded plot took the
+plain name and the full-frame plot took a `_pop_fullframe` suffix.  Since
+Sanaa's 2026-08-12 ruling profiles are full-frame ONLY, so the current
+code emits one set under the plain names and never writes the suffixed
+file.  Those stale copies survived every earlier round because rounds 4-6
+never rebuilt `01/02/04`.  The three newest members NEVER had them --
+they were first built after the ruling -- which is the internal
+consistency check that this is a stale-file cleanup and not a dropped
+deliverable.  All seven trees now carry the same 12 profile PNGs per arm
+set under the same names.
+
+**Byte-level accounting, 1,533 delivered PNG across both roots:**
+
+| set | total | changed | unchanged |
+|---|---|---|---|
+| `01_SMAG` | 154 | 151 | 3 |
+| `02_LES` | 147 | 147 | 0 |
+| `04_LES-CNN` | 147 | 147 | 0 |
+| `05_COMBINED` | 147 | 0 | 147 |
+| `favorite_plots` | 84 | 0 | 84 |
+| `fieldplots` | 630 | 630 | 0 |
+| other (`03_fDNS_vs_DNS`, not rebuilt) | 224 | 0 | 224 |
+| **total** | **1,533** | **1,075** | **458** |
+
+`05_COMBINED` and `favorite_plots` re-rendering BYTE-IDENTICAL is a double
+result: it confirms rounds 6/7 already had them correct, and it proves the
+renderer is deterministic, which is what makes the 1,075 changed files
+attributable.  The 3 unchanged files in `01_SMAG` are
+`transfer_TZ_3Tshed.png` on the three newest members -- a curve plot that
+was already current.
+
+**A SECOND STALENESS WAS FOUND AND FIXED.**  The per-arm sets changed far
+more than their field panels: `02_LES` and `04_LES-CNN` are 147/147
+changed, and `01_SMAG` 151/154, although only ~6-9 PNGs per set are field
+panels.  Cause: `01/02/04` had not been re-rendered since BEFORE round 4,
+so they were also carrying pre-round-4 in-axes legends, missing Re(t)
+titles, and the pre-2026-08-12 m_rig-banded profile population.  Rounds
+4-6 refreshed only the favourites and never these sets.  They are now
+current on every convention, not just colour.
+
+**bwr verification, one field PNG probed from every set of every member
+(42 probes):** bwr-locus fraction **94.7% - 98.0%** with a seismic-tail
+residue of 35-731 px (gaussian interpolation plus the antialiased black
+body outline).  Pre-conversion the same measure read 72-78% with ~54,000
+tail px.  No set on any member is still on seismic.
+
+**L003 numeric-invariance walk, regen8 vs regen7:** 4,914 numeric leaves
+compared, **4 differ -- all four are `/png_count`** on the four trees that
+shed the 36 stale profile duplicates (223/231/231/207 against
+259/267/267/243).  Not one physics, metric, window, population or
+geometry leaf moved.  The change is cosmetic exactly as claimed.
+
+**Mirrors:** `ieee_oceans26` needed **0 file copies** -- all 96 mirrored
+favourites were already byte-identical, because the favourites were
+converted in round 6 and re-rendered identically here.  `drag_lift` and
+`fDNS_decorrelation_rate*` extras untouched; 14/13 PNG per case unchanged.
+
+**Sample:** `fig_revisions_20260812\tree_samples\r8_FPC_01SMAG_fields_
+3Tshed_{BEFORE_seismic,AFTER_bwr}.png` is a COLOURMAP-ONLY A/B -- the same
+figure rendered twice from current code with `fr_core.CMAP_FIELD` pointed
+at `CMAP_ERROR` for the "before", into a throwaway tree.  It is
+deliberately not the archived pre-round-8 file, which would have shown the
+legend/title/profile staleness above at the same time.  Measured on the
+pair: bwr-locus 69.4% -> 97.1%, seismic tail 24,330 -> 55 px, and the
+pure-white pixel count IDENTICAL at 2,660,890 -- the exact-white centre is
+untouched and only the saturation ends moved.
+
+**Still out of scope:** A5 a-priori (`training_new_results/apriori_bundles`
+absent from disk) -- not regenerable, not attempted, still the round-4 file.
