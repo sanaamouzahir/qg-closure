@@ -270,11 +270,16 @@ def fig_train_val_split(record):
         for ax in block_axes:
             ax.set_xlim(x_lim)
 
-        # Only show x-axis labels on bottom axis
+        # Only show x-axis labels on bottom axis of LAST block only
         for ax in block_axes[:-1]:
             ax.set_xticklabels([])
         if block_axes:
-            block_axes[-1].set_xlabel(r'$(t - t_0)\,/\,T_{\mathrm{shed}}$', fontsize=7)
+            # Only set xlabel on the last block (submarine hull)
+            if bi == len(fams) - 1:
+                block_axes[-1].set_xlabel(r'$(t - t_0)\,/\,T_{\mathrm{shed}}$', fontsize=7)
+            else:
+                # Remove xlabel from earlier blocks
+                block_axes[-1].set_xticklabels([])
 
         # Right label: geometry name (on first axis of block)
         if block_axes:
