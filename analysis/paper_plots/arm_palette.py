@@ -109,8 +109,16 @@ deuteranopia picture did not, quite.
 # set: reddish purple for SMAG, vermillion for LES, bluish green for
 # LES-CNN, blue for DNS.  See the VERIFICATION block below; the measurement
 # is the reason these values and not others.
+# SANAA 2026-08-12 (round 5): fDNS is BLACK AND BOLD on every mean / profile
+# / spectra plot.  It was already the only black line and the only heavy one,
+# but at 3.0 against arms at 1.7 the contrast did not read on the delivered
+# canvases, so the reference weight goes to 3.8 -- more than twice any arm.
+# Changed HERE and nowhere else: `analysis/final_rollout/fr_sets` used to
+# carry its own 2.6 / 2.8 literals for the truth curve, which is exactly the
+# drift this module exists to prevent (L009); those literals are gone and
+# both engines now read `LW['fDNS']`.
 _SPEC = {
-    'fDNS':    ('#000000', '-',  3.0),   # black          (unchanged)
+    'fDNS':    ('#000000', '-',  3.8),   # black, BOLD    (Sanaa round 5)
     'SMAG':    ('#CC79A7', '-.', 1.7),   # reddish purple, DASH-DOT (see below)
     'LES':     ('#D55E00', '--', 1.7),   # vermillion,     dashed
     'LES-CNN': ('#009E73', '-',  1.7),   # bluish green,   solid
@@ -191,6 +199,57 @@ def set_smag_cs(cs, source=''):
             'exact confusion the label exists to prevent.'
             % (_SMAG_CS, cs, source))
     _SMAG_CS = cs
+
+
+# ---------------------------------------------------------------- numbers
+# SANAA 2026-08-12 (round 5), BINDING on every canvas of both engines:
+#
+#     no number a reader sees carries more than TWO decimal places.
+#
+# THE ONE FORMATTER (L009).  It lives here, beside the one palette and the
+# one display map, because both figure engines already import this module
+# and nothing else is imported by both.  A per-call '%.4f' is precisely the
+# drift this replaces: the same rho was printed .4f in one battery figure,
+# .3f in another and .2g in a third.
+#
+# THE RULE, exactly:
+#   * integers and integer-valued floats print as integers (frame counts,
+#     shedding-period indices, grid sizes) -- rounding those to 2 decimals
+#     would add noise, not remove it;
+#   * |x| >= 0.01 prints with 2 decimals;
+#   * 0 < |x| < 0.01 prints in scientific notation with a 2-decimal
+#     MANTISSA (6.44e-4, not 0.00) -- Sanaa's explicit carve-out, because
+#     rounding a genuinely small number to 2 decimals destroys it;
+#   * exact 0 prints '0';
+#   * non-finite prints 'n/a' and NEVER a formatted nan (L016(a): a nan
+#     must not be able to reach a canvas looking like a number).
+# `thousands` is for the large Reynolds numbers, which have no decimals and
+# keep their existing 1{,}234 grouping.
+def num(x, thousands=False):
+    """THE canvas number format.  See the rule above."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return str(x)
+    if not (v == v) or v in (float('inf'), float('-inf')):
+        return 'n/a'
+    if v == 0.0:
+        return '0'
+    if float(v).is_integer() and abs(v) < 1e15:
+        s = '%d' % int(round(v))
+        return s.replace(',', '{,}') if not thousands else \
+            '{:,}'.format(int(round(v))).replace(',', '{,}')
+    if thousands:
+        return '{:,}'.format(int(round(v))).replace(',', '{,}')
+    if abs(v) < 0.01:
+        m, e = ('%.2e' % v).split('e')
+        return r'%s\times10^{%d}' % (m, int(e))
+    return '%.2f' % v
+
+
+def texnum(x, thousands=False):
+    """`num` wrapped in inline math -- the form a label/title wants."""
+    return '$%s$' % num(x, thousands=thousands)
 
 
 def display(name):

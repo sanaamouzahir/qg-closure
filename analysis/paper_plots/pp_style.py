@@ -404,7 +404,7 @@ SYMBOLS = {
                    'corr_k25 / corr_k50 / corr_k100'),
     'rho_anom':   (r"$\rho'$", 'correlation of the fluctuation about the '
                    'time mean', 'corr_anom'),
-    'L2':         (r'$\mathcal{E}_2(t)$',
+    'L2':         (r'$\epsilon(t)$',
                    'normalised L2 tracking error', 'rel / rel_l2'),
     'L1':         (r'$\mathcal{E}_1$', 'normalised L1 error of a time-mean '
                    'field', 'l1'),
@@ -416,9 +416,14 @@ SYMBOLS = {
     'f_band':     (r'$w_k$', 'share of the enstrophy carried by a ring band',
                    'bandfrac / zb_ratio'),
     # --- geometry, forces, time -------------------------------------------
-    'xD':         (r'$x/D$', 'streamwise coordinate in diameters', 'x_over_D'),
-    'yD':         (r'$(y - y_c)/D$', 'cross-stream coordinate in diameters',
-                   'y_over_D'),
+    'xD':         (r'$x/D_{\chi}$',
+                   'streamwise coordinate in area-equivalent obstacle '
+                   'diameters', 'x_over_D'),
+    'yD':         (r'$(y - y_c)/D_{\chi}$',
+                   'cross-stream coordinate in area-equivalent obstacle '
+                   'diameters', 'y_over_D'),
+    'Dchi':       (r'$D_{\chi}$', 'area-equivalent obstacle diameter, '
+                   '2 sqrt(A_chi / pi) on the coarse mask', 'D'),
     'Nc':         (r'$N_c$', 'coarse grid size', 'coarse_n'),
     'CD':         (r'$C_D$', 'drag coefficient', 'Cd'),
     'CL':         (r'$C_L$', 'lift coefficient', 'Cl'),
@@ -1004,6 +1009,14 @@ def legend_handles(arms, profile: bool = False, closure: bool = False):
 # (a set condition, an interval, a token), never a description of it.
 SHADE_INVALID = ('0.85', 0.55)
 SHADE_CORE = ('0.85', 0.35)
+# THE wake-core condition, written ONCE (Sanaa 2026-08-12, round 5).  It had
+# three renderings on delivered canvases -- `|y-y_c|/D<1/2` in
+# `analysis/final_rollout`, `|y-y_c|/D<0.5` in the annotation box and
+# `|y-y_c|/D < 0.5` in the legend swatch -- one set, three strings.  The
+# fraction form is the one that survives, because the bound is exactly one
+# half and not a rounded decimal, and `fr_core.WAKE_CORE_LAB` re-exports
+# this constant rather than keeping its own copy.
+CORE_LAB = r'$|y-y_c|/D_{\chi}<1/2$'
 SHADE_IDENTITY = ('#f3e2c0', 0.55)
 SHADE_STARTUP = ('0.88', 1.0)
 
@@ -1435,12 +1448,30 @@ def guard(a):
 
 
 def fmt(x, spec='.3f', na='n/a'):
-    """Format a scalar only if it is finite (L016a: `if x:` passes NaN)."""
+    """Format a scalar only if it is finite (L016a: `if x:` passes NaN).
+
+    THIS IS THE RECORD FORMATTER, not the canvas one.  Captions, sidecars
+    and the provenance JSON keep full precision because they are the
+    audit trail; `num()` below is what anything a reader sees ON A CANVAS
+    goes through (Sanaa 2026-08-12: at most two decimals).  The two are
+    deliberately different and the difference is the population of the
+    string, not a style choice.
+    """
     try:
         xv = float(x)
     except (TypeError, ValueError):
         return na
     return format(xv, spec) if np.isfinite(xv) else na
+
+
+# THE CANVAS NUMBER FORMAT (Sanaa 2026-08-12, round 5): no number a reader
+# sees on a plot carries more than two decimals.  Re-exported from
+# `arm_palette`, the one module BOTH figure engines import, so the battery
+# and `analysis/final_rollout` cannot drift apart on it (L009).  See that
+# module for the exact rule, including the <0.01 scientific carve-out and
+# the non-finite guard.
+num = _AP.num
+texnum = _AP.texnum
 
 
 def at_step_label(step, n_steps):

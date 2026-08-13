@@ -503,9 +503,9 @@ def fig_B1(case, outdir):
             _sweep_cell(case, a, U_prod),
             S.fmt(fs['rms_CL'], '.3f'),
         ])
-    cols = ['model', r'$L_r/D$', r'$\langle C_{pb}\rangle$', r'$U_{min}/U$',
+    cols = ['model', r'$L_r/D_{\chi}$', r'$\langle C_{pb}\rangle$', r'$U_{min}/U$',
             r'$\langle C_D\rangle$',
-            r'wake indicator, $x/D$ 2-12',
+            r'wake indicator, $x/D_{\chi}$ 2-12',
             r'$[\langle C_L^{\prime 2}\rangle]^{1/2}$']
     colors = ['#eef3fa'] + [None] * (len(rows) - 1)
     ncw = len(cols)
@@ -616,7 +616,8 @@ TWO_D_RMS_NOTE = (
     'vortex stretching there is no forward enstrophy cascade, vortices stay '
     'coherent and the fluctuation intensity is over-predicted. Expected '
     'consequence of dimensionality, not a defect.')
-TWO_D_RMS_CANVAS = (r'2D: peak $\approx 0.78$ at $x/D = 1.06$ vs '
+TWO_D_RMS_CANVAS = (r'2D: peak $\approx 0.78$ at '
+                    r'$x/D_{\chi} = 1.06$ vs '
                     r'$\approx 0.35$-$0.45$ in 3D at this Reynolds number '
                     r'(no vortex stretching); dimensionality, not a defect')
 
@@ -679,9 +680,9 @@ def _profile_row(case, outdir, name, title, quantity, tex, stations,
             for a in arms:
                 _profile(ax, qf(a, sD), case.y_over_D_for(a), a)
             if i == 0:
-                ax.set_title(f'$x/D = {sD:g}$')
+                ax.set_title(f'$x/D_{{\\chi}} = {sD:g}$')
             if i == nrow - 1:
-                ax.set_xlabel(r'$(y - y_c)/D$')
+                ax.set_xlabel(S.SYMBOLS['yD'][0])
             ax.set_xlim(*_ywin(case, ylim))
             ax.grid(alpha=0.25, lw=0.5)
             if annotate_core:
@@ -690,7 +691,7 @@ def _profile_row(case, outdir, name, title, quantity, tex, stations,
                 ax.axvspan(-0.5, 0.5, color=_c, alpha=_al, zorder=0, lw=0)
                 shaded['core'] = True
                 txt = '\n'.join(
-                    f'{S.label_for(a)}: {S.fmt(wc[a], ".4f")}' for a in arms)
+                    f'{S.label_for(a)}: {S.num(wc[a])}' for a in arms)
                 # THE DISCRIMINATING NUMBER. Removing the free stream is a
                 # RIGID SHIFT: it moves both curves by the same 1, so it
                 # changes the axis units and nothing about the shapes, and
@@ -703,11 +704,13 @@ def _profile_row(case, outdir, name, title, quantity, tex, stations,
                     a0, a1 = arms[0], arms[1]
                     d = wc[a0] - wc[a1]
                     ref = abs(wc[a1])
-                    rel = (f', {100 * d / ref:+.2f}%'
+                    rel = (f', +{S.num(100 * d / ref)}%'
+                           if np.isfinite(ref) and ref > 1e-12 and d >= 0
+                           else f', {S.num(100 * d / ref)}%'
                            if np.isfinite(ref) and ref > 1e-12 else '')
                     dtxt = (f'\n$\\Delta$ ({S.label_for(a0)}$-$'
-                            f'{S.label_for(a1)}): {S.fmt(d, "+.4f")}{rel}')
-                ax.text(0.02, 0.03, '$|y-y_c|/D<0.5$\n' + txt + dtxt,
+                            f'{S.label_for(a1)}): {S.num(d)}{rel}')
+                ax.text(0.02, 0.03, S.CORE_LAB + '\n' + txt + dtxt,
                         transform=ax.transAxes, fontsize=S.FS_ANNOT - 0.8,
                         va='bottom', ha='left',
                         bbox=dict(boxstyle='round,pad=0.25', fc='white',
@@ -738,7 +741,7 @@ def _profile_row(case, outdir, name, title, quantity, tex, stations,
     if shaded.get('invalid'):
         _sh.append(S.shade_handle(S.SHADE_INVALID, r'$\notin m_{\rm rig}$'))
     if shaded.get('core'):
-        _sh.append(S.shade_handle(S.SHADE_CORE, r'$|y-y_c|/D < 0.5$'))
+        _sh.append(S.shade_handle(S.SHADE_CORE, S.CORE_LAB))
     fig.legend(handles=S.legend_handles(arms, profile=True) + _sh,
                loc='lower center', ncol=min(len(arms) + len(_sh), 6),
                bbox_to_anchor=(0.5, leg_y))
@@ -892,9 +895,9 @@ def fig_B4(case, outdir):
                                   / U2), case.y_over_D_for(a), a)
                 ax.grid(alpha=0.25, lw=0.5)
             if i == 0:
-                ax.set_title(f'$x/D = {sD:g}$')
+                ax.set_title(f'$x/D_{{\\chi}} = {sD:g}$')
             if i == len(rows) - 1:
-                ax.set_xlabel(r'$(y - y_c)/D$')
+                ax.set_xlabel(S.SYMBOLS['yD'][0])
             ax.set_xlim(*_ywin(case))
             if j == 0:
                 ax.set_ylabel(tex)
@@ -1175,7 +1178,7 @@ def fig_B5m(case, outdir, want='LES-CNN'):
                         yv[np.isfinite(xt) & np.isfinite(yv)])[0, 1]
         # SANAA 2026-08-12: rho comes OFF the title and INTO a small box
         # inside the axes, top-left.  Same number, same population.
-        ax.text(0.04, 0.96, r'$\rho$ = ' + S.fmt(float(r), '.4f'),
+        ax.text(0.04, 0.96, r'$\rho$ = ' + S.num(float(r)),
                 transform=ax.transAxes, va='top', ha='left', fontsize=8.5,
                 bbox=dict(boxstyle='round,pad=0.28', fc='white', ec='0.6',
                           lw=0.6, alpha=0.9), zorder=5)
@@ -1230,10 +1233,10 @@ def fig_B6(case, outdir):
         S.draw_obstacle(ax, case.chi, ext, color='k')
         L1 = float(np.mean(errs[a][m]))
         ax.set_title(S.model_panel_label(a) + '\n'
-                     + r'$\mathcal{E}_1 = $ ' + S.fmt(L1, '.4f'),
+                     + r'$\mathcal{E}_1 = $ ' + S.num(L1),
                      fontsize=9.5)
-        ax.set_xlabel(r'$(x - x_c)/D$')
-    axs[0].set_ylabel(r'$(y - y_c)/D$')
+        ax.set_xlabel(r'$(x - x_c)/D_{\chi}$')
+    axs[0].set_ylabel(S.SYMBOLS['yD'][0])
     S.colorbar_same_size(
         fig, axs[-1], im,
         r'$|\bar u_m - \bar u_{\mathrm{fDNS}}|$')
@@ -1840,8 +1843,8 @@ def fig_B9(case, outdir):
             _amp = _omega_second_moment(fields[a], m)
         sub = ''
         if np.isfinite(_amp) and np.isfinite(_tru_amp) and _tru_amp > 0:
-            sub = ('\n' + _amp_tex + r' $= %.3g$  ($\times %.2f$ fDNS)'
-                   % (_amp, _amp / _tru_amp))
+            sub = ('\n' + _amp_tex + r' $= %s$  ($\times %s$ fDNS)'
+                   % (S.num(_amp), S.num(_amp / _tru_amp)))
         # section 3a: the panel states WHICH scale it uses and its
         # saturating fraction. The first clause of the shared note carries
         # the scale and the horizon; the provisional flag and the clipped
@@ -1858,7 +1861,7 @@ def fig_B9(case, outdir):
         if np.isfinite(sat):
             scale_line += r',  $f_{\rm sat} = %.2f\%%$' % (100 * sat)
         if tau_s is not None and np.isfinite(tau_s):
-            scale_line += r',  $t/T_s = %d$' % int(round(float(tau_s)))
+            scale_line += r',  $t/T_{\mathrm{shed}} = %d$' % int(round(float(tau_s)))
         ax.set_title(S.model_panel_label(a) + sub + '\n' + scale_line,
                      fontsize=9.5)
         # colourbar the same physical size as ITS panel (H5)
@@ -1866,9 +1869,9 @@ def fig_B9(case, outdir):
     for ax in axs[len(arms):]:
         ax.axis('off')
     for ax in axs[max(0, len(arms) - ncol):len(arms)]:
-        ax.set_xlabel(r'$(x - x_c)/D$')
+        ax.set_xlabel(r'$(x - x_c)/D_{\chi}$')
     for r in range(nrow):
-        axs[r * ncol].set_ylabel(r'$(y - y_c)/D$')
+        axs[r * ncol].set_ylabel(S.SYMBOLS['yD'][0])
     if have_inst and tau_s is not None:
         title = (r'Instantaneous vorticity,  $T = %.2f\, T_{\rm shed}$'
                  % tau_s)
@@ -2000,7 +2003,7 @@ def fig_B10(case, outdir):
                 me = np.isfinite(e) & (e > 0) & (kp > 0)
                 axs[1].loglog(kp[me], e[me], ls, color=c, lw=1.2)
     for ax, t in ((axs[0], r'$Z(k)$  enstrophy'),
-                  (axs[1], r'$E(k) = Z(k)/k_{phys}^2$')):
+                  (axs[1], r'$E(k) = Z(k)/k_{\mathrm{phys}}^{2}$')):
         ax.set_xlabel(S.kaxis_label())
         ax.set_title(t, fontsize=10)
         ax.grid(alpha=0.25, lw=0.5, which='both')
@@ -2011,7 +2014,7 @@ def fig_B10(case, outdir):
     if good.any():
         axs[2].semilogy(np.asarray(Ns)[good], np.asarray(er)[good],
                         'o-', color='#333333')
-    axs[2].set_xlabel('coarse $N$')
+    axs[2].set_xlabel(S.SYMBOLS['Nc'][0])
     axs[2].set_ylabel(r'median $\varepsilon_{\rm inj}$')
     axs[2].set_title(r'$\varepsilon_{\rm inj}(N_c)$', fontsize=10)
     axs[2].grid(alpha=0.25, lw=0.5, which='both')
@@ -2286,7 +2289,8 @@ def fig_B11(case, outdir):
         handles += [plt.Line2D(
             [], [], color='0.35', lw=1.1, alpha=0.22,
             label='faint: reference band enstrophy below the\n'
-                  r'stated floor $%.3e$ (ratio not quotable)' % den_floor)]
+                  r'stated floor $%s$ (ratio not quotable)'
+                  % S.num(den_floor))]
     else:
         handles += [plt.Line2D([], [], color='none', lw=0,
                                label='no denominator floor applied\n'
@@ -2371,9 +2375,9 @@ def fig_B11(case, outdir):
         for j in range(len(arms)):
             if not np.isfinite(M[i, j]):
                 continue
-            txt = f'{10 ** M[i, j]:.2f}'
+            txt = S.num(10 ** M[i, j])
             if np.isfinite(W[i, j]):
-                txt += '\n' + r'$w_b$=' + f'{W[i, j]:.1e}'
+                txt += '\n' + r'$w_b$=$' + S.num(W[i, j]) + '$'
             if masked_cell[i, j]:
                 txt += '\nbelow floor'
             axm.text(j, i, txt, ha='center', va='center', fontsize=7.4,
@@ -2622,7 +2626,7 @@ def _profile_all_stations(case, outdir, name, title, quantity, tex,
         for sD, c in zip(stations, cols):
             y = np.asarray(quantity(a, sD), dtype=float)
             ax.plot(case.y_over_D_for(a), y, color=c, lw=1.3,
-                    label=f'$x/D = {sD:g}$')
+                    label=f'$x/D_{{\\chi}} = {sD:g}$')
         if _shade_invalid(ax, case, case.ix_at(stations[0])):
             shaded = True
         ax.set_title(S.model_panel_label(a), fontsize=9.6)
@@ -2631,10 +2635,11 @@ def _profile_all_stations(case, outdir, name, title, quantity, tex,
     for ax in flat[len(arms):]:
         ax.axis('off')
     for ax in flat[max(0, len(arms) - ncol):len(arms)]:
-        ax.set_xlabel(r'$(y - y_c)/D$')
+        ax.set_xlabel(S.SYMBOLS['yD'][0])
     for r in range(nrow):
         flat[r * ncol].set_ylabel(tex)
-    h = [plt.Line2D([], [], color=c, lw=1.3, label=f'$x/D = {sD:g}$')
+    h = [plt.Line2D([], [], color=c, lw=1.3,
+                     label=f'$x/D_{{\\chi}} = {sD:g}$')
          for sD, c in zip(stations, cols)]
     if shaded:
         h.append(S.shade_handle(S.SHADE_INVALID, r'$\notin m_{\rm rig}$'))

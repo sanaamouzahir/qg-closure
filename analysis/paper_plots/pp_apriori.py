@@ -224,9 +224,9 @@ def fig_A1(case, outdir):
                 _profile(ax, nd(ap['profiles'][a][key][j]), yoD, a)
             ax.axhline(0.0, color='0.7', lw=0.7)
             ax.set_xlim(-3, 3)
-            ax.set_title(f'$x/D = {sD:g}$', fontsize=9.5)
+            ax.set_title(f'$x/D_{{\\chi}} = {sD:g}$', fontsize=9.5)
             if i == len(rows) - 1:
-                ax.set_xlabel(r'$(y - y_c)/D$')
+                ax.set_xlabel(S.SYMBOLS['yD'][0])
             if j == 0:
                 ax.set_ylabel(tex)
             ax.grid(alpha=0.25, lw=0.5)
@@ -339,9 +339,9 @@ def fig_A2(case, outdir):
                 ax.axhline(0.0, color='0.7', lw=0.7)
                 ax.grid(alpha=0.25, lw=0.5)
             ax.set_xlim(-3, 3)
-            ax.set_title(f'$x/D = {sD:g}$', fontsize=9.5)
+            ax.set_title(f'$x/D_{{\\chi}} = {sD:g}$', fontsize=9.5)
             if i == len(rows) - 1:
-                ax.set_xlabel(r'$(y - y_c)/D$')
+                ax.set_xlabel(S.SYMBOLS['yD'][0])
             if j == 0:
                 ax.set_ylabel(tex)
         axs[i, 0].text(0.0, 1.16, rowtitle, transform=axs[i, 0].transAxes,
@@ -397,17 +397,17 @@ def fig_A3(case, outdir):
         ax.set_xlim(-2.2, 2.2)
         # H3: the overbar is on omega, never on Pi.
         ax.set_ylabel(r'$\langle \bar\omega,\, \Pi \rangle$')
-        ax.set_xlabel(r'$(y - y_c)/D$')
-        ax.set_title(r'$x/D = %g$' % sts[j])
+        ax.set_xlabel(S.SYMBOLS['yD'][0])
+        ax.set_title(r'$x/D_{\chi} = %g$' % sts[j])
         ax.grid(alpha=0.25, lw=0.5)
         ax.legend(loc='upper left')
         # sign table over the two shear-layer lobes.  ROWS ARE THE ARMS
         # (Sanaa: fDNS / LES (no model) / Smagorinsky / LES-GPNN), columns
         # the two lobes.
         ax2 = axs[1]
-        lobes = [(r'upper lobe' '\n' r'$0.2 < (y-y_c)/D < 1.2$',
+        lobes = [(r'upper lobe' '\n' r'$0.2 < (y-y_c)/D_{\chi} < 1.2$',
                   (yoD > 0.2) & (yoD < 1.2)),
-                 (r'lower lobe' '\n' r'$-1.2 < (y-y_c)/D < -0.2$',
+                 (r'lower lobe' '\n' r'$-1.2 < (y-y_c)/D_{\chi} < -0.2$',
                   (yoD > -1.2) & (yoD < -0.2))]
         ax2.axis('off')
         cell = []
@@ -597,7 +597,8 @@ def fig_A4(case, outdir):
         ['model'] + cols + ['note'],
         rows,
         r'A priori correlation $\rho(\Pi, \hat{\Pi})$ per domain region',
-        subtitle=r'[PC21] layout; regions are the intervals of $(x - x_c)/D$ '
+        subtitle=r'[PC21] layout; regions are the intervals of '
+                 r'$(x - x_c)/D_{\chi}$ '
                  r'this run itself uses. The model rows are still to be '
                  r'filled.')
     cap = ('The closure this run carries is not tabulated as a model row '
@@ -981,9 +982,9 @@ def fig_A7(case, outdir):
                         label=rf'$\sigma$ = {s:g}')
             ax.set_xlim(-3, 3); ax.grid(alpha=0.25, lw=0.5)
             if i == 0:
-                ax.set_title(f'$x/D = {sD:g}$')
+                ax.set_title(f'$x/D_{{\\chi}} = {sD:g}$')
             if i == len(models) - 1:
-                ax.set_xlabel(r'$(y - y_c)/D$')
+                ax.set_xlabel(S.SYMBOLS['yD'][0])
             if j == 0:
                 ax.set_ylabel(f'{S.model_panel_label(a)}\n'
                               + S.sym('Pi_star'))

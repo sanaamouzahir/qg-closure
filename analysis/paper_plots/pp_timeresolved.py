@@ -424,8 +424,9 @@ def _fig_C2_velocity(case, outdir, name, vp):
             if i == 0:
                 ax.set_title(tex, fontsize=10)
             if j == 0:
-                ax.set_ylabel(f'$(x-x_c)/D$={xD[ip]:.1f}\n'
-                              f'$(y-y_c)/D$={yD[ip]:.1f}', fontsize=8.5)
+                ax.set_ylabel(
+                    f'$(x-x_c)/D_{{\\chi}}$={S.num(xD[ip])}\n'
+                    f'$(y-y_c)/D_{{\\chi}}$={S.num(yD[ip])}', fontsize=8.5)
     # every time series carries the decorrelation time (Sanaa, 2026-08-06)
     dh = []
     for _r in axs:
@@ -503,8 +504,10 @@ def fig_C2(case, outdir):
         yo = (iy[ip] + 0.5) * case.dy
         ax.set_ylabel(S.sym('Pi_star'))
         ax.set_title(f'{REG.get(int(reg[ip]), reg[ip])}  --  probe at '
-                     f'$(x - x_c)/D$ = {(xo - case.x_c) / case.D:.2f}, '
-                     f'$(y - y_c)/D$ = {(yo - case.y_c) / case.D:.2f}',
+                     f'$(x - x_c)/D_{{\\chi}}$ '
+                     f'= {S.num((xo - case.x_c) / case.D)}, '
+                     f'$(y - y_c)/D_{{\\chi}}$ '
+                     f'= {S.num((yo - case.y_c) / case.D)}',
                      fontsize=9.3)
         ax.grid(alpha=0.25, lw=0.5)
         ax.axhline(0.0, color='0.6', lw=0.7)
@@ -597,10 +600,13 @@ def fig_C3(case, outdir):
         p = case.arms[a].prog
         g, _ = S.guard(p['corr'])
         _join(ax, _tau(case, p['t']), g, _y0, S.style_for(a))
+    # Sanaa round 5: the corr(t) family keeps its legend INSIDE the axes,
+    # top right -- rho decays away from that corner, so nothing is hidden.
     ax.legend(handles=S.legend_handles(arms) + [_anch_full]
               + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
                             label=S.label_for(w)) for w in tw],
-              fontsize=7.6, ncol=2)
+              fontsize=7.6, ncol=1, loc='upper right', framealpha=0.92,
+              facecolor='white', edgecolor='0.7')
     ax1 = axs[0, 1]
     for a in arms:
         p = case.arms[a].prog
@@ -653,8 +659,8 @@ def fig_C3(case, outdir):
         # '.1f' rounded the grid-scale band's share to "0.0%", which reads
         # as "empty" for a band that carries 4.2e-3 percent -- small, but a
         # measured number, and the L005 guard only works if it is legible.
-        slot.set_title(f'{tex}   ($w_b$ = '
-                       f'{S.fmt(100 * frac, ".2g")}%)', fontsize=9.3)
+        slot.set_title(f'{tex}   ($w_b$ = {S.num(100 * frac)}%)',
+                       fontsize=9.3)
         slot.set_ylabel(r'$\rho(t)$')
         slot.grid(alpha=0.25, lw=0.5)
     dh = [plt.Line2D([], [], color='#8c1d40', lw=0.7, ls='--', alpha=0.6,
@@ -679,7 +685,8 @@ def fig_C3(case, outdir):
     if dh:
         flat[0].legend(
             handles=(flat[0].get_legend_handles_labels()[0] + dh),
-            fontsize=7.0, ncol=1)
+            fontsize=7.0, ncol=1, loc='upper right', framealpha=0.92,
+            facecolor='white', edgecolor='0.7')
     fig.suptitle('Correlation with fDNS: full band, anomaly and '
                  'band-resolved', y=0.995)
     fig.tight_layout(rect=(0, 0.02, 1, 0.965))
@@ -920,14 +927,20 @@ def fig_C3a(case, outdir):
             continue
         g, _ = S.guard(p['corr'])
         _join(ax, _tau(case, p['t']), g, y_anch, S.style_for(a))
-    # SANAA 2026-08-12 (round 4): the upper-right in-axes legend sat on the
-    # curves; ONE horizontal legend UNDER the axes instead, same handles.
+    # SANAA 2026-08-12 (round 5): the CORRELATION figures get their legend
+    # BACK, top-right INSIDE the axes.  Round 4 had moved every legend
+    # below the axes because in-axes boxes hid curves on the MEAN plots --
+    # but rho(t) decays from 1 toward 0 and leaves the upper right of this
+    # axes empty by construction, so the box hides nothing here and the
+    # reader gets the arm names next to the curves instead of a caption's
+    # distance away.  The below-axes rule stands unchanged on the mean /
+    # profile / spectra figures; this is the corr(t) family only.
     hs = (S.legend_handles(arms) + [anch]
           + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
                         label=S.label_for(w)) for w in tw] + [lev])
-    fig.legend(handles=hs, fontsize=8.8, ncol=min(len(hs), 6),
-               loc='lower center', bbox_to_anchor=(0.5, 0.004))
-    fig.tight_layout(rect=(0, 0.085, 1, 0.97))
+    ax.legend(handles=hs, fontsize=8.8, ncol=1, loc='upper right',
+              framealpha=0.92, facecolor='white', edgecolor='0.7')
+    fig.tight_layout(rect=(0, 0.01, 1, 0.97))
     cap = (S.population("valid-masked; the run's own corr definition "
                         '(single-source metrics module, metric_version '
                         + str(case.meta.get('metric_version')) + ')')

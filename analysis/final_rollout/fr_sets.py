@@ -31,7 +31,7 @@ QUANT = (
 
 
 def _lab(token, xd):
-    return '%s   $x/D = %.2f$' % (C.DISP(token), xd)
+    return '%s   $x/%s = %s$' % (C.DISP(token), C._DCHI, C.NUM(xd))
 
 
 # ------------------------------------------------------------------ fields
@@ -161,8 +161,8 @@ def profiles(cases, out, prefix='', pop='full'):
                 labelled.add((C.TRUTH, xd))
                 lb = _lab(C.TRUTH, xd)
             y, vt = ref.profile('truth', xd, q, pop=pop)
-            ax.plot(y, vt, color=C.COL[C.TRUTH], lw=2.6, ls=SLS[si],
-                    label=lb)
+            ax.plot(y, vt, color=C.COL[C.TRUTH], lw=C.LW[C.TRUTH],
+                    ls=SLS[si], label=lb)
             for c in cases:
                 y, va = c.profile('arm', xd, q, pop=pop)
                 # the recorded core statistic is ALWAYS the m_rig one --
@@ -177,7 +177,7 @@ def profiles(cases, out, prefix='', pop='full'):
         C.shade_wake(ax)
         # Sanaa 2026-08-12: no m_rig band -- the body/sponge exclusion
         # shading is gone with the m_rig population (see the module note).
-        ax.set_xlabel(r'$(y-y_c)/D$')
+        ax.set_xlabel(C.YD_LAB)
         ax.set_ylabel(lab)
         ax.set_xlim(*C.PROFILE_XLIM)
         ax.legend(fontsize=8.2, loc='center left', bbox_to_anchor=(1.01, 0.5))
@@ -212,8 +212,8 @@ def profiles_by_station(cases, out, prefix='', pop='full'):
             b = ax[si]
             # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
             y, vt = C.truth_case(cases).profile('truth', xd, q, pop=pop)
-            b.plot(y, vt, color=C.COL[C.TRUTH], lw=2.6, ls='-',
-                   label=C.DISP(C.TRUTH))
+            b.plot(y, vt, color=C.COL[C.TRUTH], lw=C.LW[C.TRUTH],
+                   ls='-', label=C.DISP(C.TRUTH))
             for c in cases:
                 y, va = c.profile('arm', xd, q, pop=pop)
                 _, vt = c.profile('truth', xd, q)
@@ -225,8 +225,9 @@ def profiles_by_station(cases, out, prefix='', pop='full'):
                                  truth_core=float(np.nanmean(vt[core]))))
             C.shade_wake(b, label=(si == 0))
             # Sanaa 2026-08-12: no m_rig band on mean profiles (module note)
-            b.set_title(r'$x/D = %.2f$' % xd, fontsize=11.5)
-            b.set_xlabel(r'$(y-y_c)/D$')
+            b.set_title('$x/%s = %s$' % (C._DCHI, C.NUM(xd)),
+                        fontsize=11.5)
+            b.set_xlabel(C.YD_LAB)
             b.set_xlim(*C.PROFILE_XLIM)
             if si == 0:
                 b.set_ylabel(lab)
@@ -249,7 +250,8 @@ def spectra(cases, out, name='spectra_EZ.png'):
         b = ax[j]
         # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
         b.loglog(k[m], C.truth_case(cases).spectrum('truth', what)[m],
-                 color=C.COL[C.TRUTH], lw=2.8, label=C.DISP(C.TRUTH))
+                 color=C.COL[C.TRUTH], lw=C.LW[C.TRUTH],
+                 label=C.DISP(C.TRUTH))
         for c in cases:
             b.loglog(k[m], c.spectrum('arm', what)[m], color=C.COL[c.token],
                      lw=1.5, ls=C.LS[c.token], label=C.DISP(c.token))
@@ -298,7 +300,8 @@ def col_rms(cases, out, name='colrms_omega.png'):
     fig, ax = plt.subplots(3, 1, figsize=(8.6, 10.0), sharex=True)
 
     # ONE fDNS curve, from the NAMED reference arm -- see `profiles`
-    ax[0].plot(C.XD, t, color=C.COL[C.TRUTH], lw=2.8, label=C.DISP(C.TRUTH))
+    ax[0].plot(C.XD, t, color=C.COL[C.TRUTH], lw=C.LW[C.TRUTH],
+               label=C.DISP(C.TRUTH))
     lo = np.nanmin(t)
     for c in cases:
         a = c.col_rms_omega('arm')
@@ -337,7 +340,7 @@ def col_rms(cases, out, name='colrms_omega.png'):
             wake_max_abs_excess_xD=float(C.XD[wake][np.nanargmax(d0[wake])]),
             arm_peak_col_rms=float(np.nanmax(a)))
     ax[2].set_ylabel(C.COLRMS_RATIO, fontsize=10.5)
-    ax[2].set_xlabel(r'$x/D$')
+    ax[2].set_xlabel(C.XD_LAB)
     for b in ax:
         b.set_xlim(C.XD.min(), C.XD.max())
     # Sanaa 2026-08-12 (round 4): the three per-panel in-axes legends sat
@@ -474,8 +477,8 @@ def transfer(case, out, horizon, name):
         Ft = np.fft.rfft2(wt * m, norm='forward')
         tz_t = C.shellsum((np.conj(Ft) * np.fft.rfft2(pt * m,
                                                      norm='forward')).real)
-        ax.plot(np.arange(C.NSH), tz_t, color=C.COL[C.TRUTH], lw=2.8,
-                label=C.DISP(C.TRUTH))
+        ax.plot(np.arange(C.NSH), tz_t, color=C.COL[C.TRUTH],
+                lw=C.LW[C.TRUTH], label=C.DISP(C.TRUTH))
     ax.plot(np.arange(C.NSH), tz_a, color=C.COL[case.token], lw=1.6,
             ls=C.LS[case.token], label=C.DISP(case.token))
     ax.set_xscale('symlog', linthresh=4.0)

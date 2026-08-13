@@ -225,10 +225,12 @@ def build(out, stations=None):
             ci = np.clip(np.rint((yc_f / dxc)).astype(int), 0, Nc - 1)
             inside = col[ci]
             ax.plot(yd_c, vc, color=C.STATION_RAMP[si], lw=2.6, ls='-',
-                    label='%s   $x/D = %.2f$' % (C.TRUTH, sts[j]))
+                    label='%s   $x/%s = %s$'
+                          % (C.TRUTH, C._DCHI, C.NUM(sts[j])))
             ax.plot(np.where(inside, yd_f, np.nan), vf,
                     color=C.STATION_RAMP[si], lw=1.4, ls='--',
-                    label='%s   $x/D = %.2f$' % (C.DNS, sts[j]))
+                    label='%s   $x/%s = %s$'
+                          % (C.DNS, C._DCHI, C.NUM(sts[j])))
             ax.plot(np.where(~inside, yd_f, np.nan), vf,
                     color=C.STATION_RAMP[si], lw=0.8, ls='--', alpha=0.30)
             # per-station panel: colour encodes the LEG, since the station
@@ -245,8 +247,9 @@ def build(out, stations=None):
             # is NAMED (body / sponge) rather than read as missing data.
             C.shade_column_exclusions(b, ic, label=(si == 0),
                                       xlim=C.PROFILE_XLIM)
-            b.set_title(r'$x/D = %.2f$' % sts[j], fontsize=11.5)
-            b.set_xlabel(r'$(y-y_c)/D$')
+            b.set_title('$x/%s = %s$' % (C._DCHI, C.NUM(sts[j])),
+                        fontsize=11.5)
+            b.set_xlabel(C.YD_LAB)
             b.set_xlim(*C.PROFILE_XLIM)
             if si == 0:
                 b.set_ylabel(lab)
@@ -254,9 +257,11 @@ def build(out, stations=None):
 
             # ---- full-frame twins of the same two layouts ----------------
             ax3.plot(yd_c, vc_full, color=C.STATION_RAMP[si], lw=2.6, ls='-',
-                     label='%s   $x/D = %.2f$' % (C.TRUTH, sts[j]))
+                     label='%s   $x/%s = %s$'
+                           % (C.TRUTH, C._DCHI, C.NUM(sts[j])))
             ax3.plot(yd_f, vf, color=C.STATION_RAMP[si], lw=1.4, ls='--',
-                     label='%s   $x/D = %.2f$' % (C.DNS, sts[j]))
+                     label='%s   $x/%s = %s$'
+                           % (C.DNS, C._DCHI, C.NUM(sts[j])))
             f = ax4[si]
             f.plot(yd_c, vc_full, color=C.COL[C.TRUTH], lw=2.6, ls='-',
                    label=C.TRUTH)
@@ -265,8 +270,9 @@ def build(out, stations=None):
             C.shade_wake(f, label=(si == 0))
             C.shade_column_exclusions(f, ic, label=(si == 0),
                                       xlim=C.PROFILE_XLIM)
-            f.set_title(r'$x/D = %.2f$' % sts[j], fontsize=11.5)
-            f.set_xlabel(r'$(y-y_c)/D$')
+            f.set_title('$x/%s = %s$' % (C._DCHI, C.NUM(sts[j])),
+                        fontsize=11.5)
+            f.set_xlabel(C.YD_LAB)
             f.set_xlim(*C.PROFILE_XLIM)
             if si == 0:
                 f.set_ylabel(lab)
@@ -285,7 +291,7 @@ def build(out, stations=None):
                 C.shade_column_exclusions(
                     a_, int(np.argmin(np.abs(xd_c - sts[jj]))),
                     label=(xd == want[0]), xlim=C.PROFILE_XLIM)
-            a_.set_xlabel(r'$(y-y_c)/D$')
+            a_.set_xlabel(C.YD_LAB)
             a_.set_ylabel(lab)
             a_.set_xlim(*C.PROFILE_XLIM)
             a_.legend(fontsize=8.2, loc='center left',

@@ -319,6 +319,13 @@ STATION_RAMP = ('#9ecae1', '#4292c6', '#08519c')
 # secondary encoding so identity is never colour-alone
 LS = dict(_AP.LS)
 LW = dict(_AP.LW)
+# THE canvas number format, from the same shared module (L009).  Sanaa
+# 2026-08-12 (round 5): no number a reader sees carries more than two
+# decimals.  It is a re-export, not a copy -- `arm_palette` is the only
+# module both figure engines import, so a per-engine formatter would be
+# the same drift the palette itself was created to stop.
+NUM = _AP.num
+TEXNUM = _AP.texnum
 
 # FIELD COLOUR RANGES.  Every range is stated in the FILENAME, because
 # CONVENTIONS 3a requires a panel to declare its scale and this canvas may
@@ -1017,7 +1024,12 @@ def _vlim_3a_measure():
 # Every span in this deliverable goes through one of these helpers, so a
 # shaded area without a legend entry is now impossible by construction
 # rather than by review.
-WAKE_CORE_LAB = r'$|y-y_c|/D<1/2$'
+# ONE string for the wake-core set (Sanaa round 5).  It lives in pp_style
+# beside the shade colours the battery uses for the same region; this is a
+# re-export so the two engines cannot drift (L009).  It also picks up the
+# D -> D_chi correction: the axis divides by the area-equivalent diameter.
+import pp_style as _PS                                       # noqa: E402
+WAKE_CORE_LAB = _PS.CORE_LAB
 WAKE_CORE_COL = '#f2c14e'
 BODY_LAB = r'$\chi_{\mathrm{obs}}>1/2$'
 BODY_COL = '#4d4d4d'
@@ -1228,44 +1240,78 @@ def _req():
         raise RuntimeError('fr_core.configure(<member>) first')
 
 
-# ---------------------- Re(t) FIELD TITLE (Sanaa 2026-08-12, round 4) -----
+# ------------- Re(t) FIELD TITLE (Sanaa 2026-08-12, round 5: SYMBOLIC) ----
 # EVERY delivered field figure carries a latexified two-line title:
-#   line 1  Re(t) = U(t) h / nu  with the COMPUTED value(s) for the member
-#   line 2  the member's own U(t) law, h and nu
-# ONE template lives here; per-figure hand edits are forbidden.
+#   line 1  Re(t) = U(t) ell / nu, ell = <this geometry's own symbol>
+#   line 2  the member's own U(t) law and viscosity, IN SYMBOLS
 #
-# h is the FRONTAL HEIGHT Sanaa ruled per member (2026-08-12; measured from
-# the stored chi maps).  It is NOT the area-equivalent D above -- D keeps
-# the starring/station scale, h is the bluff-body Reynolds length.  nu is
-# the charter viscosity U_mid * D_charter / Re_mid (training/modulation.py
-# S2) for every member EXCEPT where the run itself scaled nu (NU_RUN
-# below).  U(t) laws are READ from the modulation charter, never
-# re-derived (L002):
-#   * const members hold U = 2.00 -- ALL of them, including
-#     FPSub-sail_6000, which reaches Re 6000 by scaling nu, not U
-#     (DNS_FR_params.yaml on mseas: U = 2.00, nu = 4.1887e-4
-#     = 6.4443e-4 x 3900/6000).  CORRECTION 2026-08-12: the round-4
-#     title printed the shared-nu equivalent U = 3.08 -- a U that never
-#     ran (L016 violation).  The title now carries the run's own U and
-#     nu; Re = 2.00 x 1.77 / 4.1887e-4 = 8,451 -> 8,450 on canvas (the
-#     old canvas said 8,460, the rounding artifact of 3.08 ~ 3.0769).
-#   * FPSq-chirp (swept sine; tables chirp_dt*_T120.npz: modulation over
-#     t in [30, 120]):  U(t) = 2.00 + 0.87 sin(2 pi f0 tau (1 + tau/H)),
-#     tau = t - 30, H = 90, f0 = 1/P_sine = 1/14.96, sweep f0 -> 3 f0
-#     (0.5 (f1 - f0) = f0 exactly, hence the compact phase).  U range
-#     [1.1282, 2.8718] -- VERIFIED 2026-08-12 by reading the pull bundle's
-#     own U_series (sq05_coarse: min 1.128380, max 2.871789).
-#   * FPC-telS-A (telegraph): U in {1.1282, 2.8718}, dwell ~ Exp(11.968)
-#     (telS_05_coarse U_series: min 1.128205, max 2.871795).
+# ROUND 5 IS THE NOTATION ROUND.  Round 4 printed COMPUTED NUMBERS here --
+# Re ~ 3,910; U(t) = 2.00; h = 1.26; nu = 6.44e-4.  Sanaa's ruling:
+#
+#     "NO decimal numbers in plot titles/annotations -- variable names
+#      only, consistent with the paper.  Numeric values live only in the
+#      paper's tables.  EVERY symbol printed on a canvas must exist in
+#      main.tex with the same meaning."
+#
+# So the title is now PURELY SYMBOLIC and every token below is a
+# \newcommand in paper/sgs_ieee/main.tex with the identical meaning:
+#
+#   ell      the generic Reynolds reference length (main.tex \ellref)
+#   D        circular-island DIAMETER / square-prism SIDE  (\Dcyl)
+#   h_c      cape protrusion HEIGHT above the coastal wall (\Hcape)
+#   L        submarine hull LENGTH                         (\Lhull)
+#   Ubar     reference inlet speed                         (\Ubar)
+#   a_U      inlet modulation amplitude                    (\amod)
+#   nu_0     the ensemble viscosity, every member but one  (\nuz)
+#   nu_1     the reduced Reynolds-OOD viscosity            (\nuo)
+#   T_w      spin-up interval before the modulation starts (\Tw)
+#   T_sw     frequency-sweep duration of the chirp         (\Tsw)
+#   P_1      base sinusoid period                          (main.tex)
+#   tau_dwell  telegraph mean dwell time                   (main.tex)
+#
+# SANAA'S SYMBOL RULE (2026-08-12, binding): a symbol names WHAT THE LENGTH
+# IS.  A diameter is D, a length is L, a height is h.  The submarine is
+# quoted on its HULL LENGTH -- the standard convention for hulls -- so its
+# symbol is L and never D; the cape is quoted on its protrusion height, so
+# h_c.  No symbol denotes two different lengths anywhere: the coarse
+# area-equivalent diameter that scales the axes stays D_chi (subscripted),
+# and the domain side is L_Omega in the paper.
+#
+# THE NUMBERS DO NOT DISAPPEAR, THEY MOVE.  Every value that used to be on
+# the canvas is in main.tex tab:dimensions / tab:modulation, and the
+# per-member measurements stay HERE, machine-readable, because they are the
+# provenance of the Reynolds numbers that table quotes.  They are asserted
+# against the run, not re-derived (L002):
+#   * nu: the charter value for every member except where the RUN scaled it
+#     (NU_RUN); FPSub-sail_6000's own DNS_FR_params.yaml is the authority --
+#     it held U = Ubar and reached its Re by lowering nu to 4.1887e-4.
+#   * U(t) laws read from training/modulation.py: const U = Ubar;
+#     FPSq-chirp swept sine with phase 2 pi f0 tau (1 + tau/T_sw),
+#     tau = t - T_w, T_sw = 90, f0 = 1/P_1, sweeping f0 -> 3 f0 (so the end
+#     period is P_1/3, matching main.tex's sine(P1->P2), P2 = P1/3);
+#     FPC-telS-A telegraph between (1 -/+ a_U) Ubar with Exp dwell.
+#     U-ranges VERIFIED against each bundle's own stored U_series
+#     (sq05_coarse min 1.128380 max 2.871789; telS_05_coarse min 1.128205
+#     max 2.871795).
 NU_TITLE = 6.4443e-4
 # Members whose RUN scaled nu off the charter value; the member's own
 # DNS_FR_params.yaml is the authority (read on mseas, 2026-08-12).
 # Everyone absent here ran the shared NU_TITLE.
 NU_RUN = {'FPSub-sail_6000': 4.1887e-4}
-H_FRONTAL = {
-    'FPC-const': 1.26, 'FPC-telS-A': 1.26, 'FPSq-chirp': 1.26,
-    'FPCape-const': 4.03, 'FPCape-const_short': 2.75,
-    'FPSub-sail_3900': 1.77, 'FPSub-sail_6000': 1.77,
+# THE REYNOLDS REFERENCE LENGTH PER MEMBER, with the SYMBOL that names it.
+# (symbol, value).  Round 4 quoted the frontal height for every member;
+# Sanaa's round-5 ruling replaces that with each geometry's conventional
+# scale, so the submarine members move from the 1.77 sail height to the
+# 10.60 hull length and their quoted Re moves with it (5,500 -> 32,900 and
+# 8,450 -> 50,600).  tab:dimensions already carried those values.
+ELL_REF = {
+    'FPC-const':          (r'D',     1.26),   # circular island: diameter
+    'FPC-telS-A':         (r'D',     1.26),   # same body, telegraph inlet
+    'FPSq-chirp':         (r'D',     1.26),   # square prism: side
+    'FPCape-const':       (r'h_c',   4.03),   # cape: height above the wall
+    'FPCape-const_short': (r'h_c',   2.75),
+    'FPSub-sail_3900':    (r'L',    10.60),   # submarine: hull length
+    'FPSub-sail_6000':    (r'L',    10.60),
 }
 U_LAW = {
     'FPC-const': ('const', 2.00),
@@ -1276,46 +1322,59 @@ U_LAW = {
     'FPSq-chirp': ('sweep', (1.1282, 2.8718)),
     'FPC-telS-A': ('telegraph', (1.1282, 2.8718)),
 }
+
+
 def _nu():
     """The viscosity the configured member's run ACTUALLY used."""
     return NU_RUN.get(MEMBER, NU_TITLE)
 
 
-def _nu_tex():
-    return r'\nu=%.2f\times10^{-4}' % (_nu() * 1e4)
+def _nu_sym():
+    """The SYMBOL for this member's viscosity -- nu_1 iff its run scaled nu.
+
+    Keyed on NU_RUN, i.e. on the same table the numeric value comes from,
+    so the symbol and the number can never disagree.
+    """
+    return r'\nu_1' if MEMBER in NU_RUN else r'\nu_0'
 
 
-def _re_val(u):
-    """U h / nu for the configured member, rounded to the nearest 10."""
-    return int(round(u * H_FRONTAL[MEMBER] / _nu() / 10.0) * 10)
+def re_value():
+    """U ell / nu at U = Ubar, for the RECORD -- never for a canvas.
 
-
-def _re_tex(v):
-    return '{:,}'.format(int(v)).replace(',', '{,}')
+    Kept because it is the provenance of the Reynolds number
+    tab:dimensions quotes for this member, and the driver writes it into
+    rec_*.json.  Rounded to the nearest hundred, matching the table.
+    """
+    _req()
+    u = U_LAW[MEMBER][1]
+    u = u if isinstance(u, float) else 2.00
+    return int(round(u * ELL_REF[MEMBER][1] / _nu() / 100.0) * 100)
 
 
 def re_title():
-    """The two-line field title for the configured member."""
+    """The two-line SYMBOLIC field title for the configured member.
+
+    Carries no numeral of any kind: every quantity is the symbol main.tex
+    defines for it.  A reader who wants the value reads tab:dimensions.
+    """
     _req()
-    h = H_FRONTAL[MEMBER]
-    kind, p = U_LAW[MEMBER]
+    ell = ELL_REF[MEMBER][0]
+    nu = _nu_sym()
+    kind, _ = U_LAW[MEMBER]
+    l1 = (r'$\mathrm{Re}(t)=U(t)\,\ell/\nu,\;\;\;\; \ell=%s,\;\;\;\; \nu=%s$'
+          % (ell, nu))
     if kind == 'const':
-        l1 = r'$Re(t)=U(t)\,h/\nu \approx %s$' % _re_tex(_re_val(p))
-        l2 = (r'$U(t)=%.2f,\;\;\; h=%.2f,\;\;\; %s$' % (p, h, _nu_tex()))
+        l2 = r'$U(t)=\bar{U}$'
     elif kind == 'sweep':
-        lo, hi = _re_val(p[0]), _re_val(p[1])
-        l1 = (r'$Re(t)=U(t)\,h/\nu \in [%s,\ %s]$'
-              % (_re_tex(lo), _re_tex(hi)))
-        l2 = (r'$U(t)=2.00+0.87\,\sin[2\pi f_0\tau(1+\tau/H)],\;\;'
-              r'\tau=t-30,\; H=90,\; f_0=1/14.96,\;\; h=%.2f,\;\; %s$'
-              % (h, _nu_tex()))
+        # the phase is the charter's, written with the paper's symbols:
+        # main.tex eq:chirp, f_0 = 1/P_1, tau = t - T_w, sweep to 3 f_0
+        l2 = (r'$U(t)=\bar{U}\left[1+a_U\sin\left(2\pi f_0\,\tau'
+              r'\left(1+\tau/T_{\mathrm{sw}}\right)\right)\right],\;\;\;\;'
+              r'\tau=t-T_{\mathrm{w}},\;\;\;\; f_0=1/P_1$')
     elif kind == 'telegraph':
-        lo, hi = _re_val(p[0]), _re_val(p[1])
-        l1 = (r'$Re(t)=U(t)\,h/\nu \in \{%s,\ %s\}$'
-              % (_re_tex(lo), _re_tex(hi)))
-        l2 = (r'$U(t)\in\{1.13,\ 2.87\},\;\;'
-              r'\Delta t_{\mathrm{dwell}}\sim\mathrm{Exp}(11.97),\;\;'
-              r' h=%.2f,\;\; %s$' % (h, _nu_tex()))
+        l2 = (r'$U(t)\in\{(1-a_U)\bar{U},\,(1+a_U)\bar{U}\},\;\;\;\;'
+              r'\Delta t_{\mathrm{dwell}}\sim'
+              r'\mathrm{Exp}(\tau_{\mathrm{dwell}})$')
     else:
         raise KeyError(kind)
     return l1 + '\n' + l2
@@ -1714,7 +1773,8 @@ def field_panel(ax, fig, raw, token, t, vlim, cbar=True, title=True):
                    aspect='equal')
     ax.contour(body, levels=[0.5], colors='k', linewidths=1.3)
     if title:
-        ax.set_title('%s        $t/T_s = %d$' % (DISP(token), itshed(t)),
+        ax.set_title('%s        $t/T_{\\mathrm{shed}} = %d$'
+                     % (DISP(token), itshed(t)),
                      fontsize=11.5)
     ax.set_xticks([])
     ax.set_yticks([])
@@ -1752,8 +1812,26 @@ def field_panel(ax, fig, raw, token, t, vlim, cbar=True, title=True):
 # delivery.  The quantity is unchanged (still the CONVENTIONS 3
 # non-dimensionalised vorticity); only the decoration leaves the canvas.
 # The non-dimensionalisation statement lives in the provenance record.
-_OM = r'\omega'
-_OMT = r'\omega_{fDNS}'
+# ONE NAME PER QUANTITY (Sanaa 2026-08-12, round 5).  These labels used the
+# BARE letters `\omega` and `u` while `analysis/paper_plots` used `\bar\omega`
+# and `\bar u` for the SAME filtered fields, so one delivery folder carried
+# two names for one quantity -- exactly what this round removes.  main.tex
+# writes every resolved field with an overbar (\filt), so the overbar is the
+# convention and both engines now carry it.  (The `*` superscript stays off
+# every canvas per her 2026-08-12 ruling; the non-dimensionalisation is
+# stated in the provenance record.)
+_OM = r'\bar\omega'
+_OMT = r'\bar\omega_{\mathrm{fDNS}}'
+# The length that scales every spatial axis is the AREA-EQUIVALENT obstacle
+# diameter, G['D'] = 2 sqrt(A_chi / pi) measured on the coarse chi map
+# (nr_common.py).  main.tex calls that D_chi and reserves the bare D for the
+# circular island's diameter / the square's side, which is a DIFFERENT
+# measurement (1.26 vs the mask's 1.2484) and is the Reynolds length.  The
+# axes therefore say D_chi, so that no canvas divides by a `D` the title
+# would resolve differently.
+_DCHI = r'D_{\chi}'
+XD_LAB = r'$x/%s$' % _DCHI
+YD_LAB = r'$(y-y_c)/%s$' % _DCHI
 COLRMS = r'$\left[\langle %s{}^{2}\rangle_{y,t}\right]^{1/2}$' % _OM
 COLRMS_DIFF = (r'$\left[\langle %s{}^{2}\rangle_{y,t}\right]^{1/2}-'
                r'\left[\langle %s{}^{2}\rangle_{y,t}\right]^{1/2}$'
@@ -1777,16 +1855,19 @@ RHO_LAB = (r'$\rho(k)=\left(1+a(k)^{2}-\epsilon(k)^{2}\right)'
            r'\,/\,2\,a(k)$')
 TZ_LAB = (r'$T_Z(k)=\sum_{|k|}\mathrm{Re}\,'
           r'\overline{\mathcal{F}\{\omega\}}\,\mathcal{F}\{\Pi\}$')
-U_MEAN_TOT = r'$\langle u\rangle/U$'
+# Round 5: the resolved velocity carries the SAME overbar as in main.tex and
+# in `analysis/paper_plots` -- these labels were the bare-letter half of the
+# two-names-for-one-quantity split (see _OM above).
+U_MEAN_TOT = r'$\langle \bar u\rangle/U$'
 # the rotational panel is the total minus the free stream, exactly:
 # Case.profile returns mu/U for 'u_mean_rot' and mu/U + 1 for
 # 'u_mean_total', so the two labels differ by 1 and say so.
-U_MEAN_ROT = r'$\langle u\rangle/U-1$'
-U_RMS = r"$\left[\langle u'^{2}\rangle\right]^{1/2}/U$"
-V_RMS = r"$\left[\langle v'^{2}\rangle\right]^{1/2}/U$"
-UU = r"$\langle u'u'\rangle/U^{2}$"
-VV = r"$\langle v'v'\rangle/U^{2}$"
-UV = r"$\langle u'v'\rangle/U^{2}$"
+U_MEAN_ROT = r'$\langle \bar u\rangle/U-1$'
+U_RMS = r"$\left[\langle \bar u'^{2}\rangle\right]^{1/2}/U$"
+V_RMS = r"$\left[\langle \bar v'^{2}\rangle\right]^{1/2}/U$"
+UU = r"$\langle \bar u'\bar u'\rangle/U^{2}$"
+VV = r"$\langle \bar v'\bar v'\rangle/U^{2}$"
+UV = r"$\langle \bar u'\bar v'\rangle/U^{2}$"
 
 
 def save(fig, path):

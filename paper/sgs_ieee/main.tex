@@ -20,6 +20,40 @@
 \newcommand{\Tw}{T_{\mathrm{w}}}
 \newcommand{\Ubar}{\bar{U}}
 \newcommand{\Tsh}{T_{\rm shed}}
+% ---------------------------------------------------------------------------
+% ONE SYMBOL PER QUANTITY.  Every symbol printed on a figure canvas produced
+% by analysis/final_rollout and analysis/paper_plots is defined here with the
+% same meaning; the figure engines carry no symbol this preamble does not.
+% A symbol names WHAT THE LENGTH IS: a diameter is D, a length is L, a height
+% is h.  No symbol denotes two different lengths and no length carries two
+% symbols -- which is why the domain side is L_Omega, not L.
+%   \ellref   generic Reynolds reference length (the one in Re = U ell / nu)
+%   \Dcyl     circular-island DIAMETER, and the square prism's SIDE, which is
+%             its transverse dimension and is set equal to it  (their \ellref)
+%   \Hcape    cape protrusion HEIGHT above the coastal wall     (its \ellref)
+%   \Lhull    submarine hull LENGTH                             (its \ellref)
+%   \Dchi     area-equivalent obstacle diameter -- ALSO the length that
+%             nondimensionalizes every model input, target and figure axis
+%   \Ldom     side length of the doubly periodic domain
+%   \nuz,\nuo the ensemble viscosity and the reduced Reynolds-OOD viscosity
+%   \amod     inlet-speed modulation amplitude (a(k) is reserved for the
+%             spectral amplitude ratio on the a-posteriori figures)
+%   \sratio   coarsening ratio N_DNS / N_LES
+%   \dles     LES-leg Gaussian width multiplier
+%   \Tsw      frequency-sweep duration of the chirped inlet
+% ---------------------------------------------------------------------------
+\newcommand{\ellref}{\ell}
+\newcommand{\Dcyl}{D}
+\newcommand{\Hcape}{h_{c}}
+\newcommand{\Lhull}{L}
+\newcommand{\Dchi}{D_{\chi}}
+\newcommand{\Ldom}{L_{\Omega}}
+\newcommand{\nuz}{\nu_{0}}
+\newcommand{\nuo}{\nu_{1}}
+\newcommand{\amod}{a_{U}}
+\newcommand{\sratio}{s}
+\newcommand{\dles}{\delta_{\rm LES}}
+\newcommand{\Tsw}{T_{\rm sw}}
 
 \begin{document}
 
@@ -201,21 +235,48 @@ $\Jac{\psi}{\omega}
 The solver's two physical inputs are the kinematic viscosity $\nu$ and the
 prescribed inlet velocity $U(t)$; these two quantities define each
 simulation, and no Reynolds number is imposed. The viscosity is
-$\nu=6.4443\times10^{-4}$ for every member except the Reynolds-$6000$
-submarine case, which keeps $U=2.0$ and lowers the viscosity to
-$\nu=4.19\times10^{-4}$, an equivalent Reynolds-number shift since $\Rey$ is
-the only nondimensional parameter at fixed geometry. Every case, including
-the out-of-distribution evaluations, is therefore specified by its inlet
-history $U(t)$ and its geometry first, and the instantaneous Reynolds number
-follows as a derived quantity,
-\begin{equation*}
-\Rey(t)=\frac{U(t)\,h}{\nu},
-\end{equation*}
-with $h$ a reference length of the body. Because $h$ differs between
+$\nu=\nuz=6.44\times10^{-4}$ for every member except the Reynolds-shifted
+submarine case, which keeps $U=\Ubar$ and lowers the viscosity to
+$\nu=\nuo=4.19\times10^{-4}$, an equivalent Reynolds-number shift since
+$\Rey$ is the only nondimensional parameter at fixed geometry. Every case,
+including the out-of-distribution evaluations, is therefore specified by its
+inlet history $U(t)$ and its geometry first, and the instantaneous Reynolds
+number follows as a derived quantity,
+\begin{equation}
+\label{eq:reynolds}
+\Rey(t)=\frac{U(t)\,\ellref}{\nu},
+\end{equation}
+where $\ellref$ stands for the geometry's reference length. We adopt the
+convention standard for each body rather than one shared measurement, so
+that every quoted Reynolds number is directly comparable with the bluff-body
+literature, and each symbol names what its length physically is:
+\begin{equation}
+\label{eq:ellmap}
+\ellref=
+\begin{cases}
+\Dcyl, & \text{circular island: the diameter,}\\
+\Dcyl, & \text{square prism: the side,}\\
+\Hcape, & \text{coastal cape: the height above the wall,}\\
+\Lhull, & \text{submarine: the hull length.}
+\end{cases}
+\end{equation}
+The square prism's side is its transverse dimension, plays the same role as
+the cylinder diameter, and is set equal to it, so the two share the symbol
+$\Dcyl$ and their Reynolds numbers are directly comparable. The cape is a
+wall-mounted obstacle rather than a body in a free stream, and for
+wall-mounted bluff bodies and coastal headlands the conventional scale is
+the protrusion height above the wall $\Hcape$, because that height, not any
+streamwise measure, sets the separated shear layer and the size of the shed
+eddies. The submarine is a streamlined hull, for which the standard scale is
+the hull length $\Lhull$; the domain side is written $\Ldom$ throughout so
+that $\Lhull$ denotes one length only. Because $\ellref$ differs between
 geometries, one prescribed $U(t)$ corresponds to a different $\Rey(t)$ for
-every obstacle; Table~\ref{tab:dimensions} reports the measured reference
-lengths and the resulting Reynolds numbers. The frontal height $h$ is the
-convention quoted throughout unless stated otherwise.
+every obstacle; Table~\ref{tab:dimensions} reports each member's $\ellref$
+with its symbol and the Reynolds number it induces, together with the two
+other measured extents of the body. Every figure in this paper prints its
+member's own symbol -- $\Dcyl$ on the island and square panels, $\Hcape$ on
+the cape panels, $\Lhull$ on the submarine panels -- and never a numerical
+value.
 The terms $F_{\rm obs}$ and $F_{\rm sponge}$ impose the solid boundary and the
 aperiodic inflow and outflow treatment, respectively.
 
@@ -224,9 +285,9 @@ aperiodic inflow and outflow treatment, respectively.
 The computational domain is doubly periodic under the Fourier discretization,
 with
 \begin{equation*}
-\Omega=[0,L]\times[0,L],
+\Omega=[0,\Ldom]\times[0,\Ldom],
 \qquad
-L=8\pi.
+\Ldom=8\pi.
 \end{equation*}
 Aperiodic inflow and outflow behavior is introduced through sponge regions
 near the left and right boundaries. The sponge forcing is written
@@ -324,14 +385,14 @@ The reference DNS uses
 \begin{equation*}
 N_{\rm DNS}=2048,
 \qquad
-\Delta_{\rm DNS}=\frac{L}{N_{\rm DNS}}
+\Delta_{\rm DNS}=\frac{\Ldom}{N_{\rm DNS}}
 \simeq1.2\times10^{-2}.
 \end{equation*}
 The LES resolution is
 \begin{equation*}
 N_{\rm LES}=256,
 \qquad
-\delta=\frac{N_{\rm DNS}}{N_{\rm LES}}=8.
+\sratio=\frac{N_{\rm DNS}}{N_{\rm LES}}=8.
 \end{equation*}
 The LES therefore has $64$ times fewer planar degrees of freedom than the DNS.
 The time steps are
@@ -343,8 +404,19 @@ The time steps are
 Both solvers use the same physical domain, inflow and boundary treatment, and
 Brinkman formulation. Throughout the paper, LES-NM denotes the coarse solver
 advanced with no SGS model, LES-SMAG denotes the coarse solver with a standard
-Smagorinsky closure ($C_s=0.15$), and LES-CNN denotes the coarse solver with
-the learned closure. DNS snapshots are filtered to the LES scale (fDNS) to
+Smagorinsky closure~\cite{smagorinsky_general_1963}, and LES-CNN denotes the
+coarse solver with the learned closure. The Smagorinsky eddy viscosity is
+$\nu_t=(C_s\bar\Delta)^2|S|$ with $|S|$ the resolved strain-rate magnitude.
+We use $C_s=0.15$, a value fixed a priori from the literature and never
+tuned on our data: it lies inside the $0.1$--$0.2$ range of established LES
+practice, just below the theoretical estimate $C_s\simeq0.17$ that
+Lilly~\cite{lilly_representation_1967} obtained for isotropic turbulence
+from the inertial-range energy balance, and toward the lower end of that
+range as is customary for shear-dominated flows, where the isotropic
+estimate is known to be too dissipative~\cite{pope_turbulent_2000}. The same
+$C_s$ is used for every member and every geometry, in and out of
+distribution; no member-specific or geometry-specific value is fitted.
+DNS snapshots are filtered to the LES scale (fDNS) to
 define the reference fields and closure terms described next.
 
 % =============================================================================
@@ -375,7 +447,7 @@ The two widths are
 \qquad
 \alpha=1.5,
 \qquad
-\sigma_2=\delta_\ell\Delta_{\rm LES}.
+\sigma_2=\dles\,\Delta_{\rm LES}.
 \end{equation*}
 This convention is equivalent to
 $\widehat G=\exp(-k^2\bar\Delta^2/24)$ with
@@ -387,13 +459,14 @@ translation-invariant convolution, it commutes with spatial differentiation.
 
 Three filter widths were evaluated. Their transfer functions are reported in
 Table~\ref{tab:filters} and Fig.~\ref{fig:transfer}. The production
-calculations use $\delta_\ell=1.5$.
+calculations use $\dles=1.5$, so the LES-leg width is $1.5$ coarse cells and
+$\bar\Delta$ in the Smagorinsky eddy viscosity above is the same width.
 
 \begin{table}[t]
 \centering
 \begin{tabular}{lccc}
 \toprule
-Variant & $\delta_\ell$ & $\widehat G(k_c/2)$ &
+Variant & $\dles$ & $\widehat G(k_c/2)$ &
 $\widehat G(k_c)$ \\
 \midrule
 Gaussian, wide & 2.0 & $0.19$ & $1.3\times10^{-3}$ \\
@@ -521,23 +594,26 @@ Eq.~\eqref{eq:sdf}.}
 \subsection{Time-Dependent Inlet Forcing}
 
 The training ensemble is designed to expose the closure to changing flow
-conditions within individual trajectories. One kinematic viscosity
-$\nu=6.4443\times10^{-4}$ and one inlet-velocity law $U(t)$ are prescribed
-per case. The reference speed and modulation amplitude are
+conditions within individual trajectories. One kinematic viscosity $\nuz$
+and one inlet-velocity law $U(t)$ are prescribed per case. The reference
+speed and modulation amplitude are
 \begin{equation}
 \label{eq:inlet_modulation}
 \Ubar=2,
 \qquad
-a=0.436,
+\amod=0.44,
 \qquad
-U(t)\in\left[(1-a)\Ubar,\,(1+a)\Ubar\right],
+U(t)\in\left[(1-\amod)\Ubar,\,(1+\amod)\Ubar\right],
 \end{equation}
-so every history evolves in $U(t)\in[1.13,2.87]$. The Reynolds number is not
-an input; it follows for each geometry from $\Rey(t)=U(t)h/\nu$ with the
+so every history evolves in $U(t)\in[1.13,2.87]$. All numerical values in
+this paper are quoted to two decimals; $\amod$ and the interval endpoints
+above are two roundings of the same exact constant, so they agree only to
+that precision. The Reynolds number is not
+an input; it follows for each geometry from Eq.~\eqref{eq:reynolds} with the
 body's own reference length (Table~\ref{tab:dimensions}). At the cylinder
-scale $h=1.26$, the midpoint condition $U=\Ubar$ corresponds to
-$\bar{\Rey}=\Ubar h/\nu\simeq3900$. Each simulation begins with a constant
-inlet during spin-up; the modulation starts after
+diameter $\Dcyl=1.26$, the midpoint condition $U=\Ubar$ corresponds to
+$\bar{\Rey}=\Ubar\Dcyl/\nuz\simeq3900$. Each simulation begins with a
+constant inlet during spin-up; the modulation starts after
 \begin{equation*}
 \Tw=30.
 \end{equation*}
@@ -548,8 +624,8 @@ St=0.21,
 \qquad
 \Tsh
 =
-\frac{h}{St\,\Ubar}
-=2.992.
+\frac{\Dcyl}{St\,\Ubar}
+=2.99.
 \end{equation*}
 
 The training set includes a constant baseline together with sinusoidal,
@@ -565,7 +641,7 @@ $\tau=t-\Tw$, as
 U_{\sin}(t)
 &=
 \Ubar
-\left[1+a
+\left[1+\amod
 \sin\left(\frac{2\pi\tau}{P_1}\right)\right],\\
 dU_{\rm OU}
 &=
@@ -573,6 +649,23 @@ dU_{\rm OU}
 +\sqrt{2}\sigma_U\,dW .
 \end{aligned}
 \end{equation*}
+The out-of-distribution frequency sweep is the same sinusoid with a linearly
+swept instantaneous frequency,
+\begin{equation}
+\label{eq:chirp}
+U_{\rm sw}(t)
+=
+\Ubar
+\left[
+1+\amod\sin\left(
+2\pi f_0\,\tau\left(1+\frac{\tau}{\Tsw}\right)
+\right)\right],
+\qquad
+f_0=\frac{1}{P_1},
+\end{equation}
+whose instantaneous frequency is $f_0(1+2\tau/\Tsw)$, so it reaches $3f_0$,
+i.e.\ the period $P_2=P_1/3$, at the end of the sweep window
+$\Tsw=90$.
 
 \begin{table}[t]
 \centering
@@ -586,20 +679,21 @@ stationary baseline &
 $U=\Ubar$ \\
 sine($P_1$) &
 smooth periodic forcing &
-$a=0.436$, $P_1=5\Tsh$ \\
+$\amod=0.44$, $P_1=5\Tsh$ \\
 ramp &
-linear rise $\Ubar\rightarrow(1+a)\Ubar$, then hold &
+linear rise $\Ubar\rightarrow(1+\amod)\Ubar$, then hold &
 rise time $15$ \\
 OU &
 mean-reverting stochastic forcing &
-$\tau_{\rm OU}=5\Tsh$, $\sigma_U=0.2\,a\Ubar$ \\
+$\tau_{\rm OU}=5\Tsh$, $\sigma_U=0.2\,\amod\Ubar$ \\
 telegraph &
-two-level switching $U\in\{(1\mp a)\Ubar\}$ with exponential dwell &
+two-level switching $U\in\{(1\mp\amod)\Ubar\}$ with exponential dwell &
 $\tau_{\rm dwell}=4\Tsh$ \\
 \midrule
 sine($P_1{\to}P_2$), OOD &
-sinusoid with linearly swept frequency $1/P_1\rightarrow1/P_2$ &
-$P_2=P_1/3$, amplitude $a$ \\
+sinusoid with linearly swept frequency $1/P_1\rightarrow1/P_2$,
+Eq.~\eqref{eq:chirp} &
+$P_2=P_1/3$, $\Tsw=90$, amplitude $\amod$ \\
 \bottomrule
 \end{tabular}
 \caption{Inlet-velocity histories used for training and out-of-distribution
@@ -611,10 +705,10 @@ evaluation.}
 \centering
 \includegraphics[width=\columnwidth]{modulation_signals.png}
 \caption{Prescribed inlet histories of the modulation ensemble, shown via the
-shared modulation coordinate $\Rey(t)=U(t)h/\nu$ at the cylinder scale
-$h=1.26$. The training signals are shown after the common spin-up interval
-$\Tw$. Seeded realizations are used for the Ornstein-Uhlenbeck and telegraph
-processes.}
+shared modulation coordinate $\Rey(t)=U(t)\Dcyl/\nuz$ at the cylinder
+diameter $\Dcyl$. The training signals are shown after the common spin-up
+interval $\Tw$. Seeded realizations are used for the Ornstein-Uhlenbeck and
+telegraph processes.}
 \label{fig:modulation}
 \end{figure}
 
@@ -648,37 +742,43 @@ Each stored DNS field is accompanied by its filtered counterpart.
 
 The solver reads only the viscosity $\nu$ and the inlet law $U(t)$; no
 Reynolds-number parameter exists in the code, and every Reynolds number
-quoted in this paper is derived from $\Rey=Uh/\nu$ with a measured body
-dimension. Table~\ref{tab:dimensions} reports, for each member, the frontal
-height $h$ (the primary quoted convention), the area-equivalent diameter
-$D_\chi$, and the streamwise length $\ell$, together with the Reynolds
-numbers they induce at the quoted inlet speed.
+quoted in this paper is derived from Eq.~\eqref{eq:reynolds} with a measured
+body dimension. Table~\ref{tab:dimensions} reports, for each member, the
+reference length $\ellref$ with the symbol that names it, the Reynolds
+number it induces at the quoted inlet speed, and the body's two other
+measured extents.
 
 \begin{table}[t]
 \centering
 \scriptsize
-\begin{tabular}{@{}l@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{}}
+\begin{tabular}{@{}l@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{\;\;}c@{}}
 \toprule
-Member & $U$ & $h$ & $\Rey_h$ & $D_\chi$ & $\Rey_{D_\chi}$ &
-$\ell$ & $\Rey_\ell$ \\
+Member & $U$ & $\ellref$ & $\Rey$ & cross-str. & streamw. & $\Dchi$ \
 \midrule
-Circular island & 2.0 & 1.26 & 3900 & 1.25 & 3900 & 1.26 & 3900 \\
-Square prism (OOD) & 2.0 & 1.26 & 3900 & 1.42 & 4400 & 1.26 & 3900 \\
-Coastal cape & 2.0 & 4.03 & 12500 & 2.65 & 8200 & 2.75 & 8500 \\
-Cape, short (OOD) & 2.0 & 2.75 & 8500 & 2.66 & 8300 & 3.93 & 12200 \\
-Submarine hull & 2.0 & 1.77 & 5500 & 3.92 & 12200 & 10.60 & 32900 \\
-Submarine hull (OOD)$^\dagger$ & 2.0 & 1.77 & 8450 & 3.92 & 18700 & 10.60
-& 50600 \\
+Circular island & 2.0 & $\Dcyl=1.26$ & 3900 & --- & 1.26 & 1.25 \
+Square prism (OOD) & 2.0 & $\Dcyl=1.26$ & 3900 & --- & 1.26 & 1.42 \
+Coastal cape & 2.0 & $\Hcape=4.03$ & 12500 & --- & 2.75 & 2.65 \
+Cape, short (OOD) & 2.0 & $\Hcape=2.75$ & 8500 & --- & 3.93 & 2.66 \
+Submarine hull & 2.0 & $\Lhull=10.60$ & 32900 & 1.77 & --- & 3.92 \
+Submarine hull (OOD)$^\dagger$ & 2.0 & $\Lhull=10.60$ & 50600 & 1.77 & ---
+& 3.92 \
 \bottomrule
 \end{tabular}
-\caption{Measured reference dimensions and the Reynolds numbers they induce,
-$\Rey_h=Uh/\nu$, $\Rey_{D_\chi}=UD_\chi/\nu$, $\Rey_\ell=U\ell/\nu$
-(rounded), at the quoted inlet speed $U$: the frontal height $h$ is the
-primary convention. Time-modulated members are quoted at $U=\Ubar$. All
-members use $\nu=6.4443\times10^{-4}$ except $\dagger$, which shifts the
-Reynolds number through the viscosity, $\nu=4.19\times10^{-4}$, at unchanged
+\caption{Reference lengths and the Reynolds numbers they induce,
+$\Rey=U\ellref/\nu$ (rounded to the nearest hundred), at the quoted inlet
+speed $U$. The $\ellref$ column carries the symbol that names the length,
+per Eq.~\eqref{eq:ellmap}; a dash marks the extent already given as
+$\ellref$ for that row, so each length appears once and under one symbol.
+The remaining columns are the body's other measured extents, reported for
+reference and carrying no symbol: the cross-stream and streamwise extents,
+and the area-equivalent diameter $\Dchi=2\sqrt{A_\chi/\pi}$, which is the
+one length that also nondimensionalizes the model inputs, the target, and
+every figure axis (Sec.~\ref{sec:training}). Time-modulated members are
+quoted at $U=\Ubar$. All members use $\nu=\nuz$ except $\dagger$, which
+shifts the Reynolds number through the viscosity, $\nu=\nuo$, at unchanged
 $U$. Dimensions are measured on each member's stored obstacle mask
-$\filt{\chi}_{\rm obs}$ on the coarse grid ($\pm0.1$).}
+$\filt{\chi}_{\rm obs}$ on the coarse grid ($\pm0.1$) and quoted to two
+decimals.}
 \label{tab:dimensions}
 \end{table}
 
@@ -687,7 +787,7 @@ tests use forcing histories with temporal structure absent from training,
 including the sine($P_1{\to}P_2$) frequency sweep and period-shifted
 sinusoids. Reynolds-number OOD tests move $\Rey$ outside the training band on
 the submarine geometry through a viscosity shift at unchanged inlet speed
-($U=2.0$, $\nu=4.19\times10^{-4}$; Table~\ref{tab:dimensions}). A
+($U=\Ubar$, $\nu=\nuo$; Table~\ref{tab:dimensions}). A
 Reynolds-number shift can enter through either dial, $U$ or $\nu$; the
 network receives the same nondimensionalized inputs and target
 (Eqs.~\eqref{eq:inputs} and~\eqref{eq:target_norm}) either way. Geometry OOD tests use bodies absent from the
@@ -728,7 +828,7 @@ $\hat\Pi$ 2D ($256\times256$) &
 $40$ frames, $t\in(102,120]$ \\
 \midrule
 OOD: square prism sine($P_1{\to}P_2$); cape, short; hull without fairwater;
-submarine $\nu=4.19\times10^{-4}$ &
+submarine $\nu=\nuo$ &
 none (evaluation only) &
 none &
 $\hat\Pi$ and a posteriori rollouts &
@@ -765,13 +865,13 @@ out-of-distribution changes in geometry, inlet speed, or inlet forcing law.}
 
 The closure operates on filtered fields represented on the LES grid. The flow
 inputs are nondimensionalized using the instantaneous inlet velocity and the
-characteristic obstacle length $D$ of each configuration,
+characteristic obstacle length $\Dchi$ of each configuration,
 \begin{equation}
 \label{eq:inputs}
 \begin{aligned}
 \filt\omega^\ast
 &=
-\frac{\filt\omega D}{U(t)},
+\frac{\filt\omega \Dchi}{U(t)},
 &
 \filt u^\ast
 &=
@@ -782,7 +882,7 @@ characteristic obstacle length $D$ of each configuration,
 &
 \filt\psi^\ast
 &=
-\frac{\filt\psi}{U(t)D}.
+\frac{\filt\psi}{U(t)\Dchi}.
 \end{aligned}
 \end{equation}
 Geometry is supplied through the clipped signed-distance channel
@@ -794,9 +894,9 @@ Geometry is supplied through the clipped signed-distance channel
 \frac{
 \operatorname{clip}
 \left(
-\sdf(\mathbf x),-cD,cD
+\sdf(\mathbf x),-c\Dchi,c\Dchi
 \right)
-}{cD},
+}{c\Dchi},
 \qquad
 c=2.
 \end{equation}
@@ -824,10 +924,10 @@ and wake regions,
 \begin{aligned}
 \Omega_{\rm f}:&
 \quad
--1.5D\le x-x_c\le1.5D,\\
+-1.5\Dchi\le x-x_c\le1.5\Dchi,\\
 \Omega_{\rm w}:&
 \quad
-1.5D<x-x_c\le6D.
+1.5\Dchi<x-x_c\le6\Dchi.
 \end{aligned}
 \end{equation*}
 The remainder of the domain forms the third streamwise region. The network
@@ -860,7 +960,7 @@ is nondimensionalized as
 \label{eq:target_norm}
 \Pi^\ast
 =
-\Pi\frac{D^2}{U(t)^2}.
+\Pi\frac{\Dchi^2}{U(t)^2}.
 \end{equation}
 A frozen spatially varying scale $\sigma_{\rm loc}(\mathbf x)$ is computed
 from the training split using regional root-mean-square statistics: for
@@ -923,7 +1023,7 @@ standardization,
 =
 \widehat y(\mathbf x,t)\,
 \sigma_{\rm loc}(\mathbf x)\,
-\frac{U(t)^2}{D^2}.
+\frac{U(t)^2}{\Dchi^2}.
 \end{equation*}
 This construction retains the spatial expressiveness of the convolutional
 model while assigning the GP component to the remaining structured error.
@@ -966,7 +1066,7 @@ $2400$ epochs \\
 Crops per epoch &
 $4096$ train, $1024$ validation \\
 Crop size &
-$32\times32$ LES cells, approximately $2.5D$ square \\
+$32\times32$ LES cells, approximately $2.5\Dchi$ square \\
 Batch size &
 $8$ \\
 \bottomrule
@@ -983,9 +1083,9 @@ separately in the generalization study. Training uses $32\times32$ LES-grid
 crops sampled preferentially from dynamically active regions. The sampling
 wake box is
 \begin{equation*}
--1\le\frac{x-x_c}{D}\le12,
+-1\le\frac{x-x_c}{\Dchi}\le12,
 \qquad
-\left|\frac{y-y_c}{D}\right|\le3.
+\left|\frac{y-y_c}{\Dchi}\right|\le3.
 \end{equation*}
 Eighty percent of crops intersect this region, and half of all crops are
 additionally constrained to high-signal blocks.
@@ -1023,7 +1123,7 @@ set is defined by
 \qquad
 \filt{\chi}_{\rm sponge}>10^{-2},
 \qquad
-x<x_c-1.5D.
+x<x_c-1.5\Dchi.
 \end{equation*}
 These conditions remove the obstacle interior, sponge regions, and the short
 upstream margin from the loss. The input fields themselves are not altered in

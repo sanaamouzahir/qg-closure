@@ -260,10 +260,11 @@ def c2(member, stage, out):
             # EVERY panel names its own probe: a title on the top row only
             # leaves rows 2 and 3 unidentifiable, which is what the first
             # render showed.  (Found by reading the canvas.)
-            b.set_title(r'$x/D=%g$,  $y/D=%g$' % (xD[pi], yD[pi]),
+            b.set_title(r'$(x-x_c)/D_{\chi}=%s$,  $(y-y_c)/D_{\chi}=%s$'
+                        % (C.NUM(xD[pi]), C.NUM(yD[pi])),
                         fontsize=11)
             if ri == len(idx) - 1:
-                b.set_xlabel(r'$(t-t_0)/T_{s}$')
+                b.set_xlabel(r'$(t-t_0)/T_{\mathrm{shed}}$')
             b.grid(alpha=0.22)
     ax[0, 0].legend(fontsize=9, ncol=4)
     fig.tight_layout()
@@ -386,7 +387,7 @@ def _draw_force(axcol, x, Cd, Cl, tok):
     if tok == C.DNS:
         labs = (r'$C_D$', r'$C_L$')
     else:
-        labs = (r'$2F_x/(\rho U^2 D)$', r'$2F_y/(\rho U^2 D)$')
+        labs = (r'$2F_x/(U^{2}D_{\chi})$', r'$2F_y/(U^{2}D_{\chi})$')
     for b, y, lab in ((axcol[0], Cd, labs[0]), (axcol[1], Cl, labs[1])):
         # colour and dash carry the arm identity -- never a marker
         b.plot(x, y, color=C.COL[tok], lw=C.LW.get(tok, 1.0),
@@ -395,7 +396,7 @@ def _draw_force(axcol, x, Cd, Cl, tok):
         b.set_ylabel(lab)
         b.grid(alpha=0.22)
     axcol[0].legend(fontsize=9)
-    axcol[1].set_xlabel(r'$(t-t_0)/T_{s}$')
+    axcol[1].set_xlabel(r'$(t-t_0)/T_{\mathrm{shed}}$')
 
 
 def c4(member, stage, out):
@@ -514,7 +515,7 @@ def b8(member, stage, out):
     for b, (y, lab) in zip(ax, rows):
         b.axhline(0.0, color='#888888', lw=0.9)
         b.plot(x, y, color=C.COL[C.TRUTH], lw=1.6, label=C.DISP(C.TRUTH))
-        b.set_xlabel(r'$(t-t_0)/T_{s}$')
+        b.set_xlabel(r'$(t-t_0)/T_{\mathrm{shed}}$')
         b.set_ylabel(lab)
         b.grid(alpha=0.22)
     ax[0].legend(fontsize=9)
