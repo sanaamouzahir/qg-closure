@@ -198,9 +198,13 @@ The nonlinear advection term is
 $\Jac{\psi}{\omega}
 =(\partial_x\psi)(\partial_y\omega)
 -(\partial_y\psi)(\partial_x\omega)$.
-The kinematic viscosity is fixed at $\nu=6.4443\times10^{-4}$ in every case,
-and the inlet velocity $U(t)$ is prescribed in time. These two quantities
-define each simulation; no Reynolds number is imposed. Every case, including
+The solver's two physical inputs are the kinematic viscosity $\nu$ and the
+prescribed inlet velocity $U(t)$; these two quantities define each
+simulation, and no Reynolds number is imposed. The viscosity is
+$\nu=6.4443\times10^{-4}$ for every member except the Reynolds-$6000$
+submarine case, which keeps $U=2.0$ and lowers the viscosity to
+$\nu=4.19\times10^{-4}$, an equivalent Reynolds-number shift since $\Rey$ is
+the only nondimensional parameter at fixed geometry. Every case, including
 the out-of-distribution evaluations, is therefore specified by its inlet
 history $U(t)$ and its geometry first, and the instantaneous Reynolds number
 follows as a derived quantity,
@@ -642,7 +646,7 @@ cadence satisfies
 \end{equation*}
 Each stored DNS field is accompanied by its filtered counterpart.
 
-The solver reads only $\nu=6.4443\times10^{-4}$ and the inlet law $U(t)$; no
+The solver reads only the viscosity $\nu$ and the inlet law $U(t)$; no
 Reynolds-number parameter exists in the code, and every Reynolds number
 quoted in this paper is derived from $\Rey=Uh/\nu$ with a measured body
 dimension. Table~\ref{tab:dimensions} reports, for each member, the frontal
@@ -663,14 +667,17 @@ Square prism (OOD) & 2.0 & 1.26 & 3900 & 1.42 & 4400 & 1.26 & 3900 \\
 Coastal cape & 2.0 & 4.03 & 12500 & 2.65 & 8200 & 2.75 & 8500 \\
 Cape, short (OOD) & 2.0 & 2.75 & 8500 & 2.66 & 8300 & 3.93 & 12200 \\
 Submarine hull & 2.0 & 1.77 & 5500 & 3.92 & 12200 & 10.60 & 32900 \\
-Submarine hull (OOD) & 3.08 & 1.77 & 8400 & 3.92 & 18700 & 10.60 & 50600 \\
+Submarine hull (OOD)$^\dagger$ & 2.0 & 1.77 & 8400 & 3.92 & 18700 & 10.60
+& 50600 \\
 \bottomrule
 \end{tabular}
 \caption{Measured reference dimensions and the Reynolds numbers they induce,
 $\Rey_h=Uh/\nu$, $\Rey_{D_\chi}=UD_\chi/\nu$, $\Rey_\ell=U\ell/\nu$
 (rounded), at the quoted inlet speed $U$: the frontal height $h$ is the
-primary convention. Time-modulated members are quoted at $U=\Ubar$.
-Dimensions are measured on each member's stored obstacle mask
+primary convention. Time-modulated members are quoted at $U=\Ubar$. All
+members use $\nu=6.4443\times10^{-4}$ except $\dagger$, which shifts the
+Reynolds number through the viscosity, $\nu=4.19\times10^{-4}$, at unchanged
+$U$. Dimensions are measured on each member's stored obstacle mask
 $\filt{\chi}_{\rm obs}$ on the coarse grid ($\pm0.1$).}
 \label{tab:dimensions}
 \end{table}
@@ -678,9 +685,12 @@ $\filt{\chi}_{\rm obs}$ on the coarse grid ($\pm0.1$).}
 Out-of-distribution evaluation is organized along three axes. Modulation OOD
 tests use forcing histories with temporal structure absent from training,
 including the sine($P_1{\to}P_2$) frequency sweep and period-shifted
-sinusoids. Inlet-speed OOD tests use constant inlet speeds outside the
-training band, including $U=3.08$, evaluated on the submarine geometry
-(Table~\ref{tab:dimensions}). Geometry OOD tests use bodies absent from the
+sinusoids. Reynolds-number OOD tests move $\Rey$ outside the training band on
+the submarine geometry through a viscosity shift at unchanged inlet speed
+($U=2.0$, $\nu=4.19\times10^{-4}$; Table~\ref{tab:dimensions}). A
+Reynolds-number shift can enter through either dial, $U$ or $\nu$; the
+network receives the same nondimensionalized inputs and target
+(Eqs.~\eqref{eq:inputs} and~\eqref{eq:target_norm}) either way. Geometry OOD tests use bodies absent from the
 corresponding training set, including a shortened and thickened cape and the
 SUBOFF hull without its fairwater. A square prism under the
 sine($P_1{\to}P_2$) inlet provides an additional sharp-cornered bluff-body
@@ -718,7 +728,7 @@ $\hat\Pi$ 2D ($256\times256$) &
 $40$ frames, $t\in(102,120]$ \\
 \midrule
 OOD: square prism sine($P_1{\to}P_2$); cape, short; hull without fairwater;
-submarine $U=3.08$ &
+submarine $\nu=4.19\times10^{-4}$ &
 none (evaluation only) &
 none &
 $\hat\Pi$ and a posteriori rollouts &
