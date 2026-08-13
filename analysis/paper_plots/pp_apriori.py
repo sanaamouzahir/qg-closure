@@ -665,7 +665,7 @@ def fig_A5(case, outdir):
         # inside the axes, top-left.  Same number, same population.
         if len(arms) > 1:
             ax.set_title(S.label_for(a), fontsize=9)
-        ax.text(0.04, 0.96, r'$\rho$ = ' + S.fmt(r, '.3f'),
+        ax.text(0.04, 0.96, r'$\rho$ = ' + S.num(r),
                 transform=ax.transAxes, va='top', ha='left', fontsize=8.5,
                 bbox=dict(boxstyle='round,pad=0.28', fc='white', ec='0.6',
                           lw=0.6, alpha=0.9), zorder=5)
