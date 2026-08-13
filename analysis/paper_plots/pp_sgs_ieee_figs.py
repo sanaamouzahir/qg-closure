@@ -310,7 +310,7 @@ def fig_smearing(record):
     _white_body(ax, chi_f, [0, L, 0, L])
     ax.contour(gf, gf, chi_f, levels=[0.5], colors='k', linewidths=0.5,
                zorder=3)
-    ax.set_title(r'DNS $\omega$', pad=3)
+    ax.set_title(r'$\omega_{\mathrm{DNS}}$', pad=3)
     ax.set_xlabel(r'$x$')
     ax.set_ylabel(r'$y$')
 
@@ -320,7 +320,7 @@ def fig_smearing(record):
     _white_body(ax, chi_c, [0, L, 0, L])
     ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
                zorder=3)
-    ax.set_title(r'fDNS $\bar\omega$', pad=3)
+    ax.set_title(r'$\bar{\omega}_{\mathrm{fDNS}}$', pad=3)
     ax.set_xlabel(r'$x$')
 
     ax = axes[2]
@@ -330,7 +330,7 @@ def fig_smearing(record):
     _white_body(ax, chi_c, [0, L, 0, L])
     ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
                zorder=3)
-    ax.set_title('fDNS training pixels', pad=3)
+    ax.set_title(r'$\bar{\omega}_{\mathrm{fDNS}}$ training pixels', pad=3)
     ax.set_xlabel(r'$x$')
 
     for ax in axes:
@@ -1088,7 +1088,11 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
     # normalization rule belongs to the figure CAPTION in main.tex, which
     # already states it and lists the six v_panel values.  Symbol matches
     # the paper's Eq.(inputs) macro exactly: \filt\omega\Dchi/U(t).
-    lab = r'$\overline{\omega}\,D_{\chi}/U(t)$'
+    # SANAA 2026-08-13: these six panels draw the RAW 2048^2 DNS field
+    # (pp_overview_stage slices DNS.npy channel 0 -> ov/data/<member>.npz
+    # key 'omega'), NOT a filtered/fDNS field, so the symbol carries NO
+    # overbar and is tagged DNS.  The normalisation is unchanged.
+    lab = r'$\omega_{\mathrm{DNS}}\,D_{\chi}/U(t)$'
     cax_top = fig.add_subplot(gs[0, 3])
     cb1 = fig.colorbar(src[0], cax=cax_top)
     cb1.set_label(lab, fontsize=6)
