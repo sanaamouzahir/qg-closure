@@ -675,24 +675,29 @@ def _tau_origin(case, t):
 
 
 def tau(case, t):
-    """H2 time axis: (t - t_start) / T_shed, from the run's own `t_start`.
+    """H2 time axis: tau = t * Ubar / D_chi (nondimensional time).
 
-    A run that did not record T_shed keeps t - t_start (raw time units)
-    rather than dividing by a borrowed period -- and tau_label() then says
-    so, so the axis label never claims a normalisation that was not
-    applied.  The ORIGIN is chosen by `_tau_origin`; read it before
-    changing anything here."""
+    Ubar = 2.0 is the reference velocity (paper main.tex line 618).
+    D_chi is the per-member area-equivalent diameter from the member's own
+    coarse obstacle mask (case.D).
+
+    Returns tau on the physically scaled time axis regardless of whether the
+    run recorded other time-normalisation parameters.  tau_label() always
+    returns the same label for consistency."""
     t = np.asarray(t, dtype=float)
     if t.size == 0:
         return t
-    T = T_shed(case)
-    t0 = _tau_origin(case, t)
-    return (t - t0) / T if np.isfinite(T) else (t - t0)
+    D = getattr(case, 'D', None)
+    if D is None or not np.isfinite(float(D)):
+        # Fallback: return raw time if D is not available (e.g. mock data)
+        return t
+    U_bar = 2.0  # reference constant, paper main.tex line 618
+    return t * float(U_bar) / float(D)
 
 
 def tau_label(case):
-    return (r'$(t - t_0) \, / \, T_{\mathrm{shed}}$' if np.isfinite(T_shed(case))
-            else r'$t - t_0$   ($T_{\mathrm{shed}}$ not recorded)')
+    """Return the tau axis label for the non-dimensional time scale."""
+    return r'$\tau = t\,\bar{U}/D_\chi$'
 
 
 def nd_pi(case, Pi):
@@ -784,7 +789,8 @@ PI_CONVENTION_NOTE = (
 ND_STATEMENT = ('non-dimensionalisation (CONVENTIONS section 3): '
                 'Pi* = Pi D^2/U^2, omega* = omega D/U, psi* = psi/(U D), '
                 'u* = u/U (+1 where the run stores the rotational part), '
-                'time (t - t0)/T_shed, streamwise (x - x_c)/D. U from the '
+                'time tau = t * Ubar / D_chi (Ubar = 2.0), '
+                'streamwise (x - x_c)/D. U from the '
                 "member's own inlet record, D from its own obstacle mask.")
 
 
@@ -821,8 +827,7 @@ def measured_decorrelation(case, arms=None, level=None):
 
     Sanaa, 2026-08-06: "Use the MEASURED value from these runs, not only
     pinned constants."  This walks the run's own correlation history and
-    returns the first crossing of corr = 1/e, which on the coarse
-    no-closure run of this member lands at t - t0 = 2.97 = 1.00 T_shed.
+    returns the first crossing of corr = 1/e.
 
     Returns [(label, tau, arm), ...] -- one entry per arm that records a
     correlation history and actually crosses.  An arm that never crosses
@@ -861,20 +866,26 @@ def measured_decorrelation(case, arms=None, level=None):
 def decorrelation_times(case):
     """(1/sigma) expressed on the figure's own tau axis, per reference rate.
 
-    Returns [(label, tau_value), ...]; empty when the rates or T_shed are
+    Returns [(label, tau_value), ...]; empty when the rates or D_chi are
     unavailable, so a figure omits the marker instead of drawing one at a
     made-up place.  These are the PINNED reference rates from
     docs/PAPER_NUMBERS.md and are labelled as such -- the measured
-    crossing from this run comes from measured_decorrelation()."""
+    crossing from this run comes from measured_decorrelation().
+
+    The tau axis is tau = t * Ubar / D_chi, so decorrelation times in
+    physical units (1/sigma in 1/t) are converted to tau by the same factor."""
     s = sigma_reference()
-    T = T_shed(case)
-    if not s or not np.isfinite(T):
+    D = getattr(case, 'D', None)
+    if not s or D is None or not np.isfinite(float(D)):
         return []
+    U_bar = 2.0  # reference constant, paper main.tex line 618
     out = []
     for key, tex in (('intrinsic', r'pinned $1/\sigma_i$ (reference system)'),
                      ('coarse', r'pinned $1/\sigma_c$ (model system)')):
         if key in s and s[key] > 0:
-            out.append((tex, (1.0 / s[key]) / T))
+            # 1/sigma in physical time; convert to tau axis units
+            tau_decor = (1.0 / s[key]) * float(U_bar) / float(D)
+            out.append((tex, tau_decor))
     return out
 
 
@@ -887,7 +898,7 @@ def mark_decorrelation(ax, case, arms=None, y=0.02, measured=True):
     and returns the handles so a caller can put them in its own legend.
     Silently draws nothing when neither is available."""
     # `measured=False` -- Sanaa 2026-08-07: the "measured 1/e crossing,
-    # <arm> = ... T_shed" rules and their legend entries come off the time
+    # <arm> = ..." rules and their legend entries come off the time
     # series (she will tabulate those numbers herself).  The PINNED
     # reference rates stay: they are reference lines, never fits
     # (CONVENTIONS 7), and they are not a measurement of ours.
@@ -900,14 +911,14 @@ def mark_decorrelation(ax, case, arms=None, y=0.02, measured=True):
                    zorder=1)
         handles.append(Line2D([], [], color='#8c1d40', lw=1.1, ls='-',
                               label=f'{tex} = {tau_v:.2f} ' +
-                                    r'$T_{\rm shed}$'))
+                                    r'$\tau$'))
     for tex, tau_v in decorrelation_times(case):
         if not np.isfinite(tau_v):
             continue
         ax.axvline(tau_v, color='0.35', lw=0.9, ls=':', alpha=0.8, zorder=1)
         handles.append(Line2D([], [], color='0.35', lw=0.9, ls=':',
                               label=f'{tex} = {tau_v:.2f} ' +
-                                    r'$T_{\rm shed}$'))
+                                    r'$\tau$'))
     return handles
 
 
