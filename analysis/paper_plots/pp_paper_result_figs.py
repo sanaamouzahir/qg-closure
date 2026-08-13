@@ -145,6 +145,38 @@ APOSTERIORI = [
     ('res_sub6000_correlation.png',
      os.path.join(OOD, 'FPSub-sail_6000', 'favorite_plots', 'posteriori',
                   'A_posterioir_corr(omega_truth,omega_pred).png')),
+    # SANAA 2026-08-13 (naming sweep).  The ood* files in figs/ were hand-
+    # dropped in commit cbece74 with no producer, from renders made BEFORE
+    # the arm relabel, so they still say 'LES' / 'SMAG'.  They are the same
+    # figures as the delivery-tree renders below -- identity established by
+    # exact width match plus a normalised-crop correlation of 0.90-0.97
+    # against the correct member and <= 0.53 against every other member.
+    # Giving them a producer entry here is what makes the refresh
+    # repeatable (L009: one artifact, one producer).
+    # ood A = FPC-telS-A (OOD modulation), ood B = FPCape-const_short (OOD
+    # geometry).
+    ('oodA_profiles.png',
+     os.path.join(OOD, 'FPC-telS-A', 'favorite_plots', 'posteriori',
+                  'mean_stats',
+                  'A_posteriori_mean_streamwise_velocity_profiles.png')),
+    ('oodA_corr.png',
+     os.path.join(OOD, 'FPC-telS-A', 'favorite_plots', 'posteriori',
+                  'A_posterioir_corr(omega_truth,omega_pred).png')),
+    ('oodA_spectra.png',
+     os.path.join(OOD, 'FPC-telS-A', 'favorite_plots', 'posteriori',
+                  'mean_stats', 'A_posteriori_spectra.png')),
+    ('oodB_profiles.png',
+     os.path.join(OOD, 'FPCape-const_short', 'favorite_plots', 'posteriori',
+                  'mean_stats',
+                  'A_posteriori_mean_streamwise_velocity_profiles.png')),
+    ('oodB_corr.png',
+     os.path.join(OOD, 'FPCape-const_short', 'favorite_plots', 'posteriori',
+                  'A_posterioir_corr(omega_truth,omega_pred).png')),
+    ('oodB_spectra.png',
+     os.path.join(OOD, 'FPCape-const_short', 'favorite_plots', 'posteriori',
+                  'mean_stats', 'A_posteriori_spectra.png')),
+    ('oodB_cdcl.png',
+     os.path.join(CDCL, 'F1_CdCl_FPCape-const_short.png')),
 ]
 
 
