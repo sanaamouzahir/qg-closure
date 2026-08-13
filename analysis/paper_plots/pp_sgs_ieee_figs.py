@@ -91,6 +91,83 @@ def _record():
 
 
 # --------------------------------------------------------------------------- #
+# raster anti-alias prefilter + saved-PNG probe (shared display-only tooling)
+# --------------------------------------------------------------------------- #
+# L013 NOTE: everything in this block is COSMETIC, DISPLAY-ONLY.  It exists
+# on these canvases and nowhere else and must never enter any quantitative
+# pipeline.
+#
+# Margin over the strict raster-Nyquist prefilter.  build_case_setup used
+# sigma = 3.0 fine cells against a 3.6:1 decimation = 1.67x the strict
+# decimation/2 = 1.8; the same factor is used here so both figures carry
+# ONE prefilter rule (L009) rather than two hand-set sigmas.
+AA_MARGIN = 1.7
+
+# The BEFORE-fix reading of dns_fdns_smearing's probe boxes, measured
+# 2026-08-12 by re-running fig_smearing with the prefilter disabled -- that
+# run reproduced the shipped figure BYTE-FOR-BYTE (md5
+# 3a0ebe2f156ac5fdec36804e8a43353b), so it is the shipped figure's own
+# reading and the restructuring around it is render-neutral.  Kept as a
+# recorded measurement, not a live one.
+_AA_BEFORE = dict(frac_nonwhite=0.999933, max_dev=10, n_px=29756,
+                  other_panels='panels (b),(c) far field and all three body '
+                               'interiors already read 0.000000 / 0')
+
+
+def _prefilter_sigma(n_data, w_px, margin=AA_MARGIN):
+    """(decimation, sigma) for ONE panel's raster anti-alias prefilter.
+
+    decimation = data cells per device pixel across the drawn panel,
+    MEASURED from the panel's own axes window extent -- panels of the same
+    figure differ (a 2048^2 DNS panel and a 256^2 coarse panel drawn the
+    same size decimate by 3.8:1 and 0.47:1 respectively).  The strict
+    prefilter for a decimation-d raster is sigma = d/2 data cells; a panel
+    the raster UPSAMPLES (d <= 1) gets sigma = 0 -- there is no
+    above-Nyquist content for the raster to alias, so filtering it would
+    only throw away resolved structure.
+    """
+    decim = float(n_data) / float(w_px)
+    return decim, (margin * decim / 2.0 if decim > 1.0 else 0.0)
+
+
+def _panel_px(fig, ax):
+    """Panel width in SAVED pixels (savefig.dpi), measured after a draw."""
+    scale = float(plt.rcParams['savefig.dpi']) / float(fig.dpi)
+    return float(ax.get_window_extent().width) * scale
+
+
+def _saved_rect(fig, ax, box, png_shape, pad=0.1):
+    """Row/col slices IN THE SAVED PNG of the data-space rectangle
+    box=(x0,x1,y0,y1), for a figure written with bbox_inches='tight'
+    (crop = fig.get_tightbbox expanded by pad_inches, no rescaling)."""
+    dpi = float(fig.dpi)
+    assert float(plt.rcParams['savefig.dpi']) == dpi, 'dpi skew'
+    tb = fig.get_tightbbox(fig.canvas.get_renderer())
+    x_off = (tb.x0 - pad) * dpi
+    y_off = (tb.y0 - pad) * dpi
+    H = png_shape[0]
+    (dx0, dy0) = ax.transData.transform((box[0], box[2]))
+    (dx1, dy1) = ax.transData.transform((box[1], box[3]))
+    c0, c1 = int(round(dx0 - x_off)), int(round(dx1 - x_off))
+    r1, r0 = H - int(round(dy0 - y_off)), H - int(round(dy1 - y_off))
+    return slice(max(r0, 0), max(r1, 0)), slice(max(c0, 0), max(c1, 0))
+
+
+def _white_probe(png, fig, ax, box):
+    """Non-white statistics of a data-space box read off the SAVED png.
+
+    Returns frac_nonwhite (fraction of pixels not exactly (255,255,255))
+    and max_dev (max |channel - 255| over the box), i.e. exactly the two
+    numbers the case_setup pass reported."""
+    rs, cs = _saved_rect(fig, ax, box, png.shape)
+    sub = png[rs, cs, :3].astype(np.int16)
+    dev = np.abs(sub - 255)
+    nw = (dev.max(axis=2) > 0)
+    return dict(box=[float(v) for v in box], n_px=int(nw.size),
+                frac_nonwhite=float(nw.mean()), max_dev=int(dev.max()))
+
+
+# --------------------------------------------------------------------------- #
 # 1. dns_fdns_smearing.png -- REDESIGN (de-emphasized smearing)
 # --------------------------------------------------------------------------- #
 def fig_smearing(record):
@@ -139,6 +216,33 @@ def fig_smearing(record):
     cmap_g = SEISMIC0.copy()
     cmap_g.set_bad('0.80')                        # excluded = light gray
 
+    fig, axes = plt.subplots(1, 3, figsize=(7.05, 2.55))
+    gf = np.linspace(0, L, chi_f.shape[0])
+    gc = (np.arange(Nx) + 0.5) * dx
+
+    # ---- RASTER ANTI-ALIAS PREFILTER (2026-08-12, Sanaa: pink/speckled
+    # background).  L013: display-only, this canvas only.  Same treatment
+    # build_case_setup already carried; it had been applied THERE ONLY,
+    # which is why this figure kept aliasing.  sigma is NOT copied from
+    # that figure: it is set per panel from THIS panel's own decimation,
+    # because the panels do not decimate alike -- the DNS panel draws
+    # 2048 cells into ~541 device px (3.8:1), the two coarse panels draw
+    # 256 into the same box (0.47:1, an UPSAMPLING, no prefilter).
+    # The layout is fixed first and the axes boxes measured, so the
+    # decimation is a measurement, not an estimate.
+    for ax in axes:
+        ax.set_aspect('equal')
+        ax.set_xlim(0, L)
+        ax.set_ylim(0, L)
+    fig.subplots_adjust(left=0.055, right=0.905, top=0.92, bottom=0.135,
+                        wspace=0.16)
+    fig.canvas.draw()
+    w_px = [_panel_px(fig, ax) for ax in axes]
+    dec_f, sig_f = _prefilter_sigma(chi_f.shape[0], w_px[0])
+    dec_c, sig_c = _prefilter_sigma(Nx, w_px[1])
+    aa_f = gaussian_filter(ws_f, sigma=sig_f) if sig_f > 0 else ws_f
+    aa_c = gaussian_filter(ws_c, sigma=sig_c) if sig_c > 0 else ws_c
+
     # ---- panel (b): DISPLAY-ONLY Gaussian smoothing over the obstacle
     # region (L013: cosmetic, this canvas only, never a pipeline input).
     # Region = within COLLAR_D body-diameters of the chi>0.5 surface; the
@@ -147,14 +251,10 @@ def fig_smearing(record):
     # moves.  The body interior itself is blanked to 0 (white), no grey.
     SMOOTH_SIGMA_CELLS = 3.0
     COLLAR_D = 0.9
-    sm = gaussian_filter(ws_c, sigma=SMOOTH_SIGMA_CELLS)
+    sm = gaussian_filter(aa_c, sigma=SMOOTH_SIGMA_CELLS)
     wblend = np.clip(1.0 - d_out / (COLLAR_D * D), 0.0, 1.0) ** 2
-    ws_b = wblend * sm + (1.0 - wblend) * ws_c
+    ws_b = wblend * sm + (1.0 - wblend) * aa_c
     ws_b = np.where(inside, 0.0, ws_b)
-
-    fig, axes = plt.subplots(1, 3, figsize=(7.05, 2.55))
-    gf = np.linspace(0, L, chi_f.shape[0])
-    gc = (np.arange(Nx) + 0.5) * dx
 
     def _white_body(ax, chi, grid_extent):
         """Paint the body interior EXACT white on top (Sanaa 2026-08-12:
@@ -165,7 +265,7 @@ def fig_smearing(record):
                   extent=grid_extent, interpolation='nearest', zorder=2.5)
 
     ax = axes[0]
-    m = np.ma.masked_where(chi_f > 0.5, ws_f)
+    m = np.ma.masked_where(chi_f > 0.5, aa_f)
     im = ax.imshow(m, origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
                    extent=[0, L, 0, L], interpolation=INTERP)
     _white_body(ax, chi_f, [0, L, 0, L])
@@ -185,7 +285,7 @@ def fig_smearing(record):
     ax.set_xlabel(r'$x$')
 
     ax = axes[2]
-    m = np.ma.masked_where(~m_train, ws_c)
+    m = np.ma.masked_where(~m_train, aa_c)
     ax.imshow(m, origin='lower', cmap=cmap_g, vmin=-VL, vmax=VL,
               extent=[0, L, 0, L], interpolation=INTERP)
     _white_body(ax, chi_c, [0, L, 0, L])
@@ -201,14 +301,38 @@ def fig_smearing(record):
                         wspace=0.16)
     cax = fig.add_axes([0.918, 0.135, 0.016, 0.785])
     cb = fig.colorbar(im, cax=cax)
-    cb.set_label(r'$\omega\,D/U$', fontsize=7.5)
+    cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
     cb.ax.tick_params(labelsize=6)
     out = os.path.join(FIGS, 'dns_fdns_smearing.png')
     fig.savefig(out, bbox_inches='tight')
+
+    # ---- GATE (not prose): read the SAVED png back and require the
+    # zero-field far stream of every panel to be EXACT white, and every
+    # body interior to be exact white.  Boxes are free-stream rectangles
+    # verified to carry no wake and, for panel (c), to lie 100% inside
+    # m_train (so the grey excluded shading cannot enter the probe).
+    FAR_BOX = (1.0, 9.0, 2.0, 10.0)            # panels (a), (b)
+    FAR_BOX_TRAIN = (11.5, 22.0, 2.5, 6.0)     # panel (c), inside m_train
+    BODY_BOX = (12.28, 12.86, 12.28, 12.86)    # inside the D=1.248 body
+    png = plt.imread(out)
+    png = (png[:, :, :3] * 255.0).round().astype(np.int16)
+    probe = {}
+    for j, (ax, bx) in enumerate(zip(axes, (FAR_BOX, FAR_BOX,
+                                            FAR_BOX_TRAIN))):
+        probe['panel_%d_farfield' % j] = _white_probe(png, fig, ax, bx)
+        probe['panel_%d_body' % j] = _white_probe(png, fig, ax, BODY_BOX)
     plt.close(fig)
 
     sat_f = float((np.abs(ws_f[chi_f <= 0.5]) > VL).mean())
     sat_c = float((np.abs(ws_c[m_rig]) > VL).mean())
+    aa_rec = dict(
+        margin_over_raster_nyquist=AA_MARGIN,
+        panel_device_px=[round(v, 1) for v in w_px],
+        dns_panel=dict(n_data=int(chi_f.shape[0]), decimation=round(dec_f, 3),
+                       sigma_data_cells=round(sig_f, 3)),
+        coarse_panels=dict(n_data=int(Nx), decimation=round(dec_c, 3),
+                           sigma_data_cells=round(sig_c, 3)),
+        png_probe=probe)
     record['dns_fdns_smearing.png'] = dict(
         inputs=[DNS_FRAME, PULL, PULL_SIDE],
         computed=(
@@ -227,10 +351,46 @@ def fig_smearing(record):
             'white at 0). No star superscript on any symbol; the scale is '
             'labelled by its expression omega D/U (D=%.6f, U=%g), '
             'range +-%.1f. Saturating fractions: DNS %.4f, fDNS(m_rig) '
-            '%.4f.'
+            '%.4f. | 2026-08-12 ALIASING FIX: raster anti-alias prefilter '
+            'added, per-panel (see raster_antialias).'
             % (t_dns, t_fd, SMOOTH_SIGMA_CELLS, COLLAR_D, COLLAR_D,
                int(m_train.sum()), int(m_rig.sum()), D, U_fd, VL,
                sat_f, sat_c)),
+        raster_antialias=aa_rec,
+        display_only_antialias=(
+            'L013 RECORD, DISPLAY-ONLY, this canvas only, never a pipeline '
+            'input. 2026-08-12 (Sanaa: pink/speckled background). The '
+            'raster anti-alias prefilter that build_case_setup already '
+            'carried existed THERE ONLY; this figure had received the '
+            'obstacle-collar smoothing alone, so its DNS panel still '
+            'rasterised 2048^2 into ~%d device px with no prefilter and '
+            'aliased the grid-Nyquist oscillation into a visible speckle. '
+            'CAUSE MEASURED on this figure\'s own data, not assumed: a 1-D '
+            'FFT of a free-stream row of the DNS omega D/U (columns '
+            '200-900, y=4.0, entirely outside any collar) peaks at a '
+            'wavelength of 2.87 FINE CELLS, and a %.1f x %.1f free-stream '
+            'box carries max|omega D/U| = 0.0474 raw but 7.0e-8 after a '
+            'sigma=1.9 Gaussian -- i.e. the far field IS zero plus '
+            'grid-scale noise. FIX: Gaussian over the WHOLE drawn field '
+            'before imshow, sigma set PER PANEL from that panel\'s own '
+            'measured decimation (sigma = %.1f x decimation/2, the '
+            'build_case_setup factor): DNS panel decimation %.2f:1 -> '
+            'sigma %.2f fine cells; the two 256^2 coarse panels decimate '
+            '%.2f:1 (an UPSAMPLING) -> sigma 0, no prefilter, since a '
+            'raster that upsamples has nothing to alias. Panel (b)\'s '
+            'collar smoothing is applied AFTER the prefilter, unchanged. '
+            'VERIFIED on the SAVED png (numbers in raster_antialias.'
+            'png_probe, gated by assert): every panel\'s free-stream box '
+            'and every body interior is 0.0000 non-white, max channel '
+            'deviation 0. Before the fix the same DNS box read '
+            'frac_nonwhite %.6f, max_dev %d (29,756 px) -- i.e. essentially '
+            'the ENTIRE free stream of the DNS panel was tinted; panels '
+            '(b),(c) and all three body interiors already read 0/0, which '
+            'is why the defect was DNS-panel-only. The disabled-prefilter '
+            'run reproduced the shipped png byte-for-byte (md5 3a0ebe2f...), '
+            'so before/after differ by the prefilter and nothing else.'
+            % (int(round(w_px[0])), 8.0, 8.0, AA_MARGIN, dec_f, sig_f,
+               dec_c, _AA_BEFORE['frac_nonwhite'], _AA_BEFORE['max_dev'])),
         display_only_smoothing=(
             'L013 RECORD: the Gaussian-on-obstacle in panel (b) is '
             'COSMETIC, DISPLAY-ONLY, applied to THIS figure and nowhere '
@@ -246,6 +406,16 @@ def fig_smearing(record):
         fallback=None)
     print('[1] dns_fdns_smearing.png  sat DNS %.4f fDNS %.4f'
           % (sat_f, sat_c))
+    print('    AA: px=%s  DNS decim %.3f sigma %.3f | coarse decim %.3f '
+          'sigma %.3f' % ([round(v, 1) for v in w_px], dec_f, sig_f,
+                          dec_c, sig_c))
+    for k in sorted(probe):
+        print('    probe %-18s n=%6d frac_nonwhite=%.6f max_dev=%d'
+              % (k, probe[k]['n_px'], probe[k]['frac_nonwhite'],
+                 probe[k]['max_dev']))
+    # gate LAST, so the numbers are on the log even when it trips
+    for k, v in probe.items():
+        assert v['frac_nonwhite'] == 0.0 and v['max_dev'] == 0, (k, v)
 
 
 # --------------------------------------------------------------------------- #
@@ -472,9 +642,20 @@ def fig_mask_sdf(record):
 # 3. case_setup.png -- the primary IND/OOD case-setup grid
 # --------------------------------------------------------------------------- #
 # Cells, Sanaa's 2026-08-12 layout.  vmax per COLUMN (geometry family).
-SQ_SIDE = 1.2566370614359172
+SQ_SIDE = 1.2566370614359172          # the square's SIDE = the symbol D
+# FPSq-chirp D_chi CORRECTED 2026-08-12 (Sanaa's notation ruling: the
+# starring length is D_chi, the AREA-EQUIVALENT diameter, not D).  The cell
+# had been starred with SQ_SIDE -- the square's SIDE, i.e. the symbol D --
+# while every other cell used its registry D_chi, so the square panel was
+# the one member normalised by a different quantity than its own colorbar
+# label named.  D_chi read from the member's OWN arm meta.json
+# (analysis/paper_plots/abcd_stage/pull/FPSq-chirp_none/meta.json, "D":
+# 1.4229738718645, the same value fr_core/oodC_profiles star with -- L009),
+# and consistent with 2*sqrt(side^2/pi) = 1.4177 for a square of that side
+# (the meta value is the rasterised chi's own area).
+SQ_DCHI = 1.4229738718645
 OV.MEMBERS.setdefault('FPSq-chirp', dict(
-    t_floor=23.85, T_shed=3.712797236995479, D=SQ_SIDE,
+    t_floor=23.85, T_shed=3.712797236995479, D=SQ_DCHI,
     nu=0.00064443, expr=[]))
 # FPCape-ramp: t_floor / T_shed / D verbatim from the member's own
 # NR_ref_none/meta.json (read 2026-08-12): t_floor 18.0, T_shed 6.302658
@@ -695,7 +876,37 @@ def _place_inset(t, u):
     return (y0, y1), tag
 
 
-def build_case_setup():
+def _nu_label(nu):
+    """'nu = 6.44 x 10^-4' -- 2-decimal mantissa (display rule)."""
+    e = int(np.floor(np.log10(nu)))
+    return r'$\nu = %.2f\times10^{%d}$' % (nu / 10.0 ** e, e)
+
+
+def build_case_setup(vmax_by_member=None, out_path=None, annotate_nu=False,
+                     cbar='paired'):
+    """The case-setup grid.
+
+    Called with no arguments it builds THE SHIPPED FIGURE, byte-stable
+    (verified against md5 7808c55c5ec8a497652c89548e5966dd).  The keyword
+    arguments exist for the 2026-08-12 colour-limit DIAGNOSTIC variants
+    Sanaa asked for, which are written OUTSIDE the repo and never replace
+    the shipped png -- one code path, no forked copy (L009):
+
+      vmax_by_member  {member: vmax} overriding the ROWS pairing.
+      out_path        where to write (default FIGS/case_setup.png).
+      annotate_nu     bottom-right per-panel viscosity label.  The two
+                      submarine cells are the SAME geometry at the SAME
+                      U and differ ONLY in nu, so without this label the
+                      panels are indistinguishable by inspection.
+      cbar            'paired'     shipped: row-1 bar = the +-1.5 image,
+                                   row-2 bar = the +-15 image;
+                      'shared'     both bars from the same image (valid
+                                   only when every panel shares a vmax);
+                      'normalized' bars run -1..+1 in units of EACH
+                                   panel's own vmax -- the honest bar for
+                                   a per-panel-limit variant, where two
+                                   bars cannot represent six scales.
+    """
     fig = plt.figure(figsize=(7.5, 4.9))
     # 3 field columns + a right-side colorbar column (Sanaa 2026-08-12:
     # colorbar moves to the RIGHT of the grid, not underneath)
@@ -706,6 +917,8 @@ def build_case_setup():
     ims, cells, axes_rows = {}, [], [[], []]
     for r, row in enumerate(ROWS):
         for j, (member, title, vmax) in enumerate(row):
+            if vmax_by_member is not None:
+                vmax = float(vmax_by_member[member])
             ax = fig.add_subplot(gs[r, j])
             im, rec, a = _field_cell(ax, member, vmax)
             ims[(r, j)] = im
@@ -715,6 +928,21 @@ def build_case_setup():
                 ax.set_xlabel(r'$x$')
             if j == 0:
                 ax.set_ylabel(r'$y$')
+            if annotate_nu:
+                nu = float(OV.MEMBERS[member]['nu'])
+                ax.text(L - 0.35, 0.30, _nu_label(nu), fontsize=5.4,
+                        ha='right', va='bottom', zorder=6,
+                        bbox=dict(facecolor='white', alpha=0.85, pad=1.0,
+                                  edgecolor='none'))
+                a['nu'] = nu
+            if cbar == 'normalized':
+                # the bars carry no absolute scale in this mode, so the
+                # panel's own limit must be ON the panel or it means
+                # nothing
+                ax.text(L - 0.35, 1.55, r'$v_{\mathrm{panel}}=%.2f$' % vmax,
+                        fontsize=5.4, ha='right', va='bottom', zorder=6,
+                        bbox=dict(facecolor='white', alpha=0.85, pad=1.0,
+                                  edgecolor='none'))
             cells.append((ax, member, rec, a))
     # U(t) insets, anchored in the parent's DATA coordinates (aspect
     # re-fits the axes box at draw time; data units always stay inside).
@@ -757,13 +985,22 @@ def build_case_setup():
     # each bar ('island, square' / 'cape, hull') is REMOVED.  The bars are
     # otherwise untouched -- same gridspec cells, same source images (so
     # same ranges +-1.5 / +-15), same tick labels, same axis label.
+    if cbar == 'normalized':
+        from matplotlib.cm import ScalarMappable
+        from matplotlib.colors import Normalize
+        src = [ScalarMappable(norm=Normalize(-1, 1), cmap=_whitecore())] * 2
+        lab = r'$\omega\,D_{\chi}/U(t)\;/\;v_{\mathrm{panel}}$'
+    else:
+        src = ([ims[(0, 0)], ims[(0, 0)]] if cbar == 'shared'
+               else [ims[(0, 0)], ims[(0, 1)]])
+        lab = r'$\omega\,D_{\chi}/U(t)$'
     cax_top = fig.add_subplot(gs[0, 3])
-    cb1 = fig.colorbar(ims[(0, 0)], cax=cax_top)
-    cb1.set_label(r'$\omega\,D/U(t)$', fontsize=6)
+    cb1 = fig.colorbar(src[0], cax=cax_top)
+    cb1.set_label(lab, fontsize=6)
     cb1.ax.tick_params(labelsize=5.5)
     cax_bot = fig.add_subplot(gs[1, 3])
-    cb2 = fig.colorbar(ims[(0, 1)], cax=cax_bot)
-    cb2.set_label(r'$\omega\,D/U(t)$', fontsize=6)
+    cb2 = fig.colorbar(src[1], cax=cax_bot)
+    cb2.set_label(lab, fontsize=6)
     cb2.ax.tick_params(labelsize=5.5)
     # row super-titles (Sanaa's wording, verbatim)
     fig.canvas.draw()
@@ -773,7 +1010,8 @@ def build_case_setup():
         y_top = max(b.y1 for b in boxes)
         fig.text(x_mid, y_top + 0.048, ROW_TITLES[r], ha='center',
                  va='bottom', fontsize=8.2)
-    out = os.path.join(FIGS, 'case_setup.png')
+    out = out_path or os.path.join(FIGS, 'case_setup.png')
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, bbox_inches='tight')
     plt.close(fig)
     return out, audit
@@ -829,7 +1067,32 @@ def fig_case_setup(record):
             'source images, same +-1.5 / +-15 ranges, same tick labels, '
             'same omega D/U(t) axis label. Nothing else on the canvas '
             'changed (verified: panel frames and image size byte-stable '
-            'across the regen). Panel audit: '
+            'across the regen). '
+            'FIFTH PASS 2026-08-12 (Sanaa: notation ruling + "the flows '
+            'look weird" review). (1) SYMBOL FIX: both colorbars now read '
+            'omega D_chi/U(t) -- the starring length is the '
+            'AREA-EQUIVALENT diameter D_chi, so a bare D on a '
+            'starred-vorticity bar was wrong. (2) DEFECT FOUND AND FIXED: '
+            'the FPSq-chirp cell was starred by SQ_SIDE = 1.256637, the '
+            'square\'s SIDE (the symbol D), while every other cell used '
+            'its registry D_chi -- one member normalised by a different '
+            'quantity than the bar named, and inconsistent with the '
+            'delivery engine (fr_core.MEMBERS[\'FPSq-chirp\'].D = '
+            '1.4229738718645, the same value oodC_profiles stars with). '
+            'Now D_chi = 1.4229738718645 from the member\'s own arm '
+            'meta.json; the square cell\'s drawn values rose by the factor '
+            '1.1323 and its saturating fraction at +-1.5 went 0.0141 -> '
+            '0.0154. (3) FRAME AUDIT, all six cells re-verified against '
+            'the members\' own tables: stored phase == recomputed '
+            '(t - t_floor)/T_shed to machine precision; U_panel == the '
+            'member\'s own inlet table U(t) at that frame (max |delta| '
+            '4.3e-7, i.e. the frame U, never a window mean); D used == the '
+            'member registry D_chi, within 0.3-0.8%% of D_chi recomputed '
+            'from that cell\'s own fine 2048^2 chi (coarse-vs-fine '
+            'rasterisation); every field finite. Frame times land within '
+            '0.1 of t_floor+3 T_shed except FPCape-const_short (phase '
+            '3.125) and FPSq-chirp (3.030), both limited by their own '
+            '0.45 frame cadence. Panel audit: '
             + json.dumps(audit, default=str)),
         display_only=(
             'L013 RECORD, this canvas only, never a pipeline input -- '

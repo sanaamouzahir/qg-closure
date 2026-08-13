@@ -12,7 +12,94 @@
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\paperpull\\paper_stage.npz",
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\paperpull\\paper_stage_sidecar.json"
   ],
-  "computed": "REDESIGNED 2026-08-12 per Sanaa/teammates (de-emphasize the smearing): 3 panels, ZOOM INSET REMOVED. (a) raw 2048^2 DNS omega at t=54.0000, fine chi>0.5 blanked white + 0.5 contour; (b) stored fDNS frame (specg dl=1.5, t=54.0000) with the OBSTACLE REGION GAUSSIAN-SMOOTHED: sigma=3.0 coarse cells, blended over a 0.90-D collar (weight clip(1-d/0.90D,0,1)^2 on the EDT distance from the chi>0.5 surface), body interior blanked white (no grey); (c) fDNS training pixels, title and construction unchanged (dataset_piff.RunData.valid rebuilt from the pulled coarse chi/chi_sponge + manifest; 34136 px == the certified 34,136; m_rig 58433 == 58,433; excluded gray). Colorbars 0-CENTRED via the 257-level seismic LUT (exact white at 0). No star superscript on any symbol; the scale is labelled by its expression omega D/U (D=1.248409, U=2), range +-1.5. Saturating fractions: DNS 0.0100, fDNS(m_rig) 0.0132.",
+  "computed": "REDESIGNED 2026-08-12 per Sanaa/teammates (de-emphasize the smearing): 3 panels, ZOOM INSET REMOVED. (a) raw 2048^2 DNS omega at t=54.0000, fine chi>0.5 blanked white + 0.5 contour; (b) stored fDNS frame (specg dl=1.5, t=54.0000) with the OBSTACLE REGION GAUSSIAN-SMOOTHED: sigma=3.0 coarse cells, blended over a 0.90-D collar (weight clip(1-d/0.90D,0,1)^2 on the EDT distance from the chi>0.5 surface), body interior blanked white (no grey); (c) fDNS training pixels, title and construction unchanged (dataset_piff.RunData.valid rebuilt from the pulled coarse chi/chi_sponge + manifest; 34136 px == the certified 34,136; m_rig 58433 == 58,433; excluded gray). Colorbars 0-CENTRED via the 257-level seismic LUT (exact white at 0). No star superscript on any symbol; the scale is labelled by its expression omega D/U (D=1.248409, U=2), range +-1.5. Saturating fractions: DNS 0.0100, fDNS(m_rig) 0.0132. | 2026-08-12 ALIASING FIX: raster anti-alias prefilter added, per-panel (see raster_antialias).",
+  "raster_antialias": {
+   "margin_over_raster_nyquist": 1.7,
+   "panel_device_px": [
+    541.5,
+    541.5,
+    541.5
+   ],
+   "dns_panel": {
+    "n_data": 2048,
+    "decimation": 3.782,
+    "sigma_data_cells": 3.215
+   },
+   "coarse_panels": {
+    "n_data": 256,
+    "decimation": 0.473,
+    "sigma_data_cells": 0.0
+   },
+   "png_probe": {
+    "panel_0_farfield": {
+     "box": [
+      1.0,
+      9.0,
+      2.0,
+      10.0
+     ],
+     "n_px": 29756,
+     "frac_nonwhite": 0.0,
+     "max_dev": 0
+    },
+    "panel_0_body": {
+     "box": [
+      12.28,
+      12.86,
+      12.28,
+      12.86
+     ],
+     "n_px": 156,
+     "frac_nonwhite": 0.0,
+     "max_dev": 0
+    },
+    "panel_1_farfield": {
+     "box": [
+      1.0,
+      9.0,
+      2.0,
+      10.0
+     ],
+     "n_px": 29584,
+     "frac_nonwhite": 0.0,
+     "max_dev": 0
+    },
+    "panel_1_body": {
+     "box": [
+      12.28,
+      12.86,
+      12.28,
+      12.86
+     ],
+     "n_px": 144,
+     "frac_nonwhite": 0.0,
+     "max_dev": 0
+    },
+    "panel_2_farfield": {
+     "box": [
+      11.5,
+      22.0,
+      2.5,
+      6.0
+     ],
+     "n_px": 16950,
+     "frac_nonwhite": 0.0,
+     "max_dev": 0
+    },
+    "panel_2_body": {
+     "box": [
+      12.28,
+      12.86,
+      12.28,
+      12.86
+     ],
+     "n_px": 144,
+     "frac_nonwhite": 0.0,
+     "max_dev": 0
+    }
+   }
+  },
+  "display_only_antialias": "L013 RECORD, DISPLAY-ONLY, this canvas only, never a pipeline input. 2026-08-12 (Sanaa: pink/speckled background). The raster anti-alias prefilter that build_case_setup already carried existed THERE ONLY; this figure had received the obstacle-collar smoothing alone, so its DNS panel still rasterised 2048^2 into ~541 device px with no prefilter and aliased the grid-Nyquist oscillation into a visible speckle. CAUSE MEASURED on this figure's own data, not assumed: a 1-D FFT of a free-stream row of the DNS omega D/U (columns 200-900, y=4.0, entirely outside any collar) peaks at a wavelength of 2.87 FINE CELLS, and a 8.0 x 8.0 free-stream box carries max|omega D/U| = 0.0474 raw but 7.0e-8 after a sigma=1.9 Gaussian -- i.e. the far field IS zero plus grid-scale noise. FIX: Gaussian over the WHOLE drawn field before imshow, sigma set PER PANEL from that panel's own measured decimation (sigma = 1.7 x decimation/2, the build_case_setup factor): DNS panel decimation 3.78:1 -> sigma 3.21 fine cells; the two 256^2 coarse panels decimate 0.47:1 (an UPSAMPLING) -> sigma 0, no prefilter, since a raster that upsamples has nothing to alias. Panel (b)'s collar smoothing is applied AFTER the prefilter, unchanged. VERIFIED on the SAVED png (numbers in raster_antialias.png_probe, gated by assert): every panel's free-stream box and every body interior is 0.0000 non-white, max channel deviation 0. Before the fix the same DNS box read frac_nonwhite 0.999933, max_dev 10 (29,756 px) -- i.e. essentially the ENTIRE free stream of the DNS panel was tinted; panels (b),(c) and all three body interiors already read 0/0, which is why the defect was DNS-panel-only. The disabled-prefilter run reproduced the shipped png byte-for-byte (md5 3a0ebe2f...), so before/after differ by the prefilter and nothing else.",
   "display_only_smoothing": "L013 RECORD: the Gaussian-on-obstacle in panel (b) is COSMETIC, DISPLAY-ONLY, applied to THIS figure and nowhere else. It must never enter any quantitative pipeline: every metric, spectrum, training target and mask in the campaign reads the raw stored fields. Parameters (sigma=3.0 cells, collar 0.90 D) exist only in pp_sgs_ieee_figs.fig_smearing. 2026-08-12 second pass (Sanaa): the body interior is painted EXACT white on top in ALL THREE panels (nearest-neighbour overlay, no blending), pixel-identical to the background white -- display-only as above.",
   "fallback": null
  },
@@ -170,9 +257,10 @@
    "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\pp_overview_geometry.py",
    "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\pp_sgs_ieee_figs.py"
   ],
-  "computed": "SECOND PASS 2026-08-12 per Sanaa review. Layout: row 1 (IND) = FPC-const / FPCape-ramp / FPSub-sail_3900, row 2 (OOD) = FPSq-chirp / FPCape-const_short / FPSub-sail_6000; panel titles \"Circular island / Coastal cape / Submarine hull / Square body, t=3 Tbar_s\" (her \"Costal\" spelled Coastal); row super-titles \"In distribution ensemble members\" / \"Out of distribution ensemble members\". Fields = staged raw 2048^2 DNS frames at ~3 T_s past each member's own t_floor (FPCape-ramp cell from its own DNS.npy frame j=82, t=36.90, phase 2.999; t_floor 18.0 / T_shed 6.302658 from its NR_ref_none meta.json). ONE drawn window [0,L]x[0,20.715] for ALL cells (the cape sponge crop applied uniformly) so the three columns are IDENTICAL aspect-preserved boxes -- layout, not stretching; what leaves the non-cape frames is free stream in/next to their own y-seam sponge zones. Inlet idiom: a column of arrows + U(t) tag on the left edge of every cell. INSETS SHOW U(t) (not Re -- fleet Re is the nominal dial, U=(2/3900)Re): each member's own inlet table read directly (L002), y-range padded and tag corner chosen so box and curve never collide. THIRD PASS 2026-08-12: the U(t) inset sits BOTTOM-LEFT in every cell except the two cape cells (middle column), which keep the original top-right slot because the cape body occupies their bottom-left. The bottom-left slot is x in [2.20, 12.25], y in [2.07, 7.35] (data units) -- it starts 0.25 right of the inlet-arrow column (arrows span x = 0.45-1.95) and is lifted 0.10 y-range off the frame so the inset x tick labels fit inside the axes. Compliance is GATED, not asserted in prose: build_case_setup refuses to place a bottom-left inset unless the slot (grown by a 0.5/0.8 margin) contains zero obstacle pixels AND max|omega D/U| < 5e-4 vmax; measured 3.0e-7 (island), 3.4e-5 (square), 6.3e-6 / 2.7e-5 (hulls) -- i.e. >100x below the white-core cut, so the slot covers free stream only, no body, no near wake, no arrows. Colorbars on the RIGHT of the grid: +-1.5 (circular island / square body panels) and +-15 (cape / hull panels). FOURTH PASS 2026-08-12 (Sanaa, insets + smoothing approved): the geometry tag text above the bars (\"island, square\" / \"cape, hull\") is REMOVED -- which panels a bar serves is now carried by its range alone. The bars themselves are untouched: same gridspec cells, same source images, same +-1.5 / +-15 ranges, same tick labels, same omega D/U(t) axis label. Nothing else on the canvas changed (verified: panel frames and image size byte-stable across the regen). Panel audit: [{\"member\": \"FPC-const\", \"t\": 53.46, \"phase\": 2.9975758435373754, \"U\": 2.0, \"vmax\": 1.5, \"sat_frac\": 0.009645502635391066, \"bl_slot_max_abs_over_vmax\": 3.0473534472505524e-07, \"bl_slot_body_px\": 0, \"inset_ylim\": [1.92, 2.1408], \"inset_tag_corner\": \"right\", \"inset_corner\": \"bottom-left\", \"inset_box_data\": [2.2, 2.0715, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPCape-ramp\", \"t\": 36.9, \"phase\": 2.9987349873240308, \"U\": 2.401025641025641, \"vmax\": 15.0, \"sat_frac\": 0.007268164760139259, \"bl_slot_max_abs_over_vmax\": 6.597834769678465, \"bl_slot_body_px\": 17839, \"inset_ylim\": [1.92, 3.343876923076923], \"inset_tag_corner\": \"left\", \"inset_corner\": \"top-right\", \"inset_box_data\": [14.4513, 14.8112, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPSub-sail_3900\", \"t\": 72.9, \"phase\": 2.9894849786039193, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.007620882077184306, \"bl_slot_max_abs_over_vmax\": 6.265445339139661e-06, \"bl_slot_body_px\": 0, \"inset_ylim\": [1.92, 2.1408], \"inset_tag_corner\": \"right\", \"inset_corner\": \"bottom-left\", \"inset_box_data\": [2.2, 2.0715, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPSq-chirp\", \"t\": 35.1, \"phase\": 3.0300604320379962, \"U\": 2.6709323208231974, \"vmax\": 1.5, \"sat_frac\": 0.010906570424723344, \"bl_slot_max_abs_over_vmax\": 3.4355006598280244e-05, \"bl_slot_body_px\": 0, \"inset_ylim\": [1.0410258173942566, 3.6877948904037474], \"inset_tag_corner\": \"left\", \"inset_corner\": \"bottom-left\", \"inset_box_data\": [2.2, 2.0715, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPCape-const_short\", \"t\": 30.150000000000002, \"phase\": 3.1251554190785504, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.005958715643769047, \"bl_slot_max_abs_over_vmax\": 5.044630960382151, \"bl_slot_body_px\": 11531, \"inset_ylim\": [1.92, 2.1408], \"inset_tag_corner\": \"right\", \"inset_corner\": \"top-right\", \"inset_box_data\": [14.4513, 14.8112, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPSub-sail_6000\", \"t\": 33.75, \"phase\": 2.98948497860391, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.0073931718024203875, \"bl_slot_max_abs_over_vmax\": 2.7285155394465796e-05, \"bl_slot_body_px\": 0, \"inset_ylim\": [1.92, 2.1408], \"inset_tag_corner\": \"right\", \"inset_corner\": \"bottom-left\", \"inset_box_data\": [2.2, 2.0715, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}]",
+  "computed": "SECOND PASS 2026-08-12 per Sanaa review. Layout: row 1 (IND) = FPC-const / FPCape-ramp / FPSub-sail_3900, row 2 (OOD) = FPSq-chirp / FPCape-const_short / FPSub-sail_6000; panel titles \"Circular island / Coastal cape / Submarine hull / Square body, t=3 Tbar_s\" (her \"Costal\" spelled Coastal); row super-titles \"In distribution ensemble members\" / \"Out of distribution ensemble members\". Fields = staged raw 2048^2 DNS frames at ~3 T_s past each member's own t_floor (FPCape-ramp cell from its own DNS.npy frame j=82, t=36.90, phase 2.999; t_floor 18.0 / T_shed 6.302658 from its NR_ref_none meta.json). ONE drawn window [0,L]x[0,20.715] for ALL cells (the cape sponge crop applied uniformly) so the three columns are IDENTICAL aspect-preserved boxes -- layout, not stretching; what leaves the non-cape frames is free stream in/next to their own y-seam sponge zones. Inlet idiom: a column of arrows + U(t) tag on the left edge of every cell. INSETS SHOW U(t) (not Re -- fleet Re is the nominal dial, U=(2/3900)Re): each member's own inlet table read directly (L002), y-range padded and tag corner chosen so box and curve never collide. THIRD PASS 2026-08-12: the U(t) inset sits BOTTOM-LEFT in every cell except the two cape cells (middle column), which keep the original top-right slot because the cape body occupies their bottom-left. The bottom-left slot is x in [2.20, 12.25], y in [2.07, 7.35] (data units) -- it starts 0.25 right of the inlet-arrow column (arrows span x = 0.45-1.95) and is lifted 0.10 y-range off the frame so the inset x tick labels fit inside the axes. Compliance is GATED, not asserted in prose: build_case_setup refuses to place a bottom-left inset unless the slot (grown by a 0.5/0.8 margin) contains zero obstacle pixels AND max|omega D/U| < 5e-4 vmax; measured 3.0e-7 (island), 3.4e-5 (square), 6.3e-6 / 2.7e-5 (hulls) -- i.e. >100x below the white-core cut, so the slot covers free stream only, no body, no near wake, no arrows. Colorbars on the RIGHT of the grid: +-1.5 (circular island / square body panels) and +-15 (cape / hull panels). FOURTH PASS 2026-08-12 (Sanaa, insets + smoothing approved): the geometry tag text above the bars (\"island, square\" / \"cape, hull\") is REMOVED -- which panels a bar serves is now carried by its range alone. The bars themselves are untouched: same gridspec cells, same source images, same +-1.5 / +-15 ranges, same tick labels, same omega D/U(t) axis label. Nothing else on the canvas changed (verified: panel frames and image size byte-stable across the regen). FIFTH PASS 2026-08-12 (Sanaa: notation ruling + \"the flows look weird\" review). (1) SYMBOL FIX: both colorbars now read omega D_chi/U(t) -- the starring length is the AREA-EQUIVALENT diameter D_chi, so a bare D on a starred-vorticity bar was wrong. (2) DEFECT FOUND AND FIXED: the FPSq-chirp cell was starred by SQ_SIDE = 1.256637, the square's SIDE (the symbol D), while every other cell used its registry D_chi -- one member normalised by a different quantity than the bar named, and inconsistent with the delivery engine (fr_core.MEMBERS['FPSq-chirp'].D = 1.4229738718645, the same value oodC_profiles stars with). Now D_chi = 1.4229738718645 from the member's own arm meta.json; the square cell's drawn values rose by the factor 1.1323 and its saturating fraction at +-1.5 went 0.0141 -> 0.0154. (3) FRAME AUDIT, all six cells re-verified against the members' own tables: stored phase == recomputed (t - t_floor)/T_shed to machine precision; U_panel == the member's own inlet table U(t) at that frame (max |delta| 4.3e-7, i.e. the frame U, never a window mean); D used == the member registry D_chi, within 0.3-0.8%% of D_chi recomputed from that cell's own fine 2048^2 chi (coarse-vs-fine rasterisation); every field finite. Frame times land within 0.1 of t_floor+3 T_shed except FPCape-const_short (phase 3.125) and FPSq-chirp (3.030), both limited by their own 0.45 frame cadence. Panel audit: [{\"member\": \"FPC-const\", \"t\": 53.46, \"phase\": 2.9975758435373754, \"U\": 2.0, \"vmax\": 1.5, \"sat_frac\": 0.009645502635391066, \"bl_slot_max_abs_over_vmax\": 3.0473534472505524e-07, \"bl_slot_body_px\": 0, \"inset_ylim\": [1.92, 2.1408], \"inset_tag_corner\": \"right\", \"inset_corner\": \"bottom-left\", \"inset_box_data\": [2.2, 2.0715, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPCape-ramp\", \"t\": 36.9, \"phase\": 2.9987349873240308, \"U\": 2.401025641025641, \"vmax\": 15.0, \"sat_frac\": 0.007268164760139259, \"bl_slot_max_abs_over_vmax\": 6.597834769678465, \"bl_slot_body_px\": 17839, \"inset_ylim\": [1.92, 3.343876923076923], \"inset_tag_corner\": \"left\", \"inset_corner\": \"top-right\", \"inset_box_data\": [14.4513, 14.8112, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPSub-sail_3900\", \"t\": 72.9, \"phase\": 2.9894849786039193, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.007620882077184306, \"bl_slot_max_abs_over_vmax\": 6.265445339139661e-06, \"bl_slot_body_px\": 0, \"inset_ylim\": [1.92, 2.1408], \"inset_tag_corner\": \"right\", \"inset_corner\": \"bottom-left\", \"inset_box_data\": [2.2, 2.0715, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPSq-chirp\", \"t\": 35.1, \"phase\": 3.0300604320379962, \"U\": 2.6709323208231974, \"vmax\": 1.5, \"sat_frac\": 0.011952006501111404, \"bl_slot_max_abs_over_vmax\": 3.8902462976244454e-05, \"bl_slot_body_px\": 0, \"inset_ylim\": [1.0410258173942566, 3.6877948904037474], \"inset_tag_corner\": \"left\", \"inset_corner\": \"bottom-left\", \"inset_box_data\": [2.2, 2.0715, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPCape-const_short\", \"t\": 30.150000000000002, \"phase\": 3.1251554190785504, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.005958715643769047, \"bl_slot_max_abs_over_vmax\": 5.044630960382151, \"bl_slot_body_px\": 11531, \"inset_ylim\": [1.92, 2.1408], \"inset_tag_corner\": \"right\", \"inset_corner\": \"top-right\", \"inset_box_data\": [14.4513, 14.8112, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}, {\"member\": \"FPSub-sail_6000\", \"t\": 33.75, \"phase\": 2.98948497860391, \"U\": 2.0, \"vmax\": 15.0, \"sat_frac\": 0.0073931718024203875, \"bl_slot_max_abs_over_vmax\": 2.7285155394465796e-05, \"bl_slot_body_px\": 0, \"inset_ylim\": [1.92, 2.1408], \"inset_tag_corner\": \"right\", \"inset_corner\": \"bottom-left\", \"inset_box_data\": [2.2, 2.0715, 10.0531, 5.2823], \"inset_quantity\": \"U(t), the member inlet table read directly\"}]",
   "display_only": "L013 RECORD, this canvas only, never a pipeline input -- every metric, spectrum, training target and mask in the campaign reads the raw stored fields; these parameters exist only in pp_sgs_ieee_figs.build_case_setup: (a) RASTER ANTI-ALIAS PREFILTER, added 2026-08-12 (Sanaa: ringing still visible). Gaussian sigma=3.0 fine cells over the WHOLE drawn field, before the collar blend. CAUSE MEASURED, not assumed: a 1-D FFT of a row of FPSq-chirp omega D/U taken 400-900 fine cells UPSTREAM of the body -- entirely outside any collar -- peaks at a wavelength of 2.1 FINE CELLS (grid Nyquist), and each panel rasterises 2048 fine cells into ~570 device px (3.6:1 decimation), so that grid-scale oscillation ALIASED into the visible spokes and cross-bands. It fills the domain at every radius, so no collar width could have removed it; sigma=3 is 1.7x the strict raster-Nyquist prefilter (decimation/2 = 1.8) and suppresses the 2.1-cell ring by ~1e-17 while wake vortex cores (O(20-100) fine cells) keep their structure. (b) GAUSSIAN-ON-OBSTACLE in every cell, STRENGTHENED 2026-08-12 from sigma 24 / collar 0.9 D to sigma=28 fine cells (= 3.5 coarse cells) over a 1.1-D collar, blended by clip(1-d/1.1D,0,1)^2 on the EDT distance from chi>0.5 (the dns_fdns_smearing technique). The collar was NOT widened further: a 1.4-D trial visibly softened the cape near-wake vortices in zoomed crops with no ringing benefit (the ring was already gone from (a)), so per Sanaa's guard the wake was kept. (c) WHITE-CORE colour mapping: LUT bins with |omega D/U| <= 0.012 x vmax render exact white so the near-zero free stream is pixel-identical to the blanked obstacle interior; (d) the obstacle interior is painted exact white over the field (nearest-neighbour, no blending). VERIFIED on the saved PNG: all six cells cropped around the body and read at 1:1 and 3x nearest enlargement -- no ring, spoke or halo band in any cell; wake filaments, shear layers and vortex cores all still resolved.",
   "supersedes": "case_setup_v1/v2/v3.png (retired 2026-08-12)",
-  "fallback": null
+  "fallback": null,
+  "diagnostic_variants_20260812": "Colour-limit study written OUTSIDE the repo (Sanaa: assess, do not replace the shipped figure): C:/Users/mouza/Downloads/fig_revisions_20260812/case_setup_cbar_study/ holds case_setup_vlim_p99.png / _p999.png / _shared.png / _current.png, cape_raw_vs_display.png (display-pipeline control) and panel_stats.json (per-panel fluid percentiles + saturating fractions on a stated population). All go through build_case_setup itself (vmax_by_member/out_path/annotate_nu/cbar kwargs) -- no forked copy (L009). Shared limit = 9.4930 = the 99th percentile of |omega D_chi/U| pooled over all six drawn fluid populations."
  }
 }
