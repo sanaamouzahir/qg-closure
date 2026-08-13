@@ -127,6 +127,14 @@ def main():
     cb.set_label(r'$\omega^{*}=\omega\,D/U$')
 
     out = os.path.join(FIGS, 'dns_fdns_smearing.png')
+    raise RuntimeError(
+        'RETIRED PRODUCER (2026-08-13).  pp_sgs_ieee_figs.py:build_smearing '
+        'is the SOLE producer of dns_fdns_smearing.png; see its entry in '
+        'paper/sgs_ieee/figs/figure_record.json.  Writing it from here would '
+        'silently revert the per-panel raster anti-alias prefilter (the DNS '
+        'panel decimates 3.782:1 and aliases without it), the white body '
+        'interiors, and the omega D_chi/U(t) colorbar label, and would '
+        'reinstate the banned star.  L009: one artifact, one producer.')
     fig.savefig(out, dpi=170)
     plt.close(fig)
 
