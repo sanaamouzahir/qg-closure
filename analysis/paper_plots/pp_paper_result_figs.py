@@ -74,7 +74,7 @@ CDCL = os.path.join(OOD, 'CdCl_traces')
 APRIORI_TRIO = [
     ('FPC-const',          'Circular island, constant forcing (IND)'),
     ('FPSq-chirp',         'Square body, chirp forcing (OOD)'),
-    ('FPCape-const_short', 'Shorter and thicker cape (OOD)'),
+    ('FPCape-const_short', 'Altered aspect ratio cape (OOD)'),
 ]
 
 
