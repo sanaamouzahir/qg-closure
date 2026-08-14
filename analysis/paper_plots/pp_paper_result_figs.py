@@ -104,30 +104,92 @@ def _title_band(img):
     return 0                              # no spine found: crop nothing
 
 
+def _ink_box(img, pad=2):
+    """Bounding box of the NON-WHITE pixels of a source panel.
+
+    SANAA 2026-08-14: "make it bigger".  The figure is placed at a fixed
+    LaTeX width, so the only thing this module can enlarge is the fraction
+    of that width the drawn panel occupies -- and each source panel ships
+    with a wide white margin on all four sides (the matplotlib figure box
+    around its axes plus labels).  Trimming it to the ink is a pure gain:
+    nothing is removed, everything is drawn larger at the same output
+    width.  `pad` keeps a couple of pixels of white so no glyph touches
+    the crop edge.  Returns (r0, r1, c0, c1).
+    """
+    g = img[..., :3].mean(axis=2) if img.ndim == 3 else img
+    ink = g < 0.995
+    rows = np.flatnonzero(ink.any(axis=1))
+    cols = np.flatnonzero(ink.any(axis=0))
+    if not rows.size or not cols.size:
+        return 0, img.shape[0], 0, img.shape[1]
+    return (max(int(rows[0]) - pad, 0), min(int(rows[-1]) + 1 + pad,
+                                            img.shape[0]),
+            max(int(cols[0]) - pad, 0), min(int(cols[-1]) + 1 + pad,
+                                            img.shape[1]))
+
+
 def apriori_trio(out_name='apriori_corr_trio.png'):
     rec = {'figure': out_name, 'panels': [], 'assembled_by_reuse': True,
-           'source_tree': AP}
-    fig, axs = plt.subplots(1, len(APRIORI_TRIO),
-                            figsize=(4.05 * len(APRIORI_TRIO), 4.45))
-    for ax, (member, sub) in zip(np.atleast_1d(axs), APRIORI_TRIO):
+           'source_tree': AP,
+           'enlargement': (
+               'Sanaa 2026-08-14 asked for this figure BIGGER. Two things '
+               'were done here and one cannot be: (1) the shared title '
+               'band is cut as before; (2) each source panel is then '
+               'trimmed to its own INK BOUNDING BOX, so the white margin '
+               'around the axes no longer eats the column width -- the '
+               'drawn panel grows by the ratio recorded per panel below. '
+               'What this module cannot change is the placement width: '
+               'main.tex sets it at \\columnwidth, so beyond the trim the '
+               'figure only gets bigger by becoming a two-column '
+               'figure* -- a main.tex edit, reported rather than made.')}
+    imgs, boxes = [], []
+    for member, _ in APRIORI_TRIO:
         src = os.path.join(AP, member, 'A5_pi_predicted_vs_true_scatter.png')
         if not os.path.exists(src):
             raise FileNotFoundError(src)
         img = mpimg.imread(src)
         cut = _title_band(img)
-        ax.imshow(img[cut:], interpolation='none')
+        r0, r1, c0, c1 = _ink_box(img[cut:])
+        imgs.append(img[cut:][r0:r1, c0:c1])
+        boxes.append((src, img.shape, cut, (r0, r1, c0, c1)))
+    # one figure aspect for the row, from the widest trimmed panel, so the
+    # three keep a common scale instead of each filling its own box
+    ar = max(im.shape[0] / float(im.shape[1]) for im in imgs)
+    n = len(imgs)
+    fig, axs = plt.subplots(1, n, figsize=(4.05 * n, 4.05 * ar + 0.42))
+    for ax, im, (member, sub), (src, shp, cut, bx) in zip(
+            np.atleast_1d(axs), imgs, APRIORI_TRIO, boxes):
+        ax.imshow(im, interpolation='none')
         ax.set_axis_off()
-        # THE CASE NAME GOES UNDER THE PANEL (Sanaa 2026-08-12), drawn as
-        # text rather than as an xlabel: `set_axis_off` hides the label
-        # artist, so an xlabel here renders as nothing at all.
-        ax.text(0.5, -0.035, sub, transform=ax.transAxes, ha='center',
-                va='top', fontsize=11.0)
         rec['panels'].append(dict(
             member=member, sublabel=sub, source=os.path.relpath(src, HERE),
-            rows_cropped=cut, rows_total=int(img.shape[0]),
-            fraction_cropped=round(cut / float(img.shape[0]), 4),
-            cropped='the shared English title band only'))
-    fig.tight_layout(rect=(0, 0.055, 1, 1))
+            rows_cropped_title=cut, rows_total=int(shp[0]),
+            ink_box_rows=[bx[0], bx[1]], ink_box_cols=[bx[2], bx[3]],
+            drawn_width_gain=round(float(shp[1]) / (bx[3] - bx[2]), 3),
+            drawn_height_gain=round(float(shp[0] - cut) / (bx[1] - bx[0]), 3),
+            cropped='the shared English title band, then the white margin '
+                    'outside the panel ink'))
+    # THE REST OF THE ENLARGEMENT is the inter-panel white.  On the
+    # 2026-08-12 layout the three panels covered 0.247/0.251/0.258 of the
+    # canvas width and the gaps between and beside them took the other
+    # 24%; the panels are trimmed to their ink now, so that gap is pure
+    # padding and can go.  Each panel keeps its own aspect (imshow), so a
+    # wider panel is a TALLER figure -- i.e. at a fixed \columnwidth the
+    # drawn scatter really does get bigger, which a shorter canvas alone
+    # would not have achieved.
+    fig.tight_layout(rect=(0, 0.04, 1, 1), pad=0.05, w_pad=0.15)
+    # THE CASE NAME GOES UNDER THE PANEL (Sanaa 2026-08-12), and it is now
+    # placed AFTER tight_layout, in FIGURE coordinates.  As an in-axes
+    # artist it was wider than its own panel -- the labels run 33 to 39
+    # characters -- so tight_layout shrank every axes to make room for it
+    # and the three panels ended up at ~0.25 of the canvas width instead
+    # of the 0.33 the layout allots them.  Placed afterwards, neighbouring
+    # labels share the gap between panels, which is what a line of text
+    # under a panel is supposed to do.
+    for ax, (member, sub) in zip(np.atleast_1d(axs), APRIORI_TRIO):
+        b = ax.get_position()
+        fig.text(0.5 * (b.x0 + b.x1), b.y0 - 0.012, sub, ha='center',
+                 va='top', fontsize=12.5)
     p = os.path.join(FIGS, out_name)
     fig.savefig(p, dpi=220, facecolor='white')
     plt.close(fig)
@@ -194,9 +256,170 @@ def aposteriori_copies():
     return out
 
 
+# --------------------------------------------------------------------------- #
+# 3. aposteriori_vorticity.png -- 2x2, ONE colourbar, ONE x axis, ONE y axis
+# --------------------------------------------------------------------------- #
+# SANAA 2026-08-14: "currently four panels in a row each with its own
+# colourbar and axes.  Make it a 2x2 grid with ONE shared colourbar, ONE x
+# axis, ONE y axis.  Panel titles stay."  Plus: "crop to the submarine and
+# its eddies."
+#
+# PROVENANCE OF WHAT IS DRAWN.  The file this replaces was a BYTE COPY of
+# `fieldplots/Combined/T3/omega_T3_own_range20.png` (md5 bd85d8aa..., hand-
+# dropped in commit a8b5a8c with no producer entry).  A copy cannot be
+# re-laid-out, so this function becomes the artifact's producer -- and it
+# reads the SAME arrays through the SAME module, `fr_core`: the same
+# member, the same stored short-horizon frames, the same `display()`
+# blanking rule, the same 257-level BWR0 field map, and the same +-20
+# limit that the fieldplots chooser tree settled on.  Nothing is
+# recomputed and no number changes; only the layout and the window do.
+VORT_MEMBER = 'FPSub-sail_6000'
+VORT_VLIM = 20.0            # inherited from the shipped fieldplots pick
+VORT_HORIZON = 'short'      # the ruled 3 T_shed panel (CONVENTIONS 3b/8)
+VORT_FRAC = 0.99            # of the enstrophy the crop must contain
+VORT_PAD = 0.05             # margin, as a fraction of the box's LONG side
+
+
+def _vort_box(fields, valid, coord, frac=VORT_FRAC, pad=VORT_PAD):
+    """The crop for the vorticity grid: the UNION over the drawn legs.
+
+    Per leg, the smallest box carrying `frac` of that leg's own enstrophy
+    on `valid`; the drawn window is the union of the four, so no arm is
+    cropped by another arm's wake -- the two penalised baselines carry
+    their vorticity ~2 diameters further downstream than fDNS does, and a
+    truth-only box would have cut exactly the part of them the figure is
+    there to show.  The margin is ONE length, `pad` x the longer side,
+    applied to both axes, so the crop does not squeeze the short axis
+    harder than the long one.
+    """
+    c = np.asarray(coord, float)
+    lo_x = lo_y = np.inf
+    hi_x = hi_y = -np.inf
+    per = {}
+
+    def _span(marg):
+        cum = np.cumsum(marg) / float(marg.sum())
+        q = 0.5 * (1.0 - frac)
+        return (float(c[int(np.searchsorted(cum, q))]),
+                float(c[int(np.searchsorted(cum, 1.0 - q))]))
+
+    for tok, f in fields:
+        w = np.where(valid, np.asarray(f, float), 0.0) ** 2
+        bx, by = _span(w.sum(axis=0)), _span(w.sum(axis=1))
+        per[tok] = [bx[0], bx[1], by[0], by[1]]
+        lo_x, hi_x = min(lo_x, bx[0]), max(hi_x, bx[1])
+        lo_y, hi_y = min(lo_y, by[0]), max(hi_y, by[1])
+    m = pad * max(hi_x - lo_x, hi_y - lo_y)
+    win = [max(lo_x - m, float(c[0])), min(hi_x + m, float(c[-1])),
+           max(lo_y - m, float(c[0])), min(hi_y + m, float(c[-1]))]
+    return win, dict(
+        rule=('union over the drawn legs of the smallest box carrying %g '
+              'of that leg\'s enstrophy on m_rig, then one common margin '
+              'of %g x the longer side' % (frac, pad)),
+        per_leg=per, margin=float(m), window=win,
+        fraction_of_domain_area=float(
+            (win[1] - win[0]) * (win[3] - win[2])
+            / (float(c[-1]) - float(c[0])) ** 2))
+
+
+def aposteriori_vorticity(out_name='aposteriori_vorticity.png'):
+    sys.path.insert(0, os.path.abspath(
+        os.path.join(HERE, '..', 'final_rollout')))
+    import fr_core as C
+    C.configure(VORT_MEMBER)
+    C.style()
+
+    cases = {t: C.Case(t) for t in ('LES', 'SMAG', 'LES-CNN')}
+    ref = C.truth_case(list(cases.values()))
+    t_ref = ref.field_t(VORT_HORIZON)
+    legs = [(C.TRUTH, ref.field(VORT_HORIZON, 'truth'), t_ref)]
+    for tok in ('LES', 'SMAG', 'LES-CNN'):
+        c = cases[tok]
+        # same guard the delivered row uses: an arm on a different frame
+        # may not be drawn beside this truth panel
+        assert abs(C.tshed(c.field_t(VORT_HORIZON))
+                   - C.tshed(t_ref)) <= C.HORIZON_TOL_TS, tok
+        legs.append((tok, c.field(VORT_HORIZON, 'arm'),
+                     c.field_t(VORT_HORIZON)))
+
+    dx = C.L / C.N
+    coord = (np.arange(C.N) + 0.5) * dx
+    win, box_rec = _vort_box([(k, f) for k, f, _ in legs], C.M_RIG, coord)
+
+    # ONE x axis and ONE y axis: sharex/sharey, ticks on the bottom row and
+    # the left column only, and a single label per direction.  The panels
+    # are aspect-equal, so the figure is sized from the crop's own aspect
+    # for the same reason as the smearing figure -- a square canvas would
+    # only move the white from inside the axes to outside them.
+    ar = (win[3] - win[2]) / (win[1] - win[0])
+    pw = 3.35
+    fig, axs = plt.subplots(2, 2, figsize=(2 * pw + 0.95, 2 * pw * ar + 0.95),
+                            sharex=True, sharey=True, layout='constrained')
+    fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
+                                wspace=0.02, hspace=0.03)
+    extent = [0.0, C.L, 0.0, C.L]
+    sat, im = {}, None
+    for k, (tok, raw, tt) in enumerate(legs):
+        ax = axs[k // 2, k % 2]
+        raw = np.asarray(raw, float)
+        pop = raw[C.M_RIG]
+        pop = pop[np.isfinite(pop)]
+        sat[tok] = float(np.sum(np.abs(pop) > VORT_VLIM)
+                         / max(pop.size, 1)) * 100.0
+        im = ax.imshow(C.display(raw), origin='lower', cmap=C.CMAP_FIELD,
+                       vmin=-VORT_VLIM, vmax=VORT_VLIM,
+                       interpolation='gaussian', aspect='equal',
+                       extent=extent)
+        ax.contour(coord, coord, C.CHI, levels=[0.5], colors='k',
+                   linewidths=1.3)
+        # THE TITLES STAY (Sanaa 2026-08-14) -- same text, same template as
+        # fr_core.field_panel wrote on the four-in-a-row version.
+        ax.set_title('%s        $t/T_{\\mathrm{shed}} = %d$'
+                     % (C.DISP(tok), C.itshed(tt)), fontsize=11.5)
+        ax.set_xlim(win[0], win[1])
+        ax.set_ylim(win[2], win[3])
+        ax.grid(False)
+    # ONE x axis and ONE y axis, literally: `sharex`/`sharey` already put
+    # the tick labels on the bottom row and the left column only, and the
+    # two axis NAMES are drawn once for the whole grid rather than once per
+    # row and column.  The layout is CONSTRAINED rather than tight because
+    # `tight_layout` does not account for figure-level labels or for a
+    # colourbar attached to several axes -- it left a band of white under
+    # the grid and dropped the x name into the tick row.
+    fig.supxlabel(r'$x$', fontsize=12.0)
+    fig.supylabel(r'$y$', fontsize=12.0)
+    cb = fig.colorbar(im, ax=list(axs.ravel()), fraction=0.020, pad=0.012)
+    cb.set_label(r'$\omega\,D_{\chi}/U(t)$')
+    # A POSTERIORI, said on the canvas (Sanaa 2026-08-14: every figure that
+    # shows an a-posteriori test must say so in its legend or labels).  This
+    # figure has no legend and its panel titles are frozen by the same
+    # instruction, so the words go in the one place that costs no layout:
+    # the top-left corner, above the y ticks and left of the first title.
+    fig.text(0.004, 0.995, 'a posteriori', style='italic', fontsize=11.5,
+             ha='left', va='top')
+    p = os.path.join(FIGS, out_name)
+    fig.savefig(p, dpi=220, facecolor='white')
+    plt.close(fig)
+    return dict(
+        figure=out_name, written=p, member=VORT_MEMBER,
+        layout='2 x 2, one shared colourbar, shared x and y axes',
+        supersedes=('a byte copy of fieldplots/Combined/T3/'
+                    'omega_T3_own_range20.png (md5 bd85d8aa...), which had '
+                    'no producer entry'),
+        arms=[k for k, _, _ in legs],
+        panel_times={k: [float(tt), float(C.tshed(tt))]
+                     for k, _, tt in legs},
+        vlim=VORT_VLIM, saturating_percent_m_rig=sat,
+        population='m_rig (%d px) for the saturating fraction; the panel '
+                   'blanks chi_obs > 0.5 only (fr_core.display)'
+                   % int(C.M_RIG.sum()),
+        drawn_window=box_rec)
+
+
 def main():
     os.makedirs(FIGS, exist_ok=True)
     rec = {'apriori_trio': apriori_trio(),
+           'aposteriori_vorticity': aposteriori_vorticity(),
            'aposteriori': aposteriori_copies()}
     with io.open(os.path.join(HERE, 'rec_paper_result_figs.json'), 'w',
                  encoding='utf-8') as fh:
