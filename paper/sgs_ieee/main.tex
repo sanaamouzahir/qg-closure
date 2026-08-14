@@ -219,14 +219,14 @@ boffetta_chaos_2017}.
 
 
 % =============================================================================
-\section{Two dimensional turbulent vorticity flows}
+\section{Governing Equations and Numerical Method}
 \label{sec:governing}
 % =============================================================================
 
 We consider the two-dimensional incompressible Navier-Stokes equations in vorticity-stream-function form where non-stationary flow conditions are introduced through a prescribed time-dependent streamwise
 velocity $U(t)$.
 
-\subsection{Quasi-Geostrophic Dynamics}
+\subsection{Governing Equations}
 Let $\omega$ denote vorticity, $\psi$ the stream-function, and
 $\mathbf u=(u,v)$ the total velocity :
 \begin{equation}
@@ -287,7 +287,7 @@ implicitly with Crank-Nicolson, while advection and Brinkman penalization are
 advanced explicitly with the Adams-Bashforth update. The sponge
 forcing is applied in the corresponding explicit split step, following
 ~\cite{mseas_qg_coastal_closures}.
-\subsection{Boundary, Inflow, and Obstacle Treatment}
+\subsection{Boundary and Obstacle Treatment}
 \label{sec:boundary}
 
 The computational domain is
@@ -368,7 +368,7 @@ streamwise and cross-stream components of Eq.~\eqref{eq:force}.
 \label{sec:filtering}
 % =============================================================================
 
-\subsection{Gaussian Filter}
+\subsection{Gaussian Filtering}
 
 The filtered DNS (fDNS) fields are obtained by Gaussian filtering the DNS
 solution~\cite{leonard_energy_1974,pope_turbulent_2000}. The DNS and LES grid
@@ -423,8 +423,7 @@ mild & 1.0 & $0.65$ & $0.18$ \\
 \begin{figure}[!b]
 \centering
 \includegraphics[width=0.80\columnwidth]{filter_transfer.png}
-\caption{Gaussian transfer functions for the filter widths in
-Table~\ref{tab:filters}.}
+\caption{Gaussian transfer functions for the three LES filter widths.}
 \label{fig:transfer}
 \end{figure}
 \subsection{Filtered Equations and Reference Closure}
@@ -524,7 +523,7 @@ with Eqs.~\eqref{eq:filtered}--\eqref{eq:pi}.
 \label{sec:data}
 % =============================================================================
 
-\subsection{Flow Configurations and Numerical Data}
+\subsection{Flow Configurations}
 
 The training ensemble contains three obstacle geometries: a circular island,
 a coastal cape, and the standard DARPA SUBOFF submarine with fairwater
@@ -612,8 +611,8 @@ supervised training.
 \begin{figure}[!tb]
 \centering
 \makebox[\columnwidth][c]{\includegraphics[width=1.14\columnwidth]{dns_fdns_smearing.png}}
-\caption{DNS vorticity, filtered DNS vorticity, and the valid training
-population for a representative case.}
+\caption{DNS vorticity, filtered DNS vorticity, and retained training pixels
+for a representative case.}
 \label{fig:smearing}
 \end{figure}
 
@@ -650,11 +649,11 @@ histories are shown in Fig.~\ref{fig:modulation}.
 \begin{figure}[!t]
 \centering
 \includegraphics[width=0.66\columnwidth]{modulation_signals.png}
-\caption{Prescribed time dependent forcings.}
+\caption{Prescribed stationary and time-dependent inlet histories.}
 \label{fig:modulation}
 \end{figure}
 
-\subsection{Training and OOD Datasets}
+\subsection{Training and OOD Data}
 
 The training database contains eleven trajectories. Flows past the circular island and
 coastal cape are each simulated with the five inlet functions in Fig.~\ref{fig:modulation}, giving ten trajectories, while a constant-inlet
@@ -668,7 +667,7 @@ ensemble and OOD evaluation protocol.
 \begin{figure}[!t]
 \centering
 \makebox[\columnwidth][c]{\includegraphics[width=1.20\columnwidth]{case_setup.png}}
-\captionof{figure}{Training and OOD configurations.}
+\captionof{figure}{In-distribution training and OOD flow configurations.}
 \label{fig:casesetup}
 \par\vspace{4pt}
 \makebox[\columnwidth][c]{\includegraphics[width=1.08\columnwidth]{generalisation_protocol.png}}
@@ -693,7 +692,7 @@ Fig.~\ref{fig:timesplit}.
 \begin{figure}[!t]
 \centering
 \makebox[\columnwidth][c]{\hspace*{0.04\columnwidth}\includegraphics[width=0.88\columnwidth]{train_val_split.png}}
-\caption{Training/validation time split}
+\caption{Temporal split between training and validation data.}
 \label{fig:timesplit}
 \end{figure}
 
@@ -761,10 +760,14 @@ signed-distance representation used to construct the geometry inputs.
 \end{figure}
 
 \begin{figure*}[!tb]
+\makebox[\textwidth][l]{%
+\begin{minipage}{0.62\textwidth}
 \centering
-\makebox[\textwidth][l]{\includegraphics[width=0.62\textwidth]{apriori_corr_trio.png}}
-\caption{A priori closure predictions for the reference island and two OOD geometries.}
+\includegraphics[width=\linewidth]{apriori_corr_trio.png}
+\caption{A priori closure predictions for one in-distribution and two OOD
+configurations.}
 \label{fig:aprioritrio}
+\end{minipage}}
 \end{figure*}
 
 The inlet history is supplied separately through
@@ -808,7 +811,7 @@ y(\mathbf x,t)
 The same $\sigma_{\rm loc}$ is stored with the model and used unchanged at
 evaluation.
 
-\subsection{CNN-Gaussian-Process Closure}
+\subsection{CNN-GP Closure}
 
 The deterministic component is a compact three-block FiLM-CNN with channel
 widths $64$, $64$, and $32$, $5\times5$ kernels, and a $1\times1$ output
@@ -950,32 +953,35 @@ and is close to Lilly's inertial-range estimate $C_s\simeq0.17$
 neighboring constant coefficients and found no qualitative improvement in
 the baseline, so $C_s$ is not retuned case by case.
 
-\begin{figure*}[!b]
+\begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.98\textwidth]{aposteriori_vorticity.png}
-\caption{Instantaneous vorticity fields, submarine,
+\makebox[\columnwidth][c]{\includegraphics[width=1.08\columnwidth]{aposteriori_vorticity.png}}
+\caption{Instantaneous vorticity fields for the Reynolds-OOD submarine case,
 $\Rey_{L}(\Ubar)=50600$.}
 \label{fig:aposteriori_fields}
-\end{figure*}
+\end{figure}
 
 \begin{figure}[!htbp]
 \centering
 \makebox[\columnwidth][c]{\includegraphics[width=1.03\columnwidth]{res_square_stresses.png}}
-\caption{Resolved Reynolds stresses behind the OOD square prism under the frequency-swept inlet.}
+\caption{Resolved Reynolds stresses for the OOD square prism with chirped
+inlet forcing.}
 \label{fig:sqstress}
 \end{figure}
 
 \begin{figure}[!htbp]
 \centering
 \includegraphics[width=\columnwidth]{res_cape_cdcl.png}
-\caption{Drag and lift coefficients for the OOD short coastal cape. Time is normalized by $\Ts$.}
+\caption{Drag and lift coefficients for the altered-aspect-ratio cape OOD
+case.}
 \label{fig:capecdcl}
 \end{figure}
 
 \begin{figure}[!htbp]
 \centering
 \includegraphics[width=\columnwidth]{res_sub6000_correlation.png}
-\caption{Vorticity-field correlation for the Reynolds-OOD submarine rollout. The dashed level marks $e^{-1}$.}
+\caption{Vorticity-field correlation for the Reynolds-OOD submarine rollout;
+the dashed line denotes $e^{-1}$.}
 \label{fig:subcorr}
 \end{figure}
 
