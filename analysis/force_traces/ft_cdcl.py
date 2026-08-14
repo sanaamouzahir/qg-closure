@@ -25,31 +25,26 @@ NORMALISATION, identical on every leg: C = 2F/(rho U(t)^2 D), rho = 1,
 D the CONVENTIONS 3 half-height diameter from the coarse chi_obs, and U(t)
 the INSTANTANEOUS inflow from the member's own inlet table.
 
-HOW THE TRACES ARE DRAWN (Sanaa 2026-08-13, amended 2026-08-14).  Each leg
-is ONE curve: a CENTRED RUNNING MEAN over ONE SHEDDING PERIOD.  The faded raw
-underlay that shipped on 08-13 is OFF -- Sanaa, verbatim, "i like th
-esmoothened ones! keep just that without the noise" -- and is recoverable by
-setting `arm_palette.DRAW_RAW_BEHIND = True`, the single switch both figure
-engines read.  Three points, and they are the whole justification:
+HOW THE TRACES ARE DRAWN (Sanaa 2026-08-13, reversed 2026-08-14).  Each leg
+is ONE curve and it is the RAW RECORD -- no running mean, no underlay.  Sanaa,
+verbatim: "for these no need to show the smoothened version after all u can
+just show the noisy one".  The smoothing that shipped on 08-13/08-14 is kept
+in place behind `arm_palette.SMOOTH_CURVES`; setting that True restores the
+centred one-T_shed running mean as the drawn curve on this figure AND on
+`pp_timeresolved.fig_C3a`, and `arm_palette.DRAW_RAW_BEHIND` (nested inside
+it) additionally puts the faded raw trace behind it.  The window is still
+COMPUTED per leg and still written into the figure record, so the two paths
+stay comparable, and the record states which one was taken.
 
-  * This is a moving average of ONE realisation.  It is NOT an ensemble
-    average, no ensemble was run, and no caption may present it as one: it
-    removes the high-frequency content of the one trajectory we integrated
-    and it does not reduce the sampling error of anything.  With the raw
-    trace no longer on the canvas the CAPTION is the reader's only notice
-    that the curve is smoothed, so stating it there is now mandatory, not
-    a courtesy.
-  * The window is UNCHANGED by the underlay's removal -- one T_shed, and it
-    was never tuned against the raw curve's visibility.
-  * The window is one T_shed converted to SAMPLES from each leg's OWN
-    median spacing (`arm_palette.window_samples`), never a shared literal:
-    the fine reference records at ~1e3 samples per period and the coarse
-    legs at ~1e2, so one sample count would be two different windows.
-  * The ends use a PARTIAL window, not a pad and not a reflection, so every
-    leg keeps the full span of its own record and no endpoint is dragged
-    toward zero.  The restart transient is therefore still drawn -- damped
-    by the average over its own period, as any average of it must be, and
-    still visibly there.
+  * The window, when it is applied, is one T_shed converted to SAMPLES from
+    each leg's OWN median spacing (`arm_palette.window_samples`), never a
+    shared literal: the fine reference records at ~1e3 samples per period
+    and the coarse legs at ~1e2, so one sample count would be two different
+    windows.  Its ends use a PARTIAL window, not a pad and not a reflection.
+  * CAPTIONS.  While the curve was smoothed the caption had to say so.  Now
+    that it is raw, any caption sentence claiming a running mean is FALSE
+    and must be removed -- the record's `smoothing.applied` flag is the
+    machine-checkable statement of which is true.
 
 NOTHING BELOW THE CANVAS CHANGES.  Every mean, rms, ratio and jackknife
 standard error in the record is computed from the RAW record on the
@@ -158,6 +153,22 @@ DNS_OVERRIDE = {'ls': '-', 'lw': 2.4}
 # told what the axis excludes instead of having to notice it.
 PCT_LO, PCT_HI = 0.1, 99.9
 
+# AXIS MARGIN outside that percentile band, as a fraction of the band.
+# SANAA 2026-08-14: "wherever you have a plot that has zeroes in a big
+# region, just plot the region with only the energetic part" -- applied to a
+# time trace, that is: no empty strip above or below the record.  It was 0.08,
+# which on this member left 0.40 of C_D (7% of the axis) below the lowest
+# sample; at 0.02 the settled record fills the frame.  It is not zero because
+# a curve drawn exactly on the spine reads as clipped even where it is not.
+AXIS_PAD = 0.02
+
+# LEGEND (Sanaa 2026-08-14: "make the legend text bigger", and every a
+# posteriori figure must SAY a posteriori).  It sits ABOVE the C_D axes
+# rather than inside it: with the running mean gone the raw record fills the
+# frame edge to edge, so an in-axes box now covers signal wherever it is put.
+LEGEND_FONTSIZE = 13.0
+LEGEND_TITLE = 'a posteriori'
+
 MEMBERS = ('FPC-const', 'FPCape-const', 'FPSub-sail_3900',
            'FPC-telS-A', 'FPCape-const_short', 'FPSub-sail_6000',
            'FPSq-chirp')
@@ -261,18 +272,18 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1, settle_pad=None, record=None):
         if record is not None:
             record[tok] = n
         for ax, y in ((ax_cd, Cd[m]), (ax_cl, Cl[m])):
-            # THE RAW MEASUREMENT underneath -- OFF since 2026-08-14, kept
-            # behind the one switch in `arm_palette` so it comes back in a
-            # single edit.  Same colour, same dash, thinner and faded: it is
-            # the same leg, not a second one, so it takes no legend entry.
-            if P.DRAW_RAW_BEHIND:
+            # THE RAW MEASUREMENT underneath -- only meaningful while the
+            # drawn curve is smoothed.  With P.SMOOTH_CURVES False the raw
+            # record IS the drawn curve, so this underlay would be a second
+            # copy of the same line and is skipped.
+            if P.SMOOTH_CURVES and P.DRAW_RAW_BEHIND:
                 ax.plot(x, y, color=st['color'], ls=st['ls'],
                         lw=P.RAW_LW_SCALE * st['lw'], alpha=P.RAW_ALPHA,
                         marker='none', zorder=1, solid_capstyle='round')
             # legend carries the READER-facing name (Sanaa 2026-08-12:
             # LES -> LES-NM, SMAG -> LES-SMAG, C_s=<run's own value>);
             # internal tokens stay the data keys.
-            ax.plot(x, P.running_mean(y, n),
+            ax.plot(x, (P.running_mean(y, n) if P.SMOOTH_CURVES else y),
                     color=st['color'], ls=st['ls'], lw=st['lw'],
                     marker='none', zorder=3,
                     label=(P.display(tok) if ax is ax_cd else None),
@@ -343,15 +354,19 @@ def _yscale(ax, legs, which, Ts, t0, t1, record=None, settle_pad=None):
     lo, hi = np.percentile(allv, [PCT_LO, PCT_HI])
     if not np.isfinite(lo) or hi <= lo:
         return
-    pad = 0.08 * (hi - lo)
+    pad = AXIS_PAD * (hi - lo)
     lo, hi = lo - pad, hi + pad
     ax.set_ylim(lo, hi)
     if record is not None:
         record.update(y_limits=[float(lo), float(hi)],
                       y_limits_from=('percentiles %g-%g over each leg from '
-                                     'its OWN start + %g T_shed'
+                                     'its OWN start + %g T_shed, plus a %g '
+                                     'margin of that band'
                                      % (PCT_LO, PCT_HI,
-                                        settle_pad / Ts if Ts else 0)),
+                                        settle_pad / Ts if Ts else 0,
+                                        AXIS_PAD)),
+                      settled_data_range=[float(allv.min()),
+                                          float(allv.max())],
                       n_samples_off_scale=int(((alld < lo)
                                                | (alld > hi)).sum()),
                       n_samples_drawn=int(alld.size),
@@ -376,7 +391,12 @@ def member_figure(member, stage, out, view='full'):
     fig, ax = plt.subplots(2, 1, figsize=(11.0, 6.4), sharex=True)
     smooth_n = {}
     axis_rec = _draw(ax[0], ax[1], legs, Ts, t0, t1, pad, smooth_n)
-    ax[0].legend(fontsize=9, ncol=len(legs), frameon=False)
+    ax[0].legend(fontsize=LEGEND_FONTSIZE, ncol=len(legs), frameon=False,
+                 loc='lower center', bbox_to_anchor=(0.5, 1.005),
+                 borderaxespad=0.0, columnspacing=1.6, handlelength=2.4,
+                 title=LEGEND_TITLE,
+                 title_fontproperties={'size': LEGEND_FONTSIZE,
+                                       'style': 'italic'})
     fig.tight_layout()
     p = os.path.join(out, '%s_CdCl_%s.png' % (PREFIX[view][0], member))
     fig.savefig(p, dpi=170)
@@ -396,12 +416,16 @@ def member_figure(member, stage, out, view='full'):
             n_drawn=int(d.sum()),
             samples_per_T_shed=float(
                 Ts / np.median(np.diff(t[m]))) if m.sum() > 2 else None,
-            drawn_as=('line (colour and dash only; never a marker): a '
-                      'centred running mean over one T_shed, and that '
-                      'curve alone' if not P.DRAW_RAW_BEHIND else
-                      'line (colour and dash only; never a marker): the raw '
-                      'record faded at alpha %g with a centred running '
-                      'mean over one T_shed on top of it' % P.RAW_ALPHA),
+            drawn_as=(
+                'line (colour and dash only; never a marker): the RAW '
+                'record, unsmoothed'
+                if not P.SMOOTH_CURVES else
+                ('line (colour and dash only; never a marker): a centred '
+                 'running mean over one T_shed, and that curve alone'
+                 if not P.DRAW_RAW_BEHIND else
+                 'line (colour and dash only; never a marker): the raw '
+                 'record faded at alpha %g with a centred running mean over '
+                 'one T_shed on top of it' % P.RAW_ALPHA)),
             smoothing_window_samples=int(smooth_n.get(tok, 1)),
             statistics_smoothed=False)
         rows[tok]['Cd_rms'] = rows[tok].get('Cd_rms_fluct')
@@ -440,16 +464,23 @@ def member_figure(member, stage, out, view='full'):
                               else SETTLED_WINDOW_RULE),
         'curves_span_more_than_the_numbers': view == 'full',
         'smoothing': {
-            'what': 'centred running mean of a SINGLE REALISATION',
+            'applied': bool(P.SMOOTH_CURVES),
+            'what': ('NONE -- the drawn curve is the RAW record (Sanaa '
+                     '2026-08-14, second ruling)' if not P.SMOOTH_CURVES
+                     else 'centred running mean of a SINGLE REALISATION'),
             'is_an_ensemble_average': False,
             'window': 'one T_shed, per leg, from that leg\'s own median '
-                      'sample spacing',
+                      'sample spacing (computed and recorded even when not '
+                      'applied, so the two paths are comparable)',
             'window_samples_per_leg': {k: int(v)
                                        for k, v in smooth_n.items()},
             'ends': 'partial window (no pad, no reflection)',
-            'raw_also_drawn': bool(P.DRAW_RAW_BEHIND),
-            'raw_alpha': (P.RAW_ALPHA if P.DRAW_RAW_BEHIND else None),
-            'caption_must_state_the_smoothing': True,
+            'raw_also_drawn': bool(P.SMOOTH_CURVES and P.DRAW_RAW_BEHIND),
+            'raw_alpha': (P.RAW_ALPHA if (P.SMOOTH_CURVES
+                                          and P.DRAW_RAW_BEHIND) else None),
+            'caption_must_state_the_smoothing': bool(P.SMOOTH_CURVES),
+            'caption_must_NOT_claim_smoothing': not bool(P.SMOOTH_CURVES),
+            'switch': 'arm_palette.SMOOTH_CURVES',
             'applies_to': 'the drawn curves only -- every mean, rms, ratio '
                           'and jackknife standard error below is computed '
                           'from the RAW record on the statistics window'},
@@ -494,11 +525,12 @@ def panel_figure(members, stage, out, which='Cd', view='full'):
                 st.update(DNS_OVERRIDE)
             x = (t[m] - t0) / Ts
             n = _smooth_window(t[m], Ts)
-            if P.DRAW_RAW_BEHIND:      # OFF since 2026-08-14; see _draw
+            if P.SMOOTH_CURVES and P.DRAW_RAW_BEHIND:   # see _draw
                 b.plot(x, y, color=st['color'], ls=st['ls'],
                        lw=P.RAW_LW_SCALE * st['lw'], alpha=P.RAW_ALPHA,
                        marker='none', zorder=1)
-            ln, = b.plot(x, P.running_mean(y, n), color=st['color'],
+            ln, = b.plot(x, (P.running_mean(y, n) if P.SMOOTH_CURVES else y),
+                         color=st['color'],
                          ls=st['ls'], lw=st['lw'], marker='none', zorder=3)
             handles.setdefault(tok, ln)
         b.grid(alpha=0.22)

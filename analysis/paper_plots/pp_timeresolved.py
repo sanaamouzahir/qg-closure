@@ -879,6 +879,102 @@ def fig_C5(case, outdir):
                   time_averaged=False)   # time-resolved, not an average
 
 
+_DECORR_COL = '#444444'
+
+
+def _c3a_time_axis(ax, first_x):
+    r"""C3a's time axis: LOGARITHMIC, with the `t = t_0` identity kept.
+
+    SANAA 2026-08-14 asked for this figure "on log-log axes".  Half of that
+    is not plottable and the other half is, and both halves are decided by
+    the data rather than by taste:
+
+    * THE ORDINATE STAYS LINEAR.  `rho(t)` is a CORRELATION.  It decays
+      through zero and goes negative, so no monotone log map of it exists.
+      Measured on this member's own raw record: LES-NM is <= 0 on 57 of its
+      663 scored rows and LES-SMAG on 63 of 663 -- roughly one sample in
+      eleven on each penalised arm -- and both reach about -0.06 / -0.08.
+      A log ordinate would silently DELETE those rows, i.e. exactly the
+      rows that say the two baselines have lost the field.  The two
+      transforms that would make a log ordinate legal each change the
+      quantity: `|rho|` folds a sign change into a spike, and `1 - rho`
+      starts at 0 (undrawable) and is pinned near 1 for the whole record.
+      Neither is what the axis label says, so neither is drawn.
+    * THE ABSCISSA GOES LOG, and it earns it: every event in the figure --
+      the LES-CNN drop and both baselines' collapse -- happens inside the
+      first ~2 of 32 shedding periods, i.e. the first 6% of a linear axis.
+
+    x = 0 IS KEPT.  The `rho(t_0) = 1` anchor and the joins to it are an
+    exact identity (see `_anchor`/`_join`) and a plain log axis cannot draw
+    x = 0 at all.  The axis is therefore SYMLOG with `linthresh` at the
+    FIRST SCORED ROW on the canvas: below that time -- where there is no
+    sample on any arm, only the join segment -- the axis is linear and
+    x = 0 exists; at and beyond it, where every sample lives, it is
+    logarithmic.  The threshold is measured off the drawn series, never a
+    literal, so it cannot fall inside the sampled region on another member.
+    """
+    x0 = min([v for v in first_x if np.isfinite(v) and v > 0] or [0.0])
+    if not x0:
+        return dict(xscale='linear', why='no positive scored time')
+    hi = ax.get_xlim()[1]
+    ax.set_xscale('symlog', linthresh=x0, linscale=0.35)
+    ax.set_xlim(0.0, hi)
+    return dict(xscale='symlog', linthresh=float(x0), linscale=0.35,
+                yscale='linear',
+                why=('log abscissa; the ordinate is a correlation that '
+                     'crosses zero and cannot take one'))
+
+
+def _c3a_decorrelation_line(ax, drawn):
+    r"""A vertical rule at LES-CNN's FIRST crossing of `e^{-1}`.
+
+    SANAA 2026-08-14: "a vertical line marking where LES-CNN and fDNS
+    decorrelate".  This draws the first downward crossing of the `e^{-1}`
+    LEVEL already on the canvas, found by LINEAR INTERPOLATION between the
+    bracketing scored rows of the DRAWN series -- so the line is at the same
+    time a reader would measure off the curve, not off a different one.
+
+    IT IS NOT A DECORRELATION TIME, and the figure record says so.  On this
+    member LES-CNN does not decay THROUGH `e^{-1}`; it falls to it and then
+    HOVERS, crossing the level 126 times over the 32-period record.  The
+    first crossing is therefore the first of many and is reported as such;
+    a single number called "the decorrelation time" would be an artifact of
+    which crossing one happened to pick.  The two penalised arms cross
+    within their first scored interval (0.05 / 0.07 T_shed), which is a
+    statement about the metric cadence, not about a resolved decay -- so
+    the rule is drawn for LES-CNN only.
+    """
+    e = float(np.exp(-1.0))
+    if 'nn' not in drawn:
+        return None, None
+    x, y = drawn['nn']
+    x = np.asarray(x, float)
+    y = np.ma.filled(np.ma.asarray(y, float), np.nan)
+    below = np.flatnonzero(np.isfinite(y) & (y < e))
+    if not below.size:
+        return None, None
+    i = int(below[0])
+    if i == 0:
+        xc = float(x[0])
+    else:
+        x0, x1, y0, y1 = x[i - 1], x[i], y[i - 1], y[i]
+        xc = float(x0 + (e - y0) * (x1 - x0) / (y1 - y0)) if y1 != y0 \
+            else float(x1)
+    n_cross = int(np.sum(np.diff(np.sign(y[np.isfinite(y)] - e)) != 0))
+    h = ax.axvline(xc, color=_DECORR_COL, lw=1.0, ls=(0, (5, 3)),
+                   alpha=0.85, zorder=2,
+                   label=r'LES-CNN $\rho = e^{-1}$, $\tau = %s$' % S.num(xc))
+    return h, dict(tau=xc, level=e, arm='LES-CNN',
+                   found_by='linear interpolation between the bracketing '
+                            'scored rows of the drawn series',
+                   n_crossings_of_the_level=n_cross,
+                   is_a_decorrelation_time=False,
+                   why_not=('the curve hovers AT the level rather than '
+                            'decaying through it -- %d crossings over the '
+                            'record, so no single crossing is robust'
+                            % n_cross))
+
+
 def fig_C3a(case, outdir):
     """The correlation time series, ONE PLOT, EVERY MODEL.
 
@@ -931,8 +1027,10 @@ def fig_C3a(case, outdir):
     tw = _twins(case)
     fig, ax = plt.subplots(1, 1, figsize=(9.6, 5.0))
     ends = []
-    sm = {}                       # arm -> (tau, smoothed) for the join below
+    sm = {}                       # arm -> (tau, drawn y) for the join below
     win = []                      # what was actually applied, for the record
+    neg = {}                      # arm -> samples at or below 0 (the log veto)
+    first_x = []                  # first scored tau on each drawn series
     for a in arms:
         p = case.arms[a].prog
         if 'corr' not in p:
@@ -940,16 +1038,20 @@ def fig_C3a(case, outdir):
         g, _ = S.guard(p['corr'])
         x = _tau(case, p['t'])
         n = S.window_samples(x, 1.0)          # 1.0 tau == one T_shed
-        y = S.running_mean(g, n)
+        y = S.running_mean(g, n) if S.SMOOTH_CURVES else g
         st = S.style_for(a)
-        if S.DRAW_RAW_BEHIND:     # OFF since 2026-08-14; see the docstring
+        if S.SMOOTH_CURVES and S.DRAW_RAW_BEHIND:   # see the docstring
             raw = dict(st)
             raw.pop('label', None)
             raw.update(alpha=S.RAW_ALPHA, lw=0.6 * float(st.get('lw', 1.5)),
                        zorder=1)
             ax.plot(x, g, **raw)              # the measurement, kept visible
-        ax.plot(x, y, zorder=3, **st)         # the running mean, primary
+        ax.plot(x, y, zorder=3, **st)
         sm[a] = (x, y)
+        gg = np.ma.filled(np.ma.asarray(g, float), np.nan)
+        neg[S.label_for(a)] = (int(np.nansum(gg <= 0.0)), int(gg.size))
+        if np.size(x):
+            first_x.append(float(np.asarray(x, float)[0]))
         win.append('%s %d samples' % (S.label_for(a), n))
         ends.append('%s %s (%s)' % (S.label_for(a),
                                     S.fmt(float(p['corr'][-1]), '.3f'),
@@ -959,18 +1061,36 @@ def fig_C3a(case, outdir):
         g, _ = S.guard(p['corr'])
         x = _tau(case, p['t'])
         n = S.window_samples(x, 1.0)
-        if S.DRAW_RAW_BEHIND:     # OFF since 2026-08-14; see the docstring
+        if S.SMOOTH_CURVES and S.DRAW_RAW_BEHIND:   # see the docstring
             ax.plot(x, g, color=S.PALETTE[w], ls=':', lw=0.7,
                     alpha=S.RAW_ALPHA, zorder=1)
-        ax.plot(x, S.running_mean(g, n), color=S.PALETTE[w], ls=':', lw=1.1,
+        ax.plot(x, (S.running_mean(g, n) if S.SMOOTH_CURVES else g),
+                color=S.PALETTE[w], ls=':', lw=1.1,
                 label=S.label_for(w), zorder=3)
+        if np.size(x):
+            first_x.append(float(np.asarray(x, float)[0]))
         win.append('%s %d samples' % (S.label_for(w), n))
     lev = ax.axhline(float(np.exp(-1.0)), color='#8c1d40', lw=0.7, ls='--',
                      alpha=0.6, label=r'$e^{-1}$')
-    ax.set_ylim(-0.35, 1.05)
+    # Y LIMITS FROM THE DATA (Sanaa 2026-08-14: "just plot the region with
+    # only the energetic part").  The floor was the literal -0.35 while this
+    # member's raw record bottoms out at -0.075, i.e. a quarter of the canvas
+    # held nothing.  It is now the drawn minimum with a 3% margin, floored so
+    # that rho = 0 is always inside the frame -- zero is the level the two
+    # baselines are being read against and must never fall off the axis.  The
+    # top is the rho(t_0) = 1 identity plus 5%, which the anchor sits on.
+    ylo = 1.0
+    for _a, (_x, _y) in sm.items():
+        v = np.ma.filled(np.ma.asarray(_y, float), np.nan)
+        if np.isfinite(v).any():
+            ylo = min(ylo, float(np.nanmin(v)))
+    ylo = min(-0.02, ylo - 0.03 * (1.0 - min(ylo, 0.0)))
+    ax.set_ylim(ylo, 1.05)
     ax.set_ylabel(r'$\rho(t)$', fontsize=12.0)
     ax.set_xlabel(S.tau_label(case))
     ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=10.0)
+    xrec = _c3a_time_axis(ax, first_x)
+    cross, xcross = _c3a_decorrelation_line(ax, sm)
     ax.grid(alpha=0.25, lw=0.5)
     anch, y_anch = _anchor(ax, 1.0, r'$\rho(t_0) = 1$')
     # The join goes to the DRAWN primary line, i.e. to the running mean's
@@ -990,11 +1110,19 @@ def fig_C3a(case, outdir):
     # reader gets the arm names next to the curves instead of a caption's
     # distance away.  The below-axes rule stands unchanged on the mean /
     # profile / spectra figures; this is the corr(t) family only.
+    #
+    # SANAA 2026-08-14: bigger, and it must say A POSTERIORI (this is a
+    # rollout diagnostic, not an a-priori score).  8.8 pt -> 11.5 pt with the
+    # box still top-right: the log abscissa moves every curve LEFT, so the
+    # upper right is emptier than before, not fuller.
     hs = (S.legend_handles(arms) + [anch]
           + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
-                        label=S.label_for(w)) for w in tw] + [lev])
-    ax.legend(handles=hs, fontsize=8.8, ncol=1, loc='upper right',
-              framealpha=0.92, facecolor='white', edgecolor='0.7')
+                        label=S.label_for(w)) for w in tw] + [lev]
+          + ([cross] if cross is not None else []))
+    ax.legend(handles=hs, fontsize=11.5, ncol=1, loc='upper right',
+              framealpha=0.92, facecolor='white', edgecolor='0.7',
+              title='a posteriori',
+              title_fontproperties={'size': 11.5, 'style': 'italic'})
     fig.tight_layout(rect=(0, 0.01, 1, 0.97))
     cap = (S.population("valid-masked; the run's own corr definition "
                         '(single-source metrics module, metric_version '
@@ -1003,17 +1131,26 @@ def fig_C3a(case, outdir):
              'tracked arm (Sanaa 2026-08-07). FRAMING (protocol 3.3): no '
              'reference paper reports corr(t), so this is a verification / '
              'predictability diagnostic and not a model-quality score. The '
-             'measured 1/e-crossing rules and their legend entries have '
-             'been removed at her request; only the 1/e LEVEL is drawn, as '
-             'a named reference line. SMOOTHING (Sanaa 2026-08-13, raw '
-             'underlay dropped 2026-08-14): every drawn curve is a CENTRED '
-             'RUNNING MEAN over one shedding period, partial-window at the '
-             'two ends (no pad, no reflection), and it is the only curve '
-             'per arm -- the raw series is NOT drawn. This is a moving '
-             'average of a SINGLE REALISATION and is not an ensemble '
-             'average; no ensemble was run and nothing here reduces the '
-             'sampling error of the estimate. Window in samples, per curve: '
-           + '; '.join(win) + '. Last-row values are RAW, labelled with '
+             '1/e LEVEL is drawn as a named reference line. ONE 1/e '
+             'CROSSING RULE IS BACK (Sanaa 2026-08-14, superseding her '
+             '2026-08-07 removal): a vertical line at LES-CNN\'s FIRST '
+             'crossing of that level'
+           + ('' if xcross is None else
+              ', tau = ' + S.num(xcross['tau']) + '. IT IS NOT A '
+              'DECORRELATION TIME: the curve hovers at the level rather '
+              'than decaying through it and crosses it '
+              + S.num(xcross['n_crossings_of_the_level'])
+              + ' times over the record')
+           + '. SMOOTHING: NONE (Sanaa 2026-08-14, second ruling -- "u can '
+             'just show the noisy one"). Every drawn curve is the RAW '
+             'scored series; no running mean is applied and no caption may '
+             'say one is. The one-shedding-period window is still computed '
+             'per curve and recorded so the two paths stay comparable, and '
+             'is restored as the drawn quantity by arm_palette.'
+             'SMOOTH_CURVES = True. Window in samples, per curve: '
+           + '; '.join(win) + '. AXES: ' + str(xrec.get('why')) + ' ('
+           + str(xrec.get('xscale')) + ' abscissa, linear ordinate). '
+             'Last-row values are RAW, labelled with '
              'their step and never called final (L016): '
            + '; '.join(ends) + '. ' + _JOIN_NOTE)
     return S.save(fig, outdir, name, case, cap, _prov(case),

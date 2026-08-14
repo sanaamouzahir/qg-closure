@@ -1527,8 +1527,11 @@ texnum = _AP.texnum
 # and NOT an ensemble average, and that the raw trace stays on the canvas.
 running_mean = _AP.running_mean
 window_samples = _AP.window_samples
-# The ONE switch for the faded raw underlay (Sanaa 2026-08-14: smoothed curve
-# only).  Read live off the module -- see `arm_palette.DRAW_RAW_BEHIND`.
+# THE ONE SWITCH for whether the drawn curve is smoothed at all (Sanaa
+# 2026-08-14, second ruling: show the raw record).  `DRAW_RAW_BEHIND` is
+# nested inside it and only means anything while SMOOTH_CURVES is True.
+# See `arm_palette.SMOOTH_CURVES`.
+SMOOTH_CURVES = _AP.SMOOTH_CURVES
 DRAW_RAW_BEHIND = _AP.DRAW_RAW_BEHIND
 RAW_ALPHA = _AP.RAW_ALPHA
 RAW_LW_SCALE = _AP.RAW_LW_SCALE

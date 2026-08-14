@@ -263,16 +263,32 @@ def texnum(x, thousands=False):
 # that uses it MUST say so in its caption -- that requirement is absolute
 # and is enforced at the call sites.
 #
-# THE FADED RAW TRACE IS NOW OFF (Sanaa 2026-08-14, verbatim: "i like th
-# esmoothened ones! keep just that without the noise").  Both consumers used
-# to draw the raw record behind the running mean at alpha 0.25; they now draw
-# the smoothed curve only.  `DRAW_RAW_BEHIND` below is the ONE switch --
-# flipping it to True restores the faded underlay on BOTH figures in a single
-# edit, and nothing else about either figure is conditioned on it.  What does
-# NOT become optional with it: the caption disclosure.  A smoothed curve with
-# no raw trace beside it is exactly the case where the caption is the reader's
-# only notice that the high-frequency content was removed.
+# SMOOTHING IS NOW OFF ENTIRELY (Sanaa 2026-08-14, second ruling, verbatim:
+# "for these no need to show the smoothened version after all u can just show
+# the noisy one").  The RAW record is the plotted quantity on both consumers
+# -- `analysis/force_traces/ft_cdcl` (res_cape_cdcl) and
+# `pp_timeresolved.fig_C3a` (res_sub6000_correlation) -- and no running mean
+# is applied at all.
 #
+# THE ONE SWITCH IS `SMOOTH_CURVES` BELOW.  Setting it True restores the
+# centred running mean as the plotted curve on BOTH figures in a single edit;
+# the machinery (`running_mean`, `window_samples`, the per-leg window in the
+# figure records) is untouched and still exercised by that path.
+# `DRAW_RAW_BEHIND` is the SECOND, nested switch: it only means anything when
+# `SMOOTH_CURVES` is True, where it puts the faded raw record behind the
+# smoothed curve at alpha 0.25.  With SMOOTH_CURVES False the raw record IS
+# the curve, so an underlay of itself would be a second copy and is skipped.
+#
+# CAPTION CONSEQUENCE, and it runs the other way now: while the curves were
+# smoothed the caption HAD to say so.  With SMOOTH_CURVES False that sentence
+# is FALSE and must come out of any caption carrying it (main.tex figures
+# res_cape_cdcl and res_sub6000_correlation both end with "Curves are
+# smoothed with a centred running mean over one shedding period; reported
+# means and ratios are computed from the raw record." -- that sentence is now
+# wrong on both).  The figure records below still state, per figure, which
+# path was taken, so the caption can always be checked against the artifact.
+#
+SMOOTH_CURVES = False
 DRAW_RAW_BEHIND = False
 RAW_ALPHA = 0.25          # used only when DRAW_RAW_BEHIND is True
 RAW_LW_SCALE = 0.55       # ditto

@@ -844,6 +844,57 @@ def fig_B3(case, outdir):
                       + TWO_D_RMS_NOTE)
 
 
+def _energetic_window(case, profiles, thresh=0.10, margin=0.05):
+    """The cross-stream window that carries the SIGNAL, measured.
+
+    SANAA 2026-08-14: "wherever you have a plot that has zeroes in a big
+    region, just plot the region with only the energetic part", and the crop
+    is to come from the DATA, not from the eye.
+
+    THE CRITERION.  For every profile that will be drawn, take the smallest
+    closed interval containing every ordinate at or above `thresh` of THAT
+    profile's own peak |value|; the drawn window is the UNION of those
+    intervals, widened by `margin` of its own width so each curve is still
+    seen reaching zero rather than being cut at its shoulder.  Per-profile
+    normalisation is what makes the union safe: an arm whose stress is
+    small overall still contributes its full support, so no arm is cropped
+    out by another arm's amplitude.
+
+    It can only ever NARROW the window -- the result is intersected with
+    `_ywin`, the member's own comparison window -- and it falls back to
+    `_ywin` unchanged if nothing finite is drawn.
+    """
+    w = _ywin(case)
+    lo, hi = [], []
+    for y, v in profiles:
+        y = np.asarray(y, float)
+        v = np.asarray(v, float)
+        m = np.isfinite(v) & np.isfinite(y) & (y >= w[0]) & (y <= w[1])
+        if not m.any():
+            continue
+        yy, vv = y[m], np.abs(v[m])
+        pk = float(vv.max())
+        if not np.isfinite(pk) or pk <= 0:
+            continue
+        k = vv >= thresh * pk
+        if not k.any():
+            continue
+        lo.append(float(yy[k].min()))
+        hi.append(float(yy[k].max()))
+    if not lo:
+        return w, dict(window=list(w), rule='no finite profile; _ywin kept')
+    a, b = min(lo), max(hi)
+    pad = margin * (b - a)
+    a, b = max(w[0], a - pad), min(w[1], b + pad)
+    return (a, b), dict(
+        window=[a, b], full_window=list(w),
+        rule=('union over every drawn profile of the support above %g of '
+              'that profile\'s own peak |value|, widened by %g of the '
+              'union width, intersected with the member comparison window'
+              % (thresh, margin)),
+        fraction_of_full_window_kept=float((b - a) / (w[1] - w[0])))
+
+
 def fig_B4(case, outdir):
     """Reynolds stresses.  <u'u'> and <v'v'> come from the stored second
     moments; <u'v'> needs a CROSS accumulator that this run does not have --
@@ -854,9 +905,55 @@ def fig_B4(case, outdir):
     U2 = S.U_ref(case) ** 2                 # H2: stresses go as U^2
     fig, axs = plt.subplots(3, len(sts), figsize=(3.5 * len(sts), 10.2),
                             sharex=True, squeeze=False)
-    rows = [("uu", r"$\langle u'u' \rangle / U^{2}$", 'u'),
-            ("vv", r"$\langle v'v' \rangle / U^{2}$", 'v'),
-            ("uv", r"$\langle u'v' \rangle / U^{2}$", None)]
+    # ROW LABELS: they must name the quantity the ARITHMETIC below produces,
+    # and on a modulated member that is not the same expression as on a
+    # constant-inflow one (L014 -- a label asserting something the code does
+    # not do is a defect).
+    #
+    # `case.meta['nondim_star']` is the branch, and it is set by the loader
+    # (pp_abcd.load_abcd) rather than inferred here.  On the STAR path the
+    # bundle's accumulators are already per-frame non-dimensional -- each
+    # frame divided by its OWN U(t) before accumulation -- and the loader
+    # then sets U_mean = 1.0 exactly, so the `/ U2` below divides by one and
+    # the drawn quantity is the time variance of ubar/U(t).  On a chirped or
+    # telegraph inlet that is NOT <(ubar - <ubar>)^2>/U^2: measured on this
+    # member's truth leg at the three plotted stations the two differ by a
+    # median factor 1.47 / 1.55 / 1.64 (reaching 2.04), and for the cross
+    # moment they disagree in SIGN on 6-13 of 87 wake rows.  Only the LABEL
+    # branches -- no value, no divisor and no U2 changes.
+    #
+    # The velocities carry the OVERBAR on both branches: these are the
+    # FILTERED coarse fields (pp_style.SYMBOLS['u_star'] renders them so).
+    if case.meta.get('nondim_star'):
+        _u = r'\bar u/U(t)'
+        _v = r'\bar v/U(t)'
+        _den = ''
+    else:
+        _u, _v = r'\bar u', r'\bar v'
+        _den = r' \, / \, U^{2}'
+    rows = [("uu",
+             r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}%s$"
+             % (_u, _u, _den), 'u'),
+            ("vv",
+             r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}%s$"
+             % (_v, _v, _den), 'v'),
+            ("uv",
+             r"$\langle (%s-\langle %s \rangle_{t})"
+             r"(%s-\langle %s \rangle_{t}) \rangle_{t}%s$"
+             % (_u, _u, _v, _v, _den), None)]
+    # THE DRAWN WINDOW, measured off the same arrays the panels draw.
+    _pr = []
+    for a in arms:
+        for sD in sts:
+            for q in ('u', 'v'):
+                _pr.append((case.y_over_D_for(a),
+                            case.var_field(a, q)[:, case.ix_at_for(a, sD)]
+                            / U2))
+            _uv = case.reynolds_stress(a, 'uv')
+            if _uv is not None:
+                _pr.append((case.y_over_D_for(a),
+                            _uv[:, case.ix_at_for(a, sD)] / U2))
+    ywin, ywin_rec = _energetic_window(case, _pr)
     for i, (key, tex, q) in enumerate(rows):
         for j, sD in enumerate(sts):
             ax = axs[i, j]
@@ -898,7 +995,7 @@ def fig_B4(case, outdir):
                 ax.set_title(f'$x/D_{{\\chi}} = {sD:g}$')
             if i == len(rows) - 1:
                 ax.set_xlabel(S.SYMBOLS['yD'][0])
-            ax.set_xlim(*_ywin(case))
+            ax.set_xlim(*ywin)
             if j == 0:
                 ax.set_ylabel(tex)
     # SANAA 2026-08-12: the m_rig band (and its legend swatch) is off every
@@ -906,12 +1003,27 @@ def fig_B4(case, outdir):
     # SANAA 2026-08-12 (round 4): no in-axes legend on any delivered mean
     # plot -- the upper-left box sat on the curves.  One horizontal legend
     # UNDER the axes, same handles as every other profile figure.
+    # Sanaa 2026-08-14: an a-posteriori figure must say so on the canvas.
     fig.legend(handles=S.legend_handles(arms, profile=True),
                loc='lower center', ncol=min(len(arms), 6),
-               bbox_to_anchor=(0.5, 0.004))
+               bbox_to_anchor=(0.5, 0.004), title='a posteriori',
+               title_fontproperties={'style': 'italic'})
     fig.suptitle('B4  resolved Reynolds-stress profiles', y=0.99)
-    fig.tight_layout(rect=(0, 0.045, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.055, 1, 0.965))
     cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
+           + ('NON-DIMENSIONALISATION ON THIS MEMBER: the inlet is '
+              'MODULATED, so the moments are normalised by the '
+              'INSTANTANEOUS U(t) -- each frame divided by its own U(t) '
+              'before accumulation -- and the drawn quantity is the time '
+              'variance of ubar/U(t), NOT <(ubar-<ubar>_t)^2>/U^2. The row '
+              'labels state the starred form; U_mean is exactly 1 on this '
+              'path. '
+              if case.meta.get('nondim_star') else '')
+           + 'DRAWN WINDOW: ' + str(ywin_rec.get('rule'))
+           + ' -> [%s, %s] of [%s, %s]. '
+             % tuple(S.num(v) for v in (list(ywin_rec['window'])
+                                        + list(ywin_rec.get('full_window',
+                                                            ywin))))
            + _avg_note(case) +
            ". 2D NOTE, stated rather than silently omitted: this flow has no "
            "spanwise direction, so there is no w component and no "
