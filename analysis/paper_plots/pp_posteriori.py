@@ -1873,7 +1873,7 @@ def fig_B9(case, outdir):
     for r in range(nrow):
         axs[r * ncol].set_ylabel(S.SYMBOLS['yD'][0])
     if have_inst and tau_s is not None:
-        title = (r'Instantaneous vorticity,  $T = %.2f\, T_{\rm shed}$'
+        title = (r'Instantaneous vorticity,  $T = %.2f\, T_{\mathrm{shed}}$'
                  % tau_s)
     elif have_inst:
         title = 'Instantaneous vorticity'

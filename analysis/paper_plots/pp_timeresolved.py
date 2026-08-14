@@ -852,7 +852,7 @@ def fig_C5(case, outdir):
     rows = [
         [r'$C_L$ phase lock', '1-2 shedding cycles',
          f'corr drops below 0.9 at {S.fmt(cross(0.9), ".2f")} '
-         f'$T_{{\\rm shed}}$, below 0.5 at {S.fmt(cross(0.5), ".2f")}',
+         f'$T_{{\\mathrm{{shed}}}}$, below 0.5 at {S.fmt(cross(0.5), ".2f")}',
          'twin ladder + discretisation-defect analysis'],
         [r'$C_D$ mean level', 'immediate (first settled window)', cd_txt,
          '[KPC24] table 3; [SM23] table 2'],

@@ -900,14 +900,14 @@ def mark_decorrelation(ax, case, arms=None, y=0.02, measured=True):
                    zorder=1)
         handles.append(Line2D([], [], color='#8c1d40', lw=1.1, ls='-',
                               label=f'{tex} = {tau_v:.2f} ' +
-                                    r'$T_{\rm shed}$'))
+                                    r'$T_{\mathrm{shed}}$'))
     for tex, tau_v in decorrelation_times(case):
         if not np.isfinite(tau_v):
             continue
         ax.axvline(tau_v, color='0.35', lw=0.9, ls=':', alpha=0.8, zorder=1)
         handles.append(Line2D([], [], color='0.35', lw=0.9, ls=':',
                               label=f'{tex} = {tau_v:.2f} ' +
-                                    r'$T_{\rm shed}$'))
+                                    r'$T_{\mathrm{shed}}$'))
     return handles
 
 

@@ -266,7 +266,7 @@ def _stamp(ax, phase):
     panel_audit.json, so the honest numbers -- cape-short at 3.13, the 11.78 /
     11.79 long horizons that stand in for an unavailable 20 -- remain on record.
     """
-    ax.text(0.03, 0.965, '$%d\\,\\bar{T}_{\\mathrm{shed}}$' % round(phase),
+    ax.text(0.03, 0.965, '$%d\\,T_{\\mathrm{shed}}$' % round(phase),
             transform=ax.transAxes, va='top', ha='left', fontsize=10.5,
             bbox=dict(fc='white', ec='0.6', lw=0.5, alpha=0.9, pad=2.6))
 
