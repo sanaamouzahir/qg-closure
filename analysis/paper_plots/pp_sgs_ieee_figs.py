@@ -592,38 +592,46 @@ def _sponge_bands(mem, csp, man=None):
     return b
 
 
-def _sponge_legend(fig, xc, y):
-    """ONE swatch legend for the whole panel grid, centred underneath it.
+def _sponge_legend(ax):
+    """ONE swatch legend for the whole panel grid, INSIDE the FPC panel at
+    its upper-left corner.
 
     SANAA 2026-08-13: the three in-panel sponge text blocks are gone; the
-    yellow zone is identified once, by a legend below the plots.  The band
-    numbers themselves survive in figure_record.json (sponge_annotation),
-    where they are available for the caption.
+    yellow zone is identified once, by a single legend.  Second ruling the
+    same day: that legend moves off the figure margin and INTO the first
+    (FPC) panel, upper left, and appears there only -- cape and submarine
+    carry none.  The band numbers themselves survive in
+    figure_record.json (sponge_annotation), where they are available for
+    the caption.
 
     Reference style: Jakhar, Guan & Hassanzadeh, Phys. Rev. Lett. 136,
-    064201 (2026) -- the "analytical closure" paper -- has NO below-axes
-    legend anywhere (Figs. 1, 3 and 4 all legend inside the axes), so it
-    supplies no template for the placement.  What is copied is its ONLY
-    patch+label construct, the swatch row heading Fig. 2 (p. 4): a single
-    horizontal row of solid rectangles with no edge line, each about three
-    times as wide as it is tall and as tall as the label's cap height,
-    the label immediately to its right at body-text size, no box of its
-    own.  The placement is the conventional one: frameless, horizontal,
-    centred beneath the panel row.
+    064201 (2026) -- the "analytical closure" paper -- legends INSIDE the
+    axes everywhere (Figs. 1, 3 and 4), which is the placement now used.
+    What is copied from it is its ONLY patch+label construct, the swatch
+    row heading Fig. 2 (p. 4): a single solid rectangle with no edge line,
+    about three times as wide as it is tall and as tall as the label's cap
+    height, the label immediately to its right, no box of its own.
     """
     from matplotlib.patches import Patch
     h = Patch(facecolor=SPONGE_C, alpha=SPONGE_A, edgecolor='none')
-    fig.legend([h], ['sponge'], loc='upper center',
-               bbox_to_anchor=(xc, y), frameon=False, fontsize=7,
-               handlelength=2.0, handleheight=0.8, handletextpad=0.6,
-               borderpad=0.0, borderaxespad=0.0)
+    # Nudged INSIDE the panel's white interior: at a flush upper-left corner
+    # the swatch landed ON the sponge zone itself (left strip x <= 0.05 L_x,
+    # seam band y >= 0.95 L_y), where a half-alpha patch over a half-alpha
+    # overlay composites DARKER than the zone it is supposed to key.  The
+    # anchor below clears both bands, so the swatch sits on plain white and
+    # is pixel-identical to the overlay over white.
+    ax.legend([h], ['sponge'], loc='upper left',
+              bbox_to_anchor=(0.075, 0.925), bbox_transform=ax.transAxes,
+              frameon=False, fontsize=7, handlelength=2.0, handleheight=0.8,
+              handletextpad=0.6, borderpad=0.0,
+              borderaxespad=0.0).set_zorder(7)
 
 
 def fig_mask_sdf(record):
     PZ = np.load(PULL)
     MAN = json.load(open(PULL_SIDE))['FPC-const_manifest']
     cols = [('FPC-const', 'FPC'), ('FPCape-const', 'cape'),
-            ('FPSub-sail_3900', 'sub')]
+            ('FPSub-sail_3900', 'submarine')]
     D_expect = {'FPC-const': 1.2484088, 'FPCape-const': 2.6471162,
                 'FPSub-sail_3900': 3.9197387}
     fig, axes = plt.subplots(2, 3, figsize=(7.0, 4.55))
@@ -735,7 +743,7 @@ def fig_mask_sdf(record):
     axes[1, 0].set_ylabel(r'$\mathrm{sdf}$', fontsize=9)
     fig.subplots_adjust(left=0.045, right=0.885, top=0.95, bottom=0.03,
                         hspace=0.08, wspace=0.06)
-    _sponge_legend(fig, 0.5 * (0.045 + 0.885), 0.014)
+    _sponge_legend(axes[0, 0])
     cax0 = fig.add_axes([0.90, 0.535, 0.016, 0.40])
     cb0 = fig.colorbar(ims[0], cax=cax0)
     cb0.ax.tick_params(labelsize=6.5)
@@ -764,8 +772,10 @@ def fig_mask_sdf(record):
         annotation_note=prev.get('annotation_note', ''),
         sponge_annotation=dict(
             on_canvas=('NOTHING but a single frameless legend -- yellow '
-                       'patch + the word "sponge" -- centred underneath the '
-                       'panel grid (Sanaa 2026-08-13). The patch takes its '
+                       'patch + the word "sponge" -- INSIDE the FPC panel at '
+                       'its upper-left corner, and on that panel only; cape '
+                       'and submarine carry no legend (Sanaa 2026-08-13, '
+                       'third ruling). The patch takes its '
                        'colour and alpha from SPONGE_C / SPONGE_A, the same '
                        'two constants the drawn overlay uses, so swatch and '
                        'zone cannot drift apart. The three in-panel text '
@@ -821,7 +831,11 @@ def fig_mask_sdf(record):
                   'the panel grid. _sponge_bands still runs and still gates '
                   'every configured edge against the member\'s own stored '
                   'chi_sponge -- the assertions are live, the numbers are '
-                  'recorded, they are just no longer drawn.'),
+                  'recorded, they are just no longer drawn.'
+                  ' | 2026-08-13 (Sanaa, third ruling): that legend moves '
+                  'from beneath the panel row to INSIDE the FPC panel, '
+                  'upper left, and appears on that panel only; the third '
+                  'panel title reads "submarine" instead of "sub".'),
         fallback=prev.get('fallback'))
     print('[2] mask_sdf_channels.png')
 
@@ -855,8 +869,10 @@ OV.MEMBERS['FPCape-ramp'] = dict(
 
 # Panel titles verbatim per Sanaa 2026-08-12 (second pass) -- "Coastal"
 # spelling corrected from her note's "Costal"; every drawn frame is the
-# ~3 T_bar_s one, stated in the title.  Row super-titles below.
-_T3 = r'$t=3\,\bar{T}_s$'
+# ~3 T_shed one, stated in the title.  Row super-titles below.
+# NOTATION (Sanaa 2026-08-13): the shedding period is written T_shed
+# EVERYWHERE -- the barred form \bar{T}_s this line used to carry is retired.
+_T3 = r'$t=3\,T_{\mathrm{shed}}$'
 ROWS = [
     [('FPC-const', 'Circular island, ' + _T3, 1.5),
      ('FPCape-ramp', 'Coastal cape, ' + _T3, 15.0),
