@@ -18,6 +18,7 @@
 
 % Captions are sentence case and italic throughout.
 \captionsetup{
+    skip=3pt,
     font={footnotesize,it},
     labelfont={footnotesize,it},
     textfont={footnotesize,it},
@@ -91,14 +92,17 @@
 
 \begin{document}
 
-\title{Learning Subgrid-Scale Closures for Coarse Spectral Simulations of
-Non-Stationary Flow Past Obstacles}
+\title{Sparse and Deep Gaussian Process Closure Modeling for Non-Stationary
+Two-Dimensional Vorticity Flows Past Idealized Obstacles}
 
-\author{\IEEEauthorblockN{Sanaa Mouzahir}
-\IEEEauthorblockA{\textit{Massachusetts Institute of Technology}\\
-Cambridge, MA, USA\\
-sanaamz@mit.edu}
-% TODO(Sanaa): co-authors / affiliations / funding footnote
+\author{\IEEEauthorblockN{Sanaa Mouzahir\thanks{$^{*}$Equal contribution}\thanks{$^{\dagger}$Corresponding author: pierrel@mit.edu}}
+\IEEEauthorblockA{\textit{Department of Mechanical Engineering}\\
+\textit{Massachusetts Institute of Technology}\\
+Cambridge, MA, USA}
+\and
+\IEEEauthorblockA{\textit{Center for Computational Science and Engineering}\\
+\textit{Massachusetts Institute of Technology}\\
+Cambridge, MA, USA}
 }
 
 \maketitle
@@ -650,48 +654,14 @@ where $\langle U\rangle_t$ denotes the time-averaged inlet velocity over the
 post-initialization interval.
 
 The training ensemble spans five inlet histories: constant, sinusoidal,
-ramped, Ornstein-Uhlenbeck, and random-telegraph forcing. Defining
-$\tau=t-\Tw$, the sinusoidal and Ornstein-Uhlenbeck histories are
-\begin{equation*}
-\begin{aligned}
-U_{\sin}(t)
-&=
-\Ubar\left[
-1+\amod\sin\left(\frac{2\pi\tau}{P_1}\right)
-\right],\\
-dU_{\rm OU}
-&=
--\frac{U_{\rm OU}-\Ubar}{\tau_{\rm OU}}\,dt
-+\sqrt{2}\sigma_U\,dW .
-\end{aligned}
-\end{equation*}
-
-OOD evaluation additionally includes a chirped sinusoidal inlet whose
-frequency increases continuously while preserving the training modulation
-amplitude,
-\begin{equation}
-\label{eq:chirp}
-\begin{aligned}
-U_{\rm sw}(t)
-&=
-\Ubar\left[
-1+\amod
-\sin\left(
-2\pi f_0\tau
-\left(1+\frac{\tau}{\Tsw}\right)
-\right)
-\right],\\
-f_0&=\frac{1}{P_1}.
-\end{aligned}
-\end{equation}
+ramped, Ornstein-Uhlenbeck, and random-telegraph forcing.
 The forcing set's  corresponding inlet
 histories are shown in Fig.~\ref{fig:modulation}.
 
 \begin{figure}[!t]
 \centering
 \includegraphics[width=0.66\columnwidth]{modulation_signals.png}
-\caption{Prescribed inlet histories following the common initialization
-interval.}
+\caption{Prescribed time dependent forcings.}
 \label{fig:modulation}
 \end{figure}
 
@@ -700,17 +670,16 @@ interval.}
 The training database contains eleven trajectories. Flows past the circular island and
 coastal cape are each simulated with the five inlet functions in Fig.~\ref{fig:modulation}, giving ten trajectories, while a constant-inlet
 submarine simulation at $\Rey_{L}(\Ubar)=32900$ provides the eleventh member.
-Thus, the training ensemble contains both stationary and non-stationary flow
-histories.
+Thus, the training ensemble spans eleven stationary and non-stationary flow
+configurations.
 
 Figures~\ref{fig:casesetup} and~\ref{fig:protocol} summarize the training
 ensemble and OOD evaluation protocol.
 
 \begin{figure}[!t]
 \centering
-\makebox[\columnwidth][c]{\includegraphics[width=1.14\columnwidth]{case_setup.png}}
-\captionof{figure}{Training and OOD configurations with their prescribed
-inlet histories.}
+\makebox[\columnwidth][c]{\includegraphics[width=1.20\columnwidth]{case_setup.png}}
+\captionof{figure}{Training and OOD configurations.}
 \label{fig:casesetup}
 \par\vspace{4pt}
 \makebox[\columnwidth][c]{\includegraphics[width=1.08\columnwidth]{generalisation_protocol.png}}
@@ -728,32 +697,14 @@ remaining $20\%$, $t\in(102,120]$, is reserved for validation. This temporal
 partition prevents neighboring, strongly correlated snapshots from appearing
 in both datasets. Each trajectory contributes up to $160$ training fields and
 $40$ validation fields, with consecutive stored states separated by a fixed interval of $0.45$ time units ($0.27$ for the constant-inlet island), which corresponds to between $0.05\Ts$ and $0.15\Ts$ depending on geometry. Time is normalized by $\Ts$ in the corresponding
-analysis and rollout figures. The split is summarized in
-Table~\ref{tab:datasets} and illustrated schematically in
+analysis and rollout figures. The split is illustrated schematically in
 Fig.~\ref{fig:timesplit}.
 
-\begin{table}[!t]
-\centering
-\scriptsize
-\begin{tabular}{@{}p{0.28\columnwidth}p{0.12\columnwidth}p{0.50\columnwidth}@{}}
-\toprule
-case family & runs & data split \\
-\midrule
-circular island & 5 & train $[30,102)$; validation $(102,120]$ \\
-coastal cape & 5 & train $[30,102)$; validation $(102,120]$ \\
-submarine & 1 & train $[30,102)$; validation $(102,120]$ \\
-OOD cases & n/a & evaluation only \\
-\bottomrule
-\end{tabular}
-\caption{Training, validation, and OOD datasets.}
-\label{tab:datasets}
-\end{table}
 
 \begin{figure}[!t]
 \centering
-\makebox[\columnwidth][l]{\hspace*{-0.06\columnwidth}\includegraphics[width=0.88\columnwidth]{train_val_split.png}}
-\caption{Contiguous temporal partition of the stored trajectories into
-training and validation data.}
+\makebox[\columnwidth][c]{\hspace*{0.04\columnwidth}\includegraphics[width=0.88\columnwidth]{train_val_split.png}}
+\caption{Training/validation time split}
 \label{fig:timesplit}
 \end{figure}
 
@@ -945,7 +896,7 @@ sampled preferentially from the dynamically active wake region,
 \end{equation*}
 Eighty percent of crops intersect this region, and half of all crops are
 additionally required to contain high-amplitude target values. The temporal
-partition is the contiguous split defined in Table~\ref{tab:datasets} and
+partition is the contiguous split defined in
 Fig.~\ref{fig:timesplit}.
 
 The CNN is optimized with the standardized mean-squared error
@@ -1012,11 +963,9 @@ the baseline, so $C_s$ is not retuned case by case.
 
 \begin{figure}[!tb]
 \centering
-\IfFileExists{figs/aposteriori_vorticity_placeholder.png}{%
-\includegraphics[width=\columnwidth]{aposteriori_vorticity_placeholder.png}}{%
-\fbox{\parbox[c][0.26\textheight][c]{0.88\columnwidth}{\centering
-placeholder for instantaneous a posteriori vorticity fields}}}
-\caption{Placeholder for instantaneous a posteriori vorticity fields from filtered DNS, LES-NM, LES-SMAG, and LES-CNN.}
+\makebox[\columnwidth][c]{\includegraphics[width=1.08\columnwidth]{aposteriori_vorticity.png}}
+\caption{Instantaneous vorticity fields, submarine,
+$\Rey_{L}(\Ubar)=50600$.}
 \label{fig:aposteriori_fields}
 \end{figure}
 
