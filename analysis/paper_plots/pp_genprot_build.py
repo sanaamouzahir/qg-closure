@@ -210,6 +210,13 @@ TRAIN_F, SUB_F = 0.40, 0.72   # upload 0.453 / 0.634; the subtitle
                               # shorter, so they are pulled apart
 CELL_PAD = 24.0       # ink must clear the cell rule by this much
 
+# Agg anchors the hatch in DEVICE space and draws it under the type, so a
+# hatch stroke can cross a glyph.  It did: in the submarine cell a stroke ran
+# through the '=' of Re_L = 50 600 and the sign read as a not-equals.  Every
+# string that sits on a hatched cell therefore gets a solid patch of that
+# cell's own fill behind it.  No font, size, colour or position changes.
+HBOX = dict(facecolor=C_HFILL, edgecolor='none', pad=3.0)
+
 
 def _label_width(fig, txt, fs, **kw):
     """Ink width of `txt` in device px, measured by rendering it."""
@@ -328,16 +335,21 @@ def build():
                 if run:
                     txt(cx, cy, CASE_TEXT[run], FS_CASE, C_INF,
                         fontweight='bold', zorder=5, linespacing=1.35,
-                        maxw=COLW[i] - 2.0 * CELL_PAD)
+                        maxw=COLW[i] - 2.0 * CELL_PAD, bbox=HBOX)
                 else:
                     txt(cx, cy, 'inference', FS_INF, C_INF,
                         fontstyle='italic', fontweight='bold', zorder=5,
-                        maxw=COLW[i] - 2 * CELL_PAD)
+                        maxw=COLW[i] - 2 * CELL_PAD, bbox=HBOX)
 
+        # The bottom wide cell spans the in-distribution U^(k) columns, so it
+        # may only name a body run under a TRAINING inlet law.  The square is
+        # FPSq-chirp and nothing else -- chirped, i.e. a new modulation -- so
+        # it belongs in the double-extrapolation column, where it now is, and
+        # not here.  What remains here is FPCape-const_short, constant inlet.
         yb = (Y(3) + Y(5)) / 2.0
-        txt(cx3, yb, 'Square\nGentle and flatter cape',
+        txt(cx3, yb, 'Gentle and flatter cape',
             FS_WIDE, C_INF, fontweight='bold', zorder=5, linespacing=1.3,
-            maxw=blk_w - 2 * CELL_PAD)
+            maxw=blk_w - 2 * CELL_PAD, bbox=HBOX)
         for i in (3, 4):
             run = CELL_NOTES[(3, i)]
             txt(X(i) + COLW[i] / 2.0, yb,
