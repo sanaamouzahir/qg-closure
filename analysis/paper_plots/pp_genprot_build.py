@@ -94,6 +94,23 @@ SANAA'S 2026-08-14 CHANGES (and nothing else)
      their measured OFFSET-AS-A-FRACTION of the canvas, so the whole
      composition scales with the grid.
 
+SANAA'S 2026-08-14 SECOND PASS
+  4. NO HATCH.  "remove the stripes and the effects in the boxes" -- the
+     '//' hatch is off on every cell and in the legend, so the three
+     categories are told apart by FLAT fill alone (TRAIN blue, held-out
+     pale blue, double-extrapolation grey).  The per-string background
+     patches added in the first pass go with it: they existed only to keep
+     a hatch stroke from crossing a glyph, and with no hatch there is
+     nothing to mask.  The measured hatch constants above are kept for the
+     record; HATCH_LW is now inert.
+  5. the bottom wide cell reads 'Square/ Gentle cape' (Sanaa's string).
+     NOTE that the square also names the double-extrapolation cell, where
+     it belongs by axis: FPSq-chirp is the only square member and it is
+     chirped, i.e. a new modulation.  Sanaa asked for the name in both
+     places; this is her call, recorded here so it is not read as a bug.
+  6. the title is centred on the canvas (TITLE_FRAC = 0.5) rather than on
+     the upload's measured offset.
+
 Run from analysis/paper_plots/:  python pp_genprot_build.py
 """
 import os
@@ -171,7 +188,7 @@ Y_HEADER = 176.0      # header label ink top
 Y_TOPARROW = 248.5    # top arrow centre
 Y_COLLAB = 17.5       # grid bottom -> column label ink top
 Y_LEGEND = 215.5      # grid bottom -> legend centre (upload 2076..2114)
-TITLE_FRAC = 1622.5 / 2930.0     # the upload's title centre, as a fraction
+TITLE_FRAC = 0.5                 # Sanaa 2026-08-14: centre the title
 LEGEND_FRAC = 1412.5 / 2930.0    # the upload's legend centre, as a fraction
 SWATCH_W, SWATCH_H = 75.0, 26.0  # legend patch, borders excluded
 SWATCH_GAP = 28.0                # patch right edge -> label ink
@@ -293,9 +310,9 @@ def build():
         # share one continuous tiling with no phase break at any border.
         for j in range(3):
             for i in (3, 4):
-                rect(i, j, i + 1, j + 1, facecolor=C_HFILL, hatch='//',
+                rect(i, j, i + 1, j + 1, facecolor=C_HFILL,
                      edgecolor=C_RULE, linewidth=LW_CELL, zorder=1)
-        rect(0, 3, 3, 5, facecolor=C_HFILL, hatch='//', edgecolor=C_RULE,
+        rect(0, 3, 3, 5, facecolor=C_HFILL, edgecolor=C_RULE,
              linewidth=LW_CELL, zorder=1)
         for i in (3, 4):
             rect(i, 3, i + 1, 5, facecolor=C_GFILL, edgecolor=C_GRULE,
@@ -335,11 +352,11 @@ def build():
                 if run:
                     txt(cx, cy, CASE_TEXT[run], FS_CASE, C_INF,
                         fontweight='bold', zorder=5, linespacing=1.35,
-                        maxw=COLW[i] - 2.0 * CELL_PAD, bbox=HBOX)
+                        maxw=COLW[i] - 2.0 * CELL_PAD)
                 else:
                     txt(cx, cy, 'inference', FS_INF, C_INF,
                         fontstyle='italic', fontweight='bold', zorder=5,
-                        maxw=COLW[i] - 2 * CELL_PAD, bbox=HBOX)
+                        maxw=COLW[i] - 2 * CELL_PAD)
 
         # The bottom wide cell spans the in-distribution U^(k) columns, so it
         # may only name a body run under a TRAINING inlet law.  The square is
@@ -347,9 +364,9 @@ def build():
         # it belongs in the double-extrapolation column, where it now is, and
         # not here.  What remains here is FPCape-const_short, constant inlet.
         yb = (Y(3) + Y(5)) / 2.0
-        txt(cx3, yb, 'Gentle and flatter cape',
+        txt(cx3, yb, 'Square/ Gentle cape',
             FS_WIDE, C_INF, fontweight='bold', zorder=5, linespacing=1.3,
-            maxw=blk_w - 2 * CELL_PAD, bbox=HBOX)
+            maxw=blk_w - 2 * CELL_PAD)
         for i in (3, 4):
             run = CELL_NOTES[(3, i)]
             txt(X(i) + COLW[i] / 2.0, yb,
@@ -407,7 +424,7 @@ def build():
                          linewidth=LW_BOX)),
                    ('held-out inference (single-axis OOD)',
                     dict(facecolor=C_HFILL, edgecolor=C_RULE,
-                         linewidth=LW_CELL, hatch='//')),
+                         linewidth=LW_CELL)),
                    ('double extrapolation',
                     dict(facecolor=C_GFILL, edgecolor=C_GRULE,
                          linewidth=LW_CELL))]
