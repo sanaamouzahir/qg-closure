@@ -76,7 +76,7 @@ CASES = [
      'Circular island, telegraph forcing (OOD)'),
     ('cape_gate_recut.npz',
      os.path.join('scores_cape_cs', 'ood_scores_FPCape-const_short.npz'),
-     'Shorter and thicker cape (OOD)'),
+     'Altered aspect ratio cape (OOD)'),
     ('sub_gate_recut.npz',
      os.path.join('scores_sub_6000', 'ood_scores_FPSub-sail_6000.npz'),
      'Submarine, Re 6000 (OOD)'),
