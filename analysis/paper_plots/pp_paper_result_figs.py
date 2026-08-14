@@ -72,9 +72,9 @@ CDCL = os.path.join(OOD, 'CdCl_traces')
 
 # (member, the sub-label drawn UNDER its panel)
 APRIORI_TRIO = [
-    ('FPC-const',          'circular island (in distribution)'),
-    ('FPSq-chirp',         'square prism, swept inlet (OOD)'),
-    ('FPCape-const_short', 'cape, short and thick (OOD)'),
+    ('FPC-const',          'Circular island, constant forcing (IND)'),
+    ('FPSq-chirp',         'Square body, chirp forcing (OOD)'),
+    ('FPCape-const_short', 'Shorter and thicker cape (OOD)'),
 ]
 
 
