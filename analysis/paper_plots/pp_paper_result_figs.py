@@ -78,6 +78,61 @@ APRIORI_TRIO = [
 ]
 
 
+# RHO IS RESTATED AT TWO DECIMALS (Sanaa's binding rule; arm_palette.num).
+#
+# The A5 sources in render_ap/ were rendered 2026-08-12 17:59-18:20, and
+# `pp_apriori.py` only started formatting rho through `S.num` at 22:09 the
+# same day (725b3f3), so those PNGs still carry a 3-decimal string.  They
+# CANNOT be re-rendered: the a-priori bundles they were built from are no
+# longer on disk for any of the three trio members (the one surviving
+# bundle is FPSub-sail_3900, and rendering A5 from it does print 'rho =
+# 0.98' -- i.e. the engine is already correct and only the raster is
+# stale).  So the box is repainted here, on the assembled canvas, at the
+# canvas' own resolution.
+#
+# NOTHING IS RE-DERIVED.  The value written is the recorded one, rounded:
+#   FPC-const           0.979    -> 0.98   (any 0.979x rounds to 0.98)
+#   FPSq-chirp          0.9153343303614563 -> 0.92
+#                       (analysis/final_rollout/rec_FPSq-chirp.json,
+#                        "rho_all"; the only member whose full-precision
+#                        a-priori rho survives)
+#   FPCape-const_short  0.9342   -> 0.93   (docs/FINAL_ROLLOUT_PROVENANCE.md)
+# The first and third are known only to the precision printed on the source
+# panel, which is more than enough: rounding to 2 dp is unambiguous at that
+# precision, so no hidden digit can change the string.
+RHO_2DP = {'FPC-const': '0.98',
+           'FPSq-chirp': '0.92',
+           'FPCape-const_short': '0.93'}
+
+
+def _rho_box(im):
+    """(top, bottom, left, right) of the rho box inside a trimmed panel.
+
+    MEASURED per panel, never a fixed offset.  The box is the only artist
+    on A5 drawn with a 0.6-grey edge, so it is found as the pair of long
+    horizontal grey runs in the panel's top-left quadrant -- the same
+    edge-detection idea `_title_band` uses for the spine.  Returns None if
+    the pattern is not there, and the caller then leaves the panel alone
+    rather than painting over whatever is in that corner.
+    """
+    h, w = im.shape[:2]
+    q = im[:int(0.35 * h), :int(0.5 * w), :3]
+    m = np.abs(q - 0.6).max(axis=2) < 0.25
+    rc = m.sum(axis=1)
+    if not rc.max():
+        return None
+    rows = np.flatnonzero(rc > 0.5 * rc.max())
+    top, bot = int(rows[0]), int(rows[-1])
+    cols = np.flatnonzero(m[top:top + 3].any(axis=0))
+    if not cols.size:
+        return None
+    runs = np.split(cols, np.flatnonzero(np.diff(cols) > 3) + 1)
+    r = max(runs, key=len)
+    if len(r) < 0.2 * q.shape[1] or bot - top < 10:
+        return None
+    return top, bot, int(r[0]), int(r[-1])
+
+
 def _title_band(img):
     """Rows of the shared title band at the top of an A5 panel.
 
@@ -142,7 +197,7 @@ def apriori_trio(out_name='apriori_corr_trio.png'):
                'main.tex sets it at \\columnwidth, so beyond the trim the '
                'figure only gets bigger by becoming a two-column '
                'figure* -- a main.tex edit, reported rather than made.')}
-    imgs, boxes = [], []
+    imgs, boxes, rhos, restated = [], [], [], []
     for member, _ in APRIORI_TRIO:
         src = os.path.join(AP, member, 'A5_pi_predicted_vs_true_scatter.png')
         if not os.path.exists(src):
@@ -150,17 +205,42 @@ def apriori_trio(out_name='apriori_corr_trio.png'):
         img = mpimg.imread(src)
         cut = _title_band(img)
         r0, r1, c0, c1 = _ink_box(img[cut:])
-        imgs.append(img[cut:][r0:r1, c0:c1])
+        pan = np.array(img[cut:][r0:r1, c0:c1])
+        rb = _rho_box(pan)
+        if rb is not None:                      # see RHO_2DP above
+            t, b, l, r = rb
+            # The erase is PADDED because the box is a `round` boxstyle:
+            # `_rho_box` finds the straight top edge, and the corner arcs
+            # bulge past it -- measured at 5 px horizontally and 1 px
+            # vertically on these panels, which is exactly the pair of
+            # grey brackets that survived the first attempt.  7 and 2 clear
+            # them without reaching the axes tick, which sits 14 px further
+            # left.
+            pan[max(t - 2, 0):b + 3, max(l - 7, 0):r + 8, :3] = 1.0
+        rhos.append(rb)
+        imgs.append(pan)
         boxes.append((src, img.shape, cut, (r0, r1, c0, c1)))
     # one figure aspect for the row, from the widest trimmed panel, so the
     # three keep a common scale instead of each filling its own box
     ar = max(im.shape[0] / float(im.shape[1]) for im in imgs)
     n = len(imgs)
     fig, axs = plt.subplots(1, n, figsize=(4.05 * n, 4.05 * ar + 0.42))
-    for ax, im, (member, sub), (src, shp, cut, bx) in zip(
-            np.atleast_1d(axs), imgs, APRIORI_TRIO, boxes):
+    for ax, im, (member, sub), (src, shp, cut, bx), rb in zip(
+            np.atleast_1d(axs), imgs, APRIORI_TRIO, boxes, rhos):
         ax.imshow(im, interpolation='none')
         ax.set_axis_off()
+        if rb is not None and member in RHO_2DP:
+            # Repaint at the ERASED box's own centre, in the panel's own
+            # pixel coordinates, so the restated number lands exactly where
+            # the stale one was.  The SIZE is solved after tight_layout,
+            # below, because the axes is still going to be resized.
+            t, b, l, r = rb
+            restated.append((ax, member, rb, ax.text(
+                0.5 * (l + r), 0.5 * (t + b),
+                r'$\rho$ = ' + RHO_2DP[member], ha='center', va='center',
+                fontsize=10.0, zorder=5,
+                bbox=dict(boxstyle='round,pad=0.28', fc='white', ec='0.6',
+                          lw=0.6, alpha=0.9)), im.shape[0]))
         rec['panels'].append(dict(
             member=member, sublabel=sub, source=os.path.relpath(src, HERE),
             rows_cropped_title=cut, rows_total=int(shp[0]),
@@ -178,6 +258,30 @@ def apriori_trio(out_name='apriori_corr_trio.png'):
     # drawn scatter really does get bigger, which a shorter canvas alone
     # would not have achieved.
     fig.tight_layout(rect=(0, 0.04, 1, 1), pad=0.05, w_pad=0.15)
+    # THE RESTATED RHO IS SIZED HERE, after the axes have their final size,
+    # so the repainted box matches the height of the one it replaced.  It is
+    # measured and scaled, never guessed.
+    fig.canvas.draw()
+    rend = fig.canvas.get_renderer()
+    for ax, member, (t, b, l, r), tx, npix in restated:
+        want = (b - t) * ax.get_window_extent().height / float(npix)
+        # The target is the height of the PATCH, not of the glyphs: the
+        # round bbox adds a pad that itself scales with the font size, so
+        # matching glyph height alone overshoots by that pad and the box
+        # spills past the axes spine (it did).  Text.get_window_extent
+        # excludes the patch, hence the patch is measured directly and the
+        # size iterated -- two passes, because the relation is linear only
+        # up to the renderer's rounding.
+        for _ in range(3):
+            fig.canvas.draw()
+            got = tx.get_bbox_patch().get_window_extent(rend).height
+            if abs(got - want) < 0.5:
+                break
+            tx.set_fontsize(tx.get_fontsize() * want / got)
+        rec.setdefault('rho_restated', []).append(dict(
+            member=member, printed=RHO_2DP[member],
+            erased_box_rows=[t, b], erased_box_cols=[l, r],
+            font_pt=round(float(tx.get_fontsize()), 2)))
     # THE CASE NAME GOES UNDER THE PANEL (Sanaa 2026-08-12), and it is now
     # placed AFTER tight_layout, in FIGURE coordinates.  As an in-axes
     # artist it was wider than its own panel -- the labels run 33 to 39
