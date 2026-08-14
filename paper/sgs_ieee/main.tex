@@ -115,7 +115,8 @@ conditions. To address this challenge, we develop a data-driven SGS closure for 
 closure combines a compact convolutional neural network (CNN), trained on
 filtered direct numerical simulation (fDNS) fields and conditioned on the flow
 dynamics, with a sparse variational Gaussian process that models the CNN
-residual and provides uncertainty estimates. Training spans stationary and
+residual and provides uncertainty
+estimates~\cite{titsias_variational_2009,hensman_gaussian_2013}. Training spans stationary and
 non-stationary flows past bluff and streamlined bodies, and generalization is
 evaluated under shifts in obstacle geometry, Reynolds-number regime, and
 forcing modulation. We find that a priori predictions remain strongly correlated with the
@@ -209,7 +210,8 @@ DNS data, yielding an explicit closure target for supervised learning.
 This closure is modeled with a compact convolutional neural network (CNN) that
 takes filtered flow fields as inputs and is conditioned on the instantaneous
 Reynolds number and its temporal evolution. A sparse variational Gaussian
-process models the CNN residual and provides uncertainty estimates. The
+process models the CNN residual and provides uncertainty
+estimates~\cite{rasmussen_gaussian_2006,titsias_variational_2009,hensman_gaussian_2013}. The
 closure is evaluated both a priori and a posteriori under distribution shifts,
 with emphasis on generalization, long-time stability, trajectory correlation,
 and recovery of integral and statistical quantities, including lift, drag, and
@@ -820,7 +822,9 @@ $13\times13$ LES-cell receptive field. The architecture is deliberately local
 and follows successful small-network closures for two-dimensional turbulence
 ~\cite{srinivasan_turbulence_2024,guan_stable_2022}.
 
-The Gaussian-process component is trained only on the error left by the CNN.
+The Gaussian-process
+component~\cite{rasmussen_gaussian_2006,quinonero-candela_unifying_2005,snelson_sparse_2006,titsias_variational_2009,hensman_gaussian_2013}
+is trained only on the error left by the CNN.
 If $\widehat y_{\rm CNN}$ denotes the standardized CNN prediction, the GP
 target is
 \begin{equation}
@@ -869,6 +873,18 @@ training length & $2400$ epochs \\
 crops per epoch & $4096$ train, $1024$ validation \\
 crop size & $32\times32$ LES cells \\
 batch size & $8$ \\
+\midrule
+GP inputs & $36$: $32$ CNN features, $\widehat y_{\rm CNN}$, $\zeta$, $\dot\zeta$, signed distance \\
+inducing points & $512$, $k$-means initialized, locations learned \\
+GP kernel & scaled RBF, ARD over all $36$ inputs \\
+GP mean & constant \\
+variational family & full-rank Cholesky \\
+likelihood & Gaussian, single homoscedastic noise \\
+GP objective & variational ELBO \\
+CNN during GP fit & frozen \\
+GP optimizer & Adam, $10^{-3}$, cosine warm restarts \\
+GP training length & $100$ epochs \\
+implementation & GPyTorch~\cite{gardner_gpytorch_2018} \\
 \bottomrule
 \end{tabular}
 \caption{Closure architecture and training configuration.}
