@@ -252,6 +252,77 @@ def texnum(x, thousands=False):
     return '$%s$' % num(x, thousands=thousands)
 
 
+# --------------------------------------------------------------------------
+# THE ONE RUNNING MEAN (Sanaa 2026-08-13).
+#
+# WHAT THIS IS, AND WHAT IT IS NOT.  It is a centred MOVING AVERAGE of a
+# SINGLE REALISATION.  It is NOT an ensemble average, it does not stand in
+# for one, and no caption produced from it may call it one: an ensemble
+# average reduces the variance of the estimate, a running mean only removes
+# the high-frequency content of the one trajectory we ran.  Every figure
+# that uses it must (a) draw the RAW trace behind the smoothed one, so the
+# variability that was removed is still on the canvas, and (b) say so in its
+# caption.  Both are enforced at the call sites, not here.
+#
+# WINDOW.  Given in the figure's own time units and converted to SAMPLES
+# from the series' OWN median sample spacing -- never a guessed sample
+# count.  The two consumers sample at very different cadences (the force
+# record at ~1e3 samples per shedding period, the correlation series at ~10),
+# so a shared literal count would mean two different physical windows.
+#
+# ENDS.  PARTIAL WINDOW: near either end the average is taken over the part
+# of the window that exists.  Nothing is padded, reflected or zero-filled --
+# a zero pad would drag the ends toward zero and a reflection would force a
+# spurious zero derivative there.  The curve therefore keeps the full span
+# of the raw trace, with a progressively shorter (and so progressively less
+# smoothed) window in the last half-window at each end.
+#
+# MASKED/NON-FINITE input is handled by averaging only the finite samples
+# inside each window; a window with no finite sample returns masked, so a
+# gap in the raw series stays a gap.
+def running_mean(y, n):
+    """Centred running mean of `y` over `n` samples, partial at the ends."""
+    import numpy as _np
+    a = _np.ma.masked_invalid(_np.ma.asarray(y, dtype=float))
+    n = int(max(1, n))
+    if n <= 1 or a.size == 0:
+        return a
+    ok = (~_np.ma.getmaskarray(a)).astype(float)
+    v = _np.where(ok > 0, _np.ma.filled(a, 0.0), 0.0)
+    cs = _np.concatenate(([0.0], _np.cumsum(v)))
+    cn = _np.concatenate(([0.0], _np.cumsum(ok)))
+    half = n // 2
+    i = _np.arange(a.size)
+    lo = _np.maximum(i - half, 0)
+    hi = _np.minimum(i + half + 1, a.size)      # half-open, so n odd -> n
+    s = cs[hi] - cs[lo]
+    c = cn[hi] - cn[lo]
+    with _np.errstate(invalid='ignore', divide='ignore'):
+        m = _np.where(c > 0, s / _np.where(c > 0, c, 1.0), _np.nan)
+    return _np.ma.masked_invalid(m)
+
+
+def window_samples(t, width):
+    """Odd sample count spanning `width` in the units of `t`.
+
+    MEASURED from the series' own median spacing (robust to a dropped or
+    duplicated sample), forced ODD so the window is symmetric about the
+    sample it is centred on, and floored at 1 so a series coarser than the
+    window is returned unsmoothed rather than silently averaged over 0.
+    """
+    import numpy as _np
+    t = _np.asarray(t, dtype=float)
+    if t.size < 3 or not _np.isfinite(width) or width <= 0:
+        return 1
+    d = _np.median(_np.diff(t[_np.isfinite(t)]))
+    if not _np.isfinite(d) or d <= 0:
+        return 1
+    n = int(round(float(width) / float(d)))
+    if n < 2:
+        return 1
+    return n if n % 2 else n + 1
+
+
 def display(name):
     """The label a READER sees for an arm token or internal key.
 

@@ -1518,6 +1518,16 @@ def fmt(x, spec='.3f', na='n/a'):
 num = _AP.num
 texnum = _AP.texnum
 
+# THE ONE RUNNING MEAN, re-exported from the same shared module for the same
+# reason (L009): the correlation series here and the force traces in
+# `analysis/force_traces` must be smoothed by ONE definition over ONE
+# physical window, or the two figures in the manuscript would disagree about
+# what "one shedding period" means.  See `arm_palette.running_mean` for the
+# contract -- in particular that this is a single-realisation moving average
+# and NOT an ensemble average, and that the raw trace stays on the canvas.
+running_mean = _AP.running_mean
+window_samples = _AP.window_samples
+
 
 def at_step_label(step, n_steps):
     """L016b: never call a sampled value 'final'."""

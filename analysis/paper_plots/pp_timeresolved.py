@@ -891,6 +891,28 @@ def fig_C3a(case, outdir):
     This is the full-band panel of C3 on its own axes -- the SAME `corr`
     column of the same producer, drawn by the same style source, no metric
     redefined (L009).
+
+    SMOOTHING (Sanaa 2026-08-13).  The primary line is a CENTRED RUNNING
+    MEAN of `corr` over ONE SHEDDING PERIOD, and the RAW series is drawn
+    behind it in the same colour, faded and thin.  Three things about that,
+    because the honest reading of the figure depends on all three:
+
+      * It is a moving average of ONE realisation, not an ensemble average.
+        No ensemble was run; nothing here reduces the sampling error of the
+        estimate.  The figure's caption has to say "smoothed with a centred
+        running mean over one shedding period; the raw traces are shown
+        faded" -- the raw curve on the canvas is what makes that statement
+        checkable.
+      * The window is ONE `T_shed` in the axis' OWN units (the x axis is
+        already `(t-t0)/T_shed`, so the window is 1.0 there) and is
+        converted to samples from each arm's own median cadence -- the
+        lockstep arm samples on a different clock from the penalised ones.
+      * The ENDS use a partial window (`arm_palette.running_mean`), never a
+        pad or a reflection, so the curve keeps its full span and no
+        endpoint is dragged toward zero.  The last-row values quoted in the
+        caption stay RAW: they are a measurement at a step, and a smoothed
+        value at the final sample is an average over the preceding half
+        period, which is a different quantity.
     """
     name = 'C3_correlation_timeseries'
     arms = _tracked(case)
@@ -899,20 +921,37 @@ def fig_C3a(case, outdir):
     tw = _twins(case)
     fig, ax = plt.subplots(1, 1, figsize=(9.6, 5.0))
     ends = []
+    sm = {}                       # arm -> (tau, smoothed) for the join below
+    win = []                      # what was actually applied, for the record
     for a in arms:
         p = case.arms[a].prog
         if 'corr' not in p:
             continue
         g, _ = S.guard(p['corr'])
-        ax.plot(_tau(case, p['t']), g, **S.style_for(a))
+        x = _tau(case, p['t'])
+        n = S.window_samples(x, 1.0)          # 1.0 tau == one T_shed
+        y = S.running_mean(g, n)
+        st = S.style_for(a)
+        raw = dict(st)
+        raw.pop('label', None)
+        raw.update(alpha=0.25, lw=0.6 * float(st.get('lw', 1.5)), zorder=1)
+        ax.plot(x, g, **raw)                  # the measurement, kept visible
+        ax.plot(x, y, zorder=3, **st)         # the running mean, primary
+        sm[a] = (x, y)
+        win.append('%s %d samples' % (S.label_for(a), n))
         ends.append('%s %s (%s)' % (S.label_for(a),
                                     S.fmt(float(p['corr'][-1]), '.3f'),
                                     _steps_note(case, a)))
     for w in tw:
         p = case.arms[w].prog
         g, _ = S.guard(p['corr'])
-        ax.plot(_tau(case, p['t']), g, color=S.PALETTE[w], ls=':', lw=1.1,
-                label=S.label_for(w))
+        x = _tau(case, p['t'])
+        n = S.window_samples(x, 1.0)
+        ax.plot(x, g, color=S.PALETTE[w], ls=':', lw=0.7, alpha=0.25,
+                zorder=1)
+        ax.plot(x, S.running_mean(g, n), color=S.PALETTE[w], ls=':', lw=1.1,
+                label=S.label_for(w), zorder=3)
+        win.append('%s %d samples' % (S.label_for(w), n))
     lev = ax.axhline(float(np.exp(-1.0)), color='#8c1d40', lw=0.7, ls='--',
                      alpha=0.6, label=r'$e^{-1}$')
     ax.set_ylim(-0.35, 1.05)
@@ -921,12 +960,15 @@ def fig_C3a(case, outdir):
     ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=10.0)
     ax.grid(alpha=0.25, lw=0.5)
     anch, y_anch = _anchor(ax, 1.0, r'$\rho(t_0) = 1$')
+    # The join goes to the DRAWN primary line, i.e. to the running mean's
+    # first value, so the curve the reader follows is continuous from the
+    # anchor.  Joining to the raw first sample instead would leave a visible
+    # step wherever the two differ.
     for a in arms:
-        p = case.arms[a].prog
-        if 'corr' not in p:
+        if a not in sm:
             continue
-        g, _ = S.guard(p['corr'])
-        _join(ax, _tau(case, p['t']), g, y_anch, S.style_for(a))
+        x, y = sm[a]
+        _join(ax, x, y, y_anch, S.style_for(a))
     # SANAA 2026-08-12 (round 5): the CORRELATION figures get their legend
     # BACK, top-right INSIDE the axes.  Round 4 had moved every legend
     # below the axes because in-axes boxes hid curves on the MEAN plots --
@@ -950,9 +992,17 @@ def fig_C3a(case, outdir):
              'predictability diagnostic and not a model-quality score. The '
              'measured 1/e-crossing rules and their legend entries have '
              'been removed at her request; only the 1/e LEVEL is drawn, as '
-             'a named reference line. Last-row values, labelled with their '
-             'step and never called final (L016): ' + '; '.join(ends) + '. '
-           + _JOIN_NOTE)
+             'a named reference line. SMOOTHING (Sanaa 2026-08-13): the '
+             'heavy line is a CENTRED RUNNING MEAN over one shedding '
+             'period, partial-window at the two ends (no pad, no '
+             'reflection), and the RAW series is drawn behind it in the '
+             'same colour at alpha 0.25. This is a moving average of a '
+             'SINGLE REALISATION and is not an ensemble average; no '
+             'ensemble was run and nothing here reduces the sampling error '
+             'of the estimate. Window in samples, per curve: '
+           + '; '.join(win) + '. Last-row values are RAW, labelled with '
+             'their step and never called final (L016): '
+           + '; '.join(ends) + '. ' + _JOIN_NOTE)
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=False)
 

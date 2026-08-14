@@ -23,8 +23,35 @@ It is absent from this module entirely rather than present and unplotted.
 
 NORMALISATION, identical on every leg: C = 2F/(rho U(t)^2 D), rho = 1,
 D the CONVENTIONS 3 half-height diameter from the coarse chi_obs, and U(t)
-the INSTANTANEOUS inflow from the member's own inlet table.  These are
-PROBES: the traces are raw, with no time-averaging of any kind.
+the INSTANTANEOUS inflow from the member's own inlet table.
+
+HOW THE TRACES ARE DRAWN (Sanaa 2026-08-13).  Each leg is drawn TWICE: the
+RAW record, faded and thin, and on top of it a CENTRED RUNNING MEAN over ONE
+SHEDDING PERIOD in the same colour at full weight.  Three points, and they
+are the whole justification:
+
+  * This is a moving average of ONE realisation.  It is NOT an ensemble
+    average, no ensemble was run, and no caption may present it as one: it
+    removes the high-frequency content of the one trajectory we integrated
+    and it does not reduce the sampling error of anything.  The RAW trace
+    stays on the canvas precisely so that claim is checkable by eye, and
+    the figure's caption has to state the smoothing.
+  * The window is one T_shed converted to SAMPLES from each leg's OWN
+    median spacing (`arm_palette.window_samples`), never a shared literal:
+    the fine reference records at ~1e3 samples per period and the coarse
+    legs at ~1e2, so one sample count would be two different windows.
+  * The ends use a PARTIAL window, not a pad and not a reflection, so every
+    leg keeps the full span of its own record and no endpoint is dragged
+    toward zero.  The restart transient is therefore still drawn -- damped
+    by the average over its own period, as any average of it must be, and
+    still visibly there.
+
+NOTHING BELOW THE CANVAS CHANGES.  Every mean, rms, ratio and jackknife
+standard error in the record is computed from the RAW record on the
+`nr_force_window` settle window, exactly as before; the running mean exists
+on the canvas and nowhere else.  A running mean over a symmetric window is
+in any case mean-preserving up to its partial-window ends, and the two are
+compared leg by leg rather than assumed equal.
 
 TWO POPULATIONS, AND THEY ARE NOT THE SAME ONE (Sanaa, 2026-08-10).
 
@@ -211,21 +238,36 @@ def _settled_span(legs, data, Ts):
     return float(w0), float(f1), detail
 
 
-def _draw(ax_cd, ax_cl, legs, Ts, t0, t1, settle_pad=None):
+def _smooth_window(t, Ts):
+    """Samples spanning one T_shed on THIS leg's own clock.  See the header."""
+    return P.window_samples(t, Ts)
+
+
+def _draw(ax_cd, ax_cl, legs, Ts, t0, t1, settle_pad=None, record=None):
     for tok, t, Cd, Cl in legs:
         m = (t >= t0) & (t <= t1)
         if m.sum() < 2:
             continue
         x = (t[m] - t0) / Ts
+        n = _smooth_window(t[m], Ts)
         st = dict(P.style(tok))
         if tok == 'DNS':
             st.update(DNS_OVERRIDE)
+        if record is not None:
+            record[tok] = n
         for ax, y in ((ax_cd, Cd[m]), (ax_cl, Cl[m])):
+            # THE MEASUREMENT, kept on the canvas underneath (Sanaa
+            # 2026-08-13).  Same colour, same dash, thinner and faded: it is
+            # the same leg, not a second one, so it takes no legend entry.
+            ax.plot(x, y, color=st['color'], ls=st['ls'],
+                    lw=0.55 * st['lw'], alpha=0.25, marker='none',
+                    zorder=1, solid_capstyle='round')
             # legend carries the READER-facing name (Sanaa 2026-08-12:
             # LES -> LES-NM, SMAG -> LES-SMAG, C_s=<run's own value>);
             # internal tokens stay the data keys.
-            ax.plot(x, y, color=st['color'], ls=st['ls'], lw=st['lw'],
-                    marker='none',
+            ax.plot(x, P.running_mean(y, n),
+                    color=st['color'], ls=st['ls'], lw=st['lw'],
+                    marker='none', zorder=3,
                     label=(P.display(tok) if ax is ax_cd else None),
                     solid_capstyle='round')
     ax_cd.set_ylabel(r'$C_D$')
@@ -325,7 +367,8 @@ def member_figure(member, stage, out, view='full'):
         w0, w1 = settle_window(data, Ts)
         pad = None
     fig, ax = plt.subplots(2, 1, figsize=(11.0, 6.4), sharex=True)
-    axis_rec = _draw(ax[0], ax[1], legs, Ts, t0, t1, pad)
+    smooth_n = {}
+    axis_rec = _draw(ax[0], ax[1], legs, Ts, t0, t1, pad, smooth_n)
     ax[0].legend(fontsize=9, ncol=len(legs), frameon=False)
     fig.tight_layout()
     p = os.path.join(out, '%s_CdCl_%s.png' % (PREFIX[view][0], member))
@@ -346,7 +389,11 @@ def member_figure(member, stage, out, view='full'):
             n_drawn=int(d.sum()),
             samples_per_T_shed=float(
                 Ts / np.median(np.diff(t[m]))) if m.sum() > 2 else None,
-            drawn_as='line (colour and dash only; never a marker)')
+            drawn_as=('line (colour and dash only; never a marker): the raw '
+                      'record faded at alpha 0.25 with a centred running '
+                      'mean over one T_shed on top of it'),
+            smoothing_window_samples=int(smooth_n.get(tok, 1)),
+            statistics_smoothed=False)
         rows[tok]['Cd_rms'] = rows[tok].get('Cd_rms_fluct')
         rows[tok]['Cl_rms'] = rows[tok].get('Cl_rms_fluct')
     # Ratios only over legs that reached `rows`, i.e. legs `_legs` CLEARED
@@ -382,6 +429,18 @@ def member_figure(member, stage, out, view='full'):
         'stats_window_rule': (WINDOW_RULE if view == 'full'
                               else SETTLED_WINDOW_RULE),
         'curves_span_more_than_the_numbers': view == 'full',
+        'smoothing': {
+            'what': 'centred running mean of a SINGLE REALISATION',
+            'is_an_ensemble_average': False,
+            'window': 'one T_shed, per leg, from that leg\'s own median '
+                      'sample spacing',
+            'window_samples_per_leg': {k: int(v)
+                                       for k, v in smooth_n.items()},
+            'ends': 'partial window (no pad, no reflection)',
+            'raw_also_drawn': True, 'raw_alpha': 0.25,
+            'applies_to': 'the drawn curves only -- every mean, rms, ratio '
+                          'and jackknife standard error below is computed '
+                          'from the RAW record on the statistics window'},
         'axes': axis_rec, 'legs': rows}
     if settle is not None:
         out_rec['settlement'] = settle
@@ -421,8 +480,12 @@ def panel_figure(members, stage, out, which='Cd', view='full'):
             st = dict(P.style(tok))
             if tok == 'DNS':
                 st.update(DNS_OVERRIDE)
-            ln, = b.plot((t[m] - t0) / Ts, y, color=st['color'], ls=st['ls'],
-                         lw=st['lw'], marker='none')
+            x = (t[m] - t0) / Ts
+            n = _smooth_window(t[m], Ts)
+            b.plot(x, y, color=st['color'], ls=st['ls'],
+                   lw=0.55 * st['lw'], alpha=0.25, marker='none', zorder=1)
+            ln, = b.plot(x, P.running_mean(y, n), color=st['color'],
+                         ls=st['ls'], lw=st['lw'], marker='none', zorder=3)
             handles.setdefault(tok, ln)
         b.grid(alpha=0.22)
         b.set_xlim(0.0, (t1 - t0) / Ts)
