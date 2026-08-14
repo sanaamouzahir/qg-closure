@@ -229,14 +229,13 @@ boffetta_chaos_2017}.
 \label{sec:governing}
 % =============================================================================
 
-We consider the two-dimensional incompressible Navier Stokes equations in vorticity-stream-function form where non-stationary flow conditions are introduced through a prescribed time-dependent streamwise
+We consider the two-dimensional incompressible Navier-Stokes equations in vorticity-stream-function form where non-stationary flow conditions are introduced through a prescribed time-dependent streamwise
 velocity $U(t)$.
 
 \subsection{Quasi-Geostrophic Dynamics}
 
 Let $\omega$ denote vorticity, $\psi$ the stream-function, and
-$\mathbf u=(u,v)$ the total velocity. Decomposing the velocity into the
-prescribed streamwise component and the velocity induced by $\psi$ gives
+$\mathbf u=(u,v)$ the total velocity :
 \begin{equation}
 \label{eq:qg}
 \begin{aligned}
@@ -329,12 +328,7 @@ F_{\rm sponge}(\chi_{\rm sponge},\omega)
 \end{aligned}
 \end{equation}
 Here $\Omega_s$ denotes the sponge region, $d(x,y)$ is the distance from the
-domain boundary, and $d_s$ is the sponge thickness. The mask therefore
-decreases linearly from unity at the boundary to zero at the interior edge of
-the sponge region. The prescribed streamwise velocity $U(t)$ is imposed
-through the zeroth Fourier mode of the velocity field as a gauge condition
-~\cite{kevlahan_computation_2001,mseas_qg_coastal_closures}.
-
+domain boundary, and $d_s$ is the sponge thickness.
 The no-slip condition on the immersed obstacle is enforced with a Brinkman
 volume penalization~\cite{arquis_sur_1984,angot_penalization_1999},
 \begin{equation}
@@ -361,7 +355,6 @@ $\mathbf u_{\rm obs}=0$, and the total forcing in Eq.~\eqref{eq:qg} is
 \begin{equation*}
 F=F_{\rm obs}+F_{\rm sponge}.
 \end{equation*}
-
 The force exerted on the obstacle can be directly obtained from the volume
 integral of the penalization term, following standard practice for volume-penalized flows
 ~\cite{kevlahan_computation_2001,schneider_numerical_2005-1,
@@ -384,30 +377,24 @@ streamwise and cross-stream components of Eq.~\eqref{eq:force}.
 
 \subsection{Gaussian Filter}
 
-The filtered DNS (fDNS) fields are obtained by applying an explicit Gaussian
-filter to the DNS solution~\cite{leonard_energy_1974,
-pope_turbulent_2000}. The DNS and LES grid spacings are
+The filtered DNS (fDNS) fields are obtained by Gaussian filtering the DNS
+solution~\cite{leonard_energy_1974,pope_turbulent_2000}. The DNS and LES grid
+spacings are
 \begin{equation}
 \label{eq:grid_spacing}
 \begin{aligned}
 \Delta_{\rm DNS}&=\frac{\Ldom}{N_{\rm DNS}},
-&
-N_{\rm DNS}&=2048,\\
+& N_{\rm DNS}&=2048,\\
 \Delta_{\rm LES}&=\frac{\Ldom}{N_{\rm LES}},
-&
-N_{\rm LES}&=256.
+& N_{\rm LES}&=256.
 \end{aligned}
 \end{equation}
-Two Gaussian smoothing operations are applied in Fourier space. Their product
-is itself Gaussian, so the complete filter can be written
+The two Gaussian smoothing operations applied in Fourier space combine into
 \begin{equation}
 \label{eq:filter}
 \widehat{\filt q}(\mathbf k)
 =
-\exp\left(
--\frac{k^2\sigma_G^2}{6}
-\right)
-\widehat q(\mathbf k),
+\exp\left(-\frac{k^2\sigma_G^2}{6}\right)\widehat q(\mathbf k),
 \qquad
 \sigma_G^2=\sigma_1^2+\sigma_2^2,
 \end{equation}
@@ -418,11 +405,12 @@ with
 \sigma_2=\dles\,\Delta_{\rm LES}.
 \end{equation*}
 Equivalently, $\widehat G=\exp(-k^2\bar\Delta^2/24)$ with
-$\bar\Delta=2\sigma_G$. No sharp spectral cutoff is applied, instead, the Gaussian multiplier attenuates high-frequency content smoothly and, because it is translation invariant, commutes with spatial differentiation.
-Three LES filter widths were examined, with $\dles=1.5$ used in the
-production calculations. Figure~\ref{fig:transfer} shows the corresponding transfer functions. On the $256^2$ LES grid, the Nyquist Fourier-mode index is
-$k_c=N_{\rm LES}/2=128$; the transfer values at $k_c/2$ and $k_c$ are
-summarized in Table~\ref{tab:filters}.
+$\bar\Delta=2\sigma_G$. The Gaussian filter smoothly attenuates high
+frequencies without a sharp cutoff and, being translation invariant, commutes with spatial differentiation.
+Three LES filter widths were examined, with $\dles=1.5$ selected for the
+production calculations. Their transfer functions are shown in
+Fig.~\ref{fig:transfer}; values at $k_c/2$ and the LES-grid Nyquist index
+$k_c=N_{\rm LES}/2=128$ are reported in Table~\ref{tab:filters}.
 
 \begin{table}[!t]
 \centering
@@ -436,11 +424,10 @@ $\mathbf{2.3\times10^{-2}}$ \\
 mild & 1.0 & $0.65$ & $0.18$ \\
 \bottomrule
 \end{tabular}
-\caption{Gaussian filter widths. Here $k_c=128$ denotes the LES-grid Nyquist
-Fourier-mode index.}
+\caption{Gaussian filter widths and transfer values on the LES grid.}
 \label{tab:filters}
 \end{table}
-\begin{figure}[!t]
+\begin{figure}[!b]
 \centering
 \includegraphics[width=0.96\columnwidth]{filter_transfer.png}
 \caption{Gaussian transfer functions for the filter widths in
@@ -488,24 +475,22 @@ Where $\Pi$ is the ideal SGS closure defined as
 }_{\Pi_{\rm sp}} .
 \end{aligned}
 \end{equation}
-The three contributions arise from nonlinear advection, Brinkman
-penalization, and sponge forcing, respectively. In this study, we ignore
-$\Pi_{\rm sp}$ contribution since it is small relative to the first two contributions and retain
+The three terms represent contributions from nonlinear advection, Brinkman
+penalization, and sponge forcing, respectively. Since $\Pi_{\rm sp}$ is small
+relative to the first two, we retain
 \begin{equation}
 \label{eq:pi_model}
-\Pi\simeq\Pi_{\rm SGS}+\Pi_{\rm B}.
+\Pi\simeq\Pi_{\rm SGS}+\Pi_{\rm B},
 \end{equation}
-Both retained contributions are evaluated point-wise from the stored DNS fields.
-
-The Gaussian filter also acts on the binary obstacle indicator. As a result,
-the sharp transition from $\chi_{\rm obs}=0$ in the fluid to
-$\chi_{\rm obs}=1$ in the solid becomes a graded transition on the LES grid.
-For a locally flat interface, the filtered profile is
+with both contributions evaluated pointwise from the stored DNS fields.\\
+Filtering the binary obstacle indicator replaces the sharp fluid-solid
+interface with a graded transition on the LES grid. For a locally flat
+interface,
 \begin{equation}
 \label{eq:filtered_mask_boundary}
 \filt{\chi}_{\rm obs}(\mathbf x)
 \simeq
-\frac{1}{2}\,
+\frac{1}{2}
 \operatorname{erfc}\!\left(
 \frac{\sdf(\mathbf x)}{\sqrt{2}\,\sigma_G}
 \right),
@@ -514,19 +499,11 @@ For a locally flat interface, the filtered profile is
 \quad\text{at}\quad\sdf=0,
 \end{equation}
 with curvature corrections of order $O(\sigma_G\kappa)$. Thus,
-$\filt{\chi}_{\rm obs}$ is nonzero immediately outside the original
-interface, reaches approximately $0.5$ at the interface, and increases
-smoothly toward unity inside the obstacle. The extent of this graded region
-for the three training geometries is summarized in
-Table~\ref{tab:mask_transition}.
+$\filt{\chi}_{\rm obs}$ varies smoothly from the fluid into the solid, with
+the transition centered near the original interface. Its extent for the three
+training geometries is reported in Table~\ref{tab:mask_transition}.
 
-The coarse Brinkman term in Eq.~\eqref{eq:filtered} is evaluated using the
-graded field $\filt{\chi}_{\rm obs}$ rather than a threshold-ed binary
-mask. Filtering also produces nonzero fDNS vorticity within the interfacial
-band on the solid side. These values are retained to preserve consistency
-with Eqs.~\eqref{eq:filtered}--\eqref{eq:pi}.
-
-\begin{table}[!tb]
+\begin{table}[!t]
 \centering
 \begin{tabular}{lcc}
 \toprule
@@ -542,6 +519,12 @@ submarine & $882$ & $1.35\%$ \\
 \caption{Extent of the Gaussian-filtered obstacle transition on the LES grid.}
 \label{tab:mask_transition}
 \end{table}
+
+The coarse Brinkman term in Eq.~\eqref{eq:filtered} is evaluated using the
+graded field $\filt{\chi}_{\rm obs}$ rather than a threshold-ed binary
+mask. Filtering also produces nonzero fDNS vorticity within the interfacial
+band on the solid side. These values are retained to preserve consistency
+with Eqs.~\eqref{eq:filtered}--\eqref{eq:pi}.
 
 % =============================================================================
 \section{Non-Stationary Training Ensemble}
