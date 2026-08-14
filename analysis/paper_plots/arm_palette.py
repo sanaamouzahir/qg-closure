@@ -260,9 +260,22 @@ def texnum(x, thousands=False):
 # for one, and no caption produced from it may call it one: an ensemble
 # average reduces the variance of the estimate, a running mean only removes
 # the high-frequency content of the one trajectory we ran.  Every figure
-# that uses it must (a) draw the RAW trace behind the smoothed one, so the
-# variability that was removed is still on the canvas, and (b) say so in its
-# caption.  Both are enforced at the call sites, not here.
+# that uses it MUST say so in its caption -- that requirement is absolute
+# and is enforced at the call sites.
+#
+# THE FADED RAW TRACE IS NOW OFF (Sanaa 2026-08-14, verbatim: "i like th
+# esmoothened ones! keep just that without the noise").  Both consumers used
+# to draw the raw record behind the running mean at alpha 0.25; they now draw
+# the smoothed curve only.  `DRAW_RAW_BEHIND` below is the ONE switch --
+# flipping it to True restores the faded underlay on BOTH figures in a single
+# edit, and nothing else about either figure is conditioned on it.  What does
+# NOT become optional with it: the caption disclosure.  A smoothed curve with
+# no raw trace beside it is exactly the case where the caption is the reader's
+# only notice that the high-frequency content was removed.
+#
+DRAW_RAW_BEHIND = False
+RAW_ALPHA = 0.25          # used only when DRAW_RAW_BEHIND is True
+RAW_LW_SCALE = 0.55       # ditto
 #
 # WINDOW.  Given in the figure's own time units and converted to SAMPLES
 # from the series' OWN median sample spacing -- never a guessed sample

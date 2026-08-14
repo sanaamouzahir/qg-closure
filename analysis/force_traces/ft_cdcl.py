@@ -25,17 +25,22 @@ NORMALISATION, identical on every leg: C = 2F/(rho U(t)^2 D), rho = 1,
 D the CONVENTIONS 3 half-height diameter from the coarse chi_obs, and U(t)
 the INSTANTANEOUS inflow from the member's own inlet table.
 
-HOW THE TRACES ARE DRAWN (Sanaa 2026-08-13).  Each leg is drawn TWICE: the
-RAW record, faded and thin, and on top of it a CENTRED RUNNING MEAN over ONE
-SHEDDING PERIOD in the same colour at full weight.  Three points, and they
-are the whole justification:
+HOW THE TRACES ARE DRAWN (Sanaa 2026-08-13, amended 2026-08-14).  Each leg
+is ONE curve: a CENTRED RUNNING MEAN over ONE SHEDDING PERIOD.  The faded raw
+underlay that shipped on 08-13 is OFF -- Sanaa, verbatim, "i like th
+esmoothened ones! keep just that without the noise" -- and is recoverable by
+setting `arm_palette.DRAW_RAW_BEHIND = True`, the single switch both figure
+engines read.  Three points, and they are the whole justification:
 
   * This is a moving average of ONE realisation.  It is NOT an ensemble
     average, no ensemble was run, and no caption may present it as one: it
     removes the high-frequency content of the one trajectory we integrated
-    and it does not reduce the sampling error of anything.  The RAW trace
-    stays on the canvas precisely so that claim is checkable by eye, and
-    the figure's caption has to state the smoothing.
+    and it does not reduce the sampling error of anything.  With the raw
+    trace no longer on the canvas the CAPTION is the reader's only notice
+    that the curve is smoothed, so stating it there is now mandatory, not
+    a courtesy.
+  * The window is UNCHANGED by the underlay's removal -- one T_shed, and it
+    was never tuned against the raw curve's visibility.
   * The window is one T_shed converted to SAMPLES from each leg's OWN
     median spacing (`arm_palette.window_samples`), never a shared literal:
     the fine reference records at ~1e3 samples per period and the coarse
@@ -256,12 +261,14 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1, settle_pad=None, record=None):
         if record is not None:
             record[tok] = n
         for ax, y in ((ax_cd, Cd[m]), (ax_cl, Cl[m])):
-            # THE MEASUREMENT, kept on the canvas underneath (Sanaa
-            # 2026-08-13).  Same colour, same dash, thinner and faded: it is
+            # THE RAW MEASUREMENT underneath -- OFF since 2026-08-14, kept
+            # behind the one switch in `arm_palette` so it comes back in a
+            # single edit.  Same colour, same dash, thinner and faded: it is
             # the same leg, not a second one, so it takes no legend entry.
-            ax.plot(x, y, color=st['color'], ls=st['ls'],
-                    lw=0.55 * st['lw'], alpha=0.25, marker='none',
-                    zorder=1, solid_capstyle='round')
+            if P.DRAW_RAW_BEHIND:
+                ax.plot(x, y, color=st['color'], ls=st['ls'],
+                        lw=P.RAW_LW_SCALE * st['lw'], alpha=P.RAW_ALPHA,
+                        marker='none', zorder=1, solid_capstyle='round')
             # legend carries the READER-facing name (Sanaa 2026-08-12:
             # LES -> LES-NM, SMAG -> LES-SMAG, C_s=<run's own value>);
             # internal tokens stay the data keys.
@@ -389,9 +396,12 @@ def member_figure(member, stage, out, view='full'):
             n_drawn=int(d.sum()),
             samples_per_T_shed=float(
                 Ts / np.median(np.diff(t[m]))) if m.sum() > 2 else None,
-            drawn_as=('line (colour and dash only; never a marker): the raw '
-                      'record faded at alpha 0.25 with a centred running '
-                      'mean over one T_shed on top of it'),
+            drawn_as=('line (colour and dash only; never a marker): a '
+                      'centred running mean over one T_shed, and that '
+                      'curve alone' if not P.DRAW_RAW_BEHIND else
+                      'line (colour and dash only; never a marker): the raw '
+                      'record faded at alpha %g with a centred running '
+                      'mean over one T_shed on top of it' % P.RAW_ALPHA),
             smoothing_window_samples=int(smooth_n.get(tok, 1)),
             statistics_smoothed=False)
         rows[tok]['Cd_rms'] = rows[tok].get('Cd_rms_fluct')
@@ -437,7 +447,9 @@ def member_figure(member, stage, out, view='full'):
             'window_samples_per_leg': {k: int(v)
                                        for k, v in smooth_n.items()},
             'ends': 'partial window (no pad, no reflection)',
-            'raw_also_drawn': True, 'raw_alpha': 0.25,
+            'raw_also_drawn': bool(P.DRAW_RAW_BEHIND),
+            'raw_alpha': (P.RAW_ALPHA if P.DRAW_RAW_BEHIND else None),
+            'caption_must_state_the_smoothing': True,
             'applies_to': 'the drawn curves only -- every mean, rms, ratio '
                           'and jackknife standard error below is computed '
                           'from the RAW record on the statistics window'},
@@ -482,8 +494,10 @@ def panel_figure(members, stage, out, which='Cd', view='full'):
                 st.update(DNS_OVERRIDE)
             x = (t[m] - t0) / Ts
             n = _smooth_window(t[m], Ts)
-            b.plot(x, y, color=st['color'], ls=st['ls'],
-                   lw=0.55 * st['lw'], alpha=0.25, marker='none', zorder=1)
+            if P.DRAW_RAW_BEHIND:      # OFF since 2026-08-14; see _draw
+                b.plot(x, y, color=st['color'], ls=st['ls'],
+                       lw=P.RAW_LW_SCALE * st['lw'], alpha=P.RAW_ALPHA,
+                       marker='none', zorder=1)
             ln, = b.plot(x, P.running_mean(y, n), color=st['color'],
                          ls=st['ls'], lw=st['lw'], marker='none', zorder=3)
             handles.setdefault(tok, ln)

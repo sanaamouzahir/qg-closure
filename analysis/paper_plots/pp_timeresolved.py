@@ -892,17 +892,27 @@ def fig_C3a(case, outdir):
     column of the same producer, drawn by the same style source, no metric
     redefined (L009).
 
-    SMOOTHING (Sanaa 2026-08-13).  The primary line is a CENTRED RUNNING
-    MEAN of `corr` over ONE SHEDDING PERIOD, and the RAW series is drawn
-    behind it in the same colour, faded and thin.  Three things about that,
-    because the honest reading of the figure depends on all three:
+    SMOOTHING (Sanaa 2026-08-13, amended 2026-08-14).  Each curve is a
+    CENTRED RUNNING MEAN of `corr` over ONE SHEDDING PERIOD, and that curve
+    ALONE.  The faded raw underlay that shipped on 08-13 is off -- Sanaa,
+    verbatim, "i like th esmoothened ones! keep just that without the noise"
+    -- and comes back by setting `arm_palette.DRAW_RAW_BEHIND = True`, the
+    one switch this figure and `analysis/force_traces/ft_cdcl` both read.
+    Three things about the smoothing, because the honest reading of the
+    figure depends on all three:
 
       * It is a moving average of ONE realisation, not an ensemble average.
         No ensemble was run; nothing here reduces the sampling error of the
-        estimate.  The figure's caption has to say "smoothed with a centred
-        running mean over one shedding period; the raw traces are shown
-        faded" -- the raw curve on the canvas is what makes that statement
-        checkable.
+        estimate.  With the raw series off the canvas the CAPTION is the
+        only place the reader learns the curve was smoothed, so the caption
+        sentence below is mandatory:
+
+            "each curve is smoothed with a centred running mean over one
+             shedding period (a single-realisation moving average, not an
+             ensemble average)"
+
+        The window was NOT re-tuned when the raw trace was dropped -- it is
+        the same one shedding period, chosen on the physics.
       * The window is ONE `T_shed` in the axis' OWN units (the x axis is
         already `(t-t0)/T_shed`, so the window is 1.0 there) and is
         converted to samples from each arm's own median cadence -- the
@@ -932,10 +942,12 @@ def fig_C3a(case, outdir):
         n = S.window_samples(x, 1.0)          # 1.0 tau == one T_shed
         y = S.running_mean(g, n)
         st = S.style_for(a)
-        raw = dict(st)
-        raw.pop('label', None)
-        raw.update(alpha=0.25, lw=0.6 * float(st.get('lw', 1.5)), zorder=1)
-        ax.plot(x, g, **raw)                  # the measurement, kept visible
+        if S.DRAW_RAW_BEHIND:     # OFF since 2026-08-14; see the docstring
+            raw = dict(st)
+            raw.pop('label', None)
+            raw.update(alpha=S.RAW_ALPHA, lw=0.6 * float(st.get('lw', 1.5)),
+                       zorder=1)
+            ax.plot(x, g, **raw)              # the measurement, kept visible
         ax.plot(x, y, zorder=3, **st)         # the running mean, primary
         sm[a] = (x, y)
         win.append('%s %d samples' % (S.label_for(a), n))
@@ -947,8 +959,9 @@ def fig_C3a(case, outdir):
         g, _ = S.guard(p['corr'])
         x = _tau(case, p['t'])
         n = S.window_samples(x, 1.0)
-        ax.plot(x, g, color=S.PALETTE[w], ls=':', lw=0.7, alpha=0.25,
-                zorder=1)
+        if S.DRAW_RAW_BEHIND:     # OFF since 2026-08-14; see the docstring
+            ax.plot(x, g, color=S.PALETTE[w], ls=':', lw=0.7,
+                    alpha=S.RAW_ALPHA, zorder=1)
         ax.plot(x, S.running_mean(g, n), color=S.PALETTE[w], ls=':', lw=1.1,
                 label=S.label_for(w), zorder=3)
         win.append('%s %d samples' % (S.label_for(w), n))
@@ -992,14 +1005,14 @@ def fig_C3a(case, outdir):
              'predictability diagnostic and not a model-quality score. The '
              'measured 1/e-crossing rules and their legend entries have '
              'been removed at her request; only the 1/e LEVEL is drawn, as '
-             'a named reference line. SMOOTHING (Sanaa 2026-08-13): the '
-             'heavy line is a CENTRED RUNNING MEAN over one shedding '
-             'period, partial-window at the two ends (no pad, no '
-             'reflection), and the RAW series is drawn behind it in the '
-             'same colour at alpha 0.25. This is a moving average of a '
-             'SINGLE REALISATION and is not an ensemble average; no '
-             'ensemble was run and nothing here reduces the sampling error '
-             'of the estimate. Window in samples, per curve: '
+             'a named reference line. SMOOTHING (Sanaa 2026-08-13, raw '
+             'underlay dropped 2026-08-14): every drawn curve is a CENTRED '
+             'RUNNING MEAN over one shedding period, partial-window at the '
+             'two ends (no pad, no reflection), and it is the only curve '
+             'per arm -- the raw series is NOT drawn. This is a moving '
+             'average of a SINGLE REALISATION and is not an ensemble '
+             'average; no ensemble was run and nothing here reduces the '
+             'sampling error of the estimate. Window in samples, per curve: '
            + '; '.join(win) + '. Last-row values are RAW, labelled with '
              'their step and never called final (L016): '
            + '; '.join(ends) + '. ' + _JOIN_NOTE)
