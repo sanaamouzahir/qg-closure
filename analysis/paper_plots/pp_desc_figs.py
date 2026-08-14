@@ -235,7 +235,7 @@ def fig_train_val_split(record):
 
     # Build GridSpec: height ratios proportional to number of members
     gs_main = GridSpec(3, 1, height_ratios=[nrow['FPC'], nrow['FPCape'], nrow['FPSub']],
-                       hspace=0.3, left=0.18, right=0.88, top=0.92, bottom=0.08)
+                       hspace=0.3, left=0.18, right=0.98, top=0.99, bottom=0.08)
 
     rows_rec = {}
     all_axes = {}
@@ -376,14 +376,24 @@ def fig_train_val_split(record):
     # Figure-level labels
     fig.supylabel(r'$U(t)$', fontsize=7.5, x=0.005)
 
-    # Legend at top
+    # LEGEND INSIDE THE PLOT AREA (Sanaa 2026-08-14).  It used to sit above
+    # the whole figure, which cost a band of white the width of the canvas
+    # for two entries.  It now goes in the FIRST member's own axes, LOWER
+    # left.  That member is the constant-U trace: its ink is the single
+    # horizontal line at U = 2, so the band below it is empty across the
+    # WHOLE panel width and the box needs no width budget -- which the
+    # upper-left corner could not give it, the trace starting at only
+    # tau ~ 10 of 42 while a two-column legend is ~30% of the panel.
     from matplotlib.lines import Line2D
     handles = [Line2D([0], [0], color=TRAIN_C, lw=2.0, label='training'),
                Line2D([0], [0], color=VAL_C, lw=2.0, label='validation')]
-    fig.legend(handles, ['training', 'validation'],
-              loc='upper center', ncol=2, frameon=False,
-              bbox_to_anchor=(0.5, 0.98), handlelength=1.2,
-              handleheight=0.5, columnspacing=0.8, handletextpad=0.3)
+    ax_leg = all_axes[fams[0][0]][0]
+    ax_leg.legend(handles=handles, loc='lower left', ncol=2,
+                  fontsize=6.2, frameon=True, framealpha=0.92,
+                  facecolor='white', edgecolor='0.75',
+                  borderpad=0.25, borderaxespad=0.25,
+                  handlelength=1.2, handleheight=0.5,
+                  columnspacing=0.8, handletextpad=0.3)
 
     # Geometry silhouettes, one per block, vertically centred on the block.
     fig.canvas.draw()

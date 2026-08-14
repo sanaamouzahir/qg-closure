@@ -216,6 +216,82 @@ def _white_probe(png, fig, ax, box):
 
 
 # --------------------------------------------------------------------------- #
+# THE DRAWN WINDOW ON A FIELD PANEL -- measured, never picked by eye
+# --------------------------------------------------------------------------- #
+# SANAA 2026-08-14: "wherever you have a plot that has zeroes in a big region,
+# just plot the region with only the energetic part".  On an 8pi x 8pi field
+# panel that is a CROP, and the crop limits come from the field's own
+# enstrophy distribution rather than from looking at it.
+ENERGY_FRAC = 0.99        # of the enstrophy the box must contain
+CROP_PAD_D = 1.0          # margin outside it, in body diameters
+
+
+def _energetic_box(field, valid, coords, frac=ENERGY_FRAC, pad=0.0,
+                   keep_edges=()):
+    r"""The smallest box holding `frac` of a field's enstrophy, padded.
+
+    `field` is the drawn quantity, `valid` the population it is measured
+    on (zeros elsewhere -- an excluded pixel must not vote), `coords` the
+    (x, y) cell-centre coordinate vectors.  Along each axis the squared
+    field is summed over the other axis to give a marginal, and the box
+    edges are the (1-frac)/2 and 1-(1-frac)/2 quantiles of that marginal's
+    cumulative sum: the smallest CENTRED-in-mass interval carrying `frac`
+    of the total.  Enstrophy rather than |omega| because it is the
+    quadratic invariant the panel is showing, and because it falls off
+    fast enough that the quantile is insensitive to the exact `frac`
+    (measured on this figure's own fDNS frame: the x box moves 0.2 of 25
+    between frac 0.98 and 0.999).
+
+    `pad` widens the result symmetrically in the SAME units as `coords`.
+
+    `keep_edges` is the one non-statistical input and it exists for a
+    reason that is about MEANING, not about looks: a panel whose subject
+    is which pixels are EXCLUDED becomes a different figure if the crop
+    removes every excluded pixel.  Each entry is ('x'|'y', value, margin);
+    if that coordinate lies within `margin` of the padded box it is pulled
+    inside with `margin` to spare, so the boundary stays on the canvas.
+    An edge far from the energetic region is left out, so this can never
+    silently restore the whole domain.
+
+    Returns ((x0, x1), (y0, y1), record).
+    """
+    x, y = np.asarray(coords[0], float), np.asarray(coords[1], float)
+    w = np.where(valid, field, 0.0) ** 2
+
+    def _span(marg, c):
+        tot = float(marg.sum())
+        cum = np.cumsum(marg) / tot
+        q = 0.5 * (1.0 - frac)
+        return (float(c[int(np.searchsorted(cum, q))]),
+                float(c[int(np.searchsorted(cum, 1.0 - q))]))
+
+    bx = list(_span(w.sum(axis=0), x))
+    by = list(_span(w.sum(axis=1), y))
+    rec = dict(enstrophy_fraction=frac,
+               box_before_pad=[bx[0], bx[1], by[0], by[1]],
+               pad=float(pad), edges_kept=[])
+    bx = [bx[0] - pad, bx[1] + pad]
+    by = [by[0] - pad, by[1] + pad]
+    for axis, v, m in keep_edges:
+        b = bx if axis == 'x' else by
+        if b[0] - m <= v <= b[0]:
+            b[0] = v - m
+            rec['edges_kept'].append([axis, float(v), 'low'])
+        elif b[1] <= v <= b[1] + m:
+            b[1] = v + m
+            rec['edges_kept'].append([axis, float(v), 'high'])
+    lo_x, hi_x = float(x[0]), float(x[-1])
+    lo_y, hi_y = float(y[0]), float(y[-1])
+    bx = [max(bx[0], lo_x), min(bx[1], hi_x)]
+    by = [max(by[0], lo_y), min(by[1], hi_y)]
+    rec['window'] = [bx[0], bx[1], by[0], by[1]]
+    rec['fraction_of_domain_area'] = float(
+        (bx[1] - bx[0]) * (by[1] - by[0])
+        / ((hi_x - lo_x) * (hi_y - lo_y)))
+    return (bx[0], bx[1]), (by[0], by[1]), rec
+
+
+# --------------------------------------------------------------------------- #
 # 1. dns_fdns_smearing.png -- REDESIGN (de-emphasized smearing)
 # --------------------------------------------------------------------------- #
 def fig_smearing(record):
@@ -267,7 +343,35 @@ def fig_smearing(record):
     cmap_g = BWR0.copy()
     cmap_g.set_bad('0.80')                        # excluded = light gray
 
-    fig, axes = plt.subplots(1, 3, figsize=(7.05, 2.55))
+    # ---- THE DRAWN WINDOW (Sanaa 2026-08-14: crop away the empty region).
+    # Measured off the fDNS frame's own enstrophy on m_rig -- 99% of it,
+    # padded by one body diameter -- and the SAME window is then set on all
+    # three panels so they stay directly comparable, which is the whole
+    # point of drawing them in a row.  m_train's upstream edge is pulled
+    # back inside because panel (c) exists to show which pixels are
+    # EXCLUDED: a crop that removed every excluded pixel would turn it into
+    # a second copy of panel (b).  The far-field probe boxes below move
+    # with the window for the same reason -- they are read off the saved
+    # png, so a box outside the axes would gate nothing.
+    xlim, ylim, crop_rec = _energetic_box(
+        ws_c, m_rig, (xs, xs), pad=CROP_PAD_D * D,
+        keep_edges=(('x', x_edge, CROP_PAD_D * D),))
+    crop_rec['same_window_on_all_three_panels'] = True
+    # Panel boxes are aspect-equal, so the FIGURE HEIGHT is solved from the
+    # window's own aspect ratio -- otherwise the crop would buy nothing and
+    # simply letterbox three wide panels inside three square boxes, i.e.
+    # trade the empty margins inside the axes for empty margins outside
+    # them.  The panel width follows from the horizontal layout below
+    # (3 panels + 2 gaps of `wspace` panel-widths across left..right), the
+    # panel height from the aspect, and the two label bands are absolute
+    # inches so they do not scale with the crop.
+    ar = (ylim[1] - ylim[0]) / (xlim[1] - xlim[0])
+    FIG_W, LEFT, RIGHT, WSPACE = 7.05, 0.055, 0.905, 0.16
+    BOT_IN, TOP_IN = 0.40, 0.20          # xlabel band / title band
+    pw = (RIGHT - LEFT) * FIG_W / (3.0 + 2.0 * WSPACE)
+    fig_h = pw * ar + BOT_IN + TOP_IN
+    bot_f, top_f = BOT_IN / fig_h, 1.0 - TOP_IN / fig_h
+    fig, axes = plt.subplots(1, 3, figsize=(FIG_W, fig_h))
     gf = np.linspace(0, L, chi_f.shape[0])
     gc = (np.arange(Nx) + 0.5) * dx
 
@@ -283,14 +387,19 @@ def fig_smearing(record):
     # decimation is a measurement, not an estimate.
     for ax in axes:
         ax.set_aspect('equal')
-        ax.set_xlim(0, L)
-        ax.set_ylim(0, L)
-    fig.subplots_adjust(left=0.055, right=0.905, top=0.92, bottom=0.135,
-                        wspace=0.16)
+        ax.set_xlim(*xlim)
+        ax.set_ylim(*ylim)
+    fig.subplots_adjust(left=LEFT, right=RIGHT, top=top_f, bottom=bot_f,
+                        wspace=WSPACE)
     fig.canvas.draw()
     w_px = [_panel_px(fig, ax) for ax in axes]
-    dec_f, sig_f = _prefilter_sigma(chi_f.shape[0], w_px[0])
-    dec_c, sig_c = _prefilter_sigma(Nx, w_px[1])
+    # The decimation is cells DRAWN per device pixel, so it is measured on
+    # the cropped span, not on the full grid: cropping to 62% of the width
+    # draws 62% of the columns into the same box and the prefilter must
+    # follow, or it would over-smooth the panel it is protecting.
+    span = (xlim[1] - xlim[0]) / L
+    dec_f, sig_f = _prefilter_sigma(span * chi_f.shape[0], w_px[0])
+    dec_c, sig_c = _prefilter_sigma(span * Nx, w_px[1])
     aa_f = gaussian_filter(ws_f, sigma=sig_f) if sig_f > 0 else ws_f
     aa_c = gaussian_filter(ws_c, sigma=sig_c) if sig_c > 0 else ws_c
 
@@ -348,10 +457,17 @@ def fig_smearing(record):
     for ax in axes:
         ax.set_aspect('equal')
         ax.tick_params(length=2)
-    fig.subplots_adjust(left=0.055, right=0.905, top=0.92, bottom=0.135,
-                        wspace=0.16)
-    cax = fig.add_axes([0.918, 0.135, 0.016, 0.785])
+        ax.set_xlim(*xlim)
+        ax.set_ylim(*ylim)
+    fig.subplots_adjust(left=LEFT, right=RIGHT, top=top_f, bottom=bot_f,
+                        wspace=WSPACE)
+    cax = fig.add_axes([0.918, bot_f, 0.016, top_f - bot_f])
     cb = fig.colorbar(im, cax=cax)
+    # The crop shortened the bar, so matplotlib's automatic locator dropped
+    # the ENDPOINTS -- the two numbers that say what the saturation limit
+    # is.  Ticks are therefore set from VL itself rather than left to the
+    # locator, so they cannot go missing at any panel height.
+    cb.set_ticks([-VL, -0.5 * VL, 0.0, 0.5 * VL, VL])
     cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
     cb.ax.tick_params(labelsize=6)
     out = os.path.join(FIGS, 'dns_fdns_smearing.png')
@@ -362,8 +478,15 @@ def fig_smearing(record):
     # body interior to be exact white.  Boxes are free-stream rectangles
     # verified to carry no wake and, for panel (c), to lie 100% inside
     # m_train (so the grey excluded shading cannot enter the probe).
-    FAR_BOX = (1.0, 9.0, 2.0, 10.0)            # panels (a), (b)
-    FAR_BOX_TRAIN = (11.5, 22.0, 2.5, 6.0)     # panel (c), inside m_train
+    # MOVED WITH THE CROP (2026-08-14).  The old boxes sat at y = 2-10 and
+    # are no longer on the canvas, so they would have gated nothing.  The
+    # replacements are inside the drawn window, below the wake, and inside
+    # m_train so panel (c)'s grey cannot enter the probe.  Both are
+    # measured to be free stream on THIS figure's own frames: raw
+    # max|omega D/U| = 0.0014 (fDNS) and 0.0288 (DNS), against the 0.0474
+    # the 2026-08-12 pass measured in the box it used.
+    FAR_BOX = (14.0, 22.0, 9.0, 9.6)           # panels (a), (b)
+    FAR_BOX_TRAIN = FAR_BOX                    # already inside m_train
     BODY_BOX = (12.28, 12.86, 12.28, 12.86)    # inside the D=1.248 body
     png = plt.imread(out)
     png = (png[:, :, :3] * 255.0).round().astype(np.int16)
@@ -412,6 +535,16 @@ def fig_smearing(record):
             % (t_dns, t_fd, SMOOTH_SIGMA_CELLS, COLLAR_D, COLLAR_D,
                int(m_train.sum()), int(m_rig.sum()), D, U_fd, VL,
                sat_f, sat_c)),
+        drawn_window=dict(
+            rule=('Sanaa 2026-08-14, crop away the empty region. The '
+                  'smallest box containing %g of the stored fDNS frame\'s '
+                  'ENSTROPHY on m_rig, padded by %g body diameter, then '
+                  'expanded outward to keep m_train\'s upstream edge on '
+                  'the canvas (panel (c) is the excluded-pixel panel and '
+                  'would otherwise duplicate panel (b)). The SAME window '
+                  'is set on all three panels.'
+                  % (ENERGY_FRAC, CROP_PAD_D)),
+            **crop_rec),
         raster_antialias=aa_rec,
         display_only_antialias=(
             'L013 RECORD, DISPLAY-ONLY, this canvas only, never a pipeline '
