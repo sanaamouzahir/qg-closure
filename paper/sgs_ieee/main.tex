@@ -92,17 +92,13 @@
 
 \begin{document}
 
-\title{Sparse and Deep Gaussian Process Closure Modeling for Non-Stationary
-Two-Dimensional Vorticity Flows Past Idealized Obstacles}
+\title{\fontsize{14}{16.5}\selectfont Sparse and Deep Gaussian Process Closure
+Modeling for Non-Stationary Two-Dimensional Vorticity Flows Past Idealized
+Obstacles}
 
-\author{\IEEEauthorblockN{Sanaa Mouzahir\thanks{$^{*}$Equal contribution}\thanks{$^{\dagger}$Corresponding author: pierrel@mit.edu}}
-\IEEEauthorblockA{\textit{Department of Mechanical Engineering}\\
-\textit{Massachusetts Institute of Technology}\\
-Cambridge, MA, USA}
-\and
-\IEEEauthorblockA{\textit{Center for Computational Science and Engineering}\\
-\textit{Massachusetts Institute of Technology}\\
-Cambridge, MA, USA}
+\author{\IEEEauthorblockN{Sanaa Mouzahir$^{*}$, and P. F. J. Lermusiaux$^{\dagger}$\thanks{$^{*}$Equal contribution}\thanks{$^{\dagger}$Corresponding author: pierrel@mit.edu}}
+\IEEEauthorblockA{\textit{Department of Mechanical Engineering, Center for Computational Science and Engineering,}\\
+\textit{Massachusetts Institute of Technology, Cambridge, MA.}}
 }
 
 \maketitle
@@ -113,8 +109,7 @@ resolving the large scales while modeling fine-scale effects through a
 subgrid-scale (SGS) closure
 ~\cite{pope_turbulent_2000,kim_large_2024}. Its predictive accuracy therefore
 depends strongly on the SGS model and its representation of energy and
-enstrophy transfer~\cite{pope_turbulent_2000,leith_diffusion_1968}. This is
-particularly challenging in non-stationary flows, where the SGS forcing must
+enstrophy transfer~\cite{leith_diffusion_1968}. This is particularly challenging in non-stationary flows, where the SGS forcing must
 remain accurate and stable as separation and wake dynamics adjust to transient
 conditions. To address this challenge, we develop a data-driven SGS closure for two-dimensional incompressible flow past obstacles with time-dependent inlet velocity. The
 closure combines a compact convolutional neural network (CNN), trained on
@@ -123,7 +118,7 @@ dynamics, with a sparse variational Gaussian process that models the CNN
 residual and provides uncertainty estimates. Training spans stationary and
 non-stationary flows past bluff and streamlined bodies, and generalization is
 evaluated under shifts in obstacle geometry, Reynolds-number regime, and
-forcing modulation. We find that priori predictions remain strongly correlated with the
+forcing modulation. We find that a priori predictions remain strongly correlated with the
 reference SGS forcing, while a posteriori LES rollouts remain stable and
 recover resolved flow dynamics, integral quantities, and turbulent statistics
 across unseen configurations. After the LES and fDNS trajectories decorrelate,
@@ -132,7 +127,7 @@ fDNS reference.
 \end{abstract}
 
 \begin{IEEEkeywords}
-quasi-geostrophic turbulence, large-eddy simulation, subgrid-scale closure,
+obstacle-flow turbulence, large-eddy simulation, subgrid-scale closure,
 machine learning, Gaussian processes, pseudo-spectral method, volume
 penalization, generalization
 \end{IEEEkeywords}
@@ -145,16 +140,14 @@ Turbulent flows past obstacles involve boundary layers, separated shear layers,
 and wake structures spanning a wide range of spatial and temporal scales.
 Direct numerical simulation (DNS) resolves these dynamics without turbulence
 modeling, but its computational cost grows prohibitively with Reynolds number
-and ensemble size~\cite{pope_turbulent_2000,sirignano_deep_2023}.
+and ensemble size~\cite{sirignano_deep_2023}.
 Reynolds-averaged approaches reduce this cost by modeling turbulent stresses,
 but averaging can limit their ability to capture the unsteady separation and
 wake dynamics of strongly separated flows
 ~\cite{young_comparative_nodate,de_stefano_wavelet-based_2018}. Large-eddy
 simulation (LES) provides a compromise in which energetic
 large-scale motions are resolved and subgrid-scale effects are modeled through
-an SGS closure~\cite{pope_turbulent_2000,kim_large_2024}. Its predictive
-accuracy therefore depends critically on the fidelity of the SGS model.
-
+an SGS closure~\cite{kim_large_2024}. Its predictive accuracy therefore depends critically on the fidelity of the SGS model.
 Many established SGS closures use an eddy-viscosity formulation. In the static
 Smagorinsky model, the eddy viscosity is prescribed through a constant
 coefficient $C_s$, while the dynamic variant determines this coefficient from
@@ -167,7 +160,7 @@ models can exhibit weak pointwise correlation with reference SGS stresses and
 cannot represent local backscatter when constrained to remain dissipative
 ~\cite{clark_evaluation_1979,zang_dynamic_mixed_1993}, while dynamic
 formulations often require averaging or clipping for stable a posteriori LES
-~\cite{ghosal_dynamic_1995,kim_large_2024}. These limitations are especially
+~\cite{ghosal_dynamic_1995}. These limitations are especially
 relevant near solid bodies, where separation, shear layers, and wake dynamics
 are strongly inhomogeneous.
 At the same time, advances in machine learning and the growing availability of high-fidelity
@@ -178,11 +171,10 @@ turbulence~\cite{beck_deep_2019,zhou_subgrid-scale_2019}, decaying and forced
 two-dimensional turbulence
 ~\cite{maulik_subgrid_2019,guan_stable_2022,pawar_frame_2023,
 srinivasan_turbulence_2024}, turbulent channel flow
-~\cite{park_toward_2021,stoffer_development_2021}, and quasi-geostrophic and
+~\cite{park_toward_2021,stoffer_development_2021},and quasi-geostrophic and
 ocean flows~\cite{bolton_applications_2019,frezat_posteriori_2022,
 ross_benchmarking_2023}. These studies show that unresolved fine-scale
-contributions can be learned from fDNS fields and deployed successfully in
-a posteriori deployment.
+contributions can be learned from fDNS fields and deployed successfully a posteriori.
 Applications to flows past solid obstacles have received comparatively less
 attention. Neural SGS models have been developed for a circular cylinder
 ~\cite{kim_large_2024}, a backward-facing step~\cite{park_large_2025}, and
@@ -192,10 +184,9 @@ approaches have been proposed to improve transfer across geometries
 beyond the training configurations. Kim et al.~\cite{kim_large_2024}, for
 example, train on fDNS at $\Rey_D=3900$ and obtain accurate a posteriori
 statistics at $\Rey_D=5000$ and $10{,}000$. Sirignano and MacArt
-~\cite{sirignano_deep_2023} similarly demonstrate generalization to unseen
-Reynolds numbers and bluff-body geometries.
+~\cite{sirignano_deep_2023} similarly demonstrate generalization to unseen Reynolds numbers and bluff-body geometries.
 
-However, these existing obstacle-flow studies have primarily considered stationary flows. Here, the inlet velocity, and therefore the Reynolds number, evolves continuously in time. The forcing ensemble includes periodic modulation, acceleration, and stochastic variability,
+However, these existing obstacle-flow studies have primarily considered stationary flows. In this study, the inlet velocity, and therefore the Reynolds number evolves continuously in time. The forcing ensemble includes periodic modulation, acceleration, and stochastic variability,
 representing forms of non-stationarity encountered in accelerated bluff-body
 flows, tidally modulated currents past topography, and stochastic models of
 turbulent velocity fluctuations
@@ -207,8 +198,7 @@ A further challenge arises from spatial filtering in the presence of an
 immersed solid boundary. In obstacle-free flows, the reference SGS contribution
 is seamlessly obtained from the filtered  governing equations. In an obstacle flow, the filter also acts on the boundary treatment, introducing
 additional contributions that must be represented consistently in the LES
-formulation. To address this, Kim et al.~\cite{kim_large_2024} use a one-sided box filter near
-the cylinder and exclude points inside the body from training. Sirignano and
+formulation. To address this, Kim et al.~\cite{kim_large_2024} use a one-sided box filter near the cylinder and exclude points inside the body from training. Sirignano and
 MacArt~\cite{sirignano_deep_2023} instead retain the boundary and
 filter-commutation contributions and account for their combined effect by
 back-propagating through the coarse solver. Here, the obstacle is represented
@@ -216,7 +206,7 @@ with a Brinkman volume penalization and the DNS fields are filtered using a
 translation-invariant Gaussian convolution. This allows the advective SGS and
 filter-obstacle interactions contributions to be evaluated separately and point-wise from
 DNS data, yielding an explicit closure target for supervised learning.
-We model with a compact convolutional neural network (CNN) that
+This closure is modeled with a compact convolutional neural network (CNN) that
 takes filtered flow fields as inputs and is conditioned on the instantaneous
 Reynolds number and its temporal evolution. A sparse variational Gaussian
 process models the CNN residual and provides uncertainty estimates. The
@@ -229,7 +219,7 @@ boffetta_chaos_2017}.
 
 
 % =============================================================================
-\section{Quasi-Geostrophic Turbulence and Simulations}
+\section{Two dimensional turbulent vorticity flows}
 \label{sec:governing}
 % =============================================================================
 
@@ -237,7 +227,6 @@ We consider the two-dimensional incompressible Navier-Stokes equations in vortic
 velocity $U(t)$.
 
 \subsection{Quasi-Geostrophic Dynamics}
-
 Let $\omega$ denote vorticity, $\psi$ the stream-function, and
 $\mathbf u=(u,v)$ the total velocity :
 \begin{equation}
