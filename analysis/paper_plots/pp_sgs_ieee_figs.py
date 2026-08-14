@@ -11,7 +11,19 @@ Produces, per Sanaa's 2026-08-12 revision orders:
      DISPLAY-ONLY.  It exists on this canvas and nowhere else; it must
      never enter any quantitative pipeline, and figure_record.json records
      that in terms.
-  2. mask_sdf_channels.png   sponge overlay extended to the DOMAIN TOP on
+  1b. reference_lengths.png  NEW OWNER 2026-08-14 (Sanaa): the filtered-
+     mask row of mask_sdf_channels split off as its own figure and
+     REPLACING the four-silhouette reference_lengths.png that
+     pp_desc_figs_old.fig_reference_lengths used to build (retired -- one
+     owner per figure, L009).  Same three panels, same sponge overlay and
+     legend, same geometry dimensions; the length entering
+     Re(t) = U(t) ell_ref / nu is now the dominant dimension in each panel
+     and carries the paper's symbol -- D (circular island, and the square
+     prism that shares it), h_c (coastal cape), L (DARPA SUBOFF hull).
+  2. mask_sdf_channels.png   the SIGNED-DISTANCE row alone since
+     2026-08-14 (see 1b).  Historic note, still in force for the sponge
+     overlay that now lives on reference_lengths.png: sponge extended to
+     the DOMAIN TOP on
      the y-seam band (Sanaa: the submarine panel stopped short).  The
      chi_sponge > 1e-2 support understates the configured zone because the
      solver's seam profile tapers back to zero AT the edge (the same
@@ -627,135 +639,201 @@ def _sponge_legend(ax):
               borderaxespad=0.0).set_zorder(7)
 
 
-def fig_mask_sdf(record):
+COLS = [('FPC-const', 'FPC'), ('FPCape-const', 'cape'),
+        ('FPSub-sail_3900', 'submarine')]
+D_EXPECT = {'FPC-const': 1.2484088, 'FPCape-const': 2.6471162,
+            'FPSub-sail_3900': 3.9197387}
+
+# --- reference-length emphasis (Sanaa 2026-08-14) ----------------------
+# The chi-bar row is now its OWN figure (reference_lengths.png, Fig. 2) and
+# its job is to show WHICH dimension enters Re(t) = U(t) ell_ref / nu for
+# each geometry.  That dimension is drawn with a heavier arrow and a larger
+# label than every other dimension on the canvas, and it is labelled with
+# the PAPER's symbol: D (circular island, and the square prism that shares
+# it), h_c (coastal cape), L (DARPA SUBOFF hull).  Values are the paper's
+# Table I values, each re-measured here off the member's own stored
+# chi_obs and gated below.
+REF_LW = 1.5
+REF_FS = 8.0
+REF_LEN = {'FPC-const': (r'$D = 1.26$', 1.2566370614359172),
+           'FPCape-const': (r'$h_c = 4.03$', 4.03),
+           'FPSub-sail_3900': (r'$L = 10.60$', 10.60)}
+# Zoom callout for the island: D = 1.26 is 5% of the 8pi domain width, so
+# at print size the bare dimension arrow is ~1 mm long.  The inset shows
+# the same chi_obs at 8.4x, and the D arrow is drawn INSIDE it.
+FPC_INSET_BOX = (15.9, 15.1, 8.0, 8.0)      # data coords, parent panel
+FPC_ZOOM_HALF = 1.75                        # half-width of the zoom window
+
+
+def _geom_fields(PZ, mem):
+    """chi_obs, chi_sponge and the clipped sdf for one member, with the
+    drawn y-window.  ONE loader for both figures (L009)."""
+    chi = _sq(PZ[mem + '_chi_obs'])
+    csp = _sq(PZ[mem + '_chi_sponge'])
+    Nc = chi.shape[0]
+    dxg = L / Nc
+    inside = chi > 0.5
+    d_out = distance_transform_edt(~inside, sampling=(dxg, dxg))
+    d_in = distance_transform_edt(inside, sampling=(dxg, dxg))
+    sdf = np.where(inside, -d_in, d_out)
+    D = 2.0 * np.sqrt(inside.sum() * dxg * dxg / np.pi)
+    assert abs(D - D_EXPECT[mem]) < 1e-3 * D_EXPECT[mem], (mem, D)
+    clipD = 2.0 * D
+    row0, row1 = (2, 251) if 'Cape' in mem else (0, Nc)
+    yy, xx = np.mgrid[0:Nc, 0:Nc]
+    return dict(chi=chi, csp=csp, Nc=Nc, dxg=dxg, D=D, inside=inside,
+                sdf_s=np.clip(sdf, -clipD, clipD) / clipD,
+                ysl=slice(row0, row1),
+                ext=[0, L, row0 * L / Nc, row1 * L / Nc],
+                bbox=[xx[inside].min() * dxg, (xx[inside].max() + 1) * dxg,
+                      yy[inside].min() * dxg, (yy[inside].max() + 1) * dxg])
+
+
+def _ref_len_gate(mem, F):
+    """The drawn reference length, checked against the member's own mask.
+
+    Reportable, not trusted: the number printed next to the heavy arrow
+    must be the bounding dimension the stored chi_obs actually has -- the
+    island's diameter, the cape's height, the hull's length -- to within
+    one coarse cell (dxg = 0.098).  A geometry swapped between panels, or
+    a Table I value that drifted from the mask, fails here.
+    """
+    bx0, bx1, by0, by1 = F['bbox']
+    got = {'FPC-const': bx1 - bx0, 'FPCape-const': by1 - by0,
+           'FPSub-sail_3900': bx1 - bx0}[mem]
+    want = REF_LEN[mem][1]
+    assert abs(got - want) <= 1.05 * F['dxg'], (mem, got, want)
+    return dict(symbol=REF_LEN[mem][0], value=want, measured=got,
+                dev_cells=round(abs(got - want) / F['dxg'], 2))
+
+
+def _chi_panel(ax, mem, F, MAN, y_sp, x_sp):
+    """The filtered-mask panel: chi_obs, sponge overlay, inlet column, the
+    member's geometry dimensions, and its REFERENCE LENGTH in heavy."""
+    g = (np.arange(F['Nc']) + 0.5) * F['dxg']
+    im = ax.imshow(F['chi'][F['ysl']], origin='lower', extent=F['ext'],
+                   cmap='gray_r', vmin=0, vmax=1, interpolation=INTERP)
+    ax.contour(g, g, F['chi'], levels=[0.5], colors='k', linewidths=0.6)
+    ax.set_aspect('equal')
+    ax.set_xticks([])
+    ax.set_yticks([])
+    sp_rec = _sponge_overlay(ax, F['csp'], F['ext'], F['ysl'], F['Nc'],
+                             F['dxg'])
+    bx0, bx1, by0, by1 = F['bbox']
+    ann = dict(sponge_top_y_measured=y_sp, sponge_right_x_measured=x_sp,
+               chi_bbox=[bx0, bx1, by0, by1],
+               reference_length=_ref_len_gate(mem, F))
+    sym = REF_LEN[mem][0]
+    if mem == 'FPC-const':
+        xc, yc = float(MAN['physics']['x_c']), float(MAN['physics']['y_c'])
+        Dm = float(MAN['physics']['D'])
+        _inlet(ax, yc - 3.2, yc + 3.2)
+        _dim(ax, (0, yc - 3.6), (xc, yc - 3.6),
+             r'$x_c{=}L_x/2$', off=(0, -1.1))
+        _dim(ax, (xc + 3.6, 0), (xc + 3.6, yc),
+             r'$y_c{=}L_y/2$', off=(1.05, -2.2), va='center')
+        _dim(ax, (0, 1.3), (L, 1.3), r'$L_x{=}L_y{=}8\pi$',
+             off=(-3.4, 1.15))
+        # zoom callout: the island at 8.4x, with D across it
+        axz = ax.inset_axes(list(FPC_INSET_BOX), transform=ax.transData)
+        axz.imshow(F['chi'], origin='lower', extent=[0, L, 0, L],
+                   cmap='gray_r', vmin=0, vmax=1, interpolation=INTERP)
+        axz.contour(g, g, F['chi'], levels=[0.5], colors='k',
+                    linewidths=0.6)
+        axz.set_xlim(xc - FPC_ZOOM_HALF, xc + FPC_ZOOM_HALF)
+        axz.set_ylim(yc - FPC_ZOOM_HALF, yc + FPC_ZOOM_HALF)
+        axz.set_aspect('equal')
+        axz.set_xticks([])
+        axz.set_yticks([])
+        for s in axz.spines.values():
+            s.set_linewidth(0.6)
+            s.set_color('0.35')
+        ax.indicate_inset_zoom(axz, edgecolor='0.35', linewidth=0.6,
+                               alpha=1.0)
+        _dim(axz, (xc - 0.5 * Dm, yc + 0.95), (xc + 0.5 * Dm, yc + 0.95),
+             sym, off=(0, 0.32), fs=REF_FS, lw=REF_LW)
+        ann.update(D=Dm, x_c=xc, y_c=yc,
+                   x_strip_frac=float(MAN['sponge']['x_strip_frac'][0]),
+                   y_strip_frac=float(MAN['sponge']['y_strip_frac'][0]),
+                   zoom_factor=round(L / (2 * FPC_ZOOM_HALF), 1),
+                   source='DATASET_MANIFEST physics + sponge blocks')
+    elif mem == 'FPCape-const':
+        xc_f = 0.2
+        _inlet(ax, 9.0, 15.0)
+        _dim(ax, (0, 7.7), (xc_f * L, 7.7), r'$x_c{=}0.2\,L_x$',
+             off=(1.1, 1.15))
+        # the cape's HEIGHT is its reference length: heavy arrow from the
+        # coast (y = 0) to the crest, with a leader from the crest itself
+        x_h = bx1 + 1.15
+        ax.plot([0.5 * (bx0 + bx1), x_h], [by1, by1], color=ARROW_C,
+                lw=0.6, ls=':', zorder=5)
+        _dim(ax, (x_h, 0.0), (x_h, by1), sym, off=(0.75, 0.35),
+             fs=REF_FS, lw=REF_LW, ha='left')
+        _dim(ax, (bx0, 5.0), (bx1, 5.0),
+             r'$%.2f$' % (bx1 - bx0), off=(0, 1.05), ls=':')
+        _dim(ax, (13.4, y_sp), (13.4, F['ext'][3]), '', ls=':')
+        ann.update(x_c=xc_f * L, l_x=1.0, base_width_measured=bx1 - bx0,
+                   source='DNS_FR_params mask block + measured chi>0.5 bbox')
+    else:
+        _inlet(ax, 7.6, 10.8, x0=0.4, dx_a=1.1, n=5)
+        _dim(ax, (bx0, 10.4), (bx1, 10.4), sym, off=(0, -1.35),
+             fs=REF_FS, lw=REF_LW)
+        _dim(ax, (14.6, 0), (14.6, 0.5 * L), r'$y_c{=}L_y/2$',
+             off=(2.6, -2.6))
+        _dim(ax, (0, 15.1), (bx0, 15.1),
+             r'$x_{nose}{=}0.1\,L_x$', off=(3.3, 1.0), ls=':')
+        _dim(ax, (17.6, y_sp), (17.6, L), '', ls=':')
+        ann.update(x_nose=0.1 * L, y_c=0.5 * L,
+                   hull_len_measured=bx1 - bx0,
+                   hull_height_config=1.2566,
+                   source='DNS_FR_params mask block + measured chi>0.5 bbox')
+    return im, ann, sp_rec
+
+
+def _sponge_measured(F):
+    """The two MEASURED chi_sponge > 1e-2 crossings.  They keep their two
+    drawing jobs -- the overlay, and where the dotted sponge-depth markers
+    on cape and hull start -- and never get printed as band edges."""
+    csp, Nc, dxg = F['csp'], F['Nc'], F['dxg']
+    y_sp = float(np.where((csp > 1e-2).mean(1) > 0.9)[0].min()) * dxg
+    right = np.where((csp > 1e-2).mean(0) > 0.9)[0]
+    return y_sp, float(right[right > Nc // 2].min()) * dxg
+
+
+def fig_reference_lengths(record):
+    """reference_lengths.png -- Fig. 2.
+
+    SANAA 2026-08-14: the chi-bar row of mask_sdf_channels becomes its own
+    figure and REPLACES the four-silhouette reference_lengths.png (built
+    until now by pp_desc_figs_old.fig_reference_lengths, retired here --
+    one owner per figure, L009).  Same three panels, same sponge overlay,
+    same geometry dimensions; what changes is that the length entering
+    Re(t) is now the visually dominant dimension in each panel and carries
+    the paper's own symbol.
+    """
     PZ = np.load(PULL)
     MAN = json.load(open(PULL_SIDE))['FPC-const_manifest']
-    cols = [('FPC-const', 'FPC'), ('FPCape-const', 'cape'),
-            ('FPSub-sail_3900', 'submarine')]
-    D_expect = {'FPC-const': 1.2484088, 'FPCape-const': 2.6471162,
-                'FPSub-sail_3900': 3.9197387}
-    fig, axes = plt.subplots(2, 3, figsize=(7.0, 4.55))
-    ims = [None, None]
-    Ds, ann_rec, sponge_rec = {}, {}, {}
-    for j, (mem, token) in enumerate(cols):
-        chi = _sq(PZ[mem + '_chi_obs'])
-        csp = _sq(PZ[mem + '_chi_sponge'])
-        Nc = chi.shape[0]
-        dxg = L / Nc
-        inside = chi > 0.5
-        d_out = distance_transform_edt(~inside, sampling=(dxg, dxg))
-        d_in = distance_transform_edt(inside, sampling=(dxg, dxg))
-        sdf = np.where(inside, -d_in, d_out)
-        D = 2.0 * np.sqrt(inside.sum() * dxg * dxg / np.pi)
-        assert abs(D - D_expect[mem]) < 1e-3 * D_expect[mem], (mem, D)
-        Ds[mem] = D
-        clipD = 2.0 * D
-        sdf_s = np.clip(sdf, -clipD, clipD) / clipD
-
-        row0, row1 = (2, 251) if 'Cape' in mem else (0, Nc)
-        ysl = slice(row0, row1)
-        ext = [0, L, row0 * L / Nc, row1 * L / Nc]
-        g = (np.arange(Nc) + 0.5) * dxg
-        ims[0] = axes[0, j].imshow(chi[ysl], origin='lower', extent=ext,
-                                   cmap='gray_r', vmin=0, vmax=1,
-                                   interpolation=INTERP)
-        axes[0, j].contour(g, g, chi, levels=[0.5], colors='k',
-                           linewidths=0.6)
-        ims[1] = axes[1, j].imshow(sdf_s[ysl], origin='lower', extent=ext,
-                                   cmap=SEISMIC0, vmin=-1, vmax=1,
-                                   interpolation=INTERP)
-        axes[0, j].set_title(token, pad=3)
-        for i in range(2):
-            axes[i, j].set_aspect('equal')
-            axes[i, j].set_xticks([])
-            axes[i, j].set_yticks([])
-
-        ax = axes[0, j]
-        sponge_rec[mem] = _sponge_overlay(ax, csp, ext, ysl, Nc, dxg)
-        yy, xx = np.mgrid[0:Nc, 0:Nc]
-        ob = chi > 0.5
-        bx0, bx1 = xx[ob].min() * dxg, (xx[ob].max() + 1) * dxg
-        by0, by1 = yy[ob].min() * dxg, (yy[ob].max() + 1) * dxg
-        rowfrac = (csp > 1e-2).mean(1)
-        y_sp = float(np.where(rowfrac > 0.9)[0].min()) * dxg
-        colfrac = (csp > 1e-2).mean(0)
-        right = np.where(colfrac > 0.9)[0]
-        x_sp = float(right[right > Nc // 2].min()) * dxg
-        # y_sp / x_sp are the MEASURED 1e-2 crossings.  They keep their
-        # drawing jobs -- the overlay, and where the dotted sponge-depth
-        # markers on cape and hull start -- and lose the one they should
-        # never have had: being printed as if they were the band edges.
-        bands = _sponge_bands(mem, csp,
-                              MAN if mem == 'FPC-const' else None)
-        ann = dict(sponge_bands_configured=bands,
-                   sponge_top_y_measured=y_sp, sponge_right_x_measured=x_sp,
-                   chi_bbox=[bx0, bx1, by0, by1])
-        if mem == 'FPC-const':
-            xc, yc = float(MAN['physics']['x_c']), float(MAN['physics']['y_c'])
-            Dm = float(MAN['physics']['D'])
-            sxf0 = float(MAN['sponge']['x_strip_frac'][0])
-            syf0 = float(MAN['sponge']['y_strip_frac'][0])
-            _inlet(ax, yc - 3.2, yc + 3.2)
-            _dim(ax, (xc - 0.5 * Dm, yc + 1.35), (xc + 0.5 * Dm, yc + 1.35),
-                 '', lw=0.8)
-            ax.text(xc + 1.15, yc + 1.35, r'$D{=}1.257$', fontsize=5.6,
-                    ha='left', va='center')
-            _dim(ax, (0, yc - 3.6), (xc, yc - 3.6),
-                 r'$x_c{=}L_x/2$', off=(0, -1.1))
-            _dim(ax, (xc + 3.6, 0), (xc + 3.6, yc),
-                 r'$y_c{=}L_y/2$', off=(1.05, -2.2), va='center')
-            _dim(ax, (0, 1.3), (L, 1.3), r'$L_x{=}L_y{=}8\pi$',
-                 off=(-3.4, 1.15))
-            ann.update(D=Dm, x_c=xc, y_c=yc, x_strip_frac=sxf0,
-                       y_strip_frac=syf0, source='DATASET_MANIFEST '
-                       'physics + sponge blocks')
-        elif mem == 'FPCape-const':
-            xc_f = 0.2
-            _inlet(ax, 9.0, 15.0)
-            _dim(ax, (0, 7.7), (xc_f * L, 7.7), r'$x_c{=}0.2\,L_x$',
-                 off=(1.1, 1.15))
-            _dim(ax, (7.6, 0), (7.6, 4.0), r'$\ell_y{=}4.0$',
-                 off=(1.75, 0.4))
-            _dim(ax, (bx0, 5.0), (bx1, 5.0),
-                 r'$%.2f$' % (bx1 - bx0), off=(0, 1.05), ls=':')
-            _dim(ax, (13.4, y_sp), (13.4, ext[3]), '', ls=':')
-            ann.update(x_c=xc_f * L, l_y=4.0, l_x=1.0,
-                       base_width_measured=bx1 - bx0,
-                       source='DNS_FR_params mask block + measured chi>0.5 '
-                       'bbox')
-        else:
-            _inlet(ax, 7.6, 10.8, x0=0.4, dx_a=1.1, n=5)
-            _dim(ax, (bx0, 10.6), (bx1, 10.6),
-                 r'$\ell_{hull}{=}%.1f$' % (bx1 - bx0), off=(0, -1.15),
-                 ls=':')
-            _dim(ax, (14.6, 0), (14.6, 0.5 * L), r'$y_c{=}L_y/2$',
-                 off=(2.6, -2.6))
-            _dim(ax, (0, 15.1), (bx0, 15.1),
-                 r'$x_{nose}{=}0.1\,L_x$', off=(3.3, 1.0), ls=':')
-            _dim(ax, (17.6, y_sp), (17.6, L), '', ls=':')
-            ann.update(x_nose=0.1 * L, y_c=0.5 * L,
-                       hull_len_measured=bx1 - bx0,
-                       hull_height_config=1.2566,
-                       source='DNS_FR_params mask block + measured chi>0.5 '
-                       'bbox')
-        ann_rec[mem] = ann
-    axes[0, 0].set_ylabel(r'$\bar\chi$', fontsize=9)
-    axes[1, 0].set_ylabel(r'$\mathrm{sdf}$', fontsize=9)
-    fig.subplots_adjust(left=0.045, right=0.885, top=0.95, bottom=0.03,
-                        hspace=0.08, wspace=0.06)
-    _sponge_legend(axes[0, 0])
-    cax0 = fig.add_axes([0.90, 0.535, 0.016, 0.40])
-    cb0 = fig.colorbar(ims[0], cax=cax0)
-    cb0.ax.tick_params(labelsize=6.5)
-    cax1 = fig.add_axes([0.90, 0.045, 0.016, 0.40])
-    cb1 = fig.colorbar(ims[1], cax=cax1)
-    cb1.ax.tick_params(labelsize=6.5)
-    out = os.path.join(FIGS, 'mask_sdf_channels.png')
+    fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.45))
+    ann_rec, sponge_rec, im = {}, {}, None
+    for j, (mem, token) in enumerate(COLS):
+        F = _geom_fields(PZ, mem)
+        y_sp, x_sp = _sponge_measured(F)
+        im, ann, sp = _chi_panel(axes[j], mem, F, MAN, y_sp, x_sp)
+        ann['sponge_bands_configured'] = _sponge_bands(
+            mem, F['csp'], MAN if mem == 'FPC-const' else None)
+        axes[j].set_title(token, pad=3)
+        ann_rec[mem], sponge_rec[mem] = ann, sp
+    axes[0].set_ylabel(r'$\bar\chi$', fontsize=9)
+    fig.subplots_adjust(left=0.045, right=0.885, top=0.90, bottom=0.02,
+                        wspace=0.06)
+    _sponge_legend(axes[0])
+    cax = fig.add_axes([0.90, 0.10, 0.016, 0.78])
+    fig.colorbar(im, cax=cax).ax.tick_params(labelsize=6.5)
+    out = os.path.join(FIGS, 'reference_lengths.png')
     fig.savefig(out, bbox_inches='tight')
     plt.close(fig)
-    prev = record.get('mask_sdf_channels.png', {})
-    record['mask_sdf_channels.png'] = dict(
-        inputs=[PULL, os.path.join(REPO, 'ml_closure', 'dataset_piff.py')],
+    record['reference_lengths.png'] = dict(
+        inputs=[PULL, PULL_SIDE],
         annotations=ann_rec,
         sponge_overlay=dict(
             rule=('measured chi_sponge>1e-2 support, EXTENDED to the '
@@ -768,9 +846,80 @@ def fig_mask_sdf(record):
                               'the solver profile tapers to zero AT the '
                               'edge, which is why the 1e-2 support stopped '
                               'short), read 2026-08-12'),
+            legend=('ONE frameless swatch + the word "sponge", inside the '
+                    'FPC panel at its upper left and on that panel only'),
             per_member=sponge_rec),
+        computed=(
+            '2026-08-14 (Sanaa): REPLACES the four-silhouette figure. This '
+            'is the chi-bar (filtered mask) row of mask_sdf_channels.png, '
+            'split off as its own figure, with the REFERENCE LENGTH of '
+            'each geometry drawn as the dominant dimension and labelled '
+            'with the paper symbol: D = 1.26 (circular island; the square '
+            'prism shares it), h_c = 4.03 (coastal cape), L = 10.60 (DARPA '
+            'SUBOFF hull). Heavy arrow lw %.1f / label %.1f pt against lw '
+            '%.1f / 5.6 pt for every other dimension. The island is 5%% of '
+            'the domain width, so its D is drawn inside a %.1fx zoom '
+            'callout (indicate_inset_zoom) of its own chi_obs. Sponge '
+            'overlay, sponge legend, inlet columns and the x_c / y_c / '
+            'L_x=L_y / x_nose / base-width dimensions are unchanged. Every '
+            'printed reference length is GATED against the member\'s own '
+            'chi_obs bounding box to within one coarse cell '
+            '(_ref_len_gate); measured deviations: %s.'
+            % (REF_LW, REF_FS, 0.9, L / (2 * FPC_ZOOM_HALF),
+               ', '.join('%s %.2f cells' % (m, ann_rec[m]['reference_length']
+                                            ['dev_cells']) for m, _ in COLS))),
+        supersedes=('reference_lengths.png as built by '
+                    'pp_desc_figs_old.fig_reference_lengths (four cropped '
+                    'silhouettes: circle D, square D, cape h_c, hull L)'))
+    print('[2a] reference_lengths.png')
+
+
+def fig_mask_sdf(record):
+    """mask_sdf_channels.png -- Fig. 7, now the sdf row ALONE.
+
+    SANAA 2026-08-14: the filtered-mask row of this figure moved out to
+    reference_lengths.png (Fig. 2).  The signed-distance row is unchanged
+    -- same three members, same clipped-and-scaled sdf, same 257-level
+    seismic LUT (an sdf is not a flow field) -- and now carries the column
+    titles the mask row used to hold.
+    """
+    PZ = np.load(PULL)
+    MAN = json.load(open(PULL_SIDE))['FPC-const_manifest']
+    fig, axes = plt.subplots(1, 3, figsize=(7.0, 2.45))
+    ann_rec, im = {}, None
+    for j, (mem, token) in enumerate(COLS):
+        F = _geom_fields(PZ, mem)
+        im = axes[j].imshow(F['sdf_s'][F['ysl']], origin='lower',
+                            extent=F['ext'], cmap=SEISMIC0, vmin=-1, vmax=1,
+                            interpolation=INTERP)
+        axes[j].set_title(token, pad=3)
+        axes[j].set_aspect('equal')
+        axes[j].set_xticks([])
+        axes[j].set_yticks([])
+        ann_rec[mem] = dict(D_chi=F['D'], clip=2.0,
+                            sponge_bands_configured=_sponge_bands(
+                                mem, F['csp'],
+                                MAN if mem == 'FPC-const' else None))
+    axes[0].set_ylabel(r'$\mathrm{sdf}$', fontsize=9)
+    fig.subplots_adjust(left=0.045, right=0.885, top=0.90, bottom=0.02,
+                        wspace=0.06)
+    cax = fig.add_axes([0.90, 0.10, 0.016, 0.78])
+    fig.colorbar(im, cax=cax).ax.tick_params(labelsize=6.5)
+    out = os.path.join(FIGS, 'mask_sdf_channels.png')
+    fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+    prev = record.get('mask_sdf_channels.png', {})
+    record['mask_sdf_channels.png'] = dict(
+        inputs=[PULL, os.path.join(REPO, 'ml_closure', 'dataset_piff.py')],
+        annotations=ann_rec,
         annotation_note=prev.get('annotation_note', ''),
         sponge_annotation=dict(
+            moved=('2026-08-14: the sponge overlay and its legend live on '
+                   'reference_lengths.png now (the chi-bar row split off as '
+                   'Fig. 2). The block below is the record of what that '
+                   'overlay states and is kept here for continuity; the '
+                   'live per-member numbers are under '
+                   'reference_lengths.png.'),
             on_canvas=('NOTHING but a single frameless legend -- yellow '
                        'patch + the word "sponge" -- INSIDE the FPC panel at '
                        'its upper-left corner, and on that panel only; cape '
@@ -835,9 +984,17 @@ def fig_mask_sdf(record):
                   ' | 2026-08-13 (Sanaa, third ruling): that legend moves '
                   'from beneath the panel row to INSIDE the FPC panel, '
                   'upper left, and appears on that panel only; the third '
-                  'panel title reads "submarine" instead of "sub".'),
+                  'panel title reads "submarine" instead of "sub".'
+                  ' | 2026-08-14 (Sanaa): FIGURE SPLIT. The chi-bar row -- '
+                  'mask, sponge overlay, legend, geometry dimensions -- '
+                  'left this figure and became reference_lengths.png '
+                  '(Fig. 2). What remains here is the SIGNED-DISTANCE row '
+                  'alone, unchanged pixel-for-pixel in construction (same '
+                  'clip at 2 D_chi, same 257-level seismic LUT, same y '
+                  'windows), now a single row of three panels carrying the '
+                  'column titles the mask row used to hold.'),
         fallback=prev.get('fallback'))
-    print('[2] mask_sdf_channels.png')
+    print('[7] mask_sdf_channels.png (sdf row alone)')
 
 
 # --------------------------------------------------------------------------- #
@@ -1121,7 +1278,42 @@ def _nu_label(nu):
     return r'$\nu = %.2f\times10^{%d}$' % (nu / 10.0 ** e, e)
 
 
-def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
+# --- per-cell REYNOLDS NUMBER (Sanaa 2026-08-14) ------------------------
+# The bottom-right per-panel label states Re, not nu.  Values and symbols
+# are Table I of main.tex VERBATIM -- Re(Ubar), i.e. at the nominal inlet
+# U = 2, with each geometry's own reference length as the subscript:
+# D (circular island and square prism), h_c (coastal cape), L (SUBOFF
+# hull).  The two submarine cells are the same geometry at the same U and
+# differ only in nu, which is exactly what the two Re values now show
+# (32900 at nu_0, 50600 at nu_1) -- the discriminating information the nu
+# label used to carry is preserved, in the paper's own units.
+RE_LABEL = {
+    'FPC-const': (r'$\mathrm{Re}_{D} = 3900$', 3900),
+    'FPSq-chirp': (r'$\mathrm{Re}_{D} = 3900$', 3900),
+    'FPCape-ramp': (r'$\mathrm{Re}_{h_c} = 12500$', 12500),
+    'FPCape-const_short': (r'$\mathrm{Re}_{h_c} = 8500$', 8500),
+    'FPSub-sail_3900': (r'$\mathrm{Re}_{L} = 32900$', 32900),
+    'FPSub-sail_6000': (r'$\mathrm{Re}_{L} = 50600$', 50600),
+}
+# Gate on the pair (Re, nu): Table I's Re(Ubar) = Ubar * ell_ref / nu must
+# reproduce, from the member's OWN nu and the paper's own reference length,
+# to better than 2%.  A cell relabelled with the wrong row of Table I, or a
+# viscosity that drifts from the label, fails here rather than shipping.
+RE_ELLREF = {'FPC-const': 1.2566370614359172,
+             'FPSq-chirp': 1.2566370614359172,
+             'FPCape-ramp': 4.03, 'FPCape-const_short': 2.75,
+             'FPSub-sail_3900': 10.60, 'FPSub-sail_6000': 10.60}
+U_NOMINAL = 2.0
+
+
+def _re_label(member, nu):
+    lab, re_val = RE_LABEL[member]
+    got = U_NOMINAL * RE_ELLREF[member] / nu
+    assert abs(got - re_val) <= 0.02 * re_val, (member, got, re_val, nu)
+    return lab, re_val, got
+
+
+def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
                      cbar='normalized'):
     """The case-setup grid.
 
@@ -1139,10 +1331,13 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
                       panel's own limit; a {member: vmax} dict forces
                       limits; None restores the old ROWS column pairing.
       out_path        where to write (default FIGS/case_setup.png).
-      annotate_nu     bottom-right per-panel viscosity label.  The two
-                      submarine cells are the SAME geometry at the SAME
-                      U and differ ONLY in nu, so without this label the
-                      panels are indistinguishable by inspection.
+      annotate_re     bottom-right per-panel REYNOLDS-NUMBER label (Sanaa
+                      2026-08-14; it replaced the viscosity label).  The
+                      two submarine cells are the SAME geometry at the
+                      SAME U and differ ONLY in nu, so without this label
+                      the panels are indistinguishable by inspection --
+                      Re(Ubar) carries that difference (32900 vs 50600)
+                      in the paper's own units.
       cbar            'paired'     shipped: row-1 bar = the +-1.5 image,
                                    row-2 bar = the +-15 image;
                       'shared'     both bars from the same image (valid
@@ -1156,12 +1351,22 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
     standing rule: no explanatory text on a canvas -- it goes in the
     caption).
     """
-    fig = plt.figure(figsize=(7.5, 4.9))
+    fig = plt.figure(figsize=(7.5, 4.55))
     # 3 field columns + a right-side colorbar column (Sanaa 2026-08-12:
-    # colorbar moves to the RIGHT of the grid, not underneath)
+    # colorbar moves to the RIGHT of the grid, not underneath).
+    # SHARED AXES (Sanaa 2026-08-14): all six cells draw the SAME window
+    # [0,L] x [0,Y_TOP] on the same ticks, so six copies of the tick
+    # labels, three x labels and two y labels were six times the same
+    # statement.  Interior cells lose their tick labels, the grid keeps
+    # ONE x axis (bottom row), ONE y axis (left column), one x label, one
+    # y label and ONE colorbar -- which is legitimate here only because
+    # the 'normalized' bar runs -1..+1 in units of each panel's own vmax,
+    # i.e. the two bars were already identical.  The reclaimed space goes
+    # into the panels: wspace 0.16 -> 0.05, hspace 0.34 -> 0.24, figure
+    # height 4.90 -> 4.55 in.
     gs = GridSpec(2, 4, figure=fig, width_ratios=[1, 1, 1, 0.045],
-                  hspace=0.34, wspace=0.16,
-                  left=0.05, right=0.94, top=0.885, bottom=0.075)
+                  hspace=0.24, wspace=0.05,
+                  left=0.055, right=0.94, top=0.885, bottom=0.085)
     audit = []
     ims, cells, axes_rows = {}, [], [[], []]
     for r, row in enumerate(ROWS):
@@ -1176,17 +1381,21 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
             ims[(r, j)] = im
             axes_rows[r].append(ax)
             ax.set_title(title, fontsize=6.6, pad=2.5)
-            if r == 1:
-                ax.set_xlabel(r'$x$')
-            if j == 0:
-                ax.set_ylabel(r'$y$')
-            if annotate_nu:
+            if r == 0:
+                ax.set_xticklabels([])
+            if j > 0:
+                ax.set_yticklabels([])
+            if annotate_re:
                 nu = float(OV.MEMBERS[member]['nu'])
-                ax.text(L - 0.35, 0.30, _nu_label(nu), fontsize=5.4,
+                lab, re_val, re_check = _re_label(member, nu)
+                ax.text(L - 0.35, 0.30, lab, fontsize=5.4,
                         ha='right', va='bottom', zorder=6,
                         bbox=dict(facecolor='white', alpha=0.85, pad=1.0,
                                   edgecolor='none'))
                 a['nu'] = nu
+                a['Re_nominal'] = re_val
+                a['Re_from_nu'] = round(re_check, 1)
+                a['ell_ref'] = RE_ELLREF[member]
             # NO on-canvas v_panel annotation (Sanaa 2026-08-12 ruling):
             # the per-panel limits are reported in the figure CAPTION.
             # They stay in the audit record below, so the number that set
@@ -1253,22 +1462,36 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_nu=True,
     # key 'omega'), NOT a filtered/fDNS field, so the symbol carries NO
     # overbar and is tagged DNS.  The normalisation is unchanged.
     lab = r'$\omega_{\mathrm{DNS}}\,D_{\chi}/U(t)$'
-    cax_top = fig.add_subplot(gs[0, 3])
-    cb1 = fig.colorbar(src[0], cax=cax_top)
-    cb1.set_label(lab, fontsize=6)
-    cb1.ax.tick_params(labelsize=5.5)
-    cax_bot = fig.add_subplot(gs[1, 3])
-    cb2 = fig.colorbar(src[1], cax=cax_bot)
-    cb2.set_label(lab, fontsize=6)
-    cb2.ax.tick_params(labelsize=5.5)
-    # row super-titles (Sanaa's wording, verbatim)
+    # ONE colorbar for the whole grid (Sanaa 2026-08-14).  Valid only in
+    # the 'normalized' variant, where both bars were the same -1..+1
+    # mappable; the paired/shared variants keep their two bars.
+    if cbar == 'normalized':
+        cax = fig.add_subplot(gs[:, 3])
+        cb = fig.colorbar(src[0], cax=cax)
+        cb.set_label(lab, fontsize=6.5)
+        cb.ax.tick_params(labelsize=5.5)
+    else:
+        for r in range(2):
+            cb = fig.colorbar(src[r], cax=fig.add_subplot(gs[r, 3]))
+            cb.set_label(lab, fontsize=6)
+            cb.ax.tick_params(labelsize=5.5)
+    # row super-titles (Sanaa's wording, verbatim) + the ONE x and ONE y
+    # label, both placed off the drawn axes boxes (aspect='equal' re-fits
+    # those boxes at draw time, so their positions are read, not assumed)
     fig.canvas.draw()
     for r in range(2):
         boxes = [ax.get_position() for ax in axes_rows[r]]
         x_mid = 0.5 * (min(b.x0 for b in boxes) + max(b.x1 for b in boxes))
         y_top = max(b.y1 for b in boxes)
-        fig.text(x_mid, y_top + 0.048, ROW_TITLES[r], ha='center',
+        fig.text(x_mid, y_top + 0.040, ROW_TITLES[r], ha='center',
                  va='bottom', fontsize=8.2)
+    allb = [ax.get_position() for row in axes_rows for ax in row]
+    x_mid = 0.5 * (min(b.x0 for b in allb) + max(b.x1 for b in allb))
+    y_mid = 0.5 * (min(b.y0 for b in allb) + max(b.y1 for b in allb))
+    fig.text(x_mid, min(b.y0 for b in allb) - 0.052, r'$x$',
+             ha='center', va='top', fontsize=8)
+    fig.text(min(b.x0 for b in allb) - 0.032, y_mid, r'$y$',
+             ha='right', va='center', fontsize=8, rotation=90)
     out = out_path or os.path.join(FIGS, 'case_setup.png')
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, bbox_inches='tight')
@@ -1397,10 +1620,29 @@ def fig_case_setup(record):
             'core widening (1.2%% of vmax full width, symmetric -- 3 bins, '
             'one centre + one per sign), symmetric +-v_panel limits, the '
             'per-panel p99 rule, the anti-alias prefilter, the collar '
-            'smoothing and the exact-white body interiors. The per-panel nu labels (bottom '
-            'right) are now ON in the shipped figure: the two submarine '
-            'cells are the same geometry at the same U and differ ONLY in '
-            'nu. Everything else is unchanged from the fifth pass '
+            'smoothing and the exact-white body interiors. '
+            '2026-08-14 (Sanaa), TWO CHANGES. (i) The per-panel label at '
+            'bottom right states the REYNOLDS NUMBER instead of the '
+            'viscosity: Re(Ubar) verbatim from Table I of main.tex, with '
+            'each geometry\'s own reference-length subscript -- Re_D 3900 '
+            '(island, square prism), Re_h_c 12500 / 8500 (cape, cape '
+            'aspect-ratio OOD), Re_L 32900 / 50600 (hull at nu_0, hull at '
+            'nu_1). It keeps the job the nu label had -- the two submarine '
+            'cells are the same geometry at the same U and differ only in '
+            'nu, which is exactly the 32900 vs 50600 split -- and states '
+            'it in the paper\'s own units. GATED, not trusted: _re_label '
+            'asserts Ubar*ell_ref/nu reproduces each Table I value to '
+            'better than 2%% from the member\'s OWN nu (worst 0.5%%, the '
+            'short cape). (ii) SHARED AXES: the six cells draw the same '
+            'window on the same ticks, so interior cells lose their tick '
+            'labels and the grid keeps ONE x axis (bottom row), ONE y '
+            'axis (left column), one x label, one y label and ONE '
+            'colorbar -- the last is legitimate only because the shipped '
+            '"normalized" bar runs -1..+1 in units of each panel\'s own '
+            'vmax, i.e. the two bars were already the same mappable. '
+            'Reclaimed space went into the panels: wspace 0.16 -> 0.05, '
+            'hspace 0.34 -> 0.24, figure height 4.90 -> 4.55 in. '
+            'Everything else is unchanged from the fifth pass '
             '(layout, titles, row super-titles, inlet arrows, U(t) '
             'insets with the cape pair top-right, obstacle smoothing + '
             'anti-alias prefilter, white bodies, D_chi starring). '
@@ -1457,6 +1699,7 @@ def fig_case_setup(record):
 def main():
     rp, record = _record()
     fig_smearing(record)
+    fig_reference_lengths(record)
     fig_mask_sdf(record)
     fig_case_setup(record)
     # retire the superseded variants explicitly
