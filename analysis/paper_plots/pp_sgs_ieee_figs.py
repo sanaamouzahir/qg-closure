@@ -468,6 +468,9 @@ def fig_smearing(record):
 ARROW_C = '#CC0000'
 INLET_C = '#0072B2'
 SPONGE_C = '#F5D547'
+# One alpha for the sponge, shared by the drawn overlay and its legend patch,
+# so the swatch under the panels can never drift from the zone above it.
+SPONGE_A = 0.5
 
 
 def _dim(ax, p0, p1, label, off=(0, 0), ls='-', fs=5.6, ha='center',
@@ -518,7 +521,7 @@ def _sponge_overlay(ax, csp, ext, ysl, Nc, dxg):
     sp = np.ma.masked_where(~zone[ysl], np.ones_like(csp[ysl]))
     from matplotlib.colors import ListedColormap
     ax.imshow(sp, origin='lower', extent=ext, cmap=ListedColormap(
-        [SPONGE_C]), vmin=0, vmax=1, alpha=0.5, interpolation='nearest',
+        [SPONGE_C]), vmin=0, vmax=1, alpha=SPONGE_A, interpolation='nearest',
         zorder=3)
     return rec
 
@@ -589,21 +592,31 @@ def _sponge_bands(mem, csp, man=None):
     return b
 
 
-def _sponge_text(ax, x, y, bands, ha):
-    """The sponge annotation: all THREE bands every member has.
+def _sponge_legend(fig, xc, y):
+    """ONE swatch legend for the whole panel grid, centred underneath it.
 
-    The yellow overlay always drew three -- left inlet strip, right outflow
-    strip, y-seam band -- while the text listed one or two of them, so the
-    drawing and its label disagreed.  Wording style is the one already in
-    use: inequalities in fractions of L_x / L_y.
+    SANAA 2026-08-13: the three in-panel sponge text blocks are gone; the
+    yellow zone is identified once, by a legend below the plots.  The band
+    numbers themselves survive in figure_record.json (sponge_annotation),
+    where they are available for the caption.
+
+    Reference style: Jakhar, Guan & Hassanzadeh, Phys. Rev. Lett. 136,
+    064201 (2026) -- the "analytical closure" paper -- has NO below-axes
+    legend anywhere (Figs. 1, 3 and 4 all legend inside the axes), so it
+    supplies no template for the placement.  What is copied is its ONLY
+    patch+label construct, the swatch row heading Fig. 2 (p. 4): a single
+    horizontal row of solid rectangles with no edge line, each about three
+    times as wide as it is tall and as tall as the label's cap height,
+    the label immediately to its right at body-text size, no box of its
+    own.  The placement is the conventional one: frameless, horizontal,
+    centred beneath the panel row.
     """
-    ax.text(x, y, 'sponge:', fontsize=5.2, ha=ha, va='top', color='k')
-    ax.text(x, y - 1.2,
-            r'$x{\leq}%.3f\,L_x,\ x{\geq}%.3f\,L_x$'
-            % (bands['x_left'], bands['x_right']),
-            fontsize=5.2, ha=ha, va='top')
-    ax.text(x, y - 2.4, r'$y{\geq}%.3f\,L_y$' % bands['y_seam'],
-            fontsize=5.2, ha=ha, va='top')
+    from matplotlib.patches import Patch
+    h = Patch(facecolor=SPONGE_C, alpha=SPONGE_A, edgecolor='none')
+    fig.legend([h], ['sponge'], loc='upper center',
+               bbox_to_anchor=(xc, y), frameon=False, fontsize=7,
+               handlelength=2.0, handleheight=0.8, handletextpad=0.6,
+               borderpad=0.0, borderaxespad=0.0)
 
 
 def fig_mask_sdf(record):
@@ -660,10 +673,10 @@ def fig_mask_sdf(record):
         colfrac = (csp > 1e-2).mean(0)
         right = np.where(colfrac > 0.9)[0]
         x_sp = float(right[right > Nc // 2].min()) * dxg
-        # y_sp / x_sp are the MEASURED 1e-2 crossings.  They keep their two
-        # old jobs -- the overlay and where the text block is anchored --
-        # and lose the one they should never have had: being printed as if
-        # they were the band edges.
+        # y_sp / x_sp are the MEASURED 1e-2 crossings.  They keep their
+        # drawing jobs -- the overlay, and where the dotted sponge-depth
+        # markers on cape and hull start -- and lose the one they should
+        # never have had: being printed as if they were the band edges.
         bands = _sponge_bands(mem, csp,
                               MAN if mem == 'FPC-const' else None)
         ann = dict(sponge_bands_configured=bands,
@@ -685,7 +698,6 @@ def fig_mask_sdf(record):
                  r'$y_c{=}L_y/2$', off=(1.05, -2.2), va='center')
             _dim(ax, (0, 1.3), (L, 1.3), r'$L_x{=}L_y{=}8\pi$',
                  off=(-3.4, 1.15))
-            _sponge_text(ax, 11.5, y_sp - 0.5, bands, 'center')
             ann.update(D=Dm, x_c=xc, y_c=yc, x_strip_frac=sxf0,
                        y_strip_frac=syf0, source='DATASET_MANIFEST '
                        'physics + sponge blocks')
@@ -699,7 +711,6 @@ def fig_mask_sdf(record):
             _dim(ax, (bx0, 5.0), (bx1, 5.0),
                  r'$%.2f$' % (bx1 - bx0), off=(0, 1.05), ls=':')
             _dim(ax, (13.4, y_sp), (13.4, ext[3]), '', ls=':')
-            _sponge_text(ax, 13.0, y_sp - 0.5, bands, 'right')
             ann.update(x_c=xc_f * L, l_y=4.0, l_x=1.0,
                        base_width_measured=bx1 - bx0,
                        source='DNS_FR_params mask block + measured chi>0.5 '
@@ -714,7 +725,6 @@ def fig_mask_sdf(record):
             _dim(ax, (0, 15.1), (bx0, 15.1),
                  r'$x_{nose}{=}0.1\,L_x$', off=(3.3, 1.0), ls=':')
             _dim(ax, (17.6, y_sp), (17.6, L), '', ls=':')
-            _sponge_text(ax, 17.2, y_sp - 0.5, bands, 'right')
             ann.update(x_nose=0.1 * L, y_c=0.5 * L,
                        hull_len_measured=bx1 - bx0,
                        hull_height_config=1.2566,
@@ -725,6 +735,7 @@ def fig_mask_sdf(record):
     axes[1, 0].set_ylabel(r'$\mathrm{sdf}$', fontsize=9)
     fig.subplots_adjust(left=0.045, right=0.885, top=0.95, bottom=0.03,
                         hspace=0.08, wspace=0.06)
+    _sponge_legend(fig, 0.5 * (0.045 + 0.885), 0.014)
     cax0 = fig.add_axes([0.90, 0.535, 0.016, 0.40])
     cb0 = fig.colorbar(ims[0], cax=cax0)
     cb0.ax.tick_params(labelsize=6.5)
@@ -752,6 +763,15 @@ def fig_mask_sdf(record):
             per_member=sponge_rec),
         annotation_note=prev.get('annotation_note', ''),
         sponge_annotation=dict(
+            on_canvas=('NOTHING but a single frameless legend -- yellow '
+                       'patch + the word "sponge" -- centred underneath the '
+                       'panel grid (Sanaa 2026-08-13). The patch takes its '
+                       'colour and alpha from SPONGE_C / SPONGE_A, the same '
+                       'two constants the drawn overlay uses, so swatch and '
+                       'zone cannot drift apart. The three in-panel text '
+                       'blocks are removed; the numbers below are the '
+                       'record of what they said and are what the CAPTION '
+                       'should carry.'),
             states='the CONFIGURED bands, all three, on all three panels',
             source=('each member\'s own config.yaml / DNS_FR_params.yaml '
                     'sponge block: the -lrs BC passes x_left, '
@@ -794,7 +814,14 @@ def fig_mask_sdf(record):
                   'crossings keep their two legitimate jobs -- drawing the '
                   'overlay and anchoring the text block -- and are recorded '
                   'per member as sponge_top_y_measured / '
-                  'sponge_right_x_measured.'),
+                  'sponge_right_x_measured.'
+                  ' | 2026-08-13 (Sanaa, second ruling): the in-panel sponge '
+                  'text is removed from all three panels and replaced by ONE '
+                  'frameless legend (yellow patch + "sponge") centred under '
+                  'the panel grid. _sponge_bands still runs and still gates '
+                  'every configured edge against the member\'s own stored '
+                  'chi_sponge -- the assertions are live, the numbers are '
+                  'recorded, they are just no longer drawn.'),
         fallback=prev.get('fallback'))
     print('[2] mask_sdf_channels.png')
 
