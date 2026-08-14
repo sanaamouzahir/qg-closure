@@ -234,8 +234,15 @@ def fig_train_val_split(record):
     fig = plt.figure(figsize=(3.45, 5.0))
 
     # Build GridSpec: height ratios proportional to number of members
+    # SANAA 2026-08-14: "in general there are too many white spaces".  The
+    # inter-GROUP gap only has to clear one row of 6 pt x tick labels, and
+    # the inter-MEMBER gap does not even have to do that -- inside a block
+    # only the bottom axes carries tick labels, and the y labels 1 and 3
+    # sit at 8% / 92% of the axes height, so neither protrudes past a
+    # spine.  Both gaps are cut to what the ink needs.
     gs_main = GridSpec(3, 1, height_ratios=[nrow['FPC'], nrow['FPCape'], nrow['FPSub']],
-                       hspace=0.3, left=0.18, right=0.98, top=0.99, bottom=0.08)
+                       hspace=0.15, left=0.18, right=0.98, top=0.995,
+                       bottom=0.06)
 
     rows_rec = {}
     all_axes = {}
@@ -248,9 +255,11 @@ def fig_train_val_split(record):
 
         # Inner GridSpec for this block
         gs_block = GridSpecFromSubplotSpec(len(runs), 1,
-                                          subplot_spec=gs_main[bi, 0])
+                                          subplot_spec=gs_main[bi, 0],
+                                          hspace=0.05)
 
         block_axes = []
+        min_tau_block = np.inf
         max_tau_block = 0.0
         u_min_block, u_max_block = np.inf, -np.inf
 
@@ -321,7 +330,9 @@ def fig_train_val_split(record):
             ax.plot(tau_arr[idx_va_lo:idx_va_hi], u_arr[idx_va_lo:idx_va_hi],
                    color=VAL_C, lw=1.8, zorder=4)
 
-            # Track limits
+            # Track limits -- BOTH ends, from the samples actually drawn.
+            min_tau_block = min(min_tau_block,
+                                tau_arr[min(idx_tr_lo, len(tau_arr)-1)])
             max_tau_block = max(max_tau_block, tau_arr[min(idx_va_hi, len(tau_arr)-1)])
             u_min_block = min(u_min_block, u_arr.min())
             u_max_block = max(u_max_block, u_arr.max())
@@ -353,8 +364,17 @@ def fig_train_val_split(record):
             ax.set_ylim(y_lim)
             ax.set_yticks([1, 2, 3])
 
-        # Set x-limits for this block (independent)
-        x_lim = (0.0, max_tau_block * 1.05)
+        # Set x-limits for this block (independent).
+        #
+        # SANAA 2026-08-14: the axis is not allowed to start at 0 just
+        # because tau does.  Nothing is drawn before the first training
+        # sample -- tau ~ 10 (island), 4.7 (cape), 3.2 (submarine) -- so a
+        # 0-anchored axis spent a quarter of every panel on white.  The
+        # limits are the SPAN OF THE DRAWN SAMPLES in this block, both
+        # ends, plus a 2% margin so no marker touches a spine.
+        span = max_tau_block - min_tau_block
+        pad = 0.02 * span
+        x_lim = (min_tau_block - pad, max_tau_block + pad)
         for ax in block_axes:
             ax.set_xlim(x_lim)
 
@@ -414,7 +434,7 @@ def fig_train_val_split(record):
             print(f'  {key[0]:10} xlim: [{actual_xlim[0]:.2f}, {actual_xlim[1]:.2f}]')
 
     out = os.path.join(FIGS, 'train_val_split.png')
-    fig.savefig(out, bbox_inches='tight', facecolor='w')
+    fig.savefig(out, bbox_inches='tight', pad_inches=0.02, facecolor='w')
     plt.close(fig)
 
     record['train_val_split.png'] = dict(
@@ -439,6 +459,18 @@ def fig_train_val_split(record):
             '%.2f inch slot, never stretched. No axes, no frame, no text.'
             % (SIL_W_IN, SIL_H_IN)),
         silhouettes=sil_rec,
+        x_limits_per_group={k: [round(float(v[0]), 4), round(float(v[1]), 4)]
+                            for k, v in block_xlims.items()},
+        white_space=(
+            'Sanaa 2026-08-14: each group\'s x axis now spans the samples '
+            'DRAWN in that group (+/- 2% margin) instead of starting at '
+            'tau = 0; inter-member gap 0.20 -> 0.05 and inter-group gap '
+            '0.30 -> 0.15 of the row height (0.15 is the floor: the gap '
+            'has to clear one row of 6 pt tick labels plus the tick and '
+            'its pad, ~54 px at 300 dpi, and 0.10 clipped them); outer '
+            'pad 0.10 -> 0.02 in. '
+            'Nothing drawn, no colour, no y range and no legend placement '
+            'changed.'),
         D_chi={k: float(v) for k, v in D_chi.items()})
 
     print('[B] train_val_split.png rebuilt with per-member axes')
