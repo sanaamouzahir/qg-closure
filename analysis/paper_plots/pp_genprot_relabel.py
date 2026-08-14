@@ -1,4 +1,15 @@
-r"""pp_genprot_relabel.py -- the producer of figs/generalisation_protocol.png.
+r"""pp_genprot_relabel.py -- SUPERSEDED producer of the protocol figure.
+
+SUPERSEDED 2026-08-14 by pp_genprot_build.py.  Sanaa's fourth pass (bigger
+bold in-cell type, smaller cells, a case name in every OOD cell) re-lays
+out the whole lattice, which raster surgery cannot do, so the figure is
+now DRAWN by pp_genprot_build.py and that script owns
+paper/sgs_ieee/figs/generalisation_protocol.png.  DO NOT RUN THIS FILE:
+its input (the pristine upload) is unchanged and its md5 assert still
+passes, so it would happily overwrite the current figure with the old
+merged-raster version.  It is kept because it remains the authority on
+the ORIGINAL upload's measurements -- every colour, size, face and rule
+position pp_genprot_build.py reuses was derived here.
 
 WHY THIS EXISTS.  generalisation_protocol.png was uploaded as a finished
 PNG (commit 8420d08 "Add files via upload", then copied into figs/ by
