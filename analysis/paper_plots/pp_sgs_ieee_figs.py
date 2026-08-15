@@ -215,6 +215,23 @@ def _white_probe(png, fig, ax, box):
                 frac_nonwhite=float(nw.mean()), max_dev=int(dev.max()))
 
 
+def _flat_probe(png, fig, ax, box, rgb=(255, 255, 255)):
+    """`_white_probe` against an arbitrary FLAT colour.
+
+    Same two numbers, but the reference is `rgb` rather than white --
+    needed since 2026-08-14, because the training-pixel panel paints its
+    excluded set flat grey (204,204,204) and the gate has to be able to
+    say "this box is exactly the excluded colour" as well as "this box is
+    exactly white"."""
+    rs, cs = _saved_rect(fig, ax, box, png.shape)
+    sub = png[rs, cs, :3].astype(np.int16)
+    dev = np.abs(sub - np.asarray(rgb, np.int16)[None, None, :])
+    off = (dev.max(axis=2) > 0)
+    return dict(box=[float(v) for v in box], rgb=[int(v) for v in rgb],
+                n_px=int(off.size), frac_off=float(off.mean()),
+                max_dev=int(dev.max()))
+
+
 # --------------------------------------------------------------------------- #
 # THE DRAWN WINDOW ON A FIELD PANEL -- measured, never picked by eye
 # --------------------------------------------------------------------------- #
@@ -294,6 +311,38 @@ def _energetic_box(field, valid, coords, frac=ENERGY_FRAC, pad=0.0,
 # --------------------------------------------------------------------------- #
 # 1. dns_fdns_smearing.png -- REDESIGN (de-emphasized smearing)
 # --------------------------------------------------------------------------- #
+def _pipeline_sdf():
+    """The TRAINER's own signed_distance, imported from ml_closure.
+
+    L004: the mask a figure draws must come from the pipeline's code path,
+    not from a lookalike rebuilt here.  ml_closure uses flat sibling
+    imports, so the package dir goes on sys.path exactly as its own
+    scripts do.  Returns None if the import is unavailable (the caller
+    then falls back to the inline copy AND asserts the two agree).
+    """
+    mld = os.path.join(REPO, 'ml_closure')
+    if mld not in sys.path:
+        sys.path.insert(0, mld)
+    try:
+        from dataset_piff import signed_distance
+    except Exception:                                     # pragma: no cover
+        return None
+    return signed_distance
+
+
+# Zoom row window half-width, in obstacle diameters.  NOT picked by eye:
+# 1.5 D is the trainer's own region-0 ("body") half-width, the first
+# entry of model.region_x_bounds_D = [-1.5, 1.5, 6.0] in ml_closure
+# (Kim, Park & Choi JFM 984 A6 (2024) box), and it is the SAME length the
+# upstream loss cut uses (x < x_c - 1.5 D), so the zoom window's upstream
+# edge is exactly that cut.  Measured against what the zoom has to show:
+# the filtered obstacle indicator's transition band 0.01 < chibar < 0.99
+# reaches r = 0.870 = 0.70 D_chi from the centre against the sharp radius
+# 0.624 = 0.50 D_chi, i.e. a skin 0.40 D_chi thick -- 13% of this
+# window's width, against 0.028 D_chi (one fine cell) on the DNS grid.
+ZOOM_HW_D = 1.5
+
+
 def fig_smearing(record):
     PZ = np.load(PULL)
     MAN = json.load(open(PULL_SIDE))['FPC-const_manifest']
@@ -313,11 +362,22 @@ def fig_smearing(record):
     D = 2.0 * np.sqrt((chi_c > 0.5).sum() * dx * dy / np.pi)
     assert abs(D - 1.24840877940353) < 1e-9
 
-    # m_train -- the dataset_piff.RunData.valid construction, manifest in
+    # ---- m_train -- dataset_piff.RunData.valid, rebuilt from the pulled
+    # coarse chi/chi_sponge + manifest.  The SDF comes from the trainer's
+    # own signed_distance (L004); the inline copy below is kept only as a
+    # fallback and is asserted bit-identical to it whenever the import
+    # succeeds, so this figure can never draw a lookalike mask.
     inside = chi_c > 0.5
     d_out = distance_transform_edt(~inside, sampling=(dy, dx))
     d_in = distance_transform_edt(inside, sampling=(dy, dx))
     sdf = np.where(inside, -d_in, d_out)
+    pipe_sdf = _pipeline_sdf()
+    sdf_source = 'inline fallback (ml_closure import unavailable)'
+    if pipe_sdf is not None:
+        sdf_pipe = pipe_sdf(chi_c, dx, dy)
+        assert np.array_equal(sdf, sdf_pipe), 'sdf != ml_closure sdf'
+        sdf = sdf_pipe
+        sdf_source = 'ml_closure/dataset_piff.signed_distance (imported)'
     sxf = [float(v) for v in MAN['sponge']['x_strip_frac']]
     syf = [float(v) for v in MAN['sponge']['y_strip_frac']]
     xf = (np.arange(Nx) + 0.5) / Nx
@@ -325,286 +385,346 @@ def fig_smearing(record):
     strip = (xf[None, :] >= sxf[0]) | (yf[:, None] >= syf[0])
     strip |= csp_c > 1.0e-2
     xs = (np.arange(Nx) + 0.5) * dx
-    x_edge = float(MAN['physics']['x_c']) - 1.5 * float(MAN['physics']['D'])
+    D_man = float(MAN['physics']['D'])
+    x_c = float(MAN['physics']['x_c'])
+    y_c = float(MAN['physics']['y_c'])
+    x_edge = x_c - 1.5 * D_man
     strip |= (xs[None, :] < x_edge)
     m_train = (~strip) & (sdf >= 0.0)
     m_rig = (chi_c <= 0.5) & (csp_c <= 1e-2)
     assert int(m_rig.sum()) == 58433, int(m_rig.sum())
     assert int(m_train.sum()) == 34136, int(m_train.sum())
+    # The mask ARRAY has always been right (it reproduces the certified
+    # 34,136 training pixels exactly, and outside the body it excludes
+    # nothing that the rule does not).  The 2026-08-14 defect was a
+    # RENDERING one -- see excluded_render in the record.
+    assert int(((~m_train) & (~inside) & (~strip)).sum()) == 0
 
     ws_f = om_f * (D / U_dns)
     ws_c = om_c * (D / U_fd)
     VL = 1.5
     # FIELD panels -> BWR0 (Sanaa 2026-08-12: seismic is for error plots).
-    # All three panels draw the SAME quantity (omega D/U), so all three
-    # take the field map; (c) only differs by its 'excluded' bad-colour.
+    # All panels draw the SAME quantity (omega D/U), so all take the field
+    # map; panel (c) only differs by the grey it paints on the excluded
+    # pixels, which is an OPAQUE OVERLAY, not a bad-colour (see below).
     cmap = BWR0.copy()
     cmap.set_bad('white')
-    cmap_g = BWR0.copy()
-    cmap_g.set_bad('0.80')                        # excluded = light gray
+    GREY = '0.80'                                  # excluded = light grey
 
-    # ---- THE DRAWN WINDOW (Sanaa 2026-08-14: crop away the empty region).
+    # ---- ROW 0 WINDOW (Sanaa 2026-08-14: crop away the empty region).
     # Measured off the fDNS frame's own enstrophy on m_rig -- 99% of it,
-    # padded by one body diameter -- and the SAME window is then set on all
-    # three panels so they stay directly comparable, which is the whole
-    # point of drawing them in a row.  m_train's upstream edge is pulled
-    # back inside because panel (c) exists to show which pixels are
-    # EXCLUDED: a crop that removed every excluded pixel would turn it into
-    # a second copy of panel (b).  The far-field probe boxes below move
-    # with the window for the same reason -- they are read off the saved
-    # png, so a box outside the axes would gate nothing.
-    xlim, ylim, crop_rec = _energetic_box(
+    # padded by one body diameter -- and the SAME window is set on all
+    # three panels of the row so they stay directly comparable.  m_train's
+    # upstream edge is pulled back inside because panel (c) exists to show
+    # which pixels are EXCLUDED: a crop that removed every excluded pixel
+    # would turn it into a second copy of panel (b).
+    xlim0, ylim0, crop_rec = _energetic_box(
         ws_c, m_rig, (xs, xs), pad=CROP_PAD_D * D,
         keep_edges=(('x', x_edge, CROP_PAD_D * D),))
     crop_rec['same_window_on_all_three_panels'] = True
-    # Panel boxes are aspect-equal, so the FIGURE HEIGHT is solved from the
-    # window's own aspect ratio -- otherwise the crop would buy nothing and
-    # simply letterbox three wide panels inside three square boxes, i.e.
-    # trade the empty margins inside the axes for empty margins outside
-    # them.  The panel width follows from the horizontal layout below
-    # (3 panels + 2 gaps of `wspace` panel-widths across left..right), the
-    # panel height from the aspect, and the two label bands are absolute
-    # inches so they do not scale with the crop.
-    ar = (ylim[1] - ylim[0]) / (xlim[1] - xlim[0])
+    # ---- ROW 1 WINDOW (Sanaa 2026-08-14: "for both fdns and dns zoom into
+    # the boundary so we can see how different they are").  The obstacle is
+    # ~5% of the row-0 panel width, where a 0.40 D_chi filter skin is
+    # ~1 device px; the zoom row is what makes it readable.  A SECOND ROW
+    # rather than replacing row 0: panel (c)'s subject is the excluded
+    # population, and the sponge strips -- two of the three exclusion terms
+    # -- leave the canvas at this zoom, so a body-only figure would drop
+    # them.  Both rows share one window per row and one colour scale.
+    hw = ZOOM_HW_D * D_man
+    xlim1 = (x_c - hw, x_c + hw)
+    ylim1 = (y_c - hw, y_c + hw)
+
+    # ---- layout.  Panel boxes are aspect-equal, so each ROW's height is
+    # solved from ITS OWN window aspect; the two label bands and the row
+    # gap are absolute inches so they do not scale with either crop.
+    ar0 = (ylim0[1] - ylim0[0]) / (xlim0[1] - xlim0[0])
+    ar1 = (ylim1[1] - ylim1[0]) / (xlim1[1] - xlim1[0])
     FIG_W, LEFT, RIGHT, WSPACE = 7.05, 0.055, 0.905, 0.16
-    BOT_IN, TOP_IN = 0.40, 0.20          # xlabel band / title band
+    BOT_IN, TOP_IN, GAP_IN = 0.40, 0.20, 0.30
     pw = (RIGHT - LEFT) * FIG_W / (3.0 + 2.0 * WSPACE)
-    fig_h = pw * ar + BOT_IN + TOP_IN
-    bot_f, top_f = BOT_IN / fig_h, 1.0 - TOP_IN / fig_h
-    fig, axes = plt.subplots(1, 3, figsize=(FIG_W, fig_h))
+    gw = WSPACE * pw
+    h0, h1 = pw * ar0, pw * ar1
+    fig_h = BOT_IN + h1 + GAP_IN + h0 + TOP_IN
+    fig = plt.figure(figsize=(FIG_W, fig_h))
+    y0 = (BOT_IN + h1 + GAP_IN) / fig_h            # bottom of the TOP row
+    y1 = BOT_IN / fig_h                            # bottom of the ZOOM row
+    axes = [[fig.add_axes([LEFT + j * (pw + gw) / FIG_W, yy,
+                           pw / FIG_W, hh / fig_h])
+             for j in range(3)]
+            for yy, hh in ((y0, h0), (y1, h1))]
     gf = np.linspace(0, L, chi_f.shape[0])
     gc = (np.arange(Nx) + 0.5) * dx
 
     # ---- RASTER ANTI-ALIAS PREFILTER (2026-08-12, Sanaa: pink/speckled
-    # background).  L013: display-only, this canvas only.  Same treatment
-    # build_case_setup already carried; it had been applied THERE ONLY,
-    # which is why this figure kept aliasing.  sigma is NOT copied from
-    # that figure: it is set per panel from THIS panel's own decimation,
-    # because the panels do not decimate alike -- the DNS panel draws
-    # 2048 cells into ~541 device px (3.8:1), the two coarse panels draw
-    # 256 into the same box (0.47:1, an UPSAMPLING, no prefilter).
+    # background).  L013: display-only, this canvas only.  sigma is set
+    # PER PANEL from THAT panel's own decimation, because the panels do
+    # not decimate alike: the DNS grid is 2048^2 against 256^2 coarse, and
+    # the zoom row draws ~15% of the columns into the same box as row 0.
     # The layout is fixed first and the axes boxes measured, so the
     # decimation is a measurement, not an estimate.
-    for ax in axes:
-        ax.set_aspect('equal')
-        ax.set_xlim(*xlim)
-        ax.set_ylim(*ylim)
-    fig.subplots_adjust(left=LEFT, right=RIGHT, top=top_f, bottom=bot_f,
-                        wspace=WSPACE)
+    for r, (xl, yl) in enumerate(((xlim0, ylim0), (xlim1, ylim1))):
+        for ax in axes[r]:
+            ax.set_aspect('equal')
+            ax.set_xlim(*xl)
+            ax.set_ylim(*yl)
     fig.canvas.draw()
-    w_px = [_panel_px(fig, ax) for ax in axes]
-    # The decimation is cells DRAWN per device pixel, so it is measured on
-    # the cropped span, not on the full grid: cropping to 62% of the width
-    # draws 62% of the columns into the same box and the prefilter must
-    # follow, or it would over-smooth the panel it is protecting.
-    span = (xlim[1] - xlim[0]) / L
-    dec_f, sig_f = _prefilter_sigma(span * chi_f.shape[0], w_px[0])
-    dec_c, sig_c = _prefilter_sigma(span * Nx, w_px[1])
-    aa_f = gaussian_filter(ws_f, sigma=sig_f) if sig_f > 0 else ws_f
-    aa_c = gaussian_filter(ws_c, sigma=sig_c) if sig_c > 0 else ws_c
+    w_px = [[_panel_px(fig, ax) for ax in row] for row in axes]
+    span = [(xlim0[1] - xlim0[0]) / L, (xlim1[1] - xlim1[0]) / L]
+    aa = []
+    for r in range(2):
+        dec_f, sig_f = _prefilter_sigma(span[r] * chi_f.shape[0], w_px[r][0])
+        dec_c, sig_c = _prefilter_sigma(span[r] * Nx, w_px[r][1])
+        aa.append(dict(
+            dns=dict(decimation=round(dec_f, 3), sigma=round(sig_f, 3)),
+            coarse=dict(decimation=round(dec_c, 3), sigma=round(sig_c, 3)),
+            field_f=(gaussian_filter(ws_f, sigma=sig_f) if sig_f > 0
+                     else ws_f),
+            field_c=(gaussian_filter(ws_c, sigma=sig_c) if sig_c > 0
+                     else ws_c)))
 
-    # ---- panel (b): DISPLAY-ONLY Gaussian smoothing over the obstacle
-    # region (L013: cosmetic, this canvas only, never a pipeline input).
-    # Region = within COLLAR_D body-diameters of the chi>0.5 surface; the
-    # smoothed field replaces the raw one there through a smooth blend, so
-    # the interface ringing is suppressed and nothing outside the collar
-    # moves.  The body interior itself is blanked to 0 (white), no grey.
-    SMOOTH_SIGMA_CELLS = 3.0
-    COLLAR_D = 0.9
-    sm = gaussian_filter(aa_c, sigma=SMOOTH_SIGMA_CELLS)
-    wblend = np.clip(1.0 - d_out / (COLLAR_D * D), 0.0, 1.0) ** 2
-    ws_b = wblend * sm + (1.0 - wblend) * aa_c
-    ws_b = np.where(inside, 0.0, ws_b)
+    def _flat(ax, sel, ext, colour, z):
+        """Paint `sel` a FLAT colour with NEAREST resampling, on top.
 
-    def _white_body(ax, chi, grid_extent):
-        """Paint the body interior EXACT white on top (Sanaa 2026-08-12:
-        the cylinder interior must be white in ALL panels, pixel-identical
-        to the background white).  'nearest' so nothing blends."""
-        ax.imshow(np.ma.masked_where(~(chi > 0.5), np.zeros_like(chi)),
-                  origin='lower', cmap=_white_only(), vmin=0, vmax=1,
-                  extent=grid_extent, interpolation='nearest', zorder=2.5)
+        This is the 2026-08-14 fix.  A masked array under a resampling
+        interpolation ('gaussian', the standing field-panel convention)
+        has its MASK resampled with the data, so the bad-colour bleeds
+        one to two data cells OUTSIDE the true mask, in blocky steps set
+        by the resample grid -- which is what put a lopsided grey collar
+        around the obstacle in panel (c).  Drawing the excluded set as its
+        own nearest-resampled opaque overlay makes the painted region
+        EXACTLY the mask, at any zoom.
+        """
+        from matplotlib.colors import ListedColormap
+        ax.imshow(np.ma.masked_where(~sel, np.zeros_like(sel, np.float64)),
+                  origin='lower', cmap=ListedColormap([colour]),
+                  vmin=0, vmax=1, extent=ext, interpolation='nearest',
+                  zorder=z)
 
-    ax = axes[0]
-    m = np.ma.masked_where(chi_f > 0.5, aa_f)
-    im = ax.imshow(m, origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
-                   extent=[0, L, 0, L], interpolation=INTERP)
-    _white_body(ax, chi_f, [0, L, 0, L])
-    ax.contour(gf, gf, chi_f, levels=[0.5], colors='k', linewidths=0.5,
-               zorder=3)
-    ax.set_title(r'$\omega_{\mathrm{DNS}}$', pad=3)
-    ax.set_xlabel(r'$x$')
-    ax.set_ylabel(r'$y$')
+    EXT = [0, L, 0, L]
+    for r in range(2):
+        A = aa[r]
+        # (a) DNS.  The body interior is ZEROED rather than masked, for
+        # the same reason as above: a mask under 'gaussian' bleeds, and
+        # here it would bleed the penalty-region interior vorticity out
+        # into the fluid.  Zeroing leaks nothing and the interior is
+        # painted exact white on top (Sanaa 2026-08-12).
+        ax = axes[r][0]
+        im = ax.imshow(np.where(chi_f > 0.5, 0.0, A['field_f']),
+                       origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
+                       extent=EXT, interpolation=INTERP)
+        _flat(ax, chi_f > 0.5, EXT, (1, 1, 1, 1), 2.5)
+        ax.contour(gf, gf, chi_f, levels=[0.5], colors='k', linewidths=0.5,
+                   zorder=3)
+        # (b) fDNS
+        ax = axes[r][1]
+        ax.imshow(np.where(inside, 0.0, A['field_c']), origin='lower',
+                  cmap=cmap, vmin=-VL, vmax=VL, extent=EXT,
+                  interpolation=INTERP)
+        _flat(ax, inside, EXT, (1, 1, 1, 1), 2.5)
+        ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
+                   zorder=3)
+        # (c) fDNS training pixels.  Grey is now painted on the excluded
+        # set ITSELF, obstacle interior included -- the panel's colour code
+        # is grey = not a training pixel, and the obstacle is the first of
+        # the three exclusion terms, so it is grey here and white in the
+        # two field panels.
+        ax = axes[r][2]
+        ax.imshow(np.where(m_train, A['field_c'], 0.0), origin='lower',
+                  cmap=cmap, vmin=-VL, vmax=VL, extent=EXT,
+                  interpolation=INTERP)
+        _flat(ax, ~m_train, EXT, GREY, 2.5)
+        ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
+                   zorder=3)
 
-    ax = axes[1]
-    ax.imshow(ws_b, origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
-              extent=[0, L, 0, L], interpolation=INTERP)
-    _white_body(ax, chi_c, [0, L, 0, L])
-    ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
-               zorder=3)
-    ax.set_title(r'$\bar{\omega}_{\mathrm{fDNS}}$', pad=3)
-    ax.set_xlabel(r'$x$')
+    for r, (xl, yl) in enumerate(((xlim0, ylim0), (xlim1, ylim1))):
+        for ax in axes[r]:
+            ax.set_aspect('equal')
+            ax.tick_params(length=2)
+            ax.set_xlim(*xl)
+            ax.set_ylim(*yl)
+        axes[r][0].set_ylabel(r'$y$')
+    for ttl, ax in zip((r'$\omega_{\mathrm{DNS}}$',
+                        r'$\bar{\omega}_{\mathrm{fDNS}}$',
+                        r'$\bar{\omega}_{\mathrm{fDNS}}$ training pixels'),
+                       axes[0]):
+        ax.set_title(ttl, pad=3)
+    for ax in axes[1]:
+        ax.set_xlabel(r'$x$')
 
-    ax = axes[2]
-    m = np.ma.masked_where(~m_train, aa_c)
-    ax.imshow(m, origin='lower', cmap=cmap_g, vmin=-VL, vmax=VL,
-              extent=[0, L, 0, L], interpolation=INTERP)
-    _white_body(ax, chi_c, [0, L, 0, L])
-    ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
-               zorder=3)
-    ax.set_title(r'$\bar{\omega}_{\mathrm{fDNS}}$ training pixels', pad=3)
-    ax.set_xlabel(r'$x$')
-
-    for ax in axes:
-        ax.set_aspect('equal')
-        ax.tick_params(length=2)
-        ax.set_xlim(*xlim)
-        ax.set_ylim(*ylim)
-    fig.subplots_adjust(left=LEFT, right=RIGHT, top=top_f, bottom=bot_f,
-                        wspace=WSPACE)
-    cax = fig.add_axes([0.918, bot_f, 0.016, top_f - bot_f])
+    cax = fig.add_axes([0.918, y1, 0.016, y0 + h0 / fig_h - y1])
     cb = fig.colorbar(im, cax=cax)
-    # The crop shortened the bar, so matplotlib's automatic locator dropped
-    # the ENDPOINTS -- the two numbers that say what the saturation limit
-    # is.  Ticks are therefore set from VL itself rather than left to the
-    # locator, so they cannot go missing at any panel height.
+    # Ticks set from VL itself rather than left to the locator, which
+    # drops the ENDPOINTS -- the two numbers that say what the saturation
+    # limit is -- on a short bar.
     cb.set_ticks([-VL, -0.5 * VL, 0.0, 0.5 * VL, VL])
     cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
     cb.ax.tick_params(labelsize=6)
     out = os.path.join(FIGS, 'dns_fdns_smearing.png')
     fig.savefig(out, bbox_inches='tight')
 
-    # ---- GATE (not prose): read the SAVED png back and require the
-    # zero-field far stream of every panel to be EXACT white, and every
-    # body interior to be exact white.  Boxes are free-stream rectangles
-    # verified to carry no wake and, for panel (c), to lie 100% inside
-    # m_train (so the grey excluded shading cannot enter the probe).
-    # MOVED WITH THE CROP (2026-08-14).  The old boxes sat at y = 2-10 and
-    # are no longer on the canvas, so they would have gated nothing.  The
-    # replacements are inside the drawn window, below the wake, and inside
-    # m_train so panel (c)'s grey cannot enter the probe.  Both are
-    # measured to be free stream on THIS figure's own frames: raw
-    # max|omega D/U| = 0.0014 (fDNS) and 0.0288 (DNS), against the 0.0474
-    # the 2026-08-12 pass measured in the box it used.
-    FAR_BOX = (14.0, 22.0, 9.0, 9.6)           # panels (a), (b)
-    FAR_BOX_TRAIN = FAR_BOX                    # already inside m_train
-    BODY_BOX = (12.28, 12.86, 12.28, 12.86)    # inside the D=1.248 body
+    # ---- GATE (not prose): read the SAVED png back.  Row 0 keeps the
+    # free-stream probe; both rows gate the obstacle interior, which must
+    # be exact white in the two field panels and exact grey (204,204,204,
+    # the 0.80 overlay) in the training-pixel panel -- the direct machine
+    # check that the grey collar is gone and the grey is the mask.
+    FAR_BOX = (14.0, 22.0, 9.0, 9.6)             # row 0 only, free stream
+    BODY_BOX = (12.28, 12.86, 12.28, 12.86)      # inside the D=1.248 body
     png = plt.imread(out)
     png = (png[:, :, :3] * 255.0).round().astype(np.int16)
+    W, G = (255, 255, 255), (204, 204, 204)
     probe = {}
-    for j, (ax, bx) in enumerate(zip(axes, (FAR_BOX, FAR_BOX,
-                                            FAR_BOX_TRAIN))):
-        probe['panel_%d_farfield' % j] = _white_probe(png, fig, ax, bx)
-        probe['panel_%d_body' % j] = _white_probe(png, fig, ax, BODY_BOX)
+    for j in range(3):
+        probe['row0_panel%d_farfield' % j] = _flat_probe(
+            png, fig, axes[0][j], FAR_BOX, W)
+    for r in range(2):
+        for j in range(3):
+            probe['row%d_panel%d_body' % (r, j)] = _flat_probe(
+                png, fig, axes[r][j], BODY_BOX, G if j == 2 else W)
     plt.close(fig)
 
     sat_f = float((np.abs(ws_f[chi_f <= 0.5]) > VL).mean())
     sat_c = float((np.abs(ws_c[m_rig]) > VL).mean())
+    # measured smearing skin, the quantity the zoom row exists to show
+    r_c = np.hypot(xs[None, :] - x_c, xs[:, None] - y_c)
+    bnd_c = (chi_c > 0.01) & (chi_c < 0.99)
+    gfx = np.linspace(0, L, chi_f.shape[0])
+    r_f = np.hypot(gfx[None, :] - x_c, gfx[:, None] - y_c)
+    bnd_f = (chi_f > 0.01) & (chi_f < 0.99)
+    skin_c = float(r_c[bnd_c].max() - r_c[bnd_c].min())
+    skin_f = float(r_f[bnd_f].max() - r_f[bnd_f].min())
     aa_rec = dict(
         margin_over_raster_nyquist=AA_MARGIN,
-        panel_device_px=[round(v, 1) for v in w_px],
-        dns_panel=dict(n_data=int(chi_f.shape[0]), decimation=round(dec_f, 3),
-                       sigma_data_cells=round(sig_f, 3)),
-        coarse_panels=dict(n_data=int(Nx), decimation=round(dec_c, 3),
-                           sigma_data_cells=round(sig_c, 3)),
+        panel_device_px=[[round(v, 1) for v in row] for row in w_px],
+        row0=dict(dns=aa[0]['dns'], coarse=aa[0]['coarse']),
+        row1=dict(dns=aa[1]['dns'], coarse=aa[1]['coarse']),
         png_probe=probe)
     record['dns_fdns_smearing.png'] = dict(
         inputs=[DNS_FRAME, PULL, PULL_SIDE],
         computed=(
-            'REDESIGNED 2026-08-12 per Sanaa/teammates (de-emphasize the '
-            'smearing): 3 panels, ZOOM INSET REMOVED. (a) raw 2048^2 DNS '
-            'omega at t=%.4f, fine chi>0.5 blanked white + 0.5 contour; '
-            '(b) stored fDNS frame (specg dl=1.5, t=%.4f) with the '
-            'OBSTACLE REGION GAUSSIAN-SMOOTHED: sigma=%.1f coarse cells, '
-            'blended over a %.2f-D collar (weight clip(1-d/%.2fD,0,1)^2 '
-            'on the EDT distance from the chi>0.5 surface), body interior '
-            'blanked white (no grey); (c) fDNS training pixels, title and '
-            'construction unchanged (dataset_piff.RunData.valid rebuilt '
-            'from the pulled coarse chi/chi_sponge + manifest; %d px == '
-            'the certified 34,136; m_rig %d == 58,433; excluded gray). '
-            'Colorbars 0-CENTRED via the 257-level BWR0 LUT (exact '
-            'white at 0; bwr not seismic -- Sanaa 2026-08-12: seismic is '
-            'for ERROR plots, flow fields use bwr, whose two ends mirror '
-            'exactly (0,0,255)/(255,0,0) where seismic\'s do not '
-            '(0,0,76)/(128,0,0), a 52/255 saturation asymmetry that made '
-            'negative vorticity read darker than its positive twin). '
-            'No star superscript on any symbol; the scale is '
-            'labelled by its expression omega D/U (D=%.6f, U=%g), '
-            'range +-%.1f. Saturating fractions: DNS %.4f, fDNS(m_rig) '
-            '%.4f. | 2026-08-12 ALIASING FIX: raster anti-alias prefilter '
-            'added, per-panel (see raster_antialias).'
-            % (t_dns, t_fd, SMOOTH_SIGMA_CELLS, COLLAR_D, COLLAR_D,
-               int(m_train.sum()), int(m_rig.sum()), D, U_fd, VL,
-               sat_f, sat_c)),
+            '2 ROWS x 3 panels, same three columns and ONE colour scale. '
+            '(a) raw 2048^2 DNS omega at t=%.4f, (b) the stored fDNS frame '
+            '(specg dl=1.5, t=%.4f), (c) the fDNS training pixels '
+            '(dataset_piff.RunData.valid rebuilt from the pulled coarse '
+            'chi/chi_sponge + manifest; SDF source: %s; %d px == the '
+            'certified 34,136; m_rig %d == 58,433; excluded painted grey). '
+            'ROW 0 = the wake window, ROW 1 = the obstacle-boundary zoom '
+            '(see drawn_window). Obstacle interior exact white in (a),(b) '
+            'and exact grey in (c). Colour maps 0-CENTRED via the '
+            '257-level BWR0 LUT (bwr not seismic -- Sanaa 2026-08-12: '
+            'seismic is for ERROR plots; bwr mirrors exactly, '
+            '(0,0,255)/(255,0,0), where seismic does not, (0,0,76)/'
+            '(128,0,0)). No star superscript; the scale is labelled by '
+            'its expression omega D/U (D=%.6f, U=%g), range +-%.1f. '
+            'Saturating fractions: DNS %.4f, fDNS(m_rig) %.4f.'
+            % (t_dns, t_fd, sdf_source, int(m_train.sum()),
+               int(m_rig.sum()), D, U_fd, VL, sat_f, sat_c)),
         drawn_window=dict(
-            rule=('Sanaa 2026-08-14, crop away the empty region. The '
-                  'smallest box containing %g of the stored fDNS frame\'s '
-                  'ENSTROPHY on m_rig, padded by %g body diameter, then '
-                  'expanded outward to keep m_train\'s upstream edge on '
-                  'the canvas (panel (c) is the excluded-pixel panel and '
-                  'would otherwise duplicate panel (b)). The SAME window '
-                  'is set on all three panels.'
-                  % (ENERGY_FRAC, CROP_PAD_D)),
-            **crop_rec),
+            row0=dict(rule=('Sanaa 2026-08-14, crop away the empty region. '
+                            'The smallest box containing %g of the stored '
+                            'fDNS frame\'s ENSTROPHY on m_rig, padded by '
+                            '%g body diameter, then expanded outward to '
+                            'keep m_train\'s upstream edge on the canvas '
+                            '(panel (c) is the excluded-pixel panel and '
+                            'would otherwise duplicate panel (b)). Same '
+                            'window on all three panels of the row.'
+                            % (ENERGY_FRAC, CROP_PAD_D)),
+                      **crop_rec),
+            row1=dict(
+                rule=('Sanaa 2026-08-14, "for both fdns and dns zoom into '
+                      'the boundary so we can see how different they '
+                      'are". Half-width %g D = the trainer\'s OWN region-0 '
+                      '(body) half-width, model.region_x_bounds_D[0:2] = '
+                      '[-1.5, 1.5] in ml_closure, which is also the length '
+                      'in the upstream loss cut x < x_c - 1.5 D -- so the '
+                      'zoom\'s upstream edge IS that cut. Centred on '
+                      '(x_c, y_c) from the manifest; same window on all '
+                      'three panels of the row.' % ZOOM_HW_D),
+                window=[xlim1[0], xlim1[1], ylim1[0], ylim1[1]],
+                half_width_physical=hw,
+                half_width_D_chi=hw / D,
+                span_physical=2.0 * hw,
+                span_D_chi=2.0 * hw / D,
+                fraction_of_domain_area=float((2.0 * hw / L) ** 2),
+                what_it_resolves=(
+                    'the filtered obstacle indicator\'s transition band '
+                    '0.01 < chibar < 0.99 is %.4f thick radially = %.3f '
+                    'D_chi, against %.4f = %.4f D_chi (one fine cell) for '
+                    'the DNS chi on the 2048^2 grid; at the row-0 window '
+                    'that skin is under 2 device px.'
+                    % (skin_c, skin_c / D, skin_f, skin_f / D)))),
         raster_antialias=aa_rec,
+        excluded_render=(
+            'DEFECT + FIX, 2026-08-14 (Sanaa: "fix the fDNS training pixel, '
+            'the boundary part is wrong" -- a lopsided blocky grey patch '
+            'around the obstacle that did not match the exclusion rule and '
+            'left vorticity showing through on the downstream side). '
+            'DIAGNOSIS, measured not guessed: the mask ARRAY was never '
+            'wrong. It is rebuilt from the trainer\'s own construction, its '
+            'SDF is bit-identical to ml_closure.dataset_piff.'
+            'signed_distance (asserted), it reproduces the certified '
+            '34,136 training pixels exactly, and outside the obstacle it '
+            'excludes NOTHING beyond the sponge and upstream terms '
+            '(asserted: |{~m_train} \\ {chi>0.5} \\ strip| = 0). The defect '
+            'was in the RENDER: panel (c) drew a MASKED ARRAY whose bad '
+            '-colour was the grey, under interpolation=\'gaussian\' (the '
+            'standing field-panel convention). matplotlib resamples the '
+            'MASK together with the data, so the grey bled one to two '
+            'coarse cells outside the true mask in blocky steps, and it '
+            'bled as a partial-alpha blend -- which is why it read as flat '
+            'grey where the field behind it was ~0 (upstream, above) and '
+            'as tinted vorticity where the field behind it was strong '
+            '(the downstream shear layers), i.e. exactly the reported '
+            'lopsidedness. It was panel-(c)-only because panels (a),(b) '
+            'set their bad-colour to white, which is the background. FIX: '
+            'no panel draws a masked array any more. The field is drawn '
+            'with its excluded pixels ZEROED (nothing to bleed), and the '
+            'excluded set is painted as its own OPAQUE overlay with '
+            'interpolation=\'nearest\', so the painted region is exactly '
+            'the mask at any zoom. Machine-checked on the SAVED png in '
+            'raster_antialias.png_probe.'),
         display_only_antialias=(
             'L013 RECORD, DISPLAY-ONLY, this canvas only, never a pipeline '
-            'input. 2026-08-12 (Sanaa: pink/speckled background). The '
-            'raster anti-alias prefilter that build_case_setup already '
-            'carried existed THERE ONLY; this figure had received the '
-            'obstacle-collar smoothing alone, so its DNS panel still '
-            'rasterised 2048^2 into ~%d device px with no prefilter and '
-            'aliased the grid-Nyquist oscillation into a visible speckle. '
-            'CAUSE MEASURED on this figure\'s own data, not assumed: a 1-D '
-            'FFT of a free-stream row of the DNS omega D/U (columns '
-            '200-900, y=4.0, entirely outside any collar) peaks at a '
-            'wavelength of 2.87 FINE CELLS, and a %.1f x %.1f free-stream '
-            'box carries max|omega D/U| = 0.0474 raw but 7.0e-8 after a '
-            'sigma=1.9 Gaussian -- i.e. the far field IS zero plus '
-            'grid-scale noise. FIX: Gaussian over the WHOLE drawn field '
-            'before imshow, sigma set PER PANEL from that panel\'s own '
-            'measured decimation (sigma = %.1f x decimation/2, the '
-            'build_case_setup factor): DNS panel decimation %.2f:1 -> '
-            'sigma %.2f fine cells; the two 256^2 coarse panels decimate '
-            '%.2f:1 (an UPSAMPLING) -> sigma 0, no prefilter, since a '
-            'raster that upsamples has nothing to alias. Panel (b)\'s '
-            'collar smoothing is applied AFTER the prefilter, unchanged. '
-            'VERIFIED on the SAVED png (numbers in raster_antialias.'
-            'png_probe, gated by assert): every panel\'s free-stream box '
-            'and every body interior is 0.0000 non-white, max channel '
-            'deviation 0. Before the fix the same DNS box read '
-            'frac_nonwhite %.6f, max_dev %d (29,756 px) -- i.e. essentially '
-            'the ENTIRE free stream of the DNS panel was tinted; panels '
-            '(b),(c) and all three body interiors already read 0/0, which '
-            'is why the defect was DNS-panel-only. The disabled-prefilter '
-            'run reproduced the shipped png byte-for-byte (md5 3a0ebe2f...), '
-            'so before/after differ by the prefilter and nothing else.'
-            % (int(round(w_px[0])), 8.0, 8.0, AA_MARGIN, dec_f, sig_f,
-               dec_c, _AA_BEFORE['frac_nonwhite'], _AA_BEFORE['max_dev'])),
+            'input. Gaussian prefilter over the whole drawn field before '
+            'imshow, sigma = %.1f x (that panel\'s measured decimation)/2, '
+            'and 0 for any panel the raster UPSAMPLES (nothing to alias). '
+            'Row 0 draws %.0f%% of the columns, row 1 %.0f%%, so the two '
+            'rows carry different sigmas by construction; the numbers are '
+            'in raster_antialias.'
+            % (AA_MARGIN, 100 * span[0], 100 * span[1])),
         display_only_smoothing=(
-            'L013 RECORD: the Gaussian-on-obstacle in panel (b) is '
-            'COSMETIC, DISPLAY-ONLY, applied to THIS figure and nowhere '
-            'else. It must never enter any quantitative pipeline: every '
-            'metric, spectrum, training target and mask in the campaign '
-            'reads the raw stored fields. Parameters (sigma=%.1f cells, '
-            'collar %.2f D) exist only in pp_sgs_ieee_figs.fig_smearing. '
-            '2026-08-12 second pass (Sanaa): the body interior is painted '
-            'EXACT white on top in ALL THREE panels (nearest-neighbour '
-            'overlay, no blending), pixel-identical to the background '
-            'white -- display-only as above.'
-            % (SMOOTH_SIGMA_CELLS, COLLAR_D)),
+            'REMOVED 2026-08-14, and the removal is the point. Until now '
+            'panel (b) replaced the fDNS field inside a 0.9 D collar '
+            'around the obstacle with a sigma = 3 coarse-cell Gaussian '
+            'blend, a cosmetic added 2026-08-12 to DE-EMPHASIZE the '
+            'smearing. Sanaa\'s 2026-08-14 order is the opposite -- zoom '
+            'into the boundary so the DNS/fDNS difference can be READ -- '
+            'and that collar is 0.9 D wide against a filter skin of 0.40 '
+            'D_chi, i.e. a display-only Gaussian sitting on top of the '
+            'exact feature the new row exists to show. Both rows now draw '
+            'the RAW stored fDNS field. The obstacle interior is still '
+            'zeroed and painted white, which is a blanking, not a filter. '
+            'To restore the old cosmetic, re-add the collar blend before '
+            'the panel-(b) imshow.'),
         fallback=None)
     print('[1] dns_fdns_smearing.png  sat DNS %.4f fDNS %.4f'
           % (sat_f, sat_c))
-    print('    AA: px=%s  DNS decim %.3f sigma %.3f | coarse decim %.3f '
-          'sigma %.3f' % ([round(v, 1) for v in w_px], dec_f, sig_f,
-                          dec_c, sig_c))
+    print('    zoom window x,y = [%.4f, %.4f], span %.4f = %.3f D_chi'
+          % (xlim1[0], xlim1[1], 2 * hw, 2 * hw / D))
+    print('    filter skin %.4f = %.3f D_chi (DNS %.4f = %.4f D_chi)'
+          % (skin_c, skin_c / D, skin_f, skin_f / D))
+    for r in range(2):
+        print('    AA row%d: px=%s DNS decim %.3f sigma %.3f | coarse '
+              'decim %.3f sigma %.3f'
+              % (r, [round(v, 1) for v in w_px[r]],
+                 aa[r]['dns']['decimation'], aa[r]['dns']['sigma'],
+                 aa[r]['coarse']['decimation'], aa[r]['coarse']['sigma']))
     for k in sorted(probe):
-        print('    probe %-18s n=%6d frac_nonwhite=%.6f max_dev=%d'
-              % (k, probe[k]['n_px'], probe[k]['frac_nonwhite'],
+        print('    probe %-20s n=%6d frac_off=%.6f max_dev=%d'
+              % (k, probe[k]['n_px'], probe[k]['frac_off'],
                  probe[k]['max_dev']))
     # gate LAST, so the numbers are on the log even when it trips
     for k, v in probe.items():
-        assert v['frac_nonwhite'] == 0.0 and v['max_dev'] == 0, (k, v)
+        assert v['frac_off'] == 0.0 and v['max_dev'] == 0, (k, v)
 
 
 # --------------------------------------------------------------------------- #

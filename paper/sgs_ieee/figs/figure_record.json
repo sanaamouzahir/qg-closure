@@ -12,121 +12,234 @@
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\paperpull\\paper_stage.npz",
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\paperpull\\paper_stage_sidecar.json"
   ],
-  "computed": "REDESIGNED 2026-08-12 per Sanaa/teammates (de-emphasize the smearing): 3 panels, ZOOM INSET REMOVED. (a) raw 2048^2 DNS omega at t=54.0000, fine chi>0.5 blanked white + 0.5 contour; (b) stored fDNS frame (specg dl=1.5, t=54.0000) with the OBSTACLE REGION GAUSSIAN-SMOOTHED: sigma=3.0 coarse cells, blended over a 0.90-D collar (weight clip(1-d/0.90D,0,1)^2 on the EDT distance from the chi>0.5 surface), body interior blanked white (no grey); (c) fDNS training pixels, title and construction unchanged (dataset_piff.RunData.valid rebuilt from the pulled coarse chi/chi_sponge + manifest; 34136 px == the certified 34,136; m_rig 58433 == 58,433; excluded gray). Colorbars 0-CENTRED via the 257-level BWR0 LUT (exact white at 0; bwr not seismic -- Sanaa 2026-08-12: seismic is for ERROR plots, flow fields use bwr, whose two ends mirror exactly (0,0,255)/(255,0,0) where seismic's do not (0,0,76)/(128,0,0), a 52/255 saturation asymmetry that made negative vorticity read darker than its positive twin). No star superscript on any symbol; the scale is labelled by its expression omega D/U (D=1.248409, U=2), range +-1.5. Saturating fractions: DNS 0.0100, fDNS(m_rig) 0.0132. | 2026-08-12 ALIASING FIX: raster anti-alias prefilter added, per-panel (see raster_antialias).",
+  "computed": "2 ROWS x 3 panels, same three columns and ONE colour scale. (a) raw 2048^2 DNS omega at t=54.0000, (b) the stored fDNS frame (specg dl=1.5, t=54.0000), (c) the fDNS training pixels (dataset_piff.RunData.valid rebuilt from the pulled coarse chi/chi_sponge + manifest; SDF source: ml_closure/dataset_piff.signed_distance (imported); 34136 px == the certified 34,136; m_rig 58433 == 58,433; excluded painted grey). ROW 0 = the wake window, ROW 1 = the obstacle-boundary zoom (see drawn_window). Obstacle interior exact white in (a),(b) and exact grey in (c). Colour maps 0-CENTRED via the 257-level BWR0 LUT (bwr not seismic -- Sanaa 2026-08-12: seismic is for ERROR plots; bwr mirrors exactly, (0,0,255)/(255,0,0), where seismic does not, (0,0,76)/(128,0,0)). No star superscript; the scale is labelled by its expression omega D/U (D=1.248409, U=2), range +-1.5. Saturating fractions: DNS 0.0100, fDNS(m_rig) 0.0132.",
   "drawn_window": {
-   "rule": "Sanaa 2026-08-14, crop away the empty region. The smallest box containing 0.99 of the stored fDNS frame's ENSTROPHY on m_rig, padded by 1 body diameter, then expanded outward to keep m_train's upstream edge on the canvas (panel (c) is the excluded-pixel panel and would otherwise duplicate panel (b)). The SAME window is set on all three panels.",
-   "enstrophy_fraction": 0.99,
-   "box_before_pad": [
-    12.026409377023427,
-    24.101906139259196,
-    10.161088738954486,
-    14.088079555941729
-   ],
-   "pad": 1.24840877940353,
-   "edges_kept": [
-    [
-     "x",
+   "row0": {
+    "rule": "Sanaa 2026-08-14, crop away the empty region. The smallest box containing 0.99 of the stored fDNS frame's ENSTROPHY on m_rig, padded by 1 body diameter, then expanded outward to keep m_train's upstream edge on the canvas (panel (c) is the excluded-pixel panel and would otherwise duplicate panel (b)). Same window on all three panels of the row.",
+    "enstrophy_fraction": 0.99,
+    "box_before_pad": [
+     12.026409377023427,
+     24.101906139259196,
+     10.161088738954486,
+     14.088079555941729
+    ],
+    "pad": 1.24840877940353,
+    "edges_kept": [
+     [
+      "x",
+      10.681415022205297,
+      "low"
+     ]
+    ],
+    "window": [
+     9.433006242801767,
+     25.083653843506003,
+     8.912679959550957,
+     15.336488335345258
+    ],
+    "fraction_of_domain_area": 0.16041491312581693,
+    "same_window_on_all_three_panels": true
+   },
+   "row1": {
+    "rule": "Sanaa 2026-08-14, \"for both fdns and dns zoom into the boundary so we can see how different they are\". Half-width 1.5 D = the trainer's OWN region-0 (body) half-width, model.region_x_bounds_D[0:2] = [-1.5, 1.5] in ml_closure, which is also the length in the upstream loss cut x < x_c - 1.5 D -- so the zoom's upstream edge IS that cut. Centred on (x_c, y_c) from the manifest; same window on all three panels of the row.",
+    "window": [
      10.681415022205297,
-     "low"
-    ]
-   ],
-   "window": [
-    9.433006242801767,
-    25.083653843506003,
-    8.912679959550957,
-    15.336488335345258
-   ],
-   "fraction_of_domain_area": 0.16041491312581693,
-   "same_window_on_all_three_panels": true
+     14.451326206513048,
+     10.681415022205297,
+     14.451326206513048
+    ],
+    "half_width_physical": 1.8849555921538768,
+    "half_width_D_chi": 1.5098865237510417,
+    "span_physical": 3.7699111843077535,
+    "span_D_chi": 3.0197730475020834,
+    "fraction_of_domain_area": 0.022500000000000023,
+    "what_it_resolves": "the filtered obstacle indicator's transition band 0.01 < chibar < 0.99 is 0.4960 thick radially = 0.397 D_chi, against 0.0346 = 0.0277 D_chi (one fine cell) for the DNS chi on the 2048^2 grid; at the row-0 window that skin is under 2 device px."
+   }
   },
   "raster_antialias": {
    "margin_over_raster_nyquist": 1.7,
    "panel_device_px": [
-    541.5,
-    541.5,
-    541.5
+    [
+     541.5,
+     541.5,
+     541.5
+    ],
+    [
+     541.5,
+     541.5,
+     541.5
+    ]
    ],
-   "dns_panel": {
-    "n_data": 2048,
-    "decimation": 2.355,
-    "sigma_data_cells": 2.002
+   "row0": {
+    "dns": {
+     "decimation": 2.355,
+     "sigma": 2.002
+    },
+    "coarse": {
+     "decimation": 0.294,
+     "sigma": 0.0
+    }
    },
-   "coarse_panels": {
-    "n_data": 256,
-    "decimation": 0.294,
-    "sigma_data_cells": 0.0
+   "row1": {
+    "dns": {
+     "decimation": 0.567,
+     "sigma": 0.0
+    },
+    "coarse": {
+     "decimation": 0.071,
+     "sigma": 0.0
+    }
    },
    "png_probe": {
-    "panel_0_farfield": {
+    "row0_panel0_farfield": {
      "box": [
       14.0,
       22.0,
       9.0,
       9.6
      ],
-     "n_px": 5817,
-     "frac_nonwhite": 0.0,
-     "max_dev": 0
-    },
-    "panel_0_body": {
-     "box": [
-      12.28,
-      12.86,
-      12.28,
-      12.86
+     "rgb": [
+      255,
+      255,
+      255
      ],
-     "n_px": 400,
-     "frac_nonwhite": 0.0,
+     "n_px": 5540,
+     "frac_off": 0.0,
      "max_dev": 0
     },
-    "panel_1_farfield": {
+    "row0_panel1_farfield": {
      "box": [
       14.0,
       22.0,
       9.0,
       9.6
      ],
-     "n_px": 5817,
-     "frac_nonwhite": 0.0,
-     "max_dev": 0
-    },
-    "panel_1_body": {
-     "box": [
-      12.28,
-      12.86,
-      12.28,
-      12.86
+     "rgb": [
+      255,
+      255,
+      255
      ],
-     "n_px": 400,
-     "frac_nonwhite": 0.0,
+     "n_px": 5540,
+     "frac_off": 0.0,
      "max_dev": 0
     },
-    "panel_2_farfield": {
+    "row0_panel2_farfield": {
      "box": [
       14.0,
       22.0,
       9.0,
       9.6
      ],
-     "n_px": 5817,
-     "frac_nonwhite": 0.0,
+     "rgb": [
+      255,
+      255,
+      255
+     ],
+     "n_px": 5540,
+     "frac_off": 0.0,
      "max_dev": 0
     },
-    "panel_2_body": {
+    "row0_panel0_body": {
      "box": [
       12.28,
       12.86,
       12.28,
       12.86
      ],
+     "rgb": [
+      255,
+      255,
+      255
+     ],
      "n_px": 400,
-     "frac_nonwhite": 0.0,
+     "frac_off": 0.0,
+     "max_dev": 0
+    },
+    "row0_panel1_body": {
+     "box": [
+      12.28,
+      12.86,
+      12.28,
+      12.86
+     ],
+     "rgb": [
+      255,
+      255,
+      255
+     ],
+     "n_px": 400,
+     "frac_off": 0.0,
+     "max_dev": 0
+    },
+    "row0_panel2_body": {
+     "box": [
+      12.28,
+      12.86,
+      12.28,
+      12.86
+     ],
+     "rgb": [
+      204,
+      204,
+      204
+     ],
+     "n_px": 400,
+     "frac_off": 0.0,
+     "max_dev": 0
+    },
+    "row1_panel0_body": {
+     "box": [
+      12.28,
+      12.86,
+      12.28,
+      12.86
+     ],
+     "rgb": [
+      255,
+      255,
+      255
+     ],
+     "n_px": 6889,
+     "frac_off": 0.0,
+     "max_dev": 0
+    },
+    "row1_panel1_body": {
+     "box": [
+      12.28,
+      12.86,
+      12.28,
+      12.86
+     ],
+     "rgb": [
+      255,
+      255,
+      255
+     ],
+     "n_px": 6889,
+     "frac_off": 0.0,
+     "max_dev": 0
+    },
+    "row1_panel2_body": {
+     "box": [
+      12.28,
+      12.86,
+      12.28,
+      12.86
+     ],
+     "rgb": [
+      204,
+      204,
+      204
+     ],
+     "n_px": 6889,
+     "frac_off": 0.0,
      "max_dev": 0
     }
    }
   },
-  "display_only_antialias": "L013 RECORD, DISPLAY-ONLY, this canvas only, never a pipeline input. 2026-08-12 (Sanaa: pink/speckled background). The raster anti-alias prefilter that build_case_setup already carried existed THERE ONLY; this figure had received the obstacle-collar smoothing alone, so its DNS panel still rasterised 2048^2 into ~541 device px with no prefilter and aliased the grid-Nyquist oscillation into a visible speckle. CAUSE MEASURED on this figure's own data, not assumed: a 1-D FFT of a free-stream row of the DNS omega D/U (columns 200-900, y=4.0, entirely outside any collar) peaks at a wavelength of 2.87 FINE CELLS, and a 8.0 x 8.0 free-stream box carries max|omega D/U| = 0.0474 raw but 7.0e-8 after a sigma=1.9 Gaussian -- i.e. the far field IS zero plus grid-scale noise. FIX: Gaussian over the WHOLE drawn field before imshow, sigma set PER PANEL from that panel's own measured decimation (sigma = 1.7 x decimation/2, the build_case_setup factor): DNS panel decimation 2.36:1 -> sigma 2.00 fine cells; the two 256^2 coarse panels decimate 0.29:1 (an UPSAMPLING) -> sigma 0, no prefilter, since a raster that upsamples has nothing to alias. Panel (b)'s collar smoothing is applied AFTER the prefilter, unchanged. VERIFIED on the SAVED png (numbers in raster_antialias.png_probe, gated by assert): every panel's free-stream box and every body interior is 0.0000 non-white, max channel deviation 0. Before the fix the same DNS box read frac_nonwhite 0.999933, max_dev 10 (29,756 px) -- i.e. essentially the ENTIRE free stream of the DNS panel was tinted; panels (b),(c) and all three body interiors already read 0/0, which is why the defect was DNS-panel-only. The disabled-prefilter run reproduced the shipped png byte-for-byte (md5 3a0ebe2f...), so before/after differ by the prefilter and nothing else.",
-  "display_only_smoothing": "L013 RECORD: the Gaussian-on-obstacle in panel (b) is COSMETIC, DISPLAY-ONLY, applied to THIS figure and nowhere else. It must never enter any quantitative pipeline: every metric, spectrum, training target and mask in the campaign reads the raw stored fields. Parameters (sigma=3.0 cells, collar 0.90 D) exist only in pp_sgs_ieee_figs.fig_smearing. 2026-08-12 second pass (Sanaa): the body interior is painted EXACT white on top in ALL THREE panels (nearest-neighbour overlay, no blending), pixel-identical to the background white -- display-only as above.",
+  "excluded_render": "DEFECT + FIX, 2026-08-14 (Sanaa: \"fix the fDNS training pixel, the boundary part is wrong\" -- a lopsided blocky grey patch around the obstacle that did not match the exclusion rule and left vorticity showing through on the downstream side). DIAGNOSIS, measured not guessed: the mask ARRAY was never wrong. It is rebuilt from the trainer's own construction, its SDF is bit-identical to ml_closure.dataset_piff.signed_distance (asserted), it reproduces the certified 34,136 training pixels exactly, and outside the obstacle it excludes NOTHING beyond the sponge and upstream terms (asserted: |{~m_train} \\ {chi>0.5} \\ strip| = 0). The defect was in the RENDER: panel (c) drew a MASKED ARRAY whose bad -colour was the grey, under interpolation='gaussian' (the standing field-panel convention). matplotlib resamples the MASK together with the data, so the grey bled one to two coarse cells outside the true mask in blocky steps, and it bled as a partial-alpha blend -- which is why it read as flat grey where the field behind it was ~0 (upstream, above) and as tinted vorticity where the field behind it was strong (the downstream shear layers), i.e. exactly the reported lopsidedness. It was panel-(c)-only because panels (a),(b) set their bad-colour to white, which is the background. FIX: no panel draws a masked array any more. The field is drawn with its excluded pixels ZEROED (nothing to bleed), and the excluded set is painted as its own OPAQUE overlay with interpolation='nearest', so the painted region is exactly the mask at any zoom. Machine-checked on the SAVED png in raster_antialias.png_probe.",
+  "display_only_antialias": "L013 RECORD, DISPLAY-ONLY, this canvas only, never a pipeline input. Gaussian prefilter over the whole drawn field before imshow, sigma = 1.7 x (that panel's measured decimation)/2, and 0 for any panel the raster UPSAMPLES (nothing to alias). Row 0 draws 62% of the columns, row 1 15%, so the two rows carry different sigmas by construction; the numbers are in raster_antialias.",
+  "display_only_smoothing": "REMOVED 2026-08-14, and the removal is the point. Until now panel (b) replaced the fDNS field inside a 0.9 D collar around the obstacle with a sigma = 3 coarse-cell Gaussian blend, a cosmetic added 2026-08-12 to DE-EMPHASIZE the smearing. Sanaa's 2026-08-14 order is the opposite -- zoom into the boundary so the DNS/fDNS difference can be READ -- and that collar is 0.9 D wide against a filter skin of 0.40 D_chi, i.e. a display-only Gaussian sitting on top of the exact feature the new row exists to show. Both rows now draw the RAW stored fDNS field. The obstacle interior is still zeroed and painted white, which is a blanking, not a filter. To restore the old cosmetic, re-add the collar blend before the panel-(b) imshow.",
   "fallback": null
  },
  "geometries_overview": {
