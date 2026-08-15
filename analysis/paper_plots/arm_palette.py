@@ -263,32 +263,41 @@ def texnum(x, thousands=False):
 # that uses it MUST say so in its caption -- that requirement is absolute
 # and is enforced at the call sites.
 #
-# SMOOTHING IS NOW OFF ENTIRELY (Sanaa 2026-08-14, second ruling, verbatim:
-# "for these no need to show the smoothened version after all u can just show
-# the noisy one").  The RAW record is the plotted quantity on both consumers
-# -- `analysis/force_traces/ft_cdcl` (res_cape_cdcl) and
-# `pp_timeresolved.fig_C3a` (res_sub6000_correlation) -- and no running mean
-# is applied at all.
+# THE TWO CONSUMERS NOW DIVERGE, AND SO DO THEIR SWITCHES (Sanaa 2026-08-14,
+# two rulings the same day that point opposite ways):
 #
-# THE ONE SWITCH IS `SMOOTH_CURVES` BELOW.  Setting it True restores the
-# centred running mean as the plotted curve on BOTH figures in a single edit;
-# the machinery (`running_mean`, `window_samples`, the per-leg window in the
-# figure records) is untouched and still exercised by that path.
+#   FORCE TRACES  `analysis/force_traces/ft_cdcl` (res_cape_cdcl) -- RAW.
+#                 "for these no need to show the smoothened version after all
+#                 u can just show the noisy one".  Driven by `SMOOTH_CURVES`
+#                 below, which is False.
+#   CORRELATION   `pp_timeresolved.fig_C3a` (res_sub6000_correlation) --
+#                 SMOOTHED.  "for the corr lets keep the smooth".  Driven by
+#                 `pp_timeresolved.C3A_SMOOTH`, which is True, and NOT by the
+#                 flag below.
+#
+# THAT SPLIT IS THE WHOLE POINT: while both figures read `SMOOTH_CURVES`,
+# satisfying one ruling silently broke the other.  Do not re-merge them.
+# `SMOOTH_CURVES` below now governs the FORCE TRACES ONLY; setting it True
+# restores the centred running mean there.  The shared machinery
+# (`running_mean`, `window_samples`, the per-leg window in the figure
+# records) is untouched and is exercised by both paths.
 # `DRAW_RAW_BEHIND` is the SECOND, nested switch: it only means anything when
 # `SMOOTH_CURVES` is True, where it puts the faded raw record behind the
 # smoothed curve at alpha 0.25.  With SMOOTH_CURVES False the raw record IS
 # the curve, so an underlay of itself would be a second copy and is skipped.
 #
-# CAPTION CONSEQUENCE, and it runs the other way now: while the curves were
-# smoothed the caption HAD to say so.  With SMOOTH_CURVES False that sentence
-# is FALSE and must come out of any caption carrying it (main.tex figures
-# res_cape_cdcl and res_sub6000_correlation both end with "Curves are
-# smoothed with a centred running mean over one shedding period; reported
-# means and ratios are computed from the raw record." -- that sentence is now
-# wrong on both).  The figure records below still state, per figure, which
-# path was taken, so the caption can always be checked against the artifact.
+# CAPTION CONSEQUENCE, and it now runs OPPOSITE WAYS on the two figures:
 #
-SMOOTH_CURVES = False
+#   res_cape_cdcl (Fig. 10)          RAW.  Any caption sentence claiming a
+#                                    running mean is FALSE and must be OUT.
+#   res_sub6000_correlation (Fig 11) SMOOTHED.  The caption MUST say so, and
+#                                    must say single-realisation moving
+#                                    average, NOT ensemble average.
+#
+# The figure records still state, per figure, which path was taken, so either
+# caption can always be checked against the artifact.
+#
+SMOOTH_CURVES = False     # FORCE TRACES ONLY -- see the split above
 DRAW_RAW_BEHIND = False
 RAW_ALPHA = 0.25          # used only when DRAW_RAW_BEHIND is True
 RAW_LW_SCALE = 0.55       # ditto

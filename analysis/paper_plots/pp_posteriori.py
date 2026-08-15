@@ -1003,11 +1003,16 @@ def fig_B4(case, outdir):
     # SANAA 2026-08-12 (round 4): no in-axes legend on any delivered mean
     # plot -- the upper-left box sat on the curves.  One horizontal legend
     # UNDER the axes, same handles as every other profile figure.
-    # Sanaa 2026-08-14: an a-posteriori figure must say so on the canvas.
+    # NO 'a posteriori' ON THE CANVAS (Sanaa 2026-08-14, second ruling,
+    # verbatim: "remoce the posteriori, only the legend in the overleaf
+    # should say that not the plot itself, same with all the other plots").
+    # It was a legend TITLE here for a few hours on 08-14 and is gone; the
+    # LaTeX caption is where the figure says what kind of test it is, and
+    # that caption must now carry the words itself.  The legend -- the ARM
+    # NAMES -- is unchanged.
     fig.legend(handles=S.legend_handles(arms, profile=True),
                loc='lower center', ncol=min(len(arms), 6),
-               bbox_to_anchor=(0.5, 0.004), title='a posteriori',
-               title_fontproperties={'style': 'italic'})
+               bbox_to_anchor=(0.5, 0.004))
     fig.suptitle('B4  resolved Reynolds-stress profiles', y=0.99)
     fig.tight_layout(rect=(0, 0.055, 1, 0.965))
     cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '

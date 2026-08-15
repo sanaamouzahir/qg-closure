@@ -30,9 +30,11 @@ is ONE curve and it is the RAW RECORD -- no running mean, no underlay.  Sanaa,
 verbatim: "for these no need to show the smoothened version after all u can
 just show the noisy one".  The smoothing that shipped on 08-13/08-14 is kept
 in place behind `arm_palette.SMOOTH_CURVES`; setting that True restores the
-centred one-T_shed running mean as the drawn curve on this figure AND on
-`pp_timeresolved.fig_C3a`, and `arm_palette.DRAW_RAW_BEHIND` (nested inside
-it) additionally puts the faded raw trace behind it.  The window is still
+centred one-T_shed running mean as the drawn curve ON THIS FIGURE, and
+`arm_palette.DRAW_RAW_BEHIND` (nested inside it) additionally puts the faded
+raw trace behind it.  It NO LONGER touches `pp_timeresolved.fig_C3a`: Sanaa
+ruled the correlation figure smoothed and this one raw on the same day
+(2026-08-14), so C3a has its own `pp_timeresolved.C3A_SMOOTH`.  The window is still
 COMPUTED per leg and still written into the figure record, so the two paths
 stay comparable, and the record states which one was taken.
 
@@ -162,12 +164,19 @@ PCT_LO, PCT_HI = 0.1, 99.9
 # a curve drawn exactly on the spine reads as clipped even where it is not.
 AXIS_PAD = 0.02
 
-# LEGEND (Sanaa 2026-08-14: "make the legend text bigger", and every a
-# posteriori figure must SAY a posteriori).  It sits ABOVE the C_D axes
-# rather than inside it: with the running mean gone the raw record fills the
-# frame edge to edge, so an in-axes box now covers signal wherever it is put.
+# LEGEND (Sanaa 2026-08-14: "make the legend text bigger").  It sits ABOVE
+# the C_D axes rather than inside it: with the running mean gone the raw
+# record fills the frame edge to edge, so an in-axes box now covers signal
+# wherever it is put.
+#
+# NO 'a posteriori' ON THE CANVAS (Sanaa 2026-08-14, second ruling, verbatim:
+# "remoce the posteriori, only the legend in the overleaf should say that not
+# the plot itself").  The words were a legend TITLE here for a few hours on
+# 08-14; they are gone.  What the figure IS belongs to the LaTeX caption, so
+# the caption for this figure must now carry "a posteriori" itself -- the
+# canvas no longer says it anywhere.  The legend (the ARM NAMES) stays.
 LEGEND_FONTSIZE = 13.0
-LEGEND_TITLE = 'a posteriori'
+LEGEND_TITLE = None
 
 MEMBERS = ('FPC-const', 'FPCape-const', 'FPSub-sail_3900',
            'FPC-telS-A', 'FPCape-const_short', 'FPSub-sail_6000',
@@ -391,12 +400,15 @@ def member_figure(member, stage, out, view='full'):
     fig, ax = plt.subplots(2, 1, figsize=(11.0, 6.4), sharex=True)
     smooth_n = {}
     axis_rec = _draw(ax[0], ax[1], legs, Ts, t0, t1, pad, smooth_n)
+    leg_kw = {}
+    if LEGEND_TITLE:                      # None since 2026-08-14, see above
+        leg_kw = dict(title=LEGEND_TITLE,
+                      title_fontproperties={'size': LEGEND_FONTSIZE,
+                                            'style': 'italic'})
     ax[0].legend(fontsize=LEGEND_FONTSIZE, ncol=len(legs), frameon=False,
                  loc='lower center', bbox_to_anchor=(0.5, 1.005),
                  borderaxespad=0.0, columnspacing=1.6, handlelength=2.4,
-                 title=LEGEND_TITLE,
-                 title_fontproperties={'size': LEGEND_FONTSIZE,
-                                       'style': 'italic'})
+                 **leg_kw)
     fig.tight_layout()
     p = os.path.join(out, '%s_CdCl_%s.png' % (PREFIX[view][0], member))
     fig.savefig(p, dpi=170)

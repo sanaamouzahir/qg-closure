@@ -494,13 +494,13 @@ def aposteriori_vorticity(out_name='aposteriori_vorticity.png'):
     fig.supylabel(r'$y$', fontsize=12.0)
     cb = fig.colorbar(im, ax=list(axs.ravel()), fraction=0.020, pad=0.012)
     cb.set_label(r'$\omega\,D_{\chi}/U(t)$')
-    # A POSTERIORI, said on the canvas (Sanaa 2026-08-14: every figure that
-    # shows an a-posteriori test must say so in its legend or labels).  This
-    # figure has no legend and its panel titles are frozen by the same
-    # instruction, so the words go in the one place that costs no layout:
-    # the top-left corner, above the y ticks and left of the first title.
-    fig.text(0.004, 0.995, 'a posteriori', style='italic', fontsize=11.5,
-             ha='left', va='top')
+    # NOTHING SAYS 'a posteriori' ON THIS CANVAS (Sanaa 2026-08-14, second
+    # ruling, verbatim: "For the aposteriori field plots remoce the
+    # posteriori, only the legend in the overleaf should say that not the
+    # plot itself").  The italic corner label added earlier the same day is
+    # removed; the panel titles (arm name + horizon) are untouched.  The
+    # LaTeX caption must now carry the words, because the raster no longer
+    # does.
     p = os.path.join(FIGS, out_name)
     fig.savefig(p, dpi=220, facecolor='white')
     plt.close(fig)

@@ -1527,10 +1527,12 @@ texnum = _AP.texnum
 # and NOT an ensemble average, and that the raw trace stays on the canvas.
 running_mean = _AP.running_mean
 window_samples = _AP.window_samples
-# THE ONE SWITCH for whether the drawn curve is smoothed at all (Sanaa
-# 2026-08-14, second ruling: show the raw record).  `DRAW_RAW_BEHIND` is
-# nested inside it and only means anything while SMOOTH_CURVES is True.
-# See `arm_palette.SMOOTH_CURVES`.
+# SMOOTH_CURVES governs the FORCE TRACES ONLY since 2026-08-14 -- the two
+# consumers were ruled opposite ways the same day and no longer share a
+# switch.  `pp_timeresolved.fig_C3a` reads `pp_timeresolved.C3A_SMOOTH`
+# instead.  `DRAW_RAW_BEHIND` is nested inside whichever switch applies and
+# only means anything while that switch is True.  See
+# `arm_palette.SMOOTH_CURVES` for the full split.
 SMOOTH_CURVES = _AP.SMOOTH_CURVES
 DRAW_RAW_BEHIND = _AP.DRAW_RAW_BEHIND
 RAW_ALPHA = _AP.RAW_ALPHA

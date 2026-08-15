@@ -881,13 +881,48 @@ def fig_C5(case, outdir):
 
 _DECORR_COL = '#444444'
 
+# ---------------------------------------------------------------------------
+# C3a's OWN smoothing switch -- PER FIGURE, deliberately NOT the global one.
+#
+# SANAA 2026-08-14 (third ruling on smoothing, verbatim): "for the corr lets
+# keep the smooth".  That is a ruling about THIS figure.  Her 08-14 ruling for
+# the FORCE traces -- "u can just show the noisy one" -- still stands, and
+# `arm_palette.SMOOTH_CURVES` is the switch BOTH consumers used to read, so
+# flipping it would have silently smoothed `analysis/force_traces/ft_cdcl`
+# (res_cape_cdcl) as well.  The two figures now have independent switches:
+#
+#   arm_palette.SMOOTH_CURVES   False  -> ft_cdcl draws the RAW force record
+#   pp_timeresolved.C3A_SMOOTH  True   -> C3a draws the centred running mean
+#
+# WHAT THE SMOOTHING IS, and the caption obligation it carries: a CENTRED
+# RUNNING MEAN of ONE realisation over ONE shedding period.  It is NOT an
+# ensemble average, no ensemble was run, and nothing here reduces the
+# sampling error of the estimate.  With no raw underlay on the canvas the
+# CAPTION is the only place a reader can learn the curve was smoothed, so the
+# caption sentence is mandatory whenever this flag is True (it is written
+# into the figure record below and into the caption string).
+#
+# WHY IT IS RIGHT HERE AND NOT ON THE FORCE TRACES.  On this member the raw
+# rho(t) of LES-CNN carries a fast oscillation that is a TRUTH-PAIRING
+# artifact, not model behaviour: the two penalised arms score every 0.45 t,
+# exactly the fDNS storage cadence, so their pairing offset is identically
+# zero, while LES-CNN scores every 0.625 t and its offset walks across
+# +/-0.225 t.  Measured on the drawn series, in the band 0.1 <= tau <= 1.5:
+# raw peak-to-peak 0.53 (0.461 to 0.991), sd 0.128; smoothed peak-to-peak
+# 0.215 (0.615 to 0.830), sd 0.063.  The window is not tuned to the artifact
+# -- it is one T_shed on the physics -- and widening it does not help (sd
+# 0.065 at 23 samples), so it stays at one period.
+# ---------------------------------------------------------------------------
+C3A_SMOOTH = True
 
-def _c3a_time_axis(ax, first_x):
+
+def _c3a_time_axis(ax, first_x, veto=None):
     r"""C3a's time axis: LOGARITHMIC, with the `t = t_0` identity kept.
 
-    SANAA 2026-08-14 asked for this figure "on log-log axes".  Half of that
-    is not plottable and the other half is, and both halves are decided by
-    the data rather than by taste:
+    SANAA 2026-08-14 asked for this figure "in log log or semilog whichever
+    is best".  The answer is SEMILOG-X: log abscissa, LINEAR ordinate.  Half
+    of log-log is not plottable and the other half is, and both halves are
+    decided by the data rather than by taste:
 
     * THE ORDINATE STAYS LINEAR.  `rho(t)` is a CORRELATION.  It decays
       through zero and goes negative, so no monotone log map of it exists.
@@ -900,6 +935,21 @@ def _c3a_time_axis(ax, first_x):
       quantity: `|rho|` folds a sign change into a spike, and `1 - rho`
       starts at 0 (undrawable) and is pinned near 1 for the whole record.
       Neither is what the axis label says, so neither is drawn.
+
+      THE SMOOTHED CURVE DOES NOT REOPEN THE QUESTION, and it was checked
+      rather than assumed.  With `C3A_SMOOTH` on, the drawn (one-T_shed
+      running-mean) curves are STRICTLY POSITIVE on every arm -- measured
+      minima 0.0145 (LES-NM), 0.0033 (LES-SMAG), 0.291 (LES-CNN) -- so a log
+      ordinate would not error.  It is still refused, for two measured
+      reasons.  (i) That positivity is MANUFACTURED BY THE SMOOTHER: the
+      underlying record straddles zero on 120 of 1326 baseline rows, so a
+      log ordinate would spread what is one noise band around zero across
+      the decade 0.003 to 0.05 and read as an order-of-magnitude separation
+      between two arms that have both simply lost the field.  (ii) `rho = 0`
+      is the level those two arms are read AGAINST, and a log ordinate puts
+      it at minus infinity -- it can never be drawn.  Both numbers are in
+      the `ordinate_veto` field of this record, raw and drawn side by side,
+      so the decision is checkable against the artifact.
     * THE ABSCISSA GOES LOG, and it earns it: every event in the figure --
       the LES-CNN drop and both baselines' collapse -- happens inside the
       first ~2 of 32 shedding periods, i.e. the first 6% of a linear axis.
@@ -915,14 +965,20 @@ def _c3a_time_axis(ax, first_x):
     """
     x0 = min([v for v in first_x if np.isfinite(v) and v > 0] or [0.0])
     if not x0:
-        return dict(xscale='linear', why='no positive scored time')
+        return dict(xscale='linear', why='no positive scored time',
+                    ordinate_veto=dict(veto or {}))
     hi = ax.get_xlim()[1]
     ax.set_xscale('symlog', linthresh=x0, linscale=0.35)
     ax.set_xlim(0.0, hi)
     return dict(xscale='symlog', linthresh=float(x0), linscale=0.35,
                 yscale='linear',
+                choice='semilog-x (log abscissa, linear ordinate)',
+                log_log_rejected=True,
+                ordinate_veto=dict(veto or {}),
                 why=('log abscissa; the ordinate is a correlation that '
-                     'crosses zero and cannot take one'))
+                     'crosses zero on the RAW record and cannot take one -- '
+                     'the smoothed curve is positive only because the '
+                     'running mean made it so, see _c3a_time_axis'))
 
 
 def _c3a_decorrelation_line(ax, drawn):
@@ -988,12 +1044,16 @@ def fig_C3a(case, outdir):
     column of the same producer, drawn by the same style source, no metric
     redefined (L009).
 
-    SMOOTHING (Sanaa 2026-08-13, amended 2026-08-14).  Each curve is a
+    SMOOTHING (Sanaa 2026-08-13, off 2026-08-14, BACK ON 2026-08-14 for THIS
+    FIGURE ONLY -- "for the corr lets keep the smooth").  Each curve is a
     CENTRED RUNNING MEAN of `corr` over ONE SHEDDING PERIOD, and that curve
     ALONE.  The faded raw underlay that shipped on 08-13 is off -- Sanaa,
     verbatim, "i like th esmoothened ones! keep just that without the noise"
-    -- and comes back by setting `arm_palette.DRAW_RAW_BEHIND = True`, the
-    one switch this figure and `analysis/force_traces/ft_cdcl` both read.
+    -- and comes back by setting `arm_palette.DRAW_RAW_BEHIND = True`.
+    The ON/OFF switch is `C3A_SMOOTH` in this module and is DELIBERATELY NOT
+    `arm_palette.SMOOTH_CURVES`: that global also drives the force traces
+    (`analysis/force_traces/ft_cdcl`, res_cape_cdcl), which Sanaa ruled the
+    same day must stay RAW, so the two figures no longer share one switch.
     Three things about the smoothing, because the honest reading of the
     figure depends on all three:
 
@@ -1038,9 +1098,9 @@ def fig_C3a(case, outdir):
         g, _ = S.guard(p['corr'])
         x = _tau(case, p['t'])
         n = S.window_samples(x, 1.0)          # 1.0 tau == one T_shed
-        y = S.running_mean(g, n) if S.SMOOTH_CURVES else g
+        y = S.running_mean(g, n) if C3A_SMOOTH else g
         st = S.style_for(a)
-        if S.SMOOTH_CURVES and S.DRAW_RAW_BEHIND:   # see the docstring
+        if C3A_SMOOTH and S.DRAW_RAW_BEHIND:        # see the docstring
             raw = dict(st)
             raw.pop('label', None)
             raw.update(alpha=S.RAW_ALPHA, lw=0.6 * float(st.get('lw', 1.5)),
@@ -1049,7 +1109,17 @@ def fig_C3a(case, outdir):
         ax.plot(x, y, zorder=3, **st)
         sm[a] = (x, y)
         gg = np.ma.filled(np.ma.asarray(g, float), np.nan)
-        neg[S.label_for(a)] = (int(np.nansum(gg <= 0.0)), int(gg.size))
+        yy = np.ma.filled(np.ma.asarray(y, float), np.nan)
+        # THE ORDINATE VETO, measured on BOTH records (see _c3a_time_axis).
+        # The raw counts are what forbid a log ordinate; the smoothed minimum
+        # is recorded beside them so nobody can later read the smoothed
+        # curve's positivity as permission to take one.
+        neg[S.label_for(a)] = dict(
+            rows=int(gg.size),
+            raw_nonpositive=int(np.nansum(gg <= 0.0)),
+            raw_min=float(np.nanmin(gg)) if np.isfinite(gg).any() else None,
+            drawn_nonpositive=int(np.nansum(yy <= 0.0)),
+            drawn_min=float(np.nanmin(yy)) if np.isfinite(yy).any() else None)
         if np.size(x):
             first_x.append(float(np.asarray(x, float)[0]))
         win.append('%s %d samples' % (S.label_for(a), n))
@@ -1061,10 +1131,10 @@ def fig_C3a(case, outdir):
         g, _ = S.guard(p['corr'])
         x = _tau(case, p['t'])
         n = S.window_samples(x, 1.0)
-        if S.SMOOTH_CURVES and S.DRAW_RAW_BEHIND:   # see the docstring
+        if C3A_SMOOTH and S.DRAW_RAW_BEHIND:        # see the docstring
             ax.plot(x, g, color=S.PALETTE[w], ls=':', lw=0.7,
                     alpha=S.RAW_ALPHA, zorder=1)
-        ax.plot(x, (S.running_mean(g, n) if S.SMOOTH_CURVES else g),
+        ax.plot(x, (S.running_mean(g, n) if C3A_SMOOTH else g),
                 color=S.PALETTE[w], ls=':', lw=1.1,
                 label=S.label_for(w), zorder=3)
         if np.size(x):
@@ -1089,7 +1159,7 @@ def fig_C3a(case, outdir):
     ax.set_ylabel(r'$\rho(t)$', fontsize=12.0)
     ax.set_xlabel(S.tau_label(case))
     ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=10.0)
-    xrec = _c3a_time_axis(ax, first_x)
+    xrec = _c3a_time_axis(ax, first_x, neg)
     cross, xcross = _c3a_decorrelation_line(ax, sm)
     ax.grid(alpha=0.25, lw=0.5)
     anch, y_anch = _anchor(ax, 1.0, r'$\rho(t_0) = 1$')
@@ -1111,18 +1181,22 @@ def fig_C3a(case, outdir):
     # distance away.  The below-axes rule stands unchanged on the mean /
     # profile / spectra figures; this is the corr(t) family only.
     #
-    # SANAA 2026-08-14: bigger, and it must say A POSTERIORI (this is a
-    # rollout diagnostic, not an a-priori score).  8.8 pt -> 11.5 pt with the
-    # box still top-right: the log abscissa moves every curve LEFT, so the
-    # upper right is emptier than before, not fuller.
+    # SANAA 2026-08-14: bigger.  8.8 pt -> 11.5 pt with the box still
+    # top-right: the log abscissa moves every curve LEFT, so the upper right
+    # is emptier than before, not fuller.
+    #
+    # NO 'a posteriori' ON THE CANVAS (Sanaa 2026-08-14, second ruling,
+    # verbatim: "remoce the posteriori, only the legend in the overleaf
+    # should say that not the plot itself, same with all the other plots").
+    # It was the legend TITLE here for a few hours the same day.  The words
+    # move to the LaTeX caption, which must now carry them; the legend
+    # entries themselves (arm names, anchor, level, crossing) are unchanged.
     hs = (S.legend_handles(arms) + [anch]
           + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
                         label=S.label_for(w)) for w in tw] + [lev]
           + ([cross] if cross is not None else []))
     ax.legend(handles=hs, fontsize=11.5, ncol=1, loc='upper right',
-              framealpha=0.92, facecolor='white', edgecolor='0.7',
-              title='a posteriori',
-              title_fontproperties={'size': 11.5, 'style': 'italic'})
+              framealpha=0.92, facecolor='white', edgecolor='0.7')
     fig.tight_layout(rect=(0, 0.01, 1, 0.97))
     cap = (S.population("valid-masked; the run's own corr definition "
                         '(single-source metrics module, metric_version '
@@ -1141,15 +1215,38 @@ def fig_C3a(case, outdir):
               'than decaying through it and crosses it '
               + S.num(xcross['n_crossings_of_the_level'])
               + ' times over the record')
-           + '. SMOOTHING: NONE (Sanaa 2026-08-14, second ruling -- "u can '
-             'just show the noisy one"). Every drawn curve is the RAW '
-             'scored series; no running mean is applied and no caption may '
-             'say one is. The one-shedding-period window is still computed '
-             'per curve and recorded so the two paths stay comparable, and '
-             'is restored as the drawn quantity by arm_palette.'
-             'SMOOTH_CURVES = True. Window in samples, per curve: '
-           + '; '.join(win) + '. AXES: ' + str(xrec.get('why')) + ' ('
-           + str(xrec.get('xscale')) + ' abscissa, linear ordinate). '
+           + ('. SMOOTHING: EACH CURVE IS SMOOTHED WITH A CENTRED RUNNING '
+              'MEAN OVER ONE SHEDDING PERIOD -- a SINGLE-REALISATION moving '
+              'average, NOT an ensemble average (no ensemble was run; the '
+              'sampling error of the estimate is unchanged). That sentence '
+              'is MANDATORY in the LaTeX caption: the raw series is not on '
+              'the canvas, so the caption is the only place a reader learns '
+              'the curve was smoothed. Ends use a partial window, never a '
+              'pad or a reflection. Switch: pp_timeresolved.C3A_SMOOTH, '
+              'PER FIGURE -- arm_palette.SMOOTH_CURVES stays False so the '
+              'force traces keep the raw record (Sanaa 2026-08-14). '
+              'Window in samples, per curve: '
+              if C3A_SMOOTH else
+              '. SMOOTHING: NONE (Sanaa 2026-08-14, second ruling -- "u can '
+              'just show the noisy one"). Every drawn curve is the RAW '
+              'scored series; no running mean is applied and no caption may '
+              'say one is. The one-shedding-period window is still computed '
+              'per curve and recorded so the two paths stay comparable, and '
+              'is restored as the drawn quantity by pp_timeresolved.'
+              'C3A_SMOOTH = True. Window in samples, per curve: ')
+           + '; '.join(win) + '. AXES: SEMILOG-X -- ' + str(xrec.get('why'))
+           + ' (' + str(xrec.get('xscale')) + ' abscissa, linear ordinate). '
+             'LOG-LOG WAS CHECKED AND REFUSED, per arm as '
+             '"raw nonpositive rows / rows, raw min, drawn min": '
+           + '; '.join(
+               '%s %d/%d, %s, %s'
+               % (k, v['raw_nonpositive'], v['rows'],
+                  S.fmt(v['raw_min'], '.3f'), S.fmt(v['drawn_min'], '.3f'))
+               for k, v in neg.items())
+           + ' -- the smoothed curves are strictly positive, but only '
+             'BECAUSE of the running mean, and rho = 0 (the level the '
+             'penalised arms are read against) is not drawable on a log '
+             'ordinate. '
              'Last-row values are RAW, labelled with '
              'their step and never called final (L016): '
            + '; '.join(ends) + '. ' + _JOIN_NOTE)
