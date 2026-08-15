@@ -381,8 +381,12 @@ def fig_train_val_split(record):
         # Keep tick labels (numbers) on all blocks, but only set xlabel on bottom block
         if block_axes:
             if bi == len(fams) - 1:
-                # Last block (submarine hull): show xlabel
-                block_axes[-1].set_xlabel(r'$(t - t_0)\,/\,T_{\mathrm{shed}}$', fontsize=7)
+                # Last block (submarine hull): show xlabel.  It is pushed to
+                # the LEFT end of the axes so the legend can share the same
+                # line to its right -- see the legend block below.
+                block_axes[-1].set_xlabel(
+                    r'$(t - t_0)\,/\,T_{\mathrm{shed}}$', fontsize=7,
+                    loc='left')
             else:
                 # Earlier blocks: no xlabel, but tick labels (numbers) remain visible
                 block_axes[-1].set_xlabel('')
@@ -396,27 +400,73 @@ def fig_train_val_split(record):
     # Figure-level labels
     fig.supylabel(r'$U(t)$', fontsize=7.5, x=0.005)
 
-    # LEGEND INSIDE THE PLOT AREA (Sanaa 2026-08-14).  It used to sit above
-    # the whole figure, which cost a band of white the width of the canvas
-    # for two entries.  It now goes in the FIRST member's own axes, LOWER
-    # left.  That member is the constant-U trace: its ink is the single
-    # horizontal line at U = 2, so the band below it is empty across the
-    # WHOLE panel width and the box needs no width budget -- which the
-    # upper-left corner could not give it, the trace starting at only
-    # tau ~ 10 of 42 while a two-column legend is ~30% of the panel.
+    # LEGEND ON THE BOTTOM STRIP, BESIDE THE x LABEL (Sanaa 2026-08-14,
+    # verbatim: "for the training val split put the training validation
+    # legend right next to the (t-t0)/Ts").  It had been an in-axes box in
+    # the FIRST member's panel; it is now ONE HORIZONTAL ROW sharing the
+    # line the x label already occupies at the foot of the figure.
+    #
+    # WHY IT COSTS NOTHING.  The strip under the bottom axes was already
+    # reserved for the x label and is text-height; a two-entry legend at the
+    # same 6.2 pt with no frame is the same height, so it is placed IN that
+    # strip rather than under it.  The label is pushed to the left end of
+    # its axes (loc='left', above) and the legend starts a small gap to the
+    # right of the label's measured right edge, so the two never overlap
+    # whatever the label's rendered width turns out to be.
+    #
+    # WHAT IS RECOVERED AT THE TOP: the first panel's lower band, which the
+    # box used to cover.  That box sat INSIDE the axes, so it never cost the
+    # figure any height -- the gridspec top is 0.995 and is unchanged -- and
+    # claiming a reclaimed white band would be false.  What is recovered is
+    # panel INK area: the constant-U member's trace is now the only artist
+    # in its panel.
     from matplotlib.lines import Line2D
     handles = [Line2D([0], [0], color=TRAIN_C, lw=2.0, label='training'),
                Line2D([0], [0], color=VAL_C, lw=2.0, label='validation')]
-    ax_leg = all_axes[fams[0][0]][0]
-    ax_leg.legend(handles=handles, loc='lower left', ncol=2,
-                  fontsize=6.2, frameon=True, framealpha=0.92,
-                  facecolor='white', edgecolor='0.75',
-                  borderpad=0.25, borderaxespad=0.25,
-                  handlelength=1.2, handleheight=0.5,
-                  columnspacing=0.8, handletextpad=0.3)
 
     # Geometry silhouettes, one per block, vertically centred on the block.
     fig.canvas.draw()
+    _ax_bot = all_axes[fams[-1][0]][-1]
+    _rend = fig.canvas.get_renderer()
+
+    def _figbox(artist):
+        return (artist.get_window_extent(_rend)
+                .transformed(fig.transFigure.inverted()))
+
+    _gap = 0.03                       # figure widths between label and legend
+    _bb = _figbox(_ax_bot.xaxis.get_label())
+    _yc = 0.5 * (_bb.y0 + _bb.y1)     # the line the two share
+    _leg = fig.legend(handles=handles, loc='center left',
+                      bbox_to_anchor=(_bb.x1 + _gap, _yc),
+                      bbox_transform=fig.transFigure, ncol=2,
+                      fontsize=6.2, frameon=False,
+                      borderpad=0.0, borderaxespad=0.0,
+                      handlelength=1.2, handleheight=0.5,
+                      columnspacing=0.8, handletextpad=0.3)
+    # CENTRE THE PAIR UNDER THE AXES.  Both widths are MEASURED after a
+    # draw, never assumed: the label is mathtext and the legend width
+    # depends on the rendered string widths, so a literal offset would go
+    # wrong at any other font size or dpi.
+    fig.canvas.draw()
+    _lw = _figbox(_ax_bot.xaxis.get_label()).width
+    _gw = _figbox(_leg).width
+    _box = _ax_bot.get_position()
+    _x0 = _box.x0 + 0.5 * (_box.width - (_lw + _gap + _gw))
+    # loc='left' set the label's ha to 'left', so the coordinate below is its
+    # LEFT edge, not its centre.  Pinning ha here makes that explicit rather
+    # than inherited -- reading it as a centre put the legend handle on top
+    # of the T_shed subscript.
+    _ax_bot.xaxis.get_label().set_horizontalalignment('left')
+    _ax_bot.xaxis.set_label_coords(_x0, _yc, transform=fig.transFigure)
+    _leg.set_bbox_to_anchor((_x0 + _lw + _gap, _yc),
+                            transform=fig.transFigure)
+    legend_rec = dict(
+        placement='bottom strip, one horizontal row right of the x label, '
+                  'the pair centred under the bottom axes',
+        gap_fig_frac=_gap, ncol=2, fontsize=6.2, frameon=False,
+        x_label_width_fig=round(float(_lw), 4),
+        legend_width_fig=round(float(_gw), 4),
+        shared_line_y_fig=round(float(_yc), 4))
     sil_rec = {}
     for key, _ in fams:
         boxes = [ax.get_position() for ax in all_axes[key]]
@@ -459,6 +509,16 @@ def fig_train_val_split(record):
             '%.2f inch slot, never stretched. No axes, no frame, no text.'
             % (SIL_W_IN, SIL_H_IN)),
         silhouettes=sil_rec,
+        legend=legend_rec,
+        legend_move=(
+            'Sanaa 2026-08-14: the training/validation legend leaves the '
+            'first member\'s axes and joins the x label on the bottom '
+            'strip, one horizontal row, frame off, starting 0.03 of the '
+            'figure width right of the label\'s MEASURED right edge. The '
+            'label is set loc=\'left\' to open that space. No figure height '
+            'is reclaimed at the top because the old box was inside an '
+            'axes and cost none; what is freed is the top panel\'s ink '
+            'area.'),
         x_limits_per_group={k: [round(float(v[0]), 4), round(float(v[1]), 4)]
                             for k, v in block_xlims.items()},
         white_space=(
