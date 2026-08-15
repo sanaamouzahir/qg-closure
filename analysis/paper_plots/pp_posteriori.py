@@ -924,23 +924,40 @@ def fig_B4(case, outdir):
     #
     # The velocities carry the OVERBAR on both branches: these are the
     # FILTERED coarse fields (pp_style.SYMBOLS['u_star'] renders them so).
+    #
+    # STAR BRANCH LABELS (Sanaa 2026-08-14: "in the reynolds stress in the
+    # y labels put u', v' instead").  The rows now carry the COMPACT primed
+    # form, and the prime is defined so that it is EXACTLY what the code
+    # computes: on this path the accumulated variable is w = ubar/U(t), so
+    # with wprime = w - <w>_t the drawn quantities are <u'u'>_t, <v'v'>_t,
+    # <u'v'>_t verbatim.  What must NOT come back is the divisor: the old
+    # pre-star label said "/U^2", and <(ubar-<ubar>_t)^2>/U^2 is a
+    # DIFFERENT quantity from this one (median factor 1.47-1.64 apart on
+    # this member's truth leg, up to 2.04, with sign disagreement on the
+    # cross moment for 6-13 of 87 wake rows).  So the primes are compact,
+    # the denominator stays off, and the CAPTION carries the definition --
+    # the sentence is spelled out in `cap` below and is mandatory.
+    #
+    # The constant-inflow branch keeps its explicit central-moment form and
+    # its /U^2: there the two expressions coincide, and the members that
+    # render on that branch were not part of this instruction.
     if case.meta.get('nondim_star'):
-        _u = r'\bar u/U(t)'
-        _v = r'\bar v/U(t)'
-        _den = ''
+        rows = [("uu", r"$\langle \bar u' \bar u' \rangle_{t}$", 'u'),
+                ("vv", r"$\langle \bar v' \bar v' \rangle_{t}$", 'v'),
+                ("uv", r"$\langle \bar u' \bar v' \rangle_{t}$", None)]
     else:
         _u, _v = r'\bar u', r'\bar v'
         _den = r' \, / \, U^{2}'
-    rows = [("uu",
-             r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}%s$"
-             % (_u, _u, _den), 'u'),
-            ("vv",
-             r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}%s$"
-             % (_v, _v, _den), 'v'),
-            ("uv",
-             r"$\langle (%s-\langle %s \rangle_{t})"
-             r"(%s-\langle %s \rangle_{t}) \rangle_{t}%s$"
-             % (_u, _u, _v, _v, _den), None)]
+        rows = [("uu",
+                 r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}%s$"
+                 % (_u, _u, _den), 'u'),
+                ("vv",
+                 r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}%s$"
+                 % (_v, _v, _den), 'v'),
+                ("uv",
+                 r"$\langle (%s-\langle %s \rangle_{t})"
+                 r"(%s-\langle %s \rangle_{t}) \rangle_{t}%s$"
+                 % (_u, _u, _v, _v, _den), None)]
     # THE DRAWN WINDOW, measured off the same arrays the panels draw.
     _pr = []
     for a in arms:
@@ -1020,9 +1037,18 @@ def fig_B4(case, outdir):
               'MODULATED, so the moments are normalised by the '
               'INSTANTANEOUS U(t) -- each frame divided by its own U(t) '
               'before accumulation -- and the drawn quantity is the time '
-              'variance of ubar/U(t), NOT <(ubar-<ubar>_t)^2>/U^2. The row '
-              'labels state the starred form; U_mean is exactly 1 on this '
-              'path. '
+              'variance of ubar/U(t), NOT <(ubar-<ubar>_t)^2>/U^2. U_mean '
+              'is exactly 1 on this path, so nothing is divided by U^2 and '
+              'no label may say it is. ROW LABELS: the compact primed form '
+              '<u\'u\'>_t, <v\'v\'>_t, <u\'v\'>_t (Sanaa 2026-08-14), with '
+              'the PRIME defined as the fluctuation of the U(t)-NORMALISED '
+              'filtered velocity. THE LATEX CAPTION MUST CARRY THAT '
+              'DEFINITION, because the canvas cannot: "Primes denote '
+              'fluctuations of the U(t)-normalised filtered velocity, '
+              'ubar\' = ubar/U(t) - <ubar/U(t)>_t and likewise for vbar\'; '
+              'each frame is divided by its own instantaneous inlet speed '
+              'before accumulation, so the plotted moments are already '
+              'dimensionless and are not divided by U^2." '
               if case.meta.get('nondim_star') else '')
            + 'DRAWN WINDOW: ' + str(ywin_rec.get('rule'))
            + ' -> [%s, %s] of [%s, %s]. '
