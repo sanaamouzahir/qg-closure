@@ -130,10 +130,10 @@ def build():
 
         leg = [('training set', dict(facecolor=C_FILL, edgecolor=C_RULE,
                                      linewidth=LW_BOX)),
-               ('evaluated, single-axis OOD',
+               ('inference, single-axis OOD',
                 dict(facecolor=C_HFILL, edgecolor=C_RULE,
                      linewidth=LW_CELL)),
-               ('evaluated, double extrapolation',
+               ('inference, double extrapolation',
                 dict(facecolor=C_GFILL, edgecolor=C_GRULE,
                      linewidth=LW_CELL))]
         lgw = [_w(s, FS_LEG) for s, _ in leg]
