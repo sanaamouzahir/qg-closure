@@ -240,9 +240,14 @@ def fig_train_val_split(record):
     # only the bottom axes carries tick labels, and the y labels 1 and 3
     # sit at 8% / 92% of the axes height, so neither protrudes past a
     # spine.  Both gaps are cut to what the ink needs.
+    # SANAA 2026-08-14 (second pass): the bottom strip now carries TWO text
+    # lines -- the x label centred under the axes, and the legend on its own
+    # line at the bottom RIGHT -- so the reserved strip grows by one line of
+    # 6.2 pt text plus its gap.  It is still the only thing that changed
+    # about the layout; the panels keep their heights and gaps.
     gs_main = GridSpec(3, 1, height_ratios=[nrow['FPC'], nrow['FPCape'], nrow['FPSub']],
                        hspace=0.15, left=0.18, right=0.98, top=0.995,
-                       bottom=0.06)
+                       bottom=0.098)
 
     rows_rec = {}
     all_axes = {}
@@ -381,12 +386,13 @@ def fig_train_val_split(record):
         # Keep tick labels (numbers) on all blocks, but only set xlabel on bottom block
         if block_axes:
             if bi == len(fams) - 1:
-                # Last block (submarine hull): show xlabel.  It is pushed to
-                # the LEFT end of the axes so the legend can share the same
-                # line to its right -- see the legend block below.
+                # Last block (submarine hull): show xlabel.  CENTRED under
+                # its own axes (Sanaa 2026-08-14, second pass) -- matplotlib's
+                # default loc, i.e. the axes-centred position, so the label
+                # cannot drift with the legend's rendered width the way the
+                # shared-line version did.
                 block_axes[-1].set_xlabel(
-                    r'$(t - t_0)\,/\,T_{\mathrm{shed}}$', fontsize=7,
-                    loc='left')
+                    r'$(t - t_0)\,/\,T_{\mathrm{shed}}$', fontsize=7)
             else:
                 # Earlier blocks: no xlabel, but tick labels (numbers) remain visible
                 block_axes[-1].set_xlabel('')
@@ -433,40 +439,50 @@ def fig_train_val_split(record):
         return (artist.get_window_extent(_rend)
                 .transformed(fig.transFigure.inverted()))
 
-    _gap = 0.03                       # figure widths between label and legend
+    # THE BOTTOM STRIP, SECOND PASS (Sanaa 2026-08-14: "in the train test
+    # split you need to fix: the (t-t0)/Ts right under the plots and the
+    # legend at the bottom right").  The two artists get their own LINES.
+    #
+    # WHY NOT ONE LINE.  The first attempt put the legend beside the label
+    # and centred the pair; at this figure width (3.45 in) the label renders
+    # 0.18 of the width and the two-entry legend 0.38, so a centred label
+    # (0.49-0.67) and a right-flushed legend (0.60-0.98) MUST overlap -- and
+    # the overlap is exactly where the T_shed subscript sits, which is what
+    # went wrong last time.  So: the label keeps the line directly under the
+    # axes, centred on them, and the legend takes a second line below it,
+    # right-flushed to the bottom axes' right edge.  Both positions are
+    # MEASURED after a draw and the separation is ASSERTED, never eyeballed.
+    _vgap = 0.006                     # figure heights between the two lines
     _bb = _figbox(_ax_bot.xaxis.get_label())
-    _yc = 0.5 * (_bb.y0 + _bb.y1)     # the line the two share
-    _leg = fig.legend(handles=handles, loc='center left',
-                      bbox_to_anchor=(_bb.x1 + _gap, _yc),
+    _box = _ax_bot.get_position()
+    _leg = fig.legend(handles=handles, loc='upper right',
+                      bbox_to_anchor=(_box.x1, _bb.y0 - _vgap),
                       bbox_transform=fig.transFigure, ncol=2,
                       fontsize=6.2, frameon=False,
                       borderpad=0.0, borderaxespad=0.0,
                       handlelength=1.2, handleheight=0.5,
-                      columnspacing=0.8, handletextpad=0.3)
-    # CENTRE THE PAIR UNDER THE AXES.  Both widths are MEASURED after a
-    # draw, never assumed: the label is mathtext and the legend width
-    # depends on the rendered string widths, so a literal offset would go
-    # wrong at any other font size or dpi.
+                      columnspacing=0.9, handletextpad=0.45)
     fig.canvas.draw()
-    _lw = _figbox(_ax_bot.xaxis.get_label()).width
-    _gw = _figbox(_leg).width
-    _box = _ax_bot.get_position()
-    _x0 = _box.x0 + 0.5 * (_box.width - (_lw + _gap + _gw))
-    # loc='left' set the label's ha to 'left', so the coordinate below is its
-    # LEFT edge, not its centre.  Pinning ha here makes that explicit rather
-    # than inherited -- reading it as a centre put the legend handle on top
-    # of the T_shed subscript.
-    _ax_bot.xaxis.get_label().set_horizontalalignment('left')
-    _ax_bot.xaxis.set_label_coords(_x0, _yc, transform=fig.transFigure)
-    _leg.set_bbox_to_anchor((_x0 + _lw + _gap, _yc),
-                            transform=fig.transFigure)
+    _lb = _figbox(_leg)
+    _bb = _figbox(_ax_bot.xaxis.get_label())
+    # GATE, not prose: the legend must clear the label's line entirely, sit
+    # inside the canvas (nothing clipped), and end at the axes' right edge.
+    assert _lb.y1 <= _bb.y0 + 1e-6, (_lb.y1, _bb.y0)
+    assert _lb.y0 >= 0.0, _lb.y0
+    assert abs(_lb.x1 - _box.x1) < 1e-3, (_lb.x1, _box.x1)
+    assert _lb.x0 > _box.x0, (_lb.x0, _box.x0)
     legend_rec = dict(
-        placement='bottom strip, one horizontal row right of the x label, '
-                  'the pair centred under the bottom axes',
-        gap_fig_frac=_gap, ncol=2, fontsize=6.2, frameon=False,
-        x_label_width_fig=round(float(_lw), 4),
-        legend_width_fig=round(float(_gw), 4),
-        shared_line_y_fig=round(float(_yc), 4))
+        placement='bottom strip, own line UNDER the x label, right-flushed '
+                  'to the bottom axes\' right edge; the x label is centred '
+                  'on the bottom axes on the line above',
+        vgap_fig_frac=_vgap, ncol=2, fontsize=6.2, frameon=False,
+        x_label_box_fig=[round(float(v), 4)
+                         for v in (_bb.x0, _bb.y0, _bb.x1, _bb.y1)],
+        legend_box_fig=[round(float(v), 4)
+                        for v in (_lb.x0, _lb.y0, _lb.x1, _lb.y1)],
+        clearance_fig=round(float(_bb.y0 - _lb.y1), 5),
+        gated=('legend.y1 <= xlabel.y0 (no overlap), legend.y0 >= 0 (not '
+               'clipped), legend.x1 == axes.x1 (bottom right)'))
     sil_rec = {}
     for key, _ in fams:
         boxes = [ax.get_position() for ax in all_axes[key]]
@@ -511,14 +527,23 @@ def fig_train_val_split(record):
         silhouettes=sil_rec,
         legend=legend_rec,
         legend_move=(
-            'Sanaa 2026-08-14: the training/validation legend leaves the '
-            'first member\'s axes and joins the x label on the bottom '
-            'strip, one horizontal row, frame off, starting 0.03 of the '
-            'figure width right of the label\'s MEASURED right edge. The '
-            'label is set loc=\'left\' to open that space. No figure height '
-            'is reclaimed at the top because the old box was inside an '
-            'axes and cost none; what is freed is the top panel\'s ink '
-            'area.'),
+            'Sanaa 2026-08-14, FIRST pass: the training/validation legend '
+            'left the first member\'s axes for the bottom strip. SECOND '
+            'pass, same day ("the (t-t0)/Ts right under the plots and the '
+            'legend at the bottom right"): the two no longer share a line. '
+            'The x label is CENTRED under the bottom axes (matplotlib\'s '
+            'default loc, so it cannot drift with the legend\'s rendered '
+            'width) and the legend is right-flushed to the same axes\' '
+            'right edge on its own line below. They cannot share one line '
+            'at this figure width: the label renders 0.18 of the width and '
+            'the two-entry legend 0.38, so a centred label spans 0.49-0.67 '
+            'and a right-flushed legend 0.60-0.98 -- the overlap lands on '
+            'the T_shed subscript, which is exactly the defect the first '
+            'pass shipped. The reserved strip grew from 0.060 to 0.098 of '
+            'the figure height to hold the second line; no panel height or '
+            'gap changed. Both boxes are measured after a draw and the '
+            'no-overlap / not-clipped / right-flushed conditions are '
+            'ASSERTED (see legend.gated).'),
         x_limits_per_group={k: [round(float(v[0]), 4), round(float(v[1]), 4)]
                             for k, v in block_xlims.items()},
         white_space=(

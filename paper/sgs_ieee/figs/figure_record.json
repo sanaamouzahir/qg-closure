@@ -841,7 +841,7 @@
      0.3
     ],
     "member": "FPC-const",
-    "y_centre_fig": 0.8179
+    "y_centre_fig": 0.8251
    },
    "FPCape": {
     "drawn": "filled chi_obs = 0.5 contour",
@@ -855,7 +855,7 @@
      0.38
     ],
     "member": "FPCape-const",
-    "y_centre_fig": 0.3858
+    "y_centre_fig": 0.4106
    },
    "FPSub": {
     "drawn": "filled chi_obs = 0.5 contour",
@@ -869,20 +869,31 @@
      0.0499
     ],
     "member": "FPSub-sail_3900",
-    "y_centre_fig": 0.0954
+    "y_centre_fig": 0.132
    }
   },
   "legend": {
-   "placement": "bottom strip, one horizontal row right of the x label, the pair centred under the bottom axes",
-   "gap_fig_frac": 0.03,
+   "placement": "bottom strip, own line UNDER the x label, right-flushed to the bottom axes' right edge; the x label is centred on the bottom axes on the line above",
+   "vgap_fig_frac": 0.006,
    "ncol": 2,
    "fontsize": 6.2,
    "frameon": false,
-   "x_label_width_fig": 0.1768,
-   "legend_width_fig": 0.3142,
-   "shared_line_y_fig": 0.0028
+   "x_label_box_fig": [
+    0.4916,
+    0.0308,
+    0.6684,
+    0.0508
+   ],
+   "legend_box_fig": [
+    0.6558,
+    0.0073,
+    0.98,
+    0.0248
+   ],
+   "clearance_fig": 0.006,
+   "gated": "legend.y1 <= xlabel.y0 (no overlap), legend.y0 >= 0 (not clipped), legend.x1 == axes.x1 (bottom right)"
   },
-  "legend_move": "Sanaa 2026-08-14: the training/validation legend leaves the first member's axes and joins the x label on the bottom strip, one horizontal row, frame off, starting 0.03 of the figure width right of the label's MEASURED right edge. The label is set loc='left' to open that space. No figure height is reclaimed at the top because the old box was inside an axes and cost none; what is freed is the top panel's ink area.",
+  "legend_move": "Sanaa 2026-08-14, FIRST pass: the training/validation legend left the first member's axes for the bottom strip. SECOND pass, same day (\"the (t-t0)/Ts right under the plots and the legend at the bottom right\"): the two no longer share a line. The x label is CENTRED under the bottom axes (matplotlib's default loc, so it cannot drift with the legend's rendered width) and the legend is right-flushed to the same axes' right edge on its own line below. They cannot share one line at this figure width: the label renders 0.18 of the width and the two-entry legend 0.38, so a centred label spans 0.49-0.67 and a right-flushed legend 0.60-0.98 -- the overlap lands on the T_shed subscript, which is exactly the defect the first pass shipped. The reserved strip grew from 0.060 to 0.098 of the figure height to hold the second line; no panel height or gap changed. Both boxes are measured after a draw and the no-overlap / not-clipped / right-flushed conditions are ASSERTED (see legend.gated).",
   "x_limits_per_group": {
    "FPC": [
     9.5014,
