@@ -982,23 +982,25 @@ def _c3a_time_axis(ax, first_x, veto=None):
 
 
 def _c3a_decorrelation_line(ax, drawn):
-    r"""A vertical rule at LES-CNN's FIRST crossing of `e^{-1}`.
+    r"""LES-CNN's FIRST crossing of `e^{-1}` -- MEASURED, NOT DRAWN.
 
-    SANAA 2026-08-14: "a vertical line marking where LES-CNN and fDNS
-    decorrelate".  This draws the first downward crossing of the `e^{-1}`
-    LEVEL already on the canvas, found by LINEAR INTERPOLATION between the
-    bracketing scored rows of the DRAWN series -- so the line is at the same
-    time a reader would measure off the curve, not off a different one.
+    SANAA 2026-08-14 (second ruling, superseding her own request the same
+    day for "a vertical line marking where LES-CNN and fDNS decorrelate"):
+    "remove the tau=2.1".  The rule and its legend entry are gone from the
+    canvas; the horizontal `e^{-1}` LEVEL stays, since that is the named
+    reference the curve is read against (CONVENTIONS 7).
 
-    IT IS NOT A DECORRELATION TIME, and the figure record says so.  On this
-    member LES-CNN does not decay THROUGH `e^{-1}`; it falls to it and then
-    HOVERS, crossing the level 126 times over the 32-period record.  The
-    first crossing is therefore the first of many and is reported as such;
-    a single number called "the decorrelation time" would be an artifact of
-    which crossing one happened to pick.  The two penalised arms cross
-    within their first scored interval (0.05 / 0.07 T_shed), which is a
-    statement about the metric cadence, not about a resolved decay -- so
-    the rule is drawn for LES-CNN only.
+    The crossing is still COMPUTED, because the figure record has to keep
+    saying why it is not a decorrelation time: on this member LES-CNN does
+    not decay THROUGH `e^{-1}`; it falls to it and then HOVERS, crossing
+    the level 126 times over the 32-period record, so the first crossing
+    is the first of many and no single crossing is robust.  Drawing one of
+    them as a rule invited exactly the reading the record forbids, which
+    is the point of the removal.  Found by LINEAR INTERPOLATION between
+    the bracketing scored rows of the DRAWN series.
+
+    Returns (None, record) -- the None is the legend handle that no longer
+    exists, and `fig_C3a` already drops a None handle from the legend.
     """
     e = float(np.exp(-1.0))
     if 'nn' not in drawn:
@@ -1017,18 +1019,21 @@ def _c3a_decorrelation_line(ax, drawn):
         xc = float(x0 + (e - y0) * (x1 - x0) / (y1 - y0)) if y1 != y0 \
             else float(x1)
     n_cross = int(np.sum(np.diff(np.sign(y[np.isfinite(y)] - e)) != 0))
-    h = ax.axvline(xc, color=_DECORR_COL, lw=1.0, ls=(0, (5, 3)),
-                   alpha=0.85, zorder=2,
-                   label=r'LES-CNN $\rho = e^{-1}$, $\tau = %s$' % S.num(xc))
-    return h, dict(tau=xc, level=e, arm='LES-CNN',
-                   found_by='linear interpolation between the bracketing '
-                            'scored rows of the drawn series',
-                   n_crossings_of_the_level=n_cross,
-                   is_a_decorrelation_time=False,
-                   why_not=('the curve hovers AT the level rather than '
-                            'decaying through it -- %d crossings over the '
-                            'record, so no single crossing is robust'
-                            % n_cross))
+    return None, dict(tau=xc, level=e, arm='LES-CNN',
+                      drawn=False,
+                      removed=('Sanaa 2026-08-14: "remove the tau=2.1". '
+                               'The vertical rule and its legend entry are '
+                               'off the canvas; the horizontal e^-1 level '
+                               'stays.'),
+                      found_by=('linear interpolation between the '
+                                'bracketing scored rows of the drawn '
+                                'series'),
+                      n_crossings_of_the_level=n_cross,
+                      is_a_decorrelation_time=False,
+                      why_not=('the curve hovers AT the level rather than '
+                               'decaying through it -- %d crossings over '
+                               'the record, so no single crossing is '
+                               'robust' % n_cross))
 
 
 def fig_C3a(case, outdir):
@@ -1205,16 +1210,19 @@ def fig_C3a(case, outdir):
              'tracked arm (Sanaa 2026-08-07). FRAMING (protocol 3.3): no '
              'reference paper reports corr(t), so this is a verification / '
              'predictability diagnostic and not a model-quality score. The '
-             '1/e LEVEL is drawn as a named reference line. ONE 1/e '
-             'CROSSING RULE IS BACK (Sanaa 2026-08-14, superseding her '
-             '2026-08-07 removal): a vertical line at LES-CNN\'s FIRST '
-             'crossing of that level'
+             '1/e LEVEL is drawn as a named reference line. NO CROSSING '
+             'RULE ON THE CANVAS (Sanaa 2026-08-14, second ruling: '
+             '"remove the tau=2.1" -- the vertical line she had asked for '
+             'earlier the same day, and its legend entry, are gone; the '
+             'horizontal e^-1 level stays)'
            + ('' if xcross is None else
-              ', tau = ' + S.num(xcross['tau']) + '. IT IS NOT A '
-              'DECORRELATION TIME: the curve hovers at the level rather '
-              'than decaying through it and crosses it '
+              '. The crossing is still MEASURED for this record, tau = '
+              + S.num(xcross['tau']) + ', and it IS NOT A DECORRELATION '
+              'TIME: the curve hovers at the level rather than decaying '
+              'through it and crosses it '
               + S.num(xcross['n_crossings_of_the_level'])
-              + ' times over the record')
+              + ' times over the record, which is why no one of those '
+                'crossings belongs on the canvas')
            + ('. SMOOTHING: EACH CURVE IS SMOOTHED WITH A CENTRED RUNNING '
               'MEAN OVER ONE SHEDDING PERIOD -- a SINGLE-REALISATION moving '
               'average, NOT an ensemble average (no ensemble was run; the '
