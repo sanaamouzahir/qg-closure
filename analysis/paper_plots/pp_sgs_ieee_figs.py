@@ -2,15 +2,17 @@
 
 Produces, per Sanaa's 2026-08-12 revision orders:
 
-  1. dns_fdns_smearing.png   REDESIGNED, 3 panels (teammates' advice --
-     de-emphasize the smearing): (a) raw DNS, body blanked; (b) fDNS with
-     the OBSTACLE REGION Gaussian-smoothed so the interface ringing is
-     suppressed -- no grey obstacle, no zoom inset; (c) the training-pixel
-     panel (title 'fDNS training pixels', construction unchanged).
-     L013 NOTE: the Gaussian-on-obstacle in panel (b) is COSMETIC,
-     DISPLAY-ONLY.  It exists on this canvas and nowhere else; it must
-     never enter any quantitative pipeline, and figure_record.json records
-     that in terms.
+  1. dns_fdns_smearing.png   ONE ROW of 3 panels: (a) raw DNS, body
+     blanked; (b) the stored fDNS frame; (c) the training-pixel panel
+     (title 'fDNS training pixels', construction unchanged).  Panels (a)
+     and (b) carry a boundary-zoom INSET (Sanaa 2026-08-16: inside the
+     plot, reference_lengths-style, and NOT on panel (c), which is there
+     to show the training pixels).  The insets are on their own, larger
+     colour limit -- the boundary vorticity does not fit the wake scale --
+     and say so with their own colourbar.
+     L013 NOTE: the raster anti-alias prefilter is COSMETIC, DISPLAY-ONLY.
+     It exists on this canvas and nowhere else; it must never enter any
+     quantitative pipeline, and figure_record.json records that in terms.
   1b. reference_lengths.png  NEW OWNER 2026-08-14 (Sanaa): the filtered-
      mask row of mask_sdf_channels split off as its own figure and
      REPLACING the four-silhouette reference_lengths.png that
@@ -342,6 +344,76 @@ def _pipeline_sdf():
 # window's width, against 0.028 D_chi (one fine cell) on the DNS grid.
 ZOOM_HW_D = 1.5
 
+# ---- THE ZOOM IS AN INSET, NOT A SECOND ROW (Sanaa 2026-08-16: "i want
+# the little zoom box to be inside of the plot not a separate plot like for
+# instance what you have in the reference_lengths plot, and we only need it
+# for the first two plots not the third one since the third one is just to
+# show the training pixels").  Same idiom as fig_reference_lengths: a child
+# `inset_axes` drawing the SAME field over the zoom window, with
+# `indicate_inset_zoom` marking the magnified region on the parent and
+# drawing the connectors back to it.
+INSET_EC = '0.25'          # inset frame, connectors AND the inset colourbar
+INSET_COVER_MAX = 0.05     # enstrophy the inset box may hide, at most
+INSET_PAD = 0.02           # inset-to-panel-edge margin, fraction of the span
+
+
+def _inset_corner(field, valid, coords, xlim, ylim, rect,
+                  cover_max=INSET_COVER_MAX, pad=INSET_PAD):
+    """Axes-fraction box for a SQUARE zoom inset -- measured, not eyeballed.
+
+    An inset is opaque, so placing it costs whatever it covers.  For each
+    candidate size (a fraction of the panel HEIGHT; the panel is
+    aspect-equal, so a box that is square in inches is square in data
+    units) and each of the four corners, the box is REJECTED outright if it
+    overlaps `rect` -- the region it magnifies, which has to stay visible
+    or the connectors point at something hidden -- and otherwise scored by
+    the fraction of the panel's own enstrophy it hides, on the same
+    population `valid` the crop rule uses.  The box returned is the LARGEST
+    whose score is <= `cover_max`, i.e. the most legible inset that still
+    hides almost nothing.  Returns (box, record) with box in the parent's
+    axes-fraction coordinates, ready for `ax.inset_axes`.
+    """
+    x, y = np.asarray(coords[0], float), np.asarray(coords[1], float)
+    spx, spy = xlim[1] - xlim[0], ylim[1] - ylim[0]
+    w = np.where(valid, np.asarray(field, float), 0.0) ** 2
+    inwin = ((x[None, :] >= xlim[0]) & (x[None, :] <= xlim[1])
+             & (y[:, None] >= ylim[0]) & (y[:, None] <= ylim[1]))
+    tot = float(w[inwin].sum())
+    best, scan = None, []
+    for fh in np.arange(0.40, 0.95, 0.01):
+        b = fh * spy
+        for cx in ('L', 'R'):
+            for cy in ('B', 'T'):
+                x0 = (xlim[0] + pad * spx if cx == 'L'
+                      else xlim[1] - pad * spx - b)
+                y0 = (ylim[0] + pad * spy if cy == 'B'
+                      else ylim[1] - pad * spy - b)
+                if not (x0 > rect[1] or x0 + b < rect[0]
+                        or y0 > rect[3] or y0 + b < rect[2]):
+                    continue                      # overlaps what it zooms
+                box = ((x[None, :] >= x0) & (x[None, :] <= x0 + b)
+                       & (y[:, None] >= y0) & (y[:, None] <= y0 + b))
+                cov = float(w[box & inwin].sum() / tot)
+                scan.append((round(float(fh), 2), cx + cy, round(cov, 4)))
+                if cov <= cover_max and (best is None or fh > best[0]):
+                    best = (fh, cx + cy, cov, x0, y0, b)
+    assert best is not None, 'no inset corner satisfies the placement rule'
+    fh, corner, cov, x0, y0, b = best
+    frac = [(x0 - xlim[0]) / spx, (y0 - ylim[0]) / spy, b / spx, b / spy]
+    rec = dict(
+        rule=('largest SQUARE inset, in steps of 0.01 panel heights, that '
+              '(i) does not overlap the region it magnifies and (ii) hides '
+              'at most %g of the panel enstrophy on the crop rule\'s own '
+              'population; margin %g of the span from the panel edge'
+              % (cover_max, pad)),
+        corner=corner, size_frac_panel_height=round(float(fh), 3),
+        side_physical=round(float(b), 4),
+        enstrophy_hidden=round(float(cov), 4),
+        box_data=[round(float(v), 4) for v in (x0, x0 + b, y0, y0 + b)],
+        box_axes_fraction=[round(float(v), 4) for v in frac],
+        candidates_kept=len(scan))
+    return frac, rec
+
 
 def fig_smearing(record):
     PZ = np.load(PULL)
@@ -423,28 +495,24 @@ def fig_smearing(record):
         ws_c, m_rig, (xs, xs), pad=CROP_PAD_D * D,
         keep_edges=(('x', x_edge, CROP_PAD_D * D),))
     crop_rec['same_window_on_all_three_panels'] = True
-    # ---- ROW 1 WINDOW (Sanaa 2026-08-14: "for both fdns and dns zoom into
+    # ---- ZOOM WINDOW (Sanaa 2026-08-14: "for both fdns and dns zoom into
     # the boundary so we can see how different they are").  The obstacle is
-    # ~5% of the row-0 panel width, where a 0.40 D_chi filter skin is
-    # ~1 device px; the zoom row is what makes it readable.  A SECOND ROW
-    # rather than replacing row 0: panel (c)'s subject is the excluded
-    # population, and the sponge strips -- two of the three exclusion terms
-    # -- leave the canvas at this zoom, so a body-only figure would drop
-    # them.  Both rows share one window per row and one colour scale.
+    # ~5% of the panel width, where a 0.40 D_chi filter skin is ~1 device
+    # px; the zoom is what makes it readable.  Since 2026-08-16 it is an
+    # INSET INSIDE panels (a) and (b) rather than a second row, and panel
+    # (c) has none: "we only need it for the first two plots not the third
+    # one since the third one is just to show the training pixels".  The
+    # window itself is unchanged.
     hw = ZOOM_HW_D * D_man
     xlim1 = (x_c - hw, x_c + hw)
     ylim1 = (y_c - hw, y_c + hw)
 
-    # ---- ONE COLOUR SCALE PER ROW (2026-08-16).  The zoom row shipped
-    # once on row 0's +-1.5 and every boundary pixel clipped: the panels
-    # were solid slabs and the DNS-vs-fDNS interface difference, the whole
-    # reason the row exists, was invisible.  Near the body the vorticity is
-    # an order of magnitude larger than in the wake, so the row needs its
-    # own limit.  It is MEASURED, not chosen: the 99.5th percentile of
-    # |omega D/U| over the fluid inside the zoom window, taken on the DNS
-    # field (the larger of the two) so both field panels and the
-    # training-pixel panel share one scale.  Rounded outward to a whole
-    # number so the colourbar endpoints read cleanly.
+    # ---- THE INSETS CARRY THEIR OWN COLOUR SCALE (2026-08-16).  The zoom
+    # shipped once on the panels' +-1.5 and every boundary pixel clipped:
+    # it was a solid slab and the DNS-vs-fDNS interface difference, the
+    # whole reason it exists, was invisible.  Near the body the vorticity
+    # is an order of magnitude larger than in the wake, so the zoom needs
+    # its own limit.  It is MEASURED, not chosen: see the table below.
     zw_f = ((gfx0[None, :] >= xlim1[0]) & (gfx0[None, :] <= xlim1[1])
             & (gfx0[:, None] >= ylim1[0]) & (gfx0[:, None] <= ylim1[1])
             & (chi_f <= 0.5))
@@ -468,48 +536,58 @@ def fig_smearing(record):
         rule='ceil(p99.9 of |omega D/U| on fDNS fluid in the window)',
         clip_dns=round(float((np.abs(ws_f[zw_f]) > VL1).mean()), 4),
         clip_fdns=round(float((np.abs(ws_c[zw_c]) > VL1).mean()), 6))
-    VLR = (VL, VL1)
-
-    # ---- layout.  Panel boxes are aspect-equal, so each ROW's height is
-    # solved from ITS OWN window aspect; the two label bands and the row
-    # gap are absolute inches so they do not scale with either crop.
+    # ---- layout.  ONE ROW of three aspect-equal panels (2026-08-16), so
+    # the row height is solved from the crop's own aspect and the two label
+    # bands are absolute inches so they do not scale with the crop.
     ar0 = (ylim0[1] - ylim0[0]) / (xlim0[1] - xlim0[0])
-    ar1 = (ylim1[1] - ylim1[0]) / (xlim1[1] - xlim1[0])
     FIG_W, LEFT, RIGHT, WSPACE = 7.05, 0.055, 0.905, 0.16
-    BOT_IN, TOP_IN, GAP_IN = 0.40, 0.20, 0.30
+    BOT_IN, TOP_IN = 0.40, 0.20
     pw = (RIGHT - LEFT) * FIG_W / (3.0 + 2.0 * WSPACE)
     gw = WSPACE * pw
-    h0, h1 = pw * ar0, pw * ar1
-    fig_h = BOT_IN + h1 + GAP_IN + h0 + TOP_IN
+    h0 = pw * ar0
+    fig_h = BOT_IN + h0 + TOP_IN
     fig = plt.figure(figsize=(FIG_W, fig_h))
-    y0 = (BOT_IN + h1 + GAP_IN) / fig_h            # bottom of the TOP row
-    y1 = BOT_IN / fig_h                            # bottom of the ZOOM row
-    axes = [[fig.add_axes([LEFT + j * (pw + gw) / FIG_W, yy,
-                           pw / FIG_W, hh / fig_h])
-             for j in range(3)]
-            for yy, hh in ((y0, h0), (y1, h1))]
+    y0 = BOT_IN / fig_h                            # bottom of the panel row
+    axes = [fig.add_axes([LEFT + j * (pw + gw) / FIG_W, y0,
+                          pw / FIG_W, h0 / fig_h]) for j in range(3)]
     gf = np.linspace(0, L, chi_f.shape[0])
     gc = (np.arange(Nx) + 0.5) * dx
+
+    # ---- WHERE THE INSET GOES: measured off this panel's own enstrophy,
+    # under the constraint that it may not cover the region it magnifies.
+    ibox, inset_rec = _inset_corner(
+        ws_c, m_rig, (xs, xs), xlim0, ylim0,
+        (xlim1[0], xlim1[1], ylim1[0], ylim1[1]))
+
+    # ---- the two INSET axes, children of panels (a) and (b) only.  Same
+    # idiom as fig_reference_lengths: an inset_axes drawing the same field,
+    # its own limits set to the zoom window, then indicate_inset_zoom for
+    # the marked rectangle and the connectors back to it.
+    insets = [axes[0].inset_axes(list(ibox)), axes[1].inset_axes(list(ibox))]
 
     # ---- RASTER ANTI-ALIAS PREFILTER (2026-08-12, Sanaa: pink/speckled
     # background).  L013: display-only, this canvas only.  sigma is set
     # PER PANEL from THAT panel's own decimation, because the panels do
     # not decimate alike: the DNS grid is 2048^2 against 256^2 coarse, and
-    # the zoom row draws ~15% of the columns into the same box as row 0.
+    # an inset draws ~24% of the columns into ~20% of the panel's width.
     # The layout is fixed first and the axes boxes measured, so the
     # decimation is a measurement, not an estimate.
-    for r, (xl, yl) in enumerate(((xlim0, ylim0), (xlim1, ylim1))):
-        for ax in axes[r]:
-            ax.set_aspect('equal')
-            ax.set_xlim(*xl)
-            ax.set_ylim(*yl)
+    for ax in axes:
+        ax.set_aspect('equal')
+        ax.set_xlim(*xlim0)
+        ax.set_ylim(*ylim0)
+    for ax in insets:
+        ax.set_aspect('equal')
+        ax.set_xlim(*xlim1)
+        ax.set_ylim(*ylim1)
     fig.canvas.draw()
-    w_px = [[_panel_px(fig, ax) for ax in row] for row in axes]
+    w_px = [_panel_px(fig, ax) for ax in axes]
+    wi_px = [_panel_px(fig, ax) for ax in insets]
     span = [(xlim0[1] - xlim0[0]) / L, (xlim1[1] - xlim1[0]) / L]
     aa = []
-    for r in range(2):
-        dec_f, sig_f = _prefilter_sigma(span[r] * chi_f.shape[0], w_px[r][0])
-        dec_c, sig_c = _prefilter_sigma(span[r] * Nx, w_px[r][1])
+    for r, (wf, wc) in enumerate(((w_px[0], w_px[1]), (wi_px[0], wi_px[1]))):
+        dec_f, sig_f = _prefilter_sigma(span[r] * chi_f.shape[0], wf)
+        dec_c, sig_c = _prefilter_sigma(span[r] * Nx, wc)
         aa.append(dict(
             dns=dict(decimation=round(dec_f, 3), sigma=round(sig_f, 3)),
             coarse=dict(decimation=round(dec_c, 3), sigma=round(sig_c, 3)),
@@ -537,96 +615,130 @@ def fig_smearing(record):
                   zorder=z)
 
     EXT = [0, L, 0, L]
-    ims = []
-    for r in range(2):
-        A = aa[r]
-        VLr = VLR[r]
-        # (a) DNS.  The body interior is ZEROED rather than masked, for
-        # the same reason as above: a mask under 'gaussian' bleeds, and
-        # here it would bleed the penalty-region interior vorticity out
-        # into the fluid.  Zeroing leaks nothing and the interior is
-        # painted exact white on top (Sanaa 2026-08-12).
-        ax = axes[r][0]
+
+    def _paint_dns(ax, A, VLr):
+        """(a) DNS.  The body interior is ZEROED rather than masked, for
+        the same reason as in `_flat`: a mask under 'gaussian' bleeds, and
+        here it would bleed the penalty-region interior vorticity out into
+        the fluid.  Zeroing leaks nothing and the interior is painted exact
+        white on top (Sanaa 2026-08-12)."""
         im = ax.imshow(np.where(chi_f > 0.5, 0.0, A['field_f']),
                        origin='lower', cmap=cmap, vmin=-VLr, vmax=VLr,
                        extent=EXT, interpolation=INTERP)
-        ims.append(im)
         _flat(ax, chi_f > 0.5, EXT, (1, 1, 1, 1), 2.5)
         ax.contour(gf, gf, chi_f, levels=[0.5], colors='k', linewidths=0.5,
                    zorder=3)
-        # (b) fDNS
-        ax = axes[r][1]
-        ax.imshow(np.where(inside, 0.0, A['field_c']), origin='lower',
-                  cmap=cmap, vmin=-VLr, vmax=VLr, extent=EXT,
-                  interpolation=INTERP)
+        return im
+
+    def _paint_fdns(ax, A, VLr):
+        im = ax.imshow(np.where(inside, 0.0, A['field_c']), origin='lower',
+                       cmap=cmap, vmin=-VLr, vmax=VLr, extent=EXT,
+                       interpolation=INTERP)
         _flat(ax, inside, EXT, (1, 1, 1, 1), 2.5)
         ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
                    zorder=3)
-        # (c) fDNS training pixels.  Grey is now painted on the excluded
-        # set ITSELF, obstacle interior included -- the panel's colour code
-        # is grey = not a training pixel, and the obstacle is the first of
-        # the three exclusion terms, so it is grey here and white in the
-        # two field panels.
-        ax = axes[r][2]
-        ax.imshow(np.where(m_train, A['field_c'], 0.0), origin='lower',
-                  cmap=cmap, vmin=-VLr, vmax=VLr, extent=EXT,
-                  interpolation=INTERP)
+        return im
+
+    def _paint_train(ax, A, VLr):
+        """(c) fDNS training pixels.  Grey is painted on the excluded set
+        ITSELF, obstacle interior included -- the panel's colour code is
+        grey = not a training pixel, and the obstacle is the first of the
+        three exclusion terms, so it is grey here and white in the two
+        field panels."""
+        im = ax.imshow(np.where(m_train, A['field_c'], 0.0), origin='lower',
+                       cmap=cmap, vmin=-VLr, vmax=VLr, extent=EXT,
+                       interpolation=INTERP)
         _flat(ax, ~m_train, EXT, GREY, 2.5)
         ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
                    zorder=3)
+        return im
 
-    for r, (xl, yl) in enumerate(((xlim0, ylim0), (xlim1, ylim1))):
-        for ax in axes[r]:
-            ax.set_aspect('equal')
-            ax.tick_params(length=2)
-            ax.set_xlim(*xl)
-            ax.set_ylim(*yl)
-        axes[r][0].set_ylabel(r'$y$')
+    A0, A1 = aa[0], aa[1]
+    im_panel = _paint_dns(axes[0], A0, VL)
+    _paint_fdns(axes[1], A0, VL)
+    _paint_train(axes[2], A0, VL)
+    # THE INSETS, on their OWN limit -- panel (c) gets none (Sanaa
+    # 2026-08-16: the third panel is there to show the training pixels).
+    im_inset = _paint_dns(insets[0], A1, VL1)
+    _paint_fdns(insets[1], A1, VL1)
+
+    for ax in axes:
+        ax.set_aspect('equal')
+        ax.tick_params(length=2)
+        ax.set_xlim(*xlim0)
+        ax.set_ylim(*ylim0)
+        ax.set_xlabel(r'$x$')
+    axes[0].set_ylabel(r'$y$')
     for ttl, ax in zip((r'$\omega_{\mathrm{DNS}}$',
                         r'$\bar{\omega}_{\mathrm{fDNS}}$',
                         r'$\bar{\omega}_{\mathrm{fDNS}}$ training pixels'),
-                       axes[0]):
+                       axes):
         ax.set_title(ttl, pad=3)
-    for ax in axes[1]:
-        ax.set_xlabel(r'$x$')
+    for ax, par in zip(insets, axes[:2]):
+        ax.set_aspect('equal')
+        ax.set_xlim(*xlim1)
+        ax.set_ylim(*ylim1)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.set_facecolor('white')
+        ax.set_zorder(4)
+        for s in ax.spines.values():
+            s.set_linewidth(0.6)
+            s.set_color(INSET_EC)
+        par.indicate_inset_zoom(ax, edgecolor=INSET_EC, linewidth=0.6,
+                                alpha=1.0)
 
-    # ONE COLOURBAR PER ROW, beside its own row, because the two rows are
-    # on different scales and a single bar would invite the reader to read
-    # one limit for both.  Ticks are set from the limit itself rather than
-    # left to the locator, which drops the ENDPOINTS on a short bar.
-    for r, (yy, hh, vv, mm) in enumerate(((y0, h0, VL, ims[0]),
-                                          (y1, h1, VL1, ims[1]))):
-        cax = fig.add_axes([0.918, yy, 0.016, hh / fig_h])
-        cb = fig.colorbar(mm, cax=cax)
-        cb.set_ticks([-vv, 0.0, vv])
-        cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
-        cb.ax.tick_params(labelsize=6)
+    # TWO COLOURBARS, STACKED, because the panels and their insets are on
+    # DIFFERENT limits (the panels' +-1.5 against the insets' measured
+    # zoom limit, ~8x larger) and one bar would invite the
+    # reader to read a single limit for both.  The lower bar is the insets'
+    # own: it is drawn in the SAME grey as the inset frames and connectors
+    # (INSET_EC) and carries the word 'insets' above it, so which bar
+    # belongs to which drawing is stated twice, by colour and in words.
+    # Ticks are set from each limit rather than left to the locator, which
+    # drops the ENDPOINTS on a short bar.
+    cax = fig.add_axes([0.918, y0 + 0.56 * h0 / fig_h, 0.016,
+                        0.44 * h0 / fig_h])
+    cb = fig.colorbar(im_panel, cax=cax)
+    cb.set_ticks([-VL, 0.0, VL])
+    cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
+    cb.ax.tick_params(labelsize=6)
+    cax1 = fig.add_axes([0.918, y0, 0.016, 0.30 * h0 / fig_h])
+    cb1 = fig.colorbar(im_inset, cax=cax1)
+    cb1.set_ticks([-VL1, 0.0, VL1])
+    cb1.ax.tick_params(labelsize=6, color=INSET_EC)
+    cb1.outline.set_edgecolor(INSET_EC)
+    cb1.ax.set_title('insets', fontsize=6.5, color=INSET_EC, pad=2)
     out = os.path.join(FIGS, 'dns_fdns_smearing.png')
     fig.savefig(out, bbox_inches='tight')
 
-    # ---- GATE (not prose): read the SAVED png back.  Row 0 keeps the
-    # free-stream probe; both rows gate the obstacle interior, which must
-    # be exact white in the two field panels and exact grey (204,204,204,
-    # the 0.80 overlay) in the training-pixel panel -- the direct machine
-    # check that the grey collar is gone and the grey is the mask.
-    FAR_BOX = (14.0, 22.0, 9.0, 9.6)             # row 0 only, free stream
+    # ---- GATE (not prose): read the SAVED png back.  The panels keep the
+    # free-stream probe; panels AND insets gate the obstacle interior,
+    # which must be exact white in the two field drawings and exact grey
+    # (204,204,204, the 0.80 overlay) in the training-pixel panel -- the
+    # direct machine check that the grey collar is gone and the grey is
+    # the mask.  The inset probes are the same box read through the INSET's
+    # own transData, so they also check that each inset really is drawing
+    # the body it claims to magnify.
+    FAR_BOX = (14.0, 22.0, 9.0, 9.6)             # panels only, free stream
     BODY_BOX = (12.28, 12.86, 12.28, 12.86)      # inside the D=1.248 body
     png = plt.imread(out)
     png = (png[:, :, :3] * 255.0).round().astype(np.int16)
     W, G = (255, 255, 255), (204, 204, 204)
     probe = {}
     for j in range(3):
-        probe['row0_panel%d_farfield' % j] = _flat_probe(
-            png, fig, axes[0][j], FAR_BOX, W)
-    for r in range(2):
-        for j in range(3):
-            probe['row%d_panel%d_body' % (r, j)] = _flat_probe(
-                png, fig, axes[r][j], BODY_BOX, G if j == 2 else W)
+        probe['panel%d_farfield' % j] = _flat_probe(
+            png, fig, axes[j], FAR_BOX, W)
+        probe['panel%d_body' % j] = _flat_probe(
+            png, fig, axes[j], BODY_BOX, G if j == 2 else W)
+    for j in range(2):
+        probe['inset%d_body' % j] = _flat_probe(
+            png, fig, insets[j], BODY_BOX, W)
     plt.close(fig)
 
     sat_f = float((np.abs(ws_f[chi_f <= 0.5]) > VL).mean())
     sat_c = float((np.abs(ws_c[m_rig]) > VL).mean())
-    # measured smearing skin, the quantity the zoom row exists to show
+    # measured smearing skin, the quantity the zoom exists to show
     r_c = np.hypot(xs[None, :] - x_c, xs[:, None] - y_c)
     bnd_c = (chi_c > 0.01) & (chi_c < 0.99)
     gfx = np.linspace(0, L, chi_f.shape[0])
@@ -636,21 +748,22 @@ def fig_smearing(record):
     skin_f = float(r_f[bnd_f].max() - r_f[bnd_f].min())
     aa_rec = dict(
         margin_over_raster_nyquist=AA_MARGIN,
-        panel_device_px=[[round(v, 1) for v in row] for row in w_px],
-        row0=dict(dns=aa[0]['dns'], coarse=aa[0]['coarse']),
-        row1=dict(dns=aa[1]['dns'], coarse=aa[1]['coarse']),
+        panel_device_px=[round(v, 1) for v in w_px],
+        inset_device_px=[round(v, 1) for v in wi_px],
+        panels=dict(dns=aa[0]['dns'], coarse=aa[0]['coarse']),
+        insets=dict(dns=aa[1]['dns'], coarse=aa[1]['coarse']),
         png_probe=probe)
     record['dns_fdns_smearing.png'] = dict(
         inputs=[DNS_FRAME, PULL, PULL_SIDE],
         computed=(
-            '2 ROWS x 3 panels, same three columns and ONE colour scale. '
+            'ONE ROW of 3 panels (Sanaa 2026-08-16), with the boundary '
+            'zoom as an INSET inside panels (a) and (b) and none on (c). '
             '(a) raw 2048^2 DNS omega at t=%.4f, (b) the stored fDNS frame '
             '(specg dl=1.5, t=%.4f), (c) the fDNS training pixels '
             '(dataset_piff.RunData.valid rebuilt from the pulled coarse '
             'chi/chi_sponge + manifest; SDF source: %s; %d px == the '
             'certified 34,136; m_rig %d == 58,433; excluded painted grey). '
-            'ROW 0 = the wake window, ROW 1 = the obstacle-boundary zoom '
-            '(see drawn_window). Obstacle interior exact white in (a),(b) '
+            'Obstacle interior exact white in (a),(b) '
             'and exact grey in (c). Colour maps 0-CENTRED via the '
             '257-level BWR0 LUT (bwr not seismic -- Sanaa 2026-08-12: '
             'seismic is for ERROR plots; bwr mirrors exactly, '
@@ -661,26 +774,43 @@ def fig_smearing(record):
             % (t_dns, t_fd, sdf_source, int(m_train.sum()),
                int(m_rig.sum()), D, U_fd, VL, sat_f, sat_c)),
         drawn_window=dict(
-            row0=dict(rule=('Sanaa 2026-08-14, crop away the empty region. '
-                            'The smallest box containing %g of the stored '
-                            'fDNS frame\'s ENSTROPHY on m_rig, padded by '
-                            '%g body diameter, then expanded outward to '
-                            'keep m_train\'s upstream edge on the canvas '
-                            '(panel (c) is the excluded-pixel panel and '
-                            'would otherwise duplicate panel (b)). Same '
-                            'window on all three panels of the row.'
-                            % (ENERGY_FRAC, CROP_PAD_D)),
-                      **crop_rec),
-            row1=dict(
+            panels=dict(rule=('Sanaa 2026-08-14, crop away the empty region. '
+                              'The smallest box containing %g of the stored '
+                              'fDNS frame\'s ENSTROPHY on m_rig, padded by '
+                              '%g body diameter, then expanded outward to '
+                              'keep m_train\'s upstream edge on the canvas '
+                              '(panel (c) is the excluded-pixel panel and '
+                              'would otherwise duplicate panel (b)). Same '
+                              'window on all three panels.'
+                              % (ENERGY_FRAC, CROP_PAD_D)),
+                        **crop_rec),
+            insets=dict(
                 rule=('Sanaa 2026-08-14, "for both fdns and dns zoom into '
                       'the boundary so we can see how different they '
-                      'are". Half-width %g D = the trainer\'s OWN region-0 '
+                      'are", drawn since 2026-08-16 as an INSET inside the '
+                      'panel rather than a second row ("i want the little '
+                      'zoom box to be inside of the plot not a separate '
+                      'plot like for instance what you have in the '
+                      'reference_lengths plot, and we only need it for the '
+                      'first two plots not the third one since the third '
+                      'one is just to show the training pixels"). The '
+                      'window is UNCHANGED: half-width %g D = the '
+                      'trainer\'s OWN region-0 '
                       '(body) half-width, model.region_x_bounds_D[0:2] = '
                       '[-1.5, 1.5] in ml_closure, which is also the length '
                       'in the upstream loss cut x < x_c - 1.5 D -- so the '
                       'zoom\'s upstream edge IS that cut. Centred on '
-                      '(x_c, y_c) from the manifest; same window on all '
-                      'three panels of the row.' % ZOOM_HW_D),
+                      '(x_c, y_c) from the manifest; same window in both '
+                      'insets.' % ZOOM_HW_D),
+                on_panels=['omega_DNS', 'omega_fDNS'],
+                not_on=('the training-pixel panel, per the 2026-08-16 '
+                        'order'),
+                idiom=('ax.inset_axes + ax.indicate_inset_zoom, the same '
+                       'pair fig_reference_lengths uses for the island '
+                       'callout, so the magnified rectangle and the '
+                       'connectors back to it are drawn by matplotlib '
+                       'itself'),
+                placement=inset_rec,
                 window=[xlim1[0], xlim1[1], ylim1[0], ylim1[1]],
                 half_width_physical=hw,
                 half_width_D_chi=hw / D,
@@ -691,10 +821,30 @@ def fig_smearing(record):
                     'the filtered obstacle indicator\'s transition band '
                     '0.01 < chibar < 0.99 is %.4f thick radially = %.3f '
                     'D_chi, against %.4f = %.4f D_chi (one fine cell) for '
-                    'the DNS chi on the 2048^2 grid; at the row-0 window '
+                    'the DNS chi on the 2048^2 grid; in the parent panel '
                     'that skin is under 2 device px.'
                     % (skin_c, skin_c / D, skin_f, skin_f / D)))),
         raster_antialias=aa_rec,
+        colour_scales=dict(
+            panels=dict(limit=VL, ticks=[-VL, 0.0, VL],
+                        rule='the wake scale, unchanged'),
+            insets=zoom_clip,
+            why_two=('the boundary vorticity is an order of magnitude '
+                     'larger than the wake\'s, so an inset drawn on the '
+                     'panels\' +-%.1f clips solid and shows nothing -- '
+                     'exactly the defect the zoom exists to remove. '
+                     'Measured in the zoom window, fluid only, |omega '
+                     'D/U|: DNS p99.5 36.08 / max 117.38, fDNS p99.5 '
+                     '10.26 / max 12.53.' % VL),
+            made_visible_by=(
+                'TWO STACKED COLOURBARS on the right, not one. The lower '
+                'bar is the insets\' own (ticks +-%g), drawn in the same '
+                'grey (%s) as the inset frames and the connectors and '
+                'titled "insets"; the upper bar is the panels\' (ticks '
+                '+-%.1f) and keeps the quantity label. So the pairing is '
+                'stated twice, by colour and in words, and neither scale '
+                'is ever read off the other\'s bar.'
+                % (VL1, INSET_EC, VL))),
         excluded_render=(
             'DEFECT + FIX, 2026-08-14 (Sanaa: "fix the fDNS training pixel, '
             'the boundary part is wrong" -- a lopsided blocky grey patch '
@@ -729,8 +879,9 @@ def fig_smearing(record):
             'input. Gaussian prefilter over the whole drawn field before '
             'imshow, sigma = %.1f x (that panel\'s measured decimation)/2, '
             'and 0 for any panel the raster UPSAMPLES (nothing to alias). '
-            'Row 0 draws %.0f%% of the columns, row 1 %.0f%%, so the two '
-            'rows carry different sigmas by construction; the numbers are '
+            'A panel draws %.0f%% of the columns into its full width, an '
+            'inset %.0f%% of them into a fifth of it, so panels and insets '
+            'carry different sigmas by construction; the numbers are '
             'in raster_antialias.'
             % (AA_MARGIN, 100 * span[0], 100 * span[1])),
         display_only_smoothing=(
@@ -742,8 +893,8 @@ def fig_smearing(record):
             'into the boundary so the DNS/fDNS difference can be READ -- '
             'and that collar is 0.9 D wide against a filter skin of 0.40 '
             'D_chi, i.e. a display-only Gaussian sitting on top of the '
-            'exact feature the new row exists to show. Both rows now draw '
-            'the RAW stored fDNS field. The obstacle interior is still '
+            'exact feature the zoom exists to show. Panels and insets now '
+            'draw the RAW stored fDNS field. The obstacle interior is still '
             'zeroed and painted white, which is a blanking, not a filter. '
             'To restore the old cosmetic, re-add the collar blend before '
             'the panel-(b) imshow.'),
@@ -754,10 +905,14 @@ def fig_smearing(record):
           % (xlim1[0], xlim1[1], 2 * hw, 2 * hw / D))
     print('    filter skin %.4f = %.3f D_chi (DNS %.4f = %.4f D_chi)'
           % (skin_c, skin_c / D, skin_f, skin_f / D))
-    for r in range(2):
-        print('    AA row%d: px=%s DNS decim %.3f sigma %.3f | coarse '
+    print('    inset %s corner, %.2f of panel height, hides %.4f of the '
+          'enstrophy; scales %.1f (panels) / %.1f (insets)'
+          % (inset_rec['corner'], inset_rec['size_frac_panel_height'],
+             inset_rec['enstrophy_hidden'], VL, VL1))
+    for r, tag in enumerate(('panels', 'insets')):
+        print('    AA %-6s: px=%s DNS decim %.3f sigma %.3f | coarse '
               'decim %.3f sigma %.3f'
-              % (r, [round(v, 1) for v in w_px[r]],
+              % (tag, [round(v, 1) for v in (w_px if r == 0 else wi_px)],
                  aa[r]['dns']['decimation'], aa[r]['dns']['sigma'],
                  aa[r]['coarse']['decimation'], aa[r]['coarse']['sigma']))
     for k in sorted(probe):

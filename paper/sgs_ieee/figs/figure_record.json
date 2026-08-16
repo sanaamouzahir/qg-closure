@@ -12,10 +12,10 @@
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\paperpull\\paper_stage.npz",
    "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\paperpull\\paper_stage_sidecar.json"
   ],
-  "computed": "2 ROWS x 3 panels, same three columns and ONE colour scale. (a) raw 2048^2 DNS omega at t=54.0000, (b) the stored fDNS frame (specg dl=1.5, t=54.0000), (c) the fDNS training pixels (dataset_piff.RunData.valid rebuilt from the pulled coarse chi/chi_sponge + manifest; SDF source: ml_closure/dataset_piff.signed_distance (imported); 34136 px == the certified 34,136; m_rig 58433 == 58,433; excluded painted grey). ROW 0 = the wake window, ROW 1 = the obstacle-boundary zoom (see drawn_window). Obstacle interior exact white in (a),(b) and exact grey in (c). Colour maps 0-CENTRED via the 257-level BWR0 LUT (bwr not seismic -- Sanaa 2026-08-12: seismic is for ERROR plots; bwr mirrors exactly, (0,0,255)/(255,0,0), where seismic does not, (0,0,76)/(128,0,0)). No star superscript; the scale is labelled by its expression omega D/U (D=1.248409, U=2), range +-1.5. Saturating fractions: DNS 0.0100, fDNS(m_rig) 0.0132.",
+  "computed": "ONE ROW of 3 panels (Sanaa 2026-08-16), with the boundary zoom as an INSET inside panels (a) and (b) and none on (c). (a) raw 2048^2 DNS omega at t=54.0000, (b) the stored fDNS frame (specg dl=1.5, t=54.0000), (c) the fDNS training pixels (dataset_piff.RunData.valid rebuilt from the pulled coarse chi/chi_sponge + manifest; SDF source: ml_closure/dataset_piff.signed_distance (imported); 34136 px == the certified 34,136; m_rig 58433 == 58,433; excluded painted grey). Obstacle interior exact white in (a),(b) and exact grey in (c). Colour maps 0-CENTRED via the 257-level BWR0 LUT (bwr not seismic -- Sanaa 2026-08-12: seismic is for ERROR plots; bwr mirrors exactly, (0,0,255)/(255,0,0), where seismic does not, (0,0,76)/(128,0,0)). No star superscript; the scale is labelled by its expression omega D/U (D=1.248409, U=2), range +-1.5. Saturating fractions: DNS 0.0100, fDNS(m_rig) 0.0132.",
   "drawn_window": {
-   "row0": {
-    "rule": "Sanaa 2026-08-14, crop away the empty region. The smallest box containing 0.99 of the stored fDNS frame's ENSTROPHY on m_rig, padded by 1 body diameter, then expanded outward to keep m_train's upstream edge on the canvas (panel (c) is the excluded-pixel panel and would otherwise duplicate panel (b)). Same window on all three panels of the row.",
+   "panels": {
+    "rule": "Sanaa 2026-08-14, crop away the empty region. The smallest box containing 0.99 of the stored fDNS frame's ENSTROPHY on m_rig, padded by 1 body diameter, then expanded outward to keep m_train's upstream edge on the canvas (panel (c) is the excluded-pixel panel and would otherwise duplicate panel (b)). Same window on all three panels.",
     "enstrophy_fraction": 0.99,
     "box_before_pad": [
      12.026409377023427,
@@ -40,8 +40,34 @@
     "fraction_of_domain_area": 0.16041491312581693,
     "same_window_on_all_three_panels": true
    },
-   "row1": {
-    "rule": "Sanaa 2026-08-14, \"for both fdns and dns zoom into the boundary so we can see how different they are\". Half-width 1.5 D = the trainer's OWN region-0 (body) half-width, model.region_x_bounds_D[0:2] = [-1.5, 1.5] in ml_closure, which is also the length in the upstream loss cut x < x_c - 1.5 D -- so the zoom's upstream edge IS that cut. Centred on (x_c, y_c) from the manifest; same window on all three panels of the row.",
+   "insets": {
+    "rule": "Sanaa 2026-08-14, \"for both fdns and dns zoom into the boundary so we can see how different they are\", drawn since 2026-08-16 as an INSET inside the panel rather than a second row (\"i want the little zoom box to be inside of the plot not a separate plot like for instance what you have in the reference_lengths plot, and we only need it for the first two plots not the third one since the third one is just to show the training pixels\"). The window is UNCHANGED: half-width 1.5 D = the trainer's OWN region-0 (body) half-width, model.region_x_bounds_D[0:2] = [-1.5, 1.5] in ml_closure, which is also the length in the upstream loss cut x < x_c - 1.5 D -- so the zoom's upstream edge IS that cut. Centred on (x_c, y_c) from the manifest; same window in both insets.",
+    "on_panels": [
+     "omega_DNS",
+     "omega_fDNS"
+    ],
+    "not_on": "the training-pixel panel, per the 2026-08-16 order",
+    "idiom": "ax.inset_axes + ax.indicate_inset_zoom, the same pair fig_reference_lengths uses for the island callout, so the magnified rectangle and the connectors back to it are drawn by matplotlib itself",
+    "placement": {
+     "rule": "largest SQUARE inset, in steps of 0.01 panel heights, that (i) does not overlap the region it magnifies and (ii) hides at most 0.05 of the panel enstrophy on the crop rule's own population; margin 0.02 of the span from the panel edge",
+     "corner": "RT",
+     "size_frac_panel_height": 0.49,
+     "side_physical": 3.1477,
+     "enstrophy_hidden": 0.0337,
+     "box_data": [
+      21.623,
+      24.7706,
+      12.0603,
+      15.208
+     ],
+     "box_axes_fraction": [
+      0.7789,
+      0.49,
+      0.2011,
+      0.49
+     ],
+     "candidates_kept": 110
+    },
     "window": [
      10.681415022205297,
      14.451326206513048,
@@ -53,24 +79,21 @@
     "span_physical": 3.7699111843077535,
     "span_D_chi": 3.0197730475020834,
     "fraction_of_domain_area": 0.022500000000000023,
-    "what_it_resolves": "the filtered obstacle indicator's transition band 0.01 < chibar < 0.99 is 0.4960 thick radially = 0.397 D_chi, against 0.0346 = 0.0277 D_chi (one fine cell) for the DNS chi on the 2048^2 grid; at the row-0 window that skin is under 2 device px."
+    "what_it_resolves": "the filtered obstacle indicator's transition band 0.01 < chibar < 0.99 is 0.4960 thick radially = 0.397 D_chi, against 0.0346 = 0.0277 D_chi (one fine cell) for the DNS chi on the 2048^2 grid; in the parent panel that skin is under 2 device px."
    }
   },
   "raster_antialias": {
    "margin_over_raster_nyquist": 1.7,
    "panel_device_px": [
-    [
-     541.5,
-     541.5,
-     541.5
-    ],
-    [
-     541.5,
-     541.5,
-     541.5
-    ]
+    541.5,
+    541.5,
+    541.5
    ],
-   "row0": {
+   "inset_device_px": [
+    108.9,
+    108.9
+   ],
+   "panels": {
     "dns": {
      "decimation": 2.355,
      "sigma": 2.002
@@ -80,18 +103,18 @@
      "sigma": 0.0
     }
    },
-   "row1": {
+   "insets": {
     "dns": {
-     "decimation": 0.567,
-     "sigma": 0.0
+     "decimation": 2.821,
+     "sigma": 2.398
     },
     "coarse": {
-     "decimation": 0.071,
+     "decimation": 0.353,
      "sigma": 0.0
     }
    },
    "png_probe": {
-    "row0_panel0_farfield": {
+    "panel0_farfield": {
      "box": [
       14.0,
       22.0,
@@ -103,43 +126,11 @@
       255,
       255
      ],
-     "n_px": 5540,
+     "n_px": 5817,
      "frac_off": 0.0,
      "max_dev": 0
     },
-    "row0_panel1_farfield": {
-     "box": [
-      14.0,
-      22.0,
-      9.0,
-      9.6
-     ],
-     "rgb": [
-      255,
-      255,
-      255
-     ],
-     "n_px": 5540,
-     "frac_off": 0.0,
-     "max_dev": 0
-    },
-    "row0_panel2_farfield": {
-     "box": [
-      14.0,
-      22.0,
-      9.0,
-      9.6
-     ],
-     "rgb": [
-      255,
-      255,
-      255
-     ],
-     "n_px": 5540,
-     "frac_off": 0.0,
-     "max_dev": 0
-    },
-    "row0_panel0_body": {
+    "panel0_body": {
      "box": [
       12.28,
       12.86,
@@ -155,7 +146,23 @@
      "frac_off": 0.0,
      "max_dev": 0
     },
-    "row0_panel1_body": {
+    "panel1_farfield": {
+     "box": [
+      14.0,
+      22.0,
+      9.0,
+      9.6
+     ],
+     "rgb": [
+      255,
+      255,
+      255
+     ],
+     "n_px": 5817,
+     "frac_off": 0.0,
+     "max_dev": 0
+    },
+    "panel1_body": {
      "box": [
       12.28,
       12.86,
@@ -171,7 +178,23 @@
      "frac_off": 0.0,
      "max_dev": 0
     },
-    "row0_panel2_body": {
+    "panel2_farfield": {
+     "box": [
+      14.0,
+      22.0,
+      9.0,
+      9.6
+     ],
+     "rgb": [
+      255,
+      255,
+      255
+     ],
+     "n_px": 5817,
+     "frac_off": 0.0,
+     "max_dev": 0
+    },
+    "panel2_body": {
      "box": [
       12.28,
       12.86,
@@ -187,7 +210,7 @@
      "frac_off": 0.0,
      "max_dev": 0
     },
-    "row1_panel0_body": {
+    "inset0_body": {
      "box": [
       12.28,
       12.86,
@@ -199,11 +222,11 @@
       255,
       255
      ],
-     "n_px": 6889,
+     "n_px": 289,
      "frac_off": 0.0,
      "max_dev": 0
     },
-    "row1_panel1_body": {
+    "inset1_body": {
      "box": [
       12.28,
       12.86,
@@ -215,31 +238,34 @@
       255,
       255
      ],
-     "n_px": 6889,
-     "frac_off": 0.0,
-     "max_dev": 0
-    },
-    "row1_panel2_body": {
-     "box": [
-      12.28,
-      12.86,
-      12.28,
-      12.86
-     ],
-     "rgb": [
-      204,
-      204,
-      204
-     ],
-     "n_px": 6889,
+     "n_px": 289,
      "frac_off": 0.0,
      "max_dev": 0
     }
    }
   },
+  "colour_scales": {
+   "panels": {
+    "limit": 1.5,
+    "ticks": [
+     -1.5,
+     0.0,
+     1.5
+    ],
+    "rule": "the wake scale, unchanged"
+   },
+   "insets": {
+    "limit": 12.0,
+    "rule": "ceil(p99.9 of |omega D/U| on fDNS fluid in the window)",
+    "clip_dns": 0.0387,
+    "clip_fdns": 0.000759
+   },
+   "why_two": "the boundary vorticity is an order of magnitude larger than the wake's, so an inset drawn on the panels' +-1.5 clips solid and shows nothing -- exactly the defect the zoom exists to remove. Measured in the zoom window, fluid only, |omega D/U|: DNS p99.5 36.08 / max 117.38, fDNS p99.5 10.26 / max 12.53.",
+   "made_visible_by": "TWO STACKED COLOURBARS on the right, not one. The lower bar is the insets' own (ticks +-12), drawn in the same grey (0.25) as the inset frames and the connectors and titled \"insets\"; the upper bar is the panels' (ticks +-1.5) and keeps the quantity label. So the pairing is stated twice, by colour and in words, and neither scale is ever read off the other's bar."
+  },
   "excluded_render": "DEFECT + FIX, 2026-08-14 (Sanaa: \"fix the fDNS training pixel, the boundary part is wrong\" -- a lopsided blocky grey patch around the obstacle that did not match the exclusion rule and left vorticity showing through on the downstream side). DIAGNOSIS, measured not guessed: the mask ARRAY was never wrong. It is rebuilt from the trainer's own construction, its SDF is bit-identical to ml_closure.dataset_piff.signed_distance (asserted), it reproduces the certified 34,136 training pixels exactly, and outside the obstacle it excludes NOTHING beyond the sponge and upstream terms (asserted: |{~m_train} \\ {chi>0.5} \\ strip| = 0). The defect was in the RENDER: panel (c) drew a MASKED ARRAY whose bad -colour was the grey, under interpolation='gaussian' (the standing field-panel convention). matplotlib resamples the MASK together with the data, so the grey bled one to two coarse cells outside the true mask in blocky steps, and it bled as a partial-alpha blend -- which is why it read as flat grey where the field behind it was ~0 (upstream, above) and as tinted vorticity where the field behind it was strong (the downstream shear layers), i.e. exactly the reported lopsidedness. It was panel-(c)-only because panels (a),(b) set their bad-colour to white, which is the background. FIX: no panel draws a masked array any more. The field is drawn with its excluded pixels ZEROED (nothing to bleed), and the excluded set is painted as its own OPAQUE overlay with interpolation='nearest', so the painted region is exactly the mask at any zoom. Machine-checked on the SAVED png in raster_antialias.png_probe.",
-  "display_only_antialias": "L013 RECORD, DISPLAY-ONLY, this canvas only, never a pipeline input. Gaussian prefilter over the whole drawn field before imshow, sigma = 1.7 x (that panel's measured decimation)/2, and 0 for any panel the raster UPSAMPLES (nothing to alias). Row 0 draws 62% of the columns, row 1 15%, so the two rows carry different sigmas by construction; the numbers are in raster_antialias.",
-  "display_only_smoothing": "REMOVED 2026-08-14, and the removal is the point. Until now panel (b) replaced the fDNS field inside a 0.9 D collar around the obstacle with a sigma = 3 coarse-cell Gaussian blend, a cosmetic added 2026-08-12 to DE-EMPHASIZE the smearing. Sanaa's 2026-08-14 order is the opposite -- zoom into the boundary so the DNS/fDNS difference can be READ -- and that collar is 0.9 D wide against a filter skin of 0.40 D_chi, i.e. a display-only Gaussian sitting on top of the exact feature the new row exists to show. Both rows now draw the RAW stored fDNS field. The obstacle interior is still zeroed and painted white, which is a blanking, not a filter. To restore the old cosmetic, re-add the collar blend before the panel-(b) imshow.",
+  "display_only_antialias": "L013 RECORD, DISPLAY-ONLY, this canvas only, never a pipeline input. Gaussian prefilter over the whole drawn field before imshow, sigma = 1.7 x (that panel's measured decimation)/2, and 0 for any panel the raster UPSAMPLES (nothing to alias). A panel draws 62% of the columns into its full width, an inset 15% of them into a fifth of it, so panels and insets carry different sigmas by construction; the numbers are in raster_antialias.",
+  "display_only_smoothing": "REMOVED 2026-08-14, and the removal is the point. Until now panel (b) replaced the fDNS field inside a 0.9 D collar around the obstacle with a sigma = 3 coarse-cell Gaussian blend, a cosmetic added 2026-08-12 to DE-EMPHASIZE the smearing. Sanaa's 2026-08-14 order is the opposite -- zoom into the boundary so the DNS/fDNS difference can be READ -- and that collar is 0.9 D wide against a filter skin of 0.40 D_chi, i.e. a display-only Gaussian sitting on top of the exact feature the zoom exists to show. Panels and insets now draw the RAW stored fDNS field. The obstacle interior is still zeroed and painted white, which is a blanking, not a filter. To restore the old cosmetic, re-add the collar blend before the panel-(b) imshow.",
   "fallback": null
  },
  "geometries_overview": {
