@@ -9,7 +9,10 @@ A one-line recursion summary sits underneath.  No title (Sanaa, 2026-08-16).
 THE MATH IS THE PIPELINE'S, READ OUT OF THE CODE -- not transcribed from
 shorthand.  Every symbol traces to a line:
 
-  inputs Xi_t          7 spatial planes.  ml_closure/closure_forcing.py:530
+  inputs theta_t       7 spatial planes (Sanaa 2026-08-16: the input vector
+                       is theta_t on this canvas, not Xi -- renamed in the
+                       inputs box and in the CNN+GP box, nothing else).
+                       ml_closure/closure_forcing.py:530
                        stacks [omega*, u*, v*, sdf*]; model_cnn.py:163-183
                        (features_in) appends psi* and the two region
                        indicators (reg==1),(reg==2).  in_channels: 7 in
@@ -73,9 +76,43 @@ PALETTE AND TYPE ARE THIS PAPER'S, MEASURED.  The reference Sanaa sent was
 matched in SPIRIT only (row of boxes, return arrow, one-line summary): the
 colours here are the ones sampled for the protocol figure in
 pp_genprot_build.py -- deep blue (19,74,117) box fill, rule (43,108,163),
-accent orange (176,84,33) for headings, arrows and the summary line.
-DejaVu Serif with CM mathtext.  No \tfrac and no \left( wrapped around a
-\frac (CLAUDE rule 9): fractions are written with plain delimiters.
+accent orange-red (176,84,33) for headings, arrows and the recursion line.
+No \tfrac and no \left( wrapped around a \frac (CLAUDE rule 9): fractions
+are written with plain delimiters.
+
+EVERYTHING IS BOLD (Sanaa, 2026-08-16: headings bigger + bold red, box type
+bigger + bold white).  Matplotlib gives mathtext no weight axis -- neither
+`fontweight='bold'` nor \boldsymbol touches a `cm`/`dejavuserif` fontset
+(measured: identical ink extents) -- so the weight has to come from the
+FACES.  mathtext.fontset is therefore 'custom' with DejaVu Serif Bold /
+Bold-Italic in every slot: the same family the paper suite already uses for
+math (pp_style: mathtext.fontset='dejavuserif'), one weight up.  Plain text
+gets the weight from rcParams font.weight, so the measuring pass and the
+drawing pass are automatically the same type -- do not pass fontweight at a
+call site, or the two will drift apart.
+NOTE: mathtext is parsed at DRAW time, so the rc_context must wrap savefig
+as well as the text calls (it does).  Setting it only around fig.text()
+silently renders the default fontset.
+
+TWO GLYPHS CHANGED WITH THE WEIGHT, both forced, both harmless here:
+the indicator \mathbb{1} -> \mathbf{1} (DejaVuSerif-Bold has no U+1D7D9;
+matplotlib would have drawn an empty box -- the _GlyphGuard below now makes
+that an exception rather than ink), and \mathcal{A} draws as a bold italic
+A, since no bold face in the tree carries script capitals.  main.tex uses
+neither symbol, so nothing in the text disagrees with the canvas.
+
+SIZES ARE AT THE CEILING THE WIDTH ALLOWS.  The four stage boxes plus three
+arrow runs have to fit inside \textwidth; bold type is ~15% wider than the
+regular faces at equal size, so the row is the binding constraint (the
+AB2CN2 line is not: it is 412 pt of the 503 pt available even at 10 pt).
+At head 8 pt / body 9 pt the row needs 428 pt of the 503 pt content width
+and leaves 25 pt per arrow run.  MEASURED ceiling: head 8.5 / body 9.0
+already overruns \textwidth by 6.5 pt, and head 8.5 / body 9.5 by 12.2 pt,
+unless GAP_MIN is cut from 22 to ~16 pt -- i.e. half a point on the
+headings costs a third of the arrow.  The layout never shrinks silently:
+if the row or the step line stops fitting, the canvas GROWS and build()
+prints a FIT warning (a canvas wider than \textwidth is scaled down by
+LaTeX, which would silently undo the size Sanaa asked for).
 
 LAYOUT IS MEASURED, NOT GUESSED.  Every box is sized from the rendered ink
 extent of the string inside it (`_w` / `_h`, in POINTS), so a string change
@@ -86,6 +123,7 @@ is wider than \columnwidth at any legible size.
 
 Run from analysis/paper_plots/:  python pp_rollout_diagram.py
 """
+import logging
 import os
 
 import numpy as np
@@ -104,19 +142,34 @@ TEXTWIDTH_IN = 7.16            # IEEEtran conference \textwidth
 # ------------------------------------------------------- measured ink (RGB)
 C_FILL = (19 / 255., 74 / 255., 117 / 255.)        # deep blue box fill
 C_RULE = (43 / 255., 108 / 255., 163 / 255.)       # blue rule
-C_ORANGE = (176 / 255., 84 / 255., 33 / 255.)      # accent: heads + arrows
+C_ORANGE_255 = (176, 84, 33)                       # the paper's accent red
+C_ORANGE = tuple(c / 255. for c in C_ORANGE_255)   # heads + arrows + summary
 C_TYPE = 'white'                                   # math inside the boxes
+# Headings are the accent, NOT a new red: they sit in the same visual field
+# as the arrows, which are this colour in every figure of the suite.  If a
+# truer red is wanted, change this ONE line to (178, 24, 24) firebrick --
+# but then the arrows read as a second, unexplained warm hue.
+C_HEAD = C_ORANGE
 
-FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 8.0, 7.0, 8.0, 6.6
+FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 9.0, 8.0, 9.0, 7.0
 LW_RULE, LW_ARROW = 0.9, 1.9
 PADX, PADY = 9.0, 7.0          # box interior padding, points
-GAP_MIN, GAPY = 26.0, 34.0     # min horizontal arrow run; top row -> step box
+GAP_MIN, GAPY = 22.0, 34.0     # min horizontal arrow run; top row -> step box
 SUM_GAP = 16.0                 # step box -> recursion line
 MARGIN = 6.0
 ROUND = 3.0
 
+# Bold in BOTH alphabets: font.weight for the prose, bold DejaVu Serif faces
+# in every mathtext slot for the math (mathtext has no weight axis).
 RC = {'text.hinting': 'none', 'font.family': 'serif',
-      'mathtext.fontset': 'cm'}
+      'font.serif': ['DejaVu Serif'], 'font.weight': 'bold',
+      'mathtext.fontset': 'custom', 'mathtext.default': 'it',
+      'mathtext.rm': 'DejaVu Serif:bold',
+      'mathtext.it': 'DejaVu Serif:italic:bold',
+      'mathtext.bf': 'DejaVu Serif:bold',
+      'mathtext.cal': 'DejaVu Serif:italic:bold',
+      'mathtext.sf': 'DejaVu Sans:bold',
+      'mathtext.tt': 'DejaVu Sans Mono'}
 
 # ---------------------------------------------------------------- the loop
 # (heading, body).  Bodies are multi-line; each line is measured separately.
@@ -125,15 +178,15 @@ STAGES = [
      r'$\bar\omega_t$'),
     ('inputs',
      '\n'.join([
-         r'$\Xi_t=\left[\bar\omega^\ast,\bar u^\ast,\bar v^\ast,'
+         r'$\theta_t=\left[\bar\omega^\ast,\bar u^\ast,\bar v^\ast,'
          r'\bar\psi^\ast,\right.$',
-         r'$\left.\mathrm{sdf}^\ast,\mathbb{1}_{\Omega_{\rm f}},'
-         r'\mathbb{1}_{\Omega_{\rm w}}\right]$',
+         r'$\left.\mathrm{sdf}^\ast,\mathbf{1}_{\Omega_{\rm f}},'
+         r'\mathbf{1}_{\Omega_{\rm w}}\right]$',
          r'$(\zeta,\dot\zeta)$'])),
     ('CNN $+$ GP residual',
      '\n'.join([
-         r'$\widehat y_t=\widehat y_{\rm CNN}(\Xi_t;\zeta,\dot\zeta)$',
-         r'$+\,\widehat r_{\rm GP}(\Xi_t)$'])),
+         r'$\widehat y_t=\widehat y_{\rm CNN}(\theta_t;\zeta,\dot\zeta)$',
+         r'$+\,\widehat r_{\rm GP}(\theta_t)$'])),
     (r'denormalization, $\sigma_{\rm loc}$ frozen',
      r'$\widehat\Pi_t=\widehat y_t\,\sigma_{\rm loc}(\mathbf{x})\,'
      r'U(t)^2/D_\chi^2$'),
@@ -151,12 +204,26 @@ STEP_BODY = '\n'.join([
 
 RETURN_TAG = r'$t\rightarrow t+1$'
 
+# One clause only: the Pi-hat restatement was dropped 2026-08-16 (Sanaa) --
+# the denormalization box on the top row already carries that definition.
 SUMMARY = (r'Online recursion:  $\bar\omega_{t+1}=\mathcal{A}'
            r'[\,\bar\omega_t,\ \frac{3}{2}(\bar N_t+\widehat\Pi_t)-'
-           r'\frac{1}{2}(\bar N_{t-1}+\widehat\Pi_{t-1})\,]$,'
-           r'$\quad\widehat\Pi_t=\sigma_{\rm loc}(\mathbf{x})\,'
-           r'U(t)^2 D_\chi^{-2}\,\widehat y'
-           r'(\Xi(\bar\omega_t),\zeta,\dot\zeta)$')
+           r'\frac{1}{2}(\bar N_{t-1}+\widehat\Pi_{t-1})\,]$')
+
+
+class _GlyphGuard(logging.Handler):
+    """Turn matplotlib's 'no glyph, substituting a dummy symbol' log line
+    into an exception.  A bold face is a SMALLER character set than its
+    regular: DejaVuSerif-Bold has no U+1D7D9, so the old \\mathbb{1}
+    indicator would have shipped as an empty box (it is drawn \\mathbf{1}
+    here for exactly that reason).  Without this guard the next symbol that
+    is missing from the bold faces fails the same way, in ink, silently."""
+
+    def emit(self, record):
+        msg = record.getMessage()
+        if 'does not have a glyph' in msg or 'dummy symbol' in msg:
+            raise RuntimeError('missing glyph in the bold mathtext faces: '
+                               + msg)
 
 
 def _ink(txt, fs, **kw):
@@ -186,6 +253,8 @@ def _body_size(body, fs):
 
 
 def build():
+    guard = _GlyphGuard()
+    logging.getLogger('matplotlib').addHandler(guard)
     with matplotlib.rc_context(RC):
         # ---- interiors measured from the ink that has to fit in them -----
         bw, bh = [], []
@@ -202,8 +271,11 @@ def build():
         # ---- the canvas is EXACTLY \textwidth; slack becomes arrow run ---
         W = TEXTWIDTH_IN * 72.0
         content = W - 2 * MARGIN
-        need = sum(bw) + (len(bw) - 1) * GAP_MIN
-        if need > content:                     # never clip: grow the canvas
+        # NEVER CLIP: both the stage row (boxes + minimum arrow runs) and the
+        # AB2CN2 line have to fit; whichever is wider sets the canvas, and a
+        # canvas wider than \textwidth is REPORTED, not absorbed silently.
+        need = max(sum(bw) + (len(bw) - 1) * GAP_MIN, step_w)
+        if need > content:
             W = need + 2 * MARGIN
             content = need
         gap = (content - sum(bw)) / (len(bw) - 1)
@@ -228,7 +300,7 @@ def build():
                 facecolor=C_FILL, edgecolor=C_RULE, linewidth=LW_RULE,
                 zorder=2, mutation_aspect=1.0))
             ax.text(x + w / 2.0, y - 0.30 * head_h, head, ha='center',
-                    va='bottom', fontsize=FS_HEAD, color=C_ORANGE, zorder=5)
+                    va='bottom', fontsize=FS_HEAD, color=C_HEAD, zorder=5)
             ax.text(x + w / 2.0, y + h / 2.0, body, ha='center', va='center',
                     fontsize=fs, color=C_TYPE, linespacing=1.55, zorder=5)
 
@@ -268,19 +340,33 @@ def build():
                 bbox=dict(boxstyle='square,pad=0.12', facecolor='white',
                           edgecolor='none'))
 
-        # ---- the one-line recursion summary -------------------------------
+        # ---- the one-line recursion summary: a HEADING too, same colour ---
         ax.text(W / 2.0, step_y + step_h + SUM_GAP + sum_h / 2.0,
                 SUMMARY, ha='center', va='center', fontsize=FS_SUM,
-                color=C_ORANGE, zorder=5)
+                color=C_HEAD, zorder=5)
 
-        fig.savefig(DST, dpi=DPI, facecolor='white')
+        fig.savefig(DST, dpi=DPI, facecolor='white')   # mathtext parses HERE
         plt.close(fig)
+        logging.getLogger('matplotlib').removeHandler(guard)
         print('wrote %s' % DST)
         print('  canvas %.1f x %.1f pt  =  %.2f x %.2f in  (\\textwidth '
               '= %.2f in)' % (W, H, W / 72.0, H / 72.0, TEXTWIDTH_IN))
         print('  stage box widths (pt): '
               + ', '.join('%.0f' % v for v in bw)
               + '   gap %.1f   step box %.0f' % (gap, step_w))
+        print('  type: head %.1f pt bold %s, box %.1f pt bold white, '
+              'recursion %.1f pt bold' % (FS_HEAD, str(tuple(
+                  int(round(255 * c)) for c in C_HEAD)), FS_BOX, FS_SUM))
+        slack = TEXTWIDTH_IN * 72.0 - 2 * MARGIN - (
+            sum(bw) + (len(bw) - 1) * GAP_MIN)
+        if W > TEXTWIDTH_IN * 72.0 + 0.5:
+            print('  FIT WARNING: canvas %.1f pt EXCEEDS \\textwidth %.1f pt '
+                  '-- the figure will be scaled down in the paper and the '
+                  'type will NOT print at the size set here.'
+                  % (W, TEXTWIDTH_IN * 72.0))
+        else:
+            print('  fits \\textwidth 1:1; row slack over the minimum arrow '
+                  'runs = %.1f pt' % slack)
         return W, H
 
 
