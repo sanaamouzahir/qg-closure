@@ -1195,17 +1195,45 @@ def fig_C3a(case, outdir):
     # time by which neither baseline is tracking any more.  Both are the
     # same measured quantity as `cross` above, found the same way; neither
     # carries a legend entry or a label, so the canvas gains no prose.
+    # THE ANCHOR IS PART OF THE DRAWN CURVE, so it is part of the search.
+    # Sanaa 2026-08-16: "the vertical line for the other decorrelation time
+    # is not correctly placed ... u drew that vertical line after that for
+    # LES-NM and LES-SMAG".  She is right, and the cause is that the search
+    # started at the first SCORED row.  Both baselines are ALREADY below
+    # e^-1 there (smoothed 0.173 and 0.223 at tau = 0.0482), so the search
+    # returned that first row rather than a crossing, and the rule landed
+    # after the curve had visibly gone through the level.  What the reader
+    # follows is the drawn line, which begins at the rho(t_0) = 1 anchor
+    # and is JOINED to the first row (`_join`), so (0, 1) is prepended
+    # before interpolating.  The number that comes out for the baselines is
+    # therefore a crossing of the JOIN segment, not of a measured interval:
+    # the rig scores only where a stored product frame exists, so their
+    # decorrelation is faster than the metric cadence can resolve.  That is
+    # recorded, not hidden.
     _e = float(np.exp(-1.0))
     rules = {}
     for a in sm:
-        tc, _n = _c3a_first_cross(*sm[a], _e)
+        _x, _y = sm[a]
+        _x = np.concatenate([[0.0], np.asarray(_x, float)])
+        _y = np.concatenate([[1.0], np.ma.filled(np.ma.asarray(_y, float),
+                                                 np.nan)])
+        tc, _n = _c3a_first_cross(_x, _y, _e)
         if tc is not None:
             rules[S.label_for(a)] = tc
     base = [v for k, v in rules.items() if 'CNN' not in k]
     nn_t = [v for k, v in rules.items() if 'CNN' in k]
+    # one rule per model family: the LATER of the two baseline crossings
+    # (the time by which neither baseline is tracking) and LES-CNN's.
     vlines = ([max(base)] if base else []) + ([min(nn_t)] if nn_t else [])
+    tau_h = None
     for xv in vlines:
-        ax.axvline(xv, color='0.35', lw=0.8, ls='--', alpha=0.8, zorder=2)
+        tau_h = ax.axvline(xv, color='0.35', lw=0.8, ls='--', alpha=0.8,
+                           zorder=2, label=r'$\tau_c$')
+    xcross_rules = {'tau_c_drawn': [round(v, 3) for v in vlines],
+                    'per_arm': {k: round(v, 3) for k, v in rules.items()},
+                    'baseline_rule': ('crossing of the JOIN segment; both '
+                                      'baselines are below e^-1 at their '
+                                      'first scored row')}
     ax.grid(alpha=0.25, lw=0.5)
     anch, y_anch = _anchor(ax, 1.0, r'$\rho(t_0) = 1$')
     # The join goes to the DRAWN primary line, i.e. to the running mean's
@@ -1239,7 +1267,10 @@ def fig_C3a(case, outdir):
     hs = (S.legend_handles(arms) + [anch]
           + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
                         label=S.label_for(w)) for w in tw] + [lev]
-          + ([cross] if cross is not None else []))
+          + ([cross] if cross is not None else [])
+          # Sanaa 2026-08-16: the two dashed rules get ONE legend
+          # entry, named by its symbol only.
+          + ([tau_h] if tau_h is not None else []))
     ax.legend(handles=hs, fontsize=11.5, ncol=1, loc='upper right',
               framealpha=0.92, facecolor='white', edgecolor='0.7')
     fig.tight_layout(rect=(0, 0.01, 1, 0.97))
