@@ -183,7 +183,47 @@ def _ink_box(img, pad=2):
                                             img.shape[1]))
 
 
-def apriori_trio(out_name='apriori_corr_trio.png'):
+def _axes_frame(im):
+    """(left, right) columns of the SCATTER AXES BOX inside a trimmed panel.
+
+    SANAA 2026-08-16: "can u make sure the x labels are centered with the
+    plots?".  They were not, and the reason is that a source panel is not
+    symmetric about its own axes: everything left of the box (the y tick
+    labels and the Pi-hat axis name) has no counterpart on the right, so
+    the centre of the IMAGE -- which is what the axes box centre is -- sits
+    left of the centre of the PLOT.  The offset is measured here rather
+    than eyeballed: the axes box's two vertical spines are the only columns
+    carrying a CONTIGUOUS dark run over half the panel height (tick labels,
+    glyphs and the light grid cannot), the same edge-detection idea
+    `_title_band` uses for the top spine.  Returns None if the pattern is
+    absent, and the caller then falls back to the axes-box centre.
+    """
+    g = im[..., :3].mean(axis=2) if im.ndim == 3 else im
+    d = (g < 0.6).astype(np.int32)
+    run = np.zeros_like(d)
+    run[0] = d[0]
+    for i in range(1, d.shape[0]):
+        run[i] = (run[i - 1] + 1) * d[i]
+    best = run.max(axis=0)
+    cols = np.flatnonzero(best > 0.5 * d.shape[0])
+    if cols.size < 2:
+        return None
+    return int(cols[0]), int(cols[-1])
+
+
+def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
+    """The a-priori scatter figure: the three-panel trio by default, or ANY
+    subset -- `panels` is a list of (member, sub-label) pairs.
+
+    SANAA 2026-08-16: "on top of that plot with the three [across] aligned,
+    can you give me each corr plot separately? i want to see if it wouldnt
+    render better on latex to put the three figs instead of having one fig
+    with the three subplots".  The single-panel files are built by THIS
+    function with a one-entry `panels`, not by a copy of it, so a panel is
+    assembled, cropped, rho-restated and labelled exactly the same way
+    whether it ships alone or in the row.
+    """
+    panels = APRIORI_TRIO if panels is None else panels
     rec = {'figure': out_name, 'panels': [], 'assembled_by_reuse': True,
            'source_tree': AP,
            'enlargement': (
@@ -197,8 +237,8 @@ def apriori_trio(out_name='apriori_corr_trio.png'):
                'main.tex sets it at \\columnwidth, so beyond the trim the '
                'figure only gets bigger by becoming a two-column '
                'figure* -- a main.tex edit, reported rather than made.')}
-    imgs, boxes, rhos, restated = [], [], [], []
-    for member, _ in APRIORI_TRIO:
+    imgs, boxes, rhos, restated, frames = [], [], [], [], []
+    for member, _ in panels:
         src = os.path.join(AP, member, 'A5_pi_predicted_vs_true_scatter.png')
         if not os.path.exists(src):
             raise FileNotFoundError(src)
@@ -219,6 +259,7 @@ def apriori_trio(out_name='apriori_corr_trio.png'):
             pan[max(t - 2, 0):b + 3, max(l - 7, 0):r + 8, :3] = 1.0
         rhos.append(rb)
         imgs.append(pan)
+        frames.append(_axes_frame(pan))
         boxes.append((src, img.shape, cut, (r0, r1, c0, c1)))
     # one figure aspect for the row, from the widest trimmed panel, so the
     # three keep a common scale instead of each filling its own box
@@ -226,7 +267,7 @@ def apriori_trio(out_name='apriori_corr_trio.png'):
     n = len(imgs)
     fig, axs = plt.subplots(1, n, figsize=(4.05 * n, 4.05 * ar + 0.42))
     for ax, im, (member, sub), (src, shp, cut, bx), rb in zip(
-            np.atleast_1d(axs), imgs, APRIORI_TRIO, boxes, rhos):
+            np.atleast_1d(axs), imgs, panels, boxes, rhos):
         ax.imshow(im, interpolation='none')
         ax.set_axis_off()
         if rb is not None and member in RHO_2DP:
@@ -282,7 +323,7 @@ def apriori_trio(out_name='apriori_corr_trio.png'):
             member=member, printed=RHO_2DP[member],
             erased_box_rows=[t, b], erased_box_cols=[l, r],
             font_pt=round(float(tx.get_fontsize()), 2)))
-    # THE CASE NAME GOES UNDER THE PANEL (Sanaa 2026-08-12), and it is now
+    # THE CASE NAME GOES UNDER THE PANEL (Sanaa 2026-08-12), and it is
     # placed AFTER tight_layout, in FIGURE coordinates.  As an in-axes
     # artist it was wider than its own panel -- the labels run 33 to 39
     # characters -- so tight_layout shrank every axes to make room for it
@@ -290,15 +331,60 @@ def apriori_trio(out_name='apriori_corr_trio.png'):
     # of the 0.33 the layout allots them.  Placed afterwards, neighbouring
     # labels share the gap between panels, which is what a line of text
     # under a panel is supposed to do.
-    for ax, (member, sub) in zip(np.atleast_1d(axs), APRIORI_TRIO):
+    #
+    # CENTRED ON THE PLOT, NOT ON THE IMAGE (Sanaa 2026-08-16).  Until now
+    # the anchor was the axes-box centre, and an axes box holds the source
+    # panel's y tick labels and axis name on the left with nothing to
+    # balance them on the right, so every label sat left of the scatter it
+    # names.  The anchor is now the midpoint of the panel's own two
+    # vertical spines, measured by `_axes_frame` and carried through the
+    # axes' transData, so it lands on the x axis whatever the crop did.
+    # The shift is recorded per panel, in canvas fraction and in output px.
+    fig.canvas.draw()
+    W_px = float(fig.get_figwidth()) * 220.0
+    for ax, (member, sub), fr in zip(np.atleast_1d(axs), panels, frames):
         b = ax.get_position()
-        fig.text(0.5 * (b.x0 + b.x1), b.y0 - 0.012, sub, ha='center',
-                 va='top', fontsize=12.5)
+        x_box = 0.5 * (b.x0 + b.x1)
+        x_lab, how = x_box, 'axes-box centre (no frame found)'
+        if fr is not None:
+            x_disp = ax.transData.transform(
+                (0.5 * (fr[0] + fr[1]), 0.0))[0]
+            x_lab = float(fig.transFigure.inverted().transform(
+                (x_disp, 0.0))[0])
+            how = 'midpoint of the panel\'s two vertical spines'
+        fig.text(x_lab, b.y0 - 0.012, sub, ha='center', va='top',
+                 fontsize=12.5)
+        rec.setdefault('sublabel_alignment', []).append(dict(
+            member=member, anchor=how,
+            frame_cols_in_panel=list(fr) if fr is not None else None,
+            x_before=round(x_box, 5), x_after=round(x_lab, 5),
+            shift_fraction=round(x_lab - x_box, 5),
+            shift_output_px=round((x_lab - x_box) * W_px, 1)))
     p = os.path.join(FIGS, out_name)
     fig.savefig(p, dpi=220, facecolor='white')
     plt.close(fig)
     rec['written'] = p
     return rec
+
+
+# The single-panel variants of the trio, one file per case.
+APRIORI_SINGLE_NAME = 'apriori_corr_%s.png'
+
+
+def apriori_singles():
+    """The trio's three panels, one FILE each (Sanaa 2026-08-16, to compare
+    three LaTeX figures against one three-panel figure).
+
+    Built by `apriori_trio` with a one-entry panel list, so each file is
+    the SAME panel as the corresponding column of the trio: same title-band
+    cut, same ink trim, same erased-and-restated two-decimal rho (RHO_2DP
+    -- the A5 sources still carry the stale 3-decimal string and cannot be
+    re-rendered), same sub-label, now centred on the plot.  The only
+    difference is the canvas: a single panel sets the figure aspect from
+    its OWN trimmed shape instead of from the widest of the three.
+    """
+    return [apriori_trio(out_name=APRIORI_SINGLE_NAME % m, panels=[(m, s)])
+            for m, s in APRIORI_TRIO]
 
 
 # (destination in figs/, source path)  -- pure copies, byte-identical
@@ -523,6 +609,7 @@ def aposteriori_vorticity(out_name='aposteriori_vorticity.png'):
 def main():
     os.makedirs(FIGS, exist_ok=True)
     rec = {'apriori_trio': apriori_trio(),
+           'apriori_singles': apriori_singles(),
            'aposteriori_vorticity': aposteriori_vorticity(),
            'aposteriori': aposteriori_copies()}
     with io.open(os.path.join(HERE, 'rec_paper_result_figs.json'), 'w',
