@@ -981,6 +981,27 @@ def _c3a_time_axis(ax, first_x, veto=None):
                      'running mean made it so, see _c3a_time_axis'))
 
 
+def _c3a_first_cross(x, y, e):
+    """First crossing of the level `e`, by linear interpolation.
+
+    Between the bracketing scored rows of the DRAWN series, so the number
+    is the one the reader can read off the curve.  Returns (tau, count) or
+    (None, count) if the series never goes below the level.
+    """
+    x = np.asarray(x, float)
+    y = np.ma.filled(np.ma.asarray(y, float), np.nan)
+    n = int(np.sum(np.diff(np.sign(y[np.isfinite(y)] - e)) != 0))
+    below = np.flatnonzero(np.isfinite(y) & (y < e))
+    if not below.size:
+        return None, n
+    i = int(below[0])
+    if i == 0:
+        return float(x[0]), n
+    x0, x1, y0, y1 = x[i - 1], x[i], y[i - 1], y[i]
+    xc = float(x0 + (e - y0) * (x1 - x0) / (y1 - y0)) if y1 != y0         else float(x1)
+    return xc, n
+
+
 def _c3a_decorrelation_line(ax, drawn):
     r"""LES-CNN's FIRST crossing of `e^{-1}` -- MEASURED, NOT DRAWN.
 
@@ -1166,6 +1187,25 @@ def fig_C3a(case, outdir):
     ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=10.0)
     xrec = _c3a_time_axis(ax, first_x, neg)
     cross, xcross = _c3a_decorrelation_line(ax, sm)
+    # TWO UNLABELLED DASHED RULES (Sanaa 2026-08-16: "add two dashed
+    # vertical lines and no need for them to have legends").  They mark the
+    # two events the figure argues, one per model family: where the
+    # BASELINES have both fallen below e^-1, and where LES-CNN does.  The
+    # baseline rule is the LATER of the two baseline crossings, so it is the
+    # time by which neither baseline is tracking any more.  Both are the
+    # same measured quantity as `cross` above, found the same way; neither
+    # carries a legend entry or a label, so the canvas gains no prose.
+    _e = float(np.exp(-1.0))
+    rules = {}
+    for a in sm:
+        tc, _n = _c3a_first_cross(*sm[a], _e)
+        if tc is not None:
+            rules[S.label_for(a)] = tc
+    base = [v for k, v in rules.items() if 'CNN' not in k]
+    nn_t = [v for k, v in rules.items() if 'CNN' in k]
+    vlines = ([max(base)] if base else []) + ([min(nn_t)] if nn_t else [])
+    for xv in vlines:
+        ax.axvline(xv, color='0.35', lw=0.8, ls='--', alpha=0.8, zorder=2)
     ax.grid(alpha=0.25, lw=0.5)
     anch, y_anch = _anchor(ax, 1.0, r'$\rho(t_0) = 1$')
     # The join goes to the DRAWN primary line, i.e. to the running mean's
