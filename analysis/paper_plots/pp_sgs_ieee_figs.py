@@ -688,27 +688,22 @@ def fig_smearing(record):
         par.indicate_inset_zoom(ax, edgecolor=INSET_EC, linewidth=0.6,
                                 alpha=1.0)
 
-    # TWO COLOURBARS, STACKED, because the panels and their insets are on
-    # DIFFERENT limits (the panels' +-1.5 against the insets' measured
-    # zoom limit, ~8x larger) and one bar would invite the
-    # reader to read a single limit for both.  The lower bar is the insets'
-    # own: it is drawn in the SAME grey as the inset frames and connectors
-    # (INSET_EC) and carries the word 'insets' above it, so which bar
-    # belongs to which drawing is stated twice, by colour and in words.
-    # Ticks are set from each limit rather than left to the locator, which
-    # drops the ENDPOINTS on a short bar.
-    cax = fig.add_axes([0.918, y0 + 0.56 * h0 / fig_h, 0.016,
-                        0.44 * h0 / fig_h])
+    # ONE COLOURBAR (Sanaa 2026-08-16: "just keep one color bar, no need to
+    # have the inset color bar as well").  It is the PANELS' bar, +-1.5.
+    #
+    # The insets are NOT on that scale -- they are on the measured zoom
+    # limit, ~8x larger -- and with the second bar gone the only place that
+    # can be said is the CAPTION, so the caption sentence below is
+    # mandatory and is emitted into the figure record for the manuscript.
+    # Drawing the insets on +-1.5 instead is not an option: every boundary
+    # pixel clips and the inset shows a solid slab, which is the defect the
+    # zoom was built to fix.  Ticks are set from the limit rather than left
+    # to the locator, which drops the ENDPOINTS on a short bar.
+    cax = fig.add_axes([0.918, y0, 0.016, h0 / fig_h])
     cb = fig.colorbar(im_panel, cax=cax)
     cb.set_ticks([-VL, 0.0, VL])
     cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
     cb.ax.tick_params(labelsize=6)
-    cax1 = fig.add_axes([0.918, y0, 0.016, 0.30 * h0 / fig_h])
-    cb1 = fig.colorbar(im_inset, cax=cax1)
-    cb1.set_ticks([-VL1, 0.0, VL1])
-    cb1.ax.tick_params(labelsize=6, color=INSET_EC)
-    cb1.outline.set_edgecolor(INSET_EC)
-    cb1.ax.set_title('insets', fontsize=6.5, color=INSET_EC, pad=2)
     out = os.path.join(FIGS, 'dns_fdns_smearing.png')
     fig.savefig(out, bbox_inches='tight')
 
