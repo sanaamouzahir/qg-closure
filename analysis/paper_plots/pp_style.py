@@ -136,6 +136,23 @@ RC = {
     'image.interpolation': 'gaussian',
 }
 
+# BOLD TYPE EVERYWHERE (Sanaa, 2026-08-16: "all of the texts of the figures
+# of the paper in bold font").  The rule is defined ONCE, in `arm_palette`
+# -- the single module both figure engines import (L009) -- and is folded
+# into RC here so every figure that calls apply_style() inherits it without
+# an edit.  It is NOT just `font.weight`: mathtext has no weight axis, so
+# the bold DejaVu Serif faces are installed in every mathtext slot, and the
+# three *weight rcParams that override font.weight for axis names and
+# titles are set explicitly.  Read the block in `arm_palette` before
+# changing anything here -- in particular why a `$...$` label would
+# otherwise silently stay light.
+import arm_palette as _AP                                        # noqa: E402
+
+BOLD_RC = _AP.BOLD_RC
+apply_bold = _AP.apply_bold
+glyph_guard = _AP.glyph_guard
+RC.update(BOLD_RC)
+
 
 def apply_style() -> None:
     matplotlib.rcParams.update(RC)

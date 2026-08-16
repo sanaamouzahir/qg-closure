@@ -81,8 +81,34 @@ FS_ROW, FS_COL = 13.0, 13.0
 FS_CELL, FS_SUB, FS_HDR, FS_LEG, FS_TRAIN = 14.0, 12.5, 12.0, 11.5, 30.0
 PAD = 34.0
 
+import arm_palette as _AP                                        # noqa: E402
+
+# ALL TEXT BOLD (Sanaa, 2026-08-16).  The cell strings were already bold --
+# prose through `fontweight='bold'` at the call sites, math through
+# `\boldsymbol` -- but the row labels, the column labels, the two axis
+# headers, the rotated side labels and the legend entries were not, and
+# neither was the math inside the column labels.  `BOLD_RC` (the one
+# definition, `arm_palette`) carries the whole canvas up one weight in ONE
+# place: `font.weight` for the prose, the three *weight rcParams that
+# override it on axis names and titles, and the bold DejaVu Serif faces in
+# every mathtext slot.
+#
+# THE MATH FACE CHANGES WITH IT, deliberately: `mathtext.fontset` moves
+# from 'cm' to the bold DejaVu Serif custom set, so the math on this canvas
+# now matches its own prose and the rest of the paper suite.  Computer
+# Modern has no bold path that `font.weight` can reach (measured: ink
+# identical), and leaving the column labels in light CM beside bold cells
+# was the failure this change exists to avoid.  `\boldsymbol` in the cell
+# strings is now redundant rather than wrong, and is left in place so the
+# strings stay legible as LaTeX.
+#
+# LAYOUT NEEDS NO ADJUSTMENT: every column width, margin and legend
+# position is `_w()` of the string that has to fit, rendered inside this
+# same rc context, so the boxes grow with the heavier type instead of
+# clipping it.
 RC = {'text.hinting': 'none', 'font.family': 'serif',
       'mathtext.fontset': 'cm'}
+RC.update(_AP.BOLD_RC)
 
 ROWS = ['Flow past\ncircular island', 'Flow past\ncoastal cape',
         'Flow past\nsubmarine', 'Flow past\nunseen bluff bodies']
@@ -213,9 +239,28 @@ def build():
                     arrowprops=dict(arrowstyle='-|>', color=C_ORANGE,
                                     linewidth=LW_ARROW, shrinkA=0,
                                     shrinkB=0, mutation_scale=20))
-        ax.text(xa + SIDE_LAB, 0.5 * (Y(0) + Y(3)), SIDE[0], ha='center',
+        # THE TWO ROTATED LABELS ARE PLACED FROM THEIR OWN INK, not from the
+        # centre of their segment (2026-08-16, with the bold type).  Centred,
+        # 'in-dist geometries' is now LONGER than the three-row segment it
+        # names -- bold widens it past the 384 px between Y(0) and Y(3) -- so
+        # it grew across the boundary and printed on top of 'geometry' in the
+        # orange label below.  Each label is therefore pushed AWAY from the
+        # shared boundary by however much it overruns, so the overflow goes
+        # into the free canvas at the top and the bottom instead of into the
+        # other label, and the result is ASSERTED rather than eyeballed.
+        SIDE_CLEAR = 10.0                      # minimum gap at the boundary
+        top_len = _w(SIDE[0], FS_HDR)
+        bot_len = max(_w(s, FS_HDR) for s in SIDE[1].split('\n'))
+        c_top = min(0.5 * (Y(0) + 14 + Y(3)),
+                    Y(3) - SIDE_CLEAR - top_len / 2.0)
+        c_bot = max(0.5 * (Y(3) + Y(4)),
+                    Y(3) + SIDE_CLEAR + bot_len / 2.0)
+        assert c_top + top_len / 2.0 <= c_bot - bot_len / 2.0 + 1e-9, (
+            'the two geometry-axis labels overlap: %.1f vs %.1f'
+            % (c_top + top_len / 2.0, c_bot - bot_len / 2.0))
+        ax.text(xa + SIDE_LAB, c_top, SIDE[0], ha='center',
                 va='center', fontsize=FS_HDR, color=C_DEEP, rotation=90)
-        ax.text(xa + SIDE_LAB, 0.5 * (Y(3) + Y(4)), SIDE[1], ha='center',
+        ax.text(xa + SIDE_LAB, c_bot, SIDE[1], ha='center',
                 va='center', fontsize=FS_HDR, color=C_ORANGE, rotation=90,
                 linespacing=1.15)
 
@@ -227,7 +272,11 @@ def build():
             ax.text(x, y, s, ha='left', va='center', fontsize=FS_LEG)
             x += w + EG
 
-        fig.savefig(DST, dpi=DPI, facecolor='white')
+        # mathtext is parsed at DRAW time, so the glyph guard has to wrap
+        # savefig: a symbol missing from the bold faces raises here instead
+        # of shipping as an empty box.
+        with _AP.glyph_guard():
+            fig.savefig(DST, dpi=DPI, facecolor='white')
         plt.close(fig)
         print('wrote %s  (%d x %d px)' % (DST, round(W), round(H)))
         return W, H

@@ -129,6 +129,13 @@ plt.rcParams.update({
     'axes.linewidth': 0.6, 'lines.linewidth': 1.0,
     'figure.dpi': 300, 'savefig.dpi': 300,
 })
+# ALL TEXT BOLD (Sanaa, 2026-08-16) -- prose AND math.  Applied AFTER the
+# size block above so the weight keys cannot be clobbered by it, and taken
+# from `arm_palette`, the one module that defines the rule for both figure
+# engines (L009).  Read that block before touching this: `font.weight`
+# alone leaves every `$...$` label and every axis name light.
+import arm_palette as _AP                                       # noqa: E402
+_AP.apply_bold()
 
 
 def _sq(a):
@@ -2141,12 +2148,90 @@ def fig_case_setup(record):
     print('[3] case_setup.png')
 
 
+# --------------------------------------------------------------------------- #
+# 4. filter_transfer.png -- the two-stage Gaussian transfer function
+# --------------------------------------------------------------------------- #
+# ADOPTED INTO THE REPO 2026-08-16.  This figure had NO repo-owned producer:
+# it was built by a scratchpad script and only its `figure_record` entry
+# survived here, so it could not be re-rendered -- and it had to be, to go
+# bold with the rest of the paper.  The function below is that script's
+# `fig_transfer` MOVED, not rewritten: same closed-form transfer, same
+# curves, same colours, same axes, same certified-gate assertion, and the
+# `computed` string it writes is the one already in figure_record.json
+# (verified equal before the move).  One artifact, one producer (L009).
+#
+# The only intended difference in the output is the type weight, which this
+# module now takes from `arm_palette.BOLD_RC` at import.
+def fig_transfer(record):
+    N_FR = 2048
+    dx = L / N_FR
+    alpha, scale = 1.5, 8
+    sigma1 = alpha * dx
+    sig2 = {1.0: 1.0 * scale * dx, 1.5: 1.5 * scale * dx}
+    kidx = np.linspace(0.0, 160.0, 2049)          # mode index; k_phys = k/4
+    kphys = 2.0 * np.pi * kidx / L                # = kidx/4 at L = 8*pi
+    G1 = np.exp(-kphys**2 * sigma1**2 / 6.0)
+    T10 = G1 * np.exp(-kphys**2 * sig2[1.0]**2 / 6.0)
+    T15 = G1 * np.exp(-kphys**2 * sig2[1.5]**2 / 6.0)
+
+    # refilter_specg certified gate, dl=1.0: rings 64/128/181 -> .65/.18/.03
+    def T_at(ki, s2):
+        kp = 2.0 * np.pi * ki / L
+        return float(np.exp(-kp**2 * (sigma1**2 + s2**2) / 6.0))
+    chk = {ki: T_at(ki, sig2[1.0]) for ki in (64.0, 128.0, 181.0)}
+    assert abs(chk[64.0] - 0.65) < 0.02 and abs(chk[128.0] - 0.18) < 0.02 \
+        and abs(chk[181.0] - 0.03) < 0.02, chk
+
+    fig, ax = plt.subplots(figsize=(3.5, 2.5))
+    ax.plot(kidx, G1, color='#444444', ls='-', lw=1.1,
+            label=r'$\hat G_1\ (\alpha{=}1.5)$')
+    ax.plot(kidx, T10, color='#0072B2', ls='--', lw=1.1,
+            label=r'$\hat G_1\hat G_2,\ \delta_\ell{=}1.0$')
+    ax.plot(kidx, T15, color='#D55E00', ls='-.', lw=1.1,
+            label=r'$\hat G_1\hat G_2,\ \delta_\ell{=}1.5$')
+    ax.axvline(128.0, color='k', ls=':', lw=0.8)
+    ax.axvspan(128.0, 160.0, color='0.55', alpha=0.12, lw=0)
+    ax.text(128.0, 1.045, r'$k_{c}^{\mathrm{Nyq}}{=}128$', fontsize=7,
+            ha='center', va='bottom')
+    ax.set_xscale('log')
+    ax.set_xlim(1.0, 160.0)
+    ax.set_ylim(0.0, 1.02)
+    ax.set_xticks([1, 2, 4, 8, 16, 32, 64, 128])
+    ax.set_xticklabels(['1', '2', '4', '8', '16', '32', '64', '128'])
+    ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+    ax.set_xlabel(r'$k$')
+    ax.set_ylabel(r'$\hat G(k)$')
+    ax.legend(frameon=False, loc='lower left', handlelength=1.9)
+    ax.tick_params(length=2)
+    for s in ('top', 'right'):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout(pad=0.3)
+    out = os.path.join(FIGS, 'filter_transfer.png')
+    with _AP.glyph_guard():
+        fig.savefig(out, bbox_inches='tight')
+    plt.close(fig)
+    rec = dict(record.get('filter_transfer.png') or {})
+    rec['inputs'] = [os.path.join(REPO, 'ml_closure',
+                                  'compute_pi_ff_gaussian_rebuild.py'),
+                     os.path.join(REPO, 'ml_closure', 'refilter_specg.py')]
+    rec['producer'] = 'analysis/paper_plots/pp_sgs_ieee_figs.fig_transfer'
+    rec['type'] = ('BOLD 2026-08-16 (Sanaa): every string on the canvas -- '
+                   'axis names, tick numbers, legend entries and the k_c '
+                   'annotation -- one weight up, math included, via '
+                   'arm_palette.BOLD_RC.')
+    rec['fallback'] = None
+    record['filter_transfer.png'] = rec
+    print('[4] filter_transfer.png  (gate %.3f/%.3f/%.3f)'
+          % (chk[64.0], chk[128.0], chk[181.0]))
+
+
 def main():
     rp, record = _record()
     fig_smearing(record)
     fig_reference_lengths(record)
     fig_mask_sdf(record)
     fig_case_setup(record)
+    fig_transfer(record)
     # retire the superseded variants explicitly
     retired = []
     for v in ('case_setup_v1.png', 'case_setup_v2.png', 'case_setup_v3.png'):

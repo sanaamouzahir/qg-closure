@@ -63,6 +63,22 @@ import numpy as np                                             # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+# ALL TEXT BOLD (Sanaa, 2026-08-16), from the one shared definition (L009).
+#
+# WHAT THIS CAN AND CANNOT REACH, and the difference matters on this module
+# more than anywhere else in the set.  `aposteriori_vorticity` DRAWS its
+# canvas, so every string on it -- panel titles, tick numbers, the two axis
+# names, the colourbar label -- goes bold.  The a-priori trio and its three
+# single-panel siblings do NOT: their panel interiors are CROPPED RASTERS of
+# `abcd_stage/render_ap/<member>/A5_*.png`, and those cannot be re-rendered
+# (the a-priori bundles are gone from disk for all three trio members -- see
+# the RHO_2DP block).  So the scatter panels keep the weight they were drawn
+# with, and what this module draws ITSELF -- the repainted rho boxes and the
+# case sub-labels under each panel -- is bold.  That mix is deliberate and
+# is recorded per figure, not silently shipped.
+import arm_palette as _AP                                       # noqa: E402
+_AP.apply_bold()
+
 FIGS = os.path.abspath(os.path.join(HERE, '..', '..', 'paper', 'sgs_ieee',
                                     'figs'))
 AP = os.path.join(HERE, 'abcd_stage', 'render_ap')
@@ -361,9 +377,19 @@ def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
             shift_fraction=round(x_lab - x_box, 5),
             shift_output_px=round((x_lab - x_box) * W_px, 1)))
     p = os.path.join(FIGS, out_name)
-    fig.savefig(p, dpi=220, facecolor='white')
+    with _AP.glyph_guard():
+        fig.savefig(p, dpi=220, facecolor='white')
     plt.close(fig)
     rec['written'] = p
+    rec['type_weight'] = (
+        'MIXED, and deliberately so (Sanaa 2026-08-16 asked for bold text on '
+        'every paper figure). What THIS module draws is bold: the repainted '
+        'rho box and the case sub-label under each panel. The panel INTERIOR '
+        '-- axes names, tick numbers, the scatter annotations -- is a cropped '
+        'raster of the A5 render and keeps the weight it was drawn with, '
+        'because the a-priori bundles those panels came from are no longer '
+        'on disk for any of the three trio members and the source cannot be '
+        're-typeset.')
     return rec
 
 
@@ -432,10 +458,55 @@ APOSTERIORI = [
 ]
 
 
-def aposteriori_copies():
+# THE THREE `res_*` FIGURES ARE NO LONGER BYTE COPIES (2026-08-16).
+#
+# Sanaa asked for bold type on every figure of the paper.  These three were
+# copies of DELIVERED renders, and the delivery trees are not restyled -- so
+# each was re-rendered BOLD from its own producer into a scratch directory
+# and the bold PNG was placed in figs/.  A later `aposteriori_copies()` run
+# would silently overwrite them with the light delivered raster again, which
+# is precisely the kind of quiet regression this module exists to prevent,
+# so the copy step now SKIPS them and says why.
+#
+# To rebuild one, run its producer and copy the named output into figs/:
+#
+#   res_square_stresses.png
+#       python make_paper_plots.py --abcd FPSq-chirp --only B4 --out <tmp>
+#       <tmp>/B4_reynolds_stress_profiles.png
+#   res_sub6000_correlation.png
+#       python make_paper_plots.py --abcd FPSub-sail_6000 --only C3A \
+#           --out <tmp>
+#       <tmp>/C3_correlation_timeseries.png      (C3A, not C3 -- plain `C3`
+#       selects fig_C3, which writes the *_banded variant)
+#   res_cape_cdcl.png
+#       cd ../force_traces && python ft_cdcl.py --stage stage \
+#           --member FPCape-const_short --out <tmp>
+#       <tmp>/F1_CdCl_FPCape-const_short.png
+#
+# Pass `include_bold_owned=True` to restore the old copy behaviour, which is
+# correct only once the delivery trees themselves carry bold type.
+BOLD_OWNED = {
+    'res_square_stresses.png': ('make_paper_plots.py --abcd FPSq-chirp '
+                                '--only B4'),
+    'res_cape_cdcl.png': ('../force_traces/ft_cdcl.py --stage stage '
+                          '--member FPCape-const_short'),
+    'res_sub6000_correlation.png': ('make_paper_plots.py --abcd '
+                                    'FPSub-sail_6000 --only C3A'),
+}
+
+
+def aposteriori_copies(include_bold_owned=False):
     import shutil
     out = []
     for name, src in APOSTERIORI:
+        if name in BOLD_OWNED and not include_bold_owned:
+            out.append(dict(
+                figure=name, source=src, copied=False,
+                why=('bold-owned since 2026-08-16: the file in figs/ was '
+                     're-rendered with bold type from its own producer '
+                     '(%s) and copying the light delivered raster back '
+                     'would undo it' % BOLD_OWNED[name])))
+            continue
         if not os.path.exists(src):
             out.append(dict(figure=name, source=src, copied=False,
                             why='source absent'))
@@ -588,10 +659,14 @@ def aposteriori_vorticity(out_name='aposteriori_vorticity.png'):
     # LaTeX caption must now carry the words, because the raster no longer
     # does.
     p = os.path.join(FIGS, out_name)
-    fig.savefig(p, dpi=220, facecolor='white')
+    with _AP.glyph_guard():
+        fig.savefig(p, dpi=220, facecolor='white')
     plt.close(fig)
     return dict(
         figure=out_name, written=p, member=VORT_MEMBER,
+        type_weight='bold throughout (Sanaa 2026-08-16): panel titles, the '
+                    'shared x and y names, the tick numbers and the '
+                    'colourbar label, math included',
         layout='2 x 2, one shared colourbar, shared x and y axes',
         supersedes=('a byte copy of fieldplots/Combined/T3/'
                     'omega_T3_own_range20.png (md5 bd85d8aa...), which had '

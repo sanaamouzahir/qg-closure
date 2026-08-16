@@ -31,6 +31,16 @@ plt.rcParams.update({
     'axes.linewidth': 0.6, 'lines.linewidth': 1.0,
     'figure.dpi': 300, 'savefig.dpi': 300,
 })
+# ALL TEXT BOLD (Sanaa, 2026-08-16), prose AND math, from the one shared
+# definition in `arm_palette` (L009).  Applied AFTER the size block so the
+# weight keys survive it.  Bold type is WIDER, and this canvas has the
+# tightest text budget in the set -- the bottom strip carries the x label
+# and the two-entry legend on separate lines with a measured, ASSERTED
+# no-overlap condition (see `legend_move` in the record).  That gate is what
+# checks the new width; it is not decoration.
+sys.path.insert(0, HERE)
+import arm_palette as _AP                                       # noqa: E402
+_AP.apply_bold()
 
 def _mask_facts(chi):
     dx = L_DOM / chi.shape[0]

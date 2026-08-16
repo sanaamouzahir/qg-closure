@@ -92,6 +92,15 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, '..', 'paper_plots'))
 sys.path.insert(0, os.path.join(_HERE, '..', '..', 'ml_closure'))
 import arm_palette as P                                         # noqa: E402
+# ALL TEXT BOLD (Sanaa, 2026-08-16) -- this module's F1 panel for
+# FPCape-const_short is `res_cape_cdcl.png` in the manuscript.  The rule
+# lives in `arm_palette`, the module this file already imports for the
+# palette, so the two figure engines cannot drift apart on it (L009).  It
+# is NOT just `font.weight`: mathtext has no weight axis, so the bold
+# DejaVu Serif faces go into every mathtext slot -- otherwise the C_D /
+# C_L axis names and the (t-t_0)/T_shed abscissa would stay light while
+# the legend tokens went bold.
+P.apply_bold()
 # ONE definition of the statistics window, shared with the extractor.  It
 # used to be written here as well as there, and the two copies disagreed
 # about whether the LES-CNN leg bounds it; see nr_force_window's docstring.

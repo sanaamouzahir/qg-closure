@@ -373,3 +373,113 @@ def display(name):
     if tok == 'SMAG' and _SMAG_CS is not None:
         lab = 'LES-SMAG, $C_s{=}%g$' % _SMAG_CS
     return lab
+
+
+# --------------------------------------------------------------------------
+# BOLD TYPE -- THE ONE DEFINITION, for every engine (Sanaa, 2026-08-16)
+# --------------------------------------------------------------------------
+# "if you could make all of the texts of the figures of the paper in bold
+# font id prefer that".  ALL text: axis names, tick numbers, titles, legend
+# entries and legend titles, colourbar labels and their ticks, in-panel
+# annotations, inset type.
+#
+# THE TRAP, and why this is not simply `font.weight='bold'`.  Matplotlib's
+# mathtext is a separate typesetter with its own font resolution, and the
+# obvious ways of asking for weight do NOT all reach it.  Measured
+# 2026-08-16 on `$\omega D_\chi/U(t)$` at 14 pt / 200 dpi, as the dark-pixel
+# count of the rendered string:
+#
+#   fontset          plain   fontweight='bold'   rc font.weight   \boldsymbol
+#   cm                 824          824               824            1060
+#   dejavuserif       1292         1292              2079            1833
+#
+# Read the two middle columns.  `fontweight='bold'` PASSED AT A TEXT CALL
+# SITE is inert on math under both fontsets -- bit-identical ink -- so a
+# figure that bolds its labels that way silently leaves every `$...$` label
+# light beside bold prose, which reads worse than leaving the whole canvas
+# light.  The rcParam does reach `dejavuserif` but NOT `cm`, so a suite
+# carrying both fontsets (this one did: `pp_genprot_build` was on `cm`)
+# bolds inconsistently figure to figure.  `\boldsymbol` works under both but
+# is a per-STRING LaTeX edit: it cannot reach a tick label, a legend entry
+# or a colourbar tick, because matplotlib builds those strings itself.
+#
+# So the weight is taken from the FACES instead, which is fontset- and
+# call-site-independent: `mathtext.fontset` is set to 'custom' with the
+# DejaVu Serif Bold / Bold-Italic faces in every slot -- the same family the
+# suite already uses for math (`mathtext.fontset='dejavuserif'`), one weight
+# up.  This is exactly what `pp_rollout_diagram.py` does; that figure was
+# bolded first and this block is its rule, lifted to the one module both
+# figure engines import (L009), so `analysis/paper_plots` and
+# `analysis/final_rollout` cannot drift apart on it.
+#
+# THE FOUR *weight* KEYS ARE NOT REDUNDANT.  `axes.labelweight`,
+# `axes.titleweight` and `figure.titleweight` default to 'normal' and
+# OVERRIDE `font.weight` for exactly the strings a reader looks at first.
+# Setting `font.weight` alone leaves every axis name and panel title light.
+# Tick labels, legend entries and colourbar labels carry no weight rcParam
+# of their own and follow `font.weight`.
+#
+# GLYPH LOSS.  A bold face is a SMALLER character set than its regular:
+# DejaVuSerif-Bold has no U+1D7D9, so `\mathbb{1}` renders as an EMPTY BOX
+# rather than an error.  `glyph_guard()` below turns matplotlib's
+# substitution log line into an exception, so a missing glyph stops a build
+# instead of shipping in ink.  Swept 2026-08-16 over every `\command` used
+# anywhere in `analysis/paper_plots`: `\mathbb` is the ONLY loss, and no
+# figure in this paper draws it.  `\mathcal` has no bold script face in the
+# tree and draws bold italic instead -- a substitution, not a loss.
+BOLD_RC = {
+    'font.weight': 'bold',
+    'axes.labelweight': 'bold',
+    'axes.titleweight': 'bold',
+    'figure.titleweight': 'bold',
+    'mathtext.fontset': 'custom',
+    'mathtext.default': 'it',
+    'mathtext.rm': 'DejaVu Serif:bold',
+    'mathtext.it': 'DejaVu Serif:italic:bold',
+    'mathtext.bf': 'DejaVu Serif:bold',
+    'mathtext.cal': 'DejaVu Serif:italic:bold',
+    'mathtext.sf': 'DejaVu Sans:bold',
+    'mathtext.tt': 'DejaVu Sans Mono',
+}
+
+
+def apply_bold():
+    """Put the whole canvas -- prose AND math -- one weight up, globally.
+
+    Producers that build their own rcParams block call this AFTER it, so
+    the weight keys cannot be clobbered by a size-only update."""
+    import matplotlib
+    matplotlib.rcParams.update(BOLD_RC)
+    return dict(BOLD_RC)
+
+
+class _GlyphGuard:
+    """Context manager: a missing glyph RAISES instead of drawing a box.
+
+    mathtext is parsed at DRAW time, so this must wrap `savefig`, not only
+    the text calls -- guarding the text calls alone catches nothing."""
+
+    def __enter__(self):
+        import logging
+
+        class _H(logging.Handler):
+            def emit(self, record):
+                m = record.getMessage()
+                if 'does not have a glyph' in m or 'dummy symbol' in m:
+                    raise RuntimeError(
+                        'missing glyph in the bold mathtext faces: ' + m)
+
+        self._h = _H()
+        for nm in ('matplotlib', 'matplotlib.mathtext', 'matplotlib.font_manager'):
+            logging.getLogger(nm).addHandler(self._h)
+        return self
+
+    def __exit__(self, *exc):
+        import logging
+        for nm in ('matplotlib', 'matplotlib.mathtext', 'matplotlib.font_manager'):
+            logging.getLogger(nm).removeHandler(self._h)
+        return False
+
+
+def glyph_guard():
+    return _GlyphGuard()
