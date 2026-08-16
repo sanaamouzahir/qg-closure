@@ -88,6 +88,8 @@ ROWS = ['Flow past\ncircular island', 'Flow past\ncoastal cape',
         'Flow past\nsubmarine', 'Flow past\nunseen bluff bodies']
 COLS = [r'$U^{(1)}(t)\ \ldots\ U^{(5)}(t)$', r'$Re>Re_{\max}$',
         'new modulation $U(t)$']
+SIDE = ['in-dist geometries', 'OOD\ngeometry']
+SIDE_GAP, SIDE_LAB = 78.0, 52.0     # grid -> axis, axis -> rotated label
 SUB = ('3 geometries $\\boldsymbol{\\times}$ 5 modulated '
        '$\\boldsymbol{U(t)}$ families,\n'
        '$\\boldsymbol{Re\\in[Re_{\\min},Re_{\\max}]}$')
@@ -140,7 +142,12 @@ def build():
         SW, SG, EG = 56.0, 20.0, 52.0
         legw = sum(SW + SG + w for w in lgw) + EG * (len(leg) - 1)
 
-        W = max(left + xe[-1] + 40.0, legw + 80.0)
+        # The right margin has to hold the geometry axis: gap, arrow, gap,
+        # rotated label.  Measured from the label that has to fit, so the
+        # canvas grows with the string rather than clipping it.
+        side_w = max(_w(s.replace('\n', ' '), FS_HDR) for s in SIDE)
+        right = SIDE_GAP + SIDE_LAB + side_w + 30.0
+        W = max(left + xe[-1] + right, legw + 80.0)
         H = top + ye[-1] + 210.0
         fig = plt.figure(figsize=(W / DPI, H / DPI), dpi=DPI)
         fig.patch.set_facecolor('white')
@@ -194,6 +201,24 @@ def build():
                     arrowprops=dict(arrowstyle='-|>', color=C_ORANGE,
                                     linewidth=LW_ARROW, shrinkA=0,
                                     shrinkB=0, mutation_scale=20))
+        # ---- the geometry axis, on the right (Sanaa 2026-08-16) -----------
+        # The mirror of the flow-conditions axis above: a plain rule over the
+        # three trained geometries, an arrow over the unseen-bodies row, each
+        # with its rotated label.  Same colours and the same line width, so
+        # the two axes read as one pair.
+        xa = X(3) + SIDE_GAP
+        ax.add_line(Line2D([xa, xa], [Y(0) + 14, Y(3)], color=C_DEEP,
+                           linewidth=LW_ARROW))
+        ax.annotate('', xy=(xa, Y(4) - 14), xytext=(xa, Y(3)),
+                    arrowprops=dict(arrowstyle='-|>', color=C_ORANGE,
+                                    linewidth=LW_ARROW, shrinkA=0,
+                                    shrinkB=0, mutation_scale=20))
+        ax.text(xa + SIDE_LAB, 0.5 * (Y(0) + Y(3)), SIDE[0], ha='center',
+                va='center', fontsize=FS_HDR, color=C_DEEP, rotation=90)
+        ax.text(xa + SIDE_LAB, 0.5 * (Y(3) + Y(4)), SIDE[1], ha='center',
+                va='center', fontsize=FS_HDR, color=C_ORANGE, rotation=90,
+                linespacing=1.15)
+
         x = 0.5 * (W - legw)
         y = Y(4) + 140
         for (s, st), w in zip(leg, lgw):
