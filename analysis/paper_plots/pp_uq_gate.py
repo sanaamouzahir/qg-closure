@@ -31,12 +31,28 @@ in the box is a property of the plotted data and not a value copied from a
 summary table.  It agrees with `recut_*.csv` to six decimals; that agreement
 is the check, not the source (L004).
 
-THE THRESHOLD IS DRAWN TWICE, and the distinction is the point.  With only
-44 (island, cape) and 10 (submarine) calibration windows, the split-conformal
-quantile at alpha = 0.05 lands on the MAXIMUM calibration score -- it is the
-largest value the calibration set can express, not a fitted level -- and the
-resulting cut sits so far right that on the island it flags under half the
-OOD windows.  The re-cut threshold is the empirical 95th percentile of the
+THE THRESHOLD IS DRAWN TWICE, and the distinction is the point.  The stored
+conformal threshold is the MAXIMUM calibration score in all three gates --
+the largest value the calibration set can express, not a fitted level -- and
+the resulting cut sits so far right that on the island it flags under half
+the OOD windows and on the cape only 3%.
+
+WHY it lands on the maximum differs by gate, and the difference matters.
+With n = 10 (submarine) alpha = 0.05 is simply unaffordable: split conformal
+needs the ceil((n+1)(1-alpha))-th smallest score, index 11 of 10, so the rule
+has nothing to return but the largest value it holds and the finite-sample
+guarantee lapses (the gate records this itself as guarantee_valid = False).
+With n = 44 (island, cape) the required index is 43 of 44 and IS affordable;
+the threshold lands on the 44th anyway because the fit asks numpy for the
+quantile at level 43/44 under the 'higher' convention, which interpolates on
+(n-1) and so returns one order statistic too high.  That is conservative --
+coverage is still at least 1 - alpha -- but it is not the tight cut, and the
+two differ by a lot: 20.87 against 14.24 on the island, 116.38 against 25.93
+on the cape.  `main` records BOTH so the gap is in the artifact rather than
+in somebody's memory, and `uq_conformal_coverage.png` draws what each choice
+costs.
+
+The re-cut threshold is the empirical 95th percentile of the
 same stored calibration scores, with the mixture, the scaler, the kept axes
 and both populations untouched, so the scores and the AUROC are identical
 and only the cut moves.  The paper's text describes the re-cut level, so the
@@ -194,6 +210,20 @@ def gate_figure(out_name='uq_gate_scores.png'):
             auroc=round(float(auc), 6),
             auroc_in_recut_csv=None,
             threshold_recut_p95=thr_new, threshold_conformal=thr_old,
+            # the split-conformal order statistic the guarantee is actually
+            # written on, recorded beside the one the fit stored (see the
+            # docstring): index ceil((n+1)(1-alpha)) of n, when it exists
+            n_cal=int(ind.size), alpha=float(g['alpha']),
+            conformal_index=int(min(np.ceil((ind.size + 1)
+                                            * (1.0 - float(g['alpha']))),
+                                    ind.size)),
+            index_affordable=bool(np.ceil((ind.size + 1)
+                                          * (1.0 - float(g['alpha'])))
+                                  <= ind.size),
+            threshold_order_statistic=float(np.sort(ind)[int(min(
+                np.ceil((ind.size + 1) * (1.0 - float(g['alpha']))),
+                ind.size)) - 1]),
+            conformal_is_cal_max=bool(np.isclose(thr_old, ind.max())),
             population_ind=str(g['population_cal']),
             median_ind=float(np.median(ind)), median_ood=float(np.median(ood))))
 
@@ -234,6 +264,15 @@ def main():
             raise AssertionError('AUROC mismatch for %s: recomputed %.6f, '
                                  'recorded %.6f' % (name, panel['auroc'],
                                                     panel['auroc_in_recut_csv']))
+        # The dashed line is described in the docstring as the maximum of
+        # the calibration scores.  If a re-fit ever makes that untrue the
+        # description, not the figure, becomes the error -- so it is checked
+        # rather than trusted.
+        if not panel['conformal_is_cal_max']:
+            raise AssertionError(
+                'the stored conformal threshold for %s is no longer the '
+                'maximum calibration score; the docstring describes a cut '
+                'this figure no longer draws' % name)
     with io.open(os.path.join(HERE, 'rec_uq_gate.json'), 'w',
                  encoding='utf-8') as fh:
         fh.write(json.dumps(rec, indent=1, default=float))

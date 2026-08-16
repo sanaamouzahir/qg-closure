@@ -1,0 +1,209 @@
+{
+ "gp_variance_null": {
+  "figure": "uq_gp_variance_null.png",
+  "source": "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\docs\\UQ_PLAN_OOD_2026-08-10.md",
+  "consistency": [
+   {
+    "case": "Circular island",
+    "ratio_worst_abs": 0.00042405254742661214,
+    "spread_factor": 51.448,
+    "last_ratio_lo": 0.9233,
+    "last_ratio_hi": 1.0157
+   },
+   {
+    "case": "Coastal cape",
+    "ratio_worst_abs": 0.00042370289830450866,
+    "spread_factor": 9.287,
+    "last_ratio_lo": 0.9709,
+    "last_ratio_hi": 1.0002
+   }
+  ],
+  "panels": [
+   {
+    "case": "Circular island",
+    "members": [
+     "constant",
+     "sinusoidal",
+     "ramped",
+     "Ornstein-Uhlenbeck",
+     "telegraph"
+    ],
+    "v_gp_median": [
+     0.0002632,
+     0.013541,
+     0.00077279,
+     0.00052095,
+     0.0007718
+    ],
+    "v_gp_over_outputscale": [
+     0.005687,
+     0.292576,
+     0.016697,
+     0.011256,
+     0.016676
+    ],
+    "out_of_distribution": [
+     false,
+     false,
+     false,
+     false,
+     true
+    ],
+    "outputscale": 0.046282,
+    "noise": 0.0094036,
+    "px_per_frame": 34136
+   },
+   {
+    "case": "Coastal cape",
+    "members": [
+     "constant",
+     "sinusoidal",
+     "half-period sinusoidal",
+     "ramped",
+     "Ornstein-Uhlenbeck",
+     "telegraph",
+     "altered aspect ratio"
+    ],
+    "v_gp_median": [
+     0.0011024,
+     0.0065802,
+     0.010238,
+     0.002348,
+     0.0017908,
+     0.0041554,
+     0.00078139
+    ],
+    "v_gp_over_outputscale": [
+     0.018729,
+     0.11179,
+     0.173932,
+     0.03989,
+     0.030424,
+     0.070596,
+     0.013275
+    ],
+    "out_of_distribution": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     true
+    ],
+    "outputscale": 0.058862,
+    "noise": 0.012771,
+    "px_per_frame": 39199
+   },
+   {
+    "case": "Circular island",
+    "quantity": "in-distribution spread factor of v_GP",
+    "id_spread_factor": [
+     51.44756838905775,
+     1.1001065994766934
+    ],
+    "ood_over_smallest_id": [
+     2.932370820668693,
+     1.015699195658494
+    ],
+    "checkpoint": [
+     "epoch 1 of 100 (selected)",
+     "epoch 100 (last)"
+    ]
+   },
+   {
+    "case": "Coastal cape",
+    "quantity": "in-distribution spread factor of v_GP",
+    "id_spread_factor": [
+     9.28701015965167,
+     1.0302036089935347
+    ],
+    "ood_over_smallest_id": [
+     0.7088080551523948,
+     1.000192994306668
+    ],
+    "checkpoint": [
+     "epoch 1 of 100 (selected)",
+     "epoch 100 (last)"
+    ]
+   }
+  ],
+  "written": "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\paper\\sgs_ieee\\figs\\uq_gp_variance_null.png"
+ },
+ "conformal_coverage": {
+  "figure": "uq_conformal_coverage.png",
+  "stage": "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\analysis\\paper_plots\\gate_stage",
+  "gates": [
+   {
+    "gate": "fpc_gate_recut.npz",
+    "scores": "scores_fpc_telSA\\ood_scores_FPC-telS-A.npz",
+    "case": "Circular island",
+    "n_cal": 44,
+    "n_ood": 67,
+    "alpha": 0.05,
+    "alpha_min": 0.022222222222222223,
+    "guarantee_valid": true,
+    "conformal_index": 43,
+    "index_fits": true,
+    "threshold_implemented": 20.871605666458848,
+    "threshold_order_statistic": 14.243018647383678,
+    "threshold_recut": 13.284527089950704,
+    "cal_max": 20.871605666458848,
+    "implemented_is_cal_max": true,
+    "flag_rate": {
+     "implemented": 0.4925373134328358,
+     "order statistic": 0.5074626865671642,
+     "re-cut": 0.5223880597014925
+    },
+    "auroc_recorded": 0.822252
+   },
+   {
+    "gate": "cape_gate_recut.npz",
+    "scores": "scores_cape_cs\\ood_scores_FPCape-const_short.npz",
+    "case": "Coastal cape",
+    "n_cal": 44,
+    "n_ood": 123,
+    "alpha": 0.05,
+    "alpha_min": 0.022222222222222223,
+    "guarantee_valid": true,
+    "conformal_index": 43,
+    "index_fits": true,
+    "threshold_implemented": 116.38118272533829,
+    "threshold_order_statistic": 25.926837546995774,
+    "threshold_recut": 22.118758676845093,
+    "cal_max": 116.38118272533829,
+    "implemented_is_cal_max": true,
+    "flag_rate": {
+     "implemented": 0.032520325203252036,
+     "order statistic": 1.0,
+     "re-cut": 1.0
+    },
+    "auroc_recorded": 0.978012
+   },
+   {
+    "gate": "sub_gate_recut.npz",
+    "scores": "scores_sub_6000\\ood_scores_FPSub-sail_6000.npz",
+    "case": "Submarine",
+    "n_cal": 10,
+    "n_ood": 172,
+    "alpha": 0.05,
+    "alpha_min": 0.09090909090909091,
+    "guarantee_valid": false,
+    "conformal_index": 10,
+    "index_fits": false,
+    "threshold_implemented": 17.20915155430376,
+    "threshold_order_statistic": 17.20915155430376,
+    "threshold_recut": 15.252958464804973,
+    "cal_max": 17.20915155430376,
+    "implemented_is_cal_max": true,
+    "flag_rate": {
+     "implemented": 1.0,
+     "order statistic": 1.0,
+     "re-cut": 1.0
+    },
+    "auroc_recorded": 1.0
+   }
+  ],
+  "written": "C:\\Users\\mouza\\Downloads\\qg-closure\\tmp\\wt-sgs\\paper\\sgs_ieee\\figs\\uq_conformal_coverage.png"
+ }
+}
