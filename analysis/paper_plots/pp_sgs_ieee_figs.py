@@ -402,6 +402,7 @@ def fig_smearing(record):
 
     ws_f = om_f * (D / U_dns)
     ws_c = om_c * (D / U_fd)
+    gfx0 = np.linspace(0, L, chi_f.shape[0])
     VL = 1.5
     # FIELD panels -> BWR0 (Sanaa 2026-08-12: seismic is for error plots).
     # All panels draw the SAME quantity (omega D/U), so all take the field
@@ -433,6 +434,41 @@ def fig_smearing(record):
     hw = ZOOM_HW_D * D_man
     xlim1 = (x_c - hw, x_c + hw)
     ylim1 = (y_c - hw, y_c + hw)
+
+    # ---- ONE COLOUR SCALE PER ROW (2026-08-16).  The zoom row shipped
+    # once on row 0's +-1.5 and every boundary pixel clipped: the panels
+    # were solid slabs and the DNS-vs-fDNS interface difference, the whole
+    # reason the row exists, was invisible.  Near the body the vorticity is
+    # an order of magnitude larger than in the wake, so the row needs its
+    # own limit.  It is MEASURED, not chosen: the 99.5th percentile of
+    # |omega D/U| over the fluid inside the zoom window, taken on the DNS
+    # field (the larger of the two) so both field panels and the
+    # training-pixel panel share one scale.  Rounded outward to a whole
+    # number so the colourbar endpoints read cleanly.
+    zw_f = ((gfx0[None, :] >= xlim1[0]) & (gfx0[None, :] <= xlim1[1])
+            & (gfx0[:, None] >= ylim1[0]) & (gfx0[:, None] <= ylim1[1])
+            & (chi_f <= 0.5))
+    # THE LIMIT IS SET BY THE FILTERED FIELD, not the DNS one, and that
+    # is the point.  Measured in the zoom window, fluid only:
+    #   |omega D/U|   p98    p99   p99.5   p99.9     max
+    #      DNS       17.69  26.27  36.08   72.11  117.38
+    #      fDNS       9.35   9.96  10.26   11.06   12.53
+    # A DNS-based limit (36 at p99.5) leaves the fDNS panels nearly
+    # blank, because filtering removes an order of magnitude from the
+    # wall sheet.  The fDNS p99.9 gives the FILTERED field its full
+    # range and the DNS then saturates on ~4% of the window, in a thin
+    # band hugging the wall -- that band IS the smearing, i.e. exactly
+    # the vorticity the filter does not keep.
+    zw_c = ((xs[None, :] >= xlim1[0]) & (xs[None, :] <= xlim1[1])
+            & (xs[:, None] >= ylim1[0]) & (xs[:, None] <= ylim1[1])
+            & (chi_c <= 0.5))
+    VL1 = float(np.ceil(np.percentile(np.abs(ws_c[zw_c]), 99.9)))
+    zoom_clip = dict(
+        limit=VL1,
+        rule='ceil(p99.9 of |omega D/U| on fDNS fluid in the window)',
+        clip_dns=round(float((np.abs(ws_f[zw_f]) > VL1).mean()), 4),
+        clip_fdns=round(float((np.abs(ws_c[zw_c]) > VL1).mean()), 6))
+    VLR = (VL, VL1)
 
     # ---- layout.  Panel boxes are aspect-equal, so each ROW's height is
     # solved from ITS OWN window aspect; the two label bands and the row
@@ -501,8 +537,10 @@ def fig_smearing(record):
                   zorder=z)
 
     EXT = [0, L, 0, L]
+    ims = []
     for r in range(2):
         A = aa[r]
+        VLr = VLR[r]
         # (a) DNS.  The body interior is ZEROED rather than masked, for
         # the same reason as above: a mask under 'gaussian' bleeds, and
         # here it would bleed the penalty-region interior vorticity out
@@ -510,15 +548,16 @@ def fig_smearing(record):
         # painted exact white on top (Sanaa 2026-08-12).
         ax = axes[r][0]
         im = ax.imshow(np.where(chi_f > 0.5, 0.0, A['field_f']),
-                       origin='lower', cmap=cmap, vmin=-VL, vmax=VL,
+                       origin='lower', cmap=cmap, vmin=-VLr, vmax=VLr,
                        extent=EXT, interpolation=INTERP)
+        ims.append(im)
         _flat(ax, chi_f > 0.5, EXT, (1, 1, 1, 1), 2.5)
         ax.contour(gf, gf, chi_f, levels=[0.5], colors='k', linewidths=0.5,
                    zorder=3)
         # (b) fDNS
         ax = axes[r][1]
         ax.imshow(np.where(inside, 0.0, A['field_c']), origin='lower',
-                  cmap=cmap, vmin=-VL, vmax=VL, extent=EXT,
+                  cmap=cmap, vmin=-VLr, vmax=VLr, extent=EXT,
                   interpolation=INTERP)
         _flat(ax, inside, EXT, (1, 1, 1, 1), 2.5)
         ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
@@ -530,7 +569,7 @@ def fig_smearing(record):
         # two field panels.
         ax = axes[r][2]
         ax.imshow(np.where(m_train, A['field_c'], 0.0), origin='lower',
-                  cmap=cmap, vmin=-VL, vmax=VL, extent=EXT,
+                  cmap=cmap, vmin=-VLr, vmax=VLr, extent=EXT,
                   interpolation=INTERP)
         _flat(ax, ~m_train, EXT, GREY, 2.5)
         ax.contour(gc, gc, chi_c, levels=[0.5], colors='k', linewidths=0.5,
@@ -551,14 +590,17 @@ def fig_smearing(record):
     for ax in axes[1]:
         ax.set_xlabel(r'$x$')
 
-    cax = fig.add_axes([0.918, y1, 0.016, y0 + h0 / fig_h - y1])
-    cb = fig.colorbar(im, cax=cax)
-    # Ticks set from VL itself rather than left to the locator, which
-    # drops the ENDPOINTS -- the two numbers that say what the saturation
-    # limit is -- on a short bar.
-    cb.set_ticks([-VL, -0.5 * VL, 0.0, 0.5 * VL, VL])
-    cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
-    cb.ax.tick_params(labelsize=6)
+    # ONE COLOURBAR PER ROW, beside its own row, because the two rows are
+    # on different scales and a single bar would invite the reader to read
+    # one limit for both.  Ticks are set from the limit itself rather than
+    # left to the locator, which drops the ENDPOINTS on a short bar.
+    for r, (yy, hh, vv, mm) in enumerate(((y0, h0, VL, ims[0]),
+                                          (y1, h1, VL1, ims[1]))):
+        cax = fig.add_axes([0.918, yy, 0.016, hh / fig_h])
+        cb = fig.colorbar(mm, cax=cax)
+        cb.set_ticks([-vv, 0.0, vv])
+        cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
+        cb.ax.tick_params(labelsize=6)
     out = os.path.join(FIGS, 'dns_fdns_smearing.png')
     fig.savefig(out, bbox_inches='tight')
 
