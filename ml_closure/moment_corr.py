@@ -292,16 +292,224 @@ def process_member(run_dir, t_min, out_dir):
     return rec
 
 
+def compute_bin_correlations(kurt_om, kurt_pi, rms_pi, fluid_mask, region_plane,
+                             sigc_plane, n_bins=24, min_pop=30):
+    """Compute Pearson and Spearman correlations per (region, bin).
+
+    Args:
+        kurt_om, kurt_pi, rms_pi: (Ny, Nx) float arrays
+        fluid_mask: (Ny, Nx) bool
+        region_plane: (Ny, Nx) int8 with values 0/1/2
+        sigc_plane: (Ny, Nx) float32 with values in [0, 1)
+        n_bins: number of bins per region (default 24)
+        min_pop: minimum pixels per bin to compute correlation (default 30)
+
+    Returns:
+        dict: {(region_id, bin_idx): {'n': int, 'corr_ko_kp_pearson': float, ...}}
+    """
+    results = {}
+    ky, kx = np.where(fluid_mask)
+
+    for yi, xi in zip(ky, kx):
+        reg_id = int(region_plane[yi, xi])
+        if reg_id < 0 or reg_id >= 3:
+            continue
+        bin_idx = int(np.clip(sigc_plane[yi, xi], 0.0, 0.999999) * n_bins)
+        key = (reg_id, bin_idx)
+        if key not in results:
+            results[key] = {'ko': [], 'kp': [], 'rp': []}
+
+        ko = kurt_om[yi, xi]
+        kp = kurt_pi[yi, xi]
+        rp = rms_pi[yi, xi]
+        if np.isfinite(ko) and np.isfinite(kp) and np.isfinite(rp):
+            results[key]['ko'].append(ko)
+            results[key]['kp'].append(kp)
+            results[key]['rp'].append(rp)
+
+    corr_data = {}
+    for (reg_id, bin_idx), data in results.items():
+        n = len(data['ko'])
+        if n < min_pop:
+            corr_data[(reg_id, bin_idx)] = {
+                'n': n,
+                'corr_ko_kp_pearson': np.nan,
+                'corr_ko_kp_spearman': np.nan,
+                'corr_ko_rp_pearson': np.nan,
+                'corr_ko_rp_spearman': np.nan,
+            }
+            continue
+
+        ko = np.array(data['ko'], dtype=np.float64)
+        kp = np.array(data['kp'], dtype=np.float64)
+        rp = np.array(data['rp'], dtype=np.float64)
+
+        try:
+            p_ko_kp, _ = stats.pearsonr(ko, kp)
+            s_ko_kp, _ = stats.spearmanr(ko, kp)
+        except (ValueError, RuntimeError):
+            p_ko_kp, s_ko_kp = np.nan, np.nan
+
+        try:
+            p_ko_rp, _ = stats.pearsonr(ko, rp)
+            s_ko_rp, _ = stats.spearmanr(ko, rp)
+        except (ValueError, RuntimeError):
+            p_ko_rp, s_ko_rp = np.nan, np.nan
+
+        corr_data[(reg_id, bin_idx)] = {
+            'n': n,
+            'corr_ko_kp_pearson': float(p_ko_kp),
+            'corr_ko_kp_spearman': float(s_ko_kp),
+            'corr_ko_rp_pearson': float(p_ko_rp),
+            'corr_ko_rp_spearman': float(s_ko_rp),
+        }
+
+    return corr_data
+
+
+def process_member_binned(run_dir, t_min, out_dir):
+    """Compute region-bin correlations and create figure.
+
+    Args:
+        run_dir: path to SGS member directory
+        t_min: time threshold (t > t_min)
+        out_dir: output directory
+
+    Returns:
+        dict with metadata
+    """
+    # Extended CONF with region enabled
+    conf_binned = {
+        'data': {
+            'scale': 8,
+            'variant': 'specg_jac32_dl15',
+            'sdf_clip_D': 2.0,
+            'sponge_thresh': 1.0e-2,
+            'dealias_correct_pi': False,
+            'target_lowk_boxcut': 0,
+        },
+        'zeta': {'re0': 3900.0, 're_scale': 1700.0, 'tshed_smooth': 2.992},
+        'model': {
+            'use_region_sigma': True,
+            'region_x_bounds_D': [-1.5, 1.5, 6.0],
+        },
+    }
+
+    r = RunData(run_dir, conf_binned)
+    sel = r.times > t_min
+    if not sel.any():
+        raise ValueError(f'{r.name}: no frames with t > {t_min}')
+
+    fluid = r.chi_obs <= 0.5
+    if not hasattr(r, 'region') or not hasattr(r, 'sigc'):
+        raise ValueError(f'{r.name}: region/sigc not loaded. Check model.use_region_sigma in conf.')
+
+    # Compute static moments
+    _, _, kurt_om, _ = mf.temporal_moments(r.omega[sel], fluid)
+    _, _, kurt_pi, _ = mf.temporal_moments(r.pi[sel], fluid)
+    pi_sel = r.pi[sel].astype(np.float64)
+    rms_pi = np.sqrt(np.mean(pi_sel ** 2, axis=0))
+
+    # Compute correlations
+    corr_data = compute_bin_correlations(
+        kurt_om, kurt_pi, rms_pi, fluid, r.region, r.sigc,
+        n_bins=24, min_pop=30)
+
+    # Create figure
+    region_names = ['body', 'formation', 'rest']
+    region_colors = ['#d7191c', '#2b83ba', '#fdae61']
+    region_bins = {r: {} for r in range(3)}
+    for (reg_id, bin_idx), datum in corr_data.items():
+        region_bins[reg_id][bin_idx] = datum
+
+    arm_palette.apply_bold()
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
+
+    for panel_idx, (ax, corr_key) in enumerate([
+        (axes[0], 'corr_ko_kp_spearman'),
+        (axes[1], 'corr_ko_rp_spearman'),
+    ]):
+        for reg_id in range(3):
+            bins = sorted(region_bins[reg_id].keys())
+            corrs = [region_bins[reg_id][b].get(corr_key, np.nan) for b in bins]
+            pops = [region_bins[reg_id][b]['n'] for b in bins]
+            corrs_plot = [c if p >= 30 else np.nan for c, p in zip(corrs, pops)]
+
+            ax.plot(bins, corrs_plot, marker='o', markersize=4,
+                   label=region_names[reg_id], color=region_colors[reg_id],
+                   linewidth=1.5, alpha=0.8)
+
+        ax.axhline(0, color='k', linestyle='-', linewidth=0.5, alpha=0.3)
+        ax.set_xlim(-1, 24)
+        ax.set_ylim(-1.0, 1.0)
+        ax.set_xlabel('bin', fontsize=10)
+        ax.set_ylabel('Spearman ρ', fontsize=10)
+        ax.grid(True, alpha=0.2)
+
+        if panel_idx == 0:
+            ax.set_title(r'$\rho($kurt$(\bar{\omega})$, kurt$(\Pi))$', fontsize=11)
+        else:
+            ax.set_title(r'$\rho($kurt$(\bar{\omega})$, rms$(\Pi))$', fontsize=11)
+        if panel_idx == 0:
+            ax.legend(loc='upper right', fontsize=9, framealpha=0.9)
+
+    fig.suptitle(r.name, fontsize=12)
+    fig.tight_layout()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    png = out_dir / f'bincorr_{r.name}.png'
+    with arm_palette.glyph_guard():
+        fig.savefig(png, dpi=DPI, bbox_inches='tight')
+    plt.close(fig)
+
+    # Region statistics
+    region_stats = {}
+    for reg_id in range(3):
+        pops = [v['n'] for (r, b), v in corr_data.items() if r == reg_id]
+        if pops:
+            region_stats[region_names[reg_id]] = {
+                'min_bin_pop': int(min(pops)),
+                'median_bin_pop': int(np.median(pops)),
+            }
+
+    # JSON record
+    rec = {
+        'member': r.name,
+        'n_bins': 24,
+        'region_bounds_D': [-1.5, 1.5, 6.0],
+        'region_names': region_names,
+        'region_stats': region_stats,
+        't_filter': f't > {t_min}',
+        'figure': str(png),
+        'bin_data': {
+            f'{r}_{b}': v
+            for (r, b), v in sorted(corr_data.items())
+        },
+    }
+    (out_dir / f'bincorr_{r.name}.json').write_text(json.dumps(rec, indent=2))
+
+    print(f'[moment_corr.binned] {r.name}: {region_stats} -> {png}')
+    return rec
+
+
 def main():
     ap = argparse.ArgumentParser(
         description='four-panel fields and correlation maps')
     ap.add_argument('--run-dirs', nargs='+', required=True)
     ap.add_argument('--t-min', type=float, default=30.0)
     ap.add_argument('--out-dir', default='moment_fields_out')
+    ap.add_argument('--mode', default='pixcorr',
+                    choices=['pixcorr', 'bincorr'],
+                    help='pixcorr: per-pixel correlations; bincorr: region-bin aggregation')
     args = ap.parse_args()
     out = Path(args.out_dir)
-    for rd in args.run_dirs:
-        process_member(rd, float(args.t_min), out)
+
+    if args.mode == 'pixcorr':
+        for rd in args.run_dirs:
+            process_member(rd, float(args.t_min), out)
+    else:  # bincorr
+        for rd in args.run_dirs:
+            process_member_binned(rd, float(args.t_min), out)
+
     print('[moment_corr] DONE')
 
 
