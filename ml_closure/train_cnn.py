@@ -256,6 +256,27 @@ def main():
                          '-- the last ~25%% of the schedule).')
     ap.add_argument('--swag-rank', type=int, default=20,
                     help='columns kept in the SWAG deviation buffer D.')
+    ap.add_argument('--save-every', type=int, default=0, metavar='N',
+                    help='ALSO keep an epoch-tagged checkpoint every N '
+                         'epochs, written to <outdir>/snapshots/ep{NNNN}.pt '
+                         '(0 = off, the default -- behaviour is then byte-'
+                         'identical to before this flag existed). The payload '
+                         'is the SAME state object last.pt is written from, so '
+                         'a snapshot is loadable by every existing consumer '
+                         '(train_gp_residual.py --cnn-ckpt / --pool-cnn-ckpts, '
+                         'stage0_vgp_ood.py, calibrate_sigma.py) with no '
+                         'special case, and is itself resume-capable whenever '
+                         'last.pt is. Purpose: the pooled-trajectory residual-'
+                         'GP test (UQ_PLAN_OOD R10) needs SEVERAL CNN states '
+                         'from ONE trajectory; last.pt/best.pt are both '
+                         'overwritten in place, so without this the experiment '
+                         'cannot be run at all. The cadence is evaluated on '
+                         'the GLOBAL epoch counter, which --resume restores '
+                         'from ep_next -- tags therefore never collide or '
+                         'repeat across chained 6h segments, and the epoch in '
+                         'the filename equals the epoch in the payload (the '
+                         'key train_gp_residual reads for its duplicate-state '
+                         'guard).')
     ap.add_argument('--resume', action='store_true',
                     help='resume from <outdir>/last.pt if present '
                          '(model + optimizer + scheduler + epoch + best '
@@ -535,6 +556,14 @@ def main():
     info['recorded_constants'] = consts
     nparams = sum(p.numel() for p in model.parameters())
     info['n_params'] = int(nparams)
+    # ---- epoch-tagged snapshots (--save-every) --------------------------- #
+    # Recorded here, BEFORE run_info.yaml is written, so the cadence is part
+    # of the run's provenance rather than an undocumented directory.
+    save_every = int(args.save_every)
+    if save_every < 0:
+        raise SystemExit('--save-every must be >= 0 (0 = off)')
+    snapdir = outdir / 'snapshots'
+    info['save_every'] = save_every
     print('[train]', json.dumps(info, indent=2))
     with open(outdir / 'run_info.yaml', 'w') as f:
         yaml.safe_dump(info, f, sort_keys=False)
@@ -577,6 +606,11 @@ def main():
     # (--anchor/--swag/--resume) so plain-run checkpoints stay byte-compatible
     # with every existing consumer.
     resume_capable = bool(args.anchor or args.swag or args.resume)
+    if save_every:
+        snapdir.mkdir(parents=True, exist_ok=True)
+        print(f"[snapshots] keeping {snapdir}/ep{{NNNN}}.pt every "
+              f"{save_every} epoch(s) (global epoch counter)", flush=True)
+
     ep_start = 0
     if args.resume and (outdir / 'last.pt').exists():
         rck = torch.load(outdir / 'last.pt', map_location='cpu',
@@ -786,6 +820,14 @@ def main():
                           'swag': (swag.state_dict()
                                    if swag is not None else None)})
         torch.save(state, outdir / 'last.pt')
+        # Epoch-tagged snapshot: the SAME `state` object, so a snapshot and
+        # last.pt are byte-identical payloads differing only in filename.
+        # `ep` is the GLOBAL epoch (range(ep_start, epochs) with ep_start =
+        # rck['ep_next']), hence tags are unique across --resume segments and
+        # state['epoch'] == the NNNN in the name -- the key train_gp_residual
+        # uses for its duplicate-state guard.
+        if save_every and (ep + 1) % save_every == 0:
+            torch.save(state, snapdir / f'ep{ep:04d}.pt')
         if vm['val_loss'] < best_val:
             best_val = vm['val_loss']
             torch.save(state, outdir / 'best.pt')
