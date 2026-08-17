@@ -60,7 +60,8 @@ from dataset_piff import build_runs, _f
 from metrics import safe_ratio
 from model_cnn import PiffCNN
 from train_gp_residual import (gp_inputs_and_residual, load_gp_from_ckpt,
-                               pixel_kernel, prior_variance)
+                               pixel_kernel, prior_variance,
+                               replaced_projector)
 
 HERE = Path(__file__).resolve().parent
 
@@ -135,20 +136,32 @@ def main():
     # PRODUCTION loader (L004): rebuilds ResidualSVGP or HybridResidualSVGP
     # from the checkpoint's own metadata -- never hard-code the class here
     gp, lik, ctx_meta = load_gp_from_ckpt(ck, args.device)
+    # REPLACED-input checkpoints need the projector on every z (L004: the
+    # projection is the trainer's own object, rebuilt from the ckpt)
+    rep = replaced_projector(ctx_meta, int(cnn.cnn.out_dim))
 
     noise = float(lik.noise.detach().cpu().reshape(-1)[0])
-    # v_GP ceiling = k(x,x): outputscale (production) or the SUM of the two
-    # additive outputscales (hybrid). Every /outputscale reading uses this.
+    # v_GP ceiling = k(x,x): outputscale (production/replaced) or the SUM of
+    # the two additive outputscales (hybrid). Every /outputscale reading
+    # uses this.
     outscale = prior_variance(gp)
     outscale_pix = float(pixel_kernel(gp).outputscale.detach().cpu())
     outscale_ctx = (float(gp.k_ctx.outputscale.detach().cpu())
-                    if ctx_meta is not None else 0.0)
+                    if (ctx_meta is not None and rep is None) else 0.0)
     ls = pixel_kernel(gp).base_kernel.lengthscale.detach().cpu().reshape(-1)
     ls = [float(v) for v in ls]
     n_ctx = int(ctx_meta['n_ctx']) if ctx_meta is not None else 0
-    F_dim = gp_dim - 4 - n_ctx
-    ard = {'features': ls[:F_dim], 'pred_std': ls[F_dim], 'zeta': ls[F_dim + 1],
-           'zeta_dot': ls[F_dim + 2], 'sdf_D': ls[F_dim + 3]}
+    if rep is not None:
+        F_dim = int(cnn.cnn.out_dim)
+        ard = {'frozen_group_lengthscales': True,
+               'pix': ls[:gp.n_pix], 'ctx': ls[gp.n_pix:],
+               'axes': [str(s) for s in ctx_meta['pix_names']]
+               + [f'w{j}' for j in range(n_ctx)]}
+    else:
+        F_dim = gp_dim - 4 - n_ctx
+        ard = {'features': ls[:F_dim], 'pred_std': ls[F_dim],
+               'zeta': ls[F_dim + 1],
+               'zeta_dot': ls[F_dim + 2], 'sdf_D': ls[F_dim + 3]}
 
     dc = conf['data']
     t_lo = args.t_lo if args.t_lo is not None else _f(dc['t_val_lo'])
@@ -179,10 +192,16 @@ def main():
     print('[stage0]', json.dumps({k: v for k, v in hdr.items()
                                   if k != 'ard_lengthscales'}, indent=2),
           flush=True)
-    print(f"[stage0] ARD: pred_std {ard['pred_std']:.3f} zeta {ard['zeta']:.3f}"
-          f" zdot {ard['zeta_dot']:.3f} sdf {ard['sdf_D']:.3f}; "
-          f"features min {min(ard['features']):.3f} "
-          f"max {max(ard['features']):.3f}", flush=True)
+    if rep is not None:
+        print(f"[stage0] REPLACED input space ({gp_dim} dims); frozen "
+              f"group lengthscales pix {ard['pix']} ctx "
+              f"{ard['ctx'][0]:.3f} (x{len(ard['ctx'])})", flush=True)
+    else:
+        print(f"[stage0] ARD: pred_std {ard['pred_std']:.3f} "
+              f"zeta {ard['zeta']:.3f}"
+              f" zdot {ard['zeta_dot']:.3f} sdf {ard['sdf_D']:.3f}; "
+              f"features min {min(ard['features']):.3f} "
+              f"max {max(ard['features']):.3f}", flush=True)
 
     rows = []
     per_member_v = {}
@@ -211,6 +230,11 @@ def main():
             Zc = gp.variational_strategy.inducing_points.detach() \
                 .cpu().double()[:, gp.n_pix:]
             V = prov.rows.double()
+            if rep is not None:
+                # replaced ckpt: the kernel measures ctx distance in the
+                # WHITENED coordinates -- map the member's standardized
+                # rows through the ckpt's own whitener
+                V = rep.whiten_ctx(V).double()
             lsc = float(ctx_meta['lengthscale_sd'])
             d2 = torch.cdist(V, Zc) ** 2
             kmax = torch.exp(-d2 / (2.0 * lsc * lsc)).max(dim=1).values
@@ -232,7 +256,8 @@ def main():
                 if pl is not None:
                     b[key] = pl[None]
             with torch.no_grad():
-                z, _, _ = gp_inputs_and_residual(cnn, b, args.device, prov)
+                z, _, _ = gp_inputs_and_residual(cnn, b, args.device, prov,
+                                                 rep)
                 v = torch.empty(z.shape[0], device=args.device)
                 for i0 in range(0, z.shape[0], args.gp_chunk):
                     # LATENT posterior only -- lik() is deliberately NOT

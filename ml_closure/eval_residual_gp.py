@@ -27,7 +27,8 @@ import gpytorch  # noqa: F401  (needed for the model classes)
 from ctx_features import ContextProvider
 from dataset_piff import load_conf, build_runs, split_frames, _f
 from model_cnn import PiffCNN
-from train_gp_residual import gp_inputs_and_residual, load_gp_from_ckpt
+from train_gp_residual import (gp_inputs_and_residual, load_gp_from_ckpt,
+                               replaced_projector)
 
 HERE = Path(__file__).resolve().parent
 PENDING = Path(os.environ.get(
@@ -91,10 +92,12 @@ def main():
     # rebuilt from the checkpoint's own metadata (dim from the SAVED
     # inducing points, never the recorded scalar)
     gp, lik, ctx_meta = load_gp_from_ckpt(ck, args.device)
+    rep = replaced_projector(ctx_meta, int(cnn.cnn.out_dim))
     if ctx_meta is not None:
-        print(f"[eval-gp] hybrid-ctx checkpoint: "
-              f"{int(ctx_meta['n_ctx'])} context axes, window_frames "
-              f"{int(ctx_meta['window_frames'])}", flush=True)
+        print(f"[eval-gp] "
+              f"{'REPLACED-input' if rep is not None else 'hybrid-ctx'} "
+              f"checkpoint: {int(ctx_meta['n_ctx'])} context axes, "
+              f"window_frames {int(ctx_meta['window_frames'])}", flush=True)
 
     # sigma calibration (Sanaa 2026-08-03: mandatory pipeline stage; the
     # marginal likelihood structurally overestimates sigma on heavy tails)
@@ -183,7 +186,7 @@ def main():
                 b['sigc'] = sigc_pl[None]
             with torch.no_grad():
                 z, _, pred_std_m = gp_inputs_and_residual(cnn, b, args.device,
-                                                          prov)
+                                                          prov, rep)
                 mu = torch.empty(z.shape[0], device=args.device)
                 var = torch.empty(z.shape[0], device=args.device)
                 for i0 in range(0, z.shape[0], args.gp_chunk):

@@ -40,7 +40,8 @@ import gpytorch  # noqa: F401
 from ctx_features import ContextProvider
 from dataset_piff import load_conf, build_runs, split_frames, _f  # noqa: F401
 from model_cnn import PiffCNN
-from train_gp_residual import gp_inputs_and_residual, load_gp_from_ckpt
+from train_gp_residual import (gp_inputs_and_residual, load_gp_from_ckpt,
+                               replaced_projector)
 
 HERE = Path(__file__).resolve().parent
 PENDING = Path(os.environ.get(
@@ -89,8 +90,10 @@ def main():
     # PRODUCTION loader (L004): production ResidualSVGP or hybrid-ctx GP,
     # rebuilt from the checkpoint's own metadata
     gp, lik, ctx_meta = load_gp_from_ckpt(ck, args.device)
+    rep = replaced_projector(ctx_meta, int(cnn.cnn.out_dim))
     if ctx_meta is not None:
-        print(f"[cal] hybrid-ctx checkpoint: {int(ctx_meta['n_ctx'])} "
+        print(f"[cal] {'REPLACED-input' if rep is not None else 'hybrid-ctx'}"
+              f" checkpoint: {int(ctx_meta['n_ctx'])} "
               f"context axes, window_frames "
               f"{int(ctx_meta['window_frames'])}; calibrating with the "
               f"context join active", flush=True)
@@ -154,7 +157,8 @@ def main():
             if sigc_pl is not None:
                 b['sigc'] = sigc_pl[None]
             with torch.no_grad():
-                z, _, _ = gp_inputs_and_residual(cnn, b, args.device, prov)
+                z, _, _ = gp_inputs_and_residual(cnn, b, args.device, prov,
+                                                 rep)
                 mu = torch.empty(z.shape[0], device=args.device)
                 var = torch.empty(z.shape[0], device=args.device)
                 for i0 in range(0, z.shape[0], args.gp_chunk):
