@@ -153,7 +153,7 @@ class ContextProvider:
     """
 
     def __init__(self, rows, key2row, scaler, window_frames, split_of_row,
-                 n_short_windows, members):
+                 n_short_windows, members, row_meta=None):
         self.rows = torch.from_numpy(
             np.ascontiguousarray(rows, dtype=np.float32))   # (n_win, n_ctx)
         self.key2row = key2row                # (run_key, frame) -> row index
@@ -163,6 +163,9 @@ class ContextProvider:
         self.n_short_windows = n_short_windows
         self.members = members
         self.n_ctx = int(self.rows.shape[1])
+        # per-row identity: {'run_idx', 'frames', 'split'} -- the inverse of
+        # key2row, used by the window-stratified inducing init
+        self.row_meta = row_meta
 
     # ------------------------------------------------------------------ #
     @classmethod
@@ -170,6 +173,7 @@ class ContextProvider:
         raw, split_of_row, key2row = [], [], {}
         train_rows_idx = []
         n_short, n_row = {}, 0
+        row_meta = []
         members = [r.name for r in runs]
         for split in ('train', 'val'):
             per_run = {}
@@ -202,12 +206,15 @@ class ContextProvider:
                     n_short[f'{runs[ri].name}/{split}'] = short
                 raw.append(C)
                 split_of_row.extend([split] * C.shape[0])
+                row_meta.extend({'run_idx': int(ri),
+                                 'frames': [int(f) for f in m['frames']],
+                                 'split': split} for m in meta)
                 n_row += C.shape[0]
         X = np.concatenate(raw, axis=0)
         scaler = fit_axis_scaler(X[train_rows_idx])
         Z = apply_axis_scaler(X, scaler)
         prov = cls(Z, key2row, scaler, window_frames,
-                   split_of_row, n_short, members)
+                   split_of_row, n_short, members, row_meta=row_meta)
         prov.n_windows_train = len(train_rows_idx)
         prov.n_windows_val = n_row - len(train_rows_idx)
         return prov
@@ -261,6 +268,26 @@ class ContextProvider:
     def rows_for_split(self, split):
         sel = [i for i, s in enumerate(self.split_of_row) if s == split]
         return self.rows[sel]
+
+    def train_windows(self):
+        """[(row_idx, run_idx, frames), ...] for every TRAIN window -- the
+        stratification units of the hybrid inducing init (each contributes
+        its EXACT standardized ctx row)."""
+        if self.row_meta is None:
+            raise SystemExit('train_windows() needs a for_training provider')
+        return [(i, m['run_idx'], m['frames'])
+                for i, m in enumerate(self.row_meta)
+                if m['split'] == 'train']
+
+    def scaler_meta(self):
+        """The ctx dict a ContextProvider.for_member needs -- the same keys
+        the trainer stores in the checkpoint."""
+        return {'n_ctx': self.n_ctx,
+                'window_frames': self.window_frames,
+                'names_all': ctx_feature_names(),
+                'scaler_mu': np.asarray(self.scaler['mu']),
+                'scaler_sd': np.asarray(self.scaler['sd']),
+                'scaler_kept': np.asarray(self.scaler['kept'])}
 
     def describe(self):
         return {'n_ctx': self.n_ctx,

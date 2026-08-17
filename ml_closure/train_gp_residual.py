@@ -278,6 +278,144 @@ def ctx_decay_check(gp, ctx, lengthscale_sd, outputscale, outdir=None):
     return report
 
 
+SQRT_2LN2 = float(np.sqrt(2.0 * np.log(2.0)))          # 1.1774
+# the decay gate far(4sd) <= 0.5*near with near ~ 0.5 bounds the frozen
+# lengthscale above: exp(-16/(2 ls^2)) <= 0.25  =>  ls <= sqrt(8/ln 4)
+CTX_LS_CEILING = float(np.sqrt(8.0 / np.log(4.0)))     # 2.402
+
+
+def resolve_ctx_lengthscale(spec, d_val_nn_med):
+    """--ctx-lengthscale-sd: a float, or 'auto' = set the FROZEN lengthscale
+    from the DATA (cape postmortem 2026-08-17): ls = max(1, median ID-val
+    nearest-train-window ctx distance / sqrt(2 ln 2)), so that with a
+    train-row-covering inducing set the median max k_ctx on ID-val windows
+    is ~0.5 at init -- 2x above the 0.25 coverage gate. Floor 1.0: never
+    sharper than the training spread itself. NO ceiling clip here -- if the
+    data demands ls > CTX_LS_CEILING (2.402), ctx_decay_check must FAIL the
+    run, not comply: that is the 'no workable lengthscale' verdict."""
+    if isinstance(spec, str) and spec.strip().lower() == 'auto':
+        if d_val_nn_med is None or not np.isfinite(d_val_nn_med):
+            raise SystemExit('ctx-lengthscale auto: no ID-val NN distance')
+        return max(1.0, float(d_val_nn_med) / SQRT_2LN2)
+    return float(spec)
+
+
+def ctx_val_nn_dist(ctx):
+    """Nearest-neighbour ctx distance, ID-val windows -> ID-train windows,
+    in TRAIN-sigma units (both row sets share the train scaler). This is the
+    coverage scale the frozen lengthscale must absorb."""
+    tr = ctx.rows_for_split('train').double()
+    va = ctx.rows_for_split('val').double()
+    if tr.shape[0] == 0 or va.shape[0] == 0:
+        raise SystemExit('ctx_val_nn_dist: empty train or val window set')
+    return torch.cdist(va, tr).min(dim=1).values
+
+
+def assemble_stratified_centers(pix_blocks, ctx_rows, M, seed):
+    """Window-stratified inducing centers (cape postmortem 2026-08-17).
+
+    The plain k-means init sampled its candidate pixels from ~4 crops
+    (take = kmeans_pixels//4 per crop), so the ENTIRE candidate pool carried
+    at most 4 distinct context rows out of ~170 train windows -- the
+    inducing context block was confined to their convex hull, ID-val
+    windows sat median 1.89 sigma from it, and the cape coverage gate
+    failed at 0.169 (= exp(-1.89^2/2)). Fix: allocate the M inducing
+    points over the TRAIN WINDOWS, k-means only the PIXEL block within each
+    window, and attach that window's EXACT standardized ctx row -- every
+    train window's context is present verbatim, so ID-val coverage is
+    governed by the real val->train ctx distance, not by a sampling
+    accident.
+
+    pix_blocks: per-window (n_i, n_pix) tensors; ctx_rows: (n_win, n_ctx).
+    Returns (M, n_pix + n_ctx) float32.
+    """
+    n_win = len(pix_blocks)
+    if n_win == 0:
+        raise SystemExit('stratified init: no train windows')
+    if ctx_rows.shape[0] != n_win:
+        raise SystemExit(f'stratified init: {n_win} pixel blocks vs '
+                         f'{ctx_rows.shape[0]} ctx rows')
+    if M < n_win:
+        raise SystemExit(
+            f'--n-inducing {M} < {n_win} train windows: every train window '
+            f'must contribute its context row; raise --n-inducing')
+    alloc = [M // n_win] * n_win
+    for i in range(M % n_win):
+        alloc[i] += 1
+    deficit = 0
+    for i, pb in enumerate(pix_blocks):
+        if pb.shape[0] < 1:
+            raise SystemExit(f'stratified init: window {i} has no pixels')
+        if alloc[i] > pb.shape[0]:
+            deficit += alloc[i] - pb.shape[0]
+            alloc[i] = pb.shape[0]
+    while deficit > 0:
+        moved = False
+        for i, pb in enumerate(pix_blocks):
+            if deficit == 0:
+                break
+            if alloc[i] < pb.shape[0]:
+                alloc[i] += 1
+                deficit -= 1
+                moved = True
+        if not moved:
+            raise SystemExit('stratified init: not enough sampled pixels to '
+                             'fill the inducing set')
+    out = []
+    for i, pb in enumerate(pix_blocks):
+        k = alloc[i]
+        pb = pb.float()
+        cen = (_kmeans(pb, k, iters=25, seed=seed + i)
+               if k < pb.shape[0] else pb[:k])
+        row = torch.as_tensor(np.asarray(ctx_rows[i]), dtype=torch.float32)
+        out.append(torch.cat(
+            [cen, row.unsqueeze(0).expand(cen.shape[0], -1).clone()], dim=1))
+    Z = torch.cat(out)
+    if Z.shape[0] != M:
+        raise SystemExit(f'stratified init produced {Z.shape[0]} != {M}')
+    return Z
+
+
+@torch.no_grad()
+def stratified_ctx_inducing(cnn, runs, ctx, M, px_per_win, device, seed):
+    """Sample the pixel blocks for assemble_stratified_centers: one
+    full-frame CNN forward per TRAIN window (its middle frame), px_per_win
+    masked pixels each. Population: m_train valid pixels of the window's
+    middle frame; ctx row = the window's own standardized row."""
+    wins = ctx.train_windows()
+    rng = np.random.default_rng(seed)
+    pix_blocks, ctx_rows = [], []
+    n_pix_d = None
+    for row_idx, ri, frames in wins:
+        fi = int(frames[len(frames) // 2])
+        r = runs[ri]
+        x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
+            r.full_frame(fi)
+        b = {'x': x[None], 'y': y[None], 'mask': m[None],
+             'zeta': zeta[None], 'zeta_dot': zeta_dot[None],
+             'run': torch.tensor([int(ri)]), 'frame': torch.tensor([fi])}
+        for key, pl in (('lap', lap_pl), ('psi', psi_pl),
+                        ('reg', reg_pl), ('sigc', sigc_pl)):
+            if pl is not None:
+                b[key] = pl[None]
+        z, _, _ = gp_inputs_and_residual(cnn, b, device, ctx)
+        n_pix_d = z.shape[1] - ctx.n_ctx
+        # the ctx block of z is keyed by (run, frame); the row is indexed by
+        # window -- the two paths through the map must agree exactly
+        if not torch.allclose(z[0, n_pix_d:].detach().cpu().float(),
+                              ctx.rows[row_idx], atol=1e-5):
+            raise SystemExit(f'window {row_idx} (run {ri}, frame {fi}): '
+                             f'ctx row via (run,frame) lookup != row via '
+                             f'window index -- join map broken')
+        take = min(z.shape[0], int(px_per_win))
+        sel = torch.from_numpy(rng.choice(z.shape[0], size=take,
+                                          replace=False))
+        pix_blocks.append(z[sel, :n_pix_d].detach().cpu())
+        ctx_rows.append(ctx.rows[row_idx].numpy())
+    return assemble_stratified_centers(pix_blocks, np.stack(ctx_rows), M,
+                                       seed)
+
+
 def load_gp_from_ckpt(ck, device):
     """Rebuild the GP head a train_gp_residual checkpoint recorded --
     production ResidualSVGP or HybridResidualSVGP -- from its own metadata.
@@ -502,11 +640,15 @@ def main():
                          'whose context lengthscale/outputscale are FROZEN. '
                          '0 (default) = the production single-block path, '
                          'bit-identical.')
-    ap.add_argument('--ctx-lengthscale-sd', type=float, default=1.0,
+    ap.add_argument('--ctx-lengthscale-sd', default='1.0',
                     help='FROZEN context RBF lengthscale, in TRAIN-window '
                          'standard deviations per axis (the rows are '
                          'standardized, so 1.0 = one sigma of the training '
-                         'spread). Never fitted -- see docstring.')
+                         'spread). "auto" = set from the measured ID-val '
+                         'nearest-train-window ctx distance (median / '
+                         'sqrt(2 ln 2), floor 1.0) -- data-derived, then '
+                         'frozen; the decay gate still bounds it above at '
+                         '2.402 by FAILING the run. Never fitted.')
     ap.add_argument('--ctx-outputscale-frac', type=float, default=1.0,
                     help='FROZEN context outputscale = this fraction of the '
                          'sampled residual variance Var(r). Sets the novelty '
@@ -667,25 +809,61 @@ def main():
         raise SystemExit(f'GP input dim {pts.shape[-1]} != expected {gp_dim} '
                          f'(F={F_dim} + {GP_EXTRA} + '
                          f'ctx {ctx.n_ctx if ctx is not None else 0})')
-    centers = _kmeans(pts, args.n_inducing, iters=50, seed=args.seed)
     ctx_frozen = None
     if ctx is not None:
+        # ---- window-stratified inducing init (cape postmortem 2026-08-17):
+        # every train window contributes its EXACT ctx row; the plain
+        # k-means candidate pool carried <= 4 distinct ctx rows (docstring
+        # of assemble_stratified_centers) and failed the cape coverage gate
+        n_win_tr = len(ctx.train_windows())
+        centers = stratified_ctx_inducing(
+            cnn, runs, ctx, args.n_inducing,
+            max(8, args.kmeans_pixels // max(n_win_tr, 1)),
+            args.device, args.seed)
+        if int(centers.shape[-1]) != gp_dim:
+            raise SystemExit(f'stratified centers dim {centers.shape[-1]} '
+                             f'!= {gp_dim}')
+        # ---- data-derived FROZEN lengthscale ('auto') ------------------- #
+        d_nn = ctx_val_nn_dist(ctx)
+        qd = np.percentile(d_nn.numpy(), [25, 50, 75, 95])
+        print(f"[gp-res] ctx NN dist ID-val -> ID-train windows (sigma): "
+              f"p25 {qd[0]:.2f} med {qd[1]:.2f} p75 {qd[2]:.2f} "
+              f"p95 {qd[3]:.2f}  (n_val {d_nn.numel()}, n_train {n_win_tr})",
+              flush=True)
+        ls_resolved = resolve_ctx_lengthscale(args.ctx_lengthscale_sd,
+                                              float(qd[1]))
+        if ls_resolved > CTX_LS_CEILING:
+            print(f"[gp-res] WARNING: resolved ctx lengthscale "
+                  f"{ls_resolved:.3f} exceeds the decay-gate ceiling "
+                  f"{CTX_LS_CEILING:.3f}; ctx_decay_check WILL fail -- "
+                  f"coverage and 4-sigma decay are irreconcilable on this "
+                  f"data (run ctx_distance_probe.py for the full verdict)",
+                  flush=True)
         gp = HybridResidualSVGP(centers.to(args.device),
                                 n_ctx=ctx.n_ctx).to(args.device)
         # FROZEN context hypers: lengthscale in train-std units; outputscale
         # = frac * sampled Var(r) (an init-time constant like the pixel
         # outputscale init, never revisited by the optimizer)
-        ctx_frozen = {'lengthscale_sd': float(args.ctx_lengthscale_sd),
+        ctx_frozen = {'lengthscale_sd': float(ls_resolved),
                       'outputscale': max(float(args.ctx_outputscale_frac)
                                          * r_var, 1.0e-6)}
         freeze_ctx_kernel(gp, ctx_frozen['lengthscale_sd'],
                           ctx_frozen['outputscale'])
+        info['ctx_val_nn_dist_sigma'] = {
+            'p25': float(qd[0]), 'med': float(qd[1]), 'p75': float(qd[2]),
+            'p95': float(qd[3]), 'n_val_windows': int(d_nn.numel()),
+            'n_train_windows': int(n_win_tr),
+            'population': 'standardized ctx rows, val windows vs nearest '
+                          'train window (train scaler)'}
         print(f"[gp-res] ctx kernel FROZEN: lengthscale "
-              f"{ctx_frozen['lengthscale_sd']:g} train-std, outputscale "
+              f"{ctx_frozen['lengthscale_sd']:.4f} train-std "
+              f"(spec {args.ctx_lengthscale_sd!r}), outputscale "
               f"{ctx_frozen['outputscale']:.4e} "
-              f"(= {args.ctx_outputscale_frac:g} x Var(r) {r_var:.4e})",
-              flush=True)
+              f"(= {args.ctx_outputscale_frac:g} x Var(r) {r_var:.4e}); "
+              f"inducing = window-stratified ({n_win_tr} train windows, "
+              f"exact ctx rows)", flush=True)
     else:
+        centers = _kmeans(pts, args.n_inducing, iters=50, seed=args.seed)
         gp = ResidualSVGP(centers.to(args.device)).to(args.device)
     lik = gpytorch.likelihoods.GaussianLikelihood().to(args.device)
     nf = args.init_noise_frac
@@ -803,8 +981,11 @@ def main():
                     'scaler_sd': np.asarray(ctx.scaler['sd']),
                     'scaler_kept': np.asarray(ctx.scaler['kept']),
                     'lengthscale_sd': ctx_frozen['lengthscale_sd'],
+                    'lengthscale_spec': str(args.ctx_lengthscale_sd),
                     'outputscale': ctx_frozen['outputscale'],
                     'outputscale_frac': float(args.ctx_outputscale_frac),
+                    'val_nn_dist_sigma': info['ctx_val_nn_dist_sigma'],
+                    'inducing_init': 'window-stratified (exact ctx rows)',
                     'population': ctx.describe()['population']}
         # fail-fast structural read at INIT (inducing = k-means of train
         # pixels, so this checks val-vs-train context coverage before any

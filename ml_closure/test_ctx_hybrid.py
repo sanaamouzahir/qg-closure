@@ -30,9 +30,11 @@ import gpytorch
 from ctx_features import (ContextProvider, CTX_EXCLUDED, apply_axis_scaler,
                           ctx_feature_names, fit_axis_scaler, window_context)
 from ood_summaries import feature_names, window_summaries
-from train_gp_residual import (HybridResidualSVGP, assert_ctx_frozen,
+from train_gp_residual import (CTX_LS_CEILING, SQRT_2LN2, HybridResidualSVGP,
+                               assemble_stratified_centers, assert_ctx_frozen,
                                freeze_ctx_kernel, load_gp_from_ckpt,
-                               pixel_kernel, prior_variance)
+                               pixel_kernel, prior_variance,
+                               resolve_ctx_lengthscale)
 
 CONF = {'data': {'target_lowk_boxcut': 5, 'eval_split_D': 1.25,
                  't_train_lo': 0.0, 't_train_hi': 2.4,
@@ -308,6 +310,65 @@ def test_ood_ctx_raises_vgp_plumbing_only():
         v_ood = gp(xood).variance
     assert float(v_ood.median()) > float(v_id.median())
     assert float((v_ood - v_id).min()) > 0.5 * out_ctx
+
+
+def test_train_windows_meta():
+    runs, prov = _training_provider()
+    wins = prov.train_windows()
+    assert len(wins) == prov.n_windows_train == 4
+    for row, ri, frames in wins:
+        assert prov.split_of_row[row] == 'train'
+        for fi in frames:
+            assert prov.key2row[(ri, fi)] == row
+    # scaler_meta round-trips into for_member (the ckpt-dict contract)
+    m = ContextProvider.for_member(runs[0], [0, 1], CONF, prov.scaler_meta())
+    assert m.n_ctx == prov.n_ctx
+
+
+def test_assemble_stratified_centers():
+    torch.manual_seed(0)
+    pix = [torch.randn(1, 5), torch.randn(30, 5), torch.randn(30, 5)]
+    ctxr = np.arange(6, dtype=np.float64).reshape(3, 2)
+    Z = assemble_stratified_centers(pix, ctxr, 7, seed=0)
+    assert Z.shape == (7, 7) and Z.dtype == torch.float32
+    # every window's EXACT ctx row is present among the centers
+    for i in range(3):
+        row = torch.tensor(ctxr[i], dtype=torch.float32)
+        assert (Z[:, 5:] == row).all(dim=1).any(), i
+    # window 0 has a single pixel -> exactly one center carries its row
+    # (its surplus allocation was redistributed, not fabricated)
+    row0 = torch.tensor(ctxr[0], dtype=torch.float32)
+    assert int((Z[:, 5:] == row0).all(dim=1).sum()) == 1
+    with pytest.raises(SystemExit):
+        assemble_stratified_centers(pix, ctxr, 2, seed=0)     # M < n_win
+    with pytest.raises(SystemExit):
+        assemble_stratified_centers([torch.randn(1, 5)] * 3, ctxr, 7,
+                                    seed=0)                   # too few px
+
+
+def test_resolve_ctx_lengthscale():
+    assert resolve_ctx_lengthscale('1.5', None) == 1.5
+    assert resolve_ctx_lengthscale(2.0, None) == 2.0
+    assert resolve_ctx_lengthscale('auto', 0.4) == 1.0        # floor binds
+    assert abs(resolve_ctx_lengthscale('auto', 2.4)
+               - 2.4 / SQRT_2LN2) < 1e-9
+    with pytest.raises(SystemExit):
+        resolve_ctx_lengthscale('auto', None)
+
+
+def test_probe_verdict():
+    from ctx_distance_probe import probe_verdict
+    rng = np.random.default_rng(0)
+    d_val = rng.uniform(0.5, 1.2, 40)
+    d_sep = rng.uniform(3.5, 5.0, 60)
+    v = probe_verdict(d_val, d_sep)
+    assert v['verdict'] == 'WORKABLE' and v['ls_auto'] == 1.0
+    d_ovl = rng.uniform(0.5, 1.3, 60)
+    assert probe_verdict(d_val, d_ovl)['verdict'] == 'NOT_SEPARABLE'
+    d_far_val = rng.uniform(3.2, 4.0, 40)     # ls_auto ~ 3.06 > 2.402
+    v = probe_verdict(d_far_val, d_sep)
+    assert v['verdict'] == 'NO_WORKABLE_LS'
+    assert v['ls_auto'] > CTX_LS_CEILING
 
 
 class _FakeCtx:
