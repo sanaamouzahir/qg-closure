@@ -652,3 +652,98 @@ sides) and manifested with `nr_make_manifest.py` (geometry checks 2/2 PASS):
 **D 1.0 -> 1.5, y_c 4.000 -> 2.667**, 489 frames to t = 220.05, so the cape OOD
 axis is a genuinely different body and the [102, 120] window is real frames, not
 a fallback.
+
+---
+
+# R10. PRE-REGISTRATION — pooled-trajectory GP refit (H1 vs H2), 2026-08-16
+
+**Not yet run: ORCD is unreachable non-interactively from the laptop (see
+"Blocker" below), so nothing has been submitted and no number below exists.**
+Recorded before any measurement, per the R8 convention.
+
+**The two hypotheses.**
+
+- **H1.** The GP carries no novelty signal because it only ever sees residuals
+  of a CONVERGED CNN, so it never learns what a wrong CNN looks like.
+- **H2.** `v_GP` is a function of position in CNN FEATURE space, and the encoder
+  has discarded the directions that distinguish OOD, so OOD inputs are simply
+  not far from the inducing points.
+
+**H2 is already supported by an independent, residual-free instrument.** R4's
+Mahalanobis distance on the 32 CNN features alone never touches the residual or
+the GP, and it puts ID-vs-OOD strictly inside the ID-vs-ID null band on both
+clean geometries (cape ID-vs-ID [0.497, 0.534] against ID-vs-OOD [0.390, 0.434];
+FPC [0.312, 0.700] against [0.367, 0.637]), with the geometry-OOD cape member
+*more* typical than in-distribution data. Whatever the refit returns, that
+measurement stands: the encoder has discarded the direction.
+
+**H2's strong form is nevertheless false as usually stated.** "The residuals
+never enter `v_GP` at all" is wrong. For an SVGP,
+`v(x) = k(x,x) - k_xu K_uu^-1 k_ux + k_xu K_uu^-1 S K_uu^-1 k_ux`, and the ARD
+lengthscales, `outputscale`, the inducing locations `Z` and the variational `S`
+are ALL fitted against the residual through the ELBO. R8 is the proof that this
+channel is live and strong: training alone — driven by nothing but the residual —
+collapsed the between-member spread from 51x (FPC) / 9.3x (cape) at epoch 0 to
+1.10x / 1.03x at epoch 99. The correct H2 is the CONDITIONAL one: *given* the
+fitted hyperparameters, `v_GP` reads only feature-space position. The
+hyperparameter/`S`/`Z` channel is therefore the single live route by which
+pooled residuals could change the answer, and it is exactly what this refit
+perturbs. Anything else would be a strawman.
+
+**Baselines, stated with their epochs** (both are nulls, from opposite ends):
+
+| baseline | kernel state | cape ID spread | FPC ID spread | OOD member |
+|---|---|---|---|---|
+| `best.pt` = **epoch 0 of 100** | ~prior | 9.3x | 51x | cape const_short **below the ID floor** (7.8139e-04 vs ID 1.1024e-03 – 1.0238e-02), lowest of all seven |
+| `last.pt` = **epoch 99** | trained | 1.03x | 1.10x | inside, ratios 0.92 – 1.02 |
+
+The comparison table must name which of the two it is quoting. "Inside the
+scatter" is the wrong phrase for the epoch-0 cape row: the OOD member is BELOW
+THE FLOOR of the ID range.
+
+**Design (single-factor).** `train_gp_residual.py --pool-cnn-ckpts` fits the
+production GP — same members, same temporal split, same `m_train` population,
+same 512 inducing points, same RBF-ARD kernel, same ELBO — on residuals pooled
+over several CNN states of one trajectory. The GP INPUT stays the reference
+checkpoint's feature vector for every pooled target, so the encoder geometry is
+held fixed and only the targets vary. Taking each checkpoint's own features
+instead would (a) put the inducing set in mutually incommensurable coordinate
+frames while `stage0_vgp_ood.py` evaluates in the reference frame alone, and
+(b) widen the union of covered feature space so that final-CNN OOD points become
+MORE interior — i.e. it would confound the test in the direction of a null.
+`ELBO num_data` scales with the pool; val and selection stay on the reference
+residual so val NLL stays comparable with the production fit.
+
+**Predicted outcome, on the feature-collapse mechanism: null or slightly worse.**
+The OOD member stays inside (cape: below) the ID range and the frame-level
+`v_GP` AUROC stays near 0.5. A POSITIVE result would be genuinely surprising and
+must be checked hard before it is believed — the mechanism it would require is
+that residual-driven ARD reweighting finds a separating direction that R4's
+Mahalanobis missed because Mahalanobis whitens every direction equally. That is
+possible in principle and is the only reason the experiment is worth running.
+
+**Verdict rule (pre-registered).** OOD outside the ID range AND frame-level
+`v_GP` AUROC materially above 0.5 ⇒ H1 supported. Otherwise ⇒ H2 supported and
+the fix is a distance constraint on the ENCODER, not a training schedule.
+
+**Two measurement contracts that the comparison must honour.**
+
+1. **Like units for the AUROC.** The input-feature gate's 0.82 / 0.98 / 1.00 are
+   WINDOW-level (67 / 123 / 172 windows against 44 / 44 / 10 calibration
+   windows). A pixel-level `v_GP` AUROC is not comparable: within-member
+   IQR/median is 0.007–0.057 on the trained kernel, so the pixel-level curve is
+   effectively a step function with sample size = frame count. `stage0_vgp_ood.py`
+   now stores the per-frame median for this reason; probe with `--n-frames 40`
+   (the full val window) so the frame-level AUROC has resolution finer than
+   1/64, and report an ID-vs-ID null band beside it, as R4 did.
+2. **Absolute `v_GP` is not comparable across the two fits.** An unconverged
+   checkpoint's residual is far larger, so the pooled fit's `outputscale`/`noise`
+   initialise on a different residual scale. The dimensionless
+   `v_GP / outputscale` — which the probe already reports — is the readout.
+
+**Geometry scope: island (FPC) and cape only.** The submarine family is excluded:
+`FPSub-sail_6000` ships `Re = 3900` in every inlet-table entry and every
+`Re_snap` frame while its own `nu` implies Re 6000.2, so `zeta = 0` for both
+submarine members (R5/R9) and any submarine number on the conditioning axis is
+void. Cape is the primary geometry — its OOD member is a genuine body-size
+change (D 1.0 -> 1.5) at identical nominal Re, and R9 certifies the family clean.
