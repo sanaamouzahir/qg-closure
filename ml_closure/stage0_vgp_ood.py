@@ -55,16 +55,22 @@ import yaml
 
 import gpytorch  # noqa: F401  (model classes)
 
+from ctx_features import ContextProvider
 from dataset_piff import build_runs, _f
 from metrics import safe_ratio
 from model_cnn import PiffCNN
-from train_gp_residual import ResidualSVGP, gp_inputs_and_residual
+from train_gp_residual import (gp_inputs_and_residual, load_gp_from_ckpt,
+                               pixel_kernel, prior_variance)
 
 HERE = Path(__file__).resolve().parent
 
 
 def frame_indices(times, t_lo, t_hi, n_max, tail_frac, name):
-    """Frames in [t_lo, t_hi], evenly thinned to n_max.
+    """Frames in [t_lo, t_hi], evenly thinned to n_max. Returns
+    (thinned frames, FULL unthinned frame list) -- the full list is the
+    window population the hybrid ckpt's context provider is built on, so the
+    frame->window join is the gate's own chunking over the member's actual
+    frame sequence, never over the thinned subset.
 
     OOD members are not guaranteed to span the checkpoint's val window (the
     noreflection ensemble truncates members at their NaN onset, L018). When the
@@ -83,9 +89,10 @@ def frame_indices(times, t_lo, t_hi, n_max, tail_frac, name):
               f"(member span [{times.min():.2f}, {times.max():.2f}]) -- "
               f"falling back to its own last {tail_frac:.0%} of frames, "
               f"t in [{times[k0]:.2f}, {times[-1]:.2f}]", flush=True)
+    full = [int(i) for i in sel]
     if sel.size > n_max:
         sel = sel[np.rint(np.linspace(0, sel.size - 1, n_max)).astype(int)]
-    return [int(i) for i in sel]
+    return [int(i) for i in sel], full
 
 
 def main():
@@ -125,17 +132,21 @@ def main():
     cnn.eval()
     M = int(ck['n_inducing'])
     gp_dim = int(ck['gp']['variational_strategy.inducing_points'].shape[-1])
-    gp = ResidualSVGP(torch.zeros(M, gp_dim)).to(args.device)
-    gp.load_state_dict(ck['gp'])
-    lik = gpytorch.likelihoods.GaussianLikelihood().to(args.device)
-    lik.load_state_dict(ck['lik'])
-    gp.eval(); lik.eval()
+    # PRODUCTION loader (L004): rebuilds ResidualSVGP or HybridResidualSVGP
+    # from the checkpoint's own metadata -- never hard-code the class here
+    gp, lik, ctx_meta = load_gp_from_ckpt(ck, args.device)
 
     noise = float(lik.noise.detach().cpu().reshape(-1)[0])
-    outscale = float(gp.covar_module.outputscale.detach().cpu())
-    ls = gp.covar_module.base_kernel.lengthscale.detach().cpu().reshape(-1)
+    # v_GP ceiling = k(x,x): outputscale (production) or the SUM of the two
+    # additive outputscales (hybrid). Every /outputscale reading uses this.
+    outscale = prior_variance(gp)
+    outscale_pix = float(pixel_kernel(gp).outputscale.detach().cpu())
+    outscale_ctx = (float(gp.k_ctx.outputscale.detach().cpu())
+                    if ctx_meta is not None else 0.0)
+    ls = pixel_kernel(gp).base_kernel.lengthscale.detach().cpu().reshape(-1)
     ls = [float(v) for v in ls]
-    F_dim = gp_dim - 4
+    n_ctx = int(ctx_meta['n_ctx']) if ctx_meta is not None else 0
+    F_dim = gp_dim - 4 - n_ctx
     ard = {'features': ls[:F_dim], 'pred_std': ls[F_dim], 'zeta': ls[F_dim + 1],
            'zeta_dot': ls[F_dim + 2], 'sdf_D': ls[F_dim + 3]}
 
@@ -149,6 +160,16 @@ def main():
            'variant': str(dc.get('variant') or ''), 'scale': int(dc['scale']),
            'trained_on': trained_on,
            'noise_aleatoric': noise, 'kernel_outputscale': outscale,
+           'gp_kind': str(ck.get('gp_kind', 'production')),
+           'outputscale_pix': outscale_pix, 'outputscale_ctx': outscale_ctx,
+           'ctx_block': ({'n_ctx': n_ctx,
+                          'window_frames': int(ctx_meta['window_frames']),
+                          'names_kept': [str(s)
+                                         for s in ctx_meta['names_kept']],
+                          'lengthscale_sd':
+                              float(ctx_meta['lengthscale_sd']),
+                          'population': str(ctx_meta['population'])}
+                         if ctx_meta is not None else None),
            'window': [t_lo, t_hi], 'n_frames': args.n_frames,
            'population': 'm_train = RunData.valid = (~strip) & (sdf>=0), '
                          'conf-derived from THIS checkpoint',
@@ -174,21 +195,44 @@ def main():
         r = build_runs(conf_k)[0]
         label = args.labels[k] if args.labels else (
             'ID' if r.name in trained_on else 'OOD')
-        fidx = frame_indices(r.times, t_lo, t_hi, args.n_frames,
-                             args.fallback_tail_frac, r.name)
+        fidx, f_all = frame_indices(r.times, t_lo, t_hi, args.n_frames,
+                                    args.fallback_tail_frac, r.name)
+        prov = None
+        ctx_diag = {}
+        if ctx_meta is not None:
+            # context windows over the member's FULL frame sequence in the
+            # scored range (gate chunking); scored frames join by membership
+            prov = ContextProvider.for_member(r, f_all, conf_k, ctx_meta,
+                                              run_key=0)
+            # per-member context geometry vs the FITTED inducing set: the
+            # "does k_ctx decay over the OOD members' feature range" reading
+            # on REAL member data (population: this member's windows,
+            # standardized by the ckpt's TRAIN scaler)
+            Zc = gp.variational_strategy.inducing_points.detach() \
+                .cpu().double()[:, gp.n_pix:]
+            V = prov.rows.double()
+            lsc = float(ctx_meta['lengthscale_sd'])
+            d2 = torch.cdist(V, Zc) ** 2
+            kmax = torch.exp(-d2 / (2.0 * lsc * lsc)).max(dim=1).values
+            dmin = d2.min(dim=1).values.sqrt()
+            ctx_diag = {'ctx_n_windows': int(V.shape[0]),
+                        'ctx_dist_min_med': float(dmin.median()),
+                        'ctx_kmax_med': float(kmax.median()),
+                        'ctx_kmax_max': float(kmax.max())}
         n_valid_px = int(r.valid.sum())
         vals = []
         for fi in fidx:
             x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                 r.full_frame(fi)
             b = {'x': x[None], 'y': y[None], 'mask': m[None],
-                 'zeta': zeta[None], 'zeta_dot': zeta_dot[None]}
+                 'zeta': zeta[None], 'zeta_dot': zeta_dot[None],
+                 'run': torch.tensor([0]), 'frame': torch.tensor([int(fi)])}
             for key, pl in (('lap', lap_pl), ('psi', psi_pl),
                             ('reg', reg_pl), ('sigc', sigc_pl)):
                 if pl is not None:
                     b[key] = pl[None]
             with torch.no_grad():
-                z, _, _ = gp_inputs_and_residual(cnn, b, args.device)
+                z, _, _ = gp_inputs_and_residual(cnn, b, args.device, prov)
                 v = torch.empty(z.shape[0], device=args.device)
                 for i0 in range(0, z.shape[0], args.gp_chunk):
                     # LATENT posterior only -- lik() is deliberately NOT
@@ -229,11 +273,16 @@ def main():
                'noise': noise,
                'noise_share_at_med': float(noise / (noise + q[2])),
                'sigma_tot_med': float(np.sqrt(noise + q[2]))}
+        row.update(ctx_diag)     # hybrid ckpt: per-member context geometry
         rows.append(row)
         print(f"[stage0] {r.name:<22} {label:<4} n_px/frame {n_valid_px:>8} "
               f"x{len(fidx)}  v_GP med {q[2]:.4e} "
               f"[p25 {q[1]:.3e}, p75 {q[3]:.3e}]  IQR/med "
-              f"{row['iqr_over_med']:.3f}  noise share {row['noise_share_at_med']:.4f}",
+              f"{row['iqr_over_med']:.3f}  noise share {row['noise_share_at_med']:.4f}"
+              + (f"  ctx dist_min med {ctx_diag['ctx_dist_min_med']:.2f} "
+                 f"k_ctx/out med {ctx_diag['ctx_kmax_med']:.3f} "
+                 f"({ctx_diag['ctx_n_windows']} win)"
+                 if ctx_diag else ''),
               flush=True)
 
     cols = list(rows[0].keys())

@@ -24,9 +24,10 @@ import matplotlib.pyplot as plt
 
 import gpytorch  # noqa: F401  (needed for the model classes)
 
+from ctx_features import ContextProvider
 from dataset_piff import load_conf, build_runs, split_frames, _f
 from model_cnn import PiffCNN
-from train_gp_residual import ResidualSVGP, gp_inputs_and_residual
+from train_gp_residual import gp_inputs_and_residual, load_gp_from_ckpt
 
 HERE = Path(__file__).resolve().parent
 PENDING = Path(os.environ.get(
@@ -86,15 +87,14 @@ def main():
     cnn = PiffCNN(conf).to(args.device)
     cnn.load_state_dict(ck['cnn'])
     cnn.eval()
-    M = int(ck['n_inducing'])
-    # dim from the SAVED inducing points, not the recorded scalar (the early
-    # v1-era trainer recorded a hardcoded 20 even for wider CNNs)
-    gp_dim = int(ck['gp']['variational_strategy.inducing_points'].shape[-1])
-    gp = ResidualSVGP(torch.zeros(M, gp_dim)).to(args.device)
-    gp.load_state_dict(ck['gp'])
-    lik = gpytorch.likelihoods.GaussianLikelihood().to(args.device)
-    lik.load_state_dict(ck['lik'])
-    gp.eval(); lik.eval()
+    # PRODUCTION loader (L004): production ResidualSVGP or hybrid-ctx GP,
+    # rebuilt from the checkpoint's own metadata (dim from the SAVED
+    # inducing points, never the recorded scalar)
+    gp, lik, ctx_meta = load_gp_from_ckpt(ck, args.device)
+    if ctx_meta is not None:
+        print(f"[eval-gp] hybrid-ctx checkpoint: "
+              f"{int(ctx_meta['n_ctx'])} context axes, window_frames "
+              f"{int(ctx_meta['window_frames'])}", flush=True)
 
     # sigma calibration (Sanaa 2026-08-03: mandatory pipeline stage; the
     # marginal likelihood structurally overestimates sigma on heavy tails)
@@ -130,6 +130,9 @@ def main():
     rows = []
     for ri, frames in sorted(frames_by_run.items()):
         r = runs[ri]
+        prov = (ContextProvider.for_member(r, frames, conf, ctx_meta,
+                                           run_key=ri)
+                if ctx_meta is not None else None)
         near_m = r.valid & (r.sdf <= split_D * r.D)
         far_m = r.valid & (r.sdf > split_D * r.D)
         xs = (np.arange(r.Nx) + 0.5) * r.dx
@@ -167,7 +170,9 @@ def main():
             x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                 r.full_frame(fi)
             b = {'x': x[None], 'y': y[None], 'mask': m[None],
-                 'zeta': zeta[None], 'zeta_dot': zeta_dot[None]}
+                 'zeta': zeta[None], 'zeta_dot': zeta_dot[None],
+                 'run': torch.tensor([int(ri)]),
+                 'frame': torch.tensor([int(fi)])}
             if lap_pl is not None:
                 b['lap'] = lap_pl[None]
             if psi_pl is not None:
@@ -177,7 +182,8 @@ def main():
             if sigc_pl is not None:
                 b['sigc'] = sigc_pl[None]
             with torch.no_grad():
-                z, _, pred_std_m = gp_inputs_and_residual(cnn, b, args.device)
+                z, _, pred_std_m = gp_inputs_and_residual(cnn, b, args.device,
+                                                          prov)
                 mu = torch.empty(z.shape[0], device=args.device)
                 var = torch.empty(z.shape[0], device=args.device)
                 for i0 in range(0, z.shape[0], args.gp_chunk):

@@ -181,6 +181,13 @@ class ClosureForcing:
                 self._gp_feats = gp_inputs_and_residual
                 assert 'gp' in ck and 'lik' in ck, (
                     'gp=True needs a gpres bundle ckpt (gp/lik keys)')
+                if ck.get('ctx') is not None:
+                    raise SystemExit(
+                        'hybrid-ctx gpres bundle: rollout deployment needs '
+                        'an ONLINE window-summary computer for the context '
+                        'block (ctx_features/ood_summaries on rollout '
+                        'state -- not built yet); refusing to load the GP '
+                        'without its context axes rather than mis-shape z')
                 M = int(ck['n_inducing'])
                 gp_dim = int(ck['gp'][
                     'variational_strategy.inducing_points'].shape[-1])

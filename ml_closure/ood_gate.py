@@ -46,6 +46,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from ctx_features import fit_axis_scaler, apply_axis_scaler
 from dataset_piff import (load_conf, build_runs, split_frames, RunData, _f)
 from ood_gmm import GMM, fit_bic
 from ood_summaries import feature_names, window_summaries, frame_summary
@@ -81,16 +82,17 @@ def cmd_fit(args):
     print(f"[ood-fit] fit windows {Xtr.shape[0]} x {Xtr.shape[1]} features; "
           f"calibration windows {Xca.shape[0]}", flush=True)
 
-    mu = Xtr.mean(axis=0)
-    sd = Xtr.std(axis=0)
-    kept = sd > 1e-12 * np.maximum(np.abs(mu), 1.0)
+    # standardization + R4 zero-variance rule: the SHARED production
+    # implementation (ctx_features.fit_axis_scaler) -- the hybrid residual
+    # GP's context block uses the same functions, one rule for both.
+    scaler = fit_axis_scaler(Xtr)
+    mu, sd_safe, kept = scaler['mu'], scaler['sd'], scaler['kept']
     dropped = [names[i] for i in np.flatnonzero(~kept)]
     if dropped:
         print(f"[ood-fit] ZERO-VARIANCE axes excluded from the density "
               f"(R4 ridge-floor rule): {dropped}", flush=True)
-    sd_safe = np.where(kept, sd, 1.0)
-    Ztr = ((Xtr - mu) / sd_safe)[:, kept]
-    Zca = ((Xca - mu) / sd_safe)[:, kept]
+    Ztr = apply_axis_scaler(Xtr, scaler)
+    Zca = apply_axis_scaler(Xca, scaler)
 
     gmm, table = fit_bic(Ztr, kmax=args.kmax, seed=args.seed)
     print("[ood-fit] BIC table: " + '; '.join(
