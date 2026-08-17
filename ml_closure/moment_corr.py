@@ -168,18 +168,24 @@ def process_member(run_dir, t_min, out_dir):
     axB = axes[2]
     axB2 = axB.twinx()
     c1, c2 = '#2166ac', '#b2182b'
-    axB.scatter(k_om, rms, marker='o', s=48, color=c1,
-                label=rf'rms$(\Pi)$: $r_P$={b1_p:.2f}, $r_S$={b1_s:.2f}')
-    axB2.scatter(k_om, k_pi, marker='s', s=48, color=c2,
-                 label=rf'kurt$(\Pi)$: $r_P$={b2_p:.2f}, $r_S$={b2_s:.2f}')
+    axB.scatter(k_om, rms, marker='o', s=48, color=c1)
+    axB2.scatter(k_om, k_pi, marker='s', s=48, color=c2)
     axB.set_xlabel(r'spatial kurt$(\bar\omega)$ per window')
     axB.set_ylabel(r'spatial rms$(\Pi)$', color=c1)
     axB2.set_ylabel(r'spatial kurt$(\Pi)$', color=c2)
     axB.tick_params(axis='y', labelcolor=c1)
     axB2.tick_params(axis='y', labelcolor=c2)
-    h1, l1 = axB.get_legend_handles_labels()
-    h2, l2 = axB2.get_legend_handles_labels()
-    axB.legend(h1 + h2, l1 + l2, fontsize=8, loc='best')
+    # Axes-independent proxy handles drawn on the TOP axes (axB2): a legend
+    # on axB holding axB2's PathCollection renders the foreign handle with
+    # the wrong offset (observed: red square painted over the rms marker).
+    from matplotlib.lines import Line2D
+    proxies = [
+        Line2D([], [], ls='none', marker='o', color=c1, markersize=8,
+               label=rf'rms$(\Pi)$: $r_P$={b1_p:.2f}, $r_S$={b1_s:.2f}'),
+        Line2D([], [], ls='none', marker='s', color=c2, markersize=8,
+               label=rf'kurt$(\Pi)$: $r_P$={b2_p:.2f}, $r_S$={b2_s:.2f}'),
+    ]
+    axB2.legend(handles=proxies, fontsize=8, loc='best')
     nfw = [len(ch) for ch in chunks]
     axB.set_title(f'windowed temporal corr of spatial stats\n'
                   f'n={n_win} windows of {min(nfw)}-{max(nfw)} frames',
