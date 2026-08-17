@@ -26,6 +26,14 @@ epoch 0 (observed: piff_cape_gpres_v3p, and again on both v4NR retrains
 20128056 / 20128150). See docs/UQ_PLAN_OOD_2026-08-10.md.
 
 --noise-fix / --noise-fix-frac (Stage 1) close the channel by construction.
+
+--pool-cnn-ckpts (H1 test, 2026-08-16) fits the SAME GP on residuals pooled
+over several CNN states along one training trajectory, to ask whether a GP
+that has only ever seen a CONVERGED CNN's residual is the reason v_GP carries
+no novelty signal (UQ_PLAN_OOD_2026-08-10 R2/R8). GP inputs stay in the
+reference checkpoint's feature frame, so the encoder geometry is held fixed
+and the run is a single-factor test — see pooled_inputs_and_residual.
+
 zeta/zeta_dot/Pi_hat
 are information-redundant with the FiLM-conditioned features (Sanaa 2026-07-22
 discussion) — kept as explicit ARD axes; their trained lengthscales are the
@@ -117,6 +125,59 @@ def gp_inputs_and_residual(cnn, b, device):
     return z[mask], r[mask], pred_std[mask]
 
 
+def load_frozen_cnn(ckpt_path, device):
+    """Load a PiffCNN checkpoint, freeze it, eval mode. Returns (cnn, ck)."""
+    ck = torch.load(ckpt_path, map_location='cpu', weights_only=False)
+    cnn = PiffCNN(ck['conf']).to(device)
+    cnn.load_state_dict(ck['model'])
+    cnn.eval()
+    for p in cnn.parameters():
+        p.requires_grad_(False)
+    return cnn, ck
+
+
+@torch.no_grad()
+def pooled_inputs_and_residual(cnns, b, device):
+    """Residuals pooled over SEVERAL CNN checkpoints along one training
+    trajectory (H1 test, Sanaa 2026-08-16): does a GP that has seen what a
+    *wrong* CNN's residual looks like acquire the novelty signal that the
+    frozen-final fit lacks (UQ_PLAN_OOD_2026-08-10 R2/R8)?
+
+    SINGLE-FACTOR BY CONSTRUCTION. The GP input `z` is always the REFERENCE
+    checkpoint's (cnns[0]) — features, pred_std axis and all. Only the target
+    `r` varies across the pool. That is deliberate and is what makes the run
+    discriminating:
+
+      * H1 says the deficiency is in the TARGETS (only converged residuals
+        ever seen). Pooling changes exactly the targets.
+      * H2 says the deficiency is the POSITION of OOD inputs in the frozen
+        encoder's feature space. That geometry is held fixed here, so if the
+        result moves, H2 cannot be the explanation.
+
+    Taking each pooled checkpoint's own features instead would put the
+    inducing set in several mutually incommensurable coordinate frames (the
+    encoder changes with the epoch), while `stage0_vgp_ood.py` evaluates the
+    saved GP in the reference frame alone — an error, not an option.
+
+    sigma_loc is frozen recorded-constant state, so pooled checkpoints from
+    one run share it and r_k = y/sigma_loc - pred_std_k differ only through
+    the CNN mean, which is the intent.
+    """
+    z, r, _ = gp_inputs_and_residual(cnns[0], b, device)
+    if len(cnns) == 1:
+        return z, r
+    zs, rs = [z], [r]
+    for c in cnns[1:]:
+        _, rk, _ = gp_inputs_and_residual(c, b, device)
+        if rk.shape != r.shape:
+            raise SystemExit(f'pooled ckpt residual shape {tuple(rk.shape)} '
+                             f'!= reference {tuple(r.shape)}: the pool must '
+                             f'share the mask population')
+        zs.append(z)
+        rs.append(rk)
+    return torch.cat(zs), torch.cat(rs)
+
+
 @torch.no_grad()
 def evaluate(gp, lik, cnn, ds, device, bc, chunk):
     gp.eval(); lik.eval()
@@ -182,6 +243,22 @@ def main():
     ap.add_argument('--noise-est-pixels', type=int, default=200000,
                     help='pixels sampled from val for the held-out Var(r) '
                          'estimate behind --noise-fix-frac')
+    # ---- H1 TEST (Sanaa 2026-08-16): pool residuals over the trajectory ---- #
+    ap.add_argument('--pool-cnn-ckpts', nargs='+', default=None,
+                    metavar='CKPT',
+                    help='ADDITIONAL CNN checkpoints from the same training '
+                         'trajectory whose residuals are pooled into the ELBO '
+                         'alongside --cnn-ckpt. Everything else is unchanged: '
+                         'same members, same temporal split, same population, '
+                         'same inducing count, same RBF-ARD kernel. The GP '
+                         'INPUT stays the reference checkpoint\'s feature '
+                         'vector for every pooled target (see '
+                         'pooled_inputs_and_residual) so the fit is a '
+                         'single-factor test of the targets, not of the '
+                         'encoder geometry. ELBO num_data is scaled by the '
+                         'pool size; val/selection stay on the reference '
+                         'residual so val NLL remains comparable with the '
+                         'production fit.')
     ap.add_argument('--gp-chunk', type=int, default=65536)
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--device', default='cuda')
@@ -223,10 +300,56 @@ def main():
     for p in cnn.parameters():
         p.requires_grad_(False)
 
+    # ---- pooled-trajectory checkpoints (H1 test) -------------------------- #
+    cnns = [cnn]
+    pool_info = None
+    if args.pool_cnn_ckpts:
+        if args.noise_fix is not None or args.noise_fix_frac is not None:
+            raise SystemExit('--pool-cnn-ckpts with a fixed-noise contract '
+                             'confounds two changes at once: the noise '
+                             'estimate would be taken on the reference '
+                             'residual while the ELBO sees the pooled one. '
+                             'Run the pooled fit with the free-noise contract '
+                             'that the production fit used.')
+        ref_dc = conf['data']
+        pool_info = [{'ckpt': str(args.cnn_ckpt),
+                      'epoch': int(wck.get('epoch', -1)), 'role': 'reference'}]
+        for p_ck in args.pool_cnn_ckpts:
+            c_k, ck_k = load_frozen_cnn(p_ck, args.device)
+            dc_k = ck_k['conf']['data']
+            # A pooled residual is only meaningful if the pixel population and
+            # the target definition are the SAME object (L001/L002); a mismatch
+            # here would silently pool two different quantities.
+            for key in ('variant', 'scale', 'runs', 't_train_lo', 't_train_hi',
+                        't_val_lo', 't_val_hi'):
+                if str(dc_k.get(key)) != str(ref_dc.get(key)):
+                    raise SystemExit(
+                        f"--pool-cnn-ckpts {p_ck}: data['{key}'] = "
+                        f"{dc_k.get(key)!r} != reference {ref_dc.get(key)!r}; "
+                        f"the pool must share members, split and convention")
+            if int(c_k.cnn.out_dim) != int(cnn.cnn.out_dim):
+                raise SystemExit(
+                    f"--pool-cnn-ckpts {p_ck}: out_dim {c_k.cnn.out_dim} != "
+                    f"reference {cnn.cnn.out_dim}")
+            cnns.append(c_k)
+            pool_info.append({'ckpt': str(p_ck),
+                              'epoch': int(ck_k.get('epoch', -1)),
+                              'role': 'pooled'})
+        eps = [d['epoch'] for d in pool_info]
+        if len(set(eps)) != len(eps):
+            raise SystemExit(f'pooled epochs {eps} contain duplicates: a pool '
+                             f'of one state repeated is not a trajectory')
+        print(f"[gp-res] POOLED trajectory fit: {len(cnns)} CNN states, "
+              f"epochs {eps}; GP inputs from the reference state only; "
+              f"ELBO num_data scaled x{len(cnns)}", flush=True)
+
     runs = build_runs(conf)
     train_ds = PiffCropDataset(runs, 'train', conf, args.seed)
     val_ds = PiffCropDataset(runs, 'val', conf, args.seed)
     N = count_masked_pixels(runs, 'train', conf)
+    # Pooling multiplies the number of (input, target) pairs the ELBO sees;
+    # num_data must follow or the KL term is over-weighted by the pool size.
+    N *= len(cnns)
     outdir = Path(args.outdir or (HERE / conf['train']['outdir'])) / args.run_name
     outdir.mkdir(parents=True, exist_ok=True)
     info = describe(runs, conf, args.seed)
@@ -236,19 +359,26 @@ def main():
                  'cnn_ckpt_epoch': int(wck.get('epoch', -1)),
                  'gp_dim': gp_dim, 'n_inducing': args.n_inducing,
                  'ELBO_num_data': N, 'lr': args.lr, 'epochs': args.epochs,
-                 'holdout_run': args.holdout_run})
+                 'holdout_run': args.holdout_run,
+                 'pooled_cnn_ckpts': pool_info})
 
     # ---- k-means inducing init + residual stats (sampled, f64) ------------ #
     rng = np.random.default_rng(args.seed)
     feats, resids, have = [], [], 0
     for i in rng.permutation(len(train_ds)):
-        z, r, _ = gp_inputs_and_residual(cnn, batches_one(train_ds, int(i)),
-                                         args.device)
+        z, r = pooled_inputs_and_residual(cnns, batches_one(train_ds, int(i)),
+                                          args.device)
+        n_ref = z.shape[0] // len(cnns)      # z is the reference block, tiled
         if r.numel() == 0:
             continue
-        take = min(r.shape[0], max(1, args.kmeans_pixels // 4))
-        sel = torch.from_numpy(rng.choice(r.shape[0], size=take, replace=False))
-        feats.append(z[sel].cpu()); resids.append(r[sel].double().cpu())
+        take = min(n_ref, max(1, args.kmeans_pixels // 4))
+        sel = torch.from_numpy(rng.choice(n_ref, size=take, replace=False))
+        # inducing points: reference block only (the tiled copies are the same
+        # points and would just consume the k-means budget). Residual stats:
+        # the POOLED residual, which is what the ELBO's likelihood scale is.
+        feats.append(z[sel].cpu())
+        resids.append(torch.cat([r[j * n_ref:(j + 1) * n_ref][sel]
+                                 for j in range(len(cnns))]).double().cpu())
         have += take
         if have >= args.kmeans_pixels:
             break
@@ -360,7 +490,7 @@ def main():
         gp.train(); lik.train()
         elbos = []
         for b in batches(train_ds, bc):
-            z, r, _ = gp_inputs_and_residual(cnn, b, args.device)
+            z, r = pooled_inputs_and_residual(cnns, b, args.device)
             if r.numel() == 0:
                 continue
             opt.zero_grad(set_to_none=True)
@@ -413,7 +543,8 @@ def main():
                  'cnn_ckpt': str(args.cnn_ckpt), 'epoch': ep, 'val': vm,
                  'gp_dim': gp_dim, 'n_inducing': args.n_inducing,
                  'residual_stats': info['residual_stats'], 'seed': args.seed,
-                 'holdout_run': args.holdout_run}
+                 'holdout_run': args.holdout_run,
+                 'pooled_cnn_ckpts': pool_info}
         torch.save(state, outdir / 'last.pt')
         if vm['nll'] < best_nll:
             best_nll = vm['nll']
