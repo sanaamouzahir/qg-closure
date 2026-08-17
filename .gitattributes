@@ -1,3 +1,7 @@
 # Shell scripts must keep LF endings — CRLF breaks the `#!/usr/bin/env bash`
 # shebang (interpreter becomes `bash\r`), silently disabling hooks and SGE jobs.
 *.sh text eol=lf
+# Same reason, same failure mode: all 26 Slurm job scripts start with
+# `#!/bin/bash` and are executed on ORCD. They were not covered by the *.sh
+# rule, so a Windows checkout handed them CRLF.
+*.sbatch text eol=lf
