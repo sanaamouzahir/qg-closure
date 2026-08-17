@@ -279,5 +279,106 @@ def main():
     print(json.dumps(rec, indent=1, default=float))
 
 
+def gate_roc_figure(out_name='uq_gate_roc.png'):
+    """ROC curves for the three OOD gates: AUROC vs threshold.
+
+    Three panels, one per gate, each showing the ROC curve of s = -log p
+    for OOD-vs-in-distribution scoring.  The curve is a step function in
+    discrete populations; it is drawn as a step function, not smoothed.
+    """
+    S.apply_style()
+    import arm_palette as _AP
+    _AP.apply_bold()
+
+    rec = {'figure': out_name, 'stage': STAGE, 'panels': []}
+
+    loaded = []
+    for gate, scored, sub in CASES:
+        g = np.load(os.path.join(STAGE, gate), allow_pickle=True)
+        o = np.load(os.path.join(STAGE, scored), allow_pickle=True)
+        ind = np.asarray(g['cal_scores'], float).ravel()
+        ood = np.asarray(o['scores'], float).ravel()
+        loaded.append((gate, scored, sub, g, ind, ood))
+
+    fig, axs = plt.subplots(1, len(CASES), figsize=(4.05 * len(CASES), 4.0),
+                            sharex=True, sharey=True)
+    for ax, (gate, scored, sub, g, ind, ood) in zip(np.atleast_1d(axs),
+                                                    loaded):
+        auc = _auroc(ind, ood)
+        n_ind = int(ind.size)
+        n_ood = int(ood.size)
+
+        # Compute ROC curve: for each unique threshold, compute TPR and FPR.
+        # Score convention: higher s = more novel = OOD.
+        # TPR = P(s_ood > threshold) = fraction of OOD above threshold
+        # FPR = P(s_ind > threshold) = fraction of IN-DIST above threshold
+        all_scores = np.concatenate([ind, ood])
+        thresholds = np.unique(all_scores)
+        # Include threshold at -inf (all OOD) and +inf (all IN)
+        thresholds = np.concatenate([[-np.inf], thresholds, [np.inf]])
+
+        tpr = []
+        fpr = []
+        for t in thresholds:
+            tp = np.sum(ood > t)
+            fp = np.sum(ind > t)
+            tpr.append(tp / float(n_ood) if n_ood > 0 else 0.0)
+            fpr.append(fp / float(n_ind) if n_ind > 0 else 0.0)
+        tpr = np.array(tpr)
+        fpr = np.array(fpr)
+
+        # Plot ROC curve as a step (drawstyle='steps-post' for step function)
+        ax.plot(fpr, tpr, color='#2b6cb0', lw=1.6, drawstyle='steps-post',
+                zorder=3, label='ROC')
+
+        # Chance diagonal
+        ax.plot([0, 1], [0, 1], color='0.6', ls='--', lw=1.0, zorder=2)
+
+        # AUROC box, upper left
+        ax.text(0.04, 0.96, 'AUROC = %.2f' % auc, transform=ax.transAxes,
+                va='top', ha='left', fontsize=S.FS_LEGEND * FS,
+                bbox=dict(boxstyle='round,pad=0.28', fc='white', ec='0.6',
+                          lw=0.6, alpha=0.9), zorder=6)
+
+        # n_ID and n_OOD annotation, upper right
+        ax.text(0.96, 0.96, 'n_ID=%d\nn_OOD=%d' % (n_ind, n_ood),
+                transform=ax.transAxes, va='top', ha='right',
+                fontsize=S.FS_LEGEND * FS,
+                bbox=dict(boxstyle='round,pad=0.28', fc='white', ec='0.6',
+                          lw=0.6, alpha=0.9), zorder=6)
+
+        # Panel label UNDER the panel
+        ax.text(0.5, -0.22, sub, transform=ax.transAxes, ha='center',
+                va='top', fontsize=11.0)
+
+        ax.set_xlim(0, 1)
+        ax.set_ylim(0, 1)
+        ax.set_xlabel('False Positive Rate', fontsize=S.FS_LABEL * FS)
+        ax.tick_params(labelsize=S.FS_TICK * FS)
+        ax.grid(alpha=0.25, lw=0.5)
+
+        rec['panels'].append(dict(
+            gate=gate, scores=scored, sublabel=sub,
+            n_ind=n_ind, n_ood=n_ood,
+            auroc=round(float(auc), 6)))
+
+    axs[0].set_ylabel('True Positive Rate', fontsize=S.FS_LABEL * FS)
+    fig.tight_layout(rect=(0, 0.10, 1, 1))
+
+    # Write to both output locations
+    p_dl = r'C:\Users\mouza\Downloads\gate_roc_curves.png'
+    p_fig = os.path.join(FIGS, out_name)
+    os.makedirs(os.path.dirname(p_fig), exist_ok=True)
+    os.makedirs(os.path.dirname(p_dl), exist_ok=True)
+
+    with _AP.glyph_guard():
+        fig.savefig(p_fig, dpi=220, facecolor='white')
+        fig.savefig(p_dl, dpi=220, facecolor='white')
+    plt.close(fig)
+
+    rec['written'] = [p_fig, p_dl]
+    return rec
+
+
 if __name__ == '__main__':
     main()
