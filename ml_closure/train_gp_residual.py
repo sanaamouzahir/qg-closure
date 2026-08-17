@@ -115,6 +115,58 @@ within-window gradient, and 512 (sized for the 36-dim space) would spend
 3x per window on 2 axes. Coverage/decay gates (ctx_decay_check) and the
 frozen-hyper assert run unchanged -- they caught the inducing-sampling bug.
 
+--gp-input region (Sanaa-approved next-gen design, 2026-08-17) SUPERSEDES
+the 16-dim replaced space with two changes, same frozen-metric discipline:
+
+CHANGE 1 -- REGION-RESOLVED INPUTS. The window flow summaries are computed
+PER REGION (body / formation / rest -- the sigma_loc `reg` partition), each
+over THAT region's fluid pixels only, and every pixel reads ITS OWN
+region's row -- the sigma_loc table read (sig_rms[reg, .]) applied to the
+context table (L004), never a concatenation of all three rows (dimension
+dilution, cured twice this campaign). The 4 spectral summaries stay GLOBAL
+(decision (a)): full-frame FFT quantities, not computable per region
+without a mask-window convention that contaminates the spectrum (L013),
+and the spectral state is genuinely a whole-flow property. The gate's
+om_{mean,std,skew,kurt}_{near,far} pairs COLLAPSE to the own-region
+moments (the near/far sdf split was a crude 2-region version of this);
+u_std, v_std likewise per region.
+
+    phi(x,t) = [ 4 global spectral | 6 own-region summaries
+                 | xi(x) (the sigc plane) | y_hat_CNN | sdf/D_chi ]
+
+13 dims pre-whitening: 3 per-pixel axes [pred_std, sdf/D, xi] standardized
+by an ID-train pixel scaler under one frozen group lengthscale, and the
+10-dim window/region block whitened by the ID-TRAIN covariance of the
+FLATTENED (window, region) row population (eigen-truncation, never a
+ridge) under the second frozen group lengthscale. Inducing points are
+stratified per (window, REGION) -- 2 per cell, `--n-inducing auto` =
+6/train-window: the coverage argument that motivated window stratification
+extends to the row population pixels actually read; per-window-only
+stratification would leave 2 of 3 region rows absent and their pixels'
+ID coverage governed by a sampling accident (the cape failure mode).
+
+CHANGE 2 -- FROZEN HETEROSCEDASTIC NOISE TABLE. The single homoscedastic
+sigma_n^2 becomes a per-(region, xi-bin) table sigma_n^2(r, b),
+N_REGIONS x model.sigma_loc_bins (3 x 24), FITTED ONCE from the
+training-split residuals r = y/sigma_loc - y_hat_CNN (the training
+pipeline's own residual path) and FROZEN -- the sigma_loc pattern exactly:
+Var of r over the training pixels of bin B_{r,b}, piecewise-linear in xi
+within each region, each point reading its own region's row. THE POINT of
+freezing: a flexible fitted noise function is the ELBO's cheapest escape
+(inflate noise wherever the fit is poor, learn nothing) -- the abdication
+dynamic measured twice this campaign (91-98% noise share; noise buyout).
+The table is fitted OUTSIDE the ELBO and asserted byte-unchanged every
+epoch (RegionNoiseTable.assert_frozen). Likelihood:
+gpytorch.likelihoods.FixedNoiseGaussianLikelihood (1.15.2) with per-point
+noise supplied at EVERY call (`mll(gp(z), r, noise=sigma_n^2(phi_i))`), so
+the ELBO data term weights points by 1/sigma_n^2(phi_i); predictive
+variance = v_GP + sigma_n^2(phi); z-scores per point. The checkpoint
+records per (region, bin) the noise value, n_pixels, and the (shared)
+fitting time-window. CALIBRATION VERIFICATION built in: after fitting,
+mean(z^2) per (region, bin) on the held-out val split is written to
+final.yaml for best.pt AND last.pt -- ~1 per bin if the table is right
+(L006 turned from post-hoc rescue into verification).
+
 zeta/zeta_dot/Pi_hat
 are information-redundant with the FiLM-conditioned features (Sanaa 2026-07-22
 discussion) — kept as explicit ARD axes (production/hybrid paths); their
@@ -143,7 +195,9 @@ import matplotlib.pyplot as plt
 
 import gpytorch
 
-from ctx_features import ContextProvider, ctx_feature_names
+from ctx_features import (ContextProvider, RegionContextProvider,
+                          ctx_feature_names)
+from ood_summaries import N_REGIONS
 from dataset_piff import (load_conf, build_runs, PiffCropDataset,
                           count_masked_pixels, describe, _f)
 from model_cnn import PiffCNN
@@ -244,15 +298,16 @@ class ReplacedInputSVGP(gpytorch.models.ApproximateGP):
     variational distribution, inducing locations, constant mean, noise
     (unless --noise-fix*)."""
 
-    def __init__(self, inducing_points, n_ctx):
+    def __init__(self, inducing_points, n_ctx, pix_names=None):
         m, d = inducing_points.shape
         n_ctx = int(n_ctx)
+        pix_names = tuple(pix_names) if pix_names else REP_PIX_NAMES
         if not 0 < n_ctx < d:
             raise ValueError(f'n_ctx={n_ctx} must be in (0, {d})')
-        if d - n_ctx != len(REP_PIX_NAMES):
+        if d - n_ctx != len(pix_names):
             raise ValueError(f'replaced input has {d - n_ctx} pixel axes, '
-                             f'expected {len(REP_PIX_NAMES)} '
-                             f'{REP_PIX_NAMES}')
+                             f'expected {len(pix_names)} '
+                             f'{pix_names}')
         var_dist = gpytorch.variational.CholeskyVariationalDistribution(m)
         strategy = gpytorch.variational.VariationalStrategy(
             self, inducing_points, var_dist, learn_inducing_locations=True)
@@ -261,13 +316,17 @@ class ReplacedInputSVGP(gpytorch.models.ApproximateGP):
         self.covar_module = gpytorch.kernels.ScaleKernel(
             gpytorch.kernels.RBFKernel(ard_num_dims=d))
         self.n_pix, self.n_ctx = d - n_ctx, n_ctx
+        self.pix_names = pix_names
 
     def forward(self, x):
         return gpytorch.distributions.MultivariateNormal(
             self.mean_module(x), self.covar_module(x))
 
 
-REP_PIX_NAMES = ('pred_std', 'sdf_D')    # the two per-pixel axes kept
+REP_PIX_NAMES = ('pred_std', 'sdf_D')    # replaced: two per-pixel axes
+# region-resolved: xi (the sigc plane, the pixel's region-relative
+# coordinate) joins the per-pixel group (Sanaa design 2026-08-17)
+REGION_PIX_NAMES = ('pred_std', 'sdf_D', 'xi')
 REP_EIG_TOL = 1.0e-6                     # relative eigen-truncation tol
 
 
@@ -349,18 +408,22 @@ def fit_ctx_whitener(rows_tr, tol_rel=REP_EIG_TOL):
             'population': 'standardized ID TRAIN window rows'}
 
 
-def fit_pix_scaler(pix_raw):
-    """Mean/sd of the raw per-pixel axes [pred_std, sdf/D] over the sampled
-    ID TRAIN pixel population (every train window's middle frame via the
+def fit_pix_scaler(pix_raw, names=REP_PIX_NAMES):
+    """Mean/sd of the raw per-pixel axes (`names`: [pred_std, sdf/D] for
+    the replaced space, + xi for the region space) over the sampled ID
+    TRAIN pixel population (every train window's middle frame via the
     stratified sample -- the same train population the window summaries
     are scaled on, as mandated). The RBF only uses sd, but mu is kept so
     inducing coordinates read in train-sigma units. Degenerate sd refused
     (L016)."""
     X = np.asarray(pix_raw, dtype=np.float64)
+    if X.shape[-1] != len(names):
+        raise SystemExit(f'pix scaler: {X.shape[-1]} columns for axes '
+                         f'{names}')
     mu, sd = X.mean(axis=0), X.std(axis=0)
     if not np.isfinite(X).all() or not (sd > 1e-12).all():
         raise SystemExit(f'replaced pix scaler unusable: mu={mu} sd={sd}')
-    return {'mu': mu, 'sd': sd, 'names': list(REP_PIX_NAMES),
+    return {'mu': mu, 'sd': sd, 'names': list(names),
             'population': ('sampled masked ID TRAIN pixels, every train '
                            'window (middle frame), stratified sample')}
 
@@ -374,32 +437,41 @@ class ReplacedProjector:
     never rescaled into irrelevance). Pixel pair standardized by the
     ID-train pix scaler; ctx block whitened by the ID-train covariance."""
 
+    PIX_NAMES = REP_PIX_NAMES
+    EXTRA_COLS = 0        # per-pixel columns after the GP_EXTRA block
+    input_space = 'replaced'
+
     def __init__(self, F_dim, n_ctx_std, pix_mu, pix_sd, ctx_mean, ctx_W):
+        npx = len(self.PIX_NAMES)
         self.F_dim = int(F_dim)
         self.n_ctx_std = int(n_ctx_std)
         self.pix_mu = torch.as_tensor(np.asarray(pix_mu),
                                       dtype=torch.float64).reshape(-1)
         self.pix_sd = torch.as_tensor(np.asarray(pix_sd),
                                       dtype=torch.float64).reshape(-1)
-        if self.pix_mu.numel() != 2 or self.pix_sd.numel() != 2 \
+        if self.pix_mu.numel() != npx or self.pix_sd.numel() != npx \
                 or not torch.isfinite(self.pix_mu).all() \
                 or not (self.pix_sd > 0).all():
-            raise SystemExit(f'replaced projector: bad pix scaler '
-                             f'mu={pix_mu} sd={pix_sd}')
+            raise SystemExit(f'{self.input_space} projector: bad pix scaler '
+                             f'mu={pix_mu} sd={pix_sd} (axes '
+                             f'{self.PIX_NAMES})')
         self.ctx_mean = torch.as_tensor(np.asarray(ctx_mean),
                                         dtype=torch.float64).reshape(-1)
         self.ctx_W = torch.as_tensor(np.asarray(ctx_W), dtype=torch.float64)
         if self.ctx_W.ndim != 2 \
                 or self.ctx_W.shape[1] != self.n_ctx_std \
                 or self.ctx_mean.numel() != self.n_ctx_std:
-            raise SystemExit(f'replaced projector: whitener shape '
+            raise SystemExit(f'{self.input_space} projector: whitener shape '
                              f'{tuple(self.ctx_W.shape)} vs n_ctx_std '
                              f'{self.n_ctx_std}')
         self.n_ctx = int(self.ctx_W.shape[0])       # whitened rank r
-        self.n_pix = 2
+        self.n_pix = npx
         self.n_dim = self.n_pix + self.n_ctx
-        self.pix_cols = [self.F_dim, self.F_dim + 3]   # pred_std, sdf/D
-        self.ctx_col0 = self.F_dim + GP_EXTRA
+        # full-z columns of the pixel axes: pred_std, sdf/D (+ xi in the
+        # region layout, which appends [xi, reg] after the GP_EXTRA block)
+        self.pix_cols = [self.F_dim, self.F_dim + 3] \
+            + [self.F_dim + GP_EXTRA + j for j in range(npx - 2)]
+        self.ctx_col0 = self.F_dim + GP_EXTRA + self.EXTRA_COLS
 
     def standardize_pix(self, p):
         """(..., 2) raw [pred_std, sdf/D] -> train-sigma units. The ONE
@@ -418,27 +490,181 @@ class ReplacedProjector:
         return out.to(c.dtype)
 
     def __call__(self, z):
-        full = self.F_dim + GP_EXTRA + self.n_ctx_std
+        full = self.F_dim + GP_EXTRA + self.EXTRA_COLS + self.n_ctx_std
         if z.shape[-1] != full:
-            raise SystemExit(f'replaced projection: z has {z.shape[-1]} '
-                             f'dims, expected the full hybrid layout '
+            raise SystemExit(f'{self.input_space} projection: z has '
+                             f'{z.shape[-1]} dims, expected the full layout '
                              f'{full} (F={self.F_dim} + {GP_EXTRA} + '
-                             f'ctx {self.n_ctx_std})')
+                             f'{self.EXTRA_COLS} extra + ctx '
+                             f'{self.n_ctx_std})')
         pix = self.standardize_pix(z[..., self.pix_cols])
         ctx = self.whiten_ctx(z[..., self.ctx_col0:])
         return torch.cat([pix, ctx], dim=-1)
 
 
+class RegionProjector(ReplacedProjector):
+    """Full region-layout z -> [pred_std, sdf/D, xi (standardized)
+    | whitened own-region window block].
+
+    Full-z layout (gp_inputs_and_residual, region path):
+        [f0..f(F-1), pred_std, zeta, zdn, sdf | xi, reg | c_own(n_ctx_std)]
+    The reg identity column (F + GP_EXTRA + 1) is DROPPED from the GP
+    input -- it exists so the frozen noise table and diagnostics can read
+    each point's region from the same z the projector consumes; the region
+    information the kernel sees is carried by the own-region summary block
+    and xi."""
+
+    PIX_NAMES = REGION_PIX_NAMES
+    EXTRA_COLS = 2            # xi, reg
+    input_space = 'region'
+
+    @property
+    def reg_col(self):
+        return self.F_dim + GP_EXTRA + 1
+
+
 def replaced_projector(ctx_meta, F_dim):
     """Projector for a CONSUMER, rebuilt from checkpoint ctx metadata.
-    Returns None unless the checkpoint is a replaced-input GP -- callers
-    pass the result straight to gp_inputs_and_residual(..., rep=...)."""
-    if ctx_meta is None or ctx_meta.get('input_space') != 'replaced':
+    Returns None unless the checkpoint is a replaced- or region-input GP --
+    callers pass the result straight to
+    gp_inputs_and_residual(..., rep=...)."""
+    space = None if ctx_meta is None else ctx_meta.get('input_space')
+    if space not in ('replaced', 'region'):
         return None
+    klass = RegionProjector if space == 'region' else ReplacedProjector
     ps, wh = ctx_meta['pix_scaler'], ctx_meta['ctx_whiten']
-    return ReplacedProjector(int(F_dim), int(ctx_meta['n_ctx_std']),
-                             np.asarray(ps['mu']), np.asarray(ps['sd']),
-                             np.asarray(wh['mean']), np.asarray(wh['W']))
+    return klass(int(F_dim), int(ctx_meta['n_ctx_std']),
+                 np.asarray(ps['mu']), np.asarray(ps['sd']),
+                 np.asarray(wh['mean']), np.asarray(wh['W']))
+
+
+class RegionNoiseTable:
+    """FROZEN heteroscedastic noise table sigma_n^2(region, xi-bin),
+    (N_REGIONS, n_bins) -- the sigma_loc pattern exactly: values live at
+    the xi-bin CENTERS on [0, 1], each point reads ITS OWN region's row
+    (sig_rms[reg, .] advanced indexing, L004) with piecewise-LINEAR
+    interpolation in xi within the region (constant beyond the first/last
+    center -- continuous everywhere by construction).
+
+    THE POINT of freezing: a flexible fitted noise function is the ELBO's
+    cheapest escape -- inflate the noise wherever the fit is poor, learn
+    nothing (the abdication dynamic measured twice this campaign: 91-98%
+    noise share; noise buyout). The table is fitted ONCE from the
+    TRAINING-split residuals OUTSIDE the ELBO (fit_region_noise_table), is
+    never a Parameter, never enters an optimizer, and assert_frozen
+    re-verifies it byte-unchanged every epoch."""
+
+    def __init__(self, sigma_n2, n_px, edges, meta):
+        self.table = torch.as_tensor(np.asarray(sigma_n2),
+                                     dtype=torch.float64)
+        self.n_px = np.asarray(n_px, dtype=np.int64)
+        self.edges = np.asarray(edges, dtype=np.float64)
+        if self.table.ndim != 2 or self.table.shape != tuple(self.n_px.shape):
+            raise SystemExit(f'noise table shape {tuple(self.table.shape)} '
+                             f'vs n_px {self.n_px.shape}')
+        if self.edges.shape != (self.table.shape[1] + 1,):
+            raise SystemExit(f'noise table edges {self.edges.shape} vs '
+                             f'{self.table.shape[1]} bins')
+        if not torch.isfinite(self.table).all() or not (self.table > 0).all():
+            raise SystemExit(f'noise table has non-positive/non-finite '
+                             f'entries: {self.table.tolist()}')
+        self.centers = torch.as_tensor(
+            0.5 * (self.edges[:-1] + self.edges[1:]), dtype=torch.float64)
+        self.n_regions, self.n_bins = self.table.shape
+        self.meta = dict(meta)
+        self._frozen_copy = self.table.clone()
+
+    # ------------------------------------------------------------------ #
+    def interp(self, reg, s):
+        """sigma_n^2 per point: reg (...,) integer region ids, s (...,) xi.
+        The EXACT sigma_loc read: clamp to the center range, bucketize,
+        linear weights, table[reg, lo/hi]. Returns float64 on reg's
+        device."""
+        c = self.centers.to(s.device)
+        tab = self.table.to(s.device)
+        reg = reg.long()
+        if int(reg.numel()) and (int(reg.min()) < 0
+                                 or int(reg.max()) >= self.n_regions):
+            raise SystemExit(f'noise table: region id out of range '
+                             f'[{int(reg.min())}, {int(reg.max())}] vs '
+                             f'{self.n_regions} regions')
+        sc = s.double().clamp(float(c[0]), float(c[-1]))
+        hi = torch.bucketize(sc, c).clamp(1, c.numel() - 1)
+        lo = hi - 1
+        w = (sc - c[lo]) / (c[hi] - c[lo])
+        return (1.0 - w) * tab[reg, lo] + w * tab[reg, hi]
+
+    def bin_index(self, s):
+        """The FIT binning (edge assignment, not center interpolation) --
+        the aggregation key of the calibration table."""
+        e = torch.as_tensor(self.edges, dtype=torch.float64,
+                            device=s.device)
+        return (torch.bucketize(s.double(), e, right=True) - 1) \
+            .clamp(0, self.n_bins - 1)
+
+    def noise_for_batch(self, b):
+        """Per-point sigma_n^2 for a training/eval batch, masked flat in
+        the SAME order gp_inputs_and_residual masks z and r (identical
+        boolean mask, row-major)."""
+        if 'reg' not in b or 'sigc' not in b:
+            raise SystemExit('heteroscedastic noise table: batch has no '
+                             'reg/sigc planes -- the CNN conf must carry '
+                             'the region partition')
+        m = b['mask']
+        return self.interp(b['reg'][m], b['sigc'][m])
+
+    # ------------------------------------------------------------------ #
+    def assert_frozen(self, where):
+        """VERIFIED, not assumed, every epoch: the table the ELBO weighted
+        with must still be byte-identical to the fitted one."""
+        if not torch.equal(self.table, self._frozen_copy):
+            raise SystemExit(f'[{where}] FROZEN noise table changed -- the '
+                             f'noise-buyout channel is open; aborting')
+        if isinstance(self.table, torch.nn.Parameter) \
+                or self.table.requires_grad:
+            raise SystemExit(f'[{where}] noise table is trainable state')
+
+    def stats(self):
+        lo, hi = float(self.table.min()), float(self.table.max())
+        return {'min': lo, 'max': hi, 'ratio_max_min': hi / lo,
+                'weight_note': ('ELBO data term weights points by '
+                                '1/sigma_n^2(phi_i): the max/min ratio is '
+                                'the downweighting factor the heavy-tail '
+                                'bins receive relative to the quietest '
+                                'bin')}
+
+    def state(self):
+        return {'sigma_n2': self.table.numpy().copy(),
+                'n_px': self.n_px.copy(),
+                'edges': self.edges.copy(),
+                'meta': dict(self.meta)}
+
+    @classmethod
+    def from_state(cls, st):
+        return cls(np.asarray(st['sigma_n2']), np.asarray(st['n_px']),
+                   np.asarray(st['edges']), dict(st.get('meta', {})))
+
+
+def region_noise_table(ck):
+    """Rebuild the frozen noise table a region checkpoint recorded, or None
+    for every other checkpoint kind. Consumers use THIS (L004)."""
+    st = ck.get('noise_table')
+    return None if st is None else RegionNoiseTable.from_state(st)
+
+
+def apply_likelihood(lik, post, sn2=None):
+    """ONE predictive-marginal path for every checkpoint kind: homoscedastic
+    likelihoods are called plain; a FixedNoiseGaussianLikelihood (region
+    checkpoints) MUST be given its per-point noise -- calling it without
+    would silently fall back to the stored placeholder and misreport the
+    predictive variance."""
+    if sn2 is not None:
+        return lik(post, noise=sn2)
+    if isinstance(lik, gpytorch.likelihoods.FixedNoiseGaussianLikelihood):
+        raise SystemExit('heteroscedastic checkpoint: apply_likelihood '
+                         'needs the per-point sigma_n^2 '
+                         '(region_noise_table(ck).noise_for_batch(b))')
+    return lik(post)
 
 
 def _assert_id_only(ctx, conf):
@@ -540,7 +766,8 @@ def ctx_decay_check(gp, ctx, lengthscale_sd, outputscale, outdir=None,
     ls = float(lengthscale_sd)
     Zc = gp.variational_strategy.inducing_points.detach() \
         .cpu().double()[:, gp.n_pix:]
-    V = ctx.rows_for_split('val').double()
+    V = ctx.rows_for_split('val')
+    V = V.reshape(-1, V.shape[-1]).double()   # region: (win, region) rows
     if V.shape[0] == 0:
         raise SystemExit('ctx_decay_check: no val windows')
 
@@ -553,7 +780,9 @@ def ctx_decay_check(gp, ctx, lengthscale_sd, outputscale, outdir=None,
         return torch.exp(-d2 / (2.0 * ls * ls)).max(dim=1).values
 
     near = float(kmax(V).median())
-    names = [n for n, k in zip(ctx_feature_names(), ctx.scaler['kept']) if k]
+    names_all = (ctx.axis_names_all() if hasattr(ctx, 'axis_names_all')
+                 else ctx_feature_names())
+    names = [n for n, k in zip(names_all, ctx.scaler['kept']) if k]
     table = {}
     worst = (None, -1.0)
     for a, nm in enumerate(names):
@@ -565,15 +794,17 @@ def ctx_decay_check(gp, ctx, lengthscale_sd, outputscale, outdir=None,
         table[nm] = row
         if row['far_4sd'] > worst[1]:
             worst = (nm, row['far_4sd'])
-    report = {'population': ('val split window rows (TRAIN scaler'
+    unit = ('(window, region)' if getattr(ctx, 'region_resolved', False)
+            else 'window')
+    report = {'population': (f'val split {unit} rows (TRAIN scaler'
                              + ('; whitened by the ID-train covariance'
                                 if whiten is not None else '')
                              + ') vs FITTED inducing context block'),
-              'statistic': ('per-WINDOW ctx factor of the kernel (constant '
-                            'across a window\'s pixels; no pixel '
-                            'aggregation). Upper bound on the full kernel '
-                            'at any pixel (pixel factor <= 1 multiplies '
-                            'it); displacements are in ORIGINAL '
+              'statistic': (f'per-{unit.upper()} ctx factor of the kernel '
+                            f'(constant across a {unit}\'s pixels; no '
+                            'pixel aggregation). Upper bound on the full '
+                            'kernel at any pixel (pixel factor <= 1 '
+                            'multiplies it); displacements are in ORIGINAL '
                             'standardized axis units, mapped through the '
                             'whitener when one is active.'),
               'n_val_windows': int(V.shape[0]),
@@ -638,9 +869,13 @@ def ctx_val_nn_dist(ctx, whiten=None):
     is given (replaced GP -- the coordinates the kernel actually measures
     distance in). This is the coverage scale the frozen ctx lengthscale
     must absorb. POPULATION: ID members only (both operands come from this
-    provider; _assert_id_only guards the member list)."""
-    tr = ctx.rows_for_split('train').double()
-    va = ctx.rows_for_split('val').double()
+    provider; _assert_id_only guards the member list). Region-resolved
+    providers contribute their FLATTENED (window, region) rows -- the row
+    population pixels actually read."""
+    tr = ctx.rows_for_split('train')
+    va = ctx.rows_for_split('val')
+    tr = tr.reshape(-1, tr.shape[-1]).double()
+    va = va.reshape(-1, va.shape[-1]).double()
     if tr.shape[0] == 0 or va.shape[0] == 0:
         raise SystemExit('ctx_val_nn_dist: empty train or val window set')
     if whiten is not None:
@@ -713,6 +948,22 @@ def assemble_stratified_centers(pix_blocks, ctx_rows, M, seed):
     return Z
 
 
+def _full_frame_batch(r, run_key, fi):
+    """One-frame full-domain batch dict -- the one builder every
+    full-frame consumer path shares (stratified init, noise-table fit)."""
+    fi = int(fi)
+    x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
+        r.full_frame(fi)
+    b = {'x': x[None], 'y': y[None], 'mask': m[None],
+         'zeta': zeta[None], 'zeta_dot': zeta_dot[None],
+         'run': torch.tensor([int(run_key)]), 'frame': torch.tensor([fi])}
+    for key, pl in (('lap', lap_pl), ('psi', psi_pl),
+                    ('reg', reg_pl), ('sigc', sigc_pl)):
+        if pl is not None:
+            b[key] = pl[None]
+    return b
+
+
 @torch.no_grad()
 def stratified_window_blocks(cnn, runs, ctx, px_per_win, device, seed):
     """Per-TRAIN-window pixel samples for the stratified inducing init AND
@@ -727,16 +978,7 @@ def stratified_window_blocks(cnn, runs, ctx, px_per_win, device, seed):
     pix_blocks, ctx_rows = [], []
     for row_idx, ri, frames in wins:
         fi = int(frames[len(frames) // 2])
-        r = runs[ri]
-        x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
-            r.full_frame(fi)
-        b = {'x': x[None], 'y': y[None], 'mask': m[None],
-             'zeta': zeta[None], 'zeta_dot': zeta_dot[None],
-             'run': torch.tensor([int(ri)]), 'frame': torch.tensor([fi])}
-        for key, pl in (('lap', lap_pl), ('psi', psi_pl),
-                        ('reg', reg_pl), ('sigc', sigc_pl)):
-            if pl is not None:
-                b[key] = pl[None]
+        b = _full_frame_batch(runs[ri], ri, fi)
         z, _, _ = gp_inputs_and_residual(cnn, b, device, ctx)
         n_pix_d = z.shape[1] - ctx.n_ctx
         # the ctx block of z is keyed by (run, frame); the row is indexed by
@@ -763,6 +1005,193 @@ def stratified_ctx_inducing(cnn, runs, ctx, M, px_per_win, device, seed):
     return assemble_stratified_centers(pix_blocks, ctx_rows, M, seed)
 
 
+@torch.no_grad()
+def stratified_window_region_blocks(cnn, runs, ctx, px_per_cell, device,
+                                    seed):
+    """Per-(TRAIN-window, REGION) pixel samples for the region-stratified
+    inducing init AND the pix-scaler population (region GP).
+
+    STRATIFICATION DECISION (2026-08-17): per (window, region), not per
+    window. The ctx block now has n_train_windows x N_REGIONS distinct
+    rows and a pixel's kernel distance to the inducing set is governed by
+    its OWN (window, region) row; per-window-only stratification would
+    leave 2 of 3 region rows absent from the inducing set and those
+    pixels' ID coverage governed by a sampling accident -- exactly the
+    cape coverage failure the window stratification was built to close.
+
+    One full-frame CNN forward per train window (middle frame);
+    px_per_cell masked pixels sampled per region. Each cell's raw pixel
+    triple [pred_std, sdf/D, xi] is returned with the cell's EXACT
+    standardized region row; the two paths through the (window, region)
+    map -- per-pixel selection inside z vs direct table indexing -- are
+    cross-checked per cell (L008). Blocks are window-major, region-minor.
+    Returns (pix_blocks [n_win*N_REGIONS], ctx_rows
+    (n_win*N_REGIONS, C))."""
+    wins = ctx.train_windows()
+    rng = np.random.default_rng(seed)
+    F = int(cnn.cnn.out_dim)
+    xi_col, reg_col = F + GP_EXTRA, F + GP_EXTRA + 1
+    ctx0 = F + GP_EXTRA + 2
+    pix_blocks, ctx_rows = [], []
+    for row_idx, ri, frames in wins:
+        fi = int(frames[len(frames) // 2])
+        b = _full_frame_batch(runs[ri], ri, fi)
+        z, _, _ = gp_inputs_and_residual(cnn, b, device, ctx)
+        z = z.detach().cpu()
+        if z.shape[1] != ctx0 + ctx.n_ctx:
+            raise SystemExit(f'region blocks: z width {z.shape[1]} != '
+                             f'{ctx0} + {ctx.n_ctx}')
+        for k in range(ctx.n_regions):
+            zk = z[z[:, reg_col] == float(k)]
+            if zk.shape[0] == 0:
+                raise SystemExit(
+                    f'window {row_idx} (run {ri}, frame {fi}): region {k} '
+                    f'has no valid pixels -- its inducing cell cannot be '
+                    f'built')
+            # cross-check (L008): the per-pixel selected row inside z must
+            # equal the provider's table row for (window row_idx, region k)
+            if not torch.allclose(zk[0, ctx0:].float(),
+                                  ctx.rows[row_idx, k], atol=1e-5):
+                raise SystemExit(
+                    f'window {row_idx} region {k}: ctx row via per-pixel '
+                    f'selection != row via (window, region) table index '
+                    f'-- join map broken')
+            take = min(zk.shape[0], int(px_per_cell))
+            sel = torch.from_numpy(rng.choice(zk.shape[0], size=take,
+                                              replace=False))
+            pix_blocks.append(zk[sel][:, [F, F + 3, xi_col]])
+            ctx_rows.append(ctx.rows[row_idx, k].numpy())
+    return pix_blocks, np.stack(ctx_rows)
+
+
+@torch.no_grad()
+def fit_region_noise_table(cnn, runs, ctx, conf, device, n_bins,
+                           min_px=100):
+    """CHANGE 2 fit: sigma_n^2(r, b) = Var of the residual
+    r = y/sigma_loc - y_hat_CNN over the TRAINING pixels of bin B_{r,b}
+    (region r, xi-bin b; uniform edges on [0, 1] -- the sigma_loc binning).
+
+    POPULATION (L001): every valid pixel of EVERY training-split frame
+    (ctx.train_windows() covers the train split exactly); residuals from
+    gp_inputs_and_residual, the training pipeline's own residual path
+    (L004 -- same frozen CNN, same sigma_loc). Fitted ONCE, OUTSIDE the
+    ELBO, before any GP training. Empty/thin bins (n < min_px) are filled
+    from the nearest populated bin of the SAME region (recorded); a fully
+    empty region is a hard error. f64 accumulation."""
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    R = int(getattr(ctx, 'n_regions', N_REGIONS))
+    s1 = np.zeros((R, n_bins), np.float64)
+    s2 = np.zeros((R, n_bins), np.float64)
+    cnt = np.zeros((R, n_bins), np.int64)
+    n_frames = 0
+    for row_idx, ri, frames in ctx.train_windows():
+        r = runs[ri]
+        for fi in frames:
+            b = _full_frame_batch(r, ri, fi)
+            if 'reg' not in b or 'sigc' not in b:
+                raise SystemExit(f'{r.name}: no reg/sigc planes -- the '
+                                 f'noise table needs the sigma_loc region '
+                                 f'partition')
+            # ctx-free call: the residual path is IDENTICAL with or
+            # without the context block (L004); skipping the join makes
+            # the fit pass cheap
+            _, res, _ = gp_inputs_and_residual(cnn, b, device, None)
+            m = b['mask']
+            reg_m = b['reg'][m].numpy()
+            bi = np.clip(np.searchsorted(edges, b['sigc'][m].numpy(),
+                                         side='right') - 1, 0, n_bins - 1)
+            flat = reg_m * n_bins + bi
+            rv = res.double().cpu().numpy()
+            cnt += np.bincount(flat, minlength=R * n_bins) \
+                .reshape(R, n_bins)
+            s1 += np.bincount(flat, weights=rv,
+                              minlength=R * n_bins).reshape(R, n_bins)
+            s2 += np.bincount(flat, weights=rv * rv,
+                              minlength=R * n_bins).reshape(R, n_bins)
+            n_frames += 1
+    var = np.full((R, n_bins), np.nan)
+    ok = cnt >= int(min_px)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        mu = s1 / np.maximum(cnt, 1)
+        var = np.where(ok, s2 / np.maximum(cnt, 1) - mu * mu, np.nan)
+    var = np.where(var <= 0, np.nan, var)
+    filled = []
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    for k in range(R):
+        good = np.flatnonzero(np.isfinite(var[k]))
+        if good.size == 0:
+            raise SystemExit(f'noise table: region {k} has NO populated '
+                             f'bin (min_px={min_px}) -- table not fittable')
+        for j in np.flatnonzero(~np.isfinite(var[k])):
+            src = good[np.argmin(np.abs(centers[good] - centers[j]))]
+            var[k, j] = var[k, src]
+            filled.append({'region': int(k), 'bin': int(j),
+                           'filled_from_bin': int(src),
+                           'n_px': int(cnt[k, j])})
+    dc = conf['data']
+    meta = {'fit_window': {
+                't_train_lo': _f(dc.get('t_train_lo')),
+                't_train_hi': _f(dc.get('t_train_hi')),
+                'per_run_windows': dc.get('per_run_windows'),
+                'n_frames': int(n_frames),
+                'members': [r.name for r in runs],
+                'note': 'shared by all (region, bin) cells -- the table '
+                        'is fitted on ONE training time-window'},
+            'population': ('all valid pixels of every TRAINING-split '
+                           'frame; residual y/sigma_loc - y_hat_CNN from '
+                           'the frozen CNN via gp_inputs_and_residual '
+                           '(the training residual path, L004)'),
+            'min_px': int(min_px),
+            'filled_bins': filled,
+            'estimator': 'population Var per (region, xi-bin), f64'}
+    return RegionNoiseTable(var, cnt, edges, meta)
+
+
+@torch.no_grad()
+def sigma_calibration_table(gp, lik, cnn, ds, device, bc, chunk, ctx, rep,
+                            ntab):
+    """CALIBRATION VERIFICATION (the L006 check as verification, not
+    rescue): mean(z^2) per (region, xi-bin) on the HELD-OUT val split,
+    z = (r - mu) / sqrt(v_GP + sigma_n^2(phi)). If the frozen noise table
+    is right these are ~1 PER BIN, not just globally. Bin assignment = the
+    table's own FIT binning (edges), aggregation stated in the output."""
+    R, nb = ntab.n_regions, ntab.n_bins
+    sz2 = np.zeros((R, nb), np.float64)
+    cnt = np.zeros((R, nb), np.int64)
+    gp.eval()
+    for b in batches(ds, bc):
+        z, r, _ = gp_inputs_and_residual(cnn, b, device, ctx, rep)
+        if r.numel() == 0:
+            continue
+        sn2 = ntab.noise_for_batch(b).to(device)
+        m = b['mask']
+        reg_m = b['reg'][m].numpy()
+        bi = ntab.bin_index(b['sigc'][m]).numpy()
+        z2 = torch.empty(z.shape[0], dtype=torch.float64, device=device)
+        for i0 in range(0, z.shape[0], chunk):
+            post = gp(z[i0:i0 + chunk])
+            var = post.variance.double() + sn2[i0:i0 + chunk]
+            z2[i0:i0 + chunk] = (r[i0:i0 + chunk].double()
+                                 - post.mean.double()) ** 2 / var
+        z2 = z2.cpu().numpy()
+        flat = reg_m * nb + bi
+        sz2 += np.bincount(flat, weights=z2,
+                           minlength=R * nb).reshape(R, nb)
+        cnt += np.bincount(flat, minlength=R * nb).reshape(R, nb)
+    mean_z2 = np.where(cnt > 0, sz2 / np.maximum(cnt, 1), np.nan)
+    finite = mean_z2[np.isfinite(mean_z2)]
+    return {'mean_z2': [[(float(v) if np.isfinite(v) else None)
+                         for v in row] for row in mean_z2],
+            'n_px': [[int(v) for v in row] for row in cnt],
+            'global_mean_z2': (float(sz2.sum() / max(cnt.sum(), 1))),
+            'worst_bin_dev': (float(np.max(np.abs(finite - 1.0)))
+                              if finite.size else None),
+            'population': ('held-out ID val split, m_train mask; '
+                           'z^2 = (r - mu)^2 / (v_GP + sigma_n^2(phi)); '
+                           'per-(region, xi-bin) MEAN, bins by the noise '
+                           'table\'s own fit edges; target ~1 per bin')}
+
+
 def load_gp_from_ckpt(ck, device):
     """Rebuild the GP head a train_gp_residual checkpoint recorded --
     production ResidualSVGP, HybridResidualSVGP or ReplacedInputSVGP --
@@ -772,13 +1201,19 @@ def load_gp_from_ckpt(ck, device):
     production checkpoint, else the dict a ContextProvider.for_member
     needs. Replaced checkpoints additionally need the input projector:
     rep = replaced_projector(ctx_meta, cnn.cnn.out_dim), passed to every
-    gp_inputs_and_residual call."""
+    gp_inputs_and_residual call. Region checkpoints additionally carry the
+    frozen heteroscedastic table: ntab = region_noise_table(ck); their
+    likelihood is a FixedNoiseGaussianLikelihood whose per-point noise the
+    consumer MUST supply (apply_likelihood)."""
     M = int(ck['n_inducing'])
     gp_dim = int(ck['gp']['variational_strategy.inducing_points'].shape[-1])
     ctx_meta = ck.get('ctx')
-    if ctx_meta is not None and ctx_meta.get('input_space') == 'replaced':
-        gp = ReplacedInputSVGP(torch.zeros(M, gp_dim),
-                               n_ctx=int(ctx_meta['n_ctx']))
+    space = None if ctx_meta is None else ctx_meta.get('input_space')
+    if space in ('replaced', 'region'):
+        gp = ReplacedInputSVGP(
+            torch.zeros(M, gp_dim), n_ctx=int(ctx_meta['n_ctx']),
+            pix_names=tuple(str(s) for s in
+                            ctx_meta.get('pix_names', REP_PIX_NAMES)))
     elif ctx_meta is not None:
         gp = HybridResidualSVGP(torch.zeros(M, gp_dim),
                                 n_ctx=int(ctx_meta['n_ctx']))
@@ -786,7 +1221,19 @@ def load_gp_from_ckpt(ck, device):
         gp = ResidualSVGP(torch.zeros(M, gp_dim))
     gp = gp.to(device)
     gp.load_state_dict(ck['gp'])
-    lik = gpytorch.likelihoods.GaussianLikelihood().to(device)
+    if space in ('replaced', 'region'):
+        # requires_grad flags are NOT state_dict content: re-apply the
+        # frozen-metric contract so a consumer that (wrongly) optimizes a
+        # loaded GP cannot silently move the kernel
+        gp.covar_module.base_kernel.raw_lengthscale.requires_grad_(False)
+        gp.covar_module.raw_outputscale.requires_grad_(False)
+    if ck.get('noise_table') is not None:
+        # heteroscedastic region checkpoint: per-point noise supplied at
+        # every call (the placeholder buffer is never used for inference)
+        lik = gpytorch.likelihoods.FixedNoiseGaussianLikelihood(
+            noise=torch.ones(1), learn_additional_noise=False).to(device)
+    else:
+        lik = gpytorch.likelihoods.GaussianLikelihood().to(device)
     lik.load_state_dict(ck['lik'])
     gp.eval()
     lik.eval()
@@ -816,10 +1263,15 @@ def gp_inputs_and_residual(cnn, b, device, ctx=None, rep=None):
     standardized context row (constant across the window's pixels by design;
     join is by (run, frame) key and hard-fails on a miss). ctx=None is the
     production path, bit-identical to before the hybrid existed.
-    rep = ReplacedProjector (replaced path, requires ctx): projects the
-    full hybrid z down to [pred_std, sdf/D | whitened ctx] AFTER masking --
-    so the pixel quantities and the residual r come from the identical code
-    path in every mode (L004); only the returned z differs."""
+    ctx = RegionContextProvider (region path): appends [xi (sigc), reg id,
+    own-region context row] -- lookup returns the window's (N_REGIONS, C)
+    row table and each pixel selects ITS OWN region's row by the dataset's
+    reg plane, the sigma_loc table read (sig_rms[reg, .], L004); never a
+    concatenation of all three rows.
+    rep = ReplacedProjector / RegionProjector (requires ctx): projects the
+    full z down to [pixel axes | whitened ctx] AFTER masking -- so the
+    pixel quantities and the residual r come from the identical code path
+    in every mode (L004); only the returned z differs."""
     x, y = b['x'].to(device), b['y'].to(device)
     mask, zeta = b['mask'].to(device), b['zeta'].to(device)
     zd = b['zeta_dot'].to(device) if cnn.use_zeta_dot else None
@@ -844,11 +1296,33 @@ def gp_inputs_and_residual(cnn, b, device, ctx=None, rep=None):
             raise SystemExit('hybrid-ctx GP: batch carries no (run, frame) '
                              'identity, the window-context join cannot be '
                              'performed -- refusing a ctx-free forward')
-        c = ctx.lookup(b['run'], b['frame']).to(device)          # (B, C)
+        c = ctx.lookup(b['run'], b['frame']).to(device)
         if c.shape[0] != B:
             raise SystemExit(f'ctx join returned {c.shape[0]} rows for a '
                              f'batch of {B}')
-        blocks.append(c.view(B, 1, 1, -1).expand(B, H, W, c.shape[-1]))
+        if getattr(ctx, 'region_resolved', False):
+            # REGION-RESOLVED block: c is (B, N_REGIONS, C); each pixel
+            # reads ITS OWN region's row via the dataset's reg plane --
+            # the sigma_loc table read (sig_rms[reg, .]) applied to the
+            # context table (L004). xi (sigc) and the reg id ride as
+            # per-pixel columns for the projector / frozen noise table.
+            if 'reg' not in b or 'sigc' not in b:
+                raise SystemExit('region-resolved GP: batch carries no '
+                                 'reg/sigc planes -- the CNN conf must '
+                                 'carry the sigma_loc region partition')
+            if c.dim() != 3 or c.shape[1] != ctx.n_regions:
+                raise SystemExit(f'region ctx lookup returned '
+                                 f'{tuple(c.shape)}, expected '
+                                 f'(B, {ctx.n_regions}, C)')
+            rgc = rg if rg is not None else b['reg'].to(device)
+            scc = sc if sc is not None else b['sigc'].to(device)
+            cpx = c[torch.arange(B, device=device)[:, None, None],
+                    rgc.long()]                          # (B, H, W, C)
+            blocks.append(scc.to(x.dtype).unsqueeze(-1))         # xi
+            blocks.append(rgc.to(x.dtype).unsqueeze(-1))         # reg id
+            blocks.append(cpx.to(x.dtype))
+        else:
+            blocks.append(c.view(B, 1, 1, -1).expand(B, H, W, c.shape[-1]))
     z = torch.cat(blocks, dim=-1)
     r = y / cnn.sigma_loc(x, rg, sc) - pred_std
     zm = z[mask]
@@ -914,22 +1388,33 @@ def pooled_inputs_and_residual(cnns, b, device, ctx=None, rep=None):
 
 
 @torch.no_grad()
-def evaluate(gp, lik, cnn, ds, device, bc, chunk, ctx=None, rep=None):
+def evaluate(gp, lik, cnn, ds, device, bc, chunk, ctx=None, rep=None,
+             ntab=None):
+    """ntab (region GP): the FROZEN heteroscedastic table -- predictive
+    variance = v_GP + sigma_n^2(phi_i) per point; z-scores per point."""
     gp.eval(); lik.eval()
     nll_s, n = 0.0, 0
     sse_std = 0.0
     cov68 = cov95 = 0
     sig_s = 0.0
     vgp_s = 0.0
+    sn2_s = 0.0
     for b in batches(ds, bc):
         z, r, _ = gp_inputs_and_residual(cnn, b, device, ctx, rep)
         if r.numel() == 0:
             continue
+        sn2_all = (ntab.noise_for_batch(b).to(device)
+                   if ntab is not None else None)
         for i0 in range(0, z.shape[0], chunk):
             zz, rr = z[i0:i0 + chunk], r[i0:i0 + chunk]
             post = gp(zz)
-            pred = lik(post)
-            mu, var = pred.mean, pred.variance
+            if ntab is None:
+                pred = lik(post)
+                mu, var = pred.mean, pred.variance
+            else:
+                sn2c = sn2_all[i0:i0 + chunk].to(post.mean.dtype)
+                mu, var = post.mean, post.variance + sn2c
+                sn2_s += float(sn2c.sum())
             # v_GP alone (likelihood NOT applied) -- the epistemic part, so the
             # noise share is visible per epoch instead of only post hoc.
             vgp_s += float(post.variance.sum())
@@ -945,6 +1430,8 @@ def evaluate(gp, lik, cnn, ds, device, bc, chunk, ctx=None, rep=None):
            'cov68': cov68 / max(n, 1), 'cov95': cov95 / max(n, 1),
            'mean_sigma_std': sig_s / max(n, 1), 'n': n,
            'mean_vgp': vgp_s / max(n, 1)}
+    if ntab is not None:
+        out['mean_sn2'] = sn2_s / max(n, 1)
     # noise share of the PREDICTIVE VARIANCE at the mean v_GP -- the Stage 1
     # acceptance quantity (UQ_PLAN_OOD_2026-08-10 §3: below ~50%). Filled by
     # the caller, which owns the likelihood.
@@ -1041,20 +1528,31 @@ def main():
                          'production fit.')
     # ---- input space selection -------------------------------------------- #
     ap.add_argument('--gp-input', default='auto',
-                    choices=['auto', 'production', 'hybrid', 'replaced'],
+                    choices=['auto', 'production', 'hybrid', 'replaced',
+                             'region'],
                     help='"replaced" (Sanaa 2026-08-17) = the GP input IS '
                          '[y_hat_CNN, sdf/D | 14 gate flow summaries]; the '
                          '32 encoder features and zeta/zeta_dot are DROPPED '
-                         '(see module docstring). Needs --ctx-window-frames '
+                         '(see module docstring). "region" (approved '
+                         'next-gen, 2026-08-17) SUPERSEDES it: window '
+                         'summaries per sigma_loc REGION (each pixel reads '
+                         'its own region\'s row), xi joins the pixel group, '
+                         'and the noise is a FROZEN heteroscedastic '
+                         '(region, xi-bin) table. Needs --ctx-window-frames '
                          '> 0. "auto" keeps the pre-existing semantics: '
                          'hybrid iff --ctx-window-frames > 0.')
     ap.add_argument('--pix-lengthscale-sd', default='auto',
-                    help='(replaced only) FROZEN lengthscale of the '
-                         'per-pixel group [pred_std, sdf/D], in TRAIN-pixel '
-                         'standard deviations. "auto" = set from the ID '
-                         'val-pixel -> train-pixel NN distance (median / '
-                         'sqrt(2 ln 2), floor 1.0 = one train-sigma). '
-                         'ID data only; never fitted.')
+                    help='(replaced/region only) FROZEN lengthscale of the '
+                         'per-pixel group [pred_std, sdf/D(, xi)], in '
+                         'TRAIN-pixel standard deviations. "auto" = set '
+                         'from the ID val-pixel -> train-pixel NN distance '
+                         '(median / sqrt(2 ln 2), floor 1.0 = one '
+                         'train-sigma). ID data only; never fitted.')
+    ap.add_argument('--noise-table-min-px', type=int, default=100,
+                    help='(region only) minimum training pixels for a '
+                         '(region, xi-bin) noise cell; thinner cells are '
+                         'filled from the nearest populated bin of the '
+                         'same region (recorded in the checkpoint).')
     # ---- HYBRID context block (Sanaa mandate 2026-08-16) ------------------ #
     ap.add_argument('--ctx-window-frames', type=int, default=0,
                     help='> 0 enables the HYBRID GP: appends the OOD gate\'s '
@@ -1103,18 +1601,26 @@ def main():
     mode = args.gp_input
     if mode == 'auto':
         mode = 'hybrid' if args.ctx_window_frames > 0 else 'production'
-    if mode in ('hybrid', 'replaced') and args.ctx_window_frames <= 0:
+    if mode in ('hybrid', 'replaced', 'region') \
+            and args.ctx_window_frames <= 0:
         raise SystemExit(f'--gp-input {mode} needs --ctx-window-frames > 0 '
                          f'(the gate\'s own window length, 4)')
     if mode == 'production' and args.ctx_window_frames > 0:
         raise SystemExit('--gp-input production contradicts '
                          '--ctx-window-frames > 0')
-    if mode == 'replaced' and args.pool_cnn_ckpts:
-        raise SystemExit('--gp-input replaced with --pool-cnn-ckpts changes '
-                         'two factors at once; run them separately')
-    if str(args.n_inducing).strip().lower() == 'auto' and mode != 'replaced':
+    if mode in ('replaced', 'region') and args.pool_cnn_ckpts:
+        raise SystemExit(f'--gp-input {mode} with --pool-cnn-ckpts changes '
+                         f'two factors at once; run them separately')
+    if mode == 'region' and (args.noise_fix is not None
+                             or args.noise_fix_frac is not None):
+        raise SystemExit('--gp-input region: the FROZEN heteroscedastic '
+                         'table IS the noise contract; --noise-fix* is '
+                         'contradictory')
+    if str(args.n_inducing).strip().lower() == 'auto' \
+            and mode not in ('replaced', 'region'):
         raise SystemExit('--n-inducing auto is defined only for '
-                         '--gp-input replaced (2 per train window)')
+                         '--gp-input replaced/region (2 per stratification '
+                         'cell)')
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -1190,9 +1696,12 @@ def main():
             raise SystemExit('--ctx-window-frames with --pool-cnn-ckpts '
                              'changes two factors at once (targets AND '
                              'inputs); run them separately')
-        ctx = ContextProvider.for_training(runs, conf, args.ctx_window_frames)
+        Provider = (RegionContextProvider if mode == 'region'
+                    else ContextProvider)
+        ctx = Provider.for_training(runs, conf, args.ctx_window_frames)
         cd = ctx.describe()
-        print(f"[gp-res] HYBRID ctx block: {cd['n_ctx']} axes "
+        print(f"[gp-res] {'REGION-RESOLVED' if mode == 'region' else 'HYBRID'}"
+              f" ctx block: {cd['n_ctx']} axes "
               f"{cd['names_kept']}"
               + (f"; DROPPED zero-variance {cd['names_dropped']}"
                  if cd['names_dropped'] else '')
@@ -1211,20 +1720,29 @@ def main():
     outdir.mkdir(parents=True, exist_ok=True)
     info = describe(runs, conf, args.seed)
     F_dim = int(cnn.cnn.out_dim)
-    full_dim = F_dim + GP_EXTRA + (ctx.n_ctx if ctx is not None else 0)
-    # gp_dim for the REPLACED space is fixed after the whitener is fitted
-    # (2 + retained rank); until then full_dim is the layout every
-    # gp_inputs_and_residual call without rep produces.
+    full_dim = (F_dim + GP_EXTRA
+                + (ctx.n_ctx if ctx is not None else 0)
+                + getattr(ctx, 'extra_pixel_cols', 0))   # region: xi, reg
+    # gp_dim for the REPLACED/REGION space is fixed after the whitener is
+    # fitted (n_pix + retained rank); until then full_dim is the layout
+    # every gp_inputs_and_residual call without rep produces.
     gp_dim = full_dim
     # ---- resolve the inducing count --------------------------------------- #
     n_win_tr = len(ctx.train_windows()) if ctx is not None else 0
+    # region GP: the stratification unit is the (window, REGION) cell --
+    # per-window-only stratification would leave 2 of 3 region rows absent
+    # from the inducing set (the cape coverage failure mode)
+    n_cells_tr = n_win_tr * (ctx.n_regions if mode == 'region' else 1) \
+        if ctx is not None else 0
     if str(args.n_inducing).strip().lower() == 'auto':
-        M = 2 * n_win_tr
-        print(f"[gp-res] --n-inducing auto -> {M} (2 per train window x "
-              f"{n_win_tr}; the ctx block has exactly {n_win_tr} distinct "
-              f"rows, so extra points only add diversity along the two "
-              f"per-pixel axes; 2/window is the minimum that carries a "
-              f"within-window gradient in (pred_std, sdf))", flush=True)
+        M = 2 * n_cells_tr
+        unit = ('(train window, region) cell' if mode == 'region'
+                else 'train window')
+        print(f"[gp-res] --n-inducing auto -> {M} (2 per {unit} x "
+              f"{n_cells_tr}; the ctx block has exactly {n_cells_tr} "
+              f"distinct rows, so extra points only add diversity along "
+              f"the per-pixel axes; 2/cell is the minimum that carries a "
+              f"within-cell gradient in the pixel group)", flush=True)
     else:
         M = int(args.n_inducing)
     info.update({'cnn_ckpt': str(args.cnn_ckpt),
@@ -1235,6 +1753,7 @@ def main():
                  'holdout_run': args.holdout_run,
                  'pooled_cnn_ckpts': pool_info,
                  'gp_kind': {'replaced': 'replaced_ctx',
+                             'region': 'region_ctx',
                              'hybrid': 'hybrid_ctx',
                              'production': 'production'}[mode],
                  'gp_input_mode': mode,
@@ -1263,11 +1782,12 @@ def main():
     pts = torch.cat(feats)[:args.kmeans_pixels].to(torch.float32)
     rs = torch.cat(resids)
     r_mean, r_var = float(rs.mean()), float(rs.var())
-    if pts.shape[0] < M and mode != 'replaced':
+    if pts.shape[0] < M and mode not in ('replaced', 'region'):
         raise ValueError(f"only {pts.shape[0]} pixels for k-means")
     if int(pts.shape[-1]) != full_dim:
         raise SystemExit(f'GP input dim {pts.shape[-1]} != expected '
                          f'{full_dim} (F={F_dim} + {GP_EXTRA} + '
+                         f'extra {getattr(ctx, "extra_pixel_cols", 0)} + '
                          f'ctx {ctx.n_ctx if ctx is not None else 0})')
 
     def _resolve_group_ls(spec, d_nn, label, unit, n_tr):
@@ -1285,28 +1805,42 @@ def main():
     rep = None
     pix_scaler = None
     whitener = None
-    if mode == 'replaced':
-        # ---- REPLACED input space (Sanaa 2026-08-17) -------------------- #
+    ntab = None
+    if mode in ('replaced', 'region'):
+        # ---- REPLACED / REGION-RESOLVED input space (Sanaa 2026-08-17) -- #
         _assert_id_only(ctx, conf)
-        # one stratified pass: every train window's middle frame, sampled
-        # masked pixels -- the pix-scaler population AND the inducing pool
-        blocks_raw, ctx_rows_std = stratified_window_blocks(
-            cnn, runs, ctx, max(8, args.kmeans_pixels // max(n_win_tr, 1)),
-            args.device, args.seed)
-        raw_pix = torch.cat([blk[:, [F_dim, F_dim + 3]]
-                             for blk in blocks_raw]).double().numpy()
-        pix_scaler = fit_pix_scaler(raw_pix)
-        # whitener: ID TRAIN window rows only (hard ID-only constraint)
-        whitener = fit_ctx_whitener(
-            ctx.rows_for_split('train').double().numpy())
-        rep = ReplacedProjector(F_dim, ctx.n_ctx,
-                                pix_scaler['mu'], pix_scaler['sd'],
-                                whitener['mean'], whitener['W'])
+        pix_names = REGION_PIX_NAMES if mode == 'region' else REP_PIX_NAMES
+        # one stratified pass over the stratification cells: pix-scaler
+        # population AND the inducing pool
+        if mode == 'region':
+            blocks_raw, ctx_rows_std = stratified_window_region_blocks(
+                cnn, runs, ctx,
+                max(8, args.kmeans_pixels // max(n_cells_tr, 1)),
+                args.device, args.seed)
+            raw_pix = torch.cat(blocks_raw).double().numpy()
+        else:
+            blocks_full, ctx_rows_std = stratified_window_blocks(
+                cnn, runs, ctx,
+                max(8, args.kmeans_pixels // max(n_win_tr, 1)),
+                args.device, args.seed)
+            blocks_raw = [blk[:, [F_dim, F_dim + 3]] for blk in blocks_full]
+            raw_pix = torch.cat(blocks_raw).double().numpy()
+        pix_scaler = fit_pix_scaler(raw_pix, names=pix_names)
+        # whitener: ID TRAIN rows only (hard ID-only constraint); region =
+        # the FLATTENED (window, region) row population pixels read
+        wh_rows = (ctx.rows_flat_for_split('train') if mode == 'region'
+                   else ctx.rows_for_split('train'))
+        whitener = fit_ctx_whitener(wh_rows.double().numpy())
+        Projector = RegionProjector if mode == 'region' else ReplacedProjector
+        rep = Projector(F_dim, ctx.n_ctx,
+                        pix_scaler['mu'], pix_scaler['sd'],
+                        whitener['mean'], whitener['W'])
         gp_dim = rep.n_dim
         info['gp_dim'] = gp_dim
-        print(f"[gp-res] REPLACED input space: {gp_dim} dims = "
-              f"{list(REP_PIX_NAMES)} + whitened window block "
-              f"(rank {rep.n_ctx} of {ctx.n_ctx} std axes; "
+        print(f"[gp-res] {mode.upper()} input space: {gp_dim} dims = "
+              f"{list(pix_names)} + whitened "
+              f"{'(window, region)' if mode == 'region' else 'window'} "
+              f"block (rank {rep.n_ctx} of {ctx.n_ctx} std axes; "
               f"cond kept {whitener['cond_kept']:.3e}, eff rank "
               f"{whitener['eff_rank']:.2f}, dropped "
               f"{whitener['n_dropped']} eigen-direction(s) below "
@@ -1317,22 +1851,26 @@ def main():
                   f"eigen-direction(s) TRUNCATED from the window block "
                   f"(cond full {whitener['cond_full']:.3e}) -- distance "
                   f"along them is not measurable in ID units", flush=True)
-        # inducing centers: standardized pixel pair + WHITENED exact rows
-        std_blocks = [rep.standardize_pix(blk[:, [F_dim, F_dim + 3]]
-                                          .double()).float()
+        # inducing centers: standardized pixel block + WHITENED exact rows,
+        # one stratum per cell (window; or (window, region) for the region
+        # GP -- see stratified_window_region_blocks for the justification)
+        std_blocks = [rep.standardize_pix(blk.double()).float()
                       for blk in blocks_raw]
         ctx_rows_w = rep.whiten_ctx(
             torch.from_numpy(ctx_rows_std).double()).numpy()
         centers = assemble_stratified_centers(std_blocks, ctx_rows_w, M,
                                               args.seed)
         if int(centers.shape[-1]) != gp_dim:
-            raise SystemExit(f'replaced centers dim {centers.shape[-1]} '
+            raise SystemExit(f'{mode} centers dim {centers.shape[-1]} '
                              f'!= {gp_dim}')
         # ---- FROZEN group lengthscales, ID data only -------------------- #
+        ctx_unit = ('(window, region) rows' if mode == 'region'
+                    else 'windows')
         d_nn_ctx = ctx_val_nn_dist(ctx, whiten=rep.whiten_ctx).numpy()
         ls_ctx, qd_ctx = _resolve_group_ls(
             args.ctx_lengthscale_sd, d_nn_ctx,
-            'ctx (ID-val -> ID-train windows)', 'WHITENED units', n_win_tr)
+            f'ctx (ID-val -> ID-train {ctx_unit})', 'WHITENED units',
+            n_cells_tr)
         if ls_ctx > CTX_LS_CEILING:
             print(f"[gp-res] WARNING: resolved ctx lengthscale "
                   f"{ls_ctx:.3f} exceeds the decay-gate ceiling "
@@ -1351,7 +1889,7 @@ def main():
             sel = torch.from_numpy(rng_p.choice(zv.shape[0], size=take,
                                                 replace=False))
             vp.append(rep.standardize_pix(
-                zv[sel][:, [F_dim, F_dim + 3]].double()).cpu())
+                zv[sel][:, rep.pix_cols].double()).cpu())
             hv += take
             if hv >= 20000:
                 break
@@ -1365,8 +1903,8 @@ def main():
             args.pix_lengthscale_sd, d_nn_pix,
             'pix (ID-val px -> ID-train px, standardized)',
             'train-sigma', int(tr_pix.shape[0]))
-        gp = ReplacedInputSVGP(centers.to(args.device),
-                               n_ctx=rep.n_ctx).to(args.device)
+        gp = ReplacedInputSVGP(centers.to(args.device), n_ctx=rep.n_ctx,
+                               pix_names=pix_names).to(args.device)
         ctx_frozen = {'lengthscale_sd': float(ls_ctx),
                       'lengthscale_pix': float(ls_pix),
                       'outputscale': max(float(args.ctx_outputscale_frac)
@@ -1378,18 +1916,18 @@ def main():
             'p25': float(qd_ctx[0]), 'med': float(qd_ctx[1]),
             'p75': float(qd_ctx[2]), 'p95': float(qd_ctx[3]),
             'n_val_windows': int(len(d_nn_ctx)),
-            'n_train_windows': int(n_win_tr),
-            'population': 'WHITENED ctx rows (ID-train covariance), val '
-                          'windows vs nearest train window'}
+            'n_train_windows': int(n_cells_tr),
+            'population': f'WHITENED ctx rows (ID-train covariance), val '
+                          f'{ctx_unit} vs nearest train row'}
         info['pix_val_nn_dist_sigma'] = {
             'p25': float(qd_pix[0]), 'med': float(qd_pix[1]),
             'p75': float(qd_pix[2]), 'p95': float(qd_pix[3]),
             'n_val_px': int(val_pix.shape[0]),
             'n_train_px': int(tr_pix.shape[0]),
-            'population': 'standardized [pred_std, sdf/D], ID-val pixels '
-                          'vs nearest sampled ID-train pixel'}
-        info['replaced'] = {
-            'axes': list(REP_PIX_NAMES)
+            'population': f'standardized {list(pix_names)}, ID-val pixels '
+                          f'vs nearest sampled ID-train pixel'}
+        info[mode] = {
+            'axes': list(pix_names)
             + [f'w{j}' for j in range(rep.n_ctx)],
             'pix_scaler': {'mu': [float(v) for v in pix_scaler['mu']],
                            'sd': [float(v) for v in pix_scaler['sd']],
@@ -1406,17 +1944,42 @@ def main():
                 'population': whitener['population']},
             'id_only_resolution': 'both group lengthscales resolved from '
                                   'ID members only (_assert_id_only)',
-            'n_inducing_rationale': '2 per train window (auto) -- see '
-                                    '--n-inducing help'}
-        print(f"[gp-res] replaced kernel FROZEN: ls_ctx "
+            'n_inducing_rationale': (
+                '2 per (train window, region) cell (auto) -- coverage must '
+                'span the row population pixels read' if mode == 'region'
+                else '2 per train window (auto) -- see --n-inducing help')}
+        print(f"[gp-res] {mode} kernel FROZEN: ls_ctx "
               f"{ctx_frozen['lengthscale_sd']:.4f} (whitened; spec "
               f"{args.ctx_lengthscale_sd!r}), ls_pix "
               f"{ctx_frozen['lengthscale_pix']:.4f} (train-sigma; spec "
               f"{args.pix_lengthscale_sd!r}), outputscale "
               f"{ctx_frozen['outputscale']:.4e} "
               f"(= {args.ctx_outputscale_frac:g} x Var(r) {r_var:.4e}); "
-              f"inducing = window-stratified ({n_win_tr} train windows, "
+              f"inducing = cell-stratified ({n_cells_tr} cells, "
               f"exact whitened ctx rows, M={M})", flush=True)
+        if mode == 'region':
+            # ---- CHANGE 2: fit + freeze the heteroscedastic table ------- #
+            nb = int((conf.get('model', {}) or {}).get('sigma_loc_bins', 24))
+            print(f"[gp-res] fitting the FROZEN noise table "
+                  f"sigma_n^2(region, xi-bin) ({ctx.n_regions} x {nb}) on "
+                  f"the FULL training split ...", flush=True)
+            ntab = fit_region_noise_table(cnn, runs, ctx, conf, args.device,
+                                          nb, min_px=args.noise_table_min_px)
+            st = ntab.stats()
+            info['noise_table'] = {
+                'shape': [ctx.n_regions, nb], 'min': st['min'],
+                'max': st['max'], 'ratio_max_min': st['ratio_max_min'],
+                'n_filled_bins': len(ntab.meta['filled_bins']),
+                'fit_window': ntab.meta['fit_window'],
+                'population': ntab.meta['population'],
+                'weight_note': st['weight_note']}
+            print(f"[gp-res] noise table FROZEN: min {st['min']:.4e} max "
+                  f"{st['max']:.4e} ratio {st['ratio_max_min']:.1f} "
+                  f"(= the 1/sigma_n^2 downweighting the heavy-tail bins "
+                  f"receive in the ELBO data term); "
+                  f"{len(ntab.meta['filled_bins'])} thin bin(s) filled from "
+                  f"neighbours; fit on {ntab.meta['fit_window']['n_frames']} "
+                  f"train frames", flush=True)
     elif ctx is not None:
         # ---- window-stratified inducing init (cape postmortem 2026-08-17):
         # every train window contributes its EXACT ctx row; the plain
@@ -1471,17 +2034,32 @@ def main():
     else:
         centers = _kmeans(pts, M, iters=50, seed=args.seed)
         gp = ResidualSVGP(centers.to(args.device)).to(args.device)
-    lik = gpytorch.likelihoods.GaussianLikelihood().to(args.device)
+    if mode == 'region':
+        # heteroscedastic FROZEN table: per-point noise supplied at every
+        # likelihood call; the constructor tensor is an inert placeholder
+        # (never used -- apply_likelihood refuses a call without noise).
+        # learn_additional_noise=False => the likelihood has ZERO trainable
+        # parameters: the ELBO cannot touch the noise, by construction.
+        lik = gpytorch.likelihoods.FixedNoiseGaussianLikelihood(
+            noise=torch.ones(1), learn_additional_noise=False
+        ).to(args.device)
+        if len(list(lik.parameters())) != 0:
+            raise SystemExit('region likelihood has trainable parameters '
+                             '-- the noise-buyout channel is open')
+    else:
+        lik = gpytorch.likelihoods.GaussianLikelihood().to(args.device)
     nf = args.init_noise_frac
     gp.mean_module.constant.data.fill_(r_mean)
-    if mode != 'replaced':
-        # replaced mode: the outputscale is part of the FROZEN metric and
-        # was already set by freeze_replaced_kernel -- never overwrite it
+    if mode not in ('replaced', 'region'):
+        # replaced/region mode: the outputscale is part of the FROZEN
+        # metric and was already set by freeze_replaced_kernel -- never
+        # overwrite it
         pixel_kernel(gp).outputscale = (1.0 - nf) * r_var
     # G4 LOW-MEDIUM 2026-07-22: GaussianLikelihood noise_constraint floor is
     # 1e-4; a very low CNN plateau (r_var <= 1e-3 at nf=0.1) would NaN the
     # raw_noise inverse-transform and burn the submission. Floor it.
-    lik.noise = max(nf * r_var, 2.0e-4)
+    if mode != 'region':
+        lik.noise = max(nf * r_var, 2.0e-4)
     info['residual_stats'] = {'mean': r_mean, 'var': r_var,
                               'n_sample': int(rs.numel())}
 
@@ -1536,6 +2114,16 @@ def main():
         print(f"[gp-res] NOISE FIXED at {noise_fixed:.6e} and frozen "
               f"(raw_noise.requires_grad=False); kernel must carry the rest",
               flush=True)
+    elif mode == 'region':
+        info['noise_contract'] = {
+            'mode': 'FROZEN heteroscedastic table sigma_n^2(region, xi-bin)',
+            'shape': list(info['noise_table']['shape']),
+            'min': info['noise_table']['min'],
+            'max': info['noise_table']['max'],
+            'ratio_max_min': info['noise_table']['ratio_max_min'],
+            'note': 'fitted OUTSIDE the ELBO from training-split residuals; '
+                    'likelihood has zero trainable parameters; '
+                    'assert_frozen per epoch'}
     else:
         info['noise_contract'] = {'mode': 'free (ELBO-fitted)',
                                   'init': float(lik.noise)}
@@ -1583,10 +2171,9 @@ def main():
     # eval_residual_gp via ContextProvider.for_member)
     ctx_ckpt = None
     if ctx is not None:
-        ctx_ckpt = {'n_ctx': (rep.n_ctx if mode == 'replaced'
-                              else ctx.n_ctx),
+        ctx_ckpt = {'n_ctx': (rep.n_ctx if rep is not None else ctx.n_ctx),
                     'window_frames': int(args.ctx_window_frames),
-                    'names_all': ctx_feature_names(),
+                    'names_all': ctx.axis_names_all(),
                     'names_kept': ctx.describe()['names_kept'],
                     'scaler_mu': np.asarray(ctx.scaler['mu']),
                     'scaler_sd': np.asarray(ctx.scaler['sd']),
@@ -1598,13 +2185,13 @@ def main():
                     'val_nn_dist_sigma': info['ctx_val_nn_dist_sigma'],
                     'inducing_init': 'window-stratified (exact ctx rows)',
                     'population': ctx.describe()['population']}
-        if mode == 'replaced':
+        if mode in ('replaced', 'region'):
             ctx_ckpt.update({
-                'input_space': 'replaced',
+                'input_space': mode,
                 'F_dim': F_dim,
-                'n_pix': 2,
+                'n_pix': len(pix_names),
                 'n_ctx_std': ctx.n_ctx,
-                'pix_names': list(REP_PIX_NAMES),
+                'pix_names': list(pix_names),
                 'pix_scaler': {'mu': np.asarray(pix_scaler['mu']),
                                'sd': np.asarray(pix_scaler['sd']),
                                'population': pix_scaler['population']},
@@ -1622,13 +2209,18 @@ def main():
                 'lengthscale_pix': ctx_frozen['lengthscale_pix'],
                 'lengthscale_pix_spec': str(args.pix_lengthscale_sd),
                 'pix_val_nn_dist_sigma': info['pix_val_nn_dist_sigma'],
-                'inducing_init': 'window-stratified (exact WHITENED ctx '
-                                 'rows; standardized pixel pair)'})
+                'inducing_init': (
+                    '(window, region)-stratified (exact WHITENED region '
+                    'rows; standardized pixel triple)' if mode == 'region'
+                    else 'window-stratified (exact WHITENED ctx rows; '
+                         'standardized pixel pair)')})
+        if mode == 'region':
+            ctx_ckpt['n_regions'] = int(ctx.n_regions)
         # fail-fast structural read at INIT (this checks val-vs-train
         # context coverage before any GPU-hour is spent)
         ctx_decay_check(gp, ctx, ctx_frozen['lengthscale_sd'],
                         ctx_frozen['outputscale'],
-                        whiten=(rep.whiten_ctx if mode == 'replaced'
+                        whiten=(rep.whiten_ctx if rep is not None
                                 else None))
 
     for ep in range(args.epochs):
@@ -1641,7 +2233,14 @@ def main():
             if r.numel() == 0:
                 continue
             opt.zero_grad(set_to_none=True)
-            loss = -mll(gp(z), r)
+            if ntab is not None:
+                # heteroscedastic data term: every point weighted by
+                # 1/sigma_n^2(phi_i) through the FixedNoise likelihood
+                sn2 = ntab.noise_for_batch(b).to(
+                    device=args.device, dtype=r.dtype)
+                loss = -mll(gp(z), r, noise=sn2)
+            else:
+                loss = -mll(gp(z), r)
             loss.backward()
             opt.step()
             elbos.append(-float(loss))
@@ -1649,30 +2248,38 @@ def main():
         if ctx is not None:
             # VERIFY the frozen contract every epoch (never trust the freeze)
             # and that the kernel still decays along every context axis
-            if mode == 'replaced':
+            if mode in ('replaced', 'region'):
                 assert_replaced_frozen(gp, ctx_frozen['lengthscale_pix'],
                                        ctx_frozen['lengthscale_sd'],
                                        ctx_frozen['outputscale'], f'ep {ep}')
             else:
                 assert_ctx_frozen(gp, ctx_frozen['lengthscale_sd'],
                                   ctx_frozen['outputscale'], f'ep {ep}')
+            if ntab is not None:
+                # the noise table is fitted OUTSIDE the ELBO and must never
+                # move under it -- byte-verified every epoch
+                ntab.assert_frozen(f'ep {ep}')
             ctx_decay_check(gp, ctx, ctx_frozen['lengthscale_sd'],
                             ctx_frozen['outputscale'],
-                            whiten=(rep.whiten_ctx if mode == 'replaced'
+                            whiten=(rep.whiten_ctx if rep is not None
                                     else None))
         vm = evaluate(gp, lik, cnn, val_ds, args.device, bc, args.gp_chunk,
-                      ctx, rep)
-        nz = float(lik.noise.detach().cpu().reshape(-1)[0])
+                      ctx, rep, ntab=ntab)
+        # region mode: 'noise' = the MEAN per-point sigma_n^2 over val (the
+        # table itself is frozen; min/max recorded in run_info)
+        nz = (vm['mean_sn2'] if ntab is not None
+              else float(lik.noise.detach().cpu().reshape(-1)[0]))
         vm['noise'] = nz
         vm['noise_share'] = nz / max(nz + vm['mean_vgp'], 1e-30)
         vm['outputscale'] = float(pixel_kernel(gp).outputscale.detach().cpu())
         tr = float(np.mean(elbos)) if elbos else float('nan')
         ls = pixel_kernel(gp).base_kernel.lengthscale.detach().cpu().reshape(-1)
         # monitor grammar: the zeta_ls slot carries the TRUE zeta ARD
-        # lengthscale (production/hybrid). The replaced space has no zeta
-        # axis; the slot carries the FROZEN ctx group lengthscale (constant
-        # by construction -- any movement is the collapse channel).
-        zls = (float(ls[zeta_dim]) if mode != 'replaced'
+        # lengthscale (production/hybrid). The replaced/region space has no
+        # zeta axis; the slot carries the FROZEN ctx group lengthscale
+        # (constant by construction -- any movement is the collapse
+        # channel).
+        zls = (float(ls[zeta_dim]) if mode not in ('replaced', 'region')
                else ctx_frozen['lengthscale_sd'])
         for k, v in (('train_elbo', tr), ('val_nll', vm['nll']),
                      ('val_loss', vm['val_loss']), ('cov68', vm['cov68']),
@@ -1713,7 +2320,10 @@ def main():
                  'holdout_run': args.holdout_run,
                  'pooled_cnn_ckpts': pool_info,
                  'gp_kind': info['gp_kind'],
-                 'ctx': ctx_ckpt}
+                 'ctx': ctx_ckpt,
+                 # region mode: the FROZEN heteroscedastic table with per-
+                 # (region, bin) value + n_pixels + the fitting time-window
+                 'noise_table': ntab.state() if ntab is not None else None}
         torch.save(state, outdir / 'last.pt')
         if vm['nll'] < best_nll:
             best_nll = vm['nll']
@@ -1735,16 +2345,19 @@ def main():
     fig.savefig(outdir / 'curves.png', dpi=130)
     plt.close(fig)
     ard = pixel_kernel(gp).base_kernel.lengthscale.detach().cpu().reshape(-1)
-    if mode == 'replaced':
+    if mode in ('replaced', 'region'):
         final = {'best_val_nll': float(best_nll),
-                 'kernel': {'form': 'two-group frozen RBF: standardized '
-                                    '[pred_std, sdf/D] + whitened window '
-                                    'block (Mahalanobis, ID-train cov)',
+                 'kernel': {'form': f'two-group frozen RBF: standardized '
+                                    f'{list(pix_names)} + whitened '
+                                    f'{"(window, region)" if mode == "region" else "window"} '
+                                    f'block (Mahalanobis, ID-train cov)',
                             'lengthscale_pix': ctx_frozen['lengthscale_pix'],
                             'lengthscale_ctx': ctx_frozen['lengthscale_sd'],
                             'outputscale': ctx_frozen['outputscale'],
-                            'axes': list(REP_PIX_NAMES)
+                            'axes': list(pix_names)
                             + [f'w{j}' for j in range(rep.n_ctx)]}}
+        if ntab is not None:
+            final['noise_table'] = dict(info['noise_table'])
     else:
         final = {'best_val_nll': float(best_nll),
                  'ard_lengthscales': {
@@ -1765,11 +2378,13 @@ def main():
             'val_nll_all': [float(v) for v in nlls]}
     if best_ep <= 1 and nlls[-1] > nlls[0]:
         traj['verdict'] = (
-            'val NLL was minimal at initialization and degraded over '
-            'training. On the replaced input space this is a finding about '
-            'the RESIDUAL -- it carries no structure predictable from '
-            '[window summaries, y_hat_CNN, sdf/D] -- not a '
-            'checkpoint-selection detail.' if mode == 'replaced' else
+            f'val NLL was minimal at initialization and degraded over '
+            f'training. On the {mode} input space this is a finding about '
+            f'the RESIDUAL -- it carries no structure predictable from '
+            f'[window summaries, y_hat_CNN, sdf/D'
+            f'{", xi" if mode == "region" else ""}] -- not a '
+            f'checkpoint-selection detail.'
+            if mode in ('replaced', 'region') else
             'val NLL was minimal at initialization and degraded over '
             'training (3rd occurrence of the epoch-0 selection pattern).')
         print(f"[gp-res] NLL-TRAJECTORY FINDING: {traj['verdict']}",
@@ -1777,16 +2392,18 @@ def main():
     final['val_nll_trajectory'] = traj
     if ctx is not None:
         # final VERIFICATION of the frozen contract + persisted decay table
-        if mode == 'replaced':
+        if mode in ('replaced', 'region'):
             assert_replaced_frozen(gp, ctx_frozen['lengthscale_pix'],
                                    ctx_frozen['lengthscale_sd'],
                                    ctx_frozen['outputscale'], 'final')
+            if ntab is not None:
+                ntab.assert_frozen('final')
         else:
             assert_ctx_frozen(gp, ctx_frozen['lengthscale_sd'],
                               ctx_frozen['outputscale'], 'final')
         decay = ctx_decay_check(gp, ctx, ctx_frozen['lengthscale_sd'],
                                 ctx_frozen['outputscale'], outdir=outdir,
-                                whiten=(rep.whiten_ctx if mode == 'replaced'
+                                whiten=(rep.whiten_ctx if rep is not None
                                         else None))
         final['ctx'] = {'frozen_verified': True,
                         'lengthscale_sd': ctx_frozen['lengthscale_sd'],
@@ -1794,7 +2411,7 @@ def main():
                         'near_med_kctx_over_out':
                             decay['near_med_kctx_over_out'],
                         'names_kept': ctx.describe()['names_kept']}
-        if mode == 'replaced':
+        if mode in ('replaced', 'region'):
             # measured full-kernel ID-val coverage (per-pixel; reported,
             # not gated -- see replaced_full_coverage docstring)
             cov = replaced_full_coverage(gp, cnn, val_ds, args.device, bc,
@@ -1805,14 +2422,36 @@ def main():
                   f"{cov['full_kernel_kmax_med']:.3f} p05 "
                   f"{cov['full_kernel_kmax_p05']:.3f} "
                   f"({cov['n_px']} px)", flush=True)
+    if ntab is not None:
+        # ---- built-in CALIBRATION VERIFICATION (val z^2 per bin) -------- #
+        # at BOTH selected states: last (current) and best (reloaded)
+        cal = {'last': sigma_calibration_table(
+            gp, lik, cnn, val_ds, args.device, bc, args.gp_chunk, ctx, rep,
+            ntab)}
+        bck = torch.load(outdir / 'best.pt', map_location='cpu',
+                         weights_only=False)
+        gp_b, lik_b, _ = load_gp_from_ckpt(bck, args.device)
+        cal['best'] = sigma_calibration_table(
+            gp_b, lik_b, cnn, val_ds, args.device, bc, args.gp_chunk, ctx,
+            rep, ntab)
+        final['sigma_calibration_val'] = cal
+        for tag in ('best', 'last'):
+            print(f"[gp-res] sigma calibration ({tag}.pt): global mean z^2 "
+                  f"{cal[tag]['global_mean_z2']:.3f}; worst per-(region, "
+                  f"bin) |mean z^2 - 1| = {cal[tag]['worst_bin_dev']}",
+                  flush=True)
     with open(outdir / 'final.yaml', 'w') as f:
         yaml.safe_dump(final, f, sort_keys=False)
-    if mode == 'replaced':
+    if mode in ('replaced', 'region'):
         print(f"[gp-res] done; best val NLL {best_nll:.4e} at epoch "
               f"{best_ep} (last {nlls[-1]:.4e}); FROZEN metric verified: "
               f"ls_pix {ctx_frozen['lengthscale_pix']:.3f} ls_ctx "
               f"{ctx_frozen['lengthscale_sd']:.3f} outputscale "
-              f"{ctx_frozen['outputscale']:.3e}")
+              f"{ctx_frozen['outputscale']:.3e}"
+              + (f"; noise table frozen "
+                 f"[{info['noise_table']['min']:.3e}, "
+                 f"{info['noise_table']['max']:.3e}]"
+                 if ntab is not None else ''))
     else:
         print(f"[gp-res] done; best val NLL {best_nll:.4e}; ARD verdict: "
               f"pred_std {ard[F_dim]:.2f} zeta {ard[F_dim + 1]:.2f} "

@@ -45,8 +45,16 @@ EFFECTIVE-n CAVEAT, stated up front: with ~10-20 val windows per member the
 null band is a coarse order statistic over n_members values; report the full
 list, never just min/max.
 
-Works on hybrid AND replaced checkpoints (anything with a ctx block; a
-production checkpoint has no window notion and is refused).
+Works on hybrid, replaced AND region-resolved checkpoints (anything with a
+ctx block; a production checkpoint has no window notion and is refused).
+Region checkpoints (input_space 'region'): ContextProvider.for_member
+dispatches to the RegionContextProvider and replaced_projector returns the
+RegionProjector, so every pixel of a scored window carries ITS OWN
+region's summary row + xi; the window score stays the MEDIAN over ALL the
+window's valid pixels (all three regions pooled -- the window is still
+the unit of comparison, matching the gate). v_GP remains the LATENT
+posterior variance: the frozen heteroscedastic noise table is EXCLUDED by
+construction, so the detection statistic is untouched by CHANGE 2.
 
 Run FROM ml_closure/ (flat sibling imports), CPU is fine:
   python vgp_window_auroc.py --ckpt runs_piff/<run>/best.pt \

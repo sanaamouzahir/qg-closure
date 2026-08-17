@@ -229,7 +229,9 @@ def main():
             # standardized by the ckpt's TRAIN scaler)
             Zc = gp.variational_strategy.inducing_points.detach() \
                 .cpu().double()[:, gp.n_pix:]
-            V = prov.rows.double()
+            # region-resolved providers: rows are (n_win, N_REGIONS, C) --
+            # flatten to the (window, region) row population the kernel sees
+            V = prov.rows.reshape(-1, prov.rows.shape[-1]).double()
             if rep is not None:
                 # replaced ckpt: the kernel measures ctx distance in the
                 # WHITENED coordinates -- map the member's standardized

@@ -40,7 +40,8 @@ import gpytorch  # noqa: F401
 from ctx_features import ContextProvider
 from dataset_piff import load_conf, build_runs, split_frames, _f  # noqa: F401
 from model_cnn import PiffCNN
-from train_gp_residual import (gp_inputs_and_residual, load_gp_from_ckpt,
+from train_gp_residual import (apply_likelihood, gp_inputs_and_residual,
+                               load_gp_from_ckpt, region_noise_table,
                                replaced_projector)
 
 HERE = Path(__file__).resolve().parent
@@ -91,8 +92,14 @@ def main():
     # rebuilt from the checkpoint's own metadata
     gp, lik, ctx_meta = load_gp_from_ckpt(ck, args.device)
     rep = replaced_projector(ctx_meta, int(cnn.cnn.out_dim))
+    # region checkpoints: FROZEN heteroscedastic noise table -- predictive
+    # variance = v_GP + sigma_n^2(region, xi) per point (never the stored
+    # placeholder noise)
+    ntab = region_noise_table(ck)
     if ctx_meta is not None:
-        print(f"[cal] {'REPLACED-input' if rep is not None else 'hybrid-ctx'}"
+        kind = ('REGION-resolved' if ntab is not None else
+                'REPLACED-input' if rep is not None else 'hybrid-ctx')
+        print(f"[cal] {kind}"
               f" checkpoint: {int(ctx_meta['n_ctx'])} "
               f"context axes, window_frames "
               f"{int(ctx_meta['window_frames'])}; calibrating with the "
@@ -159,10 +166,15 @@ def main():
             with torch.no_grad():
                 z, _, _ = gp_inputs_and_residual(cnn, b, args.device, prov,
                                                  rep)
+                sn2_all = (ntab.noise_for_batch(b).to(args.device)
+                           if ntab is not None else None)
                 mu = torch.empty(z.shape[0], device=args.device)
                 var = torch.empty(z.shape[0], device=args.device)
                 for i0 in range(0, z.shape[0], args.gp_chunk):
-                    p = lik(gp(z[i0:i0 + args.gp_chunk]))
+                    sn2c = (sn2_all[i0:i0 + args.gp_chunk].float()
+                            if sn2_all is not None else None)
+                    p = apply_likelihood(lik, gp(z[i0:i0 + args.gp_chunk]),
+                                         sn2c)
                     mu[i0:i0 + args.gp_chunk] = p.mean
                     var[i0:i0 + args.gp_chunk] = p.variance
                 xg = x[None].to(args.device)
