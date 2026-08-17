@@ -199,6 +199,15 @@ def main():
         if not np.isfinite(vv).all():                       # L016
             raise SystemExit(f'{r.name}: non-finite v_GP')
         per_member_v[r.name] = vv
+        # PER-FRAME medians. A pixel-level AUROC is not comparable with the
+        # input-feature gate's, which scores one number per WINDOW: v_GP's
+        # within-member IQR/med can be ~0.01, so a pixel-level AUROC is a step
+        # function whose effective sample size is the frame count, not the
+        # pixel count. Store the frame-level scalar so the two AUROCs are
+        # computed on like units (ood_recut._auroc / stage0_feature_
+        # mahalanobis.auroc consume this directly).
+        per_member_v[r.name + '__frame_med'] = np.array(
+            [float(np.median(a)) for a in vals], dtype=np.float64)
         q = np.percentile(vv, [5, 25, 50, 75, 95])
         row = {'member': r.name, 'label': label, 'ckpt': run_name,
                'ckpt_epoch': ck_epoch, 'population': 'm_train',
