@@ -334,8 +334,12 @@ def freeze_replaced_kernel(gp, ls_pix, ls_ctx, outputscale):
     """Set the two-group lengthscale vector + outputscale and freeze them.
     Frozen because the ELBO's cheapest move on all-ID data is widening the
     novelty axes / shrinking the outputscale (see class docstring)."""
+    # Built on the KERNEL'S own device: gpytorch's lengthscale setter runs
+    # the constraint check against the raw parameter's device, so a CPU
+    # tensor here crashes a CUDA fit (measured: jobs 20679213/14, 40 s in).
+    dev = gp.covar_module.base_kernel.raw_lengthscale.device
     ls = torch.cat([torch.full((gp.n_pix,), float(ls_pix)),
-                    torch.full((gp.n_ctx,), float(ls_ctx))]).double()
+                    torch.full((gp.n_ctx,), float(ls_ctx))]).double().to(dev)
     gp.covar_module.base_kernel.lengthscale = ls
     gp.covar_module.outputscale = float(outputscale)
     gp.covar_module.base_kernel.raw_lengthscale.requires_grad_(False)
