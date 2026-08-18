@@ -21,16 +21,23 @@ title_choice: residual panel titled $y-\widehat{y}_{CNN}$ (full form fits at fon
 r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 of RAW |r*sigma_loc| over
   the four frames of the island fit = 1.047; the SVGP-mean panel shares it EXACTLY
   (over/under-prediction reads directly)
-sigma_scale: 'sigma panel: TRUE sigma values under bwr TwoSlopeNorm(vmin=0, vcenter=0.03617,
-  vmax=2); vcenter = the PER-FIT far-field raw-sigma baseline (median over valid px
-  with sdf > 3D pooled across the fit''s members/frames), so WHITE = far-field baseline
-  uncertainty, red = elevated sigma, blue = below-baseline (rare); blue/red half-spans
-  asymmetric in value by explicit spec, LUT full bwr each side of centre; NORM shift
-  only, data untouched (Sanaa 2026-08-18o final, supersedes the 18h viridis ruling,
-  the 18m [-1.5,2.5] and the 18n fixed-0.5 specs; sigma verified strictly positive,
-  minima 0.010-0.037); raw pooled p0.5/p99.5 over the fit''s four frames = [0.01098,
+sigma_scale: 'sigma panel: TRUE sigma values on CMAP_SIGMA_RAMP -- the UPPER white-to-red
+  half of seismic as a truncated 257-level colormap (LinearSegmentedColormap.from_list
+  of plt.get_cmap(seismic,513) sampled on [0.5,1.0]; entry 0 = exact white, asserted
+  at import by assert_sigma_ramp_lut), plain Normalize(vmin=0, vmax=2), NO TwoSlopeNorm.  White
+  = sigma 0; the per-fit pooled far-field baseline 0.03617 (reporting-only, no longer
+  a norm parameter) renders near-white; near-body collar red; deep red = 2 (Sanaa
+  2026-08-18p FINAL); raw pooled p0.5/p99.5 over the fit''s four frames = [0.01098,
   1.215] (recorded, no longer the display range)'
-sigma_vcenter_fit_baseline: 0.03617193152666509
+sigma_cmap_supersession: 'sigma-panel display supersession chain: 18h viridis -> 18m/18n/18o
+  baseline-centred bwr TwoSlopeNorm variants -> 18p white-zero seismic upper-half
+  ramp (FINAL); below-baseline blue is gone BY DESIGN -- the map is sequential, there
+  is no below-zero to show'
+sigma_rule10_note: project rule 10 reserves seismic for ERROR/difference maps; Sanaa
+  explicitly chose the seismic red ramp for the uncertainty MAGNITUDE on 2026-08-18
+  (per-figure supersession of rule 10 -- this figure family only, the field/error
+  split stands elsewhere)
+sigma_far_field_baseline_fit_pooled: 0.03617193152666509
 far_field_sigma_baseline_raw: 0.03961544090211433
 posterior_mean_stats_valid_px:
   mean: 0.004227667781804594

@@ -103,6 +103,20 @@ displays -- the standardized view was the stripe-artifact source):
   UNCHANGED      alarm / violin / binned figures -- they live in the
                  standardized units where the GP operates (noted in
                  their sidecars).
+
+SIGMA-RAMP RULING 2026-08-18p (Sanaa; FINAL for the snapM set and the
+2x2 -- supersedes the 18m/18n/18o baseline-centred sigma norms, and
+before them the 18h viridis, on exactly those panels):
+  snapM sigma panels + the 2x2 sigma column draw TRUE sigma on
+  CMAP_SIGMA_RAMP = the UPPER white-to-red half of seismic as a
+  truncated 257-level colormap (entry 0 asserted exact white at
+  import), plain Normalize(0, 2) -- WHITE AT ZERO, sequential upward:
+  far field (~0.04) near-white, near-body collar red, deep red = 2; no
+  TwoSlopeNorm, below-baseline blue gone by design (sequential).
+  Rule 10 reserves seismic for error maps -- Sanaa explicitly chose
+  the seismic red ramp for the uncertainty magnitude here on
+  2026-08-18 (per-figure supersession).  snap/snapE/sigma_decomp
+  sigma panels keep the 18h viridis.
 """
 import os
 import sys
@@ -428,40 +442,74 @@ STD_UNITS_NOTE = ('standardized units (y/sigma_loc space, where the GP '
                   'trains and evaluates) -- intentionally UNCHANGED '
                   'under the 2026-08-18j raw-units ruling, which '
                   'applies to snapshot canvases only')
-# FINAL sigma-scale spec (Sanaa "remove 0.5 from sigma" 2026-08-18m,
-# amended 18n to a 0..2 bar, finalized 18o with the measured baseline):
-# sigma is verified strictly positive (minima 0.010-0.037) so the snapM
-# and 2x2 sigma panels drop viridis for a bwr TwoSlopeNorm(vmin=0,
-# vcenter=BASELINE, vmax=2) where BASELINE = the PER-FIT far-field
-# raw-sigma baseline (median over valid px with sdf > 3D, pooled across
-# the fit's members/frames -- one value per fit so panels within a
-# geometry stay comparable).  White = far-field baseline uncertainty,
-# red = elevated sigma, blue = below-baseline (rare).  NORM shift only,
-# data untouched: the colorbar shows TRUE sigma values 0..2.  The
-# blue/red half-spans are ASYMMETRIC in value by explicit spec; the LUT
-# still uses the full bwr range each side of the centre.
+# FINAL sigma-scale spec (Sanaa 2026-08-18p, supersedes the 18o
+# baseline-centred TwoSlopeNorm and with it the 18m/18n centred specs):
+# the snapM and 2x2 sigma panels draw TRUE sigma with WHITE AT ZERO,
+# SEQUENTIAL upward -- CMAP_SIGMA_RAMP = the UPPER white-to-red half of
+# seismic as a truncated 257-level colormap, plain Normalize(vmin=0,
+# vmax=2), NO TwoSlopeNorm anywhere.  Far field (~0.04) renders
+# near-white, the near-body collar red, deep red = 2.  Below-baseline
+# blue is GONE BY DESIGN: the map is sequential, there is no below-zero
+# to show.  Rule-10 note: seismic is the project's ERROR map -- Sanaa
+# explicitly chose its red ramp for the uncertainty MAGNITUDE on
+# 2026-08-18 (per-figure supersession, recorded in every sigma sidecar).
 SIGMA_NORM_LIMS = (0.0, 2.0)
+# The upper half [0.5, 1.0] of a 513-level seismic: sampling an ODD
+# 2N+1-level parent at 0.5 lands exactly on its centre entry (index
+# 256/512), which for seismic is exact white -- the same odd-LUT rule
+# pp_style applies to the diverging maps (257 there, 513 here so the
+# HALF still has 257 entries and a well-defined exact-white zero bin).
+from matplotlib.colors import LinearSegmentedColormap, Normalize  # noqa: E402
+CMAP_SIGMA_RAMP = LinearSegmentedColormap.from_list(
+    'seismic_upper_half',
+    plt.get_cmap('seismic', 513)(np.linspace(0.5, 1.0, 257)), N=257)
 
 
-def _sigma_note(vc):
-    return ('sigma panel: TRUE sigma values under bwr TwoSlopeNorm('
-            'vmin=0, vcenter=%.4g, vmax=2); vcenter = the PER-FIT '
-            'far-field raw-sigma baseline (median over valid px with '
-            'sdf > 3D pooled across the fit\'s members/frames), so '
-            'WHITE = far-field baseline uncertainty, red = elevated '
-            'sigma, blue = below-baseline (rare); blue/red half-spans '
-            'asymmetric in value by explicit spec, LUT full bwr each '
-            'side of centre; NORM shift only, data untouched (Sanaa '
-            '2026-08-18o final, supersedes the 18h viridis ruling, '
-            'the 18m [-1.5,2.5] and the 18n fixed-0.5 specs; sigma '
-            'verified strictly positive, minima 0.010-0.037)' % vc)
+def assert_sigma_ramp_lut(cmap=CMAP_SIGMA_RAMP):
+    """Machine check (pp_style.assert_field_lut analogue, universal
+    invariant 4) for the two properties the sigma ramp must have: an
+    EXACT-white ZERO bin (lut[0] == (255,255,255) in PNG units) and the
+    seismic deep-red top (128,0,0).  Runs at import, so a future edit
+    cannot silently break either."""
+    lut0 = np.round(np.asarray(cmap(0)[:3]) * 255.0).astype(int)
+    assert tuple(lut0) == (255, 255, 255), (
+        'sigma ramp zero bin not exact white: %s' % lut0)
+    top = np.round(np.asarray(cmap(256)[:3]) * 255.0).astype(int)
+    assert tuple(top) == (128, 0, 0), (
+        'sigma ramp top not seismic deep red: %s' % top)
+    return tuple(lut0)
 
 
-def _sigma_norm(vcenter):
-    from matplotlib.colors import TwoSlopeNorm
-    return TwoSlopeNorm(vcenter=float(vcenter),
-                        vmin=SIGMA_NORM_LIMS[0],
-                        vmax=SIGMA_NORM_LIMS[1])
+assert_sigma_ramp_lut()
+
+SIGMA_SUPERSESSION = (
+    'sigma-panel display supersession chain: 18h viridis -> 18m/18n/18o '
+    'baseline-centred bwr TwoSlopeNorm variants -> 18p white-zero '
+    'seismic upper-half ramp (FINAL); below-baseline blue is gone BY '
+    'DESIGN -- the map is sequential, there is no below-zero to show')
+SIGMA_RULE10_NOTE = (
+    'project rule 10 reserves seismic for ERROR/difference maps; Sanaa '
+    'explicitly chose the seismic red ramp for the uncertainty '
+    'MAGNITUDE on 2026-08-18 (per-figure supersession of rule 10 -- '
+    'this figure family only, the field/error split stands elsewhere)')
+
+
+def _sigma_note(fit_base):
+    return ('sigma panel: TRUE sigma values on CMAP_SIGMA_RAMP -- the '
+            'UPPER white-to-red half of seismic as a truncated '
+            '257-level colormap (LinearSegmentedColormap.from_list of '
+            'plt.get_cmap(seismic,513) sampled on [0.5,1.0]; entry 0 = '
+            'exact white, asserted at import by assert_sigma_ramp_lut), '
+            'plain Normalize(vmin=0, vmax=2), NO TwoSlopeNorm.  White = '
+            'sigma 0; the per-fit pooled far-field baseline %.4g '
+            '(reporting-only, no longer a norm parameter) renders '
+            'near-white; near-body collar red; deep red = 2 (Sanaa '
+            '2026-08-18p FINAL)' % fit_base)
+
+
+def _sigma_norm():
+    """Plain 0..2 norm (18p): white AT zero, sequential upward."""
+    return Normalize(vmin=SIGMA_NORM_LIMS[0], vmax=SIGMA_NORM_LIMS[1])
 
 
 def _far_mask(valid, sdf):
@@ -1124,9 +1172,10 @@ def fig_snapshots_mean(sigerr, stage0, figs):
     regiongp_snapM_<short>_tau<N>.png = [ $r$ | $\\widehat r_{SVGP}$ |
     $\\sigma_{SVGP}$ ]: the TRUE residual, the SVGP's predicted residual
     on the SAME color scale (over/under-prediction reads directly), and
-    the EPISTEMIC sigma on the acbc0bc tight per-fit range
-    (2026-08-18j: recomputed pooled p0.5..p99.5 of the RAW
-    sigma_loc*sqrt(v_GP)).  Template mechanics + the 2026-08-18h
+    the EPISTEMIC sigma on the 2026-08-18p white-zero seismic upper-half
+    ramp (CMAP_SIGMA_RAMP, plain Normalize 0..2 -- supersedes the
+    18m/18n/18o baseline-centred norms and the acbc0bc tight range
+    before them).  Template mechanics + the 2026-08-18h
     unscored/body treatment via _draw_panel; same L003 epistemic
     envelope gate as the snapE set.  Island tau=3 additionally ships a
     _regbnd variant: thin dotted contour of the region-input saturation
@@ -1195,13 +1244,14 @@ def fig_snapshots_mean(sigerr, stage0, figs):
         # display it certified
         glo = float(np.nanpercentile(g_cat, 0.5))
         ghi = float(np.nanpercentile(g_cat, 99.5))
-        # PER-FIT pooled far-field baseline = the sigma-panel vcenter
-        # (18o final spec): one value per fit so panels within a
-        # geometry stay comparable
+        # PER-FIT pooled far-field baseline: REPORTING-ONLY under the
+        # 18p spec (it was the 18o vcenter; the 18p sequential ramp has
+        # no centre parameter -- the value stays in the sidecar so the
+        # caption can state where the far field sits on the 0..2 bar)
         fit_base = float(np.nanmedian(np.concatenate(far_all)))
         print(f'[intuitive] snapM {fit}: RAW shared r +/-{rmax:.4g}, '
               f'sigma_GP raw range [{glo:.4g}, {ghi:.4g}], far-field '
-              f'baseline (vcenter) {fit_base:.4g}')
+              f'baseline (reporting-only) {fit_base:.4g}')
         for (short, tag, member, lab, T0, TS, se, mp, valid, sdf,
              chi) in mem_data:
             t_tgt = np.asarray(mp['snap_times_target'], float)
@@ -1270,8 +1320,8 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                              r'$\widehat{r}_{\rm SVGP}$', S.CMAP_FIELD,
                              -rmax, rmax, None, None),
                             (axs[2], g_raw[k], r'$\sigma_{\rm SVGP}$',
-                             S.CMAP_FIELD, None, None, dot_lvl,
-                             _sigma_norm(fit_base))):
+                             CMAP_SIGMA_RAMP, None, None, dot_lvl,
+                             _sigma_norm())):
                         _draw_panel(
                             fig, ax, fld, valid, coord, chi, extent, win,
                             '%s        $t/T_{\\mathrm{shed}} = %s$'
@@ -1337,7 +1387,9 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                                        '[%.4g, %.4g] (recorded, no '
                                        'longer the display range)'
                                        % (glo, ghi),
-                        'sigma_vcenter_fit_baseline': fit_base,
+                        'sigma_cmap_supersession': SIGMA_SUPERSESSION,
+                        'sigma_rule10_note': SIGMA_RULE10_NOTE,
+                        'sigma_far_field_baseline_fit_pooled': fit_base,
                         'far_field_sigma_baseline_raw':
                             _far_baseline(g_raw[k], valid, sdf),
                         'posterior_mean_stats_valid_px': mu_stats,
@@ -1677,11 +1729,13 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     SANAA ROUNDS 2026-08-18l/m: row subtitles LEFT-ALIGNED (flush with
     the panels' left edge); TWO colorbars -- LEFT bar serves the two
     residual panels at [-5, 5]; RIGHT bar serves the two sigma panels
-    under the 18o baseline-centred bwr norm (TwoSlopeNorm vmin=0,
-    vcenter = pooled far-field baseline, vmax=2 -- sigma strictly
-    positive, bar runs 0..2 only): far field WHITE (= baseline
-    uncertainty), elevated sigma red, below-baseline blue (rare), REAL
-    sigma values on the ticks -- a norm shift, never a data shift.
+    under the 2026-08-18p FINAL spec (supersedes the 18o
+    baseline-centred TwoSlopeNorm): CMAP_SIGMA_RAMP = the upper
+    white-to-red half of seismic (257 levels, exact-white zero bin,
+    asserted at import), plain Normalize(0, 2) -- white AT zero,
+    sequential upward, far field (~0.04) near-white, near-body collar
+    red, deep red = 2; below-baseline blue gone by design.  REAL sigma
+    values on the ticks, data untouched.
     Crops: the same per-member raw-r^2 _snap_crop
     windows as the snapM sets, one per ROW (the two rows keep their own
     extents -- the layout does NOT force a common window; within a row
@@ -1697,7 +1751,8 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
         return
     mem_data = groups['island fit']          # [FPC-const, FPSq-chirp]
     VLIM = 5.0          # residual panels (left colorbar)
-    # sigma panels: 18m 0.5-centred norm (_sigma_norm), right colorbar
+    # sigma panels: 18p white-zero seismic ramp, plain 0..2 norm,
+    # right colorbar
     ROW_TITLES_2x2 = [
         r'Circular island, $\mathrm{Re}_D = 3900$ (IND)',
         r'Square body, $\mathrm{Re}_D(t) = U(t)\,D/\nu_0$ (OOD)']
@@ -1743,24 +1798,25 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                           bottom=0.075, wspace=0.06, hspace=0.42)
     extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
     axes_rows = []
-    # PER-FIT pooled far-field baseline (18o): both rows belong to the
-    # same island fit, so ONE vcenter pooled across the two rows
+    # PER-FIT pooled far-field baseline: REPORTING-ONLY under 18p (was
+    # the 18o vcenter; the sequential ramp has no centre parameter) --
+    # both rows belong to the same island fit, ONE pooled value
     base2 = float(np.nanmedian(np.concatenate(
         [rw['g_far'] for rw in rows])))
-    print('[intuitive] 2x2 sigma vcenter (pooled far-field baseline): '
-          '%.4g' % base2)
+    print('[intuitive] 2x2 sigma pooled far-field baseline '
+          '(reporting-only): %.4g' % base2)
     for r, rw in enumerate(rows):
         row_axes = []
-        for j, (fld, pname, kw) in enumerate((
-                (rw['r'], r'$r_{\rm SVGP}$',
+        for j, (fld, pname, cm, kw) in enumerate((
+                (rw['r'], r'$r_{\rm SVGP}$', S.CMAP_FIELD,
                  {'vmin': -VLIM, 'vmax': VLIM}),
-                (rw['g'], r'$\sigma_{\rm SVGP}$',
-                 {'norm': _sigma_norm(base2)}))):
+                (rw['g'], r'$\sigma_{\rm SVGP}$', CMAP_SIGMA_RAMP,
+                 {'norm': _sigma_norm()}))):
             ax = fig.add_subplot(gs[r, j + 2])
             ax.imshow(
                 _nn_fill(np.where(rw['valid'], np.nan_to_num(
                     np.asarray(fld, float)), 0.0), rw['valid']),
-                origin='lower', cmap=S.CMAP_FIELD,
+                origin='lower', cmap=cm,
                 interpolation='gaussian', aspect='equal',
                 extent=extent, zorder=1, **kw)
             _grey_overlay(ax, rw['valid'], extent)
@@ -1786,12 +1842,12 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                                        cmap=S.CMAP_FIELD), cax=cax_l)
     cb_l.ax.yaxis.set_ticks_position('left')
     cb_l.ax.yaxis.set_label_position('left')
-    # RIGHT colorbar (sigma column): the 18o baseline-centred norm --
-    # REAL sigma values 0..2 on the ticks, white at the pooled
-    # far-field baseline
+    # RIGHT colorbar (sigma column): the 18p white-zero seismic ramp --
+    # REAL sigma values 0..2 on the ticks, white AT zero, sequential
+    # upward (no centre parameter)
     cax_r = fig.add_subplot(gs[:, 4])
-    fig.colorbar(ScalarMappable(norm=_sigma_norm(base2),
-                                cmap=S.CMAP_FIELD), cax=cax_r)
+    fig.colorbar(ScalarMappable(norm=_sigma_norm(),
+                                cmap=CMAP_SIGMA_RAMP), cax=cax_r)
     fig.supxlabel(r'$x$', fontsize=12.0)
     fig.supylabel(r'$y$', fontsize=12.0, x=0.012)
     # row super-titles: LEFT-ALIGNED flush with the panels' left edge
@@ -1813,11 +1869,12 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                 '2026-08-18k + 18l round, case_setup shared-axes '
                 'style): rows = FPC-const IND / FPSq-chirp OOD at '
                 'tau=3, columns = [raw residual titled r_SVGP | raw '
-                'sigma_SVGP]; all four panels bwr; TWO colorbars -- '
-                'LEFT serves the residual column at FIXED [-5, 5], '
-                'RIGHT serves the sigma column at FIXED [-2, 2]; row '
-                'subtitles LEFT-ALIGNED flush with the panels\' left '
-                'edge',
+                'sigma_SVGP]; residual panels bwr, sigma panels the '
+                '2026-08-18p white-zero seismic upper-half ramp; TWO '
+                'colorbars -- LEFT serves the residual column at FIXED '
+                '[-5, 5], RIGHT serves the sigma column at plain '
+                'Normalize(0, 2); row subtitles LEFT-ALIGNED flush '
+                'with the panels\' left edge',
         'raw_display_identity_L002': RAW_IDENTITY_L002,
         'display_population': DISPLAY_POP,
         'units': RAW_UNITS,
@@ -1825,23 +1882,26 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                         '0-centred CMAP_FIELD (bwr 257), ticks on its '
                         'outer side (no collision with panel y ticks, '
                         'verified on render); sigma column: RIGHT '
-                        'colorbar under the 18o baseline-centred '
-                        'norm; both bars unlabeled (different '
-                        'quantities)',
+                        'colorbar on CMAP_SIGMA_RAMP under plain '
+                        'Normalize(0, 2) (18p); both bars unlabeled '
+                        '(different quantities)',
         'sigma_norm': _sigma_note(base2),
-        'sigma_vcenter_fit_baseline': base2,
-        'sigma_on_bwr_appearance': 'sigma raw p99.5 %.3g (island) / '
-                                   '%.3g (prism); under the baseline-'
-                                   'centred norm the far field '
-                                   'renders WHITE (= far-field '
-                                   'baseline uncertainty) and the '
-                                   'near-body annulus red (supersedes '
-                                   'the 18l [-2,2] 0-centred bar '
-                                   'whose background read pale pink '
-                                   'and the 18m/18n 0.5-centred bars '
-                                   'whose background read light blue)'
-                                   % (rows[0]['g_stats'][1],
-                                      rows[1]['g_stats'][1]),
+        'sigma_cmap_supersession': SIGMA_SUPERSESSION,
+        'sigma_rule10_note': SIGMA_RULE10_NOTE,
+        'sigma_far_field_baseline_fit_pooled': base2,
+        'sigma_ramp_appearance': 'sigma raw p99.5 %.3g (island) / '
+                                 '%.3g (prism); on the 18p white-zero '
+                                 'seismic ramp the far field (~%.3g) '
+                                 'renders near-white and the '
+                                 'near-body annulus red, deep red = '
+                                 '2 (supersedes the 18l [-2,2] '
+                                 '0-centred bar whose background '
+                                 'read pale pink, the 18m/18n '
+                                 '0.5-centred bars whose background '
+                                 'read light blue, and the 18o '
+                                 'baseline-centred TwoSlopeNorm)'
+                                 % (rows[0]['g_stats'][1],
+                                    rows[1]['g_stats'][1], base2),
         'far_field_sigma_baseline_raw': {
             rw['member']: rw['g_base'] for rw in rows},
         'residual_title_choice': 'left panels titled r_SVGP (Sanaa: '
