@@ -1280,7 +1280,7 @@ def fig_C3a(case, outdir):
           # entry, named by its symbol only.
           + ([tau_h] if tau_h is not None else []))
     ax.legend(handles=hs, fontsize=14.0, ncol=1, loc='upper right',
-              framealpha=0.92, facecolor='white', edgecolor='0.7')
+              framealpha=0.92, facecolor='white', edgecolor='0.7', bbox_to_anchor=(1.01, 1.0))
     # Sanaa 2026-08-16 ("bigger font everywhere", this figure): opt out of
     # the central size ladder, which would otherwise clamp every size set
     # above back to the suite defaults at save time.
