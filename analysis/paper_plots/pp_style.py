@@ -2051,7 +2051,16 @@ def _population_of(case, caption_text, population):
 
 def _enforce_size_ladder(fig):
     """ONE size ladder for the whole suite, applied centrally so no figure
-    can carry its own idiosyncratic sizing (Sanaa 2026-08-06)."""
+    can carry its own idiosyncratic sizing (Sanaa 2026-08-06).
+
+    EXEMPTION (Sanaa 2026-08-16, res_sub6000_correlation: "bigger font
+    everywhere"): a figure she has explicitly ruled onto its own larger
+    sizes sets `fig._pp_size_ladder_exempt = True` and keeps the sizes its
+    producer wrote.  Default is off, so every other figure is untouched --
+    this also documents why the C3a fontsize arguments were silently 10 pt
+    on the delivered raster until today: the ladder overwrote them here."""
+    if getattr(fig, '_pp_size_ladder_exempt', False):
+        return
     st = getattr(fig, '_suptitle', None)
     if st is not None:
         st.set_fontsize(FS_SUPTITLE)

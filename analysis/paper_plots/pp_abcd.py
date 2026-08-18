@@ -76,6 +76,7 @@ column in this battery is the same column as in sets 01-05.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -84,7 +85,13 @@ import pp_data as D
 import pp_style as S
 
 # ------------------------------------------------------------------ paths
-PULL = Path(r'C:\Users\mouza\Downloads\Rollout_final_version_vs_fDNS\_pull')
+# QG_ABCD_PULL overrides the default delivery-tree location (same idiom as
+# QG_PAPERFIG_STAGE in pp_sgs_ieee_figs).  Added 2026-08-17: the Downloads
+# folder holding _pull was removed in a cleanup, so a re-render must be
+# able to point at a staged mirror without editing this file.
+PULL = Path(os.environ.get(
+    'QG_ABCD_PULL',
+    r'C:\Users\mouza\Downloads\Rollout_final_version_vs_fDNS\_pull'))
 SERIES = Path(__file__).resolve().parent / 'abcd_stage' / 'pull'
 APRIORI_LOCAL = Path(r'C:\Users\mouza\Downloads\training_new_results'
                      r'\apriori_bundles')

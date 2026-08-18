@@ -306,8 +306,12 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1, settle_pad=None, record=None):
                     marker='none', zorder=3,
                     label=(P.display(tok) if ax is ax_cd else None),
                     solid_capstyle='round')
-    ax_cd.set_ylabel(r'$C_D$')
-    ax_cl.set_ylabel(r'$C_L$')
+    # SANAA 2026-08-16: the axis names carry the time argument -- C_D(t),
+    # C_L(t) -- and print larger.  The manuscript's own text writes only
+    # "drag and lift" (no C_d/C_l symbol appears in main.tex), so the
+    # figure keeps its standing upper-case-subscript convention.
+    ax_cd.set_ylabel(r'$C_D(t)$', fontsize=18)
+    ax_cl.set_ylabel(r'$C_L(t)$', fontsize=18)
     ax_cl.set_xlabel(r'$(t-t_0)/T_{\mathrm{shed}}$')
     for ax in (ax_cd, ax_cl):
         ax.grid(alpha=0.22)

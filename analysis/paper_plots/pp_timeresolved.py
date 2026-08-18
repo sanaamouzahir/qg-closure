@@ -968,9 +968,13 @@ def _c3a_time_axis(ax, first_x, veto=None):
         return dict(xscale='linear', why='no positive scored time',
                     ordinate_veto=dict(veto or {}))
     hi = ax.get_xlim()[1]
-    ax.set_xscale('symlog', linthresh=x0, linscale=0.35)
+    # linscale 0.35 -> 0.7 with the 12 pt ticks (Sanaa 2026-08-16,
+    # bigger font everywhere): at 0.35 the '0' and 10^-2 labels
+    # overlap.  The strip holds no samples -- only the drawn join --
+    # so widening it moves no measured point.
+    ax.set_xscale('symlog', linthresh=x0, linscale=0.7)
     ax.set_xlim(0.0, hi)
-    return dict(xscale='symlog', linthresh=float(x0), linscale=0.35,
+    return dict(xscale='symlog', linthresh=float(x0), linscale=0.7,
                 yscale='linear',
                 choice='semilog-x (log abscissa, linear ordinate)',
                 log_log_rejected=True,
@@ -1182,9 +1186,13 @@ def fig_C3a(case, outdir):
             ylo = min(ylo, float(np.nanmin(v)))
     ylo = min(-0.02, ylo - 0.03 * (1.0 - min(ylo, 0.0)))
     ax.set_ylim(ylo, 1.05)
-    ax.set_ylabel(r'$\rho(t)$', fontsize=12.0)
-    ax.set_xlabel(S.tau_label(case))
-    ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=10.0)
+    # SANAA 2026-08-16: bigger font everywhere on this figure -- labels,
+    # title, ticks and legend all one step up (this canvas only; the
+    # size ladder in pp_style.save keeps every other figure unchanged).
+    ax.set_ylabel(r'$\rho(t)$', fontsize=15.0)
+    ax.set_xlabel(S.tau_label(case), fontsize=15.0)
+    ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=13.0)
+    ax.tick_params(labelsize=12.0)
     xrec = _c3a_time_axis(ax, first_x, neg)
     cross, xcross = _c3a_decorrelation_line(ax, sm)
     # TWO UNLABELLED DASHED RULES (Sanaa 2026-08-16: "add two dashed
@@ -1271,8 +1279,12 @@ def fig_C3a(case, outdir):
           # Sanaa 2026-08-16: the two dashed rules get ONE legend
           # entry, named by its symbol only.
           + ([tau_h] if tau_h is not None else []))
-    ax.legend(handles=hs, fontsize=11.5, ncol=1, loc='upper right',
+    ax.legend(handles=hs, fontsize=14.0, ncol=1, loc='upper right',
               framealpha=0.92, facecolor='white', edgecolor='0.7')
+    # Sanaa 2026-08-16 ("bigger font everywhere", this figure): opt out of
+    # the central size ladder, which would otherwise clamp every size set
+    # above back to the suite defaults at save time.
+    fig._pp_size_ladder_exempt = True
     fig.tight_layout(rect=(0, 0.01, 1, 0.97))
     cap = (S.population("valid-masked; the run's own corr definition "
                         '(single-source metrics module, metric_version '
