@@ -669,18 +669,24 @@ def fig_smearing(record):
     im_inset = _paint_dns(insets[0], A1, VL1)
     _paint_fdns(insets[1], A1, VL1)
 
+    from matplotlib.ticker import MaxNLocator
     for ax in axes:
         ax.set_aspect('equal')
-        ax.tick_params(length=2)
+        ax.tick_params(length=2, labelsize=8)
         ax.set_xlim(*xlim0)
         ax.set_ylim(*ylim0)
-        ax.set_xlabel(r'$x$')
-    axes[0].set_ylabel(r'$y$')
+        # integer y ticks: at 8 pt the auto locator drops to 2.5-steps
+        # ('12.5'), whose wider labels print into the neighbouring panel's
+        # inset frame; integers restore the old 10/12/14 and fit the gap
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True,
+                                               steps=[1, 2, 5, 10]))
+        ax.set_xlabel(r'$x$', fontsize=10)
+    axes[0].set_ylabel(r'$y$', fontsize=10)
     for ttl, ax in zip((r'$\omega_{\mathrm{DNS}}$',
                         r'$\bar{\omega}_{\mathrm{fDNS}}$',
                         r'$\bar{\omega}_{\mathrm{fDNS}}$ training pixels'),
                        axes):
-        ax.set_title(ttl, pad=3)
+        ax.set_title(ttl, pad=3, fontsize=10)
     for ax, par in zip(insets, axes[:2]):
         ax.set_aspect('equal')
         ax.set_xlim(*xlim1)
@@ -709,8 +715,8 @@ def fig_smearing(record):
     cax = fig.add_axes([0.918, y0, 0.016, h0 / fig_h])
     cb = fig.colorbar(im_panel, cax=cax)
     cb.set_ticks([-VL, 0.0, VL])
-    cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=7.5)
-    cb.ax.tick_params(labelsize=6)
+    cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=9.5)
+    cb.ax.tick_params(labelsize=7.5)
     out = os.path.join(FIGS, 'dns_fdns_smearing.png')
     fig.savefig(out, bbox_inches='tight')
 
@@ -937,7 +943,7 @@ SPONGE_C = '#F5D547'
 SPONGE_A = 0.5
 
 
-def _dim(ax, p0, p1, label, off=(0, 0), ls='-', fs=5.6, ha='center',
+def _dim(ax, p0, p1, label, off=(0, 0), ls='-', fs=7.0, ha='center',
          va='center', lw=0.9):
     ax.annotate('', xy=p1, xytext=p0,
                 arrowprops=dict(arrowstyle='<->', color=ARROW_C, lw=lw,
@@ -951,7 +957,7 @@ def _inlet(ax, y_lo, y_hi, x0=0.55, dx_a=1.35, n=6):
         ax.annotate('', xy=(x0 + dx_a, yv), xytext=(x0, yv),
                     arrowprops=dict(arrowstyle='-|>', color=INLET_C,
                                     lw=0.8, shrinkA=0, shrinkB=0))
-    ax.text(x0 + 0.5 * dx_a, y_hi + 0.55, 'Inlet', fontsize=5.6,
+    ax.text(x0 + 0.5 * dx_a, y_hi + 0.55, 'Inlet', fontsize=7.0,
             ha='center', va='bottom', color=INLET_C)
 
 
@@ -1086,7 +1092,7 @@ def _sponge_legend(ax):
     # is pixel-identical to the overlay over white.
     ax.legend([h], ['sponge'], loc='upper left',
               bbox_to_anchor=(0.075, 0.925), bbox_transform=ax.transAxes,
-              frameon=False, fontsize=7, handlelength=2.0, handleheight=0.8,
+              frameon=False, fontsize=8.5, handlelength=2.0, handleheight=0.8,
               handletextpad=0.6, borderpad=0.0,
               borderaxespad=0.0).set_zorder(7)
 
@@ -1106,15 +1112,15 @@ D_EXPECT = {'FPC-const': 1.2484088, 'FPCape-const': 2.6471162,
 # Table I values, each re-measured here off the member's own stored
 # chi_obs and gated below.
 REF_LW = 1.5
-REF_FS = 8.0
+REF_FS = 10.0
 REF_LEN = {'FPC-const': (r'$D = 1.26$', 1.2566370614359172),
            'FPCape-const': (r'$h_c = 4.03$', 4.03),
            'FPSub-sail_3900': (r'$L = 10.60$', 10.60)}
 # Zoom callout for the island: D = 1.26 is 5% of the 8pi domain width, so
 # at print size the bare dimension arrow is ~1 mm long.  The inset shows
 # the same chi_obs at 8.4x, and the D arrow is drawn INSIDE it.
-FPC_INSET_BOX = (15.9, 15.1, 8.0, 8.0)      # data coords, parent panel
-FPC_ZOOM_HALF = 1.75                        # half-width of the zoom window
+FPC_INSET_BOX = (15.4, 14.7, 9.4, 9.4)      # data coords, parent panel
+FPC_ZOOM_HALF = 2.1                         # half-width of the zoom window
 
 
 def _geom_fields(PZ, mem):
@@ -1273,14 +1279,14 @@ def fig_reference_lengths(record):
         im, ann, sp = _chi_panel(axes[j], mem, F, MAN, y_sp, x_sp)
         ann['sponge_bands_configured'] = _sponge_bands(
             mem, F['csp'], MAN if mem == 'FPC-const' else None)
-        axes[j].set_title(token, pad=3)
+        axes[j].set_title(token, pad=3, fontsize=10)
         ann_rec[mem], sponge_rec[mem] = ann, sp
-    axes[0].set_ylabel(r'$\bar\chi$', fontsize=9)
+    axes[0].set_ylabel(r'$\bar\chi$', fontsize=12)
     fig.subplots_adjust(left=0.045, right=0.885, top=0.90, bottom=0.02,
                         wspace=0.06)
     _sponge_legend(axes[0])
     cax = fig.add_axes([0.90, 0.10, 0.016, 0.78])
-    fig.colorbar(im, cax=cax).ax.tick_params(labelsize=6.5)
+    fig.colorbar(im, cax=cax).ax.tick_params(labelsize=8)
     out = os.path.join(FIGS, 'reference_lengths.png')
     fig.savefig(out, bbox_inches='tight')
     plt.close(fig)
@@ -1309,7 +1315,7 @@ def fig_reference_lengths(record):
             'with the paper symbol: D = 1.26 (circular island; the square '
             'prism shares it), h_c = 4.03 (coastal cape), L = 10.60 (DARPA '
             'SUBOFF hull). Heavy arrow lw %.1f / label %.1f pt against lw '
-            '%.1f / 5.6 pt for every other dimension. The island is 5%% of '
+            '%.1f / 7.0 pt for every other dimension. The island is 5%% of '
             'the domain width, so its D is drawn inside a %.1fx zoom '
             'callout (indicate_inset_zoom) of its own chi_obs. Sponge '
             'overlay, sponge legend, inlet columns and the x_c / y_c / '
@@ -1344,7 +1350,7 @@ def fig_mask_sdf(record):
         im = axes[j].imshow(F['sdf_s'][F['ysl']], origin='lower',
                             extent=F['ext'], cmap=SEISMIC0, vmin=-1, vmax=1,
                             interpolation=INTERP)
-        axes[j].set_title(token, pad=3)
+        axes[j].set_title(token, pad=3, fontsize=10)
         axes[j].set_aspect('equal')
         axes[j].set_xticks([])
         axes[j].set_yticks([])
@@ -1352,11 +1358,11 @@ def fig_mask_sdf(record):
                             sponge_bands_configured=_sponge_bands(
                                 mem, F['csp'],
                                 MAN if mem == 'FPC-const' else None))
-    axes[0].set_ylabel(r'$\mathrm{sdf}$', fontsize=9)
+    axes[0].set_ylabel(r'$\mathrm{sdf}$', fontsize=12)
     fig.subplots_adjust(left=0.045, right=0.885, top=0.90, bottom=0.02,
                         wspace=0.06)
     cax = fig.add_axes([0.90, 0.10, 0.016, 0.78])
-    fig.colorbar(im, cax=cax).ax.tick_params(labelsize=6.5)
+    fig.colorbar(im, cax=cax).ax.tick_params(labelsize=8)
     out = os.path.join(FIGS, 'mask_sdf_channels.png')
     fig.savefig(out, bbox_inches='tight')
     plt.close(fig)
@@ -1615,7 +1621,7 @@ def _inflow_arrows(ax, y_lo, y_hi, n=6, x0=ARROW_X0, dx_a=ARROW_DX):
         ax.annotate('', xy=(x0 + dx_a, yv), xytext=(x0, yv),
                     arrowprops=dict(arrowstyle='-|>', color=INLET_C,
                                     lw=0.8, shrinkA=0, shrinkB=0))
-    ax.text(x0 + 0.5 * dx_a, y_hi + 0.6, r'$U(t)$', fontsize=5.6,
+    ax.text(x0 + 0.5 * dx_a, y_hi + 0.6, r'$U(t)$', fontsize=7.0,
             ha='center', va='bottom', color=INLET_C)
 
 
@@ -1659,7 +1665,7 @@ def _field_cell(ax, member, vmax):
     ax.set_ylim(0, Y_TOP)
     ax.set_xticks([0, 8, 16, 24])
     ax.set_yticks([0, 8, 16])
-    ax.tick_params(labelsize=5.5, length=2)
+    ax.tick_params(labelsize=7.0, length=2)
     # inlet arrows: a short column centred on the body's height, kept
     # clear of the inset (upper right) and the axes frame
     yc_body = float(np.nonzero(body.any(axis=1))[0].mean()) * dxf
@@ -1832,7 +1838,7 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
             im, rec, a = _field_cell(ax, member, vmax)
             ims[(r, j)] = im
             axes_rows[r].append(ax)
-            ax.set_title(title, fontsize=6.6, pad=2.5)
+            ax.set_title(title, fontsize=8.4, pad=2.5)
             if r == 0:
                 ax.set_xticklabels([])
             if j > 0:
@@ -1840,7 +1846,7 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
             if annotate_re:
                 nu = float(OV.MEMBERS[member]['nu'])
                 lab, re_val, re_check = _re_label(member, nu)
-                ax.text(L - 0.35, 0.30, lab, fontsize=5.4,
+                ax.text(L - 0.35, 0.30, lab, fontsize=6.8,
                         ha='right', va='bottom', zorder=6,
                         bbox=dict(facecolor='white', alpha=0.85, pad=1.0,
                                   edgecolor='none'))
@@ -1877,12 +1883,12 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
         axi.axvspan(0.0, 30.0, color='0.85', alpha=0.55, lw=0)
         axi.set_ylim(y0, y1)
         axi.set_xlim(0.0, float(t.max()))
-        axi.tick_params(labelsize=4.4, length=1.5)
+        axi.tick_params(labelsize=5.5, length=1.5)
         axi.set_xticks([0, 60, 120] if t.max() <= 130 else [0, 150, 300])
         axi.grid(True, alpha=0.25, lw=0.4)
         xt, ha = (0.05, 'left') if tag == 'left' else (0.95, 'right')
         axi.text(xt, 0.92, r'$U(t)$', transform=axi.transAxes,
-                 fontsize=4.8, va='top', ha=ha)
+                 fontsize=6.0, va='top', ha=ha)
         a['inset_ylim'] = [y0, y1]
         a['inset_tag_corner'] = tag
         a['inset_corner'] = corner
@@ -1920,13 +1926,13 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
     if cbar == 'normalized':
         cax = fig.add_subplot(gs[:, 3])
         cb = fig.colorbar(src[0], cax=cax)
-        cb.set_label(lab, fontsize=6.5)
-        cb.ax.tick_params(labelsize=5.5)
+        cb.set_label(lab, fontsize=8.2)
+        cb.ax.tick_params(labelsize=7.0)
     else:
         for r in range(2):
             cb = fig.colorbar(src[r], cax=fig.add_subplot(gs[r, 3]))
-            cb.set_label(lab, fontsize=6)
-            cb.ax.tick_params(labelsize=5.5)
+            cb.set_label(lab, fontsize=7.5)
+            cb.ax.tick_params(labelsize=7.0)
     # row super-titles (Sanaa's wording, verbatim) + the ONE x and ONE y
     # label, both placed off the drawn axes boxes (aspect='equal' re-fits
     # those boxes at draw time, so their positions are read, not assumed)
@@ -1936,14 +1942,14 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
         x_mid = 0.5 * (min(b.x0 for b in boxes) + max(b.x1 for b in boxes))
         y_top = max(b.y1 for b in boxes)
         fig.text(x_mid, y_top + 0.040, ROW_TITLES[r], ha='center',
-                 va='bottom', fontsize=8.2)
+                 va='bottom', fontsize=10.4)
     allb = [ax.get_position() for row in axes_rows for ax in row]
     x_mid = 0.5 * (min(b.x0 for b in allb) + max(b.x1 for b in allb))
     y_mid = 0.5 * (min(b.y0 for b in allb) + max(b.y1 for b in allb))
     fig.text(x_mid, min(b.y0 for b in allb) - 0.052, r'$x$',
-             ha='center', va='top', fontsize=8)
+             ha='center', va='top', fontsize=10)
     fig.text(min(b.x0 for b in allb) - 0.032, y_mid, r'$y$',
-             ha='right', va='center', fontsize=8, rotation=90)
+             ha='right', va='center', fontsize=10, rotation=90)
     out = out_path or os.path.join(FIGS, 'case_setup.png')
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, bbox_inches='tight')
