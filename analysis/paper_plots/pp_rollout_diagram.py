@@ -151,10 +151,10 @@ C_TYPE = 'white'                                   # math inside the boxes
 # but then the arrows read as a second, unexplained warm hue.
 C_HEAD = C_ORANGE
 
-FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 9.0, 8.0, 9.0, 7.0
+FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 10.5, 9.5, 10.5, 8.0
 LW_RULE, LW_ARROW = 0.9, 1.9
-PADX, PADY = 9.0, 7.0          # box interior padding, points
-GAP_MIN, GAPY = 22.0, 34.0     # min horizontal arrow run; top row -> step box
+PADX, PADY = 7.5, 6.0          # box interior padding, points
+GAP_MIN, GAPY = 16.0, 34.0     # min horizontal arrow run; top row -> step box
 SUM_GAP = 16.0                 # step box -> recursion line
 MARGIN = 6.0
 ROUND = 3.0
@@ -187,9 +187,16 @@ STAGES = [
      '\n'.join([
          r'$\widehat y_t=\widehat y_{\rm CNN}(\theta_t;\zeta,\dot\zeta)$',
          r'$+\,\widehat r_{\rm GP}(\theta_t)$'])),
-    (r'denormalization, $\sigma_{\rm loc}$ frozen',
-     r'$\widehat\Pi_t=\widehat y_t\,\sigma_{\rm loc}(\mathbf{x})\,'
-     r'U(t)^2/D_\chi^2$'),
+    # TWO LINES (Sanaa 2026-08-16, "put Pi=.. in two lines"): the SAME
+    # formula -- same symbols, no new operator -- broken at the last
+    # product.  Narrowing this box (the widest of the four) is what lets
+    # the whole row carry bigger type inside \textwidth.
+    # The HEAD wraps too (same words): one-line it is 149 pt at 9.5 pt and
+    # would hand the box the very width the body split just freed.
+    ('denormalization,\n$\\sigma_{\\rm loc}$ frozen',
+     '\n'.join([
+         r'$\widehat\Pi_t=\widehat y_t\,\sigma_{\rm loc}(\mathbf{x})\,$',
+         r'$U(t)^2/D_\chi^2$'])),
 ]
 
 STEP_HEAD = (r'AB2CN2 step $\mathcal{A}$, $\widehat\Pi$ in the explicit '
@@ -265,7 +272,13 @@ def build():
         sw, sh = _body_size(STEP_BODY, FS_BOX)
         step_w = max(sw, _w(STEP_HEAD, FS_HEAD)) + 2 * PADX
         step_h = sh + 2 * PADY
-        head_h = _h('Ag', FS_HEAD) * 1.9
+        # heads may be MULTI-LINE (the denormalization head wraps since
+        # 2026-08-17): the reserved band is the tallest head's measured
+        # ink plus the same clearance a one-line head had.
+        hl1 = _h('Ag', FS_HEAD)
+        head_h = max(_h(h, FS_HEAD)
+                     for h in [s for s, _ in STAGES] + [STEP_HEAD]) \
+            + 0.9 * hl1
         sum_h = _h(SUMMARY, FS_SUM) * 1.15
 
         # ---- the canvas is EXACTLY \textwidth; slack becomes arrow run ---
@@ -299,8 +312,9 @@ def build():
                 boxstyle='round,pad=0,rounding_size=%.2f' % ROUND,
                 facecolor=C_FILL, edgecolor=C_RULE, linewidth=LW_RULE,
                 zorder=2, mutation_aspect=1.0))
-            ax.text(x + w / 2.0, y - 0.30 * head_h, head, ha='center',
-                    va='bottom', fontsize=FS_HEAD, color=C_HEAD, zorder=5)
+            ax.text(x + w / 2.0, y - 0.45 * hl1, head, ha='center',
+                    va='bottom', fontsize=FS_HEAD, color=C_HEAD,
+                    linespacing=1.15, zorder=5)
             ax.text(x + w / 2.0, y + h / 2.0, body, ha='center', va='center',
                     fontsize=fs, color=C_TYPE, linespacing=1.55, zorder=5)
 
