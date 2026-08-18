@@ -1,64 +1,75 @@
 figure: regiongp_alarm.png
-panels:
-- title: Coastal cape
-  stage0_tag: cape_reg_best
-  ckpt: runs_piff/piff_cape_gpres_reg/best.pt
-  members:
-  - FPCape-const
-  - FPCape-sine
-  - FPCape-sine_Phalf
-  - FPCape-ramp
-  - FPCape-ou
-  - FPCape-tel
-  - FPCape-const_short
-  ood_members:
-  - FPCape-const_short
-  n_frames_per_member:
-    FPCape-const: 40
-    FPCape-sine: 40
-    FPCape-sine_Phalf: 40
-    FPCape-ramp: 27
-    FPCape-ou: 40
-    FPCape-tel: 23
-    FPCape-const_short: 40
-  pooled_id_median_vgp: 0.05694495514035225
-  population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
-    checkpoint
-  quantity: per-pixel EPISTEMIC v_GP (latent posterior variance, likelihood noise
-    excluded) -- unaffected by the stage0 unit-noise defect
-  normalized_median:
-    FPCape-const: 0.9810485969392344
-    FPCape-sine: 1.479608885097486
-    FPCape-sine_Phalf: 1.2161866591391037
-    FPCape-ramp: 0.6249183487291841
-    FPCape-ou: 0.762706900313325
-    FPCape-tel: 0.6183632195247365
-    FPCape-const_short: 1.5276033140030663
-- title: Circular island
+spec: cross-geometry representative bars, Sanaa 2026-08-18b
+quantity: per-pixel EPISTEMIC v_GP (latent posterior variance, likelihood noise excluded)
+  -- unaffected by the stage0 unit-noise defect; 40-frame stage0 npz
+normalization: PER-FIT pooled ID median (concatenated per-pixel samples of the fit's
+  trained_on members); cross-fit outputscales differ, so bars are only normalized
+  within their own fit
+population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+  checkpoint
+bars:
+- member: FPC-const
   stage0_tag: fpc_reg_best
   ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
-  members:
-  - FPC-const
-  - FPC-sine
-  - FPC-ramp
-  - FPC-ou
-  - FPC-telS-A
-  ood_members:
-  - FPC-telS-A
-  n_frames_per_member:
-    FPC-const: 40
-    FPC-sine: 40
-    FPC-ramp: 38
-    FPC-ou: 40
-    FPC-telS-A: 40
-  pooled_id_median_vgp: 0.03376375883817673
-  population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
-    checkpoint
-  quantity: per-pixel EPISTEMIC v_GP (latent posterior variance, likelihood noise
-    excluded) -- unaffected by the stage0 unit-noise defect
-  normalized_median:
-    FPC-const: 0.8966637207490795
-    FPC-sine: 1.6197365996608333
-    FPC-ramp: 1.163017866383329
-    FPC-ou: 0.7870690216353925
-    FPC-telS-A: 1.4594680356908398
+  label: ID
+  x_label: $\mathrm{Re}_D = 3900$
+  median_vgp: 0.030274737626314163
+  iqr_vgp:
+  - 0.020141313783824444
+  - 0.04144456423819065
+  pooled_id_median_vgp_of_fit: 0.03376375883817673
+  normalized_median: 0.8966637207490795
+  n_px: 1365440
+- member: FPC-sine
+  stage0_tag: fpc_reg_best
+  ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+  label: ID
+  x_label: $\mathrm{Re}_D(t) = U^{(1)}(t)\,D/\nu_0$
+  median_vgp: 0.05468839593231678
+  iqr_vgp:
+  - 0.03616561368107796
+  - 0.06916223652660847
+  pooled_id_median_vgp_of_fit: 0.03376375883817673
+  normalized_median: 1.6197365996608333
+  n_px: 1365440
+- member: FPCape-tel
+  stage0_tag: cape_reg_best
+  ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+  label: ID
+  x_label: $\mathrm{Re}_{h_c}(t) = U^{(4)}(t)\,h_c/\nu_0$
+  median_vgp: 0.03521266579627991
+  iqr_vgp:
+  - 0.02325880527496338
+  - 0.050944361835718155
+  pooled_id_median_vgp_of_fit: 0.05694495514035225
+  normalized_median: 0.6183632195247365
+  n_px: 901577
+- member: FPSq-chirp
+  stage0_tag: fpc_reg_prism_best
+  ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+  label: OOD
+  x_label: $\mathrm{Re}_D(t) = U(t)\,D/\nu_0$
+  median_vgp: 0.07032319903373718
+  iqr_vgp:
+  - 0.07032319903373718
+  - 0.07032319903373718
+  pooled_id_median_vgp_of_fit: 0.03376375883817673
+  normalized_median: 2.0828012476567817
+  n_px: 1363920
+id_band_normalized_medians:
+  FPC-const [fpc_reg_best]: 0.8966637253761292
+  FPC-sine [fpc_reg_best]: 1.6197365522384644
+  FPC-ramp [fpc_reg_best]: 1.1630178689956665
+  FPC-ou [fpc_reg_best]: 0.7870690226554871
+  FPCape-const [cape_reg_best]: 0.981048583984375
+  FPCape-sine [cape_reg_best]: 1.4796088933944702
+  FPCape-sine_Phalf [cape_reg_best]: 1.2161866426467896
+  FPCape-ramp [cape_reg_best]: 0.6249183416366577
+  FPCape-ou [cape_reg_best]: 0.7627068758010864
+  FPCape-tel [cape_reg_best]: 0.6183632016181946
+submarine: OMITTED -- no region-GP fit of the submarine exists (ORCD runs_piff has
+  only piff_sub_gpres_v4nr*, checked 2026-08-18)
+skipped_missing_tags: []
+U_index_convention: 'U^(k) numbers the MODULATED training inlet families: U^(1)=sine(P1),
+  U^(2)=ramp, U^(3)=OU, U^(4)=telegraph; the prism chirp is the protocol figure''s
+  un-indexed new-modulation U(t)'

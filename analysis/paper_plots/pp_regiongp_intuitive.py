@@ -3,15 +3,28 @@ region-input heteroscedastic SVGP (the NEW model ONLY -- nothing from the
 old 36-input GP / uq_* battery), Sanaa spec 2026-08-18: intuitive,
 readable in seconds by a non-GP audience.
 
-    regiongp_alarm.png                per-member bar chart: median epistemic
-                                      v_GP normalized by the pooled ID
-                                      median; ID gray, OOD colored; shaded
-                                      band = ID members' range; whiskers =
-                                      per-member IQR
-    regiongp_sigma_vs_error_map.png   ONE OOD member, TIME-ACCUMULATED
-                                      side-by-side: RMS CNN residual vs
-                                      time-mean predicted total sigma
-                                      (frozen noise table)
+    regiongp_alarm.png                CROSS-GEOMETRY bar chart (Sanaa spec
+                                      2026-08-18b): representative IND
+                                      members of each geometry + the OOD
+                                      prism on ONE axes, bars labeled by
+                                      their PAPER Reynolds definitions;
+                                      median epistemic v_GP normalized
+                                      PER-FIT by that fit's pooled ID
+                                      median (cross-fit outputscales
+                                      differ); ID gray + shaded ID band,
+                                      OOD colored, IQR whiskers. No
+                                      submarine bar: no region-GP fit of
+                                      the submarine exists (runs_piff has
+                                      only piff_sub_gpres_v4nr*, checked
+                                      on ORCD 2026-08-18).
+    regiongp_sigma_vs_error_map.png   THE PRISM (FPSq-chirp) under the
+                                      ISLAND region GP, restyled as a
+                                      FIELD plot (Sanaa spec 2026-08-18b):
+                                      TIME-MEAN SIGNED standardized SVGP
+                                      residual <r>_t vs time-mean total
+                                      predictive sigma <sigma>_t, bwr
+                                      257-LUT, gaussian interpolation,
+                                      flow-bbox crop
     regiongp_sigma_vs_error_binned.png binned median |residual| vs predicted
                                       total sigma, ideal Gaussian-median
                                       diagonal dashed; ID pooled + OOD
@@ -43,9 +56,13 @@ UNITS (L002): residual and sigma are both in the GP's NONDIM standardized
 units (y/sigma_loc - pred_std); the map/binned comparisons are
 unit-consistent by construction, no conversion applied.
 
-CMAPS: RMS error and sigma are POSITIVE magnitude fields, not signed --
-sequential CMAP_MAG (magma) per pp_style protocol 3.2; bwr/seismic are
-reserved for signed data (rule 10).
+CMAPS: the map pair is drawn as a FIELD plot on Sanaa's explicit
+2026-08-18b order -- pp_style.CMAP_FIELD (bwr, 257-level LUT,
+exact-white centre), interpolation='gaussian', 0-centred norm on the
+signed residual; the strictly-positive sigma panel uses the UPPER half
+of the same LUT from 0 (recorded judgment call in the sidecar).  This
+per-figure order supersedes rule 10's seismic-for-error default HERE
+only; everywhere else the field/error split stands.
 """
 import os
 import sys
@@ -85,6 +102,27 @@ PANELS = [
 
 MAP_MEMBER = {'cape_reg_best': 'FPCape-const_short',
               'fpc_reg_best': 'FPC-telS-A'}
+
+# Cross-geometry alarm bars (Sanaa 2026-08-18b): (stage0 tag = the FIT the
+# member is scored under, member, paper Re label, OOD?).  Re notation reads
+# from paper/sgs_ieee/main.tex: Rey macro = mathrm{Re}, island Dcyl = D,
+# cape Hcape = h_c (Table I), nuz = nu_0; the inlet-family superscript
+# index U^{(k)}(t) is the generalisation-protocol figure's numbering of
+# the MODULATED training families (pp_genprot_build COLS), which is the
+# only assignment consistent with BOTH of Sanaa's examples (island
+# modulated = U^{(1)} and cape = U^{(4)}): U^{(1)}=sine(P1), U^{(2)}=ramp,
+# U^{(3)}=OU, U^{(4)}=telegraph.  The prism's chirped inlet is the
+# protocol figure's un-indexed 'new modulation U(t)' -- no superscript.
+ALARM_REPS = [
+    ('fpc_reg_best', 'FPC-const',
+     r'$\mathrm{Re}_D = 3900$', False),
+    ('fpc_reg_best', 'FPC-sine',
+     r'$\mathrm{Re}_D(t) = U^{(1)}(t)\,D/\nu_0$', False),
+    ('cape_reg_best', 'FPCape-tel',
+     r'$\mathrm{Re}_{h_c}(t) = U^{(4)}(t)\,h_c/\nu_0$', False),
+    ('fpc_reg_prism_best', 'FPSq-chirp',
+     r'$\mathrm{Re}_D(t) = U(t)\,D/\nu_0$', True),
+]
 
 
 def _short(name):
@@ -126,63 +164,82 @@ def _load_sigerr(root, tag):
 
 
 # ------------------------------------------------------------------ #
+def _pooled_id_median(stage0, tag):
+    """Pooled ID median of per-pixel v_GP for ONE fit's stage0 probe:
+    concatenated samples of the members the checkpoint was trained on.
+    Per-fit by construction -- cross-fit outputscales differ, so no
+    number from one fit ever normalizes another fit's bar."""
+    z = stage0[tag]['samples']
+    ids = [m for m in stage0[tag]['header']['trained_on'] if m in z.files]
+    return np.median(np.concatenate([np.asarray(z[m]) for m in ids])), ids
+
+
 def fig_alarm(stage0, out):
-    """One bar per member: median v_GP / pooled ID median (epistemic
-    'alarm level'); whiskers = the member's own IQR on the same scale."""
-    panels = [(t, tag, mem, ood) for (t, tag, mem, ood) in PANELS
-              if tag in stage0]
-    fig, axs = plt.subplots(1, len(panels),
-                            figsize=(4.05 * len(panels), 4.0), sharey=True)
-    axs = np.atleast_1d(axs)
-    meta = {'figure': 'regiongp_alarm.png', 'panels': []}
-    ymax = 0.0
-    for ax, (title, tag, members, oods) in zip(axs, panels):
+    """CROSS-GEOMETRY alarm bars (Sanaa 2026-08-18b): representative IND
+    members of each geometry + the OOD prism on one axes.  Bar = the
+    member's median per-pixel epistemic v_GP normalized by ITS fit's
+    pooled ID median; whiskers = the member's own IQR on the same scale;
+    shaded band = the normalized medians of ALL ID members of every fit
+    drawn (not only the representative bars).  x labels are the paper's
+    Reynolds definitions (main.tex Table I notation).  No submarine bar:
+    no region-GP fit of the submarine exists (checked ORCD 2026-08-18)."""
+    reps = [(tag, m, lab, ood) for (tag, m, lab, ood) in ALARM_REPS
+            if tag in stage0]
+    missing = [(tag, m) for (tag, m, _, _) in ALARM_REPS
+               if tag not in stage0]
+    pooled, id_lists = {}, {}
+    for tag in {t for (t, _, _, _) in reps}:
+        pooled[tag], id_lists[tag] = _pooled_id_median(stage0, tag)
+    # the fpc fit appears under two probe tags (fpc_reg_best and the prism
+    # rescoring fpc_reg_prism_best) -- SAME checkpoint, so their pooled ID
+    # medians must agree or something upstream drifted (L003).
+    tags_by_ck = {}
+    for tag in pooled:
+        tags_by_ck.setdefault(stage0[tag]['header']['ckpt'], []).append(tag)
+    for ck, tags in tags_by_ck.items():
+        vals = [pooled[t] for t in tags]
+        if max(vals) / min(vals) > 1.02:
+            raise SystemExit(f'pooled ID median differs across probes of '
+                             f'the same ckpt {ck}: '
+                             f'{dict(zip(tags, vals))} (L003)')
+    # ID band: normalized medians of ALL ID members of every distinct FIT
+    # (one probe tag per checkpoint, so no member is counted twice)
+    band, band_members = [], []
+    for ck, tags in tags_by_ck.items():
+        tag = sorted(tags, key=lambda t: len(id_lists[t]))[-1]
         z = stage0[tag]['samples']
-        hdr = stage0[tag]['header']
-        if members is None:                       # hook panels: derive
-            members = [k for k in z.files if not k.endswith('__frame_med')]
-            oods = {m for m in members
-                    if m not in set(hdr.get('trained_on', []))}
-        pooled_id = np.median(np.concatenate(
-            [np.asarray(z[m]) for m in members if m not in oods]))
-        q25, q50, q75 = {}, {}, {}
-        for m in members:
-            v = np.asarray(z[m])
-            q25[m], q50[m], q75[m] = np.percentile(v, [25, 50, 75])
-        norm = {m: q50[m] / pooled_id for m in members}
-        idr = [norm[m] for m in members if m not in oods]
-        ax.axhspan(min(idr), max(idr), color=C_ID_BAR, alpha=0.25, lw=0,
-                   zorder=1)
-        xs = np.arange(len(members))
-        for i, m in enumerate(members):
-            c = C_OOD if m in oods else C_ID_BAR
-            ax.bar(i, norm[m], width=0.62, color=c, zorder=3)
-            ax.errorbar(i, norm[m],
-                        yerr=[[norm[m] - q25[m] / pooled_id],
-                              [q75[m] / pooled_id - norm[m]]],
-                        fmt='none', ecolor='0.25', elinewidth=1.4,
-                        capsize=3.5, zorder=4)
-        ax.axhline(1.0, color='k', ls=':', lw=1.0, zorder=2)
-        ax.set_xticks(xs)
-        ax.set_xticklabels([_short(m) for m in members], rotation=30,
-                           ha='right', fontsize=S.FS_TICK * 0.95)
-        ax.set_title(title)
-        ax.grid(alpha=0.25, lw=0.5, axis='y')
-        ymax = max(ymax, max(q75[m] / pooled_id for m in members))
-        meta['panels'].append({
-            'title': title, 'stage0_tag': tag, 'ckpt': hdr['ckpt'],
-            'members': members, 'ood_members': sorted(oods),
-            'n_frames_per_member': {m: int(np.asarray(
-                z[m + '__frame_med']).size) for m in members},
-            'pooled_id_median_vgp': float(pooled_id),
-            'population': hdr['population'],
-            'quantity': 'per-pixel EPISTEMIC v_GP (latent posterior '
-                        'variance, likelihood noise excluded) -- '
-                        'unaffected by the stage0 unit-noise defect',
-            'normalized_median': {m: float(norm[m]) for m in members}})
-    axs[0].set_ylim(0.0, ymax * 1.32)
-    axs[0].set_ylabel(r'median $v_{\mathrm{GP}}$ / pooled ID median')
-    axs[0].legend(handles=[
+        for m in id_lists[tag]:
+            band.append(float(np.median(np.asarray(z[m])) / pooled[tag]))
+            band_members.append(f'{m} [{tag}]')
+    fig, ax = plt.subplots(figsize=(6.4, 4.2))
+    ax.axhspan(min(band), max(band), color=C_ID_BAR, alpha=0.25, lw=0,
+               zorder=1)
+    rows = []
+    for i, (tag, m, lab, ood) in enumerate(reps):
+        v = np.asarray(stage0[tag]['samples'][m])
+        q25, q50, q75 = np.percentile(v, [25, 50, 75])
+        n = q50 / pooled[tag]
+        ax.bar(i, n, width=0.62, color=C_OOD if ood else C_ID_BAR,
+               zorder=3)
+        ax.errorbar(i, n, yerr=[[n - q25 / pooled[tag]],
+                                [q75 / pooled[tag] - n]],
+                    fmt='none', ecolor='0.25', elinewidth=1.4,
+                    capsize=3.5, zorder=4)
+        rows.append({'member': m, 'stage0_tag': tag,
+                     'ckpt': stage0[tag]['header']['ckpt'],
+                     'label': 'OOD' if ood else 'ID', 'x_label': lab,
+                     'median_vgp': float(q50),
+                     'iqr_vgp': [float(q25), float(q75)],
+                     'pooled_id_median_vgp_of_fit': float(pooled[tag]),
+                     'normalized_median': float(n),
+                     'n_px': int(v.size)})
+    ax.axhline(1.0, color='k', ls=':', lw=1.0, zorder=2)
+    ax.set_xticks(np.arange(len(reps)))
+    ax.set_xticklabels([lab for (_, _, lab, _) in reps], rotation=18,
+                       ha='right', fontsize=S.FS_TICK)
+    ax.set_ylabel(r'median $v_{\mathrm{GP}}$ / pooled ID median (per fit)')
+    ax.grid(alpha=0.25, lw=0.5, axis='y')
+    ax.legend(handles=[
         Patch(color=C_ID_BAR, label='ID member'),
         Patch(color=C_OOD, label='OOD member'),
         Patch(color=C_ID_BAR, alpha=0.25, label='ID range'),
@@ -190,49 +247,97 @@ def fig_alarm(stage0, out):
         loc='upper left')
     fig.tight_layout()
     fig.savefig(out, dpi=DPI, facecolor='white')
-    _sidecar(out, meta)
+    _sidecar(out, {
+        'figure': 'regiongp_alarm.png',
+        'spec': 'cross-geometry representative bars, Sanaa 2026-08-18b',
+        'quantity': 'per-pixel EPISTEMIC v_GP (latent posterior variance, '
+                    'likelihood noise excluded) -- unaffected by the '
+                    'stage0 unit-noise defect; 40-frame stage0 npz',
+        'normalization': 'PER-FIT pooled ID median (concatenated '
+                         'per-pixel samples of the fit\'s trained_on '
+                         'members); cross-fit outputscales differ, so '
+                         'bars are only normalized within their own fit',
+        'population': stage0[reps[0][0]]['header']['population'],
+        'bars': rows,
+        'id_band_normalized_medians': dict(zip(band_members,
+                                               [float(b) for b in band])),
+        'submarine': 'OMITTED -- no region-GP fit of the submarine '
+                     'exists (ORCD runs_piff has only '
+                     'piff_sub_gpres_v4nr*, checked 2026-08-18)',
+        'skipped_missing_tags': missing,
+        'U_index_convention': 'U^(k) numbers the MODULATED training '
+                              'inlet families: U^(1)=sine(P1), '
+                              'U^(2)=ramp, U^(3)=OU, U^(4)=telegraph; '
+                              'the prism chirp is the protocol figure\'s '
+                              'un-indexed new-modulation U(t)'})
     plt.close(fig)
 
 
 # ------------------------------------------------------------------ #
 def fig_map(sigerr, out):
-    """ONE OOD member (fat cape const_short), time-accumulated over every
-    probe frame (never a single snapshot -- single-frame-phase-artifact
-    lesson): RMS CNN residual vs time-mean predicted total sigma."""
-    tag = 'cape_reg_best'
+    """THE PRISM (FPSq-chirp) under the island region GP, restyled as a
+    FIELD plot (Sanaa 2026-08-18b): left = TIME-MEAN SIGNED standardized
+    SVGP residual <r_SVGP>_t (r = y/sigma_loc - pred_std, the pipeline's
+    GP target residual), right = time-mean total predictive sigma
+    <sigma_SVGP>_t.  Time-accumulated over every probe frame (never a
+    single snapshot -- single-frame-phase-artifact lesson).  bwr 257-LUT
+    per pp_style (CMAP_FIELD; Sanaa's explicit per-figure order -- for
+    THIS figure the residual is drawn as a field, not with the seismic
+    error map), interpolation='gaussian', 0-centred norm on the signed
+    panel, upper-half-of-bwr from 0 on the strictly-positive sigma panel
+    (recorded judgment call), tight crop to the flow region.  No text on
+    canvas beyond the two titles and colorbars."""
+    tag = 'fpc_reg_prism_best'
     if tag not in sigerr:
-        raise SystemExit('cape sigma_err artifacts missing -- figure 2 '
-                         'needs the stage0_sigma_err probe output')
+        raise SystemExit('prism sigma_err artifacts missing -- figure 2 '
+                         'needs the fpc_reg_prism_best probe output')
     se = sigerr[tag]
-    member = MAP_MEMBER[tag]
+    member = 'FPSq-chirp'
     mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
-    rms = np.asarray(mp['rms_err'], float)
+    mr = np.asarray(mp['mean_r'], float)
     sig = np.asarray(mp['mean_sigma_tot'], float)
     valid = np.asarray(mp['valid'], bool)
-    # crop to the valid-mask bounding box (the conf's upstream strip and
-    # sponge cut leave a dead frame that wastes half the canvas)
+    # crop: tight bbox around the valid/wake region (the conf's upstream
+    # strip and sponge cuts leave a dead frame that wastes space)
     ys, xs = np.where(valid)
     y0, y1 = int(ys.min()), int(ys.max()) + 1
     x0, x1 = int(xs.min()), int(xs.max()) + 1
-    rms_m = np.where(valid, rms, np.nan)[y0:y1, x0:x1]
+    mr_m = np.where(valid, mr, np.nan)[y0:y1, x0:x1]
     sig_m = np.where(valid, sig, np.nan)[y0:y1, x0:x1]
-    cmap = plt.get_cmap(S.CMAP_MAG).copy()
-    cmap.set_bad('0.75')
-    ny, nx = rms_m.shape
-    # per-panel color scales: RMS is heavy-tailed (p99 ~ 2.5x sigma's
-    # ceiling); a shared scale flattens the sigma panel to one colour
-    fig, axs = plt.subplots(1, 2, figsize=(9.6, 4.8 * ny / nx + 0.9),
+    ny, nx = mr_m.shape
+
+    # signed panel: 0-centred symmetric range at the 99.5th percentile of
+    # |<r>_t| over valid pixels (heavy-tailed near the body)
+    amax = float(np.nanpercentile(np.abs(mr_m), 99.5))
+    cm_field = S.CMAP_FIELD.copy()
+    cm_field.set_bad('0.75')
+    # sigma panel JUDGMENT CALL (recorded): sigma_tot spans only
+    # [~0.285, 0.339] here (prism v_GP saturated at the outputscale), so
+    # BOTH literal options fail -- a 0-centred bwr puts everything deep
+    # red, and so does the upper-half-from-0 fallback (data occupy the
+    # top 15% of [0, max]; verified: uniform red panel, ring/region
+    # structure invisible).  Sanaa's preferred option is a CENTERED norm
+    # "if you can make it read well": centering the SAME bwr LUT on the
+    # field's own median (white = median sigma, blue = quieter, red =
+    # louder, symmetric p99.5 deviation range) is the one choice that
+    # keeps the 257-LUT field styling AND shows the structure; the
+    # colorbar carries the absolute values so white != 0 cannot mislead.
+    smed = float(np.nanmedian(sig_m))
+    sdev = float(np.nanpercentile(np.abs(sig_m - smed), 99.5))
+
+    fig, axs = plt.subplots(1, 2, figsize=(7.6, 6.4 * ny / nx * 0.55),
                             constrained_layout=True)
-    for ax, fld, ttl in [(axs[0], rms_m, 'RMS CNN residual'),
-                         (axs[1], sig_m,
-                          r'time-mean predicted $\sigma$')]:
-        vmax = float(np.nanpercentile(fld, 99.5))
-        im = ax.imshow(fld, origin='lower', cmap=cmap, vmin=0.0,
-                       vmax=vmax, interpolation='nearest', aspect='equal')
-        cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03,
-                          location='bottom')
+    panels = [
+        (axs[0], mr_m, r'$\langle r_{\rm SVGP}\rangle_t$',
+         cm_field, -amax, amax),
+        (axs[1], sig_m, r'$\langle \sigma_{\rm SVGP}\rangle_t$',
+         cm_field, smed - sdev, smed + sdev),
+    ]
+    for ax, fld, ttl, cm, lo, hi in panels:
+        im = ax.imshow(fld, origin='lower', cmap=cm, vmin=lo, vmax=hi,
+                       interpolation='gaussian', aspect='equal')
+        cb = S.colorbar_same_size(fig, ax, im)
         cb.ax.tick_params(labelsize=S.FS_TICK)
-        cb.set_label('standardized residual units')
         ax.set_title(ttl)
         ax.set_xticks([])
         ax.set_yticks([])
@@ -240,23 +345,43 @@ def fig_map(sigerr, out):
     cc = se['header']['consistency_check']
     _sidecar(out, {
         'figure': 'regiongp_sigma_vs_error_map.png',
-        'member': member, 'label': 'OOD',
+        'spec': 'prism field-style sigma map pair, Sanaa 2026-08-18b',
+        'member': member, 'label': 'OOD (geometry + inlet modulation)',
         'ckpt': se['header']['ckpt'],
         'n_frames_accumulated': int(mp['n_frames']),
         't_window': [float(mp['times'][0]), float(mp['times'][-1])],
-        'grid_full': [int(rms.shape[0]), int(rms.shape[1])],
-        'crop_valid_bbox': [int(y0), int(y1), int(x0), int(x1)],
+        'grid_full': [int(mr.shape[0]), int(mr.shape[1])],
+        'crop_flow_bbox_rows_cols': [int(y0), int(y1), int(x0), int(x1)],
         'population': se['header']['population'],
         'units': se['header']['residual_units'],
+        'left_panel': 'TIME-MEAN SIGNED r (mean_r accumulator; NOT the '
+                      'RMS -- signed as ordered)',
         'sigma_total': 'sqrt(v_GP + sigma_n^2(region, xi)) with the '
                        'checkpoint FROZEN noise table (stage0 unit-noise '
                        'defect corrected)',
         'noise_table_consistency': cc,
-        'colormap': 'magma (positive magnitude fields; seismic/bwr '
-                    'reserved for signed data)',
-        'color_scale': 'per-panel vmax at the 99.5th valid percentile '
-                       '(RMS is heavy-tailed; a shared scale flattens '
-                       'the sigma panel)'})
+        'colormap': 'pp_style.CMAP_FIELD bwr 257-LUT (exact-white '
+                    'centre, mirror-symmetric; assert_field_lut at '
+                    'import); Sanaa explicit order for THIS figure: '
+                    'field styling, not the seismic error map',
+        'interpolation': 'gaussian (H5 field-panel convention)',
+        'color_scale_signed': '0-centred, +/- p99.5 of |mean_r| over '
+                              'valid pixels',
+        'color_scale_sigma': 'JUDGMENT CALL: sigma_tot spans only '
+                             '[~0.285, 0.339] (prism v_GP saturated at '
+                             'the kernel outputscale), so BOTH a '
+                             '0-centred bwr and the upper-half-from-0 '
+                             'fallback render a uniform deep-red panel '
+                             '(verified); chosen: Sanaa preferred '
+                             'CENTERED norm, same bwr LUT centred on '
+                             'the field median (white=median, '
+                             'blue=quieter, red=louder, symmetric p99.5 '
+                             'deviation range); colorbar carries the '
+                             'absolute sigma values',
+        'sigma_center_value': smed,
+        'sigma_dev_range': sdev,
+        'signed_vmax': amax,
+        'invalid_pixels': 'grey 0.75 (body + strip remnant inside crop)'})
     plt.close(fig)
 
 
@@ -372,10 +497,14 @@ def main():
     if stage0:
         fig_alarm(stage0, os.path.join(figs, 'regiongp_alarm.png'))
         print('[intuitive] wrote regiongp_alarm.png')
-    if sigerr:
+    if 'fpc_reg_prism_best' in sigerr:
         fig_map(sigerr, os.path.join(figs,
                                      'regiongp_sigma_vs_error_map.png'))
         print('[intuitive] wrote regiongp_sigma_vs_error_map.png')
+    else:
+        print('[intuitive] prism sigma_err artifacts missing -- map pair '
+              'not drawn')
+    if sigerr:
         fig_binned(sigerr, os.path.join(
             figs, 'regiongp_sigma_vs_error_binned.png'))
         print('[intuitive] wrote regiongp_sigma_vs_error_binned.png')

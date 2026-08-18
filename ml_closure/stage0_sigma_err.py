@@ -29,8 +29,9 @@ Outputs per checkpoint (--out):
   sigma_err_pairs.npz       seeded random subsample of (sigma_tot, r)
                             pairs per member (for local median curves)
   map__<member>.npz         per-pixel TIME-accumulated fields for the
-                            --map-members: mean-over-frames r^2 (-> RMS),
-                            mean sigma_tot, mean v_GP, valid mask, sdf
+                            --map-members: SIGNED mean-over-frames r,
+                            mean r^2 (-> RMS), mean sigma_tot, mean
+                            v_GP, valid mask, sdf
 Run FROM ml_closure/ (flat sibling imports), same contract as stage0.
 """
 
@@ -201,7 +202,10 @@ def main():
                 if m2d is None:
                     m2d = m.numpy().astype(bool)
                     acc = {q: np.zeros(m2d.shape, np.float64)
-                           for q in ('r2', 'sig', 'vgp')}
+                           for q in ('r', 'r2', 'sig', 'vgp')}
+                tmp = np.zeros(m2d.shape, np.float64)
+                tmp[m2d] = r64
+                acc['r'] += tmp                     # SIGNED time-mean
                 tmp = np.zeros(m2d.shape, np.float64)
                 tmp[m2d] = r64 ** 2
                 acc['r2'] += tmp
@@ -233,6 +237,7 @@ def main():
             nf = float(len(fidx))
             np.savez_compressed(
                 out / f'map__{r.name}.npz',
+                mean_r=(acc['r'] / nf).astype(np.float32),
                 rms_err=np.sqrt(acc['r2'] / nf).astype(np.float32),
                 mean_sigma_tot=(acc['sig'] / nf).astype(np.float32),
                 mean_vgp=(acc['vgp'] / nf).astype(np.float32),

@@ -1,7 +1,8 @@
 figure: regiongp_sigma_vs_error_map.png
-member: FPCape-const_short
-label: OOD
-ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+spec: prism field-style sigma map pair, Sanaa 2026-08-18b
+member: FPSq-chirp
+label: OOD (geometry + inlet modulation)
+ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
 n_frames_accumulated: 40
 t_window:
 - 102.15
@@ -9,22 +10,34 @@ t_window:
 grid_full:
 - 256
 - 256
-crop_valid_bbox:
+crop_flow_bbox_rows_cols:
 - 0
-- 205
-- 28
-- 230
+- 243
+- 109
+- 250
 population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
   checkpoint (L001)
 units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+left_panel: TIME-MEAN SIGNED r (mean_r accumulator; NOT the RMS -- signed as ordered)
 sigma_total: sqrt(v_GP + sigma_n^2(region, xi)) with the checkpoint FROZEN noise table
   (stage0 unit-noise defect corrected)
 noise_table_consistency:
-  ckpt_val_mean_sigma_std: 0.32244919815361167
-  rebuilt_mean_sigma_std_frozen_table: 0.3365918469920791
-  ratio: 1.043860083757225
+  ckpt_val_mean_sigma_std: 0.24668082769718927
+  rebuilt_mean_sigma_std_frozen_table: 0.2318962985670699
+  ratio: 0.9400661605195034
   verdict: OK
-  n_px_pooled: 8231790
-colormap: magma (positive magnitude fields; seismic/bwr reserved for signed data)
-color_scale: per-panel vmax at the 99.5th valid percentile (RMS is heavy-tailed; a
-  shared scale flattens the sigma panel)
+  n_px_pooled: 2730880
+colormap: 'pp_style.CMAP_FIELD bwr 257-LUT (exact-white centre, mirror-symmetric;
+  assert_field_lut at import); Sanaa explicit order for THIS figure: field styling,
+  not the seismic error map'
+interpolation: gaussian (H5 field-panel convention)
+color_scale_signed: 0-centred, +/- p99.5 of |mean_r| over valid pixels
+color_scale_sigma: 'JUDGMENT CALL: sigma_tot spans only [~0.285, 0.339] (prism v_GP
+  saturated at the kernel outputscale), so BOTH a 0-centred bwr and the upper-half-from-0
+  fallback render a uniform deep-red panel (verified); chosen: Sanaa preferred CENTERED
+  norm, same bwr LUT centred on the field median (white=median, blue=quieter, red=louder,
+  symmetric p99.5 deviation range); colorbar carries the absolute sigma values'
+sigma_center_value: 0.30359330773353577
+sigma_dev_range: 0.03543803095817566
+signed_vmax: 0.7722934380173668
+invalid_pixels: grey 0.75 (body + strip remnant inside crop)
