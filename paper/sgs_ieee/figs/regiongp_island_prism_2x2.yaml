@@ -11,13 +11,21 @@ raw_display_identity_L002: 'the GP trains/evals on the STANDARDIZED residual int
   -- exact by GP linearity under the per-pixel scaling'
 display_population: full scored population (valid px); no display mask
 units: RAW nondim Pi-target units (standardized array x per-pixel sigma_loc)
-shared_scale: 'residual column: LEFT colorbar, FIXED [-5, 5]; sigma column: RIGHT
-  colorbar, FIXED [-2, 2] (Sanaa 2026-08-18l) -- both 0-centred CMAP_FIELD (bwr 257),
-  both unlabeled (the columns carry different quantities); left bar ticks on its outer
-  side (no collision with panel y ticks, verified on render)'
-sigma_on_bwr_appearance: sigma is positive with raw p99.5 0.948 (island) / 1.47 (prism);
-  on the [-2, 2] signed bwr it occupies the 0..2 red half at ~half-to-full saturation
-  near the body -- much better contrast than the 18k [-5,5] single-bar version
+shared_scale: 'residual column: LEFT colorbar, FIXED [-5, 5] 0-centred CMAP_FIELD
+  (bwr 257), ticks on its outer side (no collision with panel y ticks, verified on
+  render); sigma column: RIGHT colorbar under the 18m 0.5-centred norm; both bars
+  unlabeled (different quantities)'
+sigma_norm: 'sigma panel: TRUE sigma values under a 0.5-centred bwr TwoSlopeNorm (vcenter=0.5,
+  vmin=-1.5, vmax=2.5, symmetric 2.0 half-spans -- mirror property preserved); far-field
+  baseline ~0.5 renders WHITE, above-baseline red, below-baseline blue; NORM shift
+  only, data untouched (Sanaa 2026-08-18m, supersedes the 18h viridis ruling for the
+  snapM set and the 2x2)'
+sigma_on_bwr_appearance: sigma raw p99.5 0.948 (island) / 1.47 (prism); under the
+  0.5-centred norm the far-field baseline renders white and the near-body annulus
+  deep red (supersedes the 18l [-2,2] 0-centred bar whose background read pale pink)
+far_field_sigma_baseline_raw:
+  FPC-const: 0.030428700335269232
+  FPSq-chirp: 0.03961544090211433
 residual_title_choice: 'left panels titled r_SVGP (Sanaa: the paper''s name for the
   true residual y - y_hat_CNN); quantity = snap_r * snap_sigma_loc'
 row2_wording: the paper case_setup figure names the member "Square body" (its panel

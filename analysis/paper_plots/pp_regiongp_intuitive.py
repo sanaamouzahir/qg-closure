@@ -428,6 +428,36 @@ STD_UNITS_NOTE = ('standardized units (y/sigma_loc space, where the GP '
                   'trains and evaluates) -- intentionally UNCHANGED '
                   'under the 2026-08-18j raw-units ruling, which '
                   'applies to snapshot canvases only')
+# 2026-08-18m ruling ("remove 0.5 from sigma everywhere"): the snapM and
+# 2x2 sigma panels drop viridis for a 0.5-CENTRED bwr norm -- a NORM
+# shift, never a data shift, so the colorbar stays truthful: real sigma
+# values on the ticks, WHITE at the far-field baseline 0.5, red above,
+# blue below.  Symmetric 2.0 half-spans preserve bwr's mirror property.
+SIGMA_BASELINE = 0.5
+SIGMA_NORM_LIMS = (-1.5, 2.5)
+SIGMA_NORM_NOTE = ('sigma panel: TRUE sigma values under a 0.5-centred '
+                   'bwr TwoSlopeNorm (vcenter=0.5, vmin=-1.5, '
+                   'vmax=2.5, symmetric 2.0 half-spans -- mirror '
+                   'property preserved); far-field baseline ~0.5 '
+                   'renders WHITE, above-baseline red, below-baseline '
+                   'blue; NORM shift only, data untouched (Sanaa '
+                   '2026-08-18m, supersedes the 18h viridis ruling '
+                   'for the snapM set and the 2x2)')
+
+
+def _sigma_norm():
+    from matplotlib.colors import TwoSlopeNorm
+    return TwoSlopeNorm(vcenter=SIGMA_BASELINE,
+                        vmin=SIGMA_NORM_LIMS[0],
+                        vmax=SIGMA_NORM_LIMS[1])
+
+
+def _far_baseline(g_raw, valid, sdf):
+    """Far-field raw-sigma median: valid px with sdf > 3*D (D read from
+    the member's own sdf depth, as in the regbnd variant)."""
+    D = float(-2.0 * sdf.min())
+    far = valid & (sdf > 3.0 * D)
+    return (float(np.nanmedian(g_raw[far])) if far.any() else None)
 # the giant-disc finding (confirmed 2026-08-18 from the stored arrays):
 # recorded verbatim in every sigma-panel sidecar so captions can state it
 DISC_NOTE = (
@@ -458,17 +488,20 @@ def _grey_overlay(ax, valid, extent, grey=GREY_UNSCORED):
 
 
 def _draw_panel(fig, ax, fld, valid, coord, chi, extent, win, title,
-                cmap, lo, hi, dotted_level=None, dotted_field=None):
+                cmap, lo, hi, dotted_level=None, dotted_field=None,
+                norm=None):
     """One snapshot panel, the template mechanics + the 2026-08-18h
     verdicts: gaussian-interpolated field from a nearest-scored fill,
     flat-grey unscored overlay (nearest), WHITE body inside the black
     chi=0.5 outline, optional dotted overlay contour (region boundary
     variant).  Returns the imshow handle (colorbar attached here)."""
+    kw = ({'norm': norm} if norm is not None
+          else {'vmin': lo, 'vmax': hi})
     im = ax.imshow(_nn_fill(np.where(valid, np.nan_to_num(
                        np.asarray(fld, float)), 0.0), valid),
-                   origin='lower', cmap=cmap, vmin=lo, vmax=hi,
+                   origin='lower', cmap=cmap,
                    interpolation='gaussian', aspect='equal',
-                   extent=extent, zorder=1)
+                   extent=extent, zorder=1, **kw)
     _grey_overlay(ax, valid, extent)
     ax.contourf(coord, coord, chi, levels=[0.5, float(chi.max()) + 1.0],
                 colors='white', zorder=3)
@@ -1204,20 +1237,22 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                     fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
                                                 wspace=0.02, hspace=0.03)
                     extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
-                    for ax, fld, pname, cm, lo2, hi2, dot in (
+                    for ax, fld, pname, cm, lo2, hi2, dot, nrm in (
                             (axs[0], r_raw[k],
                              r'$y-\widehat{y}_{\rm CNN}$',
-                             S.CMAP_FIELD, -rmax, rmax, None),
+                             S.CMAP_FIELD, -rmax, rmax, None, None),
                             (axs[1], m_raw[k],
                              r'$\widehat{r}_{\rm SVGP}$', S.CMAP_FIELD,
-                             -rmax, rmax, None),
+                             -rmax, rmax, None, None),
                             (axs[2], g_raw[k], r'$\sigma_{\rm SVGP}$',
-                             CMAP_SIGMA, glo, ghi, dot_lvl)):
+                             S.CMAP_FIELD, None, None, dot_lvl,
+                             _sigma_norm())):
                         _draw_panel(
                             fig, ax, fld, valid, coord, chi, extent, win,
                             '%s        $t/T_{\\mathrm{shed}} = %s$'
                             % (pname, _tlab(k)), cm, lo2, hi2,
-                            dotted_level=dot, dotted_field=sdf)
+                            dotted_level=dot, dotted_field=sdf,
+                            norm=nrm)
                     fig.supxlabel(r'$x$', fontsize=12.0)
                     fig.supylabel(r'$y$', fontsize=12.0)
                     name = 'regiongp_snapM_%s_tau%d%s.png' % (
@@ -1271,15 +1306,14 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                                    'SVGP-mean panel shares it EXACTLY '
                                    '(over/under-prediction reads '
                                    'directly)' % (fit, rmax),
-                        'sigma_scale': 'CMAP_SIGMA (viridis), TIGHT '
-                                       'per-fit range recomputed on '
-                                       'the RAW quantity: pooled '
-                                       'p0.5/p99.5 of sigma_loc*'
-                                       'sqrt(v_GP) over the fit\'s '
-                                       'four frames = [%.4g, %.4g] '
-                                       '(acbc0bc standardized gate '
-                                       'retired with the standardized '
-                                       'display)' % (glo, ghi),
+                        'sigma_scale': SIGMA_NORM_NOTE
+                                       + '; raw pooled p0.5/p99.5 '
+                                       'over the fit\'s four frames = '
+                                       '[%.4g, %.4g] (recorded, no '
+                                       'longer the display range)'
+                                       % (glo, ghi),
+                        'far_field_sigma_baseline_raw':
+                            _far_baseline(g_raw[k], valid, sdf),
                         'posterior_mean_stats_valid_px': mu_stats,
                         'sigma_disc_structure': DISC_NOTE,
                         'obstacle_treatment': OBSTACLE_META,
@@ -1614,11 +1648,14 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     NOT 'Square prism' (the prose term) -- per the coordinator's
     match-the-figure conditional; recorded in the sidecar.
 
-    SANAA ROUND 2026-08-18l: row subtitles LEFT-ALIGNED (flush with the
-    panels' left edge); TWO colorbars -- LEFT bar serves the two
-    residual panels at [-5, 5], RIGHT bar serves the two sigma panels
-    at FIXED [-2, 2] (bwr both; sigma now occupies the 0..2 half with
-    better contrast).  Crops: the same per-member raw-r^2 _snap_crop
+    SANAA ROUNDS 2026-08-18l/m: row subtitles LEFT-ALIGNED (flush with
+    the panels' left edge); TWO colorbars -- LEFT bar serves the two
+    residual panels at [-5, 5]; RIGHT bar serves the two sigma panels
+    under the 18m 0.5-CENTRED bwr norm (TwoSlopeNorm vcenter=0.5,
+    [-1.5, 2.5]): the far-field baseline sigma~0.5 renders WHITE,
+    above-baseline red, below blue, REAL sigma values on the ticks --
+    a norm shift, never a data shift.  Crops: the same per-member
+    raw-r^2 _snap_crop
     windows as the snapM sets, one per ROW (the two rows keep their own
     extents -- the layout does NOT force a common window; within a row
     the two panels share axes)."""
@@ -1633,7 +1670,7 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
         return
     mem_data = groups['island fit']          # [FPC-const, FPSq-chirp]
     VLIM = 5.0          # residual panels (left colorbar)
-    VLIM_S = 2.0        # sigma panels (right colorbar, 2026-08-18l)
+    # sigma panels: 18m 0.5-centred norm (_sigma_norm), right colorbar
     ROW_TITLES_2x2 = [
         r'Circular island, $\mathrm{Re}_D = 3900$ (IND)',
         r'Square body, $\mathrm{Re}_D(t) = U(t)\,D/\nu_0$ (OOD)']
@@ -1655,6 +1692,7 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                          frame=int(np.asarray(mp['snap_frames'])[k]),
                          r=r_raw, g=g_raw, valid=valid, chi=chi,
                          coord=coord, win=win, box=box_rec,
+                         g_base=_far_baseline(g_raw, valid, sdf),
                          g_stats=[float(np.nanpercentile(g_raw[valid],
                                                          q))
                                   for q in (50, 99.5)]))
@@ -1678,16 +1716,18 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     axes_rows = []
     for r, rw in enumerate(rows):
         row_axes = []
-        for j, (fld, pname, vl) in enumerate((
-                (rw['r'], r'$r_{\rm SVGP}$', VLIM),
-                (rw['g'], r'$\sigma_{\rm SVGP}$', VLIM_S))):
+        for j, (fld, pname, kw) in enumerate((
+                (rw['r'], r'$r_{\rm SVGP}$',
+                 {'vmin': -VLIM, 'vmax': VLIM}),
+                (rw['g'], r'$\sigma_{\rm SVGP}$',
+                 {'norm': _sigma_norm()}))):
             ax = fig.add_subplot(gs[r, j + 2])
             ax.imshow(
                 _nn_fill(np.where(rw['valid'], np.nan_to_num(
                     np.asarray(fld, float)), 0.0), rw['valid']),
-                origin='lower', cmap=S.CMAP_FIELD, vmin=-vl,
-                vmax=vl, interpolation='gaussian', aspect='equal',
-                extent=extent, zorder=1)
+                origin='lower', cmap=S.CMAP_FIELD,
+                interpolation='gaussian', aspect='equal',
+                extent=extent, zorder=1, **kw)
             _grey_overlay(ax, rw['valid'], extent)
             ax.contourf(rw['coord'], rw['coord'], rw['chi'],
                         levels=[0.5, float(rw['chi'].max()) + 1.0],
@@ -1711,9 +1751,10 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                                        cmap=S.CMAP_FIELD), cax=cax_l)
     cb_l.ax.yaxis.set_ticks_position('left')
     cb_l.ax.yaxis.set_label_position('left')
-    # RIGHT colorbar (sigma column) at the 2026-08-18l fixed [-2, 2]
+    # RIGHT colorbar (sigma column): the 2026-08-18m 0.5-centred norm --
+    # REAL sigma values on the ticks, white at the 0.5 baseline
     cax_r = fig.add_subplot(gs[:, 4])
-    fig.colorbar(ScalarMappable(norm=Normalize(-VLIM_S, VLIM_S),
+    fig.colorbar(ScalarMappable(norm=_sigma_norm(),
                                 cmap=S.CMAP_FIELD), cax=cax_r)
     fig.supxlabel(r'$x$', fontsize=12.0)
     fig.supylabel(r'$y$', fontsize=12.0, x=0.012)
@@ -1744,22 +1785,25 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
         'raw_display_identity_L002': RAW_IDENTITY_L002,
         'display_population': DISPLAY_POP,
         'units': RAW_UNITS,
-        'shared_scale': 'residual column: LEFT colorbar, FIXED [-5, 5]; '
-                        'sigma column: RIGHT colorbar, FIXED [-2, 2] '
-                        '(Sanaa 2026-08-18l) -- both 0-centred '
-                        'CMAP_FIELD (bwr 257), both unlabeled (the '
-                        'columns carry different quantities); left '
-                        'bar ticks on its outer side (no collision '
-                        'with panel y ticks, verified on render)',
-        'sigma_on_bwr_appearance': 'sigma is positive with raw p99.5 '
-                                   '%.3g (island) / %.3g (prism); on '
-                                   'the [-2, 2] signed bwr it occupies '
-                                   'the 0..2 red half at ~half-to-full '
-                                   'saturation near the body -- much '
-                                   'better contrast than the 18k '
-                                   '[-5,5] single-bar version'
+        'shared_scale': 'residual column: LEFT colorbar, FIXED [-5, 5] '
+                        '0-centred CMAP_FIELD (bwr 257), ticks on its '
+                        'outer side (no collision with panel y ticks, '
+                        'verified on render); sigma column: RIGHT '
+                        'colorbar under the 18m 0.5-centred norm; '
+                        'both bars unlabeled (different quantities)',
+        'sigma_norm': SIGMA_NORM_NOTE,
+        'sigma_on_bwr_appearance': 'sigma raw p99.5 %.3g (island) / '
+                                   '%.3g (prism); under the 0.5-'
+                                   'centred norm the far-field '
+                                   'baseline renders white and the '
+                                   'near-body annulus deep red '
+                                   '(supersedes the 18l [-2,2] '
+                                   '0-centred bar whose background '
+                                   'read pale pink)'
                                    % (rows[0]['g_stats'][1],
                                       rows[1]['g_stats'][1]),
+        'far_field_sigma_baseline_raw': {
+            rw['member']: rw['g_base'] for rw in rows},
         'residual_title_choice': 'left panels titled r_SVGP (Sanaa: '
                                  'the paper\'s name for the true '
                                  'residual y - y_hat_CNN); quantity = '

@@ -22,9 +22,13 @@ title_choice: residual panel titled $y-\widehat{y}_{CNN}$ (full form fits at fon
 r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 of RAW |r*sigma_loc| over
   the four frames of the island fit = 1.047; the SVGP-mean panel shares it EXACTLY
   (over/under-prediction reads directly)
-sigma_scale: 'CMAP_SIGMA (viridis), TIGHT per-fit range recomputed on the RAW quantity:
-  pooled p0.5/p99.5 of sigma_loc*sqrt(v_GP) over the fit''s four frames = [0.01098,
-  1.215] (acbc0bc standardized gate retired with the standardized display)'
+sigma_scale: 'sigma panel: TRUE sigma values under a 0.5-centred bwr TwoSlopeNorm
+  (vcenter=0.5, vmin=-1.5, vmax=2.5, symmetric 2.0 half-spans -- mirror property preserved);
+  far-field baseline ~0.5 renders WHITE, above-baseline red, below-baseline blue;
+  NORM shift only, data untouched (Sanaa 2026-08-18m, supersedes the 18h viridis ruling
+  for the snapM set and the 2x2); raw pooled p0.5/p99.5 over the fit''s four frames
+  = [0.01098, 1.215] (recorded, no longer the display range)'
+far_field_sigma_baseline_raw: 0.030428700335269232
 posterior_mean_stats_valid_px:
   mean: 0.0005404868487553002
   sd: 0.006884945397147345
