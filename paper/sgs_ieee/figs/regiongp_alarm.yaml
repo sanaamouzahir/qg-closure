@@ -1,0 +1,64 @@
+figure: regiongp_alarm.png
+panels:
+- title: Coastal cape
+  stage0_tag: cape_reg_best
+  ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+  members:
+  - FPCape-const
+  - FPCape-sine
+  - FPCape-sine_Phalf
+  - FPCape-ramp
+  - FPCape-ou
+  - FPCape-tel
+  - FPCape-const_short
+  ood_members:
+  - FPCape-const_short
+  n_frames_per_member:
+    FPCape-const: 40
+    FPCape-sine: 40
+    FPCape-sine_Phalf: 40
+    FPCape-ramp: 27
+    FPCape-ou: 40
+    FPCape-tel: 23
+    FPCape-const_short: 40
+  pooled_id_median_vgp: 0.05694495514035225
+  population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+    checkpoint
+  quantity: per-pixel EPISTEMIC v_GP (latent posterior variance, likelihood noise
+    excluded) -- unaffected by the stage0 unit-noise defect
+  normalized_median:
+    FPCape-const: 0.9810485969392344
+    FPCape-sine: 1.479608885097486
+    FPCape-sine_Phalf: 1.2161866591391037
+    FPCape-ramp: 0.6249183487291841
+    FPCape-ou: 0.762706900313325
+    FPCape-tel: 0.6183632195247365
+    FPCape-const_short: 1.5276033140030663
+- title: Circular island
+  stage0_tag: fpc_reg_best
+  ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+  members:
+  - FPC-const
+  - FPC-sine
+  - FPC-ramp
+  - FPC-ou
+  - FPC-telS-A
+  ood_members:
+  - FPC-telS-A
+  n_frames_per_member:
+    FPC-const: 40
+    FPC-sine: 40
+    FPC-ramp: 38
+    FPC-ou: 40
+    FPC-telS-A: 40
+  pooled_id_median_vgp: 0.03376375883817673
+  population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+    checkpoint
+  quantity: per-pixel EPISTEMIC v_GP (latent posterior variance, likelihood noise
+    excluded) -- unaffected by the stage0 unit-noise defect
+  normalized_median:
+    FPC-const: 0.8966637207490795
+    FPC-sine: 1.6197365996608333
+    FPC-ramp: 1.163017866383329
+    FPC-ou: 0.7870690216353925
+    FPC-telS-A: 1.4594680356908398

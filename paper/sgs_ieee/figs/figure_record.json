@@ -959,5 +959,30 @@
   "glyph_losses": "none in this set. Swept every \\command used anywhere in analysis/paper_plots under the bold faces: \\mathbb is the only glyph loss (DejaVuSerif-Bold has no U+1D7D9) and no paper figure draws it. \\mathcal has no bold script face in the tree and would draw bold italic; no paper figure draws it either. arm_palette.glyph_guard() now raises on a substitution instead of shipping an empty box.",
   "not_bolded": "the PANEL INTERIORS of apriori_corr_trio.png and the three apriori_corr_<member>.png files. Those panels are cropped rasters of abcd_stage/render_ap/<member>/A5_*.png and cannot be re-typeset -- the a-priori bundles behind them are no longer on disk for any of the three members. What the assembler draws itself (the repainted rho box, the case sub-label) IS bold.",
   "layout_changes": "one. pp_genprot_build: bold made \"in-dist geometries\" longer than the three-row segment it names, so the centred label crossed into \"OOD geometry\" below it. The two rotated labels are now placed from their own measured ink and pushed away from the shared boundary, with the no-overlap condition asserted."
+ },
+ "regiongp_alarm.png": {
+  "inputs": [
+   "analysis/paper_plots/pp_regiongp_intuitive.py",
+   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\s0reg\\ml_closure\\stage0_vgp"
+  ],
+  "computed": "per-member median EPISTEMIC v_GP / pooled ID median, whiskers IQR, band = ID range; 40-frame stage0 probes (jobs 20679275/77/78), cape 7 members + island 5; population m_train; v_GP untouched by the stage0 unit-noise defect. Sidecar regiongp_alarm.yaml has member lists and frame counts. Panel hooks await fpc_reg_last/prism/sub probes."
+ },
+ "regiongp_sigma_vs_error_map.png": {
+  "inputs": [
+   "analysis/paper_plots/pp_regiongp_intuitive.py",
+   "ORCD job 20686906 (stage0_sigma_err.py, payload sha b00ede0c95e5a0f9)",
+   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\s0reg\\ml_closure\\stage0_vgp",
+   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\region_gp_artifacts\\ml_closure\\stage0_sigma_err"
+  ],
+  "computed": "OOD FPCape-const_short, 40 frames t=102.15-119.7 accumulated (never single-snapshot): RMS standardized CNN residual vs time-mean total sigma = sqrt(v_GP + FROZEN sigma_n^2(region,xi) table) -- the stage0 MISMATCH was the probe plugging unit noise; with the frozen table the rebuilt ID mean sigma = 0.3366 vs ckpt 0.3224 (ratio 1.044 OK), island 0.2488 vs 0.2467 (1.009 OK). Valid-bbox crop, magma (magnitude fields), per-panel 99.5pct scales."
+ },
+ "regiongp_sigma_vs_error_binned.png": {
+  "inputs": [
+   "analysis/paper_plots/pp_regiongp_intuitive.py",
+   "ORCD job 20686906 (stage0_sigma_err.py, payload sha b00ede0c95e5a0f9)",
+   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\s0reg\\ml_closure\\stage0_vgp",
+   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\region_gp_artifacts\\ml_closure\\stage0_sigma_err"
+  ],
+  "computed": "binned RMS residual vs predicted total sigma (exact full-population per-bin sums), y=x ideal, log-log; ID pooled + OOD overlay per geometry. RMS chosen over median|r| because z is strongly leptokurtic (median|r| ~20-30x below 0.6745 sigma while mean z^2 stays O(1)); median curves recorded in the yaml sidecar."
  }
 }

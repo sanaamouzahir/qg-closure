@@ -1,0 +1,30 @@
+figure: regiongp_sigma_vs_error_map.png
+member: FPCape-const_short
+label: OOD
+ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+n_frames_accumulated: 40
+t_window:
+- 102.15
+- 119.7
+grid_full:
+- 256
+- 256
+crop_valid_bbox:
+- 0
+- 205
+- 28
+- 230
+population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+  checkpoint (L001)
+units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+sigma_total: sqrt(v_GP + sigma_n^2(region, xi)) with the checkpoint FROZEN noise table
+  (stage0 unit-noise defect corrected)
+noise_table_consistency:
+  ckpt_val_mean_sigma_std: 0.32244919815361167
+  rebuilt_mean_sigma_std_frozen_table: 0.3365918469920791
+  ratio: 1.043860083757225
+  verdict: OK
+  n_px_pooled: 8231790
+colormap: magma (positive magnitude fields; seismic/bwr reserved for signed data)
+color_scale: per-panel vmax at the 99.5th valid percentile (RMS is heavy-tailed; a
+  shared scale flattens the sigma panel)
