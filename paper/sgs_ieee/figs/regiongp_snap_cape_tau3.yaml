@@ -1,11 +1,23 @@
 figure: regiongp_snap_cape_tau3.png
-spec: snapshot field pair, Sanaa 2026-08-18e (one figure per time; supersedes the
-  2x2 and the accumulated/time-mean versions)
+spec: snapshot field pair, Sanaa 2026-08-18f (IND+OOD set, shared per-fit scales;
+  supersedes the 18e per-member scales)
+fit: cape fit
+label: OOD
 template: 'pp_paper_result_figs.aposteriori_vorticity cloned: pw=3.35 + crop-aspect
-  sizing, constrained pads 0.01/0.01/0.02, gaussian interpolation, black obstacle
-  contour (sdf=0), title ''%s  t/T_shed = N'' @11.5, sup x/y @12.0, colorbar fraction=0.020
-  pad=0.012, dpi 220, 99-percent _vort_box crop on r^2, display blanking by ZEROING
-  unscored px'
+  sizing, constrained pads 0.01/0.01/0.02, gaussian interpolation, title ''%s  t/T_shed
+  = N'' @11.5, sup x/y @12.0, colorbar fraction=0.020 pad=0.012, dpi 220, 99-percent
+  _vort_box crop on r^2'
+obstacle_treatment:
+  outline: ax.contour(member chi_obs, levels=[0.5], k, lw=1.3) -- the template's own
+    source (fr_core CHI), NOT the smoothed sdf=0 level
+  r_panel: 'fr_core.display clone: unscored px ZEROED pre-interpolation (zero = exact-white
+    LUT centre, invisible)'
+  sigma_panel: contrast-free nearest-scored fill (scipy EDT) pre-interpolation + white
+    contourf body inside chi=0.5 -- the template mechanism (no contrast step under
+    the gaussian resampler) transplanted to a colormap with no neutral centre; judgment
+    call recorded
+  chi_source: C:\Users\mouza\Downloads\qg-closure\tmp\wt-sgs\analysis\paper_plots\data\chi_obs_coarse_snapmembers.npz
+  chi_vs_probe_sdf: chi_obs>0.5 pixel-set == probe sdf<0 asserted (L008)
 member: FPCape-const_short
 ckpt: runs_piff/piff_cape_gpres_reg/best.pt
 time_convention: (t - t_start)/T_shed, t_start=10.35, T_shed=6.3356849003810565 (fr_core
@@ -24,11 +36,11 @@ noise_table_consistency:
   ratio: 1.043860083757225
   verdict: OK
   n_px_pooled: 8231790
-r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r| over BOTH snapshot frames
-  = 1.818 (shared across the member's two figures)
-sigma_scale: 0-anchored CMAP_MAG (magma, the project positive-magnitude convention,
-  protocol 3.2), vmax = pooled p99.5 = 0.477 shared across the two figures; near-uniform
-  rendering on a saturated member is the physics, not a defect (recorded choice)
+r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r| over ALL FOUR frames
+  of the cape fit (IND+OOD, tau 3 and 20) = 1.626
+sigma_scale: 0-anchored CMAP_MAG (magma, protocol 3.2), vmax = pooled p99.5 over the
+  same four frames = 0.4724; near-uniform rendering on a saturated member is the physics,
+  not a defect
 crop:
   rule: union over the drawn legs of the smallest box carrying 0.99 of that leg's
     enstrophy on m_rig, then one common margin of 0.05 x the longer side
