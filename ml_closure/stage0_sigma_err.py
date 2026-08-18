@@ -64,6 +64,11 @@ def main():
     ap.add_argument('--map-members', nargs='+', default=[],
                     help='members whose per-pixel time-accumulated maps '
                          'are written')
+    ap.add_argument('--snap-times', type=float, nargs='+', default=[],
+                    help='for each map-member, ALSO dump the per-frame '
+                         'SNAPSHOT r and sigma_tot fields at the stored '
+                         'frames nearest these times (Sanaa 2026-08-18c '
+                         'snapshot figure; targets in raw run time)')
     ap.add_argument('--t-lo', type=float, default=None)
     ap.add_argument('--t-hi', type=float, default=None)
     ap.add_argument('--n-frames', type=int, default=40)
@@ -146,10 +151,21 @@ def main():
             'ID' if r.name in trained_on else 'OOD')
         fidx, f_all = frame_indices(r.times, t_lo, t_hi, args.n_frames,
                                     args.fallback_tail_frac, r.name)
-        prov = (ContextProvider.for_member(r, f_all, conf_k, ctx_meta,
+        want_map = r.name in args.map_members
+        # snapshot frames must be part of the frame list the context
+        # provider is built on, or the (run, frame) lookup refuses them
+        # (observed: job 20697106, frame 77 outside the window) -- a
+        # target outside the probe window gets its own (possibly short)
+        # ctx window, the provider's stated contract, never a substitute
+        fis_snap = []
+        if want_map and args.snap_times:
+            tt = np.asarray(r.times, float)
+            fis_snap = [int(np.argmin(np.abs(tt - T)))
+                        for T in args.snap_times]
+        f_prov = sorted(set(f_all) | set(fis_snap))
+        prov = (ContextProvider.for_member(r, f_prov, conf_k, ctx_meta,
                                            run_key=0)
                 if ctx_meta is not None else None)
-        want_map = r.name in args.map_members
         m2d = None
         acc = None
         n_b = np.zeros(args.n_bins, np.int64)
@@ -159,7 +175,9 @@ def main():
         ps, pr = [], []
         z2_sum, npx_tot = 0.0, 0
         sig_sum = 0.0
-        for fi in fidx:
+        def frame_fields(fi):
+            """One frame through the trainer's own read: masked-flat r,
+            v_GP, frozen-table sigma_n^2 and sigma_tot (+ the 2D mask)."""
             x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                 r.full_frame(fi)
             b = {'x': x[None], 'y': y[None], 'mask': m[None],
@@ -186,7 +204,10 @@ def main():
             if not (np.isfinite(v64).all() and np.isfinite(r64).all()
                     and np.isfinite(sn264).all()):            # L016/L018
                 raise SystemExit(f'{r.name} frame {fi}: non-finite output')
-            sig = np.sqrt(v64 + sn264)
+            return m, r64, v64, sn264, np.sqrt(v64 + sn264)
+
+        for fi in fidx:
+            m, r64, v64, sn264, sig = frame_fields(fi)
             z2_sum += float((r64 ** 2 / (v64 + sn264)).sum())
             sig_sum += float(sig.sum())
             npx_tot += r64.size
@@ -233,6 +254,33 @@ def main():
         print(f"[s0sig] {r.name:<22} {label:<4} n_px {npx_tot:>9} "
               f"mean sigma_tot {mean_sig:.4f} mean z^2 "
               f"{z2_sum / npx_tot:.4f}", flush=True)
+        snap = {}
+        if want_map and args.snap_times:
+            # SNAPSHOT dump (Sanaa 2026-08-18c): the stored frame NEAREST
+            # each requested time, scored through the SAME frame_fields
+            # path as the accumulators.  Targets may fall outside the
+            # stored record; the ACTUAL frame times ship next to the
+            # targets so no canvas can claim a time that was not scored.
+            fis = fis_snap
+            snap['snap_times_target'] = np.asarray(args.snap_times, float)
+            snap['snap_times_actual'] = np.asarray(
+                [float(r.times[fi]) for fi in fis])
+            snap['snap_frames'] = np.asarray(fis, np.int64)
+            rr2d, ss2d = [], []
+            for fi in fis:
+                m_s, r64_s, _, _, sig_s = frame_fields(fi)
+                m2 = m_s.numpy().astype(bool)
+                a = np.full(m2.shape, np.nan, np.float32)
+                a[m2] = r64_s
+                rr2d.append(a)
+                a = np.full(m2.shape, np.nan, np.float32)
+                a[m2] = sig_s
+                ss2d.append(a)
+                print(f'[s0sig] {r.name} snapshot: target t='
+                      f'{args.snap_times[len(rr2d)-1]:.4f} -> stored '
+                      f'frame {fi} t={float(r.times[fi]):.4f}', flush=True)
+            snap['snap_r'] = np.stack(rr2d)
+            snap['snap_sigma_tot'] = np.stack(ss2d)
         if want_map:
             nf = float(len(fidx))
             np.savez_compressed(
@@ -243,7 +291,7 @@ def main():
                 mean_vgp=(acc['vgp'] / nf).astype(np.float32),
                 valid=m2d, sdf=r.sdf.astype(np.float32),
                 n_frames=np.int64(len(fidx)),
-                times=r.times[fidx].astype(np.float64))
+                times=r.times[fidx].astype(np.float64), **snap)
             print(f'[s0sig] wrote map__{r.name}.npz '
                   f'({m2d.shape[0]}x{m2d.shape[1]}, {len(fidx)} frames)',
                   flush=True)

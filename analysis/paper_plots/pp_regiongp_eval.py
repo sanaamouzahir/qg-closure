@@ -164,7 +164,10 @@ def fig_auroc(a, out):
     ax.set_yticklabels([r[0] for r in rows])
     ax.set_xlim(0.0, 1.05)
     ax.set_ylim(-0.6, len(rows) - 0.4)
-    ax.set_xlabel(r'window AUROC ($v_{\mathrm{GP}}$ median, OOD vs ID)')
+    # Sanaa notation ruling 2026-08-18d: variance is sigma^2_SVGP on every
+    # canvas, never v_GP / bare GP (records keep the code-side name)
+    ax.set_xlabel(r'window AUROC ($\sigma^2_{\rm SVGP}$ median, '
+                  r'OOD vs ID)')
     ax.grid(alpha=0.25, lw=0.5, axis='x')
     ax.legend(handles=[
         Line2D([], [], color='0.75', lw=7.0, label='LOMO null band'),
@@ -208,7 +211,7 @@ def fig_vgp_windows(d, a, out):
                            fontsize=S.FS_TICK * 0.9)
         ax.set_title(label)
         ax.grid(alpha=0.25, lw=0.5, axis='y')
-    axs[0].set_ylabel(r'per-window median $v_{\mathrm{GP}}$')
+    axs[0].set_ylabel(r'per-window median $\sigma^2_{\rm SVGP}$')
     axs[0].legend(handles=[
         Line2D([], [], color=C_IND, marker='o', ls='none', ms=4.0,
                label='ID val windows'),

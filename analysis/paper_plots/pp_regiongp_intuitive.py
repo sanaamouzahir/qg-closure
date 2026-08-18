@@ -18,13 +18,15 @@ readable in seconds by a non-GP audience.
                                       only piff_sub_gpres_v4nr*, checked
                                       on ORCD 2026-08-18).
     regiongp_sigma_vs_error_map.png   THE PRISM (FPSq-chirp) under the
-                                      ISLAND region GP, restyled as a
-                                      FIELD plot (Sanaa spec 2026-08-18b):
-                                      TIME-MEAN SIGNED standardized SVGP
-                                      residual <r>_t vs time-mean total
-                                      predictive sigma <sigma>_t, bwr
+                                      ISLAND region GP, 2x2 SNAPSHOT
+                                      field figure (Sanaa 2026-08-18c):
+                                      rows = frames nearest t/T_shed = 3
+                                      and 30 (member's own clock, L004),
+                                      columns = signed r_SVGP and
+                                      sigma_SVGP at that instant; bwr
                                       257-LUT, gaussian interpolation,
-                                      flow-bbox crop
+                                      flow-bbox crop, one shared scale
+                                      per column
     regiongp_sigma_vs_error_binned.png binned median |residual| vs predicted
                                       total sigma, ideal Gaussian-median
                                       diagonal dashed; ID pooled + OOD
@@ -215,36 +217,59 @@ def fig_alarm(stage0, out):
     ax.axhspan(min(band), max(band), color=C_ID_BAR, alpha=0.25, lw=0,
                zorder=1)
     rows = []
+    ceilings = {}
     for i, (tag, m, lab, ood) in enumerate(reps):
         v = np.asarray(stage0[tag]['samples'][m])
         q25, q50, q75 = np.percentile(v, [25, 50, 75])
         n = q50 / pooled[tag]
         ax.bar(i, n, width=0.62, color=C_OOD if ood else C_ID_BAR,
                zorder=3)
-        ax.errorbar(i, n, yerr=[[n - q25 / pooled[tag]],
-                                [q75 / pooled[tag] - n]],
-                    fmt='none', ecolor='0.25', elinewidth=1.4,
-                    capsize=3.5, zorder=4)
+        # zero-width IQR (the saturated prism) draws no whisker -- a
+        # zero-length bar with caps reads as a plotting glitch (Sanaa
+        # clarity fix 2026-08-18d)
+        if (q75 - q25) / pooled[tag] > 1.0e-6:
+            ax.errorbar(i, n, yerr=[[n - q25 / pooled[tag]],
+                                    [q75 / pooled[tag] - n]],
+                        fmt='none', ecolor='0.25', elinewidth=1.4,
+                        capsize=3.5, zorder=4)
+        if ood:
+            # prior-ceiling level of THIS bar's fit: kernel outputscale
+            # (the RBF v_GP bound) on the same per-fit ID-median scale
+            ceilings[tag] = float(
+                stage0[tag]['header']['kernel_outputscale']
+                / pooled[tag])
         rows.append({'member': m, 'stage0_tag': tag,
                      'ckpt': stage0[tag]['header']['ckpt'],
                      'label': 'OOD' if ood else 'ID', 'x_label': lab,
                      'median_vgp': float(q50),
                      'iqr_vgp': [float(q25), float(q75)],
+                     'iqr_whisker_drawn': bool((q75 - q25)
+                                               / pooled[tag] > 1.0e-6),
                      'pooled_id_median_vgp_of_fit': float(pooled[tag]),
                      'normalized_median': float(n),
                      'n_px': int(v.size)})
+    for c in ceilings.values():
+        # dashed prior-ceiling line; NO on-canvas annotation (caption
+        # explains it -- Sanaa clarity fix 2026-08-18d)
+        ax.axhline(c, color='k', ls='--', lw=1.1, zorder=2)
     ax.axhline(1.0, color='k', ls=':', lw=1.0, zorder=2)
     ax.set_xticks(np.arange(len(reps)))
     ax.set_xticklabels([lab for (_, _, lab, _) in reps], rotation=18,
                        ha='right', fontsize=S.FS_TICK)
-    ax.set_ylabel(r'median $v_{\mathrm{GP}}$ / pooled ID median (per fit)')
+    # notation ruling 2026-08-18d: variance = sigma^2_SVGP, never v_GP
+    ax.set_ylabel(r'$\sigma^2_{\rm SVGP}$ / ID median')
     ax.grid(alpha=0.25, lw=0.5, axis='y')
+    # headroom above the dashed ceiling so it does not hug the frame, and
+    # an OPAQUE legend so the full-width dashed line cannot strike its text
+    top = max([r['normalized_median'] for r in rows]
+              + list(ceilings.values()) + [max(band)])
+    ax.set_ylim(0.0, top * 1.22)
     ax.legend(handles=[
         Patch(color=C_ID_BAR, label='ID member'),
         Patch(color=C_OOD, label='OOD member'),
         Patch(color=C_ID_BAR, alpha=0.25, label='ID range'),
         Line2D([], [], color='0.25', lw=1.4, label='IQR')],
-        loc='upper left')
+        loc='upper left', framealpha=1.0, edgecolor='0.8')
     fig.tight_layout()
     fig.savefig(out, dpi=DPI, facecolor='white')
     _sidecar(out, {
@@ -261,6 +286,13 @@ def fig_alarm(stage0, out):
         'bars': rows,
         'id_band_normalized_medians': dict(zip(band_members,
                                                [float(b) for b in band])),
+        'prior_ceiling_dashed_line': {
+            'value_per_ood_fit': {t: float(c) for t, c in ceilings.items()},
+            'meaning': 'kernel outputscale (the RBF bound on the '
+                       'epistemic variance) / that fit\'s pooled ID '
+                       'median -- the level a fully-saturated member is '
+                       'pinned at; drawn dashed, unannotated (caption '
+                       'explains), Sanaa clarity fix 2026-08-18d'},
         'submarine': 'OMITTED -- no region-GP fit of the submarine '
                      'exists (ORCD runs_piff has only '
                      'piff_sub_gpres_v4nr*, checked 2026-08-18)',
@@ -275,18 +307,19 @@ def fig_alarm(stage0, out):
 
 # ------------------------------------------------------------------ #
 def fig_map(sigerr, out):
-    """THE PRISM (FPSq-chirp) under the island region GP, restyled as a
-    FIELD plot (Sanaa 2026-08-18b): left = TIME-MEAN SIGNED standardized
-    SVGP residual <r_SVGP>_t (r = y/sigma_loc - pred_std, the pipeline's
-    GP target residual), right = time-mean total predictive sigma
-    <sigma_SVGP>_t.  Time-accumulated over every probe frame (never a
-    single snapshot -- single-frame-phase-artifact lesson).  bwr 257-LUT
-    per pp_style (CMAP_FIELD; Sanaa's explicit per-figure order -- for
-    THIS figure the residual is drawn as a field, not with the seismic
-    error map), interpolation='gaussian', 0-centred norm on the signed
-    panel, upper-half-of-bwr from 0 on the strictly-positive sigma panel
-    (recorded judgment call), tight crop to the flow region.  No text on
-    canvas beyond the two titles and colorbars."""
+    """THE PRISM (FPSq-chirp) under the island region GP as a 2x2
+    SNAPSHOT field figure (Sanaa 2026-08-18c, superseding both the
+    accumulated-maps default and the earlier time-mean pair FOR THIS
+    FIGURE): rows = the stored frames nearest (t-t0)/T_shed = 3 and 30
+    on the member's own clock (fr_core registry values, L004), columns =
+    the signed standardized SVGP residual r_SVGP and the total
+    predictive sigma_SVGP at that instant.  bwr 257-LUT per pp_style
+    (CMAP_FIELD; Sanaa's explicit per-figure order -- the residual is
+    drawn as a field, not with the seismic error map),
+    interpolation='gaussian', ONE shared scale per column across both
+    rows, tight crop to the flow region.  No text on canvas beyond the
+    four titles (name + t/T_shed, the aposteriori_vorticity template)
+    and the two column colorbars."""
     tag = 'fpc_reg_prism_best'
     if tag not in sigerr:
         raise SystemExit('prism sigma_err artifacts missing -- figure 2 '
@@ -294,68 +327,102 @@ def fig_map(sigerr, out):
     se = sigerr[tag]
     member = 'FPSq-chirp'
     mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
-    mr = np.asarray(mp['mean_r'], float)
-    sig = np.asarray(mp['mean_sigma_tot'], float)
+    if 'snap_r' not in mp.files:
+        raise SystemExit('map__FPSq-chirp.npz has no snapshot dump -- '
+                         'rerun the probe with --snap-times')
     valid = np.asarray(mp['valid'], bool)
     # crop: tight bbox around the valid/wake region (the conf's upstream
     # strip and sponge cuts leave a dead frame that wastes space)
     ys, xs = np.where(valid)
     y0, y1 = int(ys.min()), int(ys.max()) + 1
     x0, x1 = int(xs.min()), int(xs.max()) + 1
-    mr_m = np.where(valid, mr, np.nan)[y0:y1, x0:x1]
-    sig_m = np.where(valid, sig, np.nan)[y0:y1, x0:x1]
-    ny, nx = mr_m.shape
+    # SNAPSHOT rows (Sanaa 2026-08-18c: supersedes the accumulated-maps
+    # default FOR THIS FIGURE): stored frames nearest (t-t0)/T_shed = 3
+    # and 30 on the member's own clock (fr_core MEMBERS: t_start=23.85,
+    # T_shed=3.712797236995479 -- the run meta's mean_shed_period, L004).
+    # The ACTUAL scored times ship in the npz and are what the canvas
+    # labels state (integer only when within 0.05 T_shed of the target).
+    T0, TS = 23.85, 3.712797236995479
+    t_act = np.asarray(mp['snap_times_actual'], float)
+    t_tgt = np.asarray(mp['snap_times_target'], float)
+    tau = (t_act - T0) / TS
+    r_rows = [np.asarray(mp['snap_r'][k], float)[y0:y1, x0:x1]
+              for k in range(len(t_act))]
+    s_rows = [np.asarray(mp['snap_sigma_tot'][k], float)[y0:y1, x0:x1]
+              for k in range(len(t_act))]
+    ny, nx = r_rows[0].shape
 
-    # signed panel: 0-centred symmetric range at the 99.5th percentile of
-    # |<r>_t| over valid pixels (heavy-tailed near the body)
-    amax = float(np.nanpercentile(np.abs(mr_m), 99.5))
+    # ONE shared scale per COLUMN across both rows (comparability order).
+    # r: 0-centred at p99.5 of |r| pooled over BOTH snapshots.
+    amax = float(np.nanpercentile(np.abs(np.stack(r_rows)), 99.5))
     cm_field = S.CMAP_FIELD.copy()
     cm_field.set_bad('0.75')
-    # sigma panel JUDGMENT CALL (recorded): sigma_tot spans only
-    # [~0.285, 0.339] here (prism v_GP saturated at the outputscale), so
-    # BOTH literal options fail -- a 0-centred bwr puts everything deep
-    # red, and so does the upper-half-from-0 fallback (data occupy the
-    # top 15% of [0, max]; verified: uniform red panel, ring/region
-    # structure invisible).  Sanaa's preferred option is a CENTERED norm
-    # "if you can make it read well": centering the SAME bwr LUT on the
-    # field's own median (white = median sigma, blue = quieter, red =
-    # louder, symmetric p99.5 deviation range) is the one choice that
-    # keeps the 257-LUT field styling AND shows the structure; the
-    # colorbar carries the absolute values so white != 0 cannot mislead.
-    smed = float(np.nanmedian(sig_m))
-    sdev = float(np.nanpercentile(np.abs(sig_m - smed), 99.5))
+    # sigma JUDGMENT CALL (recorded; same as the accumulated version):
+    # sigma_tot stays pinned near the saturated v_GP ceiling, so both
+    # vmin=0 options render uniform red; the SAME bwr LUT is centred on
+    # the POOLED (both snapshots) median with a symmetric pooled-p99.5
+    # deviation range -- one scale for the column, so t=3 vs t=30 reads
+    # directly; the colorbar carries the absolute values.
+    s_pool = np.stack(s_rows)
+    smed = float(np.nanmedian(s_pool))
+    sdev = float(np.nanpercentile(np.abs(s_pool - smed), 99.5))
 
-    fig, axs = plt.subplots(1, 2, figsize=(7.6, 6.4 * ny / nx * 0.55),
+    def _tlab(k):
+        return ('%d' % round(tau[k])) if abs(tau[k] - round(tau[k])) \
+            <= 0.05 else ('%.1f' % tau[k])
+
+    fig, axs = plt.subplots(2, 2, figsize=(7.6, 1.9 + 5.4 * ny / nx),
                             constrained_layout=True)
-    panels = [
-        (axs[0], mr_m, r'$\langle r_{\rm SVGP}\rangle_t$',
-         cm_field, -amax, amax),
-        (axs[1], sig_m, r'$\langle \sigma_{\rm SVGP}\rangle_t$',
-         cm_field, smed - sdev, smed + sdev),
-    ]
-    for ax, fld, ttl, cm, lo, hi in panels:
-        im = ax.imshow(fld, origin='lower', cmap=cm, vmin=lo, vmax=hi,
-                       interpolation='gaussian', aspect='equal')
-        cb = S.colorbar_same_size(fig, ax, im)
+    ims = []
+    for k in range(2):
+        panels = [
+            (axs[k, 0], r_rows[k], r'$r_{\rm SVGP}$', cm_field,
+             -amax, amax),
+            (axs[k, 1], s_rows[k], r'$\sigma_{\rm SVGP}$', cm_field,
+             smed - sdev, smed + sdev),
+        ]
+        for j, (ax, fld, ttl, cm, lo, hi) in enumerate(panels):
+            im = ax.imshow(fld, origin='lower', cmap=cm, vmin=lo,
+                           vmax=hi, interpolation='gaussian',
+                           aspect='equal')
+            # the suite's snapshot-time template (aposteriori_vorticity):
+            # '<name>        $t/T_shed = N$'
+            ax.set_title('%s        $t/T_{\\mathrm{shed}} = %s$'
+                         % (ttl, _tlab(k)))
+            ax.set_xticks([])
+            ax.set_yticks([])
+            if k == 0:
+                ims.append(im)
+    for j in range(2):
+        cb = fig.colorbar(ims[j], ax=[axs[0, j], axs[1, j]],
+                          fraction=0.046, pad=0.02)
         cb.ax.tick_params(labelsize=S.FS_TICK)
-        ax.set_title(ttl)
-        ax.set_xticks([])
-        ax.set_yticks([])
     fig.savefig(out, dpi=DPI, facecolor='white', bbox_inches='tight')
     cc = se['header']['consistency_check']
     _sidecar(out, {
         'figure': 'regiongp_sigma_vs_error_map.png',
-        'spec': 'prism field-style sigma map pair, Sanaa 2026-08-18b',
+        'spec': '2x2 SNAPSHOT version, Sanaa 2026-08-18c -- her explicit '
+                'order supersedes the accumulated-maps default (and the '
+                'single-frame-phase-artifact caution) FOR THIS FIGURE: '
+                'rows = the two instants, columns = r_SVGP / sigma_SVGP',
         'member': member, 'label': 'OOD (geometry + inlet modulation)',
         'ckpt': se['header']['ckpt'],
-        'n_frames_accumulated': int(mp['n_frames']),
-        't_window': [float(mp['times'][0]), float(mp['times'][-1])],
-        'grid_full': [int(mr.shape[0]), int(mr.shape[1])],
+        'time_convention': '(t - t_start)/T_shed on the member\'s OWN '
+                           'clock: t_start=23.85, '
+                           'T_shed=3.712797236995479 (fr_core MEMBERS '
+                           'registry = the run meta\'s '
+                           'nr_common.mean_shed_period; L004, not '
+                           're-derived from a Strouhal number)',
+        'snap_times_target_t': [float(v) for v in t_tgt],
+        'snap_times_actual_t': [float(v) for v in t_act],
+        'snap_tau_actual': [float(v) for v in tau],
+        'snap_frames': [int(v) for v in np.asarray(mp['snap_frames'])],
+        'grid_full': [int(valid.shape[0]), int(valid.shape[1])],
         'crop_flow_bbox_rows_cols': [int(y0), int(y1), int(x0), int(x1)],
         'population': se['header']['population'],
         'units': se['header']['residual_units'],
-        'left_panel': 'TIME-MEAN SIGNED r (mean_r accumulator; NOT the '
-                      'RMS -- signed as ordered)',
+        'left_column': 'SNAPSHOT signed standardized SVGP residual r = '
+                       'y/sigma_loc - pred_std at the stored frame',
         'sigma_total': 'sqrt(v_GP + sigma_n^2(region, xi)) with the '
                        'checkpoint FROZEN noise table (stage0 unit-noise '
                        'defect corrected)',
@@ -365,22 +432,21 @@ def fig_map(sigerr, out):
                     'import); Sanaa explicit order for THIS figure: '
                     'field styling, not the seismic error map',
         'interpolation': 'gaussian (H5 field-panel convention)',
-        'color_scale_signed': '0-centred, +/- p99.5 of |mean_r| over '
-                              'valid pixels',
-        'color_scale_sigma': 'JUDGMENT CALL: sigma_tot spans only '
-                             '[~0.285, 0.339] (prism v_GP saturated at '
-                             'the kernel outputscale), so BOTH a '
-                             '0-centred bwr and the upper-half-from-0 '
-                             'fallback render a uniform deep-red panel '
-                             '(verified); chosen: Sanaa preferred '
-                             'CENTERED norm, same bwr LUT centred on '
-                             'the field median (white=median, '
-                             'blue=quieter, red=louder, symmetric p99.5 '
-                             'deviation range); colorbar carries the '
-                             'absolute sigma values',
+        'color_scales': 'ONE shared scale per COLUMN across both rows '
+                        '(comparability order): r 0-centred at pooled '
+                        'p99.5|r|; sigma centred on the pooled median '
+                        'with symmetric pooled-p99.5 deviation range '
+                        '(same judgment call as before: sigma stays '
+                        'pinned near the saturated v_GP ceiling, both '
+                        'vmin=0 options render uniform red; colorbar '
+                        'carries absolute values)',
         'sigma_center_value': smed,
         'sigma_dev_range': sdev,
         'signed_vmax': amax,
+        'canvas_time_labels': 't/T_shed integer only when the actual '
+                              'scored frame is within 0.05 T_shed of '
+                              'it, else one decimal of the ACTUAL value '
+                              '(aposteriori_vorticity title template)',
         'invalid_pixels': 'grey 0.75 (body + strip remnant inside crop)'})
     plt.close(fig)
 
@@ -460,7 +526,8 @@ def fig_binned(sigerr, out):
         ax.plot([lo, hi], [lo, hi], 'k--', lw=1.2, zorder=3)
         ax.set_xscale('log')
         ax.set_yscale('log')
-        ax.set_xlabel(r'predicted total $\sigma$')
+        # notation ruling 2026-08-18d: the sigma axis names the model
+        ax.set_xlabel(r'predicted $\sigma_{\rm SVGP}$')
         ax.set_title(title)
         ax.grid(alpha=0.25, lw=0.5, which='both')
         meta['panels'].append(pan)

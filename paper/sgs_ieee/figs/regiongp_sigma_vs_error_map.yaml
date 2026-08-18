@@ -1,12 +1,25 @@
 figure: regiongp_sigma_vs_error_map.png
-spec: prism field-style sigma map pair, Sanaa 2026-08-18b
+spec: '2x2 SNAPSHOT version, Sanaa 2026-08-18c -- her explicit order supersedes the
+  accumulated-maps default (and the single-frame-phase-artifact caution) FOR THIS
+  FIGURE: rows = the two instants, columns = r_SVGP / sigma_SVGP'
 member: FPSq-chirp
 label: OOD (geometry + inlet modulation)
 ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
-n_frames_accumulated: 40
-t_window:
-- 102.15
+time_convention: '(t - t_start)/T_shed on the member''s OWN clock: t_start=23.85,
+  T_shed=3.712797236995479 (fr_core MEMBERS registry = the run meta''s nr_common.mean_shed_period;
+  L004, not re-derived from a Strouhal number)'
+snap_times_target_t:
+- 34.988392
+- 135.233917
+snap_times_actual_t:
+- 35.1
 - 119.7
+snap_tau_actual:
+- 3.0300604320379962
+- 25.816114880963728
+snap_frames:
+- 77
+- 265
 grid_full:
 - 256
 - 256
@@ -18,7 +31,8 @@ crop_flow_bbox_rows_cols:
 population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
   checkpoint (L001)
 units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
-left_panel: TIME-MEAN SIGNED r (mean_r accumulator; NOT the RMS -- signed as ordered)
+left_column: SNAPSHOT signed standardized SVGP residual r = y/sigma_loc - pred_std
+  at the stored frame
 sigma_total: sqrt(v_GP + sigma_n^2(region, xi)) with the checkpoint FROZEN noise table
   (stage0 unit-noise defect corrected)
 noise_table_consistency:
@@ -31,13 +45,15 @@ colormap: 'pp_style.CMAP_FIELD bwr 257-LUT (exact-white centre, mirror-symmetric
   assert_field_lut at import); Sanaa explicit order for THIS figure: field styling,
   not the seismic error map'
 interpolation: gaussian (H5 field-panel convention)
-color_scale_signed: 0-centred, +/- p99.5 of |mean_r| over valid pixels
-color_scale_sigma: 'JUDGMENT CALL: sigma_tot spans only [~0.285, 0.339] (prism v_GP
-  saturated at the kernel outputscale), so BOTH a 0-centred bwr and the upper-half-from-0
-  fallback render a uniform deep-red panel (verified); chosen: Sanaa preferred CENTERED
-  norm, same bwr LUT centred on the field median (white=median, blue=quieter, red=louder,
-  symmetric p99.5 deviation range); colorbar carries the absolute sigma values'
+color_scales: 'ONE shared scale per COLUMN across both rows (comparability order):
+  r 0-centred at pooled p99.5|r|; sigma centred on the pooled median with symmetric
+  pooled-p99.5 deviation range (same judgment call as before: sigma stays pinned near
+  the saturated v_GP ceiling, both vmin=0 options render uniform red; colorbar carries
+  absolute values)'
 sigma_center_value: 0.30359330773353577
 sigma_dev_range: 0.03543803095817566
-signed_vmax: 0.7722934380173668
+signed_vmax: 2.2032772541045884
+canvas_time_labels: t/T_shed integer only when the actual scored frame is within 0.05
+  T_shed of it, else one decimal of the ACTUAL value (aposteriori_vorticity title
+  template)
 invalid_pixels: grey 0.75 (body + strip remnant inside crop)

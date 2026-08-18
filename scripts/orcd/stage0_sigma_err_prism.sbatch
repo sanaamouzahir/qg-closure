@@ -34,10 +34,18 @@ done
 
 D="$HOME/qg-data/SGS_closure_ensemble_noreflection"
 
+# --snap-times (Sanaa 2026-08-18c): (t-t0)/T_shed = 3 and 30 with the
+# member's OWN t_start=23.85 and T_shed=3.712797236995479 (fr_core
+# MEMBERS registry = the run meta's nr_common.mean_shed_period; L004,
+# never re-derived from a Strouhal number):
+#   t(tau=3)  = 34.988392,  t(tau=30) = 135.233917
+# tau=30 may exceed the stored record; the probe scores the NEAREST
+# stored frame and prints the actual time.
 python -u stage0_sigma_err.py \
   --ckpt runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt \
   --out stage0_sigma_err/fpc_reg_prism_best --n-frames 40 \
   --map-members FPSq-chirp \
+  --snap-times 34.988392 135.233917 \
   --labels ID ID OOD \
   --runs "$D/FPC-const" "$D/FPC-ou" "$D/FPSq-chirp"
 

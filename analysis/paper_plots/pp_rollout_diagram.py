@@ -183,10 +183,12 @@ STAGES = [
          r'$\left.\mathrm{sdf}^\ast,\mathbf{1}_{\Omega_{\rm f}},'
          r'\mathbf{1}_{\Omega_{\rm w}}\right]$',
          r'$(\zeta,\dot\zeta)$'])),
-    ('CNN $+$ GP residual',
+    # Sanaa notation ruling 2026-08-18d: the model tag is SVGP on every
+    # canvas, never bare GP -- head and residual symbol together.
+    ('CNN $+$ SVGP residual',
      '\n'.join([
          r'$\widehat y_t=\widehat y_{\rm CNN}(\theta_t;\zeta,\dot\zeta)$',
-         r'$+\,\widehat r_{\rm GP}(\bar\omega_t, \hat y_{\rm CNN})$'])),
+         r'$+\,\widehat r_{\rm SVGP}(\bar\omega_t, \hat y_{\rm CNN})$'])),
     # TWO LINES (Sanaa 2026-08-16, "put Pi=.. in two lines"): the SAME
     # formula -- same symbols, no new operator -- broken at the last
     # product.  Narrowing this box (the widest of the four) is what lets
