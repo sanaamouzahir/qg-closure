@@ -428,35 +428,53 @@ STD_UNITS_NOTE = ('standardized units (y/sigma_loc space, where the GP '
                   'trains and evaluates) -- intentionally UNCHANGED '
                   'under the 2026-08-18j raw-units ruling, which '
                   'applies to snapshot canvases only')
-# 2026-08-18m ruling ("remove 0.5 from sigma everywhere"): the snapM and
-# 2x2 sigma panels drop viridis for a 0.5-CENTRED bwr norm -- a NORM
-# shift, never a data shift, so the colorbar stays truthful: real sigma
-# values on the ticks, WHITE at the far-field baseline 0.5, red above,
-# blue below.  Symmetric 2.0 half-spans preserve bwr's mirror property.
-SIGMA_BASELINE = 0.5
-SIGMA_NORM_LIMS = (-1.5, 2.5)
-SIGMA_NORM_NOTE = ('sigma panel: TRUE sigma values under a 0.5-centred '
-                   'bwr TwoSlopeNorm (vcenter=0.5, vmin=-1.5, '
-                   'vmax=2.5, symmetric 2.0 half-spans -- mirror '
-                   'property preserved); far-field baseline ~0.5 '
-                   'renders WHITE, above-baseline red, below-baseline '
-                   'blue; NORM shift only, data untouched (Sanaa '
-                   '2026-08-18m, supersedes the 18h viridis ruling '
-                   'for the snapM set and the 2x2)')
+# FINAL sigma-scale spec (Sanaa "remove 0.5 from sigma" 2026-08-18m,
+# amended 18n to a 0..2 bar, finalized 18o with the measured baseline):
+# sigma is verified strictly positive (minima 0.010-0.037) so the snapM
+# and 2x2 sigma panels drop viridis for a bwr TwoSlopeNorm(vmin=0,
+# vcenter=BASELINE, vmax=2) where BASELINE = the PER-FIT far-field
+# raw-sigma baseline (median over valid px with sdf > 3D, pooled across
+# the fit's members/frames -- one value per fit so panels within a
+# geometry stay comparable).  White = far-field baseline uncertainty,
+# red = elevated sigma, blue = below-baseline (rare).  NORM shift only,
+# data untouched: the colorbar shows TRUE sigma values 0..2.  The
+# blue/red half-spans are ASYMMETRIC in value by explicit spec; the LUT
+# still uses the full bwr range each side of the centre.
+SIGMA_NORM_LIMS = (0.0, 2.0)
 
 
-def _sigma_norm():
+def _sigma_note(vc):
+    return ('sigma panel: TRUE sigma values under bwr TwoSlopeNorm('
+            'vmin=0, vcenter=%.4g, vmax=2); vcenter = the PER-FIT '
+            'far-field raw-sigma baseline (median over valid px with '
+            'sdf > 3D pooled across the fit\'s members/frames), so '
+            'WHITE = far-field baseline uncertainty, red = elevated '
+            'sigma, blue = below-baseline (rare); blue/red half-spans '
+            'asymmetric in value by explicit spec, LUT full bwr each '
+            'side of centre; NORM shift only, data untouched (Sanaa '
+            '2026-08-18o final, supersedes the 18h viridis ruling, '
+            'the 18m [-1.5,2.5] and the 18n fixed-0.5 specs; sigma '
+            'verified strictly positive, minima 0.010-0.037)' % vc)
+
+
+def _sigma_norm(vcenter):
     from matplotlib.colors import TwoSlopeNorm
-    return TwoSlopeNorm(vcenter=SIGMA_BASELINE,
+    return TwoSlopeNorm(vcenter=float(vcenter),
                         vmin=SIGMA_NORM_LIMS[0],
                         vmax=SIGMA_NORM_LIMS[1])
 
 
-def _far_baseline(g_raw, valid, sdf):
-    """Far-field raw-sigma median: valid px with sdf > 3*D (D read from
-    the member's own sdf depth, as in the regbnd variant)."""
+def _far_mask(valid, sdf):
+    """Far-field population: valid px with sdf > 3*D (D read from the
+    member's own sdf depth, as in the regbnd variant)."""
     D = float(-2.0 * sdf.min())
-    far = valid & (sdf > 3.0 * D)
+    return valid & (sdf > 3.0 * D)
+
+
+def _far_baseline(g_raw, valid, sdf):
+    """Per-member/frame far-field raw-sigma median (reporting only; the
+    display vcenter is the per-fit POOLED baseline)."""
+    far = _far_mask(valid, sdf)
     return (float(np.nanmedian(g_raw[far])) if far.any() else None)
 # the giant-disc finding (confirmed 2026-08-18 from the stored arrays):
 # recorded verbatim in every sigma-panel sidecar so captions can state it
@@ -1158,14 +1176,16 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                              valid, sdf, chi))
         if len(mem_data) != len(specs):
             continue
-        r_all, g_all = [], []
+        r_all, g_all, far_all = [], [], []
         for *_x, mp, valid, _sdf, _chi in mem_data:
+            far = _far_mask(valid, _sdf)
             for k in range(len(np.asarray(mp['snap_times_actual']))):
                 sl = np.asarray(mp['snap_sigma_loc'][k], float)
+                g_k = np.asarray(mp['snap_sigma_gp'][k], float) * sl
                 r_all.append((np.asarray(mp['snap_r'][k], float)
                               * sl)[valid])
-                g_all.append((np.asarray(mp['snap_sigma_gp'][k],
-                                         float) * sl)[valid])
+                g_all.append(g_k[valid])
+                far_all.append(g_k[far])
         rmax = float(np.nanpercentile(np.abs(np.concatenate(r_all)), 99.5))
         g_cat = np.concatenate(g_all)
         # RAW-units tight per-fit sigma range (ruling 2026-08-18j):
@@ -1175,8 +1195,13 @@ def fig_snapshots_mean(sigerr, stage0, figs):
         # display it certified
         glo = float(np.nanpercentile(g_cat, 0.5))
         ghi = float(np.nanpercentile(g_cat, 99.5))
+        # PER-FIT pooled far-field baseline = the sigma-panel vcenter
+        # (18o final spec): one value per fit so panels within a
+        # geometry stay comparable
+        fit_base = float(np.nanmedian(np.concatenate(far_all)))
         print(f'[intuitive] snapM {fit}: RAW shared r +/-{rmax:.4g}, '
-              f'sigma_GP raw range [{glo:.4g}, {ghi:.4g}]')
+              f'sigma_GP raw range [{glo:.4g}, {ghi:.4g}], far-field '
+              f'baseline (vcenter) {fit_base:.4g}')
         for (short, tag, member, lab, T0, TS, se, mp, valid, sdf,
              chi) in mem_data:
             t_tgt = np.asarray(mp['snap_times_target'], float)
@@ -1246,7 +1271,7 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                              -rmax, rmax, None, None),
                             (axs[2], g_raw[k], r'$\sigma_{\rm SVGP}$',
                              S.CMAP_FIELD, None, None, dot_lvl,
-                             _sigma_norm())):
+                             _sigma_norm(fit_base))):
                         _draw_panel(
                             fig, ax, fld, valid, coord, chi, extent, win,
                             '%s        $t/T_{\\mathrm{shed}} = %s$'
@@ -1306,12 +1331,13 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                                    'SVGP-mean panel shares it EXACTLY '
                                    '(over/under-prediction reads '
                                    'directly)' % (fit, rmax),
-                        'sigma_scale': SIGMA_NORM_NOTE
+                        'sigma_scale': _sigma_note(fit_base)
                                        + '; raw pooled p0.5/p99.5 '
                                        'over the fit\'s four frames = '
                                        '[%.4g, %.4g] (recorded, no '
                                        'longer the display range)'
                                        % (glo, ghi),
+                        'sigma_vcenter_fit_baseline': fit_base,
                         'far_field_sigma_baseline_raw':
                             _far_baseline(g_raw[k], valid, sdf),
                         'posterior_mean_stats_valid_px': mu_stats,
@@ -1651,11 +1677,12 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     SANAA ROUNDS 2026-08-18l/m: row subtitles LEFT-ALIGNED (flush with
     the panels' left edge); TWO colorbars -- LEFT bar serves the two
     residual panels at [-5, 5]; RIGHT bar serves the two sigma panels
-    under the 18m 0.5-CENTRED bwr norm (TwoSlopeNorm vcenter=0.5,
-    [-1.5, 2.5]): the far-field baseline sigma~0.5 renders WHITE,
-    above-baseline red, below blue, REAL sigma values on the ticks --
-    a norm shift, never a data shift.  Crops: the same per-member
-    raw-r^2 _snap_crop
+    under the 18o baseline-centred bwr norm (TwoSlopeNorm vmin=0,
+    vcenter = pooled far-field baseline, vmax=2 -- sigma strictly
+    positive, bar runs 0..2 only): far field WHITE (= baseline
+    uncertainty), elevated sigma red, below-baseline blue (rare), REAL
+    sigma values on the ticks -- a norm shift, never a data shift.
+    Crops: the same per-member raw-r^2 _snap_crop
     windows as the snapM sets, one per ROW (the two rows keep their own
     extents -- the layout does NOT force a common window; within a row
     the two panels share axes)."""
@@ -1693,6 +1720,8 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                          r=r_raw, g=g_raw, valid=valid, chi=chi,
                          coord=coord, win=win, box=box_rec,
                          g_base=_far_baseline(g_raw, valid, sdf),
+                         g_far=np.asarray(
+                             g_raw[_far_mask(valid, sdf)], float),
                          g_stats=[float(np.nanpercentile(g_raw[valid],
                                                          q))
                                   for q in (50, 99.5)]))
@@ -1714,13 +1743,19 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                           bottom=0.075, wspace=0.06, hspace=0.42)
     extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
     axes_rows = []
+    # PER-FIT pooled far-field baseline (18o): both rows belong to the
+    # same island fit, so ONE vcenter pooled across the two rows
+    base2 = float(np.nanmedian(np.concatenate(
+        [rw['g_far'] for rw in rows])))
+    print('[intuitive] 2x2 sigma vcenter (pooled far-field baseline): '
+          '%.4g' % base2)
     for r, rw in enumerate(rows):
         row_axes = []
         for j, (fld, pname, kw) in enumerate((
                 (rw['r'], r'$r_{\rm SVGP}$',
                  {'vmin': -VLIM, 'vmax': VLIM}),
                 (rw['g'], r'$\sigma_{\rm SVGP}$',
-                 {'norm': _sigma_norm()}))):
+                 {'norm': _sigma_norm(base2)}))):
             ax = fig.add_subplot(gs[r, j + 2])
             ax.imshow(
                 _nn_fill(np.where(rw['valid'], np.nan_to_num(
@@ -1751,10 +1786,11 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                                        cmap=S.CMAP_FIELD), cax=cax_l)
     cb_l.ax.yaxis.set_ticks_position('left')
     cb_l.ax.yaxis.set_label_position('left')
-    # RIGHT colorbar (sigma column): the 2026-08-18m 0.5-centred norm --
-    # REAL sigma values on the ticks, white at the 0.5 baseline
+    # RIGHT colorbar (sigma column): the 18o baseline-centred norm --
+    # REAL sigma values 0..2 on the ticks, white at the pooled
+    # far-field baseline
     cax_r = fig.add_subplot(gs[:, 4])
-    fig.colorbar(ScalarMappable(norm=_sigma_norm(),
+    fig.colorbar(ScalarMappable(norm=_sigma_norm(base2),
                                 cmap=S.CMAP_FIELD), cax=cax_r)
     fig.supxlabel(r'$x$', fontsize=12.0)
     fig.supylabel(r'$y$', fontsize=12.0, x=0.012)
@@ -1789,17 +1825,21 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                         '0-centred CMAP_FIELD (bwr 257), ticks on its '
                         'outer side (no collision with panel y ticks, '
                         'verified on render); sigma column: RIGHT '
-                        'colorbar under the 18m 0.5-centred norm; '
-                        'both bars unlabeled (different quantities)',
-        'sigma_norm': SIGMA_NORM_NOTE,
+                        'colorbar under the 18o baseline-centred '
+                        'norm; both bars unlabeled (different '
+                        'quantities)',
+        'sigma_norm': _sigma_note(base2),
+        'sigma_vcenter_fit_baseline': base2,
         'sigma_on_bwr_appearance': 'sigma raw p99.5 %.3g (island) / '
-                                   '%.3g (prism); under the 0.5-'
-                                   'centred norm the far-field '
-                                   'baseline renders white and the '
-                                   'near-body annulus deep red '
-                                   '(supersedes the 18l [-2,2] '
-                                   '0-centred bar whose background '
-                                   'read pale pink)'
+                                   '%.3g (prism); under the baseline-'
+                                   'centred norm the far field '
+                                   'renders WHITE (= far-field '
+                                   'baseline uncertainty) and the '
+                                   'near-body annulus red (supersedes '
+                                   'the 18l [-2,2] 0-centred bar '
+                                   'whose background read pale pink '
+                                   'and the 18m/18n 0.5-centred bars '
+                                   'whose background read light blue)'
                                    % (rows[0]['g_stats'][1],
                                       rows[1]['g_stats'][1]),
         'far_field_sigma_baseline_raw': {
