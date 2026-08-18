@@ -115,15 +115,18 @@ MAP_MEMBER = {'cape_reg_best': 'FPCape-const_short',
 # modulated = U^{(1)} and cape = U^{(4)}): U^{(1)}=sine(P1), U^{(2)}=ramp,
 # U^{(3)}=OU, U^{(4)}=telegraph.  The prism's chirped inlet is the
 # protocol figure's un-indexed 'new modulation U(t)' -- no superscript.
+# Tick labels PREFIX the geometry word (Sanaa 2026-08-18e legibility
+# redesign: which member is which geometry must be unambiguous; the
+# paper-notation Re strings stay).
 ALARM_REPS = [
     ('fpc_reg_best', 'FPC-const',
-     r'$\mathrm{Re}_D = 3900$', False),
+     'Island: ' + r'$\mathrm{Re}_D = 3900$', False),
     ('fpc_reg_best', 'FPC-sine',
-     r'$\mathrm{Re}_D(t) = U^{(1)}(t)\,D/\nu_0$', False),
+     'Island: ' + r'$\mathrm{Re}_D(t) = U^{(1)}(t)\,D/\nu_0$', False),
     ('cape_reg_best', 'FPCape-tel',
-     r'$\mathrm{Re}_{h_c}(t) = U^{(4)}(t)\,h_c/\nu_0$', False),
+     'Cape: ' + r'$\mathrm{Re}_{h_c}(t) = U^{(4)}(t)\,h_c/\nu_0$', False),
     ('fpc_reg_prism_best', 'FPSq-chirp',
-     r'$\mathrm{Re}_D(t) = U(t)\,D/\nu_0$', True),
+     'Prism: ' + r'$\mathrm{Re}_D(t) = U(t)\,D/\nu_0$', True),
 ]
 
 
@@ -224,14 +227,9 @@ def fig_alarm(stage0, out):
         n = q50 / pooled[tag]
         ax.bar(i, n, width=0.62, color=C_OOD if ood else C_ID_BAR,
                zorder=3)
-        # zero-width IQR (the saturated prism) draws no whisker -- a
-        # zero-length bar with caps reads as a plotting glitch (Sanaa
-        # clarity fix 2026-08-18d)
-        if (q75 - q25) / pooled[tag] > 1.0e-6:
-            ax.errorbar(i, n, yerr=[[n - q25 / pooled[tag]],
-                                    [q75 / pooled[tag] - n]],
-                        fmt='none', ecolor='0.25', elinewidth=1.4,
-                        capsize=3.5, zorder=4)
+        # NO whiskers at all (Sanaa 2026-08-18e: the 'rectangles' read as
+        # noise -- the shaded IND band alone carries the spread, and it
+        # is named in the legend)
         if ood:
             # prior-ceiling level of THIS bar's fit: kernel outputscale
             # (the RBF v_GP bound) on the same per-fit ID-median scale
@@ -243,8 +241,6 @@ def fig_alarm(stage0, out):
                      'label': 'OOD' if ood else 'ID', 'x_label': lab,
                      'median_vgp': float(q50),
                      'iqr_vgp': [float(q25), float(q75)],
-                     'iqr_whisker_drawn': bool((q75 - q25)
-                                               / pooled[tag] > 1.0e-6),
                      'pooled_id_median_vgp_of_fit': float(pooled[tag]),
                      'normalized_median': float(n),
                      'n_px': int(v.size)})
@@ -256,19 +252,24 @@ def fig_alarm(stage0, out):
     ax.set_xticks(np.arange(len(reps)))
     ax.set_xticklabels([lab for (_, _, lab, _) in reps], rotation=18,
                        ha='right', fontsize=S.FS_TICK)
-    # notation ruling 2026-08-18d: variance = sigma^2_SVGP, never v_GP
-    ax.set_ylabel(r'$\sigma^2_{\rm SVGP}$ / ID median')
+    # notation rulings: variance = sigma^2_SVGP (2026-08-18d) and
+    # in-distribution is the paper's 'IND', never 'ID' (2026-08-18e)
+    ax.set_ylabel(r'$\sigma^2_{\rm SVGP}$ / IND median')
     ax.grid(alpha=0.25, lw=0.5, axis='y')
     # headroom above the dashed ceiling so it does not hug the frame, and
     # an OPAQUE legend so the full-width dashed line cannot strike its text
     top = max([r['normalized_median'] for r in rows]
               + list(ceilings.values()) + [max(band)])
     ax.set_ylim(0.0, top * 1.22)
+    # legend names EVERY drawn element (Sanaa 2026-08-18e: the chart must
+    # be self-explanatory without canvas text): the two bar colours, the
+    # shaded IND band, the dashed prior ceiling
     ax.legend(handles=[
-        Patch(color=C_ID_BAR, label='ID member'),
+        Patch(color=C_ID_BAR, label='IND member'),
         Patch(color=C_OOD, label='OOD member'),
-        Patch(color=C_ID_BAR, alpha=0.25, label='ID range'),
-        Line2D([], [], color='0.25', lw=1.4, label='IQR')],
+        Patch(color=C_ID_BAR, alpha=0.25, label='IND range'),
+        Line2D([], [], color='k', ls='--', lw=1.1,
+               label=r'$\sigma^2_{\rm SVGP}$ ceiling')],
         loc='upper left', framealpha=1.0, edgecolor='0.8')
     fig.tight_layout()
     fig.savefig(out, dpi=DPI, facecolor='white')
@@ -286,6 +287,14 @@ def fig_alarm(stage0, out):
         'bars': rows,
         'id_band_normalized_medians': dict(zip(band_members,
                                                [float(b) for b in band])),
+        'redesign_20260818e': 'geometry words prefix the tick labels '
+                              '(Island/Cape/Prism); IQR whiskers REMOVED '
+                              'entirely (chosen over thin error lines -- '
+                              'the shaded IND band alone carries the '
+                              'spread and is named in the legend); '
+                              'legend names every drawn element incl. '
+                              'the dashed ceiling; in-distribution is '
+                              'written IND everywhere (paper term)',
         'prior_ceiling_dashed_line': {
             'value_per_ood_fit': {t: float(c) for t, c in ceilings.items()},
             'meaning': 'kernel outputscale (the RBF bound on the '
@@ -306,152 +315,185 @@ def fig_alarm(stage0, out):
 
 
 # ------------------------------------------------------------------ #
-def fig_map(sigerr, out):
-    """THE PRISM (FPSq-chirp) under the island region GP as a 2x2
-    SNAPSHOT field figure (Sanaa 2026-08-18c, superseding both the
-    accumulated-maps default and the earlier time-mean pair FOR THIS
-    FIGURE): rows = the stored frames nearest (t-t0)/T_shed = 3 and 30
-    on the member's own clock (fr_core registry values, L004), columns =
-    the signed standardized SVGP residual r_SVGP and the total
-    predictive sigma_SVGP at that instant.  bwr 257-LUT per pp_style
-    (CMAP_FIELD; Sanaa's explicit per-figure order -- the residual is
-    drawn as a field, not with the seismic error map),
-    interpolation='gaussian', ONE shared scale per column across both
-    rows, tight crop to the flow region.  No text on canvas beyond the
-    four titles (name + t/T_shed, the aposteriori_vorticity template)
-    and the two column colorbars."""
-    tag = 'fpc_reg_prism_best'
-    if tag not in sigerr:
-        raise SystemExit('prism sigma_err artifacts missing -- figure 2 '
-                         'needs the fpc_reg_prism_best probe output')
-    se = sigerr[tag]
-    member = 'FPSq-chirp'
-    mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
-    if 'snap_r' not in mp.files:
-        raise SystemExit('map__FPSq-chirp.npz has no snapshot dump -- '
-                         'rerun the probe with --snap-times')
-    valid = np.asarray(mp['valid'], bool)
-    # crop: tight bbox around the valid/wake region (the conf's upstream
-    # strip and sponge cuts leave a dead frame that wastes space)
-    ys, xs = np.where(valid)
-    y0, y1 = int(ys.min()), int(ys.max()) + 1
-    x0, x1 = int(xs.min()), int(xs.max()) + 1
-    # SNAPSHOT rows (Sanaa 2026-08-18c: supersedes the accumulated-maps
-    # default FOR THIS FIGURE): stored frames nearest (t-t0)/T_shed = 3
-    # and 30 on the member's own clock (fr_core MEMBERS: t_start=23.85,
-    # T_shed=3.712797236995479 -- the run meta's mean_shed_period, L004).
-    # The ACTUAL scored times ship in the npz and are what the canvas
-    # labels state (integer only when within 0.05 T_shed of the target).
-    T0, TS = 23.85, 3.712797236995479
-    t_act = np.asarray(mp['snap_times_actual'], float)
-    t_tgt = np.asarray(mp['snap_times_target'], float)
-    tau = (t_act - T0) / TS
-    r_rows = [np.asarray(mp['snap_r'][k], float)[y0:y1, x0:x1]
-              for k in range(len(t_act))]
-    s_rows = [np.asarray(mp['snap_sigma_tot'][k], float)[y0:y1, x0:x1]
-              for k in range(len(t_act))]
-    ny, nx = r_rows[0].shape
-
-    # ONE shared scale per COLUMN across both rows (comparability order).
-    # r: 0-centred at p99.5 of |r| pooled over BOTH snapshots.
-    amax = float(np.nanpercentile(np.abs(np.stack(r_rows)), 99.5))
-    cm_field = S.CMAP_FIELD.copy()
-    cm_field.set_bad('0.75')
-    # sigma JUDGMENT CALL (recorded; same as the accumulated version):
-    # sigma_tot stays pinned near the saturated v_GP ceiling, so both
-    # vmin=0 options render uniform red; the SAME bwr LUT is centred on
-    # the POOLED (both snapshots) median with a symmetric pooled-p99.5
-    # deviation range -- one scale for the column, so t=3 vs t=30 reads
-    # directly; the colorbar carries the absolute values.
-    s_pool = np.stack(s_rows)
-    smed = float(np.nanmedian(s_pool))
-    sdev = float(np.nanpercentile(np.abs(s_pool - smed), 99.5))
-
-    def _tlab(k):
-        return ('%d' % round(tau[k])) if abs(tau[k] - round(tau[k])) \
-            <= 0.05 else ('%.1f' % tau[k])
-
-    fig, axs = plt.subplots(2, 2, figsize=(7.6, 1.9 + 5.4 * ny / nx),
-                            constrained_layout=True)
-    ims = []
-    for k in range(2):
-        panels = [
-            (axs[k, 0], r_rows[k], r'$r_{\rm SVGP}$', cm_field,
-             -amax, amax),
-            (axs[k, 1], s_rows[k], r'$\sigma_{\rm SVGP}$', cm_field,
-             smed - sdev, smed + sdev),
-        ]
-        for j, (ax, fld, ttl, cm, lo, hi) in enumerate(panels):
-            im = ax.imshow(fld, origin='lower', cmap=cm, vmin=lo,
-                           vmax=hi, interpolation='gaussian',
-                           aspect='equal')
-            # the suite's snapshot-time template (aposteriori_vorticity):
-            # '<name>        $t/T_shed = N$'
-            ax.set_title('%s        $t/T_{\\mathrm{shed}} = %s$'
-                         % (ttl, _tlab(k)))
-            ax.set_xticks([])
-            ax.set_yticks([])
-            if k == 0:
-                ims.append(im)
-    for j in range(2):
-        cb = fig.colorbar(ims[j], ax=[axs[0, j], axs[1, j]],
-                          fraction=0.046, pad=0.02)
-        cb.ax.tick_params(labelsize=S.FS_TICK)
-    fig.savefig(out, dpi=DPI, facecolor='white', bbox_inches='tight')
-    cc = se['header']['consistency_check']
-    _sidecar(out, {
-        'figure': 'regiongp_sigma_vs_error_map.png',
-        'spec': '2x2 SNAPSHOT version, Sanaa 2026-08-18c -- her explicit '
-                'order supersedes the accumulated-maps default (and the '
-                'single-frame-phase-artifact caution) FOR THIS FIGURE: '
-                'rows = the two instants, columns = r_SVGP / sigma_SVGP',
-        'member': member, 'label': 'OOD (geometry + inlet modulation)',
-        'ckpt': se['header']['ckpt'],
-        'time_convention': '(t - t_start)/T_shed on the member\'s OWN '
-                           'clock: t_start=23.85, '
-                           'T_shed=3.712797236995479 (fr_core MEMBERS '
-                           'registry = the run meta\'s '
-                           'nr_common.mean_shed_period; L004, not '
-                           're-derived from a Strouhal number)',
-        'snap_times_target_t': [float(v) for v in t_tgt],
-        'snap_times_actual_t': [float(v) for v in t_act],
-        'snap_tau_actual': [float(v) for v in tau],
-        'snap_frames': [int(v) for v in np.asarray(mp['snap_frames'])],
-        'grid_full': [int(valid.shape[0]), int(valid.shape[1])],
-        'crop_flow_bbox_rows_cols': [int(y0), int(y1), int(x0), int(x1)],
-        'population': se['header']['population'],
-        'units': se['header']['residual_units'],
-        'left_column': 'SNAPSHOT signed standardized SVGP residual r = '
-                       'y/sigma_loc - pred_std at the stored frame',
-        'sigma_total': 'sqrt(v_GP + sigma_n^2(region, xi)) with the '
-                       'checkpoint FROZEN noise table (stage0 unit-noise '
-                       'defect corrected)',
-        'noise_table_consistency': cc,
-        'colormap': 'pp_style.CMAP_FIELD bwr 257-LUT (exact-white '
-                    'centre, mirror-symmetric; assert_field_lut at '
-                    'import); Sanaa explicit order for THIS figure: '
-                    'field styling, not the seismic error map',
-        'interpolation': 'gaussian (H5 field-panel convention)',
-        'color_scales': 'ONE shared scale per COLUMN across both rows '
-                        '(comparability order): r 0-centred at pooled '
-                        'p99.5|r|; sigma centred on the pooled median '
-                        'with symmetric pooled-p99.5 deviation range '
-                        '(same judgment call as before: sigma stays '
-                        'pinned near the saturated v_GP ceiling, both '
-                        'vmin=0 options render uniform red; colorbar '
-                        'carries absolute values)',
-        'sigma_center_value': smed,
-        'sigma_dev_range': sdev,
-        'signed_vmax': amax,
-        'canvas_time_labels': 't/T_shed integer only when the actual '
-                              'scored frame is within 0.05 T_shed of '
-                              'it, else one decimal of the ACTUAL value '
-                              '(aposteriori_vorticity title template)',
-        'invalid_pixels': 'grey 0.75 (body + strip remnant inside crop)'})
-    plt.close(fig)
+SNAP_SPECS = [
+    # (short, sigma_err tag, member, t_start, T_shed, geometry word)
+    # t_start / T_shed are the members' OWN registry values (fr_core
+    # MEMBERS = the run meta's nr_common.mean_shed_period; L004 -- read,
+    # never re-derived from a Strouhal number).
+    ('prism', 'fpc_reg_prism_best', 'FPSq-chirp',
+     23.85, 3.712797236995479),
+    ('cape', 'cape_reg_best', 'FPCape-const_short',
+     10.35, 6.3356849003810565),
+]
+L_DOMAIN = 8.0 * np.pi          # cylinder/cape/prism domains are 8pi squares
 
 
-# ------------------------------------------------------------------ #
+def fig_snapshots(sigerr, figs):
+    """FOUR snapshot field figures (Sanaa 2026-08-18e, supersedes the 2x2
+    she found weird): ONE FIGURE PER (member, time), each a 1x2 pair
+    [r_SVGP | sigma_SVGP], members = the prism (FPSq-chirp, island fit)
+    and the altered-ratio cape (FPCape-const_short, cape fit), times =
+    the stored frames nearest (t-t0)/T_shed = 3 and 20 on each member's
+    own clock.
+
+    THE TEMPLATE IS THE PAPER'S FIELD PLOT, pp_paper_result_figs.
+    aposteriori_vorticity, cloned call for call: same panel width
+    (pw=3.35) and crop-aspect figure sizing, constrained layout with the
+    same pads, imshow(origin='lower', interpolation='gaussian',
+    aspect='equal', extent=[0,L,0,L]), black obstacle contour (sdf=0
+    here, the probe grid's body boundary, standing in for chi_obs=0.5),
+    title template '%s        $t/T_shed = N$' at fontsize 11.5,
+    supxlabel/supylabel x/y at 12.0, colorbar fraction=0.020 pad=0.012,
+    dpi 220, grid off, enstrophy-style 99% crop box (_vort_box, the
+    template's own function, fed r^2) with the 0.05 margin.  Blanking
+    clones fr_core.display: the field is ZEROED (not NaN'd) on unscored
+    pixels so gaussian interpolation cannot grow a halo; for the signed
+    r that is the neutral white, for sigma it is the scale's floor.
+
+    Colour: r is signed -> pp_style.CMAP_FIELD (bwr 257) 0-centred, the
+    paper field convention.  sigma is a positive magnitude -> the
+    project's OWN positive-magnitude convention pp_style.CMAP_MAG
+    ('magma', protocol 3.2, used by pp_posteriori l1-error maps),
+    0-anchored vmin=0 vmax=pooled-p99.5 -- Sanaa dropped the
+    median-centred bwr trick; if the saturated member renders
+    near-uniform, that IS the physics and the caption says it.
+
+    COMPARABILITY: per member, ONE crop (union of the two frames' boxes)
+    and ONE scale per quantity across its two figures, so tau=3 vs
+    tau=20 read directly."""
+    from pp_paper_result_figs import _vort_box
+    written = []
+    for short, tag, member, T0, TS in SNAP_SPECS:
+        if tag not in sigerr:
+            print(f'[intuitive] snapshots {short}: tag {tag} missing, '
+                  f'skipped')
+            continue
+        se = sigerr[tag]
+        mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
+        if 'snap_r' not in mp.files:
+            print(f'[intuitive] snapshots {short}: map__{member}.npz has '
+                  f'no snapshot dump, skipped')
+            continue
+        valid = np.asarray(mp['valid'], bool)
+        sdf = np.asarray(mp['sdf'], float)
+        t_tgt = np.asarray(mp['snap_times_target'], float)
+        t_act = np.asarray(mp['snap_times_actual'], float)
+        tau_act = (t_act - T0) / TS
+        tau_tgt = (t_tgt - T0) / TS
+        N = valid.shape[0]
+        dx = L_DOMAIN / N
+        coord = (np.arange(N) + 0.5) * dx
+        # fr_core.display clone: zero, never NaN, on unscored pixels
+        r_f = [np.where(valid, np.nan_to_num(
+                   np.asarray(mp['snap_r'][k], float)), 0.0)
+               for k in range(len(t_act))]
+        s_f = [np.where(valid, np.nan_to_num(
+                   np.asarray(mp['snap_sigma_tot'][k], float)), 0.0)
+               for k in range(len(t_act))]
+        # ONE crop per member: the template's own box, union over the two
+        # frames' r^2 (the residual is the field the figure is about)
+        win, box_rec = _vort_box(
+            [(f'tau{k}', r_f[k]) for k in range(len(r_f))], valid, coord)
+        # clamp the margined box to the SCORED bbox: the template's 0.05
+        # margin otherwise reaches into the unscored sponge frame, which
+        # zero-fill renders as a black stripe on the magma panel
+        ys, xs = np.where(valid)
+        win = [max(win[0], float(coord[xs.min()])),
+               min(win[1], float(coord[xs.max()])),
+               max(win[2], float(coord[ys.min()])),
+               min(win[3], float(coord[ys.max()]))]
+        box_rec['clamped_to_scored_bbox'] = win
+        # ONE scale per quantity per member (valid px pooled over frames)
+        rmax = float(np.nanpercentile(
+            np.abs(np.concatenate([f[valid] for f in r_f])), 99.5))
+        smax = float(np.nanpercentile(
+            np.concatenate([f[valid] for f in s_f]), 99.5))
+        cc = se['header']['consistency_check']
+
+        def _tlab(k):
+            return ('%d' % round(tau_act[k])) \
+                if abs(tau_act[k] - round(tau_act[k])) <= 0.05 \
+                else ('%.1f' % tau_act[k])
+
+        for k in range(len(t_act)):
+            ar = (win[3] - win[2]) / (win[1] - win[0])
+            pw = 3.35
+            fig, axs = plt.subplots(
+                1, 2, figsize=(2 * pw + 0.95, pw * ar + 0.95),
+                sharex=True, sharey=True, layout='constrained')
+            fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
+                                        wspace=0.02, hspace=0.03)
+            extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
+            panels = [
+                (axs[0], r_f[k], r'$r_{\rm SVGP}$', S.CMAP_FIELD,
+                 -rmax, rmax),
+                (axs[1], s_f[k], r'$\sigma_{\rm SVGP}$', S.CMAP_MAG,
+                 0.0, smax),
+            ]
+            for ax, fld, name, cm, lo, hi in panels:
+                im = ax.imshow(fld, origin='lower', cmap=cm, vmin=lo,
+                               vmax=hi, interpolation='gaussian',
+                               aspect='equal', extent=extent)
+                ax.contour(coord, coord, sdf, levels=[0.0], colors='k',
+                           linewidths=1.3)
+                ax.set_title('%s        $t/T_{\\mathrm{shed}} = %s$'
+                             % (name, _tlab(k)), fontsize=11.5)
+                ax.set_xlim(win[0], win[1])
+                ax.set_ylim(win[2], win[3])
+                ax.grid(False)
+                fig.colorbar(im, ax=ax, fraction=0.020, pad=0.012)
+            fig.supxlabel(r'$x$', fontsize=12.0)
+            fig.supylabel(r'$y$', fontsize=12.0)
+            name = 'regiongp_snap_%s_tau%d.png' % (short,
+                                                   int(round(tau_tgt[k])))
+            out = os.path.join(figs, name)
+            fig.savefig(out, dpi=DPI, facecolor='white')
+            plt.close(fig)
+            _sidecar(out, {
+                'figure': name,
+                'spec': 'snapshot field pair, Sanaa 2026-08-18e (one '
+                        'figure per time; supersedes the 2x2 and the '
+                        'accumulated/time-mean versions)',
+                'template': 'pp_paper_result_figs.aposteriori_vorticity '
+                            'cloned: pw=3.35 + crop-aspect sizing, '
+                            'constrained pads 0.01/0.01/0.02, gaussian '
+                            'interpolation, black obstacle contour '
+                            '(sdf=0), title \'%s  t/T_shed = N\' '
+                            '@11.5, sup x/y @12.0, colorbar '
+                            'fraction=0.020 pad=0.012, dpi 220, '
+                            '99-percent _vort_box crop on r^2, display '
+                            'blanking by ZEROING unscored px',
+                'member': member, 'ckpt': se['header']['ckpt'],
+                'time_convention': f'(t - t_start)/T_shed, t_start={T0}, '
+                                   f'T_shed={TS} (fr_core MEMBERS '
+                                   f'registry, L004)',
+                'tau_target': float(tau_tgt[k]),
+                't_target': float(t_tgt[k]),
+                't_actual_stored_frame': float(t_act[k]),
+                'tau_actual': float(tau_act[k]),
+                'frame_index': int(np.asarray(mp['snap_frames'])[k]),
+                'population': se['header']['population'],
+                'units': se['header']['residual_units'],
+                'noise_table_consistency': cc,
+                'r_scale': '0-centred CMAP_FIELD (bwr 257), +/- pooled '
+                           'p99.5 |r| over BOTH snapshot frames '
+                           '= %.4g (shared across the member\'s two '
+                           'figures)' % rmax,
+                'sigma_scale': '0-anchored CMAP_MAG (magma, the '
+                               'project positive-magnitude convention, '
+                               'protocol 3.2), vmax = pooled p99.5 '
+                               '= %.4g shared across the two figures; '
+                               'near-uniform rendering on a saturated '
+                               'member is the physics, not a defect '
+                               '(recorded choice)' % smax,
+                'crop': box_rec,
+                'domain_L': float(L_DOMAIN), 'grid_N': int(N)})
+            written.append(name)
+            print(f'[intuitive] wrote {name} (tau_actual '
+                  f'{tau_act[k]:.2f}, frame t={t_act[k]:.4f})')
+    return written
+
+
 def fig_binned(sigerr, out):
     """Binned RMS residual vs predicted total sigma (log-log); dashed
     ideal = the y = x diagonal (RMS is THE statistic whose calibration
@@ -564,13 +606,7 @@ def main():
     if stage0:
         fig_alarm(stage0, os.path.join(figs, 'regiongp_alarm.png'))
         print('[intuitive] wrote regiongp_alarm.png')
-    if 'fpc_reg_prism_best' in sigerr:
-        fig_map(sigerr, os.path.join(figs,
-                                     'regiongp_sigma_vs_error_map.png'))
-        print('[intuitive] wrote regiongp_sigma_vs_error_map.png')
-    else:
-        print('[intuitive] prism sigma_err artifacts missing -- map pair '
-              'not drawn')
+    fig_snapshots(sigerr, figs)
     if sigerr:
         fig_binned(sigerr, os.path.join(
             figs, 'regiongp_sigma_vs_error_binned.png'))

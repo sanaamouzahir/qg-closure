@@ -12,12 +12,11 @@ bars:
   stage0_tag: fpc_reg_best
   ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
   label: ID
-  x_label: $\mathrm{Re}_D = 3900$
+  x_label: 'Island: $\mathrm{Re}_D = 3900$'
   median_vgp: 0.030274737626314163
   iqr_vgp:
   - 0.020141313783824444
   - 0.04144456423819065
-  iqr_whisker_drawn: true
   pooled_id_median_vgp_of_fit: 0.03376375883817673
   normalized_median: 0.8966637207490795
   n_px: 1365440
@@ -25,12 +24,11 @@ bars:
   stage0_tag: fpc_reg_best
   ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
   label: ID
-  x_label: $\mathrm{Re}_D(t) = U^{(1)}(t)\,D/\nu_0$
+  x_label: 'Island: $\mathrm{Re}_D(t) = U^{(1)}(t)\,D/\nu_0$'
   median_vgp: 0.05468839593231678
   iqr_vgp:
   - 0.03616561368107796
   - 0.06916223652660847
-  iqr_whisker_drawn: true
   pooled_id_median_vgp_of_fit: 0.03376375883817673
   normalized_median: 1.6197365996608333
   n_px: 1365440
@@ -38,12 +36,11 @@ bars:
   stage0_tag: cape_reg_best
   ckpt: runs_piff/piff_cape_gpres_reg/best.pt
   label: ID
-  x_label: $\mathrm{Re}_{h_c}(t) = U^{(4)}(t)\,h_c/\nu_0$
+  x_label: 'Cape: $\mathrm{Re}_{h_c}(t) = U^{(4)}(t)\,h_c/\nu_0$'
   median_vgp: 0.03521266579627991
   iqr_vgp:
   - 0.02325880527496338
   - 0.050944361835718155
-  iqr_whisker_drawn: true
   pooled_id_median_vgp_of_fit: 0.05694495514035225
   normalized_median: 0.6183632195247365
   n_px: 901577
@@ -51,26 +48,29 @@ bars:
   stage0_tag: fpc_reg_prism_best
   ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
   label: OOD
-  x_label: $\mathrm{Re}_D(t) = U(t)\,D/\nu_0$
+  x_label: 'Prism: $\mathrm{Re}_D(t) = U(t)\,D/\nu_0$'
   median_vgp: 0.07032319903373718
   iqr_vgp:
   - 0.07032319903373718
   - 0.07032319903373718
-  iqr_whisker_drawn: false
   pooled_id_median_vgp_of_fit: 0.03376375883817673
   normalized_median: 2.0828012476567817
   n_px: 1363920
 id_band_normalized_medians:
+  FPC-const [fpc_reg_prism_best]: 0.8966637253761292
+  FPC-sine [fpc_reg_prism_best]: 1.6197365522384644
+  FPC-ramp [fpc_reg_prism_best]: 1.1630178689956665
+  FPC-ou [fpc_reg_prism_best]: 0.7870690226554871
   FPCape-const [cape_reg_best]: 0.981048583984375
   FPCape-sine [cape_reg_best]: 1.4796088933944702
   FPCape-sine_Phalf [cape_reg_best]: 1.2161866426467896
   FPCape-ramp [cape_reg_best]: 0.6249183416366577
   FPCape-ou [cape_reg_best]: 0.7627068758010864
   FPCape-tel [cape_reg_best]: 0.6183632016181946
-  FPC-const [fpc_reg_prism_best]: 0.8966637253761292
-  FPC-sine [fpc_reg_prism_best]: 1.6197365522384644
-  FPC-ramp [fpc_reg_prism_best]: 1.1630178689956665
-  FPC-ou [fpc_reg_prism_best]: 0.7870690226554871
+redesign_20260818e: geometry words prefix the tick labels (Island/Cape/Prism); IQR
+  whiskers REMOVED entirely (chosen over thin error lines -- the shaded IND band alone
+  carries the spread and is named in the legend); legend names every drawn element
+  incl. the dashed ceiling; in-distribution is written IND everywhere (paper term)
 prior_ceiling_dashed_line:
   value_per_ood_fit:
     fpc_reg_prism_best: 2.0798394680023193

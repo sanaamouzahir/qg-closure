@@ -1,0 +1,59 @@
+figure: regiongp_snap_cape_tau20.png
+spec: snapshot field pair, Sanaa 2026-08-18e (one figure per time; supersedes the
+  2x2 and the accumulated/time-mean versions)
+template: 'pp_paper_result_figs.aposteriori_vorticity cloned: pw=3.35 + crop-aspect
+  sizing, constrained pads 0.01/0.01/0.02, gaussian interpolation, black obstacle
+  contour (sdf=0), title ''%s  t/T_shed = N'' @11.5, sup x/y @12.0, colorbar fraction=0.020
+  pad=0.012, dpi 220, 99-percent _vort_box crop on r^2, display blanking by ZEROING
+  unscored px'
+member: FPCape-const_short
+ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+time_convention: (t - t_start)/T_shed, t_start=10.35, T_shed=6.3356849003810565 (fr_core
+  MEMBERS registry, L004)
+tau_target: 19.999999998797108
+t_target: 137.063698
+t_actual_stored_frame: 137.25
+tau_actual: 20.029405185912523
+frame_index: 304
+population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+  checkpoint (L001)
+units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+noise_table_consistency:
+  ckpt_val_mean_sigma_std: 0.32244919815361167
+  rebuilt_mean_sigma_std_frozen_table: 0.3365918469920791
+  ratio: 1.043860083757225
+  verdict: OK
+  n_px_pooled: 8231790
+r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r| over BOTH snapshot frames
+  = 1.818 (shared across the member's two figures)
+sigma_scale: 0-anchored CMAP_MAG (magma, the project positive-magnitude convention,
+  protocol 3.2), vmax = pooled p99.5 = 0.477 shared across the two figures; near-uniform
+  rendering on a saturated member is the physics, not a defect (recorded choice)
+crop:
+  rule: union over the drawn legs of the smallest box carrying 0.99 of that leg's
+    enstrophy on m_rig, then one common margin of 0.05 x the longer side
+  per_leg:
+    tau0:
+    - 4.565126824747668
+    - 20.960313485669403
+    - 0.04908738521234052
+    - 18.702293765901736
+    tau1:
+    - 4.957825906446392
+    - 22.531109812464297
+    - 0.2454369260617026
+    - 16.24792450528471
+  margin: 0.9326603190344698
+  window:
+  - 3.632466505713198
+  - 23.463770131498766
+  - 0.04908738521234052
+  - 19.634954084936204
+  fraction_of_domain_area: 0.6197462514417532
+  clamped_to_scored_bbox:
+  - 3.632466505713198
+  - 22.531109812464297
+  - 0.04908738521234052
+  - 19.634954084936204
+domain_L: 25.132741228718345
+grid_N: 256
