@@ -1,24 +1,33 @@
 figure: regiongp_snapE_cape_ind_tau3.png
 status: ALTERNATE pending Sanaa pick (originals regiongp_snap_* stay)
-spec: epistemic sigma panel rebuild, Sanaa 2026-08-18g; r panel unchanged
+spec: epistemic sigma panel rebuild, Sanaa 2026-08-18g + 2026-08-18j RAW-UNITS ruling
+  (fields x sigma_loc, supersedes the standardized display in place; _r5 variant dropped)
+raw_display_identity_L002: 'the GP trains/evals on the STANDARDIZED residual internally;
+  only the display re-dimensionalizes via the frozen per-pixel sigma_loc plane (snap_sigma_loc
+  = the trainer''s own cnn.sigma_loc read, L004): raw residual = sigma_loc*(y/sigma_loc
+  - pred_std), raw SVGP mean = sigma_loc*mu, raw epistemic std = sigma_loc*sqrt(v_GP)
+  -- exact by GP linearity under the per-pixel scaling'
+display_population: full scored population (valid px); no display mask
 fit: cape fit
 label: IND
-sigma_quantity: 'EPISTEMIC only: sqrt(v_GP), latent posterior std, likelihood noise
-  EXCLUDED (probe computes gp(z).variance before lik; same read as stage0_vgp)'
-sigma_scale: CMAP_SIGMA (viridis, 2026-08-18h white-patch ruling), TIGHT range [pooled
-  p0.5, pooled p99.5] over all four frames of the cape fit = [0.1223, 0.3017] (NOT
+sigma_quantity: 'EPISTEMIC only, RAW units: sigma_loc*sqrt(v_GP) (latent posterior
+  std, likelihood noise EXCLUDED; probe computes gp(z).variance before lik)'
+sigma_scale: CMAP_SIGMA (viridis), TIGHT range [pooled p0.5, pooled p99.5] of RAW
+  sigma_loc*sqrt(v_GP) over all four frames of the cape fit = [0.02512, 1.917] (NOT
   0-anchored)
-r_title: 'retitled exactly $r$ (Sanaa 2026-08-18h: the TRUE residual, the SVGP''s
-  target)'
-sigma_disc_structure: 'the large disc with a sharp circular edge around the obstacle
-  in the sigma panels is MODEL STRUCTURE, not mask or rendering: the body-region coordinate
-  xi = clip(sdf, 0, sdf_clip_D*D)/(sdf_clip_D*D) saturates at sdf = sdf_clip_D*D =
-  2D, so the region-resolved kernel inputs and the frozen noise table are constant
-  outside that circle and vary inside it (measured on FPC-const tau=3: sigma_n^2 locks
-  to exactly 0.0446 for sdf/D >= 1.98, varies 0.011-0.034 inside -- the jump sits
-  between sdf/D 1.93 and 1.98)'
-r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r| over the same four frames
-  = 1.626
+r_title: 'the TRUE residual, RAW units: sigma_loc*(y/sigma_loc - pred_std), titled
+  $r$'
+sigma_disc_structure: 'the giant disc of the STANDARDIZED sigma view was MODEL STRUCTURE
+  (xi = clip(sdf, 0, 2D)/2D saturates at sdf = 2D; sigma_n^2 locks to 0.0446 for sdf/D
+  >= 1.98).  In the RAW view (x sigma_loc, ruling 2026-08-18j) the disc no longer
+  dominates: measured on FPC-const tau=3, the sdf=2D ring jump is 5.1% of the raw
+  display range (vs ~11% of the tight standardized range that filled the colormap);
+  what remains visible is sigma_loc''s OWN (region, xi) table structure showing through
+  -- the bright near-body annulus and a straight vertical wake-region boundary at
+  x ~= 14.5 where sigma_loc steps 0.075 -> 0.42 (5.6x, ~6% of the raw display range;
+  NOT the sdf=2D circle, which sits at x = 15.1)'
+r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r*sigma_loc| (RAW) over
+  the same four frames = 2.106
 epistemic_consistency_check_L003:
   snapshot_median_vgp:
   - 0.042546222511191445
@@ -39,7 +48,7 @@ tau_actual: 2.9987349873240308
 frame_index: 141
 population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
   checkpoint (L001)
-units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+units: RAW nondim Pi-target units (standardized array x per-pixel sigma_loc)
 noise_table_consistency:
   ckpt_val_mean_sigma_std: 0.32244919815361167
   rebuilt_mean_sigma_std_frozen_table: 0.3258868032785364
@@ -64,26 +73,26 @@ crop:
     enstrophy on m_rig, then one common margin of 0.05 x the longer side
   per_leg:
     tau0:
-    - 5.056000676871073
-    - 22.531109812464297
-    - 0.3436116964863836
-    - 19.193167618025143
+    - 3.5833791205008576
+    - 22.236585501190255
+    - 0.04908738521234052
+    - 9.47386534598172
     tau1:
-    - 5.350524988145116
-    - 21.254837796943445
-    - 1.325359400733194
-    - 10.259263509379169
-  margin: 0.9424777960769379
+    - 3.5833791205008576
+    - 19.684041470148546
+    - 0.04908738521234052
+    - 6.724971774090651
+  margin: 0.9326603190344699
   window:
-  - 4.113522880794135
-  - 23.473587608541237
+  - 2.650718801466388
+  - 23.169245820224724
   - 0.04908738521234052
-  - 20.13564541410208
-  fraction_of_domain_area: 0.620486274509804
+  - 10.40652566501619
+  fraction_of_domain_area: 0.3390926566705114
   clamped_to_scored_bbox:
-  - 4.113522880794135
+  - 3.5833791205008576
   - 22.531109812464297
   - 0.04908738521234052
-  - 20.076740551847273
+  - 10.40652566501619
 domain_L: 25.132741228718345
 grid_N: 256

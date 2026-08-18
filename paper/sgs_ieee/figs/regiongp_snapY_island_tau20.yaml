@@ -1,13 +1,19 @@
 figure: regiongp_snapY_island_tau20.png
-spec: a-priori CNN prediction and standardized target, 1x2 [y_hat_CNN | y/sigma_loc]
-  (Sanaa 2026-08-18i)
+spec: a-priori CNN prediction and target, 1x2 [y_hat_CNN | y], RAW units (Sanaa 2026-08-18i
+  + 2026-08-18j raw ruling; supersedes the standardized display in place)
+raw_display_identity_L002: 'the GP trains/evals on the STANDARDIZED residual internally;
+  only the display re-dimensionalizes via the frozen per-pixel sigma_loc plane (snap_sigma_loc
+  = the trainer''s own cnn.sigma_loc read, L004): raw residual = sigma_loc*(y/sigma_loc
+  - pred_std), raw SVGP mean = sigma_loc*mu, raw epistemic std = sigma_loc*sqrt(v_GP)
+  -- exact by GP linearity under the per-pixel scaling'
+display_population: full scored population (valid px); no display mask
 a_priori_statement: 'snap_pred_std and snap_ystd ARE the a-priori quantities: the
   CNN evaluated on the stored fDNS-filtered input frames -- no rollout anywhere in
   the loop'
 panel_quantities:
-  y_hat_CNN: snap_pred_std = the CNN head output, standardized units
-  y_over_sigma_loc: snap_ystd = y/sigma_loc = r + pred_std, the standardized training
-    target
+  y_hat_CNN: snap_pred_std * sigma_loc = the CNN head output re-dimensionalized, RAW
+    units
+  y: snap_ystd * sigma_loc = the RAW target (sigma_loc*(y/sigma_loc))
 identity_gate_L003:
   check: max |snap_ystd - snap_pred_std - snap_r| on valid px
   max_abs_dev: 5.960464477539063e-08
@@ -15,7 +21,7 @@ identity_gate_L003:
   caveat_L008: all three arrays come from ONE probe pass -- certifies storage/wiring,
     not an independent recomputation
 shared_scale: 0-centred CMAP_FIELD (bwr 257), ONE scale across both panels = +/- pooled
-  p99.5 of |pred| U |target| over this frame's valid px = 3.472
+  p99.5 of RAW |pred*sigma_loc| U |y| over this frame's valid px = 2.173
 stripe_metrics:
   definition: HP field = fld - gaussian_filter(nn-filled fld, sigma=2 px); metric
     zone = quiet zone (valid & |r| <= 0.005, the px the _thr set blanks) ERODED 4
@@ -25,15 +31,15 @@ stripe_metrics:
   quiet_zone_px_fraction: 0.37681626435434734
   quiet_eroded_px_fraction: 0.0959104757440825
   ycnn:
-    hp_rms_quiet_raw_over_scale: 0.012974988852440299
-    hp_rms_quiet_eroded_over_scale: 1.5815758443680422e-05
-    hp_p99_quiet_eroded_over_scale: 5.682635641665256e-05
-    hp_rms_valid_over_scale: 0.1383142502291196
+    hp_rms_quiet_raw_over_scale: 0.00864928374660305
+    hp_rms_quiet_eroded_over_scale: 5.825633191479877e-06
+    hp_p99_quiet_eroded_over_scale: 1.904241663861511e-05
+    hp_rms_valid_over_scale: 0.2713209854296508
   ytarget:
-    hp_rms_quiet_raw_over_scale: 0.013069003862063049
-    hp_rms_quiet_eroded_over_scale: 0.0002374572036726185
-    hp_p99_quiet_eroded_over_scale: 0.0007781792072239764
-    hp_rms_valid_over_scale: 0.15248825579613212
+    hp_rms_quiet_raw_over_scale: 0.009424067794669764
+    hp_rms_quiet_eroded_over_scale: 9.98867566953042e-05
+    hp_p99_quiet_eroded_over_scale: 0.00037535250742188166
+    hp_rms_valid_over_scale: 0.2880636268014667
 crop_note: same per-member r^2 _vort_box window as the snap/snapE/snapM sets (one
   window per member across all snapshot sets, judgment call)
 obstacle_treatment:
@@ -62,7 +68,7 @@ tau_actual: 19.98383895691583
 frame_index: 386
 population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
   checkpoint (L001)
-units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+units: RAW nondim Pi-target units (standardized array x per-pixel sigma_loc)
 noise_table_consistency:
   ckpt_val_mean_sigma_std: 0.24668082769718927
   rebuilt_mean_sigma_std_frozen_table: 0.23161643915409275
@@ -74,26 +80,26 @@ crop:
     enstrophy on m_rig, then one common margin of 0.05 x the longer side
   per_leg:
     tau0:
-    - 12.124584147448108
-    - 24.101906139259196
-    - 0.44178646691106466
-    - 23.512857516711108
+    - 11.830059836174065
+    - 19.782216240573227
+    - 11.33918598405066
+    - 14.480778637640453
     tau1:
-    - 12.124584147448108
-    - 24.396430450533238
-    - 0.3436116964863836
-    - 23.512857516711108
-  margin: 1.1584622910112363
+    - 11.830059836174065
+    - 22.82563412373834
+    - 10.651962591077892
+    - 14.088079555941729
+  margin: 0.5497787143782137
   window:
-  - 10.966121856436871
-  - 25.083653843506003
-  - 0.04908738521234052
-  - 24.671319807722345
-  fraction_of_domain_area: 0.5546334486735871
+  - 11.280281121795852
+  - 23.375412838116553
+  - 10.102183876699678
+  - 15.030557352018667
+  fraction_of_domain_area: 0.09511172625913111
   clamped_to_scored_bbox:
-  - 10.966121856436871
-  - 24.49460522095792
-  - 0.04908738521234052
-  - 23.80738182798515
+  - 11.280281121795852
+  - 23.375412838116553
+  - 10.102183876699678
+  - 15.030557352018667
 domain_L: 25.132741228718345
 grid_N: 256

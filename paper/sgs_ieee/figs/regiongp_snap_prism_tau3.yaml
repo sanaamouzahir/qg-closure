@@ -1,6 +1,14 @@
 figure: regiongp_snap_prism_tau3.png
 spec: snapshot field pair, Sanaa 2026-08-18f (IND+OOD set, shared per-fit scales)
-  + 2026-08-18h display verdicts (grey unscored, true-r retitle, viridis sigma)
+  + 2026-08-18h display verdicts (grey unscored, true-r retitle, viridis sigma) +
+  2026-08-18j RAW-UNITS ruling (fields x sigma_loc, supersedes the standardized display
+  in place)
+raw_display_identity_L002: 'the GP trains/evals on the STANDARDIZED residual internally;
+  only the display re-dimensionalizes via the frozen per-pixel sigma_loc plane (snap_sigma_loc
+  = the trainer''s own cnn.sigma_loc read, L004): raw residual = sigma_loc*(y/sigma_loc
+  - pred_std), raw SVGP mean = sigma_loc*mu, raw epistemic std = sigma_loc*sqrt(v_GP)
+  -- exact by GP linearity under the per-pixel scaling'
+display_population: full scored population (valid px); no display mask
 fit: island fit
 label: OOD
 template: 'pp_paper_result_figs.aposteriori_vorticity cloned: pw=3.35 + crop-aspect
@@ -11,13 +19,15 @@ r_title: 'retitled exactly $r$ (Sanaa 2026-08-18h: it is the TRUE residual y/sig
   - pred_std -- the CNN''s residual, the SVGP''s TARGET; the SVGP tag was wrong)'
 sigma_cmap: viridis (2026-08-18h white-patch ruling; magma's near-white top read as
   blank on saturated wake cores)
-sigma_disc_structure: 'the large disc with a sharp circular edge around the obstacle
-  in the sigma panels is MODEL STRUCTURE, not mask or rendering: the body-region coordinate
-  xi = clip(sdf, 0, sdf_clip_D*D)/(sdf_clip_D*D) saturates at sdf = sdf_clip_D*D =
-  2D, so the region-resolved kernel inputs and the frozen noise table are constant
-  outside that circle and vary inside it (measured on FPC-const tau=3: sigma_n^2 locks
-  to exactly 0.0446 for sdf/D >= 1.98, varies 0.011-0.034 inside -- the jump sits
-  between sdf/D 1.93 and 1.98)'
+sigma_disc_structure: 'the giant disc of the STANDARDIZED sigma view was MODEL STRUCTURE
+  (xi = clip(sdf, 0, 2D)/2D saturates at sdf = 2D; sigma_n^2 locks to 0.0446 for sdf/D
+  >= 1.98).  In the RAW view (x sigma_loc, ruling 2026-08-18j) the disc no longer
+  dominates: measured on FPC-const tau=3, the sdf=2D ring jump is 5.1% of the raw
+  display range (vs ~11% of the tight standardized range that filled the colormap);
+  what remains visible is sigma_loc''s OWN (region, xi) table structure showing through
+  -- the bright near-body annulus and a straight vertical wake-region boundary at
+  x ~= 14.5 where sigma_loc steps 0.075 -> 0.42 (5.6x, ~6% of the raw display range;
+  NOT the sdf=2D circle, which sits at x = 15.1)'
 obstacle_treatment:
   outline: ax.contour(member chi_obs, levels=[0.5], k, lw=1.3) -- the template's own
     source (fr_core CHI), NOT the smoothed sdf=0 level
@@ -42,43 +52,42 @@ tau_actual: 3.0300604320379962
 frame_index: 77
 population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
   checkpoint (L001)
-units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+units: RAW nondim Pi-target units (standardized array x per-pixel sigma_loc)
 noise_table_consistency:
   ckpt_val_mean_sigma_std: 0.24668082769718927
   rebuilt_mean_sigma_std_frozen_table: 0.2318962985670699
   ratio: 0.9400661605195034
   verdict: OK
   n_px_pooled: 2730880
-r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r| over ALL FOUR frames
-  of the island fit (IND+OOD, tau 3 and 20) = 1.439
-sigma_scale: 0-anchored CMAP_MAG (magma, protocol 3.2), vmax = pooled p99.5 over the
-  same four frames = 0.339; near-uniform rendering on a saturated member is the physics,
-  not a defect
+r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r*sigma_loc| (RAW) over
+  ALL FOUR frames of the island fit (IND+OOD) = 1.047
+sigma_scale: 0-anchored CMAP_SIGMA (viridis), vmax = pooled p99.5 of RAW sigma_tot*sigma_loc
+  over the same four frames = 1.442
 crop:
   rule: union over the drawn legs of the smallest box carrying 0.99 of that leg's
     enstrophy on m_rig, then one common margin of 0.05 x the longer side
   per_leg:
     tau0:
-    - 12.124584147448108
-    - 23.90555659840983
-    - 2.405281875404685
-    - 21.156663026518764
+    - 11.830059836174065
+    - 19.880391010997908
+    - 11.43736075447534
+    - 13.793555244667685
     tau1:
-    - 12.222758917872788
-    - 23.70920705756047
-    - 8.393942871310228
-    - 18.702293765901736
-  margin: 0.937569057555704
+    - 11.731885065749383
+    - 20.174915322271953
+    - 11.535535524900022
+    - 14.873477719339176
+  margin: 0.42215151282612856
   window:
-  - 11.187015089892403
-  - 24.843125655965533
-  - 1.467712817848981
-  - 22.094232084074466
-  fraction_of_domain_area: 0.44944113802383706
+  - 11.309733552923255
+  - 20.597066835098083
+  - 11.015209241649213
+  - 15.295629232165304
+  fraction_of_domain_area: 0.0634303729334871
   clamped_to_scored_bbox:
-  - 11.187015089892403
-  - 24.49460522095792
-  - 1.467712817848981
-  - 22.094232084074466
+  - 11.309733552923255
+  - 20.597066835098083
+  - 11.015209241649213
+  - 15.295629232165304
 domain_L: 25.132741228718345
 grid_N: 256

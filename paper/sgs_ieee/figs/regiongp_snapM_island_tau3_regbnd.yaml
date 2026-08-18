@@ -1,33 +1,45 @@
 figure: regiongp_snapM_island_tau3_regbnd.png
-spec: '1x3 posterior-mean snapshot set, Sanaa 2026-08-18h: [r | r_hat_SVGP | sigma_SVGP];
-  sigma panel carries a thin DOTTED contour of the region-input saturation circle
-  sdf = 2D (optional variant, coordinator order)'
+spec: '1x3 posterior-mean snapshot set, Sanaa 2026-08-18h + 2026-08-18j RAW-UNITS
+  ruling: [y - y_hat_CNN | r_hat_SVGP | sigma_SVGP], all x sigma_loc (supersedes the
+  standardized display in place); sigma panel carries a thin DOTTED contour of the
+  region-input saturation circle sdf = 2D (optional variant, coordinator order)'
+raw_display_identity_L002: 'the GP trains/evals on the STANDARDIZED residual internally;
+  only the display re-dimensionalizes via the frozen per-pixel sigma_loc plane (snap_sigma_loc
+  = the trainer''s own cnn.sigma_loc read, L004): raw residual = sigma_loc*(y/sigma_loc
+  - pred_std), raw SVGP mean = sigma_loc*mu, raw epistemic std = sigma_loc*sqrt(v_GP)
+  -- exact by GP linearity under the per-pixel scaling'
+display_population: full scored population (valid px); no display mask
 fit: island fit
 label: IND
 panel_quantities:
-  r: TRUE residual y/sigma_loc - pred_std (snap_r; the CNN's residual, the SVGP's
-    target)
-  r_hat_SVGP: SVGP posterior mean mu at the frame (snap_mean_gp = gp(z).mean, latent
-    posterior, pre-likelihood -- same read as the variance, L004)
-  sigma_SVGP: EPISTEMIC std sqrt(v_GP) (snap_sigma_gp)
-r_scale: '0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r| over the four frames
-  of the island fit = 1.439; the posterior-mean panel shares it EXACTLY (order: over/under-prediction
-  reads directly)'
-sigma_scale: CMAP_SIGMA (viridis), FIXED acbc0bc tight per-fit range [0.139, 0.265];
-  recomputed pooled p0.5/p99.5 = [0.1394, 0.2652] gated within 2% (L003)
+  y_minus_y_hat_CNN: RAW residual sigma_loc*(y/sigma_loc - pred_std) = snap_r * snap_sigma_loc
+    (the CNN's raw residual; the SVGP target is its standardized form)
+  r_hat_SVGP: RAW SVGP prediction sigma_loc*mu (snap_mean_gp = gp(z).mean, latent
+    posterior, pre-likelihood, L004; scaling exact by GP linearity)
+  sigma_SVGP: RAW epistemic std sigma_loc*sqrt(v_GP) (snap_sigma_gp x snap_sigma_loc)
+title_choice: residual panel titled $y-\widehat{y}_{CNN}$ (full form fits at fontsize
+  11.5)
+r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 of RAW |r*sigma_loc| over
+  the four frames of the island fit = 1.047; the SVGP-mean panel shares it EXACTLY
+  (over/under-prediction reads directly)
+sigma_scale: 'CMAP_SIGMA (viridis), TIGHT per-fit range recomputed on the RAW quantity:
+  pooled p0.5/p99.5 of sigma_loc*sqrt(v_GP) over the fit''s four frames = [0.01098,
+  1.215] (acbc0bc standardized gate retired with the standardized display)'
 posterior_mean_stats_valid_px:
-  mean: 0.00261568845272248
-  sd: 0.015168699587722576
+  mean: 0.0005404868487553002
+  sd: 0.006884945397147345
   p1_p99:
-  - -0.03716322984546423
-  - 0.07356313802301893
-sigma_disc_structure: 'the large disc with a sharp circular edge around the obstacle
-  in the sigma panels is MODEL STRUCTURE, not mask or rendering: the body-region coordinate
-  xi = clip(sdf, 0, sdf_clip_D*D)/(sdf_clip_D*D) saturates at sdf = sdf_clip_D*D =
-  2D, so the region-resolved kernel inputs and the frozen noise table are constant
-  outside that circle and vary inside it (measured on FPC-const tau=3: sigma_n^2 locks
-  to exactly 0.0446 for sdf/D >= 1.98, varies 0.011-0.034 inside -- the jump sits
-  between sdf/D 1.93 and 1.98)'
+  - -0.011552999443624062
+  - 0.01723458667595978
+sigma_disc_structure: 'the giant disc of the STANDARDIZED sigma view was MODEL STRUCTURE
+  (xi = clip(sdf, 0, 2D)/2D saturates at sdf = 2D; sigma_n^2 locks to 0.0446 for sdf/D
+  >= 1.98).  In the RAW view (x sigma_loc, ruling 2026-08-18j) the disc no longer
+  dominates: measured on FPC-const tau=3, the sdf=2D ring jump is 5.1% of the raw
+  display range (vs ~11% of the tight standardized range that filled the colormap);
+  what remains visible is sigma_loc''s OWN (region, xi) table structure showing through
+  -- the bright near-body annulus and a straight vertical wake-region boundary at
+  x ~= 14.5 where sigma_loc steps 0.075 -> 0.42 (5.6x, ~6% of the raw display range;
+  NOT the sdf=2D circle, which sits at x = 15.1)'
 obstacle_treatment:
   outline: ax.contour(member chi_obs, levels=[0.5], k, lw=1.3) -- the template's own
     source (fr_core CHI), NOT the smoothed sdf=0 level
@@ -52,7 +64,7 @@ tau_actual: 2.9975758435373727
 frame_index: 199
 population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
   checkpoint (L001)
-units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+units: RAW nondim Pi-target units (standardized array x per-pixel sigma_loc)
 noise_table_consistency:
   ckpt_val_mean_sigma_std: 0.24668082769718927
   rebuilt_mean_sigma_std_frozen_table: 0.23161643915409275
@@ -70,29 +82,29 @@ crop:
     enstrophy on m_rig, then one common margin of 0.05 x the longer side
   per_leg:
     tau0:
-    - 12.124584147448108
-    - 24.101906139259196
-    - 0.44178646691106466
-    - 23.512857516711108
+    - 11.830059836174065
+    - 19.782216240573227
+    - 11.33918598405066
+    - 14.480778637640453
     tau1:
-    - 12.124584147448108
-    - 24.396430450533238
-    - 0.3436116964863836
-    - 23.512857516711108
-  margin: 1.1584622910112363
+    - 11.830059836174065
+    - 22.82563412373834
+    - 10.651962591077892
+    - 14.088079555941729
+  margin: 0.5497787143782137
   window:
-  - 10.966121856436871
-  - 25.083653843506003
-  - 0.04908738521234052
-  - 24.671319807722345
-  fraction_of_domain_area: 0.5546334486735871
+  - 11.280281121795852
+  - 23.375412838116553
+  - 10.102183876699678
+  - 15.030557352018667
+  fraction_of_domain_area: 0.09511172625913111
   clamped_to_scored_bbox:
-  - 10.966121856436871
-  - 24.49460522095792
-  - 0.04908738521234052
-  - 23.80738182798515
+  - 11.280281121795852
+  - 23.375412838116553
+  - 10.102183876699678
+  - 15.030557352018667
 figsize_in:
 - 11.450000000000001
-- 6.833164005805515
+- 2.315016233766234
 domain_L: 25.132741228718345
 grid_N: 256
