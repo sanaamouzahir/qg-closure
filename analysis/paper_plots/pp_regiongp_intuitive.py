@@ -1726,8 +1726,10 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     NOT 'Square prism' (the prose term) -- per the coordinator's
     match-the-figure conditional; recorded in the sidecar.
 
-    SANAA ROUNDS 2026-08-18l/m: row subtitles LEFT-ALIGNED (flush with
-    the panels' left edge); TWO colorbars -- LEFT bar serves the two
+    SANAA ROUNDS 2026-08-18l/m: row subtitles LEFT-ALIGNED (18q round:
+    anchored just right of the LEFT colorbar, further left than the 18l
+    panel-flush anchor -- see the inline measured-collision comment);
+    TWO colorbars -- LEFT bar serves the two
     residual panels at [-5, 5]; RIGHT bar serves the two sigma panels
     under the 2026-08-18p FINAL spec (supersedes the 18o
     baseline-centred TwoSlopeNorm): CMAP_SIGMA_RAMP = the upper
@@ -1850,13 +1852,19 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                                 cmap=CMAP_SIGMA_RAMP), cax=cax_r)
     fig.supxlabel(r'$x$', fontsize=12.0)
     fig.supylabel(r'$y$', fontsize=12.0, x=0.012)
-    # row super-titles: LEFT-ALIGNED flush with the panels' left edge
-    # (Sanaa 2026-08-18l), positions read after a draw (case_setup way)
+    # row super-titles: LEFT-ALIGNED, anchored just right of the LEFT
+    # colorbar (Sanaa 2026-08-18q "further left" round, supersedes the
+    # 18l panel-flush anchor).  MEASURED constraint: the row-2 subtitle
+    # sits at y ~ 0.45-0.48, INSIDE the left bar's vertical span
+    # (0.075-0.90, x body 0.100-0.116), so anchoring at the bar's left
+    # edge or the figure margin would paint the text across the bar;
+    # the furthest collision-free deliberate anchor is the bar's right
+    # edge + a small pad (~0.124 vs the panels' 0.173).  Both rows
+    # share the one anchor.  Positions read after a draw (case_setup).
     fig.canvas.draw()
+    x_left = cax_l.get_position().x1 + 0.008
     for r, row_axes in enumerate(axes_rows):
-        boxes = [ax.get_position() for ax in row_axes]
-        x_left = min(b.x0 for b in boxes)
-        y_top = max(b.y1 for b in boxes)
+        y_top = max(ax.get_position().y1 for ax in row_axes)
         fig.text(x_left, y_top + 0.052, ROW_TITLES_2x2[r], ha='left',
                  va='bottom', fontsize=11.0)
     name = 'regiongp_island_prism_2x2.png'
@@ -1873,8 +1881,18 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                 '2026-08-18p white-zero seismic upper-half ramp; TWO '
                 'colorbars -- LEFT serves the residual column at FIXED '
                 '[-5, 5], RIGHT serves the sigma column at plain '
-                'Normalize(0, 2); row subtitles LEFT-ALIGNED flush '
-                'with the panels\' left edge',
+                'Normalize(0, 2); row subtitles LEFT-ALIGNED at the '
+                'left colorbar\'s right edge + pad (18q round)',
+        'row_subtitle_anchor_18q': (
+            'Sanaa 2026-08-18q: subtitles moved further LEFT than the '
+            '18l panel-flush anchor -- now x = left colorbar right '
+            'edge + 0.008 (~0.124 vs panels\' 0.173).  The bar\'s LEFT '
+            'edge and the figure margin were MEASURED to collide: the '
+            'row-2 subtitle band (y ~ 0.45-0.48) lies inside the '
+            'bar\'s vertical span (0.075-0.90, x body 0.100-0.116), '
+            'so any anchor left of the bar paints the text across it; '
+            'this is the furthest deliberate collision-free x.  Both '
+            'rows share the anchor; no-collision verified on render'),
         'raw_display_identity_L002': RAW_IDENTITY_L002,
         'display_population': DISPLAY_POP,
         'units': RAW_UNITS,
