@@ -1,0 +1,96 @@
+figure: regiongp_snapM_prism_tau3.png
+spec: '1x3 posterior-mean snapshot set, Sanaa 2026-08-18h: [r | r_hat_SVGP | sigma_SVGP]'
+fit: island fit
+label: OOD
+panel_quantities:
+  r: TRUE residual y/sigma_loc - pred_std (snap_r; the CNN's residual, the SVGP's
+    target)
+  r_hat_SVGP: SVGP posterior mean mu at the frame (snap_mean_gp = gp(z).mean, latent
+    posterior, pre-likelihood -- same read as the variance, L004)
+  sigma_SVGP: EPISTEMIC std sqrt(v_GP) (snap_sigma_gp)
+r_scale: '0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r| over the four frames
+  of the island fit = 1.439; the posterior-mean panel shares it EXACTLY (order: over/under-prediction
+  reads directly)'
+sigma_scale: CMAP_SIGMA (viridis), FIXED acbc0bc tight per-fit range [0.139, 0.265];
+  recomputed pooled p0.5/p99.5 = [0.1394, 0.2652] gated within 2% (L003)
+posterior_mean_stats_valid_px:
+  mean: 0.01531642209738493
+  sd: 0.0
+  p1_p99:
+  - 0.01531642209738493
+  - 0.01531642209738493
+sigma_disc_structure: 'the large disc with a sharp circular edge around the obstacle
+  in the sigma panels is MODEL STRUCTURE, not mask or rendering: the body-region coordinate
+  xi = clip(sdf, 0, sdf_clip_D*D)/(sdf_clip_D*D) saturates at sdf = sdf_clip_D*D =
+  2D, so the region-resolved kernel inputs and the frozen noise table are constant
+  outside that circle and vary inside it (measured on FPC-const tau=3: sigma_n^2 locks
+  to exactly 0.0446 for sdf/D >= 1.98, varies 0.011-0.034 inside -- the jump sits
+  between sdf/D 1.93 and 1.98)'
+obstacle_treatment:
+  outline: ax.contour(member chi_obs, levels=[0.5], k, lw=1.3) -- the template's own
+    source (fr_core CHI), NOT the smoothed sdf=0 level
+  unscored: 'ALL unscored px (valid==0: masked disc, sponge band, borders) flat grey
+    0.85, overpainted with interpolation=nearest ON TOP of the gaussian-interpolated
+    field; the field below is a contrast-free nearest-scored EDT fill, so grey bleeds
+    neither in nor out (Sanaa 2026-08-18h mechanism)'
+  body: WHITE contourf inside chi=0.5 under the black outline -- body (white, outlined)
+    / no-data (grey) / r~0 or low-sigma (in-flow colors) all separable; chosen over
+    grey body because white-in-grey reads as the obstacle at a glance and matches
+    the template's blank-body look
+  chi_source: C:\Users\mouza\Downloads\qg-closure\tmp\wt-sgs\analysis\paper_plots\data\chi_obs_coarse_snapmembers.npz
+  chi_vs_probe_sdf: chi_obs>0.5 pixel-set == probe sdf<0 asserted (L008)
+member: FPSq-chirp
+ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+time_convention: (t - t_start)/T_shed, t_start=23.85, T_shed=3.712797236995479 (fr_core
+  MEMBERS registry, L004)
+tau_target: 3.0000000778425377
+t_target: 34.988392
+t_actual_stored_frame: 35.1
+tau_actual: 3.0300604320379962
+frame_index: 77
+population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+  checkpoint (L001)
+units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+noise_table_consistency:
+  ckpt_val_mean_sigma_std: 0.24668082769718927
+  rebuilt_mean_sigma_std_frozen_table: 0.2318962985670699
+  ratio: 0.9400661605195034
+  verdict: OK
+  n_px_pooled: 2730880
+epistemic_consistency_check_L003:
+  snapshot_median_vgp:
+  - 0.07032320988606955
+  - 0.07032320988606955
+  stage0_tag: fpc_reg_prism_best
+  verdict: OK (hard-failed otherwise)
+crop:
+  rule: union over the drawn legs of the smallest box carrying 0.99 of that leg's
+    enstrophy on m_rig, then one common margin of 0.05 x the longer side
+  per_leg:
+    tau0:
+    - 12.124584147448108
+    - 23.90555659840983
+    - 2.405281875404685
+    - 21.156663026518764
+    tau1:
+    - 12.222758917872788
+    - 23.70920705756047
+    - 8.393942871310228
+    - 18.702293765901736
+  margin: 0.937569057555704
+  window:
+  - 11.187015089892403
+  - 24.843125655965533
+  - 1.467712817848981
+  - 22.094232084074466
+  fraction_of_domain_area: 0.44944113802383706
+  clamped_to_scored_bbox:
+  - 11.187015089892403
+  - 24.49460522095792
+  - 1.467712817848981
+  - 22.094232084074466
+figsize_in:
+- 11.450000000000001
+- 6.14243821468093
+domain_L: 25.132741228718345
+grid_N: 256

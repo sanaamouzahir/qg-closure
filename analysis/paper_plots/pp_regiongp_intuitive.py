@@ -61,10 +61,27 @@ unit-consistent by construction, no conversion applied.
 CMAPS: the map pair is drawn as a FIELD plot on Sanaa's explicit
 2026-08-18b order -- pp_style.CMAP_FIELD (bwr, 257-level LUT,
 exact-white centre), interpolation='gaussian', 0-centred norm on the
-signed residual; the strictly-positive sigma panel uses the UPPER half
-of the same LUT from 0 (recorded judgment call in the sidecar).  This
-per-figure order supersedes rule 10's seismic-for-error default HERE
-only; everywhere else the field/error split stands.
+signed residual.  This per-figure order supersedes rule 10's
+seismic-for-error default HERE only; everywhere else the field/error
+split stands.  Sigma panels use CMAP_SIGMA = viridis (2026-08-18h
+white-patch ruling: magma's near-white top read as blank/no-data on
+saturated wake cores; viridis ends at unambiguous yellow, and with the
+grey-unscored overlay white now appears ONLY on the obstacle body).
+
+DISPLAY VERDICTS 2026-08-18h (this revision):
+  GREY UNSCORED  every unscored pixel (valid==0: masked obstacle disc,
+                 sponge band, borders) is flat light grey (0.85),
+                 overpainted with interpolation='nearest' ON TOP of the
+                 gaussian-interpolated field, which is itself drawn from
+                 a contrast-free nearest-scored fill -- grey can neither
+                 bleed in nor out.  Body stays WHITE inside its black
+                 chi contour (white/grey/flow all separable).
+  TRUE-r TITLE   the left panel is the TRUE residual r = y/sigma_loc -
+                 pred_std (the CNN's residual, the SVGP's TARGET) --
+                 titled exactly $r$, no SVGP tag.
+  snapM SET      1x3 [r | r_hat_SVGP | sigma_SVGP] with the SVGP
+                 posterior mean on the SAME scale as r, epistemic sigma
+                 on the acbc0bc tight per-fit range.
 """
 import os
 import sys
@@ -364,6 +381,94 @@ def _nn_fill(field, valid):
     return field[tuple(idx)]
 
 
+# ---- display verdicts 2026-08-18h (shared by every snapshot figure) --- #
+GREY_UNSCORED = 0.85     # flat light grey for all unscored px
+# sigma colormap: viridis, NOT magma (2026-08-18h ruling: magma's
+# near-white top rendered saturated wake cores as a blank-looking patch;
+# viridis ends at unambiguous yellow, contains no white, and keeps a
+# perceptually-uniform ramp).  White is reserved for the obstacle body
+# (and r ~ 0 on the bwr panel); grey means unscored, nothing else.
+CMAP_SIGMA = 'viridis'
+# snapM epistemic-sigma ranges, per fit: the acbc0bc pooled p0.5..p99.5
+# values (Sanaa order 2026-08-18h names them verbatim).  Recomputed
+# pooled values are gated against these within 2% (L003) -- the arrays
+# are unchanged, so drift = upstream change, STOP.
+SNAPM_SIGMA_RANGE = {'island fit': (0.139, 0.265),
+                     'cape fit': (0.122, 0.302)}
+# the giant-disc finding (confirmed 2026-08-18 from the stored arrays):
+# recorded verbatim in every sigma-panel sidecar so captions can state it
+DISC_NOTE = (
+    'the large disc with a sharp circular edge around the obstacle in '
+    'the sigma panels is MODEL STRUCTURE, not mask or rendering: the '
+    'body-region coordinate xi = clip(sdf, 0, sdf_clip_D*D)/(sdf_clip_D'
+    '*D) saturates at sdf = sdf_clip_D*D = 2D, so the region-resolved '
+    'kernel inputs and the frozen noise table are constant outside that '
+    'circle and vary inside it (measured on FPC-const tau=3: sigma_n^2 '
+    'locks to exactly 0.0446 for sdf/D >= 1.98, varies 0.011-0.034 '
+    'inside -- the jump sits between sdf/D 1.93 and 1.98)')
+
+
+def _grey_overlay(ax, valid, extent, grey=GREY_UNSCORED):
+    """Flat-grey overpaint of every unscored pixel.  Drawn ON TOP of the
+    interpolated field as an RGBA layer with interpolation='nearest', so
+    the grey can never bleed into scored pixels through the gaussian
+    resampler; the field below is drawn from a contrast-free
+    nearest-scored fill (_nn_fill), so nothing bleeds outward either --
+    the established two-layer mechanism (Sanaa 2026-08-18h)."""
+    rgba = np.zeros(valid.shape + (4,), np.float32)
+    rgba[~valid] = (grey, grey, grey, 1.0)
+    ax.imshow(rgba, origin='lower', extent=extent,
+              interpolation='nearest', aspect='equal', zorder=2)
+
+
+def _draw_panel(fig, ax, fld, valid, coord, chi, extent, win, title,
+                cmap, lo, hi, dotted_level=None, dotted_field=None):
+    """One snapshot panel, the template mechanics + the 2026-08-18h
+    verdicts: gaussian-interpolated field from a nearest-scored fill,
+    flat-grey unscored overlay (nearest), WHITE body inside the black
+    chi=0.5 outline, optional dotted overlay contour (region boundary
+    variant).  Returns the imshow handle (colorbar attached here)."""
+    im = ax.imshow(_nn_fill(np.where(valid, np.nan_to_num(
+                       np.asarray(fld, float)), 0.0), valid),
+                   origin='lower', cmap=cmap, vmin=lo, vmax=hi,
+                   interpolation='gaussian', aspect='equal',
+                   extent=extent, zorder=1)
+    _grey_overlay(ax, valid, extent)
+    ax.contourf(coord, coord, chi, levels=[0.5, float(chi.max()) + 1.0],
+                colors='white', zorder=3)
+    ax.contour(coord, coord, chi, levels=[0.5], colors='k',
+               linewidths=1.3, zorder=4)
+    if dotted_level is not None:
+        ax.contour(coord, coord, dotted_field, levels=[dotted_level],
+                   colors='k', linewidths=0.8, linestyles=':', zorder=4)
+    ax.set_title(title, fontsize=11.5)
+    ax.set_xlim(win[0], win[1])
+    ax.set_ylim(win[2], win[3])
+    ax.grid(False)
+    fig.colorbar(im, ax=ax, fraction=0.020, pad=0.012)
+    return im
+
+
+OBSTACLE_META = {
+    'outline': 'ax.contour(member chi_obs, levels=[0.5], k, lw=1.3) -- '
+               'the template\'s own source (fr_core CHI), NOT the '
+               'smoothed sdf=0 level',
+    'unscored': 'ALL unscored px (valid==0: masked disc, sponge band, '
+                'borders) flat grey %.2f, overpainted with '
+                'interpolation=nearest ON TOP of the gaussian-'
+                'interpolated field; the field below is a contrast-free '
+                'nearest-scored EDT fill, so grey bleeds neither in nor '
+                'out (Sanaa 2026-08-18h mechanism)' % GREY_UNSCORED,
+    'body': 'WHITE contourf inside chi=0.5 under the black outline -- '
+            'body (white, outlined) / no-data (grey) / r~0 or low-'
+            'sigma (in-flow colors) all separable; chosen over grey '
+            'body because white-in-grey reads as the obstacle at a '
+            'glance and matches the template\'s blank-body look',
+    'chi_source': CHI_NPZ,
+    'chi_vs_probe_sdf': 'chi_obs>0.5 pixel-set == probe sdf<0 asserted '
+                        '(L008)'}
+
+
 def fig_snapshots(sigerr, figs):
     """EIGHT snapshot field figures (Sanaa 2026-08-18f: IND pairs join
     the OOD ones): ONE FIGURE PER (member, time), each a 1x2 pair
@@ -382,28 +487,17 @@ def fig_snapshots(sigerr, figs):
     enstrophy-style 99% crop box (_vort_box, the template's own
     function, fed r^2) with the 0.05 margin.
 
-    OBSTACLE TREATMENT -- the template's ACTUAL mechanism (Sanaa
-    2026-08-18f order; found in fr_core.display + the contour call of
-    aposteriori_vorticity):
-      (1) outline = ax.contour(chi_obs, levels=[0.5], colors='k',
-          linewidths=1.3) from the MEMBER'S OWN coarse chi map, never
-          from the smoothed sdf (the sdf=0 level rounds the prism's
-          corners; chi draws the true sharp body).  The body pixel-set
-          chi>0.5 is asserted equal to the probe's sdf<0 (L008).
-      (2) blanking is PRE-INTERPOLATION zero-fill, never NaN (NaN
-          spreads through the gaussian resampler -- the halo mechanism
-          fr_core.display documents).  Zero is invisible on CMAP_FIELD
-          because the 257-LUT centre is exact white -> the r panel
-          clones display() verbatim.
-      (3) on the magma sigma panel zero is NOT neutral (it renders
-          black and bleeds a dark ring); the same mechanism demands a
-          CONTRAST-FREE fill instead: unscored px take their nearest
-          scored value (_nn_fill), and the body is then overpainted
-          white inside the chi=0.5 level (contourf) so it reads exactly
-          like the template's blank body under the same black outline.
+    OBSTACLE + UNSCORED TREATMENT -- the 2026-08-18h verdicts, shared
+    via _draw_panel: every panel's field is gaussian-interpolated from
+    a contrast-free nearest-scored fill (_nn_fill), then ALL unscored
+    px are overpainted flat grey with interpolation='nearest'
+    (_grey_overlay -- grey bleeds neither in nor out), the body is
+    painted WHITE inside the black chi=0.5 outline (member's own
+    chi_obs, chi>0.5 asserted == probe sdf<0, L008).
 
     Colour: r signed -> pp_style.CMAP_FIELD (bwr 257) 0-centred; sigma
-    positive -> pp_style.CMAP_MAG ('magma', protocol 3.2), 0-anchored.
+    positive -> CMAP_SIGMA (viridis, 2026-08-18h ruling), 0-anchored.
+    Titles: the left panel is the TRUE residual, titled exactly $r$.
 
     COMPARABILITY (Sanaa 2026-08-18f): per FIT (island / cape), ONE r
     scale and ONE sigma scale shared across ALL its figures -- IND and
@@ -456,20 +550,16 @@ def fig_snapshots(sigerr, figs):
             N = valid.shape[0]
             dx = L_DOMAIN / N
             coord = (np.arange(N) + 0.5) * dx
-            # r: fr_core.display clone -- zero-fill, never NaN
-            r_f = [np.where(valid, np.nan_to_num(
-                       np.asarray(mp['snap_r'][k], float)), 0.0)
-                   for k in range(len(t_act))]
-            # sigma: contrast-free nearest-scored fill (see docstring)
-            s_f = [_nn_fill(np.where(valid, np.nan_to_num(
-                       np.asarray(mp['snap_sigma_tot'][k], float)), 0.0),
-                       valid)
-                   for k in range(len(t_act))]
+            r_raw = [np.asarray(mp['snap_r'][k], float)
+                     for k in range(len(t_act))]
+            s_raw = [np.asarray(mp['snap_sigma_tot'][k], float)
+                     for k in range(len(t_act))]
             # ONE crop per member: the template's own box, union over the
             # two frames' r^2 (the residual is the figure's field)
             win, box_rec = _vort_box(
-                [(f'tau{k}', r_f[k]) for k in range(len(r_f))], valid,
-                coord)
+                [(f'tau{k}',
+                  np.where(valid, np.nan_to_num(r_raw[k]), 0.0))
+                 for k in range(len(r_raw))], valid, coord)
             # clamp the margined box to the SCORED bbox: the 0.05 margin
             # otherwise reaches into the unscored sponge frame (no data)
             ys, xs = np.where(valid)
@@ -494,31 +584,15 @@ def fig_snapshots(sigerr, figs):
                 fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
                                             wspace=0.02, hspace=0.03)
                 extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
-                panels = [
-                    (axs[0], r_f[k], r'$r_{\rm SVGP}$', S.CMAP_FIELD,
-                     -rmax, rmax, False),
-                    (axs[1], s_f[k], r'$\sigma_{\rm SVGP}$', S.CMAP_MAG,
-                     0.0, smax, True),
-                ]
-                for ax, fld, name, cm, lo, hi, paint_body in panels:
-                    im = ax.imshow(fld, origin='lower', cmap=cm, vmin=lo,
-                                   vmax=hi, interpolation='gaussian',
-                                   aspect='equal', extent=extent,
-                                   zorder=1)
-                    if paint_body:
-                        # template-equivalent blank body on a colormap
-                        # with no neutral: white inside the chi=0.5 level
-                        ax.contourf(coord, coord, chi,
-                                    levels=[0.5, float(chi.max()) + 1.0],
-                                    colors='white', zorder=2)
-                    ax.contour(coord, coord, chi, levels=[0.5],
-                               colors='k', linewidths=1.3, zorder=3)
-                    ax.set_title('%s        $t/T_{\\mathrm{shed}} = %s$'
-                                 % (name, _tlab(k)), fontsize=11.5)
-                    ax.set_xlim(win[0], win[1])
-                    ax.set_ylim(win[2], win[3])
-                    ax.grid(False)
-                    fig.colorbar(im, ax=ax, fraction=0.020, pad=0.012)
+                for ax, fld, pname, cm, lo, hi in (
+                        (axs[0], r_raw[k], r'$r$', S.CMAP_FIELD,
+                         -rmax, rmax),
+                        (axs[1], s_raw[k], r'$\sigma_{\rm SVGP}$',
+                         CMAP_SIGMA, 0.0, smax)):
+                    _draw_panel(fig, ax, fld, valid, coord, chi, extent,
+                                win,
+                                '%s        $t/T_{\\mathrm{shed}} = %s$'
+                                % (pname, _tlab(k)), cm, lo, hi)
                 fig.supxlabel(r'$x$', fontsize=12.0)
                 fig.supylabel(r'$y$', fontsize=12.0)
                 # file name keyed to the ACTUAL scored tau, not the
@@ -534,8 +608,9 @@ def fig_snapshots(sigerr, figs):
                 _sidecar(out, {
                     'figure': name,
                     'spec': 'snapshot field pair, Sanaa 2026-08-18f '
-                            '(IND+OOD set, shared per-fit scales; '
-                            'supersedes the 18e per-member scales)',
+                            '(IND+OOD set, shared per-fit scales) + '
+                            '2026-08-18h display verdicts (grey '
+                            'unscored, true-r retitle, viridis sigma)',
                     'fit': fit, 'label': lab,
                     'template': 'pp_paper_result_figs.'
                                 'aposteriori_vorticity cloned: pw=3.35 '
@@ -545,27 +620,15 @@ def fig_snapshots(sigerr, figs):
                                 'x/y @12.0, colorbar fraction=0.020 '
                                 'pad=0.012, dpi 220, 99-percent '
                                 '_vort_box crop on r^2',
-                    'obstacle_treatment': {
-                        'outline': 'ax.contour(member chi_obs, '
-                                   'levels=[0.5], k, lw=1.3) -- the '
-                                   'template\'s own source (fr_core '
-                                   'CHI), NOT the smoothed sdf=0 level',
-                        'r_panel': 'fr_core.display clone: unscored px '
-                                   'ZEROED pre-interpolation (zero = '
-                                   'exact-white LUT centre, invisible)',
-                        'sigma_panel': 'contrast-free nearest-scored '
-                                       'fill (scipy EDT) pre-'
-                                       'interpolation + white contourf '
-                                       'body inside chi=0.5 -- the '
-                                       'template mechanism (no contrast '
-                                       'step under the gaussian '
-                                       'resampler) transplanted to a '
-                                       'colormap with no neutral '
-                                       'centre; judgment call recorded',
-                        'chi_source': CHI_NPZ,
-                        'chi_vs_probe_sdf': 'chi_obs>0.5 pixel-set == '
-                                            'probe sdf<0 asserted '
-                                            '(L008)'},
+                    'r_title': 'retitled exactly $r$ (Sanaa 2026-08-18h: '
+                               'it is the TRUE residual y/sigma_loc - '
+                               'pred_std -- the CNN\'s residual, the '
+                               'SVGP\'s TARGET; the SVGP tag was wrong)',
+                    'sigma_cmap': 'viridis (2026-08-18h white-patch '
+                                  'ruling; magma\'s near-white top read '
+                                  'as blank on saturated wake cores)',
+                    'sigma_disc_structure': DISC_NOTE,
+                    'obstacle_treatment': OBSTACLE_META,
                     'member': member, 'ckpt': se['header']['ckpt'],
                     'time_convention': f'(t - t_start)/T_shed, '
                                        f't_start={T0}, T_shed={TS} '
@@ -851,16 +914,14 @@ def fig_snapshots_epistemic(sigerr, stage0, figs):
             N = valid.shape[0]
             dx = L_DOMAIN / N
             coord = (np.arange(N) + 0.5) * dx
-            r_f = [np.where(valid, np.nan_to_num(
-                       np.asarray(mp['snap_r'][k], float)), 0.0)
-                   for k in range(len(t_act))]
-            g_f = [_nn_fill(np.where(valid, np.nan_to_num(
-                       np.asarray(mp['snap_sigma_gp'][k], float)), 0.0),
-                       valid)
-                   for k in range(len(t_act))]
+            r_raw = [np.asarray(mp['snap_r'][k], float)
+                     for k in range(len(t_act))]
+            g_raw = [np.asarray(mp['snap_sigma_gp'][k], float)
+                     for k in range(len(t_act))]
             win, box_rec = _vort_box(
-                [(f'tau{k}', r_f[k]) for k in range(len(r_f))], valid,
-                coord)
+                [(f'tau{k}',
+                  np.where(valid, np.nan_to_num(r_raw[k]), 0.0))
+                 for k in range(len(r_raw))], valid, coord)
             ys, xs = np.where(valid)
             win = [max(win[0], float(coord[xs.min()])),
                    min(win[1], float(coord[xs.max()])),
@@ -885,32 +946,15 @@ def fig_snapshots_epistemic(sigerr, stage0, figs):
                     fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
                                                 wspace=0.02, hspace=0.03)
                     extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
-                    panels = [
-                        (axs[0], r_f[k], r'$r_{\rm SVGP}$', S.CMAP_FIELD,
-                         r_lo_hi[0], r_lo_hi[1], False),
-                        (axs[1], g_f[k], r'$\sigma_{\rm SVGP}$',
-                         S.CMAP_MAG, gmin, gmax, True),
-                    ]
-                    for ax, fld, name, cm, lo2, hi2, paint_body in panels:
-                        im = ax.imshow(fld, origin='lower', cmap=cm,
-                                       vmin=lo2, vmax=hi2,
-                                       interpolation='gaussian',
-                                       aspect='equal', extent=extent,
-                                       zorder=1)
-                        if paint_body:
-                            ax.contourf(coord, coord, chi,
-                                        levels=[0.5,
-                                                float(chi.max()) + 1.0],
-                                        colors='white', zorder=2)
-                        ax.contour(coord, coord, chi, levels=[0.5],
-                                   colors='k', linewidths=1.3, zorder=3)
-                        ax.set_title(
+                    for ax, fld, pname, cm, lo2, hi2 in (
+                            (axs[0], r_raw[k], r'$r$', S.CMAP_FIELD,
+                             r_lo_hi[0], r_lo_hi[1]),
+                            (axs[1], g_raw[k], r'$\sigma_{\rm SVGP}$',
+                             CMAP_SIGMA, gmin, gmax)):
+                        _draw_panel(
+                            fig, ax, fld, valid, coord, chi, extent, win,
                             '%s        $t/T_{\\mathrm{shed}} = %s$'
-                            % (name, _tlab(k)), fontsize=11.5)
-                        ax.set_xlim(win[0], win[1])
-                        ax.set_ylim(win[2], win[3])
-                        ax.grid(False)
-                        fig.colorbar(im, ax=ax, fraction=0.020, pad=0.012)
+                            % (pname, _tlab(k)), cm, lo2, hi2)
                     fig.supxlabel(r'$x$', fontsize=12.0)
                     fig.supylabel(r'$y$', fontsize=12.0)
                     name = 'regiongp_snapE_%s_tau%d%s.png' % (
@@ -934,11 +978,16 @@ def fig_snapshots_epistemic(sigerr, stage0, figs):
                                           '(probe computes gp(z)'
                                           '.variance before lik; same '
                                           'read as stage0_vgp)',
-                        'sigma_scale': 'CMAP_MAG (magma), TIGHT range '
+                        'sigma_scale': 'CMAP_SIGMA (viridis, 2026-08-18h '
+                                       'white-patch ruling), TIGHT range '
                                        '[pooled p0.5, pooled p99.5] '
                                        'over all four frames of the %s '
                                        '= [%.4g, %.4g] (NOT 0-anchored)'
                                        % (fit, gmin, gmax),
+                        'r_title': 'retitled exactly $r$ (Sanaa '
+                                   '2026-08-18h: the TRUE residual, '
+                                   'the SVGP\'s target)',
+                        'sigma_disc_structure': DISC_NOTE,
                         'r_scale': ('FIXED [-5, 5] (Sanaa follow-up), '
                                     '0-centred CMAP_FIELD (bwr 257)'
                                     if suffix else
@@ -964,17 +1013,354 @@ def fig_snapshots_epistemic(sigerr, stage0, figs):
                         'population': se['header']['population'],
                         'units': se['header']['residual_units'],
                         'noise_table_consistency': cc,
-                        'obstacle_treatment': 'identical to the '
-                                              'regiongp_snap_* set '
-                                              '(chi outline, zero-fill '
-                                              'r, nearest-scored fill '
-                                              '+ white body on the '
-                                              'sigma panel)',
+                        'obstacle_treatment': OBSTACLE_META,
                         'crop': box_rec,
                         'domain_L': float(L_DOMAIN), 'grid_N': int(N)})
                     written.append(name)
                     print(f'[intuitive] wrote {name}')
     return written
+
+
+def fig_snapshots_mean(sigerr, stage0, figs):
+    """SVGP POSTERIOR-MEAN 1x3 set (Sanaa order 2026-08-18h):
+    regiongp_snapM_<short>_tau<N>.png = [ $r$ | $\\widehat r_{SVGP}$ |
+    $\\sigma_{SVGP}$ ]: the TRUE residual, the SVGP's predicted residual
+    on the SAME color scale (over/under-prediction reads directly), and
+    the EPISTEMIC sigma on the acbc0bc tight per-fit range
+    (SNAPM_SIGMA_RANGE; the recomputed pooled p0.5..p99.5 is gated
+    against it within 2%, L003).  Template mechanics + the 2026-08-18h
+    unscored/body treatment via _draw_panel; same L003 epistemic
+    envelope gate as the snapE set.  Island tau=3 additionally ships a
+    _regbnd variant: thin dotted contour of the region-input saturation
+    circle sdf = sdf_clip_D*D = 2D on the sigma panel only (the
+    giant-disc provenance, DISC_NOTE)."""
+    from pp_paper_result_figs import _vort_box
+    chz = np.load(CHI_NPZ)
+    written = []
+    for fit, specs in SNAP_GROUPS:
+        mem_data = []
+        for short, tag, member, lab, T0, TS in specs:
+            if tag not in sigerr:
+                print(f'[intuitive] snapM {fit}: tag {tag} missing -- '
+                      f'group skipped')
+                break
+            se = sigerr[tag]
+            mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
+            if 'snap_mean_gp' not in mp.files:
+                print(f'[intuitive] snapM {fit}: map__{member}.npz has '
+                      f'no posterior-mean dump (2026-08-18h probe not '
+                      f'run) -- group skipped')
+                break
+            valid = np.asarray(mp['valid'], bool)
+            sdf = np.asarray(mp['sdf'], float)
+            chi = np.asarray(chz[f'{member}_chi_obs'], float)
+            assert np.array_equal(chi > 0.5, sdf < 0.0), \
+                f'{member}: chi_obs>0.5 pixel-set != probe sdf<0'
+            vtag = SNAPE_VGP_TAG[member]
+            if vtag not in stage0:
+                print(f'[intuitive] snapM {fit}: stage0 tag {vtag} '
+                      f'missing -- cross-check impossible, group skipped')
+                break
+            fm = np.asarray(
+                stage0[vtag]['samples'][member + '__frame_med'], float)
+            lo, hi = 0.8 * fm.min(), 1.25 * fm.max()
+            snap_med = [float(np.median(
+                np.asarray(mp['snap_sigma_gp'][k], float)[valid] ** 2))
+                for k in range(len(np.asarray(mp['snap_times_actual'])))]
+            for k, sm in enumerate(snap_med):
+                if not (lo <= sm <= hi):
+                    raise SystemExit(
+                        f'{member} snapshot {k}: median v_GP {sm:.4g} '
+                        f'outside stage0 envelope [{lo:.4g}, {hi:.4g}] '
+                        f'-- L003 STOP')
+            mem_data.append((short, tag, member, lab, T0, TS, se, mp,
+                             valid, sdf, chi))
+        if len(mem_data) != len(specs):
+            continue
+        r_all, g_all = [], []
+        for *_x, mp, valid, _sdf, _chi in mem_data:
+            for k in range(len(np.asarray(mp['snap_times_actual']))):
+                r_all.append(np.asarray(mp['snap_r'][k], float)[valid])
+                g_all.append(np.asarray(mp['snap_sigma_gp'][k],
+                                        float)[valid])
+        rmax = float(np.nanpercentile(np.abs(np.concatenate(r_all)), 99.5))
+        g_cat = np.concatenate(g_all)
+        gmin = float(np.nanpercentile(g_cat, 0.5))
+        gmax = float(np.nanpercentile(g_cat, 99.5))
+        glo, ghi = SNAPM_SIGMA_RANGE[fit]
+        if (abs(gmin - glo) > 0.02 * glo) or (abs(gmax - ghi)
+                                              > 0.02 * ghi):
+            raise SystemExit(
+                f'snapM {fit}: recomputed sigma_GP range '
+                f'[{gmin:.4g}, {gmax:.4g}] drifted from the ordered '
+                f'acbc0bc range [{glo}, {ghi}] -- the arrays should be '
+                f'unchanged, L003 STOP')
+        print(f'[intuitive] snapM {fit}: shared r +/-{rmax:.4g}, '
+              f'sigma_GP range [{glo}, {ghi}] (recomputed '
+              f'[{gmin:.4g}, {gmax:.4g}] within 2%)')
+        for (short, tag, member, lab, T0, TS, se, mp, valid, sdf,
+             chi) in mem_data:
+            t_tgt = np.asarray(mp['snap_times_target'], float)
+            t_act = np.asarray(mp['snap_times_actual'], float)
+            tau_act = (t_act - T0) / TS
+            tau_tgt = (t_tgt - T0) / TS
+            N = valid.shape[0]
+            dx = L_DOMAIN / N
+            coord = (np.arange(N) + 0.5) * dx
+            r_raw = [np.asarray(mp['snap_r'][k], float)
+                     for k in range(len(t_act))]
+            m_raw = [np.asarray(mp['snap_mean_gp'][k], float)
+                     for k in range(len(t_act))]
+            g_raw = [np.asarray(mp['snap_sigma_gp'][k], float)
+                     for k in range(len(t_act))]
+            win, box_rec = _vort_box(
+                [(f'tau{k}',
+                  np.where(valid, np.nan_to_num(r_raw[k]), 0.0))
+                 for k in range(len(r_raw))], valid, coord)
+            ys, xs = np.where(valid)
+            win = [max(win[0], float(coord[xs.min()])),
+                   min(win[1], float(coord[xs.max()])),
+                   max(win[2], float(coord[ys.min()])),
+                   min(win[3], float(coord[ys.max()]))]
+            box_rec['clamped_to_scored_bbox'] = win
+            cc = se['header']['consistency_check']
+
+            def _tlab(k):
+                return ('%d' % round(tau_act[k])) \
+                    if abs(tau_act[k] - round(tau_act[k])) <= 0.05 \
+                    else ('%.1f' % tau_act[k])
+
+            for k in range(len(t_act)):
+                mu_v = m_raw[k][valid]
+                mu_stats = {'mean': float(np.nanmean(mu_v)),
+                            'sd': float(np.nanstd(mu_v)),
+                            'p1_p99': [float(np.nanpercentile(mu_v, 1)),
+                                       float(np.nanpercentile(mu_v, 99))]}
+                variants = [('', None)]
+                if member == 'FPC-const' and round(tau_act[k]) == 3:
+                    # region-boundary variant (coordinator order): the
+                    # saturation circle sdf = sdf_clip_D*D.  D from the
+                    # member's own sdf (min sdf = -D/2 for the disc);
+                    # sdf_clip_D = 2.0 (ckpt conf data.sdf_clip_D) --
+                    # VERIFIED against the measured sigma_n^2 lock-in
+                    # radius (jump between sdf/D 1.93 and 1.98, this
+                    # session; L014 evidence pointer).
+                    D_mem = float(-2.0 * sdf.min())
+                    variants.append(('_regbnd', 2.0 * D_mem))
+                for suffix, dot_lvl in variants:
+                    ar = (win[3] - win[2]) / (win[1] - win[0])
+                    pw = 3.35
+                    fig, axs = plt.subplots(
+                        1, 3, figsize=(3 * pw + 1.40, pw * ar + 0.95),
+                        sharex=True, sharey=True, layout='constrained')
+                    fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
+                                                wspace=0.02, hspace=0.03)
+                    extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
+                    for ax, fld, pname, cm, lo2, hi2, dot in (
+                            (axs[0], r_raw[k], r'$r$', S.CMAP_FIELD,
+                             -rmax, rmax, None),
+                            (axs[1], m_raw[k],
+                             r'$\widehat{r}_{\rm SVGP}$', S.CMAP_FIELD,
+                             -rmax, rmax, None),
+                            (axs[2], g_raw[k], r'$\sigma_{\rm SVGP}$',
+                             CMAP_SIGMA, glo, ghi, dot_lvl)):
+                        _draw_panel(
+                            fig, ax, fld, valid, coord, chi, extent, win,
+                            '%s        $t/T_{\\mathrm{shed}} = %s$'
+                            % (pname, _tlab(k)), cm, lo2, hi2,
+                            dotted_level=dot, dotted_field=sdf)
+                    fig.supxlabel(r'$x$', fontsize=12.0)
+                    fig.supylabel(r'$y$', fontsize=12.0)
+                    name = 'regiongp_snapM_%s_tau%d%s.png' % (
+                        short, int(round(tau_act[k])), suffix)
+                    outp = os.path.join(figs, name)
+                    fig.savefig(outp, dpi=DPI, facecolor='white')
+                    plt.close(fig)
+                    _sidecar(outp, {
+                        'figure': name,
+                        'spec': '1x3 posterior-mean snapshot set, Sanaa '
+                                '2026-08-18h: [r | r_hat_SVGP | '
+                                'sigma_SVGP]'
+                                + ('; sigma panel carries a thin DOTTED '
+                                   'contour of the region-input '
+                                   'saturation circle sdf = 2D '
+                                   '(optional variant, coordinator '
+                                   'order)' if suffix else ''),
+                        'fit': fit, 'label': lab,
+                        'panel_quantities': {
+                            'r': 'TRUE residual y/sigma_loc - pred_std '
+                                 '(snap_r; the CNN\'s residual, the '
+                                 'SVGP\'s target)',
+                            'r_hat_SVGP': 'SVGP posterior mean mu at '
+                                          'the frame (snap_mean_gp = '
+                                          'gp(z).mean, latent '
+                                          'posterior, pre-likelihood '
+                                          '-- same read as the '
+                                          'variance, L004)',
+                            'sigma_SVGP': 'EPISTEMIC std sqrt(v_GP) '
+                                          '(snap_sigma_gp)'},
+                        'r_scale': '0-centred CMAP_FIELD (bwr 257), '
+                                   '+/- pooled p99.5 |r| over the four '
+                                   'frames of the %s = %.4g; the '
+                                   'posterior-mean panel shares it '
+                                   'EXACTLY (order: over/under-'
+                                   'prediction reads directly)'
+                                   % (fit, rmax),
+                        'sigma_scale': 'CMAP_SIGMA (viridis), FIXED '
+                                       'acbc0bc tight per-fit range '
+                                       '[%.3f, %.3f]; recomputed '
+                                       'pooled p0.5/p99.5 = [%.4g, '
+                                       '%.4g] gated within 2%% (L003)'
+                                       % (glo, ghi, gmin, gmax),
+                        'posterior_mean_stats_valid_px': mu_stats,
+                        'sigma_disc_structure': DISC_NOTE,
+                        'obstacle_treatment': OBSTACLE_META,
+                        'member': member, 'ckpt': se['header']['ckpt'],
+                        'time_convention': f'(t - t_start)/T_shed, '
+                                           f't_start={T0}, T_shed={TS} '
+                                           f'(fr_core MEMBERS registry, '
+                                           f'L004)',
+                        'tau_target': float(tau_tgt[k]),
+                        't_target': float(t_tgt[k]),
+                        't_actual_stored_frame': float(t_act[k]),
+                        'tau_actual': float(tau_act[k]),
+                        'frame_index': int(
+                            np.asarray(mp['snap_frames'])[k]),
+                        'population': se['header']['population'],
+                        'units': se['header']['residual_units'],
+                        'noise_table_consistency': cc,
+                        'epistemic_consistency_check_L003': {
+                            'snapshot_median_vgp': snap_med,
+                            'stage0_tag': SNAPE_VGP_TAG[member],
+                            'verdict': 'OK (hard-failed otherwise)'},
+                        'crop': box_rec,
+                        'figsize_in': [3 * pw + 1.40,
+                                       pw * ar + 0.95],
+                        'domain_L': float(L_DOMAIN), 'grid_N': int(N)})
+                    written.append(name)
+                    print(f'[intuitive] wrote {name} '
+                          f'(mean_gp mean {mu_stats["mean"]:+.4f} '
+                          f'sd {mu_stats["sd"]:.4f})')
+    return written
+
+
+def fig_sigma_decomp(sigerr, figs):
+    """ONE-OFF decomposition figure (coordinator order 2026-08-18):
+    regiongp_sigma_decomp.png, island FPC-const tau=3, 1x3
+    [ sigma_epi | sigma_n | sigma_tot ] on ONE shared color scale:
+    epistemic sqrt(v_GP) (snap_sigma_gp), the frozen noise-table floor
+    sqrt(sigma_n^2(region, xi)) from the trainer's own
+    ntab.noise_for_batch read dumped by the probe (snap_sigma_n), and
+    the total in quadrature (snap_sigma_tot).  Proves the snapE/snapM
+    sigma panels contain ONLY the first component.  The quadrature
+    identity sigma_tot^2 = sigma_epi^2 + sigma_n^2 is checked
+    numerically; NOTE (L008): all three arrays come from the same probe
+    pass, so this is a STORAGE/WIRING check, not an independent
+    recomputation -- deviation beyond float32 rounding = wiring bug."""
+    from pp_paper_result_figs import _vort_box
+    fit, specs = SNAP_GROUPS[0]
+    short, tag, member, lab, T0, TS = specs[0]      # island IND FPC-const
+    if tag not in sigerr:
+        print('[intuitive] sigma_decomp: tag missing -- skipped')
+        return
+    se = sigerr[tag]
+    mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
+    if 'snap_sigma_n' not in mp.files:
+        print('[intuitive] sigma_decomp: no snap_sigma_n (2026-08-18h '
+              'probe not run) -- skipped')
+        return
+    chz = np.load(CHI_NPZ)
+    valid = np.asarray(mp['valid'], bool)
+    sdf = np.asarray(mp['sdf'], float)
+    chi = np.asarray(chz[f'{member}_chi_obs'], float)
+    assert np.array_equal(chi > 0.5, sdf < 0.0), \
+        f'{member}: chi_obs>0.5 pixel-set != probe sdf<0'
+    t_act = np.asarray(mp['snap_times_actual'], float)
+    tau_act = (t_act - T0) / TS
+    k = 0
+    assert round(tau_act[k]) == 3, f'frame 0 is tau {tau_act[k]:.2f}'
+    g = np.asarray(mp['snap_sigma_gp'][k], float)
+    n = np.asarray(mp['snap_sigma_n'][k], float)
+    t = np.asarray(mp['snap_sigma_tot'][k], float)
+    quad = np.abs(t[valid] ** 2 - (g[valid] ** 2 + n[valid] ** 2)) \
+        / t[valid] ** 2
+    quad_max = float(np.nanmax(quad))
+    if quad_max > 1.0e-5:
+        raise SystemExit(f'sigma_decomp: quadrature identity violated, '
+                         f'max rel dev {quad_max:.3e} > 1e-5 (float32 '
+                         f'storage rounding budget) -- wiring bug, '
+                         f'L003 STOP')
+    vmax = float(np.nanpercentile(t[valid], 99.5))
+    N = valid.shape[0]
+    dx = L_DOMAIN / N
+    coord = (np.arange(N) + 0.5) * dx
+    r_raw = [np.asarray(mp['snap_r'][j], float)
+             for j in range(len(t_act))]
+    win, box_rec = _vort_box(
+        [(f'tau{j}', np.where(valid, np.nan_to_num(r_raw[j]), 0.0))
+         for j in range(len(r_raw))], valid, coord)
+    ys, xs = np.where(valid)
+    win = [max(win[0], float(coord[xs.min()])),
+           min(win[1], float(coord[xs.max()])),
+           max(win[2], float(coord[ys.min()])),
+           min(win[3], float(coord[ys.max()]))]
+    box_rec['clamped_to_scored_bbox'] = win
+    ar = (win[3] - win[2]) / (win[1] - win[0])
+    pw = 3.35
+    fig, axs = plt.subplots(1, 3,
+                            figsize=(3 * pw + 1.40, pw * ar + 0.95),
+                            sharex=True, sharey=True,
+                            layout='constrained')
+    fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01, wspace=0.02,
+                                hspace=0.03)
+    extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
+    for ax, fld, pname in ((axs[0], g, r'$\sigma_{\rm epi}$'),
+                           (axs[1], n, r'$\sigma_n$'),
+                           (axs[2], t, r'$\sigma_{\rm tot}$')):
+        _draw_panel(fig, ax, fld, valid, coord, chi, extent, win,
+                    '%s        $t/T_{\\mathrm{shed}} = 3$' % pname,
+                    CMAP_SIGMA, 0.0, vmax)
+    fig.supxlabel(r'$x$', fontsize=12.0)
+    fig.supylabel(r'$y$', fontsize=12.0)
+    outp = os.path.join(figs, 'regiongp_sigma_decomp.png')
+    fig.savefig(outp, dpi=DPI, facecolor='white')
+    plt.close(fig)
+    _sidecar(outp, {
+        'figure': 'regiongp_sigma_decomp.png',
+        'spec': 'one-off sigma decomposition, island FPC-const tau=3 '
+                '(coordinator order 2026-08-18): what the frozen noise '
+                'table contributes vs the kernel; proves the snapE/'
+                'snapM sigma panels contain only the epistemic '
+                'component',
+        'panel_provenance': {
+            'sigma_epi': 'snap_sigma_gp = sqrt(gp(z).variance), latent '
+                         'posterior, pre-likelihood',
+            'sigma_n': 'snap_sigma_n = sqrt(sigma_n^2(region, xi)) '
+                       'from the checkpoint\'s FROZEN noise table via '
+                       'ntab.noise_for_batch -- the trainer\'s own '
+                       'read (L004)',
+            'sigma_tot': 'snap_sigma_tot = sqrt(v_GP + sigma_n^2)'},
+        'quadrature_identity_check': {
+            'max_rel_dev': quad_max,
+            'budget': '1e-5 (float32 on-disk rounding)',
+            'caveat_L008': 'all three arrays come from ONE probe pass '
+                           '-- this certifies storage/wiring, not an '
+                           'independent recomputation'},
+        'shared_scale': '0-anchored CMAP_SIGMA (viridis), vmax = p99.5 '
+                        'of sigma_tot over valid px of this frame '
+                        '= %.4g' % vmax,
+        'sigma_disc_structure': DISC_NOTE,
+        'obstacle_treatment': OBSTACLE_META,
+        'member': member, 'ckpt': se['header']['ckpt'],
+        'tau_actual': float(tau_act[k]),
+        't_actual_stored_frame': float(t_act[k]),
+        'population': se['header']['population'],
+        'units': se['header']['residual_units'],
+        'noise_table_consistency': se['header']['consistency_check'],
+        'crop': box_rec,
+        'domain_L': float(L_DOMAIN), 'grid_N': int(N)})
+    print(f'[intuitive] wrote regiongp_sigma_decomp.png (quadrature '
+          f'max rel dev {quad_max:.3e})')
 
 
 def fig_binned(sigerr, out):
@@ -1111,6 +1497,9 @@ def main():
                          os.path.join(figs, 'regiongp_alarm_violin.png'))
         print('[intuitive] wrote regiongp_alarm_violin.png')
     fig_snapshots_epistemic(sigerr, stage0, figs)
+    # 2026-08-18h ordered sets: posterior-mean 1x3 + sigma decomposition
+    fig_snapshots_mean(sigerr, stage0, figs)
+    fig_sigma_decomp(sigerr, figs)
 
 
 if __name__ == '__main__':

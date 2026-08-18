@@ -45,6 +45,15 @@ per-frame dump now also carries, for each snapshot frame:
                     cnn.sigma_loc(x, reg, sigc) read (L004) -- lets the
                     stripe diagnosis rebuild the RAW-units residual
                     r * sigma_loc without a second code path.
+Orders 2026-08-18h add two more per-frame snapshot planes:
+  snap_mean_gp      the SVGP posterior mean mu at each snapshot frame --
+                    the SAME latent-posterior read as the variance
+                    (gp(z).mean, pre-likelihood; L004 reuse), for the
+                    [r | r_hat_SVGP | sigma_SVGP] figure set.
+  snap_sigma_n      sqrt(sigma_n^2(region, xi)) from the frozen noise
+                    table read the probe already performs
+                    (ntab.noise_for_batch, L004) -- the noise-floor
+                    panel of the sigma decomposition figure.
 Run FROM ml_closure/ (flat sibling imports), same contract as stage0.
 """
 
@@ -207,9 +216,16 @@ def main():
                 z, res, pred = gp_inputs_and_residual(cnn, b, args.device,
                                                       prov, rep)
                 v = torch.empty(z.shape[0], device=args.device)
+                # posterior MEAN only on snapshot frames (extras): the
+                # same latent-posterior distribution object as the
+                # variance read -- gp(z).mean, pre-likelihood (L004)
+                mu = (torch.empty(z.shape[0], device=args.device)
+                      if extras else None)
                 for i0 in range(0, z.shape[0], args.gp_chunk):
-                    v[i0:i0 + args.gp_chunk] = \
-                        gp(z[i0:i0 + args.gp_chunk]).variance
+                    dist = gp(z[i0:i0 + args.gp_chunk])
+                    v[i0:i0 + args.gp_chunk] = dist.variance
+                    if extras:
+                        mu[i0:i0 + args.gp_chunk] = dist.mean
                 # the ONE correct total variance: frozen table, the
                 # trainer's own per-point read (masked flat in the SAME
                 # row-major order as z and res -- noise_for_batch contract)
@@ -237,9 +253,11 @@ def main():
                 sloc = cnn.sigma_loc(xg, rg, sc)
             p64 = pred.detach().cpu().numpy().astype(np.float64)
             sl64 = sloc[0].detach().cpu().numpy().astype(np.float64)
-            if not (np.isfinite(p64).all() and np.isfinite(sl64).all()):
+            mu64 = mu.detach().cpu().numpy().astype(np.float64)
+            if not (np.isfinite(p64).all() and np.isfinite(sl64).all()
+                    and np.isfinite(mu64).all()):
                 raise SystemExit(f'{r.name} frame {fi}: non-finite extras')
-            return base + (p64, sl64)
+            return base + (p64, sl64, mu64)
 
         for fi in fidx:
             m, r64, v64, sn264, sig = frame_fields(fi)
@@ -303,8 +321,9 @@ def main():
             snap['snap_frames'] = np.asarray(fis, np.int64)
             rr2d, ss2d = [], []
             gg2d, pp2d, yy2d, ll2d = [], [], [], []
+            mm2d, nn2d = [], []
             for fi in fis:
-                m_s, r64_s, v64_s, _, sig_s, p64_s, sl2d_s = \
+                m_s, r64_s, v64_s, sn264_s, sig_s, p64_s, sl2d_s, mu64_s = \
                     frame_fields(fi, extras=True)
                 m2 = m_s.numpy().astype(bool)
 
@@ -319,15 +338,21 @@ def main():
                 pp2d.append(_to2d(p64_s))              # CNN pred_std
                 yy2d.append(_to2d(r64_s + p64_s))      # y/sigma_loc
                 ll2d.append(sl2d_s.astype(np.float32))  # sigma_loc plane
+                mm2d.append(_to2d(mu64_s))             # SVGP posterior mean
+                nn2d.append(_to2d(np.sqrt(sn264_s)))   # frozen-table floor
                 print(f'[s0sig] {r.name} snapshot: target t='
                       f'{args.snap_times[len(rr2d)-1]:.4f} -> stored '
-                      f'frame {fi} t={float(r.times[fi]):.4f}', flush=True)
+                      f'frame {fi} t={float(r.times[fi]):.4f} | '
+                      f'mean_gp valid-px mean {mu64_s.mean():+.4f} '
+                      f'sd {mu64_s.std():.4f}', flush=True)
             snap['snap_r'] = np.stack(rr2d)
             snap['snap_sigma_tot'] = np.stack(ss2d)
             snap['snap_sigma_gp'] = np.stack(gg2d)
             snap['snap_pred_std'] = np.stack(pp2d)
             snap['snap_ystd'] = np.stack(yy2d)
             snap['snap_sigma_loc'] = np.stack(ll2d)
+            snap['snap_mean_gp'] = np.stack(mm2d)
+            snap['snap_sigma_n'] = np.stack(nn2d)
         if want_map:
             nf = float(len(fidx))
             np.savez_compressed(
