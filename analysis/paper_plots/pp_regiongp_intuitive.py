@@ -82,6 +82,15 @@ DISPLAY VERDICTS 2026-08-18h (this revision):
   snapM SET      1x3 [r | r_hat_SVGP | sigma_SVGP] with the SVGP
                  posterior mean on the SAME scale as r, epistemic sigma
                  on the acbc0bc tight per-fit range.
+
+ORDERS 2026-08-18i (this revision):
+  snapM _thr     thresholded DISPLAY variants of the snapM set: r drawn
+                 only where |r| > 0.005 (exact 0 -> white elsewhere);
+                 r_hat/sigma panels masked to the SAME pixel set; the
+                 scored population underneath is unchanged (L001).
+  snapY SET      1x2 [y_hat_CNN | y/sigma_loc] a-priori fields
+                 (snap_pred_std / snap_ystd: CNN on fDNS input, no
+                 rollout), one shared bwr scale per figure.
 """
 import os
 import sys
@@ -1244,6 +1253,444 @@ def fig_snapshots_mean(sigerr, stage0, figs):
     return written
 
 
+# ------------------------------------------------------------------ #
+# THRESHOLDED + A-PRIORI SETS (Sanaa orders 2026-08-18i)
+THR_DISPLAY = 0.005      # standardized units; display mask |r| > THR
+L001_DISPLAY_NOTE = ('display-masked to |r|>0.005; scored population '
+                     'unchanged underneath')
+
+
+def _white_overlay(ax, mask, extent):
+    """White overpaint of the below-threshold SCORED pixels on a panel
+    whose colormap has no white (viridis sigma).  Same nearest-neighbour
+    no-bleed mechanism as _grey_overlay; zorder 2.5 sits above the field
+    (1) and below the body paint (3).  Disjoint from the grey layer by
+    construction (grey = unscored, white = scored-but-below-threshold)."""
+    rgba = np.zeros(mask.shape + (4,), np.float32)
+    rgba[mask] = (1.0, 1.0, 1.0, 1.0)
+    ax.imshow(rgba, origin='lower', extent=extent,
+              interpolation='nearest', aspect='equal', zorder=2.5)
+
+
+def _collect_snap(sigerr, stage0, need_keys, gate_epistemic):
+    """Shared SNAP_GROUPS loader for the 2026-08-18i sets: same L008
+    chi-vs-sdf assert and (optionally) the same L003 epistemic envelope
+    gate as fig_snapshots_mean.  Yields (fit, mem_data) only for groups
+    whose members ALL carry the needed snapshot keys."""
+    chz = np.load(CHI_NPZ)
+    out = []
+    for fit, specs in SNAP_GROUPS:
+        mem_data = []
+        for short, tag, member, lab, T0, TS in specs:
+            if tag not in sigerr:
+                print(f'[intuitive] snap-collect {fit}: tag {tag} '
+                      f'missing -- group skipped')
+                break
+            se = sigerr[tag]
+            mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
+            if any(k not in mp.files for k in need_keys):
+                print(f'[intuitive] snap-collect {fit}: map__{member}'
+                      f'.npz lacks {need_keys} -- group skipped')
+                break
+            valid = np.asarray(mp['valid'], bool)
+            sdf = np.asarray(mp['sdf'], float)
+            chi = np.asarray(chz[f'{member}_chi_obs'], float)
+            assert np.array_equal(chi > 0.5, sdf < 0.0), \
+                f'{member}: chi_obs>0.5 pixel-set != probe sdf<0'
+            if gate_epistemic:
+                vtag = SNAPE_VGP_TAG[member]
+                if vtag not in stage0:
+                    print(f'[intuitive] snap-collect {fit}: stage0 tag '
+                          f'{vtag} missing -- group skipped')
+                    break
+                fm = np.asarray(
+                    stage0[vtag]['samples'][member + '__frame_med'],
+                    float)
+                lo, hi = 0.8 * fm.min(), 1.25 * fm.max()
+                for k in range(len(np.asarray(mp['snap_times_actual']))):
+                    sm = float(np.median(np.asarray(
+                        mp['snap_sigma_gp'][k], float)[valid] ** 2))
+                    if not (lo <= sm <= hi):
+                        raise SystemExit(
+                            f'{member} snapshot {k}: median v_GP '
+                            f'{sm:.4g} outside stage0 envelope '
+                            f'[{lo:.4g}, {hi:.4g}] -- L003 STOP')
+            mem_data.append((short, tag, member, lab, T0, TS, se, mp,
+                             valid, sdf, chi))
+        if len(mem_data) == len(specs):
+            out.append((fit, mem_data))
+    return out
+
+
+def _snap_crop(mp, valid, coord):
+    """The established per-member crop: template _vort_box on r^2, union
+    of the member's snapshot frames, margined box clamped to the scored
+    bbox -- byte-identical logic to fig_snapshots_mean so every snapshot
+    set of a member shares ONE window."""
+    from pp_paper_result_figs import _vort_box
+    t_act = np.asarray(mp['snap_times_actual'], float)
+    r_raw = [np.asarray(mp['snap_r'][k], float) for k in range(len(t_act))]
+    win, box_rec = _vort_box(
+        [(f'tau{k}', np.where(valid, np.nan_to_num(r_raw[k]), 0.0))
+         for k in range(len(r_raw))], valid, coord)
+    ys, xs = np.where(valid)
+    win = [max(win[0], float(coord[xs.min()])),
+           min(win[1], float(coord[xs.max()])),
+           max(win[2], float(coord[ys.min()])),
+           min(win[3], float(coord[ys.max()]))]
+    box_rec['clamped_to_scored_bbox'] = win
+    return win, box_rec
+
+
+def fig_snapshots_mean_thr(sigerr, stage0, figs):
+    """THRESHOLDED snapM variants (Sanaa order 2026-08-18i), NEW files
+    regiongp_snapM_<short>_tau<N>_thr.png: the 1x3 [r | r_hat_SVGP |
+    sigma_SVGP] set with r drawn ONLY where |r| > 0.005 (standardized);
+    below-threshold scored pixels are set to EXACT 0 on the two bwr
+    panels (the 257-LUT centre renders exact white) and overpainted
+    WHITE (nearest, no bleed) on the viridis sigma panel, which has no
+    white of its own -- one mask, |r| > THR, applied to ALL three panels.
+    DISPLAY mask only (L001): the scored population underneath is
+    unchanged -- scales, gates and stats are computed on the full valid
+    population exactly as in fig_snapshots_mean.  Shared per-fit scales
+    identical to the snapM originals (pooled p99.5 r, SNAPM_SIGMA_RANGE
+    sigma).  Surviving-pixel fraction per member/frame recorded in the
+    sidecar and printed."""
+    written, survived = [], {}
+    for fit, mem_data in _collect_snap(
+            sigerr, stage0,
+            ('snap_r', 'snap_mean_gp', 'snap_sigma_gp'), True):
+        r_all, g_all = [], []
+        for *_x, mp, valid, _sdf, _chi in mem_data:
+            for k in range(len(np.asarray(mp['snap_times_actual']))):
+                r_all.append(np.asarray(mp['snap_r'][k], float)[valid])
+                g_all.append(np.asarray(mp['snap_sigma_gp'][k],
+                                        float)[valid])
+        rmax = float(np.nanpercentile(np.abs(np.concatenate(r_all)), 99.5))
+        g_cat = np.concatenate(g_all)
+        gmin = float(np.nanpercentile(g_cat, 0.5))
+        gmax = float(np.nanpercentile(g_cat, 99.5))
+        glo, ghi = SNAPM_SIGMA_RANGE[fit]
+        if (abs(gmin - glo) > 0.02 * glo) or (abs(gmax - ghi)
+                                              > 0.02 * ghi):
+            raise SystemExit(
+                f'snapM_thr {fit}: recomputed sigma_GP range '
+                f'[{gmin:.4g}, {gmax:.4g}] drifted from the ordered '
+                f'acbc0bc range [{glo}, {ghi}] -- L003 STOP')
+        for (short, tag, member, lab, T0, TS, se, mp, valid, sdf,
+             chi) in mem_data:
+            t_tgt = np.asarray(mp['snap_times_target'], float)
+            t_act = np.asarray(mp['snap_times_actual'], float)
+            tau_act = (t_act - T0) / TS
+            tau_tgt = (t_tgt - T0) / TS
+            N = valid.shape[0]
+            coord = (np.arange(N) + 0.5) * (L_DOMAIN / N)
+            win, box_rec = _snap_crop(mp, valid, coord)
+            cc = se['header']['consistency_check']
+
+            def _tlab(k):
+                return ('%d' % round(tau_act[k])) \
+                    if abs(tau_act[k] - round(tau_act[k])) <= 0.05 \
+                    else ('%.1f' % tau_act[k])
+
+            for k in range(len(t_act)):
+                r_k = np.asarray(mp['snap_r'][k], float)
+                m_k = np.asarray(mp['snap_mean_gp'][k], float)
+                g_k = np.asarray(mp['snap_sigma_gp'][k], float)
+                keep = np.abs(np.nan_to_num(r_k)) > THR_DISPLAY
+                frac = float((keep & valid).sum() / valid.sum())
+                survived[f'{member} tau={_tlab(k)}'] = frac
+                below = valid & ~keep
+                r_disp = np.where(keep, r_k, 0.0)
+                m_disp = np.where(keep, m_k, 0.0)
+                ar = (win[3] - win[2]) / (win[1] - win[0])
+                pw = 3.35
+                fig, axs = plt.subplots(
+                    1, 3, figsize=(3 * pw + 1.40, pw * ar + 0.95),
+                    sharex=True, sharey=True, layout='constrained')
+                fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
+                                            wspace=0.02, hspace=0.03)
+                extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
+                for ax, fld, pname, cm, lo2, hi2, white in (
+                        (axs[0], r_disp, r'$r$', S.CMAP_FIELD,
+                         -rmax, rmax, False),
+                        (axs[1], m_disp, r'$\widehat{r}_{\rm SVGP}$',
+                         S.CMAP_FIELD, -rmax, rmax, False),
+                        (axs[2], g_k, r'$\sigma_{\rm SVGP}$',
+                         CMAP_SIGMA, glo, ghi, True)):
+                    _draw_panel(
+                        fig, ax, fld, valid, coord, chi, extent, win,
+                        '%s        $t/T_{\\mathrm{shed}} = %s$'
+                        % (pname, _tlab(k)), cm, lo2, hi2)
+                    if white:
+                        _white_overlay(ax, below, extent)
+                fig.supxlabel(r'$x$', fontsize=12.0)
+                fig.supylabel(r'$y$', fontsize=12.0)
+                name = 'regiongp_snapM_%s_tau%d_thr.png' % (
+                    short, int(round(tau_act[k])))
+                outp = os.path.join(figs, name)
+                fig.savefig(outp, dpi=DPI, facecolor='white')
+                plt.close(fig)
+                _sidecar(outp, {
+                    'figure': name,
+                    'spec': 'THRESHOLDED variant of the snapM 1x3 set '
+                            '(Sanaa 2026-08-18i): r drawn only where '
+                            '|r| > %.3g (standardized); r_hat_SVGP and '
+                            'sigma_SVGP masked to the SAME pixel set'
+                            % THR_DISPLAY,
+                    'display_population': L001_DISPLAY_NOTE,
+                    'threshold_mechanism': {
+                        'bwr_panels': 'below-threshold scored px set to '
+                                      'EXACT 0 in the data (the 257-LUT '
+                                      'centre renders exact white; '
+                                      'gaussian interpolation gives a '
+                                      'soft half-cell zone edge, the '
+                                      'template\'s own resampler)',
+                        'sigma_panel': 'below-threshold scored px '
+                                       'overpainted WHITE with '
+                                       'interpolation=nearest (viridis '
+                                       'has no white; same no-bleed '
+                                       'layer mechanism as the grey '
+                                       'unscored overlay, judgment '
+                                       'call)'},
+                    'surviving_pixel_fraction': frac,
+                    'fit': fit, 'label': lab,
+                    'panel_quantities': {
+                        'r': 'TRUE residual y/sigma_loc - pred_std '
+                             '(snap_r), display-thresholded',
+                        'r_hat_SVGP': 'SVGP posterior mean mu '
+                                      '(snap_mean_gp), same mask',
+                        'sigma_SVGP': 'EPISTEMIC std sqrt(v_GP) '
+                                      '(snap_sigma_gp), same mask'},
+                    'r_scale': '0-centred CMAP_FIELD (bwr 257), +/- '
+                               'pooled p99.5 |r| over the four frames '
+                               'of the %s = %.4g -- IDENTICAL to the '
+                               'unthresholded snapM originals (computed '
+                               'on the FULL valid population, not the '
+                               'display-masked one)' % (fit, rmax),
+                    'sigma_scale': 'CMAP_SIGMA (viridis), FIXED acbc0bc '
+                                   'tight per-fit range [%.3f, %.3f]; '
+                                   'recomputed pooled p0.5/p99.5 = '
+                                   '[%.4g, %.4g] gated within 2%% '
+                                   '(L003)' % (glo, ghi, gmin, gmax),
+                    'sigma_disc_structure': DISC_NOTE,
+                    'obstacle_treatment': OBSTACLE_META,
+                    'member': member, 'ckpt': se['header']['ckpt'],
+                    'time_convention': f'(t - t_start)/T_shed, '
+                                       f't_start={T0}, T_shed={TS} '
+                                       f'(fr_core MEMBERS registry, '
+                                       f'L004)',
+                    'tau_target': float(tau_tgt[k]),
+                    't_target': float(t_tgt[k]),
+                    't_actual_stored_frame': float(t_act[k]),
+                    'tau_actual': float(tau_act[k]),
+                    'frame_index': int(np.asarray(mp['snap_frames'])[k]),
+                    'population': se['header']['population'],
+                    'units': se['header']['residual_units'],
+                    'noise_table_consistency': cc,
+                    'crop': box_rec,
+                    'domain_L': float(L_DOMAIN), 'grid_N': int(N)})
+                written.append(name)
+                print(f'[intuitive] wrote {name} (surviving px '
+                      f'{100 * frac:.1f}%)')
+    return written, survived
+
+
+def fig_snapshots_y(sigerr, stage0, figs):
+    """A-PRIORI CNN AND TARGET FIELDS (Sanaa order 2026-08-18i):
+    regiongp_snapY_<short>_tau<N>.png, 1x2 [y_hat_CNN | y/sigma_loc]
+    from snap_pred_std / snap_ystd.  These ARE the a-priori quantities:
+    the CNN evaluated on the stored fDNS-filtered input frames, no
+    rollout anywhere in the loop.  Paper template + 2026-08-18h
+    grey/body treatment via _draw_panel; bwr 0-centred; ONE shared
+    scale across BOTH panels of a figure = +/- pooled p99.5 of
+    |pred| U |target| over the frame's valid px.  Crop = the same
+    per-member r^2 _vort_box window as every other snapshot set (one
+    window per member across all sets, judgment call).
+
+    Wiring gate (probe-internal, L003): snap_ystd - snap_pred_std must
+    equal snap_r to float32 rounding on every frame.
+
+    Stripe metrics for the report: HP field = fld - gaussian_filter(fld,
+    2 px); HP-rms over the quiet zone (valid & |r| <= 0.005) ERODED 4 px
+    divided by the figure's shared scale = the visibility fraction of
+    the far-field ripple at wake scale (raw-quiet number kept as the
+    wake-contamination control -- see inline comment)."""
+    from scipy import ndimage
+    written, stripe_rows = [], []
+    for fit, mem_data in _collect_snap(
+            sigerr, stage0,
+            ('snap_r', 'snap_pred_std', 'snap_ystd'), False):
+        for (short, tag, member, lab, T0, TS, se, mp, valid, sdf,
+             chi) in mem_data:
+            t_tgt = np.asarray(mp['snap_times_target'], float)
+            t_act = np.asarray(mp['snap_times_actual'], float)
+            tau_act = (t_act - T0) / TS
+            tau_tgt = (t_tgt - T0) / TS
+            N = valid.shape[0]
+            coord = (np.arange(N) + 0.5) * (L_DOMAIN / N)
+            win, box_rec = _snap_crop(mp, valid, coord)
+            cc = se['header']['consistency_check']
+
+            def _tlab(k):
+                return ('%d' % round(tau_act[k])) \
+                    if abs(tau_act[k] - round(tau_act[k])) <= 0.05 \
+                    else ('%.1f' % tau_act[k])
+
+            for k in range(len(t_act)):
+                p_k = np.asarray(mp['snap_pred_std'][k], float)
+                y_k = np.asarray(mp['snap_ystd'][k], float)
+                r_k = np.asarray(mp['snap_r'][k], float)
+                # L003 wiring gate: y - pred == r to float32 rounding
+                dev = float(np.nanmax(np.abs(
+                    (y_k - p_k - r_k)[valid])))
+                if dev > 1.0e-4:
+                    raise SystemExit(
+                        f'{member} frame {k}: snap_ystd - snap_pred_std '
+                        f'!= snap_r (max abs dev {dev:.3e} > 1e-4 '
+                        f'float32 budget) -- L003 STOP')
+                vmax = float(np.nanpercentile(np.abs(np.concatenate(
+                    [p_k[valid], y_k[valid]])), 99.5))
+                # stripe metrics: HP-rms vs vmax.  The raw quiet zone
+                # (valid & |r| <= THR) is CONTAMINATED by wake-
+                # interleaved pixels (locally cancelling r inside the
+                # wake) whose sharp gradients dominate the HP-rms of
+                # BOTH fields equally -- measured on FPC-const tau=3:
+                # raw-quiet 1.4%/1.4% of scale vs eroded-quiet
+                # 0.002%/0.036% (ycnn/ytarget, 18x apart).  The metric
+                # zone is therefore the quiet zone ERODED by 4 px
+                # (wake-adjacent ring removed); the raw-quiet number is
+                # recorded alongside as the contamination control
+                # (L003 -- the equal raw numbers contradicted the
+                # visual and were diagnosed, not reported).
+                quiet = valid & (np.abs(np.nan_to_num(r_k))
+                                 <= THR_DISPLAY)
+                quiet_er = ndimage.binary_erosion(quiet, iterations=4)
+                met = {}
+                for pnm, fld in (('ycnn', p_k), ('ytarget', y_k)):
+                    hp = fld - ndimage.gaussian_filter(
+                        _nn_fill(np.where(valid, np.nan_to_num(fld),
+                                          0.0), valid), 2.0)
+                    a_er = np.abs(hp[quiet_er])
+                    met[pnm] = {
+                        'hp_rms_quiet_raw_over_scale': float(np.sqrt(
+                            np.mean(hp[quiet] ** 2)) / vmax)
+                            if quiet.any() else None,
+                        'hp_rms_quiet_eroded_over_scale': float(
+                            np.sqrt(np.mean(a_er ** 2)) / vmax)
+                            if quiet_er.any() else None,
+                        'hp_p99_quiet_eroded_over_scale': float(
+                            np.percentile(a_er, 99) / vmax)
+                            if quiet_er.any() else None,
+                        'hp_rms_valid_over_scale': float(np.sqrt(
+                            np.mean(hp[valid] ** 2)) / vmax)}
+                ar = (win[3] - win[2]) / (win[1] - win[0])
+                pw = 3.35
+                fig, axs = plt.subplots(
+                    1, 2, figsize=(2 * pw + 0.95, pw * ar + 0.95),
+                    sharex=True, sharey=True, layout='constrained')
+                fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
+                                            wspace=0.02, hspace=0.03)
+                extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
+                for ax, fld, pname in (
+                        (axs[0], p_k, r'$\widehat{y}_{\rm CNN}$'),
+                        (axs[1], y_k, r'$y/\sigma_{\rm loc}$')):
+                    _draw_panel(
+                        fig, ax, fld, valid, coord, chi, extent, win,
+                        '%s        $t/T_{\\mathrm{shed}} = %s$'
+                        % (pname, _tlab(k)), S.CMAP_FIELD, -vmax, vmax)
+                fig.supxlabel(r'$x$', fontsize=12.0)
+                fig.supylabel(r'$y$', fontsize=12.0)
+                name = 'regiongp_snapY_%s_tau%d.png' % (
+                    short, int(round(tau_act[k])))
+                outp = os.path.join(figs, name)
+                fig.savefig(outp, dpi=DPI, facecolor='white')
+                plt.close(fig)
+                _sidecar(outp, {
+                    'figure': name,
+                    'spec': 'a-priori CNN prediction and standardized '
+                            'target, 1x2 [y_hat_CNN | y/sigma_loc] '
+                            '(Sanaa 2026-08-18i)',
+                    'a_priori_statement': 'snap_pred_std and snap_ystd '
+                                          'ARE the a-priori quantities: '
+                                          'the CNN evaluated on the '
+                                          'stored fDNS-filtered input '
+                                          'frames -- no rollout '
+                                          'anywhere in the loop',
+                    'panel_quantities': {
+                        'y_hat_CNN': 'snap_pred_std = the CNN head '
+                                     'output, standardized units',
+                        'y_over_sigma_loc': 'snap_ystd = y/sigma_loc = '
+                                            'r + pred_std, the '
+                                            'standardized training '
+                                            'target'},
+                    'identity_gate_L003': {
+                        'check': 'max |snap_ystd - snap_pred_std - '
+                                 'snap_r| on valid px',
+                        'max_abs_dev': dev,
+                        'budget': '1e-4 (float32 on-disk rounding)',
+                        'caveat_L008': 'all three arrays come from ONE '
+                                       'probe pass -- certifies '
+                                       'storage/wiring, not an '
+                                       'independent recomputation'},
+                    'shared_scale': '0-centred CMAP_FIELD (bwr 257), '
+                                    'ONE scale across both panels = '
+                                    '+/- pooled p99.5 of |pred| U '
+                                    '|target| over this frame\'s valid '
+                                    'px = %.4g' % vmax,
+                    'stripe_metrics': {
+                        'definition': 'HP field = fld - gaussian_filter'
+                                      '(nn-filled fld, sigma=2 px); '
+                                      'metric zone = quiet zone (valid '
+                                      '& |r| <= %.3g, the px the _thr '
+                                      'set blanks) ERODED 4 px -- the '
+                                      'raw quiet zone is contaminated '
+                                      'by wake-interleaved px whose '
+                                      'gradients dominate both fields '
+                                      'equally (recorded as the '
+                                      '_raw_ control); visibility '
+                                      'floor = 1 LUT step of the '
+                                      '257-level bwr half-range = '
+                                      '1/128 = 0.78%% of scale'
+                                      % THR_DISPLAY,
+                        'quiet_zone_px_fraction': float(
+                            quiet.sum() / valid.sum()),
+                        'quiet_eroded_px_fraction': float(
+                            quiet_er.sum() / valid.sum()),
+                        **met},
+                    'crop_note': 'same per-member r^2 _vort_box window '
+                                 'as the snap/snapE/snapM sets (one '
+                                 'window per member across all '
+                                 'snapshot sets, judgment call)',
+                    'obstacle_treatment': OBSTACLE_META,
+                    'fit': fit, 'label': lab,
+                    'member': member, 'ckpt': se['header']['ckpt'],
+                    'time_convention': f'(t - t_start)/T_shed, '
+                                       f't_start={T0}, T_shed={TS} '
+                                       f'(fr_core MEMBERS registry, '
+                                       f'L004)',
+                    'tau_target': float(tau_tgt[k]),
+                    't_target': float(t_tgt[k]),
+                    't_actual_stored_frame': float(t_act[k]),
+                    'tau_actual': float(tau_act[k]),
+                    'frame_index': int(np.asarray(mp['snap_frames'])[k]),
+                    'population': se['header']['population'],
+                    'units': se['header']['residual_units'],
+                    'noise_table_consistency': cc,
+                    'crop': box_rec,
+                    'domain_L': float(L_DOMAIN), 'grid_N': int(N)})
+                written.append(name)
+                stripe_rows.append(
+                    (member, _tlab(k), vmax, met['ycnn'],
+                     met['ytarget']))
+                print(f'[intuitive] wrote {name} (scale {vmax:.3g}, '
+                      f'HP-eroded-quiet/scale ycnn '
+                      f'{met["ycnn"]["hp_rms_quiet_eroded_over_scale"]}'
+                      f' ytarget '
+                      f'{met["ytarget"]["hp_rms_quiet_eroded_over_scale"]})')
+    return written, stripe_rows
+
+
 def fig_sigma_decomp(sigerr, figs):
     """ONE-OFF decomposition figure (coordinator order 2026-08-18):
     regiongp_sigma_decomp.png, island FPC-const tau=3, 1x3
@@ -1457,8 +1904,10 @@ def fig_binned(sigerr, out):
 
 
 def main():
-    argv = [a for a in sys.argv[1:] if a != '--alt-only']
+    argv = [a for a in sys.argv[1:]
+            if a not in ('--alt-only', '--thr-y-only')]
     alt_only = '--alt-only' in sys.argv
+    thr_y_only = '--thr-y-only' in sys.argv
     s0_root = argv[0]
     se_root = argv[1] if len(argv) > 1 else s0_root
     figs = argv[2] if len(argv) > 2 else os.path.join(HERE, 'out')
@@ -1479,6 +1928,12 @@ def main():
             se = _load_sigerr(se_root, tag)
             if se is not None:
                 sigerr[tag] = se
+    if thr_y_only:
+        # 2026-08-18i orders only: thresholded snapM variants + a-priori
+        # CNN/target pairs (everything upstream already on disk)
+        fig_snapshots_mean_thr(sigerr, stage0, figs)
+        fig_snapshots_y(sigerr, stage0, figs)
+        return
     if not alt_only:
         if stage0:
             fig_alarm(stage0, os.path.join(figs, 'regiongp_alarm.png'))
@@ -1500,6 +1955,9 @@ def main():
     # 2026-08-18h ordered sets: posterior-mean 1x3 + sigma decomposition
     fig_snapshots_mean(sigerr, stage0, figs)
     fig_sigma_decomp(sigerr, figs)
+    # 2026-08-18i ordered sets: thresholded snapM + a-priori CNN/target
+    fig_snapshots_mean_thr(sigerr, stage0, figs)
+    fig_snapshots_y(sigerr, stage0, figs)
 
 
 if __name__ == '__main__':

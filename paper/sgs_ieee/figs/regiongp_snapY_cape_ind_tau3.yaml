@@ -1,0 +1,99 @@
+figure: regiongp_snapY_cape_ind_tau3.png
+spec: a-priori CNN prediction and standardized target, 1x2 [y_hat_CNN | y/sigma_loc]
+  (Sanaa 2026-08-18i)
+a_priori_statement: 'snap_pred_std and snap_ystd ARE the a-priori quantities: the
+  CNN evaluated on the stored fDNS-filtered input frames -- no rollout anywhere in
+  the loop'
+panel_quantities:
+  y_hat_CNN: snap_pred_std = the CNN head output, standardized units
+  y_over_sigma_loc: snap_ystd = y/sigma_loc = r + pred_std, the standardized training
+    target
+identity_gate_L003:
+  check: max |snap_ystd - snap_pred_std - snap_r| on valid px
+  max_abs_dev: 2.384185791015625e-07
+  budget: 1e-4 (float32 on-disk rounding)
+  caveat_L008: all three arrays come from ONE probe pass -- certifies storage/wiring,
+    not an independent recomputation
+shared_scale: 0-centred CMAP_FIELD (bwr 257), ONE scale across both panels = +/- pooled
+  p99.5 of |pred| U |target| over this frame's valid px = 4.114
+stripe_metrics:
+  definition: HP field = fld - gaussian_filter(nn-filled fld, sigma=2 px); metric
+    zone = quiet zone (valid & |r| <= 0.005, the px the _thr set blanks) ERODED 4
+    px -- the raw quiet zone is contaminated by wake-interleaved px whose gradients
+    dominate both fields equally (recorded as the _raw_ control); visibility floor
+    = 1 LUT step of the 257-level bwr half-range = 1/128 = 0.78% of scale
+  quiet_zone_px_fraction: 0.21783718972422766
+  quiet_eroded_px_fraction: 0.0194137605551162
+  ycnn:
+    hp_rms_quiet_raw_over_scale: 0.014141646155750457
+    hp_rms_quiet_eroded_over_scale: 2.0562999874802096e-05
+    hp_p99_quiet_eroded_over_scale: 5.7130030374153134e-05
+    hp_rms_valid_over_scale: 0.11739610236313253
+  ytarget:
+    hp_rms_quiet_raw_over_scale: 0.014476099780706794
+    hp_rms_quiet_eroded_over_scale: 9.401350542075438e-05
+    hp_p99_quiet_eroded_over_scale: 0.00036224659388855323
+    hp_rms_valid_over_scale: 0.1293889367150633
+crop_note: same per-member r^2 _vort_box window as the snap/snapE/snapM sets (one
+  window per member across all snapshot sets, judgment call)
+obstacle_treatment:
+  outline: ax.contour(member chi_obs, levels=[0.5], k, lw=1.3) -- the template's own
+    source (fr_core CHI), NOT the smoothed sdf=0 level
+  unscored: 'ALL unscored px (valid==0: masked disc, sponge band, borders) flat grey
+    0.85, overpainted with interpolation=nearest ON TOP of the gaussian-interpolated
+    field; the field below is a contrast-free nearest-scored EDT fill, so grey bleeds
+    neither in nor out (Sanaa 2026-08-18h mechanism)'
+  body: WHITE contourf inside chi=0.5 under the black outline -- body (white, outlined)
+    / no-data (grey) / r~0 or low-sigma (in-flow colors) all separable; chosen over
+    grey body because white-in-grey reads as the obstacle at a glance and matches
+    the template's blank-body look
+  chi_source: C:\Users\mouza\Downloads\qg-closure\tmp\wt-sgs\analysis\paper_plots\data\chi_obs_coarse_snapmembers.npz
+  chi_vs_probe_sdf: chi_obs>0.5 pixel-set == probe sdf<0 asserted (L008)
+fit: cape fit
+label: IND
+member: FPCape-const
+ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+time_convention: (t - t_start)/T_shed, t_start=45.0, T_shed=6.302657647272031 (fr_core
+  MEMBERS registry, L004)
+tau_target: 2.9999999999974465
+t_target: 63.9079729418
+t_actual_stored_frame: 63.9
+tau_actual: 2.9987349873240308
+frame_index: 141
+population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+  checkpoint (L001)
+units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+noise_table_consistency:
+  ckpt_val_mean_sigma_std: 0.32244919815361167
+  rebuilt_mean_sigma_std_frozen_table: 0.3258868032785364
+  ratio: 1.0106609200599939
+  verdict: OK
+  n_px_pooled: 3135920
+crop:
+  rule: union over the drawn legs of the smallest box carrying 0.99 of that leg's
+    enstrophy on m_rig, then one common margin of 0.05 x the longer side
+  per_leg:
+    tau0:
+    - 5.056000676871073
+    - 22.531109812464297
+    - 0.3436116964863836
+    - 19.193167618025143
+    tau1:
+    - 5.350524988145116
+    - 21.254837796943445
+    - 1.325359400733194
+    - 10.259263509379169
+  margin: 0.9424777960769379
+  window:
+  - 4.113522880794135
+  - 23.473587608541237
+  - 0.04908738521234052
+  - 20.13564541410208
+  fraction_of_domain_area: 0.620486274509804
+  clamped_to_scored_bbox:
+  - 4.113522880794135
+  - 22.531109812464297
+  - 0.04908738521234052
+  - 20.076740551847273
+domain_L: 25.132741228718345
+grid_N: 256

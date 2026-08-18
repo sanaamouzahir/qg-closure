@@ -1,0 +1,90 @@
+figure: regiongp_snapM_cape_ind_tau12_thr.png
+spec: 'THRESHOLDED variant of the snapM 1x3 set (Sanaa 2026-08-18i): r drawn only
+  where |r| > 0.005 (standardized); r_hat_SVGP and sigma_SVGP masked to the SAME pixel
+  set'
+display_population: display-masked to |r|>0.005; scored population unchanged underneath
+threshold_mechanism:
+  bwr_panels: below-threshold scored px set to EXACT 0 in the data (the 257-LUT centre
+    renders exact white; gaussian interpolation gives a soft half-cell zone edge,
+    the template's own resampler)
+  sigma_panel: below-threshold scored px overpainted WHITE with interpolation=nearest
+    (viridis has no white; same no-bleed layer mechanism as the grey unscored overlay,
+    judgment call)
+surviving_pixel_fraction: 0.8087706319038751
+fit: cape fit
+label: IND
+panel_quantities:
+  r: TRUE residual y/sigma_loc - pred_std (snap_r), display-thresholded
+  r_hat_SVGP: SVGP posterior mean mu (snap_mean_gp), same mask
+  sigma_SVGP: EPISTEMIC std sqrt(v_GP) (snap_sigma_gp), same mask
+r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 |r| over the four frames
+  of the cape fit = 1.626 -- IDENTICAL to the unthresholded snapM originals (computed
+  on the FULL valid population, not the display-masked one)
+sigma_scale: CMAP_SIGMA (viridis), FIXED acbc0bc tight per-fit range [0.122, 0.302];
+  recomputed pooled p0.5/p99.5 = [0.1223, 0.3017] gated within 2% (L003)
+sigma_disc_structure: 'the large disc with a sharp circular edge around the obstacle
+  in the sigma panels is MODEL STRUCTURE, not mask or rendering: the body-region coordinate
+  xi = clip(sdf, 0, sdf_clip_D*D)/(sdf_clip_D*D) saturates at sdf = sdf_clip_D*D =
+  2D, so the region-resolved kernel inputs and the frozen noise table are constant
+  outside that circle and vary inside it (measured on FPC-const tau=3: sigma_n^2 locks
+  to exactly 0.0446 for sdf/D >= 1.98, varies 0.011-0.034 inside -- the jump sits
+  between sdf/D 1.93 and 1.98)'
+obstacle_treatment:
+  outline: ax.contour(member chi_obs, levels=[0.5], k, lw=1.3) -- the template's own
+    source (fr_core CHI), NOT the smoothed sdf=0 level
+  unscored: 'ALL unscored px (valid==0: masked disc, sponge band, borders) flat grey
+    0.85, overpainted with interpolation=nearest ON TOP of the gaussian-interpolated
+    field; the field below is a contrast-free nearest-scored EDT fill, so grey bleeds
+    neither in nor out (Sanaa 2026-08-18h mechanism)'
+  body: WHITE contourf inside chi=0.5 under the black outline -- body (white, outlined)
+    / no-data (grey) / r~0 or low-sigma (in-flow colors) all separable; chosen over
+    grey body because white-in-grey reads as the obstacle at a glance and matches
+    the template's blank-body look
+  chi_source: C:\Users\mouza\Downloads\qg-closure\tmp\wt-sgs\analysis\paper_plots\data\chi_obs_coarse_snapmembers.npz
+  chi_vs_probe_sdf: chi_obs>0.5 pixel-set == probe sdf<0 asserted (L008)
+member: FPCape-const
+ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+time_convention: (t - t_start)/T_shed, t_start=45.0, T_shed=6.302657647272031 (fr_core
+  MEMBERS registry, L004)
+tau_target: 19.999999999993555
+t_target: 171.0531529454
+t_actual_stored_frame: 119.7
+tau_actual: 11.852143045137838
+frame_index: 265
+population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+  checkpoint (L001)
+units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+noise_table_consistency:
+  ckpt_val_mean_sigma_std: 0.32244919815361167
+  rebuilt_mean_sigma_std_frozen_table: 0.3258868032785364
+  ratio: 1.0106609200599939
+  verdict: OK
+  n_px_pooled: 3135920
+crop:
+  rule: union over the drawn legs of the smallest box carrying 0.99 of that leg's
+    enstrophy on m_rig, then one common margin of 0.05 x the longer side
+  per_leg:
+    tau0:
+    - 5.056000676871073
+    - 22.531109812464297
+    - 0.3436116964863836
+    - 19.193167618025143
+    tau1:
+    - 5.350524988145116
+    - 21.254837796943445
+    - 1.325359400733194
+    - 10.259263509379169
+  margin: 0.9424777960769379
+  window:
+  - 4.113522880794135
+  - 23.473587608541237
+  - 0.04908738521234052
+  - 20.13564541410208
+  fraction_of_domain_area: 0.620486274509804
+  clamped_to_scored_bbox:
+  - 4.113522880794135
+  - 22.531109812464297
+  - 0.04908738521234052
+  - 20.076740551847273
+domain_L: 25.132741228718345
+grid_N: 256
