@@ -1598,6 +1598,184 @@ def fig_snapshots_y(sigerr, stage0, figs):
     return written, stripe_rows
 
 
+def fig_island_prism_2x2(sigerr, stage0, figs):
+    """COMBINED PAPER FIGURE (Sanaa order via coordinator 2026-08-18k):
+    regiongp_island_prism_2x2.png, modeled on the case_setup figure's
+    shared-axes style.  2x2, ALL FOUR panels bwr on ONE shared colorbar
+    FIXED at [-5, 5] (raw units, cb284d0 quantities):
+      row 1  island FPC-const (IND):  [raw residual | raw sigma_SVGP]
+      row 2  prism FPSq-chirp (OOD):  same two panels
+    tau = 3 both rows.  The residual panel is TITLED $r_{SVGP}$ (Sanaa:
+    her paper's name for the true residual) with the usual time tag; the
+    sigma panel $\\sigma_{SVGP}$.  Row super-titles in the case_setup
+    manner (fig.text above each row); ONE x and ONE y label
+    (supxlabel/supylabel).  Row-2 wording matches the paper case_setup
+    figure's own name for the member -- 'Square body' (its panel title),
+    NOT 'Square prism' (the prose term) -- per the coordinator's
+    match-the-figure conditional; recorded in the sidecar.
+
+    ORDERED AS-IS: sigma (positive, raw max ~1.2-1.9) on the SIGNED bwr
+    [-5, 5] occupies only the pale lower red half -- implemented exactly
+    as ordered, appearance recorded for Sanaa's judgment.  Crops: the
+    same per-member raw-r^2 _snap_crop windows as the snapM sets, one
+    per ROW (the two rows keep their own extents -- the layout does NOT
+    force a common window; within a row the two panels share axes)."""
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
+    groups = dict(_collect_snap(
+        sigerr, stage0, ('snap_r', 'snap_sigma_gp', 'snap_sigma_loc'),
+        True))
+    if 'island fit' not in groups:
+        print('[intuitive] island_prism_2x2: island group incomplete -- '
+              'skipped')
+        return
+    mem_data = groups['island fit']          # [FPC-const, FPSq-chirp]
+    VLIM = 5.0
+    ROW_TITLES_2x2 = [
+        r'Circular island, $\mathrm{Re}_D = 3900$ (IND)',
+        r'Square body, $\mathrm{Re}_D(t) = U(t)\,D/\nu_0$ (OOD)']
+    rows = []
+    for (short, tag, member, lab, T0, TS, se, mp, valid, sdf,
+         chi) in mem_data:
+        t_act = np.asarray(mp['snap_times_actual'], float)
+        tau_act = (t_act - T0) / TS
+        k = int(np.argmin(np.abs(tau_act - 3.0)))
+        assert abs(tau_act[k] - 3.0) < 0.2, (member, tau_act)
+        sl = np.asarray(mp['snap_sigma_loc'][k], float)
+        r_raw = np.asarray(mp['snap_r'][k], float) * sl
+        g_raw = np.asarray(mp['snap_sigma_gp'][k], float) * sl
+        N = valid.shape[0]
+        coord = (np.arange(N) + 0.5) * (L_DOMAIN / N)
+        win, box_rec = _snap_crop(mp, valid, coord)
+        rows.append(dict(member=member, se=se, tau=float(tau_act[k]),
+                         t=float(t_act[k]),
+                         frame=int(np.asarray(mp['snap_frames'])[k]),
+                         r=r_raw, g=g_raw, valid=valid, chi=chi,
+                         coord=coord, win=win, box=box_rec,
+                         g_stats=[float(np.nanpercentile(g_raw[valid],
+                                                         q))
+                                  for q in (50, 99.5)]))
+    pw = 3.35
+    ars = [(rw['win'][3] - rw['win'][2]) / (rw['win'][1] - rw['win'][0])
+           for rw in rows]
+    fig = plt.figure(figsize=(2 * pw + 1.35,
+                              pw * (ars[0] + ars[1]) + 1.9))
+    gs = fig.add_gridspec(2, 3, width_ratios=[1, 1, 0.045],
+                          height_ratios=[ars[0], ars[1]],
+                          left=0.075, right=0.90, top=0.90,
+                          bottom=0.075, wspace=0.06, hspace=0.42)
+    extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
+    axes_rows = []
+    im0 = None
+    for r, rw in enumerate(rows):
+        row_axes = []
+        for j, (fld, pname) in enumerate((
+                (rw['r'], r'$r_{\rm SVGP}$'),
+                (rw['g'], r'$\sigma_{\rm SVGP}$'))):
+            ax = fig.add_subplot(gs[r, j])
+            im = ax.imshow(
+                _nn_fill(np.where(rw['valid'], np.nan_to_num(
+                    np.asarray(fld, float)), 0.0), rw['valid']),
+                origin='lower', cmap=S.CMAP_FIELD, vmin=-VLIM,
+                vmax=VLIM, interpolation='gaussian', aspect='equal',
+                extent=extent, zorder=1)
+            im0 = im0 or im
+            _grey_overlay(ax, rw['valid'], extent)
+            ax.contourf(rw['coord'], rw['coord'], rw['chi'],
+                        levels=[0.5, float(rw['chi'].max()) + 1.0],
+                        colors='white', zorder=3)
+            ax.contour(rw['coord'], rw['coord'], rw['chi'],
+                       levels=[0.5], colors='k', linewidths=1.3,
+                       zorder=4)
+            ax.set_title('%s        $t/T_{\\mathrm{shed}} = 3$'
+                         % pname, fontsize=11.5)
+            ax.set_xlim(rw['win'][0], rw['win'][1])
+            ax.set_ylim(rw['win'][2], rw['win'][3])
+            ax.grid(False)
+            if j > 0:
+                ax.set_yticklabels([])
+            row_axes.append(ax)
+        axes_rows.append(row_axes)
+    cax = fig.add_subplot(gs[:, 2])
+    fig.colorbar(ScalarMappable(norm=Normalize(-VLIM, VLIM),
+                                cmap=S.CMAP_FIELD), cax=cax)
+    fig.supxlabel(r'$x$', fontsize=12.0)
+    fig.supylabel(r'$y$', fontsize=12.0)
+    # row super-titles the case_setup way: positions read after a draw
+    fig.canvas.draw()
+    for r, row_axes in enumerate(axes_rows):
+        boxes = [ax.get_position() for ax in row_axes]
+        x_mid = 0.5 * (min(b.x0 for b in boxes)
+                       + max(b.x1 for b in boxes))
+        y_top = max(b.y1 for b in boxes)
+        fig.text(x_mid, y_top + 0.052, ROW_TITLES_2x2[r], ha='center',
+                 va='bottom', fontsize=11.0)
+    name = 'regiongp_island_prism_2x2.png'
+    outp = os.path.join(figs, name)
+    fig.savefig(outp, dpi=DPI, facecolor='white')
+    plt.close(fig)
+    _sidecar(outp, {
+        'figure': name,
+        'spec': 'combined island+prism 2x2 paper figure (Sanaa order '
+                '2026-08-18k, case_setup shared-axes style): rows = '
+                'FPC-const IND / FPSq-chirp OOD at tau=3, columns = '
+                '[raw residual titled r_SVGP | raw sigma_SVGP]; ALL '
+                'FOUR panels bwr, ONE shared colorbar FIXED [-5, 5]',
+        'raw_display_identity_L002': RAW_IDENTITY_L002,
+        'display_population': DISPLAY_POP,
+        'units': RAW_UNITS,
+        'shared_scale': 'FIXED [-5, 5] (ordered), 0-centred CMAP_FIELD '
+                        '(bwr 257), one colorbar for all four panels '
+                        '(unlabeled: the two columns carry different '
+                        'quantities, so a single quantity label would '
+                        'be wrong)',
+        'sigma_on_bwr_appearance': 'sigma is positive with raw p99.5 '
+                                   '%.3g (island) / %.3g (prism), so '
+                                   'on the signed [-5,5] bwr it '
+                                   'occupies only the pale lower red '
+                                   'half -- implemented exactly as '
+                                   'ordered, recorded for Sanaa\'s '
+                                   'judgment' % (rows[0]['g_stats'][1],
+                                                 rows[1]['g_stats'][1]),
+        'residual_title_choice': 'left panels titled r_SVGP (Sanaa: '
+                                 'the paper\'s name for the true '
+                                 'residual y - y_hat_CNN); quantity = '
+                                 'snap_r * snap_sigma_loc',
+        'row2_wording': 'the paper case_setup figure names the member '
+                        '"Square body" (its panel title), so this row '
+                        'title matches it over the prose term '
+                        '"square prism" (coordinator conditional)',
+        'rows': [{'member': rw['member'],
+                  'ckpt': rw['se']['header']['ckpt'],
+                  'tau_actual': rw['tau'],
+                  't_actual_stored_frame': rw['t'],
+                  'frame_index': rw['frame'],
+                  'crop': rw['box'],
+                  'sigma_raw_p50_p995': rw['g_stats']}
+                 for rw in rows],
+        'prism_sigma_time_independence': 'FPSq-chirp snap_mean_gp and '
+                                         'snap_sigma_gp are byte-'
+                                         'identical across the two '
+                                         'stored frames (OOD-saturated '
+                                         'kernel inputs), so the tau '
+                                         'choice does not affect its '
+                                         'sigma panel',
+        'crops_note': 'per-member raw-r^2 _snap_crop windows, one per '
+                      'ROW (rows keep their own extents; the layout '
+                      'does not force a common window -- within-row '
+                      'panels share limits, right column drops y tick '
+                      'labels)',
+        'obstacle_treatment': OBSTACLE_META,
+        'population': rows[0]['se']['header']['population'],
+        'noise_table_consistency':
+            {rw['member']: rw['se']['header']['consistency_check']
+             for rw in rows},
+        'domain_L': float(L_DOMAIN),
+        'grid_N': int(rows[0]['valid'].shape[0])})
+    print(f'[intuitive] wrote {name} (island tau {rows[0]["tau"]:.2f}, '
+          f'prism tau {rows[1]["tau"]:.2f})')
+
+
 def fig_sigma_decomp(sigerr, figs):
     """ONE-OFF decomposition figure (coordinator order 2026-08-18):
     regiongp_sigma_decomp.png, island FPC-const tau=3, 1x3
@@ -1869,6 +2047,8 @@ def main():
     fig_sigma_decomp(sigerr, figs)
     # 2026-08-18i a-priori CNN/target set (raw units per 18j)
     fig_snapshots_y(sigerr, stage0, figs)
+    # 2026-08-18k combined island+prism paper figure
+    fig_island_prism_2x2(sigerr, stage0, figs)
 
 
 if __name__ == '__main__':

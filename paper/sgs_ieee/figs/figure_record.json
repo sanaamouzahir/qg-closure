@@ -970,12 +970,7 @@
   "units_note": "standardized units (where the GP operates) -- intentionally unchanged under the 2026-08-18j raw-units ruling (snapshot canvases only)"
  },
  "regiongp_sigma_vs_error_map.png": {
-  "inputs": [
-   "analysis/paper_plots/pp_regiongp_intuitive.py",
-   "ORCD job 20697518 (stage0_sigma_err.py + snapshot dump, payload sha e8bccc18648ed885)",
-   "C:\\Users\\mouza\\AppData\\Local\\Temp\\claude\\C--Users-mouza-Downloads-qg-closure-tmp-wt-sgs\\3c6c2acc-0f50-4a52-8fe1-6b0eec7d8e6d\\scratchpad\\region_gp_artifacts\\ml_closure\\stage0_sigma_err\\fpc_reg_prism_best"
-  ],
-  "computed": "2x2 SNAPSHOT version (Sanaa 2026-08-18c, supersedes the accumulated maps AND the earlier time-mean pair for this figure): PRISM (FPSq-chirp) under the ISLAND region GP; rows = the stored frames nearest (t-t0)/T_shed = 3 and 30 on the member OWN clock (t_start=23.85, T_shed=3.712797236995479, fr_core MEMBERS = run meta mean_shed_period, L004); columns = signed standardized SVGP residual r_SVGP and total predictive sigma_SVGP at that instant. ACTUAL times: tau=3 -> frame 77, t=35.10 (tau 3.03, canvas labels 3); tau=30 DOES NOT EXIST in the stored record (ends t=119.70) -> nearest frame 265, tau 25.8, canvas labels 25.8 -- title template from aposteriori_vorticity (t/T_shed = N). Consistency check of the probe run: rebuilt pooled-ID mean sigma 0.2319 vs ckpt 0.2467 -> ratio 0.940 OK. Styling: CMAP_FIELD bwr 257-LUT, gaussian interpolation, tight valid/flow bbox crop, ONE shared scale per COLUMN across both rows (r 0-centred at pooled p99.5|r|; sigma centred on the pooled median 0.3035 +/- 0.036 -- the recorded judgment call: sigma pinned near the saturated v_GP ceiling makes both vmin=0 options uniform red). SUPERSEDED 2026-08-18e by the four regiongp_snap_*.png snapshot field figures (Sanaa: one figure per time, paper field-plot template); kept on disk until the manuscript switches includes."
+  "superseded": "REMOVED 2026-08-18k (coordinator exercising Sanaa's pending ruling): stale STANDARDIZED-units 2x2 with no producing code since 4efc3d2 (superseded by the snapshot sets, now raw per the 2026-08-18j ruling); last shipped at cb284d0, retrievable from git history"
  },
  "regiongp_sigma_vs_error_binned.png": {
   "inputs": [
@@ -1518,5 +1513,15 @@
    "shared_scale": "0-centred CMAP_FIELD (bwr 257), ONE scale across both panels = +/- pooled p99.5 of RAW |pred*sigma_loc| U |y| over this frame's valid px = 5.697"
   },
   "sidecar": "regiongp_snapY_prism_tau3.yaml"
+ },
+ "regiongp_island_prism_2x2.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_island_prism_2x2)",
+  "inputs": [
+   "s0sigE extended snap probes (ORCD jobs 20712081/20712082)",
+   "runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz"
+  ],
+  "computed": "Combined island+prism 2x2 (Sanaa 2026-08-18k, case_setup shared-axes style): rows FPC-const IND / FPSq-chirp OOD at tau=3 (actual 3.00/3.03), columns [raw residual titled r_SVGP | raw sigma_SVGP]; ALL FOUR panels bwr, ONE shared colorbar FIXED [-5,5]; row titles Circular island Re_D=3900 (IND) / Square body Re_D(t)=U(t)D/nu_0 (OOD) -- Square body matches the case_setup figure wording. Sigma (positive, raw p99.5 1.16/1.85) occupies only the pale lower red half of the signed scale, as ordered. Per-row snapM crops; prism sigma frame-independent (saturated).",
+  "sidecar": "regiongp_island_prism_2x2.yaml"
  }
 }
