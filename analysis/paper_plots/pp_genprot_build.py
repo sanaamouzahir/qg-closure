@@ -77,9 +77,9 @@ C_ORANGE = (176 / 255., 84 / 255., 33 / 255.)      # OOD orange
 C_GTYPE = (136 / 255., 136 / 255., 136 / 255.)
 
 LW_BOX, LW_CELL, LW_ARROW = 3.2, 1.2, 1.4
-FS_ROW, FS_COL = 13.0, 13.0
-FS_CELL, FS_SUB, FS_HDR, FS_LEG, FS_TRAIN = 14.0, 12.5, 12.0, 11.5, 30.0
-PAD = 34.0
+FS_ROW, FS_COL = 17.0, 17.0
+FS_CELL, FS_SUB, FS_HDR, FS_LEG, FS_TRAIN = 18.0, 16.0, 15.5, 15.0, 40.0
+PAD = 26.0
 
 import arm_palette as _AP                                        # noqa: E402
 
@@ -111,11 +111,11 @@ RC = {'text.hinting': 'none', 'font.family': 'serif',
 RC.update(_AP.BOLD_RC)
 
 ROWS = ['Flow past\ncircular island', 'Flow past\ncoastal cape',
-        'Flow past\nsubmarine', 'Flow past\nunseen bluff bodies']
+        'Flow past\nsubmarine', 'Flow past\nunseen\nbluff bodies']
 COLS = [r'$U^{(1)}(t)\ \ldots\ U^{(5)}(t)$', r'$Re>Re_{\max}$',
         'new modulation $U(t)$']
 SIDE = ['in-dist geometries', 'OOD\ngeometry']
-SIDE_GAP, SIDE_LAB = 78.0, 52.0     # grid -> axis, axis -> rotated label
+SIDE_GAP, SIDE_LAB = 64.0, 88.0     # grid -> axis, axis -> rotated label
 SUB = ('3 geometries $\\boldsymbol{\\times}$ 5 modulated '
        '$\\boldsymbol{U(t)}$ families,\n'
        '$\\boldsymbol{Re\\in[Re_{\\min},Re_{\\max}]}$')
@@ -128,7 +128,7 @@ BOXES = {
     (3, 2): ('square prism,\nchirped $\\boldsymbol{U(t)}$', C_GFILL,
              C_GRULE, C_GTYPE),
 }
-RH = [128.0, 128.0, 128.0, 178.0]
+RH = [160.0, 160.0, 160.0, 215.0]
 
 
 def _w(txt, fs, **kw):
@@ -151,8 +151,9 @@ def build():
                   _w(COLS[1], FS_COL)) + 2 * PAD,
               max(_w('square prism,', FS_CELL, fontweight='bold'),
                   _w(COLS[2], FS_COL)) + 2 * PAD]
-        left, top = max(_w(s.split('\n')[1], FS_ROW) for s in ROWS) + 90.0, \
-            250.0
+        left, top = max(_w(ln, FS_ROW) for s in ROWS
+                        for ln in s.split('\n')) + 70.0, \
+            230.0
         xe = np.concatenate([[0.0], np.cumsum(CW)])
         ye = np.concatenate([[0.0], np.cumsum(RH)])
 
