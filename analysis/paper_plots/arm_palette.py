@@ -176,7 +176,10 @@ _DISPLAY = {
     'DNS': 'DNS',
     'LES': 'LES-NM',
     'SMAG': 'LES-SMAG',
-    'LES-CNN': 'LES-CNN',
+    # Sanaa 2026-08-18: reader-facing name of the CNN arm gains the -SVGP
+    # suffix (the closure is CNN+SVGP).  DISPLAY ONLY -- the internal token
+    # 'LES-CNN' still keys bundle stems, colour dicts and file paths.
+    'LES-CNN': 'LES-CNN-SVGP',
 }
 _SMAG_CS = None
 
