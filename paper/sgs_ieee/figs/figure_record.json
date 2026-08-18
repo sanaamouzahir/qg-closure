@@ -1064,5 +1064,208 @@
   ],
   "computed": "SNAPSHOT field pair [r_SVGP | sigma_SVGP] for FPCape-const (IND under the cape fit) at the stored frame nearest (t-t0)/T_shed = 20 on the member OWN clock (fr_core MEMBERS/GEOM registry, L004): actual frame t=119.70 (index 265), tau=11.8521, canvas label 11.9. Frozen-noise consistency check of the probe run: ratio 1.011 OK (rebuilt 0.3259 vs ckpt 0.3224). NOTE: the tau=20 request (t=171.05) exceeds the stored FPCape-const record (ends t=119.70); the probe scored the nearest stored frame and the canvas labels the TRUE tau 11.9 -- file named by the actual tau, not the request (L010 spirit). SHARED SCALES (Sanaa 2026-08-18f): ONE r scale (+/-1.626) and ONE sigma scale (0..0.4724) per FIT, pooled p99.5 over all four of that fit's snapshot frames (IND+OOD, both times), so all its figures compare directly. TEMPLATE: pp_paper_result_figs.aposteriori_vorticity cloned (pw=3.35 crop-aspect sizing, constrained pads, gaussian interpolation, title @11.5, sup x/y @12.0, colorbar fraction=0.020 pad=0.012, dpi 220, 99%-_vort_box crop on r^2 clamped to the scored bbox). OBSTACLE TREATMENT (Sanaa 2026-08-18f order) = the template mechanism found in fr_core.display + the aposteriori_vorticity contour call: outline = contour(member chi_obs, level 0.5, k, lw 1.3) from analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz (trimmed ORCD pull, source sha inside), never the smoothed sdf=0 level; chi>0.5 pixel-set asserted == probe sdf<0 (L008). Blanking is PRE-INTERPOLATION and NEVER NaN (NaN spreads through the gaussian resampler -- the halo mechanism display() documents): r panel zero-fill (zero = exact-white 257-LUT centre, the display() clone verbatim); sigma panel (magma has no neutral centre) nearest-scored-value fill (scipy EDT) + white contourf body inside chi=0.5, so the body reads exactly like the template blank with no bleed ring.",
   "sidecar": "regiongp_snap_cape_ind_tau12.yaml"
+ },
+ "regiongp_snapE_cape_ind_tau12.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707418 stage0_sigma_err_cape_ind.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_cape_gpres_reg/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1223, 0.3017] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel unchanged (+/-1.626 pooled p99.5). Rerun frozen-noise consistency ratio 1.011 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_cape_ind_tau12.yaml"
+ },
+ "regiongp_snapE_cape_ind_tau12_r5.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707418 stage0_sigma_err_cape_ind.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_cape_gpres_reg/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1223, 0.3017] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel colorbar FIXED at [-5, 5] (Sanaa follow-up order: stripes sit in the near-white band). Rerun frozen-noise consistency ratio 1.011 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_cape_ind_tau12_r5.yaml"
+ },
+ "regiongp_snapE_cape_ind_tau3.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707418 stage0_sigma_err_cape_ind.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_cape_gpres_reg/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1223, 0.3017] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel unchanged (+/-1.626 pooled p99.5). Rerun frozen-noise consistency ratio 1.011 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_cape_ind_tau3.yaml"
+ },
+ "regiongp_snapE_cape_ind_tau3_r5.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707418 stage0_sigma_err_cape_ind.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_cape_gpres_reg/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1223, 0.3017] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel colorbar FIXED at [-5, 5] (Sanaa follow-up order: stripes sit in the near-white band). Rerun frozen-noise consistency ratio 1.011 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_cape_ind_tau3_r5.yaml"
+ },
+ "regiongp_snapE_cape_tau20.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707419 stage0_sigma_err_cape_snap.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_cape_gpres_reg/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1223, 0.3017] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel unchanged (+/-1.626 pooled p99.5). Rerun frozen-noise consistency ratio 1.044 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_cape_tau20.yaml"
+ },
+ "regiongp_snapE_cape_tau20_r5.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707419 stage0_sigma_err_cape_snap.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_cape_gpres_reg/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1223, 0.3017] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel colorbar FIXED at [-5, 5] (Sanaa follow-up order: stripes sit in the near-white band). Rerun frozen-noise consistency ratio 1.044 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_cape_tau20_r5.yaml"
+ },
+ "regiongp_snapE_cape_tau3.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707419 stage0_sigma_err_cape_snap.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_cape_gpres_reg/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1223, 0.3017] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel unchanged (+/-1.626 pooled p99.5). Rerun frozen-noise consistency ratio 1.044 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_cape_tau3.yaml"
+ },
+ "regiongp_snapE_cape_tau3_r5.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707419 stage0_sigma_err_cape_snap.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_cape_gpres_reg/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1223, 0.3017] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel colorbar FIXED at [-5, 5] (Sanaa follow-up order: stripes sit in the near-white band). Rerun frozen-noise consistency ratio 1.044 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_cape_tau3_r5.yaml"
+ },
+ "regiongp_snapE_island_tau20.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707416 stage0_sigma_err_fpc_ind.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1394, 0.2652] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel unchanged (+/-1.439 pooled p99.5). Rerun frozen-noise consistency ratio 0.939 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_island_tau20.yaml"
+ },
+ "regiongp_snapE_island_tau20_r5.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707416 stage0_sigma_err_fpc_ind.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1394, 0.2652] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel colorbar FIXED at [-5, 5] (Sanaa follow-up order: stripes sit in the near-white band). Rerun frozen-noise consistency ratio 0.939 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_island_tau20_r5.yaml"
+ },
+ "regiongp_snapE_island_tau3.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707416 stage0_sigma_err_fpc_ind.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1394, 0.2652] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel unchanged (+/-1.439 pooled p99.5). Rerun frozen-noise consistency ratio 0.939 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_island_tau3.yaml"
+ },
+ "regiongp_snapE_island_tau3_r5.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707416 stage0_sigma_err_fpc_ind.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1394, 0.2652] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel colorbar FIXED at [-5, 5] (Sanaa follow-up order: stripes sit in the near-white band). Rerun frozen-noise consistency ratio 0.939 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_island_tau3_r5.yaml"
+ },
+ "regiongp_snapE_prism_tau20.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707417 stage0_sigma_err_prism.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1394, 0.2652] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel unchanged (+/-1.439 pooled p99.5). Rerun frozen-noise consistency ratio 0.940 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_prism_tau20.yaml"
+ },
+ "regiongp_snapE_prism_tau20_r5.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707417 stage0_sigma_err_prism.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1394, 0.2652] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel colorbar FIXED at [-5, 5] (Sanaa follow-up order: stripes sit in the near-white band). Rerun frozen-noise consistency ratio 0.940 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_prism_tau20_r5.yaml"
+ },
+ "regiongp_snapE_prism_tau3.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707417 stage0_sigma_err_prism.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1394, 0.2652] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel unchanged (+/-1.439 pooled p99.5). Rerun frozen-noise consistency ratio 0.940 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_prism_tau3.yaml"
+ },
+ "regiongp_snapE_prism_tau3_r5.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_snapshots_epistemic, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- the regiongp_snap_* originals stay; she chooses",
+  "inputs": [
+   "ORCD job 20707417 stage0_sigma_err_prism.sbatch (extended probe sha 5a1c68931c9868f4: per-frame snap_sigma_gp/snap_pred_std/snap_ystd/snap_sigma_loc dumps added)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt",
+   "analysis/paper_plots/data/chi_obs_coarse_snapmembers.npz",
+   "stage0_vgp <member>__frame_med arrays (epistemic cross-check envelope)"
+  ],
+  "computed": "Same snapshot pair as the original figure EXCEPT the sigma panel is the EPISTEMIC std alone, sqrt(v_GP) (latent posterior, likelihood noise EXCLUDED -- the probe reads gp(z).variance before lik, the same read stage0_vgp documents as noise-free), on the TIGHT shared per-fit range [0.1394, 0.2652] = pooled p0.5..p99.5 over the fit's four frames (NOT 0-anchored). r panel colorbar FIXED at [-5, 5] (Sanaa follow-up order: stripes sit in the near-white band). Rerun frozen-noise consistency ratio 0.940 OK (matches the precedent run exactly; snap_r bit-identical to the previous probe, max|diff|=0). Epistemic L003 cross-check: each snapshot frame median v_GP inside the member's 40-frame stage0_vgp frame-median envelope x [0.8, 1.25] (hard-fail gate in the producer). Obstacle treatment identical to the originals.",
+  "sidecar": "regiongp_snapE_prism_tau3_r5.yaml"
+ },
+ "regiongp_alarm_violin.png": {
+  "producer": "analysis/paper_plots/pp_regiongp_intuitive.py (fig_alarm_violin, --alt-only)",
+  "status": "ALTERNATE pending Sanaa pick -- regiongp_alarm.png (the ratio bar chart) stays; she chooses",
+  "inputs": [
+   "stage0_vgp 40-frame probes fpc_reg_best / cape_reg_best / fpc_reg_prism_best (<member>__frame_med arrays)",
+   "piff_fpc_gpres_reg_holdTelSA/best.pt (outputscale 0.0702)",
+   "piff_cape_gpres_reg/best.pt (outputscale 0.0909)"
+  ],
+  "computed": "Detection rebuild without the ratio: per-window median EPISTEMIC sigma^2_SVGP in RAW nondim units, two panels (island fit | cape fit) so raw units never cross fits; one jittered marker per window (23-40 windows/member), short tick = member median, dashed line = the fit's kernel outputscale (RBF prior ceiling). IND grey, OOD colored. Prism pinned AT the 0.0702 ceiling in every window; alt-aspect cape near its 0.0909 ceiling. FPC-telS-A sits inside the IND range -- honest: telegraph is a training inlet family, held out in time only. No violin/box outlines (too few windows for a KDE; box duplicated the tick). Same-ckpt cross-probe pooled-median guard passed (fpc_reg_best vs fpc_reg_prism_best). U^(5)=sine(P/2) index judgment call recorded in the sidecar.",
+  "sidecar": "regiongp_alarm_violin.yaml"
  }
 }

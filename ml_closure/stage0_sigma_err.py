@@ -32,6 +32,19 @@ Outputs per checkpoint (--out):
                             --map-members: SIGNED mean-over-frames r,
                             mean r^2 (-> RMS), mean sigma_tot, mean
                             v_GP, valid mask, sdf
+
+SNAPSHOT EXTENSION (Sanaa orders 2026-08-18g). With --snap-times the
+per-frame dump now also carries, for each snapshot frame:
+  snap_sigma_gp     sqrt(v_GP) -- the EPISTEMIC std alone (latent
+                    posterior, no noise term), for the epistemic sigma
+                    map figures; the stage0_vgp arrays are the same
+                    quantity, so the two probes cross-check (L003).
+  snap_pred_std     the CNN head output in standardized units.
+  snap_ystd         the standardized target y/sigma_loc = r + pred_std.
+  snap_sigma_loc    the sigma_loc plane from the trainer's OWN
+                    cnn.sigma_loc(x, reg, sigc) read (L004) -- lets the
+                    stripe diagnosis rebuild the RAW-units residual
+                    r * sigma_loc without a second code path.
 Run FROM ml_closure/ (flat sibling imports), same contract as stage0.
 """
 
@@ -175,9 +188,12 @@ def main():
         ps, pr = [], []
         z2_sum, npx_tot = 0.0, 0
         sig_sum = 0.0
-        def frame_fields(fi):
+        def frame_fields(fi, extras=False):
             """One frame through the trainer's own read: masked-flat r,
-            v_GP, frozen-table sigma_n^2 and sigma_tot (+ the 2D mask)."""
+            v_GP, frozen-table sigma_n^2 and sigma_tot (+ the 2D mask).
+            extras=True (snapshot dump) additionally returns masked-flat
+            pred_std and the sigma_loc plane from the trainer's OWN
+            cnn.sigma_loc(x, reg, sigc) call (L004)."""
             x, y, m, zeta, zeta_dot, _, lap_pl, psi_pl, reg_pl, sigc_pl = \
                 r.full_frame(fi)
             b = {'x': x[None], 'y': y[None], 'mask': m[None],
@@ -188,8 +204,8 @@ def main():
                 if pl is not None:
                     b[key] = pl[None]
             with torch.no_grad():
-                z, res, _ = gp_inputs_and_residual(cnn, b, args.device,
-                                                   prov, rep)
+                z, res, pred = gp_inputs_and_residual(cnn, b, args.device,
+                                                      prov, rep)
                 v = torch.empty(z.shape[0], device=args.device)
                 for i0 in range(0, z.shape[0], args.gp_chunk):
                     v[i0:i0 + args.gp_chunk] = \
@@ -204,7 +220,26 @@ def main():
             if not (np.isfinite(v64).all() and np.isfinite(r64).all()
                     and np.isfinite(sn264).all()):            # L016/L018
                 raise SystemExit(f'{r.name} frame {fi}: non-finite output')
-            return m, r64, v64, sn264, np.sqrt(v64 + sn264)
+            base = (m, r64, v64, sn264, np.sqrt(v64 + sn264))
+            if not extras:
+                return base
+            # trainer's own sigma_loc read, mirrored argument logic from
+            # gp_inputs_and_residual (rg/sc presence conditions) -- L004
+            with torch.no_grad():
+                xg = b['x'].to(args.device)
+                rg = (b['reg'].to(args.device)
+                      if (getattr(cnn, 'use_region_input', False)
+                          or getattr(cnn, 'use_region_sigma', False))
+                      and 'reg' in b else None)
+                sc = (b['sigc'].to(args.device)
+                      if getattr(cnn, 'use_region_sigma', False)
+                      and 'sigc' in b else None)
+                sloc = cnn.sigma_loc(xg, rg, sc)
+            p64 = pred.detach().cpu().numpy().astype(np.float64)
+            sl64 = sloc[0].detach().cpu().numpy().astype(np.float64)
+            if not (np.isfinite(p64).all() and np.isfinite(sl64).all()):
+                raise SystemExit(f'{r.name} frame {fi}: non-finite extras')
+            return base + (p64, sl64)
 
         for fi in fidx:
             m, r64, v64, sn264, sig = frame_fields(fi)
@@ -267,20 +302,32 @@ def main():
                 [float(r.times[fi]) for fi in fis])
             snap['snap_frames'] = np.asarray(fis, np.int64)
             rr2d, ss2d = [], []
+            gg2d, pp2d, yy2d, ll2d = [], [], [], []
             for fi in fis:
-                m_s, r64_s, _, _, sig_s = frame_fields(fi)
+                m_s, r64_s, v64_s, _, sig_s, p64_s, sl2d_s = \
+                    frame_fields(fi, extras=True)
                 m2 = m_s.numpy().astype(bool)
-                a = np.full(m2.shape, np.nan, np.float32)
-                a[m2] = r64_s
-                rr2d.append(a)
-                a = np.full(m2.shape, np.nan, np.float32)
-                a[m2] = sig_s
-                ss2d.append(a)
+
+                def _to2d(flat):
+                    a = np.full(m2.shape, np.nan, np.float32)
+                    a[m2] = flat
+                    return a
+
+                rr2d.append(_to2d(r64_s))
+                ss2d.append(_to2d(sig_s))
+                gg2d.append(_to2d(np.sqrt(v64_s)))     # EPISTEMIC std
+                pp2d.append(_to2d(p64_s))              # CNN pred_std
+                yy2d.append(_to2d(r64_s + p64_s))      # y/sigma_loc
+                ll2d.append(sl2d_s.astype(np.float32))  # sigma_loc plane
                 print(f'[s0sig] {r.name} snapshot: target t='
                       f'{args.snap_times[len(rr2d)-1]:.4f} -> stored '
                       f'frame {fi} t={float(r.times[fi]):.4f}', flush=True)
             snap['snap_r'] = np.stack(rr2d)
             snap['snap_sigma_tot'] = np.stack(ss2d)
+            snap['snap_sigma_gp'] = np.stack(gg2d)
+            snap['snap_pred_std'] = np.stack(pp2d)
+            snap['snap_ystd'] = np.stack(yy2d)
+            snap['snap_sigma_loc'] = np.stack(ll2d)
         if want_map:
             nf = float(len(fidx))
             np.savez_compressed(

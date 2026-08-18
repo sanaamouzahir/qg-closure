@@ -1,0 +1,168 @@
+figure: regiongp_alarm_violin.png
+status: ALTERNATE pending Sanaa pick (bar chart stays)
+spec: per-window median sigma^2_SVGP, RAW units, no normalization (Sanaa 2026-08-18g);
+  one jittered marker per window; dashed prior ceiling per panel
+quantity: per-window (= per scored frame) median of per-pixel EPISTEMIC v_GP (latent
+  posterior variance, likelihood noise excluded) -- the stage0 <member>__frame_med
+  arrays; RAW nondim GP-target units squared
+population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+  checkpoint
+panels:
+- fit: Island fit
+  members:
+  - member: FPC-const
+    stage0_tag: fpc_reg_best
+    ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+    label: IND
+    x_label: 'Island: $\mathrm{Re}_D = 3900$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.017911240458488464
+    - 0.02736398298293352
+    - 0.05645206570625305
+    kernel_outputscale: 0.07022319734096527
+  - member: FPC-sine
+    stage0_tag: fpc_reg_best
+    ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+    label: IND
+    x_label: 'Island: $\mathrm{Re}_D(t) = U^{(1)}(t)\,D/\nu_0$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.015154454857110977
+    - 0.05168057605624199
+    - 0.07031022012233734
+    kernel_outputscale: 0.07022319734096527
+  - member: FPC-ramp
+    stage0_tag: fpc_reg_best
+    ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+    label: IND
+    x_label: 'Island: $\mathrm{Re}_D(t) = U^{(2)}(t)\,D/\nu_0$'
+    n_windows: 38
+    window_medians_vgp_raw_min_med_max:
+    - 0.02746918983757496
+    - 0.03735217824578285
+    - 0.06649153679609299
+    kernel_outputscale: 0.07022319734096527
+  - member: FPC-ou
+    stage0_tag: fpc_reg_best
+    ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+    label: IND
+    x_label: 'Island: $\mathrm{Re}_D(t) = U^{(3)}(t)\,D/\nu_0$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.016135921701788902
+    - 0.02616380900144577
+    - 0.034153349697589874
+    kernel_outputscale: 0.07022319734096527
+  - member: FPC-telS-A
+    stage0_tag: fpc_reg_best
+    ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+    label: OOD
+    x_label: 'Island: $\mathrm{Re}_D(t) = U^{(4)}(t)\,D/\nu_0$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.021157439798116684
+    - 0.0440518744289875
+    - 0.06044872850179672
+    kernel_outputscale: 0.07022319734096527
+  - member: FPSq-chirp
+    stage0_tag: fpc_reg_prism_best
+    ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
+    label: OOD
+    x_label: 'Prism: $\mathrm{Re}_D(t) = U(t)\,D/\nu_0$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.07032313197851181
+    - 0.07032319903373718
+    - 0.07032319903373718
+    kernel_outputscale: 0.07022319734096527
+  prior_ceiling_outputscale: 0.07022319734096527
+- fit: Cape fit
+  members:
+  - member: FPCape-const
+    stage0_tag: cape_reg_best
+    ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+    label: IND
+    x_label: 'Cape: $\mathrm{Re}_{h_c} = 12500$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.030295178294181824
+    - 0.053983476012945175
+    - 0.077434241771698
+    kernel_outputscale: 0.0909314975142479
+  - member: FPCape-sine
+    stage0_tag: cape_reg_best
+    ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+    label: IND
+    x_label: 'Cape: $\mathrm{Re}_{h_c}(t) = U^{(1)}(t)\,h_c/\nu_0$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.057218387722969055
+    - 0.08438142761588097
+    - 0.09077998995780945
+    kernel_outputscale: 0.0909314975142479
+  - member: FPCape-sine_Phalf
+    stage0_tag: cape_reg_best
+    ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+    label: IND
+    x_label: 'Cape: $\mathrm{Re}_{h_c}(t) = U^{(5)}(t)\,h_c/\nu_0$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.033037446439266205
+    - 0.06927188858389854
+    - 0.09017571061849594
+    kernel_outputscale: 0.0909314975142479
+  - member: FPCape-ramp
+    stage0_tag: cape_reg_best
+    ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+    label: IND
+    x_label: 'Cape: $\mathrm{Re}_{h_c}(t) = U^{(2)}(t)\,h_c/\nu_0$'
+    n_windows: 27
+    window_medians_vgp_raw_min_med_max:
+    - 0.014513671398162842
+    - 0.03335487097501755
+    - 0.07071664184331894
+    kernel_outputscale: 0.0909314975142479
+  - member: FPCape-ou
+    stage0_tag: cape_reg_best
+    ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+    label: IND
+    x_label: 'Cape: $\mathrm{Re}_{h_c}(t) = U^{(3)}(t)\,h_c/\nu_0$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.020863324403762817
+    - 0.04362300783395767
+    - 0.06421662867069244
+    kernel_outputscale: 0.0909314975142479
+  - member: FPCape-tel
+    stage0_tag: cape_reg_best
+    ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+    label: IND
+    x_label: 'Cape: $\mathrm{Re}_{h_c}(t) = U^{(4)}(t)\,h_c/\nu_0$'
+    n_windows: 23
+    window_medians_vgp_raw_min_med_max:
+    - 0.023527398705482483
+    - 0.02781202644109726
+    - 0.09078089147806168
+    kernel_outputscale: 0.0909314975142479
+  - member: FPCape-const_short
+    stage0_tag: cape_reg_best
+    ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+    label: OOD
+    x_label: 'Cape (alt. aspect): $\mathrm{Re}_{h_c} = 8500$'
+    n_windows: 40
+    window_medians_vgp_raw_min_med_max:
+    - 0.06935042142868042
+    - 0.08212026581168175
+    - 0.09103147685527802
+    kernel_outputscale: 0.0909314975142479
+  prior_ceiling_outputscale: 0.0909314975142479
+no_violin_outline: '23-40 windows per member: too few for a clean KDE; box outline
+  duplicated the median tick -- markers + tick only'
+U_index_convention: 'U^(k) numbers the modulated TRAINING inlet families: U^(1)=sine(P1),
+  U^(2)=ramp, U^(3)=OU, U^(4)=telegraph, U^(5)=sine(P/2) (judgment call: the alarm
+  chart fixed 1-4; Phalf takes the remaining index)'
+same_ckpt_pooled_id_median_guard:
+  cape_reg_best: 0.05694495514035225
+  fpc_reg_best: 0.03376375883817673
+  fpc_reg_prism_best: 0.03376375883817673

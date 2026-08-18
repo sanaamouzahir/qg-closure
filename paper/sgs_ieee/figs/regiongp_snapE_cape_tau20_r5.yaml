@@ -1,0 +1,68 @@
+figure: regiongp_snapE_cape_tau20_r5.png
+status: ALTERNATE pending Sanaa pick (originals regiongp_snap_* stay)
+spec: epistemic sigma panel rebuild, Sanaa 2026-08-18g; r colorbar FIXED at [-5, 5]
+  (follow-up order)
+fit: cape fit
+label: OOD
+sigma_quantity: 'EPISTEMIC only: sqrt(v_GP), latent posterior std, likelihood noise
+  EXCLUDED (probe computes gp(z).variance before lik; same read as stage0_vgp)'
+sigma_scale: CMAP_MAG (magma), TIGHT range [pooled p0.5, pooled p99.5] over all four
+  frames of the cape fit = [0.1223, 0.3017] (NOT 0-anchored)
+r_scale: FIXED [-5, 5] (Sanaa follow-up), 0-centred CMAP_FIELD (bwr 257)
+epistemic_consistency_check_L003:
+  snapshot_median_vgp:
+  - 0.0794962545290554
+  - 0.09103142957603527
+  stage0_frame_med_envelope_x_band:
+  - 0.05548033714294434
+  - 0.11378934606909752
+  stage0_tag: cape_reg_best
+  verdict: OK (hard-failed otherwise)
+member: FPCape-const_short
+ckpt: runs_piff/piff_cape_gpres_reg/best.pt
+time_convention: (t - t_start)/T_shed, t_start=10.35, T_shed=6.3356849003810565 (fr_core
+  MEMBERS registry, L004)
+tau_target: 19.999999998797108
+t_target: 137.063698
+t_actual_stored_frame: 137.25
+tau_actual: 20.029405185912523
+frame_index: 304
+population: m_train = RunData.valid = (~strip) & (sdf>=0), conf-derived from THIS
+  checkpoint (L001)
+units: NONDIM standardized (y/sigma_loc - pred_std), the GP training target (L002)
+noise_table_consistency:
+  ckpt_val_mean_sigma_std: 0.32244919815361167
+  rebuilt_mean_sigma_std_frozen_table: 0.3365918469920791
+  ratio: 1.043860083757225
+  verdict: OK
+  n_px_pooled: 8231790
+obstacle_treatment: identical to the regiongp_snap_* set (chi outline, zero-fill r,
+  nearest-scored fill + white body on the sigma panel)
+crop:
+  rule: union over the drawn legs of the smallest box carrying 0.99 of that leg's
+    enstrophy on m_rig, then one common margin of 0.05 x the longer side
+  per_leg:
+    tau0:
+    - 4.565126824747668
+    - 20.960313485669403
+    - 0.04908738521234052
+    - 18.702293765901736
+    tau1:
+    - 4.957825906446392
+    - 22.531109812464297
+    - 0.2454369260617026
+    - 16.24792450528471
+  margin: 0.9326603190344698
+  window:
+  - 3.632466505713198
+  - 23.463770131498766
+  - 0.04908738521234052
+  - 19.634954084936204
+  fraction_of_domain_area: 0.6197462514417532
+  clamped_to_scored_bbox:
+  - 3.632466505713198
+  - 22.531109812464297
+  - 0.04908738521234052
+  - 19.634954084936204
+domain_L: 25.132741228718345
+grid_N: 256

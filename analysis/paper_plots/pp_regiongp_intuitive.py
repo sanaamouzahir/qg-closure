@@ -597,6 +597,386 @@ def fig_snapshots(sigerr, figs):
     return written
 
 
+# ------------------------------------------------------------------ #
+# ALTERNATE SET (Sanaa 2026-08-18g, pending her pick -- the originals
+# stay untouched):
+#   regiongp_snapE_<m>_tau<N>.png      sigma panel = EPISTEMIC std only
+#                                      sqrt(v_GP) (snap_sigma_gp, the
+#                                      extended probe dump), tight range
+#                                      [pooled p0.5, pooled p99.5] per
+#                                      fit; r panel unchanged.
+#   regiongp_snapE_<m>_tau<N>_r5.png   same, r colorbar FIXED at [-5,5]
+#                                      (Sanaa follow-up: low-amplitude
+#                                      stripes sit in the near-white
+#                                      band).  Folded into the snapE set
+#                                      (naming judgment call): the snapE
+#                                      sigma panel is the replacement
+#                                      candidate, so the r5 range rides
+#                                      on it; the plain snapE keeps the
+#                                      r-unchanged baseline.
+#   regiongp_alarm_violin.png          per-window median sigma^2_SVGP in
+#                                      RAW units, no normalization; one
+#                                      jittered marker per window;
+#                                      dashed prior ceiling per panel.
+
+# member -> the stage0_vgp tag whose 40-frame per-pixel pool cross-checks
+# the snapshot epistemic fields (L003: two independently produced reads
+# of the same quantity)
+SNAPE_VGP_TAG = {'FPC-const': 'fpc_reg_best',
+                 'FPSq-chirp': 'fpc_reg_prism_best',
+                 'FPCape-const': 'cape_reg_best',
+                 'FPCape-const_short': 'cape_reg_best'}
+
+# violin member rosters: (stage0 tag, member, x label, ood?).  Re strings
+# follow the alarm-bar convention (main.tex Table I notation; U^(k)
+# numbers the modulated TRAINING inlet families: U^(1)=sine(P1),
+# U^(2)=ramp, U^(3)=OU, U^(4)=telegraph, and U^(5)=sine(P/2) -- the one
+# modulated training family the alarm chart never needed; judgment call
+# recorded in the sidecar).  Constant-inlet Re values from main.tex
+# tab:dimensions: island 3900, cape 12500, altered-aspect-ratio cape 8500.
+VIOLIN_PANELS = [
+    ('Island fit', [
+        ('fpc_reg_best', 'FPC-const',
+         'Island: ' + r'$\mathrm{Re}_D = 3900$', False),
+        ('fpc_reg_best', 'FPC-sine',
+         'Island: ' + r'$\mathrm{Re}_D(t) = U^{(1)}(t)\,D/\nu_0$', False),
+        ('fpc_reg_best', 'FPC-ramp',
+         'Island: ' + r'$\mathrm{Re}_D(t) = U^{(2)}(t)\,D/\nu_0$', False),
+        ('fpc_reg_best', 'FPC-ou',
+         'Island: ' + r'$\mathrm{Re}_D(t) = U^{(3)}(t)\,D/\nu_0$', False),
+        ('fpc_reg_best', 'FPC-telS-A',
+         'Island: ' + r'$\mathrm{Re}_D(t) = U^{(4)}(t)\,D/\nu_0$', True),
+        ('fpc_reg_prism_best', 'FPSq-chirp',
+         'Prism: ' + r'$\mathrm{Re}_D(t) = U(t)\,D/\nu_0$', True),
+    ]),
+    ('Cape fit', [
+        ('cape_reg_best', 'FPCape-const',
+         'Cape: ' + r'$\mathrm{Re}_{h_c} = 12500$', False),
+        ('cape_reg_best', 'FPCape-sine',
+         'Cape: ' + r'$\mathrm{Re}_{h_c}(t) = U^{(1)}(t)\,h_c/\nu_0$',
+         False),
+        ('cape_reg_best', 'FPCape-sine_Phalf',
+         'Cape: ' + r'$\mathrm{Re}_{h_c}(t) = U^{(5)}(t)\,h_c/\nu_0$',
+         False),
+        ('cape_reg_best', 'FPCape-ramp',
+         'Cape: ' + r'$\mathrm{Re}_{h_c}(t) = U^{(2)}(t)\,h_c/\nu_0$',
+         False),
+        ('cape_reg_best', 'FPCape-ou',
+         'Cape: ' + r'$\mathrm{Re}_{h_c}(t) = U^{(3)}(t)\,h_c/\nu_0$',
+         False),
+        ('cape_reg_best', 'FPCape-tel',
+         'Cape: ' + r'$\mathrm{Re}_{h_c}(t) = U^{(4)}(t)\,h_c/\nu_0$',
+         False),
+        ('cape_reg_best', 'FPCape-const_short',
+         'Cape (alt. aspect): ' + r'$\mathrm{Re}_{h_c} = 8500$', True),
+    ]),
+]
+
+
+def fig_alarm_violin(stage0, out):
+    """Detection plot rebuild (Sanaa 2026-08-18g): RAW per-window median
+    epistemic sigma^2_SVGP, no ratio/normalization.  Two panels (island
+    fit | cape fit) -- raw units never cross fits, so nothing here needs
+    the bar chart's per-fit normalization.  One jittered marker per
+    window (the stage0 <member>__frame_med arrays: median over the
+    frame's valid pixels of the latent posterior variance, likelihood
+    noise excluded); short horizontal tick = the member's median-of-
+    windows; dashed line = the fit's kernel outputscale, the RBF prior
+    ceiling v_GP can never exceed.  No violin/box outlines: 23-40
+    windows per member are too few for a clean KDE and the box duplicated
+    the tick (judgment call, recorded in the sidecar)."""
+    rng = np.random.default_rng(0)
+    # same-ckpt cross-probe drift guard as fig_alarm (L003)
+    tags = sorted({t for _, mm in VIOLIN_PANELS for (t, *_r) in mm
+                   if t in stage0})
+    pooled = {t: _pooled_id_median(stage0, t)[0] for t in tags}
+    by_ck = {}
+    for t in tags:
+        by_ck.setdefault(stage0[t]['header']['ckpt'], []).append(t)
+    for ck, tg in by_ck.items():
+        vals = [pooled[t] for t in tg]
+        if max(vals) / min(vals) > 1.02:
+            raise SystemExit(f'pooled ID median differs across probes of '
+                             f'the same ckpt {ck}: '
+                             f'{dict(zip(tg, vals))} (L003)')
+    fig, axs = plt.subplots(1, 2, figsize=(11.6, 4.6), sharey=False)
+    meta_panels = []
+    for ax, (fit, roster) in zip(axs, VIOLIN_PANELS):
+        roster = [rr for rr in roster if rr[0] in stage0]
+        rows = []
+        ceil = None
+        for i, (tag, m, lab, ood) in enumerate(roster):
+            z = stage0[tag]['samples']
+            fm = np.asarray(z[m + '__frame_med'], float)
+            col = C_OOD if ood else C_ID_BAR
+            ax.plot(i + rng.uniform(-0.16, 0.16, fm.size), fm, 'o',
+                    ms=3.4, mfc=col, mec='none', alpha=0.75, zorder=3)
+            med = float(np.median(fm))
+            ax.plot([i - 0.24, i + 0.24], [med, med], '-',
+                    color='0.15' if not ood else C_OOD, lw=2.0, zorder=4)
+            ceil = float(stage0[tag]['header']['kernel_outputscale'])
+            rows.append({'member': m, 'stage0_tag': tag,
+                         'ckpt': stage0[tag]['header']['ckpt'],
+                         'label': 'OOD' if ood else 'IND', 'x_label': lab,
+                         'n_windows': int(fm.size),
+                         'window_medians_vgp_raw_min_med_max':
+                             [float(fm.min()), med, float(fm.max())],
+                         'kernel_outputscale': ceil})
+        ax.axhline(ceil, color='k', ls='--', lw=1.2, zorder=2)
+        ax.set_xticks(np.arange(len(roster)))
+        ax.set_xticklabels([lab for (_, _, lab, _) in roster],
+                           rotation=28, ha='right', fontsize=S.FS_TICK - 1)
+        ax.set_title(fit)
+        ax.grid(alpha=0.25, lw=0.5, axis='y')
+        ax.set_ylim(0.0, ceil * 1.18)
+        meta_panels.append({'fit': fit, 'members': rows,
+                            'prior_ceiling_outputscale': ceil})
+    axs[0].set_ylabel(r'$\mathrm{median}_w(\sigma^2_{\rm SVGP})$')
+    axs[0].legend(handles=[
+        Line2D([], [], color=C_ID_BAR, marker='o', ls='none', ms=4.5,
+               label='IND window'),
+        Line2D([], [], color=C_OOD, marker='o', ls='none', ms=4.5,
+               label='OOD window'),
+        Line2D([], [], color='k', ls='--', lw=1.2,
+               label=r'prior ceiling ($\sigma^2_{\rm SVGP}$ bound)')],
+        loc='upper left', framealpha=1.0, edgecolor='0.8')
+    fig.tight_layout()
+    fig.savefig(out, dpi=DPI, facecolor='white')
+    _sidecar(out, {
+        'figure': 'regiongp_alarm_violin.png',
+        'status': 'ALTERNATE pending Sanaa pick (bar chart stays)',
+        'spec': 'per-window median sigma^2_SVGP, RAW units, no '
+                'normalization (Sanaa 2026-08-18g); one jittered marker '
+                'per window; dashed prior ceiling per panel',
+        'quantity': 'per-window (= per scored frame) median of per-pixel '
+                    'EPISTEMIC v_GP (latent posterior variance, '
+                    'likelihood noise excluded) -- the stage0 '
+                    '<member>__frame_med arrays; RAW nondim GP-target '
+                    'units squared',
+        'population': stage0[tags[0]]['header']['population'],
+        'panels': meta_panels,
+        'no_violin_outline': '23-40 windows per member: too few for a '
+                             'clean KDE; box outline duplicated the '
+                             'median tick -- markers + tick only',
+        'U_index_convention': 'U^(k) numbers the modulated TRAINING '
+                              'inlet families: U^(1)=sine(P1), '
+                              'U^(2)=ramp, U^(3)=OU, U^(4)=telegraph, '
+                              'U^(5)=sine(P/2) (judgment call: the '
+                              'alarm chart fixed 1-4; Phalf takes the '
+                              'remaining index)',
+        'same_ckpt_pooled_id_median_guard': {
+            t: float(pooled[t]) for t in tags}})
+    plt.close(fig)
+
+
+def fig_snapshots_epistemic(sigerr, stage0, figs):
+    """EPISTEMIC snapshot alternates (Sanaa 2026-08-18g).  Identical to
+    fig_snapshots EXCEPT:
+      - sigma panel plots snap_sigma_gp = sqrt(v_GP), the EPISTEMIC std
+        alone (latent posterior; verified epistemic because the probe
+        computes it from gp(z).variance BEFORE the likelihood -- the
+        same read stage0_vgp documents as noise-free), on a TIGHT range
+        [pooled p0.5, pooled p99.5] per fit (NOT 0-anchored: the
+        0-anchored scale crushed the real contrast);
+      - every figure ships twice: r panel on the pooled p99.5 scale
+        (unchanged baseline) and a _r5 variant with the r colorbar FIXED
+        at [-5, 5] (Sanaa follow-up).
+    Consistency (L003) before anything is drawn: each snapshot frame's
+    median v_GP must land inside the member's 40-frame stage0_vgp
+    frame-median envelope widened by the stage0 band [0.8, 1.25] -- two
+    independently produced reads of the same epistemic field."""
+    from pp_paper_result_figs import _vort_box
+    chz = np.load(CHI_NPZ)
+    written = []
+    for fit, specs in SNAP_GROUPS:
+        mem_data = []
+        for short, tag, member, lab, T0, TS in specs:
+            if tag not in sigerr:
+                print(f'[intuitive] snapE {fit}: tag {tag} missing -- '
+                      f'group skipped')
+                break
+            se = sigerr[tag]
+            mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
+            if 'snap_sigma_gp' not in mp.files:
+                print(f'[intuitive] snapE {fit}: map__{member}.npz has '
+                      f'no epistemic snapshot dump (extended probe not '
+                      f'run) -- group skipped')
+                break
+            valid = np.asarray(mp['valid'], bool)
+            sdf = np.asarray(mp['sdf'], float)
+            chi = np.asarray(chz[f'{member}_chi_obs'], float)
+            assert np.array_equal(chi > 0.5, sdf < 0.0), \
+                f'{member}: chi_obs>0.5 pixel-set != probe sdf<0'
+            # L003 epistemic cross-check vs the stage0_vgp pool
+            vtag = SNAPE_VGP_TAG[member]
+            if vtag not in stage0:
+                print(f'[intuitive] snapE {fit}: stage0 tag {vtag} '
+                      f'missing -- cross-check impossible, group skipped')
+                break
+            fm = np.asarray(
+                stage0[vtag]['samples'][member + '__frame_med'], float)
+            lo, hi = 0.8 * fm.min(), 1.25 * fm.max()
+            snap_med = [float(np.median(
+                np.asarray(mp['snap_sigma_gp'][k], float)[valid] ** 2))
+                for k in range(len(np.asarray(mp['snap_times_actual'])))]
+            for k, sm in enumerate(snap_med):
+                if not (lo <= sm <= hi):
+                    raise SystemExit(
+                        f'{member} snapshot {k}: median v_GP {sm:.4g} '
+                        f'outside stage0 envelope [{lo:.4g}, {hi:.4g}] '
+                        f'(frame-med range [{fm.min():.4g}, '
+                        f'{fm.max():.4g}] x band 0.8/1.25) -- L003 STOP')
+            mem_data.append((short, tag, member, lab, T0, TS, se, mp,
+                             valid, chi, snap_med, [float(lo), float(hi)]))
+        if len(mem_data) != len(specs):
+            continue
+        r_all, g_all = [], []
+        for *_x, mp, valid, _chi, _sm, _env in mem_data:
+            for k in range(len(np.asarray(mp['snap_times_actual']))):
+                r_all.append(np.asarray(mp['snap_r'][k], float)[valid])
+                g_all.append(np.asarray(mp['snap_sigma_gp'][k],
+                                        float)[valid])
+        rmax = float(np.nanpercentile(np.abs(np.concatenate(r_all)), 99.5))
+        g_cat = np.concatenate(g_all)
+        gmin = float(np.nanpercentile(g_cat, 0.5))
+        gmax = float(np.nanpercentile(g_cat, 99.5))
+        print(f'[intuitive] snapE {fit}: shared r +/-{rmax:.4g}, '
+              f'sigma_GP [{gmin:.4g}, {gmax:.4g}]')
+        for (short, tag, member, lab, T0, TS, se, mp, valid, chi,
+             snap_med, env) in mem_data:
+            t_tgt = np.asarray(mp['snap_times_target'], float)
+            t_act = np.asarray(mp['snap_times_actual'], float)
+            tau_act = (t_act - T0) / TS
+            tau_tgt = (t_tgt - T0) / TS
+            N = valid.shape[0]
+            dx = L_DOMAIN / N
+            coord = (np.arange(N) + 0.5) * dx
+            r_f = [np.where(valid, np.nan_to_num(
+                       np.asarray(mp['snap_r'][k], float)), 0.0)
+                   for k in range(len(t_act))]
+            g_f = [_nn_fill(np.where(valid, np.nan_to_num(
+                       np.asarray(mp['snap_sigma_gp'][k], float)), 0.0),
+                       valid)
+                   for k in range(len(t_act))]
+            win, box_rec = _vort_box(
+                [(f'tau{k}', r_f[k]) for k in range(len(r_f))], valid,
+                coord)
+            ys, xs = np.where(valid)
+            win = [max(win[0], float(coord[xs.min()])),
+                   min(win[1], float(coord[xs.max()])),
+                   max(win[2], float(coord[ys.min()])),
+                   min(win[3], float(coord[ys.max()]))]
+            box_rec['clamped_to_scored_bbox'] = win
+            cc = se['header']['consistency_check']
+
+            def _tlab(k):
+                return ('%d' % round(tau_act[k])) \
+                    if abs(tau_act[k] - round(tau_act[k])) <= 0.05 \
+                    else ('%.1f' % tau_act[k])
+
+            for k in range(len(t_act)):
+                for r_lo_hi, suffix in [((-rmax, rmax), ''),
+                                        ((-5.0, 5.0), '_r5')]:
+                    ar = (win[3] - win[2]) / (win[1] - win[0])
+                    pw = 3.35
+                    fig, axs = plt.subplots(
+                        1, 2, figsize=(2 * pw + 0.95, pw * ar + 0.95),
+                        sharex=True, sharey=True, layout='constrained')
+                    fig.get_layout_engine().set(w_pad=0.01, h_pad=0.01,
+                                                wspace=0.02, hspace=0.03)
+                    extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
+                    panels = [
+                        (axs[0], r_f[k], r'$r_{\rm SVGP}$', S.CMAP_FIELD,
+                         r_lo_hi[0], r_lo_hi[1], False),
+                        (axs[1], g_f[k], r'$\sigma_{\rm SVGP}$',
+                         S.CMAP_MAG, gmin, gmax, True),
+                    ]
+                    for ax, fld, name, cm, lo2, hi2, paint_body in panels:
+                        im = ax.imshow(fld, origin='lower', cmap=cm,
+                                       vmin=lo2, vmax=hi2,
+                                       interpolation='gaussian',
+                                       aspect='equal', extent=extent,
+                                       zorder=1)
+                        if paint_body:
+                            ax.contourf(coord, coord, chi,
+                                        levels=[0.5,
+                                                float(chi.max()) + 1.0],
+                                        colors='white', zorder=2)
+                        ax.contour(coord, coord, chi, levels=[0.5],
+                                   colors='k', linewidths=1.3, zorder=3)
+                        ax.set_title(
+                            '%s        $t/T_{\\mathrm{shed}} = %s$'
+                            % (name, _tlab(k)), fontsize=11.5)
+                        ax.set_xlim(win[0], win[1])
+                        ax.set_ylim(win[2], win[3])
+                        ax.grid(False)
+                        fig.colorbar(im, ax=ax, fraction=0.020, pad=0.012)
+                    fig.supxlabel(r'$x$', fontsize=12.0)
+                    fig.supylabel(r'$y$', fontsize=12.0)
+                    name = 'regiongp_snapE_%s_tau%d%s.png' % (
+                        short, int(round(tau_act[k])), suffix)
+                    outp = os.path.join(figs, name)
+                    fig.savefig(outp, dpi=DPI, facecolor='white')
+                    plt.close(fig)
+                    _sidecar(outp, {
+                        'figure': name,
+                        'status': 'ALTERNATE pending Sanaa pick '
+                                  '(originals regiongp_snap_* stay)',
+                        'spec': 'epistemic sigma panel rebuild, Sanaa '
+                                '2026-08-18g'
+                                + ('; r colorbar FIXED at [-5, 5] '
+                                   '(follow-up order)' if suffix else
+                                   '; r panel unchanged'),
+                        'fit': fit, 'label': lab,
+                        'sigma_quantity': 'EPISTEMIC only: sqrt(v_GP), '
+                                          'latent posterior std, '
+                                          'likelihood noise EXCLUDED '
+                                          '(probe computes gp(z)'
+                                          '.variance before lik; same '
+                                          'read as stage0_vgp)',
+                        'sigma_scale': 'CMAP_MAG (magma), TIGHT range '
+                                       '[pooled p0.5, pooled p99.5] '
+                                       'over all four frames of the %s '
+                                       '= [%.4g, %.4g] (NOT 0-anchored)'
+                                       % (fit, gmin, gmax),
+                        'r_scale': ('FIXED [-5, 5] (Sanaa follow-up), '
+                                    '0-centred CMAP_FIELD (bwr 257)'
+                                    if suffix else
+                                    '0-centred CMAP_FIELD (bwr 257), '
+                                    '+/- pooled p99.5 |r| over the '
+                                    'same four frames = %.4g' % rmax),
+                        'epistemic_consistency_check_L003': {
+                            'snapshot_median_vgp': snap_med,
+                            'stage0_frame_med_envelope_x_band': env,
+                            'stage0_tag': SNAPE_VGP_TAG[member],
+                            'verdict': 'OK (hard-failed otherwise)'},
+                        'member': member, 'ckpt': se['header']['ckpt'],
+                        'time_convention': f'(t - t_start)/T_shed, '
+                                           f't_start={T0}, T_shed={TS} '
+                                           f'(fr_core MEMBERS registry, '
+                                           f'L004)',
+                        'tau_target': float(tau_tgt[k]),
+                        't_target': float(t_tgt[k]),
+                        't_actual_stored_frame': float(t_act[k]),
+                        'tau_actual': float(tau_act[k]),
+                        'frame_index': int(
+                            np.asarray(mp['snap_frames'])[k]),
+                        'population': se['header']['population'],
+                        'units': se['header']['residual_units'],
+                        'noise_table_consistency': cc,
+                        'obstacle_treatment': 'identical to the '
+                                              'regiongp_snap_* set '
+                                              '(chi outline, zero-fill '
+                                              'r, nearest-scored fill '
+                                              '+ white body on the '
+                                              'sigma panel)',
+                        'crop': box_rec,
+                        'domain_L': float(L_DOMAIN), 'grid_N': int(N)})
+                    written.append(name)
+                    print(f'[intuitive] wrote {name}')
+    return written
+
+
 def fig_binned(sigerr, out):
     """Binned RMS residual vs predicted total sigma (log-log); dashed
     ideal = the y = x diagonal (RMS is THE statistic whose calibration
@@ -691,9 +1071,11 @@ def fig_binned(sigerr, out):
 
 
 def main():
-    s0_root = sys.argv[1]
-    se_root = sys.argv[2] if len(sys.argv) > 2 else s0_root
-    figs = sys.argv[3] if len(sys.argv) > 3 else os.path.join(HERE, 'out')
+    argv = [a for a in sys.argv[1:] if a != '--alt-only']
+    alt_only = '--alt-only' in sys.argv
+    s0_root = argv[0]
+    se_root = argv[1] if len(argv) > 1 else s0_root
+    figs = argv[2] if len(argv) > 2 else os.path.join(HERE, 'out')
     os.makedirs(figs, exist_ok=True)
     S.apply_style()
     stage0, sigerr = {}, {}
@@ -711,17 +1093,24 @@ def main():
             se = _load_sigerr(se_root, tag)
             if se is not None:
                 sigerr[tag] = se
+    if not alt_only:
+        if stage0:
+            fig_alarm(stage0, os.path.join(figs, 'regiongp_alarm.png'))
+            print('[intuitive] wrote regiongp_alarm.png')
+        fig_snapshots(sigerr, figs)
+        if sigerr:
+            fig_binned(sigerr, os.path.join(
+                figs, 'regiongp_sigma_vs_error_binned.png'))
+            print('[intuitive] wrote regiongp_sigma_vs_error_binned.png')
+        else:
+            print('[intuitive] no sigma_err artifacts yet -- figures 2-3 '
+                  'pending the ORCD probe')
+    # ALTERNATE set (Sanaa 2026-08-18g, pending her pick)
     if stage0:
-        fig_alarm(stage0, os.path.join(figs, 'regiongp_alarm.png'))
-        print('[intuitive] wrote regiongp_alarm.png')
-    fig_snapshots(sigerr, figs)
-    if sigerr:
-        fig_binned(sigerr, os.path.join(
-            figs, 'regiongp_sigma_vs_error_binned.png'))
-        print('[intuitive] wrote regiongp_sigma_vs_error_binned.png')
-    else:
-        print('[intuitive] no sigma_err artifacts yet -- figures 2-3 '
-              'pending the ORCD probe')
+        fig_alarm_violin(stage0,
+                         os.path.join(figs, 'regiongp_alarm_violin.png'))
+        print('[intuitive] wrote regiongp_alarm_violin.png')
+    fig_snapshots_epistemic(sigerr, stage0, figs)
 
 
 if __name__ == '__main__':
