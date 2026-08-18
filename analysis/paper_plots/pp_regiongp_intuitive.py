@@ -1614,12 +1614,14 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     NOT 'Square prism' (the prose term) -- per the coordinator's
     match-the-figure conditional; recorded in the sidecar.
 
-    ORDERED AS-IS: sigma (positive, raw max ~1.2-1.9) on the SIGNED bwr
-    [-5, 5] occupies only the pale lower red half -- implemented exactly
-    as ordered, appearance recorded for Sanaa's judgment.  Crops: the
-    same per-member raw-r^2 _snap_crop windows as the snapM sets, one
-    per ROW (the two rows keep their own extents -- the layout does NOT
-    force a common window; within a row the two panels share axes)."""
+    SANAA ROUND 2026-08-18l: row subtitles LEFT-ALIGNED (flush with the
+    panels' left edge); TWO colorbars -- LEFT bar serves the two
+    residual panels at [-5, 5], RIGHT bar serves the two sigma panels
+    at FIXED [-2, 2] (bwr both; sigma now occupies the 0..2 half with
+    better contrast).  Crops: the same per-member raw-r^2 _snap_crop
+    windows as the snapM sets, one per ROW (the two rows keep their own
+    extents -- the layout does NOT force a common window; within a row
+    the two panels share axes)."""
     from matplotlib.cm import ScalarMappable
     from matplotlib.colors import Normalize
     groups = dict(_collect_snap(
@@ -1630,7 +1632,8 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
               'skipped')
         return
     mem_data = groups['island fit']          # [FPC-const, FPSq-chirp]
-    VLIM = 5.0
+    VLIM = 5.0          # residual panels (left colorbar)
+    VLIM_S = 2.0        # sigma panels (right colorbar, 2026-08-18l)
     ROW_TITLES_2x2 = [
         r'Circular island, $\mathrm{Re}_D = 3900$ (IND)',
         r'Square body, $\mathrm{Re}_D(t) = U(t)\,D/\nu_0$ (OOD)']
@@ -1658,28 +1661,33 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     pw = 3.35
     ars = [(rw['win'][3] - rw['win'][2]) / (rw['win'][1] - rw['win'][0])
            for rw in rows]
-    fig = plt.figure(figsize=(2 * pw + 1.35,
+    fig = plt.figure(figsize=(2 * pw + 1.90,
                               pw * (ars[0] + ars[1]) + 1.9))
-    gs = fig.add_gridspec(2, 3, width_ratios=[1, 1, 0.045],
+    # 2026-08-18l layout: [left colorbar | residual | sigma | right
+    # colorbar] -- the LEFT bar serves the residual column at +-VLIM,
+    # the RIGHT bar the sigma column at +-VLIM_S
+    # spacer column between the left bar and the residual panel keeps
+    # the panels' y tick labels clear of the bar (collision seen on the
+    # first 18l render: the leading '1' of 11..15 was occluded)
+    gs = fig.add_gridspec(2, 5,
+                          width_ratios=[0.045, 0.11, 1, 1, 0.045],
                           height_ratios=[ars[0], ars[1]],
-                          left=0.075, right=0.90, top=0.90,
+                          left=0.10, right=0.905, top=0.90,
                           bottom=0.075, wspace=0.06, hspace=0.42)
     extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
     axes_rows = []
-    im0 = None
     for r, rw in enumerate(rows):
         row_axes = []
-        for j, (fld, pname) in enumerate((
-                (rw['r'], r'$r_{\rm SVGP}$'),
-                (rw['g'], r'$\sigma_{\rm SVGP}$'))):
-            ax = fig.add_subplot(gs[r, j])
-            im = ax.imshow(
+        for j, (fld, pname, vl) in enumerate((
+                (rw['r'], r'$r_{\rm SVGP}$', VLIM),
+                (rw['g'], r'$\sigma_{\rm SVGP}$', VLIM_S))):
+            ax = fig.add_subplot(gs[r, j + 2])
+            ax.imshow(
                 _nn_fill(np.where(rw['valid'], np.nan_to_num(
                     np.asarray(fld, float)), 0.0), rw['valid']),
-                origin='lower', cmap=S.CMAP_FIELD, vmin=-VLIM,
-                vmax=VLIM, interpolation='gaussian', aspect='equal',
+                origin='lower', cmap=S.CMAP_FIELD, vmin=-vl,
+                vmax=vl, interpolation='gaussian', aspect='equal',
                 extent=extent, zorder=1)
-            im0 = im0 or im
             _grey_overlay(ax, rw['valid'], extent)
             ax.contourf(rw['coord'], rw['coord'], rw['chi'],
                         levels=[0.5, float(rw['chi'].max()) + 1.0],
@@ -1696,19 +1704,27 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                 ax.set_yticklabels([])
             row_axes.append(ax)
         axes_rows.append(row_axes)
-    cax = fig.add_subplot(gs[:, 2])
-    fig.colorbar(ScalarMappable(norm=Normalize(-VLIM, VLIM),
-                                cmap=S.CMAP_FIELD), cax=cax)
+    # LEFT colorbar (residual column): ticks/labels on its OUTER (left)
+    # side so they cannot collide with the residual panels' y ticks
+    cax_l = fig.add_subplot(gs[:, 0])
+    cb_l = fig.colorbar(ScalarMappable(norm=Normalize(-VLIM, VLIM),
+                                       cmap=S.CMAP_FIELD), cax=cax_l)
+    cb_l.ax.yaxis.set_ticks_position('left')
+    cb_l.ax.yaxis.set_label_position('left')
+    # RIGHT colorbar (sigma column) at the 2026-08-18l fixed [-2, 2]
+    cax_r = fig.add_subplot(gs[:, 4])
+    fig.colorbar(ScalarMappable(norm=Normalize(-VLIM_S, VLIM_S),
+                                cmap=S.CMAP_FIELD), cax=cax_r)
     fig.supxlabel(r'$x$', fontsize=12.0)
-    fig.supylabel(r'$y$', fontsize=12.0)
-    # row super-titles the case_setup way: positions read after a draw
+    fig.supylabel(r'$y$', fontsize=12.0, x=0.012)
+    # row super-titles: LEFT-ALIGNED flush with the panels' left edge
+    # (Sanaa 2026-08-18l), positions read after a draw (case_setup way)
     fig.canvas.draw()
     for r, row_axes in enumerate(axes_rows):
         boxes = [ax.get_position() for ax in row_axes]
-        x_mid = 0.5 * (min(b.x0 for b in boxes)
-                       + max(b.x1 for b in boxes))
+        x_left = min(b.x0 for b in boxes)
         y_top = max(b.y1 for b in boxes)
-        fig.text(x_mid, y_top + 0.052, ROW_TITLES_2x2[r], ha='center',
+        fig.text(x_left, y_top + 0.052, ROW_TITLES_2x2[r], ha='left',
                  va='bottom', fontsize=11.0)
     name = 'regiongp_island_prism_2x2.png'
     outp = os.path.join(figs, name)
@@ -1716,27 +1732,34 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     plt.close(fig)
     _sidecar(outp, {
         'figure': name,
-        'spec': 'combined island+prism 2x2 paper figure (Sanaa order '
-                '2026-08-18k, case_setup shared-axes style): rows = '
-                'FPC-const IND / FPSq-chirp OOD at tau=3, columns = '
-                '[raw residual titled r_SVGP | raw sigma_SVGP]; ALL '
-                'FOUR panels bwr, ONE shared colorbar FIXED [-5, 5]',
+        'spec': 'combined island+prism 2x2 paper figure (Sanaa orders '
+                '2026-08-18k + 18l round, case_setup shared-axes '
+                'style): rows = FPC-const IND / FPSq-chirp OOD at '
+                'tau=3, columns = [raw residual titled r_SVGP | raw '
+                'sigma_SVGP]; all four panels bwr; TWO colorbars -- '
+                'LEFT serves the residual column at FIXED [-5, 5], '
+                'RIGHT serves the sigma column at FIXED [-2, 2]; row '
+                'subtitles LEFT-ALIGNED flush with the panels\' left '
+                'edge',
         'raw_display_identity_L002': RAW_IDENTITY_L002,
         'display_population': DISPLAY_POP,
         'units': RAW_UNITS,
-        'shared_scale': 'FIXED [-5, 5] (ordered), 0-centred CMAP_FIELD '
-                        '(bwr 257), one colorbar for all four panels '
-                        '(unlabeled: the two columns carry different '
-                        'quantities, so a single quantity label would '
-                        'be wrong)',
+        'shared_scale': 'residual column: LEFT colorbar, FIXED [-5, 5]; '
+                        'sigma column: RIGHT colorbar, FIXED [-2, 2] '
+                        '(Sanaa 2026-08-18l) -- both 0-centred '
+                        'CMAP_FIELD (bwr 257), both unlabeled (the '
+                        'columns carry different quantities); left '
+                        'bar ticks on its outer side (no collision '
+                        'with panel y ticks, verified on render)',
         'sigma_on_bwr_appearance': 'sigma is positive with raw p99.5 '
-                                   '%.3g (island) / %.3g (prism), so '
-                                   'on the signed [-5,5] bwr it '
-                                   'occupies only the pale lower red '
-                                   'half -- implemented exactly as '
-                                   'ordered, recorded for Sanaa\'s '
-                                   'judgment' % (rows[0]['g_stats'][1],
-                                                 rows[1]['g_stats'][1]),
+                                   '%.3g (island) / %.3g (prism); on '
+                                   'the [-2, 2] signed bwr it occupies '
+                                   'the 0..2 red half at ~half-to-full '
+                                   'saturation near the body -- much '
+                                   'better contrast than the 18k '
+                                   '[-5,5] single-bar version'
+                                   % (rows[0]['g_stats'][1],
+                                      rows[1]['g_stats'][1]),
         'residual_title_choice': 'left panels titled r_SVGP (Sanaa: '
                                  'the paper\'s name for the true '
                                  'residual y - y_hat_CNN); quantity = '

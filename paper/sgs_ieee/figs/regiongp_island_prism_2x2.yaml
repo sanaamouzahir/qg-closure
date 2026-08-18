@@ -1,8 +1,9 @@
 figure: regiongp_island_prism_2x2.png
-spec: 'combined island+prism 2x2 paper figure (Sanaa order 2026-08-18k, case_setup
-  shared-axes style): rows = FPC-const IND / FPSq-chirp OOD at tau=3, columns = [raw
-  residual titled r_SVGP | raw sigma_SVGP]; ALL FOUR panels bwr, ONE shared colorbar
-  FIXED [-5, 5]'
+spec: 'combined island+prism 2x2 paper figure (Sanaa orders 2026-08-18k + 18l round,
+  case_setup shared-axes style): rows = FPC-const IND / FPSq-chirp OOD at tau=3, columns
+  = [raw residual titled r_SVGP | raw sigma_SVGP]; all four panels bwr; TWO colorbars
+  -- LEFT serves the residual column at FIXED [-5, 5], RIGHT serves the sigma column
+  at FIXED [-2, 2]; row subtitles LEFT-ALIGNED flush with the panels'' left edge'
 raw_display_identity_L002: 'the GP trains/evals on the STANDARDIZED residual internally;
   only the display re-dimensionalizes via the frozen per-pixel sigma_loc plane (snap_sigma_loc
   = the trainer''s own cnn.sigma_loc read, L004): raw residual = sigma_loc*(y/sigma_loc
@@ -10,12 +11,13 @@ raw_display_identity_L002: 'the GP trains/evals on the STANDARDIZED residual int
   -- exact by GP linearity under the per-pixel scaling'
 display_population: full scored population (valid px); no display mask
 units: RAW nondim Pi-target units (standardized array x per-pixel sigma_loc)
-shared_scale: 'FIXED [-5, 5] (ordered), 0-centred CMAP_FIELD (bwr 257), one colorbar
-  for all four panels (unlabeled: the two columns carry different quantities, so a
-  single quantity label would be wrong)'
-sigma_on_bwr_appearance: sigma is positive with raw p99.5 0.948 (island) / 1.47 (prism),
-  so on the signed [-5,5] bwr it occupies only the pale lower red half -- implemented
-  exactly as ordered, recorded for Sanaa's judgment
+shared_scale: 'residual column: LEFT colorbar, FIXED [-5, 5]; sigma column: RIGHT
+  colorbar, FIXED [-2, 2] (Sanaa 2026-08-18l) -- both 0-centred CMAP_FIELD (bwr 257),
+  both unlabeled (the columns carry different quantities); left bar ticks on its outer
+  side (no collision with panel y ticks, verified on render)'
+sigma_on_bwr_appearance: sigma is positive with raw p99.5 0.948 (island) / 1.47 (prism);
+  on the [-2, 2] signed bwr it occupies the 0..2 red half at ~half-to-full saturation
+  near the body -- much better contrast than the 18k [-5,5] single-bar version
 residual_title_choice: 'left panels titled r_SVGP (Sanaa: the paper''s name for the
   true residual y - y_hat_CNN); quantity = snap_r * snap_sigma_loc'
 row2_wording: the paper case_setup figure names the member "Square body" (its panel
