@@ -1,7 +1,8 @@
 figure: regiongp_snapM_cape_tau3.png
 spec: '1x3 posterior-mean snapshot set, Sanaa 2026-08-18h + 2026-08-18j RAW-UNITS
-  ruling: [y - y_hat_CNN | r_hat_SVGP | sigma_SVGP], all x sigma_loc (supersedes the
-  standardized display in place)'
+  ruling + 2026-08-18r EXCESS-sigma revision: [y - y_hat_CNN | r_hat_SVGP | max(0,
+  sigma_SVGP - sigma_inf)], all x sigma_loc (supersedes the standardized display and
+  the 18p true-sigma panel in place; canvas visually unchanged except the data)'
 raw_display_identity_L002: 'the GP trains/evals on the STANDARDIZED residual internally;
   only the display re-dimensionalizes via the frozen per-pixel sigma_loc plane (snap_sigma_loc
   = the trainer''s own cnn.sigma_loc read, L004): raw residual = sigma_loc*(y/sigma_loc
@@ -15,28 +16,50 @@ panel_quantities:
     (the CNN's raw residual; the SVGP target is its standardized form)
   r_hat_SVGP: RAW SVGP prediction sigma_loc*mu (snap_mean_gp = gp(z).mean, latent
     posterior, pre-likelihood, L004; scaling exact by GP linearity)
-  sigma_SVGP: RAW epistemic std sigma_loc*sqrt(v_GP) (snap_sigma_gp x snap_sigma_loc)
+  sigma_SVGP: 'EXCESS RAW epistemic std (18r): max(0, sigma_loc*sqrt(v_GP) - sigma_inf)
+    = max(0, snap_sigma_gp x snap_sigma_loc - sigma_inf); title on the canvas stays
+    sigma_SVGP (caption states the subtraction)'
 title_choice: residual panel titled $y-\widehat{y}_{CNN}$ (full form fits at fontsize
   11.5)
 r_scale: 0-centred CMAP_FIELD (bwr 257), +/- pooled p99.5 of RAW |r*sigma_loc| over
   the four frames of the cape fit = 2.106; the SVGP-mean panel shares it EXACTLY (over/under-prediction
   reads directly)
-sigma_scale: 'sigma panel: TRUE sigma values on CMAP_SIGMA_RAMP -- the UPPER white-to-red
-  half of seismic as a truncated 257-level colormap (LinearSegmentedColormap.from_list
-  of plt.get_cmap(seismic,513) sampled on [0.5,1.0]; entry 0 = exact white, asserted
-  at import by assert_sigma_ramp_lut), plain Normalize(vmin=0, vmax=2), NO TwoSlopeNorm.  White
-  = sigma 0; the per-fit pooled far-field baseline 0.06061 (reporting-only, no longer
-  a norm parameter) renders near-white; near-body collar red; deep red = 2 (Sanaa
-  2026-08-18p FINAL); raw pooled p0.5/p99.5 over the fit''s four frames = [0.02512,
-  1.917] (recorded, no longer the display range)'
+sigma_scale: 'sigma panel DISPLAY QUANTITY (Sanaa 2026-08-18r, supersedes 18p as the
+  plotted data): max(0, sigma_SVGP - sigma_inf), sigma_inf = 0.06061 = this fit''s
+  pooled far-field baseline (the quiescent-flow epistemic floor; median of RAW sigma_loc*sqrt(v_GP)
+  over the _far_mask sdf>3D population pooled over the fit''s four frames -- ONE constant
+  per fit).  Below-baseline pixels CLIP to 0 = exact white (clip fraction recorded
+  in this sidecar).  Drawn on CMAP_SIGMA_RAMP -- the UPPER white-to-red half of seismic
+  as a truncated 257-level colormap (entry 0 = exact white, asserted at import by
+  assert_sigma_ramp_lut) -- under plain Normalize(vmin=0, vmax=2) UNCHANGED from 18p
+  (the bar values are now EXCESS above sigma_inf; the OOD ceiling reference on this
+  scale is prior_sigma - sigma_inf).  The panel TITLE stays sigma_SVGP unchanged (Sanaa
+  correction: no visual change; the baseline subtraction is stated in the caption,
+  so THIS note is the record of it); raw pooled p0.5/p99.5 over the fit''s four frames
+  = [0.02512, 1.917] (recorded, no longer the display range)'
 sigma_cmap_supersession: 'sigma-panel display supersession chain: 18h viridis -> 18m/18n/18o
   baseline-centred bwr TwoSlopeNorm variants -> 18p white-zero seismic upper-half
-  ramp (FINAL); below-baseline blue is gone BY DESIGN -- the map is sequential, there
-  is no below-zero to show'
+  ramp -> 18r EXCESS display (THIS revision: the plotted DATA becomes max(0, sigma_SVGP
+  - sigma_inf); ramp, norm, title all unchanged from 18p); below-baseline blue is
+  gone BY DESIGN -- the map is sequential, and under 18r below-baseline pixels clip
+  to 0 = exact white'
 sigma_rule10_note: project rule 10 reserves seismic for ERROR/difference maps; Sanaa
   explicitly chose the seismic red ramp for the uncertainty MAGNITUDE on 2026-08-18
   (per-figure supersession of rule 10 -- this figure family only, the field/error
   split stands elsewhere)
+sigma_display_quantity_18r: 'max(0, sigma_SVGP - sigma_inf) -- the EXCESS epistemic
+  std above the quiescent-flow floor (Sanaa 2026-08-18r: the constant background read
+  as a bias); revision chain 18h -> 18m/n/o -> 18p -> 18r, supersedes 18p'
+sigma_inf:
+  value: 0.06061488366190426
+  provenance: 'per-fit pooled far-field baseline: median of RAW sigma_loc*sqrt(v_GP)
+    over the _far_mask population (valid & sdf > 3D, D from the member''s own sdf
+    depth) pooled over the fit''s four frames (IND+OOD, both taus) -- the same _far_mask
+    code path and value as the 18p sigma_far_field_baseline_fit_pooled record (L003
+    reconciled)'
+sigma_clip_fraction_below_baseline: 0.300222858962114
+sigma_ood_ceiling_reference: on this excess scale the OOD saturation ceiling is prior_sigma
+  - sigma_inf (prior_sigma = sigma_loc*sqrt(kernel outputscale), the RBF bound)
 sigma_far_field_baseline_fit_pooled: 0.06061488366190426
 far_field_sigma_baseline_raw: 0.08630771021814532
 posterior_mean_stats_valid_px:

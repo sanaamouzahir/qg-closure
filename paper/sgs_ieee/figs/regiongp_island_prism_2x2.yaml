@@ -1,7 +1,8 @@
 figure: regiongp_island_prism_2x2.png
 spec: 'combined island+prism 2x2 paper figure (Sanaa orders 2026-08-18k + 18l round,
   case_setup shared-axes style): rows = FPC-const IND / FPSq-chirp OOD at tau=3, columns
-  = [raw residual titled r_SVGP | raw sigma_SVGP]; residual panels bwr, sigma panels
+  = [raw residual titled r_SVGP | EXCESS sigma max(0, sigma_SVGP - sigma_inf), Sanaa
+  2026-08-18r data-only revision, title unchanged]; residual panels bwr, sigma panels
   the 2026-08-18p white-zero seismic upper-half ramp; TWO colorbars -- LEFT serves
   the residual column at FIXED [-5, 5], RIGHT serves the sigma column at plain Normalize(0,
   2); row subtitles LEFT-ALIGNED at the left colorbar''s right edge + pad (18q round)'
@@ -23,27 +24,52 @@ shared_scale: 'residual column: LEFT colorbar, FIXED [-5, 5] 0-centred CMAP_FIEL
   (bwr 257), ticks on its outer side (no collision with panel y ticks, verified on
   render); sigma column: RIGHT colorbar on CMAP_SIGMA_RAMP under plain Normalize(0,
   2) (18p); both bars unlabeled (different quantities)'
-sigma_norm: 'sigma panel: TRUE sigma values on CMAP_SIGMA_RAMP -- the UPPER white-to-red
-  half of seismic as a truncated 257-level colormap (LinearSegmentedColormap.from_list
-  of plt.get_cmap(seismic,513) sampled on [0.5,1.0]; entry 0 = exact white, asserted
-  at import by assert_sigma_ramp_lut), plain Normalize(vmin=0, vmax=2), NO TwoSlopeNorm.  White
-  = sigma 0; the per-fit pooled far-field baseline 0.03591 (reporting-only, no longer
-  a norm parameter) renders near-white; near-body collar red; deep red = 2 (Sanaa
-  2026-08-18p FINAL)'
+sigma_norm: 'sigma panel DISPLAY QUANTITY (Sanaa 2026-08-18r, supersedes 18p as the
+  plotted data): max(0, sigma_SVGP - sigma_inf), sigma_inf = 0.03617 = this fit''s
+  pooled far-field baseline (the quiescent-flow epistemic floor; median of RAW sigma_loc*sqrt(v_GP)
+  over the _far_mask sdf>3D population pooled over the fit''s four frames -- ONE constant
+  per fit).  Below-baseline pixels CLIP to 0 = exact white (clip fraction recorded
+  in this sidecar).  Drawn on CMAP_SIGMA_RAMP -- the UPPER white-to-red half of seismic
+  as a truncated 257-level colormap (entry 0 = exact white, asserted at import by
+  assert_sigma_ramp_lut) -- under plain Normalize(vmin=0, vmax=2) UNCHANGED from 18p
+  (the bar values are now EXCESS above sigma_inf; the OOD ceiling reference on this
+  scale is prior_sigma - sigma_inf).  The panel TITLE stays sigma_SVGP unchanged (Sanaa
+  correction: no visual change; the baseline subtraction is stated in the caption,
+  so THIS note is the record of it)'
 sigma_cmap_supersession: 'sigma-panel display supersession chain: 18h viridis -> 18m/18n/18o
   baseline-centred bwr TwoSlopeNorm variants -> 18p white-zero seismic upper-half
-  ramp (FINAL); below-baseline blue is gone BY DESIGN -- the map is sequential, there
-  is no below-zero to show'
+  ramp -> 18r EXCESS display (THIS revision: the plotted DATA becomes max(0, sigma_SVGP
+  - sigma_inf); ramp, norm, title all unchanged from 18p); below-baseline blue is
+  gone BY DESIGN -- the map is sequential, and under 18r below-baseline pixels clip
+  to 0 = exact white'
 sigma_rule10_note: project rule 10 reserves seismic for ERROR/difference maps; Sanaa
   explicitly chose the seismic red ramp for the uncertainty MAGNITUDE on 2026-08-18
   (per-figure supersession of rule 10 -- this figure family only, the field/error
   split stands elsewhere)
-sigma_far_field_baseline_fit_pooled: 0.03591415340037152
-sigma_ramp_appearance: sigma raw p99.5 0.948 (island) / 1.47 (prism); on the 18p white-zero
-  seismic ramp the far field (~0.0359) renders near-white and the near-body annulus
-  red, deep red = 2 (supersedes the 18l [-2,2] 0-centred bar whose background read
-  pale pink, the 18m/18n 0.5-centred bars whose background read light blue, and the
-  18o baseline-centred TwoSlopeNorm)
+sigma_display_quantity_18r: 'max(0, sigma_SVGP - sigma_inf) -- the EXCESS epistemic
+  std above the quiescent-flow floor (Sanaa 2026-08-18r: the constant background read
+  as a bias); revision chain 18h -> 18m/n/o -> 18p -> 18r, supersedes 18p; canvas
+  title stays sigma_SVGP (caption states the subtraction)'
+sigma_inf:
+  value: 0.03617193152666509
+  provenance: 'the ISLAND FIT''s pooled far-field baseline: median of RAW sigma_loc*sqrt(v_GP)
+    over the _far_mask population (valid & sdf > 3D) pooled over ALL FOUR stored frames
+    of both members -- the exact snapM fit_base code path/value, CHOSEN over the tau=3-only
+    pooled value so the 2x2 and the snapM island-fit figures subtract the SAME constant
+    (L003 reconciled)'
+  tau3_only_pooled_value_18p_record: 0.03591415340037152
+sigma_clip_fraction_below_baseline:
+  FPC-const: 0.714026247949379
+  FPSq-chirp: 0.2334447768197548
+sigma_ood_ceiling_reference: on this excess scale the OOD saturation ceiling is prior_sigma
+  - sigma_inf (prior_sigma = sigma_loc*sqrt(kernel outputscale), the RBF bound)
+sigma_far_field_baseline_fit_pooled: 0.03617193152666509
+sigma_ramp_appearance: sigma raw p99.5 0.948 (island) / 1.47 (prism); under 18r the
+  far field sits AT ~0 (its baseline 0.0362 subtracted, negatives clipped to exact
+  white) and the near-body annulus red, deep red = 2 (supersedes the 18l [-2,2] 0-centred
+  bar whose background read pale pink, the 18m/18n 0.5-centred bars whose background
+  read light blue, the 18o baseline-centred TwoSlopeNorm, and the 18p true-sigma near-white
+  background)
 far_field_sigma_baseline_raw:
   FPC-const: 0.030428700335269232
   FPSq-chirp: 0.03961544090211433
@@ -87,6 +113,7 @@ rows:
   sigma_raw_p50_p995:
   - 0.03122442866037778
   - 0.9484038515160139
+  sigma_clip_fraction_below_baseline: 0.714026247949379
 - member: FPSq-chirp
   ckpt: runs_piff/piff_fpc_gpres_reg_holdTelSA/best.pt
   tau_actual: 3.0300604320379962
@@ -121,6 +148,7 @@ rows:
   sigma_raw_p50_p995:
   - 0.04054075981387406
   - 1.4748427619821314
+  sigma_clip_fraction_below_baseline: 0.2334447768197548
 prism_sigma_time_independence: FPSq-chirp snap_mean_gp and snap_sigma_gp are byte-identical
   across the two stored frames (OOD-saturated kernel inputs), so the tau choice does
   not affect its sigma panel

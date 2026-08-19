@@ -117,6 +117,23 @@ before them the 18h viridis, on exactly those panels):
   the seismic red ramp for the uncertainty magnitude here on
   2026-08-18 (per-figure supersession).  snap/snapE/sigma_decomp
   sigma panels keep the 18h viridis.
+
+EXCESS-DISPLAY RULING 2026-08-18r (Sanaa; supersedes 18p AS THE DATA
+QUANTITY on exactly the snapM sigma panels + the 2x2 sigma column --
+chain 18h -> 18m/n/o -> 18p -> 18r):
+  the constant epistemic background read as a bias, so those panels now
+  plot the EXCESS  max(0, sigma_SVGP - sigma_inf)  where sigma_inf =
+  that fit's pooled far-field baseline (the quiescent-flow epistemic
+  floor: median of raw sigma_loc*sqrt(v_GP) over the _far_mask sdf>3D
+  population, pooled over the fit's four frames -- ONE constant per
+  fit).  Rare below-baseline pixels CLIP to 0 = exact white; the
+  clipped-pixel fraction is recorded per figure in the sidecar.
+  EVERYTHING VISUAL IS UNCHANGED (Sanaa correction to the running
+  order): title stays $\\sigma_{SVGP}$, same CMAP_SIGMA_RAMP, same
+  plain Normalize(0, 2) -- the values on the bar are now excess; the
+  OOD ceiling reference on this scale is prior_sigma - sigma_inf.  The
+  baseline subtraction is stated in the CAPTION (Sanaa), so the sidecar
+  MUST carry the subtraction note.
 """
 import os
 import sys
@@ -485,8 +502,11 @@ assert_sigma_ramp_lut()
 SIGMA_SUPERSESSION = (
     'sigma-panel display supersession chain: 18h viridis -> 18m/18n/18o '
     'baseline-centred bwr TwoSlopeNorm variants -> 18p white-zero '
-    'seismic upper-half ramp (FINAL); below-baseline blue is gone BY '
-    'DESIGN -- the map is sequential, there is no below-zero to show')
+    'seismic upper-half ramp -> 18r EXCESS display (THIS revision: the '
+    'plotted DATA becomes max(0, sigma_SVGP - sigma_inf); ramp, norm, '
+    'title all unchanged from 18p); below-baseline blue is gone BY '
+    'DESIGN -- the map is sequential, and under 18r below-baseline '
+    'pixels clip to 0 = exact white')
 SIGMA_RULE10_NOTE = (
     'project rule 10 reserves seismic for ERROR/difference maps; Sanaa '
     'explicitly chose the seismic red ramp for the uncertainty '
@@ -495,16 +515,24 @@ SIGMA_RULE10_NOTE = (
 
 
 def _sigma_note(fit_base):
-    return ('sigma panel: TRUE sigma values on CMAP_SIGMA_RAMP -- the '
-            'UPPER white-to-red half of seismic as a truncated '
-            '257-level colormap (LinearSegmentedColormap.from_list of '
-            'plt.get_cmap(seismic,513) sampled on [0.5,1.0]; entry 0 = '
-            'exact white, asserted at import by assert_sigma_ramp_lut), '
-            'plain Normalize(vmin=0, vmax=2), NO TwoSlopeNorm.  White = '
-            'sigma 0; the per-fit pooled far-field baseline %.4g '
-            '(reporting-only, no longer a norm parameter) renders '
-            'near-white; near-body collar red; deep red = 2 (Sanaa '
-            '2026-08-18p FINAL)' % fit_base)
+    return ('sigma panel DISPLAY QUANTITY (Sanaa 2026-08-18r, '
+            'supersedes 18p as the plotted data): max(0, sigma_SVGP - '
+            'sigma_inf), sigma_inf = %.4g = this fit\'s pooled '
+            'far-field baseline (the quiescent-flow epistemic floor; '
+            'median of RAW sigma_loc*sqrt(v_GP) over the _far_mask '
+            'sdf>3D population pooled over the fit\'s four frames -- '
+            'ONE constant per fit).  Below-baseline pixels CLIP to 0 = '
+            'exact white (clip fraction recorded in this sidecar).  '
+            'Drawn on CMAP_SIGMA_RAMP -- the UPPER white-to-red half '
+            'of seismic as a truncated 257-level colormap (entry 0 = '
+            'exact white, asserted at import by assert_sigma_ramp_lut) '
+            '-- under plain Normalize(vmin=0, vmax=2) UNCHANGED from '
+            '18p (the bar values are now EXCESS above sigma_inf; the '
+            'OOD ceiling reference on this scale is prior_sigma - '
+            'sigma_inf).  The panel TITLE stays sigma_SVGP unchanged '
+            '(Sanaa correction: no visual change; the baseline '
+            'subtraction is stated in the caption, so THIS note is the '
+            'record of it)' % fit_base)
 
 
 def _sigma_norm():
@@ -1172,10 +1200,13 @@ def fig_snapshots_mean(sigerr, stage0, figs):
     regiongp_snapM_<short>_tau<N>.png = [ $r$ | $\\widehat r_{SVGP}$ |
     $\\sigma_{SVGP}$ ]: the TRUE residual, the SVGP's predicted residual
     on the SAME color scale (over/under-prediction reads directly), and
-    the EPISTEMIC sigma on the 2026-08-18p white-zero seismic upper-half
-    ramp (CMAP_SIGMA_RAMP, plain Normalize 0..2 -- supersedes the
-    18m/18n/18o baseline-centred norms and the acbc0bc tight range
-    before them).  Template mechanics + the 2026-08-18h
+    the EPISTEMIC sigma EXCESS max(0, sigma_SVGP - sigma_inf) (Sanaa
+    2026-08-18r data-only revision; sigma_inf = the fit's pooled
+    far-field baseline) on the 2026-08-18p white-zero seismic
+    upper-half ramp (CMAP_SIGMA_RAMP, plain Normalize 0..2, title
+    unchanged -- supersedes the 18m/18n/18o baseline-centred norms and
+    the acbc0bc tight range before them).  Template mechanics + the
+    2026-08-18h
     unscored/body treatment via _draw_panel; same L003 epistemic
     envelope gate as the snapE set.  Island tau=3 additionally ships a
     _regbnd variant: thin dotted contour of the region-input saturation
@@ -1244,14 +1275,15 @@ def fig_snapshots_mean(sigerr, stage0, figs):
         # display it certified
         glo = float(np.nanpercentile(g_cat, 0.5))
         ghi = float(np.nanpercentile(g_cat, 99.5))
-        # PER-FIT pooled far-field baseline: REPORTING-ONLY under the
-        # 18p spec (it was the 18o vcenter; the 18p sequential ramp has
-        # no centre parameter -- the value stays in the sidecar so the
-        # caption can state where the far field sits on the 0..2 bar)
+        # PER-FIT pooled far-field baseline = sigma_inf under the 18r
+        # excess ruling: no longer reporting-only -- it is SUBTRACTED
+        # from the displayed sigma (one constant per fit, the
+        # quiescent-flow epistemic floor from the _far_mask sdf>3D
+        # population pooled over the fit's four frames)
         fit_base = float(np.nanmedian(np.concatenate(far_all)))
         print(f'[intuitive] snapM {fit}: RAW shared r +/-{rmax:.4g}, '
-              f'sigma_GP raw range [{glo:.4g}, {ghi:.4g}], far-field '
-              f'baseline (reporting-only) {fit_base:.4g}')
+              f'sigma_GP raw range [{glo:.4g}, {ghi:.4g}], sigma_inf '
+              f'(far-field baseline, SUBTRACTED per 18r) {fit_base:.4g}')
         for (short, tag, member, lab, T0, TS, se, mp, valid, sdf,
              chi) in mem_data:
             t_tgt = np.asarray(mp['snap_times_target'], float)
@@ -1292,6 +1324,12 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                             'sd': float(np.nanstd(mu_v)),
                             'p1_p99': [float(np.nanpercentile(mu_v, 1)),
                                        float(np.nanpercentile(mu_v, 99))]}
+                # 18r EXCESS display: subtract the fit's sigma_inf,
+                # clip rare below-baseline px to 0 (= exact white on
+                # the ramp); clip fraction recorded in the sidecar
+                g_exc = np.clip(g_raw[k] - fit_base, 0.0, None)
+                clip_frac = float(np.mean(
+                    g_raw[k][valid] < fit_base))
                 variants = [('', None)]
                 if member == 'FPC-const' and round(tau_act[k]) == 3:
                     # region-boundary variant (coordinator order): the
@@ -1319,7 +1357,7 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                             (axs[1], m_raw[k],
                              r'$\widehat{r}_{\rm SVGP}$', S.CMAP_FIELD,
                              -rmax, rmax, None, None),
-                            (axs[2], g_raw[k], r'$\sigma_{\rm SVGP}$',
+                            (axs[2], g_exc, r'$\sigma_{\rm SVGP}$',
                              CMAP_SIGMA_RAMP, None, None, dot_lvl,
                              _sigma_norm())):
                         _draw_panel(
@@ -1339,10 +1377,13 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                         'figure': name,
                         'spec': '1x3 posterior-mean snapshot set, Sanaa '
                                 '2026-08-18h + 2026-08-18j RAW-UNITS '
-                                'ruling: [y - y_hat_CNN | r_hat_SVGP '
-                                '| sigma_SVGP], all x sigma_loc '
-                                '(supersedes the standardized display '
-                                'in place)'
+                                'ruling + 2026-08-18r EXCESS-sigma '
+                                'revision: [y - y_hat_CNN | r_hat_SVGP '
+                                '| max(0, sigma_SVGP - sigma_inf)], '
+                                'all x sigma_loc (supersedes the '
+                                'standardized display and the 18p '
+                                'true-sigma panel in place; canvas '
+                                'visually unchanged except the data)'
                                 + ('; sigma panel carries a thin DOTTED '
                                    'contour of the region-input '
                                    'saturation circle sdf = 2D '
@@ -1367,10 +1408,15 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                                           'posterior, pre-likelihood, '
                                           'L004; scaling exact by GP '
                                           'linearity)',
-                            'sigma_SVGP': 'RAW epistemic std '
-                                          'sigma_loc*sqrt(v_GP) '
-                                          '(snap_sigma_gp x '
-                                          'snap_sigma_loc)'},
+                            'sigma_SVGP': 'EXCESS RAW epistemic std '
+                                          '(18r): max(0, sigma_loc*'
+                                          'sqrt(v_GP) - sigma_inf) = '
+                                          'max(0, snap_sigma_gp x '
+                                          'snap_sigma_loc - '
+                                          'sigma_inf); title on the '
+                                          'canvas stays sigma_SVGP '
+                                          '(caption states the '
+                                          'subtraction)'},
                         'title_choice': 'residual panel titled '
                                         '$y-\\widehat{y}_{CNN}$ (full '
                                         'form fits at fontsize 11.5)',
@@ -1389,6 +1435,36 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                                        % (glo, ghi),
                         'sigma_cmap_supersession': SIGMA_SUPERSESSION,
                         'sigma_rule10_note': SIGMA_RULE10_NOTE,
+                        'sigma_display_quantity_18r':
+                            'max(0, sigma_SVGP - sigma_inf) -- the '
+                            'EXCESS epistemic std above the '
+                            'quiescent-flow floor (Sanaa 2026-08-18r: '
+                            'the constant background read as a bias); '
+                            'revision chain 18h -> 18m/n/o -> 18p -> '
+                            '18r, supersedes 18p',
+                        'sigma_inf': {
+                            'value': fit_base,
+                            'provenance': 'per-fit pooled far-field '
+                                          'baseline: median of RAW '
+                                          'sigma_loc*sqrt(v_GP) over '
+                                          'the _far_mask population '
+                                          '(valid & sdf > 3D, D from '
+                                          'the member\'s own sdf '
+                                          'depth) pooled over the '
+                                          'fit\'s four frames '
+                                          '(IND+OOD, both taus) -- '
+                                          'the same _far_mask code '
+                                          'path and value as the 18p '
+                                          'sigma_far_field_baseline_'
+                                          'fit_pooled record (L003 '
+                                          'reconciled)'},
+                        'sigma_clip_fraction_below_baseline':
+                            clip_frac,
+                        'sigma_ood_ceiling_reference':
+                            'on this excess scale the OOD saturation '
+                            'ceiling is prior_sigma - sigma_inf '
+                            '(prior_sigma = sigma_loc*sqrt(kernel '
+                            'outputscale), the RBF bound)',
                         'sigma_far_field_baseline_fit_pooled': fit_base,
                         'far_field_sigma_baseline_raw':
                             _far_baseline(g_raw[k], valid, sdf),
@@ -1735,9 +1811,13 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
     baseline-centred TwoSlopeNorm): CMAP_SIGMA_RAMP = the upper
     white-to-red half of seismic (257 levels, exact-white zero bin,
     asserted at import), plain Normalize(0, 2) -- white AT zero,
-    sequential upward, far field (~0.04) near-white, near-body collar
-    red, deep red = 2; below-baseline blue gone by design.  REAL sigma
-    values on the ticks, data untouched.
+    sequential upward, near-body collar red, deep red = 2.  DATA under
+    the 2026-08-18r EXCESS revision: the sigma panels plot max(0,
+    sigma_SVGP - sigma_inf) with sigma_inf = the island fit's pooled
+    far-field baseline (all four frames, the snapM fit_base value);
+    below-baseline pixels clip to 0 = exact white; title/ramp/norm
+    unchanged from 18p (Sanaa: the subtraction is stated in the
+    caption).
     Crops: the same per-member raw-r^2 _snap_crop
     windows as the snapM sets, one per ROW (the two rows keep their own
     extents -- the layout does NOT force a common window; within a row
@@ -1771,6 +1851,14 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
         N = valid.shape[0]
         coord = (np.arange(N) + 0.5) * (L_DOMAIN / N)
         win, box_rec = _snap_crop(mp, valid, coord)
+        # 18r: the fit's sigma_inf pools the far field over ALL the
+        # member's stored frames (both taus), exactly the snapM
+        # fit_base code path -- collected here per member
+        far = _far_mask(valid, sdf)
+        g_far_frames = [
+            (np.asarray(mp['snap_sigma_gp'][kk], float)
+             * np.asarray(mp['snap_sigma_loc'][kk], float))[far]
+            for kk in range(len(t_act))]
         rows.append(dict(member=member, se=se, tau=float(tau_act[k]),
                          t=float(t_act[k]),
                          frame=int(np.asarray(mp['snap_frames'])[k]),
@@ -1779,6 +1867,7 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                          g_base=_far_baseline(g_raw, valid, sdf),
                          g_far=np.asarray(
                              g_raw[_far_mask(valid, sdf)], float),
+                         g_far_frames=g_far_frames,
                          g_stats=[float(np.nanpercentile(g_raw[valid],
                                                          q))
                                   for q in (50, 99.5)]))
@@ -1800,19 +1889,28 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                           bottom=0.075, wspace=0.06, hspace=0.42)
     extent = [0.0, L_DOMAIN, 0.0, L_DOMAIN]
     axes_rows = []
-    # PER-FIT pooled far-field baseline: REPORTING-ONLY under 18p (was
-    # the 18o vcenter; the sequential ramp has no centre parameter) --
-    # both rows belong to the same island fit, ONE pooled value
+    # 18r sigma_inf: the ISLAND-FIT value -- far field pooled over ALL
+    # FOUR frames of both members, the exact snapM fit_base code path
+    # (chosen over the tau=3-only pooled value so the 2x2 and the snapM
+    # island-fit figures subtract the SAME constant; both recorded)
+    sig_inf2 = float(np.nanmedian(np.concatenate(
+        [f for rw in rows for f in rw['g_far_frames']])))
+    # the 18p-recorded tau=3-only pooled value, kept as cross-reference
     base2 = float(np.nanmedian(np.concatenate(
         [rw['g_far'] for rw in rows])))
-    print('[intuitive] 2x2 sigma pooled far-field baseline '
-          '(reporting-only): %.4g' % base2)
+    print('[intuitive] 2x2 sigma_inf (fit value, all 4 frames, '
+          'SUBTRACTED per 18r): %.4g; tau=3-only pooled baseline '
+          '(cross-ref): %.4g' % (sig_inf2, base2))
+    for rw in rows:
+        rw['clip_frac'] = float(np.mean(
+            rw['g'][rw['valid']] < sig_inf2))
     for r, rw in enumerate(rows):
         row_axes = []
         for j, (fld, pname, cm, kw) in enumerate((
                 (rw['r'], r'$r_{\rm SVGP}$', S.CMAP_FIELD,
                  {'vmin': -VLIM, 'vmax': VLIM}),
-                (rw['g'], r'$\sigma_{\rm SVGP}$', CMAP_SIGMA_RAMP,
+                (np.clip(rw['g'] - sig_inf2, 0.0, None),
+                 r'$\sigma_{\rm SVGP}$', CMAP_SIGMA_RAMP,
                  {'norm': _sigma_norm()}))):
             ax = fig.add_subplot(gs[r, j + 2])
             ax.imshow(
@@ -1876,8 +1974,10 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
         'spec': 'combined island+prism 2x2 paper figure (Sanaa orders '
                 '2026-08-18k + 18l round, case_setup shared-axes '
                 'style): rows = FPC-const IND / FPSq-chirp OOD at '
-                'tau=3, columns = [raw residual titled r_SVGP | raw '
-                'sigma_SVGP]; residual panels bwr, sigma panels the '
+                'tau=3, columns = [raw residual titled r_SVGP | '
+                'EXCESS sigma max(0, sigma_SVGP - sigma_inf), Sanaa '
+                '2026-08-18r data-only revision, title unchanged]; '
+                'residual panels bwr, sigma panels the '
                 '2026-08-18p white-zero seismic upper-half ramp; TWO '
                 'colorbars -- LEFT serves the residual column at FIXED '
                 '[-5, 5], RIGHT serves the sigma column at plain '
@@ -1903,23 +2003,51 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                         'colorbar on CMAP_SIGMA_RAMP under plain '
                         'Normalize(0, 2) (18p); both bars unlabeled '
                         '(different quantities)',
-        'sigma_norm': _sigma_note(base2),
+        'sigma_norm': _sigma_note(sig_inf2),
         'sigma_cmap_supersession': SIGMA_SUPERSESSION,
         'sigma_rule10_note': SIGMA_RULE10_NOTE,
-        'sigma_far_field_baseline_fit_pooled': base2,
+        'sigma_display_quantity_18r':
+            'max(0, sigma_SVGP - sigma_inf) -- the EXCESS epistemic '
+            'std above the quiescent-flow floor (Sanaa 2026-08-18r: '
+            'the constant background read as a bias); revision chain '
+            '18h -> 18m/n/o -> 18p -> 18r, supersedes 18p; canvas '
+            'title stays sigma_SVGP (caption states the subtraction)',
+        'sigma_inf': {
+            'value': sig_inf2,
+            'provenance': 'the ISLAND FIT\'s pooled far-field '
+                          'baseline: median of RAW sigma_loc*'
+                          'sqrt(v_GP) over the _far_mask population '
+                          '(valid & sdf > 3D) pooled over ALL FOUR '
+                          'stored frames of both members -- the '
+                          'exact snapM fit_base code path/value, '
+                          'CHOSEN over the tau=3-only pooled value '
+                          'so the 2x2 and the snapM island-fit '
+                          'figures subtract the SAME constant (L003 '
+                          'reconciled)',
+            'tau3_only_pooled_value_18p_record': base2},
+        'sigma_clip_fraction_below_baseline': {
+            rw['member']: rw['clip_frac'] for rw in rows},
+        'sigma_ood_ceiling_reference':
+            'on this excess scale the OOD saturation ceiling is '
+            'prior_sigma - sigma_inf (prior_sigma = sigma_loc*'
+            'sqrt(kernel outputscale), the RBF bound)',
+        'sigma_far_field_baseline_fit_pooled': sig_inf2,
         'sigma_ramp_appearance': 'sigma raw p99.5 %.3g (island) / '
-                                 '%.3g (prism); on the 18p white-zero '
-                                 'seismic ramp the far field (~%.3g) '
-                                 'renders near-white and the '
-                                 'near-body annulus red, deep red = '
-                                 '2 (supersedes the 18l [-2,2] '
+                                 '%.3g (prism); under 18r the far '
+                                 'field sits AT ~0 (its baseline '
+                                 '%.3g subtracted, negatives clipped '
+                                 'to exact white) and the near-body '
+                                 'annulus red, deep red = 2 '
+                                 '(supersedes the 18l [-2,2] '
                                  '0-centred bar whose background '
                                  'read pale pink, the 18m/18n '
                                  '0.5-centred bars whose background '
-                                 'read light blue, and the 18o '
-                                 'baseline-centred TwoSlopeNorm)'
+                                 'read light blue, the 18o '
+                                 'baseline-centred TwoSlopeNorm, and '
+                                 'the 18p true-sigma near-white '
+                                 'background)'
                                  % (rows[0]['g_stats'][1],
-                                    rows[1]['g_stats'][1], base2),
+                                    rows[1]['g_stats'][1], sig_inf2),
         'far_field_sigma_baseline_raw': {
             rw['member']: rw['g_base'] for rw in rows},
         'residual_title_choice': 'left panels titled r_SVGP (Sanaa: '
@@ -1936,7 +2064,9 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                   't_actual_stored_frame': rw['t'],
                   'frame_index': rw['frame'],
                   'crop': rw['box'],
-                  'sigma_raw_p50_p995': rw['g_stats']}
+                  'sigma_raw_p50_p995': rw['g_stats'],
+                  'sigma_clip_fraction_below_baseline':
+                      rw['clip_frac']}
                  for rw in rows],
         'prism_sigma_time_independence': 'FPSq-chirp snap_mean_gp and '
                                          'snap_sigma_gp are byte-'
