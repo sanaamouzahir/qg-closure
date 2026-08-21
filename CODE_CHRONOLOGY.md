@@ -47,7 +47,8 @@ tables (p2/p3 final) exist as cluster mails only — not in git.
 
 | last touch | birth | file | status | role |
 |---|---|---|---|---|
-| 2026-08-21 | 08-21 | scripts/sge/submit_jnn_match.sh | **ACTIVE** | I18 three-job submit wrapper for jnnmatch arm (trainer + LIVE + FINALIZE monitors, T2 card, NaN-policy compliant) |
+| 2026-08-21 | 08-21 | scripts/orcd/jnn_match_a12t.sbatch | **ACTIVE** | ORCD/Slurm port of the a12t recipe (mit_normal_gpu, gres=gpu:1; L017 provenance stamp: repo sha + payload/ckpt sha256 into the run dir) — the CURRENT submission path (Sanaa 2026-08-21: submit on ORCD, not mseas) |
+| 2026-08-21 | 08-21 | scripts/sge/submit_jnn_match.sh | CAMPAIGN | I18 three-job submit wrapper for jnnmatch arm on mseas/SGE (trainer + LIVE + FINALIZE monitors, T2 card) — superseded same-day by the ORCD sbatch as the submission path; kept for an mseas fallback |
 | 2026-08-21 | 07-09 | training/train_deriv_rollout.py | **ACTIVE** | rollout-in-the-loss FT trainer: unroll curriculum, free-analytic tail, vn penalty, trust anchor, jnn/jnnmatch modes (rho_rows fix 475da0e) + 08-21 hardening: jnnmatch premise guard (skip when rho_anal>1.02, own-probe estimate), den floor 0.1*\|\|u\|\|, optional Route-B rho hinge, equal-care best.pt score (blown-val penalty + fb term), probe-alignment log, inferred grad_kernel recorded |
 | 2026-08-21 | 07-28 | scripts/sge/jnn_match_a12_job.sh | **ACTIVE** | recipe a12t (08-21): trust anchor 1.2/10%, rho-hinge 1.0, probe-iters 3; submit via submit_jnn_match.sh |
 | 2026-08-21 | 07-27 | diagnostics/jnn_rho_by_root.py (+ _job.sh) | ACTIVE | per-(member,dT) spectral radius of J_NN via power iteration + 08-21: --dev-steps sweep, deep_roots fallback, payload columns |
