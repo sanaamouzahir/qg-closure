@@ -24,9 +24,12 @@ deriv7_filtered_floor0.1        control, width-15 uncond      Nddot pooled 0.186
              └→ p1a/p1b anchored FT arms (07-15/16)             REJECTED (gates 2.36x/1.70x)
              └→ rollout_ft_w31_p2_trust_vn05 ep20 (07-18)       ACCEPTED FT ckpt (gate 0.98x)
                    └→ p3 certv2 arm (07-19/20)                  gate landed 07-20 (mail-only)
-                   └→ jnn → jnnmatch arms (07-21 → 07-28)       CURRENT METHOD; a12 run died
-                                                                ep0 (rho_rows NameError, fixed
-                                                                475da0e 07-30); redeploy pending
+                   └→ jnn → jnnmatch arms (07-21 → 07-28)       CURRENT METHOD; hardened 08-21
+                                                                (f2f4421): premise guard + rho
+                                                                hinge + trust anchor + equal-care
+                                                                selection; relaunch via
+                                                                submit_jnn_match.sh --go, run
+                                                                jnn_match_a12t
 ```
 
 **Latest recorded a-priori numbers (in git):**
@@ -44,16 +47,18 @@ tables (p2/p3 final) exist as cluster mails only — not in git.
 
 | last touch | birth | file | status | role |
 |---|---|---|---|---|
-| 2026-07-30 | 07-09 | training/train_deriv_rollout.py | **ACTIVE** | rollout-in-the-loss FT trainer: unroll curriculum, free-analytic tail, vn penalty, trust anchor, jnn/jnnmatch modes (rho_rows fix 475da0e) |
-| 2026-07-28 | 07-28 | scripts/sge/jnn_match_a12_job.sh | **ACTIVE** | Jacobian-action-matching arm (λ10, anchor 1.2) — the current-method submitter; redeploy pending |
-| 2026-07-27 | 07-27 | diagnostics/jnn_rho_by_root.py (+ _job.sh) | ACTIVE | per-(member,dT) spectral radius of J_NN via power iteration |
-| 2026-07-27 | 07-20 | diagnostics/nn_amplification.py | ACTIVE | matrix-free ρ(J_NN) through autodiff JVPs, unit-gated; jnnmatch feature (freeze-σ, u1) |
+| 2026-08-21 | 08-21 | scripts/sge/submit_jnn_match.sh | **ACTIVE** | I18 three-job submit wrapper for jnnmatch arm (trainer + LIVE + FINALIZE monitors, T2 card, NaN-policy compliant) |
+| 2026-08-21 | 07-09 | training/train_deriv_rollout.py | **ACTIVE** | rollout-in-the-loss FT trainer: unroll curriculum, free-analytic tail, vn penalty, trust anchor, jnn/jnnmatch modes (rho_rows fix 475da0e) + 08-21 hardening: jnnmatch premise guard (skip when rho_anal>1.02, own-probe estimate), den floor 0.1*\|\|u\|\|, optional Route-B rho hinge, equal-care best.pt score (blown-val penalty + fb term), probe-alignment log, inferred grad_kernel recorded |
+| 2026-08-21 | 07-28 | scripts/sge/jnn_match_a12_job.sh | **ACTIVE** | recipe a12t (08-21): trust anchor 1.2/10%, rho-hinge 1.0, probe-iters 3; submit via submit_jnn_match.sh |
+| 2026-08-21 | 07-27 | diagnostics/jnn_rho_by_root.py (+ _job.sh) | ACTIVE | per-(member,dT) spectral radius of J_NN via power iteration + 08-21: --dev-steps sweep, deep_roots fallback, payload columns |
+| 2026-08-21 | 07-20 | diagnostics/nn_amplification.py | ACTIVE | matrix-free ρ(J_NN) through autodiff JVPs, unit-gated; jnnmatch feature (freeze-σ, u1) + 08-21: r3anal Jacobian power-iterated at every NN-rolled dev state (Route A(ii) premise verifier, alert when rho_anal>1.02) |
+| 2026-08-21 | 07-14 | training/accept_ft_gate.py | ACTIVE | mechanical FT acceptance gate (per-cell ≤ 1.10× pre-FT) + 08-21: gates Ndot AND Nddot by default (worst order governs), Ny-aware keys |
+| 2026-08-21 | 07-06 | diagnostics/monitor_training.py | ACTIVE | training monitor, X1–X6 reflex ladder + 08-21: ep0 train=inf needs 2 consecutive epochs, finalize stale-marker fix (epoch-matched), order-weight-aware inversion, STAB-REGRESSION trigger (fb_s*/n_blown_val) |
 | 2026-07-21 | 07-21 | scripts/sge/wiener_amp_tests_job.sh · diagnostics/test_A.py | PROBE | amplification unit checks (jnn era) |
 | 2026-07-20 | 07-20 | diagnostics/{analyze_blowup_modes, certificate_transient_growth, compare_arms_stepwise, history_companion_spectrum, unit_check_rollout_closure}.py · scripts/sge/blowup_instrument_job.sh | ACTIVE | blow-up instrumentation suite (per-shell enstrophy, ρ vs max‖Aⁿ‖, lockstep arms, history-FD companion spectrum) |
 | 2026-07-20 | 07-07 | training/rollout_aposteriori.py | **ACTIVE** | THE a-posteriori driver: r3anal arm, --track-lte, dissipative proj, kcut/gamma/clip, closure-apply folded/postadd, nddot-depth probe |
 | 2026-07-19 | 07-13 | training/wiener_certificate.py | ACTIVE | differentiable per-shell |G_eff| of the closed scheme (single-slot + annulus + developed-refresh, certv2) |
 | 2026-07-19 | 07-19 | scripts/sge/submit_w31_p3_certv2.sh | CAMPAIGN | p3 certificate-v2 arm (superseded as method by jnnmatch, Sanaa 07-28) |
-| 2026-07-18 | 07-14 | training/accept_ft_gate.py | ACTIVE | mechanical FT acceptance gate (per-cell Nddot ≤ 1.10× pre-FT) |
 | 2026-07-16..18 | — | scripts/sge/{submit_w31_p2_trust, p2_final_eval_job, p2_snapshot_eval_job, postft_eval_job, postft_longroll_job}.sh | CAMPAIGN | p2 trust-anchor FT + its eval/gate chain (produced ACCEPTED vn05) |
 | 2026-07-15 | 07-15 | diagnostics/digest_writer.py | ACTIVE | I23b digest (progress.csv/status.md) for cluster jobs |
 | 2026-07-15 | 07-15 | diagnostics/plot_w31_{curves,vs_condv2}_20260715.py | CAMPAIGN | the w31 scoreboard figures/table generators |
@@ -64,7 +69,6 @@ tables (p2/p3 final) exist as cluster mails only — not in git.
 | 2026-07-13 | 07-13 | diagnostics/{dissproj_ladder_report, truncation_term_ratios}.py · scripts/sge/apost_dissproj_*_job.sh | CAMPAIGN | P0 dissipative-projection ladder (B1/B2 FAIL, B3 PASS) + R-ratio test |
 | 2026-07-12 | 07-12 | scripts/sge/apost_psw3_job.sh (+ apost_opt2_rep_job.sh 07-11) | CAMPAIGN | psw3 per-stride-hinge ladder + replication grid (30 truth refs reused) |
 | 2026-07-11 | 07-11 | scripts/sge/apost_opt2_job.sh | CAMPAIGN | opt2 verdict ladder (the 16.6x headline) |
-| 2026-07-11 | 07-06 | diagnostics/monitor_training.py | ACTIVE | training monitor, X1–X6 reflex ladder |
 | 2026-07-09 | 07-09 | scripts/sge/{train_deriv_rollout_job, apost_rollsmoke_job, apost_matrix*_job, apost_world23_job, eval_deriv_job, diag_job}.sh | CAMPAIGN | rollout-FT three-job unit + 07-09 apost matrix/world23/eval wave |
 | 2026-07-09 | 07-02 | training/eval_deriv_by_root.py | **ACTIVE** | per-(member,dT,order) rel-L2 of any ckpt (--model auto; --grad-kernel must match ckpt) |
 | 2026-07-08 | 07-07 | training/model_cond_local.py | **ACTIVE** | the conditioned-local deliverable: TapModulator, σ̂ context, (dT/dT_ref)^(S−k) amps |
