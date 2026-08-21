@@ -434,6 +434,7 @@ def jnn_window_penalty(rc, one_step, omega_stack, vn_lambda, device,
     penalty pushes it below 1-eps exactly like vn_penalty, but on the REAL
     network amplification instead of the analytic freeze."""
     from qg.solver.opt.basis import to_physical
+    set_globals(rc)   # cond sigma-hat context reads ra._LX/_LY at call time
     if eps is None:
         eps = wc.EPS_MARGIN
     S = len(omega_stack)
@@ -468,17 +469,21 @@ def jnn_window_penalty(rc, one_step, omega_stack, vn_lambda, device,
     # the most-unstable windows. rho clamped only as an inf-safety, far above physical.
     import math
     _lrho = torch.log(rho.clamp(1e-30, 1e30))  # noqa: E501  (jnn hinge below)
-    # VALIDITY MASK (mirrors the analytic cert's |dt*sigma|<=0.5): windows whose
-    # amplification is past the frozen-linearization convergence radius are the
-    # unlearnable past-DeltaT* states -- exclude them (detached mask -> zero
-    # gradient) so the penalty targets the LEARNABLE regime, not futile windows.
+    # VALIDITY MASK (rho-scale cutoff -- NOT the analytic cert's |dt*sigma|
+    # physics mask): windows already amplifying > 50x/step are mid-blowup
+    # noise past any linearizable regime; exclude them (detached mask -> zero
+    # gradient) so the penalty targets the LEARNABLE regime. NB this zeroes
+    # the gradient on the most-unstable windows BY DESIGN -- the free-tail
+    # hinge and the val fb probe still see them.
     _valid = (rho <= 50.0).to(rho.dtype).detach()
     loss = vn_lambda * _valid * torch.relu(_lrho - math.log(1.0 - eps)) ** 2
     return loss, float(rho.detach()), u_new
 
 
 def jnnmatch_window_penalty(rc, one_step_nn, one_step_anal, omega_stack,
-                            vn_lambda, device, u_probe, probe_iters=1):
+                            vn_lambda, device, u_probe, probe_iters=1,
+                            u_probe_anal=None, analrho_max=1.02,
+                            den_floor=0.1, rho_hinge_lambda=0.0, eps=None):
     """Jacobian-ACTION matching to the analytic closure (Sanaa directive
     2026-07-28): the network approximates the LTE, and a zero-error network
     reproduces it exactly — so the Jacobian of the NN-augmented step must
@@ -489,15 +494,35 @@ def jnnmatch_window_penalty(rc, one_step_nn, one_step_anal, omega_stack,
     state-dependent, achievable-by-construction stability target, unlike
     the fixed 0.98 hinge (which fights legitimate transient growth).
 
-    loss = vn_lambda * ||J_nn u - J_anal u||^2 / ||J_anal u||^2
+    loss = vn_lambda * ||J_nn u - J_anal u||^2 / max(||J_anal u||^2, floor)
     along the persistent probe u (companion shift rows are identical by
     construction, so matching the row-0 action is the whole difference).
     J_anal u is GRAD-FREE (no theta in the analytic arm). The probe
     power-iterates on the NN companion — the dominant direction of the
     CURRENT network, where a spectral mismatch matters most right now.
-    Returns (loss, rho_nn, rho_anal, u_new); rho_anal is the per-window
-    amplification target for the no-pooling log."""
+
+    GOAL-SPEC hardening (Sanaa 2026-08-21 sweep):
+      (a) PREMISE GUARD: rho_anal is now estimated along the ANALYTIC
+          companion's OWN persistent probe u_probe_anal (its dominant
+          direction — the NN-probe Rayleigh ratio was not a valid
+          rho(J_anal) estimator). If rho_anal > analrho_max the premise
+          "the analytic scheme is stable at this state" fails: the match
+          loss is SKIPPED for the window (matching would train the NN
+          TOWARD an unstable action) and the row is flagged skipped=1.
+      (b) DENOMINATOR FLOOR: den >= den_floor*||u|| — the state-normalized
+          gradient can no longer explode on quiescent/small-J_anal windows
+          (rule-16 mechanism on the stability term).
+      (c) OPTIONAL ROUTE-B HINGE: rho_hinge_lambda > 0 adds the jnn
+          log-space hinge on the DIFFERENTIABLE rho_nn — matching bounds
+          the action along one direction only; the hinge enforces
+          rho_nn <= 1-eps directly on top.
+      (d) ALIGNMENT: |<u_new, u_probe>| returned per call — the amortized
+          power iteration's convergence made visible in the rho log.
+    Returns (loss, rho_nn, rho_anal, u_new, u_anal_new, align, skipped)."""
     from qg.solver.opt.basis import to_physical
+    set_globals(rc)   # cond sigma-hat context reads ra._LX/_LY at call time
+    if eps is None:
+        eps = wc.EPS_MARGIN
     S = len(omega_stack)
 
     def aug(one_step, om_stack):
@@ -528,18 +553,48 @@ def jnnmatch_window_penalty(rc, one_step_nn, one_step_anal, omega_stack,
     ya = aug(one_step_anal, xa)
     wa = torch.zeros_like(ya, requires_grad=True)
     (ga,) = torch.autograd.grad(ya, xa, grad_outputs=wa, create_graph=True)
-    (ju_anal,) = torch.autograd.grad(ga, wa, grad_outputs=u_probe)
+    (ju_anal,) = torch.autograd.grad(ga, wa, grad_outputs=u_probe,
+                                     retain_graph=True)
     ju_anal = ju_anal.detach()
 
-    den = ju_anal.norm().clamp_min(1e-30)
-    loss = vn_lambda * ((ju_nn - ju_anal).norm() / den) ** 2
+    # (a) rho(J_anal) along the ANALYTIC companion's OWN amortized probe
+    if u_probe_anal is None:
+        u_probe_anal = u_probe
+    (ju_an_own,) = torch.autograd.grad(ga, wa, grad_outputs=u_probe_anal)
+    ju_an_own = ju_an_own.detach()
+    Au_an_own = torch.cat([ju_an_own[None], u_probe_anal[:-1]], 0)
+    ua_norm = u_probe_anal.norm().clamp_min(1e-30)
+    rho_anal = float(Au_an_own.norm() / ua_norm)
+    u_anal_new = (Au_an_own / Au_an_own.norm().clamp_min(1e-30)).detach()
+
     unorm = u_probe.norm().clamp_min(1e-30)
-    Au_nn = torch.cat([ju_nn.detach()[None], u_probe[:-1]], 0)
-    Au_an = torch.cat([ju_anal[None], u_probe[:-1]], 0)
-    rho_nn = float(Au_nn.norm() / unorm)
-    rho_anal = float(Au_an.norm() / unorm)
+    # differentiable rho_nn (graph via ju_nn) -- used by the optional hinge
+    Au_nn_t = torch.cat([ju_nn[None], u_probe[:-1]], 0)
+    rho_nn_t = Au_nn_t.norm().clamp_min(1e-30) / unorm
+    rho_nn = float(rho_nn_t.detach())
+
+    skipped = rho_anal > analrho_max
+    if skipped:
+        # premise violated: do NOT match toward an unstable analytic action.
+        # Zero VALUE but graph-CONNECTED (ju_nn*0): the call site's
+        # (l_vn/chunk).backward() must stay legal on the skipped path.
+        loss = ju_nn.sum() * 0.0
+    else:
+        # (b) floored denominator: bounded state-normalized gradient
+        den = ju_anal.norm().clamp_min(den_floor * float(unorm)).clamp_min(1e-30)
+        loss = vn_lambda * ((ju_nn - ju_anal).norm() / den) ** 2
+    # (c) optional direct Route-B hinge on rho_nn (log-space, jnn form),
+    # active regardless of the premise guard; same rho-scale validity cutoff
+    if rho_hinge_lambda > 0.0 and rho_nn <= 50.0:
+        _lr = torch.log(rho_nn_t.clamp(1e-30, 1e30))
+        loss = loss + rho_hinge_lambda * \
+            torch.relu(_lr - math.log(1.0 - eps)) ** 2
+
+    Au_nn = Au_nn_t.detach()
     u_new = (Au_nn / Au_nn.norm().clamp_min(1e-30)).detach()
-    return loss, rho_nn, rho_anal, u_new
+    # (d) probe alignment: 1.0 = converged amortized power iteration
+    align = float((u_new * u_probe).sum().abs() / unorm)
+    return loss, rho_nn, rho_anal, u_new, u_anal_new, align, skipped
 
 
 def developed_stack(rc: RootCtx, one_step, omega_stack, n_steps, device):
@@ -804,7 +859,7 @@ def build_or_load_model(args, ref_rc: RootCtx, device):
     n_par = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"[model] {name}  n_snapshots={n_snap}  grad_kernel={gk}  "
           f"trainable params={n_par:,}  dtype=float64")
-    return model, name, n_snap
+    return model, name, n_snap, gk
 
 
 # --------------------------------------------------------------------------- #
@@ -1115,6 +1170,37 @@ def main():
                         'each), sharpening the probe toward the dominant '
                         'eigendirection before the loss-carrying apply. '
                         '1 = legacy amortized behavior.')
+    p.add_argument('--vn-analrho-max', type=float, default=1.02,
+                   help='jnnmatch PREMISE GUARD: skip the match loss on '
+                        'windows whose rho(J_anal) (own-probe estimate) '
+                        'exceeds this — matching toward an unstable analytic '
+                        'action trains instability. Default 1.02 = 1 + the '
+                        'certificate margin. Skipped windows are counted, '
+                        'flagged in rho_by_window.csv, and alarmed once per '
+                        'epoch.')
+    p.add_argument('--vn-den-floor', type=float, default=0.1,
+                   help='jnnmatch denominator floor as a fraction of ||u||: '
+                        'den = max(||J_anal u||, floor*||u||). Bounds the '
+                        'state-normalized stability gradient on quiescent '
+                        'windows (rule-16 mechanism on the stability term).')
+    p.add_argument('--vn-rho-hinge', type=float, default=0.0,
+                   help='jnnmatch ROUTE-B hinge weight: adds the jnn '
+                        'log-space penalty relu(log rho_nn - log(1-eps))^2 '
+                        'on the DIFFERENTIABLE rho_nn, on top of action '
+                        'matching (matching bounds one direction only). '
+                        '0 = off.')
+    p.add_argument('--val-blown-penalty', type=float, default=1.0,
+                   help='rel-L2 value a BLOWN val window contributes to the '
+                        'per-stride val mean (goal-spec fix: blown windows '
+                        'used to be silently EXCLUDED, letting val improve '
+                        'as stability worsened). 1.0 = 100%% error, the '
+                        'bare-arm scale.')
+    p.add_argument('--score-stab-lambda', type=float, default=1.0,
+                   help='weight of the stability term in the best-ckpt '
+                        'score: score = val + anchor_lambda*anc_val + '
+                        'THIS * mean_s fb_s (free-roll blow-up fraction). '
+                        'Equal-care rule: stability must vote in selection. '
+                        '0 restores the (rejected) accuracy-only score.')
     p.add_argument('--vn-mode', choices=['analytic', 'jnn', 'jnnmatch'],
                    default='analytic',
                    help='analytic = frozen-i*sigma certificate (assemble_geff, Test-A BLIND); jnn = the network Jacobian amplification via amortized power iteration (Test-A payoff 2026-07-21)')
@@ -1253,7 +1339,8 @@ def main():
                   if (rc.Ny, rc.Nx, rc.Lx, rc.Ly) == ref_key)
 
     # ---- model ----
-    model, model_name, n_snap = build_or_load_model(args, ref_rc, device)
+    model, model_name, n_snap, gk_inferred = \
+        build_or_load_model(args, ref_rc, device)
     if n_snap != 7:
         raise SystemExit("stencil depth != 7 unsupported by the deep-window "
                          "indexing (chrono 0..6s)")
@@ -1308,6 +1395,7 @@ def main():
                       f'+{args.anchor_lambda:g}*apriori_anchor')
     (run_dir / 'config.json').write_text(json.dumps(
         vars(args) | {'model': model_name, 'n_snapshots': n_snap,
+                      'grad_kernel': gk_inferred,   # INFERRED from the ckpt
                       'objective': objective,
                       'schedule_M': schedule,
                       'deep_roots': [str(r.root) for r in rcs]},
@@ -1330,7 +1418,10 @@ def main():
                    # anchor columns APPENDED after elapsed_s (positional
                    # parsers unaffected, F1 convention); nan when anchor off
                    + ',anc_train,anc_val,anc_Ndot,anc_Nddot,anc_N3dot'
-                   + ',anc_med_Ndot,anc_med_Nddot,anc_med_N3dot\n')
+                   + ',anc_med_Ndot,anc_med_Nddot,anc_med_N3dot'
+                   # equal-care selection columns (2026-08-21): the actual
+                   # best.pt score and its stability component
+                   + ',score,stab_score\n')
     print(f"[rollout-train] run={run}  strides={strides}  "
           f"grad_mode={args.grad_mode}  checkpoint_steps={args.checkpoint_steps}  "
           f"free_weight={args.free_weight_map}  "
@@ -1520,6 +1611,7 @@ def main():
         geff_maxes = []                     # P1(b) certificate histogram data
         rho_rows = []                       # jnnmatch: PER-WINDOW rows (never
         #                                     pooled — Sanaa standing rule)
+        n_analrho_skip = 0                  # premise-guard skips this epoch
         for c0 in range(0, len(samples), args.batch_size):
             chunk = samples[c0:c0 + args.batch_size]
             optim.zero_grad()
@@ -1560,17 +1652,33 @@ def main():
                                                   dtype=torch.float64, device=device)
                                 _up = _up / _up.norm().clamp_min(1e-30)
                             if args.vn_mode == 'jnnmatch':
-                                l_vn, gmax_w, _ranal, _up = \
+                                _ka = _key + ('anal',)
+                                _upa = vn_u_probes.get(_ka)
+                                if _upa is None:
+                                    _upa = torch.randn(
+                                        len(vstk), rc.Ny, rc.Nx,
+                                        dtype=torch.float64, device=device)
+                                    _upa = _upa / _upa.norm().clamp_min(1e-30)
+                                (l_vn, gmax_w, _ranal, _up, _upa,
+                                 _align, _skipped) = \
                                     jnnmatch_window_penalty(
                                         rc, steppers[(rc.member, s)],
                                         steppers_anal[(rc.member, s)], vstk,
                                         args.vn_lambda / len(vn_stacks),
                                         device, _up,
-                                        probe_iters=args.vn_probe_iters)
+                                        probe_iters=args.vn_probe_iters,
+                                        u_probe_anal=_upa,
+                                        analrho_max=args.vn_analrho_max,
+                                        den_floor=args.vn_den_floor,
+                                        rho_hinge_lambda=args.vn_rho_hinge)
+                                vn_u_probes[_ka] = _upa
+                                if _skipped:
+                                    n_analrho_skip += 1
                                 rho_rows.append(
                                     (ep, rc.member, s,
                                      'ic' if _vi == 0 else 'dev',
-                                     gmax_w, _ranal, float(l_vn.detach())))
+                                     gmax_w, _ranal, float(l_vn.detach()),
+                                     f'{_align:.4f}', int(_skipped)))
                             else:
                                 l_vn, gmax_w, _up = jnn_window_penalty(
                                     rc, steppers[(rc.member, s)], vstk,
@@ -1638,7 +1746,7 @@ def main():
         return (tot / max(nb, 1), tot_stab / max(nb, 1), n_blown, n_skip,
                 geff_maxes,
                 tot_anc / max(n_anc, 1) if n_anc else float('nan'),
-                rho_rows)
+                rho_rows, n_analrho_skip)
 
     def val_epoch():
         model.train(False)
@@ -1655,13 +1763,19 @@ def main():
                         losses, _, blown = unroll_losses(
                             rc, steppers[(rc.member, s)], omega_stack, truth,
                             M, is_closure=True)
-                        # blown windows are COUNTED, not averaged: one inf
-                        # would otherwise poison the whole stride and best-
-                        # ckpt selection. n_blown_val is logged; a nonzero
-                        # count IS the instability signal.
-                        if blown or not losses:
+                        # blown windows: counted AND averaged at the finite
+                        # penalty value (goal-spec fix 2026-08-21: silently
+                        # excluding them let val IMPROVE as stability
+                        # worsened — the stability-blind-best.pt bug). The
+                        # penalty (default 1.0 = 100% error) keeps the mean
+                        # finite while making every blow-up cost more than
+                        # any accuracy gain on the survivors.
+                        if blown:
                             n_blown_val += 1
+                            vals.append(float(args.val_blown_penalty))
                             continue
+                        if not losses:      # no data, NOT an instability --
+                            continue        # exclude, never penalize (G4)
                         vals.append(float(torch.stack(losses).mean()))
                 per_stride[s] = float(np.mean(vals)) if vals else float('nan')
         # free-roll probe: --val-free-steps truth-free steps from the raw
@@ -1727,22 +1841,30 @@ def main():
         te0 = time.time()
         M_epoch = schedule[ep]
         (tr, tr_stab, n_blown, n_skip, geff_maxes,
-         tr_anc, rho_rows) = train_epoch(ep, M_epoch, rng)
+         tr_anc, rho_rows, n_analrho_skip) = train_epoch(ep, M_epoch, rng)
+        if rho_rows:
+            # per-window, per-(member, stride, stack) log — the ONLY
+            # legitimate rho record (no pooled scalars drive decisions).
+            # NB: written whenever rows exist — NOT gated on geff_maxes
+            # (an all-non-finite-penalty epoch must still log its rhos).
+            new = not (run_dir / 'rho_by_window.csv').exists()
+            with open(run_dir / 'rho_by_window.csv', 'a') as rf_:
+                if new:
+                    rf_.write('ep,member,stride,stack,rho_nn,rho_anal,'
+                              'match_loss,probe_align,analrho_skipped\n')
+                for row in rho_rows:
+                    rf_.write(','.join(str(v) for v in row) + '\n')
+        if n_analrho_skip:
+            print(f"[ep {ep:03d}] PREMISE-GUARD: match loss skipped on "
+                  f"{n_analrho_skip} window visit(s) with rho_anal > "
+                  f"{args.vn_analrho_max:g} — the analytic scheme is NOT "
+                  f"stable at those states; see rho_by_window.csv "
+                  f"analrho_skipped rows")
         if geff_maxes:
             gm = np.asarray(geff_maxes, dtype=np.float64)
             with open(run_dir / 'geff_hist.csv', 'a') as gf:
                 gf.write(f"{ep},{gm.size},{gm.mean():.6f},"
                          f"{np.percentile(gm, 95):.6f},{gm.max():.6f}\n")
-            if rho_rows:
-                # per-window, per-(member, stride, stack) log — the ONLY
-                # legitimate rho record (no pooled scalars drive decisions)
-                new = not (run_dir / 'rho_by_window.csv').exists()
-                with open(run_dir / 'rho_by_window.csv', 'a') as rf_:
-                    if new:
-                        rf_.write('ep,member,stride,stack,rho_nn,rho_anal,'
-                                  'match_loss\n')
-                    for row in rho_rows:
-                        rf_.write(','.join(str(v) for v in row) + '\n')
             _vlbl = ("J_NN rho" if args.vn_mode == "jnn"
                      else "J match rho_nn" if args.vn_mode == "jnnmatch"
                      else "|G_eff|")
@@ -1771,17 +1893,25 @@ def main():
             sys.exit(9)
         _nan_streak = 1 if ep_bad else 0
         sched.step()
-        # best-ckpt score = the TRAINING objective's val analogue: rollout val
-        # + lambda * anchor val when the anchor is on (a ckpt that trades all
-        # a-priori accuracy for rollout val must not win)
-        score = (va + args.anchor_lambda * anc_val
-                 if anc_vl is not None and np.isfinite(anc_val) else va)
+        # best-ckpt score = the TRAINING objective's val analogue, EQUAL-CARE
+        # form (goal-spec 2026-08-21): rollout val (blown windows penalized,
+        # not excluded) + lambda*anchor val (accuracy must not be traded away)
+        # + score_stab_lambda * mean free-roll blow-up fraction (stability
+        # must VOTE in selection — the fb probe is THE stability number the
+        # supervised val cannot see).
+        stab_score = float(np.nanmean([fb[s] for s in strides]))
+        if not np.isfinite(stab_score):
+            stab_score = 0.0
+        score = va + args.score_stab_lambda * stab_score
+        if anc_vl is not None and np.isfinite(anc_val):
+            score = score + args.anchor_lambda * anc_val
         improved = score < best
         payload = {'model': model.state_dict(), 'epoch': ep, 'val': va,
                    'anchor_val': anc_val, 'score': score,
+                   'stab_score': stab_score,
                    'config': vars(args) | {'model': model_name,
                                            'n_snapshots': n_snap,
-                                           'grad_kernel': args.grad_kernel,
+                                           'grad_kernel': gk_inferred,
                                            'out_orders': args.out_orders}}
         if improved:
             best = score
@@ -1803,7 +1933,8 @@ def main():
                                 else [float("nan")] * 3)) + ','
                     + ','.join(f'{v:.6e}' for v in
                                (anc_med if anc_med is not None
-                                else [float("nan")] * 3)) + '\n')
+                                else [float("nan")] * 3))
+                    + f',{score:.6e},{stab_score:.4f}\n')
         if ep % args.print_every == 0 or improved:
             vs = ' '.join(f's{s}={va_s[s]:.3e}' for s in strides)
             rs = ' '.join(f's{s}={rf[s][0]:.4f}/{rf[s][1]:.4f}'

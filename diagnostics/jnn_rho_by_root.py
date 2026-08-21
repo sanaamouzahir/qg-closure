@@ -43,10 +43,19 @@ def main():
     ap.add_argument('--chunk-id', type=int, default=1)
     ap.add_argument('--n-chunks', type=int, default=1)
     ap.add_argument('--n-iter', type=int, default=40)
+    ap.add_argument('--dev-steps', default='0',
+                    help='comma dev-step list forwarded to nn_amplification '
+                         '(goal-spec 2026-08-21: rho at w0 AND NN-rolled '
+                         'states, e.g. "0,15,30"; was hardcoded 0)')
     ap.add_argument('--device', default='cpu')
     args = ap.parse_args()
 
-    roots = json.load(open(args.roots_from))['roots']
+    cfg = json.load(open(args.roots_from))
+    roots = cfg.get('roots') or cfg.get('deep_roots')
+    if not roots:
+        raise SystemExit(f"{args.roots_from}: no 'roots'/'deep_roots' key "
+                         f"(rollout-FT configs carry 'deep_roots'; a-priori "
+                         f"configs carry 'roots')")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     tag = Path(args.ckpt).resolve().parent.name
@@ -61,14 +70,18 @@ def main():
         n = int(np.load(root / 'packed' / 'inputs.npy',
                         mmap_mode='r').shape[0])
         ic = n // 2
-        oj = out_dir / f'rho_{tag}_{member}_dT{dT:g}.json'
+        # NB: nn_amplification appends '.json' to --out itself -- pass the
+        # stem (the old code passed *.json and produced *.json.json)
+        oj = out_dir / f'rho_{tag}_{member}_dT{dT:g}'
         cmd = [sys.executable, '-u', str(HERE / 'nn_amplification.py'),
                '--ckpt', str(args.ckpt), '--root-dir', str(root),
                '--ic-index', str(ic), '--Delta-T', f'{dT:g}',
-               '--dev-steps', '0', '--n-iter', str(args.n_iter),
+               '--dev-steps', str(args.dev_steps),
+               '--n-iter', str(args.n_iter),
                '--device', args.device, '--freeze-sigma',
                '--u1-informational', '--out', str(oj)]
-        print(f'[cell] {member} dT={dT:g} ic={ic} (n={n})', flush=True)
+        print(f'[cell] {member} dT={dT:g} ic={ic} (n={n}) '
+              f'dev_steps={args.dev_steps}', flush=True)
         r = subprocess.run(cmd, capture_output=True, text=True)
         txt = r.stdout + r.stderr
         # controls from the unit-check lines; closure IC rho from U4 (the
@@ -85,10 +98,33 @@ def main():
                       else ('FAIL' if 'UNIT CHECKS FAILED' in txt
                             else f'rc={r.returncode}')),
         }
+        # per-dev-state rho, both arms, from the JSON payload (Route A(ii)
+        # + B(ii)): columns rho_closure_dev<k> / rho_anal_dev<k>
+        try:
+            payload = json.loads(Path(str(oj) + '.json').read_text())
+            for pr in payload.get('rows', []):
+                st, kind = int(pr['step']), str(pr['kind'])
+                if st == 0 and kind in ('truth',):
+                    continue
+                col = ('rho_anal_dev' if kind.startswith('anal')
+                       else 'rho_closure_dev') + str(st)
+                if kind == 'anal-ic':
+                    col = 'rho_anal_ic'
+                row[col] = f"{float(pr['rho']):.6f}"
+        except (OSError, ValueError, KeyError) as e:
+            row['payload_note'] = f'json-unreadable:{e}'
         cf = out_dir / f'rho_by_root_{tag}_chunk{args.chunk_id}.csv'
         new = not cf.exists()
+        # stable header across cells (dev columns are payload-dependent):
+        # derive the superset from --dev-steps so every row fits
+        devs = [int(s) for s in str(args.dev_steps).split(',') if s.strip()]
+        fields = (['member', 'dT', 'ic', 'ckpt', 'rho_bare', 'rho_vn_ref',
+                   'rho_r3anal', 'rho_closure_ic', 'gates', 'rho_anal_ic']
+                  + [f'rho_closure_dev{k}' for k in devs if k > 0]
+                  + [f'rho_anal_dev{k}' for k in devs if k > 0]
+                  + ['payload_note'])
         with open(cf, 'a', newline='') as f:
-            w = csv.DictWriter(f, fieldnames=list(row))
+            w = csv.DictWriter(f, fieldnames=fields, extrasaction='ignore')
             if new:
                 w.writeheader()
             w.writerow(row)

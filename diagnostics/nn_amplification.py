@@ -537,6 +537,13 @@ def main():
     p.add_argument('--unit-checks-only', action='store_true',
                    help='run U0..U4 and EXIT (gate); no rho reported')
     p.add_argument('--device', type=str, default='cpu')
+    p.add_argument('--anal-at-dev', action=argparse.BooleanOptionalAction,
+                   default=True,
+                   help='ALSO power-iterate the analytic (r3anal) Jacobian '
+                        'at every dev state (Route A(ii) premise verifier, '
+                        '2026-08-21): rho(J_anal(w_dev)) <= 1 is what '
+                        'jnnmatch assumes; rows kind=anal-ic/anal-dev. '
+                        '--no-anal-at-dev restores the closure-only sweep.')
     p.add_argument('--out', type=Path, default=None,
                    help='optional .json/.npz stem for the results')
     args = p.parse_args()
@@ -635,19 +642,33 @@ def main():
                   flush=True)
             continue
         stk = states[s].to(device)
-        op = FrozenOperator(aug_steps['closure'], stk)
-        r = power_iterate(op, n_iter=args.n_iter, device=device)
-        cfl, urms = state_cfl_urms(stk[0], derivative, Delta_T, dx, dy)
-        top_sh, bands = dominant_spectrum(r['dominant'][0].cpu())
-        kind = 'truth' if s == 0 else 'NN-dev'
-        shstr = ' '.join(f'k{k}:{f:.2f}' for k, f in top_sh[:4])
-        print(f'{s:5d} {kind:>7} {r["rho"]:10.5f} {abs(r["rayleigh"]):11.5f} '
-              f'{r["osc"]:8.4f} {cfl:7.3f}  {shstr}', flush=True)
-        rows.append(dict(step=s, kind=kind, rho=r['rho'],
-                         rayleigh_abs=abs(r['rayleigh']),
-                         rayleigh_im=float(np.imag(r['rayleigh'])),
-                         cfl=cfl, u_rms=urms, n_iter=r['n_iter'],
-                         top_shells=top_sh, bands=bands))
+        arm_list = [('closure', 'truth' if s == 0 else 'NN-dev')]
+        if args.anal_at_dev:
+            # ROUTE A(ii) verifier (goal-spec 2026-08-21): the TRUE-closure
+            # (r3anal) Jacobian, converged power iteration, at the SAME
+            # NN-rolled states -- rho(J_anal(w_{x*dT})) <= 1 is the premise
+            # jnnmatch trains against; this is its offline check.
+            arm_list.append(('r3anal',
+                             'anal-ic' if s == 0 else 'anal-dev'))
+        for arm_key, kind in arm_list:
+            op = FrozenOperator(aug_steps[arm_key], stk)
+            r = power_iterate(op, n_iter=args.n_iter, device=device)
+            cfl, urms = state_cfl_urms(stk[0], derivative, Delta_T, dx, dy)
+            top_sh, bands = dominant_spectrum(r['dominant'][0].cpu())
+            shstr = ' '.join(f'k{k}:{f:.2f}' for k, f in top_sh[:4])
+            print(f'{s:5d} {kind:>8} {r["rho"]:10.5f} '
+                  f'{abs(r["rayleigh"]):11.5f} '
+                  f'{r["osc"]:8.4f} {cfl:7.3f}  {shstr}', flush=True)
+            if kind.startswith('anal') and r['rho'] > 1.0 + 0.02:
+                print(f'      ^^ PREMISE ALERT: rho(J_anal) = {r["rho"]:.4f} '
+                      f'> 1.02 at this state -- the analytic closure is NOT '
+                      f'stable here; jnnmatch windows at such states are '
+                      f'skipped by the trainer premise guard.', flush=True)
+            rows.append(dict(step=s, kind=kind, rho=r['rho'],
+                             rayleigh_abs=abs(r['rayleigh']),
+                             rayleigh_im=float(np.imag(r['rayleigh'])),
+                             cfl=cfl, u_rms=urms, n_iter=r['n_iter'],
+                             top_shells=top_sh, bands=bands))
     print('=' * 78, flush=True)
     print('EXPECTATION: rho ~ 1 at step 0 (truth), ramping toward ~1.7 as the '
           'state develops (matching the measured sqrt(2.85)=1.7x/step '

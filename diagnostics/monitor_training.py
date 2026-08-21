@@ -131,9 +131,25 @@ def fmt_rows(rows, idxs, orders, medians=None):
 
 def check_explode(orders, rows, card):
     for r_i, r in enumerate(rows):
-        vals = [r.get(c) for c in orders + ['val_relL2', 'train_relL2']]
+        # VAL non-finite: immediate at any epoch. TRAIN non-finite: requires
+        # TWO consecutive non-finite epochs OR epoch>0-with-finite-history —
+        # rollout-FT runs legitimately report train=inf at ep0 (the warm
+        # model is unstable in free rollout BEFORE fine-tuning; 2026-07-15
+        # arms false-EXPLODE + the stale-marker finalize suppression both
+        # started here). Mirrors the trainer's own 2-consecutive NAN_ABORT.
+        vals = [r.get(c) for c in orders + ['val_relL2']]
         if any(v is not None and not math.isfinite(v) for v in vals):
             return ('EXPLODE', f"non-finite value at epoch {int(r['epoch'])}", [r_i])
+        tr = r.get('train_relL2')
+        if tr is not None and not math.isfinite(tr):
+            prev = rows[r_i - 1].get('train_relL2') if r_i > 0 else None
+            if r_i > 0 and prev is not None and not math.isfinite(prev):
+                return ('EXPLODE',
+                        f"train_relL2 non-finite 2 consecutive epochs "
+                        f"(through epoch {int(r['epoch'])})",
+                        [max(0, r_i - 1), r_i])
+            # single non-finite train row (incl. the ep0 startup artifact):
+            # not a trigger; the val columns above still guard the model.
         v = r.get('val_relL2')
         if v is not None and v > EXPLODE_ABS:
             return ('EXPLODE', f"val_relL2 = {v:.3g} > {EXPLODE_ABS:g} absolute at "
@@ -160,9 +176,15 @@ def check_explode(orders, rows, card):
 
 
 def check_order_inversion(orders, rows, card):
-    """I18c. Needs a baseline card; silent (never fires) without one."""
+    """I18c. Needs a baseline card; silent (never fires) without one.
+    ORDER-WEIGHT AWARE (2026-08-21, closes the 2026-07-14 TODO): orders the
+    run trained at weight 0 (--order-weights, read from the run's config.json
+    into card['_zero_weight_orders']) are excluded — a weight-0 N3dot sits at
+    ~init level BY DESIGN and must not fire the alarm."""
     if not card or not rows:
         return None
+    zero_w = set(card.get('_zero_weight_orders', ()))
+    orders = [o for o in orders if o not in zero_w]
     medians = card_medians(card, orders)
     if not medians:
         return None
@@ -273,11 +295,48 @@ def check_lr_sanity(orders, rows, card):
     return None
 
 
+STAB_FB_MAX = 0.25       # free-roll blow-up fraction ceiling (any stride)
+STAB_SUSTAIN = 2         # consecutive eval rows
+
+
+def check_stability_regression(orders, rows, card):
+    """Equal-care trigger (goal-spec 2026-08-21): watch the stability columns
+    the T2 card said 'the monitor does not know about' — the free-roll
+    blow-up fractions fb_s* and n_blown_val. Fires (email, keep watching)
+    when any fb_s* >= fb_max (card override) or n_blown_val rises above its
+    first-epoch value, sustained STAB_SUSTAIN eval rows. Rollout-FT logs
+    only; a-priori logs lack the columns and the check stays silent."""
+    if not rows:
+        return None
+    fb_cols = sorted(c for c in rows[-1] if c.startswith('fb_s'))
+    fb_max = (card or {}).get('fb_max', STAB_FB_MAX)
+    if fb_cols and len(rows) >= STAB_SUSTAIN:
+        for c in fb_cols:
+            tail = [r.get(c) for r in rows[-STAB_SUSTAIN:]]
+            if all(v is not None and v >= fb_max for v in tail):
+                return ('STAB-REGRESSION',
+                        f"{c} >= {fb_max:g} for {STAB_SUSTAIN} consecutive "
+                        f"eval rows (through epoch {int(rows[-1]['epoch'])})"
+                        f" -- free-roll blow-ups persisting",
+                        list(range(len(rows) - STAB_SUSTAIN, len(rows))))
+    nb = [r.get('n_blown_val') for r in rows]
+    if (len(nb) >= STAB_SUSTAIN + 1 and nb[0] is not None
+            and all(v is not None for v in nb[-STAB_SUSTAIN:])):
+        tail = nb[-STAB_SUSTAIN:]
+        if all(v > nb[0] for v in tail) and tail[-1] > 0:
+            return ('STAB-REGRESSION',
+                    f"n_blown_val rose above its first-epoch value "
+                    f"({nb[0]:g} -> {tail[-1]:g}) for {STAB_SUSTAIN} "
+                    f"consecutive rows -- supervised-val blow-ups increasing",
+                    list(range(len(rows) - STAB_SUSTAIN, len(rows))))
+    return None
+
+
 # ORDER-INVERSION first: it is the absolute-baseline check the 1827034 incident
 # proved necessary; the statistical checks are relative and blind to a run that
-# is born broken.
-CHECKS = [check_explode, check_order_inversion, check_oscillate,
-          check_imbalance, check_stall, check_lr_sanity]
+# is born broken. STAB-REGRESSION right after: the equal-care stability alarm.
+CHECKS = [check_explode, check_order_inversion, check_stability_regression,
+          check_oscillate, check_imbalance, check_stall, check_lr_sanity]
 
 
 # --------------------------------------------------------------- card / header
@@ -301,6 +360,36 @@ def card_medians(card, orders):
     med = card.get('physics_init_median', {}) if card else {}
     return {o: med[o.replace(ORDER_PREFIX, '')] for o in orders
             if o.replace(ORDER_PREFIX, '') in med}
+
+
+ORDER_NAMES = ('Ndot', 'Nddot', 'N3dot')
+
+
+def attach_order_weights(card, run_dir):
+    """Read --order-weights from the run's config.json into the card
+    ('_zero_weight_orders') so ORDER-INVERSION skips weight-0 orders
+    (2026-08-21; closes the 2026-07-14 'teach T1 the order weights' TODO).
+    No card or no weights -> no-op."""
+    if not card:
+        return card
+    try:
+        cfg = json.loads((Path(run_dir) / 'config.json').read_text())
+        ow = cfg.get('order_weights')
+        if ow is None:
+            return card
+        if isinstance(ow, str):
+            ow = [float(x) for x in ow.split(',')]
+        zero = [ORDER_PREFIX + ORDER_NAMES[i]
+                for i, wgt in enumerate(ow)
+                if i < len(ORDER_NAMES) and float(wgt) == 0.0]
+        if zero:
+            card['_zero_weight_orders'] = zero
+            print(f"[monitor] order-weight aware: excluding {zero} from "
+                  f"ORDER-INVERSION (trained at weight 0)", flush=True)
+    except Exception as e:
+        print(f"[monitor] order-weights read failed ({e}); "
+              f"ORDER-INVERSION runs unweighted.", flush=True)
+    return card
 
 
 def param_header(run_dir, branch, job_id, card):
@@ -432,6 +521,12 @@ def next_for(kind, run_dir):
                 "metric fix (floored/median eval); qdel+resubmit per I14 if best-selection "
                 "is corrupted.",
                 "escalate **[QG][BLOCKED] to Fable SAME DAY** if unresolved in one cycle (I19)."]
+    if kind == 'STAB-REGRESSION':
+        return ["read rho_by_window.csv + the fb_s*/ag_s* columns: is the "
+                "instability member/stride-localized or global?",
+                "the equal-care score now penalizes this in best.pt selection; "
+                "if it persists 5+ epochs the stability objective is losing -- "
+                "raise its weight or qdel per I14 and rebalance."]
     if kind == 'DONE':
         return ["eval per-root breakdown (eval_deriv_by_root.py) BEFORE quoting the pooled val.",
                 "compare best/last vs the baseline card plateau in the LANDED email."]
@@ -468,7 +563,7 @@ def main():
 
     run_dir = str(Path(args.run_dir))
     log = Path(run_dir) / 'log.csv'
-    card = load_card(args.baseline_card)
+    card = attach_order_weights(load_card(args.baseline_card), run_dir)
     fired = set()
     last_mailed_ep = None
     t0 = time.time()
@@ -482,15 +577,35 @@ def main():
 
     if args.finalize:
         # Safety net: the trainer has exited (we were held on it). If the live
-        # watcher already sent a final verdict, stay silent; else send it now.
-        outbox = Path(run_dir) / 'monitor_outbox'
-        finals = list(outbox.glob('*_DONE*.txt')) + list(outbox.glob('*_FAIL*.txt')) \
-            + list(outbox.glob('*_EXPLODE*.txt')) if outbox.exists() else []
-        if finals:
-            print(f"[monitor] finalize: live watcher already delivered "
-                  f"({finals[-1].name}); exiting silently.", flush=True)
-            return
+        # watcher already sent a GENUINE final verdict, stay silent; else send
+        # it now. STALE-MARKER FIX (2026-08-21, closes the DECISIONS 07-18
+        # open bug): the old marker-EXISTS check let an ep0 EXPLODE artifact
+        # suppress the real end-of-run gate on every rollout-FT run. A marker
+        # now counts as delivered ONLY if (a) it is a DONE/FAIL verdict, or
+        # (b) it is an EXPLODE verdict whose 'epN' matches the LAST epoch in
+        # log.csv (a genuine terminal explosion). Anything else (stale/early
+        # markers, unparseable names) => run the postmortem; a duplicate
+        # email beats silence (I18b).
+        import re as _re
         orders, rows = read_log(log) if log.exists() else ([], [])
+        last_ep = int(rows[-1]['epoch']) if rows else None
+        outbox = Path(run_dir) / 'monitor_outbox'
+        delivered = None
+        if outbox.exists():
+            for f_ in sorted(outbox.glob('*.txt')):
+                name = f_.name
+                if '_DONE' in name or '_FAIL' in name:
+                    delivered = name
+                elif '_EXPLODE' in name:
+                    m = _re.search(r'_ep(\d+)_', name)
+                    if (m and last_ep is not None
+                            and int(m.group(1)) == last_ep):
+                        delivered = name
+        if delivered:
+            print(f"[monitor] finalize: live watcher already delivered a "
+                  f"current terminal verdict ({delivered}); exiting "
+                  f"silently.", flush=True)
+            return
         if rows:
             hits = [chk(orders, rows, card) for chk in CHECKS]
             hits = [h for h in hits if h]
