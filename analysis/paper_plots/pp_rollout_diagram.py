@@ -103,13 +103,15 @@ neither symbol, so nothing in the text disagrees with the canvas.
 
 SIZES ARE AT THE CEILING THE WIDTH ALLOWS.  The four stage boxes plus three
 arrow runs have to fit inside \textwidth; bold type is ~15% wider than the
-regular faces at equal size, so the row is the binding constraint (the
-AB2CN2 line is not: it is 412 pt of the 503 pt available even at 10 pt).
-At head 8 pt / body 9 pt the row needs 428 pt of the 503 pt content width
-and leaves 25 pt per arrow run.  MEASURED ceiling: head 8.5 / body 9.0
-already overruns \textwidth by 6.5 pt, and head 8.5 / body 9.5 by 12.2 pt,
-unless GAP_MIN is cut from 22 to ~16 pt -- i.e. half a point on the
-headings costs a third of the arrow.  The layout never shrinks silently:
+regular faces at equal size, so the row is the binding constraint.
+2026-08-25 state (Sanaa: bigger type, smaller orange arrows, bigger scheme
+box): head 10.5 / body 11.5 / recursion 11.5 pt.  At these sizes the row
+needs 502 of the 504 pt content width (slack 1.2 pt) -- paid for by
+GAP_MIN 16 -> 11 and PADX 7.5 -> 6.8; a further half point of type does
+NOT fit without shrinking arrows to nothing.  Arrows are deliberately
+small (mutation_scale 7.5, lw 1.3; were 11 / 1.9).  The AB2CN2 step box
+carries its own larger padding SPADX/SPADY and a 0.92*content width floor
+so the scheme's equation breathes.  The layout never shrinks silently:
 if the row or the step line stops fitting, the canvas GROWS and build()
 prints a FIT warning (a canvas wider than \textwidth is scaled down by
 LaTeX, which would silently undo the size Sanaa asked for).
@@ -151,10 +153,13 @@ C_TYPE = 'white'                                   # math inside the boxes
 # but then the arrows read as a second, unexplained warm hue.
 C_HEAD = C_ORANGE
 
-FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 10.5, 9.5, 10.5, 8.0
-LW_RULE, LW_ARROW = 0.9, 1.9
-PADX, PADY = 7.5, 6.0          # box interior padding, points
-GAP_MIN, GAPY = 16.0, 34.0     # min horizontal arrow run; top row -> step box
+FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 11.5, 10.5, 11.5, 8.5
+LW_RULE, LW_ARROW = 0.9, 1.3
+AR_SCALE = 7.5                 # arrow head size (mutation_scale); was 11
+PADX, PADY = 6.8, 6.0          # box interior padding, points
+SPADX, SPADY = 14.0, 11.0      # STEP box interior padding: the scheme's
+                               # equation gets extra air (Sanaa 2026-08-25)
+GAP_MIN, GAPY = 11.0, 34.0     # min horizontal arrow run; top row -> step box
 SUM_GAP = 16.0                 # step box -> recursion line
 MARGIN = 6.0
 ROUND = 3.0
@@ -272,8 +277,8 @@ def build():
             bw.append(max(w, _w(head, FS_HEAD)) + 2 * PADX)
             bh.append(h + 2 * PADY)
         sw, sh = _body_size(STEP_BODY, FS_BOX)
-        step_w = max(sw, _w(STEP_HEAD, FS_HEAD)) + 2 * PADX
-        step_h = sh + 2 * PADY
+        step_w = max(sw, _w(STEP_HEAD, FS_HEAD)) + 2 * SPADX
+        step_h = sh + 2 * SPADY
         # heads may be MULTI-LINE (the denormalization head wraps since
         # 2026-08-17): the reserved band is the tallest head's measured
         # ink plus the same clearance a one-line head had.
@@ -294,7 +299,7 @@ def build():
             W = need + 2 * MARGIN
             content = need
         gap = (content - sum(bw)) / (len(bw) - 1)
-        step_w = min(max(step_w, 0.72 * content), content)
+        step_w = min(max(step_w, 0.92 * content), content)
 
         top_y = MARGIN + head_h                       # top edge of stage row
         row_h = max(bh)
@@ -330,7 +335,7 @@ def build():
 
         def arrow(p0, p1, rad=0.0):
             ax.add_patch(FancyArrowPatch(
-                p0, p1, arrowstyle='-|>', mutation_scale=11,
+                p0, p1, arrowstyle='-|>', mutation_scale=AR_SCALE,
                 connectionstyle='arc3,rad=%.3f' % rad, color=C_ORANGE,
                 linewidth=LW_ARROW, shrinkA=0, shrinkB=0, zorder=4,
                 joinstyle='miter', capstyle='butt'))
