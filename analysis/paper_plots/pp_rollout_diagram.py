@@ -72,11 +72,11 @@ step falling back to weight [1] while the AB cache holds one entry
 (qg/solver/util.py:38-54) -- are deployment conventions that appear nowhere
 in main.tex.  pp_style G7: physics on the canvas, plumbing in the records.
 
-PALETTE AND TYPE ARE THIS PAPER'S, MEASURED.  The reference Sanaa sent was
-matched in SPIRIT only (row of boxes, return arrow, one-line summary): the
-colours here are the ones sampled for the protocol figure in
-pp_genprot_build.py -- deep blue (19,74,117) box fill, rule (43,108,163),
-accent orange-red (176,84,33) for headings, arrows and the recursion line.
+PALETTE (Sanaa restyle 2026-08-25): boxes are UNFILLED -- white interior,
+BLACK contour (1.4 pt), BLACK type inside.  The deep-blue fill of the
+first version is gone.  What remains of the protocol-figure palette
+(pp_genprot_build.py) is the accent orange-red (176,84,33) for headings,
+arrows and the recursion line.
 No \tfrac and no \left( wrapped around a \frac (CLAUDE rule 9): fractions
 are written with plain delimiters.
 
@@ -105,11 +105,14 @@ SIZES ARE AT THE CEILING THE WIDTH ALLOWS.  The four stage boxes plus three
 arrow runs have to fit inside \textwidth; bold type is ~15% wider than the
 regular faces at equal size, so the row is the binding constraint.
 2026-08-25 state (Sanaa: bigger type, smaller orange arrows, bigger scheme
-box): head 10.5 / body 11.5 / recursion 11.5 pt.  At these sizes the row
-needs 502 of the 504 pt content width (slack 1.2 pt) -- paid for by
-GAP_MIN 16 -> 11 and PADX 7.5 -> 6.8; a further half point of type does
-NOT fit without shrinking arrows to nothing.  Arrows are deliberately
-small (mutation_scale 7.5, lw 1.3; were 11 / 1.9).  The AB2CN2 step box
+box; restyle round pushed type up again): head 11.5 / body 12.25 /
+recursion 12.25 pt.  Two moves bought the width: (a) heads may OVERHANG
+their box by HEAD_OH per side (heads sit above the boxes, so box width
+follows the BODY ink) -- this un-binds the LES-state and CNN+SVGP boxes;
+(b) the binder is now the AB2CN2 LINE itself, ~483 pt at 12.25, so
+SPADX is 10 and body 12.5 does NOT fit (the step box would exceed
+\textwidth even at zero padding).  Arrows are deliberately small
+(mutation_scale 7.5, lw 1.3; were 11 / 1.9).  The AB2CN2 step box
 carries its own larger padding SPADX/SPADY and a 0.92*content width floor
 so the scheme's equation breathes.  The layout never shrinks silently:
 if the row or the step line stops fitting, the canvas GROWS and build()
@@ -142,24 +145,33 @@ DPI = 400.0                    # raster density only; geometry is in points
 TEXTWIDTH_IN = 7.16            # IEEEtran conference \textwidth
 
 # ------------------------------------------------------- measured ink (RGB)
-C_FILL = (19 / 255., 74 / 255., 117 / 255.)        # deep blue box fill
-C_RULE = (43 / 255., 108 / 255., 163 / 255.)       # blue rule
+# Sanaa restyle 2026-08-25: NO fill -- white boxes, black contour, black
+# type inside.  The orange accents (heads, arrows, recursion line) stay.
+C_FILL = 'white'                                   # box fill (was deep blue)
+C_RULE = 'black'                                   # box contour (was blue)
 C_ORANGE_255 = (176, 84, 33)                       # the paper's accent red
 C_ORANGE = tuple(c / 255. for c in C_ORANGE_255)   # heads + arrows + summary
-C_TYPE = 'white'                                   # math inside the boxes
+C_TYPE = 'black'                                   # math inside the boxes
 # Headings are the accent, NOT a new red: they sit in the same visual field
 # as the arrows, which are this colour in every figure of the suite.  If a
 # truer red is wanted, change this ONE line to (178, 24, 24) firebrick --
 # but then the arrows read as a second, unexplained warm hue.
 C_HEAD = C_ORANGE
 
-FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 11.5, 10.5, 11.5, 8.5
-LW_RULE, LW_ARROW = 0.9, 1.3
+FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 12.25, 11.5, 12.25, 9.0
+LW_RULE, LW_ARROW = 1.4, 1.3
 AR_SCALE = 7.5                 # arrow head size (mutation_scale); was 11
-PADX, PADY = 6.8, 6.0          # box interior padding, points
-SPADX, SPADY = 14.0, 11.0      # STEP box interior padding: the scheme's
-                               # equation gets extra air (Sanaa 2026-08-25)
-GAP_MIN, GAPY = 11.0, 34.0     # min horizontal arrow run; top row -> step box
+PADX, PADY = 5.0, 6.0          # box interior padding, points
+HEAD_OH = 8.0                  # a heading may overhang its box edge by this
+                               # much per side: heads sit ABOVE the boxes, so
+                               # box width follows the BODY ink; only heads
+                               # wider than body+2(PADX+HEAD_OH) widen a box
+SPADX, SPADY = 10.0, 11.0      # STEP box interior padding: the scheme's
+                               # equation gets extra air (Sanaa 2026-08-25);
+                               # SPADX capped by \textwidth: at body 12.25
+                               # the AB2CN2 line is ~483 pt of the 503.5
+                               # available -- the step box is the row binder
+GAP_MIN, GAPY = 9.0, 34.0      # min horizontal arrow run; top row -> step box
 SUM_GAP = 16.0                 # step box -> recursion line
 MARGIN = 6.0
 ROUND = 3.0
@@ -274,7 +286,7 @@ def build():
         bw, bh = [], []
         for head, body in STAGES:
             w, h = _body_size(body, FS_BOX)
-            bw.append(max(w, _w(head, FS_HEAD)) + 2 * PADX)
+            bw.append(max(w, _w(head, FS_HEAD) - 2 * HEAD_OH) + 2 * PADX)
             bh.append(h + 2 * PADY)
         sw, sh = _body_size(STEP_BODY, FS_BOX)
         step_w = max(sw, _w(STEP_HEAD, FS_HEAD)) + 2 * SPADX
@@ -375,7 +387,7 @@ def build():
         print('  stage box widths (pt): '
               + ', '.join('%.0f' % v for v in bw)
               + '   gap %.1f   step box %.0f' % (gap, step_w))
-        print('  type: head %.1f pt bold %s, box %.1f pt bold white, '
+        print('  type: head %.1f pt bold %s, box %.1f pt bold black, '
               'recursion %.1f pt bold' % (FS_HEAD, str(tuple(
                   int(round(255 * c)) for c in C_HEAD)), FS_BOX, FS_SUM))
         slack = TEXTWIDTH_IN * 72.0 - 2 * MARGIN - (
