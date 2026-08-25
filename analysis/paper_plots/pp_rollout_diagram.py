@@ -130,6 +130,7 @@ Run from analysis/paper_plots/:  python pp_rollout_diagram.py
 """
 import logging
 import os
+import sys
 
 import numpy as np
 import matplotlib
@@ -158,10 +159,10 @@ C_TYPE = 'black'                                   # math inside the boxes
 # but then the arrows read as a second, unexplained warm hue.
 C_HEAD = C_ORANGE
 
-FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 12.25, 11.5, 12.25, 9.0
+FS_BOX, FS_HEAD, FS_SUM, FS_TAG = 14.0, 13.0, 14.0, 10.0
 LW_RULE, LW_ARROW = 1.4, 1.3
 AR_SCALE = 7.5                 # arrow head size (mutation_scale); was 11
-PADX, PADY = 5.0, 6.0          # box interior padding, points
+PADX, PADY = 4.5, 8.0          # box interior padding, points
 HEAD_OH = 8.0                  # a heading may overhang its box edge by this
                                # much per side: heads sit ABOVE the boxes, so
                                # box width follows the BODY ink; only heads
@@ -193,11 +194,14 @@ RC = {'text.hinting': 'none', 'font.family': 'serif',
 STAGES = [
     ('LES state',
      r'$\bar\omega_t$'),
+    # 2026-08-25 big-type round: the list is rebalanced across the same
+    # number of lines (psi* moved down) so the box stays narrow at 14 pt.
     ('inputs',
      '\n'.join([
          r'$\theta_t=\left[\bar\omega^\ast,\bar u^\ast,\bar v^\ast,'
-         r'\bar\psi^\ast,\right.$',
-         r'$\left.\mathrm{sdf}^\ast,\mathbf{1}_{\Omega_{\rm f}},'
+         r'\right.$',
+         r'$\left.\bar\psi^\ast,\mathrm{sdf}^\ast,'
+         r'\mathbf{1}_{\Omega_{\rm f}},'
          r'\mathbf{1}_{\Omega_{\rm w}}\right]$',
          r'$(\zeta,\dot\zeta)$'])),
     # Sanaa notation ruling 2026-08-18d: the model tag is SVGP on every
@@ -220,10 +224,12 @@ STAGES = [
 
 STEP_HEAD = (r'AB2CN2 step $\mathcal{A}$, $\widehat\Pi$ in the explicit '
              r'slot')
+# 2026-08-25 big-type round: the update WRAPS at the explicit slot -- same
+# formula, no new symbols; 14 pt does not fit it on one \textwidth line.
 STEP_BODY = '\n'.join([
     r'$(1-\Delta t\,\nu\nabla^2/2)\,\bar\omega_{t+1}='
-    r'(1+\Delta t\,\nu\nabla^2/2)\,\bar\omega_t+\Delta t\,'
-    r'[\,\frac{3}{2}(\bar N_t+\widehat\Pi_t)-'
+    r'(1+\Delta t\,\nu\nabla^2/2)\,\bar\omega_t$',
+    r'$+\,\Delta t\,[\,\frac{3}{2}(\bar N_t+\widehat\Pi_t)-'
     r'\frac{1}{2}(\bar N_{t-1}+\widehat\Pi_{t-1})\,]$',
     r'$\bar N=-J(\bar\psi,\bar\omega)-U(t)\,\partial_x\bar\omega'
     r'+F_{\rm obs}+F_{\rm sponge}$'])
@@ -235,6 +241,82 @@ RETURN_TAG = r'$t\rightarrow t+1$'
 SUMMARY = (r'Online recursion:  $\bar\omega_{t+1}=\mathcal{A}'
            r'[\,\bar\omega_t,\ \frac{3}{2}(\bar N_t+\widehat\Pi_t)-'
            r'\frac{1}{2}(\bar N_{t-1}+\widehat\Pi_{t-1})\,]$')
+
+# --------------------------------------------------- size-variant rewraps
+# Sanaa 2026-08-25 (variant round): four candidate canvases at body 16 /
+# 18 / 20 / 22 pt, width pinned at \textwidth -- SAME symbols and words as
+# the canonical strings above, only the LINE BREAKS move.  Each block below
+# is one of those rewraps; VARIANTS wires them per size.  Nothing here is
+# new text (memory rule: no unrequested plot text).
+# MEASURED (bold faces, points): the step box never needs rewrapping --
+# its widest line is 456 pt at 22 pt body, inside the 483 pt available.
+# The wall is the STAGE ROW, and inside it the unbreakable HEAD WORDS:
+# 'denormalization,' is 157/176/195 pt at 16.5/18.5/20.5 pt and pins box 4
+# (an edge box: its head may not overhang past the canvas), 'LES state'
+# likewise pins box 1.  Bodies are rewrapped instead; heads cannot be.
+INPUTS_BODY_4 = '\n'.join([          # the 7-plane list across three lines
+    r'$\theta_t=\left[\bar\omega^\ast,\bar u^\ast,\right.$',
+    r'$\left.\bar v^\ast,\bar\psi^\ast,\mathrm{sdf}^\ast,\right.$',
+    r'$\left.\mathbf{1}_{\Omega_{\rm f}},\mathbf{1}_{\Omega_{\rm w}}'
+    r'\right]$',
+    r'$(\zeta,\dot\zeta)$'])
+INPUTS_BODY_5 = '\n'.join([          # ... across four lines (18-22 pt)
+    r'$\theta_t=\left[\bar\omega^\ast,\right.$',
+    r'$\left.\bar u^\ast,\bar v^\ast,\bar\psi^\ast,\right.$',
+    r'$\left.\mathrm{sdf}^\ast,\mathbf{1}_{\Omega_{\rm f}},\right.$',
+    r'$\left.\mathbf{1}_{\Omega_{\rm w}}\right]$',
+    r'$(\zeta,\dot\zeta)$'])
+CNN_HEAD_2 = 'CNN $+$ SVGP\nresidual'
+STEP_HEAD_2 = (r'AB2CN2 step $\mathcal{A}$,'
+               '\n'
+               r'$\widehat\Pi$ in the explicit slot')
+CNN_BODY_4 = '\n'.join([             # both calls split at their paren
+    r'$\widehat y_t=\widehat y_{\rm CNN}($',
+    r'$\theta_t;\zeta,\dot\zeta)$',
+    r'$+\,\widehat r_{\rm SVGP}($',
+    r'$\bar\omega_t, \hat y_{\rm CNN})$'])
+SUMMARY_2 = ('Online recursion:  '
+             r'$\bar\omega_{t+1}=$'
+             '\n'
+             r'$\mathcal{A}[\,\bar\omega_t,\ '
+             r'\frac{3}{2}(\bar N_t+\widehat\Pi_t)-'
+             r'\frac{1}{2}(\bar N_{t-1}+\widehat\Pi_{t-1})\,]$')
+
+
+def _stages(inputs_body, cnn_head, cnn_body):
+    return [
+        (STAGES[0][0], STAGES[0][1]),
+        (STAGES[1][0], inputs_body),
+        (cnn_head, cnn_body),
+        (STAGES[3][0], STAGES[3][1]),
+    ]
+
+
+VARIANTS = {
+    16: dict(FS_BOX=16.0, FS_HEAD=14.5, FS_SUM=16.0, FS_TAG=11.0,
+             HEAD_OH=10.5,
+             STAGES=_stages(INPUTS_BODY_4, CNN_HEAD_2, STAGES[2][1]),
+             SUMMARY=SUMMARY_2),
+    # 18 keeps the FOUR-line inputs list although the 3-line one would fit
+    # the row: the freed width becomes gap, and the gap is what keeps the
+    # overhanging 'CNN + SVGP' and 'denormalization,' heads apart.
+    18: dict(FS_BOX=18.0, FS_HEAD=16.5, FS_SUM=18.0, FS_TAG=12.0,
+             HEAD_OH=10.0,
+             STAGES=_stages(INPUTS_BODY_5, CNN_HEAD_2, CNN_BODY_4),
+             SUMMARY=SUMMARY_2),
+    # 20/22 exceed \textwidth whatever the wrapping (the head words alone
+    # outgrow the row) -- so the canvas grows and LaTeX will scale them
+    # down; GAP_MIN is raised to keep the overhanging heads apart, and the
+    # step head wraps so the return arrows and the t->t+1 tag clear it.
+    20: dict(FS_BOX=20.0, FS_HEAD=18.5, FS_SUM=20.0, FS_TAG=13.0,
+             HEAD_OH=10.0, PADX=4.0, GAP_MIN=18.0,
+             STAGES=_stages(INPUTS_BODY_5, CNN_HEAD_2, CNN_BODY_4),
+             STEP_HEAD=STEP_HEAD_2, SUMMARY=SUMMARY_2),
+    22: dict(FS_BOX=22.0, FS_HEAD=20.5, FS_SUM=22.0, FS_TAG=14.0,
+             HEAD_OH=10.0, PADX=4.0, GAP_MIN=18.0,
+             STAGES=_stages(INPUTS_BODY_5, CNN_HEAD_2, CNN_BODY_4),
+             STEP_HEAD=STEP_HEAD_2, SUMMARY=SUMMARY_2),
+}
 
 
 class _GlyphGuard(logging.Handler):
@@ -271,14 +353,34 @@ def _h(txt, fs, **kw):
 
 
 def _body_size(body, fs):
-    """Box interior for a multi-line body: widest line, stacked height."""
+    """Box interior for a multi-line body: widest line, and the height of
+    the WHOLE block rendered with the same linespacing the draw call uses
+    (per-line ink * 1.55 overestimates when a fraction line is tall --
+    matplotlib spaces lines by fontsize, not ink)."""
     lines = body.split('\n')
     w = max(_w(s, fs) for s in lines)
-    lh = max(_h(s, fs) for s in lines) * 1.55
-    return w, lh * len(lines)
+    h = _h(body, fs, linespacing=1.55)
+    return w, h
 
 
-def build():
+def build(cfg=None, dst=None):
+    """Render one canvas.  `cfg` (a VARIANTS entry) temporarily overrides
+    the module-level layout constants; `dst` overrides the output path.
+    No cfg = the canonical figure."""
+    saved = {}
+    over = dict(cfg or {})
+    if dst is not None:
+        over['DST'] = dst
+    for k, v in over.items():
+        saved[k] = globals()[k]
+        globals()[k] = v
+    try:
+        return _build()
+    finally:
+        globals().update(saved)
+
+
+def _build():
     guard = _GlyphGuard()
     logging.getLogger('matplotlib').addHandler(guard)
     with matplotlib.rc_context(RC):
@@ -306,7 +408,8 @@ def build():
         # NEVER CLIP: both the stage row (boxes + minimum arrow runs) and the
         # AB2CN2 line have to fit; whichever is wider sets the canvas, and a
         # canvas wider than \textwidth is REPORTED, not absorbed silently.
-        need = max(sum(bw) + (len(bw) - 1) * GAP_MIN, step_w)
+        sum_w = max(_w(s, FS_SUM) for s in SUMMARY.split('\n'))
+        need = max(sum(bw) + (len(bw) - 1) * GAP_MIN, step_w, sum_w)
         if need > content:
             W = need + 2 * MARGIN
             content = need
@@ -378,6 +481,7 @@ def build():
                 SUMMARY, ha='center', va='center', fontsize=FS_SUM,
                 color=C_HEAD, zorder=5)
 
+        os.makedirs(os.path.dirname(DST), exist_ok=True)
         fig.savefig(DST, dpi=DPI, facecolor='white')   # mathtext parses HERE
         plt.close(fig)
         logging.getLogger('matplotlib').removeHandler(guard)
@@ -404,4 +508,11 @@ def build():
 
 
 if __name__ == '__main__':
-    build()
+    if '--variants' in sys.argv:
+        out_dir = os.path.join(HERE, 'out', 'rollout_diagram_variants')
+        for size in sorted(VARIANTS):
+            build(VARIANTS[size],
+                  dst=os.path.join(out_dir,
+                                   'rollout_diagram_%d.png' % size))
+    else:
+        build()
