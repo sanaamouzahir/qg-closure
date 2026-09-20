@@ -118,7 +118,52 @@ APRIORI_TRIO = [
 # precision, so no hidden digit can change the string.
 RHO_2DP = {'FPC-const': '0.98',
            'FPSq-chirp': '0.92',
-           'FPCape-const_short': '0.93'}
+           'FPCape-const_short': '0.93',
+           # PER-CASE EXTENSION (2026-09-20, IEEE-slides tree): two more
+           # members whose A5 sources are stale 3-decimal rasters that
+           # cannot be re-rendered (their a-priori bundles are gone from
+           # local disk; only the two submarine bundles survive in
+           # abcd_stage/pull, and THOSE members are re-rendered fresh
+           # instead of listed here -- a fresh A5 already prints 2 dp).
+           #   FPCape-const  0.956 printed on its own render_ap A5
+           #                 (2026-08-12 18:03; no fuller-precision record
+           #                 survives) -> 0.96, rounding unambiguous.
+           #   FPC-telS-A    rho_all 0.9733 recorded in
+           #                 docs/FINAL_ROLLOUT_PROVENANCE.md (bundle
+           #                 apriori_FPC-telS-A.npz, ORCD job 19986510);
+           #                 its Aug-9-vintage A5 prints 0.973 as a
+           #                 SUBTITLE -- coherent (L003).
+           'FPCape-const': '0.96',
+           'FPC-telS-A': '0.97'}
+
+# The sub-label drawn UNDER a single-member panel (--single CLI below).
+# The first three restate APRIORI_TRIO verbatim; the rest follow the same
+# wording pattern.  FPC-telS-A is labelled by what its a-priori frames ARE
+# (held out IN TIME from a training member -- provenance doc, I-block on
+# apriori_FPC-telS-A.npz), not with the rollout suite's OOD-modulation tag.
+SINGLE_SUBLABELS = {
+    'FPC-const':          'Circular island, constant forcing (IND)',
+    'FPSq-chirp':         'Square body, chirp forcing (OOD)',
+    'FPCape-const_short': 'Altered aspect ratio cape (OOD)',
+    # These two are worded shorter than the trio pattern because the
+    # single-panel canvas clips a label wider than the figure (measured:
+    # edge-ink test on the first render; 40 chars is the practical cap).
+    'FPC-telS-A':         'Telegraph island (held-out in time)',
+    'FPCape-const':       'Cape, constant forcing (IND)',
+    'FPSub-sail_3900':    'Submarine, Re = 3900 (IND)',
+    'FPSub-sail_6000':    'Submarine, Re = 6000 (OOD)',
+}
+
+# Canonical rho-box geometry, MEASURED on the two boxed A5 panels
+# (FPCape-const and FPC-const rasters, probe of 2026-09-20): after the
+# title cut + ink trim, box height 0.0717/0.0729 of the panel height,
+# box centre-y 0.0586/0.0588 of the panel height, box centre-x at
+# 0.133/0.138 of the panel width right of the LEFT SPINE.  Used ONLY to
+# synthesize the box for a panel whose source predates the boxed layout
+# (FPC-telS-A: rho was a subtitle, which the title cut removes).
+RHO_BOX_H_FRAC = 0.072
+RHO_BOX_CY_FRAC = 0.0587
+RHO_BOX_CX_FRAC = 0.135
 
 
 def _rho_box(im):
@@ -227,7 +272,8 @@ def _axes_frame(im):
     return int(cols[0]), int(cols[-1])
 
 
-def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
+def apriori_trio(out_name='apriori_corr_trio.png', panels=None,
+                 src_dir=None):
     """The a-priori scatter figure: the three-panel trio by default, or ANY
     subset -- `panels` is a list of (member, sub-label) pairs.
 
@@ -240,8 +286,9 @@ def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
     whether it ships alone or in the row.
     """
     panels = APRIORI_TRIO if panels is None else panels
+    src_root = src_dir or AP
     rec = {'figure': out_name, 'panels': [], 'assembled_by_reuse': True,
-           'source_tree': AP,
+           'source_tree': src_root,
            'enlargement': (
                'Sanaa 2026-08-14 asked for this figure BIGGER. Two things '
                'were done here and one cannot be: (1) the shared title '
@@ -255,15 +302,24 @@ def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
                'figure* -- a main.tex edit, reported rather than made.')}
     imgs, boxes, rhos, restated, frames = [], [], [], [], []
     for member, _ in panels:
-        src = os.path.join(AP, member, 'A5_pi_predicted_vs_true_scatter.png')
+        src = os.path.join(src_root, member,
+                           'A5_pi_predicted_vs_true_scatter.png')
         if not os.path.exists(src):
             raise FileNotFoundError(src)
         img = mpimg.imread(src)
         cut = _title_band(img)
         r0, r1, c0, c1 = _ink_box(img[cut:])
         pan = np.array(img[cut:][r0:r1, c0:c1])
+        fr = _axes_frame(pan)
         rb = _rho_box(pan)
-        if rb is not None:                      # see RHO_2DP above
+        # THE ERASE IS GATED ON RHO_2DP (2026-09-20): a member absent from
+        # RHO_2DP has a CURRENT source raster (re-rendered from a surviving
+        # bundle -- the engine prints 2 dp since 725b3f3), so its own box
+        # is correct and stays.  Erasing was previously unconditional,
+        # which would have blanked a fresh panel's rho with nothing
+        # repainted over it.
+        box = None
+        if member in RHO_2DP and rb is not None:    # see RHO_2DP above
             t, b, l, r = rb
             # The erase is PADDED because the box is a `round` boxstyle:
             # `_rho_box` finds the straight top edge, and the corner arcs
@@ -273,37 +329,57 @@ def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
             # them without reaching the axes tick, which sits 14 px further
             # left.
             pan[max(t - 2, 0):b + 3, max(l - 7, 0):r + 8, :3] = 1.0
-        rhos.append(rb)
+            box = rb
+        elif member in RHO_2DP and rb is None:
+            # SYNTHESIZED BOX (FPC-telS-A case): the source predates the
+            # boxed layout -- its rho was a SUBTITLE above the top spine,
+            # which the title cut removes by construction.  The recorded
+            # value (RHO_2DP, provenance in the comment above) is restated
+            # in a box at the canonical measured geometry
+            # (RHO_BOX_*_FRAC), so the assembled panel matches its
+            # siblings.  Degenerate l = r = centre-x: only the centre and
+            # the height are consumed downstream.
+            H, W = pan.shape[:2]
+            cx = int(((fr[0] if fr is not None else 0.0)
+                      + RHO_BOX_CX_FRAC * W))
+            cy = RHO_BOX_CY_FRAC * H
+            hh = RHO_BOX_H_FRAC * H
+            box = (int(cy - 0.5 * hh), int(cy + 0.5 * hh), cx, cx)
+        rhos.append(box)
         imgs.append(pan)
-        frames.append(_axes_frame(pan))
-        boxes.append((src, img.shape, cut, (r0, r1, c0, c1)))
+        frames.append(fr)
+        boxes.append((src, img.shape, cut, (r0, r1, c0, c1),
+                      rb is None and box is not None))
     # one figure aspect for the row, from the widest trimmed panel, so the
     # three keep a common scale instead of each filling its own box
     ar = max(im.shape[0] / float(im.shape[1]) for im in imgs)
     n = len(imgs)
     fig, axs = plt.subplots(1, n, figsize=(4.05 * n, 4.05 * ar + 0.42))
-    for ax, im, (member, sub), (src, shp, cut, bx), rb in zip(
+    for ax, im, (member, sub), (src, shp, cut, bx, synth), rb in zip(
             np.atleast_1d(axs), imgs, panels, boxes, rhos):
         ax.imshow(im, interpolation='none')
         ax.set_axis_off()
         if rb is not None and member in RHO_2DP:
             # Repaint at the ERASED box's own centre, in the panel's own
             # pixel coordinates, so the restated number lands exactly where
-            # the stale one was.  The SIZE is solved after tight_layout,
-            # below, because the axes is still going to be resized.
+            # the stale one was (or, for a SYNTHESIZED box, at the
+            # canonical measured geometry).  The SIZE is solved after
+            # tight_layout, below, because the axes is still going to be
+            # resized.
             t, b, l, r = rb
             restated.append((ax, member, rb, ax.text(
                 0.5 * (l + r), 0.5 * (t + b),
                 r'$\rho$ = ' + RHO_2DP[member], ha='center', va='center',
                 fontsize=10.0, zorder=5,
                 bbox=dict(boxstyle='round,pad=0.28', fc='white', ec='0.6',
-                          lw=0.6, alpha=0.9)), im.shape[0]))
+                          lw=0.6, alpha=0.9)), im.shape[0], synth))
         rec['panels'].append(dict(
             member=member, sublabel=sub, source=os.path.relpath(src, HERE),
             rows_cropped_title=cut, rows_total=int(shp[0]),
             ink_box_rows=[bx[0], bx[1]], ink_box_cols=[bx[2], bx[3]],
             drawn_width_gain=round(float(shp[1]) / (bx[3] - bx[2]), 3),
             drawn_height_gain=round(float(shp[0] - cut) / (bx[1] - bx[0]), 3),
+            rho_box_synthesized=bool(synth),
             cropped='the shared English title band, then the white margin '
                     'outside the panel ink'))
     # THE REST OF THE ENLARGEMENT is the inter-panel white.  On the
@@ -320,7 +396,7 @@ def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
     # measured and scaled, never guessed.
     fig.canvas.draw()
     rend = fig.canvas.get_renderer()
-    for ax, member, (t, b, l, r), tx, npix in restated:
+    for ax, member, (t, b, l, r), tx, npix, synth in restated:
         want = (b - t) * ax.get_window_extent().height / float(npix)
         # The target is the height of the PATCH, not of the glyphs: the
         # round bbox adds a pad that itself scales with the font size, so
@@ -338,6 +414,7 @@ def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
         rec.setdefault('rho_restated', []).append(dict(
             member=member, printed=RHO_2DP[member],
             erased_box_rows=[t, b], erased_box_cols=[l, r],
+            synthesized_at_measured_canonical_geometry=bool(synth),
             font_pt=round(float(tx.get_fontsize()), 2)))
     # THE CASE NAME GOES UNDER THE PANEL (Sanaa 2026-08-12), and it is
     # placed AFTER tight_layout, in FIGURE coordinates.  As an in-axes
@@ -368,12 +445,32 @@ def apriori_trio(out_name='apriori_corr_trio.png', panels=None):
             x_lab = float(fig.transFigure.inverted().transform(
                 (x_disp, 0.0))[0])
             how = 'midpoint of the panel\'s two vertical spines'
-        fig.text(x_lab, b.y0 - 0.012, sub, ha='center', va='top',
-                 fontsize=12.5)
+        tx = fig.text(x_lab, b.y0 - 0.012, sub, ha='center', va='top',
+                      fontsize=12.5)
+        # CLAMPED TO THE CANVAS (2026-09-20): on a SINGLE whose source
+        # panel is asymmetric (the plot centre sits far right of the image
+        # centre -- FPC-telS-A's old-vintage A5), a plot-centred label can
+        # run off the figure edge and savefig CLIPS it (measured: edge-ink
+        # test).  The label is measured after drawing and shifted only as
+        # far as needed to fit, with a 1% margin; a label that already
+        # fits is untouched (verified: FPC-const rebuilt byte-identical).
+        fig.canvas.draw()
+        ext = tx.get_window_extent(fig.canvas.get_renderer())
+        fx0, fx1 = fig.transFigure.inverted().transform(
+            [(ext.x0, 0), (ext.x1, 0)])[:, 0]
+        x_clamped = x_lab
+        if fx1 > 0.99:
+            x_clamped = x_lab - (fx1 - 0.99)
+        if fx0 + (x_clamped - x_lab) < 0.01:
+            x_clamped = x_lab + (0.01 - fx0)
+        if x_clamped != x_lab:
+            tx.set_position((x_clamped, b.y0 - 0.012))
         rec.setdefault('sublabel_alignment', []).append(dict(
             member=member, anchor=how,
             frame_cols_in_panel=list(fr) if fr is not None else None,
             x_before=round(x_box, 5), x_after=round(x_lab, 5),
+            x_clamped=round(x_clamped, 5),
+            clamped=bool(x_clamped != x_lab),
             shift_fraction=round(x_lab - x_box, 5),
             shift_output_px=round((x_lab - x_box) * W_px, 1)))
     p = os.path.join(FIGS, out_name)
@@ -693,5 +790,36 @@ def main():
     print(json.dumps(rec, indent=1, default=float))
 
 
+def apriori_single(member, src_dir=None):
+    """One `apriori_corr_<member>.png` for ANY member with an A5 render.
+
+    The per-case generalization of `apriori_singles` (Sanaa, IEEE
+    conference tree 2026-09-20: every per-case plot type for every case).
+    Same assembly path as the trio -- one-entry panel list, same crop,
+    same rho policy (RHO_2DP restates stale rasters; a fresh raster keeps
+    its own 2-dp box), sub-label from SINGLE_SUBLABELS.
+    """
+    if member not in SINGLE_SUBLABELS:
+        raise KeyError(f'no sub-label registered for {member!r}; add it to '
+                       'SINGLE_SUBLABELS')
+    return apriori_trio(out_name=APRIORI_SINGLE_NAME % member,
+                        panels=[(member, SINGLE_SUBLABELS[member])],
+                        src_dir=src_dir)
+
+
 if __name__ == '__main__':
-    main()
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--single', default=None, metavar='MEMBER',
+                    help='assemble one apriori_corr_<MEMBER>.png and exit '
+                         '(default: the full main() set)')
+    ap.add_argument('--src-dir', default=None,
+                    help='override the A5 source tree (default: '
+                         'abcd_stage/render_ap)')
+    a = ap.parse_args()
+    if a.single:
+        os.makedirs(FIGS, exist_ok=True)
+        r = apriori_single(a.single, src_dir=a.src_dir)
+        print(json.dumps(r, indent=1, default=float))
+    else:
+        main()
