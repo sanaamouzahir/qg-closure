@@ -1,0 +1,22 @@
+# training_loss_svgp.png -- provenance (written 2026-09-20)
+what: byte copy of regiongp_nll_trajectory.png (this directory), renamed
+  for deck slide 14.
+producer: pp_regiongp_eval.py::fig_nll, rendered 2026-08-18 from the REAL
+  pulled run artifacts (final.yaml val_nll_trajectory) of the two
+  region-heteroscedastic SVGP fits of 2026-08-17 -- ORCD jobs 20679273
+  (piff_cape_gpres_reg) and 20679274 (piff_fpc_gpres_reg_holdTelSA),
+  train_gp_residual.py sha 55431657.
+content: validation NLL per epoch, both fits (left cape, right island),
+  selected (best) epoch marked in orange.
+why_a_copy_not_a_rerender: the pulled final.yaml files lived in a session
+  scratchpad that has since been cleaned, and the ORCD relay socket is
+  down (Duo re-auth needed) -- the numeric trajectories are unrecoverable
+  locally this session.  Re-plotting from the rendered pixels would be
+  digitization; the producer's own 2026-08 output is the honest artifact
+  (L004: nothing re-derived by hand; L010: no curve without real data).
+restyle_blocked_on: re-pull of ml_closure/runs_piff/piff_cape_gpres_reg/
+  final.yaml and .../piff_fpc_gpres_reg_holdTelSA/final.yaml via the ORCD
+  relay, then pp_regiongp_eval.py (or a single-panel restyle) re-run.
+population: per-epoch validation NLL on the held-out ID val split, valid
+  mask, as recorded by train_gp_residual.py (see pp_regiongp_eval.py
+  docstring).

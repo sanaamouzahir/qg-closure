@@ -1,12 +1,15 @@
 r"""pp_training_diagram.py -- the producer of figs/training_diagram.png.
 
 WHAT THIS FIGURE IS.  The OFFLINE TRAINING CHAIN, the sibling of
-pp_rollout_diagram.py (which draws the ONLINE loop).  Four stages left to
-right across the top -- fDNS inputs, CNN+FiLM, the CNN residual, the SVGP
-feature vector -- then a single wide box below carrying the SVGP fit
-(marginalized posterior + ELBO protocol), and one summary line underneath
-with the trained prediction and its dimensionalization.  No title, exactly
-as the rollout canvas (Sanaa, 2026-08-16).
+pp_rollout_diagram.py (which draws the ONLINE loop).  Three stages left to
+right across the top -- fDNS inputs, CNN+FiLM, the SVGP feature vector --
+then a single wide box below carrying the SVGP fit (marginalized
+posterior), and one summary line underneath with the trained prediction
+and its dimensionalization.  No title, exactly as the rollout canvas
+(Sanaa, 2026-08-16).  REDESIGN (Sanaa, 2026-09-20, slide 14): the 'CNN
+residual' box and the ELBO/CNN-frozen protocol line are GONE; the residual
+definition r = y - y_CNN now opens the SVGP box (layout call recorded
+below), and the SVGP box head is just 'SVGP'.
 
 The visual grammar is CLONED from pp_rollout_diagram.py, deliberately, so
 the two canvases read as one pair in the talk: unfilled boxes, black 1.4 pt
@@ -41,7 +44,11 @@ Every symbol traces to an equation:
                        training pixels P.  The population is named ON THE
                        CANVAS (x in P) -- the lessons registry L001 rule:
                        a quantity without its population is not a quantity.
-  r = y - y_CNN        Eq. (gp_residual) line 1: the SVGP's target.
+  r = y - y_CNN        Eq. (gp_residual) line 1: the SVGP's target.  Since
+                       the redesign removed its own box, it lives as the
+                       FIRST statement of the SVGP box (the layout call:
+                       it is the SVGP's target, so it opens the SVGP's
+                       box rather than closing the CNN's).
   phi in R^13          Sec. "Training Procedure": four frame-level spectral
                        statistics + six short-window statistics in the
                        pixel's wall-distance region (mean, sd, skewness,
@@ -53,10 +60,10 @@ Every symbol traces to an equation:
                        K_ZZ^-1 k_i, with sigma_SVGP,i^2 = s_i^2 +
                        sigma_n^2(phi_i) and sigma_n^2 a frozen 3x24
                        (region, xi-bin) table.  M = 1020 inducing variables,
-                       q(u) = N(m, S) full-rank Cholesky.  The head carries
-                       the PROTOCOL from the architecture table: variational
-                       ELBO, CNN frozen, only (Z, m, S) and the constant
-                       mean c trained.
+                       q(u) = N(m, S) full-rank Cholesky.  The training
+                       PROTOCOL (ELBO, CNN frozen, only (Z, m, S) and c
+                       trained) is the architecture table's job and is OFF
+                       the canvas by the 2026-09-20 redesign.
   the summary line     Eq. (gp_residual) lines 2-3: y_hat = y_CNN + r_SVGP
                        and Pi_hat = y_hat sigma_loc(x) U(t)^2/D_chi^2 --
                        the same dimensionalization the rollout canvas draws
@@ -85,11 +92,11 @@ rc_context wraps savefig as well as the text calls.
 SIZES.  Canonical canvas: head 11.5 / body 12.25 / summary 12.25 pt, the
 rollout's numbers, so the two figures set identical type in the paper.
 Slide variants at body 16 / 18 / 20 / 22 pt follow the rollout's discipline:
-SAME symbols and words, only the LINE BREAKS move.  As on the rollout
-canvas, 18 pt is the last size that still fits \textwidth; 20 and 22 grow
-the canvas and print a FIT warning (LaTeX would scale them down, silently
-undoing the size that was asked for) -- they exist for slides, where the
-canvas is placed at whatever width the slide gives it.
+SAME symbols and words, only the LINE BREAKS move.  Since the 2026-09-20
+redesign dropped the residual box, the three-box row fits \textwidth 1:1
+at EVERY variant size (MEASURED at this build: all five canvases 515.5 pt
+wide); the FIT-warning machinery stays, so a future edit that outgrows the
+row is reported, never absorbed silently.
 
 Run from analysis/paper_plots/:  python pp_training_diagram.py
                                  python pp_training_diagram.py --variants
@@ -136,12 +143,12 @@ HEAD_OH = 8.0                  # a heading may overhang its box edge by this
 SPADX, SPADY = 10.0, 11.0      # STEP box interior padding: the SVGP
                                # posterior gets extra air
 GAP_MIN, GAPY = 9.0, 50.0      # min horizontal arrow run; top row -> SVGP
-                               # box.  DEEPER than the rollout's 34: the two
-                               # feeds here descend across most of the
-                               # canvas width, and the drop is what sets
-                               # how far ABOVE the SVGP head they pass at
-                               # the head's left edge (9 pt at GAPY 40,
-                               # ~17 pt at 50 -- measured, not guessed).
+                               # box.  DEEPER than the rollout's 34: the
+                               # feed descends across much of the canvas
+                               # width, and the drop is what sets how far
+                               # ABOVE the SVGP head it passes (9 pt at
+                               # GAPY 40, ~17 pt at 50 -- measured, not
+                               # guessed).
 LINESP = 1.90                  # body linespacing.  HIGHER than the rollout's
                                # 1.55 because this canvas carries a DISPLAY
                                # fraction over a limit-bearing sum (the loss,
@@ -157,22 +164,14 @@ SUM_GAP = 22.0                 # SVGP box -> summary line (the down arrow
                                # rollout's 16)
 MARGIN = 6.0
 ROUND = 3.0
-# Curvature of the two feeds into the SVGP box.  arc3 bows the path
+# Curvature of the single feed into the SVGP box.  arc3 bows the path
 # PERPENDICULAR to its chord -- control point = midpoint + rad*(dy,-dx) --
-# so the SIGN's meaning depends on which way the feed runs, and it is the
-# opposite of the obvious guess for these two:
-#   residual feed  (runs right-to-left): rad < 0 lifts it AWAY from the
-#                  SVGP head, toward the stage row.  More negative = more
-#                  head clearance (measured at body 16: 11.7 pt at -0.045,
-#                  18.7 pt at -0.10) but less clearance under box 3, which
-#                  is the tighter of the two: at -0.08 the arc clips box 3
-#                  on the canonical canvas and at body 16 (the check says
-#                  so).  -0.06 is the last value clear on all five sizes.
+# so the SIGN's meaning depends on which way the feed runs:
 #   phi feed       (runs left-to-right): rad < 0 pushes it OUT to the right,
 #                  away from the boxes above it.
-# Both arcs are sampled at every build and tested against every box on the
+# The arc is sampled at every build and tested against every box on the
 # canvas plus the head's ink -- see the clearance check in _build.
-RAD_RES, RAD_PHI = -0.06, -0.16
+RAD_PHI = -0.16
 
 # Bold in BOTH alphabets: font.weight for the prose, bold DejaVu Serif faces
 # in every mathtext slot for the math (mathtext has no weight axis).
@@ -212,10 +211,8 @@ STAGES = [
          r'$y_{\rm CNN}(\theta_t;\zeta,\dot\zeta)$',
          r'$\mathcal{L}=\frac{1}{|\mathcal{P}|}'
          r'\sum_{\mathbf{x}\in\mathcal{P}}[\,y_{\rm CNN}-y\,]^2$'])),
-    # 3. the hand-off: the CNN's residual IS the SVGP's target.
-    ('CNN residual',
-     r'$r=y-y_{\rm CNN}$'),
-    # 4. the SVGP feature vector.
+    # 3. the SVGP feature vector.  (The former 'CNN residual' box is gone
+    #    -- redesign 2026-09-20; r = y - y_CNN opens the SVGP box below.)
     ('SVGP inputs',
      '\n'.join([
          r'$\phi\in\mathbb{R}^{13}$:',
@@ -223,21 +220,22 @@ STAGES = [
          r'$y_{\rm CNN},\ \mathrm{sdf}^\ast,\ \xi$'])),
 ]
 
-# The head is SHORT on purpose.  A head as wide as the box leaves the two
-# feed arrows nowhere to land: they have to cross the head band to reach the
-# box top, and at full width every landing x is inside the head's ink (that
-# is exactly what the first render did).  The training PROTOCOL therefore
-# sits in the body's last line, where it also reads better -- it is a
-# statement about the fit, like the two lines above it.
-STEP_HEAD = 'SVGP closes the residual'
+# The head is SHORT on purpose.  A head as wide as the box leaves the feed
+# arrow nowhere to land: it has to cross the head band to reach the box
+# top, and at full width every landing x is inside the head's ink (that is
+# exactly what the first render did).  Redesign 2026-09-20: the head is
+# just 'SVGP' and the ELBO/CNN-frozen protocol line is GONE; the residual
+# definition r = y - y_CNN (its box removed) OPENS the body -- it is the
+# SVGP's target, so it opens the SVGP's box.
+STEP_HEAD = 'SVGP'
 STEP_BODY = '\n'.join([
-    r'$r_{{\rm SVGP},i}=c+\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}\mathbf{m}$,'
+    r'$r=y-y_{\rm CNN}$,'
+    r'$\qquad r_{{\rm SVGP},i}=c+\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}'
+    r'\mathbf{m}$,'
     r'$\qquad q(\mathbf{u})=\mathcal{N}(\mathbf{m},\mathbf{S})$, $M=1020$',
     r'$s_i^2=k_{ii}-\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}'
     r'(\mathbf{K}_{ZZ}-\mathbf{S})\mathbf{K}_{ZZ}^{-1}\mathbf{k}_i$,'
-    r'$\qquad\sigma_{{\rm SVGP},i}^2=s_i^2+\sigma_n^2(\phi_i)$',
-    r'ELBO, CNN frozen; only $(\mathbf{Z},\mathbf{m},\mathbf{S})$ and the'
-    r' constant mean $c$ trained'])
+    r'$\qquad\sigma_{{\rm SVGP},i}^2=s_i^2+\sigma_n^2(\phi_i)$'])
 
 SUMMARY = (r'Trained prediction:  $\widehat y=y_{\rm CNN}+r_{\rm SVGP}$,'
            r'$\quad\widehat\Pi=\widehat y\,\sigma_{\rm loc}(\mathbf{x})\,'
@@ -291,37 +289,24 @@ PHI_BODY_5 = '\n'.join([             # ... and the last three split in two
     r'statistics,',
     r'$y_{\rm CNN},$',
     r'$\mathrm{sdf}^\ast,\ \xi$'])
-# The SVGP box: at big type the two posterior lines and the two protocol
-# clauses no longer share a line -- the SAME four statements, one per line.
+# The SVGP box at big type: the SAME statements, more line breaks.  The
+# canonical two-line body opens with r = y - y_CNN on the posterior line;
+# at 16 pt that line no longer fits \textwidth, so the residual definition
+# takes the first line by itself and the posterior keeps its q(u), M tail.
 STEP_BODY_4 = '\n'.join([
+    r'$r=y-y_{\rm CNN}$',
     r'$r_{{\rm SVGP},i}=c+\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}\mathbf{m}$,'
     r'$\quad q(\mathbf{u})=\mathcal{N}(\mathbf{m},\mathbf{S})$, $M=1020$',
     r'$s_i^2=k_{ii}-\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}'
     r'(\mathbf{K}_{ZZ}-\mathbf{S})\mathbf{K}_{ZZ}^{-1}\mathbf{k}_i$',
-    r'$\sigma_{{\rm SVGP},i}^2=s_i^2+\sigma_n^2(\phi_i)$',
-    r'ELBO, CNN frozen; only $(\mathbf{Z},\mathbf{m},\mathbf{S})$ and the'
-    r' constant mean $c$ trained'])
-# MEASURED, and the reason the wraps go where they do: at body 12.25 pt the
-# protocol clause is 453 pt of ink, the widest line in the box -- wider than
-# the s_i^2 equation (363) and the posterior line (336).  It is therefore
-# the FIRST line to break as the type grows (at 16 pt it alone would need
-# 592 of the 483.5 pt a \textwidth box has inside its padding).
-STEP_BODY_5 = '\n'.join([            # ... the protocol clause breaks first
-    r'$r_{{\rm SVGP},i}=c+\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}\mathbf{m}$,'
-    r'$\quad q(\mathbf{u})=\mathcal{N}(\mathbf{m},\mathbf{S})$, $M=1020$',
-    r'$s_i^2=k_{ii}-\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}'
-    r'(\mathbf{K}_{ZZ}-\mathbf{S})\mathbf{K}_{ZZ}^{-1}\mathbf{k}_i$',
-    r'$\sigma_{{\rm SVGP},i}^2=s_i^2+\sigma_n^2(\phi_i)$',
-    r'ELBO, CNN frozen; only $(\mathbf{Z},\mathbf{m},\mathbf{S})$',
-    r'and the constant mean $c$ trained'])
-STEP_BODY_7 = '\n'.join([            # ... and every statement stands alone
+    r'$\sigma_{{\rm SVGP},i}^2=s_i^2+\sigma_n^2(\phi_i)$'])
+STEP_BODY_6 = '\n'.join([            # ... and every statement stands alone
+    r'$r=y-y_{\rm CNN}$',
     r'$r_{{\rm SVGP},i}=c+\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}\mathbf{m}$,',
     r'$q(\mathbf{u})=\mathcal{N}(\mathbf{m},\mathbf{S})$, $M=1020$',
     r'$s_i^2=k_{ii}-\mathbf{k}_i^\top\mathbf{K}_{ZZ}^{-1}$',
     r'$(\mathbf{K}_{ZZ}-\mathbf{S})\mathbf{K}_{ZZ}^{-1}\mathbf{k}_i$',
-    r'$\sigma_{{\rm SVGP},i}^2=s_i^2+\sigma_n^2(\phi_i)$',
-    r'ELBO, CNN frozen; only $(\mathbf{Z},\mathbf{m},\mathbf{S})$',
-    r'and the constant mean $c$ trained'])
+    r'$\sigma_{{\rm SVGP},i}^2=s_i^2+\sigma_n^2(\phi_i)$'])
 SUMMARY_2 = ('Trained prediction:  '
              r'$\widehat y=y_{\rm CNN}+r_{\rm SVGP}$,'
              '\n'
@@ -329,50 +314,43 @@ SUMMARY_2 = ('Trained prediction:  '
              r'U(t)^2/D_\chi^2$')
 
 
-RES_HEAD_2 = 'CNN\nresidual'
 PHI_HEAD_2 = 'SVGP\ninputs'
 
 
-def _stages(inputs_body, cnn_head, cnn_body, phi_body,
-            res_head=None, phi_head=None):
+def _stages(inputs_body, cnn_head, cnn_body, phi_body, phi_head=None):
     return [
         (STAGES[0][0], inputs_body),
         (cnn_head, cnn_body),
-        (res_head or STAGES[2][0], STAGES[2][1]),
-        (phi_head or STAGES[3][0], phi_body),
+        (phi_head or STAGES[2][0], phi_body),
     ]
 
 
-# 16 and 18 still fit \textwidth 1:1; 20 and 22 do not, whatever the
-# wrapping (MEASURED: at 20 pt the four stage bodies alone are 514 pt of the
-# 449.5 the row has left once GAP_MIN is raised).  Same ceiling as the
-# rollout canvas, for the same reason -- the stage row, not the wide box.
+# With three boxes ALL variant sizes fit \textwidth 1:1 (measured at this
+# build: every canvas 515.5 pt wide).  The old four-box layout hit its
+# ceiling at 18 pt; the FIT-warning machinery in _build remains the guard.
 VARIANTS = {
     16: dict(FS_BOX=16.0, FS_HEAD=14.5, FS_SUM=16.0, HEAD_OH=10.5,
              STAGES=_stages(INPUTS_BODY_5, STAGES[1][0], CNN_BODY_3,
                             PHI_BODY_4),
-             STEP_BODY=STEP_BODY_5, SUMMARY=SUMMARY_2),
-    # 18 is the last size that fits, and it takes three moves: the plane
-    # list goes to two planes per line, PADX drops to 3.5, and the two heads
-    # that OVERHANG their boxes wrap.  At gap 11 with one-line heads, 'CNN
-    # residual' and 'SVGP inputs' ended 4 pt apart and read as one phrase
-    # (rendered).  Wrapping a head is what un-binds the row: a box's width
-    # follows its BODY, so only the head overhang eats the gap.
+             STEP_BODY=STEP_BODY_4, SUMMARY=SUMMARY_2),
+    # With the residual box removed the row is THREE boxes; the 18-22 pt
+    # moves that survive from the four-box layout: the plane list at two
+    # planes per line, PADX down, and the overhanging heads wrapped.
     18: dict(FS_BOX=18.0, FS_HEAD=16.5, FS_SUM=18.0, HEAD_OH=10.0,
              PADX=3.5, GAP_MIN=16.0,
              STAGES=_stages(INPUTS_BODY_6, CNN_HEAD_2, CNN_BODY_4,
-                            PHI_BODY_5, RES_HEAD_2, PHI_HEAD_2),
-             STEP_BODY=STEP_BODY_7, SUMMARY=SUMMARY_2),
+                            PHI_BODY_5, PHI_HEAD_2),
+             STEP_BODY=STEP_BODY_6, SUMMARY=SUMMARY_2),
     20: dict(FS_BOX=20.0, FS_HEAD=18.5, FS_SUM=20.0, HEAD_OH=10.0, PADX=4.0,
              GAP_MIN=18.0,
              STAGES=_stages(INPUTS_BODY_6, CNN_HEAD_2, CNN_BODY_4,
-                            PHI_BODY_5, RES_HEAD_2, PHI_HEAD_2),
-             STEP_BODY=STEP_BODY_7, SUMMARY=SUMMARY_2),
+                            PHI_BODY_5, PHI_HEAD_2),
+             STEP_BODY=STEP_BODY_6, SUMMARY=SUMMARY_2),
     22: dict(FS_BOX=22.0, FS_HEAD=20.5, FS_SUM=22.0, HEAD_OH=10.0, PADX=4.0,
              GAP_MIN=18.0,
              STAGES=_stages(INPUTS_BODY_6, CNN_HEAD_2, CNN_BODY_4,
-                            PHI_BODY_5, RES_HEAD_2, PHI_HEAD_2),
-             STEP_BODY=STEP_BODY_7, SUMMARY=SUMMARY_2),
+                            PHI_BODY_5, PHI_HEAD_2),
+             STEP_BODY=STEP_BODY_6, SUMMARY=SUMMARY_2),
 }
 
 
@@ -497,7 +475,7 @@ def _build():
             ax.text(x + w / 2.0, y + h / 2.0, body, ha='center', va='center',
                     fontsize=fs, color=C_TYPE, linespacing=LINESP, zorder=5)
 
-        # ---- the four stages, left to right -------------------------------
+        # ---- the stage row, left to right ---------------------------------
         xs = []
         x = MARGIN
         for i, (head, body) in enumerate(STAGES):
@@ -519,31 +497,28 @@ def _build():
 
         # ---- down into the SVGP box ---------------------------------------
         # UNLIKE the rollout canvas there is no return arc: training is a
-        # chain, not a loop.  Two feeds enter the box, and they are the two
-        # halves of a supervised fit -- the TARGET r from the residual box
-        # and the FEATURES phi from the input box.  Both are unlabelled by
-        # rule (no unrequested plot text): the boxes they leave already
-        # name what travels.
+        # chain, not a loop.  ONE feed enters the box (redesign 2026-09-20):
+        # the FEATURES phi from the SVGP-inputs box.  The fit's target
+        # r = y - y_CNN is stated INSIDE the box as its first line.  The
+        # feed is unlabelled by rule (no unrequested plot text): the box it
+        # leaves already names what travels.
         step_x = MARGIN + (content - step_w) / 2.0
         box(step_x, step_y, step_w, step_h, STEP_HEAD, STEP_BODY, FS_BOX)
 
-        # The feeds land on the box's TOP EDGE, near its two corners.  They
-        # must NOT land on the side edges: an arc ending on a side edge
-        # below the top crosses the top edge first and then runs through the
-        # box INTERIOR, straight over the posterior equations (rendered, and
+        # The feed lands on the box's TOP EDGE, near its right corner.  It
+        # must NOT land on a side edge: an arc ending on a side edge below
+        # the top crosses the top edge first and then runs through the box
+        # INTERIOR, straight over the posterior equations (rendered, and
         # rejected).  The corners are also the only top-edge x that a
         # centred head leaves free -- checked geometrically below.
         #
         # rad SIGN: the axis is y-inverted (image convention), so POSITIVE
-        # rad bulges the arc UPWARD, into the stage row.  Both feeds take a
-        # NEGATIVE rad so they sag away from the boxes they pass, and the
+        # rad bulges the arc UPWARD, into the stage row.  The feed takes a
+        # NEGATIVE rad so it sags away from the boxes it passes, and the
         # curvature is SMALL: a long feed with a big rad arrives nearly
         # horizontal, i.e. along the head band instead of across it.
-        x_res = xs[2] + bw[2] / 2.0
-        x_phi = xs[3] + bw[3] / 2.0
-        p_res = ((x_res, top_y + row_h), (step_x + 0.08 * step_w, step_y))
+        x_phi = xs[-1] + bw[-1] / 2.0
         p_phi = ((x_phi, top_y + row_h), (step_x + 0.92 * step_w, step_y))
-        arrow(p_res[0], p_res[1], rad=RAD_RES)
         arrow(p_phi[0], p_phi[1], rad=RAD_PHI)
 
         # GEOMETRIC clearance check, on the ARC THAT IS ACTUALLY DRAWN, not
@@ -566,8 +541,7 @@ def _build():
             obstacles.append(('stage box %d' % (i + 1),
                               (xs[i] - PAD, top_y - PAD,
                                xs[i] + bw[i] + PAD, top_y + row_h + PAD)))
-        for nm, (p0, p1), rad in (('residual', p_res, RAD_RES),
-                                  ('phi', p_phi, RAD_PHI)):
+        for nm, (p0, p1), rad in (('phi', p_phi, RAD_PHI),):
             dx, dy = p1[0] - p0[0], p1[1] - p0[1]
             cx = 0.5 * (p0[0] + p1[0]) + rad * dy
             cy = 0.5 * (p0[1] + p1[1]) - rad * dx
