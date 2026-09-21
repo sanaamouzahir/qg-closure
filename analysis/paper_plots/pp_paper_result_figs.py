@@ -680,12 +680,40 @@ def _vort_box(fields, valid, coord, frac=VORT_FRAC, pad=VORT_PAD):
             / (float(c[-1]) - float(c[0])) ** 2))
 
 
-def aposteriori_vorticity(out_name='aposteriori_vorticity.png'):
+def aposteriori_vorticity(out_name=None, member=None):
+    """The 2x2 vorticity grid for ANY pulled member (parameterized
+    2026-09-20, Sanaa's IEEE conference tree: every per-case plot type
+    for every case).  member=None keeps the canonical paper behaviour
+    exactly: VORT_MEMBER at the inherited VORT_VLIM under the canonical
+    file name.  Any other member writes aposteriori_vorticity_<m>.png
+    and takes its colour limit from the CONVENTIONS 3a ~1% rule measured
+    on ITS OWN stored fDNS over m_rig (fr_core._vlim_3a_measure, the
+    delivery pipeline's own chooser -- L004; 3a forbids inheriting
+    another member's limit, so VORT_VLIM never leaks across members)."""
+    member = member or VORT_MEMBER
+    if out_name is None:
+        out_name = ('aposteriori_vorticity.png' if member == VORT_MEMBER
+                    else 'aposteriori_vorticity_%s.png' % member)
     sys.path.insert(0, os.path.abspath(
         os.path.join(HERE, '..', 'final_rollout')))
     import fr_core as C
-    C.configure(VORT_MEMBER)
+    C.configure(member)
     C.style()
+    if member == VORT_MEMBER:
+        vlim, vlim_rec = float(VORT_VLIM), (
+            'inherited from the shipped fieldplots pick (own_range20) -- '
+            'the canonical paper figure, unchanged')
+    else:
+        # fr_core.configure already ran the 3a measure for members
+        # registered with vlim None; ruled members get the same measure
+        # run here (read-only: G is not modified for them).
+        lad = (C.G['vlim_3a_ladder'] if 'vlim_3a_ladder' in C.G
+               else C._vlim_3a_measure()['vlim_3a_ladder'])
+        vlim = float(lad['short']['pick'])
+        vlim_rec = dict(lad['short'],
+                        rule='CONVENTIONS 3a ~1% saturating pick on the '
+                             "member's own stored fDNS short panel over "
+                             'm_rig (fr_core._vlim_3a_measure)')
 
     cases = {t: C.Case(t) for t in ('LES', 'SMAG', 'LES-CNN')}
     ref = C.truth_case(list(cases.values()))
@@ -722,10 +750,10 @@ def aposteriori_vorticity(out_name='aposteriori_vorticity.png'):
         raw = np.asarray(raw, float)
         pop = raw[C.M_RIG]
         pop = pop[np.isfinite(pop)]
-        sat[tok] = float(np.sum(np.abs(pop) > VORT_VLIM)
+        sat[tok] = float(np.sum(np.abs(pop) > vlim)
                          / max(pop.size, 1)) * 100.0
         im = ax.imshow(C.display(raw), origin='lower', cmap=C.CMAP_FIELD,
-                       vmin=-VORT_VLIM, vmax=VORT_VLIM,
+                       vmin=-vlim, vmax=vlim,
                        interpolation='gaussian', aspect='equal',
                        extent=extent)
         ax.contour(coord, coord, C.CHI, levels=[0.5], colors='k',
@@ -760,7 +788,8 @@ def aposteriori_vorticity(out_name='aposteriori_vorticity.png'):
         fig.savefig(p, dpi=220, facecolor='white')
     plt.close(fig)
     return dict(
-        figure=out_name, written=p, member=VORT_MEMBER,
+        figure=out_name, written=p, member=member,
+        vlim_provenance=vlim_rec,
         type_weight='bold throughout (Sanaa 2026-08-16): panel titles, the '
                     'shared x and y names, the tick numbers and the '
                     'colourbar label, math included',
@@ -771,7 +800,7 @@ def aposteriori_vorticity(out_name='aposteriori_vorticity.png'):
         arms=[k for k, _, _ in legs],
         panel_times={k: [float(tt), float(C.tshed(tt))]
                      for k, _, tt in legs},
-        vlim=VORT_VLIM, saturating_percent_m_rig=sat,
+        vlim=vlim, saturating_percent_m_rig=sat,
         population='m_rig (%d px) for the saturating fraction; the panel '
                    'blanks chi_obs > 0.5 only (fr_core.display)'
                    % int(C.M_RIG.sum()),
@@ -816,8 +845,16 @@ if __name__ == '__main__':
     ap.add_argument('--src-dir', default=None,
                     help='override the A5 source tree (default: '
                          'abcd_stage/render_ap)')
+    ap.add_argument('--vorticity', default=None, metavar='MEMBER',
+                    help='render the 2x2 vorticity grid for one member '
+                         'and exit (canonical name for the paper member, '
+                         'aposteriori_vorticity_<MEMBER>.png otherwise)')
     a = ap.parse_args()
-    if a.single:
+    if a.vorticity:
+        os.makedirs(FIGS, exist_ok=True)
+        r = aposteriori_vorticity(member=a.vorticity)
+        print(json.dumps(r, indent=1, default=float))
+    elif a.single:
         os.makedirs(FIGS, exist_ok=True)
         r = apriori_single(a.single, src_dir=a.src_dir)
         print(json.dumps(r, indent=1, default=float))

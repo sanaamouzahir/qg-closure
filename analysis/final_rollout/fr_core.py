@@ -64,7 +64,13 @@ import numpy as np
 L = 25.132741228718345
 N = 256
 
-PULL = r'C:\Users\mouza\Downloads\Rollout_final_version_vs_fDNS\_pull'
+# QG_ABCD_PULL overrides the default delivery-tree location (same idiom
+# as pp_abcd.PULL, added there 2026-08-17 after the Downloads mirror was
+# removed in a cleanup; env support added HERE 2026-09-20 so a staged
+# mirror serves both engines without editing either -- L009).
+PULL = os.environ.get(
+    'QG_ABCD_PULL',
+    r'C:\Users\mouza\Downloads\Rollout_final_version_vs_fDNS\_pull')
 
 # --------------------------------------------------------------- geometry
 # Every entry is derived from that member's own coarse chi_obs by the rig

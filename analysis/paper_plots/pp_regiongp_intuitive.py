@@ -403,6 +403,15 @@ SNAP_GROUPS = [
          45.09, 2.9724018557226906),
         ('prism', 'fpc_reg_prism_best', 'FPSq-chirp', 'OOD',
          23.85, 3.712797236995479),
+        # telS-A (Sanaa conference-deck order 2026-09-20): the island
+        # fit's OWN held-out member (piff_fpc_gpres_reg_holdTelSA), probed
+        # by scripts/orcd/stage0_sigma_err_fpc_telsa.sbatch.  t0/T_shed
+        # from the member's registry (pp_abcd GEOM / fr_core MEMBERS:
+        # T_shed = nr_common.mean_shed_period of its telegraph U(t); L004).
+        # SCALE-EXCLUDED (below): drawn on the island fit's shared scales
+        # and sigma_inf, never pooled into them.
+        ('telSA', 'fpc_reg_telsa_snap', 'FPC-telS-A', 'OOD',
+         44.550000000000004, 2.815435513740509),
     ]),
     ('cape fit', [
         ('cape_ind', 'cape_reg_ind_snap', 'FPCape-const', 'IND',
@@ -411,7 +420,24 @@ SNAP_GROUPS = [
          10.35, 6.3356849003810565),
     ]),
 ]
+# Tags drawn ON a group's shared scales but EXCLUDED from computing them
+# (and from the snapM/2x2 sigma_inf pooling).  Two reasons, both binding:
+# (a) the delivered island/prism figures' shared scales and the island-fit
+#     sigma_inf (0.03617) must not move when a new member joins the group
+#     (their sidecars state 'pooled over the fit's four frames');
+# (b) comparability -- the new member is READ AGAINST the fit's existing
+#     scale, so it must not feed back into that scale.
+# A scale-excluded tag that is absent on disk is skipped with a note and
+# the group renders exactly as before -- it can never block the group.
+SCALE_EXCLUDED_TAGS = {'fpc_reg_telsa_snap'}
 SNAP_TAGS = [s[1] for _, mm in SNAP_GROUPS for s in mm]
+
+
+def _pooled(mem_data):
+    """The subset of a group's loaded members that DEFINES the shared
+    scales (and sigma_inf where applicable): everything not
+    scale-excluded.  Entry layout: (short, tag, member, ...)."""
+    return [e for e in mem_data if e[1] not in SCALE_EXCLUDED_TAGS]
 L_DOMAIN = 8.0 * np.pi          # cylinder/cape/prism domains are 8pi squares
 # member chi_obs maps for the obstacle treatment (trimmed from the ORCD
 # pull; meta key inside carries source + sha256 -- L017)
@@ -672,19 +698,28 @@ def fig_snapshots(sigerr, figs):
     chz = np.load(CHI_NPZ)
     written = []
     for fit, specs in SNAP_GROUPS:
+        n_req = sum(1 for s in specs if s[1] not in SCALE_EXCLUDED_TAGS)
         mem_data = []
         for short, tag, member, lab, T0, TS in specs:
+            opt = tag in SCALE_EXCLUDED_TAGS
             if tag not in sigerr:
-                print(f'[intuitive] snapshots {fit}: tag {tag} missing '
-                      f'-- group skipped (shared scales need all members)')
+                print(f'[intuitive] snapshots {fit}: tag {tag} missing -- '
+                      + ('optional member skipped, group unchanged'
+                         if opt else
+                         'group skipped (shared scales need all members)'))
+                if opt:
+                    continue
                 break
             se = sigerr[tag]
             mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
             if any(k not in mp.files for k in
                    ('snap_r', 'snap_sigma_tot', 'snap_sigma_loc')):
                 print(f'[intuitive] snapshots {fit}: map__{member}.npz '
-                      f'has no raw-capable snapshot dump -- group '
-                      f'skipped')
+                      f'has no raw-capable snapshot dump -- '
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             valid = np.asarray(mp['valid'], bool)
             sdf = np.asarray(mp['sdf'], float)
@@ -695,13 +730,14 @@ def fig_snapshots(sigerr, figs):
                 f'{member}: chi_obs>0.5 pixel-set != probe sdf<0'
             mem_data.append((short, tag, member, lab, T0, TS, se, mp,
                              valid, chi))
-        if len(mem_data) != len(specs):
+        if len(_pooled(mem_data)) != n_req:
             continue
         # ONE scale per quantity per FIT: pooled p99.5 over every
-        # scored px of all members' snapshot frames -- RAW units
-        # (x sigma_loc, ruling 2026-08-18j)
+        # scored px of the POOLED members' snapshot frames -- RAW units
+        # (x sigma_loc, ruling 2026-08-18j); scale-excluded members are
+        # drawn on this scale, never pooled into it
         r_all, s_all = [], []
-        for *_x, mp, valid, _chi in mem_data:
+        for *_x, mp, valid, _chi in _pooled(mem_data):
             for k in range(len(np.asarray(mp['snap_times_actual']))):
                 sl = np.asarray(mp['snap_sigma_loc'][k], float)
                 r_all.append((np.asarray(mp['snap_r'][k], float)
@@ -854,7 +890,12 @@ def fig_snapshots(sigerr, figs):
 SNAPE_VGP_TAG = {'FPC-const': 'fpc_reg_best',
                  'FPSq-chirp': 'fpc_reg_prism_best',
                  'FPCape-const': 'cape_reg_best',
-                 'FPCape-const_short': 'cape_reg_best'}
+                 'FPCape-const_short': 'cape_reg_best',
+                 # telS-A rides the island fit's own 40-frame probe --
+                 # fpc_reg_best is a probe of the SAME checkpoint
+                 # (piff_fpc_gpres_reg_holdTelSA) and carries
+                 # FPC-telS-A__frame_med (it is that probe's MAP_MEMBER)
+                 'FPC-telS-A': 'fpc_reg_best'}
 
 # violin member rosters: (stage0 tag, member, x label, ood?).  Re strings
 # follow the alarm-bar convention (main.tex Table I notation; U^(k)
@@ -1019,11 +1060,16 @@ def fig_snapshots_epistemic(sigerr, stage0, figs):
     chz = np.load(CHI_NPZ)
     written = []
     for fit, specs in SNAP_GROUPS:
+        n_req = sum(1 for s in specs if s[1] not in SCALE_EXCLUDED_TAGS)
         mem_data = []
         for short, tag, member, lab, T0, TS in specs:
+            opt = tag in SCALE_EXCLUDED_TAGS
             if tag not in sigerr:
                 print(f'[intuitive] snapE {fit}: tag {tag} missing -- '
-                      f'group skipped')
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             se = sigerr[tag]
             mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
@@ -1031,7 +1077,10 @@ def fig_snapshots_epistemic(sigerr, stage0, figs):
                    ('snap_sigma_gp', 'snap_sigma_loc')):
                 print(f'[intuitive] snapE {fit}: map__{member}.npz has '
                       f'no raw-capable epistemic snapshot dump -- '
-                      f'group skipped')
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             valid = np.asarray(mp['valid'], bool)
             sdf = np.asarray(mp['sdf'], float)
@@ -1042,7 +1091,11 @@ def fig_snapshots_epistemic(sigerr, stage0, figs):
             vtag = SNAPE_VGP_TAG[member]
             if vtag not in stage0:
                 print(f'[intuitive] snapE {fit}: stage0 tag {vtag} '
-                      f'missing -- cross-check impossible, group skipped')
+                      f'missing -- cross-check impossible, '
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             fm = np.asarray(
                 stage0[vtag]['samples'][member + '__frame_med'], float)
@@ -1059,10 +1112,10 @@ def fig_snapshots_epistemic(sigerr, stage0, figs):
                         f'{fm.max():.4g}] x band 0.8/1.25) -- L003 STOP')
             mem_data.append((short, tag, member, lab, T0, TS, se, mp,
                              valid, chi, snap_med, [float(lo), float(hi)]))
-        if len(mem_data) != len(specs):
+        if len(_pooled(mem_data)) != n_req:
             continue
         r_all, g_all = [], []
-        for *_x, mp, valid, _chi, _sm, _env in mem_data:
+        for *_x, mp, valid, _chi, _sm, _env in _pooled(mem_data):
             for k in range(len(np.asarray(mp['snap_times_actual']))):
                 sl = np.asarray(mp['snap_sigma_loc'][k], float)
                 r_all.append((np.asarray(mp['snap_r'][k], float)
@@ -1216,19 +1269,27 @@ def fig_snapshots_mean(sigerr, stage0, figs):
     chz = np.load(CHI_NPZ)
     written = []
     for fit, specs in SNAP_GROUPS:
+        n_req = sum(1 for s in specs if s[1] not in SCALE_EXCLUDED_TAGS)
         mem_data = []
         for short, tag, member, lab, T0, TS in specs:
+            opt = tag in SCALE_EXCLUDED_TAGS
             if tag not in sigerr:
                 print(f'[intuitive] snapM {fit}: tag {tag} missing -- '
-                      f'group skipped')
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             se = sigerr[tag]
             mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
             if any(k not in mp.files for k in
                    ('snap_mean_gp', 'snap_sigma_loc')):
                 print(f'[intuitive] snapM {fit}: map__{member}.npz has '
-                      f'no raw-capable posterior-mean dump -- group '
-                      f'skipped')
+                      f'no raw-capable posterior-mean dump -- '
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             valid = np.asarray(mp['valid'], bool)
             sdf = np.asarray(mp['sdf'], float)
@@ -1238,7 +1299,11 @@ def fig_snapshots_mean(sigerr, stage0, figs):
             vtag = SNAPE_VGP_TAG[member]
             if vtag not in stage0:
                 print(f'[intuitive] snapM {fit}: stage0 tag {vtag} '
-                      f'missing -- cross-check impossible, group skipped')
+                      f'missing -- cross-check impossible, '
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             fm = np.asarray(
                 stage0[vtag]['samples'][member + '__frame_med'], float)
@@ -1254,10 +1319,14 @@ def fig_snapshots_mean(sigerr, stage0, figs):
                         f'-- L003 STOP')
             mem_data.append((short, tag, member, lab, T0, TS, se, mp,
                              valid, sdf, chi))
-        if len(mem_data) != len(specs):
+        if len(_pooled(mem_data)) != n_req:
             continue
+        # scales AND sigma_inf pool over the non-excluded members only:
+        # the island fit's shared r scale, sigma range and far-field
+        # baseline are fixed by its own four frames whether or not a
+        # scale-excluded member (telS-A) is drawn beside them
         r_all, g_all, far_all = [], [], []
-        for *_x, mp, valid, _sdf, _chi in mem_data:
+        for *_x, mp, valid, _sdf, _chi in _pooled(mem_data):
             far = _far_mask(valid, _sdf)
             for k in range(len(np.asarray(mp['snap_times_actual']))):
                 sl = np.asarray(mp['snap_sigma_loc'][k], float)
@@ -1517,17 +1586,27 @@ def _collect_snap(sigerr, stage0, need_keys, gate_epistemic):
     chz = np.load(CHI_NPZ)
     out = []
     for fit, specs in SNAP_GROUPS:
+        n_req = sum(1 for s in specs if s[1] not in SCALE_EXCLUDED_TAGS)
         mem_data = []
         for short, tag, member, lab, T0, TS in specs:
+            opt = tag in SCALE_EXCLUDED_TAGS
             if tag not in sigerr:
                 print(f'[intuitive] snap-collect {fit}: tag {tag} '
-                      f'missing -- group skipped')
+                      f'missing -- '
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             se = sigerr[tag]
             mp = np.load(os.path.join(se['dir'], f'map__{member}.npz'))
             if any(k not in mp.files for k in need_keys):
                 print(f'[intuitive] snap-collect {fit}: map__{member}'
-                      f'.npz lacks {need_keys} -- group skipped')
+                      f'.npz lacks {need_keys} -- '
+                      + ('optional member skipped' if opt
+                         else 'group skipped'))
+                if opt:
+                    continue
                 break
             valid = np.asarray(mp['valid'], bool)
             sdf = np.asarray(mp['sdf'], float)
@@ -1538,7 +1617,11 @@ def _collect_snap(sigerr, stage0, need_keys, gate_epistemic):
                 vtag = SNAPE_VGP_TAG[member]
                 if vtag not in stage0:
                     print(f'[intuitive] snap-collect {fit}: stage0 tag '
-                          f'{vtag} missing -- group skipped')
+                          f'{vtag} missing -- '
+                          + ('optional member skipped' if opt
+                             else 'group skipped'))
+                    if opt:
+                        continue
                     break
                 fm = np.asarray(
                     stage0[vtag]['samples'][member + '__frame_med'],
@@ -1554,7 +1637,7 @@ def _collect_snap(sigerr, stage0, need_keys, gate_epistemic):
                             f'[{lo:.4g}, {hi:.4g}] -- L003 STOP')
             mem_data.append((short, tag, member, lab, T0, TS, se, mp,
                              valid, sdf, chi))
-        if len(mem_data) == len(specs):
+        if len(_pooled(mem_data)) == n_req and mem_data:
             out.append((fit, mem_data))
     return out
 
@@ -1831,7 +1914,10 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
         print('[intuitive] island_prism_2x2: island group incomplete -- '
               'skipped')
         return
-    mem_data = groups['island fit']          # [FPC-const, FPSq-chirp]
+    # the delivered 2x2 is EXACTLY [FPC-const, FPSq-chirp]: any
+    # scale-excluded rider on the island group (telS-A) is not a row
+    # here and must not join the sigma_inf pooling below either
+    mem_data = _pooled(groups['island fit'])  # [FPC-const, FPSq-chirp]
     VLIM = 5.0          # residual panels (left colorbar)
     # sigma panels: 18p white-zero seismic ramp, plain 0..2 norm,
     # right colorbar
