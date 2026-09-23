@@ -154,6 +154,9 @@ C_IND = '#2b6cb0'      # in-distribution (pp_regiongp_eval convention)
 C_OOD = '#d95f02'      # out-of-distribution
 C_ID_BAR = '0.65'
 DPI = 220
+# the island+prism 2x2 is placed on a deck slide (advisor round
+# 2026-09-23): 330 dpi, matching the other advisor-fix renders
+DPI_2x2 = 330
 GAUSS_MED = 0.6744897501960817   # median(|N(0,1)|): ideal median|r| = this*sigma
 
 # (panel title, stage0 tag, ordered members ID-first, OOD member(s))
@@ -1930,7 +1933,10 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
         t_act = np.asarray(mp['snap_times_actual'], float)
         tau_act = (t_act - T0) / TS
         k = int(np.argmin(np.abs(tau_act - 3.0)))
-        assert abs(tau_act[k] - 3.0) < 0.2, (member, tau_act)
+        # the panel title hard-codes '= 3', so the frame must round to it
+        # (2026-09-23: FPC-const 2.998, FPSq-chirp 3.030 on the
+        # registry clock pp_abcd.GEOM t_start/T_shed == T0/TS above)
+        assert abs(tau_act[k] - 3.0) < 0.05, (member, tau_act)
         sl = np.asarray(mp['snap_sigma_loc'][k], float)
         r_raw = np.asarray(mp['snap_r'][k], float) * sl
         g_raw = np.asarray(mp['snap_sigma_gp'][k], float) * sl
@@ -2012,7 +2018,9 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
             ax.contour(rw['coord'], rw['coord'], rw['chi'],
                        levels=[0.5], colors='k', linewidths=1.3,
                        zorder=4)
-            ax.set_title('%s        $t/T_{\\mathrm{shed}} = 3$'
+            # ADVISOR 2026-09-23 time convention (deck-wide, as 0332523):
+            # tau_act is (t - t_start)/T_shed, so the title says so
+            ax.set_title('%s        $(t - t_0)/T_{\\mathrm{shed}} = 3$'
                          % pname, fontsize=11.5)
             ax.set_xlim(rw['win'][0], rw['win'][1])
             ax.set_ylim(rw['win'][2], rw['win'][3])
@@ -2053,7 +2061,7 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                  va='bottom', fontsize=11.0)
     name = 'regiongp_island_prism_2x2.png'
     outp = os.path.join(figs, name)
-    fig.savefig(outp, dpi=DPI, facecolor='white')
+    fig.savefig(outp, dpi=DPI_2x2, facecolor='white')
     plt.close(fig)
     _sidecar(outp, {
         'figure': name,
@@ -2144,6 +2152,12 @@ def fig_island_prism_2x2(sigerr, stage0, figs):
                         '"Square body" (its panel title), so this row '
                         'title matches it over the prose term '
                         '"square prism" (coordinator conditional)',
+        'time_convention': '(t - t_start)/T_shed on each member\'s '
+                           'registry clock (pp_abcd.GEOM); panel titles '
+                           'read (t - t_0)/T_shed = 3 per the advisor '
+                           'round 2026-09-23 (was t/T_shed); tau_actual '
+                           'asserted within 0.05 of 3',
+        'dpi': DPI_2x2,
         'rows': [{'member': rw['member'],
                   'ckpt': rw['se']['header']['ckpt'],
                   'tau_actual': rw['tau'],
