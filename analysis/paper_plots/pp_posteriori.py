@@ -948,15 +948,22 @@ def fig_B4(case, outdir):
     else:
         _u, _v = r'\bar u', r'\bar v'
         _den = r' \, / \, U^{2}'
+        # LINE BREAKS ONLY (2026-09-23, slide-scale type): at FS_B4_YLABEL
+        # a one-line central-moment label is longer than its row, so each
+        # label is set on two lines.  Same symbols, same expression; only
+        # the break moves (the precedent is the training-diagram variants).
         rows = [("uu",
-                 r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}%s$"
+                 r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}$"
+                 "\n" r"$%s$"
                  % (_u, _u, _den), 'u'),
                 ("vv",
-                 r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}%s$"
+                 r"$\langle (%s-\langle %s \rangle_{t})^{2} \rangle_{t}$"
+                 "\n" r"$%s$"
                  % (_v, _v, _den), 'v'),
                 ("uv",
-                 r"$\langle (%s-\langle %s \rangle_{t})"
-                 r"(%s-\langle %s \rangle_{t}) \rangle_{t}%s$"
+                 r"$\langle (%s-\langle %s \rangle_{t})$"
+                 "\n" r"$(%s-\langle %s \rangle_{t}) \rangle_{t}$"
+                 "\n" r"$%s$"
                  % (_u, _u, _v, _v, _den), None)]
     # THE DRAWN WINDOW, measured off the same arrays the panels draw.
     _pr = []
@@ -1008,13 +1015,29 @@ def fig_B4(case, outdir):
                     _profile(ax, (case.var_field(a, q)[:, case.ix_at_for(a, sD)]
                                   / U2), case.y_over_D_for(a), a)
                 ax.grid(alpha=0.25, lw=0.5)
+            # SLIDE-SCALE TYPE (advisor, deck slides 20-24, 2026-09-23):
+            # sizes from pp_style.FS_B4_* -- see the note there.
+            ax.tick_params(labelsize=S.FS_B4_TICK)
             if i == 0:
-                ax.set_title(f'$x/D_{{\\chi}} = {sD:g}$')
+                ax.set_title(f'$x/D_{{\\chi}} = {sD:g}$',
+                             fontsize=S.FS_B4_TITLE)
             if i == len(rows) - 1:
-                ax.set_xlabel(S.SYMBOLS['yD'][0])
+                ax.set_xlabel(S.SYMBOLS['yD'][0], fontsize=S.FS_B4_AXLABEL)
+            # At slide-scale ticks the save-time locator's 1.5-steps on a
+            # wide window (FPSq-chirp, -3..3) printed '-3.0-1.50.01.5' run
+            # together.  Round steps only, fixed here (a FixedLocator is
+            # left alone by pp_style._tidy_ticks), limits restored after.
+            from matplotlib.ticker import MaxNLocator as _MNL
+            _xt = _MNL(nbins=4, steps=[1, 2, 5, 10]).tick_values(*ywin)
+            ax.set_xticks([v for v in _xt if ywin[0] <= v <= ywin[1]])
+            # shortest form ('-0.5', '0', '2'): at this size the padded
+            # '-0.50 0.0' pair ran together on the narrow sub windows
+            from matplotlib.ticker import FuncFormatter as _FF
+            ax.xaxis.set_major_formatter(
+                _FF(lambda v, _p: ('%g' % (v + 0.0)).replace('-', '−')))
             ax.set_xlim(*ywin)
             if j == 0:
-                ax.set_ylabel(tex)
+                ax.set_ylabel(tex, fontsize=S.FS_B4_YLABEL)
     # SANAA 2026-08-12: the m_rig band (and its legend swatch) is off every
     # mean-profile plot -- see _shade_invalid.
     # SANAA 2026-08-12 (round 4): no in-axes legend on any delivered mean
@@ -1028,10 +1051,15 @@ def fig_B4(case, outdir):
     # that caption must now carry the words itself.  The legend -- the ARM
     # NAMES -- is unchanged.
     fig.legend(handles=S.legend_handles(arms, profile=True),
-               loc='lower center', ncol=min(len(arms), 6),
-               bbox_to_anchor=(0.5, 0.004))
+               loc='lower center', ncol=min(len(arms), S.B4_LEGEND_NCOL),
+               bbox_to_anchor=(0.5, 0.004), fontsize=S.FS_B4_LEGEND)
     fig.suptitle('B4  resolved Reynolds-stress profiles', y=0.99)
-    fig.tight_layout(rect=(0, 0.055, 1, 0.965))
+    # The FS_B4_* sizes above would be overwritten by the suite's central
+    # size ladder at save() (pp_style._enforce_size_ladder); B4 is ruled
+    # onto its own slide-scale sizes, so it takes the documented exemption
+    # (same mechanism as res_sub6000_correlation, Sanaa 2026-08-16).
+    fig._pp_size_ladder_exempt = True
+    fig.tight_layout(rect=(0, 0.125, 1, 0.965), w_pad=1.6)
     cap = (S.population(_valid_pop_text(case)) + '. ' + S.ND_STATEMENT + ' '
            + ('NON-DIMENSIONALISATION ON THIS MEMBER: the inlet is '
               'MODULATED, so the moments are normalised by the '
@@ -2004,7 +2032,12 @@ def fig_B9(case, outdir):
         if np.isfinite(sat):
             scale_line += r',  $f_{\rm sat} = %.2f\%%$' % (100 * sat)
         if tau_s is not None and np.isfinite(tau_s):
-            scale_line += r',  $t/T_{\mathrm{shed}} = %d$' % int(round(float(tau_s)))
+            # ADVISOR 2026-09-23 (deck slides 14-19): the value is (t - t0)/T_shed
+            # (_snapshot_time: t0 = t0_stats/t_start, the SAME origin as the C3
+            # correlation axis via pp_style._tau_origin; verified per member
+            # 2026-09-23, snap tau 2.94-3.01, registry t_start/T_shed match), so
+            # the title now says so instead of the bare t/T_shed.
+            scale_line += r',  $(t - t_0)/T_{\mathrm{shed}} = %d$' % int(round(float(tau_s)))
         ax.set_title(S.model_panel_label(a) + sub + '\n' + scale_line,
                      fontsize=9.5)
         # colourbar the same physical size as ITS panel (H5)
@@ -2023,6 +2056,16 @@ def fig_B9(case, outdir):
     else:
         title = 'Time-averaged vorticity (no snapshot in this run)'
     fig.suptitle(title, y=0.995)
+    # SLIDE-SCALE TYPE (deck-wide 12 pt-at-placed-size bar, 2026-09-23):
+    # see pp_style.FS_B9_*.  Exempt from the save-time ladder, which would
+    # otherwise put everything back to 8.8-10.5 pt.
+    fig._pp_size_ladder_exempt = True
+    for _ax in fig.axes:
+        _ax.tick_params(labelsize=S.FS_B9_TICK)
+        _ax.xaxis.label.set_fontsize(S.FS_B9_AXLABEL)
+        _ax.yaxis.label.set_fontsize(S.FS_B9_AXLABEL)
+        if _ax.get_title():
+            _ax.title.set_fontsize(S.FS_B9_TITLE)
     fig.tight_layout(rect=(0, 0.06, 1, 0.94))
     gapnote = ('' if have_inst else
                ' GAP: this run stores no field snapshots, so the '

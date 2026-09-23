@@ -103,6 +103,33 @@ FS_TICK = 8.8
 FS_LEGEND = 8.5
 FS_ANNOT = 8.0
 
+# B4 SLIDE-SCALE TYPE (advisor note on deck v3_pl slides 20-24, 2026-09-23:
+# "x and y labels of plots are still too small, especially for the plots to
+# the right ... (see x label that is key)").  B4 is drawn on a 10.5 in wide
+# canvas and PLACED on the slide at ~5.6 in, a 0.535 reduction, so the
+# ladder's 10 pt axis label landed at ~5.4 pt on the slide (measured on the
+# deck image: 3426 px at 330 dpi = 10.38 in, placed 5.58-5.64 in).  These
+# sizes are chosen for >= 16 pt AT THE PLACED SIZE for the axis names
+# (30 x 0.535 = 16.1 pt), ~12.3 pt ticks (23) and ~13 pt legend.  The y names are
+# 24 -> 12.8 pt, the most a ROW can carry: a rotated label cannot be longer
+# than its row (~245 pt here), and even split onto 2-3 lines the
+# irreducible chunk <(ubar-<ubar>_t)^2>_t is ~12 glyphs.  B4 only; every
+# other figure keeps the ladder above.
+# B9 (deck slides 14-18): a ~8.8 in canvas placed at ~5.5 in (~0.62), so
+# 12 pt placed needs >= 19.5 pt native.  Ticks, axis names and colourbar
+# text clear it; the three-line panel TITLES cannot at their current content
+# (a line is ~45 glyphs against a ~330 pt panel), so they go as large as the
+# panel width allows -- see the delivery report.
+FS_B9_TICK = 20.5
+FS_B9_AXLABEL = 21.0
+FS_B9_TITLE = 11.0
+FS_B4_AXLABEL = 30.0
+FS_B4_YLABEL = 24.0
+FS_B4_TITLE = 25.0
+FS_B4_TICK = 23.0
+FS_B4_LEGEND = 24.0
+B4_LEGEND_NCOL = 2      # four entries at FS_B4_LEGEND overrun the canvas on one row
+
 RC = {
     'figure.dpi': 120,
     'savefig.dpi': 330,

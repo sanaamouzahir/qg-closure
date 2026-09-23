@@ -1189,10 +1189,13 @@ def fig_C3a(case, outdir):
     # SANAA 2026-08-16: bigger font everywhere on this figure -- labels,
     # title, ticks and legend all one step up (this canvas only; the
     # size ladder in pp_style.save keeps every other figure unchanged).
-    ax.set_ylabel(r'$\rho(t)$', fontsize=15.0)
-    ax.set_xlabel(S.tau_label(case), fontsize=15.0)
-    ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=13.0)
-    ax.tick_params(labelsize=12.0)
+    # 2026-09-23 deck-wide bar (>= 12 pt at the placed size): the 9.25 in
+    # canvas sits at 6.55 in on deck slides 14-18 (0.708), so ticks and
+    # legend go to 17.5/17 (12.4/12.0 pt placed), names to 20 (14.2 pt).
+    ax.set_ylabel(r'$\rho(t)$', fontsize=20.0)
+    ax.set_xlabel(S.tau_label(case), fontsize=20.0)
+    ax.set_title(r'$0 \leq k \leq k_{\rm Nyq}$', fontsize=17.0)
+    ax.tick_params(labelsize=17.5)
     xrec = _c3a_time_axis(ax, first_x, neg)
     cross, xcross = _c3a_decorrelation_line(ax, sm)
     # TWO UNLABELLED DASHED RULES (Sanaa 2026-08-16: "add two dashed
@@ -1279,7 +1282,7 @@ def fig_C3a(case, outdir):
           # Sanaa 2026-08-16: the two dashed rules get ONE legend
           # entry, named by its symbol only.
           + ([tau_h] if tau_h is not None else []))
-    ax.legend(handles=hs, fontsize=14.0, ncol=1, loc='upper right',
+    ax.legend(handles=hs, fontsize=17.0, ncol=1, loc='upper right',
               framealpha=0.92, facecolor='white', edgecolor='0.7', bbox_to_anchor=(1.01, 1.0))
     # Sanaa 2026-08-16 ("bigger font everywhere", this figure): opt out of
     # the central size ladder, which would otherwise clamp every size set

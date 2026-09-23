@@ -121,12 +121,53 @@ _SPEC = {
     'fDNS':    ('#000000', '-',  3.8),   # black, BOLD    (Sanaa round 5)
     'SMAG':    ('#CC79A7', '-.', 1.7),   # reddish purple, DASH-DOT (see below)
     'LES':     ('#D55E00', '--', 1.7),   # vermillion,     dashed
-    'LES-CNN': ('#009E73', '-',  1.7),   # bluish green,   solid
-    'DNS':     ('#0072B2', '--', 2.0),   # blue,           dashed
+    'LES-CNN': ('#00D455', '-',  1.7),   # FLUORESCENT green, solid (2026-09-23)
+    'DNS':     ('#000000', '--', 2.0),   # BLACK (reference), dashed (2026-09-23)
 }
+
+# SANAA 2026-09-23 (advisor feedback on deck v3_pl slide 20: "Perhaps color
+# of LES-CNN-SVGP should be more visible? Maybe more green-fluo? ... DNS is
+# blue on the left plot, but black on the right plot. Please use same color
+# for both"), relayed as a ruling:
+#   (1) the REFERENCE arm -- DNS and fDNS alike -- is BLACK everywhere, every
+#       producer.  DNS keeps its DASH and its lighter weight (2.0 vs fDNS
+#       3.8), so where the two share a canvas (set 03, pp_dnsfdns,
+#       pp_overview_geometry) they are still told apart by dash + weight;
+#       the hue cue between them is gone BY RULING.  ft_cdcl draws DNS solid
+#       heavy (its DNS_OVERRIDE) because there DNS is the only reference.
+#   (2) LES-CNN-SVGP is a fluorescent green.  #00D455 chosen over the
+#       advisor's #00CC44 family neighbours by MEASUREMENT (colorspacious,
+#       Machado 2009 severity 100, CAM02-UCS worst pair vs LES-NM #D55E00 /
+#       LES-SMAG #CC79A7 / black):
+#           hex       normal deutan protan tritan  contrast-vs-white
+#           #009E73    48.0   14.8   20.0   46.9      3.42   (old)
+#           #00CC44    51.7   13.3   27.6   49.6      2.16
+#           #00D455    52.8   16.3   30.2   50.6      1.99   <- chosen
+#           #00C43C    50.7   10.9   25.1   48.8      2.34
+#       i.e. the only candidate of the family that IMPROVES the binding
+#       deuteranopia pair (vs LES-NM) over the old colour; LES-CNN is also
+#       the only thin SOLID arm, so the dash cue backs the hue.  Cost: lower
+#       luminance contrast on white (1.99) -- the price of "fluorescent";
+#       checked on the rendered slide figures, not only in numbers.
+#   Earlier VERIFICATION numbers below describe the 2026-08-07 palette and
+#   are kept as history; re-run check_palette_cvd.py for the current one.
 
 # Sanaa 2026-08-07: lines only, on every arm, in both engines.
 MARKER = 'none'
+
+# THE REFERENCE-LEG COLOUR (advisor note on deck v3_pl slide 20, 2026-09-23:
+# "DNS is blue on the left plot, but black on the right plot.  Please use
+# same color for both").  On slides 20-24 the left panel (F1 C_D/C_L,
+# analysis/force_traces/ft_cdcl) has DNS as its reference leg and the right
+# panel (B4 stresses) has fDNS; they were blue and black.  The rule: WHEN A
+# LEG PLAYS THE REFERENCE ROLE ON A MODEL-ARM CANVAS it is drawn in THIS
+# colour, which is fDNS's black -- the deck-dominant reference colour (B4,
+# B9, every profile/mean figure).  It is served from here so no consumer
+# carries its own black literal (L009).  Since Sanaa's 2026-09-23 ruling the
+# `DNS` token itself is black too (see _SPEC), so this constant and
+# COLOR['DNS'] coincide; the constant stays as the named hook for the
+# reference ROLE.  Consumers (grep REFERENCE_COLOR): ft_cdcl.DNS_OVERRIDE.
+REFERENCE_COLOR = _SPEC['fDNS'][0]
 
 # internal arm key -> token
 KEY_TO_TOKEN = {'truth': 'fDNS', 'smag': 'SMAG', 'none': 'LES',

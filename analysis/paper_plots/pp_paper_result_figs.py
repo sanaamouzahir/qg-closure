@@ -636,6 +636,10 @@ VORT_VLIM = 20.0            # inherited from the shipped fieldplots pick
 VORT_HORIZON = 'short'      # the ruled 3 T_shed panel (CONVENTIONS 3b/8)
 VORT_FRAC = 0.99            # of the enstrophy the crop must contain
 VORT_PAD = 0.05             # margin, as a fraction of the box's LONG side
+# RASTER RESOLUTION (advisor, deck v3_pl, 2026-09-23: "save png with enough
+# resolution").  220 dpi on the ~7.65 in canvas gave only ~226 dpi at its
+# 7.45 in slide placement (deck slide 19); 400 gives ~410 dpi placed.
+VORT_DPI = 400
 
 
 def _vort_box(fields, valid, coord, frac=VORT_FRAC, pad=VORT_PAD):
@@ -760,8 +764,16 @@ def aposteriori_vorticity(out_name=None, member=None):
                    linewidths=1.3)
         # THE TITLES STAY (Sanaa 2026-08-14) -- same text, same template as
         # fr_core.field_panel wrote on the four-in-a-row version.
-        ax.set_title('%s        $t/T_{\\mathrm{shed}} = %d$'
-                     % (C.DISP(tok), C.itshed(tt)), fontsize=11.5)
+        # ADVISOR 2026-09-23 (deck slides 14-19): C.itshed is
+        # (t - t_start)/T_shed -- the same origin as the C3 correlation axis
+        # (pp_style._tau_origin) -- so the title carries the (t - t_0) form.
+        # Verified 2026-09-23 against the registry (fr_core.GEOM t_start /
+        # T_shed == the loaded case meta, snapshot phase 3.00 on sub-6000).
+        # The longer (t - t_0) form no longer fits beside
+        # 'LES-SMAG, C_s=0.15' at 11.5 pt with the old 8-space gap (it ran
+        # into the neighbouring panel's title), so gap 3 and 10.5 pt.
+        ax.set_title('%s   $(t - t_0)/T_{\\mathrm{shed}} = %d$'
+                     % (C.DISP(tok), C.itshed(tt)), fontsize=10.5)
         ax.set_xlim(win[0], win[1])
         ax.set_ylim(win[2], win[3])
         ax.grid(False)
@@ -772,10 +784,17 @@ def aposteriori_vorticity(out_name=None, member=None):
     # `tight_layout` does not account for figure-level labels or for a
     # colourbar attached to several axes -- it left a band of white under
     # the grid and dropped the x name into the tick row.
-    fig.supxlabel(r'$x$', fontsize=12.0)
-    fig.supylabel(r'$y$', fontsize=12.0)
+    # 2026-09-23 deck-wide bar (>= 12 pt at the placed size; slide 19 places
+    # this ~7.65 in canvas at 7.45 in, 0.97): ticks 10.5 -> 13, names and
+    # colourbar label 12 -> 14.  The panel TITLES stay 10.5: at the longer
+    # (t - t_0) label they already fill the panel width (measured on the
+    # SMAG panel, whose title ran into its neighbour at 11.5).
+    fig.supxlabel(r'$x$', fontsize=14.0)
+    fig.supylabel(r'$y$', fontsize=14.0)
     cb = fig.colorbar(im, ax=list(axs.ravel()), fraction=0.020, pad=0.012)
-    cb.set_label(r'$\omega\,D_{\chi}/U(t)$')
+    cb.set_label(r'$\omega\,D_{\chi}/U(t)$', fontsize=14.0)
+    for _a in list(axs.ravel()) + [cb.ax]:
+        _a.tick_params(labelsize=13.0)
     # NOTHING SAYS 'a posteriori' ON THIS CANVAS (Sanaa 2026-08-14, second
     # ruling, verbatim: "For the aposteriori field plots remoce the
     # posteriori, only the legend in the overleaf should say that not the
@@ -785,7 +804,7 @@ def aposteriori_vorticity(out_name=None, member=None):
     # does.
     p = os.path.join(FIGS, out_name)
     with _AP.glyph_guard():
-        fig.savefig(p, dpi=220, facecolor='white')
+        fig.savefig(p, dpi=VORT_DPI, facecolor='white')
     plt.close(fig)
     return dict(
         figure=out_name, written=p, member=member,

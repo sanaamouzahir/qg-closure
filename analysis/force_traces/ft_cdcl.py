@@ -148,8 +148,14 @@ ORDER = ('DNS', 'LES', 'SMAG', 'LES-CNN')
 # solid: every pair differs in weight or dash as well as hue, and at ~1200
 # samples per shedding period the reference reads as a smooth line instead
 # of the chain of segments a dash pattern degenerates into at that density.
-# Colour and the no-marker law are untouched.
-DNS_OVERRIDE = {'ls': '-', 'lw': 2.4}
+# The no-marker law is untouched.
+# COLOUR (advisor, deck v3_pl slide 20, 2026-09-23): DNS is the reference
+# leg here exactly as fDNS is on the B4 stress panel beside it on the slide,
+# so it takes the ONE reference colour (arm_palette.REFERENCE_COLOR = fDNS
+# black; the DNS token itself is black since Sanaa's same-day ruling, so
+# this is the named reference-role hook rather than a second value).  Weight
+# + solid dash still separate it from every arm.
+DNS_OVERRIDE = {'ls': '-', 'lw': 2.4, 'color': P.REFERENCE_COLOR}
 
 # Y-LIMIT PERCENTILES, and the reason they are percentiles rather than the
 # data range.  On the telegraph member the inflow SWITCHES, and every leg --
@@ -186,6 +192,24 @@ AXIS_PAD = 0.02
 # canvas no longer says it anywhere.  The legend (the ARM NAMES) stays.
 LEGEND_FONTSIZE = 13.0
 LEGEND_TITLE = None
+
+# SLIDE-SCALE TYPE + RESOLUTION for the per-member F1 figure (advisor note on
+# deck v3_pl slides 20-24, 2026-09-23: "x and y labels of plots are still too
+# small ... Make save png with enough resolution").  The 11.0 in canvas is
+# PLACED at 6.0 in on the slide (0.545 reduction), so the old sizes landed at
+# 9.8 pt (C_D/C_L, 18 native), ~5.5 pt (the x name, never sized -- the rc
+# default 10) and 7 pt (legend, 13).  Sized for >= 16 pt at the placed size
+# on the axis names (x 30 -> 16.4 pt, y 32 -> 17.4 pt), ~12.5 pt ticks (23),
+# ~13 pt legend (two rows: four entries at this size overrun one row).
+# 170 dpi gave 312 dpi at the placed size; 330 dpi gives ~605 dpi placed.
+# The all-members panel figure (F2/F4) is not a slide figure and keeps its
+# own sizes.
+F1_FS_XLABEL = 30.0
+F1_FS_YLABEL = 32.0
+F1_FS_TICK = 23.0
+F1_FS_LEGEND = 24.0
+F1_LEGEND_NCOL = 2
+F1_DPI = 330
 
 MEMBERS = ('FPC-const', 'FPCape-const', 'FPSub-sail_3900',
            'FPC-telS-A', 'FPCape-const_short', 'FPSub-sail_6000',
@@ -310,10 +334,11 @@ def _draw(ax_cd, ax_cl, legs, Ts, t0, t1, settle_pad=None, record=None):
     # C_L(t) -- and print larger.  The manuscript's own text writes only
     # "drag and lift" (no C_d/C_l symbol appears in main.tex), so the
     # figure keeps its standing upper-case-subscript convention.
-    ax_cd.set_ylabel(r'$C_D(t)$', fontsize=18)
-    ax_cl.set_ylabel(r'$C_L(t)$', fontsize=18)
-    ax_cl.set_xlabel(r'$(t-t_0)/T_{\mathrm{shed}}$')
+    ax_cd.set_ylabel(r'$C_D(t)$', fontsize=F1_FS_YLABEL)
+    ax_cl.set_ylabel(r'$C_L(t)$', fontsize=F1_FS_YLABEL)
+    ax_cl.set_xlabel(r'$(t-t_0)/T_{\mathrm{shed}}$', fontsize=F1_FS_XLABEL)
     for ax in (ax_cd, ax_cl):
+        ax.tick_params(labelsize=F1_FS_TICK)
         ax.grid(alpha=0.22)
         ax.set_xlim(0.0, (t1 - t0) / Ts)
     ax_cl.axhline(0.0, color='#888888', lw=0.8, zorder=0)
@@ -418,13 +443,14 @@ def member_figure(member, stage, out, view='full'):
         leg_kw = dict(title=LEGEND_TITLE,
                       title_fontproperties={'size': LEGEND_FONTSIZE,
                                             'style': 'italic'})
-    ax[0].legend(fontsize=LEGEND_FONTSIZE, ncol=len(legs), frameon=False,
+    ax[0].legend(fontsize=F1_FS_LEGEND, ncol=min(len(legs), F1_LEGEND_NCOL),
+                 frameon=False,
                  loc='lower center', bbox_to_anchor=(0.5, 1.005),
                  borderaxespad=0.0, columnspacing=1.6, handlelength=2.4,
                  **leg_kw)
     fig.tight_layout()
     p = os.path.join(out, '%s_CdCl_%s.png' % (PREFIX[view][0], member))
-    fig.savefig(p, dpi=170)
+    fig.savefig(p, dpi=F1_DPI)
     plt.close(fig)
 
     # STATISTICS: in the `full` view a different, narrower population from

@@ -1799,7 +1799,8 @@ def field_panel(ax, fig, raw, token, t, vlim, cbar=True, title=True):
                    aspect='equal')
     ax.contour(body, levels=[0.5], colors='k', linewidths=1.3)
     if title:
-        ax.set_title('%s        $t/T_{\\mathrm{shed}} = %d$'
+        # ADVISOR 2026-09-23: itshed() is (t - t_start)/T_shed; say so.
+        ax.set_title('%s        $(t - t_0)/T_{\\mathrm{shed}} = %d$'
                      % (DISP(token), itshed(t)),
                      fontsize=11.5)
     ax.set_xticks([])
