@@ -55,4 +55,42 @@ The 4 h slot (3.5 h wall budget in run_pilot) is the limit; partial outputs are 
 conversion.json, timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
 
 ## Jobs
-(filled in below as they run)
+- Pre-flight job 23692244 (CPU, 32^3, node3305): all 23 checks pass (`preflight.json` `all_pass` true). `build_case --check` IDENTICAL.
+  Deploy: sha256 of all 12 files identical local vs remote.
+  - IC: rho = 1 exactly; max T = 0.9999986995 = the sampled analytic value (diff 0); min T = 1e-3 exactly; p - 0.6 T = 0;
+    v = 0; T field vs numpy analytic 3.9e-16. E0 (excl. background) 1.9337e-3 (+0.28% vs sharp sphere, as baseline).
+  - CUSTOM kappa (their path) vs numpy 2.16*T: rel 0.
+  - First dt 3.39085e-5 = heat (c_p) limit, rel 2.0e-16 vs the formula (hand value 3.3909e-5). Acoustic 5.2083e-3 (x153.6),
+    viscous 104.63, heat (c_v) 2.0345e-5. Dt stored after step 1 matches the formula to 2.0e-16.
+  - 20 RK3 steps, finite (t = 8.627e-4). Mass rel -1.1e-16, energy (incl. background) rel -1.1e-15, momentum/mass0 < 1e-21.
+    Limiter counts 0 in all 60 stages and at t=0. After 20 steps: max T 0.582, min rho 0.997, max Mach 0.0123, dt 5.66e-5.
+    (Baseline after 20 steps, at t = 9.73e-3, not equal times: max T 0.760, min rho 0.860, Mach 0.209, dt 7.33e-4.)
+  - E1 wrapper (kept from the baseline): EULER step vs u + dt f(u) rel err 2.6e-14; least-squares dt = stepper dt to 8e-16;
+    counters non-None; f eager vs jit 1.4e-16; jvp finite (norm 2.73e6).
+- 64^3 production job 23692450 (L40S, node3403; simulate 147 s). Status ok. 4066 steps to t = 1.20024 (baseline 430).
+  All 25 outputs finite. t=0 conversion vs manager buffer 0.0. 0 failed consistency checks.
+  - First dt 8.477105e-6, heat (c_p) limit (= hand value; spec 8.48e-6). Acoustic 2.6042e-3 (x307), viscous 26.16.
+  - Heat (c_p) binds at EVERY step (1-4066). No acoustic or viscous binding. dt 8.48e-6 -> 1.33e-4 (t=0.05) -> 3.84e-4 (0.5)
+    -> 4.86e-4 (1.2). Smallest dt 8.4770e-6 (step 2).
+  - dt_acoustic/dt_heat_cp: 307 (t=0), 77.7 (0.05), 63.7 (0.10), 51.4 (0.30), 51.6 (0.50), 55.6 (0.80), 55.4 (1.0), 53.9 (1.2).
+  - lambda_diff/lambda_ac (c_v): 614 (t=0), 151 (0.05), 122 (0.10), 94.9 (0.30), 93.8 (0.50), 99.6 (0.80), 98.6 (1.0), 95.5 (1.2);
+    minimum 93.0 at t = 0.40. c_p version: 369, 90.5, 73.0, 57.0, 56.3, 59.7, 59.2, 57.3.
+    alpha max in the centre cell (r = 0.0135) except t = 0.20-0.40 (r = 0.026-0.041). lambda_ac max on a shell
+    r = 0.081 (t=0.05) -> 0.167 (0.5) -> 0.257 (1.2).
+  - Centre: min rho 1 -> 0.636 (t=0.5) -> 0.432 (t=1.2, centre, still falling). Max T 1 -> 0.062 (t=0.05) -> 0.0141 (0.5)
+    -> 0.0075 (1.2), always at the centre. Max T over all post-step states 1.0000182 (step 1; IC max 0.99999996).
+    Max alpha_cv 2.40 -> 0.153 (0.05) -> 0.053 (0.5) -> 0.042 (1.2).
+  - Flow: max Mach 0.109 (0.05), 0.305 (0.5), 0.406 (1.2; still rising). Max |v| 0.033. Max rho 1.047 at t=0.5, 1.09 at t=1.0
+    (shell r ~ 0.41). rho = 2 iso-surface empty. Max p/p0 60 (t=0.05), 10.9 (0.5), 6.4 (1.0), 5.6 (1.2).
+    Pressure-jump radius (p = 2 p0) 0.283 (0.05), 0.439 (0.5), 0.490 (0.8); from t = 0.85 p > 2 p0 reaches the box face
+    along all 6 axis rays (flag 'edge'); only the 8 diagonals stay 'ok'. Shell-mean T at r = 0.5 is 1.84e-3 at t = 1.0.
+    Max-|drho/dr| radius 0.148 (0.5), 0.258 (1.2).
+    Thermal front (T = 0.1): present only at t = 0 (0.092); absent from t = 0.05 on (max T < 0.1 on every ray).
+  - Energy: kinetic 9.3e-6 (0.05), 7.7e-5 (0.5), 1.42e-4 (1.2; still rising) = 7.2% of E0 = 1.975e-3 (baseline peak 5.34e-4, 27%).
+    Thermal minus background 1.975e-3 -> 1.833e-3. Conservation (max over outputs): mass 1.7e-13, energy (incl. background)
+    2.1e-13, momentum/mass0 < 6.1e-20.
+  - Limiter counts zero at every step (all 3 RK stages). min p over all stages 5.986e-4; min rho over all stages 0.4318.
+  - Sphericity (max/min over 14 rays): p-jump 1.001 (0.5), 1.055 (1.2); max-|drho/dr| 1.039 (0.5), 1.076 (1.2).
+  - Wall 20.3 ms per step (steps >= 10). t_f (E1 wrapper, t = 0.500) 6.22 +- 0.33 ms.
+  - Field dt vs JAX-Fluids dt_next <= 8.9e-15 at every output.
+  - Diagnostics copied locally to `results_64/` (not committed).
