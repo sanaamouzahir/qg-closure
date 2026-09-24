@@ -30,4 +30,7 @@ Notes on the table:
 - `logs/`: the Slurm logs.
 
 ## Jobs
-(filled in as they are submitted)
+- Pre-flight: 23680028 (CPU, node1622). PASS. The two spec-literal peak tolerances fail by design, as explained above.
+- 64^3: 23680258 (L40S, node3006). 2109 steps, simulate took 84 s. t_f = 3.49 ms, wall per step 11.5 ms.
+- 128^3: 23680627 (L40S, node3006). 4218 steps, simulate took 398 s. t_f = 30.5 ms, wall per step 82.8 ms.
+- First dt: 8.2485e-4 (64^3) and 4.1178e-4 (128^3). Both equal the recomputed section 5 values, and the acoustic limit binds throughout both runs.
