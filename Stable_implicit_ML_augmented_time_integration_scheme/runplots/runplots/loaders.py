@@ -115,7 +115,10 @@ class Run:
     def _read(self, f, key):
         with h5py.File(f, "r") as h:
             for k in H5_KEYS[key]:
-                if k in h: return np.asarray(h[k])
+                # JAX-Fluids hdf5_writer stores buffer.T ((nz,ny,nx) and (nz,ny,nx,3)); .T restores (nx,ny,nz) and
+                # (3,nx,ny,nz). Verified: the lanes' diagnostics.py read_h5 uses the same .T and its h5-vs-buffer columns
+                # h5_max_abs_drho/dv/dp are <= 5.6e-17 (P2 C3_mu1em6 results_64).
+                if k in h: return np.asarray(h[k]).T
         return None
 
     def grid(self):
