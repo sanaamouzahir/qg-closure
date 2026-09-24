@@ -16,6 +16,63 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-24 [e1-land] P1 pre-flight dt off the formula by 1.9% (stored dt is the NEXT step's)
+Symptom:  P1 thermal-wave pre-flight dt disagreed with the step-size formula
+          by 1.9% (job 23679883).
+Cause:    JAX-Fluids computes dt AFTER the RK stages from the new state and
+          stores it for the NEXT step (simulation_manager.py:611-628); the
+          pre-flight read it as the dt of the step just taken. Same offset
+          explains E1 check-0's 0.6% "dt_after_step" mismatch.
+Action:   logging shifted one step so each row carries the dt actually used;
+          pre-flight then matched the formula to 7e-15 (commit 8c840dc).
+Rule:     when reading a solver's stored dt, state whether it is the last
+          step's or the next's, verified in the solver source, before
+          comparing to a formula.
+
+## 2026-09-23/24 [e1-land] E1 OOM rows labelled "missing" (unprotected stages)
+Symptom:  16 of 18 production tasks (array 23614136) died with GPU
+          RESOURCE_EXHAUSTED; every planned row showed "missing" in
+          results.csv instead of "OOM".
+Cause:    only per-quantity timing was inside the OOM try/except; state build
+          and the direction recursion (u1, N1, N2, N3) were unprotected, so
+          one OOM aborted the configuration; merge_E1.py mapped absent rows
+          to "missing".
+Action:   state build and each direction wrapped; rows record OOM:<stage>;
+          everything not needing the missing direction still timed; merge
+          propagates the exact status (commit e96f9b1; reruns 23668246,
+          H200 23671534).
+Rule:     every resource-failable stage is caught and yields a per-row
+          status; "missing" is never emitted for a run that reported a
+          failure (L016).
+
+## 2026-09-23 [e1-land] E1 residual wrapper NaN from zero-padded halos
+Symptom:  residual wrapper returned NaN in all six configurations while the
+          JAX-Fluids stepper's own dt stayed finite (audit job 23588361).
+Cause:    wrapper zero-padded the interior state into the halo buffer; rho=0
+          halo cells gave NaN primitives, and the halo fill
+          buffer*(1-mask)+halo*mask keeps NaN (NaN*0). The stepper never sees
+          this: its buffers carry valid halos from the previous step.
+Action:   pad with mode="wrap" (exact periodic halo content); wrapper then
+          equals one EULER step of the SimulationManager to 1e-15 (check 0).
+Rule:     any buffer re-created outside the solver's loop is filled with
+          physically valid values before the solver's fill runs; check 0
+          (wrapper vs stepper) is mandatory for every wrapper.
+
+## 2026-09-23 [e1-land] E1 jet fails on HLLC (min Taylor rule does not broadcast)
+Symptom:  jax.experimental.jet failed on the JAX-Fluids WENO5-Z/HLLC residual:
+          "select cases must have the same shapes, got [(), (17,16,16)]"
+          (CPU audit jobs 23589073, 23590727).
+Cause:    in JAX 0.11.2, jet's _lax_min_taylor_rule broadcasts neither
+          primals nor series terms, while _lax_max_taylor_rule broadcasts
+          both; HLLC clips a face array against scalar 0 with jnp.minimum.
+          A first override in e1_ad.py broadcast only the series, with a
+          docstring falsely claiming it mirrored the max rule (L014).
+Action:   one helper serving min and max, broadcasting primals and series,
+          registered in our module (JAX/JAX-Fluids untouched); verified to
+          machine precision vs nested jvp (jobs 23591841, 23592210).
+Rule:     a patch that claims to mirror another rule is diffed line by line
+          against that rule before it ships.
+
 ## 2026-07-23 [sgs-closure] Energy-budget term nearly added on wrong-setting evidence
 Symptom:  supervisor recommended adding an energy-transfer loss term on the
           strength of FHIT literature (Jakhar Table 6).
