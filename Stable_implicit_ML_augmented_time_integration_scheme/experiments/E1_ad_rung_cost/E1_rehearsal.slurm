@@ -26,6 +26,8 @@ read -r NUM TS GRID <<< "$LINE"
 
 echo "== host $(hostname)  $(date)  job ${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+echo "== provenance (L017: local git commit of the deployed source)"
+cat PROVENANCE.txt
 echo "== provenance (L017: sha of every deployed payload file)"
 sha256sum *.py *.slurm *.json $CONFIGS
 git -C $D/JAXFLUIDS log -1 --format="JAXFLUIDS %H"
