@@ -65,4 +65,29 @@ conversion.json, timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
     same kappa0*t = 2.1e-3.)
   - E1 wrapper (limiters on, CUSTOM kappa): EULER step vs u + dt f(u) rel err 2.5e-14; least-squares dt equals the
     stepper's dt to 2.4e-15. Wrapper counters non-None. f eager vs jit 1.1e-15. jvp finite (norm 1.06e6).
-- 64^3 production job 23692420 (L40S): submitted, queued (2-GPU cap).
+- 64^3 production job 23692420 (L40S, node3205, 1 min 51 s total; simulate 74.1 s). Status ok. 819 steps to
+  t = 1.20002 (baseline: 430). All 25 outputs finite. t=0 conversion vs manager buffer 0.0. 0 failed consistency checks (286).
+  - First dt 8.477106e-6, heat (c_p) limit (sharp-spot 8.4771e-6, rel 1.2e-7 = 3(1 - Tmax)). Acoustic 2.6042e-3 (x307.2), viscous 26.16.
+  - Heat (c_p) binds at EVERY step (1-819). Acoustic and viscous never bind. (Baseline: heat 1-383, acoustic from 384.)
+    dt: 8.48e-6 (steps 1-10) -> 2.35e-5 (step 100) -> 6.5e-5 (step 200) -> 4.1e-4 (t = 0.05, step 433) -> 5.15e-3 (t = 0.5)
+    -> 5.78e-3 (t = 0.65) -> 4.40e-3 (t = 0.95) -> 5.57e-3 (t = 1.2). Steps to t = 1e-3 / 1e-2 / 0.05: 82 / 254 / 433.
+  - dt_acoustic/dt_heat_cp: 307 (t=0), 11.9 (0.05), 6.2 (0.10), 2.9 (0.30), 1.64 (0.50), 1.61 (min, t = 0.56), 1.90 (1.2).
+  - lambda_diff/lambda_ac (c_v): 614 (t=0), 21.8 (0.05), 11.0 (0.10), 3.63 (0.30), 2.89 (0.50), 2.86 (min, 0.55), 4.44 (0.95), 3.74 (1.2).
+    c_p version: 369, 13.1, 6.57, 2.18, 1.74, 1.72, 2.66, 2.25. alpha max in the centre cell (r = 0.0135) at t <= 0.10 and
+    t >= 0.80; on a shell r = 0.05-0.105 for t = 0.15-0.75.
+  - Min rho 1 -> 0.088 (t = 0.705, centre cell r = 0.0135; global min over steps 0.0880) -> 0.126 (t = 1.2, r = 0.118).
+    Max T 1 (step-1 overshoot 1.0000146) -> 0.270 (0.05) -> 0.094 (0.30) -> 0.0555 (0.80) -> 0.0635 (1.0) -> 0.0598 (1.2).
+    Max alpha_cv 2.40 -> 0.0493 (0.05) -> 0.00352 (min, 0.65) -> 0.00462 (0.95) -> 0.00365 (1.2). No dt collapse.
+  - Flow: max Mach 0.53 (0.05), > 1 from t ~ 0.2, peak 1.185 (t = 0.55), 1.13 at 1.2. Max rho 2.97 at t = 0.5 (r = 0.248),
+    peak 2.99 (t = 0.55). Max p/p0 41.5 (0.5), 22.6 (1.0), 18.9 (1.2). Pressure-jump radius 0.276 (0.5), 0.380 (1.2);
+    neg-grad radius 0.273 / 0.367.
+  - Thermal front (T = 0.1) vs pressure-jump radius: 0.137 vs 0.163 (0.05), 0.144 vs 0.180 (0.10), 0.150 vs 0.195 (0.15),
+    0.149 vs 0.210 (0.20), 0.136 vs 0.225 (0.25); absent from t = 0.30 on (max T < 0.1). T = 0.1 iso-surface at 0.5 empty.
+  - Energy: kinetic 1.06e-4 (0.05), 5.06e-4 (0.5), peak 5.27e-4 (t = 0.90-1.0) = 26.7% of E0 1.975e-3. Thermal minus
+    background 1.975e-3 -> 1.45e-3. Conservation (max over outputs): mass 5.6e-15, energy (incl. background) 3.4e-14,
+    momentum/mass0 < 1.4e-19.
+  - Limiter counts zero at every step (all 3 RK stages). min p over all stages 6.0e-4; min rho over all stages 0.08799.
+  - Sphericity (max/min over 14 rays): t = 0.5 shock neg-grad 1.038, rho-peak 1.016, p-jump 1.013; t = 1.2 1.005 / 1.011 / 1.021.
+  - Wall 21.0 ms per step (steps >= 10). t_f (E1 wrapper, t = 0.503) 6.39 +- 0.32 ms.
+  - JAX-Fluids dt_next vs dt used by the next step: max rel 2.3e-14.
+  - Diagnostics + snapshots copied locally to `results_64/` (not committed).
