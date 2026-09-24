@@ -169,6 +169,7 @@ class Run:
     # ---- history ------------------------------------------------------------------------------------------------
     def _load_history(self):
         p = os.path.join(self.dir, "diagnostics.csv")
+        if not os.path.exists(p): p = os.path.join(self.dir, "diagnostics", "diagnostics.csv")   # P1/P2 lanes' layout
         if not os.path.exists(p) or pd is None: return None
         df = pd.read_csv(p)
         out = {}
@@ -177,6 +178,10 @@ class Run:
                 if c in df.columns: out[canon] = df[c].to_numpy(dtype=float); break
         if "ratio" not in out and "lam_diff" in out and "lam_ac" in out:
             out["ratio"] = out["lam_diff"] / out["lam_ac"]
+        for k in ("mass_drift", "energy_drift"):          # labels are |.|; the lanes write signed relative drifts
+            if k in out: out[k] = np.abs(out[k])
+        if "ekin_frac" not in out and "E_kin" in out and self.params.get("E0"):
+            out["ekin_frac"] = out["E_kin"] / float(self.params["E0"])      # E_kin / E0, E0 = blast energy in run.json
         return out
 
 
