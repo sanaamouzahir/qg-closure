@@ -44,3 +44,19 @@ Cell centres sit at (i+0.5)/N, so no cell centre lands exactly on a spot centre.
 
 The spec's viscous value leaves out the CFL factor 0.5 (it is (3/14)dx^2/nu = 24.9). Every other column includes CFL.
 Heat governs at 64^3 by x2.00. At 32^3 the two limits nearly tie (heat wins by 0.5%).
+
+## Jobs and results (2026-09-24)
+- Pre-flight job 23679883 read the wrong dt: the value stored after step 1, which is the dt for step 2.
+  JAX-Fluids computes dt from the post-step state for the NEXT step. Pre-flight job 23680129 (the fixed read)
+  passed every check. The two exceptions are the spec's min rho / max T tolerances, which cell-centre sampling
+  cannot meet; both values equal the analytic cell-centre values to 1e-12.
+- Production job 23680331 (L40S, node3006, 2 min 06 s total):
+  - 1797 steps to t = 2.0003. The first dt, 4.12243e-4, is heat-limited.
+  - Heat to acoustic crossover at step 63/64, t = 0.0414. It shows as a kink in step_log.csv. The value
+    diagnostics interpolates between output times (0.065) is too coarse to use.
+  - Wall time: 10.95 ms per step, excluding steps 1-2, which both compile (about 26 s each).
+    diagnostics' `mean_wall_step_s_steps_ge2` still includes the step-2 compile.
+  - t_f (term set C, t = 1.0) = 3.49 ± 0.10 ms.
+  - The t = 0 conservative conversion matches the manager buffer exactly (0.0).
+- Known limitation: step_log t has the log's 6 significant digits. At a few output times diagnostics'
+  dt_used / dt_next / cum_steps can be off by one step (relative dt error up to 3e-4).
