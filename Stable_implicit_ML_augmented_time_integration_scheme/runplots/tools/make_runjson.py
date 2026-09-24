@@ -15,6 +15,11 @@ Derivations
     E0              t = 0 blast energy measured by the lane: E_thermal_minus_bg (C3-family) | E_blast (S) |
                     E_th - p0 V/(gamma-1) (C03); None for P1.
     rho0            IC rho (P2 constant); xi0 = 1.1517 for gamma = 5/3 (Sedov, spherical), else None.
+    Q_power         (only when the case has forcings.custom_forcing) discrete source power sum(Q dV): the case file's own
+                    "p" lambda (energy source Q(x,y,z,t)) evaluated at the cell centres of the run's grid, summed, times
+                    dV.  Hard fail if rho/u/v/w forcings are nonzero or Q depends on t (not a single power).  Cross-checked
+                    against run_meta P_discrete / source.P_discrete_jaxfluids_t0 when the lane recorded them.  Key absent
+                    = unforced run.
 Cross-checks (hard fail): kappa0 / mu / gamma / R / T0 against run_meta where run_meta records them.
 """
 import argparse, csv, glob, hashlib, json, math, os, re, sys
@@ -62,6 +67,31 @@ def ic_value(expr, x, y, z):
     return float(eval(expr, {"__builtins__": {}, "jnp": np})(x, y, z))
 
 
+def source_power(case, meta):
+    """sum(Q dV) of the case's custom energy source on its own cell-centred grid; None if the case is unforced"""
+    cf = (case.get("forcings") or {}).get("custom_forcing")
+    if not cf: return None
+    act = meta.get("active_forcings")
+    if act is not None and not act.get("is_custom_forcing", False):
+        raise ValueError("case has custom_forcing but run_meta active_forcings disables it")
+    for k in ("rho", "u", "v", "w"):
+        if not (isinstance(cf[k], (int, float)) and float(cf[k]) == 0.0): raise ValueError(f"custom_forcing[{k}] nonzero")
+    Q = eval(cf["p"], {"__builtins__": {}, "jnp": np})                 # the case file's own source law
+    ax = []
+    for k in ("x", "y", "z"):
+        lo, hi = case["domain"][k]["range"]; n = int(case["domain"][k]["cells"]); d = (hi - lo) / n
+        ax.append((lo + (np.arange(n) + 0.5) * d, d))
+    X, Y, Z = np.meshgrid(ax[0][0], ax[1][0], ax[2][0], indexing="ij")
+    dV = ax[0][1] * ax[1][1] * ax[2][1]
+    q0, q1 = np.asarray(Q(X, Y, Z, 0.0), dtype=np.float64), np.asarray(Q(X, Y, Z, 1.0), dtype=np.float64)
+    if not np.array_equal(q0, q1): raise ValueError("custom source depends on t: no single Q_power")
+    P = float(q0.sum() * dV)
+    for rec in (meta.get("P_discrete"), (meta.get("source") or {}).get("P_discrete_jaxfluids_t0")):
+        if rec is not None and abs(float(rec) - P) > 1e-12 * abs(P):
+            raise ValueError(f"Q_power {P} vs lane-recorded {rec}")
+    return P
+
+
 def first_row(res):
     p = os.path.join(res, "diagnostics", "diagnostics.csv")
     with open(p) as fh:
@@ -106,6 +136,8 @@ def main():
     xi0 = 1.1517 if (abs(gamma - 5.0 / 3.0) < 1e-12 and E0 is not None) else None   # blast runs only
     out = dict(name=f"{a.experiment}_{a.lane}_{N}", lane=a.lane, gamma=gamma, R=R, kappa0=kappa0, kappa_exponent=b,
                mu=mu, N=N, T0=T0, E0=E0, rho0=rho0, xi0=xi0)
+    P = source_power(case, meta)
+    if P is not None: out["Q_power"] = P
     print(json.dumps(out), "<-", os.path.basename(case_p), meta_name, meta.get("status"))
     if not a.dry:
         json.dump(out, open(os.path.join(res, "run.json"), "w"), indent=1)

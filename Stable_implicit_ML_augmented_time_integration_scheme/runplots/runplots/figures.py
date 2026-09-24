@@ -101,6 +101,7 @@ def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=N
         lab = rf"${C.kappa_line(run.params)}$" + (rf",  $\gamma={C._fmt(run.params['gamma'])}$" if len({r.params['gamma'] for r in runs}) > 1 else "") + rf",  $N={N}^{{3}}$"
         if len({str(r.params.get("mu")) for r in runs}) > 1: lab += rf",  $\mu={C._fmt(run.params['mu'])}$"          # disambiguate family legends
         if len({str(r.params.get("T0")) for r in runs}) > 1: lab += rf",  $T_0={C._fmt(run.params['T0'])}$"
+        if len({float(r.params.get("Q_power") or 0.0) for r in runs}) > 1: lab += ",  " + C.q_power_term(run.params)
         ax.plot(H["t"], H[key], color=C.lane_color(run.lane), ls=C.GRID_LS.get(N, "-"), label=lab)
         data["curves"].append(dict(run=run.name, t=H["t"], values=H[key]))
         for k2, ls in (extra_keys or {}).items():
@@ -131,6 +132,8 @@ def _common_par_line(runs):
     if same("kappa0") and same("kappa_exponent"): parts.append(rf"${C.kappa_line(runs[0].params)}$")
     if same("mu"): parts.append(rf"$\mu={C._fmt(runs[0].params['mu'])}$")
     if same("T0") and runs[0].params.get("T0") not in (None, 1.0): parts.append(rf"$T_0={C._fmt(runs[0].params['T0'])}$")
+    if len({float(r.params.get("Q_power") or 0.0) for r in runs}) == 1 and runs[0].params.get("Q_power"):
+        parts.append(C.q_power_term(runs[0].params))
     if same("N"): parts.append(rf"$N={int(runs[0].params['N'])}^{{3}}$")
     return ",  ".join(parts)
 

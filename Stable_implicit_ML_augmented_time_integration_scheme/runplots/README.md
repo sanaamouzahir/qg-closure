@@ -43,7 +43,7 @@ Options: `--fields T rho p mach`, `--fps 6`. Runtime at 64^3: about one minute p
 {"name": "P2_C3_mu1em6_64", "lane": "C3", "gamma": 1.6666667, "R": 0.6, "kappa0": 0.216, "kappa_exponent": 3,
  "mu": 1e-6, "N": 64, "T0": 1e-3, "E0": 1.93e-3, "rho0": 1.0, "xi0": 1.1517}
 ```
-`lane` picks the colour (order S, C03, C3, G125, K1, K0, C30, K1_30, C3_T0, C3_g125_b3, k0, 10k0; unknown lanes are appended). `kappa_exponent` is the power b in kappa = kappa0 T^b (0 for constant). `E0`, `rho0`, `xi0` are only needed for `--sedov`. For P1 use `T0: 1.0` (then it is not printed) and `lane` k0 / 10k0.
+`lane` picks the colour (order S, C03, C3, G125, K1, K0, C30, K1_30, C3_T0, C3_g125_b3, k0, 10k0; unknown lanes are appended). `kappa_exponent` is the power b in kappa = kappa0 T^b (0 for constant). `E0`, `rho0`, `xi0` are only needed for `--sedov`. Optional `Q_power` = discrete heat-source power sum(Q dV) (heat-source lanes Q1, Q10; `tools/make_runjson.py` evaluates the case file's own `forcings.custom_forcing.p` lambda on the run's grid); absent or 0 = unforced; printed in the header and added to family legends when it differs between runs. For P1 use `T0: 1.0` (then it is not printed) and `lane` k0 / 10k0.
 
 **diagnostics.csv**: one row per saved output; `runplots/loaders.py::HIST_COLUMNS` maps canonical names to the column names the lanes used (first match wins). If a lane's column is not in the candidate list, add it there — one line. The `ratio` is taken from the c_v-based columns; if absent it is computed as lam_diff/lam_ac. Output times in the csv may lag the h5 times by one step (JAX-Fluids does not clip dt): the moving marker interpolates in t, so this is harmless.
 

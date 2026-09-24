@@ -81,9 +81,14 @@ def kappa_line(params):
     if b == 1: return rf"\kappa={_fmt(k0)}\,T"
     return rf"\kappa={_fmt(k0)}\,T^{{{_fmt(b)}}}"
 
+def q_power_term(params):
+    """discrete heat-source power sum(Q dV) from run.json (0 when the key is absent)"""
+    return rf"$\sum Q\,\Delta V={_fmt(float(params.get('Q_power') or 0.0))}$"
+
 def par_line(params, t=None, extra=None):
     parts = [rf"$\gamma={_fmt(params['gamma'])}$", rf"${kappa_line(params)}$", rf"$\mu={_fmt(params['mu'])}$"]
     if "T0" in params and params["T0"] not in (None, 1.0): parts.append(rf"$T_0={_fmt(params['T0'])}$")
+    if params.get("Q_power"): parts.append(q_power_term(params))          # heat-source lanes only (absent/0 = unforced)
     parts.append(rf"$N={int(params['N'])}^{{3}}$")
     if extra: parts += list(extra)
     if t is not None: parts.append(rf"$t={t:.2f}$")

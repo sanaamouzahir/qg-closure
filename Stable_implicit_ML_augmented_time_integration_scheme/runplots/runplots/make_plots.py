@@ -9,7 +9,7 @@ Outputs (one run):
 Outputs (family):
     <out_dir>/plots_family/                history_<key>.png with all lanes, profiles with lane S overlaid on each conduction lane
 """
-import argparse, os, sys
+import argparse, json, os, sys
 import numpy as np
 from . import conventions as C
 from .loaders import Run
@@ -52,8 +52,12 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
 
     # radial profiles (single centred spot); Sedov curve for rho only if the run provides E0 and kappa0 == 0
     exact = None; exact_label = None; rs = None
-    if sedov and run.params.get("kappa0", 0) == 0 and sedov_radius(run.params) is not None:
+    if sedov and run.params.get("kappa0", 0) == 0:
+        if sedov_radius(run.params) is None:                    # a requested overlay that would draw nothing is an error
+            raise ValueError(f"--sedov on kappa0 = 0 run {run.name} but run.json has no E0")
         exact_label = r"$r_s=\xi_0(E_0t^{2}/\rho_0)^{1/5}$"; rs = sedov_radius(run.params)
+    with open(os.path.join(out, "make_plots_options.json"), "w") as fh:     # read by tools/check_plots.py
+        json.dump(dict(sedov=bool(sedov), fields=list(fields), do_3d=bool(do_3d)), fh)
     for name in ("rho", "p", "T", "vr"):
         FIG.profiles_figure(run, name, os.path.join(out, f"profiles_{name}"), idx, exact=exact, exact_label=exact_label,
                             vline=rs if name == "rho" else None)

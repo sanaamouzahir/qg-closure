@@ -1,9 +1,11 @@
 """Spec-6 checks on a finished run's plots/ (JSON sidecars only; read-only).  One line per run + details on failure.
 
-    python check_plots.py <results_dir> [...]
+    python check_plots.py [--sedov] <results_dir> [...]
 Checks: file counts; colour limits identical across the four slice times, the sequence and every frame2d (T, rho);
-ratio history at t=0 / t=end vs the raw diagnostics.csv column (independent read); Sedov overlay present iff
-kappa0 == 0 (and --sedov was used, i.e. E0 given); frame counts equal the number of h5 outputs.
+ratio history at t=0 / t=end vs the raw diagnostics.csv column (independent read); Sedov overlay never on kappa0 != 0,
+and PRESENT (history_r_shock + profiles_rho) on kappa0 == 0 whenever --sedov was requested (read from
+plots/make_plots_options.json; plots made before that file existed use this script's --sedov flag); frame counts equal
+the number of h5 outputs.
 """
 import csv, glob, json, os, sys
 RATIO_COLS = ["ratio_cv", "ratio_cv_over_ac_3vmag", "ratio_diff_cv_over_ac"]
@@ -12,7 +14,7 @@ RATIO_COLS = ["ratio_cv", "ratio_cv_over_ac_3vmag", "ratio_diff_cv_over_ac"]
 def rel(a, b): return abs(a - b) / max(abs(b), 1e-300)
 
 
-def check(res):
+def check(res, sedov_cli=False):
     P = os.path.join(res, "plots"); A = os.path.join(P, "animation"); msgs = []; ok = True
     rj = json.load(open(os.path.join(res, "run.json")))
     files = os.listdir(P)
@@ -49,6 +51,10 @@ def check(res):
     prof = json.load(open(os.path.join(P, "profiles_rho.json")))
     has_sedov_p = any("r_exact" in c for c in prof["curves"])
     if (has_sedov or has_sedov_p) and rj["kappa0"] != 0: ok = False; msgs.append("Sedov overlay on a kappa0 != 0 run")
+    op = os.path.join(P, "make_plots_options.json")               # written by make_plots; CLI --sedov for older plots
+    requested = json.load(open(op))["sedov"] if os.path.exists(op) else sedov_cli
+    if requested and rj["kappa0"] == 0 and not (has_sedov and has_sedov_p):
+        ok = False; msgs.append(f"--sedov requested but overlay missing (history_r_shock {has_sedov}, profiles_rho {has_sedov_p})")
     mp4 = [f for f in anim if f.endswith(".mp4")]
     print(f"{rj['name']:18s} {'PASS' if ok else 'FAIL'}  png {n['.png']} pdf {n['.pdf']} json {n['.json']}  "
           f"frame2d {len(f2)}  frame3d {len(f3)} ({'placeholder' if f3p else 'pyvista'})  mp4 {sorted(mp4)}  "
@@ -59,5 +65,6 @@ def check(res):
 
 
 if __name__ == "__main__":
-    bad = [r for r in sys.argv[1:] if not check(r)]
+    args = sys.argv[1:]; sedov_cli = "--sedov" in args
+    bad = [r for r in args if r != "--sedov" and not check(r, sedov_cli)]
     sys.exit(1 if bad else 0)
