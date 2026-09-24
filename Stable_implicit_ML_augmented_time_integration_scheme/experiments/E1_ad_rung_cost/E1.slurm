@@ -1,0 +1,42 @@
+#!/bin/bash
+#SBATCH -J e1
+#SBATCH -p mit_normal_gpu
+#SBATCH --gres=gpu:l40s:1
+#SBATCH -c 8
+#SBATCH --mem=64G
+#SBATCH -t 04:00:00
+#SBATCH -a 1-18
+#SBATCH -o logs/%x.%A_%a.log
+# E1 production array: one task = one configuration, read from $E1_CONFIGS (default
+# configs.txt; lines "numerics term_set grid").  Keep --array matching the line count.
+# Override at submit time:  sbatch -a 1-N --export=ALL,E1_CONFIGS=<file>,E1_OUT=<dir> E1.slurm
+set -u
+D=~/Stable_implicit_ML_augmented_time_integration_scheme
+E=$D/experiments/E1_ad_rung_cost
+cd $E
+export MPLBACKEND=Agg
+export XLA_PYTHON_CLIENT_PREALLOCATE=false
+PY=$D/env/bin/python
+CONFIGS=${E1_CONFIGS:-configs.txt}
+OUT=${E1_OUT:-$E/results}
+NSTEPS=${E1_NSTEPS:-10}
+NTIMED=${E1_NTIMED:-10}
+
+LINE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" $CONFIGS)
+read -r NUM TS GRID <<< "$LINE"
+
+echo "== host $(hostname)  $(date)  job ${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}"
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+echo "== provenance (L017: sha of every deployed payload file)"
+sha256sum *.py *.slurm *.json $CONFIGS
+git -C $D/JAXFLUIDS log -1 --format="JAXFLUIDS %H"
+echo "== config line ${SLURM_ARRAY_TASK_ID}: '$LINE' -> numerics=$NUM term_set=$TS grid=$GRID"
+if [ -z "${NUM:-}" ] || [ -z "${TS:-}" ] || [ -z "${GRID:-}" ]; then
+  echo "== FATAL empty config line ${SLURM_ARRAY_TASK_ID} of $CONFIGS"; exit 2
+fi
+
+$PY run_E1.py --numerics "$NUM" --term-set "$TS" --grid "$GRID" \
+    --nsteps "$NSTEPS" --ntimed "$NTIMED" --out "$OUT"
+r=$?
+echo "== exit $r  $(date)"
+exit $r
