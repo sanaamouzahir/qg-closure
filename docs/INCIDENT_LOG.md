@@ -16,6 +16,30 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-24 [e1-land] P2 K0: finite-dt guard missed a NaN blow-up
+Symptom:  in the constant-kappa lane K0, the 32^3 CPU pre-flight (job
+          23692321) went negative in pressure at step 1 (min p -2.65e-4),
+          produced 1808 non-finite cells, yet JAX-Fluids' dt stayed finite
+          for steps 2-4 and then became -0.0; the run_pilot guard (abort
+          only on non-finite dt) would not have fired, so a production run
+          would have spun zero-length steps until the wall budget.
+Cause:    (a) physics/numerics: with constant kappa the cold background
+          keeps kappa = 0.216 (vs 2e-10 under kappa ∝ T^3); at 32^3 the tanh
+          edge (delta = dx/4, contrast 1e3) is under-resolved and one
+          explicit heat-flux step drains more energy from the adjacent cold
+          cells than they hold (triage job 23692778: E + dt*rhs_E < 0 in 48
+          cells; at 64^3 it stays positive, min 7.6e-4); (b) guard: -0.0 is
+          finite, and a finite dt does not imply finite fields.
+Action:   K0's run_pilot.py aborts on dt <= 0 or any non-finite per-step
+          reduction (commit 2cdb9dd); the lane runs at 64^3, whose
+          pre-flight passes (job 23693071).
+Rule:     every step guard checks dt > 0 AND finiteness of the field
+          reductions, not just isfinite(dt); new lanes copy the hardened
+          guard, not the baseline one. Explicit conduction with a
+          state-independent kappa on an under-resolved sharp front is not
+          positivity-preserving — resolve the front or treat conduction
+          implicitly.
+
 ## 2026-09-24 [e1-land] P2: CRLF file failed the deploy hash
 Symptom:  lane C3's first deploy reported a sha256 mismatch for
           diagnostics.py (written by a sub-agent on Windows with CRLF line
