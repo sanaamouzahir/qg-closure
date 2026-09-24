@@ -16,6 +16,30 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-24 [e1-land] P2: CRLF file failed the deploy hash
+Symptom:  lane C3's first deploy reported a sha256 mismatch for
+          diagnostics.py (written by a sub-agent on Windows with CRLF line
+          endings) against the committed LF bytes.
+Cause:    a file authored outside the repo's .gitattributes LF pinning path
+          (scratchpad copy) carried CRLF; deploy hashed the working-tree
+          bytes.
+Action:   converted to LF, redeployed, hashes matched before the run.
+Rule:     every deploy compares sha256 of every file both sides and refuses
+          to submit on any mismatch (this is what caught it); files authored
+          by sub-agents are normalized to LF before commit.
+
+## 2026-09-24 [e1-land] P2: parallel lanes cross-stamped provenance
+Symptom:  lane C03's PROVENANCE.txt named lane S's commit (73c0232) because
+          three lane supervisors committed to the same branch within the
+          same minute and the stamp used `git log -1` (branch head), not the
+          lane's own last commit.
+Cause:    unscoped head lookup under concurrent commits.
+Action:   stamp with `git log -1 -- <lane folder>` (path-scoped); caught and
+          fixed before any job ran, so no run carries a wrong sha.
+Rule:     provenance stamps are path-scoped to the code they cover whenever
+          more than one lane commits to a branch; the job log's per-file
+          sha256 block remains the byte-level anchor.
+
 ## 2026-09-24 [e1-land] P1 pre-flight dt off the formula by 1.9% (stored dt is the NEXT step's)
 Symptom:  P1 thermal-wave pre-flight dt disagreed with the step-size formula
           by 1.9% (job 23679883).
