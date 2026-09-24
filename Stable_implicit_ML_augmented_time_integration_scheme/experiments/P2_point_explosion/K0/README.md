@@ -58,4 +58,33 @@ Heat (c_p) binds at t = 0, same as the baseline. The t=0 numbers equal the basel
   - 20 steps finite (t = 1.693e-3). Mass rel -2.2e-16, energy (incl. background) rel -6.0e-16, momentum/mass0 < 4.4e-22.
     Limiter counts 0 in all 60 stages. Min p over stages 5.07e-4. Max T 0.927, min rho 0.9977, max Mach 0.036.
   - E1 wrapper: EULER-step rel err 5.3e-14; fitted dt vs dt 6.4e-16; limiter counters present; eager vs jit 3.4e-15; jvp finite.
-- 64^3 GPU run: NOT launched (STOP on the 32^3 deviation, pending a decision).
+- 64^3 GPU run: first held after the 32^3 deviation. The coordinator then accepted the 64^3 CPU pre-flight in its place (option 1).
+- 64^3 production job 23693916 (L40S, node3008, 21 min 28 s total; simulate 1249 s). Status ok. 52804 steps to t = 1.20000
+  (baseline: 430). All 25 outputs finite. t=0 conversion vs manager buffer 0.0. 0 failed consistency checks. Deployed run_pilot.py
+  has the hardened guard (sha256 abc6d8b2... on both sides).
+  - First dt 8.477105e-5, heat (c_p) (expected 8.4771e-5). Acoustic 2.6042e-3 (x30.7), viscous 26.16.
+  - Heat (c_p) binds all 52804 steps. dt falls monotonically: 8.48e-5 -> 7.62e-5 (t=0.05) -> 3.02e-5 (0.5) -> 1.38e-5 (1.0)
+    -> 1.048e-5 (1.2, minimum). No collapse to ~7e-7; min rho stays >= 0.124.
+  - dt_acoustic/dt_heat_cp: 30.7 (t=0), 165 (0.05), 272 (0.10), 673 (0.30), 1092 (0.50), 1957 (0.81), 2685 (1.0), 3684 (1.2).
+  - lambda_diff/lambda_ac (c_v): 61.4 (t=0), 297 (0.05), 470 (0.10), 1104 (0.30), 1805 (0.50), 3277 (0.80), 4676 (1.0), 6524 (1.2).
+    c_p version: 36.9, 178, 282, 662, 1083, 1966, 2806, 3915. The alpha max sits at the min-rho cell: r = 0.041-0.056 up to t = 0.65,
+    0.034 (0.7-0.85), 0.026 (0.9-1.0), centre cell r = 0.0135 from t = 1.05.
+  - Min rho 1 -> 0.899 (0.05) -> 0.356 (0.5) -> 0.162 (1.0) -> 0.1236 (1.2, centre; global minimum, last step; monotone decreasing).
+    Max alpha_cv 0.24 -> 0.674 (0.5) -> 1.477 (1.0) -> 1.942 (1.2; = 0.216/(0.1236*0.9)). Max alpha_cp 1.165 at t = 1.2.
+  - Max T 1 -> 0.034 (0.05) -> 0.0039 (0.3) -> 0.00319 (0.8-1.2). From t ~ 0.5 T is nearly uniform (0.00308-0.00327 at t=0.5);
+    the mean T from the thermal energy, (2/3)*0.002875/0.6 = 0.00319, agrees.
+  - Flow: max Mach 0.717 (t = 0.35), 0.673 (0.5), 0.435 (1.0), 0.353 (1.2); never > 1. Max rho 1.044 (t = 0.5); the rho = 2
+    iso-surface is empty. Max p/p0: 30.8 (0.05), 3.41 (0.5 and 1.0), 3.42 (1.2).
+  - Fronts: thermal front (T = 0.1) absent from t = 0.05 on (T = 0.1 iso-surface empty). Pressure-jump radius (p >= 2 p0) = 0.428 (0.05)
+    and at the box edge 0.492 (flag "edge") from t = 0.10 on. Max -drho/dr radius 0.164 (0.5), 0.195 (1.0), 0.211 (1.2);
+    max |drho/dr| radius 0.102 / 0.133 / 0.148.
+  - Energy: kinetic peaks at 1.18e-5 (t = 0.20-0.25), 0.6% of E0 = 1.975e-3 (baseline 5.34e-4, 27%); 6.77e-6 at t = 1.2.
+    Thermal minus background 1.975e-3 -> 1.968e-3.
+  - Conservation (max over outputs): mass 3.2e-12, energy (incl. background) 2.4e-12, momentum/mass0 < 2.2e-20. Both drift linearly with
+    step count (about 6e-17 per step).
+  - Limiter counts are zero at every step (all 3 RK stages). Min p over all stages 2.35e-4; min rho over all stages 0.12358.
+  - Sphericity (max/min over 14 rays): t = 0.5 absgrad 1.057, neggrad 1.039, rho-peak 1.027, p-jump 1.730 (edge-clipped);
+    t = 1.2: 1.069 / 1.010 / 1.087 / 1.730. Thermal: n/a.
+  - Wall time 20.3 ms per step (steps >= 10). t_f (E1 wrapper, t = 0.500) is 5.94 +- 0.25 ms.
+  - Field dt vs JAX-Fluids dt_next: <= 1.6e-15 at every step. h5 T vs p/(rho R): <= 5.2e-16.
+  - Diagnostics copied locally to `results_64/diagnostics/` (not committed).
