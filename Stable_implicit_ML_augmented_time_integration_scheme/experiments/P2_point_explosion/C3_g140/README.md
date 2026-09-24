@@ -61,4 +61,41 @@ inviscid limit), so alpha_cv = kappa T^3/(rho c_v) may spike and collapse dt. Wa
 conversion.json, timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
 
 ## Jobs
-(filled in below as they run)
+- Pre-flight job 23691491 (CPU, 32^3, node3114): all 26 checks pass (`preflight.json` `all_pass` true). `build_case --check` IDENTICAL.
+  Deploy: sha256 of all 12 files identical local vs remote.
+  - Constants: gamma = 1.4, gamma*R = 1.0 exactly, p-lambda coefficient = repr(R) = 0.7142857142857143, c_s(T_s) = 1.0.
+  - IC: rho = 1 exactly; max T = 0.9999986995 = the sampled analytic value (diff 0); min T = 1e-3 exactly;
+    p - R T = 0; v = 0; T field vs numpy analytic 3.9e-16. E_thermal total 5.6225e-3 = E0 3.8368e-3 + background 1.7857e-3.
+    E0 vs sharp sphere 3.8259e-3: +0.28% (as at 5/3, +0.3%).
+  - First dt 5.65143e-4 = heat (c_p) limit, rel 2.5e-15 vs the formula (hand value 5.6514e-4). Acoustic 5.2083e-3 (x9.22),
+    viscous 104.63, heat (c_v) 4.0367e-4. Dt stored after step 1 matches the formula to 2.7e-15.
+  - 20 RK3 steps, finite (t = 1.504e-2). Mass rel -2.2e-16, energy (incl. background) rel -6.2e-16, momentum/mass0 < 3e-20.
+    Limiter counts 0 in all 60 stages and at t=0. min p over stages = p_0 = 7.1429e-4. After 20 steps: max T 0.794,
+    min rho 0.766, max Mach 0.372, dt 1.07e-3.
+  - E1 wrapper (limiters on, CUSTOM kappa): EULER step vs u + dt f(u) rel err 9.4e-15; least-squares dt equals the
+    stepper's dt to 3.9e-16. Wrapper counters non-None for both limiters. f eager vs jit 1.4e-15. jvp finite (norm 1.46e4).
+- 64^3 production job 23691634 (L40S, node3002, 1 min 52 s total; simulate 74.2 s). Status ok. 853 steps to
+  t = 1.20068 (C3_mu1em6: 430). All 25 outputs finite. t=0 conversion vs manager buffer 0.0. 0 of 286 consistency checks failed.
+  - First dt 1.412851e-4, heat (c_p) limit. Sharp-spot formula 1.412851e-4; rel 1.2e-7 = 3(1 - Tmax), Tmax = 0.99999996.
+    Acoustic 2.6042e-3 (x18.4), viscous 26.16, heat (c_v) 1.0092e-4.
+  - Heat (c_p) binds at ALL 853 steps (C3_mu1em6: heat to step 383, acoustic from t = 0.821). Viscous never binds.
+  - dt: 1.41e-4 -> 6.6e-4 (t=0.05) -> 1.16e-3 (0.20) -> dip to 5.03e-4 (t = 0.306, step 441) -> 2.0e-3 (0.5) -> 3.56e-3 (1.2).
+    The dip coincides with the centre emptying: min rho 0.0399 (t = 0.296, centre cell r = 0.0135), max alpha_cv 0.0340
+    there (T = 0.226). No collapse: dt recovers from t = 0.31. (C3_mu1em6: no such dip before t = 0.37.)
+  - lambda_diff/lambda_ac (c_v): 31.0 (t=0), 6.40 (0.05), 4.14 (0.10), 5.64 (0.20), 15.1 (0.30), 4.35 (0.50), 3.48 (0.80),
+    3.37 (1.2). c_p version: 22.1, 4.57, 2.95, 4.03, 10.8, 3.11, 2.48, 2.41. alpha max at the centre cell (r = 0.0135)
+    except t = 0.10-0.25 and 0.40-0.45 (shell r = 0.026-0.064).
+  - Extremes: max rho 3.72 (t = 0.95, r = 0.330); 3.58 at t = 0.5 (r = 0.250). Min rho 0.0399 (t = 0.296, centre); 0.0463 at t = 1.2.
+    Max T 0.206 (t=0.5), 0.122 (1.2). Max Mach 1.57 (t = 0.45); 1.46 at t = 1.2. Min p = p_0 = 7.143e-4 at every output.
+  - Fronts: pressure-jump radius 0.285 (t=0.5), 0.392 (1.2); max-|drho/dr| (neg) radius 0.273 / 0.383.
+    Thermal front (T = 0.1) 0.198 (t=0.5), 0.200 (1.2); present at every output.
+  - Energy: E0 (thermal minus background, t=0) 3.919e-3. Kinetic 7.81e-4 at t = 0.5 (19.9% of E0), 7.76e-4 at 1.2.
+    Thermal minus background 3.138e-3 (t=0.5). Thermal + kinetic - background = 3.919e-3 at every output (identity holds).
+  - Conservation (max over outputs): mass 8.3e-15, energy (incl. background) 3.6e-14, momentum/mass0 < 1.5e-19.
+  - Limiter counts zero at every step (all 3 RK stages). Min p over all stages 7.143e-4; min rho over all stages 0.03987.
+  - Sphericity (14 rays, max/min): t=0.5 thermal 1.033, rho peak 1.015, p jump 1.032; t=1.2 thermal 1.002, rho peak 1.011, p jump 1.017.
+  - Wall 20.2 ms per step (steps >= 10). t_f (E1 wrapper, limiters in the graph, t = 0.500) 6.16 +- 0.31 ms.
+  - Field dt vs JAX-Fluids dt_next <= 6.4e-14; h5 T vs p/(rho R) <= 5.2e-16.
+  - Max T over post-step states 1.0000129 (step 3; 4 steps above 1). C3_mu1em6 shows the same: 1.0000146 (step 1).
+  - Max rho per output computed separately from the snapshots with numpy (not a diagnostics.csv column), both lanes.
+  - Diagnostics copied locally to `results_64/diagnostics/` (not committed).
