@@ -55,6 +55,9 @@ jxf = init.initialization()
 nhx, nhy, nhz = sm.domain_information.domain_slices_conservatives
 cons0_mgr = np.asarray(jxf.simulation_buffers.material_fields.conservatives[..., nhx, nhy, nhz])
 np.save(os.path.join(OUT, "cons_t0_manager_buffer.npy"), cons0_mgr)
+DT_INIT = float(jxf.time_control_variables.physical_timestep_size)   # exact dt of step 1
+summary["dt_init_exact"] = DT_INIT
+print("== dt used by step 1 (exact, from initialisation):", DT_INIT, flush=True)
 t0 = time.perf_counter()
 sm.simulate(jxf)
 summary["simulate_wall_s"] = time.perf_counter() - t0
@@ -74,11 +77,18 @@ for line in open(os.path.join(case_dir, "output.log")):
     if "wall" in cur and len(cur) == 4:
         rows.append((int(cur["step"]), float(cur["t"]), float(cur["dt"]), float(cur["wall"])))
         cur = {}
+# The logged "CURRENT DT" after step k is the dt computed from the state AFTER step k, i.e. the
+# dt step k+1 will use (simulation_manager.py:611-628 at 819edcd: compute_time_step_size runs
+# after the RK stages).  Step 1 uses the dt computed at initialisation.  Verified in pre-flight
+# job 23679883 (check0 least-squares dt == dt stored before the step, rel 2.5e-16).
+# step_log.csv: dt = dt USED by that step, dt_next = the logged value.
+rows = [(s, t, (DT_INIT if i == 0 else rows[i - 1][2]), dtn, w)
+        for i, (s, t, dtn, w) in enumerate(rows)]
 with open(os.path.join(OUT, "step_log.csv"), "w") as fh:
-    fh.write("step,t,dt,wall_step_s\n")
+    fh.write("step,t,dt,dt_next,wall_step_s\n")
     for r in rows:
-        fh.write("%d,%.12e,%.12e,%.6e\n" % r)
-W = np.array([r[3] for r in rows]); DT = np.array([r[2] for r in rows])
+        fh.write("%d,%.12e,%.12e,%.12e,%.6e\n" % r)
+W = np.array([r[4] for r in rows]); DT = np.array([r[2] for r in rows])
 summary.update({"n_steps": len(rows), "t_final": rows[-1][1] if rows else None,
                 "dt_first": rows[0][2] if rows else None,
                 "dt_min": float(DT.min()), "dt_max": float(DT.max()),

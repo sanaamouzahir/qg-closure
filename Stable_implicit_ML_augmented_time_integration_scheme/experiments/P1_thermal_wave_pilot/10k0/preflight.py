@@ -127,23 +127,36 @@ cp_jf = float(np.asarray(R.mm.get_specific_heat_capacity(jnp.asarray(T), None)).
 out["c_their_cp"] = cp_jf
 lim0 = {k: float(v) for k, v in limits(rho, u, v, w, p, T).items()}
 cons0 = np.asarray(R.state()); tot0 = totals(cons0)
-R.advance(1)
-dt1 = R.dt
+# JAX-Fluids computes dt AFTER the RK stages from the NEW state and stores it for the NEXT step
+# (simulation_manager.py:611-628 at 819edcd); the first step uses the dt computed at
+# initialisation (time_control_initializer.py:55).  Verified by job 23679883: check0's
+# least-squares dt equalled the dt stored BEFORE the Euler step to 2.5e-16.
+dt_init = R.dt                               # = jxf.time_control_variables.physical_timestep_size at init
 formula_min = min(lim0["dt_acoustic"], lim0["dt_viscous"], lim0["dt_heat_cp"])
-out["c_first_step"] = {"their_dt": dt1, **lim0, "formula_min_(acoustic,viscous,heat_cp)": formula_min,
-                       "rel_their_vs_formula": abs(dt1 - formula_min) / formula_min,
+R.advance(1)
+dt_stored1 = R.dt                            # computed from the state after step 1 (used by step 2)
+lim1 = {k: float(v) for k, v in limits(*fields(R), fields(R)[4] / (fields(R)[0] * RGAS)).items()}
+formula_min1 = min(lim1["dt_acoustic"], lim1["dt_viscous"], lim1["dt_heat_cp"])
+out["c_first_step"] = {"their_dt_used_by_step1": dt_init, **lim0,
+                       "formula_min_(acoustic,viscous,heat_cp)": formula_min,
+                       "rel_their_vs_formula": abs(dt_init - formula_min) / formula_min,
                        "binding": min(("acoustic", lim0["dt_acoustic"]), ("viscous", lim0["dt_viscous"]),
                                       ("heat_cp", lim0["dt_heat_cp"]), key=lambda z: z[1])[0],
-                       "ratio_acoustic_over_heat_cp": lim0["dt_acoustic"] / lim0["dt_heat_cp"]}
+                       "ratio_acoustic_over_heat_cp": lim0["dt_acoustic"] / lim0["dt_heat_cp"],
+                       "after_step1": {"their_stored_dt": dt_stored1, **lim1,
+                                       "rel_their_vs_formula": abs(dt_stored1 - formula_min1) / formula_min1}}
+dt1 = dt_init
 verdicts["c_their_dt_eq_formula(1e-10)"] = out["c_first_step"]["rel_their_vs_formula"] < 1e-10
+verdicts["c_after_step1_dt_eq_formula(1e-10)"] = out["c_first_step"]["after_step1"]["rel_their_vs_formula"] < 1e-10
 verdicts["c_kappa_custom(1e-13)"] = out["c_kappa_custom_vs_numpy_max_rel"] < 1e-13
 verdicts["c_their_cp_eq_1.5"] = abs(cp_jf - CP) < 1e-14
 print("[c]", out["c_first_step"], flush=True)
 
 # ---------------- (d) 20 steps ------------------------------------------------------------
-dts = [dt1]
+dts = [dt_init]                          # dts[k] = dt USED by step k+1 (stored before it)
 for _ in range(NSTEPS - 1):
-    R.advance(1); dts.append(R.dt)
+    dts.append(R.dt); R.advance(1)
+assert len(dts) == NSTEPS
 u20 = R.state(); c20 = np.asarray(u20); tot20 = totals(c20)
 mom_ref = tot0["mass"] * 1.0                      # reference velocity c0 = 1
 out["d_20_steps"] = {"t": R.t, "dts": dts, "finite": bool(np.isfinite(c20).all()),

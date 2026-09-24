@@ -6,7 +6,9 @@ NO jax / jaxfluids import: numpy, scipy.ndimage, h5py, matplotlib (Agg); skimage
 
 Inputs (under --results, written by run_pilot.py):
   <case_name>*/domain/data_*.h5   JAX-Fluids primitives; scalar arrays stored (Nz,Ny,Nx), velocity (Nz,Ny,Nx,3)
-  step_log.csv                    step,t,dt,wall_step_s (one row per integration step)
+  step_log.csv                    step,t,dt,dt_next,wall_step_s (one row per step; dt = dt USED by that
+                                  step, dt_next = dt JAX-Fluids computed from the post-step state, so
+                                  at an output time dt_next should equal min(limits) of that state)
   snapshots_npy/cons_*.npy+.json  (5,N,N,N) conservatives from JAX-Fluids' own converter (used for conservation, L004)
 Outputs (under <results>/diagnostics/): diagnostics.csv, step_history.csv, summary.json, *.png.
 All physical parameters come from the JSON artifacts (L011). Exit 0 unless inputs are missing/inconsistent
@@ -73,7 +75,7 @@ def list_h5(case_dir):
     if not files:
         fail(f"no data_*.h5 in {case_dir}/domain")
     by_t = {}
-    for f in files:
+    for f in sorted(files):   # deterministic choice among same-time duplicates
         with h5py.File(f, "r") as h:
             t = float(np.asarray(h["time"][()]).reshape(-1)[0])
         if not any(abs(t - t0) < TOL_T for t0 in by_t):   # duplicate final file: keep the first seen
@@ -381,9 +383,9 @@ def main():
 
     try:
         from skimage.measure import marching_cubes
-    except ImportError:
+    except ImportError as e:
         marching_cubes = None
-        S["iso_surface"] = "skipped: skimage missing"
+        S["iso_surface"] = f"skipped: skimage missing ({e})"
     if marching_cubes is not None and T_iso is not None:
         def f_iso():
             from mpl_toolkits.mplot3d.art3d import Poly3DCollection
