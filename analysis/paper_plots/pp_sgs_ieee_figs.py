@@ -422,7 +422,23 @@ def _inset_corner(field, valid, coords, xlim, ylim, rect,
     return frac, rec
 
 
+# SLIDE RESOLUTION (advisor, deck v3_pl slide 6, 2026-09-23: the panel was
+# enlarged on the slide, 6.08M -> 6.68M EMU = 7.30 in wide).  The canvas is
+# 7.05 in and saves ~7.39 in wide (bbox tight), so at 300 dpi it landed at
+# ~304 dpi placed.  360 dpi gives ~365 dpi at the enlarged placed size.
+# Only the resolution changes: the anti-alias prefilter sigmas are measured
+# from the saved panel pixels (_panel_px), so they follow the dpi, and the
+# PNG probes below re-gate the saved file at the new resolution.
+SMEAR_DPI = 360
+
+
 def fig_smearing(record):
+    with plt.rc_context({'figure.dpi': SMEAR_DPI,
+                         'savefig.dpi': SMEAR_DPI}):
+        return _fig_smearing(record)
+
+
+def _fig_smearing(record):
     PZ = np.load(PULL)
     MAN = json.load(open(PULL_SIDE))['FPC-const_manifest']
     zf = np.load(DNS_FRAME, allow_pickle=True)
@@ -1665,7 +1681,7 @@ def _field_cell(ax, member, vmax):
     ax.set_ylim(0, Y_TOP)
     ax.set_xticks([0, 8, 16, 24])
     ax.set_yticks([0, 8, 16])
-    ax.tick_params(labelsize=7.0, length=2)
+    ax.tick_params(labelsize=FS_CS_TICK, length=3)
     # inlet arrows: a short column centred on the body's height, kept
     # clear of the inset (upper right) and the axes frame
     yc_body = float(np.nonzero(body.any(axis=1))[0].mean()) * dxf
@@ -1771,6 +1787,25 @@ def _re_label(member, nu):
     return lab, re_val, got
 
 
+# SLIDE-SCALE TYPE (deck-wide bar, 2026-09-23: >= 12 pt at the PLACED size).
+# Deck v3_pl slide 8 places this canvas at 6.97 in wide.  With these sizes
+# the canvas saves ~7.9 in wide (bbox tight), a ~0.88 reduction, so 14 pt
+# native lands at ~12.3 pt.  Ticks of the six field axes, the colourbar
+# ticks and label, and the x / y names take it.  The colourbar ticks are
+# 0.5-steps with one decimal ('%.1f'), so the wider labels do not crowd the
+# bar, and the label gets its own pad so it is never cut at the right edge.
+# Panel titles, row titles, Re labels and the U(t) insets keep their sizes
+# (the insets cannot hold 13 pt ticks without covering the flow).
+FS_CS_TICK = 14.5
+FS_CS_CBAR_TICK = 14.5
+FS_CS_CBAR_LABEL = 15.0
+FS_CS_AXNAME = 15.0
+CS_CBAR_LABELPAD = 8.0
+# column gap: 0.05 -> 0.11 so the bottom row's slide-scale x tick labels
+# ("24" | "0") do not run into each other across neighbouring columns.
+CS_WSPACE = 0.11
+
+
 def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
                      cbar='normalized'):
     """The case-setup grid.
@@ -1823,7 +1858,7 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
     # into the panels: wspace 0.16 -> 0.05, hspace 0.34 -> 0.24, figure
     # height 4.90 -> 4.55 in.
     gs = GridSpec(2, 4, figure=fig, width_ratios=[1, 1, 1, 0.045],
-                  hspace=0.24, wspace=0.05,
+                  hspace=0.24, wspace=CS_WSPACE,
                   left=0.055, right=0.94, top=0.885, bottom=0.085)
     audit = []
     ims, cells, axes_rows = {}, [], [[], []]
@@ -1926,8 +1961,12 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
     if cbar == 'normalized':
         cax = fig.add_subplot(gs[:, 3])
         cb = fig.colorbar(src[0], cax=cax)
-        cb.set_label(lab, fontsize=8.2)
-        cb.ax.tick_params(labelsize=7.0)
+        cb.set_ticks([-1.0, -0.5, 0.0, 0.5, 1.0])
+        cb.ax.yaxis.set_major_formatter(
+            matplotlib.ticker.FormatStrFormatter('%.1f'))
+        cb.set_label(lab, fontsize=FS_CS_CBAR_LABEL,
+                     labelpad=CS_CBAR_LABELPAD)
+        cb.ax.tick_params(labelsize=FS_CS_CBAR_TICK)
     else:
         for r in range(2):
             cb = fig.colorbar(src[r], cax=fig.add_subplot(gs[r, 3]))
@@ -1946,10 +1985,11 @@ def build_case_setup(vmax_by_member='p99', out_path=None, annotate_re=True,
     allb = [ax.get_position() for row in axes_rows for ax in row]
     x_mid = 0.5 * (min(b.x0 for b in allb) + max(b.x1 for b in allb))
     y_mid = 0.5 * (min(b.y0 for b in allb) + max(b.y1 for b in allb))
-    fig.text(x_mid, min(b.y0 for b in allb) - 0.052, r'$x$',
-             ha='center', va='top', fontsize=10)
-    fig.text(min(b.x0 for b in allb) - 0.032, y_mid, r'$y$',
-             ha='right', va='center', fontsize=10, rotation=90)
+    # offsets clear the slide-scale tick labels (FS_CS_TICK)
+    fig.text(x_mid, min(b.y0 for b in allb) - 0.078, r'$x$',
+             ha='center', va='top', fontsize=FS_CS_AXNAME)
+    fig.text(min(b.x0 for b in allb) - 0.048, y_mid, r'$y$',
+             ha='right', va='center', fontsize=FS_CS_AXNAME, rotation=90)
     out = out_path or os.path.join(FIGS, 'case_setup.png')
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, bbox_inches='tight')
