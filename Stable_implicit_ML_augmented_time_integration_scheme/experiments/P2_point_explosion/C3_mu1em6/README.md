@@ -48,4 +48,14 @@ Risk (sec. 6): with mu tiny the centre may empty as in lane S (min rho 0.015). a
 conversion.json, timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
 
 ## Jobs
-(filled in as they run)
+- Pre-flight job 23688832 (CPU, 32^3, node3103): all 23 checks pass (`preflight.json` `all_pass` true). `build_case --check` IDENTICAL.
+  - IC: rho = 1 exactly; max T = 0.9999986995 = the sampled analytic value (diff 0); min T = 1e-3 exactly;
+    p - 0.6 T = 0; v = 0; T field vs numpy analytic 3.9e-16. E0 (excl. background) 1.934e-3.
+  - First dt 3.39086e-4 = heat (c_p) limit, rel 1.4e-15 vs the formula. Acoustic 5.2083e-3 (x15.4),
+    viscous 104.63 (x3.1e5; C3 had x3.06), heat (c_v) 2.0345e-4. Dt stored after step 1 matches the formula to 1.4e-15.
+  - 20 RK3 steps, finite (t = 9.731e-3). Mass rel 0, energy (incl. background) rel -9.2e-16, momentum/mass0 < 2e-20.
+    Limiter counts 0 in all 60 stages and at t=0. After 20 steps: max T 0.760, min rho 0.860, max Mach 0.209,
+    dt 7.33e-4. (C3: 0.760, 0.880, 0.40, 7.65e-4.)
+  - E1 wrapper (limiters on, CUSTOM kappa): EULER step vs u + dt f(u) rel err 1.9e-14; least-squares dt equals the
+    stepper's dt to 5.6e-16. Wrapper counters non-None for both limiters. f eager vs jit 2.4e-15. jvp finite (norm 1.70e4).
+- 64^3 production job 23689824 (L40S): submitted.
