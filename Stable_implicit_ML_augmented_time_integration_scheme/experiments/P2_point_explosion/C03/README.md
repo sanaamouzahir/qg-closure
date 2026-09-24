@@ -82,4 +82,11 @@ the 32^3 grid sum is 1.4% low (cell-centre sampling of a 1/128 edge at dx = 1/32
   E_total(t=0) = 2.83372e-3 = numpy sum (rel 1.6e-15); 0.9861 x the continuous 2.87364e-3.
   Already at t = 0.0956 (32^3): max T 0.488, min rho 0.447, max Mach 0.81; viscous binds (4.64e-3 vs acoustic
   6.67e-3, heat c_p 1.30e-2); lambda_diff/lambda_ac = 0.93 (c_v) / 0.56 (c_p). Limiters 0 over the 20 steps.
-- 64^3 GPU job 23686405 submitted (L40S).
+- 64^3 GPU job 23686405 (L40S, node3208): simulate() finished in 129.4 s, 3422 steps to t = 1.20007, status ok.
+  First dt 8.47711e-4 (heat c_p). Heat -> viscous crossover at step ~46, t ~ 0.048. After that viscous binds at every
+  output; dt falls with the centre density (dt_viscous = 2.595e-3 * min rho) to 2.18e-4 at t = 1.2 (min rho 0.084 in the
+  innermost cell, r = 0.0135). lambda_diff/lambda_ac (c_v): 6.14 (t=0), 2.84 (0.05), 1.74 (0.10), 0.93 (0.50), 0.63 (1.2).
+  Wall per step 19.3 ms (JAX-Fluids clock, steps >= 10); t_f (t = 0.5 snapshot) 6.06 +- 0.29 ms.
+  Limiter counts 0 at every stage of every step. t=0 conversion check 0.0. Mass / energy drift <= 2.0e-13.
+  The in-job diagnostics step failed (diagnostics.py was not deployed yet, as planned); diagnostics ran as
+  CPU job 23687179 (P2_C03_diag.slurm) after deploying commit 23f78ee: exit 0, results_64/diagnostics/.
