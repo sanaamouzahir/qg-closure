@@ -66,10 +66,12 @@ def write_all(tgv_path: str, out: str) -> list:
         p = os.path.join(out, f"case_{LANE}_{n}.json")
         with open(p, "w", newline="\n") as fh:   # LF on every OS (sha256 must match remote)
             json.dump(case_dict(n, f"./results_{n}"), fh, indent=2)
+            fh.write("\n")   # trailing LF: deploy.sh's heredoc terminator must start a line
         files.append(p)
     p = os.path.join(out, "numerical_setup.json")
     with open(p, "w", newline="\n") as fh:
         json.dump(numerical_dict(tgv), fh, indent=2)
+        fh.write("\n")
     files.append(p)
     return files
 
