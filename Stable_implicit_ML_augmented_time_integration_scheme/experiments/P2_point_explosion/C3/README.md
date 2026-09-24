@@ -97,7 +97,7 @@ of the edge gives only +0.3%. The Sedov numbers in sec. 3 use the sharp E0.
   - lambda_diff(c_v)/lambda_ac: 61.4 (t=0), 11.6 (0.05), 2.63 (0.5), 1.51 (1.2). The alpha max stays in the
     centre cell (r = 0.0135) at every output.
   - Centre: max T 1.0 -> 0.229 (t=0.5) -> 0.163 (t=1.2), always at the centre. min rho 1 -> 0.584 -> 0.434, at the
-    centre from t = 0.25 on. max alpha_cv 0.240 -> 0.0327 (t=0.05) -> 0.00585 (t=1.2). Per-step max T peaks at
+    centre from t = 0.25 on. max alpha_cv 0.240 -> 0.0327 (t=0.05) -> 0.00240 (t=1.2). Per-step max T peaks at
     1.0000145 after step 1, 1.5e-5 above the IC peak.
   - Flow: max Mach 0.46 (t=0.05) -> 0.163 (t=1.2). max rho at t=0.5 is 1.19, so the rho=2 iso-surface is empty.
     Pressure-jump radius (p >= 2 p0) is 0.267 (t=0.5) and 0.317 (t=1.2). Thermal front (T = 0.1) is 0.148 and 0.158.
