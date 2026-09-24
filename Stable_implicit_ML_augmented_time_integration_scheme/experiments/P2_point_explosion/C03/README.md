@@ -73,4 +73,13 @@ the 32^3 grid sum is 1.4% low (cell-centre sampling of a 1/128 edge at dx = 1/32
 - `results_64/run_summary.json`, `results_64/diagnostics/`, `logs/*.log`
 
 ## Jobs and results
-(filled in as they run)
+- Pre-flight job 23686227 (CPU, node3111, 21 s): all 16 checks pass. rho == 1 exactly; max T = 0.9999986995 =
+  the sampled analytic value (diff 3.9e-16 over the field); min T = 1.000e-3; p - 0.6 T = 0 exactly; v = 0.
+  First dt 3.39086e-3 = heat (c_p) limit, their dt vs formula rel 1.5e-14 (and 1.5e-14 after step 1).
+  Acoustic 5.2083e-3, viscous 1.0380e-2, heat c_v 2.0345e-3. lambda_diff/lambda_ac = 3.07 (c_v) / 1.84 (c_p).
+  kappa CUSTOM vs numpy rel 3.0e-16; their c_p = 1.5. Limiter counts 0 at initialisation and in all 3 stages of
+  step 1. 20 RK3 steps (t = 0.0956): finite; mass rel -5.6e-16, energy rel -1.1e-15, momentum <= 5.4e-20.
+  E_total(t=0) = 2.83372e-3 = numpy sum (rel 1.6e-15); 0.9861 x the continuous 2.87364e-3.
+  Already at t = 0.0956 (32^3): max T 0.488, min rho 0.447, max Mach 0.81; viscous binds (4.64e-3 vs acoustic
+  6.67e-3, heat c_p 1.30e-2); lambda_diff/lambda_ac = 0.93 (c_v) / 0.56 (c_p). Limiters 0 over the 20 steps.
+- 64^3 GPU job 23686405 submitted (L40S).
