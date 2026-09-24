@@ -28,9 +28,11 @@ sys.path.insert(0, E1)                      # read-only import (spec sec. 7.1 / 
 from e1_wrapper import Residual, make_numerical_setup  # noqa: E402
 
 LANE = "K0"
-N = 32
+# grid: 32 (spec sec. 7.1); env P2_PREFLIGHT_N=64 for the 64^3 CPU pre-flight added after job 23692321
+# (32^3: non-finite after step 1, see README / triage_nan.py).  Same checks, same numerics.
+N = int(os.environ.get("P2_PREFLIGHT_N", "32"))
 NSTEPS = 20
-OUT = os.path.join(HERE, "results_32_preflight")
+OUT = os.path.join(HERE, f"results_{N}_preflight")
 os.makedirs(OUT, exist_ok=True)
 case = json.load(open(os.path.join(HERE, f"case_{LANE}_{N}.json")))
 case["general"]["save_path"] = OUT

@@ -88,9 +88,11 @@ class StepRecorder(Callback):
         self.rows.append(row)
         self._buf.append(",".join(r if isinstance(r, str) else ("%d" % r if isinstance(r, int) else "%.17g" % r)
                                   for r in row) + "\n")
-        if not np.isfinite(dtn) or not np.isfinite(t):          # NaN anywhere in the fields poisons the max -> dt
+        # L018 guard.  K0 pre-flight 23692321 (32^3): fields went NaN while their dt stayed finite for 3 steps and
+        # then became -0.0 (finite), so isfinite(dt) alone misses it.  Also require dt > 0 and finite reductions.
+        if not (np.isfinite(dtn) and dtn > 0.0 and np.isfinite(t) and all(np.isfinite(x) for x in red)):
             self.flush()
-            raise FloatingPointError(f"non-finite dt/t at step {step}: t={t} dt_next={dtn}")
+            raise FloatingPointError(f"non-finite/non-positive dt or non-finite fields at step {step}: t={t} dt_next={dtn} red={red}")
         el = time.time() - self.t_wall0
         if step % self.every == 0:
             self.flush()
