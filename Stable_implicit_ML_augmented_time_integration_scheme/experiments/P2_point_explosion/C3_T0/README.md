@@ -72,4 +72,35 @@ Risks to watch: min p and min rho in the rarefied centre; limiter counts per out
 conversion.json, timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
 
 ## Jobs
-(filled in as they run)
+- Deploy: sha256 of all 12 files identical local vs remote (PROVENANCE sha ce5d5e7).
+- Pre-flight job 23692569 (CPU, 32^3, node1604): all 27 checks pass (`all_pass` true). `build_case --check` IDENTICAL.
+  - Constants parsed from the case JSON: R coefficient 0.6 = R, T0 = 1e-4, T_s - T0 = 0.9999, T0 + (T_s - T0) = 1.0 exactly,
+    r0 = 0.08, 1/delta = 128. p0 = 6e-5, c0 = 0.01.
+  - IC: rho = 1 exactly; max T = 0.9999986984 = the sampled analytic value (diff 0); min T = 1e-4 exactly; p - R T = 0;
+    v = 0; T field vs numpy analytic 3.9e-16. E_thermal total 2.02547e-3 = E0 1.93547e-3 + background 9.0e-5.
+    E0 vs the sharp sphere 1.9300e-3: +0.28% (baseline +0.3%).
+  - First dt 3.39086e-4 = heat (c_p) limit, rel 1.6e-15 vs the formula. Acoustic 5.2083e-3 (x15.36), viscous 104.63,
+    heat (c_v) 2.0345e-4. Dt stored after step 1 matches the formula to 1.6e-15.
+  - 20 RK3 steps, finite (t = 9.730e-3). Mass rel -1.1e-16, energy (incl. background) rel -1.1e-15, momentum/mass0 < 1.1e-20.
+    Limiter counts 0 in all 60 stages and at t=0. min p over the stages = p0 = 6e-5. After 20 steps: max T 0.760,
+    min rho 0.860, max Mach 0.211 (baseline 0.760 / 0.860 / 0.209).
+  - E1 wrapper (limiters on, CUSTOM kappa): EULER step vs u + dt f(u) rel err 2.0e-14; dt fit vs dt 2.8e-16; counters
+    non-None; f eager vs jit 1.4e-15; jvp finite (norm 1.70e4).
+- 64^3 production job 23692830 (L40S, node3403). Status ok. 428 steps to t = 1.20374 (baseline 430).
+  All 25 outputs finite. t=0 conversion vs manager buffer 0.0. 0 failed consistency checks out of 286.
+  - 1 min 40 s total; simulate 64.6 s.
+  - First dt 8.477106e-5, heat (c_p) limit (sharp-spot formula 8.477105e-5, rel 1.2e-7). Acoustic 2.6042e-3, viscous 26.16.
+  - Heat (c_p) binds steps 1-380 (t <= 0.8044). Acoustic binds from step 381 (t = 0.812) to the end. Viscous never binds.
+    (Baseline: heat 1-383, acoustic from step 384, t = 0.821.)
+  - lambda_diff/lambda_ac (c_v): 61.4 (t=0), 8.45 (0.05), 3.59 (0.10), 1.96 (0.30), 2.95 (0.50), 1.91 (0.80), 1.37 (1.2).
+  - Extremes: min rho 0.0652 (t = 1.204, centre cell; baseline 0.0673). min p over the outputs 5.99999999976e-5 and over all
+    RK stages 5.99999999850e-5 (= p0 to 2.5e-10 rel; no cell below 0.9999 p0 at any output). Max rho 2.99 at t = 0.5
+    (r = 0.243), 3.07 at t = 1.0. Max p/p0 493 (t = 0.5), 224 (t = 1.0), 180 (t = 1.2). Max local Mach 1.25.
+  - Fronts: p-jump radius (p = 2 p0 = 1.2e-4) 0.284 (t = 0.5), 0.363 (t = 1.0), 0.382 (t = 1.2). Thermal front T = 100 T0 = 0.01:
+    0.254 (t = 0.5), 0.288 (t = 1.0), 0.294 (t = 1.2), present to the end. Front at the baseline level T = 0.1:
+    0.136 (t = 0.5), 0.093 (t = 0.80), absent from t = 0.85 on.
+  - Energy: kinetic peaks at 5.42e-4 (t = 0.55-0.60), 27.4% of E0 = 1.977e-3. Conservation (max over outputs): mass 3.1e-15,
+    energy incl. background 2.4e-14, momentum/mass0 < 1.3e-19.
+  - Limiter counts are zero at every step (all 3 RK stages).
+  - Wall time 20.1 ms per step (steps >= 10). t_f (E1 wrapper, t = 0.503) is 6.07 +- 0.31 ms.
+  - Diagnostics copied locally to `results_64/diagnostics/` (not committed).
