@@ -82,3 +82,23 @@ Rough estimates (orders of magnitude only):
 timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
 
 ## Jobs
+- Pre-flight job 23693175 (CPU, 32^3, node1622): `all_pass` true (the expected-fail E1 check is excluded). `build_case --check` IDENTICAL.
+  - Source: active_forcings parsed with only is_custom_forcing true. Their source buffer has rho/u/v/w slots exactly 0,
+    and the p slot vs numpy is 8.9e-16. P_discrete = 1.6458342e-2 (JAX-Fluids buffer = numpy = continuum of the literal, rel 2e-16).
+  - IC as the baseline. First dt 3.39086e-4 = heat (c_p), rel 1.4e-15 vs the formula.
+  - 20 steps (t = 8.882e-3), finite. Energy gain 1.46181e-4 vs P t = 1.46181e-4, residual -1.7e-14 relative to P t.
+    Mass rel -5.6e-16. Limiter counts 0. Max T 0.812, min rho 0.873, max Mach 0.185.
+  - E1 wrapper: EULER step vs u + dt f(u) gives rel err 0.158 (EXPECTED FAIL: no forcing in the wrapper; |S|/|f| = 0.161).
+    EULER step vs u + dt (f + S) gives rel err 4.4e-14. Eager vs jit 1.7e-15. jvp finite.
+- 64^3 production job 23693394 (L40S, node4107): status ok. 63405 steps to t = 1.200005 (baseline: 430). Simulate 1520 s.
+  25/25 outputs finite. 0 failed consistency checks.
+  - First dt 8.477106e-5, heat (c_p) bound (= baseline). Heat (c_p) binds at EVERY step. dt peaks at 3.15e-4 (t = 0.059),
+    falls to 2.0e-5 (t = 0.25), 2.4e-5 (t = 0.5), and 1.07e-5 at t = 1.2 (the minimum).
+  - lambda_diff/lambda_ac (c_v): 61.4 (t=0), 17.7 (0.05), 22.2 (0.1), 220 (0.2), 254 (0.5), 509 (1.0), 563 (1.2).
+    The alpha max sits in the centre cell (r = 0.0135) at every output except t = 0.1 and 0.3 (r = 0.034).
+  - Energy budget |E(t) - E(0) - P t|/(P t): at most 2.65e-12 over all outputs and all steps (largest at the last step).
+    Mass rel at most 1.95e-12. Momentum/mass0 < 5e-19.
+  - Interpolation limiter ACTIVE from step 61079 (t = 1.175): 2.61e6 counts over 2327 steps (at most 2160 per step).
+    The flux limiter count stays 0. At that time the p-jump radius on the axes is 0.486-0.492, against the box face at 0.5.
+  - Wall 20.9 ms/step (steps >= 10). t_f = 6.35 +- 0.32 ms (t = 0.5, without the source add).
+  - Diagnostics copied locally to `results_64/diagnostics/` (not committed).
