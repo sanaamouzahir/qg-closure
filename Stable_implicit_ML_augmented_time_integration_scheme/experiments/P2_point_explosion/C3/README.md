@@ -88,3 +88,22 @@ of the edge gives only +0.3%. The Sedov numbers in sec. 3 use the sharp E0.
   - E1 wrapper (limiters on, CUSTOM kappa): EULER step vs u + dt f(u) rel err 5.5e-14; least-squares dt equals the
     stepper's dt exactly. The wrapper's compute_rhs returns non-None counters for both limiters, so the limiters
     are in its graph. f eager vs jit 1.2e-15. jvp finite (norm 1.68e4).
+- 64^3 production job 23687584 (L40S, node3007, 5 min 02 s total; simulate 261 s). Status ok. 8268 steps to
+  t = 1.20006. All 25 outputs are finite. The t=0 conservative conversion matches the manager buffer exactly (0.0).
+  - First dt 8.477106e-5, heat (c_p) limit. It equals the sampled value; the spec's rounded value is 8.48e-5.
+  - Heat binds for steps 1-96 only (t <= 0.0131). From step 97 (t = 0.0133) to the end, viscous binds; that is
+    the only transition. The viscous dt follows min rho (nu = mu/rho): 2.3e-4 at the switch, 1.127e-4 at the
+    end. The heat (c_p) dt limit rises past the acoustic limit at step 4746 (t = 0.773).
+  - lambda_diff(c_v)/lambda_ac: 61.4 (t=0), 11.6 (0.05), 2.63 (0.5), 1.51 (1.2). The alpha max stays in the
+    centre cell (r = 0.0135) at every output.
+  - Centre: max T 1.0 -> 0.229 (t=0.5) -> 0.163 (t=1.2), always at the centre. min rho 1 -> 0.584 -> 0.434, at the
+    centre from t = 0.25 on. max alpha_cv 0.240 -> 0.0327 (t=0.05) -> 0.00585 (t=1.2). Per-step max T peaks at
+    1.0000145 after step 1, 1.5e-5 above the IC peak.
+  - Flow: max Mach 0.46 (t=0.05) -> 0.163 (t=1.2). max rho at t=0.5 is 1.19, so the rho=2 iso-surface is empty.
+    Pressure-jump radius (p >= 2 p0) is 0.267 (t=0.5) and 0.317 (t=1.2). Thermal front (T = 0.1) is 0.148 and 0.158.
+  - Energy: thermal minus background goes 1.975e-3 -> 1.965e-3; kinetic energy peaks at 1.72e-5 (t=0.2).
+    Conservation (max over outputs): mass 5.0e-13, energy (incl. background) 4.7e-13, momentum/mass0 < 3e-20.
+  - Limiter counts are zero at every step, summed over all 3 RK stages. min p over all stages is 5.99999999978e-4.
+  - Wall time 21.9 ms per step (steps >= 10). t_f (E1 wrapper, limiters in the graph, t = 0.5) is 6.14 +- 0.49 ms.
+  - Diagnostics: 0 failed consistency checks. Field dt vs JAX-Fluids dt_next <= 1.8e-15 at every output;
+    h5 T vs p/(rho R) 5.8e-16.
