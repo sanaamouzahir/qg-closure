@@ -43,4 +43,21 @@ Later times: kappa(T)/kappa_baseline = 1/T^2. At T = 0.1 that is 100x, and in th
 timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
 
 ## Jobs
-(filled in after the runs)
+- Pre-flight job 23692266 (CPU, 32^3, node3308): all 24 checks pass. `build_case --check` IDENTICAL.
+  - IC as the baseline: rho = 1 exactly; max T 0.9999986995 = the sampled value; min T 1e-3; p - 0.6 T = 0; v = 0.
+  - The CUSTOM kappa matches the numpy exponent-1 law exactly (max rel 0.0).
+  - First dt 3.3908464e-4 = heat (c_p), rel 1.6e-15 vs the exponent-1 formula. The exponent-3 value is 3.390855e-4.
+    Acoustic 5.2083e-3, viscous 104.6, heat (c_v) 2.0345e-4. The dt stored after step 1 matches the formula to 1.6e-15.
+  - 20 RK3 steps, finite (t = 8.64e-3). Mass rel 0, energy (incl. background) rel -7.7e-16, momentum/mass0 < 1.4e-20.
+    Limiter counts 0 in all 60 stages and at t=0. After 20 steps: max T 0.578, min rho 0.966, max Mach 0.119,
+    min p 5.9994e-4 (baseline: 0.760, 0.860, 0.209, 6.0e-4).
+  - E1 check (kept): rel err 2.4e-14, dt fit 3.7e-16, eager vs jit 1.2e-15, jvp finite.
+- 64^3 production job 23692561 (L40S, node4106, 2 min 33 s total; simulate 113 s). Status ok. 2511 steps to t = 1.20043
+  (baseline: 430). All 25 outputs finite. t=0 conversion 0.0. 0 failed consistency checks.
+  - First dt 8.477105e-5, heat (c_p). Heat (c_p) binds at EVERY step (1-2511). dt 8.48e-5 -> 3.39e-4 (t=0.05)
+    -> 4.9e-4 (t=0.2) -> 3.7e-4 (t=0.45) -> 8.06e-4 (t=1.2).
+  - lambda_diff/lambda_ac (c_v): 61.4 (t=0), 28.7 (0.05), 25.1 (0.10, min), 39.1 (0.30), 56.1 (0.50), 43.7 (0.80), 40.2 (1.2).
+  - Thermal front (T = 0.1) last present at step 471, t = 0.1425 (baseline: t = 0.860).
+  - Limiter counts 0. min p over all RK stages 5.9895e-4 (0.17% below p0), first below p0 at t = 2.3e-3.
+    At t = 0.5 the sub-p0 shells are at r = 0.33-0.36, just outside the p-jump radius 0.303. The baseline never went below p0.
+  - Wall 20.6 ms/step; t_f 6.35 +- 0.31 ms (t = 0.500).
