@@ -9,7 +9,10 @@ results.csv columns are exactly those of E1_SPEC.md section 6:
   peak_mem_GB, xla_mem_GB, ratio_to_f, status
 ratio_to_f uses the mean_ms of the f row of the SAME (numerics, term_set, grid).
 Rows are emitted in the canonical order below; a quantity a run never reached is still
-emitted, with status "missing" (spec section 8: no silently skipped entry).
+emitted (spec section 8: no silently skipped entry).  Its status is the run's own status
+string (e.g. "fatal:JaxRuntimeError", "OOM:state_build") propagated verbatim; "missing" is
+used ONLY when the run reports status "complete" and the row is still absent.
+An extra trailing column `directions` records which directions each row used.
 """
 import argparse, csv, glob, json, os, sys
 
@@ -19,7 +22,7 @@ ROW_ORDER = ["f", "d1", "d2", "d3", "d4", "N2", "N3", "N4", "ladder",
              "jet1", "jet2", "jet3", "jet4", "jet_ladder",
              "d1_rand", "d2_rand", "d3_rand", "d4_rand"]
 COLUMNS = ["numerics", "term_set", "grid", "precision", "quantity", "mean_ms", "std_ms",
-           "min_ms", "compile_s", "peak_mem_GB", "xla_mem_GB", "ratio_to_f", "status"]
+           "min_ms", "compile_s", "peak_mem_GB", "xla_mem_GB", "ratio_to_f", "status", "directions"]
 
 
 def fmt(x, nd=6):
@@ -62,11 +65,13 @@ def main():
         for q in ROW_ORDER:
             r = rows.get(q)
             if r is None:
+                run_st = R.get("status")
+                st = "missing" if run_st in (None, "complete") else run_st
                 csv_rows.append({"numerics": R["numerics"], "term_set": R["term_set"],
                                  "grid": R["grid"], "precision": R.get("precision", ""),
                                  "quantity": q, "mean_ms": "", "std_ms": "", "min_ms": "",
                                  "compile_s": "", "peak_mem_GB": "", "xla_mem_GB": "",
-                                 "ratio_to_f": "", "status": "missing"})
+                                 "ratio_to_f": "", "status": st, "directions": ""})
                 continue
             ratio = None
             if fmean not in (None, 0) and r.get("mean_ms") is not None:
@@ -77,7 +82,8 @@ def main():
                 "mean_ms": fmt(r.get("mean_ms")), "std_ms": fmt(r.get("std_ms")),
                 "min_ms": fmt(r.get("min_ms")), "compile_s": fmt(r.get("compile_s")),
                 "peak_mem_GB": fmt(r.get("peak_mem_GB")), "xla_mem_GB": fmt(r.get("xla_mem_GB")),
-                "ratio_to_f": fmt(ratio, 4), "status": r.get("status", "")})
+                "ratio_to_f": fmt(ratio, 4), "status": r.get("status", ""),
+                "directions": r.get("directions", "")})
         # spec section 7: state 2*t_f and 6*t_f per configuration
         if fmean is not None:
             everything[key]["t_f_ms"] = fmean

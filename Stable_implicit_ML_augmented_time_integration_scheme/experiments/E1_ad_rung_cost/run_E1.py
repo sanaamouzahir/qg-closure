@@ -19,9 +19,20 @@ Memory: two independent numbers per quantity.
                  compare across quantities.  It costs a second compilation of the same
                  function; it is done AFTER the timing so it cannot contaminate compile_s.
 
+OOM (spec section 4: "OOM is a result"; section 8: no planned entry silently skipped):
+  state build OOM   -> every planned row written with status OOM:state_build, checks not_run,
+                       exit 0.
+  direction OOM     -> the real directions u1=f(u), N1, N2, N3 (, N4 for check3) are built one
+                       at a time; the first failure (e.g. OOM:direction_N3) becomes the status
+                       of every row that needs that or a later direction; all other rows are
+                       still timed.  Each row records the directions it used ("directions").
+  per-quantity OOM  -> status OOM, device buffers of the failed call dropped (gc), continue.
+  Evidence: array 23614136 -- 16/18 tasks died at the unprotected direction/state build
+  (128^3 A/C: jit_N3 tried to allocate 16-30 GiB on a 48 GB L40S).
+
 Nothing in JAX-Fluids is modified; e1_wrapper/e1_ad/e1_checks are imported unchanged.
 """
-import argparse, json, os, platform, socket, subprocess, sys, time, traceback
+import argparse, gc, json, os, platform, socket, subprocess, sys, time, traceback
 from datetime import datetime, timezone
 
 import numpy as np
@@ -54,6 +65,38 @@ def classify(exc):
     if isinstance(exc, KeyError):
         return "jet_missing_rule:%s" % msg.strip("'\" ")
     return "error:%s:%s" % (name, msg.replace("\n", " ")[:300])
+
+
+ROW_ORDER = ["f", "d1", "d2", "d3", "d4", "N2", "N3", "N4", "ladder",
+             "jet1", "jet2", "jet3", "jet4", "jet_ladder",
+             "d1_rand", "d2_rand", "d3_rand", "d4_rand"]
+CHECK_NAMES = ["check0_euler_step", "check1_d1_vs_fd", "check2_d2_symmetry",
+               "check3_jet_vs_nested", "check4_finiteness", "check5_jet_convention_sin"]
+
+
+def is_oom(exc):
+    """GPU OOM as raised by XLA (jax.errors.JaxRuntimeError / XlaRuntimeError); job 23614136
+    logs: 'RESOURCE_EXHAUSTED: Out of memory while trying to allocate 23.63GiB ...'."""
+    return classify(exc) == "OOM"
+
+
+def oom_message(exc):
+    """First line of the exception message (carries the allocation size for an OOM)."""
+    return ("%s: %s" % (type(exc).__name__, str(exc).strip().split(chr(10))[0]))[:400]
+
+
+def free_memory():
+    """Drop unreachable device buffers (a failed executable's arguments/outputs held only by
+    dead frames) so a later, smaller quantity can still allocate."""
+    gc.collect()
+
+
+def placeholder_row(name, status, directions):
+    """A planned row that was not attempted (spec section 8: every planned entry appears)."""
+    return {"quantity": name, "status": status, "directions": directions,
+            "compile_s": None, "raw_ms": [], "mean_ms": None, "std_ms": None,
+            "min_ms": None, "peak_bytes_before": None, "peak_bytes_after": None,
+            "peak_mem_GB": None, "xla": None, "xla_mem_GB": None, "finite": None}
 
 
 def peak_bytes():
@@ -98,17 +141,25 @@ def time_quantity(name, fn, args, ntimed, keep=False):
            "peak_mem_GB": None, "xla": None, "xla_mem_GB": None, "finite": None}
     jitted = jax.jit(fn)
     out = None
+    failed = False
     try:
         t0 = time.perf_counter()
         out = jax.block_until_ready(jitted(*args))
         row["compile_s"] = time.perf_counter() - t0
     except Exception as e:
+        failed = True
         row["status"] = classify(e)
+        row["error"] = oom_message(e)
         row["traceback"] = traceback.format_exc()[-1500:]
         row["peak_bytes_after"] = peak_bytes()
         if row["peak_bytes_after"] is not None:
             row["peak_mem_GB"] = row["peak_bytes_after"] / GB
-        print("   %-12s %s" % (name, row["status"]), flush=True)
+        print("   %-12s %s  %s" % (name, row["status"], row["error"]), flush=True)
+    if failed:
+        # outside the except block: the exception and its traceback frames are released
+        # first, then the failed executable, then gc drops their device buffers
+        jitted = out = None
+        free_memory()
         return row, None
     try:
         for _ in range(ntimed):
@@ -118,7 +169,10 @@ def time_quantity(name, fn, args, ntimed, keep=False):
             del o
     except Exception as e:
         row["status"] = classify(e)
+        row["error"] = oom_message(e)
         row["traceback"] = traceback.format_exc()[-1500:]
+    if row["status"] != "ok":
+        free_memory()   # after the except block, so the traceback frames are already gone
     if row["raw_ms"]:
         a = np.asarray(row["raw_ms"], dtype=np.float64)
         row["mean_ms"] = float(a.mean())
@@ -239,9 +293,27 @@ def main():
         R0["case_setup"], R0["numerical_setup"] = case, num
 
         # ---- (b) state ---------------------------------------------------------------
+        # Spec section 4: OOM is a result.  An OOM here (512^3: Residual construction or the
+        # 10-step advance) leaves nothing to measure, so every planned row is written with
+        # status OOM:state_build and the checks as not_run, and the task exits 0.
         t0 = time.perf_counter()
-        R = Residual(case, num)
-        u = R.advance(a.nsteps)
+        try:
+            R = Residual(case, num)
+            u = R.advance(a.nsteps)
+        except Exception as e:
+            if not is_oom(e):
+                raise
+            R0["build_advance_s"] = time.perf_counter() - t0
+            R0["state_build_error"] = oom_message(e)
+            R0["state_build_traceback"] = traceback.format_exc()[-1500:]
+            print("== state build OOM:", R0["state_build_error"], flush=True)
+            R0["rows"] = [placeholder_row(q, "OOM:state_build", "-") for q in ROW_ORDER]
+            R0["checks"] = {c: {"status": "not_run:state_build_OOM"} for c in CHECK_NAMES}
+            R0["status"] = "OOM:state_build"
+            dump()
+            print("== wrote", os.path.join(outdir, "results_%s.json" % tag),
+                  "status", R0["status"], flush=True)
+            return 0
         R0["build_advance_s"] = time.perf_counter() - t0
         R0["t"], R0["dt"], R0["shape"] = R.t, R.dt, list(u.shape)
         R0["u_dtype"] = str(u.dtype)
@@ -253,111 +325,178 @@ def main():
 
         ad = make_ad(R.f)
 
-        # ---- (c) real directions (computed once, jitted) -----------------------------
+        # ---- (c) real directions, built incrementally and protected -------------------
+        # u1 = f(u), u2 = N1, u3 = N2, u4 = N3 (spec section 1).  N4 is needed only as the
+        # nested reference of check3 order 4.  A direction that fails (OOM) makes every later
+        # one unavailable with the SAME root-cause status; every row that needs a missing
+        # direction is recorded with that status, everything else is still timed.
+        D = {}          # name -> array, only for directions that exist
+        D_status = {}   # name -> "ok" | root-cause status of the missing direction
+        D_label = {"u1": "f", "u2": "direction_N1", "u3": "direction_N2",
+                   "u4": "direction_N3", "n4": "direction_N4"}
+        build = [("u1", lambda: jax.jit(R.f)(u)),
+                 ("u2", lambda: jax.jit(ad["d1"])(u, D["u1"])),
+                 ("u3", lambda: jax.jit(ad["N2"])(u, D["u1"], D["u2"])),
+                 ("u4", lambda: jax.jit(ad["N3"])(u, D["u1"], D["u2"], D["u3"])),
+                 ("n4", lambda: jax.jit(ad["N4"])(u, D["u1"], D["u2"], D["u3"], D["u4"]))]
+        R0["direction_build"] = {}
+        root = None
         t0 = time.perf_counter()
-        u1 = jax.block_until_ready(jax.jit(R.f)(u))
-        n1 = jax.block_until_ready(jax.jit(ad["d1"])(u, u1))
-        u2 = n1
-        n2 = jax.block_until_ready(jax.jit(ad["N2"])(u, u1, u2))
-        u3 = n2
-        n3 = jax.block_until_ready(jax.jit(ad["N3"])(u, u1, u2, u3))
-        u4 = n3
-        n4 = jax.block_until_ready(jax.jit(ad["N4"])(u, u1, u2, u3, u4))
+        for dn, thunk in build:
+            if root is not None:
+                D_status[dn] = root
+                continue
+            t1 = time.perf_counter()
+            try:
+                D[dn] = jax.block_until_ready(thunk())
+                D_status[dn] = "ok"
+                R0["direction_build"][dn] = {"status": "ok", "s": time.perf_counter() - t1}
+            except Exception as e:
+                st = classify(e)
+                root = ("OOM:%s" % D_label[dn]) if st == "OOM" else \
+                       ("not_run:%s_failed:%s" % (D_label[dn], st))
+                D_status[dn] = root
+                R0["direction_build"][dn] = {"status": root, "s": time.perf_counter() - t1,
+                                             "error": oom_message(e),
+                                             "traceback": traceback.format_exc()[-1500:]}
+                print("== direction %s (%s) FAILED: %s -- %s"
+                      % (dn, D_label[dn], root, oom_message(e)), flush=True)
+            free_memory()
         R0["real_directions_s"] = time.perf_counter() - t0
-        nested = (n1, n2, n3, n4)
-        names = ("u1", "N1", "N2", "N3", "N4")
-        vals = (u1, n1, n2, n3, n4)
+        R0["direction_status"] = dict(D_status)
+        # names in the rung convention: u1 = f(u), N1 = u2, N2 = u3, N3 = u4, N4 = n4
+        rung = {"u1": "u1", "u2": "N1", "u3": "N2", "u4": "N3", "n4": "N4"}
         R0["norms"] = {"u": float(jnp.linalg.norm(u))}
-        R0["norms"].update({k: float(jnp.linalg.norm(v)) for k, v in zip(names, vals)})
-        R0["real_directions_finite"] = {k: finite(v) for k, v in zip(names, vals)}
+        R0["norms"].update({rung[k]: float(jnp.linalg.norm(v)) for k, v in D.items()})
+        R0["real_directions_finite"] = {rung[k]: finite(v) for k, v in D.items()}
         print("== norms", R0["norms"], flush=True)
+        print("== direction status", D_status, flush=True)
         dump()
+
+        def need(*names):
+            """None if all directions exist, else the root-cause status of the first missing."""
+            for n in names:
+                if n not in D:
+                    return D_status[n]
+            return None
+
+        def run_row(name, fn, argnames, directions, keep=False, gate=None):
+            """Time one row whose arguments are u plus the named directions, or record the
+            missing-direction status.  argnames: tuple of D keys (after u); gate: directions
+            that must exist without being passed (defaults to argnames)."""
+            req = tuple(argnames) + tuple(gate or ())
+            miss = need(*req)
+            if miss is not None:
+                row = placeholder_row(name, miss, directions)
+                print("   %-12s %s (not attempted: needs %s)"
+                      % (name, miss, ",".join(req)), flush=True)
+                R0["rows"].append(row)
+                dump()
+                return None
+            row, out = time_quantity(name, fn, (u,) + tuple(D[n] for n in argnames),
+                                     a.ntimed, keep=keep)
+            row["directions"] = directions
+            R0["rows"].append(row)
+            dump()
+            return out
 
         # ---- (d) timings, real directions --------------------------------------------
         d1, d2, d3, d4 = ad["d1"], ad["d2"], ad["d3"], ad["d4"]
         jet_k = ad["jet_k"]
-        plan = [
-            ("f", R.f, (u,)),
-            ("d1", d1, (u, u1)),
-            ("d2", d2, (u, u1, u2)),
-            ("d3", d3, (u, u1, u1, u1)),
-            ("d4", d4, (u, u1, u1, u1, u1)),
-            ("N2", ad["N2"], (u, u1, u2)),
-            ("N3", ad["N3"], (u, u1, u2, u3)),
-            ("N4", ad["N4"], (u, u1, u2, u3, u4)),
-            ("ladder", ad["ladder"], (u,)),
-        ]
-        for name, fn, args in plan:
-            row, _ = time_quantity(name, fn, args, a.ntimed)
-            R0["rows"].append(row)
-            dump()
+        run_row("f", R.f, (), "-")
+        run_row("d1", d1, ("u1",), "v=u1")
+        # d2's cost does not depend on direction values (spec section 4, checked by d2_rand);
+        # when N1 is missing, fall back to (u1,u1) and say so.
+        if "u2" in D:
+            run_row("d2", d2, ("u1", "u2"), "v=u1,w=N1")
+        else:
+            run_row("d2", d2, ("u1", "u1"), "v=u1,w=u1 (N1 unavailable: %s)" % D_status["u2"])
+        run_row("d3", d3, ("u1", "u1", "u1"), "u1,u1,u1")
+        run_row("d4", d4, ("u1", "u1", "u1", "u1"), "u1,u1,u1,u1")
+        run_row("N2", ad["N2"], ("u1", "u2"), "u1,u2=N1")
+        run_row("N3", ad["N3"], ("u1", "u2", "u3"), "u1,u2=N1,u3=N2")
+        run_row("N4", ad["N4"], ("u1", "u2", "u3", "u4"), "u1,u2=N1,u3=N2,u4=N3")
+        # ladder builds its own directions from u, but it contains the full N3 computation;
+        # when the standalone N3 direction OOMed it is recorded with that root cause.
+        run_row("ladder", ad["ladder"], (), "internal recursion from u (gated on N3 direction)",
+                gate=("u4",))
 
-        series = (u1, n1, n2, n3)
         jet_out = {}
+        series_names = ("u1", "u2", "u3", "u4")
+        series_lab = ("u1", "N1", "N2", "N3")
         for k in range(1, 5):
-            row, out = time_quantity("jet%d" % k, lambda uu, *s: jet_k(uu, s),
-                                     (u,) + series[:k], a.ntimed, keep=True)
-            R0["rows"].append(row)
-            jet_out[k] = out
-            dump()
+            jet_out[k] = run_row("jet%d" % k, lambda uu, *s: jet_k(uu, s), series_names[:k],
+                                 "series=(%s)" % ",".join(series_lab[:k]), keep=True)
+        run_row("jet_ladder", ad["jet_ladder"], (),
+                "internal recursion from u (gated on N3 direction)", gate=("u4",))
 
-        row, _ = time_quantity("jet_ladder", ad["jet_ladder"], (u,), a.ntimed)
-        R0["rows"].append(row)
-        dump()
-
-        # ---- (e) random directions -----------------------------------------------------
+        # ---- (e) random directions (need no recursion) --------------------------------
         keys = jax.random.split(jax.random.PRNGKey(0), 4)
-        rv = []
-        for kk in keys:
+        for i, kk in enumerate(keys):
             v = jax.random.normal(kk, u.shape, dtype=u.dtype)
-            rv.append(jax.block_until_ready(v / jnp.linalg.norm(v)))
-        R0["random_direction_norms"] = [float(jnp.linalg.norm(v)) for v in rv]
-        rand_plan = [(d1, (u, rv[0])),
-                     (d2, (u, rv[0], rv[1])),
-                     (d3, (u, rv[0], rv[1], rv[2])),
-                     (d4, (u, rv[0], rv[1], rv[2], rv[3]))]
-        for k, (fn, args) in enumerate(rand_plan, start=1):
-            row, _ = time_quantity("d%d_rand" % k, fn, args, a.ntimed)
-            R0["rows"].append(row)
-            dump()
+            D["r%d" % i] = jax.block_until_ready(v / jnp.linalg.norm(v))
+            D_status["r%d" % i] = "ok"
+        R0["random_direction_norms"] = [float(jnp.linalg.norm(D["r%d" % i])) for i in range(4)]
+        for k, fn in enumerate((d1, d2, d3, d4), start=1):
+            rn = tuple("r%d" % i for i in range(k))
+            run_row("d%d_rand" % k, fn, rn, "random unit-norm " + ",".join(rn))
 
         # ---- (f) checks -----------------------------------------------------------------
         C = R0["checks"]
-        try:
-            C["check1_d1_vs_fd"] = check_d1_vs_fd(jax.jit(R.f), jax.jit(d1), u, u1)
-        except Exception as e:
-            C["check1_d1_vs_fd"] = {"status": classify(e),
-                                    "traceback": traceback.format_exc()[-1500:]}
+        if "u1" in D:
+            try:
+                C["check1_d1_vs_fd"] = check_d1_vs_fd(jax.jit(R.f), jax.jit(d1), u, D["u1"])
+            except Exception as e:
+                C["check1_d1_vs_fd"] = {"status": classify(e),
+                                        "traceback": traceback.format_exc()[-1500:]}
+            free_memory()
+        else:
+            C["check1_d1_vs_fd"] = {"status": "not_run:" + D_status["u1"]}
         print("   check1", C["check1_d1_vs_fd"], flush=True)
         dump()
-        try:
-            C["check2_d2_symmetry"] = check_d2_symmetry(jax.jit(d2), u, u1, n1)
-        except Exception as e:
-            C["check2_d2_symmetry"] = {"status": classify(e),
-                                       "traceback": traceback.format_exc()[-1500:]}
+        if "u1" in D and "u2" in D:
+            try:
+                C["check2_d2_symmetry"] = check_d2_symmetry(jax.jit(d2), u, D["u1"], D["u2"])
+            except Exception as e:
+                C["check2_d2_symmetry"] = {"status": classify(e),
+                                           "traceback": traceback.format_exc()[-1500:]}
+            free_memory()
+        else:
+            C["check2_d2_symmetry"] = {"status": "not_run:" + (need("u1", "u2") or "?")}
         print("   check2", C["check2_d2_symmetry"], flush=True)
         dump()
 
         C["check3_jet_vs_nested"] = {}
+        nested_names = ("u2", "u3", "u4", "n4")   # N1..N4
         for k in range(1, 5):
             if jet_out.get(k) is None:
                 st = [r["status"] for r in R0["rows"] if r["quantity"] == "jet%d" % k]
-                C["check3_jet_vs_nested"][k] = {"status": st[0] if st else "missing"}
+                C["check3_jet_vs_nested"][k] = {"status": "not_run:jet%d_%s"
+                                                % (k, st[0] if st else "absent")}
+            elif need(*nested_names[:k]) is not None:
+                C["check3_jet_vs_nested"][k] = {
+                    "status": "not_run:nested_reference_" + need(*nested_names[:k])}
             else:
                 try:
                     C["check3_jet_vs_nested"][k] = {
                         "status": "ok",
-                        "per_order": check_jet_vs_nested(jet_out[k], nested[:k])}
+                        "per_order": check_jet_vs_nested(
+                            jet_out[k], tuple(D[n] for n in nested_names[:k]))}
                 except Exception as e:
                     C["check3_jet_vs_nested"][k] = {"status": classify(e)}
             print("   check3 k=%d" % k, C["check3_jet_vs_nested"][k], flush=True)
+        jet_out.clear()
+        free_memory()
         dump()
 
         C["check4_finiteness"] = {r["quantity"]: r["finite"] for r in R0["rows"]}
         C["check4_finiteness"].update({"real_%s" % k: v for k, v
                                        in R0["real_directions_finite"].items()})
+        # rows never run carry finite=None; list them apart from genuine nonfinite outputs
         C["check4_nonfinite_list"] = sorted(k for k, v in C["check4_finiteness"].items()
-                                            if v is not True)
+                                            if v is False)
+        C["check4_not_run_list"] = sorted(k for k, v in C["check4_finiteness"].items()
+                                          if v is None)
 
         # spec section 5.5: jet convention on sin + the scatter-mul rule self-test
         try:
@@ -386,22 +525,25 @@ def main():
         dump()
 
         # check 0: wrapper f vs one EULER step of the SimulationManager on the same state
-        try:
-            RE = Residual(case, make_numerical_setup(base_num, a.term_set,
-                                                     integrator="EULER"))
-            RE.set_state_from(R)
-            u_new = RE.advance(1)
-            diff = np.asarray(u_new - u, dtype=np.float64).ravel()
-            fv = np.asarray(u1, dtype=np.float64).ravel()
-            dt_fit = float(diff @ fv / (fv @ fv))
-            C["check0_euler_step"] = {"dt_after_step": RE.dt, "dt_fit": dt_fit,
-                                      "rel_err_with_dt_after": rel_l2(diff / RE.dt, fv),
-                                      "rel_err_with_dt_fit": rel_l2(diff / dt_fit, fv)}
-            C["check0_euler_step"].update({"cell_" + k: v for k, v
-                                           in cellwise(diff / dt_fit, fv, 1e-8).items()})
-        except Exception as e:
-            C["check0_euler_step"] = {"status": classify(e),
-                                      "traceback": traceback.format_exc()[-1500:]}
+        if "u1" in D:
+            try:
+                RE = Residual(case, make_numerical_setup(base_num, a.term_set,
+                                                         integrator="EULER"))
+                RE.set_state_from(R)
+                u_new = RE.advance(1)
+                diff = np.asarray(u_new - u, dtype=np.float64).ravel()
+                fv = np.asarray(D["u1"], dtype=np.float64).ravel()
+                dt_fit = float(diff @ fv / (fv @ fv))
+                C["check0_euler_step"] = {"dt_after_step": RE.dt, "dt_fit": dt_fit,
+                                          "rel_err_with_dt_after": rel_l2(diff / RE.dt, fv),
+                                          "rel_err_with_dt_fit": rel_l2(diff / dt_fit, fv)}
+                C["check0_euler_step"].update({"cell_" + k: v for k, v
+                                               in cellwise(diff / dt_fit, fv, 1e-8).items()})
+            except Exception as e:
+                C["check0_euler_step"] = {"status": classify(e),
+                                          "traceback": traceback.format_exc()[-1500:]}
+        else:
+            C["check0_euler_step"] = {"status": "not_run:" + D_status["u1"]}
         print("   check0", C["check0_euler_step"], flush=True)
 
         R0["status"] = "complete"

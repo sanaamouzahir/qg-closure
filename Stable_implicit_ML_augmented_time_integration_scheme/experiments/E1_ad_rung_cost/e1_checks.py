@@ -8,15 +8,37 @@ def rel_l2(a, b):
     return float(np.linalg.norm(a - b) / max(np.linalg.norm(b), 1e-300))
 
 
+CELLWISE_METRIC_VERSION = 2   # L009: bumped when the per-cell metric definition changes
+
+
 def cellwise(a, b, thresh=1e-8):
-    """Per-cell discrepancy |a-b| / (|b| + eps*max|b|): max, and the fraction of cells above thresh.
-    Distinguishes a spread rounding/cancellation error (many cells, small) from a branch
+    """Per-cell discrepancy of a against the reference b, reported two ways.
+
+    max_abs_over_maxref = max|a-b| / max|b|   (PRIMARY per-cell number: normalized absolute)
+    max_rel_floored     = max |a-b| / (|b| + 1e-6 max|b|);  n_above / frac_above_<thresh>
+                          count cells whose floored relative discrepancy exceeds thresh.
+
+    Why (metric version 2): version 1 used |a-b| / (|b| + 1e-12 max|b|).  With that floor a
+    cell where b crosses zero has a denominator ~1e-12 max|b|, so round-off-level |a-b| reads
+    as O(1) relative error.  Observed: 0.37% of cells flagged in the smooth viscous-only term
+    set (B) at 128^3, run 23614136 tasks 2 and 5.  Set B has is_convective_flux=false
+    (results/weno_B_128/numerical_setup.json), so the WENO/Riemann branches are not in its
+    residual and branch disagreement is not the expected cause; zero-crossings of b are
+    the hypothesis this version tests (not verified cell-by-cell in 23614136: compare
+    max_abs_over_maxref against max_rel_floored on the rerun).  The normalized absolute number has no
+    such pole; the 1e-6 floor keeps the relative view but caps the zero-crossing blow-up at
+    1e6 x (|a-b| / max|b|).  Still separates spread round-off (many cells, small) from branch
     disagreement at nonsmooth points (few cells, O(1))."""
     a, b = np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64)
-    scale = np.abs(b) + 1e-12 * np.abs(b).max()
-    d = np.abs(a - b) / scale
-    return {"max_cellwise": float(d.max()), "frac_above_%g" % thresh: float((d > thresh).mean()),
-            "n_above": int((d > thresh).sum()), "n_cells": int(d.size)}
+    absd = np.abs(a - b)
+    bmax = float(np.abs(b).max())
+    rel = absd / (np.abs(b) + 1e-6 * bmax + 1e-300)
+    return {"cellwise_metric_version": CELLWISE_METRIC_VERSION,
+            "max_abs_over_maxref": float(absd.max() / max(bmax, 1e-300)),
+            "max_rel_floored": float(rel.max()),
+            "rel_floor": "1e-6*max|b|",
+            "frac_above_%g" % thresh: float((rel > thresh).mean()),
+            "n_above": int((rel > thresh).sum()), "n_cells": int(rel.size)}
 
 
 def check_d1_vs_fd(f, d1, u, v):
