@@ -1,0 +1,11 @@
+# Everything in this tree is deployed byte-for-byte to ORCD (deploy.sh heredocs the
+# working-copy bytes and sha256s both sides).  With core.autocrlf=true a checkout
+# would hand out CRLF: `#!/bin/bash\r` in the .slurm job scripts, and a trailing \r
+# on the grid field of configs.txt (`read -r NUM TS GRID`).  It would also make the
+# local sha256 differ from the remote one on every file, defeating the L017
+# provenance check.  Pin LF.
+*.slurm text eol=lf
+*.py    text eol=lf
+*.txt   text eol=lf
+*.md    text eol=lf
+*.json  text eol=lf
