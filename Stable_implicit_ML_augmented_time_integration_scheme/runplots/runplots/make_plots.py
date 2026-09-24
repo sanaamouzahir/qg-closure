@@ -51,18 +51,20 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
         FIG.slices_sequence(run, name, os.path.join(out, f"slices_{name}_sequence"), idx, limits[name])
 
     # radial profiles (single centred spot); Sedov curve for rho only if the run provides E0 and kappa0 == 0
-    exact = None; exact_label = None
+    exact = None; exact_label = None; rs = None
     if sedov and run.params.get("kappa0", 0) == 0 and sedov_radius(run.params) is not None:
-        exact_label = r"$r_s=\xi_0(E_0t^{2}/\rho_0)^{1/5}$"
+        exact_label = r"$r_s=\xi_0(E_0t^{2}/\rho_0)^{1/5}$"; rs = sedov_radius(run.params)
     for name in ("rho", "p", "T", "vr"):
-        FIG.profiles_figure(run, name, os.path.join(out, f"profiles_{name}"), idx, exact=exact, exact_label=exact_label)
+        FIG.profiles_figure(run, name, os.path.join(out, f"profiles_{name}"), idx, exact=exact, exact_label=exact_label,
+                            vline=rs if name == "rho" else None)
 
     # histories
     if run.history is not None:
         for key, logy in HISTORY_KEYS:
             if key in run.history:
                 ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
-                FIG.history_figure([run], key, os.path.join(out, f"history_{key}"), logy=logy, reference=ref)
+                FIG.history_figure([run], key, os.path.join(out, f"history_{key}"), logy=logy, reference=ref,
+                                   exact=(rs, exact_label) if (key == "r_shock" and rs is not None) else None)
         if "dt" in run.history:
             FIG.dt_limits_figure(run, os.path.join(out, "history_dt_limits"))
 

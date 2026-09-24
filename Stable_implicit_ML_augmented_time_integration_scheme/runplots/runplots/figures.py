@@ -61,7 +61,7 @@ def slices_sequence(run, name, out_stem, indices, limits):
     C.save(fig, out_stem, data=dict(times=[float(run.times[i]) for i in indices], field=name))
 
 
-def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, overlay=None):
+def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, overlay=None, vline=None):
     """radial profiles at several times; `exact(r, t)` optional callable; `overlay` = another Run drawn in its own colour"""
     fig, ax = plt.subplots(figsize=(4.8, 3.0))
     alphas = np.linspace(0.35, 1.0, len(indices))
@@ -78,6 +78,9 @@ def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, 
                     label=rf"${C.kappa_line(overlay.params)},\ t={overlay.times[j]:.2f}$")
         if exact is not None:
             ax.plot(r, exact(r, t), alpha=a, label=exact_label if i == indices[-1] else None, **C.EXACT_KW)
+        if vline is not None and t > 0:                          # e.g. Sedov r_s(t) marker
+            rv = float(vline(t)); ax.axvline(rv, alpha=a, label=exact_label if i == indices[-1] else None, **C.EXACT_KW)
+            data["curves"][-1]["r_exact"] = rv
     ax.set_xlabel(r"$r$"); ax.set_ylabel(C.FIELDS[name]["label"]); ax.set_xlim(0, None)
     if C.FIELDS[name]["log"]: ax.set_yscale("log")
     C.header(ax, run.params)
@@ -85,7 +88,7 @@ def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, 
     C.save(fig, out_stem, data=data)
 
 
-def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=None, ylabel=None):
+def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=None, ylabel=None, exact=None):
     """one diagnostic against t for one or several runs (lanes by colour, grids by line style)"""
     fig, ax = plt.subplots(figsize=(4.8, 3.0))
     data = dict(key=key, curves=[])
@@ -101,6 +104,9 @@ def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=N
                 ax.plot(H["t"], H[k2], color=C.lane_color(run.lane), ls=ls, lw=0.8, label=HIST_LABELS.get(k2, k2))
     if reference is not None:
         ax.axhline(reference[0], label=reference[1], **C.REF_KW)
+    if exact is not None:                                        # (callable t -> value, label), e.g. Sedov r_s(t)
+        te = np.asarray(runs[0].history["t"], dtype=float); ve = exact[0](te)
+        ax.plot(te, ve, label=exact[1], **C.EXACT_KW); data["exact"] = dict(t=te, values=ve)
     if logy: ax.set_yscale("log")
     ax.set_xlabel(r"$t$"); ax.set_ylabel(ylabel or HIST_LABELS.get(key, key)); ax.set_xlim(0, None)
     common = {k: v for k, v in runs[0].params.items()}
