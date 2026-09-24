@@ -36,4 +36,19 @@ lambda ratios at t = 0 are mu-independent (C03 values: 64^3 6.144 (c_v) / 3.686 
 diagnostics/); `logs/`.
 
 ## Jobs and results
-(filled in as jobs complete)
+- Deploy: commit f3601ed (PROVENANCE e1cdd2d), sha256 12/12 identical both sides; remote `build_case --check` IDENTICAL.
+- Pre-flight job 23688768 (CPU, node3114, 23 s): 16/16 checks pass; numbers reproduced in numpy.
+  IC identical to C03 (rho == 1, max T 0.9999986995, p - 0.6 T = 0, v = 0). First dt 3.39086e-3 = heat (c_p),
+  rel 1.5e-14 vs formula; acoustic 5.2083e-3, viscous 104.63, heat c_v 2.0345e-3. Limiters 0.
+  20 steps (t = 0.0970): finite; mass rel -1.1e-16, energy rel -9.2e-16, momentum <= 6.9e-20.
+  At t = 0.097: min rho 0.308 (C03 0.447), max T 0.390 (0.488), max Mach 0.915 (0.81); ACOUSTIC binds (C03: viscous).
+- 64^3 GPU job 23688914 (L40S, node3511): simulate() 65.3 s, 262 steps to t = 1.20633 (C03: 3422), status ok.
+  First dt 8.47711e-4 (heat c_p), bit-identical to C03. Heat binds at t = 0 and 0.050; acoustic from t = 0.102 to the end
+  (heat c_p margin closest 1.17 at t = 0.352). dt 8.48e-4 .. 7.54e-3. Viscous limit = 26.16 x min rho, lowest 0.848.
+  min rho: output min 0.0324 (t = 0.254, r = 0.0135); stage min 0.0273 at step 109, t = 0.2796; then re-compression:
+  min rho 0.110 by t = 0.320, max T 0.204 (t = 0.303) -> 0.339 (t = 0.352). Limiters 0 at every stage of every step.
+  max rho 2.976 (t = 0.402; C03 1.408). Max Mach 1.217 (t = 0.303; C03 0.922). Kinetic share 18-19% after t = 0.15
+  (C03 7-8%). Shock radius from p at t = 1.206: 0.362 (C03 0.304 at 1.200). lambda_diff/lambda_ac (c_v): 6.14 (t=0),
+  2.58 (0.05), 1.04 (0.10), 0.86 (0.25), 1.67 (0.352), 0.80 (0.50), 0.61 (1.2).
+  Wall 20.2 ms/step (steps >= 10); t_f (t = 0.5013) 6.34 +- 0.26 ms. t=0 conversion check 0.0.
+  Mass drift <= 2.9e-15, energy <= 1.1e-14. The sec.-8 diagnostics ran in the same job (exit 0): results_64/diagnostics/.
