@@ -63,9 +63,10 @@ at 64^3, so the "sampled-peak correction" is below 1e-7.
 | lambda_diff (c_v) = 12 alpha_max/dx^2 | - | 2.95e3 | 1.18e4 | 4.72e4 |
 | lambda_ac = 3 c_max/dx | - | 96 | 192 | 384 |
 
-Energy at t=0: the thermal total is 2.875e-3 at 64^3 (2.834e-3 at 32^3). Minus the 9.0e-4 background, that
-leaves E0 = 1.975e-3. The spec's sharp-sphere E0 is 1.928e-3; the tanh edge adds pi^2 delta^2/(4 r0^2) = +2.4%.
-The Sedov numbers in sec. 3 use the sharp E0.
+Energy at t=0 (cell sums): the thermal total is 2.875e-3 at 64^3 and 2.834e-3 at 32^3. Minus the 9.0e-4
+background, E0 = 1.975e-3 (64^3) and 1.934e-3 (32^3). The spec's sharp-sphere E0 is 1.928e-3. The continuous tanh
+edge adds pi^2 delta^2/(4 r0^2) = +2.4%; 64^3 reproduces that (+2.4%). At 32^3, dx = 4 delta, so cell sampling
+of the edge gives only +0.3%. The Sedov numbers in sec. 3 use the sharp E0.
 
 ## Remote outputs (~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/P2_point_explosion/C3/)
 - `results_32_preflight/preflight.json`
@@ -76,4 +77,14 @@ The Sedov numbers in sec. 3 use the sharp E0.
 - `logs/*.log` (Slurm)
 
 ## Jobs
-(filled in as they run)
+- Pre-flight job 23686224 (CPU, 32^3): all 23 checks pass (`preflight.json` `all_pass` true).
+  - IC: rho = 1 exactly; max T = 0.9999986995 = the sampled analytic value (diff 0); min T = 1e-3 exactly;
+    p - 0.6 T = 0; v = 0; T field vs numpy analytic 3.9e-16.
+  - First dt 3.39086e-4 = heat (c_p) limit, rel 1.4e-15 vs the formula. Acoustic 5.2083e-3 (x15.4), viscous
+    1.0380e-3 (x3.06), heat (c_v) 2.0345e-4. The dt stored after step 1 matches the formula to 1.6e-15.
+  - 20 RK3 steps, finite (t = 9.72e-3). Mass rel -4.4e-16, energy (incl. background) rel -9.2e-16, momentum
+    / mass0 < 1e-20. Limiter counts 0 in all 60 stages and at t=0. After 20 steps: max T 0.760, min rho 0.880,
+    max Mach 0.40, dt 7.65e-4 (the peak has cooled).
+  - E1 wrapper (limiters on, CUSTOM kappa): EULER step vs u + dt f(u) rel err 5.5e-14; least-squares dt equals the
+    stepper's dt exactly. The wrapper's compute_rhs returns non-None counters for both limiters, so the limiters
+    are in its graph. f eager vs jit 1.2e-15. jvp finite (norm 1.68e4).
