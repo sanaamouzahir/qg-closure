@@ -60,5 +60,23 @@ Spec: `../P2_SPEC.md`. Lanes differ only in kappa0 and mu. Numerics are identica
 - `results_64/diagnostics/`: diagnostics.csv, summary.json, PNGs
 - `logs/`: Slurm logs
 
-## Jobs
-(filled in as they run)
+## Jobs and results (2026-09-24)
+- Pre-flight 23686409 (CPU, node3303, 32^3): all 19 checks pass.
+  - First dt 5.208337e-3 = formula (rel 0), acoustic-bound.
+  - Limiter counts 0 at step 1 and over 20 steps.
+  - 20 steps: mass rel -2.2e-16, energy rel -7.7e-16 (incl. background), momentum 1e-19.
+  - Blast energy at t=0: 1.9337e-3.
+- 64^3 run 23686597 (L40S, node3203): 283 steps to t = 1.2031, simulate 65 s.
+  - Wall 20.7 ms/step (steps >= 10). t_f (t = 0.5007) = 6.23 ± 0.27 ms.
+  - First dt 2.604167e-3 (formula rel 1.7e-16).
+  - dt min 2.446e-3, max 5.538e-3. Acoustic binds at every output.
+  - The t = 0 conversion matches the manager buffer exactly (0.0).
+- Diagnostics 23687578 (CPU): 25/25 outputs.
+  - Interpolation limiter: 48 activations, 24 each in steps 82 and 83 (t = 0.254-0.262). Flux limiter: 0.
+  - Conservation maxima: mass 3.6e-15, energy 1.2e-14, momentum 1.5e-19.
+  - Sedov reference: `sedov_ref.py` own Kamm-Timmes-type closed form. It is validated at gamma 5/3 (alpha 0.49359,
+    xi0 1.15167) and gamma 1.4, and checked against ExactPack@9bacc47 locally (p 8e-6, u 2.5e-4; rho agrees only for
+    r >= 0.2 r_s, ExactPack's documented small-r density weakness). ExactPack is not installed on ORCD.
+  - Shock-radius definition: the spec says max |d rho/dr|. `diagnostics.py` uses max(-d rho/dr) with parabolic
+    refinement, because |d rho/dr| can lock onto the steep inner flank behind the shock. The |d rho/dr| value is
+    also written (`shock_r_absgrad_*`).
