@@ -16,6 +16,34 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-24 [e1-land] runplots: --sedov flag drew nothing
+Symptom:  the Sedov overlay requested by --sedov never appeared.
+Cause:    the reference array `exact` was never assigned in make_plots.py,
+          so the overlay branch always saw None and silently skipped.
+Action:   r_s(t) curve added to history_r_shock and r_s markers to the rho
+          profiles; spec check "overlay present only on kappa0=0 runs" now
+          passes on S and S_128.
+Rule:     a requested overlay/option that renders nothing is a failure, not
+          a no-op — check_plots.py asserts presence when the flag is set
+          (make_plots writes plots/make_plots_options.json; make_plots
+          raises if --sedov hits a kappa0=0 run without E0).
+
+## 2026-09-24 [e1-land] runplots: HDF5 axis order misread
+Symptom:  the supplied runplots loader split velocity along the wrong axis
+          and read scalar fields untransposed; it passed its own end-to-end
+          test.
+Cause:    JAX-Fluids writes buffer.T to HDF5 (velocity stored
+          (nz,ny,nx,3)); the package's synthetic test data was written in
+          the layout the loader assumed, so the test could not catch it (a
+          self-consistent mock — L011).
+Action:   loaders.py transposes on read, matching the lanes' own
+          diagnostics.py (h5-vs-buffer difference <= 5.6e-17 there); fixed
+          before any figure was reported.
+Rule:     any reader of solver output is validated against a file written
+          BY THE SOLVER (and against an independent in-memory buffer), never
+          only against synthetic data written by the same author's
+          assumptions.
+
 ## 2026-09-24 [e1-land] P2 K0: finite-dt guard missed a NaN blow-up
 Symptom:  in the constant-kappa lane K0, the 32^3 CPU pre-flight (job
           23692321) went negative in pressure at step 1 (min p -2.65e-4),
