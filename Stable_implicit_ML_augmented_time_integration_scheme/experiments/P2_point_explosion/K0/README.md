@@ -38,4 +38,24 @@ Every place that evaluates kappa(T) now uses the case file's law (grep for `T**3
 Heat (c_p) binds at t = 0, same as the baseline. The t=0 numbers equal the baseline's because max T ~ 1 there.
 
 ## Jobs
-(filled in after the runs)
+- Pre-flight job 23692321 (CPU, 32^3, node1614): **FAILED (deviation; GPU run not launched).** `build_case --check` IDENTICAL.
+  - IC passes (rho = 1, max T = sampled 0.9999987, min T = 1e-3, p = 0.6 T, v = 0). Limiter counts 0 at t=0.
+  - First dt 3.390842e-4 = heat (c_p), rel 1.6e-15 vs the formula (acoustic 5.2083e-3, x15.4; heat c_v 2.0345e-4; viscous 104.6).
+  - Stage 1 of step 1: min p = -2.65e-4. Stage 2: 48 interpolation-limiter hits. After step 1: 1808 non-finite cells
+    (r = 0.027-0.267). Their dt stays 3.39e-4 for steps 2-4, then becomes -0.0 (finite). The E1 check then fails (division by dt = 0).
+- Triage job 23692778 (CPU, `triage_nan.py`): a heat-flux-only rhs at t=0 (convection and viscosity off).
+  - 32^3: the energy rhs in the cold gas (r > r0 + 4 delta) is negative, min -3.83 at r = 0.142 (outside the hot sphere).
+    E + dt rhs_E < 0 in 48 cells (min -3.98e-4; background E 9e-4). These are the same 48 cells the limiter hit.
+  - 64^3: min rhs_E in the cold gas is -2.33 (r = 0.118), and E + dt rhs_E stays > 0 (min 7.6e-4). The full scheme runs 6 finite steps.
+  - Reading: at 32^3 the T step (delta = dx/4, contrast 1e3) is under-resolved. The heat-flux gradient stencil then drains cold
+    cells next to the front. With constant kappa the cold gas has kappa = 0.216; the baseline has 0.216 T^3 ~ 2e-10 there.
+    So this is a blow-up of the discretisation, not a code bug.
+- Guard fix in `run_pilot.py` (L018): abort also when dt <= 0 or any per-step reduction is non-finite
+  (at 32^3 the fields were NaN while dt stayed finite and then became -0.0, which isfinite(dt) misses).
+- Pre-flight job 23693071 (CPU, **64^3**, `P2_K0_preflight64.slurm`, same checks): all 25 checks pass (`all_pass` true).
+  - First dt 8.477105e-5 = heat (c_p) = 0.05 dx^2 c_p/kappa exactly (rel 1.6e-15). Acoustic 2.6042e-3 (x30.7), heat c_v 5.0863e-5, viscous 26.16.
+  - Stored dt after step 1 vs the formula: 1.6e-15. Their kappa is a scalar, equal to 0.216 (rel 0).
+  - 20 steps finite (t = 1.693e-3). Mass rel -2.2e-16, energy (incl. background) rel -6.0e-16, momentum/mass0 < 4.4e-22.
+    Limiter counts 0 in all 60 stages. Min p over stages 5.07e-4. Max T 0.927, min rho 0.9977, max Mach 0.036.
+  - E1 wrapper: EULER-step rel err 5.3e-14; fitted dt vs dt 6.4e-16; limiter counters present; eager vs jit 3.4e-15; jvp finite.
+- 64^3 GPU run: NOT launched (STOP on the 32^3 deviation, pending a decision).
