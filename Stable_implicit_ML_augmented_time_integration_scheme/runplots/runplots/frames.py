@@ -41,7 +41,7 @@ def frame2d(run, i, out_path, limits, hist_keys=("ratio", "maxmach")):
             m = H["t"] <= t + 1e-9
             ax.plot(H["t"], H[key], color="0.85"); ax.plot(H["t"][m], H[key][m], color=color)
             ax.plot([t], [np.interp(t, H["t"], H[key])], "o", color=color, mfc="white")
-            if key in ("ratio", "lam_diff", "lam_ac", "dt"): ax.set_yscale("log")
+            if key in ("ratio", "lam_diff", "lam_ac", "dt") and np.any(H[key] > 0): ax.set_yscale("log")   # all-zero stays linear
             ax.set_xlim(0, H["t"][-1])
         ax.axvline(t, color="0.6", lw=0.6, ls=":"); ax.set_ylabel(HIST_LABELS.get(key, key))
     axh[0].set_xticklabels([]); axh[1].set_xlabel(r"$t$")

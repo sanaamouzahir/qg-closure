@@ -111,7 +111,8 @@ def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=N
     if exact is not None:                                        # (callable t -> value, label), e.g. Sedov r_s(t)
         te = np.asarray(runs[0].history["t"], dtype=float); ve = exact[0](te)
         ax.plot(te, ve, label=exact[1], **C.EXACT_KW); data["exact"] = dict(t=te, values=ve)
-    if logy: ax.set_yscale("log")
+    if logy and any(np.any(np.asarray(c["values"], dtype=float) > 0) for c in data["curves"]):   # all-zero (lane S ratio) stays linear
+        ax.set_yscale("log")
     ax.set_xlabel(r"$t$"); ax.set_ylabel(ylabel or HIST_LABELS.get(key, key)); ax.set_xlim(0, None)
     common = {k: v for k, v in runs[0].params.items()}
     for k in ("kappa0", "kappa_exponent", "N", "gamma"):
