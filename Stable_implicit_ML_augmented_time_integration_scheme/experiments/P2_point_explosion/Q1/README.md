@@ -60,4 +60,21 @@ Injected energy by t = 1.2: P t = 1.9750e-3 (= E0).
   (Baseline centre min rho was 0.067.)
 
 ## Jobs
-(filled in as they run)
+- Deploy: all 12 files match by sha256 on both sides.
+- Pre-flight job 23693073 (CPU, 32^3, node1622). `build_case --check` IDENTICAL against the remote TGV file.
+  ALL_PASS: 29 checks pass, and 1 check fails as expected (below).
+  - P_discrete: numpy 1.6458342393e-3 = JAX-Fluids' own forcing stack (rel diff 0; max |dQ| 1e-19).
+    Non-energy slots are 0; the source is identical at t = 0 and t = 0.3.
+  - First dt 3.390855e-4, heat (c_p) limit, rel 1.4e-15 vs the formula. After step 1: 1.6e-15.
+  - 20 steps (t = 9.634e-3), all finite. **Energy gain 1.585645e-5 vs P t 1.585645e-5**: the relative residual is
+    at most 4.2e-13 over the 20 steps. Mass 4e-16, momentum/mass0 < 1.4e-20. Limiter counts 0 in all 60 stages and at t=0.
+    After 20 steps: max T 0.766, min rho 0.862, max Mach 0.207 (baseline 0.760 / 0.860 / 0.209).
+  - E1 check 0 FAILS as expected: rel err 1.70e-2, equal to |F|/|f| = 1.80e-2 at dt_used.
+    With the source added, the EULER step matches u + dt (f + F) to 3.8e-14. f eager vs jit 1.4e-15, jvp finite.
+- 64^3 production job 23693205 (L40S, node3208; job 7 min 31 s; simulate 413 s). Status ok.
+  15338 steps to t = 1.20003 (baseline 430). All 25 outputs finite. t=0 conversion vs the buffer 0.0.
+  0 failed consistency checks.
+  - Energy budget: |E_gain - P t|/(P t) <= 1.6e-12 over the outputs and <= 4.5e-12 over all 15338 steps.
+    E_gain(1.2) = 1.975e-3 = P t.
+  - First dt 8.477106e-5, heat (c_p) limit. Heat (c_p) binds at EVERY step (baseline: acoustic from step 384).
+  - Results copied locally to `results_64/` (not committed). Tables are in the lane report.
