@@ -1,0 +1,116 @@
+"""Plotting conventions shared by every figure and animation frame (approved 2026-09-24).
+
+Rules: math-only labels and legends, no verdict words, no ours/theirs; every figure carries the governing equations and the
+run parameters in the header; figures that use c, v, lambda_ac, lambda_diff carry their definitions in a footer; fixed
+categorical colours per lane; grids by line style; one colormap per field; fixed colour limits over a whole run.
+"""
+import json, os
+import numpy as np
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+from matplotlib.colors import LogNorm, Normalize
+
+# ---- style ------------------------------------------------------------------------------------------------------
+RC = {
+    "font.family": "serif", "font.serif": ["cmr10", "Computer Modern Roman", "DejaVu Serif"],
+    "mathtext.fontset": "cm", "axes.formatter.use_mathtext": True,
+    "font.size": 8, "axes.labelsize": 9, "axes.titlesize": 8, "legend.fontsize": 7.0,
+    "xtick.labelsize": 8, "ytick.labelsize": 8,
+    "axes.linewidth": 0.6, "lines.linewidth": 1.3, "lines.markersize": 4,
+    "xtick.direction": "in", "ytick.direction": "in", "xtick.top": True, "ytick.right": True,
+    "legend.frameon": False, "legend.handlelength": 2.6, "axes.grid": False,
+    "figure.dpi": 150, "savefig.dpi": 300, "pdf.fonttype": 42, "axes.unicode_minus": False,
+}
+def apply_style():
+    plt.rcParams.update(RC)
+
+# ---- colours (validated: six-slot categorical palette passes the CVD/normal-vision checks) --------------------------
+LANE_COLORS = ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#CC79A7", "#56B4E9"]
+LANE_ORDER = ["S", "C03", "C3", "G125", "K1", "K0", "C30", "K1_30", "C3_T0", "C3_g125_b3", "k0", "10k0"]
+def lane_color(lane, registry=None):
+    """fixed assignment: lanes get colours in LANE_ORDER; unknown lanes are appended once (registry persists per family)."""
+    order = registry if registry is not None else LANE_ORDER
+    if lane not in order: order.append(lane)
+    return LANE_COLORS[order.index(lane) % len(LANE_COLORS)]
+GRID_LS = {32: ":", 64: "-", 128: "--", 256: "-."}
+EXACT_KW = dict(color="black", ls="--", lw=0.9)
+REF_KW = dict(color="0.5", ls=":", lw=0.6)
+
+# ---- fields: symbol, colormap, scale ---------------------------------------------------------------------------------
+FIELDS = {
+    "T":    dict(label=r"$T$",                 cmap="magma",   log=True),
+    "rho":  dict(label=r"$\rho$",              cmap="viridis", log=False),
+    "p":    dict(label=r"$p$",                 cmap="cividis", log=True),
+    "mach": dict(label=r"$|\mathbf{v}|/c$",    cmap="inferno", log=False),
+    "vr":   dict(label=r"$v_r$",               cmap="RdBu_r",  log=False, diverging=True),
+}
+def norm_for(name, vmin, vmax):
+    f = FIELDS[name]
+    if f.get("diverging"):
+        m = max(abs(vmin), abs(vmax)); return Normalize(-m, m)
+    if f["log"]:
+        vmin = max(vmin, vmax * 1e-6, 1e-300); return LogNorm(vmin, vmax)
+    return Normalize(vmin, vmax)
+
+# ---- header and footer ---------------------------------------------------------------------------------------------
+EQ_LINES = (r"$\partial_t\rho+\nabla\!\cdot(\rho\mathbf{v})=0,\quad "
+            r"\partial_t(\rho\mathbf{v})+\nabla\!\cdot(\rho\mathbf{v}\otimes\mathbf{v}+p\mathbf{I})=\nabla\!\cdot\boldsymbol{\tau}$" "\n"
+            r"$\partial_tE+\nabla\!\cdot((E+p)\mathbf{v})=\nabla\!\cdot(\boldsymbol{\tau}\mathbf{v})+\nabla\!\cdot(\kappa(T)\nabla T),\quad "
+            r"p=(\gamma-1)(E-\frac{1}{2}\rho|\mathbf{v}|^{2}),\ T=p/(\rho R)$")
+DEFS = (r"$c=\sqrt{\gamma p/\rho},\quad \mathbf{v}=(\rho\mathbf{v})/\rho,\quad "
+        r"\lambda_{\mathrm{ac}}=3\max(|\mathbf{v}|+c)/\Delta x,\quad \lambda_{\mathrm{diff}}=12\max[\kappa(T)/(\rho c_v)]/\Delta x^{2}$")
+
+def _fmt(v):
+    if isinstance(v, str): return v
+    for num, den in ((5, 3), (4, 3), (7, 5)):
+        if abs(float(v) - num / den) < 1e-9: return f"{num}/{den}"
+    if isinstance(v, (int, np.integer)): return str(int(v))
+    v = float(v)
+    if v == 0: return "0"
+    if 1e-2 <= abs(v) < 1e3:
+        s = f"{v:.4g}"; return s
+    m, e = f"{v:.2e}".split("e"); m = m.rstrip("0").rstrip("."); e = int(e)
+    return (rf"{m}\cdot10^{{{e}}}" if m not in ("1", "1.0") else rf"10^{{{e}}}")
+
+def kappa_line(params):
+    """the conductivity law of the run, in symbols"""
+    b = params.get("kappa_exponent", 3)
+    k0 = params.get("kappa0", 0.0)
+    if k0 == 0: return r"\kappa=0"
+    if b == 0: return rf"\kappa={_fmt(k0)}"
+    if b == 1: return rf"\kappa={_fmt(k0)}\,T"
+    return rf"\kappa={_fmt(k0)}\,T^{{{_fmt(b)}}}"
+
+def par_line(params, t=None, extra=None):
+    parts = [rf"$\gamma={_fmt(params['gamma'])}$", rf"${kappa_line(params)}$", rf"$\mu={_fmt(params['mu'])}$"]
+    if "T0" in params and params["T0"] not in (None, 1.0): parts.append(rf"$T_0={_fmt(params['T0'])}$")
+    parts.append(rf"$N={int(params['N'])}^{{3}}$")
+    if extra: parts += list(extra)
+    if t is not None: parts.append(rf"$t={t:.2f}$")
+    return ",  ".join(parts)
+
+def header(fig_or_ax, params, t=None, extra=None, fontsize=7, sup=False):
+    text = EQ_LINES + "\n" + par_line(params, t, extra)
+    if sup: fig_or_ax.suptitle(text, fontsize=fontsize)
+    else:   fig_or_ax.set_title(text, fontsize=fontsize, pad=6)
+
+def footer(fig, y=-0.02, fontsize=6.5):
+    fig.text(0.5, y, DEFS, ha="center", va="top", fontsize=fontsize)
+
+# ---- saving ---------------------------------------------------------------------------------------------------------
+def save(fig, path_stem, data=None, pdf=True, dpi=300, pad=0.03):
+    """PNG (+PDF) and a JSON sidecar with exactly the arrays plotted."""
+    os.makedirs(os.path.dirname(path_stem), exist_ok=True)
+    fig.savefig(path_stem + ".png", bbox_inches="tight", pad_inches=pad, dpi=dpi)
+    if pdf: fig.savefig(path_stem + ".pdf", bbox_inches="tight", pad_inches=pad)
+    if data is not None:
+        with open(path_stem + ".json", "w") as fh:
+            json.dump(_jsonable(data), fh)
+    plt.close(fig)
+
+def _jsonable(d):
+    if isinstance(d, dict): return {k: _jsonable(v) for k, v in d.items()}
+    if isinstance(d, (list, tuple)): return [_jsonable(v) for v in d]
+    if isinstance(d, np.ndarray): return d.tolist()
+    if isinstance(d, (np.generic,)): return d.item()
+    return d

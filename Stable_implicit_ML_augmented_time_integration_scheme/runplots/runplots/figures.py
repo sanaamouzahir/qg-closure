@@ -1,0 +1,137 @@
+"""Static figures for one run and for a family of runs.  File names say what is plotted:
+
+    slice_<field>_z0.5_t<val>.png       mid-plane slice of one field at one time
+    slices_<field>_sequence.png         four mid-plane slices at t = 0, early, middle, end, shared colourbar
+    profiles_<field>.png                 radial profiles at four times (+ exact curve when given)
+    history_<quantity>.png               time history of one diagnostic (family figures overlay lanes)
+    history_dt_limits.png                dt used and the three explicit limits
+    iso3d_t<val>.png                     cutaway iso-surfaces (see frames.py)
+"""
+import numpy as np
+import matplotlib.pyplot as plt
+from . import conventions as C
+from .loaders import HIST_LABELS
+
+
+def _extent(x, y):
+    dx, dy = x[1] - x[0], y[1] - y[0]
+    return [x[0] - dx / 2, x[-1] + dx / 2, y[0] - dy / 2, y[-1] + dy / 2]
+
+def _ticks(ax, x, y):
+    e = _extent(x, y)
+    ax.set_xticks([e[0], 0.5 * (e[0] + e[1]), e[1]]); ax.set_yticks([e[2], 0.5 * (e[2] + e[3]), e[3]])
+
+
+def _limits(run, name, indices):
+    """fixed colour limits over the whole run (percentiles over the sampled outputs)"""
+    lo, hi = np.inf, -np.inf
+    for i in indices:
+        a = run.fields(i)[name]
+        lo = min(lo, np.nanpercentile(a, 0.5)); hi = max(hi, np.nanpercentile(a, 99.9))
+    if C.FIELDS[name]["log"]: lo = max(lo, hi * 1e-4)
+    return lo, hi
+
+
+def slice_figure(run, i, name, out_stem, limits=None, plane="z"):
+    F = run.fields(i); x, y, z = run.grid()
+    k = len(z) // 2
+    A = F[name][:, :, k] if plane == "z" else F[name][:, k, :]
+    lo, hi = limits or (np.nanmin(A), np.nanmax(A))
+    fig, ax = plt.subplots(figsize=(4.6, 3.8))
+    im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, lo, hi))
+    cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03); cb.set_label(C.FIELDS[name]["label"])
+    ax.set_xlabel(r"$x$"); ax.set_ylabel(r"$y$"); _ticks(ax, x, y)
+    C.header(ax, run.params, t=float(run.times[i]))
+    if name == "mach": C.footer(fig)
+    C.save(fig, out_stem, data=dict(t=float(run.times[i]), x=x, y=y, field=name, values=A))
+
+
+def slices_sequence(run, name, out_stem, indices, limits):
+    x, y, z = run.grid(); k = len(z) // 2
+    fig, axes = plt.subplots(1, len(indices), figsize=(6.9, 2.5), constrained_layout=True)
+    for ax, i, lab in zip(axes, indices, "abcdef"):
+        A = run.fields(i)[name][:, :, k]
+        im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits))
+        ax.set_xlabel(r"$x$"); _ticks(ax, x, y)
+        ax.text(0.03, 0.95, f"({lab})  $t={run.times[i]:.2f}$", transform=ax.transAxes, va="top", ha="left", color="white", fontsize=8)
+    axes[0].set_ylabel(r"$y$")
+    for ax in axes[1:]: ax.set_yticklabels([])
+    cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.02); cb.set_label(C.FIELDS[name]["label"])
+    C.header(fig, run.params, sup=True, fontsize=7.5)
+    C.save(fig, out_stem, data=dict(times=[float(run.times[i]) for i in indices], field=name))
+
+
+def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, overlay=None):
+    """radial profiles at several times; `exact(r, t)` optional callable; `overlay` = another Run drawn in its own colour"""
+    fig, ax = plt.subplots(figsize=(4.8, 3.0))
+    alphas = np.linspace(0.35, 1.0, len(indices))
+    color = C.lane_color(run.lane)
+    data = dict(field=name, curves=[])
+    for i, a in zip(indices, alphas):
+        r, prof = run.radial(i, name)
+        t = float(run.times[i])
+        ax.plot(r, prof, color=color, alpha=a, label=rf"${C.kappa_line(run.params)},\ t={t:.2f}$")
+        data["curves"].append(dict(t=t, r=r, values=prof))
+        if overlay is not None:
+            j = int(np.argmin(abs(overlay.times - t))); r2, p2 = overlay.radial(j, name)
+            ax.plot(r2, p2, color=C.lane_color(overlay.lane), alpha=a, lw=1.0,
+                    label=rf"${C.kappa_line(overlay.params)},\ t={overlay.times[j]:.2f}$")
+        if exact is not None:
+            ax.plot(r, exact(r, t), alpha=a, label=exact_label if i == indices[-1] else None, **C.EXACT_KW)
+    ax.set_xlabel(r"$r$"); ax.set_ylabel(C.FIELDS[name]["label"]); ax.set_xlim(0, None)
+    if C.FIELDS[name]["log"]: ax.set_yscale("log")
+    C.header(ax, run.params)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
+    C.save(fig, out_stem, data=data)
+
+
+def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=None, ylabel=None):
+    """one diagnostic against t for one or several runs (lanes by colour, grids by line style)"""
+    fig, ax = plt.subplots(figsize=(4.8, 3.0))
+    data = dict(key=key, curves=[])
+    for run in runs:
+        H = run.history
+        if H is None or key not in H: continue
+        N = int(run.params["N"])
+        lab = rf"${C.kappa_line(run.params)}$" + (rf",  $\gamma={C._fmt(run.params['gamma'])}$" if len({r.params['gamma'] for r in runs}) > 1 else "") + rf",  $N={N}^{{3}}$"
+        ax.plot(H["t"], H[key], color=C.lane_color(run.lane), ls=C.GRID_LS.get(N, "-"), label=lab)
+        data["curves"].append(dict(run=run.name, t=H["t"], values=H[key]))
+        for k2, ls in (extra_keys or {}).items():
+            if k2 in H:
+                ax.plot(H["t"], H[k2], color=C.lane_color(run.lane), ls=ls, lw=0.8, label=HIST_LABELS.get(k2, k2))
+    if reference is not None:
+        ax.axhline(reference[0], label=reference[1], **C.REF_KW)
+    if logy: ax.set_yscale("log")
+    ax.set_xlabel(r"$t$"); ax.set_ylabel(ylabel or HIST_LABELS.get(key, key)); ax.set_xlim(0, None)
+    common = {k: v for k, v in runs[0].params.items()}
+    for k in ("kappa0", "kappa_exponent", "N", "gamma"):
+        if len({r.params[k] for r in runs}) > 1 and k in common: common[k] = None
+    hdr = dict(runs[0].params); hdr.update({k: v for k, v in common.items() if v is not None})
+    ax.set_title(C.EQ_LINES + "\n" + _common_par_line(runs), fontsize=7, pad=6)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
+    if key in ("ratio", "lam_diff", "lam_ac", "maxmach", "dt"): C.footer(fig, y=-0.04)
+    C.save(fig, out_stem, data=data)
+
+
+def _common_par_line(runs):
+    parts = []
+    def same(k): return len({str(r.params.get(k)) for r in runs}) == 1
+    if same("gamma"): parts.append(rf"$\gamma={C._fmt(runs[0].params['gamma'])}$")
+    if same("kappa0") and same("kappa_exponent"): parts.append(rf"${C.kappa_line(runs[0].params)}$")
+    if same("mu"): parts.append(rf"$\mu={C._fmt(runs[0].params['mu'])}$")
+    if same("T0") and runs[0].params.get("T0") not in (None, 1.0): parts.append(rf"$T_0={C._fmt(runs[0].params['T0'])}$")
+    if same("N"): parts.append(rf"$N={int(runs[0].params['N'])}^{{3}}$")
+    return ",  ".join(parts)
+
+
+def dt_limits_figure(run, out_stem):
+    H = run.history
+    fig, ax = plt.subplots(figsize=(4.8, 3.0))
+    color = C.lane_color(run.lane)
+    ax.plot(H["t"], H["dt"], color=color, label=HIST_LABELS["dt"])
+    for k2, ls in (("dt_ac", "--"), ("dt_heat", ":"), ("dt_visc", "-.")):
+        if k2 in H: ax.plot(H["t"], H[k2], color="0.35", ls=ls, lw=0.9, label=HIST_LABELS[k2])
+    ax.set_yscale("log"); ax.set_xlabel(r"$t$"); ax.set_ylabel(r"$\Delta t$"); ax.set_xlim(0, None)
+    C.header(ax, run.params); C.footer(fig, y=-0.04)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
+    C.save(fig, out_stem, data={k: H[k] for k in H if k.startswith("dt") or k == "t"})

@@ -1,0 +1,119 @@
+"""Make every figure and animation frame for one run, or the family figures for several runs.
+
+    python -m runplots.make_plots <run_dir> [--no-3d] [--fields T rho p mach] [--sedov]
+    python -m runplots.make_plots --family <out_dir> <run_dir1> <run_dir2> ...
+
+Outputs (one run):
+    <run_dir>/plots/                       static figures (png + pdf + json sidecar)
+    <run_dir>/plots/animation/             frame2d_iii.png, frame3d_iii.png (one per saved output), animation2d.mp4, animation3d.mp4
+Outputs (family):
+    <out_dir>/plots_family/                history_<key>.png with all lanes, profiles with lane S overlaid on each conduction lane
+"""
+import argparse, os, sys
+import numpy as np
+from . import conventions as C
+from .loaders import Run
+from . import figures as FIG
+from . import frames as FR
+
+HISTORY_KEYS = [("maxT", True), ("minrho", True), ("minp", True), ("maxmach", False), ("ratio", True),
+                ("r_shock", False), ("r_front", False), ("ekin_frac", False), ("mass_drift", True), ("energy_drift", True), ("limiter", False)]
+
+
+def sedov_radius(params):
+    """r_s(t) = xi0 (E0 t^2 / rho0)^(1/5) from run.json entries E0, rho0, xi0 (xi0 = 1.1517 for gamma = 5/3, spherical)"""
+    E0, rho0, xi0 = params.get("E0"), params.get("rho0", 1.0), params.get("xi0", 1.1517)
+    if E0 is None: return None
+    return lambda t: xi0 * (E0 * t**2 / rho0)**0.2
+
+
+def pick_indices(run, n=4):
+    """t = 0, early, middle, end"""
+    nt = len(run.times)
+    if nt <= n: return list(range(nt))
+    return sorted(set([0, max(1, nt // 10), nt // 2, nt - 1]))
+
+
+def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, fps=6):
+    C.apply_style()
+    run = Run(run_dir)
+    out = os.path.join(run.dir, "plots"); anim = os.path.join(out, "animation")
+    os.makedirs(anim, exist_ok=True)
+    idx = pick_indices(run)
+    all_idx = list(range(len(run.times)))
+    limits = {name: FIG._limits(run, name, all_idx[:: max(1, len(all_idx) // 8)]) for name in set(fields) | {"T", "rho"}}
+    print(f"[{run.name}] {len(run.times)} outputs, t = {run.times[0]:.3g} .. {run.times[-1]:.3g}")
+
+    # slices and sequences
+    for name in fields:
+        for i in idx:
+            FIG.slice_figure(run, i, name, os.path.join(out, f"slice_{name}_z0.5_t{run.times[i]:.2f}"), limits=limits[name])
+        FIG.slices_sequence(run, name, os.path.join(out, f"slices_{name}_sequence"), idx, limits[name])
+
+    # radial profiles (single centred spot); Sedov curve for rho only if the run provides E0 and kappa0 == 0
+    exact = None; exact_label = None
+    if sedov and run.params.get("kappa0", 0) == 0 and sedov_radius(run.params) is not None:
+        exact_label = r"$r_s=\xi_0(E_0t^{2}/\rho_0)^{1/5}$"
+    for name in ("rho", "p", "T", "vr"):
+        FIG.profiles_figure(run, name, os.path.join(out, f"profiles_{name}"), idx, exact=exact, exact_label=exact_label)
+
+    # histories
+    if run.history is not None:
+        for key, logy in HISTORY_KEYS:
+            if key in run.history:
+                ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
+                FIG.history_figure([run], key, os.path.join(out, f"history_{key}"), logy=logy, reference=ref)
+        if "dt" in run.history:
+            FIG.dt_limits_figure(run, os.path.join(out, "history_dt_limits"))
+
+    # animation frames
+    for i in all_idx:
+        FR.frame2d(run, i, os.path.join(anim, f"frame2d_{i:03d}.png"), limits)
+    FR.assemble(anim, "frame2d_%03d.png", os.path.join(anim, "animation2d.mp4"), fps=fps)
+    if do_3d:
+        levels = FR._levels(run, all_idx)
+        az = np.linspace(-150, -60, len(all_idx))
+        for i in all_idx:
+            FR.frame3d(run, i, os.path.join(anim, f"frame3d_{i:03d}.png"), levels, az[i])
+        pat = "frame3d_%03d.png" if os.path.exists(os.path.join(anim, "frame3d_000.png")) else "frame3d_mplplaceholder_%03d.png"
+        FR.assemble(anim, pat, os.path.join(anim, "animation3d.mp4"), fps=fps)
+        FIG.C.save  # noqa (keeps import used)
+    print(f"[{run.name}] done -> {out}")
+
+
+def family(out_dir, run_dirs):
+    C.apply_style()
+    runs = [Run(d) for d in run_dirs]
+    out = os.path.join(out_dir, "plots_family"); os.makedirs(out, exist_ok=True)
+    for key, logy in HISTORY_KEYS:
+        if any(r.history is not None and key in r.history for r in runs):
+            ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
+            FIG.history_figure(runs, key, os.path.join(out, f"history_{key}"), logy=logy, reference=ref)
+    base = [r for r in runs if r.params.get("kappa0", 0) == 0]
+    if base:
+        for r in runs:
+            if r is base[0]: continue
+            idx = pick_indices(r)
+            for name in ("rho", "p", "T"):
+                FIG.profiles_figure(r, name, os.path.join(out, f"profiles_{name}_{r.lane}_vs_{base[0].lane}"), idx, overlay=base[0])
+    print(f"[family] done -> {out}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("paths", nargs="+")
+    ap.add_argument("--family", metavar="OUT_DIR", help="make family figures into OUT_DIR/plots_family from the given run dirs")
+    ap.add_argument("--no-3d", action="store_true")
+    ap.add_argument("--sedov", action="store_true", help="overlay the Sedov shock radius on kappa0 = 0 runs (needs E0 in run.json)")
+    ap.add_argument("--fields", nargs="+", default=["T", "rho", "p", "mach"])
+    ap.add_argument("--fps", type=int, default=6)
+    a = ap.parse_args(argv)
+    if a.family:
+        family(a.family, a.paths)
+    else:
+        for d in a.paths:
+            one_run(d, fields=a.fields, do_3d=not a.no_3d, sedov=a.sedov, fps=a.fps)
+
+
+if __name__ == "__main__":
+    main()
