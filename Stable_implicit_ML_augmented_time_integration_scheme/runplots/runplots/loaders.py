@@ -29,18 +29,37 @@ HIST_COLUMNS = {
     "minp":       ["minp", "min_p", "p_min"],
     "maxmach":    ["maxmach", "max_mach", "mach_max", "Mach_max", "max_Mach"],
     "lam_diff":   ["lam_diff_cv", "lambda_diff_cv", "lam_diff", "lambda_diff"],
-    "lam_ac":     ["lam_ac", "lambda_ac"],
-    "ratio":      ["ratio_cv", "lam_ratio_cv", "lambda_ratio_cv", "ratio", "lam_ratio"],
-    "dt":         ["dt", "dt_used"],
+    "lam_ac":     ["lam_ac", "lambda_ac",
+                   "lambda_ac_3vmag"],                                   # P2 C3-family lanes (3 max(|v|+c)/dx)
+    "ratio":      ["ratio_cv", "lam_ratio_cv", "lambda_ratio_cv", "ratio", "lam_ratio",
+                   "ratio_cv_over_ac_3vmag",                             # P2 C3-family lanes (reported lane ratio)
+                   "ratio_diff_cv_over_ac"],                             # P2 S lanes
+    "dt":         ["dt", "dt_used",
+                   "dt_used_last",                                       # P1 k0 lane
+                   "dt_used_next_row",                                   # P2 C3-family lanes
+                   "dt_next_after_output"],                              # P2 S lanes
     "dt_ac":      ["dt_ac", "dt_acoustic"],
     "dt_heat":    ["dt_heat", "dt_heat_cp"],
     "dt_visc":    ["dt_visc", "dt_viscous"],
-    "r_shock":    ["r_shock", "rs", "shock_radius"],
-    "r_front":    ["r_front", "rT", "front_radius", "r_T"],
+    "r_shock":    ["r_shock", "rs", "shock_radius",
+                   "shock_r_mean",                                       # P2 S lanes: max(-d rho/dr)
+                   "shock_r_neggrad_axis_mean",                          # P2 C3-family lanes: same definition as S
+                   "r_shock_rho_axes"],                                  # P2 C03 lanes: max |d rho/dr|
+    "r_front":    ["r_front", "rT", "front_radius", "r_T",
+                   "thermal_r_axis_mean",                                # P2 C3-family lanes (C3_T0: level 100*T0 = 0.01)
+                   "tfront_r_mean",                                      # P2 S lanes
+                   "r_T01_axes"],                                        # P2 C03 lanes (T = 0.1)
     "ekin_frac":  ["ekin_frac", "kinetic_fraction", "KE_frac"],
-    "mass_drift": ["mass_drift", "dmass", "mass_rel_err"],
-    "energy_drift": ["energy_drift", "denergy", "energy_rel_err"],
-    "limiter":    ["limiter_count", "limiter", "positivity_count"],
+    "mass_drift": ["mass_drift", "dmass", "mass_rel_err",
+                   "mass_rel"],                                          # all P1/P2 lanes (signed; abs taken in _load_history)
+    "energy_drift": ["energy_drift", "denergy", "energy_rel_err",
+                   "E_total_rel_after_source",                           # P2 Q lanes: drift after the source budget
+                   "energy_rel", "E_total_rel"],                         # P1, P2 S/C03 lanes; P2 C3-family lanes
+    "limiter":    ["limiter_count", "limiter", "positivity_count",
+                   "n_interp_lim_interval",                              # P2 C3-family lanes (interpolation limiter, per output interval)
+                   "interp_limiter_interval",                            # P2 C03 lanes
+                   "n_interp_interval"],                                 # P2 S lanes
+    "E_kin":      ["E_kinetic", "E_kin"],                                # P2 lanes; ekin_frac = E_kin / E0 (run.json) in _load_history
 }
 HIST_LABELS = {
     "maxT": r"$\max T$", "minrho": r"$\min\rho$", "minp": r"$\min p$", "maxmach": r"$\max|\mathbf{v}|/c$",
