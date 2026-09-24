@@ -9,7 +9,7 @@ R='~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/P1_thermal
 {
   echo "mkdir -p $R/logs && cd $R"
   for f in "$L"/*.py "$L"/*.slurm "$L"/*.json "$L"/*.txt "$L"/*.md; do
-    b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; [ -n "$(tail -c1 "$f")" ] && echo; echo "__EOF_$b"
   done
   echo 'sha256sum *.py *.slurm *.json *.txt *.md'
 } > "$L/.deploy_payload.sh"

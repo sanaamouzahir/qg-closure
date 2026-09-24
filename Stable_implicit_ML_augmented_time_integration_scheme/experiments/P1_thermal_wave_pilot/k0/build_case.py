@@ -73,8 +73,10 @@ def main():
     for n in GRIDS:
         with open(os.path.join(HERE, f"case_thermal_wave_pilot_{LANE}_{n}.json"), "w", newline="\n") as f:
             json.dump(case(n), f, indent=2)
+            f.write("\n")     # trailing newline: deploy.sh heredoc markers need it
     with open(os.path.join(HERE, "numerical_setup.json"), "w", newline="\n") as f:
         json.dump(numerical(a.jxf_root), f, indent=2)
+        f.write("\n")
     print("wrote", sorted(os.listdir(HERE)))
 
 
