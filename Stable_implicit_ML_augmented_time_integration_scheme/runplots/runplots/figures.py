@@ -43,7 +43,8 @@ def slice_figure(run, i, name, out_stem, limits=None, plane="z"):
     ax.set_xlabel(r"$x$"); ax.set_ylabel(r"$y$"); _ticks(ax, x, y)
     C.header(ax, run.params, t=float(run.times[i]))
     if name == "mach": C.footer(fig)
-    C.save(fig, out_stem, data=dict(t=float(run.times[i]), x=x, y=y, field=name, values=A))
+    C.save(fig, out_stem, data=dict(t=float(run.times[i]), x=x, y=y, field=name, values=A,
+                                    vmin=float(im.norm.vmin), vmax=float(im.norm.vmax)))
 
 
 def slices_sequence(run, name, out_stem, indices, limits):
@@ -58,7 +59,8 @@ def slices_sequence(run, name, out_stem, indices, limits):
     for ax in axes[1:]: ax.set_yticklabels([])
     cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.02); cb.set_label(C.FIELDS[name]["label"])
     C.header(fig, run.params, sup=True, fontsize=7.5)
-    C.save(fig, out_stem, data=dict(times=[float(run.times[i]) for i in indices], field=name))
+    C.save(fig, out_stem, data=dict(times=[float(run.times[i]) for i in indices], field=name,
+                                    vmin=float(im.norm.vmin), vmax=float(im.norm.vmax)))
 
 
 def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, overlay=None, vline=None):

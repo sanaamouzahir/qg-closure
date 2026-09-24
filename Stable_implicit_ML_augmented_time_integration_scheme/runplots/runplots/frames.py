@@ -5,7 +5,7 @@
     plots/animation/animation2d.mp4, animation3d.mp4   (ffmpeg, 6 fps; frames are kept for Blender)
 The 3D frame uses PyVista (off-screen) when importable; otherwise a matplotlib placeholder (flagged in the file name).
 """
-import os, subprocess
+import json, os, subprocess
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
@@ -27,11 +27,13 @@ def frame2d(run, i, out_path, limits, hist_keys=("ratio", "maxmach")):
     fig = plt.figure(figsize=(9.6, 3.9))
     gs = fig.add_gridspec(2, 3, width_ratios=[1, 1, 1.15], hspace=0.5, wspace=0.55)
     axT = fig.add_subplot(gs[:, 0]); axR = fig.add_subplot(gs[:, 1]); axh = [fig.add_subplot(gs[0, 2]), fig.add_subplot(gs[1, 2])]
+    used = {}
     for ax, name in ((axT, "T"), (axR, "rho")):
         im = ax.imshow(F[name][:, :, k].T, origin="lower", extent=_extent(x, y),
                        cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits[name]))
         cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03); cb.set_label(C.FIELDS[name]["label"])
         ax.set_xlabel(r"$x$"); _ticks(ax, x, y)
+        used[name] = dict(vmin=float(im.norm.vmin), vmax=float(im.norm.vmax))
     axT.set_ylabel(r"$y$"); axR.set_yticklabels([])
     H = run.history; color = C.lane_color(run.lane)
     for ax, key in zip(axh, hist_keys):
@@ -45,6 +47,8 @@ def frame2d(run, i, out_path, limits, hist_keys=("ratio", "maxmach")):
     axh[0].set_xticklabels([]); axh[1].set_xlabel(r"$t$")
     C.header(fig, run.params, t=t, sup=True, fontsize=8.5); C.footer(fig, y=0.0)
     fig.savefig(out_path, dpi=150, bbox_inches="tight", pad_inches=0.05); plt.close(fig)
+    with open(out_path[:-4] + ".json", "w") as fh:                 # colour limits actually used by this frame
+        json.dump(dict(t=t, limits=used), fh)
 
 
 # ---- 3D ---------------------------------------------------------------------------------------------------------
