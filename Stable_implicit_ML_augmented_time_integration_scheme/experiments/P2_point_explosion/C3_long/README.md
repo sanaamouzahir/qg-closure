@@ -23,4 +23,19 @@ First dt 8.48e-5 (heat, c_p), acoustic 2.60e-3 (x30.7), viscous 26.2. lambda_dif
 Rows t <= 1.2 must reproduce the baseline (430 steps to t = 1.204). ~600 steps total expected; baseline wall 22.4 ms/step.
 
 ## Jobs
-(filled below)
+- No pre-flight (see above). Deploy: 12/12 sha256 identical local vs remote; `build_case --check` IDENTICAL in the job log.
+- 64^3 production job 23692044 (L40S, node3008, 1 min 50 s total; simulate 69.2 s). Status ok. 559 steps to t = 2.50211.
+  All 51 outputs finite. t=0 conversion vs manager buffer 0.0. 0 failed consistency checks.
+  - Reproduction: steps 1-430 (t, dt_used, dt_next, max T, min rho, max alpha, max sum|u|+c, binding) and all 25 diagnostics
+    rows t <= 1.204 are bit-identical to baseline job 23689824 (max rel diff 0; wall-time column excluded).
+  - First dt 8.477106e-5, heat (c_p). Heat binds steps 1-383 (t <= 0.8135); acoustic from step 384 to the end. Viscous never binds.
+    dt: 9.0e-3 (t=1.2), 9.8e-3 (1.5), 1.03e-2 (2.0), 1.065e-2 (2.5).
+  - lambda_diff/lambda_ac (c_v, 3|v|+c): 1.40 (t=1.2), 1.28 (1.5), 1.226 (2.0), 1.056 (2.5). Plateau 1.22-1.24 over t = 1.75-2.10,
+    then falls from t = 2.16. c_p version: 0.841, 0.769, 0.736, 0.634. Alpha max in the centre cell (r = 0.0135) at every output from t = 0.45.
+  - Min rho 0.0462 at t = 2.502 (centre; global minimum). Max T 0.0583 at t = 2.5. Max Mach 1.212 (t = 0.403); first below 1 at t = 2.354 (0.996); 0.978 at t = 2.5.
+  - Fronts at t = 2.5: pressure jump (p = 2 p0) flag 'edge' on all 6 axes (p >= 2 p0 in the last cell, r = 0.4922, 0.0078 from the faces)
+    from output t = 2.407 on. Shock max-|drho/dr| (neg) axis lines 0.4922, rays 0.484 (axes) / 0.498 (diagonals); rho peak 0.477 (axes) / 0.480 (diagonals).
+    Nearest shock-to-face distance: 0.0078 (p-jump, neg-grad axis line), 0.016 (neg-grad axis ray), 0.023 (rho peak). The spec premise 'shock inside at 2.5' holds for the rho-peak / gradient measures (>= 1 cell), not for the p-jump foot.
+  - Energy (t = 2.5): kinetic 4.90e-4 (peak 5.345e-4 at t = 0.55); thermal minus background 1.485e-3. Conservation max over outputs: mass 8.3e-15, energy 2.4e-14, momentum/mass0 2.1e-19.
+  - Limiter counts zero at every step. Wall 20.97 ms/step (steps >= 10). t_f (E1 wrapper, t = 0.502) 6.36 +- 0.31 ms.
+  - Diagnostics copied locally to `results_64/diagnostics/` (not committed).
