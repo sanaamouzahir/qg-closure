@@ -80,7 +80,7 @@ conversion.json, timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
   - Centre: min rho 1 -> 0.636 (t=0.5) -> 0.432 (t=1.2, centre, still falling). Max T 1 -> 0.062 (t=0.05) -> 0.0141 (0.5)
     -> 0.0075 (1.2), always at the centre. Max T over all post-step states 1.0000182 (step 1; IC max 0.99999996).
     Max alpha_cv 2.40 -> 0.153 (0.05) -> 0.053 (0.5) -> 0.042 (1.2).
-  - Flow: max Mach 0.109 (0.05), 0.305 (0.5), 0.406 (1.2; still rising). Max |v| 0.033. Max rho 1.047 at t=0.5, 1.09 at t=1.0
+  - Flow: max Mach 0.109 (0.05), 0.305 (0.5), 0.406 (1.2; still rising). Max |v| 0.033. Max rho 1.047 at t=0.5 (cell max); shell-mean peak 1.09 at t=1.0
     (shell r ~ 0.41). rho = 2 iso-surface empty. Max p/p0 60 (t=0.05), 10.9 (0.5), 6.4 (1.0), 5.6 (1.2).
     Pressure-jump radius (p = 2 p0) 0.283 (0.05), 0.439 (0.5), 0.490 (0.8); from t = 0.85 p > 2 p0 reaches the box face
     along all 6 axis rays (flag 'edge'); only the 8 diagonals stay 'ok'. Shell-mean T at r = 0.5 is 1.84e-3 at t = 1.0.
