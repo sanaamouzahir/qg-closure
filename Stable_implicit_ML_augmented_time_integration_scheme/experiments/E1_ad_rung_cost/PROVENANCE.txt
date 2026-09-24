@@ -1,21 +1,18 @@
-LOCAL_GIT_COMMIT e03f9a62bcfb9a92ffcd5eae57c989f403924696
-LOCAL_GIT_DATE   2026-09-23T23:10:09-04:00
+LOCAL_GIT_COMMIT e96f9b106deb3f57374404cbd60aef4622be256c
+LOCAL_GIT_DATE   2026-09-24T13:37:25-04:00
 LOCAL_GIT_REPO   github.com/sanaamouzahir/qg-closure  (branch main)
-LOCAL_GIT_SUBJECT [fable-authored][green] E1 ad-rung-cost: JAX-Fluids residual wrapper, nested-jvp/jet ladder, 32^3 rehearsal results; jet rule patches (scatter-mul, min/max broadcast)
+LOCAL_GIT_SUBJECT [fable-authored][green] E1: OOM is a result -- protected state/direction build, status propagation in merge, per-cell metric v2
 #
 # L017.  Exactly what this sha covers, and what it does not:
 #   COVERS  -- the measurement source: run_E1.py, e1_wrapper.py, e1_ad.py,
-#              e1_checks.py, merge_E1.py, audit_jet.py, configs*.txt.  Those bytes
-#              are unchanged from this commit onward; it is the sha to cite for any
-#              number this run produces.
-#   DOES NOT COVER -- the job scripts.  E1.slurm / E1_rehearsal.slurm were edited in
-#              this commit's CHILD (the one that added this file: it inserted the
-#              `cat PROVENANCE.txt` line and raised production --mem to 128G).  The
-#              child is a scheduling/logging change, but E1.slurm IS executed, so
-#              this file must not claim otherwise.
-# The sha is deliberately NOT bumped to the child: this file lives in the tree it
-# would name, so self-naming regresses.  The gap is closed the other way -- the
-# `sha256sum` block printed immediately below this file in the job log pins every
-# deployed byte, job scripts included, against the local copy (L008: the log's
-# hashes and the local hashes are independently produced).
+#              e1_checks.py, merge_E1.py, audit_jet.py, configs*.txt, and the job
+#              scripts E1.slurm / E1_rehearsal.slurm (unchanged since 90accac).
+#              It is the sha to cite for any number produced from it (first used by
+#              the 128^3 A/C rerun, configs_rerun.txt -> results_rerun_l40s/).
+#   DOES NOT COVER -- this file itself, which is edited in the sha's CHILD to name it
+#              (self-naming regresses).  Array 23614136 ran the PREVIOUS source,
+#              e03f9a62bcfb9a92ffcd5eae57c989f403924696, with the E1.slurm of 90accac.
+# The gap is closed the other way -- the `sha256sum` block printed immediately below
+# this file in the job log pins every deployed byte against the local copy (L008: the
+# log's hashes and the local hashes are independently produced).
 # git is not installed against this source tree on ORCD, so the sha travels as data.
