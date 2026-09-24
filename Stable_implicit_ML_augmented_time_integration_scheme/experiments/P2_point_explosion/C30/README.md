@@ -52,4 +52,17 @@ outputs are a result.
 conversion.json, timing.json, snapshots_npy/, diagnostics/); `logs/*.log`.
 
 ## Jobs
-(filled in below as they run)
+- Deploy: sha256 of all 12 files identical local vs remote.
+- Pre-flight job 23692148 (CPU, 32^3, node3308): all 24 checks pass (`preflight.json` `all_pass` true). `build_case --check` IDENTICAL.
+  - IC: rho = 1 exactly; max T = 0.9999986995 = the sampled analytic value (diff 0); min T = 1e-3 exactly;
+    p - 0.6 T = 0; v = 0; T field vs numpy analytic 3.9e-16. E_thermal 2.8337e-3 = E0 1.9337e-3 + background 9.0e-4
+    (as baseline).
+  - First dt 3.390855e-5 = heat (c_p) limit, rel 0 vs the formula (hand value 3.3909e-5). Acoustic 5.2083e-3 (x153.6),
+    viscous 104.63, heat (c_v) 2.0345e-5. Dt stored after step 1 matches the formula to 2.0e-16.
+  - 20 RK3 steps, finite (t = 9.618e-4; dt 3.39e-5 -> 7.13e-5). Mass rel -1.1e-16, energy (incl. background) rel -1.1e-15,
+    momentum/mass0 < 3.4e-24. Limiter counts 0 in all 60 stages and at t=0. min p over stages = p_0 = 6.0e-4.
+    After 20 steps: max T 0.769, min rho 0.985, max Mach 0.024. (Baseline after 20 steps, t = 9.73e-3: max T 0.760 --
+    same kappa0*t = 2.1e-3.)
+  - E1 wrapper (limiters on, CUSTOM kappa): EULER step vs u + dt f(u) rel err 2.5e-14; least-squares dt equals the
+    stepper's dt to 2.4e-15. Wrapper counters non-None. f eager vs jit 1.1e-15. jvp finite (norm 1.06e6).
+- 64^3 production job 23692420 (L40S): submitted, queued (2-GPU cap).
