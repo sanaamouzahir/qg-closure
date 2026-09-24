@@ -99,6 +99,8 @@ def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=N
         if H is None or key not in H: continue
         N = int(run.params["N"])
         lab = rf"${C.kappa_line(run.params)}$" + (rf",  $\gamma={C._fmt(run.params['gamma'])}$" if len({r.params['gamma'] for r in runs}) > 1 else "") + rf",  $N={N}^{{3}}$"
+        if len({str(r.params.get("mu")) for r in runs}) > 1: lab += rf",  $\mu={C._fmt(run.params['mu'])}$"          # disambiguate family legends
+        if len({str(r.params.get("T0")) for r in runs}) > 1: lab += rf",  $T_0={C._fmt(run.params['T0'])}$"
         ax.plot(H["t"], H[key], color=C.lane_color(run.lane), ls=C.GRID_LS.get(N, "-"), label=lab)
         data["curves"].append(dict(run=run.name, t=H["t"], values=H[key]))
         for k2, ls in (extra_keys or {}).items():
