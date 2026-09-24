@@ -915,6 +915,88 @@ _DECORR_COL = '#444444'
 # ---------------------------------------------------------------------------
 C3A_SMOOTH = True
 
+# C3a LEGEND (2026-09-23, deck slides 14-19) -- the full reasoning is at the
+# legend in fig_C3a.  Short form: opaque box, BELOW the axes, curves only.
+#   * No in-axes anchor is clear of the data on all six deck members at the
+#     slide-scale legend size (17 pt): measured on a 51 x 51 grid of box
+#     positions per member (the box covers 0.39 x 0.54 of the axes at one
+#     column, 0.57 x 0.33 at two, 0.89 x 0.23 at three), FPSq-chirp,
+#     FPCape-const_short and FPSub-sail_6000 have NO clean position at any
+#     column count.  LES-CNN-SVGP stays near rho ~ 1 into the upper right
+#     and the baselines fill the lower half, so the round-5 premise
+#     ("upper right empty by construction") holds for the baselines only.
+#   * So the box goes BELOW THE AXES, under the x-axis name, as a FIGURE
+#     legend -- one anchor for every member, and the suite's standing
+#     below-axes convention for the other figure families.  The canvas grows
+#     by `C3A_LEGEND_EXTRA_IN` so the axes keep (about) their 0332523 height
+#     instead of being squeezed; the width, type sizes and dpi are unchanged.
+#   * `C3A_ANCHOR_IN_LEGEND = False`: the rho(t_0) = 1 star is an annotation
+#     of an identity, not a curve; the marker stays on the plot and the
+#     caption names it.
+C3A_LEGEND_KW = dict(loc='lower center', bbox_to_anchor=(0.5, 0.0),
+                     borderaxespad=0.1)
+C3A_LEGEND_EXTRA_IN = 0.85        # canvas height added for the two rows
+C3A_ANCHOR_IN_LEGEND = False
+C3A_LEGEND_MAX_DATA_CROSSINGS = 0     # fig_C3a refuses to save above this
+
+
+def _legend_crossings(fig, ax, leg):
+    r"""Count the drawn line segments / markers of `ax` that enter the legend.
+
+    Measured in DISPLAY coordinates after a full draw, so the log abscissa,
+    clipping and the box's real rendered size are all accounted for.
+    Returns `{label: n}` over every visible Line2D on `ax` -- data curves,
+    joins, the anchor marker and the reference rules -- keyed by label
+    (unlabelled lines, i.e. the joins, as `join:<colour>`).  A segment counts
+    when it intersects the box rectangle (Liang-Barsky), a marker when its
+    centre lies inside it.
+    """
+    fig.canvas.draw()
+    rend = fig.canvas.get_renderer()
+    bb = leg.get_window_extent(rend)
+    x0, y0, x1, y1 = bb.x0, bb.y0, bb.x1, bb.y1
+    abox = ax.get_window_extent(rend)
+
+    def seg_hits(p, q):
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        t0, t1 = 0.0, 1.0
+        for pk, qk in ((-dx, p[0] - x0), (dx, x1 - p[0]),
+                       (-dy, p[1] - y0), (dy, y1 - p[1])):
+            if pk == 0.0:
+                if qk < 0.0:
+                    return False
+                continue
+            r = qk / pk
+            if pk < 0.0:
+                t0 = max(t0, r)
+            else:
+                t1 = min(t1, r)
+            if t0 > t1:
+                return False
+        return True
+
+    out = {}
+    for ln in ax.get_lines():
+        if not ln.get_visible():
+            continue
+        xy = ln.get_transform().transform(np.asarray(ln.get_xydata(), float))
+        xy = xy[np.all(np.isfinite(xy), axis=1)]
+        if ln.get_clip_on():          # clipped-away ink cannot cross the box
+            xy[:, 0] = np.clip(xy[:, 0], abox.x0, abox.x1)
+            xy[:, 1] = np.clip(xy[:, 1], abox.y0, abox.y1)
+        lab = str(ln.get_label())
+        if lab.startswith('_'):
+            lab = 'join:%s' % str(ln.get_color())
+        n = 0
+        if ln.get_linestyle() not in ('None', 'none', '', ' '):
+            n += sum(bool(seg_hits(xy[i], xy[i + 1]))
+                     for i in range(len(xy) - 1))
+        if ln.get_marker() not in (None, 'None', 'none', '', ' '):
+            n += int(np.sum((xy[:, 0] >= x0) & (xy[:, 0] <= x1)
+                            & (xy[:, 1] >= y0) & (xy[:, 1] <= y1)))
+        out[lab] = out.get(lab, 0) + n
+    return out
+
 
 def _c3a_time_axis(ax, first_x, veto=None):
     r"""C3a's time axis: LOGARITHMIC, with the `t = t_0` identity kept.
@@ -1115,7 +1197,7 @@ def fig_C3a(case, outdir):
     if not any('corr' in case.arms[a].prog for a in arms):
         return None
     tw = _twins(case)
-    fig, ax = plt.subplots(1, 1, figsize=(9.6, 5.0))
+    fig, ax = plt.subplots(1, 1, figsize=(9.6, 5.0 + C3A_LEGEND_EXTRA_IN))
     ends = []
     sm = {}                       # arm -> (tau, drawn y) for the join below
     win = []                      # what was actually applied, for the record
@@ -1275,20 +1357,57 @@ def fig_C3a(case, outdir):
     # It was the legend TITLE here for a few hours the same day.  The words
     # move to the LaTeX caption, which must now carry them; the legend
     # entries themselves (arm names, anchor, level, crossing) are unchanged.
-    hs = (S.legend_handles(arms) + [anch]
-          + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
-                        label=S.label_for(w)) for w in tw] + [lev]
-          + ([cross] if cross is not None else [])
-          # Sanaa 2026-08-16: the two dashed rules get ONE legend
-          # entry, named by its symbol only.
-          + ([tau_h] if tau_h is not None else []))
-    ax.legend(handles=hs, fontsize=17.0, ncol=1, loc='upper right',
-              framealpha=0.92, facecolor='white', edgecolor='0.7', bbox_to_anchor=(1.01, 1.0))
+    # 2026-09-23 (deck slides 14-19): the box is OPAQUE and sits BELOW the
+    # axes, and it lists CURVES only.  Why, measured: see C3A_LEGEND_KW.
+    # Row 1 = the arm curves (and any twin), row 2 = the two reference
+    # rules; matplotlib fills legend columns first, so the handles are
+    # interleaved column by column, with an invisible spacer where row 2 is
+    # shorter.  The rho(t_0) = 1 star comes back into the legend only with
+    # C3A_ANCHOR_IN_LEGEND = True.
+    row1 = (S.legend_handles(arms)
+            + [plt.Line2D([], [], color=S.PALETTE[w], ls=':', lw=1.1,
+                          label=S.label_for(w)) for w in tw])
+    row2 = ([anch] if C3A_ANCHOR_IN_LEGEND else []) + [lev]         + ([cross] if cross is not None else [])         + ([tau_h] if tau_h is not None else [])   # Sanaa 2026-08-16: ONE
+    #                                                entry for both rules
+    ncol = max(len(row1), len(row2))
+    spacer = plt.Line2D([], [], alpha=0.0, label=' ')
+    hs = []
+    for j in range(ncol):
+        hs.append(row1[j] if j < len(row1) else spacer)
+        hs.append(row2[j] if j < len(row2) else spacer)
+    leg = fig.legend(handles=hs, fontsize=17.0, ncol=ncol, framealpha=1.0,
+                    facecolor='white', edgecolor='0.7', **C3A_LEGEND_KW)
+    leg.set_zorder(10)
     # Sanaa 2026-08-16 ("bigger font everywhere", this figure): opt out of
     # the central size ladder, which would otherwise clamp every size set
     # above back to the suite defaults at save time.
     fig._pp_size_ladder_exempt = True
-    fig.tight_layout(rect=(0, 0.01, 1, 0.97))
+    # reserve the measured legend height (figure fraction) under the axes
+    fig.canvas.draw()
+    _lh = leg.get_window_extent(fig.canvas.get_renderer()).height         / (fig.dpi * fig.get_figheight())
+    fig.tight_layout(rect=(0, _lh + 0.01, 1, 0.97))
+    # THE MACHINE CHECK (2026-09-23): measured on the laid-out canvas, never
+    # assumed from the anchor.  Data ink = every line that is not one of the
+    # two reference rules; the rules are reported but do not veto.
+    _lx = _legend_crossings(fig, ax, leg)
+    _rules = {r'$e^{-1}$', r'$	au_c$'}
+    _data_x = {k: v for k, v in _lx.items() if v and k not in _rules}
+    if sum(_data_x.values()) > C3A_LEGEND_MAX_DATA_CROSSINGS:
+        plt.close(fig)
+        raise RuntimeError('fig_C3a: legend crosses data curves %r (anchor '
+                           '%r)' % (_data_x, C3A_LEGEND_KW))
+    _rend = fig.canvas.get_renderer()
+    _lb = leg.get_window_extent(_rend)
+    _tb = ax.get_tightbbox(_rend)
+    _dec = max(0.0, _tb.y0 - _lb.y1) if _lb.y1 <= _tb.y1 else -1.0
+    if _lb.overlaps(_tb):
+        plt.close(fig)
+        raise RuntimeError('fig_C3a: legend overlaps the axes / tick labels '
+                           '/ x-axis name')
+    print('[C3a legend] gap to axes decorations %.1f px' % _dec)
+    print('[C3a legend] anchor=%r data_crossings=%d rule_crossings=%d'
+          % (C3A_LEGEND_KW, sum(_data_x.values()),
+             sum(v for k, v in _lx.items() if k in _rules)))
     cap = (S.population("valid-masked; the run's own corr definition "
                         '(single-source metrics module, metric_version '
                         + str(case.meta.get('metric_version')) + ')')
@@ -1343,7 +1462,11 @@ def fig_C3a(case, outdir):
              'ordinate. '
              'Last-row values are RAW, labelled with '
              'their step and never called final (L016): '
-           + '; '.join(ends) + '. ' + _JOIN_NOTE)
+           + '; '.join(ends) + '. ' + _JOIN_NOTE
+           + (' The open star at (t - t_0)/T_shed = 0 is that identity, '
+              'rho(t_0) = 1 -- an annotation, not a curve, so it has no '
+              'legend entry; the caption must name it.'
+              if not C3A_ANCHOR_IN_LEGEND else ''))
     return S.save(fig, outdir, name, case, cap, _prov(case),
                   time_averaged=False)
 
