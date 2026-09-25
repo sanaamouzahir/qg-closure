@@ -16,6 +16,34 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-24 [e1-land] runplots: undefined front radii plotted as numbers (L016)
+Symptom:  in the P2 family history_r_shock figure the K1_30 curve jumped
+          0.04 -> 0.37 at t = 0.25 and dropped to "0" at t = 1.2; K1_30 has
+          no shock.
+Cause:    the lanes' diagnostics.csv carries sentinel numbers that mean
+          "undefined": the argmax-of(-drho/dr) radius returns dx/2 = 0.0078
+          when the argmax lands on the first cell (every C3-family lane at
+          t = 0, K1_30 at t = 1.2), a single column switched between two
+          different fronts (inner feature, then the outer pressure wave)
+          while always flagged 'ok', and edge-clipped crossings read 0.4922.
+          runplots passed them through as values; JSON sidecars wrote NaN
+          (invalid JSON) rather than null. Nothing converted NaN to 0 — the
+          numbers were sentinels in the source.
+Action:   loaders.py reads the per-ray flags in diagnostics/fronts.csv and
+          sets undefined entries to NaN (crossing radii with any axis ray
+          'none'/'edge'; argmax radii on the first/last cell; r_shock at
+          t = 0 for every lane); figures draw gaps, sidecars write null
+          (allow_nan=False) and record source column + flags; K1_30 maps
+          r_shock to its reported p = 2 p0 radius; tools/check_plots.py
+          re-derives the undefined set independently from the raw csv and
+          fronts.csv and fails on a number where the source is undefined
+          (negative-tested on injected values); commit 0b0b83b; all 21 runs
+          regenerated (histories) and pass.
+Rule:     a diagnostic that can be undefined must write an explicit NaN/flag,
+          never a sentinel number; every plotting/loading layer propagates
+          undefined as NaN/null and renders it as a gap; a check re-derives
+          the undefined set from the raw source.
+
 ## 2026-09-24 [e1-land] runplots: --sedov flag drew nothing
 Symptom:  the Sedov overlay requested by --sedov never appeared.
 Cause:    the reference array `exact` was never assigned in make_plots.py,
