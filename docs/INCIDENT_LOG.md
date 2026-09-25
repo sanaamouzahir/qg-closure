@@ -61,11 +61,21 @@ Symptom:  diagnostics' snapshots/cons_*.npy glob hard-failed in three runs
 Cause:    cons_t0_manager_buffer.npy (the t=0 conversion-check reference,
           no .json sidecar) was mapped into snapshots/; run_pilot.py in the
           same three runs also writes it to snapshots/.
-Action:   PENDING (2026-09-25): the ORCD move to setup/ (mv -n, sha256
-          before/after), the run_pilot.py repoint to setup/, the PATH_MAP
-          update and the diagnostics re-run were not executed because the
-          ORCD socket was down. Until then diagnostics need the symlink-view
-          workaround. Update this entry when done.
+Action:   2026-09-25: moved on ORCD with mv -n inside Slurm job 23904851
+          to <run>/setup/cons_t0_manager_buffer.npy in all three runs, sha256
+          equal before/after (P1 ca2f27b5...; both P2 b37728a7..., same t=0
+          IC). None of the three setup/ folders holds a conversion.json (these
+          runs record the t=0 check in tables/run_summary.json); buffer in setup/
+          anyway. ORCD-wide check: no other snapshots/ file lacks a .json
+          sidecar and there are no non-cons files. run_pilot.py in the three
+          runs now writes the buffer to setup/; deployed with sha256 equal on
+          both sides. PATH_MAP.md lines 362/516/573 updated (laptop and ORCD,
+          sha equal). Diagnostics re-run with --out-root to ~/scratch, job
+          23905415, no symlink view: exit 0 for all three.
+          diagnostics.csv (and P1 step_history.csv) are byte-identical to the
+          archive. summary.json differs by one string line only: the P1
+          conservation label "snapshots_npy" -> "snapshots/"; the P2 case_dir
+          is now a relative path instead of the old absolute one.
 Rule:     restructure mappings classify every file by role (snapshot vs
           reference vs table), and the verification step runs each run's
           diagnostics end to end, not only a compile check.

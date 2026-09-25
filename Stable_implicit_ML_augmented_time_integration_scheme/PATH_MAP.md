@@ -359,7 +359,7 @@ Old lane id -> new case/run: see each family README (experiments/P1_hotspots_the
 | `experiments/P1_thermal_wave_pilot/10k0/diagnostics.py` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/code/diagnostics.py` |
 | `experiments/P1_thermal_wave_pilot/10k0/numerical_setup.json` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/numerical_setup.json` |
 | `experiments/P1_thermal_wave_pilot/10k0/preflight.py` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/code/preflight.py` |
-| `experiments/P1_thermal_wave_pilot/10k0/results_64/cons_t0_manager_buffer.npy` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/snapshots/cons_t0_manager_buffer.npy` |
+| `experiments/P1_thermal_wave_pilot/10k0/results_64/cons_t0_manager_buffer.npy` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/setup/cons_t0_manager_buffer.npy` |
 | `experiments/P1_thermal_wave_pilot/10k0/results_64/diagnostics/diagnostics.csv` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/tables/diagnostics.csv` |
 | `experiments/P1_thermal_wave_pilot/10k0/results_64/diagnostics/png_move_manifest.tsv` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/tables/png_move_manifest.tsv` |
 | `experiments/P1_thermal_wave_pilot/10k0/results_64/diagnostics/step_history.csv` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-6T3_mu2.1e-7/runs/N64_t2.0/tables/step_history.csv` |
@@ -513,7 +513,7 @@ Old lane id -> new case/run: see each family README (experiments/P1_hotspots_the
 | `experiments/P2_point_explosion/C03/diagnostics.py` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/code/diagnostics.py` |
 | `experiments/P2_point_explosion/C03/numerical_setup.json` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/setup/numerical_setup.json` |
 | `experiments/P2_point_explosion/C03/preflight.py` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/code/preflight.py` |
-| `experiments/P2_point_explosion/C03/results_64/cons_t0_manager_buffer.npy` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/snapshots/cons_t0_manager_buffer.npy` |
+| `experiments/P2_point_explosion/C03/results_64/cons_t0_manager_buffer.npy` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/setup/cons_t0_manager_buffer.npy` |
 | `experiments/P2_point_explosion/C03/results_64/diagnostics/diagnostics.csv` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/tables/diagnostics.csv` |
 | `experiments/P2_point_explosion/C03/results_64/diagnostics/png_move_manifest.tsv` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/tables/png_move_manifest.tsv` |
 | `experiments/P2_point_explosion/C03/results_64/diagnostics/summary.json` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/tables/summary.json` |
@@ -570,7 +570,7 @@ Old lane id -> new case/run: see each family README (experiments/P1_hotspots_the
 | `experiments/P2_point_explosion/C03_mu1em6/diagnostics.py` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/runs/N64_t1.2/code/diagnostics.py` |
 | `experiments/P2_point_explosion/C03_mu1em6/numerical_setup.json` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/runs/N64_t1.2/setup/numerical_setup.json` |
 | `experiments/P2_point_explosion/C03_mu1em6/preflight.py` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/runs/N64_t1.2/code/preflight.py` |
-| `experiments/P2_point_explosion/C03_mu1em6/results_64/cons_t0_manager_buffer.npy` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/runs/N64_t1.2/snapshots/cons_t0_manager_buffer.npy` |
+| `experiments/P2_point_explosion/C03_mu1em6/results_64/cons_t0_manager_buffer.npy` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/runs/N64_t1.2/setup/cons_t0_manager_buffer.npy` |
 | `experiments/P2_point_explosion/C03_mu1em6/results_64/diagnostics/diagnostics.csv` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/runs/N64_t1.2/tables/diagnostics.csv` |
 | `experiments/P2_point_explosion/C03_mu1em6/results_64/diagnostics/png_move_manifest.tsv` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/runs/N64_t1.2/tables/png_move_manifest.tsv` |
 | `experiments/P2_point_explosion/C03_mu1em6/results_64/diagnostics/summary.json` | `experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/runs/N64_t1.2/tables/summary.json` |

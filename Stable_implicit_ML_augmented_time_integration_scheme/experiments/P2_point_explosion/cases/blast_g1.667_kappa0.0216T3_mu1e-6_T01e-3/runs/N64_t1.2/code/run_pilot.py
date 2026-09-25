@@ -124,7 +124,7 @@ logger_cb = StepLogger(DT_INIT)
 sm = SimulationManager(im, callbacks=[logger_cb])
 nhx, nhy, nhz = sm.domain_information.domain_slices_conservatives
 cons0_mgr = np.asarray(jxf.simulation_buffers.material_fields.conservatives[..., nhx, nhy, nhz])
-np.save(os.path.join(SNAPS, "cons_t0_manager_buffer.npy"), cons0_mgr)
+np.save(os.path.join(RUN_ROOT, "setup", "cons_t0_manager_buffer.npy"), cons0_mgr)  # t=0 reference, not a snapshot (no sidecar): setup/
 summary["dt_init_exact"] = DT_INIT
 print("== dt used by step 1 (exact, from initialisation):", DT_INIT, flush=True)
 t0 = time.perf_counter()
