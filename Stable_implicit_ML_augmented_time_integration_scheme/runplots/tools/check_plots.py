@@ -1,17 +1,21 @@
 """Spec-6 checks on a finished run's plots/ (JSON sidecars only; read-only).  One line per run + details on failure.
+Reads layout v2 (runplots/paths.py): plots/{png,pdf,json}, plots/animation/{frames2d,frames3d,json,video}.
 
     python check_plots.py [--sedov] <results_dir> [...]
 Checks: file counts; colour limits identical across the four slice times, the sequence and every frame2d (T, rho);
 ratio history at t=0 / t=end vs the raw diagnostics.csv column (independent read); Sedov overlay never on kappa0 != 0,
 and PRESENT (history_r_shock + profiles_rho) on kappa0 == 0 whenever --sedov was requested (read from
 plots/make_plots_options.json; plots made before that file existed use this script's --sedov flag); frame counts equal
-the number of h5 outputs; front radii (L016): for r_shock / r_front in the run's and the family's sidecars, re-derive
+the number of h5 outputs; layout: every folder under plots/ (and the family plots root) that holds a .png holds nothing
+else, and no figure file is left loose in a plots root or animation/; front radii (L016): for r_shock / r_front in the run's and the family's sidecars, re-derive
 from the raw csv column named in the sidecar ('source') and from diagnostics/fronts.csv (axis rays, independent of
 runplots) which entries are undefined -- csv NaN/empty/non-numeric, a crossing ray flagged 'none'/'edge', an argmax ray
 on the first/last cell, r_shock at t = 0 -- and FAIL if such an entry is plotted as a number (in particular exactly 0 at
 t > 0), if a defined entry is plotted as null, or if a defined entry differs from the csv value.
 """
 import csv, glob, json, math, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from runplots.paths import run_plots, family_plots, figure_file          # the one layout definition (no matplotlib)
 RATIO_COLS = ["ratio_cv", "ratio_cv_over_ac_3vmag", "ratio_diff_cv_over_ac"]
 AXIS_Q = {"shock_r_neggrad_axis_mean": ("shock_neggrad", "argmax"), "shock_r_absgrad_axis_mean": ("shock_absgrad", "argmax"),
           "shock_r_pjump_axis_mean": ("pjump", "crossing"), "thermal_r_axis_mean": ("thermal", "crossing")}
@@ -58,9 +62,9 @@ def undefined_entries(res, rows, col, key, N, L=1.0):
 def check_fronts(res, rj, rows):
     """L016 check on history_r_shock / history_r_front (run sidecar + family sidecar); returns (ok, msgs, summary)"""
     ok = True; msgs = []; summ = []
-    fam_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(res))), "plots_family")
+    FP = family_plots(os.path.dirname(os.path.dirname(os.path.abspath(res))))
     for key in ("r_shock", "r_front"):
-        sides = [("run", os.path.join(res, "plots", f"history_{key}.json")), ("family", os.path.join(fam_dir, f"history_{key}.json"))]
+        sides = [("run", figure_file(run_plots(res), f"history_{key}", "json")), ("family", figure_file(FP, f"history_{key}", "json"))]
         for where, sp in sides:
             if not os.path.exists(sp): continue
             curves = [c for c in json.load(open(sp))["curves"] if c.get("run") == rj["name"]]
@@ -89,14 +93,30 @@ def check_fronts(res, rj, rows):
     return ok, msgs, summ
 
 
+def layout_violations(root):
+    """(folder, offending file) pairs under a plots root: a folder holding a .png that also holds a non-.png file, or a
+    file left loose in the root or in animation/ (layout v2 keeps files only in the leaf folders)"""
+    bad = []
+    if not os.path.isdir(root): return bad
+    for d, _, fs in os.walk(root):
+        if any(f.endswith(".png") for f in fs): bad += [(d, f) for f in fs if not f.endswith(".png")]
+        if os.path.normpath(d) in (os.path.normpath(root), os.path.normpath(os.path.join(root, "animation"))):
+            bad += [(d, f) for f in fs if (d, f) not in bad]
+    return bad
+
+
 def check(res, sedov_cli=False):
-    P = os.path.join(res, "plots"); A = os.path.join(P, "animation"); msgs = []; ok = True
+    P = run_plots(res); msgs = []; ok = True
     rj = json.load(open(os.path.join(res, "run.json")))
-    files = os.listdir(P)
-    n = {e: sum(f.endswith(e) for f in files) for e in (".png", ".pdf", ".json")}
-    anim = os.listdir(A)
-    f2 = sorted(f for f in anim if f.startswith("frame2d_") and f.endswith(".png"))
-    f3 = sorted(f for f in anim if f.startswith("frame3d_") and f.endswith(".png"))
+    ls = lambda d: os.listdir(d) if os.path.isdir(d) else []
+    n = {".png": len(ls(P.png)), ".pdf": len(ls(P.pdf)), ".json": len(ls(P.json))}
+    for e, d in ((".png", P.png), (".pdf", P.pdf), (".json", P.json)):
+        other = [f for f in ls(d) if not f.endswith(e)]
+        if other: ok = False; msgs.append(f"{d}: non-{e} files {other[:5]}")
+    lv = layout_violations(P.root) + layout_violations(family_plots(os.path.dirname(os.path.dirname(os.path.abspath(res)))).root)
+    if lv: ok = False; msgs += [f"layout: {f} in {d}" for d, f in lv[:10]]
+    f2 = sorted(f for f in ls(P.frames2d) if f.startswith("frame2d_") and f.endswith(".png"))
+    f3 = sorted(f for f in ls(P.frames3d) if f.startswith("frame3d_") and f.endswith(".png"))
     f3p = [f for f in f3 if "mplplaceholder" in f]
     nh5 = len(glob.glob(os.path.join(res, "**", "domain", "data_*.h5"), recursive=True))
     if len(f2) != nh5 or len(f3) != nh5: ok = False; msgs.append(f"frames {len(f2)}/{len(f3)} vs h5 {nh5}")
@@ -104,18 +124,18 @@ def check(res, sedov_cli=False):
     lim = {}
     for fld in ("T", "rho", "p", "mach"):
         vals = set()
-        for f in glob.glob(os.path.join(P, f"slice_{fld}_z0.5_t*.json")) + [os.path.join(P, f"slices_{fld}_sequence.json")]:
+        for f in glob.glob(figure_file(P, f"slice_{fld}_z0.5_t*", "json")) + [figure_file(P, f"slices_{fld}_sequence", "json")]:
             d = json.load(open(f)); vals.add((d["vmin"], d["vmax"]))
         lim[fld] = vals
         if len(vals) != 1: ok = False; msgs.append(f"{fld} slice limits differ {vals}")
     for fld in ("T", "rho"):
-        fv = {tuple(json.load(open(os.path.join(A, f[:-4] + ".json")))["limits"][fld].values()) for f in f2}
+        fv = {tuple(json.load(open(os.path.join(P.anim_json, f[:-4] + ".json")))["limits"][fld].values()) for f in f2}
         if len(fv) != 1 or fv != lim[fld]: ok = False; msgs.append(f"{fld} frame limits {fv} vs slices {lim[fld]}")
     # ratio vs raw csv
     rows = list(csv.DictReader(open(os.path.join(res, "diagnostics", "diagnostics.csv"))))
     col = next((c for c in RATIO_COLS if c in rows[0]), None); rtxt = "ratio n/a"
     if col:
-        h = json.load(open(os.path.join(P, "history_ratio.json")))["curves"][0]["values"]
+        h = json.load(open(figure_file(P, "history_ratio", "json")))["curves"][0]["values"]
         r0, r1 = float(rows[0][col]), float(rows[-1][col])
         if not (abs(h[0] - r0) <= 1e-12 * max(1, abs(r0)) and abs(h[-1] - r1) <= 1e-12 * max(1, abs(r1))):
             ok = False; msgs.append(f"ratio sidecar {h[0]},{h[-1]} vs csv {r0},{r1}")
@@ -123,16 +143,16 @@ def check(res, sedov_cli=False):
     okf, mf, summ = check_fronts(res, rj, rows)
     if not okf: ok = False; msgs += mf
     # sedov
-    hs = os.path.join(P, "history_r_shock.json")
+    hs = figure_file(P, "history_r_shock", "json")
     has_sedov = os.path.exists(hs) and "exact" in json.load(open(hs))
-    prof = json.load(open(os.path.join(P, "profiles_rho.json")))
+    prof = json.load(open(figure_file(P, "profiles_rho", "json")))
     has_sedov_p = any("r_exact" in c for c in prof["curves"])
     if (has_sedov or has_sedov_p) and rj["kappa0"] != 0: ok = False; msgs.append("Sedov overlay on a kappa0 != 0 run")
-    op = os.path.join(P, "make_plots_options.json")               # written by make_plots; CLI --sedov for older plots
+    op = figure_file(P, "make_plots_options", "json")             # written by make_plots; CLI --sedov for older plots
     requested = json.load(open(op))["sedov"] if os.path.exists(op) else sedov_cli
     if requested and rj["kappa0"] == 0 and not (has_sedov and has_sedov_p):
         ok = False; msgs.append(f"--sedov requested but overlay missing (history_r_shock {has_sedov}, profiles_rho {has_sedov_p})")
-    mp4 = [f for f in anim if f.endswith(".mp4")]
+    mp4 = [f for f in ls(P.video) if f.endswith(".mp4")]
     print(f"{rj['name']:18s} {'PASS' if ok else 'FAIL'}  png {n['.png']} pdf {n['.pdf']} json {n['.json']}  "
           f"frame2d {len(f2)}  frame3d {len(f3)} ({'placeholder' if f3p else 'pyvista'})  mp4 {sorted(mp4)}  "
           f"{rtxt}  sedov {'yes' if has_sedov and has_sedov_p else 'no'}  "

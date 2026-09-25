@@ -4,23 +4,28 @@ Approved conventions (2026-09-24) implemented as code. Tested end to end here on
 
 ## 1. What it produces, per run
 
+Layout v2 (2026-09-25): every folder that holds images holds ONLY .png files. The folder names are defined once, in `runplots/paths.py` (`plot_paths`, `run_plots`, `family_plots`, `figure_file`); every writer and `tools/check_plots.py` use it.
 ```
 <run_dir>/plots/
-    slice_<field>_z0.5_t<val>.png/.pdf/.json   mid-plane slices, field in {T, rho, p, mach}, at t = 0, early, middle, end
-    slices_<field>_sequence.png/.pdf/.json      the four slices in one row, shared colourbar
-    profiles_<field>.png/.pdf/.json             shell-averaged radial profiles (rho, p, T, vr) at the same four times
-    history_<key>.png/.pdf/.json                maxT, minrho, minp, maxmach, ratio (= lambda_diff/lambda_ac), r_shock, r_front,
+    png/  pdf/  json/                           one file per figure stem in each (json = sidecar with exactly the arrays plotted;
+                                                json/ also holds make_plots_options.json). Figure stems:
+        slice_<field>_z0.5_t<val>               mid-plane slices, field in {T, rho, p, mach}, at t = 0, early, middle, end
+        slices_<field>_sequence                 the four slices in one row, shared colourbar
+        profiles_<field>                        shell-averaged radial profiles (rho, p, T, vr) at the same four times
+        history_<key>                           maxT, minrho, minp, maxmach, ratio (= lambda_diff/lambda_ac), r_shock, r_front,
                                                 ekin_frac, mass_drift, energy_drift, limiter
-    history_dt_limits.png/.pdf/.json            dt used with the acoustic, heat and viscous explicit limits
+        history_dt_limits                       dt used with the acoustic, heat and viscous explicit limits
     animation/
-        frame2d_<iii>.png                       one per saved output: T slice | rho slice | ratio and max Mach traces with a moving marker
-        frame3d_<iii>.png                       one per saved output: cutaway iso-surfaces (rho at the shock, T at the thermal front, T at the core)
-        animation2d.mp4, animation3d.mp4        ffmpeg, 6 fps, H.264 (the PNG frames stay for Blender)
+        frames2d/frame2d_<iii>.png              one per saved output: T slice | rho slice | ratio and max Mach traces with a moving marker
+        frames3d/frame3d_<iii>.png              one per saved output: cutaway iso-surfaces (rho at the shock, T at the thermal front, T at the core)
+        json/frame2d_<iii>.json                 colour limits used by each 2D frame
+        video/animation2d.mp4, animation3d.mp4  ffmpeg, 6 fps, H.264 (the PNG frames stay for Blender)
 ```
 Family figures (lanes overlaid, lane S overlaid on each conduction lane's profiles):
 ```
-<experiment_dir>/plots_family/history_<key>.png, profiles_<field>_<lane>_vs_S.png
+<experiment_dir>/plots_family/{png,pdf,json}/history_<key>.*, profiles_<field>_<lane>_vs_S.*
 ```
+Plots made before layout v2 (everything flat in plots/ and plots/animation/) were moved, not regenerated, by `tools/move_to_layout_v2.py` (dry run by default; `--apply` moves; per-type count and byte totals checked before/after; manifest `json/moves.tsv` = old path, new path, sha256). It also moves the lanes' own diagnostics PNGs into `diagnostics/png/` (manifest `diagnostics/png_move_manifest.tsv`); the csv/json files stay at the diagnostics level, where the lane scripts and `loaders.py` read them. Lane scripts that write new diagnostics PNGs still write them next to the csv (lane code is not changed by runplots); rerun the mover after such a lane step.
 Every figure: three-line header (the governing equations, then the run parameters gamma, kappa law, mu, T0, N, t); figures that use c, v, lambda_ac, lambda_diff carry the definitions footer; math-only labels; fixed lane colours; grids by line style; one colormap per field with colour limits fixed over the whole run; a JSON sidecar with exactly the arrays plotted.
 
 ## 2. Install and run
@@ -71,7 +76,7 @@ P1: k0 64^3, k0 128^3, 10k0 64^3.  P2: S 64^3, S 128^3 (`--sedov`), C03 and C3 (
 
 ## 5. Frames for Blender
 
-Frames are PNG, 150 dpi, identical size within a run, one per saved output (P1: 21 at dt_save = 0.1; P2: 25 at 0.05). For smoother videos of future runs, set the save interval to 0.02 (about 60 frames per unit time); the pipeline does not change. The 3D frames use PyVista off-screen when it imports (`pip install pyvista`; on the GPU node it needs an EGL/OSMesa-capable VTK, e.g. `pip install vtk-osmesa` from the VTK wheel index if the default wheel cannot open a display); without it a matplotlib placeholder is written as `frame3d_mplplaceholder_<iii>.png` and flagged, so the run still completes.
+Frames are PNG, 150 dpi, identical size within a run, one per saved output (P1: 21 at dt_save = 0.1; P2: 25 at 0.05). For smoother videos of future runs, set the save interval to 0.02 (about 60 frames per unit time); the pipeline does not change. The 3D frames use PyVista off-screen when it imports (`pip install pyvista`; on the GPU node it needs an EGL/OSMesa-capable VTK, e.g. `pip install vtk-osmesa` from the VTK wheel index if the default wheel cannot open a display); without it a matplotlib placeholder is written as `frames3d/frame3d_mplplaceholder_<iii>.png` and flagged, so the run still completes.
 
 ## 6. Checks before reporting
 

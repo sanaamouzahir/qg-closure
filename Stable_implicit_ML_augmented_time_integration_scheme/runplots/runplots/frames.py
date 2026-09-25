@@ -1,8 +1,10 @@
 """Animation frames, one per saved output, and their assembly.
 
-    plots/animation/frame2d_<iii>.png    T slice | rho slice | histories with a moving marker   (layout approved 2026-09-24)
-    plots/animation/frame3d_<iii>.png    cutaway iso-surfaces: rho at the shock, T at the thermal front, T at the hot core
-    plots/animation/animation2d.mp4, animation3d.mp4   (ffmpeg, 6 fps; frames are kept for Blender)
+    plots/animation/frames2d/frame2d_<iii>.png   T slice | rho slice | histories with a moving marker   (layout approved 2026-09-24)
+    plots/animation/json/frame2d_<iii>.json      colour limits used by that frame
+    plots/animation/frames3d/frame3d_<iii>.png   cutaway iso-surfaces: rho at the shock, T at the thermal front, T at the hot core
+    plots/animation/video/animation2d.mp4, animation3d.mp4   (ffmpeg, 6 fps; frames are kept for Blender)
+Folder names come from runplots/paths.py (layout v2).
 The 3D frame uses PyVista (off-screen) when importable; otherwise a matplotlib placeholder (flagged in the file name).
 """
 import json, os, subprocess
@@ -22,7 +24,8 @@ def _ticks(ax, x, y):
     ax.set_xticks([e[0], 0.5 * (e[0] + e[1]), e[1]]); ax.set_yticks([e[2], 0.5 * (e[2] + e[3]), e[3]])
 
 
-def frame2d(run, i, out_path, limits, hist_keys=("ratio", "maxmach")):
+def frame2d(run, i, P, limits, hist_keys=("ratio", "maxmach")):
+    """P = paths.PlotPaths of the run; writes frames2d/frame2d_<iii>.png and json/frame2d_<iii>.json under P.anim"""
     F = run.fields(i); x, y, z = run.grid(); k = len(z) // 2; t = float(run.times[i])
     fig = plt.figure(figsize=(9.6, 3.9))
     gs = fig.add_gridspec(2, 3, width_ratios=[1, 1, 1.15], hspace=0.5, wspace=0.55)
@@ -47,8 +50,9 @@ def frame2d(run, i, out_path, limits, hist_keys=("ratio", "maxmach")):
         ax.axvline(t, color="0.6", lw=0.6, ls=":"); ax.set_ylabel(HIST_LABELS.get(key, key))
     axh[0].set_xticklabels([]); axh[1].set_xlabel(r"$t$")
     C.header(fig, run.params, t=t, sup=True, fontsize=8.5); C.footer(fig, y=0.0)
-    fig.savefig(out_path, dpi=150, bbox_inches="tight", pad_inches=0.05); plt.close(fig)
-    with open(out_path[:-4] + ".json", "w") as fh:                 # colour limits actually used by this frame
+    os.makedirs(P.frames2d, exist_ok=True); os.makedirs(P.anim_json, exist_ok=True)
+    fig.savefig(os.path.join(P.frames2d, f"frame2d_{i:03d}.png"), dpi=150, bbox_inches="tight", pad_inches=0.05); plt.close(fig)
+    with open(os.path.join(P.anim_json, f"frame2d_{i:03d}.json"), "w") as fh:                 # colour limits actually used by this frame
         json.dump(dict(t=t, limits=used), fh)
 
 
@@ -61,12 +65,15 @@ def _levels(run, indices):
     return dict(rho=min(1.8 * rho0, 0.6 * rmax), Tfront=0.05 * Ts, Tcore=0.3 * Ts)
 
 
-def frame3d(run, i, out_path, levels, azim):
+def frame3d(run, i, P, levels, azim):
+    """writes frames3d/frame3d_<iii>.png (pyvista) or frames3d/frame3d_mplplaceholder_<iii>.png under P.anim"""
+    os.makedirs(P.frames3d, exist_ok=True)
+    out_path = os.path.join(P.frames3d, f"frame3d_{i:03d}.png")
     try:
         import pyvista as pv
         return _frame3d_pyvista(run, i, out_path, levels, azim, pv)
     except ImportError:
-        return _frame3d_mpl(run, i, out_path.replace("frame3d_", "frame3d_mplplaceholder_"), levels, azim)
+        return _frame3d_mpl(run, i, os.path.join(P.frames3d, f"frame3d_mplplaceholder_{i:03d}.png"), levels, azim)
 
 
 def _frame3d_pyvista(run, i, out_path, levels, azim, pv):
@@ -127,6 +134,7 @@ def _frame3d_mpl(run, i, out_path, levels, azim):
 
 def assemble(frames_dir, pattern, out_mp4, fps=6):
     """frames -> H.264 MP4 (even dimensions enforced); frames stay on disk for Blender"""
+    os.makedirs(os.path.dirname(out_mp4), exist_ok=True)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", os.path.join(frames_dir, pattern),
            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", out_mp4]
     try:

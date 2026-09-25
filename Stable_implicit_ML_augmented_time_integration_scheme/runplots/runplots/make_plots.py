@@ -3,11 +3,13 @@
     python -m runplots.make_plots <run_dir> [--no-3d] [--fields T rho p mach] [--sedov] [--history-only]
     python -m runplots.make_plots --family <out_dir> <run_dir1> <run_dir2> ...
 
-Outputs (one run):
-    <run_dir>/plots/                       static figures (png + pdf + json sidecar)
-    <run_dir>/plots/animation/             frame2d_iii.png, frame3d_iii.png (one per saved output), animation2d.mp4, animation3d.mp4
+Outputs (one run; layout v2 = runplots/paths.py, every folder holding images holds only .png):
+    <run_dir>/plots/png/ pdf/ json/        static figures (png, pdf, json sidecar; json/ also make_plots_options.json)
+    <run_dir>/plots/animation/frames2d/    frame2d_iii.png (one per saved output); animation/json/frame2d_iii.json
+    <run_dir>/plots/animation/frames3d/    frame3d_iii.png (one per saved output)
+    <run_dir>/plots/animation/video/       animation2d.mp4, animation3d.mp4
 Outputs (family):
-    <out_dir>/plots_family/                history_<key>.png with all lanes, profiles with lane S overlaid on each conduction lane
+    <out_dir>/plots_family/png/ pdf/ json/ history_<key> with all lanes, profiles with lane S overlaid on each conduction lane
 """
 import argparse, json, os, sys
 import numpy as np
@@ -39,8 +41,7 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
     slices, profiles, frames and make_plots_options.json stay as they are."""
     C.apply_style()
     run = Run(run_dir)
-    out = os.path.join(run.dir, "plots"); anim = os.path.join(out, "animation")
-    os.makedirs(anim, exist_ok=True)
+    P = C.run_plots(run.dir)
     idx = pick_indices(run)
     all_idx = list(range(len(run.times)))
     print(f"[{run.name}] {len(run.times)} outputs, t = {run.times[0]:.3g} .. {run.times[-1]:.3g}")
@@ -50,48 +51,49 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
             raise ValueError(f"--sedov on kappa0 = 0 run {run.name} but run.json has no E0")
         exact_label = r"$r_s=\xi_0(E_0t^{2}/\rho_0)^{1/5}$"; rs = sedov_radius(run.params)
     if history_only:
-        _histories(run, out, rs, exact_label); print(f"[{run.name}] histories done -> {out}"); return
+        _histories(run, P, rs, exact_label); print(f"[{run.name}] histories done -> {P.root}"); return
     limits = {name: FIG._limits(run, name, all_idx[:: max(1, len(all_idx) // 8)]) for name in set(fields) | {"T", "rho"}}
 
     # slices and sequences
     for name in fields:
         for i in idx:
-            FIG.slice_figure(run, i, name, os.path.join(out, f"slice_{name}_z0.5_t{run.times[i]:.2f}"), limits=limits[name])
-        FIG.slices_sequence(run, name, os.path.join(out, f"slices_{name}_sequence"), idx, limits[name])
+            FIG.slice_figure(run, i, name, P, f"slice_{name}_z0.5_t{run.times[i]:.2f}", limits=limits[name])
+        FIG.slices_sequence(run, name, P, f"slices_{name}_sequence", idx, limits[name])
 
     # radial profiles (single centred spot); Sedov curve for rho only if the run provides E0 and kappa0 == 0
     exact = None
-    with open(os.path.join(out, "make_plots_options.json"), "w") as fh:     # read by tools/check_plots.py
+    os.makedirs(P.json, exist_ok=True)
+    with open(C.figure_file(P, "make_plots_options", "json"), "w") as fh:     # read by tools/check_plots.py
         json.dump(dict(sedov=bool(sedov), fields=list(fields), do_3d=bool(do_3d)), fh)
     for name in ("rho", "p", "T", "vr"):
-        FIG.profiles_figure(run, name, os.path.join(out, f"profiles_{name}"), idx, exact=exact, exact_label=exact_label,
+        FIG.profiles_figure(run, name, P, f"profiles_{name}", idx, exact=exact, exact_label=exact_label,
                             vline=rs if name == "rho" else None)
 
-    _histories(run, out, rs, exact_label)
+    _histories(run, P, rs, exact_label)
 
     # animation frames
     for i in all_idx:
-        FR.frame2d(run, i, os.path.join(anim, f"frame2d_{i:03d}.png"), limits)
-    FR.assemble(anim, "frame2d_%03d.png", os.path.join(anim, "animation2d.mp4"), fps=fps)
+        FR.frame2d(run, i, P, limits)
+    FR.assemble(P.frames2d, "frame2d_%03d.png", os.path.join(P.video, "animation2d.mp4"), fps=fps)
     if do_3d:
         levels = FR._levels(run, all_idx)
         az = np.linspace(-150, -60, len(all_idx))
         for i in all_idx:
-            FR.frame3d(run, i, os.path.join(anim, f"frame3d_{i:03d}.png"), levels, az[i])
-        pat = "frame3d_%03d.png" if os.path.exists(os.path.join(anim, "frame3d_000.png")) else "frame3d_mplplaceholder_%03d.png"
-        FR.assemble(anim, pat, os.path.join(anim, "animation3d.mp4"), fps=fps)
-    print(f"[{run.name}] done -> {out}")
+            FR.frame3d(run, i, P, levels, az[i])
+        pat = "frame3d_%03d.png" if os.path.exists(os.path.join(P.frames3d, "frame3d_000.png")) else "frame3d_mplplaceholder_%03d.png"
+        FR.assemble(P.frames3d, pat, os.path.join(P.video, "animation3d.mp4"), fps=fps)
+    print(f"[{run.name}] done -> {P.root}")
 
 
-def _histories(run, out, rs, exact_label):
+def _histories(run, P, rs, exact_label):
     if run.history is not None:
         for key, logy in HISTORY_KEYS:
             if key in run.history:
                 ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
-                FIG.history_figure([run], key, os.path.join(out, f"history_{key}"), logy=logy, reference=ref,
+                FIG.history_figure([run], key, P, f"history_{key}", logy=logy, reference=ref,
                                    exact=(rs, exact_label) if (key == "r_shock" and rs is not None) else None)
         if "dt" in run.history:
-            FIG.dt_limits_figure(run, os.path.join(out, "history_dt_limits"))
+            FIG.dt_limits_figure(run, P, "history_dt_limits")
 
 
 def family(out_dir, run_dirs):
@@ -101,25 +103,25 @@ def family(out_dir, run_dirs):
     for r in runs: cols.setdefault(C.lane_color(r.lane), set()).add(C.base_lane(r.lane))
     clash = {c: sorted(b) for c, b in cols.items() if len(b) > 1}
     assert not clash, f"lane colour clash in family: {clash}"
-    out = os.path.join(out_dir, "plots_family"); os.makedirs(out, exist_ok=True)
+    P = C.family_plots(out_dir)
     for key, logy in HISTORY_KEYS:
         if any(r.history is not None and key in r.history for r in runs):
             ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
-            FIG.history_figure(runs, key, os.path.join(out, f"history_{key}"), logy=logy, reference=ref)
+            FIG.history_figure(runs, key, P, f"history_{key}", logy=logy, reference=ref)
     base = [r for r in runs if r.params.get("kappa0", 0) == 0]
     if base:
         for r in runs:
             if r is base[0]: continue
             idx = pick_indices(r)
             for name in ("rho", "p", "T"):
-                FIG.profiles_figure(r, name, os.path.join(out, f"profiles_{name}_{r.lane}_vs_{base[0].lane}"), idx, overlay=base[0])
-    print(f"[family] done -> {out}")
+                FIG.profiles_figure(r, name, P, f"profiles_{name}_{r.lane}_vs_{base[0].lane}", idx, overlay=base[0])
+    print(f"[family] done -> {P.root}")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("paths", nargs="+")
-    ap.add_argument("--family", metavar="OUT_DIR", help="make family figures into OUT_DIR/plots_family from the given run dirs")
+    ap.add_argument("--family", metavar="OUT_DIR", help="make family figures into OUT_DIR/plots_family/{png,pdf,json} from the given run dirs")
     ap.add_argument("--no-3d", action="store_true")
     ap.add_argument("--sedov", action="store_true", help="overlay the Sedov shock radius on kappa0 = 0 runs (needs E0 in run.json)")
     ap.add_argument("--fields", nargs="+", default=["T", "rho", "p", "mach"])

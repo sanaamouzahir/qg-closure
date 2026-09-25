@@ -9,6 +9,7 @@ import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm, Normalize
+from .paths import plot_paths, run_plots, family_plots, figure_file          # the one layout definition (layout v2)
 
 # ---- style ------------------------------------------------------------------------------------------------------
 RC = {
@@ -145,13 +146,13 @@ def footer(fig, y=-0.02, fontsize=6.5):
     fig.text(0.5, y, DEFS, ha="center", va="top", fontsize=fontsize)
 
 # ---- saving ---------------------------------------------------------------------------------------------------------
-def save(fig, path_stem, data=None, pdf=True, dpi=300, pad=0.03):
-    """PNG (+PDF) and a JSON sidecar with exactly the arrays plotted."""
-    os.makedirs(os.path.dirname(path_stem), exist_ok=True)
-    fig.savefig(path_stem + ".png", bbox_inches="tight", pad_inches=pad, dpi=dpi)
-    if pdf: fig.savefig(path_stem + ".pdf", bbox_inches="tight", pad_inches=pad)
+def save(fig, P, stem, data=None, pdf=True, dpi=300, pad=0.03):
+    """P = a paths.PlotPaths; writes png/<stem>.png (+ pdf/<stem>.pdf) and json/<stem>.json with exactly the arrays plotted."""
+    for d in (P.png, P.pdf, P.json): os.makedirs(d, exist_ok=True)
+    fig.savefig(figure_file(P, stem, "png"), bbox_inches="tight", pad_inches=pad, dpi=dpi)
+    if pdf: fig.savefig(figure_file(P, stem, "pdf"), bbox_inches="tight", pad_inches=pad)
     if data is not None:
-        with open(path_stem + ".json", "w") as fh:
+        with open(figure_file(P, stem, "json"), "w") as fh:
             json.dump(_jsonable(data), fh, allow_nan=False)      # NaN/inf are written as null (L016), never as numbers
     plt.close(fig)
 

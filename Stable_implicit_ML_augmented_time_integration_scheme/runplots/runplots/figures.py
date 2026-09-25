@@ -5,7 +5,7 @@
     profiles_<field>.png                 radial profiles at four times (+ exact curve when given)
     history_<quantity>.png               time history of one diagnostic (family figures overlay lanes)
     history_dt_limits.png                dt used and the three explicit limits
-    iso3d_t<val>.png                     cutaway iso-surfaces (see frames.py)
+Each figure <stem> is written as png/<stem>.png, pdf/<stem>.pdf, json/<stem>.json under its plots root (runplots/paths.py).
 """
 import numpy as np
 import matplotlib.pyplot as plt
@@ -32,7 +32,7 @@ def _limits(run, name, indices):
     return lo, hi
 
 
-def slice_figure(run, i, name, out_stem, limits=None, plane="z"):
+def slice_figure(run, i, name, P, stem, limits=None, plane="z"):
     F = run.fields(i); x, y, z = run.grid()
     k = len(z) // 2
     A = F[name][:, :, k] if plane == "z" else F[name][:, k, :]
@@ -43,11 +43,11 @@ def slice_figure(run, i, name, out_stem, limits=None, plane="z"):
     ax.set_xlabel(r"$x$"); ax.set_ylabel(r"$y$"); _ticks(ax, x, y)
     C.header(ax, run.params, t=float(run.times[i]))
     if name == "mach": C.footer(fig)
-    C.save(fig, out_stem, data=dict(t=float(run.times[i]), x=x, y=y, field=name, values=A,
+    C.save(fig, P, stem, data=dict(t=float(run.times[i]), x=x, y=y, field=name, values=A,
                                     vmin=float(im.norm.vmin), vmax=float(im.norm.vmax)))
 
 
-def slices_sequence(run, name, out_stem, indices, limits):
+def slices_sequence(run, name, P, stem, indices, limits):
     x, y, z = run.grid(); k = len(z) // 2
     fig, axes = plt.subplots(1, len(indices), figsize=(6.9, 2.5), constrained_layout=True)
     for ax, i, lab in zip(axes, indices, "abcdef"):
@@ -59,11 +59,11 @@ def slices_sequence(run, name, out_stem, indices, limits):
     for ax in axes[1:]: ax.set_yticklabels([])
     cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.02); cb.set_label(C.FIELDS[name]["label"])
     C.header(fig, run.params, sup=True, fontsize=7.5)
-    C.save(fig, out_stem, data=dict(times=[float(run.times[i]) for i in indices], field=name,
+    C.save(fig, P, stem, data=dict(times=[float(run.times[i]) for i in indices], field=name,
                                     vmin=float(im.norm.vmin), vmax=float(im.norm.vmax)))
 
 
-def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, overlay=None, vline=None):
+def profiles_figure(run, name, P, stem, indices, exact=None, exact_label=None, overlay=None, vline=None):
     """radial profiles at several times; `exact(r, t)` optional callable; `overlay` = another Run drawn in its own colour"""
     fig, ax = plt.subplots(figsize=(4.8, 3.0))
     alphas = np.linspace(0.35, 1.0, len(indices))
@@ -87,10 +87,10 @@ def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, 
     if C.FIELDS[name]["log"]: ax.set_yscale("log")
     C.header(ax, run.params)
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
-    C.save(fig, out_stem, data=data)
+    C.save(fig, P, stem, data=data)
 
 
-def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=None, ylabel=None, exact=None):
+def history_figure(runs, key, P, stem, logy=False, reference=None, extra_keys=None, ylabel=None, exact=None):
     """one diagnostic against t for one or several runs (lanes by colour, grids by line style)"""
     fig, ax = plt.subplots(figsize=(4.8, 3.0))
     data = dict(key=key, curves=[])
@@ -127,7 +127,7 @@ def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=N
     ax.set_title(C.EQ_LINES + "\n" + _common_par_line(runs), fontsize=7, pad=6)
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
     if key in ("ratio", "lam_diff", "lam_ac", "maxmach", "dt"): C.footer(fig, y=-0.04)
-    C.save(fig, out_stem, data=data)
+    C.save(fig, P, stem, data=data)
 
 
 def _isolated(v):
@@ -150,7 +150,7 @@ def _common_par_line(runs):
     return ",  ".join(parts)
 
 
-def dt_limits_figure(run, out_stem):
+def dt_limits_figure(run, P, stem):
     H = run.history
     fig, ax = plt.subplots(figsize=(4.8, 3.0))
     color = C.lane_color(run.lane)
@@ -160,4 +160,4 @@ def dt_limits_figure(run, out_stem):
     ax.set_yscale("log"); ax.set_xlabel(r"$t$"); ax.set_ylabel(r"$\Delta t$"); ax.set_xlim(0, None)
     C.header(ax, run.params); C.footer(fig, y=-0.04)
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
-    C.save(fig, out_stem, data={k: H[k] for k in H if k.startswith("dt") or k == "t"})
+    C.save(fig, P, stem, data={k: H[k] for k in H if k.startswith("dt") or k == "t"})
