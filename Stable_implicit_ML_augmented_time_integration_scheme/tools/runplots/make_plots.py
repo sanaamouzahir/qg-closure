@@ -1,7 +1,10 @@
 """Make every figure and animation frame for one run, or the family figures for several runs.
 
+    cd <project root>; export PYTHONPATH=$PWD/tools          (the package is tools/runplots/)
     python -m runplots.make_plots <run_dir> [--no-3d] [--fields T rho p mach] [--sedov] [--history-only]
     python -m runplots.make_plots --family <out_dir> <run_dir1> <run_dir2> ...
+<run_dir> = a run root experiments/<family>/cases/<case>/runs/<run>/ (inputs located by paths.py: setup/run.json,
+tables/diagnostics.csv, output/**/data_*.h5); <out_dir> = the experiment dir, e.g. experiments/P2_point_explosion.
 
 Outputs (one run; layout v2 = runplots/paths.py, every folder holding images holds only .png):
     <run_dir>/plots/png/ pdf/ json/        static figures (png, pdf, json sidecar; json/ also make_plots_options.json)
@@ -9,7 +12,9 @@ Outputs (one run; layout v2 = runplots/paths.py, every folder holding images hol
     <run_dir>/plots/animation/frames3d/    frame3d_iii.png (one per saved output)
     <run_dir>/plots/animation/video/       animation2d.mp4, animation3d.mp4
 Outputs (family):
-    <out_dir>/plots_family/png/ pdf/ json/ history_<key> with all lanes, profiles with lane S overlaid on each conduction lane
+    <out_dir>/family_plots/png/ pdf/ json/ history_<key> with all lanes, profiles with lane S overlaid on each conduction lane
+    (file stems and colours use the OLD lane id from run.json "lane" -- the case names are too long for stems; the legends
+    are math-only, i.e. show the parameters, never a lane or case name)
 """
 import argparse, json, os, sys
 import numpy as np
@@ -121,7 +126,7 @@ def family(out_dir, run_dirs):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("paths", nargs="+")
-    ap.add_argument("--family", metavar="OUT_DIR", help="make family figures into OUT_DIR/plots_family/{png,pdf,json} from the given run dirs")
+    ap.add_argument("--family", metavar="OUT_DIR", help="make family figures into OUT_DIR/family_plots/{png,pdf,json} from the given run dirs")
     ap.add_argument("--no-3d", action="store_true")
     ap.add_argument("--sedov", action="store_true", help="overlay the Sedov shock radius on kappa0 = 0 runs (needs E0 in run.json)")
     ap.add_argument("--fields", nargs="+", default=["T", "rho", "p", "mach"])

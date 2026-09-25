@@ -1,6 +1,6 @@
 """Recompute the lane palette's colour-distance figures quoted in runplots/conventions.py and the README.
 
-    python tools/check_palette.py            (from the runplots/ directory; numpy only, matplotlib not needed)
+    python tools/runplots/tools/check_palette.py     (from the project root; numpy only, matplotlib not needed)
 
 Minimum pairwise CIELAB dE76 (sRGB -> linear -> XYZ D65 -> L*a*b*) over (a) all LANE_COLORS slots and (b) the P2
 colours in use = the distinct slots of LANE_SLOT without the P1 lanes (k0, 10k0), in normal vision and under
@@ -12,7 +12,7 @@ import ast, itertools, os, sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONV = os.path.join(HERE, "..", "runplots", "conventions.py")
+CONV = os.path.join(HERE, "..", "conventions.py")                   # tools/runplots/conventions.py (restructure 2026-09-25)
 P1_LANES = ("k0", "10k0")
 
 MACHADO = {                                                       # Machado, Oliveira & Fernandes (2009), severity 1.0

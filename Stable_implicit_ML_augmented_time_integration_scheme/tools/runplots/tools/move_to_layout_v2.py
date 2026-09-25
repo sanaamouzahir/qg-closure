@@ -1,16 +1,20 @@
 """Move existing plot files into layout v2 (runplots/paths.py): no regeneration, only os.rename, never a delete.
 
-    python tools/move_to_layout_v2.py <experiments_dir> [--apply] [--max-depth 6] [--skip GLOB ...] [--only GLOB ...]
---skip / --only: fnmatch patterns on a target's absolute path (e.g. --skip '*/plots_family' '*/Q10_128/*'), so a folder
+    cd <project root>; python tools/runplots/tools/move_to_layout_v2.py <experiments_dir> [--apply] [--max-depth 6]         [--skip GLOB ...] [--only GLOB ...]
+--skip / --only: fnmatch patterns on a target's absolute path (e.g. --skip '*/family_plots' '*/N128_t1.1/*'), so a folder
 another job is still writing can be done later.
 
 Dry run (default) prints the planned moves per folder and their counts; --apply performs them.
 Targets, found by a walk of <experiments_dir> bounded to --max-depth levels:
-  * plots roots: every folder named `plots` or `plots_family`.  Files directly in the root and in root/animation/ go to
+  * plots roots: every folder named `plots`, `family_plots` (restructure 2026-09-25) or `plots_family` (its old name).  Files directly in the root and in root/animation/ go to
     png/ pdf/ json/ animation/{frames2d,frames3d,json,video} by paths.destination().  Manifest: json/moves.tsv.
-  * every other folder that holds a .png next to non-.png files (lane diagnostics/, results_*_preflight, ...): its *.png
-    go to <folder>/png/; everything else stays (lane scripts and loaders read diagnostics.csv / fronts.csv / summary.json
-    at that level).  Manifest: <folder>/png_move_manifest.tsv.
+  * every other folder that holds a .png next to non-.png files: its *.png go to <folder>/png/; everything else stays.
+    Manifest: <folder>/png_move_manifest.tsv.  (Before the 2026-09-25 restructure these were lane diagnostics/ and
+    results_*_preflight/ folders; the restructure put their PNGs in plots/lane_diagnostics_png/ and the manifests in
+    <run>/tables/, so on the new tree this rule should find nothing.)
+  Never entered (SKIP_DIRS): simulation outputs and the run folders that hold no plots (output/, snapshots/, setup/,
+  tables/, logs/, ...).  A plots root of the new tree whose json/moves.tsv was moved to <run>/tables/plots_moves.tsv
+  gets a fresh json/moves.tsv only if a rerun actually moves something (check_plots tolerates it there).
 A destination that already exists (e.g. re-written by runplots after layout v2) is never overwritten: the old file goes to
 <root>/superseded_pre_v2/<same subfolder>/ and is listed as such.  Files matching no rule stay and are reported.
 Before/after, per target: count and total bytes per file extension (recursive); they must be identical, else exit 1.
@@ -18,11 +22,13 @@ Every move records sha256 before, re-hashed after at the destination.  Rerunning
 """
 import argparse, fnmatch, hashlib, os, sys
 from collections import defaultdict
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+# this file is tools/runplots/tools/move_to_layout_v2.py; the package is tools/runplots/, so its parent tools/ goes on sys.path
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from runplots.paths import plot_paths, destination, MOVES_MANIFEST                 # the one layout definition
 
-PLOT_ROOT_NAMES = ("plots", "plots_family")
-SKIP_DIRS = {"domain", "snapshots_npy", "segments", "logs", "__pycache__", ".git"}   # simulation outputs: never entered
+PLOT_ROOT_NAMES = ("plots", "family_plots", "plots_family")          # family_plots = plots_family since the restructure
+SKIP_DIRS = {"domain", "snapshots_npy", "segments", "logs", "__pycache__", ".git",   # simulation outputs: never entered
+             "output", "snapshots", "setup", "tables"}                                # restructure 2026-09-25 run folders
 
 
 def sha256(p):

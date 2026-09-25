@@ -1,14 +1,17 @@
 """Data access for one run.  Everything downstream uses only the `Run` interface below.
 
-Expected run directory (as produced by the P1/P2 lanes):
+Expected run directory = the run root <exp_dir>/cases/<case>/runs/<run>/ (restructure 2026-09-25; file locations are
+defined in paths.py, with fallbacks for old-layout results_<N>/ dirs and the toy run):
     <run_dir>/
-        run.json                      parameters (see REQUIRED_PARAMS) -- written by the lane; see README for the keys
-        <jaxfluids output>/domain/data_<t>.h5   JAX-Fluids HDF5 outputs (searched recursively)
-        diagnostics.csv               one row per output time; column names mapped through HIST_COLUMNS
+        setup/run.json                parameters (see REQUIRED_PARAMS) -- tools/make_runjson.py; see README for the keys
+        output/<jaxfluids case>/domain/data_<t>.h5   JAX-Fluids HDF5 outputs (searched under output/ only)
+        tables/diagnostics.csv        one row per output time; column names mapped through HIST_COLUMNS
+        tables/fronts.csv             per-ray front flags (C3-family lanes), read from the directory of diagnostics.csv
 Adjust HIST_COLUMNS (and, if a lane used other names, H5_KEYS) once; nothing else in the package touches file formats.
 """
 import glob, json, os, re
 import numpy as np
+from .paths import run_file, h5_files
 
 try:
     import h5py
@@ -70,7 +73,7 @@ LANE_HIST_COLUMNS = {
 }
 # front radii: an undefined value (no front, edge-clipped, degenerate) is NaN in the history, a gap in every plot and null
 # in the sidecars -- never 0, never forward-filled (lesson L016).  For the axis-mean columns of the C3-family lanes the
-# per-ray flags are read from diagnostics/fronts.csv (written by the lane's diagnostics.py, source 'axis_line'):
+# per-ray flags are read from tables/fronts.csv (written by the lane's diagnostics.py, source 'axis_line'):
 #   crossing radii (pjump, thermal): flag 'none' (level never reached) or 'edge' (still above the level in the last cell)
 #   on any of the 6 axis rays -> NaN (the mean would mix clipped/absent rays);
 #   argmax radii (neg-grad, abs-grad; the lane always flags them 'ok'): a ray radius on the first cell (r = dx/2:
@@ -106,7 +109,7 @@ H5_KEYS = {
 class Run:
     def __init__(self, run_dir):
         self.dir = os.path.abspath(run_dir)
-        with open(os.path.join(self.dir, "run.json")) as fh:
+        with open(run_file(self.dir, "run.json")) as fh:
             self.params = json.load(fh)
         missing = [k for k in REQUIRED_PARAMS if k not in self.params]
         if missing: raise KeyError(f"run.json in {run_dir} lacks {missing}")
@@ -120,11 +123,8 @@ class Run:
 
     # ---- h5 -----------------------------------------------------------------------------------------------------
     def _find_h5(self):
-        pats = [os.path.join(self.dir, "**", "domain", "data_*.h5"), os.path.join(self.dir, "**", "data_*.h5")]
-        for p in pats:
-            fs = sorted(glob.glob(p, recursive=True))
-            fs = [f for f in fs if "proc" not in os.path.basename(f) or "proc0_" in os.path.basename(f)]
-            if fs: return fs
+        fs = h5_files(self.dir)                                  # <run>/output/** only (paths.h5_files)
+        if fs: return fs
         raise FileNotFoundError(f"no data_*.h5 under {self.dir}")
 
     def _time_of(self, f):
@@ -139,7 +139,8 @@ class Run:
             for k in H5_KEYS[key]:
                 # JAX-Fluids hdf5_writer stores buffer.T ((nz,ny,nx) and (nz,ny,nx,3)); .T restores (nx,ny,nz) and
                 # (3,nx,ny,nz). Verified: the lanes' diagnostics.py read_h5 uses the same .T and its h5-vs-buffer columns
-                # h5_max_abs_drho/dv/dp are <= 5.6e-17 (P2 C3_mu1em6 results_64).
+                # h5_max_abs_drho/dv/dp are <= 5.6e-17 (P2 C3_mu1em6 results_64 =
+                # cases/blast_g1.667_kappa0.216T3_mu1e-6_T01e-3/runs/N64_t1.2 since the 2026-09-25 restructure).
                 if k in h: return np.asarray(h[k]).T
         return None
 
@@ -190,8 +191,7 @@ class Run:
 
     # ---- history ------------------------------------------------------------------------------------------------
     def _load_history(self):
-        p = os.path.join(self.dir, "diagnostics.csv")
-        if not os.path.exists(p): p = os.path.join(self.dir, "diagnostics", "diagnostics.csv")   # P1/P2 lanes' layout
+        p = run_file(self.dir, "diagnostics.csv")                # tables/diagnostics.csv (old: ./ or diagnostics/)
         if not os.path.exists(p) or pd is None: return None
         df = pd.read_csv(p)
         out = {}; self.history_source = {}
