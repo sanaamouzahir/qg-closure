@@ -19,7 +19,7 @@ Every move records sha256 before, re-hashed after at the destination.  Rerunning
 import argparse, fnmatch, hashlib, os, sys
 from collections import defaultdict
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from runplots.paths import plot_paths, destination                  # the one layout definition
+from runplots.paths import plot_paths, destination, MOVES_MANIFEST                 # the one layout definition
 
 PLOT_ROOT_NAMES = ("plots", "plots_family")
 SKIP_DIRS = {"domain", "snapshots_npy", "segments", "logs", "__pycache__", ".git"}   # simulation outputs: never entered
@@ -64,11 +64,11 @@ def plan_plots_root(root):
         for f in sorted(os.listdir(src_dir)):
             s = os.path.join(src_dir, f)
             if not os.path.isfile(s): continue
-            if f == "moves.tsv": continue
+            if f == MOVES_MANIFEST: continue
             dest_dir = destination(P, f)
             if dest_dir is None: unmatched.append(s); continue
             moves.append((s, os.path.join(dest_dir, f)))
-    return moves, unmatched, os.path.join(P.json, "moves.tsv")
+    return moves, unmatched, os.path.join(P.json, MOVES_MANIFEST)
 
 
 def plan_mixed(d):

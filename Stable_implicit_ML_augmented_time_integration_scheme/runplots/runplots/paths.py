@@ -16,6 +16,7 @@ import os
 from collections import namedtuple
 
 LAYOUT_VERSION = 2
+MOVES_MANIFEST = "moves.tsv"          # json/moves.tsv: written by tools/move_to_layout_v2.py when old-layout plots were moved
 PlotPaths = namedtuple("PlotPaths", "root png pdf json anim frames2d frames3d anim_json video")
 
 

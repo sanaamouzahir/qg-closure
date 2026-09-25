@@ -15,7 +15,7 @@ t > 0), if a defined entry is plotted as null, or if a defined entry differs fro
 """
 import csv, glob, json, math, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from runplots.paths import run_plots, family_plots, figure_file          # the one layout definition (no matplotlib)
+from runplots.paths import run_plots, family_plots, figure_file, MOVES_MANIFEST         # the one layout definition (no matplotlib)
 RATIO_COLS = ["ratio_cv", "ratio_cv_over_ac_3vmag", "ratio_diff_cv_over_ac"]
 AXIS_Q = {"shock_r_neggrad_axis_mean": ("shock_neggrad", "argmax"), "shock_r_absgrad_axis_mean": ("shock_absgrad", "argmax"),
           "shock_r_pjump_axis_mean": ("pjump", "crossing"), "thermal_r_axis_mean": ("thermal", "crossing")}
@@ -109,9 +109,9 @@ def check(res, sedov_cli=False):
     P = run_plots(res); msgs = []; ok = True
     rj = json.load(open(os.path.join(res, "run.json")))
     ls = lambda d: os.listdir(d) if os.path.isdir(d) else []
-    n = {".png": len(ls(P.png)), ".pdf": len(ls(P.pdf)), ".json": len(ls(P.json))}
+    n = {e: sum(f.endswith(e) for f in ls(d)) for e, d in ((".png", P.png), (".pdf", P.pdf), (".json", P.json))}
     for e, d in ((".png", P.png), (".pdf", P.pdf), (".json", P.json)):
-        other = [f for f in ls(d) if not f.endswith(e)]
+        other = [f for f in ls(d) if not f.endswith(e) and not (e == ".json" and f == MOVES_MANIFEST)]
         if other: ok = False; msgs.append(f"{d}: non-{e} files {other[:5]}")
     lv = layout_violations(P.root) + layout_violations(family_plots(os.path.dirname(os.path.dirname(os.path.abspath(res)))).root)
     if lv: ok = False; msgs += [f"layout: {f} in {d}" for d, f in lv[:10]]
