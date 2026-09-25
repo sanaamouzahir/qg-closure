@@ -72,4 +72,50 @@ with h5, chain_state.json, segments/, steps.csv, wall_steps.csv, run_meta.json, 
 snapshots_npy/, diagnostics/); `logs/*.log`.
 
 ## Jobs
-(filled in as they run)
+- Restart test 23706208 (CPU, 32^3): 32/32 checks pass. First attempt 23705976 stopped on a first-dt formula tolerance of 1e-6, too tight for 32^3
+  (sampled max T < 1 there, rel 3.9e-6); the tolerance became 1e-4 and the exact field check stayed at 1e-12.
+  Run: straight 40 steps vs 20 steps + restart from the step-20 h5 + 20 steps.
+  - Seam: restarted primitives, T and the forced output are bitwise equal to the h5. Restored t = h5 t = seam row t.
+    E_total diff 0, dt(restart) diff 0, step offset 20, source power at the restored t identical.
+  - Steps 1-20 bitwise equal. Steps 21-40: t, dt, E_total, max T, min rho, alpha, |u|+c agree to <= 2.5e-15 relative.
+  - Step-40 h5 fields differ by <= 1.1e-15 relative to max|field|. E_total(40) diff 0. Budget <= 8e-14 on every row, continuous at the seam.
+  - Force-post + diagnostics smoke test on the chained directory: 0 failed checks.
+- 128^3 chain (L40S, `P2_Q10_128_run.slurm`, afterany):
+  - Segment 1, job 23706575 (node3504): checks passed. P_discrete 1.6458342393e-2. First dt 2.1192763e-5, heat (c_p),
+    rel 1.4e-15 vs the field limit, 2.2e-8 vs the formula. Budget at step 20 -3.75e-13. Stopped by the 5.5 h guard at step
+    135047 (t = 0.8467). 144.1 ms/step.
+  - Segment 2, job 23706576 (node3203): restarted from `point_explosion_Q10_128/domain/data_0.8000019171.h5`
+    (global step 121639; steps 121640-135047 of segment 1 recomputed). Reached t = 1.1000020 at step 218977, status ok,
+    in 4 h 10 min. 150.3 ms/step. Post-steps in the same job: conversion (t = 0 diff 0), t_f = 44.49 +- 0.59 ms (t = 0.5, no source add).
+  - Seam at t = 0.800001917: primitives and T bitwise equal to the h5; t exact; E_total(restart) = seam-row E_total
+    exactly; dt(restart) = seam dt_next exactly (3.5824442e-6); first dt_used rel 1e-11 (t - t_prev cancellation at
+    t = 0.8); source power at the restored t = segment 1 (rel 0); budget residual -5.6587e-12 at the seam row and the
+    row after it; first-step dE - P dt = -1.3e-11 relative to P dt; forced output bitwise equal to the restart h5.
+  - Job 23706577 (spare) found the chain complete and exited in 5 s.
+- Diagnostics 23861553 (CPU): `dedupe_restart_h5.py` moved the one bitwise-equal forced restart output to
+  `results_128/segments/restart_forced_h5/`, leaving 23 unique h5 times. 23/23 outputs finite, 0 failed checks. The single null field
+  is the t = 0 budget ratio (0/0). Copied locally to `results_128/` (not committed).
+  Note: conversion.json / sidecar `source_h5` of t = 0.8000019 names the (bitwise-equal) forced copy, now under segments/.
+
+## Results, 128^3 vs Q10 64^3 (same output times; 64^3 values from ../Q10/results_64)
+- dt: heat (c_p) binds at every step on both grids. 218977 steps (64^3: 54235 to t = 1.1; ratio 4.04). dt_128/dt_64 = 0.25 at t = 0,
+  0.21-0.25 over t = 0.2-1.1.
+- lambda_diff/lambda_ac (c_v), 64 -> 128 (128/64): 61.4 -> 122.9 (2.00) at t = 0; 254 -> 505 (1.98) at 0.5;
+  509 -> 1026 (2.01) at 1.0; 540 -> 1074 (1.99) at 1.1. The 128/64 ratio is 1.95-2.04 at every output except t = 0.15 (1.76)
+  and t = 0.25 (2.35), during cavity formation. Components: lambda_diff scales by 3.91-4.11 and lambda_ac by 2.00-2.02 at those
+  outputs (3.57 and 4.84, and 2.02 and 2.06, at t = 0.15 and 0.25).
+- max alpha_cv: 0.848 / 0.841 (t = 0.5), 1.72 / 1.73 (1.0), 1.82 / 1.82 (1.1). At every output except t = 0.1 and 0.3 it sits in
+  the centre cell of each grid (r = 0.0135 / 0.0068).
+- Centre cell rho, T: 0.1076 / 0.1094, 0.7243 / 0.7264 (t = 0.5); 0.05755 / 0.05758, 0.7443 / 0.7462 (1.0);
+  0.05478 / 0.05548, 0.7468 / 0.7487 (1.1). Shell-averaged rho is flat inside r < 0.05 (varies 3%). At the same radius the
+  two grids agree to < 0.5% (t = 0.5, 1.0).
+- Min rho over steps 0.0528 (64, to t = 1.2) / 0.0555 (128); max T over steps 1.004 / 1.005 (the IC). Peak max Mach 1.282 (t = 0.40) / 1.320 (t = 0.30).
+- p-jump shock radius (axis mean) at t = 1.1: 0.4746 / 0.4575. Distance of the outermost axis ray to the face (0.5): 0.025 / 0.043.
+  Thermal front at t = 1.1: 0.389 / 0.390. Fit R ~ t^n on the p-jump radius (t >= 0.6): n = 0.490 / 0.496.
+- Energy at t = 1.1: E_thermal - bg 0.01556 / 0.01547, E_kinetic 0.00452 / 0.00461, P t 0.0181 / 0.0181. Kinetic share of the
+  added energy: 0.225 / 0.229.
+- Budget |E - E0 - P t|/(P t): at most 2.3e-12 (64, to t = 1.1) / 9.5e-12 (128, every step incl. the seam). Mass <= 1.6e-12 / 5.4e-12.
+  Momentum/mass0 <= 4.3e-19 / 4.0e-20.
+- Limiter counts: 0 at every step to t = 1.1 on both grids (at 64^3 the interpolation limiter began at t = 1.175). Min p over stages 6.0e-4.
+- Sphericity max/min: p-jump 1.00-1.08 (64) / 1.00-1.03 (128); thermal front <= 1.01 on both.
+- Wall 20.9 / 146.9 ms/step. t_f 6.35 / 44.49 ms.
