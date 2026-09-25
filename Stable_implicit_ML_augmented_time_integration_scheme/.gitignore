@@ -5,3 +5,19 @@
 .driver*.sh
 **/__pycache__/
 **/audit_results/
+# restructure 2026-09-25: the qg-closure root .gitignore ignores every "runs/" dir; re-include the run trees here and
+# ignore only their data folders (code/, setup/, README.md stay tracked).
+!runs/
+experiments/*/cases/*/runs/*/output/
+experiments/*/cases/*/runs/*/snapshots/
+experiments/*/cases/*/runs/*/tables/
+experiments/*/cases/*/runs/*/logs/
+experiments/*/cases/*/runs/*/plots/
+experiments/*/cases/*/runs/*/preflight/
+experiments/*/cases/*/runs/*/triage/
+experiments/*/cases/*/logs/
+experiments/*/cases/*/runs/*/setup/run.json
+experiments/*/cases/*/runs/*/setup/run_meta.json
+experiments/*/cases/*/runs/*/setup/conversion.json
+experiments/*/cases/*/runs/*/setup/chain_state.json
+experiments/*/cases/*/runs/*/setup/seg2_case.json
