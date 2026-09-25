@@ -1,11 +1,13 @@
 """Verify jet_fixes.py: (a) a scalar-vs-array toy function, jet vs nested jvp, orders 1..4;
 (b) the 16^3 JAX-Fluids residual, WENO5-Z/HLLC term sets A and C, jet orders 1..4 vs nested jvp
-(rel_l2 + cellwise, e1_checks.check_jet_vs_nested).  Parent modules imported read-only.
+(rel_l2 + cellwise, e1_checks.check_jet_vs_nested).  E1 modules (../../code) imported read-only.
 """
 import json, os, sys, traceback
 import numpy as np
 
-sys.path.insert(0, "..")
+# restructure 2026-09-25: this dir is E1_ad_rung_cost/debug/jet_min_rule/; the E1 modules live in ../../code/,
+# the base setups in ../../setup/ (was: parent dir for both, when this dir was E1_ad_rung_cost/debug_jet/).
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "code")))
 import jax, jax.numpy as jnp
 jax.config.update("jax_enable_x64", True)
 from jax.experimental import jet as jet_mod
@@ -17,7 +19,7 @@ import jet_fixes                  # ... then the corrected min/max rules overrid
 from e1_checks import check_jet_vs_nested, finite
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PAR = os.path.abspath(os.path.join(HERE, ".."))
+PAR = os.path.abspath(os.path.join(HERE, "..", "..", "setup"))      # case_hit.json, num_weno.json
 N = int(os.environ.get("E1_AUDIT_N", 16))
 NSTEPS = 10
 out = {"jax": jax.__version__, "n": N,

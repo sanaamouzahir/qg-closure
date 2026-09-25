@@ -3,6 +3,10 @@
 Times every quantity of E1_SPEC.md section 2 as a separately jitted function on one GPU,
 runs the correctness checks of section 5, and writes results_<numerics>_<set>_<grid>.json.
 
+Layout (restructure 2026-09-25): this file lives in E1_ad_rung_cost/code/; the base setups are read from
+../setup/{case_hit,num_weno,num_aldm}.json; one run directory OUT (--out, e.g. ../results/production_23614136)
+receives OUT/tables/results_<tag>.json and OUT/configs/<tag>/{case_setup.json, numerical_setup.json, state.npy, jxf/}.
+
 Timing protocol (spec section 2): one warm-up call whose wall time IS the compile time
 (trace + lower + compile + execute, measured with perf_counter around the call including
 block_until_ready), then --ntimed timed calls, each block_until_ready'd.  Compilation is
@@ -45,7 +49,9 @@ from e1_ad import make_ad, scatter_mul_rule_selftest
 from e1_checks import (check_d1_vs_fd, check_d2_symmetry, check_jet_vs_nested,
                        finite, rel_l2, cellwise)
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))                     # E1_ad_rung_cost/code
+SETUP = os.path.abspath(os.path.join(HERE, "..", "setup"))            # case_hit.json, num_weno.json, num_aldm.json
+ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))          # project root (holds JAXFLUIDS/)
 GB = 1e9  # spec section 4 quotes 5*n^3*8 bytes as 0.08/0.67/5.4 GB, i.e. decimal GB
 
 
@@ -236,8 +242,8 @@ def env_info():
          "numpy": np.__version__,
          "date_utc": datetime.now(timezone.utc).isoformat(),
          "x64_enabled": bool(jax.config.read("jax_enable_x64"))}
-    for repo, key in ((os.path.join(HERE, "..", "..", "JAXFLUIDS"), "jaxfluids_commit"),
-                      (os.path.join(HERE, "..", ".."), "repo_commit")):
+    for repo, key in ((os.path.join(ROOT, "JAXFLUIDS"), "jaxfluids_commit"),
+                      (ROOT, "repo_commit")):
         try:
             e[key] = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"],
                                     capture_output=True, text=True,
@@ -261,12 +267,15 @@ def main():
     ap.add_argument("--grid", type=int, required=True)
     ap.add_argument("--nsteps", type=int, default=10)
     ap.add_argument("--ntimed", type=int, default=10)
-    ap.add_argument("--out", default=os.path.join(HERE, "results"))
+    ap.add_argument("--out", default=os.path.join(HERE, "..", "results", "production_new"),
+                    help="run directory; results_<tag>.json -> OUT/tables/, per-config files -> OUT/configs/<tag>/")
     a = ap.parse_args()
 
     tag = "%s_%s_%d" % (a.numerics, a.term_set, a.grid)
-    outdir = os.path.abspath(a.out)
-    cfgdir = os.path.join(outdir, tag)
+    rundir = os.path.abspath(a.out)
+    outdir = os.path.join(rundir, "tables")                  # results_<tag>.json (merge_E1.py reads them here)
+    cfgdir = os.path.join(rundir, "configs", tag)            # case_setup.json, numerical_setup.json, state.npy, jxf/
+    os.makedirs(outdir, exist_ok=True)
     os.makedirs(cfgdir, exist_ok=True)
 
     R0 = {"numerics": a.numerics, "term_set": a.term_set, "grid": a.grid,
@@ -281,8 +290,8 @@ def main():
 
     try:
         # ---- (a) setups -------------------------------------------------------------
-        base_case = json.load(open(os.path.join(HERE, "case_hit.json")))
-        base_num = json.load(open(os.path.join(HERE, "num_%s.json" % a.numerics)))
+        base_case = json.load(open(os.path.join(SETUP, "case_hit.json")))
+        base_num = json.load(open(os.path.join(SETUP, "num_%s.json" % a.numerics)))
         case = make_case_setup(base_case, a.grid, os.path.join(cfgdir, "jxf"))
         num = make_numerical_setup(base_num, a.term_set)
         prec = num.get("precision", {})

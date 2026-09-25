@@ -1,6 +1,8 @@
 """E1 step 1 (CPU, 16^3): (a) jet convention on sin; (b) primitives of the traced wrapper vs
 jet's rule table; (c) jet orders 1..4 attempted; (d) check 0: wrapper f vs the SimulationManager's
-own EULER step.  Runs both numerical setups (weno, aldm) x term sets A,B,C.  Writes audit.json."""
+own EULER step.  Runs both numerical setups (weno, aldm) x term sets A,B,C.  Writes audit.json.
+Layout (restructure 2026-09-25): setups from ../setup/; audit.json -> ../results/audit/tables/;
+JAX-Fluids save paths -> ../results/audit/audit_results/<numerics>_<set>/."""
 import json, os, sys, traceback, math
 import numpy as np
 import jax, jax.numpy as jnp
@@ -10,7 +12,9 @@ from e1_wrapper import Residual, make_case_setup, make_numerical_setup
 from e1_ad import make_ad
 from e1_checks import check_d1_vs_fd, check_d2_symmetry, check_jet_vs_nested, finite
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))                     # E1_ad_rung_cost/code
+SETUP = os.path.abspath(os.path.join(HERE, "..", "setup"))
+AUDIT = os.path.abspath(os.path.join(HERE, "..", "results", "audit"))
 N = int(os.environ.get("E1_AUDIT_N", 16))
 NSTEPS = 10
 out = {"n": N, "jax": jax.__version__, "devices": [str(d) for d in jax.devices()]}
@@ -64,16 +68,16 @@ def primitives_of(closed):
     walk(closed.jaxpr)
     return names
 
-base_case = json.load(open(os.path.join(HERE, "case_hit.json")))
-nums = {"weno": json.load(open(os.path.join(HERE, "num_weno.json"))),
-        "aldm": json.load(open(os.path.join(HERE, "num_aldm.json")))}
+base_case = json.load(open(os.path.join(SETUP, "case_hit.json")))
+nums = {"weno": json.load(open(os.path.join(SETUP, "num_weno.json"))),
+        "aldm": json.load(open(os.path.join(SETUP, "num_aldm.json")))}
 out["configs"] = {}
 for numname, base_num in nums.items():
     for ts in "ABC":
         key = f"{numname}_{ts}"; rec = {}; out["configs"][key] = rec
         print(f"=== {key}", flush=True)
         try:
-            case = make_case_setup(base_case, N, os.path.join(HERE, "audit_results", key))
+            case = make_case_setup(base_case, N, os.path.join(AUDIT, "audit_results", key))
             R = Residual(case, make_numerical_setup(base_num, ts))
             u = R.advance(NSTEPS)
             rec["t"], rec["dt"], rec["shape"] = R.t, R.dt, list(u.shape)
@@ -123,5 +127,6 @@ for numname, base_num in nums.items():
             rec["error"] = f"{type(e).__name__}: {e}"; rec["traceback"] = traceback.format_exc()[-3000:]
             print("   ERROR", rec["error"], flush=True)
 
-json.dump(out, open(os.path.join(HERE, "audit.json"), "w"), indent=1, default=str)
-print("wrote audit.json")
+os.makedirs(os.path.join(AUDIT, "tables"), exist_ok=True)
+json.dump(out, open(os.path.join(AUDIT, "tables", "audit.json"), "w"), indent=1, default=str)
+print("wrote", os.path.join(AUDIT, "tables", "audit.json"))

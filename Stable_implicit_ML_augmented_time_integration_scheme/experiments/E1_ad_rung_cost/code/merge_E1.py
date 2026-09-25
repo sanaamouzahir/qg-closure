@@ -1,6 +1,12 @@
 """E1: merge every results_*.json of a run directory into results.csv / results.json /
 checks.json / env.json.
 
+Layout (restructure 2026-09-25): --dir is a run directory ../results/<run>/; inputs are
+<run>/tables/results_*.json (fallback: <run>/results_*.json for an old flat dir); outputs go to
+<run>/tables/ unless --out is given.  To VERIFY an existing run without touching its tables,
+write to a scratch dir and diff:  python merge_E1.py --dir ../results/<run> --out /tmp/x
+and compare /tmp/x/* with ../results/<run>/tables/* (the default overwrites them).
+
 Pure json + numpy on purpose: this runs on the ORCD LOGIN NODE, where importing jax is
 forbidden (E1_SPEC.md section 8).  Nothing here touches a device.
 
@@ -39,17 +45,22 @@ def fmt(x, nd=6):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                  "results"))
-    ap.add_argument("--out", default=None, help="defaults to --dir")
+                                                  "..", "results", "production_new"),
+                    help="run directory ../results/<run> (reads <run>/tables/results_*.json)")
+    ap.add_argument("--out", default=None,
+                    help="output dir; defaults to <run>/tables (OVERWRITES results.csv/json, checks.json, env.json there)")
     a = ap.parse_args()
-    d = os.path.abspath(a.dir)
+    rd = os.path.abspath(a.dir)
+    d = os.path.join(rd, "tables")
+    files = sorted(glob.glob(os.path.join(d, "results_*.json")))
+    if not files:                                     # old flat layout (results_*.json directly in the dir)
+        d = rd
+        files = sorted(glob.glob(os.path.join(d, "results_*.json")))
+    if not files:
+        print("no results_*.json in %s/tables or %s" % (rd, rd))
+        return 1
     out = os.path.abspath(a.out) if a.out else d
     os.makedirs(out, exist_ok=True)
-
-    files = sorted(glob.glob(os.path.join(d, "results_*.json")))
-    if not files:
-        print("no results_*.json in %s" % d)
-        return 1
     print("merging %d file(s) from %s" % (len(files), d))
 
     everything, checks, envs, csv_rows = {}, {}, {}, []

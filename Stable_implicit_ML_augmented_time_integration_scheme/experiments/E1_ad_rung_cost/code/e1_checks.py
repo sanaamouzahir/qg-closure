@@ -22,7 +22,7 @@ def cellwise(a, b, thresh=1e-8):
     cell where b crosses zero has a denominator ~1e-12 max|b|, so round-off-level |a-b| reads
     as O(1) relative error.  Observed: 0.37% of cells flagged in the smooth viscous-only term
     set (B) at 128^3, run 23614136 tasks 2 and 5.  Set B has is_convective_flux=false
-    (results/weno_B_128/numerical_setup.json), so the WENO/Riemann branches are not in its
+    (results/production_23614136/configs/weno_B_128/numerical_setup.json), so the WENO/Riemann branches are not in its
     residual and branch disagreement is not the expected cause; zero-crossings of b are
     the hypothesis this version tests (not verified cell-by-cell in 23614136: compare
     max_abs_over_maxref against max_rel_floored on the rerun).  The normalized absolute number has no

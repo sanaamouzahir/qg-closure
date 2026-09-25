@@ -4,12 +4,14 @@
 Wraps EVERY entry of jet_mod.jet_rules with a try/except reporter (primitive name, params,
 primal shapes/dtypes, series term shapes) and keeps a ring buffer of the last processed
 primitives.  Runs jet order 1 on the term-set A, 16^3 wrapper exactly as audit_jet.py builds it.
-Nothing in the parent directory is modified; e1_ad is imported so its patches are live.
+Nothing in ../../code is modified; e1_ad is imported so its patches are live.
 """
 import collections, json, os, sys, traceback
 import numpy as np
 
-sys.path.insert(0, "..")
+# restructure 2026-09-25: this dir is E1_ad_rung_cost/debug/jet_min_rule/; the E1 modules live in ../../code/,
+# the base setups in ../../setup/ (was: parent dir for both, when this dir was E1_ad_rung_cost/debug_jet/).
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "code")))
 import jax, jax.numpy as jnp
 jax.config.update("jax_enable_x64", True)
 from jax.experimental import jet as jet_mod
@@ -20,7 +22,7 @@ import e1_ad
 from e1_ad import make_ad
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PAR = os.path.abspath(os.path.join(HERE, ".."))
+PAR = os.path.abspath(os.path.join(HERE, "..", "..", "setup"))      # case_hit.json, num_weno.json
 N = int(os.environ.get("E1_AUDIT_N", 16))
 NSTEPS = 10
 TERMSET = os.environ.get("E1_TERMSET", "A")
