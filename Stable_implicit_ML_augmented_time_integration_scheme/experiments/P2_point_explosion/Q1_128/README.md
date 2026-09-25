@@ -25,7 +25,10 @@ Specs: `../P2_VARIANTS_SPEC.md`, `../P2_SPEC.md` (sec. 8, 10). 64^3 reference: `
   on a non-finite dt/t, on any non-finite field reduction, or on a non-finite E_total.
 - `P2_Q1_128_run128.slurm`: `--N 128`, `--mem=128G`, `-t 06:00:00`, `--wall-budget-s 19800` (5.5 h).
   Diagnostics run in a separate CPU job.
-- `P2_Q1_128_diag.slurm`: sec.-8 diagnostics on CPU, default `results_128`, `-t 02:00:00`.
+- `P2_Q1_128_diag.slurm`: sec.-8 diagnostics on CPU, default `results_128`, `-t 02:00:00`; then `compare_centre.py`.
+- `compare_centre.py` (new, numpy only): per output, 64^3 (`../Q1/results_64`, read-only) vs 128^3 on stated populations.
+  Populations: the 8 centre cells (mean/min rho, T, alpha_cv), global min rho / max alpha_cv (and radius), shell means over the SAME
+  physical bins of width 1/64 on both grids, and the mass inside r < 0.05 and r < 0.10.
 - `deploy.sh`: Q1's, with the target `.../P2_point_explosion/Q1_128`.
 - No CPU pre-flight: Q1's 32^3 pre-flight (job 23693073) covers the physics.
 

@@ -1,0 +1,104 @@
+"""P2 lane Q1_128: centre/cavity comparison of Q1 at 64^3 (../Q1/results_64, read-only) and 128^3 (results_128).
+
+Pure numpy (no jax).  Reads the conservative snapshots cons_t*.npy (5,N,N,N) float64 of both runs and, per output
+time and per grid, computes on explicitly stated populations (L001):
+  centre8   : the 8 cells touching the box centre (0.5,0.5,0.5) (even N: the centre is a cell corner);
+              mean and min of rho, mean of T, mean and max of alpha_cv = kappa0 T^3/(rho c_v).
+  global    : min rho, max alpha_cv (and radius of its cell centre), max T, over ALL N^3 cells.
+  shells    : shell means over bins of width dx_64 = 1/64 (SAME physical bins on both grids, so the two grids
+              are compared on one population) at r in [0,1/64), [1/64,2/64), [2/64,3/64), [3/64,4/64), [6/64,7/64):
+              rho, T, alpha_cv.
+  mass_in   : sum(rho) dx^3 over cells with centre radius < 0.05 and < 0.10.
+Physical constants (gamma, R, c_v, kappa0) come from each run's run_meta.json (L002/L009 single source).
+Writes results_128/diagnostics/compare_centre_64_128.csv and .json.
+Usage: python compare_centre.py [--r64 ../Q1/results_64] [--r128 results_128]
+"""
+import argparse, glob, json, os, re
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+EDGES = np.array([0, 1, 2, 3, 4, 6, 7]) / 64.0
+BINS = [(0, 1), (1, 2), (2, 3), (3, 4), (6, 7)]      # in units of 1/64
+
+
+def load_run(rdir):
+    meta = json.load(open(os.path.join(rdir, "run_meta.json")))
+    snaps = {}
+    for p in sorted(glob.glob(os.path.join(rdir, "snapshots_npy", "cons_t*.npy"))):
+        t = float(re.search(r"cons_t([0-9.]+)\.npy", p).group(1))
+        snaps[t] = p
+    return meta, snaps
+
+
+def metrics(cons, meta):
+    g, R, cv, k0 = float(meta["gamma"]), float(meta["R"]), float(meta["cv"]), float(meta["kappa0"])
+    N = cons.shape[1]
+    dx = 1.0 / N
+    rho = cons[0]
+    ke = 0.5 * (cons[1]**2 + cons[2]**2 + cons[3]**2) / rho
+    p = (g - 1.0) * (cons[4] - ke)
+    T = p / (rho * R)
+    a = k0 * T**3 / (rho * cv)
+    x = (np.arange(N) + 0.5) * dx - 0.5
+    r = np.sqrt(x[:, None, None]**2 + x[None, :, None]**2 + x[None, None, :]**2)
+    h = N // 2
+    c8 = (slice(h - 1, h + 1),) * 3
+    m = {"N": N, "dx": dx,
+         "c8_rho_mean": float(rho[c8].mean()), "c8_rho_min": float(rho[c8].min()),
+         "c8_T_mean": float(T[c8].mean()), "c8_alpha_cv_mean": float(a[c8].mean()),
+         "c8_alpha_cv_max": float(a[c8].max()),
+         "min_rho": float(rho.min()), "r_min_rho": float(r.flat[np.argmin(rho)]),
+         "max_alpha_cv": float(a.max()), "r_max_alpha_cv": float(r.flat[np.argmax(a)]),
+         "max_T": float(T.max()), "min_p": float(p.min())}
+    for lo, hi in BINS:
+        sel = (r >= lo / 64.0) & (r < hi / 64.0)
+        tag = f"sh{lo}_{hi}"
+        m[f"{tag}_ncells"] = int(sel.sum())
+        m[f"{tag}_rho"] = float(rho[sel].mean())
+        m[f"{tag}_T"] = float(T[sel].mean())
+        m[f"{tag}_alpha_cv"] = float(a[sel].mean())
+    for R0 in (0.05, 0.10):
+        m[f"mass_in_r{R0:.2f}"] = float(rho[r < R0].sum() * dx**3)
+    assert all(np.isfinite(v) for v in m.values() if isinstance(v, float)), m
+    return m
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--r64", default=os.path.join(HERE, "..", "Q1", "results_64"))
+    ap.add_argument("--r128", default=os.path.join(HERE, "results_128"))
+    a = ap.parse_args()
+    m64, s64 = load_run(a.r64)
+    m128, s128 = load_run(a.r128)
+    rows = []
+    for t64 in sorted(s64):
+        t128 = min(s128, key=lambda t: abs(t - t64)) if s128 else None
+        if t128 is None or abs(t128 - t64) > 2e-3:
+            continue
+        A = metrics(np.load(s64[t64]), m64)
+        B = metrics(np.load(s128[t128]), m128)
+        row = {"t64": t64, "t128": t128}
+        row.update({f"{k}_64": v for k, v in A.items()})
+        row.update({f"{k}_128": v for k, v in B.items()})
+        for k in ("c8_rho_mean", "c8_T_mean", "c8_alpha_cv_mean", "min_rho", "max_alpha_cv", "max_T",
+                  "sh0_1_rho", "sh1_2_rho", "sh2_3_rho", "sh3_4_rho", "sh6_7_rho",
+                  "sh0_1_alpha_cv", "sh1_2_alpha_cv", "sh2_3_alpha_cv", "mass_in_r0.05", "mass_in_r0.10"):
+            row[f"{k}_ratio_128_64"] = B[k] / A[k]
+        rows.append(row)
+        print(f"t={t64:.4f}  c8 rho {A['c8_rho_mean']:.4g}/{B['c8_rho_mean']:.4g}  min rho {A['min_rho']:.4g}/"
+              f"{B['min_rho']:.4g}  max a_cv {A['max_alpha_cv']:.4g}/{B['max_alpha_cv']:.4g}  "
+              f"shell[1,2)/64 rho {A['sh1_2_rho']:.4g}/{B['sh1_2_rho']:.4g}", flush=True)
+    od = os.path.join(a.r128, "diagnostics")
+    os.makedirs(od, exist_ok=True)
+    keys = list(rows[0].keys())
+    with open(os.path.join(od, "compare_centre_64_128.csv"), "w") as fh:
+        fh.write(",".join(keys) + "\n")
+        for r in rows:
+            fh.write(",".join("%.17g" % r[k] if isinstance(r[k], float) else str(r[k]) for k in keys) + "\n")
+    json.dump({"populations": __doc__, "n_rows": len(rows), "rows": rows},
+              open(os.path.join(od, "compare_centre_64_128.json"), "w"), indent=1)
+    print(f"== wrote {len(rows)} rows", flush=True)
+
+
+if __name__ == "__main__":
+    main()
