@@ -16,6 +16,60 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-25 [e1-land] Q10_128 restart-test job could delete archived outputs
+Symptom:  P2_Q10_128_rt.slurm ran `rm -rf` on its test directories. After the
+          2026-09-25 restructure those directories were the archived
+          preflight/*_N32 outputs (61 files): a resubmission would have
+          deleted them.
+Cause:    the job script cleaned its own test dirs by path; the restructure
+          re-pointed those paths at archived run folders.
+Action:   the job writes to a fresh ~/scratch/rt_<ts>_<job>/; restart_test.py
+          refuses paths outside ~/scratch; dedupe_restart_h5.py refuses to
+          overwrite (commit 3f75ce2).
+Rule:     job scripts never delete; test outputs go to fresh scratch dirs;
+          archived run folders are write-once.
+
+## 2026-09-25 [e1-land] Slurm scripts cd'ed to an absolute archive path
+Symptom:  all 68 P1/P2 slurm files changed into a hard-coded absolute run
+          path, so a copy submitted from a scratch location would have
+          written into the archive. Found by the post-restructure end-to-end
+          test.
+Cause:    the run directory was baked into each script as an absolute path
+          instead of being resolved from the submission location.
+Action:   scripts use ${SLURM_SUBMIT_DIR} with a guard that it is a code/
+          folder; EXP is derived by walking up (commit 3f75ce2).
+Rule:     job scripts resolve paths relative to where they are submitted,
+          with a guard; end-to-end tests run from a scratch copy.
+
+## 2026-09-25 [e1-land] JAX run on the ORCD login node by a sub-agent
+Symptom:  a 40 s CPU JAX restart test ran on the ORCD login node during the
+          open-items work (outputs to scratch only).
+Cause:    the sub-agent brief did not repeat the standing rule; the test was
+          launched directly instead of through sbatch.
+Action:   archive verified unchanged (61/61 sha256 match); no outputs outside
+          scratch.
+Rule:     violates the standing "no JAX on the login node" rule (project
+          README). Every agent brief repeats "no JAX on the login node"; any
+          Python that imports jax is launched only through sbatch.
+
+## 2026-09-25 [e1-land] Restructure placed a sidecar-less file in snapshots/
+Symptom:  diagnostics' snapshots/cons_*.npy glob hard-failed in three runs
+          (P1 hotspots3_..._kappa4.5e-6T3_mu2.1e-7/N64_t2.0; P2
+          blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/N64_t1.2 and
+          blast_g1.667_kappa0.0216T3_mu1e-6_T01e-3/N64_t1.2). Found when
+          regenerating lane PNGs.
+Cause:    cons_t0_manager_buffer.npy (the t=0 conversion-check reference,
+          no .json sidecar) was mapped into snapshots/; run_pilot.py in the
+          same three runs also writes it to snapshots/.
+Action:   PENDING (2026-09-25): the ORCD move to setup/ (mv -n, sha256
+          before/after), the run_pilot.py repoint to setup/, the PATH_MAP
+          update and the diagnostics re-run were not executed because the
+          ORCD socket was down. Until then diagnostics need the symlink-view
+          workaround. Update this entry when done.
+Rule:     restructure mappings classify every file by role (snapshot vs
+          reference vs table), and the verification step runs each run's
+          diagnostics end to end, not only a compile check.
+
 ## 2026-09-24 [e1-land] runplots: undefined front radii plotted as numbers (L016)
 Symptom:  in the P2 family history_r_shock figure the K1_30 curve jumped
           0.04 -> 0.37 at t = 0.25 and dropped to "0" at t = 1.2; K1_30 has
