@@ -22,6 +22,7 @@ sha256sum ../../E1_ad_rung_cost/e1_wrapper.py
 $PY build_case.py --tgv $D/JAXFLUIDS/examples/examples_3D/01_tgv/numerical_setup.json --check || { echo "== FATAL build_case mismatch"; exit 3; }
 echo "== case_Q10_128.json vs ../Q10/case_Q10_128.json:"; diff case_Q10_128.json ../Q10/case_Q10_128.json
 echo "== numerical_setup.json vs ../Q10:"; cmp numerical_setup.json ../Q10/numerical_setup.json && echo IDENTICAL
+rm -rf results_32_rt_straight results_32_rt_chain results_32_restart_test   # the test needs fresh dirs (own lane only)
 $PY restart_test.py
 r=$?
 echo "== restart_test exit $r  $(date)"

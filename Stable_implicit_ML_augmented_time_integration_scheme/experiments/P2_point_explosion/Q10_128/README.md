@@ -26,7 +26,7 @@ rho / T / alpha converge.
   `case_Q10_{32,128}.json`. `END_TIME = 1.1`, `GRIDS = (32, 128)`.
 - `run_pilot.py`: copy of Q10's plus (a) the hardened L018 guard of `../K0/run_pilot.py` (abort on dt <= 0, a
   non-finite dt or t, or non-finite reductions); (b) hard checks before the long run is trusted: P_discrete = 1.6458342e-2
-  (rel 1e-7), first dt = heat (c_p) limit on the fields (rel 1e-12) and = the formula 2.1192763e-5 (rel 1e-6), energy
+  (rel 1e-7), first dt = heat (c_p) limit on the fields (rel 1e-12) and = the formula 2.1192763e-5 (rel 1e-4; the formula uses T = 1, the field its sampled max T), energy
   budget at step 20 < 1e-10 relative to P t; (c) restart chaining (below); (d) post-steps once t_end is reached.
 - `diagnostics.py`: copy of Q10's. It indexes the h5 files of every segment folder and puts the segment and seam
   records in summary.json.

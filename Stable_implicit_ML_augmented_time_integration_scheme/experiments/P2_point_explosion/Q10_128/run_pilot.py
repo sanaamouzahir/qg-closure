@@ -5,7 +5,8 @@ Copy of ../Q10/run_pilot.py (source record, per-step E_total budget, t_f without
  (a) the HARDENED L018 guard of ../K0/run_pilot.py: abort on non-finite OR non-positive dt, non-finite t, or any
      non-finite per-step reduction (K0 pre-flight 23692321: fields NaN while dt stayed finite, then dt = -0.0);
  (b) hard pre-long-run checks: P_discrete (JAX-Fluids buffer) == 1.6458342e-2 (rel 1e-7), first dt == the heat
-     (c_p) limit on the fields (rel 1e-12) and == the sec.-6 formula value 2.1192763e-5 at 128^3 (rel 1e-6),
+     (c_p) limit on the fields (rel 1e-12) and == the sec.-6 formula value 2.1192763e-5 at 128^3 (rel 1e-4: T = 1
+     in the formula vs the sampled max T),
      energy budget |E(t)-E(0)-P t|/(P t) < 1e-10 at global step 20 (else the segment aborts);
  (c) SEGMENTS.  One call = one segment.  State lives in <results>/chain_state.json.  Segment 1 starts from the
      IC.  Segment k > 1 restarts with JAX-Fluids' own restart path (case "restart": {"is_restart": true,
@@ -370,7 +371,9 @@ def main():
                          "binding": min({q: lim0[q] for q in ("acoustic", "viscous", "heat_cp")},
                                         key=lambda q: lim0[q])}
             assert dt_checks["binding"] == "heat_cp" and dt_checks["rel_vs_field"] < 1e-12, dt_checks
-            assert dt_checks["rel_vs_formula"] < 1e-6, dt_checks
+            # the formula uses T = 1; the sampled max T at the nearest cell centre is below 1 by the tanh tail
+            # (32^3 pre-flight: rel 3.9e-6; C3_128: 2.119276e-5 vs 2.1192763e-5).  Exact field check is above.
+            assert dt_checks["rel_vs_formula"] < 1e-4, dt_checks
             print(f"== P2 SOURCE {json.dumps(src_info)}  active_forcings={active_forcings}  E_total(0)={E_total0:.17g}",
                   flush=True)
             print(f"== P2 FIRST_DT {dt_start:.6e}  checks {json.dumps(dt_checks)}  limits(t=0) {json.dumps(lim0)}  "
