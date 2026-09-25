@@ -90,6 +90,10 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
 def family(out_dir, run_dirs):
     C.apply_style()
     runs = [Run(d) for d in run_dirs]
+    cols = {}                                                    # distinct base lanes must get distinct colours
+    for r in runs: cols.setdefault(C.lane_color(r.lane), set()).add(C.base_lane(r.lane))
+    clash = {c: sorted(b) for c, b in cols.items() if len(b) > 1}
+    assert not clash, f"lane colour clash in family: {clash}"
     out = os.path.join(out_dir, "plots_family"); os.makedirs(out, exist_ok=True)
     for key, logy in HISTORY_KEYS:
         if any(r.history is not None and key in r.history for r in runs):

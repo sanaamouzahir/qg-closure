@@ -43,7 +43,23 @@ Options: `--fields T rho p mach`, `--fps 6`. Runtime at 64^3: about one minute p
 {"name": "P2_C3_mu1em6_64", "lane": "C3", "gamma": 1.6666667, "R": 0.6, "kappa0": 0.216, "kappa_exponent": 3,
  "mu": 1e-6, "N": 64, "T0": 1e-3, "E0": 1.93e-3, "rho0": 1.0, "xi0": 1.1517}
 ```
-`lane` picks the colour (order S, C03, C3, G125, K1, K0, C30, K1_30, C3_T0, C3_g125_b3, k0, 10k0; unknown lanes are appended). `kappa_exponent` is the power b in kappa = kappa0 T^b (0 for constant). `E0`, `rho0`, `xi0` are only needed for `--sedov`. Optional `Q_power` = discrete heat-source power sum(Q dV) (heat-source lanes Q1, Q10; `tools/make_runjson.py` evaluates the case file's own `forcings.custom_forcing.p` lambda on the run's grid); absent or 0 = unforced; printed in the header and added to family legends when it differs between runs. For P1 use `T0: 1.0` (then it is not printed) and `lane` k0 / 10k0.
+`lane` picks the colour (see **Lane colours** below). `kappa_exponent` is the power b in kappa = kappa0 T^b (0 for constant). `E0`, `rho0`, `xi0` are only needed for `--sedov`. Optional `Q_power` = discrete heat-source power sum(Q dV) (heat-source lanes Q1, Q10; `tools/make_runjson.py` evaluates the case file's own `forcings.custom_forcing.p` lambda on the run's grid); absent or 0 = unforced; printed in the header and added to family legends when it differs between runs. For P1 use `T0: 1.0` (then it is not printed) and `lane` k0 / 10k0.
+
+**Lane colours** (`runplots/conventions.py`: `LANE_COLORS`, 24 slots; `LANE_SLOT`, the fixed lane -> slot table). Every known lane has an explicit slot, so a colour never depends on which runs are passed to `--family`. Grid-resolution variants share the colour of their physics and differ by line style (`GRID_LS`: 32 dotted, 64 solid, 128 dashed, 256 dash-dot): `base_lane()` strips a `_32/_64/_128/_256` suffix, and when the stripped name also exists as a `<X>_mu1em6` lane (the variants ran at the mu = 1e-6 default) it maps there. So S_128 -> S, C3_128 -> C3_mu1em6, Q1_128 -> Q1, Q10_128 -> Q10. Unknown lanes take the spare slots 17-23 in the order met (a warning when the palette is exhausted); give a new lane a permanent entry in `LANE_SLOT`. `--family` refuses to plot if two different base lanes would share a colour.
+
+| slot | colour | lane | slot | colour | lane |
+|---|---|---|---|---|---|
+| 0 | #0072B2 | S (+ S_128) | 9 | #8C6D31 | C3_g125_b3 |
+| 1 | #D55E00 | C03 | 10 | #EE6677 | C03_mu1em6 |
+| 2 | #009E73 | C3 | 11 | #393B79 | C3_mu1em6 (+ C3_128) |
+| 3 | #E69F00 | G125 | 12 | #C5B0D5 | C3_long |
+| 4 | #CC79A7 | K1; P1 k0 | 13 | #882255 | C3_g125 |
+| 5 | #56B4E9 | K0; P1 10k0 | 14 | #BD9E39 | C3_g140 |
+| 6 | #B5CF6B | C30 | 15 | #D62728 | Q1 (+ Q1_128) |
+| 7 | #843C39 | K1_30 | 16 | #FFAABB | Q10 (+ Q10_128) |
+| 8 | #1A85FF | C3_T0 | 17-23 | #D41159 #5D3A9B #EE8866 #7B4173 #6B6ECF #CE6DBD #994F00 | spare |
+
+Slots 0-5 are the original six (unchanged, so earlier figures stay comparable); P1's k0 / 10k0 keep their earlier colours (P1 and P2 are never co-plotted). Slots 6-23: greedy max-min CIELAB selection from Okabe-Ito / Tol / tab20 colours (no near-white, near-black or grey), weighted for deutan/protan simulation. Minimum pairwise dE76 over all 24 slots: 18.1 (normal vision), 7.7 (deutan/protan); over the 17 P2 colours in use: 23.2 and 11.9.
 
 **diagnostics.csv**: one row per saved output; `runplots/loaders.py::HIST_COLUMNS` maps canonical names to the column names the lanes used (first match wins). If a lane's column is not in the candidate list, add it there — one line. The `ratio` is taken from the c_v-based columns; if absent it is computed as lam_diff/lam_ac. Output times in the csv may lag the h5 times by one step (JAX-Fluids does not clip dt): the moving marker interpolates in t, so this is harmless.
 

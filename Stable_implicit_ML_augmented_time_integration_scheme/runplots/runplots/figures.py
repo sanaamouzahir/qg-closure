@@ -72,11 +72,11 @@ def profiles_figure(run, name, out_stem, indices, exact=None, exact_label=None, 
     for i, a in zip(indices, alphas):
         r, prof = run.radial(i, name)
         t = float(run.times[i])
-        ax.plot(r, prof, color=color, alpha=a, label=rf"${C.kappa_line(run.params)},\ t={t:.2f}$")
+        ax.plot(r, prof, color=color, ls=C.grid_ls(run.params["N"]), alpha=a, label=rf"${C.kappa_line(run.params)},\ t={t:.2f}$")
         data["curves"].append(dict(t=t, r=r, values=prof))
         if overlay is not None:
             j = int(np.argmin(abs(overlay.times - t))); r2, p2 = overlay.radial(j, name)
-            ax.plot(r2, p2, color=C.lane_color(overlay.lane), alpha=a, lw=1.0,
+            ax.plot(r2, p2, color=C.lane_color(overlay.lane), ls=C.grid_ls(overlay.params["N"]), alpha=a, lw=1.0,
                     label=rf"${C.kappa_line(overlay.params)},\ t={overlay.times[j]:.2f}$")
         if exact is not None:
             ax.plot(r, exact(r, t), alpha=a, label=exact_label if i == indices[-1] else None, **C.EXACT_KW)
@@ -102,7 +102,7 @@ def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=N
         if len({str(r.params.get("mu")) for r in runs}) > 1: lab += rf",  $\mu={C._fmt(run.params['mu'])}$"          # disambiguate family legends
         if len({str(r.params.get("T0")) for r in runs}) > 1: lab += rf",  $T_0={C._fmt(run.params['T0'])}$"
         if len({float(r.params.get("Q_power") or 0.0) for r in runs}) > 1: lab += ",  " + C.q_power_term(run.params)
-        ax.plot(H["t"], H[key], color=C.lane_color(run.lane), ls=C.GRID_LS.get(N, "-"), label=lab)
+        ax.plot(H["t"], H[key], color=C.lane_color(run.lane), ls=C.grid_ls(N), label=lab)
         data["curves"].append(dict(run=run.name, t=H["t"], values=H[key]))
         for k2, ls in (extra_keys or {}).items():
             if k2 in H:

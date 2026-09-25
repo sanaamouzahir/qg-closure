@@ -4,7 +4,7 @@ Rules: math-only labels and legends, no verdict words, no ours/theirs; every fig
 run parameters in the header; figures that use c, v, lambda_ac, lambda_diff carry their definitions in a footer; fixed
 categorical colours per lane; grids by line style; one colormap per field; fixed colour limits over a whole run.
 """
-import json, os
+import json, os, re, warnings
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
@@ -24,14 +24,56 @@ RC = {
 def apply_style():
     plt.rcParams.update(RC)
 
-# ---- colours (validated: six-slot categorical palette passes the CVD/normal-vision checks) --------------------------
-LANE_COLORS = ["#0072B2", "#D55E00", "#009E73", "#E69F00", "#CC79A7", "#56B4E9"]
-LANE_ORDER = ["S", "C03", "C3", "G125", "K1", "K0", "C30", "K1_30", "C3_T0", "C3_g125_b3", "k0", "10k0"]
+# ---- colours ------------------------------------------------------------------------------------------------------
+# Slots 0-5 are the original six (Okabe-Ito without black/yellow) and keep their lanes (S, C03, C3, G125, K1, K0), so
+# figures made before the extension stay comparable.  Slots 6-23 were chosen by greedy max-min CIELAB distance from the
+# Okabe-Ito / Tol / tab20(b,c) pool (L* in [25, 82], chroma >= 20, so no near-white, near-black or grey: black and grey
+# are the exact/reference line colours), objective min(dE_normal, 2 dE_deutan/protan) with Machado-2009 CVD simulation.
+# Verified 2026-09-24 (scratch script, reported in the commit's hand-off): over all 24 slots min dE76 = 18.1 in normal
+# vision and 7.7 under deutan/protan simulation.
+LANE_COLORS = [
+    "#0072B2", "#D55E00", "#009E73", "#E69F00", "#CC79A7", "#56B4E9",      # 0-5  original six
+    "#B5CF6B", "#843C39", "#1A85FF", "#8C6D31", "#EE6677", "#393B79",      # 6-11
+    "#C5B0D5", "#882255", "#BD9E39", "#D62728", "#FFAABB", "#D41159",      # 12-17
+    "#5D3A9B", "#EE8866", "#7B4173", "#6B6ECF", "#CE6DBD", "#994F00",      # 18-23 (18-23 spare for new lanes)
+]
+# fixed lane -> slot table: every known lane has an explicit entry, so a colour never depends on which runs are passed.
+# P1 lanes k0 / 10k0 keep the colours they had before the extension (slots 4 / 5); P1 and P2 are never co-plotted,
+# and family() asserts that no two base lanes of one family share a colour.
+LANE_SLOT = {
+    "S": 0, "C03": 1, "C3": 2, "G125": 3, "K1": 4, "K0": 5,
+    "C30": 6, "K1_30": 7, "C3_T0": 8, "C3_g125_b3": 9, "C03_mu1em6": 10, "C3_mu1em6": 11,
+    "C3_long": 12, "C3_g125": 13, "C3_g140": 14, "Q1": 15, "Q10": 16,
+    "k0": 4, "10k0": 5,
+}
+LANE_ORDER = list(LANE_SLOT)                                          # kept for callers that list the known lanes
+N_FIXED_SLOTS = 17                                                    # unknown lanes take slots 17, 18, ... in order met
+_GRID_SUFFIX = re.compile(r"_(32|64|128|256)$")                      # the GRID_LS resolutions; K1_30 / C30 are not grids
+
+def base_lane(lane):
+    """colour lane of a run: a grid-resolution variant `<X>_<N>` (N in GRID_LS) is the same physics as <X> and shares its
+    colour (the line style tells the grids apart).  Grid variants were run at the mu = 1e-6 default, so when <X> also
+    exists as the renamed `<X>_mu1em6` lane (C3 -> C3_mu1em6; C3 itself is the original-mu run), the variant maps there."""
+    m = _GRID_SUFFIX.search(lane)
+    if not m: return lane
+    b = lane[:m.start()]
+    return b + "_mu1em6" if (b + "_mu1em6") in LANE_SLOT else b
+
 def lane_color(lane, registry=None):
-    """fixed assignment: lanes get colours in LANE_ORDER; unknown lanes are appended once (registry persists per family)."""
-    order = registry if registry is not None else LANE_ORDER
-    if lane not in order: order.append(lane)
-    return LANE_COLORS[order.index(lane) % len(LANE_COLORS)]
+    """fixed assignment via LANE_SLOT on the base lane; unknown lanes are appended once to `registry` (default: a module
+    registry) and take the spare slots; past slot 23 colours repeat, with a warning."""
+    b = base_lane(lane)
+    if b in LANE_SLOT: return LANE_COLORS[LANE_SLOT[b]]
+    reg = registry if registry is not None else _EXTRA
+    if b not in reg: reg.append(b)
+    slot = N_FIXED_SLOTS + reg.index(b)
+    if slot >= len(LANE_COLORS):
+        warnings.warn(f"lane {b!r}: palette exhausted, colour repeats -- add a slot to LANE_COLORS/LANE_SLOT")
+    return LANE_COLORS[slot % len(LANE_COLORS)]
+_EXTRA = []
+
+def grid_ls(N):
+    return GRID_LS.get(int(N), "-")
 GRID_LS = {32: ":", 64: "-", 128: "--", 256: "-."}
 EXACT_KW = dict(color="black", ls="--", lw=0.9)
 REF_KW = dict(color="0.5", ls=":", lw=0.6)
