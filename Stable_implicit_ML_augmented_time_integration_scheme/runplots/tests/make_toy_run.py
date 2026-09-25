@@ -17,7 +17,8 @@ def write(run_dir, lane="C3", N=32, kappa0=0.216, nt=13, tend=1.2, gamma=5/3):
         with h5py.File(os.path.join(dom, f"data_{t:.4f}.h5"), "w") as h:
             h["time"] = t
             h["domain/gridX"] = g; h["domain/gridY"] = g; h["domain/gridZ"] = g
-            h["primitives/density"] = rho; h["primitives/pressure"] = p; h["primitives/temperature"] = T; h["primitives/velocity"] = vel
+            # JAX-Fluids stores buffer.T: (nz,ny,nx) and (nz,ny,nx,3); loaders.Run._read applies .T to get back (3,nx,ny,nz)
+            h["primitives/density"] = rho.T; h["primitives/pressure"] = p.T; h["primitives/temperature"] = T.T; h["primitives/velocity"] = vel.T
         c = np.sqrt(gamma * p / rho); dx = 1 / N
         lam_ac = 3 * np.max(np.sqrt((vel**2).sum(0)) + c) / dx
         lam_diff = 12 * np.max(kappa0 * T**3 / (rho * R_gas / (gamma - 1))) / dx**2
