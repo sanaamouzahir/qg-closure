@@ -1,6 +1,8 @@
 """Move existing plot files into layout v2 (runplots/paths.py): no regeneration, only os.rename, never a delete.
 
-    python tools/move_to_layout_v2.py <experiments_dir> [--apply] [--max-depth 6]
+    python tools/move_to_layout_v2.py <experiments_dir> [--apply] [--max-depth 6] [--skip GLOB ...] [--only GLOB ...]
+--skip / --only: fnmatch patterns on a target's absolute path (e.g. --skip '*/plots_family' '*/Q10_128/*'), so a folder
+another job is still writing can be done later.
 
 Dry run (default) prints the planned moves per folder and their counts; --apply performs them.
 Targets, found by a walk of <experiments_dir> bounded to --max-depth levels:
@@ -14,7 +16,7 @@ A destination that already exists (e.g. re-written by runplots after layout v2) 
 Before/after, per target: count and total bytes per file extension (recursive); they must be identical, else exit 1.
 Every move records sha256 before, re-hashed after at the destination.  Rerunning is a no-op.
 """
-import argparse, hashlib, os, sys
+import argparse, fnmatch, hashlib, os, sys
 from collections import defaultdict
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from runplots.paths import plot_paths, destination                  # the one layout definition
@@ -116,8 +118,13 @@ def run_target(root, moves, unmatched, manifest, apply):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("experiments_dir"); ap.add_argument("--apply", action="store_true"); ap.add_argument("--max-depth", type=int, default=6)
+    ap.add_argument("--skip", nargs="*", default=[]); ap.add_argument("--only", nargs="*", default=[])
     a = ap.parse_args()
     roots, mixed = walk_targets(a.experiments_dir, a.max_depth)
+    keep = lambda p: (not a.only or any(fnmatch.fnmatch(p, g) for g in a.only)) and not any(fnmatch.fnmatch(p, g) for g in a.skip)
+    skipped = [p for p in roots + mixed if not keep(p)]
+    roots, mixed = [p for p in roots if keep(p)], [p for p in mixed if keep(p)]
+    for p in skipped: print(f"skipped (--skip/--only): {p}")
     print(f"{'APPLY' if a.apply else 'DRY RUN'}: {len(roots)} plots roots, {len(mixed)} mixed png folders under {a.experiments_dir}")
     allok = True; total = defaultdict(int)
     for r in roots:
