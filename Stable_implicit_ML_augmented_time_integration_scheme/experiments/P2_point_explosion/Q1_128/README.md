@@ -40,4 +40,26 @@ Specs: `../P2_VARIANTS_SPEC.md`, `../P2_SPEC.md` (sec. 8, 10). 64^3 reference: `
   Wall about 150 ms/step, so about 2.5 h.
 
 ## Jobs
-(filled in as they run)
+- Deploy: 11 files (12 with compare_centre.py on redeploy) match by sha256 on both sides.
+- Run 23704703 (L40S, node3203; 2 h 40 min total; simulate 9579 s). Status ok, one job, no restart needed.
+  - build_case --check IDENTICAL. The case byte-equals ../Q1/case_Q1_128.json (cmp on ORCD). JAX-Fluids 819edcd.
+  - P_discrete: numpy 1.6458342393e-3 = JAX-Fluids' own forcing stack (max |dQ| 1.1e-16; non-energy slots 0).
+  - First dt 2.119276e-5, heat (c_p) limit (formula 2.119276e-5, spec 2.12e-5). Acoustic 1.302083e-3.
+  - Energy budget: first 20 steps max |E_gain - P t|/(P t) = 8.3e-12. All 61810 steps: <= 8.3e-12.
+  - 61810 steps to t = 1.2000023 (64^3: 15338; ratio 4.03). Heat (c_p) binds at EVERY step. Limiter counts 0 throughout.
+  - 25 outputs finite. t=0 conversion vs the manager buffer 0.0.
+  - Wall 150.4 ms/step (steps >= 10). t_f (E1 wrapper, t = 0.5000, no source term) 44.23 +- 0.59 ms.
+- Diagnostics + compare_centre 23728969 (CPU, node1608, 35 s): 25/25 outputs, 0 failed checks.
+  Field dt vs dt_next <= 2.4e-15. The one null field is the t=0 budget residual (0/0).
+- runplots: run.json written by make_runjson.py (Q_power 1.6458342e-3, E0 1.9736e-3); plots job 23729408 (check_plots PASS: 36 png/pdf, 25+25 frames, 2 mp4, ratio 122.9 -> 418.6);
+  P2 family job 23729438 (previous 18 runs + Q1_128).
+- Results copied locally to `results_128/` (without snapshots and h5; not committed).
+
+## Result (64^3 -> 128^3, t = 1.2)
+- lambda_diff/lambda_ac (c_v, 3|v|max+c): 209.2 -> 418.6 (x2.001). lambda_diff x4.00, lambda_ac x2.00.
+  The 128/64 ratio of ratios is 1.72-2.36 up to t = 0.55, and 1.996-2.035 from t = 0.60 on.
+- max alpha_cv 0.5256 -> 0.5256. It sits in the 8 centre cells on both grids (r = sqrt(3) dx/2).
+- Centre-8-cell mean rho 0.03166 -> 0.03190, T 0.4108 -> 0.4119. min rho 0.03166 -> 0.03190.
+- Shell [2/64, 3/64) rho 0.03287 -> 0.03310. Mass inside r < 0.05: 1.694e-5 -> 1.711e-5.
+- The cavity floor is a flat, resolved plateau. The stiffness follows the physical grid law.
+  It does not come from a single under-resolved cell.
