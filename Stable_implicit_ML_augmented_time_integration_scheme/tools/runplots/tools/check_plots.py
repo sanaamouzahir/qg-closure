@@ -16,16 +16,33 @@ runplots) which entries are undefined -- csv NaN/empty/non-numeric, a crossing r
 on the first/last cell, r_shock at t = 0 -- and FAIL if such an entry is plotted as a number (in particular exactly 0 at
 t > 0), if a defined entry is plotted as null, or if a defined entry differs from the csv value;
 field interpolation (standing rule 2026-09-25): every field-figure sidecar (slice_*, slices_*_sequence) and every
-frame2d sidecar must record interpolation == 'gaussian' for each drawn field image (FAIL if missing or different).
+frame2d sidecar must record interpolation == 'gaussian' for each drawn field image (FAIL if missing or different);
+definitions block (user order 2026-09-25, B): every figure PNG (plots/png, frames2d, frames3d, and the family root's png)
+has a sidecar recording 'texts' (every text read back from the drawn figure except the block), 'symbols' and
+'definitions' (the block); FAIL if the record is missing, if 'symbols' differs from the symbols re-extracted here from
+'texts' (runplots/symbols.py), if any of them is absent from the block, or if the block lacks the parameters every figure
+must define (gamma, R, c_s, kappa_0, b, mu, T_0; the P2 ball T_s, r_0, delta, x_c or the P1 spots A, sigma, x_1..x_K; the
+heater Q, Q_0, s, P on forced runs -- decided from run.json, read here independently);
+slice planes (order A): the slice sidecars record planes equal to run.json slice_planes_z;
+shock Mach number (order C): history_shock_mach exists iff diagnostics.csv has a pressure-jump radius column; its R_s
+equals the csv column where defined and is null where undefined (the front-radius rules above + a ray within dx/2 of the
+last cell for the S/C03 argmax columns); M_s is null wherever R_s is; c_0 = sqrt(gamma R T0) of run.json; every frame2d
+sidecar says whether the M_s trace was drawn, consistently with the csv.
+
+    python tools/runplots/tools/check_plots.py --family <exp_dir> [...]     family roots only (definitions + layout)
 """
-import csv, glob, json, math, os, sys
+import csv, glob, json, math, os, re, sys
 # this file is tools/runplots/tools/check_plots.py; the package is tools/runplots/, so its parent tools/ goes on sys.path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from runplots.paths import (run_plots, family_plots, figure_file, MOVES_MANIFEST,           # the one layout definition
                             run_file, h5_files, experiment_dir)                                # (no matplotlib)
+from runplots.symbols import symbols, symbols_of, math_segments                                             # the measuring instrument (no matplotlib)
 RATIO_COLS = ["ratio_cv", "ratio_cv_over_ac_3vmag", "ratio_diff_cv_over_ac"]
 AXIS_Q = {"shock_r_neggrad_axis_mean": ("shock_neggrad", "argmax"), "shock_r_absgrad_axis_mean": ("shock_absgrad", "argmax"),
           "shock_r_pjump_axis_mean": ("pjump", "crossing"), "thermal_r_axis_mean": ("thermal", "crossing")}
+# pressure-jump radius columns (order C), and per-ray columns of the argmax ones (face rule), written here independently
+PJUMP_COLS = ["shock_r_pjump_axis_mean", "pjump_r_mean", "r_shock_p_axes"]
+RAY_COLS = {"pjump_r_mean": ["pjump_r_max"], "r_shock_p_axes": ["r_shock_p_px", "r_shock_p_py", "r_shock_p_pz"]}
 
 
 # the rule as stated by the user order of 2026-09-25, written here independently of the drawing constant
@@ -41,11 +58,76 @@ def interpolation_violations(P, frame_files):
     side = sorted(glob.glob(figure_file(P, "slice_*", "json")) + glob.glob(figure_file(P, "slices_*_sequence", "json")))
     side += [os.path.join(P.anim_json, f[:-4] + ".json") for f in frame_files]
     bad = []
+    def flat(v):                                                 # str | list per panel | dict per field of str or list
+        if isinstance(v, dict): return [x for u in v.values() for x in flat(u)]
+        if isinstance(v, list): return [x for u in v for x in flat(u)]
+        return [v]
     for sp in side:
         v = json.load(open(sp)).get("interpolation") if os.path.exists(sp) else "<sidecar missing>"
-        vals = list(v.values()) if isinstance(v, dict) else (v if isinstance(v, list) else [v])
+        vals = flat(v)
         if not vals or any(x != REQUIRED_INTERPOLATION for x in vals): bad.append((os.path.basename(sp), v))
     return bad, len(side)
+
+
+def required_symbols(rj):
+    """symbols the definitions block of every figure of this run must define, decided from run.json alone"""
+    req = {"\\gamma", "R", "\\kappa_0", "b", "\\mu", "T_0", "c_s"}
+    ic = rj.get("ic") or {}
+    if ic.get("kind") == "ball": req |= {"T_s", "r_0", "\\delta", "x_c"}
+    elif ic.get("kind") == "blobs": req |= {"A", "\\sigma"} | {f"x_{k}" for k in range(1, len(ic.get("centres", [])) + 1)}
+    else: req |= {"<run.json ic missing>"}
+    if rj.get("Q_power"): req |= {"Q", "Q_0", "s", "P"}
+    return req
+
+
+def unvalued(definitions, required):
+    """required parameters (all but the formula-defined Q) without an item '$<sym>=...<digit>...$' (or a set of values) of
+    their own in the block: the block must give each parameter its value, not only mention the symbol"""
+    have = set()
+    for seg in math_segments(definitions):
+        m = re.match(r"(.*?)(=|\\in)(.*)$", seg)
+        if m and re.search(r"[0-9]", m.group(3)):
+            lhs = symbols("$" + m.group(1) + "$")
+            if len(lhs) == 1: have |= lhs
+    return sorted(t for t in required if t != "Q" and t not in have)
+
+
+def symbol_violations(P, frames2d=(), frames3d=(), required=frozenset()):
+    """(sidecar, problem) for every figure PNG of a plots root (png/ + the given frames): the sidecar must carry texts,
+    symbols, definitions; symbols == symbols(texts); symbols and `required` inside symbols(definitions).  Returns
+    (violations, number of figures inspected)."""
+    ls = lambda d: sorted(os.listdir(d)) if os.path.isdir(d) else []
+    side = [(f, figure_file(P, f[:-4], "json")) for f in ls(P.png) if f.endswith(".png")]
+    side += [(f, os.path.join(P.anim_json, f[:-4] + ".json")) for f in frames2d]
+    side += [(f, os.path.join(P.anim_json, f[:-4].replace("mplplaceholder_", "") + ".json")) for f in frames3d]
+    bad = []
+    for png, sp in side:
+        if not os.path.exists(sp): bad.append((png, "no sidecar")); continue
+        d = json.load(open(sp))
+        if not all(k in d for k in ("texts", "symbols", "definitions")): bad.append((png, "no symbol record")); continue
+        again = symbols_of(d["texts"]); rec = set(d["symbols"]); defd = symbols(d["definitions"])
+        if again != rec: bad.append((png, f"recorded symbols {sorted(rec ^ again)} differ from the recorded texts"))
+        miss = sorted((again | set(required)) - defd)
+        if miss: bad.append((png, f"undefined {miss}"))
+        nv = unvalued(d["definitions"], required)
+        if nv: bad.append((png, f"no value for {nv}"))
+    return bad, len(side)
+
+
+def check_family_root(exp_dir):
+    """definitions check + layout on <exp_dir>/family_plots (required: the parameters common to every run of the family)"""
+    FP = family_plots(exp_dir)
+    runs = sorted(glob.glob(os.path.join(exp_dir, "cases", "*", "runs", "*")))
+    rjs = [json.load(open(run_file(r, "run.json"))) for r in runs if os.path.exists(run_file(r, "run.json"))]
+    req = set.intersection(*[required_symbols(dict(r, Q_power=None)) for r in rjs]) if rjs else set()
+    sb, ns = symbol_violations(FP, required=req)
+    lv = layout_violations(FP.root)
+    ok = not sb and not lv and ns > 0
+    print(f"{'family ' + os.path.basename(os.path.normpath(exp_dir)):18s} {'PASS' if ok else 'FAIL'}  png {ns}  "
+          f"defs {ns - len({f for f, _ in sb})}/{ns}")
+    for f, m in sb[:15]: print(f"    ! defs {f}: {m}")
+    for d, f in lv[:10]: print(f"    ! layout: {f} in {d}")
+    return ok
 
 
 def rel(a, b): return abs(a - b) / max(abs(b), 1e-300)
@@ -120,6 +202,57 @@ def check_fronts(res, rj, rows):
     return ok, msgs, summ
 
 
+def check_shock_mach(res, rj, rows, frames2d):
+    """order C checks on history_shock_mach (run + family sidecar) and on the frame2d M_s notes; returns (ok, msgs, summary)"""
+    ok = True; msgs = []
+    col = next((c for c in PJUMP_COLS if c in rows[0]), None)
+    sp = figure_file(run_plots(res), "history_shock_mach", "json")
+    notes = {json.load(open(os.path.join(run_plots(res).anim_json, f[:-4] + ".json"))).get("shock_mach", {}).get("drawn")
+             for f in frames2d if os.path.exists(os.path.join(run_plots(res).anim_json, f[:-4] + ".json"))}
+    if col is None:
+        if os.path.exists(sp): ok = False; msgs.append("history_shock_mach exists but diagnostics.csv has no pressure-jump column")
+        if notes != {False}: ok = False; msgs.append(f"frame2d M_s notes {notes} (expected drawn=False: no blast)")
+        return ok, msgs, "Ms absent (no blast)"
+    if notes != {True}: ok = False; msgs.append(f"frame2d M_s notes {notes} (expected drawn=True)")
+    N = int(rj["N"]); dom = rj.get("domain") or [[0.0, 1.0]]; L = float(dom[0][1]) - float(dom[0][0]); dx = L / N
+    bad = undefined_entries(res, rows, col, "r_shock", N, L)        # csv NaN, fronts.csv flags, t = 0
+    for c in RAY_COLS.get(col, []):
+        if c not in rows[0]: continue
+        for i, r in enumerate(rows):
+            v = _num(r.get(c))
+            if v is not None and v >= 0.5 * L - 0.5 * dx - 0.5 * dx - 1e-12: bad.setdefault(i, f"ray {c} within dx/2 of the last cell")
+    c0 = math.sqrt(float(rj["gamma"]) * float(rj["R"]) * float(rj["T0"]))
+    summ = "Ms ?"
+    for where, path in (("run", sp), ("family", figure_file(family_plots(experiment_dir(res)), "history_shock_mach", "json"))):
+        if not os.path.exists(path):
+            if where == "run": ok = False; msgs.append("history_shock_mach missing")
+            continue
+        d = json.load(open(path))
+        cur = [c for c in d["curves"] if c.get("run") == rj["name"]]
+        if not cur:
+            if where == "run": ok = False; msgs.append("history_shock_mach: no curve for this run")
+            continue
+        c = cur[0]; Rs, Ms = c.get("R_s"), c.get("values")
+        if c.get("source") != col: ok = False; msgs.append(f"M_s ({where}): source {c.get('source')!r} vs csv column {col!r}")
+        if c.get("c0") is None or abs(c["c0"] - c0) > 1e-12 * c0: ok = False; msgs.append(f"M_s ({where}): c0 {c.get('c0')} vs {c0}")
+        if Rs is None or len(Rs) != len(rows) or len(Ms) != len(rows):
+            ok = False; msgs.append(f"M_s ({where}): lengths R_s {None if Rs is None else len(Rs)} M_s {len(Ms)} vs csv {len(rows)}"); continue
+        nerr = 0
+        for i in range(len(rows)):
+            if i in bad:
+                if Rs[i] is not None or Ms[i] is not None:
+                    nerr += 1; msgs.append(f"M_s ({where}) t={float(rows[i]['t']):.4g}: R_s {Rs[i]} / M_s {Ms[i]} where R_s is undefined ({bad[i]})")
+            else:
+                x = float(rows[i][col])
+                if Rs[i] is None or abs(Rs[i] - x) > 1e-12 * max(1.0, abs(x)):
+                    nerr += 1; msgs.append(f"M_s ({where}) t={float(rows[i]['t']):.4g}: R_s {Rs[i]} vs csv {x}")
+        if nerr: ok = False
+        if where == "run":
+            fin = [m for m in Ms if m is not None]
+            summ = f"Ms[{col}] gaps {len(Ms) - len(fin)}/{len(Ms)}"
+    return ok, msgs, summ
+
+
 def layout_violations(root):
     """(folder, offending file) pairs under a plots root: a folder holding a .png that also holds a non-.png file, or a
     file left loose in the root or in animation/ (layout v2 keeps files only in the leaf folders)"""
@@ -149,10 +282,14 @@ def check(res, sedov_cli=False):
     if len(f2) != nh5 or len(f3) != nh5: ok = False; msgs.append(f"frames {len(f2)}/{len(f3)} vs h5 {nh5}")
     # colour limits
     lim = {}
+    zwant = [float(z) for z in rj.get("slice_planes_z", [])]
     for fld in ("T", "rho", "p", "mach"):
         vals = set()
-        for f in glob.glob(figure_file(P, f"slice_{fld}_z0.5_t*", "json")) + [figure_file(P, f"slices_{fld}_sequence", "json")]:
+        for f in glob.glob(figure_file(P, f"slice_{fld}_z*_t*", "json")) + [figure_file(P, f"slices_{fld}_sequence", "json")]:
             d = json.load(open(f)); vals.add((d["vmin"], d["vmax"]))
+            zp = [pl.get("z") for pl in d.get("planes", [])]
+            if not zwant or any(abs(a - b) > 1e-12 for a, b in zip(zp, zwant)) or len(zp) != len(zwant):
+                ok = False; msgs.append(f"slice planes {zp} in {os.path.basename(f)} vs run.json slice_planes_z {zwant}")
         lim[fld] = vals
         if len(vals) != 1: ok = False; msgs.append(f"{fld} slice limits differ {vals}")
     for fld in ("T", "rho"):
@@ -176,6 +313,15 @@ def check(res, sedov_cli=False):
         rtxt = f"ratio {h[0]:.4g} -> {h[-1]:.4g} ({col})"
     okf, mf, summ = check_fronts(res, rj, rows)
     if not okf: ok = False; msgs += mf
+    # definitions block on every figure and frame (order B)
+    sb, ns = symbol_violations(P, f2, f3, required_symbols(rj))
+    if sb or ns == 0:
+        ok = False; msgs += [f"defs {f}: {m}" for f, m in sb[:12]]
+        if len(sb) > 12: msgs.append(f"defs: {len(sb) - 12} more figures")
+    dtxt = f"defs {ns - len({f for f, _ in sb})}/{ns}"
+    # shock Mach number (order C)
+    okm, mm, mtxt = check_shock_mach(res, rj, rows, f2)
+    if not okm: ok = False; msgs += mm
     # sedov
     hs = figure_file(P, "history_r_shock", "json")
     has_sedov = os.path.exists(hs) and "exact" in json.load(open(hs))
@@ -190,12 +336,15 @@ def check(res, sedov_cli=False):
     print(f"{rj['name']:18s} {'PASS' if ok else 'FAIL'}  png {n['.png']} pdf {n['.pdf']} json {n['.json']}  "
           f"frame2d {len(f2)}  frame3d {len(f3)} ({'placeholder' if f3p else 'pyvista'})  mp4 {sorted(mp4)}  "
           f"{rtxt}  sedov {'yes' if has_sedov and has_sedov_p else 'no'}  "
-          f"limits T {sorted(lim['T'])[0] if lim['T'] else None}  {itxt}  {'  '.join(summ)}")
+          f"limits T {sorted(lim['T'])[0] if lim['T'] else None}  {itxt}  {dtxt}  {mtxt}  {'  '.join(summ)}")
     for m in msgs: print("    !", m)
     return ok
 
 
 if __name__ == "__main__":
-    args = sys.argv[1:]; sedov_cli = "--sedov" in args
+    args = sys.argv[1:]
+    if args and args[0] == "--family":
+        sys.exit(0 if all([check_family_root(e) for e in args[1:]]) else 1)
+    sedov_cli = "--sedov" in args
     bad = [r for r in args if r != "--sedov" and not check(r, sedov_cli)]
     sys.exit(1 if bad else 0)

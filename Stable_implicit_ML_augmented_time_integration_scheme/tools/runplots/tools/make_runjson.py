@@ -10,6 +10,7 @@ still resolve through the runplots/paths.py fallbacks; they get case/run keys on
     cd <project root>
     python tools/runplots/tools/make_runjson.py <run_dir> --experiment P2 [--lane C3_mu1em6] [--T0-fixed 1.0] [--dry]
     python tools/runplots/tools/make_runjson.py --add-keys <run_dir> [<run_dir> ...] [--dry]
+    python tools/runplots/tools/make_runjson.py --add-setup-keys <run_dir> [<run_dir> ...] [--dry]
 
 --add-keys: load the EXISTING run.json of each run (setup/run.json, else ./run.json), append "case" and "run" (from the
 path) and write it back to the same file with the same json.dump(indent=1) formatting.  Nothing else is derived or
@@ -17,6 +18,23 @@ rewritten.  After the write the file is re-read: every old key must be present w
 the key set must be old + {case, run}; otherwise the original content is written back and the run fails.  A run.json
 without "lane", or with an existing case/run that disagrees with the path, is a hard fail.  A run.json that already
 carries the right case/run is not touched (reported UNCHANGED), so a re-run is a no-op.
+
+--add-setup-keys (user orders 2026-09-25 A/B/C): append to the EXISTING run.json the keys the figures' slice planes and
+definitions block need, all parsed from the run's own case JSON (located by the sha256 in run_meta / run_summary, as in
+full mode) and each parse verified numerically against the case file's own lambda (max rel. error <= 1e-9 at the cell
+centres of the run's grid):
+    case_file       basename of that case JSON
+    domain          [[x0,x1],[y0,y1],[z0,z1]] (domain.<x|y|z>.range)
+    bulk_viscosity  transport.bulk_viscosity (hard fail if absent)
+    ic              P2 (tanh ball in p, uniform rho): {"kind": "ball", "Ts", "T0", "r0", "delta", "centre", "rho"} from
+                        p = R (T0 + (Ts - T0) 0.5 (1 - tanh((r - r0)/delta))); R must equal the EOS R, T0 the run.json T0
+                    P1 (Gaussian hot spots in 1/rho, uniform p): {"kind": "blobs", "A", "sigma", "centres", "p"} from
+                        rho = 1/(1 + (A - 1) sum_k exp(-|x - x_k|^2/(2 sigma^2))); p/R must be 1 (then T(x,0) = 1/rho)
+    heater          forced runs only: {"Q0", "s", "centre"} from Q = Q0 exp(-|x - x_c|^2/(2 s^2)) (custom_forcing "p"),
+                    and sum(Q dV) recomputed (source_power) must equal the run.json Q_power
+    slice_planes_z  P1: the z of every hot-spot centre (case order); P2: the z of the ball centre
+An existing key with a different value is a hard fail (nothing written); equal values are left alone (re-run = no-op).
+Every old key must re-read equal, else the original content is written back.
 
 Derivations (full mode)
     gamma, R        material_properties.equation_of_state
@@ -159,10 +177,127 @@ def add_keys(res, case_cli=None, run_cli=None, dry=False):
         raise RuntimeError(f"{p}: re-read mismatch on {bad}; original content restored")
 
 
+NUM = r"([0-9.]+(?:[eE][+-]?[0-9]+)?)"
+BALL_P = re.compile(r"\s*lambda x, y, z:\s*" + NUM + r"\*\(" + NUM + r"\s*\+\s*" + NUM + r"\*0\.5\*\(1\.0\s*-\s*jnp\.tanh\(\("
+                    r"jnp\.sqrt\(\(x-" + NUM + r"\)\*\*2\+\(y-" + NUM + r"\)\*\*2\+\(z-" + NUM + r"\)\*\*2\)\s*-\s*" + NUM +
+                    r"\)\*" + NUM + r"\)\)\)\s*")
+BLOB_RHO = re.compile(r"\s*lambda x, y, z:\s*1\.0/\(1\.0\s*\+\s*" + NUM + r"\*\((.*)\)\)\s*")
+BLOB_TERM = re.compile(r"jnp\.exp\(-\(\(x-" + NUM + r"\)\*\*2\+\(y-" + NUM + r"\)\*\*2\+\(z-" + NUM + r"\)\*\*2\)/" + NUM + r"\)")
+HEAT_Q = re.compile(r"\s*lambda x, y, z, t:\s*" + NUM + r"\s*\*\s*jnp\.exp\(-\(\(x-" + NUM + r"\)\*\*2\s*\+\s*\(y-" + NUM +
+                    r"\)\*\*2\s*\+\s*\(z-" + NUM + r"\)\*\*2\)\s*/\s*" + NUM + r"\)\s*")
+TOL = 1e-9
+
+
+def _r12(v):
+    return float(f"{float(v):.12g}")
+
+
+def _grid(case):
+    ax = []
+    for k in ("x", "y", "z"):
+        lo, hi = case["domain"][k]["range"]; n = int(case["domain"][k]["cells"]); d = (hi - lo) / n
+        ax.append(lo + (np.arange(n) + 0.5) * d)
+    return np.meshgrid(*ax, indexing="ij")
+
+
+def _verify(name, got, want):
+    got, want = np.asarray(got, dtype=float), np.asarray(want, dtype=float)
+    err = float(np.max(np.abs(got - want) / np.maximum(np.abs(want), 1e-300)))
+    if not err <= TOL: raise ValueError(f"{name}: parsed form differs from the case lambda, max rel err {err:.3e}")
+    return err
+
+
+def setup_keys(res, rj):
+    """the keys of --add-setup-keys for one run, from its own case JSON (see the module docstring)"""
+    meta, _ = load_meta(res)
+    case_p = find_case(res, meta); case = json.load(open(case_p))
+    mp = case["material_properties"]; R = float(mp["equation_of_state"]["specific_gas_constant"])
+    tr = mp["transport"]
+    if "bulk_viscosity" not in tr: raise KeyError(f"{case_p}: no transport.bulk_viscosity")
+    X, Y, Z = _grid(case)
+    ic = case["initial_condition"]
+    out = dict(case_file=os.path.basename(case_p), domain=[list(map(float, case["domain"][k]["range"])) for k in ("x", "y", "z")],
+               bulk_viscosity=float(tr["bulk_viscosity"]))
+    checks = []
+    if isinstance(ic["p"], str) and (m := BALL_P.fullmatch(ic["p"])):                     # P2 blast
+        Rp, T0, dT, cx, cy, cz, r0, K = map(float, m.groups())
+        if abs(Rp - R) > 1e-12 * R: raise ValueError(f"p lambda prefactor {Rp} != EOS R {R}")
+        if not isinstance(ic["rho"], (int, float)): raise ValueError("P2 ball with non-uniform rho")
+        rho = float(ic["rho"])
+        d = dict(kind="ball", Ts=_r12(T0 + dT), T0=_r12(T0), r0=r0, delta=_r12(1.0 / K), centre=[cx, cy, cz], rho=rho)
+        r = np.sqrt((X - cx)**2 + (Y - cy)**2 + (Z - cz)**2)
+        Tform = d["T0"] + (d["Ts"] - d["T0"]) * (1.0 - np.tanh((r - d["r0"]) / d["delta"])) / 2.0
+        Tcase = ic_value_arr(ic["p"], X, Y, Z) / (rho * R)
+        checks.append(("T(r,0) ball", _verify("T(r,0) ball", Tform, Tcase)))
+        if abs(d["T0"] - float(rj["T0"])) > 1e-9 * float(rj["T0"]): raise ValueError(f"ic T0 {d['T0']} vs run.json T0 {rj['T0']}")
+        out["ic"] = d; out["slice_planes_z"] = [cz]
+    elif isinstance(ic["rho"], str) and (m := BLOB_RHO.fullmatch(ic["rho"])):              # P1 hot spots
+        Am1 = float(m.group(1)); terms = BLOB_TERM.findall(m.group(2))
+        if len(terms) != m.group(2).count("jnp.exp") or not terms: raise ValueError("unparsed hot-spot term")
+        Ds = {float(t[3]) for t in terms}
+        if len(Ds) != 1: raise ValueError(f"hot spots with different widths {Ds}")
+        sigma = _r12(np.sqrt(Ds.pop() / 2.0)); cents = [[float(t[0]), float(t[1]), float(t[2])] for t in terms]
+        if not isinstance(ic["p"], (int, float)): raise ValueError("P1 hot spots with non-uniform p")
+        p = float(ic["p"])
+        if abs(p / R - 1.0) > 1e-12: raise ValueError(f"p/R = {p / R} != 1: T(x,0) = 1 + (A-1) sum ... would not hold")
+        d = dict(kind="blobs", A=_r12(1.0 + Am1), sigma=sigma, centres=cents, p=p)
+        S = sum(np.exp(-((X - c[0])**2 + (Y - c[1])**2 + (Z - c[2])**2) / (2 * sigma**2)) for c in cents)
+        Tform = 1.0 + (d["A"] - 1.0) * S
+        Tcase = p / (ic_value_arr(ic["rho"], X, Y, Z) * R)
+        checks.append(("T(x,0) hot spots", _verify("T(x,0) hot spots", Tform, Tcase)))
+        out["ic"] = d; out["slice_planes_z"] = [c[2] for c in cents]
+    else:
+        raise ValueError(f"{case_p}: initial condition matches neither the P2 ball nor the P1 hot-spot form")
+    cf = (case.get("forcings") or {}).get("custom_forcing")
+    if cf:
+        m = HEAT_Q.fullmatch(cf["p"])
+        if not m: raise ValueError(f"unparsed heat source {cf['p']!r}")
+        Q0, hx, hy, hz, D = map(float, m.groups())
+        h = dict(Q0=Q0, s=_r12(np.sqrt(D / 2.0)), centre=[hx, hy, hz])
+        Qform = h["Q0"] * np.exp(-((X - hx)**2 + (Y - hy)**2 + (Z - hz)**2) / (2 * h["s"]**2))
+        Qcase = np.asarray(eval(cf["p"], {"__builtins__": {}, "jnp": np})(X, Y, Z, 0.0), dtype=float)
+        checks.append(("Q heater", _verify("Q heater", Qform, Qcase)))
+        P = source_power(case, meta)
+        if rj.get("Q_power") is None or abs(P - float(rj["Q_power"])) > 1e-12 * abs(P):
+            raise ValueError(f"sum(Q dV) {P} vs run.json Q_power {rj.get('Q_power')}")
+        out["heater"] = h
+    elif rj.get("Q_power"):
+        raise ValueError("run.json has Q_power but the case has no custom_forcing")
+    return out, checks, case_p
+
+
+def ic_value_arr(expr, X, Y, Z):
+    return np.asarray(eval(expr, {"__builtins__": {}, "jnp": np})(X, Y, Z), dtype=float)
+
+
+def add_setup_keys(res, dry=False):
+    p = run_file(res, "run.json")
+    if not os.path.exists(p): raise FileNotFoundError(f"no run.json (setup/ or ./) in {res}")
+    old = json.load(open(p))
+    keys, checks, case_p = setup_keys(res, old)
+    clash = {k: (old[k], v) for k, v in keys.items() if k in old and old[k] != v}
+    if clash: raise ValueError(f"{p}: existing keys differ from the case-derived values {clash}")
+    add = {k: v for k, v in keys.items() if k not in old}
+    ck = "  ".join(f"{n} rel.err {e:.1e}" for n, e in checks)
+    if not add:
+        print(f"UNCHANGED {p}  ({os.path.basename(case_p)}; {ck})"); return
+    new = dict(old); new.update(add)
+    print(f"{'DRY ' if dry else ''}ADD {p}  <- {os.path.basename(case_p)}  {json.dumps(add)}  [{ck}]")
+    if dry: return
+    dump(new, p)
+    back = json.load(open(p))
+    bad = [k for k in old if k not in back or back[k] != old[k] or type(back[k]) is not type(old[k])]
+    if bad or set(back) != set(old) | set(add) or any(back[k] != v for k, v in add.items()):
+        dump(old, p)
+        raise RuntimeError(f"{p}: re-read mismatch on {bad}; original content restored")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dirs", nargs="+", help="run root(s) experiments/<family>/cases/<case>/runs/<run>")
     ap.add_argument("--add-keys", action="store_true", help="only append case + run to each run's existing run.json")
+    ap.add_argument("--add-setup-keys", action="store_true",
+                    help="append case_file, domain, bulk_viscosity, ic, heater, slice_planes_z (parsed + verified from the case JSON)")
     ap.add_argument("--experiment", help="P1 / P2 (full mode; enters the 'name' key)")
     ap.add_argument("--lane", help="OLD lane id (full mode); default: 'lane' of the run's existing run.json")
     ap.add_argument("--case", help="override the case name taken from the path")
@@ -171,6 +306,9 @@ def main():
     a = ap.parse_args()
     if a.add_keys:
         for d in a.run_dirs: add_keys(d, a.case, a.run, a.dry)
+        return
+    if a.add_setup_keys:
+        for d in a.run_dirs: add_setup_keys(d, a.dry)
         return
     if len(a.run_dirs) != 1: ap.error("full mode takes exactly one run dir (--add-keys takes many)")
     if not a.experiment: ap.error("--experiment is required in full mode")

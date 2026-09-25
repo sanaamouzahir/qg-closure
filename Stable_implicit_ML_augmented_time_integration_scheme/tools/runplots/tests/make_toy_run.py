@@ -41,7 +41,10 @@ def write(run_dir, lane="C3", N=32, kappa0=0.216, nt=13, tend=1.2, gamma=5/3, ol
     with open(os.path.join(sub("tables"), "diagnostics.csv"), "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
     json.dump(dict(name=f"toy_{lane}_{N}", lane=lane, gamma=gamma, R=R_gas, kappa0=kappa0, kappa_exponent=3, mu=1e-6, N=N, T0=1e-3,
-                   E0=1.93e-3, rho0=1.0, xi0=1.1517), open(os.path.join(sub("setup"), "run.json"), "w"), indent=1)
+                   E0=1.93e-3, rho0=1.0, xi0=1.1517,
+                   # setup keys (make_runjson.py --add-setup-keys writes them for real runs from the case JSON)
+                   domain=[[0.0, 1.0]] * 3, bulk_viscosity=0.0, slice_planes_z=[0.5],
+                   ic=dict(kind="ball", Ts=1.0, T0=1e-3, r0=0.08, delta=1 / 128, centre=[0.5, 0.5, 0.5], rho=1.0)), open(os.path.join(sub("setup"), "run.json"), "w"), indent=1)
 
 if __name__ == "__main__":
     args = [x for x in sys.argv[1:] if x != "--old-layout"]; old = "--old-layout" in sys.argv[1:]

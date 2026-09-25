@@ -7,7 +7,8 @@
 tables/diagnostics.csv, output/**/data_*.h5); <out_dir> = the experiment dir, e.g. experiments/P2_point_explosion.
 
 Outputs (one run; layout v2 = runplots/paths.py, every folder holding images holds only .png):
-    <run_dir>/plots/png/ pdf/ json/        static figures (png, pdf, json sidecar; json/ also make_plots_options.json)
+    <run_dir>/plots/png/ pdf/ json/        static figures (png, pdf, json sidecar; json/ also make_plots_options.json);
+                                           slice stems slice_<f>_z<planes>_t<t> (planes = run.json slice_planes_z)
     <run_dir>/plots/animation/frames2d/    frame2d_iii.png (one per saved output); animation/json/frame2d_iii.json
     <run_dir>/plots/animation/frames3d/    frame3d_iii.png (one per saved output)
     <run_dir>/plots/animation/video/       animation2d.mp4, animation3d.mp4
@@ -24,7 +25,8 @@ from . import figures as FIG
 from . import frames as FR
 
 HISTORY_KEYS = [("maxT", True), ("minrho", True), ("minp", True), ("maxmach", False), ("ratio", True),
-                ("r_shock", False), ("r_front", False), ("ekin_frac", False), ("mass_drift", True), ("energy_drift", True), ("limiter", False)]
+                ("r_shock", False), ("r_front", False), ("ekin_frac", False), ("mass_drift", True), ("energy_drift", True), ("limiter", False),
+                ("shock_mach", False)]                          # M_s = (dR_s/dt)/c_0, blast runs only (user order 2026-09-25, C)
 
 
 def sedov_radius(params):
@@ -46,6 +48,8 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
     slices, profiles, frames and make_plots_options.json stay as they are."""
     C.apply_style()
     run = Run(run_dir)
+    miss = [k for k in C.SETUP_KEYS if k not in run.params]
+    if miss: raise KeyError(f"{run_dir}: run.json lacks {miss}; run tools/runplots/tools/make_runjson.py --add-setup-keys first")
     P = C.run_plots(run.dir)
     idx = pick_indices(run)
     all_idx = list(range(len(run.times)))
@@ -59,17 +63,20 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
         _histories(run, P, rs, exact_label); print(f"[{run.name}] histories done -> {P.root}"); return
     limits = {name: FIG._limits(run, name, all_idx[:: max(1, len(all_idx) // 8)]) for name in set(fields) | {"T", "rho"}}
 
-    # slices and sequences
+    # slices and sequences, on the run's slice planes (run.json slice_planes_z: P2 z0.5, P1 the hot-spot centre planes)
+    zs = C.slice_planes(run.params); ztag = "_".join(f"{z:g}" for z in zs)
     for name in fields:
         for i in idx:
-            FIG.slice_figure(run, i, name, P, f"slice_{name}_z0.5_t{run.times[i]:.2f}", limits=limits[name])
+            FIG.slice_figure(run, i, name, P, f"slice_{name}_z{ztag}_t{run.times[i]:.2f}", limits=limits[name])
         FIG.slices_sequence(run, name, P, f"slices_{name}_sequence", idx, limits[name])
 
     # radial profiles (single centred spot); Sedov curve for rho only if the run provides E0 and kappa0 == 0
     exact = None
     os.makedirs(P.json, exist_ok=True)
     with open(C.figure_file(P, "make_plots_options", "json"), "w") as fh:     # read by tools/check_plots.py
-        json.dump(dict(sedov=bool(sedov), fields=list(fields), do_3d=bool(do_3d)), fh)
+        json.dump(dict(sedov=bool(sedov), fields=list(fields), do_3d=bool(do_3d), slice_planes_z=zs,
+                       shock_mach=("drawn (history_shock_mach, frame2d third trace)" if run.history is not None and "shock_mach" in run.history
+                                   else "absent: no pressure-jump radius column (no blast), trace not drawn")), fh)
     for name in ("rho", "p", "T", "vr"):
         FIG.profiles_figure(run, name, P, f"profiles_{name}", idx, exact=exact, exact_label=exact_label,
                             vline=rs if name == "rho" else None)

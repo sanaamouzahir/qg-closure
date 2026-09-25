@@ -1,7 +1,8 @@
 """Static figures for one run and for a family of runs.  File names say what is plotted:
 
-    slice_<field>_z0.5_t<val>.png       mid-plane slice of one field at one time
-    slices_<field>_sequence.png         four mid-plane slices at t = 0, early, middle, end, shared colourbar
+    slice_<field>_z<planes>_t<val>.png  horizontal slice(s) of one field at one time: one panel per plane of run.json
+                                        slice_planes_z (P2: z0.5, the blast centre; P1: z0.30_0.40_0.70, the hot-spot centres)
+    slices_<field>_sequence.png         the slices at t = 0, early, middle, end (one row per plane), shared colourbar
     profiles_<field>.png                 radial profiles at four times (+ exact curve when given)
     history_<quantity>.png               time history of one diagnostic (family figures overlay lanes)
     history_dt_limits.png                dt used and the three explicit limits
@@ -32,40 +33,73 @@ def _limits(run, name, indices):
     return lo, hi
 
 
-def slice_figure(run, i, name, P, stem, limits=None, plane="z"):
-    F = run.fields(i); x, y, z = run.grid()
-    k = len(z) // 2
-    A = F[name][:, :, k] if plane == "z" else F[name][:, k, :]
-    lo, hi = limits or (np.nanmin(A), np.nanmax(A))
-    fig, ax = plt.subplots(figsize=(4.6, 3.8))
-    im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, lo, hi),
-                   interpolation=C.FIELD_INTERPOLATION)
-    cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03); cb.set_label(C.FIELDS[name]["label"])
-    ax.set_xlabel(r"$x$"); ax.set_ylabel(r"$y$"); _ticks(ax, x, y)
-    C.header(ax, run.params, t=float(run.times[i]))
-    if name == "mach": C.footer(fig)
-    C.save(fig, P, stem, data=dict(t=float(run.times[i]), x=x, y=y, field=name, values=A,
-                                    vmin=float(im.norm.vmin), vmax=float(im.norm.vmax),
-                                    interpolation=im.get_interpolation()))      # read back from the drawn image (L008)
+def _planes(run, i, name):
+    """the field `name` at output i on every slice plane of the run (conventions.zslice: linear in z between the two
+    bracketing cell-centre planes); returns (list of 2-D arrays, list of plane records)"""
+    F = run.fields(i); z = run.grid()[2]
+    out = [C.zslice(F[name], z, zz) for zz in C.slice_planes(run.params)]
+    return [o[0] for o in out], [o[1] for o in out]
+
+
+def slice_figure(run, i, name, P, stem, limits=None):
+    x, y, _ = run.grid(); t = float(run.times[i])
+    arrs, planes = _planes(run, i, name)
+    lo, hi = limits or (min(np.nanmin(A) for A in arrs), max(np.nanmax(A) for A in arrs))
+    n = len(arrs)
+    if n == 1:
+        fig, ax = plt.subplots(figsize=(4.6, 3.8)); axes = [ax]
+    else:
+        fig, axes = plt.subplots(1, n, figsize=(2.75 * n + 0.9, 3.9), constrained_layout=True); axes = list(axes)
+    interp = []
+    for ax, A, pl in zip(axes, arrs, planes):
+        im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, lo, hi),
+                       interpolation=C.FIELD_INTERPOLATION)
+        interp.append(im.get_interpolation())                    # read back from the drawn image (L008)
+        ax.set_xlabel(r"$x$"); _ticks(ax, x, y)
+        if n > 1: ax.set_title(C.plane_label(pl["z"]), fontsize=8)
+    axes[0].set_ylabel(r"$y$")
+    for ax in axes[1:]: ax.set_yticklabels([])
+    if n == 1:
+        cb = fig.colorbar(im, ax=axes[0], fraction=0.046, pad=0.03); C.header(axes[0], run.params, t=t)
+    else:
+        cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.02); C.header(fig, run.params, t=t, sup=True, fontsize=7.5)
+    cb.set_label(C.FIELDS[name]["label"])
+    C.save(fig, P, stem, runs=[run], data=dict(t=t, x=x, y=y, field=name, planes=planes, values=arrs,
+                                               vmin=float(im.norm.vmin), vmax=float(im.norm.vmax),
+                                               interpolation=interp[0] if n == 1 else interp))
 
 
 def slices_sequence(run, name, P, stem, indices, limits):
-    x, y, z = run.grid(); k = len(z) // 2
-    fig, axes = plt.subplots(1, len(indices), figsize=(6.9, 2.5), constrained_layout=True)
+    x, y, _ = run.grid()
+    per_t = [_planes(run, i, name) for i in indices]             # [(arrays, planes)] per time
+    planes = per_t[0][1]; nz = len(planes); nt = len(indices)
+    if nz == 1:
+        fig, axes = plt.subplots(1, nt, figsize=(6.9, 2.5), constrained_layout=True); axes = np.asarray(axes).reshape(1, nt)
+    else:
+        fig, axes = plt.subplots(nz, nt, figsize=(6.9, 1.75 * nz + 0.9), constrained_layout=True)
     interp = []
-    for ax, i, lab in zip(axes, indices, "abcdef"):
-        A = run.fields(i)[name][:, :, k]
-        im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits),
-                       interpolation=C.FIELD_INTERPOLATION)
-        interp.append(im.get_interpolation())                    # per panel, read back from the drawn image (L008)
-        ax.set_xlabel(r"$x$"); _ticks(ax, x, y)
-        ax.text(0.03, 0.95, f"({lab})  $t={run.times[i]:.2f}$", transform=ax.transAxes, va="top", ha="left", color="white", fontsize=8)
-    axes[0].set_ylabel(r"$y$")
-    for ax in axes[1:]: ax.set_yticklabels([])
+    for c, (i, (arrs, _)) in enumerate(zip(indices, per_t)):
+        for r_ in range(nz):
+            ax = axes[r_, c]
+            im = ax.imshow(arrs[r_].T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"],
+                           norm=C.norm_for(name, *limits), interpolation=C.FIELD_INTERPOLATION)
+            interp.append(im.get_interpolation())                # per panel, read back from the drawn image (L008)
+            _ticks(ax, x, y)
+            if r_ == nz - 1: ax.set_xlabel(r"$x$")
+            else: ax.set_xticklabels([])
+            if c == 0: ax.set_ylabel(r"$y$")
+            else: ax.set_yticklabels([])
+            if nz == 1:
+                ax.text(0.03, 0.95, f"({'abcdef'[c]})  $t={run.times[i]:.2f}$", transform=ax.transAxes, va="top", ha="left",
+                        color="white", fontsize=8)
+            else:
+                if r_ == 0: ax.set_title(rf"$t={run.times[i]:.2f}$", fontsize=8)
+                ax.text(0.03, 0.95, C.plane_label(planes[r_]["z"]), transform=ax.transAxes, va="top", ha="left",
+                        color="black", fontsize=7, bbox=dict(fc="white", ec="none", alpha=0.75, pad=1.0))
     cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.02); cb.set_label(C.FIELDS[name]["label"])
     C.header(fig, run.params, sup=True, fontsize=7.5)
-    C.save(fig, P, stem, data=dict(times=[float(run.times[i]) for i in indices], field=name,
-                                    vmin=float(im.norm.vmin), vmax=float(im.norm.vmax), interpolation=interp))
+    C.save(fig, P, stem, runs=[run], data=dict(times=[float(run.times[i]) for i in indices], field=name, planes=planes,
+                                               vmin=float(im.norm.vmin), vmax=float(im.norm.vmax), interpolation=interp))
 
 
 def profiles_figure(run, name, P, stem, indices, exact=None, exact_label=None, overlay=None, vline=None):
@@ -92,7 +126,7 @@ def profiles_figure(run, name, P, stem, indices, exact=None, exact_label=None, o
     if C.FIELDS[name]["log"]: ax.set_yscale("log")
     C.header(ax, run.params)
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
-    C.save(fig, P, stem, data=data)
+    C.save(fig, P, stem, data=data, runs=[run] + ([overlay] if overlay is not None else []))
 
 
 def history_figure(runs, key, P, stem, logy=False, reference=None, extra_keys=None, ylabel=None, exact=None):
@@ -113,6 +147,9 @@ def history_figure(runs, key, P, stem, logy=False, reference=None, extra_keys=No
         cur = dict(run=run.name, run_dir=run.dir, t=H["t"], values=H[key])      # values: NaN -> null in the sidecar
         if key in getattr(run, "history_source", {}): cur["source"] = run.history_source[key]
         if key in getattr(run, "front_flags", {}): cur["flags"] = run.front_flags[key]
+        if key == "shock_mach":                                  # the radius differentiated, c_0 and the method (order C)
+            cur["R_s"] = H["r_pjump"]; cur.update({k: v for k, v in run.shock_mach_info.items() if k != "method"})
+            data["method"] = run.shock_mach_info["method"]
         data["curves"].append(cur)
         for k2, ls in (extra_keys or {}).items():
             if k2 in H:
@@ -129,10 +166,10 @@ def history_figure(runs, key, P, stem, logy=False, reference=None, extra_keys=No
     for k in ("kappa0", "kappa_exponent", "N", "gamma"):
         if len({r.params[k] for r in runs}) > 1 and k in common: common[k] = None
     hdr = dict(runs[0].params); hdr.update({k: v for k, v in common.items() if v is not None})
-    ax.set_title(C.EQ_LINES + "\n" + _common_par_line(runs), fontsize=7, pad=6)
+    ax.set_title(C.eq_lines(any(C.is_forced(r.params) for r in runs)) + "\n" + _common_par_line(runs), fontsize=7, pad=6)
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
-    if key in ("ratio", "lam_diff", "lam_ac", "maxmach", "dt"): C.footer(fig, y=-0.04)
-    C.save(fig, P, stem, data=data)
+    drawn = [r for r in runs if r.history is not None and key in r.history]
+    C.save(fig, P, stem, data=data, runs=drawn or runs)
 
 
 def _isolated(v):
@@ -163,6 +200,6 @@ def dt_limits_figure(run, P, stem):
     for k2, ls in (("dt_ac", "--"), ("dt_heat", ":"), ("dt_visc", "-.")):
         if k2 in H: ax.plot(H["t"], H[k2], color="0.35", ls=ls, lw=0.9, label=HIST_LABELS[k2])
     ax.set_yscale("log"); ax.set_xlabel(r"$t$"); ax.set_ylabel(r"$\Delta t$"); ax.set_xlim(0, None)
-    C.header(ax, run.params); C.footer(fig, y=-0.04)
+    C.header(ax, run.params)
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
-    C.save(fig, P, stem, data={k: H[k] for k in H if k.startswith("dt") or k == "t"})
+    C.save(fig, P, stem, data={k: H[k] for k in H if k.startswith("dt") or k == "t"}, runs=[run])

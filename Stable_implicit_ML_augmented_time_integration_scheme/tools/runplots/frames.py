@@ -1,8 +1,12 @@
 """Animation frames, one per saved output, and their assembly.
 
-    plots/animation/frames2d/frame2d_<iii>.png   T slice | rho slice | histories with a moving marker   (layout approved 2026-09-24)
-    plots/animation/json/frame2d_<iii>.json      colour limits and imshow interpolation used by that frame
-    plots/animation/frames3d/frame3d_<iii>.png   cutaway iso-surfaces: rho at the shock, T at the thermal front, T at the hot core
+    plots/animation/frames2d/frame2d_<iii>.png   T slice(s) | rho slice(s) | histories with a moving marker (layout approved
+                                                 2026-09-24): one slice per plane of run.json slice_planes_z (P2: z = 0.5;
+                                                 P1: the three hot-spot centre planes, user order 2026-09-25, A); traces
+                                                 lambda_diff/lambda_ac, max|v|/c and, for blast runs, M_s (order C)
+    plots/animation/json/frame2d_<iii>.json      colour limits, imshow interpolation, slice planes, M_s note, symbol record
+    plots/animation/frames3d/frame3d_<iii>.png   cutaway iso-surfaces: rho at the shock, T at the thermal front, T at the core
+    plots/animation/json/frame3d_<iii>.json      iso-levels, azimuth, symbol record (definitions block, order B)
     plots/animation/video/animation2d.mp4, animation3d.mp4   (ffmpeg, 6 fps; frames are kept for Blender)
 Folder names come from runplots/paths.py (layout v2).
 The 3D frame uses PyVista (off-screen) when importable; otherwise a matplotlib placeholder (flagged in the file name).
@@ -13,6 +17,7 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 from . import conventions as C
 from .loaders import HIST_LABELS
+from .figures import _isolated, _planes
 
 
 def _extent(x, y):
@@ -25,36 +30,79 @@ def _ticks(ax, x, y):
 
 
 def frame2d(run, i, P, limits, hist_keys=("ratio", "maxmach")):
-    """P = paths.PlotPaths of the run; writes frames2d/frame2d_<iii>.png and json/frame2d_<iii>.json under P.anim"""
-    F = run.fields(i); x, y, z = run.grid(); k = len(z) // 2; t = float(run.times[i])
-    fig = plt.figure(figsize=(9.6, 3.9))
-    gs = fig.add_gridspec(2, 3, width_ratios=[1, 1, 1.15], hspace=0.5, wspace=0.55)
-    axT = fig.add_subplot(gs[:, 0]); axR = fig.add_subplot(gs[:, 1]); axh = [fig.add_subplot(gs[0, 2]), fig.add_subplot(gs[1, 2])]
-    used = {}; interp = {}                                       # interp kept out of `limits` (check_plots compares limits as tuples)
-    for ax, name in ((axT, "T"), (axR, "rho")):
-        im = ax.imshow(F[name][:, :, k].T, origin="lower", extent=_extent(x, y),
-                       cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits[name]), interpolation=C.FIELD_INTERPOLATION)
-        cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03); cb.set_label(C.FIELDS[name]["label"])
-        ax.set_xlabel(r"$x$"); _ticks(ax, x, y)
-        used[name] = dict(vmin=float(im.norm.vmin), vmax=float(im.norm.vmax))
-        interp[name] = im.get_interpolation()                    # read back from the drawn image (L008)
-    axT.set_ylabel(r"$y$"); axR.set_yticklabels([])
+    """P = paths.PlotPaths of the run; writes frames2d/frame2d_<iii>.png and json/frame2d_<iii>.json under P.anim.
+    Blast runs (history has shock_mach) get a third trace, M_s; P1 runs have none (no blast): the trace is not drawn and
+    the sidecar says so."""
+    x, y, _ = run.grid(); t = float(run.times[i])
     H = run.history; color = C.lane_color(run.lane)
-    for ax, key in zip(axh, hist_keys):
+    has_ms = H is not None and "shock_mach" in H
+    keys = list(hist_keys) + (["shock_mach"] if has_ms else [])
+    nk = len(keys)
+    per = {name: _planes(run, i, name) for name in ("T", "rho")}
+    planes = per["T"][1]; nz = len(planes)
+    if nz == 1:
+        fig = plt.figure(figsize=(9.6, 3.9 if nk == 2 else 4.8))
+        gs = fig.add_gridspec(nk, 3, width_ratios=[1, 1, 1.15], hspace=0.5 if nk == 2 else 0.35, wspace=0.55 if nk == 2 else 0.8)
+        fax = {"T": [fig.add_subplot(gs[:, 0])], "rho": [fig.add_subplot(gs[:, 1])]}
+        axh = [fig.add_subplot(gs[j, 2]) for j in range(nk)]
+    else:
+        fig = plt.figure(figsize=(3.0 * nz + 4.4, 6.4))
+        outer = fig.add_gridspec(1, 2, width_ratios=[3.0 * nz, 3.4], wspace=0.28)
+        left = outer[0].subgridspec(2, nz, hspace=0.32, wspace=0.2)
+        right = outer[1].subgridspec(nk, 1, hspace=0.35)
+        fax = {name: [fig.add_subplot(left[r_, c]) for c in range(nz)] for r_, name in enumerate(("T", "rho"))}
+        axh = [fig.add_subplot(right[j, 0]) for j in range(nk)]
+    used = {}; interp = {}                                       # interp kept out of `limits` (check_plots compares limits as tuples)
+    for name in ("T", "rho"):
+        arrs = per[name][0]; ii = []
+        for c, (ax, A) in enumerate(zip(fax[name], arrs)):
+            im = ax.imshow(A.T, origin="lower", extent=_extent(x, y),
+                           cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits[name]), interpolation=C.FIELD_INTERPOLATION)
+            ii.append(im.get_interpolation())                    # read back from the drawn image (L008)
+            _ticks(ax, x, y)
+            if nz > 1:
+                ax.set_title(C.plane_label(planes[c]["z"]), fontsize=8)
+                if name == "T": ax.set_xticklabels([])
+                else: ax.set_xlabel(r"$x$")
+                if c == 0: ax.set_ylabel(r"$y$")
+                else: ax.set_yticklabels([])
+            else:
+                ax.set_xlabel(r"$x$")
+        cb = fig.colorbar(im, ax=fax[name] if nz > 1 else fax[name][0], fraction=0.046 if nz == 1 else 0.02, pad=0.03 if nz == 1 else 0.015)
+        cb.set_label(C.FIELDS[name]["label"])
+        used[name] = dict(vmin=float(im.norm.vmin), vmax=float(im.norm.vmax))
+        interp[name] = ii[0] if nz == 1 else ii
+    if nz == 1:
+        fax["T"][0].set_ylabel(r"$y$"); fax["rho"][0].set_yticklabels([])
+    for ax, key in zip(axh, keys):
         if H is not None and key in H:
-            m = H["t"] <= t + 1e-9                               # NaN entries (undefined values) stay gaps
-            ax.plot(H["t"], H[key], color="0.85"); ax.plot(H["t"][m], H[key][m], color=color)
-            yv = np.interp(t, H["t"], H[key])                    # NaN if a neighbouring entry is NaN: no marker
+            tt, v = np.asarray(H["t"], dtype=float), np.asarray(H[key], dtype=float)
+            m = tt <= t + 1e-9                                   # NaN entries (undefined values) stay gaps
+            ax.plot(tt, v, color="0.85"); ax.plot(tt[m], v[m], color=color)
+            iso = _isolated(v)                                   # a finite point between gaps is invisible as a line
+            if iso.any():
+                ax.plot(tt[iso], v[iso], ls="none", marker="o", ms=2.0, color="0.85")
+                ax.plot(tt[iso & m], v[iso & m], ls="none", marker="o", ms=2.0, color=color)
+            yv = np.interp(t, tt, v)                             # NaN if a neighbouring entry is NaN: no marker
             if np.isfinite(yv): ax.plot([t], [yv], "o", color=color, mfc="white")
-            if key in ("ratio", "lam_diff", "lam_ac", "dt") and np.any(H[key] > 0): ax.set_yscale("log")   # all-zero stays linear
-            ax.set_xlim(0, H["t"][-1])
+            if key in ("ratio", "lam_diff", "lam_ac", "dt") and np.any(v > 0): ax.set_yscale("log")   # all-zero stays linear
+            ax.set_xlim(0, tt[-1])
         ax.axvline(t, color="0.6", lw=0.6, ls=":"); ax.set_ylabel(HIST_LABELS.get(key, key))
-    axh[0].set_xticklabels([]); axh[1].set_xlabel(r"$t$")
-    C.header(fig, run.params, t=t, sup=True, fontsize=8.5); C.footer(fig, y=0.0)
+    for ax in axh[:-1]: ax.set_xticklabels([])
+    axh[-1].set_xlabel(r"$t$")
+    C.header(fig, run.params, t=t, sup=True, fontsize=8.5)
+    rec = C.finalize(fig, [run], fontsize=7.0)
     os.makedirs(P.frames2d, exist_ok=True); os.makedirs(P.anim_json, exist_ok=True)
     fig.savefig(os.path.join(P.frames2d, f"frame2d_{i:03d}.png"), dpi=150, bbox_inches="tight", pad_inches=0.05); plt.close(fig)
+    if has_ms:
+        ms = dict(drawn=True, source=run.shock_mach_info["source"], c0=run.shock_mach_info["c0"],
+                  method=run.shock_mach_info["method"])
+    else:
+        ms = dict(drawn=False, reason="no blast in this run: diagnostics.csv has no pressure-jump radius column "
+                                      "(loaders.HIST_COLUMNS['r_pjump']), so R_s and M_s = (dR_s/dt)/c_0 are undefined; "
+                                      "the M_s trace is absent, not drawn")
     with open(os.path.join(P.anim_json, f"frame2d_{i:03d}.json"), "w") as fh:                 # colour limits actually used by this frame
-        json.dump(dict(t=t, limits=used, interpolation=interp), fh)
+        json.dump(C._jsonable(dict(t=t, limits=used, interpolation=interp, planes=planes, traces=keys, shock_mach=ms, **rec)), fh)
 
 
 # ---- 3D ---------------------------------------------------------------------------------------------------------
@@ -67,14 +115,17 @@ def _levels(run, indices):
 
 
 def frame3d(run, i, P, levels, azim):
-    """writes frames3d/frame3d_<iii>.png (pyvista) or frames3d/frame3d_mplplaceholder_<iii>.png under P.anim"""
-    os.makedirs(P.frames3d, exist_ok=True)
+    """writes frames3d/frame3d_<iii>.png (pyvista) or frames3d/frame3d_mplplaceholder_<iii>.png under P.anim, and
+    json/frame3d_<iii>.json (iso-levels, azimuth, symbol record of the definitions block)"""
+    os.makedirs(P.frames3d, exist_ok=True); os.makedirs(P.anim_json, exist_ok=True)
     out_path = os.path.join(P.frames3d, f"frame3d_{i:03d}.png")
     try:
         import pyvista as pv
-        return _frame3d_pyvista(run, i, out_path, levels, azim, pv)
+        rec = _frame3d_pyvista(run, i, out_path, levels, azim, pv); kind = "pyvista"
     except ImportError:
-        return _frame3d_mpl(run, i, os.path.join(P.frames3d, f"frame3d_mplplaceholder_{i:03d}.png"), levels, azim)
+        rec = _frame3d_mpl(run, i, os.path.join(P.frames3d, f"frame3d_mplplaceholder_{i:03d}.png"), levels, azim); kind = "mplplaceholder"
+    with open(os.path.join(P.anim_json, f"frame3d_{i:03d}.json"), "w") as fh:
+        json.dump(C._jsonable(dict(t=float(run.times[i]), levels=levels, azim=float(azim), renderer=kind, **rec)), fh)
 
 
 def _frame3d_pyvista(run, i, out_path, levels, azim, pv):
@@ -104,8 +155,9 @@ def _frame3d_pyvista(run, i, out_path, levels, azim, pv):
                        Patch(color="#E69F00", alpha=0.5, label=rf"$T={levels['Tfront']:.3g}$"),
                        Patch(color="#D55E00", label=rf"$T={levels['Tcore']:.3g}$")],
               loc="upper left", bbox_to_anchor=(1.0, 0.95), borderaxespad=0.0)
-    C.header(fig, run.params, t=t, sup=True, fontsize=7.5); C.footer(fig, y=0.01)
+    C.header(fig, run.params, t=t, sup=True, fontsize=7.5); rec = C.finalize(fig, [run], fontsize=7.0)
     fig.savefig(out_path, dpi=150, bbox_inches="tight", pad_inches=0.05); plt.close(fig)
+    return rec
 
 
 def _frame3d_mpl(run, i, out_path, levels, azim):
@@ -131,8 +183,9 @@ def _frame3d_mpl(run, i, out_path, levels, azim):
                        Patch(color="#E69F00", alpha=0.5, label=rf"$T={levels['Tfront']:.3g}$"),
                        Patch(color="#D55E00", label=rf"$T={levels['Tcore']:.3g}$")],
               loc="upper left", bbox_to_anchor=(1.0, 0.95), borderaxespad=0.0)
-    C.header(fig, run.params, t=t, sup=True, fontsize=7.5); C.footer(fig, y=0.01)
+    C.header(fig, run.params, t=t, sup=True, fontsize=7.5); rec = C.finalize(fig, [run], fontsize=7.0)
     fig.savefig(out_path, dpi=130, bbox_inches="tight", pad_inches=0.05); plt.close(fig)
+    return rec
 
 
 def assemble(frames_dir, pattern, out_mp4, fps=6):

@@ -63,6 +63,11 @@ HIST_COLUMNS = {
                    "interp_limiter_interval",                            # P2 C03 lanes
                    "n_interp_interval"],                                 # P2 S lanes
     "E_kin":      ["E_kinetic", "E_kin"],                                # P2 lanes; ekin_frac = E_kin / E0 (run.json) in _load_history
+    # pressure-jump radius R_s of the blast (axis mean), for the shock Mach number M_s = (dR_s/dt)/c_0 (user order
+    # 2026-09-25, C).  P1 runs have none of these columns: no blast, no R_s, no M_s.
+    "r_pjump":    ["shock_r_pjump_axis_mean",                            # P2 C3-family lanes: outermost p >= 2 p0 crossing, 6 axis lines
+                   "pjump_r_mean",                                       # P2 S lanes: argmax(-dp/dr), 6 axis lines (r >= 2 dx)
+                   "r_shock_p_axes"],                                    # P2 C03 lanes: argmax |dp/dr|, rays +x,+y,+z
 }
 # per-lane candidates tried BEFORE HIST_COLUMNS (key = base lane, conventions.base_lane), for lanes whose default column
 # mixes two definitions over time.  One line per lane, with the reason.
@@ -79,7 +84,42 @@ LANE_HIST_COLUMNS = {
 #   argmax radii (neg-grad, abs-grad; the lane always flags them 'ok'): a ray radius on the first cell (r = dx/2:
 #   argmax of an all-zero or centre-peaked slope, e.g. the uniform-rho IC) or the last cell -> NaN.
 # r_shock at t = 0 is NaN for every lane (no shock in the initial state; the S and C03 lanes already write NaN there).
-FRONT_KEYS = ("r_shock", "r_front")
+FRONT_KEYS = ("r_shock", "r_front", "r_pjump")
+T0_UNDEFINED = ("r_shock", "r_pjump")                                   # no shock / pressure jump in the initial state
+# argmax radius columns without per-ray fronts.csv rows but with per-ray (or max-ray) columns in diagnostics.csv: a ray
+# radius within dx/2 of the last axis cell centre (r_last = L/2 - dx/2) means the front reached the face -> 'edge' (NaN)
+RAY_COLUMNS = {
+    "pjump_r_mean":   ["pjump_r_max"],
+    "r_shock_p_axes": ["r_shock_p_px", "r_shock_p_py", "r_shock_p_pz"],
+}
+# the math definition of every radius column the histories can draw (the figure's definitions block prints it; a column
+# without an entry leaves its symbol undefined and tools/check_plots.py FAILs the figure).  Read from each lane's
+# diagnostics.py docstring/code (P2 S: peak_radius on the 6 axis lines, T_FRONT = 0.1 = 100 T0; C3 family:
+# argmax(-drho/dr), outer_crossing(p, 2 p0), outer_crossing(T, T_FRONT = 100 T0) on the 6 axis lines; C03: max |d/dr| on
+# the rays +x,+y,+z, T = 0.1 = 100 T0).
+_AX6, _AX3 = r"\pm x,\pm y,\pm z", r"+x,+y,+z"
+COLUMN_DEFS = {
+    "shock_r_neggrad_axis_mean": r"\langle\arg\max_r(-\partial_r\rho)\rangle_{" + _AX6 + "}",
+    "shock_r_mean":              r"\langle\arg\max_r(-\partial_r\rho)\rangle_{" + _AX6 + "}",
+    "shock_r_absgrad_axis_mean": r"\langle\arg\max_r|\partial_r\rho|\rangle_{" + _AX6 + "}",
+    "r_shock_rho_axes":          r"\langle\arg\max_r|\partial_r\rho|\rangle_{" + _AX3 + "}",
+    "shock_r_pjump_axis_mean":   r"\langle\max\{r:\,p\geq2p_0\}\rangle_{" + _AX6 + "}",
+    "pjump_r_mean":              r"\langle\arg\max_{r\geq2\Delta x}(-\partial_rp)\rangle_{" + _AX6 + "}",
+    "r_shock_p_axes":            r"\langle\arg\max_r|\partial_rp|\rangle_{" + _AX3 + "}",
+    "thermal_r_axis_mean":       r"\langle\max\{r:\,T\geq100T_0\}\rangle_{" + _AX6 + "}",
+    "tfront_r_mean":             r"\langle\max\{r:\,T\geq100T_0\}\rangle_{" + _AX6 + "}",
+    "r_T01_axes":                r"\langle\max\{r:\,T\geq100T_0\}\rangle_{" + _AX3 + "}",
+}
+# shock Mach number: M_s = (dR_s/dt)/c_0, c_0 = sqrt(gamma R T0).  dR_s/dt = slope at t_i of a least-squares quadratic in
+# (t - t_i) over the SHOCK_MACH_WINDOW nearest defined outputs of the same contiguous defined segment of R_s (window
+# centred where possible, shifted inside the segment at its ends); segments shorter than 3 outputs -> NaN.  Every R_s
+# entry that is undefined (flags above) is a gap in M_s, and no fit crosses a gap.
+SHOCK_MACH_WINDOW, SHOCK_MACH_DEGREE = 5, 2
+SHOCK_MACH_METHOD = ("dR_s/dt at t_i = slope of the least-squares quadratic in (t - t_i) fitted to the 5 nearest defined "
+                     "R_s outputs of the same contiguous defined segment (centred window, shifted inside the segment at its "
+                     "ends; segment < 3 outputs -> null); M_s = (dR_s/dt)/c_0, c_0 = sqrt(gamma R T0) from run.json; "
+                     "undefined R_s (csv NaN, fronts.csv 'none'/'edge' axis ray, argmax on the first/last cell, a ray within "
+                     "dx/2 of the last cell, t = 0) = gap, never bridged")
 FRONT_AXIS_QUANTITY = {                                                 # axis-mean column -> (fronts.csv quantity, kind)
     "shock_r_neggrad_axis_mean": ("shock_neggrad", "argmax"),
     "shock_r_absgrad_axis_mean": ("shock_absgrad", "argmax"),
@@ -93,6 +133,7 @@ HIST_LABELS = {
     "dt_ac": r"$\Delta x/\,3\max(|\mathbf{v}|+c)$", "dt_heat": r"$0.1\,\Delta x^{2}/\alpha_{\max}$", "dt_visc": r"$0.1\,\Delta x^{2}/\nu_{\max}$",
     "r_shock": r"$r_s$", "r_front": r"$r_T$", "ekin_frac": r"$E_{\mathrm{kin}}/E_0$",
     "mass_drift": r"$|M(t)-M(0)|/M(0)$", "energy_drift": r"$|E(t)-E(0)|/E(0)$", "limiter": r"$n_{\mathrm{lim}}$",
+    "r_pjump": r"$R_s$", "shock_mach": r"$M_s$",
 }
 # HDF5 dataset names written by JAX-Fluids (primitives/<name>); alternatives searched in order
 H5_KEYS = {
@@ -118,6 +159,8 @@ class Run:
         self.files = self._find_h5()
         self.times = np.array([self._time_of(f) for f in self.files])
         order = np.argsort(self.times); self.files = [self.files[i] for i in order]; self.times = self.times[order]
+        dts = np.diff(self.times)
+        if len(dts): self.params["_dt_out"] = float(np.round(np.median(dts), 12))      # output interval (derived, not run.json)
         self.history = self._load_history()
         self._cache = {}
 
@@ -202,7 +245,11 @@ class Run:
                 if c in df.columns:                       # non-numeric entries (empty, flags) -> NaN, never 0
                     out[canon] = np.array(pd.to_numeric(df[c], errors="coerce"), dtype=float)   # own writable copy
                     self.history_source[canon] = c; break
-        self.front_flags = self._front_flags(out, os.path.join(os.path.dirname(p), "fronts.csv"))
+        self.front_flags = self._front_flags(out, os.path.join(os.path.dirname(p), "fronts.csv"), df)
+        if "r_pjump" in out:                                     # blast runs only (P1: no pressure-jump column)
+            out["shock_mach"], self.shock_mach_info = self._shock_mach(out["t"], out["r_pjump"])
+            self.history_source["shock_mach"] = self.history_source["r_pjump"]
+            self.front_flags["shock_mach"] = self.front_flags["r_pjump"]
         if "ratio" not in out and "lam_diff" in out and "lam_ac" in out:
             out["ratio"] = out["lam_diff"] / out["lam_ac"]
         for k in ("mass_drift", "energy_drift"):          # labels are |.|; the lanes write signed relative drifts
@@ -211,7 +258,30 @@ class Run:
             out["ekin_frac"] = out["E_kin"] / float(self.params["E0"])      # E_kin / E0, E0 = blast energy in run.json
         return out
 
-    def _front_flags(self, out, fronts_path):
+    def _shock_mach(self, t, R):
+        """M_s = (dR_s/dt)/c_0 on the defined segments of R_s (SHOCK_MACH_METHOD); returns (values, info)"""
+        t = np.asarray(t, dtype=float); R = np.asarray(R, dtype=float)
+        g, Rg, T0 = float(self.params["gamma"]), float(self.params["R"]), float(self.params["T0"])
+        c0 = float(np.sqrt(g * Rg * T0))
+        M = np.full(len(t), np.nan)
+        ok = np.isfinite(R) & np.isfinite(t)
+        i = 0
+        while i < len(t):
+            if not ok[i]: i += 1; continue
+            j = i
+            while j + 1 < len(t) and ok[j + 1]: j += 1
+            seg = np.arange(i, j + 1)
+            if len(seg) >= SHOCK_MACH_DEGREE + 1:
+                w = min(SHOCK_MACH_WINDOW, len(seg)); h = w // 2
+                for m, k in enumerate(seg):
+                    a = min(max(m - h, 0), len(seg) - w); idx = seg[a:a + w]
+                    coef = np.polyfit(t[idx] - t[k], R[idx], min(SHOCK_MACH_DEGREE, w - 1))
+                    M[k] = coef[-2] / c0                         # d/dt of the fit at t_k
+            i = j + 1
+        return M, dict(c0=c0, gamma=g, R=Rg, T0=T0, window=SHOCK_MACH_WINDOW, degree=SHOCK_MACH_DEGREE,
+                       method=SHOCK_MACH_METHOD, source=self.history_source.get("r_pjump"))
+
+    def _front_flags(self, out, fronts_path, df=None):
         """per-output flag for r_shock / r_front ('ok' or why the value is undefined); undefined entries set to NaN in `out`"""
         flags = {}
         if not any(k in out for k in FRONT_KEYS): return flags
@@ -241,7 +311,13 @@ class Run:
                         if np.any(np.abs(rr - r_first) <= 1e-9): fl[i] = "first_cell"
                         elif np.any(np.abs(rr - r_last) <= 1e-9): fl[i] = "edge"
                     if not np.all(np.isfinite(rr)) and fl[i] == "ok": fl[i] = "ray_nan"
-            if key == "r_shock": fl[np.asarray(t) == 0.0] = "t0"
+            rc = [c for c in RAY_COLUMNS.get(col, []) if df is not None and c in df.columns]
+            if rc:                                               # a ray within dx/2 of the last axis cell: the face is reached
+                rays = np.column_stack([np.array(pd.to_numeric(df[c], errors="coerce"), dtype=float) for c in rc])
+                with np.errstate(invalid="ignore"):
+                    hit = np.any(rays >= r_last - 0.5 * dx - 1e-12, axis=1)
+                fl[hit & (fl == "ok")] = "edge"
+            if key in T0_UNDEFINED: fl[np.asarray(t) == 0.0] = "t0"
             v[fl != "ok"] = np.nan
             flags[key] = fl.tolist()
         return flags
