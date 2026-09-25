@@ -1,6 +1,6 @@
 """Make every figure and animation frame for one run, or the family figures for several runs.
 
-    python -m runplots.make_plots <run_dir> [--no-3d] [--fields T rho p mach] [--sedov]
+    python -m runplots.make_plots <run_dir> [--no-3d] [--fields T rho p mach] [--sedov] [--history-only]
     python -m runplots.make_plots --family <out_dir> <run_dir1> <run_dir2> ...
 
 Outputs (one run):
@@ -34,15 +34,24 @@ def pick_indices(run, n=4):
     return sorted(set([0, max(1, nt // 10), nt // 2, nt - 1]))
 
 
-def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, fps=6):
+def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, fps=6, history_only=False):
+    """history_only: rewrite only the history_* figures and sidecars (e.g. after a HIST_COLUMNS or front-flag change);
+    slices, profiles, frames and make_plots_options.json stay as they are."""
     C.apply_style()
     run = Run(run_dir)
     out = os.path.join(run.dir, "plots"); anim = os.path.join(out, "animation")
     os.makedirs(anim, exist_ok=True)
     idx = pick_indices(run)
     all_idx = list(range(len(run.times)))
-    limits = {name: FIG._limits(run, name, all_idx[:: max(1, len(all_idx) // 8)]) for name in set(fields) | {"T", "rho"}}
     print(f"[{run.name}] {len(run.times)} outputs, t = {run.times[0]:.3g} .. {run.times[-1]:.3g}")
+    exact_label = None; rs = None
+    if sedov and run.params.get("kappa0", 0) == 0:
+        if sedov_radius(run.params) is None:                    # a requested overlay that would draw nothing is an error
+            raise ValueError(f"--sedov on kappa0 = 0 run {run.name} but run.json has no E0")
+        exact_label = r"$r_s=\xi_0(E_0t^{2}/\rho_0)^{1/5}$"; rs = sedov_radius(run.params)
+    if history_only:
+        _histories(run, out, rs, exact_label); print(f"[{run.name}] histories done -> {out}"); return
+    limits = {name: FIG._limits(run, name, all_idx[:: max(1, len(all_idx) // 8)]) for name in set(fields) | {"T", "rho"}}
 
     # slices and sequences
     for name in fields:
@@ -51,26 +60,14 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
         FIG.slices_sequence(run, name, os.path.join(out, f"slices_{name}_sequence"), idx, limits[name])
 
     # radial profiles (single centred spot); Sedov curve for rho only if the run provides E0 and kappa0 == 0
-    exact = None; exact_label = None; rs = None
-    if sedov and run.params.get("kappa0", 0) == 0:
-        if sedov_radius(run.params) is None:                    # a requested overlay that would draw nothing is an error
-            raise ValueError(f"--sedov on kappa0 = 0 run {run.name} but run.json has no E0")
-        exact_label = r"$r_s=\xi_0(E_0t^{2}/\rho_0)^{1/5}$"; rs = sedov_radius(run.params)
+    exact = None
     with open(os.path.join(out, "make_plots_options.json"), "w") as fh:     # read by tools/check_plots.py
         json.dump(dict(sedov=bool(sedov), fields=list(fields), do_3d=bool(do_3d)), fh)
     for name in ("rho", "p", "T", "vr"):
         FIG.profiles_figure(run, name, os.path.join(out, f"profiles_{name}"), idx, exact=exact, exact_label=exact_label,
                             vline=rs if name == "rho" else None)
 
-    # histories
-    if run.history is not None:
-        for key, logy in HISTORY_KEYS:
-            if key in run.history:
-                ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
-                FIG.history_figure([run], key, os.path.join(out, f"history_{key}"), logy=logy, reference=ref,
-                                   exact=(rs, exact_label) if (key == "r_shock" and rs is not None) else None)
-        if "dt" in run.history:
-            FIG.dt_limits_figure(run, os.path.join(out, "history_dt_limits"))
+    _histories(run, out, rs, exact_label)
 
     # animation frames
     for i in all_idx:
@@ -83,8 +80,18 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
             FR.frame3d(run, i, os.path.join(anim, f"frame3d_{i:03d}.png"), levels, az[i])
         pat = "frame3d_%03d.png" if os.path.exists(os.path.join(anim, "frame3d_000.png")) else "frame3d_mplplaceholder_%03d.png"
         FR.assemble(anim, pat, os.path.join(anim, "animation3d.mp4"), fps=fps)
-        FIG.C.save  # noqa (keeps import used)
     print(f"[{run.name}] done -> {out}")
+
+
+def _histories(run, out, rs, exact_label):
+    if run.history is not None:
+        for key, logy in HISTORY_KEYS:
+            if key in run.history:
+                ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
+                FIG.history_figure([run], key, os.path.join(out, f"history_{key}"), logy=logy, reference=ref,
+                                   exact=(rs, exact_label) if (key == "r_shock" and rs is not None) else None)
+        if "dt" in run.history:
+            FIG.dt_limits_figure(run, os.path.join(out, "history_dt_limits"))
 
 
 def family(out_dir, run_dirs):
@@ -117,12 +124,13 @@ def main(argv=None):
     ap.add_argument("--sedov", action="store_true", help="overlay the Sedov shock radius on kappa0 = 0 runs (needs E0 in run.json)")
     ap.add_argument("--fields", nargs="+", default=["T", "rho", "p", "mach"])
     ap.add_argument("--fps", type=int, default=6)
+    ap.add_argument("--history-only", action="store_true", help="rewrite only the history_* figures and sidecars")
     a = ap.parse_args(argv)
     if a.family:
         family(a.family, a.paths)
     else:
         for d in a.paths:
-            one_run(d, fields=a.fields, do_3d=not a.no_3d, sedov=a.sedov, fps=a.fps)
+            one_run(d, fields=a.fields, do_3d=not a.no_3d, sedov=a.sedov, fps=a.fps, history_only=a.history_only)
 
 
 if __name__ == "__main__":

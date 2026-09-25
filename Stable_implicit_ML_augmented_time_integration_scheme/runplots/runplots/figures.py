@@ -102,8 +102,13 @@ def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=N
         if len({str(r.params.get("mu")) for r in runs}) > 1: lab += rf",  $\mu={C._fmt(run.params['mu'])}$"          # disambiguate family legends
         if len({str(r.params.get("T0")) for r in runs}) > 1: lab += rf",  $T_0={C._fmt(run.params['T0'])}$"
         if len({float(r.params.get("Q_power") or 0.0) for r in runs}) > 1: lab += ",  " + C.q_power_term(run.params)
-        ax.plot(H["t"], H[key], color=C.lane_color(run.lane), ls=C.grid_ls(N), label=lab)
-        data["curves"].append(dict(run=run.name, t=H["t"], values=H[key]))
+        ax.plot(H["t"], H[key], color=C.lane_color(run.lane), ls=C.grid_ls(N), label=lab)   # NaN = gap, never 0
+        iso = _isolated(H[key])                                  # a finite point between gaps is invisible as a line
+        if iso.any(): ax.plot(np.asarray(H["t"])[iso], np.asarray(H[key])[iso], ls="none", marker="o", ms=2.5, color=C.lane_color(run.lane))
+        cur = dict(run=run.name, run_dir=run.dir, t=H["t"], values=H[key])      # values: NaN -> null in the sidecar
+        if key in getattr(run, "history_source", {}): cur["source"] = run.history_source[key]
+        if key in getattr(run, "front_flags", {}): cur["flags"] = run.front_flags[key]
+        data["curves"].append(cur)
         for k2, ls in (extra_keys or {}).items():
             if k2 in H:
                 ax.plot(H["t"], H[k2], color=C.lane_color(run.lane), ls=ls, lw=0.8, label=HIST_LABELS.get(k2, k2))
@@ -123,6 +128,13 @@ def history_figure(runs, key, out_stem, logy=False, reference=None, extra_keys=N
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
     if key in ("ratio", "lam_diff", "lam_ac", "maxmach", "dt"): C.footer(fig, y=-0.04)
     C.save(fig, out_stem, data=data)
+
+
+def _isolated(v):
+    """finite entries whose neighbours are both non-finite (or absent)"""
+    f = np.isfinite(np.asarray(v, dtype=float))
+    left = np.r_[False, f[:-1]]; right = np.r_[f[1:], False]
+    return f & ~left & ~right
 
 
 def _common_par_line(runs):

@@ -5,13 +5,88 @@ Checks: file counts; colour limits identical across the four slice times, the se
 ratio history at t=0 / t=end vs the raw diagnostics.csv column (independent read); Sedov overlay never on kappa0 != 0,
 and PRESENT (history_r_shock + profiles_rho) on kappa0 == 0 whenever --sedov was requested (read from
 plots/make_plots_options.json; plots made before that file existed use this script's --sedov flag); frame counts equal
-the number of h5 outputs.
+the number of h5 outputs; front radii (L016): for r_shock / r_front in the run's and the family's sidecars, re-derive
+from the raw csv column named in the sidecar ('source') and from diagnostics/fronts.csv (axis rays, independent of
+runplots) which entries are undefined -- csv NaN/empty/non-numeric, a crossing ray flagged 'none'/'edge', an argmax ray
+on the first/last cell, r_shock at t = 0 -- and FAIL if such an entry is plotted as a number (in particular exactly 0 at
+t > 0), if a defined entry is plotted as null, or if a defined entry differs from the csv value.
 """
-import csv, glob, json, os, sys
+import csv, glob, json, math, os, sys
 RATIO_COLS = ["ratio_cv", "ratio_cv_over_ac_3vmag", "ratio_diff_cv_over_ac"]
+AXIS_Q = {"shock_r_neggrad_axis_mean": ("shock_neggrad", "argmax"), "shock_r_absgrad_axis_mean": ("shock_absgrad", "argmax"),
+          "shock_r_pjump_axis_mean": ("pjump", "crossing"), "thermal_r_axis_mean": ("thermal", "crossing")}
 
 
 def rel(a, b): return abs(a - b) / max(abs(b), 1e-300)
+
+
+def _num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def undefined_entries(res, rows, col, key, N, L=1.0):
+    """{row index: reason} for entries of csv column `col` that are undefined as a front radius"""
+    bad = {}
+    for i, r in enumerate(rows):
+        if _num(r.get(col)) is None: bad[i] = f"csv {r.get(col)!r}"
+        elif key == "r_shock" and float(r["t"]) == 0.0: bad[i] = "t = 0"
+    fp = os.path.join(res, "diagnostics", "fronts.csv")
+    if col in AXIS_Q and os.path.exists(fp):
+        q, kind = AXIS_Q[col]; dx = L / N; r_first, r_last = 0.5 * dx, 0.5 * L - 0.5 * dx
+        rays = {}
+        for fr in csv.DictReader(open(fp)):
+            if fr["source"] == "axis_line" and fr["quantity"] == q: rays.setdefault(fr["t"], []).append(fr)
+        for i, r in enumerate(rows):
+            rr = rays.get(r["t"])
+            if rr is None:
+                rr = next((v for k, v in rays.items() if abs(float(k) - float(r["t"])) <= 1e-9), None)
+            if rr is None: bad.setdefault(i, "no fronts.csv rays"); continue
+            if kind == "crossing":
+                f = [x["flag"] for x in rr if x["flag"] in ("none", "edge")]
+                if f: bad.setdefault(i, f"ray flag {f[0]}")
+            else:
+                rad = [_num(x["radius"]) for x in rr]
+                if any(v is not None and (abs(v - r_first) <= 1e-9 or abs(v - r_last) <= 1e-9) for v in rad):
+                    bad.setdefault(i, "argmax on first/last cell")
+    return bad
+
+
+def check_fronts(res, rj, rows):
+    """L016 check on history_r_shock / history_r_front (run sidecar + family sidecar); returns (ok, msgs, summary)"""
+    ok = True; msgs = []; summ = []
+    fam_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(res))), "plots_family")
+    for key in ("r_shock", "r_front"):
+        sides = [("run", os.path.join(res, "plots", f"history_{key}.json")), ("family", os.path.join(fam_dir, f"history_{key}.json"))]
+        for where, sp in sides:
+            if not os.path.exists(sp): continue
+            curves = [c for c in json.load(open(sp))["curves"] if c.get("run") == rj["name"]]
+            if not curves:
+                if where == "run": ok = False; msgs.append(f"{key}: no curve for {rj['name']} in the run sidecar")
+                continue
+            c = curves[0]; col = c.get("source")
+            if col is None or col not in rows[0]:
+                ok = False; msgs.append(f"{key} ({where}): sidecar source column {col!r} missing from diagnostics.csv"); continue
+            bad = undefined_entries(res, rows, col, key, int(rj["N"]), float(rj.get("L", 1.0)))
+            vals, ts = c["values"], c["t"]
+            if len(vals) != len(rows): ok = False; msgs.append(f"{key} ({where}): {len(vals)} values vs {len(rows)} csv rows"); continue
+            nerr = 0
+            for i, (v, t) in enumerate(zip(vals, ts)):
+                if i in bad:
+                    if v is not None:
+                        nerr += 1
+                        what = "exactly 0 at t > 0" if (v == 0 and t > 0) else f"number {v}"
+                        msgs.append(f"{key} ({where}) t={t:.4g}: {what} where the source is undefined ({bad[i]})")
+                else:
+                    x = float(rows[i][col])
+                    if v is None or abs(v - x) > 1e-12 * max(1.0, abs(x)):
+                        nerr += 1; msgs.append(f"{key} ({where}) t={t:.4g}: plotted {v} vs csv {x} ({col})")
+            if nerr: ok = False
+            if where == "run": summ.append(f"{key}[{col}] gaps {sum(v is None for v in vals)}/{len(vals)}")
+    return ok, msgs, summ
 
 
 def check(res, sedov_cli=False):
@@ -45,6 +120,8 @@ def check(res, sedov_cli=False):
         if not (abs(h[0] - r0) <= 1e-12 * max(1, abs(r0)) and abs(h[-1] - r1) <= 1e-12 * max(1, abs(r1))):
             ok = False; msgs.append(f"ratio sidecar {h[0]},{h[-1]} vs csv {r0},{r1}")
         rtxt = f"ratio {h[0]:.4g} -> {h[-1]:.4g} ({col})"
+    okf, mf, summ = check_fronts(res, rj, rows)
+    if not okf: ok = False; msgs += mf
     # sedov
     hs = os.path.join(P, "history_r_shock.json")
     has_sedov = os.path.exists(hs) and "exact" in json.load(open(hs))
@@ -59,7 +136,7 @@ def check(res, sedov_cli=False):
     print(f"{rj['name']:18s} {'PASS' if ok else 'FAIL'}  png {n['.png']} pdf {n['.pdf']} json {n['.json']}  "
           f"frame2d {len(f2)}  frame3d {len(f3)} ({'placeholder' if f3p else 'pyvista'})  mp4 {sorted(mp4)}  "
           f"{rtxt}  sedov {'yes' if has_sedov and has_sedov_p else 'no'}  "
-          f"limits T {sorted(lim['T'])[0] if lim['T'] else None}")
+          f"limits T {sorted(lim['T'])[0] if lim['T'] else None}  {'  '.join(summ)}")
     for m in msgs: print("    !", m)
     return ok
 

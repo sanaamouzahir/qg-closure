@@ -29,8 +29,8 @@ def apply_style():
 # figures made before the extension stay comparable.  Slots 6-23 were chosen by greedy max-min CIELAB distance from the
 # Okabe-Ito / Tol / tab20(b,c) pool (L* in [25, 82], chroma >= 20, so no near-white, near-black or grey: black and grey
 # are the exact/reference line colours), objective min(dE_normal, 2 dE_deutan/protan) with Machado-2009 CVD simulation.
-# Verified 2026-09-24 (scratch script, reported in the commit's hand-off): over all 24 slots min dE76 = 18.1 in normal
-# vision and 7.7 under deutan/protan simulation.
+# Recomputed by tools/check_palette.py (reads LANE_COLORS/LANE_SLOT from this file; simulated colours quantized to 8 bits):
+# min pairwise dE76 over all 24 slots 18.1 (normal) / 7.7 (deutan/protan); over the 17 P2 colours in use 23.2 / 11.9.
 LANE_COLORS = [
     "#0072B2", "#D55E00", "#009E73", "#E69F00", "#CC79A7", "#56B4E9",      # 0-5  original six
     "#B5CF6B", "#843C39", "#1A85FF", "#8C6D31", "#EE6677", "#393B79",      # 6-11
@@ -152,12 +152,13 @@ def save(fig, path_stem, data=None, pdf=True, dpi=300, pad=0.03):
     if pdf: fig.savefig(path_stem + ".pdf", bbox_inches="tight", pad_inches=pad)
     if data is not None:
         with open(path_stem + ".json", "w") as fh:
-            json.dump(_jsonable(data), fh)
+            json.dump(_jsonable(data), fh, allow_nan=False)      # NaN/inf are written as null (L016), never as numbers
     plt.close(fig)
 
 def _jsonable(d):
     if isinstance(d, dict): return {k: _jsonable(v) for k, v in d.items()}
     if isinstance(d, (list, tuple)): return [_jsonable(v) for v in d]
-    if isinstance(d, np.ndarray): return d.tolist()
-    if isinstance(d, (np.generic,)): return d.item()
+    if isinstance(d, np.ndarray): return _jsonable(d.tolist()) if d.dtype.kind == "f" or d.dtype == object else d.tolist()
+    if isinstance(d, (np.generic,)): return _jsonable(d.item())
+    if isinstance(d, float) and not np.isfinite(d): return None
     return d

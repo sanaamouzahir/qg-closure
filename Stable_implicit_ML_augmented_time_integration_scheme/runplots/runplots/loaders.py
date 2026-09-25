@@ -43,7 +43,7 @@ HIST_COLUMNS = {
     "dt_visc":    ["dt_visc", "dt_viscous"],
     "r_shock":    ["r_shock", "rs", "shock_radius",
                    "shock_r_mean",                                       # P2 S lanes: max(-d rho/dr)
-                   "shock_r_neggrad_axis_mean",                          # P2 C3-family lanes: same definition as S
+                   "shock_r_neggrad_axis_mean",                          # P2 C3-family lanes: same definition as S (K1_30: see LANE_HIST_COLUMNS)
                    "r_shock_rho_axes"],                                  # P2 C03 lanes: max |d rho/dr|
     "r_front":    ["r_front", "rT", "front_radius", "r_T",
                    "thermal_r_axis_mean",                                # P2 C3-family lanes (C3_T0: level 100*T0 = 0.01)
@@ -60,6 +60,28 @@ HIST_COLUMNS = {
                    "interp_limiter_interval",                            # P2 C03 lanes
                    "n_interp_interval"],                                 # P2 S lanes
     "E_kin":      ["E_kinetic", "E_kin"],                                # P2 lanes; ekin_frac = E_kin / E0 (run.json) in _load_history
+}
+# per-lane candidates tried BEFORE HIST_COLUMNS (key = base lane, conventions.base_lane), for lanes whose default column
+# mixes two definitions over time.  One line per lane, with the reason.
+LANE_HIST_COLUMNS = {
+    # K1_30 (no shock, max rho 1.05): the neg-grad column jumps 0.039 -> 0.367 at t = 0.25 (inner feature -> outer
+    # pressure wave) and falls to the first cell (r = dx/2) at t = 1.2; its README reports the p = 2 p0 radius.
+    "K1_30": {"r_shock": ["shock_r_pjump_axis_mean"]},
+}
+# front radii: an undefined value (no front, edge-clipped, degenerate) is NaN in the history, a gap in every plot and null
+# in the sidecars -- never 0, never forward-filled (lesson L016).  For the axis-mean columns of the C3-family lanes the
+# per-ray flags are read from diagnostics/fronts.csv (written by the lane's diagnostics.py, source 'axis_line'):
+#   crossing radii (pjump, thermal): flag 'none' (level never reached) or 'edge' (still above the level in the last cell)
+#   on any of the 6 axis rays -> NaN (the mean would mix clipped/absent rays);
+#   argmax radii (neg-grad, abs-grad; the lane always flags them 'ok'): a ray radius on the first cell (r = dx/2:
+#   argmax of an all-zero or centre-peaked slope, e.g. the uniform-rho IC) or the last cell -> NaN.
+# r_shock at t = 0 is NaN for every lane (no shock in the initial state; the S and C03 lanes already write NaN there).
+FRONT_KEYS = ("r_shock", "r_front")
+FRONT_AXIS_QUANTITY = {                                                 # axis-mean column -> (fronts.csv quantity, kind)
+    "shock_r_neggrad_axis_mean": ("shock_neggrad", "argmax"),
+    "shock_r_absgrad_axis_mean": ("shock_absgrad", "argmax"),
+    "shock_r_pjump_axis_mean":   ("pjump", "crossing"),
+    "thermal_r_axis_mean":       ("thermal", "crossing"),
 }
 HIST_LABELS = {
     "maxT": r"$\max T$", "minrho": r"$\min\rho$", "minp": r"$\min p$", "maxmach": r"$\max|\mathbf{v}|/c$",
@@ -172,10 +194,15 @@ class Run:
         if not os.path.exists(p): p = os.path.join(self.dir, "diagnostics", "diagnostics.csv")   # P1/P2 lanes' layout
         if not os.path.exists(p) or pd is None: return None
         df = pd.read_csv(p)
-        out = {}
+        out = {}; self.history_source = {}
+        from .conventions import base_lane
+        lane_cols = LANE_HIST_COLUMNS.get(base_lane(self.lane), {})
         for canon, cands in HIST_COLUMNS.items():
-            for c in cands:
-                if c in df.columns: out[canon] = df[c].to_numpy(dtype=float); break
+            for c in list(lane_cols.get(canon, [])) + cands:
+                if c in df.columns:                       # non-numeric entries (empty, flags) -> NaN, never 0
+                    out[canon] = np.array(pd.to_numeric(df[c], errors="coerce"), dtype=float)   # own writable copy
+                    self.history_source[canon] = c; break
+        self.front_flags = self._front_flags(out, os.path.join(os.path.dirname(p), "fronts.csv"))
         if "ratio" not in out and "lam_diff" in out and "lam_ac" in out:
             out["ratio"] = out["lam_diff"] / out["lam_ac"]
         for k in ("mass_drift", "energy_drift"):          # labels are |.|; the lanes write signed relative drifts
@@ -183,6 +210,41 @@ class Run:
         if "ekin_frac" not in out and "E_kin" in out and self.params.get("E0"):
             out["ekin_frac"] = out["E_kin"] / float(self.params["E0"])      # E_kin / E0, E0 = blast energy in run.json
         return out
+
+    def _front_flags(self, out, fronts_path):
+        """per-output flag for r_shock / r_front ('ok' or why the value is undefined); undefined entries set to NaN in `out`"""
+        flags = {}
+        if not any(k in out for k in FRONT_KEYS): return flags
+        fr = pd.read_csv(fronts_path) if os.path.exists(fronts_path) else None
+        if fr is not None and {"source", "quantity", "radius", "flag"} <= set(fr.columns):
+            fr = fr[fr["source"] == "axis_line"]
+        else:
+            fr = None                                            # no per-ray table (S, C03 lanes; P1's fronts.csv is another layout)
+        x = self.grid()[0]; dx = float(x[1] - x[0]); r_first = 0.5 * dx; r_last = 0.5 * float(x[-1] - x[0])
+        for key in FRONT_KEYS:
+            if key not in out: continue
+            v = np.array(out[key], dtype=float); out[key] = v; col = self.history_source[key]; t = out["t"]
+            fl = np.array(["ok" if np.isfinite(a) else "csv_nan" for a in v], dtype=object)
+            q = FRONT_AXIS_QUANTITY.get(col)
+            if q is not None and fr is not None:
+                sub = fr[fr["quantity"] == q[0]]
+                for i, ti in enumerate(t):
+                    rays = sub[np.abs(sub["t"].to_numpy(dtype=float) - ti) <= 1e-9 * max(1.0, abs(ti))]
+                    if len(rays) == 0:
+                        fl[i] = "no_rays" if fl[i] == "ok" else fl[i]; continue
+                    rr = pd.to_numeric(rays["radius"], errors="coerce").to_numpy(dtype=float)
+                    rf = rays["flag"].astype(str).to_numpy()
+                    if q[1] == "crossing":
+                        bad = [f for f in ("none", "edge") if np.any(rf == f)]
+                        if bad: fl[i] = bad[0]
+                    else:
+                        if np.any(np.abs(rr - r_first) <= 1e-9): fl[i] = "first_cell"
+                        elif np.any(np.abs(rr - r_last) <= 1e-9): fl[i] = "edge"
+                    if not np.all(np.isfinite(rr)) and fl[i] == "ok": fl[i] = "ray_nan"
+            if key == "r_shock": fl[np.asarray(t) == 0.0] = "t0"
+            v[fl != "ok"] = np.nan
+            flags[key] = fl.tolist()
+        return flags
 
 
 def load_runs(dirs):

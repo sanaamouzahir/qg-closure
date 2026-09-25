@@ -38,9 +38,10 @@ def frame2d(run, i, out_path, limits, hist_keys=("ratio", "maxmach")):
     H = run.history; color = C.lane_color(run.lane)
     for ax, key in zip(axh, hist_keys):
         if H is not None and key in H:
-            m = H["t"] <= t + 1e-9
+            m = H["t"] <= t + 1e-9                               # NaN entries (undefined values) stay gaps
             ax.plot(H["t"], H[key], color="0.85"); ax.plot(H["t"][m], H[key][m], color=color)
-            ax.plot([t], [np.interp(t, H["t"], H[key])], "o", color=color, mfc="white")
+            yv = np.interp(t, H["t"], H[key])                    # NaN if a neighbouring entry is NaN: no marker
+            if np.isfinite(yv): ax.plot([t], [yv], "o", color=color, mfc="white")
             if key in ("ratio", "lam_diff", "lam_ac", "dt") and np.any(H[key] > 0): ax.set_yscale("log")   # all-zero stays linear
             ax.set_xlim(0, H["t"][-1])
         ax.axvline(t, color="0.6", lw=0.6, ls=":"); ax.set_ylabel(HIST_LABELS.get(key, key))
