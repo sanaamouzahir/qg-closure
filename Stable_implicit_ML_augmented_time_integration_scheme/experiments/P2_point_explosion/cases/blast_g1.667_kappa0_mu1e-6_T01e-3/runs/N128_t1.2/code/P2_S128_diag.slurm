@@ -10,7 +10,10 @@
 # P2 lane S_128 sec.-8 diagnostics (CPU, no jax) incl. the Sedov comparison (sec. 8.5). Arg 1: run root (default .. = this run, layout v2).
 set -u
 D=~/Stable_implicit_ML_augmented_time_integration_scheme
-E=$D/experiments/P2_point_explosion/cases/blast_g1.667_kappa0_mu1e-6_T01e-3/runs/N128_t1.2/code
+E="${SLURM_SUBMIT_DIR:?sbatch this file from its run code/ folder}"   # 2026-09-25 fix: this run's code/ = the submit dir
+# (no absolute archive path: a scratch copy of <run>/{code,setup} is self-contained and never touches the archive)
+[ "$(basename "$E")" = code ] && [ -d "$E/../setup" ] || { echo "== FATAL submit dir $E is not a <run>/code folder"; exit 2; }
+EXP=$E; while [ "$(basename "$EXP")" != experiments ]; do [ "$EXP" = / ] && { echo "== FATAL no experiments/ above $E"; exit 2; }; EXP=$(dirname "$EXP"); done   # same walk-up as the python E1_CODE
 cd $E
 export JAX_PLATFORMS=cpu MPLBACKEND=Agg
 RUN=${1:-..}

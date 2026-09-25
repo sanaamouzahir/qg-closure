@@ -9,8 +9,10 @@ to the kept file. Otherwise it stops with exit 1 and moves nothing. The list is 
 output/restart_forced_h5/dedupe.json.  Layout v2 (2026-09-25): the argument is the run root, relative to this
 script's folder (<run>/code) or absolute:
     python dedupe_restart_h5.py ..
+2026-09-25 fix (no silent overwrite): a destination that already exists in restart_forced_h5/ stops the script
+(exit 1, nothing moved); an existing dedupe.json is never overwritten (a re-run writes dedupe_<UTC stamp>.json).
 """
-import glob, json, os, shutil, sys
+import glob, json, os, shutil, sys, time
 import numpy as np
 import h5py
 
@@ -40,12 +42,19 @@ def main():
     if bad:
         print("== DEDUPE FAIL (not bitwise equal, nothing moved):", json.dumps(bad)); sys.exit(1)
     od = os.path.join(rdir, "output", "restart_forced_h5")
+    clash = [m["dup"] for m in moves if os.path.exists(os.path.join(od, m["dup"].replace(os.sep, "__")))]
+    if clash:   # shutil.move onto an existing file would silently replace it (os.rename)
+        print("== DEDUPE FAIL (destination exists, nothing moved):", json.dumps(clash)); sys.exit(1)
     os.makedirs(od, exist_ok=True)
     for m in moves:
         dst = os.path.join(od, m["dup"].replace(os.sep, "__"))
         shutil.move(os.path.join(rdir, m["dup"]), dst)
         m["moved_to"] = os.path.relpath(dst, rdir)
-    json.dump({"moves": moves, "n_unique_h5": len(groups)}, open(os.path.join(od, "dedupe.json"), "w"), indent=1)
+    jp = os.path.join(od, "dedupe.json")
+    if os.path.exists(jp):   # never overwrite the record of an earlier run
+        jp = os.path.join(od, time.strftime("dedupe_%Y%m%dT%H%M%SZ.json", time.gmtime()))
+    with open(jp, "x") as fh:
+        json.dump({"moves": moves, "n_unique_h5": len(groups)}, fh, indent=1)
     print(f"== DEDUPE moved {len(moves)} bitwise-equal duplicate(s); unique h5 times {len(groups)}: {json.dumps(moves)}")
 
 

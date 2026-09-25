@@ -37,6 +37,7 @@ from scipy import ndimage
 NOMINAL_TIMES = (0.0, 0.5, 1.0, 2.0)
 LEVEL_LOW = 2.0                   # spec sec. 8; the high level (1+A)/2 is derived from run_meta A
 DPI = 150
+FIELD_INTERPOLATION = "gaussian"                    # every field canvas (imshow); user order 2026-09-25
 
 CSV_COLS = ["t", "status", "step_count", "dt_used_last",
             "T_max", "T_min", "rho_min", "vmag_max", "mach_max", "p_max", "p_min", "p_mean",
@@ -329,6 +330,7 @@ def _extent(d):
 def plot_slice(d, field, k, path):
     fig, ax = plt.subplots(figsize=(5.2, 4.4))
     im = ax.imshow(d[field][:, :, k].T, origin="lower", extent=_extent(d), cmap="seismic",
+                   interpolation=FIELD_INTERPOLATION,
                    aspect="equal")
     ax.set_xlabel("x")
     ax.set_ylabel("y")
@@ -462,9 +464,14 @@ def nearest_file(times, target):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
-    run_dir = ap.parse_args().run_dir
-    out = os.path.join(run_dir, "tables")                                 # csv/json (layout v2)
-    png_out = os.path.join(run_dir, "plots", "lane_diagnostics_png")      # PNG-only folder
+    ap.add_argument("--out-root", default=None,
+                    help="write tables/ and plots/lane_diagnostics_png/ under this dir instead of <run-dir> "
+                         "(re-checks of an archived run; inputs stay read-only). Default: <run-dir>")
+    args = ap.parse_args()
+    run_dir = args.run_dir
+    out_root = run_dir if args.out_root is None else args.out_root
+    out = os.path.join(out_root, "tables")                                # csv/json (layout v2)
+    png_out = os.path.join(out_root, "plots", "lane_diagnostics_png")     # PNG-only folder
     os.makedirs(out, exist_ok=True)
     os.makedirs(png_out, exist_ok=True)
 

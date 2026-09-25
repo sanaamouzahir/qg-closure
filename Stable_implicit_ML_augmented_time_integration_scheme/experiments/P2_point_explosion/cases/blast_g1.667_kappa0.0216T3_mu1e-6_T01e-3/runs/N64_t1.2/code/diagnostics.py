@@ -61,6 +61,7 @@ try:
 except ImportError:          # own trilinear below
     _ndi = None
 
+FIELD_INTERPOLATION = "gaussian"                    # every field canvas (imshow); user order 2026-09-25
 CENTRE = (0.5, 0.5, 0.5)     # spec sec. 3
 T_FRONT = 0.1                # spec sec. 8.3 (= 100 T0)
 RHO_SHOCK = 2.0              # spec sec. 8.6 iso-level
@@ -313,11 +314,15 @@ def main():
                     help="run root (layout v2: holds setup/ tables/ snapshots/ output/ plots/)")
     ap.add_argument("--case", required=True)
     ap.add_argument("--numerical", required=True)
+    ap.add_argument("--out-root", default=None,
+                    help="write tables/ and plots/lane_diagnostics_png/ under this dir instead of --run-dir "
+                         "(re-checks of an archived run; inputs stay read-only). Default: --run-dir")
     a = ap.parse_args()
     p = load_params(a.case, a.numerical)
     N, dx, g = p["N"], p["dx"], p["gamma"]
-    outdir = os.path.join(a.results, "tables")                            # csv/json (layout v2)
-    pngdir = os.path.join(a.results, "plots", "lane_diagnostics_png")     # PNG-only folder
+    out_root = a.results if a.out_root is None else a.out_root
+    outdir = os.path.join(out_root, "tables")                             # csv/json (layout v2)
+    pngdir = os.path.join(out_root, "plots", "lane_diagnostics_png")      # PNG-only folder
     os.makedirs(outdir, exist_ok=True)
     os.makedirs(pngdir, exist_ok=True)
     rs_path = os.path.join(a.results, "tables", "run_summary.json")
@@ -538,7 +543,8 @@ def main():
         for fld, arr in sl.items():
             def f_slice(arr=arr, fld=fld):
                 fig, ax = plt.subplots(figsize=(5, 4.2))
-                im = ax.imshow(arr.T, origin="lower", extent=[0, 1, 0, 1], aspect="equal", cmap="seismic")
+                im = ax.imshow(arr.T, origin="lower", extent=[0, 1, 0, 1], aspect="equal", cmap="seismic",
+                               interpolation=FIELD_INTERPOLATION)
                 ax.set_xlabel("x"), ax.set_ylabel("y")
                 fig.colorbar(im, ax=ax, label=fld)
                 return fig

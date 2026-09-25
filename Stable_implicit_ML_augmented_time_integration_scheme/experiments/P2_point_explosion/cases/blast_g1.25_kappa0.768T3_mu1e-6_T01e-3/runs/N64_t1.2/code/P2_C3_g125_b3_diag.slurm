@@ -10,7 +10,10 @@
 # P2 lane C3_g125_b3 (C3_mu1em6 rerun, gamma = 1.25, R = 0.8, kappa0 = 0.768 = beta 3 held): re-run the sec.-8 diagnostics alone (CPU) on this run (run root = ..).  From code/: sbatch P2_C3_g125_b3_diag.slurm
 set -u
 D=~/Stable_implicit_ML_augmented_time_integration_scheme
-E=$D/experiments/P2_point_explosion/cases/blast_g1.25_kappa0.768T3_mu1e-6_T01e-3/runs/N64_t1.2/code
+E="${SLURM_SUBMIT_DIR:?sbatch this file from its run code/ folder}"   # 2026-09-25 fix: this run's code/ = the submit dir
+# (no absolute archive path: a scratch copy of <run>/{code,setup} is self-contained and never touches the archive)
+[ "$(basename "$E")" = code ] && [ -d "$E/../setup" ] || { echo "== FATAL submit dir $E is not a <run>/code folder"; exit 2; }
+EXP=$E; while [ "$(basename "$EXP")" != experiments ]; do [ "$EXP" = / ] && { echo "== FATAL no experiments/ above $E"; exit 2; }; EXP=$(dirname "$EXP"); done   # same walk-up as the python E1_CODE
 cd $E
 export JAX_PLATFORMS=cpu MPLBACKEND=Agg
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}"

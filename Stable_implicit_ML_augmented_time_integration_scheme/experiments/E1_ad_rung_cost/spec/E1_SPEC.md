@@ -47,8 +47,18 @@ Directions: the real ones from the recursion. Additionally, for d1..d4 only, rep
 0. (added) wrapper f vs the SimulationManager's own EULER step on the same state: u_new - u = dt f(u).
 
 ## 6. Recording
-Dir: ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E1_ad_rung_cost/ with run_E1.py, E1.slurm, case/numerical JSONs, results.csv, results.json (plus raw 10 timings per entry), checks.json, env.json, Slurm log.
+Layout (updated 2026-09-25 after the restructure; see PATH_MAP.md). Root ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E1_ad_rung_cost/:
+- code/: run_E1.py, merge_E1.py, e1_wrapper.py, e1_ad.py, e1_checks.py, audit_jet.py, E1*.slurm, configs*.txt, deploy.sh, PROVENANCE.txt, RESTRUCTURE_STAMP.txt; cwd of every job (was: all flat in E1_ad_rung_cost/).
+- setup/: case_hit.json, num_weno.json, num_aldm.json, the base case/numerical JSONs (was: E1_ad_rung_cost/*.json).
+- spec/: E1_SPEC.md (was: E1_ad_rung_cost/E1_SPEC.md).
+- results/<run>/tables/: results_<numerics>_<set>_<grid>.json (raw per task, incl. the 10 timings per entry), results.csv, results.json, checks.json, env.json (was: results/ for production_23614136, results_rehearsal/, results_rerun_l40s/, results_h200_preempt/; audit.json was E1_ad_rung_cost/audit.json).
+- results/<run>/configs/<cfg>/: case_setup.json, numerical_setup.json, state.npy of that configuration (was: results*/<cfg>/).
+- results/<run>/logs/: the Slurm logs of that run (was: logs/ and results*/logs/).
+- debug/jet_min_rule/: jet min/max Taylor-rule debug scripts, JSONs, logs (was: debug_jet/).
+Runs on ORCD: rehearsal, production_23614136, rerun_l40s, h200_preempt, audit (tables/audit.json only).
+Was (original text, pre-restructure): "Dir: ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E1_ad_rung_cost/ with run_E1.py, E1.slurm, case/numerical JSONs, results.csv, results.json (plus raw 10 timings per entry), checks.json, env.json, Slurm log."
 results.csv row per (numerics, term_set, grid, quantity): term_set, grid, precision, quantity, mean_ms, std_ms, min_ms, compile_s, peak_mem_GB, ratio_to_f, status ; status in {ok, OOM, jet_missing_rule:<primitive>, nonfinite}; ratio_to_f uses mean of f from the same numerics/term set/grid. Also record XLA per-executable memory_analysis (order-independent) as an extra column.
+(Note 2026-09-25: the csv as written by merge_E1.py since e96f9b1 has columns numerics, term_set, grid, precision, quantity, mean_ms, std_ms, min_ms, compile_s, peak_mem_GB, xla_mem_GB, ratio_to_f, status, directions; a row a run never reached carries the run's own status, e.g. fatal:<Error> or OOM:<stage>, and "missing" only if the run completed.)
 env.json: JAX/jaxlib versions, CUDA plugin version, GPU model, driver, node, Slurm job id, JAX-Fluids commit, Python version, date.
 
 ## 7. Deliverables

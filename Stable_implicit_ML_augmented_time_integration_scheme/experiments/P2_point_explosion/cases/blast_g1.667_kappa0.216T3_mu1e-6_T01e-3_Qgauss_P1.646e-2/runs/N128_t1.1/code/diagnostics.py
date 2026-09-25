@@ -63,6 +63,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # numerical JSONs, run_meta/conversion), tables/, snapshots/, output/ (JAX-Fluids h5), plots/, logs/.
 RUN_ROOT = os.path.dirname(HERE)
 DPI = 150
+FIELD_INTERPOLATION = "gaussian"                    # every field canvas (imshow); user order 2026-09-25
 RHO0, T0 = 1.0, 1.0e-3                              # background (P2_SPEC sec. 3)
 T_FRONT = 0.1                                       # thermal front level = 100 T0 (sec. 8.3)
 RHO_ISO = 2.0                                       # shock iso-surface level (sec. 8.6)
@@ -556,7 +557,8 @@ def _save(fig, path):
 def plot_slice(f2d, path):
     """z = 0.5 plane; f2d indexed [x, y]; raw units, data range, no text beyond axes + colorbar."""
     fig, ax = plt.subplots(figsize=(5.2, 4.4))
-    im = ax.imshow(f2d.T, origin="lower", extent=[0, 1, 0, 1], cmap="seismic", aspect="equal",
+    im = ax.imshow(f2d.T, origin="lower", extent=[0, 1, 0, 1], cmap="seismic",
+                   interpolation=FIELD_INTERPOLATION, aspect="equal",
                    vmin=float(f2d.min()), vmax=float(f2d.max()))
     ax.set_xlabel("x")
     ax.set_ylabel("y")
@@ -720,9 +722,14 @@ def seam_budget_rows(steps, meta):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
-    run_dir = resolve_run_dir(ap.parse_args().run_dir)
-    out = os.path.join(run_dir, "tables")                                 # csv/json (layout v2)
-    png_out = os.path.join(run_dir, "plots", "lane_diagnostics_png")      # PNG-only folder
+    ap.add_argument("--out-root", default=None,
+                    help="write tables/ and plots/lane_diagnostics_png/ under this dir instead of <run-dir> "
+                         "(re-checks of an archived run; inputs stay read-only). Default: <run-dir>")
+    args = ap.parse_args()
+    run_dir = resolve_run_dir(args.run_dir)
+    out_root = run_dir if args.out_root is None else resolve_run_dir(args.out_root)
+    out = os.path.join(out_root, "tables")                                # csv/json (layout v2)
+    png_out = os.path.join(out_root, "plots", "lane_diagnostics_png")     # PNG-only folder
     os.makedirs(out, exist_ok=True)
     os.makedirs(png_out, exist_ok=True)
 

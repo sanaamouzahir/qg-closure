@@ -1,8 +1,11 @@
 """Q10_128 restart-mechanics test (CPU, 32^3), BEFORE any 128^3 use of the chaining.
 
 Runs the production run_pilot.py three times (subprocesses, same code path as the GPU chain):
-  straight : ../preflight/rt_straight_N32, one segment, 40 steps (--stop-after-steps 40)
-  chain    : ../preflight/rt_chain_N32, segment 1 = 20 steps, segment 2 = restart from the LAST h5 (step 20) + 20 steps
+  straight : <base>/rt_straight_N32, one segment, 40 steps (--stop-after-steps 40)
+  chain    : <base>/rt_chain_N32, segment 1 = 20 steps, segment 2 = restart from the LAST h5 (step 20) + 20 steps
+<base> = --base-dir (or env RT_BASE_DIR); REQUIRED, no default; it must lie under $HOME/scratch/ (the job creates a
+fresh ~/scratch/rt_<YYYYmmdd_HHMMSS>_<jobid>/ tree), so the test can never write into (or need a cleanup of) the
+archived experiments/ tree (2026-09-25 fix: the old job did rm -rf ../preflight/rt_* inside the archived run).
 Both with --save-step 20 (case general.save_step, in memory, test only) so an h5 exists at step 20 and 40.
 Compares (numpy/h5py only; thresholds fixed here before the run):
   seam  : restarted primitives == restart h5 (bitwise), restored t == h5 t == seam row t, forced output at the
@@ -13,9 +16,10 @@ Compares (numpy/h5py only; thresholds fixed here before the run):
   fields: h5 at global step 40 (chain seg-2 local step 20 vs straight step 40): max|d prim| / max|prim| per
           variable <= 1e-12; E_total(40) rel diff <= 1e-13; budget residual E(t)-E(0)-P t continuous across the
           seam (|res|/(P t) <= 1e-12 at every row of both runs)
-Writes ../preflight/restart_test_N32/tables/restart_test.json (layout v2); exit 0 only if every check passes.
+Writes <base>/restart_test_N32/tables/restart_test.json; exit 0 only if every check passes.
+Usage (cwd = <run>/code of the scratch copy): python restart_test.py --base-dir <fresh dir under ~/scratch>
 """
-import glob, json, os, subprocess, sys
+import argparse, glob, json, os, subprocess, sys
 import numpy as np
 import h5py
 
@@ -56,13 +60,30 @@ def prim(f):
         return {q: np.asarray(h[f"primitives/{q}"][()]) for q in ("density", "velocity", "pressure", "temperature")}
 
 
+def base_dir():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base-dir", default=os.environ.get("RT_BASE_DIR"),
+                    help="fresh test base dir under $HOME/scratch (required; or env RT_BASE_DIR)")
+    b = ap.parse_args().base_dir
+    if not b:
+        sys.exit("== RT FATAL no --base-dir / RT_BASE_DIR: refusing to run (no default; never into experiments/)")
+    b = os.path.realpath(os.path.expanduser(b))
+    scratch = os.path.realpath(os.path.join(os.path.expanduser("~"), "scratch"))
+    if os.path.commonpath([b, scratch]) != scratch or b == scratch:
+        sys.exit(f"== RT FATAL base dir {b} is not inside {scratch}/: refusing to run")
+    return b
+
+
 def main():
-    rs, rc = (os.path.join(RUN_ROOT, "preflight", s) for s in ("rt_straight_N32", "rt_chain_N32"))   # layout v2
+    base = base_dir()
+    print(f"== RT base dir {base}", flush=True)
+    rs, rc = (os.path.join(base, s) for s in ("rt_straight_N32", "rt_chain_N32"))
     for d in (rs, rc):
-        assert not os.path.exists(d), f"{d} exists: the test needs fresh directories"
-    run(["--run-root", "../preflight/rt_straight_N32", "--stop-after-steps", "40"])
-    run(["--run-root", "../preflight/rt_chain_N32", "--stop-after-steps", "20"])
-    run(["--run-root", "../preflight/rt_chain_N32", "--stop-after-steps", "20"])
+        if os.path.exists(d):   # assert-fresh (explicit, survives python -O)
+            sys.exit(f"== RT FATAL {d} exists: the test needs fresh directories")
+    run(["--run-root", rs, "--stop-after-steps", "40"])   # absolute: run_pilot joins it onto its HERE unchanged
+    run(["--run-root", rc, "--stop-after-steps", "20"])
+    run(["--run-root", rc, "--stop-after-steps", "20"])
     checks, out = [], {}
 
     def chk(name, val, tol, ok=None):
@@ -123,7 +144,7 @@ def main():
     chk("E_total(40) rel diff", abs(float(rows_c[-1][ie]) / float(rows_s[-1][ie]) - 1.0), TOL_E)
     out["checks"] = checks
     out["all_pass"] = all(c["pass"] for c in checks)
-    od = os.path.join(RUN_ROOT, "preflight", "restart_test_N32", "tables")   # layout v2
+    od = os.path.join(base, "restart_test_N32", "tables")
     os.makedirs(od, exist_ok=True)
     json.dump(out, open(os.path.join(od, "restart_test.json"), "w"), indent=1, default=str)
     print(f"== RT all_pass={out['all_pass']}  ({sum(c['pass'] for c in checks)}/{len(checks)})", flush=True)

@@ -70,6 +70,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--r64", default=os.path.join(os.path.dirname(RUN_ROOT), "N64_t1.2"))   # Q1 at 64^3 (same case)
     ap.add_argument("--r128", default=RUN_ROOT)
+    ap.add_argument("--out-dir", default=None,
+                    help="write the csv/json here instead of <r128>/tables (re-checks of the archived run)")
     a = ap.parse_args()
     m64, s64 = load_run(a.r64)
     m128, s128 = load_run(a.r128)
@@ -91,7 +93,7 @@ def main():
         print(f"t={t64:.4f}  c8 rho {A['c8_rho_mean']:.4g}/{B['c8_rho_mean']:.4g}  min rho {A['min_rho']:.4g}/"
               f"{B['min_rho']:.4g}  max a_cv {A['max_alpha_cv']:.4g}/{B['max_alpha_cv']:.4g}  "
               f"shell[1,2)/64 rho {A['sh1_2_rho']:.4g}/{B['sh1_2_rho']:.4g}", flush=True)
-    od = os.path.join(a.r128, "tables")
+    od = os.path.join(a.r128, "tables") if a.out_dir is None else a.out_dir
     os.makedirs(od, exist_ok=True)
     keys = list(rows[0].keys())
     with open(os.path.join(od, "compare_centre_64_128.csv"), "w") as fh:

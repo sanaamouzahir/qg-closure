@@ -10,14 +10,17 @@
 # P1 lane k0 pre-flight (spec section 6): CPU, 32^3, no GPU.
 set -u
 D=~/Stable_implicit_ML_augmented_time_integration_scheme
-E=$D/experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-7T3_mu2.1e-7/runs/N64_t2.0/code
+E="${SLURM_SUBMIT_DIR:?sbatch this file from its run code/ folder}"   # 2026-09-25 fix: this run's code/ = the submit dir
+# (no absolute archive path: a scratch copy of <run>/{code,setup} is self-contained and never touches the archive)
+[ "$(basename "$E")" = code ] && [ -d "$E/../setup" ] || { echo "== FATAL submit dir $E is not a <run>/code folder"; exit 2; }
+EXP=$E; while [ "$(basename "$EXP")" != experiments ]; do [ "$EXP" = / ] && { echo "== FATAL no experiments/ above $E"; exit 2; }; EXP=$(dirname "$EXP"); done   # same walk-up as the python E1_CODE
 cd $E
 export JAX_PLATFORMS=cpu MPLBACKEND=Agg
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}"
 echo "== provenance (L017: local git commit of the deployed source)"; cat PROVENANCE.txt
 echo "== provenance (L017: sha of every deployed payload file)"; sha256sum *.py *.slurm ../setup/case_*.json ../setup/numerical_setup.json
 git -C $D/JAXFLUIDS log -1 --format="JAXFLUIDS %H"
-sha256sum $D/experiments/E1_ad_rung_cost/code/e1_wrapper.py
+sha256sum $EXP/E1_ad_rung_cost/code/e1_wrapper.py
 $D/env/bin/python preflight.py
 r=$?
 echo "== exit $r  $(date)"

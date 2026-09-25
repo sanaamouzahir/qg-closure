@@ -10,7 +10,10 @@
 # P2 lane C03 pre-flight (P2_SPEC.md sec. 7.1): CPU, 32^3, no GPU.
 set -u
 D=~/Stable_implicit_ML_augmented_time_integration_scheme
-E=$D/experiments/P2_point_explosion/cases/blast_g1.667_kappa0.0216T3_mu1.008e-2_T01e-3/runs/N64_t1.2/code
+E="${SLURM_SUBMIT_DIR:?sbatch this file from its run code/ folder}"   # 2026-09-25 fix: this run's code/ = the submit dir
+# (no absolute archive path: a scratch copy of <run>/{code,setup} is self-contained and never touches the archive)
+[ "$(basename "$E")" = code ] && [ -d "$E/../setup" ] || { echo "== FATAL submit dir $E is not a <run>/code folder"; exit 2; }
+EXP=$E; while [ "$(basename "$EXP")" != experiments ]; do [ "$EXP" = / ] && { echo "== FATAL no experiments/ above $E"; exit 2; }; EXP=$(dirname "$EXP"); done   # same walk-up as the python E1_CODE
 cd $E
 export JAX_PLATFORMS=cpu MPLBACKEND=Agg
 PY=$D/env/bin/python

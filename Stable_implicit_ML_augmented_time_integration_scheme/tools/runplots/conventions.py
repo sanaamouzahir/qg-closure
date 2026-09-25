@@ -87,6 +87,13 @@ FIELDS = {
     "mach": dict(label=r"$|\mathbf{v}|/c$",    cmap="inferno", log=False),
     "vr":   dict(label=r"$v_r$",               cmap="RdBu_r",  log=False, diverging=True),
 }
+# interpolation of every field heat-map (imshow of a slice: slice figures, sequence figures, the 2D animation frames).
+# Standing rule, user order 2026-09-25: interpolation='gaussian' for all field canvases.  The ONE definition (L009);
+# figures.py and frames.py pass it, and the sidecars record the value read back from the drawn AxesImage (L008).
+# tools/check_plots.py FAILs any slice/sequence/frame2d sidecar that does not record 'gaussian'.
+# Display only: the sidecar arrays, the colour norm and its limits are unchanged by it.
+FIELD_INTERPOLATION = "gaussian"
+
 def norm_for(name, vmin, vmax):
     f = FIELDS[name]
     if f.get("diverging"):

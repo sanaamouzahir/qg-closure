@@ -34,6 +34,9 @@
   diagnostics PNGs, PNG only).
 - `logs/` Slurm logs of this run (ORCD).
 - `preflight/{restart_test,rt_chain,rt_straight}_N32/` the 32^3 CPU restart test, each laid out like a run root.
+  These are the ARCHIVED results of the original (pre-restructure) test run. Since 2026-09-25 `code/P2_Q10_128_rt.slurm`
+  no longer writes (or rm -rf's) here: a re-run copies code/ + setup/ into a fresh `~/scratch/rt_<YYYYmmdd_HHMMSS>_<jobid>/`
+  and writes every test output there (`restart_test.py --base-dir`, required, must lie under ~/scratch/).
 
 <!-- end layout-v2 run header -->
 ## Lane README (historical text)

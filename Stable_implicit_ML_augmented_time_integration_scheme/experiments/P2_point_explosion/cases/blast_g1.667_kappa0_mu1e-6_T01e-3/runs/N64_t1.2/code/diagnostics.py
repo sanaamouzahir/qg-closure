@@ -64,6 +64,7 @@ SLICE_TIMES = (0.1, 0.5, 1.0)
 SEDOV_TIMES = (0.5, 1.0)
 FIT_WINDOW = (0.2, 1.2)
 DPI = 150
+FIELD_INTERPOLATION = "gaussian"                    # every field canvas (imshow); user order 2026-09-25
 T_TOL = 1e-12
 
 CSV_COLS = [
@@ -475,7 +476,8 @@ def sedov_compare(d, N, ph, E0, shock_axes_mean, sedov_ref):
 # ============================================================================ plots
 def plot_slice(field2d, L, lo, path, label):
     fig, ax = plt.subplots(figsize=(5.2, 4.4))
-    im = ax.imshow(field2d.T, origin="lower", extent=[lo, lo + L, lo, lo + L], cmap="seismic", aspect="equal")
+    im = ax.imshow(field2d.T, origin="lower", extent=[lo, lo + L, lo, lo + L], cmap="seismic",
+                   interpolation=FIELD_INTERPOLATION, aspect="equal")
     ax.set_aspect("equal")
     ax.set_xlabel("x")
     ax.set_ylabel("y")
@@ -631,10 +633,15 @@ def main():
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--sedov", action="store_true")
     ap.add_argument("--h5-dir", default=None, help="override run_meta h5_dir (run moved)")
+    ap.add_argument("--out-root", default=None,
+                    help="write tables/ and plots/lane_diagnostics_png/ under this dir instead of <run-dir> "
+                         "(re-checks of an archived run; inputs stay read-only). Default: <run-dir>")
     a = ap.parse_args()
     run_dir = a.run_dir if os.path.isabs(a.run_dir) else os.path.normpath(os.path.join(os.getcwd(), a.run_dir))
-    out = os.path.join(run_dir, "tables")                                 # csv/json (layout v2)
-    png_out = os.path.join(run_dir, "plots", "lane_diagnostics_png")      # PNG-only folder
+    out_root = run_dir if a.out_root is None else (
+        a.out_root if os.path.isabs(a.out_root) else os.path.normpath(os.path.join(os.getcwd(), a.out_root)))
+    out = os.path.join(out_root, "tables")                                # csv/json (layout v2)
+    png_out = os.path.join(out_root, "plots", "lane_diagnostics_png")     # PNG-only folder
     os.makedirs(out, exist_ok=True)
     os.makedirs(png_out, exist_ok=True)
 

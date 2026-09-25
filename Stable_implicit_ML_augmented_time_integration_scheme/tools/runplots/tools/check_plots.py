@@ -14,7 +14,9 @@ else, and no figure file is left loose in a plots root or animation/; front radi
 from the raw csv column named in the sidecar ('source') and from tables/fronts.csv (axis rays, independent of
 runplots) which entries are undefined -- csv NaN/empty/non-numeric, a crossing ray flagged 'none'/'edge', an argmax ray
 on the first/last cell, r_shock at t = 0 -- and FAIL if such an entry is plotted as a number (in particular exactly 0 at
-t > 0), if a defined entry is plotted as null, or if a defined entry differs from the csv value.
+t > 0), if a defined entry is plotted as null, or if a defined entry differs from the csv value;
+field interpolation (standing rule 2026-09-25): every field-figure sidecar (slice_*, slices_*_sequence) and every
+frame2d sidecar must record interpolation == 'gaussian' for each drawn field image (FAIL if missing or different).
 """
 import csv, glob, json, math, os, sys
 # this file is tools/runplots/tools/check_plots.py; the package is tools/runplots/, so its parent tools/ goes on sys.path
@@ -24,6 +26,26 @@ from runplots.paths import (run_plots, family_plots, figure_file, MOVES_MANIFEST
 RATIO_COLS = ["ratio_cv", "ratio_cv_over_ac_3vmag", "ratio_diff_cv_over_ac"]
 AXIS_Q = {"shock_r_neggrad_axis_mean": ("shock_neggrad", "argmax"), "shock_r_absgrad_axis_mean": ("shock_absgrad", "argmax"),
           "shock_r_pjump_axis_mean": ("pjump", "crossing"), "thermal_r_axis_mean": ("thermal", "crossing")}
+
+
+# the rule as stated by the user order of 2026-09-25, written here independently of the drawing constant
+# (conventions.FIELD_INTERPOLATION, which imports matplotlib): the check compares what the sidecars say was drawn
+# against the rule, not the code against itself (L008)
+REQUIRED_INTERPOLATION = "gaussian"
+
+
+def interpolation_violations(P, frame_files):
+    """(sidecar, recorded value) pairs for field-figure / frame2d sidecars whose recorded interpolation is missing or is not
+    REQUIRED_INTERPOLATION; returns (violations, number of sidecars inspected).  Recorded forms: str (slice), list per panel
+    (sequence), dict per field (frame2d)."""
+    side = sorted(glob.glob(figure_file(P, "slice_*", "json")) + glob.glob(figure_file(P, "slices_*_sequence", "json")))
+    side += [os.path.join(P.anim_json, f[:-4] + ".json") for f in frame_files]
+    bad = []
+    for sp in side:
+        v = json.load(open(sp)).get("interpolation") if os.path.exists(sp) else "<sidecar missing>"
+        vals = list(v.values()) if isinstance(v, dict) else (v if isinstance(v, list) else [v])
+        if not vals or any(x != REQUIRED_INTERPOLATION for x in vals): bad.append((os.path.basename(sp), v))
+    return bad, len(side)
 
 
 def rel(a, b): return abs(a - b) / max(abs(b), 1e-300)
@@ -136,6 +158,13 @@ def check(res, sedov_cli=False):
     for fld in ("T", "rho"):
         fv = {tuple(json.load(open(os.path.join(P.anim_json, f[:-4] + ".json")))["limits"][fld].values()) for f in f2}
         if len(fv) != 1 or fv != lim[fld]: ok = False; msgs.append(f"{fld} frame limits {fv} vs slices {lim[fld]}")
+    # field interpolation recorded in the sidecars
+    ib, ni = interpolation_violations(P, f2)
+    if ib or ni == 0:
+        ok = False; msgs += [f"interpolation {v!r} in {f} (required {REQUIRED_INTERPOLATION!r})" for f, v in ib[:10]]
+        if len(ib) > 10: msgs.append(f"interpolation: {len(ib) - 10} more sidecars")
+        if ni == 0: msgs.append("interpolation: no field-figure or frame2d sidecars found")
+    itxt = f"interp {REQUIRED_INTERPOLATION} {ni - len(ib)}/{ni}"
     # ratio vs raw csv
     rows = list(csv.DictReader(open(run_file(res, "diagnostics.csv"))))
     col = next((c for c in RATIO_COLS if c in rows[0]), None); rtxt = "ratio n/a"
@@ -161,7 +190,7 @@ def check(res, sedov_cli=False):
     print(f"{rj['name']:18s} {'PASS' if ok else 'FAIL'}  png {n['.png']} pdf {n['.pdf']} json {n['.json']}  "
           f"frame2d {len(f2)}  frame3d {len(f3)} ({'placeholder' if f3p else 'pyvista'})  mp4 {sorted(mp4)}  "
           f"{rtxt}  sedov {'yes' if has_sedov and has_sedov_p else 'no'}  "
-          f"limits T {sorted(lim['T'])[0] if lim['T'] else None}  {'  '.join(summ)}")
+          f"limits T {sorted(lim['T'])[0] if lim['T'] else None}  {itxt}  {'  '.join(summ)}")
     for m in msgs: print("    !", m)
     return ok
 

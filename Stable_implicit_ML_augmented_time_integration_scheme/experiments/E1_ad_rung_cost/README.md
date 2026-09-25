@@ -19,7 +19,7 @@ d1..d4 with random directions. Compilation is excluded (one warm-up call, then 1
 ```
 E1_ad_rung_cost/
   README.md                this file
-  spec/E1_SPEC.md          the order (its section 6 names the pre-restructure flat layout)
+  spec/E1_SPEC.md          the order (section 6 updated 2026-09-25 to this layout, old paths kept as "was ...")
   code/                    everything that runs; cwd of every job script
     e1_wrapper.py          residual wrapper (pure function of interior conservatives). P1/P2 lanes import it from here:
                            do not rename it or change its API
@@ -45,8 +45,8 @@ E1_ad_rung_cost/
 
 | run (`results/<run>/`) | job id(s) | script, configs | GPU | content |
 |---|---|---|---|---|
-| `rehearsal` | 23591305 (tasks 1-4), 23592185 (tasks 1-6) | E1_rehearsal.slurm, configs_rehearsal.txt | L40S | weno/aldm x A/B/C at 32^3 |
-| `production_23614136` | 23614136 (tasks 1-18) | E1.slurm, configs.txt | L40S | weno/aldm x A/B/C x 128/256/512. 16/18 tasks died at the then-unprotected state/direction build (see the run_E1.py docstring). Ran the source e03f9a6 (PROVENANCE.txt). |
+| `rehearsal` | 23591305 (tasks 1-4), 23592185 (tasks 1-6) | E1_rehearsal.slurm, configs_rehearsal.txt | L40S | weno/aldm x A/B/C at 32^3. `tables/results.csv` is a pre-e96f9b1 merge: no `directions` column, otherwise identical to a fresh merge (checked 2026-09-25, job 23885530; all rows ok, nothing mislabelled) |
+| `production_23614136` | 23614136 (tasks 1-18) | E1.slurm, configs.txt | L40S | weno/aldm x A/B/C x 128/256/512. 16/18 tasks died at the then-unprotected state/direction build (see the run_E1.py docstring). Ran the source e03f9a6 (PROVENANCE.txt). `tables/results.csv` regenerated 2026-09-25 (job 23885530); the pre-e96f9b1 merge output that labelled the failed rows `missing` is kept as `tables/results_STALE_pre_e96f9b1.csv` (see the run's `README.md` on ORCD). |
 | `rerun_l40s` | 23668246 (tasks 1-4) | E1.slurm, configs_rerun.txt | L40S | weno/aldm x A/C at 128^3, protected build; source e96f9b1 |
 | `h200_preempt` | 23671534 (task 1, preempted once: `logs/*.preempt1.log`) | E1_h200_preempt.slurm, configs_h200.txt | H200 | weno C 128 |
 | `h200` | none (never produced) | E1_h200.slurm, configs_h200.txt | H200 | default run dir of E1_h200.slurm |

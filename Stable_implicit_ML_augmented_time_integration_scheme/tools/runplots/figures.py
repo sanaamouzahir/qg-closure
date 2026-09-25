@@ -38,21 +38,26 @@ def slice_figure(run, i, name, P, stem, limits=None, plane="z"):
     A = F[name][:, :, k] if plane == "z" else F[name][:, k, :]
     lo, hi = limits or (np.nanmin(A), np.nanmax(A))
     fig, ax = plt.subplots(figsize=(4.6, 3.8))
-    im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, lo, hi))
+    im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, lo, hi),
+                   interpolation=C.FIELD_INTERPOLATION)
     cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03); cb.set_label(C.FIELDS[name]["label"])
     ax.set_xlabel(r"$x$"); ax.set_ylabel(r"$y$"); _ticks(ax, x, y)
     C.header(ax, run.params, t=float(run.times[i]))
     if name == "mach": C.footer(fig)
     C.save(fig, P, stem, data=dict(t=float(run.times[i]), x=x, y=y, field=name, values=A,
-                                    vmin=float(im.norm.vmin), vmax=float(im.norm.vmax)))
+                                    vmin=float(im.norm.vmin), vmax=float(im.norm.vmax),
+                                    interpolation=im.get_interpolation()))      # read back from the drawn image (L008)
 
 
 def slices_sequence(run, name, P, stem, indices, limits):
     x, y, z = run.grid(); k = len(z) // 2
     fig, axes = plt.subplots(1, len(indices), figsize=(6.9, 2.5), constrained_layout=True)
+    interp = []
     for ax, i, lab in zip(axes, indices, "abcdef"):
         A = run.fields(i)[name][:, :, k]
-        im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits))
+        im = ax.imshow(A.T, origin="lower", extent=_extent(x, y), cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits),
+                       interpolation=C.FIELD_INTERPOLATION)
+        interp.append(im.get_interpolation())                    # per panel, read back from the drawn image (L008)
         ax.set_xlabel(r"$x$"); _ticks(ax, x, y)
         ax.text(0.03, 0.95, f"({lab})  $t={run.times[i]:.2f}$", transform=ax.transAxes, va="top", ha="left", color="white", fontsize=8)
     axes[0].set_ylabel(r"$y$")
@@ -60,7 +65,7 @@ def slices_sequence(run, name, P, stem, indices, limits):
     cb = fig.colorbar(im, ax=axes, fraction=0.03, pad=0.02); cb.set_label(C.FIELDS[name]["label"])
     C.header(fig, run.params, sup=True, fontsize=7.5)
     C.save(fig, P, stem, data=dict(times=[float(run.times[i]) for i in indices], field=name,
-                                    vmin=float(im.norm.vmin), vmax=float(im.norm.vmax)))
+                                    vmin=float(im.norm.vmin), vmax=float(im.norm.vmax), interpolation=interp))
 
 
 def profiles_figure(run, name, P, stem, indices, exact=None, exact_label=None, overlay=None, vline=None):

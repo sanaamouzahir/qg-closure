@@ -1,7 +1,7 @@
 """Animation frames, one per saved output, and their assembly.
 
     plots/animation/frames2d/frame2d_<iii>.png   T slice | rho slice | histories with a moving marker   (layout approved 2026-09-24)
-    plots/animation/json/frame2d_<iii>.json      colour limits used by that frame
+    plots/animation/json/frame2d_<iii>.json      colour limits and imshow interpolation used by that frame
     plots/animation/frames3d/frame3d_<iii>.png   cutaway iso-surfaces: rho at the shock, T at the thermal front, T at the hot core
     plots/animation/video/animation2d.mp4, animation3d.mp4   (ffmpeg, 6 fps; frames are kept for Blender)
 Folder names come from runplots/paths.py (layout v2).
@@ -30,13 +30,14 @@ def frame2d(run, i, P, limits, hist_keys=("ratio", "maxmach")):
     fig = plt.figure(figsize=(9.6, 3.9))
     gs = fig.add_gridspec(2, 3, width_ratios=[1, 1, 1.15], hspace=0.5, wspace=0.55)
     axT = fig.add_subplot(gs[:, 0]); axR = fig.add_subplot(gs[:, 1]); axh = [fig.add_subplot(gs[0, 2]), fig.add_subplot(gs[1, 2])]
-    used = {}
+    used = {}; interp = {}                                       # interp kept out of `limits` (check_plots compares limits as tuples)
     for ax, name in ((axT, "T"), (axR, "rho")):
         im = ax.imshow(F[name][:, :, k].T, origin="lower", extent=_extent(x, y),
-                       cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits[name]))
+                       cmap=C.FIELDS[name]["cmap"], norm=C.norm_for(name, *limits[name]), interpolation=C.FIELD_INTERPOLATION)
         cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.03); cb.set_label(C.FIELDS[name]["label"])
         ax.set_xlabel(r"$x$"); _ticks(ax, x, y)
         used[name] = dict(vmin=float(im.norm.vmin), vmax=float(im.norm.vmax))
+        interp[name] = im.get_interpolation()                    # read back from the drawn image (L008)
     axT.set_ylabel(r"$y$"); axR.set_yticklabels([])
     H = run.history; color = C.lane_color(run.lane)
     for ax, key in zip(axh, hist_keys):
@@ -53,7 +54,7 @@ def frame2d(run, i, P, limits, hist_keys=("ratio", "maxmach")):
     os.makedirs(P.frames2d, exist_ok=True); os.makedirs(P.anim_json, exist_ok=True)
     fig.savefig(os.path.join(P.frames2d, f"frame2d_{i:03d}.png"), dpi=150, bbox_inches="tight", pad_inches=0.05); plt.close(fig)
     with open(os.path.join(P.anim_json, f"frame2d_{i:03d}.json"), "w") as fh:                 # colour limits actually used by this frame
-        json.dump(dict(t=t, limits=used), fh)
+        json.dump(dict(t=t, limits=used, interpolation=interp), fh)
 
 
 # ---- 3D ---------------------------------------------------------------------------------------------------------
@@ -96,6 +97,8 @@ def _frame3d_pyvista(run, i, out_path, levels, azim, pv):
     pl.add_mesh(grid.outline(), color="black", line_width=1)
     pl.camera_position = "iso"; pl.camera.azimuth = azim; pl.camera.elevation = 12
     img = pl.screenshot(return_img=True); pl.close()
+    # not a field heat-map: an already-rendered RGB screenshot, left at matplotlib's default interpolation
+    # (FIELD_INTERPOLATION would only blur the rendered iso-surfaces and edges; there is no field value per pixel to smooth)
     fig = plt.figure(figsize=(7.0, 6.2)); ax = fig.add_axes([0.02, 0.06, 0.78, 0.80]); ax.imshow(img); ax.axis("off")
     ax.legend(handles=[Patch(color=C.LANE_COLORS[0], alpha=0.5, label=rf"$\rho={levels['rho']:.3g}$"),
                        Patch(color="#E69F00", alpha=0.5, label=rf"$T={levels['Tfront']:.3g}$"),
