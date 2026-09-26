@@ -79,14 +79,46 @@ def metrics(cons, meta):
     return m
 
 
+_BOOL_LITERALS = ("True", "False", "true", "false")
+
+
+def check_diag_columns(path, fieldnames, rows, cols):
+    """Runtime guard (L022, wrong-allowlist form; 2026-09-26 incident: an allowlist named the boolean column
+    max_T_at_centre and the job died on float('True')).  Every column this script will cast to float must exist in
+    the header of <path>, and each non-empty value must parse as a finite-or-nan float and not be a boolean literal.
+    Empty cells are allowed (the caster maps them to NaN).  Raises ValueError naming file, column, first bad value."""
+    import math
+    header = set(fieldnames or ())
+    for c in cols:
+        if c not in header:
+            raise ValueError(f"{path}: declared float column {c!r} is not in the header")
+        for i, r in enumerate(rows):
+            v = r[c]
+            if v is None or v == "":
+                continue
+            s = v.strip()
+            if s in _BOOL_LITERALS:
+                raise ValueError(f"{path}: column {c!r} row {i}: boolean literal {v!r} in a declared float column")
+            try:
+                x = float(s)
+            except ValueError:
+                raise ValueError(f"{path}: column {c!r} row {i}: value {v!r} does not parse as float") from None
+            if math.isinf(x):
+                raise ValueError(f"{path}: column {c!r} row {i}: non-finite value {v!r} (only finite or nan allowed)")
+
+
 def load_diag(rdir):
     """rows of <run>/tables/diagnostics.csv keyed by output time (floats; the status column kept as text)."""
     out = {}
-    with open(os.path.join(rdir, "tables", "diagnostics.csv")) as fh:
-        for r in csv.DictReader(fh):
-            # L022: diagnostics.csv mixes dtypes (status text, bool max_T_at_centre); cast ONLY the numeric DIAG_COLS,
-            # an empty cell -> NaN (a gap, never 0; L016).  2026-09-26 fix: job 24020961 died on float('True').
-            out[float(r["t"])] = {k: (float(r[k]) if r[k] != "" else float("nan")) for k in DIAG_COLS}
+    path = os.path.join(rdir, "tables", "diagnostics.csv")
+    with open(path) as fh:
+        rd = csv.DictReader(fh)
+        rows = list(rd)
+    check_diag_columns(path, rd.fieldnames, rows, ("t",) + DIAG_COLS)   # runtime L022 guard, before any cast
+    for r in rows:
+        # L022: diagnostics.csv mixes dtypes (status text, bool max_T_at_centre); cast ONLY the numeric DIAG_COLS,
+        # an empty cell -> NaN (a gap, never 0; L016).  2026-09-26 fix: job 24020961 died on float('True').
+        out[float(r["t"])] = {k: (float(r[k]) if r[k] != "" else float("nan")) for k in DIAG_COLS}
     return out
 
 

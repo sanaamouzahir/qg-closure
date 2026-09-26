@@ -115,6 +115,34 @@ DIAG_KEYS = ("ratio_cv_over_ac_3vmag", "ratio_cv_over_ac_axissum", "max_alpha_cv
              "E_thermal_minus_bg", "n_interp_lim_cum", "n_flux_lim_cum", "cum_steps")
 
 
+_BOOL_LITERALS = ("True", "False", "true", "false")
+
+
+def check_diag_columns(path, fieldnames, rows, cols):
+    """Runtime guard (L022, wrong-allowlist form; 2026-09-26 incident: an allowlist named the boolean column
+    max_T_at_centre and the job died on float('True')).  Every column this script will cast to float must exist in
+    the header of <path>, and each non-empty value must parse as a finite-or-nan float and not be a boolean literal.
+    Empty cells are allowed (the caster maps them to NaN).  Raises ValueError naming file, column, first bad value."""
+    import math
+    header = set(fieldnames or ())
+    for c in cols:
+        if c not in header:
+            raise ValueError(f"{path}: declared float column {c!r} is not in the header")
+        for i, r in enumerate(rows):
+            v = r[c]
+            if v is None or v == "":
+                continue
+            s = v.strip()
+            if s in _BOOL_LITERALS:
+                raise ValueError(f"{path}: column {c!r} row {i}: boolean literal {v!r} in a declared float column")
+            try:
+                x = float(s)
+            except ValueError:
+                raise ValueError(f"{path}: column {c!r} row {i}: value {v!r} does not parse as float") from None
+            if math.isinf(x):
+                raise ValueError(f"{path}: column {c!r} row {i}: non-finite value {v!r} (only finite or nan allowed)")
+
+
 def diag_merge(r64, r128, od):
     """Per output: the two runs' tables/diagnostics.csv side by side (population: all N^3 cells of each grid, as
     diagnostics.py defines each column) and the 128/64 ratio of every column; outputs paired by nearest t (<= 2e-3)."""
@@ -122,6 +150,11 @@ def diag_merge(r64, r128, od):
     def rd(rdir):
         return [r for r in csv.DictReader(open(os.path.join(rdir, "tables", "diagnostics.csv")))]
     A, B = rd(r64), rd(r128)
+    for rdir, rows in ((r64, A), (r128, B)):   # runtime L022 guard, before any cast
+        p = os.path.join(rdir, "tables", "diagnostics.csv")
+        with open(p) as fh:
+            hdr = csv.DictReader(fh).fieldnames
+        check_diag_columns(p, hdr, rows, ("t",) + DIAG_KEYS)
     out = []
     for ra in A:
         ta = float(ra["t"])

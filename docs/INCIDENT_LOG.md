@@ -19,8 +19,10 @@ Rule:     the standing rule that came out of it + where it is codified
 ## 2026-09-26 [e1-land] P2 K1 128^3 grid-comparison script crashed on real tables
 Symptom:  compare_centre.py (case blast_g1.667_kappa0.216T1_mu1e-6_T01e-3,
           runs/N128_t1.2) crashed in diagnostics job 24020961.
-Cause:    three defects: (a) every column of diagnostics.csv was cast to
-          float, including the boolean max_T_at_centre; (b) divide by zero
+Cause:    three defects: (a) the explicit column allowlist DIAG_COLS
+          wrongly included the boolean column max_T_at_centre of
+          diagnostics.csv, so the float cast hit 'True' (the loop cast only
+          the listed columns; the list itself was wrong); (b) divide by zero
           on max Mach = 0 at t = 0; (c) output-time matching tolerance 1e-9,
           while snapshot times parsed from filenames are rounded to 1e-6.
           The script had been smoke-tested only on synthetic data with
@@ -32,6 +34,21 @@ Rule:     smoke-test comparison scripts on the REAL tables of an existing
           on synthetic data. Same class as lesson L022 (blind cast of a
           mixed-type table): second occurrence -> machine check required
           (~/.claude/lessons.yaml, second-occurrence rule).
+          Second occurrence of L022 -> machine check added: rule L022 in
+          tools/lesson_rules/check_lessons.py (branch exp/sgs-closure; tests
+          tools/lesson_rules/test_check_lessons.py).
+          The static rule covers the all-columns form only; the wrong-
+          allowlist form (defect a) is data-dependent, so a runtime guard
+          check_diag_columns(path, fieldnames, rows, cols) now runs right
+          after reading diagnostics.csv and before any cast: every declared
+          float column must be in the real header, and each non-empty value
+          must parse as a finite-or-nan float and not be a boolean literal;
+          else ValueError naming file, column, row and value. Added to both
+          compare_centre.py copies (P2 blast_g1.667_kappa0.216T1 and
+          blast_g1.25_kappa0.216T3, runs/N128_t1.2/code; the g1.25 copy in
+          diag_merge). Template for reuse; not deployed (runs finished).
+          Tested on the real N64/N128 tables: passes on the real columns,
+          raises on a list with max_T_at_centre added; outputs unchanged.
 
 ## 2026-09-25 [e1-land] Q10_128 restart-test job could delete archived outputs
 Symptom:  P2_Q10_128_rt.slurm ran `rm -rf` on its test directories. After the
