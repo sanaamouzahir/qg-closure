@@ -1,6 +1,6 @@
 # E2 cost inventory: report (numbers only)
 
-Assembled 2026-09-26T07:41:28+00:00 from `results`. Planned entries 1294, recorded 1294 (planned+recorded 1294), unplanned recorded 0. Status counts: {"ok": 1292, "not_converged": 2}. First/last entry finished (UTC): 2026-09-26T00:33:46+00:00 / 2026-09-26T07:36:07+00:00.
+Assembled 2026-09-26T17:39:51+00:00 from `results`. Planned entries 1294, recorded 1294 (planned+recorded 1294), unplanned recorded 0. Status counts: {"ok": 1292, "not_converged": 2}. First/last entry finished (UTC): 2026-09-26T00:33:46+00:00 / 2026-09-26T07:36:07+00:00.
 
 Definitions of the derived columns: ratio_to_f_M1_M2 = mean_ms / mean_ms(M1 'f', set C, same state+grid, limiters = row's for C/E/A, lane for G/V); ratio_to_f_M5_M6 = wall per GMRES iteration (ms) / t_f(C, lane limiters, same state; row grid if an M1 row exists there, else 128^3); ratio_to_f_M7 = total Newton wall (ms) / t_f(C, lane limiters, same state; grid rule as M5); ratio_to_f_M8 = mean_ms / t_f(C, lane limiters) of H1 (128^3; grid rule as M5); z_L_M5_M6_M7 = h_mult * h_RK3 * |lambda_max(J_G)| (M4 power_JG, same state and grid); ratio_stable_over_stock = mean_ms(*_stable_tangent row) / mean_ms(stock row, same key and base variant); jvp_rule_provenance = recorded | code without stable-tangent path (deployed before 2026-09-26) | no JAX residual (archived-run baseline) | pending.
 
@@ -2016,7 +2016,7 @@ Gate: primal bitwise; stable linearity <= 1e-12; agreement with stock <= 1e-10 o
 
 ### Route comparison: forced jvp route vs production linearize route (stable tangent, 64^3)
 
-M4bJ/M4cJ/M6J rows (variants *_jvproute_stable_tangent, operator_mode jvp_forced) against the production rows of the same state/grid (operator_mode as recorded). Same start vectors / RHS seeds. This bounds the effect of the route choice, including the jvp fallback used for set C at 128^3.
+M4bJ/M4cJ/M6J rows (variants *_jvproute_stable_tangent, operator_mode jvp_forced) against the production rows of the same state/grid (operator_mode as recorded). Same start vectors / RHS seeds. This bounds the effect of the route choice, including the jvp fallback, which at 128^3 occurs only in M4 Arnoldi (operator_mode jvp_fallback_arnoldi_oom: 16 of 25 rows); all 120 M5 rows, all 80 M6 rows and all 6 M7 rows (operator_mode linearize_jit) at 128^3 used the linearize route.
 
 | state | operator | Arnoldi k | top Ritz Re (linearize) | top Ritz Re (jvp) | max rel dist top-10 | median rel dist top-10 | operator_mode lin / jvp |
 |---|---|---|---|---|---|---|---|
@@ -2071,7 +2071,7 @@ Supervisor list (maintained in report/E2_deviations.md; included verbatim by e2_
 
 1. Wrapper-vs-stepper check, 5 of 90 state entries (H1_128 G and V, B1_64 V, B1_128 V, T1_128 G): rel-l2 1.11e-11 .. 7.71e-11 at the stepper dt, above the 1e-11 threshold; every cell within 1 ulp of fl(u + dt f); T1_128 G measured 7.22e-11 vs the state-rounding floor 7.29e-11 (diag job 23960119). Passed on the re-check with the stepper dt and f's dt both x1000 (1.2e-14 .. 9.5e-13; jobs 23963522, 23963523). Coordinator accepted this pass basis.
 2. XLA_PYTHON_CLIENT_MEM_FRACTION=0.95 in every job script (default 0.75 of the 46 GB L40S made linearize(C) + apply OOM at 128^3; dev jobs 23960229 / 23961914).
-3. Set C linearization at 128^3 can exceed the L40S together with the Krylov basis; M4-M7 fall back to jax.jvp (the spec's M2 fallback); every row records operator_mode (linearize | jvp_fallback | jvp_fallback_arnoldi_oom | jvp_forced).
+3. Set C linearization at 128^3 can exceed the L40S together with the Krylov basis; M4-M7 can fall back to jax.jvp (the spec's M2 fallback); every row records operator_mode (linearize | linearize_jit | jvp_fallback | jvp_fallback_arnoldi_oom | jvp_forced; in results.json extra, not a results.csv column). Recorded at 128^3 (production rows): M4 9 linearize + 16 jvp_fallback_arnoldi_oom (the Arnoldi J_E/J_C k40/k60 rows, item 4); M5 120 of 120 linearize; M6 80 of 80 linearize; M7 6 of 6 linearize_jit; jvp_fallback (linearization OOM) 0 rows.
 4. M4b/M4c at 128^3: the first runs OOMed in the Arnoldi re-orthogonalisation Gram (linearization residuals + 61-vector basis + a 4.78 GiB copy); rerun with the jvp route on Arnoldi OOM (operator_mode jvp_fallback_arnoldi_oom). The 56 + 7 OOM entry files are kept in results/superseded/ (moved, not deleted; README.txt there).
 5. M3 at 128^3: 24 entries (lin_vs_jvp, jvp_linearity; sets C/E/A, limiters on; H1, H2, B1, B2) first OOMed because the M3 process still held arrays during linearize; m_time.py fixed (dev job 23986703), entries rerun under the same ids; originals in results/superseded/.
 6. Added check: M3 "jvp_linearity" for every set (additivity, homogeneity, oddness, repeatability of the JVP in the tangent) -- the coordinator's L003 stop on the tangent nonlinearity.
@@ -2124,10 +2124,10 @@ none
 
 Audit jobs 23993946 (m6) and 23993985 (t1), L40S, code `code/audit_20260926.py` (sha256 8ef3f64a...; the m6 job ran the first deploy 95b7dc18..., whose m6 path is identical). Outputs: `results/audit_20260926/m6_components.json`, `t1_ritz.json`. No E2 entry was modified.
 
-### A1. M6 cost per GMRES iteration at 128^3 (207-240 ms vs the 136 ms building-block estimate)
+### A1. M6 cost per GMRES iteration at 128^3 (201-241 ms vs the 135 ms building-block estimate)
 
-- Route: every M6 row at 128^3 (80 of 80) has operator_mode = `linearize`, not the jvp fallback. The jvp fallback at 128^3 is used only by M4 Arnoldi (operator_mode `jvp_fallback_arnoldi_oom`). So the correct building block is linearize-apply (M2 linapply stable-tangent, H1_128: 174.7 ms = 4.05 t_f), not jvp (124.6 ms). The route-comparison sentence "including the jvp fallback used for set C at 128^3" is true for M4 only.
-- One iteration = 1 operator application + 1 MGS kernel + 1 host copy of the Hessenberg column. No re-linearization (one linearize per group, 23-25 s, outside the clock). No recompilation (increments steady within 1 ms). Each cycle end adds update_x + 1 application (true residual) + resid.
+- Route: every M6 row at 128^3 (80 of 80) has operator_mode = `linearize`, not the jvp fallback. The jvp fallback at 128^3 is used only by M4 Arnoldi (operator_mode `jvp_fallback_arnoldi_oom`). So the correct building block is linearize-apply (M2 linapply stable-tangent, H1_128: 174.7 ms = 4.05 t_f), not jvp (124.6 ms). The route-comparison sentence "including the jvp fallback used for set C at 128^3" is true for M4 only (corrected above: it is now generated from the operator_mode column).
+- One iteration = 1 operator application + 1 MGS kernel + 1 host copy of the Hessenberg column. No re-linearization (one linearize per group, 23-25 s, outside the clock). No recompilation (increments steady within 3 ms). Each cycle end adds update_x + 1 application (true residual) + resid.
 - Components, measured (H1_128, set C, lanes on, heater, stable tangent):
 
 | component | ms |
@@ -2137,18 +2137,18 @@ Audit jobs 23993946 (m6) and 23993985 (t1), L40S, code `code/audit_20260926.py` 
 | MGS at column j (j = 0/5/15/29) | 1.25 / 4.34 / 10.79 / 19.07 (about 1.25 + 0.61 j) |
 | host copy of h | 0.3 |
 | host Givens/dispatch (remainder at j = 0) | about 2.5 |
-| cycle end: update_x + apply + resid | 4.1 + 173.8 + 0.45 = 178.3 |
+| cycle end: update_x + apply + resid | 4.1 + 173.8 + 0.45 = 178.4 |
 
 - Per iteration: 177.9 + 0.61 j ms. Re-run of the recorded solve (am4, rand, h x5): increments 177.9 -> 188.6 ms over j = 0..19, tail 178.2 ms, ms/it 191.6 (recorded 192.1).
-- The reported ms/it = total wall / its = mean increment + (cycles x 178 ms)/its. The 207-240 ms rows are the hf solves with 3-8 iterations, where the one true-residual application is spread over few iterations: its = 3 gives 177.4 + 188/3 = 240 (recorded 240.3). its = 20 gives 183.2 + 178/20 = 192 (recorded 192.1).
-- Steady-state per iteration for a full restart-30 cycle: 173.8 + 10.7 (M8 r30) = 184.5 ms = 4.27 t_f. M8's 10.7 ms is consistent with the MGS fit: 1.25 + 0.61 x 14.5 + 0.3 + (4.1 + 0.45)/30 = 10.5 ms.
+- The reported ms/it = total wall / its = mean increment + (cycles x 178 ms)/its. The 201-241 ms rows are the hf solves with 3-8 iterations, where the one true-residual application is spread over few iterations: its = 3 gives 177.4 + 178/3 = 237 (recorded 240.3). its = 20 gives 182.7 + 178/20 = 192 (recorded 192.1).
+- Steady-state per iteration for a full restart-30 cycle: 173.8 + 10.7 (M8 r30) = 184.5 ms = 4.28 t_f. M8's 10.7 ms is consistent with the MGS fit: 1.25 + 0.61 x 14.5 + 0.3 + (4.1 + 0.45)/30 = 10.6 ms.
 
 ### A2. T1 extreme J_E Ritz value (926.4 at 64^3 vs 1175 at 128^3)
 
 - dx = 2pi/N is correct (0.098175, 0.049087). lambda_ac recomputed from the saved conservatives matches the state table (154.6, 339.2).
-- The Ritz values are converged: 0 or 1 of the top 10 moved between k40 and k60. Both saved-state values reproduce (926.38, -1174.71).
+- The Ritz values are converged: 0-3 of the top 10 moved between k40 and k60. Both saved-state values reproduce (926.38, -1174.71).
 - The two extremes are real-axis values of OPPOSITE sign: T1_64 = +926.4 (growing), T1_128 = -1174.7 (T1_128 also has +779.6). Neither is the advective edge. The imaginary-axis (advective) edge follows the grid law: max|Im| = 109.3 -> 250.6 (ratio 2.29; lambda_ac ratio 2.19). max|Im|/lambda_ac = 0.68-0.74 in all 7 T1 states below.
-- The extreme real values are localized point modes: in every 64^3 state, >99.99% of the eigenvector energy sits in the top 0.1% of cells (at most 262 cells). Their peak cells are not the maximum-compression cell. They are 60-1200x larger than max|grad u| (7.1-7.7). They change sign and size from step to step:
+- The extreme real values are localized point modes: in every 64^3 state, >99.99% of the eigenvector energy sits in the top 0.1% of cells (at most 262 cells). Their peak cells are not the maximum-compression cell. They are 61-1222x larger than max|grad u| (7.1-7.7). They change sign and size from step to step:
 
 | state | N | t | max Re | min Re | max|Im| | lambda_ac | max|Im|/lambda_ac | max|grad u| |
 |---|---|---|---|---|---|---|---|---|
@@ -2160,6 +2160,6 @@ Audit jobs 23993946 (m6) and 23993985 (t1), L40S, code `code/audit_20260926.py` 
 | T1_128 (10 steps) | 128 | 0.0199 | +779.6 | -1174.7 | 250.6 | 339.2 | 0.739 | 7.37 |
 | 20 steps | 128 | 0.0397 | +713.7 | -1903.5 | 250.7 | 338.9 | 0.740 | 7.59 |
 
-- Physical time does not restore the grid law. At matched t of about 0.020, max|Ritz| is 1127 vs 1175 (ratio 1.04). At matched t of about 0.040, it is 926 vs 1904 (ratio 2.06). The ratio depends on which step is paired, not on N.
+- Physical time does not restore the grid law. At matched t of about 0.020, max|Ritz| is 1127 vs 1175 (ratio 1.04). At matched t of about 0.040, max|Ritz| is 926 vs 1904 (ratio 2.05). The ratio depends on which step is paired, not on N.
 - The two grids are different flows. The HIT IC (JAX-Fluids, random_seed 0) draws a grid-size-dependent random field: restricted IC128 vs IC64 momentum rel-l2 = 1.41 (about sqrt 2, i.e. uncorrelated). So a localized point mode has no grid-law partner.
 - Explanation of the 1.27: it is the ratio of two unrelated localized real-axis point eigenvalues, of opposite sign, in two independent flow realizations. It is not an advective or acoustic rate. max|Ritz J_E|/lambda_ac is therefore not a grid-law quantity for T1. For H/B the top value is the dissipative edge at about lambda_ac (ratio about 1) and scales about 2x. The T1 rate that does scale with the grid is max|Im| = 0.71-0.74 lambda_ac. Candidate origin (not verified here): the nonlinear-weight terms of the stable-tangent WENO5-Z Jacobian (T1 runs with limiters none).

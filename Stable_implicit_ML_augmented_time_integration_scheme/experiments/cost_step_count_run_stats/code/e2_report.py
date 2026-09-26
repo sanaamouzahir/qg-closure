@@ -104,22 +104,24 @@ def _fb_label(m, variants):
 def route_sentence_128(ents):
     """The route-comparison sentence, derived from the operator_mode column (never from prose)."""
     c = routes_by_measurement(ents, 128)
-    fb, lin = [], []
+    fb, lin, mixed = [], [], []
     for m in sorted(c):
         tot = sum(len(v) for v in c[m].values())
         f_ = [(mode, c[m][mode]) for mode in FALLBACKS if c[m].get(mode)]
         if f_:
             fb.append("%s (%s)" % (_fb_label(m, [v for _, vs in f_ for v in vs]),
                                    ", ".join("operator_mode %s: %d of %d rows" % (mode, len(vs), tot) for mode, vs in f_)))
-        elif len(c[m].get("linearize", [])) == tot:
-            lin.append("all %d %s rows" % (tot, m))
+        elif all(k.startswith("linearize") for k in c[m]):      # linearize / linearize_jit (M7) = linearize route
+            lin.append("all %d %s rows%s" % (tot, m, "" if set(c[m]) == {"linearize"} else
+                                             " (operator_mode %s)" % ", ".join(sorted(c[m]))))
         else:
-            lin.append("%s rows (%s)" % (m, ", ".join("%s %d" % (k, len(v)) for k, v in sorted(c[m].items()))))
-    s = ("the jvp fallback, which at 128^3 occurs only in %s" % "; ".join(fb)) if fb else \
-        "no jvp fallback (none recorded at 128^3)"
+            mixed.append("%s rows by operator_mode: %s" % (m, ", ".join("%s %d" % (k, len(v)) for k, v in sorted(c[m].items()))))
+    s = ("the jvp fallback, which at 128^3 occurs only in %s" % "; ".join(fb)) if fb else "no jvp fallback (none recorded at 128^3)"
     if lin:
-        s += "; %s at 128^3 used the %s" % (" and ".join(lin), "linearize route" if all(x.startswith("all") for x in lin)
-                                            else "routes listed")
+        s += "; %s at 128^3 used the linearize route" % (lin[0] if len(lin) == 1 else
+                                                          ", ".join(lin[:-1]) + " and " + lin[-1])
+    if mixed:
+        s += "; " + "; ".join(mixed)
     return s + "."
 
 
