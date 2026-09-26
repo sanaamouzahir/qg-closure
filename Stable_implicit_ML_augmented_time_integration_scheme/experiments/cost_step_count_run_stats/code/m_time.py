@@ -333,38 +333,6 @@ def _m3(S, ts, lim, entries):
         _record(e, row, ex)
         gc.collect()
 
-    # (2) f_lin(v) vs jax.jvp, v = f(u) and random unit v
-    if "lin_vs_jvp" in todo:
-        e = todo["lin_vs_jvp"]
-        try:
-            y, apply, f_lin = EC.linearize_op(R.f, u)
-            fin["linearize y"] = EC.finite(y)
-            ex = dict(base)
-            ex["f_lin_is_Partial"] = isinstance(f_lin, jax.tree_util.Partial)
-            ex["f_lin_type"] = "%s.%s" % (type(f_lin).__module__, type(f_lin).__qualname__)
-            ex["y_vs_f_rel_l2"] = rel_l2(y, fu)
-            cd = {}
-            for name, v in (("fu", fu), ("rand", EC.random_unit(u.shape, SEED_V))):
-                a = jax.block_until_ready(apply(v))
-                b = jax.block_until_ready(jfn(u, v))
-                fin["f_lin(%s)" % name], fin["jvp(%s)" % name] = EC.finite(a), EC.finite(b)
-                cw = cellwise(a, b, 1e-10)
-                cells, per_field = _cell_locations(a, b, S, top=5)
-                ex["dir_" + name] = {"rel_l2": rel_l2(a, b), **cw, "top_cells": cells, "per_field": per_field}
-                cd["rel_l2_" + name] = ex["dir_" + name]["rel_l2"]
-                cd["max_abs_over_maxref_" + name] = cw["max_abs_over_maxref"]
-                del a, b
-            ex["seed_rand"] = SEED_V
-            ex["apply_cache_size"] = _apply_cache_size()
-            ex["reference"] = "jax.jvp(f,(u,),(v,))[1], jitted (fresh route); value = f_lin(v) via linearize_op"
-            row = {"status": "ok", "count_detail": cd}
-            del y, apply, f_lin
-        except Exception as exc:
-            row, ex = _err_row(exc)
-            fin["lin_vs_jvp_failed"] = None
-        _record(e, row, ex)
-        gc.collect()
-
     # (2b) linearity of the fresh-JVP operator in the tangent (supervisor request 2026-09-25; method of
     #      diag_linearity.py, sub-agent 3, diag job 23961685): additivity, homogeneity, oddness, repeatability
     if "jvp_linearity" in todo:
@@ -402,6 +370,7 @@ def _m3(S, ts, lim, entries):
                 for k in ("additivity", "homogeneity_3", "homogeneity_1e-3", "oddness", "repeat"):
                     cd["%s_%s" % (k, tag)] = r[k]
                 del ja, jb, jab, d, jr
+            del v1, v2, w
             ex.update({"jvp_linearity": det, "seeds": list(SEED_LIN), "route": "fresh jax.jvp (jitted)",
                        "directions": "rand: a = v1, b = v2 random unit (seeds); fu: a = f(u)/||f(u)||, b = v1",
                        "definitions": {"additivity": "||J(a+b) - Ja - Jb|| / (||Ja|| + ||Jb||)",
@@ -415,6 +384,63 @@ def _m3(S, ts, lim, entries):
             row, ex = _err_row(exc)
         _record(e, row, ex)
         gc.collect()
+
+    # (2) f_lin(v) vs jax.jvp, v = f(u) and random unit v.  Runs LAST among the JVP checks (after jvp_linearity):
+    #     the jvp references are pulled to host numpy and every device output of the earlier checks is released
+    #     BEFORE the linearization is built (production OOMs at 128^3 with limiters on: 24 entries, chain run
+    #     2026-09-26); the linearization is released right after.
+    if "lin_vs_jvp" in todo:
+        e = todo["lin_vs_jvp"]
+        y = apply = f_lin = None
+        try:
+            ex = dict(base)
+            dirs = (("fu", fu), ("rand", EC.random_unit(u.shape, SEED_V)))
+            ref = {}
+            for name, v in dirs:
+                b = jax.block_until_ready(jfn(u, v))
+                fin["jvp(%s)" % name] = EC.finite(b)
+                ref[name] = np.asarray(b, dtype=np.float64)
+                del b
+            fu_host = np.asarray(fu, dtype=np.float64)
+            gc.collect()
+            EC.free_memory()
+            ex["bytes_in_use_before_linearize"] = EC.bytes_in_use()
+            ex["peak_bytes_before_linearize"] = EC.peak_bytes()
+            y, apply, f_lin = EC.linearize_op(R.f, u)
+            jax.block_until_ready(jax.tree_util.tree_leaves((y, f_lin)))
+            ex["peak_bytes_after_linearize"] = EC.peak_bytes()
+            fin["linearize y"] = EC.finite(y)
+            ex["f_lin_is_Partial"] = isinstance(f_lin, jax.tree_util.Partial)
+            ex["f_lin_type"] = "%s.%s" % (type(f_lin).__module__, type(f_lin).__qualname__)
+            ex["f_lin_residual_bytes"] = int(sum(getattr(l, "nbytes", 0) for l in jax.tree_util.tree_leaves(f_lin)))
+            ex["y_vs_f_rel_l2"] = rel_l2(np.asarray(y), fu_host)
+            cd = {}
+            for name, v in dirs:
+                a = np.asarray(jax.block_until_ready(apply(v)), dtype=np.float64)
+                b = ref[name]
+                fin["f_lin(%s)" % name] = bool(np.isfinite(a).all())
+                cw = cellwise(a, b, 1e-10)
+                cells, per_field = _cell_locations(a, b, S, top=5)
+                ex["dir_" + name] = {"rel_l2": rel_l2(a, b), **cw, "top_cells": cells, "per_field": per_field}
+                cd["rel_l2_" + name] = ex["dir_" + name]["rel_l2"]
+                cd["max_abs_over_maxref_" + name] = cw["max_abs_over_maxref"]
+                del a
+            ex["peak_bytes_after_apply"] = EC.peak_bytes()
+            ex["seed_rand"] = SEED_V
+            ex["apply_cache_size"] = _apply_cache_size()
+            ex["reference"] = ("jax.jvp(f,(u,),(v,))[1], jitted (fresh route), computed before the linearization and "
+                               "held on the host; value = f_lin(v) via linearize_op")
+            row = {"status": "ok", "count_detail": cd,
+                   "peak_mem_GB": None if ex["peak_bytes_after_apply"] is None else ex["peak_bytes_after_apply"] / EC.GB}
+            del ref, dirs
+        except Exception as exc:
+            row, ex2 = _err_row(exc)
+            ex = dict(locals().get("ex") or {}, **ex2)
+            fin["lin_vs_jvp_failed"] = None
+        y = apply = f_lin = None
+        gc.collect()
+        EC.free_memory()
+        _record(e, row, ex)
 
     # (4) every output finite
     if "finite" in todo:
@@ -507,6 +533,8 @@ def _m3add(S, lim, entries):
 def run_group(group, entries, ctx):
     gid, p = group["gid"], group["params"]
     kind = gid.split("|")[0]
+    if kind.endswith("ST") and p.get("stable_tangent"):   # M2iST / M2iiST / M3ST: same protocol, stable-tangent JVP (supervisor edit)
+        kind = kind[:-2]
     try:
         S = EC.State(p["state"], p["grid"])
     except Exception as exc:

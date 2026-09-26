@@ -20,6 +20,14 @@ Derived columns (filled here, never by the modules; definitions also in results.
     M7     : mean_ms (total Newton wall, ms) / the same t_f.
     M8     : mean_ms / t_f(C, lane limiters) of H1 at 128^3 (the M8 state vector; grid rule as M5).
     M3, M4, M9: None.
+  ratio_stable_over_stock (results.json "derived" only): mean_ms of a *_stable_tangent row / mean_ms of the stock row
+    with the same (measurement, state, grid, set, limiters, base variant, h_mult).
+jvp_rule (CSV column of e2_results) and jvp_rule_provenance (extra CSV column written here, after jvp_rule):
+    "recorded"  -- the rule the measuring process read back from the residuals it built (e2_wrapper.jvp_rule_in_effect);
+    "code without stable-tangent path (deployed before 2026-09-26)" -- entry recorded before the jvp_rule column
+                   existed: jvp_rule filled as stock_jvp (the only JVP those processes had);
+    "no JAX residual (archived-run baseline)" -- M9 rows: jvp_rule = none;
+    "pending"   -- entry not recorded yet.
   z_L (M5, M6, M7 rows): h_mult * h_RK3 * |lambda_max(J_G)|, |lambda_max(J_G)| = count_detail["abs"] of the M4
     "power_JG" row of the same state and grid, h_RK3 from states/<state>_<N>/output/state.json (None when the
     power_JG row is missing or not ok).  M4 rows keep the z_L the module wrote.
@@ -55,7 +63,26 @@ DEFINITIONS = {
     "ratio_to_f_M7": "total Newton wall (ms) / t_f(C, lane limiters, same state; grid rule as M5)",
     "ratio_to_f_M8": "mean_ms / t_f(C, lane limiters) of H1 (128^3; grid rule as M5)",
     "z_L_M5_M6_M7": "h_mult * h_RK3 * |lambda_max(J_G)| (M4 power_JG, same state and grid)",
+    "ratio_stable_over_stock": "mean_ms(*_stable_tangent row) / mean_ms(stock row, same key and base variant)",
+    "jvp_rule_provenance": "recorded | code without stable-tangent path (deployed before 2026-09-26) | "
+                           "no JAX residual (archived-run baseline) | pending",
 }
+ST = getattr(RS, "STABLE_SUFFIX", "_stable_tangent")
+PROV_REC = "recorded"
+PROV_OLD = "code without stable-tangent path (deployed before 2026-09-26)"
+PROV_M9 = "no JAX residual (archived-run baseline)"
+CSV_OUT = list(RS.CSV_COLUMNS) + ([] if "jvp_rule" in RS.CSV_COLUMNS else ["jvp_rule"]) + ["jvp_rule_provenance"]
+
+
+def _csv_line(row):
+    b = io.StringIO()
+    csv.writer(b, lineterminator="\n").writerow([RS._fmt(row.get(c)) for c in CSV_OUT])
+    return b.getvalue()
+
+
+def _base_variant(v):
+    v = str(v)
+    return v[:-len(ST)] if v.endswith(ST) else v
 
 
 def _regrid(e, n):
@@ -129,6 +156,15 @@ def assemble(grid_override=None):
         planned = list(uniq.values())
     recs = load_entries()
     rows_by_id = {k: r["row"] for k, r in recs.items() if "row" in r}
+    for eid, r in rows_by_id.items():          # jvp_rule normalisation (never written back to the entry files)
+        if r.get("measurement") == "M9":
+            r["jvp_rule"], r["jvp_rule_provenance"] = r.get("jvp_rule") or "none", PROV_M9
+        elif "jvp_rule" in r and r["jvp_rule"] is not None:
+            r["jvp_rule_provenance"] = PROV_REC
+        elif "jvp_rule" in r:
+            r["jvp_rule"], r["jvp_rule_provenance"] = "none", PROV_REC + " (no hook: CPU group)"
+        else:
+            r["jvp_rule"], r["jvp_rule_provenance"] = "stock_jvp", PROV_OLD
 
     def row_of(measurement, state, grid, ts, lim, variant, h="-"):
         eid = "|".join(str(x) for x in (measurement, state, grid, ts, lim, variant, h))
@@ -188,6 +224,12 @@ def assemble(grid_override=None):
                 hm = None
             if lam is not None and h is not None and hm is not None:
                 d.update({"z_L": hm * h * lam, "z_L_ref": lid, "z_L_h_RK3": h})
+        if str(r.get("variant")).endswith(ST) and r.get("mean_ms") is not None:
+            sid_ = "|".join(str(x) for x in (m, s, n, r["term_set"], r["limiters"], _base_variant(r["variant"]),
+                                             r["h_mult"]))
+            so = rows_by_id.get(sid_)
+            if so and so.get("mean_ms"):
+                d.update({"ratio_stable_over_stock": float(r["mean_ms"]) / float(so["mean_ms"]), "stock_ref": sid_})
         if d:
             derived[eid] = d
 
@@ -200,10 +242,11 @@ def assemble(grid_override=None):
             row = dict(rows_by_id[eid])
             row.update({k: v for k, v in derived.get(eid, {}).items() if k in ("ratio_to_f", "z_L")})
         else:
-            row = {c: None for c in RS.CSV_COLUMNS}
+            row = {c: None for c in CSV_OUT}
             for k in ("state", "grid", "term_set", "limiters", "measurement", "variant", "h_mult", "entry_id"):
                 row[k] = e[k]
             row["status"] = "pending"
+            row["jvp_rule_provenance"] = "pending"
         out_rows.append(row)
     unplanned = [eid for eid in rows_by_id if eid not in seen]
     for eid in sorted(unplanned):
@@ -211,9 +254,9 @@ def assemble(grid_override=None):
         row.update({k: v for k, v in derived.get(eid, {}).items() if k in ("ratio_to_f", "z_L")})
         out_rows.append(row)
     buf = io.StringIO()
-    buf.write(",".join(RS.CSV_COLUMNS) + "\n")
+    buf.write(",".join(CSV_OUT) + "\n")
     for row in out_rows:
-        buf.write(RS.csv_line(row))
+        buf.write(_csv_line(row))
     _write(os.path.join(RESULTS_DIR, "results.csv"), buf.getvalue())
 
     # ---- results.json ----
@@ -230,6 +273,8 @@ def assemble(grid_override=None):
                           1 for r in out_rows[:len(planned)] if r.get("status") == "pending"),
                       "unplanned_recorded": sorted(unplanned), "status_counts": status_counts,
                       "unreadable": [v for k, v in recs.items() if k.startswith("__unreadable__")],
+                      "jvp_rule_counts": _count(out_rows, "jvp_rule"),
+                      "jvp_rule_provenance_counts": _count(out_rows, "jvp_rule_provenance"),
                       "definitions": DEFINITIONS, "first_finished_utc": finished[0] if finished else None,
                       "last_finished_utc": finished[-1] if finished else None}
     RJ["entries"] = []
@@ -270,8 +315,14 @@ def assemble(grid_override=None):
                 a = _num((pj["row"].get("count_detail") or {}).get("abs"))
                 ratios["absJG_over_lambda_diff"] = a / ld if (a and ld) else None
                 ratios["absJG_over_lambda_ac"] = a / la if (a and la) else None
+            for k_, v_ in e["entries"].items():
+                v_["jvp_rule"] = v_["row"].get("jvp_rule")
+            e["jvp_rule_note"] = ("M4b (J_E) and M4c (J_C) use the stable-tangent JVP (variants *%s) from "
+                                  "2026-09-26; M4a (J_G) has no WENO (jvp_rule none)" % ST)
             for tag, key in (("JE", "arnoldi_JE_60"), ("JC", "arnoldi_JC_60")):
-                ar = e["entries"].get(key)
+                ar = e["entries"].get(key + ST) or e["entries"].get(key)
+                if ar:
+                    e["jvp_rule_%s" % tag] = ar["row"].get("jvp_rule")
                 if ar and isinstance((ar["row"].get("count_detail") or {}), dict):
                     cd = ar["row"]["count_detail"]
                     rv = cd.get("ritz_top10") or cd.get("top10") or next(
@@ -284,14 +335,26 @@ def assemble(grid_override=None):
                                                                              if la else None)
             e["measured_over_formula"] = ratios
             e["z_tables"] = {k: v["row"].get("count_detail") for k, v in e["entries"].items()
-                             if k.split("_h")[0] in ("zL", "zN", "zC")}
+                             if k.replace(ST, "").split("_h")[0] in ("zL", "zN", "zC")}
             EJ[sid] = e
     _write_json(os.path.join(RESULTS_DIR, "eigs.json"), EJ)
 
     # ---- checks.json ----
     CJ = OrderedDict()
-    CJ["M3"] = [{"entry_id": eid, "row": recs[eid]["row"], "extra": recs[eid]["extra"]}
-                for eid, r in rows_by_id.items() if r["measurement"] == "M3"]
+    CJ["M0_preflight"] = [{"entry_id": eid, "row": recs[eid]["row"], "extra": recs[eid]["extra"]}
+                          for eid, r in rows_by_id.items() if r["measurement"] == "M0"]
+    m3 = sorted((eid for eid, r in rows_by_id.items() if r["measurement"] == "M3"),
+                key=lambda x: (x.replace(ST, ""), x.endswith(ST)))      # stable row right after its stock row
+    CJ["M3"] = [{"entry_id": eid, "jvp_rule": rows_by_id[eid].get("jvp_rule"), "row": recs[eid]["row"],
+                 "extra": recs[eid]["extra"]} for eid in m3]
+    pairs = OrderedDict()
+    for eid in m3:
+        r = rows_by_id[eid]
+        k = "|".join(str(r[x]) for x in ("state", "grid", "term_set", "limiters")) + "|" + _base_variant(r["variant"])
+        pairs.setdefault(k, {})["stable_tangent" if str(r["variant"]).endswith(ST) else "stock_jvp"] = {
+            "entry_id": eid, "status": r["status"], "count_detail": r.get("count_detail"),
+            "jvp_rule": r.get("jvp_rule")}
+    CJ["M3_stock_vs_stable"] = pairs
     CJ["M5_jax_scipy_validation"] = [{"entry_id": eid, "row": recs[eid]["row"], "extra": recs[eid]["extra"]}
                                      for eid, r in rows_by_id.items() if "validate" in str(r.get("variant"))]
     CJ["M1_f_ref_continuity"] = [{"entry_id": eid,
@@ -318,7 +381,7 @@ def assemble(grid_override=None):
         except Exception:
             pass
     keys = ("jax", "jaxlib", "jaxfluids", "jaxfluids_commit", "python_short", "device_kind", "nvidia_smi",
-            "x64_enabled", "numpy", "jax_cuda_plugin")
+            "x64_enabled", "numpy", "jax_cuda_plugin", "jvp_rule_in_effect", "stable_tangent_flag")
     union = {}
     for k in keys:
         vals = sorted({json.dumps(v.get(k), sort_keys=True) for v in envs.values()})
@@ -336,6 +399,14 @@ def assemble(grid_override=None):
     _write_json(os.path.join(RESULTS_DIR, "env.json"), EV)
     return {"n_planned": len(planned), "n_recorded": len(rows_by_id), "status_counts": status_counts,
             "unplanned": len(unplanned)}
+
+
+def _count(rows, key):
+    c = {}
+    for r in rows:
+        v = str(r.get(key))
+        c[v] = c.get(v, 0) + 1
+    return c
 
 
 def _write(p, text):

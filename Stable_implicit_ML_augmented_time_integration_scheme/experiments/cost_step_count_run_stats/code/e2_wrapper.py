@@ -112,11 +112,34 @@ class E2Residual(Residual):
         return out
 
 
+# jvp rules of every residual built in this process (read back from the instances; e2_results records it)
+RULES_BUILT = []
+
+
+def jvp_rule_in_effect() -> str:
+    """'stock_jvp' | 'stable_tangent' | 'mixed:...' over the convective residuals built in this process;
+    'none' when no convective residual was built (sets G/V: no WENO, the rule does not apply)."""
+    conv = sorted(set(r for r, c in RULES_BUILT if c))
+    if not conv:
+        return "none"
+    return conv[0] if len(conv) == 1 else "mixed:" + ",".join(conv)
+
+
 def build_residual(case: dict, lane_num: dict, term_set: str, limiters: str, heater: bool,
-                   t: float, dt: float) -> E2Residual:
-    """One residual for (term set, limiter setting, heater), evaluated at the state's (t, dt)."""
+                   t: float, dt: float, stable_tangent: bool = False) -> E2Residual:
+    """One residual for (term set, limiter setting, heater), evaluated at the state's (t, dt).
+    stable_tangent=True installs the cancellation-free WENO5-Z tangent (e2_weno_tangent.py; primal unchanged)."""
     if heater:
         assert term_set == "C", "decision 5: the heater belongs to set C only"
     R = E2Residual(case, numerical_setup_for(lane_num, term_set, limiters), heater=heater)
     R.set_point(t, dt)
+    conv = bool(TERM_SETS[term_set][0])
+    R.jvp_rule = "stock_jvp"
+    if stable_tangent:
+        from e2_weno_tangent import install
+        R.jvp_rule = install(R)
+    elif conv:
+        from e2_weno_tangent import is_installed
+        assert not is_installed(R.ss.convective_flux_solver.reconstruction_stencil)
+    RULES_BUILT.append((R.jvp_rule, conv))
     return R

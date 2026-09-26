@@ -24,7 +24,13 @@ from e2_paths import ENTRIES_DIR, RESULTS_CSV, PROGRESS_LOG, RESULTS_DIR, LOGS_D
 
 CSV_COLUMNS = ["state", "grid", "term_set", "limiters", "measurement", "variant", "h_mult", "z_L",
                "mean_ms", "std_ms", "min_ms", "compile_s", "peak_mem_GB", "ratio_to_f", "count",
-               "count_detail", "status", "entry_id", "job_id", "finished_utc"]
+               "count_detail", "status", "entry_id", "job_id", "finished_utc", "jvp_rule"]
+# jvp_rule (stock_jvp | stable_tangent | none): read at record time from the residuals actually built in the
+# process (JVP_RULE_HOOK = e2_wrapper.jvp_rule_in_effect, installed by e2_worker for GPU groups); never
+# inferred from the plan.  Entries recorded before this column existed were measured by code that had no
+# stable-tangent path (deploy before 2026-09-26); e2_assemble labels them stock_jvp with that provenance.
+JVP_RULE_HOOK = None
+STABLE_SUFFIX = "_stable_tangent"
 STATUSES = ("ok", "OOM", "not_converged", "nonfinite", "wall_limit")
 
 
@@ -96,7 +102,14 @@ def record_entry(entry: dict, row: dict, extra: dict = None, overwrite: bool = F
     full = {c: None for c in CSV_COLUMNS}
     for k in ("state", "grid", "term_set", "limiters", "measurement", "variant", "h_mult"):
         full[k] = entry[k]
+    full["variant"] = entry.get("variant_full", entry["variant"])   # e2_worker strips the suffix for modules
     full.update({k: v for k, v in row.items() if k in CSV_COLUMNS})
+    if JVP_RULE_HOOK is not None:
+        full["jvp_rule"] = JVP_RULE_HOOK()
+        want = "stable_tangent" if str(full["variant"]).endswith(STABLE_SUFFIX) else "stock_jvp"
+        # M0 compares both rules in one process by design (jvp_rule = mixed there)
+        if entry["measurement"] != "M0" and full["jvp_rule"] not in (want, "none") and full["status"] == "ok":
+            full["status"] = "error:jvp_rule_mismatch:%s" % full["jvp_rule"]
     full["entry_id"] = eid
     full["job_id"] = os.environ.get("SLURM_JOB_ID")
     full["finished_utc"] = _now()

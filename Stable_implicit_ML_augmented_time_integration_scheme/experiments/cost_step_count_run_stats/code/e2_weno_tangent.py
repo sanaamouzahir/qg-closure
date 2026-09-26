@@ -1,4 +1,6 @@
-"""REMEDY CANDIDATE (diagnosis only, not used by any production module): a cancellation-free tangent for
+"""STABLE-TANGENT VARIANT (coordinator decision 2026-09-25; production, behind the explicit flag
+build_residual(..., stable_tangent=True); default OFF).  Root cause and evidence: diag/tangent/FINDING.md.
+A cancellation-free tangent for
 JAX-Fluids' WENO5-Z reconstruction, attached with jax.custom_jvp to ONE reconstruction-stencil instance.
 JAX-Fluids is not modified: the patch replaces the bound method on the instance held by our residual object.
 
@@ -71,5 +73,22 @@ def patch_weno5z_tangent(rs):
             cache[k] = build(axis, j)
         return cache[k](buffer)
 
+    new._e2_stable_tangent = True
     rs.reconstruct_xi = new
     return orig
+
+
+def is_installed(rs) -> bool:
+    return bool(getattr(rs.reconstruct_xi, "_e2_stable_tangent", False))
+
+
+def install(R) -> str:
+    """Install the stable tangent on residual R's convective reconstruction stencil.  Returns the rule now in
+    effect, read back from the instance (never inferred from the request): 'stable_tangent' or raises."""
+    ap = R.im.numerical_setup.active_physics
+    assert ap.is_convective_flux, "stable_tangent requested for a set without convective flux"
+    rs = R.ss.convective_flux_solver.reconstruction_stencil
+    if not is_installed(rs):
+        patch_weno5z_tangent(rs)
+    assert is_installed(rs)
+    return "stable_tangent"

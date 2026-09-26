@@ -104,6 +104,9 @@ def formula_rates(S):
     return (None if ld is None else float(ld)), (None if la is None else float(la))
 
 
+ROUTE = None   # supervisor edit 2026-09-26: "jvp" forces the fresh-JVP route (route-comparison groups M4bJ/M4cJ/M6J)
+
+
 def build_J(S, term_set, limiters):
     """(R, y = f(u), J, info) on the lane residual: e2_common.linearize_op plus one probe application (random
     unit vector; compiles the apply, so an OOM in the linearization OR in its first application is caught);
@@ -115,6 +118,8 @@ def build_J(S, term_set, limiters):
     t0 = time.perf_counter()
     oom = None
     try:
+        if ROUTE == "jvp":
+            raise RuntimeError("E2_FORCED_JVP_ROUTE")
         out = E.linearize_op(R.f, S.u)
         y, apply = jax.block_until_ready(out[0]), out[1]
         info["linearize_s"] = time.perf_counter() - t0
@@ -124,14 +129,14 @@ def build_J(S, term_set, limiters):
         info["operator_mode"] = "linearize"
     except Exception as e:
         st = E.classify(e)
-        if st != "OOM":
+        if st != "OOM" and "E2_FORCED_JVP_ROUTE" not in str(e):
             raise
         oom = E.short_error(e)
     if oom is not None:                       # outside the except block: the traceback (and its buffers) is gone
         out = y = apply = w = None
         gc.collect()
         info["linearize_error"] = oom
-        info["operator_mode"] = "jvp_fallback"
+        info["operator_mode"] = "jvp_forced" if ROUTE == "jvp" else "jvp_fallback"
         y = jax.block_until_ready(jax.jit(R.f)(S.u))
         apply = E.jvp_op(R.f, S.u)
         info["linearize_s"] = None
@@ -576,6 +581,11 @@ def run_group(group, entries, ctx):
     gid = group["gid"]
     kind = gid.split("|")[0]
     p = group["params"]
+    global ROUTE
+    ROUTE = p.get("route")
+    if kind in ("M4bJ", "M4cJ", "M6J"):       # route comparison: same protocol, forced jvp route
+        assert ROUTE == "jvp"
+        kind = kind[:-1]
     print("== m_linalg %s: %d entries  (%s)" % (gid, len(entries), [x["entry_id"] for x in entries]), flush=True)
     S = E.State(p["state"], p["grid"])
     lim = p.get("limiters", S.lane_limiters)

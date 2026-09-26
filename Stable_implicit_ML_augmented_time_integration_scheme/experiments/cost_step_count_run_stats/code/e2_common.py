@@ -32,6 +32,7 @@ from e2_paths import ROOT, STATES, state_files  # noqa: E402
 
 GB = 1e9
 NTIMED = 10
+STABLE_TANGENT = False   # process flag: set True by e2_worker for groups with params["stable_tangent"]
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -254,13 +255,18 @@ class State:
             return ["none"]
         return ["on", "off"] if term_set in ("C", "E", "A") else ["on"]
 
-    def residual(self, term_set: str, limiters: str = None, heater: bool = None):
-        """E2Residual at this state's (t, h_RK3).  heater defaults to (H state and set C)."""
-        from e2_wrapper import build_residual
+    def residual(self, term_set: str, limiters: str = None, heater: bool = None, stable_tangent: bool = None):
+        """E2Residual at this state's (t, h_RK3).  heater defaults to (H state and set C).  stable_tangent
+        defaults to the process flag STABLE_TANGENT (set by e2_worker from the group's params), applied to
+        sets with a convective flux only."""
+        from e2_wrapper import build_residual, TERM_SETS
         limiters = self.lane_limiters if limiters is None else limiters
         if heater is None:
             heater = self.has_heater and term_set == "C"
-        return build_residual(self.case, self.num, term_set, limiters, heater, self.t, self.h_rk3)
+        if stable_tangent is None:
+            stable_tangent = STABLE_TANGENT and TERM_SETS[term_set][0]
+        return build_residual(self.case, self.num, term_set, limiters, heater, self.t, self.h_rk3,
+                              stable_tangent=stable_tangent)
 
     def check_f_ref(self, R, fu) -> float:
         """rel-l2 of f(u) (set C, lane limiters, lane heater) against the builder's saved f: continuity guard."""

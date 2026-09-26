@@ -66,6 +66,17 @@ def state_ready(g):
     return m.get("verified") is True
 
 
+def stable_ready(g):
+    """Groups with params stable_tangent=True run only after both M0 pre-flight entries recorded pass=True."""
+    if not g["params"].get("stable_tangent"):
+        return True
+    for s in ("H1", "B1"):
+        r = RS.load_entry("M0|%s|64|A,E,C|on|unit_test_stable_tangent|-" % s)
+        if not r or r["row"].get("status") != "ok" or not (r["row"].get("count_detail") or {}).get("pass"):
+            return False
+    return True
+
+
 def pending_entries(g, ids):
     return [e for e in g["entries"] if not RS.is_recorded_fast(e["entry_id"], ids)]
 
@@ -173,7 +184,7 @@ def main():
     ids = RS.recorded_ids()
     if a.remaining:
         # groups whose state is not verified yet do not count (else an empty job would resubmit forever)
-        n = sum(1 for g in todo_groups(a.device, ids, a.only) if state_ready(g))
+        n = sum(1 for g in todo_groups(a.device, ids, a.only) if state_ready(g) and stable_ready(g))
         print(n)
         return 0
     if os.path.exists(os.path.join(RESULTS_DIR, "STOP")):
@@ -193,7 +204,7 @@ def main():
             if exhausted(g):
                 record_failures(g, ids)
                 continue
-            if not state_ready(g):
+            if not state_ready(g) or not stable_ready(g):
                 continue
             if claim(g, a.chain):
                 cand = g

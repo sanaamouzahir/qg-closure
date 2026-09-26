@@ -9,11 +9,12 @@ set -e
 L="$(cd "$(dirname "$0")" && pwd)"
 S="$(cd "$L/../spec" && pwd)"
 R='~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/cost_step_count_run_stats'
+CODE_SUB=${E2_CODE_SUBDIR:-code}   # E2_CODE_SUBDIR=code_staging deploys a staging copy (tests off the live chain)
 cd "$L"
 if [ $# -gt 0 ]; then FILES=("$@"); SPECS=(); else FILES=(*.py *.slurm *.sh); SPECS=("$S"/*.md); fi
 P="$L/.deploy_payload.sh"
 {
-  echo "set -e; mkdir -p $R/code $R/spec $R/logs/slurm/workers $R/results $R/states $R/report && cd $R/code"
+  echo "set -e; mkdir -p $R/code $R/spec $R/logs/slurm/workers $R/results $R/states $R/report && cd $R/$CODE_SUB"
   for f in "${FILES[@]}"; do
     if grep -q $'\r' "$f"; then echo "CR bytes in $f" >&2; exit 3; fi
     [ -n "$(tail -c1 "$f")" ] && { echo "no trailing LF in $f" >&2; exit 3; }

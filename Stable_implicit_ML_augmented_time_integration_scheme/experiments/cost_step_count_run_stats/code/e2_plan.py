@@ -64,6 +64,12 @@ def build_plan():
                   "entries": entries})
 
     N = TIMING_GRID
+    ST = "_stable_tangent"
+    # M0 -- pre-flight unit test of the stable-tangent WENO5-Z JVP (coordinator decision 2026-09-26); gates
+    # every group with params stable_tangent=True (e2_driver.stable_ready)
+    for s in ("H1", "B1"):
+        group("M0|%s|64" % s, "M0", [entry("M0", s, 64, "A,E,C", lane_lim(s), "unit_test" + ST)],
+              state=s, grid=64)
     # M1 -- time of f, every term set, every state, 128^3
     for s in STATE_ORDER:
         for ts in TERM_SET_ORDER:
@@ -81,6 +87,17 @@ def build_plan():
                 group("M2ii|%s|%d|%s|%s" % (s, N, ts, lim), "M2",
                       [entry("M2", s, N, ts, lim, v) for v in ("linearize", "linapply_fu", "linapply_rand")],
                       state=s, grid=N, term_set=ts, limiters=lim, way="ii")
+    # M2 stable -- same protocol, sets with a convective flux, stable-tangent JVP (the default from 2026-09-26;
+    # the stock rows above are the comparison variant stock_jvp)
+    for s in STATE_ORDER:
+        for ts in ("C", "E", "A"):
+            for lim in limiter_settings(s, ts):
+                group("M2iST|%s|%d|%s|%s" % (s, N, ts, lim), "M2",
+                      [entry("M2", s, N, ts, lim, v + ST) for v in ("jvp_fu", "jvp_rand")],
+                      state=s, grid=N, term_set=ts, limiters=lim, way="i", stable_tangent=True)
+                group("M2iiST|%s|%d|%s|%s" % (s, N, ts, lim), "M2",
+                      [entry("M2", s, N, ts, lim, v + ST) for v in ("linearize", "linapply_fu", "linapply_rand")],
+                      state=s, grid=N, term_set=ts, limiters=lim, way="ii", stable_tangent=True)
     # M3 -- correctness (double): FD vs JVP, f_lin vs jvp, finiteness per set; additivity per limiter setting
     for s in STATE_ORDER:
         for ts in TERM_SET_ORDER:
@@ -92,6 +109,14 @@ def build_plan():
             group("M3add|%s|%d|%s" % (s, N, lim), "M3",
                   [entry("M3", s, N, "C=E+G", lim, "additivity"), entry("M3", s, N, "E=A+V", lim, "additivity")],
                   state=s, grid=N, limiters=lim)
+    # M3 stable -- the checks of the stable-tangent JVP for the convective sets
+    for s in STATE_ORDER:
+        for ts in ("C", "E", "A"):
+            for lim in limiter_settings(s, ts):
+                group("M3ST|%s|%d|%s|%s" % (s, N, ts, lim), "M3",
+                      [entry("M3", s, N, ts, lim, v + ST)
+                       for v in ("fd_vs_jvp", "lin_vs_jvp", "jvp_linearity", "finite")],
+                      state=s, grid=N, term_set=ts, limiters=lim, stable_tangent=True)
     # M4 -- eigenvalues, every state, 64^3 and 128^3, lane limiter setting, via the M2 linearizations
     for s in STATE_ORDER:
         for n in GRIDS:
@@ -101,13 +126,13 @@ def build_plan():
                   + [entry("M4", s, n, "G", lim, "zL", m) for m in H_MULTS],
                   state=s, grid=n, term_set="G", limiters=lim)
             group("M4b|%s|%d" % (s, n), "M4",
-                  [entry("M4", s, n, "E", lim, "arnoldi_JE_%d" % k) for k in (40, 60)]
-                  + [entry("M4", s, n, "E", lim, "zN", m) for m in H_MULTS],
-                  state=s, grid=n, term_set="E", limiters=lim)
+                  [entry("M4", s, n, "E", lim, "arnoldi_JE_%d%s" % (k, ST)) for k in (40, 60)]
+                  + [entry("M4", s, n, "E", lim, "zN" + ST, m) for m in H_MULTS],
+                  state=s, grid=n, term_set="E", limiters=lim, stable_tangent=True)
             group("M4c|%s|%d" % (s, n), "M4",
-                  [entry("M4", s, n, "C", lim, "arnoldi_JC_%d" % k) for k in (40, 60)]
-                  + [entry("M4", s, n, "C", lim, "zC", m) for m in H_MULTS],
-                  state=s, grid=n, term_set="C", limiters=lim)
+                  [entry("M4", s, n, "C", lim, "arnoldi_JC_%d%s" % (k, ST)) for k in (40, 60)]
+                  + [entry("M4", s, n, "C", lim, "zC" + ST, m) for m in H_MULTS],
+                  state=s, grid=n, term_set="C", limiters=lim, stable_tangent=True)
     # M5 -- GMRES on conduction operators (J_G), restart 30, rel tol 1e-12, 3000 its / 30 min per solve
     group("M5val|H1|64", "M5", [entry("M5", "H1", 64, "G", lane_lim("H1"), "a_hf_validate_jax_scipy", 1)],
           state="H1", grid=64, term_set="G", limiters=lane_lim("H1"))
@@ -126,8 +151,26 @@ def build_plan():
                 for b in RHS:
                     v = "%s_%s" % (op, b)
                     group("M6|%s|%d|%s" % (s, n, v), "M6",
-                          [entry("M6", s, n, "C", lane_lim(s), v, m) for m in H_MULTS],
-                          state=s, grid=n, term_set="C", limiters=lane_lim(s), op=op, rhs=b)
+                          [entry("M6", s, n, "C", lane_lim(s), v + ST, m) for m in H_MULTS],
+                          state=s, grid=n, term_set="C", limiters=lane_lim(s), op=op, rhs=b,
+                          stable_tangent=True)
+    # route comparison (coordinator ruling 2026-09-26): on H1_64 and B1_64 repeat M4b, M4c and M6 (h x 1, 5, 20;
+    # both operators, both RHS) with the jvp route forced; the linearize-route counterparts are the production
+    # rows of the same state/grid (operator_mode recorded in every row)
+    for s in ("H1", "B1"):
+        lim = lane_lim(s)
+        group("M4bJ|%s|64" % s, "M4", [entry("M4", s, 64, "E", lim, "arnoldi_JE_%d_jvproute%s" % (k, ST))
+                                       for k in (40, 60)],
+              state=s, grid=64, term_set="E", limiters=lim, stable_tangent=True, route="jvp")
+        group("M4cJ|%s|64" % s, "M4", [entry("M4", s, 64, "C", lim, "arnoldi_JC_%d_jvproute%s" % (k, ST))
+                                       for k in (40, 60)],
+              state=s, grid=64, term_set="C", limiters=lim, stable_tangent=True, route="jvp")
+        for op in M6_OPS:
+            for b in RHS:
+                v = "%s_%s" % (op, b)
+                group("M6J|%s|64|%s" % (s, v), "M6",
+                      [entry("M6", s, 64, "C", lim, v + "_jvproute" + ST, m) for m in (1, 5, 20)],
+                      state=s, grid=64, term_set="C", limiters=lim, op=op, rhs=b, stable_tangent=True, route="jvp")
     # M7 -- Newton for y - h/4 G(y) = r, r = u + h/4 G(u); H1 and B1 at 128^3
     for s in M7_STATES:
         for m in M7_H_MULTS:

@@ -25,7 +25,7 @@ from e2_paths import RESULTS_DIR
 from e2_plan import build_plan
 import e2_results as RS
 
-MODULES = {"M1": "m_time", "M2": "m_time", "M3": "m_time", "M4": "m_linalg", "M5": "m_linalg",
+MODULES = {"M0": "m_stable", "M1": "m_time", "M2": "m_time", "M3": "m_time", "M4": "m_linalg", "M5": "m_linalg",
            "M6": "m_linalg", "M7": "m_linalg", "M8": "m_linalg", "M9": "m_baseline"}
 
 
@@ -64,19 +64,46 @@ def main():
     mod = __import__(MODULES[g["measurement"]])
     if g["device"] == "gpu":
         import e2_common
-        kind = e2_common.assert_l40s()
+        if os.environ.get("E2_ALLOW_CPU_TEST") == "1" and os.path.basename(RESULTS_DIR) != "results":
+            kind = "CPU-TEST (E2_ALLOW_CPU_TEST, never in results/)"   # staging tests of code paths only
+        else:
+            kind = e2_common.assert_l40s()
         env_dir = os.path.join(RESULTS_DIR, "env_records")
         os.makedirs(env_dir, exist_ok=True)
         with open(os.path.join(env_dir, RS.safe_name(g["gid"]) + ".json"), "w") as fh:
             json.dump(e2_common.env_info(), fh, indent=1)
         print("== device", kind, flush=True)
-    ctx = {"group": g, "pilot": a.grid_override is not None, "job_id": os.environ.get("SLURM_JOB_ID")}
+    stable = bool(g["params"].get("stable_tangent", False))
+    if g["device"] == "gpu":
+        import e2_wrapper
+        e2_common.STABLE_TANGENT = stable
+        RS.JVP_RULE_HOOK = e2_wrapper.jvp_rule_in_effect
+    for e in todo:   # modules dispatch on the base variant; the recorded variant keeps the suffix
+        if e["measurement"] != "M0" and e["variant"].endswith(RS.STABLE_SUFFIX):
+            assert stable, "stable_tangent variant in a group without the flag: %s" % e["entry_id"]
+            e["variant_full"] = e["variant"]
+            e["variant"] = e["variant"][:-len(RS.STABLE_SUFFIX)]
+            if e["variant"].endswith("_jvproute"):   # route-comparison groups (params route="jvp")
+                assert g["params"].get("route") == "jvp", e["entry_id"]
+                e["variant"] = e["variant"][:-len("_jvproute")]
+    ctx = {"group": g, "pilot": a.grid_override is not None, "job_id": os.environ.get("SLURM_JOB_ID"),
+           "stable_tangent": stable}
     t0 = time.time()
     try:
         mod.run_group(g, todo, ctx)
     except Exception:
         print("== worker group %s raised:\n%s" % (g["gid"], traceback.format_exc()), flush=True)
         return 1
+    if g["device"] == "gpu":   # env record: the jvp rule actually in effect in this process (never inferred)
+        p_env = os.path.join(RESULTS_DIR, "env_records", RS.safe_name(g["gid"]) + ".json")
+        try:
+            rec = json.load(open(p_env))
+            rec["jvp_rule_in_effect"] = RS.JVP_RULE_HOOK()
+            rec["stable_tangent_flag"] = stable
+            with open(p_env, "w") as fh:
+                json.dump(rec, fh, indent=1)
+        except Exception as ex:
+            print("== env record update failed:", ex, flush=True)
     ids = RS.recorded_ids()
     left = [e["entry_id"] for e in g["entries"] if not RS.is_recorded_fast(e["entry_id"], ids)]
     print("== worker group %s done in %.1f s; unrecorded: %s" % (g["gid"], time.time() - t0, left), flush=True)

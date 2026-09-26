@@ -22,6 +22,14 @@ if A.results:
 import e2_assemble  # noqa: E402  (reads E2_RESULTS_DIR at import)
 from e2_paths import (RESULTS_DIR, REPORT_DIR, STATES, STATE_ORDER, CASE_Q10, CASE_C3, RUNS)  # noqa: E402
 from e2_plan import H_MULTS, M5_OPS, M6_OPS, RHS, M8_RESTARTS  # noqa: E402
+from e2_paths import E2  # noqa: E402
+
+ST = "_stable_tangent"
+FINDING_MD = os.path.join(E2, "diag", "tangent", "FINDING.md")
+
+
+def is_st(r):
+    return str(r.get("variant")).endswith(ST)
 
 
 def g(x, fmt="%.4g"):
@@ -98,10 +106,25 @@ def main():
     for e in by_m["M1"] + by_m["M2"]:
         r = e["row"]
         rows.append([r["state"], r["grid"], r["measurement"], r["term_set"], r["limiters"], r["variant"],
-                     g(r.get("mean_ms")), g(r.get("std_ms")), g(r.get("min_ms")), g(r.get("compile_s")),
-                     g(r.get("peak_mem_GB")), g(r.get("ratio_to_f")), r["status"]])
-    L.append(table(["state", "N", "M", "set", "lim", "variant", "mean ms", "std ms", "min ms", "compile s",
-                    "peak GB", "t/t_f", "status"], rows))
+                     r.get("jvp_rule") or "-", g(r.get("mean_ms")), g(r.get("std_ms")), g(r.get("min_ms")),
+                     g(r.get("compile_s")), g(r.get("peak_mem_GB")), g(r.get("ratio_to_f")), r["status"]])
+    L.append(table(["state", "N", "M", "set", "lim", "variant", "jvp_rule", "mean ms", "std ms", "min ms",
+                    "compile s", "peak GB", "t/t_f", "status"], rows))
+    L.append("\n### (i-b) M2, sets A/E/C: stock_jvp vs stable_tangent side by side\n")
+    rows = []
+    idx = {e["entry_id"]: e for e in by_m["M2"]}
+    for e in by_m["M2"]:
+        r = e["row"]
+        if is_st(r) or r["term_set"] not in ("A", "E", "C"):
+            continue
+        so = idx.get(e["entry_id"].replace("|" + r["variant"] + "|", "|" + r["variant"] + ST + "|"))
+        rs = (so or {}).get("row") or {}
+        ratio = ((so or {}).get("derived") or {}).get("ratio_stable_over_stock")
+        rows.append([r["state"], r["grid"], r["term_set"], r["limiters"], r["variant"], g(r.get("mean_ms")),
+                     g(r.get("ratio_to_f")), g(r.get("peak_mem_GB")), r["status"], g(rs.get("mean_ms")),
+                     g(rs.get("ratio_to_f")), g(rs.get("peak_mem_GB")), rs.get("status", "pending"), g(ratio)])
+    L.append(table(["state", "N", "set", "lim", "variant", "stock ms", "stock t/t_f", "stock peak GB", "stock status",
+                    "stable ms", "stable t/t_f", "stable peak GB", "stable status", "stable/stock"], rows))
     L.append("\nH states: f on set C includes the heater (reference t_f); f_noheater = same without it. "
              "linearize: one timed call after one warm-up (std = -).\n")
 
@@ -114,7 +137,7 @@ def main():
         pc = cd_of(pj)
         ar = {}
         for k in ("arnoldi_JE_40", "arnoldi_JE_60", "arnoldi_JC_40", "arnoldi_JC_60"):
-            rr = (en.get(k) or {}).get("row") or {}
+            rr = (en.get(k + ST) or en.get(k) or {}).get("row") or {}
             top = cd_of(rr).get("top10")
             ar[k] = max(((x[0] ** 2 + x[1] ** 2) ** 0.5 for x in top), default=None) if top else None
             if k.endswith("60"):
@@ -126,15 +149,19 @@ def main():
                      g(ar["arnoldi_JE_40"]), g(ar["arnoldi_JE_60"]), g(ar.get("arnoldi_JE_60_moved")),
                      g(r.get("max_abs_ritz_JE_over_lambda_ac")),
                      g(ar["arnoldi_JC_40"]), g(ar["arnoldi_JC_60"]), g(ar.get("arnoldi_JC_60_moved")),
-                     g(r.get("max_abs_ritz_JC_over_lambda_ac"))])
+                     g(r.get("max_abs_ritz_JC_over_lambda_ac")),
+                     "%s / %s" % (e.get("jvp_rule_JE", "-"), e.get("jvp_rule_JC", "-"))])
     L.append(table(["state", "abs lambda(J_G)", "Re", "Im", "power its", "status", "abs/lambda_diff",
                     "max abs Ritz J_E k40", "k60", "#moved of 10", "/lambda_ac",
-                    "max abs Ritz J_C k40", "k60", "#moved of 10", "/lambda_ac"], rows))
+                    "max abs Ritz J_C k40", "k60", "#moved of 10", "/lambda_ac", "jvp_rule J_E / J_C"], rows))
+    L.append("\nJ_E (M4b) and J_C (M4c): stable_tangent JVP (variants *%s); J_G (M4a): no WENO, jvp_rule none.\n"
+             % ST)
     rows = []
     for sid, e in EJ.items():
         zt = e["z_tables"]
         for kind, key in (("zL", "z_abs"), ("zN", "z_abs_max"), ("zC", "z_abs_max")):
-            vals = [g((zt.get("%s_h%d" % (kind, m)) or {}).get(key)) for m in H_MULTS]
+            vals = [g((zt.get("%s_h%d" % (kind, m)) or zt.get("%s%s_h%d" % (kind, ST, m)) or {}).get(key))
+                    for m in H_MULTS]
             if any(v != "-" for v in vals):
                 rows.append([sid, kind] + vals)
     L.append("\n|z| = h |lambda| for h = h_RK3 x {%s} (zL: J_G power; zN: max over the 10 largest J_E Ritz values; "
@@ -144,19 +171,20 @@ def main():
     # ---------------- (iii) M5, M6
     for M, title in (("M5", "(iii-a) Krylov counts on conduction operators (M5): (a) I - h/4 J_G, (b) 25/12 I - h J_G, "
                             "(c) T4(-h J_G)"),
-                     ("M6", "(iii-b) Krylov counts on full-Jacobian operators (M6): AM4 I - 3/8 h f', "
-                            "BDF4 I - 12/25 h f'")):
+                     ("M6", "(iii-b) Krylov counts on full-Jacobian operators (M6, stable_tangent JVP): "
+                            "AM4 I - 3/8 h f', BDF4 I - 12/25 h f'")):
         L.append("\n## %s\n" % title)
         rows = []
         for e in by_m[M]:
             r = e["row"]
             c = cd_of(r)
-            rows.append([r["state"], r["grid"], r["variant"], r["h_mult"], g(r.get("z_L")), g(c.get("its_1e-6")),
+            rows.append([r["state"], r["grid"], r["variant"], r.get("jvp_rule") or "-", r["h_mult"], g(r.get("z_L")),
+                         g(c.get("its_1e-6")),
                          g(c.get("its_1e-8")), g(c.get("its_1e-10")), g(c.get("its_1e-12")), g(r.get("count")),
                          g(c.get("n_jvp_or_JG_applications")), g(r.get("mean_ms")), g(c.get("total_wall_s")),
                          g(c.get("true_final_residual")), g(r.get("peak_mem_GB")), g(r.get("ratio_to_f")),
                          r["status"]])
-        L.append(table(["state", "N", "operator_rhs", "h/h_RK3", "z_L", "its 1e-6", "1e-8", "1e-10", "1e-12", "count",
+        L.append(table(["state", "N", "operator_rhs", "jvp_rule", "h/h_RK3", "z_L", "its 1e-6", "1e-8", "1e-10", "1e-12", "count",
                         "#J applications", "ms/it", "total s", "true final res", "peak GB", "(ms/it)/t_f", "status"],
                        rows))
 
@@ -229,9 +257,27 @@ def main():
                             "repeat_rand", "additivity_fu", "homogeneity_3_fu",
                             "rel_l2_heater_minus_S", "G_on_vs_off_rel_l2", "V_on_vs_off_rel_l2", "all_finite",
                             "n_outputs_checked") if k in c]
-        rows.append([r["state"], r["grid"], r["term_set"], r["limiters"], r["variant"],
+        rows.append([r["state"], r["grid"], r["term_set"], r["limiters"], r["variant"], r.get("jvp_rule") or "-",
                      "; ".join("%s %s" % (k, g(c[k])) for k in keys), r["status"]])
-    L.append(table(["state", "N", "set", "lim", "check", "numbers", "status"], rows))
+    L.append(table(["state", "N", "set", "lim", "check", "jvp_rule", "numbers", "status"], rows))
+    L.append("\n### (vii-b) M3, sets A/E/C: stock_jvp vs stable_tangent side by side\n")
+    heads = {"fd_vs_jvp": ("rel_l2", "max_abs_over_field_max"), "lin_vs_jvp": ("rel_l2_fu", "rel_l2_rand"),
+             "jvp_linearity": ("additivity_rand", "homogeneity_3_rand", "homogeneity_1e-3_rand", "additivity_fu",
+                               "oddness_rand", "repeat_rand"),
+             "finite": ("all_finite",)}
+    rows = []
+    for k, pr in CJ.get("M3_stock_vs_stable", {}).items():
+        st_, n_, ts_, lim_, var_ = k.split("|")
+        if ts_ not in ("A", "E", "C") or var_ not in heads:
+            continue
+        a_ = cd_of(pr.get("stock_jvp") or {})
+        b_ = cd_of(pr.get("stable_tangent") or {})
+        for kk in heads[var_]:
+            rows.append([st_, n_, ts_, lim_, var_, kk, g(a_.get(kk)), g(b_.get(kk)),
+                         (pr.get("stock_jvp") or {}).get("status", "pending"),
+                         (pr.get("stable_tangent") or {}).get("status", "pending")])
+    L.append(table(["state", "N", "set", "lim", "check", "number", "stock_jvp", "stable_tangent", "stock status",
+                    "stable status"], rows) if rows else "no A/E/C M3 rows recorded")
     L.append("\nfd_vs_jvp: central FD with eps = 1e-6 ||u||_inf/||v||_inf, v = f(u); reference jax.jvp; "
              "max_abs_over_maxref normalised by the max over all 5 fields, max_abs_over_field_max per field "
              "(top-20 cells with (i,j,k) and radius in checks.json). Additivity: heater excluded from f(C) "
@@ -251,6 +297,35 @@ def main():
         L.append("\nGMRES (own, MGS) vs jax.scipy.sparse.linalg.gmres:\n")
         L.append(table(["entry", "rel l2 diff of solutions", "jax.scipy true residual", "status"], rows))
 
+    # ---------------- Finding: WENO5-Z tangent cancellation
+    L.append("\n## Finding: WENO5-Z tangent cancellation\n")
+    try:
+        with open(FINDING_MD) as fh:
+            md = fh.read().splitlines()
+        body = [("#" + line) if line.startswith("## ") else line for line in md[1:]]
+        L.append("Source: `diag/tangent/FINDING.md` (sub-agent 3 diagnosis; text verbatim, headings demoted).\n")
+        L.append("\n".join(body))
+    except Exception as ex:
+        L.append("FINDING.md not readable: %s" % ex)
+    L.append("\n### M0 pre-flight of the stable-tangent JVP (checks.json M0_preflight)\n")
+    rows = []
+    for x in CJ.get("M0_preflight", []):
+        cd = cd_of(x["row"])
+        det = (x.get("extra") or {}).get("detail") or {}
+        for cfg, v in (cd.get("per_config") or {}).items():
+            d = det.get(cfg, {})
+            rows.append([x["row"]["state"], x["row"]["grid"], cfg, g(v.get("primal_bitwise")), g(v.get("lin_max")),
+                         g(v.get("agree_max")), g(d.get("agree_rand_inside_flat")), g(d.get("n_flat_core")),
+                         g(d.get("n_flat_dilated")), g((d.get("stock_rand") or {}).get("additivity")),
+                         g((d.get("stable_rand") or {}).get("additivity")), g(v.get("pass"))])
+        rows.append([x["row"]["state"], x["row"]["grid"], "ALL", "", "", "", "", "", "", "", "",
+                     "%s (tol lin %s, agree %s)" % (g(cd.get("pass")), g(cd.get("tol_linearity")),
+                                                     g(cd.get("tol_agreement")))])
+    L.append(table(["state", "N", "set_lim", "primal bitwise", "max linearity defect (stable)",
+                    "max rel diff outside flat D", "rel diff inside D (random v)", "#flat core cells",
+                    "#cells in D (dilated 4)", "stock additivity (random)", "stable additivity (random)", "pass"],
+                   rows) if rows else "M0 not recorded yet.")
+
     # ---------------- (viii) non-ok
     L.append("\n## (viii) Entries not finished or not ok\n")
     pend = defaultdict(int)
@@ -267,6 +342,13 @@ def main():
     # ---------------- (ix) deviations
     L.append("\n## (ix) Deviations from the instructions\n")
     L.append("_Supervisor: fill in._\n")
+    L.append("Caveats (recorded): (1) Jacobian-based rows of sets A/E/C use the stable-tangent WENO5-Z JVP by "
+             "coordinator decision 2026-09-26 (variants *%s, jvp_rule stable_tangent); the stock rows are the "
+             "comparison variant (jvp_rule stock_jvp). (2) Residual floor: in near-flat stencils the WENO-Z "
+             "derivative is determined only to 2e-10 .. 3.8e-2 per cell (FINDING.md); the stable form fixes the "
+             "linearity of the JVP, not WENO-Z's intrinsic ill-definition of the derivative at flat states. "
+             "(3) Rows recorded before the jvp_rule column existed carry jvp_rule stock_jvp with "
+             "jvp_rule_provenance 'code without stable-tangent path (deployed before 2026-09-26)'.\n" % ST)
     auto = []
     for e in ents:
         modes = e2_assemble._find_all(e.get("extra") or {}, "operator_mode")
@@ -274,7 +356,7 @@ def main():
         if fb:
             auto.append([e["entry_id"], "operator_mode jvp_fallback at %s" % ", ".join(fb[:3])])
         st = e["row"].get("status") or ""
-        if st.startswith("error:f_ref_mismatch"):
+        if st.startswith("error:f_ref_mismatch") or st.startswith("error:jvp_rule_mismatch"):
             auto.append([e["entry_id"], st])
     for eid in a["unplanned_recorded"]:
         auto.append([eid, "recorded but not in the plan"])
@@ -285,6 +367,13 @@ def main():
     L.append("\n## (x) Hardware and software (env.json)\n")
     s = EV.get("summary", {})
     rows = [[k, json.dumps(v)] for k, v in s.items()]
+    recs_ = EV.get("records", {}).values()
+    rows += [["jvp_rule_in_effect (distinct over env records)",
+              ", ".join(sorted({str(v.get("jvp_rule_in_effect")) for v in recs_}))],
+             ["stable_tangent_flag (distinct)",
+              ", ".join(sorted({str(v.get("stable_tangent_flag")) for v in recs_}))],
+             ["jvp_rule counts over results rows", json.dumps(a.get("jvp_rule_counts"))],
+             ["jvp_rule_provenance counts", json.dumps(a.get("jvp_rule_provenance_counts"))]]
     rows += [["hostnames", json.dumps(EV.get("hostnames"))], ["start_utc", EV.get("start_utc")],
              ["end_utc", EV.get("end_utc")], ["n_env_records", EV.get("n_env_records")]]
     L.append(table(["key", "value"], rows))
