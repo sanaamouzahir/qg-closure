@@ -97,7 +97,8 @@ if __name__ == "__main__":
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
     fam, i = p3_cases.by_case_name(a.case or case_from_path())
-    sp = p3_cases.spec(fam, i)
+    # t_end from the run folder name N<N>_t<t_end> (default: the design value); every grid JSON of the run uses it
+    sp = p3_cases.spec(fam, i, t_end=p3_cases.t_end_from_run_folder(os.path.join(HERE, "..")))
     if not a.check:
         os.makedirs(a.out, exist_ok=True)
         for f in write_all(a.tgv, a.out, sp):

@@ -119,6 +119,14 @@ DEPLOY = r"""#!/bin/bash
 # sha256 on both sides -- compare them).  Payload = a .sh built from the files (heredocs of file bytes, LF).
 set -e
 to_wsl_path() {{ local p="$1"; command -v cygpath >/dev/null 2>&1 && p=$(cygpath -u "$p"); printf '%s\n' "$p" | sed -E 's#[\]#/#g; s#^([A-Za-z]):/#/\1/#; s#^/([A-Za-z])/#/mnt/\L\1/#'; }}
+# payload guard (machine check, 2nd occurrence of escape-corrupted edits 2026-09-26; ported from E3 deploy.sh):
+# refuse any file with CR bytes, control characters [\x00-\x08\x0b-\x1f] or no trailing LF -> exit 3 before ssh.
+guard() {{
+  if grep -qU $'\r' "$1"; then echo "CR bytes in $1" >&2; exit 3; fi
+  if LC_ALL=C grep -qU -P '[\x00-\x08\x0b-\x1f]' "$1"; then echo "control characters in $1 (escape-corrupted edit?)" >&2; exit 3; fi
+  [ -n "$(tail -c1 "$1")" ] && {{ echo "no trailing LF in $1" >&2; exit 3; }}
+  return 0
+}}
 L="$(cd "$(dirname "$0")" && pwd)"
 R='{remote}'
 {{
@@ -127,6 +135,7 @@ R='{remote}'
   echo '{sumcmd}'
 }} > "$L/.deploy_payload.sh"
 echo "local:"; (cd "$L" && {sumcmd})
+if [ "${{1:-}}" = "--dry-run" ]; then echo "DRY RUN: guard passed for every payload file; payload built, nothing sent"; exit 0; fi
 echo "remote:"
 wsl.exe -e bash -c "ssh orcdw bash -s < '$(to_wsl_path "$L/.deploy_payload.sh")'"
 """
@@ -135,10 +144,10 @@ wsl.exe -e bash -c "ssh orcdw bash -s < '$(to_wsl_path "$L/.deploy_payload.sh")'
 def run_deploy(case, run):
     remote = f"{REMOTE_P3}/cases/{case}/runs/{run}/code"
     body = """  for f in "$L"/*.py "$L"/*.slurm "$L"/PROVENANCE.txt; do
-    b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    guard "$f"; b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
   done
   for f in "$L"/../setup/case_*.json "$L"/../setup/numerical_setup.json; do
-    b=$(basename "$f"); echo "cat > ../setup/$b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    guard "$f"; b=$(basename "$f"); echo "cat > ../setup/$b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
   done
   echo 'chmod +x *.slurm'"""
     return DEPLOY.format(what=f"this run's code/{{*.py,*.slurm,PROVENANCE.txt}} and ../setup/{{case_*.json,numerical_setup.json}}"
@@ -294,6 +303,23 @@ r=$?
 echo "== limiter_map exit $r  $(date)"
 exit $r
 """
+        if N > 32:
+            out[f"P3_{lane}_limmap32.slurm"] = f"""#!/bin/bash
+#SBATCH -J p3_{lane}_limmap32
+#SBATCH -p mit_normal
+#SBATCH -c 8
+#SBATCH --mem=32G
+#SBATCH -t 01:00:00
+#SBATCH -o ../logs/%x.%j.log
+# log directory: <run>/logs.  Submit FROM this code/ folder: sbatch P3_{lane}_limmap32.slurm
+# P3 {sp['case']} ({lane}): limiter_map.py on the 32^3 SCAN run of the same case (../../{P.run_name(sp['family'], 32)},
+# read-only), snapshots t >= 0.7 (where the 32^3 limiter counts are); output in THIS run's tables/.
+{h}export JAX_PLATFORMS=cpu MPLBACKEND=Agg
+$PY limiter_map.py --run-dir ../../{P.run_name(sp['family'], 32)} --out ../tables/limiter_map_N32.json --t-min 0.7
+r=$?
+echo "== limiter_map (N32 scan) exit $r  $(date)"
+exit $r
+"""
     return out
 
 
@@ -342,7 +368,8 @@ def main():
         for lane, n in a.production:
             fam, i = P.by_lane(lane)
             N = int(n)
-            print("built", build_run(fam, i, N, a.tgv, head, branch, lambda sp, run: production_slurms(sp, run, N)))
+            fn = (lambda sp, run: run_slurms(sp, run)) if N == 32 else (lambda sp, run: production_slurms(sp, run, N))
+            print("built", build_run(fam, i, N, a.tgv, head, branch, fn))   # N = 32: scan-run slurms (preflight/scan32/diag)
         return
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True).stdout.strip()
     branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=HERE, capture_output=True,
@@ -383,18 +410,18 @@ def main():
     for fam in P.FAMILIES:
         for nm, txt in family_slurms(fam).items():
             write(os.path.join(fj, nm), txt, exe=True)
-    body = """  for f in "$L"/*.slurm; do
-    b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    body = """  for f in "$L"/*.slurm "$L"/*.py; do
+    guard "$f"; b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
   done
   echo 'chmod +x *.slurm'"""
     write(os.path.join(fj, "deploy_family_jobs.sh"),
           DEPLOY.format(what="the P3 family job scripts (family_jobs/*.slurm)", remote=REMOTE_P3 + "/family_jobs",
-                        mk="$R/logs", body=body, sumcmd="sha256sum *.slurm"), exe=True)
+                        mk="$R/logs", body=body, sumcmd="sha256sum *.slurm *.py"), exe=True)
     lines = ["#!/bin/bash", "# Deploy every P3 N32 run folder + family_jobs (each deploy prints local/remote sha256).",
              "set -e", 'H="$(cd "$(dirname "$0")" && pwd)"', 'P3="$(dirname "$H")"']
     for case, run in runs:
-        lines.append(f'echo "######## {case}/{run}"; bash "$P3/cases/{case}/runs/{run}/code/deploy.sh"')
-    lines.append('echo "######## family_jobs"; bash "$H/deploy_family_jobs.sh"')
+        lines.append(f'echo "######## {case}/{run}"; bash "$P3/cases/{case}/runs/{run}/code/deploy.sh" "$@"')
+    lines.append('echo "######## family_jobs"; bash "$H/deploy_family_jobs.sh" "$@"')
     write(os.path.join(fj, "deploy_all.sh"), "\n".join(lines) + "\n", exe=True)
     print(f"wrote {len(runs)} runs + family_jobs")
 

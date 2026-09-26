@@ -18,8 +18,8 @@ P="$L/.deploy_payload.sh"
 {
   echo "set -e; mkdir -p $R/code $R/spec $R/setup $R/runs $R/results $R/plots/png $R/plots/pdf $R/plots/json $R/report $R/logs/slurm && cd $R"
   for f in "${FILES[@]}"; do
-    if grep -q $'\r' "$f"; then echo "CR bytes in $f" >&2; exit 3; fi
-    if LC_ALL=C grep -q -P '[\x00-\x08\x0b-\x1f]' "$f"; then echo "control characters in $f (escape-corrupted edit?)" >&2; exit 3; fi
+    if grep -U -q $'\r' "$f"; then echo "CR bytes in $f" >&2; exit 3; fi   # -U: Git Bash grep strips CR in text mode
+    if LC_ALL=C grep -U -q -P '[\x00-\x08\x0b-\x1f]' "$f"; then echo "control characters in $f (escape-corrupted edit?)" >&2; exit 3; fi
     [ -n "$(tail -c1 "$f")" ] && { echo "no trailing LF in $f" >&2; exit 3; }
     echo "mkdir -p $(dirname "$f"); cat > $f <<'__EOF_E3__'"; cat "$f"; echo "__EOF_E3__"
   done

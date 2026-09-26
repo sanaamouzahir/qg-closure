@@ -157,7 +157,7 @@ def main():
     N = a.N
     case_json, LANE = find_case(N)
     FAM, TRY = p3_cases.by_lane(LANE)
-    sp = p3_cases.spec(FAM, TRY)
+    sp = p3_cases.spec(FAM, TRY, t_end=p3_cases.t_end_from_run_folder(RUN_ROOT))   # run folder N<N>_t<t_end>
     num_json = os.path.join(RUN_ROOT, "setup", "numerical_setup.json")
     case, num = json.load(open(case_json)), json.load(open(num_json))
     assert make_numerical_setup(num, "C") == num, "numerical_setup.json is not term set C"

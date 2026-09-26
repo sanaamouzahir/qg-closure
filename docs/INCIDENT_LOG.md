@@ -16,6 +16,16 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-26 [e1-land] E3: deploy CR guard blind on Git Bash (grep without -U)
+Symptom:  P3 lane report (via coordinator): E3 deploy.sh's CR-byte check used plain grep; on Git Bash
+          grep strips CR in text mode, so a CRLF file would pass the guard unseen.
+Cause:    grep text mode on Windows (MSYS) removes the CR before matching.
+Action:   both byte checks in E3 deploy.sh now use grep -U (binary mode); tested on a deliberate CRLF
+          file (refused, exit 3) - plain grep misses it, grep -U detects it.  Re-verified every deployed
+          E3 file: remote CR count 0 for all 17 code/spec files and remote sha256 == local (LF) sha256.
+Rule:     byte-level guards on Windows use grep -U (or a python/od byte count), and are tested on a
+          planted bad file before they are trusted.
+
 ## 2026-09-26 [e1-land] P3: escape-corrupted scripted edit put real newlines into string literals (same class as the E3 CR entry below)
 Symptom:  make_p3_readmes.py (experiments/P3_physics_variety/shared_code) raised SyntaxError "unterminated
           string literal" right after it was patched.
@@ -25,10 +35,20 @@ Cause:    the patch was a python script inside a Bash heredoc in the agent's too
 Action:   the block was rewritten with the Edit tool, using triple-quoted strings (no escapes).  ast.parse is
           OK and the READMEs were regenerated.  The generator is local-only and never deployed; ast.parse
           caught the error before any use.  Every deployed P3 payload was sha-checked on both sides.
-Rule:     same class as the E3 entry below.  The retro's machine check (control-byte refusal) lives in the
-          E3 deploy.sh; the P3 deploy.sh does not have it yet.  Porting it is a follow-up for the P3
-          supervisor.  Edits that contain escapes go through the Edit tool or a .py file, never an inline
-          shell heredoc.
+Rule:     same class as the E3 entry below.  MACHINE CHECK (second-occurrence rule): the E3 deploy guard was
+          ported into every P3 deploy script: the generator shared_code/make_p3_tree.py, family_jobs/
+          deploy_family_jobs.sh, deploy_all.sh (passes flags through) and all 21 existing run code/deploy.sh.
+          The guard refuses any payload file with CR bytes, control characters [\x00-\x08\x0b-\x1f] or no
+          trailing LF, with exit 3 before any ssh.  deploy.sh --dry-run builds and checks the payload and sends
+          nothing.
+          Tested on an ssh-free scratch copy: clean exit 0; an injected ESC byte exit 3; a missing trailing LF
+          exit 3; CRLF exit 3.
+          DEFECT FOUND WHILE TESTING (also present in E3 deploy.sh): on Git Bash, grep without -U strips the CR
+          of CRLF, so `grep -q $'\r'` and the -P control-character test both MISSED a CRLF line (the first test
+          passed a CRLF file).  Fixed in P3 with grep -U.  E3's deploy.sh was not edited: that is flagged to its
+          owner.  Edits that contain escapes go through the Edit tool or a .py file, never an inline shell
+          heredoc.  The run PROVENANCE.txt files were not regenerated: they list the pre-guard deploy.sh sha,
+          and deploy.sh itself is never deployed.
 
 ## 2026-09-26 [e1-land] E3: escape-corrupted scripted edit put CR bytes into plot mathtext (2nd occurrence today; machine check added)
 Symptom:  after a scripted edit of E3_step_size_resolution/code/e3_plots.py the file failed to parse

@@ -19,7 +19,7 @@ Outputs (family):
 P3 runs (run.json "geometry" in periodic_3d / planar_x / shear_y; P3_DESIGN sec. 5): the same set, with geometry profiles
 (figures.geo_profiles_figure: plane averages vs x or y, or the x-line through (y_c, z_c)), the geometry histories
 GEO_HISTORY_KEYS and the case iso-surfaces in the 3D frames.  P3 family: history_<key>_<group> per group (TGV, SLABi,
-SLABp, KH, BLOB, BLOBc: one IC formula set per figure) and profiles_<field>_<lane>_grids overlaying the grid variants of one case
+SLABp, KH, BLOB, BLOBc: one IC formula set per figure), history_<key>_all for the case-independent keys (all cases overlaid) and profiles_<field>_<lane>_grids overlaying the grid variants of one case
 (same geometry only; mixing geometries is refused).  A family mixing P3 and P1/P2 runs is refused.
 """
 import argparse, json, os, sys
@@ -160,9 +160,16 @@ def family(out_dir, run_dirs):
     print(f"[family] done -> {P.root}")
 
 
+# generic, case-independent histories overlaid across all P3 cases of a family (history_<key>_all; the definitions
+# block then carries the IC formulas of every case drawn).  Front radii / M_s stay per group (their definitions differ).
+CROSS_CASE_KEYS = ("maxT", "minrho", "minp", "maxmach", "ratio", "mass_drift", "energy_drift", "limiter", "ekin_ratio",
+                   "enstrophy")
+
+
 def _geo_family(runs, P):
     """P3 family figures: per group (conventions.group_tag: one IC formula set per figure) every history key any of its
-    runs has, lanes overlaid (history_<key>_<group>); per case with several grids, the geometry profiles of the grid
+    runs has, lanes overlaid (history_<key>_<group>); with several groups, the CROSS_CASE_KEYS histories of all runs
+    overlaid (history_<key>_all); per case with several grids, the geometry profiles of the grid
     variants overlaid (profiles_<field>_<base lane>_grids; the finest grid is the base)"""
     groups = {}
     for r in runs: groups.setdefault(C.group_tag(r.params), []).append(r)
@@ -171,6 +178,13 @@ def _geo_family(runs, P):
             if any(r.history is not None and key in r.history for r in rs):
                 ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
                 FIG.history_figure(rs, key, P, f"history_{key}_{tag}", logy=logy, reference=ref)
+    if len(groups) > 1:                                          # histories may overlay across cases (profiles never do)
+        for key, logy in HISTORY_KEYS + GEO_HISTORY_KEYS:
+            if key not in CROSS_CASE_KEYS: continue
+            rs = [r for r in runs if r.history is not None and key in r.history]
+            if len({C.group_tag(r.params) for r in rs}) > 1:
+                ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
+                FIG.history_figure(rs, key, P, f"history_{key}_all", logy=logy, reference=ref)
     cases = {}
     for r in runs: cases.setdefault(r.params.get("case") or C.base_lane(r.lane), []).append(r)
     for case, rs in cases.items():

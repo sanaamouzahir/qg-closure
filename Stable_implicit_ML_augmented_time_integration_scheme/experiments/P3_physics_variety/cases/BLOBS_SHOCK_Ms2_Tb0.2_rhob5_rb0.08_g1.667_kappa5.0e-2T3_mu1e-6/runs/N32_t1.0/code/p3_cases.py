@@ -209,6 +209,11 @@ DIAG = {"TGV": {}, "SLAB_iso": {"T_front": 100.0 * SLAB["T0"]}, "SLAB_pres": {"T
         "BLOBS_cold": {"T_cold": 0.6, "t_wrap": 0.35}}
 
 
+# approved horizons for the production grids (coordinator, 2026-09-26): SLAB_pres 32^3 scans showed the two shocks
+# meeting at x = 0 at t = 0.76-0.80 -> t_end = 0.72 at 64^3/128^3.  The run folder name N<N>_t<t_end> carries it.
+T_END_PRODUCTION = {"SLAB_pres": 0.72}
+
+
 def lane_id(family, i):
     return f"{FAMILIES[family]['lane']}_k{i}"
 
@@ -218,8 +223,23 @@ def case_name(family, i):
     return f["name"].format(k=f["kappa0"][i - 1])
 
 
+def t_end_for(family, N):
+    """t_end of the run at grid N: the design value, or the approved production horizon for N >= 64."""
+    if N >= 64 and family in T_END_PRODUCTION:
+        return T_END_PRODUCTION[family]
+    return FAMILIES[family]["t_end"]
+
+
 def run_name(family, N):
-    return f"N{N}_t{FAMILIES[family]['t_end']!r}"
+    return f"N{N}_t{t_end_for(family, N)!r}"
+
+
+def t_end_from_run_folder(run_root):
+    """t_end parsed from a run folder name N<N>_t<t_end>; None if the name does not match."""
+    import os
+    import re
+    m = re.fullmatch(r"N(\d+)_t([0-9.]+)", os.path.basename(os.path.normpath(run_root)))
+    return float(m.group(2)) if m else None
 
 
 def kappa_law_string(family, i):
@@ -245,12 +265,12 @@ def by_case_name(name):
     raise KeyError(f"unknown P3 case name {name!r}")
 
 
-def spec(family, i):
-    """Everything a consumer needs about one try (plain python types)."""
+def spec(family, i, t_end=None):
+    """Everything a consumer needs about one try (plain python types); t_end overrides the design horizon."""
     f = FAMILIES[family]
     return {"family": family, "try": i, "lane": lane_id(family, i), "case": case_name(family, i),
             "kappa0_literal": f["kappa0"][i - 1], "kappa0": float(f["kappa0"][i - 1]),
-            "kappa": kappa_law_string(family, i), "t_end": f["t_end"], "save_dt": f["save_dt"],
+            "kappa": kappa_law_string(family, i), "t_end": f["t_end"] if t_end is None else float(t_end), "save_dt": f["save_dt"],
             "slice_z": f["slice_z"], "geometry": f["geometry"], "T0_ref": f["T0_ref"],
             "ic": dict(f["ic"]), "ic_strings": f["strings"](), "diag": dict(DIAG[family]),
             "horizon": f["horizon"]}

@@ -657,7 +657,7 @@ def main():
                             relerr(float(fdc["expected_numpy_ic"]["dt"]), exp_lim["dt"]), 1e-14, "numpy IC"))
 
     times = [t for t, _, _ in snaps]
-    t_end = sp["t_end"]
+    t_end = float(json.load(open(os.path.join(run_dir, "setup", "run_meta.json")))["t_end"])   # the run's own horizon
     prof_targets = {"t0": 0.0, "early": 0.1 * t_end, "middle": 0.5 * t_end, "end": times[-1]}
     want_prof = {lab: nearest(times, tt) for lab, tt in prof_targets.items()}
     ns = len(steps["t"])

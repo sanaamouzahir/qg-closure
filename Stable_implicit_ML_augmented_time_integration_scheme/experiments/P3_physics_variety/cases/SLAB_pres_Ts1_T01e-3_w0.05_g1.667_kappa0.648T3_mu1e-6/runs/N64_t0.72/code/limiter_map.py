@@ -12,7 +12,10 @@ compute_rhs returns for the same call (captured as in preflight.py).
 Output: tables/limiter_map.json -- per snapshot: count (ours, theirs), per axis the x-positions (cell-centre or face
 coordinate along x, from the mask array shape) where the mask is set with the number of set faces, the x-range, and
 the plane-averaged rho, p, T and u of the cells at those x; plus min reconstructed face rho and p.
-Usage (cwd = <run>/code): python limiter_map.py [--every 1]
+Usage (cwd = <run>/code): python limiter_map.py [--every 1] [--run-dir OTHER_RUN_ROOT --out FILE]
+  --run-dir reads another run's setup/ and snapshots/ READ-ONLY (e.g. the N32 scan of the same case); --out is the
+  output json (default <run-dir>/tables/limiter_map.json).  The JAX-Fluids save_path is set to a scratch folder
+  under THIS run (never under --run-dir).
 """
 import argparse, glob, json, os, re, sys
 import numpy as np
@@ -33,12 +36,16 @@ from e1_wrapper import Residual, make_numerical_setup  # noqa: E402
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--every", type=int, default=1, help="use every k-th snapshot")
+    ap.add_argument("--run-dir", default=RUN_ROOT, help="run root to read (read-only); default this run")
+    ap.add_argument("--out", default=None, help="output json; default <run-dir>/tables/limiter_map.json")
+    ap.add_argument("--t-min", type=float, default=-1.0, help="only snapshots with t >= t-min")
     a = ap.parse_args()
-    meta = json.load(open(os.path.join(RUN_ROOT, "setup", "run_meta.json")))
+    RD = os.path.abspath(a.run_dir)
+    meta = json.load(open(os.path.join(RD, "setup", "run_meta.json")))
     N = int(meta["N"])
-    case = json.load(open(os.path.join(RUN_ROOT, "setup", f"case_{meta['lane']}_{N}.json")))
+    case = json.load(open(os.path.join(RD, "setup", f"case_{meta['lane']}_{N}.json")))
     case["general"]["save_path"] = os.path.join(RUN_ROOT, "limiter_map_scratch")
-    num = json.load(open(os.path.join(RUN_ROOT, "setup", "numerical_setup.json")))
+    num = json.load(open(os.path.join(RD, "setup", "numerical_setup.json")))
     assert make_numerical_setup(num, "C") == num
     R = Residual(case, num)
     lim = R.ss.positivity_handler.positivity_limiter_interpolation
@@ -67,9 +74,10 @@ def main():
 
     lim.limit_interpolation_xi = wrapped          # instance attributes on OUR objects only
     R.ss.compute_rhs = cap_rhs
-    snaps = sorted(glob.glob(os.path.join(RUN_ROOT, "snapshots", "cons_t*.npy")))[::a.every]
+    snaps = sorted(glob.glob(os.path.join(RD, "snapshots", "cons_t*.npy")))[::a.every]
+    snaps = [q for q in snaps if float(json.load(open(q[:-4] + ".json"))["t"]) >= a.t_min]
     out = {"method": __doc__, "eps_density": float(eps.density), "eps_pressure": float(eps.pressure), "N": N,
-           "lane": meta["lane"], "snapshots": []}
+           "lane": meta["lane"], "run_dir_read": RD, "snapshots": []}
     xc = (np.arange(N) + 0.5) / N
     for pth in snaps:
         t = float(json.load(open(pth[:-4] + ".json"))["t"])
@@ -111,8 +119,10 @@ def main():
         print(f"t={t:.4f} ours={ours} jaxfluids={snap['count_jaxfluids']} "
               + " ".join(f"ax{e['axis']}j{e['j']}:{e['n']}{e.get('x_range', '')}" for e in snap["axes"]), flush=True)
     out["check_ours_eq_jaxfluids_all"] = all(s["count_ours"] == s["count_jaxfluids"] for s in out["snapshots"])
-    os.makedirs(os.path.join(RUN_ROOT, "tables"), exist_ok=True)
-    json.dump(out, open(os.path.join(RUN_ROOT, "tables", "limiter_map.json"), "w"), indent=1)
+    outp = a.out or os.path.join(RD, "tables", "limiter_map.json")
+    os.makedirs(os.path.dirname(os.path.abspath(outp)), exist_ok=True)
+    json.dump(out, open(outp, "w"), indent=1)
+    print("wrote", outp, flush=True)
     print("CHECK ours == jaxfluids at every snapshot:", out["check_ours_eq_jaxfluids_all"], flush=True)
 
 
