@@ -1,0 +1,99 @@
+{
+  "general": {
+    "case_name": "p3_KH_k1_128",
+    "end_time": 2.0,
+    "save_path": "./results_128",
+    "save_dt": 0.05
+  },
+  "restart": {
+    "is_restart": false,
+    "file_path": ""
+  },
+  "domain": {
+    "x": {
+      "cells": 128,
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    "y": {
+      "cells": 128,
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    "z": {
+      "cells": 128,
+      "range": [
+        0.0,
+        1.0
+      ]
+    },
+    "decomposition": {
+      "split_x": 1,
+      "split_y": 1,
+      "split_z": 1
+    }
+  },
+  "boundary_conditions": {
+    "east": {
+      "type": "PERIODIC"
+    },
+    "west": {
+      "type": "PERIODIC"
+    },
+    "north": {
+      "type": "PERIODIC"
+    },
+    "south": {
+      "type": "PERIODIC"
+    },
+    "top": {
+      "type": "PERIODIC"
+    },
+    "bottom": {
+      "type": "PERIODIC"
+    }
+  },
+  "initial_condition": {
+    "rho": "lambda x, y, z: 0.6/(0.6*(1.0 + (4.0 - 1.0)*(0.5*(jnp.tanh((y - 0.25)/0.03) - jnp.tanh((y - 0.75)/0.03)))))",
+    "u": "lambda x, y, z: 1.0*((0.5*(jnp.tanh((y - 0.25)/0.03) - jnp.tanh((y - 0.75)/0.03))) - 0.5)",
+    "v": "lambda x, y, z: 0.01*jnp.sin(4.0*jnp.pi*x)*(1.0 + 0.25*jnp.cos(2.0*jnp.pi*z))*(jnp.exp(-(y - 0.25)**2/(2.0*0.05**2)) + jnp.exp(-(y - 0.75)**2/(2.0*0.05**2)))",
+    "w": 0.0,
+    "p": 0.6
+  },
+  "material_properties": {
+    "equation_of_state": {
+      "model": "IdealGas",
+      "specific_heat_ratio": 1.6666666666666667,
+      "specific_gas_constant": 0.6
+    },
+    "transport": {
+      "dynamic_viscosity": {
+        "model": "CUSTOM",
+        "value": 1e-06
+      },
+      "bulk_viscosity": 0.0,
+      "thermal_conductivity": {
+        "model": "CUSTOM",
+        "value": "lambda T: 1e-3 * T**3"
+      }
+    }
+  },
+  "nondimensionalization_parameters": {
+    "density_reference": 1.0,
+    "length_reference": 1.0,
+    "velocity_reference": 1.0,
+    "temperature_reference": 1.0
+  },
+  "output": {
+    "primitives": [
+      "density",
+      "velocity",
+      "pressure",
+      "temperature"
+    ]
+  }
+}

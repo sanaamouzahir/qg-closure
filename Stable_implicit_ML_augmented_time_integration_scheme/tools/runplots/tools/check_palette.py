@@ -3,7 +3,7 @@
     python tools/runplots/tools/check_palette.py     (from the project root; numpy only, matplotlib not needed)
 
 Minimum pairwise CIELAB dE76 (sRGB -> linear -> XYZ D65 -> L*a*b*) over (a) all LANE_COLORS slots and (b) the P2
-colours in use = the distinct slots of LANE_SLOT without the P1 lanes (k0, 10k0), in normal vision and under
+colours in use = the distinct slots of LANE_SLOT without the P1 lanes (k0, 10k0) and the P3 lanes (reported as (c)), in normal vision and under
 Machado-2009 (severity 1.0) deutan and protan simulation (matrices applied to linear RGB, clipped to [0, 1], re-encoded
 to sRGB and rounded to 8 bits -- the displayable simulated colour -- before the Lab conversion).
 'CVD' = the smaller of the deutan and protan minima -- the number quoted as 'deutan/protan'.
@@ -24,12 +24,13 @@ WHITE = M_XYZ @ np.ones(3)
 
 
 def read_palette():
-    """LANE_COLORS and LANE_SLOT literals parsed from conventions.py (no matplotlib import)"""
+    """LANE_COLORS, LANE_SLOT and P3_LANE_PREFIXES literals parsed from conventions.py (no matplotlib import; the P3
+    prefixes are read from the one definition, so a new P3 lane family cannot drift out of the P3 set)"""
     tree = ast.parse(open(CONV, encoding="utf-8").read()); out = {}
     for node in tree.body:
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in ("LANE_COLORS", "LANE_SLOT"):
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in ("LANE_COLORS", "LANE_SLOT", "P3_LANE_PREFIXES"):
             out[node.targets[0].id] = ast.literal_eval(node.value)
-    return out["LANE_COLORS"], out["LANE_SLOT"]
+    return out["LANE_COLORS"], out["LANE_SLOT"], out["P3_LANE_PREFIXES"]
 
 
 def lin(hexes):
@@ -65,10 +66,12 @@ def report(title, hexes):
 
 
 if __name__ == "__main__":
-    colors, slots = read_palette()
-    p2 = sorted({s for lane, s in slots.items() if lane not in P1_LANES})
+    colors, slots, P3_PREFIXES = read_palette()
+    p2 = sorted({s for lane, s in slots.items() if lane not in P1_LANES and not lane.startswith(P3_PREFIXES)})
+    p3 = sorted({s for lane, s in slots.items() if lane.startswith(P3_PREFIXES)})
     a = report("all LANE_COLORS slots", colors)
-    b = report("P2 colours in use (LANE_SLOT without k0/10k0)", [colors[s] for s in p2])
+    b = report("P2 colours in use (LANE_SLOT without k0/10k0 and the P3 lanes)", [colors[s] for s in p2])
+    report(f"P3 colours in use (LANE_SLOT lanes {'/'.join(P3_PREFIXES)})", [colors[s] for s in p3])
     expect = [float(x) for x in sys.argv[1:5]]                    # optional: expected numbers -> exit 1 on mismatch
     if expect and [round(v, 1) for v in (*a, *b)] != expect:
         print(f"MISMATCH: computed {[round(v, 1) for v in (*a, *b)]} vs expected {expect}"); sys.exit(1)

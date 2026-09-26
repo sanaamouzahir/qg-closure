@@ -10,6 +10,10 @@
     plots/animation/video/animation2d.mp4, animation3d.mp4   (ffmpeg, C.VIDEO_FPS = 2 fps; frames are kept for Blender)
 Folder names come from runplots/paths.py (layout v2).
 The 3D frame uses PyVista (off-screen) when importable; otherwise a matplotlib placeholder (flagged in the file name).
+P3 runs (run.json "geometry"): the 2D frame adds a geometry trace (shear_y theta, periodic_3d E_kin/E_kin0; planar_x M_s
+when x_s exists) and the 3D frame draws the case's iso-surfaces (geo_surfaces: TGV |omega| and T = Tbar(1 +- dT/4), SLAB T front / core and
+p = 2 p_bg, KH T = (T_h + T_c)/2, BLOBS hot T = (T_1 + T_b)/2 = 3 / cold clouds T = 0.6, both with the shock
+rho = (rho_1 + rho_2)/2), levels fixed from run.json ic.
 """
 import json, os, subprocess
 import numpy as np
@@ -37,6 +41,8 @@ def frame2d(run, i, P, limits, hist_keys=("ratio", "maxmach")):
     H = run.history; color = C.lane_color(run.lane)
     has_ms = H is not None and "shock_mach" in H
     keys = list(hist_keys) + (["shock_mach"] if has_ms else [])
+    if run.params.get("geometry"):                               # P3: one geometry trace (absent column: not drawn)
+        keys += [k for k in GEO_FRAME_TRACES[C.check_geometry(run.params)] if H is not None and k in H]
     nk = len(keys)
     per = {name: _planes(run, i, name) for name in ("T", "rho")}
     planes = per["T"][1]; nz = len(planes)
@@ -97,12 +103,19 @@ def frame2d(run, i, P, limits, hist_keys=("ratio", "maxmach")):
     if has_ms:
         ms = dict(drawn=True, source=run.shock_mach_info["source"], c0=run.shock_mach_info["c0"],
                   method=run.shock_mach_info["method"])
+    elif run.params.get("geometry"):
+        ms = dict(drawn=False, reason=f"geometry {run.params['geometry']}: no planar shock front column x_s in "
+                                      "diagnostics.csv (M_s = (dx_s/dt)/c_0 is defined for planar_x runs with x_s only); "
+                                      "the M_s trace is absent, not drawn")
     else:
         ms = dict(drawn=False, reason="no blast in this run: diagnostics.csv has no pressure-jump radius column "
                                       "(loaders.HIST_COLUMNS['r_pjump']), so R_s and M_s = (dR_s/dt)/c_0 are undefined; "
                                       "the M_s trace is absent, not drawn")
     with open(os.path.join(P.anim_json, f"frame2d_{i:03d}.json"), "w") as fh:                 # colour limits actually used by this frame
         json.dump(C._jsonable(dict(t=t, limits=used, interpolation=interp, planes=planes, traces=keys, shock_mach=ms, **rec)), fh)
+
+
+GEO_FRAME_TRACES = {"planar_x": [], "shear_y": ["theta"], "periodic_3d": ["ekin_ratio"]}   # + M_s via has_ms
 
 
 # ---- 3D ---------------------------------------------------------------------------------------------------------
@@ -119,6 +132,8 @@ def frame3d(run, i, P, levels, azim):
     json/frame3d_<iii>.json (iso-levels, azimuth, symbol record of the definitions block)"""
     os.makedirs(P.frames3d, exist_ok=True); os.makedirs(P.anim_json, exist_ok=True)
     out_path = os.path.join(P.frames3d, f"frame3d_{i:03d}.png")
+    if run.params.get("geometry"):                               # P3: case iso-surfaces (levels = the geo_surfaces list)
+        return _frame3d_geo(run, i, P, levels, azim, out_path)
     try:
         import pyvista as pv
         rec = _frame3d_pyvista(run, i, out_path, levels, azim, pv); kind = "pyvista"
@@ -197,3 +212,95 @@ def assemble(frames_dir, pattern, out_mp4, fps=C.VIDEO_FPS):
         subprocess.run(cmd, check=True)
     except (FileNotFoundError, subprocess.CalledProcessError) as e:
         print(f"[frames] ffmpeg failed or missing ({e}); frames are in {frames_dir}")
+
+
+# ---- 3D, P3 geometries ------------------------------------------------------------------------------------------
+_COL = dict(shock=C.LANE_COLORS[0], front="#E69F00", core="#D55E00", cold="#56B4E9", vort="#009E73")
+
+
+def geo_surfaces(run, indices):
+    """iso-surfaces of a P3 run, levels fixed over the run from run.json ic (vorticity: from the first output):
+    list of dict(field, level, color, opacity, label).  field in T, rho, p, vort (= |curl v|)"""
+    ic = run.params["ic"]; k = ic["kind"]; out = []
+    def add(field, level, col, op, sym):
+        out.append(dict(field=field, level=float(level), color=_COL[col], opacity=op, label=rf"${sym}={float(level):.3g}$"))
+    if k == "tgv":
+        wmax = float(np.nanmax(run.vorticity_magnitude(indices[0])))
+        add("vort", 0.5 * wmax, "vort", 0.35, r"|\boldsymbol{\omega}|")
+        add("T", float(ic["Tbar"]) * (1 + 0.25 * float(ic["dT"])), "core", 0.9, "T")     # half the initial amplitude:
+        add("T", float(ic["Tbar"]) * (1 - 0.25 * float(ic["dT"])), "cold", 0.6, "T")     # stays visible while T diffuses
+    elif k == "slab":
+        add("p", 2.0 * C.slab_p_bg(run.params), "shock", 0.35, "p")
+        add("T", 100.0 * float(ic["T0"]), "front", 0.45, "T")
+        add("T", 0.3 * float(ic["Ts"]), "core", 0.95, "T")
+    elif k == "kh":
+        add("T", 0.5 * (float(ic["Th"]) + float(ic["Tc"])), "core", 0.8, "T")
+    elif k == "shock_blobs":
+        T1 = C.blobs_ambient_T(run.params)
+        add("rho", 0.5 * (float(ic["rho1"]) + float(ic["rho2"])), "shock", 0.35, r"\rho")
+        if C.blobs_cold(run.params): add("T", 0.6, "cold", 0.9, "T")          # cloud surface = the V_cold/M_cold threshold
+        else: add("T", 0.5 * (T1 + float(ic["Tb"])), "core", 0.9, "T")
+    else:
+        raise ValueError(f"no iso-surfaces for ic kind {k!r}")
+    return out
+
+
+def _geo_volume(run, i, field):
+    return run.vorticity_magnitude(i) if field == "vort" else run.fields(i)[field]
+
+
+def _frame3d_geo(run, i, P, surfaces, azim, out_path):
+    """P3 3D frame: pyvista when importable, else the flagged matplotlib placeholder; sidecar levels = {label: level}"""
+    try:
+        import pyvista as pv
+        kind = "pyvista"
+    except ImportError:
+        pv = None; kind = "mplplaceholder"; out_path = os.path.join(P.frames3d, f"frame3d_mplplaceholder_{i:03d}.png")
+    F = {s_["field"]: _geo_volume(run, i, s_["field"]) for s_ in surfaces}
+    x, y, z = run.grid(); t = float(run.times[i])
+    drawn = []
+    if pv is not None:
+        pv.OFF_SCREEN = True
+        n = np.array(next(iter(F.values())).shape); dx = np.array([x[1] - x[0], y[1] - y[0], z[1] - z[0]])
+        grid = pv.ImageData(dimensions=n + 1, spacing=dx, origin=(x[0] - dx[0] / 2, y[0] - dx[1] / 2, z[0] - dx[2] / 2))
+        for f, a in F.items(): grid.cell_data[f] = np.asarray(a).ravel(order="F")
+        grid = grid.cell_data_to_point_data()
+        xc, yc, zc = 0.5 * (x[0] + x[-1]), 0.5 * (y[0] + y[-1]), 0.5 * (z[0] + z[-1])
+        cut = pv.Box(bounds=(xc, x[-1] + 1, y[0] - 1, yc, zc, z[-1] + 1))      # octant x>xc, y<yc, z>zc removed
+        pl = pv.Plotter(off_screen=True, window_size=(1400, 1100)); pl.set_background("white")
+        for s_ in surfaces:
+            surf = grid.contour([s_["level"]], scalars=s_["field"])
+            if surf.n_points == 0: continue
+            surf = surf.clip_box(cut, invert=True)
+            if surf.n_points == 0: continue
+            pl.add_mesh(surf, color=s_["color"], opacity=s_["opacity"], smooth_shading=True); drawn.append(s_["label"])
+        pl.add_mesh(grid.outline(), color="black", line_width=1)
+        pl.camera_position = "iso"; pl.camera.azimuth = azim; pl.camera.elevation = 12
+        img = pl.screenshot(return_img=True); pl.close()
+        # an already-rendered RGB screenshot, not a field heat-map (default interpolation, as the P1/P2 3D frames)
+        fig = plt.figure(figsize=(7.0, 6.2)); ax = fig.add_axes([0.02, 0.06, 0.78, 0.80]); ax.imshow(img); ax.axis("off")
+    else:
+        from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+        from skimage import measure
+        X, Y, Z = np.meshgrid(x, y, z, indexing="ij")
+        xc, yc, zc = 0.5 * (x[0] + x[-1]), 0.5 * (y[0] + y[-1]), 0.5 * (z[0] + z[-1])
+        cutm = (X > xc) & (Y < yc) & (Z > zc)
+        fig = plt.figure(figsize=(6.4, 5.6)); ax = fig.add_subplot(111, projection="3d")
+        for s_ in surfaces:
+            f = np.array(F[s_["field"]], dtype=float); f[cutm] = np.nan
+            f = np.where(np.isfinite(f), f, np.nanmin(f) if s_["level"] > np.nanmin(f) else np.nanmax(f))
+            try:
+                verts, faces, _, _ = measure.marching_cubes(f, level=s_["level"], spacing=(x[1] - x[0], y[1] - y[0], z[1] - z[0]))
+            except (ValueError, RuntimeError):
+                continue
+            mesh = Poly3DCollection(verts[faces] + np.array([x[0], y[0], z[0]]), alpha=s_["opacity"], linewidth=0)
+            mesh.set_facecolor(s_["color"]); mesh.set_edgecolor("none"); ax.add_collection3d(mesh); drawn.append(s_["label"])
+        ax.set_xlim(x[0], x[-1]); ax.set_ylim(y[0], y[-1]); ax.set_zlim(z[0], z[-1])
+        ax.set_xlabel(r"$x$"); ax.set_ylabel(r"$y$"); ax.set_zlabel(r"$z$"); ax.view_init(elev=24, azim=azim); ax.set_box_aspect((1, 1, 1))
+    ax.legend(handles=[Patch(color=s_["color"], alpha=max(s_["opacity"], 0.5), label=s_["label"]) for s_ in surfaces],
+              loc="upper left", bbox_to_anchor=(1.0, 0.95), borderaxespad=0.0)
+    C.header(fig, run.params, t=t, sup=True, fontsize=7.5); rec = C.finalize(fig, [run], fontsize=7.0)
+    fig.savefig(out_path, dpi=150 if pv is not None else 130, bbox_inches="tight", pad_inches=0.05); plt.close(fig)
+    with open(os.path.join(P.anim_json, f"frame3d_{i:03d}.json"), "w") as fh:
+        json.dump(C._jsonable(dict(t=t, levels={f"{s_['field']}:{s_['label']}": s_["level"] for s_ in surfaces},
+                                   surfaces=surfaces, drawn=drawn, azim=float(azim), renderer=kind, **rec)), fh)

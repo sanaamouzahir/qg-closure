@@ -48,7 +48,17 @@ LANE_SLOT = {
     "C30": 6, "K1_30": 7, "C3_T0": 8, "C3_g125_b3": 9, "C03_mu1em6": 10, "C3_mu1em6": 11,
     "C3_long": 12, "C3_g125": 13, "C3_g140": 14, "Q1": 15, "Q10": 16,
     "k0": 4, "10k0": 5,
+    # P3 (experiments/P3_physics_variety, P3_DESIGN sec. 5/7): lane <CASE>_k<i>, i = kappa0 try.  P3 is never co-plotted
+    # with P1/P2, so its slots are reused; the first 15 slots are a greedy max-min subset (dE76 over the normal and 2x the
+    # deutan/protan distance) of the 24, dealt round-robin (tier 1 = the k1 lanes); the cold-cloud lanes BLOBc_k<i>
+    # (sec. 7) took the next three greedy slots 4, 10, 18: min dE76 over the 18 P3 colours 22.9 normal / 11.3 CVD
+    # (tools/check_palette.py reports it).  Slots 17/18/20/23 are also spares of unknown lanes: family() refuses a clash.
+    "TGV_k1": 0, "SLABi_k1": 3, "SLABp_k1": 17, "KH_k1": 16, "BLOB_k1": 6,
+    "TGV_k2": 20, "SLABi_k2": 23, "SLABp_k2": 8, "KH_k2": 12, "BLOB_k2": 7,
+    "TGV_k3": 2, "SLABi_k3": 5, "SLABp_k3": 11, "KH_k3": 14, "BLOB_k3": 1,
+    "BLOBc_k1": 4, "BLOBc_k2": 10, "BLOBc_k3": 18,
 }
+P3_LANE_PREFIXES = ("TGV_", "SLABi_", "SLABp_", "KH_", "BLOB_", "BLOBc_")        # check_palette.py keeps them out of the P2 set
 LANE_ORDER = list(LANE_SLOT)                                          # kept for callers that list the known lanes
 N_FIXED_SLOTS = 17                                                    # unknown lanes take slots 17, 18, ... in order met
 _GRID_SUFFIX = re.compile(r"_(32|64|128|256)$")                      # the GRID_LS resolutions; K1_30 / C30 are not grids
@@ -237,19 +247,8 @@ def _add(items, s):
     if s not in items: items.append(s)
 
 
-def definition_items(runs, syms, extra_defs=()):
-    """(new items, existing items): math-only strings, each one $...$, for the runs drawn on a figure.  `syms` = the
-    symbols found on the figure (enables the figure-specific definitions); `extra_defs` = additional items from the caller."""
-    from .loaders import COLUMN_DEFS                              # the math definition of each diagnostics.csv radius column
-    P = [r.params for r in runs]
-    miss = sorted({k for p in P for k in SETUP_KEYS if k not in p})
-    if miss: raise KeyError(f"run.json lacks {miss}: run tools/runplots/tools/make_runjson.py --add-setup-keys <run>")
-    kinds = {p["ic"]["kind"] for p in P}
-    if len(kinds) != 1: raise ValueError(f"runs with different initial conditions on one figure: {kinds}")
-    kind = kinds.pop()
-    if len({json.dumps(p["domain"]) for p in P}) != 1: raise ValueError("runs with different domains on one figure")
-    d = P[0]["domain"]; L = float(d[0][1]) - float(d[0][0])
-    it = []
+def _grid_gas_items(it, runs, P, d, L):
+    """coordinates, time, grid, gamma, R (the first items of every definitions block); returns Rinv (R = 1/gamma)"""
     # coordinates, time, grid
     if all(a == d[0] for a in d): _add(it, rf"$\mathbf{{x}}=(x,y,z)\in[{_fmt(d[0][0])},{_fmt(d[0][1])}]^{{3}}$")
     else: _add(it, r"$\mathbf{x}=(x,y,z)\in" + r"\times".join(f"[{_fmt(a)},{_fmt(b)}]" for a, b in d) + "$")
@@ -261,10 +260,11 @@ def definition_items(runs, syms, extra_defs=()):
     _add(it, rf"$\gamma{_is(_uniq(P, lambda p: p['gamma']))}$")
     Rinv = all(abs(float(p["R"]) * float(p["gamma"]) - 1.0) < 1e-9 for p in P)
     _add(it, (r"$R=1/\gamma" if Rinv else r"$R") + _is(_uniq(P, lambda p: p["R"])) + "$")
-    if kind == "ball" and Rinv and all(abs(float(p["ic"]["Ts"]) - 1.0) < 1e-12 for p in P):
-        _add(it, r"$c_s=\sqrt{\gamma RT_s}=1$")                     # sound speed 1 in the spot
-    if kind == "blobs" and Rinv and all(abs(float(p["T0"]) - 1.0) < 1e-12 for p in P):
-        _add(it, r"$c_s=\sqrt{\gamma RT_0}=1$"); _add(it, r"$T_0=1$")   # sound speed 1 in the background
+    return Rinv
+
+
+def _gas_law_items(it, P):
+    """c_v, E, tau, I, the conductivity law and mu (after the initial-condition-specific c_s items)"""
     _add(it, r"$c_v=R/(\gamma-1)$")
     _add(it, r"$E=\frac{p}{\gamma-1}+\frac{1}{2}\rho|\mathbf{v}|^{2}$")
     mub = _uniq(P, lambda p: p.get("bulk_viscosity"))
@@ -278,6 +278,43 @@ def definition_items(runs, syms, extra_defs=()):
     _add(it, rf"$\kappa_0{_is(_uniq(P, lambda p: p['kappa0']))}$")
     _add(it, rf"$b{_is(_uniq(P, lambda p: p['kappa_exponent']))}$")
     _add(it, rf"$\mu{_is(_uniq(P, lambda p: p['mu']))}$")
+
+
+def _hist_items(it, P, syms):
+    """definitions of the generic history symbols (mass, limiter count, time step and its limits), when on the figure"""
+    if "M" in syms: _add(it, r"$M(t)=\int\rho\,\mathrm{d}V$")
+    if "n_lim" in syms:
+        dto = _uniq(P, lambda p: p.get("_dt_out"))
+        _add(it, r"$n_{\mathrm{lim}}(t)=\sum_{t_n\in(t-\Delta t_{\mathrm{out}},t]}\sum_i\mathbf{1}_{\mathrm{lim}}(i,t_n)$")
+        if dto: _add(it, rf"$\Delta t_{{\mathrm{{out}}}}{_is(dto)}$")
+    if "\\Delta t" in syms: _add(it, r"$\Delta t=t_{n+1}-t_n$")
+    if "\\alpha_max" in syms: _add(it, r"$\alpha_{\max}=\max\kappa(T)/(\rho c_p)$"); _add(it, r"$c_p=\gamma c_v$")
+    if "\\nu_max" in syms: _add(it, r"$\nu_{\max}=\max\mu/\rho$")
+
+
+def definition_items(runs, syms, extra_defs=(), texts=None):
+    """(new items, existing items): math-only strings, each one $...$, for the runs drawn on a figure.  `syms` = the
+    symbols found on the figure (enables the figure-specific definitions); `extra_defs` = additional items from the caller;
+    `texts` = the figure texts (P3 runs only: the averaging brackets <f>, <f>_yz, <f>_xz on a label get their definition)."""
+    from .loaders import COLUMN_DEFS                              # the math definition of each diagnostics.csv radius column
+    P = [r.params for r in runs]
+    miss = sorted({k for p in P for k in SETUP_KEYS if k not in p})
+    if miss: raise KeyError(f"run.json lacks {miss}: run tools/runplots/tools/make_runjson.py --add-setup-keys <run>")
+    if any(p.get("geometry") for p in P):                          # P3 runs: geometry-keyed definitions (P3_DESIGN sec. 1, 4, 5)
+        return geo_definition_items(runs, syms, extra_defs, texts or [])
+    kinds = {p["ic"]["kind"] for p in P}
+    if len(kinds) != 1: raise ValueError(f"runs with different initial conditions on one figure: {kinds}")
+    kind = kinds.pop()
+    if kind in P3_KINDS: raise KeyError(f"ic kind {kind!r} without run.json 'geometry': run make_runjson.py --add-setup-keys")
+    if len({json.dumps(p["domain"]) for p in P}) != 1: raise ValueError("runs with different domains on one figure")
+    d = P[0]["domain"]; L = float(d[0][1]) - float(d[0][0])
+    it = []
+    Rinv = _grid_gas_items(it, runs, P, d, L)                     # coordinates, time, grid; gamma, R (shared with P3)
+    if kind == "ball" and Rinv and all(abs(float(p["ic"]["Ts"]) - 1.0) < 1e-12 for p in P):
+        _add(it, r"$c_s=\sqrt{\gamma RT_s}=1$")                     # sound speed 1 in the spot
+    if kind == "blobs" and Rinv and all(abs(float(p["T0"]) - 1.0) < 1e-12 for p in P):
+        _add(it, r"$c_s=\sqrt{\gamma RT_0}=1$"); _add(it, r"$T_0=1$")   # sound speed 1 in the background
+    _gas_law_items(it, P)                                         # c_v, E, tau, I, kappa law, mu (shared with P3)
     # initial condition
     xc_dom = [0.5 * (float(a) + float(b)) for a, b in d]
     if kind == "ball":
@@ -346,15 +383,215 @@ def definition_items(runs, syms, extra_defs=()):
         need_p0 = True
     if need_p0:
         _add(it, r"$p_0=R\rho_0T_0$"); _add(it, rf"$\rho_0{_is(_uniq(P, lambda p: p.get('rho0')))}$")
-    if "M" in syms: _add(it, r"$M(t)=\int\rho\,\mathrm{d}V$")
-    if "n_lim" in syms:
-        dto = _uniq(P, lambda p: p.get("_dt_out"))
-        _add(it, r"$n_{\mathrm{lim}}(t)=\sum_{t_n\in(t-\Delta t_{\mathrm{out}},t]}\sum_i\mathbf{1}_{\mathrm{lim}}(i,t_n)$")
-        if dto: _add(it, rf"$\Delta t_{{\mathrm{{out}}}}{_is(dto)}$")
-    if "\\Delta t" in syms: _add(it, r"$\Delta t=t_{n+1}-t_n$")
-    if "\\alpha_max" in syms: _add(it, r"$\alpha_{\max}=\max\kappa(T)/(\rho c_p)$"); _add(it, r"$c_p=\gamma c_v$")
-    if "\\nu_max" in syms: _add(it, r"$\nu_{\max}=\max\mu/\rho$")
+    _hist_items(it, P, syms)                                      # M, n_lim, Delta t, alpha_max, nu_max (shared with P3)
     if "v_r" in syms: _add(it, r"$v_r=\mathbf{v}\cdot(\mathbf{x}-\mathbf{x}_c)/r$")
+    for s in extra_defs: _add(it, s)
+    return it, list(DEFS_ITEMS)
+
+
+# ---- P3 geometries (experiments/P3_physics_variety; P3_DESIGN sec. 1 ICs, sec. 4 diagnostics, sec. 5 run.json) ------
+# run.json "geometry" selects the geometry-aware figures; absent = the radial P1/P2 behaviour, unchanged.
+#   periodic_3d (TGV)  profiles along the cell-centre x-line nearest (y, z) = (0.5, 0.5); histories E_kin/E_kin0, Omega, T_rms
+#   planar_x (SLAB, BLOBS)  plane averages over (y, z) vs x; fronts x_T, x_s; M_s = (dx_s/dt)/c_0
+#   shear_y (KH)       averages over (x, z) vs y; histories theta, theta_T, <v^2>^(1/2)
+GEOMETRIES = ("periodic_3d", "planar_x", "shear_y")
+P3_KINDS = {"tgv": "periodic_3d", "slab": "planar_x", "kh": "shear_y", "shock_blobs": "planar_x"}   # ic kind -> geometry
+
+
+def check_geometry(params):
+    """the run's geometry, after checking it is known and belongs to its ic kind (hard fail otherwise)"""
+    g = params.get("geometry"); k = (params.get("ic") or {}).get("kind")
+    if g not in GEOMETRIES: raise ValueError(f"run.json geometry {g!r} not in {GEOMETRIES}")
+    if P3_KINDS.get(k) != g: raise ValueError(f"run.json ic kind {k!r} does not belong to geometry {g!r}")
+    return g
+
+
+def group_tag(params):
+    """family group of a P3 run (one IC formula set per group): TGV, SLABi, SLABp, KH, BLOB"""
+    ic = params["ic"]
+    if ic["kind"] == "slab": return "SLABi" if ic["variant"] == "isobaric" else "SLABp"
+    if ic["kind"] == "shock_blobs" and blobs_cold(params): return "BLOBc"
+    return {"tgv": "TGV", "kh": "KH", "shock_blobs": "BLOB"}[ic["kind"]]
+
+
+def blobs_ambient_T(params):
+    """ambient temperature T_1 = p_1/(R rho_1) of a shock_blobs run"""
+    ic = params["ic"]; return float(ic["p1"]) / (float(params["R"]) * float(ic["rho1"]))
+
+
+def blobs_cold(params):
+    """True for the cold dense clouds (P3_DESIGN sec. 7, T_b < T_1, lanes BLOBc_k<i>); False for the hot blobs (sec. 1.4)"""
+    return float(params["ic"]["Tb"]) < blobs_ambient_T(params)
+
+
+def shock_c0(params):
+    """c_0 of the shock Mach number M_s = (dx_s/dt)/c_0 of a planar_x run: SLAB sqrt(gamma R T0) (T0 = ic T0, checked
+    equal to run.json T0), BLOBS the ambient sound speed c_1 = sqrt(gamma p_1/rho_1)"""
+    ic = params["ic"]; g = float(params["gamma"])
+    if ic["kind"] == "shock_blobs": return float(np.sqrt(g * float(ic["p1"]) / float(ic["rho1"])))
+    if ic["kind"] == "slab": return float(np.sqrt(g * float(params["R"]) * float(params["T0"])))
+    raise ValueError(f"no shock Mach number for ic kind {ic['kind']!r}")
+
+
+def slab_p_bg(params):
+    """background pressure of a SLAB run at t = 0 (S(x) = 0 far from the slab): isobaric p_0, pressurized R rho_0 T_0"""
+    ic = params["ic"]
+    return float(ic["p0"]) if ic["variant"] == "isobaric" else float(params["R"]) * float(ic["rho"]) * float(ic["T0"])
+
+
+def _vec4(c):
+    return "(" + ",".join(f"{float(a):.4g}" for a in c) + ")"
+
+
+def _icv(Q, key, fmt=None):
+    return _is(_uniq(Q, lambda p: p["ic"][key], fmt))
+
+
+def _same_T0(Q, key):
+    for p in Q:
+        if abs(float(p["ic"][key]) - float(p["T0"])) > 1e-12 * max(1.0, abs(float(p["T0"]))):
+            raise ValueError(f"ic {key} {p['ic'][key]} vs run.json T0 {p['T0']}")
+
+
+def _ic_tgv(it, Q):
+    _same_T0(Q, "Tbar")                                            # run.json T0 = Tbar (P3_DESIGN sec. 5)
+    _add(it, r"$u(\mathbf{x},0)=V_0\sin(2\pi x)\cos(2\pi y)\cos(2\pi z)$")
+    _add(it, r"$v(\mathbf{x},0)=-V_0\cos(2\pi x)\sin(2\pi y)\cos(2\pi z)$")
+    _add(it, r"$w(\mathbf{x},0)=0$")
+    _add(it, r"$p(\mathbf{x},0)=p_0+\frac{\rho_0V_0^{2}}{16}(\cos4\pi x+\cos4\pi y)(\cos4\pi z+2)$")
+    _add(it, r"$T(\mathbf{x},0)=T_0(1+\epsilon_T\cos2\pi x\cos2\pi y\cos2\pi z)$")
+    _add(it, r"$\rho(\mathbf{x},0)=p/(RT)$")
+    _add(it, rf"$V_0{_icv(Q, 'V0')}$"); _add(it, rf"$p_0{_icv(Q, 'p0')}$"); _add(it, rf"$\rho_0{_icv(Q, 'rho0')}$")
+    _add(it, rf"$T_0{_icv(Q, 'Tbar')}$"); _add(it, rf"$\epsilon_T{_icv(Q, 'dT')}$")
+    _add(it, rf"$c_s=\sqrt{{\gamma RT_0}}{_is(_uniq(Q, lambda p: float(np.sqrt(p['gamma'] * p['R'] * p['ic']['Tbar']))))}$")
+
+
+def _c0_slab(Q):
+    return rf"$c_0=\sqrt{{\gamma RT_0}}{_is(_uniq(Q, shock_c0))}$"
+
+
+def _ic_slab(it, Q):
+    _same_T0(Q, "T0")
+    _add(it, r"$S(x)=\frac{1}{2}[\tanh((x-x_c+w)/\delta)-\tanh((x-x_c-w)/\delta)]$")
+    _add(it, r"$T(\mathbf{x},0)=T_0+(T_s-T_0)S(x)$")
+    variants = list(dict.fromkeys(p["ic"]["variant"] for p in Q))
+    for var in variants:
+        V = [p for p in Q if p["ic"]["variant"] == var]
+        if var == "isobaric":
+            _add(it, r"$p(\mathbf{x},0)=p_0$"); _add(it, r"$\rho(\mathbf{x},0)=p_0/(RT)$"); _add(it, rf"$p_0{_icv(V, 'p0')}$")
+        elif var == "pressurized":
+            _add(it, r"$\rho(\mathbf{x},0)=\rho_0$"); _add(it, r"$p(\mathbf{x},0)=R\rho_0T$"); _add(it, rf"$\rho_0{_icv(V, 'rho')}$")
+        else:
+            raise ValueError(f"slab variant {var!r}")
+    _add(it, r"$\mathbf{v}(\mathbf{x},0)=0$")
+    _add(it, rf"$T_s{_icv(Q, 'Ts')}$"); _add(it, rf"$T_0{_icv(Q, 'T0')}$"); _add(it, rf"$x_c{_icv(Q, 'xc')}$")
+    _add(it, rf"$w{_icv(Q, 'w')}$"); _add(it, rf"$\delta{_icv(Q, 'delta', _fmt_recip)}$")
+    _add(it, _c0_slab(Q))
+
+
+def _ic_kh(it, Q):
+    _same_T0(Q, "Tc")                                              # run.json T0 = Tc
+    _add(it, r"$s(y)=\frac{1}{2}[\tanh((y-y_1)/a)-\tanh((y-y_2)/a)]$")
+    _add(it, r"$u(\mathbf{x},0)=\Delta U(s-\frac{1}{2})$")
+    _add(it, r"$T(\mathbf{x},0)=T_c+(T_h-T_c)s$")
+    _add(it, r"$p(\mathbf{x},0)=p_0$"); _add(it, r"$\rho(\mathbf{x},0)=p_0/(RT)$")
+    _add(it, r"$v(\mathbf{x},0)=A\sin(2\pi k_xx)(1+\epsilon_z\cos2\pi z)\sum_{j=1}^{2}\exp(-(y-y_j)^{2}/(2\sigma^{2}))$")
+    _add(it, r"$w(\mathbf{x},0)=0$")
+    _add(it, rf"$\Delta U{_icv(Q, 'dU')}$"); _add(it, rf"$T_c{_icv(Q, 'Tc')}$"); _add(it, rf"$T_h{_icv(Q, 'Th')}$")
+    _add(it, rf"$a{_icv(Q, 'a')}$"); _add(it, rf"$y_1{_icv(Q, 'y1')}$"); _add(it, rf"$y_2{_icv(Q, 'y2')}$")
+    _add(it, rf"$p_0{_icv(Q, 'p0')}$"); _add(it, rf"$A{_icv(Q, 'A')}$"); _add(it, rf"$\sigma{_icv(Q, 'sigma')}$")
+    _add(it, rf"$k_x{_icv(Q, 'kx')}$"); _add(it, rf"$\epsilon_z{_icv(Q, 'kz_amp')}$")
+
+
+def _c0_blobs(Q):
+    return rf"$c_0=c_1{_is(_uniq(Q, shock_c0))}$"
+
+
+def _ic_blobs(it, Q):
+    for p in Q:                                                    # run.json T0 = ambient T_1 = p_1/(R rho_1)
+        T1 = float(p["ic"]["p1"]) / (float(p["R"]) * float(p["ic"]["rho1"]))
+        if abs(T1 - float(p["T0"])) > 1e-9 * max(1.0, T1): raise ValueError(f"ambient T_1 {T1} vs run.json T0 {p['T0']}")
+    cs = {json.dumps(p["ic"]["centres"]) for p in Q}
+    if len(cs) != 1: raise ValueError("BLOBS runs with different blob centres on one figure")
+    C_ = Q[0]["ic"]["centres"]; K = len(C_)
+    _add(it, r"$\rho(\mathbf{x},0)=H\rho_2+(1-H)\rho_{\mathrm{amb}}$")
+    _add(it, r"$p(\mathbf{x},0)=Hp_2+(1-H)p_1$")
+    _add(it, r"$u(\mathbf{x},0)=Hu_2$"); _add(it, r"$v(\mathbf{x},0)=w(\mathbf{x},0)=0$")
+    _add(it, r"$H(x)=\frac{1}{2}[\tanh((x-x_L)/\delta_s)-\tanh((x-x_R)/\delta_s)]$")
+    _add(it, r"$\rho_{\mathrm{amb}}=p_1/(RT_{\mathrm{amb}})$")
+    _add(it, rf"$T_{{\mathrm{{amb}}}}(\mathbf{{x}})=T_1+(T_b-T_1)\sum_{{k=1}}^{{{K}}}b_k(\mathbf{{x}})$")
+    _add(it, r"$b_k(\mathbf{x})=\frac{1}{2}[1-\tanh((|\mathbf{x}-\mathbf{x}_k|-r_b)/\delta_b)]$")
+    _add(it, rf"$T_1=p_1/(R\rho_1){_is(_uniq(Q, lambda p: float(p['ic']['p1']) / (float(p['R']) * float(p['ic']['rho1']))))}$")
+    _add(it, rf"$M_1{_icv(Q, 'Ms')}$"); _add(it, rf"$\rho_1{_icv(Q, 'rho1')}$"); _add(it, rf"$p_1{_icv(Q, 'p1')}$")
+    _add(it, rf"$c_1=\sqrt{{\gamma p_1/\rho_1}}{_is(_uniq(Q, shock_c0))}$")
+    _add(it, rf"$p_2=p_1\frac{{2\gamma M_1^{{2}}-(\gamma-1)}}{{\gamma+1}}{_icv(Q, 'p2')}$")
+    _add(it, rf"$\rho_2=\rho_1\frac{{(\gamma+1)M_1^{{2}}}}{{(\gamma-1)M_1^{{2}}+2}}{_icv(Q, 'rho2')}$")
+    _add(it, rf"$u_2=M_1c_1(1-\rho_1/\rho_2){_icv(Q, 'u2')}$")
+    _add(it, rf"$x_L{_is(_uniq(Q, lambda p: p['ic']['x_slab'][0]))}$"); _add(it, rf"$x_R{_is(_uniq(Q, lambda p: p['ic']['x_slab'][1]))}$")
+    _add(it, rf"$\delta_s{_icv(Q, 'ds', _fmt_recip)}$")
+    _add(it, rf"$T_b{_icv(Q, 'Tb')}$")
+    if all("rhob" in p["ic"] for p in Q): _add(it, rf"$\rho_b=p_1/(RT_b){_icv(Q, 'rhob')}$")   # blob/cloud density (sec. 7)
+    _add(it, rf"$r_b{_icv(Q, 'rb')}$"); _add(it, rf"$\delta_b{_icv(Q, 'db', _fmt_recip)}$")
+    for k, c in enumerate(C_, 1): _add(it, rf"$\mathbf{{x}}_{k}={_vec(c)}$")
+
+
+_GEO_IC = {"tgv": _ic_tgv, "slab": _ic_slab, "kh": _ic_kh, "shock_blobs": _ic_blobs}
+AVG_YZ = r"$\langle f\rangle_{yz}(x)=N^{-2}\sum_{j,k}f(x,y_j,z_k)$"
+AVG_XZ = r"$\langle f\rangle_{xz}(y)=N^{-2}\sum_{i,k}f(x_i,y,z_k)$"
+AVG_ALL = r"$\langle f\rangle=N^{-3}\sum_{i,j,k}f(x_i,y_j,z_k)$"
+
+
+def geo_definition_items(runs, syms, extra_defs, texts):
+    """definitions block of a figure of P3 runs (run.json 'geometry'): grid, gas and conductivity law as for P1/P2, the
+    IC formulas of each drawn case (P3_DESIGN sec. 1, values from run.json 'ic'), then every figure-specific symbol"""
+    P = [r.params for r in runs]
+    for p in P: check_geometry(p)
+    if len({json.dumps(p["domain"]) for p in P}) != 1: raise ValueError("runs with different domains on one figure")
+    d = P[0]["domain"]; L = float(d[0][1]) - float(d[0][0])
+    it = []
+    _grid_gas_items(it, runs, P, d, L)
+    _gas_law_items(it, P)
+    _add(it, r"$\mathbf{v}=(u,v,w)$")
+    kinds = list(dict.fromkeys(p["ic"]["kind"] for p in P))
+    for kind in kinds:
+        _GEO_IC[kind](it, [p for p in P if p["ic"]["kind"] == kind])
+    joined = "\n".join(texts)
+    by = lambda kind: [p for p in P if p["ic"]["kind"] == kind]
+    if syms & {"M_s", "c_0"}:
+        _add(it, r"$M_s=(\mathrm{d}x_s/\mathrm{d}t)/c_0$")
+        if by("slab"): _add(it, _c0_slab(by("slab")))
+        if by("shock_blobs"): _add(it, _c0_blobs(by("shock_blobs")))
+    if syms & {"x_s", "M_s"}:
+        if by("slab"):
+            _add(it, r"$x_s=\frac{1}{2}\sum_{\pm}\max\{|x-x_c|:\,\pm(x-x_c)>0,\,\langle p\rangle_{yz}\geq2p_{\mathrm{bg}}\}$")
+            _add(it, rf"$p_{{\mathrm{{bg}}}}=p(\mathbf{{x}},0)|_{{|x-x_c|=1/2}}{_is(_uniq(by('slab'), slab_p_bg))}$")
+        if by("shock_blobs"): _add(it, r"$x_s=\arg\max_x|\partial_x\langle p\rangle_{yz}|$")
+        _add(it, AVG_YZ)
+    if "x_T" in syms:
+        _add(it, r"$x_T=\frac{1}{2}\sum_{\pm}\max\{|x-x_c|:\,\pm(x-x_c)>0,\,\langle T\rangle_{yz}\geq100T_0\}$"); _add(it, AVG_YZ)
+    if "\\theta" in syms:
+        _add(it, r"$\theta=\frac{1}{2}\int_0^1(\frac{1}{4}-(\langle u\rangle_{xz}/\Delta U)^{2})\,\mathrm{d}y$"); _add(it, AVG_XZ)
+    if "\\theta_T" in syms:
+        _add(it, r"$\theta_T=\frac{1}{2}\int_0^1\frac{(\langle T\rangle_{xz}-T_c)(T_h-\langle T\rangle_{xz})}{(T_h-T_c)^{2}}\,\mathrm{d}y$")
+        _add(it, AVG_XZ)
+    if "\\Omega" in syms:
+        _add(it, r"$\Omega=\sum_{i,j,k}|\nabla\times\mathbf{v}|^{2}\Delta x^{3}$")
+        _add(it, r"$\partial_xf|_i=(f_{i+1}-f_{i-1})/(2\Delta x)$")
+    if "E_kin" in syms or "E_kin,0" in syms:
+        _add(it, r"$E_{\mathrm{kin}}=\int\frac{1}{2}\rho|\mathbf{v}|^{2}\,\mathrm{d}V$")
+    if "E_kin,0" in syms: _add(it, r"$E_{\mathrm{kin},0}=E_{\mathrm{kin}}(t=0)$")
+    if "V_hot" in syms: _add(it, r"$V_{\mathrm{hot}}=\sum_{T_{ijk}>3}\Delta x^{3}$")
+    if "V_cold" in syms: _add(it, r"$V_{\mathrm{cold}}=\sum_{T_{ijk}<0.6}\Delta x^{3}$")
+    if "M_cold" in syms: _add(it, r"$M_{\mathrm{cold}}=\sum_{T_{ijk}<0.6}\rho_{ijk}\Delta x^{3}$")
+    if "\\sigma_yz" in syms:
+        _add(it, r"$\sigma_{yz}(f)=\langle(f-\langle f\rangle_{yz})^{2}\rangle_{yz}^{1/2}$"); _add(it, AVG_YZ)
+    if "\\omega" in syms: _add(it, r"$\boldsymbol{\omega}=\nabla\times\mathbf{v}$")
+    if syms & {"y_c", "z_c"}:
+        _add(it, rf"$(y_c,z_c){_is(_uniq(runs, lambda r: r.line_location(), _vec4))}$")
+    if re.search(r"\\rangle(?!_)", joined): _add(it, AVG_ALL)
+    if "\\rangle_{yz}" in joined: _add(it, AVG_YZ)
+    if "\\rangle_{xz}" in joined: _add(it, AVG_XZ)
+    _hist_items(it, P, syms)
     for s in extra_defs: _add(it, s)
     return it, list(DEFS_ITEMS)
 
@@ -390,7 +627,7 @@ def finalize(fig, runs, fontsize=6.0, extra_defs=(), pad_pt=5.0):
     fig.canvas.draw()
     texts = figure_texts(fig)
     syms = symbols_of(texts)
-    new, old = definition_items(runs, syms, extra_defs)
+    new, old = definition_items(runs, syms, extra_defs, texts=texts)
     r = fig.canvas.get_renderer()
     boxes = [b for b in (a.get_tightbbox(r) for a in fig.axes if a.get_visible()) if b is not None]
     x0 = min(b.x0 for b in boxes); x1 = max(b.x1 for b in boxes); y0 = min(b.y0 for b in boxes)
@@ -411,11 +648,11 @@ def finalize(fig, runs, fontsize=6.0, extra_defs=(), pad_pt=5.0):
 
 
 # ---- saving ---------------------------------------------------------------------------------------------------------
-def save(fig, P, stem, data=None, runs=None, pdf=True, dpi=300, pad=0.03, fontsize=6.0):
+def save(fig, P, stem, data=None, runs=None, pdf=True, dpi=300, pad=0.03, fontsize=6.0, extra_defs=()):
     """P = a paths.PlotPaths; adds the definitions block (finalize, for `runs` = the Run objects drawn), then writes
     png/<stem>.png (+ pdf/<stem>.pdf) and json/<stem>.json with exactly the arrays plotted + the symbol record."""
     if runs is None: raise ValueError(f"{stem}: save() needs the runs drawn (definitions block)")
-    rec = finalize(fig, runs, fontsize=fontsize)
+    rec = finalize(fig, runs, fontsize=fontsize, extra_defs=extra_defs)
     for d in (P.png, P.pdf, P.json): os.makedirs(d, exist_ok=True)
     fig.savefig(figure_file(P, stem, "png"), bbox_inches="tight", pad_inches=pad, dpi=dpi)
     if pdf: fig.savefig(figure_file(P, stem, "pdf"), bbox_inches="tight", pad_inches=pad)

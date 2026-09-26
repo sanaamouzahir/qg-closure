@@ -1,4 +1,4 @@
-# runplots — figures and animation frames for the P1/P2 JAX-Fluids runs
+# runplots — figures and animation frames for the P1/P2/P3 JAX-Fluids runs
 
 Approved conventions (2026-09-24) implemented as code. Since the project restructure of 2026-09-25 the package lives in `tools/runplots/` (the package files directly there; `tools/` goes on `PYTHONPATH`) and a run directory is a run root `experiments/<family>/cases/<case>/runs/<run>/` (old paths: root `PATH_MAP.md`). Tested end to end here on a synthetic run written in the JAX-Fluids HDF5 layout; the only site-specific parts are the two adapters in Section 3.
 
@@ -97,3 +97,24 @@ Frames are PNG, 150 dpi, identical size within a run, one per saved output (P1: 
 ## 6. Checks before reporting
 
 Run `tools/check_plots.py` (includes the gaussian-interpolation check, the definitions-block check on every figure and frame, the slice-plane check and the M_s gap check; `--family <exp_dir>` checks a family root). Open three figures per run and confirm: the header parameters equal run.json; colour limits are the same across the four slice times and across the animation frames; the ratio history reproduces the lane's reported numbers at t = 0 and t = end; the Sedov overlay appears only on kappa0 = 0 runs; no English words on any axis, legend or title (only symbols, numbers and formulae). Report the list of files written and any adapter changes made.
+
+## 7. P3 geometries (run.json "geometry", 2026-09-26)
+
+P3 runs (`experiments/P3_physics_variety`, `spec/P3_DESIGN.md` sec. 1, 4, 5) carry `"geometry"` in run.json; runs without it (P1/P2) keep the radial behaviour unchanged (legacy toy regression: identical sidecars and PNGs, old vs new package).
+
+| geometry | ic kind | profiles (`profiles_<field>`) | extra histories (`history_<key>`) | 3D iso-surfaces |
+|---|---|---|---|---|
+| `periodic_3d` | `tgv` | T, rho, \|v\| along the cell-centre x-line nearest (y,z) = (0.5,0.5) (`(y_c,z_c)` in the footer) | `ekin_ratio` (E_kin/E_kin,0), `enstrophy` (Omega), `T_rms` | \|omega\| = 0.5 max\|omega\|(t=0); T = Tbar(1 +- dT/4) |
+| `planar_x` | `slab` | plane averages <rho>, <p>, <T>, <u> over (y,z) vs x | `x_T`, `x_s`, `shock_mach` (M_s = (dx_s/dt)/c_0, c_0 = sqrt(gamma R T0)), `planarity` | p = 2 p_bg; T = 100 T0; T = 0.3 Ts |
+| `planar_x` | `shock_blobs` | as slab | `x_s`, `shock_mach` (c_0 = c_1 = sqrt(gamma p_1/rho_1)); hot blobs (T_b > T_1, sec. 1.4) `V_hot`; cold dense clouds (T_b < T_1, sec. 7, lanes BLOBc) `V_cold`, `M_cold` (T < 0.6) | rho = (rho_1+rho_2)/2; hot T = (T_1+T_b)/2 (= 3), cold T = 0.6 |
+| `shear_y` | `kh` | averages <rho>, <T>, <u>, <v^2>^(1/2) over (x,z) vs y (stem `profiles_vrms`) | `theta`, `theta_T`, `v_rms` | T = (T_h+T_c)/2 |
+
+All P3 runs also get `enstrophy`/`ekin_ratio` when the columns exist, and the generic histories (maxT, minrho, minp, maxmach, ratio, dt_limits, mass/energy drift, limiter). Columns: `loaders.GEO_HIST_COLUMNS` (read only for geometry runs). Front gaps (NaN/gap/null, as for r_shock): csv NaN; SLAB x_s at t = 0 (no shock in the IC); SLAB half-width on the last cell centre (the fronts collide); BLOBS x_s null after the wrap (from the csv). The 2D frames add one trace: KH theta, TGV E_kin/E_kin,0, planar M_s.
+
+**ic kinds** (run.json `ic`, written by `make_runjson.py --add-setup-keys`, which also writes `geometry`): `tgv` {V0, p0, rho0, Tbar, dT}; `slab` {variant isobaric|pressurized, Ts, T0, xc, w, delta, p0|rho}; `kh` {dU, Th, Tc, a, y1, y2, p0, A, sigma, kx, kz_amp}; `shock_blobs` {Ms, rho1, p1, rho2, p2, u2, x_slab, ds, Tb, rhob = p1/(R Tb), rb, db, centres}. The P3 case lambdas are not pattern-matched: the kind is recognised from which primitives vary along which axis, the parameters are recovered numerically from the case file's own lambdas (probe points + least-squares polish on dense lines; scipy) and the design formula is then verified on every cell centre (TOL 1e-9; BLOBS also the Rankine-Hugoniot relations). run.json `T0` = the case reference temperature (TGV Tbar, SLAB T0, KH Tc, BLOBS T_1). The definitions footer carries every IC formula of P3_DESIGN sec. 1 with its values; `check_plots.py` requires each IC parameter with a value (`P3_REQUIRED`), re-derives the x_T/x_s gaps and M_s (c_0 per kind), and checks every profile sidecar records the run's geometry.
+
+**Lanes**: `TGV_k<i>`, `SLABi_k<i>`, `SLABp_k<i>`, `KH_k<i>`, `BLOB_k<i>`, `BLOBc_k<i>` (i = kappa0 try) have fixed slots in `LANE_SLOT` (18 colours, min dE76 22.9 normal / 11.3 CVD, `check_palette.py`); grid variants `_32/_128` share the colour (base_lane).
+
+**Family** (`--family experiments/P3_physics_variety <runs>`): `history_<key>_<group>` per group TGV / SLABi / SLABp / KH / BLOB / BLOBc (one IC formula set per figure), and `profiles_<field>_<lane>_grids` overlaying the grid variants of one case (finest grid first). A profile figure never mixes geometries (ValueError; `check_plots --family` verifies the runs listed in each profile sidecar); a family mixing P3 and P1/P2 runs is refused.
+
+**Tests**: `tests/make_toy_run_p3.py <base>` writes toy TGV, SLABp, KH (N32 + N16), BLOB (hot) and BLOBc (cold clouds) runs with case JSON lambdas, run_meta and a P3-contract diagnostics.csv; then `make_runjson.py <run> --experiment P3 --lane <lane>`, `--add-setup-keys`, `make_plots`, `--family`, `check_plots`. `tests/p3_guards.py <base>` checks that the guards fire (mixed-geometry profile, mixed family, tampered x_s / definitions / geometry sidecars). **Deploy**: `bash tools/runplots/tools/deploy_runplots.sh [<remote dir>]` (LF-normalized base64 payload, sha256 compared file by file; nothing deleted remotely).

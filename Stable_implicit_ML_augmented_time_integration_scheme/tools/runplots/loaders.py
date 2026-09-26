@@ -135,6 +135,39 @@ HIST_LABELS = {
     "mass_drift": r"$|M(t)-M(0)|/M(0)$", "energy_drift": r"$|E(t)-E(0)|/E(0)$", "limiter": r"$n_{\mathrm{lim}}$",
     "r_pjump": r"$R_s$", "shock_mach": r"$M_s$",
 }
+# ---- P3 geometries (run.json "geometry"; P3_DESIGN sec. 4 diagnostics.csv contract).  Read ONLY for runs with a
+# geometry, so the P1/P2 histories are unchanged.  Undefined fronts are NaN / gaps / null (L016), as for r_shock.
+GEO_HIST_COLUMNS = {
+    "x_T":        ["x_T"],                    # SLAB thermal-front half-width (<T>_yz >= 100 T0)
+    "x_s":        ["x_s"],                    # SLAB pressure-jump half-width; BLOBS shock position (null after the wrap)
+    "theta":      ["theta"],                  # KH momentum thickness
+    "theta_T":    ["theta_T"],                # KH thermal thickness
+    "v_rms":      ["v_rms"],                  # KH rms(v)
+    "ekin_ratio": ["E_kin_over_E_kin0"],      # all P3 (null if E_kin0 = 0)
+    "enstrophy":  ["enstrophy"],              # all P3: sum |curl v|^2 dx^3
+    "T_rms":      ["T_rms"],                  # TGV rms(T - <T>)
+    "V_hot":      ["V_hot"],                  # BLOBS hot blobs (sec. 1.4): volume with T > 3
+    "V_cold":     ["V_cold"],                 # BLOBS cold clouds (sec. 7): volume with T < 0.6
+    "M_cold":     ["M_cold"],                 # BLOBS cold clouds (sec. 7): mass with T < 0.6
+    "planarity":  ["planarity"],              # SLAB max_x std_yz(rho)/mean_yz(rho)
+}
+GEO_FRONT_KEYS = ("x_T", "x_s")
+# gap rules of the P3 fronts (the P2 rules transposed; tools/check_plots.py re-derives them independently):
+#   csv NaN/empty/non-numeric -> 'csv_nan';  SLAB x_s at t = 0 -> 't0' (no shock in the initial state: the slab itself is
+#   the p >= 2 p_bg region);  SLAB half-width on the last cell centre |x - x_c| >= L/2 - dx/2 -> 'edge' (the front reached
+#   the periodic image: the two fronts collide).  BLOBS x_s: the csv itself is null after the first wrap (t >= 0.35).
+GEO_SHOCK_MACH_METHOD = ("dx_s/dt at t_i = slope of the least-squares quadratic in (t - t_i) fitted to the 5 nearest defined "
+                         "x_s outputs of the same contiguous defined segment (centred window, shifted inside the segment at "
+                         "its ends; segment < 3 outputs -> null); M_s = (dx_s/dt)/c_0; c_0 = sqrt(gamma R T0) (SLAB) or "
+                         "c_1 = sqrt(gamma p_1/rho_1) (BLOBS), from run.json; undefined x_s = gap, never bridged")
+GEO_HIST_LABELS = {
+    "x_T": r"$x_T$", "x_s": r"$x_s$", "theta": r"$\theta$", "theta_T": r"$\theta_T$", "v_rms": r"$\langle v^{2}\rangle^{1/2}$",
+    "ekin_ratio": r"$E_{\mathrm{kin}}/E_{\mathrm{kin},0}$", "enstrophy": r"$\Omega$",
+    "T_rms": r"$\langle(T-\langle T\rangle)^{2}\rangle^{1/2}$", "V_hot": r"$V_{\mathrm{hot}}$",
+    "V_cold": r"$V_{\mathrm{cold}}$", "M_cold": r"$M_{\mathrm{cold}}$",
+    "planarity": r"$\max_x\sigma_{yz}(\rho)/\langle\rho\rangle_{yz}$",
+}
+HIST_LABELS.update({k: v for k, v in GEO_HIST_LABELS.items() if k not in HIST_LABELS})
 # HDF5 dataset names written by JAX-Fluids (primitives/<name>); alternatives searched in order
 H5_KEYS = {
     "rho": ["primitives/density"],
@@ -250,6 +283,7 @@ class Run:
             out["shock_mach"], self.shock_mach_info = self._shock_mach(out["t"], out["r_pjump"])
             self.history_source["shock_mach"] = self.history_source["r_pjump"]
             self.front_flags["shock_mach"] = self.front_flags["r_pjump"]
+        if self.params.get("geometry"): self._geo_history(out, df)   # P3 columns, fronts and M_s (legacy runs: skipped)
         if "ratio" not in out and "lam_diff" in out and "lam_ac" in out:
             out["ratio"] = out["lam_diff"] / out["lam_ac"]
         for k in ("mass_drift", "energy_drift"):          # labels are |.|; the lanes write signed relative drifts
@@ -258,11 +292,13 @@ class Run:
             out["ekin_frac"] = out["E_kin"] / float(self.params["E0"])      # E_kin / E0, E0 = blast energy in run.json
         return out
 
-    def _shock_mach(self, t, R):
-        """M_s = (dR_s/dt)/c_0 on the defined segments of R_s (SHOCK_MACH_METHOD); returns (values, info)"""
+    def _shock_mach(self, t, R, c0=None):
+        """M_s = (dR_s/dt)/c_0 on the defined segments of R_s (SHOCK_MACH_METHOD); returns (values, info).  c0 given: the
+        P3 planar_x call (front x_s, c_0 from conventions.shock_c0)"""
         t = np.asarray(t, dtype=float); R = np.asarray(R, dtype=float)
         g, Rg, T0 = float(self.params["gamma"]), float(self.params["R"]), float(self.params["T0"])
-        c0 = float(np.sqrt(g * Rg * T0))
+        geo = c0 is not None
+        if not geo: c0 = float(np.sqrt(g * Rg * T0))
         M = np.full(len(t), np.nan)
         ok = np.isfinite(R) & np.isfinite(t)
         i = 0
@@ -278,8 +314,76 @@ class Run:
                     coef = np.polyfit(t[idx] - t[k], R[idx], min(SHOCK_MACH_DEGREE, w - 1))
                     M[k] = coef[-2] / c0                         # d/dt of the fit at t_k
             i = j + 1
+        if geo:
+            return M, dict(c0=c0, gamma=g, R=Rg, T0=T0, window=SHOCK_MACH_WINDOW, degree=SHOCK_MACH_DEGREE,
+                           method=GEO_SHOCK_MACH_METHOD, source=self.history_source.get("x_s"), radius_key="x_s")
         return M, dict(c0=c0, gamma=g, R=Rg, T0=T0, window=SHOCK_MACH_WINDOW, degree=SHOCK_MACH_DEGREE,
                        method=SHOCK_MACH_METHOD, source=self.history_source.get("r_pjump"))
+
+    # ---- P3 geometries ----------------------------------------------------------------------------------------------
+    def _geo_history(self, out, df):
+        """P3 columns (GEO_HIST_COLUMNS), front gaps (GEO_FRONT_KEYS rules) and, for planar_x runs with x_s, the shock
+        Mach number M_s = (dx_s/dt)/c_0"""
+        from .conventions import check_geometry, shock_c0
+        geo = check_geometry(self.params); kind = self.params["ic"]["kind"]
+        skip = set()
+        if kind == "shock_blobs":                         # V_hot for the hot blobs, V_cold/M_cold for the cold clouds
+            from .conventions import blobs_cold
+            skip = {"V_hot"} if blobs_cold(self.params) else {"V_cold", "M_cold"}
+        for canon, cands in GEO_HIST_COLUMNS.items():
+            if canon in skip: continue
+            for c in cands:
+                if c in df.columns:                       # non-numeric entries -> NaN, never 0 (L022: per-column coerce)
+                    out[canon] = np.array(pd.to_numeric(df[c], errors="coerce"), dtype=float)
+                    self.history_source[canon] = c; break
+        x = self.grid()[0]; dx = float(x[1] - x[0]); L = float(self.params["domain"][0][1]) - float(self.params["domain"][0][0])
+        t = np.asarray(out["t"], dtype=float)
+        for key in GEO_FRONT_KEYS:
+            if key not in out: continue
+            v = np.array(out[key], dtype=float)
+            fl = np.array(["ok" if np.isfinite(a) else "csv_nan" for a in v], dtype=object)
+            if kind == "slab":
+                with np.errstate(invalid="ignore"):
+                    fl[(fl == "ok") & (v >= 0.5 * L - 0.5 * dx - 1e-12)] = "edge"
+                if key == "x_s": fl[t == 0.0] = "t0"
+            v[fl != "ok"] = np.nan; out[key] = v
+            self.front_flags[key] = fl.tolist()
+        if geo == "planar_x" and "x_s" in out:
+            out["shock_mach"], self.shock_mach_info = self._shock_mach(t, out["x_s"], c0=shock_c0(self.params))
+            self.history_source["shock_mach"] = self.history_source["x_s"]
+            self.front_flags["shock_mach"] = self.front_flags["x_s"]
+
+    def line_location(self):
+        """(y_c, z_c) of the cell-centre x-line nearest (y, z) = (0.5, 0.5) (periodic_3d profiles; the first of two
+        equidistant centres, i.e. index N/2 - 1 on an even grid)"""
+        _, y, z = self.grid()
+        return float(y[int(np.argmin(np.abs(y - 0.5)))]), float(z[int(np.argmin(np.abs(z - 0.5)))])
+
+    def _pfield(self, F, name):
+        return F["speed"] if name == "speed" else F[name]
+
+    def geo_profile(self, i, name):
+        """profile of field `name` at output i by run.json geometry: (coordinate, values, info).
+        planar_x: <f>_yz vs x;  shear_y: <f>_xz vs y ('vrms' = <v^2>_xz^(1/2));  periodic_3d: f along the x-line (y_c, z_c)"""
+        from .conventions import check_geometry
+        geo = check_geometry(self.params); F = self.fields(i); x, y, z = self.grid()
+        if geo == "planar_x":
+            return x, self._pfield(F, name).mean(axis=(1, 2)), dict(average="yz")
+        if geo == "shear_y":
+            if name == "vrms": return y, np.sqrt((F["v"] ** 2).mean(axis=(0, 2))), dict(average="xz")
+            return y, self._pfield(F, name).mean(axis=(0, 2)), dict(average="xz")
+        yc, zc = self.line_location()
+        jy, jz = int(np.argmin(np.abs(y - 0.5))), int(np.argmin(np.abs(z - 0.5)))
+        return x, self._pfield(F, name)[:, jy, jz], dict(line=[yc, zc], index=[jy, jz])
+
+    def vorticity_magnitude(self, i):
+        """|curl v| at output i, second-order central differences with periodic wrap (the enstrophy convention of
+        P3_DESIGN sec. 4)"""
+        F = self.fields(i); x, y, z = self.grid()
+        d = [float(x[1] - x[0]), float(y[1] - y[0]), float(z[1] - z[0])]
+        D = lambda f, a: (np.roll(f, -1, axis=a) - np.roll(f, 1, axis=a)) / (2.0 * d[a])
+        u, v, w = F["u"], F["v"], F["w"]
+        return np.sqrt((D(w, 1) - D(v, 2)) ** 2 + (D(u, 2) - D(w, 0)) ** 2 + (D(v, 0) - D(u, 1)) ** 2)
 
     def _front_flags(self, out, fronts_path, df=None):
         """per-output flag for r_shock / r_front ('ok' or why the value is undefined); undefined entries set to NaN in `out`"""

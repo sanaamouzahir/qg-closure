@@ -29,6 +29,12 @@ equals the csv column where defined and is null where undefined (the front-radiu
 last cell for the S/C03 argmax columns); M_s is null wherever R_s is; c_0 = sqrt(gamma R T0) of run.json; every frame2d
 sidecar says whether the M_s trace was drawn, consistently with the csv.
 
+P3 runs (run.json "geometry"; P3_DESIGN sec. 5): required definitions per ic kind (tgv, slab, kh, shock_blobs: every IC
+parameter with its value); fronts x_T / x_s re-derived from the csv (csv NaN; SLAB x_s at t = 0; SLAB half-width on the
+last cell centre |x - x_c| >= L/2 - dx/2) and M_s = (dx_s/dt)/c_0 (planar_x runs with an x_s column; c_0 = sqrt(gamma R T0)
+for SLAB, sqrt(gamma p_1/rho_1) for BLOBS, both from run.json); every profiles_* sidecar records the run's geometry; the
+family root's profile sidecars list only runs of the geometry they record.
+
     python tools/runplots/tools/check_plots.py --family <exp_dir> [...]     family roots only (definitions + layout)
 """
 import csv, glob, json, math, os, re, sys
@@ -69,10 +75,31 @@ def interpolation_violations(P, frame_files):
     return bad, len(side)
 
 
+# P3 initial conditions (P3_DESIGN sec. 1): the parameters every figure's definitions block must give a value, per ic kind,
+# written here from the design independently of conventions.py
+P3_REQUIRED = {
+    "tgv":         {"V_0", "p_0", "\\rho_0", "T_0", "\\epsilon_T", "c_s"},
+    "slab":        {"T_s", "T_0", "x_c", "w", "\\delta", "c_0"},
+    "kh":          {"\\Delta U", "T_c", "T_h", "a", "y_1", "y_2", "p_0", "A", "\\sigma", "k_x", "\\epsilon_z"},
+    "shock_blobs": {"M_1", "\\rho_1", "p_1", "\\rho_2", "p_2", "u_2", "c_1", "x_L", "x_R", "\\delta_s", "T_b", "r_b", "\\delta_b", "T_1",
+                    "\\rho_b"},                                  # rho_b = p_1/(R T_b) (sec. 7 ruling: ic gains rhob)
+}
+GEOMETRY_OF = {"tgv": "periodic_3d", "slab": "planar_x", "kh": "shear_y", "shock_blobs": "planar_x"}
+
+
 def required_symbols(rj):
     """symbols the definitions block of every figure of this run must define, decided from run.json alone"""
-    req = {"\\gamma", "R", "\\kappa_0", "b", "\\mu", "T_0", "c_s"}
     ic = rj.get("ic") or {}
+    if rj.get("geometry") or ic.get("kind") in P3_REQUIRED:
+        req = {"\\gamma", "R", "\\kappa_0", "b", "\\mu"}
+        k = ic.get("kind")
+        if k not in P3_REQUIRED or GEOMETRY_OF[k] != rj.get("geometry"):
+            return req | {f"<run.json ic kind {k!r} / geometry {rj.get('geometry')!r} mismatch>"}
+        req |= P3_REQUIRED[k]
+        if k == "slab": req |= {"p_0"} if ic.get("variant") == "isobaric" else {"\\rho_0"}
+        if k == "shock_blobs": req |= {f"x_{j}" for j in range(1, len(ic.get("centres", [])) + 1)}
+        return req
+    req = {"\\gamma", "R", "\\kappa_0", "b", "\\mu", "T_0", "c_s"}
     if ic.get("kind") == "ball": req |= {"T_s", "r_0", "\\delta", "x_c"}
     elif ic.get("kind") == "blobs": req |= {"A", "\\sigma"} | {f"x_{k}" for k in range(1, len(ic.get("centres", [])) + 1)}
     else: req |= {"<run.json ic missing>"}
@@ -122,11 +149,18 @@ def check_family_root(exp_dir):
     req = set.intersection(*[required_symbols(dict(r, Q_power=None)) for r in rjs]) if rjs else set()
     sb, ns = symbol_violations(FP, required=req)
     lv = layout_violations(FP.root)
-    ok = not sb and not lv and ns > 0
+    gv = []                                                      # P3: a profile figure never mixes geometries
+    for f in sorted(glob.glob(figure_file(FP, "profiles_*", "json"))):
+        d = json.load(open(f))
+        if "geometry" not in d: continue
+        gs = {json.load(open(run_file(r, "run.json"))).get("geometry") for r in d.get("run_dirs", [])}
+        if not d.get("run_dirs") or gs != {d["geometry"]}: gv.append((os.path.basename(f), sorted(map(str, gs))))
+    ok = not sb and not lv and not gv and ns > 0
     print(f"{'family ' + os.path.basename(os.path.normpath(exp_dir)):18s} {'PASS' if ok else 'FAIL'}  png {ns}  "
           f"defs {ns - len({f for f, _ in sb})}/{ns}")
     for f, m in sb[:15]: print(f"    ! defs {f}: {m}")
     for d, f in lv[:10]: print(f"    ! layout: {f} in {d}")
+    for f, g in gv[:10]: print(f"    ! geometry: {f} lists runs of geometries {g}")
     return ok
 
 
@@ -168,12 +202,28 @@ def undefined_entries(res, rows, col, key, N, L=1.0):
     return bad
 
 
+def geo_undefined(rj, rows, col, key):
+    """{row index: reason} for P3 front entries (x_T, x_s) that are undefined: csv NaN/empty/non-numeric; SLAB x_s at
+    t = 0 (no shock in the initial state); SLAB half-width on the last cell centre (>= L/2 - dx/2: the fronts collide)"""
+    dom = rj["domain"]; L = float(dom[0][1]) - float(dom[0][0]); dx = L / int(rj["N"]); slab = rj["ic"]["kind"] == "slab"
+    bad = {}
+    for i, r in enumerate(rows):
+        v = _num(r.get(col))
+        if v is None: bad[i] = f"csv {r.get(col)!r}"
+        elif slab and key == "x_s" and float(r["t"]) == 0.0: bad[i] = "t = 0"
+        elif slab and v >= 0.5 * L - 0.5 * dx - 1e-12: bad[i] = "last cell (fronts collide)"
+    return bad
+
+
 def check_fronts(res, rj, rows):
-    """L016 check on history_r_shock / history_r_front (run sidecar + family sidecar); returns (ok, msgs, summary)"""
+    """L016 check on history_r_shock / history_r_front (run sidecar + family sidecar); P3 runs: history_x_T / history_x_s
+    (run sidecar + the family group sidecars history_<key>_*); returns (ok, msgs, summary)"""
     ok = True; msgs = []; summ = []
     FP = family_plots(experiment_dir(res))
-    for key in ("r_shock", "r_front"):
+    geo = bool(rj.get("geometry"))
+    for key in (("x_T", "x_s") if geo else ("r_shock", "r_front")):
         sides = [("run", figure_file(run_plots(res), f"history_{key}", "json")), ("family", figure_file(FP, f"history_{key}", "json"))]
+        if geo: sides = sides[:1] + [("family", f) for f in sorted(glob.glob(figure_file(FP, f"history_{key}_*", "json")))]
         for where, sp in sides:
             if not os.path.exists(sp): continue
             curves = [c for c in json.load(open(sp))["curves"] if c.get("run") == rj["name"]]
@@ -183,7 +233,7 @@ def check_fronts(res, rj, rows):
             c = curves[0]; col = c.get("source")
             if col is None or col not in rows[0]:
                 ok = False; msgs.append(f"{key} ({where}): sidecar source column {col!r} missing from diagnostics.csv"); continue
-            bad = undefined_entries(res, rows, col, key, int(rj["N"]), float(rj.get("L", 1.0)))
+            bad = geo_undefined(rj, rows, col, key) if geo else undefined_entries(res, rows, col, key, int(rj["N"]), float(rj.get("L", 1.0)))
             vals, ts = c["values"], c["t"]
             if len(vals) != len(rows): ok = False; msgs.append(f"{key} ({where}): {len(vals)} values vs {len(rows)} csv rows"); continue
             nerr = 0
@@ -205,7 +255,9 @@ def check_fronts(res, rj, rows):
 def check_shock_mach(res, rj, rows, frames2d):
     """order C checks on history_shock_mach (run + family sidecar) and on the frame2d M_s notes; returns (ok, msgs, summary)"""
     ok = True; msgs = []
-    col = next((c for c in PJUMP_COLS if c in rows[0]), None)
+    geo = rj.get("geometry")
+    if geo: col = "x_s" if (geo == "planar_x" and "x_s" in rows[0]) else None      # P3: M_s = (dx_s/dt)/c_0
+    else: col = next((c for c in PJUMP_COLS if c in rows[0]), None)
     sp = figure_file(run_plots(res), "history_shock_mach", "json")
     notes = {json.load(open(os.path.join(run_plots(res).anim_json, f[:-4] + ".json"))).get("shock_mach", {}).get("drawn")
              for f in frames2d if os.path.exists(os.path.join(run_plots(res).anim_json, f[:-4] + ".json"))}
@@ -215,15 +267,21 @@ def check_shock_mach(res, rj, rows, frames2d):
         return ok, msgs, "Ms absent (no blast)"
     if notes != {True}: ok = False; msgs.append(f"frame2d M_s notes {notes} (expected drawn=True)")
     N = int(rj["N"]); dom = rj.get("domain") or [[0.0, 1.0]]; L = float(dom[0][1]) - float(dom[0][0]); dx = L / N
-    bad = undefined_entries(res, rows, col, "r_shock", N, L)        # csv NaN, fronts.csv flags, t = 0
+    if geo: bad = geo_undefined(rj, rows, col, "x_s")
+    else: bad = undefined_entries(res, rows, col, "r_shock", N, L)  # csv NaN, fronts.csv flags, t = 0
     for c in RAY_COLS.get(col, []):
         if c not in rows[0]: continue
         for i, r in enumerate(rows):
             v = _num(r.get(c))
             if v is not None and v >= 0.5 * L - 0.5 * dx - 0.5 * dx - 1e-12: bad.setdefault(i, f"ray {c} within dx/2 of the last cell")
     c0 = math.sqrt(float(rj["gamma"]) * float(rj["R"]) * float(rj["T0"]))
+    if geo and rj["ic"]["kind"] == "shock_blobs":                     # BLOBS: ambient c_1 = sqrt(gamma p_1/rho_1)
+        c0 = math.sqrt(float(rj["gamma"]) * float(rj["ic"]["p1"]) / float(rj["ic"]["rho1"]))
     summ = "Ms ?"
-    for where, path in (("run", sp), ("family", figure_file(family_plots(experiment_dir(res)), "history_shock_mach", "json"))):
+    FPm = family_plots(experiment_dir(res))
+    fam = [figure_file(FPm, "history_shock_mach", "json")]
+    if geo: fam = sorted(glob.glob(figure_file(FPm, "history_shock_mach_*", "json")))
+    for where, path in [("run", sp)] + [("family", f) for f in fam]:
         if not os.path.exists(path):
             if where == "run": ok = False; msgs.append("history_shock_mach missing")
             continue
@@ -326,6 +384,12 @@ def check(res, sedov_cli=False):
     hs = figure_file(P, "history_r_shock", "json")
     has_sedov = os.path.exists(hs) and "exact" in json.load(open(hs))
     prof = json.load(open(figure_file(P, "profiles_rho", "json")))
+    gtxt = ""
+    if rj.get("geometry"):                                        # P3: every profile sidecar records the run's geometry
+        for f in sorted(glob.glob(figure_file(P, "profiles_*", "json"))):
+            g = json.load(open(f)).get("geometry")
+            if g != rj["geometry"]: ok = False; msgs.append(f"{os.path.basename(f)}: geometry {g!r} vs run.json {rj['geometry']!r}")
+        gtxt = f"  geometry {rj['geometry']}"
     has_sedov_p = any("r_exact" in c for c in prof["curves"])
     if (has_sedov or has_sedov_p) and rj["kappa0"] != 0: ok = False; msgs.append("Sedov overlay on a kappa0 != 0 run")
     op = figure_file(P, "make_plots_options", "json")             # written by make_plots; CLI --sedov for older plots
@@ -336,7 +400,7 @@ def check(res, sedov_cli=False):
     print(f"{rj['name']:18s} {'PASS' if ok else 'FAIL'}  png {n['.png']} pdf {n['.pdf']} json {n['.json']}  "
           f"frame2d {len(f2)}  frame3d {len(f3)} ({'placeholder' if f3p else 'pyvista'})  mp4 {sorted(mp4)}  "
           f"{rtxt}  sedov {'yes' if has_sedov and has_sedov_p else 'no'}  "
-          f"limits T {sorted(lim['T'])[0] if lim['T'] else None}  {itxt}  {dtxt}  {mtxt}  {'  '.join(summ)}")
+          f"limits T {sorted(lim['T'])[0] if lim['T'] else None}  {itxt}  {dtxt}  {mtxt}  {'  '.join(summ)}{gtxt}")
     for m in msgs: print("    !", m)
     return ok
 

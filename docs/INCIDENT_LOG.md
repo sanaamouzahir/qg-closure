@@ -16,6 +16,99 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-26 [e1-land] P3: escape-corrupted scripted edit put real newlines into string literals (same class as the E3 CR entry below)
+Symptom:  make_p3_readmes.py (experiments/P3_physics_variety/shared_code) raised SyntaxError "unterminated
+          string literal" right after it was patched.
+Cause:    the patch was a python script inside a Bash heredoc in the agent's tool call.  The escaped \n
+          did not reach python intact.  It was written into the source as a real line break inside string
+          literals.
+Action:   the block was rewritten with the Edit tool, using triple-quoted strings (no escapes).  ast.parse is
+          OK and the READMEs were regenerated.  The generator is local-only and never deployed; ast.parse
+          caught the error before any use.  Every deployed P3 payload was sha-checked on both sides.
+Rule:     same class as the E3 entry below.  The retro's machine check (control-byte refusal) lives in the
+          E3 deploy.sh; the P3 deploy.sh does not have it yet.  Porting it is a follow-up for the P3
+          supervisor.  Edits that contain escapes go through the Edit tool or a .py file, never an inline
+          shell heredoc.
+
+## 2026-09-26 [e1-land] E3: escape-corrupted scripted edit put CR bytes into plot mathtext (2nd occurrence today; machine check added)
+Symptom:  after a scripted edit of E3_step_size_resolution/code/e3_plots.py the file failed to parse
+          (unterminated string at the h_acc legend); 10 raw carriage returns had replaced "\r" in
+          r"$h_{\rm acc}$"-type labels.  Same class as the runplots P3 entry below (same day).
+Cause:    the edit helper held the replacement text in a NON-raw Python string, so "\r" became CR.
+Action:   CRs replaced (byte scan: 0 control characters left in every E3 .py/.slurm/.sh); E3 deploy.sh
+          now refuses any file containing bytes 0x00-0x08 or 0x0b-0x1f (tested: detects a planted BEL,
+          passes tab/LF), in addition to its CR check.  Caught before any deploy of the broken file.
+Rule:     second occurrence -> machine check (lessons retro rule): the E3 deploy refuses control
+          characters; edits that write LaTeX go through the Edit tool or raw strings.
+
+## 2026-09-26 [e1-land] E3: jax.jit(R.f) after R.set_point could reuse a stale trace (vacuous t-check)
+Symptom:  fresh-context review of e3_ad.py / e3_ladder.py: the "t irrelevant" bitwise check compared
+          jax.jit(R.f) at two t values, but R.f is a bound method that reads self.t at trace time.
+Cause:    jax.jit caches traces by function equality and bound methods of the same object compare
+          equal, so the second jit could reuse the first trace: both operands from one expression (L008).
+Action:   f is now built as a NEW closure per (t, dt) (f_at in e3_ad.py and e3_ladder.f_e2); the smoke
+          AD run (job 24030656) gave d1u == f_E2 bitwise at every output; production uses the fixed code.
+Rule:     never re-jit a bound method after mutating its object; close over the constants in a new
+          function object (L008: a check must be able to fail).
+
+## 2026-09-26 [e1-land] E3: plan.json stale against widened FD stencil offsets
+Symptom:  review: after REF_OFFSETS was widened (FD spacings 1..64 reference steps, +-192 steps) the
+          setup/*/plan.json still stopped the reference 24 steps past t_end, so long-spacing stencils at
+          the last output would silently be missing and post would skip them.
+Cause:    the plan stores n_steps_total/ref_offsets_steps; nothing tied them to e3_common.REF_OFFSETS.
+Action:   e3_plan.py re-run on ORCD for all cases (before the production chain 24032976); e3_ladder
+          now asserts plan offsets == REF_OFFSETS and n_steps_total >= n_out*spo + max(offset);
+          combine enforces expected cell counts per gate instead of max over finite cells.
+Rule:     derived run parameters are asserted against their single source at run time (L009).
+
+## 2026-09-26 [e1-land] E3: deploy refused plan/case JSON without trailing LF
+Symptom:  first E3 deploy stopped: "no trailing LF in setup/G125/plan.json".
+Cause:    json.dump writes no final newline; archived case JSONs also lack one, and the heredoc deploy
+          needs it.
+Action:   setup/<case>/{plan,case,numerical_setup}.json are generated ON ORCD by e3_plan.py from the
+          archived runs (byte copies, sha checked against the archive) and never deployed; json_atomic
+          appends a newline.
+Rule:     deploy code only; data/setup files are produced where they are used.
+
+## 2026-09-26 [e1-land] runplots P3 extension: palette set drift + escape-corrupted edit (both caught before deploy)
+Symptom:  (a) after the BLOBc_k<i> lanes (P3_DESIGN sec. 7) got LANE_SLOT entries,
+          tools/runplots/tools/check_palette.py reported the P2 CVD minimum as
+          11.3 instead of the quoted 11.9 (exit 1 with the expected numbers):
+          the new P3 lanes were counted as P2 colours.  (b) a scripted edit of
+          tools/runplots/conventions.py wrote a raw carriage return into two
+          mathtext strings ("
+ho_b", "
+ho_{ijk}" became CR + "ho").
+Cause:    (a) check_palette.py carried its OWN copy of the P3 lane prefixes,
+          which did not list the new "BLOBc_" prefix (a second definition of
+          one constant, L009).  (b) "
+" inside a non-raw Python string in the
+          edit helper.
+Action:   (a) check_palette.py now reads P3_LANE_PREFIXES from conventions.py
+          (ast, like LANE_COLORS/LANE_SLOT); P2 numbers back to 18.1/7.7/23.2/11.9
+          (exit 0), P3 18 colours 22.9/11.3.  (b) the two CRs replaced; every
+          runplots file scanned for control characters (none left) before the
+          ORCD toy tests (job 24032306) and the deploy.
+Rule:     one definition per constant (L009): tools read lane sets from
+          conventions.py, never re-type them.  Edit helpers that write LaTeX use
+          raw strings, and a control-character scan of the edited files runs
+          before any deploy.
+
+## 2026-09-26 [e1-land] P3 local IC check: periodic-continuity test divided by a face value that is exactly 0
+Symptom:  check_p3_local.py (experiments/P3_physics_variety/shared_code) reported
+          TGV and KH "periodic continuity at faces" FAIL with relative jumps
+          ~1e+283.
+Cause:    the check's own scale: it normalised the x=0 vs x=1 face difference by
+          max|f| on the x=0 face, which is exactly 0 for u = V0 sin(2 pi x)...
+          (TGV) and v = A sin(4 pi x)... (KH); diff ~1e-17 / 1e-300.  The ICs
+          were fine.
+Action:   normalise by the field's max over the whole grid.  Rerun: worst jumps
+          2.5e-16 (TGV u), 4.9e-16 (KH v), 0 elsewhere; ALL LOCAL CHECKS PASS.
+          The check was corrected (not relaxed): the 1e-6 threshold is unchanged.
+Rule:     a relative check must take its denominator from a population that
+          cannot vanish by symmetry (field scale, not a boundary sample).  Same
+          class as CONVENTIONS section 12 (ratio with no denominator floor).
+
 ## 2026-09-26 [e1-land] P2 K1 128^3 grid-comparison script crashed on real tables
 Symptom:  compare_centre.py (case blast_g1.667_kappa0.216T1_mu1e-6_T01e-3,
           runs/N128_t1.2) crashed in diagnostics job 24020961.

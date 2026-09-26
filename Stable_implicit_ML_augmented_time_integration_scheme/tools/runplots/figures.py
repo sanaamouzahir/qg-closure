@@ -3,7 +3,9 @@
     slice_<field>_z<planes>_t<val>.png  horizontal slice(s) of one field at one time: one panel per plane of run.json
                                         slice_planes_z (P2: z0.5, the blast centre; P1: z0.30_0.40_0.70, the hot-spot centres)
     slices_<field>_sequence.png         the slices at t = 0, early, middle, end (one row per plane), shared colourbar
-    profiles_<field>.png                 radial profiles at four times (+ exact curve when given)
+    profiles_<field>.png                 radial profiles at four times (+ exact curve when given); P3 runs (run.json
+                                         "geometry"): plane averages <f>_yz vs x (planar_x), <f>_xz vs y (shear_y), the
+                                         x-line through (y_c, z_c) (periodic_3d) -- geo_profiles_figure
     history_<quantity>.png               time history of one diagnostic (family figures overlay lanes)
     history_dt_limits.png                dt used and the three explicit limits
 Each figure <stem> is written as png/<stem>.png, pdf/<stem>.pdf, json/<stem>.json under its plots root (runplots/paths.py).
@@ -148,7 +150,8 @@ def history_figure(runs, key, P, stem, logy=False, reference=None, extra_keys=No
         if key in getattr(run, "history_source", {}): cur["source"] = run.history_source[key]
         if key in getattr(run, "front_flags", {}): cur["flags"] = run.front_flags[key]
         if key == "shock_mach":                                  # the radius differentiated, c_0 and the method (order C)
-            cur["R_s"] = H["r_pjump"]; cur.update({k: v for k, v in run.shock_mach_info.items() if k != "method"})
+            cur["R_s"] = H[run.shock_mach_info.get("radius_key", "r_pjump")]      # P3 planar_x: the front x_s
+            cur.update({k: v for k, v in run.shock_mach_info.items() if k != "method"})
             data["method"] = run.shock_mach_info["method"]
         data["curves"].append(cur)
         for k2, ls in (extra_keys or {}).items():
@@ -203,3 +206,54 @@ def dt_limits_figure(run, P, stem):
     C.header(ax, run.params)
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
     C.save(fig, P, stem, data={k: H[k] for k in H if k.startswith("dt") or k == "t"}, runs=[run])
+
+
+# ---- P3 geometries ---------------------------------------------------------------------------------------------------
+# fields drawn per geometry (make_plots), their symbols and log axes (T, p when positive); label forms in geo_profile_label
+GEO_PROFILE_FIELDS = {
+    "planar_x":    ("rho", "p", "T", "u"),
+    "shear_y":     ("rho", "T", "u", "vrms"),
+    "periodic_3d": ("T", "rho", "speed"),
+}
+_GEO_SYM = {"rho": r"\rho", "p": "p", "T": "T", "u": "u", "v": "v", "w": "w", "speed": r"|\mathbf{v}|"}
+_GEO_LOG = {"p": True, "T": True}
+
+
+def geo_profile_label(geo, name):
+    """y-axis label of a geometry profile (math only): <f>_yz, <f>_xz, <v^2>_xz^(1/2), f(x, y_c, z_c)"""
+    if geo == "planar_x": return rf"$\langle {_GEO_SYM[name]}\rangle_{{yz}}$"
+    if geo == "shear_y":
+        if name == "vrms": return r"$\langle v^{2}\rangle_{xz}^{1/2}$"
+        return rf"$\langle {_GEO_SYM[name]}\rangle_{{xz}}$"
+    return rf"${_GEO_SYM[name]}(x,y_c,z_c)$"
+
+
+def geo_profiles_figure(run, name, P, stem, indices, overlays=()):
+    """geometry profiles of one field at several times for one run, optionally with other runs of the SAME geometry
+    overlaid (each in its own colour and grid line style).  Mixing geometries on one profile figure is refused."""
+    from .conventions import check_geometry
+    geo = check_geometry(run.params)
+    for o in overlays:
+        if check_geometry(o.params) != geo:
+            raise ValueError(f"profile figure {stem}: geometries {geo!r} and {o.params['geometry']!r} cannot share axes")
+    fig, ax = plt.subplots(figsize=(4.8, 3.0))
+    alphas = np.linspace(0.35, 1.0, len(indices))
+    data = dict(field=name, geometry=geo, abscissa="y" if geo == "shear_y" else "x", curves=[],
+                run_dirs=[run.dir] + [o.dir for o in overlays])
+    for i, a in zip(indices, alphas):
+        t = float(run.times[i])
+        for r_, lw in [(run, None)] + [(o, 1.0) for o in overlays]:
+            j = i if r_ is run else int(np.argmin(abs(r_.times - t)))   # overlays: nearest output (recorded, t_actual)
+            c, prof, info = r_.geo_profile(j, name)
+            tj = float(r_.times[j])
+            lab = rf"${C.kappa_line(r_.params)},\ N={int(r_.params['N'])}^{{3}},\ t={tj:.2f}$" if overlays else \
+                  rf"${C.kappa_line(r_.params)},\ t={tj:.2f}$"
+            kw = dict(color=C.lane_color(r_.lane), ls=C.grid_ls(r_.params["N"]), alpha=a, label=lab)
+            if lw: kw["lw"] = lw
+            ax.plot(c, prof, **kw)
+            data["curves"].append(dict(run=r_.name, t=tj, t_requested=t, coord=c, values=prof, **info))
+    ax.set_xlabel(r"$y$" if geo == "shear_y" else r"$x$"); ax.set_ylabel(geo_profile_label(geo, name))
+    if _GEO_LOG.get(name) and all(np.all(np.asarray(cu["values"]) > 0) for cu in data["curves"]): ax.set_yscale("log")
+    C.header(ax, run.params)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
+    C.save(fig, P, stem, data=data, runs=[run] + list(overlays))

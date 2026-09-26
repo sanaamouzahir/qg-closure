@@ -16,6 +16,11 @@ Outputs (family):
     <out_dir>/family_plots/png/ pdf/ json/ history_<key> with all lanes, profiles with lane S overlaid on each conduction lane
     (file stems and colours use the OLD lane id from run.json "lane" -- the case names are too long for stems; the legends
     are math-only, i.e. show the parameters, never a lane or case name)
+P3 runs (run.json "geometry" in periodic_3d / planar_x / shear_y; P3_DESIGN sec. 5): the same set, with geometry profiles
+(figures.geo_profiles_figure: plane averages vs x or y, or the x-line through (y_c, z_c)), the geometry histories
+GEO_HISTORY_KEYS and the case iso-surfaces in the 3D frames.  P3 family: history_<key>_<group> per group (TGV, SLABi,
+SLABp, KH, BLOB, BLOBc: one IC formula set per figure) and profiles_<field>_<lane>_grids overlaying the grid variants of one case
+(same geometry only; mixing geometries is refused).  A family mixing P3 and P1/P2 runs is refused.
 """
 import argparse, json, os, sys
 import numpy as np
@@ -27,6 +32,11 @@ from . import frames as FR
 HISTORY_KEYS = [("maxT", True), ("minrho", True), ("minp", True), ("maxmach", False), ("ratio", True),
                 ("r_shock", False), ("r_front", False), ("ekin_frac", False), ("mass_drift", True), ("energy_drift", True), ("limiter", False),
                 ("shock_mach", False)]                          # M_s = (dR_s/dt)/c_0, blast runs only (user order 2026-09-25, C)
+# P3 geometry histories (drawn only for runs with run.json "geometry", in addition to the generic HISTORY_KEYS; M_s of the
+# planar_x runs comes through "shock_mach" above, from x_s)
+GEO_HISTORY_KEYS = [("x_T", False), ("x_s", False), ("theta", False), ("theta_T", False), ("v_rms", False),
+                    ("ekin_ratio", False), ("enstrophy", True), ("T_rms", False), ("V_hot", False), ("V_cold", False), ("M_cold", False),
+                    ("planarity", True)]
 
 
 def sedov_radius(params):
@@ -51,6 +61,8 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
     miss = [k for k in C.SETUP_KEYS if k not in run.params]
     if miss: raise KeyError(f"{run_dir}: run.json lacks {miss}; run tools/runplots/tools/make_runjson.py --add-setup-keys first")
     P = C.run_plots(run.dir)
+    geo = C.check_geometry(run.params) if run.params.get("geometry") else None      # P3 runs only
+    if geo and sedov: raise ValueError(f"--sedov is a P2 blast overlay; {run.name} has geometry {geo}")
     idx = pick_indices(run)
     all_idx = list(range(len(run.times)))
     print(f"[{run.name}] {len(run.times)} outputs, t = {run.times[0]:.3g} .. {run.times[-1]:.3g}")
@@ -73,13 +85,23 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
     # radial profiles (single centred spot); Sedov curve for rho only if the run provides E0 and kappa0 == 0
     exact = None
     os.makedirs(P.json, exist_ok=True)
+    opts = dict(sedov=bool(sedov), fields=list(fields), do_3d=bool(do_3d), slice_planes_z=zs,
+                shock_mach=("drawn (history_shock_mach, frame2d third trace)" if run.history is not None and "shock_mach" in run.history
+                            else "absent: no pressure-jump radius column (no blast), trace not drawn"))
+    if geo:
+        opts["geometry"] = geo
+        opts["profiles"] = list(FIG.GEO_PROFILE_FIELDS[geo])
+        if not (run.history is not None and "shock_mach" in run.history):
+            opts["shock_mach"] = "absent: no planar shock front column x_s (planar_x runs only), trace not drawn"
     with open(C.figure_file(P, "make_plots_options", "json"), "w") as fh:     # read by tools/check_plots.py
-        json.dump(dict(sedov=bool(sedov), fields=list(fields), do_3d=bool(do_3d), slice_planes_z=zs,
-                       shock_mach=("drawn (history_shock_mach, frame2d third trace)" if run.history is not None and "shock_mach" in run.history
-                                   else "absent: no pressure-jump radius column (no blast), trace not drawn")), fh)
-    for name in ("rho", "p", "T", "vr"):
-        FIG.profiles_figure(run, name, P, f"profiles_{name}", idx, exact=exact, exact_label=exact_label,
-                            vline=rs if name == "rho" else None)
+        json.dump(opts, fh)
+    if geo:                                                      # P3: geometry profiles (plane averages / x-line)
+        for name in FIG.GEO_PROFILE_FIELDS[geo]:
+            FIG.geo_profiles_figure(run, name, P, f"profiles_{name}", idx)
+    else:
+        for name in ("rho", "p", "T", "vr"):
+            FIG.profiles_figure(run, name, P, f"profiles_{name}", idx, exact=exact, exact_label=exact_label,
+                                vline=rs if name == "rho" else None)
 
     _histories(run, P, rs, exact_label)
 
@@ -88,7 +110,7 @@ def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, 
         FR.frame2d(run, i, P, limits)
     FR.assemble(P.frames2d, "frame2d_%03d.png", os.path.join(P.video, "animation2d.mp4"), fps=fps)
     if do_3d:
-        levels = FR._levels(run, all_idx)
+        levels = FR.geo_surfaces(run, all_idx) if geo else FR._levels(run, all_idx)
         az = np.linspace(-150, -60, len(all_idx))
         for i in all_idx:
             FR.frame3d(run, i, P, levels, az[i])
@@ -104,6 +126,10 @@ def _histories(run, P, rs, exact_label):
                 ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
                 FIG.history_figure([run], key, P, f"history_{key}", logy=logy, reference=ref,
                                    exact=(rs, exact_label) if (key == "r_shock" and rs is not None) else None)
+        if run.params.get("geometry"):
+            for key, logy in GEO_HISTORY_KEYS:
+                if key in run.history:
+                    FIG.history_figure([run], key, P, f"history_{key}", logy=logy)
         if "dt" in run.history:
             FIG.dt_limits_figure(run, P, "history_dt_limits")
 
@@ -116,6 +142,10 @@ def family(out_dir, run_dirs):
     clash = {c: sorted(b) for c, b in cols.items() if len(b) > 1}
     assert not clash, f"lane colour clash in family: {clash}"
     P = C.family_plots(out_dir)
+    ngeo = sum(bool(r.params.get("geometry")) for r in runs)
+    if ngeo:
+        if ngeo != len(runs): raise ValueError("family mixes P3 (geometry) runs with P1/P2 runs")
+        return _geo_family(runs, P)
     for key, logy in HISTORY_KEYS:
         if any(r.history is not None and key in r.history for r in runs):
             ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
@@ -128,6 +158,29 @@ def family(out_dir, run_dirs):
             for name in ("rho", "p", "T"):
                 FIG.profiles_figure(r, name, P, f"profiles_{name}_{r.lane}_vs_{base[0].lane}", idx, overlay=base[0])
     print(f"[family] done -> {P.root}")
+
+
+def _geo_family(runs, P):
+    """P3 family figures: per group (conventions.group_tag: one IC formula set per figure) every history key any of its
+    runs has, lanes overlaid (history_<key>_<group>); per case with several grids, the geometry profiles of the grid
+    variants overlaid (profiles_<field>_<base lane>_grids; the finest grid is the base)"""
+    groups = {}
+    for r in runs: groups.setdefault(C.group_tag(r.params), []).append(r)
+    for tag, rs in groups.items():
+        for key, logy in HISTORY_KEYS + GEO_HISTORY_KEYS:
+            if any(r.history is not None and key in r.history for r in rs):
+                ref = (1.0, r"$\lambda_{\mathrm{diff}}=\lambda_{\mathrm{ac}}$") if key == "ratio" else None
+                FIG.history_figure(rs, key, P, f"history_{key}_{tag}", logy=logy, reference=ref)
+    cases = {}
+    for r in runs: cases.setdefault(r.params.get("case") or C.base_lane(r.lane), []).append(r)
+    for case, rs in cases.items():
+        if len(rs) < 2: continue
+        rs = sorted(rs, key=lambda r: -int(r.params["N"]))
+        geo = C.check_geometry(rs[0].params)
+        idx = pick_indices(rs[0])
+        for name in FIG.GEO_PROFILE_FIELDS[geo]:
+            FIG.geo_profiles_figure(rs[0], name, P, f"profiles_{name}_{C.base_lane(rs[0].lane)}_grids", idx, overlays=rs[1:])
+    print(f"[family P3] done -> {P.root}")
 
 
 def main(argv=None):
