@@ -26,6 +26,10 @@ Rules (ids from ~/.claude/lessons.yaml and CONVENTIONS.md sections):
   L019  k built as fftfreq(n)*n and then squared -- the bare mode index
         meeting a physical constant (factor (L/2pi)^2 = 16 at L = 8*pi).
   L021  numpy aliases removed in numpy >= 2 (np.trapz, np.float_, ...).
+  L022  every field/column of a loaded table (np.load npz, csv.DictReader
+        row, pd.read_*, genfromtxt names) cast to float with no dtype /
+        type / try / allowlist guard -- mixed-type tables crash (AST rule;
+        tests in test_check_lessons.py).
   S1a   the legacy RING-INDEX band scheme 0-10/10-25/25-50/50-85/85-128
         copied into new code (CONVENTIONS section 1 forbids it).
   S1b   band edges parsed out of a band NAME (int() on a key) instead of
@@ -109,6 +113,402 @@ def _waived(line):
 
 def _ctx(lines, i, back=3, fwd=1):
     return ' '.join(lines[max(0, i - 1 - back):min(len(lines), i + fwd)])
+
+
+# ---------------------------------------------------------------------------
+# L022: blind float cast of EVERY field of a loaded mixed-type table (AST).
+#
+# Production tables carry non-numeric fields next to the numbers: a JSON
+# 'meta' string in an npz (2026-08-06, nr_common.py), a boolean / status
+# column in a diagnostics.csv (2026-09-26, compare_centre.py).  A loop or
+# comprehension that iterates ALL keys/columns of such a table and casts
+# each one to float crashes only on the files that carry the extra field,
+# which reads as a physics difference between members.
+#
+# Flagged:  iteration over all fields of a table bound from a loader
+#   (np.load, csv.DictReader rows, pd.read_*, np.genfromtxt/recfromcsv with
+#   names) -- T, T.items()/keys()/values(), T.files, T.columns,
+#   T.dtype.names, reader.fieldnames -- whose body casts a field to float
+#   (float(), np.float64(), np.asarray/np.array/torch.tensor(..., float),
+#   .astype(float), pd.to_numeric without errors=); and whole-frame casts
+#   (df.astype(float), df.to_numpy(float), df.values.astype(float),
+#   pd.read_csv(..., dtype=float)).
+# Accepted (guard): a dtype/type test on the path to the cast (isinstance,
+#   .dtype / .kind, np.issubdtype, is_numeric_dtype, str.isnumeric/isdigit),
+#   a POSITIVE allowlist membership (`k in COLS`), an enclosing try/except
+#   catching ValueError/TypeError/Exception, or iteration over an explicit
+#   column list instead of the table.  A key DENYLIST (`if k == 't':
+#   continue`) is NOT a guard -- that was exactly the 2026-08-06 code.
+# ---------------------------------------------------------------------------
+import ast
+
+_L022_LOADERS = {
+    'load': 'npz',                       # np.load / numpy.load
+    'DictReader': 'rows',                # csv.DictReader
+    'read_csv': 'frame', 'read_table': 'frame', 'read_excel': 'frame',
+    'read_parquet': 'frame', 'read_fwf': 'frame', 'read_json': 'frame',
+    'genfromtxt': 'struct', 'recfromcsv': 'struct', 'recfromtxt': 'struct',
+}
+_L022_LOADER_MODS = {'np', 'numpy', 'csv', 'pd', 'pandas'}
+_L022_FLOAT_NAMES = {'float', 'float64', 'float32', 'double', 'float_',
+                     'f8', 'f4', 'd', 'float16', 'longdouble'}
+_L022_ARRAY_CTORS = {'asarray', 'array', 'asanyarray', 'ascontiguousarray',
+                     'tensor', 'as_tensor'}
+_L022_GUARD_CALLS = {'isinstance', 'issubdtype', 'is_numeric_dtype',
+                     'is_float_dtype', 'isnumeric', 'isdigit', 'isdecimal',
+                     'can_cast', 'select_dtypes'}
+_L022_GUARD_ATTRS = {'dtype', 'kind', 'dtypes'}
+_L022_CATCH = {'ValueError', 'TypeError', 'Exception', 'BaseException'}
+_L022_MSG = ('every field of a loaded table cast to float with no dtype/type '
+             'guard -- mixed-type tables (npz meta string, csv bool/status '
+             'column) crash here; branch on dtype.kind / isinstance, '
+             'try/except, or iterate an explicit column allowlist')
+
+
+def _l022_dotted(n):
+    parts = []
+    while isinstance(n, ast.Attribute):
+        parts.append(n.attr)
+        n = n.value
+    if isinstance(n, ast.Name):
+        parts.append(n.id)
+        return '.'.join(reversed(parts))
+    return None
+
+
+def _l022_loader_kind(call):
+    """table kind if `call` is a loader call, else None."""
+    if not isinstance(call, ast.Call):
+        return None
+    d = _l022_dotted(call.func)
+    if not d:
+        return None
+    mod, _, fn = d.rpartition('.')
+    if fn not in _L022_LOADERS:
+        return None
+    if fn == 'load' and mod not in ('np', 'numpy'):
+        return None                      # json.load / torch.load: not tables
+    if mod and mod.split('.')[0] not in _L022_LOADER_MODS:
+        return None
+    kind = _L022_LOADERS[fn]
+    if kind == 'struct' and fn == 'genfromtxt' and \
+            not any(k.arg == 'names' for k in call.keywords):
+        return None                      # plain numeric array, no fields
+    return kind
+
+
+def _l022_is_float_spec(n):
+    if n is None:
+        return False
+    if isinstance(n, ast.Constant) and isinstance(n.value, str):
+        return n.value.lower().lstrip('<>=') in _L022_FLOAT_NAMES
+    d = _l022_dotted(n)
+    return bool(d) and d.rpartition('.')[2] in _L022_FLOAT_NAMES
+
+
+def _l022_cast_arg(n):
+    """the expression being cast to float if `n` is a float cast, else None."""
+    if not isinstance(n, ast.Call):
+        return None
+    d = _l022_dotted(n.func) or ''
+    fn = d.rpartition('.')[2]
+    kw = {k.arg: k.value for k in n.keywords}
+    if d in ('float', 'np.float64', 'numpy.float64', 'np.float32',
+             'numpy.float32', 'np.double') and n.args:
+        return n.args[0]
+    if fn in _L022_ARRAY_CTORS and n.args and '.' in d:
+        spec = kw.get('dtype', n.args[1] if len(n.args) > 1 else None)
+        if _l022_is_float_spec(spec):
+            return n.args[0]
+    if fn == 'to_numeric' and 'errors' not in kw and n.args:
+        return n.args[0]
+    if isinstance(n.func, ast.Attribute) and n.func.attr == 'astype':
+        spec = kw.get('dtype', n.args[0] if n.args else None)
+        if _l022_is_float_spec(spec):
+            return n.func.value
+    return None
+
+
+def _l022_names(n):
+    return {x.id for x in ast.walk(n) if isinstance(x, ast.Name)}
+
+
+def _l022_is_guard_test(test, keyvars):
+    for x in ast.walk(test):
+        if isinstance(x, ast.Call):
+            d = _l022_dotted(x.func) or ''
+            if d.rpartition('.')[2] in _L022_GUARD_CALLS:
+                return True
+        if isinstance(x, ast.Attribute) and x.attr in _L022_GUARD_ATTRS:
+            return True
+        if isinstance(x, ast.Compare) and isinstance(x.left, ast.Name) \
+                and x.left.id in keyvars and len(x.ops) == 1 \
+                and isinstance(x.ops[0], ast.In):
+            return True                  # positive allowlist `k in COLS`
+        if isinstance(x, ast.Call) and _l022_is_pattern(x, keyvars):
+            return True                  # selection BY NAME PATTERN
+    return False
+
+
+def _l022_is_pattern(call, keyvars):
+    """k.startswith/endswith(...), or re.match/fullmatch/search / fnmatch
+    applied to a key var: fields selected by name pattern."""
+    f = call.func
+    if isinstance(f, ast.Attribute) and f.attr in ('startswith', 'endswith') \
+            and isinstance(f.value, ast.Name) and f.value.id in keyvars:
+        return True
+    d = _l022_dotted(f) or ''
+    return d.rpartition('.')[2] in ('match', 'fullmatch', 'search',
+                                    'fnmatch') and \
+        any(isinstance(a, ast.Name) and a.id in keyvars for a in call.args)
+
+
+def _l022_is_denylist_if(node, keyvars):
+    """`if k.startswith('meta'): continue` (not negated, name pattern only)
+    EXCLUDES the matching fields and casts everything else: a denylist,
+    never a guard.  `if not k.startswith('E_'): continue` is a selection."""
+    if not (isinstance(node, ast.If) and len(node.body) == 1 and
+            isinstance(node.body[0], ast.Continue) and not node.orelse):
+        return False
+    if isinstance(node.test, ast.UnaryOp) and isinstance(node.test.op,
+                                                         ast.Not):
+        return False
+    typed = any(
+        (isinstance(x, ast.Call) and
+         (_l022_dotted(x.func) or '').rpartition('.')[2] in _L022_GUARD_CALLS)
+        or (isinstance(x, ast.Attribute) and x.attr in _L022_GUARD_ATTRS)
+        for x in ast.walk(node.test))
+    return not typed
+
+
+def _l022_catches(tr):
+    for h in tr.handlers:
+        if h.type is None:
+            return True
+        types = h.type.elts if isinstance(h.type, ast.Tuple) else [h.type]
+        for t in types:
+            d = _l022_dotted(t) or ''
+            if d.rpartition('.')[2] in _L022_CATCH:
+                return True
+    return False
+
+
+class _L022:
+    def __init__(self):
+        self.taint = {}                  # name -> table kind
+        self.hits = []
+        self.parent = {}
+
+    # ---- taint: which names hold a loaded table / its rows ----------------
+    def kind_of(self, v):
+        k = _l022_loader_kind(v)
+        if k:
+            return k
+        if isinstance(v, ast.Name):
+            return self.taint.get(v.id)
+        if isinstance(v, ast.Call) and isinstance(v.func, ast.Name) \
+                and v.func.id in ('list', 'dict', 'tuple', 'sorted') \
+                and v.args:
+            return self.kind_of(v.args[0])
+        if isinstance(v, ast.Subscript):
+            k = self.kind_of(v.value)
+            if isinstance(v.slice, ast.Slice):
+                return k                 # rows[:n] is still rows
+            return 'row' if k == 'rows' else None
+        return None
+
+    def _bind(self, target, kind):
+        if kind and isinstance(target, ast.Name):
+            self.taint[target.id] = kind
+
+    def _bind_iter(self, target, it):
+        if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) \
+                and it.func.id == 'enumerate' and it.args:
+            it = it.args[0]
+            if isinstance(target, ast.Tuple) and len(target.elts) == 2:
+                target = target.elts[1]
+        if self.kind_of(it) == 'rows':
+            self._bind(target, 'row')
+
+    def taint_pass(self, tree):
+        for _ in range(3):               # a few passes for chained bindings
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Assign):
+                    k = self.kind_of(n.value)
+                    for t in n.targets:
+                        self._bind(t, k)
+                elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                    self._bind(n.target, self.kind_of(n.value))
+                elif isinstance(n, ast.withitem) and n.optional_vars:
+                    self._bind(n.optional_vars, self.kind_of(n.context_expr))
+                elif isinstance(n, (ast.For, ast.comprehension)):
+                    self._bind_iter(n.target, n.iter)
+
+    # ---- all-fields iteration -----------------------------------------------
+    def all_fields(self, it):
+        """mode in {'items','keys','values'} if `it` iterates every field of
+        a loaded table, else None."""
+        if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) \
+                and it.func.id in ('list', 'sorted', 'tuple', 'iter') \
+                and it.args:
+            return self.all_fields(it.args[0])
+        tab = ('npz', 'row', 'frame', 'struct')
+        if isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) \
+                and not it.args and self.kind_of(it.func.value) in tab:
+            return {'items': 'items', 'iteritems': 'items', 'keys': 'keys',
+                    'values': 'values'}.get(it.func.attr)
+        if isinstance(it, ast.Attribute):
+            if it.attr in ('files', 'columns') and \
+                    self.kind_of(it.value) in tab:
+                return 'keys'
+            if it.attr == 'fieldnames' and self.kind_of(it.value) == 'rows':
+                return 'keys'
+            if it.attr == 'names' and isinstance(it.value, ast.Attribute) \
+                    and it.value.attr == 'dtype' \
+                    and self.kind_of(it.value.value) in tab:
+                return 'keys'
+        if self.kind_of(it) in ('npz', 'row', 'frame'):
+            return 'keys'
+        return None
+
+    @staticmethod
+    def loopvars(target, mode):
+        """(keyvars, valuevars) bound by the loop target."""
+        elts = target.elts if isinstance(target, ast.Tuple) else [target]
+        ids = [x.id for x in elts if isinstance(x, ast.Name)]
+        if mode == 'items' and len(ids) == 2:
+            return {ids[0]}, {ids[1]}
+        if mode == 'values':
+            return set(), set(ids)
+        return set(ids), set()
+
+    @staticmethod
+    def derived(expr, keyvars, valvars):
+        """does `expr` read a field: a value var, or X[key var]?"""
+        for x in ast.walk(expr):
+            if isinstance(x, ast.Name) and x.id in valvars:
+                return True
+            if isinstance(x, ast.Subscript) and \
+                    isinstance(x.slice, ast.Name) and x.slice.id in keyvars:
+                return True
+        return False
+
+    def _enclosing_try(self, node):
+        cur = node
+        while cur is not None:
+            p = self.parent.get(cur)
+            if isinstance(p, ast.Try) and cur in p.body and _l022_catches(p):
+                return True
+            if isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef,
+                              ast.Module)):
+                return False
+            cur = p
+        return False
+
+    def guarded(self, node, loop, keyvars):
+        """a type/allowlist test or a catching try protects `node`."""
+        cur = node
+        while cur is not None and cur is not loop:
+            p = self.parent.get(cur)
+            if isinstance(p, (ast.If, ast.IfExp, ast.While)) and \
+                    cur is not p.test and \
+                    _l022_is_guard_test(p.test, keyvars):
+                return True
+            if isinstance(p, ast.Try) and cur in p.body and _l022_catches(p):
+                return True
+            cur = p
+        # an earlier guard in the same loop body (`if v.dtype.kind in 'USO':
+        # continue`) also protects the cast
+        if isinstance(loop, ast.For):
+            for s in ast.walk(loop):
+                if isinstance(s, ast.If) and s.lineno <= node.lineno and \
+                        _l022_is_guard_test(s.test, keyvars) and \
+                        not _l022_is_denylist_if(s, keyvars):
+                    return True
+        return self._enclosing_try(loop if loop is not None else node)
+
+    def check_body(self, loop, body_nodes, keyvars, valvars):
+        vv = set(valvars)                # names assigned from a field
+        for _ in range(2):
+            for b in body_nodes:
+                for n in ast.walk(b):
+                    if isinstance(n, ast.Assign) and \
+                            self.derived(n.value, keyvars, vv):
+                        for t in n.targets:
+                            vv |= _l022_names(t) - keyvars
+        for b in body_nodes:
+            for n in ast.walk(b):
+                arg = _l022_cast_arg(n)
+                if arg is None or not self.derived(arg, keyvars, vv):
+                    continue
+                if self.guarded(n, loop, keyvars):
+                    continue
+                self.hits.append((n.lineno, _L022_MSG))
+                return
+
+    def whole_frame(self, n):
+        kw = {k.arg: k.value for k in n.keywords}
+        if _l022_loader_kind(n) == 'frame' and \
+                _l022_is_float_spec(kw.get('dtype')):
+            if not self._enclosing_try(n):
+                self.hits.append((n.lineno, 'pd.read_* with dtype=float '
+                                  'casts EVERY column -- give a per-column '
+                                  'dtype dict or select numeric columns'))
+            return
+        if not isinstance(n.func, ast.Attribute) or \
+                n.func.attr not in ('astype', 'to_numpy'):
+            return
+        recv = n.func.value
+        if isinstance(recv, ast.Attribute) and recv.attr == 'values':
+            recv = recv.value
+        if self.kind_of(recv) not in ('frame', 'struct'):
+            return
+        spec = kw.get('dtype', n.args[0] if n.args else None)
+        if _l022_is_float_spec(spec) and not self.guarded(n, None, set()):
+            self.hits.append((n.lineno, 'whole loaded table cast to float -- '
+                              'mixed-type columns crash here; select_dtypes '
+                              'or an explicit column list first'))
+
+    def run(self, tree):
+        for p in ast.walk(tree):
+            for c in ast.iter_child_nodes(p):
+                self.parent[c] = p
+        self.taint_pass(tree)
+        if not self.taint:
+            return []
+        for n in ast.walk(tree):
+            if isinstance(n, ast.For):
+                mode = self.all_fields(n.iter)
+                if mode:
+                    kv, vv = self.loopvars(n.target, mode)
+                    self.check_body(n, n.body, kv, vv)
+            elif isinstance(n, (ast.DictComp, ast.ListComp, ast.SetComp,
+                                ast.GeneratorExp)):
+                for g in n.generators:
+                    mode = self.all_fields(g.iter)
+                    if not mode:
+                        continue
+                    kv, vv = self.loopvars(g.target, mode)
+                    if any(_l022_is_guard_test(c, kv) for c in g.ifs):
+                        continue
+                    elts = ([n.key, n.value] if isinstance(n, ast.DictComp)
+                            else [n.elt])
+                    self.check_body(n, elts, kv, vv)
+            elif isinstance(n, ast.Call):
+                self.whole_frame(n)
+        return sorted(set(self.hits))
+
+
+def scan_l022(src):
+    """[(lineno, message)] for rule L022 (AST); [] on unparsable source."""
+    import warnings
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')   # invalid escapes etc. in the
+            tree = ast.parse(src)             # scanned file are not L022
+    except (SyntaxError, ValueError):
+        return []
+    return _L022().run(tree)
 
 
 def scan_file(f):
@@ -223,6 +623,13 @@ def scan_file(f):
                                        f'subtracted -- <u\'v\'> = <uv> - '
                                        f'<u><v> (CONVENTIONS s13); this '
                                        f'omission FLIPPED THE SIGN once'))
+
+    # ---- L022: blind float cast of every field of a loaded table (AST) ----
+    for i, msg in scan_l022(src):
+        w = _waived(lines[i - 1]) if 0 < i <= len(lines) else None
+        if w:
+            continue                     # (a bare waiver is already L014)
+        out.append(('L022', i, msg))
     return out
 
 
