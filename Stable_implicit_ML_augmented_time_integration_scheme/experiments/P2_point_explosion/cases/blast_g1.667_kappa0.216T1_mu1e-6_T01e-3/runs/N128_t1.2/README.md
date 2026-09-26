@@ -11,8 +11,16 @@
 | initial state | T_0 = 1e-3, hot sphere T_s = 1, r0 = 0.08, tanh edge delta = 1/128, rho = 1, p = R T |
 | case JSON | `setup/case_K1_128.json` (byte copy of `../N64_t1.2/setup/case_K1_128.json`) |
 
-**Status.** Prepared on the laptop 2026-09-26. NOT deployed, NOT run: the ORCD socket `orcdw` was down at launch
-(`ssh -O check orcdw`: control socket missing).
+**Status.** Done 2026-09-26. Deploy: 13 files, sha256 equal on both sides (PROVENANCE c297374).
+Jobs: run 24020960 (L40S, 25 min); diagnostics 24020961 (CPU; its compare_centre step failed on float('True'), fixed);
+compare_centre 24024102 (after two more fixes: zero-denominator at t = 0, the 1e-6 rounding of snapshot file times);
+run.json 24023879; runplots 24023880 (check_plots PASS, videos 2 fps); P2 family 24024507 (22 runs, incl. g1.25 N128).
+
+**Headline.** 10112 steps to t = 1.200139 (64^3: 2511; x4.03). Heat (c_p) binds at every step. First dt 2.119276e-5
+(formula 2.1192763e-5). Wall 138.5 ms/step; t_f 44.05 +- 0.26 ms. Limiter counts 0. |E_total_rel| <= 4.3e-13,
+|mass_rel| <= 1.2e-13. lambda_diff/lambda_ac (c_v): 122.9 (t=0), min 50.1 (t=0.10), max 117.8 (t=0.50), 81.3 (t=1.2).
+128/64 ratio of ratios 1.94-2.12 at every output (2.021 at t = 1.2). max alpha_cv changes x0.97-1.06; centre-8 rho and T
+agree within 6% and 0.6%. The stiffness follows the physical grid law. Table: `tables/compare_centre_64_128.csv`.
 
 **Question.** Is K1's stiffness ratio lambda_diff/lambda_ac (c_v) (25-61 at 64^3) physical? Grid law if physical:
 the ratio about doubles at 128^3 (lambda_diff ~ dx^-2, lambda_ac ~ dx^-1) and the centre quantities converge.

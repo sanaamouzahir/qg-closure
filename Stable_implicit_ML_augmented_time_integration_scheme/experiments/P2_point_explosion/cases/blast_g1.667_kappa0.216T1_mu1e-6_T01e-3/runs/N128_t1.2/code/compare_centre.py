@@ -29,7 +29,7 @@ RUN_ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from kappa_law import parse_kappa, kappa_of  # noqa: E402  (single source of kappa(T), L009)
 DIAG_COLS = ("ratio_cv_over_ac_3vmag", "lambda_diff_cv", "lambda_ac_3vmag", "max_alpha_cv", "r_alpha_cv_max", "max_mach",
-             "min_rho", "max_T", "max_T_at_centre", "shock_r_neggrad_axis_mean", "shock_r_pjump_axis_mean",
+             "min_rho", "max_T", "shock_r_neggrad_axis_mean", "shock_r_pjump_axis_mean",
              "thermal_r_axis_mean", "E_total_rel", "mass_rel", "n_interp_lim_cum", "n_flux_lim_cum", "cum_steps")
 EDGES = np.array([0, 1, 2, 3, 4, 6, 7]) / 64.0
 BINS = [(0, 1), (1, 2), (2, 3), (3, 4), (6, 7)]      # in units of 1/64
@@ -84,7 +84,9 @@ def load_diag(rdir):
     out = {}
     with open(os.path.join(rdir, "tables", "diagnostics.csv")) as fh:
         for r in csv.DictReader(fh):
-            out[float(r["t"])] = {k: float(r[k]) for k in DIAG_COLS}
+            # L022: diagnostics.csv mixes dtypes (status text, bool max_T_at_centre); cast ONLY the numeric DIAG_COLS,
+            # an empty cell -> NaN (a gap, never 0; L016).  2026-09-26 fix: job 24020961 died on float('True').
+            out[float(r["t"])] = {k: (float(r[k]) if r[k] != "" else float("nan")) for k in DIAG_COLS}
     return out
 
 
@@ -114,10 +116,13 @@ def main():
             row[f"{k}_ratio_128_64"] = B[k] / A[k]
         for tag, dd, tt in (("64", d64, t64), ("128", d128, t128)):
             td = min(dd, key=lambda t: abs(t - tt))
-            assert abs(td - tt) <= 1e-9 * max(1.0, tt), (tag, td, tt)     # diagnostics.csv row = this snapshot
+            # diagnostics.csv row = this snapshot: snapshot times come from the cons_t%.6f file names (rounded to 1e-6,
+            # max error 5e-7) and outputs are 0.05 apart, so 1e-6 identifies the row uniquely
+            assert abs(td - tt) <= 1e-6, (tag, td, tt)
             row.update({f"diag_{k}_{tag}": v for k, v in dd[td].items()})
         for k in ("ratio_cv_over_ac_3vmag", "lambda_diff_cv", "lambda_ac_3vmag", "max_alpha_cv", "max_mach"):
-            row[f"diag_{k}_ratio_128_64"] = row[f"diag_{k}_128"] / row[f"diag_{k}_64"]
+            den = row[f"diag_{k}_64"]                                  # max_mach = 0 at t = 0 -> NaN (undefined), never inf
+            row[f"diag_{k}_ratio_128_64"] = row[f"diag_{k}_128"] / den if den != 0.0 else float("nan")
         rows.append(row)
         print(f"t={t64:.4f}  c8 rho {A['c8_rho_mean']:.4g}/{B['c8_rho_mean']:.4g}  min rho {A['min_rho']:.4g}/"
               f"{B['min_rho']:.4g}  max a_cv {A['max_alpha_cv']:.4g}/{B['max_alpha_cv']:.4g}  "

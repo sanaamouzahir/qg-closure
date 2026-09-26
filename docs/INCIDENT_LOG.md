@@ -16,6 +16,23 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-26 [e1-land] P2 K1 128^3 grid-comparison script crashed on real tables
+Symptom:  compare_centre.py (case blast_g1.667_kappa0.216T1_mu1e-6_T01e-3,
+          runs/N128_t1.2) crashed in diagnostics job 24020961.
+Cause:    three defects: (a) every column of diagnostics.csv was cast to
+          float, including the boolean max_T_at_centre; (b) divide by zero
+          on max Mach = 0 at t = 0; (c) output-time matching tolerance 1e-9,
+          while snapshot times parsed from filenames are rounded to 1e-6.
+          The script had been smoke-tested only on synthetic data with
+          exact times.
+Action:   dtype-aware parse; NaN on zero denominators; tolerance 1e-6.
+          Rerun as job 24024102 (25 rows).
+Rule:     smoke-test comparison scripts on the REAL tables of an existing
+          run (e.g. the 64^3 run against itself) before deploy, not only
+          on synthetic data. Same class as lesson L022 (blind cast of a
+          mixed-type table): second occurrence -> machine check required
+          (~/.claude/lessons.yaml, second-occurrence rule).
+
 ## 2026-09-25 [e1-land] Q10_128 restart-test job could delete archived outputs
 Symptom:  P2_Q10_128_rt.slurm ran `rm -rf` on its test directories. After the
           2026-09-25 restructure those directories were the archived

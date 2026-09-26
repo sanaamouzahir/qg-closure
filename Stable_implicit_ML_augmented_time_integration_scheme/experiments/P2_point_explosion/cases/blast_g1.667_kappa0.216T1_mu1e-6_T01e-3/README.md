@@ -23,3 +23,4 @@ Numerics (all P2 runs): JAX-Fluids 819edcd TGV setup (RK3, CFL 0.5, WENO5-Z / HL
 | run | old lane | N | end_time | first dt | headline |
 |---|---|---|---|---|---|
 | [`N64_t1.2`](runs/N64_t1.2/README.md) | `K1` | 64^3 | 1.2 | 8.477105e-5 | 2511 steps, heat-bound; ratio 61.4 -> 40.2 |
+| [`N128_t1.2`](runs/N128_t1.2/README.md) | `K1_128` | 128^3 | 1.2 | 2.119276e-5 | 10112 steps, heat-bound; ratio 122.9 -> 81.3; 128/64 ratio of ratios 1.94-2.12 (physical grid law) |
