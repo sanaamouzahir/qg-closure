@@ -3,6 +3,8 @@
 # (layout v2, 2026-09-25: experiments/P2_point_explosion/cases/blast_g1.667_kappa0.216T3_mu1e-6_T01e-3/runs/N64_t1.2/code; old lane C3_mu1em6).
 # (copy of E1's deploy.sh: writes files via one ssh session; prints sha256 both sides).
 set -e
+# Windows/MSYS path -> WSL path: accepts C:/x, C:\x, /c/x (Git Bash) and /mnt/c/x (already WSL); cygpath -u if present.
+to_wsl_path() { local p="$1"; command -v cygpath >/dev/null 2>&1 && p=$(cygpath -u "$p"); printf '%s\n' "$p" | sed -E 's#[\]#/#g; s#^([A-Za-z]):/#/\1/#; s#^/([A-Za-z])/#/mnt/\L\1/#'; }
 L="$(cd "$(dirname "$0")" && pwd)"
 R='~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/P2_point_explosion/cases/blast_g1.667_kappa0.216T3_mu1e-6_T01e-3/runs/N64_t1.2/code'
 {
@@ -17,4 +19,4 @@ R='~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/P2_point_e
 } > "$L/.deploy_payload.sh"
 echo "local:"; (cd "$L" && sha256sum *.py *.slurm PROVENANCE.txt ../setup/case_*.json ../setup/numerical_setup.json)
 echo "remote:"
-wsl.exe -e bash -c "ssh orcdw bash -s < '$(echo "$L/.deploy_payload.sh" | sed 's#^/c/#/mnt/c/#')'"
+wsl.exe -e bash -c "ssh orcdw bash -s < '$(to_wsl_path "$L/.deploy_payload.sh")'"

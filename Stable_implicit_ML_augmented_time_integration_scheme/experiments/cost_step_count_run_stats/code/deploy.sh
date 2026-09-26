@@ -6,6 +6,8 @@
 # of every sent file with the local one and exits 1 on any mismatch.  Never touches anything outside
 # ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/cost_step_count_run_stats/.
 set -e
+# Windows/MSYS path -> WSL path: accepts C:/x, C:\x, /c/x (Git Bash) and /mnt/c/x (already WSL); cygpath -u if present.
+to_wsl_path() { local p="$1"; command -v cygpath >/dev/null 2>&1 && p=$(cygpath -u "$p"); printf '%s\n' "$p" | sed -E 's#[\]#/#g; s#^([A-Za-z]):/#/\1/#; s#^/([A-Za-z])/#/mnt/\L\1/#'; }
 L="$(cd "$(dirname "$0")" && pwd)"
 S="$(cd "$L/../spec" && pwd)"
 R='~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/cost_step_count_run_stats'
@@ -29,7 +31,7 @@ P="$L/.deploy_payload.sh"
   for f in "${SPECS[@]}"; do echo "sha256sum ../spec/$(basename "$f") | sed 's#../spec/##'"; done
 } > "$P"
 LOCAL=$( (sha256sum "${FILES[@]}"; for f in "${SPECS[@]}"; do (cd "$S" && sha256sum "$(basename "$f")"); done) | sed 's# [*]#  #' | sort)
-WP=$(echo "$P" | sed 's#^/\([a-z]\)/#/mnt/\1/#')
+WP=$(to_wsl_path "$P")
 REMOTE=$(wsl.exe -e bash -c "ssh orcdw bash -s < '$WP'" | tr -d '\r' | sort)
 if [ "$LOCAL" == "$REMOTE" ]; then
   echo "DEPLOY OK: $(echo "$LOCAL" | wc -l) files, sha256 equal both sides"; echo "$LOCAL"

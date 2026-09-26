@@ -27,7 +27,7 @@ Run inputs (run root `R = experiments/<family>/cases/<case>/runs/<run>/`): `R/se
         frames3d/frame3d_<iii>.png              one per saved output: cutaway iso-surfaces (rho at the shock, T at the thermal front, T at the core)
         json/frame2d_<iii>.json                 colour limits, planes, M_s note (drawn or why not), symbol record of each 2D frame
         json/frame3d_<iii>.json                 iso-levels, azimuth, symbol record of each 3D frame
-        video/animation2d.mp4, animation3d.mp4  ffmpeg, 6 fps, H.264 (the PNG frames stay for Blender)
+        video/animation2d.mp4, animation3d.mp4  ffmpeg, 2 fps, H.264 (the PNG frames stay for Blender)
 ```
 Family figures (lanes overlaid, lane S overlaid on each conduction lane's profiles):
 ```
@@ -53,7 +53,9 @@ python -m runplots.make_plots --family <experiment_dir> <run_dir_1> <run_dir_2> 
 python tools/runplots/tools/check_plots.py [--sedov] <run_dir> ...                   # layout + content checks (PASS/FAIL)
 ```
 On ORCD as a job: `sbatch tools/runplots/tools/plot_run.slurm <run_dir> [options]` or `... plot_run.slurm --family <experiment_dir> <run_dirs>` (log in `logs/runplots/slurm/`, which must exist). Toy test: `python tools/runplots/tests/make_toy_run.py <base>` writes two toy runs `<base>/cases/toy_{C3,S}/runs/N32/` in the new layout (`--old-layout` for the flat pre-restructure layout).
-Options: `--fields T rho p mach`, `--fps 6`. Runtime at 64^3: about one minute per run for the 2D set; the 3D frames are the slow part.
+Options: `--fields T rho p mach`, `--fps 2`. Runtime at 64^3: about one minute per run for the 2D set; the 3D frames are the slow part.
+
+**Video frame rate (user order 2026-09-26):** 2 fps (was 6), defined once as `VIDEO_FPS` in `tools/runplots/conventions.py` and used by `frames.assemble` and the `--fps` default; a video lasts n_frames / 2 s. Videos made before 2026-09-26 were re-encoded at 2 fps from their existing frames (no re-plotting).
 
 ## 3. The two adapters (the only things to check against the real lanes)
 

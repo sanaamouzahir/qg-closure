@@ -96,6 +96,10 @@ FIELDS = {
 # Display only: the sidecar arrays, the colour norm and its limits are unchanged by it.
 FIELD_INTERPOLATION = "gaussian"
 
+# video frame rate of animation2d.mp4 / animation3d.mp4 (user order 2026-09-26: 6 -> 2 fps, slower playback);
+# the single source for frames.assemble and make_plots --fps; duration = n_frames / VIDEO_FPS
+VIDEO_FPS = 2
+
 def norm_for(name, vmin, vmax):
     f = FIELDS[name]
     if f.get("diverging"):

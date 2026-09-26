@@ -43,7 +43,7 @@ def pick_indices(run, n=4):
     return sorted(set([0, max(1, nt // 10), nt // 2, nt - 1]))
 
 
-def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, fps=6, history_only=False):
+def one_run(run_dir, fields=("T", "rho", "p", "mach"), do_3d=True, sedov=False, fps=C.VIDEO_FPS, history_only=False):
     """history_only: rewrite only the history_* figures and sidecars (e.g. after a HIST_COLUMNS or front-flag change);
     slices, profiles, frames and make_plots_options.json stay as they are."""
     C.apply_style()
@@ -137,7 +137,7 @@ def main(argv=None):
     ap.add_argument("--no-3d", action="store_true")
     ap.add_argument("--sedov", action="store_true", help="overlay the Sedov shock radius on kappa0 = 0 runs (needs E0 in run.json)")
     ap.add_argument("--fields", nargs="+", default=["T", "rho", "p", "mach"])
-    ap.add_argument("--fps", type=int, default=6)
+    ap.add_argument("--fps", type=int, default=C.VIDEO_FPS)
     ap.add_argument("--history-only", action="store_true", help="rewrite only the history_* figures and sidecars")
     a = ap.parse_args(argv)
     if a.family:

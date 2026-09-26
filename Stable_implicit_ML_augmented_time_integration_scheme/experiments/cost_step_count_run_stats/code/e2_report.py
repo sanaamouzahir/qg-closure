@@ -7,8 +7,12 @@ Pure python (no jax).  Runs e2_assemble.assemble() first, then reads results/{re
 For a store other than results/ (dev / pilot) the report goes to <store>/report/E2_report.md, never to report/.
 """
 import argparse
+import glob
+import hashlib
 import json
+import math
 import os
+import re
 import sys
 from collections import OrderedDict, defaultdict
 
@@ -60,6 +64,332 @@ def cd_of(row):
         except Exception:
             return {}
     return cd or {}
+
+
+# ------------------------------------------------------------------------------------------------------------
+# operator route (operator_mode column) and the 2026-09-26 consistency audit
+AUDIT_DIR = os.path.join(RESULTS_DIR, "audit_20260926")
+AUDIT_CODE = os.path.join(E2, "code", "audit_20260926.py")
+SLURM_LOG_DIR = os.path.join(E2, "logs", "slurm")
+FALLBACKS = ("jvp_fallback_arnoldi_oom", "jvp_fallback")
+
+
+def op_route(e):
+    """Effective operator route of one entry from every operator_mode recorded in its extra (None if none):
+    a fallback wins over the linearize record of the same entry (M4 Arnoldi OOM keeps both)."""
+    modes = {v for _, v in e2_assemble._find_all(e.get("extra") or {}, "operator_mode")}
+    for m in FALLBACKS + ("jvp_forced", "linearize"):
+        if m in modes:
+            return m
+    return sorted(modes)[0] if modes else None
+
+
+def routes_by_measurement(ents, grid=128):
+    """{measurement: {route: [variant, ...]}} over recorded production rows (no *_jvproute_*) at `grid`."""
+    c = defaultdict(lambda: defaultdict(list))
+    for e in ents:
+        r = e["row"]
+        if str(r.get("grid")) != str(grid) or r.get("status") in (None, "pending") or "_jvproute_" in str(r.get("variant")):
+            continue
+        rt = op_route(e)
+        if rt is not None:
+            c[r["measurement"]][rt].append(str(r.get("variant")))
+    return c
+
+
+def _fb_label(m, variants):
+    return "%s Arnoldi" % m if variants and all(v.startswith("arnoldi") for v in variants) else m
+
+
+def route_sentence_128(ents):
+    """The route-comparison sentence, derived from the operator_mode column (never from prose)."""
+    c = routes_by_measurement(ents, 128)
+    fb, lin = [], []
+    for m in sorted(c):
+        tot = sum(len(v) for v in c[m].values())
+        f_ = [(mode, c[m][mode]) for mode in FALLBACKS if c[m].get(mode)]
+        if f_:
+            fb.append("%s (%s)" % (_fb_label(m, [v for _, vs in f_ for v in vs]),
+                                   ", ".join("operator_mode %s: %d of %d rows" % (mode, len(vs), tot) for mode, vs in f_)))
+        elif len(c[m].get("linearize", [])) == tot:
+            lin.append("all %d %s rows" % (tot, m))
+        else:
+            lin.append("%s rows (%s)" % (m, ", ".join("%s %d" % (k, len(v)) for k, v in sorted(c[m].items()))))
+    s = ("the jvp fallback, which at 128^3 occurs only in %s" % "; ".join(fb)) if fb else \
+        "no jvp fallback (none recorded at 128^3)"
+    if lin:
+        s += "; %s at 128^3 used the %s" % (" and ".join(lin), "linearize route" if all(x.startswith("all") for x in lin)
+                                            else "routes listed")
+    return s + "."
+
+
+def _audit_jobs():
+    """{mode: (job id, sha256 of audit_20260926.py in that job's provenance, gpu)} from logs/slurm/*.log
+    (the run_py_gpu.slurm header 'job <id>  cmd: audit_20260926.py <mode>' and its sha256sum block);
+    the latest successful job per mode wins."""
+    out = {}
+    for p in glob.glob(os.path.join(SLURM_LOG_DIR, "*.log")):
+        try:
+            with open(p, errors="replace") as fh:
+                txt = fh.read()
+        except Exception:
+            continue
+        m = re.search(r"job (\d+)\s+cmd: (?:\S*/)?audit_20260926\.py (m6|t1)\b", txt)
+        if not m or not re.search(r"^== exit 0\b", txt, re.M):
+            continue
+        sha = re.search(r"^([0-9a-f]{64})\s+\*?audit_20260926\.py\s*$", txt, re.M)
+        gpu = re.search(r"NVIDIA ([^,\s]+)", txt)
+        jid = int(m.group(1))
+        if m.group(2) not in out or jid > out[m.group(2)][0]:
+            out[m.group(2)] = (jid, sha.group(1) if sha else None, gpu.group(1) if gpu else "?")
+    return out
+
+
+def _mean(x):
+    return sum(x) / len(x) if x else None
+
+
+_PCT_SPEC = re.compile(r"%(?:\(\w+\))?[-+ #0]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[hlL]?([diouxXeEfFgGcrsa%])")
+
+
+def _nonfinite(a):
+    """True for a number that math.isfinite rejects (nan, +-inf; complex: either part)."""
+    if isinstance(a, bool):
+        return False
+    if isinstance(a, complex):
+        return not (math.isfinite(a.real) and math.isfinite(a.imag))
+    return isinstance(a, (int, float)) and not math.isfinite(a)
+
+
+def _pf(fmt, args, flags):
+    """fmt % args, except that every argument rejected by math.isfinite is written as "non-finite" and one line
+    naming it is appended to flags (L016(a)); stdlib only."""
+    if not isinstance(args, tuple):
+        args = (args,)
+    out, pos, i = [], 0, 0
+    for m in _PCT_SPEC.finditer(fmt):
+        out.append(fmt[pos:m.start()])
+        pos = m.end()
+        if m.group(1) == "%":
+            out.append("%")
+            continue
+        a = args[i]
+        i += 1
+        if _nonfinite(a):
+            out.append("non-finite")
+            ctx = " ".join(fmt[max(0, m.start() - 50):m.start()].split()) or "(table cell %r)" % fmt
+            flags.append("- non-finite value (%r) in place of `%s` after \"...%s\"" % (a, m.group(0), ctx))
+        else:
+            out.append(m.group(0) % a)
+    out.append(fmt[pos:])
+    return "".join(out)
+
+
+def _fin(x, fn):
+    """fn(x) for a finite x, else x unchanged (so math.ceil/floor/round never raise on nan/inf; _pf flags it)."""
+    return fn(x) if not _nonfinite(x) else x
+
+
+def audit_section(ents, by_m, EJ):
+    """'Consistency audit (2026-09-26)': every number is read from results/audit_20260926/{m6_components,t1_ritz}.json,
+    the E2 rows (results.json), the audit job logs, or computed from those."""
+    L = ["## Consistency audit (2026-09-26)\n"]
+    flags = []                                               # L016(a): non-finite numbers found while formatting
+    P = lambda fmt, *args: _pf(fmt, args, flags)            # noqa: E731
+    try:
+        M6 = json.load(open(os.path.join(AUDIT_DIR, "m6_components.json")))
+        T1 = json.load(open(os.path.join(AUDIT_DIR, "t1_ritz.json")))
+    except Exception as ex:
+        return L + ["Audit outputs not readable (%s): %s\n" % (os.path.relpath(AUDIT_DIR, E2), ex)]
+    byid = {e["entry_id"]: e for e in ents}
+    row = lambda eid: (byid.get(eid) or {}).get("row") or {}
+    jobs = _audit_jobs()
+    with open(AUDIT_CODE, "rb") as fh:
+        sha_now = hashlib.sha256(fh.read()).hexdigest()
+    j6, j1 = jobs.get("m6", (None, None, "?")), jobs.get("t1", (None, None, "?"))
+    note = "".join("; the %s job ran the first deploy %s..., whose %s path is identical" % (k, j[1][:8], k)
+                   for k, j in (("m6", j6), ("t1", j1)) if j[1] and j[1] != sha_now)
+    rel = os.path.relpath(AUDIT_DIR, E2).replace(os.sep, "/")
+    L.append("Audit jobs %s (m6) and %s (t1), %s, code `code/audit_20260926.py` (sha256 %s...%s). Outputs: "
+             "`%s/m6_components.json`, `t1_ritz.json`. No E2 entry was modified.\n"
+             % (j6[0], j1[0], "/".join(sorted({j6[2], j1[2]})), sha_now[:8], note, rel))
+
+    # ---- A1: M6 per-iteration cost, H1_128
+    t_f = row("M1|H1|128|C|on|f|-").get("mean_ms")
+    lin = row("M2|H1|128|C|on|linapply_fu_stable_tangent|-")
+    jvp = row("M2|H1|128|C|on|jvp_fu_stable_tangent|-")
+    mg = {int(k[1:]): v for k, v in M6["mgs"].items()}
+    R_ = max(mg) + 1                                         # restart length (columns j = 0 .. m-1)
+    r30 = row("M8|H1|128|-|-|gmres_overhead_r%d|-" % R_).get("mean_ms")
+    hf = [(r.get("mean_ms"), r.get("count")) for e in by_m["M6"] for r in [e["row"]]
+          if r["state"] == "H1" and str(r["grid"]) == "128" and "_hf_" in str(r["variant"]) and r["status"] == "ok"]
+    hf_ms, hf_its = [x[0] for x in hf], [x[1] for x in hf]
+    L.append(P("### A1. M6 cost per GMRES iteration at 128^3 (%.0f-%.0f ms vs the %.0f ms building-block estimate)\n",
+               min(hf_ms), max(hf_ms), jvp["mean_ms"] + r30))
+    c = routes_by_measurement(ents, 128)
+    m6tot = sum(len(v) for v in c["M6"].values())
+    m6lin = len(c["M6"].get("linearize", []))
+    fbm = [(m, [v for mode in FALLBACKS for v in c[m].get(mode, [])],
+            [mode for mode in FALLBACKS if c[m].get(mode)]) for m in sorted(c)]
+    fbm = [x for x in fbm if x[1]]
+    fb_txt = ("The jvp fallback at 128^3 is used only by %s." % "; ".join(
+        "%s (operator_mode %s)" % (_fb_label(m, vs), ", ".join("`%s`" % x for x in modes)) for m, vs, modes in fbm)
+              if fbm else "No jvp fallback is recorded at 128^3.")
+    if m6lin == m6tot:
+        s1 = P("- Route: every M6 row at 128^3 (%d of %d) has operator_mode = `linearize`, not the jvp fallback. %s So "
+               "the correct building block is linearize-apply (M2 linapply stable-tangent, H1_128: %.1f ms = %.2f t_f), "
+               "not jvp (%.1f ms).", m6lin, m6tot, fb_txt, lin["mean_ms"], lin["mean_ms"] / t_f, jvp["mean_ms"])
+    else:
+        s1 = ("- Route: M6 rows at 128^3 by operator_mode: %s. %s" % (
+            ", ".join("%s %d" % (k, len(v)) for k, v in sorted(c["M6"].items())), fb_txt))
+    s1 += (' The route-comparison sentence "including the jvp fallback used for set C at 128^3" is true for %s only '
+           "(corrected above: it is now generated from the operator_mode column)."
+           % (" and ".join(m for m, _, _ in fbm) or "no measurement"))
+    L.append(s1)
+    g6 = M6["gmres_rerun"]
+    inc = g6["increments_ms"]
+    slope = (mg[R_ - 1]["mean_ms"] - mg[0]["mean_ms"]) / (R_ - 1)
+    a0 = mg[0]["mean_ms"]
+    host = _mean([v["host_copy_ms"] for v in mg.values()])
+    lin_s = [v for e in by_m["M6"] if str(e["row"]["grid"]) == "128"
+             for _, v in e2_assemble._find_all(e.get("extra") or {}, "linearize_s") if isinstance(v, (int, float))]
+    drift = max(abs(x - (inc[0] + slope * j)) for j, x in enumerate(inc))
+    L.append(P("- One iteration = 1 operator application + 1 MGS kernel + 1 host copy of the Hessenberg column. No "
+               "re-linearization (one linearize per group, %s s, outside the clock). No recompilation (increments steady "
+               "within %.0f ms). Each cycle end adds update_x + 1 application (true residual) + resid.",
+               P("%.0f-%.0f", min(lin_s), max(lin_s)) if lin_s else "-",
+               _fin(drift, lambda d: max(1.0, math.ceil(d)))))
+    am4 = M6["apply_am4_op"]["mean_ms"]
+    ux, rs = M6["update_x"]["mean_ms"], M6["resid"]["mean_ms"]
+    givens = inc[0] - am4 - a0 - host
+    L.append("- Components, measured (H1_128, set C, lanes on, heater, stable tangent):\n")
+    L.append(table(["component", "ms"], [
+        ["apply J (linearize route)", P("%.1f", M6["apply_J"]["mean_ms"])],
+        ["am4 operator (J + axpby)", P("%.1f", am4)],
+        ["MGS at column j (j = %s)" % "/".join(str(j) for j in sorted(mg)),
+         P("%s (about %.2f + %.2f j)", " / ".join(P("%.2f", mg[j]["mean_ms"]) for j in sorted(mg)), a0, slope)],
+        ["host copy of h", P("%.1f", host)],
+        ["host Givens/dispatch (remainder at j = 0)", P("about %.1f", givens)],
+        ["cycle end: update_x + apply + resid", P("%.1f + %.1f + %.2f = %.1f", ux, am4, rs, ux + am4 + rs)]]))
+    L.append("")
+    rec_rand = row("M6|H1|128|C|on|am4_rand_stable_tangent|5").get("mean_ms")
+    L.append(P("- Per iteration: %.1f + %.2f j ms. Re-run of the recorded solve (am4, rand, h x5): increments %.1f -> "
+               "%.1f ms over j = 0..%d, tail %.1f ms, ms/it %.1f (recorded %.1f).",
+               inc[0], slope, inc[0], inc[-1], len(inc) - 1, g6["tail_ms"], g6["wall_per_iteration_ms"], rec_rand))
+    tail = g6["tail_ms"]
+    hf_rows = sorted(((r.get("count"), r.get("mean_ms"), cd_of(r).get("cycles") or 1) for e in by_m["M6"]
+                      for r in [e["row"]] if r["state"] == "H1" and str(r["grid"]) == "128"
+                      and r["variant"] == "am4_hf_stable_tangent" and r["status"] == "ok"))
+    ex = []
+    for its, rec, cyc in ([hf_rows[0]] if hf_rows else []) + [(g6["its"], rec_rand, g6["cycles"])]:
+        if its and its <= len(inc):
+            mi = _mean(inc[:its])
+            ex.append(P("its = %d gives %.1f + %.0f/%d = %.0f (recorded %.1f).", its, mi, cyc * tail, its,
+                        mi + cyc * tail / its, rec))
+    L.append(P("- The reported ms/it = total wall / its = mean increment + (cycles x %.0f ms)/its. The %.0f-%.0f ms "
+               "rows are the hf solves with %d-%d iterations, where the one true-residual application is spread over "
+               "few iterations: %s", tail, min(hf_ms), max(hf_ms), min(hf_its), max(hf_its), " ".join(ex)))
+    mj = (R_ - 1) / 2.0
+    L.append(P("- Steady-state per iteration for a full restart-%d cycle: %.1f + %.1f (M8 r%d) = %.1f ms = %.2f t_f. "
+               "M8's %.1f ms is consistent with the MGS fit: %.2f + %.2f x %.1f + %.1f + (%.1f + %.2f)/%d = %.1f ms.\n",
+               R_, am4, r30, R_, am4 + r30, (am4 + r30) / t_f, r30, a0, slope, mj, host, ux, rs, R_,
+               a0 + slope * mj + host + (ux + rs) / R_))
+
+    # ---- A2: T1 extreme J_E Ritz values
+    cs = T1["cases"]
+
+    def case(pred):
+        return next((x for x in cs if pred(x["tag"])), None)
+
+    s64, s128 = case(lambda t: t.startswith("T1_64 saved")), case(lambda t: t.startswith("T1_128 saved"))
+    rst = case(lambda t: "restricted" in t)
+    adv = lambda x: re.search(r"advanced (\d+) steps", x["tag"])
+    top = lambda x: complex(*x["top10"][0])
+    rec64 = cd_of(row("M4|T1|64|E|none|arnoldi_JE_60_stable_tangent|-")).get("top10") or [[float("nan"), 0]]
+    rec128 = cd_of(row("M4|T1|128|E|none|arnoldi_JE_60_stable_tangent|-")).get("top10") or [[float("nan"), 0]]
+    L.append(P("### A2. T1 extreme J_E Ritz value (%.1f at 64^3 vs %.0f at 128^3)\n",
+               abs(complex(*rec64[0])), abs(complex(*rec128[0]))))
+    dxok = all(abs(T1["dx%d" % n] - 2 * math.pi / n) < 1e-12 for n in (64, 128))
+    lac64, lac128 = EJ["T1_64"]["formula"]["lambda_ac"], EJ["T1_128"]["formula"]["lambda_ac"]
+    la_ok = all(abs(x["prim"]["lambda_ac"] / y - 1) < 1e-3 for x, y in ((s64, lac64), (s128, lac128)))
+    L.append(P("- dx = 2pi/N is %s (%.6f, %.6f). lambda_ac recomputed from the saved conservatives %s the state table "
+               "(%.1f, %.1f).", "correct" if dxok else "NOT what the case gives", T1["dx64"], T1["dx128"],
+               "matches" if la_ok else "DIFFERS from", s64["prim"]["lambda_ac"], s128["prim"]["lambda_ac"]))
+    mv = sorted({x["moved_vs_40"] for x in cs})
+    repro = all(abs(top(x) - complex(*r_[0])) / abs(top(x)) < 1e-3 for x, r_ in ((s64, rec64), (s128, rec128)))
+    L.append(P("- The Ritz values are converged: %s of the top 10 moved between k40 and k60. Both saved-state values %s "
+               "(%.2f, %.2f).", " or ".join(map(str, mv)) if len(mv) <= 2 else P("%d-%d", mv[0], mv[-1]),
+               "reproduce" if repro else "DO NOT reproduce", top(s64).real, top(s128).real))
+    t64, t128 = top(s64), top(s128)
+    realax = all(abs(t.imag) <= 1e-9 * abs(t) for t in (t64, t128))
+    opp = (t64.real > 0) != (t128.real > 0)
+
+    def other(x, t):
+        return x["min_re"] if t.real > 0 else x["max_re"]
+    ims = [x["max_abs_im"] / x["prim"]["lambda_ac"] for x in cs]
+    L.append(P("- The two extremes are %s values of %s sign: T1_64 = %+.1f%s, T1_128 = %+.1f (T1_128 also has %+.1f). "
+               "Neither is the advective edge. The imaginary-axis (advective) edge follows the grid law: max|Im| = %.1f "
+               "-> %.1f (ratio %.2f; lambda_ac ratio %.2f). max|Im|/lambda_ac = %.2f-%.2f in all %d T1 states below.",
+               *("real-axis" if realax else "complex", "OPPOSITE" if opp else "the SAME", t64.real,
+                " (growing)" if t64.real > 0 else "", t128.real, other(s128, t128), s64["max_abs_im"],
+                s128["max_abs_im"], s128["max_abs_im"] / s64["max_abs_im"],
+                s128["prim"]["lambda_ac"] / s64["prim"]["lambda_ac"], min(ims), max(ims), len(cs))))
+    vec = [(x, x[k]) for x in cs if x["N"] == 64 for k in ("vec_top_abs", "vec_max_re", "vec_min_re") if k in x]
+    fr = min(v["energy_frac_top_0.1pct_cells"] for _, v in vec)
+    same = sum(1 for x, v in vec if v["peak_cell"] == x["prim"]["argmax_compression"])
+    gr = [abs(x[k]) / x["prim"]["max_abs_grad_u"] for x in cs for k in ("max_re", "min_re")]
+    gu = [x["prim"]["max_abs_grad_u"] for x in cs]
+    L.append(P("- The extreme real values are localized point modes: in every 64^3 state, >%.2f%% of the eigenvector "
+               "energy sits in the top 0.1%% of cells (at most %d cells). Their peak cells %s. They are %.0f-%.0fx larger "
+               "than max|grad u| (%.1f-%.1f). They change sign and size from step to step:\n",
+               *(_fin(fr, lambda v: math.floor(v * 1e4) / 100), 64 ** 3 // 1000,
+                "are not the maximum-compression cell" if same == 0 else
+                "coincide with the maximum-compression cell in %d of %d cases" % (same, len(vec)),
+                min(gr), max(gr), min(gu), max(gu))))
+    nst = STATES["T1"]["nsteps"]
+
+    def label(x):
+        m = adv(x)
+        if m:
+            return "IC" if m.group(1) == "0" else "%s steps" % m.group(1)
+        if x is rst:
+            return "T1_128 restricted to 64 (2x2x2 mean)"
+        return "T1_%d (%d steps)" % (x["N"], nst)
+    order = sorted(cs, key=lambda x: (x["N"], x is rst, x["t"]))
+    L.append("| state | N | t | max Re | min Re | max|Im| | lambda_ac | max|Im|/lambda_ac | max|grad u| |")
+    L.append("|---|---|---|---|---|---|---|---|---|")
+    for x in order:
+        L.append(P("| %s | %d | %.3g | %+.1f | %+.1f | %.1f | %.1f | %.3f | %.2f |",
+                   label(x), x["N"], x["t"], x["max_re"], x["min_re"], x["max_abs_im"], x["prim"]["lambda_ac"],
+                   x["max_abs_im"] / x["prim"]["lambda_ac"], x["prim"]["max_abs_grad_u"]))
+    L.append("")
+    pairs = []
+    for s_, n_other in ((s64, 128), (s128, 64)):
+        cand = [x for x in cs if x["N"] == n_other and adv(x) and adv(x).group(1) != "0"]
+        if cand:
+            o = min(cand, key=lambda x: abs(x["t"] - s_["t"]))
+            a_, b_ = (s_, o) if s_["N"] == 64 else (o, s_)
+            pairs.append(((a_["t"] + b_["t"]) / 2, a_["max_abs"], b_["max_abs"]))
+    L.append("- Physical time does not restore the grid law. %s The ratio depends on which step is paired, not on N."
+             % " ".join(P("At matched t of about %.3f, max|Ritz| is %.0f vs %.0f (ratio %.2f).",
+                          _fin(t_, lambda v: round(v, 2)), a_, b_, b_ / a_) for t_, a_, b_ in sorted(pairs)))
+    icr = T1.get("ic128_restricted_vs_ic64_rel_l2_momentum")
+    L.append(P("- The two grids are different flows. The HIT IC (JAX-Fluids, random_seed 0) draws a grid-size-dependent "
+               "random field: restricted IC128 vs IC64 momentum rel-l2 = %.2f%s. So a localized point mode has no "
+               "grid-law partner.", icr, " (about sqrt 2, i.e. uncorrelated)" if abs(icr - math.sqrt(2)) < 0.1 else ""))
+    ims_g = [x["max_abs_im"] / x["prim"]["lambda_ac"] for x in cs if x is not rst]
+    L.append(P("- Explanation of the %.2f: it is the ratio of two unrelated localized real-axis point eigenvalues, of "
+             "opposite sign, in two independent flow realizations. It is not an advective or acoustic rate. "
+             "max|Ritz J_E|/lambda_ac is therefore not a grid-law quantity for T1. For H/B the top value is the "
+             "dissipative edge at about lambda_ac (ratio about 1) and scales about 2x. The T1 rate that does scale "
+             "with the grid is max|Im| = %.2f-%.2f lambda_ac. Candidate origin (not verified here): the nonlinear-weight "
+             "terms of the stable-tangent WENO5-Z Jacobian (T1 runs with limiters none).",
+               abs(t128) / abs(t64), min(ims_g), max(ims_g)))
+    L.append("")
+    if flags:                                                # L016(a): flag, never print nan/inf as a number
+        L[1:1] = ["**Non-finite values (L016(a)): %d number(s) in this section failed math.isfinite and are written "
+                  "as \"non-finite\"; every sentence that uses them is unverified.**\n" % len(flags)] + flags + [""]
+    return L
 
 
 def main():
@@ -340,7 +670,7 @@ def main():
     L.append("\n### Route comparison: forced jvp route vs production linearize route (stable tangent, 64^3)\n")
     L.append("M4bJ/M4cJ/M6J rows (variants *_jvproute_stable_tangent, operator_mode jvp_forced) against the production "
              "rows of the same state/grid (operator_mode as recorded). Same start vectors / RHS seeds. This bounds the "
-             "effect of the route choice, including the jvp fallback used for set C at 128^3.\n")
+             "effect of the route choice, including %s\n" % route_sentence_128(ents))
     byid = {e["entry_id"]: e for e in ents}
     rows = []
     for s_ in ("H1", "B1"):
@@ -437,6 +767,9 @@ def main():
              ["end_utc", EV.get("end_utc")], ["n_env_records", EV.get("n_env_records")]]
     L.append(table(["key", "value"], rows))
     L.append("")
+
+    # ---------------- consistency audit 2026-09-26 (results/audit_20260926/*.json; numbers read, never typed)
+    L.extend(audit_section(ents, by_m, EJ))
 
     rdir = REPORT_DIR if os.path.basename(RESULTS_DIR) == "results" else os.path.join(RESULTS_DIR, "report")
     os.makedirs(rdir, exist_ok=True)

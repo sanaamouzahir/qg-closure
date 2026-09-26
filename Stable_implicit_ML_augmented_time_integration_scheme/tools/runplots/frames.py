@@ -7,7 +7,7 @@
     plots/animation/json/frame2d_<iii>.json      colour limits, imshow interpolation, slice planes, M_s note, symbol record
     plots/animation/frames3d/frame3d_<iii>.png   cutaway iso-surfaces: rho at the shock, T at the thermal front, T at the core
     plots/animation/json/frame3d_<iii>.json      iso-levels, azimuth, symbol record (definitions block, order B)
-    plots/animation/video/animation2d.mp4, animation3d.mp4   (ffmpeg, 6 fps; frames are kept for Blender)
+    plots/animation/video/animation2d.mp4, animation3d.mp4   (ffmpeg, C.VIDEO_FPS = 2 fps; frames are kept for Blender)
 Folder names come from runplots/paths.py (layout v2).
 The 3D frame uses PyVista (off-screen) when importable; otherwise a matplotlib placeholder (flagged in the file name).
 """
@@ -188,7 +188,7 @@ def _frame3d_mpl(run, i, out_path, levels, azim):
     return rec
 
 
-def assemble(frames_dir, pattern, out_mp4, fps=6):
+def assemble(frames_dir, pattern, out_mp4, fps=C.VIDEO_FPS):
     """frames -> H.264 MP4 (even dimensions enforced); frames stay on disk for Blender"""
     os.makedirs(os.path.dirname(out_mp4), exist_ok=True)
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", os.path.join(frames_dir, pattern),
