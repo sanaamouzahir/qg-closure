@@ -2119,3 +2119,47 @@ none
 | start_utc | 2026-09-26T00:33:46+00:00 |
 | end_utc | 2026-09-26T07:36:07+00:00 |
 | n_env_records | 373 |
+
+## Consistency audit (2026-09-26)
+
+Audit jobs 23993946 (m6) and 23993985 (t1), L40S, code `code/audit_20260926.py` (sha256 8ef3f64a...; the m6 job ran the first deploy 95b7dc18..., whose m6 path is identical). Outputs: `results/audit_20260926/m6_components.json`, `t1_ritz.json`. No E2 entry was modified.
+
+### A1. M6 cost per GMRES iteration at 128^3 (207-240 ms vs the 136 ms building-block estimate)
+
+- Route: every M6 row at 128^3 (80 of 80) has operator_mode = `linearize`, not the jvp fallback. The jvp fallback at 128^3 is used only by M4 Arnoldi (operator_mode `jvp_fallback_arnoldi_oom`). So the correct building block is linearize-apply (M2 linapply stable-tangent, H1_128: 174.7 ms = 4.05 t_f), not jvp (124.6 ms). The route-comparison sentence "including the jvp fallback used for set C at 128^3" is true for M4 only.
+- One iteration = 1 operator application + 1 MGS kernel + 1 host copy of the Hessenberg column. No re-linearization (one linearize per group, 23-25 s, outside the clock). No recompilation (increments steady within 1 ms). Each cycle end adds update_x + 1 application (true residual) + resid.
+- Components, measured (H1_128, set C, lanes on, heater, stable tangent):
+
+| component | ms |
+|---|---|
+| apply J (linearize route) | 173.7 |
+| am4 operator (J + axpby) | 173.8 |
+| MGS at column j (j = 0/5/15/29) | 1.25 / 4.34 / 10.79 / 19.07 (about 1.25 + 0.61 j) |
+| host copy of h | 0.3 |
+| host Givens/dispatch (remainder at j = 0) | about 2.5 |
+| cycle end: update_x + apply + resid | 4.1 + 173.8 + 0.45 = 178.3 |
+
+- Per iteration: 177.9 + 0.61 j ms. Re-run of the recorded solve (am4, rand, h x5): increments 177.9 -> 188.6 ms over j = 0..19, tail 178.2 ms, ms/it 191.6 (recorded 192.1).
+- The reported ms/it = total wall / its = mean increment + (cycles x 178 ms)/its. The 207-240 ms rows are the hf solves with 3-8 iterations, where the one true-residual application is spread over few iterations: its = 3 gives 177.4 + 188/3 = 240 (recorded 240.3). its = 20 gives 183.2 + 178/20 = 192 (recorded 192.1).
+- Steady-state per iteration for a full restart-30 cycle: 173.8 + 10.7 (M8 r30) = 184.5 ms = 4.27 t_f. M8's 10.7 ms is consistent with the MGS fit: 1.25 + 0.61 x 14.5 + 0.3 + (4.1 + 0.45)/30 = 10.5 ms.
+
+### A2. T1 extreme J_E Ritz value (926.4 at 64^3 vs 1175 at 128^3)
+
+- dx = 2pi/N is correct (0.098175, 0.049087). lambda_ac recomputed from the saved conservatives matches the state table (154.6, 339.2).
+- The Ritz values are converged: 0 or 1 of the top 10 moved between k40 and k60. Both saved-state values reproduce (926.38, -1174.71).
+- The two extremes are real-axis values of OPPOSITE sign: T1_64 = +926.4 (growing), T1_128 = -1174.7 (T1_128 also has +779.6). Neither is the advective edge. The imaginary-axis (advective) edge follows the grid law: max|Im| = 109.3 -> 250.6 (ratio 2.29; lambda_ac ratio 2.19). max|Im|/lambda_ac = 0.68-0.74 in all 7 T1 states below.
+- The extreme real values are localized point modes: in every 64^3 state, >99.99% of the eigenvector energy sits in the top 0.1% of cells (at most 262 cells). Their peak cells are not the maximum-compression cell. They are 60-1200x larger than max|grad u| (7.1-7.7). They change sign and size from step to step:
+
+| state | N | t | max Re | min Re | max|Im| | lambda_ac | max|Im|/lambda_ac | max|grad u| |
+|---|---|---|---|---|---|---|---|---|
+| IC | 64 | 0 | +1210.1 | -1109.6 | 110.9 | 155.8 | 0.711 | 7.29 |
+| 5 steps | 64 | 0.0207 | +463.7 | -1127.0 | 109.3 | 154.9 | 0.706 | 7.54 |
+| T1_64 (10 steps) | 64 | 0.0414 | +926.4 | -533.5 | 109.3 | 154.6 | 0.707 | 7.66 |
+| T1_128 restricted to 64 (2x2x2 mean) | 64 | 0.0199 | +902.2 | -2111.7 | 114.5 | 168.3 | 0.680 | 7.09 |
+| IC | 128 | 0 | +8690.9 | -8906.1 | 252.1 | 339.1 | 0.743 | 7.29 |
+| T1_128 (10 steps) | 128 | 0.0199 | +779.6 | -1174.7 | 250.6 | 339.2 | 0.739 | 7.37 |
+| 20 steps | 128 | 0.0397 | +713.7 | -1903.5 | 250.7 | 338.9 | 0.740 | 7.59 |
+
+- Physical time does not restore the grid law. At matched t of about 0.020, max|Ritz| is 1127 vs 1175 (ratio 1.04). At matched t of about 0.040, it is 926 vs 1904 (ratio 2.06). The ratio depends on which step is paired, not on N.
+- The two grids are different flows. The HIT IC (JAX-Fluids, random_seed 0) draws a grid-size-dependent random field: restricted IC128 vs IC64 momentum rel-l2 = 1.41 (about sqrt 2, i.e. uncorrelated). So a localized point mode has no grid-law partner.
+- Explanation of the 1.27: it is the ratio of two unrelated localized real-axis point eigenvalues, of opposite sign, in two independent flow realizations. It is not an advective or acoustic rate. max|Ritz J_E|/lambda_ac is therefore not a grid-law quantity for T1. For H/B the top value is the dissipative edge at about lambda_ac (ratio about 1) and scales about 2x. The T1 rate that does scale with the grid is max|Im| = 0.71-0.74 lambda_ac. Candidate origin (not verified here): the nonlinear-weight terms of the stable-tangent WENO5-Z Jacobian (T1 runs with limiters none).
