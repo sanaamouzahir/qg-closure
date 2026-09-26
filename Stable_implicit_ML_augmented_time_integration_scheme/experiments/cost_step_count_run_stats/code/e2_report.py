@@ -314,17 +314,72 @@ def main():
         det = (x.get("extra") or {}).get("detail") or {}
         for cfg, v in (cd.get("per_config") or {}).items():
             d = det.get(cfg, {})
+            dil = v.get("agree_by_dilation") or {}
             rows.append([x["row"]["state"], x["row"]["grid"], cfg, g(v.get("primal_bitwise")), g(v.get("lin_max")),
-                         g(v.get("agree_max")), g(d.get("agree_rand_inside_flat")), g(d.get("n_flat_core")),
-                         g(d.get("n_flat_dilated")), g((d.get("stock_rand") or {}).get("additivity")),
-                         g((d.get("stable_rand") or {}).get("additivity")), g(v.get("pass"))])
-        rows.append([x["row"]["state"], x["row"]["grid"], "ALL", "", "", "", "", "", "", "", "",
+                         g(v.get("agree_max")), g(dil.get("0")), g(dil.get("2")), g(dil.get("4")), g(dil.get("8")),
+                         g(dil.get("12")), g(v.get("stock_add_outside")), g(d.get("agree_rand_inside_flat")),
+                         g(d.get("n_flat_core")), g(d.get("n_flat_dilated")),
+                         g((d.get("stock_rand") or {}).get("additivity")),
+                         g((d.get("stable_rand") or {}).get("additivity")), g(v.get("linearize_vs_jvp_rand")),
+                         g(v.get("pass"))])
+        rows.append([x["row"]["state"], x["row"]["grid"], "ALL", "", "", "", "", "", "", "", "", "", "", "", "",
+                     "", "", "",
                      "%s (tol lin %s, agree %s)" % (g(cd.get("pass")), g(cd.get("tol_linearity")),
                                                      g(cd.get("tol_agreement")))])
+    L.append("Gate: primal bitwise; stable linearity <= 1e-12; agreement with stock <= 1e-10 outside the flat core "
+             "dilated by 8 cells (coordinator ruling 2026-09-26: within 4-8 cells the stock JVP is itself non-linear, "
+             "column 'stock add. outside D'). Columns dil k = rel diff (random v) outside the core dilated by k cells.\n")
     L.append(table(["state", "N", "set_lim", "primal bitwise", "max linearity defect (stable)",
-                    "max rel diff outside flat D", "rel diff inside D (random v)", "#flat core cells",
-                    "#cells in D (dilated 4)", "stock additivity (random)", "stable additivity (random)", "pass"],
+                    "gate: max rel diff outside D (dil 8)", "dil 0", "dil 2", "dil 4", "dil 8", "dil 12",
+                    "stock add. outside D", "rel diff inside D (random v)", "#flat core cells",
+                    "#cells in D (dil 8)", "stock additivity (random)", "stable additivity (random)",
+                    "linearize vs jvp route (random v)", "pass"],
                    rows) if rows else "M0 not recorded yet.")
+
+    # ---------------- route comparison (coordinator ruling 2026-09-26)
+    L.append("\n### Route comparison: forced jvp route vs production linearize route (stable tangent, 64^3)\n")
+    L.append("M4bJ/M4cJ/M6J rows (variants *_jvproute_stable_tangent, operator_mode jvp_forced) against the production "
+             "rows of the same state/grid (operator_mode as recorded). Same start vectors / RHS seeds. This bounds the "
+             "effect of the route choice, including the jvp fallback used for set C at 128^3.\n")
+    byid = {e["entry_id"]: e for e in ents}
+    rows = []
+    for s_ in ("H1", "B1"):
+        for tag, ts in (("JE", "E"), ("JC", "C")):
+            for k in (40, 60):
+                a = byid.get("M4|%s|64|%s|on|arnoldi_%s_%d_stable_tangent|-" % (s_, ts, tag, k))
+                b = byid.get("M4|%s|64|%s|on|arnoldi_%s_%d_jvproute_stable_tangent|-" % (s_, ts, tag, k))
+                if not a or not b or a["row"].get("status") != "ok" or b["row"].get("status") != "ok":
+                    rows.append([s_, "J_%s" % ts, k, "missing", "", "", "", ""])
+                    continue
+                ta, tb = cd_of(a["row"]), cd_of(b["row"])
+                try:
+                    za = [complex(x[0], x[1]) for x in ta["top10"]]
+                    zb = [complex(x[0], x[1]) for x in tb["top10"]]
+                    dd = sorted(min(abs(p_ - q_) for q_ in zb) / max(abs(p_), 1e-300) for p_ in za)
+                    rows.append([s_, "J_%s" % ts, k, g(za[0].real), g(zb[0].real), g(dd[-1]), g(dd[len(dd) // 2]),
+                                 "%s / %s" % (((a.get("extra") or {}).get("operator") or {}).get("operator_mode"),
+                                              ((b.get("extra") or {}).get("operator") or {}).get("operator_mode"))])
+                except Exception as ex:
+                    rows.append([s_, "J_%s" % ts, k, "unparsed: %s" % ex, "", "", "", ""])
+    L.append(table(["state", "operator", "Arnoldi k", "top Ritz Re (linearize)", "top Ritz Re (jvp)",
+                    "max rel dist top-10", "median rel dist top-10", "operator_mode lin / jvp"], rows))
+    L.append("")
+    rows = []
+    for s_ in ("H1", "B1"):
+        for v in ("am4_hf", "am4_rand", "bdf4_hf", "bdf4_rand"):
+            for m in (1, 5, 20):
+                a = byid.get("M6|%s|64|C|on|%s_stable_tangent|%d" % (s_, v, m))
+                b = byid.get("M6|%s|64|C|on|%s_jvproute_stable_tangent|%d" % (s_, v, m))
+                if not a or not b:
+                    rows.append([s_, v, m, "missing", "", "", ""])
+                    continue
+                ca, cb = cd_of(a["row"]), cd_of(b["row"])
+                f4 = lambda c: "%s/%s/%s/%s" % (c.get("its_1e-6"), c.get("its_1e-8"), c.get("its_1e-10"),
+                                               c.get("its_1e-12"))
+                rows.append([s_, v, m, f4(ca), f4(cb), g(ca.get("true_final_residual")),
+                             g(cb.get("true_final_residual"))])
+    L.append(table(["state", "operator_rhs", "h mult", "its 1e-6/8/10/12 (linearize)", "its (jvp)",
+                    "true residual (linearize)", "true residual (jvp)"], rows))
 
     # ---------------- (viii) non-ok
     L.append("\n## (viii) Entries not finished or not ok\n")
@@ -341,7 +396,11 @@ def main():
 
     # ---------------- (ix) deviations
     L.append("\n## (ix) Deviations from the instructions\n")
-    L.append("_Supervisor: fill in._\n")
+    try:
+        with open(os.path.join(E2, "report", "E2_deviations.md")) as fh:
+            L.append(fh.read())
+    except Exception as ex:
+        L.append("_E2_deviations.md not readable: %s_\n" % ex)
     L.append("Caveats (recorded): (1) Jacobian-based rows of sets A/E/C use the stable-tangent WENO5-Z JVP by "
              "coordinator decision 2026-09-26 (variants *%s, jvp_rule stable_tangent); the stock rows are the "
              "comparison variant (jvp_rule stock_jvp). (2) Residual floor: in near-flat stencils the WENO-Z "
@@ -358,7 +417,7 @@ def main():
         st = e["row"].get("status") or ""
         if st.startswith("error:f_ref_mismatch") or st.startswith("error:jvp_rule_mismatch"):
             auto.append([e["entry_id"], st])
-    for eid in a["unplanned_recorded"]:
+    for eid in RJ["assembly"]["unplanned_recorded"]:
         auto.append([eid, "recorded but not in the plan"])
     L.append("Automatically detected:\n")
     L.append(table(["entry", "item"], auto) if auto else "none")

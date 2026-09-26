@@ -232,7 +232,31 @@ def run_m4bc(group, entries, S, lim, ts):
     v0 = E.random_unit(S.u.shape, seed)
     info["compile_s"] = info["apply_compile_s"]
     kmax = max(ARNOLDI_KS)
-    H, ainfo = K.arnoldi(J, v0, kmax)
+    # supervisor edit 2026-09-26: at 128^3 the linearization residuals (~30 GB) + the 61-vector basis + the
+    # re-orthogonalisation Gram copy (4.78 GiB) exceed the L40S (chain jobs 23987176/23987253, OOM in
+    # jit(_gram_impl)).  On an OOM inside Arnoldi the linearization is dropped and the run is repeated on the
+    # fresh-JVP route (same start vector); recorded as operator_mode = "jvp_fallback_arnoldi_oom".
+    global ROUTE
+    oom = None
+    try:
+        H, ainfo = K.arnoldi(J, v0, kmax)
+    except Exception as ex:
+        if E.classify(ex) != "OOM":
+            raise
+        oom = E.short_error(ex)
+    if oom is not None:
+        R = y = J = None
+        gc.collect()
+        E.free_memory()
+        ROUTE, prev = "jvp", ROUTE
+        R, y, J, info2 = build_J(S, ts, lim)
+        ROUTE = prev
+        info2["operator_mode"] = "jvp_fallback_arnoldi_oom"
+        info2["arnoldi_oom_on_linearize_route"] = oom
+        info2["first_build"] = info
+        info = info2
+        info["compile_s"] = info["apply_compile_s"]
+        H, ainfo = K.arnoldi(J, v0, kmax)
     st = "nonfinite" if ainfo["nonfinite"] else "ok"
     steps = ainfo["steps"]
     ritzs = {k: (K.ritz(H, k) if steps >= k else None) for k in ARNOLDI_KS}
