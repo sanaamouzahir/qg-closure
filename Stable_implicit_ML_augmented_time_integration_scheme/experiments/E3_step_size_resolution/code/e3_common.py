@@ -68,6 +68,17 @@ CASES = {
     "P1": dict(family="P1", case="hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-7T3_mu2.1e-7",
                lane="thermal_wave_pilot_k0", run64="N64_t2.0", run128="N128_t2.0", heater=False,
                pops="hotspots", role="contrast"),
+    # P3 cases that passed their 128^3 grid test (coordinator 2026-09-26).  windows: time windows reported
+    # separately (TGV: pre-transition t <= 1.8 where the 64/128 enstrophy difference is < 0.2, post t >= 3.0 after
+    # the enstrophy peak; KH: pre-roll-up t <= 0.3, post t >= 0.5, from the P3 compare_grid tables).
+    "TGV": dict(family="P3", case="TGV_M0.35_dT0.5_g1.667_kappa0.05T3_mu1e-6", lane="TGV_k2", run64="N64_t4.5",
+                run128="N128_t4.5", heater=False, pops="full", role="P3",
+                windows={"pre": (0.0, 1.8), "post": (3.0, 4.5)}),
+    "KH": dict(family="P3", case="KH_dU1_Th4_Tc1_a0.03_g1.667_kappa3e-3T3_mu1e-6", lane="KH_k2", run64="N64_t2.0",
+               run128="N128_t2.0", heater=False, pops="hotspots", role="P3",
+               windows={"pre": (0.0, 0.3), "post": (0.5, 2.0)}),
+    "SLAB": dict(family="P3", case="SLAB_pres_Ts1_T01e-3_w0.05_g1.667_kappa0.648T3_mu1e-6", lane="SLABp_k2",
+                 run64="N64_t0.72", run128="N128_t0.72", heater=False, pops="slab", role="P3"),
     # T1: the E1/E2 HIT case (E1 setup/case_hit.json at N cells, TGV WENO numerics num_weno.json, no limiters),
     # from its IC over a short window; no archived adaptive run -> e3_adaptive.py writes setup/T1/tables/steps.csv
     "T1": dict(family="E1", case=None, lane=None, run64=None, run128=None, heater=False, pops="full",
@@ -258,6 +269,34 @@ def populations(u_ref, gamma, R, pops):
         amb = ~(core | shell)
         m = {"core": core, "shell": shell, "ambient": amb, "full": full}
         info.update(R_s=Rs, max_neg_dpdr=jump)
+    elif pops == "slab":
+        # planar slab centred at x = 0.5 (P3 SLAB): y,z-averaged profiles vs d = |x - 0.5|; shock = max of
+        # -d<p>/dd, thermal front = outermost d with <T> >= 0.5 max<T>; bands +- W_SHELL cells; hot = inside both,
+        # between = between front and shock, ambient = outside both (a partition of the box).
+        Nx = N
+        x = (np.arange(Nx) + 0.5) / Nx
+        d = np.abs(x - 0.5)
+        p = pressure(u_ref, gamma)
+        pb, Tb = p.mean(axis=(1, 2)), T.mean(axis=(1, 2))
+        order = np.argsort(d)
+        dd, pp, TT = d[order], pb[order], Tb[order]
+        du = np.unique(np.round(dd, 12))
+        pbin = np.array([pp[np.isclose(dd, v)].mean() for v in du])
+        Tbin = np.array([TT[np.isclose(dd, v)].mean() for v in du])
+        gp = -np.diff(pbin) / np.diff(du)
+        i = int(np.argmax(gp))
+        d_s = 0.5 * (du[i] + du[i + 1])
+        hotb = np.where(Tbin >= CORE_FRAC * Tbin.max())[0]
+        d_f = float(du[hotb.max()]) + 0.5 / Nx
+        D3 = np.broadcast_to(d[:, None, None], T.shape)
+        shock = np.abs(D3 - d_s) <= W_SHELL / Nx
+        front = (np.abs(D3 - d_f) <= W_SHELL / Nx) & ~shock
+        lo, hi = min(d_f, d_s), max(d_f, d_s)
+        hot = (D3 < lo) & ~shock & ~front
+        between = (D3 >= lo) & (D3 <= hi) & ~shock & ~front
+        amb = (D3 > hi) & ~shock & ~front
+        m = {"shock": shock, "front": front, "hot": hot, "between": between, "ambient": amb, "full": full}
+        info.update(d_shock=float(d_s), d_front=float(d_f), max_neg_dpdd=float(gp[i]))
     elif pops == "hotspots":
         hot = T > CORE_FRAC * Tmax
         m = {"hot": hot, "rest": ~hot, "full": full}
@@ -269,7 +308,8 @@ def populations(u_ref, gamma, R, pops):
     return m, info
 
 
-SMOOTH_POPS = {"blast": ("core", "ambient"), "hotspots": ("hot", "rest"), "full": ("full",)}
+SMOOTH_POPS = {"blast": ("core", "ambient"), "hotspots": ("hot", "rest"), "full": ("full",),
+               "slab": ("hot", "between")}
 
 
 def rms(x, mask):

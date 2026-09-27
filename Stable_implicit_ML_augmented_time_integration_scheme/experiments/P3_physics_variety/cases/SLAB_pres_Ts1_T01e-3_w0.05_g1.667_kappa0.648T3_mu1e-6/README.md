@@ -36,5 +36,6 @@ use t_end = 0.72 (run N64_t0.72; 19 outputs).
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
-| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | 32^3 scan done to t = 1.0054 (ok); selection PASS = True (in_band 1.000, moves True, steps128_est 6880) |
-| `N64_t0.72` | 64^3 | 0.72 | built; deployed; see status.json |
+| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | done to t = 1.00536 (ok); §2 test PASS |
+| `N64_t0.72` | 64^3 | 0.72 | done to t = 0.72043 (ok); §2 test PASS |
+| `N128_t0.72` | 128^3 | 0.72 | done to t = 0.72003 (ok) |

@@ -38,4 +38,4 @@ plane-averaged pressure never reaches 2 p_bg. The thermal front stalls at x_T = 
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
-| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | 32^3 scan done to t = 1.0094 (ok); selection PASS = False (in_band 0.040, moves False, steps128_est 2544) |
+| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | done to t = 1.00938 (ok); §2 test FAIL |

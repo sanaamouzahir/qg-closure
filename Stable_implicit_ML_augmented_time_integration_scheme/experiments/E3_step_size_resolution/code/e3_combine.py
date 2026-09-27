@@ -351,6 +351,20 @@ def summarize(spec, plan, checks, tolkinds, smooth, rows_ladder, rows_hacc):
                         "gain_min": gmin["gain"] if gmin else None, "t_gain_min": gmin["t"] if gmin else None,
                         "field_gain_min": gmin["field"] if gmin else None}
         s["per_pop"][pop] = d
+    # time windows reported separately (registry "windows", e.g. TGV/KH pre/post transition)
+    for wn, (w0, w1) in C.CASES.get(cid, {}).get("windows", {}).items():
+        for pop in pops:
+            for tk_ in tolkinds:
+                for scheme in sorted({r["scheme"] for r in L}):
+                    sel = [r for r in L if r["pop"] == pop and r["field"] in FIELDS3 and r["tol_kind"] == tk_
+                           and r["scheme"] == scheme and fin(r["h_acc"]) and w0 - 1e-9 <= r["t"] <= w1 + 1e-9]
+                    if not sel:
+                        continue
+                    rmin = min(sel, key=lambda r: r["h_acc"])
+                    gmin = min((r for r in sel if fin(r["gain"])), key=lambda r: r["gain"], default=None)
+                    s["per_pop"][pop]["win:%s[%g,%g]|%s|%s" % (wn, w0, w1, tk_, scheme)] = {
+                        "basis": sel[0]["basis"], "p": sel[0]["p"], "h_acc_min": rmin["h_acc"], "t_at_min": rmin["t"],
+                        "gain_min": gmin["gain"] if gmin else None, "extrapolation_at_min": rmin.get("extrapolation")}
     s["gates"] = checks
     return s
 

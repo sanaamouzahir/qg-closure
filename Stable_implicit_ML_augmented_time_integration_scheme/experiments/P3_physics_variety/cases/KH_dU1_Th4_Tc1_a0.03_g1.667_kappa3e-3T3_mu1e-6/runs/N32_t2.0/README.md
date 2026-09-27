@@ -20,11 +20,11 @@ in_band (5..100) >= 0.5, moves (max Mach >= 0.3 after t = 0), steps128_est = 16 
 
 **Expected first dt (32^3).** 9.536748e-05 (heat_cp); 64^3 2.384187e-05; 128^3 5.960467e-06.
 
-**Jobs.** pre-flight 24030341 (CPU, family job, ALL_PASS); 32^3 scan 24032418 (L40S, family job); diagnostics 24032836 (CPU)
+**Jobs.** pre-flight 24030341; scan 24032418; diag 24032836
 
-**Status.** 32^3 scan done to t = 2.0004 (ok); selection PASS = True (in_band 1.000, moves True, steps128_est 50048)
+**Status.** done to t = 2.00039 (ok); §2 test PASS
 
-**Headline numbers.** 3128 steps; ratio64_est t0 87.38, min 6.77, median 10.08, max 56.71, end 6.77; max Mach (t>0) 0.533, at end 0.451; binding (steps) {'acoustic': 0, 'viscous': 0, 'heat_cp': 3128}; |mass_rel| max 1.8e-13, |E_total_rel| max 1.9e-13; limiter counts (interp, flux) 0, 0; failed consistency checks 0
+**Headline numbers.** 3128 steps; wall 7.5 ms/step; ratio64_est t0 87.38, min 6.77, median 10.08, max 56.71, end 6.77; in_band 1.0; max Mach (t>0) 0.533, at end 0.451; binding (steps) {'acoustic': 0, 'viscous': 0, 'heat_cp': 3128}; limiters (interp, flux) 0, 0; |mass_rel| max 1.8e-13, |E_total_rel| max 1.9e-13; first dt 9.536748e-05 (rel vs formula 8.5e-16); failed checks 0
 
 ## Folder guide
 - `code/` byte copies of `shared_code/` (p3_cases, kappa_law, build_case, preflight, run_pilot, diagnostics, compare_grid),

@@ -35,5 +35,6 @@ Chosen try: kappa0 = 3e-3 (KH_k2) -> N64_t2.0.
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
-| [`N32_t2.0`](runs/N32_t2.0/README.md) | 32^3 | 2.0 | 32^3 scan done to t = 2.0004 (ok); selection PASS = True (in_band 1.000, moves True, steps128_est 50048) |
-| `N64_t2.0` | 64^3 | 2.0 | built; deployed; see status.json |
+| [`N32_t2.0`](runs/N32_t2.0/README.md) | 32^3 | 2.0 | done to t = 2.00039 (ok); §2 test PASS |
+| `N64_t2.0` | 64^3 | 2.0 | done to t = 2.00018 (ok); §2 test PASS |
+| `N128_t2.0` | 128^3 | 2.0 | done to t = 2.00006 (ok) |

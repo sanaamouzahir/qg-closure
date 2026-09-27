@@ -35,4 +35,4 @@ Chosen try: kappa0 = 3e-3 (KH_k2) -> N64_t2.0.
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
-| [`N32_t2.0`](runs/N32_t2.0/README.md) | 32^3 | 2.0 | 32^3 scan done to t = 2.0007 (ok); selection PASS = True (in_band 0.975, moves True, steps128_est 80688) |
+| [`N32_t2.0`](runs/N32_t2.0/README.md) | 32^3 | 2.0 | done to t = 2.00066 (ok); §2 test PASS |

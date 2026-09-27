@@ -163,6 +163,51 @@ in_band (5..100) >= 0.5, moves (max Mach >= 0.3 after t = 0), steps128_est = 16 
   profiles, summary, compare_grid_selftest/), `plots/lane_diagnostics_png/`, `logs/`.
 """
         w(os.path.join(rdir, "README.md"), run_md)
+        for N in (64, 128):                                    # production / grid-test runs
+            rn = P.run_name(fam, N)
+            pdir = os.path.join(cdir, "runs", rn)
+            if not os.path.isdir(pdir):
+                continue
+            s2 = st.get(f"{sp['lane']}_{N}", {})
+            te = P.t_end_for(fam, N)
+            purpose = ("64^3 production run of the selected kappa0: the pre-registered §2 test is repeated with the actual "
+                       "ratio64." if N == 64 else
+                       "128^3 grid test (P3_DESIGN §3): compare_grid.py vs ../N64_* -- G1 ratio of ratios in [1.7, 2.3] "
+                       "at >= 80% of outputs, G2 the case's centre/interface quantities within 10%.")
+            slurms = f"P3_{sp['lane']}_{{run{N},diag{N}}}.slurm" + (" + limmap slurms" if fam == "SLAB_pres" else "")
+            prod_md = f"""# {sp['case']} / {rn}
+
+| | |
+|---|---|
+| case | `{sp['case']}` ([case README](../../README.md)) |
+| run | `{rn}`: N = {N}^3, end_time {te!r}, save_dt {sp['save_dt']!r} |
+| lane | `{sp['lane']}` (family {fam}, try {i}) |
+| conductivity | `{sp['kappa']}` |
+| viscosity mu | {P.MU} (constant) |
+| case JSON | `setup/case_{sp['lane']}_{N}.json` |
+| provenance | `code/PROVENANCE.txt` (local HEAD + sha256 of every file; files uncommitted) |
+
+**Initial condition.**
+{ic}
+
+**Purpose.** {purpose}
+
+**Expected first dt ({N}^3, numpy IC).** {n[N]['dt']:.6e} ({n[N]['binding']}).
+
+**Jobs.** {s2.get('jobs', 'see logs/')}
+
+**Status.** {s2.get('status', 'built; deployed')}
+
+**Headline numbers.** {s2.get('headline', 'pending')}
+
+## Folder guide
+- `code/` byte copies of `shared_code/`, this run's Slurm files (`{slurms}`, submit from `code/`, logs to `../logs/`),
+  `deploy.sh` (payload guard + sha256 both sides), `PROVENANCE.txt`.
+- `setup/` case JSONs, `numerical_setup.json`, (ORCD) `run_meta.json`, `conversion.json`.
+- ORCD only: `output/` (h5), `snapshots/`, `tables/` (steps, diagnostics, profiles, summary{', compare_grid_64_128.*' if N == 128 else ''}),
+  `plots/`, `logs/`.
+"""
+            w(os.path.join(pdir, "README.md"), prod_md)
         fam_rows.append(f"| {fam} | [`{sp['case']}`](cases/{sp['case']}/README.md) | `{sp['lane']}` | {sp['kappa0_literal']} | "
                         f"{n[64]['ratio']:.1f} | {n[32]['dt']:.3e} ({n[32]['binding']}) | {s.get('status', 'built; not yet run')} |")
     sel = st.get("_selection", {})
@@ -179,7 +224,9 @@ Common: {P.COMMON_TEXT}.  Numerics as P2 (JAX-Fluids 819edcd, numerical_setup.js
   `status.json` (job ids / status), logs on ORCD in `family_jobs/logs/`.
 - `cases/<case>/README.md`, `cases/<case>/runs/N32_t<t_end>/` (kappa0 scan run).  The chosen try gets `N64_t<t_end>` and,
   if it passes, `N128_t<t_end>`.
-- `family_plots/{{png,pdf,json}}/` (later phase).
+- `family_plots/{{png,pdf,json}}/` P3 family figures.
+- Runplots (runs' `plots/`): released for P3 after the runplots regression jobs 24039712 and 24040516; produced by the
+  runplots agent.
 
 ## Family index (32^3 kappa0 scans; ratio64 at t = 0 from the numpy IC)
 | family | case | lane | kappa0 | ratio64 (t=0) | first dt 32^3 (binding) | status |

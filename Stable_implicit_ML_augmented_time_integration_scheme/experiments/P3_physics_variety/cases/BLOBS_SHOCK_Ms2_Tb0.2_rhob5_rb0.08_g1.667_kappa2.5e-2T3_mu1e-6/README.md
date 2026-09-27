@@ -40,4 +40,6 @@ Built locally; NOT deployed or run. The ORCD redeploy was denied by the permissi
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
-| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | built; not yet run |
+| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | done to t = 1.00018 (ok); §2 test PASS |
+| `N64_t1.0` | 64^3 | 1.0 | built; deployed; see status.json |
+| `N128_t1.0` | 128^3 | 1.0 | built; deployed; see status.json |

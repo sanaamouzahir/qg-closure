@@ -41,4 +41,4 @@ The cold-cloud family replaces them (P3_DESIGN sec. 7).
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
-| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | 32^3 scan done to t = 1.0000 (ok); selection PASS = False (in_band 0.975, moves True, steps128_est 123520) |
+| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | done to t = 1.00005 (ok); §2 test FAIL |

@@ -37,4 +37,4 @@ Chosen try: kappa0 = 0.05 (TGV_k2) -> N64_t4.5.
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
-| [`N32_t4.5`](runs/N32_t4.5/README.md) | 32^3 | 4.5 | 32^3 scan done to t = 4.5006 (ok); selection PASS = True (in_band 1.000, moves True, steps128_est 96832) |
+| [`N32_t4.5`](runs/N32_t4.5/README.md) | 32^3 | 4.5 | done to t = 4.50061 (ok); §2 test PASS |

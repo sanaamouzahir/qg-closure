@@ -33,7 +33,7 @@ def main():
         for pop, d in s["per_pop"].items():
             pr = d.get("p_succ_range")
             prs = "-" if not pr else "%.2f..%.2f (%.2f)" % (pr[0], pr[1], d.get("p_succ_frac_in_band") or 0)
-            tks = sorted({k.split("|")[0] for k in d if "|" in k})
+            tks = sorted({k.rsplit("|", 1)[0] for k in d if "|" in k})   # tol kind, or "win:<name>[t0,t1]|<tol kind>"
             for tk in tks:
                 cells = []
                 for key, _ in SCH:

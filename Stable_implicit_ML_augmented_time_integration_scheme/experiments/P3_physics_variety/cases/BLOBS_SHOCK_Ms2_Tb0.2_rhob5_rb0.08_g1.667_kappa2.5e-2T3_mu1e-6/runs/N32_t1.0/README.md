@@ -22,11 +22,11 @@ in_band (5..100) >= 0.5, moves (max Mach >= 0.3 after t = 0), steps128_est = 16 
 
 **Expected first dt (32^3).** 7.461536e-04 (heat_cp); 64^3 1.865384e-04; 128^3 4.663460e-05.
 
-**Jobs.** pre-flight: not yet submitted; 32^3 scan: not yet submitted; diagnostics: not yet submitted
+**Jobs.** pre-flight 24040104; equivalence 24040103; scan 24059449; diag 24060521
 
-**Status.** built; not yet run
+**Status.** done to t = 1.00018 (ok); §2 test PASS
 
-**Headline numbers.** none yet
+**Headline numbers.** 1593 steps; wall 13.2 ms/step; ratio64_est t0 10.88, min 11.90, median 13.28, max 18.63, end 13.35; in_band 1.0; max Mach (t>0) 0.881, at end 0.555; binding (steps) {'acoustic': 0, 'viscous': 0, 'heat_cp': 1593}; limiters (interp, flux) 0, 0; |mass_rel| max 9.1e-14, |E_total_rel| max 8.9e-14; first dt 7.461536e-04 (rel vs formula 3.3e-15); failed checks 0
 
 ## Folder guide
 - `code/` byte copies of `shared_code/` (p3_cases, kappa_law, build_case, preflight, run_pilot, diagnostics, compare_grid),

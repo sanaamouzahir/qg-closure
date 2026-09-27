@@ -36,4 +36,4 @@ use t_end = 0.72 (run N64_t0.72; 19 outputs).
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
-| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | 32^3 scan done to t = 1.0057 (ok); selection PASS = True (in_band 0.880, moves True, steps128_est 4192) |
+| [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | done to t = 1.00568 (ok); §2 test PASS |
