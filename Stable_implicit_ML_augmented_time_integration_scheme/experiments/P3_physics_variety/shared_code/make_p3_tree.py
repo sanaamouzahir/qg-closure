@@ -129,25 +129,45 @@ guard() {{
 }}
 L="$(cd "$(dirname "$0")" && pwd)"
 R='{remote}'
+# REMOTE SIDE (machine check after the 2026-09-27 truncation incident: `cat > f` on a full HOME emptied every target):
+#   set -e; every file is written to a temp name .<f>.deploytmp and only then mv'd onto the target, so a failed write
+#   (quota, full disk) aborts the payload and NEVER truncates the existing file.
+# LOCAL SIDE: the remote sha256 list must equal the local one line for line; a mismatch, a missing line or an
+#   empty-file hash (e3b0c442...) -> "DEPLOY SHA MISMATCH", exit 1 (E3 deploy.sh form).
+# Test hook: DEPLOY_REMOTE_CMD replaces the ssh transport (used by the local stub test; never set in production).
 {{
+  echo "set -e"
   echo "mkdir -p $R {mk} && cd $R"
 {body}
   echo '{sumcmd}'
 }} > "$L/.deploy_payload.sh"
-echo "local:"; (cd "$L" && {sumcmd})
+LOCAL=$(cd "$L" && {sumcmd} | sed 's# [*]#  #' | sort)
+echo "local:"; echo "$LOCAL"
 if [ "${{1:-}}" = "--dry-run" ]; then echo "DRY RUN: guard passed for every payload file; payload built, nothing sent"; exit 0; fi
 echo "remote:"
-wsl.exe -e bash -c "ssh orcdw bash -s < '$(to_wsl_path "$L/.deploy_payload.sh")'"
+if [ -n "${{DEPLOY_REMOTE_CMD:-}}" ]; then
+  REMOTE=$(bash -c "$DEPLOY_REMOTE_CMD" < "$L/.deploy_payload.sh" | tr -d '\r' | sed 's# [*]#  #' | sort) || true
+else
+  REMOTE=$(wsl.exe -e bash -c "ssh orcdw bash -s < '$(to_wsl_path "$L/.deploy_payload.sh")'" | tr -d '\r' | sed 's# [*]#  #' | sort) || true
+fi
+echo "$REMOTE"
+NL=$(printf '%s\n' "$LOCAL" | grep -c .)
+if [ "$LOCAL" == "$REMOTE" ] && [ "$NL" -gt 0 ] && ! printf '%s\n' "$REMOTE" | grep -q '^e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'; then
+  echo "DEPLOY OK: $NL files, sha256 equal both sides"
+else
+  echo "DEPLOY SHA MISMATCH (or empty/missing remote file): local $NL lines, remote $(printf '%s\n' "$REMOTE" | grep -c .) lines" >&2
+  exit 1
+fi
 """
 
 
 def run_deploy(case, run):
     remote = f"{REMOTE_P3}/cases/{case}/runs/{run}/code"
     body = """  for f in "$L"/*.py "$L"/*.slurm "$L"/PROVENANCE.txt; do
-    guard "$f"; b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    guard "$f"; b=$(basename "$f"); echo "cat > .$b.deploytmp <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"; echo "mv -f .$b.deploytmp $b"
   done
   for f in "$L"/../setup/case_*.json "$L"/../setup/numerical_setup.json; do
-    guard "$f"; b=$(basename "$f"); echo "cat > ../setup/$b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    guard "$f"; b=$(basename "$f"); echo "cat > ../setup/.$b.deploytmp <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"; echo "mv -f ../setup/.$b.deploytmp ../setup/$b"
   done
   echo 'chmod +x *.slurm'"""
     return DEPLOY.format(what=f"this run's code/{{*.py,*.slurm,PROVENANCE.txt}} and ../setup/{{case_*.json,numerical_setup.json}}"
@@ -323,7 +343,7 @@ exit $r
     return out
 
 
-CHAIN_FILES = ["run_chain.py", "restart_test.py", "dedupe_restart_h5.py", "pool_check.py"]
+CHAIN_FILES = ["run_chain.py", "restart_test.py", "dedupe_restart_h5.py", "pool_check.py", "stitch_check.py"]
 # runs whose output/ and snapshots/ are symlinked to ORCD POOL (coordinator approval 2026-09-26; HOME quota)
 POOL_ROOTS = {("BLOBc_k1", 256): "/orcd/pool/005/sanaamz/P3/BLOBc_k1_N256_t0.6"}
 
@@ -397,6 +417,11 @@ echo "== nvidia-smi peak memory.used (MiB): $(awk -F, 'BEGIN{{m=0}} {{if ($2+0>m
 echo "== run_chain exit $r  $(date)"
 exit $r
 """
+    pr = POOL_ROOTS.get((sp["lane"], N))
+    olog = "../logs/%x.%j.log"          # logs/, tables/, setup/ stay in HOME (coordinator 2026-09-27: E3 freed HOME)
+    homeguard = ('for s in output snapshots; do [ -L ../$s ] || { echo "== FATAL ../$s is not a symlink '
+                 'to POOL (the big data must not go to HOME)"; exit 2; }; echo "== ../$s -> $(readlink ../$s)"; done'
+                 if pr else "")
     chain = f"""#!/bin/bash
 #SBATCH -J p3_{lane}_chain{N}
 #SBATCH -p mit_normal_gpu
@@ -404,8 +429,8 @@ exit $r
 #SBATCH -c 8
 #SBATCH --mem=128G
 #SBATCH -t 06:00:00
-#SBATCH -o ../logs/%x.%j.log
-# log directory: <run>/logs.  Submit FROM this code/ folder; chain links with sbatch --dependency=afterany:<prev>.
+#SBATCH -o {olog}
+# log directory: <run>/logs (HOME){(' ; output/ and snapshots/ are POOL symlinks (' + pr + ')') if pr else ''}.  Submit FROM this code/ folder; chain links with sbatch --dependency=afterany:<prev>.
 # P3 {sp['case']} ({lane}) {N}^3 to t_end = {sp['t_end']!r}: ONE link of the restart chain (the same script for every
 # link; run_chain.py decides from on-disk state: segment 1 from the IC, later segments restart from the LAST h5; a link
 # after completion runs the post-steps or exits 0; after an abort exits 3).  Wall guard 5.5 h (19800 s) of the 6 h
@@ -416,6 +441,8 @@ git -C $D/JAXFLUIDS log -1 --format="JAXFLUIDS %H"
 sha256sum $EXP/E1_ad_rung_cost/code/e1_wrapper.py
 $PY build_case.py --tgv {TGV_REMOTE} --check || {{ echo "== FATAL build_case mismatch"; exit 3; }}
 cmp ../setup/numerical_setup.json $EXP/{P2_NUM} && echo "== numerical_setup.json byte-equals P2 N64_t1.2" || {{ echo "== FATAL numerical_setup differs from P2"; exit 3; }}
+{homeguard}
+export PYTHONDONTWRITEBYTECODE=1
 $PY run_chain.py --N {N} --ntimed 3 --wall-budget-s 19800
 r=$?
 echo "== run_chain exit $r  $(date)"
@@ -447,7 +474,23 @@ echo "== compare_grid (128 vs {N}) exit $r2  $(date)"
 exit $r2
 """
     pool_root = POOL_ROOTS.get((sp["lane"], N))
-    out = {f"P3_{lane}_rt.slurm": rt, f"P3_{lane}_mem{N}.slurm": mem, f"P3_{lane}_chain{N}.slurm": chain,
+    stitch = f"""#!/bin/bash
+#SBATCH -J p3_{lane}_stitchcheck
+#SBATCH -p mit_normal
+#SBATCH -c 2
+#SBATCH --mem=8G
+#SBATCH -t 00:20:00
+#SBATCH -o ../logs/%x.%j.log
+# log directory: <run>/logs.  Submit FROM this code/ folder: sbatch P3_{lane}_stitchcheck.slurm
+# P3 {sp['case']} ({lane}) {N}^3: dry check of run_chain's killed-segment recovery on a COPY of chain_state + steps logs
+# in ~/scratch (stitch_check.py; nothing under the run is written).  Run before relaunching a chain whose last link died.
+{h}export JAX_PLATFORMS=cpu PYTHONDONTWRITEBYTECODE=1
+$PY stitch_check.py
+r=$?
+echo "== stitch_check exit $r  $(date)"
+exit $r
+"""
+    out = {f"P3_{lane}_rt.slurm": rt, f"P3_{lane}_stitchcheck.slurm": stitch, f"P3_{lane}_mem{N}.slurm": mem, f"P3_{lane}_chain{N}.slurm": chain,
            f"P3_{lane}_diag{N}.slurm": diag}
     if pool_root:
         out[f"P3_{lane}_pooltest.slurm"] = f"""#!/bin/bash
@@ -580,7 +623,7 @@ def main():
         for nm, txt in family_slurms(fam).items():
             write(os.path.join(fj, nm), txt, exe=True)
     body = """  for f in "$L"/*.slurm "$L"/*.py; do
-    guard "$f"; b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    guard "$f"; b=$(basename "$f"); echo "cat > .$b.deploytmp <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"; echo "mv -f .$b.deploytmp $b"
   done
   echo 'chmod +x *.slurm'"""
     write(os.path.join(fj, "deploy_family_jobs.sh"),

@@ -276,7 +276,18 @@ def main():
         print("== P3 CHAIN previously ABORTED; nothing to do", flush=True); save_state("aborted earlier"); sys.exit(3)
     if state["segments"] and state["segments"][-1]["status"] == "running":
         state["segments"][-1]["status"] = "killed_no_record (job ended without a graceful stop)"
-        save_state("previous link killed")
+        # 2026-09-27 fix (BLOBc_k1 256^3 link 24069551 died on the HOME quota): a killed segment never reached its own
+        # stitch(), so tables/steps.csv (needed for the seam row) may be missing or stale.  Re-stitch from the on-disk
+        # per-segment logs (every row was flushed; a torn last line is skipped by read_steps) before continuing.
+        rows_k = stitch(rdir, state) [0] if all(os.path.exists(os.path.join(rdir, "tables", f"steps_seg{s_['k']}.csv"))
+                                                for s_ in state["segments"]) else []
+        if rows_k:
+            state["segments"][-1]["t_last"] = rows_k[-1][1]
+            state["segments"][-1]["n_steps_segment_recovered"] = sum(1 for r in rows_k
+                                                                     if r[0] > state["segments"][-1]["step_offset"])
+        print(f"== P3 previous segment killed; re-stitched steps.csv: {len(rows_k)} rows, "
+              f"t_last={rows_k[-1][1] if rows_k else None}", flush=True)
+        save_state("previous link killed; steps re-stitched")
     if state["complete"] and state["post_done"] and not a.force_post:
         print("== P3 CHAIN complete and post-steps done; nothing to do", flush=True); sys.exit(0)
 

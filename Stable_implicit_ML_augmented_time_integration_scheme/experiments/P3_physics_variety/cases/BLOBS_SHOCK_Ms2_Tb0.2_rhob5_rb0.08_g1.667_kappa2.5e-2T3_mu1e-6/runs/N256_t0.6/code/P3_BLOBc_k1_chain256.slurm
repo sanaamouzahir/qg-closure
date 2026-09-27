@@ -6,7 +6,7 @@
 #SBATCH --mem=128G
 #SBATCH -t 06:00:00
 #SBATCH -o ../logs/%x.%j.log
-# log directory: <run>/logs.  Submit FROM this code/ folder; chain links with sbatch --dependency=afterany:<prev>.
+# log directory: <run>/logs (HOME) ; output/ and snapshots/ are POOL symlinks (/orcd/pool/005/sanaamz/P3/BLOBc_k1_N256_t0.6).  Submit FROM this code/ folder; chain links with sbatch --dependency=afterany:<prev>.
 # P3 BLOBS_SHOCK_Ms2_Tb0.2_rhob5_rb0.08_g1.667_kappa2.5e-2T3_mu1e-6 (BLOBc_k1) 256^3 to t_end = 0.6: ONE link of the restart chain (the same script for every
 # link; run_chain.py decides from on-disk state: segment 1 from the IC, later segments restart from the LAST h5; a link
 # after completion runs the post-steps or exits 0; after an abort exits 3).  Wall guard 5.5 h (19800 s) of the 6 h
@@ -28,6 +28,8 @@ git -C $D/JAXFLUIDS log -1 --format="JAXFLUIDS %H"
 sha256sum $EXP/E1_ad_rung_cost/code/e1_wrapper.py
 $PY build_case.py --tgv $D/JAXFLUIDS/examples/examples_3D/01_tgv/numerical_setup.json --check || { echo "== FATAL build_case mismatch"; exit 3; }
 cmp ../setup/numerical_setup.json $EXP/P2_point_explosion/cases/blast_g1.667_kappa0.216T1_mu1e-6_T01e-3/runs/N64_t1.2/setup/numerical_setup.json && echo "== numerical_setup.json byte-equals P2 N64_t1.2" || { echo "== FATAL numerical_setup differs from P2"; exit 3; }
+for s in output snapshots; do [ -L ../$s ] || { echo "== FATAL ../$s is not a symlink to POOL (the big data must not go to HOME)"; exit 2; }; echo "== ../$s -> $(readlink ../$s)"; done
+export PYTHONDONTWRITEBYTECODE=1
 $PY run_chain.py --N 256 --ntimed 3 --wall-budget-s 19800
 r=$?
 echo "== run_chain exit $r  $(date)"

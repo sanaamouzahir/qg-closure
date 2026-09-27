@@ -16,6 +16,78 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-27 [e1-land] E3: ladder S died on the HOME disk quota; E3 runs/ moved to POOL
+Symptom:  chain job 24068029 stopped at 00:21 (ladder S exit 1): OSError 122 "Disk quota exceeded" while the S
+          reference rung wrote its stencil states. A combine run also failed to create its output folder. The
+          other E3 posts (Q1@12, K1@2, K1@12) had finished before the quota hit (logs: exit 0, rows complete).
+Cause:    ORCD HOME quota full. E3 runs/ held 46.5 GB (31 stencil states x 24 outputs x 10.5 MB per case
+          reference, plus rungs), on top of the other lanes.
+Action:   the queued E3 chains were held; later singleton jobs exited on CHAIN_STOPPED (no work lost).
+          e3_move.py (CPU job 24073506, payload sha-checked in POOL) copied all 4516 files (46.47 GB) to
+          /orcd/pool/005/sanaamz/E3/runs and sha256-verified every file (0 mismatches). Only then were the sources
+          removed; runs/ is now a symlink to POOL, so future E3 outputs land on POOL through the same paths.
+          Manifest: /orcd/pool/005/sanaamz/E3/MOVE_MANIFEST_runs.tsv. The S ladder resumes from its last
+          checkpoint (rungs m = 1, 2, 4 were complete; reference partial, recorded as failed on quota, not a
+          result). No E3 deploy ran while HOME was full (last before: 22:56; next after the move: sha equal).
+          Queue resubmitted in order (S/P1/T1, G125 restarts, contrast, P3).
+Rule:     bulky E3 outputs live on POOL; an OSError 122 run is recorded as failed-on-quota and re-run, never
+          read as physics.
+
+## 2026-09-27 [e1-land] E3: singleton-dependent chain blocked by EARLIER held jobs of the same name
+Symptom:  after reordering the queue (hold the G125/P3 chains, submit the S/P1/T1 chain), the new chain stayed
+          PENDING (Dependency) with no e3_chain running.
+Cause:    --dependency=singleton waits for every EARLIER-submitted job with the same name and user to end. The held
+          earlier jobs never end, so they block the later one: a deadlock.
+Action:   the held jobs were cancelled and resubmitted AFTER the priority chain in the wanted order. The pending
+          jobs were checked to start one at a time.
+Rule:     with singleton chains, reorder by cancel + resubmit in the wanted order, never by holding earlier jobs.
+
+## 2026-09-27 [e1-land] P3: HOME quota full -> 256^3 chain died, and a deploy TRUNCATED the ORCD family_jobs files to 0 bytes (FIXED)
+Symptom:  1. The BLOBc_k1 256^3 chain link 24069551 died at step 3200+ (t = 0.0264) with OSError(122, 'Disk quota
+             exceeded').  Links 2-5 died within a minute each.
+          2. A later guarded deploy of experiments/P3_physics_variety/family_jobs reported the remote sha256 of every file
+             as e3b0c442... (the empty-file hash).
+Cause:    ORCD HOME is at or above its 200 GB quota (~/orcd/.quota said 192.1 GB at 00:06, stale).  The 256^3 data itself
+          is on POOL.  In the deploy, `cat > file <<EOF` truncates the target first and then cannot write.  The deploy
+          script only prints both sha lists and never fails on a remote write error, so the existing ORCD copies of
+          family_jobs/*.slurm and *.py (all finished-run scripts) are now EMPTY on ORCD.  The local copies are intact.
+Action:   no further writes; the 6th chain link was cancelled.  The data move to POOL approved by the coordinator was
+          refused by the permission classifier ("Modify Shared Resources") and was NOT done.  Reported to the P3
+          supervisor.
+          RESOLUTION (2026-09-27): E3 moved its runs/ (46.5 GB) to POOL (entry above), which freed HOME.  The P3 move was
+          DROPPED by coordinator ruling and was never done.  Live check: du ~ = 158 GB of 200 GB, and a 200 MB write
+          probe succeeded.
+          family_jobs was redeployed with the fixed deploy: "DEPLOY OK: 17 files, sha256 equal both sides", every
+          remote file non-zero (1680-6590 bytes), no temp files left.  The N256_t0.6 code was redeployed: "DEPLOY OK:
+          24 files".
+          The chain layout was reverted: output/ and snapshots/ stay on POOL; setup/, tables/, logs/ and -o stay in HOME.
+          A second defect found before relaunch: run_chain.py only stitched steps.csv at a graceful segment end, so after
+          a killed link the seam row needed for the restart was missing.  Fixed: a killed segment is now re-stitched
+          from its flushed steps_seg<k>.csv before continuing.  Dry-checked on a scratch copy (stitch_check.py, CPU job
+          24074166).  The chain was relaunched from the t = 0.025 h5.
+Rule:     a deploy must FAIL LOUDLY when the remote write fails.
+          MACHINE CHECK (added 2026-09-27, local): the P3 deploy template (shared_code/make_p3_tree.py DEPLOY) and all 27
+          run deploy.sh files plus family_jobs/deploy_family_jobs.sh, all regenerated from it, now:
+            (a) run the remote payload under `set -e`;
+            (b) write every file to .<f>.deploytmp and `mv -f` it onto the target, so a failed write aborts and never
+                truncates the existing file;
+            (c) compare the remote sha256 list with the local one, line for line after normalising `sha256sum -b`
+                output, and exit 1 ("DEPLOY SHA MISMATCH") on any difference, a missing line, zero lines, or the
+                empty-file hash e3b0c442...
+          Tested with a stubbed transport (DEPLOY_REMOTE_CMD, no ORCD contact):
+            - clean deploy: exit 0, "DEPLOY OK: 14 files";
+            - re-deploy over existing files: exit 0, no temp files left;
+            - blocked temp name (write failure): exit 1, and the old target content was preserved;
+            - transport failure: exit 1;
+            - a stub that empties a file after writing: exit 1 (e3b0 caught);
+            - --dry-run: nothing sent.
+          Also required: a quota/space check before writing.
+          Long runs check the HOME quota file AND real free space (du ~, a write probe) before launch, and keep the big
+          data (output, snapshots) off HOME.  A restart chain must recover from a KILLED link, not only from a graceful
+          stop (run_chain.py re-stitch; stitch_check.py).
+
+---
+
 ## 2026-09-26 [e1-land] P3 compare_grid matched only 3 of 31 outputs across grids (cross-grid time tolerance too tight)
 Symptom:  the TGV_k2 64 vs 128 grid test (diag128 job 24045904) paired only t = 0, 3.000 and 3.300.  The
           E_kin/E_kin0 gate (window t <= 2 t_c) had 0 outputs, so it was null and the verdict was FAIL.

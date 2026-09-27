@@ -13,18 +13,38 @@ guard() {
 }
 L="$(cd "$(dirname "$0")" && pwd)"
 R='~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/P3_physics_variety/cases/SLAB_iso_Ts1_T01e-3_w0.05_g1.667_kappa6e-5T3_mu1e-6/runs/N32_t1.0/code'
+# REMOTE SIDE (machine check after the 2026-09-27 truncation incident: `cat > f` on a full HOME emptied every target):
+#   set -e; every file is written to a temp name .<f>.deploytmp and only then mv'd onto the target, so a failed write
+#   (quota, full disk) aborts the payload and NEVER truncates the existing file.
+# LOCAL SIDE: the remote sha256 list must equal the local one line for line; a mismatch, a missing line or an
+#   empty-file hash (e3b0c442...) -> "DEPLOY SHA MISMATCH", exit 1 (E3 deploy.sh form).
+# Test hook: DEPLOY_REMOTE_CMD replaces the ssh transport (used by the local stub test; never set in production).
 {
+  echo "set -e"
   echo "mkdir -p $R $R/../logs $R/../setup && cd $R"
   for f in "$L"/*.py "$L"/*.slurm "$L"/PROVENANCE.txt; do
-    guard "$f"; b=$(basename "$f"); echo "cat > $b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    guard "$f"; b=$(basename "$f"); echo "cat > .$b.deploytmp <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"; echo "mv -f .$b.deploytmp $b"
   done
   for f in "$L"/../setup/case_*.json "$L"/../setup/numerical_setup.json; do
-    guard "$f"; b=$(basename "$f"); echo "cat > ../setup/$b <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"
+    guard "$f"; b=$(basename "$f"); echo "cat > ../setup/.$b.deploytmp <<'__EOF_$b'"; cat "$f"; echo "__EOF_$b"; echo "mv -f ../setup/.$b.deploytmp ../setup/$b"
   done
   echo 'chmod +x *.slurm'
   echo 'sha256sum *.py *.slurm PROVENANCE.txt ../setup/case_*.json ../setup/numerical_setup.json'
 } > "$L/.deploy_payload.sh"
-echo "local:"; (cd "$L" && sha256sum *.py *.slurm PROVENANCE.txt ../setup/case_*.json ../setup/numerical_setup.json)
+LOCAL=$(cd "$L" && sha256sum *.py *.slurm PROVENANCE.txt ../setup/case_*.json ../setup/numerical_setup.json | sed 's# [*]#  #' | sort)
+echo "local:"; echo "$LOCAL"
 if [ "${1:-}" = "--dry-run" ]; then echo "DRY RUN: guard passed for every payload file; payload built, nothing sent"; exit 0; fi
 echo "remote:"
-wsl.exe -e bash -c "ssh orcdw bash -s < '$(to_wsl_path "$L/.deploy_payload.sh")'"
+if [ -n "${DEPLOY_REMOTE_CMD:-}" ]; then
+  REMOTE=$(bash -c "$DEPLOY_REMOTE_CMD" < "$L/.deploy_payload.sh" | tr -d '\r' | sed 's# [*]#  #' | sort) || true
+else
+  REMOTE=$(wsl.exe -e bash -c "ssh orcdw bash -s < '$(to_wsl_path "$L/.deploy_payload.sh")'" | tr -d '\r' | sed 's# [*]#  #' | sort) || true
+fi
+echo "$REMOTE"
+NL=$(printf '%s\n' "$LOCAL" | grep -c .)
+if [ "$LOCAL" == "$REMOTE" ] && [ "$NL" -gt 0 ] && ! printf '%s\n' "$REMOTE" | grep -q '^e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'; then
+  echo "DEPLOY OK: $NL files, sha256 equal both sides"
+else
+  echo "DEPLOY SHA MISMATCH (or empty/missing remote file): local $NL lines, remote $(printf '%s\n' "$REMOTE" | grep -c .) lines" >&2
+  exit 1
+fi
