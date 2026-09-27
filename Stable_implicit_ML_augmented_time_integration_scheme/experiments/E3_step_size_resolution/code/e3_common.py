@@ -107,6 +107,9 @@ def plan_path(cid, tag=""):
 
 
 def ladder_run_dir(cid, N, m, tag=""):
+    """m > 0: dt = dt0/m (m = 8 reference); m < 0: an UP rung dt = |m| dt0 (restart ladders only)."""
+    if m < 0:
+        return os.path.join(E3, "runs", cid + tag, "N%d_x%d" % (N, -m))
     name = "N%d_m%d%s" % (N, m, "ref" if m == M_REF else "")
     return os.path.join(E3, "runs", cid + tag, name)
 
@@ -323,3 +326,37 @@ def taylor_shift(derivs, delta):
 # 1 + z + z^2/2 + z^3/6, so its principal (tall-tree) error coefficient is 1/24; for u' = J u (+ const)
 # the leading global error is  e(t) = -(t h^3 / 24) u''''(t)  exactly (J commutes with exp(tJ)).
 C_RK3 = 1.0 / 24.0
+
+# UP rungs (coordinator 2026-09-26: extend the tested range above dt0 on the restart ladders).
+# Pre-registered stability rule: an up rung dt = M dt0 runs from t_K to the last output k_end such that at every
+# output k in [K, k_end]  M dt0 <= SAFETY * h_stab(t_k),  h_stab = min(2.51 / (1.05 * 12 max alpha_cv / dx^2),
+# h_ac):  RK3 real-axis limit 2.51 on the E2-calibrated conduction eigenvalue (E2 eigs.json H1_64: |lambda(J_G)| /
+# lambda_diff = 1.05; lambda_diff = 12 max[kappa/(rho c_v)]/dx^2), i.e. 3.98 x the JAX-Fluids heat_cv formula
+# limit (CFL 0.1 dx^2/alpha_cv at CFL 0.5), and the acoustic formula limit h_ac of the adaptive run.  M must
+# divide n0 (outputs on step multiples) and k_end >= K + 2.  An instability is recorded as a result.
+UP_M = (2, 3, 4, 5, 6, 8)
+UP_SAFETY = 0.8
+E2_LAMBDA_RATIO = 1.05
+
+
+def up_rungs(plan, K):
+    """[(M, k_end, h_stab_min_over_window)] for the restart ladder from t_K."""
+    L = {int(r["k"]): r for r in plan.get("limits_at_outputs", [])}
+    out = []
+    for M in UP_M:
+        if plan["n0"] % M:
+            continue
+        k_end = None
+        hmin = float("inf")
+        for k in range(K, plan["n_out"] + 1):
+            r = L.get(k, {})
+            hcv, hac = r.get("h_heat_cv"), r.get("h_ac")
+            if hcv is None or hac is None:
+                break
+            hs = min(2.51 / (E2_LAMBDA_RATIO * 12.0 * 0.1 * 0.5) * hcv, hac)   # 2.51/(1.05*12) dx^2/a = 3.98 hcv
+            if M * plan["dt0"] > UP_SAFETY * hs:
+                break
+            k_end, hmin = k, min(hmin, hs)
+        if k_end is not None and k_end >= K + 2:
+            out.append((M, k_end, hmin))
+    return out

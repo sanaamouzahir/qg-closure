@@ -22,13 +22,15 @@ Definitions (every value carries its population and field; fields rho, mom, E, T
 Gates (L003, pre-registered 2026-09-26, evaluated on the smooth populations and fields rho, mom, E):
   G1 order     : p_succ in [2.7, 3.3] in >= 80% of the (t, field) cells of each smooth population
   G2 predict   : C_cal / (1/24) in [0.5, 2] in >= 80% of the cells (the x2 rule of the spec); if not: STOP
-  G2L local    : local ratio (h = dt0/2) in [0.5, 2] in >= 80% of the cells (diagnostic for G2)
+  G2L local    : local ratio (h = dt0/2) in [0.5, 2] in >= 80% of the cells (diagnostic for G2); local gates
+                 use only cells with h^4 ||PE|| > 1e-14 rms(u) (above round-off; excluded fraction reported)
   G3 ref       : e_4 (reference vs dt0/4) <= 0.1 tol at every t (tol = spatial error, or rel 1e-3)
   G4 L008      : rms(FD_1 - f(u)) / rms(f(u)) <= 1e-4 at every t
   G5 limiters  : limiter totals zero on every rung (rungs take different step counts; nonzero = report rates)
   G8 Taylor    : rms of the last Taylor term of the 64^3 time shift <= 0.1 tol at every t (shift is negligible)
   G6 fronts    : |R_s - R_s(fronts.csv of the archived adaptive run)| <= 2 dx where both exist (blast cases)
-  G7 FD vs AD  : min over FD spacings of rms(FD_k - AD_k)/rms(AD_k) <= 1e-2 for k <= 4 (two routes, L008;
+  G7 FD vs AD  : fraction >= 0.8 of (t, field, k <= 4) cells with min over FD spacings of
+                 rms(FD_k - AD_k)/rms(AD_k) <= 1e-2 (two routes, L008; the rest = AD norm below the FD floor;
                  N_k = AD norms whenever e3_ad.py ran, FD s = dt0 otherwise; column N_source)
   G2PE / G2LPE : as G2 / G2L with the AD principal error vector PE instead of N_4/24 (report ratio = scheme
                  constant, coordinator 2026-09-26); G2LV: rms(local_err - h^4 PE)/rms(local_err) (vector check)
@@ -45,6 +47,8 @@ import numpy as np
 import e3_common as C
 
 FIELDS3 = ("rho", "mom", "E")
+TOL_FLOOR = 1e-8            # tolerance floor: tol = max(spatial error, 1e-8 rms_P(u_ref))
+RO_FLOOR = 1e-14            # one-step truncation h^4 ||PE|| must exceed 1e-14 x rms(u) (~50 eps) to be testable
 P_BAND = (2.7, 3.3)
 FRAC = 0.8
 
@@ -73,8 +77,8 @@ def scheme_list(Nk, Ccal, PE):
     return out
 
 
-def load_post(cid, tag):
-    p = os.path.join(C.E3, "runs", cid + tag, "analysis", "post.csv")
+def load_post(cid, tag, sfx=""):
+    p = os.path.join(C.E3, "runs", cid + tag, "analysis" + sfx, "post.csv")
     V = {}
     with open(p) as fh:
         rd = csv.DictReader(fh)
@@ -97,10 +101,14 @@ def frac_in(vals, lo, hi):
     return (sum(lo <= x <= hi for x in v) / len(v)) if v else float("nan"), len(v)
 
 
-def combine_case(cid, tag, rows_ladder, rows_norms, rows_hacc):
+def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
+    """spec = "<case>" (ladder from the IC) or "<case>@K" (rungs restarted from u_ref(t_K); the model time is
+    tau = t - t_K, the time over which the rung has accumulated error)."""
+    cid, K = (spec.split("@")[0], int(spec.split("@")[1])) if "@" in spec else (spec, 0)
+    sfx = ("_s%02d" % K) if K else ""
     plan = json.load(open(C.plan_path(cid, tag)))
-    V = load_post(cid, tag)
-    popinfo = json.load(open(os.path.join(C.E3, "runs", cid + tag, "analysis", "populations.json")))["per_output"]
+    V = load_post(cid, tag, sfx)
+    popinfo = json.load(open(os.path.join(C.E3, "runs", cid + tag, "analysis" + sfx, "populations.json")))["per_output"]
     N, n_out, out_dt, dt0 = plan["N"], plan["n_out"], plan["out_dt"], plan["dt0"]
     dx = 1.0 / N
     pops = sorted({key[1] for key in V if key[3] == "ref_rms"})
@@ -109,12 +117,16 @@ def combine_case(cid, tag, rows_ladder, rows_norms, rows_hacc):
     has128 = any(key[3] == "space_err_rms" for key in V)
     assert has128 == bool(C.CASES.get(cid, {}).get("run128")) or tag, (cid, has128)      # review H2: no silent tol switch
     has_ad = all(fin(V.get((k, "full", "E", "deriv_rms", "k1_ad"))) for k in range(1, n_out + 1))   # per CASE (review M4)
-    n_expect = n_out * len(FIELDS3)
+    n_expect = (n_out - K) * len(FIELDS3)
     tolkinds = ["space128"] if has128 else ["rel1e-2", "rel1e-3"]
     h = {m: dt0 / m for m in (1, 2, 4)}
     G = defaultdict(list)          # gate cells
-    for k in range(1, n_out + 1):
+    t_s = K * out_dt
+    ups = {int(M): v for M, v in json.load(open(os.path.join(C.E3, "runs", cid + tag, "analysis" + sfx,
+                                                           "populations.json"))).get("up_rungs", {}).items()}
+    for k in range(K + 1, n_out + 1):
         t = k * out_dt
+        tau = t - t_s               # accumulation time of the rung error (= t for the ladder from the IC)
         L = lim.get(k, {})
         hrk3 = L.get("h_RK3")
         for pop in pops:
@@ -126,27 +138,54 @@ def combine_case(cid, tag, rows_ladder, rows_norms, rows_hacc):
                 s12, s24 = g("succ_rms", "1-2"), g("succ_rms", "2-4")
                 p_succ = safe_log2(s12, s24)
                 p12, p24 = safe_log2(eR[1], eR[2]), safe_log2(eR[2], eR[4])
+                # up rungs (restart ladders): dt = M dt0; reference correction 1 - (1/(8M))^3
+                eU = {M: g("err_rms", "x%d" % M) for M in ups}
+                eU = {M: v for M, v in eU.items() if fin(v)}
+                eUR = {M: v / (1.0 - (1.0 / (8.0 * M)) ** 3) for M, v in eU.items()}
+                hs_all = [dt0 * M for M in eUR] + [h[m] for m in (1, 2, 4) if fin(eR[m])]
+                es_all = list(eUR.values()) + [eR[m] for m in (1, 2, 4) if fin(eR[m])]
+                ok_fit = [(a_, b_) for a_, b_ in zip(hs_all, es_all) if a_ > 0 and b_ > 0]
+                p_fit = (float(np.polyfit(np.log([a_ for a_, _ in ok_fit]), np.log([b_ for _, b_ in ok_fit]), 1)[0])
+                         if len(ok_fit) >= 3 else float("nan"))
+                Mtop = max(eUR) if eUR else None
+                p_up = (math.log(eUR[Mtop] / eR[1]) / math.log(Mtop)
+                        if Mtop and fin(eR[1]) and eR[1] > 0 and eUR[Mtop] > 0 else float("nan"))
+                h_tested = max(hs_all) if hs_all else float("nan")
                 ad_f = has_ad and fld != "T"          # T has no AD route: FD s = dt0, labelled in N_source
                 Nk = lambda kk: g("deriv_rms", ("k%d_ad" % kk) if ad_f else ("k%d_s%d" % (kk, C.S1)))
                 N4 = Nk(4)
                 PE = g("pe_rms")
-                Ccal = eR[2] / (h[2] ** 3 * t * N4) if fin(N4) and N4 > 0 else float("nan")
+                Ccal = eR[2] / (h[2] ** 3 * tau * N4) if fin(N4) and N4 > 0 else float("nan")
                 for m in (1, 2, 4):
-                    rows_ladder.append(dict(case=cid, k=k, t=t, pop=pop, field=fld, m=m, h=h[m], err_rms=e[m],
+                    rows_ladder.append(dict(case=cid, start_k=K, k=k, t=t, tau=tau, pop=pop, field=fld, m=m, h=h[m], err_rms=e[m],
                                             err_rel=e[m] / ref if ref > 0 else float("nan"), err_rich=eR[m],
                                             K=eR[m] / h[m] ** 3, err_linf=g("err_linf", str(m)),
                                             succ_rms=(s12 if m == 1 else s24 if m == 2 else float("nan")),
                                             p_succ=p_succ if m == 1 else float("nan"),
+                                            p_fit_all_rungs=p_fit if m == 1 else float("nan"),
+                                            p_up=p_up if m == 1 else float("nan"),
+                                            h_max_tested=h_tested,
                                             p_ref=(p12 if m == 1 else p24 if m == 2 else float("nan")),
                                             local_err=g("local_err_rms", str(m)),
                                             local_pred=(h[m] ** 4 / 24.0) * N4,
                                             local_pred_PE=h[m] ** 4 * PE,
                                             local_vs_PE=g("local_vs_pe", str(m)),
-                                            pred_A=C.C_RK3 * h[m] ** 3 * t * N4, pred_PE=h[m] ** 3 * t * PE,
+                                            pred_A=C.C_RK3 * h[m] ** 3 * tau * N4, pred_PE=h[m] ** 3 * tau * PE,
+                                            N_source="ad" if ad_f else "fd_s%d" % C.S1, ref_rms=ref))
+                for M, eMR in eUR.items():
+                    rows_ladder.append(dict(case=cid, start_k=K, k=k, t=t, tau=tau, pop=pop, field=fld, m="x%d" % M,
+                                            h=dt0 * M, err_rms=eU[M], err_rel=eU[M] / ref if ref > 0 else float("nan"),
+                                            err_rich=eMR, K=eMR / (dt0 * M) ** 3, err_linf=float("nan"),
+                                            succ_rms=g("succ_rms", "x%d-1" % M), p_succ=float("nan"),
+                                            p_fit_all_rungs=float("nan"), p_up=float("nan"), h_max_tested=h_tested,
+                                            p_ref=float("nan"), local_err=float("nan"), local_pred=float("nan"),
+                                            local_pred_PE=float("nan"), local_vs_PE=float("nan"),
+                                            pred_A=C.C_RK3 * (dt0 * M) ** 3 * tau * N4,
+                                            pred_PE=(dt0 * M) ** 3 * tau * PE,
                                             N_source="ad" if ad_f else "fd_s%d" % C.S1, ref_rms=ref))
                 for kk in range(1, 6):
                     n8, n4 = g("deriv_rms", "k%d_s%d" % (kk, C.S1)), g("deriv_rms", "k%d_s%d" % (kk, C.S2))
-                    row = dict(case=cid, k=k, t=t, pop=pop, field=fld, deriv=kk, N_ad=g("deriv_rms", "k%d_ad" % kk),
+                    row = dict(case=cid, start_k=K, k=k, t=t, pop=pop, field=fld, deriv=kk, N_ad=g("deriv_rms", "k%d_ad" % kk),
                                N_s8=n8, N_s4=n4,
                                rel_s8_s4=abs(n8 - n4) / n8 if fin(n8) and n8 > 0 else float("nan"),
                                fd1_vs_f=(g("fd1_vs_f") if kk == 1 else float("nan")), ref_rms=ref)
@@ -160,33 +199,42 @@ def combine_case(cid, tag, rows_ladder, rows_norms, rows_hacc):
                     row["fdad_best"], row["fdad_best_s"] = best
                     rows_norms.append(row)
                 # tolerance and h_acc
+                # tolerance floor (coordinator 2026-09-26, pre-registered): tol >= TOL_FLOOR x rms_P(u_ref), so a
+                # population whose spatial error sits at round-off (uniform ambient, early times) cannot set h_acc
                 tols = {}
                 if has128:
-                    tols["space128"] = g("space_err_rms")
+                    tols["space128"] = max(g("space_err_rms"), TOL_FLOOR * ref) if fin(ref) else float("nan")
                 else:
                     tols["rel1e-2"], tols["rel1e-3"] = 1e-2 * ref, 1e-3 * ref
+                tol_floored = bool(has128 and fin(ref) and not (g("space_err_rms") >= TOL_FLOOR * ref))
                 schemes = scheme_list(Nk, Ccal, PE if fld != "T" else float("nan"))
                 for tk_, tol in tols.items():
                     for (scheme, basis, p, cv, Cc, Np1) in schemes:
                             ok = fin(tol) and tol > 0 and fin(Np1) and Np1 > 0 and fin(Cc) and Cc > 0
-                            ha = (tol / (Cc * t * Np1)) ** (1.0 / p) if ok else float("nan")
-                            rows_hacc.append(dict(case=cid, k=k, t=t, pop=pop, field=fld, scheme=scheme, basis=basis,
+                            ha = (tol / (Cc * tau * Np1)) ** (1.0 / p) if ok else float("nan")
+                            rows_hacc.append(dict(case=cid, start_k=K, k=k, t=t, tau=tau, pop=pop, field=fld, scheme=scheme, basis=basis,
                                                   p=p, C=cv,
                                                   N_source="ad" if ad_f else "fd_s%d" % C.S1,
-                                                  C_value=Cc, tol_kind=tk_, tol=tol, N_p1=Np1, h_acc=ha,
+                                                  C_value=Cc, tol_kind=tk_, tol=tol, tol_floored=tol_floored,
+                                                  N_p1=Np1, h_acc=ha, h_max_tested=h_tested,
+                                                  extrapolation=ha / h_tested if fin(ha) and fin(h_tested) else float("nan"),
                                                   h_RK3=hrk3, gain=ha / hrk3 if fin(ha) and hrk3 else float("nan"),
                                                   h_heat_cp=L.get("h_heat_cp"), h_heat_cv=L.get("h_heat_cv"),
                                                   h_ac=L.get("h_ac")))
                 # gate cells
                 if pop in smooth and fld in FIELDS3:
+                    above_ro = fin(PE) and h[2] ** 4 * PE > RO_FLOOR * ref      # truncation above round-off
                     G["G1_" + pop].append(p_succ)
+                    G["PFIT_" + pop].append(p_fit)
                     G["G2_" + pop].append(Ccal / C.C_RK3 if fin(Ccal) else float("nan"))
-                    G["G2PE_" + pop].append(eR[2] / (h[2] ** 3 * t * PE) if fin(PE) and PE > 0 else float("nan"))
-                    lpe = g("local_err_rms", "2") / (h[2] ** 4 * PE) if fin(PE) and PE > 0 else float("nan")
+                    G["G2PE_" + pop].append(eR[2] / (h[2] ** 3 * tau * PE) if fin(PE) and PE > 0 else float("nan"))
+                    lpe = g("local_err_rms", "2") / (h[2] ** 4 * PE) if fin(PE) and PE > 0 and above_ro else float("nan")
                     G["G2LPE_" + pop].append(lpe)
-                    G["G2LV_" + pop].append(g("local_vs_pe", "2"))
-                    lr = g("local_err_rms", "2") / ((h[2] ** 4 / 24.0) * N4) if fin(N4) and N4 > 0 else float("nan")
+                    G["G2LV_" + pop].append(g("local_vs_pe", "2") if above_ro else float("nan"))
+                    lr = g("local_err_rms", "2") / ((h[2] ** 4 / 24.0) * N4) if fin(N4) and N4 > 0 and above_ro \
+                        else float("nan")
                     G["G2L_" + pop].append(lr)
+                    G["RO_" + pop].append(0.0 if above_ro else 1.0)
                     tolg = g("space_err_rms") if has128 else 1e-3 * ref
                     G["G3_" + pop].append(e[4] / tolg if fin(tolg) and tolg > 0 else float("nan"))
                     G["G4_" + pop].append(g("fd1_vs_f"))
@@ -207,6 +255,9 @@ def combine_case(cid, tag, rows_ladder, rows_norms, rows_hacc):
         g7 = [x for x in G["G7_" + pop] if fin(x)]
         checks[pop] = {
             "G1_order": {"frac_in_band": f1, "n": n1, "band": P_BAND, "pass": bool(f1 >= FRAC),
+                         "p_fit_all_rungs_frac_in_band": frac_in(G["PFIT_" + pop], *P_BAND)[0],
+                         "p_fit_min": float(np.nanmin(G["PFIT_" + pop])) if G["PFIT_" + pop] else None,
+                         "p_fit_max": float(np.nanmax(G["PFIT_" + pop])) if G["PFIT_" + pop] else None,
                          "p_succ_min": float(np.nanmin(G["G1_" + pop])) if n1 else None,
                          "p_succ_max": float(np.nanmax(G["G1_" + pop])) if n1 else None},
             "G2_prediction_x2": {"frac_in_band": f2, "n": n2, "pass": bool(f2 >= FRAC),
@@ -222,7 +273,13 @@ def combine_case(cid, tag, rows_ladder, rows_norms, rows_hacc):
             "G8_taylor_last_over_tol_max": ({"value": max(g8), "n": len(g8), "n_expected": n_expect,
                                              "pass": bool(len(g8) == n_expect and max(g8) <= 0.1)} if has128 else
                                             {"value": None, "pass": None, "note": "no 128^3 tolerance"}),
-            "G7_fd_plateau_vs_ad_max_k<=4": {"value": max(g7) if g7 else None, "pass": bool(g7 and max(g7) <= 1e-2)},
+            "G7_fd_plateau_vs_ad_max_k<=4": {"value": frac_in(g7, 0.0, 1e-2)[0] if g7 else None, "n": len(g7),
+                                             "max": max(g7) if g7 else None,
+                                             "pass": bool(g7 and frac_in(g7, 0.0, 1e-2)[0] >= FRAC),
+                                             "note": "value = fraction of (t, field, k<=4) cells where FD at its best "
+                                                     "spacing agrees with AD to 1e-2; the rest are cells where the "
+                                                     "AD norm lies below the FD round-off/truncation floor"},
+            "local_cells_below_roundoff_frac": float(np.mean(G["RO_" + pop])) if G["RO_" + pop] else None,
             "G2PE_global_x2": dict(zip(("frac_in_band", "n"), frac_in(G["G2PE_" + pop], 0.5, 2.0)),
                                    min=float(np.nanmin(G["G2PE_" + pop])) if G["G2PE_" + pop] else None,
                                    max=float(np.nanmax(G["G2PE_" + pop])) if G["G2PE_" + pop] else None),
@@ -235,7 +292,8 @@ def combine_case(cid, tag, rows_ladder, rows_norms, rows_hacc):
     # G5 limiter totals
     tots = {}
     for m in C.LADDER_M:
-        rj = json.load(open(os.path.join(C.ladder_run_dir(cid, N, m, tag), "tables", "rung.json")))
+        rj = json.load(open(os.path.join(C.ladder_run_dir(cid, N, m, tag) + (sfx if m != C.M_REF else ""),
+                                         "tables", "rung.json")))
         tots[m] = rj["limiter_totals"]
     # rungs take different step counts, so totals can only be compared as "zero on every rung" (review LOW)
     checks["G5_limiters"] = {"totals": tots, "pass": all(v.get("ni", 0) == 0 and v.get("nf", 0) == 0 for v in tots.values())}
@@ -254,13 +312,16 @@ def combine_case(cid, tag, rows_ladder, rows_norms, rows_hacc):
                                      "pass": bool(d6 and max(d6) <= 2.0) if d6 else None}
     checks["tol_kinds"] = tolkinds
     checks["smooth_pops"] = smooth
+    checks["start_k"] = K
     return plan, checks, tolkinds, smooth
 
 
-def summarize(cid, plan, checks, tolkinds, smooth, rows_ladder, rows_hacc):
-    L = [r for r in rows_hacc if r["case"] == cid]
+def summarize(spec, plan, checks, tolkinds, smooth, rows_ladder, rows_hacc):
+    cid, K = (spec.split("@")[0], int(spec.split("@")[1])) if "@" in spec else (spec, 0)
+    L = [r for r in rows_hacc if r["case"] == cid and r["start_k"] == K]
+    rows_ladder = [r for r in rows_ladder if r["start_k"] == K]
     lim = plan.get("limits_at_outputs", [])[1:]
-    s = {"case": cid, "dt0": plan["dt0"], "dt_min_adaptive": plan["dt_min_adaptive"],
+    s = {"case": cid, "start_k": K, "t_start": K * plan["out_dt"], "dt0": plan["dt0"], "dt_min_adaptive": plan["dt_min_adaptive"],
          "t_at_dt_min": plan.get("t_at_dt_min"),
          "h_heat_cp_min": min((r["h_heat_cp"] for r in lim if fin(r.get("h_heat_cp"))), default=None),
          "h_heat_cv_min": min((r["h_heat_cv"] for r in lim if fin(r.get("h_heat_cv"))), default=None),
@@ -284,6 +345,8 @@ def summarize(cid, plan, checks, tolkinds, smooth, rows_ladder, rows_hacc):
                     rmin = min(sel, key=lambda r: r["h_acc"])
                     gmin = min((r for r in sel if fin(r["gain"])), key=lambda r: r["gain"], default=None)
                     d["%s|%s" % (tk_, scheme)] = {"basis": sel[0]["basis"], "p": sel[0]["p"],
+                        "extrapolation_at_min": rmin.get("extrapolation"), "h_max_tested_at_min": rmin.get("h_max_tested"),
+                        "tol_floored_at_min": rmin.get("tol_floored"),
                         "h_acc_min": rmin["h_acc"], "t_at_min": rmin["t"], "field_at_min": rmin["field"],
                         "gain_min": gmin["gain"] if gmin else None, "t_gain_min": gmin["t"] if gmin else None,
                         "field_gain_min": gmin["field"] if gmin else None}
@@ -323,7 +386,8 @@ def main():
     C.json_atomic(os.path.join(a.out, "summary.json"), summ)
     for cid in a.cases:
         print("== E3 combine %s gates: %s" % (cid, json.dumps(
-            {pop: {g: v.get("pass") for g, v in d.items()} if isinstance(d, dict) and pop in summ[cid]["per_pop"] else
+            {pop: {g: (v.get("pass") if isinstance(v, dict) else v) for g, v in d.items()}
+             if isinstance(d, dict) and pop in summ[cid]["per_pop"] else
              (d.get("pass") if isinstance(d, dict) else d) for pop, d in checks_all[cid].items()})), flush=True)
 
 

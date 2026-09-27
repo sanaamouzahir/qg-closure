@@ -16,6 +16,25 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-26 [e1-land] P3 compare_grid matched only 3 of 31 outputs across grids (cross-grid time tolerance too tight)
+Symptom:  the TGV_k2 64 vs 128 grid test (diag128 job 24045904) paired only t = 0, 3.000 and 3.300.  The
+          E_kin/E_kin0 gate (window t <= 2 t_c) had 0 outputs, so it was null and the verdict was FAIL.
+Cause:    compare_grid.py paired the two grids' snapshot times with the 1e-6 tolerance that P3_DESIGN §3 meant
+          for matching a file time to its diagnostics.csv row.  JAX-Fluids writes each output at the first step
+          at or after k*save_dt, so the grids differ by up to one step (e.g. 64^3 0.150191 vs 128^3 0.150045).
+          The smoke test compared a run with itself, where the times are identical, so it could not catch this.
+Action:   pairing tolerance is now 0.1 save_dt (unique, because outputs are save_dt apart).  The offset is
+          recorded per row (dt_pair), along with the unmatched times and max |dt_pair|.  The 1e-6 file<->row
+          tolerance is unchanged.
+          Re-tested on the REAL TGV 64/128 tables: 31/31 matched, max |dt_pair| = 3.2e-4.  The self-test still
+          matches 31/31 with dt_pair 0.  Redeployed with the guarded script (sha256 equal) to the 3 N128 runs;
+          TGV diag128 rerun as job 24046210.  The not-null gate logic stayed as it was: it correctly FAILed the
+          empty window.
+Rule:     a comparison script must be smoke-tested on two DIFFERENT real runs (two grids), not only on a run
+          against itself: a self-comparison hides every pairing and tolerance defect.  Temporal selection
+          between independently-stepped runs needs a tolerance tied to the output cadence and a recorded
+          offset (L024).
+
 ## 2026-09-26 [e1-land] E3: deploy CR guard blind on Git Bash (grep without -U)
 Symptom:  P3 lane report (via coordinator): E3 deploy.sh's CR-byte check used plain grep; on Git Bash
           grep strips CR in text mode, so a CRLF file would pass the guard unseen.
@@ -55,11 +74,15 @@ Symptom:  after a scripted edit of E3_step_size_resolution/code/e3_plots.py the 
           (unterminated string at the h_acc legend); 10 raw carriage returns had replaced "\r" in
           r"$h_{\rm acc}$"-type labels.  Same class as the runplots P3 entry below (same day).
 Cause:    the edit helper held the replacement text in a NON-raw Python string, so "\r" became CR.
+          Found later the same session (and matches the P3 entry above): the agent's shell tool collapses
+          a doubled backslash inside heredoc text, so a heredoc-written patch script loses one escape
+          level before Python sees it (a "\\n" search pattern arrived as "\n" and no longer matched).
 Action:   CRs replaced (byte scan: 0 control characters left in every E3 .py/.slurm/.sh); E3 deploy.sh
           now refuses any file containing bytes 0x00-0x08 or 0x0b-0x1f (tested: detects a planted BEL,
           passes tab/LF), in addition to its CR check.  Caught before any deploy of the broken file.
 Rule:     second occurrence -> machine check (lessons retro rule): the E3 deploy refuses control
-          characters; edits that write LaTeX go through the Edit tool or raw strings.
+          characters; edits containing backslashes go through the Edit/Write tools (patch scripts
+          are written with Write, never through a shell heredoc).
 
 ## 2026-09-26 [e1-land] E3: jax.jit(R.f) after R.set_point could reuse a stale trace (vacuous t-check)
 Symptom:  fresh-context review of e3_ad.py / e3_ladder.py: the "t irrelevant" bitwise check compared

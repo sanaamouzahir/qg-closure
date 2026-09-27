@@ -68,7 +68,7 @@ def footer(fig, case, plan):
               r"$h_{\rm acc}(p)=(\mathrm{tol}/(C\,t\,N_{p+1}))^{1/p}$, $C_{\rm cal}=e_2^R/(h_2^3 t N_4)$, "
               r"tol $=\|u_{64}-\mathcal{R}u_{128}\|_{2,P}$ (or $10^{-2},10^{-3}\|u\|_{2,P}$); RK3,PE: $e=h^3 t\|PE\|$; "
               r"BDF4/AM4: $C=12/125$, $19/720$ on $N_5$ (exact LMM principal error)",
-              r"populations: shell $|r-R_s|\le %d\Delta x$ ($R_s$ = max $-d\langle p\rangle/dr$), core $T>%.1f\,T_{\max}$ minus shell, "
+              r"populations: shell $|r-R_s|\leq %d\Delta x$ ($R_s$ = max $-d\langle p\rangle/dr$), core $T>%.1f\,T_{\max}$ minus shell, "
               r"ambient = rest" % (C.W_SHELL, C.CORE_FRAC)]
     fig.text(0.99, 0.005, "\n".join(lines), ha="right", va="bottom", fontsize=6.2)
 
@@ -84,16 +84,19 @@ def save(fig, name, side):
     plt.close(fig)
 
 
-def plots_case(cid, tag, res):
+def plots_case(spec, tag, res):
+    cid, K = (spec.split("@")[0], int(spec.split("@")[1])) if "@" in spec else (spec, 0)
+    sfx = ("_s%02d" % K) if K else ""
     plan = json.load(open(C.plan_path(cid, tag)))
     case = json.load(open(os.path.join(os.path.dirname(C.plan_path(cid, tag)), "case.json")))
-    lad = [r for r in read_csv(os.path.join(res, "ladder.csv")) if r["case"] == cid]
-    nor = [r for r in read_csv(os.path.join(res, "norms.csv")) if r["case"] == cid]
-    hac = [r for r in read_csv(os.path.join(res, "h_acc.csv")) if r["case"] == cid]
+    sel = lambda r: r["case"] == cid and int(r.get("start_k", 0)) == K
+    lad = [r for r in read_csv(os.path.join(res, "ladder.csv")) if sel(r)]
+    nor = [r for r in read_csv(os.path.join(res, "norms.csv")) if sel(r)]
+    hac = [r for r in read_csv(os.path.join(res, "h_acc.csv")) if sel(r)]
     pops = sorted({r["pop"] for r in lad}, key=lambda p: list(POPC).index(p))
     n_out, out_dt = plan["n_out"], plan["out_dt"]
-    ks = sorted({max(1, round(n_out / 6)), max(1, round(n_out / 2)), n_out})
-    pre = "E3_%s%s" % (cid, tag)
+    ks = sorted({max(K + 1, round(n_out / 6)), max(K + 1, round(n_out / 2)), n_out})
+    pre = "E3_%s%s%s" % (cid, tag, sfx)
     # ---- ladder
     fig, axs = plt.subplots(1, len(ks), figsize=(4.2 * len(ks), 4.6), squeeze=False)
     side = {}
@@ -188,13 +191,13 @@ def plots_case(cid, tag, res):
     save(fig, pre + "_hacc", side)
     # ---- field slices
     N = plan["N"]
-    k = max(1, round(n_out / 2))
+    k = max(K + 1, round(n_out / 2))
     ref = C.ladder_run_dir(cid, N, C.M_REF, tag)
     u = np.load(C.state_path(ref, k, 0))
     g, R = C.eos_of_case(case)
     T = C.temperature(u, g, R)
     masks, info = C.populations(u, g, R, plan["pops"])
-    u1 = np.load(C.state_path(C.ladder_run_dir(cid, N, 1, tag), k))
+    u1 = np.load(C.state_path(C.ladder_run_dir(cid, N, 1, tag) + sfx, k))
     s8 = [np.load(C.state_path(ref, k, C.S1 * j)) for j in C.FD_OFFS]
     d4 = C.fd_derivatives(s8, plan["dt0"])[4][4]
     z = N // 2

@@ -68,8 +68,11 @@ def main():
     ap.add_argument("--case", required=True)
     ap.add_argument("--tag", default="")
     ap.add_argument("--no-archive", action="store_true", help="skip the 64/128 archived-snapshot comparisons")
+    ap.add_argument("--start-k", type=int, default=0, help="rungs m=1,2,4 restarted from u_ref(t_K) (folders _sKK)")
     a = ap.parse_args()
     cid, tag = a.case, a.tag
+    K = a.start_k
+    sfx = ("_s%02d" % K) if K else ""
     plan = json.load(open(C.plan_path(cid, tag)))
     sdir = os.path.dirname(C.plan_path(cid, tag))
     case = json.load(open(os.path.join(sdir, "case.json")))
@@ -77,12 +80,20 @@ def main():
     N, n_out, out_dt, dt0 = plan["N"], plan["n_out"], plan["out_dt"], plan["dt0"]
     dt_ref = dt0 / C.M_REF
     pops_kind = plan["pops"]
-    rd = {m: C.ladder_run_dir(cid, N, m, tag) for m in C.LADDER_M}
+    rd = {m: C.ladder_run_dir(cid, N, m, tag) + (sfx if m != C.M_REF else "") for m in C.LADDER_M}
     for m in C.LADDER_M:
         st = json.load(open(os.path.join(rd[m], "tables", "rung.json")))
         assert st["status"] == "ok", (m, st["status"])          # L018: no post-processing of a poisoned rung
     ref = rd[C.M_REF]
-    adir = os.path.join(C.E3, "runs", cid + tag, "analysis")
+    # UP rungs (restart ladders): dt = M dt0 up to their pre-registered k_last; an instability (abort) is a result:
+    # outputs before the abort are used, the abort itself is recorded in populations.json
+    ups = {}
+    for (M, k_end, hs) in (C.up_rungs(plan, K) if K else []):
+        dM = C.ladder_run_dir(cid, N, -M, tag) + sfx
+        pj = os.path.join(dM, "tables", "rung.json")
+        if os.path.exists(pj):
+            ups[M] = {"dir": dM, "k_end": k_end, "h_stab_min": hs, "status": json.load(open(pj))["status"]}
+    adir = os.path.join(C.E3, "runs", cid + tag, "analysis" + sfx)
     os.makedirs(adir, exist_ok=True)
     arch64 = arch128 = []
     run64 = run128 = None
@@ -104,7 +115,7 @@ def main():
                 if fld in arrs:
                     put(k, pop, fld, q, var, C.rms(arrs[fld], mk))
 
-    for k in range(1, n_out + 1):
+    for k in range(K + 1, n_out + 1):
         tk = k * out_dt
         u = np.load(C.state_path(ref, k, 0))
         T = C.temperature(u, gamma, Rg)
@@ -128,6 +139,12 @@ def main():
                     put(k, pop, fld, "err_linf", str(m), C.linf(D[fld], mk))
         for (ma, mb) in ((1, 2), (2, 4)):                 # successive-rung differences (reference-free order)
             put_fields(k, masks, {f_: Frung[ma][f_] - Frung[mb][f_] for f_ in C.FIELDS}, "succ_rms", "%d-%d" % (ma, mb))
+        for M, info_u in ups.items():                      # up rungs: error vs reference, variant "x<M>"
+            pM = C.state_path(info_u["dir"], k)
+            if k <= info_u["k_end"] and os.path.exists(pM):
+                FM = C.field_arrays(np.load(pM), gamma, Rg)
+                put_fields(k, masks, {f_: FM[f_] - F_ref[f_] for f_ in C.FIELDS}, "err_rms", "x%d" % M)
+                put_fields(k, masks, {f_: FM[f_] - Frung[1][f_] for f_ in C.FIELDS}, "succ_rms", "x%d-1" % M)
         # FD derivatives (conservatives and T) at every stored spacing S (reference steps)
         derivs = {}
         for S in C.FD_SPACINGS:
@@ -215,7 +232,8 @@ def main():
             w.writerow(r[:7] + ("%.17g" % r[7],))
     C.json_atomic(os.path.join(adir, "populations.json"),
                   {"definition": C.__doc__, "W_SHELL_cells": C.W_SHELL, "CORE_FRAC": C.CORE_FRAC,
-                   "per_output": popinfo, "archived_64": run64 and os.path.relpath(run64, C.ROOT),
+                   "per_output": popinfo, "up_rungs": ups, "start_k": K,
+                   "archived_64": run64 and os.path.relpath(run64, C.ROOT),
                    "archived_128": run128 and os.path.relpath(run128, C.ROOT)})
     print("== E3 post %s done: %d rows" % (cid, len(rows)), flush=True)
 

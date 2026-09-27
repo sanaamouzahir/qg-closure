@@ -3,8 +3,10 @@ compare_centre-style (P2 blast_g1.667_kappa0.216T1 N128_t1.2/code/compare_centre
 check_diag_columns guard (L022 wrong-allowlist form) run on every diagnostics.csv before any cast.
 
 Pure numpy (no jax).  Inputs: the two run roots (each with tables/diagnostics.csv, setup/run_meta.json, snapshots/cons_t*.npy).
-Matching: output times from the cons_t%.6f snapshot file names, matched between the runs with tolerance 1e-6; each
-run's diagnostics.csv row is the row whose t is within 1e-6 of that file time (outputs are >= 0.025 apart).
+Matching: output times from the cons_t%.6f snapshot file names.  Between the two runs they are paired when
+|t_f - t_c| <= 0.1 save_dt (JAX-Fluids writes each output at the first step at/after k*save_dt, so the two grids
+differ by up to one step; the offset is recorded per row as dt_pair).  Each run's diagnostics.csv row is the row whose
+t is within 1e-6 of that run's file time (the P3_DESIGN sec. 3 tolerance).  Outputs are >= 0.025 apart.
 Per matched time: the DIAG_COLS of both runs (population as diagnostics.csv states: all N^3 cells, or the family's
 plane/centre populations) and the fine/coarse ratios of the stiffness columns.
 Binned profiles (SLAB: <rho>, <T>; BLOBS: <p>): plane averages over (y,z) of each run, averaged into the SAME physical
@@ -155,11 +157,18 @@ def main():
     sp = p3_cases.spec(fam, ic)
     t_c = 1.0 / (2.0 * math.pi * p3_cases.TGV["V0"])
     rows = []
+    # CROSS-GRID matching (fix 2026-09-26, job 24045904): JAX-Fluids writes an output at the first step at/after each
+    # multiple of save_dt, so the two grids' output times differ by up to one step (64^3 0.150191 vs 128^3 0.150045);
+    # the 1e-6 tolerance is for file time <-> diagnostics.csv row only.  Grids are paired when |t_f - t_c| <= 0.1 save_dt
+    # (unique: outputs are save_dt apart); the actual offset is recorded per row (dt_pair).
+    tol_pair = 0.1 * float(mc["save_dt"])
+    unmatched = []
     for tc in sorted(sc):
         tf = min(sf, key=lambda t: abs(t - tc)) if sf else None
-        if tf is None or abs(tf - tc) > TOL_T:
+        if tf is None or abs(tf - tc) > tol_pair:
+            unmatched.append(tc)
             continue
-        row = {"t": tc}
+        row = {"t": tc, "t_fine": tf, "dt_pair": tf - tc}
         for tag, dd, tt in (("c", dc, tc), ("f", df, tf)):
             td = min(dd, key=lambda t: abs(t - tt))
             if abs(td - tt) > TOL_T:
@@ -203,6 +212,9 @@ def main():
         gates[f"G2_{q}_within_10pct"] = g
     passed = all(g["pass"] is True for g in gates.values())
     verdict = {"case": sp["case"], "family": fam, "N_coarse": Nc, "N_fine": Nf, "n_matched": len(rows),
+               "n_coarse_outputs": len(sc), "n_fine_outputs": len(sf), "unmatched_coarse_t": unmatched,
+               "pair_tolerance": tol_pair,
+               "max_abs_dt_pair": max((abs(r["dt_pair"]) for r in rows), default=None),
                "n_matched_t_gt_0": len(pos), "gates": gates, "PASS": passed,
                "expected_ratio_of_ratios": Nf / Nc,
                "note": ("smoke/self comparison (same grid): G1 is expected to FAIL (ratio 1)" if Nc == Nf else "")}
