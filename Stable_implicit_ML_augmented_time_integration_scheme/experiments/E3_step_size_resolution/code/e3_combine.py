@@ -116,7 +116,7 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
     lim = {int(r["k"]): r for r in plan.get("limits_at_outputs", [])}
     has128 = any(key[3] == "space_err_rms" for key in V)
     assert has128 == bool(C.CASES.get(cid, {}).get("run128")) or tag, (cid, has128)      # review H2: no silent tol switch
-    has_ad = all(fin(V.get((k, "full", "E", "deriv_rms", "k1_ad"))) for k in range(1, n_out + 1))   # per CASE (review M4)
+    has_ad = all(fin(V.get((k, "full", "E", "deriv_rms", "k1_ad"))) for k in range(K + 1, n_out + 1))   # per CASE
     n_expect = (n_out - K) * len(FIELDS3)
     tolkinds = ["space128"] if has128 else ["rel1e-2", "rel1e-3"]
     def rung_dt(m):
@@ -173,6 +173,8 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                             p_fit_all_rungs=p_fit if m == 1 else float("nan"),
                                             p_up=p_up if m == 1 else float("nan"),
                                             h_max_tested=h_tested,
+                                            h_lambda_diff_max=h[m] * V.get((k, pop, "-", "lambda_diff_max", ""), float("nan")),
+                                            h_lambda_diff_median=h[m] * V.get((k, pop, "-", "lambda_diff_median", ""), float("nan")),
                                             p_ref=(p12 if m == 1 else p24 if m == 2 else float("nan")),
                                             local_err=g("local_err_rms", str(m)),
                                             local_pred=(h[m] ** 4 / 24.0) * N4,
@@ -186,6 +188,8 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                             err_rich=eMR, K=eMR / hU[M] ** 3, err_linf=float("nan"),
                                             succ_rms=g("succ_rms", "x%d-1" % M), p_succ=float("nan"),
                                             p_fit_all_rungs=float("nan"), p_up=float("nan"), h_max_tested=h_tested,
+                                            h_lambda_diff_max=hU[M] * V.get((k, pop, "-", "lambda_diff_max", ""), float("nan")),
+                                            h_lambda_diff_median=hU[M] * V.get((k, pop, "-", "lambda_diff_median", ""), float("nan")),
                                             p_ref=float("nan"), local_err=float("nan"), local_pred=float("nan"),
                                             local_pred_PE=float("nan"), local_vs_PE=float("nan"),
                                             pred_A=C.C_RK3 * hU[M] ** 3 * tau * N4,
@@ -229,6 +233,18 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                                   h_RK3=hrk3, gain=ha / hrk3 if fin(ha) and hrk3 else float("nan"),
                                                   h_heat_cp=L.get("h_heat_cp"), h_heat_cv=L.get("h_heat_cv"),
                                                   h_ac=L.get("h_ac")))
+                    # measured power law of the RK3 ladder itself: e(h) = e_top (h / h_top)^p_fit, p_fit = least-squares
+                    # slope over all rungs at this (t, pop, field); h_top = largest tested step (no model, no norm)
+                    e_top = max(es_all) if es_all else float("nan")
+                    okm = fin(tol) and tol > 0 and fin(p_fit) and p_fit > 0.5 and fin(e_top) and e_top > 0
+                    ham = h_tested * (tol / e_top) ** (1.0 / p_fit) if okm else float("nan")
+                    rows_hacc.append(dict(case=cid, start_k=K, k=k, t=t, tau=tau, pop=pop, field=fld, scheme="RK3_fit",
+                                          basis="measured RK3 power law (p_fit over all rungs)", p=p_fit, C="fit",
+                                          N_source="-", C_value=e_top, tol_kind=tk_, tol=tol, tol_floored=tol_floored,
+                                          N_p1=float("nan"), h_acc=ham, h_max_tested=h_tested,
+                                          extrapolation=ham / h_tested if fin(ham) else float("nan"),
+                                          h_RK3=hrk3, gain=ham / hrk3 if fin(ham) and hrk3 else float("nan"),
+                                          h_heat_cp=L.get("h_heat_cp"), h_heat_cv=L.get("h_heat_cv"), h_ac=L.get("h_ac")))
                 # gate cells
                 if pop in smooth and fld in FIELDS3:
                     above_ro = fin(PE) and h[2] ** 4 * PE > RO_FLOOR * ref      # truncation above round-off

@@ -33,6 +33,14 @@ def case_from_path():
     return os.path.basename(os.path.dirname(os.path.dirname(run_root)))
 
 
+def grids_for_run():
+    """p3_cases.GRIDS, plus the run folder's own N when it is not one of them (e.g. N256_t0.6 -> 32, 64, 128, 256)."""
+    import re
+    m = re.fullmatch(r"N(\d+)_t[0-9.]+", os.path.basename(os.path.dirname(HERE)))
+    g = tuple(p3_cases.GRIDS)
+    return g + ((int(m.group(1)),) if m and int(m.group(1)) not in g else ())
+
+
 def case_dict(sp: dict, n: int, save_path: str) -> dict:
     ics = sp["ic_strings"]
     return {
@@ -75,7 +83,7 @@ def numerical_dict(tgv: dict) -> dict:
 def write_all(tgv_path: str, out: str, sp: dict) -> list:
     tgv = json.load(open(tgv_path))
     files = []
-    for n in p3_cases.GRIDS:
+    for n in grids_for_run():
         p = os.path.join(out, f"case_{sp['lane']}_{n}.json")
         with open(p, "w", newline="\n") as fh:   # LF on every OS (sha256 must match remote)
             json.dump(case_dict(sp, n, f"./results_{n}"), fh, indent=2)   # run_pilot/preflight override save_path at runtime

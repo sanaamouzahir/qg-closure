@@ -1,0 +1,33 @@
+LOCAL_GIT_COMMIT 12f15af371ad4f600852bc55824d40135d8e7c06
+LOCAL_GIT_REPO   github.com/sanaamouzahir/qg-closure  (branch e1-land)
+# L017.  These P3 files are NOT committed: the sha above is the local HEAD when they were written
+#        (2026-09-26, P3 build agent; agents do not commit).  The sha256 lines below and the sha256sum
+#        block printed in every job log pin each deployed byte (L008: independent of git).
+# case BLOBS_SHOCK_Ms2_Tb0.2_rhob5_rb0.08_g1.667_kappa2.5e-2T3_mu1e-6  lane BLOBc_k1  run N256_t0.6  (t_end 0.6)
+# Shared sources are byte copies of experiments/P3_physics_variety/shared_code/ (kappa_law.py is a byte
+#        copy of P2 blast_g1.667_kappa0.216T1_mu1e-6_T01e-3/runs/N64_t1.2/code/kappa_law.py).
+# DATA LOCATION: ../output and ../snapshots are symlinks to ORCD POOL /orcd/pool/005/sanaamz/P3/BLOBc_k1_N256_t0.6/{output,snapshots} (HOME quota; coordinator approval 2026-09-26); restart checkpoints = the h5 in output/ -> also on POOL.  setup/ tables/ logs/ (chain_state.json, chain_status.json) stay in HOME.
+# sha256 of this folder's files at write time:
+#   34e63a872cfc32003a47be3cb993b292482fa65b6097a50c066ef2891eec4889  .deploy_payload.sh
+#   a15c872ba2b51b43ec5bedf0c2e6e65cfc8f47317f4b48eaf9c2b147a6f2ae95  P3_BLOBc_k1_chain256.slurm
+#   3d944c3148f3704229c903555709a86357d80887cdffd65741704f0c841ef98f  P3_BLOBc_k1_diag256.slurm
+#   29818945a6062ec4e382dc1ba4000d62784b4a8f1df3504f32e2edee61d65784  P3_BLOBc_k1_mem256.slurm
+#   6ca3a57b6d89a77f2b02ef782c9f71ba46d416b9a427a9f27ce42d572abd7b15  P3_BLOBc_k1_pooltest.slurm
+#   eec353350882df15f43a7ca845d1f0e3e1ed50d6dde3ab3fcec3028c2df92bf0  P3_BLOBc_k1_rt.slurm
+#   9fba11e9d08656218b25d29d63d8054190633139c045220f33d0de99cefa5c9a  build_case.py
+#   a56d0e121a2d9a11902082582b6ecf9d17d4d036eaaa17e93d225223de7a1b75  compare_grid.py
+#   285041d0da2673311e8882a8a91c098a94b676f220569ffd2d9d442764aa5d87  dedupe_restart_h5.py
+#   7b6fbd2e49b544c4cce84ad5bb56fbefda4ac34d6c81b64072c873e62006940e  deploy.sh
+#   8e2475b6d38904ab03f5e33d65e0cf3d9d12b4371b091a218af0337c257120cc  diagnostics.py
+#   bcd35971e2eac49c3502f30bfebfde05d5fb6ebed84630cf00d24eddd213d73f  kappa_law.py
+#   68e5b4f9b31e3c741cc3a2bde6638c2b8d4308a9287ac8c906004b2d542a87f6  p3_cases.py
+#   cddd1839454c6be2580dfa29df06864a5442f6e7bf52f467b1f1390412fead88  pool_check.py
+#   cf97e37a7ce87ca7dad392eba5329a33630127d3dfe7cacd34e4d61f4f39ea6e  preflight.py
+#   d8e8b15a5793578358b0109e6c959d092d512b4b864cc1a80589357e1279e056  restart_test.py
+#   40762c50fbfc583d0f3ebda6136b945a37b3050b87be223d2099f46aeef71cc1  run_chain.py
+#   35712a99a0494a47862e422e964adefbe48608dc3247cdadf64869aa7ace7be5  run_pilot.py
+#   9dca5c1eba82465e3ce9f47ebdc7f3890fd59ab49c80a36040aec1733c0fb112  ../setup/case_BLOBc_k1_128.json
+#   5af38c75c855f9912fc286c44b437b742cb9d27f523b1d59cd8fb859fc2a1f58  ../setup/case_BLOBc_k1_256.json
+#   04e780b929279e6d802dc65a0de8c3ec90f28337beb7469dafa4cd12bca9262d  ../setup/case_BLOBc_k1_32.json
+#   709436402b3cfb999c517eb0471dbe1dae73ec30074ed390c412ad35b397fbc1  ../setup/case_BLOBc_k1_64.json
+#   bc774983d4dc30d8ccf47d7af1bb131df5bfad4898021b4b32868771e8ea8a70  ../setup/numerical_setup.json

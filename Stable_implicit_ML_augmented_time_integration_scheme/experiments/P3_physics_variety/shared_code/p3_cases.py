@@ -212,6 +212,9 @@ DIAG = {"TGV": {}, "SLAB_iso": {"T_front": 100.0 * SLAB["T0"]}, "SLAB_pres": {"T
 # approved horizons for the production grids (coordinator, 2026-09-26): SLAB_pres 32^3 scans showed the two shocks
 # meeting at x = 0 at t = 0.76-0.80 -> t_end = 0.72 at 64^3/128^3.  The run folder name N<N>_t<t_end> carries it.
 T_END_PRODUCTION = {"SLAB_pres": 0.72}
+# per-grid horizons (coordinator, 2026-09-26, Sanaa "run 256"): BLOBc_k1 at 256^3 to t = 0.6 only (full cloud
+# evaporation at t = 0.475 / 0.50 on 64^3 / 128^3; the grid test compares 128 vs 256 on t <= 0.6).
+T_END_GRID = {("BLOBS_cold", 256): 0.6}
 
 
 def lane_id(family, i):
@@ -225,6 +228,8 @@ def case_name(family, i):
 
 def t_end_for(family, N):
     """t_end of the run at grid N: the design value, or the approved production horizon for N >= 64."""
+    if (family, N) in T_END_GRID:
+        return T_END_GRID[(family, N)]
     if N >= 64 and family in T_END_PRODUCTION:
         return T_END_PRODUCTION[family]
     return FAMILIES[family]["t_end"]

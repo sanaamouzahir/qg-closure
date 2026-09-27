@@ -21,7 +21,7 @@ def w(p, txt):
 def t0_numbers(fam, i):
     sp = P.spec(fam, i)
     out = {}
-    for N in P.GRIDS:
+    for N in tuple(P.GRIDS) + ((256,) if fam == "BLOBS_cold" and i == 1 else ()):
         f = P.ic_on_grid(fam, N)
         L = P.dt_limits(f, N, sp["kappa0"])
         out[N] = {"dt": L["dt"], "binding": L["binding"], "acoustic": L["acoustic"], "heat_cp": L["heat_cp"],
@@ -157,7 +157,7 @@ t = 0 max local Mach {n['mach0']:.3f}.
 |---|---|---|---|
 | [`{run}`](runs/{run}/README.md) | 32^3 | {sp['t_end']!r} | {s.get('status', 'built; not yet run')} |
 """
-        for N in (64, 128):
+        for N in (64, 128, 256):
             rn = P.run_name(fam, N)
             if os.path.isdir(os.path.join(cdir, "runs", rn)):
                 s2 = st.get(f"{sp['lane']}_{N}", {})
@@ -201,7 +201,7 @@ in_band (5..100) >= 0.5, moves (max Mach >= 0.3 after t = 0), steps128_est = 16 
   profiles, summary, compare_grid_selftest/), `plots/lane_diagnostics_png/`, `logs/`.
 """
         w(os.path.join(rdir, "README.md"), run_md)
-        for N in (64, 128):                                    # production / grid-test runs
+        for N in (64, 128, 256):                               # production / grid-test runs
             rn = P.run_name(fam, N)
             pdir = os.path.join(cdir, "runs", rn)
             if not os.path.isdir(pdir):
@@ -211,8 +211,16 @@ in_band (5..100) >= 0.5, moves (max Mach >= 0.3 after t = 0), steps128_est = 16 
             purpose = ("64^3 production run of the selected kappa0: the pre-registered §2 test is repeated with the actual "
                        "ratio64." if N == 64 else
                        "128^3 grid test (P3_DESIGN §3): compare_grid.py vs ../N64_* -- G1 ratio of ratios in [1.7, 2.3] "
-                       "at >= 80% of outputs, G2 the case's centre/interface quantities within 10%.")
-            slurms = f"P3_{sp['lane']}_{{run{N},diag{N}}}.slurm" + (" + limmap slurms" if fam == "SLAB_pres" else "")
+                       "at >= 80% of outputs, G2 the case's centre/interface quantities within 10%." if N == 128 else
+                       "256^3 check (Sanaa 2026-09-26: \"run 256\"): compare_grid.py 128 vs 256 on t <= 0.6 with the SAME "
+                       "pre-registered gates (G1 ratio of ratios; G2 x_s t < 0.35, V_cold, M_cold, binned <p>); no "
+                       "re-windowing.  HORIZON DEVIATION: t_end = 0.6 instead of the design 1.0 (full cloud evaporation at "
+                       "t = 0.475 / 0.50 on 64^3 / 128^3).  Restart-chained (run_chain.py, P2 Q10_128 pattern), 6 h slots with "
+                       "the 5.5 h wall guard.  DATA LOCATION: output/ and snapshots/ are symlinks to ORCD POOL "
+                       "/orcd/pool/005/sanaamz/P3/BLOBc_k1_N256_t0.6/{output,snapshots} (HOME quota 189.7/200 GB; "
+                       "coordinator approval); setup/, tables/ (chain_status.json), logs/ stay in HOME.")
+            slurms = (f"P3_{sp['lane']}_{{run{N},diag{N}}}.slurm" + (" + limmap slurms" if fam == "SLAB_pres" else "")
+                      if N != 256 else f"P3_{sp['lane']}_{{rt,mem256,pooltest,chain256,diag256}}.slurm")
             prod_md = f"""# {sp['case']} / {rn}
 
 | | |

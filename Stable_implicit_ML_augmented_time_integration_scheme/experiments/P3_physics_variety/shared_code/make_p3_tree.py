@@ -323,14 +323,168 @@ exit $r
     return out
 
 
-def build_run(fam, i, N, tgv, head, branch, slurm_fn):
+CHAIN_FILES = ["run_chain.py", "restart_test.py", "dedupe_restart_h5.py", "pool_check.py"]
+# runs whose output/ and snapshots/ are symlinked to ORCD POOL (coordinator approval 2026-09-26; HOME quota)
+POOL_ROOTS = {("BLOBc_k1", 256): "/orcd/pool/005/sanaamz/P3/BLOBc_k1_N256_t0.6"}
+
+
+def chain_slurms(sp, run, N):
+    """restart-chained run (P2 Q10_128 pattern): CPU 32^3 restart test, GPU memory probe, GPU chain link, CPU diag."""
+    lane = sp["lane"]
+    h = HEADER.format(root=REMOTE_ROOT)
+    n128 = P.run_name(sp["family"], 128)
+    rt = f"""#!/bin/bash
+#SBATCH -J p3_{lane}_rt
+#SBATCH -p mit_normal
+#SBATCH -c 8
+#SBATCH --mem=32G
+#SBATCH -t 01:00:00
+#SBATCH -o ../logs/%x.%j.log
+# log directory: <run>/logs.  Submit FROM this code/ folder: sbatch P3_{lane}_rt.slurm
+# P3 {sp['case']} ({lane}): restart-mechanics test of run_chain.py (CPU, 32^3; copy of the P2 Q10_128 rt job):
+# straight 40 steps vs 20 + restart-from-h5 + 20 (restart_test.py), then --force-post and diagnostics.py on the chained
+# test directory (smoke test of the multi-segment conversion / diagnostics path).  All outputs in a FRESH
+# ~/scratch/rt_<ts>_<jobid>/ tree (code + setup copied, sha-checked); nothing under experiments/ is written or deleted.
+{h}export JAX_PLATFORMS=cpu MPLBACKEND=Agg
+$PY build_case.py --tgv {TGV_REMOTE} --check || {{ echo "== FATAL build_case mismatch"; exit 3; }}
+TS=$(date +%Y%m%d_%H%M%S)
+S=$HOME/scratch/rt_${{TS}}_${{SLURM_JOB_ID}}
+mkdir -p "$HOME/scratch" && mkdir "$S" || {{ echo "== FATAL cannot create fresh $S"; exit 2; }}
+T=$S/experiments/${{E#$EXP/}}
+mkdir -p "$T" "$T/../setup" "$S/experiments/E1_ad_rung_cost/code"
+cp -p *.py PROVENANCE.txt "$T/"
+cp -p ../setup/case_*.json ../setup/numerical_setup.json "$T/../setup/"
+cp -p $EXP/E1_ad_rung_cost/code/e1_wrapper.py "$S/experiments/E1_ad_rung_cost/code/"
+(sha256sum *.py PROVENANCE.txt ../setup/case_*.json ../setup/numerical_setup.json $EXP/E1_ad_rung_cost/code/e1_wrapper.py | awk '{{print $1}}') > "$S/sha_src.txt"
+(cd "$T" && sha256sum *.py PROVENANCE.txt ../setup/case_*.json ../setup/numerical_setup.json "$S/experiments/E1_ad_rung_cost/code/e1_wrapper.py" | awk '{{print $1}}') > "$S/sha_copy.txt"
+cmp "$S/sha_src.txt" "$S/sha_copy.txt" && echo "== copies IDENTICAL" || {{ echo "== FATAL copy sha mismatch"; exit 2; }}
+cd "$T"
+$PY restart_test.py --base-dir "$S"
+r=$?
+echo "== restart_test exit $r  $(date)"
+$PY run_chain.py --N 32 --run-root "$S/rt_chain_N32" --save-step 20 --force-post --ntimed 1
+echo "== force-post exit $?  $(date)"
+$PY diagnostics.py --run-dir "$S/rt_chain_N32"
+echo "== diagnostics (smoke) exit $?  $(date)"
+$PY dedupe_restart_h5.py "$S/rt_chain_N32"
+echo "== dedupe (smoke) exit $?  $(date)"
+echo "== outputs in $S"
+exit $r
+"""
+    mem = f"""#!/bin/bash
+#SBATCH -J p3_{lane}_mem{N}
+#SBATCH -p mit_normal_gpu
+#SBATCH --gres=gpu:l40s:1
+#SBATCH -c 8
+#SBATCH --mem=128G
+#SBATCH -t 01:00:00
+#SBATCH -o ../logs/%x.%j.log
+# log directory: <run>/logs.  Submit FROM this code/ folder: sbatch P3_{lane}_mem{N}.slurm
+# P3 {sp['case']} ({lane}) {N}^3 MEMORY PRE-FLIGHT on one L40S: run_chain.py, 20 steps from the IC into a fresh
+# ~/scratch/p3_mem{N}_<jobid>/ root (--no-post), peak device memory from jax memory_stats (--mem-report) and from
+# nvidia-smi sampled every 0.5 s.  XLA preallocation off so the numbers are the real footprint.
+{h}export MPLBACKEND=Agg XLA_PYTHON_CLIENT_PREALLOCATE=false
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+$PY build_case.py --tgv {TGV_REMOTE} --check || {{ echo "== FATAL build_case mismatch"; exit 3; }}
+S=$HOME/scratch/p3_mem{N}_${{SLURM_JOB_ID}}
+mkdir -p "$HOME/scratch" && mkdir "$S" || {{ echo "== FATAL cannot create fresh $S"; exit 2; }}
+nvidia-smi --query-gpu=timestamp,memory.used,memory.total --format=csv,noheader,nounits -lms 500 > "$S/nvsmi.csv" &
+NV=$!
+$PY run_chain.py --N {N} --run-root "$S/probe" --stop-after-steps 20 --no-post --mem-report --wall-budget-s 2400
+r=$?
+kill $NV 2>/dev/null
+echo "== nvidia-smi peak memory.used (MiB): $(awk -F, 'BEGIN{{m=0}} {{if ($2+0>m) m=$2+0}} END{{print m}}' "$S/nvsmi.csv") of $(head -1 "$S/nvsmi.csv" | awk -F, '{{print $3}}')"
+echo "== run_chain exit $r  $(date)"
+exit $r
+"""
+    chain = f"""#!/bin/bash
+#SBATCH -J p3_{lane}_chain{N}
+#SBATCH -p mit_normal_gpu
+#SBATCH --gres=gpu:l40s:1
+#SBATCH -c 8
+#SBATCH --mem=128G
+#SBATCH -t 06:00:00
+#SBATCH -o ../logs/%x.%j.log
+# log directory: <run>/logs.  Submit FROM this code/ folder; chain links with sbatch --dependency=afterany:<prev>.
+# P3 {sp['case']} ({lane}) {N}^3 to t_end = {sp['t_end']!r}: ONE link of the restart chain (the same script for every
+# link; run_chain.py decides from on-disk state: segment 1 from the IC, later segments restart from the LAST h5; a link
+# after completion runs the post-steps or exits 0; after an abort exits 3).  Wall guard 5.5 h (19800 s) of the 6 h
+# slot, checked before every step.  Status: ../tables/chain_status.json, ../setup/chain_state.json.
+{h}export MPLBACKEND=Agg XLA_PYTHON_CLIENT_PREALLOCATE=false
+nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+git -C $D/JAXFLUIDS log -1 --format="JAXFLUIDS %H"
+sha256sum $EXP/E1_ad_rung_cost/code/e1_wrapper.py
+$PY build_case.py --tgv {TGV_REMOTE} --check || {{ echo "== FATAL build_case mismatch"; exit 3; }}
+cmp ../setup/numerical_setup.json $EXP/{P2_NUM} && echo "== numerical_setup.json byte-equals P2 N64_t1.2" || {{ echo "== FATAL numerical_setup differs from P2"; exit 3; }}
+$PY run_chain.py --N {N} --ntimed 3 --wall-budget-s 19800
+r=$?
+echo "== run_chain exit $r  $(date)"
+cat ../tables/chain_status.json 2>/dev/null
+exit $r
+"""
+    diag = f"""#!/bin/bash
+#SBATCH -J p3_{lane}_diag{N}
+#SBATCH -p mit_normal
+#SBATCH -c 8
+#SBATCH --mem=128G
+#SBATCH -t 04:00:00
+#SBATCH -o ../logs/%x.%j.log
+# log directory: <run>/logs.  Submit FROM this code/ folder after the chain: sbatch P3_{lane}_diag{N}.slurm
+# P3 {sp['case']} ({lane}) {N}^3: dedupe_restart_h5.py (moves bitwise-equal forced restart outputs to
+# output/restart_forced_h5/), diagnostics.py, then compare_grid.py 128 vs {N} (P3_DESIGN sec. 3/7 gates, unchanged).
+{h}export JAX_PLATFORMS=cpu MPLBACKEND=Agg
+$PY dedupe_restart_h5.py ..
+r0=$?
+echo "== dedupe exit $r0  $(date)"
+[ $r0 -ne 0 ] && exit $r0
+$PY diagnostics.py --run-dir ..
+r=$?
+echo "== diagnostics exit $r  $(date)"
+$PY compare_grid.py --coarse ../../{n128} --fine ..
+r2=$?
+echo "== compare_grid (128 vs {N}) exit $r2  $(date)"
+[ $r -ne 0 ] && exit $r
+exit $r2
+"""
+    pool_root = POOL_ROOTS.get((sp["lane"], N))
+    out = {f"P3_{lane}_rt.slurm": rt, f"P3_{lane}_mem{N}.slurm": mem, f"P3_{lane}_chain{N}.slurm": chain,
+           f"P3_{lane}_diag{N}.slurm": diag}
+    if pool_root:
+        out[f"P3_{lane}_pooltest.slurm"] = f"""#!/bin/bash
+#SBATCH -J p3_{lane}_pooltest
+#SBATCH -p mit_normal
+#SBATCH -c 2
+#SBATCH --mem=4G
+#SBATCH -t 00:20:00
+#SBATCH -o ../logs/%x.%j.log
+# log directory: <run>/logs.  Submit FROM this code/ folder BEFORE the chain: sbatch P3_{lane}_pooltest.slurm
+# P3 {sp['case']} ({lane}) {N}^3: output/ and snapshots/ live on ORCD POOL ({pool_root}/{{output,snapshots}}, coordinator
+# approval 2026-09-26: HOME at 189.7/200 GB).  This job (compute node) creates the POOL dirs and the two symlinks if
+# absent (never replaces an existing path), then pool_check.py: write/read through each link, and the consumers' glob
+# patterns (run_chain/dedupe/diagnostics, runplots paths.h5_files, snapshots) through directory symlinks.
+{h}mkdir -p {pool_root}/output {pool_root}/snapshots
+for s in output snapshots; do
+  if [ -L ../$s ]; then echo "== ../$s already a symlink -> $(readlink ../$s)";
+  elif [ -e ../$s ]; then echo "== FATAL ../$s exists and is not a symlink (not replacing it)"; exit 2;
+  else ln -s {pool_root}/$s ../$s && echo "== linked ../$s -> {pool_root}/$s"; fi
+done
+ls -la ../ | grep -E "output|snapshots"
+$PY pool_check.py --pool-root {pool_root} --runplots $D/tools
+r=$?
+echo "== pool_check exit $r  $(date)"
+exit $r
+"""
+    return out
+
+
+def build_run(fam, i, N, tgv, head, branch, slurm_fn, extra=()):
     sp = P.spec(fam, i, t_end=P.t_end_for(fam, N))
     run = P.run_name(fam, N)
     rdir = os.path.join(P3, "cases", sp["case"], "runs", run)
     code = os.path.join(rdir, "code")
     os.makedirs(code, exist_ok=True)
     os.makedirs(os.path.join(rdir, "setup"), exist_ok=True)
-    for f in SHARED + (["limiter_map.py"] if fam == "SLAB_pres" else []):
+    for f in SHARED + list(extra) + (["limiter_map.py"] if fam == "SLAB_pres" else []):
         shutil.copyfile(os.path.join(HERE, f), os.path.join(code, f))
     for nm, txt in slurm_fn(sp, run).items():
         write(os.path.join(code, nm), txt, exe=True)
@@ -348,6 +502,11 @@ def build_run(fam, i, N, tgv, head, branch, slurm_fn):
             "# Shared sources are byte copies of experiments/P3_physics_variety/shared_code/ (kappa_law.py is a byte",
             "#        copy of P2 blast_g1.667_kappa0.216T1_mu1e-6_T01e-3/runs/N64_t1.2/code/kappa_law.py).",
             "# sha256 of this folder's files at write time:"]
+    if POOL_ROOTS.get((sp["lane"], N)):
+        prov.insert(-1, f"# DATA LOCATION: ../output and ../snapshots are symlinks to ORCD POOL "
+                        f"{POOL_ROOTS[(sp['lane'], N)]}/{{output,snapshots}} (HOME quota; coordinator approval "
+                        f"2026-09-26); restart checkpoints = the h5 in output/ -> also on POOL.  setup/ tables/ logs/ "
+                        f"(chain_state.json, chain_status.json) stay in HOME.")
     prov += [f"#   {sha(os.path.join(code, f))}  {f}" for f in files]
     for f in sorted(os.listdir(os.path.join(rdir, "setup"))):
         prov.append(f"#   {sha(os.path.join(rdir, 'setup', f))}  ../setup/{f}")
@@ -360,7 +519,17 @@ def main():
     ap.add_argument("--tgv", required=True)
     ap.add_argument("--production", nargs=2, action="append", metavar=("LANE", "N"),
                     help="ONLY build this production run (e.g. TGV_k2 64); repeatable; N32 tree untouched")
+    ap.add_argument("--chain", nargs=2, metavar=("LANE", "N"), help="ONLY build this restart-chained run")
     a = ap.parse_args()
+    if a.chain:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True).stdout.strip()
+        branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=HERE, capture_output=True,
+                                text=True).stdout.strip()
+        fam, i = P.by_lane(a.chain[0])
+        N = int(a.chain[1])
+        print("built", build_run(fam, i, N, a.tgv, head, branch, lambda sp, run: chain_slurms(sp, run, N),
+                                 extra=CHAIN_FILES))
+        return
     if a.production:
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True).stdout.strip()
         branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=HERE, capture_output=True,

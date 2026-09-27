@@ -126,6 +126,11 @@ def main():
         popinfo[k] = info
         F_ref = C.field_arrays(u, gamma, Rg, T)
         put_fields(k, masks, F_ref, "ref_rms", "")
+        lam = C.lambda_diff_field(u, case)                 # conduction rate 12 alpha_cv/dx^2 per cell
+        for pop, mk in masks.items():
+            if mk.any():
+                put(k, pop, "-", "lambda_diff_max", "", float(lam[mk].max()))
+                put(k, pop, "-", "lambda_diff_median", "", float(np.median(lam[mk])))
         # ladder errors
         Frung = {}
         for m in (1, 2, 4):

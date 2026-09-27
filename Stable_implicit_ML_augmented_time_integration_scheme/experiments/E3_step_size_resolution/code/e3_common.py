@@ -222,6 +222,44 @@ def field_arrays(u, gamma, R, T=None):
     return {"rho": u[0:1], "mom": u[1:4], "E": u[4:5], "T": T[None]}
 
 
+def _law(v, what):
+    """float, "lambda T: a * T", "lambda T: a * T**n" -> callable of T (numpy); anything else raises (L010)."""
+    import re
+    if isinstance(v, (int, float)):
+        return lambda T, a=float(v): a + 0.0 * T
+    m = re.fullmatch(r"lambda T: ([0-9.eE+-]+) \* T(?:\*\*([0-9.eE+-]+))?", str(v))
+    if m is None:
+        raise ValueError("unrecognised %s law %r" % (what, v))
+    a, n = float(m.group(1)), float(m.group(2)) if m.group(2) else 1.0
+    return lambda T, a=a, n=n: a * T ** n
+
+
+def kappa_of_case(case):
+    """kappa(T) of the case file (CUSTOM number or power law; PRANDTL: mu(T) c_p / Pr)."""
+    tr = case["material_properties"]["transport"]
+    tc = tr["thermal_conductivity"]
+    if tc["model"] == "CUSTOM":
+        return _law(tc["value"], "thermal_conductivity")
+    if tc["model"] == "PRANDTL":
+        g, R = eos_of_case(case)
+        cp = g * R / (g - 1.0)
+        mu = _law(tr["dynamic_viscosity"]["value"], "dynamic_viscosity")
+        Pr = float(tc["prandtl_number"])
+        return lambda T: mu(T) * cp / Pr
+    raise ValueError(tc)
+
+
+def lambda_diff_field(u, case):
+    """12 alpha_cv / dx^2 per cell, alpha_cv = kappa(T)/(rho c_v)  (the E2 formula conduction rate, uniform dx)."""
+    g, R = eos_of_case(case)
+    cv = R / (g - 1.0)
+    T = temperature(u, g, R)
+    N = u.shape[-1]
+    Lx = float(case["domain"]["x"]["range"][1] - case["domain"]["x"]["range"][0])
+    dx = Lx / N
+    return 12.0 * kappa_of_case(case)(T) / (u[0] * cv) / dx ** 2
+
+
 def restrict2(u):
     """128^3 -> 64^3 finite-volume restriction: mean over 2x2x2 blocks (exact cell average), any leading axes."""
     s = u.shape

@@ -57,3 +57,4 @@ N64_t1.0, N128_t1.0. Deployed by the coordinator with Sanaa's direct approval af
 | [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | done to t = 1.00018 (ok); §2 test PASS |
 | `N64_t1.0` | 64^3 | 1.0 | done to t = 1.00000 (ok); §2 test PASS |
 | `N128_t1.0` | 128^3 | 1.0 | done to t = 1.00002 (ok) |
+| `N256_t0.6` | 256^3 | 0.6 | built and deployed; restart test 24069189 PASS (30/30); memory probe 24069193 (25.05 GB JAX peak, 34.8 GB nvidia-smi, 1.107 s/step); pool test 24069497; chain pending |

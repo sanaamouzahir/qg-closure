@@ -119,6 +119,8 @@ def load_meta(run_dir):
     k0, m["kappa_exp"] = parse_kappa(m["kappa_str"])
     assert k0 == m["kappa0"], (k0, m["kappa0"])
     m["h5_dir_meta"] = meta.get("h5_dir")
+    m["h5_dirs_meta"] = meta.get("h5_dirs")
+    m["segments"] = meta.get("segments", [])
     m["first_dt_check"] = meta.get("first_dt_check")
     return m
 
@@ -182,20 +184,26 @@ def list_snapshots(run_dir):
 
 
 def find_h5_dir(run_dir, meta):
+    """list of JAX-Fluids domain folders in segment order.  Restart-chained runs (run_chain.py, Q10_128 pattern) write
+    one case folder per segment (name, name-1, ...); every folder is indexed, the first file kept on equal times
+    (the forced output at a restart is bitwise equal to the restart h5).  Single-segment runs: one folder, as before."""
+    ds = [d for d in (meta.get("h5_dirs_meta") or []) if d and os.path.isdir(d)]
+    if ds:
+        return ds, "run_meta.h5_dirs (all segments)"
     d = meta["h5_dir_meta"]
     if d and os.path.isdir(d):
-        return d, "run_meta.h5_dir"
-    cands = sorted(glob.glob(os.path.join(run_dir, "output", "*", "domain")))
+        return [d], "run_meta.h5_dir"
+    cands = sorted(glob.glob(os.path.join(run_dir, "output", "*", "domain")), key=lambda q: (len(q), q))
     if cands:
-        return cands[0], "glob <run-dir>/output/*/domain"
+        return cands, "glob <run-dir>/output/*/domain (all segments)"
     return None, "not found"
 
 
-def index_h5(h5_dir):
+def index_h5(h5_dirs):
     out = {}
-    if h5_dir is None:
+    if not h5_dirs:
         return out
-    for f in sorted(glob.glob(os.path.join(h5_dir, "data_*.h5"))):
+    for f in [g for d in h5_dirs for g in sorted(glob.glob(os.path.join(d, "data_*.h5")))]:
         try:
             with h5py.File(f, "r") as h:
                 t = float(h["time"][()])
@@ -930,6 +938,7 @@ def main():
         "status": meta["status"], "t_end_design": t_end, "t_final": meta["t_final"], "complete": complete,
         "n_steps_steps_csv": ns, "n_outputs": len(snaps), "n_outputs_finite": len(ok_rows), "output_times": times,
         "nonfinite_outputs": nonfinite, "h5_dir": h5_dir, "h5_dir_source": h5_src, "n_h5_indexed": len(h5_index),
+        "segments": meta["segments"],
         "physics": {k: ph[k] for k in ("gamma", "R", "cv", "cp", "mu", "kappa0", "kappa_exp", "kappa_str", "CFL", "dx")},
         "p_bg": ph.get("p_bg"), "cfl_source": cfl_src, "positivity_block_run_meta": meta["positivity"],
         "conventions": conventions,
