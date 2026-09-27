@@ -24,7 +24,7 @@ def main():
            ("p4_Ccal", "p=4 [norm-RK3cal]"), ("p1_C1", "p=1 [norm-bound]"), ("p2_C1", "p=2 [norm-bound]"),
            ("p3_C1", "p=3 [norm-bound]"), ("p4_C1", "p=4 [norm-bound]"), ("RK3_PE", "RK3 [RK-PE]"),
            ("BDF4", "BDF4 [exact-LMM]"), ("AM4", "AM4 [exact-LMM]"), ("SBDF4_impl", "SBDF4 [exact-LMM, implicit part]"),
-           ("ARK4", "ARK4(3)6L [norm-bound only]"), ("RK3_fit", "RK3 [measured p_fit law]")]
+           ("ARK4", "ARK4(3)6L [norm-bound only]"), ("RK3_fit", "RK3 [measured p_fit law]"), ("RK3_top3", "RK3 [measured top rung, h^3 up]")]
     print("h_acc = min over t_k and fields (rho, mom, E); gain = min over t_k of h_acc/h_RK3(t); cells 'h_acc / gain'.")
     print()
     print("| case | pop | h_heat | h_ac | h_RK3 | p_succ range (frac in band) | tol | " + " | ".join(l for _, l in SCH) + " |")

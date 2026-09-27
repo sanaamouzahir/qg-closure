@@ -159,6 +159,10 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                 p_up = (math.log(eUR[Mtop] / eR[1]) / math.log(hU[Mtop] / h[1])
                         if Mtop and fin(eR[1]) and eR[1] > 0 and eUR[Mtop] > 0 else float("nan"))
                 h_tested = max(hs_all) if hs_all else float("nan")
+                # coarse-pair order: the two largest tested steps (the regime h_acc extrapolates from)
+                srt = sorted(ok_fit, key=lambda x: -x[0])
+                p_coarse = (math.log(srt[0][1] / srt[1][1]) / math.log(srt[0][0] / srt[1][0])
+                            if len(srt) >= 2 and srt[0][0] > srt[1][0] else float("nan"))
                 ad_f = has_ad and fld != "T"          # T has no AD route: FD s = dt0, labelled in N_source
                 Nk = lambda kk: g("deriv_rms", ("k%d_ad" % kk) if ad_f else ("k%d_s%d" % (kk, C.S1)))
                 N4 = Nk(4)
@@ -171,6 +175,7 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                             succ_rms=(s12 if m == 1 else s24 if m == 2 else float("nan")),
                                             p_succ=p_succ if m == 1 else float("nan"),
                                             p_fit_all_rungs=p_fit if m == 1 else float("nan"),
+                                            p_coarse=p_coarse if m == 1 else float("nan"),
                                             p_up=p_up if m == 1 else float("nan"),
                                             h_max_tested=h_tested,
                                             h_lambda_diff_max=h[m] * V.get((k, pop, "-", "lambda_diff_max", ""), float("nan")),
@@ -187,7 +192,8 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                             h=hU[M], err_rms=eU[M], err_rel=eU[M] / ref if ref > 0 else float("nan"),
                                             err_rich=eMR, K=eMR / hU[M] ** 3, err_linf=float("nan"),
                                             succ_rms=g("succ_rms", "x%d-1" % M), p_succ=float("nan"),
-                                            p_fit_all_rungs=float("nan"), p_up=float("nan"), h_max_tested=h_tested,
+                                            p_fit_all_rungs=float("nan"), p_coarse=float("nan"), p_up=float("nan"),
+                                            h_max_tested=h_tested,
                                             h_lambda_diff_max=hU[M] * V.get((k, pop, "-", "lambda_diff_max", ""), float("nan")),
                                             h_lambda_diff_median=hU[M] * V.get((k, pop, "-", "lambda_diff_median", ""), float("nan")),
                                             p_ref=float("nan"), local_err=float("nan"), local_pred=float("nan"),
@@ -245,11 +251,23 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                           extrapolation=ham / h_tested if fin(ham) else float("nan"),
                                           h_RK3=hrk3, gain=ham / hrk3 if fin(ham) and hrk3 else float("nan"),
                                           h_heat_cp=L.get("h_heat_cp"), h_heat_cv=L.get("h_heat_cv"), h_ac=L.get("h_ac")))
+                    # RK3 upward extrapolation with p = 3 from the largest tested step (coarse pairs give p ~ 3; the
+                    # lower order appears only at the fine end, below the tested range) - the conservative RK3 basis
+                    ok3 = fin(tol) and tol > 0 and fin(e_top) and e_top > 0
+                    ha3 = h_tested * (tol / e_top) ** (1.0 / 3.0) if ok3 else float("nan")
+                    rows_hacc.append(dict(case=cid, start_k=K, k=k, t=t, tau=tau, pop=pop, field=fld, scheme="RK3_top3",
+                                          basis="measured RK3 error at the largest tested step, h^3 upward", p=3, C="top",
+                                          N_source="-", C_value=e_top, tol_kind=tk_, tol=tol, tol_floored=tol_floored,
+                                          N_p1=float("nan"), h_acc=ha3, h_max_tested=h_tested,
+                                          extrapolation=ha3 / h_tested if fin(ha3) else float("nan"),
+                                          h_RK3=hrk3, gain=ha3 / hrk3 if fin(ha3) and hrk3 else float("nan"),
+                                          h_heat_cp=L.get("h_heat_cp"), h_heat_cv=L.get("h_heat_cv"), h_ac=L.get("h_ac")))
                 # gate cells
                 if pop in smooth and fld in FIELDS3:
                     above_ro = fin(PE) and h[2] ** 4 * PE > RO_FLOOR * ref      # truncation above round-off
                     G["G1_" + pop].append(p_succ)
                     G["PFIT_" + pop].append(p_fit)
+                    G["PC_" + pop].append(p_coarse)
                     G["G2_" + pop].append(Ccal / C.C_RK3 if fin(Ccal) else float("nan"))
                     G["G2PE_" + pop].append(eR[2] / (h[2] ** 3 * tau * PE) if fin(PE) and PE > 0 else float("nan"))
                     lpe = g("local_err_rms", "2") / (h[2] ** 4 * PE) if fin(PE) and PE > 0 and above_ro else float("nan")
@@ -280,6 +298,8 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
         checks[pop] = {
             "G1_order": {"frac_in_band": f1, "n": n1, "band": P_BAND, "pass": bool(f1 >= FRAC),
                          "p_fit_all_rungs_frac_in_band": frac_in(G["PFIT_" + pop], *P_BAND)[0],
+                         "p_coarse_frac_in_band": frac_in(G["PC_" + pop], *P_BAND)[0],
+                         "p_coarse_median": float(np.nanmedian(G["PC_" + pop])) if G["PC_" + pop] else None,
                          "p_fit_min": float(np.nanmin(G["PFIT_" + pop])) if G["PFIT_" + pop] else None,
                          "p_fit_max": float(np.nanmax(G["PFIT_" + pop])) if G["PFIT_" + pop] else None,
                          "p_succ_min": float(np.nanmin(G["G1_" + pop])) if n1 else None,

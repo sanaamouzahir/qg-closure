@@ -26,7 +26,7 @@ import matplotlib.pyplot as plt
 import e3_common as C
 
 POPC = {"core": "#c0392b", "shell": "#7f8c8d", "ambient": "#2e86c1", "full": "#222222", "hot": "#c0392b",
-        "rest": "#2e86c1"}
+        "rest": "#2e86c1", "front": "#e67e22", "shock": "#7f8c8d", "between": "#27ae60"}
 FLDS = ("rho", "mom", "E")
 FLDTEX = {"rho": r"\rho", "mom": r"\rho\mathbf{u}", "E": r"E", "T": r"T"}
 
@@ -53,10 +53,12 @@ def read_csv(p):
 def footer(fig, case, plan):
     g, R = C.eos_of_case(case)
     tr = case["material_properties"]["transport"]
-    kap = tr["thermal_conductivity"]["value"]
+    tc = tr["thermal_conductivity"]
+    kap = tc["value"] if "value" in tc else "mu(T) c_p / Pr, Pr = %s" % tc.get("prandtl_number")
     mu = tr["dynamic_viscosity"]["value"]
-    ic = case["initial_condition"]["p"]
-    lines = [r"$\gamma=%.6g$, $R=%.6g$, $\mu=%.4g$, $\kappa(T)$: %s" % (g, R, float(mu), str(kap).replace("**", "^")),
+    icd = case["initial_condition"]
+    ic = str(icd["p"]) if "p" in icd else "turbulent IC " + json.dumps(icd.get("turbulent", icd))[:120]
+    lines = [r"$\gamma=%.6g$, $R=%.6g$, $\mu$: %s, $\kappa(T)$: %s" % (g, R, str(mu).replace("**", "^"), str(kap).replace("**", "^")),
              r"$p_0(x)$: %s" % ic.replace("jnp.", "").replace("**", "^")[:140]]
     cf = case.get("forcings", {}).get("custom_forcing")
     if cf:
