@@ -17,15 +17,16 @@
     T_amb = 1 + (Tb - 1) sum_k b_k,  rho_amb = p1/(R T_amb)  (clouds isobaric with the ambient)
     rho = H rho2 + (1 - H) rho_amb,  p = H p2 + (1 - H) p1,  u = H u2,  v = w = 0
 
+
 **Purpose.** 64^3 production run of the selected kappa0: the pre-registered §2 test is repeated with the actual ratio64.
 
 **Expected first dt (64^3, numpy IC).** 1.865384e-04 (heat_cp).
 
-**Jobs.** see logs/
+**Jobs.** run64 24060890 (L40S); diag64 24061484
 
-**Status.** built; deployed
+**Status.** done to t = 1.00000 (ok); §2 test PASS
 
-**Headline numbers.** pending
+**Headline numbers.** 6707 steps; wall 22.4 ms/step; ratio64 t0 10.88, min 12.19, median 14.30, max 18.90, end 13.01; in_band 1.0; max Mach (t>0) 0.887, at end 0.587; binding (steps) {'acoustic': 0, 'viscous': 0, 'heat_cp': 6707}; limiters (interp, flux) 0, 0; |mass_rel| max 3.8e-13, |E_total_rel| max 3.7e-13; first dt 1.865384e-04 (rel vs formula 3.6e-15); failed checks 0
 
 ## Folder guide
 - `code/` byte copies of `shared_code/`, this run's Slurm files (`P3_BLOBc_k1_{run64,diag64}.slurm`, submit from `code/`, logs to `../logs/`),

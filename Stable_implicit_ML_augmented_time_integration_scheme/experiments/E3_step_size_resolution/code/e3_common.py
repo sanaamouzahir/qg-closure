@@ -374,17 +374,47 @@ C_RK3 = 1.0 / 24.0
 # lambda_diff = 1.05; lambda_diff = 12 max[kappa/(rho c_v)]/dx^2), i.e. 3.98 x the JAX-Fluids heat_cv formula
 # limit (CFL 0.1 dx^2/alpha_cv at CFL 0.5), and the acoustic formula limit h_ac of the adaptive run.  M must
 # divide n0 (outputs on step multiples) and k_end >= K + 2.  An instability is recorded as a result.
-UP_M = (2, 3, 4, 5, 6, 8)
+UP_M = (2, 3, 4, 6, 8, 12, 16)
 UP_SAFETY = 0.8
 E2_LAMBDA_RATIO = 1.05
 
 
-def up_rungs(plan, K):
-    """[(M, k_end, h_stab_min_over_window)] for the restart ladder from t_K."""
+def restart_n0(plan, K):
+    """Base step of the restart ladder from t_K: dt0_K = out_dt / n0_K, n0_K = ceil(out_dt / min dt_used of the
+    adaptive run over (t_K, t_end]) (E3_SPEC 1 applied to the restart horizon; the reference stays dt0/8 of the
+    from-IC plan, which is <= dt0_K/8).  K = 0 -> plan n0."""
+    if not K:
+        return plan["n0"]
     L = {int(r["k"]): r for r in plan.get("limits_at_outputs", [])}
+    mins = [L[k]["h_RK3_min_interval"] for k in range(K + 1, plan["n_out"] + 1)
+            if L.get(k, {}).get("h_RK3_min_interval")]
+    assert mins, "plan has no h_RK3_min_interval rows (re-run e3_plan.py)"
+    n0K = int(math.ceil(plan["out_dt"] / min(mins) - 1e-12))
+    assert n0K <= plan["n0"], (n0K, plan["n0"])
+    return n0K
+
+
+def rung_spec(plan, m, K=0):
+    """(dt, steps_per_output, k_last) of rung m: m > 0 -> dt = out_dt/(n0 m) (n0 = restart_n0 for K > 0, m != 8);
+    m < 0 -> UP rung |m| (restart ladders only)."""
+    if m < 0:
+        u = {x[0]: x for x in up_rungs(plan, K)}[-m]
+        return u[4], u[3], u[1]
+    n0 = plan["n0"] if (m == M_REF or not K) else restart_n0(plan, K)
+    spo = n0 * m
+    return plan["out_dt"] / spo, spo, plan["n_out"]
+
+
+def up_rungs(plan, K):
+    """[(M, k_end, h_stab_min_over_window, steps_per_output, dt)] for the restart ladder from t_K: dt = out_dt /
+    ceil(n0_K / M) (~ M dt0_K, outputs on step multiples without a divisibility constraint)."""
+    L = {int(r["k"]): r for r in plan.get("limits_at_outputs", [])}
+    n0K = restart_n0(plan, K)
     out = []
     for M in UP_M:
-        if plan["n0"] % M:
+        spoM = int(math.ceil(n0K / M))
+        dtM = plan["out_dt"] / spoM
+        if spoM < 1 or dtM <= plan["out_dt"] / n0K * 1.5:
             continue
         k_end = None
         hmin = float("inf")
@@ -394,9 +424,9 @@ def up_rungs(plan, K):
             if hcv is None or hac is None:
                 break
             hs = min(2.51 / (E2_LAMBDA_RATIO * 12.0 * 0.1 * 0.5) * hcv, hac)   # 2.51/(1.05*12) dx^2/a = 3.98 hcv
-            if M * plan["dt0"] > UP_SAFETY * hs:
+            if dtM > UP_SAFETY * hs:
                 break
             k_end, hmin = k, min(hmin, hs)
-        if k_end is not None and k_end >= K + 2:
-            out.append((M, k_end, hmin))
+        if k_end is not None and k_end >= K + 2 and all(abs(dtM - o[4]) > 1e-15 for o in out):
+            out.append((M, k_end, hmin, spoM, dtM))
     return out

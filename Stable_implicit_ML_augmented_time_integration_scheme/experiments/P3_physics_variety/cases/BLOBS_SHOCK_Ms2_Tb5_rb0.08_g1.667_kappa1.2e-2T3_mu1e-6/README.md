@@ -34,6 +34,7 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.780.
 
+
 ## Result: SUPERSEDED - no 64^3 run
 The hot blobs evaporate (max T < 3 at t = 9.4e-4 / 3.0e-4 / 1.1e-4) long before the shock reaches blob 1 (t ~ 0.03).
 The cold-cloud family replaces them (P3_DESIGN sec. 7).

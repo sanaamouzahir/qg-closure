@@ -29,6 +29,7 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.000.
 
+
 ## Result (32^3 scans; coordinator selection 2026-09-26)
 Chosen try: kappa0 = 0.648 (SLABp_k2). The two shocks meet at x = 0 at t ~ 0.76-0.80 (32^3), so the 64^3/128^3 runs
 use t_end = 0.72 (run N64_t0.72; 19 outputs).

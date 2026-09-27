@@ -14,6 +14,16 @@ Common: periodic unit box [0,1]^3; gamma = 5/3, R = 0.6 (= 1/gamma, c^2 = T), c_
 - Runplots (runs' `plots/`): released for P3 after the runplots regression jobs 24039712 and 24040516; produced by the
   runplots agent.
 
+## Final status per family (coordinator rulings 2026-09-26; verdict log: spec/P3_DESIGN.md section 8)
+| family | status |
+|---|---|
+| TGV | TGV_k2: grid test PASS, ready for E3 |
+| SLAB_iso | negative result (fails the ratio band at all tries; no shock) |
+| SLAB_pres | SLABp_k2 (t_end 0.72): grid test PASS, ready for E3 |
+| KH | KH_k2: grid test PASS, ready for E3 |
+| BLOBS | superseded by BLOBS_cold (hot blobs evaporate before the shock) |
+| BLOBS_cold | BLOBc_k1: 128^3 grid test FAIL (cloud-mass tail not converged); no E3 hand-off |
+
 ## Family index (32^3 kappa0 scans; ratio64 at t = 0 from the numpy IC)
 | family | case | lane | kappa0 | ratio64 (t=0) | first dt 32^3 (binding) | status |
 |---|---|---|---|---|---|---|

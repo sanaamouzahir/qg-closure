@@ -29,6 +29,7 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.000.
 
+
 ## Result: NEGATIVE (coordinator, 2026-09-26) - no 64^3 run
 All three kappa0 tries fail the pre-registered ratio band at 32^3: in_band = 0.040 for each (ratio64_est falls from
 17 / 57 / 171 at t = 0 to a median of 0.75 / 0.81 / 0.92). No shock forms: x_s is null at every output, because the

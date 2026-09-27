@@ -203,19 +203,13 @@ def run_rung(cid, m, plan, case, num, wall_t0, wall_budget_s, tag="", log=print,
     """start_k > 0 (m = 1, 2, 4 only): the rung starts from the REFERENCE state u_ref(t_K), K = start_k (buffers
     rebuilt by buffers_from_interior), run folder N<N>_m<m>_sKK; the reference itself is shared."""
     N, n_out, out_dt = plan["N"], plan["n_out"], plan["out_dt"]
-    k_last = n_out
-    if m < 0:                                   # UP rung: dt = |m| dt0 over its pre-registered window
-        M = -m
-        ups = {u[0]: u for u in C.up_rungs(plan, start_k)}
-        assert start_k and M in ups, (m, start_k, list(ups))
-        k_last = ups[M][1]
-        assert plan["n0"] % M == 0
-        rg = {"dt": plan["dt0"] * M, "steps_per_output": plan["n0"] // M,
-              "n_steps_total": k_last * (plan["n0"] // M)}
-    else:
+    if m == C.M_REF or (m > 0 and not start_k):
         rg = plan["rungs"][str(m)]
-    dt, spo = float(rg["dt"]), int(rg["steps_per_output"])
-    n_total = int(rg["n_steps_total"])
+        dt, spo, n_total, k_last = float(rg["dt"]), int(rg["steps_per_output"]), int(rg["n_steps_total"]), n_out
+    else:                                       # restart rungs: base dt0_K (m = 1, 2, 4) or UP rung (m < 0)
+        assert start_k, m
+        dt, spo, k_last = C.rung_spec(plan, m, start_k)
+        n_total = k_last * spo
     is_ref = (m == C.M_REF)
     if is_ref:   # review 2026-09-26 H1: a stale plan would silently drop the long FD spacings
         assert plan["ref_offsets_steps"] == list(C.REF_OFFSETS), "plan.json stale: re-run e3_plan.py"

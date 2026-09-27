@@ -15,6 +15,11 @@
     T = T0 + (Ts - T0) S(x),  Ts = 1,  T0 = 1e-3
     pressurized: rho = 1 uniform,  p = R T,  v = 0
 
+## FINAL VERDICT: 128^3 grid test PASS -> P3 case ready for E3 (t_end 0.72)
+G1 ratio of ratios 1.978-1.996 (18/18); x_T 18/18, x_s 18/18, binned <rho> 18/18, binned <T> 18/18.
+Interpolation/flux limiter counts 0 at 64^3 and 128^3 (at 32^3 the limiter fires only at the shock collision at x = 0
+for t > 0.72, after this t_end).
+
 **Purpose.** 128^3 grid test (P3_DESIGN §3): compare_grid.py vs ../N64_* -- G1 ratio of ratios in [1.7, 2.3] at >= 80% of outputs, G2 the case's centre/interface quantities within 10%.
 
 **Expected first dt (128^3, numpy IC).** 7.064435e-06 (heat_cp).

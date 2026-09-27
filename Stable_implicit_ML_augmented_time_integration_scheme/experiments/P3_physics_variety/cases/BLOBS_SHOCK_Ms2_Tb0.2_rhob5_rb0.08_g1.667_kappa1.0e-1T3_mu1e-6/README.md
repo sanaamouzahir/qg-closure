@@ -34,8 +34,10 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.780.
 
-## Status
-Built locally; NOT deployed or run. The ORCD redeploy was denied by the permission classifier and awaits the user.
+
+## Result (32^3 scans; coordinator selection 2026-09-26)
+All three tries pass the §2 rule (in_band 1.0); the rule and the coordinator pick kappa0 = 2.5e-2 (BLOBc_k1) ->
+N64_t1.0, N128_t1.0. Deployed by the coordinator with Sanaa's direct approval after the pre-flight equivalence check.
 
 ## Runs
 | run | N | t_end | status |

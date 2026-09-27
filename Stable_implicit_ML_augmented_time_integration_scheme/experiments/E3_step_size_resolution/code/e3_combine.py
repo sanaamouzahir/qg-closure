@@ -119,11 +119,19 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
     has_ad = all(fin(V.get((k, "full", "E", "deriv_rms", "k1_ad"))) for k in range(1, n_out + 1))   # per CASE (review M4)
     n_expect = (n_out - K) * len(FIELDS3)
     tolkinds = ["space128"] if has128 else ["rel1e-2", "rel1e-3"]
-    h = {m: dt0 / m for m in (1, 2, 4)}
+    def rung_dt(m):
+        rj = json.load(open(os.path.join(C.ladder_run_dir(cid, N, m, tag) + sfx, "tables", "rung.json")))
+        return float(rj["dt"])
+    h = {m: rung_dt(m) for m in (1, 2, 4)}          # restart rungs may use dt0_K > dt0 (restart_n0)
+    h_ref = dt0 / C.M_REF
     G = defaultdict(list)          # gate cells
     t_s = K * out_dt
     ups = {int(M): v for M, v in json.load(open(os.path.join(C.E3, "runs", cid + tag, "analysis" + sfx,
                                                            "populations.json"))).get("up_rungs", {}).items()}
+    hU = {}
+    for M in ups:
+        pj = os.path.join(C.ladder_run_dir(cid, N, -M, tag) + sfx, "tables", "rung.json")
+        hU[M] = float(json.load(open(pj))["dt"])
     for k in range(K + 1, n_out + 1):
         t = k * out_dt
         tau = t - t_s               # accumulation time of the rung error (= t for the ladder from the IC)
@@ -134,21 +142,21 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                 g = lambda q, v="": V.get((k, pop, fld, q, v), float("nan"))
                 ref = g("ref_rms")
                 e = {m: g("err_rms", str(m)) for m in (1, 2, 4)}
-                eR = {m: e[m] / (1.0 - (m / 8.0) ** 3) for m in (1, 2, 4)}
+                eR = {m: e[m] / (1.0 - (h_ref / h[m]) ** 3) for m in (1, 2, 4)}
                 s12, s24 = g("succ_rms", "1-2"), g("succ_rms", "2-4")
                 p_succ = safe_log2(s12, s24)
                 p12, p24 = safe_log2(eR[1], eR[2]), safe_log2(eR[2], eR[4])
                 # up rungs (restart ladders): dt = M dt0; reference correction 1 - (1/(8M))^3
                 eU = {M: g("err_rms", "x%d" % M) for M in ups}
                 eU = {M: v for M, v in eU.items() if fin(v)}
-                eUR = {M: v / (1.0 - (1.0 / (8.0 * M)) ** 3) for M, v in eU.items()}
-                hs_all = [dt0 * M for M in eUR] + [h[m] for m in (1, 2, 4) if fin(eR[m])]
+                eUR = {M: v / (1.0 - (h_ref / hU[M]) ** 3) for M, v in eU.items()}
+                hs_all = [hU[M] for M in eUR] + [h[m] for m in (1, 2, 4) if fin(eR[m])]
                 es_all = list(eUR.values()) + [eR[m] for m in (1, 2, 4) if fin(eR[m])]
                 ok_fit = [(a_, b_) for a_, b_ in zip(hs_all, es_all) if a_ > 0 and b_ > 0]
                 p_fit = (float(np.polyfit(np.log([a_ for a_, _ in ok_fit]), np.log([b_ for _, b_ in ok_fit]), 1)[0])
                          if len(ok_fit) >= 3 else float("nan"))
                 Mtop = max(eUR) if eUR else None
-                p_up = (math.log(eUR[Mtop] / eR[1]) / math.log(Mtop)
+                p_up = (math.log(eUR[Mtop] / eR[1]) / math.log(hU[Mtop] / h[1])
                         if Mtop and fin(eR[1]) and eR[1] > 0 and eUR[Mtop] > 0 else float("nan"))
                 h_tested = max(hs_all) if hs_all else float("nan")
                 ad_f = has_ad and fld != "T"          # T has no AD route: FD s = dt0, labelled in N_source
@@ -174,14 +182,14 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                             N_source="ad" if ad_f else "fd_s%d" % C.S1, ref_rms=ref))
                 for M, eMR in eUR.items():
                     rows_ladder.append(dict(case=cid, start_k=K, k=k, t=t, tau=tau, pop=pop, field=fld, m="x%d" % M,
-                                            h=dt0 * M, err_rms=eU[M], err_rel=eU[M] / ref if ref > 0 else float("nan"),
-                                            err_rich=eMR, K=eMR / (dt0 * M) ** 3, err_linf=float("nan"),
+                                            h=hU[M], err_rms=eU[M], err_rel=eU[M] / ref if ref > 0 else float("nan"),
+                                            err_rich=eMR, K=eMR / hU[M] ** 3, err_linf=float("nan"),
                                             succ_rms=g("succ_rms", "x%d-1" % M), p_succ=float("nan"),
                                             p_fit_all_rungs=float("nan"), p_up=float("nan"), h_max_tested=h_tested,
                                             p_ref=float("nan"), local_err=float("nan"), local_pred=float("nan"),
                                             local_pred_PE=float("nan"), local_vs_PE=float("nan"),
-                                            pred_A=C.C_RK3 * (dt0 * M) ** 3 * tau * N4,
-                                            pred_PE=(dt0 * M) ** 3 * tau * PE,
+                                            pred_A=C.C_RK3 * hU[M] ** 3 * tau * N4,
+                                            pred_PE=hU[M] ** 3 * tau * PE,
                                             N_source="ad" if ad_f else "fd_s%d" % C.S1, ref_rms=ref))
                 for kk in range(1, 6):
                     n8, n4 = g("deriv_rms", "k%d_s%d" % (kk, C.S1)), g("deriv_rms", "k%d_s%d" % (kk, C.S2))

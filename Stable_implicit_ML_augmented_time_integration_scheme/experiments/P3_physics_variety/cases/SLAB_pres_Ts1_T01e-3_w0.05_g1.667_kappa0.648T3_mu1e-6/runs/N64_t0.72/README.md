@@ -15,6 +15,7 @@
     T = T0 + (Ts - T0) S(x),  Ts = 1,  T0 = 1e-3
     pressurized: rho = 1 uniform,  p = R T,  v = 0
 
+
 **Purpose.** 64^3 production run of the selected kappa0: the pre-registered §2 test is repeated with the actual ratio64.
 
 **Expected first dt (64^3, numpy IC).** 2.825878e-05 (heat_cp).

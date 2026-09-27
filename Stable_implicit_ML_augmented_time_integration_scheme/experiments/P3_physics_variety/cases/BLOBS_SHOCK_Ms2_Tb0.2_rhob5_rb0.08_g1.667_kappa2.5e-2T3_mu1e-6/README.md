@@ -34,12 +34,26 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.780.
 
-## Status
-Built locally; NOT deployed or run. The ORCD redeploy was denied by the permission classifier and awaits the user.
+## FINAL VERDICT: 128^3 grid test FAIL (coordinator ruling 2026-09-26: the FAIL stands; no re-windowing; no E3 hand-off)
+| gate (P3_DESIGN §3/§7) | result |
+|---|---|
+| G1 ratio of ratios in [1.7, 2.3] | 39/40, PASS |
+| G2 x_s (t < 0.35) | 13/13, PASS |
+| G2 binned <p> | 40/40, PASS |
+| G2 V_cold = V(T < 0.6) | 29/40 = 0.725, FAIL |
+| G2 M_cold = M(T < 0.6) | 28/40 = 0.70, FAIL |
+
+Cloud half-life (M_cold down to 50%) is converged: 0.126 / 0.128 / 0.130 at 32^3 / 64^3 / 128^3. The full-evaporation
+time (first output with M_cold = 0) is NOT converged: 0.35 / 0.475 / 0.50. The erosion tail after t ~ 0.15 is
+resolution-dependent (128^3 keeps more cold mass).
+
+## Result (32^3 scans; coordinator selection 2026-09-26)
+All three tries pass the §2 rule (in_band 1.0); the rule and the coordinator pick kappa0 = 2.5e-2 (BLOBc_k1) ->
+N64_t1.0, N128_t1.0. Deployed by the coordinator with Sanaa's direct approval after the pre-flight equivalence check.
 
 ## Runs
 | run | N | t_end | status |
 |---|---|---|---|
 | [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | done to t = 1.00018 (ok); §2 test PASS |
-| `N64_t1.0` | 64^3 | 1.0 | built; deployed; see status.json |
-| `N128_t1.0` | 128^3 | 1.0 | built; deployed; see status.json |
+| `N64_t1.0` | 64^3 | 1.0 | done to t = 1.00000 (ok); §2 test PASS |
+| `N128_t1.0` | 128^3 | 1.0 | done to t = 1.00002 (ok) |

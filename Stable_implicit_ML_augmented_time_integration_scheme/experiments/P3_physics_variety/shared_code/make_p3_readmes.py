@@ -56,18 +56,55 @@ Chosen try: kappa0 = 0.648 (SLABp_k2). The two shocks meet at x = 0 at t ~ 0.76-
 use t_end = 0.72 (run N64_t0.72; 19 outputs).
 """,
     "TGV": """## Result (32^3 scans; coordinator selection 2026-09-26)
-Chosen try: kappa0 = 0.05 (TGV_k2) -> N64_t4.5.
+Chosen try: kappa0 = 0.05 (TGV_k2) -> N64_t4.5, N128_t4.5.
 """,
     "KH": """## Result (32^3 scans; coordinator selection 2026-09-26)
-Chosen try: kappa0 = 3e-3 (KH_k2) -> N64_t2.0.
+Chosen try: kappa0 = 3e-3 (KH_k2) -> N64_t2.0, N128_t2.0.
 """,
     "BLOBS": """## Result: SUPERSEDED - no 64^3 run
 The hot blobs evaporate (max T < 3 at t = 9.4e-4 / 3.0e-4 / 1.1e-4) long before the shock reaches blob 1 (t ~ 0.03).
 The cold-cloud family replaces them (P3_DESIGN sec. 7).
 """,
-    "BLOBS_cold": """## Status
-Built locally; NOT deployed or run. The ORCD redeploy was denied by the permission classifier and awaits the user.
+    "BLOBS_cold": """## Result (32^3 scans; coordinator selection 2026-09-26)
+All three tries pass the §2 rule (in_band 1.0); the rule and the coordinator pick kappa0 = 2.5e-2 (BLOBc_k1) ->
+N64_t1.0, N128_t1.0. Deployed by the coordinator with Sanaa's direct approval after the pre-flight equivalence check.
 """,
+}
+# Final per-try verdicts (coordinator rulings 2026-09-26; verdict log: spec/P3_DESIGN.md section 8).
+VERDICT = {
+    "TGV_k2": """## FINAL VERDICT: 128^3 grid test PASS -> P3 case ready for E3
+G1 ratio of ratios 1.915-2.114 (30/30 in [1.7, 2.3]); c8_T 30/30, c8_rho 30/30, E_kin/E_kin0 (t <= 2 t_c = 0.909)
+6/6 within 10%.
+""",
+    "KH_k2": """## FINAL VERDICT: 128^3 grid test PASS -> P3 case ready for E3
+G1 ratio of ratios 1.976-2.072 (40/40); theta 19/19, theta_T 19/19 within 10% (t <= 1).
+""",
+    "SLABp_k2": """## FINAL VERDICT: 128^3 grid test PASS -> P3 case ready for E3 (t_end 0.72)
+G1 ratio of ratios 1.978-1.996 (18/18); x_T 18/18, x_s 18/18, binned <rho> 18/18, binned <T> 18/18.
+Interpolation/flux limiter counts 0 at 64^3 and 128^3 (at 32^3 the limiter fires only at the shock collision at x = 0
+for t > 0.72, after this t_end).
+""",
+    "BLOBc_k1": """## FINAL VERDICT: 128^3 grid test FAIL (coordinator ruling 2026-09-26: the FAIL stands; no re-windowing; no E3 hand-off)
+| gate (P3_DESIGN §3/§7) | result |
+|---|---|
+| G1 ratio of ratios in [1.7, 2.3] | 39/40, PASS |
+| G2 x_s (t < 0.35) | 13/13, PASS |
+| G2 binned <p> | 40/40, PASS |
+| G2 V_cold = V(T < 0.6) | 29/40 = 0.725, FAIL |
+| G2 M_cold = M(T < 0.6) | 28/40 = 0.70, FAIL |
+
+Cloud half-life (M_cold down to 50%) is converged: 0.126 / 0.128 / 0.130 at 32^3 / 64^3 / 128^3. The full-evaporation
+time (first output with M_cold = 0) is NOT converged: 0.35 / 0.475 / 0.50. The erosion tail after t ~ 0.15 is
+resolution-dependent (128^3 keeps more cold mass).
+""",
+}
+FAMILY_STATUS = {
+    "TGV": "TGV_k2: grid test PASS, ready for E3",
+    "SLAB_iso": "negative result (fails the ratio band at all tries; no shock)",
+    "SLAB_pres": "SLABp_k2 (t_end 0.72): grid test PASS, ready for E3",
+    "KH": "KH_k2: grid test PASS, ready for E3",
+    "BLOBS": "superseded by BLOBS_cold (hot blobs evaporate before the shock)",
+    "BLOBS_cold": "BLOBc_k1: 128^3 grid test FAIL (cloud-mass tail not converged); no E3 hand-off",
 }
 
 
@@ -113,6 +150,7 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach {n['mach0']:.3f}.
 
+{VERDICT.get(sp['lane'], '')}
 {RESULTS.get(fam, '')}
 ## Runs
 | run | N | t_end | status |
@@ -190,6 +228,7 @@ in_band (5..100) >= 0.5, moves (max Mach >= 0.3 after t = 0), steps128_est = 16 
 **Initial condition.**
 {ic}
 
+{VERDICT.get(sp['lane'], '') if N == 128 else ''}
 **Purpose.** {purpose}
 
 **Expected first dt ({N}^3, numpy IC).** {n[N]['dt']:.6e} ({n[N]['binding']}).
@@ -227,6 +266,11 @@ Common: {P.COMMON_TEXT}.  Numerics as P2 (JAX-Fluids 819edcd, numerical_setup.js
 - `family_plots/{{png,pdf,json}}/` P3 family figures.
 - Runplots (runs' `plots/`): released for P3 after the runplots regression jobs 24039712 and 24040516; produced by the
   runplots agent.
+
+## Final status per family (coordinator rulings 2026-09-26; verdict log: spec/P3_DESIGN.md section 8)
+| family | status |
+|---|---|
+{chr(10).join(f"| {f} | {v} |" for f, v in FAMILY_STATUS.items())}
 
 ## Family index (32^3 kappa0 scans; ratio64 at t = 0 from the numpy IC)
 | family | case | lane | kappa0 | ratio64 (t=0) | first dt 32^3 (binding) | status |

@@ -31,8 +31,12 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.359.
 
+## FINAL VERDICT: 128^3 grid test PASS -> P3 case ready for E3
+G1 ratio of ratios 1.915-2.114 (30/30 in [1.7, 2.3]); c8_T 30/30, c8_rho 30/30, E_kin/E_kin0 (t <= 2 t_c = 0.909)
+6/6 within 10%.
+
 ## Result (32^3 scans; coordinator selection 2026-09-26)
-Chosen try: kappa0 = 0.05 (TGV_k2) -> N64_t4.5.
+Chosen try: kappa0 = 0.05 (TGV_k2) -> N64_t4.5, N128_t4.5.
 
 ## Runs
 | run | N | t_end | status |

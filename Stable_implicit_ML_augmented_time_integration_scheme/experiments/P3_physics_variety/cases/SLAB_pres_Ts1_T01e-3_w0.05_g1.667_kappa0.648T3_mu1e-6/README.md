@@ -29,6 +29,11 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.000.
 
+## FINAL VERDICT: 128^3 grid test PASS -> P3 case ready for E3 (t_end 0.72)
+G1 ratio of ratios 1.978-1.996 (18/18); x_T 18/18, x_s 18/18, binned <rho> 18/18, binned <T> 18/18.
+Interpolation/flux limiter counts 0 at 64^3 and 128^3 (at 32^3 the limiter fires only at the shock collision at x = 0
+for t > 0.72, after this t_end).
+
 ## Result (32^3 scans; coordinator selection 2026-09-26)
 Chosen try: kappa0 = 0.648 (SLABp_k2). The two shocks meet at x = 0 at t ~ 0.76-0.80 (32^3), so the 64^3/128^3 runs
 use t_end = 0.72 (run N64_t0.72; 19 outputs).

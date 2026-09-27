@@ -29,8 +29,11 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.500.
 
+## FINAL VERDICT: 128^3 grid test PASS -> P3 case ready for E3
+G1 ratio of ratios 1.976-2.072 (40/40); theta 19/19, theta_T 19/19 within 10% (t <= 1).
+
 ## Result (32^3 scans; coordinator selection 2026-09-26)
-Chosen try: kappa0 = 3e-3 (KH_k2) -> N64_t2.0.
+Chosen try: kappa0 = 3e-3 (KH_k2) -> N64_t2.0, N128_t2.0.
 
 ## Runs
 | run | N | t_end | status |

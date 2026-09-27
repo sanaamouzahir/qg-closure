@@ -88,7 +88,7 @@ def main():
     # UP rungs (restart ladders): dt = M dt0 up to their pre-registered k_last; an instability (abort) is a result:
     # outputs before the abort are used, the abort itself is recorded in populations.json
     ups = {}
-    for (M, k_end, hs) in (C.up_rungs(plan, K) if K else []):
+    for (M, k_end, hs, _spo, _dtM) in (C.up_rungs(plan, K) if K else []):
         dM = C.ladder_run_dir(cid, N, -M, tag) + sfx
         pj = os.path.join(dM, "tables", "rung.json")
         if os.path.exists(pj):

@@ -150,3 +150,12 @@ shock-bubble physics. Replacement = classic shock-cloud interaction with conduct
 - BLOBS gates (§3/§4) adapted: V_hot -> cloud volume V(T < 0.6) and cloud mass M(T < 0.6); x_s as before.
   run.json ic kind shock_blobs gains "rhob" (Tb = 0.2).
 - The hot-blob tries (Tb5, BLOB_k<i>) already built/queued/run are KEPT as extra labelled tries (not deleted, not selected).
+
+## 8. Verdict log (2026-09-26)
+- TGV_k2, KH_k2, SLABp_k2 (t_end 0.72): 64^3 §2 PASS, 128^3 §3 grid test PASS -> handed to E3 by the coordinator.
+- SLAB_iso: §2 FAIL at all three kappa0 (no shock, thermal front stalls) -> negative physics result, no 64^3.
+- BLOBS hot (Tb5): superseded by §7 (blobs evaporate ~100x before the shock arrives); kept as labelled tries.
+- BLOBc_k1 (kappa0 2.5e-2): 64^3 §2 PASS; 128^3 grid test FAIL (pre-registered verdict stands, gate NOT relaxed or re-windowed):
+  G1 ratio of ratios 39/40 PASS; x_s 13/13 PASS; binned <p> 40/40 PASS; V_cold 29/40 = 0.725 FAIL; M_cold 28/40 = 0.70 FAIL (need 0.8).
+  Cloud half-life (M_cold -> 50%) converged: 0.126 / 0.128 / 0.130 at 32 / 64 / 128; time to full evaporation not converged: 0.35 / 0.475 / 0.50.
+  No E3 hand-off unless Sanaa rules otherwise.

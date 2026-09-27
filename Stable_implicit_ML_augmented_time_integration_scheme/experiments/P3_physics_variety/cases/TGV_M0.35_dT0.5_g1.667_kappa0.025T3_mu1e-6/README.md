@@ -31,8 +31,9 @@ design: [`spec/P3_DESIGN.md`](../../spec/P3_DESIGN.md).  Other tries of this fam
 
 t = 0 max local Mach 0.359.
 
+
 ## Result (32^3 scans; coordinator selection 2026-09-26)
-Chosen try: kappa0 = 0.05 (TGV_k2) -> N64_t4.5.
+Chosen try: kappa0 = 0.05 (TGV_k2) -> N64_t4.5, N128_t4.5.
 
 ## Runs
 | run | N | t_end | status |
