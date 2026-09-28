@@ -159,3 +159,8 @@ shock-bubble physics. Replacement = classic shock-cloud interaction with conduct
   G1 ratio of ratios 39/40 PASS; x_s 13/13 PASS; binned <p> 40/40 PASS; V_cold 29/40 = 0.725 FAIL; M_cold 28/40 = 0.70 FAIL (need 0.8).
   Cloud half-life (M_cold -> 50%) converged: 0.126 / 0.128 / 0.130 at 32 / 64 / 128; time to full evaporation not converged: 0.35 / 0.475 / 0.50.
   No E3 hand-off unless Sanaa rules otherwise.
+- BLOBc_k1 256^3 check (Sanaa "run 256"; N256_t0.6, coordinator horizon 0.6): 128 vs 256 grid test FAIL, same gates, no re-windowing.
+  G1 24/24 PASS (1.942-2.186); x_s 13/13 PASS; binned <p> 24/24 PASS; V_cold 19/24 = 0.792 FAIL; M_cold 18/24 = 0.750 FAIL (denominator = 24 paired outputs 0 < t <= 0.6).
+  Three grids 64/128/256: t50 = 0.1280/0.1298/0.1319 (spread 1.7%, differences not decreasing -> no order);
+  last cold gas (M_cold < 1e-3 M_cold(0), interpolated) = 0.4531/0.4830/0.4928, observed order p = 1.62, Richardson 0.497.
+  Verdict: FAIL stands; no E3 hand-off. The erosion tail converges (order ~1.6) but not yet within 10% pointwise at 128 vs 256.

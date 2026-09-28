@@ -22,7 +22,7 @@ Common: periodic unit box [0,1]^3; gamma = 5/3, R = 0.6 (= 1/gamma, c^2 = T), c_
 | SLAB_pres | SLABp_k2 (t_end 0.72): grid test PASS, ready for E3 |
 | KH | KH_k2: grid test PASS, ready for E3 |
 | BLOBS | superseded by BLOBS_cold (hot blobs evaporate before the shock) |
-| BLOBS_cold | BLOBc_k1: 128^3 grid test FAIL (cloud-mass tail not converged); no E3 hand-off |
+| BLOBS_cold | BLOBc_k1: 128^3 grid test FAIL; 256^3 check (128 vs 256, t <= 0.6) also FAIL (V_cold 19/24, M_cold 18/24; cloud-mass tail not converged); no E3 hand-off |
 
 ## Family index (32^3 kappa0 scans; ratio64 at t = 0 from the numpy IC)
 | family | case | lane | kappa0 | ratio64 (t=0) | first dt 32^3 (binding) | status |
@@ -52,5 +52,5 @@ Common: periodic unit box [0,1]^3; gamma = 5/3, R = 0.6 (= 1/gamma, c^2 = T), c_
 - SLAB_pres: pick SLABp_k2 (kappa0 0.648): passes, in_band 1.000
 - KH: pick KH_k2 (kappa0 0.003): passes, in_band 1.000
 - BLOBS: pick BLOB_k1 (kappa0 0.012): passes, in_band 1.000
-- BLOBS_cold: rule pick BLOBc_k1 (all three pass, in_band 1.0; tie -> smallest kappa0); coordinator approved
+- BLOBS_cold: BLOBc_k1: 128^3 grid test FAIL; 256^3 check (128 vs 256) FAIL on V_cold 19/24 and M_cold 18/24; the FAIL stands
 - grid_tests: TGV_k2, KH_k2, SLABp_k2: 128^3 grid test PASS (P3 case ready for E3); coordinator accepted

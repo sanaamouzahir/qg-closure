@@ -96,6 +96,22 @@ for t > 0.72, after this t_end).
 Cloud half-life (M_cold down to 50%) is converged: 0.126 / 0.128 / 0.130 at 32^3 / 64^3 / 128^3. The full-evaporation
 time (first output with M_cold = 0) is NOT converged: 0.35 / 0.475 / 0.50. The erosion tail after t ~ 0.15 is
 resolution-dependent (128^3 keeps more cold mass).
+
+### 256^3 check (Sanaa 2026-09-26 "run 256"): 128 vs 256 on t <= 0.6, same gates -> FAIL
+| gate | result (pass/n, paired outputs 0 < t <= 0.6) |
+|---|---|
+| G1 ratio of ratios in [1.7, 2.3] | 24/24, PASS (1.942-2.186) |
+| G2 x_s (t < 0.35) | 13/13, PASS |
+| G2 binned <p> | 24/24, PASS (L1 rel <= 0.005) |
+| G2 V_cold | 19/24 = 0.792, FAIL (1 null at t = 0.5, 4 both-zero) |
+| G2 M_cold | 18/24 = 0.750, FAIL (1 null at t = 0.5, 4 both-zero) |
+
+M_cold agrees within 6.3% (128 vs 256) up to t = 0.35 and differs by 11-67% in the tail t = 0.375-0.475. Half-life
+t50 = 0.128 / 0.130 / 0.132 (64 / 128 / 256; differences grow, observed order p < 0, no Richardson extrapolate).
+Time of last cold gas, interpolated at M_cold < 1e-3 M_cold(0): 0.453 / 0.483 / 0.493, p = 1.62, extrapolate 0.497;
+first output with M_cold = 0: 0.475 / 0.500 / 0.525 (quantised by save_dt 0.025).
+256^3: 77,566 steps (restart chain, 6 segments, bitwise seams), 1.09 s/step, heat_cp binding at every step,
+limiters 0, |mass_rel| 4.5e-12, |E_total_rel| 4.3e-12.
 """,
 }
 FAMILY_STATUS = {
@@ -104,7 +120,7 @@ FAMILY_STATUS = {
     "SLAB_pres": "SLABp_k2 (t_end 0.72): grid test PASS, ready for E3",
     "KH": "KH_k2: grid test PASS, ready for E3",
     "BLOBS": "superseded by BLOBS_cold (hot blobs evaporate before the shock)",
-    "BLOBS_cold": "BLOBc_k1: 128^3 grid test FAIL (cloud-mass tail not converged); no E3 hand-off",
+    "BLOBS_cold": "BLOBc_k1: 128^3 grid test FAIL; 256^3 check (128 vs 256, t <= 0.6) also FAIL (V_cold 19/24, M_cold 18/24; cloud-mass tail not converged); no E3 hand-off",
 }
 
 

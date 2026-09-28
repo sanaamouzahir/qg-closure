@@ -47,6 +47,22 @@ Cloud half-life (M_cold down to 50%) is converged: 0.126 / 0.128 / 0.130 at 32^3
 time (first output with M_cold = 0) is NOT converged: 0.35 / 0.475 / 0.50. The erosion tail after t ~ 0.15 is
 resolution-dependent (128^3 keeps more cold mass).
 
+### 256^3 check (Sanaa 2026-09-26 "run 256"): 128 vs 256 on t <= 0.6, same gates -> FAIL
+| gate | result (pass/n, paired outputs 0 < t <= 0.6) |
+|---|---|
+| G1 ratio of ratios in [1.7, 2.3] | 24/24, PASS (1.942-2.186) |
+| G2 x_s (t < 0.35) | 13/13, PASS |
+| G2 binned <p> | 24/24, PASS (L1 rel <= 0.005) |
+| G2 V_cold | 19/24 = 0.792, FAIL (1 null at t = 0.5, 4 both-zero) |
+| G2 M_cold | 18/24 = 0.750, FAIL (1 null at t = 0.5, 4 both-zero) |
+
+M_cold agrees within 6.3% (128 vs 256) up to t = 0.35 and differs by 11-67% in the tail t = 0.375-0.475. Half-life
+t50 = 0.128 / 0.130 / 0.132 (64 / 128 / 256; differences grow, observed order p < 0, no Richardson extrapolate).
+Time of last cold gas, interpolated at M_cold < 1e-3 M_cold(0): 0.453 / 0.483 / 0.493, p = 1.62, extrapolate 0.497;
+first output with M_cold = 0: 0.475 / 0.500 / 0.525 (quantised by save_dt 0.025).
+256^3: 77,566 steps (restart chain, 6 segments, bitwise seams), 1.09 s/step, heat_cp binding at every step,
+limiters 0, |mass_rel| 4.5e-12, |E_total_rel| 4.3e-12.
+
 ## Result (32^3 scans; coordinator selection 2026-09-26)
 All three tries pass the §2 rule (in_band 1.0); the rule and the coordinator pick kappa0 = 2.5e-2 (BLOBc_k1) ->
 N64_t1.0, N128_t1.0. Deployed by the coordinator with Sanaa's direct approval after the pre-flight equivalence check.
@@ -57,4 +73,4 @@ N64_t1.0, N128_t1.0. Deployed by the coordinator with Sanaa's direct approval af
 | [`N32_t1.0`](runs/N32_t1.0/README.md) | 32^3 | 1.0 | done to t = 1.00018 (ok); §2 test PASS |
 | `N64_t1.0` | 64^3 | 1.0 | done to t = 1.00000 (ok); §2 test PASS |
 | `N128_t1.0` | 128^3 | 1.0 | done to t = 1.00002 (ok) |
-| `N256_t0.6` | 256^3 | 0.6 | built and deployed; restart test 24069189 PASS (30/30); memory probe 24069193 (25.05 GB JAX peak, 34.8 GB nvidia-smi, 1.107 s/step); pool test 24069497; chain pending |
+| `N256_t0.6` | 256^3 | 0.6 | done to t = 0.60000 (ok; restart chain, 6 segments, bitwise seams); 128 vs 256 grid test FAIL (V_cold 19/24, M_cold 18/24) |

@@ -2629,3 +2629,12 @@ Old lane id -> new case/run: see each family README (experiments/P1_hotspots_the
 | `experiments/P1_thermal_wave_pilot/k0/numerical_setup.json` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-7T3_mu2.1e-7/runs/N128_t2.0/setup/numerical_setup.json` |
 | `experiments/P1_thermal_wave_pilot/k0/preflight.py` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-7T3_mu2.1e-7/runs/N128_t2.0/code/preflight.py` |
 | `experiments/P1_thermal_wave_pilot/k0/run_pilot.py` | `experiments/P1_hotspots_thermal_wave/cases/hotspots3_Tmax10_sigma0.08_uniformP0.6_g1.667_kappa4.5e-7T3_mu2.1e-7/runs/N128_t2.0/code/run_pilot.py` |
+
+## P3 data on ORCD POOL (2026-09-28; P3 build agent)
+The folders below are symlinks in the run tree (ORCD). They point to ORCD POOL because of the HOME quota
+(coordinator approval 2026-09-26). No P3 data was moved from HOME: the planned 64^3/128^3 move to POOL was dropped
+after E3 freed HOME. The paths never changed; only the storage location of these two folders differs.
+| path (run tree, symlink) | storage (ORCD POOL) |
+|---|---|
+| `experiments/P3_physics_variety/cases/BLOBS_SHOCK_Ms2_Tb0.2_rhob5_rb0.08_g1.667_kappa2.5e-2T3_mu1e-6/runs/N256_t0.6/output` | `/orcd/pool/005/sanaamz/P3/BLOBc_k1_N256_t0.6/output` |
+| `experiments/P3_physics_variety/cases/BLOBS_SHOCK_Ms2_Tb0.2_rhob5_rb0.08_g1.667_kappa2.5e-2T3_mu1e-6/runs/N256_t0.6/snapshots` | `/orcd/pool/005/sanaamz/P3/BLOBc_k1_N256_t0.6/snapshots` |

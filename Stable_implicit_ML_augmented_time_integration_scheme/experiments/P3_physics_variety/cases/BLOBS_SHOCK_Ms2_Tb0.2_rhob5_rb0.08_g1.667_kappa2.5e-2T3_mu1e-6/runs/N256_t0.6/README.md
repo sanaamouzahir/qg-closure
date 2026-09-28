@@ -22,11 +22,11 @@
 
 **Expected first dt (256^3, numpy IC).** 1.165865e-05 (heat_cp).
 
-**Jobs.** restart test 24069189; memory probe 24069193; pool test 24069497
+**Jobs.** restart test 24069189; memory probe 24069193; pool test 24069497; link 1 24069551 (died on HOME quota at t = 0.0264); stitch check 24074166; chain 24074196-24074200 (24074201 spare); diag256 + compare_grid 24160071
 
-**Status.** built and deployed; restart test 24069189 PASS (30/30); memory probe 24069193 (25.05 GB JAX peak, 34.8 GB nvidia-smi, 1.107 s/step); pool test 24069497; chain pending
+**Status.** done to t = 0.60000 (ok; restart chain, 6 segments, bitwise seams); 128 vs 256 grid test FAIL (V_cold 19/24, M_cold 18/24)
 
-**Headline numbers.** pending (chain not finished)
+**Headline numbers.** 77,566 steps; 1.09 s/step; ratio256 t0 43.51, min 43.51, max 80.41, t_end 77.22 (ratio64-equivalent median 17.13); max Mach (t>0) 1.231, at end 0.644; binding heat_cp at all steps; limiters (interp, flux) 0, 0; |mass_rel| 4.5e-12, |E_total_rel| 4.3e-12; first dt 1.165865e-05 (rel vs formula 3.3e-15); failed checks 0; output/ and snapshots/ on POOL /orcd/pool/005/sanaamz/P3/BLOBc_k1_N256_t0.6
 
 ## Folder guide
 - `code/` byte copies of `shared_code/`, this run's Slurm files (`P3_BLOBc_k1_{rt,mem256,pooltest,chain256,diag256}.slurm`, submit from `code/`, logs to `../logs/`),
