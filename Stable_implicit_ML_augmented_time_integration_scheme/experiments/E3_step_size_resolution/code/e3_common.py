@@ -61,6 +61,13 @@ CASES = {
                  run64="N64_t1.2", run128="N128_t1.2", heater=False, pops="blast", role="core"),
     "S": dict(family="P2", case="blast_g1.667_kappa0_mu1e-6_T01e-3", lane="S",
               run64="N64_t1.2", run128="N128_t1.2", heater=False, pops="blast", role="contrast"),
+    # heater-free twin of Q1 (coordinator 2026-09-27: heater-coupling test)
+    "C3b": dict(family="P2", case="blast_g1.667_kappa0.216T3_mu1e-6_T01e-3", lane="C3_mu1em6",
+                run64="N64_t1.2", run128="N128_t1.2", heater=False, pops="blast", role="contrast"),
+    # same case, restart ladder forced onto the FROM-IC base step dt0 (not dt0_K), to match Q1's step regime;
+    # its reference run is the C3b reference (symlinked runs/C3bp/N64_m8ref -> runs/C3b/N64_m8ref)
+    "C3bp": dict(family="P2", case="blast_g1.667_kappa0.216T3_mu1e-6_T01e-3", lane="C3_mu1em6",
+                 run64="N64_t1.2", run128="N128_t1.2", heater=False, pops="blast", role="contrast", same_base=True),
     "K0": dict(family="P2", case="blast_g1.667_kappa0.216const_mu1e-6_T01e-3", lane="K0",
                run64="N64_t1.2", run128=None, heater=False, pops="blast", role="contrast"),
     "C3v": dict(family="P2", case="blast_g1.667_kappa0.216T3_mu1.008e-1_T01e-3", lane="C3",

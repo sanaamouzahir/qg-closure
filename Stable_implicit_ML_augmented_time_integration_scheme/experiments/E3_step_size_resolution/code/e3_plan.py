@@ -75,6 +75,11 @@ def plan_case(cid, N=64):
              "num_json_sha256": C.sha256(C.num_json_path(cid)),
              "limits_at_outputs": hist}
     plan = make_plan(cid, N, t_end, out_dt, dt_min, "min dt_used of %s" % os.path.basename(log["_file"]), extra=extra)
+    if c.get("same_base"):      # restart ladders use the from-IC base step dt0 (restart_n0 -> n0)
+        for r in plan["limits_at_outputs"]:
+            if r.get("h_RK3_min_interval") is not None:
+                r["h_RK3_min_interval"] = dt_min
+        plan["same_base_note"] = "h_RK3_min_interval overridden with dt_min: restart base step = dt0"
     d = os.path.dirname(C.plan_path(cid))
     os.makedirs(d, exist_ok=True)
     if "case_json_src" in c:
