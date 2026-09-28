@@ -36,12 +36,18 @@ for SLAB, sqrt(gamma p_1/rho_1) for BLOBS, both from run.json); every profiles_*
 family root's profile sidecars list only runs of the geometry they record.
 
     python tools/runplots/tools/check_plots.py --family <exp_dir> [...]     family roots only (definitions + layout)
+    python tools/runplots/tools/check_plots.py --grids <plots_root> [...]   grid-comparison roots (make_plots --grids)
+--grids (2026-09-28): every png has a profiles_*_grids sidecar; definitions block as above with the parameters required
+by every run drawn (read from the runs' run.json); the runs are P1/P2 (no geometry), of one case, on distinct grids;
+every (run, requested time) pair is drawn exactly once with |t - t_requested| <= the recorded tol (<= 1e-4); one colour
+per grid, distinct across grids, and the same colour for a grid in every figure of the root; the drawn axis limits
+equal the recorded fixed limits and contain every finite plotted value; layout (png/pdf/json only).
 """
 import csv, glob, json, math, os, re, sys
 # this file is tools/runplots/tools/check_plots.py; the package is tools/runplots/, so its parent tools/ goes on sys.path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from runplots.paths import (run_plots, family_plots, figure_file, MOVES_MANIFEST,           # the one layout definition
-                            run_file, h5_files, experiment_dir)                                # (no matplotlib)
+                            run_file, h5_files, experiment_dir, plot_paths)                                # (no matplotlib)
 from runplots.symbols import symbols, symbols_of, math_segments                                             # the measuring instrument (no matplotlib)
 RATIO_COLS = ["ratio_cv", "ratio_cv_over_ac_3vmag", "ratio_diff_cv_over_ac"]
 AXIS_Q = {"shock_r_neggrad_axis_mean": ("shock_neggrad", "argmax"), "shock_r_absgrad_axis_mean": ("shock_absgrad", "argmax"),
@@ -161,6 +167,63 @@ def check_family_root(exp_dir):
     for f, m in sb[:15]: print(f"    ! defs {f}: {m}")
     for d, f in lv[:10]: print(f"    ! layout: {f} in {d}")
     for f, g in gv[:10]: print(f"    ! geometry: {f} lists runs of geometries {g}")
+    return ok
+
+
+MAX_GRID_TIME_TOL = 1e-4                  # the outputs land one step past the nominal time (0.2% of a 0.05 cadence)
+
+
+def check_grids_root(root):
+    """definitions + layout + grid-overlay rules on a make_plots --grids plots root (module docstring)"""
+    P = plot_paths(root)
+    ls = lambda d: sorted(os.listdir(d)) if os.path.isdir(d) else []
+    pngs = [f for f in ls(P.png) if f.endswith(".png")]
+    msgs = []; req = None; colours = {}; ncurves = 0
+    for f in pngs:
+        sp = figure_file(P, f[:-4], "json")
+        if not f.endswith("_grids.png") or not os.path.exists(sp): msgs.append(f"{f}: not a profiles_*_grids figure with sidecar"); continue
+        d = json.load(open(sp)); rds = d.get("run_dirs") or []
+        rjs = [json.load(open(run_file(r, "run.json"))) for r in rds]
+        if len(rjs) < 2: msgs.append(f"{f}: {len(rjs)} runs"); continue
+        if any(rj.get("geometry") for rj in rjs): msgs.append(f"{f}: P3 run in a --grids figure")
+        if len({rj.get("case") for rj in rjs}) != 1: msgs.append(f"{f}: runs of several cases {sorted({str(rj.get('case')) for rj in rjs})}")
+        Ns = [int(rj["N"]) for rj in rjs]
+        if len(set(Ns)) != len(Ns): msgs.append(f"{f}: repeated grid N={Ns}")
+        r_ = set.intersection(*[required_symbols(rj) for rj in rjs]); req = r_ if req is None else req & r_
+        tol = float(d.get("tol", 1.0))
+        if tol > MAX_GRID_TIME_TOL: msgs.append(f"{f}: time tolerance {tol} > {MAX_GRID_TIME_TOL}")
+        cur = d.get("curves", []); ncurves += len(cur)
+        seen = {}
+        for c in cur:
+            key = (c.get("run_dir"), c.get("t_requested")); seen[key] = seen.get(key, 0) + 1
+            if abs(c["t"] - c["t_requested"]) > min(tol, MAX_GRID_TIME_TOL):
+                msgs.append(f"{f}: {c.get('run')} t={c['t']} drawn for t_requested={c['t_requested']}")
+            colours.setdefault(int(c["N"]), set()).add(c.get("color"))
+        want = {(r, t) for r in rds for t in d.get("times_requested", [])}
+        if set(seen) != want or any(v != 1 for v in seen.values()):
+            msgs.append(f"{f}: (run, time) pairs drawn {sorted(seen.items())} vs required {sorted(want)}")
+        for k in ("xlim", "ylim"):
+            if d.get(k) is None or any(abs(a - b) > 1e-9 * max(1.0, abs(b)) for a, b in zip(d[k], d.get(k + "_drawn", []))):
+                msgs.append(f"{f}: drawn {k} {d.get(k + '_drawn')} vs fixed {d.get(k)}")
+        vals = [v for c in cur for v in c["values"] if v is not None]
+        rs = [v for c in cur for v in c["r"] if v is not None]
+        if vals and d.get("ylim") and not (d["ylim"][0] <= min(vals) and max(vals) <= d["ylim"][1]):
+            msgs.append(f"{f}: values [{min(vals)}, {max(vals)}] outside ylim {d['ylim']}")
+        if rs and d.get("xlim") and not (d["xlim"][0] <= min(rs) and max(rs) <= d["xlim"][1]):
+            msgs.append(f"{f}: r [{min(rs)}, {max(rs)}] outside xlim {d['xlim']}")
+    multi = {N: sorted(map(str, c)) for N, c in colours.items() if len(c) != 1}
+    if multi: msgs.append(f"grid colours not fixed per grid: {multi}")
+    flat = [next(iter(c)) for c in colours.values() if len(c) == 1]
+    if len(set(flat)) != len(flat): msgs.append(f"two grids share a colour: {colours}")
+    sb, ns = symbol_violations(P, required=req or set())
+    lv = layout_violations(P.root)
+    ok = not msgs and not sb and not lv and ns > 0
+    print(f"{'grids ' + os.path.basename(os.path.normpath(os.path.dirname(os.path.abspath(root)))):18s} {'PASS' if ok else 'FAIL'}  "
+          f"png {ns}  defs {ns - len({f for f, _ in sb})}/{ns}  curves {ncurves}  grid colours "
+          f"{ {N: next(iter(c)) for N, c in sorted(colours.items()) if len(c) == 1} }")
+    for m in msgs[:15]: print(f"    ! {m}")
+    for f, m in sb[:15]: print(f"    ! defs {f}: {m}")
+    for d_, f in lv[:10]: print(f"    ! layout: {f} in {d_}")
     return ok
 
 
@@ -409,6 +472,8 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if args and args[0] == "--family":
         sys.exit(0 if all([check_family_root(e) for e in args[1:]]) else 1)
+    if args and args[0] == "--grids":
+        sys.exit(0 if (args[1:] and all([check_grids_root(g) for g in args[1:]])) else 1)
     sedov_cli = "--sedov" in args
     bad = [r for r in args if r != "--sedov" and not check(r, sedov_cli)]
     sys.exit(1 if bad else 0)

@@ -257,3 +257,74 @@ def geo_profiles_figure(run, name, P, stem, indices, overlays=()):
     C.header(ax, run.params)
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
     C.save(fig, P, stem, data=data, runs=[run] + list(overlays))
+
+
+# ---- P1/P2 grid comparison (make_plots --grids) ------------------------------------------------------------------------
+GRID_PROFILE_FIELDS = ("T", "rho", "p", "vr")                    # shell-averaged radial profiles, as profiles_<field>
+GRID_TIME_TOL = 1e-4                                             # |t_output - t_requested| allowed: the outputs land one step past
+                                                                 # the nominal time (P2 Q10: up to 2e-5 after t = 0.2); 1e-4 = 0.2% of the 0.05 cadence
+
+
+def matched_index(run, t, tol=GRID_TIME_TOL):
+    """index of the output of `run` at time t (nearest output, refused when farther than tol: no silent substitution)"""
+    ts = np.asarray(run.times, dtype=float)
+    j = int(np.argmin(abs(ts - t)))
+    if abs(ts[j] - t) > tol:
+        raise ValueError(f"{run.name}: no output at t={t} (nearest {ts[j]}, tol {tol})")
+    return j
+
+
+def _grid_par_line(runs):
+    """parameters common to every run of a grid comparison (N is on the legend); values compared as printed"""
+    p0 = runs[0].params
+    def same(get): return len({get(r.params) for r in runs}) == 1
+    parts = []
+    if same(lambda p: C._fmt(p["gamma"])): parts.append(rf"$\gamma={C._fmt(p0['gamma'])}$")
+    if same(lambda p: C.kappa_line(p)): parts.append(rf"${C.kappa_line(p0)}$")
+    if same(lambda p: C._fmt(p["mu"])): parts.append(rf"$\mu={C._fmt(p0['mu'])}$")
+    if p0.get("T0") not in (None, 1.0) and same(lambda p: C._fmt(p["T0"])): parts.append(rf"$T_0={C._fmt(p0['T0'])}$")
+    if p0.get("Q_power") and same(lambda p: C.q_power_term(p)): parts.append(C.q_power_term(p0))
+    return ",  ".join(parts)
+
+
+def _fixed_limits(curves, log):
+    """axis limits covering every drawn curve: y padded 5% (log: in log10), x = [0, max r]"""
+    v = np.concatenate([np.asarray(c["values"], dtype=float) for c in curves]); v = v[np.isfinite(v)]
+    if log:
+        v = v[v > 0]; a, b = np.log10(v.min()), np.log10(v.max()); pad = 0.05 * max(b - a, 1e-3)
+        ylim = (10 ** (a - pad), 10 ** (b + pad))
+    else:
+        a, b = float(v.min()), float(v.max()); pad = 0.05 * max(b - a, 1e-12 * max(1.0, abs(b)))
+        ylim = (a - pad, b + pad)
+    xlim = (0.0, max(float(np.max(c["r"])) for c in curves))
+    return [float(x) for x in xlim], [float(y) for y in ylim]
+
+
+def grid_profiles_figure(runs, name, P, stem, times, tol=GRID_TIME_TOL):
+    """radial profiles of one field of one case on several grids, overlaid at matched output times (every run must have
+    an output within tol of every requested time).  Colour = grid (conventions.GRID_COLORS), line style = grid
+    (GRID_LS), alpha = time; axis limits fixed over all curves of the figure and recorded in the sidecar."""
+    runs = sorted(runs, key=lambda r: int(r.params["N"]))
+    curves = []
+    for t in times:
+        for r in runs:
+            j = matched_index(r, t, tol); rr, prof = r.radial(j, name); N = int(r.params["N"])
+            curves.append(dict(run=r.name, run_dir=r.dir, N=N, t=float(r.times[j]), t_requested=float(t),
+                               color=C.grid_color(N), ls=C.grid_ls(N), r=rr, values=prof))
+    log = bool(C.FIELDS[name]["log"])
+    xlim, ylim = _fixed_limits(curves, log)
+    fig, ax = plt.subplots(figsize=(4.8, 3.0))
+    alphas = dict(zip([float(t) for t in times], np.linspace(0.35, 1.0, len(times))))
+    for c in curves:
+        ax.plot(c["r"], c["values"], color=c["color"], ls=c["ls"], alpha=alphas[c["t_requested"]],
+                label=rf"$N={c['N']}^{{3}},\ t={c['t']:.2f}$")
+    ax.set_xlabel(r"$r$"); ax.set_ylabel(C.FIELDS[name]["label"])
+    if log: ax.set_yscale("log")
+    ax.set_xlim(*xlim); ax.set_ylim(*ylim)
+    ax.set_title(C.eq_lines(any(C.is_forced(r.params) for r in runs)) + "\n" + _grid_par_line(runs), fontsize=7, pad=6)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
+    data = dict(field=name, kind="radial_grids", yscale="log" if log else "linear", xlim=xlim, ylim=ylim,
+                xlim_drawn=[float(x) for x in ax.get_xlim()], ylim_drawn=[float(y) for y in ax.get_ylim()],
+                times_requested=[float(t) for t in times], tol=tol, run_dirs=[r.dir for r in runs],
+                grid_colors={str(int(r.params["N"])): C.grid_color(r.params["N"]) for r in runs}, curves=curves)
+    C.save(fig, P, stem, data=data, runs=runs)

@@ -88,6 +88,14 @@ _EXTRA = []
 def grid_ls(N):
     return GRID_LS.get(int(N), "-")
 GRID_LS = {32: ":", 64: "-", 128: "--", 256: "-."}
+# fixed colour per grid for the P1/P2 grid-comparison figures (make_plots --grids: one case, grids overlaid; there the
+# lane colour is the same for every curve, so the grid takes the colour and keeps its GRID_LS line style too).
+# Okabe-Ito slots; never black or grey (exact / reference lines).  tools/check_plots.py --grids checks one colour per N.
+GRID_COLORS = {32: "#009E73", 64: "#0072B2", 128: "#D55E00", 256: "#CC79A7"}
+def grid_color(N):
+    N = int(N)
+    if N not in GRID_COLORS: raise KeyError(f"no fixed grid colour for N={N}: add it to conventions.GRID_COLORS")
+    return GRID_COLORS[N]
 EXACT_KW = dict(color="black", ls="--", lw=0.9)
 REF_KW = dict(color="0.5", ls=":", lw=0.6)
 

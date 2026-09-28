@@ -7,6 +7,7 @@
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/logs/runplots/slurm/%x_%j.out
 # usage: sbatch plot_run.slurm <run_dir> [make_plots options, e.g. --sedov]            (one run)
 #        sbatch plot_run.slurm --family <experiment_dir> <run_dir_1> ...               (family -> <experiment_dir>/family_plots/)
+#        sbatch plot_run.slurm --grids <plots_root> <run_dir_N64> <run_dir_N128> [--times ...]   (P1/P2 grid comparison)
 # <run_dir> = experiments/<family>/cases/<case>/runs/<run> (restructure 2026-09-25); pass absolute paths.
 # Slurm does not create the -o directory: mkdir -p ~/Stable_implicit_ML_augmented_time_integration_scheme/logs/runplots/slurm
 # first (or pass -o <run_dir>/logs/rp_<lane>_%j.out to keep the log with its run).

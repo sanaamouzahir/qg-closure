@@ -3,6 +3,7 @@
     cd <project root>; export PYTHONPATH=$PWD/tools          (the package is tools/runplots/)
     python -m runplots.make_plots <run_dir> [--no-3d] [--fields T rho p mach] [--sedov] [--history-only]
     python -m runplots.make_plots --family <out_dir> <run_dir1> <run_dir2> ...
+    python -m runplots.make_plots --grids <plots_root> <run_dir1> <run_dir2> ... [--times 0.25 0.5 ...]
 <run_dir> = a run root experiments/<family>/cases/<case>/runs/<run>/ (inputs located by paths.py: setup/run.json,
 tables/diagnostics.csv, output/**/data_*.h5); <out_dir> = the experiment dir, e.g. experiments/P2_point_explosion.
 
@@ -21,6 +22,12 @@ P3 runs (run.json "geometry" in periodic_3d / planar_x / shear_y; P3_DESIGN sec.
 GEO_HISTORY_KEYS and the case iso-surfaces in the 3D frames.  P3 family: history_<key>_<group> per group (TGV, SLABi,
 SLABp, KH, BLOB, BLOBc: one IC formula set per figure), history_<key>_all for the case-independent keys (all cases overlaid) and profiles_<field>_<lane>_grids overlaying the grid variants of one case
 (same geometry only; mixing geometries is refused).  A family mixing P3 and P1/P2 runs is refused.
+Grid comparison of one P1/P2 case (--grids, 2026-09-28): <plots_root>/{png,pdf,json}/profiles_<field>_<base lane>_grids
+for field in figures.GRID_PROFILE_FIELDS (T, rho, p, v_r; shell-averaged radial profiles), every grid overlaid at the
+requested times (each run must have an output there, figures.GRID_TIME_TOL), colour per grid (conventions.GRID_COLORS)
++ grid line style, alpha per time, axis limits fixed per figure; <plots_root> is e.g. cases/<case>/grid_comparison (never
+a run's plots/).  Refused: P3 runs (use --family), one grid only, runs of different cases or different physics.
+Checked by tools/check_plots.py --grids <plots_root>.
 """
 import argparse, json, os, sys
 import numpy as np
@@ -197,17 +204,54 @@ def _geo_family(runs, P):
     print(f"[family P3] done -> {P.root}")
 
 
+GRID_SAME_KEYS = ("gamma", "R", "kappa0", "kappa_exponent", "mu", "T0", "ic", "heater", "domain", "bulk_viscosity", "case")
+
+
+def grids(out_root, run_dirs, times=None, fields=FIG.GRID_PROFILE_FIELDS):
+    """P1/P2 grid comparison of one case (module docstring); times default: the output times common to all runs,
+    subsampled to five (t_end included)"""
+    C.apply_style()
+    runs = sorted([Run(d) for d in run_dirs], key=lambda r: int(r.params["N"]))
+    if any(r.params.get("geometry") for r in runs):
+        raise ValueError("--grids is the P1/P2 radial path; P3 grid overlays are made by --family")
+    Ns = [int(r.params["N"]) for r in runs]
+    if len(runs) < 2 or len(set(Ns)) != len(Ns): raise ValueError(f"--grids needs >= 2 runs on distinct grids, got N={Ns}")
+    for k in GRID_SAME_KEYS:
+        vals = {json.dumps(r.params.get(k), sort_keys=True) for r in runs}
+        if len(vals) != 1: raise ValueError(f"--grids: runs differ in run.json {k!r}: {sorted(vals)}")
+    qp = [float(r.params.get("Q_power") or 0.0) for r in runs]
+    if max(qp) - min(qp) > 1e-12 * max(1e-300, max(abs(q) for q in qp)): raise ValueError(f"--grids: Q_power differs {qp}")
+    if times is None:
+        common = [t for t in runs[0].times if all(abs(np.asarray(r.times) - t).min() <= FIG.GRID_TIME_TOL for r in runs[1:])]
+        common = [float(t) for t in common if t > 0]
+        times = sorted({common[int(round(k))] for k in np.linspace(0, len(common) - 1, 5)})
+    times = [float(t) for t in times]
+    P = C.plot_paths(out_root)
+    lane = C.base_lane(runs[-1].lane)
+    for name in fields:
+        FIG.grid_profiles_figure(runs, name, P, f"profiles_{name}_{lane}_grids", times)
+    os.makedirs(P.json, exist_ok=True)
+    with open(C.figure_file(P, "grids_options", "json"), "w") as fh:
+        json.dump(dict(run_dirs=[r.dir for r in runs], N=Ns, times=times, fields=list(fields), lane=lane), fh)
+    print(f"[grids {lane}] N={Ns} t={times} -> {P.root}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("paths", nargs="+")
     ap.add_argument("--family", metavar="OUT_DIR", help="make family figures into OUT_DIR/family_plots/{png,pdf,json} from the given run dirs")
+    ap.add_argument("--grids", metavar="PLOTS_ROOT", help="grid comparison of one P1/P2 case into PLOTS_ROOT/{png,pdf,json}")
+    ap.add_argument("--times", nargs="+", type=float, help="--grids: output times to overlay (every run must have them)")
     ap.add_argument("--no-3d", action="store_true")
     ap.add_argument("--sedov", action="store_true", help="overlay the Sedov shock radius on kappa0 = 0 runs (needs E0 in run.json)")
     ap.add_argument("--fields", nargs="+", default=["T", "rho", "p", "mach"])
     ap.add_argument("--fps", type=int, default=C.VIDEO_FPS)
     ap.add_argument("--history-only", action="store_true", help="rewrite only the history_* figures and sidecars")
     a = ap.parse_args(argv)
-    if a.family:
+    if a.family and a.grids: ap.error("--family and --grids are exclusive")
+    if a.grids:
+        grids(a.grids, a.paths, times=a.times)
+    elif a.family:
         family(a.family, a.paths)
     else:
         for d in a.paths:
