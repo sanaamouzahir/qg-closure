@@ -126,15 +126,19 @@ damped. The restart ladders remove it; the from-IC numbers are "the error a fixe
 
 **Coarse-pair order - the pre-registered 2x2 discriminator** (spec/E3_PREREG_discriminator.md, fixed before any S, P1
 or T1 result):
-| case | conduction stiffness | shock / switches | coarse-pair p_c (median) | refutes |
+| case | conduction stiffness | shock / switches | coarse-pair p_c (median) | what it shows (at its tested steps only) |
 |---|---|---|---|---|
-| S, S@12 | none (kappa = 0) | yes | core 2.87 / 2.96, ambient 2.89 | (b) switches/shock as the cause of p ~ 2 |
-| P1, P1@6 | yes (h lambda_diff <= 0.14) | no shock | hot 2.61 / 2.90, rest 2.95 | (a) stiff order reduction |
+| S, S@12 | none (kappa = 0) | yes | core 2.87 / 2.96, ambient 2.89 | h^2 term small at h = 1.1e-3..4.6e-3, mostly above its h* (1.3e-3..8.4e-3): does NOT refute (b) at small h |
+| P1, P1@6 | yes (h lambda_diff <= 0.14) | no shock | hot 2.61 / 2.90, rest 2.95 | no stiff order reduction observed at its tested steps |
 | T1 | negligible | WENO switches, turbulence | 1.1 (chaotic: trajectories diverge; not interpretable) | - |
 Also: K1 from IC core p_c = 3.43 at h lambda_diff <= 0.25; K1@2 coarse pairs p = 3.0 at h lambda_diff = 0.7-1.5
 (t = 0.15-0.3); G125@12 core 3.07 at h lambda_diff up to 0.7.
-So BOTH pre-registered hypotheses are refuted as explanations of a coarse-pair order ~ 2: order 3 survives switches
-and a shock (S), and it survives conduction stiffness up to h lambda_diff ~ 1.5 (K1@2).
+The discriminator was pre-registered assuming a step-independent order. The crossover fits below show the order
+depends on h relative to h* = B/A, so each discriminator result holds only at that case's tested coarse steps.
+Conclusion:
+- (a) stiff order reduction: NOT OBSERVED (P1 ~2.9; K1@2 order 3.0 at h lambda_diff up to 1.5; G125@12 3.07 at 0.7).
+- (b) switches/shock: the LEADING CANDIDATE for the small h^2 term; not refuted at small h (S was tested mostly above
+  its h*, which only shows the h^2 term is small there), not proven (no switch-free residual was run).
 
 Cases whose coarse-pair order is nevertheless below 2.7 (stated, not hidden): Q1 (every population and restart:
 core 2.60 / 1.99 / 1.77, ambient 2.44 / 1.80 / 1.57, shell ~2 at h lambda ~ 0), G125@2 (core 1.39, ambient 1.81;
