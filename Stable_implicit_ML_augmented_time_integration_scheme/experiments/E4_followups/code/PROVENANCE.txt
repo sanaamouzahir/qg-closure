@@ -1,0 +1,16 @@
+LOCAL_GIT_HEAD 12156db (branch e1-land, repo github.com/sanaamouzahir/qg-closure); E4 code UNCOMMITTED (agents do not
+commit; the coordinator commits).  The sha256sum block printed at the top of every job log pins each deployed byte (L017).
+Copied from E2 (experiments/cost_step_count_run_stats/code, READ-ONLY; sha256 of the source at copy time):
+  m_linalg.py    6872c651fc83afb237af8c86418b89b818bee590eb1a90281a3193f5d7d518e4 -> e4_m_linalg.py (imports/ids only)
+  e2_states.py   51344edb41961b421fac9325d886e1f4077e6be72a3d0a5cf32f6cf714ca0196 -> e4_states.py (registry/paths)
+  e2_krylov.py   72d822c3980868f3a8ae64f7130e729d13493a365553d68207f75d05a9f16673 -> e4_krylov.gmres (complex-capable)
+  e2_driver.py   f2d3416ae708f4a3827afc6d5a93129ca84336c4ed91d6b23c17ce5122e366e9 -> e4_driver.py
+  e2_worker.py   f4e5b8074ce5c2755f85760f3a16ba30174fe105c0896eed75a044b927b77d88 -> e4_worker.py
+  e2_results.py  7ce2b353e0ba3bfb0ae52194a7630efe61bae5d3a00134c2ddf0e362fadc5a45 -> e4_results.py
+  e2_chain.slurm ceab77958115eb95a6ed7bd93bd83b25e393135a79b38e35b395b87203b2ef17 -> e4_chain.slurm
+Imported READ-ONLY at run time (sys.path): E2 e2_common.py 1795083ab489436b73abafa43fff4d459d8ec5bcb9bfc2d01681f7ba911ac325,
+  e2_krylov.py (above), e2_wrapper.py a4a8f4699635bd22468bc187c95419f62e5bc8cccf1a3922dd366a9ac5102671,
+  e2_weno_tangent.py 361e92e4c85a82faadbc3e37e59f13cdc62297e16315484d759aa84789abac07,
+  e2_paths.py 09ed2c7799024c48fe825d9a33a97d914fed1eb2de1e70f4a2e44014b2039365; E1 e1_wrapper.py / e1_checks.py;
+  E3 e3_common.py d8d2579b4d1e80483e499e77f3d4b950d86e8da24f1da4ebe22f7a1932d077ba (L6 populations and norm).
+Each worker records the live sha256 of the imported E1/E2 files in results/env_records/<gid>.json (reused_file_sha256).
