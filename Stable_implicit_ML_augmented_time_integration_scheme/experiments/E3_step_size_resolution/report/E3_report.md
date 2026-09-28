@@ -112,7 +112,7 @@ versus a hypothetical accuracy-bound RK3 step h_acc(RK3_top3), the core cost rat
 - S@12: 8.6×. Not heat-bound: acoustic, gain < 10.
 E2 per-step costs of the implicit schemes (M5-M7) exist only for the E2 states H1/H2 (Q10) and B1/B2 (baseline C3),
 not for these cases, so no implicit cost per unit time is assembled here (numbers only, per spec). E2 at 128^3 gives
-t_f = 43-44 ms, AM4/BDF4 full-Jacobian GMRES 207-240 ms per iteration (4.7-5.6 t_f), and 2-5 iterations to 1e-8 at
+t_f = 43-44 ms, AM4/BDF4 full-Jacobian GMRES (E2 M6, 128^3) 201-241 ms per iteration (200.7-240.6 ms = 4.65-5.57 t_f) on the hf-RHS rows with 3-8 iterations, 190.4-240.6 ms/it (4.41-5.57 t_f) across all M6 128^3 rows (H1_128, H2_128), and 184.5 ms = 4.28 t_f per iteration for a steady restart-30 cycle (E2 audit A1; t_f = 43.16 ms, H1_128 set C lim on; ms/it = total wall / iterations, so few-iteration solves carry the cycle-end true-residual application), and 2-5 iterations to 1e-8 at
 h = h_RK3. An implicit 4th-order step at gain G therefore pays off when (its iterations × ~5 t_f + overhead) < 3G t_f.
 
 ## 3. Where the time order degrades, and why
