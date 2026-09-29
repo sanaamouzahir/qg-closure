@@ -360,7 +360,7 @@ def l3_cols(row, cd, extra):
     else:
         # L = 0 check: the heat operator is the zero function, so the COUNTED J_G applications (0) are reported, not
         # the 7-per-application convention of the unpreconditioned rows (sub-agent A open item 4)
-        c["JG_real"] = cd.get("JG_applications_counted") if "L0_" in str(r.get("variant")) else cd.get("JG_applications")
+        c["JG_real"] = cd.get("JG_applications_counted") if "L0_" in str(row.get("variant")) else cd.get("JG_applications")
         c["JE_apps"] = cd.get("JE_applications")
         c["JG_real_incl_final_x"] = None
         c["JE_apps_incl_final_x"] = None
