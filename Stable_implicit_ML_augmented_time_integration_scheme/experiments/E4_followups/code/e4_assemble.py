@@ -59,7 +59,8 @@ DEFINITIONS = OrderedDict([
     ("L2", "its, matvecs (incl. cycle-end / restart true-residual applications), JG_real_per_solve (x2 for the "
            "complex factors), wall per solve mean/std/min over 10 timed solves (ms), wall per matvec / per iteration "
            "= mean wall / matvecs, / its (ms), true_res = ||b - A x||/||b|| recomputed, solver, tol, complex."),
-    ("L3", "outer_its = count (its_converged if ok, else its); outer_its_<tol> = outer iterations to <tol>; "
+    ("L3", "l3_kind = variant without the rhs (unprec; fprec_<tol> = FGMRES(30), primary; prec_<tol> = plain "
+           "right-preconditioned GMRES(30), comparison); method = count_detail.method; outer_its = count (its_converged if ok, else its); outer_its_<tol> = outer iterations to <tol>; "
            "unprec: JE_apps = operator applications, JG_real = 7 x that (module convention), wall_s = GMRES total "
            "wall; prec: inner_tol, total_inner_its (during the outer solve), n_Minv (M^-1 applications), JG_real / "
            "JE_apps during the solve and incl. the final x = M^-1 y, wall_s = total wall incl. the final x, "
@@ -341,7 +342,8 @@ def l3_cols(row, cd, extra):
     c = OrderedDict()
     v = str(row.get("variant", ""))
     prec = "inner_tol" in cd
-    c["l3_kind"] = ("prec_" + str(cd.get("inner_tol"))) if prec else v.rsplit("_", 1)[0]
+    c["l3_kind"] = v.rsplit("_", 1)[0]          # unprec | fprec_<tol> (FGMRES) | prec_<tol> (plain right-prec) | checks
+    c["method"] = cd.get("method")
     c["rhs"] = v.rsplit("_", 1)[-1]
     c["outer_its"] = row.get("count")
     for t in THR:
@@ -356,7 +358,9 @@ def l3_cols(row, cd, extra):
         c["JE_apps_incl_final_x"] = cd.get("JE_applications_incl_final_x")
         c["wall_s"] = cd.get("total_wall_s_incl_final_x")
     else:
-        c["JG_real"] = cd.get("JG_applications")
+        # L = 0 check: the heat operator is the zero function, so the COUNTED J_G applications (0) are reported, not
+        # the 7-per-application convention of the unpreconditioned rows (sub-agent A open item 4)
+        c["JG_real"] = cd.get("JG_applications_counted") if "L0_" in str(r.get("variant")) else cd.get("JG_applications")
         c["JE_apps"] = cd.get("JE_applications")
         c["JG_real_incl_final_x"] = None
         c["JE_apps_incl_final_x"] = None
@@ -528,7 +532,7 @@ MD_COLS = {
     "L2": ["state", "grid", "op", "solver", "tol", "h_mult", "z_L", "its", "matvecs", "JG_real_per_solve",
            "wall_ms_mean", "wall_ms_std", "wall_ms_min", "wall_ms_per_matvec", "wall_ms_per_it", "true_res",
            "peak_GB", "complex", "ratio_to_f", "status"],
-    "L3": ["state", "grid", "l3_kind", "rhs", "h_mult", "z_L", "outer_its", "outer_its_1e-6", "outer_its_1e-8",
+    "L3": ["state", "grid", "l3_kind", "method", "rhs", "h_mult", "z_L", "outer_its", "outer_its_1e-6", "outer_its_1e-8",
            "outer_its_1e-10", "outer_its_1e-12", "inner_tol", "total_inner_its", "n_Minv", "JG_real", "JE_apps",
            "JG_real_incl_final_x", "JE_apps_incl_final_x", "wall_s", "mean_ms", "true_res_x", "true_res_composite",
            "inner_not_ok", "max_im_over_re", "peak_mem_GB", "ratio_to_f", "op_route_E", "status"],

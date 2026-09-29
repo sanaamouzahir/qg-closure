@@ -20,10 +20,12 @@ Schemes (AGENT_A_SPEC section 2 / E4_SPEC L5; COORDINATOR decision 9):
   AM4, BDF4  C = n_N (T_M6 + t_f(C))              T_M6 = total wall of the M6 <am4|bdf4>_hf solve (stable tangent);
                                                   n_N = M7 newton_its_1e-8 (state, grid, m) if measured, else 2
                                                   (bound (lower): smallest M7 count)
+  (states built from archives that are not verified, e.g. TGVr_128, give n/a in every row)
   sanaa      C = 2 t_f(C) + JVP + 20 t_JG + T_b + k (JVP + 7 t_JG + t_ov)      (learned remainder NOT costed)
-             A : k = L3(ii) outer its, inner tol 1e-10 (excludes the M^-1 cost)
-             A': k = L3(ii) outer its, inner tol 1e-6  (excludes the M^-1 cost)
-             B : k (JVP + 7 t_JG + t_ov) replaced by W_L3 = measured L3(ii) 1e-10 total wall incl. the final x
+             A : k = L3(ii) FGMRES (fprec) outer its, inner tol 1e-10 (primary; excludes the M^-1 cost)
+             A': k = L3(ii) FGMRES outer its, inner tol 1e-6  (excludes the M^-1 cost)
+             B : k (JVP + 7 t_JG + t_ov) replaced by W_L3 = measured L3(ii) FGMRES 1e-10 total wall incl. the final x
+             A-rp, A'-rp, B-rp: the same with the plain right-preconditioned GMRES rows (prec_*; comparison only)
              C : k = L3(i) unpreconditioned its
              D : k = direct-T4 count (M5 c_hf its) -- bound (lower), the spec's fallback when no L3 row exists
 Building blocks: t_f(C) = E2 M1 f set C on, t_f(E) = E2 M1 f set E on, JVP = E2 M2 jvp_fu_stable_tangent set C
@@ -195,6 +197,8 @@ class L5:
                    "am4": ("M6|%s|%d|C|on|am4_hf_stable_tangent|%s", "E2"),
                    "bdf4": ("M6|%s|%d|C|on|bdf4_hf_stable_tangent|%s", "E2"),
                    "M7": ("M7|%s|%d|G|on|newton|%s", "E2"),
+                   "fprec_1e-10": ("L3|L3|%s|%d|E+G|on|fprec_1e-10_hf|%s", "E4"),
+                   "fprec_1e-6": ("L3|L3|%s|%d|E+G|on|fprec_1e-6_hf|%s", "E4"),
                    "prec_1e-10": ("L3|L3|%s|%d|E+G|on|prec_1e-10_hf|%s", "E4"),
                    "prec_1e-6": ("L3|L3|%s|%d|E+G|on|prec_1e-6_hf|%s", "E4"),
                    "unprec": ("L3|L3|%s|%d|E+G|on|unprec_hf|%s", "E4")}
@@ -205,6 +209,8 @@ class L5:
                    "am4": (L + "|M6|%s|%d|C|on|am4_hf_stable_tangent|%s", "E4"),
                    "bdf4": (L + "|M6|%s|%d|C|on|bdf4_hf_stable_tangent|%s", "E4"),
                    "M7": (None, None),
+                   "fprec_1e-10": (L + "|L3|%s|%d|E+G|on|fprec_1e-10_hf|%s", "E4"),
+                   "fprec_1e-6": (L + "|L3|%s|%d|E+G|on|fprec_1e-6_hf|%s", "E4"),
                    "prec_1e-10": (L + "|L3|%s|%d|E+G|on|prec_1e-10_hf|%s", "E4"),
                    "prec_1e-6": (L + "|L3|%s|%d|E+G|on|prec_1e-6_hf|%s", "E4"),
                    "unprec": (L + "|L3|%s|%d|E+G|on|unprec_hf|%s", "E4")}
@@ -254,6 +260,11 @@ class L5:
         out = []
         h0 = self.S.h_rk3(state, grid)
         meta_src = P.state_files(state, grid)["meta"] if state in self.S.states else None
+        mt = self.S.meta(state, grid) or {}
+        if self.S.states.get(state, {}).get("source") == "archive" and mt.get("verified") is not True:
+            # excluded state (not built or not verified, e.g. TGVr_128): every row of it is n/a
+            h0 = None
+            meta_src = "%s (state not verified: verified=%s) -> all rows n/a" % (meta_src, mt.get("verified"))
         H = inp("h_RK3", h0, "measured", meta_src, unit="t")
         tfC, tfE = self.block("t_f(C)", state, grid), self.block("t_f(E)", state, grid)
         jvp, tjg, tov = self.block("JVP(f)", state, grid), self.block("t_JG", state, grid), self.overhead(state, grid)
@@ -316,10 +327,14 @@ class L5:
             fixed_s = "2 x %s + %s + 20 x %s + %s" % (g(tfC["value"]), g(jvp["value"]), g(tjg["value"]),
                                                      g(Tb["value"]))
             per_s = "(%s + 7 x %s + %s)" % (g(jvp["value"]), g(tjg["value"]), g(tov["value"]))
-            ks = [("A", self.count("k", "prec_1e-10", state, grid, m), "k = L3(ii) outer its, inner tol 1e-10; "
+            ks = [("A", self.count("k", "fprec_1e-10", state, grid, m), "k = L3(ii) FGMRES outer its, inner tol "
+                   "1e-10 (primary); excludes the M^-1 cost"),
+                  ("A'", self.count("k", "fprec_1e-6", state, grid, m), "k = L3(ii) FGMRES outer its, inner tol 1e-6; "
                    "excludes the M^-1 cost"),
-                  ("A'", self.count("k", "prec_1e-6", state, grid, m), "k = L3(ii) outer its, inner tol 1e-6; "
-                   "excludes the M^-1 cost"),
+                  ("A-rp", self.count("k", "prec_1e-10", state, grid, m), "comparison: k = L3(ii) plain right-prec "
+                   "GMRES outer its, inner tol 1e-10; excludes the M^-1 cost"),
+                  ("A'-rp", self.count("k", "prec_1e-6", state, grid, m), "comparison: k = L3(ii) plain right-prec "
+                   "GMRES outer its, inner tol 1e-6; excludes the M^-1 cost"),
                   ("C", self.count("k", "unprec", state, grid, m), "k = L3(i) unpreconditioned its"),
                   ("D", self.count("k", "c", state, grid, m), "k = direct-T4 count (M5 c_hf its), bound (lower)")]
             for var, K, what in ks:
@@ -333,13 +348,15 @@ class L5:
                                      "remainder not costed" % what,
                                      "C = %s + %s x %s = %s ms" % (fixed_s, g(K["value"]), per_s, g(c)),
                                      [tfC, jvp, tjg, Tb, K, tov, H]))
-            WL3 = self.solve_wall("W_L3", "prec_1e-10", state, grid, m, field="total_wall_s_incl_final_x")
-            c = None if (fixed is None or WL3["value"] is None) else fixed + WL3["value"]
-            out.append(self._res(state, grid, m, h, "sanaa", "B", c, *self._pt(c, h, rk3_t),
-                                 "C = 2 t_f(C) + JVP + 20 t_JG + T_b + W_L3 (measured L3(ii) 1e-10 total wall incl. "
-                                 "inner solves and the final x); learned remainder not costed",
-                                 "C = %s + %s = %s ms" % (fixed_s, g(WL3["value"]), g(c)),
-                                 [tfC, jvp, tjg, Tb, WL3, H]))
+            for var, kind, what in (("B", "fprec_1e-10", "FGMRES (primary)"),
+                                    ("B-rp", "prec_1e-10", "plain right-prec GMRES (comparison)")):
+                WL3 = self.solve_wall("W_L3", kind, state, grid, m, field="total_wall_s_incl_final_x")
+                c = None if (fixed is None or WL3["value"] is None) else fixed + WL3["value"]
+                out.append(self._res(state, grid, m, h, "sanaa", var, c, *self._pt(c, h, rk3_t),
+                                     "C = 2 t_f(C) + JVP + 20 t_JG + T_b + W_L3 (measured L3(ii) %s 1e-10 total wall "
+                                     "incl. inner solves and the final x); learned remainder not costed" % what,
+                                     "C = %s + %s = %s ms" % (fixed_s, g(WL3["value"]), g(c)),
+                                     [tfC, jvp, tjg, Tb, WL3, H]))
         return out
 
     @staticmethod
@@ -512,7 +529,8 @@ def write(res, chk):
 
 
 SCHEME_COLS = [("RK3", "-"), ("SBDF4", "-"), ("IMEX-RK4", "-"), ("AM4", "-"), ("BDF4", "-"), ("sanaa", "A"),
-               ("sanaa", "A'"), ("sanaa", "B"), ("sanaa", "C"), ("sanaa", "D")]
+               ("sanaa", "A'"), ("sanaa", "B"), ("sanaa", "C"), ("sanaa", "D"), ("sanaa", "A-rp"), ("sanaa", "A'-rp"),
+               ("sanaa", "B-rp")]
 
 
 def md(res, chk, stamp):

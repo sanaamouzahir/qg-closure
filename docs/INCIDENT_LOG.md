@@ -16,6 +16,35 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-28 [e1-land] E4: TGVr_128 state failed the set-G wrapper-vs-stepper check; excluded after the face-flux test
+Symptom:  E4 state build TGVr_128 (TGV_k2, min-ratio output t = 1.200025) failed E2's wrapper-vs-EULER-stepper check on
+          set G only: rel-l2 1.45e-11 at the stepper dt (threshold 1e-11, state-rounding floor 1.65e-11) and 1.25e-11 on
+          the x1000 scaled-dt re-check (floor 1.65e-14), i.e. a dt-independent f-level difference; C, E, A, V pass.
+Cause:    not proven. Coordinator hypothesis: summation-order round-off amplified by cancellation in the heat-flux
+          divergence (rms f_G / mean face-flux sum 0.042 at 128^3 vs 0.083 at 64^3).
+Action:   measurement groups held (results/HOLD); driver changed to BLOCK (never record) groups of a failed build.
+          Coordinator L003 test (plan group DIAG|TGVr, code/diag_tgv_g.py, results/L4/diag_TGVr_G.json): max over cells
+          |f_G,wrapper - f_G,stepper| / sum_faces|F_face|/dx = 6.9e-11 (p99 3.1e-12) vs criterion 1e-13. INCONCLUSIVE
+          (coordinator correction): the criterion was too strict -- the passing TGVr_64 also exceeds it (max 8.3e-12,
+          p99 1.5e-12) -- and S was a numpy 2nd-order face-flux estimate, not JAX-Fluids' own flux. The builder check was
+          exceeded by 1.45e-11 vs 1e-11 at the stepper dt (below that check's 1.65e-11 rounding floor) and 1.25e-11 at
+          dt x1000. Likely benign (round-off-level T difference amplified by the nearly uniform late-time T). State
+          EXCLUDED CONSERVATIVELY (not_verified), not shown defective; TGVm_128 is verified.
+Rule:     a failed state check blocks its measurements until a documented ruling; acceptance only through
+          setup/ACCEPTED_STATES.json with the evidence (codified in e4_driver.state_status / e4_common.State).
+
+## 2026-09-28 [e1-land] E4: right-preconditioned GMRES with inexact inner solves floors at ~inner tol (L3 (ii))
+Symptom:  E4 staging, H1_64 h x5, M = T4(-hL) by four inner GMRES solves at tol 1e-10: outer Givens estimate 1e-14,
+          recomputed true residual 1.1e-10 at every one of 2996 restarts (3000 its, 878 s).
+Cause:    standard right preconditioning forms x = M^-1 y with a fresh inexact M^-1 and assumes a fixed M; the
+          inexact/variable preconditioner puts a floor ~ inner tol x amplification under the true residual.
+Action:   plain right-prec rows kept as comparison with a 3-cycle stagnation stop (not_converged + stagnated);
+          coordinator ruling: FGMRES (Saad Alg. 9.6, z_j stored, x = Z y) is the primary L3 (ii) solver, validated
+          (L3val|H1|64: inner 1e-10 true res <= 1e-12; inner 1e-13 FGMRES == right-prec) before production. Result:
+          FGMRES 160/160 converged, true residual <= 8.9e-13; plain right-prec 35/160 not_converged (floors to 2e-4).
+Rule:     inexact inner solves inside a Krylov preconditioner require a flexible outer method; a Givens estimate
+          below tol is never taken as convergence (true residual recomputed at every cycle end, E2 convention).
+
 ## 2026-09-27 [e1-land] E3: ladder S died on the HOME disk quota; E3 runs/ moved to POOL
 Symptom:  chain job 24068029 stopped at 00:21 (ladder S exit 1): OSError 122 "Disk quota exceeded" while the S
           reference rung wrote its stencil states. A combine run also failed to create its output folder. The

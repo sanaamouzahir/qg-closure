@@ -90,40 +90,47 @@ def sec_L2(tables):
                     r["status"]] for r in rs])
 
 
+KINDS3 = ("unprec", "fprec_1e-10", "fprec_1e-6", "prec_1e-10", "prec_1e-6")
+
+
 def l3_pivot(tables, L):
-    """(state, N, rhs, m) -> {unprec, prec_1e-10, prec_1e-6: row}."""
+    """(state, N, rhs, m) -> {kind: row}, kind = variant without the rhs (KINDS3)."""
     piv = OrderedDict()
     for r in rows_of(tables, L, "L3"):
         k = (r["state"], r["grid"], r["rhs"], r["h_mult"])
-        kind = "unprec" if str(r["variant"]).startswith("unprec") else (
-            "prec_1e-10" if "1e-10" in str(r["variant"]) else "prec_1e-6")
-        piv.setdefault(k, {})[kind] = r
+        piv.setdefault(k, {})[str(r["variant"]).rsplit("_", 1)[0]] = r
     return piv
 
 
 def sec_L3(tables, launches=("L3",)):
-    hdr = ["launch", "state", "N", "rhs", "h/h_RK3", "z_L", "(i) its", "(i) wall s", "(i) true res", "(i) status",
-           "(ii) 1e-10 outer", "inner its", "#M^-1", "J_G real", "J_E", "wall s (incl x)", "true res x", "composite",
-           "inner not ok", "max Im/Re", "status", "(ii) 1e-6 outer", "inner its", "wall s", "true res x", "status",
-           "(i)/(ii 1e-10)"]
+    hdr = ["launch", "state", "N", "rhs", "h/h_RK3", "z_L", "(i) its", "(i) wall s", "(i) true res", "(i) status"]
+    for kd in KINDS3[1:]:
+        hdr += ["%s outer" % kd, "inner its", "wall s (incl x)", "true res x", "status"]
+    hdr += ["(i)/(fprec 1e-10)", "fprec 1e-10: #M^-1", "J_G real", "J_E", "inner not ok", "max Im/Re"]
     out = []
     for L in launches:
         for (s, n, rhs, m), d in l3_pivot(tables, L).items():
-            u, a, b = d.get("unprec", {}), d.get("prec_1e-10", {}), d.get("prec_1e-6", {})
-            ui, ai = AS.num(u.get("outer_its")), AS.num(a.get("outer_its"))
-            out.append([L, s, n, rhs, m, (u or a or b).get("z_L"), u.get("outer_its"), u.get("wall_s"),
-                        u.get("true_res_x"), u.get("status"), a.get("outer_its"), a.get("total_inner_its"),
-                        a.get("n_Minv"), a.get("JG_real_incl_final_x"), a.get("JE_apps_incl_final_x"), a.get("wall_s"),
-                        a.get("true_res_x"), a.get("true_res_composite"), a.get("inner_not_ok"),
-                        a.get("max_im_over_re"), a.get("status"), b.get("outer_its"), b.get("total_inner_its"),
-                        b.get("wall_s"), b.get("true_res_x"), b.get("status"), (ui / ai) if (ui and ai) else None])
+            u = d.get("unprec", {})
+            row = [L, s, n, rhs, m, next((x.get("z_L") for x in d.values()), None), u.get("outer_its"),
+                   u.get("wall_s"), u.get("true_res_x"), u.get("status")]
+            for kd in KINDS3[1:]:
+                x = d.get(kd, {})
+                row += [x.get("outer_its"), x.get("total_inner_its"), x.get("wall_s"), x.get("true_res_x"),
+                        x.get("status")]
+            f = d.get("fprec_1e-10", {})
+            ui, fi = AS.num(u.get("outer_its")), AS.num(f.get("outer_its"))
+            row += [(ui / fi) if (ui and fi) else None, f.get("n_Minv"), f.get("JG_real_incl_final_x"),
+                    f.get("JE_apps_incl_final_x"), f.get("inner_not_ok"), f.get("max_im_over_re")]
+            out.append(row)
     thr = []
     for L in launches:
         for r in rows_of(tables, L, "L3"):
-            thr.append([L, r["state"], r["grid"], r["variant"], r["h_mult"]] + [r.get("outer_its_" + t) for t in THR] +
-                       [r.get("mean_ms"), r.get("ratio_to_f"), r.get("op_route_E")])
-    return "\n".join([T(hdr, out), "", "Outer iterations to each threshold; ms per outer iteration:", "",
-                      T(["launch", "state", "N", "variant", "h/h_RK3"] + ["its %s" % t for t in THR] +
+            thr.append([L, r["state"], r["grid"], r["variant"], r.get("method"), r["h_mult"]] +
+                       [r.get("outer_its_" + t) for t in THR] + [r.get("mean_ms"), r.get("ratio_to_f"),
+                                                                  r.get("op_route_E")])
+    return chr(10).join([T(hdr, out), "", "fprec = FGMRES(30) (primary), prec = plain right-preconditioned GMRES(30) "
+                      "(comparison). Outer iterations to each threshold; ms per outer iteration:", "",
+                      T(["launch", "state", "N", "variant", "method", "h/h_RK3"] + ["its %s" % t for t in THR] +
                         ["ms/outer it", "(ms/it)/t_f", "J_E route"], thr)])
 
 
@@ -215,6 +222,34 @@ def unit_test_logs():
     return out
 
 
+def state_checks_summary(state, grid):
+    """Per-check verdicts read from the state's own state.json (the builder's criteria): a check dict's "pass" if
+    present, else its "bitwise"/"equal" flag, else its relative number; the stepper checks as term-set:pass_basis.
+    Replaces the worker's checks_summary, which read a "pass" key most checks do not carry (sub-agent A item 5)."""
+    try:
+        m = json.load(open(P.state_files(state, grid)["meta"]))
+    except Exception as ex:
+        return "state.json unreadable: %s" % ex
+    parts = []
+    for k, v in sorted((m.get("checks") or {}).items()):
+        if k == "wrapper_vs_euler_stepper":
+            parts.append("stepper{" + ",".join("%s:%s" % (ts, (e.get("pass_basis") if e.get("pass") else "FAIL"))
+                                              for ts, e in sorted(v.items())) + "}")
+            continue
+        if not isinstance(v, dict):
+            parts.append("%s=%s" % (k, v))
+            continue
+        for key in ("pass", "bitwise", "equal"):
+            if key in v:
+                parts.append("%s=%s" % (k, v[key]))
+                break
+        else:
+            num = [(kk, vv) for kk, vv in v.items() if isinstance(vv, float) and ("rel" in kk or "max_abs" in kk)]
+            parts.append("%s=%s" % (k, ("%s:%.2g" % num[0]) if num else "recorded"))
+    parts.append("verified=%s" % m.get("verified"))
+    return "; ".join(parts)
+
+
 def sec_checks(tables, S, chk):
     out = []
     hdr = ["launch", "state", "N", "variant", "h", "count", "pass", "numbers", "status"]
@@ -227,8 +262,7 @@ def sec_checks(tables, S, chk):
     rows = []
     for L in ("L4", "L7"):
         for r in rows_of(tables, L, "STATE"):
-            rec = S.e4.get(r["entry_id"]) or {}
-            cs = (rec.get("extra") or {}).get("checks_summary")
+            cs = state_checks_summary(r["state"], int(r["grid"]))
             rows.append([L, r["state"], r["grid"], r["verified"], r["stepper_pass_basis"], r["failures"], cs,
                          r["status"]])
     out += ["### State builds (L4, L7; E2 states H1/H2/B1/B2 verified in E2)", "",
