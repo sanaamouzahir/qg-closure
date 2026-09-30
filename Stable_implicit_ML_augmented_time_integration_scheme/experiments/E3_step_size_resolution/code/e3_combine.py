@@ -123,6 +123,12 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
         rj = json.load(open(os.path.join(C.ladder_run_dir(cid, N, m, tag) + sfx, "tables", "rung.json")))
         return float(rj["dt"])
     h = {m: rung_dt(m) for m in (1, 2, 4)}          # restart rungs may use dt0_K > dt0 (restart_n0)
+    # one-step local tests (e3_ladder, reference run only): h_loc = dt0/m from u_ref(t_k), target = M_REF/m reference
+    # steps later - the PLAN dt0, not the restart rung step dt0_K (h[m]); incident 2026-09-29 (G2L/G2LPE used h[2])
+    h_loc = {m: dt0 / m for m in C.LOCAL_M}
+    dref_rec = float(json.load(open(os.path.join(C.ladder_run_dir(cid, N, C.M_REF, tag), "tables", "rung.json")))["dt"])
+    for m in C.LOCAL_M:         # machine check: h_loc == the step the ladder recorded for the local test (M_REF/m ref steps)
+        assert abs(h_loc[m] - (C.M_REF // m) * dref_rec) <= 1e-12 * h_loc[m], ("h_loc vs ladder", spec, m, h_loc[m], dref_rec)
     h_ref = dt0 / C.M_REF
     G = defaultdict(list)          # gate cells
     t_s = K * out_dt
@@ -182,8 +188,8 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                             h_lambda_diff_median=h[m] * V.get((k, pop, "-", "lambda_diff_median", ""), float("nan")),
                                             p_ref=(p12 if m == 1 else p24 if m == 2 else float("nan")),
                                             local_err=g("local_err_rms", str(m)),
-                                            local_pred=(h[m] ** 4 / 24.0) * N4,
-                                            local_pred_PE=h[m] ** 4 * PE,
+                                            local_pred=(h_loc[m] ** 4 / 24.0) * N4,
+                                            local_pred_PE=h_loc[m] ** 4 * PE,
                                             local_vs_PE=g("local_vs_pe", str(m)),
                                             pred_A=C.C_RK3 * h[m] ** 3 * tau * N4, pred_PE=h[m] ** 3 * tau * PE,
                                             N_source="ad" if ad_f else "fd_s%d" % C.S1, ref_rms=ref))
@@ -264,16 +270,16 @@ def combine_case(spec, tag, rows_ladder, rows_norms, rows_hacc):
                                           h_heat_cp=L.get("h_heat_cp"), h_heat_cv=L.get("h_heat_cv"), h_ac=L.get("h_ac")))
                 # gate cells
                 if pop in smooth and fld in FIELDS3:
-                    above_ro = fin(PE) and h[2] ** 4 * PE > RO_FLOOR * ref      # truncation above round-off
+                    above_ro = fin(PE) and h_loc[2] ** 4 * PE > RO_FLOOR * ref      # truncation above round-off
                     G["G1_" + pop].append(p_succ)
                     G["PFIT_" + pop].append(p_fit)
                     G["PC_" + pop].append(p_coarse)
                     G["G2_" + pop].append(Ccal / C.C_RK3 if fin(Ccal) else float("nan"))
                     G["G2PE_" + pop].append(eR[2] / (h[2] ** 3 * tau * PE) if fin(PE) and PE > 0 else float("nan"))
-                    lpe = g("local_err_rms", "2") / (h[2] ** 4 * PE) if fin(PE) and PE > 0 and above_ro else float("nan")
+                    lpe = g("local_err_rms", "2") / (h_loc[2] ** 4 * PE) if fin(PE) and PE > 0 and above_ro else float("nan")
                     G["G2LPE_" + pop].append(lpe)
                     G["G2LV_" + pop].append(g("local_vs_pe", "2") if above_ro else float("nan"))
-                    lr = g("local_err_rms", "2") / ((h[2] ** 4 / 24.0) * N4) if fin(N4) and N4 > 0 and above_ro \
+                    lr = g("local_err_rms", "2") / ((h_loc[2] ** 4 / 24.0) * N4) if fin(N4) and N4 > 0 and above_ro \
                         else float("nan")
                     G["G2L_" + pop].append(lr)
                     G["RO_" + pop].append(0.0 if above_ro else 1.0)

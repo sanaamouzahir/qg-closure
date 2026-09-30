@@ -224,9 +224,19 @@ four rungs, a constant rate per step), so G5 fails for S (IC); the S@12 rungs ar
   populations).
 - G2 / G2PE (global error vs τ h^3 norm or PE) FAIL (0-0.7 of cells within ×2): the constant-J transport model does not
   hold for these time-varying, damped problems.
-- G2LPE (local error vs h^4 PE) PASSES (1.0) in all testable cells of Q1, K1 (IC) and C3v, so the PE vector itself is
-  right. It fails where the one-step test sits at round-off (K1@2, G125@12: h^4||PE|| near the floor after the
-  (1-(m/8)^3) correction).
+- G2LPE (local error vs h^4 PE; h = dt0/2 of the plan, the step the one-step test takes from u_ref(t_k)).
+  - PASSES (1.0) in every testable cell of Q1, Q1@2, Q1@12, K1, K1@2, K1@12 ambient, C3v and C3v@12. It also passes
+    in P1 hot (0.93), P1@6 hot (0.90) and S@12 core (0.83). So the PE vector itself is right.
+  - Partial: S core 0.78, G125 / G125@2 / G125@12 0.39-0.68, TGV@4 / TGV@20 0.61-0.62. Fails: S ambient
+    0.28-0.35, P1 / P1@6 rest 0.33-0.36, KH@2 hot 0.21, T1 / T1@6 0.07-0.15, KH@10 hot 0 (3 cells).
+  - No testable cell, because h^4||PE|| is below the 1e-14 rms(u) round-off floor at every t: K1@12 core, K0@12,
+    C3b@12, C3bp@12, SLAB@3, SLAB@9, KH@2 rest and KH@10 rest. results/table.md prints these as "FAIL (nan)"; read
+    them as n/a.
+  - G2L (local error vs (h^4/24) N_4) fails everywhere (best: P1 hot 0.68, P1@6 hot 0.62). N_4/24 is a norm bound, not
+    RK3's error vector.
+  - Correction 2026-09-29: before this date, the restart specs divided by the restart rung step dt0_K/2 instead of
+    dt0/2, a factor (dt0_K/dt0)^4 of up to 59^4 (C3b@12). The earlier statement "fails at round-off in K1@2, G125@12"
+    was an artifact of that error. See docs/INCIDENT_LOG.md, 2026-09-29.
 - G7 (FD at its plateau vs AD, ≥80% within 1e-2) passes only in the Q1, C3v and SLAB cores. Elsewhere the misses are
   cells where the AD norm lies below the FD floor.
 - Per-case verdicts:

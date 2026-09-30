@@ -16,6 +16,146 @@ Rule:     the standing rule that came out of it + where it is codified
 
 ---
 
+## 2026-09-30 [e1-land] GMv2 grid profiles: pilot pairing tolerance 1e-4 refused the C3 / S / K1 / P1 re-runs
+Symptom:  gm_gridconv.py exited "grids not paired" for C3, S, K1, P1 (jobs 24472821/27/29/30), e.g. C3 at
+          t = 0.4: 64^3 output 0.40336 vs 128^3 output 0.40108.
+Cause:    the adaptive re-runs write each output at the first step past the save time, so output times lag
+          by up to 0.4 dt_save (C3: 7.8e-3 at save 0.02).  The pilot's 1e-4 held for Q1 only.
+Action:   tolerance 0.15 dt_save of the coarsest run (stated in the footer; exact times in the sidecar);
+          C3's middle panel moved from 0.80 (outputs 4.5e-3 apart) to 0.82 (5e-4 apart).  Deployed sha
+          c501a4bc, all grid folders re-run; BLOBS profiles placed earlier replaced (old versions in
+          old_v2/interim_pairing_0p1dtsave/).
+Rule:     a cross-grid pairing tolerance is set from the save cadence of the data and printed on the
+          figure, never copied from one case.
+
+## 2026-09-30 [e1-land] GMv2 time-step figures: extrapolation arrow used the top rung's error, E3 uses the max
+Symptom:  SLAB time-step figure failed its own machine check (job 24470421): spec 9, k 18, pop hot, rho:
+          dt_top (tol/e)^(1/3) / h_acc - 1 = 0.154 (tolerance 1e-8).
+Cause:    the pilot figure took e = err_rich of the LARGEST tested step; E3 (e3_combine, RK3_top3) takes
+          e_top = max over all tested rungs of err_rich, anchored at dt_top (C_value column).  They coincide
+          when the ladder error decreases monotonically with dt (Q1, all pilot panels passed); SLAB's hot
+          region has err(dt0/2) > err(dt0), so the arrow start, the footer formula and the check were wrong.
+Action:   gm_stepconv.py uses e_top = max err_rich (checked equal to h_acc.csv C_value to 1e-8), the arrow
+          starts at (dt_top, e_top/||u_ref||), footer defines e_top = max_dt e_R(dt).  Deployed sha dd73709d;
+          all nine E3 cases re-run (Q1 included: its numbers are unchanged, only the footer text).
+Rule:     a figure that redraws a pipeline quantity reads its definition from the pipeline code (units /
+          definitions are the pipeline's contract, lesson 2) and machine-checks against the stored column.
+
+## 2026-09-30 [e1-land] GMv2 all-folder conventions: time-step figures crashed on empty E3 populations
+Symptom:  gm_stepconv.py (all-folder version) failed for KH and SLAB (ORCD jobs 24469821 / 24469822):
+          IndexError at rr[0]["ref_rms"] while drawing a region panel.
+Cause:    the restart-ladder panels now use each ladder's own two output times (Sanaa 2026-09-30).  At some of
+          those outputs an E3 population has no cells: KH 'rest' at t = 2.0 (the whole box is above
+          0.5 max T), SLAB 'between' at t = 0.44 / 0.56 (thermal front and shock bands coincide).  E3 writes
+          such rows with err_rel = ref_rms = NaN; the pilot code assumed every population is non-empty.
+Action:   gm_stepconv.py detects an empty population (every ladder row of (k, pop) has ref_rms NaN) and
+          titles that panel "(region empty: n_P = 0)" without data, in the global and the one-step figures;
+          the sidecar records empty = "n_P = 0".  Redeployed (sha 25bf5c12), KH / SLAB conv re-run.
+Rule:     a region-resolved figure must handle an empty population explicitly (say so on the panel), never
+          index the first row of a filtered list without checking it.
+
+## 2026-09-30 [e1-land] GMv2 pilot conventions: footer wrap corrupted items that contain words
+Symptom:  first pilot step-convergence figure failed the footer symbol check: every runplots symbol
+          (E, T, gamma, kappa, ...) reported "without a definition" although the items were present.
+Cause:    animplots.plotstyle._wrap merged footer items as cur[:-1] + sep + s[1:], i.e. it assumed every
+          item is one pure "$...$" segment.  Items with words outside math ("$\Delta t$: fixed step ...")
+          lost a character and a "$", shifting all later math delimiters, so the symbol parser (and the
+          rendered footer) was garbled.  Latent since v1.0: the animation footers only used pure items.
+          Also: grid pairing tolerance 1e-6 was tighter than the output-time jitter (1.1e-5) of the reruns.
+Action:   _wrap merges with \quad only when both sides are pure single segments, else joins with a plain
+          ", " separator (footers of pure items unchanged).  Pairing tolerance 1e-4 (save interval 0.02).
+          Pilot re-run on the final code (ORCD job 24464311); symbol check passes on every figure.
+Rule:     keep the fail-loud symbol check in plotstyle.definitions on for every figure family, including
+          convergence figures with prose footer items (it is what caught this).
+
+## 2026-09-30 [e1-land] GMv2: anim2d crashed on the S (kappa0=0) runs, log trace of an all-zero history
+Symptom:  plot jobs 24376897 / 24376898 (S N128 / N64) FAILED; 3d, surf_rho, collapse ok,
+          2d returncode 1: matplotlib "Data cannot be log-scaled because all values are <= 0".
+Cause:    anim2d always draws the history trace ratio = lambda_diff/lambda_ac on a log axis;
+          with no conduction (kappa0 = 0) that history is identically 0, so the log locator
+          has no positive data. Deterministic: a plain resubmit would fail the same way.
+Action:   anim2d.py keeps a log trace only if its history has a positive value (and prints the
+          traces used); deployed sha 9b1a7854; gm_dispatch --force -> 24451348 / 24451349
+          COMPLETED, 2d 61 frames each, traces [maxmach, Ms].
+Rule:     a log-axis panel must check for positive data first; a physics switch (kappa0 = 0,
+          mu = 0, ...) can make a diagnostic identically zero.
+
+## 2026-09-30 [e1-land] GMv2: Q10 N64 (and C3 N64_t2.5, BLOBc N64/N128_t1.0) had 0 convergence PNGs
+Symptom:  Q10 N64_t1.2 convergence/ empty although convergence_plots/grid has Q10 64-vs-128 plots.
+Cause:    gm_convergence.py put grid PNGs only in the finest-grid folder (Q10 N128_t1.1); N64
+          folders are filled only from E3 step-size ladders, and Q10 / BLOBc have no E3 ladder
+          (not in step_plots.py CASEMAP); the C3 archived t2.5 run was in neither table.
+Action:   GRID_ALSO table in gm_convergence.py copies the case's grid PNGs into those folders too
+          (deployed sha f328f2be; job 24451350 ok, TOTAL 145 PNG; Q10 N64 6, C3 N64_t2.5 6,
+          BLOBc N64/N128_t1.0 9 each).
+Rule:     every group-meeting run folder gets at least the case's grid-convergence figures;
+          STATUS.md "conv. PNG = 0" on a P1/P2 folder is a defect to chase.
+
+## 2026-09-29 [e1-land] GMv2 re-runs: lane build_case.py --check refused the denser-save case JSON
+Symptom:  first denser-save re-run (baseline blast N64, job 24375022) exited 3 in 0 s
+          ("build_case mismatch"); nothing simulated.
+Cause:    each lane's run slurm byte-compares setup/case_*.json against what
+          its build_case.py writes; build_case.py (or p3_cases.py) hard-codes
+          save_dt (0.05 / 0.1 / 0.15 / 0.04 / 0.025; C03: END_TIME, SAVE_DT
+          tuple), so patching only the JSON broke the check.
+Action:   prep_rerun.py now patches save_dt in ALL setup/case_*.json of the
+          scratch copy AND the same literal in the copied builder, then runs
+          the lane's own `build_case.py --check` line from its run slurm on
+          the copy and refuses to continue unless IDENTICAL (32/32 prepared
+          copies IDENTICAL or no check line). Failed copy moved to
+          reruns/_failed_attempts/ (nothing deleted).
+Rule:     a re-run with a changed output cadence changes save_dt in the
+          lane's single source (builder) too, verified by the lane's own check.
+
+## 2026-09-29 [e1-land] GMv2: plotenv.sh aborts under `set -u` (PYTHONPATH unbound)
+Symptom:  gmv2_selftest job 24375608 failed at once: "PYTHONPATH: unbound variable".
+Cause:    tools/runplots/tools/plotenv.sh appends to $PYTHONPATH; with set -u
+          and an empty environment the expansion is an error.
+Action:   gm_plots/selftest/gm_py slurm export PYTHONPATH=${PYTHONPATH:-}
+          before sourcing (as run_conv.slurm does); selftest 24375865 ok
+          (pyvista off-screen ok, sedov xi0 1.1517 / 1.0328 ok).
+Rule:     every slurm that sources plotenv.sh under set -u pre-sets PYTHONPATH.
+
+## 2026-09-29 [e1-land] GMv2: regex written through a heredoc carried a literal backspace
+Symptom:  prep_rerun.py found no SAVE_DT literal in the C03 builders although
+          the text is there.
+Cause:    the pattern was inserted with a python one-liner inside a bash
+          heredoc; "\b" became the control character 0x08 in the file.
+Action:   byte replaced by "\b" from a script file; C03/C03m copies re-prepared
+          (check IDENTICAL).  Edits containing backslashes go through a file
+          or the Edit tool, never nested quoting.
+Rule:     none new (tooling hygiene).
+
+## 2026-09-29 [e1-land] GMv2: plot dispatcher lost a submitted job id / refused a finished dependency
+Symptom:  gm_dispatch.py raised after the first sbatch (json/ folder missing),
+          leaving job 24376804 unrecorded; later sbatch refused
+          --dependency on an already-finished job ("Job dependency problem").
+Cause:    record folder not created before the first write; Slurm rejects
+          afterok on purged completed jobs.
+Action:   job recorded by hand; dispatcher checks sacct: COMPLETED -> submit
+          without dependency, FAILED -> skip and report. All 34 plot jobs
+          submitted once.
+Rule:     record-before-submit folders created up front.
+
+## 2026-09-29 [e1-land] E3: local gates G2L/G2LPE used the restart rung step instead of the one-step test's step
+Symptom:  E3_report said G2LPE "fails where the one-step test sits at round-off (K1@2, G125@12)". On restart specs
+          G2L/G2LPE were ~0 and the round-off-excluded fraction was ~0 even where PE was large.
+Cause:    e3_combine.py normalized the one-step local error with h[2] = dt0_K/2 (restart rung.json dt). The local test is
+          taken in the REFERENCE run with h_loc = plan dt0/m (e3_ladder l.292-298; target M_REF/m ref steps later).
+          For restarts, dt0_K > dt0, so the prediction was off by (dt0_K/dt0)^4: up to 4.3 (K1@2), 7.9 (G125@12),
+          15-30 (SLAB) and 59 (C3b@12), before the 4th power. From-IC specs (ratio 1) were unaffected.
+Action:   h_loc = dt0/m at the 5 local sites only (local_pred, local_pred_PE, above_ro, G2LPE, G2L); global gates keep
+          h[m]. Machine check added: assert h_loc[m] == (M_REF/m) x the reference rung.json dt (the step the ladder
+          took). Deployed sha-checked (b4cf8d68). combine + table rerun on ORCD CPU (Slurm 24342346/24342347). The old
+          results were backed up to results_pre_hloc_20260929/. The new checks.json G2L/G2LPE/RO match an independent
+          numpy recompute (scratchpad h2chk/recompute_out.json) in 48/48 (spec, pop) cells, 0 mismatches. Only the
+          local keys changed (G2L, G2LPE, G2LV, local_cells_below_roundoff_frac). In ladder.csv, only local_pred and
+          local_pred_PE changed. h_acc.csv and norms.csv are byte-identical. Report l.227+ corrected: G2LPE now passes on
+          K1@2, K1@12 amb, C3v@12 and S@12 core. The restarts that "failed at round-off" were the artifact. Specs with no
+          testable cell print "FAIL (nan)" in table.md; read these as n/a.
+Rule:     a normalizing step is taken from the code path that took the step, never from a sibling run's metadata;
+          asserted in e3_combine.py (lesson: units/step are a function's contract).
+
 ## 2026-09-28 [e1-land] E4: TGVr_128 state failed the set-G wrapper-vs-stepper check; excluded after the face-flux test
 Symptom:  E4 state build TGVr_128 (TGV_k2, min-ratio output t = 1.200025) failed E2's wrapper-vs-EULER-stepper check on
           set G only: rel-l2 1.45e-11 at the stepper dt (threshold 1e-11, state-rounding floor 1.65e-11) and 1.25e-11 on
