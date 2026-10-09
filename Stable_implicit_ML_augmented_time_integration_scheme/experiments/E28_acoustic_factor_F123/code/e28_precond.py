@@ -52,6 +52,11 @@ Preconditioners  prec = s.make_prec(form, ac=None, order='spec', k=2, base='F1',
   form 'F3'   k inner GMRES iterations (x0 = 0, right-preconditioned by base='F1'|'F2', scaled variables) on
               A_lin = E(X) - EW_{n+1}(X) B - EW_d(X) B (X + B), X = dt L (exact heat), B as in the base.  VARIABLE
               preconditioner: the outer GCRO is flexible (stores Z), as required.
+  F3 option alin_ac='ad'|'dop_ad' (coordinator ruling): the ADIABATIC B (w = 0) inside A_lin only, label
+              "F3ad[...]-k-..." (heat enters only through X); the inner preconditioner is unchanged.
+  B_fn=callable(step) -> sparse 3N x 3N B (= dt L_ac): pluggable acoustic operator (T7 hook) for F1/F2 and F3 bases;
+              mu^-1 then by the two shifted solves with exact sparse complex LU (label "-userB[direct]"); F3's A_lin uses
+              that B unless alin_ac is given.  Default None = existing behaviour unchanged.
   form 'ALIN' A_lin^-1 by dense LU (labelled VERIFICATION reference = F3 with k -> infinity; not 3D-portable).
   controls (T2): ac='ad' (pure adiabatic, w = 0), ac='iso' (pure isothermal, w = 1), Doppler versions 'dop_ad',
               'dop_iso'; order='rev' (mu^-1 applied BEFORE the heat block).
@@ -407,7 +412,9 @@ class ShiftedT6:
 # ===================================================================================================== preconditioners
 class Precond:
     def __init__(self, step, form, ac=None, order="spec", k=2, base="F1", scalar="cocg", tau_S=1e-3, tau_cg=None,
-                 f2_route="auto"):
+                 f2_route="auto", alin_ac=None, B_fn=None):
+        self.alin_ac = alin_ac
+        self.B_fn = B_fn
         self.s, self.form, self.order, self.k, self.base = step, form, order, int(k), base
         self.scalar, self.tau_S = scalar, float(tau_S)
         self.tau_cg = step.c["tau_cg"] if tau_cg is None else float(tau_cg)
@@ -419,18 +426,28 @@ class Precond:
         self.n_apply, self.m_wall, self.m_cnt = 0, 0.0, {}       # top-level M^-1 applications: count, wall, counters
         self.f2_route_used = None
         self.inner = None
-        if form in ("F1", "F2"):
+        if form in ("F1", "F2") and B_fn is not None:     # T7 hook: user-supplied B = dt L_ac (sparse 3N x 3N)
+            self.ac = "user"
+            t0 = time.perf_counter()
+            self.Bm = sp.csr_matrix(B_fn(step))
+            self.co = None
+            self.sh = [ShiftedDirect(self.Bm, r, step.cnt) for r in (self.r1, self.r2)]
+            self.f2_route_used = "user-direct"
+            step.tim["build"] += time.perf_counter() - t0
+        elif form in ("F1", "F2"):
             ac = ac or ("hc" if form == "F1" else "dop")
             self.ac = ac
             self._build_ac(ac, f2_route)
         elif form == "F3":
             self.inner = Precond(step, base, ac=ac, order=order, scalar=scalar, tau_S=tau_S, tau_cg=tau_cg,
-                                 f2_route=f2_route)
+                                 f2_route=f2_route, B_fn=B_fn)
             self.ac = self.inner.ac
             self.co, self.Bm = self.inner.co, self.inner.Bm
+            if alin_ac is not None:                       # F3ad: a different B inside A_lin only (one named change)
+                self.Bm = self._bmat_of(alin_ac)
         elif form == "ALIN":
             self.ac = ac or "hc"
-            self._build_ac(self.ac, "direct")
+            self.Bm = self._bmat_of(self.ac)
             self._build_alin_dense()
         elif form == "H":
             self.ac = None
@@ -439,15 +456,30 @@ class Precond:
         self.label = self._label()
 
     def _label(self):
+        lab = self._label0()
+        if self.form != "F3":
+            if self.scalar == "lu" and self.form in ("F1", "F2"):
+                lab += "-exS"
+            elif self.form in ("F1", "F2") or (self.form == "F1" and False):
+                lab += "(S%g)" % self.tau_S
+            if self.tau_cg < 1e-3:
+                lab += "-exH(%g)" % self.tau_cg
+        return lab
+
+    def _label0(self):
         f = self.form
         if f == "H":
             return "H"
+        if f in ("F1", "F2") and self.ac == "user":
+            return f + "-userB[direct]"
         if f in ("F1", "F2"):
             lab = f + ("" if self.ac in ("hc", "dop") else "-" + self.ac) + ("-rev" if self.order == "rev" else "")
-            if self.ac.startswith("dop"):
+            if self.ac and self.ac.startswith("dop"):
                 lab += "" if self.f2_route_used == "t6" else "[F2-direct]"
             return lab
         if f == "F3":
+            if self.alin_ac is not None:
+                return "F3ad[%s]-k%d-%s" % (self.alin_ac, self.k, self.inner.label)
             return "F3k%d-%s" % (self.k, self.inner.label)
         return "ALIN(denseLU,%s)" % self.ac
 
@@ -479,6 +511,15 @@ class Precond:
                 self.sh = [ShiftedDirect(self.Bm, r, s.cnt) for r in (self.r1, self.r2)]
                 self.f2_route_used = "direct"
         s.tim["build"] += time.perf_counter() - t0
+
+    def _bmat_of(self, ac):
+        """Sparse B = dt L_ac for a kind (at rest: own coefficients; Doppler kinds: T6's F2 definition)."""
+        s = self.s
+        if ac.startswith("dop"):
+            T6 = _t6()
+            wo = {"dop": None, "dop_ad": 0.0, "dop_iso": 1.0}[ac]
+            return T6.B_sparse(T6.build_lac(s.un, s.dt, s.dx, "F2", self.ws, kap0=s.kap0, w=wo)).tocsr()
+        return (s.dt * lac_matrix(s.un, s.dx, lac_coeffs(s.un, s.dt, s.dx, s.kap0, s.hj.kf, ac))).tocsr()
 
     def _build_alin_dense(self):
         s = self.s

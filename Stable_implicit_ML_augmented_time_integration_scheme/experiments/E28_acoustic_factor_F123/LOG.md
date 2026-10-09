@@ -122,3 +122,105 @@
   the heat-consistent B (e28_precond 'F3', "B as in the base") counts heat twice and is worse through CFL 8 in every
   class (e.g. Mach 0.3 r_h 30 CFL 8: 0.94 adiabatic vs 0.54 heat-consistent, F3/F2). One named change.
   Contradictions among T0's own numbers: none (identities F1 = F3/F1 at r_h 0, F1 = F2 at rest hold in every cell).
+
+- [T1] 2026-10-09 library update + T1 sweep launched.
+  (a) F2 now uses the T6 stream's definition of the Doppler-aware L_ac (t6_f2_elim.build_lac 'F2', boosted Ahat0;
+      NOT E18's 'dop') and, since "T6 F2 ELIM READY", T6's elimination (Schur complement on m + nested P^-1, scalar
+      GMRES to tau_S 1e-3). Switch check (same cells, F2-direct vs T6 route): with EXACT scalar solves the T6 route is
+      the same operator (mu^-1 equal to 6e-16, selftest), so counts are identical by construction; with the scalar
+      GMRES at tau_S 1e-3 the counts move (spot Mach 0.3 heat 30 CFL 2: F2 7 -> 8, F3k2-F2 5 -> 9; Mach-0.7 wave
+      heat 30 CFL 4: F2 73 -> 73, F3k2-F2 20 -> 73): the inexact scalar solve is a separate change, so the sweep
+      carries F1-exS / F2-exS (exact scalar solves) beside the headline F1 / F2 (tau_S 1e-3).
+  (b) Coordinator ruling applied: added F3ad-k{1,2,3}-F1/F2 = F3 with the ADIABATIC B inside A_lin only (at rest 'ad'
+      for the F1 base, Doppler w = 0 = exact Euler central-6 Jacobian for the F2 base); ALINad = its dense-LU ceiling.
+      Reported side by side with the spec F3 arms.
+  (c) Dense probe, smooth wave at rest, heat 30 (x_heat 151 at CFL 2, 602 at CFL 8): with EXACT inner solves
+      (heat CG 1e-10, exact scalar) the dense min Re eig(A M^-1) on the linear-weight chord reproduces E18's symbol
+      table: CFL 2: heat-only 0.33 (symbol 0.30), F1 0.74 (0.77), A_lin 0.90 (0.91); CFL 8: heat-only -12.8 (-13.2),
+      A_lin 0.55 (0.58), F1 0.18 (symbol 0.42: lower, positive; T0's surviving table decides). With the production
+      heat CG at 1e-3 the unit-vector-probed M is NOT a linear operator (min Re -245): a dense matrix of a
+      Krylov-inside preconditioner must be built with exact inner solves (done in code/t1_dense.py, labelled).
+      Added diagnostic arms H-exH / F1-exH (heat CG 1e-10) to separate the inexact heat block from the acoustic factor.
+  Sweep: code/t1_sweep.py (27 forms x 9 CFL x 9 states, 'prod' column; 8 forms in the fixed-1e-3 column),
+  4 background processes (1 BLAS thread each) via results/T1/logs/run_t1.sh, resumable JSON results/T1/cells_*.json;
+  dense cross-check code/t1_dense.py chained after each process.
+
+- [T1] 2026-10-09 coordinator check done (results/T1/dense_wave_rest_h0__optionB.json): smooth 1e-2 wave at rest,
+  r_h 0, linear-weight chord, dense A M^-1 with exact inner solves, both from the production FD chord products and
+  from the dense central-FD Jacobian (identical to 3 digits): F1 min Re = 1.00 at CFL 3.6 and 4.0, NO negative
+  eigenvalue (max |lambda| 5.1 / 5.8); GCRO on the dense matrices 1 iteration at tau 3e-2, 2 at 1e-3. Heat-only
+  (= identity at r_h 0) min Re -2.26 at CFL 3.6 (124 negative), reproducing E18's H6c -2.26 exactly; F1-iso 0.30 / 0.12,
+  F2 / A_lin-adiabatic 0.996. So E18's negative outlier for A there is not a property of the linear-weight operator
+  (agrees with T0: E18's unit-vector-probed WENO chord).
+
+- [T4] 2026-10-09 interim (tau_ac ladder, for T1 / T2 who run F2 with scalar GMRES at tau_S 1e-3): on the Mach-0.3
+  heated wave (T1 harness, outer GCRO(10) to tau_in 3e-3, linear-weight chord), F2 with EXACT shifted solves takes
+  3 / 6 / 11 / 18 outer iterations at CFL 1 / 2 / 3 / 4, but with the scalar S solved by GMRES (no conditioner or
+  Jacobi) to 1e-3 it takes 5 / 7 / 25-30 / 63-68, and at 1e-1..1e-2 up to 63-80. Conditioning the scalar solve with
+  the FFT inverse at mean coefficients restores 3 / 6-7 / 11-12 / 17-20 at EVERY tau_ac from 1e-1 down, at 2 S-matvecs
+  per shift (S/M^-1 = 4). F1 (at rest) is insensitive to tau_ac on the same cells (its exact counts are already
+  21 / 58 / 63 at CFL 2 / 3 / 4). So T1's headline F2 at tau_S 1e-3 (no conditioner) reflects the scalar solve, not
+  F2; T1's exact-scalar arms are the F2 numbers. Full ladder still running (results/T4/tau_*.jsonl).
+- [T4] 2026-10-09 non-finite classified: E13 'heater' (used only by T4 task 2/3, not a T1 state) at CFL >= 1 gives a
+  NaN first residual G0: the step's predictor state has negative pressure (classification: non-finite, predictor
+  state, before any Krylov work). T4's scalar-solve rows there use the substitute right side H^-1 (dt f(u_n)),
+  labelled 'dtf' (the random right side is reported beside it as everywhere).
+
+- [T2] 2026-10-09 16:05 INCIDENT (open): four of my background Python processes ended at 15:46:00/15:46:10 and
+  16:00:24/16:00:27 with exit code 3221227274 (0xC000070A), no traceback, pairs dying within seconds of each other in
+  two independent queues; the same jobs rerun cleanly in the foreground. Reading: external termination (machine shared
+  with other streams), not a code fault. Every job is resumable at cell granularity, so nothing is lost; the crashed jobs
+  are requeued (queue now retries a non-zero exit twice). If another stream is killing python.exe processes, please
+  restrict it to its own PIDs.
+
+- [T1] 2026-10-09 RECONCILED (looked like a contradiction): Mach-0.7 flowing wave, heat 30, CFL 2, F1 with the
+  scalar COCG at tau_S 1e-3 took 59 outer GCRO iterations, F1 with exact scalar solves 16, although the mu^-1 output
+  differs from exact by only 2e-4 (median; max 8.5e-4) and |A dz|/|A z| = 5e-4 (no amplification by the chord).
+  Traced in the solve: with tau_S 1e-3 most shifted solves stop after 2 COCG iterations and the GCRO estimate
+  stalls in pairs (0.47, 0.47, 0.32, 0.32, ...); with tau_S 1e-6 (4 COCG iterations per shift, mu^-1 error 4e-7) the
+  history and the count (16) are identical to the exact-scalar run. Reading: a variable preconditioner whose
+  per-application error (~5e-4 to 1e-3 in A M^-1) sits within a factor 3-6 of the outer target (tau_in 3e-3)
+  injects noise the flexible Krylov must resolve; it is not an error in the operator. Consequence: tau_S must be
+  well below tau_in (1e-6 reproduces exact counts). Action (one named change, declared): the T1 headline F1/F2 and
+  every F3 base now use tau_S 1e-6; arms F1-S3 / F2-S3 keep tau_S 1e-3 as the control. Run-1 cells (all F1/F2/F3 at
+  tau_S 1e-3; ~280 cells) archived unchanged in results/T1/run1_tauS1e-3/; tau_S-independent cells (H, H-exH, ALIN,
+  ALINad, exact-scalar F1-exS/F2-exS) kept in the live files. Sweep relaunched.
+  [T1 -> T2/T4 note] e28_precond's default tau_S is still 1e-3 (API unchanged); pass tau_S=1e-6 to make_prec for
+  F1/F2/F3 unless you are deliberately testing the scalar tolerance (T4: the scalar tolerance should be set relative
+  to tau_in, not absolutely).
+
+- [T1] 2026-10-09 INCIDENT (self-report): while stopping my own run-1 sweep I ran, by mistake, a name-based kill
+  `taskkill /F /IM python.exe /FI "WINDOWTITLE eq *"` (output suppressed). Immediately afterwards tasklist still
+  showed ~27 python processes and my own four sweep processes were still alive (I then stopped those by their
+  recorded PIDs 31648 / 29816 / 2888 / 25956 only), so I believed it had matched nothing. It was issued around the
+  time of the T2 stream's second loss (16:00); it may have terminated T2's processes. Treat it as the likely cause of
+  that loss. Standing rule adopted for T1: stop only PIDs I started and recorded (found by command line), never by
+  image name. (The 15:46 loss predates this command.)
+- 2026-10-09 coordinator: Sanaa rulings appended to spec/E28_spec.md (amendment): F3 spec arm = adiabatic B inside A_lin (heat-consistent-B F3 secondary); new stream T7 (dissipation-matched L_ac to go beyond CFL 12), brief spec/BRIEF_T7.md.
+
+- [T1] 2026-10-09 library: (1) per Sanaa's ruling the T1 tables label F3ad-k-F1/F2 (adiabatic B in A_lin) as THE
+  spec F3 arm and the heat-consistent-B F3k-F1/F2 as the secondary comparison arm (both run; nothing dropped).
+  (2) T7 hook added (default behaviour unchanged, running sweeps unaffected): make_prec('F1'|'F2'|'F3', ...,
+  B_fn=callable(step) -> sparse 3N x 3N B = dt L_ac) plugs any acoustic operator in; mu^-1 is then the two shifted
+  solves by exact sparse complex LU (partial fractions), label "-userB[direct]"; F3's A_lin uses that B unless
+  alin_ac is given. Check: B_fn returning the F2 matrix reproduces F2 exactly (difference 0).
+
+- [T2] 2026-10-09 16:12 Amendment applied: SPEC F3 arms = adiabatic B inside A_lin (F3adk2F1: alin_ac 'ad', inner F1;
+  F3adk2F2: alin_ac 'dop_ad', inner F2; k = 1, 3 as extras), queued before the F2 family; heat-consistent F3k2F1/F3k2F2
+  kept as labelled secondary arms. F3k1F2 dropped as redundant: k = 1 GMRES from x0 = 0 returns a scalar multiple of the
+  base preconditioner's output, and GCRO is scale-invariant -> identical to F2 (smoke: 73.5 f/step and 7.9 inner per pass,
+  equal to F2 to the digit; F3k1F1 vs F1 agree to round-off-level differences in the trajectory). Sod no-harm states
+  added (periodic double Sod, heat 0 and 30; linear-weight f, no limiter): RK3 at CFL 0.9 is non-finite at t = 0.005 on
+  this f, CFL 0.5 finishes - recorded as found.
+
+- [T7] 2026-10-09 T7 SYMBOL READY. report/T7_dissipation_fix.md section 1; code/t7_symbols.py; results/T7/T7_symbols.md/.json
+  (+ _compact.md). Constant-coefficient symbols, T0's definition set (base reproduces T0's table to 0.0 in every cell),
+  Mach {0, 0.3, 0.7} x r_h {0, 30, 1000} x CFL (c+|u|) {0.5..32}, forms F1, F2, F3ad/F1, F3ad/F2, candidates:
+  base (central-6), (a) upwind-5 flux-split with the operator's own Roe matrix |Ahat| (= J exactly at w = 0, checked
+  3.7e-15), (b) central-6 + J's Euler |A| at J's d6 scale, (c) central-6 + scalar rho I (spectral radius) at d6 scale.
+  Verdict: (a) removes the grid-scale minimum everywhere (no heat: F2(a) = 1.00 to CFL 32 at every Mach; F3ad/F2(a)
+  = 1.00 in every class, an identity since A_lin with B = dt J IS the linear chord). Heat at rest: product 0.32/0.09 at
+  CFL 12/16, negative at 24 (-0.36, minimum at theta = pi: c_e vs c dissipation). Moving heated gas: the product's
+  mid-wavenumber heat-Doppler limit remains (Mach 0.3 F2(a) -0.02..-0.04 beyond CFL 16; Mach 0.7 negative from CFL 6,
+  unchanged by (a)). (b) catastrophic with heat (dissipation must match its own central matrix); (c) positive but
+  ~0.01 (entropy mode over-damped). Chosen: (a). Next: dense check, elimination, T1-style counts.

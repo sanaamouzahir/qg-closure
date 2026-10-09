@@ -27,6 +27,7 @@ def main():
     jobs = [l.strip() for l in open(a.jobfile) if l.strip() and not l.strip().startswith("#")]
     jobs = [j for j in jobs if j not in done]
     running = {}
+    tries = {}
 
     def say(msg):
         with open(logf, "a") as fh:
@@ -49,6 +50,11 @@ def main():
                 if p.returncode == 0:
                     with open(donef, "a") as fh:
                         fh.write(j + "\n")
+                else:                                   # transient crashes seen (exit 0xC000070A, no traceback): retry
+                    tries[j] = tries.get(j, 0) + 1
+                    if tries[j] <= 2:
+                        jobs.append(j)
+                        say("requeued (try %d): %s" % (tries[j] + 1, j))
     say("queue empty")
 
 

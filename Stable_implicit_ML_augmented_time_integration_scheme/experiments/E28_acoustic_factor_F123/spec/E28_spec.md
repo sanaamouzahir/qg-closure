@@ -24,3 +24,21 @@ T5 16³ copy (if spend allows)    wave at rest, vortex Mach 0.35, heater state; 
 T6 no runs    F2 elimination verified to $10^{-12}$; partial fractions to $10^{-14}$; $\nabla_D$ symbol check; a one-page 128³ cost estimate    hours    inputs to E20's spec
 
 Sanaa's note: if T5 has a cost issue it can be run alone after T1–T4 have completed.
+
+---
+
+## Amendment 2026-10-09 (Sanaa rulings, relayed by the coordinator)
+1. F3: the ADIABATIC B (w = 0; Euler central-6 Jacobian, heat enters only through x) inside
+   A_lin = E(x) - EW_{n+1}(x)B - EW_d(x)B(x+B) is now the spec arm for F3 in T1/T2/T3/T5. The heat-consistent-B F3 is
+   kept as a clearly labelled secondary comparison arm only where already running or cheap; no data dropped.
+2. New stream T7 (approved): the fix to go beyond CFL 12. T0 found every form turns negative between CFL 12 and 16
+   because of the grid-scale dissipation mismatch between the central-6 derivative inside L_ac and the upwind (Roe /
+   linear-weight upwind-5) dissipation in J. Design and test, one change at a time, an L_ac whose derivative carries the
+   matching dissipation. Candidates: (a) replace central-6 D in L_ac by the linear-weight upwind-5 flux-split derivative
+   with Roe dissipation (exactly the linear part of J's acoustic block); (b) central-6 plus an explicit matched 6th-order
+   dissipation term |A| dx^5 D^6 scaled to J's; (c) any cheaper variant identified. For each: symbol table as in T0 (min
+   Re of preconditioned chord, at rest / Mach 0.3 / 0.7, heat 0/30/1000, CFL 0.5...32) for F1, F2, F3-adiabatic; dense
+   check on one state per class; verify the complex-shifted elimination still applies (mu^-1 by the two shifts, partial
+   fractions to 1e-14) and state the extra cost per M^-1 application; then T1-style isolated inner-solve iterations on the
+   real 1D states up to CFL 32, and 1D marches (T2 protocol) for the best candidate. Pass: min Re > 0 and iteration counts
+   flat beyond CFL 12 with M^-1 cost within the T1 bounds. Report: report/T7_dissipation_fix.md, logged in LOG.md.

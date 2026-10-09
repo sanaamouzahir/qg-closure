@@ -9,6 +9,14 @@ empty kept space (= production pass 1), where
   scheme : the adopted implicit-slope step (WeightSet ws), LINEAR weights (omega_k = d_k) in f, L = exact heat Jacobian
            at u_n, chord A frozen at u_n on FD products of the linear-weight f (c = 1e-7), G0 = first residual at the
            exact-L SBDF2 predictor (tau_P 1e-3); Krylov GCRO(10) (kept space, item 2 off; flexible);
+  forms  : H; F1 / F2 (scalar shifted solves: F1 Jacobi-COCG, F2 T6 elimination + GMRES, both to tau_S 1e-6: the
+           headline after run 1 showed tau_S 1e-3 degrades the outer count, LOG) and F1-S3 / F2-S3 (tau_S 1e-3: one
+           named change); run-1 cells F1-exS / F2-exS (exact scalar solves) are kept where they exist;
+           H-exH / F1-exH (heat CG to 1e-10 instead of 1e-3: isolates the inexact heat block, diagnostic);
+           F3k{1,2,3}-F1/F2 (heat-consistent B in A_lin, spec arm); F3ad-k{1,2,3}-F1/F2 (ADIABATIC B in A_lin,
+           coordinator ruling: one named change); controls F1-ad, F1-iso, F1-rev, F2-ad, F2-iso; ALIN / ALINad =
+           A_lin^-1 by dense LU (verification ceilings, heat-consistent at rest / adiabatic Doppler B).
+           The 'fix' column runs only FIX_FORMS.
   why    : spec T1 - does each form keep the inner iteration count flat in CFL (to 8 at rest, to 4 against flow at
            Mach 0.3) at an M^-1 cost <= 2x heat-only (F1/F2), <= 4x (F3)?
   checks : iterations, Ritz extremes (GCRO cycle Hessenbergs; plus a 30-step plain Arnoldi of A M^-1 from G0 for
@@ -32,23 +40,38 @@ import e28_precond as P  # noqa: E402
 RES = os.path.join(os.path.dirname(HERE), "results", "T1")
 os.makedirs(RES, exist_ok=True)
 CFLS = (0.5, 1, 2, 3, 4, 6, 8, 12, 16)
+S6 = {"tau_S": 1e-6}
 FORMS = {
     "H": ("H", {}),
-    "F1": ("F1", {}),
-    "F2": ("F2", {}),
-    "F3k1-F1": ("F3", {"k": 1, "base": "F1"}),
-    "F3k2-F1": ("F3", {"k": 2, "base": "F1"}),
-    "F3k3-F1": ("F3", {"k": 3, "base": "F1"}),
-    "F3k1-F2": ("F3", {"k": 1, "base": "F2"}),
-    "F3k2-F2": ("F3", {"k": 2, "base": "F2"}),
-    "F3k3-F2": ("F3", {"k": 3, "base": "F2"}),
-    "F1-ad": ("F1", {"ac": "ad"}),
-    "F1-iso": ("F1", {"ac": "iso"}),
-    "F1-rev": ("F1", {"order": "rev"}),
-    "F2-ad": ("F2", {"ac": "dop_ad"}),
-    "F2-iso": ("F2", {"ac": "dop_iso"}),
+    "H-exH": ("H", {"tau_cg": 1e-10}),
+    "F1": ("F1", dict(S6)),
+    "F2": ("F2", dict(S6)),
+    "F1-S3": ("F1", {"tau_S": 1e-3}),
+    "F2-S3": ("F2", {"tau_S": 1e-3}),
+    "F1-exH": ("F1", dict(S6, tau_cg=1e-10)),
+    "F3k1-F1": ("F3", dict(S6, k=1, base="F1")),
+    "F3k2-F1": ("F3", dict(S6, k=2, base="F1")),
+    "F3k3-F1": ("F3", dict(S6, k=3, base="F1")),
+    "F3k1-F2": ("F3", dict(S6, k=1, base="F2")),
+    "F3k2-F2": ("F3", dict(S6, k=2, base="F2")),
+    "F3k3-F2": ("F3", dict(S6, k=3, base="F2")),
+    "F3ad-k1-F1": ("F3", dict(S6, k=1, base="F1", alin_ac="ad")),
+    "F3ad-k2-F1": ("F3", dict(S6, k=2, base="F1", alin_ac="ad")),
+    "F3ad-k3-F1": ("F3", dict(S6, k=3, base="F1", alin_ac="ad")),
+    "F3ad-k1-F2": ("F3", dict(S6, k=1, base="F2", alin_ac="dop_ad")),
+    "F3ad-k2-F2": ("F3", dict(S6, k=2, base="F2", alin_ac="dop_ad")),
+    "F3ad-k3-F2": ("F3", dict(S6, k=3, base="F2", alin_ac="dop_ad")),
+    "F1-ad": ("F1", dict(S6, ac="ad")),
+    "F1-iso": ("F1", dict(S6, ac="iso")),
+    "F1-rev": ("F1", dict(S6, order="rev")),
+    "F2-ad": ("F2", dict(S6, ac="dop_ad")),
+    "F2-iso": ("F2", dict(S6, ac="dop_iso")),
     "ALIN": ("ALIN", {"ac": "hc"}),
+    "ALINad": ("ALIN", {"ac": "dop_ad"}),
 }
+OLD_ONLY = ("F1-exS", "F2-exS")       # run 1 only (exact scalar solves; equal counts to tau_S 1e-6 where both exist)
+ARNOLDI_FORMS = ("H", "F1", "F2", "ALIN", "ALINad")
+FIX_FORMS = ("H", "F1", "F2", "F3k2-F1", "F3k2-F2", "F3ad-k2-F1", "F3ad-k2-F2", "ALIN")
 COLS = {"prod": (None, 100), "fix": (1e-3, 400)}
 
 
@@ -93,7 +116,7 @@ def run_cell(st, cfl, fname, col, ws, uc):
     if sp.S_its:
         out["cocg_its_per_shift_mean"] = float(np.mean([a for t in sp.S_its for a in t]))
     out["cocg_breakdowns"] = s.cnt.get("cocg_breakdown", 0)
-    if col == "prod" and form != "F3":
+    if col == "prod" and fname in ARNOLDI_FORMS:
         w = s.w
         rz, hz, k = P.arnoldi_ritz(lambda z: s.A(z / w) * w, lambda v: prec.apply(v / w) * w, G0 * w, m=30)
         out["arnoldi30_ritz"] = P.ritz_extremes([rz])
@@ -122,6 +145,8 @@ def main():
         for cfl in [float(c) for c in a.cfls.split(",")]:
             for col in a.cols.split(","):
                 for fname in a.forms.split(","):
+                    if col == "fix" and fname not in FIX_FORMS:
+                        continue
                     key = "%g|%s|%s" % (cfl, fname, col)
                     if key in res["cells"]:
                         continue

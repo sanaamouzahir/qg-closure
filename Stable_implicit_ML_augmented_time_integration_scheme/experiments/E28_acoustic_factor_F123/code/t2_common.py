@@ -57,19 +57,27 @@ ARMS = {
     "F3k1F2": ("F3", {"k": 1, "base": "F2", "ac": "dop"}),
     "F3k3F2": ("F3", {"k": 3, "base": "F2", "ac": "dop"}),
     "F2ad": ("F2", {"ac": "dop_ad"}),
+    "F3adk2F1": ("F3", {"k": 2, "base": "F1", "ac": "hc", "alin_ac": "ad"}),
+    "F3adk2F2": ("F3", {"k": 2, "base": "F2", "ac": "dop", "alin_ac": "dop_ad"}),
+    "F3adk1F1": ("F3", {"k": 1, "base": "F1", "ac": "hc", "alin_ac": "ad"}),
+    "F3adk3F1": ("F3", {"k": 3, "base": "F1", "ac": "hc", "alin_ac": "ad"}),
     "F2iso": ("F2", {"ac": "dop_iso"}),
 }
 ARM_PARENT = {"H": None, "F1": "H", "F2": "H", "F3k2F1": "F1", "F3k2F2": "F2", "F1ad": "F1", "F1iso": "F1",
-              "F1rev": "F1", "F3k1F1": "F1", "F3k3F1": "F1", "F3k1F2": "F2", "F3k3F2": "F2", "F2ad": "F2", "F2iso": "F2"}
+              "F1rev": "F1", "F3k1F1": "F1", "F3k3F1": "F1", "F3k1F2": "F2", "F3k3F2": "F2", "F2ad": "F2", "F2iso": "F2",
+              "F3adk2F1": "F1", "F3adk2F2": "F2", "F3adk1F1": "F1", "F3adk3F1": "F1"}
 ARM_CHANGE = {"H": "parent: heat-only kappa' 6c preconditioner", "F1": "+ mu(B)^-1 after H, L_ac heat-consistent at rest",
               "F2": "+ mu(B)^-1 after H, L_ac Doppler-aware", "F3k2F1": "k = 2 inner GMRES on A_lin, preconditioned by F1",
               "F3k2F2": "k = 2 inner GMRES on A_lin, preconditioned by F2", "F1ad": "F1 with pure adiabatic L_ac (w = 0)",
               "F1iso": "F1 with pure isothermal L_ac (w = 1)", "F1rev": "F1 with the reversed order (mu^-1 first)",
               "F3k1F1": "F3 with k = 1 (F1 base)", "F3k3F1": "F3 with k = 3 (F1 base)", "F3k1F2": "F3 with k = 1 (F2 base)",
               "F3k3F2": "F3 with k = 3 (F2 base)", "F2ad": "F2 with pure adiabatic closure (w = 0)",
-              "F2iso": "F2 with pure isothermal closure (w = 1)"}
-MAIN_ARMS = ("H", "F1", "F2", "F3k2F1", "F3k2F2", "F1ad", "F1iso", "F1rev")
-EXTRA_ARMS = ("F3k1F1", "F3k3F1", "F3k1F2", "F3k3F2", "F2ad", "F2iso")
+              "F2iso": "F2 with pure isothermal closure (w = 1)",
+              "F3adk2F1": "SPEC F3 (amendment 2026-10-09): k = 2 inner GMRES on A_lin with the ADIABATIC B, F1 inner precond",
+              "F3adk2F2": "SPEC F3: k = 2 inner GMRES on A_lin with the adiabatic Doppler B, F2 inner precond",
+              "F3adk1F1": "SPEC F3 with k = 1 (F1)", "F3adk3F1": "SPEC F3 with k = 3 (F1)"}
+MAIN_ARMS = ("H", "F1", "F2", "F3adk2F1", "F3adk2F2", "F3k2F1", "F3k2F2", "F1ad", "F1iso", "F1rev")
+EXTRA_ARMS = ("F3adk1F1", "F3adk3F1", "F3k1F1", "F3k3F1", "F3k1F2", "F3k3F2", "F2ad", "F2iso")
 
 
 def ws_dir(ws_name):

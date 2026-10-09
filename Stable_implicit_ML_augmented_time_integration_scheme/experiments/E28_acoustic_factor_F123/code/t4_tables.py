@@ -76,6 +76,8 @@ def ws_table(md):
 
 def fmt_its(recs):
     a, b = recs[0]["its"], recs[1]["its"]
+    if not all(x["finite"] for x in recs):
+        return "nf"
     s = str(a) if a == b else "%d/%d" % (a, b)
     if any(x["breakdown"] for x in recs):
         s += "b"
@@ -92,7 +94,9 @@ def iters_table(md, rows):
            "Entry = iterations for shift r1 (r2 identical unless shown a/b: r2 = conj r1 and q is real). "
            "'cap' = 2000 matvecs without convergence; 'b' = COCG breakdown. Right side G0 = H^-1 G0 (the vector the "
            "product hands to mu^-1), [random in brackets]. CFL = (c+|u|) dt/dx. F2 = F1 at rest (not repeated). "
-           "w = 'hc' is the cellwise s/(1+s) blend (its mean / max given).", ""]
+           "w = 'hc' is the cellwise s/(1+s) blend (its mean / max given). 'nf' = non-finite right side "
+           "(heater at CFL >= 1: the step's predictor state has negative pressure, so G0 = NaN; classified non-finite); "
+           "'*' = the substitute right side H^-1 (dt f(u_n)) used there instead.", ""]
     by = defaultdict(dict)
     for r in rows:
         if r["tol"] != 1e-3:
@@ -110,14 +114,16 @@ def iters_table(md, rows):
             cells = []
             wdesc = w
             for c in CFLS:
-                g = by[key].get((c, "G0"))
+                g = by[key].get((c, "dtf"))
+                star = "*" if g is not None else ""
+                g = g if g is not None else by[key].get((c, "G0"))
                 rr = by[key].get((c, "random"))
                 if g is None:
                     cells.append("-")
                     continue
                 if w == "hc":
                     wdesc = "hc"
-                cells.append("%s [%s]" % (fmt_its(g["shifts"]), fmt_its(rr["shifts"]) if rr else "-"))
+                cells.append("%s%s [%s]" % (fmt_its(g["shifts"]), star, fmt_its(rr["shifts"]) if rr else "-"))
             md.append("| %s | %s | %s | %s |" % (st, form, wdesc, " | ".join(cells)))
         md.append("")
     # hc blend weight values
@@ -153,12 +159,14 @@ def cond_table(md, rows, W):
         st, form, meth, cn = key
         cells, nS_l, wall_l, cost_l = [], [], [], []
         for c in CFLS:
-            g = by[key].get((c, "G0"))
+            g = by[key].get((c, "dtf"))
+            star = "*" if g is not None else ""
+            g = g if g is not None else by[key].get((c, "G0"))
             rr = by[key].get((c, "random"))
             if g is None:
                 cells.append("-")
                 continue
-            cells.append("%s [%s]" % (fmt_its(g["shifts"]), fmt_its(rr["shifts"]) if rr else "-"))
+            cells.append("%s%s [%s]" % (fmt_its(g["shifts"]), star, fmt_its(rr["shifts"]) if rr else "-"))
             nS = sum(x["nS"] for x in g["shifts"])
             nSr = sum(x["nSr"] for x in g["shifts"])
             napp = sum(abs(x["its"]) + (1 if meth == "cocg" else 0) for x in g["shifts"])

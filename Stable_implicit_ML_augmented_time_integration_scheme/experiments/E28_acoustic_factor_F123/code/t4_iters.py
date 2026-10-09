@@ -77,6 +77,11 @@ class Cell:
         G0, _, _ = self.step.first_residual()
         H = self.step.make_prec("H")
         self.q_G0 = H.apply(G0)
+        self.G0_finite = bool(np.all(np.isfinite(self.q_G0)))
+        if not self.G0_finite:
+            # classified non-finite: the step's predictor state has negative pressure (heater at CFL >= 1, see LOG);
+            # substitute right side 'dtf' = H^-1 (dt f(u_n)) (physically shaped, finite), labelled as such
+            self.q_G0 = H.apply(self.dt * fn)
         rng = np.random.default_rng(zlib.crc32(("%s|%g" % (sname, cfl)).encode()))
         self.q_rand = rng.standard_normal((3, un.shape[1]))
 
@@ -233,8 +238,14 @@ def main():
                     else:
                         combos = ([("gmres", c, 1e-3) for c in ("none", "jacobi", "fft", "rsLU", "rsK")]
                                   + [("cocg", c, 1e-3) for c in ("none", "jacobi", "fft")])
-                    for rname in ("G0", "random"):
+                    for rname0 in ("G0", "random"):
                         for (meth, cn, tol) in combos:
+                            rname = rname0
+                            if rname0 == "G0" and sname == "heater":
+                                if cell is None:
+                                    cell = Cell(sname, cfl, ws)
+                                if not cell.G0_finite:
+                                    rname = "dtf"      # G0 non-finite (predictor p < 0): substitute, labelled
                             key = "|".join(str(x) for x in (sname, cfl, form, wv, rname, meth, cn, tol))
                             if key in done:
                                 continue
@@ -242,7 +253,7 @@ def main():
                                 cell = Cell(sname, cfl, ws)
                             w = None if wv == "hc" else wv
                             co = T6.build_lac(cell.un, cell.dt, cell.dx, form, ws, kap0=cell.kap0, w=w)
-                            q = cell.q_G0 if rname == "G0" else cell.q_rand
+                            q = cell.q_G0 if rname in ("G0", "dtf") else cell.q_rand
                             recs = []
                             for ir, r in enumerate(ws.mu_roots):
                                 rec = one_solve(co, r, q, meth, cn, tol)

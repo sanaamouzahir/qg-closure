@@ -59,6 +59,24 @@ def fill_errors(cell, refs, ckdir):
     cell["err_end"] = cell["errs"].get(str(TC.N_STEPS))
 
 
+def submech(s, r):
+    m = (s["fail"] or {}).get("mechanism", "capped only")
+    if r.get("stop") is None or r["k"] != (s["fail"] or {}).get("step"):
+        m = "capped pass(es)" if r.get("capped") else m
+        return m + " [earlier step]" if s["fail"] and r["k"] != s["fail"].get("step") else m
+    gh = [g for g in (r["Ghist"] or []) if g is not None]
+    if m == "floor" and gh:
+        if max(gh) > 1.0:
+            m += ": residual GREW (max G/G0 %.1e)" % max(gh)
+        else:
+            m += ": stall at %.1e G0" % min(gh)
+    if any(i >= 100 for i in r["inner"]):
+        m += " + inner cap"
+    if r["guard_refusals"]:
+        m += " + guard refused E1 x%d" % r["guard_refusals"]
+    return m
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ws", default=None)
@@ -215,6 +233,34 @@ def main():
                 st_sum["cost_at_target"][str(tg)][s] = {"f_per_T": b[1], "wall_per_T": b[2], "cell": b[3], "T": b[4],
                                                         "err": b[0]}
             out.append("| %.0e | " % tg + " | ".join(cells) + " |")
+        # ---------------- horizon-matched: our cheapest target-meeting cell vs RK3 / split at the SAME end time
+        out.append("\n### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and "
+                   "the corrected split at its own max step to the SAME end time T (absolute raw f and wall s to T)\n")
+        out.append("| target | ours: arm, CFL, T, err, f, wall | RK3 own: err, f, wall | split own: err, flow f, wall | "
+                   "f ratio ours/RK3 | wall ratio ours/RK3 |")
+        out.append("|---|---|---|---|---|---|")
+        st_sum["same_horizon"] = {}
+        for tg in TARGETS:
+            best = None
+            for arm, res in arms.items():
+                for key, c in res["cells"].items():
+                    if c.get("stable") and c["err_end"] <= tg and (best is None or c["f_total"] / c["T_end"] < best[1]["f_total"] / best[1]["T_end"]):
+                        best = (arm, c)
+            if best is None or comp is None:
+                out.append("| %.0e | none | | | | |" % tg)
+                continue
+            arm, c = best
+            m = TC.mult_of(c["cfl"], TC.N_STEPS)
+            ro = comp.get("rk3_own", {}).get("errs", {}).get(str(m))
+            so = comp.get("spl_own", {}).get("errs", {}).get(str(m))
+            out.append("| %.0e | %s, CFL %g, T %.3f, %.2e, %d, %.1f | %s | %s | %s | %s |" % (
+                tg, arm, c["cfl"], c["T_end"], c["err_end"], c["f_total"], c["wall_total_s"],
+                ("%s, %d, %.1f" % (fe(ro["err"]), ro["counts_cum"]["f"], ro["wall_cum"])) if ro else "pending",
+                ("%s, %d, %.1f" % (fe(so["err"]), so["counts_cum"]["f_flow"], so["wall_cum"])) if so else "pending",
+                ("%.2f" % (c["f_total"] / ro["counts_cum"]["f"])) if ro else "-",
+                ("%.2f" % (c["wall_total_s"] / ro["wall_cum"])) if ro else "-"))
+            st_sum["same_horizon"][str(tg)] = {"arm": arm, "cfl": c["cfl"], "T": c["T_end"], "err": c["err_end"],
+                                               "f": c["f_total"], "wall": c["wall_total_s"], "rk3_own": ro, "split_own": so}
         summ["states"][name] = st_sum
     # ---------------- largest guarded step
     out.append("\n## Largest guarded step per (state, arm)\n")
@@ -239,7 +285,7 @@ def main():
     for s in stops:
         for r in s["steps"][:3]:
             o3.append("| %s | %s | %g | %.1f | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
-                s["state"], s["arm"], s["cfl"], s["M"], s["status"], (s["fail"] or {}).get("mechanism", "capped only"),
+                s["state"], s["arm"], s["cfl"], s["M"], s["status"], submech(s, r),
                 r["k"], r["passes"], r["inner"], " ".join(fe(g, "%.1e") for g in (r["Ghist"] or [])),
                 " ".join(fe(g, "%.1e") for g in (r["ehist"] or [])), fe(r["floor"], "%.1e"), r["guard_refusals"]))
     open(os.path.join(TC.RES3, "T3_stops.md"), "w", encoding="utf-8").write("\n".join(o3) + "\n")
