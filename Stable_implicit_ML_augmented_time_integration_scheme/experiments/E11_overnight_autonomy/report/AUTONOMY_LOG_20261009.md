@@ -1,0 +1,74 @@
+ORCD CALL HUNG 10:04 EDT (rc=124, zero bytes over the refreshed socket while another agent bulk-fetches; no retry per the rule). If it persists: user runs ssh -O exit orcdw; ssh orcdw
+
+# Autonomy log — cluster supervisor, 2026-10-09 (times EDT, laptop clock). Continues AUTONOMY_LOG_20261008.md.
+
+- 09:50 RESUMED after a second fleet outage (the coordinator's resume message was the stale one from 21:4x on
+  2026-10-08; those steps — rule test on ORCD, three watchers, queue snapshot — had been completed at 21:26 and the
+  E19 watcher added at 21:42; see the 10-08 log). First poll: the orcdw socket is STALE ("mux_client_request_session:
+  read from master failed: Broken pipe" then "Permission denied (keyboard-interactive)" on the fallback). Rule: no
+  retry, no new login attempt; ORCD work stopped; notice written at the top of both autonomy logs.
+- State of the cluster at the last good snapshot (2026-10-08 21:42 EDT), all detached and self-sustaining:
+  - E15: strong-heater chain 25325267 RUNNING (x10/x20/x50/x90 done, on x450 → x1000 → arm c ladder → Run D →
+    RK3c/split runs), successor 25343325 queued; the other four cases ALL_DONE; the last chain submits e15_final
+    (tables + plots + FINAL_DONE); watcher w_E15 25346415 (+ 25346531) writes results/STATUS.md every 10 min.
+  - E16: smoke 25347129 RUNNING (fixed code), chains 25347130/31 afterok; watcher w_E16 25346416 (+ 25346533); after
+    FINAL_DONE, succ.sh runs R16 (damped first pass → strong heater) and R16b (E21: item 2 off counterpart).
+  - E17: smoke 25347133 pending on the GPU quota (fixed SETUP gate), chain 25347134 afterok; watcher w_E17 25346417
+    (+ 25346532); after FINAL_DONE, succ.sh runs R17 (decision recorded; E22 not written).
+  - E19: GPU 25347152 (nice 400) → tables 25347153 (afterany); watcher w_E19 25348071.
+  - Every watcher self-resubmits every 3.5 h (cap 40 generations ≈ 6 days), resubmits missing chains/smokes, and
+    never cancels. Nothing on the cluster needs an agent to finish and produce its tables.
+- Still owed once the socket is back (resume checklist, in order):
+  1. one poll (sup/poll_all.sh): queue, markers, STATUS.md files, WATCH.log tails, SUCCESSORS.md;
+  2. fetch E15 strong-heater entries + E15_tables.md/plots from the final job → complete report/E15_report.md §5 and
+     confirm/revise the interim verdict §10 (candidate = E1 with item 2 off; needs the strong-heater Run D at 450 h);
+  3. E16/E17/E19/E21 tables → their report/E1x_report.md (skeletons prepared on the laptop today);
+  4. WENO tangent redeploy (sup/deploy_weno.sh; refuses while an E15/E16 job runs) — only after E15 and E16 end;
+  5. successors from the results (larger-M probes where cells converge; κ′ preconditioner work on the strong heater
+     past its limit; E22 if R17 says switching is the stall).
+- 09:58 Laptop-side work done while the socket is stale: report skeletons written from the specs
+  (experiments/E16_positivity_and_heat_limit/report/E16_report.md, experiments/E17_tgv_linear_weights/report/
+  E17_report.md: definitions, run tables with every required field, encoded-successor rules, pending markers).
+  Laptop processes: one python (PID 8388, the E18 study) and another agent's ssh — not touched. No ORCD attempt made.
+  Supervisor session ends here; resume with the checklist above once the socket is restored.
+- 10:02 Coordinator: socket refreshed by the user; another agent bulk-fetches E15/E16/E17/E19/E20/E21 into the local
+  study folders (do not duplicate). Resumed from the checklist.
+- 10:04 First poll over the refreshed socket HUNG: timeout 150 s, rc=124, zero bytes (not even the date line). Per the
+  binding rule: no retry, no login attempt, ORCD work stopped; notice at the top of this log. Likely cause: the bulk
+  fetch saturating the one multiplexed connection; the cluster itself is detached (watchers, chains, encoded
+  successors) and needs no agent. Laptop-side continuation: wait for the local copies to land, then build the tables
+  and the verdict from them.
+- 10:28 Socket refreshed again by the user; short spaced calls only (a fetch agent is bulk-copying). Queue: only
+  w_E17 (25379113 + successor). Markers: E15 FINAL_DONE + SUCC_DONE + WATCH_COMPLETE (e15_final 25367093 ran); E16
+  FINAL_DONE + SUCC_DONE (chains 25347130/31 completed in 51 min / 2 h 15, final 25365652); E19 FINAL_DONE + GPU_DONE
+  (GPU 25347152 took 10 min 51, 23 entries ok); E21 FINAL_DONE (GPU 25371313 34 min, 12 item-2-off cells incl. the
+  gate extra 1250 that E16 ran; end job 25373914). Encoded decisions: R15 none; R16 NONE — the damped first pass does
+  not extend the hot bump (largest counting/completed Δt_cond multiple: arm i 200/200, arm ii 3000/3000, arm iii
+  200/200 — the PREDICTOR start is what fails beyond 200; u⁰ = u_n completes 3000); R16b submitted E21 as designed.
+- 10:30 E17 smoke 25347133 FAILED a second time: the new SETUP gate PASSES (polynomial reproduction 0–1.6e-16; degree 5
+  = classical to 0 / 3e-16, orientations left/right), but REF4|TGVL_64 ends "error:TypeError" and everything behind it
+  is not_run. Watcher w_E17 idles correctly ("SMOKE_FAIL present"). Fetching the traceback.
+- 10:31 WENO tangent wrapper REDEPLOYED to ORCD (sup/deploy_weno.sh: refused-if-running guard passed, backup
+  .pre_20261008_* kept, sha 7b17c953…0799 equal both sides, PROVENANCE_weno_tangent.txt appended). From now on every
+  new job imports the cancellation-free weight tangent. E17's resubmitted smoke will be the first (its smoke is the
+  smoke test before a new chain).
+- 10:40 E17 second-failure cause: references ordered before the probe that writes the plan (run_ref p["K"] on None).
+  Fixed (order SETUP, PROBE, REF4, REF2 + not_run guard), tests PASS laptop + ORCD, deployed, attempt 2 archived,
+  smoke + chain resubmitted (ids below). Incident logged (two E17 smoke incidents in two days → the machine check
+  "prerequisites appear earlier in entries()" is added to the rule for future studies).
+- 10:43 E17 resubmitted: smoke 25408478 (--nice=300), chain 25408479 (afterok). Queue otherwise empty but w_E17.
+- 11:20 Coordinator priorities received (1 E21 contradiction: handled, rerun 25409030 queued, E21 marked invalid for the strong heater until its first-step G0 reads 226.68; 2 E1 acceptance-bound ruling proposal; 3 fair split curves on both heaters = E23; 4 strong heater item 2 off with u0 = u_n = E24; 5 non-monotone strong-heater error = unreconciled, cheap check). Agents launched: E15 final report (incl. T5 ruling proposal and T6 U-21 check), E23 builder, E24 builder; the E16/E19/E21 report agent follows. A bash quoting error delayed the brief files by a few minutes; the agents were redirected to the corrected briefs.
+- 10:54 E24 (strong heater 128^3, E15 arm c = reuse item 2 off, with the chord iteration started at u0 = u_n instead of the predictor; one change) deployed (sha-checked) and submitted: GPU e24_gpu 25410104 (L40S 6 h, nice 300, self-resubmitting, cap 6), watcher w_E24 25410105 (E20 watch.slurm gained the E24 case, redeployed). Smoke = one plain arm-c step at 1000 x h_RK3 must reproduce G0 = 226.68 from E15's record.
+- 10:55 E23 (fair split curves, heaters only: kappa re-evaluated per SDIRK2 stage, weak heater 1-450 h_RK3 + own max on 2700 h_RK3, strong heater 1-1000 h_RK3 + own max on 9000 h_RK3): deployed + submitted. GPU e23_gpu 25410129 (nice 400, self-resubmitting, cap 6; smoke = E19 arm-ii 100 h_RK3 reproduction to 1e-10 gates the ladder), watcher w_E23 25410130; end job submitted by the last generation. Budget ~1.5 h L40S.
+- 11:50 E24 queued detached (GPU 25410104 nice 300 with the G0 = 226.68 wiring smoke first, watcher w_E24 25410105; budget 2–3 GPU-h). E23 queued detached (GPU 25410129 nice 400, smoke = reproduce E19 arm ii at 100 h to 1e-10, watcher w_E23 25410130; budget ~1.5 GPU-h; heaters only, weak heater ladder 1…300, 450 + own max, strong heater 1…450, 1000 + own max). E16/E19/E21 report agent launched. watch.slurm now carries E19/E23/E24 cases (both agents' edits present).
+- 12:00 E15 FINAL report written in place (report/E15_report.md, 636 lines; analysis_code f1–f6 with .out files). Verdict §10: heaters — adopted configuration DO NOT ADOPT (answer check 0/30 across both heaters, errors 1.4–2.05× E12); arm c (item 2 off) ADOPT against E12 pending the item-2 ruling (27/30; errors 0.98–1.19× E12 at 0.50–0.83× f); blasts — adopt against E12 conditionally (completes only by accepting 1e-3–1e-2 ‖G0‖ residuals; split 5.7–6.6× cheaper); Taylor–Green — do not adopt. New: every heater readout against the split is provisional (frozen-κ handicap; the E19-scaled estimate makes the fair split 2.7–4.0× cheaper than arm c on the weak heater) until E23; strong heater 1.11×/1.19× of arm c at 10/20 h explained by looser accepted residuals (5.1e-7 vs 3.6e-7; 3.5e-6 vs 2.6e-7). Ruling proposal §9: E1 may accept only if ‖G_k‖ ≤ c‖G0‖, c = 1e-3 on heaters and Taylor–Green (refuses nothing with item 2 off, refuses every artefact seen), c = 1e-2 provisional on the blasts (1e-3 would refuse exactly the steps where E12 failed). U-21: the 10 h strong-heater error is the sum of per-step solve errors left by the 1e-6 clause (predictor 89× further from the answer at 10 h than at 20 h): 0.89–1.20 of the observed error; the deciding run (1e-6 → 1e-8 at 10 h, or predictor τ_P 1e-6) is a stop-rule change → listed under rulings needed, not launched.
+- 12:08 Poll: E17 smoke 25408478 PASSED (third attempt); chain 25408479 marching (probe passed 20 h; linear weights). E21 rerun 25409030 (one process per entry): first strong-heater step at 1000 Δt_RK3 reads G0 = 226.68091039 = E15 arm c = E16 arm i; 5 passes, inner [3, 10, 2, 4, 4], ‖G‖/‖G0‖ 2.9e-5, clause E1 — same behaviour as E15 arm c (5 passes, [3, 9, 3, 4, 10], 1.3e-5). The one-process state leak is CONFIRMED as the cause of the invalid first run; the rerun is valid. 1000 and 1500 recorded, 2000 running; the end job rebuilds the tables. E23 (25410129) and E24 (25410104) pending on the GPU quota (watchers running).
+- 12:20 Reports written by the agent: E16 (report/E16_report.md: no arm completes AND converges at any Δt_cond ≥ 200 — at 200 arm i has 27/30 steps above 1e-3 ‖G0‖ (max 3.38), arm iii 28/30, arm ii 7/30; arms i/iii lose p at the bump centre in the first update of step 1 for every Δt ≥ 500; the damping is undone at pass 2 (0 new vectors, lands on arm i's iterate); ‖G(u^P)‖/‖G(u_n)‖ = 123 at 200 and 3.5e9 at 3000; strong heater: 1250 Δt_RK3 largest under the 90 % rule, no rung with every step converged, inner its reach 1.5× the control at 1500 where Δt·|λ_N| = 1.39), E19 (report/E19_report.md), E21 hot bump (report/E21_report.md). SECOND E21 LEAK found by the agent: in the one-process first run E16's damped-pass wrapper was installed only for the first entry (install guarded by a one-shot flag; E12's _imports swaps the shim each call), so iii5 at 500/1000/3000 Δt_cond are copies of i5 and 7 of 8 hot-bump entries lack positivity records. Valid: i5 step dynamics at every rung, iii5 at 200. Action: the six entries (i5 and iii5 at 500/1000/3000) + steps archived (E16 results/entries_attempt1_HOT_item2off, steps_attempt1_HOT_item2off); E21's queued generation 2 (afterany on 25409030, one process per entry) reruns them and its last generation submits the end job. Incident addendum written. Rulings needed added by the agent: ratify the ≤ 1e-3 every-step convergence criterion for E16/E21 verdicts; arm ii with item 2 off (not run); E16's entry check on every E21 entry before tables.
+- 14:35 Sanaa ruling 1 (2026-10-09) executed by the E26 agent. Verified first on ORCD (read-only): Taylor–Green
+  linear-weight chain generation 2 (25410133, pending on the GPU quota): E17 results show ALL_DONE_TGVL_128,
+  FINAL_DONE, SUCC_DONE, WATCH_COMPLETE, and `e17_gpu.py --remaining TGVL_128` = 0 (CHAIN_JOBS lists it as the gen-2
+  successor submitted 10:55 after the resubmitted gen 1 25408479 finished the case). Start-at-u_n study generation 2
+  (25414956, pending): E24 results show FINAL_DONE + END_SUBMITTED + WATCH_COMPLETE, `e24_gpu.py --remaining` = 0,
+  `--next` empty. Both had no work: scancel 25410133 25414956 (14:35). Queue after: w_E23 25410130 (+25410440),
+  e23_gpu 25410129 pending, e25_H 25422247 / e25_W 25422248 running (successors 25423166 / 25423274), e25_T 25422249
+  pending.

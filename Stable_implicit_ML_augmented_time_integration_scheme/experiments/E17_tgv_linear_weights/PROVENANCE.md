@@ -33,18 +33,3 @@ b9bb831e4b3d2d615a26b246bf275e5a60288475a4b7392e79bc5962d0e3dc3f *E8_implicit_sl
 
 ## JAX-Fluids on ORCD
 - ~/Stable_implicit_ML_augmented_time_integration_scheme/JAXFLUIDS, commit 819edcd (2026-08-28). File sha256 of the wrapped modules: see the deploy entry below.
-
-## Deploy 2026-10-08 ~19:40 EDT
-- deploy_e17.sh: 10 files, sha256 equal both sides (laptop list above). test_chain_rules.sh on ORCD: TEST PASS.
-- ORCD JAX-Fluids file sha256 (the modules E17 wraps or reads counters from):
-```
-a34ef5d8724a5c018b0abe44d92b5c1440f61f2a232010cc3c5f9feba32ff261  jaxfluids/stencils/reconstruction/shock_capturing/weno5_base.py
-c5fc3df32cd172f592a1428bd66ac81dbe303944dc602e636f2df7acd69198f8  jaxfluids/stencils/reconstruction/shock_capturing/weno/weno5_z.py
-185097b42f3f724bd1a0d60b343c1b12bd536d5f60f290bdd2caa1ee9f6fe1dd  jaxfluids/solvers/space_solver.py
-b5b94166af1666f32e6a902fc4977481f5e8cb0e525736813a12beea01f33eb0  jaxfluids/data_types/information.py
-66cb09990a4549013fee56c58178cf53790b6ccd8794268284c38a64153c284a  jaxfluids/solvers/positivity/limiter_flux.py
-9d1b08623262c09c96fdc04370405aa0bb20fa84cc14cb0e9ef1809d7699e7ad  jaxfluids/solvers/positivity/limiter_interpolation.py
-6242c1dc5c9056873a6c4109cd6396fbec63a1a4b26ad504a6f2d1148b95da4e  jaxfluids/stencils/__init__.py
-```
-- Imported E15/E12/E10/E8/e2_wrapper sha256 on ORCD equal to the list above (checked in the same batch).
-- Jobs: smoke 25333623; chain 25333624 (afterok smoke + SMOKE_PASS marker), both --nice=300.

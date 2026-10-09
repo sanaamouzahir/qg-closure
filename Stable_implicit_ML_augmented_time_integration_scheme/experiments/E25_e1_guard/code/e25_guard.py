@@ -4,9 +4,14 @@ Ruling 1: reuse item 2 (the linear-residual update between true residuals) is OF
 1, 3, 5 stay on.  Default for every heater configuration that uses E1: items (1, 3, 5).  Any attempt to run E1 with
 item 2 raises, unless allow_item2=True is passed explicitly (machine check, lesson rule 4).
 
-Ruling 2: E1 may accept a step at pass k ONLY IF
-    theta_k < 1        (theta_k = rho_k = |delta_k| / |delta_{k-1}|, the contraction estimate of s_hat), AND
+Ruling 2 (as amended by Sanaa 2026-10-09 afternoon): E1 may accept a step at pass k ONLY IF
     |G_k| <= c |G0|    with c = 1e-3 on heaters and Taylor-Green, c = 1e-2 (provisional) on blasts.
+The earlier combined form also required theta_k < 1 (theta_k = rho_k = |delta_k| / |delta_{k-1}|).  That half is
+DROPPED: E1's own test sets s_hat = inf for rho >= 0.9 (or rho undefined), so whenever E1's test passes rho < 0.9 and
+theta_k < 1 can never bind.  The behaviour is identical (test_e25_guard.py checks it); GUARD["theta_clause"] = False is
+the default and True restores the combined form for reproduction of the first E25 records.
+DEPLOYMENT NOTE: the E25 chains on ORCD submitted 2026-10-09 13:39 run the combined-form copy (sha in their logs); this
+laptop edit is documentation/config only and is NOT redeployed under their feet.  E26 carries this form in its own copy.
 If the guard fails, E1 does not accept and the pass continues to the ruled clauses (unchanged): accept at 1e-6 |G0|;
 on the floor (floor over the passes only) at 10 x floor only if floor <= 1e-3 |G0|, a floor > 1e-3 |G0| fails the step;
 the pass cap (10) fails the step; inner cap 100.
@@ -21,7 +26,7 @@ C_FAMILY = {"heater": 1e-3, "taylor_green": 1e-3, "blast": 1e-2, "hot_bump": 1e-
 STATE_FAMILY = {"Q1a": "heater", "H1": "heater", "TGVr": "taylor_green", "TGV": "taylor_green", "B2": "blast",
                 "HOTCOND": "hot_bump"}
 ITEMS_E1 = (1, 3, 5)              # ruling 1: E1 default on the heaters (item 2 off)
-GUARD = {"c": None, "family": None, "on": True}
+GUARD = {"c": None, "family": None, "on": True, "theta_clause": False}
 
 
 def family_of(state):
@@ -53,12 +58,16 @@ def e1_items(kind, items=None, allow_item2=False):
     return items
 
 
-def guard_ok(rho, g, g0, c):
-    """The ruling-2 test.  Returns (ok, reason)."""
-    if rho is None or not math.isfinite(rho):
-        return False, "theta undefined"
-    if not rho < 1.0:
-        return False, "theta >= 1"
+def guard_ok(rho, g, g0, c, theta_clause=None):
+    """The ruling-2 test (amended: |G_k| <= c |G0| alone).  Returns (ok, reason).  theta_clause=None reads
+    GUARD["theta_clause"] (default False); True restores the dropped combined form (theta_k < 1 as well)."""
+    if theta_clause is None:
+        theta_clause = GUARD.get("theta_clause", False)
+    if theta_clause:
+        if rho is None or not math.isfinite(rho):
+            return False, "theta undefined"
+        if not rho < 1.0:
+            return False, "theta >= 1"
     if not (math.isfinite(g) and g0 > 0 and g <= c * g0):
         return False, "|G| > c |G0|"
     return True, None

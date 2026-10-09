@@ -86,7 +86,8 @@ check("one refusal recorded with its reason", rb.refusals == 1 and rb.refused[0]
 b, rb = drive(GUARDED, 1.0, [(1.0, 2e-2), (1e-2, 1e-3)], 1.0)
 check("|G| = c|G0| exactly: accepted", b[-1] == (True, "E1") and rb.refusals == 0, b)
 
-# (3) theta >= 1: force E1's own test to pass with rho = 1.05 (s_hat = 0) -> the guard refuses on theta
+# (3) theta >= 1 (DROPPED combined form, reproduced with theta_clause=True): force E1's own test to pass with rho = 1.05
+GD.GUARD["theta_clause"] = True
 b, rb = drive(GUARDED, 1.0, [(1.0, 1e-2), (1.05, 1e-5)], 1.0, shat=lambda: (1.05, 0.0))
 check("theta = 1.05 with E1's test forced true: refused", b[-1] == (False, None) and rb.refusals == 1
       and rb.refused[0]["reason"] == "theta >= 1", (b, rb.refused))
@@ -95,6 +96,9 @@ check("theta = 1 exactly: refused (strict <)", rb.refusals == 1, rb.refused)
 check("guard_ok(0.999, ...) true / guard_ok(1.0, ...) false",
       GD.guard_ok(0.999, 1e-4, 1.0, 1e-3)[0] and not GD.guard_ok(1.0, 1e-4, 1.0, 1e-3)[0])
 check("guard_ok(None, ...) false (theta undefined)", not GD.guard_ok(None, 1e-9, 1.0, 1e-3)[0])
+GD.GUARD["theta_clause"] = False
+check("amended guard (|G| <= c|G0| alone) is the default", GD.guard_ok(1.0, 1e-4, 1.0, 1e-3)[0]
+      and GD.guard_ok(None, 1e-4, 1.0, 1e-3)[0] and not GD.guard_ok(0.5, 2e-3, 1.0, 1e-3)[0])
 
 # (3b) after a refusal the ruled clauses decide: refused at 1e-6 is impossible (1e-6 < c), so test the floor paths.
 #   stall at pass 2 (g >= 0.9 prev) registers floor = min = 5e-4 (<= 1e-3) -> 10 x floor accept would apply
@@ -132,6 +136,25 @@ for t in range(N):
     n_e1 += b[-1][1] == "E1"
 check("satisfied guard: identical to E1Rule on %d random sequences" % N, n_same == N, "%d/%d (E1 accepts: %d)" % (
     n_same, N, n_e1))
+
+# (4b) amended (G alone) == combined form on real E1 behaviour (no forced test), incl. sequences that violate |G|<=c|G0|
+random.seed(2510)
+n_eq = 0
+for t in range(N):
+    g0 = 10 ** random.uniform(-2, 3)
+    npass = random.randint(1, 10)
+    d = 10 ** random.uniform(-3, 0)
+    seq = []
+    for k in range(npass):
+        d *= 10 ** random.uniform(-3, 0.5)
+        seq.append((d, g0 * 10 ** random.uniform(-9, 0)))
+    e = 10 ** random.uniform(-9, 1)
+    GD.GUARD["theta_clause"] = True
+    a, ra = drive(GUARDED, g0, seq, e)
+    GD.GUARD["theta_clause"] = False
+    b, rb = drive(GUARDED, g0, seq, e)
+    n_eq += a == b and ra.refusals == rb.refusals
+check("amended guard identical to the combined form on %d random sequences" % N, n_eq == N, "%d/%d" % (n_eq, N))
 
 # (5) ruling 1
 try:

@@ -16,6 +16,13 @@ Written 2026-10-09 ~13:40 EDT by the E25 background agent, from Sanaa's two ruli
    - Note: E1's own test already sets ŝ = ∞ for ρ ≥ 0.9, so θ < 1 never binds when E1's test passes; it is kept
      explicitly as ruled. The binding part is ‖G_k‖ ≤ c‖G0‖.
 
+## Amendment (Sanaa ruling 2026-10-09, afternoon)
+- The guard is **‖G_k‖ ≤ c‖G0‖ ALONE**; the θ_k < 1 half is dropped (inert: E1's test already needs ρ < 0.9).
+- `code/e25_guard.py` on the laptop now defaults to the amended form (`GUARD["theta_clause"] = False`; True reproduces
+  the combined form). `test_e25_guard.py` checks the two forms give identical decisions on 2000 random real-E1 sequences.
+- The E25 chains already on ORCD (smoke 25422245, e25_H/W/T submitted 13:39) run the combined-form copy; it is NOT
+  redeployed under them (behaviour identical, sha continuity kept). E26 carries the amended form in its own copy.
+
 ## Implementation
 - `code/e25_guard.py` (pure python): `E1GuardRule` = subclass of `e15_gpu.E1Rule`; E1's test unchanged; when it would
   accept and the guard fails, the clause falls through to the ruled clauses in E1Rule's order. Config option: the guard
