@@ -266,6 +266,26 @@ for M in HOT_MS:
 if not anyref:
     P("- none")
 P("")
+P("## 3b. Replicas of the strong heater at 1000 h_RK3 (same configuration, fresh process each; GPU run-to-run "
+  "non-determinism)\n")
+P("| run | status | steps done / 8 | stop clauses | guard refusals | step-2 G0 | step-2 G/G0 per pass | failed at | error at last "
+  "checkpoint (j) | f calls | wall s |")
+P("|---|---|---|---|---|---|---|---|---|---|---|")
+for lab_, eid_, res_ in [("E15 arm c (no guard)", "NEW|H1_128|x1000|c", R15), ("E25 ladder cell", "NEW|H1_128|x1000|g", R25)] + \
+        [("E25 replica %s" % k, "REP|H1_128|x1000|g|%s" % k, R25) for k in ("r2", "r3", "r4")]:
+    r = row(res_, eid_)
+    if not r or "steps" not in r:
+        P("| %s | %s |" % (lab_, g((r or {}).get("status", "not run"))) + " - |" * 9)
+        continue
+    ss = r["steps"]
+    s2 = ss[0] if ss else {}
+    je, ee = err_end(ss)
+    cp = costs(r)
+    P("| %s | %s | %d | %s | %d | %s | %s | %s | %s (%s) | %s | %s |" % (
+        lab_, r["status"], len(ss), stops(ss), sum(s.get("guard_refusals") or 0 for s in ss), g(s2.get("G0"), "%.12g"),
+        ", ".join("%.3g" % (x / s2["G0"]) for x in (s2.get("G_norms_true") or [])[1:]) if s2.get("G0") else "-",
+        g(r.get("failed_at_interval")), g(ee), je, g(cp["nf_total"], "%.0f"), g(cp["wall_total"], "%.0f")))
+P("")
 P("## 4. Items to reconcile (generated)\n")
 P("\n".join("- " + p for p in problems) if problems else "- none")
 os.makedirs(os.path.dirname(OUT), exist_ok=True)

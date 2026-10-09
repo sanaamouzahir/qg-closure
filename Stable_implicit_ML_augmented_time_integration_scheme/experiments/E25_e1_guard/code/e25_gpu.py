@@ -70,6 +70,11 @@ GROUPS = {   # one Slurm chain per group
     "W": ["Q1a_128", "B2_128", "B2_64"],
     "T": ["HOT_64"],
 }
+# Replicas (added 2026-10-09 ~15:40 after the first results): the strong heater at 1000 h_RK3 failed at step 2 on the ruled
+# floor clause (floor 1.029e-3 > 1e-3 |G0|, zero guard refusals) while E15 arm c converged; G0 differed from E15's by
+# 1.6e-8 relative (GPU run-to-run non-determinism).  Replicas measure how often this cell fails.  Not part of GROUPS'
+# end-job rule (group R is submitted on its own, it rebuilds the tables when it finishes).
+REPLICAS = ["REP|H1_128|x1000|g|r2", "REP|H1_128|x1000|g|r3", "REP|H1_128|x1000|g|r4"]
 
 F.ARM_DESC["g"] = ("E25: E15 configuration on the heaters with reuse item 2 OFF (items 1+3+5 = E15 arm c) + the E1 "
                    "guard (theta < 1 and |G| <= c |G0|, c = 1e-3)")
@@ -159,11 +164,13 @@ def case_entries(case):
 def group_entries(grp):
     if grp == "S":
         return list(SMOKE_IDS)
+    if grp == "R":
+        return list(REPLICAS)
     return [e for c in GROUPS[grp] for e in case_entries(c)]
 
 
 def all_entries():
-    return SMOKE_IDS + [e for g in GROUPS for e in group_entries(g)]
+    return SMOKE_IDS + REPLICAS + [e for g in GROUPS for e in group_entries(g)]
 
 
 def smoke_ok():
@@ -347,7 +354,7 @@ def run_entry(eid):
     if kind != "SMOKE" and not smoke_ok():
         print("== %s refused: no SMOKE_PASS" % eid, flush=True)
         return
-    if kind in ("NEW", "LOCK") and case != "HOT_64" and (load_row("REFCHK|%s" % case) or {}).get("status") != "matched":
+    if kind in ("NEW", "LOCK", "REP") and case != "HOT_64" and (load_row("REFCHK|%s" % case) or {}).get("status") != "matched":
         write(eid, {"status": "not_run:reference_unavailable"})
         return
     if kind == "NEW" and case == "HOT_64" and (load_row("REF|HOT_64") or {}).get("status") != "ok":
@@ -389,6 +396,10 @@ def run_entry(eid):
         row = F.guarded(run_ref_hot, cx)
     elif kind == "NEW" and case == "HOT_64":
         row = F.guarded(run_hot, cx, int(eid.split("|")[2][1:]), eid.split("|")[3], eid)
+    elif kind == "REP":                           # replica of a ladder cell: E15 march15 with its own record id
+        M, arm = int(eid.split("|")[2][1:]), eid.split("|")[3]
+        p = ensure_plan(case)
+        row = F.guarded(F.march15, cx, case, M, eid, p["K"] // M, set(p["err_intervals"][str(M)]), False, arm)
     elif kind == "NEW":
         row = F.guarded(F.run_new, cx, case, int(eid.split("|")[2][1:]), eid.split("|")[3])
     elif kind == "LOCK":
