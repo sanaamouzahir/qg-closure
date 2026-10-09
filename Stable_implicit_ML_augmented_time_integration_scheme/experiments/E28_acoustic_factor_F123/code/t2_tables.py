@@ -1,0 +1,250 @@
+"""E28 T2/T3 table builder (works on partial results; re-run any time).
+Usage: python t2_tables.py [--ws optionB]
+Reads results/T2/comp/*.json, results/T2/ref/*.npz, results/T2/march_<ws>/*.json (+ ck/*.npz for errors not yet filled).
+Writes results/T2/T2_tables.md + T2_summary.json and results/T3/T3_stops.md + T3_stops.json.
+
+Conventions (stated in every table header):
+  acoustic CFL = max(c + |u|) dt / dx at U0; M = dt / h_RK3; cell = 1 RK3 start + 30 steps, end time T = 31 dt.
+  error = rel_err (E13/E18): sqrt(mean over rho, m, E of |u - uref|^2 / |uref - mean uref|^2), all N = 128 cells,
+  vs the RK3 reference (hb <= min(h_RK3/4, dt at CFL 1/32), Richardson e_ref); 'ref-lim' when e_ref > 0.1 err.
+  our arm stable = 30 steps accepted (guarded E1) AND no capped inner solve AND err <= 0.1 (E18 criterion).
+  'largest guarded step' = largest CFL whose 30 steps were all accepted by the guarded rule (capped passes allowed).
+  RK3 / split stable = finite to T and err <= 0.1.
+  raw f = linear-weight f evaluations incl. the RK3 start (split: flow-only f = f - f_heat evaluations, listed with
+  the heat-CG matvecs separately); wall = perf_counter seconds of the run (laptop, single thread, shared machine).
+"""
+import argparse
+import glob
+import json
+import math
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import t2_common as TC  # noqa: E402
+import t2_comparators as C  # noqa: E402
+
+TARGETS = (1e-2, 1e-3, 1e-4, 1e-5)
+STATE_ORDER = ("wave_rest_h0", "wave_rest_h30", "wave_rest_h1000", "spot_rest_h30", "wave_m03_h0", "wave_m03_h30",
+               "wave_m07_h0", "wave_m07_h30", "spot_m03_h30")
+ARM_ORDER = tuple(TC.MAIN_ARMS) + tuple(TC.EXTRA_ARMS)
+
+
+def fe(x, f="%.2e"):
+    return "-" if x is None or (isinstance(x, float) and not math.isfinite(x)) else f % x
+
+
+def load_refs(name):
+    fn = os.path.join(TC.REFD, "ref_%s.npz" % name)
+    if not os.path.exists(fn):
+        return None, None
+    d = np.load(fn, allow_pickle=True)
+    meta = d["meta"].item()
+    return {m: d["u_%d" % m] for m in meta["mults"]}, meta
+
+
+def fill_errors(cell, refs, ckdir):
+    if cell.get("err_end") is not None or refs is None or not cell.get("completed"):
+        return
+    fn = os.path.join(ckdir, "%s__%s__cfl%g.npz" % (cell["state"], cell["arm"], cell["cfl"]))
+    if not os.path.exists(fn):
+        return
+    d = np.load(fn)
+    for k in TC.CHECK_STEPS:
+        if "u_step%d" % k in d:
+            cell["errs"][str(k)] = C.rel_err(d["u_step%d" % k], refs[TC.mult_of(cell["cfl"], k)])
+    cell["err_end"] = cell["errs"].get(str(TC.N_STEPS))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ws", default=None)
+    a = ap.parse_args()
+    if a.ws is None:
+        import e28_weights as EW
+        a.ws = EW.WeightSet.from_env().name
+    mdir = os.path.join(TC.RES, "march_%s" % a.ws)
+    ckdir = os.path.join(mdir, "ck")
+    out, summ, stops = [], {"ws": a.ws, "states": {}}, []
+    out.append("# E28 T2 tables (weight set %s)\n" % a.ws)
+    out.append("Conventions" + __doc__.split("Conventions")[1])
+    largest = []
+    cost_rows = []
+    for name in STATE_ORDER:
+        compf = os.path.join(TC.COMPD, "%s.json" % name)
+        comp = json.load(open(compf)) if os.path.exists(compf) else None
+        refs, rmeta = load_refs(name)
+        arms = {}
+        for arm in ARM_ORDER:
+            fn = os.path.join(mdir, "%s__%s.json" % (name, arm))
+            if os.path.exists(fn):
+                arms[arm] = json.load(open(fn))
+        if comp is None and not arms:
+            continue
+        hdr = comp or next(iter(arms.values()))
+        tu = (TC.CFL_UNIT * hdr["dx"] / hdr["smax"])
+        out.append("\n## %s\n" % name)
+        out.append("%s.  N = 128, dx = 1/128, kap0 = %.4g, heat ratio %g, Mach %g, max(c+|u|) = %.4f, h_RK3 = %.4e "
+                   "(h_ac %.4e, h_heat %s).  Reference: %s.\n" % (
+                       hdr.get("desc", ""), hdr["kap0"], hdr["heat_ratio"], hdr["mach"], hdr["smax"], hdr["h_rk3"],
+                       hdr["h_ac"], fe(hdr["h_heat"], "%.4e") if hdr["h_heat"] != float("inf") else "inf",
+                       ("hb = %.4e = %.4f h_RK3, %d base steps, e_ref at T(CFL 32) %.2e" % (
+                           rmeta["h_base"], rmeta["h_base_over_hrk3"], rmeta["n_base_steps"],
+                           rmeta["e_ref"][str(max(rmeta["mults"]))])) if rmeta else "pending"))
+        st_sum = {"arms": {}, "comp": {}}
+        # ---------------- our arms: ladder table
+        out.append("\n### Our scheme, per arm and CFL (30 steps; T = 31 dt)\n")
+        out.append("| arm | CFL | M = dt/h_RK3 | dt | T | status | err(T) | ref-lim | raw f total | f/step | wall s | "
+                   "passes/step | inner/pass (max) | capped steps | guard refusals | clauses | prec |")
+        out.append("|" + "---|" * 17)
+        for arm, res in arms.items():
+            lg, ls = None, None
+            st_sum["arms"][arm] = {}
+            for key in sorted(res["cells"], key=float):
+                c = res["cells"][key]
+                fill_errors(c, refs, ckdir)
+                e = c.get("err_end")
+                er = rmeta["e_ref"].get(str(TC.mult_of(c["cfl"], TC.N_STEPS))) if rmeta else None
+                reflim = (e is not None and er is not None and er > 0.1 * e)
+                stable = bool(c["completed"] and c["capped_steps"] == 0 and e is not None and e <= 0.1)
+                if c["completed"]:
+                    lg = c["cfl"]
+                if stable:
+                    ls = c["cfl"]
+                c["stable"] = stable
+                st_sum["arms"][arm][key] = {k: c.get(k) for k in ("cfl", "M", "dt", "T_end", "status", "completed", "err_end",
+                                                                  "f_total", "wall_total_s", "f_per_step", "passes_mean",
+                                                                  "inner_per_pass_mean", "inner_per_pass_max",
+                                                                  "capped_steps", "guard_refusals", "fail", "prec_label")}
+                st_sum["arms"][arm][key]["stable"] = stable
+                st_sum["arms"][arm][key]["ref_limited"] = reflim
+                out.append("| %s | %g | %.2f | %.3e | %.3f | %s | %s | %s | %d | %.1f | %.1f | %s | %s (%s) | %d | %d | %s | %s |" % (
+                    arm, c["cfl"], c["M"], c["dt"], c["T_end"], ("STABLE" if stable else c["status"]), fe(e),
+                    "yes" if reflim else "", c["f_total"], c["f_per_step"], c["wall_total_s"], fe(c["passes_mean"], "%.2f"),
+                    fe(c["inner_per_pass_mean"], "%.1f"), c["inner_per_pass_max"], c["capped_steps"], c["guard_refusals"],
+                    ",".join("%s:%d" % kv for kv in c["clauses"].items()), c.get("prec_label")))
+                if not c["completed"] or c["capped_steps"] > 0:
+                    stops.append({"state": name, "arm": arm, "cfl": c["cfl"], "M": c["M"], "status": c["status"],
+                                  "fail": c["fail"], "capped_steps": c["capped_steps"],
+                                  "steps": [{k: s.get(k) for k in ("k", "status", "stop", "passes", "inner", "Ghist", "ehist",
+                                                                   "dhist", "e0", "floor", "guard_refusals", "capped")}
+                                            for s in c["steps"] if s.get("capped") or s.get("fail") is not None]})
+            largest.append((name, arm, lg, ls, res["cells"]))
+        # ---------------- comparators
+        if comp:
+            out.append("\n### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)\n")
+            out.append("| CFL | T | RK3 own h_RK3: err / raw f / wall s | RK3 at the ladder dt: status, err / f / wall | "
+                       "corrected split at the ladder dt: status, err / flow f / heat-CG matvecs / wall | "
+                       "split own max (CFL 0.9): err / flow f / heat-CG matvecs / wall | e_ref |")
+            out.append("|---|---|---|---|---|---|---|")
+            for cfl in TC.LADDER:
+                m = TC.mult_of(cfl, TC.N_STEPS)
+                T = m * tu
+                ro = comp.get("rk3_own", {}).get("errs", {}).get(str(m))
+                rl = comp.get("rk3_lad", {}).get("%g" % cfl)
+                sl = comp.get("spl_lad", {}).get("%g" % cfl)
+                so = comp.get("spl_own", {}).get("errs", {}).get(str(m))
+
+                def lad(r):
+                    if r is None:
+                        return "pending"
+                    if "errs" not in r:
+                        return r["status"]
+                    ee = r["errs"].get(str(m))
+                    if ee is None:
+                        return r["status"]
+                    cc = ee["counts_cum"]
+                    if cc.get("f_flow"):
+                        return "%s, %s / %d / %d / %.2f" % (r["status"], fe(ee["err"]), cc["f_flow"], cc["Lk"], ee["wall_cum"])
+                    return "%s, %s / %d / %.2f" % (r["status"], fe(ee["err"]), cc["f"], ee["wall_cum"])
+                out.append("| %g | %.3f | %s | %s | %s | %s | %s |" % (
+                    cfl, T, ("%s / %d / %.2f" % (fe(ro["err"]), ro["counts_cum"]["f"], ro["wall_cum"])) if ro else "pending",
+                    lad(rl), lad(sl),
+                    ("%s / %d / %d / %.2f" % (fe(so["err"]), so["counts_cum"]["f_flow"], so["counts_cum"]["Lk"], so["wall_cum"])) if so else "pending",
+                    fe(rmeta["e_ref"].get(str(m))) if rmeta else "-"))
+                st_sum["comp"]["%g" % cfl] = {"T": T, "rk3_own": ro, "split_own": so,
+                                              "rk3_lad": None if rl is None else {k: rl.get(k) for k in ("status", "errs")},
+                                              "spl_lad": None if sl is None else {k: sl.get(k) for k in ("status", "errs")}}
+        # ---------------- cost at target error (per unit simulated time)
+        cands = {}
+        for arm, res in arms.items():
+            for key, c in res["cells"].items():
+                if c.get("stable"):
+                    cands.setdefault(arm, []).append((c["err_end"], c["f_total"] / c["T_end"], c["wall_total_s"] / c["T_end"],
+                                                      "CFL %g" % c["cfl"], c["T_end"]))
+        if comp:
+            for m_s, ee in comp.get("rk3_own", {}).get("errs", {}).items():
+                if ee["err"] is not None and ee["err"] <= 0.1:
+                    T = int(m_s) * tu
+                    cands.setdefault("RK3", []).append((ee["err"], ee["counts_cum"]["f"] / T, ee["wall_cum"] / T, "own h", T))
+            for m_s, ee in comp.get("spl_own", {}).get("errs", {}).items():
+                if ee["err"] is not None and ee["err"] <= 0.1:
+                    T = int(m_s) * tu
+                    cands.setdefault("split", []).append((ee["err"], ee["counts_cum"]["f_flow"] / T, ee["wall_cum"] / T,
+                                                          "own max", T))
+            for part, nm in (("rk3_lad", "RK3"), ("spl_lad", "split")):
+                for key, r in comp.get(part, {}).items():
+                    if "errs" not in r or not r["status"].startswith("ok"):
+                        continue
+                    m = TC.mult_of(float(key), TC.N_STEPS)
+                    ee = r["errs"].get(str(m))
+                    if ee and ee["err"] is not None and ee["err"] <= 0.1:
+                        T = m * tu
+                        fc = ee["counts_cum"]["f"] or ee["counts_cum"].get("f_flow", 0)
+                        cands.setdefault(nm, []).append((ee["err"], fc / T, ee["wall_cum"] / T, "CFL %s" % key, T))
+        out.append("\n### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and "
+                   "wall s / T; error at that cell's own end time T, listed; horizons differ between cells)\n")
+        schemes = [s for s in ARM_ORDER if s in cands] + [s for s in ("RK3", "split") if s in cands]
+        out.append("| target | " + " | ".join(schemes) + " |")
+        out.append("|---|" + "---|" * len(schemes))
+        st_sum["cost_at_target"] = {}
+        for tg in TARGETS:
+            cells = []
+            st_sum["cost_at_target"][str(tg)] = {}
+            for s in schemes:
+                ok = [x for x in cands[s] if x[0] is not None and x[0] <= tg]
+                if not ok:
+                    cells.append("none")
+                    st_sum["cost_at_target"][str(tg)][s] = None
+                    continue
+                b = min(ok, key=lambda x: x[1])
+                cells.append("%.0f f, %.1f s (%s, T %.2f, err %.1e)" % (b[1], b[2], b[3], b[4], b[0]))
+                st_sum["cost_at_target"][str(tg)][s] = {"f_per_T": b[1], "wall_per_T": b[2], "cell": b[3], "T": b[4],
+                                                        "err": b[0]}
+            out.append("| %.0e | " % tg + " | ".join(cells) + " |")
+        summ["states"][name] = st_sum
+    # ---------------- largest guarded step
+    out.append("\n## Largest guarded step per (state, arm)\n")
+    out.append("| state | arm | largest guarded CFL (30 steps accepted) | largest stable CFL (+ no cap, err <= 0.1) | "
+               "first failing CFL: mechanism at step |")
+    out.append("|---|---|---|---|---|")
+    for name, arm, lg, ls, cells in largest:
+        ff = [c for k, c in sorted(cells.items(), key=lambda kv: float(kv[0])) if not c["completed"]]
+        fs = ("%g: %s at step %s" % (ff[0]["cfl"], ff[0]["fail"]["mechanism"], ff[0]["fail"].get("step"))) if ff else "none"
+        out.append("| %s | %s | %s | %s | %s |" % (name, arm, fe(lg, "%g"), fe(ls, "%g"), fs))
+        summ["states"].setdefault(name, {}).setdefault("largest", {})[arm] = {"guarded": lg, "stable": ls, "first_fail": fs}
+    open(os.path.join(TC.RES, "T2_tables.md"), "w", encoding="utf-8").write("\n".join(out) + "\n")
+    json.dump(summ, open(os.path.join(TC.RES, "T2_summary.json"), "w"), indent=1, default=str)
+    json.dump(stops, open(os.path.join(TC.RES3, "T3_stops.json"), "w"), indent=1, default=str)
+    # ---------------- T3 stop list
+    o3 = ["# E28 T3: every early stop / failed step / capped step (weight set %s)\n" % a.ws,
+          "Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall floor > 1e-3 G0 -> the ruled rule "
+          "fails the step) / pass cap (10 passes without acceptance); contributing: inner-cap passes (GCRO hit 100) and guard "
+          "refusals (E1 would have accepted but |G| > 1e-3 G0).  Capped-but-completed cells are listed too.\n",
+          "| state | arm | CFL | M | status | mechanism | step | passes | inner its per pass | G/G0 per pass | e_est per pass "
+          "| floor/G0 | guard refusals |", "|" + "---|" * 13]
+    for s in stops:
+        for r in s["steps"][:3]:
+            o3.append("| %s | %s | %g | %.1f | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                s["state"], s["arm"], s["cfl"], s["M"], s["status"], (s["fail"] or {}).get("mechanism", "capped only"),
+                r["k"], r["passes"], r["inner"], " ".join(fe(g, "%.1e") for g in (r["Ghist"] or [])),
+                " ".join(fe(g, "%.1e") for g in (r["ehist"] or [])), fe(r["floor"], "%.1e"), r["guard_refusals"]))
+    open(os.path.join(TC.RES3, "T3_stops.md"), "w", encoding="utf-8").write("\n".join(o3) + "\n")
+    print("tables written:", os.path.join(TC.RES, "T2_tables.md"), os.path.join(TC.RES3, "T3_stops.md"))
+
+
+if __name__ == "__main__":
+    main()

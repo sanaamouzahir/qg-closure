@@ -1,0 +1,300 @@
+{
+ "doc": "E28 T4 task 1: w_S = wall of ONE scalar-operator product (the S matvec of a complex-shifted solve) / wall of ONE f.\n\nWhat it measures (numpy, float64 / complex128, laptop CPU, BLAS/OMP threads fixed by the caller's env, default 1):\n  1D (N = 128, 256; E13 PART_E gas gamma = 5/3, R = 0.6; state = the heated sound wave at rest 'wave', heat ratio 30,\n      and the heated moving spot 'spot' (Mach 0.3)):\n      f        = euler1dh.f_full (production mirror: WENO5-Z on characteristic-primitive variables + HLLC/Einfeldt +\n                 the heat term)  [the denominator];  also f_lin = the same f with LINEAR weights (euler1dh.linear5_left,\n                 the T1 chord's f), reported separately.\n      S_F1     = the F1 shifted-solve scalar operator (E18 mu_shift1d momentum elimination):\n                 S m = m - g^2 D6(alpha D6 m + beta D6(eta m)),  g = dt / r (complex), r = ws.mu_roots[0]\n                 (3 D6 applications on a complex vector).\n      also: rhs+back = the elimination's right-hand side and back-substitution per shifted solve; S_real = the same\n      operator with a real g (the real-shifted surrogate); FFT apply = the constant-coefficient periodic inverse.\n  3D (16^3, 5 fields; the E13 base3d 16^3 toy f written in numpy: global Lax-Friedrichs flux splitting + componentwise\n      WENO5-Z (eps 1e-30) + conservative difference, periodic, + an energy-row heat term kappa = kcoef T^3 with the\n      1D mirror's stencil (CENTRAL4 face T, 4th-order face gradient) along each axis.  DECLARED: numpy toy f, not\n      JAX-Fluids; the toy f is LIGHTER than JAX-Fluids' characteristic-primitive WENO5-Z + HLLC, so this w_S is an\n      upper (conservative) estimate of the production ratio.)\n      S3_F1    = the 3D F1 scalar operator in the pressure-like unknown q = alpha drho + beta dE (3D elimination):\n                 S q = q - g^2 sum_a [alpha D_a D_a q + beta D_a(eta D_a q)]   (9 D6 per matvec, complex).\nEvery timing = median over many repeats (after warm-up) of time.perf_counter around one call.\nUsage: python t4_ws.py [--reps 400] -> results/T4/t4_ws.json (+ printed table).",
+ "weights": "optionB",
+ "mu_roots": [
+  [
+   2.4166666666666665,
+   1.4695993407123669
+  ],
+  [
+   2.4166666666666665,
+   -1.4695993407123669
+  ]
+ ],
+ "hardware": {
+  "cpu": "Intel(R) Core(TM) Ultra 7 255U (12 cores / 14 logical), 16 GB, Windows 11",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "python": "3.12.10",
+  "numpy": "2.5.1",
+  "threads_env": {
+   "OMP_NUM_THREADS": "1",
+   "OPENBLAS_NUM_THREADS": "1",
+   "MKL_NUM_THREADS": "1"
+  }
+ },
+ "rows": [
+  {
+   "dim": "1D",
+   "N": 128,
+   "state": "wave",
+   "cfl_c_plus_u": 8.0,
+   "w_mean": 0.9965687952179398,
+   "t_f": {
+    "median": 0.0017837999621406198,
+    "p10": 0.0017033300478942691,
+    "p90": 0.0020192799624055625,
+    "reps": 40
+   },
+   "t_f_lin": {
+    "median": 0.001465249981265515,
+    "p10": 0.001371420081704855,
+    "p90": 0.0018900899565778672,
+    "reps": 40
+   },
+   "t_S": {
+    "median": 0.0007297999691218138,
+    "p10": 0.0006787700345739722,
+    "p90": 0.000926889944821596,
+    "reps": 200
+   },
+   "t_S_real": {
+    "median": 0.0007250499911606312,
+    "p10": 0.0006608899100683629,
+    "p90": 0.0009280900587327777,
+    "reps": 200
+   },
+   "t_rhs_back": {
+    "median": 0.0007827000226825476,
+    "p10": 0.0007314599817618728,
+    "p90": 0.0008734000148251653,
+    "reps": 200
+   },
+   "t_fft": {
+    "median": 6.340001709759235e-05,
+    "p10": 6.19900063611567e-05,
+    "p90": 6.819994887337088e-05,
+    "reps": 200
+   },
+   "w_S": 0.4091265750706875,
+   "w_S_vs_flin": 0.49807198665957064,
+   "w_S_real": 0.40646373278904374,
+   "w_rhs_back": 0.43878239673426234,
+   "w_fft": 0.03554211147168666
+  },
+  {
+   "dim": "1D",
+   "N": 128,
+   "state": "spot",
+   "cfl_c_plus_u": 8.0,
+   "w_mean": 0.9962714636777705,
+   "t_f": {
+    "median": 0.0021910499781370163,
+    "p10": 0.001819020020775497,
+    "p90": 0.0042040899861603975,
+    "reps": 40
+   },
+   "t_f_lin": {
+    "median": 0.0016209500026889145,
+    "p10": 0.0014814699883572758,
+    "p90": 0.002835959987714891,
+    "reps": 40
+   },
+   "t_S": {
+    "median": 0.0005214500124566257,
+    "p10": 0.0004545699688605964,
+    "p90": 0.0006094400887377559,
+    "reps": 200
+   },
+   "t_S_real": {
+    "median": 0.0007028499967418611,
+    "p10": 0.0006468000239692629,
+    "p90": 0.0009882899466902018,
+    "reps": 200
+   },
+   "t_rhs_back": {
+    "median": 0.0007658000104129314,
+    "p10": 0.0006969400681555271,
+    "p90": 0.0009213800192810595,
+    "reps": 200
+   },
+   "t_fft": {
+    "median": 5.8200093917548656e-05,
+    "p10": 5.570006323978305e-05,
+    "p90": 6.063999608159065e-05,
+    "reps": 200
+   },
+   "w_S": 0.23799092565656532,
+   "w_S_vs_flin": 0.32169407544441087,
+   "w_S_real": 0.32078227505311097,
+   "w_rhs_back": 0.3495127989111723,
+   "w_fft": 0.02656265009848586
+  },
+  {
+   "dim": "1D",
+   "N": 256,
+   "state": "wave",
+   "cfl_c_plus_u": 8.0,
+   "w_mean": 0.9965687952179397,
+   "t_f": {
+    "median": 0.0022645500139333308,
+    "p10": 0.002082320023328066,
+    "p90": 0.007629660016391429,
+    "reps": 40
+   },
+   "t_f_lin": {
+    "median": 0.0016114999307319522,
+    "p10": 0.0014677600120194256,
+    "p90": 0.00479064005194232,
+    "reps": 40
+   },
+   "t_S": {
+    "median": 0.0007141000241972506,
+    "p10": 0.0006518500624224544,
+    "p90": 0.0008824699558317659,
+    "reps": 200
+   },
+   "t_S_real": {
+    "median": 0.00068245007423684,
+    "p10": 0.0006197900627739727,
+    "p90": 0.0011338399606756861,
+    "reps": 200
+   },
+   "t_rhs_back": {
+    "median": 0.0006111999973654747,
+    "p10": 0.0004842899739742279,
+    "p90": 0.0008374800789169967,
+    "reps": 200
+   },
+   "t_fft": {
+    "median": 5.485001020133495e-05,
+    "p10": 4.617000231519341e-05,
+    "p90": 5.7420087978243826e-05,
+    "reps": 200
+   },
+   "w_S": 0.31533859698550865,
+   "w_S_vs_flin": 0.44312755500579043,
+   "w_S_real": 0.30136233248895317,
+   "w_rhs_back": 0.26989909412681606,
+   "w_fft": 0.02422115204515406
+  },
+  {
+   "dim": "1D",
+   "N": 256,
+   "state": "spot",
+   "cfl_c_plus_u": 8.0,
+   "w_mean": 0.9962702794686785,
+   "t_f": {
+    "median": 0.002235799969639629,
+    "p10": 0.002081580029334873,
+    "p90": 0.0037396000814624132,
+    "reps": 40
+   },
+   "t_f_lin": {
+    "median": 0.0015767499571666121,
+    "p10": 0.0014415899291634559,
+    "p90": 0.0022873999667353947,
+    "reps": 40
+   },
+   "t_S": {
+    "median": 0.0007001000340096653,
+    "p10": 0.0005185099900700152,
+    "p90": 0.0009685700410045683,
+    "reps": 200
+   },
+   "t_S_real": {
+    "median": 0.0006992500857450068,
+    "p10": 0.0006299400236457586,
+    "p90": 0.0008834499749355017,
+    "reps": 200
+   },
+   "t_rhs_back": {
+    "median": 0.0007688000332564116,
+    "p10": 0.0007283899583853781,
+    "p90": 0.0008846800890751183,
+    "reps": 200
+   },
+   "t_fft": {
+    "median": 6.669992581009865e-05,
+    "p10": 6.538992747664451e-05,
+    "p90": 7.789001101627946e-05,
+    "reps": 200
+   },
+   "w_S": 0.3131317843798472,
+   "w_S_vs_flin": 0.44401462059826585,
+   "w_S_real": 0.31275163039639603,
+   "w_rhs_back": 0.343859040923204,
+   "w_fft": 0.02983268929055826
+  },
+  {
+   "dim": "3D",
+   "N": 16,
+   "state": "toy wave, Mach 0.00",
+   "w_blend": 0.5,
+   "t_f": {
+    "median": 0.05610660003731027,
+    "p10": 0.045467839983757585,
+    "p90": 0.09260003998642788,
+    "reps": 50
+   },
+   "t_S": {
+    "median": 0.004273850005120039,
+    "p10": 0.0037094500614330175,
+    "p90": 0.009081739990506321,
+    "reps": 40
+   },
+   "t_S_real": {
+    "median": 0.0032341500045731664,
+    "p10": 0.002892239927314222,
+    "p90": 0.004287850006949157,
+    "reps": 40
+   },
+   "t_rhs_back": {
+    "median": 0.017103349964600056,
+    "p10": 0.007886090001557022,
+    "p90": 0.03045708003919572,
+    "reps": 40
+   },
+   "t_fft": {
+    "median": 0.0008855999913066626,
+    "p10": 0.0008060200838372111,
+    "p90": 0.0012111899792216737,
+    "reps": 40
+   },
+   "w_S": 0.07617374787062442,
+   "w_S_real": 0.05764295113983902,
+   "w_rhs_back": 0.3048366850464387,
+   "w_fft": 0.015784239121917
+  },
+  {
+   "dim": "3D",
+   "N": 16,
+   "state": "toy wave, Mach 0.35",
+   "w_blend": 0.5,
+   "t_f": {
+    "median": 0.04968945006839931,
+    "p10": 0.043326690001413225,
+    "p90": 0.06299196005566046,
+    "reps": 50
+   },
+   "t_S": {
+    "median": 0.004328950017224997,
+    "p10": 0.0039057899615727366,
+    "p90": 0.006436839944217355,
+    "reps": 40
+   },
+   "t_S_real": {
+    "median": 0.0034568500122986734,
+    "p10": 0.0030518300831317902,
+    "p90": 0.006168970046564937,
+    "reps": 40
+   },
+   "t_rhs_back": {
+    "median": 0.009110350045375526,
+    "p10": 0.007869670004583895,
+    "p90": 0.015400780003983528,
+    "reps": 40
+   },
+   "t_fft": {
+    "median": 0.0008896499639376998,
+    "p10": 0.0008470100467093289,
+    "p90": 0.0011891699628904463,
+    "reps": 40
+   },
+   "w_S": 0.0871201031862104,
+   "w_S_real": 0.06956909379234819,
+   "w_rhs_back": 0.18334576117938117,
+   "w_fft": 0.017904202254463767
+  }
+ ],
+ "verify_3d_elimination_rel_residual_N6": 8.950265504066867e-16
+}

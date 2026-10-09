@@ -1,0 +1,127 @@
+{
+ "doc": "E28 T4 task 1 (secondary, JAX on the laptop CPU): w_S with JIT-fused kernels, the setting closest to production.\n\nDenominators (one f, jitted, 16^3 and where possible 32^3, float64):\n  f_jxf : the REAL JAX-Fluids residual (laptop U1 upstream clone 0.2.1) with the lane's numerical setup\n          (E3 setup/K0/numerical_setup.json: HLLC + Einfeldt, WENO5-Z on characteristic-primitive variables, CENTRAL4\n          dissipative fluxes, positivity limiters on), term set C (convective + viscous + heat), built through the lane's\n          wrappers (cost_step_count_run_stats e2_wrapper.build_residual; read-only import, as E13 PART_D d3b_jxf).\n          Gas gamma 5/3, R 0.6; rho 1, p 0.6, mu 1e-6, kappa 1e-6 T^3; plane sound wave amplitude 1e-4.\n  f_toy : the E13 base3d toy f in JAX (LF-split componentwise WENO5-Z + energy-row heat), same as t4_ws.py's numpy toy.\nNumerator: S3_F1 q = q - g^2 sum_a [alpha D_a D_a q + beta D_a(eta D_a q)], complex128, g = dt / r1, jitted (9 D6).\nAlso: real-g S (surrogate), the elimination rhs+back-substitution, the FFT conditioner apply.\nTiming: median over repeats of perf_counter around fn(...).block_until_ready() after warm-up (compile excluded).\nCPU threads: XLA's own intra-op pool; we set XLA_FLAGS=--xla_cpu_multi_thread_eigen=false\nintra_op_parallelism_threads=<T4_JAX_THREADS, default 1> to keep it to one or two cores (stated in the output).\nUsage: C:/Users/mouza/u1venv/Scripts/python.exe t4_ws_jax.py [--reps 200] [--sizes 16,32] -> results/T4/t4_ws_jax.json",
+ "weights": "optionB",
+ "jax": "0.11.2",
+ "xla_flags": "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1",
+ "hardware": "Intel(R) Core(TM) Ultra 7 255U (12 cores / 14 logical), 16 GB, Windows 11; Windows-11-10.0.26200-SP0",
+ "rows": [
+  {
+   "N": 16,
+   "w_blend": 0.5,
+   "cfl": 8.0,
+   "t_S": {
+    "median": 0.0004634000360965729,
+    "p10": 0.00036646999651566146,
+    "p90": 0.0006181999342516065,
+    "reps": 200
+   },
+   "t_S_real": {
+    "median": 0.0005859499797224998,
+    "p10": 0.0005000100820325315,
+    "p90": 0.0007003200822509825,
+    "reps": 200
+   },
+   "t_rhs_back": {
+    "median": 0.0016454499564133584,
+    "p10": 0.0014137900550849735,
+    "p90": 0.0021374799776822328,
+    "reps": 200
+   },
+   "t_fft": {
+    "median": 0.00037649995647370815,
+    "p10": 0.0003264599246904254,
+    "p90": 0.0005017099785618483,
+    "reps": 200
+   },
+   "t_f_toy": {
+    "median": 0.004961600003298372,
+    "p10": 0.004307029978372156,
+    "p90": 0.005771510046906769,
+    "reps": 200
+   },
+   "jxf_build_s": 27.163569499971345,
+   "t_f_jxf": {
+    "median": 0.01876995008205995,
+    "p10": 0.01757723999908194,
+    "p90": 0.020129920018371196,
+    "reps": 100
+   },
+   "jxf_positivity": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": "True",
+    "limit_velocity": "False",
+    "is_thinc_interpolation_limiter": "False",
+    "is_volume_fraction_limiter": "False",
+    "is_acdi_flux_limiter": "False"
+   },
+   "w_S_vs_toy": 0.09339729840948763,
+   "w_S_real_vs_toy": 0.11809698067820301,
+   "w_rhs_back_vs_toy": 0.3316369629392729,
+   "w_fft_vs_toy": 0.07588277092539071,
+   "w_S_vs_jxf": 0.024688400026139867,
+   "w_S_real_vs_jxf": 0.031217450081688948,
+   "w_rhs_back_vs_jxf": 0.08766405606939019,
+   "w_fft_vs_jxf": 0.020058655181697124
+  },
+  {
+   "N": 32,
+   "w_blend": 0.5,
+   "cfl": 8.0,
+   "t_S": {
+    "median": 0.0029064500122331083,
+    "p10": 0.002677659911569208,
+    "p90": 0.003416929952800274,
+    "reps": 200
+   },
+   "t_S_real": {
+    "median": 0.002344450040254742,
+    "p10": 0.0019915099372155966,
+    "p90": 0.0028247100650332867,
+    "reps": 200
+   },
+   "t_rhs_back": {
+    "median": 0.008151149959303439,
+    "p10": 0.007018470007460564,
+    "p90": 0.009332130034454166,
+    "reps": 200
+   },
+   "t_fft": {
+    "median": 0.00226979999570176,
+    "p10": 0.0017166300327517094,
+    "p90": 0.0027143399347551167,
+    "reps": 200
+   },
+   "t_f_toy": {
+    "median": 0.025559600035194308,
+    "p10": 0.023188140068668872,
+    "p90": 0.02812524006003514,
+    "reps": 200
+   },
+   "jxf_build_s": 31.146757600014098,
+   "t_f_jxf": {
+    "median": 0.07072409999091178,
+    "p10": 0.0655148800346069,
+    "p90": 0.08579351992812008,
+    "reps": 100
+   },
+   "jxf_positivity": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": "True",
+    "limit_velocity": "False",
+    "is_thinc_interpolation_limiter": "False",
+    "is_volume_fraction_limiter": "False",
+    "is_acdi_flux_limiter": "False"
+   },
+   "w_S_vs_toy": 0.11371265623214252,
+   "w_S_real_vs_toy": 0.09172483282314864,
+   "w_rhs_back_vs_toy": 0.31890757085712246,
+   "w_fft_vs_toy": 0.08880420634815715,
+   "w_S_vs_jxf": 0.041095609737085294,
+   "w_S_real_vs_jxf": 0.033149238244898266,
+   "w_rhs_back_vs_jxf": 0.1152527916276189,
+   "w_fft_vs_jxf": 0.03209372754115549
+  }
+ ]
+}

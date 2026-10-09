@@ -1,0 +1,212 @@
+{
+ "cells": {
+  "2": {
+   "state": "spot_m03_h30",
+   "arm": "F3k3F2",
+   "form": "F3",
+   "opts": {
+    "k": 3,
+    "base": "F2",
+    "ac": "dop"
+   },
+   "prec_label": "F3k3-F2",
+   "cfl": 2.0,
+   "dt": 0.012019230769230768,
+   "M": 66.66666666666644,
+   "dx": 0.0078125,
+   "T_end": 0.036057692307692304,
+   "n_steps_planned": 2,
+   "n_steps_done": 2,
+   "status": "ok",
+   "completed": true,
+   "fail": null,
+   "capped_steps": 0,
+   "clauses": {
+    "E1": 2
+   },
+   "errs": {},
+   "err_end": null,
+   "f_start": 404,
+   "f_steps": 111,
+   "f_total": 515,
+   "wall_start_s": 0.24778119998518378,
+   "wall_steps_s": 21.77979319996666,
+   "wall_total_s": 22.027574399951845,
+   "f_per_step": 55.5,
+   "wall_per_step_s": 10.88989659998333,
+   "passes_mean": 4.0,
+   "inner_per_pass_mean": 5.625,
+   "inner_per_pass_max": 7,
+   "guard_refusals": 4,
+   "counts_total": {
+    "f": 111,
+    "Lx": 2832,
+    "Sh": 24750,
+    "heat_fac": 675,
+    "H": 135,
+    "shift": 270,
+    "S": 1586,
+    "P_inv": 2126,
+    "Bmv": 270,
+    "Alin": 135,
+    "lu_c": 0,
+    "Minv": 180,
+    "A": 45,
+    "LEE": 8,
+    "cocg_breakdown": 0
+   },
+   "tim_total": {
+    "f": 0.5197213997598737,
+    "Lx": 2.5419959977734834,
+    "heat": 13.542183000245132,
+    "shift": 4.964206499163993,
+    "alin": 1.668957700370811,
+    "Minv": 38.76930329960305,
+    "A": 0.7738268002867699,
+    "build": 0.25718919991049916,
+    "solve": 0.0
+   },
+   "steps": [
+    {
+     "k": 1,
+     "status": "ok",
+     "stop": "E1",
+     "passes": 5,
+     "capped": false,
+     "inner": [
+      4,
+      6,
+      7,
+      6,
+      5
+     ],
+     "Ghist": [
+      0.03182008807923279,
+      0.013887685232213814,
+      0.004199105788110613,
+      0.0016062111194468408,
+      0.0005633812822158088
+     ],
+     "dhist": [
+      0.003971813406887861,
+      0.00018857198568980222,
+      1.0135259350805396e-05,
+      2.084636342158678e-06,
+      4.313225982699622e-07
+     ],
+     "ehist": [
+      0.00012992805634513203,
+      9.69931131391973e-05,
+      9.671289113904216e-05,
+      9.664818965804648e-05,
+      9.665236267814833e-05
+     ],
+     "e0": 0.0006390392829996761,
+     "G0": 6.71773946596644,
+     "floor": null,
+     "guard_refusals": 3,
+     "pred_its": 2,
+     "w_mean": null,
+     "f": 69,
+     "wall_s": 8.135771399945952,
+     "fail": null,
+     "prec": "F3k3-F2"
+    },
+    {
+     "k": 2,
+     "status": "ok",
+     "stop": "E1",
+     "passes": 3,
+     "capped": false,
+     "inner": [
+      4,
+      7,
+      6
+     ],
+     "Ghist": [
+      0.013630463393470104,
+      0.0074403209771487615,
+      0.0003931118697481409
+     ],
+     "dhist": [
+      0.001505577464445789,
+      3.204406662667851e-05,
+      1.024468801288547e-06
+     ],
+     "ehist": [
+      3.601329847214296e-05,
+      3.588520444087127e-05,
+      3.593024541578927e-05
+     ],
+     "e0": 3.514105848430463e-05,
+     "G0": 4.870124862555231,
+     "floor": null,
+     "guard_refusals": 1,
+     "pred_its": 2,
+     "w_mean": null,
+     "f": 42,
+     "wall_s": 13.64402180002071,
+     "fail": null,
+     "prec": "F3k3-F2"
+    }
+   ],
+   "ws": "optionB",
+   "w_mean": null
+  }
+ },
+ "doc": "E28 T2: 1D marches of the adopted step (linear-weight f, guarded E1, GCRO(10), caps 10/100) with one preconditioner\narm, over the acoustic-CFL ladder.  Resumable: cells already in the JSON are skipped; JSON rewritten after every cell.\nUsage: python t2_march.py <state> <arm> [--cfls 0.25,0.5,...] [--cell-wall 1500]\nWeight set: e28_weights.WeightSet.from_env() (E28_WEIGHTS=<json> selects another; results go to results/T2/march_<ws>/).\nCell (t2_common): u_{-1} = U0, u_0 = RK3 start over dt (substeps <= h_RK3/2; e28_precond.start_pair), 30 scheme steps,\nend time 31 dt; the solution is saved after steps 10/20/30 (npz) and errors vs the T2 reference are filled when the\nreference exists (else by the table builder).  A failed step (stop rule failure, pass cap, non-finite) ends the march.\nStep = e28_precond.Step28.run: exact-L SBDF2 predictor (tau_P 1e-3), chord on FD products of the linear-weight f at\nu_n (c = 1e-7), GCRO(10) with the kept space carried across the step's passes (reuse item 2 OFF), stop E1 + guard\n(E1 may accept only if |G_k| <= 1e-3 |G0|) + ruled fail-safe (1e-6; 10 x floor if floor <= 1e-3 G0, else FAIL), caps\n10 passes / 100 inner, tau_in 3e-2 at rest / 3e-3 flowing (production).\n",
+ "state": "spot_m03_h30",
+ "desc": "heated MOVING spot: E13 'spot' (density spot advected at u = 0.3, Mach 0.3), heat ratio 30",
+ "arm": "F3k3F2",
+ "arm_change": "F3 with k = 3 (F2 base)",
+ "arm_parent": "F2",
+ "form_opts": [
+  "F3",
+  {
+   "k": 3,
+   "base": "F2",
+   "ac": "dop"
+  }
+ ],
+ "ws": "optionB",
+ "ws_check": {
+  "name": "optionB",
+  "gamma": 0.2780538411364523,
+  "poles": null,
+  "W0": {
+   "Wnp1": 0.6041666666666666,
+   "Wn": 0.4166666666666667,
+   "Wnm1": -0.020833333333333332,
+   "Wd": -0.125
+  },
+  "mu": [
+   1.0,
+   -0.6041666666666666,
+   0.125
+  ],
+  "mu_roots": [
+   [
+    2.4166666666666665,
+    1.4695993407123669
+   ],
+   [
+    2.4166666666666665,
+    -1.4695993407123669
+   ]
+  ],
+  "pf_err": 1.9928248883299888e-15,
+  "mu_is_optionB": true
+ },
+ "N": 128,
+ "dx": 0.0078125,
+ "kap0": 0.14752749020172165,
+ "heat_ratio": 30.0,
+ "mach": 0.3,
+ "smax": 1.3,
+ "h_rk3": 0.00018028846153846212,
+ "h_ac": 0.005408653846153846,
+ "h_heat": 0.00018028846153846212,
+ "tau_in": 0.003,
+ "cfl_convention": "acoustic CFL = max(c + |u|) dt / dx at U0",
+ "why": "E28 T2 ladder: largest guarded step, cost at target error vs RK3 and the corrected split on the same linear-weight f; T3 stop classification"
+}
