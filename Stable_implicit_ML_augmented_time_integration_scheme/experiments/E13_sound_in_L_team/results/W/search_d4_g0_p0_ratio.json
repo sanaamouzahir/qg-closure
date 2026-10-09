@@ -1,0 +1,265 @@
+{
+ "doc": "E13 PART_W: search for a weight set that works for BOTH stiff heat and moving gas.\n\nFamily (exact, linear constraints built into the parametrisation, w_lin.FamilyQ0):\n  joint 4th-order conditions (ewlib.conditions)  AND  q(x) = (E - P)/x + n1 + nn + nm == 0  (steady-state preserving:\n  with L rebuilt at u_n the stiff-heat feedback -q(X) dt K vanishes; PART_C C5 / PART_E SxL0).\n  Numerator degree deg (4, 5, 6); gamma_E fixed (production) or free; optional free P5 (x^5 term of P, declared: it\n  changes R = P/E and R(-inf) = P5/E5, so the step is no longer L-stable when P5 != 0).\nOBJECTIVE = the all-bin moving-gas limit itself (w_lin.allbin: 6x6 companion on the exact 3x3 Fourier symbols of the\n  1D discretisation, linear-weight flux, N = 64, all 32 bins; K term zero because q == 0):\n  per Mach in MS, CFL*(Mach) = first acoustic CFL where (max_bins rho > 1 + 1e-9) or (min_bins Re eig(A M^-1) <= 0),\n  located by a coarse scan (y step DY) + 7 bisection steps; M*(Mach) = CFL* (1 + Mach) / 0.9 (h_RK3 units).\n  score = min_{Mach > 0} M* + 0.1 mean_{Mach > 0} M*  (maximised).\nHARD BARRIER (score = -1e3 - violation if any fails):\n  W_d < 0 and no growing-mode pole on x in [-1e6, 0) (stricter than the spec [-100, 0]: the heater reaches x ~ 1e4);\n  rho <= 1 + 1e-9 on the real axis & left sector (z_L, z_N real <= 0);\n  heat axis: rho <= 1 + 1e-9 for z_L = x in [-1e4, 0], z_N in the left sector |z_N| <= 3 (|arg| within 45 deg of pi);\n  scalar box with heat: rho <= 1 + 1e-9 for z_L = x_h + i y, x_h in {-0.5 .. -100}, y in [0, 100], |z_N| <= 2 both signs;\n  at rest: CFL*(0) >= 8.4 (no worse than option B's dissipation limit);\n  local error (9 small-z points, ratio to option B) mean <= ERRMAX (default 1.5).\nStart population: PART_C's q == 0 set (results/C/weights_ssp_R2_d4.json) projected into the family, option B, the\nrelaxed set projected, plus random points in a box around the PART_C set.  DE (scipy) + Nelder-Mead polish, wall limit,\nJSON checkpoint every generation (results/W/search_<tag>.json).\nUsage: python w_search.py <deg> <gamma_free 0/1> <P5 free 0/1> [wall=<s>] [errmax=<x>] [pop=<n>] [seed=<n>] [box=<x>]",
+ "tag": "d4_g0_p0_ratio",
+ "deg": 4,
+ "gamma_free": false,
+ "P5_free": false,
+ "ERRMAX": 1.5,
+ "status": "done",
+ "nfree": 9,
+ "start_score_PART_C_set": -1002.000003207914,
+ "repaired_start": {
+  "dist_scaled": 0.3648638724211738,
+  "score": 0.8058483932875043,
+  "x": [
+   -1.0982528549127664,
+   0.3394565976024128,
+   0.013254045065563276,
+   -0.04656515101327214,
+   0.3472075193383413,
+   -0.673785378020838,
+   -0.15881740548638162,
+   0.011285877068453886,
+   -6.136565860753615e-07
+  ]
+ },
+ "start_cfl_PART_C_set": null,
+ "best_score": 0.835650668903367,
+ "generations": 32,
+ "wall_s": 1202.1525366306305,
+ "best_x": [
+  -1.0884297858572622,
+  0.32981192060559994,
+  0.003416759482744343,
+  -0.037128515995677805,
+  0.35665021467683045,
+  -0.6644196358075316,
+  -0.1671332844143639,
+  0.019756845826727876,
+  -3.4919564974540686e-07
+ ],
+ "best_set": {
+  "n1": [
+   0.6041666666666667,
+   -0.6518085403348747,
+   0.2119758339973488,
+   -0.038543755170053734,
+   -0.00022283675528421594
+  ],
+  "nn": [
+   0.4166666666666665,
+   -0.24680653094293137,
+   0.042308174859383284,
+   0.027356941282776787,
+   0.002001230616817208
+  ],
+  "nm": [
+   -0.02083333333333324,
+   0.008345865595544393,
+   -0.009612559323841738,
+   -0.0072627368025632,
+   -0.0001163422920410615
+  ],
+  "nd": [
+   -0.12500000000000008,
+   0.13168646975595494,
+   -0.025063568081223574,
+   0.002195486406813583,
+   -2.8284847629377955e-09
+  ],
+  "gamma": 0.2780538411364523,
+  "P5": 0.0,
+  "name": "custom"
+ },
+ "MS": [
+  0.0,
+  0.05,
+  0.1,
+  0.2,
+  0.3,
+  0.5,
+  0.7,
+  0.9
+ ],
+ "hist": [
+  [
+   1,
+   0.8082318436483091,
+   25
+  ],
+  [
+   2,
+   0.8145957926485199,
+   30
+  ],
+  [
+   3,
+   0.8145957926485199,
+   35
+  ],
+  [
+   4,
+   0.8158410778614095,
+   40
+  ],
+  [
+   5,
+   0.8158410778614095,
+   46
+  ],
+  [
+   6,
+   0.8158410778614095,
+   49
+  ],
+  [
+   7,
+   0.8158410778614095,
+   53
+  ],
+  [
+   8,
+   0.8158410778614095,
+   57
+  ],
+  [
+   9,
+   0.8158410778614095,
+   61
+  ],
+  [
+   10,
+   0.8158410778614095,
+   64
+  ],
+  [
+   11,
+   0.8158410778614095,
+   68
+  ],
+  [
+   12,
+   0.8158410778614095,
+   78
+  ],
+  [
+   13,
+   0.8170981200011348,
+   84
+  ],
+  [
+   14,
+   0.8182922068383359,
+   92
+  ],
+  [
+   15,
+   0.8182922068383359,
+   99
+  ],
+  [
+   16,
+   0.8220172756917763,
+   114
+  ],
+  [
+   17,
+   0.8220491793158571,
+   130
+  ],
+  [
+   18,
+   0.8220491793158571,
+   148
+  ],
+  [
+   19,
+   0.8220491793158571,
+   177
+  ],
+  [
+   20,
+   0.8245243355640163,
+   216
+  ],
+  [
+   21,
+   0.8282496922683728,
+   272
+  ],
+  [
+   22,
+   0.8282496922683728,
+   323
+  ],
+  [
+   23,
+   0.8282496922683728,
+   378
+  ],
+  [
+   24,
+   0.8282496922683728,
+   425
+  ],
+  [
+   25,
+   0.8282496922683728,
+   482
+  ],
+  [
+   26,
+   0.8294716324382758,
+   553
+  ],
+  [
+   27,
+   0.8307022205589697,
+   634
+  ],
+  [
+   28,
+   0.8344187691848357,
+   703
+  ],
+  [
+   29,
+   0.8344187691848357,
+   784
+  ],
+  [
+   30,
+   0.8344187691848357,
+   862
+  ],
+  [
+   31,
+   0.835650668903367,
+   945
+  ],
+  [
+   32,
+   0.835650668903367,
+   1025
+  ]
+ ],
+ "final_cfl_star_per_MS": [
+  9.796235784566909,
+  9.469959856729991,
+  7.476493517141031,
+  4.806601473499928,
+  3.7123834228273456,
+  2.669892043641102,
+  1.9695924912106493,
+  1.3249985849962551
+ ],
+ "final_local_err_ratio_mean": 1.1157390043617637,
+ "final_q": [
+  2.0816681711721685e-17,
+  -6.938893903907228e-18,
+  6.938893903907228e-18,
+  -7.806255641895632e-18,
+  5.827586677109586e-19
+ ],
+ "final_order_residual": 1.3877787807814457e-16
+}

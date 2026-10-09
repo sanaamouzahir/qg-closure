@@ -1,0 +1,44 @@
+E11 Track S GPU chain provenance (2026-10-06; UNCOMMITTED).  LOCAL_GIT_HEAD 8e1cbba97d588e8ec5a6155ffd5a1108a662b62b
+Deployed payload (sha256, LF-only; PROVENANCE.txt itself is also deployed):
+ae8cc83e3208f82380dd8996edc9b30331a893e54f21ad5c749bd03d8d3686e0 *e11s_gpu.py
+0e6542b02f7e133c0bbd43ede2353be645194bd9f0b95897ac6d7d5d2bde69dc *e11s_chain.slurm
+cfc6829a50bd2e64df7bf09084badec359c371b68dcf0486fbb817374909a8ab *deploy_e11s.sh
+Read-only imports (laptop sha256; ORCD copies compared at submission and printed by the chain log at job start):
+5cc1c0b9b87fc1b1095085df782bd2d6e532b10aa364daa292038d31bb65d7aa *E8b_order_diagnosis/code/e8b_gpu.py
+12055aac1f0c1ab643dd7360765a1641bd5278a88f0468ce91a78fee508e242f *E8_implicit_slope_first_march/code/e6_core.py
+a9f20ad93ca3050c276af2c66fbc7df62546a661a91322c18e1ba0c9391cbfc9 *E8_implicit_slope_first_march/code/e6_m7.py
+386346e5b4d75b04d7e137549cbf0ccb5b933ac29c834c0aeea8c123b572950d *E8_implicit_slope_first_march/code/e6_state.py
+da5c2d393389a9f38f6076c5119a022a923068b8aa06e53ef2e354925fcc87c6 *E8_implicit_slope_first_march/code/e6_weights.py
+8ac15a9ed4e80d2798bc33179fdb23b53890d1102d232bb57336e7b7b7ecfc2e *E8_implicit_slope_first_march/code/e8_compare.py
+a784a1cb7f92f8ad250fd7e681ed79f46988b2748cfd080778c4e8769932fe76 *E8_implicit_slope_first_march/code/e8_driver.py
+5e4517fb92055df6cca07269e3a04c7973fd592760882f3bc41efa2abc760da2 *E8_implicit_slope_first_march/code/e8_formulas.py
+23913cdb043ed8264db20ac71d0fc351f76c33ce815b555375b6b1110c16cdae *E8_implicit_slope_first_march/code/e8_gate.py
+02ce026a41c41edce62dbc38c4913865f2981603f390aed436ba0aaf5ff7dd58 *E8_implicit_slope_first_march/code/e8_localcheck.py
+5e6e4110fa3c0d96fde27e3700ce1aea4255c7c06eed2e3b7b09b175fd04e50a *E8_implicit_slope_first_march/code/e8_paths.py
+1e4e55a3c3c829dbaaaabcbf5faf826a8a9775469380444e97329fc9a25d38fe *E8_implicit_slope_first_march/code/e8_report.py
+b6956562a9290e8c68579297f98f9eb7cbdd1d420eb02d1502e13d564d807329 *E8_implicit_slope_first_march/code/e8_scheme.py
+96b83e2bc411fc82c7c15d51caf7b32231f596fd1685fcc251117a0aba1b25b6 *E8_implicit_slope_first_march/code/e8_step.py
+f5d7a35c5bf7520f8740271c1970496612f3fdf01f542010bb6ffff7a0e4b3fa *E8_implicit_slope_first_march/code/e8_weights.py
+ed5fddc5c077ee64ba91e8ab0a3a63b43c3ccdf23a82a1d8717f2a88ff07c477 *E8_implicit_slope_first_march/code/e8_worker.py
+631524c3a7179194a2cfe7242e4c47baab632e0d1d08d300cd95ef81d0d32734 *E8_implicit_slope_first_march/code/e6_weights.json
+90f79a75c97a45e982d2e022afc98ff686b7426c084fed05d081db2f61be78dc *E8_implicit_slope_first_march/code/e7b_joint_weights.json
+Laptop toy test (scratchpad e11s_test/t.py, 8^3 toy residual of e8b_toy, kappa coef 0.005): every S1 code path (Kahan reference build, RK3 alone global+one-step, new scheme global FD/EX, one-step FD/EX, slopes, entry write/remaining) ran OK 2026-10-06; the UPWIND5 class (on a stand-in base with WENO5Base's interface) equals the classical (2,-13,47,27,-3)/60 formula to 3e-16 and converges at order 4.96-5.00.
+Not testable on the laptop (no JAX-Fluids): the TGV kappa/100 context, the in-memory UPWIND5 registration and its parsed-setup read-back (asserted in the job; failure records the S2 entries as error:context and S2 is reported skipped).
+
+== Track S2b (coordinator follow-up 2026-10-07; UNCOMMITTED).  LOCAL_GIT_HEAD 8e1cbba97d588e8ec5a6155ffd5a1108a662b62b
+Track S chain = job 25097017 (done 2026-10-07 05:37 EDT).
+Deployed payload (sha256, LF-only):
+7d8b1b86a94a284b69d38e2d902ce874a1a7a42ca1c30c50a94bab54c077bfbb *e11s2b_gpu.py
+12ad37c55044a2210e7a3f4c7723e9314fec3db59c582d2cfdfd64d51e50505f *e11s2b_chain.slurm
+3f5245c5f565661ffb19753f3194aa71576177cb084599e2e44a9a324460940d *deploy_e11s.sh
+Read-only imports: e11s_gpu.py (deployed with Track S, unchanged) + the E8b/E8 files listed above (unchanged):
+ae8cc83e3208f82380dd8996edc9b30331a893e54f21ad5c749bd03d8d3686e0 *e11s_gpu.py
+Laptop toy test (scratchpad e11s2b_test/t.py, 8^3 toy, fake limiter counter): reference with counts + observed orders, RK3 counted global/one-step, new scheme EX global/one-step with per-step counts: OK 2026-10-07.
+Not testable on the laptop: the JAX-Fluids counting f (faithfulness checked in the job against E2Residual.f), the eps=1e-6 WENO5Z subclass and its live read-back, the limiter-off weak-heater context.
+NOTE (2026-10-07 11:50 EDT): the E8 production files on ORCD were changed at 2026-10-07 01:58 EDT (by another agent),
+after the Track S submission and before Track S ran (05:05).  The E8 shas listed under "Read-only imports" above are the
+laptop shas at SUBMISSION; Track S actually ran with the ORCD 01:58 versions, whose shas are printed in
+logs/trackS/slurm/e11s_chain.25097017.log (5 files differ: e8_compare, e8_driver, e8_paths, e8_step, e8_worker).
+The laptop E8 files were changed again at 11:37 EDT (not deployed; laptop != ORCD).
+Track S2b = chain job 25167225 (e11s2b_chain), submitted 2026-10-07 ~11:50 EDT, after verifying that ORCD's E8/E8b files
+are byte-identical to the shas printed in the Track S job log (same imports as the Track S run: one change per arm).

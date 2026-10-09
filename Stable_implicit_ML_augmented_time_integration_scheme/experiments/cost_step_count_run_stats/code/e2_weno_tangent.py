@@ -8,7 +8,8 @@ Primal: the original WENO5Z.reconstruct_xi (called unchanged inside the custom_j
 Tangent (algebraically identical to the stock JVP of the same float formula):
     beta_k, tau = |beta_0 - beta_2|, alpha_k = d_k (1 + tau/(beta_k + eps)), S = sum alpha, omega_k = alpha_k / S
     dalpha_k = d_k (dtau - tau dbeta_k/(beta_k+eps)) / (beta_k+eps),   dtau = sign(beta_0 - beta_2)(dbeta_0 - dbeta_2)
-    domega_k = (dalpha_k - omega_k dS) / S
+    domega_k = ((sum_{j!=k} omega_j) dalpha_k - omega_k sum_{j!=k} dalpha_j) / S   [2026-10-08; was (dalpha_k - omega_k dS)/S,
+        which cancels when omega_k -> 1 (flat stencil next to a jump); backup e2_weno_tangent.py.bak_20261008]
     dout = domega_0 (p_0 - p_1) + domega_2 (p_2 - p_1) + sum_k omega_k dp_k
 using sum_k domega_k = 0 (exact) and the primal differences computed directly from the stencil:
     p_0 - p_1 = (u_0 - u_3)/3 - (u_1 - u_2),   p_2 - p_1 = (u_1 - u_4)/6 - (u_2 - u_3)/2.
@@ -55,7 +56,10 @@ def patch_weno5z_tangent(rs):
             S = al[0] + al[1] + al[2]
             dS = dal[0] + dal[1] + dal[2]
             om = [al[k] / S for k in range(3)]
-            dom = [(dal[k] - om[k] * dS) / S for k in range(3)]
+            # (1 - omega_k) formed as the sum of the other weights: no cancellation as omega_k -> 1
+            # (flat stencil next to a jump: al_k ~ 1/delta^2, dal_k ~ 1/delta^3).  2026-10-08, U1 step-line finding.
+            dom = [((om[(k + 1) % 3] + om[(k + 2) % 3]) * dal[k]
+                    - om[k] * (dal[(k + 1) % 3] + dal[(k + 2) % 3])) / S for k in range(3)]
             q0 = (u0 - u3) / 3.0 - (u1 - u2)
             q2 = (u1 - u4) / 6.0 - (u2 - u3) / 2.0
             cr = rs._cr

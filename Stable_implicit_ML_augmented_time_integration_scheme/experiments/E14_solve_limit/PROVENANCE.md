@@ -1,0 +1,43 @@
+# E14 provenance (code/), written 2026-10-07 17:47 EDT on the laptop
+
+E14 files (sha256):
+```
+fb7f7e435ae10b35be430619d9cc0c0a2059d507b2875be89672e971a73f2f7c  code/e14_gpu.py
+6eae449ec006ecf1950ecde65b4d7e9b15651fb62500382d2aea43b41d44baad  code/e14_chain.slurm
+6ef3d78e7e96c98dca987bd398e0558845828caf5a6e87c5d9aeb8e3243ee202  code/e14_smoke.slurm
+b8a050170cb2a67e690823c96d35e9d02b30050516baecb3ec7154c775908c42  code/deploy_e14.sh
+84603a509a29b90f1253eb6d632f0ebee0aff63b329688e805d22b92c922e8c4  code/e14_smoke_toy.py
+7ac97743bc5cfd5af163801f2faf07fdd1cc9a8effc78ed260dafef96a08a8b1  spec/SPEC.md
+6639409b4952383407d1152d0d8942b771bc46624fbace5e1596328d877f8318  code/e14_tables.py
+```
+
+Imported READ-ONLY (laptop sha256; equal to the ORCD sha256 printed by the one probe at 17:37 EDT; every job log prints them again):
+```
+12055aac1f0c1ab643dd7360765a1641bd5278a88f0468ce91a78fee508e242f  E8_implicit_slope_first_march/code/e6_core.py
+a9f20ad93ca3050c276af2c66fbc7df62546a661a91322c18e1ba0c9391cbfc9  E8_implicit_slope_first_march/code/e6_m7.py
+386346e5b4d75b04d7e137549cbf0ccb5b933ac29c834c0aeea8c123b572950d  E8_implicit_slope_first_march/code/e6_state.py
+da5c2d393389a9f38f6076c5119a022a923068b8aa06e53ef2e354925fcc87c6  E8_implicit_slope_first_march/code/e6_weights.py
+37821775f635db602595d7aad2bd76a32ce47be850d1c19dacaeacd04d42ff7f  E8_implicit_slope_first_march/code/e8_compare.py
+6c80965760dd6b0ddaeea3098d13a838637a7890b5a79e5e44bb1a4d67c9ea4c  E8_implicit_slope_first_march/code/e8_driver.py
+5e4517fb92055df6cca07269e3a04c7973fd592760882f3bc41efa2abc760da2  E8_implicit_slope_first_march/code/e8_formulas.py
+23913cdb043ed8264db20ac71d0fc351f76c33ce815b555375b6b1110c16cdae  E8_implicit_slope_first_march/code/e8_gate.py
+02ce026a41c41edce62dbc38c4913865f2981603f390aed436ba0aaf5ff7dd58  E8_implicit_slope_first_march/code/e8_localcheck.py
+8a55923035670452378dd893925ec9b60d90f9a1f1f4b26291e697164e988af8  E8_implicit_slope_first_march/code/e8_paths.py
+1e4e55a3c3c829dbaaaabcbf5faf826a8a9775469380444e97329fc9a25d38fe  E8_implicit_slope_first_march/code/e8_report.py
+2c0c5678c4b1bd21b7dcf84242f045c4d3c23ad885334e2e1f4537960076385c  E8_implicit_slope_first_march/code/e8_scheme.py
+b9bb831e4b3d2d615a26b246bf275e5a60288475a4b7392e79bc5962d0e3dc3f  E8_implicit_slope_first_march/code/e8_step.py
+f5d7a35c5bf7520f8740271c1970496612f3fdf01f542010bb6ffff7a0e4b3fa  E8_implicit_slope_first_march/code/e8_weights.py
+8081fda1908d0ec43a942a38a64ec2957c50a806a1867152dee7c4679633e64e  E8_implicit_slope_first_march/code/e8_worker.py
+631524c3a7179194a2cfe7242e4c47baab632e0d1d08d300cd95ef81d0d32734  E8_implicit_slope_first_march/code/e6_weights.json
+90f79a75c97a45e982d2e022afc98ff686b7426c084fed05d081db2f61be78dc  E8_implicit_slope_first_march/code/e7b_joint_weights.json
+bfb9e0183bcd3c1511c4c0bfcea52e4628e6aa366ccea870e5369b429183662d  E10_step_reuse/code/e10_gpu.py
+eef2943b4dcc7fa160b933270332d61e0b515a37625f92760f1005d90b78da55  E10_step_reuse/code/e10_reuse.py
+985eac55391b9662faf29350826af84cf981e689cee6de6ac12284fbd8f5cb73  E10_step_reuse/code/e10_prec.py
+dbd3d05d4f665ead41700ec9d394843f47e51c9e94dda98842b5d2351034c73e  E10_step_reuse/code/e10_lev6.py
+a8e2cd1b119061d96c8e3a87e38d672bd2c2f989bb77a0f9f9a126778b86ef7b  E10_step_reuse/code/e10_ab.py
+de598042ac8c11dcaa8d914c437ebce99b34c7357f2a0723adf800504d5f7b6b  E9_sound_in_L/code/partH/e9_frozen_primal_v2.py
+```
+
+S0Ruling is a verbatim copy of E12_cheap_variant_decisive/code/e12_gpu.py class S0Ruling (laptop sha256 of e12_gpu.py: 7e93fd11c0bf2b1e141f2f5e51cdb5b57568cb356b64a3a75f7a452d9d02e7c0); E12 is not imported.
+
+Laptop smoke: code/e14_smoke_toy.py (u1venv CPU jax, E9 Part G 1D-equivalent toy, M = 20, 2 steps): every arm ran; arm P == StepR.run on the same history (same stop, same passes, same new vectors per pass, answer difference 0.0).

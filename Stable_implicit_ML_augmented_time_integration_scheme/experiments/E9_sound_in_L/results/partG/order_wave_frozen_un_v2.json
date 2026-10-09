@@ -1,0 +1,68 @@
+{
+ "doc": "E9 Part G item 2: temporal order on SMOOTH problems, three residuals (full WENO5-Z G; G frozen at u_n; G linearised\nabout u^P), relaxed weights, sound in L at rest, tight solves (tau_in 1e-9, stop |G| <= 1e-8 |G0|, see gcommon), floored norm.\nProblems (fixed grid; the reference is a fine RK3 on the same grid, so only the time error is measured):\n  wave : finite-amplitude smooth sound wave, amplitude 1e-2, n = 32 cells per wavelength, N = 64, gas at rest,\n         base step h = 0.5 dx / c  (M = 8 -> acoustic CFL 4)\n  spot : entropy spot amplitude 0.2, width 0.05, Mach 0.3, N = 128, base step h = 0.125 dx / U (M = 8 -> convective 1)\ndt = M h, M = 1, 2, 4, 8, end time T = 64 h.  History: u(0) and u(dt) from the fine RK3 (CFL 0.1).\nGlobal error at T and one-step error (from the fine-RK3 states at 0 and dt, one step to 2 dt) vs fine RK3 (CFL 0.1);\nreference self-error = |RK3(CFL 0.1) - RK3(CFL 0.05)|.  Errors relative to |u_ref - u_bg|.\nUsage: python partG_order.py <wave|spot> <full|frozen_un|lin_uP>  -> results/partG/order_<prob>_<form>.json",
+ "problem": "wave",
+ "form": "frozen_un",
+ "h": 0.0078125,
+ "T": 0.5,
+ "reference_self_error_rel": 1.7510201755819689e-06,
+ "rows": [
+  {
+   "M": 1,
+   "dt": 0.0078125,
+   "one_step_err": 1.776339324037841e-07,
+   "one_step_stop": "cap_hit",
+   "global_err": 2.4227769964284694e-06,
+   "status": "ok",
+   "steps": 63,
+   "worst_final_G_over_G0": 1.4580573818928458e-07,
+   "steps_not_converged_to_tight": 63,
+   "passes_mean": 15.0
+  },
+  {
+   "M": 2,
+   "dt": 0.015625,
+   "one_step_err": 1.879367733012857e-06,
+   "one_step_stop": "cap_hit",
+   "global_err": 9.043688340562988e-06,
+   "status": "ok",
+   "steps": 31,
+   "worst_final_G_over_G0": 7.119105205579378e-08,
+   "steps_not_converged_to_tight": 31,
+   "passes_mean": 15.0
+  },
+  {
+   "M": 4,
+   "dt": 0.03125,
+   "one_step_err": 8.81813731905716e-06,
+   "one_step_stop": "cap_hit",
+   "global_err": 0.00015943012712634454,
+   "status": "ok",
+   "steps": 15,
+   "worst_final_G_over_G0": 5.372558227920448e-08,
+   "steps_not_converged_to_tight": 15,
+   "passes_mean": 15.0
+  },
+  {
+   "M": 8,
+   "dt": 0.0625,
+   "one_step_err": 0.00038881804808002274,
+   "one_step_stop": "cap_hit",
+   "global_err": 0.0028273141271418106,
+   "status": "ok",
+   "steps": 7,
+   "worst_final_G_over_G0": 1.7573359143144253e-07,
+   "steps_not_converged_to_tight": 7,
+   "passes_mean": 15.0
+  }
+ ],
+ "slopes_global_err": [
+  1.9002496568584417,
+  4.139869192013044,
+  4.148435999090531
+ ],
+ "slopes_one_step_err": [
+  3.403268281326797,
+  2.230226558956748,
+  5.462477433738295
+ ]
+}

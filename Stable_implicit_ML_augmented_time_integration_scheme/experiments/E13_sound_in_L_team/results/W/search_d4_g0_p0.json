@@ -1,0 +1,295 @@
+{
+ "doc": "E13 PART_W: search for a weight set that works for BOTH stiff heat and moving gas.\n\nFamily (exact, linear constraints built into the parametrisation, w_lin.FamilyQ0):\n  joint 4th-order conditions (ewlib.conditions)  AND  q(x) = (E - P)/x + n1 + nn + nm == 0  (steady-state preserving:\n  with L rebuilt at u_n the stiff-heat feedback -q(X) dt K vanishes; PART_C C5 / PART_E SxL0).\n  Numerator degree deg (4, 5, 6); gamma_E fixed (production) or free; optional free P5 (x^5 term of P, declared: it\n  changes R = P/E and R(-inf) = P5/E5, so the step is no longer L-stable when P5 != 0).\nOBJECTIVE = the all-bin moving-gas limit itself (w_lin.allbin: 6x6 companion on the exact 3x3 Fourier symbols of the\n  1D discretisation, linear-weight flux, N = 64, all 32 bins; K term zero because q == 0):\n  per Mach in MS, CFL*(Mach) = first acoustic CFL where (max_bins rho > 1 + 1e-9) or (min_bins Re eig(A M^-1) <= 0),\n  located by a coarse scan (y step DY) + 7 bisection steps; M*(Mach) = CFL* (1 + Mach) / 0.9 (h_RK3 units).\n  score = min_{Mach > 0} M* + 0.1 mean_{Mach > 0} M*  (maximised).\nHARD BARRIER (score = -1e3 - violation if any fails):\n  W_d < 0 and no growing-mode pole on x in [-1e6, 0) (stricter than the spec [-100, 0]: the heater reaches x ~ 1e4);\n  rho <= 1 + 1e-9 on the real axis & left sector (z_L, z_N real <= 0);\n  heat axis: rho <= 1 + 1e-9 for z_L = x in [-1e4, 0], z_N in the left sector |z_N| <= 3 (|arg| within 45 deg of pi);\n  scalar box with heat: rho <= 1 + 1e-9 for z_L = x_h + i y, x_h in {-0.5 .. -100}, y in [0, 100], |z_N| <= 2 both signs;\n  at rest: CFL*(0) >= 8.4 (no worse than option B's dissipation limit);\n  local error (9 small-z points, ratio to option B) mean <= ERRMAX (default 1.5).\nStart population: PART_C's q == 0 set (results/C/weights_ssp_R2_d4.json) projected into the family, option B, the\nrelaxed set projected, plus random points in a box around the PART_C set.  DE (scipy) + Nelder-Mead polish, wall limit,\nJSON checkpoint every generation (results/W/search_<tag>.json).\nUsage: python w_search.py <deg> <gamma_free 0/1> <P5 free 0/1> [wall=<s>] [errmax=<x>] [pop=<n>] [seed=<n>] [box=<x>]",
+ "tag": "d4_g0_p0",
+ "deg": 4,
+ "gamma_free": false,
+ "P5_free": false,
+ "ERRMAX": 1.5,
+ "status": "done",
+ "nfree": 9,
+ "start_score_PART_C_set": -1002.000003207914,
+ "repaired_start": {
+  "dist_scaled": 0.3648638724211738,
+  "score": 3.390885422582544,
+  "x": [
+   -1.0982528549127664,
+   0.3394565976024128,
+   0.013254045065563276,
+   -0.04656515101327214,
+   0.3472075193383413,
+   -0.673785378020838,
+   -0.15881740548638162,
+   0.011285877068453886,
+   -6.136565860753615e-07
+  ]
+ },
+ "start_cfl_PART_C_set": null,
+ "best_score": 3.4554016557001215,
+ "generations": 38,
+ "wall_s": 1201.085691690445,
+ "best_x": [
+  -1.102832673851003,
+  0.32974822193429293,
+  0.018355480564373177,
+  -0.036614490549204966,
+  0.3391986791082033,
+  -0.6805395315222533,
+  -0.14885301387736355,
+  0.021132627001489327,
+  -3.226624381730964e-07
+ ],
+ "best_set": {
+  "n1": [
+   0.6041666666666667,
+   -0.6486503288825709,
+   0.21209606288718633,
+   -0.039032785081718174,
+   -0.00024077794379810278
+  ],
+  "nn": [
+   0.4166666666666665,
+   -0.251017479546003,
+   0.04115248459362665,
+   0.0276216230961169,
+   0.0020534519856157236
+  ],
+  "nm": [
+   -0.020833333333333242,
+   0.009398602746312308,
+   -0.00857709794792266,
+   -0.007038388704238868,
+   -0.00015062247232568992
+  ],
+  "nd": [
+   -0.12500000000000008,
+   0.1295809954544191,
+   -0.024148335595142047,
+   0.002232632498532142,
+   -2.6135657492020805e-09
+  ],
+  "gamma": 0.2780538411364523,
+  "P5": 0.0,
+  "name": "custom"
+ },
+ "MS": [
+  0.0,
+  0.05,
+  0.1,
+  0.2,
+  0.3,
+  0.5,
+  0.7,
+  0.9
+ ],
+ "hist": [
+  [
+   1,
+   3.394937029390662,
+   19
+  ],
+  [
+   2,
+   3.394937029390662,
+   22
+  ],
+  [
+   3,
+   3.394937029390662,
+   26
+  ],
+  [
+   4,
+   3.394937029390662,
+   29
+  ],
+  [
+   5,
+   3.394937029390662,
+   32
+  ],
+  [
+   6,
+   3.4061539486287256,
+   36
+  ],
+  [
+   7,
+   3.4061539486287256,
+   39
+  ],
+  [
+   8,
+   3.4061539486287256,
+   42
+  ],
+  [
+   9,
+   3.4061539486287256,
+   45
+  ],
+  [
+   10,
+   3.406933953992408,
+   50
+  ],
+  [
+   11,
+   3.406933953992408,
+   53
+  ],
+  [
+   12,
+   3.406933953992408,
+   57
+  ],
+  [
+   13,
+   3.406933953992408,
+   63
+  ],
+  [
+   14,
+   3.406933953992408,
+   70
+  ],
+  [
+   15,
+   3.406933953992408,
+   81
+  ],
+  [
+   16,
+   3.406933953992408,
+   99
+  ],
+  [
+   17,
+   3.4295951624530905,
+   124
+  ],
+  [
+   18,
+   3.4318120198025053,
+   151
+  ],
+  [
+   19,
+   3.440780502526632,
+   182
+  ],
+  [
+   20,
+   3.4420563007733036,
+   223
+  ],
+  [
+   21,
+   3.4420563007733036,
+   276
+  ],
+  [
+   22,
+   3.4420563007733036,
+   314
+  ],
+  [
+   23,
+   3.4436573644145474,
+   348
+  ],
+  [
+   24,
+   3.4452331647241743,
+   389
+  ],
+  [
+   25,
+   3.4477879191339698,
+   428
+  ],
+  [
+   26,
+   3.4477879191339698,
+   462
+  ],
+  [
+   27,
+   3.4481384478601593,
+   501
+  ],
+  [
+   28,
+   3.4481384478601593,
+   536
+  ],
+  [
+   29,
+   3.4481384478601593,
+   571
+  ],
+  [
+   30,
+   3.4482616066017933,
+   603
+  ],
+  [
+   31,
+   3.448567924497653,
+   636
+  ],
+  [
+   32,
+   3.448567924497653,
+   665
+  ],
+  [
+   33,
+   3.4506837285205982,
+   711
+  ],
+  [
+   34,
+   3.4506837285205982,
+   776
+  ],
+  [
+   35,
+   3.453184798350707,
+   835
+  ],
+  [
+   36,
+   3.4554016557001215,
+   887
+  ],
+  [
+   37,
+   3.4554016557001215,
+   931
+  ],
+  [
+   38,
+   3.4554016557001215,
+   987
+  ]
+ ],
+ "final_cfl_star_per_MS": [
+  10.04691119253917,
+  9.696761416323945,
+  7.209902210249893,
+  4.663358383230063,
+  3.6009721303952276,
+  2.578375624857577,
+  2.041214036345582,
+  1.3488724333745659
+ ],
+ "final_local_err_ratio_mean": 1.1095997114285026,
+ "final_q": [
+  1.734723475976807e-17,
+  3.9898639947466563e-17,
+  -1.0408340855860843e-17,
+  -3.469446951953614e-18,
+  7.860465750519907e-19
+ ],
+ "final_order_residual": 1.1102230246251565e-16
+}

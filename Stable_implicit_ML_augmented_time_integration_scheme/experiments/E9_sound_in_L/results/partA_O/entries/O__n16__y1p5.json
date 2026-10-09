@@ -1,0 +1,1053 @@
+{
+ "entry_id": "O|n16|y1p5",
+ "row": {
+  "status": "nonfinite",
+  "state": "WAVEn16",
+  "grid": 64,
+  "h_mult": 4.244802976154286,
+  "dt": 0.060769562560322773,
+  "h_rk3": 0.014316226901861741,
+  "nsub_ref": 5,
+  "cfg": {
+   "scheme": "control",
+   "L": "exact",
+   "prec": "heat",
+   "tau_in": 0.001,
+   "tau_cg": 0.001,
+   "eta": 0.1,
+   "inner_cap": 100,
+   "restart": 10,
+   "outer_cap": 10,
+   "stop": "S0",
+   "eps_slope": 1e-07,
+   "pred": "exactL_pc",
+   "w4": "const",
+   "tau_P": 1e-06,
+   "tau_cg_pred": 0.001
+  },
+  "scheme": "control",
+  "arm": null,
+  "section": "E9 A-O",
+  "label": "scheme O, sound wave n=16 y=1.5",
+  "n_steps_done": 4,
+  "n_steps_planned": 20,
+  "n_capped": 4,
+  "n_stalled": 1,
+  "n_converged": 0,
+  "nonfinite_at_step": 4,
+  "t_f_job_ms": 6.301239412277937,
+  "warmup_s": 2.602352605201304,
+  "wave_kx": 4,
+  "wave_amp0": 0.00010343154782660371,
+  "E4_0": null,
+  "steps": [
+   {
+    "step": 1,
+    "finite": true,
+    "status": "ok",
+    "stop_fired": "S0_rel1e-6",
+    "converged": false,
+    "capped": true,
+    "capped_pass_cap": false,
+    "capped_inner_any": true,
+    "stalled": false,
+    "passes": 3,
+    "inner_its_per_pass": [
+     6,
+     27,
+     100
+    ],
+    "cg_its_total": 665,
+    "G0_abs": 0.4459767359045946,
+    "G_norms": [
+     0.4459767359045946,
+     0.0002642017345049905,
+     9.606676634417337e-07,
+     3.216109899218639e-07
+    ],
+    "G_final_over_G0": 7.21138490036988e-07,
+    "floor": null,
+    "floor_over_G0": null,
+    "dist_uP": 0.3304317902561596,
+    "phys_uP": {
+     "min_rho": 1.0360617230517812,
+     "argmin_rho": [
+      3,
+      0,
+      0
+     ],
+     "min_p": 0.599549741941711,
+     "argmin_p": [
+      3,
+      0,
+      0
+     ],
+     "min_T": 0.9644691505053413,
+     "argmin_T": [
+      3,
+      0,
+      0
+     ]
+    },
+    "phys_u_next": {
+     "min_rho": 1.0361661465204943,
+     "argmin_rho": [
+      51,
+      0,
+      0
+     ],
+     "min_p": 0.5996504983442087,
+     "argmin_p": [
+      51,
+      0,
+      0
+     ],
+     "min_T": 0.9645340185996709,
+     "argmin_T": [
+      51,
+      0,
+      0
+     ],
+     "mass": 271659.2681764216,
+     "energy": 235842.1286464652
+    },
+    "first_nonfinite": null,
+    "first_nonfinite_krylov": null,
+    "step_err": 0.101983709964369,
+    "step_err_refnorm": 0.10152244627575549,
+    "err_ratio": null,
+    "rk3_ref_err_est": 0.0009408639681723276,
+    "phys_ref": {
+     "min_rho": 1.036194783824464,
+     "argmin_rho": [
+      3,
+      0,
+      0
+     ],
+     "min_p": 0.5996781111659061,
+     "argmin_p": [
+      3,
+      0,
+      0
+     ],
+     "min_T": 0.9645517756043415,
+     "argmin_T": [
+      3,
+      0,
+      0
+     ],
+     "mass": 271659.26817642146,
+     "energy": 235842.12864646508
+    },
+    "n_f": 160,
+    "n_L": 962,
+    "n_Lk": 1332,
+    "fgmres_its_total": 133,
+    "cost_tf_counted": 228.894,
+    "t_step_s": 2.56406375952065,
+    "t_step_over_tf": 406.914194455869,
+    "cost_split_tf": {
+     "predictor": 2.173889748928314,
+     "residual": 8.173041998244049,
+     "inner": 396.4527902057379,
+     "setup": 0.1144725029586954
+    },
+    "chord_products_tf": 206.35225124304523,
+    "precond_cg_tf": 164.76222210237293,
+    "rk3_cost_tf_same_time": 12.734408928462859,
+    "pred": {
+     "kind_detail": "exact-L SBDF2, energy-row reduction, FGMRES(10) right-preconditioned by energy-row Jacobi-CG of (I - (2/3) dt L_kappa)",
+     "energy_row_mode": "exact_scalar",
+     "fgmres_its": 1,
+     "fgmres_status": "ok",
+     "fgmres_true_final": 8.725970737349059e-17,
+     "n_A": 2,
+     "tau_P": 1e-06,
+     "tau_cg_pred": 0.001,
+     "pc_cg_its": [
+      1
+     ],
+     "pc_cg_solves": 1,
+     "pc_cg_its_total": 1,
+     "kind": "exactL_pc"
+    },
+    "passes_detail": [
+     {
+      "k": 1,
+      "fgmres_its": 6,
+      "fgmres_status": "ok",
+      "G_norm": 0.0002642017345049905,
+      "G_over_G0": 0.0005924114717981831,
+      "ratio": 0.0005924114717981831,
+      "delta_norm": 0.33042935296543957,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.4597673590459454e-07,
+      "e_est": 0.032223956408207195,
+      "phys_u_k": null
+     },
+     {
+      "k": 2,
+      "fgmres_its": 27,
+      "fgmres_status": "ok",
+      "G_norm": 9.606676634417337e-07,
+      "G_over_G0": 2.154075731087561e-06,
+      "ratio": 0.00363611414301138,
+      "delta_norm": 0.00012704403751835535,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.4597673590459454e-07,
+      "e_est": 0.032223956408207195,
+      "phys_u_k": null
+     },
+     {
+      "k": 3,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 3.216109899218639e-07,
+      "G_over_G0": 7.21138490036988e-07,
+      "ratio": 0.3347786150828113,
+      "delta_norm": 3.1839421840288374e-07,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.4597673590459454e-07,
+      "e_est": 0.032223956408207195,
+      "phys_u_k": null
+     }
+    ],
+    "e_est2_u0": null,
+    "e_est2_kind": null,
+    "e_est_toprung": 0.032223956408207195,
+    "mass_drift": 2.1426716380486628e-16,
+    "energy_drift": 0.0,
+    "wave_amp": 0.00013365698851107135,
+    "wave_amp_ref": 0.0001032332243351924
+   },
+   {
+    "step": 2,
+    "finite": true,
+    "status": "ok",
+    "stop_fired": "S0_rel1e-6",
+    "converged": false,
+    "capped": true,
+    "capped_pass_cap": false,
+    "capped_inner_any": true,
+    "stalled": false,
+    "passes": 7,
+    "inner_its_per_pass": [
+     9,
+     100,
+     100,
+     100,
+     100,
+     100,
+     100
+    ],
+    "cg_its_total": 3045,
+    "G0_abs": 0.4803036479677566,
+    "G_norms": [
+     0.4803036479677566,
+     0.00040748221583148287,
+     5.8753137818223533e-05,
+     1.3368696703426638e-05,
+     4.083339360015912e-06,
+     1.8056270672511622e-06,
+     1.004001958750747e-06,
+     4.147872347059549e-07
+    ],
+    "G_final_over_G0": 8.635937629476429e-07,
+    "floor": null,
+    "floor_over_G0": null,
+    "dist_uP": 0.35574074440403697,
+    "phys_uP": {
+     "min_rho": 1.0359840234429731,
+     "argmin_rho": [
+      23,
+      0,
+      0
+     ],
+     "min_p": 0.5994747665715786,
+     "argmin_p": [
+      23,
+      0,
+      0
+     ],
+     "min_T": 0.9644208678355444,
+     "argmin_T": [
+      23,
+      0,
+      0
+     ]
+    },
+    "phys_u_next": {
+     "min_rho": 1.0361228749238574,
+     "argmin_rho": [
+      24,
+      0,
+      0
+     ],
+     "min_p": 0.5996087531170209,
+     "argmin_p": [
+      24,
+      0,
+      0
+     ],
+     "min_T": 0.9645071506940156,
+     "argmin_T": [
+      24,
+      0,
+      0
+     ],
+     "mass": 271659.2681764216,
+     "energy": 235842.1286464652
+    },
+    "first_nonfinite": null,
+    "first_nonfinite_krylov": null,
+    "step_err": 0.19165054724552366,
+    "step_err_refnorm": 0.245209139989799,
+    "err_ratio": 1.8792270580515498,
+    "rk3_ref_err_est": 0.0010972075068062682,
+    "phys_ref": {
+     "min_rho": 1.036194830509851,
+     "argmin_rho": [
+      39,
+      0,
+      0
+     ],
+     "min_p": 0.5996781592036687,
+     "argmin_p": [
+      55,
+      0,
+      0
+     ],
+     "min_T": 0.9645518094131038,
+     "argmin_T": [
+      7,
+      0,
+      0
+     ],
+     "mass": 271659.2681764214,
+     "energy": 235842.12864646502
+    },
+    "n_f": 690,
+    "n_L": 4118,
+    "n_Lk": 6092,
+    "fgmres_its_total": 609,
+    "cost_tf_counted": 989.594,
+    "t_step_s": 11.405209218151867,
+    "t_step_over_tf": 1809.9945854983494,
+    "cost_split_tf": {
+     "predictor": 2.567164894720725,
+     "residual": 14.417304276680355,
+     "inner": 1792.901203317345,
+     "setup": 0.10891300960316569
+    },
+    "chord_products_tf": 914.2607750156916,
+    "precond_cg_tf": 762.193227001452,
+    "rk3_cost_tf_same_time": 12.734408928462859,
+    "pred": {
+     "kind_detail": "exact-L SBDF2, energy-row reduction, FGMRES(10) right-preconditioned by energy-row Jacobi-CG of (I - (2/3) dt L_kappa)",
+     "energy_row_mode": "exact_scalar",
+     "fgmres_its": 1,
+     "fgmres_status": "ok",
+     "fgmres_true_final": 1.1948527185418678e-16,
+     "n_A": 2,
+     "tau_P": 1e-06,
+     "tau_cg_pred": 0.001,
+     "pc_cg_its": [
+      1
+     ],
+     "pc_cg_solves": 1,
+     "pc_cg_its_total": 1,
+     "kind": "exactL_pc"
+    },
+    "passes_detail": [
+     {
+      "k": 1,
+      "fgmres_its": 9,
+      "fgmres_status": "ok",
+      "G_norm": 0.00040748221583148287,
+      "G_over_G0": 0.0008483845949444833,
+      "ratio": 0.0008483845949444833,
+      "delta_norm": 0.35574591283327806,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.803036479677566e-07,
+      "e_est": 0.03401778064613591,
+      "phys_u_k": null
+     },
+     {
+      "k": 2,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 5.8753137818223533e-05,
+      "G_over_G0": 0.00012232498767564577,
+      "ratio": 0.1441857718829165,
+      "delta_norm": 0.00015137018644337724,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.803036479677566e-07,
+      "e_est": 0.03401778064613591,
+      "phys_u_k": null
+     },
+     {
+      "k": 3,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 1.3368696703426638e-05,
+      "G_over_G0": 2.783384377776805e-05,
+      "ratio": 0.2275401314698813,
+      "delta_norm": 1.907720206308778e-05,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.803036479677566e-07,
+      "e_est": 0.03401778064613591,
+      "phys_u_k": null
+     },
+     {
+      "k": 4,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 4.083339360015912e-06,
+      "G_over_G0": 8.50157890179096e-06,
+      "ratio": 0.30544034699876754,
+      "delta_norm": 3.995458969846657e-06,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.803036479677566e-07,
+      "e_est": 0.03401778064613591,
+      "phys_u_k": null
+     },
+     {
+      "k": 5,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 1.8056270672511622e-06,
+      "G_over_G0": 3.7593448954449253e-06,
+      "ratio": 0.4421937311730382,
+      "delta_norm": 1.2386237979680237e-06,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.803036479677566e-07,
+      "e_est": 0.03401778064613591,
+      "phys_u_k": null
+     },
+     {
+      "k": 6,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 1.004001958750747e-06,
+      "G_over_G0": 2.0903483931443033e-06,
+      "ratio": 0.5560406004985362,
+      "delta_norm": 5.267008931826199e-07,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.803036479677566e-07,
+      "e_est": 0.03401778064613591,
+      "phys_u_k": null
+     },
+     {
+      "k": 7,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 4.147872347059549e-07,
+      "G_over_G0": 8.635937629476429e-07,
+      "ratio": 0.41313388991995953,
+      "delta_norm": 2.9595040292906716e-07,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.803036479677566e-07,
+      "e_est": 0.03401778064613591,
+      "phys_u_k": null
+     }
+    ],
+    "e_est2_u0": null,
+    "e_est2_kind": null,
+    "e_est_toprung": 0.03401778064613591,
+    "mass_drift": 2.1426716380486628e-16,
+    "energy_drift": 0.0,
+    "wave_amp": 0.000178944178102696,
+    "wave_amp_ref": 0.00010303619209140632
+   },
+   {
+    "step": 3,
+    "finite": true,
+    "status": "ok",
+    "stop_fired": "S0_10x_floor",
+    "converged": false,
+    "capped": true,
+    "capped_pass_cap": false,
+    "capped_inner_any": true,
+    "stalled": true,
+    "passes": 2,
+    "inner_its_per_pass": [
+     100,
+     68
+    ],
+    "cg_its_total": 840,
+    "G0_abs": 0.49660210814455935,
+    "G_norms": [
+     0.49660210814455935,
+     0.08243873994819327,
+     0.08624870250302996
+    ],
+    "G_final_over_G0": 0.17367768096128022,
+    "floor": 0.08243873994819327,
+    "floor_over_G0": 0.1660056181722765,
+    "dist_uP": 0.3557902870672573,
+    "phys_uP": {
+     "min_rho": 1.0358948029764967,
+     "argmin_rho": [
+      26,
+      0,
+      0
+     ],
+     "min_p": 0.5993887202300036,
+     "argmin_p": [
+      26,
+      0,
+      0
+     ],
+     "min_T": 0.9643654910835623,
+     "argmin_T": [
+      26,
+      0,
+      0
+     ]
+    },
+    "phys_u_next": {
+     "min_rho": 1.0360566070052317,
+     "argmin_rho": [
+      10,
+      0,
+      0
+     ],
+     "min_p": 0.599544852289447,
+     "argmin_p": [
+      10,
+      0,
+      0
+     ],
+     "min_T": 0.9644660472469395,
+     "argmin_T": [
+      10,
+      0,
+      0
+     ],
+     "mass": 271659.2681764215,
+     "energy": 235842.1286464652
+    },
+    "first_nonfinite": null,
+    "first_nonfinite_krylov": null,
+    "step_err": 0.25221353092145343,
+    "step_err_refnorm": 0.43109816549434365,
+    "err_ratio": 1.3160073610347822,
+    "rk3_ref_err_est": 0.0010997056839241806,
+    "phys_ref": {
+     "min_rho": 1.0361953980561962,
+     "argmin_rho": [
+      11,
+      0,
+      0
+     ],
+     "min_p": 0.5996787036524215,
+     "argmin_p": [
+      11,
+      0,
+      0
+     ],
+     "min_T": 0.9645521568251207,
+     "argmin_T": [
+      43,
+      0,
+      0
+     ],
+     "mass": 271659.26817642135,
+     "energy": 235842.12864646496
+    },
+    "n_f": 202,
+    "n_L": 1220,
+    "n_Lk": 1682,
+    "fgmres_its_total": 168,
+    "cost_tf_counted": 289.28400000000005,
+    "t_step_s": 3.3482275754213333,
+    "t_step_over_tf": 531.3601589073614,
+    "cost_split_tf": {
+     "predictor": 2.6875723027888525,
+     "residual": 6.663195635208734,
+     "inner": 521.8896448180623,
+     "setup": 0.11974615130160797
+    },
+    "chord_products_tf": 279.7854570600415,
+    "precond_cg_tf": 210.7157767513797,
+    "rk3_cost_tf_same_time": 12.734408928462859,
+    "pred": {
+     "kind_detail": "exact-L SBDF2, energy-row reduction, FGMRES(10) right-preconditioned by energy-row Jacobi-CG of (I - (2/3) dt L_kappa)",
+     "energy_row_mode": "exact_scalar",
+     "fgmres_its": 1,
+     "fgmres_status": "ok",
+     "fgmres_true_final": 8.861264499872151e-17,
+     "n_A": 2,
+     "tau_P": 1e-06,
+     "tau_cg_pred": 0.001,
+     "pc_cg_its": [
+      1
+     ],
+     "pc_cg_solves": 1,
+     "pc_cg_its_total": 1,
+     "kind": "exactL_pc"
+    },
+    "passes_detail": [
+     {
+      "k": 1,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 0.08243873994819327,
+      "G_over_G0": 0.1660056181722765,
+      "ratio": 0.1660056181722765,
+      "delta_norm": 0.3526687692469579,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 4.966021081445594e-07,
+      "e_est": 0.09281580982116788,
+      "phys_u_k": null
+     },
+     {
+      "k": 2,
+      "fgmres_its": 68,
+      "fgmres_status": "ok",
+      "G_norm": 0.08624870250302996,
+      "G_over_G0": 0.17367768096128022,
+      "ratio": 1.0462156815743542,
+      "delta_norm": 0.0252164335710059,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": 0.08243873994819327,
+      "would_stop": null,
+      "threshold": 0.8243873994819327,
+      "e_est": 0.09281580982116788,
+      "phys_u_k": null
+     }
+    ],
+    "e_est2_u0": null,
+    "e_est2_kind": null,
+    "e_est_toprung": 0.09281580982116788,
+    "mass_drift": 0.0,
+    "energy_drift": 0.0,
+    "wave_amp": 0.00023503733287334608,
+    "wave_amp_ref": 0.00010283817010326931
+   },
+   {
+    "step": 4,
+    "finite": false,
+    "status": "nonfinite",
+    "stop_fired": "nonfinite",
+    "converged": false,
+    "capped": true,
+    "capped_pass_cap": false,
+    "capped_inner_any": true,
+    "stalled": false,
+    "passes": 2,
+    "inner_its_per_pass": [
+     100,
+     100
+    ],
+    "cg_its_total": 1000,
+    "G0_abs": 1.510297262444588,
+    "G_norms": [
+     1.510297262444588,
+     54.103500513806914,
+     NaN
+    ],
+    "G_final_over_G0": NaN,
+    "floor": 1.510297262444588,
+    "floor_over_G0": 1.0,
+    "dist_uP": 3102.8048411928503,
+    "phys_uP": {
+     "min_rho": 1.0356907762858256,
+     "argmin_rho": [
+      46,
+      0,
+      0
+     ],
+     "min_p": 0.5991918694512444,
+     "argmin_p": [
+      46,
+      0,
+      0
+     ],
+     "min_T": 0.9642386884369334,
+     "argmin_T": [
+      46,
+      0,
+      0
+     ]
+    },
+    "phys_u_next": null,
+    "first_nonfinite": {
+     "field": 0,
+     "cell": [
+      6,
+      0,
+      0
+     ],
+     "n_nonfinite": 327680,
+     "phase": "f(u^2)"
+    },
+    "first_nonfinite_krylov": null,
+    "step_err": 3102.8288104590947,
+    "step_err_refnorm": 7401.595642857191,
+    "err_ratio": 12302.388373546086,
+    "rk3_ref_err_est": 0.0009940530496105365,
+    "phys_ref": {
+     "min_rho": 1.0361964664328784,
+     "argmin_rho": [
+      47,
+      0,
+      0
+     ],
+     "min_p": 0.5996797371677246,
+     "argmin_p": [
+      47,
+      0,
+      0
+     ],
+     "min_T": 0.9645528246718995,
+     "argmin_T": [
+      31,
+      0,
+      0
+     ],
+     "mass": 271659.2681764213,
+     "energy": 235842.12864646484
+    },
+    "n_f": 227,
+    "n_L": 1350,
+    "n_Lk": 2002,
+    "fgmres_its_total": 200,
+    "cost_tf_counted": 325.274,
+    "t_step_s": 3.822412890382111,
+    "t_step_over_tf": 606.6128645952027,
+    "cost_split_tf": {
+     "predictor": 2.580915015306971,
+     "residual": 6.7936411692964676,
+     "inner": 597.1203830063041,
+     "setup": 0.11792540429518047
+    },
+    "chord_products_tf": 310.82361540348717,
+    "precond_cg_tf": 248.27786715812695,
+    "rk3_cost_tf_same_time": 12.734408928462859,
+    "pred": {
+     "kind_detail": "exact-L SBDF2, energy-row reduction, FGMRES(10) right-preconditioned by energy-row Jacobi-CG of (I - (2/3) dt L_kappa)",
+     "energy_row_mode": "exact_scalar",
+     "fgmres_its": 1,
+     "fgmres_status": "ok",
+     "fgmres_true_final": 1.0907461597979804e-16,
+     "n_A": 2,
+     "tau_P": 1e-06,
+     "tau_cg_pred": 0.001,
+     "pc_cg_its": [
+      1
+     ],
+     "pc_cg_solves": 1,
+     "pc_cg_its_total": 1,
+     "kind": "exactL_pc"
+    },
+    "passes_detail": [
+     {
+      "k": 1,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": 54.103500513806914,
+      "G_over_G0": 35.82308056775144,
+      "ratio": 35.82308056775144,
+      "delta_norm": 16.992596227687393,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": 1.510297262444588,
+      "would_stop": null,
+      "threshold": 15.102972624445881,
+      "e_est": 0.5784794815021393,
+      "phys_u_k": null
+     },
+     {
+      "k": 2,
+      "fgmres_its": 100,
+      "fgmres_status": "not_converged",
+      "G_norm": NaN,
+      "G_over_G0": NaN,
+      "ratio": NaN,
+      "delta_norm": 3086.4387947933974,
+      "e_est2": null,
+      "S2_floor": null,
+      "thr_S0": null,
+      "thr_S1": null,
+      "thr_S2": null,
+      "S0_floor": null,
+      "would_stop": null,
+      "threshold": 15.102972624445881,
+      "e_est": 0.5784794815021393,
+      "phys_u_k": null
+     }
+    ],
+    "e_est2_u0": null,
+    "e_est2_kind": null,
+    "e_est_toprung": 0.5784794815021393,
+    "mass_drift": -4.906718051131438e-14,
+    "energy_drift": -2.554460027612277e-14,
+    "wave_amp": 0.25692368960348516,
+    "wave_amp_ref": 0.00010264229834209183
+   }
+  ],
+  "peak_mem_GB": 1.337982976,
+  "ref": null,
+  "n": 16,
+  "y_target": 1.5,
+  "y1_arnoldi": 0.35337329162894915,
+  "y1_lin": 0.3533739788700225,
+  "M": 4.244802976154286,
+  "y_lin": 1.5000029172029532,
+  "CFL_ac": 3.8198231693149163,
+  "CFL_ac_RK3": 0.8998823245208912,
+  "per_step": [
+   {
+    "step": 1,
+    "finite": true,
+    "passes": 3,
+    "inner_its_per_pass": [
+     6,
+     27,
+     100
+    ],
+    "max_inner": 100,
+    "capped": true,
+    "over50": true,
+    "stop": "S0_rel1e-6",
+    "amp_ratio": 1.2922265142462979,
+    "amp_ratio_ref": 0.9980825628584444,
+    "min_p": 0.5996504983442087,
+    "min_p_over_p0": 0.9997881734071119,
+    "G_norms": [
+     0.4459767359045946,
+     0.0002642017345049905,
+     9.606676634417337e-07,
+     3.216109899218639e-07
+    ],
+    "G_final_over_G0": 7.21138490036988e-07,
+    "step_err": 0.101983709964369,
+    "fgmres_its_total": 133,
+    "stalled": false
+   },
+   {
+    "step": 2,
+    "finite": true,
+    "passes": 7,
+    "inner_its_per_pass": [
+     9,
+     100,
+     100,
+     100,
+     100,
+     100,
+     100
+    ],
+    "max_inner": 100,
+    "capped": true,
+    "over50": true,
+    "stop": "S0_rel1e-6",
+    "amp_ratio": 1.3388314378179584,
+    "amp_ratio_ref": 0.9980913872926576,
+    "min_p": 0.5996087531170209,
+    "min_p_over_p0": 0.9997185722234995,
+    "G_norms": [
+     0.4803036479677566,
+     0.00040748221583148287,
+     5.8753137818223533e-05,
+     1.3368696703426638e-05,
+     4.083339360015912e-06,
+     1.8056270672511622e-06,
+     1.004001958750747e-06,
+     4.147872347059549e-07
+    ],
+    "G_final_over_G0": 8.635937629476429e-07,
+    "step_err": 0.19165054724552366,
+    "fgmres_its_total": 609,
+    "stalled": false
+   },
+   {
+    "step": 3,
+    "finite": true,
+    "passes": 2,
+    "inner_its_per_pass": [
+     100,
+     68
+    ],
+    "max_inner": 100,
+    "capped": true,
+    "over50": true,
+    "stop": "S0_10x_floor",
+    "amp_ratio": 1.3134673358216675,
+    "amp_ratio_ref": 0.99807813173102,
+    "min_p": 0.599544852289447,
+    "min_p_over_p0": 0.9996120313436775,
+    "G_norms": [
+     0.49660210814455935,
+     0.08243873994819327,
+     0.08624870250302996
+    ],
+    "G_final_over_G0": 0.17367768096128022,
+    "step_err": 0.25221353092145343,
+    "fgmres_its_total": 168,
+    "stalled": true
+   },
+   {
+    "step": 4,
+    "finite": false,
+    "passes": 2,
+    "inner_its_per_pass": [
+     100,
+     100
+    ],
+    "max_inner": 100,
+    "capped": true,
+    "over50": true,
+    "stop": "nonfinite",
+    "amp_ratio": 1093.1186397606584,
+    "amp_ratio_ref": 0.9980953398822558,
+    "min_p": null,
+    "min_p_over_p0": null,
+    "G_norms": [
+     1.510297262444588,
+     54.103500513806914,
+     NaN
+    ],
+    "G_final_over_G0": NaN,
+    "step_err": 3102.8288104590947,
+    "fgmres_its_total": 200,
+    "stalled": false
+   }
+  ],
+  "extra": {
+   "unit": {
+    "t_f_ms": 6.301239412277937,
+    "t_f_std_ms": 0.22011000550906396,
+    "t_L_exact_ms": 0.3239193931221962,
+    "t_L_frozen_ms": 0.09943889454007149,
+    "t_fG_ms": 0.20226705819368362,
+    "f_vs_stored_f_C_lane": 0.0,
+    "jvp_rule": "stable_tangent",
+    "limiters": "on",
+    "heater": false,
+    "h_rk3": 0.014316226901861741,
+    "t_state": 0.0,
+    "scalar_kappa": "lambda T: 0.0*T",
+    "allow_unverified": false,
+    "variant": null,
+    "kappa_patch": null,
+    "job": "25091819"
+   },
+   "note": "one untimed warm-up step precedes step 1; reference RK3 at dt/ceil(M) from the same state (h_RK3 for integer M) and its half-step march for the reference's own error"
+  },
+  "cfg_used": {
+   "scheme": "control",
+   "L": "exact",
+   "prec": "heat",
+   "tau_in": 0.001,
+   "tau_cg": 0.001,
+   "eta": 0.1,
+   "inner_cap": 100,
+   "restart": 10,
+   "outer_cap": 10,
+   "stop": "S0",
+   "eps_slope": 1e-07,
+   "pred": "exactL_pc",
+   "w4": "const",
+   "tau_P": 1e-06,
+   "tau_cg_pred": 0.001
+  },
+  "entry_wall_s": 25.548645498231053,
+  "unit": {
+   "t_f_ms": 6.301239412277937,
+   "t_f_std_ms": 0.22011000550906396,
+   "t_L_exact_ms": 0.3239193931221962,
+   "t_L_frozen_ms": 0.09943889454007149,
+   "t_fG_ms": 0.20226705819368362,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.014316226901861741,
+   "t_state": 0.0,
+   "scalar_kappa": "lambda T: 0.0*T",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25091819"
+  }
+ },
+ "job_id": "25091819",
+ "finished_utc": "2026-10-07T01:45:13+00:00",
+ "scheme": "O = e8_paths.cfg(CTL, tau_P=1e-6) via e8_scheme.Step6 (E8 fair-control configuration)",
+ "slope": "FD (c = 1e-7)"
+}

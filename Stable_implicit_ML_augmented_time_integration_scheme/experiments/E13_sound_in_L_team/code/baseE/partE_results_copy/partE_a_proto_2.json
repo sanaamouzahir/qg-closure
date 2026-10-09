@@ -1,0 +1,168 @@
+{
+ "doc": "E9 Part E-a, 1D prototype: the part-C step (production formulas imported, slope FD c = 1e-7) with L_tot = L_euler\n(velocity included) and its factor solve (FGMRES preconditioned by the at-rest elimination, tol = tau_cg).\nImplemented by substituting lac1d.Acoustic with euler_lin.EulerLinFactory in this process; nothing else changes.\nAt rest L_euler == L_ac exactly, so the at-rest part-C results carry over unchanged (checked on two cases).\nUsage: python partE_a_proto.py <config index>; writes results/partE/partE_a_proto_<i>.json.",
+ "config": "against flow, WENO5-Z, production norm (production settings)",
+ "rows": [
+  {
+   "recon": "weno5z_left",
+   "amp": 0.0001,
+   "mfloor": null,
+   "y": 0.35,
+   "CFL_ac": 0.8912903394569403,
+   "dt": 0.013926411554014691,
+   "Mach": 0.3,
+   "direction": "against flow",
+   "status": "wall limit (180 s) after 13 steps",
+   "steps_done": 13,
+   "absR_iy": 0.9999990653149541,
+   "ratio_mean_steps6-20": 0.9999584596893824,
+   "ratio_min": 0.9999583369531355,
+   "ratio_max": 0.9999586055230787,
+   "ratio_vs_absR_rel_mean": -4.0605663525261626e-05,
+   "ratio_vs_absR_rel_max": 4.072839988678023e-05,
+   "pred_companion_ratio_mean_steps6-20": 0.9999582466708052,
+   "measured_vs_companion_rel_max": 3.5870665504589283e-07,
+   "companion_spectral_radius": 0.9999821532930462,
+   "amp_growth_total": 0.9994599836378705,
+   "zN_acoustic_Fourier": [
+    [
+     -7.73332865311092e-05,
+     1.843742106035523e-06
+    ],
+    [
+     -1.784614452163956e-05,
+     4.243752320783815e-07
+    ],
+    [
+     -4.1641000698378594e-05,
+     -9.922574067590115e-07
+    ]
+   ],
+   "inner_its_per_pass_mean": 52.4375,
+   "inner_its_per_pass_max": 100,
+   "passes_mean": 6.153846153846154,
+   "passes_max": 8,
+   "capped_steps": 12,
+   "stops": [
+    "S0_rel1e-6"
+   ],
+   "pred_fgmres_its_mean": 1.0,
+   "cg_its_mean_per_factor": 2.996464033257965,
+   "factor_solves_per_step_mean": 1614.4615384615386,
+   "f_evals_per_step_mean": 885.3846153846154,
+   "ratios": [
+    0.9999585497640591,
+    0.9999583658971881,
+    0.9999584337908294,
+    0.9999583369531355,
+    0.9999584850782587,
+    0.9999585211263432,
+    0.9999583461156075,
+    0.9999584541498835,
+    0.9999586055230787,
+    0.9999584173730006,
+    0.9999584686789516,
+    0.9999583695954719,
+    0.9999584949527225
+   ],
+   "pred_ratios": [
+    0.9999582464691102,
+    0.9999582462984847,
+    0.9999582462817768,
+    0.9999582464772158,
+    0.9999582468019836,
+    0.9999582471064328,
+    0.9999582472440942,
+    0.9999582471409584,
+    0.9999582468314009,
+    0.9999582464437237,
+    0.999958246141903,
+    0.9999582460506972,
+    0.9999582461990598,
+    0.9999582465082172,
+    0.999958246829816,
+    0.9999582470160525,
+    0.9999582469887687,
+    0.9999582467750606,
+    0.999958246492801,
+    0.9999582462930915
+   ]
+  },
+  {
+   "recon": "weno5z_left",
+   "amp": 0.0001,
+   "mfloor": null,
+   "y": 1.0,
+   "CFL_ac": 2.5465438270198293,
+   "dt": 0.03978974729718483,
+   "Mach": 0.3,
+   "direction": "against flow",
+   "status": "nonfinite at step 5",
+   "steps_done": 5,
+   "absR_iy": 0.9996172336870546,
+   "ratio_mean_steps6-20": 0.8246654658941531,
+   "ratio_min": 0.8246654658941531,
+   "ratio_max": 1.3111527075878648,
+   "ratio_vs_absR_rel_mean": -0.17501875907801,
+   "ratio_vs_absR_rel_max": 0.31165476484606236,
+   "pred_companion_ratio_mean_steps6-20": 0.9998279888131788,
+   "measured_vs_companion_rel_max": 0.3113782773556295,
+   "companion_spectral_radius": 0.9999486351648434,
+   "amp_growth_total": 1.0824217462787922,
+   "zN_acoustic_Fourier": [
+    [
+     -0.0002209522472317406,
+     5.267834588672869e-06
+    ],
+    [
+     -5.098898434754158e-05,
+     1.2125006630810966e-06
+    ],
+    [
+     -0.00011897428770965316,
+     -2.835021162168602e-06
+    ]
+   ],
+   "inner_its_per_pass_mean": 93.54545454545455,
+   "inner_its_per_pass_max": 100,
+   "passes_mean": 2.2,
+   "passes_max": 4,
+   "capped_steps": 4,
+   "stops": [
+    "S0_10x_floor",
+    "nonfinite"
+   ],
+   "pred_fgmres_its_mean": 1.0,
+   "cg_its_mean_per_factor": 4.917809717186367,
+   "factor_solves_per_step_mean": 1030.0,
+   "f_evals_per_step_mean": 459.4,
+   "ratios": [
+    0.9997427111502313,
+    1.0013298849482624,
+    1.3111527075878648,
+    0.8246654658941531
+   ],
+   "pred_ratios": [
+    0.9998279877677974,
+    0.99982798916595,
+    0.9998279903124372,
+    0.9998279879820738,
+    0.9998279880166243,
+    0.999827989814957,
+    0.9998279885078566,
+    0.9998279885298935,
+    0.9998279903876113,
+    0.9998279887135583,
+    0.9998279875542457,
+    0.9998279895456297,
+    0.999827989056083,
+    0.9998279881204313,
+    0.999827990074684,
+    0.9998279894904883,
+    0.9998279874463356,
+    0.9998279889931982,
+    0.9998279895408048,
+    0.9998279880495626
+   ]
+  }
+ ]
+}

@@ -1,0 +1,100 @@
+{
+ "case": "C3v",
+ "start_k": 0,
+ "k": 24,
+ "t": 1.2,
+ "pop": "full",
+ "source": "E3 results/ladder.csv err_rich",
+ "data": {
+  "rho": {
+   "h": [
+    2.118644068e-05,
+    4.237288136e-05,
+    8.474576271e-05
+   ],
+   "e": [
+    4.936126589e-10,
+    3.128371937e-09,
+    1.59388232e-08
+   ]
+  },
+  "mom": {
+   "h": [
+    2.118644068e-05,
+    4.237288136e-05,
+    8.474576271e-05
+   ],
+   "e": [
+    8.90547251e-12,
+    5.215912543e-11,
+    2.444993096e-10
+   ]
+  },
+  "E": {
+   "h": [
+    2.118644068e-05,
+    4.237288136e-05,
+    8.474576271e-05
+   ],
+   "e": [
+    6.093178083e-11,
+    3.259342217e-10,
+    1.587509675e-09
+   ]
+  }
+ },
+ "symbols": [
+  "E",
+  "I",
+  "N",
+  "R",
+  "T",
+  "T_0",
+  "\\gamma",
+  "\\kappa",
+  "\\mu",
+  "\\rho",
+  "\\tau",
+  "e",
+  "h",
+  "p",
+  "t",
+  "u",
+  "v"
+ ],
+ "definitions": [
+  "$h=\\Delta t_{\\mathrm{RK3}}=\\mathrm{const},\\quad e(h)=\\|u_h(t)-u_{\\mathrm{ref}}(t)\\|_{2,P}/(1-(h_{\\mathrm{ref}}/h)^{3}),\\quad \\|x\\|_{2,P}=(\\sum_{i\\in P}|x_i|^{2}/n_P)^{1/2},\\quad h_{\\mathrm{ref}}=h_0/8,\\ h_0=\\max h,\\quad u_{\\mathrm{ref}}=u_{h_{\\mathrm{ref}}},\\quad u\\in\\{\\rho,\\rho\\mathbf{v},E\\},\\quad P=\\{1,\\dots,N\\}^{3},\\quad t=1.2$",
+  "$\\mathbf{x}=(x,y,z)\\in[0,1]^{3},\\quad t\\in[0,1.2],\\quad \\Delta x=1/N,\\quad N=64,\\quad \\gamma=5/3,\\quad R=1/\\gamma=0.6,\\quad c_s=\\sqrt{\\gamma RT_s}=1,\\quad c_v=R/(\\gamma-1),\\quad E=\\frac{p}{\\gamma-1}+\\frac{1}{2}\\rho|\\mathbf{v}|^{2},\\quad \\boldsymbol{\\tau}=\\mu(\\nabla\\mathbf{v}+\\nabla\\mathbf{v}^{\\top}-\\frac{2}{3}(\\nabla\\!\\cdot\\mathbf{v})\\mathbf{I})$",
+  "$\\mathbf{I}=(\\delta_{ij}),\\quad \\kappa(T)=\\kappa_0T^{b},\\quad \\kappa_0=0.216,\\quad b=3,\\quad \\mu=0.1008,\\quad T(r,0)=T_0+(T_s-T_0)(1-\\tanh((r-r_0)/\\delta))/2,\\quad \\rho(\\mathbf{x},0)=1,\\quad p=R\\rho T,\\quad \\mathbf{v}(\\mathbf{x},0)=0,\\quad T_s=1,\\quad T_0=10^{-3}$",
+  "$r_0=0.08,\\quad \\delta=1/128,\\quad r=|\\mathbf{x}-\\mathbf{x}_c|,\\quad \\mathbf{x}_c=(0.50,0.50,0.50),\\quad c=\\sqrt{\\gamma p/\\rho},\\quad \\mathbf{v}=(\\rho\\mathbf{v})/\\rho,\\quad \\lambda_{\\mathrm{ac}}=3\\max(|\\mathbf{v}|+c)/\\Delta x,\\quad \\lambda_{\\mathrm{diff}}=12\\max[\\kappa(T)/(\\rho c_v)]/\\Delta x^{2}$"
+ ],
+ "texts": [
+  "$3$",
+  "$1$",
+  "$h$",
+  "$\\mathdefault{10^{-5}}$",
+  "$\\mathdefault{10^{-4}}$",
+  "$\\mathdefault{10^{-3}}$",
+  "$\\mathdefault{2\\times10^{-5}}$",
+  "$\\mathdefault{3\\times10^{-5}}$",
+  "$\\mathdefault{4\\times10^{-5}}$",
+  "$\\mathdefault{6\\times10^{-5}}$",
+  "$\\mathdefault{2\\times10^{-4}}$",
+  "$\\mathdefault{3\\times10^{-4}}$",
+  "$\\mathdefault{4\\times10^{-4}}$",
+  "$\\mathdefault{6\\times10^{-4}}$",
+  "$e(h)$",
+  "$\\mathdefault{10^{-12}}$",
+  "$\\mathdefault{10^{-11}}$",
+  "$\\mathdefault{10^{-10}}$",
+  "$\\mathdefault{10^{-9}}$",
+  "$\\mathdefault{10^{-8}}$",
+  "$\\mathdefault{10^{-7}}$",
+  "$u=\\rho$",
+  "$u=\\rho\\mathbf{v}$",
+  "$u=E$",
+  "$\\partial_t\\rho+\\nabla\\!\\cdot(\\rho\\mathbf{v})=0,\\qquad \\partial_t(\\rho\\mathbf{v})+\\nabla\\!\\cdot(\\rho\\mathbf{v}\\otimes\\mathbf{v}+p\\mathbf{I})=\\nabla\\!\\cdot\\boldsymbol{\\tau}$",
+  "$\\partial_tE+\\nabla\\!\\cdot((E+p)\\mathbf{v})=\\nabla\\!\\cdot(\\boldsymbol{\\tau}\\mathbf{v})+\\nabla\\!\\cdot(\\kappa(T)\\nabla T),\\quad p=(\\gamma-1)(E-\\frac{1}{2}\\rho|\\mathbf{v}|^2),\\quad T=p/(\\rho R)$",
+  "$\\gamma=5/3,\\ \\kappa=0.216\\,T^{3},\\ \\mu=0.1008,\\ T_0=0.001,\\ N=64^{3},\\ t=1.200$"
+ ]
+}

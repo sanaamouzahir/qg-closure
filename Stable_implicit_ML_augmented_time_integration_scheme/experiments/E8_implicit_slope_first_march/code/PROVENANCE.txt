@@ -1,0 +1,82 @@
+E8 code provenance (2026-10-06, E8 designated agent; UNCOMMITTED).  Hold lifted 2026-10-06 (coordinator, user chat). LOCAL_GIT_HEAD 8e1cbba.
+Copied from experiments/E7_step2_blowup_diagnosis/code at 2026-10-05 20:35 EDT (that code was being edited live by the
+E7 agent; these are the shas at copy time):
+763efbba6c483e9dd087d900e62b487a63c0797637892770726013e8861b5693  e6_core.py      -> e6_core.py   (only: import e7_paths -> e8_paths)
+8695baedaca29ae14ce92b87375c092c4fc1ed21b7c85e78673735b278b31660  e6_m7.py        -> e6_m7.py     (only: import e7_paths -> e8_paths)
+6006f17fa71510ec0f868c432333c6d2236ff4a82092e7e338cf5899f5880692  e6_state.py     -> e6_state.py  (import e7_paths -> e8_paths; + WAVE/COND synthetic states, source e8)
+da5c2d393389a9f38f6076c5119a022a923068b8aa06e53ef2e354925fcc87c6  e6_weights.py   -> unchanged
+631524c3a7179194a2cfe7242e4c47baab632e0d1d08d300cd95ef81d0d32734  e6_weights.json -> unchanged
+8a0a5979591e8b443daa3a16abdc92532096d7c751eb6b469da92de69a2b52ca  e7_scheme.py    -> e8_scheme.py   Step6 (= controls): + pred 'exactL_pc', stop 'S0', capped flags, n_Lk, phys(u_next); header
+11871eede370f9570af08dcbdacb67eae82fddaea8949757948d55099b6af56b  e7_worker.py    -> e8_worker.py   utilities (record/progress/write_step/Ctx timing/RK3) copied; entry kinds new
+2c781569d1126fb9e56b3d31cd67d4381ff70363e08fdd3618bb1fa36c43a868  e7_driver.py    -> e8_driver.py   names changed (e8_paths/e8_worker/E8_JOB_T0/e8_report/STOP file) + --check-smoke
+84b25b150498dcaa1ce1d42d6d9f24fcd784d9cc9f9df1d00ac25f2d71321641  e7_paths.py     -> e8_paths.py    rewritten: E8 paths, configurations, stage plans (smoke/gate/march)
+30dc5cd6a6326511c7eff9260b886d7bf05235cefc7dd473867a8b6138a85c9b  e7_report.py    -> e8_report.py   rewritten: Section-5 tables + per-step logs, E7 reference columns (fmt() kept)
+3781b1445273380ebd218df97d466af3da17d4696e8dd597364c83a5cd294e06  e7_chain.slurm  -> e8_chain.slurm stages smoke -> gate -> 3 march chains (each stage submits the next once)
+8a4255fc7094aca9ac7809c93f736af2ab90114f423e5e8d93a0a2107c8f28ac  deploy.sh       -> deploy.sh      paths/pool/marker changed to E8 only
+162901fa45f170245182555a39c53dcfc51b9c83bd6de04da50966cb6522833d  E7b results/e7b_joint_weights.json -> e7b_joint_weights.json (verbatim + one trailing LF for the LF-only deploy; gate compares parsed content)
+New (E8):
+  e8_weights.py     weight set: E, P, EW_{n+1}, EW_n, EW_{n-1} from e6_weights.json; EW_d = option B imported from the json
+                    (candidate B_deg3_running_others); import-time cross-checks vs e6_weights.json and gamma^5.
+  e8_gate.py        CPU weight gate (PASS 2026-10-06, results_local/e8_gate.json).
+  e8_formulas.py    backend-agnostic step algebra: F (right side), Lhs, N/Ndot, chord matrix A (frozen at u_n),
+                    arm-S2 error estimate.
+  e8_localcheck.py  numpy check of e8_formulas (PASS, results_local/e8_localcheck.json).
+  e8_step.py        Step8 (the new scheme), S0Rule, cap_flags, lk_count, pred_exactL_pc (preconditioned exact-L predictor).
+  e8_formulas.py    + scalar_roots (scalar amplification; reproduces the instructions' rho(iy) table: 1.000/0.995/0.979/0.894/0.67/0.37).
+Local tests (laptop, CPU jax in a scratch --target dir, toy residual; not physics): every MARCH arm (S0/S1/S2/control,
+M = 20 and 1.5), G_FD, G_PRED, G_ARN, G_ORDER, SPLIT, G_WEIGHTS, SYNTH (with mocked base states/operators) and the report
+ran end to end.  The order mock showed the S0 1e-6-relative stop leaving a solve error above the truncation error at
+dt = h_RK3 -> the order gate runs S0 and T9 (1e-9) as two lines, order read from T9 (deviation list).
+
+DEPLOYED 2026-10-06 13:25 EDT to ORCD ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E8_implicit_slope_first_march (deploy.sh: 22 files, sha256 equal both sides); LOCAL_GIT_HEAD 8e1cbba (files uncommitted):
+12055aac1f0c1ab643dd7360765a1641bd5278a88f0468ce91a78fee508e242f  code/e6_core.py
+a9f20ad93ca3050c276af2c66fbc7df62546a661a91322c18e1ba0c9391cbfc9  code/e6_m7.py
+386346e5b4d75b04d7e137549cbf0ccb5b933ac29c834c0aeea8c123b572950d  code/e6_state.py
+da5c2d393389a9f38f6076c5119a022a923068b8aa06e53ef2e354925fcc87c6  code/e6_weights.py
+a784a1cb7f92f8ad250fd7e681ed79f46988b2748cfd080778c4e8769932fe76  code/e8_driver.py
+5e4517fb92055df6cca07269e3a04c7973fd592760882f3bc41efa2abc760da2  code/e8_formulas.py
+23913cdb043ed8264db20ac71d0fc351f76c33ce815b555375b6b1110c16cdae  code/e8_gate.py
+02ce026a41c41edce62dbc38c4913865f2981603f390aed436ba0aaf5ff7dd58  code/e8_localcheck.py
+91273acf4c957a5bda7665ef45a6da5209dc3aab37df256a8fdc66b7b9f98893  code/e8_paths.py
+1e4e55a3c3c829dbaaaabcbf5faf826a8a9775469380444e97329fc9a25d38fe  code/e8_report.py
+b6956562a9290e8c68579297f98f9eb7cbdd1d420eb02d1502e13d564d807329  code/e8_scheme.py
+96b83e2bc411fc82c7c15d51caf7b32231f596fd1685fcc251117a0aba1b25b6  code/e8_step.py
+f5d7a35c5bf7520f8740271c1970496612f3fdf01f542010bb6ffff7a0e4b3fa  code/e8_weights.py
+3d34f2854c76f143195f90d58c654acb905195b250383a49b9fc3bf82cc60a4e  code/e8_worker.py
+631524c3a7179194a2cfe7242e4c47baab632e0d1d08d300cd95ef81d0d32734  code/e6_weights.json
+90f79a75c97a45e982d2e022afc98ff686b7426c084fed05d081db2f61be78dc  code/e7b_joint_weights.json
+38b3d6c2cb63db081a02f319fbdb18c7c2542c3d36730e00b7d31e376659273a  code/e8_chain.slurm
+f8ba105ba46d8acc06d9a5d280eb190575fc85343d1634a4d3426fa0d8443706  code/deploy.sh
+5de847cd0a986c79601042af2173d43af1c70b88940e05dcf24f1d38f713bea8  spec/E8_stability_confirmation_instructions.md
+21fe6ef5cedeff83b979c04d6d5684f429cc6ff4c6efcb3cbb3554cb7f7d5052  spec/SPEC.md
+f9e63af49f70129c543a0880b8a29746d2c2d6253b399142b1f39a868627e6fa  spec/USER_RULING_2026-10-05_2105.md
+
+2026-10-06 (user-approved fair-comparison control): e8_paths.py + fair_entries() and stage 'fair' (today's scheme as
+Section 2.4 with tau_P = 1e-6, the four shared cells; results under results/fair_control).  No other file changed.
+
+2026-10-06 (user request): e8_paths.py + strong90_entries() / stage 'strong90' (strong heater 128^3, 90x, arms S0/S2/S1 at
+tau_in 1e-3; results/strong90).  e8_worker.py: two ADDITIVE per-step log fields (chord_products_tf = A-application time,
+precond_cg_tf = M^-1 time, in t_f); no change to any computation.
+  e8_compare.py (new, pure python): comparison tables from stored entries (fair control, strong90); read-only.
+
+2026-10-06 (user approval): e8_paths.py + decide_entries() / stage 'decide' (5 cells x {new S0, earlier scheme tau_P 1e-6
+S0}; results/decide).  No other file changed.
+2026-10-06 19:25 (user revision of the deciding runs): job 25090763 cancelled BEFORE it started (no entries existed);
+e8_paths.decide_entries -> 200 steps Taylor-Green / 50 blast, new tag E8E, e4=True; e8_worker: e4_band / e4_pr and
+per-step E4 (p, rho) of u_{n+1} and of the RK3 reference (only for entries with e4=True; additive); e8_compare: decide().
+2026-10-06 23:40: e8_compare.decide + S0 clause split (1e-6 / 10*floor / pass cap), inner-cap pass counts, per-step G/G0 vs S0 threshold at steps 1/50/100/171/200 (read-only reporting).
+
+2026-10-07 Part D2 (diagnostic, arms labelled; production rules unchanged): e8_step.py chord linearisation point made an
+attribute (Au/Af/Aul2 = u_n/f_n/|u_n| by default -> production numerically identical) + refresh_A() used only when
+cfg chord_refresh in {'every','after2'}; e8_worker.run_CHORD (lockstep arms a/b/c, one-step error vs RK3 from the same
+u_n, diff vs arm a over the one-step error); e8_paths.d2_entries (+128^3 M=10 only after results/d2/RUN_128);
+e8_driver --d2-check; e8_chain.slurm d2 condition block.  Laptop CPU mock: all three arms ran end to end.
+
+2026-10-07 deciding runs v2 (coordinator): e8_step.mheat_class (prec_heat 'l6c' = E10 Lever-6 arm 6c imported READ-ONLY
+from E10_step_reuse/code/e10_lev6.make_mheat; default = production MHeat, unchanged) + exact-L products inside M counted
+into n_L; e8_scheme.Step6 uses the same selector and an optional chord_refresh='every' (A at the current iterate from
+pass 2); e8_paths.decide2_entries (TG 128 M20/M30, TG 64 M10 with l6c; blast 64 M5 / 128 M10 with chord refresh; both
+schemes; TG128 M20 first); e8_worker REUSED += e10_lev6.py, e10_gpu.py (sha recorded in every entry); e8_compare
+decide2 + 90% verdict rule.  Laptop CPU mock: all 10 configurations ran.  Local E10 shas at deploy:
+  dbd3d05d4f665ead41700ec9d394843f47e51c9e94dda98842b5d2351034c73e e10_lev6.py
+  bfb9e0183bcd3c1511c4c0bfcea52e4628e6aa366ccea870e5369b429183662d e10_gpu.py

@@ -1,0 +1,39 @@
+{
+ "doc": "E13 PART_A measurement 4: production-setting 20-step marches of each residual form on the 12 at-rest-blocker cells\n(E9 part F) and optional steep cells.  Production cfg (tau_P 1e-3, tau_in 1e-3, caps 10 passes / 100 inner, tau_cg 1e-3),\nthe RULED stop rule (USER RULING 2026-10-07, code/tools/stop_rule.py: floor over passes only, accepted only if <= 1e-3 G0, else the step fails and the march ends), floored norm, relaxed weights.\nUsage: python prod.py <arm> [cells comma list]  -> results/A/prod/<arm>.json (checkpoint after every cell)\nPass (as part F): 20 finite steps, no capped step, and (waves) mean amplitude ratio over steps 6-20 within 2% of the\nlinear prediction of the same scheme on the Fourier symbols (companion matrix, full-WENO5-Z symbol).\nHistory: exact states at t = -2dt, -dt, 0 (u_{n-2} only used for the S2 estimate of R5 and RX2s's first step).\nPer-step counts: passes (solve + post), inner iterations (all FGMRES), f evaluations (full, frozen, captures).",
+ "arm": "R4-2",
+ "cells": {
+  "rest_y1": {
+   "cell": "rest_y1",
+   "dt": 0.03978974729718483,
+   "status": "ok",
+   "steps_done": 20,
+   "CFL_ac": 2.5465438270198293,
+   "capped_steps": 0,
+   "stops": {
+    "S0_rel1e-6": 20
+   },
+   "post_stops": {
+    "cap": 18,
+    "reverted": 1,
+    "met": 1
+   },
+   "passes_mean": 4.0,
+   "solve_passes_mean": 2.0,
+   "inner_per_step_mean": 25.95,
+   "f_full_per_step": 6.0,
+   "f_frozen_per_step": 65.9,
+   "captures_per_step": 1.0,
+   "f_equiv_per_step": 72.9,
+   "final_G_over_G0_max": 7.249355199915293e-07,
+   "r5_applied": 0,
+   "r5_lag_over_est": [],
+   "post_final_G_over_G0_max": 3.678565611223305e-05,
+   "wall_s": 18.4,
+   "ratio_mean_6_20": 0.9994496601603157,
+   "pred_ratio_mean_6_20": 0.9994490426845615,
+   "absR_iy": 0.9996172336870546,
+   "ratio_vs_pred_rel": 6.17816144465877e-07,
+   "PASS": true
+  }
+ }
+}

@@ -1,0 +1,28 @@
+Traceback (most recent call last):
+  File "C:\Users\mouza\Downloads\qg-closure\Stable_implicit_ML_augmented_time_integration_scheme\experiments\E9_sound_in_L\code\partD_pilot\e9_toy_g.py", line 311, in <module>
+    out["A_jaxfluids_unit"] = unit_test_jaxfluids()
+                              ^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\mouza\Downloads\qg-closure\Stable_implicit_ML_augmented_time_integration_scheme\experiments\E9_sound_in_L\code\partD_pilot\e9_toy_g.py", line 47, in unit_test_jaxfluids
+    y_orig = jnp.stack([holder.orig(buf, ax, j) for ax in range(3) for j in range(2)])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\mouza\u1venv\Lib\site-packages\jax\_src\numpy\lax_numpy.py", line 4453, in stack
+    return lax.stack(arrays, axis=axis)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\mouza\u1venv\Lib\site-packages\jax\_src\lax\lax.py", line 2136, in stack
+    return stack_p.bind(*arrays, axis=axis)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\mouza\u1venv\Lib\site-packages\jax\_src\core.py", line 731, in bind
+    return self.bind_with_trace(prev_trace, args, avals, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\mouza\u1venv\Lib\site-packages\jax\_src\core.py", line 739, in bind_with_trace
+    return trace.process_primitive(self, args, params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\mouza\u1venv\Lib\site-packages\jax\_src\core.py", line 1320, in process_primitive
+    return primitive.impl(*args, **params)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\mouza\u1venv\Lib\site-packages\jax\_src\dispatch.py", line 88, in apply_primitive
+    outs = fun(*args)
+           ^^^^^^^^^^
+ValueError: All input arrays must have the same shape. Got (5, 9, 8, 8), (5, 9, 8, 8), (5, 8, 9, 8), (5, 8, 9, 8), (5, 8, 8, 9), (5, 8, 8, 9).
+--------------------
+For simplicity, JAX has removed its internal frames from the traceback of the following exception. Set JAX_TRACEBACK_FILTERING=off to include these.

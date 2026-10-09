@@ -1,0 +1,269 @@
+{
+ "doc": "Preconditioner variants (dense, frozen state): eig(M^-1 A_chord) for\n  heatonly_prod : (I - g Lk_EE)^5, E row only (production MHeat)\n  heatonly_cpl  : (I - g Lc)^5, Lc v = (0, 0, Lk(kf, dT(v))) = frozen-kappa heat Jacobian WITH the rho/m -> E coupling\n                  (exactly solvable by the energy-row reduction: one extra Lk per factor)\n  heatonly_exact: (I - g L_heat_exact)^5 (incl. kappa')\n  sil_prod      : (I - g (L_ac + K_sym on E))^5 (the elimination as coded)\n  sil_cpl       : (I - g (L_ac + Lc))^5\n  sil_exact     : (I - g (L_ac + L_heat_exact))^5",
+ "rows": [
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 10.0,
+   "CFL": 0.3,
+   "x": 22.6,
+   "arm": "heatonly_prod",
+   "minRe": 0.5747,
+   "nneg": 0,
+   "maxabs": 1.687
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 10.0,
+   "CFL": 0.3,
+   "x": 22.6,
+   "arm": "heatonly_cpl",
+   "minRe": 0.9731,
+   "nneg": 0,
+   "maxabs": 1.242
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 10.0,
+   "CFL": 0.3,
+   "x": 22.6,
+   "arm": "heatonly_exact",
+   "minRe": 0.9731,
+   "nneg": 0,
+   "maxabs": 1.242
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 10.0,
+   "CFL": 0.3,
+   "x": 22.6,
+   "arm": "sil_prod",
+   "minRe": 0.5742,
+   "nneg": 0,
+   "maxabs": 1.765
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 10.0,
+   "CFL": 0.3,
+   "x": 22.6,
+   "arm": "sil_cpl",
+   "minRe": 0.9638,
+   "nneg": 0,
+   "maxabs": 1.297
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 10.0,
+   "CFL": 0.3,
+   "x": 22.6,
+   "arm": "sil_exact",
+   "minRe": 0.9993,
+   "nneg": 0,
+   "maxabs": 1.297
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 30.0,
+   "CFL": 0.9,
+   "x": 67.8,
+   "arm": "heatonly_prod",
+   "minRe": -4.9692,
+   "nneg": 46,
+   "maxabs": 4.969
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 30.0,
+   "CFL": 0.9,
+   "x": 67.8,
+   "arm": "heatonly_cpl",
+   "minRe": 0.8522,
+   "nneg": 0,
+   "maxabs": 1.829
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 30.0,
+   "CFL": 0.9,
+   "x": 67.8,
+   "arm": "heatonly_exact",
+   "minRe": 0.905,
+   "nneg": 0,
+   "maxabs": 1.829
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 30.0,
+   "CFL": 0.9,
+   "x": 67.8,
+   "arm": "sil_prod",
+   "minRe": -63.8559,
+   "nneg": 12,
+   "maxabs": 175.164
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 30.0,
+   "CFL": 0.9,
+   "x": 67.8,
+   "arm": "sil_cpl",
+   "minRe": 0.8481,
+   "nneg": 0,
+   "maxabs": 2.062
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 30.0,
+   "CFL": 0.9,
+   "x": 67.8,
+   "arm": "sil_exact",
+   "minRe": 0.9971,
+   "nneg": 0,
+   "maxabs": 2.072
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 3.0,
+   "x": 225.9,
+   "arm": "heatonly_prod",
+   "minRe": -76.5129,
+   "nneg": 100,
+   "maxabs": 76.513
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 3.0,
+   "x": 225.9,
+   "arm": "heatonly_cpl",
+   "minRe": -0.6531,
+   "nneg": 24,
+   "maxabs": 4.98
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 3.0,
+   "x": 225.9,
+   "arm": "heatonly_exact",
+   "minRe": -0.6501,
+   "nneg": 20,
+   "maxabs": 4.98
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 3.0,
+   "x": 225.9,
+   "arm": "sil_prod",
+   "minRe": -37865.0607,
+   "nneg": 38,
+   "maxabs": 175595.927
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 3.0,
+   "x": 225.9,
+   "arm": "sil_cpl",
+   "minRe": -3.7608,
+   "nneg": 10,
+   "maxabs": 38.336
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 3.0,
+   "x": 225.9,
+   "arm": "sil_exact",
+   "minRe": 0.9687,
+   "nneg": 0,
+   "maxabs": 6.254
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 300.0,
+   "CFL": 9.0,
+   "x": 677.7,
+   "arm": "heatonly_prod",
+   "minRe": -700.1847,
+   "nneg": 116,
+   "maxabs": 700.185
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 300.0,
+   "CFL": 9.0,
+   "x": 677.7,
+   "arm": "heatonly_cpl",
+   "minRe": -89.988,
+   "nneg": 82,
+   "maxabs": 89.988
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 300.0,
+   "CFL": 9.0,
+   "x": 677.7,
+   "arm": "heatonly_exact",
+   "minRe": -16.7437,
+   "nneg": 76,
+   "maxabs": 25.705
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 300.0,
+   "CFL": 9.0,
+   "x": 677.7,
+   "arm": "sil_prod",
+   "minRe": -26670012.0259,
+   "nneg": 82,
+   "maxabs": 100898073.486
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 300.0,
+   "CFL": 9.0,
+   "x": 677.7,
+   "arm": "sil_cpl",
+   "minRe": -351.4972,
+   "nneg": 22,
+   "maxabs": 1956.07
+  },
+  {
+   "problem": "spot",
+   "N": 64,
+   "M": 300.0,
+   "CFL": 9.0,
+   "x": 677.7,
+   "arm": "sil_exact",
+   "minRe": 0.816,
+   "nneg": 0,
+   "maxabs": 24.244
+  }
+ ]
+}

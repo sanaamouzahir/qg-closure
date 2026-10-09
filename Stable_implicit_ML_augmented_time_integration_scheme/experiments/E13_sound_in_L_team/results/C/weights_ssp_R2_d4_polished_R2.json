@@ -1,0 +1,140 @@
+{
+ "doc": "PART_C C2: weight search with the target box restricted to |z_N| <= R (R = 3 or 2.5).\nPattern of E9 baseE/partE_b4.py (copied logic, not imported, so the E9 file is untouched), with:\n  - target: z_L = x_h + i y, x_h in [-100, 0], y in [0, 100];  z_N = r e^{i phi}, r <= R, phi in [90, 270] deg\n  - family: joint 4th-order conditions, numerators of degree deg (4, 5, 6), gamma fixed (production) or free\n  - HARD barrier (E9 incident: a soft penalty returned an inadmissible optimum): any inadmissible point scores\n    1e3 + violation; admissibility = W_d < 0 on x < 0 (or, variant 'wdfree', no zero of the leading coefficient a\n    for real z_N in [-ZMAX, 0] on x in [-100, 0]), no growing-mode pole on [-100, 0] (20,000 points; 100,000 in the\n    final check), rho <= 1 on the real axis and the left sector\n  - objective log(max rho) on the coarse target grid; once max rho <= 1 + 1e-12, a tie-breaker 1e-2 * (local error\n    ratio to option B - 1) on a small-z set (prefers accurate sets among the stable ones)\n  - start point: the relaxed set (padded/projected into the family) and option B in the initial population\n  - wall limit (DE callback stops the search) and a JSON checkpoint of the best point every generation\nFinal report per run (fine grid): max rho on |z_N| <= 2 / 2.5 / 3, min Re mu on the target, Doppler-line smallest\n|z_N| with rho > 1 per x_h, dissipation limit (first acoustic CFL with Re mu <= 0 on the WENO5 sound locus), residual\norders and leading coefficients, local error vs option B, |R(iy)|, pole count on the Doppler line (winding number).\nVariant 'ssp': adds the steady-state-preservation identity q == 0 (see c_common.q_poly; the U5 finding).\nUsage: python c2_search.py <R> <deg> <gamma_free 0/1> [wdfree] [ssp] [wall=<s>]",
+ "start": "weights_ssp_R2_d4.json",
+ "R": 2.0,
+ "deg": 4,
+ "ssp": true,
+ "obj_start_dense": 0.005470958517233178,
+ "obj_end_dense": 2.2204460492503128e-16,
+ "coeffs": {
+  "n1": [
+   0.6041666666666667,
+   -0.6688305745538096,
+   0.22165346642442535,
+   -0.03580395169524575,
+   0.0011404447455216741
+  ],
+  "nn": [
+   0.4166666666666666,
+   -0.22411048531768468,
+   0.030969396029136616,
+   0.02324480180333209,
+   0.0007151440537197005
+  ],
+  "nm": [
+   -0.020833333333333322,
+   0.0026718541892326968,
+   -0.007951412920671645,
+   -0.00589040079792649,
+   -0.00019353722974944408
+  ],
+  "nd": [
+   -0.12499999999999999,
+   0.1430344925685782,
+   -0.03308005410513004,
+   0.0020504598705109647,
+   2.3560278674151333e-06
+  ]
+ },
+ "gamma": 0.2780538411364523,
+ "violation": 0.0,
+ "report": {
+  "max_rho |zN|<=2": 1.0000064605615904,
+  "at |zN|<=2": {
+   "x_h": 0.0,
+   "y": 2.007592595764402,
+   "zN": [
+    -3.6739403974420594e-16,
+    -2.0
+   ]
+  },
+  "min_Re_mu |zN|<=2": 0.2269880070832171,
+  "max_rho |zN|<=2.5": 1.156017333279254,
+  "at |zN|<=2.5": {
+   "x_h": 0.0,
+   "y": 6.132328594961434,
+   "zN": [
+    -4.592425496802574e-16,
+    -2.5
+   ]
+  },
+  "min_Re_mu |zN|<=2.5": -0.03957944018272963,
+  "max_rho |zN|<=3": 1.4527000172359221,
+  "at |zN|<=3": {
+   "x_h": 0.0,
+   "y": 7.153441833910862,
+   "zN": [
+    -5.51091059616309e-16,
+    -3.0
+   ]
+  },
+  "min_Re_mu |zN|<=3": -0.422494430122739,
+  "Doppler line smallest |zN| with rho>1 per x_h": {
+   "0.0": 2.0026695003096853,
+   "-0.5": 3.0819414539931937,
+   "-1.0": 3.8256690177632158,
+   "-2.0": 5.134396615146069,
+   "-5.0": 8.782050348709374
+  },
+  "dissipation limit (acoustic CFL, Re mu = 0 on WENO5 sound locus)": 9.6,
+  "max rho on WENO5 sound locus CFL<=50": 1.0000000000000016,
+  "residual_orders": [
+   [
+    5,
+    0.000530048235151332
+   ],
+   [
+    3,
+    0.00036208289029707186
+   ],
+   [
+    2,
+    -0.005491041401051356
+   ],
+   [
+    1,
+    0.00919472506387628
+   ]
+  ],
+  "local error ratio to option B (9 small-z points)": [
+   0.5835968408998436,
+   0.5129582995951549,
+   0.8333725242491411,
+   0.07965995133047965,
+   0.5415672896325874,
+   1.217585510913714,
+   1.0,
+   1.0,
+   0.09427848994357826
+  ],
+  "local error ratio mean / max": [
+   0.6514465451738333,
+   1.217585510913714
+  ],
+  "absR_iy_2_5_20": [
+   0.9891641909693533,
+   0.844539176482356,
+   0.3288496433142448
+  ],
+  "pole_check_100k": {
+   "Wd_neg_everywhere": true,
+   "max_Wd": -0.00010891876364025368,
+   "pole_free": true,
+   "first_pole_x": null
+  },
+  "poles on Doppler line (winding, y<=100, Ma<=0.9) per x_h": {
+   "0.0": -1,
+   "-0.5": -1,
+   "-2.0": -1,
+   "-10.0": -1
+  },
+  "max rho real axis & left sector": 0.980198673309285,
+  "q coefficients (steady-state defect; 0 = preserves f(U)=0 states)": [
+   -1.1102230246251565e-16,
+   1.1102230246251565e-16,
+   0.0,
+   -1.0408340855860843e-17,
+   4.336808689942018e-19
+  ]
+ }
+}

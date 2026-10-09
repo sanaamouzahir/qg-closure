@@ -1,0 +1,33 @@
+{
+ "doc": "E13 PART_E tasks E2-E4: marches of a fixed end time, Delta t sweep, for every arm and baseline.\nUsage: python e4_march.py <problem> <arm> [M list]      (M = Delta t / h_RK3; default = geometric sweep)\nArms (cfg = stepE dicts; one change at a time from the named parent):\n  H     heat-only production step (option B, full residual, production norm, MHeat, energy-row predictor)\n  Hx    H with the EXACT heat factor in M (energy-row reduction incl. rho/m coupling and kappa', FGMRES + frozen-kappa CG)\n  Hxfz  Hx with the frozen-at-u_n residual (ablation: residual)\n  Hxfl  Hx with the floored norm (ablation: norm)\n  S     sound-in-L step as specified (relaxed, frozen at u_n, floored norm, lac1d elimination 'sym' heat, full3 predictor)\n  Sx    S with the EXACT sound-in-L factor in M (3-field FGMRES on I - g(L_ac + L_heat exact), elimination-preconditioned)\n  SxB   Sx with option B weights (ablation: weights; gas at rest only)\n  rk3   SSP-RK3 at h_RK3 (full f)\n  split RK3 on the flow (f without heat) at the acoustic step 0.9 dx / max(|u| + c) + Strang SDIRK2 conduction on the\n        internal energy (rho, m and kappa frozen per substep, energy-row Jacobi-CG to 1e-6)  (E11 FULL_REPORT 0.5)\nStop rule: USER RULING 2026-10-07 (code/tools/stop_rule.RulingRule), failed step ends the march.\nHistory: u_0 = initial state, u_1 = RK3 over Delta t with substeps <= h_RK3/2; the march runs from t = Delta t to T_end.\nReference: RK3 at h_RK3/2 to T_end (self-error = |RK3(h_RK3) - RK3(h_RK3/2)|), cached in results/E/ref_<problem>.npz.\nStable (largest-stable-Delta-t definition, fixed once for all problems): the march reaches T_end finite, no step failed by\nthe stop rule, no capped step, and the end error (problems.rel_err, all cells) <= ERR_BOUND = 0.1.\nCheckpoint after every cell to results/E/march_<problem>_<arm>.json.",
+ "problem": "heater",
+ "arm": "split",
+ "cells": {
+  "ac": {
+   "arm": "split",
+   "M": 6197.1408339349755,
+   "dt_mean": 0.013333333333333334,
+   "n_steps": 15,
+   "status": "ok",
+   "err": 0.07838660074851245,
+   "n_f": 45,
+   "n_Lk": 1515,
+   "cg_its_mean": 24.25,
+   "cost_counted": 178.79152243925424,
+   "cost_wall": 170.78638074924677,
+   "cost_counted_per_time": 893.9576121962712,
+   "cost_wall_per_time": 853.9319037462338,
+   "t_f_s": 0.0011309280002024026
+  }
+ },
+ "h_rk3": 2.151529824902675e-06,
+ "h_ac": 0.009937675164200136,
+ "h_heat": 2.151529824902675e-06,
+ "kap0": 0.216,
+ "T_end": 0.2,
+ "ref_self_err": 3.511525644843895e-10,
+ "ERR_BOUND": 0.1,
+ "lambda_heat_max": 1049950.5857894332,
+ "smax": 0.7075346983899862,
+ "stop_rule": "USER RULING 2026-10-07 (RulingRule)"
+}

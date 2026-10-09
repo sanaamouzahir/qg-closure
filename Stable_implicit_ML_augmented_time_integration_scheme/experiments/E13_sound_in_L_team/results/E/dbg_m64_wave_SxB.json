@@ -1,0 +1,57 @@
+{
+ "doc": "E13 PART_E (successor) DIAGNOSTIC: why does the sound-in-L step with option-B weights and the exact factor (arm SxB)\nfail step 1 on the wave at M = 64 (floor 1.4e-3 G0, pass 2 INCREASES G)?\nProblem: sound wave at rest with heat (heat binds h_RK3 by 30), N = 128.  Step 1 only (u_0 = initial state, u_1 = RK3).\nVariants (each one change from SxB; tolerances changed ONLY in this diagnostic, never in a comparison march):\n  base      : SxB as marched (tau_in 1e-3, inner cap 100, tau_cg 1e-3)                   -> must reproduce 1.4e-3, 2.0e-3\n  tight_in  : tau_in 1e-8, inner cap 400                                                 (inexact chord solve?)\n  tight_cg  : tau_cg 1e-8 (exact factor solves, i.e. M^-1 = F^-5 exactly)                 (inexact preconditioner?)\n  tight_all : both\nChord-consistency check at the iterate after pass 1 (base): d = A^-1 G (tight), then the directional derivative of the\nresidual J_G d by central FD of G (steps 1e-2..1e-5 of |d|) vs A d:  mismatch = |J_G d - A d| / |A d| (floored norm).\nIf pass 2 is to contract, |(A - J_G) A^-1 G| < |G| is needed, i.e. mismatch < 1 along the Newton direction.\nAlso: the share of G after pass 1 in grid-scale modes (k >= N/3), per field.\nWrites results/E/dbg_m64_wave_SxB.json.",
+ "problem": "wave",
+ "arm": "SxB",
+ "M": 64.0,
+ "dt": 0.014705882352941176,
+ "CFL": 1.8825990920099391,
+ "variants": {
+  "base": {
+   "status": "failed_stop_rule",
+   "stop": "S0fix_FAIL_floor",
+   "Ghist": [
+    0.0013975716040127708,
+    0.0020307882719082693
+   ],
+   "inner_its": [
+    4,
+    15
+   ],
+   "G0": 0.5905959463950173,
+   "cg_its_mean": 9.19533527696793,
+   "fx_its_mean": 3.6
+  },
+  "tight_in": {
+   "status": "ok",
+   "stop": "S0_rel1e-6",
+   "Ghist": [
+    0.0009819152972805711,
+    1.1010843874305813e-07
+   ],
+   "inner_its": [
+    400,
+    400
+   ],
+   "G0": 0.5905959463950173,
+   "cg_its_mean": 9.134207665126393,
+   "fx_its_mean": 3.67875
+  },
+  "tight_cg": {
+   "status": "ok",
+   "stop": "S0_rel1e-6",
+   "Ghist": [
+    0.0010811507605623775,
+    0.00012318404728655285,
+    3.021774712008476e-07
+   ],
+   "inner_its": [
+    2,
+    5,
+    3
+   ],
+   "G0": 0.5905959463950173,
+   "cg_its_mean": 18.885245901639344,
+   "fx_its_mean": 6.08
+  }
+ }
+}

@@ -1,0 +1,269 @@
+{
+ "doc": "Preconditioner variants (dense, frozen state): eig(M^-1 A_chord) for\n  heatonly_prod : (I - g Lk_EE)^5, E row only (production MHeat)\n  heatonly_cpl  : (I - g Lc)^5, Lc v = (0, 0, Lk(kf, dT(v))) = frozen-kappa heat Jacobian WITH the rho/m -> E coupling\n                  (exactly solvable by the energy-row reduction: one extra Lk per factor)\n  heatonly_exact: (I - g L_heat_exact)^5 (incl. kappa')\n  sil_prod      : (I - g (L_ac + K_sym on E))^5 (the elimination as coded)\n  sil_cpl       : (I - g (L_ac + Lc))^5\n  sil_exact     : (I - g (L_ac + L_heat_exact))^5",
+ "rows": [
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 0.042,
+   "x": 225.9,
+   "arm": "heatonly_prod",
+   "minRe": -47.2771,
+   "nneg": 4,
+   "maxabs": 47.277
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 0.042,
+   "x": 225.9,
+   "arm": "heatonly_cpl",
+   "minRe": -47.2713,
+   "nneg": 6,
+   "maxabs": 47.271
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 0.042,
+   "x": 225.9,
+   "arm": "heatonly_exact",
+   "minRe": 0.9974,
+   "nneg": 0,
+   "maxabs": 1.015
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 0.042,
+   "x": 225.9,
+   "arm": "sil_prod",
+   "minRe": -290.5203,
+   "nneg": 12,
+   "maxabs": 290.52
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 0.042,
+   "x": 225.9,
+   "arm": "sil_cpl",
+   "minRe": -47.2624,
+   "nneg": 6,
+   "maxabs": 47.262
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 100.0,
+   "CFL": 0.042,
+   "x": 225.9,
+   "arm": "sil_exact",
+   "minRe": 0.9993,
+   "nneg": 0,
+   "maxabs": 1.025
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 1000.0,
+   "CFL": 0.423,
+   "x": 2259.0,
+   "arm": "heatonly_prod",
+   "minRe": -108632.629,
+   "nneg": 16,
+   "maxabs": 108632.629
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 1000.0,
+   "CFL": 0.423,
+   "x": 2259.0,
+   "arm": "heatonly_cpl",
+   "minRe": -108642.0663,
+   "nneg": 10,
+   "maxabs": 108642.066
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 1000.0,
+   "CFL": 0.423,
+   "x": 2259.0,
+   "arm": "heatonly_exact",
+   "minRe": 0.9733,
+   "nneg": 0,
+   "maxabs": 1.151
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 1000.0,
+   "CFL": 0.423,
+   "x": 2259.0,
+   "arm": "sil_prod",
+   "minRe": -302141105.6514,
+   "nneg": 14,
+   "maxabs": 302141105.651
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 1000.0,
+   "CFL": 0.423,
+   "x": 2259.0,
+   "arm": "sil_cpl",
+   "minRe": -116822.9216,
+   "nneg": 10,
+   "maxabs": 116822.922
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 1000.0,
+   "CFL": 0.423,
+   "x": 2259.0,
+   "arm": "sil_exact",
+   "minRe": 0.9932,
+   "nneg": 0,
+   "maxabs": 1.269
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 3000.0,
+   "CFL": 1.269,
+   "x": 6777.0,
+   "arm": "heatonly_prod",
+   "minRe": -6353570.9621,
+   "nneg": 20,
+   "maxabs": 6353570.962
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 3000.0,
+   "CFL": 1.269,
+   "x": 6777.0,
+   "arm": "heatonly_cpl",
+   "minRe": -6042055.1429,
+   "nneg": 12,
+   "maxabs": 6042055.143
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 3000.0,
+   "CFL": 1.269,
+   "x": 6777.0,
+   "arm": "heatonly_exact",
+   "minRe": 0.8408,
+   "nneg": 0,
+   "maxabs": 1.488
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 3000.0,
+   "CFL": 1.269,
+   "x": 6777.0,
+   "arm": "sil_prod",
+   "minRe": -218628113069.2858,
+   "nneg": 19,
+   "maxabs": 218628113069.286
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 3000.0,
+   "CFL": 1.269,
+   "x": 6777.0,
+   "arm": "sil_cpl",
+   "minRe": -37302151.5706,
+   "nneg": 18,
+   "maxabs": 37302151.571
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 3000.0,
+   "CFL": 1.269,
+   "x": 6777.0,
+   "arm": "sil_exact",
+   "minRe": 0.9795,
+   "nneg": 0,
+   "maxabs": 1.949
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 10000.0,
+   "CFL": 4.232,
+   "x": 22590.0,
+   "arm": "heatonly_prod",
+   "minRe": -25621143.9294,
+   "nneg": 25,
+   "maxabs": 33029733.716
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 10000.0,
+   "CFL": 4.232,
+   "x": 22590.0,
+   "arm": "heatonly_cpl",
+   "minRe": -2999073641.8205,
+   "nneg": 28,
+   "maxabs": 2999073641.821
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 10000.0,
+   "CFL": 4.232,
+   "x": 22590.0,
+   "arm": "heatonly_exact",
+   "minRe": -2.7464,
+   "nneg": 12,
+   "maxabs": 6.84
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 10000.0,
+   "CFL": 4.232,
+   "x": 22590.0,
+   "arm": "sil_prod",
+   "minRe": -292456101448347.94,
+   "nneg": 26,
+   "maxabs": 292456101448347.94
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 10000.0,
+   "CFL": 4.232,
+   "x": 22590.0,
+   "arm": "sil_cpl",
+   "minRe": -126144642.7648,
+   "nneg": 15,
+   "maxabs": 20118782675.47
+  },
+  {
+   "problem": "heater",
+   "N": 64,
+   "M": 10000.0,
+   "CFL": 4.232,
+   "x": 22590.0,
+   "arm": "sil_exact",
+   "minRe": -0.5895,
+   "nneg": 1,
+   "maxabs": 15.177
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+E9 Part H provenance, v2 (laptop, 2026-10-07T15:33:24Z). Deployed files (sha256):
+cb318ebd1df116966e684ed766fcdb2835625341e6c37faf4904a498b8e48400  e9_h.py
+de598042ac8c11dcaa8d914c437ebce99b34c7357f2a0723adf800504d5f7b6b  e9_frozen_primal_v2.py
+610fa3c66b59ab64c4d51c2c6480be3e3ff8d32d005f1ce42a2d848e5cafe2a4  e9_h.slurm
+fd2ea9086392141d97615060bbdb2360f43f4786098719d1556f88cd51d442a6  deploy_e9h.sh
+Change vs the first run (job 25112506, AttributeError in the wrapper): e9_h.py imports e9_frozen_primal_v2 (polynomials and
+weights from s_, _dr, eps, _cr only; capture returns the original method's output), fails fast on the frozen-primal self-check
+(threshold 1e-10) as its first action, and uses new entry ids H2|... (the first run's H|... entries stay untouched).
+v1 e9_frozen_primal.py stays deployed on ORCD (unused); its laptop sha:
+03aa993a4d9f08ef6ed21253572e76477f787bd677b96b5eb21243079dd6992f  e9_frozen_primal.py
+Imported READ-ONLY on ORCD (laptop shas; equal to ORCD shas at the 2026-10-07 probe; the job log prints them again):
+bfb9e0183bcd3c1511c4c0bfcea52e4628e6aa366ccea870e5369b429183662d  ../../../E10_step_reuse/code/e10_gpu.py
+2530fdd01bc70dc5708ba5a5e6af473b584e6a0c410c1990268eb933c76a53ce  ../../../E10_step_reuse/code/e10_lev.py
+4397ea55d544daf8181eac259620ed696d24f17b6fdc52f1793d14e780c69c19  ../../../E8_implicit_slope_first_march/code/e8_step.py
+b6956562a9290e8c68579297f98f9eb7cbdd1d420eb02d1502e13d564d807329  ../../../E8_implicit_slope_first_march/code/e8_scheme.py
+5e4517fb92055df6cca07269e3a04c7973fd592760882f3bc41efa2abc760da2  ../../../E8_implicit_slope_first_march/code/e8_formulas.py
+f5d7a35c5bf7520f8740271c1970496612f3fdf01f542010bb6ffff7a0e4b3fa  ../../../E8_implicit_slope_first_march/code/e8_weights.py
+a6fb960350070918b4958da4bb098ddb45525b532556dd36e7f2ae8992927814  ../../../E8_implicit_slope_first_march/code/e8_worker.py
+Laptop checks: smoke_toy.py (driver code path, v1 holder on the toy); v2 vs a real JAX-Fluids WENO5Z: capture 4.4e-16, use 6.7e-16, weights 1.8e-15.

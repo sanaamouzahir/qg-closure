@@ -1,0 +1,309 @@
+{
+ "env": {
+  "jax": "0.11.2",
+  "jaxlib": "0.11.2",
+  "device_kind": "NVIDIA L40S",
+  "platform": "gpu",
+  "host": "node4104",
+  "slurm_job_id": "24698726",
+  "x64": true,
+  "jaxfluids_file": "/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/U1_weno_stable_tangent_upstream/jxf/patched/src/jaxfluids/stencils/reconstruction/shock_capturing/weno/weno5_z.py"
+ },
+ "state_sha256": "4af6f5c84f5213dbdbf53dbb189819dbe0c6f272d66bc380c1b642b14507ca22",
+ "t": 1.1000093072655746,
+ "h_RK3": 1.1148977326439335e-05,
+ "C1_residual_jit_bitwise": true,
+ "f_finite": true,
+ "f_ref_rel": 0.0,
+ "linearity_setC_heater": {
+  "stock": {
+   "additivity_max": 0.009886578365172273,
+   "additivity_min": 0.009656526125743537,
+   "homogeneity3_max": 0.009922524759196154,
+   "fraction_entries_affected_max": 0.10257720947265625
+  },
+  "stable": {
+   "additivity_max": 2.7932298257929562e-14,
+   "additivity_min": 2.406654414594489e-14,
+   "homogeneity3_max": 3.354458082233871e-14,
+   "fraction_entries_affected_max": 0.0
+  }
+ },
+ "S2_3_gmres": {
+  "stock_h1": {
+   "gamma_h": 4.1808664974147505e-06,
+   "status": "not_converged",
+   "its": 300,
+   "cycles": 146,
+   "first_cycle_end": {
+    "its": 11,
+    "true": 8.831257146371854e-05,
+    "givens_estimate": 1.1309317853639951e-13
+   },
+   "true_residuals_per_cycle": [
+    [
+     0,
+     1.0,
+     null
+    ],
+    [
+     11,
+     8.831257146371854e-05,
+     1.1309317853639951e-13
+    ],
+    [
+     13,
+     8.717764555736623e-05,
+     1.133285533884199e-13
+    ],
+    [
+     15,
+     8.793494794455508e-05,
+     1.126183084352007e-13
+    ],
+    [
+     17,
+     8.808643450628453e-05,
+     1.138322074833139e-13
+    ],
+    [
+     19,
+     8.7517869354582e-05,
+     1.1351049187975923e-13
+    ],
+    [
+     21,
+     8.64064704945795e-05,
+     1.127840520127167e-13
+    ],
+    [
+     23,
+     8.70151838736969e-05,
+     1.0932450403372237e-13
+    ],
+    [
+     25,
+     8.824891695421488e-05,
+     1.1143120187218812e-13
+    ],
+    [
+     27,
+     8.716691748072015e-05,
+     1.1309595430367655e-13
+    ],
+    [
+     29,
+     8.739005130881939e-05,
+     1.0995597753842798e-13
+    ],
+    [
+     31,
+     8.690331599793807e-05,
+     1.088279327466009e-13
+    ]
+   ],
+   "true_final": 8.590942043944488e-05,
+   "min_givens_estimate": 1.088279327466009e-13,
+   "jax_scipy_gmres_true_residual": 8.78611493592453e-05
+  },
+  "stable_h1": {
+   "gamma_h": 4.1808664974147505e-06,
+   "status": "ok",
+   "its": 11,
+   "cycles": 1,
+   "first_cycle_end": {
+    "its": 11,
+    "true": 1.1309425603569403e-13,
+    "givens_estimate": 1.1309397579380609e-13
+   },
+   "true_residuals_per_cycle": [
+    [
+     0,
+     1.0,
+     null
+    ],
+    [
+     11,
+     1.1309425603569403e-13,
+     1.1309397579380609e-13
+    ]
+   ],
+   "true_final": 1.1309425603569403e-13,
+   "min_givens_estimate": 1.1309397579380609e-13,
+   "jax_scipy_gmres_true_residual": 2.9487986214401286e-14
+  },
+  "stock_h20": {
+   "gamma_h": 8.361732994829501e-05,
+   "status": "not_converged",
+   "its": 300,
+   "cycles": 46,
+   "first_cycle_end": {
+    "its": 30,
+    "true": 0.0017633109500826253,
+    "givens_estimate": 7.674296448151422e-11
+   },
+   "true_residuals_per_cycle": [
+    [
+     0,
+     1.0,
+     null
+    ],
+    [
+     30,
+     0.0017633109500826253,
+     7.674296448151422e-11
+    ],
+    [
+     40,
+     0.0017693425622157164,
+     5.511518578957192e-13
+    ],
+    [
+     46,
+     0.0017612122535057386,
+     6.417456239775383e-13
+    ],
+    [
+     52,
+     0.001753032572449956,
+     6.539255342413667e-13
+    ],
+    [
+     58,
+     0.0017685413892428903,
+     6.428663098944398e-13
+    ],
+    [
+     64,
+     0.001789991730163475,
+     6.709827778794411e-13
+    ],
+    [
+     70,
+     0.0017754625658491859,
+     7.208102348212451e-13
+    ],
+    [
+     76,
+     0.0017784602116466082,
+     7.845455791632156e-13
+    ],
+    [
+     82,
+     0.0017911040414442304,
+     8.758384193635298e-13
+    ],
+    [
+     89,
+     0.0017763662675448204,
+     4.5442827255092397e-13
+    ],
+    [
+     94,
+     0.0017714283836396424,
+     8.383119808169321e-13
+    ]
+   ],
+   "true_final": 0.001759637730096739,
+   "min_givens_estimate": 4.5442827255092397e-13,
+   "jax_scipy_gmres_true_residual": 0.0017653473001962127
+  },
+  "stable_h20": {
+   "gamma_h": 8.361732994829501e-05,
+   "status": "ok",
+   "its": 37,
+   "cycles": 2,
+   "first_cycle_end": {
+    "its": 30,
+    "true": 7.673821787424168e-11,
+    "givens_estimate": 7.673822179664608e-11
+   },
+   "true_residuals_per_cycle": [
+    [
+     0,
+     1.0,
+     null
+    ],
+    [
+     30,
+     7.673821787424168e-11,
+     7.673822179664608e-11
+    ],
+    [
+     37,
+     6.888852951096607e-13,
+     6.888856121255996e-13
+    ]
+   ],
+   "true_final": 6.888852951096607e-13,
+   "min_givens_estimate": 6.888856121255996e-13,
+   "jax_scipy_gmres_true_residual": 9.187675709858693e-13
+  }
+ },
+ "S5_3_reconstruction_variable": {
+  "CHAR-PRIMITIVE": {
+   "stock": {
+    "additivity_max": 0.022826630908344792,
+    "additivity_min": 0.022289324061772867,
+    "homogeneity3_max": 0.022827118418606893,
+    "fraction_entries_affected_max": 0.13989944458007814
+   },
+   "stable": {
+    "additivity_max": 6.430625137332347e-14,
+    "additivity_min": 5.65416153783614e-14,
+    "homogeneity3_max": 7.736015199576227e-14,
+    "fraction_entries_affected_max": 0.0
+   },
+   "primal_bitwise_stock_vs_patched": true,
+   "f_finite": true
+  },
+  "PRIMITIVE": {
+   "stock": {
+    "additivity_max": 4.4830735357554115e-05,
+    "additivity_min": 4.404147986015661e-05,
+    "homogeneity3_max": 4.483661654960333e-05,
+    "fraction_entries_affected_max": 0.024542999267578126
+   },
+   "stable": {
+    "additivity_max": 3.855747136135449e-15,
+    "additivity_min": 3.828446805714702e-15,
+    "homogeneity3_max": 4.0259409574841505e-15,
+    "fraction_entries_affected_max": 0.0
+   },
+   "primal_bitwise_stock_vs_patched": true,
+   "f_finite": true
+  },
+  "CONSERVATIVE": {
+   "stock": {
+    "additivity_max": 6.512133020697068e-05,
+    "additivity_min": 6.319789926095155e-05,
+    "homogeneity3_max": 6.574455816933848e-05,
+    "fraction_entries_affected_max": 0.02670745849609375
+   },
+   "stable": {
+    "additivity_max": 3.987713960656881e-15,
+    "additivity_min": 3.9442604570606875e-15,
+    "homogeneity3_max": 4.154805822703944e-15,
+    "fraction_entries_affected_max": 0.0
+   },
+   "primal_bitwise_stock_vs_patched": true,
+   "f_finite": true
+  },
+  "CHAR-CONSERVATIVE": {
+   "stock": {
+    "additivity_max": 0.022922977534555234,
+    "additivity_min": 0.02236760601392281,
+    "homogeneity3_max": 0.022966772491470794,
+    "fraction_entries_affected_max": 0.13949966430664062
+   },
+   "stable": {
+    "additivity_max": 7.12044665430164e-14,
+    "additivity_min": 6.319711385458489e-14,
+    "homogeneity3_max": 7.24626822514723e-14,
+    "fraction_entries_affected_max": 0.0
+   },
+   "primal_bitwise_stock_vs_patched": true,
+   "f_finite": true
+  }
+ }
+}

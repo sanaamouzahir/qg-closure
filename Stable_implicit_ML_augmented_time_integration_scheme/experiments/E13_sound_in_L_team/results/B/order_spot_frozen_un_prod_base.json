@@ -1,0 +1,138 @@
+{
+ "doc": "E13 PART_B driver: every stop rule of stepB on one (cell, residual form, norm), 20 steps, histories shared between\nrules for as long as their decisions coincide (a rule's march is exactly what it would be alone).\n\nCells = the 12 at-rest-blocker cells of code/base/partF_run.py (set-up copied verbatim: wave_state / companion from\npartC4, same dt, amplitudes, grids) and the smooth order problems of partG_order.py (wave, spot; M = 1, 2, 4, 8).\nForms: full | frozen_un | lin_uP (gcommon.RESIDUALS).  Norm: prod | floor (momentum scale floored at rho c = 1).\nSettings: production (tau_P 1e-3, tau_in 1e-3, caps 10 passes / 100 inner, tau_cg 1e-3), relaxed weights, FD c = 1e-7.\nPer accepted step and rule: stop kind, |G|/|G0|, passes, f-equivalents, inner its, capped flag;\n  solver error = |u_rule - u_tight| / |u_tight - u_RK3,1step| (u_tight: same Step class, gcommon.TIGHT cfg, stop 1e-8,\n  from the same history; u_RK3,1step = RK3 CFL 0.1 over dt from u_n); scheme error = |u - u_ref(t_n)|/|u_ref - u_bg|,\n  u_ref = RK3 CFL 0.1 accumulated from the initial state; waves: seeded-mode amplitude ratio vs the companion prediction.\nUsage: python march_rules.py cells <form> <norm> [cell,cell,...] [--no-tight]\n       python march_rules.py order <wave|spot> <form> <norm>\nWrites results/B/cells_<form>_<norm>.json (merged per cell, checkpoint after every cell) / order_<prob>_<form>_<norm>.json",
+ "problem": "spot",
+ "form": "frozen_un",
+ "norm": "prod",
+ "rows": {
+  "1": {
+   "M": 1,
+   "dt": 0.0032552083333333335,
+   "steps": 63,
+   "rules": {
+    "R": {
+     "status": "ok",
+     "steps_completed": 63,
+     "kinds": {
+      "S0_rel1e-6": 63
+     },
+     "global_err": 1.2747391780115312e-06,
+     "max_G_over_G0": 4.879853282918506e-07,
+     "nf_per_step": 25.158730158730158,
+     "inner_per_step": 7.079365079365079,
+     "eest_over_G0_median": 9.479145331000367e-06
+    },
+    "S0": {
+     "status": "ok",
+     "steps_completed": 63,
+     "kinds": {
+      "S0_rel1e-6": 63
+     },
+     "global_err": 1.2747391780115312e-06,
+     "max_G_over_G0": 4.879853282918506e-07,
+     "nf_per_step": 25.158730158730158,
+     "inner_per_step": 7.079365079365079,
+     "eest_over_G0_median": 9.479145331000367e-06
+    }
+   },
+   "wall_s": 5.4166975021362305
+  },
+  "2": {
+   "M": 2,
+   "dt": 0.006510416666666667,
+   "steps": 31,
+   "rules": {
+    "R": {
+     "status": "ok",
+     "steps_completed": 31,
+     "kinds": {
+      "S0_rel1e-6": 31
+     },
+     "global_err": 6.761729774549446e-06,
+     "max_G_over_G0": 8.072376449430096e-07,
+     "nf_per_step": 31.322580645161292,
+     "inner_per_step": 10.096774193548388,
+     "eest_over_G0_median": 6.340636012187016e-06
+    },
+    "S0": {
+     "status": "ok",
+     "steps_completed": 31,
+     "kinds": {
+      "S0_rel1e-6": 31
+     },
+     "global_err": 6.761729774549446e-06,
+     "max_G_over_G0": 8.072376449430096e-07,
+     "nf_per_step": 31.322580645161292,
+     "inner_per_step": 10.096774193548388,
+     "eest_over_G0_median": 6.340636012187016e-06
+    }
+   },
+   "wall_s": 4.01310658454895
+  },
+  "4": {
+   "M": 4,
+   "dt": 0.013020833333333334,
+   "steps": 15,
+   "rules": {
+    "R": {
+     "status": "ok",
+     "steps_completed": 15,
+     "kinds": {
+      "S0_rel1e-6": 15
+     },
+     "global_err": 0.00010452785062047129,
+     "max_G_over_G0": 6.62527764074311e-08,
+     "nf_per_step": 99.26666666666667,
+     "inner_per_step": 39.86666666666667,
+     "eest_over_G0_median": 0.0001486200282162792
+    },
+    "S0": {
+     "status": "ok",
+     "steps_completed": 15,
+     "kinds": {
+      "S0_rel1e-6": 15
+     },
+     "global_err": 0.00010452785062047129,
+     "max_G_over_G0": 6.62527764074311e-08,
+     "nf_per_step": 99.26666666666667,
+     "inner_per_step": 39.86666666666667,
+     "eest_over_G0_median": 0.0001486200282162792
+    }
+   },
+   "wall_s": 7.526387453079224
+  },
+  "8": {
+   "M": 8,
+   "dt": 0.026041666666666668,
+   "steps": 7,
+   "rules": {
+    "R": {
+     "status": "ok",
+     "steps_completed": 7,
+     "kinds": {
+      "S0fix_10x_floor": 1,
+      "S0_rel1e-6": 6
+     },
+     "global_err": 0.00154168029503414,
+     "max_G_over_G0": 1.4660378296901336e-06,
+     "nf_per_step": 470.14285714285717,
+     "inner_per_step": 207.42857142857142,
+     "eest_over_G0_median": 0.00016655278271937983
+    },
+    "S0": {
+     "status": "ok",
+     "steps_completed": 7,
+     "kinds": {
+      "S0_10x_floor": 1,
+      "S0_rel1e-6": 6
+     },
+     "global_err": 0.00154168029503414,
+     "max_G_over_G0": 1.4660378296901336e-06,
+     "nf_per_step": 470.14285714285717,
+     "inner_per_step": 207.42857142857142,
+     "eest_over_G0_median": 0.00016655278271937983
+    }
+   },
+   "wall_s": 18.277075052261353
+  }
+ }
+}

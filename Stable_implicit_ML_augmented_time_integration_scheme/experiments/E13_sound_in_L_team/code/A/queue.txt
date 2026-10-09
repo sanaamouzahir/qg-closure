@@ -1,0 +1,108 @@
+m_R1_g1 prod.py R1 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R1_g2 prod.py R1 rest_y7,rest_y18,flow_y1,flow_y2
+m_R1_g3 prod.py R1 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R1_g4 prod.py R1 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R4-2_g1 prod.py R4-2 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R4-2_g2 prod.py R4-2 rest_y7,rest_y18,flow_y1,flow_y2
+m_R4-2_g3 prod.py R4-2 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R4-2_g4 prod.py R4-2 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R5_g1 prod.py R5 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R5_g2 prod.py R5 rest_y7,rest_y18,flow_y1,flow_y2
+m_R5_g3 prod.py R5 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R5_g4 prod.py R5 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R3-1_g1 prod.py R3-1 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R3-1_g2 prod.py R3-1 rest_y7,rest_y18,flow_y1,flow_y2
+m_R3-1_g3 prod.py R3-1 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R3-1_g4 prod.py R3-1 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R2_g1 prod.py R2 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R2_g2 prod.py R2 rest_y7,rest_y18,flow_y1,flow_y2
+m_R2_g3 prod.py R2 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R2_g4 prod.py R2 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_RX2s_g1 prod.py RX2s rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_RX2s_g2 prod.py RX2s rest_y7,rest_y18,flow_y1,flow_y2
+m_RX2s_g3 prod.py RX2s flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_RX2s_g4 prod.py RX2s spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_RX1s_g1 prod.py RX1s rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_RX1s_g2 prod.py RX1s rest_y7,rest_y18,flow_y1,flow_y2
+m_RX1s_g3 prod.py RX1s flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_RX1s_g4 prod.py RX1s spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R4-3_g1 prod.py R4-3 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R4-3_g2 prod.py R4-3 rest_y7,rest_y18,flow_y1,flow_y2
+m_R4-3_g3 prod.py R4-3 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R4-3_g4 prod.py R4-3 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R3-k_g1 prod.py R3-k rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R3-k_g2 prod.py R3-k rest_y7,rest_y18,flow_y1,flow_y2
+m_R3-k_g3 prod.py R3-k flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R3-k_g4 prod.py R3-k spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_RX1_g1 prod.py RX1 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_RX1_g2 prod.py RX1 rest_y7,rest_y18,flow_y1,flow_y2
+m_RX1_g3 prod.py RX1 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_RX1_g4 prod.py RX1 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+p_spot02_c1_a pred.py spot02_c1 R1,R4-inf,R4-2
+p_spot02_c1_b pred.py spot02_c1 R3-1,R2,RX2s,RX1s
+p_spot02_c1_c pred.py spot02_c1 R4N-15
+p_spot02_c0.5_a pred.py spot02_c0.5 R1,R4N-15,R4-inf,R4-2
+p_spot02_c0.5_b pred.py spot02_c0.5 R3-1,R2,RX2s,RX1s
+p_wave6_y2_a pred.py wave6_y2 R1,R4N-15,R4-inf,R4-2
+l_lagsolve_fl6 lagsolve.py spot02_c0.03125,spot02_c0.0625,spot02_c0.125,spot02_c0.25,spot_c0.125,spot_c0.25 6
+p_wave6_y2_b pred.py wave6_y2 R3-1,R2,RX2s,RX1s
+p_wave6_y1_a pred.py wave6_y1 R1,R4N-15,R4-inf,R4-2
+p_wave6_y1_b pred.py wave6_y1 R3-1,R2,RX2s,RX1s
+p_rest_y2_a pred.py rest_y2 R1,R4N-15,R4-inf,R4-2
+p_rest_y2_b pred.py rest_y2 R3-1,R2,RX2s,RX1s
+p_flow_y2_a pred.py flow_y2 R1,R4N-15,R4-inf,R4-2
+p_flow_y2_b pred.py flow_y2 R3-1,R2,RX2s,RX1s
+p_spot_c1_a pred.py spot_c1 R1,R4N-15,R4-inf,R4-2
+m_R0_fl6_g1 prod.py R0_fl6 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R0_fl6_g2 prod.py R0_fl6 rest_y7,rest_y18,flow_y1,flow_y2
+m_R0_fl6_g3 prod.py R0_fl6 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R0_fl6_g4 prod.py R0_fl6 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R1_fl6_g1 prod.py R1_fl6 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R0_fs6_g4 prod.py R0_fs6 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R4-2_fl6_g1 prod.py R4-2_fl6 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R4-2_fl6_g2 prod.py R4-2_fl6 rest_y7,rest_y18,flow_y1,flow_y2
+m_R4-2_fl6_g3 prod.py R4-2_fl6 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R4-2_fl6_g4 prod.py R4-2_fl6 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R4-3_fl6_g1 prod.py R4-3_fl6 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R4-3_fl6_g2 prod.py R4-3_fl6 rest_y7,rest_y18,flow_y1,flow_y2
+m_R4-3_fl6_g3 prod.py R4-3_fl6 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R4-3_fl6_g4 prod.py R4-3_fl6 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+r_spot02_fl6 mkref.py spot02_fl6
+o_spot02_R4-2_fl6 order.py spot02 R4-2_fl6 0.25,0.5,1,2
+o_spot02_R1_fl6 order.py spot02 R1_fl6 0.25,0.5,1,2
+o_spot02_R0_fl6 order.py spot02 R0_fl6 0.25,0.5,1,2,4
+o_spot02_R4-3_fl6 order.py spot02 R4-3_fl6 0.25,0.5,1,2
+m_R1_fl6_g2 prod.py R1_fl6 rest_y7,rest_y18,flow_y1,flow_y2
+m_R1_fl6_g3 prod.py R1_fl6 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R1_fl6_g4 prod.py R1_fl6 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+p_spot_c1_b pred.py spot_c1 R3-1,R2,RX2s,RX1s
+p_rest_y3.5_a pred.py rest_y3.5 R1,R4N-15,R4-inf,R4-2
+p_rest_y3.5_b pred.py rest_y3.5 R3-1,R2,RX2s,RX1s
+p_rest_y1_a pred.py rest_y1 R1,R4N-15,R4-inf,R4-2
+p_rest_y1_b pred.py rest_y1 R3-1,R2,RX2s,RX1s
+p_spot02_c0.25_d pred.py spot02_c0.25 R1,R4N-15,R3-1,R2,R4-2,RX1s
+p_spot02_c0.125_d pred.py spot02_c0.125 R1,R4N-15,R3-1,R2,R4-2,RX1s
+p_spot02_c0.0625_d pred.py spot02_c0.0625 R1,R4N-15,R3-1,R2,R4-2,RX1s
+p_spot_c0.25_d pred.py spot_c0.25 R1,R4N-15,R3-1,R2,R4-2,RX1s
+p_wave6_y0.5_d pred.py wave6_y0.5 R1,R4N-15,R3-1,R2,R4-2,RX1s
+m_R4N-3_g1 prod.py R4N-3 spot02_c0.5,spot02_c1,wave6_y1,wave6_y2
+m_R4N-3_g2 prod.py R4N-3 rest_y0.35,rest_y1,rest_y2,rest_y3.5
+m_R4N-3_g3 prod.py R4N-3 flow_y3.5,spot_c0.5,spot_c1,spot_c2
+m_R4N-3_g4 prod.py R4N-3 rest_y7,rest_y18,flow_y1,flow_y2
+r_spot_fl6 mkref.py spot_fl6
+p_fl6_a pred.py spot02_c1,spot02_c0.5,wave6_y2,wave6_y1 R0_fl6,R1_fl6
+p_fl6_b pred.py rest_y2,rest_y3.5,flow_y2,spot_c1 R0_fl6,R1_fl6
+m_R0_fl4_crit prod.py R0_fl4 rest_y2,rest_y3.5,rest_y7,flow_y2,spot_c1,spot02_c1,wave6_y2
+m_R0_fl8_crit prod.py R0_fl8 rest_y2,rest_y3.5,rest_y7,flow_y2,spot_c1,spot02_c1,wave6_y2
+m_R0_fl10_crit prod.py R0_fl10 rest_y2,rest_y3.5,rest_y7,flow_y2,spot_c1,spot02_c1,wave6_y2
+o_spot_R0_fl6 order.py spot R0_fl6 0.25,0.5,1,2,4,8
+o_spot_R1_fl6 order.py spot R1_fl6 0.25,0.5,1,2
+r_wave_fl6 mkref.py wave_fl6
+o_wave_R0_fl6 order.py wave R0_fl6 0.25,0.5,1,2,4,8
+o_wave_R1_fl6 order.py wave R1_fl6 0.25,0.5,1,2,4,8
+o_spot02_R4-2 order.py spot02 R4-2 0.25,0.5,1,2
+o_spot02_R3-1 order.py spot02 R3-1 0.25,0.5,1,2
+o_spot02_RX2s order.py spot02 RX2s 0.25,0.5,1,2
+o_spot02_R2 order.py spot02 R2 0.25,0.5,1,2
+o_spot_R1 order.py spot R1 0.25,0.5,1,2
+o_spot_R4-2 order.py spot R4-2 0.25,0.5,1,2

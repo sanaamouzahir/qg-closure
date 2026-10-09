@@ -1,0 +1,184 @@
+"""E9 pilot step: the production implicit-slope step (e8_step.Step8, IMPORTED, not copied) with sound in L.
+Changes, all in memory (no production file is edited):
+  1. L_tot = L_heat (production exact heat JVP, Lop 'exact') + L_ac (e9_ac, 6th-order central, at u_n).
+  2. M^-1 = five factor solves of (I - gamma dt (L_kappa,E + L_ac)) by elimination + Jacobi-CG (e9_ac.AcFactor),
+     replacing the energy-row heat CG (MHeat).  Same tolerance tau_cg.
+  3. Predictor (I - (2/3) dt L_tot) u^P = (2/3) rhs by FGMRES(10) to tau_P (production e4_krylov.fgmres), right-
+     preconditioned by the elimination solve with theta = 2/3 at tau_cg_pred (coordinator note; the energy-row
+     reduction no longer applies once L_ac couples the rows).
+  4. Weights: the relaxed option-2 numerators (e9_weights.install into the imported e8_weights module, for the
+     duration of the step only).
+  5. resid = 'Glin' (the part-F winner): the residual uses the LINEARISED frozen-weight flux about u* = u^P,
+        f_G(u) = f(u*) + Jfz(u*) (u - u*),   slope = Jfz(u*) f_G(u)  (the production FD slope of an affine f is exact),
+     and the chord product is Jfz(u*) v; Jfz = the lever-3a frozen-weight JVP (E10 patch_frozen, imported read-only,
+     supplied by the context as cx.jvp_frozen(u, v)).  After the step the FULL f(u_{n+1}) is returned for the history.
+     resid = 'full' keeps the production residual (control).
+Items 2/3 are injected by temporarily rebinding e8_step.MHeat / e8_step.pred_exactL_pc around Step8.run (the E8b-toy
+precedent: in-memory redirect, restored in a finally block)."""
+import os
+import sys
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+import e9_ac as AC  # noqa: E402
+import e9_weights as W9  # noqa: E402
+
+
+def _imports():
+    import e8_step as S8
+    import e8_scheme as S6
+    import e8_weights as W8
+    import e6_core as C
+    import jax
+    import jax.numpy as jnp
+    return S8, S6, W8, C, jax, jnp
+
+
+class LtotOp:
+    def __init__(self, Lh, ac):
+        self.Lh, self.ac, self.n = Lh, ac, 0
+
+    def __call__(self, v):
+        self.n += 1
+        return self.Lh(v) + self.ac.L(v)
+
+
+class MAc:
+    """Drop-in for e8_scheme.MHeat: apply(v) = five elimination solves; log entries [[its, rel] x 5] per apply."""
+
+    class _ER:
+        pass
+
+    def __init__(self, ac, dt, tau, gamma_w):
+        self.ac, self.dt, self.tau, self.g = ac, float(dt), float(tau), float(gamma_w) * float(dt)
+        self.log = []
+        self.dS = ac.h
+        self.er = MAc._ER()
+        self.er.D, self.er.kf = ac.D, ac.kf
+
+    def apply(self, v, tau=None):
+        tau = self.tau if tau is None else float(tau)
+        z = v
+        rec = []
+        for _ in range(5):
+            z, its, rel = self.ac.solve(z, self.g, tau)
+            rec.append([its, rel])
+        self.log.append(rec)
+        return z
+
+
+def make_pred(step):
+    S8, S6, W8, C, jax, jnp = _imports()
+
+    def pred(ops, un, un1, Nn, Nn1, dt, tau, tau_cg):
+        rhs = 2.0 * un - 0.5 * un1 + dt * (2.0 * Nn - Nn1)
+        b = (2.0 / 3.0) * rhs
+        g = (2.0 / 3.0) * dt
+        L = step.L
+        cg = []
+
+        def M(r):
+            z, its, rel = step.ac.solve(r, g, tau_cg)
+            cg.append(its)
+            return z
+        x, rec = C.K4.fgmres(lambda v: v - g * L(v), M, b, restart=10, tol=float(tau), maxiter=C.INNER_MAXIT,
+                             wall_limit_s=C.INNER_WALL, warmup=False)
+        info = {"kind_detail": "E9: (I - (2/3) dt L_tot) by FGMRES(10), right-preconditioned by the acoustic+heat "
+                               "elimination (Jacobi-CG) at theta = 2/3", "fgmres_its": rec.get("its"),
+                "fgmres_status": rec.get("status"), "fgmres_true_final": rec.get("true_final_residual"),
+                "tau_P": float(tau), "tau_cg_pred": float(tau_cg), "pc_cg_its": cg, "pc_cg_solves": len(cg),
+                "pc_cg_its_total": int(sum(cg))}
+        return x, info, b
+    return pred
+
+
+def make_step_class():
+    S8, S6, W8, C, jax, jnp = _imports()
+
+    class Step9(S8.Step8):
+        """c keys (in addition to Step8's): resid ('Glin' | 'Gwn' | 'full'), weights ('relaxed' | 'optionB'), mfloor.
+        'Gwn' (Part G): f in G = WENO5-Z flux with the weights captured at u_n and held fixed (cx.frozen_primal from
+        e9_frozen_primal.make_frozen_primal); chord product = its exact JVP at u_n (= frozen-weight JVP)."""
+
+        def __init__(self, cx, hist, dt, c):
+            super().__init__(cx, hist, dt, c)
+            self.ac = AC.AcFactor(self.ops, self.un, float(cx.gas[0]))
+            self.L = LtotOp(self.L, self.ac)
+            self.resid = self.c.get("resid", "Glin")
+            self.jvpz = getattr(cx, "jvp_frozen", None)
+            if self.resid == "Glin":
+                assert self.jvpz is not None, "resid 'Glin' needs cx.jvp_frozen (lever-3a frozen-weight JVP)"
+            if self.resid == "Gwn":            # Part G: frozen-at-u_n PRIMAL flux (e9_frozen_primal wrapper)
+                self.fp = cx.frozen_primal
+                _, self.Wn = self.fp["capture"](self.un)
+            self.us = None
+            self.n_jvpz = 0
+            if self.c.get("mfloor", False):
+                self._floor_norm()
+
+        def _floor_norm(self):
+            """Momentum scales of the production Norm floored at rho_bar * c_bar (part F); in place on self.norm."""
+            un = self.un
+            rho, p, h = AC.background(un, float(self.cx.gas[0]))
+            fl = float(jnp.mean(rho) * jnp.mean(jnp.sqrt(float(self.cx.gas[0]) * p / rho)))
+            s = np.asarray(self.norm.scales, dtype=float)
+            for i in (1, 2, 3):
+                s[i] = max(s[i], fl)
+            ncell = int(np.prod(un.shape[1:]))
+            w = 1.0 / (s * np.sqrt(5.0 * ncell))
+            self.norm.scales = [float(x) for x in s]
+            self.norm.w = jnp.asarray(w).reshape((5,) + (1,) * (un.ndim - 1))
+            self.norm_floor = fl
+
+        # --- residual-side: linearised frozen-weight flux about u^P (first f call of run() is f(u^P))
+        def f(self, u):
+            if self.resid == "Gwn":
+                self.nf += 1
+                return self.fp["fwn"](u, self.Wn)
+            if self.resid != "Glin":
+                return S8.Step8.f(self, u)
+            if self.us is None:
+                self.us = u
+                self.nf += 1
+                self.fs = self.ops._f(u)
+                return self.fs
+            self.n_jvpz += 1
+            return self.fs + self.jvpz(self.us, u - self.us)
+
+        def jfd_n(self, v):
+            if self.resid == "Gwn":
+                self.n_jvpz += 1
+                return self.fp["jvp"](self.un, v, self.Wn)
+            if self.resid != "Glin":
+                return S8.Step8.jfd_n(self, v)
+            if self.us is None:                      # A before any residual (not reached in run(); safe default)
+                self.us = self.un
+                self.fs = self.fn
+            self.n_jvpz += 1
+            return self.jvpz(self.us, v)
+
+        def run(self, phase_diag=True):
+            old_w = None
+            if self.c.get("weights", "relaxed") == "relaxed":
+                old_w, _ = W9.install(W8)
+            saved = (S8.MHeat, S8.pred_exactL_pc)
+            ac = self.ac
+            S8.MHeat = lambda ops, un, dt, tau: MAc(ac, dt, tau, W8.GAMMA)
+            S8.pred_exactL_pc = make_pred(self)
+            try:
+                u, fu, Jfu, info = S8.Step8.run(self, phase_diag)
+            finally:
+                S8.MHeat, S8.pred_exactL_pc = saved
+                if old_w is not None:
+                    W9.restore(W8, old_w)
+            if self.resid in ("Glin", "Gwn") and bool(S6._isfin(u)):
+                fu = self.ops._f(u)                   # full f(u_{n+1}) for the next step's history
+                self.nf += 1
+                info["n_f"] = self.nf
+            info["e9"] = {"resid": self.resid, "weights": self.c.get("weights", "relaxed"), "n_jvp_frozen": self.n_jvpz,
+                          "n_Lac": self.ac.n_L, "slope": "FD (c = 1e-7) of the residual's f (exact for the affine "
+                                                          "f_G in 'Glin')"}
+            return u, fu, Jfu, info
+    return Step9

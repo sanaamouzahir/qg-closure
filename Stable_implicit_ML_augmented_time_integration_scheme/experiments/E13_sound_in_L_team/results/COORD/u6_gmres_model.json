@@ -1,0 +1,153 @@
+{
+ "doc": "E13 coordinator, U6: does the LINEAR spectrum of the chord operator explain the GPU solver cap on seeded waves?\nModel: 3D gas at rest on a 64^3 periodic grid, linear acoustics in symmetric variables (p/(rho c), u, v, w) with c = 1,\nsemi-discretised exactly as the production flux does at rest in its linear-weight limit: per direction d, characteristic\nupwind-5 reconstruction (left/right biased) and the upwind (HLLC == Roe at rest for the acoustic fields) flux\n    F_d = A_d^+ U_L + A_d^- U_R  ->  symbol  J(k) = -sum_d (1 - e^{-i th_d}) [A_d^+ sL(th_d) + A_d^- sR(th_d)] / dx.\n(Entropy/shear fields have zero speed: zero symbol; they are dropped.)  z = dt J, dt = M h_RK3, h_RK3 = 0.9 dx / c.\nScheme without sound in L, kappa = 0: L = 0, M = I, chord operator = a(Z) = I - (29/48) Z + Z^2 / 8, Z = dt J (4x4 per k).\nFGMRES(10), tau_in 1e-3, x0 = 0 (production settings; the numpy port of e4_krylov.fgmres from code/base/c4_step.py), cap\n300 here to see the count past 100.  Right-hand sides: (a) white noise in all modes; (b) the seeded right-going x-wave at\nn cells per wavelength plus white noise 1e-3 of it (a pass-1 residual is the wave's residual plus solver noise).\nOutput: iterations vs M; first M with > 50 iterations; spectrum facts (min Re a, max |Im z|).\nUnits/population: all 64^3 wavevectors, 4 acoustic-system components each.",
+ "unit_symbol": {
+  "max_abs_im": 2.723239663040656,
+  "min_re": -3.1999999999999993
+ },
+ "per_hRK3_largest_abs_im": [
+  -0.5155465218983355,
+  -2.4509156967365904
+ ],
+ "rows": [
+  {
+   "M": 0.25,
+   "min_Re_a": 0.9829724245063499,
+   "max_abs_a": 1.4997999999999998,
+   "min_abs_a": 1.0,
+   "white": 5,
+   "seed16": 2,
+   "seed8": 2,
+   "seed4": 2
+  },
+  {
+   "M": 0.5,
+   "min_Re_a": 0.9043647578618353,
+   "max_abs_a": 2.1291999999999995,
+   "min_abs_a": 1.0,
+   "white": 8,
+   "seed16": 2,
+   "seed8": 2,
+   "seed4": 2
+  },
+  {
+   "M": 0.75,
+   "min_Re_a": 0.7462750000000002,
+   "max_abs_a": 2.8881999999999994,
+   "min_abs_a": 1.0,
+   "white": 13,
+   "seed16": 2,
+   "seed8": 2,
+   "seed4": 2
+  },
+  {
+   "M": 0.85,
+   "min_Re_a": 0.6576710000000002,
+   "max_abs_a": 3.2280879999999996,
+   "min_abs_a": 1.0,
+   "white": 16,
+   "seed16": 2,
+   "seed8": 2,
+   "seed4": 2
+  },
+  {
+   "M": 1.0,
+   "min_Re_a": 0.5006000000000002,
+   "max_abs_a": 3.776799999999999,
+   "min_abs_a": 1.0,
+   "white": 22,
+   "seed16": 4,
+   "seed8": 3,
+   "seed4": 2
+  },
+  {
+   "M": 1.2,
+   "min_Re_a": 0.24327656129780717,
+   "max_abs_a": 4.580991999999999,
+   "min_abs_a": 1.0,
+   "white": 31,
+   "seed16": 5,
+   "seed8": 5,
+   "seed4": 3
+  },
+  {
+   "M": 1.42,
+   "min_Re_a": -0.10959483206310261,
+   "max_abs_a": 5.561403519999998,
+   "min_abs_a": 1.0,
+   "white": 47,
+   "seed16": 7,
+   "seed8": 7,
+   "seed4": 5
+  },
+  {
+   "M": 1.6,
+   "min_Re_a": -0.44766115432355424,
+   "max_abs_a": 6.4382079999999995,
+   "min_abs_a": 1.0,
+   "white": 64,
+   "seed16": 10,
+   "seed8": 9,
+   "seed4": 6
+  },
+  {
+   "M": 1.8,
+   "min_Re_a": -0.8753856188943541,
+   "max_abs_a": 7.491231999999998,
+   "min_abs_a": 1.0,
+   "white": 92,
+   "seed16": 15,
+   "seed8": 13,
+   "seed4": 8
+  },
+  {
+   "M": 2.0,
+   "min_Re_a": -1.3579471546385635,
+   "max_abs_a": 8.627199999999997,
+   "min_abs_a": 1.0,
+   "white": 130,
+   "seed16": 21,
+   "seed8": 19,
+   "seed4": 10
+  },
+  {
+   "M": 2.2,
+   "min_Re_a": -1.8984111074689247,
+   "max_abs_a": 9.846111999999998,
+   "min_abs_a": 1.0,
+   "white": 185,
+   "seed16": 30,
+   "seed8": 26,
+   "seed4": 13
+  },
+  {
+   "M": 2.5,
+   "min_Re_a": -2.8271569644983763,
+   "max_abs_a": 11.829999999999995,
+   "min_abs_a": 1.0,
+   "white": 300,
+   "seed16": 52,
+   "seed8": 43,
+   "seed4": 18
+  },
+  {
+   "M": 2.83,
+   "min_Re_a": -3.996665818937014,
+   "max_abs_a": 14.227827519999998,
+   "min_abs_a": 1.0,
+   "white": 300,
+   "seed16": 96,
+   "seed8": 73,
+   "seed4": 25
+  },
+  {
+   "M": 3.2,
+   "min_Re_a": -5.492171411056123,
+   "max_abs_a": 17.184832,
+   "min_abs_a": 1.0,
+   "white": 300,
+   "seed16": 208,
+   "seed8": 138,
+   "seed4": 36
+  }
+ ]
+}

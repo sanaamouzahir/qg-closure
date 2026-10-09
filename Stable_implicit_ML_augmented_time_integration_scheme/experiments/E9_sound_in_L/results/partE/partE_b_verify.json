@@ -1,0 +1,173 @@
+{
+ "doc": "E9 Part E-b: can a weight set satisfy the joint 4th-order conditions AND rho <= 1 for z_L = x_h + i y_ac,\nz_N = -i Ma y_ac (|Ma| <= 0.9, both signs), x_h in [-100, 0], y_ac in [0, 100]?  L_ac stays at rest.\nStages: (1) option B on that grid; (2) small-y expansion (why the band starts at |Ma| ~ 0.05); (3) optimisation over\nthe free parameters of the family (degree-4 numerators: 10 free; degree 5: 14 free; gamma free: +1), objective =\nmax(rho - 1) on an optimisation grid, with W_d < 0 and no growing-mode pole on x <= 0 enforced; (4) full-grid check\nand costs of the best set (order residuals, real-axis behaviour, the earlier B2 box, deviation from exact weights).",
+ "new (relaxed fit)": {
+  "box |zN|<=2": {
+   "max_rho": 0.9999999999999855,
+   "at": {
+    "x_h": 0.0,
+    "y": 0.005731367520958711,
+    "zN": [
+     -3.673940397442059e-18,
+     -0.02
+    ]
+   }
+  },
+  "min_Re_mu |zN|<=2": 0.2925969130046785,
+  "box |zN|<=2.5": {
+   "max_rho": 1.1297227727813897,
+   "at": {
+    "x_h": 0.0,
+    "y": 6.513490946272802,
+    "zN": [
+     -4.592425496802574e-16,
+     -2.5
+    ]
+   }
+  },
+  "box |zN|<=3": {
+   "max_rho": 1.4120633878233515,
+   "at": {
+    "x_h": 0.0,
+    "y": 6.588989550799949,
+    "zN": [
+     -5.51091059616309e-16,
+     -3.0
+    ]
+   }
+  },
+  "Doppler line: smallest |zN| with rho>1": {
+   "0.0": 2.1244843430213236,
+   "-0.5": 2.6535071584698686,
+   "-1.0": 3.0387512502879774,
+   "-2.0": 3.5523099588124216,
+   "-5.0": 4.1419013387941215
+  },
+  "costs": {
+   "residual_orders_m0..3": [
+    [
+     4,
+     -0.006994522412923358
+    ],
+    [
+     3,
+     0.004262688358234373
+    ],
+    [
+     2,
+     -0.005745937230835609
+    ],
+    [
+     1,
+     0.004198058993297633
+    ]
+   ],
+   "pole": {
+    "Wd_neg_everywhere": true,
+    "max_Wd": -0.0002772790864007619,
+    "pole_free": true,
+    "first_pole_x": null
+   },
+   "max_abs_dev_from_exact_on_x<=0 (sampled)": {
+    "n1": 0.04354293367508576,
+    "nn": 0.08639793589346263,
+    "nm": 0.024157791396961042,
+    "nd": 0.015885282581973973
+   },
+   "max_rho_real_axis_and_left_sector": 0.999547462592514,
+   "B2_box_max_rho": 1.363395597584476,
+   "B2_box_min_Re_mu_absZN<=2": 0.31237059523651706,
+   "absR_iy_at_2_5_20": [
+    0.9891641909693533,
+    0.844539176482356,
+    0.3288496433142448
+   ]
+  },
+  "WENO locus: first acoustic CFL with Re mu <= 0": 15.599999999999998,
+  "WENO locus: max rho": 1.0000000000000016
+ },
+ "option B": {
+  "box |zN|<=2": {
+   "max_rho": 2.1056141335740253,
+   "at": {
+    "x_h": 0.0,
+    "y": 4.5306045432251665,
+    "zN": [
+     -3.6739403974420594e-16,
+     -2.0
+    ]
+   }
+  },
+  "min_Re_mu |zN|<=2": 0.1045447470551435,
+  "box |zN|<=2.5": {
+   "max_rho": 3.1515249769612685,
+   "at": {
+    "x_h": 0.0,
+    "y": 4.79933628030182,
+    "zN": [
+     -4.592425496802574e-16,
+     -2.5
+    ]
+   }
+  },
+  "box |zN|<=3": {
+   "max_rho": 6.245598865797682,
+   "at": {
+    "x_h": 0.0,
+    "y": 5.054796821191241,
+    "zN": [
+     -5.51091059616309e-16,
+     -3.0
+    ]
+   }
+  },
+  "Doppler line: smallest |zN| with rho>1": {
+   "0.0": 0.00257782235896139,
+   "-0.5": 1.5728758553382647,
+   "-1.0": 2.5506352058189474,
+   "-2.0": 4.046155149505695,
+   "-5.0": 7.845176652859837
+  },
+  "costs": {
+   "residual_orders_m0..3": [
+    [
+     5,
+     0.000530048235151332
+    ],
+    [
+     3,
+     0.011437674796757148
+    ],
+    [
+     3,
+     -0.005188789163227271
+    ],
+    [
+     2,
+     -0.0002392768960467334
+    ]
+   ],
+   "pole": {
+    "Wd_neg_everywhere": true,
+    "max_Wd": -0.00010099798048766409,
+    "pole_free": true,
+    "first_pole_x": null
+   },
+   "max_abs_dev_from_exact_on_x<=0 (sampled)": {
+    "n1": 0.015984710268798857,
+    "nn": 0.010075016976650156,
+    "nm": 0.0004010902209255749,
+    "nd": 0.0013269940710775863
+   },
+   "max_rho_real_axis_and_left_sector": 0.999547462592514,
+   "B2_box_max_rho": 3.9928565323867704,
+   "B2_box_min_Re_mu_absZN<=2": 0.12849458462670765,
+   "absR_iy_at_2_5_20": [
+    0.9891641909693533,
+    0.844539176482356,
+    0.3288496433142448
+   ]
+  },
+  "WENO locus: first acoustic CFL with Re mu <= 0": 8.299999999999999,
+  "WENO locus: max rho": 1.0000000000000016
+ }
+}

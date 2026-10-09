@@ -1,0 +1,614 @@
+{
+ "factor_diag": {
+  "id": "toy|factor",
+  "kind": "factor",
+  "rows": [
+   {
+    "theta_CFL_ac": 1.0,
+    "cg_its": 9,
+    "cg_rel": 0.000646335950277788,
+    "factor_rel_residual": 0.0013818422968630067,
+    "wall_s": 0.6544023000169545
+   },
+   {
+    "theta_CFL_ac": 5.0,
+    "cg_its": 17,
+    "cg_rel": 0.0008978720366449935,
+    "factor_rel_residual": 0.009406086882074264,
+    "wall_s": 0.011519400053657591
+   },
+   {
+    "theta_CFL_ac": 20.0,
+    "cg_its": 19,
+    "cg_rel": 0.0007541253081457608,
+    "factor_rel_residual": 0.03158062201045438,
+    "wall_s": 0.013282799976877868
+   },
+   {
+    "theta_CFL_ac": 50.0,
+    "cg_its": 19,
+    "cg_rel": 0.000718004964285807,
+    "factor_rel_residual": 0.07516961132317648,
+    "wall_s": 0.013260700041428208
+   }
+  ]
+ },
+ "control_x20": {
+  "id": "toy|control|x20",
+  "kind": "control",
+  "M": 20.0,
+  "dt": 0.375,
+  "status": "ok",
+  "steps": [
+   {
+    "k": 1,
+    "wall_s": 25.796299600042403,
+    "status": "not_converged",
+    "stop": "cap_hit",
+    "passes": 10,
+    "inner": [
+     42,
+     100,
+     100,
+     100,
+     100,
+     100,
+     100,
+     100,
+     100,
+     100
+    ],
+    "capped": true,
+    "G_over_G0": [
+     0.0015122901765354717,
+     0.0001755748300019863,
+     0.00015227878280403928,
+     8.171122752126907e-05,
+     0.030245106133342938,
+     0.08503657152522051,
+     0.4495700519043595,
+     0.7846084323123541,
+     0.39412534111909453,
+     0.2546847646239118
+    ],
+    "n_f": 2096,
+    "n_Lk": 9422,
+    "pred_its": 1,
+    "e9": null,
+    "phys_u_next": {
+     "min_rho": 0.9886969873327736,
+     "argmin_rho": [
+      1,
+      0,
+      0
+     ],
+     "min_p": 0.7141767592912265,
+     "argmin_p": [
+      3,
+      0,
+      0
+     ],
+     "min_T": 0.7078571501655534,
+     "argmin_T": [
+      5,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 2.4428281999425963,
+     "residual": 0.1363472999073565,
+     "inner": 22.70897900010459,
+     "setup": 0.0022445000940933824
+    },
+    "chord_defect_per_pass": [
+     0.0015122901765354717,
+     0.1160986381622959,
+     0.8673155645505481,
+     0.5365897074868242,
+     370.1462706024123,
+     2.8115811910302453,
+     5.286784777900225,
+     1.7452417681933803,
+     0.5023210621858223,
+     0.646202459097784
+    ],
+    "step1_err_vs_rk3_rel": 0.002846339696718081,
+    "checkerboard_p": 0.03651915911057476,
+    "checkerboard_rho": 0.0024372377914844627,
+    "p_spread": 9.908318468946339e-05
+   },
+   {
+    "k": 2,
+    "wall_s": 4.451163599966094,
+    "status": "ok",
+    "stop": "S0_10x_floor",
+    "passes": 2,
+    "inner": [
+     100,
+     100
+    ],
+    "capped": true,
+    "G_over_G0": [
+     0.7716343585930683,
+     1.487099041862733
+    ],
+    "n_f": 446,
+    "n_Lk": 2002,
+    "pred_its": 1,
+    "e9": null,
+    "phys_u_next": {
+     "min_rho": 0.9656503340123602,
+     "argmin_rho": [
+      15,
+      0,
+      0
+     ],
+     "min_p": 0.7138483116101011,
+     "argmin_p": [
+      11,
+      0,
+      0
+     ],
+     "min_T": 0.7004995458215053,
+     "argmin_T": [
+      14,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 0.015427100122906268,
+     "residual": 0.038311799871735275,
+     "inner": 4.36740720004309,
+     "setup": 0.0009284000843763351
+    },
+    "chord_defect_per_pass": [
+     0.7716343585930683,
+     1.9272068762907104
+    ],
+    "checkerboard_p": 0.008445994671590814,
+    "checkerboard_rho": 0.01767402315330828,
+    "p_spread": 0.0004078747299019161
+   },
+   {
+    "k": 3,
+    "wall_s": 2.6763435000320897,
+    "status": "ok",
+    "stop": "S0_10x_floor",
+    "passes": 1,
+    "inner": [
+     100
+    ],
+    "capped": true,
+    "G_over_G0": [
+     2.3746638796181765
+    ],
+    "n_f": 224,
+    "n_Lk": 1002,
+    "pred_its": 1,
+    "e9": null,
+    "phys_u_next": {
+     "min_rho": 0.7805262883855911,
+     "argmin_rho": [
+      14,
+      0,
+      0
+     ],
+     "min_p": 0.7041790805003281,
+     "argmin_p": [
+      15,
+      0,
+      0
+     ],
+     "min_T": 0.6527910522226352,
+     "argmin_T": [
+      12,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 0.009272300056181848,
+     "residual": 0.028148500015959144,
+     "inner": 2.6181819000048563,
+     "setup": 0.0012613999424502254
+    },
+    "chord_defect_per_pass": [
+     2.3746638796181765
+    ],
+    "checkerboard_p": 0.08153309962686789,
+    "checkerboard_rho": 0.03214824976034292,
+    "p_spread": 0.00518403625685353
+   }
+  ],
+  "cfg9": null
+ },
+ "E9_x20": {
+  "id": "toy|E9|x20",
+  "kind": "E9",
+  "M": 20.0,
+  "dt": 0.375,
+  "status": "ok",
+  "steps": [
+   {
+    "k": 1,
+    "wall_s": 4.831233800039627,
+    "status": "ok",
+    "stop": "S0_rel1e-6",
+    "passes": 2,
+    "inner": [
+     14,
+     25
+    ],
+    "capped": false,
+    "G_over_G0": [
+     0.0008766554257648748,
+     7.612383292649787e-07
+    ],
+    "n_f": 2,
+    "n_Lk": 1443,
+    "pred_its": 1,
+    "e9": {
+     "resid": "Glin",
+     "weights": "relaxed",
+     "n_jvp_frozen": 93,
+     "n_Lac": 339,
+     "slope": "FD (c = 1e-7) of the residual's f (exact for the affine f_G in 'Glin')"
+    },
+    "phys_u_next": {
+     "min_rho": 0.9999034933666716,
+     "argmin_rho": [
+      3,
+      0,
+      0
+     ],
+     "min_p": 0.7141891442456574,
+     "argmin_p": [
+      3,
+      0,
+      0
+     ],
+     "min_T": 0.7142580748877925,
+     "argmin_T": [
+      3,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 0.5077990998979658,
+     "residual": 2.4914750000461936,
+     "inner": 1.4437076000031084,
+     "setup": 5.340005736798048e-05
+    },
+    "chord_defect_per_pass": [
+     0.0008766554257648748,
+     0.0008683438291627573
+    ],
+    "step1_err_vs_rk3_rel": 3.956572630151198e-06,
+    "checkerboard_p": 2.2772689226680067e-08,
+    "checkerboard_rho": 2.3073531507581934e-06,
+    "p_spread": 9.686730571749631e-05
+   },
+   {
+    "k": 2,
+    "wall_s": 1.7807678999379277,
+    "status": "ok",
+    "stop": "S0_rel1e-6",
+    "passes": 2,
+    "inner": [
+     18,
+     23
+    ],
+    "capped": false,
+    "G_over_G0": [
+     0.0008295209792467532,
+     7.099579021810049e-07
+    ],
+    "n_f": 2,
+    "n_Lk": 1551,
+    "pred_its": 1,
+    "e9": {
+     "resid": "Glin",
+     "weights": "relaxed",
+     "n_jvp_frozen": 97,
+     "n_Lac": 353,
+     "slope": "FD (c = 1e-7) of the residual's f (exact for the affine f_G in 'Glin')"
+    },
+    "phys_u_next": {
+     "min_rho": 0.9999049401071635,
+     "argmin_rho": [
+      9,
+      0,
+      0
+     ],
+     "min_p": 0.7141908143434611,
+     "argmin_p": [
+      9,
+      0,
+      0
+     ],
+     "min_T": 0.7142587117000528,
+     "argmin_T": [
+      9,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 0.009709700010716915,
+     "residual": 0.06001880008261651,
+     "inner": 1.6573711001547053,
+     "setup": 2.4900073185563087e-05
+    },
+    "chord_defect_per_pass": [
+     0.0008295209792467532,
+     0.0008558649147435456
+    ],
+    "checkerboard_p": 2.18786517480267e-06,
+    "checkerboard_rho": 6.639292604175084e-06,
+    "p_spread": 9.48492125877765e-05
+   },
+   {
+    "k": 3,
+    "wall_s": 1.916408099932596,
+    "status": "ok",
+    "stop": "S0_rel1e-6",
+    "passes": 2,
+    "inner": [
+     19,
+     24
+    ],
+    "capped": false,
+    "G_over_G0": [
+     0.0007200806591124493,
+     6.269707016374005e-07
+    ],
+    "n_f": 2,
+    "n_Lk": 1634,
+    "pred_its": 1,
+    "e9": {
+     "resid": "Glin",
+     "weights": "relaxed",
+     "n_jvp_frozen": 101,
+     "n_Lac": 367,
+     "slope": "FD (c = 1e-7) of the residual's f (exact for the affine f_G in 'Glin')"
+    },
+    "phys_u_next": {
+     "min_rho": 0.9999065419157258,
+     "argmin_rho": [
+      15,
+      0,
+      0
+     ],
+     "min_p": 0.7141923975040108,
+     "argmin_p": [
+      15,
+      0,
+      0
+     ],
+     "min_T": 0.7142591507959195,
+     "argmin_T": [
+      15,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 0.009986700024455786,
+     "residual": 0.05733340000733733,
+     "inner": 1.784555499907583,
+     "setup": 2.9900111258029938e-05
+    },
+    "chord_defect_per_pass": [
+     0.0007200806591124493,
+     0.0008706951001991728
+    ],
+    "checkerboard_p": 2.71060215453628e-07,
+    "checkerboard_rho": 9.995906614708551e-05,
+    "p_spread": 9.28728040554139e-05
+   }
+  ],
+  "cfg9": {
+   "resid": "Glin",
+   "weights": "relaxed",
+   "mfloor": true
+  }
+ },
+ "E9_x60": {
+  "id": "toy|E9|x60",
+  "kind": "E9",
+  "M": 60.0,
+  "dt": 1.125,
+  "status": "ok",
+  "steps": [
+   {
+    "k": 1,
+    "wall_s": 11.300743700005114,
+    "status": "ok",
+    "stop": "S0_10x_floor",
+    "passes": 2,
+    "inner": [
+     100,
+     100
+    ],
+    "capped": true,
+    "G_over_G0": [
+     0.1682934306824239,
+     0.16810756429329624
+    ],
+    "n_f": 2,
+    "n_Lk": 7495,
+    "pred_its": 1,
+    "e9": {
+     "resid": "Glin",
+     "weights": "relaxed",
+     "n_jvp_frozen": 445,
+     "n_Lac": 1571,
+     "slope": "FD (c = 1e-7) of the residual's f (exact for the affine f_G in 'Glin')"
+    },
+    "phys_u_next": {
+     "min_rho": 0.999311364535384,
+     "argmin_rho": [
+      11,
+      0,
+      0
+     ],
+     "min_p": 0.7142713876928685,
+     "argmin_p": [
+      8,
+      0,
+      0
+     ],
+     "min_T": 0.7137719379962533,
+     "argmin_T": [
+      12,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 0.5068444000789896,
+     "residual": 2.158143699984066,
+     "inner": 8.258801299962215,
+     "setup": 2.7799978852272034e-05
+    },
+    "chord_defect_per_pass": [
+     0.1682934306824239,
+     0.9988955814355084
+    ],
+    "step1_err_vs_rk3_rel": 0.00022193970989417195,
+    "checkerboard_p": 0.003378481775528423,
+    "checkerboard_rho": 0.011710034593283049,
+    "p_spread": 1.3317422589097131e-05
+   },
+   {
+    "k": 2,
+    "wall_s": 13.02408350002952,
+    "status": "ok",
+    "stop": "S0_10x_floor",
+    "passes": 3,
+    "inner": [
+     100,
+     100,
+     100
+    ],
+    "capped": true,
+    "G_over_G0": [
+     0.12554515065526525,
+     0.09282913733642469,
+     0.09245349182860185
+    ],
+    "n_f": 2,
+    "n_Lk": 10965,
+    "pred_its": 1,
+    "e9": {
+     "resid": "Glin",
+     "weights": "relaxed",
+     "n_jvp_frozen": 667,
+     "n_Lac": 2348,
+     "slope": "FD (c = 1e-7) of the residual's f (exact for the affine f_G in 'Glin')"
+    },
+    "phys_u_next": {
+     "min_rho": 0.9942906335045437,
+     "argmin_rho": [
+      9,
+      0,
+      0
+     ],
+     "min_p": 0.7142704984928456,
+     "argmin_p": [
+      3,
+      0,
+      0
+     ],
+     "min_T": 0.7112194414881328,
+     "argmin_T": [
+      7,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 0.01570039999205619,
+     "residual": 0.10040060000028461,
+     "inner": 12.837639299919829,
+     "setup": 5.010003224015236e-05
+    },
+    "chord_defect_per_pass": [
+     0.12554515065526525,
+     0.7394083869581267,
+     0.9959533663825675
+    ],
+    "checkerboard_p": 0.13168886631106808,
+    "checkerboard_rho": 0.009926329817342818,
+    "p_spread": 1.2981614183937548e-05
+   },
+   {
+    "k": 3,
+    "wall_s": 9.614790400024503,
+    "status": "ok",
+    "stop": "S0_10x_floor",
+    "passes": 2,
+    "inner": [
+     100,
+     100
+    ],
+    "capped": true,
+    "G_over_G0": [
+     0.09840052054617225,
+     0.09840051993395224
+    ],
+    "n_f": 2,
+    "n_Lk": 9389,
+    "pred_its": 1,
+    "e9": {
+     "resid": "Glin",
+     "weights": "relaxed",
+     "n_jvp_frozen": 445,
+     "n_Lac": 1571,
+     "slope": "FD (c = 1e-7) of the residual's f (exact for the affine f_G in 'Glin')"
+    },
+    "phys_u_next": {
+     "min_rho": 0.986436086713979,
+     "argmin_rho": [
+      2,
+      0,
+      0
+     ],
+     "min_p": 0.7142546685947896,
+     "argmin_p": [
+      12,
+      0,
+      0
+     ],
+     "min_T": 0.7077410045062642,
+     "argmin_T": [
+      11,
+      0,
+      0
+     ]
+    },
+    "cost_split_s": {
+     "predictor": 0.017185199889354408,
+     "residual": 0.08127629989758134,
+     "inner": 9.441011099959724,
+     "setup": 4.099996294826269e-05
+    },
+    "chord_defect_per_pass": [
+     0.09840052054617225,
+     0.9999999937782849
+    ],
+    "checkerboard_p": 0.5542112742579891,
+    "checkerboard_rho": 0.023686210928875465,
+    "p_spread": 3.1408801827566076e-05
+   }
+  ],
+  "cfg9": {
+   "resid": "Glin",
+   "weights": "relaxed",
+   "mfloor": true
+  }
+ }
+}

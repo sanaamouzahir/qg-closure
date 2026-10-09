@@ -1,0 +1,19 @@
+c3_256 c3_run.py 256 a_base,a_full,e1_fft,e2_char,e4_sne uniform,heater
+c2_R2d4ssp c2_search.py 2 4 0 ssp wall=1000
+eulerB_03 c1_march.py B euler_B 0.3 -1,1 waves,spots euler_sne 1,2,3.5,5,7,10
+lin_ssp c1_linear.py ../../results/C/weights_ssp_R2_d4.json ssp_R2_d4
+polish_ssp c2_polish.py weights_ssp_R2_d4.json 2 4 ssp 3000
+u5_ssp c5_u5.py frozen_ssp
+c2_R25d4ssp c2_search.py 2.5 4 0 ssp wall=1000
+c2_R3d4 c2_search.py 3 4 0 wall=1000
+eulerB_07 c1_march.py B euler_B 0.7 -1,1 waves,spots euler_sne 1,2,3.5,5,7,10
+relaxed_spots c1_march.py relaxed relaxed_spots 0.1,0.3,0.5,0.7 -1 spots
+c2_R3d4ssp c2_search.py 3 4 0 ssp wall=1000
+c2_R3d5 c2_search.py 3 5 0 wall=1000
+eulerB_loose c1_march.py B euler_B_loose 0.3,0.7 -1 waves,spots euler_sne_tol0.1 1,2,3.5,5,7,10
+eulerR_03 c1_march.py relaxed euler_relaxed 0.3,0.7 -1 waves,spots euler_sne 1,2,3.5,5,7,10
+c3_256h c3_run.py 256 a_base,a_full,e1_fft,e2_char heater_heat
+c2_R3d6 c2_search.py 3 6 0 wall=1000
+c2_R3d5g c2_search.py 3 5 1 wall=1000
+c3_256b c3_run.py 256 e1_fft,e2_char,e4_sne heater
+

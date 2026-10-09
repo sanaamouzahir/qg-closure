@@ -1,0 +1,737 @@
+{
+ "doc": "E9 Part G laptop toy (CPU jax, venv C:/Users/mouza/u1venv): checks of the frozen-at-u_n PRIMAL wrapper.\n(A) unit test on a REAL JAX-Fluids WENO5Z instance (standalone stencil, nh = 5, 3D buffer): capture-mode output ==\n    original method; use-mode with the captured weights == original at the capture point; use-mode is linear in the\n    buffer; no recompilation when the weights change.\n(B) 1D-equivalence: a JAX port of the part-C 1D flux (WENO5-Z on characteristic primitive variables, HLLC + Einfeldt;\n    its WENO is a stencil object so e9_frozen_primal.patch_stencil applies unchanged) acting along x on x-only 3D states\n    (64 x 2 x 2; y, z fluxes of such states vanish identically and every Krylov iterate stays x-only).  One step from\n    IDENTICAL states, tight solves: pilot Step9 'Gwn' vs the 1D part-F step 'G frozen at u_n'; Step9 'Glin' vs the 1D\n    'G linearised about u^P'; plus 5-step marches at y = 2 and 3.5 (pass/fail pattern vs part F).\nUsage: C:/Users/mouza/u1venv/Scripts/python.exe e9_toy_g.py  -> results/partD_pilot/e9_toy_g.json",
+ "A_jaxfluids_unit": {
+  "capture_vs_original_maxabs": 6.661338147750939e-16,
+  "use_at_capture_point_vs_original_maxabs": 6.661338147750939e-16,
+  "use_mode_nonlinearity_rel": 1.912959522048051e-16,
+  "n_weight_arrays": 6,
+  "jit_cache_entries_before_after_new_W": [
+   1,
+   1
+  ]
+ },
+ "B_equivalence": {
+  "toy_flux_vs_1D_flux_rel": 4.995304922773876e-12,
+  "y=1 Mach 0": {
+   "Gwn": {
+    "pilot_vs_1D_rel_to_step_change": 5.354728850595733e-10,
+    "pilot_stop": "cap_hit",
+    "pilot_passes": 15,
+    "pilot_final_G": 1.075538296822613e-08,
+    "oneD_stop": "cap_hit",
+    "oneD_passes": 15,
+    "oneD_final_G": 1.2303644316080277e-08
+   },
+   "Glin": {
+    "pilot_vs_1D_rel_to_step_change": 3.842158144598968e-09,
+    "pilot_stop": "tight_rel1e-8",
+    "pilot_passes": 1,
+    "pilot_final_G": 8.498506905999101e-10,
+    "oneD_stop": "cap_hit",
+    "oneD_passes": 15,
+    "oneD_final_G": 1.688015793776414e-08
+   }
+  },
+  "y=2 Mach 0": {
+   "Gwn": {
+    "pilot_vs_1D_rel_to_step_change": 1.2089760832346968e-09,
+    "pilot_stop": "cap_hit",
+    "pilot_passes": 15,
+    "pilot_final_G": 4.94985769922221e-08,
+    "oneD_stop": "cap_hit",
+    "oneD_passes": 15,
+    "oneD_final_G": 5.608373093191212e-08
+   },
+   "Glin": {
+    "pilot_vs_1D_rel_to_step_change": 2.6614910547721052e-08,
+    "pilot_stop": "tight_rel1e-8",
+    "pilot_passes": 1,
+    "pilot_final_G": 4.252797078439726e-09,
+    "oneD_stop": "cap_hit",
+    "oneD_passes": 15,
+    "oneD_final_G": 1.234565042149965e-07
+   }
+  },
+  "y=2 Mach 0.3": {
+   "Gwn": {
+    "pilot_vs_1D_rel_to_step_change": 8.053931300943271e-10,
+    "pilot_stop": "cap_hit",
+    "pilot_passes": 15,
+    "pilot_final_G": 5.1240678946398004e-08,
+    "oneD_stop": "cap_hit",
+    "oneD_passes": 15,
+    "oneD_final_G": 5.2949762337634484e-08
+   },
+   "Glin": {
+    "pilot_vs_1D_rel_to_step_change": 4.9496103843540913e-08,
+    "pilot_stop": "tight_rel1e-8",
+    "pilot_passes": 1,
+    "pilot_final_G": 9.83061255889365e-09,
+    "oneD_stop": "cap_hit",
+    "oneD_passes": 15,
+    "oneD_final_G": 1.2201713362221887e-07
+   }
+  }
+ },
+ "B_marches": [
+  {
+   "y": 2.0,
+   "Mach": 0.0,
+   "form": "full",
+   "status": "nonfinite at step 5",
+   "steps": [
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 2,
+     "inner": [
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "nonfinite"
+    }
+   ],
+   "capped_steps": 5
+  },
+  {
+   "y": 2.0,
+   "Mach": 0.0,
+   "form": "Glin",
+   "status": "ok",
+   "steps": [
+    {
+     "passes": 3,
+     "inner": [
+      6,
+      12,
+      17
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      8,
+      13,
+      18
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      7,
+      11,
+      17
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      8,
+      13,
+      17
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      8,
+      13,
+      18
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    }
+   ],
+   "capped_steps": 0
+  },
+  {
+   "y": 2.0,
+   "Mach": 0.0,
+   "form": "Gwn",
+   "status": "ok",
+   "steps": [
+    {
+     "passes": 10,
+     "inner": [
+      9,
+      17,
+      18,
+      19,
+      19,
+      20,
+      19,
+      19,
+      18,
+      19
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      8,
+      18,
+      18,
+      19,
+      19,
+      19,
+      19,
+      19,
+      19,
+      19
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      7,
+      14,
+      18,
+      18,
+      17,
+      17,
+      17,
+      17,
+      18,
+      18
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      7,
+      15,
+      17,
+      17,
+      18,
+      18,
+      17,
+      17,
+      17,
+      17
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      8,
+      18,
+      18,
+      18,
+      18,
+      17,
+      18,
+      17,
+      18,
+      18
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    }
+   ],
+   "capped_steps": 5
+  },
+  {
+   "y": 3.5,
+   "Mach": 0.0,
+   "form": "full",
+   "status": "nonfinite at step 3",
+   "steps": [
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 0,
+     "inner": [],
+     "capped": false,
+     "stop": "nonfinite_before_solve"
+    }
+   ],
+   "capped_steps": 2
+  },
+  {
+   "y": 3.5,
+   "Mach": 0.0,
+   "form": "Glin",
+   "status": "ok",
+   "steps": [
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    }
+   ],
+   "capped_steps": 5
+  },
+  {
+   "y": 3.5,
+   "Mach": 0.0,
+   "form": "Gwn",
+   "status": "ok",
+   "steps": [
+    {
+     "passes": 4,
+     "inner": [
+      24,
+      54,
+      48,
+      56
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      37,
+      52,
+      52
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 4,
+     "inner": [
+      28,
+      48,
+      42,
+      46
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 4,
+     "inner": [
+      25,
+      48,
+      40,
+      47
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 4,
+     "inner": [
+      27,
+      51,
+      44,
+      51
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    }
+   ],
+   "capped_steps": 0
+  },
+  {
+   "y": 2.0,
+   "Mach": 0.3,
+   "form": "full",
+   "status": "nonfinite at step 4",
+   "steps": [
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      100,
+      100,
+      100
+     ],
+     "capped": true,
+     "stop": "nonfinite"
+    }
+   ],
+   "capped_steps": 4
+  },
+  {
+   "y": 2.0,
+   "Mach": 0.3,
+   "form": "Glin",
+   "status": "ok",
+   "steps": [
+    {
+     "passes": 3,
+     "inner": [
+      48,
+      86,
+      94
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      65,
+      88,
+      94
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      66,
+      89,
+      95
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      73,
+      91,
+      96
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 3,
+     "inner": [
+      73,
+      92,
+      95
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    }
+   ],
+   "capped_steps": 0
+  },
+  {
+   "y": 2.0,
+   "Mach": 0.3,
+   "form": "Gwn",
+   "status": "ok",
+   "steps": [
+    {
+     "passes": 10,
+     "inner": [
+      60,
+      88,
+      92,
+      79,
+      78,
+      75,
+      80,
+      82,
+      85,
+      76
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    },
+    {
+     "passes": 7,
+     "inner": [
+      63,
+      88,
+      95,
+      84,
+      80,
+      82,
+      79
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 4,
+     "inner": [
+      67,
+      89,
+      93,
+      77
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      67,
+      89,
+      93,
+      79,
+      76,
+      78,
+      78,
+      78,
+      79,
+      79
+     ],
+     "capped": false,
+     "stop": "tight_rel1e-8"
+    },
+    {
+     "passes": 10,
+     "inner": [
+      68,
+      91,
+      96,
+      82,
+      75,
+      77,
+      82,
+      77,
+      77,
+      77
+     ],
+     "capped": true,
+     "stop": "cap_hit"
+    }
+   ],
+   "capped_steps": 2
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+{
+ "doc": "E9 Part G item 2: temporal order on SMOOTH problems, three residuals (full WENO5-Z G; G frozen at u_n; G linearised\nabout u^P), relaxed weights, sound in L at rest, tight solves (tau_in 1e-9, stop |G| <= 1e-11 |G0|), floored norm.\nProblems (fixed grid; the reference is a fine RK3 on the same grid, so only the time error is measured):\n  wave : finite-amplitude smooth sound wave, amplitude 1e-2, n = 32 cells per wavelength, N = 64, gas at rest,\n         base step h = 0.5 dx / c  (M = 8 -> acoustic CFL 4)\n  spot : entropy spot amplitude 0.2, width 0.05, Mach 0.3, N = 128, base step h = 0.125 dx / U (M = 8 -> convective 1)\ndt = M h, M = 1, 2, 4, 8, end time T = 64 h.  History: u(0) and u(dt) from the fine RK3 (CFL 0.1).\nGlobal error at T and one-step error (from the fine-RK3 states at 0 and dt, one step to 2 dt) vs fine RK3 (CFL 0.1);\nreference self-error = |RK3(CFL 0.1) - RK3(CFL 0.05)|.  Errors relative to |u_ref - u_bg|.\nUsage: python partG_order.py <wave|spot> <full|frozen_un|lin_uP>  -> results/partG/order_<prob>_<form>.json",
+ "problem": "wave",
+ "form": "frozen_un",
+ "h": 0.0078125,
+ "T": 0.5,
+ "reference_self_error_rel": 1.7510201755819689e-06,
+ "rows": [
+  {
+   "M": 1,
+   "dt": 0.0078125,
+   "one_step_err": 1.7763529480908844e-07,
+   "one_step_stop": "cap_hit",
+   "global_err": 2.4227773757874477e-06,
+   "status": "ok",
+   "steps": 63,
+   "worst_final_G_over_G0": 1.3562689358054956e-07,
+   "steps_not_converged_to_1e-11": 63,
+   "passes_mean": 40.0
+  }
+ ]
+}

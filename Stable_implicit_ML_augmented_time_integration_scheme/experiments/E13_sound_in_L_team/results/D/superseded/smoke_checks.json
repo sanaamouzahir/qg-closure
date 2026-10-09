@@ -1,0 +1,21 @@
+{
+ "doc": "E13 PART_D, tasks D1/D2: the 16^3 CPU-JAX toy of base3d/e9_toy.py with the frozen-at-u_n residual ('Gwn') as a\nfirst-class pilot arm, built with the PORTABLE v2 frozen primal (e9_frozen_primal_v2: uses only s_, _dr, eps, _cr).\n\nToy f (unchanged from e9_toy): production heat term H(T) (kappa = kcoef T^3) + global Lax-Friedrichs flux splitting\n(alpha = 1.3 (1 + Mach)), componentwise WENO5-Z (eps 1e-30), conservative difference, periodic 16^3, gamma 1.4.\nChange vs e9_toy (E13-D): the WENO5-Z face reconstruction is a stencil OBJECT (WZ: s_, _dr, eps, _cr,\nreconstruct_xi) so the v2 wrapper patches it exactly as it patches the JAX-Fluids WENO5Z on the GPU.  The production f\nuses an unpatched instance; the frozen primal a separate patched instance (GPU precedent: separate residual).\nArms (one comparison per norm setting; tolerances/caps = production e8_paths.NEW throughout):\n  V0  production Step8 (option-B weights, heat-only M, full residual)\n  V1  Step9 full residual       V2  Step9 'Glin' (linearised about u^P)       V4  Step9 'Gwn' (frozen at u_n)\n  each with suffix 'f' = floored momentum norm (rho_bar c_bar).  Step9 = d_step (relaxed weights, sound in L).\nCells: rest wave (16 cells/wavelength) y = 1, 2, 3.5, 7; counter-flow Mach 0.3 y = 1, 2, 3.5 (exact linear history);\n       driver cells M = 20, 60 (rest wave, history u_{n-1} = u0, u_n = RK3(u0, dt); as e9_pilot.run_toy).\nPer step: amplitude ratio (x-mode 1), linear prediction (companion on the toy's Fourier symbols), |R(iy)|, passes,\ninner its, caps, stop clause, G/G0 per pass, checkerboard energy, f / frozen-JVP / fwn counts, one-step error vs RK3\n(substeps h <= h_RK3 from the same u_n) relative to the step change.  Step 1 (identical start for all arms) also gets\na TIGHT full-G solve (stop only at |G| <= 1e-8 |G0|, tau_in 1e-9, caps 15/200) = the true-G answer when reached; every\nStep9 arm's step-1 distance from it is reported in units of the one-step error.\nUsage: python d_toy.py [--cells a,b] [--arms V0,V4f] [--nsteps 10]   -> results/D/d_toy.json (resumable)",
+ "marches": {},
+ "tight": {},
+ "checks": {
+  "rest_y2": {
+   "capture_vs_production_f": 2.685697510679958e-12,
+   "fwn_at_capture_point_vs_f": 3.957710943704873e-12,
+   "frozen_primal_jvp_vs_stopgradient_jvp": 8.897503201575555e-13,
+   "n_weight_arrays": 6,
+   "fwn_additivity_at_1e-4": 0.00010134367798105814
+  },
+  "cf_y2": {
+   "capture_vs_production_f": 9.917858689508067e-12,
+   "fwn_at_capture_point_vs_f": 1.1465782182762752e-11,
+   "frozen_primal_jvp_vs_stopgradient_jvp": 3.005371230389911e-13,
+   "n_weight_arrays": 6,
+   "fwn_additivity_at_1e-4": 9.373201161803468e-05
+  }
+ }
+}

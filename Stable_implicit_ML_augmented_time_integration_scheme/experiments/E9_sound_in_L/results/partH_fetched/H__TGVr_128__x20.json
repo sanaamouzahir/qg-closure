@@ -1,0 +1,22 @@
+{
+ "entry_id": "H|TGVr_128|x20",
+ "row": {
+  "status": "error",
+  "error": "AttributeError(\"'WENO5Z' object has no attribute 'weno5z'\")",
+  "trace": "Traceback (most recent call last):\n  File \"/orcd/home/002/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E9_sound_in_L/code/partH/e9_h.py\", line 348, in run_entry\n    row = body()\n          ^^^^^^\n  File \"/orcd/home/002/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E9_sound_in_L/code/partH/e9_h.py\", line 330, in body\n    fp = FP.make_frozen_primal(cx)\n         ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/orcd/home/002/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E9_sound_in_L/code/partH/e9_frozen_primal.py\", line 77, in make_frozen_primal\n    y, W = d[\"capture\"](u)\n           ^^^^^^^^^^^^^^^\n  File \"/orcd/home/002/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E9_sound_in_L/code/partH/e9_frozen_primal.py\", line 50, in cap\n    y = fres(u)\n        ^^^^^^^\n  File \"/orcd/home/002/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/cost_step_count_run_stats/code/e2_wrapper.py\", line 107, in f\n    rhs, _, _ = self.ss.compute_rhs(cons, prim, T, self.t, self.dt,\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/JAXFLUIDS/src/jaxfluids/solvers/space_solver.py\", line 291, in compute_rhs\n    self.compute_rhs_xi(\n  File \"/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/JAXFLUIDS/src/jaxfluids/solvers/space_solver.py\", line 523, in compute_rhs_xi\n    = self.convective_flux_solver.compute_flux_xi(\n      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/JAXFLUIDS/src/jaxfluids/solvers/convective_fluxes/high_order_godunov.py\", line 143, in compute_flux_xi\n    primitives_xi_L, primitives_xi_R = self.reconstruct_xi(\n                                       ^^^^^^^^^^^^^^^^^^^^\n  File \"/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/JAXFLUIDS/src/jaxfluids/solvers/convective_fluxes/high_order_godunov.py\", line 313, in reconstruct_xi\n    char_xi_L = self.reconstruction_stencil.reconstruct_xi(char, axis, 0, dx=cell_sizes[axis])\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/orcd/home/002/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E9_sound_in_L/code/partH/e9_frozen_primal.py\", line 33, in new\n    val, om = rs.weno5z(*u)\n              ^^^^^^^^^\nAttributeError: 'WENO5Z' object has no attribute 'weno5z'\n--------------------\nFor simplicity, JAX has removed its internal frames from the traceback of the following exception. Set JAX_TRACEBACK_FILTERING=off to include these.\n"
+ },
+ "job_id": "25112506",
+ "finished_utc": "2026-10-07T08:48:21Z",
+ "code_sha256": {
+  "e9_h.py": "d31ca260e1d2ac17962df0c25bfddd5c7ce5e6214c513d20005e1959ce9d2055",
+  "e9_frozen_primal.py": "03aa993a4d9f08ef6ed21253572e76477f787bd677b96b5eb21243079dd6992f",
+  "e9_h.slurm": "610fa3c66b59ab64c4d51c2c6480be3e3ff8d32d005f1ce42a2d848e5cafe2a4",
+  "e10_gpu.py": "bfb9e0183bcd3c1511c4c0bfcea52e4628e6aa366ccea870e5369b429183662d",
+  "e10_lev.py": "271bf37abd5b3afc251d40eac8ec064c82989bfe68c40463b7635bfad8c7d383",
+  "e8_step.py": "4397ea55d544daf8181eac259620ed696d24f17b6fdc52f1793d14e780c69c19",
+  "e8_scheme.py": "b6956562a9290e8c68579297f98f9eb7cbdd1d420eb02d1502e13d564d807329",
+  "e8_formulas.py": "5e4517fb92055df6cca07269e3a04c7973fd592760882f3bc41efa2abc760da2",
+  "e8_weights.py": "f5d7a35c5bf7520f8740271c1970496612f3fdf01f542010bb6ffff7a0e4b3fa",
+  "e8_worker.py": "a6fb960350070918b4958da4bb098ddb45525b532556dd36e7f2ae8992927814"
+ }
+}

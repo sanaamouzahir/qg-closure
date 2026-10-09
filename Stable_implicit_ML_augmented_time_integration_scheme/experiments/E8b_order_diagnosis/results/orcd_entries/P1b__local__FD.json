@@ -1,0 +1,116 @@
+{
+ "entry_id": "P1b|local|FD",
+ "row": {
+  "status": "ok",
+  "per_M": {
+   "1": {
+    "status": "ok",
+    "stop": "T9_1e-9*G0",
+    "passes": 2,
+    "capped": false,
+    "stalled": false,
+    "G0": 2.672118637383301e-05,
+    "G_final_over_G0": 2.2469713149270577e-11,
+    "n_f": 18,
+    "n_jvp": 0,
+    "fgmres_its": 4,
+    "t_step_s": 2.7005483359098434,
+    "err": 8.477605554346875e-12,
+    "ref_estA": 4.262941170061018e-13,
+    "ref_estB": 4.400317461014886e-12
+   },
+   "2": {
+    "status": "ok",
+    "stop": "T9_1e-9*G0",
+    "passes": 2,
+    "capped": false,
+    "stalled": false,
+    "G0": 1.6298266941227485e-07,
+    "G_final_over_G0": 3.208975615155225e-10,
+    "n_f": 18,
+    "n_jvp": 0,
+    "fgmres_its": 4,
+    "t_step_s": 0.9810680272057652,
+    "err": 4.1992240446625854e-11,
+    "ref_estA": 4.2631930003650666e-13,
+    "ref_estB": 4.400747485567981e-12
+   },
+   "4": {
+    "status": "ok",
+    "stop": "T9_1e-9*G0",
+    "passes": 3,
+    "capped": false,
+    "stalled": false,
+    "G0": 4.7402506323346404e-07,
+    "G_final_over_G0": 3.514154397194994e-10,
+    "n_f": 24,
+    "n_jvp": 0,
+    "fgmres_its": 5,
+    "t_step_s": 1.2849607393145561,
+    "err": 3.457771735108696e-10,
+    "ref_estA": 4.3863251154296567e-13,
+    "ref_estB": 4.579973854105019e-12
+   },
+   "8": {
+    "status": "ok",
+    "stop": "T9_1e-9*G0",
+    "passes": 3,
+    "capped": false,
+    "stalled": false,
+    "G0": 1.733738631474318e-06,
+    "G_final_over_G0": 6.208808334615462e-10,
+    "n_f": 24,
+    "n_jvp": 0,
+    "fgmres_its": 5,
+    "t_step_s": 1.2929460555315018,
+    "err": 2.8344901186975656e-09,
+    "ref_estA": 4.380095294735844e-13,
+    "ref_estB": 4.573191860615934e-12
+   }
+  },
+  "slopes": [
+   2.308394016107697,
+   3.041647963935889,
+   3.035174702108278
+  ],
+  "t_n_over_h": 64,
+  "limiters": {
+   "lane_limiters": "off",
+   "registry": "on",
+   "positivity_readback_as_parsed": {
+    "flux_limiter": false,
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": false,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "switch": "e2_wrapper.py:43-45 numerical_setup_for(limiters='off') pops conservatives.positivity; value passed by e6_state.py:82 (State.residual) from State.lane_limiters (e6_state.py:73), set to 'off' by e8b_gpu2.ctx_limiters_off"
+  },
+  "entry_wall_s": 18.08911196514964,
+  "unit": {
+   "t_f_ms": 32.73874558508396,
+   "t_f_std_ms": 0.1537587774576995,
+   "t_L_exact_ms": 2.323475107550621,
+   "t_L_frozen_ms": 0.462972279638052,
+   "t_fG_ms": 0.9585347026586533,
+   "f_vs_stored_f_C_lane": "skipped: kappa patched (kappa/100)",
+   "jvp_rule": "stable_tangent",
+   "limiters": "off",
+   "heater": true,
+   "h_rk3": 2.3096753100284842e-05,
+   "t_state": 0.6000003901903609,
+   "scalar_kappa": "lambda T: 0.01*(lambda T: 0.216 * T**3)(T)",
+   "allow_unverified": false,
+   "variant": "kappa/100",
+   "kappa_patch": {
+    "thermal_conductivity_original": "lambda T: 0.216 * T**3",
+    "thermal_conductivity_used": "lambda T: 0.01*(lambda T: 0.216 * T**3)(T)"
+   },
+   "job": "25091103"
+  }
+ },
+ "job_id": "25091103",
+ "finished_utc": "2026-10-07T00:04:02+00:00"
+}

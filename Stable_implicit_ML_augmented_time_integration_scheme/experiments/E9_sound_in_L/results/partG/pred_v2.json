@@ -1,0 +1,1231 @@
+{
+ "doc": "E9 Part G item 1: predictor dependence of the converged answer.  One step from the same (u_{n-1}, u_n) with three\npredictors (tau_P 1e-3, tau_P 1e-6, u^P = u_n), tight solves, for the residual forms\n  frozen_un : G with WENO5-Z weights frozen at u_n (does not depend on u^P by construction)\n  lin_uP    : G linearised about u^P with frozen weights at u^P (GPU form; depends on u^P)\n  full      : production full WENO5-Z G (reference; may not converge -- reported)\nCells: rest wave y = 1, 2; counter-flow (Mach 0.3) wave y = 1, 2; entropy spot convective CFL 1 (Part F settings:\nwave amplitude 1e-4, n = 16, N = 64; spot amplitude 0.2, N = 128).  Floored norm.\nMetric: spread = max pairwise |u_a - u_b| over the predictors, divided by the one-step error |u - u_RK3| (fine RK3 from\nthe same u_n over dt, CFL 0.1, full WENO5-Z).  Writes results/partG/pred.json.",
+ "cells": {
+  "rest_y1": {
+   "dt": 0.03978974729718483,
+   "forms": {
+    "frozen_un": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.2303644316080277e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.0004698798423123184
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.2303644316080277e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.0004698798423123184
+      },
+      "un": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 3,
+       "final_G_over_G0": 2.827985051234973e-09,
+       "inner": [
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.0004698797859001105
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 4.705124457278e-10,
+      "tauP1e-6|un": 4.705124457278e-10
+     },
+     "one_step_error_rel_to_step_change": 0.0004698798235082491,
+     "spread_over_one_step_error": 1.001346348976697e-06
+    },
+    "lin_uP": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.688015793776414e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.00046558646645477464
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.688015793776414e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.00046558646645477464
+      },
+      "un": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 6,
+       "final_G_over_G0": 9.819740221332041e-09,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.0004700520507356918
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 7.924294113513796e-05,
+      "tauP1e-6|un": 7.924294113513796e-05
+     },
+     "one_step_error_rel_to_step_change": 0.0004670749945484137,
+     "spread_over_one_step_error": 0.16965785379230827
+    },
+    "full": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.3477759813940905e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.00046363143431926143
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.3477759813940905e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.00046363143431926143
+      },
+      "un": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 6,
+       "final_G_over_G0": 9.288358341695674e-09,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.0004636314897682591
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 1.7148698023032518e-09,
+      "tauP1e-6|un": 1.7148698023032518e-09
+     },
+     "one_step_error_rel_to_step_change": 0.00046363145280226063,
+     "spread_over_one_step_error": 3.698777966719712e-06
+    }
+   }
+  },
+  "rest_y2": {
+   "dt": 0.07957949459436967,
+   "forms": {
+    "frozen_un": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 5.608373093191212e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.010847192799304755
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 5.608373093191212e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.010847192799304755
+      },
+      "un": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 2.4865898682063497e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.01084719276511274
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 8.701623053052759e-10,
+      "tauP1e-6|un": 8.701623053052759e-10
+     },
+     "one_step_error_rel_to_step_change": 0.010847192787907417,
+     "spread_over_one_step_error": 8.022004608190827e-08
+    },
+    "lin_uP": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.234565042149965e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.010853357579243562
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.234565042149965e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.010853357579243562
+      },
+      "un": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.061359037022203e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.01084718748776112
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 0.00010668773004267774,
+      "tauP1e-6|un": 0.00010668773004267774
+     },
+     "one_step_error_rel_to_step_change": 0.010851300882082748,
+     "spread_over_one_step_error": 0.009831791708848146
+    },
+    "full": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 0.015474155693133046,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.010858144973851307
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 0.015474155693133046,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.010858144973851307
+      },
+      "un": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 0.0018558936172399132,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.01085601705885578
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 0.00016916883208080598,
+      "tauP1e-6|un": 0.00016916883208080598
+     },
+     "one_step_error_rel_to_step_change": 0.010857435668852798,
+     "spread_over_one_step_error": 0.015580919587311766
+    }
+   }
+  },
+  "flow_y1": {
+   "dt": 0.03978974729718483,
+   "forms": {
+    "frozen_un": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 3,
+       "final_G_over_G0": 9.8875820869098e-09,
+       "inner": [
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.0039801305377047
+      },
+      "tauP1e-6": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 3,
+       "final_G_over_G0": 9.8875820869098e-09,
+       "inner": [
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.0039801305377047
+      },
+      "un": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 2,
+       "final_G_over_G0": 6.262076570127683e-09,
+       "inner": [
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.003980130611749314
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 1.870333736498117e-09,
+      "tauP1e-6|un": 1.870333736498117e-09
+     },
+     "one_step_error_rel_to_step_change": 0.0039801305623862375,
+     "spread_over_one_step_error": 4.6991768415174344e-07
+    },
+    "lin_uP": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.8729635404510142e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        82,
+        71,
+        300,
+        300,
+        274,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.003977491570100219
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.8729635404510142e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        82,
+        71,
+        300,
+        300,
+        274,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.003977491570100219
+      },
+      "un": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 7,
+       "final_G_over_G0": 9.82582043455151e-09,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.003980178493937954
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 8.990362386013893e-05,
+      "tauP1e-6|un": 8.990362386013893e-05
+     },
+     "one_step_error_rel_to_step_change": 0.003978387211379464,
+     "spread_over_one_step_error": 0.02259800745462526
+    },
+    "full": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.2255549099652593e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.003976388508357047
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.2255549099652593e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.003976388508357047
+      },
+      "un": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 12,
+       "final_G_over_G0": 6.809714410050757e-09,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.003976388531043395
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 6.629912001214404e-10,
+      "tauP1e-6|un": 6.629912001214404e-10
+     },
+     "one_step_error_rel_to_step_change": 0.003976388515919163,
+     "spread_over_one_step_error": 1.667319975065833e-07
+    }
+   }
+  },
+  "flow_y2": {
+   "dt": 0.07957949459436967,
+   "forms": {
+    "frozen_un": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 5.2949762337634484e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.033111499011076996
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 5.2949762337634484e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.033111499011076996
+      },
+      "un": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 3.678636385410517e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.033111498945682605
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 5.613236338476042e-10,
+      "tauP1e-6|un": 5.613236338476042e-10
+     },
+     "one_step_error_rel_to_step_change": 0.03311149898927886,
+     "spread_over_one_step_error": 1.695252860733833e-08
+    },
+    "lin_uP": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.2201713362221887e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.03311194618975327
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.2201713362221887e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.03311194618975327
+      },
+      "un": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 2.2283440501006747e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.03311153569164471
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 0.00013075818479829426,
+      "tauP1e-6|un": 0.00013075818479829426
+     },
+     "one_step_error_rel_to_step_change": 0.033111809357050416,
+     "spread_over_one_step_error": 0.003948989419101383
+    },
+    "full": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 565.9051430075981,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 2.505584270394627
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 565.9051430075981,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 2.505584270394627
+      },
+      "un": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 372.8681174916804,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 3.0335025716211765
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 4.629416129048386,
+      "tauP1e-6|un": 4.629416129048386
+     },
+     "one_step_error_rel_to_step_change": 2.6815570374701436,
+     "spread_over_one_step_error": 1.7263910721868918
+    }
+   }
+  },
+  "spot_c1": {
+   "dt": 0.026041666666666668,
+   "forms": {
+    "frozen_un": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.244693453986481e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.006249806197831206
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.244693453986481e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.006249806197831206
+      },
+      "un": {
+       "status": "ok",
+       "stop": "tight_rel1e-8",
+       "passes": 4,
+       "final_G_over_G0": 9.170001357540489e-09,
+       "inner": [
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.006249806227221515
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 5.540081204049852e-10,
+      "tauP1e-6|un": 5.540081204049852e-10
+     },
+     "one_step_error_rel_to_step_change": 0.0062498062076279766,
+     "spread_over_one_step_error": 8.864404783124483e-08
+    },
+    "lin_uP": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.2366867497103767e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.006261819771511799
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 1.2366867497103767e-07,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.006261819771511799
+      },
+      "un": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 6.324357620816474e-08,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.006249396645819231
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 0.0001539059858827729,
+      "tauP1e-6|un": 0.0001539059858827729
+     },
+     "one_step_error_rel_to_step_change": 0.006257678729614277,
+     "spread_over_one_step_error": 0.024594740723012425
+    },
+    "full": {
+     "runs": {
+      "tauP1e-3": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 0.009772265307709714,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.00626168463170477
+      },
+      "tauP1e-6": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 0.009772265307709714,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.00626168463170477
+      },
+      "un": {
+       "status": "not_converged",
+       "stop": "cap_hit",
+       "passes": 15,
+       "final_G_over_G0": 4.7743229128263136e-05,
+       "inner": [
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300,
+        300
+       ],
+       "uP_minus_un_rel": null,
+       "err_vs_rk3": 0.006263825516762734
+      }
+     },
+     "pair_diffs_rel_to_step_change": {
+      "tauP1e-3|tauP1e-6": 0.0,
+      "tauP1e-3|un": 2.0215039580447005e-05,
+      "tauP1e-6|un": 2.0215039580447005e-05
+     },
+     "one_step_error_rel_to_step_change": 0.006262398260057425,
+     "spread_over_one_step_error": 0.0032280028738162106
+    }
+   }
+  }
+ }
+}

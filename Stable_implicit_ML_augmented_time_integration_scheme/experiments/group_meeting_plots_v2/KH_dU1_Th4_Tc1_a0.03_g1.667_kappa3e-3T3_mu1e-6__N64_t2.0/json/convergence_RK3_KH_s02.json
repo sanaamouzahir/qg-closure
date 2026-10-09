@@ -1,0 +1,99 @@
+{
+ "case": "KH",
+ "start_k": 2,
+ "k": 40,
+ "t": 2.0,
+ "pop": "full",
+ "source": "E3 results/ladder.csv err_rich",
+ "data": {
+  "rho": {
+   "h": [
+    1.218323587e-05,
+    2.436647173e-05,
+    4.873294347e-05
+   ],
+   "e": [
+    2.300678357e-10,
+    1.357085587e-09,
+    4.144877457e-09
+   ]
+  },
+  "mom": {
+   "h": [
+    1.218323587e-05,
+    2.436647173e-05,
+    4.873294347e-05
+   ],
+   "e": [
+    4.477847572e-10,
+    2.355490934e-09,
+    7.307346274e-09
+   ]
+  },
+  "E": {
+   "h": [
+    1.218323587e-05,
+    2.436647173e-05,
+    4.873294347e-05
+   ],
+   "e": [
+    4.199872618e-10,
+    2.447061539e-09,
+    7.556608576e-09
+   ]
+  }
+ },
+ "symbols": [
+  "E",
+  "I",
+  "N",
+  "R",
+  "T",
+  "\\gamma",
+  "\\kappa",
+  "\\mu",
+  "\\rho",
+  "\\tau",
+  "e",
+  "h",
+  "p",
+  "t",
+  "u",
+  "v"
+ ],
+ "definitions": [
+  "$h=\\Delta t_{\\mathrm{RK3}}=\\mathrm{const},\\quad e(h)=\\|u_h(t)-u_{\\mathrm{ref}}(t)\\|_{2,P}/(1-(h_{\\mathrm{ref}}/h)^{3}),\\quad \\|x\\|_{2,P}=(\\sum_{i\\in P}|x_i|^{2}/n_P)^{1/2},\\quad h_{\\mathrm{ref}}=h_0/8,\\ h_0=\\max h,\\quad u_{\\mathrm{ref}}=u_{h_{\\mathrm{ref}}},\\quad u\\in\\{\\rho,\\rho\\mathbf{v},E\\},\\quad P=\\{1,\\dots,N\\}^{3},\\quad t=2$",
+  "$\\mathbf{x}=(x,y,z)\\in[0,1]^{3},\\quad t\\in[0,2],\\quad \\Delta x=1/N,\\quad N=64,\\quad \\gamma=5/3,\\quad R=1/\\gamma=0.6,\\quad c_v=R/(\\gamma-1),\\quad E=\\frac{p}{\\gamma-1}+\\frac{1}{2}\\rho|\\mathbf{v}|^{2},\\quad \\boldsymbol{\\tau}=\\mu(\\nabla\\mathbf{v}+\\nabla\\mathbf{v}^{\\top}-\\frac{2}{3}(\\nabla\\!\\cdot\\mathbf{v})\\mathbf{I}),\\quad \\mathbf{I}=(\\delta_{ij})$",
+  "$\\kappa(T)=\\kappa_0T^{b},\\quad \\kappa_0=3\\cdot10^{-3},\\quad b=3,\\quad \\mu=10^{-6},\\quad \\mathbf{v}=(u,v,w),\\quad s(y)=\\frac{1}{2}[\\tanh((y-y_1)/a)-\\tanh((y-y_2)/a)],\\quad u(\\mathbf{x},0)=\\Delta U(s-\\frac{1}{2}),\\quad T(\\mathbf{x},0)=T_c+(T_h-T_c)s,\\quad p(\\mathbf{x},0)=p_0$",
+  "$\\rho(\\mathbf{x},0)=p_0/(RT),\\quad v(\\mathbf{x},0)=A\\sin(2\\pi k_xx)(1+\\epsilon_z\\cos2\\pi z)\\sum_{j=1}^{2}\\exp(-(y-y_j)^{2}/(2\\sigma^{2})),\\quad w(\\mathbf{x},0)=0,\\quad \\Delta U=1,\\quad T_c=1,\\quad T_h=4,\\quad a=0.03,\\quad y_1=0.25,\\quad y_2=0.75,\\quad p_0=0.6$",
+  "$A=0.01,\\quad \\sigma=0.05,\\quad k_x=2,\\quad \\epsilon_z=0.25,\\quad c=\\sqrt{\\gamma p/\\rho},\\quad \\mathbf{v}=(\\rho\\mathbf{v})/\\rho,\\quad \\lambda_{\\mathrm{ac}}=3\\max(|\\mathbf{v}|+c)/\\Delta x,\\quad \\lambda_{\\mathrm{diff}}=12\\max[\\kappa(T)/(\\rho c_v)]/\\Delta x^{2}$"
+ ],
+ "texts": [
+  "$3$",
+  "$1$",
+  "$h$",
+  "$\\mathdefault{10^{-6}}$",
+  "$\\mathdefault{10^{-5}}$",
+  "$\\mathdefault{10^{-4}}$",
+  "$\\mathdefault{2\\times10^{-6}}$",
+  "$\\mathdefault{3\\times10^{-6}}$",
+  "$\\mathdefault{4\\times10^{-6}}$",
+  "$\\mathdefault{6\\times10^{-6}}$",
+  "$\\mathdefault{2\\times10^{-5}}$",
+  "$\\mathdefault{3\\times10^{-5}}$",
+  "$\\mathdefault{4\\times10^{-5}}$",
+  "$\\mathdefault{6\\times10^{-5}}$",
+  "$e(h)$",
+  "$\\mathdefault{10^{-11}}$",
+  "$\\mathdefault{10^{-10}}$",
+  "$\\mathdefault{10^{-9}}$",
+  "$\\mathdefault{10^{-8}}$",
+  "$\\mathdefault{10^{-7}}$",
+  "$u=\\rho$",
+  "$u=\\rho\\mathbf{v}$",
+  "$u=E$",
+  "$\\partial_t\\rho+\\nabla\\!\\cdot(\\rho\\mathbf{v})=0,\\qquad \\partial_t(\\rho\\mathbf{v})+\\nabla\\!\\cdot(\\rho\\mathbf{v}\\otimes\\mathbf{v}+p\\mathbf{I})=\\nabla\\!\\cdot\\boldsymbol{\\tau}$",
+  "$\\partial_tE+\\nabla\\!\\cdot((E+p)\\mathbf{v})=\\nabla\\!\\cdot(\\boldsymbol{\\tau}\\mathbf{v})+\\nabla\\!\\cdot(\\kappa(T)\\nabla T),\\quad p=(\\gamma-1)(E-\\frac{1}{2}\\rho|\\mathbf{v}|^2),\\quad T=p/(\\rho R)$",
+  "$\\gamma=5/3,\\ \\kappa=0.003\\,T^{3},\\ \\mu=10^{-6},\\ N=64^{3},\\ t=2.000$"
+ ]
+}

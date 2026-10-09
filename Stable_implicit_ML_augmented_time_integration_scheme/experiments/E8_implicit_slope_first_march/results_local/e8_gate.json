@@ -1,0 +1,147 @@
+{
+ "status": "pass",
+ "joint_residual_orders_m0..3": [
+  5,
+  3,
+  3,
+  2
+ ],
+ "required": [
+  5,
+  3,
+  3,
+  2
+ ],
+ "orders_ok": true,
+ "joint_residual_first_nonzero_coeff": [
+  0.0005300482351513227,
+  0.011437674796757218,
+  -0.005188789163227286,
+  -0.00023927689604672062
+ ],
+ "joint_residual_coeffs": [
+  [
+   7e-41,
+   4.02373879e-30,
+   1.949291686733333e-30,
+   2.0035052546333335e-31,
+   -2.3333333333333332e-32,
+   0.0005300482351513227,
+   9.677574041753506e-05,
+   4.014406687439945e-07
+  ],
+  [
+   -4e-41,
+   -2.0118693949666667e-30,
+   -1.30995740921e-30,
+   0.011437674796757218,
+   0.0005300482351513227,
+   -0.0004332724947337876,
+   -9.637429974879106e-05,
+   -3.3095028157859818e-06
+  ],
+  [
+   2.3333333333333335e-41,
+   6.7062313165e-31,
+   5e-31,
+   -0.005188789163227286,
+   -0.0004332724947337876,
+   0.00016864981782687026,
+   4.507836739298155e-05,
+   2.483374914617103e-06
+  ],
+  [
+   -1e-41,
+   -1.5687437721666667e-31,
+   -0.00023927689604672062,
+   0.001473006638059082,
+   0.00016864981782687026,
+   -4.326300513223889e-05,
+   -1.3645915154972074e-05,
+   -9.579207028178127e-07
+  ]
+ ],
+ "Wd_negative_on_x<0": {
+  "coeff_sign_pattern_-+-+": true,
+  "scan_x=-logspace(-8,8,4001)": true,
+  "max_Wd_on_scan": -1.0000000182945978e-16,
+  "ok": true
+ },
+ "x0_values": {
+  "Wnp1": "0.6041666666666666666666666666666666666667",
+  "Wn": "0.4166666666666666666666666666666666666667",
+  "Wnm1": "-0.02083333333333333333333333333333333333333",
+  "Wd": "-0.1250000000000000000000000000000000000000"
+ },
+ "x0_ok": true,
+ "crosscheck": {
+  "E7b_stored_orders_candidate_B": [
+   5,
+   3,
+   3,
+   2
+  ],
+  "sha256_copy": "90f79a75c97a45e982d2e022afc98ff686b7426c084fed05d081db2f61be78dc",
+  "sha256_E7b_original": "162901fa45f170245182555a39c53dcfc51b9c83bd6de04da50966cb6522833d",
+  "parsed_content_equal": true,
+  "Wd_vs_SPEC_printed_rel": [
+   0.0,
+   2.801570219542575e-31,
+   6.798738774796978e-31,
+   1.9253313547775192e-38
+  ],
+  "ok": true
+ },
+ "P_minus_E_exp_order": 6,
+ "weights": {
+  "source": "C:\\Users\\mouza\\Downloads\\qg-closure\\Stable_implicit_ML_augmented_time_integration_scheme\\experiments\\E8_implicit_slope_first_march\\code\\e7b_joint_weights.json",
+  "candidate": "B_deg3_running_others",
+  "Wd": [
+   "-0.1250000000000000000000000000000000000000",
+   "0.1154503173769493697489080323661960435350",
+   "-0.03292788357009423436074712189980995740921",
+   "0.001662051569491930205732415938109226025968",
+   "0"
+  ],
+  "gamma": "0.2780538411364523249315861851191952522420",
+  "WD_float": [
+   -0.125,
+   0.11545031737694937,
+   -0.032927883570094234,
+   0.0016620515694919303
+  ],
+  "WNP1": [
+   0.6041666666666666,
+   -0.6274543117663663,
+   0.2269162520229231,
+   -0.01844955068984007,
+   0.0016620515694919303
+  ],
+  "WN": [
+   0.4166666666666667,
+   -0.27927883570094236,
+   0.020291654297105634
+  ],
+  "WNM1": [
+   -0.020833333333333332,
+   0.016463941785047117,
+   -0.0025364567871382043
+  ],
+  "E": [
+   1.0,
+   -1.3902692056822616,
+   0.7731393857073546,
+   -0.21497437592980714,
+   0.029887225486597287,
+   -0.0016620515694919303
+  ],
+  "P": [
+   1.0,
+   -0.39026920568226164,
+   -0.11712981997490696,
+   0.02969707360308339,
+   0.011437674796757218
+  ]
+ },
+ "method": "E8 CPU gate on the weight set (spec: \"Gate check before any GPU run\").  Laptop, pure python + numpy + decimal.\n    python e8_gate.py      -> ../results_local/e8_gate.json, exit 0 on pass, 1 on fail\n\nChecked, on the weights the scheme USES (imported from e8_weights, the production module; lesson L011):\n (1) the four joint moment conditions (E7b report section 7.1), numerators nX = (E W_X)(x), x = dt L:\n        R0 = n1 + nn + nm - E psi0,         R1 = -nn - 2 nm + nd + E psi1,\n        R2 = (nn + 4 nm)/2 - E psi2,        R3 = (-nn - 8 nm)/6 + E psi3,\n     psi_m(x) = sum_j x^j / (j! (m + j + 1) m!)  (exact rational Taylor coefficients), E from e6_weights.json (40 digits),\n     Taylor coefficients of R_m to x^7 in 60-digit decimal; residual order = index of the first coefficient with\n     |c| > 1e-20 (exact cancellations sit at ~1e-31, the json's digit count).  Required: orders == [5, 3, 3, 2].\n (2) W_d = (EW_d)/E < 0 on x < 0: sign pattern of the EW_d coefficients (-, +, -, +) makes every term negative for\n     x < 0 (proof), E(x) = (1 - gamma x)^5 > 0 for x < 0; plus a numeric scan on x = -logspace(-8, 8, 4001).\n (3) x = 0 values n1, nn, nm, nd = 29/48, 5/12, -1/48, -1/8 (to 1e-35).\n (4) independent cross-checks (lesson L008): the E7b-stored residual orders of candidate B; the copy of the json vs the\n     E7b original (parsed content; the copy carries one added trailing LF); the EW_d coefficients vs the 40-digit values printed in spec/SPEC.md (agreement to 1e-25\n     relative; the spec text and the json differ only beyond digit 30).\n (5) reported, not gated: P - E e^x order (expected 6).\n"
+}

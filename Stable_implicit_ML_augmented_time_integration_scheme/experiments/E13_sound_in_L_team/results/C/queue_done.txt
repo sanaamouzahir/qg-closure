@@ -1,0 +1,6 @@
+1:c3_256 c3_run.py 256 a_base,a_full,e1_fft,e2_char,e4_sne uniform,heater
+2:c2_R2d4ssp c2_search.py 2 4 0 ssp wall=1000
+3:eulerB_03 c1_march.py B euler_B 0.3 -1,1 waves,spots euler_sne 1,2,3.5,5,7,10
+1:c3_256 c3_run.py 256 a_base,a_full,e1_fft,e2_char,e4_sne uniform,heater
+4:lin_ssp c1_linear.py ../../results/C/weights_ssp_R2_d4.json ssp_R2_d4
+5:polish_ssp c2_polish.py weights_ssp_R2_d4.json 2 4 ssp 3000

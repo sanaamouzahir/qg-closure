@@ -1,0 +1,66 @@
+E10 GPU job provenance (2026-10-06; UNCOMMITTED).  LOCAL_GIT_HEAD 8e1cbba97d588e8ec5a6155ffd5a1108a662b62b
+Deployed payload (sha256, LF-only files):
+eef2943b4dcc7fa160b933270332d61e0b515a37625f92760f1005d90b78da55 *e10_reuse.py
+bfb9e0183bcd3c1511c4c0bfcea52e4628e6aa366ccea870e5369b429183662d *e10_gpu.py
+6f65f8df5f29f9a888f7bf8269bc5d5a53a8fe2d91ad227b80b1cc8cb067310e *e10_tables.py
+0b3a01ae80dba67b4ce081a87b150ea8d76308ce61618d34391caa6378c45b0a *e10_chain.slurm
+5caa0a7e154ba9497430077494bad0f2439892c81b20a25fa84fb6c32d0ced5a *deploy_e10.sh
+Read-only E8 imports (laptop sha256; the chain log prints the ORCD sha256 of the same files at job start):
+12055aac1f0c1ab643dd7360765a1641bd5278a88f0468ce91a78fee508e242f *e6_core.py
+a9f20ad93ca3050c276af2c66fbc7df62546a661a91322c18e1ba0c9391cbfc9 *e6_m7.py
+386346e5b4d75b04d7e137549cbf0ccb5b933ac29c834c0aeea8c123b572950d *e6_state.py
+da5c2d393389a9f38f6076c5119a022a923068b8aa06e53ef2e354925fcc87c6 *e6_weights.py
+a784a1cb7f92f8ad250fd7e681ed79f46988b2748cfd080778c4e8769932fe76 *e8_driver.py
+5e4517fb92055df6cca07269e3a04c7973fd592760882f3bc41efa2abc760da2 *e8_formulas.py
+23913cdb043ed8264db20ac71d0fc351f76c33ce815b555375b6b1110c16cdae *e8_gate.py
+02ce026a41c41edce62dbc38c4913865f2981603f390aed436ba0aaf5ff7dd58 *e8_localcheck.py
+bf0a70509bb57f0ad86c3e1fafc67798141471f013ff59fb24e7297afb2364de *e8_paths.py
+1e4e55a3c3c829dbaaaabcbf5faf826a8a9775469380444e97329fc9a25d38fe *e8_report.py
+b6956562a9290e8c68579297f98f9eb7cbdd1d420eb02d1502e13d564d807329 *e8_scheme.py
+96b83e2bc411fc82c7c15d51caf7b32231f596fd1685fcc251117a0aba1b25b6 *e8_step.py
+f5d7a35c5bf7520f8740271c1970496612f3fdf01f542010bb6ffff7a0e4b3fa *e8_weights.py
+3d34f2854c76f143195f90d58c654acb905195b250383a49b9fc3bf82cc60a4e *e8_worker.py
+631524c3a7179194a2cfe7242e4c47baab632e0d1d08d300cd95ef81d0d32734 *e6_weights.json
+90f79a75c97a45e982d2e022afc98ff686b7426c084fed05d081db2f61be78dc *e7b_joint_weights.json
+Laptop-only (not deployed): e10_toy.py (CPU-jax toy test; imports experiments/E8b_order_diagnosis/code/e8b_toy.py read-only)
+Toy result before deploy: results/toy/e10_toy_M20.json and e10_toy_M2.json -- gate pass, every variant passes the spec answer check over 3 steps; bitwise Aparts == e8_formulas.A8 and jfd == Step8.jfd_n.
+Spec: spec/SPEC.md (laptop; not deployed).
+Note: laptop e8_paths.py (bf0a7050...) differs from the copy recorded by E8b (91273acf...): another agent added fair_entries() at 18:29 EDT; NEW and cfg(), the only names E10 uses, are unchanged in both.
+Redeployed 2026-10-06 ~19:00 EDT before job 25090311 started: e10_tables.py (+ error-relative check, best choice under three checks, per-cell gate table).
+3a55dac37a6a8f126f2a427ec43113f15d0670c2411acd2ff164e32f6bfd97b9 *e10_extra.py
+b00ad02ab7b940534b0518622b05f52aefe15420e5cfd769fa395e699dbd75cc *e10_extra.slurm
+Added 2026-10-06 ~19:05 EDT while job 25090311 ran (new files only; the chain's files unchanged): e10_extra.py, e10_extra.slurm for the user-ruled error-relative 50-step entry.
+b5efe83f6c0b0f7a5c5fe3460a86082134568c93ccd64ec9fd53f1a9c712db62 *e10_tables.py
+Redeployed ~19:10 EDT while job 25090311 ran: e10_tables.py (labels for the user ruling, extra-entry label; the table logic used by no running entry).
+e6d803e8a64e0d49eb5e84a112d27dd40cb5b4ee286d21c04238864e6e0c1d67 *e10_rerun.py
+9d4fd844c2be7e4b4f7f8adc59e5d1be02e1740648f4efa707e3588ceb299051 *e10r_chain.slurm
+663aa37b89fc67a3b34a9ac9fbdc1b35da6f9aaa7a4ebf841fbbc7c56ff871b8 *e10r_tables.py
+Added ~19:45 EDT (new files only; conditional rerun stage, user request 2026-10-06): e10_rerun.py, e10r_chain.slurm, e10r_tables.py. Toy-tested through e8_worker.run_march (E4 on) and run_G_ORDER with the step swapped (scratchpad toy_rerun.py).
+a8e2cd1b119061d96c8e3a87e38d672bd2c2f989bb77a0f9f9a126778b86ef7b *e10_ab.py
+399725cd18e7fcf00ae8ce7c253c679eda1b6984274343f83e83551aa1fb7e9c *e10_ab.slurm
+Added 2026-10-06 ~20:55 EDT (Addendum A+B, new files only; toy-tested: scratchpad toy_ab.py).
+a7adb124cb74efd2e7ca2cf74c74a67e947517b9f6ab9205d0b51ce32857724d *e10_lev.py
+33c7f7f8470b1102e1f8417b30a4ff3821cd8bb8735ea8cef70733e510eadaa8 *e10_lev.slurm
+Added 2026-10-06 ~21:30 EDT (Addendum 2 levers 1 and 3; new files only; toy-tested: scratchpad toy_lev.py; 3a not testable on the toy (no WENO), self-validates on GPU and is skipped with the reason if it fails).
+39390783b59f2ba144067347b212c38ca799a59baa65282cf1a41a2d5e80e1ca *e10_lev6.py
+ae4f2b1f2544904b1f93b4d20dd439686ae2a62667d4fe77827eb8c75ee7d781 *e10_lev6.slurm
+Added 2026-10-06 ~21:50 EDT (Lever 6, coordinator overnight addition; new files only; toy-tested: scratchpad toy_lev6.py).
+d11f068405e131d286e62616a89911bf66c70cca68a6ef87af8531b9bc262a21 *e10_l3t.py
+fafae453163bab7170463b16140a9db8025a418a5bbf3cd97be900f7bf458aa8 *e10_l3t.slurm
+Added 2026-10-06 ~23:40 EDT (Lever 3T, coordinator high priority; new files only; machinery toy-tested with the exact JVP standing in for the frozen product: scratchpad toy_l3t.py).
+271bf37abd5b3afc251d40eac8ec064c82989bfe68c40463b7635bfad8c7d383 *e10_lev.py
+Redeployed 2026-10-07 ~01:05 EDT: e10_lev.py -- 3b made optional after the L3 job (25095344) crashed on all 3 cells in the float32 trace (int32/int64 index dtype clash inside JAX-Fluids); new stage L3r for the rerun (L3 error entries kept); also protects the pending 3T job, which imports ProductModes.
+a7c6f37f689cd07ddf47a96d1fabefec2d4ad3731a55ed244ec7f94d4a296ab5 *e10_confirm.py
+6edeea1275739c4bb85eeef85e82fb422e6ba344c4e0ba42baf1deb40ee4aed0 *e10_rerun2.py
+4ec6cf2b223732a5abac83e355038823a1d5e076ce1de0b6feb11c4528fb1fb1 *e10r2_chain.slurm
+Added 2026-10-07 ~01:30 EDT (step C: confirm-then-rerun chain; new files; toy-tested confirm: scratchpad toy_conf.py; not yet submitted).
+dbd3d05d4f665ead41700ec9d394843f47e51c9e94dda98842b5d2351034c73e *e10_lev6.py
+00546624141c8175f7b90f571808d5239bd84ad22a0b83603c00b322c062a23d *e10_l6tg.slurm
+985eac55391b9662faf29350826af84cf981e689cee6de6ac12284fbd8f5cb73 *e10_prec.py
+a513d784f4784c60f644c7680c5acc04d44e0ddbd4d0db8fb612dd2e0208eb0e *e10_confirm.py
+620616affbc49893f5b7be729437c4e6d05999068f999752e4ce58dcc8dab1f9 *e10_rerun2.py
+2026-10-07 ~02:40 EDT: e10_lev6.py + Taylor-Green 128^3 set (--set tg; main set unchanged), e10_l6tg.slurm; e10_prec.py (preconditioner selector incl. l6c) used by e10_confirm.py and e10_rerun2.py (toy-tested).
+2530fdd01bc70dc5708ba5a5e6af473b584e6a0c410c1990268eb933c76a53ce *e10_lev.py
+8ba82720caa145b47af27214efa310d0ed0808068c6e225e2516d6b09a12f116 *e10_l3t.py
+89966dd0b311a8e38c8c3f60ed398554c62025deffc43bc441142a08ba0612c9 *e10_confirm.slurm
+2026-10-07 ~11:50 EDT: float32 product disabled by default + code guard (never trace the production residual in float32) after L3r (25113617) and 3T (25106436) failed again: the failed float32 trace polluted cx.ops.RC; new stage L3s (3a only) and 3T ids L3T2; e10_confirm.slurm (confirmation only, no rerun).

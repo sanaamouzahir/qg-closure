@@ -1,0 +1,41 @@
+{
+ "doc": "E13 PART_E: dense linear prediction of both steps on a frozen state (independent diagnostic for the marches).\nFor a state U (N cells, 3N unknowns) and dt:\n  Jf  = dense Jacobian of the frozen-weight f (+ exact heat) at U   (columns by central FD, h = 1e-7 relative)\n  L   = dense L of the arm: 'heat' (exact heat Jacobian) or 'heat+ac' (+ L_ac at rest)\n  M   = dense preconditioner: heat-only (I - g Lkappa_EE)^5 on the E row (rho, m pass through), or the elimination's\n        (I - g (L_ac + K_sym))^5 (lac1d full_matrix), g = gamma_E dt\n  A   = E(X) - dt W1(X)(Jf - L) - dt^2 Wd(X)(Jf - L) Jf       (the chord matrix at U, f'' dropped)\n  rho = spectral radius of the 6N x 6N companion of the linearised scheme (frozen coefficients) = partC4.companion in\n        dense form:  lhs u_{n+1} = (P + dt Wn Z) u_n + dt Wm1 Z u_{n-1},  lhs = E - dt W1 Z - dt^2 Wd Z Jf, Z = Jf - L\nOutputs per dt: rho, |R|-free; eig(M^-1 A): min Re, max |.|, count Re < 0; condition proxy max|lam|/min|lam|.",
+ "problem": "wave",
+ "N": 64,
+ "heat_ratio": 30.0,
+ "h_rk3": 0.0004686887106879622,
+ "h_ac": 0.014060661320638927,
+ "kap0": 0.22693812882496311,
+ "rows": [
+  {
+   "dt": 0.0037495096855036975,
+   "arm": "sil",
+   "weights": "relaxed",
+   "rho_scheme": 1.0000000000001066,
+   "n_modes_rho_gt_1+1e-8": 0,
+   "MinvA_min_Re": 0.8252481604694561,
+   "MinvA_max_abs": 1.1717156526282018,
+   "MinvA_min_abs": 0.9762154821867652,
+   "MinvA_n_Re_neg": 0,
+   "MinvA_max_abs_minus_1": 0.6914580372048942,
+   "M": 8.0,
+   "acoustic_CFL": 0.23999999999999894,
+   "x_heat": 18.072
+  },
+  {
+   "dt": 0.007499019371007395,
+   "arm": "sil",
+   "weights": "relaxed",
+   "rho_scheme": 1.0000000000014675,
+   "n_modes_rho_gt_1+1e-8": 0,
+   "MinvA_min_Re": 0.2708191119099713,
+   "MinvA_max_abs": 1.3593176926017705,
+   "MinvA_min_abs": 0.8310328564756707,
+   "MinvA_n_Re_neg": 0,
+   "MinvA_max_abs_minus_1": 1.3098242385831116,
+   "M": 16.0,
+   "acoustic_CFL": 0.4799999999999979,
+   "x_heat": 36.144
+  }
+ ]
+}

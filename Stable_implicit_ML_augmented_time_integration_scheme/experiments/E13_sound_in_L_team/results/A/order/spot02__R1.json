@@ -1,0 +1,129 @@
+{
+ "doc": "E13 PART_A measurement 1: temporal order of each residual form on smooth 1D problems, tight solves.\nUsage: python order.py <prob> <arm> [M list, default 0.125,0.25,0.5,1,2,4,8]\n  -> results/A/order/<prob>__<arm>.json (checkpoint after every M)\nNeeds results/A/refs/<prob>.npz (from mkref.py).\nPer M: dt = M h, T = 64 h.\n  one-step error: from the exact 3-level history (u(0), u(dt), u(2dt)), one step to 3 dt, vs the reference u(3 dt);\n  global error  : history (u(0), u(dt)), march to T (T/dt - 1 steps; the first step uses the step-1 forms: S2 estimate\n                  with the true slope at u_n, RX2s falls back to RX1s), vs the reference u(T).\nErrors relative to |u_ref(T) - u_bg| (as E9 part G).  Tight solves (tau_in 1e-9, |G| <= 1e-8 |G0| or stall, 15 passes),\nfloored norm (mfloor = 1).  Per-step wall limit: cell aborted after WALL seconds in total.",
+ "prob": "spot02",
+ "arm": "R1",
+ "h": 0.0032552083333333335,
+ "T": 0.20833333333333334,
+ "scale": 0.3713026772982756,
+ "ref_self_error_rel_T": 9.779100759428523e-11,
+ "rows": [
+  {
+   "M": 0.25,
+   "dt": 0.0008138020833333334,
+   "one_step_err": 1.2354988315255066e-06,
+   "one_step": {
+    "stop": "tight_stall",
+    "passes": 4,
+    "post": {
+     "passes": 0
+    }
+   },
+   "global_err": 0.00016617576896129846,
+   "status": "ok",
+   "steps": 255,
+   "stops": {
+    "tight_stall": 255
+   },
+   "post_stops": {},
+   "worst_final_G_over_G0": 1.0624460718701584e-07,
+   "passes_mean": 4.0,
+   "inner_mean": 37.2,
+   "f_equiv_mean": 101.35686274509804,
+   "r5_applied": 0,
+   "r5_lag_over_est_median": null,
+   "r5_lag_over_est_range": null,
+   "fallback_steps": 0,
+   "final_state_file": "spot02__R1__M0.25.npy",
+   "wall_s": 127.6
+  },
+  {
+   "M": 0.5,
+   "dt": 0.0016276041666666667,
+   "one_step_err": 6.196150481826639e-06,
+   "one_step": {
+    "stop": "tight_stall",
+    "passes": 4,
+    "post": {
+     "passes": 0
+    }
+   },
+   "global_err": 0.00033182002702577813,
+   "status": "ok",
+   "steps": 127,
+   "stops": {
+    "tight_stall": 127
+   },
+   "post_stops": {},
+   "worst_final_G_over_G0": 5.726195704136218e-08,
+   "passes_mean": 4.0,
+   "inner_mean": 46.960629921259844,
+   "f_equiv_mean": 122.23622047244095,
+   "r5_applied": 0,
+   "r5_lag_over_est_median": null,
+   "r5_lag_over_est_range": null,
+   "fallback_steps": 0,
+   "final_state_file": "spot02__R1__M0.5.npy",
+   "wall_s": 90.8
+  },
+  {
+   "M": 1.0,
+   "dt": 0.0032552083333333335,
+   "one_step_err": 3.960333501042653e-05,
+   "one_step": {
+    "stop": "tight_stall",
+    "passes": 5,
+    "post": {
+     "passes": 0
+    }
+   },
+   "global_err": 0.0006602847013770217,
+   "status": "ok",
+   "steps": 63,
+   "stops": {
+    "tight_rel1e-8": 1,
+    "tight_stall": 62
+   },
+   "post_stops": {},
+   "worst_final_G_over_G0": 3.1933026862769086e-08,
+   "passes_mean": 4.984126984126984,
+   "inner_mean": 83.39682539682539,
+   "f_equiv_mean": 204.47619047619048,
+   "r5_applied": 0,
+   "r5_lag_over_est_median": null,
+   "r5_lag_over_est_range": null,
+   "fallback_steps": 0,
+   "final_state_file": "spot02__R1__M1.npy",
+   "wall_s": 59.3
+  },
+  {
+   "M": 2.0,
+   "dt": 0.006510416666666667,
+   "one_step_err": 0.00015675678057414615,
+   "one_step": {
+    "stop": "tight_stall",
+    "passes": 5,
+    "post": {
+     "passes": 0
+    }
+   },
+   "global_err": 0.001323659675271973,
+   "status": "ok",
+   "steps": 31,
+   "stops": {
+    "tight_stall": 27,
+    "tight_rel1e-8": 4
+   },
+   "post_stops": {},
+   "worst_final_G_over_G0": 1.740781277998632e-08,
+   "passes_mean": 4.935483870967742,
+   "inner_mean": 867.9032258064516,
+   "f_equiv_mean": 3248.1935483870966,
+   "r5_applied": 0,
+   "r5_lag_over_est_median": null,
+   "r5_lag_over_est_range": null,
+   "fallback_steps": 0,
+   "final_state_file": "spot02__R1__M2.npy",
+   "wall_s": 1341.7
+  }
+ ]
+}

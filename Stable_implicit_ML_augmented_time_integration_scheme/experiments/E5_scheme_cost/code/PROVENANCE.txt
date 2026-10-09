@@ -1,0 +1,24 @@
+LOCAL_GIT_HEAD 8e1cbba (repo github.com/sanaamouzahir/qg-closure); E5 code UNCOMMITTED (agents do not commit).
+The sha256sum block printed at the top of every job log pins each deployed byte (L017); every entry json carries
+reused_sha256 (the read-only imports, hashed at run time on ORCD).
+Imported READ-ONLY at run time (sys.path), sha256 on the laptop 2026-10-02:
+  248498889613bebc68e96e64b228199f44066e3b031309db295f7292892653d7  krylov_builtin_vs_own/code/m_tarm.py
+  357445cdb32100fb39e74f651ed10b8cd13164f8bb8561895f3254d9e29128ba  krylov_builtin_vs_own/code/kb_common.py
+  5f86a3f8d79bc01ba6cef8f8b695f9df3e8b87cd18c577fc8bfde1bf9de61449  krylov_builtin_vs_own/code/kb_paths.py
+  1795083ab489436b73abafa43fff4d459d8ec5bcb9bfc2d01681f7ba911ac325  cost_step_count_run_stats/code/e2_common.py
+  72d822c3980868f3a8ae64f7130e729d13493a365553d68207f75d05a9f16673  cost_step_count_run_stats/code/e2_krylov.py
+  a4a8f4699635bd22468bc187c95419f62e5bc8cccf1a3922dd366a9ac5102671  cost_step_count_run_stats/code/e2_wrapper.py
+  09ed2c7799024c48fe825d9a33a97d914fed1eb2de1e70f4a2e44014b2039365  cost_step_count_run_stats/code/e2_paths.py
+  361e92e4c85a82faadbc3e37e59f13cdc62297e16315484d759aa84789abac07  cost_step_count_run_stats/code/e2_weno_tangent.py
+  fb5dfc72cc091bbc2a3d6219991ae1ab93a7841d2668dffde14962a5c8fc50d0  E1_ad_rung_cost/code/e1_wrapper.py
+  ec5d30d698e823bc041ea7c38440a0439e1f457cf4f2cfd9098ddf5ca41c97b3  E1_ad_rung_cost/code/e1_ad.py
+  b32395919d7dee2ac8e1b0d4096a9bcc88b0bfbb4fbbc2ccce31934ac4cee73a  E4_followups/code/e4_krylov.py
+  d8d2579b4d1e80483e499e77f3d4b950d86e8da24f1da4ebe22f7a1932d077ba  E3_step_size_resolution/code/e3_common.py
+Copied (adapted):
+  KB m_tarm.Scalar (sha above) -> e5_core.ScalarAny (+ PRANDTL kappa for T1; diagK from KB diag_pure)
+  STV stv_driver.py / stv_chain.slurm / run_py_gpu.slurm / deploy.sh -> e5_driver.py (+ claims, dynamic plan) / e5_chain.slurm / run_py_gpu.slurm / deploy.sh
+  STV stv_worker.record / metrics conventions -> e5_worker.record / e5_core.step_error
+Data read (READ-ONLY): E2 states/{H1,B2,T1}_{64,128}; E4 states/{Q1a,KHr}_{64,128}; E2 results/entries M4*; E4 results/{L4,L7}/entries M4*.
+Written: results/ (-> POOL /orcd/pool/005/sanaamz/E5/results).
+JAX-Fluids 819edcd2f496e1719d1f7db751d06b9fd9a1f3cc (same as E2/KB/STV), unmodified.  jax 0.11.2 (ORCD env).
+  KB kb_common.State (sha above) -> e5_state.State (D11 registry: + B1, BLOBcr, TGVr; allow_unverified for the VSTEP-gated TGVr_128)

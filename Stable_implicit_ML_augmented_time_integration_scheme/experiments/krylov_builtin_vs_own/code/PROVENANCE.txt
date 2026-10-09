@@ -1,0 +1,20 @@
+LOCAL_GIT_HEAD fc27c5a (branch e1-land, repo github.com/sanaamouzahir/qg-closure); KB code UNCOMMITTED (agents do not
+commit).  The sha256sum block printed at the top of every job log pins each deployed byte (L017).
+Imported READ-ONLY at run time (sys.path), sha256 at deploy time (identical on laptop and ORCD, checked 2026-09-30):
+  E2 cost_step_count_run_stats/code/e2_common.py      1795083ab489436b73abafa43fff4d459d8ec5bcb9bfc2d01681f7ba911ac325
+  E2 cost_step_count_run_stats/code/e2_krylov.py      72d822c3980868f3a8ae64f7130e729d13493a365553d68207f75d05a9f16673  (our GMRES)
+  E2 cost_step_count_run_stats/code/e2_wrapper.py     a4a8f4699635bd22468bc187c95419f62e5bc8cccf1a3922dd366a9ac5102671
+  E2 cost_step_count_run_stats/code/e2_weno_tangent.py 361e92e4c85a82faadbc3e37e59f13cdc62297e16315484d759aa84789abac07 (stable tangent)
+  E2 cost_step_count_run_stats/code/e2_paths.py       09ed2c7799024c48fe825d9a33a97d914fed1eb2de1e70f4a2e44014b2039365
+  E4 E4_followups/code/e4_krylov.py                   b32395919d7dee2ac8e1b0d4096a9bcc88b0bfbb4fbbc2ccce31934ac4cee73a  (our BiCGStab)
+  E1 E1_ad_rung_cost/code/e1_wrapper.py               fb5dfc72cc091bbc2a3d6219991ae1ab93a7841d2668dffde14962a5c8fc50d0
+Copied (adapted) from:
+  E2 m_linalg.py   6872c651fc83afb237af8c86418b89b818bee590eb1a90281a3193f5d7d518e4 -> m_kb.build_op (build_J), make_ops (M5/M6/M8 operators)
+  E4 e4_common.py  d64b01279d3ccff275fae1e698ce61c4999d4c647cf910ba38b6ab3c0e56d02e -> kb_common.State
+  E4 e4_results.py ec8fdc343c801a554b4f8ec6fd78850875da4334d18eac42b6e2b1f23adb6260 -> kb_results.py
+  E4 e4_driver.py  a129115ba0cc29457160a9f56b2faa9519e97b0684d891fc018a73502cb52a4b -> kb_driver.py
+  E4 e4_worker.py  7e2befd8c34d5aa2242f17c6cb1428186431dd67f4ea217f05456a8a6d66a9d1 -> kb_worker.py
+  E4 e4_chain.slurm a590a09949e54c2deebf891fa91a1ac65dcf3bac9aca69043a36d098917a697f -> kb_chain.slurm
+  E4 deploy.sh     825e4b8fef88d980fc0c5a88839dfece6aba908c793694ae2abff85021d9ec7b -> deploy.sh
+States (READ-ONLY): E2 states/{H1,B2,T1}_{64,128}; E4 states/{Q1a,KHr}_{64,128} (POOL /orcd/pool/005/sanaamz/E4/states).
+JAX-Fluids 819edcd2f496e1719d1f7db751d06b9fd9a1f3cc (same as E2), unmodified.  jax 0.11.2 (ORCD env).

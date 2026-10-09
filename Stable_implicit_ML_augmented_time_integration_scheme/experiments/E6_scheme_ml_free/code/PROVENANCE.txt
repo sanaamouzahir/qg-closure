@@ -1,0 +1,39 @@
+E6 code provenance (written 2026-10-02 by the E6 supervisor agent; code UNCOMMITTED -- agents do not commit).
+LOCAL_GIT_HEAD 8e1cbba (repo github.com/sanaamouzahir/qg-closure).
+
+Copied (only import lines adapted; diff = the e5_paths/e5b_paths/e5_core import lines), source sha256 on the laptop:
+03d02eb9ddb81494296249a83f0d12c5226252cb86175dd9c27b36351e8e7728 *E5_scheme_cost/code/e5_core.py  -> e6_core.py
+30c96ec6c33ebdd40c5eaff44ba9efd298dd3b0076804e8034b9b5e20aa5569d *E5_scheme_cost/code/e5_state.py  -> e6_state.py
+94869ed73f8066cc525875684101de51b00b7fe7448fa4e337aa0a3d1b322d50 *E5b_adi_beam_warming/code/e5b_m7.py  -> e6_m7.py
+611ebd3d4db06d87458e9eb9e69c904bdaef1174c628745c0a390e208b8ca467 *E5_scheme_cost/code/e5_driver.py  -> e6_driver.py (adapted: paths, worker, --gate-only, H8d refresh after every group)
+cd5f7d065d239442ca0d1ffa43514f215cedc4c9a8d998997c5ce35a9cf3a5ab *E5_scheme_cost/code/e5_chain.slurm  -> adapted into E6 (e6_chain.slurm)
+1ed9324d8ef77a2ab09e43845a06e16c2d38f8b1f33b91b18e97244acee2e388 *E5_scheme_cost/code/e5_keeper.slurm  -> adapted into E6 (e6_keeper.slurm)
+95a37bcbc6d9fca13f00eb3ebabf6209cb253ccfc67762c177ee9f8b18a7de51 *E5_scheme_cost/code/run_py_gpu.slurm  -> adapted into E6 (run_py_gpu.slurm)
+a0125f8c19d16a1e5aaeb517389b53118950ea47549431a4fbbf762f479f58c9 *E5_scheme_cost/code/deploy.sh  -> adapted into E6 (deploy.sh)
+e23dae4a33f6ea7a01337f7b52d4b39b977bf5150439bdd2972f71a15f126018 *E5_scheme_cost/code/e5_status.py  -> adapted into E6 (e6_status.py)
+
+Reused pieces (by copy above): E5d M8 heat factor (I - gamma dt L)^5 by energy-row Jacobi-CG (e5_core Kernels.cg, EnergyRow picard, jacobi_diag; KB m_tarm A_P form), E5b Rusanov line solves (e6_m7 Flow/bt_factor/bt_solve), E4 FGMRES (delta = Z y, e4_krylov.fgmres).
+d84de9087625990760c45d526743074a35406de055501ae9d4ac062118823fb0 *E5d_two_level_hermite/code/e5d_scheme.py  (read for the step/C7/refined-reference patterns; not imported)
+da28afbf0cfbf1fa2cf856f5f445b757b77b6a250e876b8224fdfeaf1798a668 *E5d_two_level_hermite/code/e5d_work.py  (read for the step/C7/refined-reference patterns; not imported)
+
+Imported READ-ONLY at run time (sys.path), sha256 on the laptop:
+248498889613bebc68e96e64b228199f44066e3b031309db295f7292892653d7 *krylov_builtin_vs_own/code/m_tarm.py
+357445cdb32100fb39e74f651ed10b8cd13164f8bb8561895f3254d9e29128ba *krylov_builtin_vs_own/code/kb_common.py
+5f86a3f8d79bc01ba6cef8f8b695f9df3e8b87cd18c577fc8bfde1bf9de61449 *krylov_builtin_vs_own/code/kb_paths.py
+1795083ab489436b73abafa43fff4d459d8ec5bcb9bfc2d01681f7ba911ac325 *cost_step_count_run_stats/code/e2_common.py
+72d822c3980868f3a8ae64f7130e729d13493a365553d68207f75d05a9f16673 *cost_step_count_run_stats/code/e2_krylov.py
+a4a8f4699635bd22468bc187c95419f62e5bc8cccf1a3922dd366a9ac5102671 *cost_step_count_run_stats/code/e2_wrapper.py
+09ed2c7799024c48fe825d9a33a97d914fed1eb2de1e70f4a2e44014b2039365 *cost_step_count_run_stats/code/e2_paths.py
+361e92e4c85a82faadbc3e37e59f13cdc62297e16315484d759aa84789abac07 *cost_step_count_run_stats/code/e2_weno_tangent.py
+fb5dfc72cc091bbc2a3d6219991ae1ab93a7841d2668dffde14962a5c8fc50d0 *E1_ad_rung_cost/code/e1_wrapper.py
+ec5d30d698e823bc041ea7c38440a0439e1f457cf4f2cfd9098ddf5ca41c97b3 *E1_ad_rung_cost/code/e1_ad.py
+b32395919d7dee2ac8e1b0d4096a9bcc88b0bfbb4fbbc2ccce31934ac4cee73a *E4_followups/code/e4_krylov.py
+d8d2579b4d1e80483e499e77f3d4b950d86e8da24f1da4ebe22f7a1932d077ba *E3_step_size_resolution/code/e3_common.py
+c3e02765a457f591f70cca4d017f822ebea622b687632ee6b06b9f100713c5fe *E3_step_size_resolution/code/e3_ad.py  (pattern for H1: E1 make_ad ladder on the stable-tangent residual; the ladder itself is imported from e1_ad)
+
+Weights: e6_weights.json written on the laptop by e6_weights_derive.py (sympy 1.14.0, 40 digits);
+  all 29 coefficients vs the spec 2.7 table: worst relative difference 4.3e-13 (12-digit confirmation) -> PASS.
+
+Data read (READ-ONLY): E2 states/B2_{64,128}; E4 states/{Q1a,TGVr}_{64,128}; E2/E4 M4 eigenvalue entries (W3); E5 entries/VSTEP__TGVr_128.json.
+Written: results/ (-> POOL /orcd/pool/005/sanaamz/E6/results on ORCD).
+JAX-Fluids 819edcd2f496e1719d1f7db751d06b9fd9a1f3cc (same as E2/KB/E5), unmodified.  E5 results/PAUSE_D19 left in place (E5 never resumes).

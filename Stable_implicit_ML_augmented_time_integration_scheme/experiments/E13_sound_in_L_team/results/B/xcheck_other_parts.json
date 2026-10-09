@@ -1,0 +1,2167 @@
+{
+ "doc": "PART_B: read-only look at the ruled stop rule in other parts' result files (no runs).\n (a) PART_A production marches (results/A/prod/<arm>.json): R1 (= weights frozen at u_n, floored norm, ruled rule) must\n     reproduce PART_B's frozen-at-u_n floored-norm baseline cell by cell (independent code path) -> asserted agreement\n     of status / steps / stop counts / ratio; plus, for every arm, stop-clause counts and the cells failed by the rule.\n (b) PART_E marches (results/E/march_<problem>_<arm>.json): every step's stop kind; for every failed step, the floor\n     ||G||/||G0|| that failed it (margin to the 1e-3 threshold), whether earlier steps were clean, and the largest\n     accepted floor value; pass-cap acceptances (stop 'cap_hit' or similar) with their ||G||/||G0||.\nUsage: python xcheck_other_parts.py -> results/B/xcheck_other_parts.json + printout",
+ "A_vs_B": {
+  "rest_y0.35": {
+   "B_status": "ok",
+   "A_status": "ok",
+   "B_steps": 20,
+   "A_steps": 20,
+   "B_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "A_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0_rel1e-6": 20
+   },
+   "B_ratio": 0.9999398609064423,
+   "A_ratio": 0.9999398609062441,
+   "B_fequiv": 23.0,
+   "A_fequiv": 24.0,
+   "B_PASS": true,
+   "A_PASS": true,
+   "agree_status": true,
+   "ratio_rel_diff": 1.9828583219805296e-13
+  },
+  "rest_y1": {
+   "B_status": "ok",
+   "A_status": "ok",
+   "B_steps": 20,
+   "A_steps": 20,
+   "B_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "A_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0_rel1e-6": 20
+   },
+   "B_ratio": 0.999451095880596,
+   "A_ratio": 0.9994510957430695,
+   "B_fequiv": 36.3,
+   "A_fequiv": 37.4,
+   "B_PASS": true,
+   "A_PASS": true,
+   "agree_status": true,
+   "ratio_rel_diff": 1.3760215189506653e-10
+  },
+  "rest_y2": {
+   "B_status": "ok",
+   "A_status": "ok",
+   "B_steps": 20,
+   "A_steps": 20,
+   "B_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "A_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0_rel1e-6": 20
+   },
+   "B_ratio": 0.9888852642971756,
+   "A_ratio": 0.9888852642798303,
+   "B_fequiv": 106.3,
+   "A_fequiv": 107.6,
+   "B_PASS": true,
+   "A_PASS": true,
+   "agree_status": true,
+   "ratio_rel_diff": 1.7540413566052848e-11
+  },
+  "rest_y3.5": {
+   "B_status": "ok",
+   "A_status": "ok",
+   "B_steps": 20,
+   "A_steps": 20,
+   "B_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "A_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0_rel1e-6": 20
+   },
+   "B_ratio": 0.9296460797399146,
+   "A_ratio": 0.929646092321627,
+   "B_fequiv": 355.1,
+   "A_fequiv": 356.6,
+   "B_PASS": true,
+   "A_PASS": true,
+   "agree_status": true,
+   "ratio_rel_diff": 1.3533873244320205e-08
+  },
+  "rest_y7": {
+   "B_status": "FAILED at step 8 (FAIL_floor>1e-3)",
+   "A_status": "failed_stop_rule at step 8",
+   "B_steps": 8,
+   "A_steps": 8,
+   "B_rel/floor/fail": [
+    5,
+    0,
+    1
+   ],
+   "A_rel/floor/fail": [
+    6,
+    1,
+    1
+   ],
+   "B_cap_accept": 2,
+   "A_stops": {
+    "S0fix_10x_floor": 1,
+    "S0_rel1e-6": 6,
+    "S0fix_FAIL_floor": 1
+   },
+   "B_ratio": 0.7286260190696384,
+   "A_ratio": 0.7286301470896648,
+   "B_fequiv": 1652.142857142857,
+   "A_fequiv": 1474.75,
+   "B_PASS": false,
+   "A_PASS": false,
+   "agree_status": true,
+   "ratio_rel_diff": 5.665453238323792e-06
+  },
+  "rest_y18": {
+   "B_status": "FAILED at step 1 (FAIL_floor>1e-3)",
+   "A_status": "failed_stop_rule at step 1",
+   "B_steps": 1,
+   "A_steps": 1,
+   "B_rel/floor/fail": [
+    0,
+    0,
+    1
+   ],
+   "A_rel/floor/fail": [
+    0,
+    0,
+    1
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0fix_FAIL_floor": 1
+   },
+   "B_ratio": null,
+   "A_ratio": null,
+   "B_fequiv": null,
+   "A_fequiv": 448.0,
+   "B_PASS": false,
+   "A_PASS": false,
+   "agree_status": true,
+   "ratio_rel_diff": null
+  },
+  "flow_y1": {
+   "B_status": "ok",
+   "A_status": "ok",
+   "B_steps": 20,
+   "A_steps": 20,
+   "B_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "A_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0_rel1e-6": 20
+   },
+   "B_ratio": 0.9991093978306266,
+   "A_ratio": 0.999109397828679,
+   "B_fequiv": 69.9,
+   "A_fequiv": 70.9,
+   "B_PASS": true,
+   "A_PASS": true,
+   "agree_status": true,
+   "ratio_rel_diff": 1.94932958663685e-12
+  },
+  "flow_y2": {
+   "B_status": "ok",
+   "A_status": "ok",
+   "B_steps": 20,
+   "A_steps": 20,
+   "B_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "A_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0_rel1e-6": 20
+   },
+   "B_ratio": 0.9713106141763158,
+   "A_ratio": 0.971310614145933,
+   "B_fequiv": 447.7,
+   "A_fequiv": 448.2,
+   "B_PASS": true,
+   "A_PASS": true,
+   "agree_status": true,
+   "ratio_rel_diff": 3.128031167420886e-11
+  },
+  "flow_y3.5": {
+   "B_status": "FAILED at step 1 (FAIL_floor>1e-3)",
+   "A_status": "failed_stop_rule at step 1",
+   "B_steps": 1,
+   "A_steps": 1,
+   "B_rel/floor/fail": [
+    0,
+    0,
+    1
+   ],
+   "A_rel/floor/fail": [
+    0,
+    0,
+    1
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0fix_FAIL_floor": 1
+   },
+   "B_ratio": null,
+   "A_ratio": null,
+   "B_fequiv": null,
+   "A_fequiv": 670.0,
+   "B_PASS": false,
+   "A_PASS": false,
+   "agree_status": true,
+   "ratio_rel_diff": null
+  },
+  "spot_c0.5": {
+   "B_status": "ok",
+   "A_status": "ok",
+   "B_steps": 20,
+   "A_steps": 20,
+   "B_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "A_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0_rel1e-6": 20
+   },
+   "B_ratio": null,
+   "A_ratio": null,
+   "B_fequiv": 98.1,
+   "A_fequiv": 98.7,
+   "B_PASS": true,
+   "A_PASS": true,
+   "agree_status": true,
+   "ratio_rel_diff": null
+  },
+  "spot_c1": {
+   "B_status": "ok",
+   "A_status": "ok",
+   "B_steps": 20,
+   "A_steps": 20,
+   "B_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "A_rel/floor/fail": [
+    20,
+    0,
+    0
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0_rel1e-6": 20
+   },
+   "B_ratio": null,
+   "A_ratio": null,
+   "B_fequiv": 336.8,
+   "A_fequiv": 337.9,
+   "B_PASS": true,
+   "A_PASS": true,
+   "agree_status": true,
+   "ratio_rel_diff": null
+  },
+  "spot_c2": {
+   "B_status": "FAILED at step 1 (FAIL_floor>1e-3)",
+   "A_status": "failed_stop_rule at step 1",
+   "B_steps": 1,
+   "A_steps": 1,
+   "B_rel/floor/fail": [
+    0,
+    0,
+    1
+   ],
+   "A_rel/floor/fail": [
+    0,
+    0,
+    1
+   ],
+   "B_cap_accept": 0,
+   "A_stops": {
+    "S0fix_FAIL_floor": 1
+   },
+   "B_ratio": null,
+   "A_ratio": null,
+   "B_fequiv": null,
+   "A_fequiv": 448.0,
+   "B_PASS": false,
+   "A_PASS": false,
+   "agree_status": true,
+   "ratio_rel_diff": null
+  }
+ },
+ "A_arms": {
+  "R1": {
+   "stops_total": {
+    "S0_rel1e-6": 246,
+    "S0fix_10x_floor": 1,
+    "S0fix_FAIL_floor": 4
+   },
+   "cells_failed_by_rule": 4,
+   "cells": 16,
+   "capped_steps_total": 11,
+   "failed_cells": [
+    "rest_y7",
+    "rest_y18",
+    "flow_y3.5",
+    "spot_c2"
+   ]
+  },
+  "R2": {
+   "stops_total": {
+    "S0_rel1e-6": 211,
+    "S0fix_FAIL_floor": 6,
+    "S0fix_10x_floor": 2,
+    "cap_hit": 1
+   },
+   "cells_failed_by_rule": 6,
+   "cells": 16,
+   "capped_steps_total": 7,
+   "failed_cells": [
+    "rest_y3.5",
+    "rest_y7",
+    "rest_y18",
+    "flow_y3.5",
+    "spot_c2",
+    "spot02_c1"
+   ]
+  },
+  "R3-1": {
+   "stops_total": {
+    "S0_rel1e-6": 218,
+    "cap_hit": 1,
+    "S0fix_FAIL_floor": 6,
+    "S0fix_10x_floor": 1
+   },
+   "cells_failed_by_rule": 6,
+   "cells": 16,
+   "capped_steps_total": 11,
+   "failed_cells": [
+    "rest_y2",
+    "rest_y7",
+    "rest_y18",
+    "flow_y3.5",
+    "spot_c2",
+    "spot02_c1"
+   ]
+  },
+  "R3-k": {
+   "stops_total": {
+    "S0_rel1e-6": 200,
+    "S0fix_10x_floor": 1,
+    "S0fix_FAIL_floor": 5,
+    "nonfinite": 1
+   },
+   "cells_failed_by_rule": 5,
+   "cells": 16,
+   "capped_steps_total": 8,
+   "failed_cells": [
+    "rest_y7",
+    "rest_y18",
+    "flow_y3.5",
+    "spot_c1",
+    "spot_c2"
+   ]
+  },
+  "R4-2": {
+   "stops_total": {
+    "S0_rel1e-6": 223,
+    "S0fix_FAIL_floor": 6,
+    "S0fix_10x_floor": 2
+   },
+   "cells_failed_by_rule": 6,
+   "cells": 16,
+   "capped_steps_total": 10,
+   "failed_cells": [
+    "rest_y2",
+    "rest_y3.5",
+    "rest_y7",
+    "rest_y18",
+    "flow_y3.5",
+    "spot_c2"
+   ]
+  },
+  "R4-3": {
+   "stops_total": {
+    "S0_rel1e-6": 219,
+    "cap_hit": 2,
+    "S0fix_FAIL_floor": 6,
+    "S0fix_10x_floor": 1
+   },
+   "cells_failed_by_rule": 6,
+   "cells": 16,
+   "capped_steps_total": 9,
+   "failed_cells": [
+    "rest_y2",
+    "rest_y3.5",
+    "rest_y7",
+    "rest_y18",
+    "flow_y3.5",
+    "spot_c2"
+   ]
+  },
+  "R5": {
+   "stops_total": {
+    "S0_rel1e-6": 223,
+    "S0fix_FAIL_floor": 6,
+    "S0fix_10x_floor": 2
+   },
+   "cells_failed_by_rule": 6,
+   "cells": 16,
+   "capped_steps_total": 10,
+   "failed_cells": [
+    "rest_y2",
+    "rest_y3.5",
+    "rest_y7",
+    "rest_y18",
+    "flow_y3.5",
+    "spot_c2"
+   ]
+  },
+  "RX1": {
+   "stops_total": {
+    "S0_rel1e-6": 159,
+    "S0fix_10x_floor": 9,
+    "S0fix_FAIL_floor": 11,
+    "cap_hit": 3
+   },
+   "cells_failed_by_rule": 11,
+   "cells": 16,
+   "capped_steps_total": 43,
+   "failed_cells": [
+    "rest_y1",
+    "rest_y2",
+    "rest_y3.5",
+    "rest_y7",
+    "rest_y18",
+    "flow_y3.5",
+    "spot_c1",
+    "spot_c2",
+    "spot02_c0.5",
+    "spot02_c1",
+    "wave6_y2"
+   ]
+  },
+  "RX1s": {
+   "stops_total": {
+    "S0_rel1e-6": 99,
+    "S0fix_FAIL_floor": 13,
+    "S0fix_10x_floor": 4,
+    "cap_hit": 1
+   },
+   "cells_failed_by_rule": 13,
+   "cells": 16,
+   "capped_steps_total": 14,
+   "failed_cells": [
+    "rest_y1",
+    "rest_y2",
+    "rest_y3.5",
+    "rest_y7",
+    "rest_y18",
+    "flow_y2",
+    "flow_y3.5",
+    "spot_c0.5",
+    "spot_c1",
+    "spot_c2",
+    "spot02_c0.5",
+    "spot02_c1",
+    "wave6_y2"
+   ]
+  },
+  "RX2s": {
+   "stops_total": {
+    "S0_rel1e-6": 21,
+    "S0fix_FAIL_floor": 16,
+    "cap_hit": 4
+   },
+   "cells_failed_by_rule": 16,
+   "cells": 16,
+   "capped_steps_total": 14,
+   "failed_cells": [
+    "rest_y0.35",
+    "rest_y1",
+    "rest_y2",
+    "rest_y3.5",
+    "rest_y7",
+    "rest_y18",
+    "flow_y1",
+    "flow_y2",
+    "flow_y3.5",
+    "spot_c0.5",
+    "spot_c1",
+    "spot_c2",
+    "spot02_c0.5",
+    "spot02_c1",
+    "wave6_y1",
+    "wave6_y2"
+   ]
+  }
+ },
+ "E": [
+  {
+   "file": "march_pulse_H.json",
+   "problem": "pulse",
+   "arm": "H",
+   "M": "4",
+   "acoustic_CFL": 0.12009837157263906,
+   "status": "failed_stop_rule at step 134",
+   "steps_done": 134,
+   "steps_planned": 325,
+   "kinds": {
+    "S0_rel1e-6": 133,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 134,
+    "pass": 3,
+    "floor_over_G0": 0.007690797669231184,
+    "margin_over_1e-3": 7.690797669231183,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_pulse_H.json",
+   "problem": "pulse",
+   "arm": "H",
+   "M": "8",
+   "acoustic_CFL": 0.2401967431452781,
+   "status": "ok",
+   "steps_done": 162,
+   "steps_planned": 162,
+   "kinds": {
+    "S0_rel1e-6": 158,
+    "S0fix_10x_floor": 3,
+    "cap_hit": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": 1.319454000141034e-06,
+   "cap_accept_G": [
+    4.54015218331774e-06
+   ],
+   "fail": null,
+   "err": 2.02870072527872e-05,
+   "stable": false
+  },
+  {
+   "file": "march_pulse_Hx.json",
+   "problem": "pulse",
+   "arm": "Hx",
+   "M": "4",
+   "acoustic_CFL": 0.12009837157263906,
+   "status": "failed_stop_rule at step 134",
+   "steps_done": 134,
+   "steps_planned": 325,
+   "kinds": {
+    "S0_rel1e-6": 133,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 134,
+    "pass": 3,
+    "floor_over_G0": 0.007380665398196916,
+    "margin_over_1e-3": 7.380665398196916,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_pulse_Hx.json",
+   "problem": "pulse",
+   "arm": "Hx",
+   "M": "8",
+   "acoustic_CFL": 0.2401967431452781,
+   "status": "ok",
+   "steps_done": 162,
+   "steps_planned": 162,
+   "kinds": {
+    "S0_rel1e-6": 157,
+    "S0fix_10x_floor": 4,
+    "cap_hit": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": 1.3172839753433752e-06,
+   "cap_accept_G": [
+    4.5143642158237444e-06
+   ],
+   "fail": null,
+   "err": 2.0286740931868182e-05,
+   "stable": false
+  },
+  {
+   "file": "march_spot_H.json",
+   "problem": "spot",
+   "arm": "H",
+   "M": "8",
+   "acoustic_CFL": 0.2397694524495677,
+   "status": "ok",
+   "steps_done": 346,
+   "steps_planned": 346,
+   "kinds": {
+    "S0_rel1e-6": 340,
+    "S0fix_10x_floor": 6
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 1.4811710134658513e-06,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 6.822014945047896e-05,
+   "stable": true
+  },
+  {
+   "file": "march_spot_H.json",
+   "problem": "spot",
+   "arm": "H",
+   "M": "16",
+   "acoustic_CFL": 0.48092485549132946,
+   "status": "ok",
+   "steps_done": 172,
+   "steps_planned": 172,
+   "kinds": {
+    "S0_rel1e-6": 137,
+    "S0fix_10x_floor": 35
+   },
+   "capped_steps": 17,
+   "max_accepted_floor_G": 0.0002631987872982443,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.0004905415072196333,
+   "stable": false
+  },
+  {
+   "file": "march_spot_H.json",
+   "problem": "spot",
+   "arm": "H",
+   "M": "32",
+   "acoustic_CFL": 0.9563218390804598,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 86,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 2,
+    "floor_over_G0": 0.20323759492169033,
+    "margin_over_1e-3": 203.23759492169032,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_spot_Hx.json",
+   "problem": "spot",
+   "arm": "Hx",
+   "M": "8",
+   "acoustic_CFL": 0.2397694524495677,
+   "status": "ok",
+   "steps_done": 346,
+   "steps_planned": 346,
+   "kinds": {
+    "S0_rel1e-6": 338,
+    "S0fix_10x_floor": 8
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 1.1763768286725165e-06,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 6.824599323020095e-05,
+   "stable": true
+  },
+  {
+   "file": "march_spot_Hx.json",
+   "problem": "spot",
+   "arm": "Hx",
+   "M": "16",
+   "acoustic_CFL": 0.48092485549132946,
+   "status": "ok",
+   "steps_done": 172,
+   "steps_planned": 172,
+   "kinds": {
+    "S0_rel1e-6": 148,
+    "S0fix_10x_floor": 23,
+    "cap_hit": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": 1.7909928589040144e-06,
+   "cap_accept_G": [
+    3.144246119666079e-06
+   ],
+   "fail": null,
+   "err": 0.0004904744483069012,
+   "stable": false
+  },
+  {
+   "file": "march_spot_Hx.json",
+   "problem": "spot",
+   "arm": "Hx",
+   "M": "32",
+   "acoustic_CFL": 0.9563218390804598,
+   "status": "failed_stop_rule at step 20",
+   "steps_done": 20,
+   "steps_planned": 86,
+   "kinds": {
+    "S0_rel1e-6": 19,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 20,
+    "pass": 3,
+    "floor_over_G0": 0.032330344997648475,
+    "margin_over_1e-3": 32.330344997648474,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_spot_Hxfl.json",
+   "problem": "spot",
+   "arm": "Hxfl",
+   "M": "8",
+   "acoustic_CFL": 0.2397694524495677,
+   "status": "ok",
+   "steps_done": 346,
+   "steps_planned": 346,
+   "kinds": {
+    "S0_rel1e-6": 339,
+    "S0fix_10x_floor": 7
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 1.3421376114361853e-06,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 6.824601936569988e-05,
+   "stable": true
+  },
+  {
+   "file": "march_spot_Hxfl.json",
+   "problem": "spot",
+   "arm": "Hxfl",
+   "M": "16",
+   "acoustic_CFL": 0.48092485549132946,
+   "status": "ok",
+   "steps_done": 172,
+   "steps_planned": 172,
+   "kinds": {
+    "S0_rel1e-6": 145,
+    "S0fix_10x_floor": 26,
+    "cap_hit": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": 1.6814710093974917e-06,
+   "cap_accept_G": [
+    3.3359797597587656e-06
+   ],
+   "fail": null,
+   "err": 0.0004904744449856174,
+   "stable": false
+  },
+  {
+   "file": "march_spot_Hxfl.json",
+   "problem": "spot",
+   "arm": "Hxfl",
+   "M": "32",
+   "acoustic_CFL": 0.9563218390804598,
+   "status": "failed_stop_rule at step 20",
+   "steps_done": 20,
+   "steps_planned": 86,
+   "kinds": {
+    "S0_rel1e-6": 19,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 20,
+    "pass": 3,
+    "floor_over_G0": 0.03233125453119584,
+    "margin_over_1e-3": 32.33125453119584,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_spot_Hxfz.json",
+   "problem": "spot",
+   "arm": "Hxfz",
+   "M": "8",
+   "acoustic_CFL": 0.2397694524495677,
+   "status": "ok",
+   "steps_done": 346,
+   "steps_planned": 346,
+   "kinds": {
+    "S0_rel1e-6": 343,
+    "S0fix_10x_floor": 3
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 1.1407087629284323e-06,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 6.208026877332371e-05,
+   "stable": true
+  },
+  {
+   "file": "march_spot_Hxfz.json",
+   "problem": "spot",
+   "arm": "Hxfz",
+   "M": "16",
+   "acoustic_CFL": 0.48092485549132946,
+   "status": "ok",
+   "steps_done": 172,
+   "steps_planned": 172,
+   "kinds": {
+    "S0_rel1e-6": 141,
+    "S0fix_10x_floor": 31
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 1.7175092214779108e-06,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.0004453617165216085,
+   "stable": true
+  },
+  {
+   "file": "march_spot_Hxfz.json",
+   "problem": "spot",
+   "arm": "Hxfz",
+   "M": "32",
+   "acoustic_CFL": 0.9563218390804598,
+   "status": "ok",
+   "steps_done": 86,
+   "steps_planned": 86,
+   "kinds": {
+    "S0_rel1e-6": 75,
+    "S0fix_10x_floor": 11
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 1.5947701859798705e-06,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.002471932854082394,
+   "stable": true
+  },
+  {
+   "file": "march_spot_S.json",
+   "problem": "spot",
+   "arm": "S",
+   "M": "8",
+   "acoustic_CFL": 0.2397694524495677,
+   "status": "failed_stop_rule at step 32",
+   "steps_done": 32,
+   "steps_planned": 346,
+   "kinds": {
+    "S0_rel1e-6": 30,
+    "S0fix_10x_floor": 1,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 6.455321668902178e-06,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 32,
+    "pass": 2,
+    "floor_over_G0": 0.014513470867161643,
+    "margin_over_1e-3": 14.513470867161644,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_spot_S.json",
+   "problem": "spot",
+   "arm": "S",
+   "M": "16",
+   "acoustic_CFL": 0.48092485549132946,
+   "status": "failed_stop_rule at step 16",
+   "steps_done": 16,
+   "steps_planned": 172,
+   "kinds": {
+    "S0_rel1e-6": 15,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 16,
+    "pass": 2,
+    "floor_over_G0": 0.0048286411077965875,
+    "margin_over_1e-3": 4.828641107796587,
+    "capped_before": 1
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_spot_Sx.json",
+   "problem": "spot",
+   "arm": "Sx",
+   "M": "8",
+   "acoustic_CFL": 0.2397694524495677,
+   "status": "failed_stop_rule at step 31",
+   "steps_done": 31,
+   "steps_planned": 346,
+   "kinds": {
+    "S0_rel1e-6": 30,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 31,
+    "pass": 2,
+    "floor_over_G0": 0.008558219232008325,
+    "margin_over_1e-3": 8.558219232008325,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_spot_Sx.json",
+   "problem": "spot",
+   "arm": "Sx",
+   "M": "16",
+   "acoustic_CFL": 0.48092485549132946,
+   "status": "failed_stop_rule at step 16",
+   "steps_done": 16,
+   "steps_planned": 172,
+   "kinds": {
+    "S0_rel1e-6": 15,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 16,
+    "pass": 2,
+    "floor_over_G0": 0.00583066050381173,
+    "margin_over_1e-3": 5.83066050381173,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_spot_SxB.json",
+   "problem": "spot",
+   "arm": "SxB",
+   "M": "8",
+   "acoustic_CFL": 0.2397694524495677,
+   "status": "ok",
+   "steps_done": 346,
+   "steps_planned": 346,
+   "kinds": {
+    "S0_rel1e-6": 346
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 6.13369520889739e-05,
+   "stable": true
+  },
+  {
+   "file": "march_spot_SxB.json",
+   "problem": "spot",
+   "arm": "SxB",
+   "M": "16",
+   "acoustic_CFL": 0.48092485549132946,
+   "status": "ok",
+   "steps_done": 172,
+   "steps_planned": 172,
+   "kinds": {
+    "S0_rel1e-6": 172
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.00012573123022951914,
+   "stable": true
+  },
+  {
+   "file": "march_spot_SxB.json",
+   "problem": "spot",
+   "arm": "SxB",
+   "M": "32",
+   "acoustic_CFL": 0.9563218390804598,
+   "status": "ok",
+   "steps_done": 86,
+   "steps_planned": 86,
+   "kinds": {
+    "S0_rel1e-6": 86
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.0003131959492634329,
+   "stable": true
+  },
+  {
+   "file": "march_spot_SxB.json",
+   "problem": "spot",
+   "arm": "SxB",
+   "M": "64",
+   "acoustic_CFL": 1.9348837209302325,
+   "status": "ok",
+   "steps_done": 42,
+   "steps_planned": 42,
+   "kinds": {
+    "S0_rel1e-6": 38,
+    "S0fix_10x_floor": 4
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 0.00028166149010105485,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.0035244664134435866,
+   "stable": true
+  },
+  {
+   "file": "march_spot_SxB.json",
+   "problem": "spot",
+   "arm": "SxB",
+   "M": "128",
+   "acoustic_CFL": 3.781818181818182,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 21,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 2,
+    "floor_over_G0": 0.39392370840676244,
+    "margin_over_1e-3": 393.92370840676244,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_spot_SxB.json",
+   "problem": "spot",
+   "arm": "SxB",
+   "M": "256",
+   "acoustic_CFL": 7.563636363636364,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 10,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 1,
+    "floor_over_G0": 1.8033080547555078,
+    "margin_over_1e-3": 1803.3080547555078,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_H.json",
+   "problem": "wave",
+   "arm": "H",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 4.363088196550192e-06,
+   "stable": true
+  },
+  {
+   "file": "march_wave_H.json",
+   "problem": "wave",
+   "arm": "H",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "ok",
+   "steps_done": 132,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 131,
+    "S0fix_10x_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 5.3852310325831965e-05,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 4.368100887100842e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_H.json",
+   "problem": "wave",
+   "arm": "H",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "ok",
+   "steps_done": 66,
+   "steps_planned": 66,
+   "kinds": {
+    "S0_rel1e-6": 66
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.000507359158888287,
+   "stable": false
+  },
+  {
+   "file": "march_wave_H.json",
+   "problem": "wave",
+   "arm": "H",
+   "M": "32",
+   "acoustic_CFL": 0.9698237746717869,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 32,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 2,
+    "floor_over_G0": 0.0020585127689472056,
+    "margin_over_1e-3": 2.0585127689472054,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Hx.json",
+   "problem": "wave",
+   "arm": "Hx",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 5.685860775523087e-06,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hx.json",
+   "problem": "wave",
+   "arm": "Hx",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "ok",
+   "steps_done": 132,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 131,
+    "S0fix_10x_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 6.0261491432019086e-05,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 4.929701805339471e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hx.json",
+   "problem": "wave",
+   "arm": "Hx",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "ok",
+   "steps_done": 66,
+   "steps_planned": 66,
+   "kinds": {
+    "S0_rel1e-6": 66
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.000508178263938795,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hx.json",
+   "problem": "wave",
+   "arm": "Hx",
+   "M": "32",
+   "acoustic_CFL": 0.9698237746717869,
+   "status": "ok",
+   "steps_done": 32,
+   "steps_planned": 32,
+   "kinds": {
+    "S0_rel1e-6": 32
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.004804732725877893,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hx.json",
+   "problem": "wave",
+   "arm": "Hx",
+   "M": "64",
+   "acoustic_CFL": 1.8825990920099391,
+   "status": "failed_stop_rule at step 2",
+   "steps_done": 2,
+   "steps_planned": 16,
+   "kinds": {
+    "S0_rel1e-6": 1,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 2,
+    "pass": 2,
+    "floor_over_G0": 0.06483103950945687,
+    "margin_over_1e-3": 64.83103950945687,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Hx.json",
+   "problem": "wave",
+   "arm": "Hx",
+   "M": "128",
+   "acoustic_CFL": 4.000523070521121,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 7,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 6,
+    "floor_over_G0": 0.16491557787056663,
+    "margin_over_1e-3": 164.91557787056664,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Hx.json",
+   "problem": "wave",
+   "arm": "Hx",
+   "M": "48",
+   "acoustic_CFL": 1.4547356620076803,
+   "status": "failed_stop_rule at step 15",
+   "steps_done": 15,
+   "steps_planned": 21,
+   "kinds": {
+    "S0_rel1e-6": 14,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 15,
+    "pass": 2,
+    "floor_over_G0": 0.006069568799725953,
+    "margin_over_1e-3": 6.069568799725953,
+    "capped_before": 1
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_HxL0.json",
+   "problem": "wave",
+   "arm": "HxL0",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "ok",
+   "steps_done": 66,
+   "steps_planned": 66,
+   "kinds": {
+    "S0_rel1e-6": 66
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.0005064848439659078,
+   "stable": true
+  },
+  {
+   "file": "march_wave_HxL0.json",
+   "problem": "wave",
+   "arm": "HxL0",
+   "M": "32",
+   "acoustic_CFL": 0.9698237746717869,
+   "status": "ok",
+   "steps_done": 32,
+   "steps_planned": 32,
+   "kinds": {
+    "S0_rel1e-6": 32
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.004804775739505704,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hxfl.json",
+   "problem": "wave",
+   "arm": "Hxfl",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 2.9743631277527692e-06,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hxfl.json",
+   "problem": "wave",
+   "arm": "Hxfl",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "ok",
+   "steps_done": 132,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 131,
+    "S0fix_10x_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 0.0001292554578317533,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 4.714689569293824e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hxfl.json",
+   "problem": "wave",
+   "arm": "Hxfl",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "ok",
+   "steps_done": 66,
+   "steps_planned": 66,
+   "kinds": {
+    "S0_rel1e-6": 66
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.0005082090567469713,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hxfl.json",
+   "problem": "wave",
+   "arm": "Hxfl",
+   "M": "32",
+   "acoustic_CFL": 0.9698237746717869,
+   "status": "failed_stop_rule at step 3",
+   "steps_done": 3,
+   "steps_planned": 32,
+   "kinds": {
+    "S0_rel1e-6": 2,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 3,
+    "pass": 2,
+    "floor_over_G0": 0.016243087207638937,
+    "margin_over_1e-3": 16.243087207638936,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Hxfl.json",
+   "problem": "wave",
+   "arm": "Hxfl",
+   "M": "64",
+   "acoustic_CFL": 1.8825990920099391,
+   "status": "failed_stop_rule at step 2",
+   "steps_done": 2,
+   "steps_planned": 16,
+   "kinds": {
+    "S0_rel1e-6": 1,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 2,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 2,
+    "pass": 2,
+    "floor_over_G0": 0.3025709751222079,
+    "margin_over_1e-3": 302.57097512220787,
+    "capped_before": 1
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Hxfz.json",
+   "problem": "wave",
+   "arm": "Hxfz",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 2.5838267727648738e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hxfz.json",
+   "problem": "wave",
+   "arm": "Hxfz",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "ok",
+   "steps_done": 132,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 132
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 4.1076179212234534e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hxfz.json",
+   "problem": "wave",
+   "arm": "Hxfz",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "ok",
+   "steps_done": 66,
+   "steps_planned": 66,
+   "kinds": {
+    "S0_rel1e-6": 66
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.0005149601541331434,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hxfz.json",
+   "problem": "wave",
+   "arm": "Hxfz",
+   "M": "32",
+   "acoustic_CFL": 0.9698237746717869,
+   "status": "ok",
+   "steps_done": 32,
+   "steps_planned": 32,
+   "kinds": {
+    "S0_rel1e-6": 32
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.004818209494521353,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Hxfz.json",
+   "problem": "wave",
+   "arm": "Hxfz",
+   "M": "64",
+   "acoustic_CFL": 1.8825990920099391,
+   "status": "ok",
+   "steps_done": 16,
+   "steps_planned": 16,
+   "kinds": {
+    "S0_rel1e-6": 16
+   },
+   "capped_steps": 4,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.02748161338194474,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Hxfz.json",
+   "problem": "wave",
+   "arm": "Hxfz",
+   "M": "128",
+   "acoustic_CFL": 4.000523070521121,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 7,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 2,
+    "floor_over_G0": 0.01850204184792503,
+    "margin_over_1e-3": 18.502041847925028,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_S.json",
+   "problem": "wave",
+   "arm": "S",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 8.447389329468516e-06,
+   "stable": true
+  },
+  {
+   "file": "march_wave_S.json",
+   "problem": "wave",
+   "arm": "S",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "failed_stop_rule at step 36",
+   "steps_done": 36,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 35,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 36,
+    "pass": 2,
+    "floor_over_G0": 0.0019529219097302872,
+    "margin_over_1e-3": 1.9529219097302872,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_S.json",
+   "problem": "wave",
+   "arm": "S",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "failed_stop_rule at step 21",
+   "steps_done": 21,
+   "steps_planned": 66,
+   "kinds": {
+    "S0fix_10x_floor": 1,
+    "S0_rel1e-6": 19,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 2.8848426853958287e-06,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 21,
+    "pass": 2,
+    "floor_over_G0": 0.01826530269913186,
+    "margin_over_1e-3": 18.265302699131862,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Sq0.json",
+   "problem": "wave",
+   "arm": "Sq0",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 7.988835816166092e-06,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Sq0.json",
+   "problem": "wave",
+   "arm": "Sq0",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "ok",
+   "steps_done": 132,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 132
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 1.534918119995296e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Sx.json",
+   "problem": "wave",
+   "arm": "Sx",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 8.25094303190133e-06,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Sx.json",
+   "problem": "wave",
+   "arm": "Sx",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "failed_stop_rule at step 35",
+   "steps_done": 35,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 34,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 35,
+    "pass": 2,
+    "floor_over_G0": 0.0018492587009524514,
+    "margin_over_1e-3": 1.8492587009524513,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Sx.json",
+   "problem": "wave",
+   "arm": "Sx",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "failed_stop_rule at step 21",
+   "steps_done": 21,
+   "steps_planned": 66,
+   "kinds": {
+    "S0fix_10x_floor": 2,
+    "S0_rel1e-6": 18,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": 0.000815501189087908,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 21,
+    "pass": 2,
+    "floor_over_G0": 0.02267664997229875,
+    "margin_over_1e-3": 22.676649972298748,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_SxB.json",
+   "problem": "wave",
+   "arm": "SxB",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 7.71618172562674e-06,
+   "stable": true
+  },
+  {
+   "file": "march_wave_SxB.json",
+   "problem": "wave",
+   "arm": "SxB",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "ok",
+   "steps_done": 132,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 132
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 1.5320110796539473e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_SxB.json",
+   "problem": "wave",
+   "arm": "SxB",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "ok",
+   "steps_done": 66,
+   "steps_planned": 66,
+   "kinds": {
+    "S0_rel1e-6": 66
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 3.0322928047011894e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_SxB.json",
+   "problem": "wave",
+   "arm": "SxB",
+   "M": "32",
+   "acoustic_CFL": 0.9698237746717869,
+   "status": "ok",
+   "steps_done": 32,
+   "steps_planned": 32,
+   "kinds": {
+    "S0_rel1e-6": 32
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 6.00583799516591e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_SxB.json",
+   "problem": "wave",
+   "arm": "SxB",
+   "M": "64",
+   "acoustic_CFL": 1.8825990920099391,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 16,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 2,
+    "floor_over_G0": 0.0013975716040127708,
+    "margin_over_1e-3": 1.3975716040127708,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_SxB.json",
+   "problem": "wave",
+   "arm": "SxB",
+   "M": "128",
+   "acoustic_CFL": 4.000523070521121,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 7,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 4,
+    "floor_over_G0": 0.02510307898866862,
+    "margin_over_1e-3": 25.10307898866862,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_SxL0.json",
+   "problem": "wave",
+   "arm": "SxL0",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "ok",
+   "steps_done": 132,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 132
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.00028617328437678755,
+   "stable": true
+  },
+  {
+   "file": "march_wave_SxL0.json",
+   "problem": "wave",
+   "arm": "SxL0",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "ok",
+   "steps_done": 66,
+   "steps_planned": 66,
+   "kinds": {
+    "S0_rel1e-6": 66
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.0029607727158950936,
+   "stable": true
+  },
+  {
+   "file": "march_wave_SxL0.json",
+   "problem": "wave",
+   "arm": "SxL0",
+   "M": "32",
+   "acoustic_CFL": 0.9698237746717869,
+   "status": "ok",
+   "steps_done": 32,
+   "steps_planned": 32,
+   "kinds": {
+    "S0_rel1e-6": 32
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 0.02524496148490499,
+   "stable": true
+  },
+  {
+   "file": "march_wave_SxL0.json",
+   "problem": "wave",
+   "arm": "SxL0",
+   "M": "64",
+   "acoustic_CFL": 1.8825990920099391,
+   "status": "failed_stop_rule at step 3",
+   "steps_done": 3,
+   "steps_planned": 16,
+   "kinds": {
+    "S0_rel1e-6": 2,
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 3,
+    "pass": 2,
+    "floor_over_G0": 0.008598483059453552,
+    "margin_over_1e-3": 8.598483059453551,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Sxq0.json",
+   "problem": "wave",
+   "arm": "Sxq0",
+   "M": "4",
+   "acoustic_CFL": 0.11986585979089501,
+   "status": "ok",
+   "steps_done": 266,
+   "steps_planned": 266,
+   "kinds": {
+    "S0_rel1e-6": 266
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 7.720431210945834e-06,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Sxq0.json",
+   "problem": "wave",
+   "arm": "Sxq0",
+   "M": "8",
+   "acoustic_CFL": 0.24063296664788694,
+   "status": "ok",
+   "steps_done": 132,
+   "steps_planned": 132,
+   "kinds": {
+    "S0_rel1e-6": 132
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 1.5346702127216355e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Sxq0.json",
+   "problem": "wave",
+   "arm": "Sxq0",
+   "M": "16",
+   "acoustic_CFL": 0.4776743964801338,
+   "status": "ok",
+   "steps_done": 66,
+   "steps_planned": 66,
+   "kinds": {
+    "S0_rel1e-6": 66
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 3.0504072961379364e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Sxq0.json",
+   "problem": "wave",
+   "arm": "Sxq0",
+   "M": "32",
+   "acoustic_CFL": 0.9698237746717869,
+   "status": "ok",
+   "steps_done": 32,
+   "steps_planned": 32,
+   "kinds": {
+    "S0_rel1e-6": 32
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": null,
+   "err": 6.054817116514792e-05,
+   "stable": true
+  },
+  {
+   "file": "march_wave_Sxq0.json",
+   "problem": "wave",
+   "arm": "Sxq0",
+   "M": "64",
+   "acoustic_CFL": 1.8825990920099391,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 16,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 0,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 2,
+    "floor_over_G0": 0.0017142219812455344,
+    "margin_over_1e-3": 1.7142219812455344,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  },
+  {
+   "file": "march_wave_Sxq0.json",
+   "problem": "wave",
+   "arm": "Sxq0",
+   "M": "128",
+   "acoustic_CFL": 4.000523070521121,
+   "status": "failed_stop_rule at step 1",
+   "steps_done": 1,
+   "steps_planned": 7,
+   "kinds": {
+    "S0fix_FAIL_floor": 1
+   },
+   "capped_steps": 1,
+   "max_accepted_floor_G": null,
+   "cap_accept_G": [],
+   "fail": {
+    "step": 1,
+    "pass": 6,
+    "floor_over_G0": 0.004818138153336852,
+    "margin_over_1e-3": 4.818138153336852,
+    "capped_before": 0
+   },
+   "err": null,
+   "stable": false
+  }
+ ]
+}

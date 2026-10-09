@@ -1,0 +1,212 @@
+{
+ "doc": "E13 PART_E Q4 dense test of the coupled-elimination factors (frozen initial state, N cells, option-B weights for the\nchord; heat ratio 30 except the heater).  For each M = dt/h_RK3:\n  chord A of the sound-in-L step (L = L_ac + exact L_heat) as e2_precvar (f'' dropped, frozen-weight Jacobian);\n  preconditioners (five factors, M^-1 = F^-5):\n    'spec'  : lac1d elimination as specified ('sym' frozen-kappa heat; no coupling, no kappa')\n    'exact' : (I - g(L_ac + L_heat exact)) = arm Sx; = the coupled scalar Schur solved exactly (arms Sxn/Sxj when converged)\n    'herm'  : coupled elimination with the scalar solve replaced by the Hermitian part H = (Sx + Sx^T)/2 (arm Sxh)\n  scalar diagnostics: min eig(H) (is CG on H defined?), min Re eig(Sx), and eig of S_sym^-1 Sx and D^-1 Sx (Jacobi), the\n  operators the nested and flat Krylov solves see: min Re, max |.|, count Re < 0.\nWrites results/E/qdense_<problem>_N<N>.json.",
+ "problem": "spot",
+ "N": 128,
+ "rows": [
+  {
+   "M": 16.0,
+   "CFL": 0.48000000000000154,
+   "x_heat": 36.144,
+   "H_min_eig": 0.9995393466695713,
+   "Sx": {
+    "minRe": 0.9999999999999989,
+    "nneg": 0,
+    "maxabs": 11.029724926772978
+   },
+   "Ssym_inv_Sx": {
+    "minRe": 1.0000032930629685,
+    "nneg": 0,
+    "maxabs": 1.0134413893697098
+   },
+   "Jacobi_inv_Sx": {
+    "minRe": 0.16978656442017048,
+    "nneg": 0,
+    "maxabs": 1.8700506750821106
+   },
+   "Hinv_Sx": {
+    "minRe": 0.9999999999999971,
+    "nneg": 0,
+    "maxabs": 1.0016903621684612
+   },
+   "MinvA_spec": {
+    "minRe": -0.030321302797291276,
+    "nneg": 4,
+    "maxabs": 5.0150757133088755
+   },
+   "MinvA_exact": {
+    "minRe": 0.9555950430467768,
+    "nneg": 0,
+    "maxabs": 1.5200805041347516
+   },
+   "MinvA_herm": {
+    "minRe": 0.5603718375995028,
+    "nneg": 0,
+    "maxabs": 2.0956272944266225
+   }
+  },
+  {
+   "M": 24.0,
+   "CFL": 0.7200000000000024,
+   "x_heat": 54.216,
+   "H_min_eig": 0.9993129075858544,
+   "Sx": {
+    "minRe": 1.000000000000004,
+    "nneg": 0,
+    "maxabs": 15.991458657847405
+   },
+   "Ssym_inv_Sx": {
+    "minRe": 1.0000077660980509,
+    "nneg": 0,
+    "maxabs": 1.0315984271211254
+   },
+   "Jacobi_inv_Sx": {
+    "minRe": 0.11885125080829075,
+    "nneg": 0,
+    "maxabs": 1.9016260571429235
+   },
+   "Hinv_Sx": {
+    "minRe": 0.9999999999999973,
+    "nneg": 0,
+    "maxabs": 1.0027759536167147
+   },
+   "MinvA_spec": {
+    "minRe": -8.605247787474973,
+    "nneg": 12,
+    "maxabs": 37.458305149355205
+   },
+   "MinvA_exact": {
+    "minRe": 0.9331903542155063,
+    "nneg": 0,
+    "maxabs": 1.8412959582233266
+   },
+   "MinvA_herm": {
+    "minRe": 0.12307861112795715,
+    "nneg": 0,
+    "maxabs": 9.96184465411857
+   }
+  },
+  {
+   "M": 64.0,
+   "CFL": 1.9200000000000061,
+   "x_heat": 144.576,
+   "H_min_eig": 0.9982233545199797,
+   "Sx": {
+    "minRe": 1.0000000000000124,
+    "nneg": 0,
+    "maxabs": 42.12351638021318
+   },
+   "Ssym_inv_Sx": {
+    "minRe": 1.0000588884845611,
+    "nneg": 0,
+    "maxabs": 1.2352524945391117
+   },
+   "Jacobi_inv_Sx": {
+    "minRe": 0.043418072132674596,
+    "nneg": 0,
+    "maxabs": 1.8243162356762033
+   },
+   "Hinv_Sx": {
+    "minRe": 0.9999999999999962,
+    "nneg": 0,
+    "maxabs": 1.0086942694521615
+   },
+   "MinvA_spec": {
+    "minRe": -1320.131669553012,
+    "nneg": 92,
+    "maxabs": 9783.395702423079
+   },
+   "MinvA_exact": {
+    "minRe": 0.846602470990414,
+    "nneg": 0,
+    "maxabs": 4.008599601206454
+   },
+   "MinvA_herm": {
+    "minRe": 0.0002574455704763789,
+    "nneg": 0,
+    "maxabs": 5133.341715721911
+   }
+  },
+  {
+   "M": 96.0,
+   "CFL": 2.8800000000000097,
+   "x_heat": 216.864,
+   "H_min_eig": 0.9974073910556247,
+   "Sx": {
+    "minRe": 0.9999999999999971,
+    "nneg": 0,
+    "maxabs": 73.46648719596308
+   },
+   "Ssym_inv_Sx": {
+    "minRe": 1.0000838883843122,
+    "nneg": 0,
+    "maxabs": 1.5290545303712864
+   },
+   "Jacobi_inv_Sx": {
+    "minRe": 0.02569811960568303,
+    "nneg": 0,
+    "maxabs": 1.8711572710128754
+   },
+   "Hinv_Sx": {
+    "minRe": 0.9999999999999958,
+    "nneg": 0,
+    "maxabs": 1.012599175641081
+   },
+   "MinvA_spec": {
+    "minRe": -11382.052076620519,
+    "nneg": 60,
+    "maxabs": 103422.83979095466
+   },
+   "MinvA_exact": {
+    "minRe": 0.7984276593584996,
+    "nneg": 0,
+    "maxabs": 6.076910022157175
+   },
+   "MinvA_herm": {
+    "minRe": -3.4569827074528847,
+    "nneg": 30,
+    "maxabs": 39686.29326547739
+   }
+  },
+  {
+   "M": 384.0,
+   "CFL": 11.520000000000039,
+   "x_heat": 867.456,
+   "H_min_eig": 0.9924311438467174,
+   "Sx": {
+    "minRe": 0.9999999999999566,
+    "nneg": 0,
+    "maxabs": 1673.5550684919535
+   },
+   "Ssym_inv_Sx": {
+    "minRe": 1.0000891750567436,
+    "nneg": 0,
+    "maxabs": 8.911911223779999
+   },
+   "Jacobi_inv_Sx": {
+    "minRe": 0.0015074586684098255,
+    "nneg": 0,
+    "maxabs": 2.4484144506930434
+   },
+   "Hinv_Sx": {
+    "minRe": 0.9999999999999757,
+    "nneg": 0,
+    "maxabs": 1.0335549412217893
+   },
+   "MinvA_spec": {
+    "minRe": -22212204.146189876,
+    "nneg": 154,
+    "maxabs": 333210788.88029116
+   },
+   "MinvA_exact": {
+    "minRe": -1.5288532930229064,
+    "nneg": 32,
+    "maxabs": 38.36080377911094
+   },
+   "MinvA_herm": {
+    "minRe": -47398010.608119115,
+    "nneg": 136,
+    "maxabs": 52738872.4846645
+   }
+  }
+ ]
+}

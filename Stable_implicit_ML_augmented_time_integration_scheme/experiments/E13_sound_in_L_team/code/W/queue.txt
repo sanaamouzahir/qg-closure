@@ -1,0 +1,18 @@
+eval_base w_eval.py base B relaxed ../../results/C/weights_ssp_R2_d4.json
+bb_C w_broadband.py ../../results/C/weights_ssp_R2_d4.json bbC 0.3:1.0,0.3:1.5,0.3:1.8,0.1:3.0,0.5:1.2,0.7:0.6 lin5 30
+s_d4 w_search.py 4 0 0 wall=1200
+s_d5p w_search.py 5p 0 0 wall=1200
+bb_B w_broadband.py B bbB 0.3:1.0,0.1:3.0 lin5 30
+eval_c1 w_eval.py c1 ../../results/W/weights_W_d5p_g0_p0_nd3.json ../../results/W/weights_d4_g0_p0.json
+heat_wave_W1 env W_SET=../../results/W/weights_W_d5p_g0_p0_nd3.json E13_CELL_WALL=600 /c/Users/mouza/u1venv/Scripts/python.exe wE_e4_march.py wave SxW 4,8,16,32,64
+bb_W1 w_broadband.py ../../results/W/weights_W_d5p_g0_p0_nd3.json bbW1 0.3:1.0,0.3:1.5,0.3:1.8,0.5:1.2,0.5:1.4,0.7:0.6,0.1:3.0 lin5 30
+heat_spot_W1 env W_SET=../../results/W/weights_W_d5p_g0_p0_nd3.json E13_CELL_WALL=600 /c/Users/mouza/u1venv/Scripts/python.exe wE_e4_march.py spot SxW 8,16,32,64,128
+s_d4q w_search.py 4 0 0 wall=1200 obj=ratio
+dbg_spot_W1 env W_SET=../../results/W/weights_W_d5p_g0_p0_nd3.json /c/Users/mouza/u1venv/Scripts/python.exe w_dbg_fail.py spot SxW 64
+heat_spot_W1_48 env W_SET=../../results/W/weights_W_d5p_g0_p0_nd3.json E13_CELL_WALL=900 /c/Users/mouza/u1venv/Scripts/python.exe wE_e4_march.py spot SxW 48
+heat_spot_B_48 env E13_CELL_WALL=900 /c/Users/mouza/u1venv/Scripts/python.exe wE_e4_march.py spot SxB 48
+sp_W1 w_march.py ../../results/W/weights_W_d5p_g0_p0_nd3.json spW1 0.3 -1 spots
+s_d5pq w_search.py 5p 0 0 wall=1200 obj=ratio
+s_d4gq w_search.py 4 1 0 wall=1200 obj=ratio
+s_d5q w_search.py 5 0 0 wall=1200 obj=ratio
+s_d6q w_search.py 6 0 0 wall=1200 obj=ratio

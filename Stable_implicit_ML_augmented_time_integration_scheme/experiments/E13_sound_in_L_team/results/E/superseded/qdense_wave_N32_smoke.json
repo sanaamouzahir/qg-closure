@@ -1,0 +1,48 @@
+{
+ "doc": "E13 PART_E Q4 dense test of the coupled-elimination factors (frozen initial state, N cells, option-B weights for the\nchord; heat ratio 30 except the heater).  For each M = dt/h_RK3:\n  chord A of the sound-in-L step (L = L_ac + exact L_heat) as e2_precvar (f'' dropped, frozen-weight Jacobian);\n  preconditioners (five factors, M^-1 = F^-5):\n    'spec'  : lac1d elimination as specified ('sym' frozen-kappa heat; no coupling, no kappa')\n    'exact' : (I - g(L_ac + L_heat exact)) = arm Sx; = the coupled scalar Schur solved exactly (arms Sxn/Sxj when converged)\n    'herm'  : coupled elimination with the scalar solve replaced by the Hermitian part H = (Sx + Sx^T)/2 (arm Sxh)\n  scalar diagnostics: min eig(H) (is CG on H defined?), min Re eig(Sx), and eig of S_sym^-1 Sx and D^-1 Sx (Jacobi), the\n  operators the nested and flat Krylov solves see: min Re, max |.|, count Re < 0.\nWrites results/E/qdense_<problem>_N<N>.json.",
+ "problem": "wave",
+ "N": 32,
+ "rows": [
+  {
+   "M": 64.0,
+   "CFL": 1.9200000000000017,
+   "x_heat": 144.576,
+   "H_min_eig": 0.9999999984431731,
+   "Sx": {
+    "minRe": 0.9999999999999982,
+    "nneg": 0,
+    "maxabs": 46.145831810856826
+   },
+   "Ssym_inv_Sx": {
+    "minRe": 0.9999998106236595,
+    "nneg": 0,
+    "maxabs": 1.4035337876821585
+   },
+   "Jacobi_inv_Sx": {
+    "minRe": 0.03949640621141251,
+    "nneg": 0,
+    "maxabs": 1.8225943490050502
+   },
+   "Hinv_Sx": {
+    "minRe": 0.9999999999999978,
+    "nneg": 0,
+    "maxabs": 1.0000000008917982
+   },
+   "MinvA_spec": {
+    "minRe": -21.65780699351126,
+    "nneg": 6,
+    "maxabs": 750.0712653573815
+   },
+   "MinvA_exact": {
+    "minRe": 0.8957468787727356,
+    "nneg": 0,
+    "maxabs": 2.9754321618513995
+   },
+   "MinvA_herm": {
+    "minRe": 0.8971066602956228,
+    "nneg": 0,
+    "maxabs": 2.9751642178083197
+   }
+  }
+ ]
+}

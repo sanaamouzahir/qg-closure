@@ -1,0 +1,82 @@
+{
+ "doc": "E-b relaxed target (physically motivated: the inner solve already caps the convective eigenvalue at |z_N| ~ 2):\nis there an admissible weight set (joint 4th-order conditions, W_d < 0, no growing-mode pole on [-100, 0], rho <= 1 on\nthe real axis / left sector) with rho <= 1 on the ORIGINAL box restricted to |z_N| <= 2:\n    z_L = x_h + i y, x_h in [-100, 0], y in [0, 100];  z_N = r e^{i phi}, r <= 2, phi in [90, 270] deg (both signs)?\nOption B fails it (rho = 2.10).  Objective log(max rho) on the box grid; inadmissible -> 1e3 + violation.\nUsage: python partE_b4.py <deg> <gamma_free 0/1>; writes partE_b4_<deg>_<gf>.json.  Final check on a finer grid.",
+ "deg": 4,
+ "gamma_free": false,
+ "gamma": 0.2780538411364523,
+ "obj_optionB": 0.740999547610326,
+ "obj_best": -5.551115123125785e-16,
+ "max_rho_box_coarse": 0.9999999999999994,
+ "max_rho_box_fine": 0.9999999999999994,
+ "at_fine": {
+  "zL": [
+   0.0,
+   0.0
+  ],
+  "zN": [
+   6.123233995736766e-19,
+   0.01
+  ]
+ },
+ "min_Re_mu_fine": 0.29260916718149055,
+ "violation_fine_pole_grid": 0.0,
+ "pole_check_100k": {
+  "Wd_neg_everywhere": true,
+  "max_Wd": -0.0002772790864007619,
+  "pole_free": true,
+  "first_pole_x": null
+ },
+ "residual_orders": [
+  [
+   4,
+   -0.006994522412923358
+  ],
+  [
+   3,
+   0.004262688358234373
+  ],
+  [
+   2,
+   -0.005745937230835609
+  ],
+  [
+   1,
+   0.004198058993297633
+  ]
+ ],
+ "absR_iy_2_5_20": [
+  0.9891641909693533,
+  0.844539176482356,
+  0.3288496433142448
+ ],
+ "coeffs": {
+  "n1": [
+   0.6041666666666667,
+   -0.6463455772362057,
+   0.22588703886139386,
+   -0.03437356171091513,
+   -0.0018665435592430675
+  ],
+  "nn": [
+   0.41666666666666663,
+   -0.2540904817411566,
+   0.02549456333303476,
+   0.016546060641989827,
+   -0.00521226191410728
+  ],
+  "nm": [
+   -0.020833333333333325,
+   0.010166853295100678,
+   -0.006710152661538307,
+   -0.0006220496209148361,
+   0.0017463346299188887
+  ],
+  "nd": [
+   -0.12499999999999996,
+   0.12804449435684223,
+   -0.03607236628296522,
+   0.00978902653112931,
+   4.6636574992808824e-05
+  ]
+ },
+ "wall_s": 734.8263339996338
+}

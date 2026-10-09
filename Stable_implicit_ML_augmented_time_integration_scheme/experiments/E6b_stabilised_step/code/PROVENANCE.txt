@@ -1,0 +1,22 @@
+E6b code provenance (2026-10-02, E6 supervisor agent; UNCOMMITTED).  LOCAL_GIT_HEAD 8e1cbba.
+Copied from E6 (experiments/E6_scheme_ml_free/code), source sha256 at copy time:
+24745d28fc680354fc7e66b12736c190ac06ec0a3a00b814925cee3dc5f4b0da *E6_scheme_ml_free/code/e6_core.py
+9b8323059abdc3ab9a6d6bcdfee095a441e65f105af41d46bf19aee1b9a4d3ae *E6_scheme_ml_free/code/e6_state.py
+9d74fe6ffebd0335c48e4dabd2fe24a64c30af9939f8f6179eed36abfbab7ed5 *E6_scheme_ml_free/code/e6_m7.py
+da5c2d393389a9f38f6076c5119a022a923068b8aa06e53ef2e354925fcc87c6 *E6_scheme_ml_free/code/e6_weights.py
+4a641c622ec19a6644b54bb301a3642d8e5f34cb325f64ec27c8ecf08733c17e *E6_scheme_ml_free/code/e6_weights_derive.py
+ac8976a05e2f98341e2851103c1e60cbc11405dabf227530ef9bd589e38321f4 *E6_scheme_ml_free/code/e6_scheme.py
+6f07aaa2372fd97585e11def08dca9fba1b633f8aee7e301667c871d39e9358f *E6_scheme_ml_free/code/e6_worker.py
+957ad36fbdaefe3622663c4bdae8e06f7727f15d371baece494cab606cec1107 *E6_scheme_ml_free/code/e6_driver.py
+7a116f4b95219f9f161116fb1edbd1be88096a2734df7aae51e2d64219d2b5f9 *E6_scheme_ml_free/code/e6_status.py
+b2304b06cfc08ed811022aca5355b7a3fb52cb8305ef6f40c93a45dfb63e4d27 *E6_scheme_ml_free/code/e6_report.py
+631524c3a7179194a2cfe7242e4c47baab632e0d1d08d300cd95ef81d0d32734 *E6_scheme_ml_free/code/e6_weights.json
+e0c5067a268ad65460a104a436db88239d3d9212efe53caa44a7f6cb2ee4d028 *E6_scheme_ml_free/code/e6_chain.slurm
+1b8ec267e4d593fa6b33b71f4cfa202e6cad161a7fb154742caa4efba7158b24 *E6_scheme_ml_free/code/e6_keeper.slurm
+77a981f27a6823aff7d7e4221b5fae9292c997568011c93707fc08c130e787aa *E6_scheme_ml_free/code/deploy.sh
+  e6_core/e6_state/e6_m7: import line e6_paths -> e6b_paths only; e6_weights(.py/.json/_derive): unchanged copies.
+  e6b_scheme = e6_scheme + SBDF2 predictor (Pred, c[pred]) + constant W4 (c[w4]) + J1 comparison AB2 u^P.
+  e6b_worker = e6_worker + SPEC, P0, T3X, J1 per-step diagnostics, T2 predictor part, W2b stall level.
+  e6b_driver/status/report/chain/keeper/deploy: adapted copies; e6b_cpu (W0b, W3b) and e6b_gate_gpu.slurm, e6b_keeper_state.py new.
+Read-only imports and data: as E6 PROVENANCE.txt (KB, E2, E4, E3, E1; E2/E4 M4 entries; E5 VSTEP entry); E6 entries read for side-by-side numbers.
+JAX-Fluids 819edcd, unmodified.  Results -> POOL /orcd/pool/005/sanaamz/E6b/results.

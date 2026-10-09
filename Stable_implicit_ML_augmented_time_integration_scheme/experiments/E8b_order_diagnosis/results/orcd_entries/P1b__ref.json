@@ -1,0 +1,139 @@
+{
+ "entry_id": "P1b|ref",
+ "row": {
+  "status": "ok",
+  "limiters": {
+   "lane_limiters": "off",
+   "registry": "on",
+   "positivity_readback_as_parsed": {
+    "flux_limiter": false,
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": false,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "switch": "e2_wrapper.py:43-45 numerical_setup_for(limiters='off') pops conservatives.positivity; value passed by e6_state.py:82 (State.residual) from State.lane_limiters (e6_state.py:73), set to 'off' by e8b_gpu2.ctx_limiters_off"
+  },
+  "est": {
+   "0": {
+    "estA": 0.0,
+    "estB": 0.0,
+    "kahan16_minus_richardson": 0.0
+   },
+   "1": {
+    "estA": 6.668962806096564e-15,
+    "estB": 4.022178533796393e-14,
+    "kahan16_minus_richardson": 1.84882998740599e-14
+   },
+   "2": {
+    "estA": 1.0654586554406109e-14,
+    "estB": 9.232065990233821e-14,
+    "kahan16_minus_richardson": 3.1711008887754976e-14
+   },
+   "4": {
+    "estA": 1.380197217935597e-14,
+    "estB": 1.3144361517763434e-13,
+    "kahan16_minus_richardson": 3.7085767691070856e-14
+   },
+   "8": {
+    "estA": 2.4774940394812705e-14,
+    "estB": 2.372707745114289e-13,
+    "kahan16_minus_richardson": 7.424821430340474e-14
+   },
+   "56": {
+    "estA": 2.7923255974606667e-13,
+    "estB": 2.8044946441351616e-12,
+    "kahan16_minus_richardson": 7.574962228770986e-13
+   },
+   "60": {
+    "estA": 3.871327817614705e-13,
+    "estB": 3.799725149664846e-12,
+    "kahan16_minus_richardson": 8.619775638611425e-13
+   },
+   "62": {
+    "estA": 4.1395578680144555e-13,
+    "estB": 4.264432934089736e-12,
+    "kahan16_minus_richardson": 8.909728485139937e-13
+   },
+   "63": {
+    "estA": 4.251124768816773e-13,
+    "estB": 4.389540145851557e-12,
+    "kahan16_minus_richardson": 9.04544819296321e-13
+   },
+   "64": {
+    "estA": 4.2499335202953833e-13,
+    "estB": 4.387946528841869e-12,
+    "kahan16_minus_richardson": 9.043139338680554e-13
+   },
+   "65": {
+    "estA": 4.262941170061018e-13,
+    "estB": 4.400317461014886e-12,
+    "kahan16_minus_richardson": 9.05642771232175e-13
+   },
+   "66": {
+    "estA": 4.2631930003650666e-13,
+    "estB": 4.400747485567981e-12,
+    "kahan16_minus_richardson": 9.057455991440283e-13
+   },
+   "68": {
+    "estA": 4.3863251154296567e-13,
+    "estB": 4.579973854105019e-12,
+    "kahan16_minus_richardson": 9.598831960478195e-13
+   },
+   "72": {
+    "estA": 4.380095294735844e-13,
+    "estB": 4.573191860615934e-12,
+    "kahan16_minus_richardson": 9.589248947227881e-13
+   }
+  },
+  "L_spectrum_arnoldi40": {
+   "t0": {
+    "extreme": [
+     -472.5175508577043,
+     0.0
+    ],
+    "extreme_abs": 472.5175508577043,
+    "extreme_rel_residual": 1.173927036962175e-10
+   },
+   "t_end": {
+    "extreme": [
+     -553.6939696470012,
+     0.0
+    ],
+    "extreme_abs": 553.6939696470012,
+    "extreme_rel_residual": 3.219841271838691e-11
+   }
+  },
+  "max_abs_lambda_L": 553.6939696470012,
+  "h_rk3": 2.3096753100284842e-05,
+  "reference": "compensated RK3 h/8 Richardson p=3 vs h/4 (estB vs h/4,h/2) and Kahan RK3 h/16; limiters off",
+  "wall_s": 243.40750844217837,
+  "t_f_ms": 32.73874558508396,
+  "unit": {
+   "t_f_ms": 32.73874558508396,
+   "t_f_std_ms": 0.1537587774576995,
+   "t_L_exact_ms": 2.323475107550621,
+   "t_L_frozen_ms": 0.462972279638052,
+   "t_fG_ms": 0.9585347026586533,
+   "f_vs_stored_f_C_lane": "skipped: kappa patched (kappa/100)",
+   "jvp_rule": "stable_tangent",
+   "limiters": "off",
+   "heater": true,
+   "h_rk3": 2.3096753100284842e-05,
+   "t_state": 0.6000003901903609,
+   "scalar_kappa": "lambda T: 0.01*(lambda T: 0.216 * T**3)(T)",
+   "allow_unverified": false,
+   "variant": "kappa/100",
+   "kappa_patch": {
+    "thermal_conductivity_original": "lambda T: 0.216 * T**3",
+    "thermal_conductivity_used": "lambda T: 0.01*(lambda T: 0.216 * T**3)(T)"
+   },
+   "job": "25091103"
+  },
+  "entry_wall_s": 243.49909699894488
+ },
+ "job_id": "25091103",
+ "finished_utc": "2026-10-07T00:03:19+00:00"
+}

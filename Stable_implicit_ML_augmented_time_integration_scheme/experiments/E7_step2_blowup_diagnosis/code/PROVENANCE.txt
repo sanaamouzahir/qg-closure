@@ -1,0 +1,20 @@
+E7 code provenance (2026-10-05, E7 designated agent; UNCOMMITTED).  LOCAL_GIT_HEAD 8e1cbba.
+Copied from E6b (experiments/E6b_stabilised_step/code), source sha256 at copy time:
+93c6755c6ff59190d134bc81d9c882a9ea718389dbfba3b0e4fbe5dcb44df681 *E6b_stabilised_step/code/e6_core.py
+082e28e2c84cf43c88c92e3329f3b761829f144fe59ca9b73fde81a912649847 *E6b_stabilised_step/code/e6_state.py
+5e2bb06e5408e0a324b40ab907351f702e12f69426ba8626aa68d6a27ace02da *E6b_stabilised_step/code/e6_m7.py
+da5c2d393389a9f38f6076c5119a022a923068b8aa06e53ef2e354925fcc87c6 *E6b_stabilised_step/code/e6_weights.py
+631524c3a7179194a2cfe7242e4c47baab632e0d1d08d300cd95ef81d0d32734 *E6b_stabilised_step/code/e6_weights.json
+6f5dca4c86e6b1f4f3bb02a7740495b1d1ab3dfcb8707c784a51c91aa286abcc *E6b_stabilised_step/code/e6b_scheme.py
+1da8bcfc60848468c3f2ef7516384413f62ab232b10e0220f6a3d5a6c63cf680 *E6b_stabilised_step/code/e6b_worker.py
+510a46ce4723e73433fc23f6407d9e2bde8a332b623c48692eff971564ccfc9f *E6b_stabilised_step/code/e6b_driver.py
+340ab4cd68bfb8fb222631896c3fdcd8f8b965274f8d09c15d794210fa2dcb45 *E6b_stabilised_step/code/e6b_chain.slurm
+5f64e3702bdead99febb4aa7f0f1ed73e7e079d81fcb9898f7fb7d7dc63f0141 *E6b_stabilised_step/code/deploy.sh
+  e6_core/e6_state/e6_m7: import line e6b_paths -> e7_paths only; e6_weights(.py/.json): unchanged copies.
+  e7_scheme = e6b_scheme + pred 'sbdf2_exact' (run X) + stop 'rel1e-8' (run T) + per-pass log fields (G/G0, e_est,
+              threshold, cap_bound) + record-only non-finite checks on the residual G(u^k) and inside the Krylov solve.
+  e7_worker = e6b_worker + per-step E7 log (rec['E7']) written at once to results/steps/<entry>/step_NN.json.
+  e7_driver/e7_chain.slurm/deploy.sh: copies with names changed; e7_paths (registry/config helpers copied from
+              e6b_paths, plan = the four E7 runs), e7_report (per-step markdown/JSON) new.
+Read-only imports and data: as E6b (KB, E2, E4, E3, E1 code; E4 L7 state Q1a_128); E6 entry T1|Q1a_128|x20 and E6b
+entry J9a|R1|Q1a_128|x20|prec-heat read for the reference columns.  Results -> POOL /orcd/pool/005/sanaamz/E7/results.

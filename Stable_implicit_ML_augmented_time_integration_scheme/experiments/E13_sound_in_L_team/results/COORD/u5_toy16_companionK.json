@@ -1,0 +1,57 @@
+{
+ "doc": "E13 COORD: is PART_D's 16^3-toy counter-flow gap (measured 0.964413 vs prediction 0.958895, y = 2, Mach 0.3) the\nsame missing L(u_n)U term that PART_C found in 1D (U5)?\n\nBuilds the exact linear-weight Fourier symbols of the 16^3 toy's x-flux for an x-wave (1D reduction):\n  Lax-Friedrichs split F+- = (F +- alpha u)/2, alpha = 1.3 (1 + Mach), componentwise upwind-5 (WENO5-Z linear weights),\n  conservative difference; gamma 1.4, rho0 = 1, p0 = 1/1.4 (c = 1), 16 cells per wavelength, dt = y / s6 / N.\nL = at-rest acoustic operator with the 6th-order central D (lac1d form, gamma 1.4, h from the background).\nK = d/d eps [L(U + eps d) U] (L rebuilt at the state, applied to the moving background): only the energy row,\n   -D (m_bg dh), dh = grad_U h . d.\nCompanion without K = the prediction PART_D used (it used the toy's own FD symbol at amplitude 1e-4 through WENO5-Z);\ncompanion with K = PART_C's extension. Relaxed weights (installed in memory through code/C/c_common.set_weights).\nNo march; runs in < 2 s.  Output: results/COORD/u5_toy16_companionK.json",
+ "q_poly": [
+  4.5102810375396984e-17,
+  3.642919299551295e-17,
+  -2.1163626406917047e-16,
+  -6.906367838732663e-17,
+  -0.0069945224129233895,
+  0.0,
+  0.0,
+  0.0
+ ],
+ "cells": {
+  "cf_y2": {
+   "y": 2.0,
+   "Mach": 0.3,
+   "dt": 0.31831797837747866,
+   "acoustic_CFL": 5.093087654039659,
+   "M_hRK3": 22.070046500838522,
+   "abs_xi_noK": 0.95826298506146,
+   "abs_xi_K": 0.9638369066396812,
+   "align_noK": 0.9999311631917706,
+   "align_K": 0.9999179534073771,
+   "measured_mean_ratio_PART_D": 0.964413,
+   "PART_D_prediction_own_symbol": 0.958895,
+   "all_abs_xi_K": [
+    0.9987303835339765,
+    0.9750191406087918,
+    0.9638369066396812,
+    0.00787108647465453,
+    0.006219524163585345,
+    7.851059907447387e-05
+   ]
+  },
+  "rest_y2": {
+   "y": 2.0,
+   "Mach": 0.0,
+   "dt": 0.31831797837747866,
+   "acoustic_CFL": 5.093087654039659,
+   "M_hRK3": 16.976958846798862,
+   "abs_xi_noK": 0.9888327561665141,
+   "abs_xi_K": 0.9888327561665141,
+   "align_noK": 1.0,
+   "align_K": 1.0,
+   "measured_mean_ratio_PART_D": null,
+   "PART_D_prediction_own_symbol": null,
+   "all_abs_xi_K": [
+    0.999610701230403,
+    0.9888327561665141,
+    0.988832756166514,
+    8.499446107390377e-06,
+    8.499446107388744e-06,
+    8.113220569954828e-06
+   ]
+  }
+ }
+}

@@ -1,0 +1,211 @@
+{
+ "doc": "PART_C C6 driver: velocity-in-L factor solvers in d = 1 or 2 dims (c6_factor2d), every background x Mach x theta CFL.\nPer cell: iterations, status, true residual, cost / at-rest factor, L applications, inner-solve counts, wall seconds,\nand (N^d small enough) the error against a direct sparse solve.  Checkpoint after every cell; per-solve wall noted.\nUsage: python c6_run.py <tag> <d> <N> <methods comma> <backgrounds comma: uniform,heater,heater_sym,heater_kp,vortex>\n       [machs comma] [theta CFLs comma] [gradu_coupling 0|1]\nPART_C C6: 3D-portable solvers for the velocity-in-L factor  (I - g L_euler) v = r,  in d = 1 or 2 dimensions\n(periodic unit box, N^d cells).  Built to judge 3D portability: everything here is written for general d with\ndirectional operators only (no 1D-only eigen-structure except in the declared directional characteristic solve).\n\nOperator.  Conserved v = (drho, m_1..m_d, dE).  L_euler v = -sum_k D_k (A_k(x) v) + heat on the E row, A_k = the Euler\nflux Jacobian in direction k at the local background state, D_k = 6th-order central difference along axis k\n(the 1D lac1d stencil).  Heat (optional): the E9 symmetrised frozen-kappa term K_sym e = s^-1 K (s^-1 e),\ns = sqrt(rho c_v), K y = sum_k Div_k(kappa(T_face) Grad4_k y) (lac1d stencils per direction); optional kappa' term\nK'_sym e = s^-1 sum_k Div_k( kappa'(T_face) Face4_k(e/s) Grad4_k T )  ('heat_kp' backgrounds).\n\nCost units (one unit = one scalar field, one direction, N^d points):  D6 = 1, heat stencil = 1 per direction,\nbanded line solve = 2, FFT = 3 per direction.  Pointwise operations are free.  L_euler application = (2+d) d units\n(+ d with heat); L_ac application at rest = 3d units (+ d with heat).  Reference = one at-rest elimination factor\n(Jacobi-CG to 1e-3) at the same g.  'nL' counts full L_euler applications separately.\n\nSolvers (outer stop ||r - M v|| <= 1e-3 ||r||, Euclidean, conserved variables):\n  a20 / afull     FGMRES(20) / FGMRES(no restart, cap 400) + at-rest elimination as preconditioner (E9 option 1)\n  adiac           FGMRES(20) + [at-rest acoustic factor (primitive form) after a directional ADI advection solve\n                  prod_k (I + g u_k D_k)^-1 per primitive component, banded line solves] (Beam-Warming-type\n                  approximate factorisation as a preconditioner; 2D/3D form of PART_C's 1D 'c_af')\n  charadi         FGMRES(20) + directional characteristic approximate factorisation prod_k C_k^-1, C_k = I + g A_k^p D_k\n                  solved exactly along lines by its local characteristic decomposition (1D-exact; error = cross terms)\n  schur_<adv>     FGMRES(30) + physics-based Schur preconditioner (new composition, see part file): primitive\n                  variables; pressure from  S_hat p = A (A - g K) p - g^2 sum_k D_k(c^2 D_k p) = A y_p - g div(rho c^2 y_u),\n                  A = I + g u.grad (advection kept in the scalar pressure equation), solved by FGMRES(30) to tau_s\n                  preconditioned by the at-rest S0 = I - g K - g^2 sum D_k c^2 D_k (Jacobi-CG to tau_0);\n                  then u' = A^-1 (y_u - (g/rho) grad p'), (A + g div u) rho' = y_rho - g div(rho u'), each by FGMRES(30) to\n                  tau_a preconditioned by <adv> = none | adi (directional line solves) | fft (exact inverse of the\n                  mean-velocity advection, FFT).  Exact for uniform flow (all three A's commute) and at rest.\n  sne             symmetrised normal-equations CG (PART_C C3, here in d dims): CGLS in the acoustic-energy norm H.\n  sneR_lu / sneR_chebM   sne right-preconditioned by a FIXED LINEAR heat factor R = (I - g K)^-1 on the E row:\n                  exact sparse LU (stand-in for a fixed number of multigrid V-cycles) / Jacobi-scaled Chebyshev of\n                  fixed degree M.  (C3's failed variant used an inner CG = not a linear operator.)\n  fftmean         FGMRES(20) + exact inverse of the constant-coefficient factor at the domain-mean state (FFT).",
+ "rows": [
+  {
+   "background": "heater_kp",
+   "Mach": 0.3,
+   "theta_CFL_ac": 5.0,
+   "method": "a20",
+   "d": 2,
+   "N": 8,
+   "theta_CFL_conv_max": 0.12308679632824042,
+   "g_gradu_max": 3.8684160847817165e-18,
+   "its": 6,
+   "status": "ok",
+   "true_res": 0.0008199856505516112,
+   "err_vs_direct": 0.00010634895759486939,
+   "cost": 478,
+   "atrest_cost": 72,
+   "atrest_wall_s": 0.0010075569152832031,
+   "cost_over_atrest": 6.638888888888889,
+   "wall_s": 0.011557579040527344,
+   "wall_over_atrest": 11.47089446284903,
+   "counts": {
+    "D6": 340,
+    "heat": 138,
+    "band": 0,
+    "fft": 0,
+    "nL": 7
+   },
+   "inner": {},
+   "gradu_coupling": true
+  },
+  {
+   "background": "heater_kp",
+   "Mach": 0.3,
+   "theta_CFL_ac": 5.0,
+   "method": "schur_fft",
+   "d": 2,
+   "N": 8,
+   "theta_CFL_conv_max": 0.12308679632824042,
+   "g_gradu_max": 3.8684160847817165e-18,
+   "its": 5,
+   "status": "ok",
+   "true_res": 0.00025679204786469505,
+   "err_vs_direct": 4.988460570291312e-05,
+   "cost": 1004,
+   "atrest_cost": 72,
+   "atrest_wall_s": 0.0010075569152832031,
+   "cost_over_atrest": 13.944444444444445,
+   "wall_s": 0.038816213607788086,
+   "wall_over_atrest": 38.52508282063417,
+   "counts": {
+    "D6": 612,
+    "heat": 212,
+    "band": 0,
+    "fft": 60,
+    "nL": 6
+   },
+   "inner": {
+    "Shat": {
+     "calls": 5,
+     "its": 11,
+     "notconv": 0
+    },
+    "mom": {
+     "calls": 5,
+     "its": 5,
+     "notconv": 0
+    },
+    "adv": {
+     "calls": 5,
+     "its": 5,
+     "notconv": 0
+    }
+   },
+   "gradu_coupling": true
+  },
+  {
+   "background": "heater_kp",
+   "Mach": 0.3,
+   "theta_CFL_ac": 5.0,
+   "method": "sneR_lu",
+   "d": 2,
+   "N": 8,
+   "theta_CFL_conv_max": 0.12308679632824042,
+   "g_gradu_max": 3.8684160847817165e-18,
+   "its": 195,
+   "status": "ok",
+   "true_res": 0.000403886846575672,
+   "err_vs_direct": 4.000331473401288e-06,
+   "cost": 5464,
+   "atrest_cost": 72,
+   "atrest_wall_s": 0.0010075569152832031,
+   "cost_over_atrest": 75.88888888888889,
+   "wall_s": 0.19272589683532715,
+   "wall_over_atrest": 191.28040700425936,
+   "counts": {
+    "D6": 3120,
+    "heat": 780,
+    "band": 782,
+    "fft": 0,
+    "nL": 195
+   },
+   "inner": {},
+   "gradu_coupling": true
+  },
+  {
+   "background": "heater_kp",
+   "Mach": 0.3,
+   "theta_CFL_ac": 5.0,
+   "method": "sneR_cheb20",
+   "d": 2,
+   "N": 8,
+   "theta_CFL_conv_max": 0.12308679632824042,
+   "g_gradu_max": 3.8684160847817165e-18,
+   "its": 199,
+   "status": "ok",
+   "true_res": 0.0004095836767124556,
+   "err_vs_direct": 4.433928278379157e-06,
+   "cost": 19940,
+   "atrest_cost": 72,
+   "atrest_wall_s": 0.0010075569152832031,
+   "cost_over_atrest": 276.94444444444446,
+   "wall_s": 0.44338512420654297,
+   "wall_over_atrest": 440.059630856602,
+   "counts": {
+    "D6": 3184,
+    "heat": 16756,
+    "band": 0,
+    "fft": 0,
+    "nL": 199
+   },
+   "inner": {},
+   "gradu_coupling": true
+  },
+  {
+   "background": "vortex",
+   "Mach": 0.3,
+   "theta_CFL_ac": 5.0,
+   "method": "a20",
+   "d": 2,
+   "N": 8,
+   "theta_CFL_conv_max": 1.299038105676658,
+   "g_gradu_max": 1.0040737725975575,
+   "its": 400,
+   "status": "not_converged",
+   "true_res": 0.029749892352003468,
+   "err_vs_direct": 0.06842170540835098,
+   "cost": 18420,
+   "atrest_cost": 46,
+   "atrest_wall_s": 0.0010001659393310547,
+   "cost_over_atrest": 400.4347826086956,
+   "wall_s": 0.6082797050476074,
+   "wall_over_atrest": 608.1787842669845,
+   "counts": {
+    "D6": 18420,
+    "heat": 0,
+    "band": 0,
+    "fft": 0,
+    "nL": 420
+   },
+   "inner": {},
+   "gradu_coupling": true
+  },
+  {
+   "background": "vortex",
+   "Mach": 0.3,
+   "theta_CFL_ac": 5.0,
+   "method": "schur_fft",
+   "d": 2,
+   "N": 8,
+   "theta_CFL_conv_max": 1.299038105676658,
+   "g_gradu_max": 1.0040737725975575,
+   "its": 200,
+   "status": "not_converged",
+   "true_res": 0.6780808637603226,
+   "err_vs_direct": 1.0096271706470585,
+   "cost": 483188,
+   "atrest_cost": 46,
+   "atrest_wall_s": 0.0010001659393310547,
+   "cost_over_atrest": 10504.08695652174,
+   "wall_s": 16.289636373519897,
+   "wall_over_atrest": 16286.933730631705,
+   "counts": {
+    "D6": 90524,
+    "heat": 0,
+    "band": 0,
+    "fft": 130888,
+    "nL": 207
+   },
+   "inner": {
+    "Shat": {
+     "calls": 200,
+     "its": 400,
+     "notconv": 0
+    },
+    "mom": {
+     "calls": 200,
+     "its": 15486,
+     "notconv": 0
+    },
+    "adv": {
+     "calls": 200,
+     "its": 1750,
+     "notconv": 0
+    }
+   },
+   "gradu_coupling": true
+  }
+ ]
+}

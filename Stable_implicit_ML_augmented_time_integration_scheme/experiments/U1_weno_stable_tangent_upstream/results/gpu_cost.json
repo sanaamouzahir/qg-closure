@@ -1,0 +1,102 @@
+{
+ "env": {
+  "jax": "0.11.2",
+  "jaxlib": "0.11.2",
+  "device_kind": "NVIDIA L40S",
+  "platform": "gpu",
+  "host": "node4104",
+  "slurm_job_id": "24698727",
+  "x64": true,
+  "jaxfluids_file": "/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/U1_weno_stable_tangent_upstream/jxf/patched/src/jaxfluids/stencils/reconstruction/shock_capturing/weno/weno5_z.py"
+ },
+ "H1_64": {
+  "stock": {
+   "f": {
+    "mean_ms": 6.221980834379792,
+    "std_ms": 0.2928079481346429,
+    "min_ms": 6.099236197769642,
+    "n": 10
+   },
+   "jvp": {
+    "mean_ms": 14.599379524588585,
+    "std_ms": 0.25172263933631867,
+    "min_ms": 14.4891869276762,
+    "n": 10
+   },
+   "vjp": {
+    "mean_ms": 21.17992634885013,
+    "std_ms": 0.3736758259698625,
+    "min_ms": 21.03151334449649,
+    "n": 10
+   }
+  },
+  "stable": {
+   "f": {
+    "mean_ms": 6.260638358071446,
+    "std_ms": 0.29404496980573525,
+    "min_ms": 6.113936193287373,
+    "n": 10
+   },
+   "jvp": {
+    "mean_ms": 12.224987521767616,
+    "std_ms": 0.26443228594065843,
+    "min_ms": 12.040910311043262,
+    "n": 10
+   },
+   "vjp": {
+    "mean_ms": 20.43008734472096,
+    "std_ms": 0.38678922296946505,
+    "min_ms": 20.22288227453828,
+    "n": 10
+   }
+  },
+  "ratio_stable_over_stock_jvp": 0.8373634989882983,
+  "ratio_stable_over_stock_vjp": 0.9645967133322972,
+  "ratio_stable_over_stock_f": 1.0062130573398829
+ },
+ "H1_128": {
+  "stock": {
+   "f": {
+    "mean_ms": 43.30310141667724,
+    "std_ms": 0.3951020260099299,
+    "min_ms": 43.09840686619282,
+    "n": 10
+   },
+   "jvp": {
+    "mean_ms": 125.35425713285804,
+    "std_ms": 0.3993662917825973,
+    "min_ms": 125.05909102037549,
+    "n": 10
+   },
+   "vjp": {
+    "mean_ms": 167.0060279313475,
+    "std_ms": 0.5198013638122266,
+    "min_ms": 166.55032895505428,
+    "n": 10
+   }
+  },
+  "stable": {
+   "f": {
+    "mean_ms": 43.19024235010147,
+    "std_ms": 0.371231584969147,
+    "min_ms": 42.78055718168616,
+    "n": 10
+   },
+   "jvp": {
+    "mean_ms": 108.55945218354464,
+    "std_ms": 0.30142778113373586,
+    "min_ms": 108.33324305713177,
+    "n": 10
+   },
+   "vjp": {
+    "mean_ms": 163.47285793162882,
+    "std_ms": 0.46236092541982343,
+    "min_ms": 163.0785707384348,
+    "n": 10
+   }
+  },
+  "ratio_stable_over_stock_jvp": 0.8660212637891248,
+  "ratio_stable_over_stock_vjp": 0.9788440570470243,
+  "ratio_stable_over_stock_f": 0.9973937417209497
+ }
+}

@@ -1,0 +1,141 @@
+{
+ "doc": "E13 PART_E task E1: verify the 1D f with heat.\n (1) heat term == lac1d.Lk(kf, T) with lac1d's Background kf (same stencil as the elimination's heat operator)\n (2) exact heat Jacobian vs central FD of the heat term (several step sizes), on every problem state + random velocity\n (3) LEE(w) == apply([0, 0, w])_E;  frozen-kappa production L_kappa == LEE without the kappa' part\n (4) conservation: sum_i heat_i = 0 (periodic flux form); RK3 march of the full f conserves mass, momentum, energy\n (5) frozen-weight f at u == full f at u (weights captured at u)\nWrites results/E/e1_verify.json.",
+ "rows": [
+  {
+   "problem": "wave",
+   "kap0": 0.11346906441248156,
+   "heat_vs_lac1d_Lk_rel": 1.0251007041769496e-11,
+   "jac_vs_central_FD_rel_state": {
+    "0.0001": 6.96708750328993e-11,
+    "1e-05": 6.235658294118182e-10,
+    "1e-06": 6.802594997844472e-09,
+    "1e-07": 5.738581443429679e-08
+   },
+   "LEE_vs_apply_rel_state": 0.0,
+   "frozen_kappa_share_of_LEE_state": 1.8847894732971053e-05,
+   "sum_heat_over_l1_state": 0.0,
+   "frozenweight_f_vs_full_f_rel_state": 1.4411455933157327e-12,
+   "jac_vs_central_FD_rel_state+velocity": {
+    "0.0001": 6.83296201227624e-11,
+    "1e-05": 6.791578694608e-10,
+    "1e-06": 5.790065156682249e-09,
+    "1e-07": 6.167912737314633e-08
+   },
+   "LEE_vs_apply_rel_state+velocity": 0.0,
+   "frozen_kappa_share_of_LEE_state+velocity": 1.9959416925615966e-05,
+   "sum_heat_over_l1_state+velocity": 0.0,
+   "frozenweight_f_vs_full_f_rel_state+velocity": 7.971703355825187e-14,
+   "rk3_20steps_conservation_rel_to_l1": [
+    8.881784197001252e-16,
+    1.9881391630835302e-17,
+    8.635067945320474e-16
+   ],
+   "h_ac": 0.007030330660319464,
+   "h_heat": 0.00023434435534398136,
+   "h_rk3": 0.00023434435534398136,
+   "lambda_heat_max": 9639.660390727724
+  },
+  {
+   "problem": "heater",
+   "kap0": 0.216,
+   "heat_vs_lac1d_Lk_rel": 5.942588938270605e-15,
+   "jac_vs_central_FD_rel_state": {
+    "0.0001": 3.926512356958264e-06,
+    "1e-05": 3.926623921579048e-08,
+    "1e-06": 3.880379251664009e-10,
+    "1e-07": 2.9981833719680624e-10
+   },
+   "LEE_vs_apply_rel_state": 0.0,
+   "frozen_kappa_share_of_LEE_state": 0.026918301436504026,
+   "sum_heat_over_l1_state": 1.200666314036556e-17,
+   "frozenweight_f_vs_full_f_rel_state": 6.938549589709293e-16,
+   "jac_vs_central_FD_rel_state+velocity": {
+    "0.0001": 4.3459386342148265e-06,
+    "1e-05": 4.345898015652034e-08,
+    "1e-06": 4.1620333859355903e-10,
+    "1e-07": 3.0531643089954553e-10
+   },
+   "LEE_vs_apply_rel_state+velocity": 0.0,
+   "frozen_kappa_share_of_LEE_state+velocity": 0.026940621110330926,
+   "sum_heat_over_l1_state+velocity": 1.200666314036556e-17,
+   "frozenweight_f_vs_full_f_rel_state+velocity": 6.401341924346419e-16,
+   "rk3_20steps_conservation_rel_to_l1": [
+    7.327235411904927e-16,
+    1.0552062994566454e-16,
+    8.432682720507875e-16
+   ],
+   "h_ac": 0.009937675164200136,
+   "h_heat": 2.151529824902675e-06,
+   "h_rk3": 2.151529824902675e-06,
+   "lambda_heat_max": 1049950.5857894332
+  },
+  {
+   "problem": "spot",
+   "kap0": 0.14752749020172165,
+   "heat_vs_lac1d_Lk_rel": 1.7795152622951306e-13,
+   "jac_vs_central_FD_rel_state": {
+    "0.0001": 6.066808618669712e-11,
+    "1e-05": 4.5616260062407174e-10,
+    "1e-06": 4.795833213438567e-09,
+    "1e-07": 4.781665400804949e-08
+   },
+   "LEE_vs_apply_rel_state": 0.0,
+   "frozen_kappa_share_of_LEE_state": 0.003489349072629248,
+   "sum_heat_over_l1_state": 5.6270030882464084e-18,
+   "frozenweight_f_vs_full_f_rel_state": 1.124380864123399e-14,
+   "jac_vs_central_FD_rel_state+velocity": {
+    "0.0001": 5.953861682582674e-11,
+    "1e-05": 6.420131939423829e-10,
+    "1e-06": 5.722533669027603e-09,
+    "1e-07": 5.8978689015850076e-08
+   },
+   "LEE_vs_apply_rel_state+velocity": 0.0,
+   "frozen_kappa_share_of_LEE_state+velocity": 0.005368523839365794,
+   "sum_heat_over_l1_state+velocity": 0.0,
+   "frozenweight_f_vs_full_f_rel_state+velocity": 1.5900451405731644e-14,
+   "rk3_20steps_conservation_rel_to_l1": [
+    6.545325277810101e-16,
+    3.6362918210056127e-16,
+    7.043090527971512e-16
+   ],
+   "h_ac": 0.005408653846153846,
+   "h_heat": 0.00018028846153846212,
+   "h_rk3": 0.00018028846153846212,
+   "lambda_heat_max": 12529.91999999996
+  },
+  {
+   "problem": "pulse",
+   "kap0": 0.04437059233677617,
+   "heat_vs_lac1d_Lk_rel": 0.0,
+   "jac_vs_central_FD_rel_state": {
+    "0.0001": 5.22400762130727e-11,
+    "1e-05": 7.368766212507289e-10,
+    "1e-06": 5.450345034877343e-09,
+    "1e-07": 5.154424869696019e-08
+   },
+   "LEE_vs_apply_rel_state": 0.0,
+   "frozen_kappa_share_of_LEE_state": 0.02448687621609525,
+   "sum_heat_over_l1_state": 1.5103772379318204e-17,
+   "frozenweight_f_vs_full_f_rel_state": 2.266405106601638e-15,
+   "jac_vs_central_FD_rel_state+velocity": {
+    "0.0001": 6.18500190476224e-11,
+    "1e-05": 6.099747655231077e-10,
+    "1e-06": 6.527033724404723e-09,
+    "1e-07": 4.5823069371815526e-08
+   },
+   "LEE_vs_apply_rel_state+velocity": 0.0,
+   "frozen_kappa_share_of_LEE_state+velocity": 0.021464117703616756,
+   "sum_heat_over_l1_state+velocity": 1.5103772379318204e-17,
+   "frozenweight_f_vs_full_f_rel_state+velocity": 5.019591012777959e-15,
+   "rk3_20steps_conservation_rel_to_l1": [
+    4.440892098500626e-16,
+    2.5806727230606008e-17,
+    4.724955418229635e-16
+   ],
+   "h_ac": 0.005746822709101521,
+   "h_heat": 0.0001915607569700511,
+   "h_rk3": 0.0001915607569700511,
+   "lambda_heat_max": 11792.60322276329
+  }
+ ]
+}

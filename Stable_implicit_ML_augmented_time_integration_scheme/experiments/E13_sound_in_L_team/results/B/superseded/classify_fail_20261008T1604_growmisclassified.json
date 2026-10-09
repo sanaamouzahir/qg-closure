@@ -1,0 +1,567 @@
+{
+ "doc": "PART_B: for every march where the ruled rule (R) failed, classify what old S0 did after that step on the same history.\n  S0 outcome classes: 'non-finite', 'wall', 'completed, ratio off >2%' (waves), 'completed, accurate' (waves within 2% of\n  prediction; spot: rho error within 1.5x of the frozen-at-u_n floored-norm reference run), else 'completed, other'.\nAlso checks: every step R accepted equals S0's step (same kind class, same G/G0) up to R's last step (shared history).\nUsage: python classify_fail.py -> results/B/classify_fail.json + printout",
+ "n_identical": 32,
+ "n_rfail": 40,
+ "fails": [
+  {
+   "form": "frozen_un",
+   "norm": "floor",
+   "cell": "rest_y7",
+   "R_fail_step": 8,
+   "R_fail_pass": 3,
+   "R_fail_G_over_G0": 0.31235755575473656,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.31235755575473656
+   },
+   "S0_outcome": "non-finite at 14",
+   "S0_max_G_over_G0": 3.4668486621079793
+  },
+  {
+   "form": "frozen_un",
+   "norm": "floor",
+   "cell": "rest_y18",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.07637464176291424,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.07637464176291424
+   },
+   "S0_outcome": "non-finite at 3",
+   "S0_max_G_over_G0": 0.2022543789152556
+  },
+  {
+   "form": "frozen_un",
+   "norm": "floor",
+   "cell": "flow_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.029945706407149407,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.029945706407149407
+   },
+   "S0_outcome": "non-finite at 7",
+   "S0_max_G_over_G0": 0.42069854757598013
+  },
+  {
+   "form": "frozen_un",
+   "norm": "floor",
+   "cell": "spot_c2",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.459837632632359,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.459837632632359
+   },
+   "S0_outcome": "non-finite at 10",
+   "S0_max_G_over_G0": 1.7432046815718287
+  },
+  {
+   "form": "lin_uP",
+   "norm": "floor",
+   "cell": "rest_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.13856814133066278,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.13856814133066278
+   },
+   "S0_outcome": "completed, ratio off 44%",
+   "S0_max_G_over_G0": 0.4307905044881439
+  },
+  {
+   "form": "lin_uP",
+   "norm": "floor",
+   "cell": "rest_y7",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.053242794545322575,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.053242794545322575
+   },
+   "S0_outcome": "non-finite at 8",
+   "S0_max_G_over_G0": 0.5335098363496202
+  },
+  {
+   "form": "lin_uP",
+   "norm": "floor",
+   "cell": "rest_y18",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.05588378508658969,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.05588378508658969
+   },
+   "S0_outcome": "non-finite at 6",
+   "S0_max_G_over_G0": 0.5611550768877491
+  },
+  {
+   "form": "lin_uP",
+   "norm": "floor",
+   "cell": "flow_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 3,
+   "R_fail_G_over_G0": 0.05576287222905229,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.05576287222905229
+   },
+   "S0_outcome": "non-finite at 15",
+   "S0_max_G_over_G0": 0.344627774174158
+  },
+  {
+   "form": "lin_uP",
+   "norm": "floor",
+   "cell": "spot_c1",
+   "R_fail_step": 15,
+   "R_fail_pass": 3,
+   "R_fail_G_over_G0": 0.001073345164078888,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.001073345164078888
+   },
+   "S0_outcome": "completed, rho err 3.2e-03 (frozen-floor reference 3.3e-03)",
+   "S0_max_G_over_G0": 0.001073345164078888
+  },
+  {
+   "form": "lin_uP",
+   "norm": "floor",
+   "cell": "spot_c2",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.33440249670837,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.33440249670837
+   },
+   "S0_outcome": "non-finite at 10",
+   "S0_max_G_over_G0": 0.8345860626016882
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "rest_y2",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.1389540648449426,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.1389540648449426
+   },
+   "S0_outcome": "non-finite at 9",
+   "S0_max_G_over_G0": 1.5576460469287192
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "rest_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 2.3466693701626475,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 2.3466693701626475
+   },
+   "S0_outcome": "non-finite at 5",
+   "S0_max_G_over_G0": 6.05306743982996
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "rest_y7",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 3.283519015976371,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 3.283519015976371
+   },
+   "S0_outcome": "non-finite at 4",
+   "S0_max_G_over_G0": 3.283519015976371
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "rest_y18",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 18.208584654615045,
+   "S0_at_that_step": {
+    "kind": "nonfinite",
+    "G_over_G0": NaN
+   },
+   "S0_outcome": "non-finite at 1",
+   "S0_max_G_over_G0": null
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "flow_y1",
+   "R_fail_step": 6,
+   "R_fail_pass": 4,
+   "R_fail_G_over_G0": 0.0035946447323577054,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.0035946447323577054
+   },
+   "S0_outcome": "completed, ratio within 0.03% of prediction",
+   "S0_max_G_over_G0": 0.0035946447323577054
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "flow_y2",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 12.586136794117886,
+   "S0_at_that_step": {
+    "kind": "cap_accept",
+    "G_over_G0": 1377.0081343913441
+   },
+   "S0_outcome": "non-finite at 5",
+   "S0_max_G_over_G0": 1377.0081343913441
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "flow_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 0.9426364321193782,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.9426364321193782
+   },
+   "S0_outcome": "non-finite at 5",
+   "S0_max_G_over_G0": 1.1876243975538123
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "spot_c0.5",
+   "R_fail_step": 19,
+   "R_fail_pass": 5,
+   "R_fail_G_over_G0": 0.011548749291557794,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.011548749291557794
+   },
+   "S0_outcome": "completed, rho err 2.7e-04 (frozen-floor reference 2.7e-04)",
+   "S0_max_G_over_G0": 0.011548749291557794
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "spot_c1",
+   "R_fail_step": 1,
+   "R_fail_pass": 4,
+   "R_fail_G_over_G0": 0.14856161257985087,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.14856161257985087
+   },
+   "S0_outcome": "non-finite at 11",
+   "S0_max_G_over_G0": 1.8952752245309767
+  },
+  {
+   "form": "full",
+   "norm": "floor",
+   "cell": "spot_c2",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 0.9344183379790465,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.9344183379790465
+   },
+   "S0_outcome": "non-finite at 4",
+   "S0_max_G_over_G0": 0.9344183379790465
+  },
+  {
+   "form": "frozen_un",
+   "norm": "prod",
+   "cell": "rest_y3.5",
+   "R_fail_step": 2,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.050714524902378724,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.050714524902378724
+   },
+   "S0_outcome": "completed, ratio off 35%",
+   "S0_max_G_over_G0": 0.1247649550479489
+  },
+  {
+   "form": "frozen_un",
+   "norm": "prod",
+   "cell": "rest_y7",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.04044402559319452,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.04044402559319452
+   },
+   "S0_outcome": "non-finite at 6",
+   "S0_max_G_over_G0": 0.5665024048944707
+  },
+  {
+   "form": "frozen_un",
+   "norm": "prod",
+   "cell": "rest_y18",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.09576623034195687,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.09576623034195687
+   },
+   "S0_outcome": "non-finite at 4",
+   "S0_max_G_over_G0": 7.206073136272777
+  },
+  {
+   "form": "frozen_un",
+   "norm": "prod",
+   "cell": "flow_y3.5",
+   "R_fail_step": 4,
+   "R_fail_pass": 3,
+   "R_fail_G_over_G0": 0.03057980092424232,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.03057980092424232
+   },
+   "S0_outcome": "non-finite at 14",
+   "S0_max_G_over_G0": 0.07319860490789323
+  },
+  {
+   "form": "frozen_un",
+   "norm": "prod",
+   "cell": "spot_c2",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.5638934973990928,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.5638934973990928
+   },
+   "S0_outcome": "non-finite at 9",
+   "S0_max_G_over_G0": 0.5638934973990928
+  },
+  {
+   "form": "lin_uP",
+   "norm": "prod",
+   "cell": "rest_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.00777856393671382,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.00777856393671382
+   },
+   "S0_outcome": "completed, ratio off 74%",
+   "S0_max_G_over_G0": 0.4052809761482681
+  },
+  {
+   "form": "lin_uP",
+   "norm": "prod",
+   "cell": "rest_y7",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.023766761860125624,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.023766761860125624
+   },
+   "S0_outcome": "non-finite at 8",
+   "S0_max_G_over_G0": 0.46193794631784046
+  },
+  {
+   "form": "lin_uP",
+   "norm": "prod",
+   "cell": "rest_y18",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.10199234374246406,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.10199234374246406
+   },
+   "S0_outcome": "non-finite at 5",
+   "S0_max_G_over_G0": 0.2823511203280442
+  },
+  {
+   "form": "lin_uP",
+   "norm": "prod",
+   "cell": "flow_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.06916093424275094,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.06916093424275094
+   },
+   "S0_outcome": "completed, ratio off 1406%",
+   "S0_max_G_over_G0": 0.2749908166242623
+  },
+  {
+   "form": "lin_uP",
+   "norm": "prod",
+   "cell": "spot_c2",
+   "R_fail_step": 1,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.452540373510228,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.452540373510228
+   },
+   "S0_outcome": "non-finite at 9",
+   "S0_max_G_over_G0": 0.7600796749533228
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "rest_y2",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 3.1144232068785023,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 3.1144232068785023
+   },
+   "S0_outcome": "non-finite at 7",
+   "S0_max_G_over_G0": 3.1144232068785023
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "rest_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 5.79036286288758,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 5.79036286288758
+   },
+   "S0_outcome": "non-finite at 4",
+   "S0_max_G_over_G0": 5.79036286288758
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "rest_y7",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 57.393888373483605,
+   "S0_at_that_step": {
+    "kind": "nonfinite",
+    "G_over_G0": NaN
+   },
+   "S0_outcome": "non-finite at 1",
+   "S0_max_G_over_G0": null
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "rest_y18",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 35015.07783397644,
+   "S0_at_that_step": {
+    "kind": "nonfinite",
+    "G_over_G0": NaN
+   },
+   "S0_outcome": "non-finite at 1",
+   "S0_max_G_over_G0": null
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "flow_y1",
+   "R_fail_step": 6,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.005704198631420913,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.005704198631420913
+   },
+   "S0_outcome": "non-finite at 16",
+   "S0_max_G_over_G0": 7.204167565490734
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "flow_y2",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 9.645276462429074,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 9.645276462429074
+   },
+   "S0_outcome": "non-finite at 8",
+   "S0_max_G_over_G0": 9.645276462429074
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "flow_y3.5",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 84.32764589366218,
+   "S0_at_that_step": {
+    "kind": "nonfinite",
+    "G_over_G0": NaN
+   },
+   "S0_outcome": "non-finite at 1",
+   "S0_max_G_over_G0": null
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "spot_c0.5",
+   "R_fail_step": 3,
+   "R_fail_pass": 2,
+   "R_fail_G_over_G0": 0.02111363582678412,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.02111363582678412
+   },
+   "S0_outcome": "non-finite at 18",
+   "S0_max_G_over_G0": 5.002961298202055
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "spot_c1",
+   "R_fail_step": 1,
+   "R_fail_pass": 8,
+   "R_fail_G_over_G0": 0.008371737780052698,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 0.008371737780052698
+   },
+   "S0_outcome": "non-finite at 2",
+   "S0_max_G_over_G0": 0.008371737780052698
+  },
+  {
+   "form": "full",
+   "norm": "prod",
+   "cell": "spot_c2",
+   "R_fail_step": 1,
+   "R_fail_pass": 1,
+   "R_fail_G_over_G0": 1.1340055348996014,
+   "S0_at_that_step": {
+    "kind": "S0_10x_floor",
+    "G_over_G0": 1.1340055348996014
+   },
+   "S0_outcome": "non-finite at 5",
+   "S0_max_G_over_G0": 1.3526276113089213
+  }
+ ]
+}
