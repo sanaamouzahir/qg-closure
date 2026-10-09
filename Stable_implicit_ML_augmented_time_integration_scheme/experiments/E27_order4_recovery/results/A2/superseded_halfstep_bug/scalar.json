@@ -1,0 +1,362 @@
+{
+ "doc": "E27 A2 cross-check: the scalar (Prothero-Robinson) model of the step, rational vs exact weights, and any candidate set.\n\nModel: u' = lamL u + N(u, t),  N = lamN u + g(t),  g = phi' - (lamL + lamN) phi,  exact solution u = phi(t) = cos t\n(smooth, non-stiff; the stiff part lamL only enters through the coupling - the classic order-reduction test).\nlamL = -1e4 (fixed), dt = |x| / 1e4, x = dt lamL;  lamN in {0, 0.3 i}.\nStep (chord converged = the scalar implicit equation solved exactly; Ndot along the solution = lamN f + g'):\n   E u - dt (E W1) N(u, t1) - dt^2 (E Wd) Ndot(u, t1) = P u_n + dt (E Wn) N_n + dt (E Wm) N_{n-1}\n   with (P, E W) = the running polynomials, or E e^x and E W^exact (exact phi weights), or a candidate set.\nReadings (start from the exact u_0 = phi(0), u_1 = phi(dt)):\n   ladder: 20 steps at dt, error at 21 dt; slope over the ladder = p + 1\n   pair  : the same end time with 40 steps at dt/2: order = log2(e(dt)/e(dt/2))\n   fixedT: global error at T = 1 (n = round(1/dt) steps; dt adjusted) and the order between consecutive dt\nUsage: python a2_scalar.py [weights-json ...]  -> ../results/A2/scalar.json  (extra sets: json files with keys\n       E, P, Wnp1, Wn, Wnm1, Wd = coefficient lists in x, constant first; \"name\")\n",
+ "lamL": -10000.0,
+ "sets": {
+  "running": {
+   "lamN=0.0": {
+    "ladder": [
+     {
+      "x": 2.0,
+      "dt": 0.0002,
+      "err20": 1.939178950749465e-08,
+      "err40_half": 2.1716507481173153e-09,
+      "order_pair": 3.158581935916415
+     },
+     {
+      "x": 8.0,
+      "dt": 0.0008,
+      "err20": 1.9224676000018093e-06,
+      "err40_half": 4.728711564538912e-07,
+      "order_pair": 2.0234402341042887,
+      "ladder_slope_from_prev": 3.315684764992393,
+      "ladder_order_slope_minus_1": 2.315684764992393
+     },
+     {
+      "x": 34.0,
+      "dt": 0.0034,
+      "err20": 3.249538752558845e-05,
+      "err40_half": 2.0732874144835378e-05,
+      "order_pair": 0.648314825625638,
+      "ladder_slope_from_prev": 1.9541443723652783,
+      "ladder_order_slope_minus_1": 0.9541443723652783
+     },
+     {
+      "x": 150.0,
+      "dt": 0.015,
+      "err20": 0.00019241527912206013,
+      "err40_half": 0.0001748457089950639,
+      "order_pair": 0.13814097342596207,
+      "ladder_slope_from_prev": 1.1982672130468524,
+      "ladder_order_slope_minus_1": 0.19826721304685235
+     },
+     {
+      "x": 600.0,
+      "dt": 0.06,
+      "err20": 0.000636312321064203,
+      "err40_half": 0.000620899271563502,
+      "order_pair": 0.03537581796775067,
+      "ladder_slope_from_prev": 0.8627558466723513,
+      "ladder_order_slope_minus_1": -0.13724415332764872
+     }
+    ],
+    "fixedT": [
+     {
+      "x_nominal": 2.0,
+      "x": 2.0,
+      "dt": 0.0002,
+      "n": 5000,
+      "err_T1": 3.914879141975192e-06
+     },
+     {
+      "x_nominal": 8.0,
+      "x": 8.0,
+      "dt": 0.0008,
+      "n": 1250,
+      "err_T1": 9.844483675724991e-05,
+      "order_from_prev": 2.32613793315357
+     },
+     {
+      "x_nominal": 34.0,
+      "x": 34.01360544217687,
+      "dt": 0.003401360544217687,
+      "n": 294,
+      "err_T1": 0.00039403933316739526,
+      "order_from_prev": 0.9582920669028526
+     },
+     {
+      "x_nominal": 150.0,
+      "x": 149.2537313432836,
+      "dt": 0.014925373134328358,
+      "n": 67,
+      "err_T1": 0.0005328386024164855,
+      "order_from_prev": 0.20405061624479667
+     },
+     {
+      "x_nominal": 600.0,
+      "x": 588.2352941176471,
+      "dt": 0.058823529411764705,
+      "n": 17,
+      "err_T1": 0.000556825257547966,
+      "order_from_prev": 0.03210613690943171
+     }
+    ]
+   },
+   "lamN=0.3j": {
+    "ladder": [
+     {
+      "x": 2.0,
+      "dt": 0.0002,
+      "err20": 1.9391789409754847e-08,
+      "err40_half": 2.1716508603314733e-09,
+      "order_pair": 3.158581854097498
+     },
+     {
+      "x": 8.0,
+      "dt": 0.0008,
+      "err20": 1.9224675984404764e-06,
+      "err40_half": 4.728711560309168e-07,
+      "order_pair": 2.023440234223067,
+      "ladder_slope_from_prev": 3.315684768042335,
+      "ladder_order_slope_minus_1": 2.315684768042335
+     },
+     {
+      "x": 34.0,
+      "dt": 0.0034,
+      "err20": 3.249538749324678e-05,
+      "err40_half": 2.0732874125259678e-05,
+      "order_pair": 0.6483148255519406,
+      "ladder_slope_from_prev": 1.9541443722387204,
+      "ladder_order_slope_minus_1": 0.9541443722387204
+     },
+     {
+      "x": 150.0,
+      "dt": 0.015,
+      "err20": 0.00019241527894107698,
+      "err40_half": 0.00017484570882463025,
+      "order_pair": 0.13814097347527307,
+      "ladder_slope_from_prev": 1.1982672130836942,
+      "ladder_order_slope_minus_1": 0.19826721308369422
+     },
+     {
+      "x": 600.0,
+      "dt": 0.06,
+      "err20": 0.0006363123204838753,
+      "err40_half": 0.0006208992709898022,
+      "order_pair": 0.03537581798501276,
+      "ladder_slope_from_prev": 0.8627558466929596,
+      "ladder_order_slope_minus_1": -0.13724415330704043
+     }
+    ],
+    "fixedT": [
+     {
+      "x_nominal": 2.0,
+      "x": 2.0,
+      "dt": 0.0002,
+      "n": 5000,
+      "err_T1": 3.914879140085369e-06
+     },
+     {
+      "x_nominal": 8.0,
+      "x": 8.0,
+      "dt": 0.0008,
+      "n": 1250,
+      "err_T1": 9.844483668449019e-05,
+      "order_from_prev": 2.3261379329686434
+     },
+     {
+      "x_nominal": 34.0,
+      "x": 34.01360544217687,
+      "dt": 0.003401360544217687,
+      "n": 294,
+      "err_T1": 0.00039403933276782485,
+      "order_from_prev": 0.9582920667128839
+     },
+     {
+      "x_nominal": 150.0,
+      "x": 149.2537313432836,
+      "dt": 0.014925373134328358,
+      "n": 67,
+      "err_T1": 0.0005328386019125816,
+      "order_from_prev": 0.20405061629100696
+     },
+     {
+      "x_nominal": 600.0,
+      "x": 588.2352941176471,
+      "dt": 0.058823529411764705,
+      "n": 17,
+      "err_T1": 0.0005568252570402152,
+      "order_from_prev": 0.03210613693409829
+     }
+    ]
+   }
+  },
+  "exact": {
+   "lamN=0.0": {
+    "ladder": [
+     {
+      "x": 2.0,
+      "dt": 0.0002,
+      "err20": 1.1102230246251565e-16,
+      "err40_half": 0.0,
+      "order_pair": null
+     },
+     {
+      "x": 8.0,
+      "dt": 0.0008,
+      "err20": 4.440892098500626e-16,
+      "err40_half": 0.0,
+      "order_pair": null,
+      "ladder_slope_from_prev": 1.0,
+      "ladder_order_slope_minus_1": 0.0
+     },
+     {
+      "x": 34.0,
+      "dt": 0.0034,
+      "err20": 1.6764367671839864e-14,
+      "err40_half": 3.774758283725532e-15,
+      "order_pair": 2.1509418980747395,
+      "ladder_slope_from_prev": 2.5094601138803516,
+      "ladder_order_slope_minus_1": 1.5094601138803516
+     },
+     {
+      "x": 150.0,
+      "dt": 0.015,
+      "err20": 3.469446951953614e-13,
+      "err40_half": 8.393286066166183e-14,
+      "order_pair": 2.047398050215739,
+      "ladder_slope_from_prev": 2.041340180172221,
+      "ladder_order_slope_minus_1": 1.041340180172221
+     },
+     {
+      "x": 600.0,
+      "dt": 0.06,
+      "err20": 2.0233814623793478e-12,
+      "err40_half": 5.188072194073357e-13,
+      "order_pair": 1.9634978722368621,
+      "ladder_slope_from_prev": 1.271995359832425,
+      "ladder_order_slope_minus_1": 0.27199535983242495
+     }
+    ],
+    "fixedT": [
+     {
+      "x_nominal": 2.0,
+      "x": 2.0,
+      "dt": 0.0002,
+      "n": 5000,
+      "err_T1": 0.0
+     },
+     {
+      "x_nominal": 8.0,
+      "x": 8.0,
+      "dt": 0.0008,
+      "n": 1250,
+      "err_T1": 1.1102230246251565e-16,
+      "order_from_prev": null
+     },
+     {
+      "x_nominal": 34.0,
+      "x": 34.01360544217687,
+      "dt": 0.003401360544217687,
+      "n": 294,
+      "err_T1": 8.992806499463768e-15,
+      "order_from_prev": 3.036268413194375
+     },
+     {
+      "x_nominal": 150.0,
+      "x": 149.2537313432836,
+      "dt": 0.014925373134328358,
+      "n": 67,
+      "err_T1": 1.9728663147589032e-13,
+      "order_from_prev": 2.088213882829276
+     },
+     {
+      "x_nominal": 600.0,
+      "x": 588.2352941176471,
+      "dt": 0.058823529411764705,
+      "n": 17,
+      "err_T1": 3.259281733392072e-12,
+      "order_from_prev": 2.044948487341908
+     }
+    ]
+   },
+   "lamN=0.3j": {
+    "ladder": [
+     {
+      "x": 2.0,
+      "dt": 0.0002,
+      "err20": 3.3306690754264333e-16,
+      "err40_half": 2.220446050284289e-16,
+      "order_pair": 0.5849625007211562
+     },
+     {
+      "x": 8.0,
+      "dt": 0.0008,
+      "err20": 3.330669076632738e-16,
+      "err40_half": 1.1102230246251565e-16,
+      "order_pair": 1.58496250191548,
+      "ladder_slope_from_prev": 2.612583315551677e-10,
+      "ladder_order_slope_minus_1": -0.9999999997387417
+     },
+     {
+      "x": 34.0,
+      "dt": 0.0034,
+      "err20": 1.676436769945455e-14,
+      "err40_half": 3.6637359869028845e-15,
+      "order_pair": 2.1940106201222185,
+      "ladder_slope_from_prev": 2.70828401256703,
+      "ladder_order_slope_minus_1": 1.70828401256703
+     },
+     {
+      "x": 150.0,
+      "dt": 0.015,
+      "err20": 3.469446958081268e-13,
+      "err40_half": 8.39328608066329e-14,
+      "order_pair": 2.0473980502719313,
+      "ladder_slope_from_prev": 2.0413401802523614,
+      "ladder_order_slope_minus_1": 1.0413401802523614
+     },
+     {
+      "x": 600.0,
+      "dt": 0.06,
+      "err20": 2.0233814660029975e-12,
+      "err40_half": 5.188072203317613e-13,
+      "order_pair": 1.9634978722499319,
+      "ladder_slope_from_prev": 1.2719953598502511,
+      "ladder_order_slope_minus_1": 0.27199535985025114
+     }
+    ],
+    "fixedT": [
+     {
+      "x_nominal": 2.0,
+      "x": 2.0,
+      "dt": 0.0002,
+      "n": 5000,
+      "err_T1": 1.6940658936620664e-21
+     },
+     {
+      "x_nominal": 8.0,
+      "x": 8.0,
+      "dt": 0.0008,
+      "n": 1250,
+      "err_T1": 1.110223026693108e-16,
+      "order_from_prev": 8.000000001704075
+     },
+     {
+      "x_nominal": 34.0,
+      "x": 34.01360544217687,
+      "dt": 0.003401360544217687,
+      "n": 294,
+      "err_T1": 8.881784211931862e-15,
+      "order_from_prev": 3.0276852883685472
+     },
+     {
+      "x_nominal": 150.0,
+      "x": 149.2537313432836,
+      "dt": 0.014925373134328358,
+      "n": 67,
+      "err_T1": 1.973976541268528e-13,
+      "order_from_prev": 2.0969942066154483
+     },
+     {
+      "x_nominal": 600.0,
+      "x": 588.2352941176471,
+      "dt": 0.058823529411764705,
+      "n": 17,
+      "err_T1": 3.2591707169264245e-12,
+      "order_from_prev": 2.0445134447490068
+     }
+    ]
+   }
+  }
+ }
+}

@@ -1404,3 +1404,150 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   cost_step_count_run_stats/code/e2_weno_tangent.py patched the same way (backup .bak_20261008; new sha256 7b17c953...);
   old wrapper's residual on the step line was only ~1e-13 (fwd-rev), so earlier diagnostics are judged unaffected.
   ORCD copy intentionally not redeployed while E15/E16 run.
+
+## 2026-10-08 [E15 SUPERVISOR] strong-heater chain hung 3 h in NFS D-state after a pool-server outage
+- Symptom: E15 chain job 25323497 (node4204) printed "start NEW|H1_128|x20|a" plus the unit timings at 17:56 EDT and
+  then nothing for 2 h 54 (the previous entry had logged every step at 0.83 s/step). GPU utilisation 0 %, 1.4 % CPU,
+  python main thread in state D (disk sleep), no pool file open, cwd on /orcd/home.
+- Cause: node4204 dmesg at ≈18:02 EDT: "nfs: server hstor012-n2 not responding, still trying" — the server of
+  /orcd/pool/005/sanaamz (results, E12 references, slices). The server recovered (reads from node4204 and login007 fine
+  at 20:51; the Taylor–Green chain on node3501 never stalled), but the stuck RPC never returned.
+- Action: scancel 25323497 (own job). The chain's afterany successor 25325267 reruns the entry from its start (no
+  checkpoint existed); the stale lock is taken over by the chain's own rule. ~3 GPU-h lost. No code changed.
+- Rule: a chain must not rely on wall limits to detect a dead entry. Machine check (supervisor poll, sup/poll_all.sh):
+  flag any RUNNING chain whose newest progress line is > 30 min old; probe the node (srun --overlap: state, GPU %,
+  dmesg nfs lines) before any cancel; cancel only own jobs. Chain scripts of FUTURE studies get an in-job watchdog
+  (kill the entry's process after N minutes without a progress line, let the loop record it as crashed and resume).
+
+## 2026-10-08 [E16 SUPERVISOR] smoke failed: march16() called without its eid argument
+- Symptom: smoke 25329517: every NEW cell recorded "error:TypeError: march16() missing 1 required positional argument:
+  'eid'"; the afterok chains were dropped by Slurm; SMOKE_FAIL written. The references and the Arnoldi succeeded.
+- Cause: run_entry called guarded(march16, cx, case, M, arm) while march16(cx, case, M, arm, eid) needs eid (used for
+  per-step records and slices). The laptop has no JAX, so no laptop test reaches march16; the smoke is the first run.
+- Action: one-line fix, redeployed, failed smoke entries moved aside (kept), smoke + chains resubmitted.
+- Rule: a laptop test must at least call every entry dispatcher with a stub (inspect.signature check of each
+  guarded(fn, *args) call: len(args) matches fn's required parameters). Machine check to add to test_chain_rules.sh
+  of future studies: a static scan that pairs each `guarded(<fn>, ...)` call with `def <fn>(` and compares the counts.
+
+## 2026-10-08 [E17 SUPERVISOR] smoke failed at SETUP: impulse-response test assumed an output index layout
+- Symptom: SETUP verdict impulse_equals_classical_le_1e-14 false with nonzero_weights = [] (no nonzero output at all)
+  while additivity/homogeneity were 3e-16 and f differed from WENO-Z as required; the whole smoke was not_run.
+- Cause: the test put an impulse at the padded-buffer centre and searched the reconstruct_xi output for exactly five
+  nonzeros; the output's index layout does not match that assumption (the impulse's faces are outside what was read, or
+  the field/axis indexing differs). A layout assumption inside a gate, untested on the laptop (no JAX).
+- Action: gate replaced by a layout-independent polynomial-reproduction test on cell-average fields (degree 1 locates
+  the faces; degrees 2–4 exact; degree 5 equals the classical fifth-order upwind formula, orientation auto-detected),
+  validated on the laptop against a numpy mock incl. a negative control; impulse numbers kept as a record.
+- Rule: a sanity gate must not depend on array index layout it cannot verify; use invariants (linearity, polynomial
+  reproduction, face localisation by a linear field). Every gate function gets a laptop mock test with a negative
+  control before deployment.
+
+## 2026-10-08 — E18 (candidate A, laptop): orphaned queue-runner lanes made a duplicate semaphore ticket
+- **Symptom:** two `E18_batch` tickets 2 ms apart in the E13 heavy3 queue; `ps` showed two runner process trees.
+- **Root cause:** a 25-second foreground smoke test of `code/queue/runner.sh` was killed by `timeout`; its two lane subshells
+  (`heavy_lane &`, `light_lane &`) survived as orphans (PPID 1) and kept polling the queue alongside the later detached runner
+  (the pid lock only guards the main process, which the orphans no longer had).
+- **Action:** all runner processes stopped; lanes now re-check at every loop that `logs/queue/runner.pid` still names their
+  main process and exit otherwise (`alive_guard`); runner relaunched once (pid 634578).
+- **Standing rule:** never smoke-test a daemon-style script in the foreground under `timeout`; test it through its own launcher
+  and stop it through its lock. Every background lane carries a parent-liveness guard.
+
+## 2026-10-08 — E18: symbol extraction off the Fourier bins used uncentred offsets
+- **Symptom:** FD-vs-analytic flux-symbol check 1.16 (should be ~1e-8); heat-only column −0.19 instead of 0.81 at CFL 1.
+- **Root cause:** the row-block symbol `sum_j C_j e^{i theta j}` used the raw column index j for a circulant block matrix; for
+  wavenumbers off the N = 64 bins the wrap-around columns (j = N−1 ≙ offset −1) were phased wrongly.
+- **Action:** centred offsets ((j + N/2) mod N − N/2); check now 3.7e-8; the user's r_h = 0 digits reproduced exactly.
+- **Standing rule:** a circulant-to-symbol extraction is validated on an off-bin wavenumber against an analytic symbol before
+  any table is read from it.
+
+## 2026-10-09 [E17 SUPERVISOR] second smoke failed: references scheduled before the probe that writes their plan
+- Symptom: REF4|TGVL_64 "error:TypeError: 'NoneType' object is not subscriptable" (run_ref: p["K"] with p = None);
+  every later entry not_run. The SETUP gate (fixed the night before) passed.
+- Cause: entries() listed SETUP, REF4, REF2, PROBE, but the plan (K, checkpoints) is created from the probe's M_obs;
+  run_ref read the plan unguarded. The laptop chain-rule test asserted exactly that wrong order.
+- Action: order SETUP, PROBE, REF4, REF2; run_ref returns a not_run status without a plan; test updated; redeployed;
+  smoke attempt 2 archived; smoke + chain resubmitted.
+- Rule: every entry that reads a plan or another entry's output must be ordered after its producer AND guard the
+  missing case with a not_run status (never an exception). Machine check for future studies: the chain-rule test
+  walks entries() in order and asserts each entry's declared prerequisites (need{} and plan use) appear earlier.
+
+## 2026-10-09 [E21 SUPERVISOR] running several cases in one process leaked state across the case switch
+- Symptom: E21 (E16's cells with reuse item 2 off) strong-heater entries diverged at the first chord pass (inner cap
+  100, ‖G‖/‖G0‖ = 659) while E15's arm c with the same items converges at the same Δt; G0 of the step was 135.0 vs
+  226.68 in E16 arm i and E15 arm c (same state, same predictor) and the predictor took 2 vs 3 FGMRES iterations.
+- Cause: the E21 driver ran all 12 entries in one python process — 8 hot-bump 64³ cells, then the strong-heater 128³
+  cells; module-level state of the imported E15/E12/E10 stack (contexts, caches of exact-L products, preconditioner
+  installs) is not reset between cases. Every chain of E12–E17 deliberately runs one fresh process per entry.
+- Action: --entry mode added; the job starts a fresh process per entry; the invalid strong-heater entries archived
+  (not deleted); rerun submitted. The hot-bump cells reproduce E16's first pass bit for bit and are kept.
+- Confirmed (2026-10-09 12:08): the rerun's first strong-heater step has G0 = 226.68091 (= E15 arm c = E16 arm i) and
+  converges like E15 arm c (5 passes, ‖G‖/‖G0‖ 2.9e-5); the one-process leak was the cause.
+- Rule: one process per entry, always (a driver that imports a study's code must copy its process discipline). Machine
+  check: an entry's first-pass G0 must equal the reference run's G0 for the same state and Δt (E16 arm i here) —
+  the E21 tables now print G0 next to each pair.
+
+## 2026-10-09 — E18 queue runner: one-to-two-minute gaps between queue items
+- **Symptom:** the detached runner started items 1–2 minutes after the previous one ended, on both lanes, once the queue
+  held ~100 lines.
+- **Root cause:** the bash queue scan (`next_item`) spawned about eight processes (grep/awk/cut) per queue line on MSYS,
+  where process creation costs tens of milliseconds; a full scan took about a minute and ran before every item.
+- **Action:** the scan and the skip bookkeeping moved to one Python process (`code/queue/qnext.py`); the runner was
+  swapped at an idle moment (lanes stop when the pid lock no longer names their runner). Items now start within seconds.
+- **Standing rule:** a file-based queue runner on MSYS/Git-Bash does its per-line bookkeeping in one interpreter process,
+  never in a shell loop of external commands; measure the scan time before the queue grows.
+- Second leak in the same run (found 2026-10-09 12:20 by the report agent): E16's damped-pass wrapper (arm iii) is
+  installed under a one-shot flag (PRED["orig"] is None) while E12's _imports() swaps in a fresh shim on every call; in
+  one process only the first entry got the wrapper, so the later damped cells silently ran undamped (λ = None) and 7
+  of 8 entries lack positivity records. Fresh process per entry fixes both; the six affected entries are archived and
+  rerun. Rule addendum: a driver must run the study's own per-entry record check (E16's entry check: λ present for a
+  damped arm, positivity record present) before any table is built.
+
+## 2026-10-09 — E25: "identical to E15" expectation broken by GPU run-to-run non-determinism
+- **Symptom:** E25 (E1 guard, item 2 off) heater cells were expected to reproduce E15 arm c exactly (zero guard refusals,
+  so the guard is inert); the tables flagged 10 cells as different (errors up to 1.35 % apart, some pass counts differ),
+  and the strong heater at 1000 h_RK3 FAILED at its first scheme step (ruled floor 1.029e-3 > 1e-3 |G0|) where E15
+  converged.
+- **Root cause:** not the guard. The step-2 residual G0 at the predictor is not reproducible between processes, even on
+  the same node in the same job: two values occur (226.680910395 and 226.680906808, relative gap 1.6e-8). The RK3
+  start interval is reproduced. The predictor solve (GPU reductions) is the first non-deterministic stage. The 1000 h
+  cell sits on the 1e-3 floor edge: 1 of 4 E25 runs converges (the one that got E15's G0), 3 of 4 fail.
+- **Action:** 3 replicas run (E25 group R) to measure the rate; tables section 3b lists them. The smoke criterion
+  (G0 to 1e-6, E24's) passed and could not catch it.
+- **Standing rule:** a comparison of two GPU runs of the same configuration is never "bitwise identical"; compare with
+  a stated tolerance and replicate any pass/fail verdict that sits within noise of a threshold (here the 1e-3 floor)
+  before reporting it. Machine check: e25_tables.py lists every cell that differs from its reference run and the
+  replica table for the threshold cell.
+- **Follow-up (Sanaa Ruling A, 2026-10-09 evening):** the floor fail-safe is no longer a round-off cliff. Tolerance band
+  in E25 code/e25_guard.py (option BAND["on"], default ON for new studies, OFF = E25 as run): 1e-3 < floor <= 2e-3 |G0|
+  gets ONE rescue pass at tau_in/10 (inner cap unchanged), accepted if |G| <= 1e-3 |G0| or E1 + guard, else the step
+  fails. Laptop unit tests (test_e25_band.py) pass; offline replay of the logged floors: the band fires on the 3 failed
+  strong-heater 1000 h steps (floor 1.029e-3, rescue must cut |G| by 2.9 %), not on the 64^3 blast (floor 9.6e-3).
+  GPU validation deferred until order 4 is recovered (E25 spec/BAND_VALIDATION_TODO.md).
+
+## 2026-10-09 [E27 order-4 recovery] half-step pair ended at the wrong time; CR bytes from Python text-mode writes
+- Symptom 1: first 1D order pairs read −10 … −18 (error with Δt/2 larger than with Δt by 1e4–1e5).
+- Cause 1: the Δt/2 march took 2n steps from u_1 = u(Δt/2) and ended at 20.5 Δt instead of 21 Δt (start step not
+  counted). Same slip in the scalar model.
+- Action 1: 2n + 1 steps; an end-time assertion added to the scalar model; outputs moved to
+  results/A2/superseded_halfstep_bug/ before any number was used.
+- Symptom 2: the static chain check found CR bytes in five E27 .py files.
+- Cause 2: scripted edits wrote files with Python's text-mode open() on Windows (\n -> \r\n).
+- Action 2: files normalised to LF; later scripted writes use newline='\n'; test_chain_rules.sh (CR check) runs before
+  every deploy.
+- Rule: a halving-pair order reading asserts equal end times in code; scripted file edits on Windows pass newline='\n'.
+
+## 2026-10-09 [E27] the spec's reference (RK3 at h_RK3/4) was at the level of the scheme error in 1D
+- Symptom: at |x|max = 2 the RK3 h/4 reference differed from RK3 h/16 by 1.9e-10 / 1.2e-9, while the scheme errors were
+  1e-9 / 4e-10 (pair orders meaningless).
+- Action: RK4 at h_RK3/32 (self-error vs h/16 <= 3e-14) used; RK3 h/4 error still reported per cell; declared in LOG.
+- Rule: every order table prints the reference self-error next to the smallest scheme error.
+
+## 2026-10-09 [E27] Krylov phi-weights in the E-multiplied form amplify the Krylov tolerance by |E(X)|
+- Symptom: the laptop test of the Krylov exact-weight forms against dense matrix functions failed at large |x| (5e-2 at
+  |x| = 600) although every Krylov estimate was <= 1e-10.
+- Cause: in E u − dt(E W1)N − … = P u_n + …, an exact transcendental weight with relative error δ enters as E(X)δ,
+  |E| ~ (1 + γ|x|)^5 = 1e11 at |x| = 600.
+- Action: exact-weight arms use the unmultiplied form with the right preconditioner M⁻¹E(X) (similar to the production
+  preconditioned operator); an isolating arm (running weights in the same form) shows the form changes nothing (1D and
+  3D). test_krylov.py (PASS 9e-11) is the machine check.
+- Rule: never multiply a transcendental (Krylov/expm) weight by a large polynomial; test against dense at the largest |x|.

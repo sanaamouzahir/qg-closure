@@ -1,0 +1,129 @@
+# E27 LOG — recover order 4 on the heat-dominated cases (Sanaa's "E21")
+
+Append-only. Times EDT, laptop clock.
+
+- 2026-10-09 ~16:10 brief received. Folder E27 (E21 already used by experiments/E21_e16_item2_off). Spec saved verbatim to
+  spec/E27_spec.md with a folder note on top.
+- Read: E8 weights (e8_weights.py, e6_weights.py + json, e8_gate.py, e7b_joint_weights.json), E18 stepA.py (1D adopted
+  heat-only step mirror, E1 rule), E13 stepE.py / euler1dh.py / problems.py, E26 e26_gpu.py + e26_guard.py, E10 e10_reuse.py
+  (StepR), E8 e8_step.py.
+- A1 (code/a1_exact_weights.py, results/A1/a1_exact_weights.json): sympy derivation of the exact weights from the cubic
+  Hermite interpolant (nodes s = -1, 0, 1 + slope at 1). PASS: x -> 0 values 29/48, 5/12, -1/48, -1/8 exactly; the four
+  joint moment conditions, multiplied by E = (1 - gamma x)^5, vanish IDENTICALLY (symbolic, gamma free) for the exact
+  weights; agreement with E6's psi-combination formulas 0.0 relative; Hermite remainder weight at x = 0 = 7/1440 (so the
+  e_est constant is the Hermite one, unchanged by any weight change that keeps the interpolant). Running numerators match
+  E x exact through x^1 individually (first mismatch at x^2 for each; joint orders [5,3,3,2] as on record); running P
+  matches E e^x through x^5. Table of rational vs exact on the stiff axis: P/E = 0.112 at x = -34 vs e^x = 1.7e-15;
+  0.0111 vs 0 at -600 (P/E ~ -6.9/x); W_n, W_{n-1} rational 3x the exact at x <= -34; W_{n+1}, W_d within 1-12 %.
+- A2 code: code/e27_step1d.py (Step27 = E18 StepA + linear reconstruction weights + E25 guard 1e-3 + switchable weights),
+  code/a2_ladder.py (driver), code/a2_scalar.py (scalar Prothero-Robinson model).
+  Problems: entropy wave with conduction = E13 'spot' (rho = 1 + 0.2 exp(-(d/0.05)^2), u = 0.3, p = 0.6), heated pulse =
+  E13 'pulse'; N = 128, dx = 1/128; kap0 chosen so |x|_max = 600 falls at acoustic CFL 0.5 (ewave kap0 2.351, pulse 0.707;
+  heat ratio h_ac/h_heat = 478; h_RK3 = 1.13e-5 / 1.20e-5). Ladder |x|_max = 2, 8, 34, 150, 600 = 0.89, 3.5, 15, 66,
+  265 x h_RK3 (acoustic CFL 0.002 ... 0.5).
+- Implementation check: dense-matrix rational weights reproduce the production Horner step to 1.5e-13 (3 steps).
+- INCIDENT (own code, caught before any number was used): the halving pair used 40 steps at dt/2 from u(dt/2), ending at
+  20.5 dt instead of 21 dt -> order_pair values of -10..-18. Fixed (2n+1 steps); outputs moved to
+  results/A2/superseded_halfstep_bug/. Same fix in the scalar model (assert on the end time added).
+- DEVIATION (declared): the spec's reference (SSP-RK3 at h_RK3/4) had errors 1.9e-10 / 1.2e-9 at |x| = 2, i.e. at the
+  level of the scheme errors (1e-9 .. 4e-10). Reference upgraded to classical RK4 at h_RK3/32 (self-error vs h_RK3/16
+  <= 3e-14); the RK3 h/4 error is still computed and reported per cell. RK3-reference outputs moved to
+  results/A2/superseded_rk3ref/.
+- Scalar Prothero-Robinson model (lamL = -1e4, lamN = 0 and 0.3i, solution cos(omega t), omega = 1 and 10): running
+  weights error 1e-8 .. 6e-4 (omega 1) with pair orders 3.1, 2.0, 0.6, 0.1, 0.02 at |x| = 2..600 (fixed-T orders 2.3, 1.0,
+  0.2, 0.03): the classic stiff order collapse, error flat ~5e-4 independent of dt for |x| >= 34. Exact weights: errors
+  1e-16 .. 2e-12 (omega 1), 6e-14 .. 6e-8 (omega 10), 4-8 decades below the running weights; pair order 3.8 at |x| = 2
+  falling to 2.0 at |x| >= 150 (omega 10). The order-2 tail is the exact integrator's own PR behaviour: local error
+  ~ dt^5 N^(4) / |x|^3 = dt^4 / x^2 (uniformly O(dt^4) and smaller), so at fixed lamL the slope in dt is 2 but the error
+  constant falls as 1/x^2. Consequence for the read-out: in the stiff range the ORDER criterion alone cannot separate the
+  two weight sets on a PR problem; the error level does (4-8 decades). Recorded as a reading rule for A3.
+- Krylov code for A4: code/e27_krylov.py (phi-combination by Arnoldi on the augmented matrix [[X, W], [0, J]], scaled
+  inner product, Expokit time stepping, Saad error estimate, tol 1e-10, m <= 60). test_krylov.py vs dense: PASS in the
+  UNMULTIPLIED form (worst 9e-11 at |x| = 2..600, both cases). In the E-multiplied form it FAILS at large |x| (5e-2 at
+  600): E(X) amplifies the 1e-10 Krylov error by |E| ~ (1 + gamma|x|)^5 = 1e11. The same amplification hits the dense
+  E-multiplied exact runs (expm absolute error x |E|). Decision: the exact arms run the UNMULTIPLIED form with the right
+  preconditioner M_u^-1 = M^-1 E(X) (so A_u M_u^-1 = E^-1 (A M^-1) E, similar to production); an arm 'rational_u'
+  (running weights, unmultiplied form) isolates the form change from the weight change. The first E-multiplied exact
+  runs were stopped (no cell recorded).
+- Tight-solve diagnostic: 1e-10 |G0| unreachable in 1D (FD slope floors |G| at ~1.5e-7 |G0|; probe at |x| = 8: 15 passes x
+  300 inner, wall limit). Tight redefined as: accept at 1e-10, or within 2x the registered floor when floor <= 1e-5 |G0|.
+- Probe |x| = 8 one step: rational_u and exact_u both converge in 2 passes, 1 inner iteration each (E1 clause);
+  production form needs 2-3 passes with more inner iterations.
+- ~17:00 Performance: exact-weight dense matrix functions now use the block identity phi_k([[0,0],[C,D]]) =
+  [[I/k!, 0],[phi_{k+1}(D) C, phi_k(D)]] (L acts on the energy row only): 12x faster, max difference 2e-14 vs the full
+  augmented expm. exact_u jobs restarted (cells resume from json).
+- A4 deployed (deploy_e27.sh: DEPLOY OK 9 files; ORCD test_chain_rules TEST PASS; e26_gpu.py sha equal laptop/ORCD
+  9b3b9a5c...). Chain e27_A4 job 25433033 (nice 100), pending on the per-user GPU limit (e26_T and e25_R running).
+  Entries: SMOKE|KRY (Krylov identity / tolerance / rational checks on the real 128^3 operator), SMOKE|STEP x20 kex,
+  ratu; then A4 cells rat / kex / ratu at 20x and 10x. The first sbatch call printed no id and created no job
+  (squeue-verified); resubmitted once (JOBS file annotated).
+- E26 order diagnostic (read-only, ORCD entries, rational weights, adopted solver, Taylor-Green 128^3): error at 400 h
+  = 1.58e-10 (2x), 3.66e-10 (5x), 2.75e-9 (10x), 1.48e-8 (20x) -> slopes 0.92, 2.91, 2.43 (= E17). eps x10 identical to
+  4 digits (FD epsilon is not the floor). The tight 1e-10 arm FAILS at its first step at every M (pass cap; 1e-10 below
+  the FD floor, as in my 1D probe). Observation: at 10x / 20x the FIRST scheme step after the RK3 start carries 1/3 of
+  the final error (10x: 1.3e-11 after the start, 9.2e-10 after step 1, 2.75e-9 at 400 h).
+- Part B prep (b_design.py): Route 1 (E = (1 - gamma x)^5, P fixed by the order condition P = T4(E e^x)) cannot reach
+  1e-3: min over gamma of sup|P/E - e^x| on [-2000, 0] = 1.9e-2 (gamma = 0.355); running gamma 0.278 gives 0.128. With
+  the LP-optimal numerators the joint sup error is 0.153 (gamma 0.278) / 0.198 (0.355). Running set: P 0.128, W1 0.144,
+  Wn 0.78, Wm 0.18, Wd 0.094 (relative, floor 1e-3).
+- 1D READ-OUT (A3, first full pass; report/A3_tables.md): exact phi-weights give the SAME errors as the running weights
+  at every rung (tight solve: ewave 1.60e-11 vs 1.74e-11 at |x| = 2, 1.94e-9 vs 1.77e-9 at 8; adopted solver: hpulse
+  3.46e-10 vs 3.67e-10 (2), 1.43e-8 vs 1.31e-8 (8), 4.62e-7 vs 3.83e-7 (34), 7.71e-6 vs 6.53e-6 (150); ewave 1.30e-7 vs
+  1.03e-7 (34), 4.04e-6 vs 4.65e-6 (150)). Pair orders exact / rational: hpulse 3.60/3.65, 3.25/3.25, 2.31/2.36, 1.54/1.58;
+  ewave (tight at 2, 8) 2.14/2.23, 3.49/3.45, (adopted) 2.46/2.34, 2.60/2.83. The form change alone (rational_u) moves
+  nothing (<= 15 %). => in 1D the weights are NOT the limiting error; both arms lose order the same way.
+  Side finding: with the adopted solver the 1D ewave error at |x| = 2 is 60x the time error (1.05e-9 vs 1.7e-11): the
+  S0 1e-6 |G0| clause accepts a solve error far above the truncation error when G0 (predictor residual) is large.
+- Attribution diagnostic launched (labelled, one change): constant conductivity kappa = kap0 Tmax^3 (heat linear in T;
+  T(u) unchanged), tight solve, running vs exact weights, ewave + hpulse, |x| = 2, 8, 34, 150.
+- ~17:05 COORDINATOR MESSAGE (Sanaa rulings 2026-10-09, for Part C only; Parts A/B unchanged), recorded verbatim in
+  substance: (1) hot bump 64^3 now = start from u^0 = u_n, item 2 off, E1 + guard |G_k| <= 1e-3 |G0| (E25: converged
+  50-1000 dt_cond, failed 3000) -> Part C gets a hot-bump cell set 50/100/200/500/1000/3000 dt_cond, 30 steps, new weights
+  beside current weights, same configuration. (2) ruled floor fail-safe tolerance band (E25 e25_guard.py option, laptop):
+  floor in (1e-3, 2e-3]|G0| -> one rescue pass with tau_in/10, accept if |G| <= 1e-3|G0| after it or E1+guard accepts,
+  else fail; use it in Part C with the new weights, and run experiments/E25_e1_guard/spec/BAND_VALIDATION_TODO.md
+  (strong heater 1000 h x4 replicas, 64^3 blast 2 h, spot regression cells) alongside Part C. Note: strong heater's
+  reproducible largest step under current weights = 450 h_RK3 (1000 h converged in 1 of 4 replicas, GPU
+  non-determinism). Applies only if Part C is reached (outcome-dependent).
+- ~17:30 1D diagnostics (tight solve, running vs exact weights):
+  * Krylov code path in the 1D step (krylov_u) = dense exact_u to 4 digits (hpulse 1.429e-8 at |x| 8, 4.625e-7 vs 4.623e-7
+    at 34): the A4 Krylov arm is the exact-weight scheme.
+  * constant kappa (kappa(T) nonlinearity removed): pair orders 3.85/3.55/3.07 (ewave), 4.00/3.66/2.97 (hpulse) at |x| =
+    2/8/34 vs 2.1-2.2/3.5/2.6-2.7 and 3.6/3.25/2.35 with kappa = kap0 T^3: partial recovery; exact = running again.
+  * LINEAR heat (constant kappa and T = E/(rho0 c_v) in the heat term: L exact, N = flow only): orders 3.9/3.7/3.0 at
+    |x| 2/8/34 for BOTH weight sets (ewave 7.8e-13/1.5e-10/1.5e-8; hpulse 1.5e-11/2.9e-9/3.0e-7); exact = running to 5 %.
+  * start interval as in 3D (RK3 at h_RK3): exact = running (|x| 8: 1.96e-9 vs 1.79e-9 ewave; 1.40e-8 vs 1.27e-8 hpulse).
+  => in 1D the weights never matter (|x| <= 150); the order falls with |x| for both, partly from the heat nonlinearity
+  and partly even with linear heat (order 3.0 at |x| = 34).
+- A4 3D (Taylor-Green 128^3, |x|max = 19.9 at 20x, 10.0 at 10x by power iteration; smoke PASS: Krylov identity 5.7e-10,
+  tol 1e-10 vs 1e-12 1.6e-11): rat reproduces E26 exactly (2.7506e-9 at 10x, 1.4838e-8 at 20x; order 2.43). kex: 1.575e-10
+  (10x), 1.596e-9 (20x), order 3.34; 17x / 9.3x smaller error than rat. The first scheme step carries the difference
+  (20x: 9.6e-10 kex vs 4.6e-9 rat at 40 h). kex accepts every step by E1 at 20x (rat: 3 E1, 16 S0 1e-6).
+  STOP-AND-RECONCILE: 1D says the weights do not matter, 3D says they gain 9-17x. Isolating arm ratu (running weights,
+  same unmultiplied Krylov form and E-first preconditioner) is running: ratu ~ kex => form/solver effect; ratu ~ rat =>
+  the weights.
+- ~18:00 RECONCILED (3D): ratu x20 (running weights in the SAME unmultiplied Krylov form, same E-first preconditioner,
+  same clauses as kex: 19 x E1) = 1.4820e-8 vs rat 1.4838e-8 vs kex 1.596e-9. The form / solver path changes nothing;
+  the 9.3x gain of kex at 20x is the WEIGHTS. 1D vs 3D: in 1D (smooth analytic initial data, error dominated by the
+  heat remainder and the flow) the weights never matter; in 3D the gain sits in the first scheme step (20x: 4.6e-9 rat vs
+  9.6e-10 kex after one step; kex's error then DECAYS over the window at 10x, 4.3e-10 at 20 h -> 1.6e-10 at 400 h).
+  Working hypothesis (not proven): the 3D start state (WENO-Z lane state at t0, run with linear weights) carries a
+  stiff initial-layer component that P/E (~0.1 at x = -10..-20) damps only ~10x per step while e^x removes it; smooth
+  1D data have no such layer. Recorded for Sanaa, not acted on.
+- B1 Route 1 (E = (1 - gamma x)^5, LP-optimal numerators under the joint conditions, W_d <= 0): best joint sup error
+  0.143 (degrees 4,2,2,3; gamma 0.269), 0.091 (4,3,3,3; 0.481), 0.070 (4,4,4,3; 0.431); P/E alone >= 1.9e-2. Route 1
+  cannot reach 1e-3. B2 Route 2 (distinct poles) search running (Nelder-Mead x 10 starts per layout, LP inside).
+- ~19:30 A4 complete (6 cells; end job 25444332 submitted by the chain; successor 25436363 will find nothing to do).
+  ratu x10 = 2.748e-9 (rat 2.751e-9): order rat 2.43, ratu 2.43, kex 3.34. Fetched to results/A4/entries;
+  report/A4_tables.md.
+- 1D |x| = 150 / 600 rungs: exact vs running pair orders ewave 2.60/2.70-2.83, 1.45/1.50; hpulse 1.54/1.58,
+  1.37/1.36 (tight). Linear heat at 150: 1.86/1.91 (ewave), 1.78/1.81 (hpulse). Adopted solver fails the floor rule at
+  600 in several arms (running and exact): hpulse running step 7, exact step 1; ewave running step 3.
+- B2 Route 2 floor of P/E (P fixed by the order condition): 1.47e-4 (2 complex pairs + 1 real), 6.1e-4 (1 pair + 3 real),
+  1.9e-2 (5 real). Focused search from the floor poles: joint sup 4.19e-3 (4223), 1.94e-3 (4333), 1.24e-3 (4443);
+  all keep x -> 0 values, rho <= 1 on the option-B map extended to zL = -2000 (b3_checks.json). Scalar PR model with
+  the 4443 set: no gain over running at |x| >= 34 and worse at |x| = 2 (3.4e-6 vs 1.9e-8): per-weight minimax is the
+  wrong objective; the step defect (joint moment residuals R_m/E) is what the exact set zeroes.
+- STOP before B4 / Part C (report/E27_report.md): B3's pass criterion (1D order >= 3.8) is unattainable even with exact
+  weights; candidates can only be judged in 3D; objective and B' need Sanaa's ruling. Some 1D tight jobs still running
+  on the laptop (write into results/A2 when they finish; not in this commit).
