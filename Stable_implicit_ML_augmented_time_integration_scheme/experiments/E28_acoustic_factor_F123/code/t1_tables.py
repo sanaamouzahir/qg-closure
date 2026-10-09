@@ -42,9 +42,13 @@ def fam(form):
 
 def load(ws):
     out = {}
-    for fn in sorted(glob.glob(os.path.join(RES, "cells_*__%s.json" % ws))):
+    for fn in sorted(glob.glob(os.path.join(RES, "cells_*__%s*.json" % ws))):
         d = json.load(open(fn))
-        out[d["state"]] = d
+        if d["state"] in out:                     # merge parallel part files (cells keyed identically)
+            for k, v in d["cells"].items():
+                out[d["state"]]["cells"].setdefault(k, v)
+        else:
+            out[d["state"]] = d
     return out
 
 
@@ -149,7 +153,8 @@ def main():
     # ---------------------------------------------------------------- pass / fail
     md += ["## Pass / fail vs the spec criteria", "",
            "FLAT: all cells CFL <= C_lim converged within the production cap and max its <= max(2 its(CFL1), its(CFL1)+4). "
-           "COST: median over CFL <= C_lim of counted M^-1 cost / H cost <= 2 (F1/F2) or 4 (F3); wall ratio shown too.", "",
+           "COST: median over CFL <= C_lim of M^-1 cost / H cost <= 2 (F1/F2) or 4 (F3), counted (first verdict) and measured wall "
+           "(second verdict). '-exH' forms (heat CG 1e-10) are compared with H-exH (heat-only at the same heat CG).", "",
            "| state | C_lim | form | its CFL 0.5..C_lim | FLAT | counted ratio (median) | wall ratio (median) | COST | verdict |",
            "|---|---|---|---|---|---|---|---|---|"]
     for name in P.STATE_NAMES:
@@ -175,7 +180,7 @@ def main():
             for c in CF:
                 if c > cl:
                     continue
-                x, h = cells.get("%g|%s|prod" % (c, f)), ref.get("%g|H|prod" % c)
+                x, h = cells.get("%g|%s|prod" % (c, f)), ref.get("%g|%s|prod" % (c, "H-exH" if f.endswith("exH") else "H"))
                 if x and h and h.get("minv_counted_per_apply_f") and x.get("minv_counted_per_apply_f"):
                     rc.append(x["minv_counted_per_apply_f"] / h["minv_counted_per_apply_f"])
                     rw.append(x["minv_wall_per_apply_f"] / h["minv_wall_per_apply_f"])
@@ -183,7 +188,9 @@ def main():
             mc = float(np.median(rc)) if rc else None
             mw = float(np.median(rw)) if rw else None
             cost = (mc is not None and mc <= lim)
+            cost_w = (mw is not None and mw <= lim)
             verdict = "PASS" if (flat and cost) else "FAIL(" + ",".join(([] if flat else ["flat"]) + ([] if cost else ["cost"])) + ")"
+            verdict += " / wall: " + ("PASS" if (flat and cost_w) else "FAIL")
             summ["pass"]["%s|%s" % (name, f)] = {"its": its, "flat": flat, "cost_counted_med": mc, "cost_wall_med": mw,
                                                  "cost_ok": cost, "verdict": verdict}
             md.append("| %s | %g | %s | %s | %s | %s | %s | %s | %s |" % (

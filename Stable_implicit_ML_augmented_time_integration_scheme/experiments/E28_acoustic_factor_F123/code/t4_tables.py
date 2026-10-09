@@ -181,12 +181,13 @@ def cond_table(md, rows, W):
     return summ
 
 
-def tau_tables(md, rows, W):
-    md += ["## 4. tau_ac ladder: outer GCRO(10) counts vs the inner tolerance of the shifted solves", "",
+def tau_tables(md, rows, W, label="", sec="4"):
+    md += ["## %s. tau_ac ladder (%s): outer GCRO(10) counts vs the inner tolerance of the shifted solves" % (sec, label), "",
            "Isolated inner solve A delta = G0 (T1 library harness: linear-weight chord, H = kappa' 6c heat block, "
            "GCRO(10), empty kept space, outer tol = production tau_in: 3e-2 at rest, 3e-3 flowing; cap 100). "
            "ref = exact mu^-1 (scalar S by LU) in the same harness. Criterion 'keeps': outer its <= max(ref + 1, "
-           "1.1 ref) and status ok. Entry = outer its; S/M = complex S matvecs per M^-1 application.", ""]
+           "1.1 ref) and status ok. Cells whose exact-mu^-1 reference itself hits the inner cap (100) are listed in 4a but "
+           "excluded from 4b (no tolerance can keep a count the exact factor does not reach). Entry = loosest tau_ac; S/M = complex S matvecs per M^-1.", ""]
     by = defaultdict(dict)
     refs = {}
     for r in rows:
@@ -201,7 +202,7 @@ def tau_tables(md, rows, W):
     taus = sorted({c[2] for c in combos}, reverse=True)
     mc = sorted({(c[0], c[1]) for c in combos})
     # per-cell table: for each (method, cond) the loosest tau that keeps, and S/M there
-    md += ["### 4a. Loosest tau_ac that keeps the exact count, per cell (S matvecs per M^-1 at that tau)", "",
+    md += ["### %sa. Loosest tau_ac that keeps the exact count, per cell (S matvecs per M^-1 at that tau)" % sec, "",
            "| state | form | CFL | ref its | " + " | ".join("%s+%s" % x for x in mc) + " |",
            "|---|---|---|---|" + "---|" * len(mc)]
     for k in sorted(by):
@@ -215,10 +216,10 @@ def tau_tables(md, rows, W):
                     best = r
                     break
             cells.append("%g (%.1f)" % (best["tau_ac"], best["S_per_minv"]) if best else "none")
-        md.append("| %s | %s | %g | %s | %s |" % (k[0], k[1], k[2], ref["outer_its"] if ref else "-", " | ".join(cells)))
+        md.append("| %s | %s | %g | %s | %s |" % (k[0], k[1], k[2], (str(ref["outer_its"]) + ("" if ref["status"] == "ok" else " (" + ref["status"] + ")")) if ref else "-", " | ".join(cells)))
     md.append("")
     # global: for each form, (m, c, tau) that keeps on ALL cells, and the total counted cost
-    md += ["### 4b. Settings that keep the exact count on EVERY cell of a form; total cost over the cells", "",
+    md += ["### %sb. Settings that keep the exact count on EVERY cell of a form; total cost over the cells" % sec, "",
            "Total = sum over cells of outer its x per-M^-1 cost; counted f units per M^-1 = S/M w_S + Sr/M w_Sr + "
            "2 w_rb (+ FFT applies ~ S/M x w_fft). Wall = measured 1D seconds in mu^-1 over the whole inner solve.", "",
            "| form | method + conditioner | tau_ac | cells kept / total | max outer excess | total counted f (mu^-1 only) | total wall mu^-1 (s, 1D) | worst cell |",
@@ -230,20 +231,24 @@ def tau_tables(md, rows, W):
             continue
         for (m, c) in mc:
             for t in taus:
-                kept, tot, excess, totw, worst = 0, 0.0, -99, 0.0, None
+                kept, tot, excess, totw, worst, wex = 0, 0.0, -99, 0.0, None, -99
                 n = 0
                 for k in cells:
                     r = by[k].get((m, c, t))
-                    if r is None:
-                        continue
+                    if r is None or k not in refs or refs[k]["status"] != "ok":
+                        continue                      # cells whose EXACT reference is capped/failed are excluded
                     n += 1
-                    ref = refs[k]["outer_its"] if k in refs else None
+                    ref = refs[k]["outer_its"]
                     if r["keeps"]:
                         kept += 1
+                    if r["outer_its"] is not None:
+                        ex = r["outer_its"] - ref
+                        excess = max(excess, ex)
+                        if not r["keeps"] and ex > wex:
+                            wex = ex
+                            worst = "%s CFL %g (%s vs %s, %s)" % (k[0], k[2], r["outer_its"], ref, r["status"])
                     elif worst is None:
-                        worst = "%s CFL %g (%s vs %s, %s)" % (k[0], k[2], r["outer_its"], ref, r["status"])
-                    if r["outer_its"] is not None and ref is not None:
-                        excess = max(excess, r["outer_its"] - ref)
+                        worst = "%s CFL %g (%s)" % (k[0], k[2], r["status"])
                     per = (r["S_per_minv"] * W["w_S"] + r["Sr_per_minv"] * W["w_Sr"] + 2 * W["w_rb"]
                            + (r["S_per_minv"] * W["w_fft"] if c == "fft" else 0.0))
                     tot += per * r["n_minv"]
@@ -279,9 +284,12 @@ def main():
     cd = jl("cond_*.jsonl")
     summ = cond_table(md, cd, W) if cd else {}
     ta = jl("tau_*.jsonl")
-    res = tau_tables(md, ta, W) if ta else []
+    exh = [r for r in ta if r.get("tau_cg", "prod") != "prod"]
+    prod = [r for r in ta if r.get("tau_cg", "prod") == "prod"]
+    res = tau_tables(md, exh, W, "HEADLINE: exact heat block, heat CG 1e-10", "4") if exh else []
+    res_p = tau_tables(md, prod, W, "secondary: production heat block, heat CG 1e-3 (nonlinear H; counts scatter)", "5") if prod else []
     open(os.path.join(RES, "T4_tables.md"), "w", encoding="utf-8").write("\n".join(md))
-    json.dump({"weights3d": W, "tau_global": res, "n_iters_rows": len(it), "n_cond_rows": len(cd),
+    json.dump({"weights3d": W, "tau_global": res, "tau_global_prodH": res_p, "n_iters_rows": len(it), "n_cond_rows": len(cd),
                "n_tau_rows": len(ta)}, open(os.path.join(RES, "T4_summary.json"), "w"), indent=1, default=str)
     print("rows: iters %d cond %d tau %d" % (len(it), len(cd), len(ta)))
 

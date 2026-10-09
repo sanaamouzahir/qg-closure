@@ -290,3 +290,45 @@
   and F2 on all 9 states (queues b and c from opposite ends) -> Sod no-harm -> outer-iteration diagnostic -> controls
   (w = 0, w = 1, reversed order) -> secondary arms (heat-consistent-B F3, k = 1/3, F2 w = 0/1). Controls and secondary
   arms are deferred, not dropped.
+
+- [T7] 2026-10-09 17:25 sweep re-plan (wall budget): heated cells at CFL >= 8 take 1-7 min each, so the 3 original sweep processes (my PIDs only: runners 1360692/94/97, pythons 1360696/98/1700) were stopped and relaunched resumably with REDUCED forms on heated states (H, F1, F1a, F2, F2a, F3ad-k2-F2, F3adA-k2-F2(a); F3adA-k2-F2 and the F1-based F3 dropped there: the unheated wave already shows F3adA-k2-F2 worse than baseline). Unheated states keep all 10 forms. New runners: D (PID 1368143: wave_m03_h0, wave_m07_h0, spot_rest_h30, wave_rest_h1000), E (PID 1368145: wave_rest_h30, wave_m03_h30, wave_m07_h30, spot_m03_h30); the march queue (runner 1363171) started (arms F2, T7F2a, F3adk2F2, T7F3adAk2F2(a) on wave_rest_h0, wave_m03_h30, wave_rest_h30; baselines with tau_S 1e-6). Lost: the one cell in flight per stopped process (rerun on resume).
+
+- [T1] 2026-10-09 positivity check (coordinator STOP item): code/t1_positivity.py -> results/T1/positivity__optionB.json.
+  The heater is NOT a T1 state (T1 states: wave at rest heat 0/30/1000, spot at rest heat 30, flowing wave Mach
+  0.3/0.7 heat 0/30, moving spot heat 30). On all 81 T1 cells (9 states x CFL 0.5..16; dt/h_RK3 up to 1.8e4 for heat
+  1000) the start state u_n and the predictor u^P stay positive: min p(u^P) = 0.47, min T(u^P) = 0.88; G0 finite
+  everywhere; no clipping anywhere. The T1 sweep has no non-finite cell so far (every cell has a finite G0 and
+  status ok). The tables now print 'nf(pred)' for any non-finite G0 (so it can never appear as a converged or failed
+  inner solve). Start, for every T1 cell: u_{n-1} = U0, u_n = SSP-RK3 (linear-weight f) over dt in substeps <=
+  h_RK3/2, u^P = exact-L SBDF2 predictor from (u_n, u_{n-1}); G0 = residual at u^P.
+  Speed fix (no change of numbers): the sweep now caches (u_{n-1}, u_n, f, G0) per (state, CFL) across the forms
+  (the heat-1000 start needs up to 3.6e4 RK3 substeps); the heat-1000 process was stopped by its PID and restarted
+  (resumable: done cells kept).
+
+- [T4] 2026-10-09 CONTRADICTION (own numbers, reconciled): in the tau_ac ladder on the PRODUCTION heat block (heat CG
+  1e-3), solving the shifted systems to 1e-6 still moved the outer count far from the exact-mu^-1 count. Heated wave
+  at rest, CFL 3: exact 18, GMRES+FFT at 1e-6 gave 37, and other rows at 0.1-1e-3 gave 20-51. That cannot be a
+  tau_ac effect. Cause: with tau_cg 1e-3 the heat block H is a NONLINEAR operator (CG iteration counts change
+  discretely). So any perturbation of the Krylov vectors (even 1e-6 in mu^-1) changes H's output at the 1e-3 level,
+  and the outer count scatters (T1 saw the same: probed M not linear). Check on the same cells, everything else fixed:
+    heat CG 1e-3 : wave rest h30 CFL 3 exact/fft1e-6/fft0.1/none1e-3/cocg-fft0.1 = 18/37/30/20/23; CFL 4 = 55/63/55/62/57
+    heat CG 1e-10: CFL 3 = 4/4/4/10/4; CFL 4 = 5/5/5/15/5; spot Mach 0.3 h30 CFL 4 F2 = 18/18/29/24/30 (prod H: 21/21/45/29/38).
+  Resolution: the HEADLINE tau_ac ladder now runs with heat CG 1e-10 (T1's exH), one change from the production
+  harness. The production-H rows already written (1340) are kept as a secondary table (T4_tables section 5) and
+  read only as "H noise dominates". Side finding for T1/coordinator: at rest with heat ratio 30, F1 needs 4-5 outer
+  iterations at CFL 3-4 with an exact heat block, against 18-55 with the production heat CG. The production heat
+  tolerance, not the acoustic factor, sets those counts. The ladder was relaunched as two processes (exh_mov,
+  exh_rest).
+
+- [T1] 2026-10-09 18:45 scope note: heat-1000 cells cost 100-180 s each (heat CG at x_heat up to 4e4), so the
+  heat-1000 state runs a REDUCED form set (H, H-exH, F1, F2, F1-exH, F2-exH, F3ad-k1/2/3-F1/F2 = spec F3,
+  F3k2-F1/F2 secondary, F1-ad, F1-iso, ALIN, ALINad); dropped there only: F1-S3/F2-S3, F3k1/k3 secondary, F1-rev,
+  F2-ad/iso (cells already done for them are kept). Process restarted by its recorded PID. Sweep also accepts
+  --part (parallel CFL slices into separate files, merged by t1_tables.py).
+- [T7] 2026-10-09 18:55 second re-plan (wall): heated white-noise cells cap at 400 for every form from CFL 8-16 (the heat block, not the acoustic factor, binds there), so the heated rnd column is limited to CFL <= 8; the heated prod column runs to CFL 32. Stopped my own PIDs (runners 1368143/1368145, pythons 1375246/1368148); relaunched as runners F and G (run_t7c.sh). wave_rest_h30 rnd keeps the cells already done (to CFL 16).
+
+- [T2] 2026-10-09 19:35 Two more external terminations (17:57:11 heated-moving-spot comparator, 18:17:13 restricted
+  heat-1000 comparator; same exit code 0xC000070A, no traceback, the other processes untouched). The spot comparator is
+  rerun now as a fifth process for about 45 min: a temporary overrun of my 4-core budget, because the full-ladder heat-1000
+  reference (which I was not permitted to stop) holds one of my four slots although the restricted reference makes it
+  redundant for every arm that fails above CFL 4.

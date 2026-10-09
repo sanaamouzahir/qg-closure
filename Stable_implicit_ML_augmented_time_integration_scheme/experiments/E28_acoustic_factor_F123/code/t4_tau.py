@@ -1,4 +1,7 @@
-"""E28 T4 task 4: the tau_ac ladder.  How loosely may the two complex-shifted scalar solves inside mu(B)^-1 be solved
+"""E28 T4 task 4: the tau_ac ladder.
+--tau_cg 1e-10 runs the heat block H with an essentially exact CG (heat CG 1e-10, T1's 'exH'): HEADLINE isolation of
+tau_ac, because with the production heat CG (1e-3) H is a nonlinear operator and the outer count scatters by up to 2-3x
+under ANY perturbation of mu^-1 (even a 1e-6 one; see LOG).  The production-H rows are kept as the secondary column.  How loosely may the two complex-shifted scalar solves inside mu(B)^-1 be solved
 before the OUTER GCRO(10) iteration count of the isolated inner solve A delta = G0 grows?
 
 Harness = the T1 library (code/e28_precond.py, read-only): T1's states, start pair, linear-weight chord on FD
@@ -118,6 +121,7 @@ def main():
     ap.add_argument("--cfls", default=",".join(str(c) for c in CFLS))
     ap.add_argument("--tag", default="a")
     ap.add_argument("--outer_tol", default="prod")
+    ap.add_argument("--tau_cg", default="prod", help="heat-block CG tolerance: prod (1e-3) or a float (1e-10 = exact heat block, isolates tau_ac)")
     a = ap.parse_args()
     ws = P1.get_ws()
     out = os.path.join(RES, "tau_%s.jsonl" % a.tag)
@@ -135,7 +139,7 @@ def main():
                                                           for (m, c) in (COMBOS_F1 if form == "F1" else COMBOS_F2)]
                 ref = None
                 for (meth, cond, tau) in combos:
-                    key = "|".join(str(x) for x in (sname, cfl, form, tau_out, meth, cond, tau))
+                    key = "|".join(str(x) for x in (sname, cfl, form, tau_out, meth, cond, tau) + (() if a.tau_cg == "prod" else ("tcg" + a.tau_cg,)))
                     if key in done and tau != "exact":
                         continue
                     if built is None:
@@ -145,7 +149,7 @@ def main():
                     un, un1, fn, fn1 = built
                     s = P1.Step28(un, un1, fn, fn1, dt, st["dx"], st["kap0"], ws)
                     G0, _, _ = s.first_residual()
-                    prec = s.make_prec(form, scalar="lu")
+                    prec = s.make_prec(form, scalar="lu", **({} if a.tau_cg == "prod" else {"tau_cg": float(a.tau_cg)}))
                     co = T6.build_lac(un, dt, st["dx"], form, ws, kap0=st["kap0"])
                     mi = MuInv(co, ws, meth, cond, tau)
                     prec.mu_inv = mi
@@ -164,7 +168,7 @@ def main():
                     cnt = mi.counts()
                     na = max(mi.n_apply, 1)
                     row = {"key": key, "weights": ws.name, "state": sname, "cfl": cfl, "form": form,
-                           "dt": dt, "dt_over_hrk3": dt / st["h_rk3"], "dx": st["dx"], "tau_out": tau_out,
+                           "tau_cg": a.tau_cg, "dt": dt, "dt_over_hrk3": dt / st["h_rk3"], "dx": st["dx"], "tau_out": tau_out,
                            "method": meth, "cond": cond, "tau_ac": tau, "outer_its": its, "status": status,
                            "true_rel": true_rel, "ref_exact_its": ref,
                            "keeps": (status == "ok" and ref is not None and its is not None

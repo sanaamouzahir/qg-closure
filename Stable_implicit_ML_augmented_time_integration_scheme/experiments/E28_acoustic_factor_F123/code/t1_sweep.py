@@ -75,6 +75,7 @@ FORMS = {
 OLD_ONLY = ("F1-exS", "F2-exS")       # run 1 only (exact scalar solves; equal counts to tau_S 1e-6 where both exist)
 ARNOLDI_FORMS = ("H", "F1", "F2", "ALIN", "ALINad")
 FIX_FORMS = ("H", "F1", "F2", "F3k2-F1", "F3k2-F2", "F3ad-k2-F1", "F3ad-k2-F2", "ALIN")
+_CACHE = {}
 COLS = {"prod": (None, 100), "fix": (1e-3, 400)}
 
 
@@ -85,11 +86,17 @@ def fx(v):
 def run_cell(st, cfl, fname, col, ws, uc):
     form, opts = FORMS[fname]
     dt = P.dt_of_cfl(st, cfl)
-    un1, un, nstart = P.start_pair(st, dt)
     dx, k0 = st["dx"], st["kap0"]
-    fn, fn1 = P.f_lin(un, dx, k0), P.f_lin(un1, dx, k0)
+    key = (st["name"], float(cfl), ws.name)
+    if key not in _CACHE:                     # the state, history and G0 are identical for every form at this cell
+        _CACHE.clear()
+        un1, un, nstart = P.start_pair(st, dt)
+        fn, fn1 = P.f_lin(un, dx, k0), P.f_lin(un1, dx, k0)
+        s0 = P.Step28(un, un1, fn, fn1, dt, dx, k0, ws)
+        G0, uP, F = s0.first_residual()
+        _CACHE[key] = (un1, un, fn, fn1, G0, uP)
+    un1, un, fn, fn1, G0, uP = _CACHE[key]
     s = P.Step28(un, un1, fn, fn1, dt, dx, k0, ws)
-    G0, uP, F = s.first_residual()
     tau, cap = COLS[col]
     tau = st["tau_in"] if tau is None else tau
     tb = time.perf_counter()
@@ -133,11 +140,21 @@ def main():
     ap.add_argument("--forms", default=",".join(FORMS))
     ap.add_argument("--cfls", default=",".join("%g" % c for c in CFLS))
     ap.add_argument("--cols", default="prod,fix")
+    ap.add_argument("--part", default=None, help="write to cells_<state>__<ws>__<part>.json (parallel CFL slices; "
+                    "cells done in any part file of the state are skipped; t1_tables merges the parts)")
     a = ap.parse_args()
     ws = P.get_ws()
     for name in a.states.split(","):
         st = P.build_state(name)
-        fn = os.path.join(RES, "cells_%s__%s.json" % (name, ws.name))
+        fn = os.path.join(RES, "cells_%s__%s%s.json" % (name, ws.name, "" if a.part is None else "__" + a.part))
+        done_elsewhere = set()
+        import glob as _g
+        for other in _g.glob(os.path.join(RES, "cells_%s__%s*.json" % (name, ws.name))):
+            if os.path.abspath(other) != os.path.abspath(fn):
+                try:
+                    done_elsewhere |= set(json.load(open(other))["cells"])
+                except Exception:
+                    pass
         res = json.load(open(fn)) if os.path.exists(fn) else {"doc": __doc__, "state": name, "desc": st["desc"],
                                                                 "ws": ws.name, "cells": {}}
         uc = P.unit_costs(st)
@@ -151,7 +168,7 @@ def main():
                     if col == "fix" and fname not in FIX_FORMS:
                         continue
                     key = "%g|%s|%s" % (cfl, fname, col)
-                    if key in res["cells"]:
+                    if key in res["cells"] or key in done_elsewhere:
                         continue
                     t0 = time.time()
                     try:

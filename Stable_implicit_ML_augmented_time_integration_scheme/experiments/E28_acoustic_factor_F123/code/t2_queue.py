@@ -36,16 +36,23 @@ def main():
     while jobs or running:
         while jobs and len(running) < a.workers:
             j = jobs.pop(0)
+            jl = os.path.join(TC.LOGD, "joblock_%s.lock" % j.replace(" ", "__").replace(".py", "")[:90])
+            if os.path.exists(jl) and time.time() - os.path.getmtime(jl) < 12 * 3600:
+                say("skip (job lock held by another queue): %s" % j)
+                continue
+            open(jl, "w").write(a.tag)
             out = open(os.path.join(TC.LOGD, "job_%s.log" % j.replace(" ", "__").replace(".py", "")[:80]), "a")
             p = subprocess.Popen([sys.executable, "-W", "ignore"] + j.split(), cwd=HERE, env=env, stdout=out,
                                  stderr=subprocess.STDOUT)
-            running[p] = (j, out, time.time())
+            running[p] = (j, out, time.time(), jl)
             say("launch: %s (pid %d)" % (j, p.pid))
         time.sleep(5)
         for p in list(running):
             if p.poll() is not None:
-                j, out, t0 = running.pop(p)
+                j, out, t0, jl = running.pop(p)
                 out.close()
+                if os.path.exists(jl):
+                    os.remove(jl)
                 say("exit %d after %.0f s: %s" % (p.returncode, time.time() - t0, j))
                 if p.returncode == 0:
                     with open(donef, "a") as fh:
