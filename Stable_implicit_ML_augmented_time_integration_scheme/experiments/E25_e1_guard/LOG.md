@@ -52,3 +52,12 @@
   The failure is the ruled floor clause, not the guard (0 refusals in all four).
 - 16:35: fetched final results/report/logs (fetch_1632) into this folder; 35 rows appended to
   E11_overnight_autonomy/report/ALL_RUNS_TABLE.md section 10; incident entry added to docs/INCIDENT_LOG.md.
+- 2026-10-09 evening (laptop only, nothing queued): Sanaa Rulings A and B recorded in spec/SPEC.md. Ruling A: floor
+  tolerance band implemented in code/e25_guard.py (BAND option, default ON; OFF reproduces the E25 runs), rescue pass at
+  τ_in/10 via a GCRO subclass (install_band_solver), per-step band log; e25_gpu.py logs rec["band"], row band_on.
+  Unit tests code/test_e25_band.py (run via test_e25_guard.py): 59/59 PASS. Offline replay of logged floors
+  (code/e25_band_replay.py → report/E25_band_replay.md, results/band_replay.json): band fires on the 3 failed strong
+  heater 1000 h steps (floor 1.0290–1.0294e-3; rescue must cut ‖G‖ by ×0.9715; the last logged pass at τ_in cut it by
+  ×0.973), not on the blast 64³ 2 h failure (floor 9.59e-3 > 2e-3 → still fails); no other E25 floor is in the band.
+  Ruling B: hot-bump family default = u⁰ = u_n (ii5g) + items 1+3+5 + guard 1e-3 in FAMILY_DEFAULTS; heaters keep the
+  predictor. GPU validation list: spec/BAND_VALIDATION_TODO.md (after order 4 is recovered).

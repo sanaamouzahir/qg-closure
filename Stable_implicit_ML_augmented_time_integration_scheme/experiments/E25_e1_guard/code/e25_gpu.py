@@ -58,6 +58,8 @@ BLAST_LADDER = {"B2_128": [1, 2], "B2_64": [1, 2]}
 BLAST_LOCK = {"B2_128": [2], "B2_64": []}
 HOT_MS = [50, 100, 200, 500, 1000, 3000]
 HOT_ARMS = {"i5g": "i", "ii5g": "ii"}       # E25 label -> E16 step-class arm (i = predictor start, ii = u0 = u_n)
+HOT_DEFAULT_ARM = GD.default_arm("HOTCOND")  # Ruling B (2026-10-09): hot-bump family default = ii5g (u0 = u_n)
+assert HOT_DEFAULT_ARM == "ii5g" and HOT_ARMS[HOT_DEFAULT_ARM] == "ii"
 HOT_OWN_REF_MS = [50, 100]                  # E16's reference covers 200 / 500 / 1000 / 3000 only
 HOT_H = 3.2304790146553213e-08
 
@@ -121,6 +123,7 @@ def _run_step(cls, cap, cx, hist, dt, cfg, vcfg, mem, e_hist, j, M, arm):
     rec["theta_at_accept"] = gs["theta_at_accept"]
     rec["G_over_G0_at_accept"] = gs["G_over_G0_at_accept"]
     rec["items"] = list(vcfg["items"])
+    rec["band"] = gs["band"]                      # Ruling A: fired / floor / rescue G/G0 / outcome (on=False = E25 as run)
     return out
 
 
@@ -411,6 +414,8 @@ def run_entry(eid):
         return
     row["guard_c"] = GD.GUARD["c"]
     row["guard_family"] = GD.GUARD["family"]
+    row["band_on"] = GD.BAND["on"]                # Ruling A (2026-10-09): default ON after the E25 runs; they ran OFF
+    row["band_rescue_solves"] = GD.BAND["rescue_solves"]
     write(eid, row, F.WK._py)
     if kind == "SMOKE" and all(done(e) for e in SMOKE_IDS):
         ok = all((load_row(e) or {}).get("verdict") == "pass" for e in SMOKE_IDS)

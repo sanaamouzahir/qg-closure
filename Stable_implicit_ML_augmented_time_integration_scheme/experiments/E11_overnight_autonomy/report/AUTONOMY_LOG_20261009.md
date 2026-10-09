@@ -72,3 +72,12 @@ ORCD CALL HUNG 10:04 EDT (rc=124, zero bytes over the refreshed socket while ano
   `--next` empty. Both had no work: scancel 25410133 25414956 (14:35). Queue after: w_E23 25410130 (+25410440),
   e23_gpu 25410129 pending, e25_H 25422247 / e25_W 25422248 running (successors 25423166 / 25423274), e25_T 25422249
   pending.
+- Evening: Sanaa rulings of 2026-10-09 recorded and implemented on the laptop by the E25 band agent (no ORCD runs: our
+  scheme is paused on the cluster until order 4 is recovered). RULING A — the floor fail-safe must not be a round-off
+  cliff: tolerance band in E25 code/e25_guard.py (BAND["on"], default ON for new studies, OFF = E25 as run): floor ≤ 1e-3
+  ‖G0‖ unchanged; 1e-3 < floor ≤ 2e-3‖G0‖ one rescue pass at τ_in/10 (inner cap unchanged), accept if ‖G‖ ≤ 1e-3‖G0‖ or
+  E1 + guard, else fail; > 2e-3 fail. Unit tests 59/59 PASS. Offline replay of logged numbers (not a run): the band fires
+  on the 3 failed strong-heater 1000 h_RK3 step-2 floors (1.029e-3; rescue must cut ‖G‖ by 2.9 %), outcome unknown until
+  the GPU run; the blast 64³ 2 h failure (floor 9.6e-3) still fails. RULING B — hot conduction bump: u⁰ = u_n + item 2
+  off + E1 guard 1e-3 ADOPTED as the hot-bump family default (E25 FAMILY_DEFAULTS; heaters keep the predictor start).
+  Both to be rechecked with the new weights after order 4: E25 spec/BAND_VALIDATION_TODO.md (ready to run, not queued).

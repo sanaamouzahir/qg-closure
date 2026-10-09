@@ -62,3 +62,35 @@ Written 2026-10-09 ~13:40 EDT by the E25 background agent, from Sanaa's two ruli
 - No job cancelled, no scontrol, no data deleted, float64 asserted, no positivity clipping. Results live on
   /orcd/pool/005/sanaamz/E25 (results symlink). The patched WENO tangent (e2_weno_tangent.py sha256 7b17c953…0799) is
   not touched; its sha is logged by every job and in every record's provenance.
+
+## Rulings of 2026-10-09 (evening, Sanaa) — recorded 2026-10-09 by the E25 band agent (laptop only)
+
+### Ruling A — the floor fail-safe must not be a round-off cliff (tolerance band)
+Context: GPU run-to-run non-determinism (step-2 G0 differs by up to 2.4e-8 relative between processes); strong heater
+128³ at 1000 h_RK3 converged in 1 of 4 runs, the other 3 failed at step 2 on floor 1.029e-3‖G0‖ (> 1e-3 by 2.9 %).
+Rule (implemented in `code/e25_guard.py`, option `BAND["on"]`, **default ON for new studies**; `set_band(False)` or
+`install(F, state, band=False)` reproduces the E25 runs exactly):
+- floor ≤ 1e-3‖G0‖: unchanged (accept at ≤ 10·floor).
+- 1e-3 < floor ≤ 2e-3‖G0‖ (the band): ONE rescue pass with the inner tolerance τ_in/10 (inner cap unchanged); accept
+  if ‖G‖ ≤ 1e-3‖G0‖ after it (clause `S0_band_rescue`) or if E1 + guard accepts it (clause `E1`); otherwise the step
+  fails (clause `FAIL_floor_gt_1e-3`, band outcome `rescue_failed`).
+- floor > 2e-3‖G0‖: the step fails (unchanged).
+Declared implementation choices: the rescue pass is an ordinary pass of the same outer loop (it counts against the pass
+cap 10; band armed on the cap pass → no rescue, the step fails on the cap, outcome `armed_not_run`); τ_in/10 reaches
+the inner solver through `install_band_solver(e10_reuse)` (GCRO subclass multiplying tol by `BAND["tau_scale"]`, 1
+except during the rescue pass; arming without the patch raises); `S0_band_rescue` is a fail-safe acceptance like
+`S0_floor_passes` (not in e15 CONVERGED, not a failure). Logged per step: `rec["band"]` = on, fired, floor/‖G0‖,
+armed pass, rescue pass, rescue ‖G‖/‖G0‖, τ factor, outcome; per pass `band_armed` / `band_rescue_pass`; per row
+`band_on`, `band_rescue_solves`.
+Laptop unit tests: `code/test_e25_band.py` (exec'd by `python test_e25_guard.py`; 59/59 PASS incl. the E25 guard
+checks). Offline replay of logged floors: `code/e25_band_replay.py` → `report/E25_band_replay.md` (replay, not a run).
+GPU validation: deferred until order 4 is recovered, entries in `spec/BAND_VALIDATION_TODO.md`. Nothing queued.
+
+### Ruling B — hot conduction bump configuration ADOPTED
+u⁰ = u_n (no predictor; E16 arm ii, E25 arm `ii5g`) + reuse item 2 off (items 1, 3, 5) + E1 with guard
+‖G_k‖ ≤ 1e-3‖G0‖ (E25: converges at 50/100/200/500/1000 Δt_cond with 0/1/2/7/12 refusals, errors 3.5e-6 … 5.2e-5;
+fails at 3000). Now the hot-bump family default in the registry `FAMILY_DEFAULTS` of `code/e25_guard.py`
+(`default_start("HOTCOND") == "u_n"`, `default_arm("HOTCOND") == "ii5g"`; `e25_gpu.HOT_DEFAULT_ARM`). Heaters keep the
+predictor start (`default_start("H1"/"Q1a") == "predictor"`); the u_n start is dropped on heaters. To be rechecked with
+the new weights once order 4 is recovered. Note: E26's own copy (`E26_linear_weights_fair/code/e26_guard.py`, CASES
+HOT_64 arm `i5g`) is a running/paused study and was NOT edited; it must take `ii5g` when its scheme cells are unpaused.

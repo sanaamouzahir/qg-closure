@@ -15,6 +15,7 @@ import e15_gpu as F  # noqa: E402  (pure python at import)
 import e25_guard as GD  # noqa: E402
 
 PLAIN = F.E1Rule
+GD.set_band(False)                        # sections (1)-(5): the guard exactly as E25 ran it (Ruling A band OFF)
 GD.set_case("Q1a")
 GUARDED = GD.make_guarded(PLAIN)
 
@@ -176,6 +177,8 @@ F.CUR["st"] = None
 check("install: F.rule_factory now builds the guarded rule", type(r).__name__ == "E1GuardRule" and r.guard_c == 1e-3)
 GD.install(F, "B2")
 check("install twice does not double-wrap; c follows the case", F.E1Rule.__mro__[1] is PLAIN and GD.GUARD["c"] == 1e-2)
+
+exec(open(os.path.join(HERE, "test_e25_band.py"), encoding="utf-8").read())   # Ruling A band checks, same harness
 
 print("\nRESULT:", "ALL PASS" if not fails else "FAIL: %s" % fails)
 sys.exit(1 if fails else 0)
