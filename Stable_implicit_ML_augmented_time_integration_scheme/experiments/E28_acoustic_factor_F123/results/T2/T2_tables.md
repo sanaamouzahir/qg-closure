@@ -138,8 +138,14 @@ the same wave at rest, heat ratio 1000.  N = 128, dx = 1/128, kap0 = 3.818, heat
 | H | 4 | 4444.44 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 26786 | 117.0 | 142.5 | 1.00 | 56.0 (56) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H |
 | H | 8 | 8888.89 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 53463 | 127.0 | 445.4 | 1.00 | 61.0 (61) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H |
 | H | 16 | 17777.78 | 1.234e-01 | 3.824 | failed at step 1: non-finite | - |  | 106874 | 204.0 | 854.6 | 1.00 | 100.0 (100) | 1 | 0 | nonfinite:1 | H |
+| H | 32 | 35555.56 | 2.467e-01 | 7.649 | failed at step 1: non-finite | - |  | 213542 | 204.0 | 1548.6 | 1.00 | 100.0 (100) | 1 | 0 | nonfinite:1 | H |
 | F1 | 0.25 | 277.78 | 1.928e-03 | 0.060 | failed at step 26: floor | - |  | 2317 | 24.9 | 57.7 | 4.58 | 1.5 (3) | 0 | 0 | E1:10,S0_floor_passes:15,FAIL_floor_gt_1e-3:1 | F1 |
 | F1 | 0.5 | 555.56 | 3.855e-03 | 0.120 | failed at step 19: floor | - |  | 3975 | 33.5 | 125.8 | 4.16 | 2.8 (6) | 0 | 0 | E1:16,S0_rel1e-6:2,FAIL_floor_gt_1e-3:1 | F1 |
+| F1 | 1 | 1111.11 | 7.710e-03 | 0.239 | failed at step 12: floor | - |  | 7306 | 52.9 | 139.0 | 3.50 | 6.3 (9) | 0 | 9 | E1:11,FAIL_floor_gt_1e-3:1 | F1 |
+| F1 | 2 | 2222.22 | 1.542e-02 | 0.478 | failed at step 1: floor | - |  | 13468 | 131.0 | 107.6 | 2.00 | 31.0 (59) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F1 |
+| F1 | 4 | 4444.44 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 26804 | 135.0 | 222.6 | 1.00 | 65.0 (65) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F1 |
+| F1 | 8 | 8888.89 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 53469 | 133.0 | 398.5 | 1.00 | 64.0 (64) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F1 |
+| F1 | 16 | 17777.78 | 1.234e-01 | 3.824 | failed at step 1: non-finite | - |  | 106874 | 204.0 | 691.5 | 1.00 | 100.0 (100) | 1 | 0 | nonfinite:1 | F1 |
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
@@ -176,6 +182,14 @@ entropy (density) spot rho = 1 + 0.2 exp(-((x-0.5)/0.05)^2), p = 0.6, gas AT RES
 | H | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1725 | 121.0 | 7.3 | 1.00 | 58.0 (58) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H |
 | H | 16 | 533.33 | 1.250e-01 | 3.875 | failed at step 1: floor | - |  | 3362 | 159.0 | 14.8 | 1.00 | 77.0 (77) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H |
 | H | 32 | 1066.67 | 2.500e-01 | 7.750 | failed at step 1: non-finite | - |  | 6544 | 140.0 | 18.7 | 1.00 | 68.0 (68) | 0 | 0 | nonfinite:1 | H |
+| F1 | 0.25 | 8.33 | 1.953e-03 | 0.061 | ok | - |  | 516 | 15.4 | 24.0 | 2.63 | 1.5 (2) | 0 | 0 | E1:30 | F1(S0.001) |
+| F1 | 0.5 | 16.67 | 3.906e-03 | 0.121 | ok | - |  | 643 | 18.0 | 28.5 | 2.93 | 1.7 (3) | 0 | 0 | E1:30 | F1(S0.001) |
+| F1 | 1 | 33.33 | 7.812e-03 | 0.242 | failed at step 2: floor | - |  | 242 | 19.5 | 3.3 | 2.50 | 2.4 (3) | 0 | 1 | E1:1,FAIL_floor_gt_1e-3:1 | F1(S0.001) |
+| F1 | 2 | 66.67 | 1.562e-02 | 0.484 | ok | - |  | 1885 | 49.4 | 169.8 | 3.87 | 5.1 (8) | 0 | 28 | E1:30 | F1(S0.001) |
+| F1 | 4 | 133.33 | 3.125e-02 | 0.969 | failed at step 1: floor | - |  | 886 | 83.0 | 33.1 | 1.00 | 39.0 (39) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F1(S0.001) |
+| F1 | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1765 | 161.0 | 55.7 | 1.00 | 78.0 (78) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F1(S0.001) |
+| F1 | 16 | 533.33 | 1.250e-01 | 3.875 | failed at step 1: non-finite | - |  | 3399 | 196.0 | 118.8 | 1.00 | 96.0 (96) | 0 | 0 | nonfinite:1 | F1(S0.001) |
+| F1 | 32 | 1066.67 | 2.500e-01 | 7.750 | failed at step 1: non-finite | - |  | 6594 | 190.0 | 155.6 | 1.00 | 93.0 (93) | 0 | 0 | nonfinite:1 | F1(S0.001) |
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
@@ -212,6 +226,12 @@ the smooth wave carried by a uniform Mach-0.3 flow (u = 0.3; E18 'wave2m'), no h
 | H | 8 | 8.89 | 4.759e-02 | 1.475 | ok | - |  | 18045 | 599.6 | 105.3 | 2.97 | 99.7 (100) | 30 | 21 | E1:30 | H |
 | H | 16 | 17.78 | 9.519e-02 | 2.951 | failed at step 2: floor | - |  | 1529 | 709.5 | 8.6 | 3.50 | 100.0 (100) | 2 | 3 | E1:1,FAIL_floor_gt_1e-3:1 | H |
 | H | 32 | 35.56 | 1.904e-01 | 5.901 | failed at step 2: floor | - |  | 1637 | 709.5 | 9.0 | 3.50 | 100.0 (100) | 2 | 3 | E1:1,FAIL_floor_gt_1e-3:1 | H |
+| F1 | 0.25 | 0.28 | 1.487e-03 | 0.046 | ok | - |  | 426 | 14.0 | 0.8 | 2.00 | 2.0 (2) | 0 | 0 | E1:30 | F1(S0.001) |
+| F1 | 0.5 | 0.56 | 2.975e-03 | 0.092 | ok | - |  | 429 | 14.0 | 2.7 | 2.00 | 2.0 (2) | 0 | 0 | E1:30 | F1(S0.001) |
+| F1 | 1 | 1.11 | 5.949e-03 | 0.184 | ok | - |  | 456 | 14.8 | 11.1 | 2.00 | 2.2 (3) | 0 | 0 | E1:30 | F1(S0.001) |
+| F1 | 2 | 2.22 | 1.190e-02 | 0.369 | ok | - |  | 626 | 20.3 | 13.2 | 2.00 | 3.6 (5) | 0 | 0 | E1:30 | F1(S0.001) |
+| F1 | 4 | 4.44 | 2.380e-02 | 0.738 | ok | - |  | 1342 | 43.8 | 65.3 | 2.00 | 9.4 (16) | 0 | 0 | E1:30 | F1(S0.001) |
+| F1 | 8 | 8.89 | 4.759e-02 | 1.475 | ok | - |  | 3765 | 123.6 | 242.4 | 2.00 | 29.4 (40) | 0 | 0 | E1:30 | F1(S0.001) |
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
@@ -233,33 +253,46 @@ the smooth wave carried by a uniform Mach-0.3 flow (u = 0.3; E18 'wave2m'), no h
 
 ## wave_m03_h30
 
-the Mach-0.3 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.1485, heat ratio 30, Mach 0.3, max(c+|u|) = 1.3132, h_RK3 = 1.7847e-04 (h_ac 5.3542e-03, h_heat 1.7847e-04).  Reference: pending.
+the Mach-0.3 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.1485, heat ratio 30, Mach 0.3, max(c+|u|) = 1.3132, h_RK3 = 1.7847e-04 (h_ac 5.3542e-03, h_heat 1.7847e-04).  Reference: hb = 4.3743e-05 = 0.2451 h_RK3, 134912 base steps, e_ref at T(CFL 32) 4.70e-08.
 
 
 ### Our scheme, per arm and CFL (30 steps; T = 31 dt)
 
 | arm | CFL | M = dt/h_RK3 | dt | T | status | err(T) | ref-lim | raw f total | f/step | wall s | passes/step | inner/pass (max) | capped steps | guard refusals | clauses | prec |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| H | 0.25 | 8.33 | 1.487e-03 | 0.046 | ok | - |  | 612 | 18.6 | 23.0 | 2.57 | 2.2 (3) | 0 | 0 | E1:19,S0_rel1e-6:11 | H |
-| H | 0.5 | 16.67 | 2.975e-03 | 0.092 | ok | - |  | 773 | 22.3 | 52.5 | 2.23 | 3.5 (5) | 0 | 0 | E1:30 | H |
+| H | 0.25 | 8.33 | 1.487e-03 | 0.046 | STABLE | 1.73e-07 |  | 612 | 18.6 | 23.0 | 2.57 | 2.2 (3) | 0 | 0 | E1:19,S0_rel1e-6:11 | H |
+| H | 0.5 | 16.67 | 2.975e-03 | 0.092 | STABLE | 3.02e-06 |  | 773 | 22.3 | 52.5 | 2.23 | 3.5 (5) | 0 | 0 | E1:30 | H |
+
+### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)
+
+| CFL | T | RK3 own h_RK3: err / raw f / wall s | RK3 at the ladder dt: status, err / f / wall | corrected split at the ladder dt: status, err / flow f / heat-CG matvecs / wall | split own max (CFL 0.9): err / flow f / heat-CG matvecs / wall | e_ref |
+|---|---|---|---|---|---|---|
+| 0.25 | 0.046 | 5.94e-09 / 780 / 1.71 | nonfinite at step 7 | ok, 2.01e-04 / 93 / 1159 / 2.87 | 2.42e-03 / 33 / 652 / 1.39 | 8.91e-11 |
+| 0.5 | 0.092 | 1.15e-08 / 1557 / 3.75 | nonfinite at step 5 | ok, 1.21e-03 / 93 / 1572 / 4.30 | 3.81e-03 / 63 / 1285 / 2.61 | 1.72e-10 |
+| 1 | 0.184 | 2.50e-08 / 3111 / 6.75 | nonfinite at step 4 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | 6.10e-03 / 120 / 2588 / 5.10 | 3.74e-10 |
+| 2 | 0.369 | 4.93e-08 / 6213 / 13.67 | nonfinite at step 4 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | 1.27e-02 / 228 / 5245 / 9.95 | 7.38e-10 |
+| 4 | 0.738 | 1.05e-07 / 12417 / 29.53 | nonfinite at step 3 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | 2.73e-02 / 438 / 10552 / 16.73 | 1.58e-09 |
+| 8 | 1.475 | 2.57e-07 / 24819 / 113.58 | nonfinite at step 2 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | 5.77e-02 / 852 / 20441 / 32.27 | 3.84e-09 |
+| 16 | 2.951 | 5.64e-07 / 49623 / 275.00 | nonfinite at step 2 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | 1.11e-01 / 1674 / 35713 / 58.65 | 8.45e-09 |
+| 32 | 5.901 | 1.33e-06 / 99225 / 728.87 | nonfinite at step 2 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | 2.02e-01 / 3312 / 54056 / 104.08 | 4.70e-08 |
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target |  |
-|---|
-| 1e-02 |  |
-| 1e-03 |  |
-| 1e-04 |  |
-| 1e-05 |  |
+| target | H | RK3 | split |
+|---|---|---|---|
+| 1e-02 | 8383 f, 568.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | 636 f, 28.7 s (own max, T 0.25, err 8.9e-03) |
+| 1e-03 | 8383 f, 568.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | 2017 f, 62.4 s (CFL 0.25, T 0.05, err 2.0e-04) |
+| 1e-04 | 8383 f, 568.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | none |
+| 1e-05 | 8383 f, 568.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | none |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and wall s to T)
 
 | target | ours: arm, CFL, T, err, f, wall | RK3 own: err, f, wall | split own: err, flow f, wall | f ratio ours/RK3 | wall ratio ours/RK3 |
 |---|---|---|---|---|---|
-| 1e-02 | none | | | | |
-| 1e-03 | none | | | | |
-| 1e-04 | none | | | | |
-| 1e-05 | none | | | | |
+| 1e-02 | H, CFL 0.5, T 0.092, 3.02e-06, 773, 52.5 | 1.15e-08, 1557, 3.8 | 3.81e-03, 63, 2.6 | 0.50 | 13.99 |
+| 1e-03 | H, CFL 0.5, T 0.092, 3.02e-06, 773, 52.5 | 1.15e-08, 1557, 3.8 | 3.81e-03, 63, 2.6 | 0.50 | 13.99 |
+| 1e-04 | H, CFL 0.5, T 0.092, 3.02e-06, 773, 52.5 | 1.15e-08, 1557, 3.8 | 3.81e-03, 63, 2.6 | 0.50 | 13.99 |
+| 1e-05 | H, CFL 0.5, T 0.092, 3.02e-06, 773, 52.5 | 1.15e-08, 1557, 3.8 | 3.81e-03, 63, 2.6 | 0.50 | 13.99 |
 
 ## wave_m07_h30
 
@@ -344,7 +377,9 @@ heated MOVING spot: E13 'spot' (density spot advected at u = 0.3, Mach 0.3), hea
 | wave_rest_h1000 | H | 0.25 | - | 0.5: floor at step 18 |
 | wave_rest_h1000 | F1 | - | - | 0.25: floor at step 26 |
 | spot_rest_h30 | H | 1 | - | 2: floor at step 1 |
+| spot_rest_h30 | F1 | 2 | - | 1: floor at step 2 |
 | wave_m03_h0 | H | 8 | - | 16: floor at step 2 |
-| wave_m03_h30 | H | 0.5 | - | none |
+| wave_m03_h0 | F1 | 8 | - | none |
+| wave_m03_h30 | H | 0.5 | 0.5 | none |
 | wave_m07_h30 | H | 2 | - | 4: floor at step 1 |
 | spot_m03_h30 | H | 1 | - | 2: floor at step 1 |

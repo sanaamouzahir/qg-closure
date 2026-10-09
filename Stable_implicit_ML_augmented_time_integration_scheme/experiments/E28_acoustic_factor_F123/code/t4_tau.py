@@ -35,9 +35,9 @@ from t4_iters import Conditioners  # noqa: E402
 
 RES = os.path.join(E28, "results", "T4")
 CFLS = (0.5, 1, 2, 3, 4, 6, 8, 12, 16)
-TAUS = (1e-1, 3e-2, 1e-2, 1e-3, 1e-6)
-COMBOS_F1 = [("gmres", c) for c in ("none", "jacobi", "fft", "rsK")] + [("cocg", c) for c in ("jacobi", "fft")]
-COMBOS_F2 = [("gmres", c) for c in ("none", "jacobi", "fft", "rsK")]
+TAUS = (1e-1, 1e-2, 1e-3, 1e-6)   # 3e-2 dropped after the first cells (wall budget; 3e-2 rows already written are kept)
+COMBOS_F1 = [("gmres", c) for c in ("none", "fft", "rsK")] + [("cocg", c) for c in ("jacobi", "fft")]   # gmres+jacobi dropped (= none within 0-3 its on the first cells)
+COMBOS_F2 = [("gmres", c) for c in ("none", "fft", "rsK")]
 
 
 class MuInv:

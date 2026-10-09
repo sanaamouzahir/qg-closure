@@ -2,16 +2,51 @@
 
 Weight set optionB: mu(z) = 1 - 0.6041666666666666 z + 0.125 z^2, roots 2.4166666666666665 +- 1.4695993407123669i.
 
-## 1a. Partial fractions, scalar: 1/mu(z) = [1/(z - r1) - 1/(z - r2)] / (a2 (r1 - r2))
+## 1a. Partial fractions, scalar: 1/mu(z) = [1/(z - r1) - 1/(z - r2)] / (a2 (r1 - r2)), vs a 40-digit reference
 
-| grid | points | max rel. error vs 1/mu | max |pf mu - 1| | median rel |
-|---|---|---|---|---|
-| |z|<=5 | 160801 | 3.94e-14 | 3.94e-14 | 2.08e-16 |
-| |z|<=50 | 160801 | 1.00e-14 | 1.01e-14 | 1.21e-15 |
-| |z|<=1000 | 40401 | 1.70e-13 | 1.70e-13 | 2.61e-14 |
-| near_roots_1e-6_to_1e-1 | 352 | 5.28e-10 | - | - |
+kappa(z) = (1 + |a1 z| + |a2 z^2|)/|mu(z)| = condition number of 1/mu w.r.t. its coefficients (no float formula can beat eps*kappa near a root).
 
-## 1b. Partial fractions on dense matrices: Z_pf = [(B - r1)^-1 - (B - r2)^-1]/(a2 (r1 - r2)) vs Z = mu(B)^-1 by direct dense solve (2-norm relative); also the one-solve form Im[(B - r1)^-1]/(a2 Im r1)
+| region | points | PF max rel err | direct float 1/mu max rel err | PF max where kappa < 10 | PF max / (eps kappa) | kappa max |
+|---|---|---|---|---|---|---|
+| box |Re z|,|Im z| <= 5 | 25921 | 3.80e-15 | 7.74e-15 | 1.04e-15 | 3.84 | 2.7e+02 |
+| box <= 50 | 25921 | 1.01e-14 | 7.24e-16 | 1.01e-14 | 44.59 | 4.6e+01 |
+| strip |Re z| <= 1, |Im z| <= 60 (spectrum of B = dt L_ac, CFL <= 16) | 25221 | 8.16e-15 | 4.53e-16 | 8.16e-15 | 33.97 | 4.3e+00 |
+| box <= 1000 | 6561 | 1.39e-13 | 2.64e-16 | 1.39e-13 | 626.44 | 1.5e+00 |
+| near the roots (distance 1e-6..1e-1) | 352 | 1.39e-10 | 3.92e-10 | - | 0.07 | 1.0e+07 |
+
+## 1b. Partial fractions on small dense matrices vs a 40-digit inverse of mu(B)
+
+| N | state | form | CFL | ||B|| | cond mu(B) | PF (two solves) | PF one-solve | direct float solve of mu(B) |
+|---|---|---|---|---|---|---|---|---|
+| 16 | random_rest | F1 | 0.5 | 1.0 | 1.6 | 4.2e-16 | 4.1e-16 | 2.7e-16 |
+| 16 | random_rest | F1 | 4 | 7.4 | 11.5 | 4.9e-16 | 4.8e-16 | 5.0e-16 |
+| 16 | random_rest | F1 | 16 | 29.4 | 167.1 | 6.6e-16 | 6.6e-16 | 1.2e-15 |
+| 16 | random_rest | F2 | 0.5 | 1.0 | 1.6 | 3.6e-16 | 3.6e-16 | 2.8e-16 |
+| 16 | random_rest | F2 | 4 | 7.4 | 11.5 | 3.9e-16 | 4.4e-16 | 5.7e-16 |
+| 16 | random_rest | F2 | 16 | 29.4 | 172.6 | 9.2e-16 | 9.1e-16 | 1.5e-15 |
+| 16 | random_flow0.7 | F1 | 0.5 | 0.7 | 1.3 | 2.4e-16 | 2.2e-16 | 5.0e-16 |
+| 16 | random_flow0.7 | F1 | 4 | 4.8 | 5.2 | 3.1e-16 | 2.9e-16 | 7.0e-16 |
+| 16 | random_flow0.7 | F1 | 16 | 19.0 | 42.7 | 7.6e-16 | 7.5e-16 | 1.0e-15 |
+| 16 | random_flow0.7 | F2 | 0.5 | 1.0 | 1.5 | 3.0e-16 | 3.0e-16 | 3.8e-16 |
+| 16 | random_flow0.7 | F2 | 4 | 7.4 | 11.0 | 3.9e-16 | 3.9e-16 | 1.2e-15 |
+| 16 | random_flow0.7 | F2 | 16 | 29.6 | 162.9 | 1.5e-15 | 1.5e-15 | 3.8e-15 |
+| 16 | random_rough | F1 | 0.5 | 0.8 | 1.4 | 4.8e-16 | 4.8e-16 | 3.0e-16 |
+| 16 | random_rough | F1 | 4 | 5.8 | 6.4 | 4.3e-16 | 4.1e-16 | 6.0e-16 |
+| 16 | random_rough | F1 | 16 | 23.1 | 53.8 | 1.2e-15 | 1.2e-15 | 1.6e-15 |
+| 16 | random_rough | F2 | 0.5 | 0.9 | 1.5 | 4.0e-16 | 4.0e-16 | 3.0e-16 |
+| 16 | random_rough | F2 | 4 | 6.8 | 9.7 | 3.3e-16 | 3.5e-16 | 1.1e-15 |
+| 16 | random_rough | F2 | 16 | 27.2 | 101.6 | 1.7e-15 | 1.7e-15 | 2.3e-15 |
+| 32 | random_flow0.7 | F1 | 0.5 | 0.8 | 1.4 | 3.9e-16 | 3.8e-16 | 2.9e-16 |
+| 32 | random_flow0.7 | F1 | 4 | 5.5 | 7.8 | 3.7e-16 | 3.5e-16 | 9.4e-16 |
+| 32 | random_flow0.7 | F1 | 16 | 21.7 | 79.8 | 8.3e-16 | 8.3e-16 | 2.5e-15 |
+| 32 | random_flow0.7 | F2 | 0.5 | 1.0 | 1.6 | 3.8e-16 | 3.8e-16 | 3.7e-16 |
+| 32 | random_flow0.7 | F2 | 4 | 7.6 | 12.4 | 4.4e-16 | 4.3e-16 | 2.5e-15 |
+| 32 | random_flow0.7 | F2 | 16 | 30.0 | 161.8 | 2.3e-15 | 2.3e-15 | 5.0e-15 |
+
+Worst vs exact: PF 2.35e-15, one-solve 2.35e-15, direct float 5.04e-15.
+
+
+## 1c. Partial fractions on dense matrices: Z_pf = [(B - r1)^-1 - (B - r2)^-1]/(a2 (r1 - r2)) vs Z = mu(B)^-1 by direct dense solve (2-norm relative); also the one-solve form Im[(B - r1)^-1]/(a2 Im r1)
 
 B = dt L_ac from t6_f2_elim on states random smooth (rest / Mach 0.7), E13 spot (Mach 0.3), E13 heater; heat-consistent w (r_h 30; heater kap0 0.216); CFL (c+|u|) 0.5 / 2 / 8 / 16; N = 32 / 64 / 128.
 
@@ -119,7 +154,7 @@ Worst forward error 1.02e-13; worst backward error (pf) 7.86e-16; cells with for
 ## 2. nabla_D symbol check
 
 D6 (lac1d.D6, the derivative inside L_ac) applied to Fourier modes vs i s6(theta)/dx: max error 1.8e-14 (relative to s6(1)/dx).
-Modified wavenumber s6(theta) = (45 sin t - 9 sin 2t + sin 3t)/30: max 1.5860 at theta = 0.616 pi; 1 % error reached at theta = 0.000 pi; s6(pi) = 0 (the odd-even mode is invisible to D6).
+Modified wavenumber s6(theta) = (45 sin t - 9 sin 2t + sin 3t)/30: max 1.5860 at theta = 0.616 pi; 1 % error reached at theta = 0.350 pi; s6(pi) = 0 (the odd-even mode is invisible to D6).
 
 | theta/pi | s6 | s6/theta - 1 | d6 (J's dissipation weight) |
 |---|---|---|---|

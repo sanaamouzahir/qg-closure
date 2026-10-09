@@ -43,21 +43,23 @@ def strip(r):
     return r
 
 
-def run_state(name):
+def run_state(name, max_cfl=None):
     st = TC.build_state(name)
     U0, dx, k0, h = st["U0"], st["dx"], st["kap0"], st["h_rk3"]
     assert np.max(np.abs(P.f_lin(U0, dx, k0) - C.f_lin(U0, dx, k0))) == 0.0, "f differs from the T1 library f"
     tu = TC.t_unit(st)
-    mults = TC.all_mults()
-    fn = os.path.join(TC.COMPD, "%s.json" % name)
+    ladder = [c for c in TC.LADDER if max_cfl is None or c <= max_cfl]
+    mults = sorted({TC.mult_of(c, s_) for c in ladder for s_ in TC.CHECK_STEPS})
+    tag = "" if max_cfl is None else "_cfl%g" % max_cfl
+    fn = os.path.join(TC.COMPD, "%s%s.json" % (name, tag))
     res = json.load(open(fn)) if os.path.exists(fn) else {}
     res.update({"doc": __doc__, "state": name, "desc": st["desc"], "dx": dx, "N": st["N"], "kap0": k0,
                 "heat_ratio": st["heat_ratio"], "mach": st["mach"], "smax": st["smax"], "h_rk3": h, "h_ac": st["h_ac"],
                 "h_heat": st["h_heat"], "t_unit": tu, "mults": mults, "ws": P.get_ws().name,
-                "fast_vs_canonical_relmax": C.check_fast(U0, dx, k0)})
+                "fast_vs_canonical_relmax": C.check_fast(U0, dx, k0), "ladder_covered": ladder})
     # ---- reference
     t0 = time.perf_counter()
-    ref, meta = C.reference(U0, dx, k0, h, tu, mults, cache=os.path.join(TC.REFD, "ref_%s.npz" % name), log=log)
+    ref, meta = C.reference(U0, dx, k0, h, tu, mults, cache=os.path.join(TC.REFD, "ref_%s%s.npz" % (name, tag)), log=log)
     res["ref_meta"] = meta
     refs = {m: ref[m][0] for m in mults}
     log("%s reference ready (%.0f s; hb/h_rk3 %.4f; max e_ref %.2e)" % (name, time.perf_counter() - t0,
@@ -74,7 +76,7 @@ def run_state(name):
     # ---- RK3 and split at the ladder dts
     for part, meth in (("rk3_lad", "rk3"), ("spl_lad", "split")):
         res.setdefault(part, {})
-        for cfl in TC.LADDER:
+        for cfl in ladder:
             key = "%g" % cfl
             if key in res[part]:
                 continue
@@ -100,5 +102,11 @@ def run_state(name):
 
 
 if __name__ == "__main__":
-    for nm in sys.argv[1:]:
-        run_state(nm)
+    args = sys.argv[1:]
+    mc = None
+    if "--max-cfl" in args:
+        i = args.index("--max-cfl")
+        mc = float(args[i + 1])
+        del args[i:i + 2]
+    for nm in args:
+        run_state(nm, mc)

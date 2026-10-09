@@ -66,6 +66,9 @@ FORMS = {
     "F1-rev": ("F1", dict(S6, order="rev")),
     "F2-ad": ("F2", dict(S6, ac="dop_ad")),
     "F2-iso": ("F2", dict(S6, ac="dop_iso")),
+    "F2-exH": ("F2", dict(S6, tau_cg=1e-10)),
+    "F3ad-k2-F1-exH": ("F3", dict(S6, k=2, base="F1", alin_ac="ad", tau_cg=1e-10)),
+    "F3ad-k2-F2-exH": ("F3", dict(S6, k=2, base="F2", alin_ac="dop_ad", tau_cg=1e-10)),
     "ALIN": ("ALIN", {"ac": "hc"}),
     "ALINad": ("ALIN", {"ac": "dop_ad"}),
 }

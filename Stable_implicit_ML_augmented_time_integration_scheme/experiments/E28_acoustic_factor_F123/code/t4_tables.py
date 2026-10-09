@@ -195,7 +195,9 @@ def tau_tables(md, rows, W):
             refs[k] = r
         else:
             by[k][(r["method"], r["cond"], r["tau_ac"])] = r
-    combos = sorted({c for d in by.values() for c in d}, key=lambda x: (x[0], x[1], -x[2]))
+    keepset = {("gmres", "none"), ("gmres", "fft"), ("gmres", "rsK"), ("cocg", "jacobi"), ("cocg", "fft")}
+    combos = sorted({c for d in by.values() for c in d if (c[0], c[1]) in keepset and c[2] in (1e-1, 1e-2, 1e-3, 1e-6)},
+                    key=lambda x: (x[0], x[1], -x[2]))
     taus = sorted({c[2] for c in combos}, reverse=True)
     mc = sorted({(c[0], c[1]) for c in combos})
     # per-cell table: for each (method, cond) the loosest tau that keeps, and S/M there

@@ -23,9 +23,9 @@ import t1_sweep as T  # noqa: E402
 RES = os.path.join(os.path.dirname(HERE), "results", "T1")
 CF = T.CFLS
 TWIN = {"wave_rest_h0": "wave_rest_h30", "wave_m03_h0": "wave_m03_h30", "wave_m07_h0": "wave_m07_h30"}
-MAIN = ("H", "H-exH", "F1", "F2", "F1-S3", "F2-S3", "F1-exS", "F2-exS", "F1-exH", "F3k1-F1", "F3k2-F1", "F3k3-F1",
+MAIN = ("H", "H-exH", "F1", "F2", "F1-S3", "F2-S3", "F1-exS", "F2-exS", "F1-exH", "F2-exH", "F3k1-F1", "F3k2-F1", "F3k3-F1",
         "F3k1-F2", "F3k2-F2", "F3k3-F2", "F3ad-k1-F1", "F3ad-k2-F1", "F3ad-k3-F1", "F3ad-k1-F2", "F3ad-k2-F2", "F3ad-k3-F2",
-        "F1-ad", "F1-iso", "F1-rev", "F2-ad", "F2-iso", "ALIN", "ALINad")
+        "F3ad-k2-F1-exH", "F3ad-k2-F2-exH", "F1-ad", "F1-iso", "F1-rev", "F2-ad", "F2-iso", "ALIN", "ALINad")
 
 
 def clim(name):
@@ -53,6 +53,9 @@ def its_str(c):
         return "."
     if "error" in c:
         return "ERR"
+    g = c.get("G0_norm")
+    if g is None or not np.isfinite(g):
+        return "nf(pred)"
     return str(c["its"]) if c["status"] == "ok" else ">%d(%s)" % (c["its"], c["status"][:3])
 
 

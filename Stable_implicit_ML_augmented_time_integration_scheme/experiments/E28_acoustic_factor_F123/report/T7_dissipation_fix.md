@@ -102,3 +102,101 @@ Full grid with CFL {0.5, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32}, max |eig| and spread
   CFL 24. The term over-damps the entropy mode: M -> 1 + a1 z + a2 z^2 there while A = 1, so the ratio goes to 0.
   In flow it is negative at Mach 0.3 / 0.7 for F1. Its one advantage, a scalar elimination, does not pay for this.
 - **Chosen for the next steps: (a).**
+
+## 2. Dense check (`code/t7_dense.py`, `results/T7/T7_dense.md`)
+
+What was run: T0's dense-check protocol with the candidate B swapped in.
+- Grid: N = 64.
+- States: uniform gas at rest, and a smooth 1e-2 wave at Mach 0, 0.3 and 0.7.
+- Heat r_h 0 and 30; CFL 1 / 4 / 8 / 16 / 24 / 32.
+- Dense J = FD columns of the real linear-weight f.
+- Quantity: dense 3N x 3N eigenvalues of M^-1 A, against the symbol at the mean state.
+
+Results:
+- **Uniform state:** dense = symbol in every cell (identity check).
+  - With (a): 0 negative eigenvalues at every CFL up to 32 without heat.
+  - Baseline: 8-16 negative eigenvalues from CFL 16.
+- **Real J vs analytic (a):** at w = 0 the analytic (a) differs from dt x the real linear-weight J by 2.6e-3 to
+  3.1e-3 (relative) on the 1 % waves. At the uniform state the difference is 2.9e-8.
+- **F3ad/F2 with (a):** dense 0.93-1.00, 0 negative eigenvalues, at every CFL up to 32, on every state and heat level.
+  - Baseline: 4-16 negative eigenvalues from CFL 16 (e.g. Mach 0.7, r_h 30, CFL 32: -10.7).
+  - So the symbol's identity (A_lin = A) survives on real non-uniform states.
+- **F3ad/F1 with (a), in flow:** still negative (Mach 0.3, r_h 0, CFL 8: -0.13). This is the missing Doppler term.
+- **Products F1(a) / F2(a):** dense = symbol within 0.05, with one exception: F2 on the HEATED wave at rest.
+  - At CFL 16 / 24 / 32, (a) gives dense -0.61 / -3.69 / -6.97 against symbol 0.11 / -0.35 / -0.85.
+  - The baseline F2 has the same defect: -0.44 / -4.88 / -28.7 against symbol -0.69 / -4.95 / -11.4.
+  - Two one-change probes at the same N and r_h 30 explain it:
+    - a wave with u = 0 gives F2 = F1 = symbol ((a): 0.14 at CFL 16);
+    - a pure 1 % velocity ripple, with rho and p uniform, reproduces the defect ((a): -0.69 / -7.86 at CFL 16 / 32).
+  - Cause: F2's Galilean boost, under a sign-changing small velocity, together with stiff heat (x_heat ~ 1e3).
+    It is not the dissipation term, and a constant-coefficient symbol cannot see it.
+  - The F1 product ignores u, and it matches its symbol there: 0.03 / -0.33 / -0.76.
+
+## 3. Elimination, partial fractions, extra cost (`code/t7_ops.py`, `code/t7_elim_check.py`, `code/t7_backerr.py`)
+
+**Structure (exact statement).** Candidate (a) adds +(1/(60 dx)) delta6(|Ahat| x) to every row. So the mass row is no
+longer (0, 1, 0), and rho is no longer slaved by a division by r.
+
+**F1(a) (at rest) still reduces EXACTLY to one scalar equation on m per shift.**
+- At rest, |Ahat0| = Ahat0^2 / c_e cellwise (checked to 6.7e-15).
+- Rows 0 and 2 then involve only pi = alpha rho + beta E, which obeys one scalar equation:
+  - R pi = -(alpha q0 + beta q2) - dt (alpha D m + beta D(eta m));
+  - R = r I - dt [alpha Q(. / c_e) + beta Q(eta . / c_e)], with Q = delta6 / (60 dx).
+- The momentum row becomes S m = -r m - dt D pi(m) + dt Q(c_e m) = q1 + dt D pi(q). That is ONE nested scalar R^-1
+  per S application.
+- Back-substitution is explicit:
+  - rho = (-q0 - dt D m + dt Q(pi/c_e)) / r;
+  - E = (-q2 - dt D(eta m) + dt Q(eta pi/c_e)) / r.
+- R is a symmetric 7-point shifted operator with symbol r + dt c_e d6/dx.
+  - |R| >= |r| = 2.83, and its condition is <= 1 + 1.07 CFL/|r| (about 13 at CFL 32).
+  - In 1D, R^-1 is a banded LU. In 3D it is an inner solve that a constant-coefficient preconditioner handles
+    (the FFT is exact at the mean coefficients).
+- Central-6 F1 is the special case Q = 0.
+
+**F2(a) (boosted): |Ahat| is a full 3x3 matrix.**
+- At constant coefficients, in the subsonic case, it is a quadratic in the rest-frame matrix:
+  |Ahat0 + u| = |u| + (u/c_e) Ahat0 + ((c_e - |u|)/c_e^2) Ahat0^2.
+- The same pi trick, in rest-frame variables, then gives one scalar Schur equation with one nested scalar inverse of
+  K = r - dt(-u D + |u| Q) - dt (c_e - |u|) Q.
+- The variable-velocity version is NOT derived here.
+- In 1D, F2(a) is solved by an exact sparse LU of (B - r I), labelled "direct".
+- OPEN: the variable-u F2(a) elimination. 3D needs it.
+
+**Verification.** 240 cells: T6's six states (including rough and heater), N 64 / 128, CFL 0.5-32, F1 / F2, w
+heat-consistent and adiabatic.
+
+| check | worst |
+|---|---|
+| sparse (a) B symbol vs t7_symbols (uniform states) | 3.7e-16 |
+| F1(a) elimination (direct scalar S) vs dense 3N x 3N complex solve | 5.6e-15 (pass <= 1e-12) |
+| F1(a) scalar GMRES (tol 1e-13) vs dense | 3.0e-13 |
+| F2(a) direct LU vs dense | 1.5e-14 |
+| partial-fraction identity: on a [-40,40]^2 complex grid / on every eigenvalue of B | 7.6e-15 / 5.6e-15 (target 1e-14: pass) |
+| mu^-1 (two shifts + partial fractions), normwise backward error on mu(B) | 2.1e-16 (all cells) |
+| same, against a dense LAPACK solve of mu(B) | up to 3.1e-10 (see CONTRADICTION) |
+
+**CONTRADICTION (reconciled).**
+- Observed: mu^-1 against a dense solve of mu(B) differed by 3.1e-10 on the Mach-0.3 wave (CFL 2, N 128).
+  There cond(mu(B)) is about 6, and both shifted solves matched dense to 1.5e-14.
+- Resolution: by backward error.
+  - The partial-fraction result satisfies mu(B) z = q to 4e-16.
+  - The dense reference solve has backward error 4e-10 (1.7e-10 is the worst over all cells).
+- So the reference was inaccurate, not the elimination. Pass is therefore stated on the backward error.
+
+**Extra cost per shifted solve, F1(a) vs central F1.**
+- Measured at N = 128, shift r1.
+- 1D numpy walls are overhead-bound and scatter about 30 % on the shared machine.
+
+| state | CFL | w_S (a) | w_S central | R^-1 / f | rhs+back (a) / f | rhs+back central / f | scalar GMRES its to 1e-6, none/FFT, (a) | same, central |
+|---|---|---|---|---|---|---|---|---|
+| wave rest h30 | 1 / 8 / 16 / 32 | 0.33 / 0.30 / 0.45 / 0.56 | 0.21 / 0.20 / 0.36 / 0.39 | 0.01-0.02 | 0.55-1.09 | 0.28-0.54 | 6/2, 25/3, 46/3, 81/3 | 5/2, 27/3, 53/3, 98/3 |
+| spot rest h30 | 1 / 8 / 16 / 32 | 0.73 / 0.74 / 0.69 / 0.76 | 0.50 / 0.51 / 0.54 / 0.53 | 0.02 | 1.3-3.0 | 0.70-0.76 | 6/3, 26/5, 45/5, 80/5 | 5/3, 28/5, 52/5, 101/5 |
+
+Reading:
+- One S matvec of F1(a) costs about 1.4-1.6 x the central S: two extra delta6 and one nested R^-1.
+- rhs + back-substitution cost about 2 x central.
+- With the FFT conditioner at mean coefficients (T4's best), the scalar solve takes the SAME 2-5 iterations per shift
+  as the central one, flat in CFL up to 32.
+- So the acoustic part of M^-1 costs about 1.5-2 x the central one.
+- In 3D the item to cost is the nested R^-1: one extra flat-conditioned scalar inner solve per S matvec.
+- Whole-M^-1 ratios against H: section 4.

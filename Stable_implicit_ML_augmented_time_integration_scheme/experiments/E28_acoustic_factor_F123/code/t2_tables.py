@@ -38,12 +38,15 @@ def fe(x, f="%.2e"):
 
 
 def load_refs(name):
-    fn = os.path.join(TC.REFD, "ref_%s.npz" % name)
-    if not os.path.exists(fn):
-        return None, None
-    d = np.load(fn, allow_pickle=True)
-    meta = d["meta"].item()
-    return {m: d["u_%d" % m] for m in meta["mults"]}, meta
+    """full-ladder reference if present, else a restricted one (ref_<name>_cfl<c>.npz, t2_comp --max-cfl)."""
+    fns = [os.path.join(TC.REFD, "ref_%s.npz" % name)] + sorted(glob.glob(os.path.join(TC.REFD, "ref_%s_cfl*.npz" % name)))
+    for fn in fns:
+        if os.path.exists(fn):
+            d = np.load(fn, allow_pickle=True)
+            meta = d["meta"].item()
+            meta["file"] = os.path.basename(fn)
+            return {m: d["u_%d" % m] for m in meta["mults"]}, meta
+    return None, None
 
 
 def fill_errors(cell, refs, ckdir):
@@ -64,6 +67,8 @@ def submech(s, r):
     if r.get("stop") is None or r["k"] != (s["fail"] or {}).get("step"):
         m = "capped pass(es)" if r.get("capped") else m
         return m + " [earlier step]" if s["fail"] and r["k"] != s["fail"].get("step") else m
+    if r.get("stop") == "nonfinite_before_solve":
+        return "non-finite: predictor (G0 non-finite before any pass)"
     gh = [g for g in (r["Ghist"] or []) if g is not None]
     if m == "floor" and gh:
         if max(gh) > 1.0:
@@ -93,6 +98,9 @@ def main():
     cost_rows = []
     for name in STATE_ORDER:
         compf = os.path.join(TC.COMPD, "%s.json" % name)
+        if not os.path.exists(compf):
+            alt = sorted(glob.glob(os.path.join(TC.COMPD, "%s_cfl*.json" % name)))
+            compf = alt[0] if alt else compf
         comp = json.load(open(compf)) if os.path.exists(compf) else None
         refs, rmeta = load_refs(name)
         arms = {}
@@ -123,9 +131,13 @@ def main():
             st_sum["arms"][arm] = {}
             for key in sorted(res["cells"], key=float):
                 c = res["cells"][key]
-                fill_errors(c, refs, ckdir)
+                fill_errors(c, refs if (refs is None or TC.mult_of(c["cfl"], TC.N_STEPS) in refs) else None, ckdir)
                 e = c.get("err_end")
                 er = rmeta["e_ref"].get(str(TC.mult_of(c["cfl"], TC.N_STEPS))) if rmeta else None
+                if refs is not None and TC.mult_of(c["cfl"], TC.N_STEPS) not in refs:
+                    refs_c = None
+                else:
+                    refs_c = refs
                 reflim = (e is not None and er is not None and er > 0.1 * e)
                 stable = bool(c["completed"] and c["capped_steps"] == 0 and e is not None and e <= 0.1)
                 if c["completed"]:

@@ -76,7 +76,9 @@ def classify_step(info):
     if info["status"] == "ok":
         return None
     st = info["stop"]
-    if info["status"] == "nonfinite" or st in ("nonfinite", "nonfinite_before_solve"):
+    if st == "nonfinite_before_solve":
+        mech = "non-finite: predictor (G0 non-finite before any pass)"
+    elif info["status"] == "nonfinite" or st == "nonfinite":
         mech = "non-finite"
     elif st == "FAIL_floor_gt_1e-3":
         mech = "floor"
@@ -177,6 +179,26 @@ def main():
     if a.smoke:
         TC.N_STEPS = a.smoke
         TC.CHECK_STEPS = (a.smoke,)
+    # workflow control: arms listed in results/T2/logs/defer.txt are postponed (exit 3, not recorded as done);
+    # a lock file prevents two queues running the same (state, arm, slope) at once (exit 4).
+    deff = os.path.join(TC.LOGD, "defer.txt")
+    if not a.smoke and os.path.exists(deff) and a.arm in open(deff).read().split():
+        print("deferred:", a.state, a.arm, flush=True)
+        sys.exit(3)
+    lock = os.path.join(TC.LOGD, "lock_%s__%s__%s.lock" % (a.state, a.arm, a.slope))
+    if not a.smoke:
+        if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < 6 * 3600:
+            print("locked (running elsewhere):", a.state, a.arm, flush=True)
+            sys.exit(4)
+        open(lock, "w").write(str(os.getpid()))
+    try:
+        _main(a)
+    finally:
+        if not a.smoke and os.path.exists(lock):
+            os.remove(lock)
+
+
+def _main(a):
     ws = P.get_ws()
     st = TC.build_state(a.state)
     d = TC.ws_dir(ws.name) if not a.smoke else os.path.join(TC.RES, "smoke_%s" % ws.name)

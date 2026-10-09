@@ -224,3 +224,69 @@
   mid-wavenumber heat-Doppler limit remains (Mach 0.3 F2(a) -0.02..-0.04 beyond CFL 16; Mach 0.7 negative from CFL 6,
   unchanged by (a)). (b) catastrophic with heat (dissipation must match its own central matrix); (c) positive but
   ~0.01 (entropy mode over-damped). Chosen: (a). Next: dense check, elimination, T1-style counts.
+
+- [T4] 2026-10-09 tau_ac ladder grid trimmed for wall budget (about 2.4 rows/min on one core): tau_ac 3e-2 and
+  GMRES+Jacobi dropped (on the first 6 moving cells GMRES+Jacobi = GMRES-unconditioned within 0-3 outer its, and 3e-2
+  sat between 1e-1 and 1e-2). Ladder now tau_ac {1e-1, 1e-2, 1e-3, 1e-6, exact} x {GMRES none / FFT / real-shift
+  Krylov, COCG Jacobi / FFT (F1 only)}. Rows already written are kept; the global "keeps on every cell" table uses only
+  the trimmed set. Heater (task 2/3 only) is slow because u_n needs dt/(h_RK3/2) RK3 substeps (h_RK3 is
+  heat-limited: dt/h_RK3 = 2566 at CFL 0.5); left running.
+
+- [T6] 2026-10-09 17:05 T6 DONE (no runs). report/T6.md, report/T6_cost_128.md, code/t6_checks.py, results/T6/t6_checks.md/.json.
+  Partial fractions: vs a 40-digit (mpmath) inverse of mu(B), dense 3N = 48/96, F1/F2, CFL 0.5-16: worst 2.4e-15
+  (direct float solve of mu(B): 5.0e-15) -> PASS 1e-14. Scalar vs 40-digit reference: 8.2e-15 on the strip holding
+  B's spectrum (|Re z| <= 1, |Im z| <= 60 = CFL <= 16), 3.8e-15 for |z| <= 5; it grows as eps|z|/|r1 - r2| beyond
+  (1.0e-14 at |z| <= 50, 1.4e-13 at |z| <= 1000; irrelevant here) and near the roots no float formula beats eps*kappa.
+  Reconciled apparent CONTRADICTION: at N = 128 PF vs the direct float inverse differed up to 1e-13 (> 1e-14); that is the
+  float reference's own error (fwd <= 5 eps cond(mu B); PF backward error <= 7.9e-16), resolved by the exact reference.
+  nabla_D: D6 symbol = i s6/dx (1.8e-14); L_ac(F2, w = 0) = J's dispersive part (1e-10); J's even part = -(d6/dx)|A|
+  (8e-8): the ONLY L_ac-vs-J mismatch is the upwind dissipation; the scalar mu(b - d6 CFL)/mu(b) reproduces T0's F1 cap
+  (0.92 / 0.55 / 0.00 / -0.73 / -1.63 at CFL 8-16, theta 0.86-0.95 pi). 128^3 cost: F1 1.2-2.3x heat-only per
+  application (w_S 0.04, T4 snapshot counts, E10 6c 1.5-2.2 t_f); F3 costed with the ADIABATIC B as ruled; F2 in 3D
+  NOT derived (placeholder) -> open item. APIs of t6_f2_elim.py and t0_symbols.py kept stable for T7.
+  Note for T4 (observation only): heater-state G0 records at CFL >= 1 show COCG 0 its / GMRES 2000 its, the signature
+  of a non-finite right side (NaN), not of the solver.
+- [T4] 2026-10-09 heater non-finite CONFIRMED by direct check (answering T6/coordinator): T1 predictor state uP at
+  CFL 1: p_min -9.7e-5, T_min -3.4e-2; CFL 2: -4.8e-4, -0.15 (dt/h_RK3 5132, 10264); CFL 0.5 finite (p_min 1.3e-4).
+  No coefficient overflow; the 'G0' heater rows at CFL >= 1 (88) are shown as 'nf' and superseded by 'dtf' rows
+  (96, all finite, converged); random right sides (96) all finite. All T4 GMRES = T6 _gmres (unitary Givens).
+
+- [T2] 2026-10-09 16:55 The full-ladder heat-1000 reference (4.4e6 RK3 base steps) gets about a quarter of a core on
+  the shared machine (17 CPU-min in 75 min): it would need about 12 h. Added a restricted mode (t2_comp.py --max-cfl 4:
+  reference and comparators only to the CFL <= 4 cell end times, 8x cheaper, separate files *_cfl4.*); queued; the full
+  run continues and replaces it when it finishes (tables prefer the full file). I tried to stop the slow full run to free
+  its core; that was refused by the permission system, so it keeps running (no action taken around the refusal).
+
+- [T7] 2026-10-09 17:00 dense + elimination done (report sections 2-3).
+  Dense check (N 64, real J): F3ad/F2 with candidate (a) gives 0.93-1.00, with zero negative eigenvalues, at CFL up
+  to 32, in every class including heat 30. The baseline has 4-16 negative eigenvalues from CFL 16.
+  F1(a) keeps an EXACT elimination to one scalar equation per shift: the trick pi = alpha rho + beta E leaves one
+  nested scalar R^-1 per S. Checked against dense to 5.6e-15 (240 cells). F2(a) is solved by sparse LU here; its
+  variable-u elimination is open. Partial fractions: identity 7.6e-15 on a grid and 5.6e-15 on the spectrum of B;
+  mu^-1 backward error 2.1e-16.
+  CONTRADICTION (reconciled, same session): mu^-1 against a dense solve of mu(B) differed by 3.1e-10 on a cond-6
+  mu(B) (Mach-0.3 wave, CFL 2, N 128), while both shifted solves matched dense to 1.5e-14. Backward errors settle it:
+  the partial-fraction result has 4e-16, the dense LAPACK reference has 4e-10. The reference was inaccurate, not the
+  elimination (code/t7_backerr.py, results/T7/T7_backerr.json). Pass is now stated on the backward error.
+  Also reconciled (it looked like a dense-vs-symbol contradiction): F2, both baseline AND (a), on the HEATED wave at
+  rest falls far below its symbol beyond CFL 16 ((a): -6.97 against -0.85 at CFL 32). Two one-change probes: a wave
+  with u = 0 gives dense = symbol, and a pure 1 % velocity ripple reproduces the defect. Cause: F2's Galilean boost
+  under a sign-changing small velocity, times stiff heat. Not the dissipation, and invisible to a
+  constant-coefficient symbol. F1 matches its symbol there.
+  T7 sweep running: T1 harness, 9 states x CFL 0.5..32, a 'prod' column (right side G0) and a 'rnd' column
+  (white-noise right side). Three processes: PIDs 1360696 / 1360698 / 1360700, runners 1360692 / 1360694 / 1360697.
+  The march queue runner (PID 1363171) waits on runner 1360692.
+  Interim result, unheated wave at rest, white-noise right side:
+    baseline F1 / F2: 50-65 iterations from CFL 8;
+    F1(a): 4-8; F2(a): 2-3, flat to CFL 32;
+    F3ad-k2-F2: 49-54;
+    F3adA-k2-F2 (A_lin with (a), central F2 base): WORSE, 63-67;
+    F3adA-k2-F2(a): 2-3, flat.
+
+- [T2] 2026-10-09 17:20 Throughput on the shared laptop is about 4x below plan (one 30-step cell of a heat-1000 state with
+  H takes up to 25 min; ~13 of 72 first-queue jobs in 1.5 h). Re-prioritised without stopping anything: t2_march.py now
+  reads results/T2/logs/defer.txt (deferred arms exit at once, not marked done) and takes a per-(state, arm) lock so two
+  queues never run the same job. Order now: H and F1 (done/finishing) -> SPEC F3 (adiabatic B, k = 2, F1 and F2 inner)
+  and F2 on all 9 states (queues b and c from opposite ends) -> Sod no-harm -> outer-iteration diagnostic -> controls
+  (w = 0, w = 1, reversed order) -> secondary arms (heat-consistent-B F3, k = 1/3, F2 w = 0/1). Controls and secondary
+  arms are deferred, not dropped.
