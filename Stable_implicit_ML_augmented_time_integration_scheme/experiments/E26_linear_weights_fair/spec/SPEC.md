@@ -60,3 +60,16 @@ the weights re-measured in every job (E17 measured the exact-L weight at 0.063, 
 One fresh process per entry; smoke group first (identity check vs E17 + one step of each case + one RK3 step + one split
 substep), then four detached Slurm chains (T, W, H, B; nice 400, behind E23/E25; afterok on the smoke;
 self-resubmitting, cap 6) and a CPU end job (tables + STATUS.md + FINAL_DONE). Results on /orcd/pool/005/sanaamz/E26.
+
+## Amendment — Sanaa ruling 2026-10-09 (afternoon): order-4 recovery first
+- ALL production cells of OUR scheme (ladder cells and answer checks, every case) are PAUSED: removed from the entry
+  lists (`SCHEME_PAUSED = True` in code/e26_gpu.py). Nothing was written before the pause; anything that ever is gets
+  labelled "paused, pre-order-fix" in the tables. No data deleted.
+- KEPT: RK3 at h_RK3, the corrected split (ladder + own max), the RK3 h/4 references, the hot-bump Δt_cond setup, on all
+  five linear-weight cases — comparator curves for reuse after the order fix.
+- KEPT and moved to the front of group T (right after the reference check): the Taylor–Green 128³ order diagnostic at
+  2/5/10/20 h, now with a 'base' variant (the scheme exactly as frozen, run inside the arm) + tight / eps10 / eps01 /
+  start4, errors at the common end times 100/200/300/400 h. Output for experiments/E27_order4_recovery:
+  results/order_diag/order_diag.md + order_diag.json (+ DONE when all 20 cells are recorded), rebuilt by every group-T job.
+- Smoke: the one scheme step per case is recorded but gates the smoke only on Taylor–Green 128³ (the diagnostic runs the
+  scheme there); the identity check, the RK3 step and the split substep gate every case.

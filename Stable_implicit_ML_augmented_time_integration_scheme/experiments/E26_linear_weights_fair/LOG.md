@@ -25,3 +25,10 @@
 - 14:57 submitted (submit_e26.sh, nice 400): smoke e26_S 25428338; chains e26_T 25428339, e26_W 25428340, e26_H
   25428341, e26_B 25428342 (afterok smoke). Queue at submission: e25_H 25422247 and e25_T 25422249 running (per-user GPU
   limit 2), e25_W 25423274 / e23_gpu 25410129 pending on the quota with higher priority, E26 behind them by design.
+- 15:05 Sanaa ruling relayed by the coordinator: order-4 recovery first. Before any E26 entry ran (smoke 25428338 still
+  pending, results/ held only JOBS): SCHEME_PAUSED = True — every NEW ladder cell and LOCK answer check removed from the
+  entry lists (nothing to label: no scheme cell had been written); comparators (RK3, corrected split ladder + own max,
+  references, hot-bump setup) kept; the Taylor–Green 128³ order diagnostic kept, moved right after the reference check,
+  with a 'base' variant added (the frozen scheme inside the arm, so the arm is self-contained); results/order_diag/
+  (order_diag.md, order_diag.json, DONE) written by e26_tables.py --order-diag at the end of every group-T job and by
+  the end job. Smoke gating relaxed accordingly (scheme step gates only on TGV 128³). Spec amended.

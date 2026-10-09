@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-os.environ.setdefault("E26_RES", sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "results"))
+os.environ.setdefault("E26_RES", sys.argv[-1] if len(sys.argv) == 3 else sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(HERE), "results"))
 import e26_gpu as E  # noqa: E402  (pure python at import)
 
 FLAG = {"class": "UPWIND5", "dr": [0.1, 0.6, 0.3], "limiters": "on"}
@@ -146,6 +146,10 @@ def section_case(R, case, L):
     K = cs.get("K")
     unit = "Δt_cond" if hot else "h_RK3"
     L.append("\n## %s\n" % cs["name"])
+    if E.SCHEME_PAUSED:
+        L.append("- **Our scheme's production cells are PAUSED** (Sanaa ruling 2026-10-09: order-4 recovery first). Any "
+                 "scheme cell shown below was written before the pause and is labelled 'paused, pre-order-fix'. RK3, the "
+                 "corrected split and the reference are complete comparator curves for reuse after the order fix.")
     rk = row(R, "RK3|%s" % case)
     ref = row(R, "REFCHK|%s" % case) or row(R, "REF|%s" % case)
     anyr = next((r for _, _, r in scheme_cells(R, case) if r and r.get("unit")), None) or rk or ref or {}
@@ -242,6 +246,8 @@ def section_case(R, case, L):
             fl.append("< 3 scheme steps")
         if hot is False and K % M:
             fl.append("T_M ≠ K")
+        if E.SCHEME_PAUSED:
+            fl.append("paused, pre-order-fix")
         L.append("| %g | %.4g | %d | %s | %s/%s | %s | %s | %s | %s | %s | %s (+%s) | %s | %s | %s | %s | %s | %s | %s | "
                  "%s |" % (M, M * h, TM, r.get("status"), t.get("steps_done"), t.get("steps_planned"),
                            r.get("failed_at_interval"), t.get("clauses"), g(e.get(TM)), g(e.get(K)) if K else "—",
@@ -473,11 +479,11 @@ def section_diag(R, L):
     L.append("| arm | M | status | steps | clauses | e(100) | e(200) | e(400) | raw f | wall s | passes | inner its | "
              "max ‖G‖/‖G0‖ |")
     L.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
-    arms = [("gt", None)] + [(v, v) for v in dg["variants"]]
+    arms = [(v, v) for v in dg["variants"]]
     table = {}
     for nm, v in arms:
         for M in dg["Ms"]:
-            eid = ("NEW|TGVL_128|x%s|gt" % E.mt(M)) if v is None else ("DIAG|TGVL_128|x%s|%s" % (E.mt(M), v))
+            eid = "DIAG|TGVL_128|x%s|%s" % (E.mt(M), v)
             r = row(R, eid)
             if not r:
                 L.append("| %s | %g | pending |  |  |  |  |  |  |  |  |  |  |" % (nm, M))
@@ -502,6 +508,71 @@ def section_diag(R, L):
             L.append("| %s | %d h | %s |" % (nm, c, ", ".join(s)))
 
 
+def order_diag(res):
+    """results/order_diag/: the Taylor-Green 128^3 order diagnostic arm for experiments/E27_order4_recovery (md + json).
+    Writes DONE when every arm entry is recorded."""
+    R = load(res)
+    dg = E.CASES["TGVL_128"]["diag"]
+    out = {"what": "E26 Taylor-Green 128^3 order diagnostic (coordinator item 2, 2026-10-09); linear-weight f; scheme "
+                   "as frozen ('gt'); ONE change per variant; errors vs E17's certified RK3 h/4 reference (est. 6.5e-14)",
+           "variants": {v: E.ARM_DESC["gt_" + v] for v in dg["variants"]}, "cells": {}, "slopes": {}}
+    L = ["# E26 order diagnostic - Taylor-Green 128^3, linear-weight f (%s)" % datetime.now(timezone.utc).isoformat(
+        timespec="seconds"), "",
+         "Scheme as frozen (E15 arm c config for flow: item 1, tau_in 3e-3, chord at u_n, E1 + guard 1e-3) = 'base'. Each "
+         "other variant changes ONE thing (DIAGNOSTIC, not a scheme change): tight = accept only at |G| <= 1e-10 |G0|, "
+         "tau_in 1e-8, pass cap 30; eps10 / eps01 = every FD epsilon x10 / x0.1; start4 = RK3 start interval at h/4. "
+         "Errors at the common end times 100, 200, 300, 400 h_RK3 (every M divides them) vs E17's linear-weight RK3 h/4 "
+         "reference. h_RK3 = 1.0200e-4, t0 = 1.20002502, dx = 1/128. Raw f = full-f calls (start interval + steps), "
+         "wall = measured s.",
+         "", "| variant | M | status | steps | clauses | e(100) | e(200) | e(300) | e(400) | raw f | wall s | passes | "
+             "inner its | inner-cap hits | max |G|/|G0| accepted | eps_C |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    ndone = 0
+    for v in dg["variants"]:
+        for M in dg["Ms"]:
+            eid = "DIAG|TGVL_128|x%s|%s" % (E.mt(M), v)
+            r = row(R, eid)
+            if r is None:
+                L.append("| %s | %g | pending |" % (v, M) + " |" * 13)
+                continue
+            ndone += 1
+            t = r.get("totals") or {}
+            e = errs_of(r)
+            out["cells"]["%s|%g" % (v, M)] = {"status": r.get("status"), "errs": e, "totals": t, "eps_c": r.get("eps_c"),
+                                             "outer_cap": r.get("outer_cap"), "failed_at": r.get("failed_at_interval")}
+            L.append("| %s | %g | %s | %s/%s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                v, M, r.get("status"), t.get("steps_done"), t.get("steps_planned"), t.get("clauses"), g(e.get(100)),
+                g(e.get(200)), g(e.get(300)), g(e.get(400)), t.get("f_raw_total"), g(t.get("wall_total_s"), "%.1f"),
+                t.get("passes"), t.get("inner_its"), t.get("inner_cap_hits"), g(t.get("max_G_over_G0_accepted")),
+                g(r.get("eps_c"))))
+    L += ["", "Slopes log(e2/e1)/log(M2/M1) at each common time (about 4 expected for a 4th-order scheme):", "",
+          "| variant | t/h_RK3 | 2->5 | 5->10 | 10->20 |", "|---|---|---|---|---|"]
+    for v in dg["variants"]:
+        for c in (100, 200, 300, 400):
+            sl = []
+            for M1, M2 in zip(dg["Ms"], dg["Ms"][1:]):
+                a = (out["cells"].get("%s|%g" % (v, M1)) or {}).get("errs", {}).get(c)
+                b = (out["cells"].get("%s|%g" % (v, M2)) or {}).get("errs", {}).get(c)
+                sl.append(math.log(b / a) / math.log(M2 / M1) if (a and b) else None)
+            out["slopes"]["%s|%d" % (v, c)] = sl
+            L.append("| %s | %d | %s |" % (v, c, " | ".join(g(x, "%.2f") for x in sl)))
+    rk = row(R, "RK3|TGVL_128")
+    if rk:
+        L += ["", "RK3 at h_RK3 on the same f: error at 100/200/300/400 h = %s." % [g(errs_of(rk).get(c)) for c in
+                                                                                    (100, 200, 300, 400)]]
+    L += ["", "Reading guide (not a verdict): if 'tight' restores a slope near 4 the stop/solve tolerance limits the "
+              "order; if eps10/eps01 move the errors the FD slope truncation/rounding does; if start4 moves them the start "
+              "interval does; a slope that changes with the end time points to accumulation rather than a local defect."]
+    d = os.path.join(res, "order_diag")
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "order_diag.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
+    json.dump(out, open(os.path.join(d, "order_diag.json"), "w"), indent=1, default=str)
+    total = len(dg["variants"]) * len(dg["Ms"])
+    if ndone == total:
+        open(os.path.join(d, "DONE"), "w").write("%s %d/%d\n" % (datetime.now(timezone.utc).isoformat(), ndone, total))
+    print("order_diag: %d/%d cells" % (ndone, total))
+
+
 def status(R, out):
     lines = ["# E26 status (%s)" % datetime.now(timezone.utc).isoformat(timespec="seconds"), ""]
     res = os.environ["E26_RES"]
@@ -523,6 +594,9 @@ def status(R, out):
 
 
 def main():
+    if sys.argv[1] == "--order-diag":
+        order_diag(sys.argv[2])
+        return
     res, out_md, out_status = sys.argv[1], sys.argv[2], sys.argv[3]
     R = load(res)
     L = ["# E26 tables — fair comparison on the linear-weight f (generated by code/e26_tables.py, %s)" %
@@ -555,6 +629,10 @@ def main():
     os.makedirs(os.path.dirname(out_md), exist_ok=True)
     open(out_md, "w", encoding="utf-8").write("\n".join(L) + "\n")
     status(R, out_status)
+    try:
+        order_diag(res)
+    except Exception as ex:
+        print("order_diag failed: %s" % ex)
     print("tables written: %s (%d STOP items)" % (out_md, len(STOP)))
 
 

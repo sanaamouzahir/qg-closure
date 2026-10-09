@@ -7,6 +7,7 @@
 #SBATCH --nice=400
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E26_linear_weights_fair/logs/%x.%j.log
 # E26 GPU chain job for ONE group (submit FROM code/: sbatch -J e26_<G> --export=ALL,E26_GRP=<G> e26_job.slurm).
+# Ruling 2026-10-09: our scheme's production cells are PAUSED (order-4 recovery first); comparators + diagnostic kept.
 # Groups: T = Taylor-Green 128^3 + 64^3 (+ the diagnostic arms); W = weak heater; H = strong heater; B = hot bump;
 # S = smoke (same script, no successor; exit 1 without SMOKE_PASS so the afterok chains never start).
 # ONE FRESH PYTHON PROCESS PER ENTRY (binding, 2026-10-09 state-leak incident).  Entries are recorded atomically; a rerun
@@ -51,6 +52,8 @@ while true; do
 done
 [ "$GRP" = "S" ] && { echo "== smoke done: $(ls $E26/results | grep SMOKE_)"; [ -e $E26/results/SMOKE_PASS ] && exit 0 || exit 1; }
 N=$($PY e26_gpu.py --remaining $GRP); echo "== remaining after: $N"
+# order diagnostic for experiments/E27_order4_recovery: results/order_diag/ rebuilt by every T generation (DONE when complete)
+if [ "$GRP" = "T" ] && [ ! -e $E26/results/order_diag/DONE ]; then $PY e26_tables.py --order-diag $E26/results || echo "== order_diag FAILED"; fi
 if [ "${N:-0}" -eq 0 ] || [ "$GEN" -ge 6 ]; then
   echo "$(date) job ${SLURM_JOB_ID} gen $GEN remaining $N" > $E26/results/GROUP_DONE_$GRP
 fi

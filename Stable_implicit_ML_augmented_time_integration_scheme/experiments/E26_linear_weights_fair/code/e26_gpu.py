@@ -61,7 +61,7 @@ CASES = {
     "TGVL_128": {"state": "TGVr", "grid": 128, "kind": "flow", "arm": "gt", "fam": "TGVr", "name": "Taylor-Green 128^3",
                  "K": 400, "ladder": [2, 5, 10, 20, 40, 80, 120, 150], "lock": [10, 40], "cbase": [10],
                  "t0": 1.2000250241207746, "h": 1.019992646953953e-04, "ref": "E17", "group": "T",
-                 "diag": {"Ms": [2, 5, 10, 20], "variants": ["tight", "eps10", "eps01", "start4"]}},
+                 "diag": {"Ms": [2, 5, 10, 20], "variants": ["base", "tight", "eps10", "eps01", "start4"]}},
     "TGVL_64": {"state": "TGVr", "grid": 64, "kind": "flow", "arm": "gt", "fam": "TGVr", "name": "Taylor-Green 64^3",
                 "K": 200, "ladder": [1, 2, 4, 10, 20, 40], "lock": [4, 20], "cbase": [10], "t0": 1.200002502511097,
                 "h": 4.0801502738578e-04, "ref": "own", "group": "T"},
@@ -75,6 +75,12 @@ CASES = {
                "name": "hot conduction bump 64^3", "nsteps": 30, "ladder": [50, 100, 200, 500, 1000, 3000],
                "lock": [50, 200], "t0": 0.0, "h": 3.2304790146553213e-08, "ref": "own", "group": "B", "hot": True},
 }
+# Sanaa ruling 2026-10-09 (afternoon): order-4 recovery of our scheme comes first.  Every PRODUCTION cell of our scheme
+# (NEW ladder cells and the LOCK answer checks, all cases) is PAUSED: not in the entry lists; any entry already written is
+# kept and labelled "paused, pre-order-fix" by the tables.  KEPT: RK3 at h_RK3, the corrected split (ladder + own max),
+# the RK3 h/4 references, the hot-bump dt_cond setup, and the Taylor-Green 128^3 order diagnostic arm (base + 4 variants
+# at 2/5/10/20 h; results/order_diag/ is written as soon as the arm is complete, for experiments/E27_order4_recovery).
+SCHEME_PAUSED = True
 GROUPS = {"T": ["TGVL_128", "TGVL_64"], "W": ["Q1a_128"], "H": ["H1_128"], "B": ["HOT_64"]}
 SMOKE_IDS = ["SMOKE|LINID|TGVL_128", "SMOKE|STEP|TGVL_128|x10", "SMOKE|STEP|TGVL_64|x4", "SMOKE|STEP|Q1a_128|x100",
              "SMOKE|STEP|H1_128|x90", "SMOKE|STEP|HOT_64|x200"]
@@ -85,6 +91,7 @@ ARM_DESC = {
          "(amended, alone) + ruled fail-safe, caps 10 passes / 100 inner; LINEAR reconstruction weights in f",
     "gt": "E26 scheme, Taylor-Green: as 'g' but GCRO(10) item 1 only, tau_in 3e-3; LINEAR reconstruction weights",
     "i5g": "E26 scheme, hot bump: as 'g' (items 1+3+5, tau_in 3e-2), predictor start (E16 arm i); LINEAR weights",
+    "gt_base": "DIAGNOSTIC baseline: exactly 'gt' (the scheme as frozen) at the diagnostic M, run inside the arm",
     "gt_tight": "DIAGNOSTIC (not a scheme change): as 'gt' with accept ONLY at |G| <= 1e-10 |G0| (no E1, no floor "
                 "clause), tau_in 1e-8, pass cap 30",
     "gt_eps10": "DIAGNOSTIC: as 'gt' with every FD epsilon (slope and Krylov products) x10",
@@ -161,14 +168,21 @@ def case_entries(case):
     if cs.get("hot"):
         E.append("SETUP|%s" % case)
     E.append("REFCHK|%s" % case if cs["ref"] == "E17" else "REF|%s" % case)
-    E.append("RK3|%s" % case)
-    E += ["NEW|%s|x%s|%s" % (case, mt(M), cs["arm"]) for M in cs["ladder"]]
-    if cs.get("diag"):
+    if cs.get("diag"):                                       # decision input for E27: first after the reference
         E += ["DIAG|%s|x%s|%s" % (case, mt(M), v) for v in cs["diag"]["variants"] for M in cs["diag"]["Ms"]]
+    E.append("RK3|%s" % case)
+    if not SCHEME_PAUSED:
+        E += ["NEW|%s|x%s|%s" % (case, mt(M), cs["arm"]) for M in cs["ladder"]]
     E += ["SPL|%s|x%s" % (case, mt(M)) for M in cs["ladder"]]
     E.append("SPLF|%s" % case)
-    E += ["LOCK|%s|x%s" % (case, mt(M)) for M in cs["lock"]]
+    if not SCHEME_PAUSED:
+        E += ["LOCK|%s|x%s" % (case, mt(M)) for M in cs["lock"]]
     return E
+
+
+def diag_entries():
+    cs = CASES["TGVL_128"]
+    return ["DIAG|TGVL_128|x%s|%s" % (mt(M), v) for v in cs["diag"]["variants"] for M in cs["diag"]["Ms"]]
 
 
 def group_entries(grp):
@@ -722,7 +736,9 @@ def run_diag(cx, case, M, v):
     """Coordinator item 2 (2026-10-09): ONE change per variant against the 'gt' cell at the same M (labelled diagnostic)."""
     arm = "gt_" + v
     eid = "DIAG|%s|x%s|%s" % (case, mt(M), v)
-    if v == "tight":
+    if v == "base":
+        pass
+    elif v == "tight":
         F.E1Rule = make_tight_rule(ORIG["E1Rule"])
         F.CONVERGED = tuple(F.CONVERGED) + ("S0_rel1e-10_diag",)
         F.P.NEW = dict(F.P.NEW, outer_cap=30)
@@ -966,10 +982,13 @@ def run_smoke_step(cx, case, M, eid):
     u2 = F.split_substep(SP["rk3f"], SP["cond"], u0, sub)
     out["split_one_substep_finite"] = F.finite(u2)
     out["split_substep_over_h"] = sub / h
-    ok = (s.get("finite") is True and s.get("stop_fired") in ("E1", "S0_rel1e-6", "S0_floor_passes") + F.FAIL_KINDS
-          and s.get("e1_guard") is not None and s.get("guard_c") == 1e-3 and out["rk3_one_step_finite"]
-          and out["split_one_substep_finite"]
-          and s.get("items") == ([1, 3, 5] if cs["kind"] == "heater" else [1]))
+    scheme_ok = (s.get("finite") is True and s.get("stop_fired") in ("E1", "S0_rel1e-6", "S0_floor_passes") + F.FAIL_KINDS
+                 and s.get("e1_guard") is not None and s.get("guard_c") == 1e-3
+                 and s.get("items") == ([1, 3, 5] if cs["kind"] == "heater" else [1]))
+    out["scheme_step_wiring_ok"] = bool(scheme_ok)
+    # scheme production cells are paused (ruling 2026-10-09): the scheme step gates the smoke only on Taylor-Green 128^3
+    # (the order diagnostic arm runs the scheme there); elsewhere it is recorded
+    ok = out["rk3_one_step_finite"] and out["split_one_substep_finite"] and (scheme_ok or case != "TGVL_128")
     out["status"] = "ok"
     out["verdict"] = "pass" if ok else "fail"
     return out
