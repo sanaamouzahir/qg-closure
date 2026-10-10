@@ -503,3 +503,19 @@ Append-only. Times EDT, laptop clock.
   GATE_TP; job C1n 25519609) and C1_tgvm_s07 / C1_tgvm_e1f03 (TGV P3 64^3 2 / 5 / 1 / 10x vs E30 OURS; C1m 25519608).
 - 2026-10-10 16:01 EDT pending diagnosis (coordinator): QOS limits are per partition (mit_normal_gpu: 2 GPU / 32 CPU / 515G per user; mit_preemptable: 4 GPU), not cross-partition. O2's 13 normal jobs wait on QOSMaxGRESPerUser because A1 + C1 hold both normal GPUs and C1 always has a pending job at higher priority (257022 vs 256622); preemptable: fair-share priority ~46k vs ~400k for other users. Options (a) one normal slot for O2, (b) nice 100, (c) wait — sent to main for decision.
 - 2026-10-10 16:10 EDT coordinator decision: freeze entries at nice 0 one at a time (25520735 fz20 → 25520736 fz10 → 25520737 blast), later single entries nice 100 (ceilings 25520738-46, TR 25520747, TL 25520748-51 afterok TR); the 17 pending nice-500 jobs cancelled (own, pending).
+- 2026-10-10 16:11 EDT ADOPTED HEATER BASE measured whole (C1_hb = pe_run + ts1 + T form + stall2g + band): bit-identical to C1_ts1
+  where no stall (450 / 1000 / 90 h, wall within 1-4 %); NEW ceilings: strong heater 1500 h completes (6 steps, 136 f /
+  33.9 s, error 2.35e-4), weak heater 540 h completes (5 steps, 182 f / 36.9 s, 6.0e-4). Cost at equal error vs the
+  split (start included, o1_cost_equal): strong heater 2.47x f / 3.29x wall (450 h, best), 2.75x / 3.87x (1000 h),
+  2.96x / 4.48x (1500 h), 3.00x / 4.40x (90 h): larger steps do not help at equal error (the split's error slope 1.7
+  vs our 1.0 at large steps).
+- 2026-10-10 16:11 EDT heat-CG 1e-5 (C1_ts1_cg5): 450 h 201 f / 37.1 s vs 228 / 38.1 (-12 % f, -3 % wall); 90 h +9 % wall; weak 300 h
+  171 f / 33.6 s vs 181 / 30.8 (+9 % wall): no. 1e-3 stays.
+- 2026-10-10 16:11 EDT ramp h_ramp 2 (C1_pf_tsr2): end error +20 / +27 % as with h_ramp 8 (3.58e-5 at 500, 5.75e-5 at 1000), 21 / 20 f
+  more: the start penalty is not the first ramp step; h_ramp 8 stays.
+- 2026-10-10 16:11 EDT FFT preconditioner for the frozen-kappa heat CG built (c1_gate heat_pc "fft": COCG verbatim, M^-1 = Wh^-1 A^-1 Wh^-1,
+  A = constant-coefficient operator at mean face kappa / mean D, its Fourier symbol exact for constant kappa (numpy
+  check 1.5e-15), Wh = sqrt(diag S / diag A)). Numpy model (32^3 / 64^3, kappa = 0.216 T^3 with a hot spot T x3 / x9,
+  real and complex factors, tol 1e-3): Jacobi 14-69 its -> FFT 4-21 its at stiff settings, equal at mild ones. GPU arms:
+  C1_hot_fft (hot bump 500, smoke, C1p 25520711), C1_hb_fft (strong heater 450 / 90 / 1000, weak 300 / 90 vs C1_hb),
+  C1_tgv_fft (TGV 128^3 120 / 40x vs GATE_TP).

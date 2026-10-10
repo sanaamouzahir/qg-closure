@@ -34,6 +34,9 @@ def arms():
             base = "C1_pf_ts1" if c["set"] == "pe_pfloor" else "C1_ts1"
         else:
             base = "GATE_TP" if c["set"] == "pe_pfloor" else "GATE_T"
+        if c.get("baseline"):
+            base = c["baseline"]
+        extra = extra + [k for k in ("heat_pc", "s0_rel", "e1_fac") if c.get(k) is not None and k not in extra]
         desc = "%s + T form, starter %s%s" % (c["set"], c["starter"], "".join("; %s = %s" % (k, c[k]) for k in extra))
         out.append((f, base, desc))
     return out

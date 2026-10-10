@@ -9,6 +9,47 @@ window end, error after the first scheme step (the starter's local error shows h
 
 Raw f calls and wall s measured on the L40S; start = the starter (ts2: incl. the discarded first step) or the RK3 interval (baseline); steps = the kept scheme steps. The arms take ONE more scheme step than the baseline (it replaces the RK3 interval); both end at the same time.
 
+## C1_hb — pe_run + T form, starter ts1; stall2g = True (baseline results/C1_ts1)
+
+| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
+|---|---|---|---|---|---|---|---|---|---|
+| H1_128×1000 | baseline C1_ts1 | ok | 9/9 | 2 + 162 = 164 | 0.2 + 33.6 = 33.8 | 0.000151 | 4.25e-05 (step 1) | 32 | None |
+| H1_128×1000 | arm | ok | 9/9 | 2 + 162 = 164 | 0.3 + 33.9 = 34.2 | 0.000151 | 4.25e-05 (step 1) | 32 | None |
+| | end error arm ÷ baseline = 1.000 (difference 0) | | | f ratio 1.000 | wall ratio 1.009 | | | | |
+| H1_128__x1500__g | baseline C1_ts1 | not run | | | | | | | |
+| H1_128×1500 | arm | ok | 6/6 | 2 + 134 = 136 | 0.3 + 33.6 = 33.9 | 0.000235 | 0.000128 (step 1) | 18 | None |
+| H1_128×450 | baseline C1_ts1 | ok | 20/20 | 2 + 226 = 228 | 0.3 + 37.8 = 38.1 | 7.2e-05 | 1.39e-05 (step 1) | 55 | None |
+| H1_128×450 | arm | ok | 20/20 | 2 + 226 = 228 | 0.3 + 38.3 = 38.5 | 7.2e-05 | 1.39e-05 (step 1) | 55 | None |
+| | end error arm ÷ baseline = 1.000 (difference 0) | | | f ratio 1.000 | wall ratio 1.010 | | | | |
+| H1_128×90 | baseline C1_ts1 | ok | 100/100 | 2 + 716 = 718 | 0.2 + 93.4 = 93.6 | 1.42e-05 | 4.9e-07 (step 1) | 204 | None |
+| H1_128×90 | arm | ok | 100/100 | 2 + 716 = 718 | 0.3 + 95.0 = 95.3 | 1.42e-05 | 4.9e-07 (step 1) | 204 | None |
+| | end error arm ÷ baseline = 1.000 (difference 0) | | | f ratio 1.000 | wall ratio 1.018 | | | | |
+| Q1a_128×300 | baseline C1_ts1 | ok | 9/9 | 2 + 179 = 181 | 0.2 + 30.6 = 30.8 | 0.000345 | 0.000131 (step 1) | 37 | None |
+| Q1a_128×300 | arm | ok | 9/9 | 2 + 182 = 184 | 0.3 + 31.3 = 31.5 | 0.000345 | 0.000131 (step 1) | 38 | None |
+| | end error arm ÷ baseline = 1.001 (difference 3.89e-07) | | | f ratio 1.017 | wall ratio 1.022 | | | | |
+| Q1a_128__x540__g | baseline C1_ts1 | not run | | | | | | | |
+| Q1a_128×540 | arm | ok | 5/5 | 2 + 180 = 182 | 0.3 + 36.7 = 36.9 | 0.0006 | 0.000288 (step 1) | 31 | None |
+| Q1a_128×90 | baseline C1_ts1 | ok | 30/30 | 2 + 267 = 269 | 0.2 + 36.4 = 36.6 | 0.000101 | 1.4e-05 (step 1) | 71 | None |
+| Q1a_128×90 | arm | ok | 30/30 | 2 + 272 = 274 | 0.3 + 37.7 = 38.0 | 0.000101 | 1.4e-05 (step 1) | 72 | None |
+| | end error arm ÷ baseline = 1.000 (difference -2.4e-08) | | | f ratio 1.019 | wall ratio 1.037 | | | | |
+
+Cost at equal error, H1_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 90× | 1.42e-05 | 718 / 95.3 | 239 / 21.7 | 3.00 / 4.40 |
+| 450× | 7.2e-05 | 228 / 38.5 | 92 / 11.7 | 2.47 / 3.29 |
+| 1000× | 0.000151 | 164 / 34.2 | 60 / 8.8 | 2.75 / 3.87 |
+| 1500× | 0.000235 | 136 / 33.9 | 46 / 7.6 | 2.96 / 4.48 |
+
+Cost at equal error, Q1a_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 90× | 0.000101 | 274 / 38.0 | 56 / 6.2 | 4.89 / 6.08 |
+| 300× | 0.000345 | 184 / 31.5 | 23 / 3.5 | 7.92 / 8.99 |
+| 540× | 0.0006 | 182 / 36.9 | — / — | — / — |
+
 ## C1_pf_tgv_ts1 — pe_pfloor + T form, starter ts1 (baseline results/GATE_TP)
 
 | cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
@@ -251,6 +292,24 @@ Hot bump, equal time per cell (end 31 M Δt_cond) vs the split cell of the same 
 | M | our error | our f / wall (a) | split error, f / wall | ours ÷ split f / wall | split error ÷ ours |
 |---|---|---|---|---|---|
 
+## C1_pf_tsr2 — pe_pfloor + T form, starter tsr (baseline results/GATE_TP)
+
+| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
+|---|---|---|---|---|---|---|---|---|---|
+| HOT_64×1000 | baseline GATE_TP | ok | 30/30 | 3003 + 365 = 3368 | 18.9 + 12.4 = 31.2 | 4.53e-05 | 9.94e-10 (start state) | 92 | None |
+| HOT_64×1000 | arm | ok | 30/30 | 174 + 364 = 538 | 5.4 + 11.4 = 16.7 | 5.75e-05 | 0.00048 (start state) | 91 | None |
+| | end error arm ÷ baseline = 1.271 (difference 1.22e-05) | | | f ratio 0.160 | wall ratio 0.535 | | | | |
+| HOT_64×500 | baseline GATE_TP | ok | 30/30 | 1503 + 330 = 1833 | 9.4 + 9.2 = 18.7 | 2.98e-05 | 2.25e-09 (start state) | 87 | None |
+| HOT_64×500 | arm | ok | 30/30 | 141 + 335 = 476 | 3.9 + 9.3 = 13.2 | 3.58e-05 | 0.000329 (start state) | 88 | None |
+| | end error arm ÷ baseline = 1.202 (difference 6.03e-06) | | | f ratio 0.260 | wall ratio 0.705 | | | | |
+
+Hot bump, equal time per cell (end 31 M Δt_cond) vs the split cell of the same M:
+
+| M | our error | our f / wall (a) | split error, f / wall | ours ÷ split f / wall | split error ÷ ours |
+|---|---|---|---|---|---|
+| 1000 | 5.75e-05 | 538 / 16.7 | 0.000424, 93 / 1.7 | 5.78 / 10.06 | 7.4 |
+| 500 | 3.58e-05 | 476 / 13.2 | 0.000294, 93 / 1.6 | 5.12 / 8.32 | 8.2 |
+
 ## C1_pf_tsr — pe_pfloor + T form, starter tsr (baseline results/GATE_TP)
 
 | cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
@@ -279,6 +338,19 @@ Hot bump, equal time per cell (end 31 M Δt_cond) vs the split cell of the same 
 |---|---|---|---|---|---|---|---|---|---|
 | H1_128×90 | baseline C1_pf_ts1 | ok | 100/100 | 2 + 711 = 713 | 0.1 + 110.6 = 110.7 | 1.42e-05 | 4.9e-07 (step 1) | 203 | None |
 | H1_128×90 | arm | ok | 6/6 | 2 + 43 = 45 | 0.1 + 6.6 = 6.7 | — | 4.9e-07 (step 1) | 12 | None |
+
+## C1_tgvm_s07 — pe_pfloor + T form, starter rk3; s0_rel = 1e-07 (baseline results/GATE_TP)
+
+| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
+|---|---|---|---|---|---|---|---|---|---|
+| TGVm_64__x10__gt | baseline GATE_TP | not run | | | | | | | |
+| TGVm_64×10 | arm | ok | 39/39 | 33 + 1080 = 1113 | 0.2 + 24.0 = 24.2 | 3.05e-09 | 1.65e-11 (start state) | 115 | None |
+| TGVm_64__x1__gt | baseline GATE_TP | not run | | | | | | | |
+| TGVm_64×1 | arm | ok | 399/399 | 6 + 5586 = 5592 | 0.1 + 103.4 = 103.5 | — | 3.96e-11 (start state) | 798 | None |
+| TGVm_64__x2__gt | baseline GATE_TP | not run | | | | | | | |
+| TGVm_64×2 | arm | ok | 199/199 | 9 + 2786 = 2795 | 0.1 + 51.6 = 51.7 | — | 3.95e-11 (start state) | 398 | None |
+| TGVm_64__x5__gt | baseline GATE_TP | not run | | | | | | | |
+| TGVm_64×5 | arm | ok | 79/79 | 18 + 1816 = 1834 | 0.1 + 36.2 = 36.4 | — | 2.16e-11 (start state) | 229 | None |
 
 ## C1_ts1 — pe_run + T form, starter ts1 (baseline results/GATE_T)
 
@@ -323,26 +395,34 @@ Hot bump, equal time per cell (end 31 M Δt_cond) vs the split cell of the same 
 | M | our error | our f / wall (a) | split error, f / wall | ours ÷ split f / wall | split error ÷ ours |
 |---|---|---|---|---|---|
 
+## C1_ts1_cg5 — pe_run + T form, starter ts1; cfg = {'tau_cg': 1e-05} (baseline results/C1_ts1)
 
-## Note from lane R1 (E30 case breadth), 2026-10-10 ~15:55 EDT: is the start interval's error what limits our low-M error on smooth cases?
-Test: one change per arm. The start interval is computed by RK3 at h_RK3/4 instead of RK3 at h_RK3; this reproduces E30's
-reference bit for bit over the start interval (start error 0). Everything else is the provisional base. The cells are 64³,
-the window is 400 h_RK3, and the error is taken at its end (scheme norm).
-| case, M | production start (RK3 at h): start error → end error | start at h/4: start error → end error | floor-free (tight solve every step): end error |
-|---|---|---|---|
-| shocked cloud 2× | 3.35e-9 → 4.686e-9 | 0 → 4.687e-9 | 4.686e-9 |
-| shocked cloud 5× | 4.41e-9 → 5.011e-8 | 0 → 5.010e-8 | 5.013e-8 |
-| Taylor–Green P3 2× | 3.95e-11 → 1.98e-10 | 0 → 1.98e-10 | **6.6e-12** |
-| Kelvin–Helmholtz 2× / 5× | 1.0e-8 / 6.4e-9 → 6.91e-9 / 3.56e-8 | queued (normal-GPU queue) | 5.13e-9 / 3.56e-8 |
-**Reading: the start error is NOT the floor.**
-- A start that is exact over the start interval leaves the end error unchanged to 3–4 digits. The start's error lives in
-  stiff heat modes, which the scheme damps.
-- So, on these smooth cases, a cheaper starter only needs a start error at the level of RK3 at h_RK3. Its accuracy
-  beyond that buys nothing at the window end, and starters can be judged on cost alone as long as they are no less
-  accurate than RK3 at h_RK3.
-The low-M pairs have other causes:
-- Taylor–Green P3: the solve floor of the S0 1e-6‖G0‖ acceptances (tight 6.6e-12 vs production 1.98e-10). With the
-  solve removed, the 2→5 order is 3.79 instead of 0.08.
-- Shocked cloud and Kelvin–Helmholtz: the scheme's stiff-range order (≈ 2–2.6 for Δt·λ_heat ≈ 2.5–12, as in the gate),
-  not the start, the solve, the FD epsilon (×10 / ×0.1 changes the error by < 0.3 %) or the reference.
-Entries: experiments/E30_case_breadth/results/VAR/entries (start4, tight, eps01/eps10).
+| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
+|---|---|---|---|---|---|---|---|---|---|
+| H1_128×450 | baseline C1_ts1 | ok | 20/20 | 2 + 226 = 228 | 0.3 + 37.8 = 38.1 | 7.2e-05 | 1.39e-05 (step 1) | 55 | None |
+| H1_128×450 | arm | ok | 20/20 | 2 + 199 = 201 | 0.3 + 36.8 = 37.1 | 7.2e-05 | 1.4e-05 (step 1) | 53 | None |
+| | end error arm ÷ baseline = 1.000 (difference 1.53e-08) | | | f ratio 0.882 | wall ratio 0.972 | | | | |
+| H1_128×90 | baseline C1_ts1 | ok | 100/100 | 2 + 716 = 718 | 0.2 + 93.4 = 93.6 | 1.42e-05 | 4.9e-07 (step 1) | 204 | None |
+| H1_128×90 | arm | ok | 100/100 | 2 + 713 = 715 | 0.3 + 101.9 = 102.2 | 1.42e-05 | 4.9e-07 (step 1) | 203 | None |
+| | end error arm ÷ baseline = 1.000 (difference -2.12e-11) | | | f ratio 0.996 | wall ratio 1.092 | | | | |
+| Q1a_128×300 | baseline C1_ts1 | ok | 9/9 | 2 + 179 = 181 | 0.2 + 30.6 = 30.8 | 0.000345 | 0.000131 (step 1) | 37 | None |
+| Q1a_128×300 | arm | ok | 9/9 | 2 + 169 = 171 | 0.3 + 33.4 = 33.6 | 0.000345 | 0.000131 (step 1) | 37 | None |
+| | end error arm ÷ baseline = 1.001 (difference 2.76e-07) | | | f ratio 0.945 | wall ratio 1.090 | | | | |
+| Q1a_128×90 | baseline C1_ts1 | ok | 30/30 | 2 + 267 = 269 | 0.2 + 36.4 = 36.6 | 0.000101 | 1.4e-05 (step 1) | 71 | None |
+| Q1a_128×90 | arm | ok | 30/30 | 2 + 266 = 268 | 0.3 + 40.6 = 40.9 | 0.000101 | 1.4e-05 (step 1) | 71 | None |
+| | end error arm ÷ baseline = 1.000 (difference -1.64e-08) | | | f ratio 0.996 | wall ratio 1.116 | | | | |
+
+Cost at equal error, H1_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 90× | 1.42e-05 | 715 / 102.2 | 239 / 21.7 | 2.99 / 4.72 |
+| 450× | 7.2e-05 | 201 / 37.1 | 92 / 11.7 | 2.18 / 3.17 |
+
+Cost at equal error, Q1a_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 90× | 0.000101 | 268 / 40.9 | 56 / 6.2 | 4.78 / 6.54 |
+| 300× | 0.000345 | 171 / 33.6 | 23 / 3.5 | 7.36 / 9.59 |
+

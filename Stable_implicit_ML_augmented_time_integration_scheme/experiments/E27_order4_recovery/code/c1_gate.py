@@ -22,6 +22,7 @@ N = f - L u, Ndot = J f - L f (L = exact heat Jacobian at u_n).  The step reads 
        t0 + dt with history (u0, f0) (the RK3-start structure).  For start layers (hot bump at t0 = 0), where every
        history at full dt fails because the first Newton solve from u0 across the layer floors (G0 2090 vs 0.069).
   rk3  the gate's own start (RK3 at h_RK3 over the first interval), for arms that change something else.
+Folder config "heat_pc": "fft" = heat-block factor CG with a diagonally scaled FFT preconditioner instead of Jacobi.
 Folder config "s0_rel" / "e1_fac": ONE change of the S0 relative clause (1e-6) / the E1 test factor (0.1) (accept_install).
 Folder config "extra_case" cases (EXTRA_CASES, from E30) + "refdir" (their reference folder).
 Folder config "stall2g": true = the provisional-base stop rule stall2g (O2, adopted 2026-10-10 13:43).
@@ -534,8 +535,146 @@ def onepass_install():
     return c1
 
 
+FFTPC = {"kern": None, "lam": {}}
+
+
+def _lam_grid(shape, dx):
+    """Fourier symbol of the frozen-kappa operator's stencil at unit kappa (e6_core ScalarAny.Lk: 4th-order face gradient
+    (T_{i-1} - 27 T_i + 27 T_{i+1} - T_{i+2}) / (24 dx), then the face difference / dx), summed over the 3 axes; real,
+    <= 0, exact for constant kappa (checked in numpy to 1.5e-15)."""
+    import numpy as np
+    key = (tuple(shape), tuple(float(d) for d in dx))
+    if key not in FFTPC["lam"]:
+        out = 0.0
+        for a, (n, d) in enumerate(zip(shape, dx)):
+            th = 2.0 * np.pi * np.fft.fftfreq(n)
+            g = (np.exp(-1j * th) - 27.0 + 27.0 * np.exp(1j * th) - np.exp(2j * th)) / 24.0
+            la = (g * (1.0 - np.exp(-1j * th))).real / d ** 2
+            sh = [1, 1, 1]
+            sh[a] = n
+            out = out + la.reshape(sh)
+        FFTPC["lam"][key] = Z.jnp.asarray(out)
+    return FFTPC["lam"][key]
+
+
+def _fft_kernel(K):
+    """COCG of e6_core.Kernels.cg VERBATIM except the preconditioner: M^-1 r = Wh^-1 A^-1 Wh^-1 r, A = the constant-
+    coefficient operator c0 Dbar + c1 dt kbar L_unit (diagonal in Fourier space, symbol sig), Wh = sqrt(diag(S) / diag(A))
+    (diagonally scaled FFT preconditioner: exact inverse for constant coefficients; Jacobi-like local scaling otherwise).
+    Real right sides use rfftn (real symbol), complex ones fftn."""
+    jax, jnp, lax = Z.jax, Z.jnp, Z.jax.lax
+    import e6_core as C
+
+    def cg(Pm, c, dt, b, y0, tol, maxit, wh, sig):
+        D = Pm[1]
+        cplx = jnp.iscomplexobj(b)
+        n = b.shape[-1]
+
+        def S(y):
+            return C._poly_B(K, Pm, c, dt, D * y)
+
+        def M(r):
+            if cplx:
+                return jnp.fft.ifftn(jnp.fft.fftn(r / wh) / sig) / wh
+            sr = sig[..., : n // 2 + 1]
+            return jnp.fft.irfftn(jnp.fft.rfftn(r / wh) / sr, s=r.shape) / wh
+
+        def dot(a, bb):
+            return jnp.sum(a * bb)
+        bn = jnp.sqrt(jnp.real(jnp.vdot(b, b)))
+        r = b - S(y0)
+        z = M(r)
+        p = z
+        rz = dot(r, z)
+        rn = jnp.sqrt(jnp.real(jnp.vdot(r, r)))
+
+        def cond(st):
+            y, r, z, p, rz, rn, k = st
+            return (k < maxit) & (rn > tol * bn) & jnp.isfinite(rn)
+
+        def body(st):
+            y, r, z, p, rz, rn, k = st
+            q = S(p)
+            alpha = rz / dot(p, q)
+            y = y + alpha * p
+            r = r - alpha * q
+            z = M(r)
+            rz2 = dot(r, z)
+            p = z + (rz2 / rz) * p
+            rn = jnp.sqrt(jnp.real(jnp.vdot(r, r)))
+            return (y, r, z, p, rz2, rn, k + 1)
+        y, r, z, p, rz, rn, k = lax.while_loop(cond, body, (y0, r, z, p, rz, rn, jnp.asarray(0)))
+        return y, k, rn / bn
+    return jax.jit(cg)
+
+
+def heat_pc_install():
+    """Folder config "heat_pc": "fft" = ONE change: the heat block's frozen-kappa factor CG uses the diagonally scaled
+    FFT preconditioner (constant-coefficient inverse at the mean face kappa and mean D, scaled by sqrt(diag ratio))
+    instead of Jacobi; same tolerance, same COCG, same factors, same 6c Richardson."""
+    pc = G1.config().get("heat_pc")
+    if pc is None:
+        return None
+    assert pc == "fft", pc
+    orig = O.make_mheat_r2
+    jnp = Z.jnp
+    import e6_core as C
+
+    def mk(Base, poles):
+        cls = orig(Base, poles)
+
+        class MHeatFFT(cls):
+            def __init__(self, *a, **k):
+                cls.__init__(self, *a, **k)
+                er = self.er
+                assert er.mode == "picard" and er.kf is not None, er.mode
+                if FFTPC["kern"] is None:
+                    FFTPC["kern"] = _fft_kernel(er._K)
+                self._lam = _lam_grid(er.D.shape, er.ops.sc.dx)
+                self._kb = float(sum(jnp.mean(k_) for k_ in er.kf) / 3.0)
+                self._Db = float(jnp.mean(er.D))
+                self._dx2 = float(sum(1.0 / d ** 2 for d in er.ops.sc.dx))
+                self._pcs = {}
+                self.fft_its = 0
+
+            def _pc(self, c, dS):
+                key = id(dS)
+                if key not in self._pcs:
+                    c0, c1 = c[0], c[1]
+                    assert len(c) == 2, c
+                    a0 = c0 * self._Db + c1 * self.dt * (-(27.0 / 12.0) * self._kb * self._dx2)
+                    sig = c0 * self._Db + c1 * self.dt * self._kb * self._lam
+                    wh = jnp.sqrt(dS / a0)
+                    self._pcs[key] = (wh, sig)
+                return self._pcs[key]
+
+            def _solve(self, z, c, dS, rec):
+                cplx = jnp.iscomplexobj(c)
+                rhs = z[4].astype(jnp.complex128) if cplx else z[4]
+                wh, sig = self._pc(c, dS)
+                y, its, rel = FFTPC["kern"](self.er.params, c, self.dt, rhs, jnp.zeros_like(rhs), jnp.asarray(self.tau),
+                                            jnp.asarray(C.INNER_MAXIT), wh, sig)
+                its = int(its)
+                rec.append([its, Z.S6.f_(rel)])
+                self.fft_its += its + 1
+                if cplx:
+                    self.n_cplx += 1
+                    self.cplx_its += its
+                    z = z.astype(jnp.complex128)
+                else:
+                    self.n_real += 1
+                    self.real_its += its
+                return z.at[4].set(self.er.D * y)
+        MHeatFFT.arm = getattr(cls, "arm", None)
+        MHeatFFT.rich = getattr(cls, "rich", None)
+        return MHeatFFT
+    O.make_mheat_r2 = mk
+    return pc
+
+
 def c1_run_new_gate(cx, case, M, arm):
     s = G1.config()["set"]
+    heat_pc = heat_pc_install()
     if G1.config().get("refdir"):
         Z.REFDIR = G1.config()["refdir"]
     accept = accept_install()
@@ -557,7 +696,7 @@ def c1_run_new_gate(cx, case, M, arm):
         row["mheat_counts"] = O.mh_counts()
         row["dt"] = M * cx.S.h_rk3
         row["M"] = M
-        row["c1"] = {"starter": "rk3", "accept": accept, "stall2g": stall2g, "onepass_c": onepass,
+        row["c1"] = {"starter": "rk3", "heat_pc": heat_pc, "accept": accept, "stall2g": stall2g, "onepass_c": onepass,
                      "heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"),
                      "c1_gate_sha256": _sha(os.path.abspath(__file__))}
         return row
@@ -603,7 +742,7 @@ def c1_run_new_gate(cx, case, M, arm):
     row["mheat_counts"] = O.mh_counts()
     row["dt"] = M * cx.S.h_rk3
     row["M"] = M
-    row["c1"] = {"accept": accept, "stall2g": stall2g, "stall_counts": dict(STALL), "onepass_c": onepass, "heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"), "starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
+    row["c1"] = {"heat_pc": heat_pc, "accept": accept, "stall2g": stall2g, "stall_counts": dict(STALL), "onepass_c": onepass, "heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"), "starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
                  "one_change": "starter (history at t0 from u0) vs the GATE_T cell of the same M"}
     return row
 

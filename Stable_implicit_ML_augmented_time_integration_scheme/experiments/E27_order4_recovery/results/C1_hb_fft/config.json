@@ -1,0 +1,27 @@
+{
+ "set": "pe_run",
+ "heat_form": "T",
+ "starter": "ts1",
+ "stall2g": true,
+ "heat_pc": "fft",
+ "baseline": "C1_hb",
+ "kinds": [
+  "NEW"
+ ],
+ "order": [
+  "H1_128",
+  "Q1a_128"
+ ],
+ "ladder_override": {
+  "H1_128": [
+   450,
+   90,
+   1000
+  ],
+  "Q1a_128": [
+   300,
+   90
+  ]
+ },
+ "why": "lane C1 wall lever (coordinator priority): heat-block factor CG with a diagonally scaled FFT preconditioner (constant-coefficient inverse at mean face kappa / mean D, scaled by sqrt(diag S / diag A)) instead of Jacobi, same tolerance 1e-3, same COCG / factors / Richardson; ONE change vs results/C1_hb (adopted heater base)"
+}
