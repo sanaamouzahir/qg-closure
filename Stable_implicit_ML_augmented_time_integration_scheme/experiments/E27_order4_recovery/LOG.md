@@ -436,3 +436,19 @@ Append-only. Times EDT, laptop clock.
   pending (own job; resubmitted with the pe_pfloor folders after the PHASE-2 base change) -> job 25508503.
 - 2026-10-10 13:44 EDT PHASE 2: stall2g guarded steps done (19 pe_run: guard fails cleanly at pass 1; 122 / 198: fail with one extra pass); guard never fires in the stall2 cells (max |G_k|/|G0| 0.92) ⇒ stall2g = stall2 bitwise there ⇒ ADOPTED into the provisional base (WEEKEND_ORDERS line 13:43). Cost split + equal error recorded (findings item 12). Chains moved to mit_preemptable (o2_job.slurm: -p mit_preemptable --requeue; attempts ≤ 3 in o2_cg / o2_stall; partition and node in every record): A 25508752 (STALL rest: s2gfz → S64 → S2 → S7 θ=0.7 3D), B 25508753 (P2 stall2g on pe_pfloor + T-form base + PC τ_cg 1e-5). Normal-GPU STALL 25508149 yielded after its entry; its duplicate successor 25508754 cancelled (pending, own).
 - 2026-10-10 13:45 EDT provisional base (GATE_TP) as recorded by O1: TG 150× ok (8.77e-7), 200× ok (1.48e-6, 1 step each), strong heater 1000 h FAIL, weak heater 400 h FAIL, hot bump 1000 ok, 3000 FAIL step 2. Long Taylor–Green window added for TG > 200×: case TGVL_128L (1600 h_RK3 from t0, own RK3 h/4 reference in /orcd/pool/005/sanaamz/E27/O2/ref, self-check vs E17's 400 h state), stall2g cells 300/400/600/800× on the base; queued via results/O2/CHAIN_APPEND (o2_cg.py:CG:TR+TL).
+- 2026-10-10 14:06 EDT STARTER RESULTS (pe_pfloor + T form vs GATE_TP; report/C1_starter_tables.md, code/c1_tables.py):
+  ts1 on the heaters: strong heater 450 h 216 f / 51.1 s (RK3 start 1562 f / 122.1 s), error 7.20e-5 vs 7.05e-5 (+2.1 %);
+  90 h 713 f / 110.7 s (977 / 124.6), error unchanged (1.42e-5); weak heater 300 h 172 f / 40.8 s (1049 / 82.0), error
+  +2.4 %; 90 h 267 / 45.0 (524 / 57.0), +0.7 %. Ceiling unchanged: strong heater 1000 h fails (step 1 with ts1, step 2
+  with the RK3 start). ts2 (redo of the first step) gives the same end error as ts1 (7.20e-5 at 450 h) for 20 more f:
+  no gain, ts1 preferred. Cost at equal error (o1_cost_equal, start included): strong heater 2.34x f / 4.37x wall (450 h),
+  2.98x / 5.11x (90 h); weak heater 4.76x / 7.20x (90 h), 7.40x / 11.6x (300 h) the split.
+  Hot bump (t0 = 0, start layer): ts1, ts0, tsl all FAIL step 1 by the floor rule; G0 = 2090 (500) / 65044 (1000)
+  IDENTICAL for the three histories, vs 0.069 for the gate's step from the RK3 state: the failure is the first Newton
+  solve from u0 across the start layer, not the history. ||dt Jf0|| / ||f0|| = 33 (500) / 66 (1000) on the hot bump vs
+  0.05 on the strong heater (so tsl kept th = 1 there: identical to ts1). New arm tsr (geometric ramp with the scheme's
+  own step: hr, hr, 2hr, ..., dt/2, hr <= 8 dt_cond, N_{n-1} = N(t0) exactly in every ramp step) submitted (C1d
+  25511095, preemptable). Wall lever (1) heat-CG tolerance 1e-2 (folder C1_pf_ts1_cg2): first job preempted after 3
+  steps (incident logged), rerun 25511110 on mit_normal after the main chain. Profile (C1_prof, cProfile, strong heater
+  90 h): 84 heat-preconditioner factor solves in 7 steps (12 per step, 3 per application with pe_pfloor) carry ~3 s of
+  host-blocking time, the largest non-compile item; compile time (18 s) only in the warm-up.

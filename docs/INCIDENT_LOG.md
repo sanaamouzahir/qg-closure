@@ -1710,3 +1710,13 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   jax.devices() before any entry and, without a GPU, runs nothing and resubmits the same chain link (gen-capped).
   Cells requeued (chain head o2_STALL 25508149).
 - Rule: every GPU chain job asserts GPU visibility before its first entry and never records entries without it.
+
+## 2026-10-10 14:05 EDT [E27, lane C1] preemptable job killed mid-entry and requeued alongside a rerun
+- Symptom: C1 job 25510330 (mit_preemptable, folder C1_pf_ts1_cg2) was cancelled by preemption at 14:04 after 3 of 20
+  steps of its first entry; Slurm requeued it (BeginTime), while a rerun of the same folder had been queued on
+  mit_normal (25511110) -> two jobs would have run the same entries concurrently and both written them.
+- Cause: mit_preemptable requeues preempted jobs automatically; the C1 chain has no per-folder lock.
+- Action: own requeued job 25510330 cancelled (scancel, own job); the folder runs only in 25511110. No entry was
+  written (the attempt counter of the interrupted entry stands at 1 of 3).
+- Rule: one folder is served by ONE job at a time; a preempted preemptable job is either left to requeue or cancelled
+  before the same folder is queued elsewhere. Long or ceiling cells go to mit_normal; preemptable only for short cells.
