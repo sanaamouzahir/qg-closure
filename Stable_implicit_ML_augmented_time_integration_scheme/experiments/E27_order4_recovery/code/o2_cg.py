@@ -33,12 +33,57 @@ TOLS = ("1e-05", "1e-07")
 # at tau_in 3e-2 converged to round-off with tau_in 1e-8 (O2 SD tight+reset); ONE change tau_in, production stop + band
 TI_CELLS = [("H1_128", "g", 1000), ("H1_128", "g", 450)]
 TI_TOLS = ("3e-03", "3e-04")
-ARM = {c: a for c, a, _ in CELLS + TI_CELLS}
+ARM = {c: a for c, a, _ in CELLS + TI_CELLS + [("TGVL_128", "gt", 0), ("H1_128", "g", 0)]}
+
+
+# stop-rule family (added 2026-10-10 02:05 EDT): on the strong heater the true residual is non-monotone for ONE pass
+# (1 -> 3.8e-3 -> 5.1e-3 -> 9e-5 -> ... in the tight run) and the floor rule (first pass without a 10 % decrease =
+# floor; floor > 1e-3 |G0| -> FAIL) kills a converging step.  ONE change 'stall2': the floor is registered only after
+# TWO consecutive passes without a 10 % decrease; everything else = the gate configuration (band included).
+ST_CELLS = [("H1_128", "g", 1000), ("H1_128", "g", 450), ("TGVL_128", "gt", 150), ("TGVL_128", "gt", 120),
+            ("TGVL_128", "gt", 20), ("Q1a_128", "g", 400)]
 
 
 def entries():
     return (["TI|%s|x%d|%s" % (c, M, t) for t in TI_TOLS for c, _, M in TI_CELLS]
+            + ["ST|%s|x%d|stall2" % (c, M) for c, _, M in ST_CELLS]
             + ["CG|%s|x%d|%s" % (c, M, t) for t in TOLS for c, _, M in CELLS])
+
+
+def make_stall2(base):
+    import math as _m
+
+    class Stall2Rule(base):
+        def __init__(self, g0, st):
+            super().__init__(g0, st)
+            self._o2_run = 0
+            self._o2_deferred = 0
+
+        def update(self, g):
+            prev = self.hist[-1]
+            defer = False
+            if (self.floor is None and _m.isfinite(g) and _m.isfinite(prev) and g >= 0.9 * prev):
+                self._o2_run += 1
+                defer = self._o2_run < 2
+            else:
+                self._o2_run = 0
+            if not defer:
+                return super().update(g)
+            self.hist.append(float("inf"))                  # the base rule sees no stall on this pass
+            try:
+                out = super().update(g)
+            finally:
+                del self.hist[-2]
+            self._o2_deferred += 1
+            STALL["deferred"] = STALL.get("deferred", 0) + 1
+            if self.log:
+                self.log[-1]["o2_stall_deferred"] = True
+            return out
+    Stall2Rule.__name__ = "Stall2Rule"
+    return Stall2Rule
+
+
+STALL = {}
 
 
 def epath(eid):
@@ -105,6 +150,8 @@ def run_entry(eid):
         Z.X.CONF["heater"] = dict(Z.X.CONF["heater"], items=GD.e1_items("heater"), e10_variant="V135")
     if kind == "CG":
         F.P.NEW = dict(F.P.NEW, tau_cg=float(tol))       # THE one change (heat-CG tolerance)
+    elif kind == "ST":
+        F.E1Rule = make_stall2(F.E1Rule)                 # THE one change (floor registration after 2 stalls)
     else:
         oc = F.arm_conf                                  # THE one change (GCRO inner tolerance tau_in)
         F.arm_conf = lambda c_, a_: dict(oc(c_, a_), tau_in=float(tol))
@@ -118,7 +165,8 @@ def run_entry(eid):
         return
     row["tau_cg"] = float(tol) if kind == "CG" else F.P.NEW.get("tau_cg")
     row["tau_in"] = float(tol) if kind == "TI" else None
-    row["one_change"] = "tau_cg" if kind == "CG" else "tau_in"
+    row["one_change"] = {"CG": "tau_cg", "TI": "tau_in", "ST": "stall2 (floor after two consecutive no-progress passes)"}[kind]
+    row["stall2_deferred"] = STALL.get("deferred", 0)
     row["tau_cg_pred"] = F.P.NEW.get("tau_cg_pred")
     row["o2_sums"] = sums(row)
     row["entry_wall_s"] = time.perf_counter() - t0

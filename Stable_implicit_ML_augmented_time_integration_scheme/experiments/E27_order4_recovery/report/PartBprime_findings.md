@@ -113,3 +113,18 @@ Content unchanged. Times from here on are `date` output (EDT).
    ρ − 1 = 6e-6 (|z_N| = 0.5), 3.7e-4 (1), 1.7e-2 (2); with any heat damping (z_L = −10: ρ = 0.042 at |z_N| = 1) it is
    stable. ⇒ the quartic gives up the cubic's slight acoustic dissipation on undamped modes; fine at acoustic numbers ≲ 0.5,
    marginal near 1 in long runs. For O1 to weigh (accuracy 26–56× vs this).
+
+8. (2026-10-10 02:02 EDT) FOR O1 — strong-heater 1000 h failure = premature floor detection (stop rule), candidate fix being tested.
+   Strong heater 128³, 1000 h_RK3 (Δt = 2.802e-3), step 2, true |G|/|G0| per pass:
+   | run | pass 1 | pass 2 | pass 3 | pass 4 | pass 5 | pass 6 | outcome |
+   |---|---|---|---|---|---|---|---|
+   | gate config (pe_run, τ_in 3e-2) | 2.16e-2 | 2.03e-2 | — | | | | FAIL_floor_gt_1e-3 (floor 2.0e-2) |
+   | τ_in 3e-3 (one change) | — | floor 6.1e-3 | — | | | | FAIL (2 passes, 24 f, 6 s) |
+   | τ_in 3e-4 (one change) | 3.84e-3 | 5.06e-3 | — | | | | FAIL (floor 3.84e-3; 26 f, 7 s) |
+   | tight (τ_in 1e-8, reset, accept only 1e-10; running weights) | 3.54e-3 | 4.69e-3 | 9.37e-5 | 2.07e-5 | 1.02e-6 | 3.1e-7 | converged to update round-off; "fails" only at the 1e-10 cap |
+   One non-monotone pass (G up ~30 % at pass 2) makes the floor rule (first pass without a 10 % decrease = floor;
+   floor > 1e-3 |G0| → FAIL; the band rescues only floors ≤ 2e-3) end a step that converges two passes later.
+   τ_in alone does not fix it and costs more at 450 h (227 → 271 → 348 f; 40 → 51 → 73 s; error unchanged 7.05e-5).
+   Testing now (gate configuration, ONE change): register the floor only after TWO consecutive no-progress passes
+   ('stall2', code/o2_cg.py entries ST|…) on strong heater 1000 / 450 h, Taylor–Green 20 / 120 / 150 × (150× failed in
+   the gate), weak heater 400 h.
