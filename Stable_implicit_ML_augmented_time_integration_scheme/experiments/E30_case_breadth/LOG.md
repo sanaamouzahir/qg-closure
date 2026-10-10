@@ -8,3 +8,18 @@
   - chain A (blast, then KH): job 25509942;
   - chain B (shocked cloud, Taylor–Green P3, slab): job 25509943.
   Both were pending (Priority) at submission.
+
+## 2026-10-10 13:56 EDT
+- Both chains started on mit_preemptable L40S: A on node4208, B on node4505. Each reference took about 30 s of march (2 min per entry including compile).
+- First result, blast 64³: our scheme FAILS at 1× (step 12) and at 2× (step 6), both on the floor clause.
+  - 1×, step 12: pass 1 brings ‖G‖ to 0.302‖G0‖. Pass 2 stalls (‖G‖ goes from 2.808e-5 to 2.825e-5), so the floor is 0.30‖G0‖, above the band's 2e-3, and the step fails.
+  - Steps 2–11 had converged by E1 in 2 passes (‖G‖/‖G0‖ about 2e-6).
+  - Error vs the reference: 2.2e-5 after the first scheme step (the RK3 start interval alone gives 2.5e-6); 9.2e-5 at 10 h_RK3.
+  - The RK3-at-h comparison is still pending.
+- Diagnosis queued, one change per arm vs the 1× cell (code/var_queue.txt, E30_MODE=var). It waits for a free GPU slot because R1 is capped at 2 GPUs.
+  - base: reproducibility;
+  - limlog: positivity-limiter counts of every f call. Is step 12 a limiter flip?
+  - frozenlim: limiter decisions frozen within the step;
+  - armgt: chord frozen at u_n;
+  - floor2: register the floor only at the second stall. This is a stop-rule candidate, diagnostic only; the stop rule belongs to O2.
+- The shocked cloud passes at 1×.

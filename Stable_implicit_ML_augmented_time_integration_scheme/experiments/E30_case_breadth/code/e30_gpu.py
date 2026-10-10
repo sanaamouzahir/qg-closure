@@ -11,6 +11,11 @@ Entries (one fresh python process per entry):
   NEW|<case>|x<M>|<arm>   our scheme at dt = M h_RK3 (arm gt = smooth flows, b = shock family)
   RK3|<case>          RK3 at h_RK3          RK3H|<case>  RK3 at h_RK3/2 (reference quality)
   SPL|<case>|x<M>     corrected split at dt = M h_RK3     SPLF|<case>  the split at its own largest stable step
+  VAR|<case>|x<M>|<v> DIAGNOSTIC arms of a failing cell, ONE change each vs the NEW cell (queue: code/var_queue.txt,
+                      chain with E30_MODE=var): base (reproducibility), limlog (positivity-limiter counts of every f
+                      call), frozenlim (limiter decisions frozen within a step, E27 o1_frozen), floor2 (stop-rule
+                      candidate: floor registered at the second stall), armgt (chord frozen at u_n instead of rebuilt
+                      every pass); E27 o1_gate.run_var's patches, with the case's own arm and the T-form heat wrapper
 Layout read by E27 code/o1_cost_equal.py: ours in results/OURS/entries, comparators in results/GATE/e26_comparators/entries.
 Imports jax only inside --entry -> Slurm GPU jobs only, NEVER the ORCD login node.
     python e30_gpu.py --entries | --next | --remaining      (E30_CASES = ':'-separated subset, default all)
@@ -100,12 +105,20 @@ def case_entries(c):
             + ["SPL|%s|x%d" % (c, M) for M in LADDER] + ["SPLF|%s" % c, "RK3H|%s" % c])
 
 
+def var_entries():
+    p = os.path.join(HERE, "var_queue.txt")
+    return [x.strip() for x in open(p) if x.strip() and not x.startswith("#")] if os.path.exists(p) else []
+
+
 def entries():
+    if os.environ.get("E30_MODE") == "var":
+        return var_entries()
     return [e for c in cases() for e in case_entries(c)]
 
 
 def epath(eid):
-    d = os.path.join(OURS, "entries") if eid.startswith("NEW") else os.path.join(COMP, "entries")
+    d = (os.path.join(OURS, "entries") if eid.startswith("NEW") else os.path.join(RES, "VAR", "entries")
+         if eid.startswith("VAR") else os.path.join(COMP, "entries"))
     return os.path.join(d, eid.replace("|", "__") + ".json")
 
 
@@ -121,6 +134,8 @@ def status(eid):
 
 
 def next_entry():
+    if os.environ.get("E30_MODE") == "var":
+        return next((e for e in var_entries() if not done(e)), "")
     """First unrecorded entry; a case with a recorded code error (status error*/OOM) is skipped entirely so a driver bug
     cannot burn through its ladder (failed steps / non-finite / floors are results, not errors)."""
     for c in cases():
@@ -191,6 +206,38 @@ def run_rk3half(cx, case):
                 method="SSP-RK3 at h_RK3/2, counted linear-weight f (positivity limiters on)")
 
 
+def run_var30(cx, case, M, v):
+    """ONE change vs the NEW cell (same set, T-form heat wrapper, guard, band, deterministic flag)."""
+    arm = NEWCASES[case]["arm"]
+    eid = "VAR|%s|x%d|%s" % (case, M, v)
+    if v == "armgt":
+        info = O.install_set(config()["set"])
+        OG.heat_form_install()
+        row = Z.run_new(cx, case, M, "gt", eid)
+        if row is None:
+            return None
+        row.update(variant=v, set_info=info, mheat_counts=O.mh_counts())
+        return row
+    oi, orn = O.install_set, Z.run_new
+
+    def inst2(s):
+        out = oi(s)
+        OG.heat_form_install()
+        return out
+
+    def rn2(cx_, case_, M_, arm_, eid_=None):
+        assert arm_ == "g", arm_                     # o1_gate.run_var's own arm, replaced by the case's arm
+        return orn(cx_, case_, M_, arm, eid_)
+    O.install_set, Z.run_new = inst2, rn2
+    try:
+        row = OG.run_var(cx, case, M, v)
+    finally:
+        O.install_set, Z.run_new = oi, orn
+    if row is not None:
+        row["arm_used"] = arm
+    return row
+
+
 def run_entry(eid):
     if done(eid):
         print("already recorded: %s" % eid)
@@ -246,6 +293,8 @@ def run_entry(eid):
         row = Z.guarded(Z.run_splitfree, cx, case)
     elif kind == "NEW":
         row = Z.guarded(OG.run_new_gate, cx, case, int(p[2][1:]), p[3])
+    elif kind == "VAR":
+        row = Z.guarded(run_var30, cx, case, int(p[2][1:]), p[3])
     else:
         raise ValueError(eid)
     if row is None:                                  # checkpointed at the time guard: not a crash
@@ -269,7 +318,7 @@ def main():
         print(sum(1 for e in entries() if not done(e)))
     elif "--entry" in a:
         eid = a[a.index("--entry") + 1].replace("__", "|")
-        assert eid in [e for c in ORDER for e in case_entries(c)], eid
+        assert eid in [e for c in ORDER for e in case_entries(c)] + var_entries(), eid
         sys.exit(run_entry(eid))
     else:
         sys.exit(__doc__)
