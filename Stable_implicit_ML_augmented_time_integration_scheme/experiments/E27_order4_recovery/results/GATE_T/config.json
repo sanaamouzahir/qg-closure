@@ -1,7 +1,22 @@
 {
  "set": "pe_run",
  "heat_form": "T",
- "kinds": ["NEW", "LOCK"],
- "order": ["TGVL_128", "HOT_64", "TGVL_64", "H1_128", "Q1a_128"],
- "why": "provisional gate candidate (coordinator 2026-10-10 ~02:00, flagged for Sanaa): pe_run + 6c in temperature form; gate cells rerun to show answers agree with production 6c within solver tolerance and to give the cost change"
+ "kinds": [
+  "NEW",
+  "LOCK"
+ ],
+ "order": [
+  "TGVL_128",
+  "HOT_64",
+  "TGVL_64",
+  "H1_128",
+  "Q1a_128"
+ ],
+ "why": "provisional gate candidate (coordinator 2026-10-10 ~02:00, flagged for Sanaa): pe_run + 6c in temperature form; gate cells rerun to show answers agree with production 6c within solver tolerance and to give the cost change",
+ "extra_ladder": {
+  "TGVL_128": [
+   200
+  ]
+ },
+ "extra_why": "ceiling search beyond the E26 ladder (TGV 150x passes with the T form). Window K = 400 h allows at most M = 200 (1 scheme step after the start interval); larger M need a longer window."
 }

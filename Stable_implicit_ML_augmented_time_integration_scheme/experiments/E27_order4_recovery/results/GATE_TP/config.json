@@ -1,0 +1,44 @@
+{
+ "set": "pe_pfloor",
+ "heat_form": "T",
+ "kinds": [
+  "NEW"
+ ],
+ "order": [
+  "HOT_64",
+  "TGVL_128",
+  "H1_128",
+  "Q1a_128"
+ ],
+ "ladder_override": {
+  "HOT_64": [
+   50,
+   100,
+   200,
+   500,
+   1000,
+   3000
+  ],
+  "TGVL_128": [
+   10,
+   20,
+   40,
+   80,
+   120,
+   150,
+   200
+  ],
+  "H1_128": [
+   90,
+   450,
+   1000
+  ],
+  "Q1a_128": [
+   50,
+   90,
+   300,
+   400
+  ]
+ },
+ "why": "coordinator plan (3): pe_pfloor (pointwise-accurate weights) + 6c in temperature form, the reserve set; pe_run+T keeps failing hot bump 1000 dt_cond (pe_pfloor with production 6c passes it). Cells chosen for the cost-at-equal-error comparison at each set's largest passing step."
+}

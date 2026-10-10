@@ -113,9 +113,10 @@ def entries():
         E += ["PRECCHK|%s|x%d" % (c, M) for M in PRECCHK.get(c, [])]
         E += ["VAR|%s|x%d|%s" % (c, M, v) for M, v in VAR.get(c, [])]
         E += ["TFORM|%s|x%d" % (c, M) for M in TFORM.get(c, [])]
-        E += ["NEW|%s|x%d|%s" % (c, M, arm) for M in Ms]
+        Ms = list(config().get("ladder_override", {}).get(c, Ms))
+        E += ["NEW|%s|x%d|%s" % (c, M, arm) for M in Ms + list(config().get("extra_ladder", {}).get(c, []))]
         E += ["ALT|%s|x%d|%s" % (c, M, w) for M, w in ALT.get(c, []) if c not in ("H1_128", "Q1a_128")]
-        E += ["LOCK|%s|x%d" % (c, M) for M in LOCK.get(c, [])]
+        E += ["LOCK|%s|x%d" % (c, M) for M in config().get("lock_override", {}).get(c, LOCK.get(c, []))]
         E += ["ALTLOCK|%s|x%d|%s" % (c, M, w) for M, w in ALTLOCK.get(c, [])]
         E += ["TIGHT|%s|x%d|%s" % (c, M, w) for M, w in TIGHT.get(c, [])]
     kinds = config().get("kinds")
