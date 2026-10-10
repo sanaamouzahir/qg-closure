@@ -165,3 +165,25 @@ them (git log of this file); content unchanged.
     > deterministic replicas, weak heater 20× step 19 (pe_run; floor2 went non-finite there) and the step-122 / 198 floors.
     > Resulting heater ceilings beyond 450 h (strong) and 300 h (weak) are candidates only. (Results: E27 report/
     > PartBprime_findings.md items 8–9, report/O2_CG_tables.md.)
+
+11. (2026-10-10 13:27 EDT) REPORT TO MAIN / FOR O1 — weak-heater Newton floor (20× step 122, 10× step 198): VERDICT = a period-2
+    POSITIVITY-LIMITER CYCLE. Replays from the saved history (running weights, gate configuration, deterministic ops;
+    run during the ORCD outage, o2_STALL 25475617; tables report/O2_STALL_tables.md):
+    | replay (one change) | true |G|/|G0| per pass | |δ_k| per pass | limiter, density mask | GCRO claimed / true |
+    |---|---|---|---|---|
+    | 20× step 122, floor never registered, cap 15 | 2.05e-2, 2.05e-2, … (contraction 0.999, 1.000, …) | 5.5e-6, then 1.10e-6 every pass | 14328 ↔ 14376 limited faces: the SAME 48 faces newly limited / released at alternate iterates | equal (7e-4 … 5e-3) |
+    | 10× step 198, same | 0.435, 0.434, … (|G0| = 2.0e-6) | 1.58e-6, then 8.68e-7 every pass | 14520 ↔ 14472, the same 48 faces | equal (2e-3 … 7e-3) |
+    | FD ε × 10 / × 0.1 | identical to 3 digits | identical | identical toggle | equal |
+    | kept space reset every solve | identical | identical | identical | equal |
+    | τ_in 3e-2 → 3e-4 (20×) | identical (2.05e-2) | identical | — | 5e-5 … 7e-5, equal |
+    The iteration alternates between two states that differ only in whether 48 faces use the first-order (limited)
+    reconstruction; |G| is the same in both, so the floor equals the residual jump of the limiter switch (~1e-6 absolute
+    here) and no solver setting can go below it. (a) yes: 48 faces flip at every pass; (b) the HLLC selection codes
+    (cell-centred indicator) change in thousands of faces with no pattern matching |G| (ties of the min/max arguments in
+    uniform regions): NOT the cause; (c) FD slope: no effect; (d) GCRO honest (claimed = true), reset no effect; (e)
+    contraction 1.000 with a constant |δ_k|: neither a stalled chord nor a noise floor — a limit cycle. The pressure
+    mask never fires (count 0). Base-solver robustness issue, independent of the weights.
+    Candidate fixes (not tested here; each a change to f inside the Newton iteration or to the stop rule, for Sanaa):
+    freeze the limiter mask after a detected 2-cycle at the UNION of the two states (positivity-safe; O1's frozen-v3
+    froze from the first evaluation and did not rescue 122 — the freeze point matters), or accept the limited member of
+    a detected limiter 2-cycle when |δ_k| ≤ c · e_est (O1's gabs with c = 0.1 did not accept: |δ| > 0.1 e_est here).

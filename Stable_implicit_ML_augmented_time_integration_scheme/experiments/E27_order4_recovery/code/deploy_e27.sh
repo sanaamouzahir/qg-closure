@@ -31,7 +31,9 @@ MARK='__EOF_E27__'
 } > "$P"
 LOCAL=$(sha256sum "${FILES[@]}" | sed 's# [*]#  #' | sort)
 # ORCD rule (2026-10-09 brief): the one sanctioned call form, timeout 60, ConnectTimeout 15, never retried by this script
-REMOTE=$(timeout 60 wsl ssh -o BatchMode=yes -o ConnectTimeout=15 orcdw 'bash -s' < "$P" | tr -d '\r' | sort)
+# via O1's single ORCD entry point (refuses on an ORCD_DOWN marker; writes it on an auth failure; no retries)
+REMOTE=$(bash "$L/orcd_call.sh" < "$P" | tr -d '\r' | sort); rc0=${PIPESTATUS[0]}
+{ [ "$rc0" = "97" ] || [ "$rc0" = "98" ]; } && { echo "DEPLOY REFUSED / AUTH FAILURE (orcd_call rc $rc0)"; exit 1; }
 if [ "$LOCAL" == "$REMOTE" ]; then
   echo "DEPLOY OK: $(echo "$LOCAL" | wc -l) files, sha256 equal both sides"
 else
