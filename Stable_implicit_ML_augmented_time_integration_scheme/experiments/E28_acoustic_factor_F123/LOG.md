@@ -332,3 +332,20 @@
   rerun now as a fifth process for about 45 min: a temporary overrun of my 4-core budget, because the full-ladder heat-1000
   reference (which I was not permitted to stop) holds one of my four slots although the restricted reference makes it
   redundant for every arm that fails above CFL 4.
+
+- [T7] 2026-10-09 21:20 T7 DONE (report/T7_dissipation_fix.md sections 4-6; results/T7/T7_tables.md, T7_exh_probe.json,
+  march_optionB/). Chosen: candidate (a), the upwind-5 flux-split derivative with the operator's own Roe |Ahat|, used
+  as F3adA-k2-F2(a): the spec F3 with (a) in BOTH A_lin and the F2 base. Putting (a) in A_lin alone is worse than the
+  baseline, because the central base then preconditions A badly.
+  PASS without heat at every Mach: inner counts flat at 2-3 to CFL 32 (white-noise right side; baseline 55-71);
+  marches accepted to CFL 32 at 10-11 f/step (baseline 96-109, fails at 32). Accuracy is unchanged and ends the
+  useful range: the wave err is 0.09 at CFL 4 and wiped out from CFL 8. At CFL 4 the cost is 2.4-2.5x lower at the
+  same error.
+  FAIL with heat: counts not flat beyond CFL 12, even with an exact heat block (54-95 at CFL 16-32). The cause is the
+  heat-acoustic product limit (symbol negative at CFL ~20 at rest; the F2 boost defect), not dissipation.
+  M^-1/H (median of the heated cells): F3adA-k2-F2(a) 2.42 (bound 4) vs baseline F3 4.81; F1(a) 1.48 (scalar
+  solver bundled: GMRES-FFT vs COCG, declared).
+  Heated marches: the guarded step on the heated wave at rest rises from 2 to 4; heated Mach 0.3 is 2.2x cheaper at
+  CFL 4. Every arm fails at CFL 8 by floor (the outer iteration, T3's class).
+  Still running: runner G (PIDs 1378360 / 1378363), the remaining heated wave_rest_h1000 and spot_m03_h30 cells.
+  Rerun python t7_tables.py when it ends.

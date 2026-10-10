@@ -154,9 +154,12 @@ def main():
     md += ["## Pass / fail vs the spec criteria", "",
            "FLAT: all cells CFL <= C_lim converged within the production cap and max its <= max(2 its(CFL1), its(CFL1)+4). "
            "COST: median over CFL <= C_lim of M^-1 cost / H cost <= 2 (F1/F2) or 4 (F3), counted (first verdict) and measured wall "
-           "(second verdict). '-exH' forms (heat CG 1e-10) are compared with H-exH (heat-only at the same heat CG).", "",
+           "(second verdict: from the controlled benchmark code/t1_walltime.py at CFL 1/4/8 where it exists, else the sweep's "
+           "per-cell walls, which are load-contaminated). '-exH' forms (heat CG 1e-10) are compared with H-exH (heat-only at the same heat CG).", "",
            "| state | C_lim | form | its CFL 0.5..C_lim | FLAT | counted ratio (median) | wall ratio (median) | COST | verdict |",
            "|---|---|---|---|---|---|---|---|---|"]
+    wbf = os.path.join(RES, "walltime__%s.json" % ws)
+    WB = json.load(open(wbf))["cells"] if os.path.exists(wbf) else {}
     for name in P.STATE_NAMES:
         if name not in D:
             continue
@@ -184,6 +187,16 @@ def main():
                 if x and h and h.get("minv_counted_per_apply_f") and x.get("minv_counted_per_apply_f"):
                     rc.append(x["minv_counted_per_apply_f"] / h["minv_counted_per_apply_f"])
                     rw.append(x["minv_wall_per_apply_f"] / h["minv_wall_per_apply_f"])
+            if WB:                                    # measured cost from the controlled benchmark (CFL 1/4/8 <= C_lim)
+                rwb = []
+                for c in (1.0, 4.0, 8.0):
+                    if c > cl:
+                        continue
+                    xb = WB.get("%s|%g|%s" % (name, c, f))
+                    hb = WB.get("%s|%g|%s" % (name, c, "H-exH" if f.endswith("exH") else "H"))
+                    if xb and hb:
+                        rwb.append(xb["wall_ratio_median"] / hb["wall_ratio_median"])
+                rw = rwb
             lim = 4.0 if fam(f) == "F3" else 2.0
             mc = float(np.median(rc)) if rc else None
             mw = float(np.median(rw)) if rw else None
@@ -213,6 +226,29 @@ def main():
                 md.append("| %s | %g | %s | %s | %.3g | %d | %.3g | %s | %s |" % (
                     d["state"], x["cfl"], x["chord"], x["form"], x["minRe"], x["n_neg"], x["maxabs"], gi,
                     " / ".join(its_str(s_) for s_ in sp_)))
+        md.append("")
+    # ---------------------------------------------------------------- controlled wall-time benchmark
+    wf = os.path.join(RES, "walltime__%s.json" % ws)
+    if os.path.exists(wf):
+        W = json.load(open(wf))["cells"]
+        md += ["## Measured cost of one M^-1 application (controlled benchmark, code/t1_walltime.py)", "",
+               "Wall = median over 15 rounds of [one f ; one M^-1] interleaved, in units of the same rounds' median f wall "
+               "(1D numpy, laptop, 1 BLAS thread; other streams loading the machine). Ratio vs H at the same cell ('-exH' "
+               "forms vs H-exH). Counted cost per application: 1D unit weights / with T4's 3D w_S = 0.04 (other weights 1D).", "",
+               "| state | CFL | form | wall (f) | wall ratio | counted 1D (f) | counted ratio 1D | counted, w_S 0.04 (f) | ratio, w_S 0.04 |",
+               "|---|---|---|---|---|---|---|---|---|"]
+        summ["walltime"] = {}
+        fm = lambda v: "-" if v is None else "%.2f" % v  # noqa: E731
+        for key, x in W.items():
+            ref = W.get("%s|%g|%s" % (x["state"], x["cfl"], "H-exH" if x["form"].endswith("exH") else "H"))
+            rw = x["wall_ratio_median"] / ref["wall_ratio_median"] if ref else None
+            rc = x["counted_1D"] / ref["counted_1D"] if ref and ref["counted_1D"] else None
+            r3 = x["counted_wS0.04"] / ref["counted_wS0.04"] if ref and ref["counted_wS0.04"] else None
+            summ["walltime"][key] = {"wall": x["wall_ratio_median"], "wall_ratio": rw, "counted_ratio_1D": rc,
+                                     "counted_ratio_wS0.04": r3}
+            md.append("| %s | %g | %s | %.1f | %s | %.1f | %s | %.1f | %s |" % (
+                x["state"], x["cfl"], x["form"], x["wall_ratio_median"], fm(rw), x["counted_1D"], fm(rc),
+                x["counted_wS0.04"], fm(r3)))
         md.append("")
     open(os.path.join(RES, "T1_tables.md"), "w", encoding="utf-8").write("\n".join(md))
     json.dump(summ, open(os.path.join(RES, "T1_summary.json"), "w"), indent=1)

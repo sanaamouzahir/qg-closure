@@ -124,8 +124,8 @@ def main():
         # ---------------- our arms: ladder table
         out.append("\n### Our scheme, per arm and CFL (30 steps; T = 31 dt)\n")
         out.append("| arm | CFL | M = dt/h_RK3 | dt | T | status | err(T) | ref-lim | raw f total | f/step | wall s | "
-                   "passes/step | inner/pass (max) | capped steps | guard refusals | clauses | prec |")
-        out.append("|" + "---|" * 17)
+                   "passes/step | inner/pass (max) | capped steps | guard refusals | clauses | prec | heat-CG matvecs / shifted solves / S matvecs / A_lin matvecs |")
+        out.append("|" + "---|" * 18)
         for arm, res in arms.items():
             lg, ls = None, None
             st_sum["arms"][arm] = {}
@@ -151,11 +151,12 @@ def main():
                                                                   "capped_steps", "guard_refusals", "fail", "prec_label")}
                 st_sum["arms"][arm][key]["stable"] = stable
                 st_sum["arms"][arm][key]["ref_limited"] = reflim
-                out.append("| %s | %g | %.2f | %.3e | %.3f | %s | %s | %s | %d | %.1f | %.1f | %s | %s (%s) | %d | %d | %s | %s |" % (
+                out.append("| %s | %g | %.2f | %.3e | %.3f | %s | %s | %s | %d | %.1f | %.1f | %s | %s (%s) | %d | %d | %s | %s | %s |" % (
                     arm, c["cfl"], c["M"], c["dt"], c["T_end"], ("STABLE" if stable else c["status"]), fe(e),
                     "yes" if reflim else "", c["f_total"], c["f_per_step"], c["wall_total_s"], fe(c["passes_mean"], "%.2f"),
                     fe(c["inner_per_pass_mean"], "%.1f"), c["inner_per_pass_max"], c["capped_steps"], c["guard_refusals"],
-                    ",".join("%s:%d" % kv for kv in c["clauses"].items()), c.get("prec_label")))
+                    ",".join("%s:%d" % kv for kv in c["clauses"].items()), c.get("prec_label"),
+                    "%d / %d / %d / %d" % tuple(c["counts_total"].get(k, 0) for k in ("Sh", "shift", "S", "Alin"))))
                 if not c["completed"] or c["capped_steps"] > 0:
                     stops.append({"state": name, "arm": arm, "cfl": c["cfl"], "M": c["M"], "status": c["status"],
                                   "fail": c["fail"], "capped_steps": c["capped_steps"],

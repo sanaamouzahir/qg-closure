@@ -9,6 +9,8 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_rest_h0 | H | 16 | 17.8 | failed at step 2: floor | floor: stall at 8.7e-03 G0 + inner cap + guard refused E1 x2 | 2 | 4 | [100, 33, 5, 57] | 4.2e-01 1.6e-01 8.7e-03 1.9e-02 | 4.5e-01 1.7e-01 1.3e-01 1.3e-01 | 8.7e-03 | 2 |
 | wave_rest_h0 | H | 32 | 35.6 | failed at step 1: floor | floor: stall at 3.3e-03 G0 + guard refused E1 x3 | 1 | 4 | [74, 20, 28, 25] | 1.0e-01 3.2e-02 3.3e-03 1.0e-02 | 1.8e+00 1.7e+00 1.7e+00 1.7e+00 | 3.3e-03 | 3 |
 | wave_rest_h0 | F1 | 32 | 35.6 | failed at step 8: non-finite | non-finite | 8 | 2 | [38, 61] | 2.4e-01 - | 9.9e+01 - | - | 0 |
+| wave_rest_h0 | F2 | 32 | 35.6 | failed at step 7: floor | floor: stall at 6.7e-02 G0 | 7 | 2 | [45, 56] | 7.4e-02 6.7e-02 | 1.4e+01 7.3e+00 | 6.7e-02 | 0 |
+| wave_rest_h0 | F3adk2F1 | 32 | 35.6 | failed at step 8: floor | floor: stall at 1.4e-01 G0 | 8 | 2 | [42, 41] | 1.4e-01 1.4e-01 | 2.0e+01 5.9e+00 | 1.4e-01 | 0 |
 | wave_rest_h0 | F3adk2F2 | 32 | 35.6 | failed at step 7: floor | floor: stall at 6.2e-02 G0 | 7 | 2 | [44, 43] | 6.7e-02 6.2e-02 | 9.4e+00 8.9e-01 | 6.2e-02 | 0 |
 | wave_rest_h30 | H | 2 | 66.7 | failed at step 1: floor | floor: stall at 1.8e-02 G0 | 1 | 3 | [3, 8, 6] | 3.3e-02 1.8e-02 2.4e-02 | 1.2e-04 1.2e-04 1.7e-04 | 1.8e-02 | 0 |
 | wave_rest_h30 | H | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.1e+01) | 1 | 2 | [42, 31] | 6.8e-01 1.1e+01 | 1.0e-02 4.4e-03 | 6.8e-01 | 0 |
@@ -25,6 +27,11 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_rest_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 4.0e+00) | 1 | 1 | [61] | 4.0e+00 | 9.3e-02 | 4.0e+00 | 0 |
 | wave_rest_h30 | F3adk2F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.4e+00) | 1 | 1 | [64] | 1.4e+00 | 1.3e+00 | 1.4e+00 | 0 |
 | wave_rest_h30 | F3adk2F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 4.4e+00) + guard refused E1 x1 | 1 | 2 | [66, 12] | 7.1e-01 4.4e+00 | 1.1e+01 1.1e+01 | 7.1e-01 | 1 |
+| wave_rest_h30 | F3adk2F2 | 1 | 33.3 | failed at step 1: floor | floor: stall at 8.0e-03 G0 | 1 | 2 | [1, 3] | 8.0e-03 8.7e-03 | 1.3e-05 9.2e-06 | 8.0e-03 | 0 |
+| wave_rest_h30 | F3adk2F2 | 4 | 133.3 | failed at step 1: floor | floor: stall at 6.0e-01 G0 | 1 | 2 | [49, 13] | 6.0e-01 7.2e-01 | 5.9e-03 2.3e-03 | 6.0e-01 | 0 |
+| wave_rest_h30 | F3adk2F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.7e+01) | 1 | 1 | [61] | 1.7e+01 | 1.9e-01 | 1.7e+01 | 0 |
+| wave_rest_h30 | F3adk2F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 3.0e+00) | 1 | 1 | [62] | 3.0e+00 | 1.4e+00 | 3.0e+00 | 0 |
+| wave_rest_h30 | F3adk2F2 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.2e+00) + guard refused E1 x1 | 1 | 2 | [59, 15] | 8.5e-01 2.2e+00 | 1.0e+01 1.0e+01 | 8.5e-01 | 1 |
 | wave_rest_h1000 | H | 0.5 | 555.6 | failed at step 18: floor | floor: stall at 1.5e-03 G0 | 18 | 4 | [1, 4, 2, 5] | 3.2e-02 2.1e-02 1.6e-03 1.5e-03 | 7.5e-05 9.3e-06 5.5e-06 8.9e-07 | 1.5e-03 | 0 |
 | wave_rest_h1000 | H | 1 | 1111.1 | failed at step 1: floor | floor: stall at 5.8e-02 G0 + guard refused E1 x1 | 1 | 2 | [25, 20] | 5.8e-02 6.0e-02 | 9.3e-04 9.1e-04 | 5.8e-02 | 1 |
 | wave_rest_h1000 | H | 2 | 2222.2 | failed at step 1: floor | floor: residual GREW (max G/G0 7.9e+00) | 1 | 1 | [46] | 7.9e+00 | 4.0e-03 | 7.9e+00 | 0 |
@@ -40,6 +47,17 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_rest_h1000 | F1 | 8 | 8888.9 | failed at step 1: floor | floor: residual GREW (max G/G0 2.2e+00) | 1 | 1 | [64] | 2.2e+00 | 2.8e-01 | 2.2e+00 | 0 |
 | wave_rest_h1000 | F1 | 16 | 17777.8 | failed at step 1: non-finite | non-finite + inner cap | 1 | 1 | [100] | - | - | - | 0 |
 | wave_rest_h1000 | F1 | 32 | 35555.6 | failed at step 1: non-finite | non-finite + inner cap | 1 | 1 | [100] | - | - | - | 0 |
+| wave_rest_h1000 | F2 | 0.5 | 555.6 | failed at step 5: floor | floor: stall at 6.3e-03 G0 | 5 | 2 | [2, 5] | 6.6e-03 6.3e-03 | 2.4e-07 3.1e-07 | 6.3e-03 | 0 |
+| wave_rest_h1000 | F2 | 1 | 1111.1 | failed at step 6: floor | floor: stall at 3.3e-03 G0 | 6 | 4 | [2, 4, 3, 3] | 4.7e-02 3.8e-02 3.3e-03 5.2e-03 | 1.9e-06 3.1e-06 3.0e-06 3.1e-06 | 3.3e-03 | 0 |
+| wave_rest_h1000 | F2 | 2 | 2222.2 | failed at step 1: floor | floor: residual GREW (max G/G0 2.6e+00) | 1 | 1 | [53] | 2.6e+00 | 2.3e-03 | 2.6e+00 | 0 |
+| wave_rest_h1000 | F2 | 4 | 4444.4 | failed at step 1: floor | floor: residual GREW (max G/G0 5.4e+01) | 1 | 1 | [66] | 5.4e+01 | 5.8e-02 | 5.4e+01 | 0 |
+| wave_rest_h1000 | F2 | 8 | 8888.9 | failed at step 1: floor | floor: residual GREW (max G/G0 8.4e+00) | 1 | 1 | [71] | 8.4e+00 | 3.7e-01 | 8.4e+00 | 0 |
+| wave_rest_h1000 | F2 | 16 | 17777.8 | failed at step 1: floor | floor: residual GREW (max G/G0 2.0e+06) + inner cap | 1 | 1 | [100] | 2.0e+06 | 1.9e+04 | 2.0e+06 | 0 |
+| wave_rest_h1000 | F2 | 32 | 35555.6 | failed at step 1: floor | floor: residual GREW (max G/G0 8.1e+05) + inner cap | 1 | 1 | [100] | 8.1e+05 | 6.3e+04 | 8.1e+05 | 0 |
+| wave_rest_h1000 | F3adk2F1 | 2 | 2222.2 | failed at step 1: floor | floor: residual GREW (max G/G0 3.0e+00) | 1 | 1 | [55] | 3.0e+00 | 1.5e-03 | 3.0e+00 | 0 |
+| wave_rest_h1000 | F3adk2F1 | 4 | 4444.4 | failed at step 1: floor | floor: residual GREW (max G/G0 1.3e+01) | 1 | 1 | [61] | 1.3e+01 | 3.9e-02 | 1.3e+01 | 0 |
+| wave_rest_h1000 | F3adk2F1 | 8 | 8888.9 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+00) | 1 | 1 | [66] | 2.3e+00 | 2.8e-01 | 2.3e+00 | 0 |
+| wave_rest_h1000 | F3adk2F1 | 16 | 17777.8 | failed at step 1: floor | floor: residual GREW (max G/G0 4.0e+16) + inner cap | 1 | 1 | [100] | 4.0e+16 | 3.5e+14 | 4.0e+16 | 0 |
 | wave_rest_h1000 | F3adk2F2 | 0.5 | 555.6 | failed at step 26: floor | floor: stall at 3.5e-03 G0 | 26 | 2 | [1, 2] | 3.8e-03 3.5e-03 | 1.9e-05 2.2e-06 | 3.5e-03 | 0 |
 | wave_rest_h1000 | F3adk2F2 | 1 | 1111.1 | failed at step 3: floor | floor: stall at 2.4e-02 G0 | 3 | 2 | [2, 3] | 2.5e-02 2.4e-02 | 2.7e-06 2.5e-06 | 2.4e-02 | 0 |
 | wave_rest_h1000 | F3adk2F2 | 2 | 2222.2 | failed at step 1: floor | floor: stall at 2.1e-01 G0 + guard refused E1 x1 | 1 | 2 | [29, 20] | 2.1e-01 5.8e-01 | 1.9e-03 1.8e-03 | 2.1e-01 | 1 |
@@ -57,6 +75,17 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | spot_rest_h30 | F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 8.1e+01) | 1 | 1 | [78] | 8.1e+01 | 1.0e-01 | 8.1e+01 | 0 |
 | spot_rest_h30 | F1 | 16 | 533.3 | failed at step 1: non-finite | non-finite | 1 | 1 | [96] | - | - | - | 0 |
 | spot_rest_h30 | F1 | 32 | 1066.7 | failed at step 1: non-finite | non-finite | 1 | 1 | [93] | - | - | - | 0 |
+| spot_rest_h30 | F3adk2F1 | 1 | 33.3 | failed at step 1: floor | floor: stall at 2.3e-02 G0 | 1 | 2 | [1, 3] | 2.3e-02 2.4e-02 | 1.7e-03 1.4e-03 | 2.3e-02 | 0 |
+| spot_rest_h30 | F3adk2F1 | 2 | 66.7 | failed at step 1: floor | floor: stall at 2.4e-02 G0 + guard refused E1 x1 | 1 | 2 | [2, 4] | 2.7e-02 2.4e-02 | 4.4e-03 2.6e-03 | 2.4e-02 | 1 |
+| spot_rest_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.7e+00) | 1 | 1 | [31] | 1.7e+00 | 1.8e-02 | 1.7e+00 | 0 |
+| spot_rest_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 7.0e+02) | 1 | 1 | [84] | 7.0e+02 | 2.9e-01 | 7.0e+02 | 0 |
+| spot_rest_h30 | F3adk2F1 | 16 | 533.3 | failed at step 1: non-finite | non-finite | 1 | 1 | [99] | - | - | - | 0 |
+| spot_rest_h30 | F3adk2F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 3.6e+12) | 1 | 1 | [96] | 3.6e+12 | 2.9e+11 | 3.6e+12 | 0 |
+| spot_rest_h30 | F3adk2F2 | 1 | 33.3 | failed at step 1: floor | floor: stall at 2.3e-02 G0 | 1 | 2 | [1, 3] | 2.3e-02 2.4e-02 | 1.7e-03 1.4e-03 | 2.3e-02 | 0 |
+| spot_rest_h30 | F3adk2F2 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.2e+00) | 1 | 1 | [29] | 2.2e+00 | 1.8e-02 | 2.2e+00 | 0 |
+| spot_rest_h30 | F3adk2F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.8e+01) | 1 | 1 | [63] | 2.8e+01 | 7.6e-02 | 2.8e+01 | 0 |
+| spot_rest_h30 | F3adk2F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.3e+05) | 1 | 1 | [86] | 1.3e+05 | 1.8e+02 | 1.3e+05 | 0 |
+| spot_rest_h30 | F3adk2F2 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.9e+07) | 1 | 1 | [90] | 2.9e+07 | 2.2e+06 | 2.9e+07 | 0 |
 | wave_m03_h0 | H | 8 | 8.9 | ok | capped pass(es) | 1 | 2 | [75, 100] | 1.9e-02 4.0e-04 | 8.0e-04 7.1e-04 | - | 0 |
 | wave_m03_h0 | H | 8 | 8.9 | ok | capped pass(es) | 2 | 3 | [100, 100, 100] | 7.3e-02 1.8e-03 4.6e-05 | 6.4e-04 5.7e-04 5.7e-04 | - | 1 |
 | wave_m03_h0 | H | 8 | 8.9 | ok | capped pass(es) | 3 | 3 | [100, 100, 100] | 6.3e-02 1.9e-03 1.3e-04 | 6.2e-04 5.7e-04 5.7e-04 | - | 1 |
@@ -70,6 +99,12 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_m03_h0 | F1 | 32 | 35.6 | cell wall cap after step 25 | capped pass(es) [earlier step] | 1 | 4 | [100, 92, 17, 13] | 1.5e-01 5.2e-02 4.7e-03 5.2e-04 | 8.4e-02 8.0e-02 7.9e-02 7.9e-02 | - | 1 |
 | wave_m03_h0 | F1 | 32 | 35.6 | cell wall cap after step 25 | capped pass(es) [earlier step] | 2 | 4 | [100, 83, 16, 10] | 2.4e-01 1.3e-01 1.0e-02 6.2e-04 | 3.8e-02 2.2e-02 9.8e-03 9.8e-03 | - | 0 |
 | wave_m03_h0 | F1 | 32 | 35.6 | cell wall cap after step 25 | capped pass(es) [earlier step] | 3 | 4 | [100, 90, 13, 12] | 1.9e-01 5.2e-02 1.6e-03 5.1e-05 | 1.8e-02 7.7e-03 6.5e-03 6.5e-03 | - | 1 |
+| wave_m03_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 1 | 3 | [100, 54, 18] | 7.8e-02 4.0e-03 3.6e-04 | 1.5e-02 1.2e-02 1.2e-02 | - | 1 |
+| wave_m03_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 2 | 3 | [100, 56, 20] | 8.2e-02 4.4e-03 3.5e-04 | 6.0e-03 5.5e-03 5.5e-03 | - | 1 |
+| wave_m03_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 3 | 3 | [100, 55, 19] | 7.4e-02 3.6e-03 2.5e-04 | 5.2e-03 4.8e-03 4.8e-03 | - | 1 |
+| wave_m03_h0 | F3adk2F1 | 32 | 35.6 | ok | capped pass(es) | 1 | 4 | [100, 84, 12, 8] | 8.2e-02 2.0e-02 2.2e-03 2.5e-04 | 8.8e-02 7.9e-02 7.9e-02 7.9e-02 | - | 2 |
+| wave_m03_h0 | F3adk2F1 | 32 | 35.6 | ok | capped pass(es) | 2 | 4 | [100, 83, 14, 12] | 2.3e-01 1.1e-01 7.5e-03 4.4e-04 | 3.6e-02 1.9e-02 9.8e-03 9.8e-03 | - | 0 |
+| wave_m03_h0 | F3adk2F1 | 32 | 35.6 | ok | capped pass(es) | 3 | 4 | [100, 96, 34, 19] | 1.8e-01 4.3e-02 1.5e-03 5.2e-05 | 1.8e-02 7.4e-03 6.5e-03 6.5e-03 | - | 1 |
 | wave_m03_h30 | H | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.8e+00) | 1 | 2 | [71, 9] | 8.8e-01 2.8e+00 | 2.7e-04 1.8e-04 | 8.8e-01 | 0 |
 | wave_m03_h30 | H | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 3.6e+00) | 1 | 1 | [72] | 3.6e+00 | 4.5e-03 | 3.6e+00 | 0 |
 | wave_m03_h30 | H | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.0e+04) | 1 | 1 | [96] | 1.0e+04 | 4.5e-01 | 1.0e+04 | 0 |
@@ -78,6 +113,14 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_m03_h30 | F1 | 8 | 266.7 | failed at step 1: floor | floor: stall at 3.9e-02 G0 | 1 | 2 | [64, 29] | 3.9e-02 2.5e-01 | 2.8e-03 3.5e-03 | 3.9e-02 | 0 |
 | wave_m03_h30 | F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.4e+01) | 1 | 1 | [87] | 1.4e+01 | 4.6e-02 | 1.4e+01 | 0 |
 | wave_m03_h30 | F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+03) | 1 | 1 | [93] | 2.3e+03 | 5.2e-01 | 2.3e+03 | 0 |
+| wave_m03_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: floor | floor: stall at 1.6e-02 G0 | 1 | 2 | [62, 26] | 1.7e-02 1.6e-02 | 1.6e-04 3.9e-05 | 1.6e-02 | 0 |
+| wave_m03_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: floor | floor: stall at 3.4e-02 G0 + guard refused E1 x1 | 1 | 2 | [72, 21] | 3.4e-02 6.3e-02 | 3.0e-03 3.0e-03 | 3.4e-02 | 1 |
+| wave_m03_h30 | F3adk2F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 4.5e+00) | 1 | 1 | [87] | 4.5e+00 | 4.7e-02 | 4.5e+00 | 0 |
+| wave_m03_h30 | F3adk2F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 3.4e+00) | 1 | 1 | [92] | 3.4e+00 | 2.3e-01 | 3.4e+00 | 0 |
+| wave_m03_h30 | F3adk2F2 | 4 | 133.3 | failed at step 1: floor | floor: stall at 6.9e-02 G0 + guard refused E1 x1 | 1 | 2 | [61, 11] | 6.9e-02 9.5e-02 | 4.6e-05 4.1e-05 | 6.9e-02 | 1 |
+| wave_m03_h30 | F3adk2F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 6.1e+00) | 1 | 1 | [72] | 6.1e+00 | 4.7e-03 | 6.1e+00 | 0 |
+| wave_m03_h30 | F3adk2F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 5.0e+02) | 1 | 1 | [93] | 5.0e+02 | 1.5e-02 | 5.0e+02 | 0 |
+| wave_m03_h30 | F3adk2F2 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 6.0e+04) | 1 | 1 | [90] | 6.0e+04 | 4.6e+00 | 6.0e+04 | 0 |
 | wave_m07_h0 | H | 8 | 8.9 | ok | capped pass(es) | 2 | 2 | [100, 97] | 1.4e-02 3.0e-04 | 4.1e-04 4.1e-04 | - | 0 |
 | wave_m07_h0 | H | 8 | 8.9 | ok | capped pass(es) | 3 | 3 | [100, 100, 43] | 7.2e-02 3.2e-03 1.5e-04 | 4.5e-04 4.1e-04 4.1e-04 | - | 1 |
 | wave_m07_h0 | H | 8 | 8.9 | ok | capped pass(es) | 4 | 3 | [100, 83, 53] | 7.7e-02 2.9e-03 1.3e-04 | 4.6e-04 4.1e-04 4.1e-04 | - | 1 |
@@ -94,6 +137,12 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_m07_h0 | F1 | 32 | 35.6 | failed at step 16: floor | capped pass(es) [earlier step] | 1 | 4 | [100, 100, 55, 68] | 1.7e-01 8.1e-02 6.8e-03 2.3e-04 | 6.0e-02 5.7e-02 5.6e-02 5.6e-02 | - | 1 |
 | wave_m07_h0 | F1 | 32 | 35.6 | failed at step 16: floor | capped pass(es) [earlier step] | 2 | 4 | [100, 100, 24, 56] | 5.8e-01 4.7e-01 6.3e-02 5.4e-04 | 4.9e-02 4.3e-02 8.9e-03 6.9e-03 | - | 0 |
 | wave_m07_h0 | F1 | 32 | 35.6 | failed at step 16: floor | capped pass(es) [earlier step] | 3 | 4 | [100, 100, 28, 74] | 4.7e-01 2.3e-01 6.4e-03 6.2e-05 | 1.9e-02 1.2e-02 4.6e-03 4.6e-03 | - | 1 |
+| wave_m07_h0 | F3adk2F1 | 8 | 8.9 | ok | capped pass(es) | 3 | 2 | [100, 46] | 1.3e-02 2.7e-04 | 4.1e-04 4.1e-04 | - | 0 |
+| wave_m07_h0 | F3adk2F1 | 8 | 8.9 | ok | capped pass(es) | 4 | 2 | [100, 53] | 1.3e-02 2.7e-04 | 4.1e-04 4.0e-04 | - | 0 |
+| wave_m07_h0 | F3adk2F1 | 8 | 8.9 | ok | capped pass(es) | 5 | 2 | [100, 55] | 1.3e-02 2.6e-04 | 4.0e-04 4.0e-04 | - | 0 |
+| wave_m07_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 1 | 3 | [100, 66, 43] | 7.7e-02 4.8e-03 3.1e-04 | 1.1e-02 8.4e-03 8.4e-03 | - | 0 |
+| wave_m07_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 2 | 3 | [100, 74, 39] | 1.3e-01 9.0e-03 6.2e-04 | 4.4e-03 3.9e-03 3.9e-03 | - | 0 |
+| wave_m07_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 3 | 4 | [100, 100, 100, 84] | 1.9e-01 2.0e-02 2.5e-03 9.2e-05 | 4.8e-03 3.4e-03 3.4e-03 3.4e-03 | - | 1 |
 | wave_m07_h30 | H | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.2e+00) | 1 | 2 | [67, 14] | 3.3e-01 2.2e+00 | 2.1e-05 9.3e-05 | 3.3e-01 | 0 |
 | wave_m07_h30 | H | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.1e+01) | 1 | 1 | [85] | 2.1e+01 | 3.2e-03 | 2.1e+01 | 0 |
 | wave_m07_h30 | H | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 7.5e+04) | 1 | 1 | [98] | 7.5e+04 | 4.8e+00 | 7.5e+04 | 0 |
@@ -103,6 +152,12 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_m07_h30 | F1 | 8 | 266.7 | failed at step 1: floor | floor: stall at 1.9e-01 G0 | 1 | 2 | [78, 10] | 1.9e-01 1.9e-01 | 3.0e-03 2.8e-03 | 1.9e-01 | 0 |
 | wave_m07_h30 | F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.2e+00) | 1 | 1 | [87] | 2.2e+00 | 3.8e-02 | 2.2e+00 | 0 |
 | wave_m07_h30 | F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 4.9e+02) | 1 | 2 | [78, 17] | 8.2e-02 4.9e+02 | 1.6e-01 5.4e-01 | 8.2e-02 | 0 |
+| wave_m07_h30 | F2 | 2 | 66.7 | failed at step 2: floor | floor: stall at 1.7e-03 G0 + guard refused E1 x1 | 2 | 3 | [20, 34, 20] | 5.5e-03 1.8e-03 1.7e-03 | 1.2e-06 1.2e-06 1.2e-06 | 1.7e-03 | 1 |
+| wave_m07_h30 | F2 | 4 | 133.3 | failed at step 1: floor | floor: stall at 4.6e-01 G0 | 1 | 2 | [73, 3] | 4.6e-01 6.9e-01 | 2.2e-04 9.7e-05 | 4.6e-01 | 0 |
+| wave_m07_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: floor | floor: stall at 2.1e-02 G0 | 1 | 2 | [81, 15] | 2.1e-02 3.4e-02 | 3.7e-05 2.6e-05 | 2.1e-02 | 0 |
+| wave_m07_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.6e+00) | 1 | 3 | [84, 7, 7] | 1.3e-01 6.0e-02 1.6e+00 | 2.8e-03 2.4e-03 2.2e-03 | 6.0e-02 | 0 |
+| wave_m07_h30 | F3adk2F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+00) | 1 | 1 | [86] | 2.3e+00 | 3.8e-02 | 2.3e+00 | 0 |
+| wave_m07_h30 | F3adk2F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.0e+00) | 1 | 2 | [79, 13] | 3.9e-01 2.0e+00 | 1.5e-01 1.6e-01 | 3.9e-01 | 0 |
 | wave_m07_h30 | F3adk2F2 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.4e+00) | 1 | 2 | [72, 5] | 7.0e-01 1.4e+00 | 1.3e-04 2.8e-04 | 7.0e-01 | 0 |
 | wave_m07_h30 | F3adk2F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 4.2e+00) | 1 | 1 | [77] | 4.2e+00 | 3.3e-03 | 4.2e+00 | 0 |
 | wave_m07_h30 | F3adk2F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 5.9e+04) + inner cap | 1 | 1 | [100] | 5.9e+04 | 1.5e+00 | 5.9e+04 | 0 |
@@ -122,3 +177,7 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | spot_m03_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 4.8e+00) + inner cap | 1 | 1 | [100] | 4.8e+00 | 2.2e-02 | 4.8e+00 | 0 |
 | spot_m03_h30 | F3adk2F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 4.6e+01) + inner cap | 1 | 1 | [100] | 4.6e+01 | 4.2e-01 | 4.6e+01 | 0 |
 | spot_m03_h30 | F3adk2F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.0e+01) + inner cap | 1 | 1 | [100] | 2.0e+01 | 5.4e+00 | 2.0e+01 | 0 |
+| spot_m03_h30 | F3adk2F2 | 4 | 133.3 | failed at step 1: floor | floor: stall at 4.6e-02 G0 + guard refused E1 x2 | 1 | 4 | [15, 18, 21, 28] | 1.3e-01 7.9e-02 4.6e-02 4.9e-02 | 1.3e-03 5.5e-04 4.9e-04 4.8e-04 | 4.6e-02 | 2 |
+| spot_m03_h30 | F3adk2F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 5.1e+02) + inner cap | 1 | 1 | [100] | 5.1e+02 | 3.2e-02 | 5.1e+02 | 0 |
+| spot_m03_h30 | F3adk2F2 | 16 | 533.3 | failed at step 1: non-finite | non-finite + inner cap | 1 | 1 | [100] | - | - | - | 0 |
+| spot_m03_h30 | F3adk2F2 | 32 | 1066.7 | failed at step 1: non-finite | non-finite + inner cap | 1 | 1 | [100] | - | - | - | 0 |
