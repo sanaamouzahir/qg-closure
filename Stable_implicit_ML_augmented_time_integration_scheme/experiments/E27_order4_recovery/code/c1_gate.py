@@ -1,0 +1,276 @@
+"""E27 lane C1 (weekend program 2026-10-10): CHEAP STARTER arms on the heat-dominated gate cells.
+
+ONE change vs the gate cell of the same M in results/GATE_T (pe_run weights + 6c in temperature form, guard + band, E26
+cell code): the multistep history (u_{n-1}, N_{n-1}) at t0 is built from u0 alone instead of from M RK3 steps at h_RK3
+(3M f calls).  The scheme then starts AT t0: the first scheme step goes t0 -> t0 + dt, so the window end is the gate
+cell's and the march has ONE MORE scheme step (it replaces the RK3 interval).  Step, weights, preconditioner, stop rule,
+guard, band, predictor: unchanged (the same E15/E16/E26 functions are called with the same arguments).
+
+Step: E u_{n+1} - dt EW_{n+1} N_{n+1} - dt^2 EW_d Ndot_{n+1} = P u_n + dt EW_n N_n + dt EW_{n-1} N_{n-1},
+N = f - L u, Ndot = J f - L f (L = exact heat Jacobian at u_n).  The step reads N_{n-1} = fn1 - L un1 from the history.
+  ts1  un1 = u0 - dt f0,  fn1 = f0 - dt Jf0          =>  N_{-1} = N0 - dt Ndot0 exactly for ANY L (stiff terms cancel).
+       Cost 2 f (f0 and the FD quotient Jf0).  Defect dt^2 Nddot/2 in N_{-1}: local O(dt^3) in one step.
+  ts2  ts1, take the first step (u1*, f1* = f(u1*), Jf1* = the step's FD quotient), DISCARD it, redo the first step with
+       un1 = u0 - dt f0 + (dt/2)(f1* - f0),  fn1 = f0 - dt Jf0 + (dt/2)(Jf1* - Jf0)
+       => N_{-1} = N0 - dt Ndot0 + (dt/2)(Ndot1* - Ndot0) (Nddot0 by a forward difference): defect O(dt^3) in N_{-1},
+       local O(dt^4) once (compatible with global order 4).  Cost 2 f + one step (counted in the start).
+Accounting (o1_cost_equal.py compatible): start = the starter's f / wall (ts2: incl. the discarded step); the steps =
+every kept scheme step (n_f, wall_s per step as in the gate cells).  Errors vs the same RK3 h/4 references.
+
+Results go to results/C1_<starter>/entries/NEW__<case>__x<M>__<arm>.json (same ids as the gate, one folder per starter,
+so code/o1_cost_equal.py reads them unchanged).  The folder's config.json: {"set", "heat_form", "kinds": ["NEW"],
+"order", "ladder_override", "starter"}.  Entry dispatch = o1_gate.py's (imported; only run_new_gate is replaced).
+Usage (GPU job only; GATE_RES must point at results/C1_<starter>):  python c1_gate.py --next | --remaining | --entry ID
+"""
+import gc
+import hashlib
+import math
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+assert os.environ.get("GATE_RES", "").rstrip("/").split("/")[-1].startswith("C1_"), "GATE_RES must be results/C1_<starter>"
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import o1_gate as G1  # noqa: E402  (binds every output path to GATE_RES)
+
+Z, F, O = G1.Z, G1.F, G1.O
+
+
+def starter():
+    s = G1.config().get("starter")
+    assert s in ("ts1", "ts2"), s
+    return s
+
+
+def _sha(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+
+def taylor_hist(cx, u0, dt):
+    """ts1 history from u0 alone: (hist, f calls)."""
+    S6 = Z.S6
+    f0 = S6.sync(cx.ops._f(u0))
+    if hasattr(cx, "jf"):
+        Jf0 = S6.sync(cx.jf(u0, f0))
+        nf = 2
+    else:                                            # fallback: start_hist(u0, u0) = f(u0) twice + Jf(u0)
+        h = cx.start_hist(u0, u0)
+        f0, Jf0 = h["fn"], S6.sync(h["Jfn"])
+        nf = 3
+    hist = {"un1": u0 - dt * f0, "fn1": f0 - dt * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}
+    return hist, nf
+
+
+def ts2_hist(hist, dt, f1, q1):
+    u0, f0, Jf0 = hist["un"], hist["fn"], hist["Jfn"]
+    return {"un1": u0 - dt * f0 + (0.5 * dt) * (f1 - f0), "fn1": f0 - dt * Jf0 + (0.5 * dt) * (q1 - Jf0),
+            "un": u0, "fn": f0, "Jfn": Jf0}
+
+
+def make_start(cx, u0, dt, step_fn, conf_items):
+    """Returns hist, mem, start record.  step_fn(hist, mem, j) -> (u, fu, q, info, mo, rec, st)."""
+    X, S6 = F.X, Z.S6
+    S6.sync(cx.start_hist(u0, u0)["Jfn"])          # warm-up of the history kernels (as the gate's march), discarded
+    t1 = time.perf_counter()
+    hist, nf = taylor_hist(cx, u0, dt)
+    S6.sync(hist["Jfn"])
+    w = time.perf_counter() - t1
+    start = {"starter": starter(), "wall_rk3_s": 0.0, "f_calls_rk3": 0, "f_calls_hist": nf, "wall_hist_s": w,
+             "fcount_start": nf}
+    mem = X.init_mem(conf_items, hist)
+    return hist, mem, start
+
+
+def ts2_redo(cx, hist, mem, dt, step_fn, start, conf_items):
+    X = F.X
+    t1 = time.perf_counter()
+    u1, fu1, q1, info, mo, rec, st = step_fn(hist, dict(mem), 1)
+    w = time.perf_counter() - t1
+    keep = ("stop_fired", "passes", "inner_its_per_pass", "G_final_over_G0", "failed", "fail_reason", "n_f", "wall_s")
+    start["ts2_first_step"] = {k: rec.get(k) for k in keep}
+    start["f_calls_hist"] += int(rec.get("n_f") or 0)
+    start["fcount_start"] = start["f_calls_hist"]
+    start["wall_hist_s"] += w
+    if rec.get("failed") or not F.finite(u1):
+        return None, None
+    h2 = ts2_hist(hist, dt, fu1, q1)
+    del st, info, mo
+    gc.collect()
+    return h2, X.init_mem(conf_items, h2)
+
+
+# ------------------------------------------------------------------------------------------------ heaters (E15 march)
+def march_heater(cx, case, M, eid, nint, err, arm):
+    """e15_gpu.march15 with the RK3 start replaced (no checkpoint / probe paths: every C1 cell is short)."""
+    X, S6, P = F.X, Z.S6, F.P
+    conf = F.arm_conf(case, arm)
+    h, u0 = cx.S.h_rk3, cx.S.u
+    assert u0.dtype == Z.jnp.float64
+    cls, cap = F.make_e15_class(case, F.class_arm(arm))
+    cfg = P.cfg(P.NEW, tau_in=conf["tau_in"])
+    vcfg = {"items": conf["items"], "rec": None}
+    dt = M * h
+
+    def step_fn(hist, mem, j, e_hist=()):
+        return F.run_step(cls, cap, cx, hist, dt, cfg, vcfg, mem, list(e_hist), j, M, arm)
+
+    hist, mem, start = make_start(cx, u0, dt, step_fn, conf["items"])
+    t1 = time.perf_counter()
+    w_ = cls(cx, hist, dt, cfg, vcfg)              # untimed warm-up step (compilation), discarded
+    w_.e_hist = []
+    w_.run(dict(mem))
+    del w_
+    warm = time.perf_counter() - t1
+    gc.collect()
+    if starter() == "ts2":
+        hist, mem = ts2_redo(cx, hist, mem, dt, step_fn, start, conf["items"])
+        if hist is None:
+            return dict(status="failed_start", case=case, M=M, dt=dt, start=start, steps=[], n_intervals=nint)
+    steps, e_hist, status = [], [], "ok"
+    for j in range(1, nint + 1):
+        u, fu, q, info, mo, rec, st = step_fn(hist, mem, j, e_hist)
+        fin = F.finite(u) and info["status"] != "nonfinite"
+        rec["finite"] = fin
+        if not fin:
+            rec["failed"], rec["fail_reason"] = True, rec["fail_reason"] or "non-finite iterate"
+        if fin:
+            rec["phys"] = F.phys3(u)
+            rec["E4"] = F.WK.e4_pr(u, *cx.gas)
+            if j in err:
+                uref = F.load_ref(case, "h4", j * M, u.shape)
+                rec["err"] = S6.Norm(uref)(u - uref)
+                del uref
+        F.write_step(eid, j, rec)
+        steps.append(rec)
+        G1.log("%s j=%d %s passes=%d G/G0=%.3g err=%s wall=%.2fs fail=%s" % (
+            eid, j, rec["stop_fired"], rec["passes"], rec.get("G_final_over_G0") or float("nan"), rec.get("err"),
+            rec["wall_s"], rec["failed"]))
+        if rec["failed"]:
+            status = "failed_step"
+            break
+        mem = mo
+        if rec.get("e_raw_final") is not None and math.isfinite(rec["e_raw_final"]):
+            e_hist = (e_hist + [float(rec["e_raw_final"])])[-3:]
+        hist = {"un2": hist["un1"], "fn2": hist["fn1"], "un1": hist["un"], "fn1": hist["fn"], "un": u, "fn": fu}
+        del st, q, info
+        gc.collect()
+    stops = {}
+    for s in steps:
+        stops[s["stop_fired"]] = stops.get(s["stop_fired"], 0) + 1
+    return {"status": status, "case": case, "M": M, "dt": dt, "h_rk3": h, "t0": cx.S.t, "arm": arm,
+            "conf": {k: (list(v) if isinstance(v, tuple) else v) for k, v in conf.items()}, "cfg": cfg,
+            "n_intervals": nint, "n_steps_planned": nint, "n_steps_done": len(steps), "start": start, "warmup_s": warm,
+            "steps": steps, "stops": stops, "failed_at_interval": next((s["j"] for s in steps if s["failed"]), None),
+            "fail_reason": next((s["fail_reason"] for s in steps if s["failed"]), None),
+            "n_E1": sum(1 for s in steps if s["stop_fired"] == "E1"), "t_f_ms": cx.t_f, "unit": cx.unit,
+            "peak_mem_GB": (F.E.peak_bytes() or 0) / 1e9}
+
+
+# ------------------------------------------------------------------------------------------------ hot bump (E16 march)
+def march_hot(cx, M, eid):
+    """e16_gpu.march16 (arm ii: u0 = u_n, no predictor) with the RK3 start replaced."""
+    G = Z.G
+    X, S6, P = G.X, Z.S6, G.P
+    case = "HOT_64"
+    arm = "ii"
+    cs = G.PLAN[case]
+    nint = cs["nsteps"] + 1
+    conf = X.CONF["heater"]
+    h, u0 = cx.S.h_rk3, cx.S.u
+    cls, cap = G.make_e16_class(arm)
+    cfg = P.cfg(P.NEW, tau_in=conf["tau_in"])
+    vcfg = {"items": conf["items"], "rec": None}
+    dt = M * h
+
+    def step_fn(hist, mem, j, e_hist=()):
+        return F.run_step(cls, cap, cx, hist, dt, cfg, vcfg, mem, list(e_hist), j, M, arm)
+
+    hist, mem, start = make_start(cx, u0, dt, step_fn, conf["items"])
+    t1 = time.perf_counter()
+    w_ = cls(cx, hist, dt, cfg, vcfg)
+    w_.e_hist = []
+    w_.run(dict(mem))
+    del w_
+    warm = time.perf_counter() - t1
+    gc.collect()
+    if starter() == "ts2":
+        hist, mem = ts2_redo(cx, hist, mem, dt, step_fn, start, conf["items"])
+        if hist is None:
+            return dict(status="failed_start", case=case, M=M, dt=dt, start=start, steps=[], n_intervals=nint)
+    steps, e_hist, status = [], [], "ok"
+    for j in range(1, nint + 1):
+        u, fu, q, info, mo, rec, st = step_fn(hist, mem, j, e_hist)
+        G.e16_fields(st, rec)
+        fin = F.finite(u) and info["status"] != "nonfinite"
+        rec["finite"] = fin
+        if not fin:
+            rec["failed"], rec["fail_reason"] = True, rec["fail_reason"] or "non-finite iterate"
+        if fin:
+            uref = G.load_ref(case, j * M, u.shape)
+            rec["err"] = S6.Norm(uref)(u - uref)
+            del uref
+        G.write_step(eid, j, rec)
+        steps.append(rec)
+        G1.log("%s j=%d %s passes=%d inner=%s G/G0=%s err=%s wall=%.2fs fail=%s" % (
+            eid, j, rec["stop_fired"], rec["passes"], rec["inner_its_per_pass"], rec.get("G_final_over_G0"),
+            rec.get("err"), rec["wall_s"], rec["failed"]))
+        if rec["failed"]:
+            status = "failed_step"
+            break
+        mem = mo
+        if rec.get("e_raw_final") is not None and math.isfinite(rec["e_raw_final"]):
+            e_hist = (e_hist + [float(rec["e_raw_final"])])[-3:]
+        hist = {"un2": hist["un1"], "fn2": hist["fn1"], "un1": hist["un"], "fn1": hist["fn"], "un": u, "fn": fu}
+        del st, q, info
+        gc.collect()
+    stops = {}
+    for s in steps:
+        stops[s["stop_fired"]] = stops.get(s["stop_fired"], 0) + 1
+    return {"status": status, "case": case, "M": M, "dt": dt, "h_unit": h, "t0": cx.S.t, "arm": arm,
+            "n_intervals": nint, "n_steps_planned": nint, "n_steps_done": len(steps), "start": start,
+            "warmup_s": warm, "steps": steps, "stops": stops, "conf": {k: (list(v) if isinstance(v, tuple) else v)
+                                                                       for k, v in conf.items()}, "cfg": cfg,
+            "failed_at_interval": next((s["j"] for s in steps if s["failed"]), None),
+            "fail_reason": next((s["fail_reason"] for s in steps if s["failed"]), None),
+            "t_f_ms": cx.t_f, "unit_costs": cx.unit, "peak_mem_GB": (F.E.peak_bytes() or 0) / 1e9}
+
+
+# ------------------------------------------------------------------------------------------------ entry
+def c1_run_new_gate(cx, case, M, arm):
+    s = G1.config()["set"]
+    info = O.install_set(s)
+    G1.heat_form_install()
+    eid = "NEW|%s|x%d|%s" % (case, M, arm)
+    if case == "HOT_64":
+        assert arm == "ii5g"
+        row = march_hot(cx, M, eid)
+        row["arm_desc"] = "hot bump: u0 = u_n (E16 arm ii), items 1+3+5, E1 + guard 1e-3; C1 starter " + starter()
+    else:
+        row = march_heater(cx, case, M, eid, Z.nint_of(case, M), set(Z.err_js(case, M)), arm)
+        row["arm_desc"] = Z.ARM_DESC.get(arm, arm) + "; C1 starter " + starter()
+    row["arm"] = arm
+    row.update({k: v for k, v in Z.common(cx, case).items() if k not in row})
+    row["recon"] = cx.recon_info["flag"]
+    nint = row["n_intervals"]
+    if row.get("steps"):
+        row = Z.summarize_steps(row, case, M)
+    t = row.setdefault("totals", {})
+    t["steps_planned"] = nint
+    row["n_scheme_steps_planned"] = nint
+    row["completed"] = (row.get("status") == "ok" and len(row.get("steps") or []) == nint
+                        and not any(x.get("failed") for x in row.get("steps") or []))
+    row["set_info"] = info
+    row["mheat_counts"] = O.mh_counts()
+    row["dt"] = M * cx.S.h_rk3
+    row["M"] = M
+    row["c1"] = {"starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
+                 "one_change": "starter (history at t0 from u0) vs the GATE_T cell of the same M"}
+    return row
+
+
+G1.run_new_gate = c1_run_new_gate
+
+if __name__ == "__main__":
+    G1.main()

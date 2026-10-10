@@ -418,3 +418,19 @@ Append-only. Times EDT, laptop clock.
     5 / 10 / 20× vs exact cubic 9.022e-11 (10×) / 1.209e-9 (20×): 2.5× / 6.9× smaller, order only 2.3 (small-Δt floor,
     likely the FD slope products as in 1D). Unstable (ρ 1.75) → recorded as an order finding, not pursued.
   * S64 + S2 Lref1: void (no GPU on the node), requeued.
+
+## C1 — cost on heat-dominated cases (weekend lane C1, started 2026-10-10 afternoon)
+- 2026-10-10 13:35 EDT decomposition (fetched data only, no cluster): report/C1_cost_decomposition.md, code/c1_decomp.py (agrees with
+  O1's report/GATE_cost_decomposition.md digit for digit). Finding: the RK3 start interval (3M f) is 81–98 % of our f on
+  the large-step heater / hot-bump cells (strong heater 450 h: 1353 of 1566 f, 72 of 108 s). Per scheme step: 7 f floor
+  at 10–90 h (3 residual f + 2 slope f + 2 chord products; 1 chord product = 1 f since J(Jv) is lagged; inner its/pass
+  = 1.0), 11–20 f at 450 h / weak 300 h / hot bump. Wall per step: f 37–47 %, heat block (exact L + heat CG + vector ops)
+  45–60 %, GCRO linear algebra 2–6 %. Candidates ruled out with numbers: analytic heat JVP (heat = 1.6 % of f), chord
+  reuse (0 f), one-pass acceptance (guard blocks it at >= 50 h), better predictor (hot bump only; u_n start ruled).
+  Estimates reconciled with O1's code/o1_cost_equal.py (accounting b + 2 f + one extra scheme step).
+- 2026-10-10 13:35 EDT starter arms TS1 / TS2 (design approved by the coordinator): code/c1_gate.py (o1_gate dispatch; only the start of
+  march15 / march16 replaced), code/c1_job.slurm (1 GPU, nice 1000). Folders results/C1_pf_ts1, C1_pf_ts2 (pe_pfloor +
+  T form = phase-2 base, baseline GATE_TP) and C1_ts1, C1_ts2 (pe_run + T form, baseline GATE_T); cells hot bump 500 /
+  1000 Δt_cond, strong heater 450 / 90 / 1000 h, weak heater 300 / 90 h. Deployed sha-checked (deploy_o1.sh); remote
+  o1_gate / o1_gpu / e27_gpu / e26_gpu / pe_run identical to the laptop. Job 25508413 submitted then cancelled while
+  pending (own job; resubmitted with the pe_pfloor folders after the PHASE-2 base change) -> job 25508503.
