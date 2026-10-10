@@ -46,3 +46,24 @@ state where f is non-finite (G0 non-finite). The same happens on the shocked clo
   p = log2(R) and was wrong. The blast verdict rests on robustness alone: failed steps and limiter cycles, which need no
   reference. Error comparisons (ours at 10× with the u_n start vs RK3, the split at 5×) are withdrawn until a converged
   reference exists (RK3 at h/16, or a Richardson estimate).
+
+## 2026-10-10 16:20 EDT — for O2: slab with pressure 64³, whole planes of faces switch the positivity limiter inside a step
+**Case.** P3 slab with pressure (a conduction front into a cold background at T = 1e-3), 64³ (Δx = 1/64), t₀ = 0.72043,
+h_RK3 = 1.2296e-3 (heat-limited). Smooth-family config. The E30 reference is NOT converged on this case (corrected RK3
+order −0.2), so only robustness is reported, no errors.
+
+**What happens.** 1×, 2×, 10× and 20× complete the window. 5× fails at the first scheme step: pass 1 RAISES ‖G‖ to
+2.28‖G0‖ after a 3-iteration inner solve. 50× and 100× are non-finite at the predictor (local item, being tested with the
+u_n start).
+
+**Diagnostic arms at 5× (one change each).**
+- Limiter counts: the interpolation-limited face count jumps between 8192 and 24 576 (= 2·64² and 6·64², i.e. whole
+  planes) from one f call to the next, already in the warm-up step.
+- Heater-family config (items 1+3+5, τ_in 3e-2): same failure (2.28).
+- Limiter frozen at the union: same failure (2.28).
+- u_n start: pass 1 reaches 0.0027‖G0‖, then pass 2 rises to 0.052 (floor), so the step still fails.
+
+**Reading.** This is the weak-heater / blast class (non-smooth f from positivity-limiter switching), here at plane
+scale. The cold background sits at the limiter's positivity threshold. A smooth or fully frozen limiter treatment is
+needed. 10× and 20× pass with 2–3 guard refusals, so the failure is not monotone in Δt, as on the weak heater (fails at
+10×/20×, passes 50–300×).
