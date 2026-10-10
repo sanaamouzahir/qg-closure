@@ -127,3 +127,24 @@ Append-only. Times EDT, laptop clock.
 - STOP before B4 / Part C (report/E27_report.md): B3's pass criterion (1D order >= 3.8) is unattainable even with exact
   weights; candidates can only be judged in 3D; objective and B' need Sanaa's ruling. Some 1D tight jobs still running
   on the laptop (write into results/A2 when they finish; not in this commit).
+
+## Part B′ — lane O2 (weekend program, 2026-10-09 evening)
+- ~20:30 lane O2 started (WEEKEND_ORDERS_20261009.md). Part B′ spec finalised: spec/E27_PartBprime_spec.md (the DRAFT
+  file is kept unchanged as history). Hypotheses (a) stiff start component, (b) history start values, (c) solve / FD /
+  stop floor, (d) κ′ frozen at u_n in L, (e) reference convergence, (f) 64³ resolution.
+- (c1) RESOLVED from the E26 tight step records (read-only, /orcd/pool/005/sanaamz/E26/results/steps/DIAG__*tight*):
+  at step 1 the Newton updates fall to round-off (20×: |d| = 1.7e-4, 2.4e-7, 1.5e-10, 1.3e-13, then 9.3e-14 flat) while
+  the true residual stalls at 4.8e-10 |G0| (8.2e-11 absolute): that floor is the rounding noise of the FD slope inside
+  the residual, not an unconverged iterate. 1e-10 |G0| lies below it at every M (floor/G0 = 3.4e-10, 1.2e-9, 9.6e-10,
+  4.8e-10 at M = 2, 5, 10, 20), so the pass cap ends the step as a failure. The tight step-1 error equals the adopted
+  step-1 error to 3 digits (M = 5: 1.6879e-10 vs 1.6880e-10; 10: 9.241e-10 vs 9.243e-10; 20: 4.608e-9 vs 4.623e-9):
+  the solve is not the step-1 error.
+- A4 per-step records (results/A4/steps): kex 10× steps 9–11 were accepted after 2 passes (S0 1e-6 clause) with a
+  last update of 1.7e-7 (the next one would have been ~5e-10); the error rose 2.01e-10 → 2.65e-10 over those steps and
+  then decayed again. A converged-solve arm (stop on update round-off) measures this share (stage S1C).
+- RK3 at h_RK3 has error 1.33e-11 at 10 h and 1.48e-12 at 20 h on 128³ (64³: 4.8e-9 at 1 h, 3.0e-10 at 10 h, 8.9e-11 at
+  20 h): every method's early error decays — a fast transient in the start state (the t0 state was evolved with WENO5-Z
+  weights; f switches to linear weights at t0). The first scheme step reads N_{n−1} = N(u0) inside that transient.
+- Code: code/o2_gpu.py (entries DERIV / CELL; variants base, dconv, Lpred, Lmid, Lref1; band split of every error),
+  code/o2_job.slurm (chain, one process per entry, o2_ job names). Deployed (DEPLOY OK, sha256 equal). Smoke job
+  o2_SMK 25452588 (64³: derivative profile, one L-at-predictor cell, one exact-weight converged-solve cell).

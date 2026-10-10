@@ -1551,3 +1551,25 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   preconditioned operator); an isolating arm (running weights in the same form) shows the form changes nothing (1D and
   3D). test_krylov.py (PASS 9e-11) is the machine check.
 - Rule: never multiply a transcendental (Krylov/expm) weight by a large polynomial; test against dense at the largest |x|.
+
+## 2026-10-09 [E27 Part B′, lane O2] `$` in a `wsl ssh orcdw '...'` command is expanded by the LOCAL WSL shell
+- Symptom: a submit loop `for g in S1 S1C; do j=$(sbatch ...); echo $g $j; done` sent through `wsl ssh orcdw '...'`
+  printed empty lines, created no job, and appended two lines "  gen 1 <date>" (empty id and group) to results/O2/JOBS.
+- Cause: `wsl <cmd>` runs the arguments through the WSL default shell, so `$(...)` and `$var` were expanded on the
+  laptop side (where sbatch does not exist) before ssh sent the command; the single quotes protect only from Git Bash.
+- Action: jobs resubmitted one by one with literal commands (25452747 o2_S1, 25452749 o2_S1C, squeue-verified); the
+  JOBS file corrected (the two empty lines removed, the manual ids added). Anything with `$` now goes as a script on
+  stdin (`wsl ssh orcdw 'bash -s' < file`), as deploy_e27.sh already does.
+- Rule: never put `$` (variables, command substitution) inside a `wsl ssh orcdw '...'` string; send such commands as a
+  script through `bash -s`, and verify every submission with squeue.
+
+## 2026-10-09 [E27 Part B′, lane O2] update-norm stop with exact Krylov weights stalls at 1.0e-10
+- Symptom: the converged-solve smoke cell (Taylor–Green 64³, developed start, 20× h_RK3, exact weights) failed its last
+  step at the pass cap: Newton updates fell to 9.5e-11 and then stayed at 1.0e-10 for 12 passes; the stall clause
+  required ≤ 1e-10.
+- Cause: the exact weights are applied by Krylov with relative tolerance 1e-10, so the residual itself carries noise at
+  that level; the update cannot fall below it (running weights reach 6e-13).
+- Action: stall threshold raised to 1e-9 (accept when the update stops shrinking below 1e-9); a separate one-change arm
+  with Krylov tolerance 1e-12 (S4) measures whether this noise is part of the exact-weight error.
+- Rule: a converged-solve reference must take its floor from the noisiest operator in the residual (FD slope ~1e-13,
+  Krylov weights ~tol); check the update floor in a smoke before a production stall threshold is fixed.
