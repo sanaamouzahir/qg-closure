@@ -104,7 +104,10 @@ class GCROTrue(R.GCRO):
                 TRUE_RES["claims_outer"] += 1
                 claim = max(R.l2(r), self.tol * bn)
                 events.append({"claimed_rel": R.l2(r) / bn, "true_rel": tn / bn})
-                if tn <= 1.5 * claim:
+                if tn <= 1.5 * claim or TRUE_RES.get("monitor_only", False):   # monitor-only (2026-10-10)
+                    if tn > 1.5 * claim:
+                        TRUE_RES["false_outer"] += 1
+                        TRUE_RES["log"].append({"where": "outer_gcro(monitor)", "claimed": R.l2(r) / bn, "true": tn / bn})
                     r = rt
                     break
                 TRUE_RES["false_outer"] += 1

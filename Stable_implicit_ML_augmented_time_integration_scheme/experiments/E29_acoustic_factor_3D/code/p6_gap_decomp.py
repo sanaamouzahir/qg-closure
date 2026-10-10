@@ -127,7 +127,16 @@ class Replica:
                     Fh = cen - 0.5 * self.roe_abs(WL, WR, UL, UR, d, UR - UL)
                 else:                                     # 'roe_frozen': |A| at the BASE state's face Roe average
                     bWL, bWR, bUL, bUR = self.faces(self.ubase, d)
-                    Fh = cen - 0.5 * self.roe_abs(bWL, bWR, bUL, bUR, d, UR - UL)
+                    # positivity fallback (E29 2026-10-10, heaters): where a reconstructed BASE face state has rho <= 0
+                    # or p <= 0 (linear upwind-5 overshoot at a cold/hot contact; the real f's interpolation limiter
+                    # acts there), the frozen |A| uses the Roe average of the two adjacent CELL states instead.
+                    # Identical wherever the face states are positive (every Taylor-Green face).
+                    ub = self.ubase
+                    cW = self.prim(ub)
+                    ok = (bWL[0] > 0) & (bWR[0] > 0) & (bWL[4] > 0) & (bWR[4] > 0)
+                    sel = lambda a, b: jnp.where(ok[None], a, b)  # noqa: E731
+                    Fh = cen - 0.5 * self.roe_abs(sel(bWL, cW), sel(bWR, jnp.roll(cW, -1, ax)), sel(bUL, ub),
+                                                  sel(bUR, jnp.roll(ub, -1, ax)), d, UR - UL)
             out = out - (Fh - jnp.roll(Fh, 1, ax)) / self.dx
         return out
 

@@ -66,7 +66,13 @@ def set_path():
 
 
 ARMS = {"base": None, "ac": {"k": 2, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off"},
-        "ack1": {"k": 1, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off"}}
+        "ack1": {"k": 1, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off"},
+        # one-change arms against 'ac' (2026-10-10, after the 80x profile: the in-situ heat block is ~0.16 s = 2.6 f per
+        # apply, 2 per k=2 M^-1, 63 % of M^-1 wall; mu^-1 7 %, A_lin 27 %)
+        "ac_tcg1": {"k": 2, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off", "tau_cg": 1e-1},
+        "ac_tau1": {"k": 2, "tau_ac": 1e-1, "llin": "face", "heat": "prod", "visc": "off"},
+        "ac_k3": {"k": 3, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off"}}
+LEVER_MS = {"E29_TGV128": [120, 200]}            # where the heat-only solve stalls (52-100 inner per pass)
 # visc off: production Ops has no viscous-only residual; mu = 1e-6 on every scope case (viscous share of (J - L)v
 # measured 1e-5 on the developed TGV state, results/P3/llin_check.json) - declared
 AC_LOG = []
@@ -111,6 +117,7 @@ def entries():
             for arm in arms:
                 E.append("E29|%s|x%d|%s" % (name, M, arm))
         E += ["SPLIT|%s|x%d" % (name, M) for M in SPLIT_MS.get(name, [])]
+        E += ["E29|%s|x%d|%s" % (name, M, a) for M in LEVER_MS.get(name, []) for a in ("ac_tcg1", "ac_tau1", "ac_k3")]
     return E
 
 

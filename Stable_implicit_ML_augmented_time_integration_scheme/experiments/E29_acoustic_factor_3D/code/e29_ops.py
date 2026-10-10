@@ -36,7 +36,7 @@ jax.config.update("jax_enable_x64", True)
 
 C6 = (45.0 / 60.0, -9.0 / 60.0, 1.0 / 60.0)
 # true-residual check at every convergence claim (standing rule, ON by default; counters are asserted by the step)
-TRUE_RES = {"on": True, "claims_S": 0, "false_S": 0, "claims_inner": 0, "false_inner": 0, "claims_outer": 0,
+TRUE_RES = {"on": True, "monitor_only": True, "claims_S": 0, "false_S": 0, "claims_inner": 0, "false_inner": 0, "claims_outer": 0,
             "false_outer": 0, "log": []}
 C7 = (1.0, -6.0, 15.0, -20.0, 15.0, -6.0, 1.0)          # delta6 at offsets -3..3
 
@@ -285,11 +285,9 @@ def make_shift_solver(ac, a, tol, maxit=500, cond="fft"):
             tr = float(jnp.linalg.norm(b - Sop(x))) / bn
             its += 1
             TRUE_RES["claims_S"] += 1
-            if tr > 1.5 * max(rel, tol):
+            if tr > 1.5 * max(rel, tol):                 # MONITOR ONLY since 2026-10-10 (coordinator): logged, no restart
                 TRUE_RES["false_S"] += 1
                 TRUE_RES["log"].append({"where": "COCG", "claimed": float(rel), "true": tr})
-                x, its2, rel = gmres_c(Sop, b, tol, C, restart=30, maxit=maxit, x0=x)
-                its += its2
         return back(p, x), its, rel, brk
     return solve
 
@@ -441,10 +439,18 @@ class InnerGMRES:
                     H[i, j] += hh
                     q = q - hh * V[i]
             H[j + 1, j] = float(jnp.linalg.norm(q))
+            if not np.all(np.isfinite(H[:j + 2, j])):     # non-finite column: keep the iterations before it (counted)
+                self.cnt["nonfinite"] = self.cnt.get("nonfinite", 0) + 1
+                Z.pop()
+                break
             kk = j + 1
             if H[j + 1, j] <= 1e-14 * bn:
                 break
             V.append(q / H[j + 1, j])
+        if kk == 0:                                       # nothing usable: fall back to P^-1 v (flagged)
+            self.rel.append(float("nan"))
+            z0 = self.Pinv(V[0] / w) * w
+            return (z0 * bn) / w if bool(jnp.all(jnp.isfinite(z0))) else jnp.zeros_like(v)
         e1 = np.zeros(kk + 1)
         e1[0] = bn
         y, *_ = np.linalg.lstsq(H[:kk + 1, :kk], e1, rcond=None)

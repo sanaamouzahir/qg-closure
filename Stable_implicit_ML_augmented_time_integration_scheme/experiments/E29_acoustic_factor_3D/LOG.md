@@ -359,3 +359,53 @@
   1 ms (no recompile). Deployed; the 10x ac cell was cancelled with its job (25508509, scancel own job) and the
   acoustic arms now start at acoustic CFL >= 0.7 (80/120/200 x on the K = 1200 window; 10/20/40 x base only):
   at CFL 0.18 the heat-only solve already converges in 2.9 passes / 8 inner its per step.
+
+- 2026-10-10 15:15 EDT LAPTOP fixed-window ladder on the provisional base (pe_run weights, T-form heat block; TGV 16^3 developed,
+  T = t0 + 36 dt(CFL 1), common end t = 2.9562; 1 RK3 start + N-1 steps; medians per step; counts primary):
+  | CFL | M | heat x_max (power) | AC k=2 face: steps, error, f/step, inner/step | HT (T-form heat-only base): steps, error, f/step, inner/step | H (production control) |
+  |---|---|---|---|---|---|
+  | 1 | 7.5 | 8.3 | 35/35, 3.129e-5, 22, 6 | 35/35, 3.128e-5, 50, 20 | 35/35, 3.128e-5, 50, 20 |
+  | 2 | 14.9 | 16.5 | 17/17, 4.781e-4, 50, 18 | 17/17, 4.779e-4, 216, 101 | 17/17, 4.779e-4, 220, 103 |
+  | 3 | 22.4 | 24.8 | 11/11, 2.170e-3, 78, 32 | 11/11, 2.169e-3, 608, 300 | 11/11, 2.170e-3, 608, 300 |
+  | 4 | 29.9 | 33.1 | 8/8, 5.011e-3, 169, 76 | FAILED at step 2 | FAILED step 1 |
+  | 6 | 44.8 | 49.6 | 5/5, 5.695e-3, 466, 224 | FAILED step 1 | FAILED step 1 |
+  Orders on the common end time (AC): 3.93 (1->2), 3.78 (2->3), 2.96 (3->4), 0.31 (4->6).
+  TIGHT-SOLVE control (option B, production heat, tau_in 1e-6 instead of 3e-3, one change vs win36): CFL 3 error
+  2.156572e-3 vs 2.156534e-3, CFL 6 5.907837e-3 vs 5.907713e-3 - identical to 4-5 digits: the saturation is NOT solve
+  error. Error anatomy (saved end states, AC arm): the velocity error is 96-100 % DILATATIONAL at every CFL; relative
+  velocity error 8.2e-5 / 1.3e-3 / 5.9e-3 / 1.39e-2 / 1.38e-2 at CFL 1 / 2 / 3 / 4 / 6 - it saturates at ~1.4 % = the
+  size of the acoustic content once acoustic CFL > ~3-4 (the acoustic waves are no longer time-resolved; their error is
+  their amplitude). The vortical part is not where the error is. Reading for the verdict: past acoustic CFL ~3 the
+  acoustic factor buys stability and cost, and the accuracy price is the (small) acoustic content of the flow; error
+  vs RK3 in the scheme norm then stops scaling with dt, for any implicit scheme.
+
+- 2026-10-10 15:29 EDT tau_ac arm (laptop, TGV 16^3 developed, CFL 4, isolated GCRO(10) on step 1, T-form heat, k = 2 face):
+  tau_ac 1e-6: 22 its, 48 f, 176 S matvecs; 1e-3: 21 its, 46 f, 126 S; 1e-1: 21 its, 46 f, 84 S -> equal outer counts
+  at half the shifted-solve work (agrees with E28 T4). k = 1 (product only, tau 1e-6): 36 its, 76 f, 144 S, no A_lin.
+  GPU-cost reading (per inner it: k=2 5.5 f, k=1 2.86 f): k=2 22 x 5.5 = 121 f-eq vs k=1 36 x 2.86 = 103 f-eq at CFL 4.
+  HEATER (laptop Q1 16^3 developed, t = 0.60; h_RK3 1.758e-3, acoustic CFL of h_RK3 0.0184, T from 1.0e-3 to 0.38,
+  heat x_max ~62 at CFL 1): the face-based L_conv returned NaN - the frozen face Roe average takes sqrt of a negative
+  pressure where the linear upwind-5 reconstruction of the cold/hot contact overshoots (the real f's interpolation
+  limiter acts there). Fix (one change, Replica 'roe_frozen'): positivity fallback to the Roe average of the two
+  adjacent CELL states where a base face state has rho <= 0 or p <= 0; Taylor-Green unchanged (gap 1.863e-3 before and
+  after); heater finite, gap vs J 8.2 % (the limiter's nonlinear part). Also: inner GMRES now keeps the iterations
+  before a non-finite column (counted) and falls back to P^-1 instead of raising. Both deployed (no effect on the
+  running Taylor-Green cells). Heater window ladder relaunched (T = 24 dt(CFL 1); AC k=2, HT, AC k=1).
+
+- 2026-10-10 15:40 EDT GPU LADDER (TGV 128^3, pe_pfloor + T-form, K = 1200 h_RK3, error at t0 + 0.1224; f = raw, wall = s,
+  start / steps / total; L40S mit_normal_gpu; deterministic flag):
+  | M | CFL | arm | steps | error | f | wall | passes | inner |
+  |---|---|---|---|---|---|---|---|---|
+  | 10 | 0.18 | base | 119/119 | 1.08e-9 | 33 / 2824 / 2857 | 2 / 336 / 338 | 340 | 953 |
+  | 20 | 0.36 | base | 59/59 | 1.13e-9 | 63 / 1882 / 1945 | 3 / 248 / 252 | 177 | 705 |
+  | 40 | 0.71 | base | 29/29 | 2.70e-8 | 123 / 1582 / 1705 | 7 / 241 / 247 | 110 | 652 |
+  | 80 | 1.42 | base | 14/14 | 2.02e-7 | 243 / 1400 / 1643 | 13 / 264 / 277 | 35 | 651 |
+  | 80 | 1.42 | ac k=2 | 14/14 | 2.04e-7 | 243 / 1060 / 1303 | 13 / 354 / 367 | 28 | 488 |
+  | 80 | 1.42 | ack1 (k=1) | 14/14 | 2.04e-7 | 243 / 1812 / 2055 | 13 / 359 / 372 | 28 | 864 |
+  RK3 at h_RK3 on the same window: 3.34e-12, 3600 f, 191 s. At 80x (CFL 1.4) the heat-only solve is NOT acoustic-limited
+  (2-3 passes, ~39 inner per step): k=2 saves 21 % raw f but costs +32 % wall. In-situ profile (step 3, from the cell's
+  own counters): the heat block costs 0.157 s per apply (~2.6 f; 74 CG its per apply, against 5-9 per factor in the
+  random-vector COST probe) and k=2 applies it twice per M^-1: heat 11.6 s / mu^-1 1.4 s / A_lin 4.9 s of 18.3 s M^-1
+  wall. Base: 0.17 s per heat-block M^-1, 0.15 s per chord product. One-change lever arms queued at 120x and 200x
+  (where the heat-only solve stalls): heat CG 1e-1 inside P (ac_tcg1), tau_ac 1e-1 (ac_tau1), k = 3 (ac_k3).
+  True-residual rule now MONITOR-ONLY (coordinator: never helped in 3D, its restart diverged in 1D): logged, no restart.
