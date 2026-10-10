@@ -84,3 +84,26 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
 CLOCK CORRECTION (2026-10-10 00:56 EDT): the stamps "2026-10-10 ~01:50", "~03:30" and "~05:30" on items 3–6 above were not read from
 `date` and are wrong (some lie ahead of the clock). Those items were written between 2026-10-10 00:00 and 00:55 EDT.
 Content unchanged. Times from here on are `date` output (EDT).
+
+7. (2026-10-10 01:19 EDT) FOR O1 + REPORT TO MAIN — a structure change that removes the remaining loss (accuracy only; stability
+   and the rational form are O1's job). Add Ṅ_n (the slope at the OLD point) to the step's N data: quartic Hermite on
+   N_{n-1}, N_n, Ṅ_n, N_{n+1}, Ṅ_{n+1} instead of the cubic on N_{n-1}, N_n, N_{n+1}, Ṅ_{n+1}:
+       u_{n+1} − Δt W1 N(u) − Δt² Wd Ṅ(u) = e^X u_n + Δt Wn N_n + Δt Wm N_{n−1} + Δt² Wdn Ṅ_n,
+   W = Σ_k c_k k! φ_{k+1}(X) for the quartic basis (code/o2_h5.py; machine check: exact for quartic N, 2e-14).
+   1D mirror (entropy wave, κ0 T³, exact weights, developed start, tight solve), error at the common end time:
+   | M (×h_RK3) | |x|max | production cubic (ε 1e-7) | quartic + Ṅ_n (ε 1e-7) | quartic + Ṅ_n (ε 1e-8) | ratio cubic / quartic (ε 1e-8) |
+   |---|---|---|---|---|---|
+   | 16 | 36 | 2.244e-9 | 8.896e-11 | 8.663e-11 | 26 |
+   | 8 | 18 | 1.688e-10 | 5.288e-12 | 3.437e-12 | 49 |
+   | 4 | 9 | 1.315e-11 | 1.582e-12 | 2.360e-13 | 56 |
+   | 2 | 4.5 | 2.254e-12 | 7.663e-13 | 8.457e-14 | 27 |
+   Orders (ε 1e-8): 4.66 (8→16), 3.86 (4→8); below M = 4 the 1D tight-solve FD-noise floor (~5e-14 … 1e-13, the same
+   with constant κ: 4.8e-14 at M = 2) is reached. With ε 1e-7 the quartic step floors at ~1e-12 (∝ ε: ε 1e-6 gives
+   1.5e-11 at M = 4): the one-sided FD error of the slope products now matters, so Ṅ_n (and Ṅ_{n+1}) want ε ~1e-8 or a
+   central product. In production Ṅ_n is the previous step's stored slope product (reuse item 5's q = J f(u_{n+1})),
+   so the change costs one L application per step and NO f call (plus one f if a central product is wanted).
+   Equal-error step gain ≈ (26…56)^{1/4} ≈ 2.3…2.7× at fixed order. NOT tested: stability (ρ map of a rational form),
+   3D. The κ(T) M² term of the cubic step disappears in this variant (nl 2.36e-13 vs constant κ 1.34e-13 at M = 4).
+   L placement in 3D confirmed irrelevant (Taylor–Green 128³, pe_run, developed start, converged solve: L at
+   (u_n + u^P)/2 → 1.320e-11 / 9.031e-11 / 1.210e-9 at 5/10/20×, L at u^P → 9.030e-11 at 10×; L at u_n → 1.320e-11 /
+   9.031e-11 / 1.210e-9; the patch is active: G0 differs in the 4th digit).

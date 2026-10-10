@@ -312,3 +312,9 @@ Append-only. Times EDT, laptop clock.
   and are WRONG. Every entry from "~22:45 RESULTS (c2 complete)" to here was written between 2026-10-09 ~22:40 EDT and
   2026-10-10 00:55 EDT. The content is unchanged. From this entry on every time is `date` output (EDT; ORCD log
   stamps are UTC and labelled so).
+- 2026-10-10 01:19 EDT 1D quartic-with-Ṅ_n variant (code/o2_h5.py, driver --interp h5; exactness machine check 2e-14): errors 26–56×
+  below the production cubic at M = 16…2 with ε = 1e-8 (table in report/PartBprime_findings.md item 7); with ε = 1e-7
+  it floors at ~1e-12 (∝ ε). 3D S2: L at the midpoint / predictor = L at u_n to 4 digits (patch active, G0 differs) —
+  (d) as "where L is frozen" closed. Heated pulse 1D: κ0 T³ orders 4.20/3.90/3.75, constant κ 3.93/3.86/3.73 (the M²
+  term hidden below a 100× larger 4th-order error). Drift arms finished; tight 1e-10 + reset fails as expected
+  (Taylor–Green 20×: FD residual floor; strong heater 1000 h: chord stall at step 2).
