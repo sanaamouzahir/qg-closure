@@ -80,10 +80,19 @@ are "loaded" (shared laptop), so f-calls and products are the primary cost.
 | | P + reset | 18.0 | 29.0 | **271, 0.219** | fails step 1 |
 | | **P + TH** | **18.0, 9.86e-4** | **23.2, 8.97e-3** | **55.6, 0.219** | (queued) |
 | | P + TH + reset | 18.0 | 24.5 | 60.5, 0.219 | – |
-| | P + cg5 | 17.8 | 22.6 | VOID (the wall cap counted the 04:03-13:04 laptop sleep); rerun queued | fails step 1 |
+| | P + cg5 | 17.8 | 22.6 | 58.3, 0.219 (rerun after the sleep-void cell) | fails step 1 |
+| | P + cg7 | 17.8 | 23.0 | 56.8, 0.219 | fails step 1 |
+| | P + cg7 + reset | 18.0 | 23.9 | 59.4, 0.219 | fails step 1 |
+| | P + k3 / P + k4 | 14.0 / 14.0 | 22.6 / 18.6 | fails step 1 / step 2 | fails step 1 |
+| | P + adbase | fails step 1 | fails step 1 | fails step 1 | fails step 1 |
+| | P + reset + band | 18.0 | 29.0 | 271, 0.219 (rerun after the sleep-void cell) | fails step 1 |
 | | heat-only H + TH | fails step 1 | fails step 1 | fails step 1 | – |
 | wave at rest, heat 30 | heat-only H (production) | fails step 1 | fails step 1 | fails step 1 | – |
-| | P (T7) | – | 32 f/step, err 3.5e-2 (T7 march) | fails step 1 (T7) | – |
+| | P | 14.1, 2.70e-3 | 32.4, 3.45e-2 | fails step 1 | fails step 1 |
+| | P + band / P + reset / P + reset + band | 14.1 / 14.7 / 14.7 | 32.4 / 30.6 / 30.6 | all fail step 1 | all fail step 1 |
+| | P + cg5 / P + cg7 | 14.2 / 14.9 | 28.2 / 30.6 | fail step 1 | fail step 1 |
+| | P + k4 | 10.4 | 17.2 | fails step 1 | fails step 1 |
+| | P + adbase | fails step 1 | fails step 1 | fails step 1 | fails step 1 |
 | | **P + TH** | **14.6, 2.69e-3** | **28.9, 3.43e-2** | fails step 1 (floor) | – |
 | | P + TH + reset | 14.2 | 27.9 | fails step 1 | – |
 | | heat-only H + TH | fails step 1 | fails step 1 | fails step 1 | – |
@@ -112,7 +121,12 @@ RK3. The previous best arm in T2 needed 3484 (spec F3 on F2 at CFL 2). Heat CG m
 - **The 1D/3D defect magnitude gap is reconciled** (results/T8/T8_heatblock_reconcile.md). It comes from stiffness
   entering the residual norm through ‖E(X)‖. The forward-error defect is the same.
 
-### Remaining queue (still running at the time of writing, one process, RAM gate 0.4 GB)
+### Remaining queue: FINISHED 2026-10-10 13:48 (rows added above). Nothing beats P+TH at CFL 8. Tighter heat CG
+(cg5 / cg7) also completes the Mach-0.3 wave at CFL 8 (58.3 / 56.8 against 55.6 f/step for TH), at more heat
+matvecs. k = 4 is cheaper at CFL 2–4 (18.6 / 17.2 f/step) but loses CFL 8; T9 later found that k = 3 combined with
+chord refresh keeps it. On the wave at rest no single change from P passes CFL 8; T9 names the binding pieces
+(stop rule + frozen chord).
+(Original text of this section, kept for the record:)
 Arms cg5 at CFL 8, cg7, k4, adbase, k3 and cg7+reset marches on the wave at Mach 0.3; P, P+band, P+reset,
 P+reset+band, cg5, cg7, k4 and adbase marches on the wave at rest; the T7 re-check of the heat-1000 wave at rest.
 They can only add rows; they do not change the arm above unless a single-change arm beats P+TH. Rebuild with the

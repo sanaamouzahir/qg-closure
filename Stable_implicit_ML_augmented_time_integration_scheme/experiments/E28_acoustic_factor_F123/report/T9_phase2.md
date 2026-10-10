@@ -270,3 +270,24 @@ k3 + chk + fft3 fails step 1 (guard); k3 + chk + fft6 49.2. So with k = 3 the po
   not show. The 3D unit costs decide (A1's GPU COST entry).
 - The true-check restart should become monitor-only or be reset-safe. That is a rule for the main thread, not tested
   beyond the control row.
+
+## Addendum (coordinator, 2026-10-10 15:35 EDT): three weight sets, T9's recommended arm, heated Mach-0.3 wave
+
+Arm: T9's recommended arm (k = 3, one-solve μ⁻¹, stall2g, chord refreshed every pass, portable F2(a) at 1e-6). The
+true-residual check is in MONITOR mode, the E28 default since 2026-10-10: no restart. Case: wave at Mach 0.3 with heat
+30, N 128; RK3 start + 30 steps; error at T against RK3 at Δt_RK3/4. Δt = 0.0119 / 0.0238 / 0.0476, i.e. M =
+66.7 / 133.3 / 266.7 × Δt_RK3, at acoustic CFL 2 / 4 / 8. Raw f per step, and the error.
+
+| CFL | option B | pe_pfloor | pe_run |
+|---|---|---|---|
+| 2 | 18.0, 9.86e-4 | 18.0, 7.49e-4 | 18.0, 7.42e-4 |
+| 4 | 23.3, 8.99e-3 | 23.4, 2.23e-2 | 23.2, 2.23e-2 |
+| 8 | 45.4, 0.219 | 45.5, 0.472 | 45.8, 0.474 |
+
+- Cost is identical across the three sets, within 1%.
+- pe_pfloor and pe_run behave the same on this state.
+- Both are more accurate than option B at CFL 2 (×0.76).
+- Both are less accurate at CFL 4 (×2.5) and at CFL 8 (×2.2).
+
+This agrees with T9's linear-scheme check, so it is a property of the weights, not of the solver. Raw files:
+results/T9/march_{optionB,pe_pfloor,pe_run}/wave_m03_h30__TH-k3+1s+s2g+chk+fft6.json; logs results/T9/logs/threesets_*.log.

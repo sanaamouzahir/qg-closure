@@ -29,7 +29,7 @@ Step object (one implicit-slope step at u_n, everything the inner solve and a ma
      s.norm, s.w     production norm (per-field max of u_n, RMS) and its weights (Krylov runs in scaled variables)
      s.first_residual() -> (G0, uP, F)   predictor (exact-L SBDF2, tau_P 1e-3) and the step's first residual G0
      s.make_prec(form, **opts) -> Precond   (see below)
-     s.inner_solve(prec, tau, cap=100, b=None, true_check=False) -> (delta, rec)   ONE GCRO(10) solve of A delta = G0 (kept space
+     s.inner_solve(prec, tau, cap=100, b=None, true_check=None (monitor by default)) -> (delta, rec)   ONE GCRO(10) solve of A delta = G0 (kept space
                      empty at start = production pass 1), rec has 'its', 'status', 'ritz', 'harm_ritz', timings.
      s.run(prec_form, prec_opts, wall_limit=None) -> (u, fu, info)   the full guarded-E1 step (march use): predictor,
                      GCRO(10) passes with the kept space carried across the step's passes (reuse item 2 OFF: every
@@ -113,6 +113,7 @@ if _E13E not in sys.path:
 import problems as PB  # noqa: E402  (read-only)
 
 GAS_GAMMA = EH.GAM
+TRUE_CHECK_MODE = os.environ.get("E28_TRUE_CHECK", "monitor")   # "monitor" (default from 2026-10-10) | "restart" | "off"
 MU_MODE = os.environ.get("E28_MU_MODE", "one")   # "one" (default from 2026-10-10) | "two" (pre-switch tables)
 EPS_C = 1e-7                       # production FD slope constant
 RECON_LIN = EH.linear5_left
@@ -682,9 +683,20 @@ class GCRO:
     reuse item 2 OFF lives in the caller: every pass right side is the true G).  As(z) -> A z, Ms(v) -> M^-1 v, both
     in the solve's scaled space.  tol relative to |b|; maxnew caps the NEW vectors of one solve (inner cap)."""
 
-    def __init__(self, As, Ms, restart=10, tol=1e-3, maxnew=100, cap_pairs=200, true_check=False):
-        self.true_check = bool(true_check)      # DIAGNOSTIC (not production): verify a convergence claim with the
-        self.As, self.Ms = As, Ms               # true residual b - A delta (1 extra A); on mismatch restart from it
+    def __init__(self, As, Ms, restart=10, tol=1e-3, maxnew=100, cap_pairs=200, true_check=None):
+        # True-residual check at every convergence claim (1 extra A per claim).  Modes:
+        #   "monitor" (DEFAULT since 2026-10-10, main-thread rule): compute and log |b - A delta|/|b|, count claims whose
+        #             true residual exceeds 1.5 tol as 'false_claims', but do NOT restart (status stays 'ok').
+        #   "restart" (= the old true_check=True): on mismatch continue from the true residual.
+        #   "off"     (= the old true_check=False): no check.
+        # None -> module default TRUE_CHECK_MODE (env E28_TRUE_CHECK).  Reason for the switch: lane O2 found the restart
+        # harmless and useless on the 3D GPU production cells; T9 showed it can diverge in 1D (heated wave at rest, CFL 4).
+        if true_check is None:
+            true_check = TRUE_CHECK_MODE
+        self.tc_mode = {True: "restart", False: "off"}.get(true_check, true_check)
+        assert self.tc_mode in ("monitor", "restart", "off"), true_check
+        self.true_check = self.tc_mode != "off"
+        self.As, self.Ms = As, Ms
         self.m, self.tol, self.maxnew, self.cap_pairs = int(restart), float(tol), int(maxnew), int(cap_pairs)
 
     def solve(self, b, kept):
@@ -771,7 +783,10 @@ class GCRO:
                     rt = b - self.As(delta)
                     rtn = float(np.linalg.norm(rt))
                     rec.setdefault("true_checks", []).append([rn / bn, rtn / bn])
-                    if not (rtn <= tol * bn):
+                    if self.tc_mode == "monitor":
+                        if not (rtn <= 1.5 * tol * bn):
+                            rec["false_claims"] = rec.get("false_claims", 0) + 1
+                    elif not (rtn <= tol * bn):
                         rec["status"] = None                  # false convergence: continue from the true residual
                         rec["true_restarts"] = rec.get("true_restarts", 0) + 1
                         r, rn = rt, rtn
@@ -1047,7 +1062,7 @@ class Step28:
         return Precond(self, form, **opts)
 
     # ---------------------------------------------------------------- isolated inner solve
-    def inner_solve(self, prec, tau, cap=100, b=None, kept=None, true_check=False):
+    def inner_solve(self, prec, tau, cap=100, b=None, kept=None, true_check=None):
         w = self.w
         if b is None:
             b, _, _ = self.first_residual()
