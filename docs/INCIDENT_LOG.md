@@ -1584,3 +1584,13 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   scripts already did this). JOBS file annotated; resubmitted (25452609).
 - Rule: never put $ or $(...) in a `wsl ssh orcdw '...'` argument; remote logic goes through `bash -s` on stdin. Machine
   check (second occurrence): E27_order4_recovery/code/check_orcd_calls.sh (grep; run before every deploy).
+
+## 2026-10-09 [E27 Part B′, lane O2] a diagnostic job outranked the critical-path gate chain
+- Symptom: o2_S5 (submitted at default nice) showed priority 257461 against 257361 for the gate chains' pending
+  successors (the gate jobs carry --nice=100): on the 2-GPU per-user limit it would have taken the next free GPU
+  before the gate.
+- Cause: the O2 chain script set no nice value; the gate scripts use nice 100.
+- Action: cancelled (own pending job) and resubmitted at nice 1000; o2_job.slurm now has #SBATCH --nice=1000 and passes
+  --nice to its successors. Verified with squeue %Q (256461 < 257361).
+- Rule: every non-critical chain sets a nice value above the critical path's, in the #SBATCH header AND in its
+  successor sbatch line; check squeue %Q after submitting.

@@ -217,3 +217,21 @@ Append-only. Times EDT, laptop clock.
     4.6e-11 vs 4.9e-11 at 10×, 2.5e-10 vs 2.3e-10 at 20×; order ~2.2) and is 10× smaller where steps are accepted by E1
     (kex 2.1e-11) or by the converged solve (pe dconv 1.9e-11) instead of the 1e-6 |G0| clause: a solve-tolerance share.
     pe developed-start orders per band: low 2.21, mid 3.62, high 3.81.
+- ~22:45 RESULTS (c2 complete): pe_run with every step converged to update round-off: 1.929e-11 / 1.248e-10 / 1.593e-9
+  at 5× / 10× / 20× from t0 (orders 2.69, 3.67); adopted solver 3.135e-11 / 1.42e-10 / 1.78e-9. From t0 the 5× and 10×
+  errors are still DECAYING at 400 h (start remnant: 1.1e-10 after the first 5× step); from the developed start they
+  accumulate: pe 2.85e-11 / 1.17e-10 / 1.43e-9 (orders 2.04, 3.61). Small-Δt floor fits e ≈ A Δt² + B Δt⁴
+  (A ≈ 3.7e-13 per M², B ≈ 8e-15 per M⁴), high-k dominated: next = FD-slope ε test (group S5).
+- S5 submitted behind the gate: first at default nice, it OUTRANKED the gate successors (gate jobs run at nice 100) →
+  cancelled and resubmitted at nice 1000; o2_job.slurm now sets #SBATCH --nice=1000 and passes it to its successors
+  (25455646). Rule recorded in INCIDENT_LOG.
+- ~23:00 coordinator (high priority): E28's 1D "kept-space drift" lead (GCRO(10) recycling: |AU − C|/|C| grows over
+  passes on heated chords; the true residual exceeds τ while GCRO's estimate says within τ; resetting the kept space
+  at every solve fixed a 1D step). Implemented in o2_gpu.py (install_gcro / install_tight): variant "drift" = the
+  path-neutral instrument (per pass: |A U_i − C_i|/|C_i| on ≤ 12 kept vectors + one random combination, true linear
+  residual |b − Aδ|/|b| beside GCRO's estimate; diagnostic operator, own f counter, time excluded from the step wall),
+  "reset" (kept space emptied at every solve), "recomp" (C = A U recomputed with the counted production operator at
+  every solve, re-orthonormalised), "tight" (accept only at 1e-10 |G0|, τ_in 1e-8, cap 30). Group SD: strong heater
+  128³ 1000 h_RK3 (running weights, where the 1.03e-3 floors were seen), weak heater 128³ 300 h_RK3, Taylor–Green 128³
+  10× / 20× (pe_run); then reset / recomp arms, pe on the heaters, tight (+reset). Job o2_SD 25456293 (nice 1000), S5
+  25456294 after it.

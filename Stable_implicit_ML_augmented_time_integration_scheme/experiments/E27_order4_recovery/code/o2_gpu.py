@@ -43,7 +43,7 @@ Z.REFDIR = "/orcd/pool/005/sanaamz/E26/ref"          # E26's own references (TGV
 Z.bind()
 B.RES, B.ENT = RES, ENT
 
-END = {"TGVL_128": 400, "TGVL_64": 200}
+END = {"TGVL_128": 400, "TGVL_64": 200, "H1_128": 9000, "Q1a_128": 2700}
 DEV = {"TGVL_128": 100, "TGVL_64": 40}
 VAR_DESC = {
     "base": "the scheme as frozen (A4 arm)",
@@ -78,6 +78,15 @@ GROUPS = {
     # FD-slope floor test (2026-10-09 ~22:30): developed start, pe, converged solve; eps x10 / x0.1 (every FD epsilon)
     "S5": (["CELL|TGVL_128|c100|x%d|pe|dconv" % M for M in (5, 10, 20, 2)]
            + ["CELL|TGVL_128|c100|x%d|pe|dconv+%s" % (M, v) for v in ("eps01", "eps10") for M in (5, 10)]),
+    # kept-space drift (coordinator 2026-10-09 ~23:00, high priority): instrument first, then the one-change arms
+    "SD": (["CELL|H1_128|c0|x1000|rat|drift", "CELL|Q1a_128|c0|x300|rat|drift",
+            "CELL|TGVL_128|c0|x20|pe|drift", "CELL|TGVL_128|c0|x10|pe|drift"]
+           + ["CELL|H1_128|c0|x1000|rat|drift+%s" % v for v in ("reset", "recomp")]
+           + ["CELL|Q1a_128|c0|x300|rat|drift+%s" % v for v in ("reset", "recomp")]
+           + ["CELL|TGVL_128|c0|x%d|pe|drift+%s" % (M, v) for v in ("reset", "recomp") for M in (20, 10)]
+           + ["CELL|H1_128|c0|x1000|pe|drift", "CELL|Q1a_128|c0|x300|pe|drift"]
+           + ["CELL|TGVL_128|c0|x20|pe|tight+reset+drift", "CELL|TGVL_128|c0|x20|pe|tight+drift",
+              "CELL|H1_128|c0|x1000|rat|tight+reset+drift"]),
     "S2": (["CELL|TGVL_128|c0|x%d|pe|%s" % (M, v) for v in ("Lpred", "Lmid", "Lref1") for M in (20, 10)]),
 }
 MAX_ATTEMPTS = 3
@@ -294,6 +303,101 @@ def install_lplace(mode):
     FMm.F8 = F8w
 
 
+GSTATE = {"mode": "carry", "instrument": False, "recomp_f": 0}
+
+
+def install_gcro(mode, instrument):
+    """Kept-space drift study (coordinator 2026-10-09, E28 T3 lead).  mode: carry (production) | reset (kept space
+    emptied at the start of every solve) | recomp (C = A U recomputed with the production operator at the start of every
+    solve, then C re-orthonormalised by MGS with the same transform on U).  instrument: after every solve (= pass), log
+    |A U_i - C_i| / |C_i| for <= 12 kept vectors (oldest .. newest) and one random combination, and the TRUE linear
+    residual |b - A delta| / |b| beside GCRO's estimate; A here = the diagnostic operator (fdiag f calls, Ld, own
+    counters) -> the solve path is unchanged; its time is added to st.t_diag (excluded from the step wall)."""
+    import numpy as np
+    import jax.numpy as jnp
+    R = F.R
+    Base = R.GCRO
+    GSTATE.update(mode=mode, instrument=instrument)
+
+    class GCRO2(Base):
+        def solve(self, b, kept):
+            st = F.CUR["st"]
+            pre = {"kept_in": kept.n}
+            if mode == "reset" and kept.n:
+                for fn in ("U", "C", "H1", "H2"):
+                    getattr(kept, fn).clear()
+            elif mode == "recomp" and kept.n:
+                n0 = st.nf
+                Cn = [self.As(u)[0] for u in kept.U]
+                Un = list(kept.U)
+                keepU, keepC = [], []
+                for l_ in range(len(Cn)):
+                    for i in range(len(keepC)):
+                        sc = -float(jnp.vdot(keepC[i], Cn[l_]))
+                        Cn[l_] = Cn[l_] + sc * keepC[i]
+                        Un[l_] = Un[l_] + sc * keepU[i]
+                    nn = float(R.l2(Cn[l_]))
+                    if np.isfinite(nn) and nn > 1e-10:
+                        keepC.append(Cn[l_] / nn)
+                        keepU.append(Un[l_] / nn)
+                kept.U[:] = keepU
+                kept.C[:] = keepC
+                kept.H1.clear()
+                kept.H2.clear()
+                pre["recomp_f"] = st.nf - n0
+                GSTATE["recomp_f"] += st.nf - n0
+            out = Base.solve(self, b, kept)
+            if instrument and st is not None:
+                t1 = time.perf_counter()
+                w = st.norm.w
+                Ad = lambda z: st.Aparts(z / w, diag=True)[0] * w
+                delta, rec = out[0], out[4]
+                bn = float(R.l2(b))
+                d = dict(pre, kept_after=kept.n, est_rel=rec.get("final_rel"), status=rec.get("status"),
+                         new=rec.get("new"))
+                d["true_lin_rel"] = float(R.l2(b - Ad(delta))) / bn if bn > 0 else None
+                n = kept.n
+                if n:
+                    idx = sorted(set([int(round(x)) for x in np.linspace(0, n - 1, min(n, 12))]))
+                    dr = []
+                    for i in idx:
+                        ci = kept.C[i]
+                        dr.append(float(R.l2(Ad(kept.U[i]) - ci)) / max(float(R.l2(ci)), 1e-300))
+                    d["drift_idx"] = idx
+                    d["drift"] = dr
+                    d["drift_max"] = max(dr)
+                    y = np.random.RandomState(1234 + len(getattr(st, "_o2drift", []))).randn(n)
+                    Uy = R.lincomb(list(y), kept.U)
+                    Cy = R.lincomb(list(y), kept.C)
+                    d["drift_comb"] = float(R.l2(Ad(Uy) - Cy)) / max(float(R.l2(Cy)), 1e-300)
+                if not hasattr(st, "_o2drift"):
+                    st._o2drift = []
+                st._o2drift.append(d)
+                st.t_diag += time.perf_counter() - t1
+            return out
+    R.GCRO = GCRO2
+
+
+def install_tight():
+    """DIAGNOSTIC (as E26 'tight'): accept ONLY at |G| <= 1e-10 |G0|; tau_in 1e-8; pass cap 30.  Subclass of the
+    guarded rule (E26 asserts its wiring); E1 / 1e-6 / floor clauses never decide."""
+    base = F.E1Rule
+
+    class TightRule(base):
+        def update(self, g):
+            st0, kind0, thr = super().update(g)
+            ok = math.isfinite(g) and g <= 1e-10 * self.g0
+            kind = "S0_tight_diag" if ok else None
+            self.log[-1]["clause_base"] = kind0
+            self.log[-1]["clause"] = kind
+            return ok, kind, thr
+    F.E1Rule = TightRule
+    F.CONVERGED = tuple(F.CONVERGED) + ("S0_tight_diag",)
+    F.P.NEW = dict(F.P.NEW, outer_cap=30)
+    oc = F.arm_conf
+    F.arm_conf = lambda case, arm: dict(oc(case, arm), tau_in=1e-8)
+
+
 def run_cell(cx, case, c0, M, arm, var):
     eid = "CELL|%s|c%d|x%d|%s|%s" % (case, c0, M, arm, var)
     import jax.numpy as jnp
@@ -311,6 +415,8 @@ def run_cell(cx, case, c0, M, arm, var):
     else:
         B.install_arm(arm)
     parts = var.split("+")                                # composable diagnostics, e.g. "dconv+eps01"
+    if "drift" in parts or "reset" in parts or "recomp" in parts:
+        install_gcro("reset" if "reset" in parts else ("recomp" if "recomp" in parts else "carry"), "drift" in parts)
     if any(q in ("dconv",) or q.startswith("L") for q in parts):
         install_dconv()
     for q in parts:
@@ -322,7 +428,9 @@ def run_cell(cx, case, c0, M, arm, var):
             e8_step.EPS_C = e
             F.R.S8.EPS_C = e                              # StepR's shim namespace (as E26 run_diag)
             assert F.S8.EPS_C == e and F.R.S8.EPS_C == e, (F.S8.EPS_C, F.R.S8.EPS_C)
-        elif q not in ("base", "kt12", "dconv"):
+        elif q == "tight":
+            install_tight()
+        elif q not in ("base", "kt12", "dconv", "drift", "reset", "recomp"):
             raise ValueError(var)
     K.STATS.update(calls=0, L=0, substeps=0, m_max=0, est_max_rel=0.0, breakdowns=0)
     end = END[case]
@@ -342,6 +450,8 @@ def run_cell(cx, case, c0, M, arm, var):
         OFF["J"] = j
         out = base_run_step(cls, cap, cx_, hist, dt, cfg, vcfg, mem, e_hist, j, M_, arm_)
         u = out[0]
+        if getattr(out[6], "_o2drift", None) is not None:
+            out[5]["o2_drift"] = out[6]._o2drift
         if j in js and Z.F.finite(u):
             uref = ref_state(case, c0 + j * M)
             b = bands(u - uref, S6.Norm(uref).w)
@@ -349,7 +459,7 @@ def run_cell(cx, case, c0, M, arm, var):
         return out
     F.run_step = run_step
     t1 = time.perf_counter()
-    row = F.march15(cx, case, M, eid, nint, err=set(js), arm="gt")
+    row = F.march15(cx, case, M, eid, nint, err=set(js), arm=Z.CASES[case]["arm"])
     F.run_step = base_run_step
     if row is None:
         return None
@@ -379,12 +489,13 @@ def run_cell(cx, case, c0, M, arm, var):
     slim = []
     for s in ss:
         slim.append({k: s.get(k) for k in ("j", "c", "stop_fired", "passes", "G0", "G_final_over_G0", "d_per_pass",
-                                           "err", "n_f", "wall_s", "failed", "fail_reason", "e_raw_final")})
+                                           "err", "n_f", "n_f_diag", "wall_s", "failed", "fail_reason", "e_raw_final",
+                                           "floor_over_G0", "o2_drift", "inner_its_per_pass")})
     out = {"status": row.get("status"), "case": case, "c0": c0, "M": M, "arm": arm, "var": var,
            "arm_desc": B.ARM_DESC.get(arm, "O1 polynomial-exact set pe_run (running E), production form"), "pe_set": PE.get("info"), "var_desc": VAR_DESC.get(var, var), "eps_c": float(F.S8.EPS_C), "dt": M * cx.S.h_rk3, "h_rk3": cx.S.h_rk3,
            "t_start": cx.S.t + c0 * cx.S.h_rk3, "end_over_h": end, "n_intervals": nint, "errs": errs,
            "err_end": errs.get(end), "bands": band_rows, "totals": tot, "steps": slim,
-           "krylov_stats": dict(K.STATS), "lplace": dict(LST), "outer_cap": F.P.NEW.get("outer_cap"),
+           "krylov_stats": dict(K.STATS), "lplace": dict(LST), "gcro": dict(GSTATE), "outer_cap": F.P.NEW.get("outer_cap"),
            "entry_wall_s": time.perf_counter() - t1, "dx": [float(x) for x in cx.ops.sc.dx], "t_f_ms": cx.t_f}
     return out
 
