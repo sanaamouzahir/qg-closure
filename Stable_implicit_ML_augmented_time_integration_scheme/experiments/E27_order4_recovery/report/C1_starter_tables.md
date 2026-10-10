@@ -323,3 +323,26 @@ Hot bump, equal time per cell (end 31 M Δt_cond) vs the split cell of the same 
 | M | our error | our f / wall (a) | split error, f / wall | ours ÷ split f / wall | split error ÷ ours |
 |---|---|---|---|---|---|
 
+
+## Note from lane R1 (E30 case breadth), 2026-10-10 ~15:55 EDT: is the start interval's error what limits our low-M error on smooth cases?
+Test: one change per arm. The start interval is computed by RK3 at h_RK3/4 instead of RK3 at h_RK3; this reproduces E30's
+reference bit for bit over the start interval (start error 0). Everything else is the provisional base. The cells are 64³,
+the window is 400 h_RK3, and the error is taken at its end (scheme norm).
+| case, M | production start (RK3 at h): start error → end error | start at h/4: start error → end error | floor-free (tight solve every step): end error |
+|---|---|---|---|
+| shocked cloud 2× | 3.35e-9 → 4.686e-9 | 0 → 4.687e-9 | 4.686e-9 |
+| shocked cloud 5× | 4.41e-9 → 5.011e-8 | 0 → 5.010e-8 | 5.013e-8 |
+| Taylor–Green P3 2× | 3.95e-11 → 1.98e-10 | 0 → 1.98e-10 | **6.6e-12** |
+| Kelvin–Helmholtz 2× / 5× | 1.0e-8 / 6.4e-9 → 6.91e-9 / 3.56e-8 | queued (normal-GPU queue) | 5.13e-9 / 3.56e-8 |
+**Reading: the start error is NOT the floor.**
+- A start that is exact over the start interval leaves the end error unchanged to 3–4 digits. The start's error lives in
+  stiff heat modes, which the scheme damps.
+- So, on these smooth cases, a cheaper starter only needs a start error at the level of RK3 at h_RK3. Its accuracy
+  beyond that buys nothing at the window end, and starters can be judged on cost alone as long as they are no less
+  accurate than RK3 at h_RK3.
+The low-M pairs have other causes:
+- Taylor–Green P3: the solve floor of the S0 1e-6‖G0‖ acceptances (tight 6.6e-12 vs production 1.98e-10). With the
+  solve removed, the 2→5 order is 3.79 instead of 0.08.
+- Shocked cloud and Kelvin–Helmholtz: the scheme's stiff-range order (≈ 2–2.6 for Δt·λ_heat ≈ 2.5–12, as in the gate),
+  not the start, the solve, the FD epsilon (×10 / ×0.1 changes the error by < 0.3 %) or the reference.
+Entries: experiments/E30_case_breadth/results/VAR/entries (start4, tight, eps01/eps10).

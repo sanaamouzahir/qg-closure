@@ -8,8 +8,8 @@
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E30_case_breadth/logs/%x.%j.log
 # E30 ONE-ENTRY job on mit_normal_gpu (coordinator 2026-10-10 15:10: preemptable starved; R1 at nice 800, behind A1 0,
 # C1 <= 100, O2 500).  Each job runs exactly ONE entry (the first unrecorded one of E30_CASES, skip-if-done), after
-# submitting ONE successor (afterany) while work remains -> at most one R1 job pending per chain.  The case subsets of
-# these chains are disjoint from the mit_preemptable chains, so no entry can run twice.  Gen cap 300.  No scancel/scontrol.
+# submitting ONE successor (afterany) while work remains -> at most one R1 job pending per chain.  Entries are claimed (live-job
+# claims in e30_gpu.py), so chains may share a case and no entry runs twice.  Gen cap 300.  No scancel/scontrol.
 set -u
 export E15_JOB_T0=$(date +%s)
 export E15_GUARD_S=${E15_GUARD_S:-2400}

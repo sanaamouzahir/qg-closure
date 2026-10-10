@@ -15,7 +15,7 @@ Entries (one fresh python process per entry):
                       chain with E30_MODE=var): base (reproducibility), limlog (positivity-limiter counts of every f
                       call), frozenlim (limiter decisions frozen within a step, E27 o1_frozen), floor2 (stop-rule
                       candidate: floor registered at the second stall), armgt (chord frozen at u_n instead of rebuilt
-                      every pass), eps10 / eps01 (every FD epsilon x10 / x0.1), start4 (RK3 start
+                      every pass), armg (heater family config: items 1+3+5, tau_in 3e-2), eps10 / eps01 (every FD epsilon x10 / x0.1), start4 (RK3 start
                       interval at h_RK3/4), tight (o1_gate.run_tightmarch: the answer check's tight solve
                       at every step = floor-free scheme error); E27 o1_gate.run_var's patches, with the case's own arm and the T-form heat wrapper
 Layout read by E27 code/o1_cost_equal.py: ours in results/OURS/entries, comparators in results/GATE/e26_comparators/entries.
@@ -147,6 +147,41 @@ def status(eid):
         return "error:unreadable"
 
 
+def _claim_path(eid):
+    return os.path.join(RES, "claims", eid.replace("|", "__") + ".claim")
+
+
+def claimed_by_other(eid):
+    """True when another LIVE Slurm job holds the entry's claim (several chains may share a case: claims, not subsets,
+    keep an entry from running twice).  A claim whose job is no longer queued/running is stale."""
+    p = _claim_path(eid)
+    if not os.path.exists(p):
+        return False
+    try:
+        jid = open(p).read().split()[0]
+    except Exception:
+        return False
+    if jid == os.environ.get("SLURM_JOB_ID"):
+        return False
+    import subprocess
+    try:
+        st = subprocess.run(["squeue", "-h", "-j", jid, "-o", "%T"], capture_output=True, text=True, timeout=30).stdout
+    except Exception:
+        return True                                  # cannot check: assume live (never risk a double run)
+    return "RUNNING" in st
+
+
+def claim(eid):
+    p = _claim_path(eid)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    if claimed_by_other(eid):
+        return False
+    tmp = p + ".tmp.%d" % os.getpid()
+    open(tmp, "w").write("%s %s %s" % (os.environ.get("SLURM_JOB_ID"), os.environ.get("SLURMD_NODENAME"), _now()) + chr(10))
+    os.replace(tmp, p)
+    return True
+
+
 def next_entry():
     if os.environ.get("E30_MODE") == "var":
         return next((e for e in var_entries() if not done(e)), "")
@@ -157,7 +192,7 @@ def next_entry():
         if any(done(e) and (status(e).startswith("error") or status(e) == "OOM") for e in E):
             continue
         for e in E + [v for v in case_vars(c) if not (done(v) and status(v).startswith("error"))]:
-            if not done(e):
+            if not done(e) and not claimed_by_other(e):
                 return e
     return ""
 
@@ -224,10 +259,10 @@ def run_var30(cx, case, M, v):
     """ONE change vs the NEW cell (same set, T-form heat wrapper, guard, band, deterministic flag)."""
     arm = NEWCASES[case]["arm"]
     eid = "VAR|%s|x%d|%s" % (case, M, v)
-    if v == "armgt":
+    if v in ("armgt", "armg"):                       # family config swapped: gt = smooth flow, g = heater family
         info = O.install_set(config()["set"])
         OG.heat_form_install()
-        row = Z.run_new(cx, case, M, "gt", eid)
+        row = Z.run_new(cx, case, M, v[3:], eid)
         if row is None:
             return None
         row.update(variant=v, set_info=info, mheat_counts=O.mh_counts())
@@ -313,6 +348,9 @@ def run_entry(eid):
             write(eid, {"status": "not_run:prerequisite_REF_%s" % st})
             return 0
     os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + DETFLAG).strip()
+    if not claim(eid):
+        print("== %s is claimed by another live job: not run" % eid, flush=True)
+        return 4
     n = attempts_bump(eid, +1)
     if n > MAX_ATTEMPTS:
         write(eid, {"status": "not_run:attempts_exhausted", "attempts": n - 1})
