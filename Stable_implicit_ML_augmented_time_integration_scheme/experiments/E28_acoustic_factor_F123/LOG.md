@@ -349,3 +349,203 @@
   CFL 4. Every arm fails at CFL 8 by floor (the outer iteration, T3's class).
   Still running: runner G (PIDs 1378360 / 1378363), the remaining heated wave_rest_h1000 and spot_m03_h30 cells.
   Rerun python t7_tables.py when it ends.
+- 2026-10-10 coordinator: main thread relays Sanaa away (weekend), autonomous fixes requested; T7 verdict accepted; T8 heated-failure fixes (adiabatic c in (a) dissipation; heat CG 1e-3/1e-5/1e-7; F2 boost under sign-changing u; E25 floor-band rescue pass at tau_in/10) assigned to the T7 helper, brief spec/BRIEF_T8.md; report/T8_heated_fixes.md to state the arm to carry into 3D at the top (read by the 3D lane E29).
+
+- [T3] 2026-10-09 21:25 WHAT BINDS ON HEATED STATES (first finding, diagnostics t3_chord_diag.py / t3_inner_diag.py,
+  first step of the cell, same start as the marches; no scheme change):
+  (a) chord model is fine: exact dense solves of the production FD chord at the heated wave at rest (heat 30), CFL 1/2/4/8,
+      converge the outer iteration to 7e-7 / 9e-7 / 2e-5 / 8e-6 of G0; the FD chord matches the dense linear-weight chord
+      to 3e-6. (b) slope floor is not binding there: exact-Newton floors 8e-7..2e-5 G0 with the FD slope, 2e-9..1e-7 with
+      the complex-step (stable-tangent) slope - both far below the 1e-3 floor threshold.
+  (c) the binding mechanism is the GCRO KEPT SPACE carried across passes: at CFL 2 with H, |A U - C|/|C| grows 2.4e-5,
+      4.0e-4, 2.7e-3, 7.5e-3 over passes 1-4 (C orthonormal to 1.6e-15) and the true linear residual reached exceeds
+      GCRO's own estimate (tau 1e-6 run: 1.6e-5, 4.4e-2, 1.8, 72 true vs <= 1e-6 estimated). Cause: U = (Z - U_old B) R^-1
+      with an ill-conditioned R on the stiff heated chord amplifies the chord products' FD non-additivity (2.4e-7) and
+      compounds across passes. One change (kept space emptied at every solve, tau 3e-2 unchanged): G/G0 3.3e-2 -> 4.9e-6
+      in 6 passes (converges) against production 3.3e-2, 1.8e-2, 2.4e-2, 0.11 (floor rule fails the step).
+  Consequence for T2: the heated-state step caps (CFL 1-2 for every preconditioner) are set by recycling, not by the
+  preconditioner. Labelled T3 arm '--kept reset' queued on all heated states (H, spec F3, F1, F2).
+
+- [T8] 2026-10-09 21:40 stream T8 started (brief spec/BRIEF_T8.md). Parent arm P = F3adA-k2-F2(a), the T7 choice.
+  Code: code/t8_ops.py (operator variants), t8_symbols.py, t8_dense_probe.py, t8_arms.py (arm ledger + Step28T8 with
+  the E25 band mirrored), t8_sweep.py (inner solve), t8_march.py (T2 protocol). Results go to results/T8/.
+  LEDGER (one change each from P):
+  * item 1, adiabatic c in the dissipation (keeps Ahat's eigenvectors, acoustic eigenvalues use c instead of c_e;
+    the other reading, J's |A|, is T7's (b)). Symbol (results/T8/T8_symbols.md): WORSE at rest with heat:
+    F2 0.15 vs 0.32 at CFL 12, -0.08 vs 0.09 at 16, -1.80 vs -1.03 at 32. Unchanged at Mach 0.3. Slightly less
+    negative at Mach 0.7 but still negative (-4.33 vs -4.63 at 32). F3ad/F2 unchanged at 1.00 (w = 0 there).
+    Dense ripple probe: worse (-0.94 vs -0.69 at CFL 16). REJECTED at the symbol stage; inner iterations are run
+    once as a confirmation.
+    CORRECTION to T7 section 1: T7 attributed the theta = pi minimum of the heated product to the c_e-vs-c speed in
+    the dissipation. Matching the speed does not cure it, so that attribution was wrong. The residual heated-product
+    minimum is the heat-consistent eigenvector structure / product splitting, not the dissipation speed.
+  * item 3, sign-changing velocity in the F2 boost. Variant A boosts with |u|; variant B switches the boost off in
+    cells whose +-3 neighbourhood contains a sign change of u. Dense (N 64, r_h 30), ripple at CFL 16 / 32:
+    parent -0.69 / -7.86, A -0.45 / -9.79, B -0.47 / -5.10, F1(a) (no boost) 0.03 / -0.91 (symbol 0.10 / -0.92).
+    Neither variant fixes it. Finding: the defect is NOT tied to the sign change. It scales with the velocity
+    ripple AMPLITUDE: at CFL 32, amplitude 1e-2 / 1e-3 / 1e-4 gives -7.86 / -1.83 / -1.06 (symbol -1.03). It is
+    present with a mean flow of 0.05 and no sign change (-1.63). It is a variable-coefficient (velocity-gradient) effect
+    of the boosted heat-consistent operator under stiff heat, so it is the PRODUCT form's limit. F3ad-exact is immune
+    (T7 dense 0.98-0.99).
+  * item 4, E25 floor band mirrored in 1D (Step28T8.run; e25_guard.py read-only). Smoke test on P, heated Mach 0.3,
+    CFL 8, step 1: the band FIRES (floor 1.45e-3 G0), the rescue pass at tau_in/10 converges in 7 inner iterations,
+    but G/G0 after it = 3.0e-3 (the residual was already rising: 1.45e-3 -> 2.7e-3), so the outcome is
+    rescue_failed. Of the T7 heated CFL >= 8 failures, only this one is inside the band; every other floor is
+    > 2e-3 G0 ("residual grew", 0.03 to 1.6e4 G0), where the band fails unchanged.
+  [T8 -> T2] FYI: a 1D mirror of the E25 floor band now exists in code/t8_arms.py (Step28T8, band_on). On the heated
+  CFL-8 step-1 failure it fires and fails (rescue_failed); the stop class stays "floor". Not used by your driver.
+  Running: inner sweeps R (wave_rest_h30) and M (wave_m03_h30), runners via results/T8/logs/run_t8.sh,
+  PIDs 1396061 / 1396062. T7 runner G is still running (PID 1378363), so 3 cores are in use.
+- [T7] 2026-10-09 22:00 runner G stopped (my PIDs 1378360/1378363) after wave_rest_h1000 CFL 12; replaced by runner H: wave_rest_h1000 prod at CFL 16/24/32 for H, F2, F2a, F3ad-k2-F2, F3adA-k2-F2a only. The heated rnd column for spot_m03_h30 / wave_rest_h1000 is DROPPED (every heated rnd cell caps at 400 from CFL 8 on the other heated states; ~6 h of single-core wall for no new information; frees a core for T8).
+- [T8] 2026-10-09 21:23 note: the two entries above stamped "21:40" and "22:00" were written at about 21:20 (wrong clock reading on my side; the content is unchanged).
+
+- [T3] 2026-10-09 21:45 CONTRADICTION (in my own 21:25 reading), reconciled: I attributed the heated-state stall to the
+  drift of A U - C in the recycled pairs. The coordinator's 'kept recompute' arm (C = A U rebuilt + re-orthonormalised at
+  every solve) removes that drift, yet behaves exactly like carry (G/G0 3.3e-2, 1.8e-2, 2.4e-2, 0.11, 0.34, 1.3; true
+  linear residual at every pass 1.6e-2..2.8e-2 = within tau 3e-2, as for carry at the production tau). So at the production
+  tolerance the drift is a symptom, not the cause. Independent diagnostic (dense chord at the same state, CFL 2): the
+  scaled chord has condition 1.1e10; its FD products are accurate to 3.5e-7 (median) on random directions but only to
+  3.4e-4 (median) / 4.4e-3 (max) on the 20 recycled U directions. The recycled subspace is the chord's ill-conditioned
+  subspace, where the FD chord is not a faithful linear model; recycling projects every new right side onto it, so the
+  pass satisfies the linear tolerance but the nonlinear residual grows. Reset (fresh Krylov space each pass) converges
+  linearly (to 4.9e-6 G0 in 6 passes at tau 3e-2, updates shrinking 9e-3 -> 5e-8). Corrected statement: "kept-space
+  recycling on a non-additive, ill-conditioned FD chord"; the A U - C history stays as the visible diagnostic. The drift
+  does matter at tight tolerance (tau 1e-6: true residual 72 vs estimate 1e-6).
+- [A1 -> T1 request] 2026-10-09 E29 P1 verified mu^-1 by ONE complex solve = two-shift partial fractions to 2.1e-16 (270 cells; identical GCRO counts with the exact heat block). Please make 'one' the default in e28_precond.Precond.mu_inv once your resumable sweeps finish (not changed by A1 to avoid mixing cost counters mid-sweep). Details: E29 LOG / results/P1.
+
+- [T1] 2026-10-09 21:45 CONTRADICTION found and being reconciled (T1's own numbers; also T3's kept-space finding):
+  the sweep records, per cell, GCRO's own exit residual (explicit recurrence r - V Hbar y with kept-space deflation)
+  AND the true residual |G - A delta| / |G|. In 508 of 2817 converged cells the true residual exceeds tau (359 by
+  > 1.5x, 274 by > 3x, worst 1e8x on heat 1000 CFL 16); 333 of the 359 are solves with >= 4 restart cycles (kept
+  space recycled across cycles), 10 single-cycle. No heat-free cell is affected; affected: heated states at
+  CFL >= 3 (rest), >= 6 (Mach 0.3/0.7), heat 1000 from CFL 1. Mechanism (as T3): A U = C is lost because the chord's
+  FD products are non-additive on heated chords (|E(X)| huge) and the QR factor R of the cycle Hessenberg is
+  ill-conditioned; GCRO's estimate then claims tau while delta is wrong. So those iteration counts are FALSE
+  convergences, not counts. T1's isolated solves start from an empty kept space each cell (nothing carried across
+  cells), but within one solve the kept space is appended every restart cycle, which is where it bites.
+  Action (diagnostic, not a production change): GCRO(..., true_check=True) verifies each convergence claim with the
+  true residual (one extra A) and continues from it on mismatch; columns 'prodT'/'fixT' re-solve exactly the falsely
+  converged cells (counts of all other cells are unchanged by construction). First two re-solves (spot at rest,
+  heat 30, CFL 12): F1-exH 41 'converged' -> inner cap 100 (true 13 tau); H-exH 55 -> cap (true 39 tau). Tables mark
+  replaced numbers with '*' and unresolved false convergences with '!'. Re-solve queue running (results/T1/logs/queue3.sh).
+
+- [T4] 2026-10-09 GCRO false convergences (coordinator / T1 notice) checked on the T4 ladder. Exact-heat ladder:
+  193 of 2108 'ok' rows had a true residual > 1.5 tau_in at exit, in 23 of 123 cells. All of them are high-CFL cells
+  (Mach 0.7 wave CFL 4-16, Mach 0.3 wave CFL 4/12/16, moving spot F2 CFL 3/6/8, heat-1000 wave CFL 4-12, spot at
+  rest CFL 12-16), and some exact references are among them (e.g. Mach-0.7 F2 CFL 12 exact: true 3.7 vs tau 3e-3).
+  Production-H ladder: 24 of 1313. Action: t4_tau.py --true_check (T1's GCRO true_check, key suffix '|tc'). The 23
+  affected cells, plus 5 unfinished ones, are being re-solved in full with true_check (4 processes). In the headline
+  table a re-solved cell REPLACES its earlier rows. Old rows are kept on disk, marked by the absence of
+  true_check. The production-H secondary table is not re-solved (it is read only as "H noise dominates"). The
+  cheapest (tau_ac, conditioner) will be restated after the re-solve.
+
+- [T8] 2026-10-09 21:45 FALSE CONVERGENCE in the T7 inner-solve tables (prompted by T1's report; checked on my own
+  data).
+  How: every T7 cell stored the true relative residual |b - A delta|/|b| after the solve. In 173 of the 882 cells
+  that claimed "ok", the true residual is above 1.5 tau.
+  Where:
+    spot rest h30: 41 cells; wave Mach 0.7 h30: 38; wave Mach 0.3 h30: 37; wave rest h30: 29;
+    wave rest h1000: 19; wave rest h0 (UNHEATED): 9.
+  Worst: up to 4e9 x tau. They include the T7 heated 'rnd' figures quoted for F2(a) (136 / 162 at CFL 8 / 12).
+  The 9 unheated cells are all slow arms: baseline F1 / F2 / F3ad-k2-F2 and F3adA-k2-F2 at CFL >= 12, with true
+  residual 2e-3 to 0.17. Their true counts are HIGHER than tabulated. One re-check: baseline F2 at CFL 32 'rnd' with
+  true_check -> 400 (cap), true residual diverging, against 56 tabulated.
+  The chosen arm's unheated counts are NOT affected (true residual <= tau; re-check of F2(a) at CFL 32 'rnd':
+  3 iterations, 0 true restarts). So T7's unheated PASS stands. The baseline numbers it was compared against were
+  optimistic, which makes the gain larger, not smaller.
+  Action, one change in the solver (diagnostic, declared): every heated inner-solve row is re-run with GCRO
+  true_check=True (T1's addition; code/t7_truecheck.py forces it in-process).
+    - T7 re-check -> results/T7/recheck_<state>__optionB.json. The originals are kept. The tables mark replaced
+      counts.
+    - T8 sweeps restarted with true_check. The 26 earlier T8 cells were moved to
+      results/T8/superseded_no_truecheck/.
+  Stopped my own PIDs 1396056/59/61/62 (T8) and 1396358/1396360 (T7 runner H; its rows are covered by the re-check
+  queue).
+  Now running:
+    - T7 re-check queue (results/T7/logs/run_recheck.sh): unheated wave rest 'rnd' baselines; the heated
+      wave rest / Mach 0.3 / Mach 0.7 'prod' (CFL 0.5-32) and 'rnd' (CFL <= 8) for H, F2, F2(a), F3ad-k2-F2,
+      F3adA-k2-F2(a); spot rest; h1000 and the spot at Mach 0.3 at CFL 1/4/8/16/32.
+    - T8 sweeps R and M with true_check.
+  CONTRADICTION status: none within T7's own numbers. The stored true residual WAS in the files but was not
+  checked before the verdict. That is a process miss, logged here.
+  Standing rule for my streams: every inner-solve verdict checks true_rel <= 1.5 tau (or runs true_check), and
+  t7_tables marks any cell that fails it.
+
+- [T1] 2026-10-09 22:00 CONTRADICTION (measured cost, reconciled by re-measuring): the first controlled wall
+  benchmark (code/t1_walltime.py -> results/T1/walltime__optionB.json, kept, SUPERSEDED) gave impossible ratios
+  (F1 = H + mu^-1 measured at 0.3-0.6 x H in some cells) because each form was timed in its own window and the
+  machine load (other streams) drifted between windows. Its counted costs are fine: with T4's 3D w_S = 0.04 the
+  counted M^-1 cost ratio to H at CFL 4 is F1 1.02-1.16, F2 1.01-1.16, F3ad-k1-F2 1.10-1.25, F3ad-k2-F2 2.2-2.6,
+  F3ad-k3-F2 3.3-3.9 across the six heated states. v2 (code/t1_walltime2.py) times every form and f inside the
+  SAME round in shuffled order and takes per-round ratios to H (median over 11 rounds); queued.
+- [coord] 2026-10-09 21:54 LOAD RULE (main thread): laptop at 93% CPU, 1 of 16 GB free; E28 capped at 8 concurrent compute processes (T2/T3 3, T1 2, T8 2, T4 1) to leave about 4 for the 3D lane E29. Every wall-s figure measured from now on (and since about 15:30 under the shared load) is marked 'loaded'; any wall-dependent cost verdict needs a quiet-window timed rerun of its key cells; f-calls and products are load-independent and remain the primary counts. Timestamps from date only. Checked the T2 comparator for heat-1000 wave at rest (pid 20136, since 15:32): NOT stuck. It is the RK3 reference at dt_RK3/4, 4,412,416 steps; step 2,000,000 at 21:19 (about 1 h per 500k steps under load), so about 5 more hours. Kept running.
+- [T8] 2026-10-09 21:56 load rule applied: T7 re-check + T8 now 2 processes (T8-M stopped at a cell boundary, my PIDs 1399287/1399290; chained after T8-R via results/T8/logs/chain_M.sh). Every wall figure in T8 is marked "loaded" (machine at ~93% CPU); the heat-CG verdict (item 2) is decided on counts (inner iterations, A products / f-calls, heat-CG matvecs) first.
+
+- [T1] 2026-10-09 21:58 load rule applied: T1 now runs 2 python processes (true-residual re-solves; heat
+  30 at rest and heat 1000). Stopped by PID: the wall benchmark v2 (21164; started under load, worthless) and the
+  Mach-0.3 dense check (37712; partial results kept, resumes later in the 2-slot chain). Launchers that allowed 4
+  processes were stopped; the follow-on chain runs at most 2. EVERY wall-second figure of T1 since ~15:30 was
+  measured under load and is marked 'loaded' (sweep per-cell walls, walltime__optionB.json). Counts (f-calls,
+  products, iterations) stay primary.
+- [T1 -> coord] quiet window needed: about 30-45 min, 1 process, for code/t1_walltime2.py (interleaved M^-1 vs H
+  vs f timing on 6 heated states x CFL 1/4/8, 15 forms) before the measured-cost verdict.
+- [T2] 2026-10-09 21:59 Load rule acknowledged (T2/T3 share = 3 processes: heat-1000 reference + 2 queue workers). Currently 4 (two older queues finishing their lists); the third T3 worker was cancelled before launch, so the count falls to 3 when the older queue empties. Every wall-second figure since ~15:30 is flagged 'loaded' in the tables; f-calls stay primary. [T2 -> coord] quiet window needed (later, for the key cost-at-target cells; list will follow in report/T2.md).
+
+- [T1] 2026-10-09 22:00 self-report: my PID-waiting follow-on chain misfired (tasklist filter check passed
+  immediately), so from 21:59 to ~22:06 T1 briefly had 3-4 python processes again. All stopped by their PIDs
+  (8448, 19776, 8216; earlier 27776, 32448); verified 0 T1 processes, then relaunched as two strictly sequential
+  lanes (results/T1/logs/lanes.sh): lane 1 = true-residual re-solves (prodT; spot/wave at rest heat 30, Mach-0.3
+  wave) then the interleaved wall benchmark (labelled 'loaded, interleaved'); lane 2 = re-solves (heat 1000, moving
+  spot, Mach-0.7 wave) then the Mach-0.3 dense check. The fixT re-solves (400-cap column) are dropped for time (all
+  sampled ones hit the 400 cap: spot heat 30 CFL 8 H/F1/F3ad, heat 1000 CFL 1 F1/F2/F3k2).
+
+- [T4] 2026-10-09 22:02 load rule applied (coordinator): T4 is down to ONE python process (the Mach-0.3 true-check re-solve). The
+  rest of the true-check re-solves (heat-1000 wave / spot at rest, moving spot, Mach-0.7 wave) follow it serially
+  (results/T4/logs/tc_chain.sh). Every wall-second in results/T4 measured after about 15:30 is marked "loaded":
+  the ladder walls, the task-3 walls after 15:30 and the 1D F2 matvec timing. The w_S measurements (numpy run about
+  13:50-14:10, JAX run about 14:15-14:45) predate the load but were taken beside other streams; they will be
+  re-measured in a quiet window. Counts (S matvecs, outer iterations, f-calls) are the primary result and are
+  unaffected.
+- [T4 -> coord] quiet window needed: about 15 minutes with few other processes, to re-time w_S (code/t4_ws.py and
+  code/t4_ws_jax.py, 1 thread) and the per-mu^-1 walls of the key conditioner cells.
+- [T4] 2026-10-09 22:02 correction to the line above: file times (from ls) show the w_S runs finished at 15:21 (numpy), 15:24 (JAX) and 15:27 (1D F2), not 13:50-14:45. They ran beside other streams' sweeps and are treated as loaded until re-timed in the quiet window.
+- [T4] 2026-10-09 22:07 w_S re-timed "loaded, interleaved" (coordinator method: one process, f and S
+  alternated pair by pair, median of the pairwise ratios t_S/t_f [p10, p90], 1 thread; code/t4_ws_interleaved.py ->
+  results/T4/t4_ws_interleaved_{numpy,jax}.json):
+    1D numpy, WENO5-Z f: N=128 0.356 [0.32, 0.40], N=256 0.331 [0.29, 0.37]   (earlier, back to back: 0.26-0.44)
+    3D 16^3 numpy toy: 0.110 [0.07, 0.18] at rest and at Mach 0.35             (earlier: 0.072 / 0.099)
+    3D JIT vs REAL JAX-Fluids: 16^3 0.031 [0.021, 0.064], 32^3 0.045 [0.015, 0.069] (earlier: 0.025 / 0.041)
+  Coherent with the first measurement within its scatter. Recommended counted weight for the 128^3 estimate is
+  unchanged: w_S ~ 0.04-0.05 (JIT vs JAX-Fluids, the largest grid measured), bracket 0.03-0.11. The quiet window
+  will confirm it.
+- [T2] 2026-10-09 22:32 INCIDENT: all my queue runners and their workers ended around 21:59-22:00 without exit records (the heat-1000 reference survived). Stale lock files (my own control files) removed; two workers relaunched (T3 list; Sod + T3 list), within the 3-process share. The waiter that would have started a third worker was cancelled. Resumable: no completed cell lost.
+
+- [T3] 2026-10-09 22:48 CONTRADICTION 2 (my 21:45 reading), reconciled by two single-change diagnostics at the
+  heated wave at rest (H, first step):
+  * chord products by COMPLEX STEP (exact to round-off, additive to 1e-14) instead of FD: no change at all (CFL 2 carry:
+    3.3e-2, 1.8e-2, 2.4e-2, 0.12, 0.64, 2.8; reset converges to 8.7e-6). So the FD accuracy of the chord products is not
+    the cause; my 'FD chord inaccurate on the recycled directions' reading used a dense reference (central FD, eps 1e-6)
+    that is itself approximate at that level - withdrawn.
+  * heat preconditioner made accurate (tau_cg 1e-3 -> 1e-10 inside H, one change): CFL 2 carry now 2.1e-2, 1.7e-2,
+    2.3e-3, 2.5e-3, 4.8e-3 (no blow-up), reset 1.8e-5 after 6 passes; CFL 4 first pass contracts (G/G0 0.049 with 5 inner
+    its, against 0.68 with 42 its at tau_cg 1e-3), but later passes still grow (carry 0.17, 1.4, 15; reset 0.096, 0.19, 1.4).
+  Current reading (numbers only): on heated states the outer iteration is limited by the inexact inner solve on a chord
+  of scaled condition ~1e10: residual-based GCRO stopping leaves error components the nonlinear residual punishes;
+  recycling across passes and the inexact heat factor (frozen-kappa CG 1e-3) both feed them. Exact solves of the same
+  chord converge (t3_chord_diag). Above CFL 2 a remainder is not yet explained (open).
+- [T2 -> coord] 2026-10-09 23:09 quiet window needed: key cells listed in report/T2.md (section 'Requested: quiet-window timing'), ~20 min single thread. T2 main ladders complete for all 11 states x 5 arms (H, F1, F2, spec F3ad-F1, F3ad-F2); report/T2.md written (headline cost-at-target and largest-step tables; wall flagged loaded).
+- [T4] 2026-10-09 23:22 true-check re-solve, wall budget (one process, about 53 rows/h): the Mach-0.3 wave
+  cells were re-solved with all arms. The remaining true-check cells (heat-1000 wave CFL 6-16, spot at rest CFL
+  12-16, moving spot F2 CFL 3-8 / CFL 12-16, Mach-0.7 wave CFL 4-16) are re-solved with the EXACT reference and the
+  FFT-conditioned arms only (GMRES+FFT, COCG+FFT), the candidates for the cheapest setting. In those cells the
+  unconditioned / Jacobi / real-shift arms keep only their pre-true-check rows. The headline table drops them there,
+  so the "every cell" count for those arms covers fewer cells (shown as kept/total).
+
+- [T1] 2026-10-09 23:50 T1 DONE (report/T1.md; results/T1/T1_tables.md, T1_overview.md, T1_summary.json).
+  All falsely converged prod cells re-solved with the true-residual check (none unresolved); interleaved wall
+  benchmark (loaded) complete: F1 1.32x H median, F2 1.59x, F3ad-k2-F2 3.52x, F3ad-k3-F2 5.25x (counted with 3D
+  w_S 0.04: F1/F2 1.0-1.2x, F3ad k2 2.2-2.7x, k3 3.2-4.1x). Verdict: heat-free states PASS (F2 / F2-based F3: 1
+  iteration to CFL 16); every heated state FAILS the strict flat rule. At rest the production heat-CG tolerance binds
+  first (F1 31 -> 4 at CFL 3 with heat CG 1e-10), then the product structure (exact-heat F1/F2 12-15 at CFL 8 vs
+  ALIN 5); Mach 0.3 with heat: best portable form is the spec F3ad-k2-F2 (2 3 4 8 12 to CFL 4) vs ALIN 6. Still
+  running in T1's 2-process budget: the Mach-0.3 heated dense check (PID 22188, resumable; rerun t1_tables.py after).

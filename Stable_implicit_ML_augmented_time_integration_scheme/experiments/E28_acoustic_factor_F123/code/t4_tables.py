@@ -42,7 +42,8 @@ def ws_table(md):
     md += ["## 1. w_S: wall of one complex shifted-solve scalar matvec S / wall of one f", "",
            "Laptop Intel Core Ultra 7 255U (12 cores / 14 logical, 16 GB, Windows 11), ONE thread (OMP/OPENBLAS/MKL = 1; "
            "XLA intra-op 1). Median of many repeats (perf_counter); p10 in brackets. Other E28 streams were running, so "
-           "1D numbers scatter about +-30% between repeats. S = the F1 scalar operator (1D: momentum form, 3 D6 per "
+           "1D numbers scatter about +-30% between repeats. ALL walls in this file are 'loaded' (laptop shared with "
+           "other streams) until the quiet-window re-timing; counts are unaffected. S = the F1 scalar operator (1D: momentum form, 3 D6 per "
            "matvec; 3D: pressure-like unknown, 9 D6 per matvec), complex128, CFL 8.", "",
            "| dim, grid | backend | state | t_f (s) | t_S (s) | w_S | w_S real-shift | w rhs+back (one shift) | w FFT apply |",
            "|---|---|---|---|---|---|---|---|---|"]
@@ -64,6 +65,17 @@ def ws_table(md):
                     r["N"], lab, r["t_f_" + den]["median"], r["t_f_" + den]["p10"], r["t_S"]["median"],
                     r["t_S"]["p10"], r["w_S_vs_" + den], r["w_S_real_vs_" + den], r["w_rhs_back_vs_" + den],
                     r["w_fft_vs_" + den]))
+    ilv = [os.path.join(RES, "t4_ws_interleaved_%s.json" % b) for b in ("numpy", "jax")]
+    if any(os.path.exists(x) for x in ilv):
+        md += ["", "**Re-timed 'loaded, interleaved'** (one process, f and S alternated pair by pair, median of the pairwise "
+               "ratios; the load-robust measurement; the table above was back to back under load):", "",
+               "| dim, grid | f | median w_S [p10, p90] | t_f median (s) | t_S median (s) |", "|---|---|---|---|---|"]
+        for x in ilv:
+            if os.path.exists(x):
+                for r in json.load(open(x))["rows"]:
+                    md.append("| %s %s | %s (%s) | **%.3f** [%.3f, %.3f] | %.2e | %.2e |" % (
+                        r["dim"], r["N"], r["f"], r["state"], r["w_median"], r["w_p10"], r["w_p90"], r["t_f_median"],
+                        r["t_S_median"]))
     p = os.path.join(RES, "t4_ws_f2_1d.json")
     if os.path.exists(p):
         md += ["", "1D F2 vs F1 (N = 128, CFL 8, numpy, over the WENO5-Z f): F2's S includes one nested P^-1 "
@@ -186,7 +198,8 @@ def tau_tables(md, rows, W, label="", sec="4"):
            "Isolated inner solve A delta = G0 (T1 library harness: linear-weight chord, H = kappa' 6c heat block, "
            "GCRO(10), empty kept space, outer tol = production tau_in: 3e-2 at rest, 3e-3 flowing; cap 100). "
            "ref = exact mu^-1 (scalar S by LU) in the same harness. Criterion 'keeps': outer its <= max(ref + 1, "
-           "1.1 ref) and status ok. Cells whose exact-mu^-1 reference itself hits the inner cap (100) are listed in 4a but "
+           "1.1 ref) and status ok (HEADLINE section: cells marked by a re-solve with GCRO true_check replace their earlier "
+           "rows, which had false convergences from kept-space drift). Cells whose exact-mu^-1 reference itself hits the inner cap (100) are listed in 4a but "
            "excluded from 4b (no tolerance can keep a count the exact factor does not reach). Entry = loosest tau_ac; S/M = complex S matvecs per M^-1.", ""]
     by = defaultdict(dict)
     refs = {}
@@ -284,7 +297,10 @@ def main():
     cd = jl("cond_*.jsonl")
     summ = cond_table(md, cd, W) if cd else {}
     ta = jl("tau_*.jsonl")
-    exh = [r for r in ta if r.get("tau_cg", "prod") != "prod"]
+    exh0 = [r for r in ta if r.get("tau_cg", "prod") != "prod"]
+    tc_cells = {(r["state"], r["cfl"], r["form"]) for r in exh0 if r.get("true_check")}
+    # a cell re-solved with GCRO(true_check) REPLACES its earlier rows (kept-space drift false convergences; LOG)
+    exh = [r for r in exh0 if r.get("true_check") or (r["state"], r["cfl"], r["form"]) not in tc_cells]
     prod = [r for r in ta if r.get("tau_cg", "prod") == "prod"]
     res = tau_tables(md, exh, W, "HEADLINE: exact heat block, heat CG 1e-10", "4") if exh else []
     res_p = tau_tables(md, prod, W, "secondary: production heat block, heat CG 1e-3 (nonlinear H; counts scatter)", "5") if prod else []

@@ -1,0 +1,33 @@
+{
+ "doc": "E28 T4: w_S re-timed INTERLEAVED (coordinator, load-robust): in one process, alternate one f and one S matvec\nround-robin (f, S, f, S, ...), take each pair's ratio t_S / t_f, and report the MEDIAN ratio (and p10/p90).\nA ratio taken pairwise is far less sensitive to background load than absolute walls. Label: \"loaded, interleaved\".\nBackends: --backend numpy (1D N = 128, 256 WENO5-Z f; 3D 16^3 toy f; same S operators as t4_ws.py) or\n--backend jax (run with the u1venv python: REAL JAX-Fluids f and the jitted 3D S, 16^3 and 32^3; same as t4_ws_jax.py).\nOne thread.  Output: results/T4/t4_ws_interleaved_<backend>.json",
+ "label": "loaded, interleaved",
+ "date": "2026-10-09 22:07:02",
+ "weights": "optionB",
+ "threads": 1,
+ "rows": [
+  {
+   "dim": "3D",
+   "N": 16,
+   "state": "sound wave at rest",
+   "f": "REAL JAX-Fluids (term set C, limiters on), jit",
+   "w_median": 0.031242342017675652,
+   "w_p10": 0.021276717421846055,
+   "w_p90": 0.06385723470054687,
+   "t_f_median": 0.030480100016575307,
+   "t_S_median": 0.0009741000249050558,
+   "pairs": 300
+  },
+  {
+   "dim": "3D",
+   "N": 32,
+   "state": "sound wave at rest",
+   "f": "REAL JAX-Fluids (term set C, limiters on), jit",
+   "w_median": 0.04482291903401094,
+   "w_p10": 0.015438721133862927,
+   "w_p90": 0.06919813059752312,
+   "t_f_median": 0.17579460004344583,
+   "t_S_median": 0.00786879996303469,
+   "pairs": 300
+  }
+ ]
+}

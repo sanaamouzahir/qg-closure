@@ -11,7 +11,7 @@ Conventions (stated in every table header):
   'largest guarded step' = largest CFL whose 30 steps were all accepted by the guarded rule (capped passes allowed).
   RK3 / split stable = finite to T and err <= 0.1.
   raw f = linear-weight f evaluations incl. the RK3 start (split: flow-only f = f - f_heat evaluations, listed with
-  the heat-CG matvecs separately); wall = perf_counter seconds of the run (laptop, single thread, shared machine).
+  the heat-CG matvecs separately); wall = perf_counter seconds of the run (laptop, single thread). LOADED: every wall figure since 15:30 was measured on an oversubscribed shared machine (93 % CPU); f-calls are the primary cost; quiet-window reruns of the key cells pending.
 """
 import argparse
 import glob
@@ -29,7 +29,7 @@ import t2_comparators as C  # noqa: E402
 
 TARGETS = (1e-2, 1e-3, 1e-4, 1e-5)
 STATE_ORDER = ("wave_rest_h0", "wave_rest_h30", "wave_rest_h1000", "spot_rest_h30", "wave_m03_h0", "wave_m03_h30",
-               "wave_m07_h0", "wave_m07_h30", "spot_m03_h30")
+               "wave_m07_h0", "wave_m07_h30", "spot_m03_h30", "sod_h0", "sod_h30")
 ARM_ORDER = tuple(TC.MAIN_ARMS) + tuple(TC.EXTRA_ARMS)
 
 
@@ -52,7 +52,8 @@ def load_refs(name):
 def fill_errors(cell, refs, ckdir):
     if cell.get("err_end") is not None or refs is None or not cell.get("completed"):
         return
-    fn = os.path.join(ckdir, "%s__%s__cfl%g.npz" % (cell["state"], cell["arm"], cell["cfl"]))
+    suf = ("" if cell.get("slope", "fd") == "fd" else "__" + cell["slope"]) + {"carry": "", "reset": "__nokept", "recompute": "__recompute"}[cell.get("kept", "carry")]
+    fn = os.path.join(ckdir, "%s__%s%s__cfl%g.npz" % (cell["state"], cell["arm"], suf, cell["cfl"]))
     if not os.path.exists(fn):
         return
     d = np.load(fn)
@@ -105,9 +106,11 @@ def main():
         refs, rmeta = load_refs(name)
         arms = {}
         for arm in ARM_ORDER:
-            fn = os.path.join(mdir, "%s__%s.json" % (name, arm))
-            if os.path.exists(fn):
-                arms[arm] = json.load(open(fn))
+            for suf, lab in (("", ""), ("__nokept", "+nokept"), ("__recompute", "+recompute"), ("__cs", "+cs"),
+                             ("__cs__nokept", "+cs+nokept")):
+                fn = os.path.join(mdir, "%s__%s%s.json" % (name, arm, suf))
+                if os.path.exists(fn):
+                    arms[arm + lab] = json.load(open(fn))
         if comp is None and not arms:
             continue
         hdr = comp or next(iter(arms.values()))
@@ -123,7 +126,7 @@ def main():
         st_sum = {"arms": {}, "comp": {}}
         # ---------------- our arms: ladder table
         out.append("\n### Our scheme, per arm and CFL (30 steps; T = 31 dt)\n")
-        out.append("| arm | CFL | M = dt/h_RK3 | dt | T | status | err(T) | ref-lim | raw f total | f/step | wall s | "
+        out.append("| arm | CFL | M = dt/h_RK3 | dt | T | status | err(T) | ref-lim | raw f total | f/step | wall s [loaded] | "
                    "passes/step | inner/pass (max) | capped steps | guard refusals | clauses | prec | heat-CG matvecs / shifted solves / S matvecs / A_lin matvecs |")
         out.append("|" + "---|" * 18)
         for arm, res in arms.items():
@@ -192,9 +195,11 @@ def main():
                         return "%s, %s / %d / %d / %.2f" % (r["status"], fe(ee["err"]), cc["f_flow"], cc["Lk"], ee["wall_cum"])
                     return "%s, %s / %d / %.2f" % (r["status"], fe(ee["err"]), cc["f"], ee["wall_cum"])
                 out.append("| %g | %.3f | %s | %s | %s | %s | %s |" % (
-                    cfl, T, ("%s / %d / %.2f" % (fe(ro["err"]), ro["counts_cum"]["f"], ro["wall_cum"])) if ro else "pending",
+                    cfl, T, ("%s / %d / %.2f" % (fe(ro["err"]), ro["counts_cum"]["f"], ro["wall_cum"])) if ro else
+                    comp.get("rk3_own", {}).get("status", "pending"),
                     lad(rl), lad(sl),
-                    ("%s / %d / %d / %.2f" % (fe(so["err"]), so["counts_cum"]["f_flow"], so["counts_cum"]["Lk"], so["wall_cum"])) if so else "pending",
+                    ("%s / %d / %d / %.2f" % (fe(so["err"]), so["counts_cum"]["f_flow"], so["counts_cum"]["Lk"], so["wall_cum"])) if so else
+                    comp.get("spl_own", {}).get("status", "pending"),
                     fe(rmeta["e_ref"].get(str(m))) if rmeta else "-"))
                 st_sum["comp"]["%g" % cfl] = {"T": T, "rk3_own": ro, "split_own": so,
                                               "rk3_lad": None if rl is None else {k: rl.get(k) for k in ("status", "errs")},
@@ -226,9 +231,9 @@ def main():
                         T = m * tu
                         fc = ee["counts_cum"]["f"] or ee["counts_cum"].get("f_flow", 0)
                         cands.setdefault(nm, []).append((ee["err"], fc / T, ee["wall_cum"] / T, "CFL %s" % key, T))
-        out.append("\n### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and "
+        out.append("\n### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED "
                    "wall s / T; error at that cell's own end time T, listed; horizons differ between cells)\n")
-        schemes = [s for s in ARM_ORDER if s in cands] + [s for s in ("RK3", "split") if s in cands]
+        schemes = [s for s in arms if s in cands] + [s for s in ("RK3", "split") if s in cands]
         out.append("| target | " + " | ".join(schemes) + " |")
         out.append("|---|" + "---|" * len(schemes))
         st_sum["cost_at_target"] = {}
@@ -248,7 +253,7 @@ def main():
             out.append("| %.0e | " % tg + " | ".join(cells) + " |")
         # ---------------- horizon-matched: our cheapest target-meeting cell vs RK3 / split at the SAME end time
         out.append("\n### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and "
-                   "the corrected split at its own max step to the SAME end time T (absolute raw f and wall s to T)\n")
+                   "the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)\n")
         out.append("| target | ours: arm, CFL, T, err, f, wall | RK3 own: err, f, wall | split own: err, flow f, wall | "
                    "f ratio ours/RK3 | wall ratio ours/RK3 |")
         out.append("|---|---|---|---|---|---|")

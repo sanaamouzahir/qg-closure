@@ -76,7 +76,10 @@ OLD_ONLY = ("F1-exS", "F2-exS")       # run 1 only (exact scalar solves; equal c
 ARNOLDI_FORMS = ("H", "F1", "F2", "ALIN", "ALINad")
 FIX_FORMS = ("H", "F1", "F2", "F3k2-F1", "F3k2-F2", "F3ad-k2-F1", "F3ad-k2-F2", "ALIN")
 _CACHE = {}
-COLS = {"prod": (None, 100), "fix": (1e-3, 400)}
+COLS = {"prod": (None, 100), "fix": (1e-3, 400), "prodT": (None, 100), "fixT": (1e-3, 400)}
+# 'prodT' / 'fixT' (DIAGNOSTIC, run only where the plain column falsely converged): the same solve with the GCRO
+# convergence claim verified by the true residual b - A delta and continued from it on mismatch (the kept space
+# drifts from A U = C on heated chords: FD-product non-additivity x ill-conditioned R, see LOG / T3).
 
 
 def fx(v):
@@ -102,7 +105,7 @@ def run_cell(st, cfl, fname, col, ws, uc):
     tb = time.perf_counter()
     prec = s.make_prec(form, **opts)
     t_build = time.perf_counter() - tb
-    d, rec = s.inner_solve(prec, tau, cap=cap, b=G0)
+    d, rec = s.inner_solve(prec, tau, cap=cap, b=G0, true_check=col.endswith("T"))
     ritz_all = P.ritz_extremes(rec["ritz"])
     hritz_all = P.ritz_extremes(rec["harm_ritz"])
     ritz_c1 = P.ritz_extremes(rec["ritz"][:1])
@@ -110,7 +113,8 @@ def run_cell(st, cfl, fname, col, ws, uc):
            "dt": dt, "M_dt_rk3": dt / st["h_rk3"], "dx": dx, "x_heat": dt * st["lambda_heat_max"],
            "cfl_c_alone": dt * np.sqrt(P.GAS_GAMMA * 0.6) / dx, "ws": ws.name,
            "its": rec["its"], "status": rec["status"], "cycles": rec["cycles"], "final_rel": fx(rec["final_rel"]),
-           "true_rel": rec["true_rel"], "G0_norm": float(s.norm(G0)),
+           "true_rel": rec["true_rel"], "G0_norm": float(s.norm(G0)), "true_restarts": rec.get("true_restarts", 0),
+           "true_checks": rec.get("true_checks"),
            "ritz_all": ritz_all, "harm_ritz_all": hritz_all, "ritz_cycle1": ritz_c1,
            "w_mean": getattr(prec, "w_mean", None) if form != "F3" else getattr(prec.inner, "w_mean", None),
            "f2_route": prec.f2_route_used if form != "F3" else prec.inner.f2_route_used,
@@ -148,11 +152,14 @@ def main():
         st = P.build_state(name)
         fn = os.path.join(RES, "cells_%s__%s%s.json" % (name, ws.name, "" if a.part is None else "__" + a.part))
         done_elsewhere = set()
+        allcells = {}
         import glob as _g
         for other in _g.glob(os.path.join(RES, "cells_%s__%s*.json" % (name, ws.name))):
             if os.path.abspath(other) != os.path.abspath(fn):
                 try:
-                    done_elsewhere |= set(json.load(open(other))["cells"])
+                    oc = json.load(open(other))["cells"]
+                    done_elsewhere |= set(oc)
+                    allcells.update(oc)
                 except Exception:
                     pass
         res = json.load(open(fn)) if os.path.exists(fn) else {"doc": __doc__, "state": name, "desc": st["desc"],
@@ -167,6 +174,11 @@ def main():
                 for fname in a.forms.split(","):
                     if col == "fix" and fname not in FIX_FORMS:
                         continue
+                    if col.endswith("T"):                 # only where the plain column falsely converged
+                        pk = "%g|%s|%s" % (cfl, fname, col[:-1])
+                        pc = res["cells"].get(pk) or allcells.get(pk)
+                        if not pc or "error" in pc or pc.get("status") != "ok" or pc["true_rel"] <= 1.5 * pc["tau"]:
+                            continue
                     key = "%g|%s|%s" % (cfl, fname, col)
                     if key in res["cells"] or key in done_elsewhere:
                         continue

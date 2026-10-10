@@ -17,10 +17,18 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_rest_h30 | H | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+00) | 1 | 1 | [34] | 2.3e+00 | 1.6e-01 | 2.3e+00 | 0 |
 | wave_rest_h30 | H | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 6.6e+00) | 1 | 1 | [45] | 6.6e+00 | 1.4e+00 | 6.6e+00 | 0 |
 | wave_rest_h30 | H | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 3.9e+00) | 1 | 1 | [34] | 3.9e+00 | 1.0e+01 | 3.9e+00 | 0 |
+| wave_rest_h30 | H+nokept | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 4.0e+00) | 1 | 2 | [42, 62] | 6.8e-01 4.0e+00 | 1.0e-02 4.0e-03 | 6.8e-01 | 0 |
+| wave_rest_h30 | H+nokept | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+00) | 1 | 1 | [34] | 2.3e+00 | 1.6e-01 | 2.3e+00 | 0 |
+| wave_rest_h30 | H+nokept | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 6.6e+00) | 1 | 1 | [45] | 6.6e+00 | 1.4e+00 | 6.6e+00 | 0 |
+| wave_rest_h30 | H+nokept | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 3.9e+00) | 1 | 1 | [34] | 3.9e+00 | 1.0e+01 | 3.9e+00 | 0 |
 | wave_rest_h30 | F1 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.0e+00) | 1 | 2 | [56, 12] | 6.9e-01 1.0e+00 | 5.9e-03 5.7e-03 | 6.9e-01 | 0 |
 | wave_rest_h30 | F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.5e+00) | 1 | 1 | [58] | 1.5e+00 | 1.5e-01 | 1.5e+00 | 0 |
 | wave_rest_h30 | F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.9e+00) | 1 | 1 | [63] | 2.9e+00 | 1.4e+00 | 2.9e+00 | 0 |
 | wave_rest_h30 | F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.4e+01) | 1 | 1 | [61] | 1.4e+01 | 1.1e+01 | 1.4e+01 | 0 |
+| wave_rest_h30 | F2 | 4 | 133.3 | failed at step 1: floor | floor: stall at 2.3e-01 G0 + guard refused E1 x1 | 1 | 2 | [46, 26] | 2.3e-01 9.3e-01 | 3.1e-03 3.0e-03 | 2.3e-01 | 1 |
+| wave_rest_h30 | F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.4e+01) | 1 | 1 | [62] | 1.4e+01 | 1.3e-01 | 1.4e+01 | 0 |
+| wave_rest_h30 | F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 4.6e+00) | 1 | 1 | [62] | 4.6e+00 | 1.3e+00 | 4.6e+00 | 0 |
+| wave_rest_h30 | F2 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.3e+01) | 1 | 1 | [68] | 1.3e+01 | 9.8e+00 | 1.3e+01 | 0 |
 | wave_rest_h30 | F3adk2F1 | 1 | 33.3 | failed at step 1: floor | floor: stall at 7.9e-03 G0 | 1 | 2 | [1, 3] | 7.9e-03 8.7e-03 | 1.3e-05 9.2e-06 | 7.9e-03 | 0 |
 | wave_rest_h30 | F3adk2F1 | 2 | 66.7 | failed at step 1: floor | floor: stall at 7.6e-03 G0 | 1 | 2 | [2, 6] | 7.9e-03 7.6e-03 | 1.5e-04 1.5e-04 | 7.6e-03 | 0 |
 | wave_rest_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.2e+00) | 1 | 2 | [50, 19] | 2.1e-01 1.2e+00 | 3.0e-03 2.5e-03 | 2.1e-01 | 0 |
@@ -58,6 +66,7 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_rest_h1000 | F3adk2F1 | 4 | 4444.4 | failed at step 1: floor | floor: residual GREW (max G/G0 1.3e+01) | 1 | 1 | [61] | 1.3e+01 | 3.9e-02 | 1.3e+01 | 0 |
 | wave_rest_h1000 | F3adk2F1 | 8 | 8888.9 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+00) | 1 | 1 | [66] | 2.3e+00 | 2.8e-01 | 2.3e+00 | 0 |
 | wave_rest_h1000 | F3adk2F1 | 16 | 17777.8 | failed at step 1: floor | floor: residual GREW (max G/G0 4.0e+16) + inner cap | 1 | 1 | [100] | 4.0e+16 | 3.5e+14 | 4.0e+16 | 0 |
+| wave_rest_h1000 | F3adk2F1 | 32 | 35555.6 | failed at step 1: floor | floor: residual GREW (max G/G0 8.2e+24) + inner cap | 1 | 1 | [100] | 8.2e+24 | 9.3e+23 | 8.2e+24 | 0 |
 | wave_rest_h1000 | F3adk2F2 | 0.5 | 555.6 | failed at step 26: floor | floor: stall at 3.5e-03 G0 | 26 | 2 | [1, 2] | 3.8e-03 3.5e-03 | 1.9e-05 2.2e-06 | 3.5e-03 | 0 |
 | wave_rest_h1000 | F3adk2F2 | 1 | 1111.1 | failed at step 3: floor | floor: stall at 2.4e-02 G0 | 3 | 2 | [2, 3] | 2.5e-02 2.4e-02 | 2.7e-06 2.5e-06 | 2.4e-02 | 0 |
 | wave_rest_h1000 | F3adk2F2 | 2 | 2222.2 | failed at step 1: floor | floor: stall at 2.1e-01 G0 + guard refused E1 x1 | 1 | 2 | [29, 20] | 2.1e-01 5.8e-01 | 1.9e-03 1.8e-03 | 2.1e-01 | 1 |
@@ -70,11 +79,20 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | spot_rest_h30 | H | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 9.4e+01) | 1 | 1 | [58] | 9.4e+01 | 3.3e-01 | 9.4e+01 | 0 |
 | spot_rest_h30 | H | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 3.8e+04) | 1 | 1 | [77] | 3.8e+04 | 9.5e+01 | 3.8e+04 | 0 |
 | spot_rest_h30 | H | 32 | 1066.7 | failed at step 1: non-finite | non-finite | 1 | 1 | [68] | - | - | - | 0 |
+| spot_rest_h30 | H+nokept | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.7e+01) | 1 | 1 | [45] | 2.7e+01 | 5.6e-02 | 2.7e+01 | 0 |
+| spot_rest_h30 | H+nokept | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 9.4e+01) | 1 | 1 | [58] | 9.4e+01 | 3.3e-01 | 9.4e+01 | 0 |
+| spot_rest_h30 | H+nokept | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 3.8e+04) | 1 | 1 | [77] | 3.8e+04 | 9.5e+01 | 3.8e+04 | 0 |
+| spot_rest_h30 | H+nokept | 32 | 1066.7 | failed at step 1: non-finite | non-finite | 1 | 1 | [68] | - | - | - | 0 |
 | spot_rest_h30 | F1 | 1 | 33.3 | failed at step 2: floor | floor: stall at 1.2e-02 G0 | 2 | 2 | [1, 3] | 1.2e-02 1.7e-02 | 1.5e-04 1.5e-04 | 1.2e-02 | 0 |
 | spot_rest_h30 | F1 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.8e+00) | 1 | 1 | [39] | 1.8e+00 | 2.0e-02 | 1.8e+00 | 0 |
 | spot_rest_h30 | F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 8.1e+01) | 1 | 1 | [78] | 8.1e+01 | 1.0e-01 | 8.1e+01 | 0 |
 | spot_rest_h30 | F1 | 16 | 533.3 | failed at step 1: non-finite | non-finite | 1 | 1 | [96] | - | - | - | 0 |
 | spot_rest_h30 | F1 | 32 | 1066.7 | failed at step 1: non-finite | non-finite | 1 | 1 | [93] | - | - | - | 0 |
+| spot_rest_h30 | F2 | 1 | 33.3 | failed at step 2: floor | floor: stall at 1.4e-02 G0 | 2 | 2 | [1, 3] | 1.4e-02 1.5e-02 | 1.5e-04 1.5e-04 | 1.4e-02 | 0 |
+| spot_rest_h30 | F2 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.7e+00) | 1 | 1 | [15] | 1.7e+00 | 1.8e-02 | 1.7e+00 | 0 |
+| spot_rest_h30 | F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.6e+01) | 1 | 1 | [71] | 2.6e+01 | 9.1e-02 | 2.6e+01 | 0 |
+| spot_rest_h30 | F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 7.8e+03) | 1 | 1 | [90] | 7.8e+03 | 2.8e+00 | 7.8e+03 | 0 |
+| spot_rest_h30 | F2 | 32 | 1066.7 | failed at step 1: non-finite | non-finite | 1 | 1 | [92] | - | - | - | 0 |
 | spot_rest_h30 | F3adk2F1 | 1 | 33.3 | failed at step 1: floor | floor: stall at 2.3e-02 G0 | 1 | 2 | [1, 3] | 2.3e-02 2.4e-02 | 1.7e-03 1.4e-03 | 2.3e-02 | 0 |
 | spot_rest_h30 | F3adk2F1 | 2 | 66.7 | failed at step 1: floor | floor: stall at 2.4e-02 G0 + guard refused E1 x1 | 1 | 2 | [2, 4] | 2.7e-02 2.4e-02 | 4.4e-03 2.6e-03 | 2.4e-02 | 1 |
 | spot_rest_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.7e+00) | 1 | 1 | [31] | 1.7e+00 | 1.8e-02 | 1.7e+00 | 0 |
@@ -109,10 +127,18 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_m03_h30 | H | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 3.6e+00) | 1 | 1 | [72] | 3.6e+00 | 4.5e-03 | 3.6e+00 | 0 |
 | wave_m03_h30 | H | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.0e+04) | 1 | 1 | [96] | 1.0e+04 | 4.5e-01 | 1.0e+04 | 0 |
 | wave_m03_h30 | H | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 5.5e+06) | 1 | 1 | [93] | 5.5e+06 | 2.7e+03 | 5.5e+06 | 0 |
+| wave_m03_h30 | H+nokept | 4 | 133.3 | failed at step 1: floor | floor: stall at 7.5e-01 G0 | 1 | 3 | [71, 71, 68] | 8.8e-01 7.5e-01 9.2e-01 | 2.7e-04 1.2e-04 3.9e-05 | 7.5e-01 | 0 |
+| wave_m03_h30 | H+nokept | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 3.6e+00) | 1 | 1 | [72] | 3.6e+00 | 4.5e-03 | 3.6e+00 | 0 |
+| wave_m03_h30 | H+nokept | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.0e+04) | 1 | 1 | [96] | 1.0e+04 | 4.5e-01 | 1.0e+04 | 0 |
+| wave_m03_h30 | H+nokept | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 5.5e+06) | 1 | 1 | [93] | 5.5e+06 | 2.7e+03 | 5.5e+06 | 0 |
 | wave_m03_h30 | F1 | 4 | 133.3 | failed at step 1: floor | floor: stall at 9.7e-03 G0 | 1 | 2 | [56, 39] | 9.7e-03 3.0e-02 | 1.1e-04 4.2e-05 | 9.7e-03 | 0 |
 | wave_m03_h30 | F1 | 8 | 266.7 | failed at step 1: floor | floor: stall at 3.9e-02 G0 | 1 | 2 | [64, 29] | 3.9e-02 2.5e-01 | 2.8e-03 3.5e-03 | 3.9e-02 | 0 |
 | wave_m03_h30 | F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.4e+01) | 1 | 1 | [87] | 1.4e+01 | 4.6e-02 | 1.4e+01 | 0 |
 | wave_m03_h30 | F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+03) | 1 | 1 | [93] | 2.3e+03 | 5.2e-01 | 2.3e+03 | 0 |
+| wave_m03_h30 | F2 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.1e+00) | 1 | 2 | [68, 7] | 4.1e-01 1.1e+00 | 8.6e-05 7.1e-05 | 4.1e-01 | 0 |
+| wave_m03_h30 | F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 5.0e+00) | 1 | 1 | [76] | 5.0e+00 | 4.3e-03 | 5.0e+00 | 0 |
+| wave_m03_h30 | F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.2e+03) | 1 | 1 | [98] | 1.2e+03 | 5.8e-02 | 1.2e+03 | 0 |
+| wave_m03_h30 | F2 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.2e+04) | 1 | 1 | [92] | 1.2e+04 | 5.2e-01 | 1.2e+04 | 0 |
 | wave_m03_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: floor | floor: stall at 1.6e-02 G0 | 1 | 2 | [62, 26] | 1.7e-02 1.6e-02 | 1.6e-04 3.9e-05 | 1.6e-02 | 0 |
 | wave_m03_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: floor | floor: stall at 3.4e-02 G0 + guard refused E1 x1 | 1 | 2 | [72, 21] | 3.4e-02 6.3e-02 | 3.0e-03 3.0e-03 | 3.4e-02 | 1 |
 | wave_m03_h30 | F3adk2F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 4.5e+00) | 1 | 1 | [87] | 4.5e+00 | 4.7e-02 | 4.5e+00 | 0 |
@@ -143,6 +169,9 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_m07_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 1 | 3 | [100, 66, 43] | 7.7e-02 4.8e-03 3.1e-04 | 1.1e-02 8.4e-03 8.4e-03 | - | 0 |
 | wave_m07_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 2 | 3 | [100, 74, 39] | 1.3e-01 9.0e-03 6.2e-04 | 4.4e-03 3.9e-03 3.9e-03 | - | 0 |
 | wave_m07_h0 | F3adk2F1 | 16 | 17.8 | ok | capped pass(es) | 3 | 4 | [100, 100, 100, 84] | 1.9e-01 2.0e-02 2.5e-03 9.2e-05 | 4.8e-03 3.4e-03 3.4e-03 3.4e-03 | - | 1 |
+| wave_m07_h0 | F3adk2F1 | 32 | 35.6 | cell wall cap after step 23 | capped pass(es) [earlier step] | 1 | 4 | [100, 100, 28, 49] | 9.3e-02 2.6e-02 2.3e-03 8.4e-05 | 5.6e-02 5.6e-02 5.6e-02 5.6e-02 | - | 1 |
+| wave_m07_h0 | F3adk2F1 | 32 | 35.6 | cell wall cap after step 23 | capped pass(es) [earlier step] | 2 | 4 | [100, 100, 38, 66] | 3.1e-01 2.3e-01 4.6e-02 5.8e-04 | 2.4e-02 2.1e-02 8.1e-03 6.9e-03 | - | 0 |
+| wave_m07_h0 | F3adk2F1 | 32 | 35.6 | cell wall cap after step 23 | capped pass(es) [earlier step] | 3 | 4 | [100, 100, 29, 77] | 5.1e-01 2.2e-01 5.6e-03 5.9e-05 | 2.0e-02 1.1e-02 4.6e-03 4.6e-03 | - | 1 |
 | wave_m07_h30 | H | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.2e+00) | 1 | 2 | [67, 14] | 3.3e-01 2.2e+00 | 2.1e-05 9.3e-05 | 3.3e-01 | 0 |
 | wave_m07_h30 | H | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.1e+01) | 1 | 1 | [85] | 2.1e+01 | 3.2e-03 | 2.1e+01 | 0 |
 | wave_m07_h30 | H | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 7.5e+04) | 1 | 1 | [98] | 7.5e+04 | 4.8e+00 | 7.5e+04 | 0 |
@@ -154,6 +183,9 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | wave_m07_h30 | F1 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 4.9e+02) | 1 | 2 | [78, 17] | 8.2e-02 4.9e+02 | 1.6e-01 5.4e-01 | 8.2e-02 | 0 |
 | wave_m07_h30 | F2 | 2 | 66.7 | failed at step 2: floor | floor: stall at 1.7e-03 G0 + guard refused E1 x1 | 2 | 3 | [20, 34, 20] | 5.5e-03 1.8e-03 1.7e-03 | 1.2e-06 1.2e-06 1.2e-06 | 1.7e-03 | 1 |
 | wave_m07_h30 | F2 | 4 | 133.3 | failed at step 1: floor | floor: stall at 4.6e-01 G0 | 1 | 2 | [73, 3] | 4.6e-01 6.9e-01 | 2.2e-04 9.7e-05 | 4.6e-01 | 0 |
+| wave_m07_h30 | F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.2e+00) | 1 | 1 | [85] | 1.2e+00 | 3.5e-03 | 1.2e+00 | 0 |
+| wave_m07_h30 | F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 5.3e+02) + inner cap | 1 | 1 | [100] | 5.3e+02 | 6.8e-02 | 5.3e+02 | 0 |
+| wave_m07_h30 | F2 | 32 | 1066.7 | failed at step 1: floor | floor: residual GREW (max G/G0 4.0e+02) | 1 | 1 | [97] | 4.0e+02 | 2.1e-01 | 4.0e+02 | 0 |
 | wave_m07_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: floor | floor: stall at 2.1e-02 G0 | 1 | 2 | [81, 15] | 2.1e-02 3.4e-02 | 3.7e-05 2.6e-05 | 2.1e-02 | 0 |
 | wave_m07_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 1.6e+00) | 1 | 3 | [84, 7, 7] | 1.3e-01 6.0e-02 1.6e+00 | 2.8e-03 2.4e-03 2.2e-03 | 6.0e-02 | 0 |
 | wave_m07_h30 | F3adk2F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+00) | 1 | 1 | [86] | 2.3e+00 | 3.8e-02 | 2.3e+00 | 0 |
@@ -172,6 +204,10 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | spot_m03_h30 | F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 2.3e+00) + inner cap | 1 | 1 | [100] | 2.3e+00 | 9.7e-03 | 2.3e+00 | 0 |
 | spot_m03_h30 | F1 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.0e+02) + inner cap | 1 | 1 | [100] | 1.0e+02 | 4.3e-01 | 1.0e+02 | 0 |
 | spot_m03_h30 | F1 | 32 | 1066.7 | failed at step 1: non-finite | non-finite + inner cap | 1 | 1 | [100] | - | - | - | 0 |
+| spot_m03_h30 | F2 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.0e+00) + guard refused E1 x1 | 1 | 3 | [29, 47, 14] | 1.3e-01 8.3e-02 1.0e+00 | 1.3e-03 5.4e-04 4.7e-04 | 8.3e-02 | 1 |
+| spot_m03_h30 | F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 9.4e+02) + inner cap | 1 | 1 | [100] | 9.4e+02 | 8.4e-02 | 9.4e+02 | 0 |
+| spot_m03_h30 | F2 | 16 | 533.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.5e+05) + inner cap | 1 | 1 | [100] | 1.5e+05 | 2.8e+02 | 1.5e+05 | 0 |
+| spot_m03_h30 | F2 | 32 | 1066.7 | failed at step 1: non-finite | non-finite + inner cap | 1 | 1 | [100] | - | - | - | 0 |
 | spot_m03_h30 | F3adk2F1 | 2 | 66.7 | failed at step 22: floor | floor: stall at 2.4e-03 G0 + guard refused E1 x2 | 22 | 5 | [28, 26, 27, 10, 3] | 3.4e-01 3.5e-02 2.8e-03 2.4e-03 3.1e-03 | 1.3e-05 1.1e-05 1.1e-05 1.1e-05 1.1e-05 | 2.4e-03 | 2 |
 | spot_m03_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: floor | floor: residual GREW (max G/G0 1.1e+00) | 1 | 2 | [96, 6] | 1.4e-01 1.1e+00 | 1.4e-03 2.7e-03 | 1.4e-01 | 0 |
 | spot_m03_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 4.8e+00) + inner cap | 1 | 1 | [100] | 4.8e+00 | 2.2e-02 | 4.8e+00 | 0 |
@@ -181,3 +217,73 @@ Mechanism of the failing step: non-finite (u or G non-finite) / floor (stall flo
 | spot_m03_h30 | F3adk2F2 | 8 | 266.7 | failed at step 1: floor | floor: residual GREW (max G/G0 5.1e+02) + inner cap | 1 | 1 | [100] | 5.1e+02 | 3.2e-02 | 5.1e+02 | 0 |
 | spot_m03_h30 | F3adk2F2 | 16 | 533.3 | failed at step 1: non-finite | non-finite + inner cap | 1 | 1 | [100] | - | - | - | 0 |
 | spot_m03_h30 | F3adk2F2 | 32 | 1066.7 | failed at step 1: non-finite | non-finite + inner cap | 1 | 1 | [100] | - | - | - | 0 |
+| sod_h0 | H | 1 | 1.1 | failed at step 5: floor | floor: stall at 3.7e-02 G0 | 5 | 3 | [10, 10, 9] | 1.9e-01 4.0e-02 3.7e-02 | 4.2e-03 2.4e-03 2.3e-03 | 3.7e-02 | 0 |
+| sod_h0 | H | 2 | 2.2 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | H | 4 | 4.4 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | H | 8 | 8.9 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | H | 16 | 17.8 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | H | 32 | 35.6 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F1 | 1 | 1.1 | failed at step 5: floor | floor: stall at 3.8e-02 G0 | 5 | 3 | [7, 7, 6] | 1.9e-01 4.0e-02 3.8e-02 | 4.2e-03 2.4e-03 2.3e-03 | 3.8e-02 | 0 |
+| sod_h0 | F1 | 2 | 2.2 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F1 | 4 | 4.4 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F1 | 8 | 8.9 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F1 | 16 | 17.8 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F1 | 32 | 35.6 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F2 | 1 | 1.1 | failed at step 5: floor | floor: stall at 3.7e-02 G0 | 5 | 3 | [7, 4, 5] | 1.9e-01 4.0e-02 3.7e-02 | 4.2e-03 2.4e-03 2.3e-03 | 3.7e-02 | 0 |
+| sod_h0 | F2 | 2 | 2.2 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F2 | 4 | 4.4 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F2 | 8 | 8.9 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F2 | 16 | 17.8 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F2 | 32 | 35.6 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F1 | 1 | 1.1 | failed at step 5: floor | floor: stall at 3.8e-02 G0 | 5 | 3 | [7, 7, 6] | 1.9e-01 4.0e-02 3.8e-02 | 4.2e-03 2.4e-03 2.3e-03 | 3.8e-02 | 0 |
+| sod_h0 | F3adk2F1 | 2 | 2.2 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F1 | 4 | 4.4 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F1 | 8 | 8.9 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F1 | 16 | 17.8 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F1 | 32 | 35.6 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F2 | 1 | 1.1 | failed at step 5: floor | floor: stall at 3.7e-02 G0 | 5 | 3 | [7, 4, 5] | 1.9e-01 4.0e-02 3.7e-02 | 4.2e-03 2.4e-03 2.3e-03 | 3.7e-02 | 0 |
+| sod_h0 | F3adk2F2 | 2 | 2.2 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F2 | 4 | 4.4 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F2 | 8 | 8.9 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F2 | 16 | 17.8 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h0 | F3adk2F2 | 32 | 35.6 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | H | 0.25 | 8.3 | failed at step 5: floor | floor: stall at 1.1e-03 G0 | 5 | 5 | [3, 2, 1, 1, 2] | 1.7e-01 4.9e-02 1.6e-02 1.1e-03 1.3e-03 | 2.9e-05 1.2e-05 1.6e-05 1.8e-05 1.8e-05 | 1.1e-03 | 0 |
+| sod_h30 | H | 0.5 | 16.7 | failed at step 1: floor | floor: stall at 1.3e-02 G0 + guard refused E1 x1 | 1 | 6 | [3, 2, 3, 3, 1, 1] | 7.4e-01 8.7e-02 3.3e-02 1.9e-02 1.4e-02 1.3e-02 | 8.3e-03 3.5e-03 2.2e-03 2.2e-03 2.4e-03 2.5e-03 | 1.3e-02 | 1 |
+| sod_h30 | H | 1 | 33.3 | failed at step 1: non-finite | non-finite | 1 | 1 | [5] | - | - | - | 0 |
+| sod_h30 | H | 2 | 66.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | H | 4 | 133.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | H | 8 | 266.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | H | 16 | 533.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | H | 32 | 1066.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F1 | 0.25 | 8.3 | failed at step 6: floor | floor: stall at 1.3e-02 G0 | 6 | 3 | [3, 1, 3] | 4.5e-01 1.3e-02 1.0e-01 | 5.4e-05 4.1e-05 4.4e-05 | 1.3e-02 | 0 |
+| sod_h30 | F1 | 0.5 | 16.7 | failed at step 1: floor | floor: stall at 1.3e-01 G0 | 1 | 3 | [3, 2, 3] | 7.8e-01 1.3e-01 1.3e-01 | 8.8e-03 3.3e-03 2.0e-03 | 1.3e-01 | 0 |
+| sod_h30 | F1 | 1 | 33.3 | failed at step 1: non-finite | non-finite | 1 | 2 | [5, 5] | 8.6e-01 - | 5.6e-01 - | - | 0 |
+| sod_h30 | F1 | 2 | 66.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F1 | 4 | 133.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F1 | 8 | 266.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F1 | 16 | 533.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F1 | 32 | 1066.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F2 | 0.25 | 8.3 | failed at step 9: floor | floor: stall at 2.4e-02 G0 + guard refused E1 x1 | 9 | 3 | [3, 1, 2] | 4.0e-01 2.4e-02 3.8e-02 | 3.1e-05 3.0e-05 3.1e-05 | 2.4e-02 | 1 |
+| sod_h30 | F2 | 0.5 | 16.7 | failed at step 1: floor | floor: stall at 4.8e-02 G0 | 1 | 4 | [4, 2, 1, 3] | 6.6e-01 1.6e-01 4.8e-02 4.8e-02 | 7.3e-03 3.6e-03 2.1e-03 2.4e-03 | 4.8e-02 | 0 |
+| sod_h30 | F2 | 1 | 33.3 | failed at step 1: non-finite | non-finite | 1 | 1 | [8] | - | - | - | 0 |
+| sod_h30 | F2 | 2 | 66.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F2 | 4 | 133.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F2 | 8 | 266.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F2 | 16 | 533.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F2 | 32 | 1066.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F1 | 0.25 | 8.3 | failed at step 7: floor | floor: stall at 2.1e-03 G0 + guard refused E1 x1 | 7 | 5 | [2, 2, 1, 1, 2] | 3.0e-01 7.7e-02 3.2e-02 2.1e-03 2.9e-03 | 9.0e-05 4.9e-05 4.0e-05 3.6e-05 3.6e-05 | 2.1e-03 | 1 |
+| sod_h30 | F3adk2F1 | 0.5 | 16.7 | failed at step 1: floor | floor: stall at 2.3e-02 G0 | 1 | 5 | [3, 2, 3, 2, 0] | 7.1e-01 1.5e-01 4.7e-02 2.3e-02 2.7e-02 | 8.0e-03 4.1e-03 2.2e-03 2.3e-03 2.5e-03 | 2.3e-02 | 0 |
+| sod_h30 | F3adk2F1 | 1 | 33.3 | failed at step 1: floor | floor: stall at 2.3e-01 G0 | 1 | 2 | [4, 5] | 2.3e-01 4.9e-01 | 1.6e-01 2.1e-01 | 2.3e-01 | 0 |
+| sod_h30 | F3adk2F1 | 2 | 66.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F1 | 4 | 133.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F1 | 8 | 266.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F1 | 16 | 533.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F1 | 32 | 1066.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F2 | 0.25 | 8.3 | failed at step 19: floor | floor: stall at 6.8e-03 G0 | 19 | 4 | [2, 2, 1, 2] | 3.6e-01 1.0e-01 6.8e-03 8.0e-03 | 4.6e-05 3.9e-05 3.6e-05 3.6e-05 | 6.8e-03 | 0 |
+| sod_h30 | F3adk2F2 | 0.5 | 16.7 | failed at step 1: floor | floor: stall at 2.1e-02 G0 | 1 | 5 | [3, 3, 1, 1, 2] | 6.9e-01 1.7e-01 5.5e-02 2.1e-02 5.4e-02 | 7.7e-03 3.4e-03 2.0e-03 2.1e-03 2.6e-03 | 2.1e-02 | 0 |
+| sod_h30 | F3adk2F2 | 1 | 33.3 | failed at step 1: non-finite | non-finite | 1 | 1 | [11] | - | - | - | 0 |
+| sod_h30 | F3adk2F2 | 2 | 66.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F2 | 4 | 133.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F2 | 8 | 266.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F2 | 16 | 533.3 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |
+| sod_h30 | F3adk2F2 | 32 | 1066.7 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | non-finite: predictor (G0 non-finite before any pass) | 1 | 0 | [] |  |  | - | 0 |

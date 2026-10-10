@@ -29,7 +29,7 @@ Step object (one implicit-slope step at u_n, everything the inner solve and a ma
      s.norm, s.w     production norm (per-field max of u_n, RMS) and its weights (Krylov runs in scaled variables)
      s.first_residual() -> (G0, uP, F)   predictor (exact-L SBDF2, tau_P 1e-3) and the step's first residual G0
      s.make_prec(form, **opts) -> Precond   (see below)
-     s.inner_solve(prec, tau, cap=100, b=None) -> (delta, rec)   ONE GCRO(10) solve of A delta = G0 (kept space
+     s.inner_solve(prec, tau, cap=100, b=None, true_check=False) -> (delta, rec)   ONE GCRO(10) solve of A delta = G0 (kept space
                      empty at start = production pass 1), rec has 'its', 'status', 'ritz', 'harm_ritz', timings.
      s.run(prec_form, prec_opts, wall_limit=None) -> (u, fu, info)   the full guarded-E1 step (march use): predictor,
                      GCRO(10) passes with the kept space carried across the step's passes (reuse item 2 OFF: every
@@ -672,8 +672,9 @@ class GCRO:
     reuse item 2 OFF lives in the caller: every pass right side is the true G).  As(z) -> A z, Ms(v) -> M^-1 v, both
     in the solve's scaled space.  tol relative to |b|; maxnew caps the NEW vectors of one solve (inner cap)."""
 
-    def __init__(self, As, Ms, restart=10, tol=1e-3, maxnew=100, cap_pairs=200):
-        self.As, self.Ms = As, Ms
+    def __init__(self, As, Ms, restart=10, tol=1e-3, maxnew=100, cap_pairs=200, true_check=False):
+        self.true_check = bool(true_check)      # DIAGNOSTIC (not production): verify a convergence claim with the
+        self.As, self.Ms = As, Ms               # true residual b - A delta (1 extra A); on mismatch restart from it
         self.m, self.tol, self.maxnew, self.cap_pairs = int(restart), float(tol), int(maxnew), int(cap_pairs)
 
     def solve(self, b, kept):
@@ -756,6 +757,14 @@ class GCRO:
                 rec["status"] = "nonfinite"
             elif rn <= tol * bn:
                 rec["status"] = "ok"
+                if self.true_check:
+                    rt = b - self.As(delta)
+                    rtn = float(np.linalg.norm(rt))
+                    rec.setdefault("true_checks", []).append([rn / bn, rtn / bn])
+                    if not (rtn <= tol * bn):
+                        rec["status"] = None                  # false convergence: continue from the true residual
+                        rec["true_restarts"] = rec.get("true_restarts", 0) + 1
+                        r, rn = rt, rtn
         rec["final_rel"] = rn / bn if bn > 0 else None
         return delta, r, rec
 
@@ -1028,7 +1037,7 @@ class Step28:
         return Precond(self, form, **opts)
 
     # ---------------------------------------------------------------- isolated inner solve
-    def inner_solve(self, prec, tau, cap=100, b=None, kept=None):
+    def inner_solve(self, prec, tau, cap=100, b=None, kept=None, true_check=False):
         w = self.w
         if b is None:
             b, _, _ = self.first_residual()
@@ -1036,7 +1045,7 @@ class Step28:
         t0 = dict(self.tim)
         As = lambda z: self.A(z / w) * w
         Ms = lambda v: prec.apply(v / w) * w
-        solver = GCRO(As, Ms, self.c["restart"], tau, cap, 200)
+        solver = GCRO(As, Ms, self.c["restart"], tau, cap, 200, true_check=true_check)
         tt = time.perf_counter()
         d, r, rec = solver.solve(b * w, kept if kept is not None else Kept())
         rec["wall_s"] = time.perf_counter() - tt

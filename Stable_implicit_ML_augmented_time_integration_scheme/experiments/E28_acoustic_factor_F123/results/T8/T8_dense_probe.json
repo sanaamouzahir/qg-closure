@@ -1,0 +1,366 @@
+{
+ "doc": "E28 T8 item 3 (+ item 1 dense confirmation): dense min Re eig(M^-1 A) (3N x 3N, N = 64, real linear-weight J by FD\ncolumns, E13 heat Jacobian, production chord with the WeightSet) for the F2(a) product variants:\n  F2(a)            parent (T7 candidate (a), boost with u)\n  F2(a)-absu       item 3 variant A: boost with |u|\n  F2(a)-off_sc     item 3 variant B: boost off (u -> 0) in cells whose +-3 neighbourhood has a sign change of u\n  F2(a)-ac         item 1: adiabatic c in the dissipation's eigenvalues\n  F1(a)            reference: boost off everywhere\nStates (T7 probes): 'ripple' rho = 1, p = 0.6, u = 1e-2 cos (2 wavelengths); 'wave rest' 1e-2 wave at rest; 'wave M0.3'.\nHeat r_h 30 (T0 kappa); dt = CFL dx / max(c+|u|), CFL {8, 16, 32}.  Usage: python t8_dense_probe.py -> results/T8/T8_dense_probe.json/.md",
+ "weights": "optionB",
+ "rows": [
+  {
+   "state": "ripple",
+   "cfl": 8,
+   "form": "F2(a)",
+   "minre": 0.3717099122500619,
+   "n_neg": 0,
+   "sym_F2a": 0.49538658167405847
+  },
+  {
+   "state": "ripple",
+   "cfl": 8,
+   "form": "F2(a)-absu",
+   "minre": 0.1114225886328394,
+   "n_neg": 0,
+   "sym_F2a": 0.49538658167405847
+  },
+  {
+   "state": "ripple",
+   "cfl": 8,
+   "form": "F2(a)-off_sc",
+   "minre": 0.4049465840942256,
+   "n_neg": 0,
+   "sym_F2a": 0.49538658167405847
+  },
+  {
+   "state": "ripple",
+   "cfl": 8,
+   "form": "F2(a)-ac",
+   "minre": 0.24352849784443847,
+   "n_neg": 0,
+   "sym_F2a": 0.49538658167405847
+  },
+  {
+   "state": "ripple",
+   "cfl": 8,
+   "form": "F1(a)",
+   "minre": 0.24872873998458528,
+   "n_neg": 0,
+   "sym_F2a": 0.49538658167405847
+  },
+  {
+   "state": "ripple",
+   "cfl": 16,
+   "form": "F2(a)",
+   "minre": -0.6884349306779027,
+   "n_neg": 8,
+   "sym_F2a": 0.10293543718119924
+  },
+  {
+   "state": "ripple",
+   "cfl": 16,
+   "form": "F2(a)-absu",
+   "minre": -0.44681859367763244,
+   "n_neg": 4,
+   "sym_F2a": 0.10293543718119924
+  },
+  {
+   "state": "ripple",
+   "cfl": 16,
+   "form": "F2(a)-off_sc",
+   "minre": -0.468939125401022,
+   "n_neg": 8,
+   "sym_F2a": 0.10293543718119924
+  },
+  {
+   "state": "ripple",
+   "cfl": 16,
+   "form": "F2(a)-ac",
+   "minre": -0.9430808785320707,
+   "n_neg": 12,
+   "sym_F2a": 0.10293543718119924
+  },
+  {
+   "state": "ripple",
+   "cfl": 16,
+   "form": "F1(a)",
+   "minre": 0.031974800177065554,
+   "n_neg": 0,
+   "sym_F2a": 0.10293543718119924
+  },
+  {
+   "state": "ripple",
+   "cfl": 32,
+   "form": "F2(a)",
+   "minre": -7.8624705899131735,
+   "n_neg": 20,
+   "sym_F2a": -0.9161327480448642
+  },
+  {
+   "state": "ripple",
+   "cfl": 32,
+   "form": "F2(a)-absu",
+   "minre": -9.786397995570333,
+   "n_neg": 24,
+   "sym_F2a": -0.9161327480448642
+  },
+  {
+   "state": "ripple",
+   "cfl": 32,
+   "form": "F2(a)-off_sc",
+   "minre": -5.096984530831382,
+   "n_neg": 20,
+   "sym_F2a": -0.9161327480448642
+  },
+  {
+   "state": "ripple",
+   "cfl": 32,
+   "form": "F2(a)-ac",
+   "minre": -6.774031553112077,
+   "n_neg": 20,
+   "sym_F2a": -0.9161327480448642
+  },
+  {
+   "state": "ripple",
+   "cfl": 32,
+   "form": "F1(a)",
+   "minre": -0.9096366774806203,
+   "n_neg": 4,
+   "sym_F2a": -0.9161327480448642
+  },
+  {
+   "state": "wave rest",
+   "cfl": 8,
+   "form": "F2(a)",
+   "minre": 0.3805227439687169,
+   "n_neg": 0,
+   "sym_F2a": 0.4957019223231818
+  },
+  {
+   "state": "wave rest",
+   "cfl": 8,
+   "form": "F2(a)-absu",
+   "minre": 0.11367272788256577,
+   "n_neg": 0,
+   "sym_F2a": 0.4957019223231818
+  },
+  {
+   "state": "wave rest",
+   "cfl": 8,
+   "form": "F2(a)-off_sc",
+   "minre": 0.4105839995256185,
+   "n_neg": 0,
+   "sym_F2a": 0.4957019223231818
+  },
+  {
+   "state": "wave rest",
+   "cfl": 8,
+   "form": "F2(a)-ac",
+   "minre": 0.2509129449213913,
+   "n_neg": 0,
+   "sym_F2a": 0.4957019223231818
+  },
+  {
+   "state": "wave rest",
+   "cfl": 8,
+   "form": "F1(a)",
+   "minre": 0.24636200635436928,
+   "n_neg": 0,
+   "sym_F2a": 0.4957019223231818
+  },
+  {
+   "state": "wave rest",
+   "cfl": 16,
+   "form": "F2(a)",
+   "minre": -0.6130097085844827,
+   "n_neg": 8,
+   "sym_F2a": 0.10587392536238588
+  },
+  {
+   "state": "wave rest",
+   "cfl": 16,
+   "form": "F2(a)-absu",
+   "minre": -0.40510826810553,
+   "n_neg": 4,
+   "sym_F2a": 0.10587392536238588
+  },
+  {
+   "state": "wave rest",
+   "cfl": 16,
+   "form": "F2(a)-off_sc",
+   "minre": -0.5104504172046883,
+   "n_neg": 8,
+   "sym_F2a": 0.10587392536238588
+  },
+  {
+   "state": "wave rest",
+   "cfl": 16,
+   "form": "F2(a)-ac",
+   "minre": -0.5916265233877436,
+   "n_neg": 12,
+   "sym_F2a": 0.10587392536238588
+  },
+  {
+   "state": "wave rest",
+   "cfl": 16,
+   "form": "F1(a)",
+   "minre": 0.03200820701725507,
+   "n_neg": 0,
+   "sym_F2a": 0.10587392536238588
+  },
+  {
+   "state": "wave rest",
+   "cfl": 32,
+   "form": "F2(a)",
+   "minre": -6.967372894361969,
+   "n_neg": 20,
+   "sym_F2a": -0.8525312171889168
+  },
+  {
+   "state": "wave rest",
+   "cfl": 32,
+   "form": "F2(a)-absu",
+   "minre": -9.53872827856087,
+   "n_neg": 24,
+   "sym_F2a": -0.8525312171889168
+  },
+  {
+   "state": "wave rest",
+   "cfl": 32,
+   "form": "F2(a)-off_sc",
+   "minre": -6.464382111957453,
+   "n_neg": 20,
+   "sym_F2a": -0.8525312171889168
+  },
+  {
+   "state": "wave rest",
+   "cfl": 32,
+   "form": "F2(a)-ac",
+   "minre": -4.857722181040046,
+   "n_neg": 20,
+   "sym_F2a": -0.8525312171889168
+  },
+  {
+   "state": "wave rest",
+   "cfl": 32,
+   "form": "F1(a)",
+   "minre": -0.7613980789273087,
+   "n_neg": 4,
+   "sym_F2a": -0.8525312171889168
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 8,
+   "form": "F2(a)",
+   "minre": 0.20740240159118797,
+   "n_neg": 0,
+   "sym_F2a": 0.20734005300227426
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 8,
+   "form": "F2(a)-absu",
+   "minre": 0.20740240159118797,
+   "n_neg": 0,
+   "sym_F2a": 0.20734005300227426
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 8,
+   "form": "F2(a)-off_sc",
+   "minre": 0.20740240159118797,
+   "n_neg": 0,
+   "sym_F2a": 0.20734005300227426
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 8,
+   "form": "F2(a)-ac",
+   "minre": 0.19964350230189382,
+   "n_neg": 0,
+   "sym_F2a": 0.20734005300227426
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 8,
+   "form": "F1(a)",
+   "minre": 0.007661095346290975,
+   "n_neg": 0,
+   "sym_F2a": 0.20734005300227426
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 16,
+   "form": "F2(a)",
+   "minre": -0.019229882948071618,
+   "n_neg": 16,
+   "sym_F2a": -0.020031883563870312
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 16,
+   "form": "F2(a)-absu",
+   "minre": -0.019229882948071618,
+   "n_neg": 16,
+   "sym_F2a": -0.020031883563870312
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 16,
+   "form": "F2(a)-off_sc",
+   "minre": -0.019229882948071618,
+   "n_neg": 16,
+   "sym_F2a": -0.020031883563870312
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 16,
+   "form": "F2(a)-ac",
+   "minre": -0.01939562847794231,
+   "n_neg": 16,
+   "sym_F2a": -0.020031883563870312
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 16,
+   "form": "F1(a)",
+   "minre": -0.7766112971606116,
+   "n_neg": 12,
+   "sym_F2a": -0.020031883563870312
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 32,
+   "form": "F2(a)",
+   "minre": -0.042767504340363166,
+   "n_neg": 34,
+   "sym_F2a": -0.04283406764083508
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 32,
+   "form": "F2(a)-absu",
+   "minre": -0.042767504340363166,
+   "n_neg": 34,
+   "sym_F2a": -0.04283406764083508
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 32,
+   "form": "F2(a)-off_sc",
+   "minre": -0.042767504340363166,
+   "n_neg": 34,
+   "sym_F2a": -0.04283406764083508
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 32,
+   "form": "F2(a)-ac",
+   "minre": -0.042748525676759325,
+   "n_neg": 36,
+   "sym_F2a": -0.04283406764083508
+  },
+  {
+   "state": "wave M0.3",
+   "cfl": 32,
+   "form": "F1(a)",
+   "minre": -11.9031024297975,
+   "n_neg": 26,
+   "sym_F2a": -0.04283406764083508
+  }
+ ]
+}

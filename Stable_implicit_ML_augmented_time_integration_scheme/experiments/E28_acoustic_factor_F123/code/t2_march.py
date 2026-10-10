@@ -46,6 +46,41 @@ class Step28CS(P.Step28):
         return F - P.Lhs8w(self.ws, self.L, self.dt, u, N, Nd), fu, N, Nd
 
 
+class _GCROFresh(P.GCRO):
+    """T3 one-change arm 'nokept': the GCRO kept space is emptied at the start of every solve (no recycling across the
+    step's passes); everything else identical.  Installed per process only (P.GCRO swapped inside run_cell)."""
+
+    def solve(self, b, kept):
+        kept.U.clear()
+        kept.C.clear()
+        return super().solve(b, kept)
+
+
+class _GCRORecompute(P.GCRO):
+    """T3 one-change arm 'recompute' (coordinator 2026-10-09): at the start of every solve the kept pairs are rebuilt
+    from the kept U: C_l = A u_l (|U| chord products, counted as f-calls by the step), then modified Gram-Schmidt on C
+    with the same transform on U (pairs whose new C norm falls below 1e-10 of |A u_l| are dropped).  The recycled
+    subspace is kept, the drift of A U - C is removed."""
+
+    def solve(self, b, kept):
+        if kept.n:
+            U_old = list(kept.U)
+            kept.U.clear()
+            kept.C.clear()
+            for u in U_old:
+                c = self.As(u)
+                nc0 = float(np.linalg.norm(c))
+                for i in range(len(kept.C)):
+                    s_ = np.vdot(kept.C[i], c)
+                    c = c - s_ * kept.C[i]
+                    u = u - s_ * kept.U[i]
+                nn = float(np.linalg.norm(c))
+                if np.isfinite(nn) and nn > 1e-10 * max(nc0, 1e-300):
+                    kept.C.append(c / nn)
+                    kept.U.append(u / nn)
+        return super().solve(b, kept)
+
+
 def log(msg):
     print("%s %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg), flush=True)
 
@@ -93,7 +128,19 @@ def classify_step(info):
             "passes": info["passes"]}
 
 
-def run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope="fd"):
+def run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope="fd", kept="carry"):
+    G_saved = P.GCRO
+    if kept == "reset":
+        P.GCRO = _GCROFresh
+    elif kept == "recompute":
+        P.GCRO = _GCRORecompute
+    try:
+        return _run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope, kept)
+    finally:
+        P.GCRO = G_saved
+
+
+def _run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope, kept):
     form, opts = TC.ARMS[arm]
     dx, k0 = st["dx"], st["kap0"]
     dt = P.dt_of_cfl(st, cfl)
@@ -140,7 +187,8 @@ def run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope="fd"):
             break
     nd = len(rows)
     done = status == "ok"
-    np.savez(os.path.join(ckdir, "%s__%s%s__cfl%g.npz" % (st["name"], arm, "" if slope == "fd" else "__" + slope, cfl)),
+    np.savez(os.path.join(ckdir, "%s__%s%s%s__cfl%g.npz" % (st["name"], arm, "" if slope == "fd" else "__" + slope,
+                                                           {"carry": "", "reset": "__nokept", "recompute": "__recompute"}[kept], cfl)),
              **{"u_step%d" % k: v for k, v in saved.items()})
     errs = {}
     if refs is not None:
@@ -153,7 +201,7 @@ def run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope="fd"):
         clauses[str(r["stop"])] = clauses.get(str(r["stop"]), 0) + 1
     f_total = tot["f"] + nf_start
     wall_total = wall_steps + wall_start
-    return {"state": st["name"], "arm": arm, "slope": slope, "form": form, "opts": opts, "prec_label": rows[0]["prec"] if rows else None, "cfl": cfl, "dt": dt,
+    return {"state": st["name"], "arm": arm, "slope": slope, "kept": kept, "form": form, "opts": opts, "prec_label": rows[0]["prec"] if rows else None, "cfl": cfl, "dt": dt,
             "M": dt / st["h_rk3"], "dx": dx, "T_end": (1 + TC.N_STEPS) * dt, "n_steps_planned": TC.N_STEPS,
             "n_steps_done": sum(1 for r in rows if r["fail"] is None), "status": status, "completed": done,
             "fail": fail, "capped_steps": capped, "clauses": clauses, "errs": errs,
@@ -174,6 +222,8 @@ def main():
     ap.add_argument("--cfls", default=",".join("%g" % c for c in TC.LADDER))
     ap.add_argument("--cell-wall", type=float, default=1500.0)
     ap.add_argument("--slope", default="fd", choices=("fd", "cs"), help="T3: 'cs' = complex-step slope in G")
+    ap.add_argument("--kept", default="carry", choices=("carry", "reset", "recompute"),
+                    help="T3: 'reset' = no kept-space recycling; 'recompute' = C = A U rebuilt at every solve")
     ap.add_argument("--smoke", type=int, default=0, help="smoke test: this many steps, results to results/T2/smoke_<ws>/")
     a = ap.parse_args()
     if a.smoke:
@@ -185,7 +235,7 @@ def main():
     if not a.smoke and os.path.exists(deff) and a.arm in open(deff).read().split():
         print("deferred:", a.state, a.arm, flush=True)
         sys.exit(3)
-    lock = os.path.join(TC.LOGD, "lock_%s__%s__%s.lock" % (a.state, a.arm, a.slope))
+    lock = os.path.join(TC.LOGD, "lock_%s__%s__%s%s.lock" % (a.state, a.arm, a.slope, {"carry": "", "reset": "_nokept", "recompute": "_recompute"}[a.kept]))
     if not a.smoke:
         if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < 6 * 3600:
             print("locked (running elsewhere):", a.state, a.arm, flush=True)
@@ -205,10 +255,11 @@ def _main(a):
     os.makedirs(d, exist_ok=True)
     ckdir = os.path.join(d, "ck")
     os.makedirs(ckdir, exist_ok=True)
-    fn = os.path.join(d, "%s__%s%s.json" % (a.state, a.arm, "" if a.slope == "fd" else "__" + a.slope))
+    fn = os.path.join(d, "%s__%s%s%s.json" % (a.state, a.arm, "" if a.slope == "fd" else "__" + a.slope,
+                                             {"carry": "", "reset": "__nokept", "recompute": "__recompute"}[a.kept]))
     res = json.load(open(fn)) if os.path.exists(fn) else {"cells": {}}
     res.update({"doc": __doc__, "state": a.state, "desc": st["desc"], "arm": a.arm, "arm_change": TC.ARM_CHANGE[a.arm],
-                "arm_parent": TC.ARM_PARENT[a.arm], "slope": a.slope, "form_opts": TC.ARMS[a.arm], "ws": ws.name, "ws_check": ws.check(),
+                "arm_parent": TC.ARM_PARENT[a.arm], "slope": a.slope, "kept": a.kept, "form_opts": TC.ARMS[a.arm], "ws": ws.name, "ws_check": ws.check(),
                 "N": st["N"], "dx": st["dx"], "kap0": st["kap0"], "heat_ratio": st["heat_ratio"], "mach": st["mach"],
                 "smax": st["smax"], "h_rk3": st["h_rk3"], "h_ac": st["h_ac"], "h_heat": st["h_heat"], "tau_in": st["tau_in"],
                 "cfl_convention": "acoustic CFL = max(c + |u|) dt / dx at U0", "why": "E28 T2 ladder: largest guarded step, "
@@ -219,7 +270,7 @@ def _main(a):
         if key in res["cells"]:
             continue
         t0 = time.time()
-        r = run_cell(st, a.arm, cfl, ws, refs, a.cell_wall, ckdir, a.slope)
+        r = run_cell(st, a.arm, cfl, ws, refs, a.cell_wall, ckdir, a.slope, a.kept)
         res["cells"][key] = r
         jdump(res, fn)
         log("%s %s CFL %g (M %.2f): %s; err %s; f/step %.1f; passes %.2f; inner/pass %.1f (max %s); capped %d; "

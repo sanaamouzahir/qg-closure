@@ -1,0 +1,134 @@
+{
+ "doc": "E28 T1: the isolated inner solve on real 1D states (resumable sweep).\n\nWhat it runs: for each state (e28_precond.STATE_NAMES), acoustic CFL (c+|u|) in CFLS, preconditioner form in FORMS and\ntolerance column ('prod' = production tau_in (3e-2 at rest, 3e-3 flowing) with the production inner cap 100; 'fix'\n= fixed tau 1e-3 with cap 400, for comparison with E18's dense table): ONE GCRO(10) solve of A delta = G0 from an\nempty kept space (= production pass 1), where\n  case   : the state at u_n = SSP-RK3 (linear-weight f) over one step dt from U0 (u_{n-1} = U0); N = 128, dx = 1/128,\n           gamma = 5/3, R = 0.6; one step (T = dt), no march;\n  scheme : the adopted implicit-slope step (WeightSet ws), LINEAR weights (omega_k = d_k) in f, L = exact heat Jacobian\n           at u_n, chord A frozen at u_n on FD products of the linear-weight f (c = 1e-7), G0 = first residual at the\n           exact-L SBDF2 predictor (tau_P 1e-3); Krylov GCRO(10) (kept space, item 2 off; flexible);\n  forms  : H; F1 / F2 (scalar shifted solves: F1 Jacobi-COCG, F2 T6 elimination + GMRES, both to tau_S 1e-6: the\n           headline after run 1 showed tau_S 1e-3 degrades the outer count, LOG) and F1-S3 / F2-S3 (tau_S 1e-3: one\n           named change); run-1 cells F1-exS / F2-exS (exact scalar solves) are kept where they exist;\n           H-exH / F1-exH (heat CG to 1e-10 instead of 1e-3: isolates the inexact heat block, diagnostic);\n           F3k{1,2,3}-F1/F2 (heat-consistent B in A_lin, spec arm); F3ad-k{1,2,3}-F1/F2 (ADIABATIC B in A_lin,\n           coordinator ruling: one named change); controls F1-ad, F1-iso, F1-rev, F2-ad, F2-iso; ALIN / ALINad =\n           A_lin^-1 by dense LU (verification ceilings, heat-consistent at rest / adiabatic Doppler B).\n           The 'fix' column runs only FIX_FORMS.\n  why    : spec T1 - does each form keep the inner iteration count flat in CFL (to 8 at rest, to 4 against flow at\n           Mach 0.3) at an M^-1 cost <= 2x heat-only (F1/F2), <= 4x (F3)?\n  checks : iterations, Ritz extremes (GCRO cycle Hessenbergs; plus a 30-step plain Arnoldi of A M^-1 from G0 for\n           the fixed forms in the 'prod' column), wall and counted cost of one M^-1 application (f units, measured),\n           COCG iterations per shifted solve, mean blend weight w.\nEach cell header records dt (CFL, M x dt_RK3, absolute), dx, x_heat = dt |lambda_heat|max, ws.name.\nUsage: python t1_sweep.py <state>[,<state>...] [--forms ...] [--cfls ...] [--cols prod,fix]\nResults: results/T1/cells_<state>__<ws>.json (dict keyed 'cfl|form|col'; resumable: done cells are skipped).",
+ "state": "wave_m07_h30",
+ "desc": "the Mach-0.7 flowing wave with heat ratio 30",
+ "ws": "optionB",
+ "cells": {
+  "4|F1-exH|prodT": {
+   "state": "wave_m07_h30",
+   "cfl": 4.0,
+   "form": "F1-exH",
+   "label": "F1(S1e-06)-exH(1e-10)",
+   "col": "prodT",
+   "tau": 0.003,
+   "cap": 100,
+   "dt": 0.01824038837113041,
+   "M_dt_rk3": 133.33333333333343,
+   "dx": 0.0078125,
+   "x_heat": 301.2000000000002,
+   "cfl_c_alone": 2.3347697115046926,
+   "ws": "optionB",
+   "its": 100,
+   "status": "inner_cap",
+   "cycles": 11,
+   "final_rel": 0.0036734195513316785,
+   "true_rel": 0.002220021170451729,
+   "G0_norm": 8.994907057086676,
+   "true_restarts": 1,
+   "true_checks": [
+    [
+     0.00273843969576898,
+     0.004645024770887927
+    ]
+   ],
+   "ritz_all": {
+    "minRe": -2.8562174785592593,
+    "maxabs": 52.600851141450704,
+    "maxRe": 30.22379839445551,
+    "maxImag": 44.58381065325265,
+    "n": 100
+   },
+   "harm_ritz_all": {
+    "minRe": -1206.548584319694,
+    "maxabs": 1206.548584319694,
+    "maxRe": 90.92074120858803,
+    "maxImag": 45.10307401609218,
+    "n": 100
+   },
+   "ritz_cycle1": {
+    "minRe": 1.3515135838901056,
+    "maxabs": 52.600851141450704,
+    "maxRe": 30.22379839445551,
+    "maxImag": 43.05080198342842,
+    "n": 10
+   },
+   "w_mean": 0.9931372262369117,
+   "f2_route": "elim",
+   "solve_wall_s": 33.42081669997424,
+   "solve_cnt": {
+    "f": 202,
+    "Lx": 1207,
+    "Sh": 50246,
+    "heat_fac": 500,
+    "H": 100,
+    "shift": 200,
+    "S": 1190,
+    "P_inv": 0,
+    "Bmv": 0,
+    "Alin": 0,
+    "lu_c": 0,
+    "Minv": 100,
+    "A": 101,
+    "LEE": 0,
+    "cocg_breakdown": 0
+   },
+   "solve_tim": {
+    "f": 0.8218461980577558,
+    "Lx": 1.0975150990998372,
+    "heat": 28.26707659929525,
+    "shift": 2.9707955995108932,
+    "alin": 0.0,
+    "Minv": 31.243134300108068,
+    "A": 1.5182935999473557,
+    "build": 0.0,
+    "solve": 0.0
+   },
+   "build_wall_s": 0.0064619999611750245,
+   "minv_n_apply": 100,
+   "minv_cnt_per_apply": {
+    "Lx": 5.0,
+    "Sh": 502.46,
+    "heat_fac": 5.0,
+    "H": 1.0,
+    "shift": 2.0,
+    "S": 11.9,
+    "Minv": 1.0
+   },
+   "minv_wall_per_apply_s": 0.31243134300108066,
+   "minv_wall_per_apply_f": 344.33388339247864,
+   "minv_counted_per_apply_f": 57.514765008095246,
+   "cocg_its_per_shift_mean": 5.95,
+   "cocg_breakdowns": 0,
+   "cell_wall_s": 34.05022096633911
+  }
+ },
+ "unit_costs": [
+  {
+   "t_f": 0.0009073499822989106,
+   "t_Lx": 0.00021934998221695423,
+   "t_Sh": 9.424996096640825e-05,
+   "t_S": 0.000313650059979409,
+   "t_lu_c": 0.00014414999168366194,
+   "t_Bmv": 1.645000884309411e-05,
+   "w_f": 1.0,
+   "w_Lx": 0.24174793243638726,
+   "w_Sh": 0.10387387756112751,
+   "w_S": 0.34567704424783074,
+   "w_lu_c": 0.15886922851801438,
+   "w_Bmv": 0.018129728510508685,
+   "state": "wave_m07_h30",
+   "dt": 0.01824038837113041
+  }
+ ],
+ "dx": 0.0078125,
+ "N": 128,
+ "kap0": 0.19369360757135962,
+ "heat_ratio": 30.0,
+ "mach": 0.7,
+ "smax": 1.7132310652694367,
+ "h_rk3": 0.00013680291278347798,
+ "h_ac": 0.004104087383504343,
+ "h_heat": 0.00013680291278347798,
+ "lambda_heat_max": 16512.80629949295,
+ "tau_in": 0.003
+}

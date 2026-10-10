@@ -52,6 +52,23 @@ def load(ws):
     return out
 
 
+def false_conv(c):
+    return c is not None and "error" not in c and c.get("status") == "ok" and c["true_rel"] > 1.5 * c["tau"]
+
+
+def eff(cells, key):
+    """Effective cell: the plain GCRO cell, unless it FALSELY converged (true residual > 1.5 tau at exit) and the
+    true-residual-checked re-solve ('prodT' / 'fixT') exists, which then replaces it (flag 'T'); a false convergence
+    without re-solve is flagged 'U' (unverified)."""
+    c = cells.get(key)
+    if not false_conv(c):
+        return c
+    t = cells.get(key + "T")
+    if t is not None:
+        return dict(t, _flag="T")
+    return dict(c, _flag="U")
+
+
 def its_str(c):
     if c is None:
         return "."
@@ -60,7 +77,8 @@ def its_str(c):
     g = c.get("G0_norm")
     if g is None or not np.isfinite(g):
         return "nf(pred)"
-    return str(c["its"]) if c["status"] == "ok" else ">%d(%s)" % (c["its"], c["status"][:3])
+    fl = {"T": "*", "U": "!"}.get(c.get("_flag"), "")
+    return (str(c["its"]) if c["status"] == "ok" else ">%d(%s)" % (c["its"], c["status"][:3])) + fl
 
 
 def main():
@@ -72,7 +90,7 @@ def main():
           "A = chord on FD products of the linear-weight f (c = 1e-7), G0 = the step's first residual. CFL = (c+|u|) dt/dx "
           "(max over cells); per state the dt in units of dt_RK3 is M = CFL x h_ac/h_RK3 (column 'M@CFL1'). "
           "No march (T = one step). Iterations = new Krylov vectors (production inner count); '>100(inn)' = production "
-          "inner cap hit. 'prod' column: tau_in 3e-2 at rest / 3e-3 flowing; 'fix': 1e-3, cap 400.", "",
+          "inner cap hit. '*' = the plain GCRO falsely converged (true residual > 1.5 tau at exit: kept-space drift on the FD chord) and the number is the true-residual-checked re-solve; '!' = false convergence not yet re-solved (count invalid). 'prod' column: tau_in 3e-2 at rest / 3e-3 flowing; 'fix': 1e-3, cap 400.", "",
           "Forms: H heat-only 6c; F1 = mu(B)^-1 H^-1 (heat-consistent at rest), F2 = same with T6's Doppler-aware B "
           "(both: two complex shifted solves by elimination, partial fractions, scalar Krylov to 1e-3); -exS exact scalar "
           "solves; F1/F2 scalar Krylov to tau_S 1e-6, -S3 to 1e-3; -exH heat CG 1e-10 (diagnostic); F3ad-k-F1/F2 = THE SPEC F3 ARM (Sanaa ruling "
@@ -82,7 +100,7 @@ def main():
     summ = {"ws": ws, "pass": {}}
     # ---------------------------------------------------------------- iterations
     for col in ("prod", "fix"):
-        md += ["## Iterations vs CFL, column '%s'" % col, ""]
+        md += ["## Iterations vs CFL, column '%s' (false convergences replaced by the true-checked re-solve)" % col, ""]
         for name in P.STATE_NAMES:
             if name not in D:
                 continue
@@ -97,13 +115,16 @@ def main():
                        d["lambda_heat_max"] * d["dx"] / d["smax"], d["tau_in"]), "",
                    "| CFL | " + " | ".join(forms) + " |", "|" + "---|" * (len(forms) + 1)]
             for c in CF:
-                row = [its_str(cells.get("%g|%s|%s" % (c, f, col))) for f in forms]
+                row = [its_str(eff(cells, "%g|%s|%s" % (c, f, col))) for f in forms]
                 md.append("| %g | " % c + " | ".join(row) + " |")
             md.append("")
     # ---------------------------------------------------------------- Ritz extremes
     md += ["## Ritz extremes ('prod' column): min Re / max |.|", "",
-           "Fixed forms: 30-step plain Arnoldi of A M^-1 from G0 (harmonic Ritz in brackets for min Re). F3 (variable): "
-           "Ritz of the GCRO cycle Hessenbergs (deflated operator). Production tolerances inside M.", ""]
+           "First: Ritz values of the GCRO cycle Hessenbergs (union over cycles; deflated operator after cycle 1). In brackets "
+           "[A30]: a 30-step plain Arnoldi of A M^-1 from G0 (fixed forms only); CAUTION: where the preconditioner is "
+           "near-exact the Arnoldi runs past a near-breakdown and its extra Ritz values are noise (min Re ~1e-16 entries). "
+           "Production tolerances inside M (nonlinear M), so these are not eigenvalues; the verified spectra are the dense "
+           "check (exact inner solves) at the end.", ""]
     RF = ("H", "F1", "F2", "F3k2-F1", "F3k2-F2", "F3ad-k2-F1", "F3ad-k2-F2", "ALIN", "ALINad")
     for name in P.STATE_NAMES:
         if name not in D:
@@ -117,9 +138,10 @@ def main():
                 if x is None or "error" in x:
                     row.append(".")
                     continue
-                r = x.get("arnoldi30_ritz") or x["ritz_all"]
-                h = x.get("arnoldi30_harm_ritz")
-                row.append("%.3g / %.3g" % (r["minRe"], r["maxabs"]) + (" [%.2g]" % h["minRe"] if h and h["minRe"] is not None else ""))
+                r = x["ritz_all"]
+                h = x.get("arnoldi30_ritz")
+                row.append(("%.3g / %.3g" % (r["minRe"], r["maxabs"]) if r["minRe"] is not None else "-")
+                           + (" [A30 %.2g / %.2g]" % (h["minRe"], h["maxabs"]) if h and h["minRe"] is not None else ""))
             md.append("| %g | " % c + " | ".join(row) + " |")
         md.append("")
     # ---------------------------------------------------------------- cost
@@ -154,11 +176,11 @@ def main():
     md += ["## Pass / fail vs the spec criteria", "",
            "FLAT: all cells CFL <= C_lim converged within the production cap and max its <= max(2 its(CFL1), its(CFL1)+4). "
            "COST: median over CFL <= C_lim of M^-1 cost / H cost <= 2 (F1/F2) or 4 (F3), counted (first verdict) and measured wall "
-           "(second verdict: from the controlled benchmark code/t1_walltime.py at CFL 1/4/8 where it exists, else the sweep's "
+           "(second verdict: from the interleaved benchmark code/t1_walltime2.py at CFL 1/4/8 where it exists, else the sweep's "
            "per-cell walls, which are load-contaminated). '-exH' forms (heat CG 1e-10) are compared with H-exH (heat-only at the same heat CG).", "",
            "| state | C_lim | form | its CFL 0.5..C_lim | FLAT | counted ratio (median) | wall ratio (median) | COST | verdict |",
            "|---|---|---|---|---|---|---|---|---|"]
-    wbf = os.path.join(RES, "walltime__%s.json" % ws)
+    wbf = os.path.join(RES, "walltime2__%s.json" % ws)
     WB = json.load(open(wbf))["cells"] if os.path.exists(wbf) else {}
     for name in P.STATE_NAMES:
         if name not in D:
@@ -169,15 +191,15 @@ def main():
         for f in MAIN:
             if f.startswith("H") or f.startswith("ALIN"):
                 continue
-            seq = [cells.get("%g|%s|prod" % (c, f)) for c in CF if c <= cl]
+            seq = [eff(cells, "%g|%s|prod" % (c, f)) for c in CF if c <= cl]
             if any(x is None for x in seq):
                 continue
             if any("error" in x for x in seq):
                 md.append("| %s | %g | %s | ERR | - | - | - | - | error |" % (name, cl, f))
                 continue
             its = [x["its"] for x in seq]
-            ok = all(x["status"] == "ok" for x in seq)
-            i1 = cells["1|%s|prod" % f]["its"]
+            ok = all(x["status"] == "ok" and x.get("_flag") != "U" for x in seq)
+            i1 = eff(cells, "1|%s|prod" % f)["its"]
             flat = ok and max(its) <= max(2 * i1, i1 + 4)
             rc, rw = [], []
             for c in CF:
@@ -193,9 +215,8 @@ def main():
                     if c > cl:
                         continue
                     xb = WB.get("%s|%g|%s" % (name, c, f))
-                    hb = WB.get("%s|%g|%s" % (name, c, "H-exH" if f.endswith("exH") else "H"))
-                    if xb and hb:
-                        rwb.append(xb["wall_ratio_median"] / hb["wall_ratio_median"])
+                    if xb:
+                        rwb.append(xb["ratio_to_H_median"])
                 rw = rwb
             lim = 4.0 if fam(f) == "F3" else 2.0
             mc = float(np.median(rc)) if rc else None
@@ -203,7 +224,8 @@ def main():
             cost = (mc is not None and mc <= lim)
             cost_w = (mw is not None and mw <= lim)
             verdict = "PASS" if (flat and cost) else "FAIL(" + ",".join(([] if flat else ["flat"]) + ([] if cost else ["cost"])) + ")"
-            verdict += " / wall: " + ("PASS" if (flat and cost_w) else "FAIL")
+            verdict = ("FLAT " + ("yes" if flat else "no") + "; COST counted " + ("ok" if cost else "over") + ", measured "
+                       + ("n/a" if mw is None else ("ok" if cost_w else "over")) + " -> " + verdict)
             summ["pass"]["%s|%s" % (name, f)] = {"its": its, "flat": flat, "cost_counted_med": mc, "cost_wall_med": mw,
                                                  "cost_ok": cost, "verdict": verdict}
             md.append("| %s | %g | %s | %s | %s | %s | %s | %s | %s |" % (
@@ -227,28 +249,24 @@ def main():
                     d["state"], x["cfl"], x["chord"], x["form"], x["minRe"], x["n_neg"], x["maxabs"], gi,
                     " / ".join(its_str(s_) for s_ in sp_)))
         md.append("")
-    # ---------------------------------------------------------------- controlled wall-time benchmark
-    wf = os.path.join(RES, "walltime__%s.json" % ws)
+    # ---------------------------------------------------------------- controlled wall-time benchmark (v2)
+    wf = os.path.join(RES, "walltime2__%s.json" % ws)
     if os.path.exists(wf):
         W = json.load(open(wf))["cells"]
-        md += ["## Measured cost of one M^-1 application (controlled benchmark, code/t1_walltime.py)", "",
-               "Wall = median over 15 rounds of [one f ; one M^-1] interleaved, in units of the same rounds' median f wall "
-               "(1D numpy, laptop, 1 BLAS thread; other streams loading the machine). Ratio vs H at the same cell ('-exH' "
-               "forms vs H-exH). Counted cost per application: 1D unit weights / with T4's 3D w_S = 0.04 (other weights 1D).", "",
-               "| state | CFL | form | wall (f) | wall ratio | counted 1D (f) | counted ratio 1D | counted, w_S 0.04 (f) | ratio, w_S 0.04 |",
-               "|---|---|---|---|---|---|---|---|---|"]
+        md += ["## Measured cost of one M^-1 application (interleaved benchmark, code/t1_walltime2.py)", "",
+               "Per round: one f and one application of every form, shuffled, same vector; ratio to H taken inside each "
+               "round ('-exH' forms vs H-exH); median over 11 rounds [25-75 percentile]. 1D numpy, laptop, 1 BLAS thread, "
+               "machine shared with other streams. Counted cost per application: 1D unit weights / with T4's 3D w_S = 0.04.", "",
+               "| state | CFL | form | wall (f) | measured ratio to H [p25, p75] | counted 1D (f) | counted, w_S 0.04 (f) | counted ratio, w_S 0.04 |",
+               "|---|---|---|---|---|---|---|---|"]
         summ["walltime"] = {}
-        fm = lambda v: "-" if v is None else "%.2f" % v  # noqa: E731
         for key, x in W.items():
             ref = W.get("%s|%g|%s" % (x["state"], x["cfl"], "H-exH" if x["form"].endswith("exH") else "H"))
-            rw = x["wall_ratio_median"] / ref["wall_ratio_median"] if ref else None
-            rc = x["counted_1D"] / ref["counted_1D"] if ref and ref["counted_1D"] else None
             r3 = x["counted_wS0.04"] / ref["counted_wS0.04"] if ref and ref["counted_wS0.04"] else None
-            summ["walltime"][key] = {"wall": x["wall_ratio_median"], "wall_ratio": rw, "counted_ratio_1D": rc,
-                                     "counted_ratio_wS0.04": r3}
-            md.append("| %s | %g | %s | %.1f | %s | %.1f | %s | %.1f | %s |" % (
-                x["state"], x["cfl"], x["form"], x["wall_ratio_median"], fm(rw), x["counted_1D"], fm(rc),
-                x["counted_wS0.04"], fm(r3)))
+            summ["walltime"][key] = {"wall_f": x["wall_f_median"], "ratio": x["ratio_to_H_median"], "counted_ratio_wS0.04": r3}
+            md.append("| %s | %g | %s | %.1f | %.2f [%.2f, %.2f] | %.1f | %.1f | %s |" % (
+                x["state"], x["cfl"], x["form"], x["wall_f_median"], x["ratio_to_H_median"], x["ratio_to_H_p25_p75"][0],
+                x["ratio_to_H_p25_p75"][1], x["counted_1D"], x["counted_wS0.04"], "-" if r3 is None else "%.2f" % r3))
         md.append("")
     open(os.path.join(RES, "T1_tables.md"), "w", encoding="utf-8").write("\n".join(md))
     json.dump(summ, open(os.path.join(RES, "T1_summary.json"), "w"), indent=1)

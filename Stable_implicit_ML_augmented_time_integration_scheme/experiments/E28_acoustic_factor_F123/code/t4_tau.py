@@ -121,9 +121,13 @@ def main():
     ap.add_argument("--cfls", default=",".join(str(c) for c in CFLS))
     ap.add_argument("--tag", default="a")
     ap.add_argument("--outer_tol", default="prod")
+    ap.add_argument("--true_check", action="store_true", help="GCRO(true_check=True): verify every convergence claim with the true residual (T1 fix for kept-space drift); key suffix |tc")
+    ap.add_argument("--conds", default=None, help="restrict conditioners (comma list, e.g. fft); exact always run")
+    ap.add_argument("--cells", default=None, help="only these cells: state:cfl:form,...")
     ap.add_argument("--tau_cg", default="prod", help="heat-block CG tolerance: prod (1e-3) or a float (1e-10 = exact heat block, isolates tau_ac)")
     a = ap.parse_args()
     ws = P1.get_ws()
+    only = None if a.cells is None else {(c.split(":")[0], float(c.split(":")[1]), c.split(":")[2]) for c in a.cells.split(",")}
     out = os.path.join(RES, "tau_%s.jsonl" % a.tag)
     done = load_done(out)
     fh = open(out, "a")
@@ -138,8 +142,12 @@ def main():
                 combos = [("direct", "exact", "exact")] + [(m, c, t) for t in TAUS
                                                           for (m, c) in (COMBOS_F1 if form == "F1" else COMBOS_F2)]
                 ref = None
+                if a.conds is not None:
+                    combos = [c for c in combos if c[1] == "exact" or c[1] in a.conds.split(",")]
                 for (meth, cond, tau) in combos:
-                    key = "|".join(str(x) for x in (sname, cfl, form, tau_out, meth, cond, tau) + (() if a.tau_cg == "prod" else ("tcg" + a.tau_cg,)))
+                    key = "|".join(str(x) for x in (sname, cfl, form, tau_out, meth, cond, tau) + (() if a.tau_cg == "prod" else ("tcg" + a.tau_cg,)) + (("tc",) if a.true_check else ()))
+                    if only is not None and (sname, cfl, form) not in only:
+                        continue
                     if key in done and tau != "exact":
                         continue
                     if built is None:
@@ -155,7 +163,7 @@ def main():
                     prec.mu_inv = mi
                     t0 = time.perf_counter()
                     try:
-                        _, rec = s.inner_solve(prec, tau_out, cap=100, b=G0)
+                        _, rec = s.inner_solve(prec, tau_out, cap=100, b=G0, true_check=a.true_check)
                         status, its, true_rel = rec["status"], rec["its"], rec["true_rel"]
                     except Exception as ex:
                         status, its, true_rel = "error: %r" % ex, None, None
@@ -168,7 +176,7 @@ def main():
                     cnt = mi.counts()
                     na = max(mi.n_apply, 1)
                     row = {"key": key, "weights": ws.name, "state": sname, "cfl": cfl, "form": form,
-                           "tau_cg": a.tau_cg, "dt": dt, "dt_over_hrk3": dt / st["h_rk3"], "dx": st["dx"], "tau_out": tau_out,
+                           "tau_cg": a.tau_cg, "true_check": a.true_check, "true_restarts": rec.get("true_restarts", 0), "dt": dt, "dt_over_hrk3": dt / st["h_rk3"], "dx": st["dx"], "tau_out": tau_out,
                            "method": meth, "cond": cond, "tau_ac": tau, "outer_its": its, "status": status,
                            "true_rel": true_rel, "ref_exact_its": ref,
                            "keeps": (status == "ok" and ref is not None and its is not None

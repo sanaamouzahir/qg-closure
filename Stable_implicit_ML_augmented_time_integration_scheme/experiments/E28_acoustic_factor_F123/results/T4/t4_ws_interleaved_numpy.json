@@ -1,0 +1,57 @@
+{
+ "doc": "E28 T4: w_S re-timed INTERLEAVED (coordinator, load-robust): in one process, alternate one f and one S matvec\nround-robin (f, S, f, S, ...), take each pair's ratio t_S / t_f, and report the MEDIAN ratio (and p10/p90).\nA ratio taken pairwise is far less sensitive to background load than absolute walls. Label: \"loaded, interleaved\".\nBackends: --backend numpy (1D N = 128, 256 WENO5-Z f; 3D 16^3 toy f; same S operators as t4_ws.py) or\n--backend jax (run with the u1venv python: REAL JAX-Fluids f and the jitted 3D S, 16^3 and 32^3; same as t4_ws_jax.py).\nOne thread.  Output: results/T4/t4_ws_interleaved_<backend>.json",
+ "label": "loaded, interleaved",
+ "date": "2026-10-09 22:03:51",
+ "weights": "optionB",
+ "threads": 1,
+ "rows": [
+  {
+   "dim": "1D",
+   "N": 128,
+   "state": "wave rest h30",
+   "f": "WENO5-Z euler1dh.f_full",
+   "w_median": 0.35592696299173987,
+   "w_p10": 0.3196434920240842,
+   "w_p90": 0.398364437235391,
+   "t_f_median": 0.0005735500017181039,
+   "t_S_median": 0.00020509999012574553,
+   "pairs": 600
+  },
+  {
+   "dim": "1D",
+   "N": 256,
+   "state": "wave rest h30",
+   "f": "WENO5-Z euler1dh.f_full",
+   "w_median": 0.3311375434498825,
+   "w_p10": 0.2946946898729282,
+   "w_p90": 0.3701924364670934,
+   "t_f_median": 0.0006991499685682356,
+   "t_S_median": 0.00023200002033263445,
+   "pairs": 600
+  },
+  {
+   "dim": "3D",
+   "N": 16,
+   "state": "toy wave Mach 0.00",
+   "f": "numpy toy LF-WENO5-Z + heat",
+   "w_median": 0.10957063071309167,
+   "w_p10": 0.0731243459932775,
+   "w_p90": 0.18000420478446352,
+   "t_f_median": 0.05103185004554689,
+   "t_S_median": 0.00525444996310398,
+   "pairs": 150
+  },
+  {
+   "dim": "3D",
+   "N": 16,
+   "state": "toy wave Mach 0.35",
+   "f": "numpy toy LF-WENO5-Z + heat",
+   "w_median": 0.10939984683765999,
+   "w_p10": 0.05976563937867122,
+   "w_p90": 0.18567630911373864,
+   "t_f_median": 0.07320015004370362,
+   "t_S_median": 0.008340450003743172,
+   "pairs": 150
+  }
+ ]
+}

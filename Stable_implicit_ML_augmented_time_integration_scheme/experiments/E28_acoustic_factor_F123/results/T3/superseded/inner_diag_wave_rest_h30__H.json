@@ -1,0 +1,139 @@
+{
+ "doc": "E28 T3 diagnostic (no scheme change): the first step of a cell, outer passes driven exactly as Step28.run (GCRO(10),\nkept space carried across passes, true G as right side each pass) but logging per pass: inner iterations, the TRUE\nlinear residual |G - A d|/|G| reached (GCRO's own estimate is tau_in), and |G_{k+1}|/|G0|.  Repeated with the inner\ntolerance tau_in = production (3e-2 rest / 3e-3 flow), 1e-3 and 1e-6 (diagnostic only; cap 100 / 300 inner).\nReading: if the outer stall disappears when tau_in tightens -> the inexact inner solve (tolerance vs the chord's\nconditioning) binds, not the chord model (t3_chord_diag: exact chord solves converge) nor the slope floor.\nUsage: python t3_inner_diag.py <state> <arm> <cfl> [<cfl> ...] -> results/T3/inner_diag_<state>__<arm>.json\n",
+ "cells": {
+  "2": {
+   "state": "wave_rest_h30",
+   "arm": "H",
+   "cfl": 2.0,
+   "M": 66.66666666666653,
+   "tau_prod": 0.03,
+   "ws": "optionB",
+   "tau_0.03": {
+    "passes": [
+     {
+      "its": 3,
+      "status": "ok",
+      "true_lin_rel": 0.022767019275002597,
+      "G_over_G0": 0.03334492664458331
+     },
+     {
+      "its": 8,
+      "status": "ok",
+      "true_lin_rel": 0.019963020247147197,
+      "G_over_G0": 0.017726799492756438
+     },
+     {
+      "its": 6,
+      "status": "ok",
+      "true_lin_rel": 0.016025854456943656,
+      "G_over_G0": 0.023919115312031506
+     },
+     {
+      "its": 3,
+      "status": "ok",
+      "true_lin_rel": 0.028957319537389278,
+      "G_over_G0": 0.11267639807947563
+     },
+     {
+      "its": 3,
+      "status": "ok",
+      "true_lin_rel": 0.026475892523014587,
+      "G_over_G0": 0.31643080305993226
+     },
+     {
+      "its": 0,
+      "status": "ok",
+      "true_lin_rel": 0.028027351510505692,
+      "G_over_G0": 1.1138985142423763
+     }
+    ],
+    "wall_s": 0.3451052999589592,
+    "prec": "H"
+   },
+   "tau_0.001": {
+    "passes": [
+     {
+      "its": 10,
+      "status": "ok",
+      "true_lin_rel": 0.0009291004212920537,
+      "G_over_G0": 0.0024575670382018695
+     },
+     {
+      "its": 32,
+      "status": "ok",
+      "true_lin_rel": 0.005512584711170025,
+      "G_over_G0": 0.0021244669331214427
+     },
+     {
+      "its": 14,
+      "status": "ok",
+      "true_lin_rel": 0.007342262204795658,
+      "G_over_G0": 0.0007026394823344937
+     },
+     {
+      "its": 11,
+      "status": "ok",
+      "true_lin_rel": 0.002703451198757767,
+      "G_over_G0": 0.0003978797603245623
+     },
+     {
+      "its": 25,
+      "status": "ok",
+      "true_lin_rel": 0.08136029577403588,
+      "G_over_G0": 0.0008979226390607748
+     },
+     {
+      "its": 0,
+      "status": "ok",
+      "true_lin_rel": 0.11862336095253444,
+      "G_over_G0": 0.00226126825467866
+     }
+    ],
+    "wall_s": 1.4575398999731988,
+    "prec": "H"
+   },
+   "tau_1e-06": {
+    "passes": [
+     {
+      "its": 44,
+      "status": "ok",
+      "true_lin_rel": 1.579685531637275e-05,
+      "G_over_G0": 0.0009571280296149104
+     },
+     {
+      "its": 88,
+      "status": "ok",
+      "true_lin_rel": 0.044431531997381354,
+      "G_over_G0": 0.00026656094966511895
+     },
+     {
+      "its": 55,
+      "status": "ok",
+      "true_lin_rel": 1.844390633445009,
+      "G_over_G0": 0.0004828051061011879
+     },
+     {
+      "its": 86,
+      "status": "ok",
+      "true_lin_rel": 72.13131047096552,
+      "G_over_G0": 0.03485864076718042
+     },
+     {
+      "its": 25,
+      "status": "ok",
+      "true_lin_rel": 62.91313282753247,
+      "G_over_G0": 2.1930195133710866
+     },
+     {
+      "its": 33,
+      "status": "ok",
+      "true_lin_rel": 40.81895110850797,
+      "G_over_G0": 89.53113086938308
+     }
+    ],
+    "wall_s": 31.81110280007124,
+    "prec": "H"
+   }
+  }
+ }
+}

@@ -1,0 +1,176 @@
+{
+ "doc": "E28 T3 diagnostic (no scheme change): at a cell's FIRST step (u_n = RK3 start, the same start as the marches), separate\nthe outer-iteration limiters with dense linear algebra (N = 128 -> 384 unknowns):\n  G(u) = F - Lhs(u) is the step residual (production; FD slope c = 1e-7).  Starting from the predictor uP, iterate\n  u <- u + D^-1 G(u) with EXACT dense solves (no Krylov, no preconditioner) for four operators D:\n    'chord_fd'    dense matrix of the production chord s.A (FD products of the linear-weight f at u_n) - what the march\n                  solves (to tau_in) at every pass;\n    'chord_dense' T1's dense chord from the dense linear-weight Jacobian (labelled check of the FD products);\n    'newton_fd'   -dG/du at the current iterate (dense central-FD Jacobian of the FD-slope residual, h = 1e-6 scaled):\n                  the exact Newton operator, i.e. the chord PLUS the omitted second-derivative term dt^2 Wd f''[f, .]\n                  and the moving linearisation point;\n    'newton_cs'   the same Newton iteration on the complex-step-slope residual (Step28CS: the stable-tangent slope).\n  Record |G_k|/|G0| (production norm) for k = 1..6 per operator, and the min reached (the attainable floor).\nReading: chord_fd ~ chord_dense and both stall/grow while newton_* converges -> the frozen chord (model error) binds;\nnewton_fd floors at ~1e-3 while newton_cs goes lower -> the FD-slope floor binds; all converge -> the inner solve /\npreconditioner binds in the march.\nUsage: python t3_chord_diag.py <state> <cfl> [<cfl> ...]   -> results/T3/chord_diag_<state>.json (resumable per CFL)\n",
+ "cells": {
+  "0.5": {
+   "state": "wave_rest_h1000",
+   "cfl": 0.5,
+   "dt": 0.003855241053985308,
+   "M": 555.5555555555544,
+   "ws": "optionB",
+   "chord_fd": {
+    "G_over_G0": [
+     0.001580982968405652,
+     1.6679779415753757e-05,
+     2.0980266318628426e-06,
+     1.7989881096105636e-06,
+     2.115449996804673e-06,
+     1.6694131367746437e-06
+    ],
+    "min": 1.6694131367746437e-06,
+    "G0": 775.2462487736434
+   },
+   "chord_fd_vs_dense_rel": 3.0011109112000732e-06,
+   "chord_dense": {
+    "G_over_G0": [
+     0.0015786313775028099,
+     1.269850638650845e-05,
+     2.150098768721932e-06,
+     1.8553408988005153e-06,
+     1.9921405259705662e-06,
+     2.330197693461654e-06
+    ],
+    "min": 1.8553408988005153e-06,
+    "G0": 775.2462487736434
+   },
+   "newton_fd": {
+    "G_over_G0": [
+     0.0012828468505096068,
+     2.0678028055609923e-06,
+     1.9682079907473783e-06,
+     1.6616330849027845e-06,
+     1.7400279770114913e-06,
+     2.059970846639806e-06
+    ],
+    "min": 1.6616330849027845e-06,
+    "G0": 775.2462487736434
+   },
+   "newton_cs": {
+    "G_over_G0": [
+     0.0012343283310080535,
+     3.523219587870378e-07,
+     3.3449051105602543e-07,
+     3.481261733145564e-07,
+     2.8533488978282576e-07,
+     2.408496554507567e-07
+    ],
+    "min": 2.408496554507567e-07,
+    "G0": 775.2464233879075
+   },
+   "wall_s": 157.3773670999799
+  },
+  "1": {
+   "state": "wave_rest_h1000",
+   "cfl": 1.0,
+   "dt": 0.007710482107970616,
+   "M": 1111.1111111111088,
+   "ws": "optionB",
+   "chord_fd": {
+    "G_over_G0": [
+     0.0028958461804117026,
+     0.00036094228054489645,
+     3.88336179243161e-06,
+     3.1674622366786347e-06,
+     3.153899698095777e-06,
+     3.0970658202885075e-06
+    ],
+    "min": 3.0970658202885075e-06,
+    "G0": 13807.227799356899
+   },
+   "chord_fd_vs_dense_rel": 3.0119714707575983e-06,
+   "chord_dense": {
+    "G_over_G0": [
+     0.0028641934893704067,
+     0.00012676779407997673,
+     3.3908454123842165e-06,
+     2.8692089655647827e-06,
+     3.5018133664384756e-06,
+     2.7327555724662824e-06
+    ],
+    "min": 2.7327555724662824e-06,
+    "G0": 13807.227799356899
+   },
+   "newton_fd": {
+    "G_over_G0": [
+     0.0008801786225858313,
+     3.808075105955609e-06,
+     2.6732622839656133e-06,
+     2.637070481124282e-06,
+     3.106879179040688e-06,
+     2.8026436569226654e-06
+    ],
+    "min": 2.637070481124282e-06,
+    "G0": 13807.227799356899
+   },
+   "newton_cs": {
+    "G_over_G0": [
+     0.000744306411396156,
+     5.631364919891455e-07,
+     6.358030585326471e-07,
+     4.299942246148787e-07,
+     4.4585923398570486e-07,
+     6.392709765150748e-07
+    ],
+    "min": 4.299942246148787e-07,
+    "G0": 13807.241731737839
+   },
+   "wall_s": 168.43182679999154
+  },
+  "2": {
+   "state": "wave_rest_h1000",
+   "cfl": 2.0,
+   "dt": 0.015420964215941232,
+   "M": 2222.2222222222176,
+   "ws": "optionB",
+   "chord_fd": {
+    "G_over_G0": [
+     0.013481806731855053,
+     0.01240223632673663,
+     0.00036252890946365953,
+     3.0382808095008997e-05,
+     4.405578715930371e-06,
+     5.052343923460629e-06
+    ],
+    "min": 4.405578715930371e-06,
+    "G0": 546135.341873767
+   },
+   "chord_fd_vs_dense_rel": 3.017546946230183e-06,
+   "chord_dense": {
+    "G_over_G0": [
+     0.004999325818360912,
+     0.0012188935314504737,
+     2.2464546252059347e-05,
+     5.4362360645720895e-06,
+     4.138284346936166e-06,
+     3.6185476877442477e-06
+    ],
+    "min": 3.6185476877442477e-06,
+    "G0": 546135.341873767
+   },
+   "newton_fd": {
+    "G_over_G0": [
+     0.0009399158762821731,
+     1.5675045094636282e-05,
+     2.8118079694354803e-06,
+     2.902690743677808e-06,
+     2.4418397199454635e-06,
+     2.7351463500966897e-06
+    ],
+    "min": 2.4418397199454635e-06,
+    "G0": 546135.341873767
+   },
+   "newton_cs": {
+    "G_over_G0": [
+     0.0005508853417471265,
+     2.602349410280661e-06,
+     5.342558534856413e-07,
+     4.82638036003067e-07,
+     5.267382317927452e-07,
+     4.797263471570297e-07
+    ],
+    "min": 4.797263471570297e-07,
+    "G0": 546135.2246323987
+   },
+   "wall_s": 166.68338459997904
+  }
+ }
+}
