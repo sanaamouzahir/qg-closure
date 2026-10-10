@@ -70,6 +70,16 @@ def attempts_bump(eid, d):
     return n
 
 
+def first_wins(eid):
+    """Duplicate runs (the same entry on two partitions): the FIRST record is kept; a later one goes to entries/dups."""
+    q = epath(eid)
+    if not os.path.exists(q):
+        return q
+    d = os.path.join(os.path.dirname(q), "dups")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, os.path.basename(q).replace(".json", "__job%s.json" % os.environ.get("SLURM_JOB_ID")))
+
+
 def epath(eid):
     return os.path.join(ENT, eid.replace("|", "__") + ".json")
 
@@ -398,7 +408,7 @@ REPCTX = {}
 def run_entry(eid):
     if not done(eid):
         if attempts_bump(eid, +1) > MAX_ATTEMPTS:            # restartable on mit_preemptable: preempted runs retry,
-            Z.atomic_json(epath(eid), {"entry_id": eid, "row": {"status": "not_run:attempts_exhausted"},
+            Z.atomic_json(first_wins(eid), {"entry_id": eid, "row": {"status": "not_run:attempts_exhausted"},
                                        "job_id": os.environ.get("SLURM_JOB_ID")})   # crash loops stop at 3
             return
     if done(eid):
@@ -437,7 +447,7 @@ def run_entry(eid):
     row["weights"] = "pe_run" if TAGS[tag][2] else "running (no swap)"
     row["set_info"] = set_info
     prov = {p: O.sha_file(os.path.join(HERE, p)) for p in ("o2_stall.py", "o1_gate.py", "o1_frozen.py")}
-    Z.atomic_json(epath(eid), {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
+    Z.atomic_json(first_wins(eid), {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
                                "node": os.environ.get("SLURMD_NODENAME"), "partition": os.environ.get("SLURM_JOB_PARTITION"),
                                "finished_utc": GT.A4._now(), "code_sha256": prov})
     log("recorded %s status=%s" % (eid, row.get("status")))
