@@ -68,6 +68,14 @@ FAMILY_DEFAULTS = {
 FAMILY_DEFAULTS["heater"]["history_start"] = "ts1"
 for _f in ("taylor_green", "blast", "hot_bump"):
     FAMILY_DEFAULTS[_f]["history_start"] = "rk3"
+# Per-family weight set + heat-block form ("weights", "heat_form"); coordinator decision 2026-10-10 (provisional, for
+# Sanaa's review; lane C1 evidence E27 report/C1_starter_tables.md): heaters pe_run + T form (same error as pe_pfloor at
+# less wall: strong heater 450 h 38.1 s vs 51.1 s, both 7.20e-5; reaches 1000 h with ts1); hot bump pe_pfloor (needed
+# for 1000 dt_cond); Taylor-Green pe_pfloor for A1's current ladder (a pe_run arm follows; cheaper at equal error wins).
+FAMILY_DEFAULTS["heater"].update(weights="pe_run", heat_form="T")
+FAMILY_DEFAULTS["hot_bump"].update(weights="pe_pfloor", heat_form="T")
+FAMILY_DEFAULTS["taylor_green"].update(weights="pe_pfloor", heat_form="T")
+FAMILY_DEFAULTS["blast"].update(weights=None, heat_form=None)
 C_FAMILY = {k: v["c"] for k, v in FAMILY_DEFAULTS.items()}
 STATE_FAMILY = {"Q1a": "heater", "H1": "heater", "TGVr": "taylor_green", "TGV": "taylor_green", "B2": "blast",
                 "HOTCOND": "hot_bump"}
