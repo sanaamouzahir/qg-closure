@@ -89,3 +89,20 @@
   same first step at 2e-8 … 5e-8 · G0 (S0 rule / E1), well above the floor, and the ε ×10 / ×0.1 arms give identical
   errors, so this floor does not limit the scheme's answer. Raw f / wall to the failure: 371 / 36 s, 500 / 50 s,
   631 / 63 s, 891 / 92 s.
+- 22:44 RESOLVED (a): sub-part replay GPU job 25457845 ran 22:39–22:43 (node3512, 3 min); results/splf_diag/{H1_128,
+  HOT_64}.json synced. The manual RK3 stages reproduce the production RK3 step to 4e-16 (replay is faithful).
+  ANSWER: the CONDUCTION SDIRK2 sub-solve makes the non-physical cells, NOT the explicit RK3 part.
+  * Strong heater, Δt = 2898 h_RK3 = 8.12e-3: conduction half 1 fine (Picard converged to 4e-6 / 1e-6 in its 3
+    updates); RK3 stages 1–3 on f − f_heat stay positive (min p 5.9e-4, max T rises 0.58 → 1.92 from the heater);
+    conduction half 2 (h_c = 4.06e-3) on that heated state: Picard NOT converged in its 3 updates (last relative change
+    4.0e-4, 9.4e-3 vs the 1e-10 target) and the result has 208 cells with negative temperature / pressure (min T
+    −0.374, min p −0.0123, at the box centre (64,64,64)); density stays positive (min 0.0548). Step 2's acoustic step
+    √(γp/ρ) is then NaN → every field NaN. Isolation arms: RK3 alone at Δt, Δt/2, Δt/4 stays positive (min p 5.9e-4);
+    conduction alone (two halves from u0) stays positive — the failure needs the heated state inside the step.
+  * Hot bump, one step 93000 Δt_cond = 3.00e-3: conduction half 1 (h_c = 1.5e-3) already gives 480 cells with negative
+    T / p (min T −0.668 at the centre (31,31,31); max T 1.56 → 0.45; Picard last change 2.9e-2, not converged); the
+    first RK3 stage's f on that state is non-finite in 744 cells in all 5 fields at once (then 2000–5280 cells by stage
+    3, energy most). RK3 alone at Δt, Δt/2, Δt/4 stays finite and positive. Conduction alone reproduces the 480 negative
+    cells.
+  Plainly: the split's conduction solve (SDIRK2, at most 3 fixed-point κ updates) under-shoots below zero temperature
+  at large conduction steps when κ(T) ∝ T³ changes strongly inside the step; the explicit part is inside its limit.

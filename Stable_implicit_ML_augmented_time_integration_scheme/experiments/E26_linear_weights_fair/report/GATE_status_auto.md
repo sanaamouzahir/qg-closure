@@ -35,4 +35,7 @@ equals the table value; raw f = 3 × substeps in every split cell and 3 × steps
 f and wall s, and the per-interval wall sums equal the totals. No contradiction among the numbers. Two labelling defects
 (numbers right, words wrong) are listed in LOG.md.
 
+Own-largest-step failures (replay job 25457845): the split's conduction SDIRK2 sub-solve (≤ 3 fixed-point κ updates,
+not converged) produces negative temperatures; the explicit RK3 part stays positive at the same Δt.
+
 Investigations: see LOG.md entries of 2026-10-09 evening (own-largest-step failures; tight-tolerance Taylor–Green arm).

@@ -1,0 +1,556 @@
+{
+ "case": "H1_128",
+ "name": "strong heater 128^3",
+ "h_rk3": 2.802058165838502e-06,
+ "t0": 1.1000020124797114,
+ "dx": [
+  0.0078125,
+  0.0078125,
+  0.0078125
+ ],
+ "window_over_h": 9000,
+ "dt_ac_u0_over_h": 2898.3680808976565,
+ "dt_over_h": 2898.3680808976565,
+ "dt_abs": 0.008121395948684947,
+ "job": "25457845",
+ "node": "node3512",
+ "method": "Strang: conduction dt/2 (SDIRK2 L-stable, gamma = 1 - 1/sqrt2, energy row, rho, m, ke fixed; kappa and the Jacobi diagonal re-evaluated at every stage, <= 3 fixed-point updates to |dy|/|y| <= 1e-10, Jacobi-CG tau_CG 1e-10 per solve) - RK3 on f - f_heat (acoustic CFL 0.9 substeps) - conduction dt/2  [E19 arm ii / E23], LINEAR reconstruction weights in f",
+ "parts": [
+  {
+   "part": "u0",
+   "nonfinite_cells_per_field": {
+    "rho": 0,
+    "mom_x": 0,
+    "mom_y": 0,
+    "mom_z": 0,
+    "E": 0
+   },
+   "all_finite": true,
+   "min_rho": 0.055483742319325575,
+   "argmin_rho": [
+    63,
+    63,
+    63
+   ],
+   "min_p": 0.0006,
+   "argmin_p": [
+    0,
+    0,
+    0
+   ],
+   "min_T": 0.001,
+   "argmin_T": [
+    0,
+    0,
+    0
+   ],
+   "min_e_int": 0.0008999999999999999,
+   "argmin_e_int": [
+    0,
+    0,
+    0
+   ],
+   "max_speed": 0.1759762259303605,
+   "n_cells_p_le_0": 0,
+   "n_cells_rho_le_0": 0,
+   "max_mach": 1.2740799824794848,
+   "max_T": 0.7486728043413893
+  },
+  {
+   "part": "after conduction half 1",
+   "nonfinite_cells_per_field": {
+    "rho": 0,
+    "mom_x": 0,
+    "mom_y": 0,
+    "mom_z": 0,
+    "E": 0
+   },
+   "all_finite": true,
+   "min_rho": 0.055483742319325575,
+   "argmin_rho": [
+    63,
+    63,
+    63
+   ],
+   "min_p": 0.0006000000000000002,
+   "argmin_p": [
+    0,
+    0,
+    0
+   ],
+   "min_T": 0.0010000000000000002,
+   "argmin_T": [
+    0,
+    0,
+    0
+   ],
+   "min_e_int": 0.0009000000000000001,
+   "argmin_e_int": [
+    0,
+    0,
+    0
+   ],
+   "max_speed": 0.1759762259303605,
+   "n_cells_p_le_0": 0,
+   "n_cells_rho_le_0": 0,
+   "max_mach": 1.2740798844401935,
+   "max_T": 0.5752233789792339,
+   "picard": [
+    {
+     "updates": 3,
+     "last_rel_change": 4.235415685053855e-06
+    },
+    {
+     "updates": 3,
+     "last_rel_change": 1.1555130524404128e-06
+    }
+   ]
+  },
+  {
+   "part": "f - f_heat at stage-1 input (as a field)",
+   "nonfinite_cells_per_field": {
+    "rho": 0,
+    "mom_x": 0,
+    "mom_y": 0,
+    "mom_z": 0,
+    "E": 0
+   },
+   "all_finite": true,
+   "min_rho": -30.688248483058924,
+   "argmin_rho": [
+    36,
+    98,
+    88
+   ],
+   "p": null,
+   "p_n_nonfinite": 896184,
+   "min_p": -7.006734211183105,
+   "argmin_p": [
+    19,
+    48,
+    33
+   ],
+   "T": null,
+   "T_n_nonfinite": 896184,
+   "min_T": -5.5809594144674895e+28,
+   "argmin_T": [
+    22,
+    27,
+    31
+   ],
+   "e_int": null,
+   "e_int_n_nonfinite": 896184,
+   "min_e_int": -10.510101316774655,
+   "argmin_e_int": [
+    19,
+    48,
+    33
+   ],
+   "max_speed": Infinity,
+   "n_cells_p_le_0": 1611984,
+   "n_cells_rho_le_0": 1672728,
+   "max_mach": 38.23243491514389,
+   "max_T": 0.6306031385339231
+  },
+  {
+   "part": "after RK3 stage 1",
+   "nonfinite_cells_per_field": {
+    "rho": 0,
+    "mom_x": 0,
+    "mom_y": 0,
+    "mom_z": 0,
+    "E": 0
+   },
+   "all_finite": true,
+   "min_rho": 0.05530628598645452,
+   "argmin_rho": [
+    64,
+    64,
+    64
+   ],
+   "min_p": 0.0005859963328376156,
+   "argmin_p": [
+    22,
+    23,
+    54
+   ],
+   "min_T": 0.0009916256731850668,
+   "argmin_T": [
+    22,
+    37,
+    32
+   ],
+   "min_e_int": 0.0008789944992564233,
+   "argmin_e_int": [
+    22,
+    23,
+    54
+   ],
+   "max_speed": 0.17846016915931084,
+   "n_cells_p_le_0": 0,
+   "n_cells_rho_le_0": 0,
+   "max_mach": 1.299042175367743,
+   "max_T": 1.9255794520989276
+  },
+  {
+   "part": "after RK3 stage 2",
+   "nonfinite_cells_per_field": {
+    "rho": 0,
+    "mom_x": 0,
+    "mom_y": 0,
+    "mom_z": 0,
+    "E": 0
+   },
+   "all_finite": true,
+   "min_rho": 0.05543369442266463,
+   "argmin_rho": [
+    63,
+    63,
+    64
+   ],
+   "min_p": 0.0005943109455165252,
+   "argmin_p": [
+    21,
+    26,
+    48
+   ],
+   "min_T": 0.0009945398148893528,
+   "argmin_T": [
+    27,
+    36,
+    27
+   ],
+   "min_e_int": 0.0008914664182747878,
+   "argmin_e_int": [
+    21,
+    26,
+    48
+   ],
+   "max_speed": 0.17593525636650462,
+   "n_cells_p_le_0": 0,
+   "n_cells_rho_le_0": 0,
+   "max_mach": 1.272925233384112,
+   "max_T": 1.2488748886477181
+  },
+  {
+   "part": "after RK3 stage 3",
+   "nonfinite_cells_per_field": {
+    "rho": 0,
+    "mom_x": 0,
+    "mom_y": 0,
+    "mom_z": 0,
+    "E": 0
+   },
+   "all_finite": true,
+   "min_rho": 0.054795271988102794,
+   "argmin_rho": [
+    63,
+    64,
+    63
+   ],
+   "min_p": 0.0005857899659248601,
+   "argmin_p": [
+    24,
+    33,
+    33
+   ],
+   "min_T": 0.0009881609926506692,
+   "argmin_T": [
+    24,
+    33,
+    33
+   ],
+   "min_e_int": 0.0008786849488872902,
+   "argmin_e_int": [
+    24,
+    33,
+    33
+   ],
+   "max_speed": 0.17608431907529226,
+   "n_cells_p_le_0": 0,
+   "n_cells_rho_le_0": 0,
+   "max_mach": 1.2835048425076168,
+   "max_T": 1.9210937854366705
+  },
+  {
+   "part": "after conduction half 2 (= step 1 result)",
+   "nonfinite_cells_per_field": {
+    "rho": 0,
+    "mom_x": 0,
+    "mom_y": 0,
+    "mom_z": 0,
+    "E": 0
+   },
+   "all_finite": true,
+   "min_rho": 0.054795271988102794,
+   "argmin_rho": [
+    63,
+    64,
+    63
+   ],
+   "min_p": -0.012285107620823398,
+   "argmin_p": [
+    64,
+    64,
+    64
+   ],
+   "min_T": -0.3736668990799886,
+   "argmin_T": [
+    64,
+    64,
+    64
+   ],
+   "min_e_int": -0.018427661431235094,
+   "argmin_e_int": [
+    64,
+    64,
+    64
+   ],
+   "max_speed": 0.17608431907529226,
+   "n_cells_p_le_0": 208,
+   "n_cells_rho_le_0": 0,
+   "max_mach": 1.2835091165275887,
+   "max_T": 0.6268001655339867,
+   "picard": [
+    {
+     "updates": 3,
+     "last_rel_change": 0.0004025714571624011
+    },
+    {
+     "updates": 3,
+     "last_rel_change": 0.009375933710053429
+    }
+   ]
+  }
+ ],
+ "arms": {
+  "A_rk3_alone": [
+   {
+    "part": "ARM A: RK3 alone at dt",
+    "nonfinite_cells_per_field": {
+     "rho": 0,
+     "mom_x": 0,
+     "mom_y": 0,
+     "mom_z": 0,
+     "E": 0
+    },
+    "all_finite": true,
+    "min_rho": 0.054718091663984385,
+    "argmin_rho": [
+     63,
+     63,
+     63
+    ],
+    "min_p": 0.0005857900180296987,
+    "argmin_p": [
+     24,
+     33,
+     33
+    ],
+    "min_T": 0.0009881606056821746,
+    "argmin_T": [
+     24,
+     33,
+     33
+    ],
+    "min_e_int": 0.000878685027044548,
+    "argmin_e_int": [
+     24,
+     33,
+     33
+    ],
+    "max_speed": 0.17536920760085956,
+    "n_cells_p_le_0": 0,
+    "n_cells_rho_le_0": 0,
+    "max_mach": 1.2835000878939764,
+    "max_T": 2.092225179680072
+   },
+   {
+    "part": "ARM A: RK3 alone at dt/2",
+    "nonfinite_cells_per_field": {
+     "rho": 0,
+     "mom_x": 0,
+     "mom_y": 0,
+     "mom_z": 0,
+     "E": 0
+    },
+    "all_finite": true,
+    "min_rho": 0.05532145331500272,
+    "argmin_rho": [
+     63,
+     63,
+     63
+    ],
+    "min_p": 0.0005939611675163975,
+    "argmin_p": [
+     22,
+     59,
+     22
+    ],
+    "min_T": 0.0009956601892153643,
+    "argmin_T": [
+     24,
+     33,
+     33
+    ],
+    "min_e_int": 0.0008909417512745962,
+    "argmin_e_int": [
+     22,
+     59,
+     22
+    ],
+    "max_speed": 0.17572491757202321,
+    "n_cells_p_le_0": 0,
+    "n_cells_rho_le_0": 0,
+    "max_mach": 1.2762357278986367,
+    "max_T": 1.4211846547163394
+   },
+   {
+    "part": "ARM A: RK3 alone at dt/4",
+    "nonfinite_cells_per_field": {
+     "rho": 0,
+     "mom_x": 0,
+     "mom_y": 0,
+     "mom_z": 0,
+     "E": 0
+    },
+    "all_finite": true,
+    "min_rho": 0.05543017354063034,
+    "argmin_rho": [
+     63,
+     63,
+     63
+    ],
+    "min_p": 0.0005975370391061268,
+    "argmin_p": [
+     22,
+     59,
+     22
+    ],
+    "min_T": 0.0009985322222270745,
+    "argmin_T": [
+     24,
+     33,
+     33
+    ],
+    "min_e_int": 0.0008963055586591901,
+    "argmin_e_int": [
+     22,
+     59,
+     22
+    ],
+    "max_speed": 0.17585905987475928,
+    "n_cells_p_le_0": 0,
+    "n_cells_rho_le_0": 0,
+    "max_mach": 1.2736746408903215,
+    "max_T": 1.0850636296747966
+   }
+  ],
+  "B_conduction_alone": [
+   {
+    "part": "ARM B: conduction half 1 alone",
+    "nonfinite_cells_per_field": {
+     "rho": 0,
+     "mom_x": 0,
+     "mom_y": 0,
+     "mom_z": 0,
+     "E": 0
+    },
+    "all_finite": true,
+    "min_rho": 0.055483742319325575,
+    "argmin_rho": [
+     63,
+     63,
+     63
+    ],
+    "min_p": 0.0006000000000000002,
+    "argmin_p": [
+     0,
+     0,
+     0
+    ],
+    "min_T": 0.0010000000000000002,
+    "argmin_T": [
+     0,
+     0,
+     0
+    ],
+    "min_e_int": 0.0009000000000000001,
+    "argmin_e_int": [
+     0,
+     0,
+     0
+    ],
+    "max_speed": 0.1759762259303605,
+    "n_cells_p_le_0": 0,
+    "n_cells_rho_le_0": 0,
+    "max_mach": 1.2740798844401935,
+    "max_T": 0.5752233789792339,
+    "picard": [
+     {
+      "updates": 3,
+      "last_rel_change": 4.235415685053855e-06
+     },
+     {
+      "updates": 3,
+      "last_rel_change": 1.1555130524404128e-06
+     }
+    ]
+   },
+   {
+    "part": "ARM B: conduction half 1 + half 2 (no flow)",
+    "nonfinite_cells_per_field": {
+     "rho": 0,
+     "mom_x": 0,
+     "mom_y": 0,
+     "mom_z": 0,
+     "E": 0
+    },
+    "all_finite": true,
+    "min_rho": 0.055483742319325575,
+    "argmin_rho": [
+     63,
+     63,
+     63
+    ],
+    "min_p": 0.0006000000000000001,
+    "argmin_p": [
+     0,
+     0,
+     0
+    ],
+    "min_T": 0.0010000000000000002,
+    "argmin_T": [
+     0,
+     0,
+     0
+    ],
+    "min_e_int": 0.0009,
+    "argmin_e_int": [
+     0,
+     0,
+     0
+    ],
+    "max_speed": 0.1759762259303605,
+    "n_cells_p_le_0": 0,
+    "n_cells_rho_le_0": 0,
+    "max_mach": 1.274079786636667,
+    "max_T": 0.5485990251712357,
+    "picard": [
+     {
+      "updates": 3,
+      "last_rel_change": 4.0506255300534626e-07
+     },
+     {
+      "updates": 3,
+      "last_rel_change": 4.48802499561621e-07
+     }
+    ]
+   }
+  ]
+ },
+ "rk3_manual_vs_production_max_abs": 4.440892098500626e-16,
+ "dt_ac_after_step1_over_h": NaN,
+ "wall_s": 16.376629531383514,
+ "platform": "gpu"
+}
