@@ -1,0 +1,221 @@
+{
+ "entry_id": "RK3H|SLABprm_64",
+ "row": {
+  "case": "SLABprm_64",
+  "name": "slab with pressure 64^3",
+  "h_rk3": 0.001229579318116269,
+  "t0": 0.7204285517947614,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.055237703025341,
+  "unit": {
+   "t_f_ms": 7.055237703025341,
+   "t_f_std_ms": 0.18532429107575057,
+   "t_L_exact_ms": 0.3283523954451084,
+   "t_L_frozen_ms": 0.09799860417842865,
+   "t_fG_ms": 0.20138919353485107,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.001229579318116269,
+   "t_state": 0.7204285517947614,
+   "scalar_kappa": "lambda T: 0.648 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25509943"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.1337166025566299,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.04654023142328831,
+   "frozen_L_over_f": 0.013890191699197616,
+   "f_heat_over_f": 0.02854463619964127
+  },
+  "status": "ok",
+  "rows": [
+   {
+    "c": 50,
+    "finite": true,
+    "wall_cum_s": 37.53412534762174,
+    "f_calls_cum": 300,
+    "err": 1.7320976212014044e-05
+   },
+   {
+    "c": 100,
+    "finite": true,
+    "wall_cum_s": 39.62499598041177,
+    "f_calls_cum": 600,
+    "err": 2.4531172508693236e-05
+   },
+   {
+    "c": 150,
+    "finite": true,
+    "wall_cum_s": 41.514801390469074,
+    "f_calls_cum": 900,
+    "err": 5.4417167742128236e-05
+   },
+   {
+    "c": 200,
+    "finite": true,
+    "wall_cum_s": 43.404292670078576,
+    "f_calls_cum": 1200,
+    "err": 2.492017809699972e-05
+   },
+   {
+    "c": 250,
+    "finite": true,
+    "wall_cum_s": 45.294847569428384,
+    "f_calls_cum": 1500,
+    "err": 2.3962160125145767e-05
+   },
+   {
+    "c": 300,
+    "finite": true,
+    "wall_cum_s": 47.18460532836616,
+    "f_calls_cum": 1800,
+    "err": 1.1085837590515737e-05
+   },
+   {
+    "c": 350,
+    "finite": true,
+    "wall_cum_s": 49.07485714554787,
+    "f_calls_cum": 2100,
+    "err": 9.417412293283171e-06
+   },
+   {
+    "c": 400,
+    "finite": true,
+    "wall_cum_s": 50.96645222045481,
+    "f_calls_cum": 2400,
+    "err": 7.853107615297388e-06
+   }
+  ],
+  "errs": {
+   "50": 1.7320976212014044e-05,
+   "100": 2.4531172508693236e-05,
+   "150": 5.4417167742128236e-05,
+   "200": 2.492017809699972e-05,
+   "250": 2.3962160125145767e-05,
+   "300": 1.1085837590515737e-05,
+   "350": 9.417412293283171e-06,
+   "400": 7.853107615297388e-06
+  },
+  "method": "SSP-RK3 at h_RK3/2, counted linear-weight f (positivity limiters on)",
+  "entry_wall_s": 51.0888430159539,
+  "guard": {
+   "c": 0.001,
+   "family": "taylor_green",
+   "on": true,
+   "theta_clause": false
+  },
+  "heat_form": "T",
+  "band": {
+   "on": true,
+   "lo": 0.001,
+   "hi": 0.002,
+   "tau_factor": 0.1,
+   "tau_scale": 1.0,
+   "gcro_patched": true,
+   "require_patch": true,
+   "rescue_solves": 0,
+   "last_rescue_tol": null
+  },
+  "case_def": {
+   "state": "SLABprm",
+   "grid": 64,
+   "kind": "flow",
+   "arm": "gt",
+   "fam": "SLABprm",
+   "family": "taylor_green",
+   "name": "slab with pressure 64^3",
+   "t0": 0.7204285517947614,
+   "h": 0.001229579318116269,
+   "K": 400,
+   "ladder": [
+    1,
+    2,
+    5,
+    10,
+    20,
+    50,
+    100
+   ],
+   "lock": [],
+   "cbase": [
+    10
+   ],
+   "ref": "own",
+   "group": "R"
+  }
+ },
+ "job_id": "25509943",
+ "partition": "mit_preemptable",
+ "node": "node4505",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-10T20:05:29+00:00",
+ "config": {
+  "set": "pe_pfloor",
+  "heat_form": "T",
+  "what": "E30 provisional base (WEEKEND_ORDERS PHASE 2): pe_pfloor + 6c in temperature form; E1 + guard + floor band (stall2 not adopted at 2026-10-10 13:45)"
+ },
+ "code_sha256": {
+  "e30_gpu.py": "b35921a513f34a3f59ae567ff9abb67be82a1da68b8dac3aa5af541dcfff01a7",
+  "o1_gate.py": "7b46832b7b432973c813d23d1bb676331e270f0b2a031003ef2fc0d11c20e330",
+  "o1_gpu.py": "dcff9716c96f83001c77e7a20b0192f22821b0b8a20b3827aa30548ca16bf6e7",
+  "e27_gpu.py": "9f73e6f01a702f430adad806b39782654fee35c5dfcaaebb2e02f5492d400c69",
+  "e25_guard_band_copy.py": "d64b2aeaa749a1a33742a8f122fe813cd2c9b1ecc128e52844fc8bf62b3f02ff",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72",
+  "config.json": "b152f8e018bb5da2c9defe6f79680c9ac8eed028ea5fc317d2e112746fd75ae8",
+  "set:pe_pfloor": "79139cbf3d17aca4ea921e8a357cde9a0d40eeadff5529dcf01e35d900f75d44"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

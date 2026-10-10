@@ -117,12 +117,31 @@ Split at its own largest step: ok, error at K 0.000135, 33 f, 0.6 s, mean step 3
 ## slab with pressure 64³ (h_RK3 = 1.2296e-03, window 400 h_RK3)
 
 Reference (RK3 at h/4): ok, wall 30 s.
+RK3 at h_RK3: ok; error at K 1.47e-05; 1200 f, 7.6 s.
+RK3 at h_RK3/2: error at K 7.85e-06; ratio e(h)/e(h/2) = 1.87, corrected RK3 order log2(R − 1) = -0.20; reference error estimate e(h/2)/(2^p − 1) = — — **REFERENCE NOT CONVERGED: no error-based numbers for this case**.
 
+
+**Reference not converged (corrected RK3 order < 0.5): the error column is NOT meaningful for this case; the rows are kept for robustness (pass/fail, clauses, cost).**
 | M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | 1.230e-03 | ok | 399/399 | 4.35e-05 | — | 6 / 5604 / 5610 | 0.1 / 99.7 / 99.7 | {'E1': 348, 'S0_rel1e-6': 51} | 0 / 0 | 801 / 1602 (0) | 1.43e-05 |
-| 2 | 2.459e-03 | ok | 199/199 | 0.00012 | 1→2: 1.47 | 9 / 3038 / 3047 | 0.1 / 54.4 / 54.5 | {'E1': 199} | 0 / 0 | 437 / 883 (0) | 0.000132 |
-| 5 | 6.148e-03 | failed_step (step 2: floor over passes > 1e-3 |G0|) | 1/79 | 3.95e-05 at 10 h | — | 18 / 10 / 28 | 0.1 / 0.2 / 0.3 | {'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 1 / 3 (0) | — |
+| 1 | 1.230e-03 | ok | 399/399 | — | — | 6 / 5604 / 5610 | 0.1 / 99.7 / 99.7 | {'E1': 348, 'S0_rel1e-6': 51} | 0 / 0 | 801 / 1602 (0) | 1.43e-05 |
+| 2 | 2.459e-03 | ok | 199/199 | — | — | 9 / 3038 / 3047 | 0.1 / 54.4 / 54.5 | {'E1': 199} | 0 / 0 | 437 / 883 (0) | 0.000132 |
+| 5 | 6.148e-03 | failed_step (step 2: floor over passes > 1e-3 |G0|) | 1/79 | — | — | 18 / 10 / 28 | 0.1 / 0.2 / 0.3 | {'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 1 / 3 (0) | — |
+| 10 | 1.230e-02 | ok | 39/39 | — | — | 33 / 912 / 945 | 0.2 / 17.6 / 17.8 | {'E1': 39} | 3 / 0 | 111 / 306 (0) | 0.000457 |
+| 20 | 2.459e-02 | ok | 19/19 | — | — | 63 / 686 / 749 | 0.4 / 13.9 / 14.3 | {'E1': 19} | 2 / 0 | 78 / 246 (0) | 0.000938 |
+| 50 | 6.148e-02 | failed_step (step 2: nonfinite_before_solve) | 1/7 | — | — | 153 / 1 / 154 | 1.0 / 0.0 / 1.0 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
+| 100 | 1.230e-01 | failed_step (step 2: nonfinite_before_solve) | 1/3 | — | — | 303 / 1 / 304 | 1.9 / 0.0 / 2.0 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
+
+Corrected split: | M | status | error at K | f | wall s | substeps | its max step at t0 / h |
+|---|---|---|---|---|---|---|
+| 1 | ok | 1.47e-05 | 1200 | 16.9 | 400 | 21.32 |
+| 2 | ok | 5.06e-05 | 600 | 8.5 | 200 | 21.32 |
+| 5 | ok | 9.91e-05 | 240 | 3.7 | 80 | 21.32 |
+| 10 | ok | 0.000564 | 120 | 2.0 | 40 | 21.32 |
+| 20 | ok | 0.00453 | 60 | 1.1 | 20 | 21.32 |
+| 50 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 21.32 |
+| 100 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 21.32 |
+Split at its own largest step: ok, error at K 0.00612, 54 f, 0.9 s, mean step 22.22 h.
 
 ## Kelvin–Helmholtz 64³ (largest-Mach state) (h_RK3 = 1.1267e-04, window 400 h_RK3)
 

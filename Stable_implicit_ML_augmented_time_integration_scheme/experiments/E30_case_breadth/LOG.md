@@ -81,3 +81,13 @@
 - The tables now use the corrected-reference check for every case: cloud p = 3.00, reference error 2.9e-10; KH 2.90, 3.9e-11; Taylor–Green P3 3.00, 4.4e-12.
 - Preemptable: the pending nice-0 links were cancelled and replaced by one chain e30_P at nice 1000, at most 1 GPU there.
 - Both are in INCIDENT_LOG.
+
+## 2026-10-10 16:18 EDT — verdict: slab with pressure
+- Reference NOT converged (corrected RK3 order −0.2): robustness only, no errors.
+- Passes at 1×, 2×, 10× and 20× (10× and 20× with 2–3 guard refusals). Fails at 5× (step 2, pass 1 raises ‖G‖ to 2.28‖G0‖) and at 50× / 100× (non-finite at the predictor). Ceiling [2×, 5×) by the spec's rule; the failure is non-monotone in Δt, as on the weak heater.
+- 5× diagnosis, one change per arm:
+  - limiter counts jump 8192 ↔ 24 576 (whole planes) between f calls, already in the warm-up step;
+  - the heater-family config, the union freeze and the u_n start (0.0027 then 0.052) do not rescue.
+  - Same limiter-switching class as the blast and the weak heater. Handed to O2 (R1_findings).
+- Queued: the u_n start at 50× and 100×.
+- Throughput: the preemptable chain B ended; the remaining work goes to e30_P (nice 1000) and the normal-GPU one-entry chains (nice 800). Both are queued behind the higher lanes.
