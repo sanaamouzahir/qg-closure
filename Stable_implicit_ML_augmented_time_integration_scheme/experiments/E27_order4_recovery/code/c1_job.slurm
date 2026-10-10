@@ -4,9 +4,9 @@
 #SBATCH -c 8
 #SBATCH --mem=96G
 #SBATCH -t 06:00:00
-#SBATCH --nice=1000
+#SBATCH --nice=100
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E27_order4_recovery/logs/%x.%j.log
-# E27 lane C1 cheap-starter chain (submit FROM code/: sbatch -J e27_C1 c1_job.slurm).  ONE GPU, nice 1000 (behind
+# E27 lane C1 cheap-starter chain (submit FROM code/: sbatch -J e27_C1 c1_job.slurm).  ONE GPU, nice 100 (modest vs A1; was 1000 behind
 # lane O1's gate jobs).  Runs results/C1_pf_ts1, C1_pf_ts2 (pe_pfloor = phase-2 base), C1_ts1, C1_ts2 (pe_run) (c1_gate.py; entry dispatch = o1_gate.py's), one fresh
 # python process per entry; one successor (afterany) while work is left, generation cap 6.  No scancel / scontrol.
 set -u
@@ -38,7 +38,7 @@ for S in ${C1_DIRS:-C1_pf_ts1 C1_pf_ts2 C1_ts1 C1_ts2}; do
 done
 for S in ${C1_DIRS:-C1_pf_ts1 C1_pf_ts2 C1_ts1 C1_ts2}; do n=$(GATE_RES=$E27/results/$S $PY c1_gate.py --remaining); left=$((left + n)); echo "== $S remaining $n"; done
 if [ "$left" -gt 0 ] && [ "$GEN" -lt 6 ] && [ -z "$(squeue -u $USER -h -n ${SLURM_JOB_NAME} -t PD)" ]; then
-  j=$(sbatch --parsable --nice=1000 -J ${SLURM_JOB_NAME} --export=ALL,C1_GEN=$((GEN+1)) c1_job.slurm) && echo "== successor $j" \
+  j=$(sbatch --parsable --nice=100 -J ${SLURM_JOB_NAME} --export=ALL,C1_GEN=$((GEN+1)) c1_job.slurm) && echo "== successor $j" \
     && echo "$j C1 gen $((GEN+1)) $(date)" >> $E27/results/C1_ts1/JOBS
 fi
 exit 0

@@ -248,13 +248,33 @@ def c1_run_new_gate(cx, case, M, arm):
         row = march_hot(cx, M, eid)
         row["arm_desc"] = "hot bump: u0 = u_n (E16 arm ii), items 1+3+5, E1 + guard 1e-3; C1 starter " + starter()
     else:
-        row = march_heater(cx, case, M, eid, Z.nint_of(case, M), set(Z.err_js(case, M)), arm)
+        nint = Z.nint_of(case, M)
+        prof = int(G1.config().get("profile") or 0)
+        if prof:                                   # wall-overhead diagnostic: first `prof` steps under cProfile
+            import cProfile
+            import io
+            import pstats
+            pr = cProfile.Profile()
+            pr.enable()
+            row = march_heater(cx, case, M, eid, min(nint, prof), set(Z.err_js(case, M)), arm)
+            pr.disable()
+            out = {}
+            for key in ("tottime", "cumulative"):
+                b = io.StringIO()
+                pstats.Stats(pr, stream=b).sort_stats(key).print_stats(45)
+                out[key] = b.getvalue()[-12000:]
+            row["profile"] = out
+            row["profile_note"] = ("cProfile over the warm-up step + %d scheme steps (starter %s); host-side times: "
+                                   "device waits appear in block_until_ready / __float__ / _value / device_get"
+                                   % (min(nint, prof), starter()))
+        else:
+            row = march_heater(cx, case, M, eid, nint, set(Z.err_js(case, M)), arm)
         row["arm_desc"] = Z.ARM_DESC.get(arm, arm) + "; C1 starter " + starter()
     row["arm"] = arm
     row.update({k: v for k, v in Z.common(cx, case).items() if k not in row})
     row["recon"] = cx.recon_info["flag"]
     nint = row["n_intervals"]
-    if row.get("steps"):
+    if row.get("steps") and not G1.config().get("profile"):
         row = Z.summarize_steps(row, case, M)
     t = row.setdefault("totals", {})
     t["steps_planned"] = nint
