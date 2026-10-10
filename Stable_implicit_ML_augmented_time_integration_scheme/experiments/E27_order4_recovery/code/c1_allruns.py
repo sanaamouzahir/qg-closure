@@ -9,11 +9,12 @@ E27 = os.path.dirname(HERE)
 TABLE = os.path.join(os.path.dirname(E27), "E11_overnight_autonomy", "report", "ALL_RUNS_TABLE.md")
 NAME = {"H1_128": ("strong heater 128^3 (1/128)", "h_RK3", 9000), "Q1a_128": ("weak heater 128^3 (1/128)", "h_RK3", 2700),
         "HOT_64": ("hot conduction bump 64^3 (1/64)", "dt_cond", None),
-        "TGVL_128": ("Taylor-Green 128^3, linear weights (1/128)", "h_RK3", 400)}
+        "TGVL_128": ("Taylor-Green 128^3, linear weights (1/128)", "h_RK3", 400),
+        "TGVm_64": ("Taylor-Green P3 64^3 (1/64)", "h_RK3", 400)}
 STARTER = {"ts1": "first-order Taylor history (u_{-1} = u0 - dt f0, f_{-1} = f0 - dt Jf0; 2 f)",
            "ts2": "ts1 + one redo of the first step with Nddot0 from the discarded step",
            "ts0": "zeroth-order history (N_{-1} = N0)", "tsl": "ts1 with the slope term limited (th = min(1, 0.5|f0|/|dt Jf0|))",
-           "tsr": "geometric ramp with the scheme's own step over the first interval (first step <= 8 units)"}
+           "rk3": "RK3 start (gate default)", "tsr": "geometric ramp with the scheme's own step over the first interval (first step <= 8 units)"}
 BASE = {"pe_pfloor": "results/GATE_TP", "pe_run": "results/GATE_T"}
 
 
@@ -39,10 +40,13 @@ def main():
         end = K if K else 31 * M
         e = errs.get(end)
         one = ("starter: " + STARTER[cfg["starter"]]) + ("; tau_cg %g" % cfg["cfg"]["tau_cg"] if cfg.get("cfg") else "")
+        for k in ("stall2g", "heat_pc", "s0_rel", "e1_fac", "heat_rich", "onepass_c"):
+            if cfg.get(k) is not None:
+                one += "; %s = %s" % (k, cfg[k])
         if cfg.get("profile"):
             one += "; cProfile of the first %d steps (diagnostic)" % cfg["profile"]
         scheme = "our scheme (%s weights, 6c heat block in temperature form, guard + band, deterministic); ONE change vs %s: %s" % (
-            cfg["set"], BASE[cfg["set"]], one)
+            cfg["set"], cfg.get("baseline") or BASE[cfg["set"]], one)
         rows.append("| %s | 10-10 | %s | %s | %s %s; %.4e | t0 -> %s %s; %d of %s scheme steps | E26 RK3 h/4 reference; split ladder (E26) | lane C1 cost: the RK3 start interval is 81-98 %% of our f on these cells | marches the gate window with the cheap start | completion, error at the window end vs the RK3-start cell, cost at equal error (o1_cost_equal) | %s; err %s; failed at %s | %s (start %s + steps %d) | %.1f s (steps %.1f) | see report/C1_starter_tables.md |" % (
             rid, nm, scheme, M, unit, r.get("dt") or 0.0, end, unit, len(ss), t.get("steps_planned", "?"),
             r.get("status"), "%.4g" % e if e else "-", r.get("failed_at_interval"), fa, fa - fs, fs, wa, ws))
