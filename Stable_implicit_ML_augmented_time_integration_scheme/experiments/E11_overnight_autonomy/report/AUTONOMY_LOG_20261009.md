@@ -108,3 +108,27 @@ ORCD CALL HUNG 10:04 EDT (rc=124, zero bytes over the refreshed socket while ano
   Last entries: E27 21:36 (O2 group SD drift/reset/recomp/tight submitted; S5 behind it), O1 tables 20:53, Part B'
   21:11, E29 21:46 (true-residual standing rule; CFL 4/8 re-check arms running), E28 21:48 (T1/T4/T8 false-convergence
   re-solves with true_check running). No lane silent > 3 h except E26 (finished, unlogged).
+- 00:50 HEARTBEAT (weekend checker, read-mostly; nothing submitted, nothing killed).
+  ORCD (orcdw up, 00:48): RUNNING gate chain A2 e27_GA2 25464139 (Taylor-Green 64^3 + weak heater; node3207, started
+  00:18) and chain C e27_GC 25464140 (hot bump; node4206, started 00:47). PENDING e27_GA2 25466774, e27_GC 25468512
+  (Dependency = successors), o2_S2 25462558, o2_SD 25462669 (QOSMaxGRESPerUser, priority 256.5k < e27 257.3k). GPU 2/2.
+  Queue order honoured: A2/C were submitted 23:39; at that time the 2 GPUs held o2_SD 25456782 (started 23:16, before
+  A2/C existed) and e27_GB 25456783; A2 took the GB slot at 00:18, C took the o2_SD slot at 00:47. No O2 job started
+  after 23:39. sacct 4 h: no FAILED/TIMEOUT/OOM/NODE_FAIL; cancellations 25457071 (e27_GB), 25460787 (o2_S5) = owners.
+  Split replay 25457845: done 22:43, synced and logged by the E26 agent at 22:44 (sha re-verified now). Verdict: the
+  conduction SDIRK2 solve, not RK3, makes the negative pressure: strong heater 2898 h_RK3 -> conduction HALF 2 (208
+  cells, min T -0.374 at the centre, Picard unconverged 9.4e-3 after 3 updates); hot bump one 3.00e-3 step ->
+  conduction HALF 1 (480 cells, min T -0.668 at the centre, Picard 2.9e-2). Density positive throughout.
+  Laptop: 17 python processes, 0.45 / 15.5 GB RAM free (tighter than at 21:50), CPU snapshot 1 %. t2_comp
+  wave_rest_h1000 PID 20136 alive since 15:32 (9 h 16 min).
+  Gate: GATE_STATUS.md exists (00:03), IN PROGRESS, candidate pe_run. Taylor-Green 128^3 10->20 3.64 (recomputed:
+  1.777e-9/1.422e-10 -> 3.64), floor-free 3.86 / 3.46; strong heater order ~1.0 for every set (case-limited;
+  recomputed 0.98), interpretation (a) = decision for Sanaa. Orders re-derived from error pairs: S5 2.21/2.77/3.74,
+  fit A M^2 + B M^4 consistent, 1D kappa T^3 3.73/3.68/2.54, kconst 3.74/3.87/3.92, linear 3.73/3.86/3.72 - all match.
+  Anomalies: (1) GATE_STATUS "2.16 (80->120)": the 80x cell ends at 400 h, the 120x cell at 360 h (different end
+  times); from the tabulated cells the ratio gives 2.45, not 2.16 - either a common checkpoint was used (not stated)
+  or it is wrong; label or drop it. (2) Lane timestamps still ahead of the wall clock: E27 LOG "~03:30/~04:00/~04:30",
+  Part B' item 6 "~05:30", all written before 00:48 EDT. (3) Earlier pfloor/pe_r2 identity flag resolved (LOG 21:59:
+  different poles and set shas verified).
+  Activity: E27 LOG 23:52, Part B' 00:24, E29 00:36 (single-Horner A_lin, fixed-window ladder after the
+  different-end-time incident), E28 00:15. No lane silent > 3 h with work pending.

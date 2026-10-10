@@ -106,3 +106,6 @@
     cells.
   Plainly: the split's conduction solve (SDIRK2, at most 3 fixed-point κ updates) under-shoots below zero temperature
   at large conduction steps when κ(T) ∝ T³ changes strongly inside the step; the explicit part is inside its limit.
+- 00:50 (date) heartbeat check: results/splf_diag/{H1_128,HOT_64}.json re-verified against ORCD (sha256 identical:
+  462d978c…, 4b422f36…); the 22:44 verdict stands (strong heater: conduction half 2 makes the 208 negative-T/p cells;
+  hot bump: conduction half 1 makes the 480; RK3 stages positive in both; density never negative). Nothing else to sync.
