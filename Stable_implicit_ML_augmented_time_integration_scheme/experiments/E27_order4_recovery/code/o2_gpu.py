@@ -94,8 +94,9 @@ GROUPS = {
     # trimmed 2026-10-10 ~01:45 EDT (verdict reached: Lmid = L(u_n) to 4 digits at 5/10/20x, Lpred at 10x; gate first)
     # quartic N data with Ndot_n (1D: 22-87x more accurate, ~5th order): 3D exact-weight check, developed start,
     # converged solve, Krylov tol 1e-12; matched comparator = exact cubic weights (kex) in the same setting
-    "S6": (["CELL|TGVL_128|c100|x%d|k5|dconv+kt12" % M for M in (10, 20, 5)]
-           + ["CELL|TGVL_128|c100|x%d|kex|dconv+kt12" % M for M in (10, 20)]),
+    # S6 EMPTIED 2026-10-10 04:25 EDT (coordinator): the full quartic (theta = 1) is unstable (rho 1.75 at |zN| = 1000 on
+    # the imaginary axis, 1.73 on the negative real axis, zL = 0); a 3D slot is spent only on a stable damped variant
+    "S6": [],
     # conditional reset (coordinator 2026-10-10 ~02:00 EDT): reset only after a no-progress pass; same cells as SD
     "SD2": (["CELL|H1_128|c0|x1000|rat|drift+creset", "CELL|Q1a_128|c0|x300|rat|drift+creset",
              "CELL|TGVL_128|c0|x20|pe|drift+creset", "CELL|TGVL_128|c0|x10|pe|drift+creset"]),

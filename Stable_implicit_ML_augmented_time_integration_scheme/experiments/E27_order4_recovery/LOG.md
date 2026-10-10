@@ -381,3 +381,16 @@ Append-only. Times EDT, laptop clock.
   production 6c: at rest e_T = c_v T drho only) -> pe_pfloor + T form reserve launched (results/GATE_TP, chain
   25478687). Laptop RAM request: no O1 python processes on the laptop; one stale O1 wait loop killed (bash 16580/28692);
   big users are E29's p5_inner_diag (419 MB) / p4_ladder (174 MB).
+- 2026-10-10 13:10 EDT ORCD socket DOWN (laptop slept ~04:00–13:05; coordinator): all O2 polling loops stopped; one
+  deploy attempt at ~13:06 EDT hit the dead socket (1 failed login) before the stop order arrived. NOT DEPLOYED yet (deploy
+  first when ORCD_DOWN is removed): o2_gpu.py with S6 EMPTIED (else the queued chain would run the θ = 1 quartic cells
+  after STALL — wasted GPU, nothing harmful), o2_cg.py with stall2g (divergence guard: FAIL at once if |G_k| > 10 |G0|
+  or non-finite; follow-up cells switched to stall2g), o2_stall.py with the stall2g arm and O1's step-19 pe_run case
+  (tag x20pe).
+- Ṅ_n stability map (scalar model u' = (λ_L + λ_N)u, converged step, exact weights; z_L ∈ {0} ∪ −[1e-3, 2000], z_N on
+  rays 90°…180° with |z_N| ∈ [0.01, 1000]): blend θ·quartic + (1 − θ)·cubic → max ρ = 1.000 for θ ≤ 0.7, 1.19 (θ 0.8),
+  1.45 (0.9), 1.59 (0.95), 1.75 (θ = 1, imaginary axis |z_N| = 1000, z_L = 0; negative real axis 1.73). The full quartic is
+  unstable where the unheated acoustic modes live (coordinator: blocker). The stable blend θ = 0.7 keeps the cubic
+  exactness (4th order) and shrinks the leading error by ≈ (1 − θ); 1D accuracy runs at θ = 0.7 started (laptop).
+- stall2 vs O1 floor2: not identical — floor2 hides only the FIRST stall of a step; stall2 defers every stall not
+  immediately preceded by another stall.

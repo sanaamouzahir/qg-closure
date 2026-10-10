@@ -38,15 +38,19 @@ import o1_gate as GT  # noqa: E402
 
 Z, F, O, GD, GB = GT.Z, GT.F, GT.O, GT.GD, GT.GB
 CASE = "Q1a_128"
-JT = {20: 122, 10: 198}
-ARMS = ("base", "nofloor", "eps10", "eps01", "reset", "tin")
+# tag -> (M, failing step j, pe_run weights?)   x20pe = O1's step-19 limiter-flip failure with pe_run (floor2 went
+# non-finite there); x20 / x10 = the running-weight floors at steps 122 / 198
+TAGS = {"x20": (20, 122, False), "x10": (10, 198, False), "x20pe": (20, 19, True)}
+ARMS = ("base", "nofloor", "eps10", "eps01", "reset", "tin", "stall2g")
 
 
 def entries():
-    E = ["SAVE|%s|x20|%d" % (CASE, JT[20])]
+    E = ["SAVE|%s|x20|%d" % (CASE, TAGS["x20"][1])]
     E += ["REP|%s|x20|%s" % (CASE, a) for a in ARMS]
-    E += ["SAVE|%s|x10|%d" % (CASE, JT[10])]
-    E += ["REP|%s|x10|%s" % (CASE, a) for a in ("base", "nofloor", "eps01", "reset")]
+    E += ["SAVE|%s|x10|%d" % (CASE, TAGS["x10"][1])]
+    E += ["REP|%s|x10|%s" % (CASE, a) for a in ("base", "nofloor", "stall2g", "eps01", "reset")]
+    E += ["SAVE|%s|x20pe|%d" % (CASE, TAGS["x20pe"][1])]
+    E += ["REP|%s|x20pe|%s" % (CASE, a) for a in ("base", "stall2g", "nofloor")]
     return E
 
 
@@ -66,7 +70,7 @@ def next_entry():
         if done(e):
             continue
         p = e.split("|")
-        if p[0] == "REP" and not done("SAVE|%s|%s|%d" % (CASE, p[2], JT[int(p[2][1:])])):
+        if p[0] == "REP" and not done("SAVE|%s|%s|%d" % (CASE, p[2], TAGS[p[2]][1])):
             continue                                      # replay needs its saved state
         return e
     return ""
@@ -206,6 +210,9 @@ def install_arm(arm):
                     getattr(kept, fn).clear()
                 return G0cls.solve(self, b, kept)
         R.GCRO = GCROr
+    elif arm == "stall2g":
+        import o2_cg
+        F.E1Rule = o2_cg.make_stall2(F.E1Rule, guard=True)
     elif arm == "tin":
         oc = F.arm_conf
         F.arm_conf = lambda c_, a_: dict(oc(c_, a_), tau_in=3e-4)
@@ -213,8 +220,8 @@ def install_arm(arm):
         assert arm == "base", arm
 
 
-def save_path(M):
-    return os.path.join(POOL, "hist_%s_x%d_j%d.npz" % (CASE, M, JT[M]))
+def save_path(tag):
+    return os.path.join(POOL, "hist_%s_%s_j%d.npz" % (CASE, tag, TAGS[tag][1]))
 
 
 def step_summary(rec):
@@ -227,9 +234,9 @@ def step_summary(rec):
     return s
 
 
-def run_save(cx, M):
+def run_save(cx, tag):
     import numpy as np
-    jt = JT[M]
+    M, jt, _pe = TAGS[tag]
     saved = {}
     base_run_step = F.run_step
 
@@ -240,10 +247,10 @@ def run_save(cx, M):
             q = mem.get("q") or []
             for i, x in enumerate(q):
                 arr["q%d" % i] = np.asarray(x)
-            tmp = save_path(M) + ".tmp.npz"
+            tmp = save_path(tag) + ".tmp.npz"
             np.savez(tmp, **arr)
-            os.replace(tmp, save_path(M))
-            json.dump({"j": j, "e_hist": list(e_hist), "nq": len(q), "dt": dt, "M": M_}, open(save_path(M) + ".json", "w"))
+            os.replace(tmp, save_path(tag))
+            json.dump({"j": j, "e_hist": list(e_hist), "nq": len(q), "dt": dt, "M": M_}, open(save_path(tag) + ".json", "w"))
             saved["ok"] = True
             INS["iter"].clear()
             INS["pass"].clear()
@@ -255,23 +262,23 @@ def run_save(cx, M):
             saved["passes"] = list(INS["pass"])
         return out
     F.run_step = run_step
-    row = Z.run_new(cx, CASE, M, "g", "SAVE|%s|x%d" % (CASE, M))
+    row = Z.run_new(cx, CASE, M, "g", "SAVE|%s|%s" % (CASE, tag))
     F.run_step = base_run_step
     if row is None:
         return None
     ss = row.get("steps") or []
-    return {"status": row.get("status"), "saved": bool(saved.get("ok")), "save_path": save_path(M), "j_target": jt,
+    return {"status": row.get("status"), "saved": bool(saved.get("ok")), "save_path": save_path(tag), "j_target": jt,
             "failed_at": next((s.get("j") for s in ss if s.get("failed")), None), "n_steps": len(ss),
             "step_target": saved.get("rec"), "iters_target": saved.get("iters"), "gcro_target": saved.get("passes"),
             "clauses": {k: sum(1 for s in ss if s.get("stop_fired") == k) for k in set(s.get("stop_fired") for s in ss)}}
 
 
-def run_rep(cx, M, arm):
+def run_rep(cx, tag, arm):
     import numpy as np
     import jax.numpy as jnp
-    jt = JT[M]
-    z = np.load(save_path(M))
-    meta = json.load(open(save_path(M) + ".json"))
+    M, jt, _pe = TAGS[tag]
+    z = np.load(save_path(tag))
+    meta = json.load(open(save_path(tag) + ".json"))
     hist = {k: jnp.asarray(z[k]) for k in ("un2", "fn2", "un1", "fn1", "un", "fn") if k in z.files}
     mem = {"q": [jnp.asarray(z["q%d" % i]) for i in range(meta["nq"])]} if meta["nq"] else {}
     install_arm(arm)
@@ -294,12 +301,12 @@ def run_rep(cx, M, arm):
 def run_entry(eid):
     if done(eid):
         return
-    kind, case, Mx, arg = eid.split("|")
-    M = int(Mx[1:])
+    kind, case, tag, arg = eid.split("|")
+    M = TAGS[tag][0]
     os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + GT.DETFLAG).strip()
-    redirect("%s_%s_x%d" % (kind, arg, M))
+    redirect("%s_%s_%s" % (kind, arg, tag))
     Z._imports(False)
-    redirect("%s_%s_x%d" % (kind, arg, M))
+    redirect("%s_%s_%s" % (kind, arg, tag))
     Z.ORIG.setdefault("E1Rule", F.E1Rule)
     GB.install(F, Z.CASES[case]["fam"], band=True)
     assert GB.GUARD["c"] == 1e-3 and GB.BAND["on"] and GB.BAND["gcro_patched"], (GB.GUARD, GB.BAND)
@@ -314,14 +321,16 @@ def run_entry(eid):
     st = FR.selftest(fr_fns, cx.ops._f, cx.S.u)
     install_instruments(cx, fr_fns)
     O._capture()
+    set_info = O.install_set("pe_run") if TAGS[tag][2] else None   # x20pe: the gate weights (pe_run)
     if kind == "SAVE":
-        row = Z.guarded(run_save, cx, M)
+        row = Z.guarded(run_save, cx, tag)
     else:
-        row = Z.guarded(run_rep, cx, M, arg)
+        row = Z.guarded(run_rep, cx, tag, arg)
     if row is None:
         return
     row["frozen_selftest"] = st
-    row["weights"] = "running (no swap)"
+    row["weights"] = "pe_run" if TAGS[tag][2] else "running (no swap)"
+    row["set_info"] = set_info
     prov = {p: O.sha_file(os.path.join(HERE, p)) for p in ("o2_stall.py", "o1_gate.py", "o1_frozen.py")}
     Z.atomic_json(epath(eid), {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
                                "finished_utc": GT.A4._now(), "code_sha256": prov})

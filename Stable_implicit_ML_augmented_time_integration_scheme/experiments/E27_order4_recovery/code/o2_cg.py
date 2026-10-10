@@ -52,13 +52,21 @@ ST2_CELLS = [("H1_128", "g", 1500), ("H1_128", "g", 2250), ("H1_128", "g", 3000)
 def entries():
     return (["TI|%s|x%d|%s" % (c, M, t) for t in TI_TOLS for c, _, M in TI_CELLS]
             + ["ST|%s|x%d|stall2" % (c, M) for c, _, M in ST_CELLS]
-            + ["ST|%s|x%d|stall2" % (c, M) for c, _, M in ST2_CELLS]
-            + ["ST|H1_128|x1000|stall2r2", "ST|Q1a_128|x400|stall2r2"]
+            + ["ST|%s|x%d|stall2g" % (c, M) for c, _, M in ST_CELLS[:2] + [ST_CELLS[5]]]
+            + ["ST|%s|x%d|stall2g" % (c, M) for c, _, M in ST2_CELLS]
+            + ["ST|H1_128|x1000|stall2gr2", "ST|Q1a_128|x400|stall2gr2"]
             + ["CG|%s|x%d|%s" % (c, M, t) for t in TOLS for c, _, M in CELLS])
 
 
-def make_stall2(base):
+def make_stall2(base, guard=False):
+    """stall2: the floor is registered only after TWO consecutive passes without a 10 % decrease of the true |G|
+    (O1's 'floor2' hides only the FIRST stall of a step; stall2 can defer several non-consecutive stalls).
+    guard=True ('stall2g', coordinator 2026-10-10): fail at once ('FAIL_divergence_guard') if |G_k| > 10 |G0| or the
+    residual is non-finite -- part of the stall2g definition."""
     import math as _m
+    if guard and "FAIL_divergence_guard" not in Z.X.FAIL_KINDS:
+        Z.X.FAIL_KINDS = tuple(Z.X.FAIL_KINDS) + ("FAIL_divergence_guard",)
+        F.FAIL_KINDS = tuple(F.FAIL_KINDS) + ("FAIL_divergence_guard",)
 
     class Stall2Rule(base):
         def __init__(self, g0, st):
@@ -67,6 +75,13 @@ def make_stall2(base):
             self._o2_deferred = 0
 
         def update(self, g):
+            if guard and (not _m.isfinite(g) or g > 10.0 * self.g0):
+                acc, kind, thr = super().update(g)               # logged by the base rule, then overridden
+                if self.log:
+                    self.log[-1]["clause_base"] = kind
+                    self.log[-1]["clause"] = "FAIL_divergence_guard"
+                STALL["guard_fired"] = STALL.get("guard_fired", 0) + 1
+                return True, "FAIL_divergence_guard", thr
             prev = self.hist[-1]
             defer = False
             if (self.floor is None and _m.isfinite(g) and _m.isfinite(prev) and g >= 0.9 * prev):
@@ -163,7 +178,7 @@ def run_entry(eid):
     if kind == "CG":
         F.P.NEW = dict(F.P.NEW, tau_cg=float(tol))       # THE one change (heat-CG tolerance)
     elif kind == "ST":
-        F.E1Rule = make_stall2(F.E1Rule)                 # THE one change (floor registration after 2 stalls)
+        F.E1Rule = make_stall2(F.E1Rule, guard=tol.startswith("stall2g"))   # THE one change (+ divergence guard)
     else:
         oc = F.arm_conf                                  # THE one change (GCRO inner tolerance tau_in)
         F.arm_conf = lambda c_, a_: dict(oc(c_, a_), tau_in=float(tol))
@@ -179,6 +194,7 @@ def run_entry(eid):
     row["tau_in"] = float(tol) if kind == "TI" else None
     row["one_change"] = {"CG": "tau_cg", "TI": "tau_in", "ST": "stall2 (floor after two consecutive no-progress passes)"}[kind]
     row["stall2_deferred"] = STALL.get("deferred", 0)
+    row["stall2_guard_fired"] = STALL.get("guard_fired", 0)
     row["tau_cg_pred"] = F.P.NEW.get("tau_cg_pred")
     row["o2_sums"] = sums(row)
     row["entry_wall_s"] = time.perf_counter() - t0

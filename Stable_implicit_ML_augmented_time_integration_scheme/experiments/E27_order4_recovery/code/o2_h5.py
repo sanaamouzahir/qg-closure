@@ -9,6 +9,7 @@ product q_n = J f(u_{n+1}) already stored by reuse item 5, so it would cost one 
 the stability and the rational form of such weights are lane O1's question.
 """
 import math
+import os
 
 import numpy as np
 
@@ -29,13 +30,21 @@ def quartic_basis():
 QB = quartic_basis()
 
 
+THETA = float(os.environ.get("O2_H5_THETA", "1.0"))     # blend: THETA * quartic + (1 - THETA) * production cubic
+
+
 def exact_weight_mats_h5(X, ntop):
+    """Exact phi-weights of THETA * (quartic basis) + (1 - THETA) * (cubic Hermite basis, no Ndot_n term).  The blend
+    is exact on cubic N for every THETA (4th order); THETA = 1 is the quartic; THETA <= 0.7 keeps rho <= 1 in the
+    scalar model over the left half-plane to |zN| = 1000 (o2 stability map 2026-10-10)."""
     ph = S27.phi_mats_block(X, 5, ntop)
     W = {}
     for name, c in QB.items():
+        cc = np.append(S27.HB[name], 0.0) if name in S27.HB else np.zeros(5)
+        cb = THETA * np.asarray(c) + (1.0 - THETA) * cc
         acc = np.zeros_like(X)
         for k in range(5):
-            acc = acc + c[k] * math.factorial(k) * ph[k + 1]
+            acc = acc + cb[k] * math.factorial(k) * ph[k + 1]
         W[name] = acc
     return ph[0], W
 
