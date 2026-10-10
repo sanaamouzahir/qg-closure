@@ -127,7 +127,7 @@ def main():
         L += ["## %s (h_RK3 = %s, window %d h_RK3)" % (name, g(h, "%.4e"), K), ""]
         if ref:
             L.append("Reference (RK3 at h/4): %s, wall %s s." % (ref.get("status"), g(ref.get("wall_total_s"), "%.0f")))
-        rkK = rhK = None
+        rkK = rhK = refest = None
         if rk:
             x = [r for r in rk.get("rows", []) if r.get("c") == K]
             rkK = x[0] if x else None
@@ -136,20 +136,23 @@ def main():
         if rh:
             rhK = (rh.get("errs") or {}).get(str(K), (rh.get("errs") or {}).get(K))
             p = math.log2(rkK["err"] / rhK) if (rkK and rhK and rkK.get("err")) else None
+            refest = rhK / (2 ** p - 1) if (p and p > 0.05) else None
             L.append("RK3 at h_RK3/2: error at K %s; RK3 observed order %s; reference error estimate e(h/2)/(2^p − 1) = %s." % (
-                g(rhK), g(p, "%.2f"), g(rhK / (2 ** p - 1) if (p and p > 0.05) else None)))
-        L += ["", "| M | Δt | status | steps | error at K (or last) | pair order | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |",
+                g(rhK), g(p, "%.2f"), g(refest)))
+        L += ["", "| M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|"]
         prev = None
         for r in rows:
             e = r["errK"]
             po = (math.log(e / prev[1]) / math.log(r["M"] / prev[0])) if (e and prev) else None
+            pos = ("%d→%d: %.2f%s" % (prev[0], r["M"], po, " (reference-limited)" if (refest and prev[1] < 10 * refest)
+                                      else "") if po is not None else "—")
             st = r["status"] if r["status"] == "ok" else "%s (step %s: %s)" % (r["status"], r["fail_at"], r["fail_reason"])
             if str(r["status"]).startswith("error"):
                 st += " " + str(r.get("error"))[:120]
             L.append("| %d | %s | %s | %s/%s | %s | %s | %s / %s / %s | %s / %s / %s | %s | %s / %s | %s / %s (%s) | %s |" % (
                 r["M"], g(h * r["M"] if h else None, "%.3e"), st, r["steps_done"], r["steps_planned"],
-                g(e) if e else ("%s at %s h" % (g(r["elast"][1]), r["elast"][0]) if r["elast"] else "—"), g(po, "%.2f"),
+                g(e) if e else ("%s at %s h" % (g(r["elast"][1]), r["elast"][0]) if r["elast"] else "—"), pos,
                 r["f_start"], r["f_steps"], r["f_total"], g(r["w_start"], "%.1f"), g(r["w_steps"], "%.1f"),
                 g(r["w_total"], "%.1f"), r["clauses"], r["refusals"], r["bands"], r["passes"], r["inner"], r["cap_hits"],
                 g(r["maxG"])))

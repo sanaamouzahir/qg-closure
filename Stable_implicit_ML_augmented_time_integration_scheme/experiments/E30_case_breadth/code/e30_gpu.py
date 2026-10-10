@@ -15,7 +15,8 @@ Entries (one fresh python process per entry):
                       chain with E30_MODE=var): base (reproducibility), limlog (positivity-limiter counts of every f
                       call), frozenlim (limiter decisions frozen within a step, E27 o1_frozen), floor2 (stop-rule
                       candidate: floor registered at the second stall), armgt (chord frozen at u_n instead of rebuilt
-                      every pass); E27 o1_gate.run_var's patches, with the case's own arm and the T-form heat wrapper
+                      every pass), eps10 / eps01 (every FD epsilon x10 / x0.1), tight (o1_gate.run_tightmarch: the answer check's tight solve
+                      at every step = floor-free scheme error); E27 o1_gate.run_var's patches, with the case's own arm and the T-form heat wrapper
 Layout read by E27 code/o1_cost_equal.py: ours in results/OURS/entries, comparators in results/GATE/e26_comparators/entries.
 Imports jax only inside --entry -> Slurm GPU jobs only, NEVER the ORCD login node.
     python e30_gpu.py --entries | --next | --remaining      (E30_CASES = ':'-separated subset, default all)
@@ -113,7 +114,13 @@ def var_entries():
 def entries():
     if os.environ.get("E30_MODE") == "var":
         return var_entries()
-    return [e for c in cases() for e in case_entries(c)]
+    return [e for c in cases() for e in case_entries(c) + case_vars(c)]
+
+
+def case_vars(c):
+    """Diagnostic arms queued for case c (code/var_queue.txt); the normal chain runs them right after c's own entries
+    (R1 holds at most 2 GPUs, so diagnostics ride in the case's chain instead of a third job)."""
+    return [v for v in var_entries() if v.split("|")[1] == c]
 
 
 def epath(eid):
@@ -142,7 +149,7 @@ def next_entry():
         E = case_entries(c)
         if any(done(e) and (status(e).startswith("error") or status(e) == "OOM") for e in E):
             continue
-        for e in E:
+        for e in E + [v for v in case_vars(c) if not (done(v) and status(v).startswith("error"))]:
             if not done(e):
                 return e
     return ""
@@ -224,6 +231,30 @@ def run_var30(cx, case, M, v):
         out = oi(s)
         OG.heat_form_install()
         return out
+    if v in ("eps10", "eps01"):                      # every FD epsilon (slope + Krylov products) x10 / x0.1 (E26 run_diag)
+        import e8_step
+        e = {"eps10": 1e-6, "eps01": 1e-8}[v]
+        e0 = e8_step.EPS_C
+        e8_step.EPS_C = e
+        F.R.S8.EPS_C = e
+        assert F.S8.EPS_C == e and F.R.S8.EPS_C == e, (F.S8.EPS_C, F.R.S8.EPS_C)
+        info = O.install_set(config()["set"])
+        OG.heat_form_install()
+        row = Z.run_new(cx, case, M, arm, eid)
+        if row is None:
+            return None
+        row.update(variant=v, set_info=info, mheat_counts=O.mh_counts(), eps_c=e, eps_c_production=e0)
+        return row
+    if v == "tight":                                 # floor-free scheme error: the answer check's tight solve at every step
+        OG.LADDER[case] = (arm, list(LADDER))
+        O.install_set = inst2
+        try:
+            row = OG.run_tightmarch(cx, case, M, config()["set"])
+        finally:
+            O.install_set = oi
+        if row is not None:
+            row["arm_used"] = arm
+        return row
 
     def rn2(cx_, case_, M_, arm_, eid_=None):
         assert arm_ == "g", arm_                     # o1_gate.run_var's own arm, replaced by the case's arm

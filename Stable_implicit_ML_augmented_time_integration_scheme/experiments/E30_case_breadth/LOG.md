@@ -41,3 +41,17 @@
   - Cost at equal error (o1_cost_equal): at our 10× error 7.2e-7 the split costs 1156 f / 18.1 s, and ours costs 735 f / 14.3 s. Ratio 0.64 f / 0.79 wall (as run), 0.61 / 0.78 with the start excluded. **First case where the base beats the split at equal error.**
   - RK3 at h_RK3 (1.83e-8, 1200 f, 7.6 s) is cheaper than ours at its error: 1.56× f, 4.6× wall.
   - Consistency: f totals = start + steps; ours at 1× is more accurate than RK3 at h, as a fourth-order step should be; the orders agree with the error ratios.
+
+## 2026-10-10 14:53 EDT
+- Shocked cloud, floor-free (tight-solve) marches: 4.69e-9 / 5.01e-8 / 7.20e-7 at 2/5/10×, identical to production to 3 digits. So the solve adds nothing, and the low-M pair orders (1.91 for 1→2, 2.59 for 2→5) are neither solve floor nor reference (2.5e-10).
+  - There is an extra error component of about 1–4e-9 at small M. Candidates are the FD-slope epsilon or the limiter non-smoothness.
+  - Queued: every FD epsilon ×10 and ×0.1 at 2×.
+- Shocked cloud at 100× with the u_n start: no longer non-finite, but step 2 fails on the floor. The ceiling stays at 50×.
+- Blast at 20× with the u_n start: non-finite at step 2. At 10× it fails at step 24 (see above).
+- Kelvin–Helmholtz runs to 50× (100× pending). Pair orders 2.17 / 1.79 / 2.19 / 2.90 / 3.34 (1→2 … 20→50), rising with M. At 50×: 7 guard refusals, 1480 inner iterations, 3169 f.
+- Taylor–Green P3 runs to 20× so far.
+  - Errors 2.0e-11 / 1.98e-10 / 2.13e-10 / 3.4e-9 / 5.3e-8 at 1/2/5/10/20×.
+  - 1×–2× accept on S0 1e-6‖G0‖ only, and the 2× value looks floor-limited.
+  - Pair orders: 5→10 4.01, 10→20 3.96.
+- Tight marches queued for KH (2/5/10×) and Taylor–Green P3 (2/5×).
+- Tables now label every pair and flag the reference-limited ones (coordinator request). Cost vs RK3 is reported for every case.
