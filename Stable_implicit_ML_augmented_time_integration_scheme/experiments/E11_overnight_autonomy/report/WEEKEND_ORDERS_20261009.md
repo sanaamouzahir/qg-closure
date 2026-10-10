@@ -1,0 +1,61 @@
+# Weekend orders — 2026-10-09 (Fri) to Sanaa's return
+
+Sanaa is away. Goal on return: **a scheme that is 4th order, as stable as possible (largest Δt), as cheap as possible.**
+Order first (E27), then the acoustic factor in 3D (E29, spec `experiments/E29_acoustic_factor_3D/spec/E29_spec.md`).
+Agents work autonomously, fix problems as they appear, monitor ORCD, launch new tests and cost/stability fixes themselves.
+
+## Rulings in force (2026-10-09)
+- Order recovery, all "yes": (1) judge candidate weights only in 3D (Taylor–Green 128³ cell, 10 and 20 × h_RK3, window 400 h_RK3, vs E17 RK3 h/4 reference — the E27 A4 cell); 1D cannot separate weight sets. (2) Design objective = step defect R_m/E (the four joint moment residuals) small uniformly on x ∈ [−2000, 0], NOT per-weight error. Keep x→0 values (μ unchanged), 7/1440, ρ ≤ 1 on the option-B map to z_L = −2000. (3) Remaining-loss study (Part B′, draft `E27_order4_recovery/spec/E27_PartBprime_spec_DRAFT.md`) runs in parallel. (4) Put the two-pole-pair 4443 Route-2 weights into the 3D cell.
+- μ(B_P)⁻¹ by ONE complex solve (partial fractions) is ruled; a lane verifies one vs two solves to round-off and measures cost.
+- Floor band (rescue pass at τ_in/10) ON; hot bump starts from u_n (arm ii5g). Two band sub-choices are provisional defaults pending Sanaa: rescue pass counts towards the 10-pass cap; rescue acceptance tallied like a floor acceptance.
+- E1 + guard ‖G_k‖ ≤ c‖G0‖ (c = 1e-3 heaters/TGV/hot bump, 1e-2 blasts provisional); item 2 off on heaters.
+- Strong heater reproducible ceiling = 450 h (1000 h not reproducible).
+
+## Gate (E29 §0) — written by the order lane to `experiments/E27_order4_recovery/GATE_STATUS.md`
+Order ≥ 3.5 from error ladders on Taylor–Green 128³, weak heater, strong heater (linear weights); no failed guarded step up to each case's ceiling; answer checks passing at two cells per case (deterministic GPU reductions); cost-at-target-error tables vs RK3 and the corrected split. Until GATE_STATUS says PASS, nothing from E29 runs on the cluster (laptop / small-grid build and tests are fine).
+If order ≥ 3.5 proves unreachable after an honest search, GATE_STATUS records the best achieved set and the evidence; the coordinator (main thread) decides whether E29 proceeds on it.
+
+## Binding rules (every agent)
+- NEVER add a Claude co-author trailer or "Generated with Claude" anywhere. Check `git log --format=%B` before every push. Push to origin/e1-land is allowed (no force-push, no history rewrite). Commit only your own files (`git add <paths>`), never `git add -A`.
+- ORCD only via the WSL socket `orcdw` (see memory orcd-stable-implicit-lane-20260923.md). No login retries if the socket is down — wait and retry later. Never init JAX on the login node. Never `scontrol hold` / `scontrol show job`. Use sbatch/squeue/sacct/scancel on your OWN jobs only.
+- Never delete data. float64. No positivity clipping. No name-based process kills (`pkill python`, `taskkill /IM python.exe` etc.) — kill only PIDs you started.
+- Other laptop work is live (E28 streams T1, T2/T3, T4). Do not touch their processes or files.
+- One change at a time; failures are results; every run described per the run-description standard (case, scheme + solver steps, Δt as M × h_RK3 and absolute, acoustic CFL where relevant, Δx, T and step count, why, what it does, what it checks; costs = measured raw f-calls AND wall seconds).
+- Consistency check before any verdict (ratios vs table values, orders vs errors, identities). A contradiction among your own numbers is a STOP-and-reconcile, never a finding.
+- Every resolved incident → `docs/INCIDENT_LOG.md` (symptom → cause → action → standing rule). Every run → row in `E11_overnight_autonomy/report/ALL_RUNS_TABLE.md`. Progress → the study LOG.md.
+- Plain English in reports; describe schemes and cases by formula, not bare IDs.
+- Report back to main ONLY at: a decision point that genuinely needs Sanaa, a gate change, a lane result, or a stuck state. Keep reports short; details go in files.
+
+## Lanes
+- **O1 — new weights (cluster + laptop):** step-defect design → 3D cell tests → iterate → gate ladders/answer checks/cost tables → unpause our scheme in E26 with the new weights (hot-bump arm ii5g) → BAND_VALIDATION_TODO.
+- **O2 — remaining loss (cluster + laptop):** Part B′: why exact weights give 3.34 not ≥3.8 in 3D (stiff start component hypothesis, start-up procedure, solve/FD floors). Feeds O1 any fix that is not a weight change.
+- **A1 — acoustic 3D build (laptop until gate):** E29 §1 operators in 3D, one-vs-two complex solve check, draft the rest of the spec, small-grid tests; cluster runs only after gate PASS.
+- **Main thread:** judgment, consistency, heartbeat every ~3 h, relaunch of finished/stuck lanes.
+
+## PHASE 2 — Sanaa, Sat 10 Oct ~13:35 EDT (verbatim intent)
+"all background agents continue working, fixing, coming up with new things to test and try, all to reduce cost as much as possible, increase stability as much as possible (biggest possible dt), and maintain order. All lanes work autonomously all weekend. I want to come back to the cheapest possible scheme, most stable and high order that can run on as many cases as possible. You have permission (and the background agents as well) to do and launch anything you want."
+
+### Coordinator's provisional base (main thread, under that permission; every item reversible and listed for Sanaa's review)
+- Weights: pe_pfloor (polynomial-exact, 2 complex pole pairs + 1 real pole); pe_run kept as the cheaper-per-step alternative.
+- Heat preconditioner: 6c in TEMPERATURE form (block-triangular exact inverse of the ρ/m→E coupling).
+- Order judged on Taylor–Green (heaters/hot bump are order-1-limited by the case for every method).
+- Stop rule: stall2 + divergence guard (fail if ‖G_k‖ > 10‖G0‖ or non-finite) becomes the provisional default ONLY once its guarded cells pass with no regression (bit-identical where no stall); until then gate rule.
+- Floor band ON (rescue counts towards the pass cap; rescue acceptance tallied like a floor acceptance).
+- Cost accounting: always report start / scheme steps / total separately; cost at equal error via ONE module (E27 code/o1_cost_equal.py).
+- Laptop sleep on AC disabled by the coordinator (powercfg standby/hibernate AC = 0) after the 04:03–13:04 sleep.
+
+### Still binding (unchanged)
+No Claude co-author trailer anywhere; never delete data (quarantine/ instead); no name-based kills; ORCD only via E27 code/orcd_call.sh (stops on auth failure, honours ORCD_DOWN markers); float64; no positivity clipping; one change per arm; consistency check before any verdict; every run per the run-description standard with measured raw f AND wall s; incidents logged.
+
+### GPU priority (2-GPU per-user limit unless a lane finds more capacity, e.g. a preemptable partition)
+1. A1 acoustic factor 3D (Taylor–Green cost lever)  2. C1 cost (cheap starter, per-step)  3. O2 stop-rule/robustness  4. R1 case breadth. Lower-priority lanes submit with --nice.
+
+### Lanes, phase 2
+- A1: acoustic factor in 3D on the provisional base; drive Taylor–Green cost at equal error below RK3 and the split.
+- C1: cheap starter (TS1/TS2), then per-step passes/residuals, wall overhead (half our wall is non-f work).
+- O2: stall2+guard, limiter 2-cycle fix (freeze at union after detection), heat-CG tolerance per family; adopt into the provisional base when proven.
+- E28: laptop 1D support for A1 (P+TH arm, heated limits).
+- R1 (new): breadth — run the provisional base on more cases (blasts, shocks, Kelvin–Helmholtz, cloud interaction, TGV 64³) and fix what breaks.
+
+### Extra GPU capacity (lane R1, Sat 2026-10-10 13:38 EDT, checked with sinfo / sacctmgr / sbatch --test-only)
+- Partition `mit_preemptable` is open to our account (mit_general, QOS normal; partition QOS mit_preemptable): **up to 4 GPUs per user, separate from the 2-GPU cap of mit_normal_gpu**, wall limit 2 days, ~80 L40S nodes (4 GPUs each) plus H100/H200/A100. PreemptMode = REQUEUE: a preempted job is killed and restarted from the top, so only restartable chains (entry-per-process with checkpoints, attempts counter) belong there. Pin the GPU type (`--gres=gpu:l40s:1`) so wall times stay comparable with the L40S tables. `sbatch --test-only` predicted a start ~3 h out at 13:37 (lower priority tier than mit_normal_gpu). Use: `-p mit_preemptable --gres=gpu:l40s:1`. R1 itself will use at most 1 GPU there with --nice=1000.
