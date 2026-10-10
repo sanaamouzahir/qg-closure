@@ -30,6 +30,10 @@ Arm syntax  <T8 arm>[+mod]...   e.g.  TH, TH+1s, TH+1s+tc, TH+fft3+1s, TH-k1, TH
     ubar      the BASE F2(a) built with the boost velocity replaced by its spatial MEAN (rho, p, w still local); A_lin
               unchanged.  (At rest with a velocity ripple: the base becomes F1(a)-like; uniform flow: unchanged.)
     wbar      the BASE F2(a) built with the heat blend weight w replaced by its spatial MEAN; A_lin unchanged.
+    s2g       stop rule stall2g (mirror of E27 o2_cg.make_stall2(guard=True), adopted into the provisional base
+              2026-10-10 13:43): the floor is registered only after TWO consecutive passes without a 10 % decrease of
+              |G|; fail at once if |G_k| > 10 |G0| or non-finite ('FAIL_divergence_guard').  Guard E1 <= 1e-3 |G0|
+              unchanged.
     exch      DIAGNOSTIC: every pass solved EXACTLY (dense LU of the current chord in the solve's scaled variables)
               instead of GCRO; its f counts include the dense build and are not a cost.
 float64 / complex128; no clipping."""
@@ -62,7 +66,7 @@ def parse(arm):
     parts = arm.split("+")
     base, mods = parts[0], parts[1:]
     o = {"base": base, "onesolve": False, "fft": None, "tc": False, "reset": False, "band": False, "tau_in": None,
-         "tau_cg": None, "chord": None, "exch": False, "ubar": False, "wbar": False}
+         "tau_cg": None, "chord": None, "exch": False, "ubar": False, "wbar": False, "s2g": False}
     for m in mods:
         if m == "1s":
             o["onesolve"] = True
@@ -82,7 +86,7 @@ def parse(arm):
             o["chord"] = m[2:]
         elif m == "exch":
             o["exch"] = True
-        elif m in ("ubar", "wbar"):
+        elif m in ("ubar", "wbar", "s2g"):
             o[m] = True
         else:
             raise ValueError("unknown modifier " + m)
@@ -226,8 +230,50 @@ class DenseGCRO:
         return x, b - self.As(x), {"its": 0, "status": "ok", "exact": True}
 
 
+class E1GuardS2G(P.E1Guard):
+    """stall2g on top of the E28 1D guarded E1 rule (E18 E1Rule1D + E25 guard)."""
+
+    def __init__(self, g0, e0):
+        super().__init__(g0, e0)
+        self._run, self.deferred = 0, 0
+
+    def update(self, g, d, e):
+        import math
+        if not math.isfinite(g) or g > 10.0 * self.g0:
+            super().update(g, d, e)
+            self.failed = True
+            return True, "FAIL_divergence_guard"
+        prev = self.hist[-1]
+        defer = False
+        if self.floor is None and math.isfinite(prev) and g >= 0.9 * prev:
+            self._run += 1
+            defer = self._run < 2
+        else:
+            self._run = 0
+        if not defer:
+            return super().update(g, d, e)
+        self.hist.append(float("inf"))
+        try:
+            out = super().update(g, d, e)
+        finally:
+            del self.hist[-2]
+        self.deferred += 1
+        return out
+
+
 class Step28T9(A8.Step28T8):
     t9_arm = None
+    s2g = False
+
+    def run(self, *a, **k):
+        if not self.s2g:
+            return super().run(*a, **k)
+        G = P.E1Guard
+        P.E1Guard = E1GuardS2G
+        try:
+            return super().run(*a, **k)
+        finally:
+            P.E1Guard = G
     chord_mode = None
     _cur = None
 
@@ -263,4 +309,4 @@ class Step28T9(A8.Step28T8):
 def step_class(arm):
     o = parse(arm)
     return type("Step28T9_" + arm.replace("+", "_").replace("-", "_").replace(".", "p"), (Step28T9,),
-                {"t9_arm": arm, "band_on": o["band"], "kept_reset": o["reset"], "chord_mode": o["chord"]})
+                {"t9_arm": arm, "band_on": o["band"], "kept_reset": o["reset"], "chord_mode": o["chord"], "s2g": o["s2g"]})

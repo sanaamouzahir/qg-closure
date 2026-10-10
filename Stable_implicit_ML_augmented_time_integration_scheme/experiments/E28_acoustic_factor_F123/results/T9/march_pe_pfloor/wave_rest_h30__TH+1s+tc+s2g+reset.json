@@ -1,0 +1,167 @@
+{
+ "cells": {
+  "8": {
+   "state": "wave_rest_h30",
+   "arm": "TH+1s+tc+s2g+reset",
+   "slope": "fd",
+   "kept": "carry_tc",
+   "form": "TH+1s+tc+s2g+reset",
+   "opts": {},
+   "prec_label": "F3adA-k2-F2(a)[LU]-cg0.001+1s+tc+s2g+reset",
+   "cfl": 8.0,
+   "dt": 0.06168385686376493,
+   "M": 266.6666666666661,
+   "dx": 0.0078125,
+   "T_end": 1.9121995627767128,
+   "n_steps_planned": 30,
+   "n_steps_done": 0,
+   "status": "failed at step 1: floor",
+   "completed": false,
+   "fail": {
+    "mechanism": "floor",
+    "inner_cap_passes": 1,
+    "guard_refusals": 1,
+    "passes": 2,
+    "band": {
+     "on": false,
+     "fired": false,
+     "floor_over_G0": null,
+     "rescue_G_over_G0": null,
+     "outcome": null
+    },
+    "step": 1
+   },
+   "capped_steps": 1,
+   "clauses": {
+    "FAIL_floor_gt_1e-3": 1
+   },
+   "errs": {},
+   "err_end": null,
+   "f_start": 1604,
+   "f_steps": 245,
+   "f_total": 1849,
+   "wall_start_s": 0.47845100006088614,
+   "wall_steps_s": 3.179849599953741,
+   "wall_total_s": 3.658300600014627,
+   "f_per_step": 245.0,
+   "wall_per_step_s": 3.179849599953741,
+   "passes_mean": 2.0,
+   "inner_per_pass_mean": 58.0,
+   "inner_per_pass_max": 100,
+   "guard_refusals": 1,
+   "counts_total": {
+    "f": 245,
+    "Lx": 3877,
+    "Sh": 50324,
+    "heat_fac": 0,
+    "H": 232,
+    "shift": 232,
+    "S": 0,
+    "P_inv": 0,
+    "Bmv": 464,
+    "Alin": 232,
+    "lu_c": 232,
+    "Minv": 348,
+    "A": 119,
+    "LEE": 4,
+    "cocg_breakdown": 0,
+    "Bmv_shift": 0,
+    "fftc": 0
+   },
+   "tim_total": {
+    "f": 0.08869450015481561,
+    "Lx": 0.28144710056949407,
+    "heat": 2.6588693003868684,
+    "shift": 0.022425799164921045,
+    "alin": 0.24392490030732006,
+    "Minv": 5.62404919823166,
+    "A": 0.15204040030948818,
+    "build": 0.009372200001962483,
+    "solve": 0.0
+   },
+   "steps": [
+    {
+     "k": 1,
+     "status": "failed_stop_rule",
+     "stop": "FAIL_floor_gt_1e-3",
+     "passes": 2,
+     "capped": true,
+     "inner": [
+      100,
+      16
+     ],
+     "Ghist": [
+      1.6917380480442656,
+      1.5589197406060133
+     ],
+     "dhist": [
+      0.4498591216105254,
+      0.008647714708327597
+     ],
+     "ehist": [
+      0.013227504771307847,
+      0.0067682658559151156
+     ],
+     "e0": 0.157868172306774,
+     "G0": 35.90835852088945,
+     "floor": 1.5589197406060133,
+     "guard_refusals": 1,
+     "pred_its": 2,
+     "w_mean": null,
+     "f": 245,
+     "wall_s": 3.179849599953741,
+     "fail": {
+      "mechanism": "floor",
+      "inner_cap_passes": 1,
+      "guard_refusals": 1,
+      "passes": 2,
+      "band": {
+       "on": false,
+       "fired": false,
+       "floor_over_G0": null,
+       "rescue_G_over_G0": null,
+       "outcome": null
+      },
+      "step": 1
+     },
+     "prec": "F3adA-k2-F2(a)[LU]-cg0.001+1s+tc+s2g+reset"
+    }
+   ],
+   "ws": "pe_pfloor",
+   "w_mean": null,
+   "true_check": true,
+   "true_check_restarts": 2,
+   "gcro_solves": 2,
+   "stamp": "2026-10-10 14:57:11"
+  }
+ },
+ "doc": "E28 T9 marches, T2 protocol (t2_march.run_cell, read-only reuse) for T9 arms (t9_lib arm syntax).\nProtocol: 1 RK3 start + 30 steps (T = 31 dt), guarded E1 (|G_k| <= 1e-3 |G0|), ruled fail-safe, caps 10 passes / 100\ninner, production tau_in (3e-2 at rest, 3e-3 flowing) unless +tauX; error at T vs T2's RK3 reference (dt_RK3 / 4).\nThe weight set comes from E28_WEIGHTS (t9 runs: pe_pfloor).  The step class is replaced IN THIS PROCESS only.\nUsage: python t9_march.py <state> <arm> --cfls 2,4,8 [--tag X] -> results/T9/march_<ws>/<state>__<arm>.json (resumable)\nE28 T9 library: the P+TH arm (T8) plus T9's one-change options, all applied IN-PROCESS on top of the read-only\nmodules e28_precond / t8_arms / t8_ops / t7_ops / t6_f2_elim (no other module is edited).\n\nArm syntax  <T8 arm>[+mod]...   e.g.  TH, TH+1s, TH+1s+tc, TH+fft3+1s, TH-k1, TH+reset\n  T8 arms (t8_arms.ARMS): TH = P+TH = F3adA-k2-F2(a), temperature-form heat block, heat CG 1e-3.\n  T9 extra base arms (registered here, one change each from TH):\n    TH-k1 / TH-k3      k = 1 / 3 inner GMRES iterations on A_lin (k / tau trade-off)\n    TH-F2a             the F2(a) product alone (k = 0: no A_lin iterations), temperature-form heat block\n  modifiers (each one named change):\n    1s        mu^-1 by the ONE-SOLVE form (Sanaa's ruling): mu(B)^-1 q = Im[(B - r1)^-1 q] / (a2 Im r1), q real\n              (r2 = conj r1, so (B - r2)^-1 q = conj((B - r1)^-1 q)); default = the two-solve partial fractions.\n    fftN      F2(a)'s shifted solve (B_a - r I)^-1 by the PORTABLE route: right-preconditioned GMRES(30) on the 3N\n              system, conditioner = the exact block-circulant inverse at the MEAN state (3x3 per Fourier mode; in 3D\n              5x5 per mode, FFT-diagonal), tolerance 10^-N (fft3 = 1e-3, fft6 = 1e-6, fft12 = 1e-12) instead of the\n              1D sparse LU.\n    fft0      the mean-state block-FFT inverse ALONE as (B_a - r I)^-1 (no Krylov; 1 conditioner application).\n    tc        GCRO true-residual check on at every convergence claim (main thread's standing rule).\n    reset     GCRO kept space emptied at the start of every pass (T3/T8 change).\n    band      E25 floor band (rescue pass at tau_in / 10).\n    tauX      inner GCRO tolerance tau_in = X (e.g. tau1e-2) instead of the production value of the state.\n    cgX       heat CG tolerance X inside the preconditioner (e.g. cg1e-5).\n    chpred    chord linearisation point moved from u_n to the predictor uP (J products at uP; f(uP) is already\n              evaluated for G0, so no extra f).  Task 4 candidate.\n    ch1       chord refreshed ONCE, at the pass-1 iterate (Newton-chord hybrid); the GCRO kept space is emptied at\n              that pass (recycled vectors belong to the old operator: part of the same change).  No extra f.\n    chk       chord refreshed at EVERY residual evaluation, starting at the predictor (pass 1 uses J at uP, pass k\n              J at u_{k-1}; f reused from G); kept space emptied whenever the chord changed.  = JFNK without the f'' f\n              term; matches t9_chord_dense 'chord_k'.  (v1 of this option refreshed only from pass 2; its runs are in\n              results/T9/quarantine/, labelled chk_v1.)\n    ubar      the BASE F2(a) built with the boost velocity replaced by its spatial MEAN (rho, p, w still local); A_lin\n              unchanged.  (At rest with a velocity ripple: the base becomes F1(a)-like; uniform flow: unchanged.)\n    wbar      the BASE F2(a) built with the heat blend weight w replaced by its spatial MEAN; A_lin unchanged.\n    s2g       stop rule stall2g (mirror of E27 o2_cg.make_stall2(guard=True), adopted into the provisional base\n              2026-10-10 13:43): the floor is registered only after TWO consecutive passes without a 10 % decrease of\n              |G|; fail at once if |G_k| > 10 |G0| or non-finite ('FAIL_divergence_guard').  Guard E1 <= 1e-3 |G0|\n              unchanged.\n    exch      DIAGNOSTIC: every pass solved EXACTLY (dense LU of the current chord in the solve's scaled variables)\n              instead of GCRO; its f counts include the dense build and are not a cost.\nfloat64 / complex128; no clipping.",
+ "state": "wave_rest_h30",
+ "state_desc": "the same wave at rest with uniform heat conduction, heat ratio h_ac/h_heat = 30 (E13 convention)",
+ "arm": "TH+1s+tc+s2g+reset",
+ "base_change": "3D-defect item (b): temperature-form heat block (exact block-triangular inverse per factor, CG 1e-3)",
+ "mods": {
+  "base": "TH",
+  "onesolve": true,
+  "fft": null,
+  "tc": true,
+  "reset": true,
+  "band": false,
+  "tau_in": null,
+  "tau_cg": null,
+  "chord": null,
+  "exch": false,
+  "ubar": false,
+  "wbar": false,
+  "s2g": true
+ },
+ "why": "task 3 with stall2g (TH+1s+tc+s2g+reset)",
+ "ws": "pe_pfloor",
+ "dx": 0.0078125,
+ "N": 128,
+ "heat_ratio": 30.0,
+ "mach": 0.0,
+ "h_rk3": 0.00023131446323911898,
+ "tau_in": 0.03,
+ "cfl_convention": "(c+|u|) dt / dx, max over cells"
+}
