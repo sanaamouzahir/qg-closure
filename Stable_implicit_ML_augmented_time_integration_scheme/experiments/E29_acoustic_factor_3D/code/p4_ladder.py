@@ -36,8 +36,11 @@ def free_ram_gb():
         return None
 
 
-def wait_ram(min_gb=1.5, poll=60):
-    """Coordinator rule 2026-10-10: start a cell only with >= 1.5 GB free RAM (wait otherwise)."""
+def wait_ram(min_gb=None, poll=60):
+    """Coordinator rule 2026-10-10 (revised): start a cell only with >= 0.8 GB free RAM (1 E29 process; a second
+    process needs >= 1.5 GB, env E29_RAM_MIN=1.5 for it); wait otherwise."""
+    if min_gb is None:
+        min_gb = float(os.environ.get("E29_RAM_MIN", "0.8"))
     waited = 0
     while True:
         f = free_ram_gb()

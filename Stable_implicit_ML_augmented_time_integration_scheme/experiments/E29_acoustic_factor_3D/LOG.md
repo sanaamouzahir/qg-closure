@@ -297,3 +297,14 @@
     2. win36_tight_prod: option-B weights, AC k=2 face with heat=prod (= win36's config), tau_in 1e-6, CFL 3 / 6:
        one change (solve tolerance) against win36.
   cfl8_probe (one step at CFL 8: k=2 / k=5 with heat=T, k=5 production heat) waiting for RAM.
+- 2026-10-10 02:34 EDT RAM rule revised (coordinator): a cell starts with >= 0.8 GB free (1 E29 process; a 2nd process only with >= 1.5 GB); p4_ladder.wait_ram default 0.8 (env E29_RAM_MIN). win36_peT chain relaunched (the waiting process had not started a cell; stopped by its PIDs).
+- 2026-10-10 02:53 EDT E28 T4 note (coordinator): the 3D shifted solve ALREADY uses COCG conditioned by the FFT inverse at the mean coefficients (e29_ops.make_shift_solver cond='fft', default since the first build; GMRES fallback on breakdown); one-change arm queued after the priority ladder: tau_ac 1e-1 and 1e-3 vs 1e-6 (isolated CFL 4 solve, T-form heat), pick the cheaper at equal outer counts. Heater fallback (strong contrast): exact/GMRES path kept.
+
+- 2026-10-10 03:27 EDT INCIDENT (self-inflicted, reconciled with the coordinator): I reported one E29 process waiting at its
+  RAM gate; there were two. The tau_ac arm (diag11) had been queued behind a shell loop meant to wait for the ladder,
+  but the loop's PowerShell process query failed on quoting (CimException 0x80041017 in logs/p5_diag11.log), so the
+  loop ended at once and diag11 started (419 MB, the memory the ladder was waiting for). Action: diag11 stopped by its
+  PIDs after its current cell (watcher logs/kill_diag11.log), to be requeued after the ladder; 9 stale background wait
+  loops and 5 stale tail processes of mine stopped. Rule: queue-after-X waits test a FILE written by X (or the PID
+  recorded at launch), never a process-name query; check the waiter's log once right after launching it.
+- 2026-10-10 03:50 EDT diag11 had itself been waiting at its own RAM gate (46 s CPU in ~1 h; no cell started), i.e. both E29 processes were blocked on each other's memory; stopped by PID 21944 at that boundary (watcher 21688 stopped too). Free RAM afterwards 0.96 GB: the ladder resumed.

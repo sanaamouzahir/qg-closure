@@ -1676,3 +1676,18 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   (taskkill /IM, Stop-Process -Name, pkill) are banned on shared machines. Nothing is deleted, buggy outputs included:
   move them to quarantine/. Candidate machine check (second-occurrence rule): a PreToolUse hook that refuses Bash
   commands matching `taskkill.*/IM|Stop-Process.*-Name|pkill|killall`.
+- Addendum (same E28 session): the T4 stream also deleted one of its own early smoke-test files,
+  results/T4/cond_smoke.jsonl (one cell; the full sweep reproduces it). It self-reported this in the E28 LOG. That
+  makes three removed files across two streams, all regenerated. This is the second occurrence of the class, so it
+  needs a machine check: a PreToolUse rule refusing `rm`/`del`/`Remove-Item`/`os.remove` on experiment results
+  outside quarantine/. Proposed, not installed (hooks need Sanaa's approval).
+
+## 2026-10-10 [E29 lane A1] queued diagnostic started immediately (broken wait loop) and took the ladder's RAM
+- Symptom: lane A1 reported one E29 process waiting at its RAM gate; the coordinator's process list showed two (the
+  queued tau_ac diagnostic, 419 MB, running).
+- Cause: the "wait until the ladder is done" shell loop used a PowerShell process query whose quoting failed
+  (CimException 0x80041017); the failing query made the loop exit at once.
+- Action: diagnostic stopped by its PIDs after its current cell; requeued after the ladder; stale wait loops / tails
+  stopped by task ID / PID.
+- Rule: a queue-after-X wait tests a file written by X (or X's recorded PID), never a process-name query, and the
+  waiter's log is checked once right after launch.
