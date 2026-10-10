@@ -81,3 +81,30 @@ ORCD CALL HUNG 10:04 EDT (rc=124, zero bytes over the refreshed socket while ano
   the GPU run; the blast 64³ 2 h failure (floor 9.6e-3) still fails. RULING B — hot conduction bump: u⁰ = u_n + item 2
   off + E1 guard 1e-3 ADOPTED as the hot-bump family default (E25 FAMILY_DEFAULTS; heaters keep the predictor start).
   Both to be rechecked with the new weights after order 4: E25 spec/BAND_VALIDATION_TODO.md (ready to run, not queued).
+- 21:50 HEARTBEAT (weekend checker, read-only; nothing resubmitted, nothing killed).
+  ORCD (socket orcdw up): RUNNING e27_GA 25454278 (node3507, 48 min), e27_GB 25456783 (node4102, 7 min). PENDING
+  e27_GA 25454757 + e27_GB 25457071 (Dependency = gate chain successors), o2_SD 25456782 + o2_S5 25456294
+  (QOSMaxGRESPerUser, nice 1000, behind the gate). GPU use 2 / 2 (mit_normal_gpu per-user limit gres/gpu=2).
+  sacct last 6 h: no FAILED / TIMEOUT / OOM / NODE_FAIL. Five 4-s e27_GB completions 21:28-21:33 (25455528, 25456415,
+  25456460, 25456562, 25456648) + cancelled 25456752 = the self-reported "empty-successor spiral" (E27 LOG incident,
+  fixed). o2_S5 25455616/20/46 cancelled = the nice-1000 resubmission (logged).
+  E26 comparators: COMPLETE on ORCD (FINAL_DONE, GROUP_DONE_T/W/H/B, remaining 0, e26_end 25450427 built
+  report/E26_tables.md, 0 STOP items, order_diag 20/20). No resubmission needed. Laptop copy stale: E26 LOG.md last
+  line 15:22 and report/GATE_status_auto.md (20:56) still says GROUP_DONE False - no live agent to pull/log the results.
+  Recorded outcomes worth a look: SPLF|H1_128 (corrected split own max, strong heater) = nonfinite; DIAG|TGVL_128 x2..x20
+  'tight' = failed_step (consistent with Part B' fact 1: 1e-10 |G0| unreachable, FD floor 3e-10..1e-9).
+  Gate: GATE_STATUS.md does not exist yet -> not PASS. Taylor-Green 128^3 pe_run order 3.64 (10->20), but 150x fails
+  at step 1 (floor 7.7e-3 |G0|) and strong heater 1000 h fails at step 1 (floor 0.020 |G0|); heater ladders pending.
+  Orders recomputed from error pairs: O1 table rat 2.43, kex 3.34, r2_4443 3.60, pe_run 3.64, pe_r2 3.62, pe_pfloor
+  3.66; gate ladder 10->20 3.64, 20->40 4.77; O2 converged solve 2.69 / 3.67; developed start 2.04 / 3.61, running
+  2.90 / 2.45 - all match the tabulated values.
+  Anomalies: (1) LOG timestamps ahead of the wall clock: E27 LOG "~22:45", "~23:00", Part B' item 2 "~22:40", E28 T1
+  "22:00", all written before 21:50 EDT - lane times are unreliable. (2) O1_tables: pe_r2 and pe_pfloor 10x error
+  rows are identical to 3 digits at all 10 window points (different clause counts, different denominators claimed) -
+  check the pfloor denominator really differs from the 4443 one. (3) Laptop saturated: CPU load 93 %, 1.0 of 16 GB RAM
+  free, ~20 python processes (E28 T1/T2/T3/T4/T7/T8 streams, E29 p5_inner_diag + p3_states); t2_comp wave_rest_h1000
+  PID 20136 alive since 15:32 (6 h 20 min). E28 T1 already reported that load drift corrupted wall benchmarks; any
+  laptop wall-second cost measured now is load-contaminated.
+  Last entries: E27 21:36 (O2 group SD drift/reset/recomp/tight submitted; S5 behind it), O1 tables 20:53, Part B'
+  21:11, E29 21:46 (true-residual standing rule; CFL 4/8 re-check arms running), E28 21:48 (T1/T4/T8 false-convergence
+  re-solves with true_check running). No lane silent > 3 h except E26 (finished, unlogged).
