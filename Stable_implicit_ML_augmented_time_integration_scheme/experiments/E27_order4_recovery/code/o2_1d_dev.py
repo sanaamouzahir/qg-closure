@@ -53,9 +53,11 @@ def main():
     h = P["h_rk3"]
     dx, k0 = P["dx"], P["kap0"]
     f = lambda V: EH.f_full(V, dx, k0, EH.linear5_left)
-    fn = os.path.join(RES, "%s_%s_%s%s%s.json" % (a.case, a.variant, a.wmode, "_tight" if a.tight else "",
-                                                 "_save" if a.save else "") + ("" if a.lat == "un" else "_L" + a.lat) + ("" if a.interp == "h4" else "_" + a.interp) + ("" if a.fdc is None else "_fdc%g" % a.fdc)
-                                                 + ("" if os.environ.get("O2_H5_THETA") in (None, "1", "1.0") else "_th" + os.environ["O2_H5_THETA"]))
+    tag = ("%s_%s_%s%s%s" % (a.case, a.variant, a.wmode, "_tight" if a.tight else "", "_save" if a.save else "")
+           + ("" if a.lat == "un" else "_L" + a.lat) + ("" if a.interp == "h4" else "_" + a.interp)
+           + ("" if a.fdc is None else "_fdc%g" % a.fdc)
+           + ("" if os.environ.get("O2_H5_THETA") in (None, "1", "1.0") else "_th" + os.environ["O2_H5_THETA"]))
+    fn = os.path.join(RES, tag + ".json")      # (files written before 2026-10-10 13:15 EDT carry the suffix after ".json")
     res = json.load(open(fn)) if os.path.exists(fn) else {"doc": __doc__, "cells": {}}
     res.update(case=a.case, variant=a.variant, wmode=a.wmode, tight=a.tight, h_rk3=h, lambda_max=P["lambda_max"],
                kap0=k0, T_dev_over_h=T_DEV, T_w_over_h=T_W, kconst=dict(A2.KCONST))

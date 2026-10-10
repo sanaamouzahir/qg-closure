@@ -151,3 +151,17 @@ Content unchanged. Times from here on are `date` output (EDT).
 
 STAMP FIX (2026-10-10 03:59 EDT): the wrong stamps of items 2–6 are now replaced inline by the commit times of the commits that added
 them (git log of this file); content unchanged.
+
+10. (2026-10-10 13:11 EDT) FOR O1 — block to paste into GATE_STATUS.md (coordinator: record as a CANDIDATE FOR SANAA, not adopted):
+    > **Candidate for Sanaa (lane O2, not adopted): stop rule 'stall2g'.** The floor is registered only after TWO
+    > consecutive passes without a 10 % decrease of the true ‖G‖ (O1's 'floor2' hides only the first stall of a step);
+    > divergence guard: fail at once if ‖G_k‖ > 10‖G0‖ or the residual is non-finite. One change against the gate cell
+    > (pe_run, production 6c, band, deterministic ops): strong heater 128³ 1000 h_RK3 8/8 steps (231 f, 55 s, error
+    > 1.433e-4 at 9000 h) and weak heater 128³ 400 h_RK3 5/5 steps (229 f, 50 s, error 4.140e-4 at 2000 h), where the gate
+    > fails at step 2 in both; bit-identical to the gate where no stall occurs (Taylor–Green 20×, 120×, strong heater
+    > 450 h); Taylor–Green 150× still fails. Mechanism (strong heater 1000 h, tight solve): ‖G‖/‖G0‖ 3.5e-3 → 4.7e-3 →
+    > 9.4e-5 → 2.1e-5 → 1.0e-6: one non-monotone pass, then convergence. Pending (ORCD down): the guard version on the
+    > rescued cells, strong heater 1500/2250/3000 h, weak heater 540/900 h, hot bump 200/1000/3000 Δt_cond, two
+    > deterministic replicas, weak heater 20× step 19 (pe_run; floor2 went non-finite there) and the step-122 / 198 floors.
+    > Resulting heater ceilings beyond 450 h (strong) and 300 h (weak) are candidates only. (Results: E27 report/
+    > PartBprime_findings.md items 8–9, report/O2_CG_tables.md.)
