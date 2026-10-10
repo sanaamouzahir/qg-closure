@@ -372,8 +372,10 @@ Append-only. Times EDT, laptop clock.
   nice 1000, behind GT1–GT3 / GC3).
 - 2026-10-10 03:18 EDT RAM request (coordinator): O2 has NO laptop python process running (all 1D runs o2_1d_dev / o2_h5_stab finished; the python processes present are E28 t7_recheck/t8_march and E29 p4_ladder/p5_inner_diag — not touched). O2's laptop footprint = idle bash/ssh polling loops (few MB). RAM freed by O2: 0 (nothing to stop).
 - 2026-10-10 03:29 EDT stale wait loops (coordinator): closed 7 O2 background waiters by task id (nested 'until' polls on the STALL start); from now on ONE O2 watcher at a time, 10-min poll.
-- 03:38 EDT GATE_T (pe_run + T-form 6c): answers = production within solver tolerance (TGV 2-120x 0.1-1 %, 20x
-  1.638e-9 vs 1.777e-9 [tight 1.593e-9], 40x 4.10e-8 vs 4.84e-8; strong heater 10-90x identical to 4-5 digits; hot bump
+- 03:38 EDT GATE_T (pe_run + T-form 6c): answers = production within solver tolerance [rewritten 04:00 EDT on coordinator request]: TGV
+  within 0.13 % (2x), 0.94 % (5x), 0.32 % (10x), 0.76 % (80x), 0.41 % (120x); 20x and 40x differ by 7.8 % and 15 % because
+  the T form reduces production's solve error: 20x 1.638e-9 vs 1.777e-9 (tight-solve trajectory 1.593e-9), 40x 4.10e-8
+  vs 4.84e-8 (tight 2.318e-8); T-form PRODUCTION order 20->40 = 4.65 (> 4 from the same solve error; not a scheme order); strong heater 10-90x identical to 4-5 digits; hot bump
   50-500 within 0.4 %), cost within +-10 % f; TGV answer checks 10x 5/10 (max 0.17), 40x 9/10; TGV 150x and 200x PASS
   (200x: 1.48e-6, 2019 f, 260 s; largest M the 400 h window allows). Hot bump 1000 still FAILS (pass cap, identical to
   production 6c: at rest e_T = c_v T drho only) -> pe_pfloor + T form reserve launched (results/GATE_TP, chain

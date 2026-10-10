@@ -22,6 +22,13 @@ Ceiling cells, one change each (same config):
 | hot bump 1000 Δt_cond (30 steps) | FAIL step 1 (pass cap) | in GATE_T | E1 30 | E1 30, 4.52e-5, 3369 f, 30 s |
 | hot bump 3000 Δt_cond | FAIL step 1 | in GATE_T | — | FAIL step 1 (floor) |
 
+Temperature-form gate rerun vs production 6c (same cells, pe_run): Taylor–Green 128³ within 0.13 % (2×), 0.94 % (5×),
+0.32 % (10×), 0.76 % (80×), 0.41 % (120×); 20× and 40× differ by 7.8 % and 15 % because the T form reduces production's
+solve error (20×: 1.638e-9 vs 1.777e-9, tight-solve trajectory 1.593e-9; 40×: 4.10e-8 vs 4.84e-8, tight 2.318e-8). The
+T-form PRODUCTION order 20→40 is 4.65 (above 4 from the same solve error; not a scheme order). Answer checks 10×: 5/10
+(max 0.17); 40×: 9/10 (one 8.6). 150× and 200× pass (200×: 1.48e-6 at 400 h, 2019 f, 260 s; the window allows no larger
+M). Strong heater 10–90× identical to 4–5 digits; hot bump 50–500 within 0.4 %; hot bump 1000 still fails (pass cap).
+
 ## Adopted weight set (candidate): pe_run — "polynomial-exact" numerators, running denominator
 The step E u_{n+1} − Δt (EW_{n+1}) N_{n+1} − Δt² (EW_d) Ṅ_{n+1} = P u_n + Δt (EW_n) N_n + Δt (EW_{n−1}) N_{n−1} is made
 exact on every cubic-in-time solution for every x = Δtλ (E·D_J ≡ 0 as polynomials, J = 0..3) with the x → 0 values
@@ -33,6 +40,19 @@ unchanged; only the four numerators change. Coefficients (constant first; full p
 Checks: joint order conditions and x → 0 values hold to 1e-16; ρ ≤ 1 on the option-B map to z_L = −2000 and on the
 imaginary z_N axis to 1000 (max over z_L < 0: 0.9901 at z_L = −0.01, z_N = 0.5i, the physical root); scalar PR model
 within 2.7× of the exact φ-weights (4–8 decades below running). Hermite interpolant untouched ⇒ 7/1440 unchanged.
+
+### Defect measures of the weight sets (sup over x in [-2000, 0]; definitions in code/o1_design.py)
+- D_J (J = 0..3): local defect of the step on u = s^J (polynomial-in-time solutions, N = u' - Lu); zero for the exact
+  phi-weights. "Polynomial-exact" sets have D_0..D_3 == 0 by construction.
+- R_m (m = 0..3): the joint step-defect moments of E27 (combinations of the weights minus psi_m, divided by E); zero
+  for the exact phi-weights; NOT zero for polynomial-exact sets (there every R_m = beta_m(x) (P/E - e^x)).
+- |W_k - W_k^exact|: per-weight deviation from the exact phi-weights; P/E - e^x: the homogeneous-mode defect.
+| set | sup D_0..D_3 | sup R_0 / R_1 / R_2 / R_3 | sup P/E - e^x | sup W_{n+1} / W_n / W_{n-1} / W_d deviation |
+|---|---|---|---|---|
+| pe_run | 9e-16 | 1.0e-2 / 1.1e-2 / 6.5e-3 / 2.5e-3 | 0.13 | 1.4e-3 / 1.1e-2 / 8.5e-4 / 6.2e-4 |
+| pe_pfloor | 7e-16 | 3.0e-5 / 3.7e-5 / 2.3e-5 / 1.7e-5 | 1.5e-4 | 3.6e-5 / 5.2e-5 / 1.8e-5 / 2.2e-5 |
+| r2_4443 | 1.7e-3 | 1.2e-4 / 4.0e-5 / 4.2e-5 / 9.4e-6 | 8.7e-4 | 1.1e-4 / 1.1e-4 / 7.0e-6 / 5.8e-5 |
+| running | 0.20 (D_0 == 0) | 1.0e-2 / 1.1e-2 / 4.3e-3 / 1.2e-3 | 0.13 | — |
 
 ## Evidence so far
 ### Taylor–Green 128³ (Δx = 1/128, h_RK3 = 1.0200e-4, window 400 h_RK3, E17 RK3 h/4 reference; flag on, band on)
