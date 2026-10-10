@@ -352,11 +352,19 @@ class ALin:
         return self.dt * self.Llin(v)
 
     def __call__(self, v):
+        """ONE Horner pass over the combined vector coefficients (as production A8): deg(E) applications of x plus one
+        for x v, instead of three separate polynomials (13 -> 6 x-applications for option B; same algebra)."""
         self.cnt["Alin"] += 1
         ws = self.ws
         Bv = self.B(v)
         t = self.B(self.X(v) + Bv)
-        return polymat(ws.E, self.X, v) - polymat(ws.Wnp1, self.X, Bv) - polymat(ws.Wd, self.X, t)
+        n = max(len(ws.E), len(ws.Wnp1), len(ws.Wd))
+        c = lambda a, k: a[k] if k < len(a) else 0.0  # noqa: E731
+        vecs = [c(ws.E, k) * v - c(ws.Wnp1, k) * Bv - c(ws.Wd, k) * t for k in range(n)]
+        acc = vecs[-1]
+        for vk in vecs[-2::-1]:
+            acc = vk + self.X(acc)
+        return acc
 
 
 class InnerGMRES:

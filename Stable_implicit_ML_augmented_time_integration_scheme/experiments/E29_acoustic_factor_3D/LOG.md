@@ -222,3 +222,29 @@
   Running: TGV 16^3, T = 36 dt(CFL 1) = 6 steps at CFL 6 (N = 36 / 18 / 12 / 9 / 6 at CFL 1 / 2 / 3 / 4 / 6), AC k=2
   face and heat-only; then the tight-solve arm (tau_in 1e-6) at CFL 3 and 6 on the same window. The queued fixed-step
   tight run was cancelled by its PID (27776) before it started. Incident logged in docs/INCIDENT_LOG.md.
+
+- 2026-10-10 00:31 EDT CFL 8 arms continued (TGV 16^3 step 1, isolated GCRO(10), cap 100; E28 T1 lessons 2 and 3):
+  | arm (one change from AC k=2 face, heat CG 1e-3) | its | true residual | inner residual after k=2 (median) |
+  |---|---|---|---|
+  | baseline (heat CG 1e-3) | 100 cap | 5.3e-2 | - |
+  | heat CG 1e-5 inside P | 100 cap | 6.9e-2 | 0.88 |
+  | heat CG 1e-7 inside P | 100 cap | 4.3e-2 | 0.89 |
+  | adiabatic B_P (w = 0) | 100 cap | 3.3e-1 | 0.71 |
+  | B_P (a') speed-matched dissipation, k=2 | 100 cap | 1.5e-1 | 0.66 |
+  | B_P (a'), k=10 | 100 cap | 7.5e-2 | 0.71 |
+  | (ref) central-6 B_P, k=10 | 72 ok | 2.9e-3 | 0.67 |
+  On this 3D state the heat CG tolerance does not bind at CFL 8 (1e-3 / 1e-5 / 1e-7 / 1e-10 all cap or give the same
+  72 its); the adiabatic base is worse (as T1 found at rest with heat it is the heat-consistent base that hurts; here,
+  in moving heated gas, w = 0 is worse). (a') has no negative Ritz value (min Re 0.06, max |lambda| 13.3) but performs
+  worse than central-6 in GCRO. Best CFL 8 arm so far: central-6 product, face L_lin, k = 10 (72 its, 148 f).
+  Next diagnostic queued: plain GMRES residual history on A_lin P^-1 (40 its, G0 and white right sides).
+  Fixed-window ladder (T = 36 dt(CFL 1)): CFL 1 done - AC k=2 face 35/35 steps, 22 f/step, error 3.04e-5; heat-only
+  35/35, 50 f/step, error 3.04e-5 (equal: same converged steps). Wall per step on the loaded laptop: heat-only 7-13 s,
+  AC 22-47 s (the A_lin products, 13 L + 2 L_lin each, dominate on CPU) - flagged: raw f favours AC 2.3x at CFL 1,
+  laptop wall favours heat-only ~3x; the GPU unit costs of L / L_lin decide (cluster).
+
+- 2026-10-10 00:36 EDT COST CHANGE (one change, identical algebra): ALin now evaluates
+  E(x)v - EW_{n+1}(x)Bv - EW_d(x)B(xv + Bv) in ONE Horner pass over the combined coefficient vectors (as production
+  A8): 6 x-applications per A_lin product instead of 13 (option B). Check vs the dense polynomial assembly 3.7e-16.
+  Runs started before 00:36 (ladder 1, the fixed-window ladder win36 and win36_tight, diag9) used the
+  13-L form: their L counts are 13 per A_lin product; later runs 6 per product.
