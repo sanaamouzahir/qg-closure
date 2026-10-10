@@ -1,4 +1,4 @@
-# E26 status (2026-10-10T03:40:33+00:00)
+# E26 status (2026-10-10T17:08:55+00:00)
 
 - SMOKE_PASS: 2026-10-09T19:22:31+00:00 {'SMOKE|LINID|TGVL_128': 'pass', 'SMOKE|STEP|TGVL_128|x10': 'pass', 'SMOKE|STEP|TGVL_64|x4': 'pass', 'SMOKE|STEP|Q1a_128|x100': 'pass', 'SMOKE|STEP|H1_128|x90': 'pass', 'SMOKE|STEP|HOT_64|x200': 'pass'}
 - FINAL_DONE: Fri Oct  9 19:35:43 EDT 2026
@@ -9,7 +9,7 @@
   - SMOKE|STEP|Q1a_128|x100: ok
   - SMOKE|STEP|H1_128|x90: ok
   - SMOKE|STEP|HOT_64|x200: ok
-- group T: 50/58 recorded; GROUP_DONE True
+- group T: 51/58 recorded; GROUP_DONE True
   - REFCHK|TGVL_128: ok
   - DIAG|TGVL_128|x2|base: ok
   - DIAG|TGVL_128|x5|base: ok
@@ -53,6 +53,7 @@
   - LOCK|TGVL_128|x40: ok
   - REF|TGVL_64: ok
   - RK3|TGVL_64: ok
+  - NEW|TGVL_64|x20|gt: ok
   - SPL|TGVL_64|x1: ok
   - SPL|TGVL_64|x2: ok
   - SPL|TGVL_64|x4: ok
@@ -60,9 +61,16 @@
   - SPL|TGVL_64|x20: ok
   - SPL|TGVL_64|x40: not_run:ladder_step_exceeds_split_max
   - SPLF|TGVL_64: ok
-- group W: 10/19 recorded; GROUP_DONE True
+- group W: 18/19 recorded; GROUP_DONE True
   - REF|Q1a_128: ok
   - RK3|Q1a_128: ok
+  - NEW|Q1a_128|x10|g: failed_step
+  - NEW|Q1a_128|x20|g: failed_step
+  - NEW|Q1a_128|x50|g: ok
+  - NEW|Q1a_128|x90|g: ok
+  - NEW|Q1a_128|x100|g: ok
+  - NEW|Q1a_128|x300|g: ok
+  - NEW|Q1a_128|x400|g: failed_step
   - SPL|Q1a_128|x10: ok
   - SPL|Q1a_128|x20: ok
   - SPL|Q1a_128|x50: ok
@@ -71,7 +79,8 @@
   - SPL|Q1a_128|x300: ok
   - SPL|Q1a_128|x400: ok
   - SPLF|Q1a_128: ok
-- group H: 16/17 recorded; GROUP_DONE True
+  - LOCK|Q1a_128|x20: ok
+- group H: 17/17 recorded; GROUP_DONE True
   - REF|H1_128: ok
   - RK3|H1_128: ok
   - NEW|H1_128|x10|g: ok
@@ -88,10 +97,17 @@
   - SPL|H1_128|x1000: ok
   - SPLF|H1_128: nonfinite
   - LOCK|H1_128|x90: ok
-- group B: 10/18 recorded; GROUP_DONE True
+  - LOCK|H1_128|x450: ok
+- group B: 16/18 recorded; GROUP_DONE True
   - SETUP|HOT_64: ok
   - REF|HOT_64: ok
   - RK3|HOT_64: ok
+  - NEW|HOT_64|x50|ii5g: ok
+  - NEW|HOT_64|x100|ii5g: ok
+  - NEW|HOT_64|x200|ii5g: ok
+  - NEW|HOT_64|x500|ii5g: ok
+  - NEW|HOT_64|x1000|ii5g: failed_step
+  - NEW|HOT_64|x3000|ii5g: failed_step
   - SPL|HOT_64|x50: ok
   - SPL|HOT_64|x100: ok
   - SPL|HOT_64|x200: ok

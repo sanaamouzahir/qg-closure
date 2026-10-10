@@ -1,6 +1,7 @@
 #!/bin/bash
 # Fetch results/GATE entries (+JOBS) from ORCD into the laptop results/GATE (one ssh call, tar+base64 over stdout).
 set -e
+_D="$(cd "$(dirname "$0")" && pwd)"; for _m in "$_D/../results/ORCD_DOWN" "$_D/../../E11_overnight_autonomy/ORCD_DOWN"; do [ -e "$_m" ] && { echo "ORCD_DOWN marker present ($_m): refusing" >&2; exit 97; }; done
 E="$(cd "$(dirname "$0")/.." && pwd)"
 D=${1:-GATE}
 mkdir -p "$E/results/$D"

@@ -1691,3 +1691,13 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   stopped by task ID / PID.
 - Rule: a queue-after-X wait tests a file written by X (or X's recorded PID), never a process-name query, and the
   waiter's log is checked once right after launch.
+
+## 2026-10-10 [E27 O1] ORCD socket expired while my polling loops kept calling ssh
+- Symptom: at 13:06 EDT (the laptop had been asleep since ~04:00) `wsl ssh orcdw` returned "Permission denied
+  (keyboard-interactive)": the WSL master socket was gone, so each poll became a fresh, failing login attempt.
+- Cause: background until-loops (every 300 s) do not stop on an authentication failure; after the laptop slept the
+  socket died and the loops kept trying (fail2ban risk on the ORCD login node).
+- Action: all O1 polling loops stopped (TaskStop); no retries; remote work continues on ORCD by itself (chains with
+  successors). Waiting for the socket to be re-established by Sanaa (Duo).
+- Rule: every polling loop exits on the first non-zero ssh status (no retry on auth failure); remote calls go through
+  code/orcd_call.sh, which writes results/ORCD_DOWN on an auth failure and refuses further calls while it exists.

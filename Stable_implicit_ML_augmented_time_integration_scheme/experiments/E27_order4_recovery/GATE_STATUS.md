@@ -1,8 +1,21 @@
 # GATE STATUS — order-4 gate (weekend orders 2026-10-09, E29 §0)
 
-**Status: IN PROGRESS.** Production-6c gate cells complete (results/GATE); the provisional gate candidate
+**Status: FAIL-BEST (provisional), IN PROGRESS** — see "Gate items" below.  Production-6c gate cells complete (results/GATE); the provisional gate candidate
 (pe_run + 6c in temperature form) is being rerun on every gate cell (results/GATE_T, chains T1–T3). Last update: see the
 git log of this file.
+
+## Gate items (weekend orders; production-6c numbers unless marked T; T-form costs are within ±10 % f)
+| item | Taylor–Green 128³ | strong heater 128³ | weak heater 128³ | hot bump 64³ |
+|---|---|---|---|---|
+| order ≥ 3.5 | PASS in the non-stiff range: scheme (floor-free) 3.86 (20→40×), 3.46 (40→80×); production 3.64 (10→20×, 10× at the solver floor); stiff range ≈ 2.2–2.4 (structural, every set incl. exact φ) | not judgeable: every method ≈ first order on this case (RK3 0.56–0.88 in the front band, split ≈ 1, ours 0.98–1.0, weights irrelevant) | not judgeable: ≈ first order (0.95), as the split | (not a ladder at common time) |
+| no failed guarded step to the ceiling | PASS with T form (150× and 200× pass; 200× = window limit); production 6c: ceiling [135, 150) | PASS to 450 h (1000 h fails for every set: ruled ceiling 450 h) | FAIL at 10× and 20× — config finding, same cells fail with the running weights (decision for Sanaa); 400× fails at step 1 | 500 passes; 1000 FAILS with pe_run (running weights and pe_pfloor pass) |
+| answer checks, 2 cells, deterministic | 10×: 4/10 (T: 5/10), 40×: 3/10 (T: 9/10) — not all steps pass | 90×: 10/10; 450×: 9/10 | 20×: 10/10; 90×: in GATE_T | 50/200: pending |
+| cost at target error vs RK3 and the corrected split | FAIL: RK3 at h reaches 4.1e-12 for 1200 f / 34 s, below the scheme's whole curve (best 3.1e-11 at 1684 f / 171 s); vs split at 1.48e-8: 0.96× f, 2.24× wall | FAIL vs split at equal error: 4.3–4.5× f, 6–9× wall (20×–90× targets); RK3's 8.4e-8 is below the scheme curve | FAIL vs split: 7.4× f / 8.4× wall at 6.1e-5, 38× f / 22× wall at 2.8e-4 | equal time: scheme 18× more accurate than the split at 5–20× its f cost; RK3 far more accurate at 10–30× the f |
+Tables: report/GATE_tables.md (production 6c), report/GATE_T_tables.md (T form, partial). Determinism: verified (below).
+Verdict logic: the order item passes where it can be judged; the cost item fails on every case with this solver
+configuration; the weak heater's failures are a config property. Final status after GATE_T and GATE_TP complete and
+Sanaa's rulings on the interpretation (order judged on Taylor–Green), the base-preconditioner change (T form) and the
+weak-heater config finding.
 
 ## Provisional gate candidate (coordinator decision 2026-10-10 ~02:00 under the weekend autonomy — DECISION FOR SANAA)
 **pe_run weights + the 6c heat preconditioner applied in temperature form** (dE = M⁻¹(r_E − e_T) + e_T, ρ and m kept,

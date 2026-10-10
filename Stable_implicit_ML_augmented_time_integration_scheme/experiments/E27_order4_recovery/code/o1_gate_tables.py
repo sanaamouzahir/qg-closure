@@ -18,6 +18,8 @@ import e26_tables as T  # noqa: E402
 
 T.E.SCHEME_PAUSED = False
 T.E.CASES["HOT_64"]["arm"] = "ii5g"
+T.E.ARM_DESC["ii5g"] = ("hot bump: as 'i5g' but u0 = u_n (E16 arm ii, no predictor), items 1+3+5, E1 + guard 1e-3; "
+                        "LINEAR weights; weight set from results/GATE/config.json")
 
 
 def det_summary():
@@ -37,6 +39,9 @@ def det_summary():
 
 
 def main():
+    if len(sys.argv) > 1:                              # optional: another gate results dir (e.g. GATE_T)
+        global GATE
+        GATE = os.path.abspath(sys.argv[1])
     tmp = tempfile.mkdtemp(prefix="o1gate_")
     os.makedirs(os.path.join(tmp, "entries"))
     for src in (os.path.join(GATE, "e26_comparators", "entries"), os.path.join(GATE, "entries")):
@@ -44,8 +49,9 @@ def main():
             if os.path.basename(p).startswith(("NEW__", "LOCK__")) and "e26_comparators" in src:
                 continue                                   # E26's paused scheme cells (none expected) never mix in
             shutil.copy(p, os.path.join(tmp, "entries"))
-    out = os.path.join(E27, "report", "GATE_tables.md")
-    sys.argv = ["e26_tables.py", tmp, out, os.path.join(E27, "report", "GATE_status_auto.md")]
+    tag = os.path.basename(GATE.rstrip("/\\"))
+    out = os.path.join(E27, "report", "%s_tables.md" % tag)
+    sys.argv = ["e26_tables.py", tmp, out, os.path.join(E27, "report", "%s_status_auto.md" % tag)]
     T.main()
     s = open(out, encoding="utf-8").read()
     s = s.replace("# E26 tables", "# E27 O1 GATE tables (E26 table code; set %s; hot bump arm ii5g)" %
