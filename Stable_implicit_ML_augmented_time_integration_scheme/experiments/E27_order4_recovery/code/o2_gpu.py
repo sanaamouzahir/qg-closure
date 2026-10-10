@@ -147,7 +147,8 @@ def write(eid, row):
         if os.path.exists(q):
             prov[os.path.basename(q)] = Z.sha_file(q)
     rec = {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
-           "node": os.environ.get("SLURMD_NODENAME"), "finished_utc": B._now(), "code_sha256": prov}
+           "node": os.environ.get("SLURMD_NODENAME"), "partition": os.environ.get("SLURM_JOB_PARTITION"),
+           "finished_utc": B._now(), "code_sha256": prov}
     Z.atomic_json(epath(eid), rec)
     log("recorded %s status=%s" % (eid, row.get("status")))
 

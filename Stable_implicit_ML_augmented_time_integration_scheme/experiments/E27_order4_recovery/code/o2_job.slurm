@@ -1,5 +1,6 @@
 #!/bin/bash
-#SBATCH -p mit_normal_gpu
+#SBATCH -p mit_preemptable
+#SBATCH --requeue
 #SBATCH --gres=gpu:l40s:1
 #SBATCH -c 8
 #SBATCH --mem=96G

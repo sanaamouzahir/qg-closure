@@ -41,7 +41,7 @@ CASE = "Q1a_128"
 # tag -> (M, failing step j, pe_run weights?)   x20pe = O1's step-19 limiter-flip failure with pe_run (floor2 went
 # non-finite there); x20 / x10 = the running-weight floors at steps 122 / 198
 TAGS = {"x20": (20, 122, False), "x10": (10, 198, False), "x20pe": (20, 19, True)}
-ARMS = ("base", "nofloor", "eps10", "eps01", "reset", "tin", "stall2g")
+ARMS = ("base", "nofloor", "eps10", "eps01", "reset", "tin", "stall2g")   # + "s2gfz" (diagnostic, listed last)
 
 
 def entries():
@@ -51,7 +51,21 @@ def entries():
     E += ["REP|%s|x10|%s" % (CASE, a) for a in ("base", "nofloor", "stall2g", "eps01", "reset")]
     E += ["SAVE|%s|x20pe|%d" % (CASE, TAGS["x20pe"][1])]
     E += ["REP|%s|x20pe|%s" % (CASE, a) for a in ("base", "stall2g", "nofloor")]
+    E += ["REP|%s|%s|s2gfz" % (CASE, t) for t in ("x20", "x10", "x20pe")]    # after the stall2g cells (coordinator)
     return E
+
+
+MAX_ATTEMPTS = 3
+
+
+def attempts_bump(eid, d):
+    q = os.path.join(RES, "attempts", eid.replace("|", "__") + ".n")
+    os.makedirs(os.path.dirname(q), exist_ok=True)
+    n = (int(open(q).read().strip() or 0) if os.path.exists(q) else 0) + d
+    with open(q + ".tmp", "w") as fh:
+        fh.write("%d\n" % n)
+    os.replace(q + ".tmp", q)
+    return n
 
 
 def epath(eid):
@@ -94,7 +108,8 @@ def redirect(tag):
 
 
 # ------------------------------------------------------------------------------------------------ instruments
-INS = {"iter": [], "pass": [], "prev": None}
+INS = {"iter": [], "pass": [], "prev": None, "last_change": None}
+FZ2 = {"masks": None, "fns": None, "f_true": None, "cx": None, "n_frozen": 0, "armed_at_pass": None}
 
 
 def hllc_codes(u, gas):
@@ -151,6 +166,7 @@ def install_instruments(cx, fr_fns):
                 if nn or rr:
                     per["%s" % (key,)] = [nn, rr]
             rec["lim_new"], rec["lim_released"], rec["lim_changes_by_key"] = new, rel, per
+            INS["last_change"] = (pm, masks) if (new or rel) else None
             ch = jnp.sum(codes != pc, axis=(1, 2, 3))
             rec["hllc_code_changes_per_axis"] = [int(x) for x in ch]
         INS["prev"] = (masks, codes)
@@ -213,6 +229,35 @@ def install_arm(arm):
     elif arm == "stall2g":
         import o2_cg
         F.E1Rule = o2_cg.make_stall2(F.E1Rule, guard=True)
+    elif arm == "s2gfz":
+        # DIAGNOSTIC (flag off unless this arm): stall2g + limiter freeze after detection.  When a pass stalls
+        # (|G_k| >= 0.9 |G_{k-1}|) AND its iterate changed the positivity-limiter mask, ONE mask = the union of the
+        # previous and the current decisions is applied to EVERY later f call of the step (o1_frozen 'app' mode),
+        # so the residual is smooth from then on.  The final accepted state is re-evaluated with the TRUE f
+        # ('unfrozen check', logged).
+        import o2_cg
+        Base = o2_cg.make_stall2(F.E1Rule, guard=True)
+        import jax
+
+        class Freeze(Base):
+            def update(self, g):
+                prev = self.hist[-1]
+                if (FZ2["masks"] is None and math.isfinite(g) and math.isfinite(prev) and g >= 0.9 * prev
+                        and INS.get("last_change") is not None):
+                    pm, cm = INS["last_change"]
+                    import jax.numpy as jnp
+                    FZ2["masks"] = {k: jnp.maximum(jnp.asarray(cm[k]), jnp.asarray(pm[k])) for k in cm}
+                    FZ2["armed_at_pass"] = len(self.hist) - 1
+                    fns, f_true = FZ2["fns"], FZ2["f_true"]
+
+                    def f_frozen(u):
+                        if isinstance(u, jax.core.Tracer):
+                            return f_true(u)
+                        FZ2["n_frozen"] += 1
+                        return fns["app"](u, FZ2["masks"])[0]
+                    FZ2["cx"].ops._f = f_frozen
+                return super().update(g)
+        F.E1Rule = Freeze
     elif arm == "tin":
         oc = F.arm_conf
         F.arm_conf = lambda c_, a_: dict(oc(c_, a_), tau_in=3e-4)
@@ -281,6 +326,7 @@ def run_rep(cx, tag, arm):
     meta = json.load(open(save_path(tag) + ".json"))
     hist = {k: jnp.asarray(z[k]) for k in ("un2", "fn2", "un1", "fn1", "un", "fn") if k in z.files}
     mem = {"q": [jnp.asarray(z["q%d" % i]) for i in range(meta["nq"])]} if meta["nq"] else {}
+    FZ2.update(fns=REPCTX["fns"], f_true=cx.ops._f, cx=cx)
     install_arm(arm)
     conf = F.arm_conf(CASE, "g")
     cls, cap = F.make_e15_class(CASE, F.class_arm("g"))
@@ -293,12 +339,28 @@ def run_rep(cx, tag, arm):
     t1 = time.perf_counter()
     out = F.run_step(cls, cap, cx, hist, dt, cfg, vcfg, dict(mem), list(meta["e_hist"]), jt, M, "g")
     rec = out[5]
-    return {"status": "ok", "arm": arm, "j": jt, "tau_in": conf["tau_in"], "eps_c": float(F.S8.EPS_C),
+    fz = None
+    if arm == "s2gfz":
+        u_acc = out[0]
+        ft = FZ2["f_true"](u_acc)
+        ff = REPCTX["fns"]["app"](u_acc, FZ2["masks"])[0] if FZ2["masks"] is not None else ft
+        fz = {"armed_at_pass": FZ2["armed_at_pass"], "n_frozen_calls": FZ2["n_frozen"],
+              "unfrozen_check_rel": float(jnp.sqrt(jnp.sum((ft - ff) ** 2)) / jnp.sqrt(jnp.sum(ft ** 2)))}
+        cx.ops._f = FZ2["f_true"]
+    return {"status": "ok", "arm": arm, "freeze": fz, "j": jt, "tau_in": conf["tau_in"], "eps_c": float(F.S8.EPS_C),
             "outer_cap": F.P.NEW.get("outer_cap"), "step": step_summary(rec), "iters": list(INS["iter"]),
             "gcro": list(INS["pass"]), "e1_log": rec.get("e1_log"), "wall_incl_compile_s": time.perf_counter() - t1}
 
 
+REPCTX = {}
+
+
 def run_entry(eid):
+    if not done(eid):
+        if attempts_bump(eid, +1) > MAX_ATTEMPTS:            # restartable on mit_preemptable: preempted runs retry,
+            Z.atomic_json(epath(eid), {"entry_id": eid, "row": {"status": "not_run:attempts_exhausted"},
+                                       "job_id": os.environ.get("SLURM_JOB_ID")})   # crash loops stop at 3
+            return
     if done(eid):
         return
     kind, case, tag, arg = eid.split("|")
@@ -318,6 +380,7 @@ def run_entry(eid):
     if getattr(Z.L, "jnp", None) is None:
         Z.L.jnp = Z.jnp
     fr_fns = FR.install(cx.ops.RC, Z.L.make_counted)
+    REPCTX["fns"] = fr_fns
     st = FR.selftest(fr_fns, cx.ops._f, cx.S.u)
     install_instruments(cx, fr_fns)
     O._capture()
@@ -333,6 +396,7 @@ def run_entry(eid):
     row["set_info"] = set_info
     prov = {p: O.sha_file(os.path.join(HERE, p)) for p in ("o2_stall.py", "o1_gate.py", "o1_frozen.py")}
     Z.atomic_json(epath(eid), {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
+                               "node": os.environ.get("SLURMD_NODENAME"), "partition": os.environ.get("SLURM_JOB_PARTITION"),
                                "finished_utc": GT.A4._now(), "code_sha256": prov})
     log("recorded %s status=%s" % (eid, row.get("status")))
 

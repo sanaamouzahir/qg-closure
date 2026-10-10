@@ -21,6 +21,11 @@ ENT = os.path.join(RES, "entries")
 POOL = "/orcd/pool/005/sanaamz/E27/O2/cg"
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+# PHASE 2 (2026-10-10): entries of kind P2 / PC run on the PROVISIONAL BASE = results/GATE_TP/config.json (pe_pfloor,
+# 6c in temperature form; o1_gate.run_new_gate installs both from that config).  Decided from argv BEFORE o1_gate is
+# imported (o1_gate reads GATE_RES at import); --next / --remaining need no config.
+if any(x.startswith(("P2|", "P2__", "PC|", "PC__")) for x in sys.argv[1:]):
+    os.environ["GATE_RES"] = os.path.join(E27, "results", "GATE_TP")
 import o1_gate as GT  # noqa: E402  (pure python at import; sets Z paths to GATE -> re-redirected below)
 
 Z, F, O, GD, GB = GT.Z, GT.F, GT.O, GT.GD, GT.GB
@@ -49,12 +54,21 @@ ST2_CELLS = [("H1_128", "g", 1500), ("H1_128", "g", 2250), ("H1_128", "g", 3000)
              ("Q1a_128", "g", 900), ("HOT_64", "ii5g", 200), ("HOT_64", "ii5g", 1000), ("HOT_64", "ii5g", 3000)]
 
 
+P2_IDENT = [("TGVL_128", 20), ("TGVL_128", 120), ("H1_128", 450), ("Q1a_128", 300), ("HOT_64", 200)]
+P2_CEIL = [("H1_128", 1000), ("H1_128", 1500), ("H1_128", 2250), ("Q1a_128", 400), ("Q1a_128", 540), ("Q1a_128", 675),
+           ("Q1a_128", 900), ("HOT_64", 1000), ("HOT_64", 3000), ("TGVL_128", 150), ("TGVL_128", 200)]
+PC_CELLS = [("Q1a_128", 50), ("Q1a_128", 90), ("Q1a_128", 300), ("Q1a_128", 400), ("H1_128", 90), ("H1_128", 450),
+            ("H1_128", 1000)]
+
+
 def entries():
-    return (["TI|%s|x%d|%s" % (c, M, t) for t in TI_TOLS for c, _, M in TI_CELLS]
+    return (["P2|%s|x%d|stall2g" % (c, M) for c, M in P2_IDENT + P2_CEIL]
+            + ["P2|H1_128|x1500|stall2gr2", "P2|Q1a_128|x540|stall2gr2"]
+            + ["PC|%s|x%d|1e-05" % (c, M) for c, M in PC_CELLS]
+            + ["TI|%s|x%d|%s" % (c, M, t) for t in TI_TOLS for c, _, M in TI_CELLS]
             + ["ST|%s|x%d|stall2" % (c, M) for c, _, M in ST_CELLS]
-            + ["ST|%s|x%d|stall2g" % (c, M) for c, _, M in ST_CELLS[:2] + [ST_CELLS[5]]]
-            + ["ST|%s|x%d|stall2g" % (c, M) for c, _, M in ST2_CELLS]
-            + ["ST|H1_128|x1000|stall2gr2", "ST|Q1a_128|x400|stall2gr2"]
+            # (PHASE 2: the stall2g ceiling / identity / replica cells run on the provisional base as P2 entries;
+            #  the gate-config stall2g copies queued earlier are dropped - superseded before they ran)
             + ["CG|%s|x%d|%s" % (c, M, t) for t in TOLS for c, _, M in CELLS])
 
 
@@ -108,6 +122,19 @@ def make_stall2(base, guard=False):
 STALL = {}
 
 
+MAX_ATTEMPTS = 3
+
+
+def attempts_bump(eid, d):
+    q = os.path.join(RES, "attempts", eid.replace("|", "__") + ".n")
+    os.makedirs(os.path.dirname(q), exist_ok=True)
+    n = (int(open(q).read().strip() or 0) if os.path.exists(q) else 0) + d
+    with open(q + ".tmp", "w") as fh:
+        fh.write("%d\n" % n)
+    os.replace(q + ".tmp", q)
+    return n
+
+
 def epath(eid):
     return os.path.join(ENT, eid.replace("|", "__") + ".json")
 
@@ -124,7 +151,10 @@ def next_entry():
     kf = os.path.join(os.path.dirname(RES), "KINDS_%s" % os.environ.get("SLURM_JOB_ID", "none"))
     if os.path.exists(kf):
         kinds = open(kf).read().strip()
-    ok = (lambda e: e.split("|")[0] in kinds.replace("+", ",").split(",")) if kinds else (lambda e: True)
+    kl = kinds.replace("+", ",").split(",")
+    if "ST" in kl:
+        kl += ["P2", "PC"]                                # PHASE 2: the queued 'ST' chain link runs the base cells
+    ok = (lambda e: e.split("|")[0] in kl) if kinds else (lambda e: True)
     return next((e for e in entries() if not done(e) and ok(e)), "")
 
 
@@ -160,6 +190,11 @@ def sums(row):
 
 
 def run_entry(eid):
+    if not done(eid):
+        if attempts_bump(eid, +1) > MAX_ATTEMPTS:            # restartable on mit_preemptable: preempted runs retry,
+            Z.atomic_json(epath(eid), {"entry_id": eid, "row": {"status": "not_run:attempts_exhausted"},
+                                       "job_id": os.environ.get("SLURM_JOB_ID")})   # crash loops stop at 3
+            return
     if done(eid):
         print("already recorded: %s" % eid)
         return
@@ -175,9 +210,11 @@ def run_entry(eid):
     assert GB.GUARD["c"] == 1e-3 and GB.BAND["on"] and GB.BAND["gcro_patched"], (GB.GUARD, GB.BAND)
     if cs.get("hot"):
         Z.X.CONF["heater"] = dict(Z.X.CONF["heater"], items=GD.e1_items("heater"), e10_variant="V135")
-    if kind == "CG":
+    if kind == "P2" or kind == "PC":
+        assert GT.config().get("set") == "pe_pfloor" and GT.config().get("heat_form") == "T", GT.config()
+    if kind == "CG" or kind == "PC":
         F.P.NEW = dict(F.P.NEW, tau_cg=float(tol))       # THE one change (heat-CG tolerance)
-    elif kind == "ST":
+    elif kind in ("ST", "P2"):
         F.E1Rule = make_stall2(F.E1Rule, guard=tol.startswith("stall2g"))   # THE one change (+ divergence guard)
     else:
         oc = F.arm_conf                                  # THE one change (GCRO inner tolerance tau_in)
@@ -190,9 +227,12 @@ def run_entry(eid):
     row = Z.guarded(GT.run_new_gate, cx, case, M, ARM[case])
     if row is None:
         return
-    row["tau_cg"] = float(tol) if kind == "CG" else F.P.NEW.get("tau_cg")
+    row["tau_cg"] = float(tol) if kind in ("CG", "PC") else F.P.NEW.get("tau_cg")
     row["tau_in"] = float(tol) if kind == "TI" else None
-    row["one_change"] = {"CG": "tau_cg", "TI": "tau_in", "ST": "stall2 (floor after two consecutive no-progress passes)"}[kind]
+    row["one_change"] = {"CG": "tau_cg", "PC": "tau_cg (provisional base)", "TI": "tau_in",
+                         "ST": "stall2 (floor after two consecutive no-progress passes)",
+                         "P2": "stall2 + divergence guard (provisional base: pe_pfloor, T-form 6c)"}[kind]
+    row["base"] = GT.config().get("set"), GT.config().get("heat_form", "prod")
     row["stall2_deferred"] = STALL.get("deferred", 0)
     row["stall2_guard_fired"] = STALL.get("guard_fired", 0)
     row["tau_cg_pred"] = F.P.NEW.get("tau_cg_pred")
@@ -201,7 +241,8 @@ def run_entry(eid):
     row["guard"] = dict(GB.GUARD)
     prov = {p: O.sha_file(os.path.join(HERE, p)) for p in ("o2_cg.py", "o1_gate.py", "o1_gpu.py", "e27_gpu.py")}
     rec = {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
-           "node": os.environ.get("SLURMD_NODENAME"), "finished_utc": GT.A4._now(), "code_sha256": prov}
+           "node": os.environ.get("SLURMD_NODENAME"), "partition": os.environ.get("SLURM_JOB_PARTITION"),
+           "finished_utc": GT.A4._now(), "code_sha256": prov}
     Z.atomic_json(epath(eid), rec)
     log("recorded %s status=%s" % (eid, row.get("status")))
 
@@ -214,7 +255,8 @@ def main():
         print(next_entry().replace("|", "__"))
     elif "--remaining" in a:
         kinds = os.environ.get("O2CG_KINDS", "")
-        print(sum(0 if (done(e) or (kinds and e.split("|")[0] not in kinds.replace("+", ",").split(","))) else 1 for e in entries()))
+        kl = kinds.replace("+", ",").split(",") + (["P2", "PC"] if "ST" in kinds else [])
+        print(sum(0 if (done(e) or (kinds and e.split("|")[0] not in kl)) else 1 for e in entries()))
     elif "--entry" in a:
         eid = a[a.index("--entry") + 1].replace("__", "|")
         assert eid in entries(), eid
