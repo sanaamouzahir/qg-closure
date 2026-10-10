@@ -8,7 +8,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 E27 = os.path.dirname(HERE)
 TABLE = os.path.join(os.path.dirname(E27), "E11_overnight_autonomy", "report", "ALL_RUNS_TABLE.md")
 NAME = {"H1_128": ("strong heater 128^3 (1/128)", "h_RK3", 9000), "Q1a_128": ("weak heater 128^3 (1/128)", "h_RK3", 2700),
-        "HOT_64": ("hot conduction bump 64^3 (1/64)", "dt_cond", None)}
+        "HOT_64": ("hot conduction bump 64^3 (1/64)", "dt_cond", None),
+        "TGVL_128": ("Taylor-Green 128^3, linear weights (1/128)", "h_RK3", 400)}
 STARTER = {"ts1": "first-order Taylor history (u_{-1} = u0 - dt f0, f_{-1} = f0 - dt Jf0; 2 f)",
            "ts2": "ts1 + one redo of the first step with Nddot0 from the discarded step",
            "ts0": "zeroth-order history (N_{-1} = N0)", "tsl": "ts1 with the slope term limited (th = min(1, 0.5|f0|/|dt Jf0|))",
