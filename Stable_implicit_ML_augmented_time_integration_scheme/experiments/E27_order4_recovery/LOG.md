@@ -148,3 +148,44 @@ Append-only. Times EDT, laptop clock.
 - Code: code/o2_gpu.py (entries DERIV / CELL; variants base, dconv, Lpred, Lmid, Lref1; band split of every error),
   code/o2_job.slurm (chain, one process per entry, o2_ job names). Deployed (DEPLOY OK, sha256 equal). Smoke job
   o2_SMK 25452588 (64³: derivative profile, one L-at-predictor cell, one exact-weight converged-solve cell).
+
+## Lane O1 (new weights; weekend orders 2026-10-09)
+- ~20:00 brief received (lane O1). Read the weekend orders, E27 report/tables/LOG/spec, code, E25 SPEC/BAND TODO, E26
+  LOG/code, memory notes, lessons registry. Sub-spec: spec/O1_design_spec.md.
+- Code: code/o1_gpu.py (A4 cell with ONE change = weight set from results/O1/sets/<name>.json, applied in the production
+  Horner form by swapping the e8_weights attributes in memory; heat preconditioner follows the denominator: real 6c
+  factor per real pole, ONE complex 6c solve per pole pair by partial fractions, COCG + complex Jacobi + exact-L
+  Richardson with L(complex) = L Re + i L Im); o1_job.slurm (chain), deploy_o1.sh, fetch_o1.sh, o1_tables.py,
+  test_o1_prec.py (laptop, numpy stand-ins: pf vs product 4.5e-17, E(dtK)M^-1 v = v 2.6e-14, 6c quality of the Route-2
+  apply 3.1e-2 vs production 5-factor 3.4e-2 against the dense exact inverse: TEST PASS).
+- INCIDENT (caught, no effect): first sbatch through `wsl ssh orcdw '<cmd>'` printed no id: WSL's shell expanded $USER /
+  $(sbatch ...) LOCALLY (squeue -u foam). No job created (squeue --me verified). Every remote command now goes through
+  `wsl ssh orcdw 'bash -s' <<'EOF'` (stdin, quoted heredoc). JOBS annotated. Resubmitted: job 25452609.
+- 3D r2_4443 (B2 Route-2 per-weight minimax set, 2 complex pairs + 1 real pole): smoke PASS (partial fractions vs
+  product form 2.8e-13 at tau 1e-12; E(X_k) M^-1 v = v 2.6e-10; one step S0 1e-6). Cells: 10x 1.385e-10, 20x 1.674e-9,
+  ORDER 3.60 (rat 2.43, kex 3.34); f raw 1039 / 663, wall 94 / 62 s (rat 977 / 667, 79 / 56 s). The 1D/scalar models
+  predicted no gain for this set (scalar PR worse than running) -> again 3D disagrees with the scalar ranking.
+- DESIGN FINDING (laptop, o1_design.py): define the local defect on polynomial-in-time solutions D_J(x) (u = s^J,
+  N = u' - Lu). Exact weights: D_0..D_3 == 0 for every x. Running set: D_0 == 0 (steady states exact) but D_1..D_3 up
+  to 0.15-0.20 at |x| = 5..20; r2_4443: D_0..D_3 ~ 1e-3 (D_0 no longer zero). Requiring E D_J == 0 as POLYNOMIALS
+  (J = 0..3) plus the x->0 values is a square linear system (24 x 24, rank 24) for degree-5 E: for EVERY E there is
+  exactly one "polynomial-exact" set, P = T4(E e^x) automatically, joint conditions automatically, and every weight
+  error is proportional to R_P = P/E - e^x (R_m = beta_m(x) R_P). Degree 4 E is inconsistent; degree 6 leaves one free
+  parameter. Scalar PR model: polynomial-exact sets reproduce the exact-weight errors (running E: within 2.6x;
+  4443 E: identical), 4-8 decades below the running and r2_4443 sets. rho <= 1 on the option-B map to zL = -2000 for all.
+- Queued (one change each vs rat): pe_run (polynomial-exact, RUNNING denominator: same E, P, preconditioner as
+  production -> isolates polynomial exactness), pe_r2 (polynomial-exact, 4443 denominator -> vs r2_4443 isolates the
+  numerators), pe_pfloor (polynomial-exact, the denominator minimising sup|P/E - e^x| on [-2000,0]: sup|R_P| 1.47e-4,
+  sup|R_m| <= 3.7e-5).
+- ~20:55 3D results (job 25452609, all cells ok): pe_run 1.422e-10 / 1.777e-9 order 3.64 (f 987/665, wall 79/55 s =
+  production); pe_r2 1.290e-10 / 1.590e-9, 3.62; pe_pfloor 1.289e-10 / 1.627e-9, 3.66. All four new sets within noise.
+  pe_run vs rat isolates the numerators: P, E, preconditioner identical -> the 3D gain is polynomial exactness, NOT P/E
+  damping of a start layer (the A4 hypothesis is refuted). Reported to main.
+- Coordinator items (21:00): stability of pe_run on the option-B map to zL = -2000 and the imaginary zN axis to 1000:
+  max rho over zL < 0 = 0.9901 at zL = -0.01, zN = 0.5i (physical root; same as running); per-zL maxima in
+  results/O1/design/stability_per_zL.json (code/o1_stab.py). PR ladders 2-600: results/O1/design/pr_scalar_pe_run.md.
+- GATE: set = pe_run (cheapest of sets within noise). spec/O1_gate_spec.md, code/o1_gate.py (E26 cells unpaused with the
+  weight set; band ON via code/e25_guard_band_copy.py = byte copy of E25's e25_guard.py, sha asserted; deterministic XLA
+  flag on every cell; chain stops on any code error). Chains: A 25454278 (TGV 128^3 ladder 2..150 + locks 10/40, TGV
+  64^3 20x, weak heater ladder + locks 20/90), B 25454279 (determinism quartet, strong heater ladder + locks 90/450,
+  hot bump ii5g 50..3000).

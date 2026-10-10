@@ -1,0 +1,113 @@
+{
+ "entry_id": "SMOKE|STEP|x20|pe_pfloor",
+ "row": {
+  "M": 20,
+  "smoke": true,
+  "status": "ok",
+  "set_info": {
+   "set": "pe_pfloor",
+   "taylor_checks": {
+    "P_minus_T4(E e^x)_max": 1.3877787807814457e-16,
+    "x0_values": {
+     "Wnp1": 0.6041666666666666,
+     "Wn": 0.4166666666666667,
+     "Wnm1": -0.02083333333333332,
+     "Wd": -0.125
+    },
+    "x0_max_dev": 1.3877787807814457e-17,
+    "joint_low_coeff_max": 1.1102230246251565e-16,
+    "E_from_poles_vs_stored_max": 3.3306690738754696e-16,
+    "E_from_poles_imag_max": 2.710505431213761e-20,
+    "pass": true
+   },
+   "poles": [
+    [
+     1.112756461670451,
+     5.139273716300031
+    ],
+    [
+     1.112756461670451,
+     -5.139273716300031
+    ],
+    [
+     4.157020644472195,
+     0.0
+    ],
+    [
+     3.449532353441982,
+     2.5053971978458396
+    ],
+    [
+     3.449532353441982,
+     -2.5053971978458396
+    ]
+   ],
+   "old_E": [
+    1.0,
+    -1.3902692056822616,
+    0.7731393857073546,
+    -0.21497437592980714,
+    0.029887225486597287,
+    -0.0016620515694919303
+   ],
+   "new_E": [
+    1.0,
+    -0.7006085568297601,
+    0.23240144373267047,
+    -0.04743911428204897,
+    0.006357145324864983,
+    -0.00047864309651467636
+   ],
+   "design": "polynomial-exact family (E D_J == 0, J = 0..3, x->0 values) with the denominator that minimises sup|P/E - e^x| on [-2000,0] (2 complex pairs + 1 real; E27 B2 P-floor 1.47e-4); in this family every R_m = beta_m(x) R_P, sup|R_m| <= 3.7e-5; residual 1.6e-16"
+  },
+  "step": {
+   "stop_fired": "E1",
+   "passes": 3,
+   "inner_its_per_pass": [
+    3,
+    5,
+    4
+   ],
+   "G0": 0.042244338309546846,
+   "G_final_over_G0": 3.353477417302805e-08,
+   "failed": false,
+   "fail_reason": null,
+   "n_f": 32,
+   "n_L": 179,
+   "n_Lk": 585,
+   "wall_s": 3.206514522433281,
+   "guard_refusals": 0,
+   "guard_c": 0.001,
+   "items": [
+    1
+   ],
+   "finite": true
+  },
+  "mheat_counts": {
+   "n_real_solves": 48,
+   "n_cplx_solves": 96,
+   "real_cg_its": 302,
+   "cplx_cg_its": 712,
+   "exact_L_jvps_in_prec": 120,
+   "n_prec_objects": 2
+  },
+  "verdict": "pass",
+  "entry_wall_s": 45.6695790537633,
+  "guard": {
+   "c": 0.001,
+   "family": "taylor_green",
+   "on": true,
+   "theta_clause": false
+  }
+ },
+ "job_id": "25452609",
+ "node": "node4205",
+ "finished_utc": "2026-10-10T00:47:50+00:00",
+ "code_sha256": {
+  "o1_gpu.py": "0a58ad721a869c96baaf7e8b8b726d36eaa2ff5e9bf3a54c9b5f735958d3f540",
+  "e27_gpu.py": "9f73e6f01a702f430adad806b39782654fee35c5dfcaaebb2e02f5492d400c69",
+  "e27_krylov.py": "40b0859e1f9adf4ee4a7c5a2aad4157364828923f157cddb2d7ed60f07e7bda0",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72",
+  "set:pe_pfloor": "79139cbf3d17aca4ea921e8a357cde9a0d40eeadff5529dcf01e35d900f75d44"
+ }
+}

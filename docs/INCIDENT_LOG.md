@@ -1573,3 +1573,14 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   with Krylov tolerance 1e-12 (S4) measures whether this noise is part of the exact-weight error.
 - Rule: a converged-solve reference must take its floor from the noisiest operator in the residual (FD slope ~1e-13,
   Krylov weights ~tol); check the update floor in a smoke before a production stall threshold is fixed.
+
+## 2026-10-09 [E27 O1] remote command expanded by the local WSL shell (empty sbatch id)
+- Symptom: `wsl ssh orcdw 'cd ...; j=$(sbatch ...); echo $j; squeue -u $USER'` printed an empty job id and
+  `squeue -u foam` (the WSL user). No job was created (squeue --me verified).
+- Cause: wsl passes the command line through its own shell, so $(...) and $VAR are expanded on the laptop before ssh
+  sees them (sbatch does not exist there; the error went nowhere). Likely also the cause of the empty id at the first
+  E27 A4 submission.
+- Action: every remote command is sent on stdin: `wsl ssh orcdw 'bash -s' <<'EOF' ... EOF` (quoted heredoc; deploy
+  scripts already did this). JOBS file annotated; resubmitted (25452609).
+- Rule: never put $ or $(...) in a `wsl ssh orcdw '...'` argument; remote logic goes through `bash -s` on stdin. Machine
+  check (second occurrence): E27_order4_recovery/code/check_orcd_calls.sh (grep; run before every deploy).
