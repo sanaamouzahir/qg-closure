@@ -18,3 +18,15 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
    - Open lead (being tested, group S5): below 10× the order FALLS (2.7 at 5→10, converged solve; ~2 from the developed
      start), the opposite of stiff order reduction; the small-Δt error is ~80–99 % high-k and fits A Δt² + B Δt⁴.
      Candidates: the one-sided FD slope (ε f''(f,f)/2 inside Δt² W_d Ṅ), limiter kinks, frozen κ′ in L.
+
+3. (2026-10-10 ~01:50, kept-space / false-claim study, GPU production code, LINEAR-weight f, running weights, first two
+   instrumented cells; arms pending in group SD)
+   - Weak heater 128³, 300 h_RK3 (8 steps, ok, err 3.35e-4 at 2700 h; 35 passes, 1156 f raw, 67 s): |A U_i − C_i|/|C_i|
+     grows with the pass index inside every step (≈1e-5 after pass 1, 1e-3…8e-3 by pass 4, 2.5e-2…2.8e-2 at passes
+     5–7). GCRO's estimate equals the true linear residual to 3 digits while the drift is ≤ 1e-2; in the one long step
+     (7 passes, accepted by the floor clause) it parted: claimed 1.50e-2 / 2.83e-2 / 2.37e-2 vs true 1.71e-2 / 3.62e-2 /
+     8.11e-2 → 1 false claim (> 1.5 τ, τ = 3e-2) in 35.
+   - Strong heater 128³, 1000 h_RK3: step 2 failed by the floor rule at 2.09e-2 |G0| after only 2 passes; both linear
+     solves were honest (true 9.29e-3 / 2.99e-2 vs claimed 9.29e-3 / 2.93e-2; drift 1.7e-3 / 1.6e-2). This failure is a
+     nonlinear (chord) stall, not a false linear claim. (E25's 1.03e-3 floors were with WENO5-Z f; this lane runs the
+     linear-weight f, so the cells are not identical.)

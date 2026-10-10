@@ -79,14 +79,17 @@ GROUPS = {
     "S5": (["CELL|TGVL_128|c100|x%d|pe|dconv" % M for M in (5, 10, 20, 2)]
            + ["CELL|TGVL_128|c100|x%d|pe|dconv+%s" % (M, v) for v in ("eps01", "eps10") for M in (5, 10)]),
     # kept-space drift (coordinator 2026-10-09 ~23:00, high priority): instrument first, then the one-change arms
-    "SD": (["CELL|H1_128|c0|x1000|rat|drift", "CELL|Q1a_128|c0|x300|rat|drift",
-            "CELL|TGVL_128|c0|x20|pe|drift", "CELL|TGVL_128|c0|x10|pe|drift"]
-           + ["CELL|H1_128|c0|x1000|rat|drift+%s" % v for v in ("reset", "recomp")]
-           + ["CELL|Q1a_128|c0|x300|rat|drift+%s" % v for v in ("reset", "recomp")]
-           + ["CELL|TGVL_128|c0|x%d|pe|drift+%s" % (M, v) for v in ("reset", "recomp") for M in (20, 10)]
-           + ["CELL|H1_128|c0|x1000|pe|drift", "CELL|Q1a_128|c0|x300|pe|drift"]
-           + ["CELL|TGVL_128|c0|x20|pe|tight+reset+drift", "CELL|TGVL_128|c0|x20|pe|tight+drift",
-              "CELL|H1_128|c0|x1000|rat|tight+reset+drift"]),
+    # kept-space / FD-product study (coordinator 2026-10-09 ~23:00, revised ~23:30): instrument = drift + FD accuracy
+    # along recycled vs random directions; arms carry (production) vs reset every solve; tight (+reset)
+    "SD": (["CELL|H1_128|c0|x1000|rat|drift+fdacc", "CELL|Q1a_128|c0|x300|rat|drift+fdacc",
+            "CELL|TGVL_128|c0|x20|pe|drift+fdacc", "CELL|TGVL_128|c0|x10|pe|drift+fdacc",
+            "CELL|H1_128|c0|x1000|rat|drift+reset", "CELL|Q1a_128|c0|x300|rat|drift+reset",
+            "CELL|TGVL_128|c0|x20|pe|drift+reset", "CELL|TGVL_128|c0|x10|pe|drift+reset",
+            "CELL|H1_128|c0|x1000|rat|drift+contin", "CELL|Q1a_128|c0|x300|rat|drift+contin",
+            "CELL|TGVL_128|c0|x20|pe|drift+contin", "CELL|TGVL_128|c0|x10|pe|drift+contin",
+            "CELL|H1_128|c0|x1000|pe|drift+fdacc", "CELL|Q1a_128|c0|x300|pe|drift+fdacc",
+            "CELL|TGVL_128|c0|x20|pe|tight+reset+drift", "CELL|TGVL_128|c0|x20|pe|tight+drift",
+            "CELL|H1_128|c0|x1000|rat|tight+reset+drift"]),
     "S2": (["CELL|TGVL_128|c0|x%d|pe|%s" % (M, v) for v in ("Lpred", "Lmid", "Lref1") for M in (20, 10)]),
 }
 MAX_ATTEMPTS = 3
@@ -105,6 +108,9 @@ def done(eid):
 
 
 def next_entry(g):
+    y = os.path.join(RES, "YIELD")                       # lines = SLURM job ids that must stop after their entry
+    if os.path.exists(y) and os.environ.get("SLURM_JOB_ID", "") in open(y).read().split():
+        return ""
     return next((e for e in GROUPS[g] if not done(e)), "")
 
 
@@ -303,7 +309,53 @@ def install_lplace(mode):
     FMm.F8 = F8w
 
 
-GSTATE = {"mode": "carry", "instrument": False, "recomp_f": 0}
+def fd_accuracy(st, kept, w, seed):
+    """FD chord-product accuracy along recycled vs random directions (coordinator 2026-10-09 ~23:30, E28 T3 reconciled).
+    For <= 4 kept directions U_i (oldest, two middle, newest) and 2 random directions (both in the solve's scaled space,
+    mapped to physical v = z / w): the production one-sided product J v = (f(u_n + e v) - f_n)/e,
+    e = EPS_C (1 + |u_n|) / |v|, and central products (f(u_n + e v) - f(u_n - e v))/(2e) at EPS_C x {1, 10}, all against
+    a 4th-order central reference at EPS 1e-5 (and its self-check at 1e-4).  Every f here is a diagnostic call (fdiag:
+    own counter, never the solve path).  Returns relative errors |Jv - Jv_ref| / |Jv_ref|."""
+    import numpy as np
+    import jax.numpy as jnp
+    R = F.R
+    un, fn, unl2 = st.un, st.fn, st.unl2
+    fd = st.fdiag
+    nrm = lambda a: float(R.l2(a))
+
+    def e_of(v, c):
+        return c * (1.0 + unl2) / nrm(v)
+
+    def central(v, c):
+        e = e_of(v, c)
+        return (fd(un + e * v) - fd(un - e * v)) / (2.0 * e)
+
+    def ref4(v, c):
+        e = e_of(v, c)
+        return (-fd(un + 2 * e * v) + 8 * fd(un + e * v) - 8 * fd(un - e * v) + fd(un - 2 * e * v)) / (12.0 * e)
+
+    n = kept.n
+    idx = sorted(set([0, n // 3, (2 * n) // 3, n - 1]))
+    rs = np.random.RandomState(4321 + seed)
+    dirs = [("kept%d" % i, kept.U[i] / w) for i in idx]
+    for k in range(2):
+        z = jnp.asarray(rs.randn(*kept.U[0].shape))
+        z = z / nrm(z)
+        dirs.append(("rand%d" % k, z / w))
+    out = []
+    c0 = float(F.R.S8.EPS_C)
+    for name, v in dirs:
+        r5 = ref4(v, 1e-5)
+        r4 = ref4(v, 1e-4)
+        rn = max(nrm(r5), 1e-300)
+        one = (fd(un + e_of(v, c0) * v) - fn) / e_of(v, c0)
+        out.append({"dir": name, "one_sided": nrm(one - r5) / rn, "central_c": nrm(central(v, c0) - r5) / rn,
+                    "central_10c": nrm(central(v, 10 * c0) - r5) / rn, "ref_selfcheck": nrm(r4 - r5) / rn,
+                    "pert_rel": e_of(v, c0) * nrm(v) / max(unl2, 1e-300)})
+    return out
+
+
+GSTATE = {"mode": "carry", "instrument": False, "recomp_f": 0, "fdacc": False}
 
 
 def install_gcro(mode, instrument):
@@ -347,6 +399,28 @@ def install_gcro(mode, instrument):
                 pre["recomp_f"] = st.nf - n0
                 GSTATE["recomp_f"] += st.nf - n0
             out = Base.solve(self, b, kept)
+            if mode == "contin" and out[4].get("status") == "ok":
+                # one change: on a FALSE convergence claim (true |b - A delta| > 1.5 tau |b|, production operator,
+                # counted f) continue the solve from the true residual (<= 3 restarts of the claim test)
+                delta, r, dh1, dh2, rec = out
+                bn = float(R.l2(b))
+                ncont, hist = 0, []
+                while ncont < 3:
+                    rt = b - self.As(delta)[0]
+                    tr = float(R.l2(rt)) / bn if bn > 0 else 0.0
+                    hist.append(tr)
+                    if tr <= 1.5 * self.tol:
+                        break
+                    d2, r2, _a, _b, rec2 = Base.solve(self, rt, kept)
+                    delta = delta + d2
+                    rec["new"] += rec2.get("new", 0)
+                    rec["cycles"] += rec2.get("cycles", 0)
+                    ncont += 1
+                    r = r2
+                rec["contin_true_rel_hist"] = hist
+                rec["contin_n"] = ncont
+                GSTATE["contin_solves"] = GSTATE.get("contin_solves", 0) + ncont
+                out = (delta, r, dh1, dh2, rec)
             if instrument and st is not None:
                 t1 = time.perf_counter()
                 w = st.norm.w
@@ -356,6 +430,12 @@ def install_gcro(mode, instrument):
                 d = dict(pre, kept_after=kept.n, est_rel=rec.get("final_rel"), status=rec.get("status"),
                          new=rec.get("new"))
                 d["true_lin_rel"] = float(R.l2(b - Ad(delta))) / bn if bn > 0 else None
+                d["tau"] = self.tol
+                d["cycles"] = rec.get("cycles")
+                d["claim"] = rec.get("status") == "ok"
+                d["false_claim"] = bool(d["claim"] and d["true_lin_rel"] is not None
+                                        and d["true_lin_rel"] > 1.5 * self.tol)
+                d["contin_n"] = rec.get("contin_n")
                 n = kept.n
                 if n:
                     idx = sorted(set([int(round(x)) for x in np.linspace(0, n - 1, min(n, 12))]))
@@ -370,6 +450,8 @@ def install_gcro(mode, instrument):
                     Uy = R.lincomb(list(y), kept.U)
                     Cy = R.lincomb(list(y), kept.C)
                     d["drift_comb"] = float(R.l2(Ad(Uy) - Cy)) / max(float(R.l2(Cy)), 1e-300)
+                if n and GSTATE.get("fdacc"):
+                    d["fdacc"] = fd_accuracy(st, kept, w, len(getattr(st, "_o2drift", [])))
                 if not hasattr(st, "_o2drift"):
                     st._o2drift = []
                 st._o2drift.append(d)
@@ -415,8 +497,10 @@ def run_cell(cx, case, c0, M, arm, var):
     else:
         B.install_arm(arm)
     parts = var.split("+")                                # composable diagnostics, e.g. "dconv+eps01"
-    if "drift" in parts or "reset" in parts or "recomp" in parts:
-        install_gcro("reset" if "reset" in parts else ("recomp" if "recomp" in parts else "carry"), "drift" in parts)
+    GSTATE["fdacc"] = "fdacc" in parts
+    if "drift" in parts or "reset" in parts or "recomp" in parts or "contin" in parts:
+        install_gcro("reset" if "reset" in parts else ("recomp" if "recomp" in parts else
+                     ("contin" if "contin" in parts else "carry")), "drift" in parts)
     if any(q in ("dconv",) or q.startswith("L") for q in parts):
         install_dconv()
     for q in parts:
@@ -430,7 +514,7 @@ def run_cell(cx, case, c0, M, arm, var):
             assert F.S8.EPS_C == e and F.R.S8.EPS_C == e, (F.S8.EPS_C, F.R.S8.EPS_C)
         elif q == "tight":
             install_tight()
-        elif q not in ("base", "kt12", "dconv", "drift", "reset", "recomp"):
+        elif q not in ("base", "kt12", "dconv", "drift", "reset", "recomp", "fdacc", "contin"):
             raise ValueError(var)
     K.STATS.update(calls=0, L=0, substeps=0, m_max=0, est_max_rel=0.0, breakdowns=0)
     end = END[case]
