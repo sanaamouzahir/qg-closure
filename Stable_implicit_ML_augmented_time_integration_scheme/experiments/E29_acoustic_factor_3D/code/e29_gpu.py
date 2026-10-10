@@ -1,0 +1,215 @@
+"""E29 cluster driver (ORCD Slurm GPU jobs only; NOT run before E27 GATE_STATUS = PASS or a main-thread instruction).
+
+Base = the gate configuration of E27 lane O1 (code/o1_gate.py, imported read-only): E26's own cell code (e26_gpu.run_new
+-> e15_gpu.march15 -> e10_reuse.StepR), the gate weight set (results/GATE/config.json, currently pe_run) installed by
+o1_gpu.install_set, the E25 guard WITH the floor band (o1_gate's byte copy), the deterministic-reduction flag, and the
+6c heat block in TEMPERATURE form (o1_gate.install_heat_wrapper(tform=True); provisional gate base 2026-10-10).
+E29 adds ONE object: the acoustic part of the preconditioner (e29_ops / e29_step.AcPrec), installed as the outermost
+wrapper of the heat preconditioner class F.R.MHeat:
+    M^-1 r = k GMRES iterations on A_lin from zero, right-preconditioned by mu(B_P)^-1 [M_heat^-1 r]
+    (M_heat = the installed temperature-form 6c instance itself; AcPrec heat='prod' so the T-form is not applied twice;
+    mu^-1 by ONE complex solve, pi-elimination + COCG/FFT to tau_ac; A_lin with the face-based frozen L_conv).
+Arms: 'base' = the gate scheme (heat-only, T-form); 'ac' = + the acoustic factor (k = 2, tau_ac 1e-6, face L_lin);
+      'ack1' = product only (k = 1).
+Cases: E29 variants of E26's cases with an ACOUSTIC-CFL ladder on a FIXED window (incident 2026-10-10): every M divides
+K, the error is read at the common end time K h_RK3 against the case's own RK3 h_RK3/4 reference (E26 run_ref at the
+checkpoints of the variant).  CFL(h_RK3) values: Taylor-Green from the developed small-grid states (vmax ~ 1.28; the
+PREP entry measures the 128^3 / 64^3 values and the ladders are re-derived from it before any NEW cell runs).
+Entries (pure python listing):  python e29_gpu.py --entries | --next | --remaining | --entry ID
+  PREP|<case>              acoustic CFL of h_RK3 and heat |x|max at the stored state (no step), written to PREP json
+  REF|<case>               RK3 at h_RK3/4 to the window end (E26 run_ref, checkpoints of the variant)
+  E29|<case>|x<M>|<arm>    the ladder cell
+"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+E29 = os.path.dirname(HERE)
+EXP = os.path.dirname(E29)
+O1_CODE = os.path.join(EXP, "E27_order4_recovery", "code")
+for _p in (O1_CODE, HERE):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+import o1_gate as G  # noqa: E402  (pure python at import; sets E26 paths to GATE -> re-bound below)
+
+Z, F = G.Z, G.F
+RES = os.environ.get("E29_RES") or os.path.join(E29, "results", "GPU")
+ENT = os.path.join(RES, "entries")
+POOL = "/orcd/pool/005/sanaamz/E29"
+for _k, _v in (("RES", RES), ("ENT", ENT), ("STEPS", os.path.join(RES, "steps")), ("SLICES", os.path.join(RES, "slices")),
+               ("POOL", POOL), ("REFDIR", os.path.join(POOL, "ref")), ("CKPT", os.path.join(POOL, "ckpt"))):
+    setattr(Z, _k, _v)
+
+# acoustic-CFL ladders on fixed windows (M in units of h_RK3; every M divides K)
+VARIANTS = {
+    "E29_TGV128": {"base": "TGVL_128", "K": 1440, "ladder": [60, 120, 180, 240, 360, 480], "cfl_h_est": 0.01673},
+    "E29_TGV64": {"base": "TGVL_64", "K": 2880, "ladder": [30, 60, 90, 120, 180, 240, 360, 480, 720, 960],
+                  "cfl_h_est": 0.0334},
+}
+ARMS = {"base": None, "ac": {"k": 2, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off"},
+        "ack1": {"k": 1, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off"}}
+# visc off: production Ops has no viscous-only residual; mu = 1e-6 on every scope case (viscous share of (J - L)v
+# measured 1e-5 on the developed TGV state, results/P3/llin_check.json) - declared
+AC_LOG = []
+
+
+def register_variants():
+    for name, v in VARIANTS.items():
+        cs = dict(Z.CASES[v["base"]])
+        cs.update({"K": v["K"], "ladder": list(v["ladder"]), "lock": [], "cbase": [v["K"] // 24], "ref": "own",
+                   "name": cs["name"] + " (E29 acoustic ladder)"})
+        cs.pop("diag", None)
+        Z.CASES[name] = cs
+    Z.bind()
+
+
+register_variants()
+
+
+def entries():
+    E = []
+    for name, v in VARIANTS.items():
+        E.append("PREP|%s" % name)
+        E.append("REF|%s" % name)
+        for M in v["ladder"]:
+            for arm in ("base", "ac"):
+                E.append("E29|%s|x%d|%s" % (name, M, arm))
+    return E
+
+
+def epath(eid):
+    return os.path.join(ENT, eid.replace("|", "__") + ".json")
+
+
+def done(eid):
+    return os.path.exists(epath(eid))
+
+
+def write(eid, row):
+    os.makedirs(ENT, exist_ok=True)
+    Z.atomic_json(epath(eid), {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID")})
+
+
+def gate_ok():
+    try:
+        return "PASS" in open(os.path.join(EXP, "E27_order4_recovery", "GATE_STATUS.md")).read().split("\n")[2] \
+            or os.environ.get("E29_PROCEED") == "1"
+    except OSError:
+        return os.environ.get("E29_PROCEED") == "1"
+
+
+def install_ac(popts):
+    """Outermost wrapper of F.R.MHeat (after install_set + the T-form wrapper): apply = AcPrec.apply."""
+    import e29_step as ST
+    from e28_weights import WeightSet
+    Base = F.R.MHeat
+    ws = WeightSet.from_json(os.path.join(EXP, "E27_order4_recovery", "results", "O1", "sets", G.config()["set"] + ".json"))
+
+    class _St:                                            # the attributes AcPrec reads from a step
+        pass
+
+    class MHeatAC(Base):
+        def __init__(self, ops, un, dt, tau):
+            Base.__init__(self, ops, un, dt, tau)
+            st = _St()
+            st.ws, st.dt, st.un, st.ops = ws, float(dt), un, ops
+            st.cx = _St()
+            st.cx.gas = (ops.sc.g, ops.sc.R)
+            st.L = F.R.Lop(ops, un, "exact")              # separate counter: A_lin's x applications
+            st.norm = Z.S6.Norm(un)
+            st.c = {"tau_cg": tau}
+            heat_inst = self
+
+            class _H:                                     # the installed (T-form) 6c instance as AcPrec's heat block
+                log = property(lambda s_: heat_inst.log)
+
+                def apply(s_, v):
+                    return Base.apply(heat_inst, v)
+            self._ac = ST.AcPrec(st, _H(), "AC", **popts)
+            self._acL = st.L
+
+        def apply(self, v, tau=None):
+            return self._ac.apply(v)
+
+        def __del__(self):
+            try:
+                c = self._ac.counters()
+                c.pop("S_its_per_solve", None)
+                c["L_in_Alin_exact"] = self._acL.n
+                c["walls"] = dict(self._ac.tim)
+                AC_LOG.append(c)
+            except Exception:
+                pass
+    MHeatAC.arm = getattr(Base, "arm", None)
+    F.R.MHeat = MHeatAC
+
+
+def run_prep(cx, case):
+    import jax.numpy as jnp
+    u = cx.S.u
+    g, R = cx.gas
+    rho = u[0]
+    vel = u[1:4] / rho
+    p = (g - 1) * (u[4] - 0.5 * jnp.sum(u[1:4] * vel, axis=0))
+    vmax = float(jnp.max(jnp.sqrt(g * p / rho) + jnp.sqrt(jnp.sum(vel ** 2, axis=0))))
+    N = u.shape[1]
+    return {"vmax": vmax, "cfl_of_h": vmax * cx.S.h_rk3 * N, "h_rk3": cx.S.h_rk3, "N": N,
+            "cfl_h_est_used": VARIANTS[case]["cfl_h_est"]}
+
+
+def run_cell(cx, case, M, arm):
+    G.O.install_set(G.config()["set"])
+    G.install_heat_wrapper(tform=True, check=False)
+    if ARMS[arm] is not None:
+        install_ac(ARMS[arm])
+    del AC_LOG[:]
+    row = Z.run_new(cx, case, M, "gt" if "TGV" in case else "g", "E29|%s|x%d|%s" % (case, M, arm))
+    if row is None:
+        return None
+    row["e29_arm"], row["e29_popts"] = arm, ARMS[arm]
+    row["ac_counts_per_step"] = list(AC_LOG)
+    row["M"], row["dt"] = M, M * cx.S.h_rk3
+    return row
+
+
+def run_entry(eid):
+    if done(eid):
+        return
+    assert gate_ok(), "E29 cluster runs need E27 GATE_STATUS PASS (or E29_PROCEED=1 from the main thread)"
+    p = eid.split("|")
+    kind, case = p[0], p[1]
+    os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + G.DETFLAG).strip()
+    cs = Z.CASES[case]
+    Z._imports(bool(cs.get("hot")))
+    G.GB.install(F, cs["fam"], band=True)
+    cx = Z.make_ctx(case)
+    G.O._capture()
+    if kind == "PREP":
+        row = run_prep(cx, case)
+    elif kind == "REF":
+        row = Z.guarded(Z.run_ref, cx, case)
+    elif kind == "E29":
+        row = Z.guarded(run_cell, cx, case, int(p[2][1:]), p[3])
+    else:
+        raise ValueError(eid)
+    if row is not None:
+        write(eid, row)
+
+
+def main():
+    a = sys.argv[1:]
+    if "--entries" in a:
+        print("\n".join(e.replace("|", "__") for e in entries()))
+    elif "--next" in a:
+        print(next((e for e in entries() if not done(e)), "").replace("|", "__"))
+    elif "--remaining" in a:
+        print(sum(1 for e in entries() if not done(e)))
+    elif "--entry" in a:
+        run_entry(a[a.index("--entry") + 1].replace("__", "|"))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
