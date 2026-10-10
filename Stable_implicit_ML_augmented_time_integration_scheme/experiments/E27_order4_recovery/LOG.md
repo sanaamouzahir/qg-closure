@@ -340,3 +340,15 @@ Append-only. Times EDT, laptop clock.
   the rule's floor registered on the first stalled pass. Stop-rule CANDIDATES floor2 / gabs queued (not rulings).
   Hot bump 1000 dt_cond: pe_run fails (pass cap), running weights complete (E1 30) -> second ceiling loss of pe_run;
   pe_pfloor arms queued (chain C2 25471085). TGV PRECCHK + temperature-form ceiling arms on chain D 25469818.
+- 01:56 EDT stop-rule candidates on weak heater 20x: floor2 -> second pass at step 19 NON-FINITE; gabs -> accepts
+  step 19 (d <= 0.1 e_est), step 20 NON-FINITE: the post-flip iterate is genuinely bad; neither rescues. TGV 128^3
+  heat-preconditioner check (production path): rho-noise 3.2 (20x) / 3.4e4 (135x), T form 4e-5 / 2.7e-2; m 0.12 / 1.2e3
+  vs 1.5e-6 / 7e-4; E identical. Temperature-form 6c (one change): TGV 150x with pe_run PASSES (E1, 3 passes, 8.78e-7,
+  1053 f, 124 s; production 6c failed); strong heater 450 h 7.052e-5 both forms (1566 vs 1580 f). Coordinator decision
+  (provisional, flagged for Sanaa): gate candidate = pe_run + 6c in temperature form; the gate cells rerun in
+  results/GATE_T (config heat_form T, kinds NEW/LOCK): chains T1 25473067 (TGV 128^3, hot bump, TGV 64^3), T2 25473068
+  (strong heater), T3 25473069 (weak heater). First submission 25473005-07 cancelled before start (kinds filter not
+  applied: an edit had silently missed its anchor -- now asserted).
+- GPU visibility: chain C2's first job recorded its two hot-bump pe_pfloor cells as error:context "not an L40S: 'cpu'"
+  (JAX saw no GPU); entries moved to results/GATE/superseded, requeued (C3 25472925). Every gate job now asserts at
+  start that JAX sees a GPU and refuses to run otherwise (o1_gate_job.slurm).

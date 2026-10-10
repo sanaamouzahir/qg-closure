@@ -28,7 +28,8 @@ import o1_gpu as O  # noqa: E402  (imports e27_gpu -> e26_gpu; pure python)
 
 Z, F, GD, A4 = O.Z, O.F, O.GD, O.A4
 ENT = os.path.join(GATE, "entries")
-POOL_GATE = "/orcd/pool/005/sanaamz/E27/gate"
+POOL_GATE = "/orcd/pool/005/sanaamz/E27/" + ("gate" if os.path.basename(GATE.rstrip("/")) == "GATE"
+                                               else os.path.basename(GATE.rstrip("/")).lower())
 for _k, _v in (("RES", GATE), ("ENT", ENT), ("STEPS", os.path.join(GATE, "steps")),
                ("SLICES", os.path.join(GATE, "slices")), ("POOL", POOL_GATE),
                ("REFDIR", "/orcd/pool/005/sanaamz/E26/ref"),          # E26's own references (heaters, hot bump)
@@ -58,8 +59,9 @@ ALT = {"TGVL_128": [(150, "running"), (150, "pe_pfloor"), (135, "pe_run")],
 VARIANTS = ("base", "baselog", "noitem3", "noitem5", "gcroreset", "unstart", "bandoff", "nodet", "tform", "limlog", "limlog_run")
 # 01:20 (coordinator, A1's finding): production check of the heat preconditioner on rho / m / E noise, every step
 PRECCHK = {"Q1a_128": [20], "TGVL_128": [20, 135]}
-TFORM = {"TGVL_128": [150], "H1_128": [450]}
-VAR = {"Q1a_128": [(20, "limlog"), (20, "limlog_run"), (20, "floor2"), (20, "gabs"), (10, "floor2"), (10, "gabs")]
+TFORM = {"TGVL_128": [150], "H1_128": [450]}   # the temperature-form gate runs in results/GATE_T (config heat_form)
+VAR = {"Q1a_128": [(20, "limlog"), (20, "limlog_run"), (20, "floor2"), (20, "gabs"), (10, "floor2"), (10, "gabs"),
+                   (20, "frozenlim"), (10, "frozenlim")]
        + [(M, v) for M in (20, 10) for v in VARIANTS if v not in ("limlog", "limlog_run")]}
 # floor2 / gabs = STOP-RULE CANDIDATES (diagnostic arms only; any stop-rule change needs Sanaa's ruling):
 #   floor2: the floor is registered only at the SECOND stalled pass (a single |G| increase -- e.g. after a positivity-
@@ -115,6 +117,9 @@ def entries():
         E += ["LOCK|%s|x%d" % (c, M) for M in LOCK.get(c, [])]
         E += ["ALTLOCK|%s|x%d|%s" % (c, M, w) for M, w in ALTLOCK.get(c, [])]
         E += ["TIGHT|%s|x%d|%s" % (c, M, w) for M, w in TIGHT.get(c, [])]
+    kinds = config().get("kinds")
+    if kinds:
+        E = [e for e in E if e.split("|")[0] in kinds]
     return E
 
 
@@ -169,6 +174,7 @@ def attempts_bump(eid, d):
 def run_det(cx, tag, eid):
     s = config()["set"]
     info = O.install_set(s)
+    heat_form_install()
     row = F.march15(cx, "H1_128", 1000, eid, 3, probe=True, arm="g")
     keep = ("stop_fired", "passes", "inner_its_per_pass", "G0", "G_final_over_G0", "failed", "fail_reason", "n_f",
             "err", "guard_refusals", "finite")
@@ -196,6 +202,7 @@ def run_diagrun(cx, eid):
 def run_new_gate(cx, case, M, arm):
     s = config()["set"]
     info = O.install_set(s)
+    heat_form_install()
     eid = "NEW|%s|x%d|%s" % (case, M, arm)
     if case == "HOT_64":
         assert arm == "ii5g"
@@ -476,8 +483,19 @@ def run_smooth(cx, case, tb):
     return out
 
 
+def heat_form_install():
+    """Gate config 'heat_form': 'prod' (default, production 6c) | 'T' (6c in temperature form, provisional gate
+    candidate 2026-10-10, flagged for Sanaa)."""
+    hf = config().get("heat_form", "prod")
+    assert hf in ("prod", "T"), hf
+    if hf == "T":
+        install_heat_wrapper(tform=True, check=False)
+    return hf
+
+
 GLOG = []
 LIMLOG = []
+FRZ = {}
 PCHK = []
 
 
@@ -562,6 +580,30 @@ def run_var(cx, case, M, v):
         F.arm_conf = conf2
     if v == "tform":
         install_heat_wrapper(tform=True, check=False)
+    if v == "frozenlim":                               # DIAGNOSTIC: limiter decisions frozen within a step (o1_frozen)
+        import o1_frozen as FR
+        import e10_prec
+        if getattr(Z.L, "jnp", None) is None:
+            Z.L.jnp = Z.jnp
+        fns = FR.install(cx.ops.RC, Z.L.make_counted)
+        FRZ["selftest"] = FR.selftest(fns, cx.ops._f, cx.S.u)
+        log("FROZENLIM selftest %s" % FRZ["selftest"])
+        f_true = FR.wrap_ops_f(cx.ops, fns)
+        inner_fz = e10_prec.install
+
+        def inst_fz(prec):
+            out = inner_fz(prec)
+            B = F.R.MHeat
+
+            class MHeatFZ(B):
+                def __init__(self, *a, **k):
+                    FR.new_step(f_true)
+                    B.__init__(self, *a, **k)
+            MHeatFZ.arm = getattr(B, "arm", None)
+            F.R.MHeat = MHeatFZ
+            return out
+        e10_prec.install = inst_fz
+        FRZ["mod"] = FR
     if v in ("floor2", "gabs"):
         import math
         BaseRule = F.E1Rule
@@ -663,6 +705,11 @@ def run_var(cx, case, M, v):
     row["xla_flags"] = os.environ.get("XLA_FLAGS", "")
     if v == "baselog":
         row["gcro_true_vs_claimed"] = GLOG
+    if v == "frozenlim":
+        FR = FRZ["mod"]
+        row["frozen_selftest"] = FRZ["selftest"]
+        row["frozen_counts"] = {k: FR.STEP[k] for k in ("n_frozen", "n_capture", "n_tracer")}
+        row["final_unfrozen_check_rel"] = FR.STEP["checks"]
     if v in ("limlog", "limlog_run"):
         steps, cur = [], None
         for x in LIMLOG:
@@ -694,7 +741,13 @@ def run_tform(cx, case, M):
     info = O.install_set(config()["set"])
     install_heat_wrapper(tform=True, check=False)
     eid = "TFORM|%s|x%d" % (case, M)
-    row = Z.run_new(cx, case, M, LADDER[case][0], eid)
+    if case == "HOT_64":
+        row = Z.G.march16(cx, "HOT_64", M, "ii", eid)
+        if row is not None:
+            row.update({k: v for k, v in Z.common(cx, case).items() if k not in row})
+            row = Z.summarize_steps(row, case, M)
+    else:
+        row = Z.run_new(cx, case, M, LADDER[case][0], eid)
     if row is None:
         return None
     row["set_info"] = info
@@ -706,6 +759,7 @@ def run_tform(cx, case, M):
 def run_lock_gate(cx, case, M):
     s = config()["set"]
     info = O.install_set(s)
+    heat_form_install()
     row = Z.run_lock(cx, case, M)
     if row is None:
         return None
@@ -777,6 +831,7 @@ def run_entry(eid):
         attempts_bump(eid, -1)
         return
     row["guard"] = dict(GB.GUARD)
+    row["heat_form"] = config().get("heat_form", "prod")
     row["band"] = {k: v for k, v in GB.BAND.items() if isinstance(v, (int, float, bool, str, type(None)))}
     write(eid, row)
 

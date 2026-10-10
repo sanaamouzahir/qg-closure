@@ -19,9 +19,10 @@ GEN=${GATE_GEN:-1}
 D=~/Stable_implicit_ML_augmented_time_integration_scheme
 E27=$D/experiments/E27_order4_recovery
 PY=$D/env/bin/python
-R=$E27/results/GATE
+R=${GATE_RES:-$E27/results/GATE}
 mkdir -p $R
 cd $E27/code
+$PY -c "import jax; d = jax.devices()[0]; assert d.platform == \"gpu\", d; print(\"== GPU visible to JAX:\", d.device_kind)" || { echo "== NO GPU visible to JAX: refusing to run"; exit 3; }
 export XLA_PYTHON_CLIENT_PREALLOCATE=false
 export XLA_PYTHON_CLIENT_MEM_FRACTION=0.95
 echo "== GATE_CASES=${GATE_CASES:-all}"
