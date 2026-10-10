@@ -34,7 +34,7 @@ def arms():
         desc = "%s + T form, starter %s%s" % (c["set"], c["starter"], "".join("; %s = %s" % (k, c[k]) for k in extra))
         out.append((f, base, desc))
     return out
-K = {"H1_128": 9000, "Q1a_128": 2700}
+K = {"H1_128": 9000, "Q1a_128": 2700, "TGVL_128": 400}
 
 
 def g(x, fmt="%.3g"):

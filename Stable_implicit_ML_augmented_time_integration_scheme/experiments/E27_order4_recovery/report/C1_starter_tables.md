@@ -9,6 +9,20 @@ window end, error after the first scheme step (the starter's local error shows h
 
 Raw f calls and wall s measured on the L40S; start = the starter (ts2: incl. the discarded first step) or the RK3 interval (baseline); steps = the kept scheme steps. The arms take ONE more scheme step than the baseline (it replaces the RK3 interval); both end at the same time.
 
+## C1_pf_tgv_ts2 — pe_pfloor + T form, starter ts2 (baseline results/GATE_TP)
+
+| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
+|---|---|---|---|---|---|---|---|---|---|
+| TGVL_128×20 | baseline GATE_TP | ok | 19/19 | 63 + 602 = 665 | 3.4 + 79.9 = 83.3 | 1.6e-09 | 1.48e-12 (start state) | 57 | None |
+| TGVL_128×20 | arm | ok | 20/20 | 32 + 632 = 664 | 4.2 + 83.0 = 87.2 | 1.74e-09 | 3.1e-09 (step 1) | 60 | None |
+| | end error arm ÷ baseline = 1.089 (difference 1.42e-10) | | | f ratio 0.998 | wall ratio 1.046 | | | | |
+| TGVL_128×40 | baseline GATE_TP | ok | 9/9 | 123 + 488 = 611 | 6.6 + 73.6 = 80.2 | 4.26e-08 | 1.76e-12 (start state) | 33 | None |
+| TGVL_128×40 | arm | ok | 10/10 | 44 + 546 = 590 | 6.5 + 82.9 = 89.4 | 3.16e-08 | 5.59e-08 (step 1) | 37 | None |
+| | end error arm ÷ baseline = 0.742 (difference -1.1e-08) | | | f ratio 0.966 | wall ratio 1.115 | | | | |
+| TGVL_128×80 | baseline GATE_TP | ok | 4/4 | 243 + 334 = 577 | 13.0 + 60.4 = 73.4 | 2.54e-07 | 2.73e-12 (start state) | 8 | None |
+| TGVL_128×80 | arm | ok | 5/5 | 84 + 410 = 494 | 14.7 + 73.0 = 87.7 | 2.85e-07 | 1.99e-07 (step 1) | 10 | None |
+| | end error arm ÷ baseline = 1.123 (difference 3.12e-08) | | | f ratio 0.856 | wall ratio 1.195 | | | | |
+
 ## C1_pf_ts0 — pe_pfloor + T form, starter ts0 (baseline results/GATE_TP)
 
 | cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
@@ -91,6 +105,35 @@ Cost at equal error, Q1a_128 (o1_cost_equal: split interpolated log-log at our e
 | our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
 |---|---|---|---|---|
 | 300× | 0.000345 | 287 / 69.3 | 23 / 3.5 | 12.33 / 19.77 |
+
+## C1_pf_ts1_norich — pe_run + T form, starter ts1; heat_rich = False (baseline results/C1_ts1)
+
+| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
+|---|---|---|---|---|---|---|---|---|---|
+| H1_128×450 | baseline C1_ts1 | ok | 20/20 | 2 + 226 = 228 | 0.3 + 37.8 = 38.1 | 7.2e-05 | 1.39e-05 (step 1) | 55 | None |
+| H1_128×450 | arm | failed_step | 8/20 | 2 + 773 = 775 | 0.2 + 157.7 = 157.9 | — | 1.4e-05 (step 1) | 30 | 8 |
+| H1_128×90 | baseline C1_ts1 | ok | 100/100 | 2 + 716 = 718 | 0.2 + 93.4 = 93.6 | 1.42e-05 | 4.9e-07 (step 1) | 204 | None |
+| H1_128×90 | arm | ok | 100/100 | 2 + 1773 = 1775 | 0.2 + 225.0 = 225.3 | 1.42e-05 | 4.91e-07 (step 1) | 311 | None |
+| | end error arm ÷ baseline = 1.000 (difference 1.32e-10) | | | f ratio 2.472 | wall ratio 2.407 | | | | |
+| Q1a_128×300 | baseline C1_ts1 | ok | 9/9 | 2 + 179 = 181 | 0.2 + 30.6 = 30.8 | 0.000345 | 0.000131 (step 1) | 37 | None |
+| Q1a_128×300 | arm | ok | 9/9 | 2 + 798 = 800 | 0.2 + 155.2 = 155.4 | 0.000344 | 0.000131 (step 1) | 37 | None |
+| | end error arm ÷ baseline = 0.997 (difference -1.12e-06) | | | f ratio 4.420 | wall ratio 5.040 | | | | |
+| Q1a_128×90 | baseline C1_ts1 | ok | 30/30 | 2 + 267 = 269 | 0.2 + 36.4 = 36.6 | 0.000101 | 1.4e-05 (step 1) | 71 | None |
+| Q1a_128×90 | arm | ok | 30/30 | 2 + 494 = 496 | 0.2 + 62.5 = 62.8 | 0.000101 | 1.4e-05 (step 1) | 90 | None |
+| | end error arm ÷ baseline = 1.000 (difference 3.89e-08) | | | f ratio 1.844 | wall ratio 1.713 | | | | |
+
+Cost at equal error, H1_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 90× | 1.42e-05 | 1775 / 225.3 | 239 / 21.7 | 7.42 / 10.40 |
+
+Cost at equal error, Q1a_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 90× | 0.000101 | 496 / 62.8 | 56 / 6.2 | 8.85 / 10.05 |
+| 300× | 0.000344 | 800 / 155.4 | 23 / 3.5 | 34.34 / 44.26 |
 
 ## C1_pf_ts2 — pe_pfloor + T form, starter ts2 (baseline results/GATE_TP)
 

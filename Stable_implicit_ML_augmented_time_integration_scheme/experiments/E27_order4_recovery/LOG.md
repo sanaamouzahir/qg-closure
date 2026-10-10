@@ -466,3 +466,13 @@ Append-only. Times EDT, laptop clock.
   14-37 f each, no failure, G0 of the first ramp step 8e-4 (vs 2090 at full dt). ADOPTED for the hot-bump family
   (WEEKEND_ORDERS line, E25 registry). Follow-up h_ramp 2 queued (C1i). Equal time vs the split cell: 4.3-5.6x f, 7-10x
   more accurate. Report sections 6-7 updated; tables code generalised to every C1 folder.
+- 2026-10-10 15:17 EDT heat block WITHOUT the 6c Richardson correction (C1_pf_ts1_norich, pe_run + ts1, vs C1_ts1): REJECTED.
+  Strong heater 450 h FAILS at step 8 (775 f / 158 s spent); 90 h 1775 f / 225 s vs 718 / 94 (error same); weak heater
+  300 h 800 / 155 vs 181 / 31; 90 h 496 / 63 vs 269 / 37. Same lesson as tau_cg 1e-2: the block's accuracy is what keeps
+  inner its at ~1 per pass; any cheaper-but-weaker block loses 2-5x.
+- 2026-10-10 15:17 EDT Taylor-Green order check, ts2 (C1_pf_tgv_ts2 vs GATE_TP): end errors at 400 h 1.74e-9 / 3.16e-8 / 2.85e-7 at 20 /
+  40 / 80x (RK3 start 1.60e-9 / 4.26e-8 / 2.54e-7); slopes 4.18 / 3.17 (RK3 start 4.73 / 2.58): no order loss
+  visible (both pairs move within the solve-error noise of these cells). First-interval error 3.1e-9 / 5.6e-8 / 2.0e-7
+  (start layer at t0) is damped. Cost: 664 / 590 / 494 f vs 665 / 611 / 577 f, wall 87.2 / 89.4 / 87.7 s vs 83.3 /
+  80.2 / 73.4 s: on Taylor-Green the RK3 start is cheap in wall (0.054 s per f vs ~0.13 s per scheme f) and small at
+  <= 80x, so ts2 saves <= 14 % f and LOSES wall; not proposed for Taylor-Green at the current ladder. tsr / ts1 pending.
