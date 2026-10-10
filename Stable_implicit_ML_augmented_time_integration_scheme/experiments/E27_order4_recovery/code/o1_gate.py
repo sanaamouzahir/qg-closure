@@ -51,7 +51,22 @@ LOCK = {"TGVL_128": [10, 40], "Q1a_128": [20, 90], "H1_128": [90, 450]}
 # ceiling diagnostics (added 2026-10-09 ~21:40 after TGV 150x failed with pe_run): the same NEW cell with another weight
 # set ('running' = production weights, no swap), ONE change vs the gate cell
 ALT = {"TGVL_128": [(150, "running"), (150, "pe_pfloor"), (135, "pe_run")],
-       "H1_128": [(10, "running"), (20, "running")]}     # ~22:30: strong-heater 10x/20x errors 30-500x E25's
+       "H1_128": [(10, "running"), (20, "running")],     # ~22:30: strong-heater 10x/20x errors 30-500x E25's
+       "HOT_64": [(1000, "running"), (1000, "pe_pfloor"), (3000, "pe_pfloor")],                    # 00:58: hot bump 1000 dt_cond pass cap with pe_run
+       "Q1a_128": [(20, "running"), (10, "running")]}    # 00:37: weak heater 10x / 20x failed steps with pe_run
+# 01:00 (coordinator STOP): weak-heater failure diagnosis, ONE change per arm vs the gate cell (full 2700 h march)
+VARIANTS = ("base", "baselog", "noitem3", "noitem5", "gcroreset", "unstart", "bandoff", "nodet", "tform", "limlog", "limlog_run")
+# 01:20 (coordinator, A1's finding): production check of the heat preconditioner on rho / m / E noise, every step
+PRECCHK = {"Q1a_128": [20], "TGVL_128": [20, 135]}
+TFORM = {"TGVL_128": [150], "H1_128": [450]}
+VAR = {"Q1a_128": [(20, "limlog"), (20, "limlog_run"), (20, "floor2"), (20, "gabs"), (10, "floor2"), (10, "gabs")]
+       + [(M, v) for M in (20, 10) for v in VARIANTS if v not in ("limlog", "limlog_run")]}
+# floor2 / gabs = STOP-RULE CANDIDATES (diagnostic arms only; any stop-rule change needs Sanaa's ruling):
+#   floor2: the floor is registered only at the SECOND stalled pass (a single |G| increase -- e.g. after a positivity-
+#           limiter flip -- no longer fails the step at once); pass cap unchanged
+#   gabs  : where the ruled rule would fail on a floor > 1e-3|G0|, accept instead if the last update norm d_k is
+#           <= 0.1 x the step's time-error estimate e_est (an absolute floor in solution units, set by f's
+#           non-smoothness: the iteration cannot reduce |G| below the jump of a limiter flip)
 # answer-check diagnostics (added ~21:55 after the TGV 40x answer check passed 3/10 with pe_run): same lockstep cell with
 # another weight set; steps/checkpoints go to their own folders (the lockstep record id is fixed inside E15's run_lock)
 ALTLOCK = {"TGVL_128": [(40, "running")]}
@@ -88,11 +103,15 @@ def entries():
         E += ["LIMCOUNT|H1_128|ref"]   # ~23:10: positivity-limiter activations of f along the reference trajectory
         E += ["RK3H|H1_128|half"]   # ~23:05: RK3's own order on the strong heater (RK3 at h/2 vs h vs the h/4 ref)
         E += ["RK3H|H1_128|regions"]   # the same with the pre-registered regional errors (first run predates them)
+        # SMOOTH|H1_128|Tb0.2 (smoothed-background arm) held: coordinator 01:00 -- weak-heater diagnosis first
     for c in order:
         arm, Ms = LADDER[c]
-        E += ["ALT|%s|x%d|%s" % (c, M, w) for M, w in ALT.get(c, []) if c == "H1_128"]   # first: decides the case
+        E += ["ALT|%s|x%d|%s" % (c, M, w) for M, w in ALT.get(c, []) if c in ("H1_128", "Q1a_128")]   # first: decides the case
+        E += ["PRECCHK|%s|x%d" % (c, M) for M in PRECCHK.get(c, [])]
+        E += ["VAR|%s|x%d|%s" % (c, M, v) for M, v in VAR.get(c, [])]
+        E += ["TFORM|%s|x%d" % (c, M) for M in TFORM.get(c, [])]
         E += ["NEW|%s|x%d|%s" % (c, M, arm) for M in Ms]
-        E += ["ALT|%s|x%d|%s" % (c, M, w) for M, w in ALT.get(c, []) if c != "H1_128"]
+        E += ["ALT|%s|x%d|%s" % (c, M, w) for M, w in ALT.get(c, []) if c not in ("H1_128", "Q1a_128")]
         E += ["LOCK|%s|x%d" % (c, M) for M in LOCK.get(c, [])]
         E += ["ALTLOCK|%s|x%d|%s" % (c, M, w) for M, w in ALTLOCK.get(c, [])]
         E += ["TIGHT|%s|x%d|%s" % (c, M, w) for M, w in TIGHT.get(c, [])]
@@ -202,7 +221,14 @@ def run_alt(cx, case, M, which):
     eid = "ALT|%s|x%d|%s" % (case, M, which)
     info = None if which == "running" else O.install_set(which)
     arm = LADDER[case][0]
-    row = Z.run_new(cx, case, M, arm, eid)
+    if case == "HOT_64":                               # same path as the gate cell: E16 arm ii (u0 = u_n)
+        row = Z.G.march16(cx, "HOT_64", M, "ii", eid)
+        if row is None:
+            return None
+        row.update({k: v for k, v in Z.common(cx, case).items() if k not in row})
+        row = Z.summarize_steps(row, case, M)
+    else:
+        row = Z.run_new(cx, case, M, arm, eid)
     if row is None:
         return None
     row["alt_weights"] = which
@@ -370,6 +396,313 @@ def run_rk3half(cx, case):
             "method": "SSP-RK3 at h_RK3/2, counted linear-weight f (positivity limiters on)"}
 
 
+SMOOTH_K = 900          # window of the smoothed arm (h_RK3 units of the original case)
+SMOOTH_MS = (10, 20, 50)
+
+
+def run_smooth(cx, case, tb):
+    """DIAGNOSTIC ARM (case definitions untouched): the strong-heater state at t0 with the cold background raised
+    smoothly, T_new = sqrt(T^2 + Tb^2) (energy E += rho c_v (T_new - T), rho and momentum unchanged), Tb = 0.2
+    (kappa(Tb)/kappa(Tmax) = 0.019: no degenerate-kappa front).  Same h_RK3 (heat limit set by Tmax, unchanged).
+    Own reference: RK3 at h/4 over 900 h (states kept in memory at the checkpoints); RK3 at h and h/2 for the
+    reference quality; ours (pe_run, gate config) and the corrected split at 10 / 20 / 50 x; regional errors at the end;
+    limiter counter at t0.  Records go to their own steps / checkpoint folders (no collision with gate cells)."""
+    jnp, np = Z.jnp, Z.np
+    for m in (F, Z):
+        m.STEPS = os.path.join(GATE, "steps_smooth")
+        m.CKPT = os.path.join(POOL_GATE, "ckpt_smooth")
+    sc = cx.ops.sc
+    u0 = cx.S.u
+    T = sc.temperature(u0)
+    Tn = jnp.sqrt(T * T + tb * tb)
+    us = u0.at[4].set(u0[4] + u0[0] * sc.cv * (Tn - T))
+    Tchk = sc.temperature(us)
+    out = {"status": "ok", "Tb": tb, "T_min_new": float(jnp.min(Tchk)), "T_max_new": float(jnp.max(Tchk)),
+           "T_max_old": float(jnp.max(T)), "max_rel_T_recon": float(jnp.max(jnp.abs(Tchk - Tn) / Tn)), "K": SMOOTH_K}
+    cx.S.u = us
+    Z.CASES[case] = dict(Z.CASES[case], K=SMOOTH_K, ladder=list(SMOOTH_MS), cbase=[90])
+    if getattr(Z.L, "jnp", None) is None:
+        Z.L.jnp = Z.jnp
+    _, c0 = jax_jit(Z.L.make_counted(cx.ops.RC))(us)
+    out["limiter_counts_t0"] = [float(x) for x in np.asarray(c0)]
+    h = cx.S.h_rk3
+    rk3 = Z.rk3_counted(cx)
+    C = sorted(c for c in Z.checkpoints(case) if c <= SMOOTH_K)
+    out["checkpoints"] = C
+    refs, t0 = {}, time.perf_counter()
+    u, prev = us, 0
+    for c in C:
+        for _ in range(4 * (c - prev)):
+            u = rk3(u, h / 4)
+        u = Z.S6.sync(u)
+        refs[c] = u
+        prev = c
+    out["wall_ref_s"] = time.perf_counter() - t0
+    out["ref_finite"] = bool(F.finite(u))
+
+    def ref_of(case_, tag, c, shape):
+        assert c in refs, ("smooth arm: no reference at", c)
+        return refs[c]
+    old = (F.load_ref, Z.load_ref)
+    F.load_ref = Z.load_ref = ref_of
+    rk = {}
+    for name, sub in (("rk3_h", 1), ("rk3_h2", 2)):
+        u, prev, e = us, 0, {}
+        for c in C:
+            for _ in range(sub * (c - prev)):
+                u = rk3(u, h / sub)
+            u = Z.S6.sync(u)
+            e[c] = Z.nrm_err(u, refs[c])
+            prev = c
+        rk[name] = e
+    out["rk3_errs"] = rk
+    log("SMOOTH Tb %g: ref %.0f s; RK3 h %s; h/2 %s" % (tb, out["wall_ref_s"], rk["rk3_h"].get(C[-1]),
+                                                         rk["rk3_h2"].get(C[-1])))
+    O.install_set(config()["set"])
+    cells = {}
+    for M in SMOOTH_MS:
+        r = Z.run_new(cx, case, M, "g", "SMOOTH|%s|x%d|g" % (case, M))
+        if r is None:
+            out["status"] = "checkpointed"
+            break
+        keep = {k: r.get(k) for k in ("status", "errs", "totals", "failed_at_interval", "fail_reason")}
+        cells["ours_x%d" % M] = keep
+        s = Z.run_split(cx, case, M)
+        cells["split_x%d" % M] = {k: (s or {}).get(k) for k in ("status", "errs", "rows")} if s else None
+        log("SMOOTH x%d ours %s split %s" % (M, (keep.get("errs") or {}).get(SMOOTH_K),
+                                            ((s or {}).get("errs") or {}).get(SMOOTH_K)))
+    out["cells"] = cells
+    F.load_ref, Z.load_ref = old
+    return out
+
+
+GLOG = []
+LIMLOG = []
+PCHK = []
+
+
+def install_heat_wrapper(tform=False, check=False):
+    """Outermost wrapper of the installed heat preconditioner class (after install_set's): tform = apply the same
+    factors in TEMPERATURE form (A1, E29 LOG 2026-10-10 00:59): dE = M^-1(r_E - e_T) + e_T, rho and m kept,
+    e_T = u.dm - |u|^2/2 drho + c_v T drho at u_n; check = at every construction (= every step) measure
+    |E(X) H v - v| / |v| for white noise in rho only, m only, E only (scheme-norm scaling of u_n), E(X) by the production
+    Horner with the production exact heat JVP L at u_n, H = this instance (production tau) -- both forms."""
+    import e10_prec
+    inner = e10_prec.install
+    jnp = Z.jnp
+
+    def inst(prec):
+        out = inner(prec)
+        Base = F.R.MHeat
+
+        class MHeatW(Base):
+            def __init__(self, ops, un, dt, tau):
+                Base.__init__(self, ops, un, dt, tau)
+                sc = ops.sc
+                self._uvel = un[1:4] / un[0]
+                self._cvT = sc.cv * sc.temperature(un)
+                self._tform = tform
+                if check:
+                    self._check(ops, un, dt)
+
+            def _eT(self, v):
+                return (jnp.sum(self._uvel * v[1:4], axis=0) - 0.5 * jnp.sum(self._uvel ** 2, axis=0) * v[0]
+                        + self._cvT * v[0])
+
+            def apply_T(self, v, tau=None):
+                eT = self._eT(v)
+                w = jnp.zeros_like(v).at[4].set(v[4] - eT)
+                return v.at[4].set(Base.apply(self, w, tau)[4] + eT)
+
+            def apply(self, v, tau=None):
+                return self.apply_T(v, tau) if self._tform else Base.apply(self, v, tau)
+
+            def _check(self, ops, un, dt):
+                import jax
+                L = F.R.Lop(ops, un, "exact")
+                w = Z.S6.Norm(un).w
+                nrm = lambda a: float(jnp.sqrt(jnp.sum((a * w) ** 2)))
+                key = jax.random.PRNGKey(len(PCHK) + 7)
+                rec = {"k": len(PCHK)}
+                sc_ = jnp.max(jnp.abs(un.reshape(5, -1)), axis=1).reshape((5, 1, 1, 1))
+                for name, rows in (("rho", [0]), ("m", [1, 2, 3]), ("E", [4]), ("all", [0, 1, 2, 3, 4])):
+                    key, sk = jax.random.split(key)
+                    z = jax.random.normal(sk, un.shape, dtype=un.dtype) * sc_
+                    mask = jnp.zeros((5, 1, 1, 1)).at[jnp.asarray(rows)].set(1.0)
+                    v = z * mask
+                    for form, fn in (("prod", lambda q: Base.apply(self, q)), ("T", self.apply_T)):
+                        hv = fn(v)
+                        r = A4.K.horner(L, dt, list(F.R.W8.ECO), hv) - v
+                        rec["%s_%s" % (name, form)] = nrm(r) / nrm(v)
+                PCHK.append(rec)
+                log("PRECCHK step %d: %s" % (rec["k"], {k: "%.2e" % v for k, v in rec.items() if k != "k"}))
+        MHeatW.arm = getattr(Base, "arm", None)
+        F.R.MHeat = MHeatW
+        return out
+    e10_prec.install = inst
+
+
+def run_var(cx, case, M, v):
+    """Weak-heater failure diagnosis: the gate cell (pe_run, E26 arm g, band on, flag on) with ONE change:
+    noitem3 / noitem5 = reuse item 3 / 5 off; gcroreset = GCRO kept space cleared at every solve; unstart = u0 = u_n
+    instead of the SBDF2 predictor; bandoff = floor band off; nodet = deterministic XLA flag off; base = the gate cell
+    again (reproducibility); baselog = base + per-solve TRUE linear residual |b - A d|/|b| vs GCRO's claimed one (one
+    extra chord-operator product per solve, excluded from nothing: diagnostic cost)."""
+    info = None if v == "limlog_run" else O.install_set(config()["set"])   # limlog_run: running weights (fails at 122)
+    R = F.R
+    if v in ("noitem3", "noitem5"):
+        drop = 3 if v == "noitem3" else 5
+        base_conf = F.arm_conf
+
+        def conf2(case_, arm):
+            c = dict(base_conf(case_, arm))
+            if arm == "g":
+                c["items"] = tuple(i for i in c["items"] if i != drop)
+            return c
+        F.arm_conf = conf2
+    if v == "tform":
+        install_heat_wrapper(tform=True, check=False)
+    if v in ("floor2", "gabs"):
+        import math
+        BaseRule = F.E1Rule
+
+        class RuleCand(BaseRule):
+            _cand = v
+
+            def update(self, g):
+                prev = self.hist[-1]
+                if (v == "floor2" and self.floor is None and math.isfinite(g) and math.isfinite(prev)
+                        and g >= 0.9 * prev and not getattr(self, "_stall1", False)):
+                    self._stall1 = True
+                    self.hist[-1] = math.inf                # hide the first stall from the floor registration
+                    out = BaseRule.update(self, g)
+                    self.hist[-2] = prev
+                    self.log[-1]["cand_floor2_first_stall_hidden"] = True
+                    return out
+                acc, kind, thr = BaseRule.update(self, g)
+                if v == "gabs" and kind == "FAIL_floor_gt_1e-3":
+                    rec = self.log[-1]
+                    d, e = rec.get("d"), rec.get("e_raw")
+                    if d is not None and e is not None and math.isfinite(e) and d <= 0.1 * e:
+                        kind = "S0_floor_abs_cand"
+                        rec["clause"] = kind
+                        rec["cand_gabs"] = {"d": d, "e_raw": e}
+                        acc = True
+                return acc, kind, thr
+        RuleCand._e25_guarded = True
+        F.E1Rule = RuleCand
+        if "S0_floor_abs_cand" not in F.CONVERGED:
+            F.CONVERGED = tuple(F.CONVERGED) + ("S0_floor_abs_cand",)
+    if v in ("limlog", "limlog_run"):                  # record the positivity-limiter counter of every concrete f call
+        import jax
+        if getattr(Z.L, "jnp", None) is None:
+            Z.L.jnp = Z.jnp
+        fcj = jax.jit(Z.L.make_counted(cx.ops.RC))
+        f_orig = cx.ops._f
+        import e10_prec
+        inner = e10_prec.install
+
+        def inst(prec):                                # step counter: one heat preconditioner per step
+            out = inner(prec)
+            B = F.R.MHeat
+
+            class MHeatK(B):
+                def __init__(self, *a, **k):
+                    B.__init__(self, *a, **k)
+                    LIMLOG.append(("step",))
+            MHeatK.arm = getattr(B, "arm", None)
+            F.R.MHeat = MHeatK
+            return out
+        e10_prec.install = inst
+
+        def f_logged(u):
+            out = f_orig(u)
+            if not isinstance(u, jax.core.Tracer):
+                _, c = fcj(u)
+                LIMLOG.append((float(c[0]), float(c[1])))
+            return out
+        cx.ops._f = f_logged
+    if v == "bandoff":
+        GB.set_band(False)
+        assert GB.BAND["on"] is False
+    if v in ("gcroreset", "baselog"):
+        G0cls = R.GCRO
+
+        class GCROv(G0cls):
+            def solve(self, b, kept):
+                if v == "gcroreset":
+                    for fn in ("U", "C", "H1", "H2"):
+                        getattr(kept, fn).clear()
+                out = G0cls.solve(self, b, kept)
+                if v == "baselog":
+                    dS, rS = out[0], out[1]
+                    Ad = self.As(dS)[0]
+                    bn = float(Z.jnp.sqrt(Z.jnp.sum(b * b)))
+                    tr = float(Z.jnp.sqrt(Z.jnp.sum((b - Ad) ** 2))) / bn if bn > 0 else None
+                    cl = float(Z.jnp.sqrt(Z.jnp.sum(rS * rS))) / bn if (bn > 0 and rS is not None) else None
+                    GLOG.append({"claimed_rel": cl, "true_rel": tr, "status": out[4].get("status") if len(out) > 4
+                                 and isinstance(out[4], dict) else None, "new": (out[4] or {}).get("new")
+                                 if len(out) > 4 and isinstance(out[4], dict) else None})
+                return out
+        R.GCRO = GCROv
+    if v == "unstart":
+        orig = R.S8.pred_exactL_pc
+
+        def pred_un(ops, un, *a, **k):
+            ops.un = un
+            return un, {"kind_detail": "O1 VAR unstart: u0 = u_n", "n_A": 0, "fgmres_its": 0, "pc_cg_its": [],
+                        "pc_cg_solves": 0, "pc_cg_its_total": 0}, None
+        R.S8.pred_exactL_pc = pred_un
+    eid = "VAR|%s|x%d|%s" % (case, M, v)
+    row = Z.run_new(cx, case, M, "g", eid)
+    if row is None:
+        return None
+    row["variant"] = v
+    row["set_info"] = info
+    row["band_on"] = GB.BAND["on"]
+    row["xla_flags"] = os.environ.get("XLA_FLAGS", "")
+    if v == "baselog":
+        row["gcro_true_vs_claimed"] = GLOG
+    if v in ("limlog", "limlog_run"):
+        steps, cur = [], None
+        for x in LIMLOG:
+            if x == ("step",):
+                cur = []
+                steps.append(cur)
+            elif cur is not None:
+                cur.append(x)
+        row["limiter_per_f_call_by_step"] = steps[-25:]
+        row["limiter_note"] = "per step (heat-preconditioner construction = step start): (interp-limited faces, flux sum)"
+    row["mheat_counts"] = O.mh_counts()
+    return row
+
+
+def run_precchk(cx, case, M):
+    info = O.install_set(config()["set"])
+    install_heat_wrapper(tform=False, check=True)
+    eid = "PRECCHK|%s|x%d" % (case, M)
+    arm = LADDER[case][0]
+    row = Z.run_new(cx, case, M, arm, eid)
+    if row is None:
+        return None
+    keep = {k: row.get(k) for k in ("status", "errs", "totals")}
+    return dict(keep, precchk=PCHK, set_info=info,
+                what="|E(X) H v - v|/|v| at every step (first record = the warm-up step), production and T form")
+
+
+def run_tform(cx, case, M):
+    info = O.install_set(config()["set"])
+    install_heat_wrapper(tform=True, check=False)
+    eid = "TFORM|%s|x%d" % (case, M)
+    row = Z.run_new(cx, case, M, LADDER[case][0], eid)
+    if row is None:
+        return None
+    row["set_info"] = info
+    row["heat_form"] = "temperature (A1)"
+    row["mheat_counts"] = O.mh_counts()
+    return row
+
+
 def run_lock_gate(cx, case, M):
     s = config()["set"]
     info = O.install_set(s)
@@ -388,7 +721,7 @@ def run_entry(eid):
         return
     p = eid.split("|")
     kind, case = p[0], p[1]
-    if kind == "DET" and p[3].startswith("off"):
+    if (kind == "DET" and p[3].startswith("off")) or (kind == "VAR" and p[3] == "nodet"):
         os.environ["XLA_FLAGS"] = " ".join(x for x in os.environ.get("XLA_FLAGS", "").split() if "deterministic" not in x)
     else:
         os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + DETFLAG).strip()
@@ -420,6 +753,14 @@ def run_entry(eid):
         row = Z.guarded(run_new_gate, cx, case, int(p[2][1:]), p[3])
     elif kind == "LOCK":
         row = Z.guarded(run_lock_gate, cx, case, int(p[2][1:]))
+    elif kind == "PRECCHK":
+        row = Z.guarded(run_precchk, cx, case, int(p[2][1:]))
+    elif kind == "TFORM":
+        row = Z.guarded(run_tform, cx, case, int(p[2][1:]))
+    elif kind == "VAR":
+        row = Z.guarded(run_var, cx, case, int(p[2][1:]), p[3])
+    elif kind == "SMOOTH":
+        row = Z.guarded(run_smooth, cx, case, float(p[2][2:]))
     elif kind == "LIMCOUNT":
         row = Z.guarded(run_limcount, cx, case)
     elif kind == "RK3H":

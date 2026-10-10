@@ -1,0 +1,142 @@
+{
+ "entry_id": "PRECCHK|TGVL_128|x135",
+ "row": {
+  "status": "ok",
+  "errs": {
+   "270": 6.845135816535334e-07
+  },
+  "totals": {
+   "steps_done": 1,
+   "steps_planned": 1,
+   "f_raw_steps": 352,
+   "f_raw_start": 408,
+   "n_L_exact": 2144,
+   "n_L_pred": 3,
+   "n_L_frozen": 25375,
+   "n_f_diag_excluded": 0,
+   "wall_steps_s": 55.013821655884385,
+   "wall_start_s": 21.743073105812073,
+   "passes": 2,
+   "inner_its": 173,
+   "inner_cap_hits": 0,
+   "guard_refusals": 0,
+   "max_G_over_G0_accepted": 0.0008450503471038982,
+   "clauses": {
+    "E1": 1
+   },
+   "f_raw_total": 760,
+   "wall_total_s": 76.75689476169646
+  },
+  "precchk": [
+   {
+    "k": 0,
+    "rho_prod": 33618.826217584836,
+    "rho_T": 0.02676278865565592,
+    "m_prod": 1220.01432284166,
+    "m_T": 0.0007059742839930971,
+    "E_prod": 0.026856422482824327,
+    "E_T": 0.026856422482824327,
+    "all_prod": 14992.177155133564,
+    "all_T": 0.016706848080543853
+   },
+   {
+    "k": 1,
+    "rho_prod": 33727.99816314205,
+    "rho_T": 0.019581061695579702,
+    "m_prod": 1217.2573830183396,
+    "m_T": 0.000983770706889716,
+    "E_prod": 0.020043485464472294,
+    "E_T": 0.020043485464472294,
+    "all_prod": 15078.932169287467,
+    "all_T": 0.0175024345109781
+   }
+  ],
+  "set_info": {
+   "set": "pe_run",
+   "taylor_checks": {
+    "P_minus_T4(E e^x)_max": 5.551115123125783e-17,
+    "x0_values": {
+     "Wnp1": 0.6041666666666666,
+     "Wn": 0.4166666666666667,
+     "Wnm1": -0.02083333333333334,
+     "Wd": -0.125
+    },
+    "x0_max_dev": 6.938893903907228e-18,
+    "joint_low_coeff_max": 1.1102230246251565e-16,
+    "E_from_poles_vs_stored_max": 1.1102230246251565e-16,
+    "E_from_poles_imag_max": 0.0,
+    "pass": true
+   },
+   "poles": [
+    [
+     3.5964257710407224,
+     0.0
+    ],
+    [
+     3.5964257710407224,
+     0.0
+    ],
+    [
+     3.5964257710407224,
+     0.0
+    ],
+    [
+     3.5964257710407224,
+     0.0
+    ],
+    [
+     3.5964257710407224,
+     0.0
+    ]
+   ],
+   "old_E": [
+    1.0,
+    -1.3902692056822616,
+    0.7731393857073546,
+    -0.21497437592980714,
+    0.029887225486597287,
+    -0.0016620515694919303
+   ],
+   "new_E": [
+    1.0,
+    -1.3902692056822616,
+    0.7731393857073546,
+    -0.21497437592980714,
+    0.029887225486597287,
+    -0.0016620515694919303
+   ],
+   "design": "polynomial-exact family (E D_J == 0 as polynomials, J = 0..3, + x->0 values) with the RUNNING denominator E = (1 - gamma x)^5 (production preconditioner structure, 5 real factors); P = running P; residual 3.2e-16 rank 24"
+  },
+  "what": "|E(X) H v - v|/|v| at every step (first record = the warm-up step), production and T form",
+  "entry_wall_s": 195.4966877400875,
+  "guard": {
+   "c": 0.001,
+   "family": "taylor_green",
+   "on": true,
+   "theta_clause": false
+  },
+  "band": {
+   "on": true,
+   "lo": 0.001,
+   "hi": 0.002,
+   "tau_factor": 0.1,
+   "tau_scale": 1.0,
+   "gcro_patched": true,
+   "require_patch": true,
+   "rescue_solves": 0,
+   "last_rescue_tol": null
+  }
+ },
+ "job_id": "25469818",
+ "set": "pe_run",
+ "node": "node3508",
+ "finished_utc": "2026-10-10T05:28:59+00:00",
+ "code_sha256": {
+  "o1_gate.py": "9b585261ad7f101061d8556866d40372724be9a9c4a4d111422d28f40f28a87f",
+  "o1_gpu.py": "dcff9716c96f83001c77e7a20b0192f22821b0b8a20b3827aa30548ca16bf6e7",
+  "e27_gpu.py": "9f73e6f01a702f430adad806b39782654fee35c5dfcaaebb2e02f5492d400c69",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72",
+  "set:pe_run": "f43a34854d366ababfadc2f259d1311c31893893480e5969e4ed1dd08b3c2169"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

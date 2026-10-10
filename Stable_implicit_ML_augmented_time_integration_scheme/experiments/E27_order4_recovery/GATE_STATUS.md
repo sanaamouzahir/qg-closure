@@ -31,7 +31,8 @@ within 2.7× of the exact φ-weights (4–8 decades below running). Hermite inte
 Floor-free scheme order (whole window with the answer check's tight solve at every step): 20× 1.593e-9, 40× 2.318e-8,
 80× 2.545e-7 ⇒ **3.86 (20→40), 3.46 (40→80)**; the same with the running weights: 1.482e-8, 4.861e-8,
 2.345e-7 ⇒ 1.71, 2.27. Production order: 3.64 (10→20, 10× at the solver floor ~1.5e-10),
-4.77 (20→40, 40× inflated by solve error), 2.40 (40→80), 2.16 (80→120).
+4.77 (20→40 at t = 400 h; 40× inflated by solve error), 2.40 (40→80 at t = 400 h), 2.16 (80→120 at t = 240 h,
+the common checkpoint: 2.12e-7 → 5.09e-7; the 120× cell ends at 360 h, so end-of-window values are not paired).
 Answer checks: 10× 4/10 pass (ratios 0.005–0.65), 40× 3/10 (0.002–7.2); running weights at 40× 4/10 (0–1.8).
 Ceiling: pe_run [135×, 150×); running and pe_pfloor pass 150× (same config, one change each).
 

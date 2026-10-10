@@ -329,3 +329,14 @@ Append-only. Times EDT, laptop clock.
   dense: worst 6.7e-11, PASS) queued as group S6 (job o2_S6 25471552, nice 1000). Heated pulse 1D quartic: 3.80e-8 /
   1.47e-9 / 4.76e-11 / 3.13e-12 vs cubic 8.37e-7 / 6.23e-8 / 4.16e-9 / 2.26e-10 (22–87×; orders 4.69 / 4.95 / 3.93).
 - 2026-10-10 01:35 EDT conditional-reset arm (reset kept space only after a pass with |G_k| > 0.9 |G_{k-1}|, firings counted) added as group SD2 on the SD cells, job o2_SD2 25471662 (nice 1000). Caveat recorded: the production E1 rule registers a floor at that same condition and ends a heater step when floor > 1e-3 |G0| (2e-3 with the band), so the arm can only act on stalls below that.
+- 01:42 EDT weak-heater failure diagnosis (coordinator STOP). 20x replay arms (one change each, full march): base,
+  baselog, gcroreset, bandoff, nodet, tform all fail at step 19 identically; noitem3, noitem5, unstart get past 19
+  and fail at step 122 (where the running weights fail). GCRO claimed linear residual = true residual in every solve
+  (1.0-2.0e-3). Production heat-preconditioner check (A1's finding) CONFIRMED on the production GPU path, weak heater
+  20x every step: |E(X)Hv - v|/|v| rho-noise 3.8-4.3 (T form 2-3e-3), m-noise 3.5e-2 (8e-5), E-noise 3-5e-4 (same),
+  all 1.8 (1e-3). Limiter log: within normal steps every iterate has the same limited-face count; at failing step 19
+  the pass-1 iterate has 48 fewer (14472 -> 14424, |G| jumps to 138|G0|); at step 122 (running) the count flips
+  14376 -> 14328 -> 14376 while |G| stalls at 2e-2|G0| -> f non-smooth (positivity interpolation limiter flips) +
+  the rule's floor registered on the first stalled pass. Stop-rule CANDIDATES floor2 / gabs queued (not rulings).
+  Hot bump 1000 dt_cond: pe_run fails (pass cap), running weights complete (E1 30) -> second ceiling loss of pe_run;
+  pe_pfloor arms queued (chain C2 25471085). TGV PRECCHK + temperature-form ceiling arms on chain D 25469818.
