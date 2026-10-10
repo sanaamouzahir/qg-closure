@@ -461,3 +461,8 @@ Append-only. Times EDT, laptop clock.
   146.2 s. CG its per solve fall (complex 36 -> 27) but the weaker block multiplies the inner count. Opposite arm
   tau_cg 1e-4 at 450 h / weak 300 h queued (C1_pf_ts1_cg4); no-Richardson arm (C1_pf_ts1_norich) queued, expected worse.
   pe_run ts2 folder (C1_ts2) skipped before running (ts2 = no gain).
+- 2026-10-10 14:56 EDT RAMP (tsr, C1_pf_tsr vs GATE_TP): hot bump 200 / 500 / 1000 dt_cond complete: 403 / 455 / 519 f, 10.4 / 12.9 /
+  16.7 s (RK3 start 915 / 1833 / 3368 f, 12.4 / 18.7 / 31.2 s); end error +15 / +21 / +28 %; ramp K = 5 / 6 / 7 steps,
+  14-37 f each, no failure, G0 of the first ramp step 8e-4 (vs 2090 at full dt). ADOPTED for the hot-bump family
+  (WEEKEND_ORDERS line, E25 registry). Follow-up h_ramp 2 queued (C1i). Equal time vs the split cell: 4.3-5.6x f, 7-10x
+  more accurate. Report sections 6-7 updated; tables code generalised to every C1 folder.

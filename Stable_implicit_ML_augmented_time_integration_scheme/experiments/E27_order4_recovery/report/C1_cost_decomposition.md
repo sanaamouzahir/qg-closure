@@ -144,3 +144,32 @@ nothing on the list removes f from that floor except one-pass acceptance (needs 
 per-step cost. With the starter, 1000 h (stall2) and both wall levers, my estimate is ≈1.9× f and ≈2.5–3× wall at equal
 error. **≤ 1× is not reachable on this case with the ruled stop rule; this is a decision point for Sanaa** (it rests on
 the 2-pass minimum of E1 and the guard, not on the weights).
+
+## 7. Measured levers (running record; full tables in report/C1_starter_tables.md)
+
+| lever (one change) | cells | result (raw f / wall s, error at the window end) | verdict |
+|---|---|---|---|
+| starter ts1 (2 f) vs RK3 start, pe_pfloor + T form | strong heater 450 / 90 h, weak heater 300 / 90 h | 450 h: 216 / 51.1 vs 1562 / 122.1 (error +2.1 %); 90 h: 713 / 110.7 vs 977 / 124.6 (same error); weak 300 h: 172 / 40.8 vs 1049 / 82.0 (+2.4 %); weak 90 h: 267 / 45.0 vs 524 / 57.0 (+0.7 %) | **ADOPTED for heaters** (2026-10-10) |
+| starter ts1, pe_run + T form | same + strong heater 1000 h | 450 h: 228 / 38.1 (7.20e-5); 1000 h COMPLETES 164 / 33.8 (1.51e-4; RK3 start fails at step 2) | heater family = pe_run + ts1 + T form (ADOPTED) |
+| starter ts2 (ts1 + redo of step 1) | strong heater 450 h | 236 / 56.3, error = ts1 (7.20e-5) | no gain over ts1 |
+| starters ts1 / ts0 / tsl on the hot bump | 500, 1000 Δt_cond | all fail step 1 (floor); G0 2090 / 65044, identical for all three histories (0.069 from the RK3 state) | start layer: first Newton solve from u0 fails; ramp tsr under test |
+| heat-CG tolerance 1e-3 → 1e-2 (pe_pfloor + ts1) | strong heater 450 / 90 h | 450 h: inner its 87 → 231, 216 → 372 f, 51 → 98 s; 90 h: 713 → 1001 f, 111 → 146 s; error unchanged | **REJECTED** (the block's accuracy keeps inner its at 1 per pass) |
+
+Equal error vs the split (o1_cost_equal, start included), heater default pe_run + ts1: strong heater 2.47× f / 3.26× wall
+(450 h), 3.00× / 4.32× (90 h), 2.75× / 3.84× (1000 h); weak heater 4.80× / 5.86× (90 h), 7.79× / 8.80× (300 h).
+
+Profile of one step (pe_pfloor, strong heater 90 h, 1.09 s): heat block 0.37 s (2 applications × 0.185 s ≈ 3 f-eq each;
+pe_run's block is ≈ half), two true residuals 0.31 s, G0 0.10 s, chord products + Horner 0.17 s. Residual reuse: under
+E1 + item 2 off every true G is needed (G_k feeds the next pass, G_final's f and Jf are already the next step's history
+and item-5 slope), so no residual can be fused or skipped without a stop-rule change.
+
+Why the remaining heater gap is structural (estimate, before the diagnostic arm): the step's floor is 7 f (2 passes, 3
+true residuals, 1 chord product per pass) + 2 heat-block applications, against the split's 3 f + conduction CG; on these
+order-1 cases our error per step is only ~2× smaller than the split's, so at equal error we stay ≥ 2.3× in f. The only
+lever found that changes the floor is accepting after one pass (7 → 4 f per step, step logs): a stop-rule change,
+run as a DIAGNOSTIC for Sanaa (folder C1_ts1_op2, |G1| ≤ 1e-2|G0|); the skipped second update is 1–7× the step's error
+estimate, so its end-error cost must be measured before any claim.
+Not run, with reasons: FFT-at-mean-κ preconditioner for the frozen-κ CG (heater κ ∝ T³ varies strongly; an FFT pair in
+float64 on the L40S costs about as much as 2–3 Jacobi-CG iterations, so 14–36 → ~5–10 iterations would gain ≤ 30 % of
+the block ≈ ≤ 10 % of the step wall; multigrid is the robust option but a large build); CG warm starts (successive
+applications act on unrelated vectors: the pass-k residuals; the Richardson correction's x0 = 0 is already optimal).

@@ -68,6 +68,13 @@ FAMILY_DEFAULTS = {
 FAMILY_DEFAULTS["heater"]["history_start"] = "ts1"
 for _f in ("taylor_green", "blast", "hot_bump"):
     FAMILY_DEFAULTS[_f]["history_start"] = "rk3"
+# Hot bump: "tsr" ADOPTED 2026-10-10 (lane C1; E27 report/C1_starter_tables.md, folder C1_pf_tsr): geometric ramp with
+# the scheme's own step over the first interval (sizes hr, hr, 2hr, ..., dt/2, hr <= 8 dt_cond; every ramp step after
+# the first has N_{n-1} = N(t0) exactly), then the march from t0 + dt with history (u0, f0).  pe_pfloor + T form:
+# 200 / 500 / 1000 dt_cond complete with 403 / 455 / 519 f, 10.4 / 12.9 / 16.7 s (RK3 start: 915 / 1833 / 3368 f,
+# 12.4 / 18.7 / 31.2 s); end error +15 / +21 / +28 % (start-layer error 2-5e-4 after the first interval, damped).
+FAMILY_DEFAULTS["hot_bump"]["history_start"] = "tsr"
+FAMILY_DEFAULTS["hot_bump"]["h_ramp"] = 8.0
 # Per-family weight set + heat-block form ("weights", "heat_form"); coordinator decision 2026-10-10 (provisional, for
 # Sanaa's review; lane C1 evidence E27 report/C1_starter_tables.md): heaters pe_run + T form (same error as pe_pfloor at
 # less wall: strong heater 450 h 38.1 s vs 51.1 s, both 7.20e-5; reaches 1000 h with ts1); hot bump pe_pfloor (needed

@@ -16,10 +16,24 @@ import o1_cost_equal as OCE  # noqa: E402
 E27 = os.path.dirname(HERE)
 RES = os.path.join(E27, "results")
 OUT = os.path.join(E27, "report", "C1_starter_tables.md")
-ARMS = (("C1_pf_ts1", "GATE_TP", "pe_pfloor + T form, starter ts1 (first-order Taylor history, 2 f)"),
-        ("C1_pf_ts2", "GATE_TP", "pe_pfloor + T form, starter ts2 (ts1 + one redo of the first step)"),
-        ("C1_ts1", "GATE_T", "pe_run + T form, starter ts1"),
-        ("C1_ts2", "GATE_T", "pe_run + T form, starter ts2"))
+def arms():
+    """Every results/C1_* folder with entries: (folder, baseline folder, description).  Starter-only folders compare to
+    the RK3-start gate cells (GATE_TP for pe_pfloor, GATE_T for pe_run); folders with a further change (cfg override,
+    heat_rich, onepass_c) compare to the starter folder of the same set (C1_pf_ts1 / C1_ts1)."""
+    out = []
+    for d in sorted(glob.glob(os.path.join(RES, "C1_*", "config.json"))):
+        f = os.path.basename(os.path.dirname(d))
+        if not glob.glob(os.path.join(RES, f, "entries", "NEW__*.json")):
+            continue
+        c = json.load(open(d))
+        extra = [k for k in ("cfg", "heat_rich", "onepass_c", "profile") if c.get(k) is not None]
+        if extra:
+            base = "C1_pf_ts1" if c["set"] == "pe_pfloor" else "C1_ts1"
+        else:
+            base = "GATE_TP" if c["set"] == "pe_pfloor" else "GATE_T"
+        desc = "%s + T form, starter %s%s" % (c["set"], c["starter"], "".join("; %s = %s" % (k, c[k]) for k in extra))
+        out.append((f, base, desc))
+    return out
 K = {"H1_128": 9000, "Q1a_128": 2700}
 
 
@@ -56,24 +70,24 @@ def main():
          "Raw f calls and wall s measured on the L40S; start = the starter (ts2: incl. the discarded first step) or the "
          "RK3 interval (baseline); steps = the kept scheme steps. The arms take ONE more scheme step than the baseline "
          "(it replaces the RK3 interval); both end at the same time.", ""]
-    for arm, base, desc in ARMS:
+    for arm, base, desc in arms():
         L += ["## %s — %s (baseline results/%s)" % (arm, desc, base), "",
               "| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |",
               "|---|---|---|---|---|---|---|---|---|---|"]
         for p in sorted(glob.glob(os.path.join(RES, arm, "entries", "NEW__*.json"))):
             a = cell(p)
             b = cell(os.path.join(RES, base, "entries", os.path.basename(p)))
-            for lab, x in (("baseline (RK3 start)", b), ("starter", a)):
+            for lab, x in (("baseline " + base, b), ("arm", a)):
                 if x is None:
                     L.append("| %s | %s | not run | | | | | | | |" % (os.path.basename(p)[5:-5], lab))
                     continue
-                fe = x["start_err"] if lab.startswith("baseline") else x["err_first"]
+                fe = x["start_err"] if x["start_err"] is not None else x["err_first"]
                 L.append("| %s×%s | %s | %s | %s/%s | %d + %d = %d | %.1f + %.1f = %.1f | %s | %s (%s) | %d | %s |" % (
                     x["case"], x["M"], lab, x["status"], x["done"], x["planned"], x["f_start"], x["f_steps"], x["f"],
                     x["w_start"], x["w_steps"], x["w"], g(x["err_end"]), g(fe),
-                    "RK3 start" if lab.startswith("baseline") else "step 1", x["passes"], x["failed_at"]))
+                    "start state" if x["start_err"] is not None else "step 1", x["passes"], x["failed_at"]))
             if a and b and a["err_end"] and b["err_end"]:
-                L.append("| | start's error contribution at the window end: starter ÷ baseline = %.3f (difference %s) | | | f ratio %.3f | wall ratio %.3f | | | | |"
+                L.append("| | end error arm ÷ baseline = %.3f (difference %s) | | | f ratio %.3f | wall ratio %.3f | | | | |"
                          % (a["err_end"] / b["err_end"], g(a["err_end"] - b["err_end"]), a["f"] / b["f"], a["w"] / b["w"]))
         # equal error (heaters) through o1_cost_equal
         for case in ("H1_128", "Q1a_128"):
