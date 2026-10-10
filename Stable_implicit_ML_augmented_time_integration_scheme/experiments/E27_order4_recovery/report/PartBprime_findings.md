@@ -107,3 +107,9 @@ Content unchanged. Times from here on are `date` output (EDT).
    L placement in 3D confirmed irrelevant (Taylor–Green 128³, pe_run, developed start, converged solve: L at
    (u_n + u^P)/2 → 1.320e-11 / 9.031e-11 / 1.210e-9 at 5/10/20×, L at u^P → 9.030e-11 at 10×; L at u_n → 1.320e-11 /
    9.031e-11 / 1.210e-9; the patch is active: G0 differs in the 4th digit).
+   Stability preview (2026-10-10 01:20 EDT, code/o2_h5_stab.py, scalar u' = (λ_L + λ_N)u, exact weights, converged step, z_L ∈ {0} ∪
+   −[1e-2, 2000]): negative-real z_N: both stable to |z_N| = 3. Imaginary z_N (acoustic-like): the cubic has ρ ≤ 1 for
+   all z_L up to |z_N| = 3 (ρ(z_L = 0) = 0.999547 at |z_N| = 1, 0.979 at 2); the quartic exceeds 1 ONLY at z_L ≈ 0:
+   ρ − 1 = 6e-6 (|z_N| = 0.5), 3.7e-4 (1), 1.7e-2 (2); with any heat damping (z_L = −10: ρ = 0.042 at |z_N| = 1) it is
+   stable. ⇒ the quartic gives up the cubic's slight acoustic dissipation on undamped modes; fine at acoustic numbers ≲ 0.5,
+   marginal near 1 in long runs. For O1 to weigh (accuracy 26–56× vs this).
