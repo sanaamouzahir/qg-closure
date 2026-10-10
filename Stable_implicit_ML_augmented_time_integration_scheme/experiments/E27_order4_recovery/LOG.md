@@ -501,3 +501,4 @@ Append-only. Times EDT, laptop clock.
   1e-6 or the E1 factor 0.1, patched on the ORIGINAL E15 rule under the guard), and the Taylor-Green P3 64^3 case
   (definition copied from E30, references in E30's pool). Folders C1_tgv_s07 / C1_tgv_e1f03 (TGV 128^3 10 / 20 / 5x vs
   GATE_TP; job C1n 25519609) and C1_tgvm_s07 / C1_tgvm_e1f03 (TGV P3 64^3 2 / 5 / 1 / 10x vs E30 OURS; C1m 25519608).
+- 2026-10-10 16:01 EDT pending diagnosis (coordinator): QOS limits are per partition (mit_normal_gpu: 2 GPU / 32 CPU / 515G per user; mit_preemptable: 4 GPU), not cross-partition. O2's 13 normal jobs wait on QOSMaxGRESPerUser because A1 + C1 hold both normal GPUs and C1 always has a pending job at higher priority (257022 vs 256622); preemptable: fair-share priority ~46k vs ~400k for other users. Options (a) one normal slot for O2, (b) nice 100, (c) wait — sent to main for decision.
