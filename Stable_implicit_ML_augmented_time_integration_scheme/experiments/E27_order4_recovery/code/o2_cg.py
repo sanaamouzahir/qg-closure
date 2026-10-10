@@ -44,9 +44,16 @@ ST_CELLS = [("H1_128", "g", 1000), ("H1_128", "g", 450), ("TGVL_128", "gt", 150)
             ("TGVL_128", "gt", 20), ("Q1a_128", "g", 400)]
 
 
+# stall2 follow-ups (2026-10-10 02:35 EDT): beyond the rescued cells, the hot bump (gate arm ii5g), replicas
+ST2_CELLS = [("H1_128", "g", 1500), ("H1_128", "g", 2250), ("H1_128", "g", 3000), ("Q1a_128", "g", 540),
+             ("Q1a_128", "g", 900), ("HOT_64", "ii5g", 200), ("HOT_64", "ii5g", 1000), ("HOT_64", "ii5g", 3000)]
+
+
 def entries():
     return (["TI|%s|x%d|%s" % (c, M, t) for t in TI_TOLS for c, _, M in TI_CELLS]
             + ["ST|%s|x%d|stall2" % (c, M) for c, _, M in ST_CELLS]
+            + ["ST|%s|x%d|stall2" % (c, M) for c, _, M in ST2_CELLS]
+            + ["ST|H1_128|x1000|stall2r2", "ST|Q1a_128|x400|stall2r2"]
             + ["CG|%s|x%d|%s" % (c, M, t) for t in TOLS for c, _, M in CELLS])
 
 

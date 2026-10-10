@@ -361,3 +361,12 @@ Append-only. Times EDT, laptop clock.
   chain after it: o2_S6 25474141 → SD2 → heat-CG cells → S2 → S64 (o2_job.slurm chain mode, nice 1000, afterany on the
   previous link; sbatch --export kinds use "+" not ",").
 - 2026-10-10 02:29 EDT stall2 cells done (table in report/PartBprime_findings.md item 9): strong heater 1000 h and weak heater 400 h rescued (gate fails at step 2 in both), no change where no stall occurs (TG 20/120×, H1 450 h identical), TG 150× still fails.
+- 2026-10-10 02:45 EDT weak-heater floor (20× step 122, 10× step 198) handed to O2 by the coordinator. code/o2_stall.py:
+  SAVE = march the failing cell (running weights, gate configuration: E26 arm g, band, deterministic ops) and save the
+  full step history entering the failing step to /orcd/pool/005/sanaamz/E27/O2/stall; REP = replay that step alone,
+  one change per arm (base, nofloor [floor never registered, cap 15], eps×10, eps×0.1, kept-space reset, τ_in 3e-4).
+  Instruments in every arm (path-neutral): per pass true |G|, |δ_k|, contraction, GCRO claimed vs true linear residual;
+  at every Newton iterate the positivity-limiter masks (o1_frozen capture: limited / newly limited / released faces,
+  selftest bitwise) and HLLC wave-speed / branch selection codes per face (cell-centred indicator) with changes vs
+  the previous iterate. Chain re-headed: o2_STALL 25475617 → S6 → stall2 follow-ups → SD2 → heat-CG → S2 → S64 (1 GPU,
+  nice 1000, behind GT1–GT3 / GC3).

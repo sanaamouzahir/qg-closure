@@ -25,7 +25,7 @@ export XLA_PYTHON_CLIENT_PREALLOCATE=false
 export XLA_PYTHON_CLIENT_MEM_FRACTION=0.95
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  group $G  gen $GEN"
 nvidia-smi --query-gpu=name,memory.total --format=csv
-sha256sum o2_gpu.py o2_cg.py e27_gpu.py e27_krylov.py o2_job.slurm $D/experiments/E26_linear_weights_fair/code/e26_gpu.py
+sha256sum o2_gpu.py o2_cg.py o2_stall.py e27_gpu.py e27_krylov.py o2_job.slurm $D/experiments/E26_linear_weights_fair/code/e26_gpu.py
 N=$($PY $PROG --remaining $G); echo "== remaining before: $N"
 if [ -z "${O2_CHAIN+x}" ] && [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 4 ] && [ -z "$(squeue -u $USER -h -n o2_$G -t PD)" ]; then
   j=$(sbatch --parsable --nice=${O2_NICE:-1000} -J o2_$G --export=ALL,O2_GROUP=$G,O2_PROG=$PROG,O2_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} o2_job.slurm) \
@@ -45,6 +45,10 @@ N=$($PY $PROG --remaining $G); echo "== remaining after: $N"
 # hit), else the next link; always afterany on this job, always nice 1000
 if [ -n "${O2_CHAIN+x}" ]; then
   if [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 6 ]; then NEXT="$PROG:$G:${O2CG_KINDS:-} $O2_CHAIN"; else NEXT="$O2_CHAIN"; fi
+  if [ -z "$(echo $NEXT)" ] && [ -s $R/CHAIN_APPEND ]; then        # dynamic extension: first line = next link list
+    NEXT=$(head -n 1 $R/CHAIN_APPEND); tail -n +2 $R/CHAIN_APPEND > $R/CHAIN_APPEND.tmp && mv $R/CHAIN_APPEND.tmp $R/CHAIN_APPEND
+    echo "== chain extended from CHAIN_APPEND: $NEXT"
+  fi
   set -- $NEXT
   if [ $# -gt 0 ]; then
     IFS=: read -r p g k <<< "$1"; shift; REST="$*"
