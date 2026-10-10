@@ -133,3 +133,37 @@
   from the true residual. Counters in e29_ops.TRUE_RES and in every step record ('true_res'). ON by default.
   Re-check of CFL 4 / CFL 8 with it on: running (code/p5_inner_diag.py, tags diag2_*), arms one change each from
   AC k = 2: llin=face; bp=a (E28 T7 candidate (a) B_P at rest); then both (declared bundle, after the singles).
+
+- 2026-10-09 21:52 EDT CFL 8 arms (diag2, true-residual rule ON; isolated GCRO(10) on step-1 A delta = G0, cap 100;
+  counts are the primary cost, wall seconds marked LOADED: laptop at ~93 % CPU, re-time in a quiet window):
+  | arm (one change from AC k=2) | its | true residual | f | L | S matvecs | L_lin |
+  |---|---|---|---|---|---|---|
+  | AC k=2 (cell L_conv, central-6 B_P) | 100 cap | 2.0e-1 | 202 | 3307 | 801 | 400 |
+  | llin=face | 100 cap | 5.3e-2 | 202 | 3307 | 800 | 400 |
+  | bp=a (candidate (a) B_P at rest) | 100 cap | 9.7e-2 | 202 | 3307 | 800 | 400 |
+  Earlier (no true-residual rule, cell L_conv): k = 30 CONVERGES in 22 outer its (true 2.9e-3, 46 f, L 8741,
+  S 1982, L_lin 1320) - A_lin^-1 is good enough; the inner product preconditioner is the weak link. w = s/(1+s) = 0.97
+  on this state (sound is nearly isothermal at the acoustic scale), Mach 0.35: the at-rest product ignores Doppler
+  (E28 T0: F1 at Mach 0.3 with heat is near-singular at CFL 8). Running: face+bp=a with exact heat CG / k = 5 / k = 10
+  with frozen-kappa x in A_lin (cost lever: L_k is a scalar stencil) / k = 10.
+  Process budget: <= 4 E29 processes (coordinator); currently 3 (two diagnosis queues, one heater-state build).
+
+- 2026-10-09 22:11 EDT more CFL 8 arms (TGV 16^3 step 1, true-residual rule on; counts primary, wall LOADED):
+  | arm | its | true residual | f | L | S | L_lin |
+  |---|---|---|---|---|---|---|
+  | k=2, face, bp=a (bundle of the two singles) | 100 cap | 8.3e-2 | 202 | 3307 | 801 | 400 |
+  | k=2, face, bp=a, heat CG 1e-10 in P | 100 cap | 3.7e-2 | 202 | 3307 | 801 | 400 |
+  | k=5, face, bp=a | 100 cap | 3.9e-2 | 202 | 7207 | 2003 | 1000 |
+  | k=10, face, bp=a, frozen-kappa x in A_lin | 100 cap | 5.1e-2 | 202 | 707 (+ L_k) | 4002 | 2000 |
+  | k=1, face, bp=f2k (Doppler-boosted heat-consistent product, 3D, Krylov shifted solve) | 100 cap | 3.9e-1 | 202 | 707 | 2976 | 0 |
+  The Doppler-boosted product is WORSE than the at-rest one (3.9e-1 vs 1.4e-1): consistent with E28 T7's F2 boost
+  defect under sign-changing velocity with stiff heat (w = 0.97 here). k = 2 arm of it stopped by its PIDs.
+  New 3D operator AcF2A (boost T(u)^-1 (Ahat0_d + u_d) T(u) with candidate-(a) |.|) unit-tested before use: = rest (a) at
+  u = 0 to 1.4e-16, = exact Euler L_conv at w = 0 to 2.3e-16, mu^-1 via one Krylov shifted solve backward error 1.5e-12.
+  (A first version applied D6 along the wrong array axis; caught by these tests before any run.)
+  CFL 4 recheck WITH the true-residual rule: heat-only cap (true 8.0e-2, 202 f); AC k=2 22 its ok (true 2.3e-3, 48 f,
+  L 740, S 176, L_lin 88); AC k=2 face 21 its ok (2.6e-3, 46 f). No false-convergence event in these solves: the
+  earlier 18-25 inner counts at CFL 4 stand.
+  Heater states: first build failed (heater numerics need active custom forcing, as in the P2 setup); fixed in
+  e29_jxf.LapState and relaunched. Running: k = 30 with face L_conv (exact / frozen x) at CFL 8; first ladder
+  (TGV 16^3, CFL 1-8, heat-only vs AC k=2 face vs AC k=2 cell, 5 steps, error vs RK3 h/4).

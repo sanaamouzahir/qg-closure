@@ -118,7 +118,7 @@ def main():
                    "start": out["start"], "weights": ws.name, "wall_cell_s": time.perf_counter() - t0,
                    "steps": [{k: s.get(k) for k in ("j", "status", "stop", "passes", "inner_its", "inner_total", "n_f",
                                                     "n_L", "wall_s", "Minv_s", "A_s", "heat_cg_its", "pred_its",
-                                                    "e_est_accept", "prec", "guard", "phases_s", "inner_cap_hit")}
+                                                    "e_est_accept", "prec", "guard", "phases_s", "inner_cap_hit", "true_res", "outer")}
                              for s in steps]}
             with open(ofn, "a", newline="\n") as fh:
                 fh.write(json.dumps(rec, default=float) + "\n")

@@ -70,6 +70,8 @@ class LapState:
         self.state, self.grid = name, int(N)
         self.case = case_at(name, N, kappa_scale)
         self.num = lin_num()
+        if name.startswith("Q"):                       # heater lane numerics = K0 + active custom forcing (P2 setup)
+            self.num["active_forcings"] = {"is_custom_forcing": True}
         self.lane_limiters = "on"
         self.has_heater = name.startswith("Q")
         os.makedirs(SCR, exist_ok=True)

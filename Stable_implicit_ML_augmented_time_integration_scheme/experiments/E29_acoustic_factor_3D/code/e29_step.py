@@ -140,9 +140,12 @@ class AcPrec:
     """The E29 preconditioner object, physical units in and out (the caller scales).  Counters and walls kept."""
 
     def __init__(self, st, mh, form, k=2, tau_ac=1e-6, mu_mode="one", w_mode="hc", ac_maxit=500, tau_cg=None,
-                 llin="cell", bp="c6"):
+                 llin="cell", bp="c6", xL="exact", visc="on"):
         """llin: 'cell' (ConvLin, cell-centred frozen coefficients) | 'face' (ConvFace, P6 link J5).
-        bp: 'c6' (spec: central-6 B_P) | 'a' (E28 T7 candidate (a) at rest, AcRestA)."""
+        bp: 'c6' (spec: central-6 B_P) | 'a' (E28 T7 candidate (a) at rest, AcRestA).
+        xL: 'exact' (x = dt L, the step's exact heat JVP, inside A_lin) | 'frozen' (frozen-kappa energy-row L_k, the
+            6c factors' operator: cheaper, no kappa' / rho-m coupling; the outer GCRO corrects).
+        visc: 'on' (L_visc = jvp of the viscous residual) | 'off' (dropped from L_lin; mu = 1e-6 cases)."""
         """tau_cg: heat CG tolerance of the heat block INSIDE this preconditioner (None = the step's production 1e-3);
         when given, a separate 6c block with that tolerance is built here (parameter, coordinator 2026-10-09)."""
         if tau_cg is not None:
@@ -158,12 +161,12 @@ class AcPrec:
         Tn = sc.temperature(un)
         kf = sc.kappa_faces(Tn)
         diagLEE = sc.diagK(kf) / (un[0] * sc.cv)             # frozen-kappa energy-row heat diagonal (1/time)
-        AC = O.AcRest if bp == "c6" else O.AcRestA
+        AC = {"c6": O.AcRest, "a": O.AcRestA, "f2k": O.AcF2A}[bp]
         self.ac = AC(self.gas, un, dx, dt, diagLEE=diagLEE if w_mode == "hc" else None)
         self.llin_kind, self.bp = llin, bp
         self.w_mean = float(jnp.mean(self.ac.w))
         self.w_max = float(jnp.max(self.ac.w))
-        self.mu = O.MuInv(self.ac, ws, tau_ac, mode=mu_mode, maxit=ac_maxit)
+        self.mu = O.MuInv(self.ac, ws, tau_ac, mode=mu_mode, maxit=ac_maxit) if bp != "f2k" else             O.MuInvF2(self.ac, ws, tau_ac)
         if llin == "cell":
             self.conv = O.ConvLin(self.gas, un, dx)
             conv_j = jax.jit(self.conv.apply_real)
@@ -175,9 +178,11 @@ class AcPrec:
 
         def Llin(v):
             self.nLlin += 1
-            return conv_j(v) + jV(un, v)
+            return conv_j(v) + jV(un, v) if visc == "on" else conv_j(v)
         self.Llin = Llin
-        alin0 = O.ALin(ws, dt, st.L, Llin)
+        self.xL = xL
+        self.Lx = st.L if xL == "exact" else S6.Lop(ops, un, "frozen")
+        alin0 = O.ALin(ws, dt, self.Lx, Llin)
 
         def alin_timed(v):
             t1 = time.perf_counter()

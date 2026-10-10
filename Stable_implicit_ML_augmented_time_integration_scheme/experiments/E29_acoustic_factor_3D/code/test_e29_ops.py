@@ -200,7 +200,7 @@ def main():
     print("ALL PASS" if all(r["pass"] for r in RES.values()) else "SOME FAILED")
 
 
-if __name__ == "__main__" and not os.environ.get("E29_TEST_A"):
+if __name__ == "__main__" and not os.environ.get("E29_TEST_A") and not os.environ.get("E29_TEST_F2"):
     main()
 
 
@@ -252,4 +252,38 @@ def test_a():
 
 if __name__ == "__main__" and os.environ.get("E29_TEST_A"):
     test_a()
+    print("ALL PASS" if all(r["pass"] for r in RES.values()) else "SOME FAILED")
+
+
+def test_f2():
+    """T10: AcF2A at u = 0 == AcRestA; at w = 0 == ConvLin (exact Euler, incl. dissipation); MuInvF2 vs dense
+    mu(B)^-1 backward error (random smooth moving state, 6^3)."""
+    rng = np.random.default_rng(41)
+    ws = WeightSet.from_env()
+    N = 6
+    dx = 1.0 / N
+    u0 = smooth_state(N, rng, mach=0.0, amp=0.2)
+    u0[1:4] = 0.0
+    u0[4] = u0[4]  # kinetic energy zero now; E still positive (p from E)
+    diag = jnp.asarray(30.0 * (1 + 0.3 * rng.uniform(size=u0[0].shape)))
+    f2 = O.AcF2A(GAS, jnp.asarray(u0), dx, 0.3, diagLEE=diag)
+    ra = O.AcRestA(GAS, jnp.asarray(u0), dx, 0.3, diagLEE=diag)
+    v = jnp.asarray(rng.standard_normal(u0.shape))
+    report("T10 F2(a) at u=0 == rest (a)", float(jnp.linalg.norm(f2.apply(v) - ra.apply(v)) / jnp.linalg.norm(ra.apply(v))), 1e-13)
+    um = smooth_state(N, rng, mach=0.5, amp=0.2)
+    f2 = O.AcF2A(GAS, jnp.asarray(um), dx, 0.3, diagLEE=None)
+    cl = O.ConvLin(GAS, jnp.asarray(um), dx)
+    report("T10 F2(a) at w=0 == exact Euler L_conv", float(jnp.linalg.norm(f2.apply(v) - 0.3 * cl.apply(v)) / jnp.linalg.norm(0.3 * cl.apply(v))), 1e-13)
+    f2 = O.AcF2A(GAS, jnp.asarray(um), dx, 0.3, diagLEE=diag)
+    Bd = np.real(dense_of(f2.apply, um.shape))
+    n = Bd.shape[0]
+    muB = np.eye(n) - ws.a1 * Bd + ws.a2 * Bd @ Bd
+    m = O.MuInvF2(f2, ws, 1e-12)
+    z = np.asarray(m(v)).ravel()
+    report("T10 mu(B_F2)^-1 by one Krylov shifted solve, backward error (its %s)" % m.its,
+           np.linalg.norm(muB @ z - np.asarray(v).ravel()) / np.linalg.norm(v), 1e-9)
+
+
+if __name__ == "__main__" and os.environ.get("E29_TEST_F2"):
+    test_f2()
     print("ALL PASS" if all(r["pass"] for r in RES.values()) else "SOME FAILED")

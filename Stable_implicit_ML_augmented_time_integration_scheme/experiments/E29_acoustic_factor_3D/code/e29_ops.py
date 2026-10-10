@@ -530,3 +530,104 @@ class ConvFace:
 
     def apply_real(self, v):
         return self._j(v)
+
+
+# ---------------------------------------------------------------------------------------------- Doppler-aware B_P (arm)
+class AcF2A:
+    """EXPLORATORY ARM (not the spec structure): heat-consistent acoustic operator BOOSTED to the local velocity (E28 T6
+    'F2', 3D) with candidate-(a) dissipation:  Ahat_d(u) = T(u)^-1 (Ahat0_d + u_d I) T(u),
+    T(u): (rho, m - u rho, E - u.m + |u|^2/2 rho);  |Ahat_d(u)| = T^-1 p_d(Ahat0_d + u_d) T, p_d the quadratic
+    interpolating |lambda| at u_d - c_e, u_d, u_d + c_e.  L v = sum_d [-D6_d(Ahat_d v) + Q_d(|Ahat_d| v)], B = dt L.
+    Reduces to AcRestA at u = 0 and to ConvLin (exact Euler) at w = 0.  No elimination is derived for variable u
+    (E28 T7): the shifted solve is flexible complex GMRES on (B - a) right-preconditioned by the at-rest (a) elimination
+    solve (AcRestA, COCG to tol_c)."""
+
+    def __init__(self, gas, un, dx, dt, diagLEE=None, w_override=None):
+        self.rest = AcRestA(gas, un, dx, dt, diagLEE, w_override)
+        r = self.rest
+        self.dx, self.dt = r.dx, r.dt
+        rho, vel, p = gas.prim(un)
+        self.vel = vel
+        self.al, self.be, self.et, self.ce = r.al, r.be, r.et, r.ce
+        self.w = r.w
+        self.cmean = r.cmean
+
+    def T(self, v):
+        u = self.vel
+        mp = v[1:4] - u * v[0]
+        Ep = v[4] - jnp.sum(u * v[1:4], axis=0) + 0.5 * jnp.sum(u * u, axis=0) * v[0]
+        return jnp.concatenate([v[0:1], mp, Ep[None]])
+
+    def Ti(self, v):
+        u = self.vel
+        m = v[1:4] + u * v[0]
+        E = v[4] + jnp.sum(u * v[1:4], axis=0) + 0.5 * jnp.sum(u * u, axis=0) * v[0]
+        return jnp.concatenate([v[0:1], m, E[None]])
+
+    def A0u(self, vp, d):
+        """(Ahat0_d + u_d I) applied in rest-frame variables."""
+        pi = self.al * vp[0] + self.be * vp[4]
+        out = jnp.stack([vp[1 + d], pi * (d == 0), pi * (d == 1), pi * (d == 2), self.et * vp[1 + d]])
+        return out + self.vel[d] * vp
+
+    def absA0u(self, vp, d):
+        ud, c = self.vel[d], self.ce
+        l1, l2, l3 = ud - c, ud, ud + c
+        f1, f2, f3 = jnp.abs(l1), jnp.abs(l2), jnp.abs(l3)
+        d12 = (f2 - f1) / (l2 - l1)
+        d23 = (f3 - f2) / (l3 - l2)
+        d123 = (d23 - d12) / (l3 - l1)
+        c2 = d123
+        c1 = d12 - d123 * (l1 + l2)
+        c0 = f1 - d12 * l1 + d123 * l1 * l2
+        a1 = self.A0u(vp, d)
+        return c0 * vp + c1 * a1 + c2 * self.A0u(a1, d)
+
+    def apply_real(self, v):
+        vp = self.T(v)
+        out = 0.0
+        for d in range(3):
+            out = out - D6(self.Ti(self.A0u(vp, d)), d + 1, self.dx) + delta6(self.Ti(self.absA0u(vp, d)), d + 1) / (60.0 * self.dx)
+        return self.dt * out
+
+    def apply(self, v):
+        if jnp.iscomplexobj(v):
+            return self.apply_real(jnp.real(v)) + 1j * self.apply_real(jnp.imag(v))
+        return self.apply_real(v)
+
+
+class MuInvF2:
+    """mu(B_F2)^-1 by ONE complex shifted solve (B real): flexible GMRES on (B - a) right-preconditioned by the at-rest
+    candidate-(a) elimination solve to tol_c."""
+
+    def __init__(self, ac, ws, tol, tol_c=1e-2, restart=30, maxit=300):
+        self.ac, self.ws, self.tol = ac, ws, tol
+        self.a = ws.mu_roots[0]
+        a = complex(self.a)
+        Bj = jax.jit(ac.apply)
+        self.Aop = lambda x: Bj(x) - a * x  # noqa: E731
+        self.prec_solve = make_shift_solver(ac.rest, a, tol_c, maxit=100)
+        self.restart, self.maxit = restart, maxit
+        self.cnt = {"apply": 0, "shift": 0, "S": 0, "breakdown": 0, "Bmv": 0}
+        self.its = []
+
+    def __call__(self, q):
+        self.cnt["apply"] += 1
+        qc = jnp.asarray(q, dtype=complex)
+
+        def C(v):
+            x, its, _, brk = self.prec_solve(v)
+            self.cnt["S"] += its
+            self.cnt["breakdown"] += int(brk)
+            return x
+        x, its, rel = gmres_c(self.Aop, qc, self.tol, C, restart=self.restart, maxit=self.maxit)
+        self.cnt["Bmv"] += its
+        self.cnt["shift"] += 1
+        if TRUE_RES["on"]:
+            tr = float(jnp.linalg.norm(qc - self.Aop(x)) / jnp.linalg.norm(qc))
+            TRUE_RES["claims_S"] += 1
+            if tr > 1.5 * max(rel, self.tol):
+                TRUE_RES["false_S"] += 1
+                TRUE_RES["log"].append({"where": "F2_gmres", "claimed": float(rel), "true": tr})
+        self.its.append((its,))
+        return jnp.imag(x) / (self.ws.a2 * np.imag(self.a))
