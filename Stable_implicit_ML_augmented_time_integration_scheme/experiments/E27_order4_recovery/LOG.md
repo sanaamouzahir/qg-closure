@@ -370,3 +370,4 @@ Append-only. Times EDT, laptop clock.
   selftest bitwise) and HLLC wave-speed / branch selection codes per face (cell-centred indicator) with changes vs
   the previous iterate. Chain re-headed: o2_STALL 25475617 → S6 → stall2 follow-ups → SD2 → heat-CG → S2 → S64 (1 GPU,
   nice 1000, behind GT1–GT3 / GC3).
+- 2026-10-10 03:18 EDT RAM request (coordinator): O2 has NO laptop python process running (all 1D runs o2_1d_dev / o2_h5_stab finished; the python processes present are E28 t7_recheck/t8_march and E29 p4_ladder/p5_inner_diag — not touched). O2's laptop footprint = idle bash/ssh polling loops (few MB). RAM freed by O2: 0 (nothing to stop).
