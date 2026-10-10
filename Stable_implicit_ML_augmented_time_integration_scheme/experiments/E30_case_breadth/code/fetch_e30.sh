@@ -5,6 +5,6 @@ _D="$(cd "$(dirname "$0")" && pwd)"; for _m in "$_D/../../E27_order4_recovery/re
 E="$(cd "$_D/.." && pwd)"
 mkdir -p "$E/results"
 timeout 180 wsl ssh -o BatchMode=yes -o ConnectTimeout=15 orcdw "bash -s" <<'R' | tr -d '\r' | base64 -d | tar xzf - -C "$E/results"
-cd ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E30_case_breadth/results && tar czf - OURS/entries GATE/e26_comparators/entries JOBS 2>/dev/null | base64
+cd ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E30_case_breadth/results && tar czf - OURS/entries GATE/e26_comparators/entries VAR/entries JOBS 2>/dev/null | base64
 R
-ls "$E/results/OURS/entries" "$E/results/GATE/e26_comparators/entries" 2>/dev/null | grep -c json
+ls "$E/results/OURS/entries" "$E/results/GATE/e26_comparators/entries" "$E/results/VAR/entries" 2>/dev/null | grep -c json

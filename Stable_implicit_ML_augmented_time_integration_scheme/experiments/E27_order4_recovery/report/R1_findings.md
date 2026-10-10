@@ -1,0 +1,45 @@
+# R1 (case breadth, E30) findings handed to other lanes
+
+Lane R1 writes here what it cannot fix locally. Evidence lives in `experiments/E30_case_breadth/` (tables:
+`report/E30_tables.md`, diagnostic arms: `results/VAR/entries`, log: `LOG.md`).
+
+## 2026-10-10 14:35 EDT — for O2 (stop rule / non-smooth f): the blast fails from a positivity-limiter flip inside the step
+
+**Case.** Blast 64³ (Δx = 1/64), state B2 at t₀ = 0.502068, h_RK3 = 4.3337e-3 (heat-limited; the acoustic step is
+1.57 h_RK3). Window 400 h_RK3. Linear reconstruction weights. The provisional base runs with the blast family config:
+pe_pfloor weights, T-form 6c, chord rebuilt every pass, E1 + guard 1e-2, floor band on.
+
+**What happens.**
+- 1×: steps 2–11 converge by E1 in 2 passes (‖G‖/‖G0‖ ≈ 2e-6). At step 12, pass 1 reaches 0.302‖G0‖, then pass 2
+  stalls (2.808e-5 → 2.825e-5). The floor is 0.30‖G0‖, above the band's 2e-3, so the step fails.
+- 2× fails at step 6, 5× at step 31, both the same way (floor clause).
+- 10×, 20×, 50× and 100× fail at the first scheme step with a non-finite G0. See "local" below.
+
+**Diagnostic arms at 1× (one change each; deterministic flag on; the base arm reproduces the cell bitwise).**
+- Limiter counts of every f call: the interpolation limiter is active on 3000–3700 faces at EVERY state (of
+  3·64³ = 786 432; linear weights across the shock give negative face values). The count stays constant within a step,
+  except in two steps:
+  - scheme step 8 (3288 → 3336 faces), which E1 accepted at 2.7e-5, ten times worse than its neighbours;
+  - scheme step 12 (3648 → 3696, +48 faces, new limiting), which is the failing step.
+  This is the same 48-face pattern as the weak-heater step-19 failure.
+- Limiter decisions frozen at the union within the step (E27 o1_frozen, self-checks bitwise): still fails at step 12,
+  with the same ‖G‖ history (0.3024, 0.3042). The union freeze still allows NEW limiting, and the flip here is new
+  limiting.
+- Floor registered at the second stall: still fails at step 12. Pass 3 gives 0.3024, a 2-cycle.
+- Chord frozen at u_n instead of rebuilt: same failure, step 12.
+
+**Reading.** f is non-smooth on this case at all times (thousands of limited faces). Whenever a Newton iterate crosses
+a limiter switch, the residual cycles at ~0.3‖G0‖ and no stop-rule tolerance can accept the step. The iterate is far
+from converged: the update norm is 2.8e-5 against an error estimate of 4.2e-6. What is needed is a limiter treatment
+that makes G smooth inside a step (freeze BOTH directions after detection, or a smooth limiter), not a looser stop
+rule. Candidate for O2's "limiter 2-cycle fix": this cell is a reproducible test, 30 s per run
+(`VAR|B2_64|x1|*` in the E30 driver).
+
+**Local item (R1 handles; recorded here for completeness).** For 10× and above, the exact-L SBDF2 predictor u^P gives a
+state where f is non-finite (G0 non-finite). The same happens on the shocked cloud at 100×.
+- Starting from u0 = u_n instead (E16 arm ii) removes the non-finite value. 10× then marches 22 steps and fails at step
+  24 on floor 2.5e-3‖G0‖ (just above the band).
+- Its error is poor, though: 1.6e-3 at 20 h_RK3 against RK3's 9.1e-5.
+- Accuracy on this case is limited by every method: RK3 at h vs its h/4 reference differs by 1.1e-4, and RK3 at h/2 by 5.1e-5,
+  so RK3's observed order is 1.09 and the reference's own error is estimated at ≈ 4.5e-5. Errors below ~5e-5 are not
+  measurable on this case. The corrected split at 5× ends at 3.6e-3.

@@ -23,3 +23,21 @@
   - armgt: chord frozen at u_n;
   - floor2: register the floor only at the second stall. This is a stop-rule candidate, diagnostic only; the stop rule belongs to O2.
 - The shocked cloud passes at 1×.
+
+## 2026-10-10 14:30 EDT — first verdicts: blast and shocked cloud
+- **Blast 64³: does not run with the base.**
+  - 1×, 2× and 5× fail on the floor clause at steps 12, 6 and 31.
+  - 10× and above fail at the first scheme step, because f is non-finite at the SBDF2 predictor u^P.
+  - Diagnosis (results/VAR):
+    - the positivity interpolation limiter is active on 3000–3700 faces at every state, and the failing step 12 has a +48-face flip inside the Newton iteration;
+    - freezing the limiter at the union (which allows new limiting), registering the floor at the second stall, and freezing the chord at u_n do not rescue it. The residual cycles at 0.30‖G0‖.
+    - Starting from u0 = u_n fixes the non-finite value at 10×, but the march fails at step 24 (floor 2.5e-3) with a poor error (1.6e-3 vs RK3 9.1e-5 at 20 h).
+  - Reference quality: RK3's observed order is 1.09 and the reference error is about 4.5e-5. Errors below ~5e-5 are not measurable here.
+  - Handed to O2: E27 report/R1_findings.md.
+- **Shocked cloud 64³: runs to 50× (ceiling on the ladder: 100× fails at the predictor; the u_n-start arm is queued).**
+  - Error at 400 h: 1.25e-9 / 4.69e-9 / 5.01e-8 / 7.19e-7 / 1.11e-5 / 3.66e-4 at 1/2/5/10/20/50×.
+  - Pair orders 3.84 (5→10), 3.94 (10→20), 3.82 (20→50). These are measurable, being far above the reference error estimate of 2.5e-10 (RK3 order 3.17).
+  - Every step accepted by E1. No refusals, no band.
+  - Cost at equal error (o1_cost_equal): at our 10× error 7.2e-7 the split costs 1156 f / 18.1 s, and ours costs 735 f / 14.3 s. Ratio 0.64 f / 0.79 wall (as run), 0.61 / 0.78 with the start excluded. **First case where the base beats the split at equal error.**
+  - RK3 at h_RK3 (1.83e-8, 1200 f, 7.6 s) is cheaper than ours at its error: 1.56× f, 4.6× wall.
+  - Consistency: f totals = start + steps; ours at 1× is more accurate than RK3 at h, as a fourth-order step should be; the orders agree with the error ratios.
