@@ -1,0 +1,386 @@
+"""E29: the acoustic factor operators in 3D (JAX, float64 / complex128).  Owner: lane A1.  Periodic unit box,
+conserved state u = (rho, m_x, m_y, m_z, E), shape (5, N, N, N), uniform dx.  No clipping anywhere.
+
+Objects (spec E29 section 1):
+  L_lin v = L_conv v + L_visc v, frozen at u_n:
+     L_conv v = sum_d [ -D6_d(A_d v) + (1/(60 dx)) delta6_d(|A_d| v) ]
+        A_d = the Euler flux Jacobian at u_n (cellwise), A_d v by a pointwise jvp of the physical flux;
+        |A_d| v = p_d(A_d) v, p_d the quadratic interpolating |lambda| at the three distinct eigenvalues u_d - c, u_d,
+        u_d + c of A_d (exact: A_d is diagonalisable with minimal polynomial of degree 3), i.e. the Roe-matrix
+        dissipation of the same matrix.  Constant-coefficient symbol -(i s6 A + d6 |A|)/dx = the linear-weight
+        upwind-5 flux-split derivative = the linear part of J's convective block (E28 T0/T7, fix (a)).
+     L_visc v = the exact linearisation (jvp) of the viscous flux divergence in the production discretisation
+        (CENTRAL4 face derivative / CENTRAL4 centre derivative + CENTRAL4 reconstruction, constant mu), heat excluded
+        (heat lives in L).  Supplied by the caller as a function visc(u) (see e29_jxf.py); None = no viscosity.
+  B_P = dt L_ac, the heat-consistent acoustic operator AT REST (E18 3.2 = spec "E14 3.2"), 6th-order central D:
+     L_ac(drho, m, dE) = (-div m, -grad(alpha drho + beta dE), -div(eta m)),
+     w = s/(1+s), s = dt |diag L_EE| (frozen-kappa production heat stencil diagonal, supplied by the caller),
+     alpha = w p/rho, beta = (1-w)(gamma-1), eta = (1-w) h + w p/((gamma-1) rho), h = gamma p/((gamma-1) rho).
+  Shifted solve (B_P - a I) x = q by elimination to ONE complex scalar Helmholtz equation in pi = alpha drho + beta dE:
+     S pi := pi - g^2 sum_d [alpha D_d D_d pi + beta D_d(eta D_d pi)] = rhs,  g = dt/a,
+     rhs = -(alpha q_rho + beta q_E)/a + (dt/a^2) (alpha div q_m + beta div(eta q_m)),
+     back: m = -(q_m + dt grad pi)/a, drho = -(q_rho + dt div m)/a, dE = -(q_E + dt div(eta m))/a.
+     S solved by COCG (complex-symmetric recurrence) to tau_ac, conditioned by the FFT inverse of S at the mean
+     coefficients (E28 T4's best conditioner), with a GMRES fallback on breakdown (counted, flagged).
+  mu(B_P)^-1 r = (1/(a2 Im a)) Im[(B_P - a)^-1 r]  (ONE complex solve; option B: 8/Im a), or the two-solve form.
+  A_lin v = E(x) v - EW_{n+1}(x) B v - EW_d(x) B (x v + B v),  B = dt L_lin, x = dt L (L supplied by the caller).
+  The preconditioner: k GMRES iterations on A_lin from zero, right-preconditioned by P^-1 = mu(B_P)^-1 M_heat^-1
+     (heat factors FIRST), flexible (Z stored).  E, P, W_k, mu coefficients come from a WeightSet (E28 e28_weights;
+     env E28_WEIGHTS selects another set) - parameters, never hard-coded.
+"""
+import numpy as np
+import jax
+import jax.numpy as jnp
+
+jax.config.update("jax_enable_x64", True)
+
+C6 = (45.0 / 60.0, -9.0 / 60.0, 1.0 / 60.0)
+C7 = (1.0, -6.0, 15.0, -20.0, 15.0, -6.0, 1.0)          # delta6 at offsets -3..3
+
+
+# ---------------------------------------------------------------------------------------------- stencils
+def D6(v, ax, dx):
+    """6th-order central first derivative along array axis ax (periodic)."""
+    out = 0.0
+    for k, c in enumerate(C6, start=1):
+        out = out + c * (jnp.roll(v, -k, ax) - jnp.roll(v, k, ax))
+    return out / dx
+
+
+def delta6(v, ax):
+    """Undivided 6th central difference sum_k C7[k] v_{i+k}, k = -3..3 (symbol -64 sin^6(theta/2))."""
+    out = 0.0
+    for k, c in zip(range(-3, 4), C7):
+        out = out + c * jnp.roll(v, -k, ax)
+    return out
+
+
+def s6_symbol(N, dx):
+    th = 2 * np.pi * np.fft.fftfreq(N)
+    return sum(2 * c * np.sin(k * th) for k, c in enumerate(C6, start=1)) / dx
+
+
+# ---------------------------------------------------------------------------------------------- gas / Euler
+class Gas:
+    def __init__(self, gamma, R):
+        self.gamma, self.R = float(gamma), float(R)
+        self.cv = self.R / (self.gamma - 1.0)
+
+    def prim(self, u):
+        rho = u[0]
+        vel = u[1:4] / rho
+        p = (self.gamma - 1.0) * (u[4] - 0.5 * jnp.sum(u[1:4] * vel, axis=0))
+        return rho, vel, p
+
+    def flux(self, u, d):
+        """Physical Euler flux along direction d (pointwise)."""
+        rho, vel, p = self.prim(u)
+        F = jnp.stack([u[1 + d], u[1] * vel[d], u[2] * vel[d], u[3] * vel[d], (u[4] + p) * vel[d]])
+        return F.at[1 + d].add(p)
+
+
+class ConvLin:
+    """L_conv frozen at u_n (see module doc).  apply(v) jittable; v real or complex (complex: real/imag separately)."""
+
+    def __init__(self, gas, un, dx):
+        self.gas, self.un, self.dx = gas, un, float(dx)
+        rho, vel, p = gas.prim(un)
+        c = jnp.sqrt(gas.gamma * p / rho)
+        self.c = c
+        # Lagrange coefficients of p_d(lambda) = |lambda| at l1 = u-c, l2 = u, l3 = u+c, in the monomial basis of A:
+        #   p(A) = c0 I + c1 A + c2 A^2.
+        self.pc = []
+        for d in range(3):
+            l1, l2, l3 = vel[d] - c, vel[d], vel[d] + c
+            f1, f2, f3 = jnp.abs(l1), jnp.abs(l2), jnp.abs(l3)
+            # divided differences
+            d12 = (f2 - f1) / (l2 - l1)
+            d23 = (f3 - f2) / (l3 - l2)
+            d123 = (d23 - d12) / (l3 - l1)
+            # Newton form p = f1 + d12 (x - l1) + d123 (x - l1)(x - l2) -> monomial
+            c2 = d123
+            c1 = d12 - d123 * (l1 + l2)
+            c0 = f1 - d12 * l1 + d123 * l1 * l2
+            self.pc.append((c0, c1, c2))
+
+    def Av(self, v, d):
+        return jax.jvp(lambda w: self.gas.flux(w, d), (self.un,), (v,))[1]
+
+    def absAv(self, v, d):
+        c0, c1, c2 = self.pc[d]
+        a1 = self.Av(v, d)
+        a2 = self.Av(a1, d)
+        return c0 * v + c1 * a1 + c2 * a2
+
+    def apply_real(self, v):
+        out = 0.0
+        for d in range(3):
+            ax = d + 1
+            out = out - D6(self.Av(v, d), ax, self.dx) + delta6(self.absAv(v, d), ax) / (60.0 * self.dx)
+        return out
+
+    def apply(self, v):
+        if jnp.iscomplexobj(v):
+            return self.apply_real(jnp.real(v)) + 1j * self.apply_real(jnp.imag(v))
+        return self.apply_real(v)
+
+
+# ---------------------------------------------------------------------------------------------- B_P and its shifted solve
+class AcRest:
+    """Heat-consistent at-rest acoustic operator B_P = dt L_ac (central-6) and its one-scalar shifted solves.
+
+    diagLEE: cellwise |diag L_EE| (energy-row heat Jacobian diagonal) in 1/time units, or None (w = 0, adiabatic)."""
+
+    def __init__(self, gas, un, dx, dt, diagLEE=None, w_override=None):
+        self.gas, self.dx, self.dt = gas, float(dx), float(dt)
+        rho, vel, p = gas.prim(un)
+        g = gas.gamma
+        if w_override is not None:
+            w = jnp.asarray(w_override) * jnp.ones_like(rho)
+        elif diagLEE is None:
+            w = jnp.zeros_like(rho)
+        else:
+            s = self.dt * jnp.abs(diagLEE)
+            w = s / (1.0 + s)
+        self.w = w
+        cT2, e, h = p / rho, p / ((g - 1) * rho), g * p / ((g - 1) * rho)
+        self.al = w * cT2
+        self.be = (1 - w) * (g - 1)
+        self.et = (1 - w) * h + w * e
+        N = un.shape[1]
+        s6 = s6_symbol(N, dx)
+        self.K2 = jnp.asarray(s6[:, None, None] ** 2 + s6[None, :, None] ** 2 + s6[None, None, :] ** 2)
+        self.cmean = float(jnp.mean(self.al + self.be * self.et))      # mean c_e^2 (FFT conditioner coefficient)
+
+    # B_P v = -dt (div m, grad pi, div(eta m))
+    def apply(self, v):
+        dx, dt = self.dx, self.dt
+        pi = self.al * v[0] + self.be * v[4]
+        divm = sum(D6(v[1 + d], d, dx) for d in range(3))
+        divem = sum(D6(self.et * v[1 + d], d, dx) for d in range(3))
+        return -dt * jnp.stack([divm, D6(pi, 0, dx), D6(pi, 1, dx), D6(pi, 2, dx), divem])
+
+    def S(self, q, a):
+        g2 = (self.dt / a) ** 2
+        acc = 0.0
+        for d in range(3):
+            dq = D6(q, d, self.dx)
+            acc = acc + self.al * D6(dq, d, self.dx) + self.be * D6(self.et * dq, d, self.dx)
+        return q - g2 * acc
+
+    def rhs(self, p, a):
+        dx, dt = self.dx, self.dt
+        div_m = sum(D6(p[1 + d], d, dx) for d in range(3))
+        div_em = sum(D6(self.et * p[1 + d], d, dx) for d in range(3))
+        return -(self.al * p[0] + self.be * p[4]) / a + (dt / a ** 2) * (self.al * div_m + self.be * div_em)
+
+    def back(self, p, pi, a):
+        dx, dt = self.dx, self.dt
+        m = [-(p[1 + d] + dt * D6(pi, d, dx)) / a for d in range(3)]
+        drho = -(p[0] + dt * sum(D6(m[d], d, dx) for d in range(3))) / a
+        dE = -(p[4] + dt * sum(D6(self.et * m[d], d, dx) for d in range(3))) / a
+        return jnp.stack([drho, m[0], m[1], m[2], dE])
+
+    def fft_cond(self, a):
+        sym = 1.0 + (self.dt / a) ** 2 * self.cmean * self.K2
+        return lambda v: jnp.fft.ifftn(jnp.fft.fftn(v) / sym)
+
+
+def make_shift_solver(ac, a, tol, maxit=500, cond="fft"):
+    """Returns solve(p) -> (x, its, rel_res, breakdown) for (B_P - a I) x = p, p real or complex (5,N,N,N)."""
+    a = complex(a)
+    Sop = jax.jit(lambda q: ac.S(q, a))
+    C = jax.jit(ac.fft_cond(a)) if cond == "fft" else (lambda v: v)
+    rhs = jax.jit(lambda p: ac.rhs(p, a))
+    back = jax.jit(lambda p, pi: ac.back(p, pi, a))
+
+    def bil(x, y):
+        return jnp.sum(x * y)
+
+    def solve(p):
+        p = jnp.asarray(p, dtype=complex)
+        b = rhs(p)
+        bn = float(jnp.linalg.norm(b))
+        x = jnp.zeros_like(b)
+        if bn == 0.0:
+            return back(p, x), 0, 0.0, False
+        r = b
+        z = C(r)
+        q = z
+        rz = bil(r, z)
+        its = 0
+        rel = 1.0
+        brk = False
+        while its < maxit:
+            Aq = Sop(q)
+            its += 1
+            qAq = bil(q, Aq)
+            if (not np.isfinite(complex(qAq))) or abs(complex(qAq)) < 1e-300:
+                brk = True
+                break
+            al = rz / qAq
+            x = x + al * q
+            r = r - al * Aq
+            rel = float(jnp.linalg.norm(r)) / bn
+            if rel <= tol:
+                break
+            z = C(r)
+            rz2 = bil(r, z)
+            q = z + (rz2 / rz) * q
+            rz = rz2
+        if brk or rel > tol:
+            # fallback: restarted GMRES on the same conditioned operator, flagged
+            x, its2, rel = gmres_c(Sop, b, tol, C, restart=30, maxit=maxit, x0=x)
+            its += its2
+            brk = True
+        return back(p, x), its, rel, brk
+    return solve
+
+
+def gmres_c(Aop, b, tol, cond=None, restart=30, maxit=500, x0=None):
+    """Right-conditioned restarted complex GMRES with unitary Givens (E28 T6 _gmres logic), jnp arrays."""
+    Cf = cond if cond is not None else (lambda v: v)
+    bn = float(jnp.linalg.norm(b))
+    x = jnp.zeros_like(b) if x0 is None else x0
+    r = b - Aop(x) if x0 is not None else b
+    its = 0
+    while True:
+        beta = float(jnp.linalg.norm(r))
+        if beta / bn <= tol or its >= maxit:
+            return x, its, beta / bn
+        V = [r / beta]
+        Z = []
+        H = np.zeros((restart + 1, restart), complex)
+        g = np.zeros(restart + 1, complex)
+        g[0] = beta
+        cs = np.zeros(restart, complex)
+        sn = np.zeros(restart, complex)
+        k = 0
+        for j in range(restart):
+            z = Cf(V[j])
+            Z.append(z)
+            wv = Aop(z)
+            its += 1
+            for _ in range(2):
+                for i in range(j + 1):
+                    hh = complex(jnp.vdot(V[i], wv))
+                    H[i, j] += hh
+                    wv = wv - hh * V[i]
+            H[j + 1, j] = float(jnp.linalg.norm(wv))
+            V.append(wv / H[j + 1, j] if abs(H[j + 1, j]) > 0 else wv)
+            for i in range(j):
+                t = np.conj(cs[i]) * H[i, j] + np.conj(sn[i]) * H[i + 1, j]
+                H[i + 1, j] = -sn[i] * H[i, j] + cs[i] * H[i + 1, j]
+                H[i, j] = t
+            rr = np.sqrt(abs(H[j, j]) ** 2 + abs(H[j + 1, j]) ** 2)
+            cs[j], sn[j] = H[j, j] / rr, H[j + 1, j] / rr
+            H[j, j], H[j + 1, j] = rr, 0.0
+            g[j + 1] = -sn[j] * g[j]
+            g[j] = np.conj(cs[j]) * g[j]
+            k = j + 1
+            if abs(g[j + 1]) / bn <= tol or its >= maxit:
+                break
+        y = np.linalg.solve(np.triu(H[:k, :k]), g[:k])
+        x = x + sum(y[i] * Z[i] for i in range(k))
+        r = b - Aop(x)
+
+
+class MuInv:
+    """mu(B_P)^-1 by partial fractions over ws.mu_roots; mode 'one' (default, ruled) or 'two'."""
+
+    def __init__(self, ac, ws, tol, mode="one", maxit=500, cond="fft"):
+        self.ac, self.ws, self.mode = ac, ws, mode
+        self.r1, self.r2 = ws.mu_roots
+        self.s1 = make_shift_solver(ac, self.r1, tol, maxit, cond)
+        self.s2 = make_shift_solver(ac, self.r2, tol, maxit, cond) if mode == "two" else None
+        self.cnt = {"apply": 0, "shift": 0, "S": 0, "breakdown": 0}
+        self.its = []
+
+    def __call__(self, q):
+        self.cnt["apply"] += 1
+        x1, i1, _, b1 = self.s1(q)
+        self.cnt["shift"] += 1
+        self.cnt["S"] += i1
+        self.cnt["breakdown"] += int(b1)
+        if self.mode == "one":
+            self.its.append((i1,))
+            return jnp.imag(x1) / (self.ws.a2 * np.imag(self.r1))
+        x2, i2, _, b2 = self.s2(q)
+        self.cnt["shift"] += 1
+        self.cnt["S"] += i2
+        self.cnt["breakdown"] += int(b2)
+        self.its.append((i1, i2))
+        return jnp.real((x1 - x2) / (self.ws.a2 * (self.r1 - self.r2)))
+
+
+# ---------------------------------------------------------------------------------------------- A_lin and the inner GMRES
+def polymat(cs, X, v):
+    """sum_k cs[k] X^k v by Horner (X callable)."""
+    acc = cs[-1] * v
+    for c in cs[-2::-1]:
+        acc = X(acc) + c * v
+    return acc
+
+
+class ALin:
+    """A_lin v = E(x) v - EW_{n+1}(x) B v - EW_d(x) B (x v + B v); x = dt L (Lfun callable), B = dt L_lin."""
+
+    def __init__(self, ws, dt, Lfun, Llin):
+        self.ws, self.dt, self.Lfun, self.Llin = ws, float(dt), Lfun, Llin
+        self.cnt = {"Alin": 0, "L": 0, "Llin": 0}
+
+    def X(self, v):
+        self.cnt["L"] += 1
+        return self.dt * self.Lfun(v)
+
+    def B(self, v):
+        self.cnt["Llin"] += 1
+        return self.dt * self.Llin(v)
+
+    def __call__(self, v):
+        self.cnt["Alin"] += 1
+        ws = self.ws
+        Bv = self.B(v)
+        t = self.B(self.X(v) + Bv)
+        return polymat(ws.E, self.X, v) - polymat(ws.Wnp1, self.X, Bv) - polymat(ws.Wd, self.X, t)
+
+
+class InnerGMRES:
+    """M^-1 r ~ A_lin^-1 r by k GMRES iterations from zero, right-preconditioned (flexible) by Pinv, in the solve's
+    scaled variables (w = production norm weights, so the inner least squares uses the same norm as the outer)."""
+
+    def __init__(self, alin, Pinv, k, w=None):
+        self.alin, self.Pinv, self.k, self.w = alin, Pinv, int(k), w
+        self.cnt = {"apply": 0, "Pinv": 0}
+
+    def __call__(self, v):
+        self.cnt["apply"] += 1
+        w = self.w if self.w is not None else 1.0
+        b = v * w
+        bn = float(jnp.linalg.norm(b))
+        if bn == 0.0:
+            return jnp.zeros_like(v)
+        V = [b / bn]
+        Z = []
+        H = np.zeros((self.k + 1, self.k))
+        kk = 0
+        for j in range(self.k):
+            zj = self.Pinv(V[j] / w) * w
+            self.cnt["Pinv"] += 1
+            Z.append(zj)
+            q = self.alin(zj / w) * w
+            for _ in range(2):
+                for i in range(j + 1):
+                    hh = float(jnp.vdot(V[i], q))
+                    H[i, j] += hh
+                    q = q - hh * V[i]
+            H[j + 1, j] = float(jnp.linalg.norm(q))
+            kk = j + 1
+            if H[j + 1, j] <= 1e-14 * bn:
+                break
+            V.append(q / H[j + 1, j])
+        e1 = np.zeros(kk + 1)
+        e1[0] = bn
+        y, *_ = np.linalg.lstsq(H[:kk + 1, :kk], e1, rcond=None)
+        x = sum(float(y[i]) * Z[i] for i in range(kk))
+        return x / w

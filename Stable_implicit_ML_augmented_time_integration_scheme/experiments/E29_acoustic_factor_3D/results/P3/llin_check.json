@@ -1,0 +1,38 @@
+{
+ "doc": "E29 check: dt L_lin reproduces the linear part of dt J (spec 1: 'to 1e-10').\nJ = Jacobian of the REAL linear-weight JAX-Fluids residual (convective + viscous + heat); its linear (non-heat) part\nJ - L with L = the exact heat JVP.  Compared against L_lin = L_conv (upwind-5 derivative of the cell flux Jacobian +\nRoe |A| dissipation, e29_ops.ConvLin) + L_visc (jvp of the production viscous residual).\n  (a) UNIFORM state with a mean flow in all three directions (rho 1, u (0.3, -0.2, 0.15), p 0.6) and with heat on:\n      J is exactly linear there; J v by jvp (exact) and by the production FD product (eps 1e-7, f_n reused).\n      Pass: |dt (J - L) v - dt L_lin v| / |dt (J - L) v| <= 1e-10 (jvp).\n  (b) the developed small-grid TGV state (non-uniform): the same ratio, reported (not a pass criterion: L_lin is the\n      frozen-coefficient operator; the difference is the variable-coefficient / characteristic-reconstruction part).\nRandom smooth and white-noise directions v.  Output results/P3/llin_check.json.",
+ "rows": [
+  {
+   "state": "uniform_flow_16",
+   "dir": "smooth",
+   "jvp_vs_Llin": 5.201394158403586e-16,
+   "fd_vs_Llin": 9.594788681199927e-07,
+   "fd_vs_jvp": 3.441024430871358e-07,
+   "visc_share": 1.0345710702678872e-05
+  },
+  {
+   "state": "uniform_flow_16",
+   "dir": "white",
+   "jvp_vs_Llin": 5.282463612553282e-16,
+   "fd_vs_Llin": 1.631506254043742e-06,
+   "fd_vs_jvp": 3.892992444617021e-07,
+   "visc_share": 3.347806434278064e-05
+  },
+  {
+   "state": "TGV_developed_16_t1.20",
+   "dir": "smooth",
+   "jvp_vs_Llin": 0.07128087758943606,
+   "fd_vs_Llin": 0.071280877606448,
+   "fd_vs_jvp": 3.5047896484808025e-07,
+   "visc_share": 1.1210794331601904e-05
+  },
+  {
+   "state": "TGV_developed_16_t1.20",
+   "dir": "white",
+   "jvp_vs_Llin": 0.07605853049104205,
+   "fd_vs_Llin": 0.07605854300800173,
+   "fd_vs_jvp": 3.8892054003621687e-07,
+   "visc_share": 2.932859833153241e-05
+  }
+ ],
+ "pass_uniform_1e-10": true
+}
