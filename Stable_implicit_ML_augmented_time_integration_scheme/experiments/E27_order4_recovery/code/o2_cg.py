@@ -24,7 +24,7 @@ if HERE not in sys.path:
 # PHASE 2 (2026-10-10): entries of kind P2 / PC run on the PROVISIONAL BASE = results/GATE_TP/config.json (pe_pfloor,
 # 6c in temperature form; o1_gate.run_new_gate installs both from that config).  Decided from argv BEFORE o1_gate is
 # imported (o1_gate reads GATE_RES at import); --next / --remaining need no config.
-if any(x.startswith(("P2|", "P2__", "PC|", "PC__")) for x in sys.argv[1:]):
+if any(x.startswith(("P2|", "P2__", "PC|", "PC__", "TL|", "TL__", "TR|", "TR__")) for x in sys.argv[1:]):
     os.environ["GATE_RES"] = os.path.join(E27, "results", "GATE_TP")
 import o1_gate as GT  # noqa: E402  (pure python at import; sets Z paths to GATE -> re-redirected below)
 
@@ -38,7 +38,7 @@ TOLS = ("1e-05", "1e-07")
 # at tau_in 3e-2 converged to round-off with tau_in 1e-8 (O2 SD tight+reset); ONE change tau_in, production stop + band
 TI_CELLS = [("H1_128", "g", 1000), ("H1_128", "g", 450)]
 TI_TOLS = ("3e-03", "3e-04")
-ARM = {c: a for c, a, _ in CELLS + TI_CELLS + [("TGVL_128", "gt", 0), ("H1_128", "g", 0)]}
+ARM = {c: a for c, a, _ in CELLS + TI_CELLS + [("TGVL_128", "gt", 0), ("H1_128", "g", 0), ("TGVL_128L", "gt", 0)]}
 
 
 # stop-rule family (added 2026-10-10 02:05 EDT): on the strong heater the true residual is non-monotone for ONE pass
@@ -61,8 +61,21 @@ PC_CELLS = [("Q1a_128", 50), ("Q1a_128", 90), ("Q1a_128", 300), ("Q1a_128", 400)
             ("H1_128", 1000)]
 
 
+# Taylor-Green beyond 200x (PHASE 2): a LONG window, 1600 h_RK3 from the same t0, own RK3 h/4 reference in the O2 pool
+TL_LADDER = [200, 300, 400, 600, 800]
+
+
+def add_long_tg_case():
+    cs = dict(Z.CASES["TGVL_128"])
+    cs.update(K=1600, ladder=list(TL_LADDER), lock=[], cbase=[100], ref="own", diag=None)
+    Z.CASES["TGVL_128L"] = cs
+    Z.REFDIR = "/orcd/pool/005/sanaamz/E27/O2/ref"       # own reference files (never E26's or E17's folders)
+    Z.bind()
+
+
 def entries():
     return (["P2|%s|x%d|stall2g" % (c, M) for c, M in P2_IDENT + P2_CEIL]
+            + ["TR|TGVL_128L|ref|h4"] + ["TL|TGVL_128L|x%d|stall2g" % M for M in TL_LADDER[1:]]
             + ["P2|H1_128|x1500|stall2gr2", "P2|Q1a_128|x540|stall2gr2"]
             + ["PC|%s|x%d|1e-05" % (c, M) for c, M in PC_CELLS]
             + ["TI|%s|x%d|%s" % (c, M, t) for t in TI_TOLS for c, _, M in TI_CELLS]
@@ -189,6 +202,31 @@ def sums(row):
             "failed_at": next((s.get("j") for s in ss if s.get("failed")), None)}
 
 
+def run_ref_long(eid):
+    """RK3 at h_RK3/4 from u0 over 1600 h_RK3 (E26 run_ref, counted linear-weight f), states saved at every checkpoint
+    of the long case into /orcd/pool/005/sanaamz/E27/O2/ref/TGVL_128L/; self-check: the stored state at 400 h must equal
+    E17's certified h/4 reference to <= 1e-12 (same recipe)."""
+    import numpy as np
+    redirect("ref")
+    Z._imports(False)
+    redirect("ref")
+    add_long_tg_case()
+    GB.install(F, "TGVr", band=True)
+    cx = Z.make_ctx("TGVL_128L")
+    row = Z.guarded(Z.run_ref, cx, "TGVL_128L")
+    if row is None:
+        return
+    if row.get("status") == "ok":
+        a = np.load(Z.ref_file("TGVL_128L", 400))
+        b = np.load(os.path.join(Z.E17_REFDIR, "TGVL_128", "h4_000400.npy"))
+        row["selfcheck_vs_E17_400h_max_rel"] = float(np.max(np.abs(a - b)) / np.max(np.abs(b)))
+    prov = {p: O.sha_file(os.path.join(HERE, p)) for p in ("o2_cg.py", "o1_gate.py")}
+    Z.atomic_json(epath(eid), {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
+                               "node": os.environ.get("SLURMD_NODENAME"), "partition": os.environ.get("SLURM_JOB_PARTITION"),
+                               "finished_utc": GT.A4._now(), "code_sha256": prov})
+    log("recorded %s status=%s" % (eid, row.get("status")))
+
+
 def run_entry(eid):
     if not done(eid):
         if attempts_bump(eid, +1) > MAX_ATTEMPTS:            # restartable on mit_preemptable: preempted runs retry,
@@ -199,22 +237,34 @@ def run_entry(eid):
         print("already recorded: %s" % eid)
         return
     kind, case, Mx, tol = eid.split("|")
+    if kind == "TR":
+        return run_ref_long(eid)
+    if kind == "TL":
+        nxt = "TR|TGVL_128L|ref|h4"
+        if not done(nxt):
+            print("== %s refused: reference not recorded" % eid)
+            attempts_bump(eid, -1)
+            return
     M = int(Mx[1:])
     os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + GT.DETFLAG).strip()
     redirect(tol)
+    if case == "TGVL_128L":
+        add_long_tg_case()
     cs = Z.CASES[case]
     Z._imports(bool(cs.get("hot")))
     redirect(tol)                                         # _imports re-binds module paths: redirect again
+    if case == "TGVL_128L":
+        add_long_tg_case()
     Z.ORIG.setdefault("E1Rule", F.E1Rule)
     GB.install(F, cs["fam"], band=True)
     assert GB.GUARD["c"] == 1e-3 and GB.BAND["on"] and GB.BAND["gcro_patched"], (GB.GUARD, GB.BAND)
     if cs.get("hot"):
         Z.X.CONF["heater"] = dict(Z.X.CONF["heater"], items=GD.e1_items("heater"), e10_variant="V135")
-    if kind == "P2" or kind == "PC":
+    if kind in ("P2", "PC", "TL"):
         assert GT.config().get("set") == "pe_pfloor" and GT.config().get("heat_form") == "T", GT.config()
     if kind == "CG" or kind == "PC":
         F.P.NEW = dict(F.P.NEW, tau_cg=float(tol))       # THE one change (heat-CG tolerance)
-    elif kind in ("ST", "P2"):
+    elif kind in ("ST", "P2", "TL"):
         F.E1Rule = make_stall2(F.E1Rule, guard=tol.startswith("stall2g"))   # THE one change (+ divergence guard)
     else:
         oc = F.arm_conf                                  # THE one change (GCRO inner tolerance tau_in)
@@ -231,7 +281,8 @@ def run_entry(eid):
     row["tau_in"] = float(tol) if kind == "TI" else None
     row["one_change"] = {"CG": "tau_cg", "PC": "tau_cg (provisional base)", "TI": "tau_in",
                          "ST": "stall2 (floor after two consecutive no-progress passes)",
-                         "P2": "stall2 + divergence guard (provisional base: pe_pfloor, T-form 6c)"}[kind]
+                         "P2": "stall2 + divergence guard (provisional base: pe_pfloor, T-form 6c)",
+                         "TL": "stall2g, provisional base, LONG Taylor-Green window (1600 h_RK3, own reference)"}[kind]
     row["base"] = GT.config().get("set"), GT.config().get("heat_form", "prod")
     row["stall2_deferred"] = STALL.get("deferred", 0)
     row["stall2_guard_fired"] = STALL.get("guard_fired", 0)
