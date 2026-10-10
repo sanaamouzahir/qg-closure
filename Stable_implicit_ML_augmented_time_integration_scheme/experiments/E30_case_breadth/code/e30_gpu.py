@@ -15,7 +15,8 @@ Entries (one fresh python process per entry):
                       chain with E30_MODE=var): base (reproducibility), limlog (positivity-limiter counts of every f
                       call), frozenlim (limiter decisions frozen within a step, E27 o1_frozen), floor2 (stop-rule
                       candidate: floor registered at the second stall), armgt (chord frozen at u_n instead of rebuilt
-                      every pass), eps10 / eps01 (every FD epsilon x10 / x0.1), tight (o1_gate.run_tightmarch: the answer check's tight solve
+                      every pass), eps10 / eps01 (every FD epsilon x10 / x0.1), start4 (RK3 start
+                      interval at h_RK3/4), tight (o1_gate.run_tightmarch: the answer check's tight solve
                       at every step = floor-free scheme error); E27 o1_gate.run_var's patches, with the case's own arm and the T-form heat wrapper
 Layout read by E27 code/o1_cost_equal.py: ours in results/OURS/entries, comparators in results/GATE/e26_comparators/entries.
 Imports jax only inside --entry -> Slurm GPU jobs only, NEVER the ORCD login node.
@@ -250,6 +251,31 @@ def run_var30(cx, case, M, v):
         if row is None:
             return None
         row.update(variant=v, set_info=info, mheat_counts=O.mh_counts(), eps_c=e, eps_c_production=e0)
+        return row
+    if v == "start4":                                # RK3 start interval at h_RK3/4 (4 M substeps) instead of h_RK3 (E26 diag)
+        base = Z.X.build_rk3
+
+        def build4(fC, fG):
+            b = base(fC, fG)
+
+            def w(u, dt):
+                for _ in range(4):
+                    u = b(u, dt / 4.0)
+                return u
+            return w
+        Z.X.build_rk3 = build4
+        try:
+            info = O.install_set(config()["set"])
+            OG.heat_form_install()
+            row = Z.run_new(cx, case, M, arm, eid)
+        finally:
+            Z.X.build_rk3 = base
+        if row is None:
+            return None
+        row["start"]["f_calls_rk3_actual"] = 12 * M
+        row["start_note"] = "start interval = 4M RK3 steps at h/4 (12M f calls)"
+        Z.summarize_steps(row, case, M)
+        row.update(variant=v, set_info=info, mheat_counts=O.mh_counts())
         return row
     if v == "tight":                                 # floor-free scheme error: the answer check's tight solve at every step
         OG.LADDER[case] = (arm, list(LADDER))
