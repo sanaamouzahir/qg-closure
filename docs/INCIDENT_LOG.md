@@ -1627,3 +1627,15 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   RK3 h/4 reference at T); ladder rerun (row 245).
 - Rule: an order is read only from errors at the SAME end time; ladder drivers assert equal end times before printing
   any ratio (machine check in p4_ladder.py).
+
+## 2026-10-10 [E27 Part B′, lane O2] FD-product accuracy reference was itself inaccurate (ε too large)
+- Symptom: first FD-accuracy instrument (strong heater 1000 h): 4th-order central reference at ε = 1e-5 disagreed with
+  the same stencil at ε = 1e-4 by 0.5 … 3.8 (relative) along kept directions; random directions showed a 4.5e-3 "error"
+  for every product type (one-sided, central) alike — the signature of a bad reference, not of bad products.
+- Cause: ε here scales with (1 + |u_n|₂)/|v|₂; at 1e-5 the perturbation is ~1e-5 of the whole state but concentrated in
+  localized directions, far outside the linear range of the heater nonlinearity.
+- Action: caught before any number was reported; instrument fdacc2 uses the 4th-order central product at the
+  production ε (1e-7) as reference with a self-check at 1e-6 (agreement 3e-8 … 1e-6); fdacc results labelled
+  superseded in the tables.
+- Rule: every accuracy reference carries its own self-check (two step sizes) and is reported beside it; a reference
+  whose self-check is not ≪ the errors it judges is void.
