@@ -140,12 +140,18 @@ class AcPrec:
     """The E29 preconditioner object, physical units in and out (the caller scales).  Counters and walls kept."""
 
     def __init__(self, st, mh, form, k=2, tau_ac=1e-6, mu_mode="one", w_mode="hc", ac_maxit=500, tau_cg=None,
-                 llin="cell", bp="c6", xL="exact", visc="on"):
+                 llin="cell", bp="c6", xL="exact", visc="on", heat="prod"):
         """llin: 'cell' (ConvLin, cell-centred frozen coefficients) | 'face' (ConvFace, P6 link J5).
         bp: 'c6' (spec: central-6 B_P) | 'a' (E28 T7 candidate (a) at rest, AcRestA).
         xL: 'exact' (x = dt L, the step's exact heat JVP, inside A_lin) | 'frozen' (frozen-kappa energy-row L_k, the
             6c factors' operator: cheaper, no kappa' / rho-m coupling; the outer GCRO corrects).
-        visc: 'on' (L_visc = jvp of the viscous residual) | 'off' (dropped from L_lin; mu = 1e-6 cases)."""
+        visc: 'on' (L_visc = jvp of the viscous residual) | 'off' (dropped from L_lin; mu = 1e-6 cases).
+        heat: 'prod' (production 6c block on the energy row; rho, m pass through) | 'T' (the same 6c block applied in
+            TEMPERATURE form: E(x) is block-triangular because x = dt L has only an energy row and L acts on T(rho,m,E);
+            its exact inverse keeps rho, m and sets dE = M_EE^-1(r_E - e_T(r)) + e_T(r), with
+            e_T = u.dm - |u|^2/2 drho + c_v T drho the energy change at fixed temperature (isothermal slaving).
+            The production form handles the rho/m -> E coupling only through one Richardson correction per factor,
+            which is 512x off on a rho-noise vector at CFL 8 (E29 LOG); one change, inside P only)."""
         """tau_cg: heat CG tolerance of the heat block INSIDE this preconditioner (None = the step's production 1e-3);
         when given, a separate 6c block with that tolerance is built here (parameter, coordinator 2026-10-09)."""
         if tau_cg is not None:
@@ -195,13 +201,23 @@ class AcPrec:
         self.alin = alin_timed
         self.inner = O.InnerGMRES(self.alin, self.Pinv, self.k, w=st.norm.w)
         self.tim = {"heat": 0.0, "mu": 0.0, "alin": 0.0, "total": 0.0}
+        self.heat_mode = heat
+        if heat == "T":
+            rho_n, vel_n, p_n = self.gas.prim(un)
+            self._u = vel_n
+            self._cvT = self.gas.cv * p_n / (rho_n * self.gas.R)
         self.t_build = time.perf_counter() - t0
         self.n_apply = 0
         self.n_heat = 0
 
     def heat(self, v):
         t0 = time.perf_counter()
-        z = self.mh.apply(v)
+        if self.heat_mode == "T":
+            eT = jnp.sum(self._u * v[1:4], axis=0) - 0.5 * jnp.sum(self._u ** 2, axis=0) * v[0] + self._cvT * v[0]
+            w = jnp.zeros_like(v).at[4].set(v[4] - eT)
+            z = v.at[4].set(self.mh.apply(w)[4] + eT)
+        else:
+            z = self.mh.apply(v)
         jax.block_until_ready(z)
         self.n_heat += 1
         self.tim["heat"] += time.perf_counter() - t0
@@ -215,6 +231,8 @@ class AcPrec:
         return z
 
     def Pinv(self, v):
+        if self.form == "HT":                      # control: heat block only (temperature form if heat='T'), no mu^-1
+            return self.heat(v)
         if self.form == "ACrev":
             return self.heat(self.muinv(v))
         return self.muinv(self.heat(v))

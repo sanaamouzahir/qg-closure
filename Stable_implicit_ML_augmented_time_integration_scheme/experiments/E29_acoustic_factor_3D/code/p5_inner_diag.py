@@ -20,6 +20,7 @@ for sp in specs:
     if sp.endswith("|exH"):
         sp, tcg = sp[:-4], 1e-10
     form, popts = P4.parse_form(sp)
+    P4.wait_ram()
     r = ST.isolated_solve(st, setup, form, popts, tau_cg=tcg)
     r["true_checks"] = r.get("true_checks"); r.update(case=case, N=N, ks=ks, cfl=cfl, M=M, g0=setup["g0"], spec=sp)
     open(os.path.join(E29, "results", "P5", tag + ".jsonl"), "a", newline="\n").write(json.dumps(r, default=float) + "\n")

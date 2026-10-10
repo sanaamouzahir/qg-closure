@@ -248,3 +248,20 @@
   A8): 6 x-applications per A_lin product instead of 13 (option B). Check vs the dense polynomial assembly 3.7e-16.
   Runs started before 00:36 (ladder 1, the fixed-window ladder win36 and win36_tight, diag9) used the
   13-L form: their L counts are 13 per A_lin product; later runs 6 per product.
+
+- 2026-10-10 00:59 EDT FINDING (heat block inside P): GMRES on A_lin P^-1 makes NO progress on a white-noise right
+  side (relative residual 1.00 after 40 iterations, CFL 8; 0.27 on G0) - code/p8_inner_hist.py, code/p8b_white.py.
+  Cause, isolated by field: the production 6c heat block H is an accurate inverse of E(x) only on the energy row.
+  |E(x) H v - v| / |v| at CFL 8 (exact heat CG 1e-10): E-noise 5.1e-3, rho-noise 5.1e+2, m-noise 1.3e+1.
+  E(x) is block-triangular (x = dt L has only an energy row, and L acts on T(rho, m, E)), so the exact inverse must
+  slave dE to the temperature: dE = M_EE^-1(r_E - e_T) + e_T, e_T = u.dm - |u|^2/2 drho + c_v T drho (energy change at
+  fixed T). The production 6c only reaches the rho/m -> E coupling through one Richardson correction per factor, whose
+  frozen-vs-exact error is amplified by |E(x)| ~ 1e5 at CFL 8. Temperature-form block (AcPrec heat='T', same CG,
+  same factors, inside P only): rho-noise 4.6e-3, m-noise 1.6e-4, all fields 2.6e-3. Check: E-noise identical
+  (5.1e-3) to production, as it must be.
+  First CFL 8 arm with it (k = 2, face): still capped (true residual 4.3e-2; inner residual median 0.89), so it is not
+  the only limiter at CFL 8; it will be carried as a one-change arm in the ladders. Note for the base (not edited by
+  E29): the production heat-only preconditioner has the same block-triangular defect on rho/m components.
+  Memory rule (coordinator): <= 3 E29 processes, start a cell only with >= 1.5 GB free RAM (p4_ladder.wait_ram, also
+  in p5_inner_diag); side diagnostic diag10 stopped by its own PIDs (25788, 3388, 18400) after its first arm, to give
+  the fixed-window ladder priority.

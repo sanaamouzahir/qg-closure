@@ -25,6 +25,28 @@ import e29_jxf as JX  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
 
+def free_ram_gb():
+    try:
+        import subprocess
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"],
+                             capture_output=True, text=True, timeout=60).stdout.strip()
+        return float(out) / 1048576.0
+    except Exception:
+        return None
+
+
+def wait_ram(min_gb=1.5, poll=60):
+    """Coordinator rule 2026-10-10: start a cell only with >= 1.5 GB free RAM (wait otherwise)."""
+    waited = 0
+    while True:
+        f = free_ram_gb()
+        if f is None or f >= min_gb:
+            return waited
+        time.sleep(poll)
+        waited += poll
+
+
 def parse_form(fs):
     parts = fs.split(":")
     popts = {}
@@ -124,6 +146,7 @@ def main():
             if (fs, cfl) in done or fails[fs] >= 2:
                 continue
             form, popts = parse_form(fs)
+            wram = wait_ram()
             t0 = time.perf_counter()
             cfg = json.loads(os.environ.get("E29_CFG", "{}")) or None      # one-change solver overrides (declared)
             out = ST.march(cx, ws, key, M, nsteps, form, popts, cfg=cfg)
@@ -135,7 +158,7 @@ def main():
                 err = S6norm(uref)(out["u_end"] - uref)
             rec = {"case": case, "N": N, "kappa_scale": ks, "t0": S.t, "h_rk3": S.h_rk3, "cfl_of_h": cfl_h,
                    "vmax": vmax, "formspec": fs, "form": form, "popts": popts, "cfl": cfl, "M": M, "dt": M * S.h_rk3,
-                   "nsteps": nsteps, "steps_ok": nok, "cfg_override": os.environ.get("E29_CFG"), "window": nspec, "t_end": te, "err_vs_rk3_h4": err,
+                   "nsteps": nsteps, "steps_ok": nok, "cfg_override": os.environ.get("E29_CFG"), "window": nspec, "ram_wait_s": wram, "t_end": te, "err_vs_rk3_h4": err,
                    "start": out["start"], "weights": ws.name, "wall_cell_s": time.perf_counter() - t0,
                    "steps": [{k: s.get(k) for k in ("j", "status", "stop", "passes", "inner_its", "inner_total", "n_f",
                                                     "n_L", "wall_s", "Minv_s", "A_s", "heat_cg_its", "pred_its",
