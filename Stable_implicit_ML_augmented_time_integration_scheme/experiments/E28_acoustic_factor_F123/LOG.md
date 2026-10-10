@@ -594,3 +594,88 @@
     slope (12 cells), chord / inner / heat-factor diagnostics, Sod no-harm, and 24 tau_S 1e-6 + true-check cells.
   Still running (resumable, RAM-gated, 2 workers + the heat-1000 reference): the remaining S6 arms, Hcg10 and
   F3ad-F1cg10. Deferred: controls w=0/1/rev, heat-consistent-B F3, k = 1/3. Quiet-window timing requested.
+- [coord] 2026-10-10 01:35 Kill audit: T1's 16:00 kill was NAME-BASED (taskkill /F /IM python.exe, self-reported), not by PID. The five external terminations are recorded in docs/INCIDENT_LOG.md; causes (1),(3),(4),(5) unknown (memory pressure or another session suspected). T2's two removed files are comp/wave_rest_h0.json and ref/ref_wave_rest_h0.npz (bug-capped RK3-own step; regenerated). Standing rule for all streams: nothing is deleted, buggy outputs included; move them to quarantine/.
+
+- [T3] 2026-10-10 01:36 CONTRADICTION (T2 'tau_S 1e-6 no raw-f saving' vs T1 'tau_S 1e-3 inflates 16 -> 59'),
+  reconciled by code/t3_tauS_diag.py at T2's exact settings (first step, carry, tau_in 3e-3):
+  * T1's cell, Mach-0.7 heated wave at CFL 2 with F1: first inner solve 59 its at tau_S 1e-3 vs 16 at 1e-6 (T1's numbers
+    reproduced exactly); full step 4 passes / 185 f (floor clause) vs 3 passes / 155 f (E1).
+  * My S6 cell, Mach-0.3 heated wave at CFL 2 with spec F3ad-F2: 5 vs 4 its; step 2 passes / 29 f vs 3 passes / 37 f.
+    The extra pass comes from the guard (G/G0 1.4e-3 > 1e-3 after pass 2).
+  Both results hold. The inflation is a property of a slow, variable preconditioner (F1 in a moving heated gas). With
+  F3ad-F2 the inner solve is already 4-6 its, so tau_S cannot save anything, and the pass count (the guard) sets raw f.
+  At tau 1e-6 no inner solve converges with either tau_S (true residual 1e6-1e12 at the 300 cap). Written into
+  report/T3.md section 2(f). Item (2), the removed files: recorded by the coordinator in docs/INCIDENT_LOG.md;
+  superseded outputs go to quarantine/ from now on.
+- [T4] 2026-10-10 01:39 INCIDENT (self-report, never-delete rule): early in the session (about 15:35, 2026-10-09) I deleted my own smoke-test file results/T4/cond_smoke.jsonl (32 rows, one cell: moving spot CFL 8, all conditioners) before re-running the smoke test after a bug fix, twice. Nothing else was deleted. Its content is reproduced by the full conditioner sweep (cond_a.jsonl, the same cell and settings). From now on superseded T4 outputs go to results/T4/quarantine/.
+
+- [T8] 2026-10-10 01:40 3D-DEFECT ITEM (a): the defect is PRESENT in the E28 1D heat block (code/t8_heatblock.py,
+  results/T8/T8_heatblock.md).
+  Measure: ||E(X) H v - v|| / ||v||, with E(X) by Horner on the exact heat Jacobian, scaled variables, fixed-seed
+  noise.
+  Production 6c, rho-only noise:
+    CFL 2 / 4 / 8 = 3.6e4 / 1.0e6 / 2.4e7 at heat CG 1e-3, and 8.1e3 / 1.6e5 / 4.8e6 at CG 1e-10
+    (heated wave at rest; the other states are the same order).
+  Temperature form (exact block-triangular inverse, same CG), at CG 1e-10:
+    rho 1.0e-4 / 6.2e-4 / 8.5e-3; m 8e-9 / 4e-8 / 3e-7; all fields 6e-5 / 3e-4 / 3e-3.
+    Density spots at CFL 8: 0.5-0.7.
+  At CG 1e-3 the E-row CG tolerance dominates both forms: E-only noise gives the same 0.38 / 9.6 / 220.
+  Why 6c misses: one factor (I - g L) of the heated wave at CFL 2, rho-only right side:
+    forward error |F z - r| / |r| = 7.6e-3 (6c, CG 1e-10) vs 8.5e-7 (temperature form).
+  6c's single Richardson correction is used up on the e_T coupling. Its frozen-kappa operator then stays
+  uncorrected on the O(1) e_T part. The temperature form adds e_T exactly and spends its correction on the
+  frozen-vs-exact E-row operator.
+  The residual norm amplifies a forward error by |E(X)| (~ x^5 on stiff modes). That is why the 1D numbers are much
+  larger than the 3D lane's ~4: the measure is the same, but x_heat differs (here x_heat = 150-600).
+  (b) is implemented as one-change arms in code/t8_arms.py:
+    'TH' = P with the temperature-form heat block;
+    'TH-H' = heat-only H with it;
+    'Hprod' = heat-only H with production 6c.
+  Queued first (results/T8/logs/queue_T8b.sh): inner solves (prod, true_check) on the heated waves at CFL 2/4/8 and
+  the density spots at CFL 4; then marches.
+- [T8] 2026-10-10 01:40 ITEM 4 RESULT (heated wave Mach 0.3, P, T2 protocol, 30 steps; walls "loaded"):
+    CFL 8, P:              fails at step 1 (floor).
+    CFL 8, P + E25 band:   fails at step 1. The band fires; its rescue pass fails (G/G0 3.0e-3).
+    CFL 8, P + kept-space reset every pass (T3's change): COMPLETES all 30 steps, err 0.22 (> 0.1, so not "stable"
+      by the E18 accuracy criterion), 271 f/step.
+    CFL 8, P + reset + band: hit the cell wall cap after step 27 (machine load).
+    CFL 16: every arm fails at step 1 (floor).
+  So the kept-space reset rescues the CFL-8 step-1 floor failure and the band does not; the drift is the cause.
+  [T8 -> T2/T3] confirming T3: on the heated Mach-0.3 wave at CFL 8, emptying the GCRO kept space at each pass lets
+  the guarded march complete 30 steps, while the band's tau_in/10 rescue does not rescue.
+
+- [T8] 2026-10-10 01:50 heat-block defect RECONCILED with 3D: stiffness, not a contradiction.
+  Code: code/t8_heatblock_reconcile.py; results: results/T8/T8_heatblock_reconcile.md. Case: heated wave at rest,
+  N 128, CFL 0.05-8.
+  (a) Norm.
+      "Weighted" = the production step norm: per-field weights w from the step's Norm, v = noise / w.
+      "Raw" = Euclidean, with the noise scaled to each field's state magnitude (x 1e-3).
+      The two agree within 30 % in every cell.
+  (b) x_max = dt |lambda_heat|max = 3.8 / 7.5 / 19 / 38 / 75 / 151 / 301 / 602 at CFL 0.05 / 0.1 / 0.25 / 0.5 /
+      1 / 2 / 4 / 8.
+  (c) All-field noise, 6c residual defect: 2.2e-3 / 2.0e-2 / 0.65 / 12 / 230 / 4.1e3 / 1.0e5 / 3.1e6 at the same CFL.
+      Rho-only: 4.2e-3 ... 4.8e6.
+  (d) Independent check: the dense exact E(X)^-1 applied to the same v. The temperature form matches it to
+      2e-7 - 1.4e-6 (forward), set by CG 1e-10 and round-off.
+  The FORWARD error of 6c against the dense inverse is FLAT at 2e-4 to 7e-4 for every CFL. The residual measure
+  ||E(X) H v - v|| multiplies that forward error by ||E(X)||; cond E(X) grows from 64 to 2.5e11 (about x^4).
+  So the 3D value (about 4 rho, 1.8 all) sits where 1D has x_max about 20-40 (CFL 0.25-0.5 here: rho 1.2-23,
+  all 0.65-12). The 1D cells at CFL 2-8 are 4-6 orders stiffer.
+  One line: the 1D/3D gap is the heat stiffness x_max entering the residual norm through ||E(X)||. The structural
+  defect (forward 5e-4 vs 5e-7 in temperature form) is the same in both.
+- [T8] 2026-10-10 01:50 note: the two entries stamped "01:40" were written at about 01:45; from here every stamp comes from date.
+
+- [T4] 2026-10-10 02:45 T4 DONE except one pending block. Deliverables: report/T4.md, results/T4/T4_tables.md,
+  results/T4/*.json(l), code/t4_*.py. Headline numbers:
+  w_S (loaded, interleaved, 1 thread, Core Ultra 7 255U): 1D 0.33-0.36 (overhead-bound); 3D 16^3 numpy toy 0.11;
+  JIT vs REAL JAX-Fluids 0.031 (16^3), 0.045 (32^3). Use w_S ~ 0.04-0.05 for 128^3.
+  Per-shift scalar iterations (GMRES+Jacobi, 1e-3) grow about linearly with CFL (smooth G0 right side 1 -> 7-27,
+  random right side 2 -> 25-46 from CFL 0.5 to 16). The blend weight matters little for F1; for F2 at Mach 0.7, w near 1 doubles the count.
+  FFT conditioner at mean coefficients: 1-4 iterations per shift, flat in CFL, on every state except the 500x heater.
+  Cheapest setting that keeps the exact-mu^-1 outer counts (two-solve form, exact heat block, true_check):
+    F1: COCG + FFT at tau_ac 1e-1 (54/54 cells with exact count < 50), 0.44 f per mu^-1 (one-solve: 0.22 f, derived);
+    F2: GMRES + FFT at tau_ac 1e-3 (40/40 cells), 0.58 f mean / 0.74 f max per mu^-1 (one-solve: 0.29 / 0.37 f, derived).
+  Unconditioned GMRES (T1's default) at 1e-3 keeps only 25/40 (F2) and 38/54 (F1), consistent with T1's
+  tau_S 1e-3 inflation.
+  PENDING: the true-check re-solve of the Mach-0.7 heated wave, CFL 6-16 (one RAM-gated process, tc_chain3.sh); then
+  rerun t4_tables.py. Also pending: the quiet-window re-timing (code/t4_quiet.py ready).

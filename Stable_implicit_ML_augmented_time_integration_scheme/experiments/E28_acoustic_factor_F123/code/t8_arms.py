@@ -14,6 +14,8 @@ ARMS (name -> (change, kwargs)):
   offsc        item 3B: base boost off in cells whose +-3 neighbourhood has a sign change of u
   k3 / k4      extra lever (declared): k = 3 / 4 inner GMRES iterations
   adbase       coordinator item: the base F2(a) also built with the adiabatic B (w = 0)
+  TH           3D-defect item: the heat block in temperature form (t8_heatblock.tform_factor) inside P
+  Hprod / TH-H heat-only H with the production 6c / with the temperature-form block
   F2a          informative: the F2(a) product alone (T7)
   F2a-cg7      informative: F2(a) with tau_cg 1e-7
 Band (item 4): Step28Band.run = e28_precond.Step28.run plus the E25 Ruling-A tolerance band, mirrored from
@@ -47,6 +49,9 @@ ARMS = {
     "k3": ("extra lever: k = 3", {"k": 3}),
     "k4": ("extra lever: k = 4", {"k": 4}),
     "adbase": ("coordinator item (T1 report): the F2(a) BASE also adiabatic (w = 0 in the base's B)", {"base_w0": True}),
+    "TH": ("3D-defect item (b): temperature-form heat block (exact block-triangular inverse per factor, CG 1e-3)", {"heat": "T"}),
+    "Hprod": ("heat-only H (production 6c)", {"form": "H"}),
+    "TH-H": ("heat-only H with the temperature-form block", {"form": "H", "heat": "T"}),
     "F2a": ("informative: F2(a) product", {"form": "F2"}),
     "F2a-cg7": ("informative: F2(a) product, heat CG 1e-7", {"form": "F2", "tau_cg": 1e-7}),
 }
@@ -55,6 +60,13 @@ ARMS = {
 def make(s, arm):
     _, kw = ARMS[arm]
     tau_cg = kw.get("tau_cg", 1e-3)
+    if kw.get("heat") == "T":                            # one change: the heat block's factors in temperature form
+        import t8_heatblock as HB
+        s.factor_6c = lambda r, g, tol, _s=s: HB.tform_factor(_s, r, g, tol)
+    if kw.get("form") == "H":
+        p = s.make_prec("H", tau_cg=tau_cg)
+        p.label = "H-%s-cg%g" % ("Tform" if kw.get("heat") == "T" else "6c", tau_cg)
+        return p
     bkw = kw.get("base_kw", {})
     if kw.get("form") == "F2":
         p = s.make_prec("F2", B_fn=O8.B_fn("F2", **bkw), tau_S=TAU_S, tau_cg=tau_cg)

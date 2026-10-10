@@ -234,9 +234,12 @@ def tau_tables(md, rows, W, label="", sec="4"):
     # global: for each form, (m, c, tau) that keeps on ALL cells, and the total counted cost
     md += ["### %sb. Settings that keep the exact count on EVERY cell of a form; total cost over the cells" % sec, "",
            "Total = sum over cells of outer its x per-M^-1 cost; counted f units per M^-1 = S/M w_S + Sr/M w_Sr + "
-           "2 w_rb (+ FFT applies ~ S/M x w_fft). Wall = measured 1D seconds in mu^-1 over the whole inner solve.", "",
-           "| form | method + conditioner | tau_ac | cells kept / total | max outer excess | total counted f (mu^-1 only) | total wall mu^-1 (s, 1D) | worst cell |",
-           "|---|---|---|---|---|---|---|---|"]
+           "2 w_rb (+ FFT applies ~ S/M x w_fft). Wall = measured 1D seconds (LOADED) in mu^-1 over the whole inner solve. "
+           "Cells whose exact count is >= 50 (half the cap) are noise-limited: there even tau_ac 1e-6 moves the count by "
+           "+-20-40 (e.g. heat-1000 wave CFL 4: exact 56, GMRES+none at 1e-6 hits the cap, at 0.1 gives 56), so the "
+           "'ref < 50' column is the discriminating one. All counts are the TWO-SOLVE mu^-1 form.", "",
+           "| form | method + conditioner | tau_ac | cells kept / total | kept / total, cells with ref < 50 | max outer excess | total counted f (mu^-1 only) | total wall mu^-1 (s, 1D) | worst cell |",
+           "|---|---|---|---|---|---|---|---|---|"]
     res = []
     for form in ("F1", "F2"):
         cells = [k for k in by if k[1] == form]
@@ -245,6 +248,7 @@ def tau_tables(md, rows, W, label="", sec="4"):
         for (m, c) in mc:
             for t in taus:
                 kept, tot, excess, totw, worst, wex = 0, 0.0, -99, 0.0, None, -99
+                kept50, n50 = 0, 0
                 n = 0
                 for k in cells:
                     r = by[k].get((m, c, t))
@@ -254,6 +258,9 @@ def tau_tables(md, rows, W, label="", sec="4"):
                     ref = refs[k]["outer_its"]
                     if r["keeps"]:
                         kept += 1
+                    if ref < 50:
+                        n50 += 1
+                        kept50 += int(bool(r["keeps"]))
                     if r["outer_its"] is not None:
                         ex = r["outer_its"] - ref
                         excess = max(excess, ex)
@@ -269,17 +276,17 @@ def tau_tables(md, rows, W, label="", sec="4"):
                 if n == 0:
                     continue
                 res.append({"form": form, "method": m, "cond": c, "tau": t, "kept": kept, "n": n, "excess": excess,
-                            "total_cost": tot, "total_wall": totw, "worst": worst})
+                            "total_cost": tot, "total_wall": totw, "worst": worst, "kept50": kept50, "n50": n50})
         for e in sorted([x for x in res if x["form"] == form], key=lambda x: (x["kept"] < x["n"], x["total_cost"])):
-            md.append("| %s | %s + %s | %g | %d / %d | %+d | %.1f | %.2f | %s |" % (
-                e["form"], e["method"], e["cond"], e["tau"], e["kept"], e["n"], e["excess"], e["total_cost"],
+            md.append("| %s | %s + %s | %g | %d / %d | %d / %d | %+d | %.1f | %.2f | %s |" % (
+                e["form"], e["method"], e["cond"], e["tau"], e["kept"], e["n"], e["kept50"], e["n50"], e["excess"], e["total_cost"],
                 e["total_wall"], e["worst"] or "-"))
         # exact reference cost line
         tot = 0.0
         for k in cells:
             if k in refs:
                 tot += refs[k]["n_minv"] * 2 * W["w_rb"]
-        md.append("| %s | exact (LU on S; not 3D-portable) | - | ref | 0 | (%.1f rhs/back only) | - | - |" % (form, tot))
+        md.append("| %s | exact (LU on S; not 3D-portable) | - | ref | ref | 0 | (%.1f rhs/back only) | - | - |" % (form, tot))
         md.append("")
     return res
 

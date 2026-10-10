@@ -1,0 +1,870 @@
+{
+ "doc": "E28 T8 new item (a): accuracy of the 1D heat block H (e28_precond Precond 'H' = production kappa' 6c mirror: per\nfactor (I - g L) of E(X), energy-row frozen-kappa CG + ONE exact-L Richardson correction) as an inverse of E(X):\n  defect = ||E(X) H v - v|| / ||v||, E(X) by Horner with the EXACT heat Jacobian (X = dt L, L acting on T(rho, m, E)),\nfor v = rho-only, m-only, E-only and all-field noise (scaled variables of the step norm: v = noise / w, fixed seed),\nheat CG tau_cg 1e-3 and 1e-10.  Also the temperature-form block 'Tform' (exact block-triangular inverse per factor:\nrho, m kept; dE = M_EE^-1 (r_E - e_T) + e_T, e_T = u dm - u^2/2 drho + c_v T drho, M_EE^-1 by the same CG; the\nkappa' part of M_EE handled by the same one Richardson correction on the E row only).\nStates: wave_rest_h30, wave_m03_h30, spot_rest_h30, spot_m03_h30; CFL 2/4/8.\nUsage: python t8_heatblock.py -> results/T8/T8_heatblock.json/.md",
+ "weights": "optionB",
+ "rows": [
+  {
+   "state": "wave_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999965,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 35565.28394784428,
+   "defect_Tform": 0.6800661831363894
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999965,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 8117.076076212006,
+   "defect_Tform": 9.972167590710176e-05
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999965,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 2.433513449414523,
+   "defect_Tform": 2.8302137932605185e-05
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999965,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.5127749026407634,
+   "defect_Tform": 8.014299759325785e-09
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999965,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 0.38219751957686127,
+   "defect_Tform": 0.38219751957686127
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999965,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 8.679645204770552e-05,
+   "defect_Tform": 8.679645204770552e-05
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999965,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 17348.452267305955,
+   "defect_Tform": 0.2250930026237295
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999965,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 2943.419328267607,
+   "defect_Tform": 5.9647514212927616e-05
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999993,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 1026238.1971161807,
+   "defect_Tform": 11.111166064832672
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999993,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 160774.42483382777,
+   "defect_Tform": 0.0006217364086837842
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999993,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 71.40011728891571,
+   "defect_Tform": 0.00031764855327087943
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999993,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 13.433014680910356,
+   "defect_Tform": 3.6761679574667527e-08
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999993,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 9.591779126777153,
+   "defect_Tform": 9.591779126777153
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999993,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.0004531615337092144,
+   "defect_Tform": 0.0004531615337092144
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999993,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 395166.7362844914,
+   "defect_Tform": 4.409648436638747
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999993,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 70932.46568748522,
+   "defect_Tform": 0.00029449234950046165
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999986,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 23918808.060156662,
+   "defect_Tform": 223.90936548970078
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999986,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 4825615.957714488,
+   "defect_Tform": 0.008453051427124813
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999986,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 1664.6620188074826,
+   "defect_Tform": 0.007526356896230066
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999986,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 330.25063315289935,
+   "defect_Tform": 3.224285910234302e-07
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999986,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 219.29685082503337,
+   "defect_Tform": 219.29685082503337
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999986,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.005741024512932254,
+   "defect_Tform": 0.005741024512932254
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999986,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 16392417.7288813,
+   "defect_Tform": 83.63391867890998
+  },
+  {
+   "state": "wave_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999986,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 2038004.8638876365,
+   "defect_Tform": 0.003358433598324183
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999906,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 31959.228548966872,
+   "defect_Tform": 0.5956915751523697
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999906,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 7022.218026306167,
+   "defect_Tform": 8.228922467632415e-05
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999906,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 3450.355092590724,
+   "defect_Tform": 0.042247940628134986
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999906,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 709.3934668082504,
+   "defect_Tform": 7.649686223917455e-06
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999906,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 0.3706320764536677,
+   "defect_Tform": 0.3706320764536677
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999906,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 7.932798669394359e-05,
+   "defect_Tform": 7.932798669394359e-05
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999906,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 15238.863662543634,
+   "defect_Tform": 0.2145127536521985
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.59999999999906,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 2598.9191573671164,
+   "defect_Tform": 5.224763136969095e-05
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999981,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 919542.6293189044,
+   "defect_Tform": 8.116923577586094
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999981,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 118225.33299797577,
+   "defect_Tform": 0.0003702864076345546
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999981,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 86397.48083860926,
+   "defect_Tform": 0.6542977005862256
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999981,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 14287.478143101811,
+   "defect_Tform": 2.923597713450845e-05
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999981,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 7.4536236715180735,
+   "defect_Tform": 7.4536236715180735
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999981,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.0002990808432446126,
+   "defect_Tform": 0.0002990808432446126
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999981,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 380321.11887072737,
+   "defect_Tform": 2.9621314017961065
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.1999999999981,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 53247.64748013078,
+   "defect_Tform": 0.00019145914531433484
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999962,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 21553583.781687718,
+   "defect_Tform": 265.2565293843078
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999962,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 3696225.0616566767,
+   "defect_Tform": 0.0052095191549548885
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999962,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 2856333.934123801,
+   "defect_Tform": 17.782880211177012
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999962,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 482915.86526468344,
+   "defect_Tform": 0.00043212152497065006
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999962,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 115.53076020366781,
+   "defect_Tform": 115.53076020366781
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999962,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.003919597716268966,
+   "defect_Tform": 0.003919597716268966
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999962,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 14336577.924453903,
+   "defect_Tform": 81.65837492156577
+  },
+  {
+   "state": "wave_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.3999999999962,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 1534568.734629759,
+   "defect_Tform": 0.0023415361972840346
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.60000000000002,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 43365.50236490638,
+   "defect_Tform": 3.5803555529892774
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.60000000000002,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 26923.001653113217,
+   "defect_Tform": 0.013916578301456177
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.60000000000002,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 1.7193329828076303,
+   "defect_Tform": 0.0003133925829026785
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.60000000000002,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 1.5596823454571844,
+   "defect_Tform": 1.1943462437130248e-06
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.60000000000002,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 1.686124018482486,
+   "defect_Tform": 1.686124018482486
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.60000000000002,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.0025754201403120993,
+   "defect_Tform": 0.0025754201403120993
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.60000000000002,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 19652.42668050339,
+   "defect_Tform": 2.136119212367724
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 2,
+   "x_heat": 150.60000000000002,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 11266.735851642914,
+   "defect_Tform": 0.006529421320556803
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.20000000000005,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 1267044.393874157,
+   "defect_Tform": 35.624776081707765
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.20000000000005,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 796301.3408472723,
+   "defect_Tform": 0.06840913841046974
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.20000000000005,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 229.37857849982262,
+   "defect_Tform": 0.02435484068289681
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.20000000000005,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 196.00267779271235,
+   "defect_Tform": 4.111546058456171e-05
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.20000000000005,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 25.257400017962226,
+   "defect_Tform": 25.257400017962226
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.20000000000005,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.03304858974833077,
+   "defect_Tform": 0.03304858974833077
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.20000000000005,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 405127.29815640504,
+   "defect_Tform": 34.83515878210798
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 4,
+   "x_heat": 301.20000000000005,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 251777.89354715572,
+   "defect_Tform": 0.04175616053790099
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.4000000000001,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 32168849.75191372,
+   "defect_Tform": 719.1033487145942
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.4000000000001,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 17408888.49948905,
+   "defect_Tform": 0.5372526318253621
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.4000000000001,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 24299.214566271003,
+   "defect_Tform": 1.22446357225753
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.4000000000001,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 18484.653109693936,
+   "defect_Tform": 0.0015167263126217522
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.4000000000001,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 284.15953554306043,
+   "defect_Tform": 284.15953554306043
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.4000000000001,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.45758921052651214,
+   "defect_Tform": 0.45758921052651214
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.4000000000001,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 15446504.865257468,
+   "defect_Tform": 534.2486434261674
+  },
+  {
+   "state": "spot_rest_h30",
+   "cfl": 8,
+   "x_heat": 602.4000000000001,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 5857943.346058645,
+   "defect_Tform": 0.6759894473623642
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.5999999999995,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 38704.85035466171,
+   "defect_Tform": 3.393148978979416
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.5999999999995,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 23613.04734176877,
+   "defect_Tform": 0.01086989986735809
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.5999999999995,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 4666.528677944644,
+   "defect_Tform": 0.3847409155354997
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.5999999999995,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 3668.5326169957902,
+   "defect_Tform": 0.0007202774035643823
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.5999999999995,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 1.6866602021544532,
+   "defect_Tform": 1.6866602021544532
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.5999999999995,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.0022667189065306475,
+   "defect_Tform": 0.0022667189065306475
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.5999999999995,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 18204.509172148737,
+   "defect_Tform": 2.183424169884256
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 2,
+   "x_heat": 150.5999999999995,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 10985.809779877198,
+   "defect_Tform": 0.005345274960289689
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.199999999999,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 1139339.9697563164,
+   "defect_Tform": 42.363264713004085
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.199999999999,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 701160.8715169713,
+   "defect_Tform": 0.04108628209091306
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.199999999999,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 104546.07737107005,
+   "defect_Tform": 5.712002647547716
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.199999999999,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 84334.2900633738,
+   "defect_Tform": 0.004238999194508714
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.199999999999,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 15.853636763277168,
+   "defect_Tform": 15.853636763277168
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.199999999999,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.021216698498863394,
+   "defect_Tform": 0.021216698498863394
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.199999999999,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 383616.5583915202,
+   "defect_Tform": 35.78177768430592
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 4,
+   "x_heat": 301.199999999999,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 246241.26034195776,
+   "defect_Tform": 0.025111554714020323
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.399999999998,
+   "field": "rho",
+   "tau_cg": 0.001,
+   "defect_6c": 29875372.05806994,
+   "defect_Tform": 554.7150894274508
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.399999999998,
+   "field": "rho",
+   "tau_cg": 1e-10,
+   "defect_6c": 16322644.344819976,
+   "defect_Tform": 0.4227818341098851
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.399999999998,
+   "field": "m",
+   "tau_cg": 0.001,
+   "defect_6c": 3370810.6834752266,
+   "defect_Tform": 98.20120285150547
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.399999999998,
+   "field": "m",
+   "tau_cg": 1e-10,
+   "defect_6c": 1931519.3670338718,
+   "defect_Tform": 0.11545099200913252
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.399999999998,
+   "field": "E",
+   "tau_cg": 0.001,
+   "defect_6c": 247.7353806910686,
+   "defect_Tform": 247.7353806910686
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.399999999998,
+   "field": "E",
+   "tau_cg": 1e-10,
+   "defect_6c": 0.3180912633470383,
+   "defect_Tform": 0.3180912633470383
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.399999999998,
+   "field": "all",
+   "tau_cg": 0.001,
+   "defect_6c": 13312974.015169023,
+   "defect_Tform": 445.93990061324894
+  },
+  {
+   "state": "spot_m03_h30",
+   "cfl": 8,
+   "x_heat": 602.399999999998,
+   "field": "all",
+   "tau_cg": 1e-10,
+   "defect_6c": 5546861.988857318,
+   "defect_Tform": 0.6032035166805408
+  }
+ ]
+}
