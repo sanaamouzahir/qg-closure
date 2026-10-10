@@ -21,6 +21,9 @@ N = f - L u, Ndot = J f - L f (L = exact heat Jacobian at u_n).  The step reads 
        hr <= h_ramp step units; every ramp step after the first has N_{n-1} = N(t0) exactly; then the gate march from
        t0 + dt with history (u0, f0) (the RK3-start structure).  For start layers (hot bump at t0 = 0), where every
        history at full dt fails because the first Newton solve from u0 across the layer floors (G0 2090 vs 0.069).
+  rk3  the gate's own start (RK3 at h_RK3 over the first interval), for arms that change something else.
+Folder config "s0_rel" / "e1_fac": ONE change of the S0 relative clause (1e-6) / the E1 test factor (0.1) (accept_install).
+Folder config "extra_case" cases (EXTRA_CASES, from E30) + "refdir" (their reference folder).
 Folder config "stall2g": true = the provisional-base stop rule stall2g (O2, adopted 2026-10-10 13:43).
 Folder config "onepass_c": c1 = stop-rule DIAGNOSTIC: accept after pass 1 if |G1| <= c1 |G0| (decision support only).
 Folder config "heat_rich": false = heat block without the 6c Richardson correction (wall lever arm).
@@ -48,10 +51,23 @@ import o1_gate as G1  # noqa: E402  (binds every output path to GATE_RES)
 
 Z, F, O = G1.Z, G1.F, G1.O
 
+# Extra cases (folder config "extra_case"): definitions copied from E30 code/e30_gpu.py NEWCASES (read-only there), so
+# C1 can run one-change arms on them; their references live in E30's pool (folder config "refdir").
+EXTRA_CASES = {
+    "TGVm_64": {"state": "TGVm", "grid": 64, "kind": "flow", "arm": "gt", "fam": "TGVm", "family": "taylor_green",
+                "name": "Taylor-Green P3 64^3 (largest-Mach state)", "t0": 0.3001465470681463,
+                "h": 0.0002730562676330205},
+}
+for _c, _v in EXTRA_CASES.items():
+    Z.CASES.setdefault(_c, dict(_v, K=400, ladder=[1, 2, 5, 10, 20, 50, 100], lock=[], cbase=[10], ref="own",
+                                group="R"))
+    G1.GB.STATE_FAMILY.setdefault(_v["state"], _v["family"])
+    G1.LADDER.setdefault(_c, (_v["arm"], [1, 2, 5, 10, 20, 50, 100]))
+
 
 def starter():
     s = G1.config().get("starter")
-    assert s in ("ts1", "ts2", "ts0", "tsl", "tsr"), s
+    assert s in ("ts1", "ts2", "ts0", "tsl", "tsr", "rk3"), s
     return s
 
 
@@ -370,6 +386,64 @@ def heat_rich_install():
     return hr
 
 
+def accept_install():
+    """Folder config "s0_rel": r = ONE change: the S0 relative clause |G| <= r |G0| (production 1e-6);
+    "e1_fac": a = ONE change: the E1 test s_hat <= a e_est (production 0.1).  Both patch the ORIGINAL E15 E1Rule (the base
+    of the guarded rule), so the guard, band and every other clause stay as they are.  Lane C1 / R1 lever for smooth cases
+    at small M where production steps are solve-limited."""
+    c = G1.config()
+    r, a = c.get("s0_rel"), c.get("e1_fac")
+    if r is None and a is None:
+        return None
+    base = next(c for c in type.mro(F.E1Rule) if c.__module__ == "e15_gpu" and "update" in c.__dict__
+                and c.__name__ == "E1Rule")                 # the ORIGINAL E15 rule in the installed rule's MRO
+    if r is not None:
+        oi = base.__init__
+
+        def init(self, g0, st, _oi=oi, _r=float(r)):
+            _oi(self, g0, st)
+            self.rel0 = _r
+        base.__init__ = init
+    if a is not None:
+        import math as _m
+        fa = float(a)
+
+        def update(self, g):
+            prev = self.hist[-1]
+            self.hist.append(float(g))
+            k = len(self.st._e1_d)
+            if self.floor is None and _m.isfinite(g) and _m.isfinite(prev) and g >= 0.9 * prev:
+                self.floor = float(min(x for x in self.hist[1:] if _m.isfinite(x)))
+                self.stall_pass = len(self.hist) - 1
+            ok_floor = self.floor is not None and self.floor <= self.FLOOR_MAX * self.g0
+            thr = max(self.rel0 * self.g0, self.fac * self.floor if ok_floor else 0.0)
+            e = self.st.s2_eest() if _m.isfinite(g) else None
+            if e is not None and _m.isfinite(e):
+                self.e_last = e
+            rho, sh = self.shat()
+            rec = {"pass": k, "G": float(g), "G_over_G0": float(g) / self.g0 if self.g0 > 0 else None,
+                   "d": self.st._e1_d[-1] if self.st._e1_d else None, "rho": rho, "s_hat": sh, "e_raw": e,
+                   "e_guarded": self.guard(e), "floor": self.floor, "forced_by_E1": k in self.st._e1_forced,
+                   "e1_fac": fa}
+            kind = None
+            if _m.isfinite(g):
+                if e is not None and _m.isfinite(e) and sh <= fa * e:
+                    kind = "E1"
+                elif g <= self.rel0 * self.g0:
+                    kind = "S0_rel1e-6"
+                elif self.floor is not None:
+                    if ok_floor:
+                        if g <= self.fac * self.floor:
+                            kind = "S0_floor_passes"
+                    else:
+                        kind = "FAIL_floor_gt_1e-3"
+            rec["clause"] = kind
+            self.log.append(rec)
+            return (kind is not None), kind, thr
+        base.update = update
+    return {"s0_rel": r, "e1_fac": a}
+
+
 STALL = {}
 
 
@@ -462,12 +536,31 @@ def onepass_install():
 
 def c1_run_new_gate(cx, case, M, arm):
     s = G1.config()["set"]
+    if G1.config().get("refdir"):
+        Z.REFDIR = G1.config()["refdir"]
+    accept = accept_install()
     stall2g = stall2g_install()
     onepass = onepass_install()
     heat_rich = heat_rich_install()
     info = O.install_set(s)
     G1.heat_form_install()
     eid = "NEW|%s|x%d|%s" % (case, M, arm)
+    if starter() == "rk3":                          # the gate's own start (RK3 at h_RK3 over the first interval)
+        if case == "HOT_64":
+            row = Z.G.march16(cx, "HOT_64", M, "ii", eid)
+            row.update({k: v for k, v in Z.common(cx, case).items() if k not in row})
+            row["recon"] = cx.recon_info["flag"]
+            row = Z.summarize_steps(row, case, M)
+        else:
+            row = Z.run_new(cx, case, M, arm, eid)
+        row["set_info"] = info
+        row["mheat_counts"] = O.mh_counts()
+        row["dt"] = M * cx.S.h_rk3
+        row["M"] = M
+        row["c1"] = {"starter": "rk3", "accept": accept, "stall2g": stall2g, "onepass_c": onepass,
+                     "heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"),
+                     "c1_gate_sha256": _sha(os.path.abspath(__file__))}
+        return row
     if case == "HOT_64":
         assert arm == "ii5g"
         row = march_hot(cx, M, eid)
@@ -510,7 +603,7 @@ def c1_run_new_gate(cx, case, M, arm):
     row["mheat_counts"] = O.mh_counts()
     row["dt"] = M * cx.S.h_rk3
     row["M"] = M
-    row["c1"] = {"stall2g": stall2g, "stall_counts": dict(STALL), "onepass_c": onepass, "heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"), "starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
+    row["c1"] = {"accept": accept, "stall2g": stall2g, "stall_counts": dict(STALL), "onepass_c": onepass, "heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"), "starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
                  "one_change": "starter (history at t0 from u0) vs the GATE_T cell of the same M"}
     return row
 

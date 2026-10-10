@@ -455,7 +455,7 @@ Append-only. Times EDT, laptop clock.
 - 2026-10-10 14:31 EDT pe_run + ts1 (C1_ts1 vs GATE_T): strong heater 1000 h now COMPLETES (9/9 steps, 164 f / 33.8 s, error 1.51e-4;
   the RK3-start cell fails at step 2; O2's stall2 cell with the RK3 start: 1.433e-4, consistent); 450 h 228 f / 38.1 s
   (vs pe_pfloor + ts1 216 f / 51.1 s, SAME error 7.20e-5): pe_run's heat block is ~25 % cheaper in wall on the heaters.
-  Equal error vs the split: 2.47x f / 3.26x wall (450 h), 2.75x / 3.84x (1000 h); weak heater 4.80x / 5.86x (90 h).
+  Equal error vs the split (start included, ts1 start = 2 f): 2.47x f / 3.26x wall (450 h), 2.75x / 3.84x (1000 h); weak heater 4.80x / 5.86x (90 h).
 - 2026-10-10 14:31 EDT wall lever (1) heat-CG tolerance 1e-3 -> 1e-2 (C1_pf_ts1_cg2 vs C1_pf_ts1): REJECTED. 450 h: inner its 87 -> 231,
   passes 53 -> 59, f 216 -> 372, wall 51.1 -> 98.3 s (error 7.19e-5, unchanged); 90 h: f 713 -> 1001, wall 110.7 ->
   146.2 s. CG its per solve fall (complex 36 -> 27) but the weaker block multiplies the inner count. Opposite arm
@@ -494,3 +494,10 @@ Append-only. Times EDT, laptop clock.
   defect visible: 3.7x at 10x); ts2 1.67e-10 / 1.74e-9 / 3.16e-8 / 2.85e-7; tsr 1.33e-10 / 1.61e-9 / 4.27e-8 /
   2.58e-7 (= RK3 start to 1-2 %). tsr is the order-safe starter; on Taylor-Green it saves f (577 -> 476 at 80x) but
   not wall at <= 80x.
+- 2026-10-10 15:55 EDT one-pass diagnostic first attempt void: context OOM on preemptable node4402 (incident logged; entry quarantined;
+  rerun in 25519378 on mit_normal). Labels added to the two ratio lines the coordinator flagged (start included).
+- 2026-10-10 15:55 EDT accept-tolerance arms (R1's lever via the coordinator; smooth cases at small M are solve-limited): c1_gate.py gained
+  starter "rk3" (the gate's own start, for non-starter arms), "s0_rel" / "e1_fac" (one change of the S0 relative clause
+  1e-6 or the E1 factor 0.1, patched on the ORIGINAL E15 rule under the guard), and the Taylor-Green P3 64^3 case
+  (definition copied from E30, references in E30's pool). Folders C1_tgv_s07 / C1_tgv_e1f03 (TGV 128^3 10 / 20 / 5x vs
+  GATE_TP; job C1n 25519609) and C1_tgvm_s07 / C1_tgvm_e1f03 (TGV P3 64^3 2 / 5 / 1 / 10x vs E30 OURS; C1m 25519608).

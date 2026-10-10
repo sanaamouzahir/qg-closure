@@ -1738,3 +1738,13 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   check: an acoustic arm with zero instances records an error status, which stops the chain.
 - Rule: every preconditioner arm records a positive instance/apply count and the driver asserts it; an arm identical to
   its control is treated as a wiring failure until proven otherwise.
+
+## 2026-10-10 15:10 EDT [E27, lane C1] preemptable node OOM at context creation recorded as an error entry
+- Symptom: C1_ts1_op2 strong heater 450 h recorded status error:context:JaxRuntimeError (RESOURCE_EXHAUSTED, 100 MiB
+  allocation) on node4402 (mit_preemptable, job 25513465) before any step; the chain's error stop then blocks the folder.
+- Cause: the GPU on that node did not have the memory the 128^3 context needs (shared / occupied preemptable GPU); not a
+  code fault (the same cell runs on mit_normal L40S nodes).
+- Action: entry moved to results/C1_ts1_op2/quarantine/ (ORCD and laptop, not deleted); the folder reruns in the
+  normal-partition successor 25519378.
+- Rule: 128^3 C1 cells go to mit_normal; preemptable only for 64^3 (hot bump) cells. An error:context entry is
+  quarantined, never counted as a result.

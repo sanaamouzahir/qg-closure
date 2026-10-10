@@ -1,0 +1,23 @@
+{
+ "set": "pe_pfloor",
+ "heat_form": "T",
+ "starter": "rk3",
+ "kinds": [
+  "NEW"
+ ],
+ "s0_rel": 1e-07,
+ "extra_case": "TGVm_64",
+ "refdir": "/orcd/pool/005/sanaamz/E30/ref",
+ "order": [
+  "TGVm_64"
+ ],
+ "ladder_override": {
+  "TGVm_64": [
+   2,
+   5,
+   1,
+   10
+  ]
+ },
+ "why": "lane C1 (R1's lever, coordinator 2026-10-10): smooth cases at small M are solve-limited (production steps accept on S0 1e-6|G0|; production error ~30x the tight-solve error at TGV P3 2x); ONE change: S0 relative clause 1e-6 -> 1e-7; baseline E30 results/OURS (Taylor-Green P3 64^3) (same set, T form, RK3 start, gate stop rule otherwise)"
+}
