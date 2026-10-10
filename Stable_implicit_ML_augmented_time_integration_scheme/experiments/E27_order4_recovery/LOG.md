@@ -402,3 +402,19 @@ Append-only. Times EDT, laptop clock.
   1.5-2.5x f, strong heater 2.2-3x, weak heater 5-6x, hot bump 3.3-3.7x (at 9-17x better accuracy). TGV inner-iteration
   baseline for the acoustic factor: report/O1_tgv_inner_profile.md. Band TODO and E26 unpause DEFERRED (coordinator).
   GATE_STATUS: FAIL-BEST (provisional) with decisions for Sanaa listed.
+- 2026-10-10 13:30 EDT ORCD back; deploy now goes through O1's orcd_call.sh (deploy_e27.sh patched; one deploy before the patch used the
+  direct call successfully). The whole O2 chain ran during the outage (04:50–07:40 EDT): STALL (weak-heater floor
+  replays) → S6 (θ = 1 quartic, the emptying was not deployed) → stall2 follow-ups → SD2 → heat-CG → S2 → S64.
+  * Weak-heater floor VERDICT: period-2 positivity-limiter cycle (48 faces toggle every pass; |G| and |δ| constant;
+    ε, reset, τ_in no effect; GCRO honest) — findings item 11, report/O2_STALL_tables.md.
+  * stall2 (no guard) follow-ups: strong heater 1500 h OK (5/5, 178 f, 50 s, 2.164e-4), 2250 / 3000 h fail step 2;
+    weak heater 540 h OK (4/4, 313 f, 81 s, 5.624e-4), 900 h fails; hot bump 200 OK, 1000 / 3000 fail (pass cap) — as
+    the gate; replicas r2 bit-identical (deterministic ops).
+  * Heat-CG tolerance (gate config): weak heater 400 h OK with τ_cg 1e-5 (121 f, 27 s, 4.185e-4) and 1e-7 (119 f, 31 s)
+    where the gate (1e-3) fails at step 2; TG 120×: 428 f vs 488 (wall 79 s vs 73); TG 20×: 600 vs 602 f, wall 73 vs 67 s;
+    hot bump 200: 309 f either; 1000: fails as the gate; weak heater 20×: fails at step 19 as the gate.
+  * Conditional reset: never fired (the floor rule ends the step first); results = carry within nondeterminism.
+  * 3D quartic (θ = 1, exact weights by Krylov, developed start, converged solve): 7.194e-12 / 3.629e-11 / 1.746e-10 at
+    5 / 10 / 20× vs exact cubic 9.022e-11 (10×) / 1.209e-9 (20×): 2.5× / 6.9× smaller, order only 2.3 (small-Δt floor,
+    likely the FD slope products as in 1D). Unstable (ρ 1.75) → recorded as an order finding, not pursued.
+  * S64 + S2 Lref1: void (no GPU on the node), requeued.

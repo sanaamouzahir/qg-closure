@@ -1701,3 +1701,12 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   successors). Waiting for the socket to be re-established by Sanaa (Duo).
 - Rule: every polling loop exits on the first non-zero ssh status (no retry on auth failure); remote calls go through
   code/orcd_call.sh, which writes results/ORCD_DOWN on an auth failure and refuses further calls while it exists.
+
+## 2026-10-10 13:30 EDT [E27 Part B′, lane O2] chain jobs on a node where JAX saw no GPU recorded void error entries
+- Symptom: during the ORCD outage the O2 chain links S64 and S2 (jobs 25488949, 25488921) recorded all ten of their cells
+  as error:context:AssertionError "not an L40S: 'cpu'"; the entries counted as done, so the chain moved on.
+- Cause: the node's JAX saw no GPU (the same visibility incident O1 hit with chain C2); o2_job.slurm did not check.
+- Action: the ten entries moved to results/O2/entries/superseded_nogpu/ (not deleted); o2_job.slurm now checks
+  jax.devices() before any entry and, without a GPU, runs nothing and resubmits the same chain link (gen-capped).
+  Cells requeued (chain head o2_STALL 25508149).
+- Rule: every GPU chain job asserts GPU visibility before its first entry and never records entries without it.

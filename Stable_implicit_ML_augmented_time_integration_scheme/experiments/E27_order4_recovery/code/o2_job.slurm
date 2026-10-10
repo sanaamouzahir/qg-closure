@@ -26,6 +26,15 @@ export XLA_PYTHON_CLIENT_MEM_FRACTION=0.95
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  group $G  gen $GEN"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 sha256sum o2_gpu.py o2_cg.py o2_stall.py e27_gpu.py e27_krylov.py o2_job.slurm $D/experiments/E26_linear_weights_fair/code/e26_gpu.py
+# GPU visibility (incident 2026-10-10: a node gave JAX no GPU -> every entry recorded error:context 'cpu'): check first;
+# without a GPU run NO entry, resubmit this same link once more (gen-capped) and exit
+if ! $PY -c "import jax, sys; sys.exit(0 if jax.devices()[0].platform != 'cpu' else 1)"; then
+  echo "== JAX sees no GPU on $(hostname): no entry run"
+  if [ -n "${O2_CHAIN+x}" ] && [ "$GEN" -lt 8 ]; then
+    j=$(sbatch --parsable --nice=1000 -J o2_$G --export=ALL,O2_PROG=$PROG,O2_GROUP=$G,O2CG_KINDS=${O2CG_KINDS:-},O2_CHAIN="$O2_CHAIN",O2_GEN=$((GEN+1)) o2_job.slurm)       && echo "== resubmitted same link $j" && echo "$j nogpu-resubmit $PROG $G gen $((GEN+1)) $(date)" >> $R/JOBS
+  fi
+  exit 3
+fi
 N=$($PY $PROG --remaining $G); echo "== remaining before: $N"
 if [ -z "${O2_CHAIN+x}" ] && [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 4 ] && [ -z "$(squeue -u $USER -h -n o2_$G -t PD)" ]; then
   j=$(sbatch --parsable --nice=${O2_NICE:-1000} -J o2_$G --export=ALL,O2_GROUP=$G,O2_PROG=$PROG,O2_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} o2_job.slurm) \
