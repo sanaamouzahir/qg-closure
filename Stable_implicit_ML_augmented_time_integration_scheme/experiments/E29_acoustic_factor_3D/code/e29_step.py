@@ -80,6 +80,50 @@ def A8w(ws, L, dt, v, Jv, JJv):
     return S6.horner(L, [c(ws.E, k) * v - dt * c(ws.Wnp1, k) * h1 - dt ** 2 * c(ws.Wd, k) * h2 for k in range(n)], dt)
 
 
+class GCROTrue(R.GCRO):
+    """Production GCRO(10) + the standing true-residual rule (coordinator 2026-10-09, after E28 T1's false
+    convergences): at every 'ok' claim the true residual |b - A delta| is computed (one chord product = 2 f, counted by
+    the step's f counter); if it exceeds 1.5 x max(claimed residual, tol |b|) the solve CONTINUES from the true
+    residual (same kept space; the remaining new-vector budget = maxnew - used) and the event is logged."""
+
+    def solve(self, b, kept):
+        from e29_ops import TRUE_RES
+        bn = R.l2(b)
+        maxnew0 = self.maxnew
+        delta, used, events, rhs = None, 0, [], b
+        try:
+            while True:
+                self.maxnew = maxnew0 - used
+                d, r, h1, h2, rec = R.GCRO.solve(self, rhs, kept)
+                used += rec["new"]
+                delta = d if delta is None else delta + d
+                if rec["status"] != "ok" or not TRUE_RES["on"]:
+                    break
+                rt = b - self.As(delta)[0]
+                tn = R.l2(rt)
+                TRUE_RES["claims_outer"] += 1
+                claim = max(R.l2(r), self.tol * bn)
+                events.append({"claimed_rel": R.l2(r) / bn, "true_rel": tn / bn})
+                if tn <= 1.5 * claim:
+                    r = rt
+                    break
+                TRUE_RES["false_outer"] += 1
+                TRUE_RES["log"].append({"where": "outer_gcro", "claimed": R.l2(r) / bn, "true": tn / bn})
+                rec["status"] = "false_converged"
+                if used >= maxnew0 or (len(events) > 1 and rec["new"] == 0):   # budget gone / no progress possible
+                    rec["status"] = "inner_cap" if used >= maxnew0 else "false_converged_stuck"
+                    rec["status"] = "inner_cap"
+                    r = rt
+                    break
+                rhs = rt
+        finally:
+            self.maxnew = maxnew0
+        rec["new"] = used
+        rec["true_checks"] = events
+        rec["final_rel"] = R.l2(r) / bn if bn > 0 else None
+        return delta, r, None, None, rec
+
+
 class Cx:
     """Minimal context for Step8: ops + gas."""
 
@@ -95,7 +139,15 @@ def heat_block_class():
 class AcPrec:
     """The E29 preconditioner object, physical units in and out (the caller scales).  Counters and walls kept."""
 
-    def __init__(self, st, mh, form, k=2, tau_ac=1e-6, mu_mode="one", w_mode="hc", ac_maxit=500):
+    def __init__(self, st, mh, form, k=2, tau_ac=1e-6, mu_mode="one", w_mode="hc", ac_maxit=500, tau_cg=None,
+                 llin="cell", bp="c6"):
+        """llin: 'cell' (ConvLin, cell-centred frozen coefficients) | 'face' (ConvFace, P6 link J5).
+        bp: 'c6' (spec: central-6 B_P) | 'a' (E28 T7 candidate (a) at rest, AcRestA)."""
+        """tau_cg: heat CG tolerance of the heat block INSIDE this preconditioner (None = the step's production 1e-3);
+        when given, a separate 6c block with that tolerance is built here (parameter, coordinator 2026-10-09)."""
+        if tau_cg is not None:
+            mh = heat_block_class()(st.ops, st.un, st.dt, float(tau_cg))
+        self.tau_cg = st.c["tau_cg"] if tau_cg is None else float(tau_cg)
         self.st, self.mh, self.form, self.k = st, mh, form, int(k)
         ws, dt, un, ops = st.ws, st.dt, st.un, st.ops
         g, Rg = st.cx.gas
@@ -106,12 +158,18 @@ class AcPrec:
         Tn = sc.temperature(un)
         kf = sc.kappa_faces(Tn)
         diagLEE = sc.diagK(kf) / (un[0] * sc.cv)             # frozen-kappa energy-row heat diagonal (1/time)
-        self.ac = O.AcRest(self.gas, un, dx, dt, diagLEE=diagLEE if w_mode == "hc" else None)
+        AC = O.AcRest if bp == "c6" else O.AcRestA
+        self.ac = AC(self.gas, un, dx, dt, diagLEE=diagLEE if w_mode == "hc" else None)
+        self.llin_kind, self.bp = llin, bp
         self.w_mean = float(jnp.mean(self.ac.w))
         self.w_max = float(jnp.max(self.ac.w))
         self.mu = O.MuInv(self.ac, ws, tau_ac, mode=mu_mode, maxit=ac_maxit)
-        self.conv = O.ConvLin(self.gas, un, dx)
-        conv_j = jax.jit(self.conv.apply_real)
+        if llin == "cell":
+            self.conv = O.ConvLin(self.gas, un, dx)
+            conv_j = jax.jit(self.conv.apply_real)
+        else:
+            self.conv = O.ConvFace(self.gas, un, dx)
+            conv_j = self.conv.apply_real
         jV = ops._jV
         self.nLlin = 0
 
@@ -119,10 +177,19 @@ class AcPrec:
             self.nLlin += 1
             return conv_j(v) + jV(un, v)
         self.Llin = Llin
-        self.alin = O.ALin(ws, dt, st.L, Llin)
+        alin0 = O.ALin(ws, dt, st.L, Llin)
+
+        def alin_timed(v):
+            t1 = time.perf_counter()
+            z = alin0(v)
+            jax.block_until_ready(z)
+            self.tim["alin"] += time.perf_counter() - t1
+            return z
+        alin_timed.cnt = alin0.cnt
+        self.alin = alin_timed
         self.inner = O.InnerGMRES(self.alin, self.Pinv, self.k, w=st.norm.w)
-        self.t_build = time.perf_counter() - t0
         self.tim = {"heat": 0.0, "mu": 0.0, "alin": 0.0, "total": 0.0}
+        self.t_build = time.perf_counter() - t0
         self.n_apply = 0
         self.n_heat = 0
 
@@ -158,7 +225,9 @@ class AcPrec:
         return {"Minv": self.n_apply, "heat_blocks": self.n_heat, "mu_apply": self.mu.cnt["apply"],
                 "shift_solves": self.mu.cnt["shift"], "S_matvecs": self.mu.cnt["S"], "cocg_breakdown":
                 self.mu.cnt["breakdown"], "Alin": self.alin.cnt["Alin"], "L_in_Alin": self.alin.cnt["L"],
-                "Llin": self.nLlin, "w_mean": self.w_mean, "w_max": self.w_max,
+                "Llin": self.nLlin, "tau_cg": self.tau_cg,
+                "heat_cg_its": sum(int(x[0]) for app in self.mh.log for x in app),
+                "heat_n_Lx": getattr(self.mh, "n_Lx", 0), "w_mean": self.w_mean, "w_max": self.w_max,
                 "S_its_per_solve": [int(x[0]) for x in self.mu.its]}
 
 
@@ -251,7 +320,8 @@ class Step29(S8.Step8):
         rule = F_.E1Rule(g0, self)
         vec_bytes = int(np.prod(un.shape)) * 8
         cap_pairs = max(10, min(200, int(10e9 // (2 * vec_bytes))))
-        solver = R.GCRO(As, Ms, c["restart"], c["tau_in"], c["inner_cap"], cap_pairs)
+        solver = GCROTrue(As, Ms, c["restart"], c["tau_in"], c["inner_cap"], cap_pairs)
+        tr0 = dict(O.TRUE_RES, log=None)
         kept = R.Kept()
         outer = []
         status, fired = "not_converged", "cap_hit"
@@ -274,6 +344,7 @@ class Step29(S8.Step8):
             g1 = nrm(G1)
             st0, kind, thr = rule.update(g1)
             outer.append({"k": k + 1, "its": srec["new"], "status": srec["status"], "G_over_G0": g1 / g0,
+                          "true_checks": srec.get("true_checks"),
                           "d": self._e1_d[-1], "kept": kept.n, "clause": kind,
                           "rescue": bool(rule.band.get("rescue_pass") == k + 1)})
             k += 1
@@ -286,6 +357,8 @@ class Step29(S8.Step8):
             r = G1
         if fired == "cap_hit":
             status = "failed_stop_rule"
+        if O.TRUE_RES["on"]:                       # assert-backed: every 'ok' pass carried a true-residual check
+            assert all(o["true_checks"] for o in outer if o["status"] == "ok"), "true-residual rule not applied"
         e_acc = self.s2_eest() if status == "ok" else None
         info = {"status": status, "stop": fired, "passes": len(outer), "G0": g0, "outer": outer,
                 "inner_its": [o["its"] for o in outer], "inner_total": sum(o["its"] for o in outer),
@@ -293,7 +366,8 @@ class Step29(S8.Step8):
                 "guard": rule.guard_summary(), "n_f": self.nf, "n_L": L.n, "n_A": nA[0], "A_s": tA[0], "Minv_s": tM[0],
                 "phases_s": tm, "wall_s": time.perf_counter() - t_start, "pred_its": pinfo.get("fgmres_its"),
                 "heat_cg_its": sum(int(x[0]) for app in mh.log for x in app), "heat_n_Lx": getattr(mh, "n_Lx", 0),
-                "form": form, "popts": dict(popts or {}), "e_est_accept": e_acc}
+                "form": form, "popts": dict(popts or {}), "e_est_accept": e_acc,
+                "true_res": {k: O.TRUE_RES[k] - tr0[k] for k in tr0 if k not in ("on", "log")}}
         if prec is not None:
             info["prec"] = prec.counters()
             info["prec"]["walls"] = dict(prec.tim)
@@ -358,3 +432,39 @@ def march(cx, ws, state_key, M, nsteps, form="H", popts=None, cfg=None, log=None
             break
     return {"steps": steps, "u_end": u, "t_end": S.t + (len([s for s in steps if s["status"] == "ok"]) + 1) * dt,
             "start": start, "dt": dt, "M": M}
+
+
+# ------------------------------------------------------------------------------------------------ isolated inner solve
+def isolated_setup(st):
+    """Predictor, F, 6c block and G0 of a Step29 (one f pair); returns a dict reused across preconditioner variants."""
+    c, h, dt, ops, L = st.c, st.h, st.dt, st.ops, st.L
+    un, un1, fn, fn1 = h["un"], h["un1"], h["fn"], h["fn1"]
+    Nn, Nn1 = fn - L(un), fn1 - L(un1)
+    uP, pinfo, _ = S8.pred_exactL_pc(ops, un, un1, Nn, Nn1, dt, c["tau_P"], c["tau_cg_pred"])
+    F = F8w(st.ws, L, dt, un, Nn, Nn1)
+    G0, _ = st.Geval(uP, F)
+    return {"uP": uP, "F": F, "G0": G0, "g0": st.norm(G0), "pred_its": pinfo.get("fgmres_its")}
+
+
+def isolated_solve(st, setup, form="H", popts=None, tau=3e-3, cap=100, tau_cg=1e-3):
+    """ONE GCRO(10) solve of A delta = G0 (kept space empty = production pass 1), measured."""
+    w = st.norm.w
+    mh = heat_block_class()(st.ops, st.un, st.dt, tau_cg)
+    prec = AcPrec(st, mh, form, **(popts or {})) if form != "H" else None
+    nf0, nL0 = st.nf, st.L.n
+    t0 = time.perf_counter()
+    As = lambda zs: (S8._sync_tree(st.A(zs / w) * w), None, None)  # noqa: E731
+    Ms = lambda vs: S8._sync_tree((mh.apply(vs / w) if prec is None else prec.apply(vs / w)) * w)  # noqa: E731
+    solver = GCROTrue(As, Ms, 10, tau, cap, 200)
+    b = setup["G0"] * w
+    d, r, _, _, rec = solver.solve(b, R.Kept())
+    true_rel = float(jnp.linalg.norm(b - As(d)[0]) / jnp.linalg.norm(b))
+    out = {"form": form, "popts": dict(popts or {}), "tau_cg": tau_cg, "its": rec["new"], "status": rec["status"],
+           "final_rel": rec["final_rel"], "true_rel": true_rel, "f": st.nf - nf0, "L": st.L.n - nL0,
+           "wall_s": time.perf_counter() - t0, "heat_cg_its": sum(int(x[0]) for app in mh.log for x in app),
+           "true_checks": rec.get("true_checks")}
+    if prec is not None:
+        out["prec"] = prec.counters()
+        out["prec"].pop("S_its_per_solve", None)
+        out["prec"]["walls"] = dict(prec.tim)
+    return out

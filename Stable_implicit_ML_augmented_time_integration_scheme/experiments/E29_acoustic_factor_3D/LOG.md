@@ -53,3 +53,83 @@
   t = 0 temperature field diffuses on the step (heat nonlinearity, not acoustics). Production states are restarts at
   t ~ 1.2, so the small-grid tests use developed states (one change, declared). On the IC at CFL 1: heat-only 4 passes,
   inner 9/10/8/8, 80 f; AC (k = 2) 4 passes, inner 3/3/3/3, 34 f. At CFL 4 heat-only hits the inner cap (100) in pass 1.
+
+- 2026-10-09 P1 addendum DONE (code/p1_onesolve_exh.py -> results/P1/onesolve_1d_exH.json): with the EXACT heat block
+  (CG 1e-10, one change) the heated GCRO comparisons give IDENTICAL iteration counts one vs two in every cell run
+  (e.g. wave rest heat 30 CFL 4/8: 5/5, 15/15; spot rest CFL 4/8: 11/11, 28/28; wave Mach 0.3 heat 30 CFL 4/8: 51/51,
+  59/59), solution differences 5e-6..5e-3 = the inner tolerance level (tau_in 3e-2/3e-3), shifted solves and S matvecs
+  exactly halved. The 1-3 iteration differences with the production heat block are the heat block's nonlinearity
+  (hypothesis confirmed). VERDICT P1: one complex solve = two-shift partial fractions to round-off; cost of mu^-1
+  halved (S matvecs 2x fewer; wall per M^-1 10-45 % lower in 1D where the heat block dominates).
+  Default: E29 code uses ONE solve (e29_ops.MuInv mode 'one'). E28's e28_precond.py (owned by the running T1/T2
+  streams) keeps 'two' while their sweeps run: switching the default under resumable sweeps would mix cost counters
+  within one table. Request posted in E28 LOG; flip when those sweeps end.
+
+- 2026-10-09 developed-state smoke (TGV 16^3 at t = 1.20, h_RK3 6.53e-3, CFL(h_RK3) 0.134, 1 step):
+  | CFL | M | form | status | passes | inner per pass | f | wall s |
+  |---|---|---|---|---|---|---|---|
+  | 1 | 7.5 | heat-only | ok (E1) | 2 | 9, 10 | 44 | 31.9 |
+  | 1 | 7.5 | AC k=2 | ok (E1) | 2 | 3, 3 | 18 | 37.5 |
+  | 2 | 15.0 | heat-only | ok | 3 | 38, 32, 27 | 202 | 49.2 |
+  | 2 | 15.0 | AC k=2 | ok | 3 | 6, 5, 6 | 42 | 33.4 |
+  | 4 | 29.9 | heat-only | FAIL floor | 5 | 100 x5 | 1012 | 264.6 |
+  | 4 | 29.9 | AC k=2 | ok | 4 | 22, 24, 25, 18 | 188 | 110.3 |
+  | 8 | 59.8 | heat-only | FAIL floor | 1 | 100 | 204 | 54.1 |
+  | 8 | 59.8 | AC k=2 | FAIL floor | 1 | 100 | 204 | 159.4 |
+  So the heat-only ceiling is between CFL 2 and 4 (as predicted, ~2-3); AC k=2 passes CFL 4 but inner counts are not
+  flat (3 -> 6 -> 22) and it fails at CFL 8.
+
+- 2026-10-09 coordinator notes received (E28 T7 finished): best 1D arm = F3 with candidate (a) (upwind-5 derivative of
+  the operator's own flux + Roe dissipation) in BOTH A_lin and the inner product preconditioner; (a) in A_lin alone is
+  worse; with heat all arms fail at CFL 8 on step 1 (outer iteration + production heat CG 1e-3, heat-consistent vs
+  adiabatic sound speed in the dissipation, F2 boost velocity defect); F2(a) variable-u elimination not derived ->
+  use the spec structure (product at rest inside the f-free inner GMRES on the coupled A_lin); heat CG tolerance inside
+  the preconditioner must be a parameter and inner / heat costs logged separately.
+  Done: AcPrec(tau_cg=...) builds its own 6c block at that tolerance; counters now report heat CG its, heat exact-L
+  uses, A_lin wall, mu^-1 wall separately. Our A_lin already carries (a) (L_conv = upwind-5 + Roe of the full Euler
+  Jacobian with Doppler). Added the at-rest candidate-(a) B_P (e29_ops.AcRestA): at rest |Ahat_d| = Ahat_d^2/c_e gives
+  |Ahat_d| v = (pi/c_e, c_e m_d e_d, eta pi/c_e), so the shifted solve STILL reduces to one scalar equation in pi, with
+  nested directional inverses K_d = a - dt Q_d(c_e .) (well conditioned, |K| >= |a|; FFT-preconditioned Richardson):
+    S pi = R pi - dt^2 sum_d [alpha D_d K_d^-1 D_d pi + beta D_d(eta K_d^-1 D_d pi)],
+    R pi = a pi - dt sum_d [alpha Q_d(pi/c_e) + beta Q_d(eta pi/c_e)]   (derivation in the AcRestA docstring).
+  Unit tests T9 running.
+
+- 2026-10-09 diagnosis at CFL 8 (TGV 16^3 developed, step 1, isolated GCRO(10) on A delta = G0, tau 3e-3, cap 100):
+  product (k = 1) / k = 2 / k = 5 all hit the cap with true residual 0.14 / 0.20 / 0.19: more inner iterations on
+  A_lin with the at-rest product do NOT help. A vs A_lin (code/p5_alin_vs_A.py): B vs dt(J - L) mismatch 2.6 % (smooth
+  v), 5.8 % (white), 4.4 % (G0); A vs A_lin 1.6-2 % on white / G0 but 73 % on a smooth direction (18 % at CFL 2).
+  Running: k = 10, 30 and the exact heat block inside the preconditioner (tau_cg 1e-10).
+
+- 2026-10-09 CFL 8 diagnosis, more arms (same right side): product k = 10: cap, true residual 3.8e-2; with the EXACT
+  heat block inside the preconditioner (tau_cg 1e-10, one change): heat-only cap 7.0e-2, product k = 1 cap 4.5e-2
+  (vs 1.4e-1 with CG 1e-3), k = 2 cap 2.3e-1. Exact heat helps the product but nothing converges at CFL 8.
+  (exH k = 5 arm stopped by its PID 33520 to free the CPU; k = 30 still running.)
+
+- 2026-10-09 GAP DECOMPOSITION (coordinator request; code/p6_gap_decomp.py -> results/P6/gap_TGV_16_ks1.json).
+  Telescoping chain of EXACT jvps at u_n on the developed TGV 16^3 state, one change per link, |J_k v - J_{k+1} v| /
+  |J0 v| for a smooth / white direction:
+  | link | smooth | white |
+  |---|---|---|
+  | real C minus heat -> real convective (A) + viscous jvp (additivity) | 2.8e-16 | 4.2e-16 |
+  | positivity limiters on -> off | 4.4e-16 | 3.0e-16 |
+  | real -> own replica (primitive linear upwind-5 + HLLC/Einfeldt; primal 3.5e-14) | 8.1e-16 | 5.4e-16 |
+  | (i) HLLC -> Roe flux | 5.4e-4 | 8.1e-4 |
+  | (ii) Roe -> Roe with |A| frozen at the base face Roe averages | 2.9e-3 | 1.7e-3 |
+  | (iii) primitive -> conserved-variable reconstruction | 1.1e-2 | 7.0e-2 |
+  | (iii') face-based frozen form -> cell-centred L_conv (|A|, A at cells, inside D6 / delta6) | 7.1e-2 | 8.5e-2 |
+  | total real -> L_lin | 7.1e-2 | 7.6e-2 |
+  Reading: (i) HLLC vs Roe is NOT the cause (5e-4..8e-4); viscous and heat parts are exact (jvp); the limiters are
+  inactive. The 7 % is the frozen-coefficient PLACEMENT: products A(u_n)v formed at cell centres and differentiated by
+  D6/delta6, against the scheme's face states (primitive reconstruction, flux at the reconstructed face state).
+  One-change fix (arm llin=face): L_conv = exact jvp of the replica with frozen face Roe |A| (link J5); measured gap
+  1.9e-3 (white) vs 7.5e-2 cell-centred; wall 18.2 ms vs 13.0 ms (f 25.5 ms, viscous jvp 15.3 ms, heat jvp 9.9 ms, full
+  J jvp 81.8 ms at 16^3, 2 threads).
+
+- 2026-10-09 STANDING RULE implemented (coordinator, after E28 T1's false convergences): true residual at every
+  convergence claim. Outer: e29_step.GCROTrue (production GCRO + after each 'ok' claim |b - A delta| by one chord
+  product (2 f, counted); > 1.5 x max(claimed, tol|b|) -> continue from the true residual with the remaining budget,
+  logged; assert in Step29.run that every 'ok' pass carries a check). Inner GMRES on A_lin: early-exit (breakdown)
+  claims checked by one A_lin product. COCG shifted solves: one explicit S matvec per claim, > 1.5x -> GMRES restart
+  from the true residual. Counters in e29_ops.TRUE_RES and in every step record ('true_res'). ON by default.
+  Re-check of CFL 4 / CFL 8 with it on: running (code/p5_inner_diag.py, tags diag2_*), arms one change each from
+  AC k = 2: llin=face; bp=a (E28 T7 candidate (a) B_P at rest); then both (declared bundle, after the singles).

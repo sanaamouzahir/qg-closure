@@ -35,6 +35,9 @@ import jax.numpy as jnp
 jax.config.update("jax_enable_x64", True)
 
 C6 = (45.0 / 60.0, -9.0 / 60.0, 1.0 / 60.0)
+# true-residual check at every convergence claim (standing rule, ON by default; counters are asserted by the step)
+TRUE_RES = {"on": True, "claims_S": 0, "false_S": 0, "claims_inner": 0, "false_inner": 0, "claims_outer": 0,
+            "false_outer": 0, "log": []}
 C7 = (1.0, -6.0, 15.0, -20.0, 15.0, -6.0, 1.0)          # delta6 at offsets -3..3
 
 
@@ -233,6 +236,17 @@ def make_shift_solver(ac, a, tol, maxit=500, cond="fft"):
             x, its2, rel = gmres_c(Sop, b, tol, C, restart=30, maxit=maxit, x0=x)
             its += its2
             brk = True
+        # standing rule (coordinator 2026-10-09): true residual at every convergence claim; > 1.5 x the claim ->
+        # continue from the true residual (restarted GMRES), logged.  One extra S matvec per claim (counted in its).
+        if TRUE_RES["on"]:
+            tr = float(jnp.linalg.norm(b - Sop(x))) / bn
+            its += 1
+            TRUE_RES["claims_S"] += 1
+            if tr > 1.5 * max(rel, tol):
+                TRUE_RES["false_S"] += 1
+                TRUE_RES["log"].append({"where": "COCG", "claimed": float(rel), "true": tr})
+                x, its2, rel = gmres_c(Sop, b, tol, C, restart=30, maxit=maxit, x0=x)
+                its += its2
         return back(p, x), its, rel, brk
     return solve
 
@@ -383,4 +397,136 @@ class InnerGMRES:
         e1[0] = bn
         y, *_ = np.linalg.lstsq(H[:kk + 1, :kk], e1, rcond=None)
         x = sum(float(y[i]) * Z[i] for i in range(kk))
+        if kk < self.k and TRUE_RES["on"]:          # early exit = a convergence claim: check it (one A_lin product)
+            est = float(np.linalg.norm(e1 - H[:kk + 1, :kk] @ y))
+            tr = float(jnp.linalg.norm(b - self.alin(x / w) * w))
+            TRUE_RES["claims_inner"] += 1
+            if tr > 1.5 * max(est, 1e-14 * bn):
+                TRUE_RES["false_inner"] += 1
+                TRUE_RES["log"].append({"where": "inner_gmres", "claimed": est / bn, "true": tr / bn})
         return x / w
+
+
+# ---------------------------------------------------------------------------------------------- B_P with candidate (a)
+def d6_symbol(N, dx):
+    """symbol of -Q = -delta6/(60 dx): +64 sin^6(theta/2)/(60 dx) >= 0."""
+    th = 2 * np.pi * np.fft.fftfreq(N)
+    return 64.0 * np.sin(th / 2) ** 6 / (60.0 * dx)
+
+
+class AcRestA(AcRest):
+    """B_P = dt L_ac with E28 T7 candidate (a) at rest: L_ac v = -sum_d D6_d(Ahat_d v) + sum_d Q_d(|Ahat_d| v),
+    Q_d = delta6_d/(60 dx), |Ahat_d| = Ahat_d^2 / c_e (exact at rest: eigenvalues 0, +-c_e), c_e^2 = alpha + beta eta.
+    At rest |Ahat_d| v = (pi/c_e, c_e m_d e_d, eta pi/c_e), so the shifted solve still reduces to ONE scalar equation in
+    pi (derived in E29 LOG 2026-10-09), now with nested directional inverses K_d = r I - dt Q_d(c_e .):
+       S pi = R pi - dt^2 sum_d [alpha D_d K_d^-1 D_d pi + beta D_d(eta K_d^-1 D_d pi)],
+       R pi = r pi - dt sum_d [alpha Q_d(pi/c_e) + beta Q_d(eta pi/c_e)],
+       rhs = -(alpha q_rho + beta q_E) + dt sum_d [alpha D_d K_d^-1 q_d + beta D_d(eta K_d^-1 q_d)],
+       back: m_d = -K_d^-1(q_d + dt D_d pi), rho = (-q_rho - dt div m + dt sum_d Q_d(pi/c_e))/r,
+             E = (-q_E - dt div(eta m) + dt sum_d Q_d(eta pi/c_e))/r.
+    K_d^-1 by FFT-preconditioned Richardson along axis d (constant-coefficient inverse at mean c_e), to tol_K
+    (|K| >= |r|: well conditioned).  S is scaled by 1/r so the FFT conditioner is O(1) like the central case."""
+
+    def __init__(self, gas, un, dx, dt, diagLEE=None, w_override=None, tol_K=1e-12, maxit_K=60):
+        super().__init__(gas, un, dx, dt, diagLEE, w_override)
+        self.ce = jnp.sqrt(self.al + self.be * self.et)
+        self.cebar = float(jnp.mean(self.ce))
+        N = un.shape[1]
+        self.d6 = d6_symbol(N, dx)
+        self.s6 = s6_symbol(N, dx)
+        self.tol_K, self.maxit_K = tol_K, maxit_K
+        self.nK = 0
+
+    def Q(self, v, d):
+        return delta6(v, d) / (60.0 * self.dx)
+
+    def apply(self, v):
+        dx, dt = self.dx, self.dt
+        pi = self.al * v[0] + self.be * v[4]
+        divm = sum(D6(v[1 + d], d, dx) for d in range(3))
+        divem = sum(D6(self.et * v[1 + d], d, dx) for d in range(3))
+        qr = sum(self.Q(pi / self.ce, d) for d in range(3))
+        qe = sum(self.Q(self.et * pi / self.ce, d) for d in range(3))
+        out = [-divm + qr]
+        for d in range(3):
+            out.append(-D6(pi, d, dx) + self.Q(self.ce * v[1 + d], d))
+        out.append(-divem + qe)
+        return dt * jnp.stack(out)
+
+    def Kinv(self, v, d, a):
+        """K_d^-1 v, K_d = a I - dt Q_d(c_e .), FFT-preconditioned Richardson to tol_K (jittable while_loop)."""
+        shp = [1, 1, 1]
+        shp[d] = -1
+        sym = jnp.asarray((a + self.dt * self.cebar * self.d6).reshape(shp))
+        Pc = lambda r: jnp.fft.ifft(jnp.fft.fft(r, axis=d) / sym, axis=d)  # noqa: E731
+        Kop = lambda x: a * x - self.dt * self.Q(self.ce * x, d)  # noqa: E731
+        vn = jnp.linalg.norm(v)
+        tol = self.tol_K * vn
+
+        def cond(st):
+            x, r, it = st
+            return jnp.logical_and(jnp.linalg.norm(r) > tol, it < self.maxit_K)
+
+        def body(st):
+            x, r, it = st
+            x = x + Pc(r)
+            return x, v - Kop(x), it + 1
+        x0 = Pc(v)
+        x, r, it = jax.lax.while_loop(cond, body, (x0, v - Kop(x0), 0))
+        return x
+
+    def R(self, pi, a):
+        return a * pi - self.dt * sum(self.al * self.Q(pi / self.ce, d) + self.be * self.Q(self.et * pi / self.ce, d)
+                                      for d in range(3))
+
+    def S(self, q, a):
+        dx, dt = self.dx, self.dt
+        acc = 0.0
+        for d in range(3):
+            y = self.Kinv(D6(q, d, dx), d, a)
+            acc = acc + self.al * D6(y, d, dx) + self.be * D6(self.et * y, d, dx)
+        return (self.R(q, a) - dt * dt * acc) / a
+
+    def rhs(self, p, a):
+        dx, dt = self.dx, self.dt
+        acc = 0.0
+        for d in range(3):
+            y = self.Kinv(p[1 + d], d, a)
+            acc = acc + self.al * D6(y, d, dx) + self.be * D6(self.et * y, d, dx)
+        return (-(self.al * p[0] + self.be * p[4]) + dt * acc) / a
+
+    def back(self, p, pi, a):
+        dx, dt = self.dx, self.dt
+        m = [-self.Kinv(p[1 + d] + dt * D6(pi, d, dx), d, a) for d in range(3)]
+        qr = sum(self.Q(pi / self.ce, d) for d in range(3))
+        qe = sum(self.Q(self.et * pi / self.ce, d) for d in range(3))
+        drho = (-p[0] - dt * sum(D6(m[d], d, dx) for d in range(3)) + dt * qr) / a
+        dE = (-p[4] - dt * sum(D6(self.et * m[d], d, dx) for d in range(3)) + dt * qe) / a
+        return jnp.stack([drho, m[0], m[1], m[2], dE])
+
+    def fft_cond(self, a):
+        N = self.d6.size
+        dt, c = self.dt, self.cebar
+        d6 = [self.d6.reshape([-1 if i == d else 1 for i in range(3)]) for d in range(3)]
+        s6 = [self.s6.reshape([-1 if i == d else 1 for i in range(3)]) for d in range(3)]
+        sym = a + dt * c * (d6[0] + d6[1] + d6[2])
+        for d in range(3):
+            sym = sym + dt * dt * c * c * s6[d] ** 2 / (a + dt * c * d6[d])
+        sym = jnp.asarray(sym / a * np.ones((N, N, N)))
+        return lambda v: jnp.fft.ifftn(jnp.fft.fftn(v) / sym)
+
+
+class ConvFace:
+    """L_conv, FACE-based frozen form (E29 P6 gap decomposition, link J5): the exact jvp at u_n of the replica residual
+    'primitive linear upwind-5 reconstruction + Roe flux with |A| frozen at the base state's face Roe averages'.
+    Linear in v by construction (|A| does not move); differs from the real J only by HLLC-vs-Roe and the dropped
+    d|A|/du (P6: 3e-3 / 2.5e-3 on TGV 16^3, against 7 % for the cell-centred ConvLin)."""
+
+    def __init__(self, gas, un, dx):
+        from p6_gap_decomp import Replica
+        self.rep = Replica(gas, dx, "roe_frozen", "prim", ubase=un)
+        self.un = un
+        self._j = jax.jit(lambda v: jax.jvp(self.rep.f, (self.un,), (v,))[1])
+
+    def apply_real(self, v):
+        return self._j(v)

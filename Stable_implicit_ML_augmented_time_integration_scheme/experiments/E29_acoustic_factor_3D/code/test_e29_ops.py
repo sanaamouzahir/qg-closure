@@ -200,5 +200,56 @@ def main():
     print("ALL PASS" if all(r["pass"] for r in RES.values()) else "SOME FAILED")
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and not os.environ.get("E29_TEST_A"):
     main()
+
+
+def test_a():
+    """T9: candidate-(a) at-rest B_P: matvec vs dense; pi-elimination with nested K_d^-1 (exact S by dense) vs dense
+    shifted solve; COCG/GMRES path; mu^-1 one vs two; symbol check of the uniform-state B_P(a) against
+    -(i s6 Ahat + d6 |Ahat|) per direction."""
+    rng = np.random.default_rng(31)
+    ws = WeightSet.from_env()
+    N = 6
+    dx = 1.0 / N
+    u = smooth_state(N, rng, mach=0.0, amp=0.2)
+    for wmode in ("hc", "ad"):
+        dt = 4.0 * dx
+        diag = (30.0 * (1 + 0.3 * rng.uniform(size=u[0].shape))) if wmode == "hc" else None
+        ac = O.AcRestA(GAS, jnp.asarray(u), dx, dt, diagLEE=None if diag is None else jnp.asarray(diag))
+        Bd = dense_of(ac.apply, u.shape)
+        n = Bd.shape[0]
+        v = rng.standard_normal(u.shape)
+        a = ws.mu_roots[0]
+        xd = np.linalg.solve(Bd - a * np.eye(n), v.ravel())
+        Sd = dense_of(lambda q: ac.S(q, a), u.shape[1:])
+        b = np.asarray(ac.rhs(jnp.asarray(v, dtype=complex), a)).ravel()
+        pi = np.linalg.solve(Sd, b).reshape(u.shape[1:])
+        xe = np.asarray(ac.back(jnp.asarray(v, dtype=complex), jnp.asarray(pi), a)).ravel()
+        report("T9 (a) pi-elimination (exact S, nested K) vs dense [%s]" % wmode, np.linalg.norm(xe - xd) / np.linalg.norm(xd), 1e-11)
+        sol = O.make_shift_solver(ac, a, 1e-12, maxit=400)
+        xk, its, rel, brk = sol(jnp.asarray(v))
+        report("T9 (a) Krylov 1e-12 vs dense [%s] its=%d brk=%s" % (wmode, its, brk),
+               np.linalg.norm(np.asarray(xk).ravel() - xd) / np.linalg.norm(xd), 1e-9)
+        m1 = O.MuInv(ac, ws, 1e-13, mode="one", maxit=400)
+        m2 = O.MuInv(ac, ws, 1e-13, mode="two", maxit=400)
+        z1 = np.asarray(m1(jnp.asarray(v))).ravel()
+        z2 = np.asarray(m2(jnp.asarray(v))).ravel()
+        muB = np.eye(n) - ws.a1 * Bd + ws.a2 * Bd @ Bd
+        report("T9 (a) mu^-1 one vs two [%s]" % wmode, np.max(np.abs(z1 - z2)) / np.max(np.abs(z2)), 1e-13)
+        report("T9 (a) mu(B) z - q backward error [%s]" % wmode, np.linalg.norm(muB @ z1 - v.ravel()) / np.linalg.norm(v), 1e-10)
+    # uniform state symbol (adiabatic, at rest): compare with ConvLin of the same uniform state at rest (= J's block)
+    N = 8
+    dx = 1.0 / N
+    ub = np.array([1.0, 0.0, 0.0, 0.0, 0.6 / (GAS.gamma - 1)])
+    uu = np.broadcast_to(ub[:, None, None, None], (5, N, N, N)).copy()
+    ac = O.AcRestA(GAS, jnp.asarray(uu), dx, 1.0)
+    cl = O.ConvLin(GAS, jnp.asarray(uu), dx)
+    v = rng.standard_normal(uu.shape)
+    report("T9 (a) at rest adiabatic uniform == L_conv (J's convective block)",
+           float(jnp.linalg.norm(ac.apply(jnp.asarray(v)) - cl.apply(jnp.asarray(v))) / jnp.linalg.norm(cl.apply(jnp.asarray(v)))), 1e-13)
+
+
+if __name__ == "__main__" and os.environ.get("E29_TEST_A"):
+    test_a()
+    print("ALL PASS" if all(r["pass"] for r in RES.values()) else "SOME FAILED")
