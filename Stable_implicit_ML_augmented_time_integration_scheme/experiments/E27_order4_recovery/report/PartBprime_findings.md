@@ -6,3 +6,15 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
    3e-10 … 1e-9 |G0| on Taylor–Green 128³ while the Newton update is already at round-off (1e-13). Do not use
    |G| ≤ 1e-10 |G0| as a stop anywhere; a stop on the update norm reaching round-off is the converged reference.
    The adopted solve gives the same step-1 error as the converged one to 3 digits.
+
+2. (2026-10-09 ~22:40, facts, Taylor–Green 128³, linear weights; tables report/O2_tables.md)
+   - Reference: RK3 h/8 vs h/4 differ by 8.5e-14 at 400 h ⇒ the h/4 reference error is ≈ 1e-13. Not a floor.
+   - Start layer: real (|u'''| 5.6e3 at t0 → 53 at 20 h, high-k), but a developed start (t0 + 100 h) changes the end
+     error by ≤ 25 % and the order not at all (pe_run 3.61 vs 3.64; running weights 2.44 vs 2.43). No start-up remedy
+     is needed for the order.
+   - Solve: converging every step to update round-off (|d| ≤ 1e-12) with pe_run gives 1.93e-11 / 1.248e-10 / 1.593e-9
+     at 5× / 10× / 20× (orders 2.69, 3.67) vs adopted 3.14e-11 / 1.42e-10 / 1.78e-9. The 1e-6 |G0| clause costs
+     10–40 % (all of it in |k|∞ ≤ 8) but is not the 10→20 gap.
+   - Open lead (being tested, group S5): below 10× the order FALLS (2.7 at 5→10, converged solve; ~2 from the developed
+     start), the opposite of stiff order reduction; the small-Δt error is ~80–99 % high-k and fits A Δt² + B Δt⁴.
+     Candidates: the one-sided FD slope (ε f''(f,f)/2 inside Δt² W_d Ṅ), limiter kinks, frozen κ′ in L.

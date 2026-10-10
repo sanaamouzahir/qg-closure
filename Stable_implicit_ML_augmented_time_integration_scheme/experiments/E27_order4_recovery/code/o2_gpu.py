@@ -49,27 +49,36 @@ VAR_DESC = {
     "base": "the scheme as frozen (A4 arm)",
     "dconv": "DIAGNOSTIC stop: accept at |d_k| <= 1e-12 or a stalled |d_k| <= 1e-9 (update noise floor); cap 15",
     "kt12": "DIAGNOSTIC: exact-weight Krylov tolerance 1e-12 instead of 1e-10 (every phi combination)",
+    "dconv+eps01": "DIAGNOSTIC: dconv + every FD epsilon x0.1 (slope and Krylov products: 1e-8)",
+    "dconv+eps10": "DIAGNOSTIC: dconv + every FD epsilon x10 (1e-6)",
     "Lpred": "DIAGNOSTIC: dconv + L rebuilt at the SBDF2 predictor u^P (history, right side, residual, chord)",
     "Lmid": "DIAGNOSTIC: dconv + L rebuilt at (u_n + u^P)/2",
     "Lref1": "DIAGNOSTIC (oracle): dconv + L rebuilt at the reference state u_ref(t_{n+1})",
 }
 GROUPS = {
-    # stage 1 (128^3): derivative profile + reference check, developed start (rat, kex); S1C: converged solve from t0
+    # Re-planned 2026-10-09 ~21:30 after the coordinator's message: O1's polynomial-exact set with the RUNNING E
+    # ("pe" = results/O1/sets/pe_run.json, production Horner form) matches the exact phi-weights (order 3.64 vs 3.34),
+    # so the remaining arms run on "pe" (no Krylov cost).  Entries already recorded under the old plan are kept.
+    # stage 1 (128^3): derivative profile + reference check; developed start (rat done; pe)
     "S1": (["DERIV|TGVL_128"]
-           + ["CELL|TGVL_128|c100|x%d|%s|base" % (M, a) for a in ("rat", "kex") for M in (20, 10, 5)]),
-    "S1C": (["CELL|TGVL_128|c0|x%d|rat|dconv" % M for M in (20, 10, 5, 2)]
-            + ["CELL|TGVL_128|c0|x%d|kex|dconv" % M for M in (20, 10)]),
-    # stage 1 (64^3): resolution check, from t0 and from the developed start
+           + ["CELL|TGVL_128|c100|x%d|rat|base" % M for M in (20, 10)]
+           + ["CELL|TGVL_128|c100|x%d|pe|base" % M for M in (20, 10, 5)]),
+    # (c) converged solve from t0 (pe at 20/10/5 + pe base at 5 for the 5->10 order; rat at the small M floor)
+    "S1C": (["CELL|TGVL_128|c0|x%d|pe|dconv" % M for M in (20, 10, 5)]
+            + ["CELL|TGVL_128|c0|x5|pe|base"]),
+    # deferred 2026-10-09 ~22:00 (gate on the GPUs first): rat converged solve at the small-M floor
+    "S1R": (["CELL|TGVL_128|c0|x%d|rat|dconv" % M for M in (5, 2)]),
+    # (f) resolution: 64^3 from t0 (pe and rat) and from the developed start (pe)
     "S64": (["DERIV|TGVL_64"]
-            + ["CELL|TGVL_64|c%d|x%d|%s|base" % (c0, M, a) for c0 in (0, 40) for a in ("rat", "kex") for M in (20, 10, 5)]),
-    # wiring smoke on 64^3 (cheap): derivative profile, one L-placement cell, one converged-solve exact-weight cell
+            + ["CELL|TGVL_64|c0|x%d|%s|base" % (M, a) for a in ("pe", "rat") for M in (20, 10, 5)]
+            + ["CELL|TGVL_64|c40|x%d|pe|base" % M for M in (20, 10, 5)]),
+    # wiring smoke on 64^3 (done)
     "SMK": ["DERIV|TGVL_64", "CELL|TGVL_64|c40|x20|rat|Lpred", "CELL|TGVL_64|c40|x20|kex|dconv"],
-    # stage 3 (128^3): start-up remedy = RK3 over the first c0 h_RK3 (reference state stands in: RK3(h) differs from it
-    # by 1.5e-12 at 20 h), then the scheme; c0 = 20, 40 (the transient's decay scale), rat and kex
-    "S3": (["CELL|TGVL_128|c%d|x%d|%s|base" % (c0, M, a) for c0 in (20, 40) for a in ("kex", "rat") for M in (20, 10)]),
-    # stage 2 (128^3): L placement, developed start, converged solve, exact weights
-    "S4": (["CELL|TGVL_128|c%d|x%d|kex|kt12" % (c0, M) for c0 in (0, 100) for M in (20, 10)]),
-    "S2": (["CELL|TGVL_128|c100|x%d|kex|%s" % (M, v) for v in ("dconv", "Lpred", "Lmid", "Lref1") for M in (20, 10)]),
+    # (d) L placement on pe, from t0 (the production cell), converged solve
+    # FD-slope floor test (2026-10-09 ~22:30): developed start, pe, converged solve; eps x10 / x0.1 (every FD epsilon)
+    "S5": (["CELL|TGVL_128|c100|x%d|pe|dconv" % M for M in (5, 10, 20, 2)]
+           + ["CELL|TGVL_128|c100|x%d|pe|dconv+%s" % (M, v) for v in ("eps01", "eps10") for M in (5, 10)]),
+    "S2": (["CELL|TGVL_128|c0|x%d|pe|%s" % (M, v) for v in ("Lpred", "Lmid", "Lref1") for M in (20, 10)]),
 }
 MAX_ATTEMPTS = 3
 
@@ -104,6 +113,10 @@ B.log = log
 def write(eid, row):
     prov = B.provenance()
     prov["o2_gpu.py"] = Z.sha_file(os.path.abspath(__file__))
+    for extra in ("o1_gpu.py", os.path.join("..", "results", "O1", "sets", "pe_run.json")):
+        q = os.path.join(HERE, extra)
+        if os.path.exists(q):
+            prov[os.path.basename(q)] = Z.sha_file(q)
     rec = {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
            "node": os.environ.get("SLURMD_NODENAME"), "finished_utc": B._now(), "code_sha256": prov}
     Z.atomic_json(epath(eid), rec)
@@ -237,6 +250,7 @@ def install_dconv():
     F.P.NEW = dict(F.P.NEW, outer_cap=15)
 
 
+PE = {}
 LST = {"mode": None, "n_build": 0, "build_s": 0.0}
 
 
@@ -289,11 +303,27 @@ def run_cell(cx, case, c0, M, arm, var):
         _pc = K.phi_comb
         K.phi_comb = lambda *a, **k: _pc(*a, **dict(k, tol=min(k.get("tol", 1e-12), 1e-12)))
         K.TOL = 1e-12
-    B.install_arm(arm)
-    if var not in ("base", "kt12"):
+    if arm == "pe":
+        import o1_gpu as O1                               # O1's install_set: weight swap + preconditioner (read-only)
+        O1.A4.log = log
+        PE["info"] = O1.install_set("pe_run")
+        B.MODE["arm"] = "pe"
+    else:
+        B.install_arm(arm)
+    parts = var.split("+")                                # composable diagnostics, e.g. "dconv+eps01"
+    if any(q in ("dconv",) or q.startswith("L") for q in parts):
         install_dconv()
-    if var.startswith("L"):
-        install_lplace(var)
+    for q in parts:
+        if q.startswith("L"):
+            install_lplace(q)
+        elif q in ("eps10", "eps01"):
+            import e8_step
+            e = {"eps10": 1e-6, "eps01": 1e-8}[q]
+            e8_step.EPS_C = e
+            F.R.S8.EPS_C = e                              # StepR's shim namespace (as E26 run_diag)
+            assert F.S8.EPS_C == e and F.R.S8.EPS_C == e, (F.S8.EPS_C, F.R.S8.EPS_C)
+        elif q not in ("base", "kt12", "dconv"):
+            raise ValueError(var)
     K.STATS.update(calls=0, L=0, substeps=0, m_max=0, est_max_rel=0.0, breakdowns=0)
     end = END[case]
     assert (end - c0) % M == 0, (end, c0, M)
@@ -351,7 +381,7 @@ def run_cell(cx, case, c0, M, arm, var):
         slim.append({k: s.get(k) for k in ("j", "c", "stop_fired", "passes", "G0", "G_final_over_G0", "d_per_pass",
                                            "err", "n_f", "wall_s", "failed", "fail_reason", "e_raw_final")})
     out = {"status": row.get("status"), "case": case, "c0": c0, "M": M, "arm": arm, "var": var,
-           "arm_desc": B.ARM_DESC[arm], "var_desc": VAR_DESC[var], "dt": M * cx.S.h_rk3, "h_rk3": cx.S.h_rk3,
+           "arm_desc": B.ARM_DESC.get(arm, "O1 polynomial-exact set pe_run (running E), production form"), "pe_set": PE.get("info"), "var_desc": VAR_DESC.get(var, var), "eps_c": float(F.S8.EPS_C), "dt": M * cx.S.h_rk3, "h_rk3": cx.S.h_rk3,
            "t_start": cx.S.t + c0 * cx.S.h_rk3, "end_over_h": end, "n_intervals": nint, "errs": errs,
            "err_end": errs.get(end), "bands": band_rows, "totals": tot, "steps": slim,
            "krylov_stats": dict(K.STATS), "lplace": dict(LST), "outer_cap": F.P.NEW.get("outer_cap"),

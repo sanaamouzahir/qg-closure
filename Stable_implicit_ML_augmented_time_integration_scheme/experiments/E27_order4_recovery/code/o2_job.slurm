@@ -4,6 +4,7 @@
 #SBATCH -c 8
 #SBATCH --mem=96G
 #SBATCH -t 06:00:00
+#SBATCH --nice=1000
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E27_order4_recovery/logs/%x.%j.log
 # E27 Part B' lane O2 GPU chain.  Submit FROM code/:  sbatch -J o2_<GROUP> --export=ALL,O2_GROUP=<GROUP> o2_job.slurm
 # One fresh python process per entry.  Work left at the guard -> ONE successor (afterany), generation cap 4; an entry
@@ -26,7 +27,7 @@ nvidia-smi --query-gpu=name,memory.total --format=csv
 sha256sum o2_gpu.py e27_gpu.py e27_krylov.py o2_job.slurm $D/experiments/E26_linear_weights_fair/code/e26_gpu.py
 N=$($PY o2_gpu.py --remaining $G); echo "== remaining before: $N"
 if [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 4 ] && [ -z "$(squeue -u $USER -h -n o2_$G -t PD)" ]; then
-  j=$(sbatch --parsable -J o2_$G --export=ALL,O2_GROUP=$G,O2_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} o2_job.slurm) \
+  j=$(sbatch --parsable --nice=${O2_NICE:-1000} -J o2_$G --export=ALL,O2_GROUP=$G,O2_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} o2_job.slurm) \
     && echo "== successor $j" && echo "$j $G gen $((GEN+1)) $(date)" >> $R/JOBS
 fi
 last=""

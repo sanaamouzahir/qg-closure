@@ -53,6 +53,24 @@ def main(d, outp):
             return "%.2f" % math.log2(e[b] / e[a]) if e.get(a) and e.get(b) else "—"
         L.append("| %s | %d | %s | %s | %s | %s | %s | %s | %s |" % (g[0], g[1], g[2], g[3], fe(e.get(5)), fe(e.get(10)),
                                                                    fe(e.get(20)), od(5, 10), od(10, 20)))
+    # per-band orders at the end time: band error = |e| sqrt(share)
+    L += ["", "Per-band error at the end time (|e| √share) and per-band order 10→20 (and 5→10):", "",
+          "| case | c0 | weights | variant | band | e(5) | e(10) | e(20) | order 5→10 | order 10→20 |",
+          "|---|---|---|---|---|---|---|---|---|---|"]
+    bgrp = {}
+    for r in cells.values():
+        if "case" in r:
+            b = (r.get("bands") or {}).get(str(r["end_over_h"]))
+            if b:
+                bgrp.setdefault((r["case"], r["c0"], r["arm"], r["var"]), {})[r["M"]] = b
+    for g, bm in sorted(bgrp.items()):
+        for band in ("low", "mid", "high"):
+            e = {M: b["norm"] * math.sqrt(max(b[band], 0.0)) for M, b in bm.items()}
+
+            def od(a, c):
+                return "%.2f" % math.log2(e[c] / e[a]) if e.get(a) and e.get(c) else "—"
+            L.append("| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                g[0], g[1], g[2], g[3], band, fe(e.get(5)), fe(e.get(10)), fe(e.get(20)), od(5, 10), od(10, 20)))
     # error histories
     L += ["", "Errors along the window (every 20 h_RK3 from the start) and band shares at the first error point:", ""]
     for k, r in sorted(cells.items()):
