@@ -98,7 +98,12 @@ def next_entry():
     y = os.path.join(os.path.dirname(RES), "YIELD")
     if os.path.exists(y) and os.environ.get("SLURM_JOB_ID", "") in open(y).read().split():
         return ""
-    return next((e for e in entries() if not done(e)), "")
+    kinds = os.environ.get("O2CG_KINDS", "")
+    kf = os.path.join(os.path.dirname(RES), "KINDS_%s" % os.environ.get("SLURM_JOB_ID", "none"))
+    if os.path.exists(kf):
+        kinds = open(kf).read().strip()
+    ok = (lambda e: e.split("|")[0] in kinds.replace("+", ",").split(",")) if kinds else (lambda e: True)
+    return next((e for e in entries() if not done(e) and ok(e)), "")
 
 
 def log(msg):
@@ -185,7 +190,8 @@ def main():
     elif "--next" in a:
         print(next_entry().replace("|", "__"))
     elif "--remaining" in a:
-        print(sum(0 if done(e) else 1 for e in entries()))
+        kinds = os.environ.get("O2CG_KINDS", "")
+        print(sum(0 if (done(e) or (kinds and e.split("|")[0] not in kinds.replace("+", ",").split(","))) else 1 for e in entries()))
     elif "--entry" in a:
         eid = a[a.index("--entry") + 1].replace("__", "|")
         assert eid in entries(), eid

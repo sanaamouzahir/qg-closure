@@ -27,7 +27,7 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  group $G  gen $GEN"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 sha256sum o2_gpu.py o2_cg.py e27_gpu.py e27_krylov.py o2_job.slurm $D/experiments/E26_linear_weights_fair/code/e26_gpu.py
 N=$($PY $PROG --remaining $G); echo "== remaining before: $N"
-if [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 4 ] && [ -z "$(squeue -u $USER -h -n o2_$G -t PD)" ]; then
+if [ -z "${O2_CHAIN+x}" ] && [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 4 ] && [ -z "$(squeue -u $USER -h -n o2_$G -t PD)" ]; then
   j=$(sbatch --parsable --nice=${O2_NICE:-1000} -J o2_$G --export=ALL,O2_GROUP=$G,O2_PROG=$PROG,O2_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} o2_job.slurm) \
     && echo "== successor $j" && echo "$j $G gen $((GEN+1)) $(date)" >> $R/JOBS
 fi
@@ -41,4 +41,14 @@ while true; do
   last=$e
 done
 N=$($PY $PROG --remaining $G); echo "== remaining after: $N"
+# chain mode (coordinator 2026-10-10: at most ONE O2 GPU job at a time): resubmit the same link if work is left (guard
+# hit), else the next link; always afterany on this job, always nice 1000
+if [ -n "${O2_CHAIN+x}" ]; then
+  if [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 6 ]; then NEXT="$PROG:$G:${O2CG_KINDS:-} $O2_CHAIN"; else NEXT="$O2_CHAIN"; fi
+  set -- $NEXT
+  if [ $# -gt 0 ]; then
+    IFS=: read -r p g k <<< "$1"; shift; REST="$*"
+    j=$(sbatch --parsable --nice=1000 -J o2_$g --export=ALL,O2_PROG=$p,O2_GROUP=$g,O2CG_KINDS=$k,O2_CHAIN="$REST",O2_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} o2_job.slurm)       && echo "== chain next $j ($p $g $k) rest: $REST" && echo "$j chain $p $g $k gen $((GEN+1)) $(date)" >> $R/JOBS
+  fi
+fi
 exit 0

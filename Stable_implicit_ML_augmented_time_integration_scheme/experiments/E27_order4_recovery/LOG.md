@@ -352,3 +352,11 @@ Append-only. Times EDT, laptop clock.
 - GPU visibility: chain C2's first job recorded its two hot-bump pe_pfloor cells as error:context "not an L40S: 'cpu'"
   (JAX saw no GPU); entries moved to results/GATE/superseded, requeued (C3 25472925). Every gate job now asserts at
   start that JAX sees a GPU and refuses to run otherwise (o1_gate_job.slurm).
+- 2026-10-10 02:13 EDT stall2 (floor registered only after TWO consecutive no-progress passes; gate configuration
+  otherwise, pe_run, band, deterministic ops): strong heater 128³ 1000 h_RK3 COMPLETES 8/8 steps (5 deferred stalls;
+  231 f raw, 55 s; error 1.43e-4 at 9000 h_RK3) where the gate cell fails at step 2; 450 h identical to the gate (0
+  deferrals, 227 f, 39 s, 7.05e-5). Heat-CG 1e-5, Taylor–Green 20×: 600 f vs 665, wall 73 s vs 55 s, error 1.64e-9 vs
+  1.78e-9. Coordinator cap now 1 O2 GPU: pending O2 jobs cancelled (25472190, 25471662, 25471552, 25469511 — own,
+  pending only), running o2_CG 25468579 restricted to its stall2/τ_in cells (results/O2/KINDS_25468579), one serial
+  chain after it: o2_S6 25474141 → SD2 → heat-CG cells → S2 → S64 (o2_job.slurm chain mode, nice 1000, afterany on the
+  previous link; sbatch --export kinds use "+" not ",").
