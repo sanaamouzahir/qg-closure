@@ -35,8 +35,12 @@ def main():
     ap.add_argument("--tight", action="store_true")
     ap.add_argument("--save", action="store_true")
     ap.add_argument("--lat", default="un", choices=("un", "xmid", "xend", "rmid", "rend"))
+    ap.add_argument("--interp", default="h4", choices=("h4", "h5"))
+    ap.add_argument("--fdc", type=float, default=None)
     a = ap.parse_args()
     SAVE["on"] = a.save
+    if a.fdc is not None:                                 # DIAGNOSTIC: FD constant of every FD product (production 1e-7)
+        SA.CS.EPS_C = float(a.fdc)
     SE.set_weights("B")
     U0, _, _, _ = PB._base(A2.CASEMAP[a.case], 128)
     if a.variant == "kconst":
@@ -50,7 +54,7 @@ def main():
     dx, k0 = P["dx"], P["kap0"]
     f = lambda V: EH.f_full(V, dx, k0, EH.linear5_left)
     fn = os.path.join(RES, "%s_%s_%s%s%s.json" % (a.case, a.variant, a.wmode, "_tight" if a.tight else "",
-                                                 "_save" if a.save else "") + ("" if a.lat == "un" else "_L" + a.lat))
+                                                 "_save" if a.save else "") + ("" if a.lat == "un" else "_L" + a.lat) + ("" if a.interp == "h4" else "_" + a.interp) + ("" if a.fdc is None else "_fdc%g" % a.fdc))
     res = json.load(open(fn)) if os.path.exists(fn) else {"doc": __doc__, "cells": {}}
     res.update(case=a.case, variant=a.variant, wmode=a.wmode, tight=a.tight, h_rk3=h, lambda_max=P["lambda_max"],
                kap0=k0, T_dev_over_h=T_DEV, T_w_over_h=T_W, kconst=dict(A2.KCONST))
@@ -96,7 +100,14 @@ def main():
             else:
                 Ls = ref_at(tn + dt).copy()
             cfgk = dict(cfg) if Ls is None else dict(cfg, L_at_state=Ls)
-            st = S27.Step27(un, un1, fnn, fn1, dt, dx, k0, cfgk, un2=un2, fn2=fn2)
+            if a.interp == "h5":
+                import o2_h5
+                st = o2_h5.StepH5(un, un1, fnn, fn1, dt, dx, k0, cfgk, un2=un2, fn2=fn2)
+                ee = SA.CS.EPS_C * (1.0 + np.linalg.norm(un)) / np.linalg.norm(fnn)
+                st.Ndn_ext = (f(un + ee * fnn) - fnn) / ee - st.L(fnn)
+                fc += 1
+            else:
+                st = S27.Step27(un, un1, fnn, fn1, dt, dx, k0, cfgk, un2=un2, fn2=fn2)
             u, fu, info = st.run(wall_limit=600.0)
             fc += info["cnt"]["f"]
             passes += info["passes"]
@@ -110,6 +121,8 @@ def main():
             np.savez(os.path.join(RES, "%s_%s_%s_M%d_end.npz" % (a.case, a.variant, a.wmode, M)), u=u, uref=uend, w=w,
                      dt=dt, lam_max=P["lambda_max"], dx=dx)
         res["lat"] = a.lat
+        res["interp"] = a.interp
+        res["fd_eps_c"] = SA.CS.EPS_C
         res["cells"][key] = {"M": M, "dt": dt, "x_max": dt * P["lambda_max"], "steps": n - 1, "err": e, "status": status,
                              "f_calls": fc, "passes": passes, "stops": stops, "wall_s": time.perf_counter() - tw}
         json.dump(res, open(fn, "w"), indent=1, default=str)

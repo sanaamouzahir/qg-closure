@@ -298,3 +298,17 @@ Append-only. Times EDT, laptop clock.
   order 2.35, 87 % of the error); stiff modes keep 3.2–3.6. ⇒ the small-Δt term is the κ(T) nonlinearity of the heat
   operator carried by N (frozen-L remainder), independent of where L is frozen, of the weights, the start, the solve,
   the FD slope and the reference. Heated-pulse repeat (nl, kconst) running.
+- 00:52 EDT (date) NOTE on timestamps (coordinator): lane O1 entries marked "~HH:MM" were estimated, not read
+  from date; they are bounded by the O1 commits d7e18202 (20:54 EDT) and 89caf448 (21:11 EDT) and are within ~15 min.
+  From 21:59 on, O1 entries carry the output of `date` (EDT). The "~04:00"/"~04:30" entries above are lane O2's (not
+  edited here). ORCD log stamps are UTC (EDT + 4 h).
+- 00:52 EDT weak heater (gate chain A2): pe_run 10x FAILED at step 198 (floor 0.43|G0|), 20x FAILED at step 19
+  (pass-1 |G| = 138|G0|), 50x ok 5.75e-5, 90x ok 1.01e-4 (one floor acceptance). Running weights, same cells (one
+  change): 10x FAILS identically (step 198, same errors), 20x FAILS at step 121; errors identical to pe_run through
+  360 h. -> the weak-heater failures and errors are config properties, not weight effects (at 20x pe_run fails
+  earlier). Errors ~1e-5..1e-4 ~ the corrected split's (6e-6 .. 5.6e-5), slope ~1 like the strong heater.
+- 2026-10-10 00:56 EDT CLOCK CORRECTION (coordinator): the stamps "2026-10-10 ~03:30", "~04:00", "~04:30" above (and "~23:00",
+  "~22:45" for the drift setup) were not read from `date`; they were estimates carried over from ORCD's UTC log stamps
+  and are WRONG. Every entry from "~22:45 RESULTS (c2 complete)" to here was written between 2026-10-09 ~22:40 EDT and
+  2026-10-10 00:55 EDT. The content is unchanged. From this entry on every time is `date` output (EDT; ORCD log
+  stamps are UTC and labelled so).

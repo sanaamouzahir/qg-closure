@@ -80,3 +80,7 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
      4.20 / 3.90 / 3.75). Re-linearising L does not cure it (1D; 3D group S2 queued to confirm); curing it would need
      more N-derivative data in the step (e.g. Ṅ_n added to the Hermite data → a structure / weight change, lane O1).
    - For the gate: Taylor–Green 10→20 orders 3.64 (adopted) … 3.74 (clean) are ≥ 3.5; the deficit to 4 is understood.
+
+CLOCK CORRECTION (2026-10-10 00:56 EDT): the stamps "2026-10-10 ~01:50", "~03:30" and "~05:30" on items 3–6 above were not read from
+`date` and are wrong (some lie ahead of the clock). Those items were written between 2026-10-10 00:00 and 00:55 EDT.
+Content unchanged. Times from here on are `date` output (EDT).

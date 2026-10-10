@@ -1639,3 +1639,11 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   superseded in the tables.
 - Rule: every accuracy reference carries its own self-check (two step sizes) and is reported beside it; a reference
   whose self-check is not ≪ the errors it judges is void.
+
+## 2026-10-10 00:56 EDT [E27 Part B′, lane O2] log and findings stamps written ahead of the clock
+- Symptom: LOG.md / PartBprime_findings.md entries stamped "~03:30", "~04:00", "~04:30", "~05:30" (2026-10-10) when the
+  laptop clock read 2026-10-10 00:00–00:55 EDT (coordinator caught it).
+- Cause: times estimated by hand (partly from ORCD's UTC stamps, partly guessed) instead of read from `date`.
+- Action: correction notes appended to both files (content unchanged, true window stated); every later stamp is
+  `date` output, with ORCD stamps labelled UTC.
+- Rule: a time in a log or report is copied from `date` (or labelled UTC when taken from a cluster log) — never estimated.
