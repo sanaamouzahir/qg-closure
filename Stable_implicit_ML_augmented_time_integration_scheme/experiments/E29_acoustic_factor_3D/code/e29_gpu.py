@@ -43,15 +43,40 @@ for _k, _v in (("RES", RES), ("ENT", ENT), ("STEPS", os.path.join(RES, "steps"))
 
 # acoustic-CFL ladders on fixed windows (M in units of h_RK3; every M divides K)
 VARIANTS = {
-    "E29_TGV128": {"base": "TGVL_128", "K": 1440, "ladder": [60, 120, 180, 240, 360, 480], "cfl_h_est": 0.01673},
+    # coordinator 2026-10-10: Taylor-Green 128^3 at 10/20/40/80/120/200 h_RK3 on a fixed window K = 1200 h_RK3
+    # (lcm of the ladder): N = 120 / 60 / 30 / 15 / 10 / 6; acoustic CFL ~ 0.17 .. 3.3 (PREP measures it)
+    "E29_TGV128": {"base": "TGVL_128", "K": 1200, "ladder": [10, 20, 40, 80, 120, 200], "cfl_h_est": 0.01673},
     "E29_TGV64": {"base": "TGVL_64", "K": 2880, "ladder": [30, 60, 90, 120, 180, 240, 360, 480, 720, 960],
                   "cfl_h_est": 0.0334},
 }
+# E29 cluster base (coordinator 2026-10-10): the gate's recommended set pe_pfloor + temperature-form 6c, read BY SHA
+E29_SET = os.environ.get("E29_SET", "pe_pfloor")
+SET_SHA = {"pe_pfloor": "79139cbf3d17aca4ea921e8a357cde9a0d40eeadff5529dcf01e35d900f75d44",
+           "pe_run": "f43a34854d366ababfadc2f259d1311c31893893480e5969e4ed1dd08b3c2169"}
+
+
+def set_path():
+    p = os.path.join(EXP, "E27_order4_recovery", "results", "O1", "sets", E29_SET + ".json")
+    import hashlib
+    h = hashlib.sha256(open(p, "rb").read()).hexdigest()
+    assert h == SET_SHA[E29_SET], ("weight-set sha mismatch", E29_SET, h)
+    return p
+
+
 ARMS = {"base": None, "ac": {"k": 2, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off"},
         "ack1": {"k": 1, "tau_ac": 1e-6, "llin": "face", "heat": "prod", "visc": "off"}}
 # visc off: production Ops has no viscous-only residual; mu = 1e-6 on every scope case (viscous share of (J - L)v
 # measured 1e-5 on the developed TGV state, results/P3/llin_check.json) - declared
 AC_LOG = []
+AC_LAST = []     # only the most recent instance is kept alive (one per step); its counters are logged when replaced
+
+
+def _log_ac(inst):
+    c = inst._ac.counters()
+    c.pop("S_its_per_solve", None)
+    c["L_in_Alin_exact"] = inst._acL.n
+    c["walls"] = dict(inst._ac.tim)
+    AC_LOG.append(c)
 
 
 def register_variants():
@@ -67,11 +92,14 @@ def register_variants():
 register_variants()
 
 
+ORDER = ["E29_TGV128"]          # TGV64 later (coordinator priorities 2026-10-10)
+
+
 def entries():
     E = []
-    for name, v in VARIANTS.items():
-        E.append("PREP|%s" % name)
-        E.append("REF|%s" % name)
+    for name in ORDER:
+        v = VARIANTS[name]
+        E += ["PREP|%s" % name, "COST|%s" % name, "REF|%s" % name, "RK3|%s" % name]
         for M in v["ladder"]:
             for arm in ("base", "ac"):
                 E.append("E29|%s|x%d|%s" % (name, M, arm))
@@ -104,7 +132,7 @@ def install_ac(popts):
     import e29_step as ST
     from e28_weights import WeightSet
     Base = F.R.MHeat
-    ws = WeightSet.from_json(os.path.join(EXP, "E27_order4_recovery", "results", "O1", "sets", G.config()["set"] + ".json"))
+    ws = WeightSet.from_json(set_path())
 
     class _St:                                            # the attributes AcPrec reads from a step
         pass
@@ -128,19 +156,13 @@ def install_ac(popts):
                     return Base.apply(heat_inst, v)
             self._ac = ST.AcPrec(st, _H(), "AC", **popts)
             self._acL = st.L
+            if AC_LAST:
+                _log_ac(AC_LAST.pop())
+            AC_LAST.append(self)
 
         def apply(self, v, tau=None):
             return self._ac.apply(v)
 
-        def __del__(self):
-            try:
-                c = self._ac.counters()
-                c.pop("S_its_per_solve", None)
-                c["L_in_Alin_exact"] = self._acL.n
-                c["walls"] = dict(self._ac.tim)
-                AC_LOG.append(c)
-            except Exception:
-                pass
     MHeatAC.arm = getattr(Base, "arm", None)
     F.R.MHeat = MHeatAC
 
@@ -158,16 +180,63 @@ def run_prep(cx, case):
             "cfl_h_est_used": VARIANTS[case]["cfl_h_est"]}
 
 
+def _med(fn, reps):
+    import time
+    import jax
+    jax.block_until_ready(fn())
+    ts = []
+    for _ in range(reps):
+        t0 = time.perf_counter()
+        jax.block_until_ready(fn())
+        ts.append(time.perf_counter() - t0)
+    ts.sort()
+    return ts[len(ts) // 2]
+
+
+def run_cost(cx, case, M=40, reps=10):
+    """Coordinator priority (1): GPU wall of one f, one exact L (heat JVP), one L_lin (face-based frozen L_conv), one
+    A_lin product, one mu^-1 (ONE COCG/FFT shifted solve to tau_ac 1e-6), one heat-block apply (temperature-form 6c,
+    CG 1e-3), one full acoustic-factor M^-1 (k = 2), all at u_n = the stored state, dt = M h_RK3; median of reps."""
+    import jax.numpy as jnp
+    import numpy as np
+    set_path()
+    G.O.install_set(E29_SET)
+    G.install_heat_wrapper(tform=True, check=False)
+    install_ac(ARMS["ac"])
+    ops, un = cx.ops, cx.S.u
+    dt = M * cx.S.h_rk3
+    ops.un = un
+    mh = F.R.MHeat(ops, un, dt, 1e-3)
+    ac = mh._ac
+    v = jnp.asarray(np.random.default_rng(5).standard_normal(un.shape)) * jnp.max(jnp.abs(un.reshape(5, -1)),
+                                                                                       axis=1).reshape(5, 1, 1, 1)
+    L = F.R.Lop(ops, un, "exact")
+    t = {"f": _med(lambda: ops._f(un), reps), "L_exact": _med(lambda: L(v), reps),
+         "L_lin_conv_face": _med(lambda: ac.conv.apply_real(v), reps),
+         "A_lin": _med(lambda: ac.alin(v), max(3, reps // 2)),
+         "mu_inv_one_solve": _med(lambda: ac.mu(v), max(3, reps // 2)),
+         "heat_block_Tform": _med(lambda: ac.heat(v), max(3, reps // 2)),
+         "Minv_ac_k2": _med(lambda: ac.apply(v), 3)}
+    out = {"seconds": t, "over_f": {k: x / t["f"] for k, x in t.items()}, "M": M, "dt": dt,
+           "S_its_last_solves": [int(x[0]) for x in ac.mu.its[-3:]], "heat_cg_its_last": mh.log[-1] if mh.log else None,
+           "N": int(un.shape[1]), "XLA_FLAGS": os.environ.get("XLA_FLAGS")}
+    return out
+
+
 def run_cell(cx, case, M, arm):
-    G.O.install_set(G.config()["set"])
+    set_path()
+    G.O.install_set(E29_SET)
     G.install_heat_wrapper(tform=True, check=False)
     if ARMS[arm] is not None:
         install_ac(ARMS[arm])
     del AC_LOG[:]
+    del AC_LAST[:]
     row = Z.run_new(cx, case, M, "gt" if "TGV" in case else "g", "E29|%s|x%d|%s" % (case, M, arm))
     if row is None:
         return None
-    row["e29_arm"], row["e29_popts"] = arm, ARMS[arm]
+    row["e29_arm"], row["e29_popts"], row["e29_set"] = arm, ARMS[arm], E29_SET
+    if AC_LAST:
+        _log_ac(AC_LAST.pop())
     row["ac_counts_per_step"] = list(AC_LOG)
     row["M"], row["dt"] = M, M * cx.S.h_rk3
     return row
@@ -185,14 +254,22 @@ def run_entry(eid):
     G.GB.install(F, cs["fam"], band=True)
     cx = Z.make_ctx(case)
     G.O._capture()
-    if kind == "PREP":
-        row = run_prep(cx, case)
-    elif kind == "REF":
-        row = Z.guarded(Z.run_ref, cx, case)
-    elif kind == "E29":
-        row = Z.guarded(run_cell, cx, case, int(p[2][1:]), p[3])
-    else:
-        raise ValueError(eid)
+    import traceback
+    try:
+        if kind == "PREP":
+            row = run_prep(cx, case)
+        elif kind == "COST":
+            row = run_cost(cx, case)
+        elif kind == "REF":
+            row = Z.guarded(Z.run_ref, cx, case)
+        elif kind == "RK3":
+            row = Z.guarded(Z.run_rk3, cx, case)
+        elif kind == "E29":
+            row = Z.guarded(run_cell, cx, case, int(p[2][1:]), p[3])
+        else:
+            raise ValueError(eid)
+    except Exception as ex:               # a code error is RECORDED (status error:...), so the chain moves on visibly
+        row = {"status": "error:%s" % type(ex).__name__, "error": str(ex)[:1500], "traceback": traceback.format_exc()[-4000:]}
     if row is not None:
         write(eid, row)
 
@@ -202,7 +279,15 @@ def main():
     if "--entries" in a:
         print("\n".join(e.replace("|", "__") for e in entries()))
     elif "--next" in a:
-        print(next((e for e in entries() if not done(e)), "").replace("|", "__"))
+        # stop the chain ('') as soon as any recorded entry is a code error (O1 rule: a driver bug cannot burn the ladder)
+        bad = False
+        for e in entries():
+            if done(e):
+                try:
+                    bad = bad or str(json.load(open(epath(e)))["row"].get("status", "")).startswith("error")
+                except Exception:
+                    bad = True
+        print("" if bad else next((e for e in entries() if not done(e)), "").replace("|", "__"))
     elif "--remaining" in a:
         print(sum(1 for e in entries() if not done(e)))
     elif "--entry" in a:

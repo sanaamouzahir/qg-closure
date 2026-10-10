@@ -308,3 +308,20 @@
   loops and 5 stale tail processes of mine stopped. Rule: queue-after-X waits test a FILE written by X (or the PID
   recorded at launch), never a process-name query; check the waiter's log once right after launching it.
 - 2026-10-10 03:50 EDT diag11 had itself been waiting at its own RAM gate (46 s CPU in ~1 h; no cell started), i.e. both E29 processes were blocked on each other's memory; stopped by PID 21944 at that boundary (watcher 21688 stopped too). Free RAM afterwards 0.96 GB: the ladder resumed.
+
+- 2026-10-10 13:22 EDT CLUSTER (coordinator: gate FAIL-BEST, E29 proceeds on the best base; ORCD back):
+  base = gate set pe_pfloor (results/O1/sets/pe_pfloor.json, sha 79139cbf..., asserted in code) + temperature-form 6c
+  (o1_gate.install_heat_wrapper(tform=True)) + E25 guard with band + deterministic flag, E26/E15/E10 production step
+  code; E29 adds the acoustic factor as the OUTERMOST MHeat wrapper (code/e29_gpu.py; AcPrec k = 2, tau_ac 1e-6, face
+  L_lin, heat='prod' inside AcPrec because the installed block is already T-form; viscous L_lin part off: production Ops
+  has no viscous-only residual, mu = 1e-6, viscous share 1e-5 measured). Entries: PREP (acoustic CFL of h_RK3 at the
+  128^3 state), COST (GPU wall of f, L, L_lin, A_lin, one-solve mu^-1, T-form heat block, full M^-1, against f),
+  REF (RK3 h/4 to the window end), RK3 (RK3 at h_RK3 on the same window), then E29 cells at 10/20/40/80/120/200 h_RK3,
+  heat-only base vs acoustic factor, FIXED window K = 1200 h_RK3 (N = 120/60/30/15/10/6).
+  Deployed by sha-checked transfer (code/deploy_e29.sh: 6 E29 files + E28 e28_weights.py; ORCD results/ = symlink to
+  /orcd/pool/005/sanaamz/E29/results). Chain e29_job.slurm: 1 L40S, nice 100, one python per entry, successor afterany,
+  stops on a recorded code error. Submitted job 25507943 (pending, priority). All ORCD calls via O1's orcd_call.sh.
+  Laptop: after the 04:03-13:04 sleep the ladder process (PID 30888) is alive and continuing; wall seconds of cells that
+  span the sleep are VOID (the HT CFL-2 cell; re-time later). Note on the earlier order question: the fixed-window
+  orders (3.94 CFL 1->2, 3.77 2->3) are on the COMMON end time t = 2.9562 (N = 36 / 18 / 12 steps incl. the RK3 start
+  interval), so they stand.
