@@ -25,4 +25,4 @@ for sp in specs:
     open(os.path.join(E29, "results", "P5", tag + ".jsonl"), "a", newline="\n").write(json.dumps(r, default=float) + "\n")
     print("CFL %g M %.1f %-30s tcg=%g its %3d %-9s true %.1e f %4d L %5d wall %6.1f  S %s Llin %s" % (
         cfl, M, sp, r.get("prec", {}).get("tau_cg", tcg), r["its"], r["status"], r["true_rel"], r["f"], r["L"], r["wall_s"],
-        r.get("prec", {}).get("S_matvecs"), r.get("prec", {}).get("Llin")), flush=True)
+        r.get("prec", {}).get("S_matvecs"), r.get("prec", {}).get("Llin")), "inner_rel med %s max %s" % (r.get("prec", {}).get("inner_rel_median"), r.get("prec", {}).get("inner_rel_max")), flush=True)

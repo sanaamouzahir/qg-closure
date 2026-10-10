@@ -366,6 +366,7 @@ class InnerGMRES:
     def __init__(self, alin, Pinv, k, w=None):
         self.alin, self.Pinv, self.k, self.w = alin, Pinv, int(k), w
         self.cnt = {"apply": 0, "Pinv": 0}
+        self.rel = []          # inner least-squares residual estimate |b - A_lin x| / |b| per application
 
     def __call__(self, v):
         self.cnt["apply"] += 1
@@ -397,6 +398,7 @@ class InnerGMRES:
         e1[0] = bn
         y, *_ = np.linalg.lstsq(H[:kk + 1, :kk], e1, rcond=None)
         x = sum(float(y[i]) * Z[i] for i in range(kk))
+        self.rel.append(float(np.linalg.norm(e1 - H[:kk + 1, :kk] @ y)) / bn)
         if kk < self.k and TRUE_RES["on"]:          # early exit = a convergence claim: check it (one A_lin product)
             est = float(np.linalg.norm(e1 - H[:kk + 1, :kk] @ y))
             tr = float(jnp.linalg.norm(b - self.alin(x / w) * w))

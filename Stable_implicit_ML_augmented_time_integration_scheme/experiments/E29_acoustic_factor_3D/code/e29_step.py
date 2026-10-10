@@ -233,7 +233,9 @@ class AcPrec:
                 "Llin": self.nLlin, "tau_cg": self.tau_cg,
                 "heat_cg_its": sum(int(x[0]) for app in self.mh.log for x in app),
                 "heat_n_Lx": getattr(self.mh, "n_Lx", 0), "w_mean": self.w_mean, "w_max": self.w_max,
-                "S_its_per_solve": [int(x[0]) for x in self.mu.its]}
+                "S_its_per_solve": [int(x[0]) for x in self.mu.its],
+                "inner_rel_median": float(np.median(self.inner.rel)) if self.inner.rel else None,
+                "inner_rel_max": float(np.max(self.inner.rel)) if self.inner.rel else None}
 
 
 class Step29(S8.Step8):
