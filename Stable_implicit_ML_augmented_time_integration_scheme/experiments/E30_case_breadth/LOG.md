@@ -75,3 +75,9 @@
 - Scheduling (coordinator 15:10, preemptable starved for our fair share):
   - new cases (KH at its largest Mach, the late shocked cloud) now run as one-entry jobs on mit_normal_gpu at nice 800 (code/e30_one.slurm; chain e30_C1, job 25516130; case subsets disjoint from the preemptable chains);
   - the preemptable chains' future successors now carry nice 1100, behind O2's 1000. The two already-pending gen-2 links carry nice 0 (submitted before the change).
+
+## 2026-10-10 15:56 EDT — corrections (coordinator heartbeat)
+- The blast reference is NOT converged: corrected RK3 order log2(R − 1) = 0.17 (R = 2.12), reference error ≈ 4e-4. Every blast error is withdrawn. The blast stays "fails (limiter cycles)" on robustness grounds. The earlier "order 1.09, reference error 4.5e-5" used the uncorrected log2(R) and was wrong.
+- The tables now use the corrected-reference check for every case: cloud p = 3.00, reference error 2.9e-10; KH 2.90, 3.9e-11; Taylor–Green P3 3.00, 4.4e-12.
+- Preemptable: the pending nice-0 links were cancelled and replaced by one chain e30_P at nice 1000, at most 1 GPU there.
+- Both are in INCIDENT_LOG.

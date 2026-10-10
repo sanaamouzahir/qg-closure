@@ -5,10 +5,10 @@
 #SBATCH --mem=96G
 #SBATCH -t 06:00:00
 #SBATCH --requeue
-#SBATCH --nice=1100
+#SBATCH --nice=1000
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E30_case_breadth/logs/%x.%j.log
 # E30 case-breadth chain (lane R1).  Submit FROM code/:  sbatch -J e30_<tag> --export=ALL,E30_CASES=<c1:c2> e30_job.slurm
-# mit_preemptable (coordinator 2026-10-10: R1 <= 2 GPUs there, L40S pinned; nice 1100 = behind O2 1000, R1 lowest priority).  Preemption REQUEUES this job: entries are
+# mit_preemptable (coordinator 2026-10-10: R1 <= 2 GPUs there, L40S pinned; nice 1000 and at most ONE R1 preemptable job at a time (coordinator 2026-10-10 15:50)).  Preemption REQUEUES this job: entries are
 # atomic per process and skip-if-done (e30_gpu.py), attempts capped at 4.  ONE FRESH PYTHON PROCESS PER ENTRY.
 # Work left -> ONE successor (afterany), generation cap 12.  GPU visibility asserted before any entry.  No scancel/scontrol.
 set -u
@@ -22,9 +22,9 @@ R=$E30/results
 cd $E30/code
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_PARTITION}  gen $GEN  restart ${SLURM_RESTART_COUNT:-0}  E30_CASES=${E30_CASES:-all}"
 N=$($PY e30_gpu.py --remaining); NX=$($PY e30_gpu.py --next); echo "== remaining before: $N (next: ${NX:-none})"
-if [ -n "$NX" ] && [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 12 ] && [ -z "$(squeue -u $USER -h -n ${SLURM_JOB_NAME} -t PD)" ]; then
-  j=$(sbatch --parsable --nice=1100 -J ${SLURM_JOB_NAME} --export=ALL,E30_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} e30_job.slurm) \
-    && echo "== successor $j" && echo "$j ${SLURM_JOB_NAME} gen $((GEN+1)) $(date)" >> $R/JOBS
+# ONE preemptable R1 job at a time: every successor is the single chain e30_P (all cases; entry claims prevent double runs)
+if [ -n "$NX" ] && [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 12 ] && [ -z "$(squeue -u $USER -h -n e30_P -t PD)" ]; then
+  j=$(sbatch --parsable --nice=1000 -J e30_P --export=ALL,E30_GEN=$((GEN+1)),E30_CASES= --dependency=afterany:${SLURM_JOB_ID} e30_job.slurm)     && echo "== successor $j" && echo "$j e30_P gen $((GEN+1)) $(date)" >> $R/JOBS
 fi
 $PY -c "import jax; d = jax.devices()[0]; assert d.platform == \"gpu\", d; print(\"== GPU visible to JAX:\", d.device_kind)" || { echo "== NO GPU visible to JAX: refusing to run"; exit 3; }
 nvidia-smi --query-gpu=name,memory.total --format=csv

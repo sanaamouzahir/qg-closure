@@ -91,6 +91,33 @@ Split cost at OUR error (split curve interpolated log-log; no extrapolation):
 | 50× | 1.87e-06 | 268 / 4.1 | 643 / 15.3, 2.40 / 3.73 | 490 / 14.3, 1.83 / 3.49 | 505 / 14.4, 1.89 / 3.52 |
 | 100× | 2.32e-05 | 77 / 1.4 | 1593 / 68.8, 20.61 / 48.38 | 1290 / 66.9, 16.69 / 47.03 | 1320 / 67.1, 17.08 / 47.16 |
 
+### slab with pressure 64³ (window end 400 h_RK3)
+
+Our curve: 1×: 4.35e-05, f (a) 5610 / (b) 5604 / (c) 5605, wall (a) 100 / (b) 100; 2×: 0.00012, f (a) 3047 / (b) 3038 / (c) 3039, wall (a) 54 / (b) 54
+
+| comparator | its error | its cost f / wall | (a) ours f / wall, ratio | (b) ours f / wall, ratio | (c) ours f / wall, ratio |
+|---|---|---|---|---|---|
+
+Split cost at OUR error (split curve interpolated log-log; no extrapolation):
+
+| our cell | our error | split f / wall at that error | (a) ours f / wall, ratio | (b) ours f / wall, ratio | (c) ours f / wall, ratio |
+|---|---|---|---|---|---|
+| 1× | 4.35e-05 | — / — | 5610 / 99.7, — / — | 5604 / 99.7, — / — | 5604 / 99.7, — / — |
+| 2× | 0.00012 | — / — | 3047 / 54.5, — / — | 3038 / 54.4, — / — | 3038 / 54.4, — / — |
+
+### Kelvin–Helmholtz 64³ (largest-Mach state) (window end 400 h_RK3)
+
+Our curve: 1×: 1.08e-08, f (a) 5592 / (b) 5586 / (c) 5587, wall (a) 99 / (b) 99
+
+| comparator | its error | its cost f / wall | (a) ours f / wall, ratio | (b) ours f / wall, ratio | (c) ours f / wall, ratio |
+|---|---|---|---|---|---|
+
+Split cost at OUR error (split curve interpolated log-log; no extrapolation):
+
+| our cell | our error | split f / wall at that error | (a) ours f / wall, ratio | (b) ours f / wall, ratio | (c) ours f / wall, ratio |
+|---|---|---|---|---|---|
+| 1× | 1.08e-08 | — / — | 5592 / 99.4, — / — | 5586 / 99.3, — / — | 5586 / 99.3, — / — |
+
 ### hot bump 64³ (equal time, per cell; end = 31 M Δt_cond)
 
 | M | ours err | ours f (a) / (b) / (c) | ours wall (a) / (b) | split err, f / wall | RK3 err, f / wall | ours (b) ÷ split f / wall |

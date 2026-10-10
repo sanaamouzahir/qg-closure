@@ -84,6 +84,20 @@ SCHEME = ("our scheme: provisional base (pe_pfloor weights, 6c heat block in tem
 FAMDESC = {"b": "shock family: chord rebuilt every pass, guard 1e-2", "gt": "smooth family: chord at u_n, guard 1e-3"}
 
 
+def ref_converged(case):
+    """Corrected-reference check: p = log2(e(h)/e(h/2) - 1) from RK3 at h and h/2 (both vs the h/4 reference); converged
+    when p > 0.5.  None when RK3 at h/2 is missing."""
+    rk, rh, _, _, _ = comp(case)
+    if not (rk and rh):
+        return None
+    x = [r for r in rk.get("rows", []) if r.get("c") == K]
+    e1 = x[0].get("err") if x else None
+    e2 = (rh.get("errs") or {}).get(str(K), (rh.get("errs") or {}).get(K))
+    if not (e1 and e2) or e1 / e2 <= 1:
+        return False
+    return math.log2(e1 / e2 - 1) > 0.5
+
+
 def run_rows():
     """One ALL_RUNS row per recorded cell (ours, RK3, split, diagnostics) -> report/E30_run_rows.md."""
     L = ["| # | date | case (Δx) | scheme | Δt (M × unit; absolute) | simulation time | compared against | why | what it does "
@@ -105,6 +119,9 @@ def run_rows():
         res = ("completed; error at %d h %s; clauses %s; refusals %s" % (K, g(e.get(K)), t.get("clauses"), t.get("guard_refusals"))
                if r.get("completed") else "%s at step %s (%s); last error %s at %s h; clauses %s" % (
                    st, r.get("failed_at_interval"), r.get("fail_reason"), g(e.get(last)) if last else "—", last, t.get("clauses")))
+        if ref_converged(case) is False:
+            res = (("completed" if r.get("completed") else "%s at step %s (%s)" % (st, r.get("failed_at_interval"),
+                    r.get("fail_reason"))) + "; clauses %s; errors not quoted: REFERENCE NOT CONVERGED" % t.get("clauses"))
         why = ("diagnostic arm '%s' (one change vs the cell)" % parts[3]) if parts[0] == "VAR" else "case breadth: largest guarded step"
         L.append("| E30/%s | %s | %s (1/64) | %s | %d × h_RK3; %.4e | t0 %.6g, %s of %s steps | E30 RK3 h/4 reference; RK3 at h; corrected split | %s | march of the window K = %d h_RK3 | no failed guarded step, finite; error at K | %s | %s (start %s, steps %s) | %.1f s (start %.1f, steps %.1f) | %s |" % (
             eid.replace("|", "/"), (rec.get("finished_utc") or "")[5:10], NAMES.get(case, case),
@@ -136,15 +153,30 @@ def main():
                 rk.get("status"), g(rkK and rkK.get("err")), rkK and rkK.get("f_calls_cum"), g(rkK and rkK.get("wall_cum_s"), "%.1f")))
         if rh:
             rhK = (rh.get("errs") or {}).get(str(K), (rh.get("errs") or {}).get(K))
-            p = math.log2(rkK["err"] / rhK) if (rkK and rhK and rkK.get("err")) else None
-            refest = rhK / (2 ** p - 1) if (p and p > 0.05) else None
-            L.append("RK3 at h_RK3/2: error at K %s; RK3 observed order %s; reference error estimate e(h/2)/(2^p − 1) = %s." % (
-                g(rhK), g(p, "%.2f"), g(refest)))
+            # errors are against the h/4 reference: e(h)/e(h/2) = (1 - 4^-p)/(2^-p - 4^-p) = 2^p + 1, so p = log2(R - 1);
+            # the reference's own error e_ref = e(h/2) / (2^p - 1)  (coordinator correction 2026-10-10 15:50)
+            R = rkK["err"] / rhK if (rkK and rhK and rkK.get("err")) else None
+            p = math.log2(R - 1) if (R and R > 1) else None
+            refest = rhK / (2 ** p - 1) if (p and p > 0) else None
+            conv = refest is not None and p is not None and p > 0.5
+            L.append("RK3 at h_RK3/2: error at K %s; ratio e(h)/e(h/2) = %s, corrected RK3 order log2(R − 1) = %s; reference error "
+                     "estimate e(h/2)/(2^p − 1) = %s%s." % (g(rhK), g(R, "%.2f"), g(p, "%.2f"), g(refest),
+                                                           "" if conv else " — **REFERENCE NOT CONVERGED: no error-based "
+                                                           "numbers for this case**"))
+            if not conv:
+                refest = float("inf")
         L += ["", "| M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|"]
         prev = None
+        noref = ref_converged(case) is False
+        if noref:
+            L.insert(len(L) - 2, "")
+            L.insert(len(L) - 2, "**Reference not converged (corrected RK3 order < 0.5): the error column is NOT meaningful for this case; "
+                     "the rows are kept for robustness (pass/fail, clauses, cost).**")
         for r in rows:
-            e = r["errK"]
+            e = None if noref else r["errK"]
+            if noref:
+                r["elast"] = None
             po = (math.log(e / prev[1]) / math.log(r["M"] / prev[0])) if (e and prev) else None
             pos = ("%d→%d: %.2f%s" % (prev[0], r["M"], po, " (reference-limited)" if (refest and prev[1] < 10 * refest)
                                       else "") if po is not None else "—")

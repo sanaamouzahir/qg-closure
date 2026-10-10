@@ -39,7 +39,10 @@ rule. Candidate for O2's "limiter 2-cycle fix": this cell is a reproducible test
 state where f is non-finite (G0 non-finite). The same happens on the shocked cloud at 100×.
 - Starting from u0 = u_n instead (E16 arm ii) removes the non-finite value. 10× then marches 22 steps and fails at step
   24 on floor 2.5e-3‖G0‖ (just above the band).
-- Its error is poor, though: 1.6e-3 at 20 h_RK3 against RK3's 9.1e-5.
-- Accuracy on this case is limited by every method: RK3 at h vs its h/4 reference differs by 1.1e-4, and RK3 at h/2 by 5.1e-5,
-  so RK3's observed order is 1.09 and the reference's own error is estimated at ≈ 4.5e-5. Errors below ~5e-5 are not
-  measurable on this case. The corrected split at 5× ends at 3.6e-3.
+- **CORRECTION 2026-10-10 15:55 (coordinator): the blast reference is NOT converged; no error-based number for the blast
+  means anything.** Every error here is measured against RK3 at h/4, so e(h)/e(h/2) = 2^p + 1. The measured ratio
+  1.08e-4 / 5.07e-5 = 2.12 gives a corrected RK3 order p = log2(R − 1) = 0.17 and a reference error of about 4e-4. That
+  is above every blast error quoted (≈ 1e-4). The earlier statement "order 1.09, reference error 4.5e-5" used
+  p = log2(R) and was wrong. The blast verdict rests on robustness alone: failed steps and limiter cycles, which need no
+  reference. Error comparisons (ours at 10× with the u_n start vs RK3, the split at 5×) are withdrawn until a converged
+  reference exists (RK3 at h/16, or a Richardson estimate).

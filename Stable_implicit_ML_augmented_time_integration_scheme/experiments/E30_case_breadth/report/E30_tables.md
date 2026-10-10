@@ -8,17 +8,19 @@ Our scheme = provisional base (pe_pfloor weights, 6c heat preconditioner in temp
 
 Reference (RK3 at h/4): ok, wall 30 s.
 RK3 at h_RK3: ok; error at K 0.000108; 1200 f, 7.7 s.
-RK3 at h_RK3/2: error at K 5.07e-05; RK3 observed order 1.09; reference error estimate e(h/2)/(2^p − 1) = 4.52e-05.
+RK3 at h_RK3/2: error at K 5.07e-05; ratio e(h)/e(h/2) = 2.12, corrected RK3 order log2(R − 1) = 0.17; reference error estimate e(h/2)/(2^p − 1) = 0.000417 — **REFERENCE NOT CONVERGED: no error-based numbers for this case**.
 
+
+**Reference not converged (corrected RK3 order < 0.5): the error column is NOT meaningful for this case; the rows are kept for robustness (pass/fail, clauses, cost).**
 | M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | 4.334e-03 | failed_step (step 12: floor over passes > 1e-3 |G0|) | 11/399 | 9.21e-05 at 10 h | — | 6 / 176 / 182 | 0.1 / 3.2 / 3.2 | {'E1': 10, 'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 22 / 55 (0) | 2.68e-05 |
-| 2 | 8.667e-03 | failed_step (step 6: floor over passes > 1e-3 |G0|) | 5/199 | 0.000183 at 10 h | — | 9 / 96 / 105 | 0.1 / 1.7 / 1.8 | {'E1': 4, 'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 12 / 31 (0) | 0.000319 |
-| 5 | 2.167e-02 | failed_step (step 31: floor over passes > 1e-3 |G0|) | 30/79 | 0.000895 at 150 h | — | 18 / 940 / 958 | 0.1 / 17.7 / 17.8 | {'E1': 29, 'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 93 / 347 (0) | 0.00507 |
-| 10 | 4.334e-02 | failed_step (step 2: nonfinite_before_solve) | 1/39 | 6.1e-05 at 10 h | — | 33 / 1 / 34 | 0.2 / 0.0 / 0.3 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
-| 20 | 8.667e-02 | failed_step (step 2: nonfinite_before_solve) | 1/19 | 9.09e-05 at 20 h | — | 63 / 1 / 64 | 0.4 / 0.0 / 0.5 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
-| 50 | 2.167e-01 | failed_step (step 2: nonfinite_before_solve) | 1/7 | 0.000114 at 50 h | — | 153 / 1 / 154 | 1.0 / 0.0 / 1.0 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
-| 100 | 4.334e-01 | failed_step (step 2: nonfinite_before_solve) | 1/3 | 0.000127 at 100 h | — | 303 / 1 / 304 | 1.9 / 0.0 / 2.0 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
+| 1 | 4.334e-03 | failed_step (step 12: floor over passes > 1e-3 |G0|) | 11/399 | — | — | 6 / 176 / 182 | 0.1 / 3.2 / 3.2 | {'E1': 10, 'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 22 / 55 (0) | 2.68e-05 |
+| 2 | 8.667e-03 | failed_step (step 6: floor over passes > 1e-3 |G0|) | 5/199 | — | — | 9 / 96 / 105 | 0.1 / 1.7 / 1.8 | {'E1': 4, 'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 12 / 31 (0) | 0.000319 |
+| 5 | 2.167e-02 | failed_step (step 31: floor over passes > 1e-3 |G0|) | 30/79 | — | — | 18 / 940 / 958 | 0.1 / 17.7 / 17.8 | {'E1': 29, 'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 93 / 347 (0) | 0.00507 |
+| 10 | 4.334e-02 | failed_step (step 2: nonfinite_before_solve) | 1/39 | — | — | 33 / 1 / 34 | 0.2 / 0.0 / 0.3 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
+| 20 | 8.667e-02 | failed_step (step 2: nonfinite_before_solve) | 1/19 | — | — | 63 / 1 / 64 | 0.4 / 0.0 / 0.5 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
+| 50 | 2.167e-01 | failed_step (step 2: nonfinite_before_solve) | 1/7 | — | — | 153 / 1 / 154 | 1.0 / 0.0 / 1.0 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
+| 100 | 4.334e-01 | failed_step (step 2: nonfinite_before_solve) | 1/3 | — | — | 303 / 1 / 304 | 1.9 / 0.0 / 2.0 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
 
 Corrected split: | M | status | error at K | f | wall s | substeps | its max step at t0 / h |
 |---|---|---|---|---|---|---|
@@ -35,7 +37,7 @@ Split at its own largest step: ok, error at K 0.0254, 114 f, 1.8 s, mean step 10
 
 Reference (RK3 at h/4): ok, wall 30 s.
 RK3 at h_RK3: ok; error at K 1.83e-08; 1200 f, 7.6 s.
-RK3 at h_RK3/2: error at K 2.03e-09; RK3 observed order 3.17; reference error estimate e(h/2)/(2^p − 1) = 2.54e-10.
+RK3 at h_RK3/2: error at K 2.03e-09; ratio e(h)/e(h/2) = 9.00, corrected RK3 order log2(R − 1) = 3.00; reference error estimate e(h/2)/(2^p − 1) = 2.91e-10.
 
 | M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -62,7 +64,7 @@ Split at its own largest step: ok, error at K 0.00179, 33 f, 0.7 s, mean step 36
 
 Reference (RK3 at h/4): ok, wall 30 s.
 RK3 at h_RK3: ok; error at K 2.15e-09; 1200 f, 7.6 s.
-RK3 at h_RK3/2: error at K 2.54e-10; RK3 observed order 3.08; reference error estimate e(h/2)/(2^p − 1) = 3.4e-11.
+RK3 at h_RK3/2: error at K 2.54e-10; ratio e(h)/e(h/2) = 8.46, corrected RK3 order log2(R − 1) = 2.90; reference error estimate e(h/2)/(2^p − 1) = 3.93e-11.
 
 | M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -89,7 +91,7 @@ Split at its own largest step: ok, error at K 5.42e-05, 66 f, 1.1 s, mean step 1
 
 Reference (RK3 at h/4): ok, wall 30 s.
 RK3 at h_RK3: ok; error at K 2.79e-10; 1200 f, 7.6 s.
-RK3 at h_RK3/2: error at K 3.1e-11; RK3 observed order 3.17; reference error estimate e(h/2)/(2^p − 1) = 3.87e-12.
+RK3 at h_RK3/2: error at K 3.1e-11; ratio e(h)/e(h/2) = 9.00, corrected RK3 order log2(R − 1) = 3.00; reference error estimate e(h/2)/(2^p − 1) = 4.42e-12.
 
 | M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -111,4 +113,22 @@ Corrected split: | M | status | error at K | f | wall s | substeps | its max ste
 | 50 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 36.20 |
 | 100 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 36.20 |
 Split at its own largest step: ok, error at K 0.000135, 33 f, 0.6 s, mean step 36.36 h.
+
+## slab with pressure 64³ (h_RK3 = 1.2296e-03, window 400 h_RK3)
+
+Reference (RK3 at h/4): ok, wall 30 s.
+
+| M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1.230e-03 | ok | 399/399 | 4.35e-05 | — | 6 / 5604 / 5610 | 0.1 / 99.7 / 99.7 | {'E1': 348, 'S0_rel1e-6': 51} | 0 / 0 | 801 / 1602 (0) | 1.43e-05 |
+| 2 | 2.459e-03 | ok | 199/199 | 0.00012 | 1→2: 1.47 | 9 / 3038 / 3047 | 0.1 / 54.4 / 54.5 | {'E1': 199} | 0 / 0 | 437 / 883 (0) | 0.000132 |
+| 5 | 6.148e-03 | failed_step (step 2: floor over passes > 1e-3 |G0|) | 1/79 | 3.95e-05 at 10 h | — | 18 / 10 / 28 | 0.1 / 0.2 / 0.3 | {'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 1 / 3 (0) | — |
+
+## Kelvin–Helmholtz 64³ (largest-Mach state) (h_RK3 = 1.1267e-04, window 400 h_RK3)
+
+Reference (RK3 at h/4): ok, wall 30 s.
+
+| M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1.127e-04 | ok | 399/399 | 1.08e-08 | — | 6 / 5586 / 5592 | 0.1 / 99.3 / 99.4 | {'E1': 110, 'S0_rel1e-6': 289} | 0 / 0 | 798 / 1596 (0) | 5.07e-09 |
 

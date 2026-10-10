@@ -1748,3 +1748,29 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   normal-partition successor 25519378.
 - Rule: 128^3 C1 cells go to mit_normal; preemptable only for 64^3 (hot bump) cells. An error:context entry is
   quarantined, never counted as a result.
+
+## 2026-10-10 15:55 EDT [E30 case breadth, lane R1] blast errors quoted against a non-converged reference; wrong order formula
+- Symptom: R1 reported the blast's RK3 order as 1.09 and its reference error as 4.5e-5, and quoted blast errors of ~1e-4
+  (ours vs RK3 vs the split). The coordinator's heartbeat caught it.
+- Cause: the order from RK3 at h and h/2 was taken as log2(e(h)/e(h/2)). Both errors are measured against the h/4
+  reference, so e(h)/e(h/2) = 2^p + 1 and p = log2(R − 1). For the blast R = 2.12 gives p = 0.17 and a reference error of
+  about 4e-4, above every blast error quoted. The smooth cases change only slightly (p 3.17 → 3.00; reference estimate
+  2.5e-10 → 2.9e-10 on the cloud).
+- Action: e30_tables.py now uses p = log2(R − 1) and e_ref = e(h/2)/(2^p − 1). When p ≤ 0.5 it flags the case
+  "REFERENCE NOT CONVERGED" and blanks every error-based column and pair order, in the tables and in the ALL_RUNS rows
+  (14 blast rows rewritten). R1_findings corrected. The blast verdict stays "fails" on robustness grounds only.
+- Rule: every reference-based error in a study carries the corrected-reference check (order from h, h/2 and the
+  reference, not h against the reference alone). The check is machine-enforced in the table generator: no error number
+  is printed for a case whose reference fails it.
+
+## 2026-10-10 15:50 EDT [E30, lane R1] preemptable chain links submitted at nice 0, ahead of higher-priority lanes
+- Symptom: R1's mit_preemptable chain links (e30_A / e30_B generation 2) were pending at nice 0, ahead of C1 (100) and
+  O2 (1000), though R1 is the lowest-priority lane.
+- Cause: the coordinator's first allocation said "no nice needed" on preemptable, and R1 kept nice 0 without checking
+  the other lanes' nice values in squeue.
+- Action: the two pending nice-0 links were cancelled (own jobs, pending, never running). They are replaced by ONE chain
+  e30_P at nice 1000 (afterany on the running link). e30_job.slurm submits every successor as e30_P at nice 1000 and only
+  when no e30_P is pending, so at most one R1 preemptable job runs at a time. Entries carry live-job claims, so chains
+  that share a case never run an entry twice.
+- Rule: before submitting, a lane reads squeue's nice column for the other lanes and stays behind every higher-priority
+  lane.
