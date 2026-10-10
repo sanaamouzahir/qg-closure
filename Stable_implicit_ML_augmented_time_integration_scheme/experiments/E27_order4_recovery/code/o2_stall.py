@@ -52,6 +52,8 @@ def entries():
     E += ["SAVE|%s|x20pe|%d" % (CASE, TAGS["x20pe"][1])]
     E += ["REP|%s|x20pe|%s" % (CASE, a) for a in ("base", "stall2g", "nofloor")]
     E += ["REP|%s|%s|s2gfz" % (CASE, t) for t in ("x20", "x10", "x20pe")]    # after the stall2g cells (coordinator)
+    # full marches with the freeze candidate armed in every step (and stall2g alone as its one-change comparator)
+    E += ["MARCH|%s|%s|%s" % (CASE, t, a) for t in ("x20", "x10") for a in ("s2gfz", "stall2g")]
     return E
 
 
@@ -318,6 +320,44 @@ def run_save(cx, tag):
             "clauses": {k: sum(1 for s in ss if s.get("stop_fired") == k) for k in set(s.get("stop_fired") for s in ss)}}
 
 
+def run_march(cx, tag, arm):
+    """Full march of the cell with the arm installed for EVERY step (s2gfz: the freeze state is reset and the true f
+    restored at each step start; per step: armed pass, frozen calls, unfrozen check of the accepted state)."""
+    M, jt, _pe = TAGS[tag]
+    FZ2.update(fns=REPCTX["fns"], f_true=cx.ops._f, cx=cx)
+    install_arm(arm)
+    per = []
+    base_run_step = F.run_step
+
+    def run_step(cls, cap, cx_, hist, dt, cfg, vcfg, mem, e_hist, j, M_, arm_):
+        import jax.numpy as jnp
+        FZ2.update(masks=None, n_frozen=0, armed_at_pass=None)
+        INS["prev"], INS["last_change"] = None, None
+        cx.ops._f = FZ2["f_true"]
+        out = base_run_step(cls, cap, cx_, hist, dt, cfg, vcfg, mem, e_hist, j, M_, arm_)
+        if FZ2["masks"] is not None:
+            u_acc = out[0]
+            ft = FZ2["f_true"](u_acc)
+            ff = REPCTX["fns"]["app"](u_acc, FZ2["masks"])[0]
+            per.append({"j": j, "armed_at_pass": FZ2["armed_at_pass"], "n_frozen": FZ2["n_frozen"],
+                        "stop": out[5].get("stop_fired"),
+                        "unfrozen_check_rel": float(jnp.sqrt(jnp.sum((ft - ff) ** 2)) / jnp.sqrt(jnp.sum(ft ** 2)))})
+        cx.ops._f = FZ2["f_true"]
+        return out
+    F.run_step = run_step
+    row = Z.run_new(cx, CASE, M, "g", "MARCH|%s|%s|%s" % (CASE, tag, arm))
+    F.run_step = base_run_step
+    if row is None:
+        return None
+    ss = row.get("steps") or []
+    t = row.get("totals") or {}
+    return {"status": row.get("status"), "arm": arm, "n_steps": len(ss), "planned": row.get("n_scheme_steps_planned"),
+            "failed_at": next((x.get("j") for x in ss if x.get("failed")), None), "errs": row.get("errs"),
+            "clauses": {k: sum(1 for x in ss if x.get("stop_fired") == k) for k in set(x.get("stop_fired") for x in ss)},
+            "freeze_steps": per, "totals": t,
+            "f_steps": sum(int(x.get("n_f") or 0) for x in ss), "wall_steps_s": sum(float(x.get("wall_s") or 0) for x in ss)}
+
+
 def run_rep(cx, tag, arm):
     import numpy as np
     import jax.numpy as jnp
@@ -387,6 +427,8 @@ def run_entry(eid):
     set_info = O.install_set("pe_run") if TAGS[tag][2] else None   # x20pe: the gate weights (pe_run)
     if kind == "SAVE":
         row = Z.guarded(run_save, cx, tag)
+    elif kind == "MARCH":
+        row = Z.guarded(run_march, cx, tag, arg)
     else:
         row = Z.guarded(run_rep, cx, tag, arg)
     if row is None:

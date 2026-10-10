@@ -229,3 +229,14 @@ them (git log of this file); content unchanged.
     − L f_n: one L application, no f (production would need its rational form + the option-B ρ map: O1). 3D exact-weight
     check of θ = 0.7 queued (O2 chain A, group S7: Taylor–Green 128³ developed start, converged solve, 5/10/20×;
     comparator exact cubic 9.022e-11 / 1.209e-9 at 10 / 20×). 3D θ = 1 for the record: 7.19e-12 / 3.63e-11 / 1.75e-10.
+
+14. (2026-10-10 14:20 EDT) PHASE 2 progress (O2). (a) stall2g on the PROVISIONAL BASE (pe_pfloor + T-form 6c, band, deterministic):
+    Taylor–Green 20× (1.5978521425e-9, 602 step f), 120× (6.9381845590e-7, 430 f) and strong heater 450 h (7.0517899070e-5,
+    209 f) are BIT-IDENTICAL to the base's own cells (results/GATE_TP), 0 deferred stalls. Ceiling cells on the base
+    running (chain B, preemptable). (b) Limiter-2-cycle freeze candidate (diagnostic arm s2gfz = stall2g + union mask
+    after a stalled pass with a mask change), weak heater 20× step 122 replay: the cycle breaks — |G|/|G0| 2.05e-2 →
+    2.05e-2 → 5.45e-4 → 5.42e-4, E1 accepts at pass 4 (last update 6.6e-10; the base rule failed at pass 2); the 48 faces
+    stay limited from pass 3. Caveat: at the accepted state the TRUE f differs from the frozen f by 0.57 % (relative
+    norm): the accepted state solves the step with those 48 faces limited, which the true limiter would not limit there.
+    Full marches with the freeze armed in every step (20× and 10×, comparator stall2g alone) queued (chain A) — the
+    candidate is judged on them (does the march pass 122 / 198, error vs the reference, the per-step unfrozen check).
