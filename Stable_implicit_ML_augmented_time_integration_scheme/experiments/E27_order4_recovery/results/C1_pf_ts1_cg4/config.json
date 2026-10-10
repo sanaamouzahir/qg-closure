@@ -1,10 +1,24 @@
 {
- "set": "pe_pfloor",
+ "set": "pe_run",
  "heat_form": "T",
  "starter": "ts1",
- "cfg": {"tau_cg": 1.0e-4},
- "kinds": ["NEW"],
- "order": ["H1_128", "Q1a_128"],
- "ladder_override": {"H1_128": [450], "Q1a_128": [300]},
- "why": "lane C1 heat-block lever, opposite direction: heat-CG tolerance 1e-3 -> 1e-4 at the large-step cells (inner its/pass 1.6-2.4 there; 1e-2 raised inner its 87 -> 231 at 450 h, so M^-1 accuracy drives the inner count); ONE change vs results/C1_pf_ts1"
+ "cfg": {
+  "tau_cg": 0.0001
+ },
+ "kinds": [
+  "NEW"
+ ],
+ "order": [
+  "H1_128",
+  "Q1a_128"
+ ],
+ "ladder_override": {
+  "H1_128": [
+   450
+  ],
+  "Q1a_128": [
+   300
+  ]
+ },
+ "why": "lane C1 heat-block lever, opposite direction: heat-CG tolerance 1e-3 -> 1e-4 at the large-step cells (inner its/pass 1.6-2.4 there; 1e-2 raised inner its 87 -> 231 at 450 h, so M^-1 accuracy drives the inner count); ONE change vs results/C1_ts1 (heater family default since 2026-10-10: pe_run + ts1 + T form)"
 }

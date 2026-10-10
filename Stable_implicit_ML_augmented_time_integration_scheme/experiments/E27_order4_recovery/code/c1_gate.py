@@ -21,6 +21,7 @@ N = f - L u, Ndot = J f - L f (L = exact heat Jacobian at u_n).  The step reads 
        hr <= h_ramp step units; every ramp step after the first has N_{n-1} = N(t0) exactly; then the gate march from
        t0 + dt with history (u0, f0) (the RK3-start structure).  For start layers (hot bump at t0 = 0), where every
        history at full dt fails because the first Newton solve from u0 across the layer floors (G0 2090 vs 0.069).
+Folder config "onepass_c": c1 = stop-rule DIAGNOSTIC: accept after pass 1 if |G1| <= c1 |G0| (decision support only).
 Folder config "heat_rich": false = heat block without the 6c Richardson correction (wall lever arm).
 Folder config "cfg": {"tau_cg": x} = one-change override of the heat-preconditioner CG tolerance (wall lever arms).
 Accounting (o1_cost_equal.py compatible): start = the starter's f / wall (ts2: incl. the discarded step); the steps =
@@ -368,8 +369,40 @@ def heat_rich_install():
     return hr
 
 
+def onepass_install():
+    """Folder config "onepass_c": c1 = STOP-RULE DIAGNOSTIC (decision support for Sanaa, not adoptable by C1): accept
+    after pass 1 when the true |G1| <= c1 |G0| (finite), where the ruled E1 + guard would ask for a second pass.  Every
+    other clause unchanged (subclass of the installed guarded E1 rule)."""
+    c1 = G1.config().get("onepass_c")
+    if c1 is None:
+        return None
+    c1 = float(c1)
+    base = F.E1Rule
+    assert getattr(base, "_e25_guarded", False), "onepass: install after the guarded rule"
+    if getattr(base, "_c1_onepass", None) is not None:
+        return c1
+
+    class OnePass(base):
+        _c1_onepass = c1
+
+        def update(self, g):
+            accept, kind, thr = super().update(g)
+            rec = self.log[-1]
+            if not accept and rec.get("pass") == 1 and math.isfinite(g) and g <= c1 * self.g0:
+                kind = "C1_onepass"
+                rec["clause"] = kind
+                rec["c1_onepass"] = c1
+                accept = True
+            return accept, kind, thr
+    F.E1Rule = OnePass
+    if "C1_onepass" not in F.CONVERGED:
+        F.CONVERGED = tuple(F.CONVERGED) + ("C1_onepass",)
+    return c1
+
+
 def c1_run_new_gate(cx, case, M, arm):
     s = G1.config()["set"]
+    onepass = onepass_install()
     heat_rich = heat_rich_install()
     info = O.install_set(s)
     G1.heat_form_install()
@@ -416,7 +449,7 @@ def c1_run_new_gate(cx, case, M, arm):
     row["mheat_counts"] = O.mh_counts()
     row["dt"] = M * cx.S.h_rk3
     row["M"] = M
-    row["c1"] = {"heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"), "starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
+    row["c1"] = {"onepass_c": onepass, "heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"), "starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
                  "one_change": "starter (history at t0 from u0) vs the GATE_T cell of the same M"}
     return row
 

@@ -1,0 +1,10 @@
+{
+ "set": "pe_run",
+ "heat_form": "T",
+ "starter": "ts1",
+ "onepass_c": 1.0e-2,
+ "kinds": ["NEW"],
+ "order": ["H1_128", "Q1a_128"],
+ "ladder_override": {"H1_128": [450, 90, 1000], "Q1a_128": [90, 300]},
+ "why": "lane C1 STOP-RULE DIAGNOSTIC (decision support for Sanaa; not adoptable by C1): accept after ONE pass when |G1| <= 1e-2 |G0|; ONE change vs results/C1_ts1 (heater family default pe_run + ts1 + T form). Step logs: 7 -> 4 f per step at the 2-pass floor, but the skipped updates are ~1-7x the step error estimate, so the end error must be measured; the only lever found that could bring the strong heater near 1x the split at equal error"
+}
