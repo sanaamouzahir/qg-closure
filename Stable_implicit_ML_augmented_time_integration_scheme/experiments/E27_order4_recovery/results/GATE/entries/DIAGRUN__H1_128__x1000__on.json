@@ -1,0 +1,57 @@
+{
+ "entry_id": "DIAGRUN|H1_128|x1000|on",
+ "row": {
+  "status": "ok",
+  "weights": "running (production)",
+  "xla_flags": "--xla_gpu_deterministic_ops=true",
+  "steps": [
+   {
+    "stop_fired": "FAIL_floor_gt_1e-3",
+    "passes": 2,
+    "inner_its_per_pass": [
+     3,
+     4
+    ],
+    "G0": 404.68171685397465,
+    "G_final_over_G0": 0.02086492997699709,
+    "failed": true,
+    "fail_reason": "floor over passes > 1e-3 |G0|",
+    "n_f": 13,
+    "err": null,
+    "guard_refusals": 0,
+    "finite": true
+   }
+  ],
+  "fingerprint": "[[\"404.68171685397465\", \"0.02086492997699709\", 2, [3, 4], \"None\"]]",
+  "entry_wall_s": 222.57667790260166,
+  "guard": {
+   "c": 0.001,
+   "family": "heater",
+   "on": true,
+   "theta_clause": false
+  },
+  "band": {
+   "on": true,
+   "lo": 0.001,
+   "hi": 0.002,
+   "tau_factor": 0.1,
+   "tau_scale": 1.0,
+   "gcro_patched": true,
+   "require_patch": true,
+   "rescue_solves": 0,
+   "last_rescue_tol": null
+  }
+ },
+ "job_id": "25456783",
+ "set": "pe_run",
+ "node": "node4102",
+ "finished_utc": "2026-10-10T01:45:00+00:00",
+ "code_sha256": {
+  "o1_gate.py": "6ecab8e6743bc8c74738d25697c730395a3691c75f3b178f98c5b8d4786e6077",
+  "o1_gpu.py": "dcff9716c96f83001c77e7a20b0192f22821b0b8a20b3827aa30548ca16bf6e7",
+  "e27_gpu.py": "9f73e6f01a702f430adad806b39782654fee35c5dfcaaebb2e02f5492d400c69",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72",
+  "set:pe_run": "f43a34854d366ababfadc2f259d1311c31893893480e5969e4ed1dd08b3c2169"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

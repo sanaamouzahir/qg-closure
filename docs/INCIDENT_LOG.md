@@ -1594,3 +1594,14 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   --nice to its successors. Verified with squeue %Q (256461 < 257361).
 - Rule: every non-critical chain sets a nice value above the critical path's, in the #SBATCH header AND in its
   successor sbatch line; check squeue %Q after submitting.
+
+## 2026-10-09 [E27 O1 gate] own code error in a diagnostic entry + empty-successor spiral
+- Symptom: DIAGRUN|H1_128|x1000|on recorded error:AttributeError ('MHeatX' object has no attribute 'n_real'); the chain
+  stopped as designed, but each successor (afterany) found work "remaining", submitted its own successor and exited:
+  four empty GPU jobs (gens 4-7) in ~4 min.
+- Cause: (1) o1_gpu's preconditioner counter fold assumed the Route-2 class; the diagnostic runs the production class.
+  (2) the job script spawned a successor whenever --remaining > 0, even when --next was '' (stopped chain).
+- Action: counters read with getattr defaults; successor only when --next is non-empty; last pending successor
+  cancelled (own job); the error record moved to results/GATE/superseded/ (not deleted); chain B resubmitted (25456783).
+- Rule: a chain job submits its successor only if it has a runnable next entry; every counter fold tolerates the
+  production classes.

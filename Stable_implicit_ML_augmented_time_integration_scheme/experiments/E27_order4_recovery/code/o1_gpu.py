@@ -374,11 +374,11 @@ CAP = {"cur": None, "acc": {"n_real_solves": 0, "n_cplx_solves": 0, "real_cg_its
 
 def _fold(m):
     a = CAP["acc"]
-    a["n_real_solves"] += m.n_real
-    a["n_cplx_solves"] += m.n_cplx
-    a["real_cg_its"] += m.real_its
-    a["cplx_cg_its"] += m.cplx_its
-    a["exact_L_jvps_in_prec"] += m.n_Lx
+    a["n_real_solves"] += getattr(m, "n_real", 0)       # production MHeatX (no Route-2 counters) counts as 0 here
+    a["n_cplx_solves"] += getattr(m, "n_cplx", 0)
+    a["real_cg_its"] += getattr(m, "real_its", 0)
+    a["cplx_cg_its"] += getattr(m, "cplx_its", 0)
+    a["exact_L_jvps_in_prec"] += getattr(m, "n_Lx", 0)
     a["n_prec_objects"] += 1
 
 

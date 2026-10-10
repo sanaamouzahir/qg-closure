@@ -235,3 +235,21 @@ Append-only. Times EDT, laptop clock.
   128³ 1000 h_RK3 (running weights, where the 1.03e-3 floors were seen), weak heater 128³ 300 h_RK3, Taylor–Green 128³
   10× / 20× (pe_run); then reset / recomp arms, pe on the heaters, tight (+reset). Job o2_SD 25456293 (nice 1000), S5
   25456294 after it.
+- ~21:35 GATE first results (pe_run, deterministic flag on): Taylor-Green 128^3 ladder 2x 1.572e-10 (solver floor; =
+  E26 rat 1.58e-10), 5x 3.135e-11, 10x 1.422e-10, 20x 1.777e-9, 40x 4.839e-8, 80x 2.56e-7, 120x 6.91e-7 (at 360 h);
+  orders 10->20 3.64, 20->40 4.77; 5x/10x are floor-affected (10x error ~ the 2x floor). 150x FAILED at scheme step 1
+  (floor 7.7e-3 |G0| > band, 1 guard refusal) -- E17 (running weights, no guard) completed 150x. Ceiling diagnostics
+  added: ALT 150x with running weights and with pe_pfloor (one change each).
+- Determinism quartet (strong heater 1000 h): flag-on pair bitwise identical (G0 404.6852414600889, G/G0
+  0.02025451079335811); flag-off pair differs (0.020223496736 vs 0.020223421739) -> the XLA flag works and matters.
+  Strong heater 1000 h with pe_run FAILS at step 1 (floor 0.020 |G0|); running-weight twin queued (DIAGRUN).
+- INCIDENT (own): DIAGRUN counter bug + empty-successor spiral (4 empty jobs); fixed, see INCIDENT_LOG.
+- 21:59 (date) Gate reconciliation (coordinator heartbeat): (1) the 4.77 pair is 20x->40x (1.777e-9 -> 4.839e-8,
+  4.4-5.0 at every common checkpoint); 40->80 2.40, 80->120 2.16; reference self-error ~4e-12 (not it); TGV 40x answer
+  check 3/10 (ratios 0.002-7.2, median 2.0) -> 40x error carries solver error (likely cause, ALTLOCK running 40x queued);
+  2x error 1.57e-10 = solver floor (E26 rat 1.58e-10). (2) pe_pfloor wiring verified from the runs' own records (E[1]
+  -0.700609 vs pe_r2 -0.689180, different poles and set shas); 10x errors differ 7e-6..5e-4 relative: the polynomial-
+  exact sets are insensitive to P/E. (3) TGV 150x, same config, one change: pe_run FAIL (floor 7.7e-3, 3 passes, f 1061,
+  112 s), running weights E1 (4 passes, 1.03e-6, f 1263, 142 s), pe_pfloor E1 (4 passes, 8.77e-7, f 1263, 164 s) -> the
+  weights (pe_run's pointwise weight errors) lower the TGV ceiling to [120, 150); bisection cell 135x queued. Strong heater
+  1000 h fails with running weights too in this config (DIAGRUN, floor 0.021) -> gate ceiling 450 h (coordinator).

@@ -28,8 +28,8 @@ echo "== GATE_CASES=${GATE_CASES:-all}"
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  gen $GEN"
 nvidia-smi --query-gpu=name,memory.total --format=csv
 sha256sum *.py *.slurm *.sh ../results/O1/sets/*.json ../results/GATE/config.json $D/experiments/E26_linear_weights_fair/code/e26_gpu.py
-N=$($PY o1_gate.py --remaining); echo "== remaining before: $N"
-if [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 12 ] && [ -z "$(squeue -u $USER -h -n ${SLURM_JOB_NAME} -t PD)" ]; then
+N=$($PY o1_gate.py --remaining); NX=$($PY o1_gate.py --next); echo "== remaining before: $N (next: ${NX:-none})"
+if [ -n "$NX" ] && [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 12 ] && [ -z "$(squeue -u $USER -h -n ${SLURM_JOB_NAME} -t PD)" ]; then
   j=$(sbatch --parsable --nice=100 -J ${SLURM_JOB_NAME} --export=ALL,GATE_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} o1_gate_job.slurm) \
     && echo "== successor $j" && echo "$j GATE gen $((GEN+1)) $(date)" >> $R/JOBS
 fi

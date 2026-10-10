@@ -26,3 +26,19 @@ the solver floor), no failed guarded step up to each case's ceiling (strong heat
 1000 h / 3000 Δt_cond as stretch), answer checks passing at both cells per case (deterministic flag verified), and the
 cost-at-target-error table vs RK3 and the corrected split (E26 entries). Per cell: Δt, error, order, raw f calls,
 wall s, stop clauses, band fires.
+
+## Addendum 2026-10-09 23:05 — heater regularity diagnostics (coordinator), defined before the results
+The strong-heater case is a blast with κ = 0.216 T³, initial cold background T_bg = 1e-3 and a steady Gaussian
+energy source (cost_step_count_run_stats e2_paths CASE_Q10). Every method (ours with either weight set, the corrected
+split) shows order ≈ 1 on it. Diagnostics, one question each:
+1. Floors vs background: positivity-limiter activations of f (JAX-Fluids counter, E17's counted f) at u(t0) and at
+   every reference checkpoint ≤ 1000 h, and the number of cells at T ≤ 1.0001 T_bg (entry LIMCOUNT|H1_128|ref).
+2. Regularity (Marshak-type front): RK3 at h and at h/2 against the h/4 reference up to 1000 h (entry RK3H|H1_128|half),
+   error split by regions defined from the REFERENCE temperature only: front band = 1.05 T_bg < T_ref < 20 T_bg,
+   dilated by 2 cells (periodic); hot = T_ref ≥ 20 T_bg outside the band; cold = the rest. RMS of the per-field
+   max-normalised difference over each region. Order per region from h vs h/2.
+   Smoothed variant (diagnostic arm only, case definitions untouched): background raised to remove the degenerate κ,
+   ours vs split at 10/20/50× — specified after 1–2 (needs its own reference).
+3. Weak heater ladder (gate chain A) shows whether the order loss is specific to the strong heater.
+Gate interpretation (a), provisional (coordinator): order judged on Taylor–Green (non-stiff, solve-clean) and on any
+heater variant shown smooth; heaters give ceiling, stability and cost at equal error. Decision for Sanaa.
