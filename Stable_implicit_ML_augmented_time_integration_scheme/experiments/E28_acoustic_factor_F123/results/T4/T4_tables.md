@@ -360,18 +360,12 @@ Isolated inner solve A delta = G0 (T1 library harness: linear-weight chord, H = 
 | wave_m07_h30 | F1 | 3 | 50 | 0.1 (2.0) | 0.1 (2.0) | 0.1 (4.0) | 0.1 (4.0) | 0.1 (4.0) |
 | wave_m07_h30 | F1 | 4 | 75 | none | 0.1 (2.0) | 0.1 (4.0) | 0.1 (4.0) | 0.01 (4.3) |
 | wave_m07_h30 | F1 | 6 | 93 | 0.1 (2.0) | 0.1 (2.0) | 0.1 (4.0) | 0.1 (4.0) | 0.1 (4.0) |
-| wave_m07_h30 | F1 | 8 | 88 | 0.1 (2.0) | 0.1 (2.0) | 0.1 (4.0) | 0.1 (4.0) | 0.1 (4.0) |
-| wave_m07_h30 | F1 | 12 | 93 | 0.1 (2.0) | 0.1 (2.1) | 0.1 (4.0) | 0.1 (4.2) | 0.1 (4.0) |
-| wave_m07_h30 | F1 | 16 | 93 | 0.1 (2.0) | 0.1 (3.2) | 0.1 (4.0) | 0.1 (5.0) | 0.1 (4.2) |
+| wave_m07_h30 | F1 | 8 | 90 | 0.1 (2.0) | none | 0.1 (4.0) | none | none |
 | wave_m07_h30 | F2 | 0.5 | 2 | none | none | 0.1 (4.0) | 0.01 (6.0) | 0.01 (6.0) |
 | wave_m07_h30 | F2 | 1 | 4 | none | none | 0.1 (4.0) | 1e-06 (17.5) | 0.001 (7.5) |
 | wave_m07_h30 | F2 | 2 | 8 | none | none | 0.1 (4.0) | 1e-06 (27.2) | 1e-06 (17.5) |
 | wave_m07_h30 | F2 | 3 | 17 | none | none | 0.001 (6.0) | 1e-06 (37.6) | 1e-06 (18.9) |
 | wave_m07_h30 | F2 | 4 | 28 | none | none | 0.001 (6.0) | none | 1e-06 (18.8) |
-| wave_m07_h30 | F2 | 6 | 41 | none | none | 0.001 (6.0) | none | none |
-| wave_m07_h30 | F2 | 8 | 61 | none | none | 0.001 (6.0) | none | 1e-06 (18.7) |
-| wave_m07_h30 | F2 | 12 | 79 | none | none | 0.1 (4.0) | 0.1 (7.2) | none |
-| wave_m07_h30 | F2 | 16 | 95 | none | none | 0.1 (4.0) | 0.001 (36.1) | 0.1 (6.0) |
 | wave_rest_h0 | F1 | 0.5 | 1 | 0.1 (2.0) | 0.1 (2.0) | 0.1 (4.0) | 0.1 (4.0) | 0.1 (4.0) |
 | wave_rest_h0 | F1 | 1 | 1 | 0.1 (2.0) | 0.1 (2.0) | 0.1 (4.0) | 0.1 (4.0) | 0.1 (4.0) |
 | wave_rest_h0 | F1 | 2 | 1 | 0.1 (2.0) | 0.1 (2.0) | 0.1 (4.0) | 0.1 (4.0) | 0.1 (4.0) |
@@ -406,41 +400,41 @@ Total = sum over cells of outer its x per-M^-1 cost; counted f units per M^-1 = 
 
 | form | method + conditioner | tau_ac | cells kept / total | kept / total, cells with ref < 50 | max outer excess | total counted f (mu^-1 only) | total wall mu^-1 (s, 1D) | worst cell |
 |---|---|---|---|---|---|---|---|---|
-| F1 | cocg + fft | 0.1 | 68 / 70 | 54 / 54 | +44 | 648.6 | 21.00 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
-| F1 | cocg + fft | 0.01 | 67 / 70 | 54 / 54 | +44 | 656.7 | 21.70 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
-| F1 | cocg + fft | 0.001 | 68 / 70 | 54 / 54 | +44 | 721.2 | 22.54 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
-| F1 | gmres + fft | 0.1 | 69 / 70 | 54 / 54 | +11 | 868.1 | 29.18 | wave_rest_h1000 CFL 4 (67 vs 56, ok) |
-| F1 | gmres + fft | 0.01 | 68 / 70 | 54 / 54 | +11 | 879.0 | 27.84 | wave_rest_h1000 CFL 4 (67 vs 56, ok) |
-| F1 | cocg + fft | 1e-06 | 68 / 69 | 54 / 54 | +25 | 923.0 | 29.16 | wave_m07_h30 CFL 4 (100 vs 75, inner_cap) |
-| F1 | gmres + fft | 0.001 | 69 / 70 | 54 / 54 | +11 | 943.1 | 30.01 | wave_rest_h1000 CFL 4 (67 vs 56, ok) |
-| F1 | cocg + jacobi | 0.1 | 48 / 70 | 38 / 54 | +88 | 960.3 | 40.59 | wave_m03_h0 CFL 12 (100 vs 12, inner_cap) |
-| F1 | gmres + none | 0.1 | 50 / 70 | 39 / 54 | +88 | 1045.1 | 47.90 | wave_m03_h0 CFL 12 (100 vs 12, inner_cap) |
-| F1 | gmres + fft | 1e-06 | 68 / 69 | 54 / 54 | +25 | 1148.8 | 36.51 | wave_m07_h30 CFL 4 (100 vs 75, inner_cap) |
-| F1 | cocg + jacobi | 0.01 | 50 / 70 | 41 / 54 | +53 | 1251.5 | 58.10 | wave_m07_h0 CFL 8 (81 vs 28, ok) |
-| F1 | gmres + none | 0.01 | 50 / 70 | 41 / 54 | +52 | 1359.6 | 70.41 | wave_m07_h0 CFL 8 (80 vs 28, ok) |
-| F1 | cocg + jacobi | 0.001 | 51 / 70 | 38 / 54 | +43 | 1500.7 | 67.79 | wave_m07_h0 CFL 8 (71 vs 28, ok) |
-| F1 | gmres + none | 0.001 | 50 / 70 | 38 / 54 | +34 | 1606.9 | 86.18 | wave_m07_h30 CFL 2 (49 vs 15, ok) |
-| F1 | gmres + rsK | 0.1 | 47 / 70 | 38 / 54 | +88 | 1780.2 | 109.59 | wave_m03_h0 CFL 12 (100 vs 12, inner_cap) |
-| F1 | cocg + jacobi | 1e-06 | 66 / 69 | 53 / 54 | +25 | 2144.4 | 97.94 | wave_m07_h30 CFL 4 (100 vs 75, inner_cap) |
-| F1 | gmres + none | 1e-06 | 65 / 70 | 53 / 54 | +44 | 2326.2 | 135.20 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
-| F1 | gmres + rsK | 0.01 | 51 / 70 | 40 / 54 | +48 | 3009.1 | 185.63 | wave_m07_h0 CFL 8 (76 vs 28, ok) |
-| F1 | gmres + rsK | 0.001 | 49 / 70 | 39 / 54 | +34 | 4083.5 | 252.27 | wave_m07_h30 CFL 2 (49 vs 15, ok) |
-| F1 | gmres + rsK | 1e-06 | 66 / 69 | 53 / 54 | +44 | 7421.2 | 451.07 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
-| F1 | exact (LU on S; not 3D-portable) | - | ref | ref | 0 | (565.9 rhs/back only) | - | - |
+| F1 | cocg + fft | 0.1 | 66 / 68 | 54 / 54 | +44 | 578.5 | 19.39 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
+| F1 | cocg + fft | 0.01 | 65 / 68 | 54 / 54 | +44 | 586.6 | 19.77 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
+| F1 | cocg + fft | 0.001 | 66 / 68 | 54 / 54 | +44 | 651.1 | 20.59 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
+| F1 | gmres + fft | 0.1 | 67 / 68 | 54 / 54 | +11 | 771.8 | 27.35 | wave_rest_h1000 CFL 4 (67 vs 56, ok) |
+| F1 | gmres + fft | 0.01 | 66 / 68 | 54 / 54 | +11 | 782.7 | 25.48 | wave_rest_h1000 CFL 4 (67 vs 56, ok) |
+| F1 | gmres + fft | 0.001 | 67 / 68 | 54 / 54 | +11 | 846.8 | 27.90 | wave_rest_h1000 CFL 4 (67 vs 56, ok) |
+| F1 | cocg + fft | 1e-06 | 67 / 68 | 54 / 54 | +25 | 874.4 | 27.65 | wave_m07_h30 CFL 4 (100 vs 75, inner_cap) |
+| F1 | cocg + jacobi | 0.1 | 45 / 67 | 38 / 54 | +88 | 881.6 | 38.77 | wave_m03_h0 CFL 12 (100 vs 12, inner_cap) |
+| F1 | gmres + none | 0.1 | 47 / 67 | 39 / 54 | +88 | 941.4 | 44.90 | wave_m03_h0 CFL 12 (100 vs 12, inner_cap) |
+| F1 | gmres + fft | 1e-06 | 67 / 68 | 54 / 54 | +25 | 1087.9 | 34.59 | wave_m07_h30 CFL 4 (100 vs 75, inner_cap) |
+| F1 | cocg + jacobi | 0.01 | 47 / 67 | 41 / 54 | +53 | 1108.7 | 53.71 | wave_m07_h0 CFL 8 (81 vs 28, ok) |
+| F1 | gmres + none | 0.01 | 47 / 67 | 41 / 54 | +52 | 1201.8 | 65.59 | wave_m07_h0 CFL 8 (80 vs 28, ok) |
+| F1 | cocg + jacobi | 0.001 | 48 / 67 | 38 / 54 | +43 | 1333.6 | 62.07 | wave_m07_h0 CFL 8 (71 vs 28, ok) |
+| F1 | gmres + none | 0.001 | 47 / 67 | 38 / 54 | +34 | 1414.4 | 79.29 | wave_m07_h30 CFL 2 (49 vs 15, ok) |
+| F1 | gmres + rsK | 0.1 | 44 / 67 | 38 / 54 | +88 | 1636.9 | 104.58 | wave_m03_h0 CFL 12 (100 vs 12, inner_cap) |
+| F1 | cocg + jacobi | 1e-06 | 63 / 66 | 53 / 54 | +25 | 1802.3 | 84.71 | wave_m07_h30 CFL 4 (100 vs 75, inner_cap) |
+| F1 | gmres + none | 1e-06 | 62 / 67 | 53 / 54 | +44 | 2019.8 | 122.72 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
+| F1 | gmres + rsK | 0.01 | 48 / 67 | 40 / 54 | +48 | 2690.3 | 171.59 | wave_m07_h0 CFL 8 (76 vs 28, ok) |
+| F1 | gmres + rsK | 0.001 | 46 / 67 | 39 / 54 | +34 | 3675.6 | 232.58 | wave_m07_h30 CFL 2 (49 vs 15, ok) |
+| F1 | gmres + rsK | 1e-06 | 63 / 66 | 53 / 54 | +44 | 6233.7 | 396.50 | wave_rest_h1000 CFL 4 (100 vs 56, inner_cap) |
+| F1 | exact (LU on S; not 3D-portable) | - | ref | ref | 0 | (523.5 rhs/back only) | - | - |
 
-| F2 | gmres + fft | 0.001 | 40 / 40 | 37 / 37 | +3 | 372.1 | 11.42 | - |
-| F2 | gmres + fft | 1e-06 | 40 / 40 | 37 / 37 | +5 | 465.4 | 14.25 | - |
-| F2 | gmres + fft | 0.01 | 33 / 40 | 31 / 37 | +37 | 351.0 | 10.61 | wave_m07_h30 CFL 6 (78 vs 41, ok) |
-| F2 | gmres + fft | 0.1 | 31 / 40 | 29 / 37 | +37 | 359.5 | 11.55 | wave_m07_h30 CFL 6 (78 vs 41, ok) |
-| F2 | gmres + none | 0.1 | 13 / 40 | 12 / 37 | +89 | 766.7 | 35.98 | spot_m03_h30 CFL 3 (100 vs 11, inner_cap) |
-| F2 | gmres + none | 0.01 | 21 / 40 | 21 / 37 | +60 | 980.0 | 47.53 | wave_m03_h30 CFL 4 (76 vs 16, ok) |
-| F2 | gmres + none | 0.001 | 25 / 40 | 24 / 37 | +51 | 1069.5 | 58.30 | wave_m03_h30 CFL 6 (80 vs 29, ok) |
-| F2 | gmres + none | 1e-06 | 35 / 40 | 34 / 37 | +28 | 1751.2 | 107.35 | wave_m07_h30 CFL 6 (69 vs 41, ok) |
-| F2 | gmres + rsK | 0.1 | 11 / 40 | 10 / 37 | +68 | 1900.3 | 114.44 | spot_m03_h30 CFL 4 (86 vs 18, ok) |
-| F2 | gmres + rsK | 0.01 | 23 / 40 | 23 / 37 | +58 | 2776.0 | 180.62 | spot_m03_h30 CFL 4 (76 vs 18, ok) |
-| F2 | gmres + rsK | 0.001 | 25 / 40 | 24 / 37 | +44 | 3431.0 | 217.32 | wave_m03_h30 CFL 6 (73 vs 29, ok) |
-| F2 | gmres + rsK | 1e-06 | 38 / 40 | 36 / 37 | +24 | 5017.2 | 316.02 | wave_m07_h30 CFL 6 (65 vs 41, ok) |
-| F2 | exact (LU on S; not 3D-portable) | - | ref | ref | 0 | (194.5 rhs/back only) | - | - |
+| F2 | gmres + fft | 0.001 | 36 / 36 | 36 / 36 | +1 | 184.6 | 6.63 | - |
+| F2 | gmres + fft | 1e-06 | 36 / 36 | 36 / 36 | +0 | 233.9 | 8.16 | - |
+| F2 | gmres + rsK | 1e-06 | 36 / 36 | 36 / 36 | +1 | 1663.9 | 130.19 | - |
+| F2 | gmres + fft | 0.01 | 31 / 36 | 31 / 36 | +12 | 177.3 | 6.75 | wave_m07_h30 CFL 4 (40 vs 28, ok) |
+| F2 | gmres + fft | 0.1 | 29 / 36 | 29 / 36 | +26 | 186.3 | 7.34 | spot_m03_h30 CFL 6 (70 vs 44, ok) |
+| F2 | gmres + none | 1e-06 | 34 / 36 | 34 / 36 | +4 | 488.2 | 36.44 | wave_m03_h30 CFL 8 (42 vs 38, ok) |
+| F2 | gmres + none | 0.001 | 24 / 36 | 24 / 36 | +51 | 552.2 | 36.16 | wave_m03_h30 CFL 6 (80 vs 29, ok) |
+| F2 | gmres + none | 0.01 | 21 / 36 | 21 / 36 | +60 | 567.4 | 30.94 | wave_m03_h30 CFL 4 (76 vs 16, ok) |
+| F2 | gmres + none | 0.1 | 12 / 36 | 12 / 36 | +89 | 571.7 | 28.53 | spot_m03_h30 CFL 3 (100 vs 11, inner_cap) |
+| F2 | gmres + rsK | 0.1 | 10 / 36 | 10 / 36 | +68 | 1095.4 | 76.49 | spot_m03_h30 CFL 4 (86 vs 18, ok) |
+| F2 | gmres + rsK | 0.01 | 23 / 36 | 23 / 36 | +58 | 1525.2 | 119.16 | spot_m03_h30 CFL 4 (76 vs 18, ok) |
+| F2 | gmres + rsK | 0.001 | 24 / 36 | 24 / 36 | +44 | 1692.3 | 122.39 | wave_m03_h30 CFL 6 (73 vs 29, ok) |
+| F2 | exact (LU on S; not 3D-portable) | - | ref | ref | 0 | (130.9 rhs/back only) | - | - |
 
 ## 5. tau_ac ladder (secondary: production heat block, heat CG 1e-3 (nonlinear H; counts scatter)): outer GCRO(10) counts vs the inner tolerance of the shifted solves
 

@@ -686,3 +686,79 @@
 - [coord] 2026-10-10 13:09 The T8 helper agent stalled (stream watchdog, about 04:00), but its queue process continued. The coordinator wrote report/T8_heated_fixes.md from the finished result files. ARM TO CARRY INTO 3D: P+TH = F3adA-k2-F2(a) with the temperature-form heat block. Wave Mach 0.3 heat 30: completes CFL 8 (55.6 f/step, err 0.219), where P fails at step 1 and P+reset needs 271 f/step; CFL 4: 23.2 vs 27.7 f/step at equal error. Wave at rest: CFL 4 at 28.9 f/step. Item 1 (adiabatic c in dissipation) rejected; item 2 (tighter heat CG) dominated by TH; item 3 (|u| boost / boost off at sign changes) rejected or marginal; item 4: band does not rescue, kept-space reset does. Density spots and the heated wave at rest at CFL 8 still fail on the floor rule (not the heat-block defect). Remaining T8 queue arms still running (one process).
 - [coord] 2026-10-10 13:12 RESUME (free RAM reached 2.02 GB at 13:10): stale T2 locks moved to results/T2/logs/quarantine/; T2 queue runners z/z2 relaunched (jobs_z.txt, tau_S 1e-6 + true-check arms); T4 chain 3 relaunched (true-check re-solve, skips done cells). E28 now runs T8 2 + T2 2 workers + T4 1 (within the cap of 6).
 - [coord] 2026-10-10 13:15 SLEEP VOID (main thread): the laptop slept 04:03-13:04, so every wall-s figure from a cell active in that window is VOID (f-calls and products are unaffected). Void cells, moved out of the live files (copies kept in results/T8/march_optionB/quarantine/*__pre_sleep_void.json) and rerun with cell wall 3000 s, one process: wave Mach 0.3 heat 30, cg5 at CFL 8 ('cell wall cap after step 12', 2707 s/step, which counted the sleep); and P+reset+band at CFL 8 (wall cap after step 27 at 01:40, a load artifact, rerun for the same reason). T8 report wall figures for the TH marches are marked void where they overlap the window. T2 tables rebuilt with the finished full heat-1000 reference (done 03:04): unchanged within 4e-5 relative of the restricted-reference numbers (RK3 432315 vs 432331 f/T).
+- [coord] 2026-10-10 13:36 PHASE 2 (main thread; Sanaa's weekend Phase 2, WEEKEND_ORDERS): after the current queues, E28 re-points to 1D support for A1. New stream T9 (brief spec/BRIEF_T9_phase2.md): pe_pfloor weights (E28_WEIGHTS = E27 results/O1/sets/pe_pfloor.json; mu unchanged, verified; E matches to 3e-16) plus the temperature-form heat block. Tasks: complex-pole heat-block verification; P+TH port; prototypes for A1 (P+TH variants, k/tau trade-off, a portable variable-velocity F2(a) solve, one-solve mu^-1); the heated limit at rest at CFL 8; the density-spot frozen-chord stall. RAM gate kept; 1 process until the queues finish.
+- [T4] 2026-10-10 13:42 pending block DONE (chain3 finished 13:41): the Mach-0.7 true-check re-solve is complete and the tables are regenerated. Final, capped references excluded: F2 GMRES+FFT 1e-3 keeps 36/36 (excess at most +1); F1 COCG+FFT 1e-1 keeps 54/54 cells with ref < 50. Cheapest settings unchanged. T4 has no processes running. Only the quiet-window re-timing remains (code/t4_quiet.py ready).
+
+- [T9] 2026-10-10 13:54 START (stream T9, phase 2, laptop, 1 process until the coordinator posts PHASE 2 CAPACITY). Base: pe_pfloor
+  weights (E28_WEIGHTS = E27 results/O1/sets/pe_pfloor.json; check(): mu = 1 - (29/48) z + z^2/8, unchanged), arm P+TH.
+  Code: code/t9_heatverify.py (first task), code/t9_lib.py (T9 arms and options, in-process on top of the read-only
+  E28 modules), code/t9_march.py (T2-protocol marches). Results: results/T9/.
+- [T9] 2026-10-10 13:54 CONTRADICTION (first task, reconciled): with the heat factors solved EXACTLY (dense, one factor at a time),
+  each factor matches the dense (I - g L)^-1 to 1e-14, but the product of the five disagreed with a dense LU solve of
+  E(X) by 3e-3 / 7e-2 / 1.0 on the heat-1000 wave at CFL 2 / 4 / 8, and by 1e-9 .. 5e-7 at heat 30, for BOTH weight
+  sets. Resolution: cond E(X) = 5e15 .. 3e22 at heat 1000 (1e8 .. 1e12 at heat 30; cond of one factor is only
+  50 .. 5e3). The dense LU of E(X) is backward stable but its forward error is cond x eps, so it is not a usable
+  reference there. The reference is now the sequence of dense factor solves; both backward errors are recorded in the
+  table. First run moved to results/T9/quarantine/T9_heatverify__denseEref.*.
+- [T9] 2026-10-10 14:01 FIRST TASK DONE: complex heat factors (pe_pfloor) verified on every heat-block path, against dense
+  (code/t9_heatverify.py, results/T9/T9_heatverify.md; 5 heated states x CFL 2/4/8, pe_pfloor and option B side by side).
+  * Algebra: prod_j (I - g_j X) = E(X) to 3e-16. Temperature form with an exact E-row solve = dense (I - g L)^-1 to
+    1e-14 per factor, and the whole block = the dense sequence to 1e-14 (5e-14 at heat 1000). Exact in complex arithmetic.
+  * E-row CG: the library's cg_heat is already COCG (non-conjugated r^T z); with complex g it reaches 1e-14 against a
+    dense solve, in 77-194 iterations, within 5 % of option B's real factor. A Hermitian (conjugated) CG, the invalid
+    control, fails: 3000 iterations, error 1-12. Note: the frozen-kappa E-row operator is not exactly symmetric when
+    kappa varies (|Lk - Lk^T|/|Lk| = 1e-6 .. 4e-4 here). COCG still reaches 1e-14 on every state tested.
+  * Conjugate pairs on a real vector: the imaginary part is 2e-17 .. 2e-16 of the real part with exact solves, so the
+    result is real. With CG at 1e-3 the leftover imaginary part is 1e-7 (TH) or 1e-3 (6c). heat_inv drops it with np.real.
+    That is consistent (it is the CG error), not a defect.
+  * Accuracy as used (CG 1e-3), whole block, forward error: TH 1e-7 .. 2e-8 (waves), 4e-6 .. 1.5e-5 (spots); 6c
+    1e-3 .. 7e-3 with pe_pfloor against 9e-3 .. 2e-2 with option B. The complex poles make the block MORE accurate, and
+    cond E(X) is 3.5x smaller. The TH floor at CG 1e-12 (1e-7 waves, 1e-5 spots) is the single Richardson correction
+    on the kappa' part. It is the same in both weight sets.
+  * Cost: TH uses 20-35 % more E-row CG matvecs than 6c (e.g. 230 vs 188 at CFL 2), the same in both sets.
+  * What had to change: NOTHING in the heat-block code. One counting note: factor_6c applies L to the real and
+    imaginary parts separately, so a complex factor counts 2 Lx where a complex-valued GPU kernel would count 1.
+- [T9] 2026-10-10 14:01 task 1 queue started (one process, results/T9/logs/queue_A.sh): P+TH on pe_pfloor, T2 protocol, heated
+  Mach-0.3 wave CFL 2/4/8 and heated wave at rest CFL 2/4 (T8's cells), arms TH (exactly T8's settings, true check
+  off as in T8's march files: one change = the weights), TH+tc (true check on), TH+1s (one-solve mu^-1). Then the
+  portable F2(a) solve check (code/t9_f2a_portable.py).
+- [T9] 2026-10-10 14:14 TASK 1 (P+TH port, pe_pfloor; T2 protocol, 30 steps, N 128, CFL (c+|u|)dt/dx; heat ratio 30):
+  | cell | option B (T8) f/step, err | pe TH f/step, err | pe TH+tc | pe TH+1s (shifts halved) |
+  | Mach 0.3, CFL 2 (M 66.7, dt 0.0119) | 18.0, 9.86e-4 | 17.9, 7.49e-4 | 21.9, same err | 17.9, same err |
+  | Mach 0.3, CFL 4 (M 133, dt 0.0238) | 23.2, 8.97e-3 | 22.8, 2.23e-2 | 26.8 | 22.9 |
+  | Mach 0.3, CFL 8 (M 267, dt 0.0476) | 55.6, 0.219 | 57.8, 0.472 | 63.5 | 57.2 |
+  | rest, CFL 2 (M 66.7, dt 0.0154) | 14.6, 2.69e-3 | 15.0, 6.21e-4 | 19.5 | 14.8 |
+  | rest, CFL 4 (M 133, dt 0.0308) | 28.9, 3.43e-2 | 27.8, 1.95e-2 | 33.2 | 26.4 |
+  Stops: every cell completes 30 steps, as with option B. The true check costs 4-6 f/step (one extra chord product
+  per convergence claim) and changes no error. The one-solve mu^-1 halves the shifted solves with errors equal to 3
+  digits.
+  CONSISTENCY CHECK of the error differences (pe better at CFL 2 and at rest CFL 4; 2.5x / 2.2x worse on the Mach-0.3
+  wave at CFL 4 / 8): code/t9_linscheme.py runs the step's LINEAR scheme from dense matrices (no solver, no stop rule,
+  exact start) about the uniform background. It gives Mach 0.3: pe 6.4e-4 / 1.6e-2 / 0.47, B 7.6e-4 / 7.6e-3 / 0.20;
+  rest: pe 4.8e-4 / 1.3e-2, B 2.2e-3 / 3.3e-2. That matches the marches within 15-35 %, and both sets are identical
+  without heat (x = 0, same mu). So the differences belong to the weight set on the heat-coupled mode at the wave
+  scale (dt lambda = -1.2 .. -4.8, mode 1 in results/T9/T9_linscheme.md). They are not a solver effect. For E27's
+  weight choice: pe_pfloor loses accuracy against option B on this heated Mach-0.3 wave at CFL >= 4.
+- [T9] 2026-10-10 14:14 TASK 2c (portable F2(a) shifted solve, code/t9_f2a_portable.py, results/T9/T9_f2a_portable_pe_pfloor.md):
+  route = GMRES(30) on the 3N system, right-conditioned by the EXACT mean-state block-FFT inverse of the same operator
+  (3x3 per mode; in 3D 5x5 per mode, one forward and one inverse FFT of the fields per application).
+  Exact: GMRES at 1e-13 matches a dense solve to 3e-15 .. 1.2e-13 in all 50 cells (pass 1e-12).
+  Per shifted solve, iterations (= B_a matvecs = conditioner applications) at tol 1e-3: near-uniform states (waves at
+  rest / Mach 0.3 / 0.7, spots) 2-6 up to CFL 32, nearly flat. With no conditioner: 11-320.
+  VARIABLE velocity (u = M c sin 2 pi x, mean 0, sign changes; new 1D states): Mach 0.3 needs 4 / 7 / 10 / 16 / 15
+  at CFL 1 / 4 / 8 / 16 / 32, and Mach 0.7 needs 5 / 13 / 24 / 40 / 43 (heat 0; heat 30 is the same). Not flat. The
+  conditioner alone has error 0.1-1.2 there. One-solve mu^-1 = two-solve to 5e-17 in every cell, with backward error
+  on mu(B) 1e-17.
+- [T9] 2026-10-10 14:39 CONTRADICTION (task 3, open; probe queued as code/t9_reconcile_exch.py). Heated wave at rest, CFL 8
+  (M 267, dt 0.0617), step 1. The march arm with EXACT dense chord solves in place of GCRO (TH+1s+tc+exch) gives
+  G/G0 = 3.6e-2, 3.3e-2, and then fails on the floor clause. t9_chord_dense's exact chord iteration from the same
+  predictor gives 1.4e-2, 2.4e-3, 1.4e-4, 1.5e-5. They should be the same iteration. No verdict on task 3 until this
+  is reconciled. The other task-3 arms (one change each from B9 = TH+1s+tc): fft0 / ubar / wbar / reset / band /
+  heat CG 1e-7 / k = 3 / k = 1 / chord refresh. All fail at step 1 on the floor clause. The inner caps are removed
+  by fft0 (10 then 100), ubar (9, 42, 100), k3 (13, 14) and k1 (17, 8).
+- [T9] 2026-10-10 14:44 DEFECT (mine, fixed): the march option 'chk' refreshed the chord only from pass 2, so its pass 1 was the
+  parent's (chord at u_n). The dense diagnostic's 'chord_k' refreshes at the predictor as well. Fixed: 'chk' now refreshes at
+  every residual evaluation, starting at uP, and empties the kept space whenever the chord changed. The three v1 runs
+  (wave at rest CFL 8; spot at rest CFL 2/4; moving spot CFL 4) were moved to results/T9/quarantine/ (*__chk_v1_*).
+  Requeued in queue E.
+- [coord] 2026-10-10 14:46 T2 background queue finished at 14:43 (tau_S 1e-6 + true-check arms, kept-space controls; all exit 0); T4 chain finished at 13:41 (tables regenerated by T4). T2/T3 tables rebuilt. ONE-SOLVE SWITCH: code/e28_precond.py Precond.mu_inv now defaults to one complex shifted solve, mu^-1 q = Im[(B - r1)^-1 q]/(a2 Im r1) (Sanaa's ruling). Env E28_MU_MODE=two restores the two-solve form used by every earlier table. Check on 6 cells (spot at rest CFL 4, wave Mach 0.3 CFL 2, wave Mach 0.7 CFL 8; F1 and F2; option B and pe_pfloor): one-solve vs two-solve rel diff <= 6.7e-17. Every table produced before this line is two-solve. [coord] PHASE 2 CAPACITY: T9 may run up to 3 processes (E28 cap 6, with T8's remaining queue and reruns still running).

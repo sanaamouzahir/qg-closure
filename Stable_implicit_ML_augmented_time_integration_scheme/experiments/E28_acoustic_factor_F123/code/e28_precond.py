@@ -113,6 +113,7 @@ if _E13E not in sys.path:
 import problems as PB  # noqa: E402  (read-only)
 
 GAS_GAMMA = EH.GAM
+MU_MODE = os.environ.get("E28_MU_MODE", "one")   # "one" (default from 2026-10-10) | "two" (pre-switch tables)
 EPS_C = 1e-7                       # production FD slope constant
 RECON_LIN = EH.linear5_left
 GUARD_C = 1e-3                     # E25 amended guard: E1 accepts only if |G_k| <= 1e-3 |G0|
@@ -549,10 +550,19 @@ class Precond:
         return z
 
     def mu_inv(self, q):
-        """Two complex-shifted solves combined by partial fractions."""
+        """mu(B)^-1 q.  Default since 2026-10-10 (Sanaa's ruling, switched by the coordinator after the T2/T4 sweeps
+        finished): ONE complex shifted solve, mu^-1 q = Im[(B - r1)^-1 q] / (a2 Im r1), valid for real B and real q
+        (r2 = conj r1, so y2 = conj y1).  E28_MU_MODE=two restores the two-solve partial-fraction form used by every
+        table written before the switch (labelled 'two-solve' there)."""
         s = self.s
         t0 = time.perf_counter()
-        if True:
+        if MU_MODE == "one" and not np.iscomplexobj(q):
+            r1 = self.r1
+            y1, i1 = self.sh[0].solve(q.astype(complex), self.scalar, self.tau_S)
+            self.S_its.append((i1, 0))
+            out = np.imag(y1) / (self.ws.a2 * r1.imag)
+            self.imag_ratio = 0.0
+        else:
             qc = q.astype(complex)
             y1, i1 = self.sh[0].solve(qc, self.scalar, self.tau_S)
             y2, i2 = self.sh[1].solve(qc, self.scalar, self.tau_S)

@@ -1,0 +1,29 @@
+#!/bin/bash
+# T9 queue C (one process; starts after queue B's log shows QUEUE_B_DONE).
+# T9 base arm B9 = TH+1s+tc  (P+TH, one-solve mu^-1, true check on: the brief's base inputs); every arm below = one change.
+cd "C:/Users/mouza/Downloads/qg-closure/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E28_acoustic_factor_F123/code"
+until grep -q QUEUE_B_DONE ../results/T9/logs/queue_B.log; do sleep 30; done
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
+export E28_WEIGHTS="C:/Users/mouza/Downloads/qg-closure/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E27_order4_recovery/results/O1/sets/pe_pfloor.json"
+# dense linearisation diagnostics (tasks 3 and 4)
+python t9_chord_dense.py wave_rest_h30 8
+python t9_chord_dense.py spot_rest_h30 2 4
+python t9_chord_dense.py spot_m03_h30 4
+# task 3: heated wave at rest, CFL 8, one change each from B9
+W3="task 3: heated limit at rest CFL 8"
+for arm in TH+1s+tc TH+1s+tc+reset TH+1s+tc+band TH+1s+tc+exch TH+1s+tc+cg1e-07 TH-k3+1s+tc TH-k1+1s+tc TH+1s+tc+chk; do
+  python t9_march.py wave_rest_h30 $arm --cfls 8 --why "$W3 ($arm)"
+done
+# task 4: density spots, CFL 4 (and 2 at rest), chord refresh candidates
+W4="task 4: density-spot frozen-chord stall"
+for arm in TH+1s+tc TH+1s+tc+chpred TH+1s+tc+ch1 TH+1s+tc+chk; do
+  python t9_march.py spot_rest_h30 $arm --cfls 2,4 --why "$W4 ($arm)"
+  python t9_march.py spot_m03_h30 $arm --cfls 4 --why "$W4 ($arm)"
+done
+# task 2b: k / tau trade-off (B9 with k = 1, 2, 3 and inner tau x1/3, x1, x3)
+W2="task 2b: k / tau trade-off"
+for k in TH-k1 TH TH-k3; do
+  for t in 1e-3 3e-3 1e-2; do python t9_march.py wave_m03_h30 $k+1s+tc+tau$t --cfls 2,4,8 --why "$W2"; done
+  for t in 1e-2 3e-2 1e-1; do python t9_march.py wave_rest_h30 $k+1s+tc+tau$t --cfls 2,4 --why "$W2"; done
+done
+echo QUEUE_C_DONE
