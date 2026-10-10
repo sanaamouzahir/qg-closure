@@ -22,12 +22,25 @@ def _quartic_basis():
 
 
 QB = _quartic_basis()
+THETA = {"t": 1.0}     # blend THETA * quartic + (1 - THETA) * production cubic (cubic Hermite, no Ndot_n); 0.7 = stable
+
+
+def _cubic_padded():
+    A = np.array([[1, -1, 1, -1], [1, 0, 0, 0], [1, 1, 1, 1], [0, 1, 2, 3]], dtype=float)
+    out = {"Wdn": (0.0,) * 5}
+    for name, rhs in (("Wnm1", (1, 0, 0, 0)), ("Wn", (0, 1, 0, 0)), ("Wnp1", (0, 0, 1, 0)), ("Wd", (0, 0, 0, 1))):
+        out[name] = tuple(float(x) for x in np.linalg.solve(A, np.array(rhs, dtype=float))) + (0.0,)
+    return out
+
+
+CB5 = _cubic_padded()
 
 
 def comb5(terms):
     ws = [None] * 5
+    th = THETA["t"]
     for a, name, v in terms:
-        c = QB[name]
+        c = [th * q + (1.0 - th) * r for q, r in zip(QB[name], CB5[name])]
         for j in range(1, 6):
             co = a * c[j - 1] * math.factorial(j - 1)
             if co != 0.0 and v is not None:

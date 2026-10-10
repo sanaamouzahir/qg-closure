@@ -187,3 +187,30 @@ them (git log of this file); content unchanged.
     freeze the limiter mask after a detected 2-cycle at the UNION of the two states (positivity-safe; O1's frozen-v3
     froze from the first evaluation and did not rescue 122 — the freeze point matters), or accept the limited member of
     a detected limiter 2-cycle when |δ_k| ≤ c · e_est (O1's gabs with c = 0.1 did not accept: |δ| > 0.1 e_est here).
+
+12. (2026-10-10 13:36 EDT) CORRECTION to items 8–10 (coordinator): the f and wall quoted for stall2 / τ_in / τ_cg cells (e.g. "1000 h:
+    231 f, 55 s"; "1500 h: 178 f, 50 s"; "540 h: 313 f, 81 s"; "Q1a 400 h τ_cg 1e-5: 121 f, 27 s") were SCHEME STEPS ONLY
+    (start EXCLUDED). With the RK3 start interval (3 f per RK3 substep over the first interval = 3M f):
+    strong heater 1000 h 3003 + 231 = 3234 f, 160 + 55 = 215 s; 1500 h 4503 + 178 = 4681 f, 242 + 50 = 292 s; weak heater
+    400 h (stall2) 1203 + 229 = 1432 f, 64 + 50 = 114 s; 540 h 1623 + 313 = 1936 f, 87 + 81 = 168 s; weak heater 400 h
+    τ_cg 1e-5 1203 + 121 = 1324 f, 64 + 27 = 91 s. Every cell, start / steps / total: report/O2_cost_split.md.
+    Cost at equal error (O1's code/o1_cost_equal.py unchanged; set GATE_ST = the gate ladder with the stall2 cells added,
+    cells without a deferred stall bit-identical; report/O2_stall2_cost_equal_error.md), ours ÷ split at the split's error:
+    | case, split cell | split f / wall | ours (a) start included | ours (b) start excluded | ours (c) start / 10 |
+    |---|---|---|---|---|
+    | strong heater, split 20× (1.63e-6) | 1350 / 80.5 | 4.53 / 9.09 | 4.50 / 9.07 | 4.50 / 9.07 |
+    | strong heater, split 90× (9.64e-6) | 300 / 25.1 | 4.25 / 6.01 | 3.53 / 5.54 | 3.60 / 5.59 |
+    | strong heater, split 450× (1.50e-4) | 60 / 8.9 | 56.1 / 25.1 | 3.74 / 6.13 | 9.02 / 8.04 |
+    | weak heater, split 100× (6.08e-5) | 81 / 7.9 | 7.36 / 8.40 | 5.27 / 7.25 | 5.49 / 7.36 |
+    | weak heater, split 300× (2.78e-4) | 27 / 3.9 | 37.8 / 22.2 | 9.19 / 11.6 | 12.2 / 12.7 |
+    ⇒ stall2 raises the heater step ceilings (strong ≥ 1500 h, weak ≥ 540 h) but the scheme stays 3.5–9× the split in f
+    (start excluded) at equal error on the heaters; with the start included the large-step cells are 37–97×. Item 10's
+    paste block is corrected accordingly: its cost figures are scheme steps only, start excluded, and the equal-error
+    ratios above must travel with it.
+    Frozen limiter v3 vs the candidate (point 2, from code/o1_frozen.py): v3 groups f calls by base state — a call within
+    1e-6·‖b‖ of an existing base reuses that base's captured masks (∪ the current decisions), any other state is a NEW base
+    captured afresh. FD products (ε ~ 1e-7) stay with their base, but successive Newton iterates differ by ≳ 1e-6, so
+    every iterate is a new base with its own (true) decisions: v3 never freezes ACROSS iterates and the 48-face toggle
+    survives. The candidate applies ONE mask — the union of the two states — to every f call for the rest of the step,
+    triggered by a stalled pass whose iterate changes the mask; it needs stall2g so that a third iterate exists. Built as
+    a diagnostic replay arm only (flag off by default), queued after the stall2g cells.

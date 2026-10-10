@@ -97,6 +97,9 @@ GROUPS = {
     # S6 EMPTIED 2026-10-10 04:25 EDT (coordinator): the full quartic (theta = 1) is unstable (rho 1.75 at |zN| = 1000 on
     # the imaginary axis, 1.73 on the negative real axis, zL = 0); a 3D slot is spent only on a stable damped variant
     "S6": [],
+    # stable blend theta = 0.7 (rho <= 1 over the left half-plane to |zN| = 1000; 1D: 3.6-10x below the cubic, orders
+    # 3.7-3.9): 3D check vs the exact cubic cells already recorded (kex dconv+kt12 at 10/20x)
+    "S7": ["CELL|TGVL_128|c100|x%d|k5t07|dconv+kt12" % M for M in (10, 20, 5)],
     # conditional reset (coordinator 2026-10-10 ~02:00 EDT): reset only after a no-progress pass; same cells as SD
     "SD2": (["CELL|H1_128|c0|x1000|rat|drift+creset", "CELL|Q1a_128|c0|x300|rat|drift+creset",
              "CELL|TGVL_128|c0|x20|pe|drift+creset", "CELL|TGVL_128|c0|x10|pe|drift+creset"]),
@@ -520,15 +523,16 @@ def run_cell(cx, case, c0, M, arm, var):
     import jax.numpy as jnp
     S6 = Z.S6
     if "kt12" in var.split("+"):
-        assert arm in ("kex", "k5")
+        assert arm in ("kex", "k5", "k5t07")
         _pc = K.phi_comb
         K.phi_comb = lambda *a, **k: _pc(*a, **dict(k, tol=min(k.get("tol", 1e-12), 1e-12)))
         K.TOL = 1e-12
-    if arm == "k5":
+    if arm in ("k5", "k5t07"):
         import o2_krylov5 as K5                           # quartic N data (Ndot_n added), exact weights by Krylov
+        K5.THETA["t"] = 0.7 if arm == "k5t07" else 1.0   # k5t07: the stable blend 0.7 quartic + 0.3 cubic
         K.make_exact_forms = lambda *a_, **k_: K5.make_forms_h5(lambda: F.CUR["st"], B.scale_now)
         B.install_arm("kex")
-        B.MODE["arm"] = "k5"
+        B.MODE["arm"] = arm
     elif arm == "pe":
         import o1_gpu as O1                               # O1's install_set: weight swap + preconditioner (read-only)
         O1.A4.log = log
