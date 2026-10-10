@@ -3807,6 +3807,104 @@
       "ref_limited": false
      }
     },
+    "F2S6+tc": {
+     "1": {
+      "cfl": 1.0,
+      "M": 33.333333333333265,
+      "dt": 0.007710482107970616,
+      "T_end": 0.2390249453470891,
+      "status": "ok",
+      "completed": true,
+      "err_end": 0.00010988517921309365,
+      "f_total": 1038,
+      "wall_total_s": 18.209527399973013,
+      "f_per_step": 27.833333333333332,
+      "passes_mean": 3.2,
+      "inner_per_pass_mean": 2.03125,
+      "inner_per_pass_max": 4,
+      "capped_steps": 0,
+      "guard_refusals": 0,
+      "fail": null,
+      "prec_label": "F2(S1e-06)",
+      "stable": true,
+      "ref_limited": false
+     },
+     "2": {
+      "cfl": 2.0,
+      "M": 66.66666666666653,
+      "dt": 0.015420964215941232,
+      "T_end": 0.4780498906941782,
+      "status": "ok",
+      "completed": true,
+      "err_end": 0.0026813563378542005,
+      "f_total": 1601,
+      "wall_total_s": 37.366871700040065,
+      "f_per_step": 39.9,
+      "passes_mean": 3.533333333333333,
+      "inner_per_pass_mean": 3.358490566037736,
+      "inner_per_pass_max": 7,
+      "capped_steps": 0,
+      "guard_refusals": 1,
+      "fail": null,
+      "prec_label": "F2(S1e-06)",
+      "stable": true,
+      "ref_limited": false
+     },
+     "4": {
+      "cfl": 4.0,
+      "M": 133.33333333333306,
+      "dt": 0.030841928431882465,
+      "T_end": 0.9560997813883564,
+      "status": "failed at step 1: floor",
+      "completed": false,
+      "err_end": null,
+      "f_total": 952,
+      "wall_total_s": 9.790244900039397,
+      "f_per_step": 149.0,
+      "passes_mean": 2.0,
+      "inner_per_pass_mean": 34.5,
+      "inner_per_pass_max": 49,
+      "capped_steps": 0,
+      "guard_refusals": 0,
+      "fail": {
+       "mechanism": "floor",
+       "inner_cap_passes": 0,
+       "guard_refusals": 0,
+       "passes": 2,
+       "step": 1
+      },
+      "prec_label": "F2(S1e-06)",
+      "stable": false,
+      "ref_limited": false
+     },
+     "8": {
+      "cfl": 8.0,
+      "M": 266.6666666666661,
+      "dt": 0.06168385686376493,
+      "T_end": 1.9121995627767128,
+      "status": "failed at step 1: floor",
+      "completed": false,
+      "err_end": null,
+      "f_total": 1705,
+      "wall_total_s": 10.043604000122286,
+      "f_per_step": 101.0,
+      "passes_mean": 1.0,
+      "inner_per_pass_mean": 47.0,
+      "inner_per_pass_max": 47,
+      "capped_steps": 0,
+      "guard_refusals": 0,
+      "fail": {
+       "mechanism": "floor",
+       "inner_cap_passes": 0,
+       "guard_refusals": 0,
+       "passes": 1,
+       "step": 1
+      },
+      "prec_label": "F2(S1e-06)",
+      "stable": false,
+      "ref_limited": false
+     }
+    },
     "F3adk2F2S6+tc": {
      "1": {
       "cfl": 1.0,
@@ -4436,6 +4534,13 @@
       "T": 0.4780498906941782,
       "err": 0.002686704665373116
      },
+     "F2S6+tc": {
+      "f_per_T": 3349.0228345731475,
+      "wall_per_T": 78.16521335415322,
+      "cell": "CFL 2",
+      "T": 0.4780498906941782,
+      "err": 0.0026813563378542005
+     },
      "F3adk2F2S6+tc": {
       "f_per_T": 2997.595079290019,
       "wall_per_T": 237.48902261045959,
@@ -4529,6 +4634,13 @@
       "T": 0.11951247267354455,
       "err": 5.16657369910365e-06
      },
+     "F2S6+tc": {
+      "f_per_T": 4342.6429759986595,
+      "wall_per_T": 76.18253974927548,
+      "cell": "CFL 1",
+      "T": 0.2390249453470891,
+      "err": 0.00010988517921309365
+     },
      "F3adk2F2S6+tc": null,
      "RK3": {
       "f_per_T": 12972.626122756112,
@@ -4610,6 +4722,7 @@
       "T": 0.11951247267354455,
       "err": 5.16657369910365e-06
      },
+     "F2S6+tc": null,
      "F3adk2F2S6+tc": null,
      "RK3": {
       "f_per_T": 12972.626122756112,
@@ -4685,6 +4798,7 @@
       "T": 0.11951247267354455,
       "err": 5.16657369910365e-06
      },
+     "F2S6+tc": null,
      "F3adk2F2S6+tc": null,
      "RK3": {
       "f_per_T": 12973.989548890022,
@@ -4912,6 +5026,11 @@
      "guarded": 2.0,
      "stable": 2.0,
      "first_fail": "1: floor at step 1"
+    },
+    "F2S6+tc": {
+     "guarded": 2.0,
+     "stable": 2.0,
+     "first_fail": "4: floor at step 1"
     },
     "F3adk2F2S6+tc": {
      "guarded": 2.0,
@@ -6329,7 +6448,7 @@
       "err": 9.116827034080505e-11,
       "step": 8612,
       "t": 0.05975623633676991,
-      "wall_cum": 93.71820859995205,
+      "wall_cum": 32.71783810004126,
       "counts_cum": {
        "f": 25836,
        "f_flow": 0,
@@ -6345,7 +6464,7 @@
      "split_own": {
       "err": 0.03983490024373672,
       "step": 11,
-      "wall_cum": 0.6158431000076234,
+      "wall_cum": 0.3764109000330791,
       "counts_cum": {
        "f": 0,
        "f_flow": 33,
@@ -6368,7 +6487,7 @@
        "11": {
         "err": 0.0057342045324300026,
         "step": 11,
-        "wall_cum": 0.38694340002257377,
+        "wall_cum": 0.23254029999952763,
         "counts_cum": {
          "f": 0,
          "f_flow": 33,
@@ -6384,7 +6503,7 @@
        "21": {
         "err": 0.007535457541220433,
         "step": 21,
-        "wall_cum": 0.783800599980168,
+        "wall_cum": 0.4098968000616878,
         "counts_cum": {
          "f": 0,
          "f_flow": 63,
@@ -6400,7 +6519,7 @@
        "31": {
         "err": 0.00915181433672282,
         "step": 31,
-        "wall_cum": 1.253562800004147,
+        "wall_cum": 0.6455380000406876,
         "counts_cum": {
          "f": 0,
          "f_flow": 93,
@@ -6422,7 +6541,7 @@
       "err": 1.9468745081726762e-10,
       "step": 17224,
       "t": 0.11951247267354455,
-      "wall_cum": 185.07668810000177,
+      "wall_cum": 68.41444840002805,
       "counts_cum": {
        "f": 51672,
        "f_flow": 0,
@@ -6438,7 +6557,7 @@
      "split_own": {
       "err": 0.057900087158803515,
       "step": 21,
-      "wall_cum": 1.2034667999250814,
+      "wall_cum": 0.7173311000224203,
       "counts_cum": {
        "f": 0,
        "f_flow": 63,
@@ -6461,7 +6580,7 @@
        "22": {
         "err": 0.020611322054208184,
         "step": 11,
-        "wall_cum": 0.5997214000672102,
+        "wall_cum": 0.1926180999726057,
         "counts_cum": {
          "f": 0,
          "f_flow": 33,
@@ -6477,7 +6596,7 @@
        "42": {
         "err": 0.02784910467424576,
         "step": 21,
-        "wall_cum": 1.099111600080505,
+        "wall_cum": 0.41855539998505265,
         "counts_cum": {
          "f": 0,
          "f_flow": 63,
@@ -6493,7 +6612,7 @@
        "62": {
         "err": 0.032311023115869926,
         "step": 31,
-        "wall_cum": 1.658918800065294,
+        "wall_cum": 0.727215199964121,
         "counts_cum": {
          "f": 0,
          "f_flow": 93,
@@ -6515,7 +6634,7 @@
       "err": 3.532581107636041e-10,
       "step": 34448,
       "t": 0.2390249453470891,
-      "wall_cum": 368.4782342999242,
+      "wall_cum": 130.4210753000807,
       "counts_cum": {
        "f": 103344,
        "f_flow": 0,
@@ -6531,7 +6650,7 @@
      "split_own": {
       "err": 0.10073031822260906,
       "step": 40,
-      "wall_cum": 2.359673999948427,
+      "wall_cum": 1.4037082999711856,
       "counts_cum": {
        "f": 0,
        "f_flow": 120,
@@ -6559,7 +6678,7 @@
       "err": 9.195657574092571e-10,
       "step": 68894,
       "t": 0.4780498906941782,
-      "wall_cum": 656.9015359999612,
+      "wall_cum": 258.3171929999953,
       "counts_cum": {
        "f": 206682,
        "f_flow": 0,
@@ -6575,7 +6694,7 @@
      "split_own": {
       "err": 0.18630932364539815,
       "step": 76,
-      "wall_cum": 4.718158799922094,
+      "wall_cum": 2.9403628000291064,
       "counts_cum": {
        "f": 0,
        "f_flow": 228,
@@ -6600,10 +6719,10 @@
     "4": {
      "T": 0.9560997813883564,
      "rk3_own": {
-      "err": 1.8674843362320097e-09,
+      "err": 1.867534891775098e-09,
       "step": 137784,
       "t": 0.9560997813883564,
-      "wall_cum": 1189.6834699999308,
+      "wall_cum": 510.87637940002605,
       "counts_cum": {
        "f": 413352,
        "f_flow": 0,
@@ -6617,15 +6736,15 @@
       }
      },
      "split_own": {
-      "err": 0.34421401295739645,
+      "err": 0.34298012233879843,
       "step": 146,
-      "wall_cum": 9.779403399908915,
+      "wall_cum": 5.7090716999955475,
       "counts_cum": {
        "f": 0,
        "f_flow": 438,
-       "Lk": 23228,
+       "Lk": 23223,
        "cg_solves": 1739,
-       "cg_its": 21489,
+       "cg_its": 21484,
        "kappa_evals": 1739,
        "cond_half": 292,
        "substeps": 146,
@@ -6643,24 +6762,135 @@
     },
     "8": {
      "T": 1.9121995627767128,
-     "rk3_own": null,
-     "split_own": null,
-     "rk3_lad": null,
-     "spl_lad": null
+     "rk3_own": {
+      "err": 3.764149588181337e-09,
+      "step": 275563,
+      "t": 1.9121995627767128,
+      "wall_cum": 1024.8530540000647,
+      "counts_cum": {
+       "f": 826689,
+       "f_flow": 0,
+       "Lk": 0,
+       "cg_solves": 0,
+       "cg_its": 0,
+       "kappa_evals": 0,
+       "cond_half": 0,
+       "substeps": 0,
+       "cg_nonconv": 0
+      }
+     },
+     "split_own": {
+      "err": 0.577588472551863,
+      "step": 284,
+      "wall_cum": 10.126177300000563,
+      "counts_cum": {
+       "f": 0,
+       "f_flow": 852,
+       "Lk": 44053,
+       "cg_solves": 3394,
+       "cg_its": 40659,
+       "kappa_evals": 3394,
+       "cond_half": 568,
+       "substeps": 284,
+       "cg_nonconv": 0
+      }
+     },
+     "rk3_lad": {
+      "status": "nonfinite at step 1",
+      "errs": {}
+     },
+     "spl_lad": {
+      "status": "not_run: ladder dt above the split's acoustic max (CFL 0.9)",
+      "errs": null
+     }
     },
     "16": {
      "T": 3.8243991255534255,
-     "rk3_own": null,
-     "split_own": null,
-     "rk3_lad": null,
-     "spl_lad": null
+     "rk3_own": {
+      "err": 7.334278412404255e-09,
+      "step": 551119,
+      "t": 3.8243991255534255,
+      "wall_cum": 2060.34218050004,
+      "counts_cum": {
+       "f": 1653357,
+       "f_flow": 0,
+       "Lk": 0,
+       "cg_solves": 0,
+       "cg_its": 0,
+       "kappa_evals": 0,
+       "cond_half": 0,
+       "substeps": 0,
+       "cg_nonconv": 0
+      }
+     },
+     "split_own": {
+      "err": 0.8253746545573608,
+      "step": 558,
+      "wall_cum": 17.26336900005117,
+      "counts_cum": {
+       "f": 0,
+       "f_flow": 1674,
+       "Lk": 78651,
+       "cg_solves": 6590,
+       "cg_its": 72061,
+       "kappa_evals": 6590,
+       "cond_half": 1116,
+       "substeps": 558,
+       "cg_nonconv": 0
+      }
+     },
+     "rk3_lad": {
+      "status": "nonfinite at step 1",
+      "errs": {}
+     },
+     "spl_lad": {
+      "status": "not_run: ladder dt above the split's acoustic max (CFL 0.9)",
+      "errs": null
+     }
     },
     "32": {
      "T": 7.648798251106851,
-     "rk3_own": null,
-     "split_own": null,
-     "rk3_lad": null,
-     "spl_lad": null
+     "rk3_own": {
+      "err": 1.91541992101877e-08,
+      "step": 1102231,
+      "t": 7.648798251106851,
+      "wall_cum": 4046.39546540007,
+      "counts_cum": {
+       "f": 3306693,
+       "f_flow": 0,
+       "Lk": 0,
+       "cg_solves": 0,
+       "cg_its": 0,
+       "kappa_evals": 0,
+       "cond_half": 0,
+       "substeps": 0,
+       "cg_nonconv": 0
+      }
+     },
+     "split_own": {
+      "err": 0.9682495483245904,
+      "step": 1104,
+      "wall_cum": 28.873145999968983,
+      "counts_cum": {
+       "f": 0,
+       "f_flow": 3312,
+       "Lk": 134473,
+       "cg_solves": 11859,
+       "cg_its": 122614,
+       "kappa_evals": 11859,
+       "cond_half": 2208,
+       "substeps": 1104,
+       "cg_nonconv": 0
+      }
+     },
+     "rk3_lad": {
+      "status": "nonfinite at step 1",
+      "errs": {}
+     },
+     "spl_lad": {
+      "status": "not_run: ladder dt above the split's acoustic max (CFL 0.9)",
+      "errs": null
+     }
     }
    },
    "cost_at_target": {
@@ -6708,15 +6938,15 @@
       "err": 0.0003285623449494948
      },
      "RK3": {
-      "f_per_T": 432331.4449458088,
-      "wall_per_T": 1244.308902855711,
+      "f_per_T": 432315.3639882568,
+      "wall_per_T": 529.023688762417,
       "cell": "own h",
-      "T": 0.9560997813883564,
-      "err": 1.8674843362320097e-09
+      "T": 7.648798251106851,
+      "err": 1.91541992101877e-08
      },
      "split": {
       "f_per_T": 1556.322916253855,
-      "wall_per_T": 20.97794099580432,
+      "wall_per_T": 10.802855728774238,
       "cell": "CFL 0.25",
       "T": 0.059756236336772274,
       "err": 0.00915181433672282
@@ -6754,11 +6984,11 @@
       "err": 0.0003285623449494948
      },
      "RK3": {
-      "f_per_T": 432331.4449458088,
-      "wall_per_T": 1244.308902855711,
+      "f_per_T": 432315.3639882568,
+      "wall_per_T": 529.023688762417,
       "cell": "own h",
-      "T": 0.9560997813883564,
-      "err": 1.8674843362320097e-09
+      "T": 7.648798251106851,
+      "err": 1.91541992101877e-08
      },
      "split": null
     },
@@ -6770,11 +7000,11 @@
      "F3adk2F1": null,
      "F3adk2F2": null,
      "RK3": {
-      "f_per_T": 432331.4449458088,
-      "wall_per_T": 1244.308902855711,
+      "f_per_T": 432315.3639882568,
+      "wall_per_T": 529.023688762417,
       "cell": "own h",
-      "T": 0.9560997813883564,
-      "err": 1.8674843362320097e-09
+      "T": 7.648798251106851,
+      "err": 1.91541992101877e-08
      },
      "split": null
     },
@@ -6786,11 +7016,11 @@
      "F3adk2F1": null,
      "F3adk2F2": null,
      "RK3": {
-      "f_per_T": 432331.4449458088,
-      "wall_per_T": 1244.308902855711,
+      "f_per_T": 432315.3639882568,
+      "wall_per_T": 529.023688762417,
       "cell": "own h",
-      "T": 0.9560997813883564,
-      "err": 1.8674843362320097e-09
+      "T": 7.648798251106851,
+      "err": 1.91541992101877e-08
      },
      "split": null
     }
@@ -6807,7 +7037,7 @@
       "err": 3.532581107636041e-10,
       "step": 34448,
       "t": 0.2390249453470891,
-      "wall_cum": 368.4782342999242,
+      "wall_cum": 130.4210753000807,
       "counts_cum": {
        "f": 103344,
        "f_flow": 0,
@@ -6823,7 +7053,7 @@
      "split_own": {
       "err": 0.10073031822260906,
       "step": 40,
-      "wall_cum": 2.359673999948427,
+      "wall_cum": 1.4037082999711856,
       "counts_cum": {
        "f": 0,
        "f_flow": 120,
@@ -6848,7 +7078,7 @@
       "err": 9.116827034080505e-11,
       "step": 8612,
       "t": 0.05975623633676991,
-      "wall_cum": 93.71820859995205,
+      "wall_cum": 32.71783810004126,
       "counts_cum": {
        "f": 25836,
        "f_flow": 0,
@@ -6864,7 +7094,7 @@
      "split_own": {
       "err": 0.03983490024373672,
       "step": 11,
-      "wall_cum": 0.6158431000076234,
+      "wall_cum": 0.3764109000330791,
       "counts_cum": {
        "f": 0,
        "f_flow": 33,
@@ -8780,6 +9010,110 @@
       "ref_limited": false
      }
     },
+    "F2S6+tc": {
+     "1": {
+      "cfl": 1.0,
+      "M": 33.333333333333336,
+      "dt": 0.0078125,
+      "T_end": 0.2421875,
+      "status": "failed at step 2: floor",
+      "completed": false,
+      "err_end": null,
+      "f_total": 252,
+      "wall_total_s": 1.975913199945353,
+      "f_per_step": 24.5,
+      "passes_mean": 2.5,
+      "inner_per_pass_mean": 2.4,
+      "inner_per_pass_max": 3,
+      "capped_steps": 0,
+      "guard_refusals": 1,
+      "fail": {
+       "mechanism": "floor",
+       "inner_cap_passes": 0,
+       "guard_refusals": 0,
+       "passes": 2,
+       "step": 2
+      },
+      "prec_label": "F2(S1e-06)",
+      "stable": false,
+      "ref_limited": false
+     },
+     "2": {
+      "cfl": 2.0,
+      "M": 66.66666666666667,
+      "dt": 0.015625,
+      "T_end": 0.484375,
+      "status": "ok",
+      "completed": true,
+      "err_end": 0.013659785174505506,
+      "f_total": 1833,
+      "wall_total_s": 54.87507650058251,
+      "f_per_step": 47.63333333333333,
+      "passes_mean": 3.8,
+      "inner_per_pass_mean": 4.0,
+      "inner_per_pass_max": 7,
+      "capped_steps": 0,
+      "guard_refusals": 24,
+      "fail": null,
+      "prec_label": "F2(S1e-06)",
+      "stable": true,
+      "ref_limited": false
+     },
+     "4": {
+      "cfl": 4.0,
+      "M": 133.33333333333334,
+      "dt": 0.03125,
+      "T_end": 0.96875,
+      "status": "failed at step 1: floor",
+      "completed": false,
+      "err_end": null,
+      "f_total": 840,
+      "wall_total_s": 3.9732953999191523,
+      "f_per_step": 37.0,
+      "passes_mean": 1.0,
+      "inner_per_pass_mean": 15.0,
+      "inner_per_pass_max": 15,
+      "capped_steps": 0,
+      "guard_refusals": 0,
+      "fail": {
+       "mechanism": "floor",
+       "inner_cap_passes": 0,
+       "guard_refusals": 0,
+       "passes": 1,
+       "step": 1
+      },
+      "prec_label": "F2(S1e-06)",
+      "stable": false,
+      "ref_limited": false
+     },
+     "8": {
+      "cfl": 8.0,
+      "M": 266.6666666666667,
+      "dt": 0.0625,
+      "T_end": 1.9375,
+      "status": "failed at step 1: floor",
+      "completed": false,
+      "err_end": null,
+      "f_total": 1751,
+      "wall_total_s": 23.294715999858454,
+      "f_per_step": 147.0,
+      "passes_mean": 1.0,
+      "inner_per_pass_mean": 70.0,
+      "inner_per_pass_max": 70,
+      "capped_steps": 0,
+      "guard_refusals": 0,
+      "fail": {
+       "mechanism": "floor",
+       "inner_cap_passes": 0,
+       "guard_refusals": 0,
+       "passes": 1,
+       "step": 1
+      },
+      "prec_label": "F2(S1e-06)",
+      "stable": false,
+      "ref_limited": false
+     }
+    },
     "F3adk2F2S6+tc": {
      "1": {
       "cfl": 1.0,
@@ -9409,6 +9743,7 @@
       "T": 0.12109375,
       "err": 7.987413039076676e-05
      },
+     "F2S6+tc": null,
      "F3adk2F2S6+tc": null,
      "RK3": {
       "f_per_T": 12803.612903225807,
@@ -9490,6 +9825,7 @@
       "T": 0.12109375,
       "err": 7.987413039076676e-05
      },
+     "F2S6+tc": null,
      "F3adk2F2S6+tc": null,
      "RK3": {
       "f_per_T": 12803.612903225807,
@@ -9571,6 +9907,7 @@
       "T": 0.12109375,
       "err": 7.987413039076676e-05
      },
+     "F2S6+tc": null,
      "F3adk2F2S6+tc": null,
      "RK3": {
       "f_per_T": 12803.612903225807,
@@ -9592,6 +9929,7 @@
      "F3adk2F1+nokept": null,
      "F3adk2F1+recompute": null,
      "F3adk2F2": null,
+     "F2S6+tc": null,
      "F3adk2F2S6+tc": null,
      "RK3": {
       "f_per_T": 12803.612903225807,
@@ -9778,6 +10116,11 @@
      "guarded": 2.0,
      "stable": 2.0,
      "first_fail": "1: floor at step 1"
+    },
+    "F2S6+tc": {
+     "guarded": 2.0,
+     "stable": 2.0,
+     "first_fail": "1: floor at step 2"
     },
     "F3adk2F2S6+tc": {
      "guarded": 2.0,

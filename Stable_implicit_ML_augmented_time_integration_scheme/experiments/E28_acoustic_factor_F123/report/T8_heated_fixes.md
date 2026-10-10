@@ -61,7 +61,7 @@ are "loaded" (shared laptop), so f-calls and products are the primary cost.
 | # | change | evidence | effect | verdict |
 |---|---|---|---|---|
 | 1 | adiabatic c in (a)'s Roe dissipation only (`ac`) | symbol (results/T8/T8_symbols.md); dense ripple probe; inner solves | At rest with heat it is WORSE: F1/F2 min Re at CFL 8 / 12 / 16 is 0.39 / 0.15 / −0.08, against 0.49 / 0.32 / 0.09 for (a). The heated Mach-0.3 symbol is unchanged. Inner solves on the wave at rest: 64–73 iterations at CFL 4–32. | rejected |
-| 2 | heat CG 1e-5 / 1e-7 / 1e-10 inside the preconditioner (`cg5` / `cg7` / `cg10`) | inner solves; marches on the wave at Mach 0.3 | Mach 0.3, CFL 4 / 8: 5 / 10 iterations for all three, against P's unstable true-checked solve. The CFL-4 march costs 22.6 f/step (cg5) against 27.7 (P), at equal error, but needs 4218 scalar heat matvecs per step against 3649. On the wave at rest, cg7 and cg10 diverge where cg5 takes 9 iterations, which is non-monotone (see the note under "Remaining queue"). CFL-8 march for cg5: cell wall cap after step 12 (load). | Partly. A tighter CG lowers f-calls slightly but raises heat matvecs. TH gives the same gain (23.2 f/step) at CG 1e-3, with fewer heat products, and also reaches CFL 8. Total wall per step is not decidable under load. **Prefer TH over tightening the CG.** |
+| 2 | heat CG 1e-5 / 1e-7 / 1e-10 inside the preconditioner (`cg5` / `cg7` / `cg10`) | inner solves; marches on the wave at Mach 0.3 | Mach 0.3, CFL 4 / 8: 5 / 10 iterations for all three, against P's unstable true-checked solve. The CFL-4 march costs 22.6 f/step (cg5) against 27.7 (P), at equal error, but needs 4218 scalar heat matvecs per step against 3649. On the wave at rest, cg7 and cg10 diverge where cg5 takes 9 iterations, which is non-monotone (see the note under "Remaining queue"). CFL-8 march for cg5: VOID (its wall cap counted the laptop sleep), rerun queued. | Partly. A tighter CG lowers f-calls slightly but raises heat matvecs. TH gives the same gain (23.2 f/step) at CG 1e-3, with fewer heat products, and also reaches CFL 8. Total wall per step is not decidable under load. **Prefer TH over tightening the CG.** |
 | 3A | F2 boost with the local \|u\| (`absu`) | dense ripple probe (results/T8/T8_dense_probe.md) | Worse: ripple at CFL 8 gives 0.11 against 0.37. | rejected |
 | 3B | boost off where u changes sign (`offsc`) | dense ripple probe; inner solves | Marginal. Ripple at CFL 8 / 16 / 32 gives 0.40 / −0.47 / −5.1 against 0.37 / −0.69 / −7.9, and it stays negative from CFL 16. Inner solves on the wave at rest: 45–70 iterations. | not adopted (no rung gained) |
 | 4 | E25 floor band, rescue pass at τ_in/10 (`P+band`) | marches on the wave at Mach 0.3 | At CFL 8 the band fires but the rescue fails (G/G0 3.0e-3) and the march fails at step 1. Kept-space reset (`P+reset`) completes 30 steps (err 0.219, 271 f/step). | The band does not rescue; the reset does. This confirms T3: the cause is drift in the recycled space. |
@@ -80,7 +80,7 @@ are "loaded" (shared laptop), so f-calls and products are the primary cost.
 | | P + reset | 18.0 | 29.0 | **271, 0.219** | fails step 1 |
 | | **P + TH** | **18.0, 9.86e-4** | **23.2, 8.97e-3** | **55.6, 0.219** | (queued) |
 | | P + TH + reset | 18.0 | 24.5 | 60.5, 0.219 | – |
-| | P + cg5 | 17.8 | 22.6 | wall cap at step 12 | fails step 1 |
+| | P + cg5 | 17.8 | 22.6 | VOID (the wall cap counted the 04:03-13:04 laptop sleep); rerun queued | fails step 1 |
 | | heat-only H + TH | fails step 1 | fails step 1 | fails step 1 | – |
 | wave at rest, heat 30 | heat-only H (production) | fails step 1 | fails step 1 | fails step 1 | – |
 | | P (T7) | – | 32 f/step, err 3.5e-2 (T7 march) | fails step 1 (T7) | – |
@@ -91,7 +91,7 @@ are "loaded" (shared laptop), so f-calls and products are the primary cost.
 | spot Mach 0.3, heat 30, CFL 4 | heat-only H / P / P + TH / H + TH | – | H and H+TH fail step 1; P and P+TH fail step 27 (floor) | – | – |
 
 **Heat-operator products per step, wave at Mach 0.3, CFL 4:** Lx is 313 for P+TH against 496 for P. Scalar matvecs
-are 3246 against 3649. Measured wall per step under load: 0.70 s against 5.14 s, but P ran under heavier load, so do
+are 3246 against 3649. Wall per step: VOID for any march active during the laptop sleep (04:03-13:04); the earlier 0.70 s vs 5.14 s figures are withdrawn, so do
 not read that as a cost ratio.
 
 **Against RK3 on the same f, wave at Mach 0.3 with heat 30.** P+TH at CFL 2 (error 9.9e-4) costs 18.0 / 0.0119 ≈

@@ -25,10 +25,10 @@ Cost at target error: for each target, the cheapest STABLE cell of each scheme (
 
 | target | ours best | H (parent) | RK3 | corrected split | f ratio ours/RK3 | f ratio ours/split |
 |---|---|---|---|---|---|---|
-| 0.01 | F3adk2F1: 32147 f/T, 481.8 s/T [loaded] (CFL 1, err 3.8e-03) | 44598 f/T, 781.1 s/T [loaded] (CFL 0.25, err 1.6e-03) | 432331 f/T, 1244.3 s/T [loaded] (own h, err 1.9e-09) | 1556 f/T, 21.0 s/T [loaded] (CFL 0.25, err 9.2e-03) | 0.07 | 20.66 |
-| 0.001 | F3adk2F2: 37402 f/T, 1281.3 s/T [loaded] (CFL 0.25, err 3.3e-04) | none | 432331 f/T, 1244.3 s/T [loaded] (own h, err 1.9e-09) | none | 0.09 | - |
-| 0.0001 | none | none | 432331 f/T, 1244.3 s/T [loaded] (own h, err 1.9e-09) | none | - | - |
-| 1e-05 | none | none | 432331 f/T, 1244.3 s/T [loaded] (own h, err 1.9e-09) | none | - | - |
+| 0.01 | F3adk2F1: 32147 f/T, 481.8 s/T [loaded] (CFL 1, err 3.8e-03) | 44598 f/T, 781.1 s/T [loaded] (CFL 0.25, err 1.6e-03) | 432315 f/T, 529.0 s/T [loaded] (own h, err 1.9e-08) | 1556 f/T, 10.8 s/T [loaded] (CFL 0.25, err 9.2e-03) | 0.07 | 20.66 |
+| 0.001 | F3adk2F2: 37402 f/T, 1281.3 s/T [loaded] (CFL 0.25, err 3.3e-04) | none | 432315 f/T, 529.0 s/T [loaded] (own h, err 1.9e-08) | none | 0.09 | - |
+| 0.0001 | none | none | 432315 f/T, 529.0 s/T [loaded] (own h, err 1.9e-08) | none | - | - |
+| 1e-05 | none | none | 432315 f/T, 529.0 s/T [loaded] (own h, err 1.9e-08) | none | - | - |
 
 ## spot_rest_h30
 
