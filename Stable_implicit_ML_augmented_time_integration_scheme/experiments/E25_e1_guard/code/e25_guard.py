@@ -57,6 +57,17 @@ FAMILY_DEFAULTS = {
                            "at 50/100/200/500/1000 dt_cond with 0/1/2/7/12 refusals, fails at 3000); recheck with the "
                            "new weights after order 4 is recovered"},
 }
+# Multistep history at t0 ("history_start"; how u_{n-1}, N_{n-1} are made before the first scheme step).  "rk3" = RK3 at
+# h_RK3 over the first interval (3M f; the gate default); "ts1" = first-order Taylor history from u0 alone
+# (u_{-1} = u0 - dt f0, f_{-1} = f0 - dt Jf0  =>  N_{-1} = N0 - dt Ndot0 for any L; 2 f; E27 code/c1_gate.py).
+# ADOPTED for the heater family 2026-10-10 (lane C1, coordinator under the phase-2 autonomy; E27 report/C1_starter_
+# tables.md): strong heater 450 h 216 f / 51 s vs 1562 f / 122 s at +2.1 % end error, 90 h unchanged error; weak heater
+# 300 h 172 vs 1049 f (+2.4 %), 90 h 267 vs 524 f (+0.7 %); ceilings unchanged.  Hot bump keeps "rk3" (every history at
+# full dt fails its start layer at t0 = 0; the ramp "tsr" is under test); Taylor-Green keeps "rk3" (ts1's one-step
+# O(dt^3) defect would show on a smooth case; ts2 / tsr to be checked for order 4 first).
+FAMILY_DEFAULTS["heater"]["history_start"] = "ts1"
+for _f in ("taylor_green", "blast", "hot_bump"):
+    FAMILY_DEFAULTS[_f]["history_start"] = "rk3"
 C_FAMILY = {k: v["c"] for k, v in FAMILY_DEFAULTS.items()}
 STATE_FAMILY = {"Q1a": "heater", "H1": "heater", "TGVr": "taylor_green", "TGV": "taylor_green", "B2": "blast",
                 "HOTCOND": "hot_bump"}
