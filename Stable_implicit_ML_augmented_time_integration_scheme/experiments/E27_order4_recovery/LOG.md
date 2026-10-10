@@ -189,3 +189,31 @@ Append-only. Times EDT, laptop clock.
   flag on every cell; chain stops on any code error). Chains: A 25454278 (TGV 128^3 ladder 2..150 + locks 10/40, TGV
   64^3 20x, weak heater ladder + locks 20/90), B 25454279 (determinism quartet, strong heater ladder + locks 90/450,
   hot bump ii5g 50..3000).
+- ~21:15 negative result (code/o1_quartic_probe.py): exactness on QUARTIC-in-time solutions (E D_J == 0, J = 0..4) with
+  the same step data is solvable (unique weight functions, any deg E >= 5) but the weights have a real pole at
+  x = -2.906 (R = 971 at -2.906): unusable. One more order of stiff accuracy would need one more datum (e.g. N_{n-2}),
+  i.e. a step-structure change -> idea recorded for Sanaa, not acted on.
+- Gate chains A/B pending on QOSMaxGRESPerUser (two O2 jobs hold the user's 2 GPUs). Gate tables wrapper
+  code/o1_gate_tables.py (E26 table code on E26 comparator entries fetched to results/GATE/e26_comparators + gate entries,
+  hot bump arm ii5g) tested on the empty set.
+- ~21:30 coordinator: O1's polynomial-exact set with the running denominator (pe_run, production form) gives 1.42e-10 /
+  1.78e-9 (order 3.64), as good as the exact φ-weights, with P/E unchanged → start-layer hypothesis (a) deprioritised;
+  remaining arms re-planned onto pe_run (o2_gpu arm "pe" = o1_gpu.install_set("pe_run"), read-only import). ~22:00
+  coordinator: the gate chains have priority on the 2-GPU per-user limit → my two PENDING successors cancelled
+  (25454291, 25453048; running jobs left alone), rat small-M converged-solve cells deferred to group S1R; no new
+  submissions until both gate chains run, then ≤ 2 GPUs.
+- RESULTS so far (Taylor–Green 128³, linear weights; o2 tables):
+  * (e) reference: RK3 h/8 vs h/4 differ by 2.5e-14 (40 h) and 8.5e-14 (400 h) ⇒ h/4 reference error ≈ 1e-13, three
+    decades below the smallest scheme error (1.2e-10). 64³: 2.2e-12 / 2.9e-12, = RK3(h) error / 63. RESOLVED: not a floor.
+  * (a1) derivative norms: |u'''| = 5.6e3 at t0 → 78 at 10 h → 53 at 20 h → 27 at 400 h (high-band share 1.00 → 0.08);
+    |u''''| 3.6e7 → 1.4e4 at 20 h. A fast heat-stiff transient is real (t0 state from WENO5-Z, f switched to linear
+    weights) and decays in ~10–20 h_RK3. 64³ the same (|u'''| 2.2e3 → 48 at 20 h).
+  * (a2) developed start (reference state at t0 + 100 h, window 300 h): running weights 2.71e-10 / 2.02e-9 / 1.10e-8 at
+    5× / 10× / 20× (orders 2.90, 2.44; from t0: 2.43); pe 1.17e-10 / 1.43e-9 at 10× / 20× (order 3.61; from t0 3.64);
+    exact weights 1.22e-9 at 20× (t0: 1.60e-9). The start costs ≤ 25 % of the error and does not change the order.
+    (a) CLOSED as an order explanation.
+  * (c2) converged solve, pe 20× from t0: 1.593e-9 vs 1.777e-9 adopted (−10 %), 19/19 steps by update round-off.
+  * Band split (|k|∞ ≤ 8 / 8–32 / > 32): the LOW band error is the same for running and pe weights (developed start:
+    4.6e-11 vs 4.9e-11 at 10×, 2.5e-10 vs 2.3e-10 at 20×; order ~2.2) and is 10× smaller where steps are accepted by E1
+    (kex 2.1e-11) or by the converged solve (pe dconv 1.9e-11) instead of the 1e-6 |G0| clause: a solve-tolerance share.
+    pe developed-start orders per band: low 2.21, mid 3.62, high 3.81.
