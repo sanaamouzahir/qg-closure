@@ -1,0 +1,28 @@
+{
+ "set": "pe_run",
+ "heat_form": "T",
+ "starter": "ts1",
+ "stall2g": true,
+ "kinds": [
+  "NEW"
+ ],
+ "order": [
+  "H1_128",
+  "Q1a_128"
+ ],
+ "ladder_override": {
+  "H1_128": [
+   450,
+   1000,
+   1500
+  ],
+  "Q1a_128": [
+   300,
+   540
+  ]
+ },
+ "why": "lane C1: heat-CG tolerance 1e-4 on the adopted heater base (ONE change vs results/C1_hb): without stall2g 1e-4 gave -10 % f and wall at 450 h / weak 300 h but failed 1000 h at step 1",
+ "cfg": {
+  "tau_cg": 0.0001
+ }
+}

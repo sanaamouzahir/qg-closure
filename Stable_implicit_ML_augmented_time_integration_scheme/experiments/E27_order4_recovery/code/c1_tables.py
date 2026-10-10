@@ -27,7 +27,10 @@ def arms():
             continue
         c = json.load(open(d))
         extra = [k for k in ("cfg", "heat_rich", "onepass_c", "profile") if c.get(k) is not None]
-        if extra:
+        if c.get("stall2g"):
+            base = "C1_hb" if extra else "C1_ts1"
+            extra = ["stall2g"] + extra
+        elif extra:
             base = "C1_pf_ts1" if c["set"] == "pe_pfloor" else "C1_ts1"
         else:
             base = "GATE_TP" if c["set"] == "pe_pfloor" else "GATE_T"

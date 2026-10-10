@@ -484,3 +484,13 @@ Append-only. Times EDT, laptop clock.
   672 / 590 / 476 f vs 665 / 611 / 577, wall 87.0 / 86.1 / 77.6 s vs 83.3 / 80.2 / 73.4: f falls with M, wall does not
   (RK3 steps are cheap in wall on Taylor-Green). Not proposed for Taylor-Green below 120x; to A1 as an option.
 - 2026-10-10 15:31 EDT coordinator: high-value single-entry jobs on mit_normal_gpu at nice 500 (code/o2_one.slurm; preemptable chains stay queued; first record wins, later duplicates go to entries/dups): freeze full marches weak heater 20× / 10× (o2_stall MARCH) and R1's blast 64³ 1× (code/o2_e30.py, thin read-only wrapper of E30's driver, R1's reference, outputs in results/O2/E30) — jobs 25516999-25517001; provisional-base ceiling cells P2 strong heater 1000/1500/2250 h, weak heater 400/540/675/900 h, hot bump 1000/3000 — 25517002-25517010; long Taylor–Green reference TR 25517011 and TL 300/400/600/800× (afterok) 25517012-25517015. R1 note read: the blast fails at step 12 by new limiting of 48 faces then a 2-cycle at 0.30‖G0‖; O1's frozen-v3 re-captures per base state (explained, findings item 12).
+- 2026-10-10 15:41 EDT heat-CG 1e-4 extension (C1_pf_ts1_cg4, gate stop rule): 90 h 713 f / 97.9 s vs 718 / 93.6 (+4.6 % wall), weak 90 h
+  270 / 39.2 vs 269 / 36.6 (+7 % wall); strong heater 1000 h FAILS at step 1 (the 1e-3 cell completes): MIXED, not
+  adopted. Rerun on the full adopted heater base (stall2g) queued: C1_hb (pe_run + ts1 + T form + stall2g; 450 / 1000 /
+  1500 / 90 h, weak 300 / 540 / 90 h) and C1_hb_cg4 (one change: 1e-4), job C1k 25518542. c1_gate.py gained the
+  stall2g option (verbatim copy of o2_cg.make_stall2(guard=True)).
+- 2026-10-10 15:41 EDT Taylor-Green order check complete (10 / 20 / 40 / 80x, end error at 400 h; GATE_TP = RK3 start):
+  RK3 start 1.30e-10 / 1.60e-9 / 4.26e-8 / 2.54e-7; ts1 4.82e-10 / 3.75e-9 / 5.16e-8 / 3.67e-7 (one-step O(dt^3)
+  defect visible: 3.7x at 10x); ts2 1.67e-10 / 1.74e-9 / 3.16e-8 / 2.85e-7; tsr 1.33e-10 / 1.61e-9 / 4.27e-8 /
+  2.58e-7 (= RK3 start to 1-2 %). tsr is the order-safe starter; on Taylor-Green it saves f (577 -> 476 at 80x) but
+  not wall at <= 80x.
