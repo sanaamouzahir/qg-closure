@@ -214,3 +214,18 @@ them (git log of this file); content unchanged.
     survives. The candidate applies ONE mask — the union of the two states — to every f call for the rest of the step,
     triggered by a stalled pass whose iterate changes the mask; it needs stall2g so that a third iterate exists. Built as
     a diagnostic replay arm only (flag off by default), queued after the stall2g cells.
+
+13. (2026-10-10 13:59 EDT) FOR O1 — Ṅ_n data, the STABLE version. The full quartic (θ = 1) is ruled out: in the scalar model
+    (converged step, exact weights, all z_L ∈ {0} ∪ −[1e-3, 2000], z_N on rays 90°…180°, |z_N| ≤ 1000) max ρ = 1.75
+    (imaginary axis, |z_N| = 1000, z_L = 0; negative real axis 1.73). The blend W = θ·W_quartic + (1 − θ)·W_cubic (cubic
+    exactness kept ⇒ 4th order) has max ρ = 1.000 for θ ≤ 0.7, 1.19 at 0.8, 1.45 at 0.9. 1D mirror, θ = 0.7, exact
+    weights, developed start, tight solve, ε 1e-8 (code/o2_h5.py, env O2_H5_THETA):
+    | case, M | production cubic | θ = 0.7 blend | ratio |
+    |---|---|---|---|
+    | entropy wave 16 / 8 / 4 / 2 | 2.244e-9 / 1.688e-10 / 1.315e-11 / 2.254e-12 | 6.075e-10 / 4.730e-11 / 3.312e-12 / 2.221e-13 | 3.7 / 3.6 / 4.0 / 10 |
+    | heated pulse 16 / 8 / 4 / 2 | 8.371e-7 / 6.225e-8 / 4.161e-9 / 2.259e-10 | 2.278e-7 / 1.781e-8 / 1.249e-9 / 8.277e-11 | 3.7 / 3.5 / 3.3 / 2.7 |
+    Orders 3.68 / 3.84 / 3.90 (entropy wave; the cubic's small-Δt drop to 2.54 is gone) and 3.68 / 3.83 / 3.92 (heated
+    pulse). Equal-error step gain ≈ 3.5^{1/4} ≈ 1.37×. Cost: Ṅ_n = the previous step's stored slope product (reuse item 5)
+    − L f_n: one L application, no f (production would need its rational form + the option-B ρ map: O1). 3D exact-weight
+    check of θ = 0.7 queued (O2 chain A, group S7: Taylor–Green 128³ developed start, converged solve, 5/10/20×;
+    comparator exact cubic 9.022e-11 / 1.209e-9 at 10 / 20×). 3D θ = 1 for the record: 7.19e-12 / 3.63e-11 / 1.75e-10.

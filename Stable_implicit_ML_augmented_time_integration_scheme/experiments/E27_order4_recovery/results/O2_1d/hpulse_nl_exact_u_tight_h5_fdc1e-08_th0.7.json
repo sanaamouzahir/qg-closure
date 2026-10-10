@@ -1,0 +1,83 @@
+{
+ "doc": "E27 Part B' lane O2, laptop mechanism check for hypothesis (d) (frozen kappa' in L) in the 1D mirror of A2.\n\nDifferences from a2_ladder (each declared): (1) DEVELOPED start: the reference integrator (classical RK4, h_RK3/32,\nlinear-weight f) marches the analytic initial state for T_DEV = 100 h_RK3 first, so the initial layer of the analytic\ndata (which spoiled the A2 1D orders) has decayed; (2) the scheme's start history u_{-1}, u_0 = reference states at\nt_dev and t_dev + dt (exact); (3) a FIXED window T_W = 160 h_RK3 after t_dev for every M in {2, 4, 8, 16}\n(|x|_max = M h_RK3 |lambda|_max), errors at the common end time.  Heat variants: 'nl' (kappa = kap0 T^3, production),\n'kconst' (kappa frozen to kap0 Tc^3: heat linear in T), 'klin' (constant kappa and T = E/(rho0 c_v) in the heat term:\nL exact, N = flow only).  Weights: wmode (exact_u = exact phi-weights, dense).  Solve: --tight (a2 definition).\nUsage: python o2_1d_dev.py <case> <variant> <wmode> [--tight]  ->  ../results/O2_1d/<case>_<variant>_<wmode>[_tight].json\n",
+ "cells": {
+  "16": {
+   "M": 16,
+   "dt": 0.00019232699999793156,
+   "x_max": 36.144,
+   "steps": 9,
+   "err": 2.2779565856833813e-07,
+   "status": "ok",
+   "f_calls": 10578,
+   "passes": 41,
+   "stops": {
+    "tight_floor": 9
+   },
+   "wall_s": 178.6037137999665
+  },
+  "8": {
+   "M": 8,
+   "dt": 9.616349999896578e-05,
+   "x_max": 18.072,
+   "steps": 19,
+   "err": 1.7814300590180406e-08,
+   "status": "ok",
+   "f_calls": 20480,
+   "passes": 76,
+   "stops": {
+    "tight_floor": 19
+   },
+   "wall_s": 376.62760920007713
+  },
+  "4": {
+   "M": 4,
+   "dt": 4.808174999948289e-05,
+   "x_max": 9.036,
+   "steps": 39,
+   "err": 1.2491991936282924e-09,
+   "status": "ok",
+   "f_calls": 2408,
+   "passes": 139,
+   "stops": {
+    "tight_floor": 39
+   },
+   "wall_s": 400.87466840003617
+  },
+  "2": {
+   "M": 2,
+   "dt": 2.4040874999741445e-05,
+   "x_max": 4.518,
+   "steps": 79,
+   "err": 8.277472816176942e-11,
+   "status": "ok",
+   "f_calls": 4036,
+   "passes": 322,
+   "stops": {
+    "tight_floor": 79
+   },
+   "wall_s": 614.8473400999792
+  }
+ },
+ "case": "hpulse",
+ "variant": "nl",
+ "wmode": "exact_u",
+ "tight": true,
+ "h_rk3": 1.2020437499870723e-05,
+ "lambda_max": 187929.9318368649,
+ "kap0": 0.7071010730960332,
+ "T_dev_over_h": 100.0,
+ "T_w_over_h": 160.0,
+ "kconst": {
+  "on": false
+ },
+ "ref_selferr": 1.0321408681744741e-13,
+ "ref_wall_s": 98.3759079000447,
+ "lat": "un",
+ "interp": "h5",
+ "fd_eps_c": 1e-08,
+ "orders": {
+  "2->4": 3.915669365256202,
+  "4->8": 3.833960394416765,
+  "8->16": 3.676632503941866
+ }
+}
