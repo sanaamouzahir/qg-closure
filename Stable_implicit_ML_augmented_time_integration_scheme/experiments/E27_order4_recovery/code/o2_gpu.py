@@ -91,8 +91,13 @@ GROUPS = {
             "CELL|H1_128|c0|x1000|pe|drift+fdacc2", "CELL|Q1a_128|c0|x300|pe|drift+fdacc2",
             "CELL|TGVL_128|c0|x20|pe|tight+reset+drift", "CELL|TGVL_128|c0|x20|pe|tight+drift",
             "CELL|H1_128|c0|x1000|rat|tight+reset+drift"]),
-    "S2": (["CELL|TGVL_128|c100|x%d|pe|%s" % (M, v) for v in ("Lmid", "Lpred") for M in (10, 5, 20)]
-           + ["CELL|TGVL_128|c100|x%d|pe|Lref1" % M for M in (10, 20)]),
+    # trimmed 2026-10-10 ~01:45 EDT (verdict reached: Lmid = L(u_n) to 4 digits at 5/10/20x, Lpred at 10x; gate first)
+    # quartic N data with Ndot_n (1D: 22-87x more accurate, ~5th order): 3D exact-weight check, developed start,
+    # converged solve, Krylov tol 1e-12; matched comparator = exact cubic weights (kex) in the same setting
+    "S6": (["CELL|TGVL_128|c100|x%d|k5|dconv+kt12" % M for M in (10, 20, 5)]
+           + ["CELL|TGVL_128|c100|x%d|kex|dconv+kt12" % M for M in (10, 20)]),
+    "S2": (["CELL|TGVL_128|c100|x%d|pe|Lmid" % M for M in (10, 5, 20)] + ["CELL|TGVL_128|c100|x10|pe|Lpred",
+            "CELL|TGVL_128|c100|x10|pe|Lref1"]),
 }
 MAX_ATTEMPTS = 3
 
@@ -500,12 +505,17 @@ def run_cell(cx, case, c0, M, arm, var):
     eid = "CELL|%s|c%d|x%d|%s|%s" % (case, c0, M, arm, var)
     import jax.numpy as jnp
     S6 = Z.S6
-    if var == "kt12":
-        assert arm == "kex"
+    if "kt12" in var.split("+"):
+        assert arm in ("kex", "k5")
         _pc = K.phi_comb
         K.phi_comb = lambda *a, **k: _pc(*a, **dict(k, tol=min(k.get("tol", 1e-12), 1e-12)))
         K.TOL = 1e-12
-    if arm == "pe":
+    if arm == "k5":
+        import o2_krylov5 as K5                           # quartic N data (Ndot_n added), exact weights by Krylov
+        K.make_exact_forms = lambda *a_, **k_: K5.make_forms_h5(lambda: F.CUR["st"], B.scale_now)
+        B.install_arm("kex")
+        B.MODE["arm"] = "k5"
+    elif arm == "pe":
         import o1_gpu as O1                               # O1's install_set: weight swap + preconditioner (read-only)
         O1.A4.log = log
         PE["info"] = O1.install_set("pe_run")
@@ -592,7 +602,8 @@ def run_cell(cx, case, c0, M, arm, var):
                                            "err", "n_f", "n_f_diag", "wall_s", "failed", "fail_reason", "e_raw_final",
                                            "floor_over_G0", "o2_drift", "inner_its_per_pass")})
     out = {"status": row.get("status"), "case": case, "c0": c0, "M": M, "arm": arm, "var": var,
-           "arm_desc": B.ARM_DESC.get(arm, "O1 polynomial-exact set pe_run (running E), production form"), "pe_set": PE.get("info"), "var_desc": VAR_DESC.get(var, var), "eps_c": float(F.S8.EPS_C), "dt": M * cx.S.h_rk3, "h_rk3": cx.S.h_rk3,
+           "arm_desc": B.ARM_DESC.get(arm, {"pe": "O1 polynomial-exact set pe_run (running E), production form",
+                                         "k5": "QUARTIC N data (N_{n-1}, N_n, Ndot_n, N_{n+1}, Ndot_{n+1}), exact phi-weights by Krylov, unmultiplied form; Ndot_n central FD (2 f)"}.get(arm, arm)), "pe_set": PE.get("info"), "var_desc": VAR_DESC.get(var, var), "eps_c": float(F.S8.EPS_C), "dt": M * cx.S.h_rk3, "h_rk3": cx.S.h_rk3,
            "t_start": cx.S.t + c0 * cx.S.h_rk3, "end_over_h": end, "n_intervals": nint, "errs": errs,
            "err_end": errs.get(end), "bands": band_rows, "totals": tot, "steps": slim,
            "krylov_stats": dict(K.STATS), "lplace": dict(LST), "gcro": dict(GSTATE), "outer_cap": F.P.NEW.get("outer_cap"),

@@ -27,11 +27,18 @@ Z, F, O, GD, GB = GT.Z, GT.F, GT.O, GT.GD, GT.GB
 CELLS = [("TGVL_128", "gt", 20), ("TGVL_128", "gt", 120), ("Q1a_128", "g", 20), ("Q1a_128", "g", 400),
          ("HOT_64", "ii5g", 200), ("HOT_64", "ii5g", 1000)]
 TOLS = ("1e-05", "1e-07")
-ARM = {c: a for c, a, _ in CELLS}
+
+
+# inner (GCRO) tolerance family (added 2026-10-10 01:50 EDT): the strong-heater 1000 h step that fails by a chord stall
+# at tau_in 3e-2 converged to round-off with tau_in 1e-8 (O2 SD tight+reset); ONE change tau_in, production stop + band
+TI_CELLS = [("H1_128", "g", 1000), ("H1_128", "g", 450)]
+TI_TOLS = ("3e-03", "3e-04")
+ARM = {c: a for c, a, _ in CELLS + TI_CELLS}
 
 
 def entries():
-    return ["CG|%s|x%d|%s" % (c, M, t) for t in TOLS for c, _, M in CELLS]
+    return (["TI|%s|x%d|%s" % (c, M, t) for t in TI_TOLS for c, _, M in TI_CELLS]
+            + ["CG|%s|x%d|%s" % (c, M, t) for t in TOLS for c, _, M in CELLS])
 
 
 def epath(eid):
@@ -84,7 +91,7 @@ def run_entry(eid):
     if done(eid):
         print("already recorded: %s" % eid)
         return
-    _, case, Mx, tol = eid.split("|")
+    kind, case, Mx, tol = eid.split("|")
     M = int(Mx[1:])
     os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + GT.DETFLAG).strip()
     redirect(tol)
@@ -96,8 +103,12 @@ def run_entry(eid):
     assert GB.GUARD["c"] == 1e-3 and GB.BAND["on"] and GB.BAND["gcro_patched"], (GB.GUARD, GB.BAND)
     if cs.get("hot"):
         Z.X.CONF["heater"] = dict(Z.X.CONF["heater"], items=GD.e1_items("heater"), e10_variant="V135")
-    F.P.NEW = dict(F.P.NEW, tau_cg=float(tol))           # THE one change
-    log("start %s tau_cg %s (job %s, %s)" % (eid, F.P.NEW["tau_cg"], os.environ.get("SLURM_JOB_ID"),
+    if kind == "CG":
+        F.P.NEW = dict(F.P.NEW, tau_cg=float(tol))       # THE one change (heat-CG tolerance)
+    else:
+        oc = F.arm_conf                                  # THE one change (GCRO inner tolerance tau_in)
+        F.arm_conf = lambda c_, a_: dict(oc(c_, a_), tau_in=float(tol))
+    log("start %s tau_cg %s tau_in %s (job %s, %s)" % (eid, F.P.NEW["tau_cg"], tol if kind == "TI" else "conf", os.environ.get("SLURM_JOB_ID"),
                                               os.environ.get("SLURMD_NODENAME")))
     cx = Z.make_ctx(case)
     O._capture()
@@ -105,7 +116,9 @@ def run_entry(eid):
     row = Z.guarded(GT.run_new_gate, cx, case, M, ARM[case])
     if row is None:
         return
-    row["tau_cg"] = float(tol)
+    row["tau_cg"] = float(tol) if kind == "CG" else F.P.NEW.get("tau_cg")
+    row["tau_in"] = float(tol) if kind == "TI" else None
+    row["one_change"] = "tau_cg" if kind == "CG" else "tau_in"
     row["tau_cg_pred"] = F.P.NEW.get("tau_cg_pred")
     row["o2_sums"] = sums(row)
     row["entry_wall_s"] = time.perf_counter() - t0

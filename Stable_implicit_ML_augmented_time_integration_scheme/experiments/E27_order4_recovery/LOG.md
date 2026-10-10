@@ -318,3 +318,13 @@ Append-only. Times EDT, laptop clock.
   (d) as "where L is frozen" closed. Heated pulse 1D: κ0 T³ orders 4.20/3.90/3.75, constant κ 3.93/3.86/3.73 (the M²
   term hidden below a 100× larger 4th-order error). Drift arms finished; tight 1e-10 + reset fails as expected
   (Taylor–Green 20×: FD residual floor; strong heater 1000 h: chord stall at step 2).
+- 2026-10-10 01:34 EDT SD complete. Tight 1e-10 solve: Taylor–Green 20× pe fails at the pass cap with or without reset (updates at
+  round-off 9.3e-14 from pass 5; residual FD floor 4.67e-10 |G0|) — reset does not help, as the floor is FD noise.
+  Strong heater 1000 h (running weights) with tight + reset: the Newton updates converge to round-off
+  (1.5e-4, 1.7e-5, 1.7e-7, 2.6e-9, 1.1e-10, 6e-12, 6.5e-13) where production stalls at pass 2 (floor 2.09e-2 |G0|) —
+  the step fails only because 1e-10 lies below the FD floor. ⇒ the strong-heater floor failure at 1000 h is a
+  loose-inner-tolerance chord stall (τ_in 3e-2); one-change test τ_in 3e-3 / 3e-4 with the GATE configuration (pe_run,
+  band, deterministic) added to code/o2_cg.py (entries TI|H1_128|x1000|… and x450, before the heat-CG cells).
+  Quartic Ṅ_n variant: 3D exact-weight Krylov arm 'k5' (code/o2_krylov5.py; laptop machine check test_krylov5.py vs
+  dense: worst 6.7e-11, PASS) queued as group S6 (job o2_S6 25471552, nice 1000). Heated pulse 1D quartic: 3.80e-8 /
+  1.47e-9 / 4.76e-11 / 3.13e-12 vs cubic 8.37e-7 / 6.23e-8 / 4.16e-9 / 2.26e-10 (22–87×; orders 4.69 / 4.95 / 3.93).
