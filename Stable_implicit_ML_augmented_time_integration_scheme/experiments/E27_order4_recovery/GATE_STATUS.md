@@ -31,7 +31,15 @@ pe_run + T form is the cheaper-per-step alternative if the hot-bump ceiling is n
 Answer checks (T form): TGV 10× 5/10, 40× 9/10; strong heater 90× 10/10, 450× 9/10; weak heater 20× 10/10, 90× 10/10.
 Per-cell cost decomposition (steps, passes, inner its, f by purpose, L / frozen-L, heat CG, wall by phase):
 report/GATE_cost_decomposition.md. Taylor–Green cost is dominated by inner iterations (acoustic stiffness: 2–4 its/pass
-at 10–20×, 52–100 at 120–200×); the heaters spend 7–20 f/step (split: 3) and ~0.9–3.6 s/step.
+at 10–20×, 52–100 at 120–200×); the heaters spend 7–20 raw f per scheme step (start interval excluded; split: 3 f per substep) and ~0.9–3.6 s per step.
+Taylor–Green inner-iteration baseline for the acoustic factor: report/O1_tgv_inner_profile.md.
+DEFERRED for Sanaa (coordinator 2026-10-10): E25 BAND_VALIDATION_TODO remaining items (E25 WENO-Z cells, blasts,
+strong heater 1000 h replicas — 1000 h fails for every set in this config) and the E26 unpause (the gate cells already are
+E26's cell code with the new weights, band on, hot bump ii5g); driver ready: code/o1_band.py (pe_run only; needs the
+Route-2 / T-form preconditioner port for pe_pfloor).
+Per-step cost vs cell totals: the cell totals include the RK3 start interval (3 f per h_RK3 substep), which dominates at
+large M (strong heater 450 h: 1353 of 1566 f; weak heater 300×: 903 of 1067; hot bump 1000: 3003 of 3368); per scheme
+step the heaters cost 7–20 raw f (report/GATE_cost_decomposition.md, column check sums verified).
 Coordinator decision (recorded): E29 (acoustic factor) proceeds to the cluster on the best base (pe_run + T form, swap to
 pe_pfloor if GATE_TP favours it — it does on the hot bump); the failing gate item is cost, which on Taylor–Green is the
 acoustic inner-iteration count the acoustic factor removes; heater cost goes to a separate cost lane.

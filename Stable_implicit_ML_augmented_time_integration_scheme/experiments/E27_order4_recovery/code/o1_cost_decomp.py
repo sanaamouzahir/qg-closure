@@ -55,6 +55,8 @@ def cell_rows(g):
                      "A_s": mean([s.get("A_s") for s in ss]), "M_s": mean([s.get("Minv_s") for s in ss]),
                      "wall": mean([s.get("wall_s") for s in ss]), "ph": ph,
                      "start_f": st.get("fcount_start") or st.get("f_calls_rk3"),
+                     "total_f": (r.get("totals") or {}).get("f_raw_total"),
+                     "steps_f": sum(int(s.get("n_f") or 0) for s in (r.get("steps") or [])),
                      "start_wall": (st.get("wall_rk3_s") or 0) + (st.get("wall_hist_s") or 0),
                      "t_f_ms": r.get("t_f_ms")})
     return rows
@@ -66,27 +68,32 @@ def main():
          "Columns: steps; passes/step; inner its/pass; f/step [res_base + res_slope + prod1 + prod2]; f per inner it; "
          "exact-L / frozen-L applications per step; heat CG its per step; predictor CG its per step; wall s per step "
          "[A part / M^-1 part of the inner solve]; phases (s): b predictor, c F, h G0, i solve, k G; start interval "
-         "(f, wall s). t_f = wall of one f call (ms). Failed steps excluded from the means.", ""]
+         "(f, wall s). t_f = wall of one f call (ms). Failed steps excluded from the means.",
+         "", "**Units.** Every per-step column is per SCHEME step of the cell (start interval excluded). The cell totals of "
+         "the gate tables (raw f) = sum over scheme steps + the RK3 start interval (ceil(M) RK3 substeps at h_RK3, 3 f each, "
+         "+ 3 f of history): at large M the start interval dominates the total (strong heater 450 h: 1353 of 1566 f; weak "
+         "heater 300x: 903 of 1067; hot bump 1000: 3003 of 3368), so total / steps is NOT the per-step cost.", ""]
     for g, desc in SETS:
         rows = cell_rows(g)
         if not rows:
             continue
         L += ["## %s — %s" % (g, desc), "",
-              "| cell | status | steps | passes | its/pass | f/step [base+slope+p1+p2] | f/it | L / Lk | heat CG | pred CG | "
-              "wall/step [A / M] | phases b / c / h / i / k | start f / wall | t_f ms |",
-              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+              "| cell | status | scheme steps | passes per step | inner its per pass | raw f per scheme step [res_base + res_slope + prod1 + prod2] | f per inner it | exact-L / frozen-L applications per step | heat CG its per step | predictor CG its per step | "
+              "wall s per step [A part / M^-1 part] | phase wall s per step: predictor / F / G0 / inner solve / true G | RK3 start interval: raw f / wall s | check: steps x f/step + start f = cell total raw f | t_f ms |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for x in rows:
             fb = x["fb"]
             ph = x["ph"]
+            chk = "%s + %s = %s (table %s)" % (x["steps_f"], x["start_f"], (x["steps_f"] or 0) + (x["start_f"] or 0), x["total_f"])
             L.append("| %s | %s | %d | %s | %s | %s [%s+%s+%s+%s] | %s | %s / %s | %s | %s | %s [%s / %s] | %s / %s / %s / %s / %s | "
-                     "%s / %s | %s |" % (
+                     "%s / %s | %s | %s |" % (
                          x["cell"], x["status"], x["steps"], f(x["passes"]), f(x["its_per_pass"]), f(x["f_step"], "%.1f"),
                          f(fb["res_base"], "%.1f"), f(fb["res_slope"], "%.1f"), f(fb["prod1"], "%.1f"),
                          f(fb["prod2"], "%.1f"), f(x["f_per_it"]), f(x["nL"], "%.0f"), f(x["nLk"], "%.0f"),
                          f(x["cg_heat"], "%.0f"), f(x["pred_cg"], "%.0f"), f(x["wall"], "%.3f"), f(x["A_s"], "%.3f"),
                          f(x["M_s"], "%.3f"), f(ph.get("b_predictor"), "%.3f"), f(ph.get("c_F"), "%.3f"),
                          f(ph.get("h_G0"), "%.3f"), f(ph.get("i_solve"), "%.3f"), f(ph.get("k_G"), "%.3f"),
-                         x["start_f"], f(x["start_wall"], "%.1f"), f(x["t_f_ms"], "%.1f")))
+                         x["start_f"], f(x["start_wall"], "%.1f"), chk, f(x["t_f_ms"], "%.1f")))
         L.append("")
     open(OUT, "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
     print("written", OUT)
