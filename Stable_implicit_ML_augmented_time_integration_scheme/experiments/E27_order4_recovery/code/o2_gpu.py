@@ -96,6 +96,9 @@ GROUPS = {
     # converged solve, Krylov tol 1e-12; matched comparator = exact cubic weights (kex) in the same setting
     "S6": (["CELL|TGVL_128|c100|x%d|k5|dconv+kt12" % M for M in (10, 20, 5)]
            + ["CELL|TGVL_128|c100|x%d|kex|dconv+kt12" % M for M in (10, 20)]),
+    # conditional reset (coordinator 2026-10-10 ~02:00 EDT): reset only after a no-progress pass; same cells as SD
+    "SD2": (["CELL|H1_128|c0|x1000|rat|drift+creset", "CELL|Q1a_128|c0|x300|rat|drift+creset",
+             "CELL|TGVL_128|c0|x20|pe|drift+creset", "CELL|TGVL_128|c0|x10|pe|drift+creset"]),
     "S2": (["CELL|TGVL_128|c100|x%d|pe|Lmid" % M for M in (10, 5, 20)] + ["CELL|TGVL_128|c100|x10|pe|Lpred",
             "CELL|TGVL_128|c100|x10|pe|Lref1"]),
 }
@@ -396,6 +399,16 @@ def install_gcro(mode, instrument):
         def solve(self, b, kept):
             st = F.CUR["st"]
             pre = {"kept_in": kept.n}
+            if mode == "creset" and kept.n:
+                # coordinator 2026-10-10: reset ONLY when the last pass made no progress, |G_k| > 0.9 |G_{k-1}|
+                rule = getattr(st, "_e1_rule", None)
+                h = list(getattr(rule, "hist", []) or [])
+                pre["G_hist_len"] = len(h)
+                if len(h) >= 2 and h[-1] > 0.9 * h[-2]:
+                    for fn in ("U", "C", "H1", "H2"):
+                        getattr(kept, fn).clear()
+                    pre["creset_fired"] = True
+                    GSTATE["creset_fired"] = GSTATE.get("creset_fired", 0) + 1
             if mode == "reset" and kept.n:
                 for fn in ("U", "C", "H1", "H2"):
                     getattr(kept, fn).clear()
@@ -524,9 +537,9 @@ def run_cell(cx, case, c0, M, arm, var):
         B.install_arm(arm)
     parts = var.split("+")                                # composable diagnostics, e.g. "dconv+eps01"
     GSTATE["fdacc"] = 2 if "fdacc2" in parts else ("fdacc" in parts)
-    if "drift" in parts or "reset" in parts or "recomp" in parts or "contin" in parts:
+    if any(q in parts for q in ("drift", "reset", "recomp", "contin", "creset")):
         install_gcro("reset" if "reset" in parts else ("recomp" if "recomp" in parts else
-                     ("contin" if "contin" in parts else "carry")), "drift" in parts)
+                     ("contin" if "contin" in parts else ("creset" if "creset" in parts else "carry"))), "drift" in parts)
     if any(q in ("dconv",) or q.startswith("L") for q in parts):
         install_dconv()
     for q in parts:
@@ -540,7 +553,7 @@ def run_cell(cx, case, c0, M, arm, var):
             assert F.S8.EPS_C == e and F.R.S8.EPS_C == e, (F.S8.EPS_C, F.R.S8.EPS_C)
         elif q == "tight":
             install_tight()
-        elif q not in ("base", "kt12", "dconv", "drift", "reset", "recomp", "fdacc", "fdacc2", "contin"):
+        elif q not in ("base", "kt12", "dconv", "drift", "reset", "recomp", "fdacc", "fdacc2", "contin", "creset"):
             raise ValueError(var)
     K.STATS.update(calls=0, L=0, substeps=0, m_max=0, est_max_rel=0.0, breakdowns=0)
     end = END[case]

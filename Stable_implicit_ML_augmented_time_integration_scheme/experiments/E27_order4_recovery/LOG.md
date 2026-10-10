@@ -328,3 +328,4 @@ Append-only. Times EDT, laptop clock.
   Quartic Ṅ_n variant: 3D exact-weight Krylov arm 'k5' (code/o2_krylov5.py; laptop machine check test_krylov5.py vs
   dense: worst 6.7e-11, PASS) queued as group S6 (job o2_S6 25471552, nice 1000). Heated pulse 1D quartic: 3.80e-8 /
   1.47e-9 / 4.76e-11 / 3.13e-12 vs cubic 8.37e-7 / 6.23e-8 / 4.16e-9 / 2.26e-10 (22–87×; orders 4.69 / 4.95 / 3.93).
+- 2026-10-10 01:35 EDT conditional-reset arm (reset kept space only after a pass with |G_k| > 0.9 |G_{k-1}|, firings counted) added as group SD2 on the SD cells, job o2_SD2 25471662 (nice 1000). Caveat recorded: the production E1 rule registers a floor at that same condition and ends a heater step when floor > 1e-3 |G0| (2e-3 with the band), so the arm can only act on stalls below that.
