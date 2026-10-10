@@ -71,6 +71,43 @@ def main(d, outp):
                 return "%.2f" % math.log2(e[c] / e[a]) if e.get(a) and e.get(c) else "—"
             L.append("| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s |" % (
                 g[0], g[1], g[2], g[3], band, fe(e.get(5)), fe(e.get(10)), fe(e.get(20)), od(5, 10), od(10, 20)))
+    # kept-space drift / false claims / FD-product accuracy
+    dl = [(k, r) for k, r in sorted(cells.items()) if "case" in r and any(s.get("o2_drift") for s in r["steps"])]
+    if dl:
+        L += ["", "GCRO kept space and FD products (instrumented cells; claim = a solve returned 'converged'; false = "
+              "true |b − Aδ|/|b| > 1.5 τ; drift = |A U_i − C_i|/|C_i|, max over sampled kept vectors, by pass index; FD "
+              "error = |Jv − Jv_ref|/|Jv_ref| vs a 4th-order central product at ε 1e-5, median over passes):", "",
+              "| cell | status | steps | passes | f raw | wall s | claims | false | worst true/τ | drift max by pass 1,2,3,4,5+ | "
+              "FD one-sided kept / random | central kept / random | floor fails |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        for k, r in dl:
+            t = r["totals"]
+            ncl = nfa = 0
+            worst = 0.0
+            bypass = {}
+            fk, fr, ck, cr = [], [], [], []
+            for s in r["steps"]:
+                for p_, d in enumerate(s.get("o2_drift") or []):
+                    tau = d.get("tau") or 3e-2
+                    if d.get("status") == "ok":
+                        ncl += 1
+                        if d.get("true_lin_rel") is not None and d["true_lin_rel"] > 1.5 * tau:
+                            nfa += 1
+                    if d.get("true_lin_rel") is not None:
+                        worst = max(worst, d["true_lin_rel"] / tau)
+                    if d.get("drift_max") is not None:
+                        q = min(p_ + 1, 5)
+                        bypass[q] = max(bypass.get(q, 0.0), d["drift_max"])
+                    for a in d.get("fdacc") or []:
+                        (fk if a["dir"].startswith("kept") else fr).append(a["one_sided"])
+                        (ck if a["dir"].startswith("kept") else cr).append(a["central_c"])
+
+            def med(x):
+                x = sorted(x)
+                return "%.1e" % x[len(x) // 2] if x else "—"
+            L.append("| %s | %s | %d/%d | %d | %d | %.0f | %d | %d | %.2f | %s | %s / %s | %s / %s | %d |" % (
+                k.replace("CELL|", "").replace("|", "/"), r["status"], t["steps_done"], t["steps_planned"], t["passes"], t["f_raw_total"],
+                t["wall_total_s"], ncl, nfa, worst, ", ".join("%.1e" % bypass[q] if q in bypass else "—" for q in range(1, 6)),
+                med(fk), med(fr), med(ck), med(cr), t["clauses"].get("FAIL_floor_gt_1e-3", 0)))
     # error histories
     L += ["", "Errors along the window (every 20 h_RK3 from the start) and band shares at the first error point:", ""]
     for k, r in sorted(cells.items()):
