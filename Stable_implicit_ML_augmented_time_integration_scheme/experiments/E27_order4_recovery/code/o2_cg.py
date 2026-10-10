@@ -1,0 +1,137 @@
+"""E27 lane O2 (coordinator 2026-10-10 ~05:00, from E28 T1): heat-CG tolerance inside the kappa' preconditioner as a
+cost / stability candidate.  ONE change against the GATE cell (o1_gate.run_new_gate: pe_run weights, production
+Horner form, E25 guard WITH the floor band, deterministic XLA ops, hot bump from u0 = u_n): the frozen-kappa Jacobi-CG
+tolerance of the 6c heat factors tau_cg = 1e-3 (production; the gate's own entries are the baseline) -> 1e-5, 1e-7.
+The predictor's CG tolerance (tau_cg_pred) is unchanged.  o1_gate / o1_gpu / e26_gpu are imported READ-ONLY; every
+output path is redirected to results/O2/CG (entries, steps, slices) and /orcd/pool/005/sanaamz/E27/O2/cg (checkpoints,
+one folder per tolerance so a checkpoint can never be resumed by another variant).
+Entries: CG|<case>|x<M>|<tol>   (tol in {1e-05, 1e-07})
+Imports jax only inside --entry -> Slurm GPU jobs only.
+    python o2_cg.py --entries | --next | --remaining | --entry ID
+"""
+import json
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+E27 = os.path.dirname(HERE)
+RES = os.environ.get("O2CG_RES") or os.path.join(E27, "results", "O2", "CG")
+ENT = os.path.join(RES, "entries")
+POOL = "/orcd/pool/005/sanaamz/E27/O2/cg"
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import o1_gate as GT  # noqa: E402  (pure python at import; sets Z paths to GATE -> re-redirected below)
+
+Z, F, O, GD, GB = GT.Z, GT.F, GT.O, GT.GD, GT.GB
+CELLS = [("TGVL_128", "gt", 20), ("TGVL_128", "gt", 120), ("Q1a_128", "g", 20), ("Q1a_128", "g", 400),
+         ("HOT_64", "ii5g", 200), ("HOT_64", "ii5g", 1000)]
+TOLS = ("1e-05", "1e-07")
+ARM = {c: a for c, a, _ in CELLS}
+
+
+def entries():
+    return ["CG|%s|x%d|%s" % (c, M, t) for t in TOLS for c, _, M in CELLS]
+
+
+def epath(eid):
+    return os.path.join(ENT, eid.replace("|", "__") + ".json")
+
+
+def done(eid):
+    return os.path.exists(epath(eid))
+
+
+def next_entry():
+    y = os.path.join(os.path.dirname(RES), "YIELD")
+    if os.path.exists(y) and os.environ.get("SLURM_JOB_ID", "") in open(y).read().split():
+        return ""
+    return next((e for e in entries() if not done(e)), "")
+
+
+def log(msg):
+    os.makedirs(os.path.join(E27, "logs"), exist_ok=True)
+    with open(os.path.join(E27, "logs", "progress_O2cg.log"), "a") as fh:
+        fh.write("%s [%s] %s\n" % (GT.A4._now(), os.environ.get("SLURM_JOB_ID"), msg))
+    print(msg, flush=True)
+
+
+def redirect(tol):
+    for k, v in (("RES", RES), ("ENT", ENT), ("STEPS", os.path.join(RES, "steps_%s" % tol)),
+                 ("SLICES", os.path.join(RES, "slices")), ("POOL", POOL), ("CKPT", os.path.join(POOL, "ckpt_%s" % tol)),
+                 ("REFDIR", "/orcd/pool/005/sanaamz/E26/ref")):
+        setattr(Z, k, v)
+    Z.bind()
+    Z.log = log
+    GT.A4.log = log
+
+
+def sums(row):
+    ss = row.get("steps") or []
+    return {"passes": sum(int(s.get("passes") or 0) for s in ss),
+            "inner_its": sum(sum(x or 0 for x in (s.get("inner_its_per_pass") or [])) for s in ss),
+            "cg_its_heat": sum(int(s.get("cg_its_heat") or 0) for s in ss),
+            "cg_its_total": sum(int(s.get("cg_its_total") or 0) for s in ss),
+            "n_L_frozen": sum(int(s.get("n_Lk") or 0) for s in ss),
+            "n_L_exact": sum(int(s.get("n_L") or 0) for s in ss),
+            "f_raw_steps": sum(int(s.get("n_f") or 0) for s in ss),
+            "wall_steps_s": sum(float(s.get("wall_s") or 0.0) for s in ss),
+            "clauses": {k: sum(1 for s in ss if s.get("stop_fired") == k) for k in set(s.get("stop_fired") for s in ss)},
+            "failed_at": next((s.get("j") for s in ss if s.get("failed")), None)}
+
+
+def run_entry(eid):
+    if done(eid):
+        print("already recorded: %s" % eid)
+        return
+    _, case, Mx, tol = eid.split("|")
+    M = int(Mx[1:])
+    os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + GT.DETFLAG).strip()
+    redirect(tol)
+    cs = Z.CASES[case]
+    Z._imports(bool(cs.get("hot")))
+    redirect(tol)                                         # _imports re-binds module paths: redirect again
+    Z.ORIG.setdefault("E1Rule", F.E1Rule)
+    GB.install(F, cs["fam"], band=True)
+    assert GB.GUARD["c"] == 1e-3 and GB.BAND["on"] and GB.BAND["gcro_patched"], (GB.GUARD, GB.BAND)
+    if cs.get("hot"):
+        Z.X.CONF["heater"] = dict(Z.X.CONF["heater"], items=GD.e1_items("heater"), e10_variant="V135")
+    F.P.NEW = dict(F.P.NEW, tau_cg=float(tol))           # THE one change
+    log("start %s tau_cg %s (job %s, %s)" % (eid, F.P.NEW["tau_cg"], os.environ.get("SLURM_JOB_ID"),
+                                              os.environ.get("SLURMD_NODENAME")))
+    cx = Z.make_ctx(case)
+    O._capture()
+    t0 = time.perf_counter()
+    row = Z.guarded(GT.run_new_gate, cx, case, M, ARM[case])
+    if row is None:
+        return
+    row["tau_cg"] = float(tol)
+    row["tau_cg_pred"] = F.P.NEW.get("tau_cg_pred")
+    row["o2_sums"] = sums(row)
+    row["entry_wall_s"] = time.perf_counter() - t0
+    row["guard"] = dict(GB.GUARD)
+    prov = {p: O.sha_file(os.path.join(HERE, p)) for p in ("o2_cg.py", "o1_gate.py", "o1_gpu.py", "e27_gpu.py")}
+    rec = {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
+           "node": os.environ.get("SLURMD_NODENAME"), "finished_utc": GT.A4._now(), "code_sha256": prov}
+    Z.atomic_json(epath(eid), rec)
+    log("recorded %s status=%s" % (eid, row.get("status")))
+
+
+def main():
+    a = sys.argv[1:]
+    if "--entries" in a:
+        print("\n".join(e.replace("|", "__") for e in entries()))
+    elif "--next" in a:
+        print(next_entry().replace("|", "__"))
+    elif "--remaining" in a:
+        print(sum(0 if done(e) else 1 for e in entries()))
+    elif "--entry" in a:
+        eid = a[a.index("--entry") + 1].replace("__", "|")
+        assert eid in entries(), eid
+        run_entry(eid)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

@@ -81,13 +81,14 @@ GROUPS = {
     # kept-space drift (coordinator 2026-10-09 ~23:00, high priority): instrument first, then the one-change arms
     # kept-space / FD-product study (coordinator 2026-10-09 ~23:00, revised ~23:30): instrument = drift + FD accuracy
     # along recycled vs random directions; arms carry (production) vs reset every solve; tight (+reset)
-    "SD": (["CELL|H1_128|c0|x1000|rat|drift+fdacc", "CELL|Q1a_128|c0|x300|rat|drift+fdacc",
-            "CELL|TGVL_128|c0|x20|pe|drift+fdacc", "CELL|TGVL_128|c0|x10|pe|drift+fdacc",
+    "SD": (["CELL|H1_128|c0|x1000|rat|drift+fdacc", "CELL|H1_128|c0|x1000|rat|drift+fdacc2",
+            "CELL|Q1a_128|c0|x300|rat|drift+fdacc2",
+            "CELL|TGVL_128|c0|x20|pe|drift+fdacc2", "CELL|TGVL_128|c0|x10|pe|drift+fdacc2",
             "CELL|H1_128|c0|x1000|rat|drift+reset", "CELL|Q1a_128|c0|x300|rat|drift+reset",
             "CELL|TGVL_128|c0|x20|pe|drift+reset", "CELL|TGVL_128|c0|x10|pe|drift+reset",
             "CELL|H1_128|c0|x1000|rat|drift+contin", "CELL|Q1a_128|c0|x300|rat|drift+contin",
             "CELL|TGVL_128|c0|x20|pe|drift+contin", "CELL|TGVL_128|c0|x10|pe|drift+contin",
-            "CELL|H1_128|c0|x1000|pe|drift+fdacc", "CELL|Q1a_128|c0|x300|pe|drift+fdacc",
+            "CELL|H1_128|c0|x1000|pe|drift+fdacc2", "CELL|Q1a_128|c0|x300|pe|drift+fdacc2",
             "CELL|TGVL_128|c0|x20|pe|tight+reset+drift", "CELL|TGVL_128|c0|x20|pe|tight+drift",
             "CELL|H1_128|c0|x1000|rat|tight+reset+drift"]),
     "S2": (["CELL|TGVL_128|c100|x%d|pe|%s" % (M, v) for v in ("Lmid", "Lpred") for M in (10, 5, 20)]
@@ -346,6 +347,20 @@ def fd_accuracy(st, kept, w, seed):
     out = []
     c0 = float(F.R.S8.EPS_C)
     for name, v in dirs:
+        if GSTATE.get("fdacc") == 2:
+            # fdacc2 (2026-10-10): the eps 1e-5 / 1e-4 reference was itself O(1)-inconsistent on the strong heater
+            # (too large a perturbation for this nonlinearity) -> reference = 4th-order central at EPS_C (1e-7),
+            # self-check against 4th-order central at 10 EPS_C; one-sided and central at EPS_C and EPS_C / 10
+            r7 = ref4(v, c0)
+            r6 = ref4(v, 10 * c0)
+            rn = max(nrm(r7), 1e-300)
+            one = (fd(un + e_of(v, c0) * v) - fn) / e_of(v, c0)
+            one01 = (fd(un + e_of(v, 0.1 * c0) * v) - fn) / e_of(v, 0.1 * c0)
+            out.append({"dir": name, "one_sided": nrm(one - r7) / rn, "one_sided_c01": nrm(one01 - r7) / rn,
+                        "central_c": nrm(central(v, c0) - r7) / rn, "central_c01": nrm(central(v, 0.1 * c0) - r7) / rn,
+                        "ref_selfcheck": nrm(r6 - r7) / rn, "pert_rel": e_of(v, c0) * nrm(v) / max(unl2, 1e-300),
+                        "ref": "ref4 at EPS_C; self-check ref4 at 10 EPS_C"})
+            continue
         r5 = ref4(v, 1e-5)
         r4 = ref4(v, 1e-4)
         rn = max(nrm(r5), 1e-300)
@@ -498,7 +513,7 @@ def run_cell(cx, case, c0, M, arm, var):
     else:
         B.install_arm(arm)
     parts = var.split("+")                                # composable diagnostics, e.g. "dconv+eps01"
-    GSTATE["fdacc"] = "fdacc" in parts
+    GSTATE["fdacc"] = 2 if "fdacc2" in parts else ("fdacc" in parts)
     if "drift" in parts or "reset" in parts or "recomp" in parts or "contin" in parts:
         install_gcro("reset" if "reset" in parts else ("recomp" if "recomp" in parts else
                      ("contin" if "contin" in parts else "carry")), "drift" in parts)
@@ -515,7 +530,7 @@ def run_cell(cx, case, c0, M, arm, var):
             assert F.S8.EPS_C == e and F.R.S8.EPS_C == e, (F.S8.EPS_C, F.R.S8.EPS_C)
         elif q == "tight":
             install_tight()
-        elif q not in ("base", "kt12", "dconv", "drift", "reset", "recomp", "fdacc", "contin"):
+        elif q not in ("base", "kt12", "dconv", "drift", "reset", "recomp", "fdacc", "fdacc2", "contin"):
             raise ValueError(var)
     K.STATS.update(calls=0, L=0, substeps=0, m_max=0, est_max_rel=0.0, breakdowns=0)
     end = END[case]
