@@ -213,10 +213,11 @@ def test_a():
     N = 6
     dx = 1.0 / N
     u = smooth_state(N, rng, mach=0.0, amp=0.2)
-    for wmode in ("hc", "ad"):
+    for wmode in ("hc", "ad", "hc-c"):
         dt = 4.0 * dx
-        diag = (30.0 * (1 + 0.3 * rng.uniform(size=u[0].shape))) if wmode == "hc" else None
-        ac = O.AcRestA(GAS, jnp.asarray(u), dx, dt, diagLEE=None if diag is None else jnp.asarray(diag))
+        diag = (30.0 * (1 + 0.3 * rng.uniform(size=u[0].shape))) if wmode != "ad" else None
+        ac = O.AcRestA(GAS, jnp.asarray(u), dx, dt, diagLEE=None if diag is None else jnp.asarray(diag),
+                       diss_speed="c" if wmode == "hc-c" else "ce")
         Bd = dense_of(ac.apply, u.shape)
         n = Bd.shape[0]
         v = rng.standard_normal(u.shape)

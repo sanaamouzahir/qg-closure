@@ -167,3 +167,58 @@
   Heater states: first build failed (heater numerics need active custom forcing, as in the P2 setup); fixed in
   e29_jxf.LapState and relaunched. Running: k = 30 with face L_conv (exact / frozen x) at CFL 8; first ladder
   (TGV 16^3, CFL 1-8, heat-only vs AC k=2 face vs AC k=2 cell, 5 steps, error vs RK3 h/4).
+
+- 2026-10-09 23:36 EDT CFL 8 understanding (TGV 16^3 step 1; counts primary, wall LOADED):
+  inner GMRES residual on A_lin (new instrumentation, |b - A_lin x|/|b| after k iterations): k = 10 face: median 0.67
+  (max 0.99), outer converges in 72 its (148 f); same with the exact heat block inside P (0.69, 72 its): the heat CG
+  tolerance is NOT the limiter. k = 30 face + bp=a: median 0.69, 95 outer its. k = 30 face with frozen-kappa x in
+  A_lin: cap (2.9e-2) -> frozen x dropped (exact L needed in A_lin).
+  Ritz values (40-step Arnoldi from G0, LINEAR preconditioners: heat CG 1e-10, COCG 1e-10; code/p7_ritz.py):
+  | operator | min Re | max abs | min abs | negative |
+  |---|---|---|---|---|
+  | A_lin M_heat^-1 (heat only) | -25.3 | 38.3 | 4.0 | 27 of 40 |
+  | A_lin P^-1, product central-6 (face L_lin) | 0.21 | 38.4 | 0.49 | 0 |
+  | A_lin P^-1, product candidate (a) | -0.12 | 13.5 | 1.13 | 2 |
+  | A_lin P^-1, Doppler-boosted F2(a) product | -1.46 | 13.3 | 0.49 | 9 |
+  | A P^-1 (outer, product central-6) | 0.23 | 38.4 | 0.54 | 0 |
+  | A M_heat^-1 (outer, heat only) | -25.4 | 38.4 | 3.1 | 27 |
+  Reading: the acoustic factor removes the indefiniteness of the heat-only operator (27 negative Ritz values -> 0),
+  but leaves a wide spread (|lambda| 0.5..38); candidate (a) cuts the top from 38 to 13.5 (the grid-scale dissipation
+  mismatch, as T7 found in 1D) at the price of two slightly negative values; the boost makes it worse. One change
+  queued: arm (a') = candidate (a) with its |Ahat| rescaled by c/c_e so the grid-scale dissipation speed equals the
+  adiabatic c of A_lin (eigenvectors kept; elimination unchanged with g1 = s/c_e, g2 = s c_e; tests T9 'hc-c').
+  Memory note: laptop free RAM ~0.4 GB at 23:20 EDT; E29 kept to <= 3 processes.
+
+- 2026-10-09 23:36 EDT LADDER 1 (TGV 16^3 developed, t0 = 1.20, h_RK3 = 6.526e-3, acoustic CFL of h_RK3 = 0.134;
+  1 RK3 start + 5 steps; error vs RK3 at h_RK3/4 at the end time, production norm). Medians per step; counts
+  measured, wall LOADED:
+  | CFL | M | form | steps | passes | inner/step | f/step | error |
+  |---|---|---|---|---|---|---|---|
+  | 1 | 7.5 | heat-only | 5/5 | 2 | 20 | 50 | 2.02e-5 |
+  | 1 | 7.5 | AC k=2 face | 5/5 | 2 | 6 | 22 | 2.01e-5 |
+  | 1 | 7.5 | AC k=2 cell | 5/5 | 2 | 6 | 22 | 2.01e-5 |
+  | 2 | 14.9 | heat-only | 5/5 | 3 | 105 | 224 | 4.39e-4 |
+  | 2 | 14.9 | AC k=2 face | 5/5 | 3 | 18 | 50 | 4.39e-4 |
+  | 2 | 14.9 | AC k=2 cell | 5/5 | 3 | 18 | 50 | 4.39e-4 |
+  | 3 | 22.4 | heat-only | 5/5 | 3-4 (every pass at the inner cap) | 400 | 810 | 2.16e-3 |
+  | 3 | 22.4 | AC k=2 face | 5/5 | 3-4 | 33 | 80 | 2.16e-3 |
+  | 3 | 22.4 | AC k=2 cell | 5/5 | 3-4 | 34 | 82 | 2.16e-3 |
+  | 4 | 29.9 | heat-only | FAILED step 1 (floor > 1e-3) | 5 | 500 | 1012 | - |
+  | 4 | 29.9 | AC k=2 face | 5/5 | 4 | 77 | 172 | 5.68e-3 |
+  | 4 | 29.9 | AC k=2 cell | 5/5 | 4 | 79 | 176 | 5.68e-3 |
+  Consistency: errors identical across arms at each CFL (same converged step). [INVALID - see the 2026-10-10 00:00
+  entry: the orders 4.4 / 3.9 / 3.4 first written here were computed from errors at DIFFERENT end times (fixed 5 steps
+  per cell); the error column of this table is not an accuracy measure. Stability and cost columns stand.]
+  CFL 6 and 8 running.
+
+- 2026-10-10 00:03 EDT LADDER 1 continued: CFL 6 (M 44.8): heat-only FAILED step 1; AC k=2 face STABLE (5/5 steps),
+  passes 4-5, inner 185-279 per step, 388-580 f per step (median 488), L 7827, L_lin 940, S 1880 per step.
+  INCIDENT (coordinator STOP, reconciled): the order numbers derived from ladder 1 are INVALID. Each cell ran a fixed
+  1 start + 5 steps, so the end times differ between CFLs (T = 6 dt) and the errors were compared at different times;
+  with N fixed the error scales like N dt^(p+1) and its time dependence contaminates the ratio (the flat 5.68e-3 ->
+  5.91e-3 from CFL 4 to 6 was the symptom). No accuracy verdict at any CFL from ladder 1; CFL 6 = 'stable (5/5 steps)'.
+  Action: p4_ladder.py fixed-window mode "W<n>@<cflref>": common window T = n dt(cflref) for every cell (asserted
+  integer step counts and equal end times), 1 RK3 start + (N - 1) steps, one RK3 h_RK3/4 reference at the common T.
+  Running: TGV 16^3, T = 36 dt(CFL 1) = 6 steps at CFL 6 (N = 36 / 18 / 12 / 9 / 6 at CFL 1 / 2 / 3 / 4 / 6), AC k=2
+  face and heat-only; then the tight-solve arm (tau_in 1e-6) at CFL 3 and 6 on the same window. The queued fixed-step
+  tight run was cancelled by its PID (27776) before it started. Incident logged in docs/INCIDENT_LOG.md.

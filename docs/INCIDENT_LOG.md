@@ -1615,3 +1615,15 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   submitted; JOBS annotated.
 - Rule: never pass comma-containing values through sbatch --export; after every submission read the job's first log
   lines (the echoed configuration) before assuming it runs what was intended.
+
+## 2026-10-10 [E29 lane A1] orders computed from errors at different end times (fixed step count per cell)
+- Symptom: the first small-grid ladder (Taylor-Green 16^3, acoustic CFL 1-6) reported orders 4.4 / 3.9 / 3.4 and an
+  apparent order 0.1 between CFL 4 and 6 (errors 5.68e-3 -> 5.91e-3).
+- Cause: every cell ran 1 RK3 start + 5 scheme steps, so its end time was 6 dt and differed between cells; the errors
+  were compared at different times. With N fixed the error scales like N dt^(p+1) and its time dependence adds more.
+  Caught by the coordinator before any accuracy verdict left the LOG/report draft.
+- Action: orders marked INVALID in E29 LOG and ALL_RUNS row 244 (stability and cost columns stand); p4_ladder.py got a
+  fixed-window mode ("W<n>@<cflref>": common T for all cells, integer step counts and equal end times ASSERTED, one
+  RK3 h/4 reference at T); ladder rerun (row 245).
+- Rule: an order is read only from errors at the SAME end time; ladder drivers assert equal end times before printing
+  any ratio (machine check in p4_ladder.py).

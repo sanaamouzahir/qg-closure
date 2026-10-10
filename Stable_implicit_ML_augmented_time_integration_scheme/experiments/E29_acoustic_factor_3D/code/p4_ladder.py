@@ -72,7 +72,17 @@ def main():
     case, N, ks = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
     forms = sys.argv[4].split(";")
     cfls = [float(x) for x in sys.argv[5].split(",")]
-    nsteps = int(sys.argv[6]) if len(sys.argv) > 6 else 5
+    nspec = sys.argv[6] if len(sys.argv) > 6 else "5"
+    # FIXED-WINDOW mode (coordinator 2026-10-10, incident: fixed step counts gave errors at different end times):
+    #   "W<n>@<cflref>": window T = n * dt(cflref) from t0 for EVERY cell; cell steps N = T/dt (asserted integer) =
+    #   1 RK3 start interval + (N - 1) scheme steps; one RK3 h_RK3/4 reference at the common end time.
+    win = None
+    if nspec.startswith("W"):
+        a_, b_ = nspec[1:].split("@")
+        win = (int(a_), float(b_))
+        nsteps = None
+    else:
+        nsteps = int(nspec)
     tag = sys.argv[7] if len(sys.argv) > 7 else "ladder"
     S = JX.developed_state(case, N, ks)
     ops = JX.make_ops(S)
@@ -89,7 +99,16 @@ def main():
             d = json.loads(l)
             done.add((d["formspec"], d["cfl"]))
     reftag = "%s_%d_ks%g_t%g" % (case, N, ks, S.t)
-    ends = [S.t + (nsteps + 1) * (c / cfl_h) * S.h_rk3 for c in cfls]
+
+    def nsteps_of(c):
+        if win is None:
+            return nsteps
+        q = win[0] * win[1] / c
+        assert abs(q - round(q)) < 1e-9 and round(q) >= 2, ("window not a multiple of the step", c, q)
+        return int(round(q)) - 1
+    ends = [S.t + (nsteps_of(c) + 1) * (c / cfl_h) * S.h_rk3 for c in cfls]
+    if win is not None:
+        assert max(ends) - min(ends) < 1e-12 * max(ends), ends
     refs = reference(S, ops, ends, reftag)
     fails = {fs: 0 for fs in forms}                 # stop a form after 2 consecutive failed CFLs (declared)
     if os.path.exists(ofn):
@@ -99,13 +118,15 @@ def main():
                 fails[d["formspec"]] = 0 if d["steps_ok"] == d["nsteps"] else fails[d["formspec"]] + 1
     for cfl in cfls:
         M = cfl / cfl_h
+        nsteps = nsteps_of(cfl)
         te = S.t + (nsteps + 1) * M * S.h_rk3
         for fs in forms:
             if (fs, cfl) in done or fails[fs] >= 2:
                 continue
             form, popts = parse_form(fs)
             t0 = time.perf_counter()
-            out = ST.march(cx, ws, key, M, nsteps, form, popts)
+            cfg = json.loads(os.environ.get("E29_CFG", "{}")) or None      # one-change solver overrides (declared)
+            out = ST.march(cx, ws, key, M, nsteps, form, popts, cfg=cfg)
             steps = out["steps"]
             nok = sum(1 for s in steps if s["status"] == "ok")
             err = None
@@ -114,7 +135,7 @@ def main():
                 err = S6norm(uref)(out["u_end"] - uref)
             rec = {"case": case, "N": N, "kappa_scale": ks, "t0": S.t, "h_rk3": S.h_rk3, "cfl_of_h": cfl_h,
                    "vmax": vmax, "formspec": fs, "form": form, "popts": popts, "cfl": cfl, "M": M, "dt": M * S.h_rk3,
-                   "nsteps": nsteps, "steps_ok": nok, "t_end": te, "err_vs_rk3_h4": err,
+                   "nsteps": nsteps, "steps_ok": nok, "cfg_override": os.environ.get("E29_CFG"), "window": nspec, "t_end": te, "err_vs_rk3_h4": err,
                    "start": out["start"], "weights": ws.name, "wall_cell_s": time.perf_counter() - t0,
                    "steps": [{k: s.get(k) for k in ("j", "status", "stop", "passes", "inner_its", "inner_total", "n_f",
                                                     "n_L", "wall_s", "Minv_s", "A_s", "heat_cg_its", "pred_its",

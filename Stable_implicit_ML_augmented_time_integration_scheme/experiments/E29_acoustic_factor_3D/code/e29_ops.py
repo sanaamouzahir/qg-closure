@@ -429,10 +429,18 @@ class AcRestA(AcRest):
     K_d^-1 by FFT-preconditioned Richardson along axis d (constant-coefficient inverse at mean c_e), to tol_K
     (|K| >= |r|: well conditioned).  S is scaled by 1/r so the FFT conditioner is O(1) like the central case."""
 
-    def __init__(self, gas, un, dx, dt, diagLEE=None, w_override=None, tol_K=1e-12, maxit_K=60):
+    def __init__(self, gas, un, dx, dt, diagLEE=None, w_override=None, tol_K=1e-12, maxit_K=60, diss_speed="ce"):
+        """diss_speed 'ce' = candidate (a) exactly (|Ahat| of the heat-consistent matrix itself); 'c' = arm (a'): the same
+        matrix |Ahat| rescaled by c/c_e so that the acoustic grid-scale dissipation speed equals the ADIABATIC c used
+        by J / A_lin (eigenvectors unchanged; at w = 0 identical to (a))."""
         super().__init__(gas, un, dx, dt, diagLEE, w_override)
         self.ce = jnp.sqrt(self.al + self.be * self.et)
-        self.cebar = float(jnp.mean(self.ce))
+        rho, vel, p = gas.prim(un)
+        s = jnp.sqrt(gas.gamma * p / rho) / self.ce if diss_speed == "c" else jnp.ones_like(self.ce)
+        self.g1 = s / self.ce          # multiplies pi in the rho / E dissipation rows
+        self.g2 = s * self.ce          # momentum dissipation speed
+        self.cebar = float(jnp.mean(self.g2))
+        self.ce2bar = float(jnp.mean(self.ce * self.ce))
         N = un.shape[1]
         self.d6 = d6_symbol(N, dx)
         self.s6 = s6_symbol(N, dx)
@@ -447,11 +455,11 @@ class AcRestA(AcRest):
         pi = self.al * v[0] + self.be * v[4]
         divm = sum(D6(v[1 + d], d, dx) for d in range(3))
         divem = sum(D6(self.et * v[1 + d], d, dx) for d in range(3))
-        qr = sum(self.Q(pi / self.ce, d) for d in range(3))
-        qe = sum(self.Q(self.et * pi / self.ce, d) for d in range(3))
+        qr = sum(self.Q(self.g1 * pi, d) for d in range(3))
+        qe = sum(self.Q(self.g1 * self.et * pi, d) for d in range(3))
         out = [-divm + qr]
         for d in range(3):
-            out.append(-D6(pi, d, dx) + self.Q(self.ce * v[1 + d], d))
+            out.append(-D6(pi, d, dx) + self.Q(self.g2 * v[1 + d], d))
         out.append(-divem + qe)
         return dt * jnp.stack(out)
 
@@ -461,7 +469,7 @@ class AcRestA(AcRest):
         shp[d] = -1
         sym = jnp.asarray((a + self.dt * self.cebar * self.d6).reshape(shp))
         Pc = lambda r: jnp.fft.ifft(jnp.fft.fft(r, axis=d) / sym, axis=d)  # noqa: E731
-        Kop = lambda x: a * x - self.dt * self.Q(self.ce * x, d)  # noqa: E731
+        Kop = lambda x: a * x - self.dt * self.Q(self.g2 * x, d)  # noqa: E731
         vn = jnp.linalg.norm(v)
         tol = self.tol_K * vn
 
@@ -478,7 +486,7 @@ class AcRestA(AcRest):
         return x
 
     def R(self, pi, a):
-        return a * pi - self.dt * sum(self.al * self.Q(pi / self.ce, d) + self.be * self.Q(self.et * pi / self.ce, d)
+        return a * pi - self.dt * sum(self.al * self.Q(self.g1 * pi, d) + self.be * self.Q(self.g1 * self.et * pi, d)
                                       for d in range(3))
 
     def S(self, q, a):
@@ -500,20 +508,20 @@ class AcRestA(AcRest):
     def back(self, p, pi, a):
         dx, dt = self.dx, self.dt
         m = [-self.Kinv(p[1 + d] + dt * D6(pi, d, dx), d, a) for d in range(3)]
-        qr = sum(self.Q(pi / self.ce, d) for d in range(3))
-        qe = sum(self.Q(self.et * pi / self.ce, d) for d in range(3))
+        qr = sum(self.Q(self.g1 * pi, d) for d in range(3))
+        qe = sum(self.Q(self.g1 * self.et * pi, d) for d in range(3))
         drho = (-p[0] - dt * sum(D6(m[d], d, dx) for d in range(3)) + dt * qr) / a
         dE = (-p[4] - dt * sum(D6(self.et * m[d], d, dx) for d in range(3)) + dt * qe) / a
         return jnp.stack([drho, m[0], m[1], m[2], dE])
 
     def fft_cond(self, a):
         N = self.d6.size
-        dt, c = self.dt, self.cebar
+        dt, c, c2 = self.dt, self.cebar, self.ce2bar
         d6 = [self.d6.reshape([-1 if i == d else 1 for i in range(3)]) for d in range(3)]
         s6 = [self.s6.reshape([-1 if i == d else 1 for i in range(3)]) for d in range(3)]
         sym = a + dt * c * (d6[0] + d6[1] + d6[2])
         for d in range(3):
-            sym = sym + dt * dt * c * c * s6[d] ** 2 / (a + dt * c * d6[d])
+            sym = sym + dt * dt * c2 * s6[d] ** 2 / (a + dt * c * d6[d])
         sym = jnp.asarray(sym / a * np.ones((N, N, N)))
         return lambda v: jnp.fft.ifftn(jnp.fft.fftn(v) / sym)
 

@@ -161,7 +161,8 @@ class AcPrec:
         Tn = sc.temperature(un)
         kf = sc.kappa_faces(Tn)
         diagLEE = sc.diagK(kf) / (un[0] * sc.cv)             # frozen-kappa energy-row heat diagonal (1/time)
-        AC = {"c6": O.AcRest, "a": O.AcRestA, "f2k": O.AcF2A}[bp]
+        import functools
+        AC = {"c6": O.AcRest, "a": O.AcRestA, "ac": functools.partial(O.AcRestA, diss_speed="c"), "f2k": O.AcF2A}[bp]
         self.ac = AC(self.gas, un, dx, dt, diagLEE=diagLEE if w_mode == "hc" else None)
         self.llin_kind, self.bp = llin, bp
         self.w_mean = float(jnp.mean(self.ac.w))
