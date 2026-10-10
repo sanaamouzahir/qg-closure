@@ -44,7 +44,7 @@ Coordinator decision (recorded): E29 (acoustic factor) proceeds to the cluster o
 pe_pfloor if GATE_TP favours it — it does on the hot bump); the failing gate item is cost, which on Taylor–Green is the
 acoustic inner-iteration count the acoustic factor removes; heater cost goes to a separate cost lane.
 
-## Cost at equal error — three accountings (revised 2026-10-10 13:3x after the start-interval reconciliation)
+## Cost at equal error — three accountings (revised 2026-10-10 13:25 EDT after the start-interval reconciliation)
 Full tables: report/GATE_cost_equal_error.md (code/o1_cost_equal.py). Ours = pe_pfloor + T-form 6c (GATE_TP; pe_run + T
 form in the same file, within ~15 %). (a) as run, start included; (b) scheme steps only, start excluded, error still at
 the window end (caveat: it still carries the RK3 start's accuracy benefit); (c) start amortised over a production run of
