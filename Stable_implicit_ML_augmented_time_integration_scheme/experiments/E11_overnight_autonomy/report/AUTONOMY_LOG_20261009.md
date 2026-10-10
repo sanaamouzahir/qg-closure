@@ -187,3 +187,32 @@ ORCD CALL HUNG 10:04 EDT (rc=124, zero bytes over the refreshed socket while ano
   Anomalies: (1) the ORCD auth failure at 13:06 = one failed login (fail2ban risk); marker now blocks retries. Every
   lane must stay off ORCD until Sanaa re-auths. (2) The T8 CFL 8 "wall cap" must be rerun, not recorded as a ceiling.
   (3) Laptop wall seconds measured across 04:03-13:04 are void (cg7 CFL 2: 1.6 s/step vs cg5 0.3 s/step).
+- 15:50 HEARTBEAT (weekend checker, read-mostly; nothing submitted, nothing killed).
+  ORCD back (orcd_call.sh, 15:47; ORCD_DOWN markers gone). RUNNING: e29_A1 25508545 (mit_normal, node4205, 46 min),
+  e29_A1L 25510245 (preemptable, 1 h 45), e30_B 25509943 (preemptable, 1 h 58). PENDING mit_normal: e27_C1k 25518542
+  (nice 100), o2 single entries 25516999-25517011 (nice 500; TL 25517012-15 afterok), e30_C1 25516555 / e30_C2 25517352
+  (nice 800), e29_A1 25515116 (dependency). PENDING preemptable (Priority): e30_A 25510106 (nice 0), e27_C1h/C1i (100),
+  o2_STALL 25508752 / o2_P2 25508753 (1000); dependency e29_A1L 25510304, e30_B 25510271 (nice 0). mit_normal 1/2 GPUs
+  at 15:47 (C1j 25516932 ended 15:44; C1k next). sacct since 13:00: only failure e29_A1 25508416 (13:34, 2 s, "NO GPU
+  visible to JAX: refusing" = the start assert worked; rerun). C1d 25511095 KeyError 'Jfn' (14:07) = fixed code bug,
+  rerun 25511225 COMPLETED. No TIMEOUT/OOM/NODE_FAIL. Preemptable progressing: e30_A, C1b, C1d, C1t, C1prof COMPLETED.
+  O2: last job START 13:31 (o2_STALL normal); its chains pending 2 h 05 -> not yet starved (> 3 h at ~16:30).
+  Laptop: 2.07 / 15.45 GB free, ZERO python processes: E28 streams gone, E29 laptop ladder finished (LOG 15:15 table +
+  15:29 tau_ac/heater arms written; heater window ladder "relaunched" 15:29 is NOT running now - check it finished).
+  Recomputed: E27 Taylor-Green starters at 400 h 10/20/40/80x RK3 3.62/4.73/2.58, ts2 4.18/3.17, tsr 4.73/2.59, ts1
+  2.96/3.78/2.83 (match); C1 cg4 -11/-14 % f, -9 % wall, 90 h +4.6/+7 % wall (match). E30: cloud 3.84/3.95/3.82, 2->5
+  2.59; KH 2.17/1.79/2.19/2.90/3.33; TG-P3 4.01/3.96/3.88/3.63, 2->5 0.08 (flagged by R1); cost cloud 1156 f/18.1 s
+  split -> 0.64/0.79 (as run), TG-P3 0.54/0.92 (start excluded; as run 0.60/0.95), KH 1.04/1.63 (match).
+  E29 GPU 80x ac k=2 -21 % f / +32 % wall (match).
+  Anomalies: (1) E30 blast RK3 "order 1.09, reference error 4.5e-5": errors are measured vs RK3 h/4, so the ratio of
+  e(h)-e(h/4) to e(h/2)-e(h/4) = 2.13 implies (1+2^-p)/2^-p = 2.13 -> p ~ 0.2 and reference error ~3e-4 (order 1 would
+  give ratio 3.0). The blast reference is not converged; every blast error (1e-4) is below it. Other cases pass this
+  check (cloud p 3.00, KH 2.9, TG-P3 3.0). (2) E29 GPU ladder 10x 1.08e-9 vs 20x 1.13e-9 (order ~0.07): a ~1e-9 floor
+  at K = 1200 not labelled (RK3 3.34e-12). (3) E29 laptop orders 2->3 / 3->4 quoted 3.78 / 2.96; from the errors with
+  M ratio 1.5 / 1.333: 3.73 / 2.91. (4) R1 preemptable gen-2 links e30_A 25510106 / e30_B 25510271 at nice 0 outrank
+  C1 (100) and O2 (1000) there, against the priority order (R1 last; "at most 1 GPU, nice 1000"); R1 can hold 2
+  preemptable GPUs. (5) LOG 14:31 / WEEKEND line 14:32 cost ratios (2.47x / 3.3x wall) do not say start included; the
+  C1 tables do ("(a) as run incl. the starter").
+  INCIDENT_LOG: no uncommitted edits; nothing to commit.
+  Activity: E27 LOG 15:41, C1 tables 15:44, E29 LOG 15:40, E30 tables 15:43 / LOG 15:21, O2 lane report 14:49,
+  GATE_STATUS 13:25 (unchanged, FAIL-BEST provisional). No lane silent > 3 h with work pending.
