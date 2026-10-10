@@ -96,6 +96,7 @@ register_variants()
 
 ORDER = ["E29_TGV128", "E29_TGV128L"]          # TGV64 later (coordinator priorities 2026-10-10)
 DEFAULT_CASES = ["E29_TGV128"]                   # a chain without E29_CASES runs only these (no overlap between chains)
+AC_MIN_CFL = 0.7     # acoustic arms only from acoustic CFL ~0.7 (10x ac measured 32 s/step vs 2.8 s base at CFL 0.18)
 SPLIT_MS = {"E29_TGV128": [10, 20, 40]}          # corrected split (E26 run_split) on the same window, acoustic CFL <= 0.9
 
 
@@ -106,7 +107,8 @@ def entries():
         v = VARIANTS[name]
         E += ["PREP|%s" % name, "COST|%s" % name, "REF|%s" % name, "RK3|%s" % name]
         for M in v["ladder"]:
-            for arm in ("base", "ac", "ack1"):
+            arms = ("base", "ac", "ack1") if M * v["cfl_h_est"] >= AC_MIN_CFL else ("base",)
+            for arm in arms:
                 E.append("E29|%s|x%d|%s" % (name, M, arm))
         E += ["SPLIT|%s|x%d" % (name, M) for M in SPLIT_MS.get(name, [])]
     return E
@@ -135,10 +137,27 @@ def gate_ok():
 
 
 def install_ac(popts):
-    """Outermost wrapper of F.R.MHeat (after install_set + the T-form wrapper): apply = AcPrec.apply."""
+    """Outermost wrapper of F.R.MHeat (after install_set + the T-form wrapper): apply = AcPrec.apply.
+    The march re-installs the heat class at every cell (X.make_step_classes -> e10_prec.install), so - like
+    o1_gate.install_heat_wrapper - the wrapper is applied INSIDE e10_prec.install (and once now, for run_cost).
+    Incident 2026-10-10: the first version only set F.R.MHeat once and was overwritten (ac == base, 0 instances)."""
+    import e10_prec
+    inner = e10_prec.install
+
+    def inst(prec):
+        out = inner(prec)
+        _wrap_ac(popts)
+        return out
+    e10_prec.install = inst
+    _wrap_ac(popts)
+
+
+def _wrap_ac(popts):
     import e29_step as ST
     from e28_weights import WeightSet
     Base = F.R.MHeat
+    if getattr(Base, "_e29_ac", False):
+        return
     ws = WeightSet.from_json(set_path())
 
     class _St:                                            # the attributes AcPrec reads from a step
@@ -171,6 +190,7 @@ def install_ac(popts):
             return self._ac.apply(v)
 
     MHeatAC.arm = getattr(Base, "arm", None)
+    MHeatAC._e29_ac = True
     F.R.MHeat = MHeatAC
 
 
@@ -245,6 +265,8 @@ def run_cell(cx, case, M, arm):
     if AC_LAST:
         _log_ac(AC_LAST.pop())
     row["ac_counts_per_step"] = list(AC_LOG)
+    if ARMS[arm] is not None and not AC_LOG:          # machine check: an acoustic arm must have used the factor
+        row["status"] = "error:acoustic_factor_not_applied"
     row["M"], row["dt"] = M, M * cx.S.h_rk3
     return row
 

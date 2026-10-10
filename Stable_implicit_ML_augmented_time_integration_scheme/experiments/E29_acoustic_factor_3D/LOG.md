@@ -338,3 +338,24 @@
   ladder cell (one change against 'ac'). Every entry now records partition and node.
 - 2026-10-10 13:47 EDT driver: + long-window ladder E29_TGV128L (K = 2400 h_RK3; 200/300/400/600 x = acoustic CFL 3.6/5.3/7.1/10.7; N = 12/8/6/4; own RK3 h/4 reference + RK3 at h) and the corrected split (E26 run_split) at 10/20/40 x on the K = 1200 window; arms base / ac (k=2) / ack1 (k=1) everywhere.
 - 2026-10-10 13:49 EDT chains split by case (no overlap): e29_A1 (mit_normal_gpu, job 25508509 + successor) = E29_TGV128 only (DEFAULT_CASES); e29_A1L (mit_preemptable, restartable: entries atomic, REF checkpointed) = E29_TGV128L, job 25510245; successors keep their partition.
+
+- 2026-10-10 14:33 EDT INCIDENT (cluster, caught by the first ladder numbers): the ac / ack1 cells at 10x were IDENTICAL to the
+  base (same f 2857, same 953 inner its) and recorded 0 acoustic-factor instances. Cause: install_ac set F.R.MHeat once;
+  the march re-installs the heat class at every cell (X.make_step_classes -> e10_prec.install("l6c")), overwriting it
+  (O1's T-form wrapper survives because it wraps e10_prec.install itself). Action: install_ac now wraps
+  e10_prec.install the same way (outermost, idempotent flag) and applies once immediately (COST entry was valid: it
+  instantiated the wrapper directly, 3 COCG its etc.); machine check: an acoustic arm with 0 instances records
+  status error:acoustic_factor_not_applied (stops the chain). The invalid ac/ack1 entries (10x ac, 10x ack1, 20x ac)
+  were moved to results/GPU/superseded_ac_not_applied/ (not deleted) and rerun; any further old-code ack1 entry gets
+  the same treatment. Base cells so far: 10x err 1.08e-9, 2857 f (33 start + 2824 steps), 338 s (2 + 336);
+  20x err 1.13e-9, 1945 f (63 + 1882), 252 s. RK3 at h_RK3 on the same window: 3.34e-12, 3600 f, 191 s.
+
+- 2026-10-10 14:54 EDT CLUSTER WALL FIX (one change, no algebra change): with the wiring fixed, the 10x ac cell ran at 32 s per
+  step against 2.8 s for the base, far above the measured unit costs (8 inner its x 3.5 f x 61 ms ~ 1.7 s): every step
+  built new per-instance jax.jit closures (shifted-solve S / rhs / back / FFT conditioner, face L_conv jvp), i.e. ~25-30 s
+  of XLA compile per step. Now jit-once module-level kernels with the coefficients as arguments (e29_ops _c6_S /
+  _c6_rhs / _c6_back / _fft_apply, ConvFace cache keyed by gas and dx). Laptop check: S / rhs / back identical
+  (0 / 2.2e-16 / 0), mu^-1 backward error 2.8e-12, face L_conv identical (3.8e-16), a second instance's first call
+  1 ms (no recompile). Deployed; the 10x ac cell was cancelled with its job (25508509, scancel own job) and the
+  acoustic arms now start at acoustic CFL >= 0.7 (80/120/200 x on the K = 1200 window; 10/20/40 x base only):
+  at CFL 0.18 the heat-only solve already converges in 2.9 passes / 8 inner its per step.

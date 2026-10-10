@@ -1728,3 +1728,13 @@ Rule:     never edit a shell script that has live instances; publish a new versi
 - Action: history now carries Jfn = the last ramp step's FD quotient (as start_hist would); the error entry moved to
   results/C1_pf_tsr/quarantine/ (ORCD and laptop, not deleted) so the chain's error stop does not block the folder.
 - Rule: any replacement of the start must return the SAME history keys as cx.start_hist (un1, fn1, un, fn, Jfn).
+
+## 2026-10-10 [E29 lane A1] acoustic-factor arm silently not applied on the cluster (wrapper overwritten)
+- Symptom: Taylor-Green 128^3 ladder cells with the acoustic factor (k = 2 and k = 1) reproduced the heat-only base
+  exactly (same raw f, same inner iterations) and logged zero acoustic-preconditioner instances.
+- Cause: the wrapper replaced F.R.MHeat once; the production march re-installs the heat class at every cell through
+  e10_prec.install, overwriting it.
+- Action: wrap e10_prec.install (as O1's temperature-form wrapper does); invalid entries quarantined and rerun; machine
+  check: an acoustic arm with zero instances records an error status, which stops the chain.
+- Rule: every preconditioner arm records a positive instance/apply count and the driver asserts it; an arm identical to
+  its control is treated as a wiring failure until proven otherwise.

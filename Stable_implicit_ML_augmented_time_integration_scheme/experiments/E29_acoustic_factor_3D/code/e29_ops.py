@@ -189,13 +189,56 @@ class AcRest:
         return lambda v: jnp.fft.ifftn(jnp.fft.fftn(v) / sym)
 
 
+# ---- jit-ONCE functional kernels (2026-10-10, cluster: per-instance jax.jit closures recompiled EVERY step, ~25-30 s
+#      of compile per step on the GPU).  Coefficients are arguments; dx is static.  Same algebra as AcRest's methods.
+from functools import partial as _partial
+
+
+@_partial(jax.jit, static_argnames=("dx",))
+def _c6_S(q, al, be, et, g2, dx):
+    acc = 0.0
+    for d in range(3):
+        dq = D6(q, d, dx)
+        acc = acc + al * D6(dq, d, dx) + be * D6(et * dq, d, dx)
+    return q - g2 * acc
+
+
+@_partial(jax.jit, static_argnames=("dx",))
+def _c6_rhs(p, al, be, et, a, dt, dx):
+    div_m = sum(D6(p[1 + d], d, dx) for d in range(3))
+    div_em = sum(D6(et * p[1 + d], d, dx) for d in range(3))
+    return -(al * p[0] + be * p[4]) / a + (dt / a ** 2) * (al * div_m + be * div_em)
+
+
+@_partial(jax.jit, static_argnames=("dx",))
+def _c6_back(p, pi, et, a, dt, dx):
+    m = [-(p[1 + d] + dt * D6(pi, d, dx)) / a for d in range(3)]
+    drho = -(p[0] + dt * sum(D6(m[d], d, dx) for d in range(3))) / a
+    dE = -(p[4] + dt * sum(D6(et * m[d], d, dx) for d in range(3))) / a
+    return jnp.stack([drho, m[0], m[1], m[2], dE])
+
+
+@jax.jit
+def _fft_apply(v, sym):
+    return jnp.fft.ifftn(jnp.fft.fftn(v) / sym)
+
+
 def make_shift_solver(ac, a, tol, maxit=500, cond="fft"):
     """Returns solve(p) -> (x, its, rel_res, breakdown) for (B_P - a I) x = p, p real or complex (5,N,N,N)."""
     a = complex(a)
-    Sop = jax.jit(lambda q: ac.S(q, a))
-    C = jax.jit(ac.fft_cond(a)) if cond == "fft" else (lambda v: v)
-    rhs = jax.jit(lambda p: ac.rhs(p, a))
-    back = jax.jit(lambda p, pi: ac.back(p, pi, a))
+    if type(ac) is AcRest:                       # jit-once kernels (no per-instance compile)
+        al, be, et, dt, dx = ac.al, ac.be, ac.et, ac.dt, ac.dx
+        g2 = (dt / a) ** 2
+        Sop = lambda q: _c6_S(q, al, be, et, g2, dx)  # noqa: E731
+        sym = 1.0 + g2 * ac.cmean * ac.K2
+        C = (lambda v: _fft_apply(v, sym)) if cond == "fft" else (lambda v: v)
+        rhs = lambda p: _c6_rhs(p, al, be, et, a, dt, dx)  # noqa: E731
+        back = lambda p, pi: _c6_back(p, pi, et, a, dt, dx)  # noqa: E731
+    else:
+        Sop = jax.jit(lambda q: ac.S(q, a))
+        C = jax.jit(ac.fft_cond(a)) if cond == "fft" else (lambda v: v)
+        rhs = jax.jit(lambda p: ac.rhs(p, a))
+        back = jax.jit(lambda p, pi: ac.back(p, pi, a))
 
     def bil(x, y):
         return jnp.sum(x * y)
@@ -540,14 +583,21 @@ class ConvFace:
     Linear in v by construction (|A| does not move); differs from the real J only by HLLC-vs-Roe and the dropped
     d|A|/du (P6: 3e-3 / 2.5e-3 on TGV 16^3, against 7 % for the cell-centred ConvLin)."""
 
+    _cache = {}
+
     def __init__(self, gas, un, dx):
         from p6_gap_decomp import Replica
-        self.rep = Replica(gas, dx, "roe_frozen", "prim", ubase=un)
         self.un = un
-        self._j = jax.jit(lambda v: jax.jvp(self.rep.f, (self.un,), (v,))[1])
+        key = (gas.gamma, gas.R, float(dx))
+        if key not in ConvFace._cache:
+            def jv(ub, v, _g=gas, _dx=float(dx)):
+                rep = Replica(_g, _dx, "roe_frozen", "prim", ubase=ub)
+                return jax.jvp(rep.f, (ub,), (v,))[1]
+            ConvFace._cache[key] = jax.jit(jv)
+        self._j = ConvFace._cache[key]
 
     def apply_real(self, v):
-        return self._j(v)
+        return self._j(self.un, v)
 
 
 # ---------------------------------------------------------------------------------------------- Doppler-aware B_P (arm)
