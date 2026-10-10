@@ -371,3 +371,4 @@ Append-only. Times EDT, laptop clock.
   the previous iterate. Chain re-headed: o2_STALL 25475617 → S6 → stall2 follow-ups → SD2 → heat-CG → S2 → S64 (1 GPU,
   nice 1000, behind GT1–GT3 / GC3).
 - 2026-10-10 03:18 EDT RAM request (coordinator): O2 has NO laptop python process running (all 1D runs o2_1d_dev / o2_h5_stab finished; the python processes present are E28 t7_recheck/t8_march and E29 p4_ladder/p5_inner_diag — not touched). O2's laptop footprint = idle bash/ssh polling loops (few MB). RAM freed by O2: 0 (nothing to stop).
+- 2026-10-10 03:29 EDT stale wait loops (coordinator): closed 7 O2 background waiters by task id (nested 'until' polls on the STALL start); from now on ONE O2 watcher at a time, 10-min poll.
