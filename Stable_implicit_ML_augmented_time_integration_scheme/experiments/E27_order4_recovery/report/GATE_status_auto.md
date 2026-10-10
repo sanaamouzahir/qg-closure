@@ -1,0 +1,109 @@
+# E26 status (2026-10-10T03:40:33+00:00)
+
+- SMOKE_PASS: 2026-10-09T19:22:31+00:00 {'SMOKE|LINID|TGVL_128': 'pass', 'SMOKE|STEP|TGVL_128|x10': 'pass', 'SMOKE|STEP|TGVL_64|x4': 'pass', 'SMOKE|STEP|Q1a_128|x100': 'pass', 'SMOKE|STEP|H1_128|x90': 'pass', 'SMOKE|STEP|HOT_64|x200': 'pass'}
+- FINAL_DONE: Fri Oct  9 19:35:43 EDT 2026
+- group S: 6/6 recorded; GROUP_DONE False
+  - SMOKE|LINID|TGVL_128: ok
+  - SMOKE|STEP|TGVL_128|x10: ok
+  - SMOKE|STEP|TGVL_64|x4: ok
+  - SMOKE|STEP|Q1a_128|x100: ok
+  - SMOKE|STEP|H1_128|x90: ok
+  - SMOKE|STEP|HOT_64|x200: ok
+- group T: 50/58 recorded; GROUP_DONE True
+  - REFCHK|TGVL_128: ok
+  - DIAG|TGVL_128|x2|base: ok
+  - DIAG|TGVL_128|x5|base: ok
+  - DIAG|TGVL_128|x10|base: ok
+  - DIAG|TGVL_128|x20|base: ok
+  - DIAG|TGVL_128|x2|tight: failed_step
+  - DIAG|TGVL_128|x5|tight: failed_step
+  - DIAG|TGVL_128|x10|tight: failed_step
+  - DIAG|TGVL_128|x20|tight: failed_step
+  - DIAG|TGVL_128|x2|eps10: ok
+  - DIAG|TGVL_128|x5|eps10: ok
+  - DIAG|TGVL_128|x10|eps10: ok
+  - DIAG|TGVL_128|x20|eps10: ok
+  - DIAG|TGVL_128|x2|eps01: ok
+  - DIAG|TGVL_128|x5|eps01: ok
+  - DIAG|TGVL_128|x10|eps01: ok
+  - DIAG|TGVL_128|x20|eps01: ok
+  - DIAG|TGVL_128|x2|start4: ok
+  - DIAG|TGVL_128|x5|start4: ok
+  - DIAG|TGVL_128|x10|start4: ok
+  - DIAG|TGVL_128|x20|start4: ok
+  - RK3|TGVL_128: ok
+  - NEW|TGVL_128|x2|gt: ok
+  - NEW|TGVL_128|x5|gt: ok
+  - NEW|TGVL_128|x10|gt: ok
+  - NEW|TGVL_128|x20|gt: ok
+  - NEW|TGVL_128|x40|gt: ok
+  - NEW|TGVL_128|x80|gt: ok
+  - NEW|TGVL_128|x120|gt: ok
+  - NEW|TGVL_128|x150|gt: failed_step
+  - SPL|TGVL_128|x2: ok
+  - SPL|TGVL_128|x5: ok
+  - SPL|TGVL_128|x10: ok
+  - SPL|TGVL_128|x20: ok
+  - SPL|TGVL_128|x40: ok
+  - SPL|TGVL_128|x80: not_run:ladder_step_exceeds_split_max
+  - SPL|TGVL_128|x120: not_run:ladder_step_exceeds_split_max
+  - SPL|TGVL_128|x150: not_run:ladder_step_exceeds_split_max
+  - SPLF|TGVL_128: ok
+  - LOCK|TGVL_128|x10: ok
+  - LOCK|TGVL_128|x40: ok
+  - REF|TGVL_64: ok
+  - RK3|TGVL_64: ok
+  - SPL|TGVL_64|x1: ok
+  - SPL|TGVL_64|x2: ok
+  - SPL|TGVL_64|x4: ok
+  - SPL|TGVL_64|x10: ok
+  - SPL|TGVL_64|x20: ok
+  - SPL|TGVL_64|x40: not_run:ladder_step_exceeds_split_max
+  - SPLF|TGVL_64: ok
+- group W: 10/19 recorded; GROUP_DONE True
+  - REF|Q1a_128: ok
+  - RK3|Q1a_128: ok
+  - SPL|Q1a_128|x10: ok
+  - SPL|Q1a_128|x20: ok
+  - SPL|Q1a_128|x50: ok
+  - SPL|Q1a_128|x90: ok
+  - SPL|Q1a_128|x100: ok
+  - SPL|Q1a_128|x300: ok
+  - SPL|Q1a_128|x400: ok
+  - SPLF|Q1a_128: ok
+- group H: 16/17 recorded; GROUP_DONE True
+  - REF|H1_128: ok
+  - RK3|H1_128: ok
+  - NEW|H1_128|x10|g: ok
+  - NEW|H1_128|x20|g: ok
+  - NEW|H1_128|x50|g: ok
+  - NEW|H1_128|x90|g: ok
+  - NEW|H1_128|x450|g: ok
+  - NEW|H1_128|x1000|g: failed_step
+  - SPL|H1_128|x10: ok
+  - SPL|H1_128|x20: ok
+  - SPL|H1_128|x50: ok
+  - SPL|H1_128|x90: ok
+  - SPL|H1_128|x450: ok
+  - SPL|H1_128|x1000: ok
+  - SPLF|H1_128: nonfinite
+  - LOCK|H1_128|x90: ok
+- group B: 10/18 recorded; GROUP_DONE True
+  - SETUP|HOT_64: ok
+  - REF|HOT_64: ok
+  - RK3|HOT_64: ok
+  - SPL|HOT_64|x50: ok
+  - SPL|HOT_64|x100: ok
+  - SPL|HOT_64|x200: ok
+  - SPL|HOT_64|x500: ok
+  - SPL|HOT_64|x1000: ok
+  - SPL|HOT_64|x3000: ok
+  - SPLF|HOT_64: nonfinite
+
+## STOP-and-reconcile items
+- TGVL_128: scheme error at K decreases from M = 2 (1.57e-10) to M = 5 (3.13e-11): non-monotone, reconcile
+- TGVL_128: scheme 2 h without guard refusals differs from E17 arm a by 0.00631 relative
+- TGVL_128: scheme 5 h without guard refusals differs from E17 arm a by 0.914 relative
+- TGVL_128: scheme 10 h without guard refusals differs from E17 arm a by 0.948 relative
+- TGVL_128: scheme 20 h without guard refusals differs from E17 arm a by 0.88 relative
+- TGVL_128: scheme 40 h without guard refusals differs from E17 arm a by 0.253 relative

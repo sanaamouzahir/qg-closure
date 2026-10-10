@@ -77,7 +77,9 @@ def config():
 
 def entries():
     order = config().get("order", ["TGVL_128", "TGVL_64", "H1_128", "Q1a_128", "HOT_64"])
-    sel = [c for c in os.environ.get("GATE_CASES", "").split(",") if c]      # one chain per case subset (optional)
+    import re
+    # one chain per case subset (optional); ':' separated -- sbatch --export splits on commas (incident 2026-10-09)
+    sel = [c for c in re.split(r"[,:+]", os.environ.get("GATE_CASES", "")) if c]
     if sel:
         order = [c for c in order if c in sel]
     E = ["DET|H1_128|x1000|%s" % t for t in ("on1", "on2", "off1", "off2")] if "H1_128" in order else []
@@ -85,6 +87,7 @@ def entries():
         E += ["DIAGRUN|H1_128|x1000|on"]
         E += ["LIMCOUNT|H1_128|ref"]   # ~23:10: positivity-limiter activations of f along the reference trajectory
         E += ["RK3H|H1_128|half"]   # ~23:05: RK3's own order on the strong heater (RK3 at h/2 vs h vs the h/4 ref)
+        E += ["RK3H|H1_128|regions"]   # the same with the pre-registered regional errors (first run predates them)
     for c in order:
         arm, Ms = LADDER[c]
         E += ["ALT|%s|x%d|%s" % (c, M, w) for M, w in ALT.get(c, []) if c == "H1_128"]   # first: decides the case
@@ -315,6 +318,8 @@ def run_limcount(cx, case):
     """Positivity-limiter activations of f (JAX-Fluids counter: interpolation-limited faces, flux-limiter sum 1-theta;
     E17's counted f) at u(t0) and at every reference checkpoint state up to 1000 h; plus the region sizes there."""
     jnp, np = Z.jnp, Z.np
+    if getattr(Z.L, "jnp", None) is None:
+        Z.L.jnp = Z.jnp                              # E17's module global (its own _imports is not run on this path)
     fc = jax_jit(Z.L.make_counted(cx.ops.RC))
     rows = []
     _, c0 = fc(cx.S.u)

@@ -1605,3 +1605,13 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   cancelled (own job); the error record moved to results/GATE/superseded/ (not deleted); chain B resubmitted (25456783).
 - Rule: a chain job submits its successor only if it has a runnable next entry; every counter fold tolerates the
   production classes.
+
+## 2026-10-09 [E27 O1 gate] sbatch --export split a comma-separated case list (two-thirds of the gate never queued)
+- Symptom: found 23:40 EDT: chain A ran only Taylor–Green 128³ and ended "remaining 0"; chain B ran only the strong
+  heater. Taylor–Green 64³, the weak heater and the hot bump never ran (~2.5 h of queue lost for them).
+- Cause: `sbatch --export=ALL,GATE_CASES=TGVL_128,TGVL_64,Q1a_128` — Slurm splits --export on commas, so GATE_CASES
+  became the first name only. The job log printed "GATE_CASES=TGVL_128", which I did not read.
+- Action: o1_gate.py accepts ':' (and '+') separators; chains A2 (TGVL_64:Q1a_128) 25464139 and C (HOT_64) 25464140
+  submitted; JOBS annotated.
+- Rule: never pass comma-containing values through sbatch --export; after every submission read the job's first log
+  lines (the echoed configuration) before assuming it runs what was intended.

@@ -262,3 +262,39 @@ Append-only. Times EDT, laptop clock.
   ε × 10 → 1.647e-11 at 5× (adds a LOW-band error 6.5e-12 only; high band unchanged 1.142e-11).
   Next: (d) L placement in the same clean setting (group S2 re-pointed to c100, M = 5/10/20, Lmid / Lpred, oracle
   Lref1 at 10/20), job o2_S2 25462558 after SD.
+- ~04:00 1D mechanism check (laptop, code/o2_1d_dev.py; entropy wave, N = 128, exact φ-weights dense, tight solve,
+  DEVELOPED start = RK4 h/32 reference marched 100 h_RK3, exact start history, fixed window 160 h_RK3, M = 16/8/4/2,
+  |x|max = 36/18/9/4.5; reference self-error 3e-15):
+  * κ = κ0 T³ (production): 2.244e-9 / 1.688e-10 / 1.315e-11 / 2.254e-12 → orders 3.73 (8→16), 3.68 (4→8), 2.54 (2→4):
+    the 3D pattern (order falling at small Δt) reproduced in 1D.
+  * κ constant (heat linear in T, κ′ = 0; T(u) gas law): 1.857e-9 / 1.395e-10 / 9.566e-12 / 6.304e-13 → 3.74, 3.87,
+    3.92: the small-Δt loss is GONE. ⇒ the M² term is the κ(T) nonlinearity carried in N with L frozen (hypothesis d),
+    not the stiff-mode (Prothero–Robinson) tail and not the solve.
+  * Argument why moving L will not cure it: N⁽⁴⁾ of the remainder ½ H''[δu, δu] contains 8 H''[u', u'''] + 6 H''[u'', u'']
+    independent of the linearisation point; only 2 H''[δu, u''''] moves. S2 (GPU) tests Lmid / Lpred / oracle.
+- ~04:00 FD-product accuracy, strong heater 1000 h (fdacc2: 4th-order central reference at ε = 1e-7, self-check vs
+  1e-6 = 3e-8 … 1.3e-6; the first instrument's ε = 1e-5 reference was O(1)-inconsistent and is superseded): one-sided
+  product error 1.7e-6 … 1.4e-5 along kept (recycled) directions vs 7.0e-6 along random ones; ε/10 → 10× smaller
+  (truncation-limited); central 4e-9 … 8e-9. No recycled-direction pathology on the GPU heater. The 1000 h step fails by
+  a chord stall (G does not drop from pass 1 to 2) with honest linear solves (true 9.30e-3 / 2.99e-2 vs claimed 9.29e-3
+  / 2.93e-2).
+- 23:40 heater diagnostics. Strong heater: pe_run = running weights to 5 digits at 10x (1.58e-6) and 20x
+  (3.1068e-6); ladder pe_run 10x 1.58e-6, 20x 3.11e-6, 50x 7.79e-6, 90x 1.42e-5, 450x 7.05e-5 (completed, no failed
+  step up to the 450 h ceiling); 1000x fails at step 1 for BOTH weight sets in this config. Answer check 90x: 10/10
+  (ratios <= 3.5e-3). RK3's own order on the case (h vs h/2 vs the h/4 ref): ratio 0.33 at 10-20 h (h/2 worse!),
+  0.56-0.88 later -> RK3 itself is ~first order here. Regions (pre-registered, reference T): the error sits in the
+  front band 1.05-20 T_bg (6.6e-8 rms at 1000 h vs hot 3e-14, cold 4e-11), RK3 order there 0.6-0.9. Limiter counter
+  along the reference: ~40 000 interpolation-limited faces at every state (0.6 % of faces), flux limiter 0; T_bg =
+  1e-3 is the INITIAL background (1.2M of 2.1M cells), not a clamp; T_min dips to 0.9976e-3 near the front. ->
+  the strong heater's order is limited by the case (degenerate-kappa front + active positivity interpolation limiter)
+  for every method.
+- INCIDENT: sbatch --export comma split -> TGV 64^3, weak heater, hot bump never queued; resubmitted (A2 25464139,
+  C 25464140). See INCIDENT_LOG.
+- ~04:30 1D, continued (same setting): fully LINEAR heat (constant κ, T = E/(ρ0 c_v) in the heat term): 1.011e-10 /
+  7.632e-12 / 5.261e-13 / 4.003e-14 → 3.73, 3.86, 3.72. L placement with κ = κ0 T³: oracle L at the reference
+  midpoint u_ref(t_n + Δt/2): 2.256e-9 / 1.692e-10 (vs 2.244e-9 / 1.688e-10 with L at u_n); extrapolated midpoint
+  1.5 u_n − 0.5 u_{n−1}: 2.257e-9 / 1.693e-10 / 1.317e-11 (vs 1.315e-11): NO effect, as the derivative argument
+  predicted. Per-wavenumber split (o2_1d_spec.py, κ0 T³): the 2→4 loss sits in NON-stiff modes (x_k < 0.1 at M = 2:
+  order 2.35, 87 % of the error); stiff modes keep 3.2–3.6. ⇒ the small-Δt term is the κ(T) nonlinearity of the heat
+  operator carried by N (frozen-L remainder), independent of where L is frozen, of the weights, the start, the solve,
+  the FD slope and the reference. Heated-pulse repeat (nl, kconst) running.
