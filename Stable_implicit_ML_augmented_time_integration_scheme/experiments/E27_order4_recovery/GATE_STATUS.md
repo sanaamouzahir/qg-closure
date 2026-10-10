@@ -1,7 +1,26 @@
 # GATE STATUS — order-4 gate (weekend orders 2026-10-09, E29 §0)
 
-**Status: IN PROGRESS** (Taylor–Green 128³ and strong heater complete; Taylor–Green 64³, weak heater, hot bump queued
-— chains A2 25464139 and C 25464140). Last update: see the git log of this file.
+**Status: IN PROGRESS.** Production-6c gate cells complete (results/GATE); the provisional gate candidate
+(pe_run + 6c in temperature form) is being rerun on every gate cell (results/GATE_T, chains T1–T3). Last update: see the
+git log of this file.
+
+## Provisional gate candidate (coordinator decision 2026-10-10 ~02:00 under the weekend autonomy — DECISION FOR SANAA)
+**pe_run weights + the 6c heat preconditioner applied in temperature form** (dE = M⁻¹(r_E − e_T) + e_T, ρ and m kept,
+e_T = u·δm − ½|u|²δρ + c_v T δρ at u_n; A1's finding, E29 LOG 2026-10-10 00:59). It changes the solve path only, not
+the discrete scheme: converged answers must agree with production 6c within solver tolerance (strong heater 450 h:
+7.052e-5 both). Production-path check of the defect (‖E(X)Hv − v‖/‖v‖, production E(X) and 6c, every step):
+| state | ρ-noise prod / T | m-noise prod / T | E-noise (both) |
+|---|---|---|---|
+| weak heater 20× | 3.8–4.3 / 2–3e-3 | 3.5e-2 / 8e-5 | 3–5e-4 |
+| Taylor–Green 128³ 20× | 3.2 / 4e-5 | 0.12 / 1.5e-6 | 4e-5 |
+| Taylor–Green 128³ 135× | 3.4e4 / 2.7e-2 | 1.2e3 / 7e-4 | 2.7e-2 |
+Ceiling cells, one change each (same config):
+| cell | pe_run + production 6c | pe_run + T-form 6c | running weights | pe_pfloor |
+|---|---|---|---|---|
+| Taylor–Green 150× (1 step, error at 300 h) | FAIL (floor 7.7e-3) | E1, 8.78e-7, 1053 f, 124 s | E1, 1.03e-6, 1263 f, 142 s | E1, 8.77e-7, 1263 f, 164 s |
+| strong heater 450 h (error at 9000 h) | 7.052e-5, 1580 f, 112 s | 7.052e-5, 1566 f, 109 s | — | — |
+| hot bump 1000 Δt_cond (30 steps) | FAIL step 1 (pass cap) | in GATE_T | E1 30 | E1 30, 4.52e-5, 3369 f, 30 s |
+| hot bump 3000 Δt_cond | FAIL step 1 | in GATE_T | — | FAIL step 1 (floor) |
 
 ## Adopted weight set (candidate): pe_run — "polynomial-exact" numerators, running denominator
 The step E u_{n+1} − Δt (EW_{n+1}) N_{n+1} − Δt² (EW_d) Ṅ_{n+1} = P u_n + Δt (EW_n) N_n + Δt (EW_{n−1}) N_{n−1} is made
@@ -48,7 +67,7 @@ Ceiling: pe_run [135×, 150×); running and pe_pfloor pass 150× (same config, o
 No failed step up to 450 h. Order ≈ 1.0 on every pair, identical for the running weights (10×, 20× equal to 5
 digits): the case limits every method — ~40 000 interpolation-limited faces (0.6 %) active along the reference, and
 RK3 itself is order 0.56–0.88 in the front band (pre-registered regions; error 6.6e-8 front vs 3e-14 hot, 4e-11 cold).
-Answer check 90×: 10/10 (ratios ≤ 3.5e-3); 450×: pending.
+Answer checks 90×: 10/10 (ratios ≤ 3.5e-3); 450×: 9/10 (one 0.19).
 
 ### Determinism
 `--xla_gpu_deterministic_ops=true` works: flag-on pair bitwise identical (G0 404.6852414600889, G/G0
@@ -59,7 +78,34 @@ Answer check 90×: 10/10 (ratios ≤ 3.5e-3); 450×: pending.
 heaters give ceiling, stability and cost at equal error. The stiff-range slope ≈ 2 is structural for every weight set
 of this step (exact φ-weights included: PR model and 3D) and is recorded, not gated.
 
+### Weak heater 128³ (Δx = 1/128, h_RK3 = 2.3097e-5, window 2700 h_RK3; production 6c)
+| M | outcome | error | raw f | wall s |
+|---|---|---|---|---|
+| 10 | FAILED step 198 (floor 0.43‖G0‖) | 1.05e-5 at 1980 h | 1413 | 166 |
+| 20 | FAILED step 19 (pass 1 ‖G‖ = 138‖G0‖) | 7.91e-6 at 360 h | 204 | 21 |
+| 50 | ok (E1 53) | 5.75e-5 at 2700 h | 602 | 68 |
+| 90 | ok (E1 28, floor 1) | 1.005e-4 | 547 | 53 |
+| 100 | ok (E1 25, floor 1) | 1.073e-4 | 563 | 53 |
+| 300 | ok (E1 7, floor 1) | 3.361e-4 | 1149 | 95 |
+| 400 | FAILED step 1 | — | 1222 | 68 |
+Answer check 20×: 10/10 (ratios ≤ 7e-5); 90×: pending. Order 50→90 = 0.95 (about first order, like the strong heater
+and the corrected split: 6.0e-6, 1.23e-5, 2.93e-5, 5.57e-5 at 10/20/50/90×).
+**CONFIG FINDING (DECISION FOR SANAA), independent of the weights:** the running weights fail the same small-step cells
+(10× step 198, 20× step 121). Diagnosis (one change per arm, full marches): item 3 off / item 5 off / u_n start move the
+20× failure to step 122; recycled-space reset, band off, deterministic flag off, T-form 6c, and the stop-rule
+candidates floor2 / gabs do not rescue (floor2 and gabs go non-finite at the next step). Step 19 is a positivity-
+limiter flip (48 faces un-limited during the Newton pass; normal steps keep a constant limited-face count) and is
+rescued by the frozen-limiter diagnostic (code/o1_frozen.py v3, flag off by default, bitwise-identical self-checks).
+The floors at steps 122 (20×, ‖G‖ 1.106e-6) and 198 (10×, 8.69e-7) are identical to 3–4 digits across ALL arms
+(running weights, items, start, T form, stop-rule candidates, frozen limiter): another non-smooth source of this case
+(handed to lane O2).
+
+### Hot bump 64³ (production 6c, arm ii5g = u0 = u_n, items 1+3+5, guard 1e-3; 30 steps)
+50: 3.52e-6 (458 f, 8 s); 100: 8.17e-6; 200: 1.70e-5; 500: 3.79e-5 (1855 f, 19 s); 1000: FAIL step 1 (pass cap; the
+running weights complete); 3000: FAIL step 1 (also pe_pfloor; E25 expected 3000 to fail).
+
+### Taylor–Green 64³ (Δx = 1/64), 20×: 1.111e-7 at 200 h, E1 9, 405 f, 8 s.
+
 ## Pending
-Taylor–Green 64³ 20×; weak heater ladder + answer checks 20×/90×; hot bump 50–3000 Δt_cond; strong heater answer check
-450×; cost-at-target-error tables (report/GATE_tables.md); set choice
+temperature-form gate rerun (results/GATE_T: every NEW and LOCK cell, chains T1–T3); weak heater answer check 90× and running weights at 400×; cost-at-target-error tables (report/GATE_tables.md); set choice
 pe_run vs pe_pfloor by cost at target error using the largest passing Δt.

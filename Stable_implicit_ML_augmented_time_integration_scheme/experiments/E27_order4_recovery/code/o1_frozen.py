@@ -7,11 +7,14 @@ Mechanism: the JAX-Fluids SINGLE-PHASE interpolation limiter (positivity/limiter
 is replaced on the live instance by a copy with three modes, chosen at TRACE time inside our own jitted functions:
   off     -> the original method (unchanged code path)
   capture -> the original decisions, returned as arrays (masks keyed (axis, j, k), k = 0 density, 1 pressure)
-  apply   -> the masks passed in as arguments are used instead of the computed ones
+  apply   -> limited where EITHER the captured mask or the current decision says so (union; first version used the
+             captured masks alone and went non-finite at the first G0: a face un-limited by the freeze reconstructed a
+             negative pressure).  Removes un-limiting flips inside the step; new limiting is still allowed
 f_cap(u) = (f(u), counts, masks) and f_app(u, masks) = (f with frozen decisions, counts) are traced from E17's pure
 counted residual (make_counted), so no earlier trace of the production f is reused.
-Step integration (wrap_ops_f): the first concrete f call of each step captures the masks; every later f call of the
-step uses them; at the next step start the last frozen evaluation is re-evaluated with the TRUE f and the relative
+Step integration (wrap_ops_f): within a step, f calls are grouped by base state (|u - base| <= 1e-6 |base|: the FD
+products around the chord point u_n and the Newton iterates around u^P form separate groups; v2 used ONE capture per
+step and mixed u_n- and u^P-decisions, unfrozen check 1.7e-2); the first call of a group captures, later calls apply; at the next step start the last frozen evaluation is re-evaluated with the TRUE f and the relative
 difference is logged ('final unfrozen check').  Tracer inputs (f inside another jit) use the true f (counted).
 Self-checks (selftest): with the limiter patched but mode off, f(u) is bitwise identical to the production f;
 f_app(u, masks captured at u) is bitwise identical to f(u)."""
@@ -19,7 +22,8 @@ import jax
 import jax.numpy as jnp
 
 FZ = {"mode": "off", "masks": None, "captured": None}
-STEP = {"masks": None, "last_u": None, "last_f": None, "n_frozen": 0, "n_capture": 0, "n_tracer": 0, "checks": []}
+STEP = {"bases": [], "last_u": None, "last_f": None, "n_frozen": 0, "n_capture": 0, "n_tracer": 0, "checks": [],
+        "rel": 1e-6}
 
 
 def install(RC, make_counted):
@@ -35,8 +39,8 @@ def install(RC, make_counted):
         prim1 = lim.first_order_stencil.reconstruct_xi(primitives, axis, j, dx=cell_sizes[axis])
         rho_j = primitives_xi_j[lim.ids_mass]
         m0 = jnp.where(rho_j < lim.eps.density, 1, 0)
-        if mode == "apply":
-            m0 = FZ["masks"][(axis, j, 0)].astype(m0.dtype)
+        if mode == "apply":                        # union: a face limited at capture stays limited; a face that
+            m0 = jnp.maximum(m0, FZ["masks"][(axis, j, 0)].astype(m0.dtype))   # needs limiting now is limited too
         else:
             FZ["captured"][(axis, j, 0)] = m0
         counter = jnp.sum(m0)
@@ -45,7 +49,7 @@ def install(RC, make_counted):
         p_j = p1[lim.ids_energy]
         m1 = jnp.where(p_j + pb < lim.eps.pressure, 1, 0)
         if mode == "apply":
-            m1 = FZ["masks"][(axis, j, 1)].astype(m1.dtype)
+            m1 = jnp.maximum(m1, FZ["masks"][(axis, j, 1)].astype(m1.dtype))
         else:
             FZ["captured"][(axis, j, 1)] = m1
         counter = counter + jnp.sum(m1)
@@ -96,12 +100,18 @@ def wrap_ops_f(ops, fns, log=None):
         if isinstance(u, jax.core.Tracer):
             STEP["n_tracer"] += 1
             return f_true(u)
-        if STEP["masks"] is None:
-            out, c, m = fns["cap"](u)
-            STEP["masks"] = m
+        un = float(jnp.sqrt(jnp.sum(u * u)))
+        base = None
+        for b, bn, m in STEP["bases"]:              # neighbourhood: FD products / Newton iterates around one base
+            if float(jnp.sqrt(jnp.sum((u - b) ** 2))) <= STEP["rel"] * bn:
+                base = m
+                break
+        if base is None:                            # a new base state in this step (e.g. u_n for the chord products,
+            out, c, m = fns["cap"](u)               # u^P for the residual): capture its decisions
+            STEP["bases"].append((u, un, m))
             STEP["n_capture"] += 1
             return out
-        out, c = fns["app"](u, STEP["masks"])
+        out, c = fns["app"](u, base)
         STEP["n_frozen"] += 1
         STEP["last_u"], STEP["last_f"] = u, out
         return out
@@ -116,4 +126,4 @@ def new_step(f_true):
         num = float(jnp.sqrt(jnp.sum((ft - STEP["last_f"]) ** 2)))
         den = float(jnp.sqrt(jnp.sum(ft ** 2)))
         STEP["checks"].append(num / den if den > 0 else None)
-    STEP["masks"], STEP["last_u"], STEP["last_f"] = None, None, None
+    STEP["bases"], STEP["last_u"], STEP["last_f"] = [], None, None

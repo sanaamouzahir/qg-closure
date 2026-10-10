@@ -54,7 +54,7 @@ LOCK = {"TGVL_128": [10, 40], "Q1a_128": [20, 90], "H1_128": [90, 450]}
 ALT = {"TGVL_128": [(150, "running"), (150, "pe_pfloor"), (135, "pe_run")],
        "H1_128": [(10, "running"), (20, "running")],     # ~22:30: strong-heater 10x/20x errors 30-500x E25's
        "HOT_64": [(1000, "running"), (1000, "pe_pfloor"), (3000, "pe_pfloor")],                    # 00:58: hot bump 1000 dt_cond pass cap with pe_run
-       "Q1a_128": [(20, "running"), (10, "running")]}    # 00:37: weak heater 10x / 20x failed steps with pe_run
+       "Q1a_128": [(20, "running"), (10, "running"), (400, "running")]}    # 00:37 (400: 02:37, pe_run fails step 1): weak heater 10x / 20x failed steps with pe_run
 # 01:00 (coordinator STOP): weak-heater failure diagnosis, ONE change per arm vs the gate cell (full 2700 h march)
 VARIANTS = ("base", "baselog", "noitem3", "noitem5", "gcroreset", "unstart", "bandoff", "nodet", "tform", "limlog", "limlog_run")
 # 01:20 (coordinator, A1's finding): production check of the heat preconditioner on rho / m / E noise, every step
@@ -62,7 +62,8 @@ PRECCHK = {"Q1a_128": [20], "TGVL_128": [20, 135]}
 TFORM = {"TGVL_128": [150], "H1_128": [450]}   # the temperature-form gate runs in results/GATE_T (config heat_form)
 VAR = {"Q1a_128": [(20, "limlog"), (20, "limlog_run"), (20, "floor2"), (20, "gabs"), (10, "floor2"), (10, "gabs"),
                    (20, "frozenlim"), (10, "frozenlim")]
-       + [(M, v) for M in (20, 10) for v in VARIANTS if v not in ("limlog", "limlog_run")]}
+       + [(20, v) for v in VARIANTS if v not in ("limlog", "limlog_run")]
+       }   # 10x replay arms stopped 02:36 (coordinator: the 122/198 floor goes to lane O2)
 # floor2 / gabs = STOP-RULE CANDIDATES (diagnostic arms only; any stop-rule change needs Sanaa's ruling):
 #   floor2: the floor is registered only at the SECOND stalled pass (a single |G| increase -- e.g. after a positivity-
 #           limiter flip -- no longer fails the step at once); pass cap unchanged
@@ -152,6 +153,7 @@ def next_entry():
 def write(eid, row):
     s = config()["set"]
     prov = {os.path.basename(p): O.sha_file(p) for p in (os.path.abspath(__file__), os.path.join(HERE, "o1_gpu.py"),
+                                                         os.path.join(HERE, "o1_frozen.py"),
                                                          os.path.join(HERE, "e27_gpu.py"),
                                                          os.path.join(A4.E26_CODE, "e26_gpu.py"))}
     prov["set:" + s] = O.sha_file(os.path.join(O.SETS, s + ".json"))
