@@ -7,7 +7,7 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
    |G| ≤ 1e-10 |G0| as a stop anywhere; a stop on the update norm reaching round-off is the converged reference.
    The adopted solve gives the same step-1 error as the converged one to 3 digits.
 
-2. (2026-10-09 ~22:40, facts, Taylor–Green 128³, linear weights; tables report/O2_tables.md)
+2. (2026-10-09 21:11 EDT [stamp corrected from git commit a0775f02→78119cb1 time], facts, Taylor–Green 128³, linear weights; tables report/O2_tables.md)
    - Reference: RK3 h/8 vs h/4 differ by 8.5e-14 at 400 h ⇒ the h/4 reference error is ≈ 1e-13. Not a floor.
    - Start layer: real (|u'''| 5.6e3 at t0 → 53 at 20 h, high-k), but a developed start (t0 + 100 h) changes the end
      error by ≤ 25 % and the order not at all (pe_run 3.61 vs 3.64; running weights 2.44 vs 2.43). No start-up remedy
@@ -19,7 +19,7 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
      start), the opposite of stiff order reduction; the small-Δt error is ~80–99 % high-k and fits A Δt² + B Δt⁴.
      Candidates: the one-sided FD slope (ε f''(f,f)/2 inside Δt² W_d Ṅ), limiter kinks, frozen κ′ in L.
 
-3. (2026-10-10 ~01:50, kept-space / false-claim study, GPU production code, LINEAR-weight f, running weights, first two
+3. (2026-10-09 21:51 EDT [stamp corrected, commit 62f45a81], kept-space / false-claim study, GPU production code, LINEAR-weight f, running weights, first two
    instrumented cells; arms pending in group SD)
    - Weak heater 128³, 300 h_RK3 (8 steps, ok, err 3.35e-4 at 2700 h; 35 passes, 1156 f raw, 67 s): |A U_i − C_i|/|C_i|
      grows with the pass index inside every step (≈1e-5 after pass 1, 1e-3…8e-3 by pass 4, 2.5e-2…2.8e-2 at passes
@@ -31,13 +31,13 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
      nonlinear (chord) stall, not a false linear claim. (E25's 1.03e-3 floors were with WENO5-Z f; this lane runs the
      linear-weight f, so the cells are not identical.)
 
-4. (2026-10-10 ~03:30, order) With pe_run, a developed start and a converged solve, the Taylor–Green 128³ errors are
+4. (2026-10-09 23:13 EDT [stamp corrected, commit ba3036d1], order) With pe_run, a developed start and a converged solve, the Taylor–Green 128³ errors are
    1.74e-12 / 1.32e-11 / 9.03e-11 / 1.21e-9 at 2 / 5 / 10 / 20 × h_RK3: orders 2.21, 2.77, 3.74. They fit
    A M² + B M⁴ (A ≈ 2.0e-13, B ≈ 7.1e-15): a single low-order error term (~2e-11 at 10×, mostly |k|∞ > N/4) is what
    keeps 10→20 at ~3.7; the rest is 4th order. It is NOT the start layer, NOT the solve tolerance, NOT the FD slope
    (ε × 0.1 identical), NOT the reference (≈ 1e-13). Testing the frozen-κ′ L next. No fix to hand to O1 yet.
 
-5. (2026-10-10 ~05:30) REPORT TO MAIN — kept-space drift / false-claim diagnostic: VERDICT. GPU production code,
+5. (2026-10-10 00:24 EDT [stamp corrected, commit 9846a224]) REPORT TO MAIN — kept-space drift / false-claim diagnostic: VERDICT. GPU production code,
    linear-weight f; per-pass instrument (path-neutral, diagnostic f excluded from wall); arms one change each.
    | cell | arm | passes | f raw | wall s | false claims (true > 1.5 τ) | floor fails | error |
    |---|---|---|---|---|---|---|---|
@@ -64,7 +64,7 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
      Pending in the same job: tight 1e-10 solve with and without reset (Taylor–Green 20×, strong heater 1000 h), pe_run
      on the heaters.
 
-6. (2026-10-10 ~05:30) REPORT TO MAIN — remaining order loss: MECHANISM IDENTIFIED (no cheap non-weight fix).
+6. (2026-10-10 00:24 EDT [stamp corrected, commit 9846a224]) REPORT TO MAIN — remaining order loss: MECHANISM IDENTIFIED (no cheap non-weight fix).
    - Clean 3D measurement (Taylor–Green 128³, pe_run, developed start, converged solve): 1.74e-12 / 1.32e-11 /
      9.03e-11 / 1.21e-9 at 2 / 5 / 10 / 20 ×: e = A M² + B M⁴ (A ≈ 2.0e-13, B ≈ 7.1e-15). The 4th-order part alone would
      give 10→20 = 4.1; the M² part (≈ 2e-11 at 10×) pulls it to 3.74. Not start, solve, FD ε (× 0.1 identical),
@@ -148,3 +148,6 @@ Content unchanged. Times from here on are `date` output (EDT).
    costs +19 … +53 % f at 450 h. Not yet done: replicas (deterministic ops make the cells reproducible), the hot bump,
    the answer checks of the rescued cells, the strong heater beyond 1000 h. stall2 costs at most one extra pass per
    genuinely stalled step (a real floor is then confirmed one pass later).
+
+STAMP FIX (2026-10-10 03:59 EDT): the wrong stamps of items 2–6 are now replaced inline by the commit times of the commits that added
+them (git log of this file); content unchanged.

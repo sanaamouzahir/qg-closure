@@ -217,7 +217,7 @@ Append-only. Times EDT, laptop clock.
     4.6e-11 vs 4.9e-11 at 10×, 2.5e-10 vs 2.3e-10 at 20×; order ~2.2) and is 10× smaller where steps are accepted by E1
     (kex 2.1e-11) or by the converged solve (pe dconv 1.9e-11) instead of the 1e-6 |G0| clause: a solve-tolerance share.
     pe developed-start orders per band: low 2.21, mid 3.62, high 3.81.
-- ~22:45 RESULTS (c2 complete): pe_run with every step converged to update round-off: 1.929e-11 / 1.248e-10 / 1.593e-9
+- 2026-10-09 ~22:45 EDT [approx.; committed 23:13] RESULTS (c2 complete): pe_run with every step converged to update round-off: 1.929e-11 / 1.248e-10 / 1.593e-9
   at 5× / 10× / 20× from t0 (orders 2.69, 3.67); adopted solver 3.135e-11 / 1.42e-10 / 1.78e-9. From t0 the 5× and 10×
   errors are still DECAYING at 400 h (start remnant: 1.1e-10 after the first 5× step); from the developed start they
   accumulate: pe 2.85e-11 / 1.17e-10 / 1.43e-9 (orders 2.04, 3.61). Small-Δt floor fits e ≈ A Δt² + B Δt⁴
@@ -253,7 +253,7 @@ Append-only. Times EDT, laptop clock.
   112 s), running weights E1 (4 passes, 1.03e-6, f 1263, 142 s), pe_pfloor E1 (4 passes, 8.77e-7, f 1263, 164 s) -> the
   weights (pe_run's pointwise weight errors) lower the TGV ceiling to [120, 150); bisection cell 135x queued. Strong heater
   1000 h fails with running weights too in this config (DIAGRUN, floor 0.021) -> gate ceiling 450 h (coordinator).
-- 2026-10-10 ~03:30 S5 (Taylor–Green 128³, pe_run, developed start t0 + 100 h, every step converged to update round-off):
+- 2026-10-09 23:13 EDT [stamp corrected, commit ba3036d1] S5 (Taylor–Green 128³, pe_run, developed start t0 + 100 h, every step converged to update round-off):
   2× 1.743e-12, 5× 1.320e-11, 10× 9.031e-11, 20× 1.210e-9 → orders 2.21 / 2.77 / 3.74. Fit e = A M² + B M⁴:
   A ≈ 1.96e-13, B ≈ 7.07e-15 (predicts 9e-13 / 9.3e-12 at 2× / 5×; observed 1.7e-12 / 1.3e-11, so the low-order part is
   if anything slightly steeper than M² at small M). Without the M² part, 10× would be 7.07e-11 and the 10→20 order 4.1:
@@ -262,7 +262,7 @@ Append-only. Times EDT, laptop clock.
   ε × 10 → 1.647e-11 at 5× (adds a LOW-band error 6.5e-12 only; high band unchanged 1.142e-11).
   Next: (d) L placement in the same clean setting (group S2 re-pointed to c100, M = 5/10/20, Lmid / Lpred, oracle
   Lref1 at 10/20), job o2_S2 25462558 after SD.
-- ~04:00 1D mechanism check (laptop, code/o2_1d_dev.py; entropy wave, N = 128, exact φ-weights dense, tight solve,
+- 2026-10-10 ~00:20 EDT [stamp corrected; committed 00:24] 1D mechanism check (laptop, code/o2_1d_dev.py; entropy wave, N = 128, exact φ-weights dense, tight solve,
   DEVELOPED start = RK4 h/32 reference marched 100 h_RK3, exact start history, fixed window 160 h_RK3, M = 16/8/4/2,
   |x|max = 36/18/9/4.5; reference self-error 3e-15):
   * κ = κ0 T³ (production): 2.244e-9 / 1.688e-10 / 1.315e-11 / 2.254e-12 → orders 3.73 (8→16), 3.68 (4→8), 2.54 (2→4):
@@ -272,7 +272,7 @@ Append-only. Times EDT, laptop clock.
     not the stiff-mode (Prothero–Robinson) tail and not the solve.
   * Argument why moving L will not cure it: N⁽⁴⁾ of the remainder ½ H''[δu, δu] contains 8 H''[u', u'''] + 6 H''[u'', u'']
     independent of the linearisation point; only 2 H''[δu, u''''] moves. S2 (GPU) tests Lmid / Lpred / oracle.
-- ~04:00 FD-product accuracy, strong heater 1000 h (fdacc2: 4th-order central reference at ε = 1e-7, self-check vs
+- 2026-10-10 ~00:20 EDT [stamp corrected; committed 00:24] FD-product accuracy, strong heater 1000 h (fdacc2: 4th-order central reference at ε = 1e-7, self-check vs
   1e-6 = 3e-8 … 1.3e-6; the first instrument's ε = 1e-5 reference was O(1)-inconsistent and is superseded): one-sided
   product error 1.7e-6 … 1.4e-5 along kept (recycled) directions vs 7.0e-6 along random ones; ε/10 → 10× smaller
   (truncation-limited); central 4e-9 … 8e-9. No recycled-direction pathology on the GPU heater. The 1000 h step fails by
@@ -290,7 +290,7 @@ Append-only. Times EDT, laptop clock.
   for every method.
 - INCIDENT: sbatch --export comma split -> TGV 64^3, weak heater, hot bump never queued; resubmitted (A2 25464139,
   C 25464140). See INCIDENT_LOG.
-- ~04:30 1D, continued (same setting): fully LINEAR heat (constant κ, T = E/(ρ0 c_v) in the heat term): 1.011e-10 /
+- 2026-10-10 ~00:20 EDT [stamp corrected; committed 00:24] 1D, continued (same setting): fully LINEAR heat (constant κ, T = E/(ρ0 c_v) in the heat term): 1.011e-10 /
   7.632e-12 / 5.261e-13 / 4.003e-14 → 3.73, 3.86, 3.72. L placement with κ = κ0 T³: oracle L at the reference
   midpoint u_ref(t_n + Δt/2): 2.256e-9 / 1.692e-10 (vs 2.244e-9 / 1.688e-10 with L at u_n); extrapolated midpoint
   1.5 u_n − 0.5 u_{n−1}: 2.257e-9 / 1.693e-10 / 1.317e-11 (vs 1.315e-11): NO effect, as the derivative argument
