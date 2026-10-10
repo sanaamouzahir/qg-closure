@@ -163,3 +163,27 @@ ORCD CALL HUNG 10:04 EDT (rc=124, zero bytes over the refreshed socket while ano
   INCIDENT_LOG: weekend entries already committed by A1 in 2f4d856b (03:50, no trailer); nothing left to commit.
   Activity: E27 LOG 03:38, GATE_STATUS 03:39, Part B' 02:29, O1_tables 20:53 (no new O1 table since; GATE_STATUS
   carries the numbers), E29 03:27, E28 03:16. No lane silent > 3 h with work pending (E29 ladder cells 1 h 9 min idle).
+- 13:09 HEARTBEAT (weekend checker, read-mostly; nothing submitted, nothing killed, no ORCD login attempted).
+  ORCD UNREACHABLE: socket expired, needs Sanaa Duo re-auth. `ssh -O check orcdw` (local probe only): no control
+  socket. E27 code/orcd_call.sh (new, 13:06) wrote results/ORCD_DOWN at 13:06:41 after one "Permission denied" login
+  and now refuses further calls. Job states since 03:50 (GT2/GT3, GTP 25478687, o2_STALL 25475617) are UNKNOWN; no
+  squeue/sacct this round.
+  LAPTOP SLEPT ~04:03 -> 13:04 (Kernel-General time-change events 13:04:27; no file written by any lane 04:02-13:04;
+  T8 log shows "wave_m03_h30 cg5 CFL 8: cell wall cap after step 12, wall/step 2707 s" = the sleep was counted as wall
+  time, a sleep artifact, NOT a result). That gap explains why every lane has been silent for 9 h; no agent stall.
+  Laptop now: 0.8 GB free at 13:06, 2.3 GB at 13:09. Python (20 s CPU delta): E29 p4_ladder 30888 (1.05 GB private,
+  +30 CPU-s, computing), E28 t7_recheck 38808 (wave_rest_h1000, +16 CPU-s, computing), E28 t8_march 12944 (started
+  13:05:53, wave_m03_h30 cg7, +16 CPU-s, computing). diag11 21944, t8 29428, t7 17284 and the heat-1000 reference
+  20136 are gone (20136 finished 03:04). The 03:50 RAM deadlock is resolved (A1 stopped diag11 at 03:50).
+  Gate: GATE_STATUS unchanged since 04:01, IN PROGRESS (pe_run + T-form 6c). Orders recomputed from error pairs: TGV
+  10->20 3.64, 20->40 4.77, 40->80 2.40, 80->120 at 240 h 2.16; floor-free 3.86 / 3.46; T-form 20->40 4.65; strong
+  heater 10->20 0.98, 90->450 1.00; weak heater 50->90 0.95; hot bump 1.21 / 1.06 / 0.88. All match. The orders above 4
+  (4.77, 4.65) are labelled "production/solver-inclusive, not a scheme order" in GATE_STATUS and LOG: OK.
+  New numbers (laptop, solver-inclusive, small grids): E29 win36_peT (pe_run, Taylor-Green 16^3) AC k=2 face CFL 1
+  3.13e-5 (= HT = H to 3 digits), CFL 2 4.78e-4 -> 3.93 (compare option-B win36 3.94). Caveat: 35 vs 17 steps (M 7.5
+  vs 14.9) -> state the common end time before calling this an order. E28 T8 wave_m03_h30 cg5 CFL 2 9.86e-4,
+  CFL 4 8.97e-3 -> 3.19; CFL 16 fails at step 1 (floor); cg7 CFL 2 = cg5 to 3 digits. E28 T7 recheck wave_rest_h1000
+  CFL 8: H / F2 / F2a hit the inner cap with true relative residual 12 / 3.4 / 2.2 (the solve does not converge).
+  Anomalies: (1) the ORCD auth failure at 13:06 = one failed login (fail2ban risk); marker now blocks retries. Every
+  lane must stay off ORCD until Sanaa re-auths. (2) The T8 CFL 8 "wall cap" must be rerun, not recorded as a ceiling.
+  (3) Laptop wall seconds measured across 04:03-13:04 are void (cg7 CFL 2: 1.6 s/step vs cg5 0.3 s/step).
