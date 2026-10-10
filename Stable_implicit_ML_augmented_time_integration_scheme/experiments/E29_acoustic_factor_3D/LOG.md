@@ -325,3 +325,16 @@
   span the sleep are VOID (the HT CFL-2 cell; re-time later). Note on the earlier order question: the fixed-window
   orders (3.94 CFL 1->2, 3.77 2->3) are on the COMMON end time t = 2.9562 (N = 36 / 18 / 12 steps incl. the RK3 start
   interval), so they stand.
+- 2026-10-10 13:35 EDT ORCD: COST entry recorded a code error (AcPrec read ops._jV unconditionally; production Ops has none) -> fixed (getattr + assert visc='off'), error record moved to results/GPU/superseded_code_error/ (not deleted); job 25508416 landed on node3006 whose GPU failed cuInit (CUDA_ERROR_UNKNOWN), the GPU guard refused to run; resubmitted at nice 0 (PHASE 2: A1 = GPU priority 1) excluding node3006. PREP (TGV 128^3 state): vmax 1.3636, acoustic CFL of h_RK3 = 0.01780 -> 10/20/40/80/120/200 h_RK3 = CFL 0.18/0.36/0.71/1.42/2.14/3.56.
+
+- 2026-10-10 13:46 EDT GPU COST (job 25508509, L40S node3511, mit_normal_gpu, deterministic flag on; TGV 128^3 stored state,
+  dt = 40 h_RK3; median walls): f 61.1 ms. Per one f: exact heat JVP L 0.038; L_lin (face-based frozen L_conv, viscous
+  off) 0.236; A_lin product (6 L + 2 L_lin, single Horner) 0.897; mu^-1 by ONE COCG/FFT shifted solve to 1e-6 (3 COCG
+  its) 0.214; temperature-form 6c heat block (CG 1e-3, 5-9 its per factor) 0.645; full acoustic-factor M^-1 with k = 2
+  = 3.50 f.
+  Consequence (consistency with the counts): one outer inner iteration costs 2 f (chord FD products) + M^-1:
+  heat-only 2.65 f, acoustic factor k = 2 5.50 f, product only (k = 1: heat + mu^-1) 2.86 f. So k = 2 pays only if it
+  cuts the outer inner iterations by > 2.1x, the product (k = 1) by > 1.08x. The k = 1 arm 'ack1' is added to every
+  ladder cell (one change against 'ac'). Every entry now records partition and node.
+- 2026-10-10 13:47 EDT driver: + long-window ladder E29_TGV128L (K = 2400 h_RK3; 200/300/400/600 x = acoustic CFL 3.6/5.3/7.1/10.7; N = 12/8/6/4; own RK3 h/4 reference + RK3 at h) and the corrected split (E26 run_split) at 10/20/40 x on the K = 1200 window; arms base / ac (k=2) / ack1 (k=1) everywhere.
+- 2026-10-10 13:49 EDT chains split by case (no overlap): e29_A1 (mit_normal_gpu, job 25508509 + successor) = E29_TGV128 only (DEFAULT_CASES); e29_A1L (mit_preemptable, restartable: entries atomic, REF checkpointed) = E29_TGV128L, job 25510245; successors keep their partition.

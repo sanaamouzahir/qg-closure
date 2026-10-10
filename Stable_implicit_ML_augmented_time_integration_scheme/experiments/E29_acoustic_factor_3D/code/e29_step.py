@@ -182,7 +182,8 @@ class AcPrec:
         else:
             self.conv = O.ConvFace(self.gas, un, dx)
             conv_j = self.conv.apply_real
-        jV = ops._jV
+        jV = getattr(ops, "_jV", None)             # production Ops has no viscous-only residual (cluster: visc='off')
+        assert visc == "off" or jV is not None, "visc='on' needs ops._jV (laptop e29_jxf.make_ops)"
         self.nLlin = 0
 
         def Llin(v):

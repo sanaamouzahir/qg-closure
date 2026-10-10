@@ -46,6 +46,8 @@ VARIANTS = {
     # coordinator 2026-10-10: Taylor-Green 128^3 at 10/20/40/80/120/200 h_RK3 on a fixed window K = 1200 h_RK3
     # (lcm of the ladder): N = 120 / 60 / 30 / 15 / 10 / 6; acoustic CFL ~ 0.17 .. 3.3 (PREP measures it)
     "E29_TGV128": {"base": "TGVL_128", "K": 1200, "ladder": [10, 20, 40, 80, 120, 200], "cfl_h_est": 0.01673},
+    # long window for steps beyond 200x (acoustic CFL 3.6 .. 10.7): K = 2400 h_RK3, N = 12 / 8 / 6 / 4
+    "E29_TGV128L": {"base": "TGVL_128", "K": 2400, "ladder": [200, 300, 400, 600], "cfl_h_est": 0.01780},
     "E29_TGV64": {"base": "TGVL_64", "K": 2880, "ladder": [30, 60, 90, 120, 180, 240, 360, 480, 720, 960],
                   "cfl_h_est": 0.0334},
 }
@@ -92,17 +94,21 @@ def register_variants():
 register_variants()
 
 
-ORDER = ["E29_TGV128"]          # TGV64 later (coordinator priorities 2026-10-10)
+ORDER = ["E29_TGV128", "E29_TGV128L"]          # TGV64 later (coordinator priorities 2026-10-10)
+DEFAULT_CASES = ["E29_TGV128"]                   # a chain without E29_CASES runs only these (no overlap between chains)
+SPLIT_MS = {"E29_TGV128": [10, 20, 40]}          # corrected split (E26 run_split) on the same window, acoustic CFL <= 0.9
 
 
 def entries():
     E = []
-    for name in ORDER:
+    sel = [c for c in os.environ.get("E29_CASES", "").replace(",", ":").split(":") if c]   # one chain per subset
+    for name in [c for c in ORDER if (c in sel if sel else c in DEFAULT_CASES)]:
         v = VARIANTS[name]
         E += ["PREP|%s" % name, "COST|%s" % name, "REF|%s" % name, "RK3|%s" % name]
         for M in v["ladder"]:
-            for arm in ("base", "ac"):
+            for arm in ("base", "ac", "ack1"):
                 E.append("E29|%s|x%d|%s" % (name, M, arm))
+        E += ["SPLIT|%s|x%d" % (name, M) for M in SPLIT_MS.get(name, [])]
     return E
 
 
@@ -116,7 +122,8 @@ def done(eid):
 
 def write(eid, row):
     os.makedirs(ENT, exist_ok=True)
-    Z.atomic_json(epath(eid), {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID")})
+    Z.atomic_json(epath(eid), {"entry_id": eid, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
+                               "partition": os.environ.get("SLURM_JOB_PARTITION"), "node": os.environ.get("SLURMD_NODENAME")})
 
 
 def gate_ok():
@@ -264,6 +271,8 @@ def run_entry(eid):
             row = Z.guarded(Z.run_ref, cx, case)
         elif kind == "RK3":
             row = Z.guarded(Z.run_rk3, cx, case)
+        elif kind == "SPLIT":
+            row = Z.guarded(Z.run_split, cx, case, int(p[2][1:]))
         elif kind == "E29":
             row = Z.guarded(run_cell, cx, case, int(p[2][1:]), p[3])
         else:
