@@ -476,3 +476,10 @@ Append-only. Times EDT, laptop clock.
   (start layer at t0) is damped. Cost: 664 / 590 / 494 f vs 665 / 611 / 577 f, wall 87.2 / 89.4 / 87.7 s vs 83.3 /
   80.2 / 73.4 s: on Taylor-Green the RK3 start is cheap in wall (0.054 s per f vs ~0.13 s per scheme f) and small at
   <= 80x, so ts2 saves <= 14 % f and LOSES wall; not proposed for Taylor-Green at the current ladder. tsr / ts1 pending.
+- 2026-10-10 15:29 EDT heat-CG tolerance 1e-3 -> 1e-4 (C1_pf_ts1_cg4, pe_run + ts1, vs C1_ts1): strong heater 450 h 203 f / 34.5 s vs
+  228 / 38.1 (error identical, 7.20e-5); weak heater 300 h 155 / 27.9 vs 181 / 30.8 (3.46e-4 vs 3.45e-4): -11..-14 % f,
+  -9..-10 % wall. Extended to 90 h / 1000 h; 1e-5 arm (C1_ts1_cg5) queued (C1j 25516932).
+- 2026-10-10 15:29 EDT Taylor-Green ramp (C1_pf_tgv_tsr vs GATE_TP): end errors at 400 h 1.61e-9 / 4.27e-8 / 2.58e-7 at 20 / 40 / 80x
+  vs 1.60e-9 / 4.26e-8 / 2.54e-7: the ramp keeps the error and the order (slopes 4.73 / 2.60 vs 4.73 / 2.58). Cost
+  672 / 590 / 476 f vs 665 / 611 / 577, wall 87.0 / 86.1 / 77.6 s vs 83.3 / 80.2 / 73.4: f falls with M, wall does not
+  (RK3 steps are cheap in wall on Taylor-Green). Not proposed for Taylor-Green below 120x; to A1 as an option.

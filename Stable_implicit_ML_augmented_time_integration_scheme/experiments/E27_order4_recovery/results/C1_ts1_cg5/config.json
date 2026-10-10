@@ -1,0 +1,26 @@
+{
+ "set": "pe_run",
+ "heat_form": "T",
+ "starter": "ts1",
+ "cfg": {
+  "tau_cg": 1e-05
+ },
+ "kinds": [
+  "NEW"
+ ],
+ "order": [
+  "H1_128",
+  "Q1a_128"
+ ],
+ "ladder_override": {
+  "H1_128": [
+   450,
+   90
+  ],
+  "Q1a_128": [
+   300,
+   90
+  ]
+ },
+ "why": "lane C1 heat-block lever: heat-CG tolerance 1e-3 -> 1e-5 (ONE change vs results/C1_ts1, pe_run + ts1 + T form); 1e-4 gave -11..-14 % f and -9..-10 % wall at the large-step cells; O2 saw 1e-5 halve the weak heater 400 h f"
+}

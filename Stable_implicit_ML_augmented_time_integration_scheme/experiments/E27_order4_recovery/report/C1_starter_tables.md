@@ -13,6 +13,9 @@ Raw f calls and wall s measured on the L40S; start = the starter (ts2: incl. the
 
 | cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
 |---|---|---|---|---|---|---|---|---|---|
+| TGVL_128×10 | baseline GATE_TP | ok | 39/39 | 33 + 1004 = 1037 | 1.8 + 121.6 = 123.5 | 1.3e-10 | 1.33e-11 (start state) | 117 | None |
+| TGVL_128×10 | arm | ok | 40/40 | 26 + 1028 = 1054 | 3.1 + 123.4 = 126.5 | 1.67e-10 | 1.04e-09 (step 1) | 120 | None |
+| | end error arm ÷ baseline = 1.291 (difference 3.77e-11) | | | f ratio 1.016 | wall ratio 1.025 | | | | |
 | TGVL_128×20 | baseline GATE_TP | ok | 19/19 | 63 + 602 = 665 | 3.4 + 79.9 = 83.3 | 1.6e-09 | 1.48e-12 (start state) | 57 | None |
 | TGVL_128×20 | arm | ok | 20/20 | 32 + 632 = 664 | 4.2 + 83.0 = 87.2 | 1.74e-09 | 3.1e-09 (step 1) | 60 | None |
 | | end error arm ÷ baseline = 1.089 (difference 1.42e-10) | | | f ratio 0.998 | wall ratio 1.046 | | | | |
@@ -22,6 +25,20 @@ Raw f calls and wall s measured on the L40S; start = the starter (ts2: incl. the
 | TGVL_128×80 | baseline GATE_TP | ok | 4/4 | 243 + 334 = 577 | 13.0 + 60.4 = 73.4 | 2.54e-07 | 2.73e-12 (start state) | 8 | None |
 | TGVL_128×80 | arm | ok | 5/5 | 84 + 410 = 494 | 14.7 + 73.0 = 87.7 | 2.85e-07 | 1.99e-07 (step 1) | 10 | None |
 | | end error arm ÷ baseline = 1.123 (difference 3.12e-08) | | | f ratio 0.856 | wall ratio 1.195 | | | | |
+
+## C1_pf_tgv_tsr — pe_pfloor + T form, starter tsr (baseline results/GATE_TP)
+
+| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
+|---|---|---|---|---|---|---|---|---|---|
+| TGVL_128×20 | baseline GATE_TP | ok | 19/19 | 63 + 602 = 665 | 3.4 + 79.9 = 83.3 | 1.6e-09 | 1.48e-12 (start state) | 57 | None |
+| TGVL_128×20 | arm | ok | 19/19 | 70 + 602 = 672 | 8.0 + 79.0 = 87.0 | 1.61e-09 | 1.31e-10 (start state) | 57 | None |
+| | end error arm ÷ baseline = 1.008 (difference 1.24e-11) | | | f ratio 1.011 | wall ratio 1.044 | | | | |
+| TGVL_128×40 | baseline GATE_TP | ok | 9/9 | 123 + 488 = 611 | 6.6 + 73.6 = 80.2 | 4.26e-08 | 1.76e-12 (start state) | 33 | None |
+| TGVL_128×40 | arm | ok | 9/9 | 102 + 488 = 590 | 12.2 + 73.8 = 86.1 | 4.27e-08 | 1.05e-09 (start state) | 33 | None |
+| | end error arm ÷ baseline = 1.003 (difference 1.12e-10) | | | f ratio 0.966 | wall ratio 1.073 | | | | |
+| TGVL_128×80 | baseline GATE_TP | ok | 4/4 | 243 + 334 = 577 | 13.0 + 60.4 = 73.4 | 2.54e-07 | 2.73e-12 (start state) | 8 | None |
+| TGVL_128×80 | arm | ok | 4/4 | 144 + 332 = 476 | 18.4 + 59.2 = 77.6 | 2.58e-07 | 8.37e-08 (start state) | 8 | None |
+| | end error arm ÷ baseline = 1.016 (difference 4e-09) | | | f ratio 0.825 | wall ratio 1.057 | | | | |
 
 ## C1_pf_ts0 — pe_pfloor + T form, starter ts0 (baseline results/GATE_TP)
 
@@ -105,6 +122,29 @@ Cost at equal error, Q1a_128 (o1_cost_equal: split interpolated log-log at our e
 | our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
 |---|---|---|---|---|
 | 300× | 0.000345 | 287 / 69.3 | 23 / 3.5 | 12.33 / 19.77 |
+
+## C1_pf_ts1_cg4 — pe_run + T form, starter ts1; cfg = {'tau_cg': 0.0001} (baseline results/C1_ts1)
+
+| cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
+|---|---|---|---|---|---|---|---|---|---|
+| H1_128×450 | baseline C1_ts1 | ok | 20/20 | 2 + 226 = 228 | 0.3 + 37.8 = 38.1 | 7.2e-05 | 1.39e-05 (step 1) | 55 | None |
+| H1_128×450 | arm | ok | 20/20 | 2 + 201 = 203 | 0.3 + 34.2 = 34.5 | 7.2e-05 | 1.4e-05 (step 1) | 54 | None |
+| | end error arm ÷ baseline = 1.000 (difference 1.48e-08) | | | f ratio 0.890 | wall ratio 0.904 | | | | |
+| Q1a_128×300 | baseline C1_ts1 | ok | 9/9 | 2 + 179 = 181 | 0.2 + 30.6 = 30.8 | 0.000345 | 0.000131 (step 1) | 37 | None |
+| Q1a_128×300 | arm | ok | 9/9 | 2 + 153 = 155 | 0.3 + 27.7 = 27.9 | 0.000346 | 0.000131 (step 1) | 33 | None |
+| | end error arm ÷ baseline = 1.001 (difference 4.42e-07) | | | f ratio 0.856 | wall ratio 0.906 | | | | |
+
+Cost at equal error, H1_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 450× | 7.2e-05 | 203 / 34.5 | 92 / 11.7 | 2.20 / 2.95 |
+
+Cost at equal error, Q1a_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 300× | 0.000346 | 155 / 27.9 | 23 / 3.5 | 6.67 / 7.98 |
 
 ## C1_pf_ts1_norich — pe_run + T form, starter ts1; heat_rich = False (baseline results/C1_ts1)
 
