@@ -48,6 +48,6 @@ Sanaa's note: if T5 has a cost issue it can be run alone after T1–T4 have comp
    shifted solve instead of two; verified by the 3D lane to 2e-16, with exactly half the shifted solves. It becomes the
    E28 default only after the running T2 and T4 sweeps finish, so that no table mixes cost counters. Earlier tables
    carry the two-solve counters, and they are labelled as such.
-2. True-residual check at GCRO convergence claims: ON by default in E28 (and E29). Production is unchanged pending the
+2. True-residual check at GCRO convergence claims: ON by default in E28 (and E29). CORRECTION 2026-10-10: this is the MAIN THREAD's standing rule while Sanaa is away, NOT a ruling by Sanaa (item 1 is Sanaa's ruling). Production is unchanged pending the
    GPU measurement (lane O2) and Sanaa's decision.
 3. T8 includes the F3 variant whose base preconditioner also uses the adiabatic B, with scalar tolerance 1e-6.

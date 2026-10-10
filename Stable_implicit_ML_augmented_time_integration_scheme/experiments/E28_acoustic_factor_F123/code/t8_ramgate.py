@@ -17,8 +17,20 @@ def free_gb():
     return m.ullAvailPhys / 2 ** 30
 
 
+import os
+_GATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", "T8", "ramgate_gb.txt")
+
+
+def threshold(default):
+    """Coordinator override, re-read at every poll: results/T8/ramgate_gb.txt (2026-10-10 03:3x: 0.4 GB, main thread)."""
+    try:
+        return float(open(_GATE_FILE).read().strip())
+    except Exception:
+        return default
+
+
 def wait(min_gb=1.5, poll=60):
     waited = 0
-    while free_gb() < min_gb:
+    while free_gb() < threshold(min_gb):
         time.sleep(poll); waited += poll
     return waited

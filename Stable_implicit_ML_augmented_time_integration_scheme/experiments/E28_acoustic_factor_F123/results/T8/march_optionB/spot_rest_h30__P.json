@@ -1,0 +1,141 @@
+{
+ "cells": {
+  "4": {
+   "state": "spot_rest_h30",
+   "arm": "P",
+   "slope": "fd",
+   "kept": "carry",
+   "form": "P",
+   "opts": {},
+   "prec_label": "F3adA-k2-F2(a)[LU]-cg0.001",
+   "cfl": 4.0,
+   "dt": 0.03125,
+   "M": 133.33333333333334,
+   "dx": 0.0078125,
+   "T_end": 0.96875,
+   "n_steps_planned": 30,
+   "n_steps_done": 0,
+   "status": "failed at step 1: floor",
+   "completed": false,
+   "fail": {
+    "mechanism": "floor",
+    "inner_cap_passes": 0,
+    "guard_refusals": 0,
+    "passes": 1,
+    "band": {
+     "on": false,
+     "fired": false,
+     "floor_over_G0": null,
+     "rescue_G_over_G0": null,
+     "outcome": null
+    },
+    "step": 1
+   },
+   "capped_steps": 0,
+   "clauses": {
+    "FAIL_floor_gt_1e-3": 1
+   },
+   "errs": {},
+   "err_end": null,
+   "f_start": 803,
+   "f_steps": 37,
+   "f_total": 840,
+   "wall_start_s": 0.2085998000111431,
+   "wall_steps_s": 0.35361610003747046,
+   "wall_total_s": 0.5622159000486135,
+   "f_per_step": 37.0,
+   "wall_per_step_s": 0.35361610003747046,
+   "passes_mean": 1.0,
+   "inner_per_pass_mean": 16.0,
+   "inner_per_pass_max": 16,
+   "guard_refusals": 0,
+   "counts_total": {
+    "f": 37,
+    "Lx": 709,
+    "Sh": 7144,
+    "heat_fac": 160,
+    "H": 32,
+    "shift": 64,
+    "S": 0,
+    "P_inv": 0,
+    "Bmv": 64,
+    "Alin": 32,
+    "lu_c": 64,
+    "Minv": 48,
+    "A": 16,
+    "LEE": 5,
+    "cocg_breakdown": 0
+   },
+   "tim_total": {
+    "f": 0.010944400215521455,
+    "Lx": 0.04916289995890111,
+    "heat": 0.2628787999274209,
+    "shift": 0.0044277001870796084,
+    "alin": 0.03328240034170449,
+    "Minv": 0.5698971000965685,
+    "A": 0.017317799851298332,
+    "build": 0.01716709998436272,
+    "solve": 0.0
+   },
+   "steps": [
+    {
+     "k": 1,
+     "status": "failed_stop_rule",
+     "stop": "FAIL_floor_gt_1e-3",
+     "passes": 1,
+     "capped": false,
+     "inner": [
+      16
+     ],
+     "Ghist": [
+      1.6361034544471316
+     ],
+     "dhist": [
+      0.1965601882727291
+     ],
+     "ehist": [
+      0.018133034270320012
+     ],
+     "e0": 0.050277313890985866,
+     "G0": 23.796071363383554,
+     "floor": 1.6361034544471316,
+     "guard_refusals": 0,
+     "pred_its": 3,
+     "w_mean": null,
+     "f": 37,
+     "wall_s": 0.35361610003747046,
+     "fail": {
+      "mechanism": "floor",
+      "inner_cap_passes": 0,
+      "guard_refusals": 0,
+      "passes": 1,
+      "band": {
+       "on": false,
+       "fired": false,
+       "floor_over_G0": null,
+       "rescue_G_over_G0": null,
+       "outcome": null
+      },
+      "step": 1
+     },
+     "prec": "F3adA-k2-F2(a)[LU]-cg0.001"
+    }
+   ],
+   "ws": "optionB",
+   "w_mean": null,
+   "true_check": false,
+   "true_check_restarts": null,
+   "gcro_solves": null
+  }
+ },
+ "doc": "E28 T8: marches, T2 protocol (t2_march.run_cell, read-only reuse) for T8 arms, optionally with the E25 floor band\nmirrored in 1D (t8_arms.Step28T8.run).  Arm syntax: <t8 arm>[+band][+reset], e.g. P, P+band, P+reset, P+reset+band.\nProtocol: 1 RK3 start + 30 steps (T = 31 dt), guarded E1 (|G_k| <= 1e-3 |G0|), ruled fail-safe, caps 10 / 100,\nproduction tau_in; error vs T2's RK3 reference.  The step class used by run_cell is replaced IN THIS PROCESS only.\nUsage: python t8_march.py <state> <arm> --cfls 4,8 -> results/T8/march_<ws>/<state>__<arm>.json (resumable)\nE28 T8: arm definitions (one named change each from the parent P = T7's chosen arm F3adA-k2-F2(a)) and the\nguarded step with the E25 floor-band rescue pass mirrored in 1D.\n\nParent P = F3adA-k2-F2(a): F3 (k = 2 inner GMRES, x0 = 0, scaled variables) on A_lin = E(X) - EW1(X) B - EWd(X) B (X + B)\nwith B = candidate (a) at w = 0 (frozen-coefficient linear-weight J), preconditioned by F2(a) = mu(B_a)^-1 H^-1 (B_a =\ncandidate (a), heat-consistent, boosted; mu^-1 by the two shifts + partial fractions, each by exact sparse LU in 1D),\nheat block H = production kappa' 6c with heat CG tau_cg 1e-3; scalar tolerance 1e-6 where applicable.\n\nARMS (name -> (change, kwargs)):\n  P            parent\n  ac           item 1: adiabatic c in the base's dissipation eigenvalues (t8_ops diss_c='c')\n  cg5/cg7/cg10 item 2: heat CG tau_cg 1e-5 / 1e-7 / 1e-10 (in H inside the base)\n  absu         item 3A: base boost with |u|\n  offsc        item 3B: base boost off in cells whose +-3 neighbourhood has a sign change of u\n  k3 / k4      extra lever (declared): k = 3 / 4 inner GMRES iterations\n  adbase       coordinator item: the base F2(a) also built with the adiabatic B (w = 0)\n  TH           3D-defect item: the heat block in temperature form (t8_heatblock.tform_factor) inside P\n  Hprod / TH-H heat-only H with the production 6c / with the temperature-form block\n  F2a          informative: the F2(a) product alone (T7)\n  F2a-cg7      informative: F2(a) with tau_cg 1e-7\nBand (item 4): Step28Band.run = e28_precond.Step28.run plus the E25 Ruling-A tolerance band, mirrored from\nexperiments/E25_e1_guard/code/e25_guard.py (read-only): if the step would fail on the floor rule with\n1e-3 < floor <= 2e-3 |G0| and the pass cap is not reached, ONE rescue pass with tau_in / 10 (inner cap unchanged); accept\nif E1 + guard (or 1e-6) accepts it, or if |G| <= 1e-3 |G0| ('S0_band_rescue'); otherwise fail ('rescue_failed').\nfloor > 2e-3 |G0| fails unchanged ('floor_gt_hi_fail').\nKept-space reset (T3 finding relayed 2026-10-09: the kept U loses A U = C across passes on heated states): option\nkept_reset empties the GCRO kept space at the start of every pass (one change; arm suffix '+reset').",
+ "state": "spot_rest_h30",
+ "arm": "P",
+ "change": "parent F3adA-k2-F2(a)",
+ "ws": "optionB",
+ "dx": 0.0078125,
+ "heat_ratio": 30.0,
+ "mach": 0.0,
+ "h_rk3": 0.00023437499999999996,
+ "tau_in": 0.03
+}
