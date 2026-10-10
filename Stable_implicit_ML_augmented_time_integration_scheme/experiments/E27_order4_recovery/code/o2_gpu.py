@@ -74,7 +74,7 @@ GROUPS = {
             + ["CELL|TGVL_64|c40|x%d|pe|base" % M for M in (20, 10, 5)]),
     # wiring smoke on 64^3 (done)
     "SMK": ["DERIV|TGVL_64", "CELL|TGVL_64|c40|x20|rat|Lpred", "CELL|TGVL_64|c40|x20|kex|dconv"],
-    # (d) L placement on pe, from t0 (the production cell), converged solve
+    # (d) L placement on pe, developed start + converged solve (re-pointed 2026-10-10 ~03:30: the clean setting)
     # FD-slope floor test (2026-10-09 ~22:30): developed start, pe, converged solve; eps x10 / x0.1 (every FD epsilon)
     "S5": (["CELL|TGVL_128|c100|x%d|pe|dconv" % M for M in (5, 10, 20, 2)]
            + ["CELL|TGVL_128|c100|x%d|pe|dconv+%s" % (M, v) for v in ("eps01", "eps10") for M in (5, 10)]),
@@ -90,7 +90,8 @@ GROUPS = {
             "CELL|H1_128|c0|x1000|pe|drift+fdacc", "CELL|Q1a_128|c0|x300|pe|drift+fdacc",
             "CELL|TGVL_128|c0|x20|pe|tight+reset+drift", "CELL|TGVL_128|c0|x20|pe|tight+drift",
             "CELL|H1_128|c0|x1000|rat|tight+reset+drift"]),
-    "S2": (["CELL|TGVL_128|c0|x%d|pe|%s" % (M, v) for v in ("Lpred", "Lmid", "Lref1") for M in (20, 10)]),
+    "S2": (["CELL|TGVL_128|c100|x%d|pe|%s" % (M, v) for v in ("Lmid", "Lpred") for M in (10, 5, 20)]
+           + ["CELL|TGVL_128|c100|x%d|pe|Lref1" % M for M in (10, 20)]),
 }
 MAX_ATTEMPTS = 3
 

@@ -30,3 +30,9 @@ Only fixes / facts that are NOT weight changes. Newest at the bottom. Each item:
      solves were honest (true 9.29e-3 / 2.99e-2 vs claimed 9.29e-3 / 2.93e-2; drift 1.7e-3 / 1.6e-2). This failure is a
      nonlinear (chord) stall, not a false linear claim. (E25's 1.03e-3 floors were with WENO5-Z f; this lane runs the
      linear-weight f, so the cells are not identical.)
+
+4. (2026-10-10 ~03:30, order) With pe_run, a developed start and a converged solve, the Taylor–Green 128³ errors are
+   1.74e-12 / 1.32e-11 / 9.03e-11 / 1.21e-9 at 2 / 5 / 10 / 20 × h_RK3: orders 2.21, 2.77, 3.74. They fit
+   A M² + B M⁴ (A ≈ 2.0e-13, B ≈ 7.1e-15): a single low-order error term (~2e-11 at 10×, mostly |k|∞ > N/4) is what
+   keeps 10→20 at ~3.7; the rest is 4th order. It is NOT the start layer, NOT the solve tolerance, NOT the FD slope
+   (ε × 0.1 identical), NOT the reference (≈ 1e-13). Testing the frozen-κ′ L next. No fix to hand to O1 yet.

@@ -253,3 +253,12 @@ Append-only. Times EDT, laptop clock.
   112 s), running weights E1 (4 passes, 1.03e-6, f 1263, 142 s), pe_pfloor E1 (4 passes, 8.77e-7, f 1263, 164 s) -> the
   weights (pe_run's pointwise weight errors) lower the TGV ceiling to [120, 150); bisection cell 135x queued. Strong heater
   1000 h fails with running weights too in this config (DIAGRUN, floor 0.021) -> gate ceiling 450 h (coordinator).
+- 2026-10-10 ~03:30 S5 (Taylor–Green 128³, pe_run, developed start t0 + 100 h, every step converged to update round-off):
+  2× 1.743e-12, 5× 1.320e-11, 10× 9.031e-11, 20× 1.210e-9 → orders 2.21 / 2.77 / 3.74. Fit e = A M² + B M⁴:
+  A ≈ 1.96e-13, B ≈ 7.07e-15 (predicts 9e-13 / 9.3e-12 at 2× / 5×; observed 1.7e-12 / 1.3e-11, so the low-order part is
+  if anything slightly steeper than M² at small M). Without the M² part, 10× would be 7.07e-11 and the 10→20 order 4.1:
+  the remaining loss at 10→20 is ONE low-order error term of size ~2e-11 at 10×, 70–90 % in |k|∞ > N/4.
+  FD slope ruled out for that term: ε × 0.1 → 1.315e-11 (5×), 9.028e-11 (10×) (identical to 3 digits, every band);
+  ε × 10 → 1.647e-11 at 5× (adds a LOW-band error 6.5e-12 only; high band unchanged 1.142e-11).
+  Next: (d) L placement in the same clean setting (group S2 re-pointed to c100, M = 5/10/20, Lmid / Lpred, oracle
+  Lref1 at 10/20), job o2_S2 25462558 after SD.
