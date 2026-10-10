@@ -2,8 +2,29 @@
  "set": "pe_run",
  "heat_form": "T",
  "starter": "ts2",
- "kinds": ["NEW"],
- "order": ["HOT_64", "H1_128", "Q1a_128"],
- "ladder_override": {"HOT_64": [500, 1000], "H1_128": [450, 90, 1000], "Q1a_128": [300, 90]},
- "why": "lane C1 cheap-starter arm ts2 (history at t0 from u0; ONE change vs results/GATE_T, same set and heat form); report/C1_cost_decomposition.md section 5"
+ "kinds": [
+  "SKIPPED"
+ ],
+ "order": [
+  "HOT_64",
+  "H1_128",
+  "Q1a_128"
+ ],
+ "ladder_override": {
+  "HOT_64": [
+   500,
+   1000
+  ],
+  "H1_128": [
+   450,
+   90,
+   1000
+  ],
+  "Q1a_128": [
+   300,
+   90
+  ]
+ },
+ "why": "lane C1 cheap-starter arm ts2 (history at t0 from u0; ONE change vs results/GATE_T, same set and heat form); report/C1_cost_decomposition.md section 5",
+ "skip_why": "2026-10-10 14:25: dropped by C1 before running (ts2 = ts1 end error at +20 f on pe_pfloor; pe_run is no longer the base); GPU time goes to the wall levers"
 }

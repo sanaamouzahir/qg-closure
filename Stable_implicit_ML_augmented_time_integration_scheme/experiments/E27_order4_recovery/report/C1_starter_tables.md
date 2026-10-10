@@ -78,6 +78,44 @@ Hot bump, equal time per cell (end 31 M Δt_cond) vs the split cell of the same 
 
 | cell | run | status | steps | raw f start + steps = total | wall s start + steps = total | error at window end | first error (interval) | passes | failed at |
 |---|---|---|---|---|---|---|---|---|---|
+| H1_128×1000 | baseline (RK3 start) | failed_step | 1/8 | 3003 + 10 = 3013 | 160.0 + 1.7 = 161.7 | — | 2.66e-08 (RK3 start) | 2 | 2 |
+| H1_128×1000 | starter | ok | 9/9 | 2 + 162 = 164 | 0.2 + 33.6 = 33.8 | 0.000151 | 4.25e-05 (step 1) | 32 | None |
+| H1_128×450 | baseline (RK3 start) | ok | 19/19 | 1353 + 213 = 1566 | 72.1 + 35.6 = 107.8 | 7.05e-05 | 1.6e-08 (RK3 start) | 52 | None |
+| H1_128×450 | starter | ok | 20/20 | 2 + 226 = 228 | 0.3 + 37.8 = 38.1 | 7.2e-05 | 1.39e-05 (step 1) | 55 | None |
+| | start's error contribution at the window end: starter ÷ baseline = 1.021 (difference 1.48e-06) | | | f ratio 0.146 | wall ratio 0.354 | | | | |
+| H1_128×90 | baseline (RK3 start) | ok | 99/99 | 273 + 704 = 977 | 14.6 + 92.2 = 106.8 | 1.42e-05 | 6.44e-09 (RK3 start) | 201 | None |
+| H1_128×90 | starter | ok | 100/100 | 2 + 716 = 718 | 0.2 + 93.4 = 93.6 | 1.42e-05 | 4.9e-07 (step 1) | 204 | None |
+| | start's error contribution at the window end: starter ÷ baseline = 1.000 (difference 6.21e-09) | | | f ratio 0.735 | wall ratio 0.877 | | | | |
+| HOT_64×1000 | baseline (RK3 start) | failed_step | 1/30 | 3003 + 48 = 3051 | 18.8 + 1.7 = 20.5 | — | 9.94e-10 (RK3 start) | 10 | 2 |
+| HOT_64×1000 | starter | failed_step | 1/31 | 2 + 152 = 154 | 0.2 + 12.7 = 12.9 | — | — (step 1) | 3 | 1 |
+| HOT_64×500 | baseline (RK3 start) | ok | 30/30 | 1503 + 346 = 1849 | 9.4 + 9.0 = 18.4 | 3.79e-05 | 2.25e-09 (RK3 start) | 92 | None |
+| HOT_64×500 | starter | failed_step | 1/31 | 2 + 74 = 76 | 0.1 + 4.4 = 4.6 | — | 0.317 (step 1) | 3 | 1 |
+| Q1a_128×300 | baseline (RK3 start) | ok | 8/8 | 903 + 164 = 1067 | 48.2 + 28.4 = 76.6 | 0.000337 | 1.93e-07 (RK3 start) | 35 | None |
+| Q1a_128×300 | starter | ok | 9/9 | 2 + 179 = 181 | 0.2 + 30.6 = 30.8 | 0.000345 | 0.000131 (step 1) | 37 | None |
+| | start's error contribution at the window end: starter ÷ baseline = 1.024 (difference 8.24e-06) | | | f ratio 0.170 | wall ratio 0.402 | | | | |
+| Q1a_128×90 | baseline (RK3 start) | ok | 29/29 | 273 + 255 = 528 | 14.7 + 35.9 = 50.6 | 0.000101 | 9.11e-08 (RK3 start) | 68 | None |
+| Q1a_128×90 | starter | ok | 30/30 | 2 + 267 = 269 | 0.2 + 36.4 = 36.6 | 0.000101 | 1.4e-05 (step 1) | 71 | None |
+| | start's error contribution at the window end: starter ÷ baseline = 1.007 (difference 7.25e-07) | | | f ratio 0.509 | wall ratio 0.725 | | | | |
+
+Cost at equal error, H1_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 90× | 1.42e-05 | 718 / 93.6 | 239 / 21.7 | 3.00 / 4.32 |
+| 450× | 7.2e-05 | 228 / 38.1 | 92 / 11.7 | 2.47 / 3.26 |
+| 1000× | 0.000151 | 164 / 33.8 | 60 / 8.8 | 2.75 / 3.84 |
+
+Cost at equal error, Q1a_128 (o1_cost_equal: split interpolated log-log at our error; (a) = as run incl. the starter):
+
+| our cell | our error | our f / wall (a) | split f / wall at that error | ratio f / wall |
+|---|---|---|---|---|
+| 90× | 0.000101 | 269 / 36.6 | 56 / 6.2 | 4.80 / 5.86 |
+| 300× | 0.000345 | 181 / 30.8 | 23 / 3.5 | 7.79 / 8.80 |
+
+Hot bump, equal time per cell (end 31 M Δt_cond) vs the split cell of the same M:
+
+| M | our error | our f / wall (a) | split error, f / wall | ours ÷ split f / wall | split error ÷ ours |
+|---|---|---|---|---|---|
 
 ## C1_ts2 — pe_run + T form, starter ts2 (baseline results/GATE_T)
 

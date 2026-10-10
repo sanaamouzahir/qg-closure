@@ -452,3 +452,12 @@ Append-only. Times EDT, laptop clock.
   steps (incident logged), rerun 25511110 on mit_normal after the main chain. Profile (C1_prof, cProfile, strong heater
   90 h): 84 heat-preconditioner factor solves in 7 steps (12 per step, 3 per application with pe_pfloor) carry ~3 s of
   host-blocking time, the largest non-compile item; compile time (18 s) only in the warm-up.
+- 2026-10-10 14:31 EDT pe_run + ts1 (C1_ts1 vs GATE_T): strong heater 1000 h now COMPLETES (9/9 steps, 164 f / 33.8 s, error 1.51e-4;
+  the RK3-start cell fails at step 2; O2's stall2 cell with the RK3 start: 1.433e-4, consistent); 450 h 228 f / 38.1 s
+  (vs pe_pfloor + ts1 216 f / 51.1 s, SAME error 7.20e-5): pe_run's heat block is ~25 % cheaper in wall on the heaters.
+  Equal error vs the split: 2.47x f / 3.26x wall (450 h), 2.75x / 3.84x (1000 h); weak heater 4.80x / 5.86x (90 h).
+- 2026-10-10 14:31 EDT wall lever (1) heat-CG tolerance 1e-3 -> 1e-2 (C1_pf_ts1_cg2 vs C1_pf_ts1): REJECTED. 450 h: inner its 87 -> 231,
+  passes 53 -> 59, f 216 -> 372, wall 51.1 -> 98.3 s (error 7.19e-5, unchanged); 90 h: f 713 -> 1001, wall 110.7 ->
+  146.2 s. CG its per solve fall (complex 36 -> 27) but the weaker block multiplies the inner count. Opposite arm
+  tau_cg 1e-4 at 450 h / weak 300 h queued (C1_pf_ts1_cg4); no-Richardson arm (C1_pf_ts1_norich) queued, expected worse.
+  pe_run ts2 folder (C1_ts2) skipped before running (ts2 = no gain).

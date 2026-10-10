@@ -21,6 +21,7 @@ N = f - L u, Ndot = J f - L f (L = exact heat Jacobian at u_n).  The step reads 
        hr <= h_ramp step units; every ramp step after the first has N_{n-1} = N(t0) exactly; then the gate march from
        t0 + dt with history (u0, f0) (the RK3-start structure).  For start layers (hot bump at t0 = 0), where every
        history at full dt fails because the first Newton solve from u0 across the layer floors (G0 2090 vs 0.069).
+Folder config "heat_rich": false = heat block without the 6c Richardson correction (wall lever arm).
 Folder config "cfg": {"tau_cg": x} = one-change override of the heat-preconditioner CG tolerance (wall lever arms).
 Accounting (o1_cost_equal.py compatible): start = the starter's f / wall (ts2: incl. the discarded step); the steps =
 every kept scheme step (n_f, wall_s per step as in the gate cells).  Errors vs the same RK3 h/4 references.
@@ -190,7 +191,7 @@ def ramp_start(cx, u0, dt, M, cls, cap, cfg, vcfg, arm, items, refload):
     uref = refload(u.shape)
     start["err"] = S6.Norm(uref)(u - uref)
     del uref
-    hist = {"un1": u0, "fn1": f0, "un": u, "fn": fu}
+    hist = {"un1": u0, "fn1": f0, "un": u, "fn": fu, "Jfn": q}     # as start_hist(u0, u1): Jfn for the step-1 estimate
     mem = X.init_mem(items, {"Jfn": q})
     return hist, mem, start
 
@@ -351,8 +352,25 @@ def march_hot(cx, M, eid):
 
 
 # ------------------------------------------------------------------------------------------------ entry
+def heat_rich_install():
+    """Folder config "heat_rich": false = ONE change: the heat block's factors WITHOUT the 6c Richardson correction
+    (one frozen-kappa CG solve per factor instead of solve + exact-L residual + second solve; MHeatR2.rich = False,
+    O1's factor-only option).  Absent / true = production 6c."""
+    hr = G1.config().get("heat_rich", True)
+    if hr is False:
+        orig = O.make_mheat_r2
+
+        def mk(Base, poles):
+            cls = orig(Base, poles)
+            cls.rich = False
+            return cls
+        O.make_mheat_r2 = mk
+    return hr
+
+
 def c1_run_new_gate(cx, case, M, arm):
     s = G1.config()["set"]
+    heat_rich = heat_rich_install()
     info = O.install_set(s)
     G1.heat_form_install()
     eid = "NEW|%s|x%d|%s" % (case, M, arm)
@@ -398,7 +416,7 @@ def c1_run_new_gate(cx, case, M, arm):
     row["mheat_counts"] = O.mh_counts()
     row["dt"] = M * cx.S.h_rk3
     row["M"] = M
-    row["c1"] = {"starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
+    row["c1"] = {"heat_rich": heat_rich, "cfg_override": G1.config().get("cfg"), "starter": starter(), "c1_gate_sha256": _sha(os.path.abspath(__file__)),
                  "one_change": "starter (history at t0 from u0) vs the GATE_T cell of the same M"}
     return row
 

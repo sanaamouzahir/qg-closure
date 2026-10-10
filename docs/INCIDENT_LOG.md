@@ -1720,3 +1720,11 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   written (the attempt counter of the interrupted entry stands at 1 of 3).
 - Rule: one folder is served by ONE job at a time; a preempted preemptable job is either left to requeue or cancelled
   before the same folder is queued elsewhere. Long or ceiling cells go to mit_normal; preemptable only for short cells.
+
+## 2026-10-10 14:20 EDT [E27, lane C1] ramp starter recorded an error entry (missing history key)
+- Symptom: C1_pf_tsr hot bump 500 recorded status error:KeyError 'Jfn' at the first scheme step after a completed ramp.
+- Cause: c1_gate.ramp_start built the post-ramp history without "Jfn"; the step's step-1 error estimate (no un2 in the
+  history) reads Jfn, which start_hist(u0, u1) provides in the RK3-start path.
+- Action: history now carries Jfn = the last ramp step's FD quotient (as start_hist would); the error entry moved to
+  results/C1_pf_tsr/quarantine/ (ORCD and laptop, not deleted) so the chain's error stop does not block the folder.
+- Rule: any replacement of the start must return the SAME history keys as cx.start_hist (un1, fn1, un, fn, Jfn).
