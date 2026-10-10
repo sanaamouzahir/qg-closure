@@ -153,20 +153,28 @@ def main():
             steps = out["steps"]
             nok = sum(1 for s in steps if s["status"] == "ok")
             err = None
+            err_fields = None
             if nok == nsteps:
                 uref = refs[min(refs, key=lambda x: abs(x - te))]
                 err = S6norm(uref)(out["u_end"] - uref)
+                nr = S6norm(uref)
+                d_ = (out["u_end"] - uref) * nr.w
+                err_fields = [float(jnp.sqrt(jnp.sum(d_[i] ** 2) * 5.0)) for i in range(5)]   # per-field RMS shares
+                np.savez(os.path.join(odir, "uend_%s_cfl%g.npz" % (fs.replace(":", "_").replace(",", "_").replace("=", ""), cfl)),
+                         u=np.asarray(out["u_end"]), uref=np.asarray(uref), t=te)
             rec = {"case": case, "N": N, "kappa_scale": ks, "t0": S.t, "h_rk3": S.h_rk3, "cfl_of_h": cfl_h,
                    "vmax": vmax, "formspec": fs, "form": form, "popts": popts, "cfl": cfl, "M": M, "dt": M * S.h_rk3,
-                   "nsteps": nsteps, "steps_ok": nok, "cfg_override": os.environ.get("E29_CFG"), "window": nspec, "ram_wait_s": wram, "t_end": te, "err_vs_rk3_h4": err,
+                   "nsteps": nsteps, "steps_ok": nok, "cfg_override": os.environ.get("E29_CFG"), "window": nspec, "ram_wait_s": wram, "t_end": te, "err_vs_rk3_h4": err, "err_fields": err_fields,
                    "start": out["start"], "weights": ws.name, "wall_cell_s": time.perf_counter() - t0,
                    "steps": [{k: s.get(k) for k in ("j", "status", "stop", "passes", "inner_its", "inner_total", "n_f",
                                                     "n_L", "wall_s", "Minv_s", "A_s", "heat_cg_its", "pred_its",
-                                                    "e_est_accept", "prec", "guard", "phases_s", "inner_cap_hit", "true_res", "outer")}
+                                                    "e_est_accept", "prec", "guard", "phases_s", "inner_cap_hit", "true_res", "outer", "heat_x")}
                              for s in steps]}
             with open(ofn, "a", newline="\n") as fh:
                 fh.write(json.dumps(rec, default=float) + "\n")
             st = rec["steps"]
+            xm = (st[0].get("heat_x") or {}) if st else {}
+            print("x_max(stencil/power) %s / %s" % (xm.get("xmax_stencil"), xm.get("xmax_power")), flush=True)
             print("%s N%d ks%g CFL %5.2f M %7.1f %-26s ok %d/%d f/step %s passes %s inner %s wall/step %s err %s" % (
                 case, N, ks, cfl, M, fs, nok, nsteps, [s["n_f"] for s in st], [s["passes"] for s in st],
                 [s["inner_total"] for s in st], ["%.0f" % s["wall_s"] for s in st],

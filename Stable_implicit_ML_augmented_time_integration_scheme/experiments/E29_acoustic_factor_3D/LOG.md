@@ -265,3 +265,35 @@
   Memory rule (coordinator): <= 3 E29 processes, start a cell only with >= 1.5 GB free RAM (p4_ladder.wait_ram, also
   in p5_inner_diag); side diagnostic diag10 stopped by its own PIDs (25788, 3388, 18400) after its first arm, to give
   the fixed-window ladder priority.
+
+- 2026-10-10 01:49 EDT FIXED-WINDOW ladder (TGV 16^3, T = 36 dt(CFL 1) = t0 + 1.756, all cells end at t = 2.9562; option-B
+  weights; error vs RK3 h_RK3/4 at T):
+  | CFL | M | N | AC k=2 face: steps / error | heat-only: steps / error | order from the previous CFL |
+  |---|---|---|---|---|---|
+  | 1 | 7.5 | 36 | 35/35, 3.043e-5 | 35/35, 3.043e-5 | - |
+  | 2 | 14.9 | 18 | 17/17, 4.683e-4 | 17/17, 4.683e-4 | 3.94 |
+  | 3 | 22.4 | 12 | 11/11, 2.157e-3 | 11/11, 2.157e-3 | 3.77 |
+  | 4 | 29.9 | 9 | 8/8, 5.083e-3 | FAILED step 1 | 2.98 |
+  | 6 | 44.8 | 6 | (window cell running; ladder 1's CFL-6 cell is the same cell: 1 start + 5 steps ends at the same T, error 5.908e-3) | FAILED | 0.37 (4 -> 6) |
+  Reading: order ~4 through CFL 3 on equal end times; beyond acoustic CFL ~3 the error saturates near 5-6e-3. Two
+  candidate causes, to be separated: (i) the solve tolerance (tight arm tau_in 1e-6 on the same window, queued); (ii)
+  the acoustic part of the flow is no longer time-resolved at acoustic CFL > ~3 (the error then approaches the size of
+  the acoustic content and stops scaling with dt; per-field errors are now saved to test this). Option-B weights; the
+  same ladder with O1's candidate set pe_run (results/O1/sets/pe_run.json via E28_WEIGHTS; mu unchanged) is queued.
+  Ladder 1 CFL 8 (stability): heat-only and both AC k=2 arms FAILED step 1 (first pass at the inner cap, then floor).
+
+- 2026-10-10 02:01 EDT Fixed window CFL 6: AC k=2 face 5/5, error 5.908e-3, counts identical to ladder 1's CFL-6 cell (same
+  cell: deterministic CPU reproduction, a consistency check). Heat-only FAILED step 1.
+  COORDINATOR (heat block confirmed on the production GPU code: TGV 128^3 at 135x rho-noise error 3.4e4 production vs
+  2.7e-2 temperature form; temperature form alone restores the 150x ceiling with pe_run; provisional gate base pending
+  Sanaa): temperature-form 6c is now the DEFAULT M_heat inside P^-1 in all E29 runs (AcPrec heat='T'); production 6c
+  only as the labelled control arm (heat=prod). New heat-only base arm 'HT' = the temperature-form block alone; 'H' =
+  production heat-only (control). Every step now records the heat |x|max (stencil estimate dt (56/27) max|diag L_EE|
+  and a 20-iteration power estimate of the exact L energy block; diagnostic, not counted).
+  Queue restructured (my PIDs 31792, 6632, 14536, 28348 stopped at a cell boundary; the tight arm had just started and
+  would have mixed the new default into the option-B comparison):
+    1. win36_peT: pe_run weights (E28_WEIGHTS), T = 36 dt(CFL 1), CFL 1/2/3/4/6, arms AC k=2 face (T-form heat),
+       HT (T-form heat-only base), H (production control).
+    2. win36_tight_prod: option-B weights, AC k=2 face with heat=prod (= win36's config), tau_in 1e-6, CFL 3 / 6:
+       one change (solve tolerance) against win36.
+  cfl8_probe (one step at CFL 8: k=2 / k=5 with heat=T, k=5 production heat) waiting for RAM.

@@ -140,13 +140,15 @@ class AcPrec:
     """The E29 preconditioner object, physical units in and out (the caller scales).  Counters and walls kept."""
 
     def __init__(self, st, mh, form, k=2, tau_ac=1e-6, mu_mode="one", w_mode="hc", ac_maxit=500, tau_cg=None,
-                 llin="cell", bp="c6", xL="exact", visc="on", heat="prod"):
+                 llin="cell", bp="c6", xL="exact", visc="on", heat="T"):
         """llin: 'cell' (ConvLin, cell-centred frozen coefficients) | 'face' (ConvFace, P6 link J5).
         bp: 'c6' (spec: central-6 B_P) | 'a' (E28 T7 candidate (a) at rest, AcRestA).
         xL: 'exact' (x = dt L, the step's exact heat JVP, inside A_lin) | 'frozen' (frozen-kappa energy-row L_k, the
             6c factors' operator: cheaper, no kappa' / rho-m coupling; the outer GCRO corrects).
         visc: 'on' (L_visc = jvp of the viscous residual) | 'off' (dropped from L_lin; mu = 1e-6 cases).
-        heat: 'prod' (production 6c block on the energy row; rho, m pass through) | 'T' (the same 6c block applied in
+        heat: DEFAULT 'T' since 2026-10-10 (coordinator: provisional gate base, confirmed on the production GPU code);
+            'prod' = production 6c (labelled CONTROL arm only).
+            'prod' (production 6c block on the energy row; rho, m pass through) | 'T' (the same 6c block applied in
             TEMPERATURE form: E(x) is block-triangular because x = dt L has only an energy row and L acts on T(rho,m,E);
             its exact inverse keeps rho, m and sets dE = M_EE^-1(r_E - e_T(r)) + e_T(r), with
             e_T = u.dm - |u|^2/2 drho + c_v T drho the energy change at fixed temperature (isothermal slaving).
@@ -286,6 +288,22 @@ class Step29(S8.Step8):
         vec, _ = S8.FM.eest2_vec(self.dt, Gd["N"], Gd["Nd"], Nn, Nn1, Nn2=Nn2, Ndn=Ndn)
         return float(self.norm(vec))
 
+    def heat_xmax(self, iters=20):
+        """Heat |x|max of the step: (a) stencil estimate dt (56/27) max|diag L_EE| (frozen kappa; E28 convention), (b)
+        power iteration (iters exact-L applications on the energy field of a random vector; diagnostic, NOT counted)."""
+        sc = self.ops.sc
+        Tn = sc.temperature(self.un)
+        kf = sc.kappa_faces(Tn)
+        dg = float(jnp.max(jnp.abs(sc.diagK(kf) / (self.un[0] * sc.cv))))
+        v = jnp.zeros_like(self.un).at[4].set(jnp.asarray(np.random.default_rng(1).standard_normal(self.un.shape[1:])))
+        lam = 0.0
+        for _ in range(iters):
+            y = self.ops._jG(self.un, v)
+            y = jnp.zeros_like(y).at[4].set(y[4])
+            lam = float(jnp.linalg.norm(y) / jnp.linalg.norm(v))
+            v = y / jnp.linalg.norm(y)
+        return {"xmax_stencil": self.dt * dg * 56.0 / 27.0, "xmax_power": self.dt * lam}
+
     def Geval(self, u, F):
         fu = self.f(u)
         nfu = S6.f_(S6._n2(fu))
@@ -343,6 +361,7 @@ class Step29(S8.Step8):
             return z
         G0, Gd = T("G", lambda: self.Geval(uP, F))
         g0 = nrm(G0)
+        xinfo = self.heat_xmax() if self.c.get("xmax", True) else None
         rule = F_.E1Rule(g0, self)
         vec_bytes = int(np.prod(un.shape)) * 8
         cap_pairs = max(10, min(200, int(10e9 // (2 * vec_bytes))))
@@ -392,7 +411,7 @@ class Step29(S8.Step8):
                 "guard": rule.guard_summary(), "n_f": self.nf, "n_L": L.n, "n_A": nA[0], "A_s": tA[0], "Minv_s": tM[0],
                 "phases_s": tm, "wall_s": time.perf_counter() - t_start, "pred_its": pinfo.get("fgmres_its"),
                 "heat_cg_its": sum(int(x[0]) for app in mh.log for x in app), "heat_n_Lx": getattr(mh, "n_Lx", 0),
-                "form": form, "popts": dict(popts or {}), "e_est_accept": e_acc,
+                "form": form, "popts": dict(popts or {}), "e_est_accept": e_acc, "heat_x": xinfo,
                 "true_res": {k: O.TRUE_RES[k] - tr0[k] for k in tr0 if k not in ("on", "log")}}
         if prec is not None:
             info["prec"] = prec.counters()
