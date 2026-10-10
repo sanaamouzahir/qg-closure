@@ -1,7 +1,7 @@
-# E26 status (2026-10-10T17:08:59+00:00)
+# E26 status (2026-10-10T17:16:49+00:00)
 
 - group S: 0/6 recorded; GROUP_DONE False
-- group T: 10/58 recorded; GROUP_DONE False
+- group T: 11/58 recorded; GROUP_DONE False
   - NEW|TGVL_128|x2|gt: ok
   - NEW|TGVL_128|x5|gt: ok
   - NEW|TGVL_128|x10|gt: ok
@@ -12,18 +12,33 @@
   - NEW|TGVL_128|x150|gt: ok
   - LOCK|TGVL_128|x10: ok
   - LOCK|TGVL_128|x40: ok
-- group W: 0/19 recorded; GROUP_DONE False
-- group H: 4/17 recorded; GROUP_DONE False
+  - NEW|TGVL_64|x20|gt: ok
+- group W: 9/19 recorded; GROUP_DONE False
+  - NEW|Q1a_128|x10|g: failed_step
+  - NEW|Q1a_128|x20|g: failed_step
+  - NEW|Q1a_128|x50|g: ok
+  - NEW|Q1a_128|x90|g: ok
+  - NEW|Q1a_128|x100|g: ok
+  - NEW|Q1a_128|x300|g: ok
+  - NEW|Q1a_128|x400|g: failed_step
+  - LOCK|Q1a_128|x20: ok
+  - LOCK|Q1a_128|x90: ok
+- group H: 8/17 recorded; GROUP_DONE False
   - NEW|H1_128|x10|g: ok
   - NEW|H1_128|x20|g: ok
   - NEW|H1_128|x50|g: ok
   - NEW|H1_128|x90|g: ok
-- group B: 5/18 recorded; GROUP_DONE False
+  - NEW|H1_128|x450|g: ok
+  - NEW|H1_128|x1000|g: failed_step
+  - LOCK|H1_128|x90: ok
+  - LOCK|H1_128|x450: ok
+- group B: 6/18 recorded; GROUP_DONE False
   - NEW|HOT_64|x50|ii5g: ok
   - NEW|HOT_64|x100|ii5g: ok
   - NEW|HOT_64|x200|ii5g: ok
   - NEW|HOT_64|x500|ii5g: ok
   - NEW|HOT_64|x1000|ii5g: failed_step
+  - NEW|HOT_64|x3000|ii5g: failed_step
 
 ## STOP-and-reconcile items
 - TGVL_128: scheme error at K decreases from M = 2 (1.57e-10) to M = 5 (3.11e-11): non-monotone, reconcile

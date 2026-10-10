@@ -4,6 +4,38 @@
 (pe_run + 6c in temperature form) is being rerun on every gate cell (results/GATE_T, chains T1–T3). Last update: see the
 git log of this file.
 
+## Final data (synced 2026-10-10 13:14 EDT; all GATE / GATE_T / GATE_TP chains complete)
+Set comparison on the same cells (raw f / wall s on ORCD L40S; error at the cell end):
+| cell | pe_run + production 6c | pe_run + T form | pe_pfloor + T form |
+|---|---|---|---|
+| TGV 128³ 10× | 1.42e-10, 987 / 103 | 1.43e-10, 989 / 105 | 1.30e-10, 1037 / 123 |
+| TGV 128³ 20× | 1.78e-9, 665 / 71 | 1.64e-9, 663 / 73 | 1.60e-9, 665 / 83 |
+| TGV 128³ 40× | 4.84e-8, 533 / 56 | 4.10e-8, 611 / 70 | 4.26e-8, 611 / 80 |
+| TGV 128³ 150× | FAIL | 8.78e-7, 1053 / 121 | 8.77e-7, 1053 / 143 |
+| TGV 128³ 200× | — | 1.48e-6, 2019 / 260 | 1.48e-6, 2019 / 314 |
+| strong heater 450 h | 7.052e-5, 1580 / 112 | 7.052e-5, 1566 / 108 | 7.052e-5, 1562 / 122 |
+| strong heater 1000 h | FAIL step 1 | FAIL step 1 | FAIL step 1 |
+| weak heater 90× | 1.005e-4, 547 / 53 | 1.005e-4, 528 / 51 | 1.005e-4, 524 / 57 |
+| weak heater 300× | 3.361e-4, 1149 / 95 | 3.369e-4, 1067 / 77 | 3.369e-4, 1049 / 82 |
+| weak heater 400× | FAIL step 1 (running weights too) | FAIL | FAIL |
+| hot bump 500 | 3.79e-5, 1855 / 19 | 3.79e-5, 1849 / 18 | 2.98e-5, 1833 / 19 |
+| hot bump 1000 | FAIL (pass cap) | FAIL | **E1 30, 4.53e-5, 3368 / 31** |
+| hot bump 3000 | FAIL | FAIL | FAIL (step 2) |
+Ceilings: Taylor–Green ≥ 200× (window limit) with the T form, both sets; strong heater 450 h; weak heater 300×; hot bump
+500 (pe_run) vs **1000 (pe_pfloor)**. pe_pfloor + T form holds every ceiling of pe_run + T form plus the hot bump at 1000
+(2× the step), at the same raw f and the same or smaller errors; its wall is 10–20 % higher (complex factor solves).
+By the agreed rule (cost at equal error at each set's largest passing step) pe_pfloor + T form is the gate candidate on
+the hot bump (twice the step for 1.8× the f over twice the time) and costs ~15 % more wall elsewhere.
+**Recommended adopted set: pe_pfloor (E = Route-2 P-floor poles, polynomial-exact numerators) + 6c in temperature form**;
+pe_run + T form is the cheaper-per-step alternative if the hot-bump ceiling is not needed. Decision for Sanaa.
+Answer checks (T form): TGV 10× 5/10, 40× 9/10; strong heater 90× 10/10, 450× 9/10; weak heater 20× 10/10, 90× 10/10.
+Per-cell cost decomposition (steps, passes, inner its, f by purpose, L / frozen-L, heat CG, wall by phase):
+report/GATE_cost_decomposition.md. Taylor–Green cost is dominated by inner iterations (acoustic stiffness: 2–4 its/pass
+at 10–20×, 52–100 at 120–200×); the heaters spend 7–20 f/step (split: 3) and ~0.9–3.6 s/step.
+Coordinator decision (recorded): E29 (acoustic factor) proceeds to the cluster on the best base (pe_run + T form, swap to
+pe_pfloor if GATE_TP favours it — it does on the hot bump); the failing gate item is cost, which on Taylor–Green is the
+acoustic inner-iteration count the acoustic factor removes; heater cost goes to a separate cost lane.
+
 ## Gate items (weekend orders; production-6c numbers unless marked T; T-form costs are within ±10 % f)
 | item | Taylor–Green 128³ | strong heater 128³ | weak heater 128³ | hot bump 64³ |
 |---|---|---|---|---|

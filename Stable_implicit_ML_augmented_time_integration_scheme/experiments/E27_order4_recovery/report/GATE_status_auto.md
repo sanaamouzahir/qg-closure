@@ -1,4 +1,4 @@
-# E26 status (2026-10-10T17:08:55+00:00)
+# E26 status (2026-10-10T17:16:58+00:00)
 
 - SMOKE_PASS: 2026-10-09T19:22:31+00:00 {'SMOKE|LINID|TGVL_128': 'pass', 'SMOKE|STEP|TGVL_128|x10': 'pass', 'SMOKE|STEP|TGVL_64|x4': 'pass', 'SMOKE|STEP|Q1a_128|x100': 'pass', 'SMOKE|STEP|H1_128|x90': 'pass', 'SMOKE|STEP|HOT_64|x200': 'pass'}
 - FINAL_DONE: Fri Oct  9 19:35:43 EDT 2026
@@ -61,7 +61,7 @@
   - SPL|TGVL_64|x20: ok
   - SPL|TGVL_64|x40: not_run:ladder_step_exceeds_split_max
   - SPLF|TGVL_64: ok
-- group W: 18/19 recorded; GROUP_DONE True
+- group W: 19/19 recorded; GROUP_DONE True
   - REF|Q1a_128: ok
   - RK3|Q1a_128: ok
   - NEW|Q1a_128|x10|g: failed_step
@@ -80,6 +80,7 @@
   - SPL|Q1a_128|x400: ok
   - SPLF|Q1a_128: ok
   - LOCK|Q1a_128|x20: ok
+  - LOCK|Q1a_128|x90: ok
 - group H: 17/17 recorded; GROUP_DONE True
   - REF|H1_128: ok
   - RK3|H1_128: ok
