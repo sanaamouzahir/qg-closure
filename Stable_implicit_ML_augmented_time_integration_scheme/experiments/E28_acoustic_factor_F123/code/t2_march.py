@@ -81,6 +81,47 @@ class _GCRORecompute(P.GCRO):
         return super().solve(b, kept)
 
 
+TC_COUNT = {"restarts": 0, "solves": 0}
+
+
+def _with_true_check(base):
+    """GCRO class with the library's true-residual check at every convergence claim (Sanaa ruling 2026-10-09:
+    ON for new E28 runs); false-convergence restarts are counted in TC_COUNT."""
+    class _T(base):
+        def __init__(self, *a, **k):
+            k["true_check"] = True
+            super().__init__(*a, **k)
+
+        def solve(self, b, kept):
+            d, r, rec = super().solve(b, kept)
+            TC_COUNT["solves"] += 1
+            TC_COUNT["restarts"] += int(rec.get("true_restarts", 0))
+            return d, r, rec
+    return _T
+
+
+def free_ram_gb():
+    """Free physical RAM (GB) via Win32_OperatingSystem.FreePhysicalMemory (KB); None if unavailable."""
+    import subprocess
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"],
+                             capture_output=True, text=True, timeout=60).stdout.strip()
+        return float(out) / 1048576.0
+    except Exception:
+        return None
+
+
+def wait_for_ram(min_gb=1.5):
+    """Coordinator RAM rule 2026-10-10: before each new cell wait until >= 1.5 GB free, polling every 60 s."""
+    while True:
+        g = free_ram_gb()
+        if g is None or g >= min_gb:
+            return g
+        log("free RAM %.2f GB < %.1f GB: waiting 60 s" % (g, min_gb))
+        time.sleep(60)
+
+
 def log(msg):
     print("%s %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg), flush=True)
 
@@ -128,14 +169,21 @@ def classify_step(info):
             "passes": info["passes"]}
 
 
-def run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope="fd", kept="carry"):
+def run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope="fd", kept="carry", truecheck=False):
     G_saved = P.GCRO
     if kept == "reset":
         P.GCRO = _GCROFresh
     elif kept == "recompute":
         P.GCRO = _GCRORecompute
+    if truecheck:
+        P.GCRO = _with_true_check(P.GCRO)
+    TC_COUNT.update(restarts=0, solves=0)
     try:
-        return _run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope, kept)
+        r = _run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope, kept + ("_tc" if truecheck else ""))
+        r["true_check"] = bool(truecheck)
+        r["true_check_restarts"] = TC_COUNT["restarts"] if truecheck else None
+        r["gcro_solves"] = TC_COUNT["solves"] if truecheck else None
+        return r
     finally:
         P.GCRO = G_saved
 
@@ -188,7 +236,8 @@ def _run_cell(st, arm, cfl, ws, refs, cell_wall, ckdir, slope, kept):
     nd = len(rows)
     done = status == "ok"
     np.savez(os.path.join(ckdir, "%s__%s%s%s__cfl%g.npz" % (st["name"], arm, "" if slope == "fd" else "__" + slope,
-                                                           {"carry": "", "reset": "__nokept", "recompute": "__recompute"}[kept], cfl)),
+                                                           {"carry": "", "reset": "__nokept", "recompute": "__recompute", "carry_tc": "__tc",
+                                                            "reset_tc": "__nokept__tc", "recompute_tc": "__recompute__tc"}[kept], cfl)),
              **{"u_step%d" % k: v for k, v in saved.items()})
     errs = {}
     if refs is not None:
@@ -224,6 +273,8 @@ def main():
     ap.add_argument("--slope", default="fd", choices=("fd", "cs"), help="T3: 'cs' = complex-step slope in G")
     ap.add_argument("--kept", default="carry", choices=("carry", "reset", "recompute"),
                     help="T3: 'reset' = no kept-space recycling; 'recompute' = C = A U rebuilt at every solve")
+    ap.add_argument("--truecheck", action="store_true", help="GCRO true-residual check at convergence claims (E28 default "
+                    "for new runs per ruling 2026-10-09); results get the suffix __tc")
     ap.add_argument("--smoke", type=int, default=0, help="smoke test: this many steps, results to results/T2/smoke_<ws>/")
     a = ap.parse_args()
     if a.smoke:
@@ -235,7 +286,7 @@ def main():
     if not a.smoke and os.path.exists(deff) and a.arm in open(deff).read().split():
         print("deferred:", a.state, a.arm, flush=True)
         sys.exit(3)
-    lock = os.path.join(TC.LOGD, "lock_%s__%s__%s%s.lock" % (a.state, a.arm, a.slope, {"carry": "", "reset": "_nokept", "recompute": "_recompute"}[a.kept]))
+    lock = os.path.join(TC.LOGD, "lock_%s__%s__%s%s.lock" % (a.state, a.arm, a.slope, {"carry": "", "reset": "_nokept", "recompute": "_recompute"}[a.kept] + ("_tc" if a.truecheck else "")))
     if not a.smoke:
         if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < 6 * 3600:
             print("locked (running elsewhere):", a.state, a.arm, flush=True)
@@ -256,7 +307,8 @@ def _main(a):
     ckdir = os.path.join(d, "ck")
     os.makedirs(ckdir, exist_ok=True)
     fn = os.path.join(d, "%s__%s%s%s.json" % (a.state, a.arm, "" if a.slope == "fd" else "__" + a.slope,
-                                             {"carry": "", "reset": "__nokept", "recompute": "__recompute"}[a.kept]))
+                                             {"carry": "", "reset": "__nokept", "recompute": "__recompute"}[a.kept]
+                                             + ("__tc" if a.truecheck else "")))
     res = json.load(open(fn)) if os.path.exists(fn) else {"cells": {}}
     res.update({"doc": __doc__, "state": a.state, "desc": st["desc"], "arm": a.arm, "arm_change": TC.ARM_CHANGE[a.arm],
                 "arm_parent": TC.ARM_PARENT[a.arm], "slope": a.slope, "kept": a.kept, "form_opts": TC.ARMS[a.arm], "ws": ws.name, "ws_check": ws.check(),
@@ -269,8 +321,10 @@ def _main(a):
         key = "%g" % cfl
         if key in res["cells"]:
             continue
+        if not a.smoke:
+            wait_for_ram(1.5)
         t0 = time.time()
-        r = run_cell(st, a.arm, cfl, ws, refs, a.cell_wall, ckdir, a.slope, a.kept)
+        r = run_cell(st, a.arm, cfl, ws, refs, a.cell_wall, ckdir, a.slope, a.kept, a.truecheck)
         res["cells"][key] = r
         jdump(res, fn)
         log("%s %s CFL %g (M %.2f): %s; err %s; f/step %.1f; passes %.2f; inner/pass %.1f (max %s); capped %d; "

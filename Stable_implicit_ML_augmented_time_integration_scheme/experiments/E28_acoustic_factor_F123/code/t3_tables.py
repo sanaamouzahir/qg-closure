@@ -16,7 +16,8 @@ import t2_tables as T2  # noqa: E402
 HEATED = ("wave_rest_h30", "spot_rest_h30", "wave_m03_h30", "wave_m07_h30", "spot_m03_h30", "wave_rest_h1000")
 CONTROL = ("wave_m03_h0",)
 VARIANTS = (("", "carry (production)"), ("__nokept", "reset (kept emptied every solve)"),
-            ("__recompute", "recompute (C = A U rebuilt every solve)"), ("__cs", "complex-step slope (carry)"))
+            ("__recompute", "recompute (C = A U rebuilt every solve)"), ("__cs", "complex-step slope (carry)"),
+            ("__tc", "carry + true-residual check (new-run default)"), ("__nokept__tc", "reset + true check"))
 
 
 def fe(x, f="%.2e"):
@@ -41,7 +42,7 @@ def main():
     mdir = os.path.join(TC.RES, "march_%s" % a.ws)
     ckdir = os.path.join(mdir, "ck")
     out = ["# E28 T3 tables (weight set %s)\n" % a.ws,
-           "Cells as T2 (1 RK3 start + 30 steps, T = 31 dt, acoustic CFL = max(c+|u|) dt/dx). Each variant differs from the "
+           "mu^-1 by the TWO-SOLVE form in every cell. Cells as T2 (1 RK3 start + 30 steps, T = 31 dt, acoustic CFL = max(c+|u|) dt/dx). Each variant differs from the "
            "production arm by ONE change: kept space carried (production) / emptied at every GCRO solve / rebuilt C = A U "
            "at every solve; or the slope in G by complex step. Columns: status, error at T vs the T2 reference, accepted "
            "steps, raw f per step, wall s per step [LOADED: shared laptop at ~93 % CPU], passes per step, and G/G0 per pass of "
@@ -50,7 +51,7 @@ def main():
     for name in HEATED + CONTROL:
         refs, rmeta = T2.load_refs(name)
         out.append("\n## %s\n" % name)
-        for arm in ("H", "F3adk2F1", "F3adk2F2", "F1", "F2"):
+        for arm in ("H", "Hcg10", "F3adk2F1", "F3adk2F1S6", "F3adk2F1cg10", "F3adk2F2", "F3adk2F2S6", "F1", "F1S6", "F2", "F2S6"):
             rows = []
             for suf, lab in VARIANTS:
                 fn = os.path.join(mdir, "%s__%s%s.json" % (name, arm, suf))

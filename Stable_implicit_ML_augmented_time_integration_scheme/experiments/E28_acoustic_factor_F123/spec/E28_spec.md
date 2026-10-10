@@ -42,3 +42,12 @@ Sanaa's note: if T5 has a cost issue it can be run alone after T1–T4 have comp
    fractions to 1e-14) and state the extra cost per M^-1 application; then T1-style isolated inner-solve iterations on the
    real 1D states up to CFL 32, and 1D marches (T2 protocol) for the best candidate. Pass: min Re > 0 and iteration counts
    flat beyond CFL 12 with M^-1 cost within the T1 bounds. Report: report/T7_dissipation_fix.md, logged in LOG.md.
+
+## Amendment 2 (Sanaa rulings relayed by the main thread, 2026-10-10)
+1. One-solve mu^-1 ADOPTED: for a real right side, mu^-1 q = Im[(B - r1)^-1 q] / (a2 Im r1). This is one complex
+   shifted solve instead of two; verified by the 3D lane to 2e-16, with exactly half the shifted solves. It becomes the
+   E28 default only after the running T2 and T4 sweeps finish, so that no table mixes cost counters. Earlier tables
+   carry the two-solve counters, and they are labelled as such.
+2. True-residual check at GCRO convergence claims: ON by default in E28 (and E29). Production is unchanged pending the
+   GPU measurement (lane O2) and Sanaa's decision.
+3. T8 includes the F3 variant whose base preconditioner also uses the adiabatic B, with scalar tolerance 1e-6.

@@ -104,6 +104,27 @@ class MuInv:
         return z
 
 
+def free_ram_gb():
+    import subprocess
+    try:
+        o = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"],
+                           capture_output=True, text=True, timeout=60).stdout.strip()
+        return float(o) / 2 ** 20
+    except Exception:
+        return None
+
+
+def ram_gate(min_gb=1.5):
+    """Coordinator RAM rule: start a new cell only with >= 1.5 GB free; otherwise poll every 60 s."""
+    while True:
+        g = free_ram_gb()
+        if g is None or g >= min_gb:
+            return g
+        print("RAM gate: %.2f GB free < %.1f, waiting" % (g, min_gb), flush=True)
+        time.sleep(60)
+
+
 def load_done(path):
     done = set()
     if os.path.exists(path):
@@ -122,6 +143,7 @@ def main():
     ap.add_argument("--tag", default="a")
     ap.add_argument("--outer_tol", default="prod")
     ap.add_argument("--true_check", action="store_true", help="GCRO(true_check=True): verify every convergence claim with the true residual (T1 fix for kept-space drift); key suffix |tc")
+    ap.add_argument("--skip_capped", action="store_true", help="skip a cell's inexact arms when its EXACT reference is not ok (cap/nonfinite): such cells are excluded from the verdict")
     ap.add_argument("--conds", default=None, help="restrict conditioners (comma list, e.g. fft); exact always run")
     ap.add_argument("--cells", default=None, help="only these cells: state:cfl:form,...")
     ap.add_argument("--tau_cg", default="prod", help="heat-block CG tolerance: prod (1e-3) or a float (1e-10 = exact heat block, isolates tau_ac)")
@@ -138,13 +160,18 @@ def main():
         for cfl in [float(c) for c in a.cfls.split(",")]:
             dt = P1.dt_of_cfl(st, cfl)
             built = None
+            if only is None or any((sname, cfl, f) in only for f in forms):
+                ram_gate()
             for form in forms:
                 combos = [("direct", "exact", "exact")] + [(m, c, t) for t in TAUS
                                                           for (m, c) in (COMBOS_F1 if form == "F1" else COMBOS_F2)]
                 ref = None
                 if a.conds is not None:
                     combos = [c for c in combos if c[1] == "exact" or c[1] in a.conds.split(",")]
+                ref_status = None
                 for (meth, cond, tau) in combos:
+                    if a.skip_capped and tau != "exact" and ref_status is not None and ref_status != "ok":
+                        continue
                     key = "|".join(str(x) for x in (sname, cfl, form, tau_out, meth, cond, tau) + (() if a.tau_cg == "prod" else ("tcg" + a.tau_cg,)) + (("tc",) if a.true_check else ()))
                     if only is not None and (sname, cfl, form) not in only:
                         continue
@@ -171,6 +198,7 @@ def main():
                     wall = time.perf_counter() - t0
                     if tau == "exact":
                         ref = its
+                        ref_status = status
                         if key in done:
                             continue
                     cnt = mi.counts()

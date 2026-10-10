@@ -35,6 +35,16 @@ def main():
     say("start: %d jobs pending, %d workers" % (len(jobs), a.workers))
     while jobs or running:
         while jobs and len(running) < a.workers:
+            try:                                     # RAM rule: >= 1.5 GB free before launching
+                fr = float(subprocess.run(["powershell", "-NoProfile", "-Command",
+                                           "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"],
+                                          capture_output=True, text=True, timeout=60).stdout.strip()) / 1048576.0
+            except Exception:
+                fr = None
+            if fr is not None and fr < 1.5:
+                say("free RAM %.2f GB < 1.5 GB: waiting" % fr)
+                time.sleep(60)
+                break
             j = jobs.pop(0)
             jl = os.path.join(TC.LOGD, "joblock_%s.lock" % j.replace(" ", "__").replace(".py", "")[:90])
             if os.path.exists(jl) and time.time() - os.path.getmtime(jl) < 12 * 3600:

@@ -48,6 +48,7 @@ def main():
         key = "%g" % cfl
         if key in res["cells"]:
             continue
+        import t8_ramgate; t8_ramgate.wait()  # coordinator RAM rule: >= 1.5 GB free before each cell
         t0 = time.time()
         r = TM.run_cell(st, a.arm, cfl, ws, refs, a.cell_wall, ck)
         res["cells"][key] = r

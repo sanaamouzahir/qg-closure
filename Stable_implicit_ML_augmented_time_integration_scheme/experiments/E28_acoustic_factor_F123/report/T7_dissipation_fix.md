@@ -384,3 +384,23 @@ move the option-B files first, never delete them.
 5. Still running at hand-back: runner G (PIDs runner 1378360, python 1378363) is filling the heated
    wave_rest_h1000 'prod' cells at CFL 12-32 and the 'rnd' cells (CFL <= 8) of spot_m03_h30 / wave_rest_h1000.
    Afterwards rerun `python t7_tables.py`.
+
+## 7. ERRATUM (2026-10-09, after hand-back; details in LOG.md [T8] entries)
+
+1. **False convergence.**
+   - 173 of the 882 T7 inner-solve cells that claimed "ok" have a true residual above 1.5 tau. The true residual was
+     stored in the files but not checked before the verdict.
+   - The re-check with GCRO true_check=True is in `results/T7/recheck_<state>__optionB.json`; the originals are kept.
+   - **Unheated rows:** the chosen arm and F2(a) are unaffected (re-checked: F2(a) at CFL 32 = 3 iterations, no
+     restart). Several BASELINE cells were optimistic, e.g. F2 at CFL 32 'rnd' is 400-capped, not 56. So the
+     unheated PASS stands, and the gain over the baseline is larger than stated.
+   - **Heated 'rnd' column (white noise):** withdrawn entirely. With true_check every form caps at 400 from CFL 0.5-2
+     and the true residual diverges. This is a GCRO arithmetic failure (kept-space drift), not a property of the
+     preconditioners. The sentence in section 4 about heated F2(a) 136 / 162 vs 400 is withdrawn.
+   - **Heated 'prod' column:** the re-check reproduces the counts to the digit in most cells. Exceptions: Mach-0.3
+     CFL >= 12 (several cells become capped) and wave-rest CFL 4, where F2(a) is capped (69 -> >100).
+2. **Section 1 reading corrected (T8 item 1).** The heated product's minimum at theta = pi is NOT caused by the
+   c_e-vs-c speed in the dissipation. Using the adiabatic c there makes it worse (results/T8/T8_symbols.md).
+3. **Section 2 reading refined (T8 item 3).** F2's defect on the heated wave at rest scales with the velocity-ripple
+   amplitude and appears without any sign change. It is a velocity-gradient (variable-coefficient) effect of the
+   boosted product under stiff heat, not a sign-change effect.

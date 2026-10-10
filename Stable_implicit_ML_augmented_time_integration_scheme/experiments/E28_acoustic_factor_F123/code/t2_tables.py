@@ -4,6 +4,9 @@ Reads results/T2/comp/*.json, results/T2/ref/*.npz, results/T2/march_<ws>/*.json
 Writes results/T2/T2_tables.md + T2_summary.json and results/T3/T3_stops.md + T3_stops.json.
 
 Conventions (stated in every table header):
+  mu^-1: TWO-SOLVE form (two complex-shifted solves combined by partial fractions) in every cell of these tables.
+  Production carry runs: tau_S 1e-3 (library default), no true check; arms ending S6 / files +tc: tau_S 1e-6 and the
+  GCRO true-residual check at every convergence claim (E28 default for new runs, ruling 2026-10-09).
   acoustic CFL = max(c + |u|) dt / dx at U0; M = dt / h_RK3; cell = 1 RK3 start + 30 steps, end time T = 31 dt.
   error = rel_err (E13/E18): sqrt(mean over rho, m, E of |u - uref|^2 / |uref - mean uref|^2), all N = 128 cells,
   vs the RK3 reference (hb <= min(h_RK3/4, dt at CFL 1/32), Richardson e_ref); 'ref-lim' when e_ref > 0.1 err.
@@ -52,7 +55,8 @@ def load_refs(name):
 def fill_errors(cell, refs, ckdir):
     if cell.get("err_end") is not None or refs is None or not cell.get("completed"):
         return
-    suf = ("" if cell.get("slope", "fd") == "fd" else "__" + cell["slope"]) + {"carry": "", "reset": "__nokept", "recompute": "__recompute"}[cell.get("kept", "carry")]
+    suf = ("" if cell.get("slope", "fd") == "fd" else "__" + cell["slope"]) + {"carry": "", "reset": "__nokept", "recompute": "__recompute", "carry_tc": "__tc", "reset_tc": "__nokept__tc",
+                "recompute_tc": "__recompute__tc"}[cell.get("kept", "carry")]
     fn = os.path.join(ckdir, "%s__%s%s__cfl%g.npz" % (cell["state"], cell["arm"], suf, cell["cfl"]))
     if not os.path.exists(fn):
         return
@@ -106,7 +110,8 @@ def main():
         refs, rmeta = load_refs(name)
         arms = {}
         for arm in ARM_ORDER:
-            for suf, lab in (("", ""), ("__nokept", "+nokept"), ("__recompute", "+recompute"), ("__cs", "+cs"),
+            for suf, lab in (("", ""), ("__nokept", "+nokept"), ("__recompute", "+recompute"), ("__tc", "+tc"), ("__nokept__tc", "+nokept+tc"),
+                             ("__cs", "+cs"),
                              ("__cs__nokept", "+cs+nokept")):
                 fn = os.path.join(mdir, "%s__%s%s.json" % (name, arm, suf))
                 if os.path.exists(fn):

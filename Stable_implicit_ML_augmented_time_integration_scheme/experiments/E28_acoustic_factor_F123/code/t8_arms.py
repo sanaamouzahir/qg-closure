@@ -13,6 +13,7 @@ ARMS (name -> (change, kwargs)):
   absu         item 3A: base boost with |u|
   offsc        item 3B: base boost off in cells whose +-3 neighbourhood has a sign change of u
   k3 / k4      extra lever (declared): k = 3 / 4 inner GMRES iterations
+  adbase       coordinator item: the base F2(a) also built with the adiabatic B (w = 0)
   F2a          informative: the F2(a) product alone (T7)
   F2a-cg7      informative: F2(a) with tau_cg 1e-7
 Band (item 4): Step28Band.run = e28_precond.Step28.run plus the E25 Ruling-A tolerance band, mirrored from
@@ -45,6 +46,7 @@ ARMS = {
     "offsc": ("item 3B: base boost off near sign changes of u", {"base_kw": {"boost": "off_sc"}}),
     "k3": ("extra lever: k = 3", {"k": 3}),
     "k4": ("extra lever: k = 4", {"k": 4}),
+    "adbase": ("coordinator item (T1 report): the F2(a) BASE also adiabatic (w = 0 in the base's B)", {"base_w0": True}),
     "F2a": ("informative: F2(a) product", {"form": "F2"}),
     "F2a-cg7": ("informative: F2(a) product, heat CG 1e-7", {"form": "F2", "tau_cg": 1e-7}),
 }
@@ -58,9 +60,11 @@ def make(s, arm):
         p = s.make_prec("F2", B_fn=O8.B_fn("F2", **bkw), tau_S=TAU_S, tau_cg=tau_cg)
         p.label = "F2(a)%s[LU]-cg%g" % ("".join("-%s=%s" % i for i in bkw.items()), tau_cg)
         return p
-    p = s.make_prec("F3", k=kw.get("k", 2), base="F2", B_fn=O8.B_fn("F2", **bkw), tau_S=TAU_S, tau_cg=tau_cg)
+    p = s.make_prec("F3", k=kw.get("k", 2), base="F2", B_fn=O8.B_fn("F2", w0=kw.get("base_w0", False), **bkw),
+                    tau_S=TAU_S, tau_cg=tau_cg)
     p.Bm = O8.B_fn("F2", w0=True)(s)                     # A_lin's B = candidate (a) at w = 0 (as T7's chosen arm)
-    p.label = "F3adA-k%d-F2(a)%s[LU]-cg%g" % (p.k, "".join("-%s=%s" % i for i in bkw.items()), tau_cg)
+    p.label = "F3adA-k%d-F2(a)%s%s[LU]-cg%g" % (p.k, "-w0" if kw.get("base_w0") else "",
+                                                "".join("-%s=%s" % i for i in bkw.items()), tau_cg)
     return p
 
 

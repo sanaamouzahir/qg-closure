@@ -549,3 +549,48 @@
   first (F1 31 -> 4 at CFL 3 with heat CG 1e-10), then the product structure (exact-heat F1/F2 12-15 at CFL 8 vs
   ALIN 5); Mach 0.3 with heat: best portable form is the spec F3ad-k2-F2 (2 3 4 8 12 to CFL 4) vs ALIN 6. Still
   running in T1's 2-process budget: the Mach-0.3 heated dense check (PID 22188, resumable; rerun t1_tables.py after).
+- [T8] 2026-10-09 23:53 coordinator items: (1) tau_S: every T7 and T8 row used 1e-6 (T7 baselines F1/F2 and every F3 base: scalar tolerance 1e-6; F1(a): its scalar GMRES-FFT to 1e-6; F2(a): exact sparse LU), so nothing to rerun. (2) new ledger arm "adbase" = P with its F2(a) BASE also adiabatic (w = 0); queued after the M sweep (chain_R2.sh) on the heated wave at rest and at Mach 0.3, prod CFL 4/8/16/32 and rnd 4/8.
+- [coord] 2026-10-09 23:53 T1 accepted by the main thread. Rulings: one-solve mu^-1 adopted (switch the E28 default after the T2/T4 sweeps finish; no mixed counters); true-residual check ON by default in E28; production GCRO exit test unchanged pending lane O2 + Sanaa. spec amendment 2 appended.
+
+- [T8] 2026-10-09 23:56 HEATED WHITE-NOISE COLUMN WITHDRAWN.
+  With true_check on, every heated 'rnd' cell (T7 re-check and T8) caps at 400 even at CFL 0.5-2, and the true
+  residual diverges (1e7 to 1e133, or nan). The T7 heated 'rnd' counts were false convergences: the stored true
+  residuals were 1e2-1e9 x tau. They are withdrawn. That includes the "F2(a) 136/162 vs 400" sentence in T7 section 4.
+  Diagnosis so far:
+  - The FD chord product is linear to 2.5e-7 on white noise (measured: A(v1+v2) - A(v1) - A(v2), and scaling), so A
+    itself is not the cause.
+  - The failure is in the solve arithmetic (kept-space drift, as T1/T3 report). My reading, not proven: a 2e-7
+    product defect amplified by the ill-conditioned R^-1 in the kept-space update when the stiff heat spreads the
+    Hessenberg.
+  - With true_check, GCRO restarts from the true residual but keeps the drifted kept space, and then diverges.
+  Consequence:
+  - Heated verdicts use ONLY the 'prod' column (smooth G0), with true_check.
+  - There the re-check reproduces T7's counts to the digit in most cells. Exceptions: Mach-0.3 CFL >= 12 (several
+    become capped) and wave-rest CFL 4, where F2(a) becomes capped (69 -> >100).
+  - Marches decide, because they accept on the true nonlinear residual G.
+  - T8's own heated prod rows also show false convergences ('!'), in the arms with a TIGHT heat CG at CFL >= 8.
+  Queues restarted to 2 processes, prod only:
+  - T7 re-check: Mach-0.7 wave, spot at rest, h1000, spot at Mach 0.3 (results/T7/logs/run_recheck.sh).
+  - T8 queue (results/T8/logs/queue_T8.sh): adbase inner solves, then marches on the heated wave at Mach 0.3 and at
+    rest, CFL 2/4/8/16. Arms: P, P+band, P+reset, P+reset+band, cg5, cg7, k4, adbase, k3, cg7+reset.
+  Stopped my own PIDs: 1416221, 1401267, 1413621, 1399282, 1415975, 1414006.
+  [T8 -> T1/T3] heated white-noise right sides break GCRO (true residual diverges after the true-check restart, nan
+  at CFL 0.5-2) with FD-product linearity 2.5e-7. Suggest the true-check restart also empties the kept space.
+  [T8 -> coord] quiet window needed: the item-2 wall verdict (heat CG 1e-3 / 1e-5 / 1e-7, per-step wall) needs a
+  quiet-window timed rerun of the cells P / cg5 / cg7 on the heated wave at Mach 0.3 and at rest, CFL 4 and 8
+  (inner solve and 30-step march). Every T8 wall figure so far is "loaded".
+- [T4] 2026-10-10 00:15 chain restarted with --skip_capped: in a true-check cell whose EXACT-mu^-1 reference itself hits the 100-iteration cap, only the reference is solved. Such cells are excluded from the verdict anyway, and they cost about 20x more per row. Still one process.
+- [coord] 2026-10-10 00:52 RAM RULE (main thread): 0.45-0.57 of 15.5 GB free. E28 capped at 6 concurrent processes (T2/T3 3 incl. the heat-1000 RK3 reference pid 20136, which is kept; T8 2; T4 1); every new cell starts only if free RAM >= 1.5 GB, otherwise it waits. Coordinator stopped by PID the orphaned T1 Mach-0.3 heated dense check (pid 22188, t1_dense.py; T1 had finished; resumable, partial results kept). E28 processes are about 60 MB each; the large residents (about 0.3-0.5 GB each) belong to the 3D lane E29.
+
+- [T1] 2026-10-10 00:53 Mach-0.3 heated dense check finished; T1_tables.md regenerated. T1 has no running processes.
+- [T8] 2026-10-10 00:56 RAM rule: code/t8_ramgate.py (free physical RAM >= 1.5 GB before every new cell, poll 60 s) wired into t8_march / t8_sweep / t7_recheck. The re-check runner was restarted at a cell boundary to pick it up (my PIDs 1416557/1422020); the T8 march queue picks it up at its next arm (each arm is a new process). Free RAM at the time: 0.49 GB, so new cells wait.
+- [T4] 2026-10-10 00:57 RAM rule: t4_tau.py now checks free RAM before each cell and waits (polling every 60 s) below 1.5 GB. It takes effect from the next chain step (moving spot); the running heat-1000/spot-at-rest step has no gate. Still 1 process.
+- [T2] 2026-10-10 01:00 RAM rule applied: t2_march.py waits (60 s polls) until >= 1.5 GB free before every new cell, and t2_queue.py before every launch (Win32_OperatingSystem.FreePhysicalMemory). Free RAM now 0.82 GB, so new cells wait. Processes: heat-1000 reference + 2 workers. Complex-step slope marches done (12 cells): identical failures to the FD slope, so the slope is not a limiter anywhere (report/T3.md 2b).
+
+- [T2/T3] 2026-10-10 01:32 HAND-BACK. report/T2.md and report/T3.md written; tables are in results/T2/T2_tables.md,
+  T2_headline.md and results/T3/T3_tables.md, T3_stops.md. Done:
+  * T2: 11 states x 5 arms x 8 CFLs, plus RK3, the split and the references.
+  * T3: stop classification, carry / reset / recompute for H and spec F3ad-F1 on all heated states, the complex-step
+    slope (12 cells), chord / inner / heat-factor diagnostics, Sod no-harm, and 24 tau_S 1e-6 + true-check cells.
+  Still running (resumable, RAM-gated, 2 workers + the heat-1000 reference): the remaining S6 arms, Hcg10 and
+  F3ad-F1cg10. Deferred: controls w=0/1/rev, heat-consistent-B F3, k = 1/3. Quiet-window timing requested.

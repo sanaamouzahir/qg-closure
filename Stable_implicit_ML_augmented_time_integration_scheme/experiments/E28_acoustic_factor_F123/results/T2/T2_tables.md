@@ -1,6 +1,9 @@
 # E28 T2 tables (weight set optionB)
 
 Conventions (stated in every table header):
+  mu^-1: TWO-SOLVE form (two complex-shifted solves combined by partial fractions) in every cell of these tables.
+  Production carry runs: tau_S 1e-3 (library default), no true check; arms ending S6 / files +tc: tau_S 1e-6 and the
+  GCRO true-residual check at every convergence claim (E28 default for new runs, ruling 2026-10-09).
   acoustic CFL = max(c + |u|) dt / dx at U0; M = dt / h_RK3; cell = 1 RK3 start + 30 steps, end time T = 31 dt.
   error = rel_err (E13/E18): sqrt(mean over rho, m, E of |u - uref|^2 / |uref - mean uref|^2), all N = 128 cells,
   vs the RK3 reference (hb <= min(h_RK3/4, dt at CFL 1/32), Richardson e_ref); 'ref-lim' when e_ref > 0.1 err.
@@ -117,6 +120,17 @@ the same wave at rest with uniform heat conduction, heat ratio h_ac/h_heat = 30 
 | H+nokept | 8 | 266.67 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 1677 | 73.0 | 20.5 | 1.00 | 34.0 (34) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 5428 / 0 / 0 / 0 |
 | H+nokept | 16 | 533.33 | 1.234e-01 | 3.824 | failed at step 1: floor | - |  | 3298 | 95.0 | 33.7 | 1.00 | 45.0 (45) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 9351 / 0 / 0 / 0 |
 | H+nokept | 32 | 1066.67 | 2.467e-01 | 7.649 | failed at step 1: floor | - |  | 6477 | 73.0 | 57.5 | 1.00 | 34.0 (34) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 6661 / 0 / 0 / 0 |
+| H+recompute | 0.25 | 8.33 | 1.928e-03 | 0.060 | STABLE | 2.88e-07 |  | 944 | 29.7 | 5.0 | 2.83 | 2.0 (2) | 0 | 0 | E1:27,S0_rel1e-6:3 | H | 11994 / 0 / 0 / 0 |
+| H+recompute | 0.5 | 16.67 | 3.855e-03 | 0.120 | STABLE | 5.18e-06 |  | 1587 | 49.4 | 27.2 | 3.63 | 2.5 (4) | 0 | 0 | E1:30 | H | 27674 / 0 / 0 / 0 |
+| H+recompute | 1 | 33.33 | 7.710e-03 | 0.239 | STABLE | 9.97e-05 |  | 2624 | 80.7 | 48.8 | 4.00 | 3.6 (6) | 0 | 0 | E1:30 | H | 58019 / 0 / 0 / 0 |
+| H+recompute | 2 | 66.67 | 1.542e-02 | 0.478 | failed at step 1: floor | - |  | 475 | 71.0 | 3.9 | 3.00 | 5.7 (8) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 2491 / 0 / 0 / 0 |
+| H+recompute | 4 | 133.33 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 1044 | 241.0 | 12.6 | 2.00 | 37.5 (42) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 14266 / 0 / 0 / 0 |
+| H+recompute | 8 | 266.67 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 1677 | 73.0 | 8.6 | 1.00 | 34.0 (34) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 5428 / 0 / 0 / 0 |
+| H+recompute | 16 | 533.33 | 1.234e-01 | 3.824 | failed at step 1: floor | - |  | 3298 | 95.0 | 17.2 | 1.00 | 45.0 (45) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 9351 / 0 / 0 / 0 |
+| H+recompute | 32 | 1066.67 | 2.467e-01 | 7.649 | failed at step 1: floor | - |  | 6477 | 73.0 | 28.9 | 1.00 | 34.0 (34) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 6661 / 0 / 0 / 0 |
+| H+cs | 1 | 33.33 | 7.710e-03 | 0.239 | STABLE | 1.05e-04 |  | 1470 | 42.2 | 60.4 | 4.40 | 3.6 (6) | 0 | 0 | E1:30 | H | 62670 / 0 / 0 / 0 |
+| H+cs | 2 | 66.67 | 1.542e-02 | 0.478 | failed at step 1: floor | - |  | 447 | 43.0 | 6.1 | 3.00 | 5.7 (8) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 2491 / 0 / 0 / 0 |
+| H+cs | 4 | 133.33 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 960 | 157.0 | 20.5 | 2.00 | 37.5 (39) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 14268 / 0 / 0 / 0 |
 | F1 | 0.25 | 8.33 | 1.928e-03 | 0.060 | STABLE | 2.55e-07 |  | 484 | 14.4 | 9.8 | 2.17 | 1.8 (2) | 0 | 0 | E1:2,S0_rel1e-6:28 | F1 | 8501 / 240 / 244 / 0 |
 | F1 | 0.5 | 16.67 | 3.855e-03 | 0.120 | STABLE | 5.28e-06 |  | 783 | 22.6 | 16.7 | 3.47 | 2.0 (3) | 0 | 0 | E1:30 | F1 | 20335 / 410 / 672 / 0 |
 | F1 | 1 | 33.33 | 7.710e-03 | 0.239 | STABLE | 1.11e-04 |  | 886 | 22.8 | 19.9 | 3.37 | 2.1 (4) | 0 | 0 | E1:30 | F1 | 25969 / 420 / 892 / 0 |
@@ -141,6 +155,22 @@ the same wave at rest with uniform heat conduction, heat ratio h_ac/h_heat = 30 
 | F3adk2F1 | 8 | 266.67 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 1731 | 127.0 | 27.5 | 1.00 | 61.0 (61) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 20028 / 244 / 1780 / 122 |
 | F3adk2F1 | 16 | 533.33 | 1.234e-01 | 3.824 | failed at step 1: floor | - |  | 3336 | 133.0 | 39.2 | 1.00 | 64.0 (64) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 26857 / 256 / 2652 / 128 |
 | F3adk2F1 | 32 | 1066.67 | 2.467e-01 | 7.649 | failed at step 1: floor | - |  | 6567 | 163.0 | 69.2 | 2.00 | 39.0 (66) | 0 | 1 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 30330 / 312 / 3758 / 156 |
+| F3adk2F1+nokept | 0.25 | 8.33 | 1.928e-03 | 0.060 | STABLE | 2.56e-07 |  | 384 | 11.0 | 2.1 | 2.10 | 1.1 (2) | 0 | 0 | E1:29,S0_rel1e-6:1 | F3ad[ad]-k2-F1(S0.001) | 9557 / 288 / 294 / 144 |
+| F3adk2F1+nokept | 0.5 | 16.67 | 3.855e-03 | 0.120 | STABLE | 5.16e-06 |  | 561 | 15.2 | 16.5 | 2.53 | 1.6 (2) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 22173 / 488 / 782 / 244 |
+| F3adk2F1+nokept | 1 | 33.33 | 7.710e-03 | 0.239 | failed at step 1: floor | - |  | 218 | 15.0 | 1.1 | 2.00 | 2.0 (3) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 853 / 16 / 30 / 8 |
+| F3adk2F1+nokept | 2 | 66.67 | 1.542e-02 | 0.478 | failed at step 1: floor | - |  | 427 | 23.0 | 2.3 | 2.00 | 4.0 (6) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 2238 / 32 / 94 / 16 |
+| F3adk2F1+nokept | 4 | 133.33 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 972 | 169.0 | 13.7 | 2.00 | 40.5 (50) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 28352 / 324 / 1200 / 162 |
+| F3adk2F1+nokept | 8 | 266.67 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 1731 | 127.0 | 17.0 | 1.00 | 61.0 (61) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 20028 / 244 / 1780 / 122 |
+| F3adk2F1+nokept | 16 | 533.33 | 1.234e-01 | 3.824 | failed at step 1: floor | - |  | 3336 | 133.0 | 23.1 | 1.00 | 64.0 (64) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 26857 / 256 / 2652 / 128 |
+| F3adk2F1+nokept | 32 | 1066.67 | 2.467e-01 | 7.649 | failed at step 1: floor | - |  | 6699 | 295.0 | 50.8 | 2.00 | 72.0 (78) | 0 | 1 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 55950 / 576 / 6924 / 288 |
+| F3adk2F1+recompute | 0.25 | 8.33 | 1.928e-03 | 0.060 | STABLE | 2.55e-07 |  | 456 | 13.4 | 2.9 | 2.10 | 1.1 (2) | 0 | 0 | E1:29,S0_rel1e-6:1 | F3ad[ad]-k2-F1(S0.001) | 9507 / 288 / 296 / 144 |
+| F3adk2F1+recompute | 0.5 | 16.67 | 3.855e-03 | 0.120 | STABLE | 5.10e-06 |  | 741 | 21.2 | 29.6 | 2.60 | 1.6 (2) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 22994 / 504 / 810 / 252 |
+| F3adk2F1+recompute | 1 | 33.33 | 7.710e-03 | 0.239 | failed at step 1: floor | - |  | 220 | 17.0 | 2.3 | 2.00 | 2.0 (3) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 892 / 16 / 30 / 8 |
+| F3adk2F1+recompute | 2 | 66.67 | 1.542e-02 | 0.478 | failed at step 1: floor | - |  | 431 | 27.0 | 4.9 | 2.00 | 4.0 (6) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 2267 / 32 / 94 / 16 |
+| F3adk2F1+recompute | 4 | 133.33 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 1046 | 243.0 | 25.2 | 2.00 | 34.0 (50) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 24032 / 272 / 992 / 136 |
+| F3adk2F1+recompute | 8 | 266.67 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 1731 | 127.0 | 30.2 | 1.00 | 61.0 (61) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 20028 / 244 / 1780 / 122 |
+| F3adk2F1+recompute | 16 | 533.33 | 1.234e-01 | 3.824 | failed at step 1: floor | - |  | 3336 | 133.0 | 47.3 | 1.00 | 64.0 (64) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 26857 / 256 / 2652 / 128 |
+| F3adk2F1+recompute | 32 | 1066.67 | 2.467e-01 | 7.649 | failed at step 1: floor | - |  | 6697 | 293.0 | 59.7 | 2.00 | 38.5 (66) | 0 | 1 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 29997 / 308 / 3604 / 154 |
 | F3adk2F2 | 0.25 | 8.33 | 1.928e-03 | 0.060 | STABLE | 2.57e-07 |  | 406 | 11.8 | 9.0 | 2.30 | 1.1 (2) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 10122 / 308 / 640 / 154 |
 | F3adk2F2 | 0.5 | 16.67 | 3.855e-03 | 0.120 | STABLE | 5.17e-06 |  | 555 | 15.0 | 19.4 | 2.50 | 1.6 (2) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 22064 / 480 / 1186 / 240 |
 | F3adk2F2 | 1 | 33.33 | 7.710e-03 | 0.239 | failed at step 1: floor | - |  | 218 | 15.0 | 1.2 | 2.00 | 2.0 (3) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 885 / 16 / 48 / 8 |
@@ -149,6 +179,10 @@ the same wave at rest with uniform heat conduction, heat ratio h_ac/h_heat = 30 
 | F3adk2F2 | 8 | 266.67 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 1731 | 127.0 | 24.7 | 1.00 | 61.0 (61) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 19928 / 244 / 2046 / 122 |
 | F3adk2F2 | 16 | 533.33 | 1.234e-01 | 3.824 | failed at step 1: floor | - |  | 3332 | 129.0 | 27.5 | 1.00 | 62.0 (62) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 25789 / 248 / 2670 / 124 |
 | F3adk2F2 | 32 | 1066.67 | 2.467e-01 | 7.649 | failed at step 1: floor | - |  | 6559 | 155.0 | 39.8 | 2.00 | 37.0 (59) | 0 | 1 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 28386 / 296 / 3638 / 148 |
+| F3adk2F2S6+tc | 1 | 33.33 | 7.710e-03 | 0.239 | failed at step 1: floor | - |  | 222 | 19.0 | 0.3 | 2.00 | 2.0 (3) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 882 / 16 / 80 / 8 |
+| F3adk2F2S6+tc | 2 | 66.67 | 1.542e-02 | 0.478 | STABLE | 2.77e-03 |  | 1433 | 34.3 | 113.5 | 3.27 | 2.9 (5) | 0 | 1 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 86510 / 1152 / 8532 / 576 |
+| F3adk2F2S6+tc | 4 | 133.33 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 954 | 151.0 | 37.8 | 2.00 | 35.0 (40) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 24559 / 280 / 3028 / 140 |
+| F3adk2F2S6+tc | 8 | 266.67 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 1739 | 135.0 | 45.7 | 1.00 | 64.0 (64) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 20549 / 256 / 4902 / 128 |
 
 ### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)
 
@@ -165,12 +199,12 @@ the same wave at rest with uniform heat conduction, heat ratio h_ac/h_heat = 30 
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target | H | H+nokept | F1 | F2 | F3adk2F1 | F3adk2F2 | RK3 | split |
-|---|---|---|---|---|---|---|---|---|
-| 1e-02 | 5865 f, 182.9 s (CFL 1, T 0.24, err 1.0e-04) | 5514 f, 215.3 s (CFL 1, T 0.24, err 1.1e-04) | 2772 f, 63.6 s (CFL 2, T 0.48, err 2.7e-03) | 2776 f, 144.4 s (CFL 2, T 0.48, err 2.7e-03) | 4644 f, 254.8 s (CFL 0.5, T 0.12, err 5.1e-06) | 2734 f, 151.0 s (CFL 2, T 0.48, err 2.7e-03) | 12973 f, 29.0 s (own h, T 7.65, err 5.2e-05) | 519 f, 16.5 s (own max, T 0.04, err 3.9e-03) |
-| 1e-03 | 5865 f, 182.9 s (CFL 1, T 0.24, err 1.0e-04) | 5514 f, 215.3 s (CFL 1, T 0.24, err 1.1e-04) | 3707 f, 83.2 s (CFL 1, T 0.24, err 1.1e-04) | 3799 f, 154.9 s (CFL 1, T 0.24, err 1.1e-04) | 4644 f, 254.8 s (CFL 0.5, T 0.12, err 5.1e-06) | 4644 f, 162.3 s (CFL 0.5, T 0.12, err 5.2e-06) | 12973 f, 29.0 s (own h, T 7.65, err 5.2e-05) | 1556 f, 17.9 s (CFL 0.25, T 0.06, err 3.8e-04) |
-| 1e-04 | 7840 f, 318.9 s (CFL 0.5, T 0.12, err 5.2e-06) | 7539 f, 204.7 s (CFL 0.5, T 0.12, err 5.1e-06) | 6552 f, 139.8 s (CFL 0.5, T 0.12, err 5.3e-06) | 5999 f, 248.1 s (CFL 0.5, T 0.12, err 5.0e-06) | 4644 f, 254.8 s (CFL 0.5, T 0.12, err 5.1e-06) | 4644 f, 162.3 s (CFL 0.5, T 0.12, err 5.2e-06) | 12973 f, 29.0 s (own h, T 7.65, err 5.2e-05) | none |
-| 1e-05 | 7840 f, 318.9 s (CFL 0.5, T 0.12, err 5.2e-06) | 7539 f, 204.7 s (CFL 0.5, T 0.12, err 5.1e-06) | 6552 f, 139.8 s (CFL 0.5, T 0.12, err 5.3e-06) | 5999 f, 248.1 s (CFL 0.5, T 0.12, err 5.0e-06) | 4644 f, 254.8 s (CFL 0.5, T 0.12, err 5.1e-06) | 4644 f, 162.3 s (CFL 0.5, T 0.12, err 5.2e-06) | 12974 f, 30.4 s (own h, T 5.18, err 8.8e-07) | none |
+| target | H | H+nokept | H+recompute | H+cs | F1 | F2 | F3adk2F1 | F3adk2F1+nokept | F3adk2F1+recompute | F3adk2F2 | F3adk2F2S6+tc | RK3 | split |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-02 | 5865 f, 182.9 s (CFL 1, T 0.24, err 1.0e-04) | 5514 f, 215.3 s (CFL 1, T 0.24, err 1.1e-04) | 10978 f, 204.1 s (CFL 1, T 0.24, err 1.0e-04) | 6150 f, 252.6 s (CFL 1, T 0.24, err 1.1e-04) | 2772 f, 63.6 s (CFL 2, T 0.48, err 2.7e-03) | 2776 f, 144.4 s (CFL 2, T 0.48, err 2.7e-03) | 4644 f, 254.8 s (CFL 0.5, T 0.12, err 5.1e-06) | 4694 f, 137.8 s (CFL 0.5, T 0.12, err 5.2e-06) | 6200 f, 247.4 s (CFL 0.5, T 0.12, err 5.1e-06) | 2734 f, 151.0 s (CFL 2, T 0.48, err 2.7e-03) | 2998 f, 237.5 s (CFL 2, T 0.48, err 2.8e-03) | 12973 f, 29.0 s (own h, T 7.65, err 5.2e-05) | 519 f, 16.5 s (own max, T 0.04, err 3.9e-03) |
+| 1e-03 | 5865 f, 182.9 s (CFL 1, T 0.24, err 1.0e-04) | 5514 f, 215.3 s (CFL 1, T 0.24, err 1.1e-04) | 10978 f, 204.1 s (CFL 1, T 0.24, err 1.0e-04) | 6150 f, 252.6 s (CFL 1, T 0.24, err 1.1e-04) | 3707 f, 83.2 s (CFL 1, T 0.24, err 1.1e-04) | 3799 f, 154.9 s (CFL 1, T 0.24, err 1.1e-04) | 4644 f, 254.8 s (CFL 0.5, T 0.12, err 5.1e-06) | 4694 f, 137.8 s (CFL 0.5, T 0.12, err 5.2e-06) | 6200 f, 247.4 s (CFL 0.5, T 0.12, err 5.1e-06) | 4644 f, 162.3 s (CFL 0.5, T 0.12, err 5.2e-06) | none | 12973 f, 29.0 s (own h, T 7.65, err 5.2e-05) | 1556 f, 17.9 s (CFL 0.25, T 0.06, err 3.8e-04) |
+| 1e-04 | 7840 f, 318.9 s (CFL 0.5, T 0.12, err 5.2e-06) | 7539 f, 204.7 s (CFL 0.5, T 0.12, err 5.1e-06) | 10978 f, 204.1 s (CFL 1, T 0.24, err 1.0e-04) | none | 6552 f, 139.8 s (CFL 0.5, T 0.12, err 5.3e-06) | 5999 f, 248.1 s (CFL 0.5, T 0.12, err 5.0e-06) | 4644 f, 254.8 s (CFL 0.5, T 0.12, err 5.1e-06) | 4694 f, 137.8 s (CFL 0.5, T 0.12, err 5.2e-06) | 6200 f, 247.4 s (CFL 0.5, T 0.12, err 5.1e-06) | 4644 f, 162.3 s (CFL 0.5, T 0.12, err 5.2e-06) | none | 12973 f, 29.0 s (own h, T 7.65, err 5.2e-05) | none |
+| 1e-05 | 7840 f, 318.9 s (CFL 0.5, T 0.12, err 5.2e-06) | 7539 f, 204.7 s (CFL 0.5, T 0.12, err 5.1e-06) | 13279 f, 227.9 s (CFL 0.5, T 0.12, err 5.2e-06) | none | 6552 f, 139.8 s (CFL 0.5, T 0.12, err 5.3e-06) | 5999 f, 248.1 s (CFL 0.5, T 0.12, err 5.0e-06) | 4644 f, 254.8 s (CFL 0.5, T 0.12, err 5.1e-06) | 4694 f, 137.8 s (CFL 0.5, T 0.12, err 5.2e-06) | 6200 f, 247.4 s (CFL 0.5, T 0.12, err 5.1e-06) | 4644 f, 162.3 s (CFL 0.5, T 0.12, err 5.2e-06) | none | 12974 f, 30.4 s (own h, T 5.18, err 8.8e-07) | none |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)
 
@@ -198,6 +232,19 @@ the same wave at rest, heat ratio 1000.  N = 128, dx = 1/128, kap0 = 3.818, heat
 | H | 8 | 8888.89 | 6.168e-02 | 1.912 | failed at step 1: floor | - |  | 53463 | 127.0 | 445.4 | 1.00 | 61.0 (61) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 15224 / 0 / 0 / 0 |
 | H | 16 | 17777.78 | 1.234e-01 | 3.824 | failed at step 1: non-finite | - |  | 106874 | 204.0 | 854.6 | 1.00 | 100.0 (100) | 1 | 0 | nonfinite:1 | H | 30740 / 0 / 0 / 0 |
 | H | 32 | 35555.56 | 2.467e-01 | 7.649 | failed at step 1: non-finite | - |  | 213542 | 204.0 | 1548.6 | 1.00 | 100.0 (100) | 1 | 0 | nonfinite:1 | H | 32112 / 0 / 0 / 0 |
+| H+nokept | 0.25 | 277.78 | 1.928e-03 | 0.060 | STABLE | 3.12e-04 |  | 2599 | 31.0 | 24.2 | 4.63 | 2.1 (5) | 0 | 0 | E1:26,S0_rel1e-6:4 | H | 39763 / 0 / 0 / 0 |
+| H+nokept | 0.5 | 555.56 | 3.855e-03 | 0.120 | failed at step 29: floor | - |  | 4115 | 26.8 | 43.0 | 3.48 | 2.6 (6) | 0 | 0 | E1:26,S0_floor_passes:2,FAIL_floor_gt_1e-3:1 | H | 49533 / 0 / 0 / 0 |
+| H+nokept | 1 | 1111.11 | 7.710e-03 | 0.239 | failed at step 6: floor | - |  | 7034 | 60.5 | 40.4 | 3.33 | 7.8 (25) | 0 | 4 | E1:5,FAIL_floor_gt_1e-3:1 | H | 31103 / 0 / 0 / 0 |
+| H+nokept | 2 | 2222.22 | 1.542e-02 | 0.478 | failed at step 1: floor | - |  | 13434 | 97.0 | 53.4 | 1.00 | 46.0 (46) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 10424 / 0 / 0 / 0 |
+| H+nokept | 4 | 4444.44 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 26786 | 117.0 | 99.1 | 1.00 | 56.0 (56) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 13482 / 0 / 0 / 0 |
+| H+recompute | 0.25 | 277.78 | 1.928e-03 | 0.060 | STABLE | 1.69e-03 |  | 4191 | 84.0 | 26.0 | 4.93 | 2.2 (7) | 0 | 0 | E1:12,S0_floor_passes:13,S0_rel1e-6:5 | H | 51218 / 0 / 0 / 0 |
+| H+recompute | 0.5 | 555.56 | 3.855e-03 | 0.120 | failed at step 3: floor | - |  | 3475 | 45.7 | 9.0 | 3.00 | 3.4 (6) | 0 | 1 | E1:2,FAIL_floor_gt_1e-3:1 | H | 6305 / 0 / 0 / 0 |
+| H+recompute | 1 | 1111.11 | 7.710e-03 | 0.239 | failed at step 1: floor | - |  | 6956 | 285.0 | 20.7 | 3.00 | 22.0 (25) | 0 | 1 | FAIL_floor_gt_1e-3:1 | H | 14584 / 0 / 0 / 0 |
+| H+recompute | 2 | 2222.22 | 1.542e-02 | 0.478 | failed at step 1: floor | - |  | 13434 | 97.0 | 31.2 | 1.00 | 46.0 (46) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 10424 / 0 / 0 / 0 |
+| H+recompute | 4 | 4444.44 | 3.084e-02 | 0.956 | failed at step 1: floor | - |  | 26786 | 117.0 | 55.2 | 1.00 | 56.0 (56) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 13482 / 0 / 0 / 0 |
+| H+cs | 0.25 | 277.78 | 1.928e-03 | 0.060 | failed at step 25: floor | - |  | 2629 | 38.4 | 40.5 | 5.52 | 2.3 (7) | 0 | 0 | E1:5,S0_floor_passes:15,S0_rel1e-6:4,FAIL_floor_gt_1e-3:1 | H | 44919 / 0 / 0 / 0 |
+| H+cs | 0.5 | 555.56 | 3.855e-03 | 0.120 | failed at step 15: pass cap | - |  | 3931 | 39.5 | 76.9 | 4.47 | 3.2 (11) | 1 | 1 | E1:13,S0_rel1e-6:1,cap_hit:1 | H | 40841 / 0 / 0 / 0 |
+| H+cs | 1 | 1111.11 | 7.710e-03 | 0.239 | failed at step 1: floor | - |  | 6812 | 141.0 | 64.5 | 3.00 | 22.0 (29) | 0 | 2 | FAIL_floor_gt_1e-3:1 | H | 15101 / 0 / 0 / 0 |
 | F1 | 0.25 | 277.78 | 1.928e-03 | 0.060 | failed at step 26: floor | - |  | 2317 | 24.9 | 57.7 | 4.58 | 1.5 (3) | 0 | 0 | E1:10,S0_floor_passes:15,FAIL_floor_gt_1e-3:1 | F1 | 25289 / 356 / 712 / 0 |
 | F1 | 0.5 | 555.56 | 3.855e-03 | 0.120 | failed at step 19: floor | - |  | 3975 | 33.5 | 125.8 | 4.16 | 2.8 (6) | 0 | 0 | E1:16,S0_rel1e-6:2,FAIL_floor_gt_1e-3:1 | F1 | 39368 / 440 / 870 / 0 |
 | F1 | 1 | 1111.11 | 7.710e-03 | 0.239 | failed at step 12: floor | - |  | 7306 | 52.9 | 139.0 | 3.50 | 6.3 (9) | 0 | 9 | E1:11,FAIL_floor_gt_1e-3:1 | F1 | 54156 / 526 / 1066 / 0 |
@@ -246,12 +293,12 @@ the same wave at rest, heat ratio 1000.  N = 128, dx = 1/128, kap0 = 3.818, heat
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target | H | F2 | F3adk2F1 | F3adk2F2 | RK3 | split |
-|---|---|---|---|---|---|---|
-| 1e-02 | 44598 f, 781.1 s (CFL 0.25, T 0.06, err 1.6e-03) | 40883 f, 288.8 s (CFL 0.25, T 0.06, err 3.7e-04) | 32147 f, 481.8 s (CFL 1, T 0.24, err 3.8e-03) | 37402 f, 1281.3 s (CFL 0.25, T 0.06, err 3.3e-04) | 432331 f, 1244.3 s (own h, T 0.96, err 1.9e-09) | 1556 f, 21.0 s (CFL 0.25, T 0.06, err 9.2e-03) |
-| 1e-03 | none | 40883 f, 288.8 s (CFL 0.25, T 0.06, err 3.7e-04) | 37603 f, 384.9 s (CFL 0.25, T 0.06, err 2.9e-04) | 37402 f, 1281.3 s (CFL 0.25, T 0.06, err 3.3e-04) | 432331 f, 1244.3 s (own h, T 0.96, err 1.9e-09) | none |
-| 1e-04 | none | none | none | none | 432331 f, 1244.3 s (own h, T 0.96, err 1.9e-09) | none |
-| 1e-05 | none | none | none | none | 432331 f, 1244.3 s (own h, T 0.96, err 1.9e-09) | none |
+| target | H | H+nokept | H+recompute | F2 | F3adk2F1 | F3adk2F2 | RK3 | split |
+|---|---|---|---|---|---|---|---|---|
+| 1e-02 | 44598 f, 781.1 s (CFL 0.25, T 0.06, err 1.6e-03) | 43493 f, 405.3 s (CFL 0.25, T 0.06, err 3.1e-04) | 70135 f, 435.9 s (CFL 0.25, T 0.06, err 1.7e-03) | 40883 f, 288.8 s (CFL 0.25, T 0.06, err 3.7e-04) | 32147 f, 481.8 s (CFL 1, T 0.24, err 3.8e-03) | 37402 f, 1281.3 s (CFL 0.25, T 0.06, err 3.3e-04) | 432331 f, 1244.3 s (own h, T 0.96, err 1.9e-09) | 1556 f, 21.0 s (CFL 0.25, T 0.06, err 9.2e-03) |
+| 1e-03 | none | 43493 f, 405.3 s (CFL 0.25, T 0.06, err 3.1e-04) | none | 40883 f, 288.8 s (CFL 0.25, T 0.06, err 3.7e-04) | 37603 f, 384.9 s (CFL 0.25, T 0.06, err 2.9e-04) | 37402 f, 1281.3 s (CFL 0.25, T 0.06, err 3.3e-04) | 432331 f, 1244.3 s (own h, T 0.96, err 1.9e-09) | none |
+| 1e-04 | none | none | none | none | none | none | 432331 f, 1244.3 s (own h, T 0.96, err 1.9e-09) | none |
+| 1e-05 | none | none | none | none | none | none | 432331 f, 1244.3 s (own h, T 0.96, err 1.9e-09) | none |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)
 
@@ -287,6 +334,16 @@ entropy (density) spot rho = 1 + 0.2 exp(-((x-0.5)/0.05)^2), p = 0.6, gas AT RES
 | H+nokept | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1725 | 121.0 | 19.2 | 1.00 | 58.0 (58) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 16216 / 0 / 0 / 0 |
 | H+nokept | 16 | 533.33 | 1.250e-01 | 3.875 | failed at step 1: floor | - |  | 3362 | 159.0 | 33.9 | 1.00 | 77.0 (77) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 26606 / 0 / 0 / 0 |
 | H+nokept | 32 | 1066.67 | 2.500e-01 | 7.750 | failed at step 1: non-finite | - |  | 6544 | 140.0 | 45.2 | 1.00 | 68.0 (68) | 0 | 0 | nonfinite:1 | H | 26513 / 0 / 0 / 0 |
+| H+recompute | 0.25 | 8.33 | 1.953e-03 | 0.061 | STABLE | 1.15e-05 |  | 1030 | 32.6 | 4.6 | 3.20 | 1.8 (3) | 0 | 0 | E1:30 | H | 15544 / 0 / 0 / 0 |
+| H+recompute | 0.5 | 16.67 | 3.906e-03 | 0.121 | STABLE | 7.93e-05 |  | 1561 | 48.6 | 28.2 | 3.77 | 2.2 (4) | 0 | 0 | E1:30 | H | 28366 / 0 / 0 / 0 |
+| H+recompute | 1 | 33.33 | 7.812e-03 | 0.242 | STABLE | 1.18e-03 |  | 3000 | 93.2 | 57.4 | 4.17 | 4.0 (7) | 0 | 0 | E1:30 | H | 74349 / 0 / 0 / 0 |
+| H+recompute | 2 | 66.67 | 1.562e-02 | 0.484 | failed at step 1: floor | - |  | 629 | 225.0 | 6.3 | 4.00 | 10.2 (18) | 0 | 1 | FAIL_floor_gt_1e-3:1 | H | 7713 / 0 / 0 / 0 |
+| H+recompute | 4 | 133.33 | 3.125e-02 | 0.969 | failed at step 1: floor | - |  | 898 | 95.0 | 8.8 | 1.00 | 45.0 (45) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 10977 / 0 / 0 / 0 |
+| H+recompute | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1725 | 121.0 | 14.2 | 1.00 | 58.0 (58) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 16216 / 0 / 0 / 0 |
+| H+recompute | 16 | 533.33 | 1.250e-01 | 3.875 | failed at step 1: floor | - |  | 3362 | 159.0 | 30.6 | 1.00 | 77.0 (77) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 26606 / 0 / 0 / 0 |
+| H+recompute | 32 | 1066.67 | 2.500e-01 | 7.750 | failed at step 1: non-finite | - |  | 6544 | 140.0 | 43.7 | 1.00 | 68.0 (68) | 0 | 0 | nonfinite:1 | H | 26513 / 0 / 0 / 0 |
+| H+cs | 1 | 33.33 | 7.812e-03 | 0.242 | STABLE | 1.18e-03 |  | 1442 | 41.3 | 60.4 | 3.93 | 4.0 (7) | 0 | 0 | E1:30 | H | 69432 / 0 / 0 / 0 |
+| H+cs | 2 | 66.67 | 1.562e-02 | 0.484 | failed at step 1: floor | - |  | 503 | 99.0 | 12.5 | 4.00 | 11.0 (19) | 0 | 1 | FAIL_floor_gt_1e-3:1 | H | 8246 / 0 / 0 / 0 |
 | F1 | 0.25 | 8.33 | 1.953e-03 | 0.061 | STABLE | 1.15e-05 |  | 516 | 15.4 | 24.0 | 2.63 | 1.5 (2) | 0 | 0 | E1:30 | F1(S0.001) | 10597 / 244 / 438 / 0 |
 | F1 | 0.5 | 16.67 | 3.906e-03 | 0.121 | STABLE | 8.00e-05 |  | 643 | 18.0 | 28.5 | 2.93 | 1.7 (3) | 0 | 0 | E1:30 | F1(S0.001) | 16591 / 302 / 604 / 0 |
 | F1 | 1 | 33.33 | 7.812e-03 | 0.242 | failed at step 2: floor | - |  | 242 | 19.5 | 3.3 | 2.50 | 2.4 (3) | 0 | 1 | E1:1,FAIL_floor_gt_1e-3:1 | F1(S0.001) | 1829 / 24 / 56 / 0 |
@@ -311,6 +368,22 @@ entropy (density) spot rho = 1 + 0.2 exp(-((x-0.5)/0.05)^2), p = 0.6, gas AT RES
 | F3adk2F1 | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1777 | 173.0 | 27.3 | 1.00 | 84.0 (84) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 39037 / 336 / 4860 / 168 |
 | F3adk2F1 | 16 | 533.33 | 1.250e-01 | 3.875 | failed at step 1: non-finite | - |  | 3405 | 202.0 | 29.8 | 1.00 | 99.0 (99) | 0 | 0 | nonfinite:1 | F3ad[ad]-k2-F1(S0.001) | 64549 / 396 / 11090 / 198 |
 | F3adk2F1 | 32 | 1066.67 | 2.500e-01 | 7.750 | failed at step 1: floor | - |  | 6601 | 197.0 | 35.7 | 1.00 | 96.0 (96) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 74813 / 384 / 16826 / 192 |
+| F3adk2F1+nokept | 0.25 | 8.33 | 1.953e-03 | 0.061 | STABLE | 1.15e-05 |  | 514 | 15.4 | 8.1 | 2.77 | 1.4 (2) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 19415 / 468 / 842 / 234 |
+| F3adk2F1+nokept | 0.5 | 16.67 | 3.906e-03 | 0.121 | STABLE | 7.95e-05 |  | 657 | 18.4 | 20.3 | 3.10 | 1.6 (2) | 0 | 3 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 31224 / 612 / 1224 / 306 |
+| F3adk2F1+nokept | 1 | 33.33 | 7.812e-03 | 0.242 | failed at step 1: floor | - |  | 218 | 15.0 | 1.1 | 2.00 | 2.0 (3) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 1173 / 16 / 34 / 8 |
+| F3adk2F1+nokept | 2 | 66.67 | 1.562e-02 | 0.484 | STABLE | 1.36e-02 |  | 1705 | 43.4 | 109.7 | 3.63 | 4.7 (7) | 0 | 37 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 152715 / 2044 / 8086 / 1022 |
+| F3adk2F1+nokept | 4 | 133.33 | 3.125e-02 | 0.969 | failed at step 1: floor | - |  | 870 | 67.0 | 15.6 | 1.00 | 31.0 (31) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 15003 / 124 / 830 / 62 |
+| F3adk2F1+nokept | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1777 | 173.0 | 52.9 | 1.00 | 84.0 (84) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 39037 / 336 / 4860 / 168 |
+| F3adk2F1+nokept | 16 | 533.33 | 1.250e-01 | 3.875 | failed at step 1: non-finite | - |  | 3405 | 202.0 | 92.6 | 1.00 | 99.0 (99) | 0 | 0 | nonfinite:1 | F3ad[ad]-k2-F1(S0.001) | 64549 / 396 / 11090 / 198 |
+| F3adk2F1+nokept | 32 | 1066.67 | 2.500e-01 | 7.750 | failed at step 1: floor | - |  | 6601 | 197.0 | 130.3 | 1.00 | 96.0 (96) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 74813 / 384 / 16826 / 192 |
+| F3adk2F1+recompute | 0.25 | 8.33 | 1.953e-03 | 0.061 | STABLE | 1.15e-05 |  | 702 | 21.6 | 16.1 | 2.77 | 1.3 (2) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 18877 / 448 / 798 / 224 |
+| F3adk2F1+recompute | 0.5 | 16.67 | 3.906e-03 | 0.121 | STABLE | 7.99e-05 |  | 865 | 25.4 | 38.0 | 3.00 | 1.6 (2) | 0 | 3 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 29616 / 560 / 1120 / 280 |
+| F3adk2F1+recompute | 1 | 33.33 | 7.812e-03 | 0.242 | failed at step 1: floor | - |  | 220 | 17.0 | 1.9 | 2.00 | 2.0 (3) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 1206 / 16 / 32 / 8 |
+| F3adk2F1+recompute | 2 | 66.67 | 1.562e-02 | 0.484 | failed at step 1: floor | - |  | 427 | 23.0 | 4.1 | 2.00 | 3.0 (4) | 0 | 1 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 2304 / 24 / 72 / 12 |
+| F3adk2F1+recompute | 4 | 133.33 | 3.125e-02 | 0.969 | failed at step 1: floor | - |  | 870 | 67.0 | 16.2 | 1.00 | 31.0 (31) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 15003 / 124 / 830 / 62 |
+| F3adk2F1+recompute | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1777 | 173.0 | 59.2 | 1.00 | 84.0 (84) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 39037 / 336 / 4860 / 168 |
+| F3adk2F1+recompute | 16 | 533.33 | 1.250e-01 | 3.875 | failed at step 1: non-finite | - |  | 3405 | 202.0 | 109.2 | 1.00 | 99.0 (99) | 0 | 0 | nonfinite:1 | F3ad[ad]-k2-F1(S0.001) | 64549 / 396 / 11090 / 198 |
+| F3adk2F1+recompute | 32 | 1066.67 | 2.500e-01 | 7.750 | failed at step 1: floor | - |  | 6601 | 197.0 | 122.5 | 1.00 | 96.0 (96) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 74813 / 384 / 16826 / 192 |
 | F3adk2F2 | 0.25 | 8.33 | 1.953e-03 | 0.061 | STABLE | 1.15e-05 |  | 504 | 15.0 | 22.0 | 2.77 | 1.3 (2) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 18732 / 448 / 1330 / 224 |
 | F3adk2F2 | 0.5 | 16.67 | 3.906e-03 | 0.121 | STABLE | 7.99e-05 |  | 621 | 17.2 | 34.0 | 3.00 | 1.5 (2) | 0 | 3 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 28795 / 552 / 1656 / 276 |
 | F3adk2F2 | 1 | 33.33 | 7.812e-03 | 0.242 | failed at step 1: floor | - |  | 218 | 15.0 | 1.8 | 2.00 | 2.0 (3) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 1207 / 16 / 48 / 8 |
@@ -319,6 +392,10 @@ entropy (density) spot rho = 1 + 0.2 exp(-((x-0.5)/0.05)^2), p = 0.6, gas AT RES
 | F3adk2F2 | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1735 | 131.0 | 45.9 | 1.00 | 63.0 (63) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 32054 / 252 / 3772 / 126 |
 | F3adk2F2 | 16 | 533.33 | 1.250e-01 | 3.875 | failed at step 1: floor | - |  | 3380 | 177.0 | 90.0 | 1.00 | 86.0 (86) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 55591 / 344 / 9164 / 172 |
 | F3adk2F2 | 32 | 1066.67 | 2.500e-01 | 7.750 | failed at step 1: floor | - |  | 6589 | 185.0 | 118.9 | 1.00 | 90.0 (90) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 70762 / 360 / 15728 / 180 |
+| F3adk2F2S6+tc | 1 | 33.33 | 7.812e-03 | 0.242 | failed at step 1: floor | - |  | 222 | 19.0 | 0.3 | 2.00 | 2.0 (3) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 1205 / 16 / 90 / 8 |
+| F3adk2F2S6+tc | 2 | 66.67 | 1.562e-02 | 0.484 | STABLE | 1.36e-02 |  | 1639 | 41.2 | 167.8 | 3.93 | 3.0 (4) | 0 | 28 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 127450 / 1404 / 12290 / 702 |
+| F3adk2F2S6+tc | 4 | 133.33 | 3.125e-02 | 0.969 | failed at step 1: floor | - |  | 864 | 61.0 | 20.5 | 1.00 | 27.0 (27) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 12803 / 108 / 1600 / 54 |
+| F3adk2F2S6+tc | 8 | 266.67 | 6.250e-02 | 1.938 | failed at step 1: floor | - |  | 1743 | 139.0 | 71.5 | 1.00 | 66.0 (66) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 33889 / 264 / 7564 / 132 |
 
 ### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)
 
@@ -335,12 +412,12 @@ entropy (density) spot rho = 1 + 0.2 exp(-((x-0.5)/0.05)^2), p = 0.6, gas AT RES
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target | H | H+nokept | F1 | F2 | F3adk2F1 | F3adk2F2 | RK3 | split |
-|---|---|---|---|---|---|---|---|---|
-| 1e-02 | 6053 f, 141.8 s (CFL 1, T 0.24, err 1.2e-03) | 4856 f, 199.8 s (CFL 1, T 0.24, err 1.2e-03) | 5310 f, 235.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5359 f, 141.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5161 f, 164.3 s (CFL 0.5, T 0.12, err 8.0e-05) | 5128 f, 280.9 s (CFL 0.5, T 0.12, err 8.0e-05) | 12804 f, 49.3 s (own h, T 7.75, err 8.0e-08) | 430 f, 9.8 s (own max, T 7.75, err 4.0e-03) |
-| 1e-03 | 7441 f, 273.7 s (CFL 0.5, T 0.12, err 7.9e-05) | 6549 f, 331.0 s (CFL 0.5, T 0.12, err 8.0e-05) | 5310 f, 235.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5359 f, 141.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5161 f, 164.3 s (CFL 0.5, T 0.12, err 8.0e-05) | 5128 f, 280.9 s (CFL 0.5, T 0.12, err 8.0e-05) | 12804 f, 49.3 s (own h, T 7.75, err 8.0e-08) | 1536 f, 49.2 s (CFL 0.25, T 0.06, err 6.9e-04) |
-| 1e-04 | 7441 f, 273.7 s (CFL 0.5, T 0.12, err 7.9e-05) | 6549 f, 331.0 s (CFL 0.5, T 0.12, err 8.0e-05) | 5310 f, 235.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5359 f, 141.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5161 f, 164.3 s (CFL 0.5, T 0.12, err 8.0e-05) | 5128 f, 280.9 s (CFL 0.5, T 0.12, err 8.0e-05) | 12804 f, 49.3 s (own h, T 7.75, err 8.0e-08) | none |
-| 1e-05 | none | none | none | none | none | none | 12804 f, 49.3 s (own h, T 7.75, err 8.0e-08) | none |
+| target | H | H+nokept | H+recompute | H+cs | F1 | F2 | F3adk2F1 | F3adk2F1+nokept | F3adk2F1+recompute | F3adk2F2 | F3adk2F2S6+tc | RK3 | split |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-02 | 6053 f, 141.8 s (CFL 1, T 0.24, err 1.2e-03) | 4856 f, 199.8 s (CFL 1, T 0.24, err 1.2e-03) | 12387 f, 237.1 s (CFL 1, T 0.24, err 1.2e-03) | 5954 f, 249.6 s (CFL 1, T 0.24, err 1.2e-03) | 5310 f, 235.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5359 f, 141.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5161 f, 164.3 s (CFL 0.5, T 0.12, err 8.0e-05) | 5426 f, 168.0 s (CFL 0.5, T 0.12, err 8.0e-05) | 7143 f, 313.5 s (CFL 0.5, T 0.12, err 8.0e-05) | 5128 f, 280.9 s (CFL 0.5, T 0.12, err 8.0e-05) | none | 12804 f, 49.3 s (own h, T 7.75, err 8.0e-08) | 430 f, 9.8 s (own max, T 7.75, err 4.0e-03) |
+| 1e-03 | 7441 f, 273.7 s (CFL 0.5, T 0.12, err 7.9e-05) | 6549 f, 331.0 s (CFL 0.5, T 0.12, err 8.0e-05) | 12891 f, 233.3 s (CFL 0.5, T 0.12, err 7.9e-05) | none | 5310 f, 235.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5359 f, 141.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5161 f, 164.3 s (CFL 0.5, T 0.12, err 8.0e-05) | 5426 f, 168.0 s (CFL 0.5, T 0.12, err 8.0e-05) | 7143 f, 313.5 s (CFL 0.5, T 0.12, err 8.0e-05) | 5128 f, 280.9 s (CFL 0.5, T 0.12, err 8.0e-05) | none | 12804 f, 49.3 s (own h, T 7.75, err 8.0e-08) | 1536 f, 49.2 s (CFL 0.25, T 0.06, err 6.9e-04) |
+| 1e-04 | 7441 f, 273.7 s (CFL 0.5, T 0.12, err 7.9e-05) | 6549 f, 331.0 s (CFL 0.5, T 0.12, err 8.0e-05) | 12891 f, 233.3 s (CFL 0.5, T 0.12, err 7.9e-05) | none | 5310 f, 235.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5359 f, 141.6 s (CFL 0.5, T 0.12, err 8.0e-05) | 5161 f, 164.3 s (CFL 0.5, T 0.12, err 8.0e-05) | 5426 f, 168.0 s (CFL 0.5, T 0.12, err 8.0e-05) | 7143 f, 313.5 s (CFL 0.5, T 0.12, err 8.0e-05) | 5128 f, 280.9 s (CFL 0.5, T 0.12, err 8.0e-05) | none | 12804 f, 49.3 s (own h, T 7.75, err 8.0e-08) | none |
+| 1e-05 | none | none | none | none | none | none | none | none | none | none | none | 12804 f, 49.3 s (own h, T 7.75, err 8.0e-08) | none |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)
 
@@ -368,6 +445,22 @@ the smooth wave carried by a uniform Mach-0.3 flow (u = 0.3; E18 'wave2m'), no h
 | H | 8 | 8.89 | 4.759e-02 | 1.475 | ok | 9.24e-01 |  | 18045 | 599.6 | 105.3 | 2.97 | 99.7 (100) | 30 | 21 | E1:30 | H | 0 / 0 / 0 / 0 |
 | H | 16 | 17.78 | 9.519e-02 | 2.951 | failed at step 2: floor | - |  | 1529 | 709.5 | 8.6 | 3.50 | 100.0 (100) | 2 | 3 | E1:1,FAIL_floor_gt_1e-3:1 | H | 0 / 0 / 0 / 0 |
 | H | 32 | 35.56 | 1.904e-01 | 5.901 | failed at step 2: floor | - |  | 1637 | 709.5 | 9.0 | 3.50 | 100.0 (100) | 2 | 3 | E1:1,FAIL_floor_gt_1e-3:1 | H | 0 / 0 / 0 / 0 |
+| H+nokept | 0.25 | 0.28 | 1.487e-03 | 0.046 | STABLE | 2.23e-07 |  | 426 | 14.0 | 0.2 | 2.00 | 2.0 (2) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+nokept | 0.5 | 0.56 | 2.975e-03 | 0.092 | STABLE | 1.50e-06 |  | 445 | 14.6 | 0.2 | 2.00 | 2.1 (3) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+nokept | 1 | 1.11 | 5.949e-03 | 0.184 | STABLE | 5.01e-05 |  | 670 | 22.0 | 0.3 | 2.00 | 4.0 (6) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+nokept | 2 | 2.22 | 1.190e-02 | 0.369 | STABLE | 2.00e-03 |  | 2398 | 79.4 | 1.5 | 2.00 | 18.3 (33) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+nokept | 4 | 4.44 | 2.380e-02 | 0.738 | ok | 7.48e-02 |  | 13932 | 463.4 | 50.5 | 2.33 | 97.9 (100) | 29 | 10 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+nokept | 8 | 8.89 | 4.759e-02 | 1.475 | failed at step 1: floor | - |  | 817 | 761.0 | 2.5 | 4.00 | 93.8 (100) | 1 | 3 | FAIL_floor_gt_1e-3:1 | H | 0 / 0 / 0 / 0 |
+| H+nokept | 16 | 17.78 | 9.519e-02 | 2.951 | failed at step 1: floor | - |  | 719 | 609.0 | 2.1 | 3.00 | 100.0 (100) | 1 | 2 | FAIL_floor_gt_1e-3:1 | H | 0 / 0 / 0 / 0 |
+| H+nokept | 32 | 35.56 | 1.904e-01 | 5.901 | failed at step 1: floor | - |  | 827 | 609.0 | 2.1 | 3.00 | 100.0 (100) | 1 | 2 | FAIL_floor_gt_1e-3:1 | H | 0 / 0 / 0 / 0 |
+| H+recompute | 0.25 | 0.28 | 1.487e-03 | 0.046 | STABLE | 2.23e-07 |  | 546 | 18.0 | 0.3 | 2.00 | 2.0 (2) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+recompute | 0.5 | 0.56 | 2.975e-03 | 0.092 | STABLE | 1.51e-06 |  | 559 | 18.4 | 0.3 | 2.00 | 2.1 (3) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+recompute | 1 | 1.11 | 5.949e-03 | 0.184 | STABLE | 5.01e-05 |  | 792 | 26.0 | 0.4 | 2.00 | 3.5 (5) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+recompute | 2 | 2.22 | 1.190e-02 | 0.369 | STABLE | 1.99e-03 |  | 2706 | 89.6 | 3.5 | 2.00 | 17.5 (31) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+recompute | 4 | 4.44 | 2.380e-02 | 0.738 | STABLE | 7.42e-02 |  | 13534 | 450.2 | 42.7 | 2.00 | 68.4 (94) | 0 | 0 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+recompute | 8 | 8.89 | 4.759e-02 | 1.475 | ok | 9.24e-01 |  | 36197 | 1204.7 | 139.9 | 3.00 | 99.7 (100) | 30 | 21 | E1:30 | H | 0 / 0 / 0 / 0 |
+| H+recompute | 16 | 17.78 | 9.519e-02 | 2.951 | failed at step 2: floor | - |  | 3129 | 1509.5 | 13.0 | 3.50 | 100.0 (100) | 2 | 3 | E1:1,FAIL_floor_gt_1e-3:1 | H | 0 / 0 / 0 / 0 |
+| H+recompute | 32 | 35.56 | 1.904e-01 | 5.901 | failed at step 2: floor | - |  | 2635 | 1208.5 | 8.7 | 3.00 | 100.0 (100) | 2 | 2 | E1:1,FAIL_floor_gt_1e-3:1 | H | 0 / 0 / 0 / 0 |
 | F1 | 0.25 | 0.28 | 1.487e-03 | 0.046 | STABLE | 2.23e-07 |  | 426 | 14.0 | 0.8 | 2.00 | 2.0 (2) | 0 | 0 | E1:30 | F1(S0.001) | 0 / 240 / 240 / 0 |
 | F1 | 0.5 | 0.56 | 2.975e-03 | 0.092 | STABLE | 1.50e-06 |  | 429 | 14.0 | 2.7 | 2.00 | 2.0 (2) | 0 | 0 | E1:30 | F1(S0.001) | 0 / 240 / 260 / 0 |
 | F1 | 1 | 1.11 | 5.949e-03 | 0.184 | STABLE | 5.02e-05 |  | 456 | 14.8 | 11.1 | 2.00 | 2.2 (3) | 0 | 0 | E1:30 | F1(S0.001) | 0 / 264 / 502 / 0 |
@@ -400,6 +493,11 @@ the smooth wave carried by a uniform Mach-0.3 flow (u = 0.3; E18 'wave2m'), no h
 | F3adk2F2 | 8 | 8.89 | 4.759e-02 | 1.475 | ok | 9.24e-01 |  | 1825 | 59.0 | 126.7 | 2.00 | 13.2 (27) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 0 / 3176 / 41278 / 1588 |
 | F3adk2F2 | 16 | 17.78 | 9.519e-02 | 2.951 | ok | 1.00e+00 |  | 3175 | 102.2 | 294.6 | 2.20 | 21.8 (49) | 0 | 6 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 0 / 5744 / 117798 / 2872 |
 | F3adk2F2 | 32 | 35.56 | 1.904e-01 | 5.901 | ok | 9.99e-01 |  | 4309 | 136.4 | 449.6 | 2.10 | 31.0 (67) | 0 | 2 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 0 / 7808 / 200220 / 3904 |
+| F3adk2F2S6+tc | 1 | 1.11 | 5.949e-03 | 0.184 | STABLE | 5.01e-05 |  | 432 | 14.0 | 1.3 | 2.00 | 1.0 (1) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 0 / 240 / 1492 / 120 |
+| F3adk2F2S6+tc | 2 | 2.22 | 1.190e-02 | 0.369 | STABLE | 1.99e-03 |  | 528 | 17.0 | 27.5 | 2.00 | 1.8 (3) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 0 / 420 / 4120 / 210 |
+| F3adk2F2S6+tc | 4 | 4.44 | 2.380e-02 | 0.738 | STABLE | 7.41e-02 |  | 902 | 29.1 | 122.4 | 2.00 | 4.8 (10) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 0 / 1144 / 17846 / 572 |
+| F3adk2F2S6+tc | 8 | 8.89 | 4.759e-02 | 1.475 | ok | 9.24e-01 |  | 1939 | 62.8 | 496.2 | 2.00 | 13.2 (27) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 0 / 3164 / 80264 / 1582 |
+| F3adk2F2S6+tc | 16 | 17.78 | 9.519e-02 | 2.951 | ok | 1.00e+00 |  | 3307 | 106.6 | 808.1 | 2.20 | 21.8 (50) | 0 | 6 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 0 / 5744 / 261040 / 2872 |
 
 ### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)
 
@@ -416,12 +514,12 @@ the smooth wave carried by a uniform Mach-0.3 flow (u = 0.3; E18 'wave2m'), no h
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target | H | F1 | F2 | F3adk2F1 | F3adk2F2 | RK3 | split |
-|---|---|---|---|---|---|---|---|
-| 1e-02 | 3340 f, 6.0 s (CFL 1, T 0.18, err 5.0e-05) | 1697 f, 35.7 s (CFL 2, T 0.37, err 2.0e-03) | 1090 f, 10.5 s (CFL 2, T 0.37, err 2.0e-03) | 1703 f, 30.9 s (CFL 2, T 0.37, err 2.0e-03) | 1106 f, 27.9 s (CFL 2, T 0.37, err 2.0e-03) | 504 f, 1.7 s (CFL 1, T 0.18, err 1.9e-03) | 606 f, 2.3 s (own max, T 0.74, err 8.2e-03) |
-| 1e-03 | 3340 f, 6.0 s (CFL 1, T 0.18, err 5.0e-05) | 2473 f, 60.1 s (CFL 1, T 0.18, err 5.0e-05) | 1692 f, 3.5 s (CFL 1, T 0.18, err 5.0e-05) | 2473 f, 39.0 s (CFL 1, T 0.18, err 5.0e-05) | 1692 f, 32.1 s (CFL 1, T 0.18, err 5.0e-05) | 672 f, 5.3 s (own h, T 0.03, err 2.1e-04) | 672 f, 3.8 s (own max, T 0.03, err 2.1e-04) |
-| 1e-04 | 3340 f, 6.0 s (CFL 1, T 0.18, err 5.0e-05) | 2473 f, 60.1 s (CFL 1, T 0.18, err 5.0e-05) | 1692 f, 3.5 s (CFL 1, T 0.18, err 5.0e-05) | 2473 f, 39.0 s (CFL 1, T 0.18, err 5.0e-05) | 1692 f, 32.1 s (CFL 1, T 0.18, err 5.0e-05) | 2017 f, 8.5 s (CFL 0.25, T 0.05, err 7.3e-06) | 2017 f, 12.9 s (CFL 0.25, T 0.05, err 7.3e-06) |
-| 1e-05 | 4761 f, 8.0 s (CFL 0.5, T 0.09, err 1.5e-06) | 4652 f, 28.8 s (CFL 0.5, T 0.09, err 1.5e-06) | 3351 f, 6.8 s (CFL 0.5, T 0.09, err 1.5e-06) | 4652 f, 65.1 s (CFL 0.5, T 0.09, err 1.5e-06) | 3351 f, 73.4 s (CFL 0.5, T 0.09, err 1.5e-06) | 2017 f, 8.5 s (CFL 0.25, T 0.05, err 7.3e-06) | 2017 f, 12.9 s (CFL 0.25, T 0.05, err 7.3e-06) |
+| target | H | H+nokept | H+recompute | F1 | F2 | F3adk2F1 | F3adk2F2 | F3adk2F2S6+tc | RK3 | split |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-02 | 3340 f, 6.0 s (CFL 1, T 0.18, err 5.0e-05) | 3633 f, 1.9 s (CFL 1, T 0.18, err 5.0e-05) | 4295 f, 2.4 s (CFL 1, T 0.18, err 5.0e-05) | 1697 f, 35.7 s (CFL 2, T 0.37, err 2.0e-03) | 1090 f, 10.5 s (CFL 2, T 0.37, err 2.0e-03) | 1703 f, 30.9 s (CFL 2, T 0.37, err 2.0e-03) | 1106 f, 27.9 s (CFL 2, T 0.37, err 2.0e-03) | 1432 f, 74.4 s (CFL 2, T 0.37, err 2.0e-03) | 504 f, 1.7 s (CFL 1, T 0.18, err 1.9e-03) | 606 f, 2.3 s (own max, T 0.74, err 8.2e-03) |
+| 1e-03 | 3340 f, 6.0 s (CFL 1, T 0.18, err 5.0e-05) | 3633 f, 1.9 s (CFL 1, T 0.18, err 5.0e-05) | 4295 f, 2.4 s (CFL 1, T 0.18, err 5.0e-05) | 2473 f, 60.1 s (CFL 1, T 0.18, err 5.0e-05) | 1692 f, 3.5 s (CFL 1, T 0.18, err 5.0e-05) | 2473 f, 39.0 s (CFL 1, T 0.18, err 5.0e-05) | 1692 f, 32.1 s (CFL 1, T 0.18, err 5.0e-05) | 2342 f, 7.1 s (CFL 1, T 0.18, err 5.0e-05) | 672 f, 5.3 s (own h, T 0.03, err 2.1e-04) | 672 f, 3.8 s (own max, T 0.03, err 2.1e-04) |
+| 1e-04 | 3340 f, 6.0 s (CFL 1, T 0.18, err 5.0e-05) | 3633 f, 1.9 s (CFL 1, T 0.18, err 5.0e-05) | 4295 f, 2.4 s (CFL 1, T 0.18, err 5.0e-05) | 2473 f, 60.1 s (CFL 1, T 0.18, err 5.0e-05) | 1692 f, 3.5 s (CFL 1, T 0.18, err 5.0e-05) | 2473 f, 39.0 s (CFL 1, T 0.18, err 5.0e-05) | 1692 f, 32.1 s (CFL 1, T 0.18, err 5.0e-05) | 2342 f, 7.1 s (CFL 1, T 0.18, err 5.0e-05) | 2017 f, 8.5 s (CFL 0.25, T 0.05, err 7.3e-06) | 2017 f, 12.9 s (CFL 0.25, T 0.05, err 7.3e-06) |
+| 1e-05 | 4761 f, 8.0 s (CFL 0.5, T 0.09, err 1.5e-06) | 4826 f, 2.5 s (CFL 0.5, T 0.09, err 1.5e-06) | 6062 f, 3.1 s (CFL 0.5, T 0.09, err 1.5e-06) | 4652 f, 28.8 s (CFL 0.5, T 0.09, err 1.5e-06) | 3351 f, 6.8 s (CFL 0.5, T 0.09, err 1.5e-06) | 4652 f, 65.1 s (CFL 0.5, T 0.09, err 1.5e-06) | 3351 f, 73.4 s (CFL 0.5, T 0.09, err 1.5e-06) | none | 2017 f, 8.5 s (CFL 0.25, T 0.05, err 7.3e-06) | 2017 f, 12.9 s (CFL 0.25, T 0.05, err 7.3e-06) |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)
 
@@ -457,6 +555,16 @@ the Mach-0.3 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.148
 | H+nokept | 8 | 266.67 | 4.759e-02 | 1.475 | failed at step 1: floor | - |  | 1753 | 149.0 | 15.1 | 1.00 | 72.0 (72) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 12495 / 0 / 0 / 0 |
 | H+nokept | 16 | 533.33 | 9.519e-02 | 2.951 | failed at step 1: floor | - |  | 3400 | 197.0 | 28.0 | 1.00 | 96.0 (96) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 20016 / 0 / 0 / 0 |
 | H+nokept | 32 | 1066.67 | 1.904e-01 | 5.901 | failed at step 1: floor | - |  | 6595 | 191.0 | 37.4 | 1.00 | 93.0 (93) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 18494 / 0 / 0 / 0 |
+| H+recompute | 0.25 | 8.33 | 1.487e-03 | 0.046 | STABLE | 1.79e-07 |  | 852 | 26.6 | 2.0 | 2.53 | 2.2 (3) | 0 | 0 | E1:18,S0_rel1e-6:12 | H | 12258 / 0 / 0 / 0 |
+| H+recompute | 0.5 | 16.67 | 2.975e-03 | 0.092 | STABLE | 3.00e-06 |  | 1001 | 29.9 | 19.3 | 2.17 | 3.5 (5) | 0 | 0 | E1:30 | H | 23375 / 0 / 0 / 0 |
+| H+recompute | 1 | 33.33 | 5.949e-03 | 0.184 | STABLE | 6.03e-05 |  | 2486 | 76.1 | 53.1 | 2.90 | 6.3 (10) | 0 | 0 | E1:30 | H | 73885 / 0 / 0 / 0 |
+| H+recompute | 2 | 66.67 | 1.190e-02 | 0.369 | STABLE | 9.91e-04 |  | 6673 | 209.0 | 199.2 | 2.90 | 19.1 (33) | 0 | 10 | E1:30 | H | 272589 / 0 / 0 / 0 |
+| H+recompute | 4 | 133.33 | 2.380e-02 | 0.738 | failed at step 1: floor | - |  | 1112 | 309.0 | 8.6 | 2.00 | 40.0 (71) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 13624 / 0 / 0 / 0 |
+| H+recompute | 8 | 266.67 | 4.759e-02 | 1.475 | failed at step 1: floor | - |  | 1753 | 149.0 | 9.8 | 1.00 | 72.0 (72) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 12495 / 0 / 0 / 0 |
+| H+recompute | 16 | 533.33 | 9.519e-02 | 2.951 | failed at step 1: floor | - |  | 3400 | 197.0 | 20.5 | 1.00 | 96.0 (96) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 20016 / 0 / 0 / 0 |
+| H+recompute | 32 | 1066.67 | 1.904e-01 | 5.901 | failed at step 1: floor | - |  | 6595 | 191.0 | 25.2 | 1.00 | 93.0 (93) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 18494 / 0 / 0 / 0 |
+| H+cs | 2 | 66.67 | 1.190e-02 | 0.369 | STABLE | 9.96e-04 |  | 3987 | 119.4 | 242.8 | 2.93 | 19.0 (30) | 0 | 7 | E1:30 | H | 274993 / 0 / 0 / 0 |
+| H+cs | 4 | 133.33 | 2.380e-02 | 0.738 | failed at step 1: floor | - |  | 968 | 165.0 | 12.5 | 2.00 | 39.5 (70) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 13411 / 0 / 0 / 0 |
 | F1 | 0.25 | 8.33 | 1.487e-03 | 0.046 | STABLE | 2.04e-07 |  | 484 | 14.4 | 1.7 | 2.03 | 2.0 (3) | 0 | 0 | E1:3,S0_rel1e-6:27 | F1(S0.001) | 8345 / 248 / 248 / 0 |
 | F1 | 0.5 | 16.67 | 2.975e-03 | 0.092 | STABLE | 2.99e-06 |  | 735 | 21.0 | 58.1 | 2.13 | 3.5 (5) | 0 | 0 | E1:30 | F1(S0.001) | 22066 / 442 / 612 / 0 |
 | F1 | 1 | 33.33 | 5.949e-03 | 0.184 | STABLE | 6.05e-05 |  | 1322 | 37.3 | 128.8 | 2.10 | 7.4 (11) | 0 | 0 | E1:30 | F1(S0.001) | 60765 / 932 / 1790 / 0 |
@@ -481,6 +589,22 @@ the Mach-0.3 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.148
 | F3adk2F1 | 8 | 266.67 | 4.759e-02 | 1.475 | failed at step 1: floor | - |  | 1797 | 193.0 | 21.3 | 2.00 | 46.5 (72) | 0 | 1 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 33653 / 372 / 2058 / 186 |
 | F3adk2F1 | 16 | 533.33 | 9.519e-02 | 2.951 | failed at step 1: floor | - |  | 3382 | 179.0 | 40.0 | 1.00 | 87.0 (87) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 35043 / 348 / 2828 / 174 |
 | F3adk2F1 | 32 | 1066.67 | 1.904e-01 | 5.901 | failed at step 1: floor | - |  | 6593 | 189.0 | 49.7 | 1.00 | 92.0 (92) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 34861 / 368 / 3548 / 184 |
+| F3adk2F1+nokept | 0.25 | 8.33 | 1.487e-03 | 0.046 | STABLE | 1.61e-07 |  | 474 | 14.0 | 6.4 | 2.00 | 2.0 (2) | 0 | 0 | E1:29,S0_rel1e-6:1 | F3ad[ad]-k2-F1(S0.001) | 15815 / 480 / 480 / 240 |
+| F3adk2F1+nokept | 0.5 | 16.67 | 2.975e-03 | 0.092 | STABLE | 2.97e-06 |  | 575 | 15.7 | 20.4 | 2.00 | 2.4 (3) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 27616 / 580 / 800 / 290 |
+| F3adk2F1+nokept | 1 | 33.33 | 5.949e-03 | 0.184 | STABLE | 6.03e-05 |  | 978 | 25.8 | 65.1 | 2.13 | 4.6 (6) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 70674 / 1172 / 2294 / 586 |
+| F3adk2F1+nokept | 2 | 66.67 | 1.190e-02 | 0.369 | STABLE | 9.85e-04 |  | 4189 | 126.2 | 549.3 | 2.20 | 27.2 (54) | 0 | 1 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 545603 / 7184 / 20606 / 3592 |
+| F3adk2F1+nokept | 4 | 133.33 | 2.380e-02 | 0.738 | failed at step 1: floor | - |  | 1114 | 311.0 | 30.8 | 2.00 | 76.0 (90) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 53302 / 608 / 1884 / 304 |
+| F3adk2F1+nokept | 8 | 266.67 | 4.759e-02 | 1.475 | failed at step 1: floor | - |  | 1949 | 345.0 | 50.1 | 2.00 | 84.5 (97) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 61771 / 676 / 3820 / 338 |
+| F3adk2F1+nokept | 16 | 533.33 | 9.519e-02 | 2.951 | failed at step 1: floor | - |  | 3382 | 179.0 | 43.6 | 1.00 | 87.0 (87) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 35043 / 348 / 2828 / 174 |
+| F3adk2F1+nokept | 32 | 1066.67 | 1.904e-01 | 5.901 | failed at step 1: floor | - |  | 6593 | 189.0 | 59.9 | 1.00 | 92.0 (92) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 34861 / 368 / 3548 / 184 |
+| F3adk2F1+recompute | 0.25 | 8.33 | 1.487e-03 | 0.046 | STABLE | 1.61e-07 |  | 594 | 18.0 | 12.5 | 2.00 | 2.0 (2) | 0 | 0 | E1:29,S0_rel1e-6:1 | F3ad[ad]-k2-F1(S0.001) | 16059 / 480 / 480 / 240 |
+| F3adk2F1+recompute | 0.5 | 16.67 | 2.975e-03 | 0.092 | STABLE | 3.00e-06 |  | 845 | 24.7 | 41.8 | 2.27 | 2.5 (4) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 32990 / 676 / 940 / 338 |
+| F3adk2F1+recompute | 1 | 33.33 | 5.949e-03 | 0.184 | STABLE | 6.04e-05 |  | 1306 | 36.8 | 87.5 | 2.17 | 4.5 (5) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 71137 / 1160 / 2252 / 580 |
+| F3adk2F1+recompute | 2 | 66.67 | 1.190e-02 | 0.369 | STABLE | 9.71e-04 |  | 5963 | 185.3 | 653.7 | 2.23 | 26.0 (48) | 0 | 1 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 551322 / 6968 / 18496 / 3484 |
+| F3adk2F1+recompute | 4 | 133.33 | 2.380e-02 | 0.738 | failed at step 1: floor | - |  | 1114 | 311.0 | 44.6 | 2.00 | 45.0 (62) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 30233 / 360 / 1062 / 180 |
+| F3adk2F1+recompute | 8 | 266.67 | 4.759e-02 | 1.475 | failed at step 1: floor | - |  | 1939 | 335.0 | 67.1 | 2.00 | 46.0 (72) | 0 | 1 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 33131 / 368 / 2020 / 184 |
+| F3adk2F1+recompute | 16 | 533.33 | 9.519e-02 | 2.951 | failed at step 1: floor | - |  | 3382 | 179.0 | 84.0 | 1.00 | 87.0 (87) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 35043 / 348 / 2828 / 174 |
+| F3adk2F1+recompute | 32 | 1066.67 | 1.904e-01 | 5.901 | failed at step 1: floor | - |  | 6593 | 189.0 | 109.8 | 1.00 | 92.0 (92) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 34861 / 368 / 3548 / 184 |
 | F3adk2F2 | 0.25 | 8.33 | 1.487e-03 | 0.046 | STABLE | 1.61e-07 |  | 406 | 11.8 | 16.8 | 2.00 | 1.4 (2) | 0 | 0 | E1:25,S0_rel1e-6:5 | F3ad[dop_ad]-k2-F2(S0.001) | 12087 / 344 / 1032 / 172 |
 | F3adk2F2 | 0.5 | 16.67 | 2.975e-03 | 0.092 | STABLE | 3.00e-06 |  | 521 | 13.9 | 29.3 | 2.03 | 1.9 (3) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 22979 / 468 / 1418 / 234 |
 | F3adk2F2 | 1 | 33.33 | 5.949e-03 | 0.184 | STABLE | 6.01e-05 |  | 750 | 18.2 | 45.3 | 2.00 | 3.0 (4) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 43641 / 732 / 2992 / 366 |
@@ -489,6 +613,10 @@ the Mach-0.3 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.148
 | F3adk2F2 | 8 | 266.67 | 4.759e-02 | 1.475 | failed at step 1: floor | - |  | 1753 | 149.0 | 29.4 | 1.00 | 72.0 (72) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 22793 / 288 / 3738 / 144 |
 | F3adk2F2 | 16 | 533.33 | 9.519e-02 | 2.951 | failed at step 1: floor | - |  | 3394 | 191.0 | 54.2 | 1.00 | 93.0 (93) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 35533 / 372 / 6990 / 186 |
 | F3adk2F2 | 32 | 1066.67 | 1.904e-01 | 5.901 | failed at step 1: floor | - |  | 6589 | 185.0 | 71.4 | 1.00 | 90.0 (90) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 30356 / 360 / 9910 / 180 |
+| F3adk2F2S6+tc | 1 | 33.33 | 5.949e-03 | 0.184 | STABLE | 6.03e-05 |  | 866 | 22.1 | 61.6 | 2.00 | 3.0 (4) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 42763 / 724 / 5210 / 362 |
+| F3adk2F2S6+tc | 2 | 66.67 | 1.190e-02 | 0.369 | STABLE | 9.84e-04 |  | 1313 | 30.3 | 142.3 | 2.07 | 4.8 (6) | 0 | 2 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 88320 / 1200 / 12040 / 600 |
+| F3adk2F2S6+tc | 4 | 133.33 | 2.380e-02 | 0.738 | STABLE | 8.98e-03 |  | 2796 | 66.4 | 443.1 | 2.33 | 11.8 (15) | 0 | 10 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 264184 / 3304 / 55038 / 1652 |
+| F3adk2F2S6+tc | 8 | 266.67 | 4.759e-02 | 1.475 | failed at step 1: floor | - |  | 1775 | 171.0 | 97.2 | 1.00 | 82.0 (82) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 26873 / 328 / 9012 / 164 |
 
 ### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)
 
@@ -505,12 +633,12 @@ the Mach-0.3 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.148
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target | H | H+nokept | F1 | F2 | F3adk2F1 | F3adk2F2 | RK3 | split |
-|---|---|---|---|---|---|---|---|---|
-| 1e-02 | 8318 f, 313.1 s (CFL 1, T 0.18, err 6.0e-05) | 8079 f, 335.8 s (CFL 1, T 0.18, err 6.0e-05) | 7168 f, 698.3 s (CFL 1, T 0.18, err 6.0e-05) | 4574 f, 170.0 s (CFL 2, T 0.37, err 9.9e-04) | 5466 f, 242.4 s (CFL 1, T 0.18, err 6.0e-05) | 3484 f, 252.8 s (CFL 2, T 0.37, err 9.9e-04) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | 636 f, 28.7 s (own max, T 0.25, err 8.9e-03) |
-| 1e-03 | 8318 f, 313.1 s (CFL 1, T 0.18, err 6.0e-05) | 8079 f, 335.8 s (CFL 1, T 0.18, err 6.0e-05) | 7168 f, 698.3 s (CFL 1, T 0.18, err 6.0e-05) | 4574 f, 170.0 s (CFL 2, T 0.37, err 9.9e-04) | 5466 f, 242.4 s (CFL 1, T 0.18, err 6.0e-05) | 3484 f, 252.8 s (CFL 2, T 0.37, err 9.9e-04) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | 2017 f, 62.4 s (CFL 0.25, T 0.05, err 2.0e-04) |
-| 1e-04 | 8318 f, 313.1 s (CFL 1, T 0.18, err 6.0e-05) | 8079 f, 335.8 s (CFL 1, T 0.18, err 6.0e-05) | 7168 f, 698.3 s (CFL 1, T 0.18, err 6.0e-05) | 4924 f, 155.1 s (CFL 1, T 0.18, err 6.0e-05) | 5466 f, 242.4 s (CFL 1, T 0.18, err 6.0e-05) | 4067 f, 245.9 s (CFL 1, T 0.18, err 6.0e-05) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | none |
-| 1e-05 | 8383 f, 568.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 8795 f, 100.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 7971 f, 630.2 s (CFL 0.5, T 0.09, err 3.0e-06) | 7125 f, 159.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 6257 f, 216.4 s (CFL 0.5, T 0.09, err 3.0e-06) | 5650 f, 317.6 s (CFL 0.5, T 0.09, err 3.0e-06) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | none |
+| target | H | H+nokept | H+recompute | H+cs | F1 | F2 | F3adk2F1 | F3adk2F1+nokept | F3adk2F1+recompute | F3adk2F2 | F3adk2F2S6+tc | RK3 | split |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-02 | 8318 f, 313.1 s (CFL 1, T 0.18, err 6.0e-05) | 8079 f, 335.8 s (CFL 1, T 0.18, err 6.0e-05) | 10856 f, 209.2 s (CFL 0.5, T 0.09, err 3.0e-06) | 10810 f, 658.4 s (CFL 2, T 0.37, err 1.0e-03) | 7168 f, 698.3 s (CFL 1, T 0.18, err 6.0e-05) | 4574 f, 170.0 s (CFL 2, T 0.37, err 9.9e-04) | 5466 f, 242.4 s (CFL 1, T 0.18, err 6.0e-05) | 5303 f, 353.0 s (CFL 1, T 0.18, err 6.0e-05) | 7082 f, 474.4 s (CFL 1, T 0.18, err 6.0e-05) | 3484 f, 252.8 s (CFL 2, T 0.37, err 9.9e-04) | 3560 f, 385.9 s (CFL 2, T 0.37, err 9.8e-04) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | 636 f, 28.7 s (own max, T 0.25, err 8.9e-03) |
+| 1e-03 | 8318 f, 313.1 s (CFL 1, T 0.18, err 6.0e-05) | 8079 f, 335.8 s (CFL 1, T 0.18, err 6.0e-05) | 10856 f, 209.2 s (CFL 0.5, T 0.09, err 3.0e-06) | 10810 f, 658.4 s (CFL 2, T 0.37, err 1.0e-03) | 7168 f, 698.3 s (CFL 1, T 0.18, err 6.0e-05) | 4574 f, 170.0 s (CFL 2, T 0.37, err 9.9e-04) | 5466 f, 242.4 s (CFL 1, T 0.18, err 6.0e-05) | 5303 f, 353.0 s (CFL 1, T 0.18, err 6.0e-05) | 7082 f, 474.4 s (CFL 1, T 0.18, err 6.0e-05) | 3484 f, 252.8 s (CFL 2, T 0.37, err 9.9e-04) | 3560 f, 385.9 s (CFL 2, T 0.37, err 9.8e-04) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | 2017 f, 62.4 s (CFL 0.25, T 0.05, err 2.0e-04) |
+| 1e-04 | 8318 f, 313.1 s (CFL 1, T 0.18, err 6.0e-05) | 8079 f, 335.8 s (CFL 1, T 0.18, err 6.0e-05) | 10856 f, 209.2 s (CFL 0.5, T 0.09, err 3.0e-06) | none | 7168 f, 698.3 s (CFL 1, T 0.18, err 6.0e-05) | 4924 f, 155.1 s (CFL 1, T 0.18, err 6.0e-05) | 5466 f, 242.4 s (CFL 1, T 0.18, err 6.0e-05) | 5303 f, 353.0 s (CFL 1, T 0.18, err 6.0e-05) | 7082 f, 474.4 s (CFL 1, T 0.18, err 6.0e-05) | 4067 f, 245.9 s (CFL 1, T 0.18, err 6.0e-05) | 4696 f, 334.1 s (CFL 1, T 0.18, err 6.0e-05) | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | none |
+| 1e-05 | 8383 f, 568.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 8795 f, 100.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 10856 f, 209.2 s (CFL 0.5, T 0.09, err 3.0e-06) | none | 7971 f, 630.2 s (CFL 0.5, T 0.09, err 3.0e-06) | 7125 f, 159.9 s (CFL 0.5, T 0.09, err 3.0e-06) | 6257 f, 216.4 s (CFL 0.5, T 0.09, err 3.0e-06) | 6236 f, 221.6 s (CFL 0.5, T 0.09, err 3.0e-06) | 9164 f, 453.1 s (CFL 0.5, T 0.09, err 3.0e-06) | 5650 f, 317.6 s (CFL 0.5, T 0.09, err 3.0e-06) | none | 16814 f, 123.5 s (own h, T 5.90, err 1.3e-06) | none |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)
 
@@ -622,6 +750,21 @@ the Mach-0.7 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.193
 | H+nokept | 0.25 | 8.33 | 1.140e-03 | 0.035 | STABLE | 1.29e-07 |  | 638 | 19.5 | 2.0 | 2.67 | 2.3 (3) | 0 | 0 | E1:23,S0_rel1e-6:7 | H | 13458 / 0 / 0 / 0 |
 | H+nokept | 0.5 | 16.67 | 2.280e-03 | 0.071 | STABLE | 2.18e-06 |  | 871 | 25.6 | 23.9 | 2.47 | 3.8 (5) | 0 | 0 | E1:30 | H | 28980 / 0 / 0 / 0 |
 | H+nokept | 1 | 33.33 | 4.560e-03 | 0.141 | STABLE | 3.89e-05 |  | 1536 | 44.4 | 56.4 | 2.73 | 6.8 (10) | 0 | 0 | E1:30 | H | 75901 / 0 / 0 / 0 |
+| H+nokept | 2 | 66.67 | 9.120e-03 | 0.283 | STABLE | 4.16e-04 |  | 3637 | 107.8 | 153.0 | 2.47 | 20.4 (38) | 0 | 14 | E1:30 | H | 230057 / 0 / 0 / 0 |
+| H+nokept | 4 | 133.33 | 1.824e-02 | 0.565 | failed at step 1: floor | - |  | 1096 | 293.0 | 22.9 | 2.00 | 71.5 (76) | 0 | 1 | FAIL_floor_gt_1e-3:1 | H | 23826 / 0 / 0 / 0 |
+| H+nokept | 8 | 266.67 | 3.648e-02 | 1.131 | failed at step 1: floor | - |  | 1779 | 175.0 | 16.9 | 1.00 | 85.0 (85) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 15795 / 0 / 0 / 0 |
+| H+nokept | 16 | 533.33 | 7.296e-02 | 2.262 | failed at step 1: floor | - |  | 3404 | 201.0 | 23.7 | 1.00 | 98.0 (98) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 20122 / 0 / 0 / 0 |
+| H+nokept | 32 | 1066.67 | 1.459e-01 | 4.524 | failed at step 1: floor | - |  | 6583 | 179.0 | 35.2 | 1.00 | 87.0 (87) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 17268 / 0 / 0 / 0 |
+| H+recompute | 0.25 | 8.33 | 1.140e-03 | 0.035 | STABLE | 1.36e-07 |  | 918 | 28.8 | 8.4 | 2.67 | 2.3 (3) | 0 | 0 | E1:23,S0_rel1e-6:7 | H | 13526 / 0 / 0 / 0 |
+| H+recompute | 0.5 | 16.67 | 2.280e-03 | 0.071 | STABLE | 2.13e-06 |  | 997 | 29.8 | 23.6 | 2.10 | 3.8 (5) | 0 | 0 | E1:30 | H | 25151 / 0 / 0 / 0 |
+| H+recompute | 1 | 33.33 | 4.560e-03 | 0.141 | STABLE | 3.86e-05 |  | 2708 | 83.5 | 55.8 | 2.77 | 7.5 (14) | 0 | 0 | E1:30 | H | 86528 / 0 / 0 / 0 |
+| H+recompute | 2 | 66.67 | 9.120e-03 | 0.283 | STABLE | 4.03e-04 |  | 5321 | 163.9 | 132.7 | 2.40 | 20.8 (41) | 0 | 12 | E1:30 | H | 241807 / 0 / 0 / 0 |
+| H+recompute | 4 | 133.33 | 1.824e-02 | 0.565 | failed at step 1: floor | - |  | 1104 | 301.0 | 10.0 | 2.00 | 40.0 (67) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 13352 / 0 / 0 / 0 |
+| H+recompute | 8 | 266.67 | 3.648e-02 | 1.131 | failed at step 1: floor | - |  | 1779 | 175.0 | 11.8 | 1.00 | 85.0 (85) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 15795 / 0 / 0 / 0 |
+| H+recompute | 16 | 533.33 | 7.296e-02 | 2.262 | failed at step 1: floor | - |  | 3404 | 201.0 | 19.1 | 1.00 | 98.0 (98) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 20122 / 0 / 0 / 0 |
+| H+recompute | 32 | 1066.67 | 1.459e-01 | 4.524 | failed at step 1: floor | - |  | 6583 | 179.0 | 25.4 | 1.00 | 87.0 (87) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 17268 / 0 / 0 / 0 |
+| H+cs | 2 | 66.67 | 9.120e-03 | 0.283 | STABLE | 3.94e-04 |  | 4001 | 119.9 | 190.6 | 2.57 | 22.0 (40) | 0 | 17 | E1:30 | H | 274094 / 0 / 0 / 0 |
+| H+cs | 4 | 133.33 | 1.824e-02 | 0.565 | failed at step 1: floor | - |  | 974 | 171.0 | 10.0 | 2.00 | 41.0 (71) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 14122 / 0 / 0 / 0 |
 | F1 | 0.25 | 8.33 | 1.140e-03 | 0.035 | STABLE | 1.18e-07 |  | 638 | 19.5 | 25.1 | 2.67 | 2.3 (3) | 0 | 0 | E1:23,S0_rel1e-6:7 | F1(S0.001) | 13368 / 364 / 364 / 0 |
 | F1 | 0.5 | 16.67 | 2.280e-03 | 0.071 | STABLE | 2.26e-06 |  | 869 | 25.5 | 60.9 | 2.50 | 3.7 (7) | 0 | 0 | E1:30 | F1(S0.001) | 28492 / 554 / 590 / 0 |
 | F1 | 1 | 33.33 | 4.560e-03 | 0.141 | STABLE | 7.51e-05 |  | 2016 | 60.4 | 202.5 | 3.27 | 7.9 (15) | 0 | 0 | E1:26,S0_rel1e-6:2,S0_floor_passes:2 | F1(S0.001) | 93832 / 1556 / 2926 / 0 |
@@ -646,6 +789,22 @@ the Mach-0.7 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.193
 | F3adk2F1 | 8 | 266.67 | 3.648e-02 | 1.131 | failed at step 1: floor | - |  | 1809 | 205.0 | 29.6 | 3.00 | 32.7 (84) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 36119 / 392 / 1590 / 196 |
 | F3adk2F1 | 16 | 533.33 | 7.296e-02 | 2.262 | failed at step 1: floor | - |  | 3380 | 177.0 | 33.9 | 1.00 | 86.0 (86) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 33456 / 344 / 2118 / 172 |
 | F3adk2F1 | 32 | 1066.67 | 1.459e-01 | 4.524 | failed at step 1: floor | - |  | 6595 | 191.0 | 47.5 | 2.00 | 46.0 (79) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 35450 / 368 / 3290 / 184 |
+| F3adk2F1+nokept | 0.25 | 8.33 | 1.140e-03 | 0.035 | STABLE | 1.04e-07 |  | 474 | 14.0 | 9.1 | 2.00 | 2.0 (2) | 0 | 0 | E1:17,S0_rel1e-6:13 | F3ad[ad]-k2-F1(S0.001) | 16223 / 480 / 480 / 240 |
+| F3adk2F1+nokept | 0.5 | 16.67 | 2.280e-03 | 0.071 | STABLE | 2.16e-06 |  | 771 | 22.2 | 61.7 | 2.73 | 2.7 (4) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 45493 / 884 / 1154 / 442 |
+| F3adk2F1+nokept | 1 | 33.33 | 4.560e-03 | 0.141 | STABLE | 3.89e-05 |  | 1140 | 31.2 | 112.0 | 2.27 | 5.4 (9) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 97346 / 1480 / 2700 / 740 |
+| F3adk2F1+nokept | 2 | 66.67 | 9.120e-03 | 0.283 | STABLE | 4.16e-04 |  | 4851 | 148.2 | 601.0 | 2.67 | 26.4 (45) | 0 | 3 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 666428 / 8452 / 18772 / 4226 |
+| F3adk2F1+nokept | 4 | 133.33 | 1.824e-02 | 0.565 | failed at step 1: floor | - |  | 1152 | 349.0 | 67.3 | 2.00 | 85.5 (90) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 57827 / 684 / 2170 / 342 |
+| F3adk2F1+nokept | 8 | 266.67 | 3.648e-02 | 1.131 | failed at step 1: floor | - |  | 1961 | 357.0 | 73.5 | 2.00 | 87.5 (91) | 0 | 1 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 65973 / 700 / 2840 / 350 |
+| F3adk2F1+nokept | 16 | 533.33 | 7.296e-02 | 2.262 | failed at step 1: floor | - |  | 3380 | 177.0 | 40.4 | 1.00 | 86.0 (86) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 33456 / 344 / 2118 / 172 |
+| F3adk2F1+nokept | 32 | 1066.67 | 1.459e-01 | 4.524 | failed at step 1: floor | - |  | 6753 | 349.0 | 78.0 | 2.00 | 85.5 (92) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 67513 / 684 / 6230 / 342 |
+| F3adk2F1+recompute | 0.25 | 8.33 | 1.140e-03 | 0.035 | STABLE | 1.04e-07 |  | 594 | 18.0 | 13.6 | 2.00 | 2.0 (2) | 0 | 0 | E1:17,S0_rel1e-6:13 | F3ad[ad]-k2-F1(S0.001) | 16357 / 480 / 480 / 240 |
+| F3adk2F1+recompute | 0.5 | 16.67 | 2.280e-03 | 0.071 | STABLE | 2.17e-06 |  | 1155 | 35.0 | 81.6 | 2.80 | 2.7 (4) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 48034 / 920 / 1038 / 460 |
+| F3adk2F1+recompute | 1 | 33.33 | 4.560e-03 | 0.141 | STABLE | 3.89e-05 |  | 1794 | 53.0 | 110.8 | 2.40 | 5.7 (9) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 106846 / 1628 / 2756 / 814 |
+| F3adk2F1+recompute | 2 | 66.67 | 9.120e-03 | 0.283 | STABLE | 4.21e-04 |  | 7451 | 234.9 | 812.8 | 2.53 | 24.8 (42) | 0 | 1 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 607046 / 7540 / 15246 / 3770 |
+| F3adk2F1+recompute | 4 | 133.33 | 1.824e-02 | 0.565 | failed at step 1: floor | - |  | 1164 | 361.0 | 35.0 | 2.00 | 48.0 (81) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 31496 / 384 / 1120 / 192 |
+| F3adk2F1+recompute | 8 | 266.67 | 3.648e-02 | 1.131 | failed at step 1: floor | - |  | 2165 | 561.0 | 43.7 | 3.00 | 33.7 (84) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 37272 / 404 / 1682 / 202 |
+| F3adk2F1+recompute | 16 | 533.33 | 7.296e-02 | 2.262 | failed at step 1: floor | - |  | 3380 | 177.0 | 45.9 | 1.00 | 86.0 (86) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 33456 / 344 / 2118 / 172 |
+| F3adk2F1+recompute | 32 | 1066.67 | 1.459e-01 | 4.524 | failed at step 1: floor | - |  | 6755 | 351.0 | 78.3 | 2.00 | 46.5 (79) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 35771 / 372 / 3310 / 186 |
 | F3adk2F2 | 0.25 | 8.33 | 1.140e-03 | 0.035 | STABLE | 1.04e-07 |  | 418 | 12.2 | 11.4 | 2.00 | 1.5 (2) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 13230 / 368 / 1110 / 184 |
 | F3adk2F2 | 0.5 | 16.67 | 2.280e-03 | 0.071 | STABLE | 2.21e-06 |  | 553 | 15.0 | 39.0 | 2.00 | 2.2 (3) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 26315 / 536 / 1854 / 268 |
 | F3adk2F2 | 1 | 33.33 | 4.560e-03 | 0.141 | STABLE | 3.89e-05 |  | 972 | 25.6 | 104.3 | 2.37 | 4.0 (7) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 74183 / 1132 / 5036 / 566 |
@@ -654,6 +813,10 @@ the Mach-0.7 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.193
 | F3adk2F2 | 8 | 266.67 | 3.648e-02 | 1.131 | failed at step 1: floor | - |  | 1763 | 159.0 | 48.0 | 1.00 | 77.0 (77) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 25052 / 308 / 4118 / 154 |
 | F3adk2F2 | 16 | 533.33 | 7.296e-02 | 2.262 | failed at step 1: floor | - |  | 3408 | 205.0 | 83.1 | 1.00 | 100.0 (100) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 38974 / 400 / 7710 / 200 |
 | F3adk2F2 | 32 | 1066.67 | 1.459e-01 | 4.524 | failed at step 1: floor | - |  | 6599 | 195.0 | 95.3 | 1.00 | 95.0 (95) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 33665 / 380 / 10598 / 190 |
+| F3adk2F2S6+tc | 1 | 33.33 | 4.560e-03 | 0.141 | STABLE | 3.74e-05 |  | 972 | 25.6 | 72.6 | 2.40 | 2.9 (4) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 43847 / 840 / 8202 / 420 |
+| F3adk2F2S6+tc | 2 | 66.67 | 9.120e-03 | 0.283 | STABLE | 4.15e-04 |  | 1361 | 31.9 | 133.2 | 2.00 | 5.5 (6) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 93218 / 1308 / 18042 / 654 |
+| F3adk2F2S6+tc | 4 | 133.33 | 1.824e-02 | 0.565 | failed at step 1: floor | - |  | 988 | 185.0 | 37.1 | 3.00 | 28.3 (52) | 0 | 2 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 26114 / 340 / 6884 / 170 |
+| F3adk2F2S6+tc | 8 | 266.67 | 3.648e-02 | 1.131 | failed at step 1: floor | - |  | 1801 | 197.0 | 95.8 | 1.00 | 95.0 (95) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 34827 / 380 / 13450 / 190 |
 
 ### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)
 
@@ -670,19 +833,19 @@ the Mach-0.7 flowing wave with heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.193
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target | H | H+nokept | F1 | F2 | F3adk2F1 | F3adk2F2 | RK3 | split |
-|---|---|---|---|---|---|---|---|---|
-| 1e-02 | 10795 f, 237.5 s (CFL 0.5, T 0.07, err 2.1e-06) | 10866 f, 399.0 s (CFL 1, T 0.14, err 3.9e-05) | 12295 f, 861.1 s (CFL 0.5, T 0.07, err 2.3e-06) | 9918 f, 304.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 8545 f, 480.3 s (CFL 1, T 0.14, err 3.9e-05) | 5755 f, 698.2 s (CFL 2, T 0.28, err 4.2e-04) | 21936 f, 201.4 s (own h, T 4.52, err 1.7e-06) | 806 f, 35.4 s (own max, T 0.28, err 8.7e-03) |
-| 1e-03 | 10795 f, 237.5 s (CFL 0.5, T 0.07, err 2.1e-06) | 10866 f, 399.0 s (CFL 1, T 0.14, err 3.9e-05) | 12295 f, 861.1 s (CFL 0.5, T 0.07, err 2.3e-06) | 9918 f, 304.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 8545 f, 480.3 s (CFL 1, T 0.14, err 3.9e-05) | 5755 f, 698.2 s (CFL 2, T 0.28, err 4.2e-04) | 21936 f, 201.4 s (own h, T 4.52, err 1.7e-06) | 957 f, 34.2 s (own max, T 0.01, err 7.6e-04) |
-| 1e-04 | 10795 f, 237.5 s (CFL 0.5, T 0.07, err 2.1e-06) | 10866 f, 399.0 s (CFL 1, T 0.14, err 3.9e-05) | 12295 f, 861.1 s (CFL 0.5, T 0.07, err 2.3e-06) | 9918 f, 304.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 8545 f, 480.3 s (CFL 1, T 0.14, err 3.9e-05) | 6876 f, 737.5 s (CFL 1, T 0.14, err 3.9e-05) | 21936 f, 201.4 s (own h, T 4.52, err 1.7e-06) | none |
-| 1e-05 | 10795 f, 237.5 s (CFL 0.5, T 0.07, err 2.1e-06) | 12323 f, 338.5 s (CFL 0.5, T 0.07, err 2.2e-06) | 12295 f, 861.1 s (CFL 0.5, T 0.07, err 2.3e-06) | 9918 f, 304.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 11134 f, 475.5 s (CFL 0.5, T 0.07, err 2.2e-06) | 7824 f, 551.6 s (CFL 0.5, T 0.07, err 2.2e-06) | 21936 f, 201.4 s (own h, T 4.52, err 1.7e-06) | none |
+| target | H | H+nokept | H+recompute | H+cs | F1 | F2 | F3adk2F1 | F3adk2F1+nokept | F3adk2F1+recompute | F3adk2F2 | F3adk2F2S6+tc | RK3 | split |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-02 | 10795 f, 237.5 s (CFL 0.5, T 0.07, err 2.1e-06) | 10866 f, 399.0 s (CFL 1, T 0.14, err 3.9e-05) | 14106 f, 333.3 s (CFL 0.5, T 0.07, err 2.1e-06) | 14152 f, 674.3 s (CFL 2, T 0.28, err 3.9e-04) | 12295 f, 861.1 s (CFL 0.5, T 0.07, err 2.3e-06) | 9918 f, 304.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 8545 f, 480.3 s (CFL 1, T 0.14, err 3.9e-05) | 8064 f, 792.6 s (CFL 1, T 0.14, err 3.9e-05) | 12691 f, 783.5 s (CFL 1, T 0.14, err 3.9e-05) | 5755 f, 698.2 s (CFL 2, T 0.28, err 4.2e-04) | 4814 f, 471.1 s (CFL 2, T 0.28, err 4.2e-04) | 21936 f, 201.4 s (own h, T 4.52, err 1.7e-06) | 806 f, 35.4 s (own max, T 0.28, err 8.7e-03) |
+| 1e-03 | 10795 f, 237.5 s (CFL 0.5, T 0.07, err 2.1e-06) | 10866 f, 399.0 s (CFL 1, T 0.14, err 3.9e-05) | 14106 f, 333.3 s (CFL 0.5, T 0.07, err 2.1e-06) | 14152 f, 674.3 s (CFL 2, T 0.28, err 3.9e-04) | 12295 f, 861.1 s (CFL 0.5, T 0.07, err 2.3e-06) | 9918 f, 304.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 8545 f, 480.3 s (CFL 1, T 0.14, err 3.9e-05) | 8064 f, 792.6 s (CFL 1, T 0.14, err 3.9e-05) | 12691 f, 783.5 s (CFL 1, T 0.14, err 3.9e-05) | 5755 f, 698.2 s (CFL 2, T 0.28, err 4.2e-04) | 4814 f, 471.1 s (CFL 2, T 0.28, err 4.2e-04) | 21936 f, 201.4 s (own h, T 4.52, err 1.7e-06) | 957 f, 34.2 s (own max, T 0.01, err 7.6e-04) |
+| 1e-04 | 10795 f, 237.5 s (CFL 0.5, T 0.07, err 2.1e-06) | 10866 f, 399.0 s (CFL 1, T 0.14, err 3.9e-05) | 14106 f, 333.3 s (CFL 0.5, T 0.07, err 2.1e-06) | none | 12295 f, 861.1 s (CFL 0.5, T 0.07, err 2.3e-06) | 9918 f, 304.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 8545 f, 480.3 s (CFL 1, T 0.14, err 3.9e-05) | 8064 f, 792.6 s (CFL 1, T 0.14, err 3.9e-05) | 12691 f, 783.5 s (CFL 1, T 0.14, err 3.9e-05) | 6876 f, 737.5 s (CFL 1, T 0.14, err 3.9e-05) | 6876 f, 513.4 s (CFL 1, T 0.14, err 3.7e-05) | 21936 f, 201.4 s (own h, T 4.52, err 1.7e-06) | none |
+| 1e-05 | 10795 f, 237.5 s (CFL 0.5, T 0.07, err 2.1e-06) | 12323 f, 338.5 s (CFL 0.5, T 0.07, err 2.2e-06) | 14106 f, 333.3 s (CFL 0.5, T 0.07, err 2.1e-06) | none | 12295 f, 861.1 s (CFL 0.5, T 0.07, err 2.3e-06) | 9918 f, 304.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 11134 f, 475.5 s (CFL 0.5, T 0.07, err 2.2e-06) | 10908 f, 873.2 s (CFL 0.5, T 0.07, err 2.2e-06) | 16341 f, 1154.3 s (CFL 0.5, T 0.07, err 2.2e-06) | 7824 f, 551.6 s (CFL 0.5, T 0.07, err 2.2e-06) | none | 21936 f, 201.4 s (own h, T 4.52, err 1.7e-06) | none |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)
 
 | target | ours: arm, CFL, T, err, f, wall | RK3 own: err, f, wall | split own: err, flow f, wall | f ratio ours/RK3 | wall ratio ours/RK3 |
 |---|---|---|---|---|---|
-| 1e-02 | F3adk2F2, CFL 2, T 0.283, 4.17e-04, 1627, 197.4 | 5.86e-08, 6213, 50.1 | 8.66e-03, 228, 10.0 | 0.26 | 3.94 |
-| 1e-03 | F3adk2F2, CFL 2, T 0.283, 4.17e-04, 1627, 197.4 | 5.86e-08, 6213, 50.1 | 8.66e-03, 228, 10.0 | 0.26 | 3.94 |
+| 1e-02 | F3adk2F2S6+tc, CFL 2, T 0.283, 4.15e-04, 1361, 133.2 | 5.86e-08, 6213, 50.1 | 8.66e-03, 228, 10.0 | 0.22 | 2.66 |
+| 1e-03 | F3adk2F2S6+tc, CFL 2, T 0.283, 4.15e-04, 1361, 133.2 | 5.86e-08, 6213, 50.1 | 8.66e-03, 228, 10.0 | 0.22 | 2.66 |
 | 1e-04 | F3adk2F2, CFL 1, T 0.141, 3.89e-05, 972, 104.3 | 2.98e-08, 3111, 22.2 | 4.39e-03, 120, 4.8 | 0.31 | 4.70 |
 | 1e-05 | F3adk2F2, CFL 0.5, T 0.071, 2.21e-06, 553, 39.0 | 1.37e-08, 1557, 9.9 | 2.41e-03, 63, 2.5 | 0.36 | 3.96 |
 
@@ -703,6 +866,22 @@ heated MOVING spot: E13 'spot' (density spot advected at u = 0.3, Mach 0.3), hea
 | H | 8 | 266.67 | 4.808e-02 | 1.490 | failed at step 1: floor | - |  | 1809 | 205.0 | 50.2 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 26885 / 0 / 0 / 0 |
 | H | 16 | 533.33 | 9.615e-02 | 2.981 | failed at step 1: floor | - |  | 3408 | 205.0 | 59.4 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 33053 / 0 / 0 / 0 |
 | H | 32 | 1066.67 | 1.923e-01 | 5.962 | failed at step 1: floor | - |  | 6609 | 205.0 | 87.5 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 38180 / 0 / 0 / 0 |
+| H+nokept | 0.25 | 8.33 | 1.502e-03 | 0.047 | STABLE | 7.63e-06 |  | 744 | 23.0 | 6.8 | 2.93 | 2.6 (3) | 0 | 0 | E1:30 | H | 19402 / 0 / 0 / 0 |
+| H+nokept | 0.5 | 16.67 | 3.005e-03 | 0.093 | STABLE | 4.61e-05 |  | 985 | 29.4 | 24.9 | 3.00 | 3.6 (5) | 0 | 1 | E1:30 | H | 34892 / 0 / 0 / 0 |
+| H+nokept | 1 | 33.33 | 6.010e-03 | 0.186 | STABLE | 5.98e-04 |  | 1326 | 37.4 | 41.2 | 2.43 | 6.3 (9) | 0 | 1 | E1:30 | H | 62878 / 0 / 0 / 0 |
+| H+nokept | 2 | 66.67 | 1.202e-02 | 0.373 | STABLE | 5.66e-03 |  | 6659 | 208.5 | 278.7 | 3.67 | 27.2 (57) | 0 | 50 | E1:30 | H | 432903 / 0 / 0 / 0 |
+| H+nokept | 4 | 133.33 | 2.404e-02 | 0.745 | failed at step 1: floor | - |  | 978 | 175.0 | 15.6 | 1.00 | 85.0 (85) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 20326 / 0 / 0 / 0 |
+| H+nokept | 8 | 266.67 | 4.808e-02 | 1.490 | failed at step 1: floor | - |  | 1809 | 205.0 | 22.1 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 26885 / 0 / 0 / 0 |
+| H+nokept | 16 | 533.33 | 9.615e-02 | 2.981 | failed at step 1: floor | - |  | 3408 | 205.0 | 27.8 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 33053 / 0 / 0 / 0 |
+| H+nokept | 32 | 1066.67 | 1.923e-01 | 5.962 | failed at step 1: floor | - |  | 6609 | 205.0 | 45.7 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 38180 / 0 / 0 / 0 |
+| H+recompute | 0.25 | 8.33 | 1.502e-03 | 0.047 | STABLE | 7.55e-06 |  | 1150 | 36.6 | 9.8 | 2.93 | 2.6 (3) | 0 | 0 | E1:30 | H | 20585 / 0 / 0 / 0 |
+| H+recompute | 0.5 | 16.67 | 3.005e-03 | 0.093 | STABLE | 4.60e-05 |  | 1545 | 48.0 | 22.9 | 2.97 | 3.5 (5) | 0 | 1 | E1:30 | H | 36145 / 0 / 0 / 0 |
+| H+recompute | 1 | 33.33 | 6.010e-03 | 0.186 | STABLE | 5.98e-04 |  | 1922 | 57.3 | 37.9 | 2.40 | 6.4 (10) | 0 | 1 | E1:30 | H | 66880 / 0 / 0 / 0 |
+| H+recompute | 2 | 66.67 | 1.202e-02 | 0.373 | failed at step 1: floor | - |  | 763 | 359.0 | 10.7 | 3.00 | 30.7 (39) | 0 | 1 | FAIL_floor_gt_1e-3:1 | H | 17524 / 0 / 0 / 0 |
+| H+recompute | 4 | 133.33 | 2.404e-02 | 0.745 | failed at step 1: floor | - |  | 978 | 175.0 | 12.0 | 1.00 | 85.0 (85) | 0 | 0 | FAIL_floor_gt_1e-3:1 | H | 20326 / 0 / 0 / 0 |
+| H+recompute | 8 | 266.67 | 4.808e-02 | 1.490 | failed at step 1: floor | - |  | 1809 | 205.0 | 16.8 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 26885 / 0 / 0 / 0 |
+| H+recompute | 16 | 533.33 | 9.615e-02 | 2.981 | failed at step 1: floor | - |  | 3408 | 205.0 | 21.4 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 33053 / 0 / 0 / 0 |
+| H+recompute | 32 | 1066.67 | 1.923e-01 | 5.962 | failed at step 1: floor | - |  | 6609 | 205.0 | 25.6 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | H | 38180 / 0 / 0 / 0 |
 | F1 | 0.25 | 8.33 | 1.502e-03 | 0.047 | STABLE | 7.83e-06 |  | 710 | 21.9 | 38.4 | 2.97 | 2.3 (3) | 0 | 0 | E1:30 | F1(S0.001) | 18703 / 418 / 766 / 0 |
 | F1 | 0.5 | 16.67 | 3.005e-03 | 0.093 | STABLE | 4.61e-05 |  | 953 | 28.3 | 77.2 | 3.00 | 3.4 (5) | 0 | 0 | E1:30 | F1(S0.001) | 34577 / 608 / 1216 / 0 |
 | F1 | 1 | 33.33 | 6.010e-03 | 0.186 | STABLE | 5.97e-04 |  | 1274 | 35.7 | 129.0 | 2.07 | 7.1 (9) | 0 | 2 | E1:30 | F1(S0.001) | 65021 / 886 / 1772 / 0 |
@@ -727,6 +906,22 @@ heated MOVING spot: E13 'spot' (density spot advected at u = 0.3, Mach 0.3), hea
 | F3adk2F1 | 8 | 266.67 | 4.808e-02 | 1.490 | failed at step 1: floor | - |  | 1809 | 205.0 | 52.7 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 58821 / 400 / 4182 / 200 |
 | F3adk2F1 | 16 | 533.33 | 9.615e-02 | 2.981 | failed at step 1: floor | - |  | 3408 | 205.0 | 69.7 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 72543 / 400 / 8042 / 200 |
 | F3adk2F1 | 32 | 1066.67 | 1.923e-01 | 5.962 | failed at step 1: floor | - |  | 6609 | 205.0 | 101.4 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 92074 / 400 / 13440 / 200 |
+| F3adk2F1+nokept | 0.25 | 8.33 | 1.502e-03 | 0.047 | STABLE | 7.72e-06 |  | 474 | 14.0 | 15.0 | 2.00 | 2.0 (2) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 20264 / 480 / 874 / 240 |
+| F3adk2F1+nokept | 0.5 | 16.67 | 3.005e-03 | 0.093 | STABLE | 4.61e-05 |  | 589 | 16.2 | 41.1 | 2.10 | 2.4 (3) | 0 | 1 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 31326 / 596 / 1192 / 298 |
+| F3adk2F1+nokept | 1 | 33.33 | 6.010e-03 | 0.186 | STABLE | 5.99e-04 |  | 912 | 23.6 | 85.0 | 2.03 | 4.3 (5) | 0 | 1 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 70920 / 1052 / 2104 / 526 |
+| F3adk2F1+nokept | 2 | 66.67 | 1.202e-02 | 0.373 | STABLE | 5.66e-03 |  | 5799 | 179.8 | 771.9 | 3.63 | 23.5 (33) | 0 | 49 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 753780 / 10232 / 30718 / 5116 |
+| F3adk2F1+nokept | 4 | 133.33 | 2.404e-02 | 0.745 | failed at step 1: floor | - |  | 1388 | 585.0 | 134.8 | 3.00 | 96.0 (98) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 112415 / 1152 / 6032 / 576 |
+| F3adk2F1+nokept | 8 | 266.67 | 4.808e-02 | 1.490 | failed at step 1: floor | - |  | 1809 | 205.0 | 60.2 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 58821 / 400 / 4182 / 200 |
+| F3adk2F1+nokept | 16 | 533.33 | 9.615e-02 | 2.981 | failed at step 1: floor | - |  | 3408 | 205.0 | 88.8 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 72543 / 400 / 8042 / 200 |
+| F3adk2F1+nokept | 32 | 1066.67 | 1.923e-01 | 5.962 | failed at step 1: floor | - |  | 6609 | 205.0 | 135.5 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 92074 / 400 / 13440 / 200 |
+| F3adk2F1+recompute | 0.25 | 8.33 | 1.502e-03 | 0.047 | STABLE | 7.70e-06 |  | 594 | 18.0 | 21.9 | 2.00 | 2.0 (2) | 0 | 0 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 20699 / 480 / 854 / 240 |
+| F3adk2F1+recompute | 0.5 | 16.67 | 3.005e-03 | 0.093 | STABLE | 4.66e-05 |  | 695 | 19.7 | 48.2 | 2.03 | 2.3 (3) | 0 | 1 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 30294 / 560 / 1120 / 280 |
+| F3adk2F1+recompute | 1 | 33.33 | 6.010e-03 | 0.186 | STABLE | 5.98e-04 |  | 1160 | 31.9 | 77.0 | 2.03 | 4.2 (5) | 0 | 1 | E1:30 | F3ad[ad]-k2-F1(S0.001) | 72840 / 1032 / 2064 / 516 |
+| F3adk2F1+recompute | 2 | 66.67 | 1.202e-02 | 0.373 | failed at step 21: floor | - |  | 8467 | 384.0 | 790.1 | 3.52 | 21.6 (37) | 0 | 28 | E1:20,FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 555596 / 6380 / 19156 / 3190 |
+| F3adk2F1+recompute | 4 | 133.33 | 2.404e-02 | 0.745 | failed at step 1: floor | - |  | 1206 | 403.0 | 54.9 | 2.00 | 51.0 (96) | 0 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 46717 / 408 / 2054 / 204 |
+| F3adk2F1+recompute | 8 | 266.67 | 4.808e-02 | 1.490 | failed at step 1: floor | - |  | 1809 | 205.0 | 52.1 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 58821 / 400 / 4182 / 200 |
+| F3adk2F1+recompute | 16 | 533.33 | 9.615e-02 | 2.981 | failed at step 1: floor | - |  | 3408 | 205.0 | 89.8 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 72543 / 400 / 8042 / 200 |
+| F3adk2F1+recompute | 32 | 1066.67 | 1.923e-01 | 5.962 | failed at step 1: floor | - |  | 6609 | 205.0 | 108.5 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[ad]-k2-F1(S0.001) | 92074 / 400 / 13440 / 200 |
 | F3adk2F2 | 0.25 | 8.33 | 1.502e-03 | 0.047 | STABLE | 7.69e-06 |  | 562 | 17.0 | 12.7 | 2.90 | 1.6 (2) | 0 | 0 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 23155 / 548 / 1814 / 274 |
 | F3adk2F2 | 0.5 | 16.67 | 3.005e-03 | 0.093 | STABLE | 4.61e-05 |  | 693 | 19.6 | 30.8 | 2.97 | 2.0 (3) | 0 | 3 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 37240 / 700 / 2736 / 350 |
 | F3adk2F2 | 1 | 33.33 | 6.010e-03 | 0.186 | STABLE | 5.96e-04 |  | 752 | 18.3 | 34.9 | 2.03 | 3.0 (3) | 0 | 1 | E1:30 | F3ad[dop_ad]-k2-F2(S0.001) | 51975 / 732 / 3324 / 366 |
@@ -735,6 +930,10 @@ heated MOVING spot: E13 'spot' (density spot advected at u = 0.3, Mach 0.3), hea
 | F3adk2F2 | 8 | 266.67 | 4.808e-02 | 1.490 | failed at step 1: floor | - |  | 1809 | 205.0 | 25.3 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S0.001) | 46038 / 400 / 7140 / 200 |
 | F3adk2F2 | 16 | 533.33 | 9.615e-02 | 2.981 | failed at step 1: non-finite | - |  | 3407 | 204.0 | 65.1 | 1.00 | 100.0 (100) | 1 | 0 | nonfinite:1 | F3ad[dop_ad]-k2-F2(S0.001) | 56426 / 400 / 12910 / 200 |
 | F3adk2F2 | 32 | 1066.67 | 1.923e-01 | 5.962 | failed at step 1: non-finite | - |  | 6608 | 204.0 | 84.6 | 1.00 | 100.0 (100) | 1 | 0 | nonfinite:1 | F3ad[dop_ad]-k2-F2(S0.001) | 72415 / 400 / 23258 / 200 |
+| F3adk2F2S6+tc | 1 | 33.33 | 6.010e-03 | 0.186 | STABLE | 5.95e-04 |  | 874 | 22.4 | 105.6 | 2.03 | 3.0 (3) | 0 | 1 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 52269 / 732 / 5822 / 366 |
+| F3adk2F2S6+tc | 2 | 66.67 | 1.202e-02 | 0.373 | STABLE | 5.66e-03 |  | 1965 | 52.0 | 418.4 | 3.67 | 4.8 (6) | 0 | 50 | E1:30 | F3ad[dop_ad]-k2-F2(S1e-06) | 183984 / 2120 / 25158 / 1060 |
+| F3adk2F2S6+tc | 4 | 133.33 | 2.404e-02 | 0.745 | failed at step 1: floor | - |  | 992 | 189.0 | 88.0 | 6.00 | 13.5 (18) | 0 | 4 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 35605 / 324 / 6214 / 162 |
+| F3adk2F2S6+tc | 8 | 266.67 | 4.808e-02 | 1.490 | failed at step 1: floor | - |  | 1809 | 205.0 | 145.9 | 1.00 | 100.0 (100) | 1 | 0 | FAIL_floor_gt_1e-3:1 | F3ad[dop_ad]-k2-F2(S1e-06) | 46855 / 400 / 14326 / 200 |
 
 ### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)
 
@@ -751,12 +950,12 @@ heated MOVING spot: E13 'spot' (density spot advected at u = 0.3, Mach 0.3), hea
 
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target | H | F1 | F2 | F3adk2F1 | F3adk2F2 | RK3 | split |
-|---|---|---|---|---|---|---|---|
-| 1e-02 | 7246 f, 637.0 s (CFL 1, T 0.19, err 6.0e-04) | 6839 f, 692.4 s (CFL 1, T 0.19, err 6.0e-04) | 4670 f, 157.3 s (CFL 1, T 0.19, err 6.0e-04) | 4852 f, 376.8 s (CFL 1, T 0.19, err 6.0e-04) | 4037 f, 187.3 s (CFL 1, T 0.19, err 6.0e-04) | 16644 f, 58.6 s (own h, T 5.96, err 6.0e-07) | 666 f, 24.9 s (own max, T 0.03, err 2.9e-03) |
-| 1e-03 | 7246 f, 637.0 s (CFL 1, T 0.19, err 6.0e-04) | 6839 f, 692.4 s (CFL 1, T 0.19, err 6.0e-04) | 4670 f, 157.3 s (CFL 1, T 0.19, err 6.0e-04) | 4852 f, 376.8 s (CFL 1, T 0.19, err 6.0e-04) | 4037 f, 187.3 s (CFL 1, T 0.19, err 6.0e-04) | 16644 f, 58.6 s (own h, T 5.96, err 6.0e-07) | 1997 f, 37.2 s (CFL 0.25, T 0.05, err 3.6e-04) |
-| 1e-04 | 10467 f, 639.3 s (CFL 0.5, T 0.09, err 4.6e-05) | 10231 f, 828.7 s (CFL 0.5, T 0.09, err 4.6e-05) | 6989 f, 189.1 s (CFL 0.5, T 0.09, err 4.6e-05) | 6087 f, 349.3 s (CFL 0.5, T 0.09, err 4.7e-05) | 7440 f, 330.2 s (CFL 0.5, T 0.09, err 4.6e-05) | 16644 f, 58.6 s (own h, T 5.96, err 6.0e-07) | none |
-| 1e-05 | 16017 f, 958.9 s (CFL 0.25, T 0.05, err 7.5e-06) | 15244 f, 824.5 s (CFL 0.25, T 0.05, err 7.8e-06) | 10220 f, 63.6 s (CFL 0.25, T 0.05, err 7.6e-06) | 10177 f, 432.5 s (CFL 0.25, T 0.05, err 7.7e-06) | 12067 f, 272.0 s (CFL 0.25, T 0.05, err 7.7e-06) | 16644 f, 58.6 s (own h, T 5.96, err 6.0e-07) | none |
+| target | H | H+nokept | H+recompute | F1 | F2 | F3adk2F1 | F3adk2F1+nokept | F3adk2F1+recompute | F3adk2F2 | F3adk2F2S6+tc | RK3 | split |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-02 | 7246 f, 637.0 s (CFL 1, T 0.19, err 6.0e-04) | 7118 f, 221.3 s (CFL 1, T 0.19, err 6.0e-04) | 10317 f, 203.2 s (CFL 1, T 0.19, err 6.0e-04) | 6839 f, 692.4 s (CFL 1, T 0.19, err 6.0e-04) | 4670 f, 157.3 s (CFL 1, T 0.19, err 6.0e-04) | 4852 f, 376.8 s (CFL 1, T 0.19, err 6.0e-04) | 4895 f, 456.1 s (CFL 1, T 0.19, err 6.0e-04) | 6227 f, 413.2 s (CFL 1, T 0.19, err 6.0e-04) | 4037 f, 187.3 s (CFL 1, T 0.19, err 6.0e-04) | 4691 f, 566.8 s (CFL 1, T 0.19, err 6.0e-04) | 16644 f, 58.6 s (own h, T 5.96, err 6.0e-07) | 666 f, 24.9 s (own max, T 0.03, err 2.9e-03) |
+| 1e-03 | 7246 f, 637.0 s (CFL 1, T 0.19, err 6.0e-04) | 7118 f, 221.3 s (CFL 1, T 0.19, err 6.0e-04) | 10317 f, 203.2 s (CFL 1, T 0.19, err 6.0e-04) | 6839 f, 692.4 s (CFL 1, T 0.19, err 6.0e-04) | 4670 f, 157.3 s (CFL 1, T 0.19, err 6.0e-04) | 4852 f, 376.8 s (CFL 1, T 0.19, err 6.0e-04) | 4895 f, 456.1 s (CFL 1, T 0.19, err 6.0e-04) | 6227 f, 413.2 s (CFL 1, T 0.19, err 6.0e-04) | 4037 f, 187.3 s (CFL 1, T 0.19, err 6.0e-04) | 4691 f, 566.8 s (CFL 1, T 0.19, err 6.0e-04) | 16644 f, 58.6 s (own h, T 5.96, err 6.0e-07) | 1997 f, 37.2 s (CFL 0.25, T 0.05, err 3.6e-04) |
+| 1e-04 | 10467 f, 639.3 s (CFL 0.5, T 0.09, err 4.6e-05) | 10574 f, 267.5 s (CFL 0.5, T 0.09, err 4.6e-05) | 16586 f, 245.4 s (CFL 0.5, T 0.09, err 4.6e-05) | 10231 f, 828.7 s (CFL 0.5, T 0.09, err 4.6e-05) | 6989 f, 189.1 s (CFL 0.5, T 0.09, err 4.6e-05) | 6087 f, 349.3 s (CFL 0.5, T 0.09, err 4.7e-05) | 6323 f, 441.2 s (CFL 0.5, T 0.09, err 4.6e-05) | 7461 f, 517.7 s (CFL 0.5, T 0.09, err 4.7e-05) | 7440 f, 330.2 s (CFL 0.5, T 0.09, err 4.6e-05) | none | 16644 f, 58.6 s (own h, T 5.96, err 6.0e-07) | none |
+| 1e-05 | 16017 f, 958.9 s (CFL 0.25, T 0.05, err 7.5e-06) | 15974 f, 146.9 s (CFL 0.25, T 0.05, err 7.6e-06) | 24692 f, 210.9 s (CFL 0.25, T 0.05, err 7.5e-06) | 15244 f, 824.5 s (CFL 0.25, T 0.05, err 7.8e-06) | 10220 f, 63.6 s (CFL 0.25, T 0.05, err 7.6e-06) | 10177 f, 432.5 s (CFL 0.25, T 0.05, err 7.7e-06) | 10177 f, 321.9 s (CFL 0.25, T 0.05, err 7.7e-06) | 12754 f, 470.7 s (CFL 0.25, T 0.05, err 7.7e-06) | 12067 f, 272.0 s (CFL 0.25, T 0.05, err 7.7e-06) | none | 16644 f, 58.6 s (own h, T 5.96, err 6.0e-07) | none |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)
 
@@ -850,7 +1049,7 @@ periodic double Sod shock tube on the E13 1D mirror (gamma = 5/3, R = 0.6, N = 1
 
 ## sod_h30
 
-periodic double Sod shock tube on the E13 1D mirror (gamma = 5/3, R = 0.6, N = 128, dx = 1/128): rho = 1, p = 1 for 0.25 <= x < 0.75, rho = 0.125, p = 0.1 elsewhere, u = 0 (two Riemann problems; periodic BCs as the rest of the mirror); linear-weight f, no limiter, no positivity clipping; tau_in 3e-3 (production flow-case value: a shock problem is a flow case); heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.007729, heat ratio 30, Mach 0, max(c+|u|) = 1.2910, h_RK3 = 1.8155e-04 (h_ac 5.4464e-03, h_heat 1.8155e-04).  Reference: pending.
+periodic double Sod shock tube on the E13 1D mirror (gamma = 5/3, R = 0.6, N = 128, dx = 1/128): rho = 1, p = 1 for 0.25 <= x < 0.75, rho = 0.125, p = 0.1 elsewhere, u = 0 (two Riemann problems; periodic BCs as the rest of the mirror); linear-weight f, no limiter, no positivity clipping; tau_in 3e-3 (production flow-case value: a shock problem is a flow case); heat ratio 30.  N = 128, dx = 1/128, kap0 = 0.007729, heat ratio 30, Mach 0, max(c+|u|) = 1.2910, h_RK3 = 1.8155e-04 (h_ac 5.4464e-03, h_heat 1.8155e-04).  Reference: hb = 4.4497e-05 = 0.2451 h_RK3, 134912 base steps, e_ref at T(CFL 32) 6.54e-05.
 
 
 ### Our scheme, per arm and CFL (30 steps; T = 31 dt)
@@ -898,14 +1097,27 @@ periodic double Sod shock tube on the E13 1D mirror (gamma = 5/3, R = 0.6, N = 1
 | F3adk2F2 | 16 | 533.33 | 9.682e-02 | 3.002 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | - |  | 3205 | 2.0 | 9.5 | 0.00 | - (None) | 0 | 0 | nonfinite_before_solve:1 | F3ad[dop_ad]-k2-F2(S0.001) | 99 / 0 / 0 / 0 |
 | F3adk2F2 | 32 | 1066.67 | 1.936e-01 | 6.003 | failed at step 1: non-finite: predictor (G0 non-finite before any pass) | - |  | 6406 | 2.0 | 17.5 | 0.00 | - (None) | 0 | 0 | nonfinite_before_solve:1 | F3ad[dop_ad]-k2-F2(S0.001) | 116 / 0 / 0 / 0 |
 
+### Comparators on the same f (equal time per CFL: each at the cell end time T = 31 dt)
+
+| CFL | T | RK3 own h_RK3: err / raw f / wall s | RK3 at the ladder dt: status, err / f / wall | corrected split at the ladder dt: status, err / flow f / heat-CG matvecs / wall | split own max (CFL 0.9): err / flow f / heat-CG matvecs / wall | e_ref |
+|---|---|---|---|---|---|---|
+| 0.25 | 0.047 | nonfinite at step 243 | nonfinite at step 1 | ok, 1.07e-02 / 93 / 5769 / 3.67 | nonfinite at step 1 | 2.12e-06 |
+| 0.5 | 0.094 | nonfinite at step 243 | nonfinite at step 1 | ok, 2.83e-02 / 93 / 8729 / 4.86 | nonfinite at step 1 | 1.37e-06 |
+| 1 | 0.188 | nonfinite at step 243 | nonfinite at step 1 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | nonfinite at step 1 | 1.92e-03 |
+| 2 | 0.375 | nonfinite at step 243 | nonfinite at step 1 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | nonfinite at step 1 | 2.47e-04 |
+| 4 | 0.750 | nonfinite at step 243 | nonfinite at step 1 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | nonfinite at step 1 | 6.03e-05 |
+| 8 | 1.501 | nonfinite at step 243 | nonfinite at step 1 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | nonfinite at step 1 | 2.04e-05 |
+| 16 | 3.002 | nonfinite at step 243 | nonfinite at step 1 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | nonfinite at step 1 | 2.21e-05 |
+| 32 | 6.003 | nonfinite at step 243 | nonfinite at step 1 | not_run: ladder dt above the split's acoustic max (CFL 0.9) | nonfinite at step 1 | 6.54e-05 |
+
 ### Cost at target error (cheapest stable cell per scheme; cost PER UNIT SIMULATED TIME: raw f / T and LOADED wall s / T; error at that cell's own end time T, listed; horizons differ between cells)
 
-| target |  |
-|---|
-| 1e-02 |  |
-| 1e-03 |  |
-| 1e-04 |  |
-| 1e-05 |  |
+| target | RK3 | split |
+|---|---|---|
+| 1e-02 | 16585 f, 54.7 s (own h, T 0.02, err 9.3e-03) | none |
+| 1e-03 | none | none |
+| 1e-04 | none | none |
+| 1e-05 | none | none |
 
 ### Same horizon: for each target, our stable cell meeting it with the least raw f per unit simulated time (any arm), and RK3 at h_RK3 and the corrected split at its own max step to the SAME end time T (absolute raw f and LOADED wall s to T)
 
@@ -927,48 +1139,79 @@ periodic double Sod shock tube on the E13 1D mirror (gamma = 5/3, R = 0.6, N = 1
 | wave_rest_h0 | F3adk2F2 | 16 | 4 | 32: floor at step 7 |
 | wave_rest_h30 | H | 1 | 1 | 2: floor at step 1 |
 | wave_rest_h30 | H+nokept | 2 | 2 | 4: floor at step 1 |
+| wave_rest_h30 | H+recompute | 1 | 1 | 2: floor at step 1 |
+| wave_rest_h30 | H+cs | 1 | 1 | 2: floor at step 1 |
 | wave_rest_h30 | F1 | 2 | 2 | 4: floor at step 1 |
 | wave_rest_h30 | F2 | 2 | 2 | 4: floor at step 1 |
 | wave_rest_h30 | F3adk2F1 | 0.5 | 0.5 | 1: floor at step 1 |
+| wave_rest_h30 | F3adk2F1+nokept | 0.5 | 0.5 | 1: floor at step 1 |
+| wave_rest_h30 | F3adk2F1+recompute | 0.5 | 0.5 | 1: floor at step 1 |
 | wave_rest_h30 | F3adk2F2 | 2 | 2 | 1: floor at step 1 |
+| wave_rest_h30 | F3adk2F2S6+tc | 2 | 2 | 1: floor at step 1 |
 | wave_rest_h1000 | H | 0.25 | 0.25 | 0.5: floor at step 18 |
+| wave_rest_h1000 | H+nokept | 0.25 | 0.25 | 0.5: floor at step 29 |
+| wave_rest_h1000 | H+recompute | 0.25 | 0.25 | 0.5: floor at step 3 |
+| wave_rest_h1000 | H+cs | - | - | 0.25: floor at step 25 |
 | wave_rest_h1000 | F1 | - | - | 0.25: floor at step 26 |
 | wave_rest_h1000 | F2 | 0.25 | 0.25 | 0.5: floor at step 5 |
 | wave_rest_h1000 | F3adk2F1 | 1 | 1 | 2: floor at step 1 |
 | wave_rest_h1000 | F3adk2F2 | 0.25 | 0.25 | 0.5: floor at step 26 |
 | spot_rest_h30 | H | 1 | 1 | 2: floor at step 1 |
 | spot_rest_h30 | H+nokept | 2 | 2 | 4: floor at step 1 |
+| spot_rest_h30 | H+recompute | 1 | 1 | 2: floor at step 1 |
+| spot_rest_h30 | H+cs | 1 | 1 | 2: floor at step 1 |
 | spot_rest_h30 | F1 | 2 | 2 | 1: floor at step 2 |
 | spot_rest_h30 | F2 | 2 | 2 | 1: floor at step 2 |
 | spot_rest_h30 | F3adk2F1 | 0.5 | 0.5 | 1: floor at step 1 |
+| spot_rest_h30 | F3adk2F1+nokept | 2 | 2 | 1: floor at step 1 |
+| spot_rest_h30 | F3adk2F1+recompute | 0.5 | 0.5 | 1: floor at step 1 |
 | spot_rest_h30 | F3adk2F2 | 2 | 2 | 1: floor at step 1 |
+| spot_rest_h30 | F3adk2F2S6+tc | 2 | 2 | 1: floor at step 1 |
 | wave_m03_h0 | H | 8 | 4 | 16: floor at step 2 |
+| wave_m03_h0 | H+nokept | 4 | 2 | 8: floor at step 1 |
+| wave_m03_h0 | H+recompute | 8 | 4 | 16: floor at step 2 |
 | wave_m03_h0 | F1 | 16 | 4 | 32: cell wall cap at step 25 |
 | wave_m03_h0 | F2 | 32 | 4 | none |
 | wave_m03_h0 | F3adk2F1 | 32 | 4 | none |
 | wave_m03_h0 | F3adk2F2 | 32 | 4 | none |
+| wave_m03_h0 | F3adk2F2S6+tc | 16 | 4 | none |
 | wave_m03_h30 | H | 2 | 2 | 4: floor at step 1 |
 | wave_m03_h30 | H+nokept | 2 | 2 | 4: floor at step 1 |
+| wave_m03_h30 | H+recompute | 2 | 2 | 4: floor at step 1 |
+| wave_m03_h30 | H+cs | 2 | 2 | 4: floor at step 1 |
 | wave_m03_h30 | F1 | 2 | 2 | 4: floor at step 1 |
 | wave_m03_h30 | F2 | 2 | 2 | 4: floor at step 1 |
 | wave_m03_h30 | F3adk2F1 | 2 | 2 | 4: floor at step 1 |
+| wave_m03_h30 | F3adk2F1+nokept | 2 | 2 | 4: floor at step 1 |
+| wave_m03_h30 | F3adk2F1+recompute | 2 | 2 | 4: floor at step 1 |
 | wave_m03_h30 | F3adk2F2 | 2 | 2 | 4: floor at step 1 |
+| wave_m03_h30 | F3adk2F2S6+tc | 4 | 4 | 8: floor at step 1 |
 | wave_m07_h0 | H | 8 | 4 | 16: pass cap at step 2 |
 | wave_m07_h0 | F1 | 8 | 4 | 16: cell wall cap at step 27 |
 | wave_m07_h0 | F2 | 32 | 4 | none |
 | wave_m07_h0 | F3adk2F1 | 16 | 4 | 32: cell wall cap at step 23 |
 | wave_m07_h0 | F3adk2F2 | 32 | 4 | none |
 | wave_m07_h30 | H | 2 | 2 | 4: floor at step 1 |
-| wave_m07_h30 | H+nokept | 1 | 1 | none |
+| wave_m07_h30 | H+nokept | 2 | 2 | 4: floor at step 1 |
+| wave_m07_h30 | H+recompute | 2 | 2 | 4: floor at step 1 |
+| wave_m07_h30 | H+cs | 2 | 2 | 4: floor at step 1 |
 | wave_m07_h30 | F1 | 1 | 1 | 2: floor at step 3 |
 | wave_m07_h30 | F2 | 1 | 1 | 2: floor at step 2 |
 | wave_m07_h30 | F3adk2F1 | 2 | 2 | 4: floor at step 1 |
+| wave_m07_h30 | F3adk2F1+nokept | 2 | 2 | 4: floor at step 1 |
+| wave_m07_h30 | F3adk2F1+recompute | 2 | 2 | 4: floor at step 1 |
 | wave_m07_h30 | F3adk2F2 | 2 | 2 | 4: floor at step 1 |
+| wave_m07_h30 | F3adk2F2S6+tc | 2 | 2 | 4: floor at step 1 |
 | spot_m03_h30 | H | 1 | 1 | 2: floor at step 1 |
+| spot_m03_h30 | H+nokept | 2 | 2 | 4: floor at step 1 |
+| spot_m03_h30 | H+recompute | 1 | 1 | 2: floor at step 1 |
 | spot_m03_h30 | F1 | 1 | 1 | 2: floor at step 1 |
 | spot_m03_h30 | F2 | 2 | 2 | 4: floor at step 1 |
 | spot_m03_h30 | F3adk2F1 | 1 | 1 | 2: floor at step 22 |
+| spot_m03_h30 | F3adk2F1+nokept | 2 | 2 | 4: floor at step 1 |
+| spot_m03_h30 | F3adk2F1+recompute | 1 | 1 | 2: floor at step 21 |
 | spot_m03_h30 | F3adk2F2 | 2 | 2 | 4: floor at step 1 |
+| spot_m03_h30 | F3adk2F2S6+tc | 2 | 2 | 4: floor at step 1 |
 | sod_h0 | H | 0.5 | 0.5 | 1: floor at step 5 |
 | sod_h0 | F1 | 0.5 | 0.5 | 1: floor at step 5 |
 | sod_h0 | F2 | 0.5 | 0.5 | 1: floor at step 5 |

@@ -97,7 +97,7 @@ Cost at target error: for each target, the cheapest STABLE cell of each scheme (
 
 | target | ours best | H (parent) | RK3 | corrected split | f ratio ours/RK3 | f ratio ours/split |
 |---|---|---|---|---|---|---|
-| 0.01 | none | none | none | none | - | - |
+| 0.01 | none | none | 16585 f/T, 54.7 s/T [loaded] (own h, err 9.3e-03) | none | - | - |
 | 0.001 | none | none | none | none | - | - |
 | 0.0001 | none | none | none | none | - | - |
 | 1e-05 | none | none | none | none | - | - |
