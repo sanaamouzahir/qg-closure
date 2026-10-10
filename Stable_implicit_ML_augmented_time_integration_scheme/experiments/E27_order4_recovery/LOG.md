@@ -394,3 +394,11 @@ Append-only. Times EDT, laptop clock.
   exactness (4th order) and shrinks the leading error by ≈ (1 − θ); 1D accuracy runs at θ = 0.7 started (laptop).
 - stall2 vs O1 floor2: not identical — floor2 hides only the FIRST stall of a step; stall2 defers every stall not
   immediately preceded by another stall.
+- 13:26 EDT (date) ORCD socket back (Sanaa re-auth); synced: all chains complete (GATE 87, GATE_T 35, GATE_TP 20
+  entries). pe_pfloor + T form holds every ceiling of pe_run + T form plus hot bump 1000 (E1 30, 4.53e-5, 3368 f, 31 s):
+  recommended adopted set (coordinator accepted, for Sanaa). Cost decomposition (report/GATE_cost_decomposition.md: units
+  per scheme step, start excluded, check sums exact); start interval = 85-90 % of the large-M heater / hot-bump cells.
+  Cost at equal error in three accountings (report/GATE_cost_equal_error.md): FAIL in all, gap with start excluded TGV
+  1.5-2.5x f, strong heater 2.2-3x, weak heater 5-6x, hot bump 3.3-3.7x (at 9-17x better accuracy). TGV inner-iteration
+  baseline for the acoustic factor: report/O1_tgv_inner_profile.md. Band TODO and E26 unpause DEFERRED (coordinator).
+  GATE_STATUS: FAIL-BEST (provisional) with decisions for Sanaa listed.
