@@ -55,3 +55,23 @@
   - Pair orders: 5→10 4.01, 10→20 3.96.
 - Tight marches queued for KH (2/5/10×) and Taylor–Green P3 (2/5×).
 - Tables now label every pair and flag the reference-limited ones (coordinator request). Cost vs RK3 is reported for every case.
+
+## 2026-10-10 15:21 EDT — verdicts: Kelvin–Helmholtz and Taylor–Green P3; scheduling change
+- **Kelvin–Helmholtz 64³: runs to 50×.**
+  - 100× fails at step 2: floor, 6 inner cap hits, 600 inner iterations in 6 passes.
+  - Errors at 400 h: 1.54e-9 / 6.91e-9 / 3.56e-8 / 1.62e-7 / 1.21e-6 / 2.56e-5 at 1/2/5/10/20/50×.
+  - Pair orders 2.17 / 1.79 / 2.19 / 2.90 / 3.34. None is reference-limited: the reference estimate is 3.4e-11, RK3 order 3.08.
+  - Floor-free (tight) marches: 2× 5.13e-9 (production 6.91e-9, partly solve error from the S0 1e-6 acceptances), 5× 3.56e-8 (identical). So the 2→5 order with the solve removed is 2.11, which is genuine.
+  - In this range x = Δt λ_heat is 2.5–12, the stiff range where the gate found order ≈ 2 for every weight set.
+  - Cost: ours ÷ split at our 10× error (1.62e-7) is 1.04 f / 1.62 wall; it gets worse at larger M (20×: 2.3 / 3.9; 50×: 34 / 93, where 7 refusals and 1480 inner iterations make 50× expensive).
+  - Ours ÷ RK3 at RK3's error (2.15e-9): 4.0× f, 11× wall. No win on this case.
+- **Taylor–Green P3 64³: runs to 100×, the largest rung** (100× = start + 3 steps; the window allows no larger M with ≥ 2 scheme steps).
+  - Errors at 400 h: 2.0e-11 / 1.98e-10 / 2.13e-10 / 3.43e-9 / 5.33e-8 / 1.87e-6 / 2.32e-5 at 1/2/5/10/20/50/100×.
+  - Pair orders: 1→2 3.29 (reference-limited, estimate 3.9e-12), 2→5 0.08 (anomalous; tight marches queued), 5→10 4.01, 10→20 3.96, 20→50 3.88, 50→100 3.63.
+  - Cost vs RK3 at its error (2.79e-10): 1.31× f, 4.05× wall (start excluded).
+  - Cost vs the split at the split's 1× error (8.25e-8): ours 645 f / 15.3 s (start excluded) vs 1200 f / 16.6 s, i.e. 0.54 f, 0.93 wall. **Second case where the base beats the split at equal error.** At the split's 2× error: 0.94 f / 1.76 wall.
+- FD epsilon ×10 and ×0.1 on the shocked cloud at 2× change the error by < 0.3%, so the FD slope is excluded as the low-M error source.
+  - The RK3 start interval's own error (at M = 1–2: 2–3e-9 on the cloud, 8–10e-9 on KH) is of the size of our low-M end errors. This is a candidate for C1 (start accuracy, not only start cost); not proven yet.
+- Scheduling (coordinator 15:10, preemptable starved for our fair share):
+  - new cases (KH at its largest Mach, the late shocked cloud) now run as one-entry jobs on mit_normal_gpu at nice 800 (code/e30_one.slurm; chain e30_C1, job 25516130; case subsets disjoint from the preemptable chains);
+  - the preemptable chains' future successors now carry nice 1100, behind O2's 1000. The two already-pending gen-2 links carry nice 0 (submitted before the change).

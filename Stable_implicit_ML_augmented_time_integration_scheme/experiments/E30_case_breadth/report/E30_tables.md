@@ -10,7 +10,7 @@ Reference (RK3 at h/4): ok, wall 30 s.
 RK3 at h_RK3: ok; error at K 0.000108; 1200 f, 7.7 s.
 RK3 at h_RK3/2: error at K 5.07e-05; RK3 observed order 1.09; reference error estimate e(h/2)/(2^p − 1) = 4.52e-05.
 
-| M | Δt | status | steps | error at K (or last) | pair order | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
+| M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 4.334e-03 | failed_step (step 12: floor over passes > 1e-3 |G0|) | 11/399 | 9.21e-05 at 10 h | — | 6 / 176 / 182 | 0.1 / 3.2 / 3.2 | {'E1': 10, 'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 22 / 55 (0) | 2.68e-05 |
 | 2 | 8.667e-03 | failed_step (step 6: floor over passes > 1e-3 |G0|) | 5/199 | 0.000183 at 10 h | — | 9 / 96 / 105 | 0.1 / 1.7 / 1.8 | {'E1': 4, 'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 12 / 31 (0) | 0.000319 |
@@ -37,14 +37,14 @@ Reference (RK3 at h/4): ok, wall 30 s.
 RK3 at h_RK3: ok; error at K 1.83e-08; 1200 f, 7.6 s.
 RK3 at h_RK3/2: error at K 2.03e-09; RK3 observed order 3.17; reference error estimate e(h/2)/(2^p − 1) = 2.54e-10.
 
-| M | Δt | status | steps | error at K (or last) | pair order | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
+| M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 1.473e-04 | ok | 399/399 | 1.25e-09 | — | 6 / 5586 / 5592 | 0.1 / 99.3 / 99.3 | {'E1': 399} | 0 / 0 | 798 / 1596 (0) | 7.39e-08 |
-| 2 | 2.947e-04 | ok | 199/199 | 4.69e-09 | 1.91 | 9 / 2786 / 2795 | 0.1 / 49.9 / 50.0 | {'E1': 199} | 0 / 0 | 398 / 796 (0) | 7.08e-07 |
-| 5 | 7.367e-04 | ok | 79/79 | 5.01e-08 | 2.59 | 18 / 1398 / 1416 | 0.1 / 26.8 / 26.9 | {'E1': 79} | 0 / 0 | 158 / 462 (0) | 3.34e-06 |
-| 10 | 1.473e-03 | ok | 39/39 | 7.19e-07 | 3.84 | 33 / 702 / 735 | 0.2 / 14.1 / 14.3 | {'E1': 39} | 0 / 0 | 78 / 234 (0) | 2.95e-05 |
-| 20 | 2.947e-03 | ok | 19/19 | 1.11e-05 | 3.94 | 63 / 428 / 491 | 0.4 / 9.4 / 9.8 | {'E1': 19} | 0 / 0 | 38 / 157 (0) | 0.000141 |
-| 50 | 7.367e-03 | ok | 7/7 | 0.000366 | 3.82 | 153 / 410 / 563 | 1.0 / 10.9 / 11.9 | {'E1': 7} | 0 / 0 | 14 / 184 (0) | 0.00143 |
+| 2 | 2.947e-04 | ok | 199/199 | 4.69e-09 | 1→2: 1.91 (reference-limited) | 9 / 2786 / 2795 | 0.1 / 49.9 / 50.0 | {'E1': 199} | 0 / 0 | 398 / 796 (0) | 7.08e-07 |
+| 5 | 7.367e-04 | ok | 79/79 | 5.01e-08 | 2→5: 2.59 | 18 / 1398 / 1416 | 0.1 / 26.8 / 26.9 | {'E1': 79} | 0 / 0 | 158 / 462 (0) | 3.34e-06 |
+| 10 | 1.473e-03 | ok | 39/39 | 7.19e-07 | 5→10: 3.84 | 33 / 702 / 735 | 0.2 / 14.1 / 14.3 | {'E1': 39} | 0 / 0 | 78 / 234 (0) | 2.95e-05 |
+| 20 | 2.947e-03 | ok | 19/19 | 1.11e-05 | 10→20: 3.94 | 63 / 428 / 491 | 0.4 / 9.4 / 9.8 | {'E1': 19} | 0 / 0 | 38 / 157 (0) | 0.000141 |
+| 50 | 7.367e-03 | ok | 7/7 | 0.000366 | 20→50: 3.82 | 153 / 410 / 563 | 1.0 / 10.9 / 11.9 | {'E1': 7} | 0 / 0 | 14 / 184 (0) | 0.00143 |
 | 100 | 1.473e-02 | failed_step (step 2: nonfinite_before_solve) | 1/3 | 8.34e-09 at 100 h | — | 303 / 1 / 304 | 1.9 / 0.0 / 2.0 | {'nonfinite_before_solve': 1} | 0 / 0 | 0 / 0 (0) | — |
 
 Corrected split: | M | status | error at K | f | wall s | substeps | its max step at t0 / h |
@@ -58,10 +58,57 @@ Corrected split: | M | status | error at K | f | wall s | substeps | its max ste
 | 100 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 38.27 |
 Split at its own largest step: ok, error at K 0.00179, 33 f, 0.7 s, mean step 36.36 h.
 
+## Kelvin–Helmholtz 64³ (h_RK3 = 3.8346e-04, window 400 h_RK3)
+
+Reference (RK3 at h/4): ok, wall 30 s.
+RK3 at h_RK3: ok; error at K 2.15e-09; 1200 f, 7.6 s.
+RK3 at h_RK3/2: error at K 2.54e-10; RK3 observed order 3.08; reference error estimate e(h/2)/(2^p − 1) = 3.4e-11.
+
+| M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 3.835e-04 | ok | 399/399 | 1.54e-09 | — | 6 / 5586 / 5592 | 0.1 / 99.4 / 99.4 | {'E1': 373, 'S0_rel1e-6': 26} | 0 / 0 | 798 / 1596 (0) | 9.56e-08 |
+| 2 | 7.669e-04 | ok | 199/199 | 6.91e-09 | 1→2: 2.17 | 9 / 2906 / 2915 | 0.1 / 52.6 / 52.7 | {'E1': 46, 'S0_rel1e-6': 153} | 0 / 0 | 402 / 852 (0) | 9.99e-07 |
+| 5 | 1.917e-03 | ok | 79/79 | 3.56e-08 | 2→5: 1.79 | 18 / 1814 / 1832 | 0.1 / 36.6 / 36.8 | {'E1': 79} | 0 / 0 | 182 / 646 (0) | 3.55e-06 |
+| 10 | 3.835e-03 | ok | 39/39 | 1.62e-07 | 5→10: 2.19 | 33 / 1078 / 1111 | 0.2 / 23.8 / 24.1 | {'E1': 39} | 0 / 0 | 78 / 422 (0) | 2.14e-05 |
+| 20 | 7.669e-03 | ok | 19/19 | 1.21e-06 | 10→20: 2.90 | 63 / 902 / 965 | 0.4 / 23.0 / 23.5 | {'E1': 19} | 0 / 0 | 38 / 394 (0) | 0.000162 |
+| 50 | 1.917e-02 | ok | 7/7 | 2.56e-05 | 20→50: 3.34 | 153 / 3016 / 3169 | 1.0 / 144.4 / 145.4 | {'E1': 7} | 7 / 0 | 21 / 1480 (0) | 0.000277 |
+| 100 | 3.835e-02 | failed_step (step 2: floor over passes > 1e-3 |G0|) | 1/3 | 0.00161 at 200 h | — | 303 / 1214 / 1517 | 1.9 / 56.7 / 58.6 | {'FAIL_floor_gt_1e-3': 1} | 0 / 0 | 6 / 600 (6) | — |
+
+Corrected split: | M | status | error at K | f | wall s | substeps | its max step at t0 / h |
+|---|---|---|---|---|---|---|
+| 1 | ok | 1.26e-07 | 1200 | 16.5 | 400 | 18.42 |
+| 2 | ok | 5.69e-07 | 600 | 8.6 | 200 | 18.42 |
+| 5 | ok | 3.68e-06 | 240 | 3.5 | 80 | 18.42 |
+| 10 | ok | 1.55e-05 | 120 | 2.0 | 40 | 18.42 |
+| 20 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 18.42 |
+| 50 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 18.42 |
+| 100 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 18.42 |
+Split at its own largest step: ok, error at K 5.42e-05, 66 f, 1.1 s, mean step 18.18 h.
+
 ## Taylor–Green P3 64³ (h_RK3 = 2.7306e-04, window 400 h_RK3)
 
 Reference (RK3 at h/4): ok, wall 30 s.
+RK3 at h_RK3: ok; error at K 2.79e-10; 1200 f, 7.6 s.
+RK3 at h_RK3/2: error at K 3.1e-11; RK3 observed order 3.17; reference error estimate e(h/2)/(2^p − 1) = 3.87e-12.
 
-| M | Δt | status | steps | error at K (or last) | pair order | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
+| M | Δt | status | steps | error at K (or last) | pair order (reference-limited when the smaller error < 10 × the reference error estimate) | f start / steps / total | wall start / steps / total | clauses | refusals / band | passes / inner (cap hits) | max ‖G‖/‖G0‖ accepted |
 |---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 2.731e-04 | ok | 399/399 | 2.03e-11 | — | 6 / 5586 / 5592 | 0.1 / 98.9 / 98.9 | {'S0_rel1e-6': 399} | 0 / 0 | 798 / 1596 (0) | 1.02e-09 |
+| 2 | 5.461e-04 | ok | 199/199 | 1.98e-10 | 1→2: 3.29 (reference-limited) | 9 / 2786 / 2795 | 0.1 / 50.4 / 50.5 | {'S0_rel1e-6': 199} | 0 / 0 | 398 / 796 (0) | 7.94e-08 |
+| 5 | 1.365e-03 | ok | 79/79 | 2.13e-10 | 2→5: 0.08 | 18 / 1640 / 1658 | 0.1 / 31.9 / 32.1 | {'E1': 57, 'S0_rel1e-6': 22} | 0 / 0 | 207 / 534 (0) | 1.21e-06 |
+| 10 | 2.731e-03 | ok | 39/39 | 3.43e-09 | 5→10: 4.01 | 33 / 1080 / 1113 | 0.2 / 22.6 / 22.9 | {'E1': 39} | 0 / 0 | 115 / 386 (0) | 3.6e-05 |
+| 20 | 5.461e-03 | ok | 19/19 | 5.33e-08 | 10→20: 3.96 | 63 / 670 / 733 | 0.4 / 15.5 / 15.9 | {'E1': 19} | 0 / 0 | 56 / 260 (0) | 0.000114 |
+| 50 | 1.365e-02 | ok | 7/7 | 1.87e-06 | 20→50: 3.88 | 153 / 490 / 643 | 1.0 / 14.3 / 15.3 | {'E1': 7} | 0 / 0 | 21 / 217 (0) | 0.000294 |
+| 100 | 2.731e-02 | ok | 3/3 | 2.32e-05 | 50→100: 3.63 | 303 / 1290 / 1593 | 1.9 / 66.9 / 68.8 | {'E1': 3} | 3 / 0 | 9 / 633 (0) | 0.00054 |
+
+Corrected split: | M | status | error at K | f | wall s | substeps | its max step at t0 / h |
+|---|---|---|---|---|---|---|
+| 1 | ok | 8.25e-08 | 1200 | 16.6 | 400 | 36.20 |
+| 2 | ok | 3.69e-07 | 600 | 8.4 | 200 | 36.20 |
+| 5 | ok | 2.33e-06 | 240 | 3.7 | 80 | 36.20 |
+| 10 | ok | 9.45e-06 | 120 | 2.1 | 40 | 36.20 |
+| 20 | ok | 3.88e-05 | 60 | 1.1 | 20 | 36.20 |
+| 50 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 36.20 |
+| 100 | not_run:ladder_step_exceeds_split_max | — | None | — | None | 36.20 |
+Split at its own largest step: ok, error at K 0.000135, 33 f, 0.6 s, mean step 36.36 h.
 

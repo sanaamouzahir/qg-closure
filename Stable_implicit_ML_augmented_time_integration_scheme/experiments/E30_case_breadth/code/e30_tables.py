@@ -17,7 +17,8 @@ COMP = os.path.join(RES, "GATE", "e26_comparators", "entries")
 REP = os.path.join(E30, "report")
 K = 400
 NAMES = {"B2_64": "blast 64³", "BLOBcm_64": "shocked cloud 64³", "KHr_64": "Kelvin–Helmholtz 64³",
-         "TGVm_64": "Taylor–Green P3 64³", "SLABprm_64": "slab with pressure 64³"}
+         "TGVm_64": "Taylor–Green P3 64³", "SLABprm_64": "slab with pressure 64³",
+         "KHm_64": "Kelvin–Helmholtz 64³ (largest-Mach state)", "BLOBcr_64": "shocked cloud 64³ (late, lowest-stiffness state)"}
 LADDER = [1, 2, 5, 10, 20, 50, 100]
 
 

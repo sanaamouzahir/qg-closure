@@ -65,8 +65,14 @@ NEWCASES = {
     "SLABprm_64": {"state": "SLABprm", "grid": 64, "kind": "flow", "arm": "gt", "fam": "SLABprm",
                    "family": "taylor_green", "name": "slab with pressure 64^3", "t0": 0.7204285517947614,
                    "h": 0.001229579318116269},
+    "KHm_64": {"state": "KHm", "grid": 64, "kind": "flow", "arm": "gt", "fam": "KHm", "family": "taylor_green",
+               "name": "Kelvin-Helmholtz 64^3 (largest-Mach state)", "t0": 0.3000022232441948,
+               "h": 0.00011266830175945046},
+    "BLOBcr_64": {"state": "BLOBcr", "grid": 64, "kind": "flow", "arm": "b", "fam": "BLOBcr", "family": "blast",
+                  "name": "shocked cloud 64^3 (lowest-stiffness state, late)", "t0": 0.9001001363167173,
+                  "h": 0.0002004892727224421},
 }
-ORDER = ["B2_64", "BLOBcm_64", "KHr_64", "TGVm_64", "SLABprm_64"]
+ORDER = ["B2_64", "BLOBcm_64", "KHr_64", "TGVm_64", "SLABprm_64", "KHm_64", "BLOBcr_64"]
 for _c, _v in NEWCASES.items():
     Z.CASES[_c] = dict(_v, K=K, ladder=list(LADDER), lock=[], cbase=[10], ref="own", group="R")
     GB.STATE_FAMILY.setdefault(_v["state"], _v["family"])
