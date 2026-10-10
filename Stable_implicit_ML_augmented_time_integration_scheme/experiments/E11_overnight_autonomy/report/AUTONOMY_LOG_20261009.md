@@ -132,3 +132,34 @@ ORCD CALL HUNG 10:04 EDT (rc=124, zero bytes over the refreshed socket while ano
   different poles and set shas verified).
   Activity: E27 LOG 23:52, Part B' 00:24, E29 00:36 (single-Horner A_lin, fixed-window ladder after the
   different-end-time incident), E28 00:15. No lane silent > 3 h with work pending.
+- 03:50 HEARTBEAT (weekend checker, read-mostly; nothing submitted, nothing killed).
+  ORCD (orcdw up, 03:47): RUNNING temperature-form gate chains e27_GT2 25473068 (strong heater, node4108, since 02:53;
+  now LOCK|H1_128|x90) and e27_GT3 25473069 (weak heater, node3508, since 03:41; NEW|Q1a_128|x10|g failed_step at
+  step 198, G/G0 0.426, same as production 6c -> consistent with "T form does not rescue"). PENDING
+  (QOSMaxGRESPerUser): e27_GTP 25478687 (pe_pfloor + T form reserve), e27_GT1 25474983, e27_GC3 25474758 (successors,
+  likely empty: their chains reported remaining 0), o2_STALL 25475617 (priority 256285 < gate 257185); e27_GT3
+  25478908 / e27_GT2 25476194 = Dependency successors. GPU 2/2, both gate. No O2 job started after 02:10 (last O2
+  start o2_CG 25468579 at 01:42); O2 is at <= 1 GPU. sacct 4 h: no FAILED/TIMEOUT/OOM/NODE_FAIL; cancellations are
+  owner cancels (O2 chain re-heads, GT first submission). GPU-visibility asserts ('not an L40S: cpu') in the last 3 h:
+  0 (the one in the 6 h log window is e26_splfdiag_cpu 25457959, 22:13, CPU partition; the C2 case at ~01:40 was
+  already requeued as C3 and is now asserted at job start).
+  Gate: GATE_STATUS 03:39 IN PROGRESS (candidate pe_run + T-form 6c). Orders recomputed from error pairs at common
+  times: TGV 128^3 10->20 3.64, 20->40 4.77, 40->80 2.40, 80->120 at 240 h 2.16 (common checkpoint now stated:
+  00:50 flag resolved); floor-free 3.86 / 3.46; running 1.71 / 2.27; strong heater 0.98 / 1.00 / 1.02 / 1.00; weak
+  heater 50->90 0.95, 100->300 1.04; hot bump 50->100->200->500 1.21 / 1.06 / 0.88; GATE_T TGV 20->40 4.65
+  (1.638e-9 -> 4.10e-8). All match.
+  Laptop: 0.68 / 15.8 GB free. Python: E29 p4_ladder 30888 (1.08 GB private, 528 CPU-s), p5_inner_diag diag11 21944
+  (0.82 GB, 46 CPU-s), E28 t7_recheck 17284 and t8_march 29428 (0.6 CPU-s each since ~01:00). CPU-time unchanged over
+  a 20 s sample for all four -> NO laptop cell is computing. E29 ladder win36_peT: last cell finished 02:41 (CFL 1 AC,
+  35/35, err 3.13e-5), idle at its 0.8 GB gate since. heat-1000 reference pid 20136 has finished (comp json 03:04).
+  Anomalies: (1) LAPTOP DEADLOCK: diag11 (21944) was to be stopped "after its current cell" (A1 incident 03:27,
+  watcher logs/kill_diag11.log empty), but it is idle - apparently itself waiting at P4.wait_ram before its next cell
+  (p5_inner_diag.py line 23) - while holding 0.82 GB; the ladder waits for 0.8 GB, E28 T8 waits for 1.5 GB. The
+  watcher will not fire; the INCIDENT_LOG entry "diagnostic stopped" is not yet true. Owner (A1) action needed.
+  (2) E28 LOG 03:16 says T8 "kept running"; it is RAM-gated (t8_ramgate 1.5 GB) and has not computed since ~01:00.
+  (3) E27 LOG 03:38: "TGV 2-120x 0.1-1 %" vs the same line's 20x 1.638e-9 vs 1.777e-9 (7.8 %) and 40x 4.10e-8 vs
+  4.84e-8 (15 %): the 0.1-1 % range does not cover 20x/40x (solve-error-inflated cells); wording to fix.
+  (4) Part B' items 4-6 still stamped "~03:30/~05:30" (known, 00:50 flag).
+  INCIDENT_LOG: weekend entries already committed by A1 in 2f4d856b (03:50, no trailer); nothing left to commit.
+  Activity: E27 LOG 03:38, GATE_STATUS 03:39, Part B' 02:29, O1_tables 20:53 (no new O1 table since; GATE_STATUS
+  carries the numbers), E29 03:27, E28 03:16. No lane silent > 3 h with work pending (E29 ladder cells 1 h 9 min idle).
