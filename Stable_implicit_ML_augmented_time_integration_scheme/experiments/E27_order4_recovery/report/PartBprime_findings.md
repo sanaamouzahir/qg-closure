@@ -128,3 +128,23 @@ Content unchanged. Times from here on are `date` output (EDT).
    Testing now (gate configuration, ONE change): register the floor only after TWO consecutive no-progress passes
    ('stall2', code/o2_cg.py entries ST|…) on strong heater 1000 / 450 h, Taylor–Green 20 / 120 / 150 × (150× failed in
    the gate), weak heater 400 h.
+
+9. (2026-10-10 02:29 EDT) REPORT TO MAIN / FOR THE GATE (follow-up arm candidate) — 'stall2' stop rule raises the heater ceilings.
+   ONE change against the gate cell (o1_gate.run_new_gate: pe_run, production Horner form, E25 guard WITH band,
+   --xla_gpu_deterministic_ops): the floor is registered only after TWO consecutive passes without a 10 % decrease of
+   the true |G| (code/o2_cg.py make_stall2; deferred passes are logged). Everything else, every acceptance clause and
+   the band, unchanged.
+   | cell | gate (production rule) | stall2 | deferred stalls |
+   |---|---|---|---|
+   | strong heater 128³, 1000 h_RK3 (Δt 2.802e-3) | FAIL at step 2 (floor 2.0e-2 |G0|) | ok 8/8 steps, 35 passes, 231 f raw, 55 s, error 1.433e-4 at 9000 h | 5 |
+   | strong heater 128³, 450 h_RK3 | ok 19/19, 51 passes, 227 f, 40 s, 7.052e-5 | identical (227 f, 39 s, 7.052e-5) | 0 |
+   | weak heater 128³, 400 h_RK3 (Δt 9.239e-3) | FAIL at step 2 (floor) | ok 5/5 steps, 23 passes, 229 f, 50 s, error 4.140e-4 at 2000 h | 4 |
+   | Taylor–Green 128³, 20× | ok, 57 passes, 602 f, 67 s, 1.777e-9 | identical | 0 |
+   | Taylor–Green 128³, 120× | ok, 4 passes, 488 f, 73 s, 6.915e-7 | identical | 0 |
+   | Taylor–Green 128³, 150× | FAIL at step 2 (pass 3) | FAIL at step 2 (pass 4) | 2 |
+   Mechanism (strong heater, true |G|/|G0| per pass with a tight inner solve): 3.5e-3 → 4.7e-3 → 9.4e-5 → 2.1e-5 →
+   1.0e-6 → 3e-7 — one non-monotone pass, then quadratic-ish convergence; the production rule declares the floor at
+   the non-monotone pass. Tightening τ_in alone does not cure it (3e-3: floor 6.1e-3; 3e-4: floor 3.8e-3; both FAIL) and
+   costs +19 … +53 % f at 450 h. Not yet done: replicas (deterministic ops make the cells reproducible), the hot bump,
+   the answer checks of the rescued cells, the strong heater beyond 1000 h. stall2 costs at most one extra pass per
+   genuinely stalled step (a real floor is then confirmed one pass later).

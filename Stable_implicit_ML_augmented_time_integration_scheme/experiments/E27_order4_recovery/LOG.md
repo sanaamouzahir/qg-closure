@@ -360,3 +360,4 @@ Append-only. Times EDT, laptop clock.
   pending only), running o2_CG 25468579 restricted to its stall2/τ_in cells (results/O2/KINDS_25468579), one serial
   chain after it: o2_S6 25474141 → SD2 → heat-CG cells → S2 → S64 (o2_job.slurm chain mode, nice 1000, afterany on the
   previous link; sbatch --export kinds use "+" not ",").
+- 2026-10-10 02:29 EDT stall2 cells done (table in report/PartBprime_findings.md item 9): strong heater 1000 h and weak heater 400 h rescued (gate fails at step 2 in both), no change where no stall occurs (TG 20/120×, H1 450 h identical), TG 150× still fails.
