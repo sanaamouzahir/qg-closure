@@ -44,13 +44,38 @@ Coordinator decision (recorded): E29 (acoustic factor) proceeds to the cluster o
 pe_pfloor if GATE_TP favours it — it does on the hot bump); the failing gate item is cost, which on Taylor–Green is the
 acoustic inner-iteration count the acoustic factor removes; heater cost goes to a separate cost lane.
 
+## Cost at equal error — three accountings (revised 2026-10-10 13:3x after the start-interval reconciliation)
+Full tables: report/GATE_cost_equal_error.md (code/o1_cost_equal.py). Ours = pe_pfloor + T-form 6c (GATE_TP; pe_run + T
+form in the same file, within ~15 %). (a) as run, start included; (b) scheme steps only, start excluded, error still at
+the window end (caveat: it still carries the RK3 start's accuracy benefit); (c) start amortised over a production run of
+10 gate windows. Comparators at their own complete cost; split cost interpolated log-log at OUR error (no extrapolation).
+| case, our cell (error) | split cost at that error, f / wall | ours ÷ split, f / wall: (a) | (b) | (c) |
+|---|---|---|---|---|
+| TGV 128³ 40× (4.3e-8) | 336 / 15.9 | 1.82 / 5.05 | 1.45 / 4.63 | 1.49 / 4.68 |
+| TGV 128³ 80× (2.5e-7) | 132 / 6.8 | 4.36 / 10.7 | 2.52 / 8.83 | 2.71 / 9.02 |
+| strong heater 90× (1.4e-5) | 239 / 21.7 | 4.08 / 5.75 | 2.94 / 5.08 | 3.06 / 5.15 |
+| strong heater 450× (7.05e-5) | 93 / 11.8 | 16.7 / 10.4 | 2.24 / 4.24 | 3.69 / 4.85 |
+| weak heater 50× (5.75e-5) | 87 / 8.3 | 6.63 / 8.94 | 4.87 / 7.94 | 5.04 / 8.04 |
+| weak heater 300× (3.4e-4) | 24 / 3.5 | 44.4 / 23.1 | 6.18 / 9.53 | 10.0 / 10.9 |
+| hot bump (equal TIME per cell, 50–500): ours 9–17× more accurate | — | 4.9–20 / 5.5–12 | 3.3–3.7 / 5.0–5.7 | 3.4–5.3 / — |
+RK3 at h_RK3: its error lies below our whole curve on every case (TGV 4.1e-12 for 1200 f / 34 s; strong heater 8.4e-8 for
+27 000 f; weak heater 6.4e-7 for 8100 f), so no equal-error ratio exists without extrapolation; on the heaters RK3 costs
+far more f than any of our cells (27 000 vs ≤ 6328).
+Reconciliation of the coordinator's estimate for the strong heater (split "≈ 225 f at 7e-5, roughly equal"): the split's
+error is not linear in Δt there — slope 1.70 between 90× and 450× and 1.68 between 450× and 1000× — so the split reaches
+7.05e-5 at ≈ 93 f (between its 90× and 450× cells); our 450× scheme steps cost 209 f → (b) 2.2× f, 4.2× wall.
+**Revised cost verdict per case:** FAIL in every accounting, but by much less than the as-run numbers suggested once the
+start is excluded or amortised: TGV 1.5–2.5× f (5–9× wall; acoustic inner iterations — the acoustic factor's target),
+strong heater 2.2–3× f (4–5× wall), weak heater 5–6× f (8–10× wall), hot bump 3.3–3.7× f at 9–17× better accuracy. A cheap
+starter (C1) removes the start term; the remaining gap is per-step cost (f and wall per scheme step).
+
 ## Gate items (weekend orders; production-6c numbers unless marked T; T-form costs are within ±10 % f)
 | item | Taylor–Green 128³ | strong heater 128³ | weak heater 128³ | hot bump 64³ |
 |---|---|---|---|---|
 | order ≥ 3.5 | PASS in the non-stiff range: scheme (floor-free) 3.86 (20→40×), 3.46 (40→80×); production 3.64 (10→20×, 10× at the solver floor); stiff range ≈ 2.2–2.4 (structural, every set incl. exact φ) | not judgeable: every method ≈ first order on this case (RK3 0.56–0.88 in the front band, split ≈ 1, ours 0.98–1.0, weights irrelevant) | not judgeable: ≈ first order (0.95), as the split | (not a ladder at common time) |
 | no failed guarded step to the ceiling | PASS with T form (150× and 200× pass; 200× = window limit); production 6c: ceiling [135, 150) | PASS to 450 h (1000 h fails for every set: ruled ceiling 450 h) | FAIL at 10× and 20× — config finding, same cells fail with the running weights (decision for Sanaa); 400× fails at step 1 | 500 passes; 1000 FAILS with pe_run (running weights and pe_pfloor pass) |
 | answer checks, 2 cells, deterministic | 10×: 4/10 (T: 5/10), 40×: 3/10 (T: 9/10) — not all steps pass | 90×: 10/10; 450×: 9/10 | 20×: 10/10; 90×: in GATE_T | 50/200: pending |
-| cost at target error vs RK3 and the corrected split | FAIL: RK3 at h reaches 4.1e-12 for 1200 f / 34 s, below the scheme's whole curve (best 3.1e-11 at 1684 f / 171 s); vs split at 1.48e-8: 0.96× f, 2.24× wall | FAIL vs split at equal error: 4.3–4.5× f, 6–9× wall (20×–90× targets); RK3's 8.4e-8 is below the scheme curve | FAIL vs split: 7.4× f / 8.4× wall at 6.1e-5, 38× f / 22× wall at 2.8e-4 | equal time: scheme 18× more accurate than the split at 5–20× its f cost; RK3 far more accurate at 10–30× the f |
+| cost at target error vs RK3 and the corrected split | FAIL (revised with start excluded / amortised: see the cost section above): RK3 at h reaches 4.1e-12 for 1200 f / 34 s, below the scheme's whole curve (best 3.1e-11 at 1684 f / 171 s); vs split at 1.48e-8: 0.96× f, 2.24× wall | FAIL vs split at equal error: 4.3–4.5× f, 6–9× wall (20×–90× targets); RK3's 8.4e-8 is below the scheme curve | FAIL vs split: 7.4× f / 8.4× wall at 6.1e-5, 38× f / 22× wall at 2.8e-4 | equal time: scheme 18× more accurate than the split at 5–20× its f cost; RK3 far more accurate at 10–30× the f |
 Tables: report/GATE_tables.md (production 6c), report/GATE_T_tables.md (T form, partial). Determinism: verified (below).
 Verdict logic: the order item passes where it can be judged; the cost item fails on every case with this solver
 configuration; the weak heater's failures are a config property. Final status after GATE_T and GATE_TP complete and
