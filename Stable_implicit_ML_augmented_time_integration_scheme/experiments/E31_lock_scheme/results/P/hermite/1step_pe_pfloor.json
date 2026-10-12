@@ -1,0 +1,58 @@
+{
+ "doc": "E31 lane P, item 1 DIAGNOSTIC (attribution of the Hermite-vs-oracle end-error gap in p_hermite_1d.py).\n\nSame 1D setting (O2-10 \"nl\", developed state u(t_dev), set weights, tight solve).  Per M in {16, 8, 4, 2}, one step each\nfrom the exact reference data, error |(u - u_ref) w| against the RK4 h_RK3/32 reference at the step's end:\n  herm   : the Hermite one-step form from u(t_dev) to t_dev + dt (as p_hermite_1d.py), FD constant eps_c in {1e-6, 1e-7, 1e-8};\n  regular: one regular scheme step from the exact history u(t_dev), u(t_dev + dt) to t_dev + 2 dt (eps_c 1e-7).\nExpected (non-stiff modes): local error ratio Hermite / regular = (1/720) / (7/1440) = 2/7 = 0.286.\nIf herm changes with eps_c, the FD product dominates the start error.\nUsage: python p_hermite_1step.py <set>  ->  ../results/P/hermite/1step_<set>.json\n",
+ "set": "pe_pfloor",
+ "cells": {
+  "16": {
+   "M": 16,
+   "x_max": 36.144,
+   "herm_eps1e-06": 1.2906942419316238e-09,
+   "herm_eps1e-06_stop": "tight_1e-10",
+   "herm_eps1e-07": 1.3018626991887003e-09,
+   "herm_eps1e-07_stop": "tight_floor",
+   "herm_eps1e-08": 1.3030163493462694e-09,
+   "herm_eps1e-08_stop": "tight_floor",
+   "regular": 2.950819933658068e-09,
+   "regular_stop": "tight_floor",
+   "ratio_herm_over_regular": 0.4411867645121975
+  },
+  "8": {
+   "M": 8,
+   "x_max": 18.072,
+   "herm_eps1e-06": 6.03361958537682e-11,
+   "herm_eps1e-06_stop": "tight_floor",
+   "herm_eps1e-07": 6.232724665917258e-11,
+   "herm_eps1e-07_stop": "tight_floor",
+   "herm_eps1e-08": 6.252073827967232e-11,
+   "herm_eps1e-08_stop": "tight_floor",
+   "regular": 1.795412729347464e-10,
+   "regular_stop": "tight_floor",
+   "ratio_herm_over_regular": 0.34714718036907977
+  },
+  "4": {
+   "M": 4,
+   "x_max": 9.036,
+   "herm_eps1e-06": 2.144379819356516e-12,
+   "herm_eps1e-06_stop": "tight_floor",
+   "herm_eps1e-07": 2.445095749619718e-12,
+   "herm_eps1e-07_stop": "tight_floor",
+   "herm_eps1e-08": 2.467123696167422e-12,
+   "herm_eps1e-08_stop": "tight_floor",
+   "regular": 9.10877788151678e-12,
+   "regular_stop": "tight_1e-10",
+   "ratio_herm_over_regular": 0.26843290959824834
+  },
+  "2": {
+   "M": 2,
+   "x_max": 4.518,
+   "herm_eps1e-06": 4.267303385800042e-14,
+   "herm_eps1e-06_stop": "tight_floor",
+   "herm_eps1e-07": 8.389609193747667e-14,
+   "herm_eps1e-07_stop": "tight_floor",
+   "herm_eps1e-08": 1.159026338867438e-13,
+   "herm_eps1e-08_stop": "tight_floor",
+   "regular": 6.572945594969601e-13,
+   "regular_stop": "tight_1e-10",
+   "ratio_herm_over_regular": 0.12763850046421188
+  }
+ }
+}

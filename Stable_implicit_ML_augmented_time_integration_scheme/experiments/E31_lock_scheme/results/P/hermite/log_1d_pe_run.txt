@@ -1,0 +1,9 @@
+pe_run oracle M 16 err 2.144525e-09 ok {'tight_floor': 9} None 35s
+pe_run hermite M 16 err 2.415318e-09 ok {'tight_floor': 10} {'passes': 6, 'stop': 'tight_floor', 'err_u1_vs_ref': 7.277180920150692e-10} 41s
+pe_run oracle M 8 err 1.642988e-10 ok {'tight_floor': 19} None 67s
+pe_run hermite M 8 err 1.745536e-10 ok {'tight_floor': 20} {'passes': 5, 'stop': 'tight_floor', 'err_u1_vs_ref': 3.5110881134316056e-11} 73s
+pe_run oracle M 4 err 1.293762e-11 ok {'tight_1e-10': 16, 'tight_floor': 23} None 122s
+pe_run hermite M 4 err 1.327088e-11 ok {'tight_floor': 24, 'tight_1e-10': 16} {'passes': 4, 'stop': 'tight_floor', 'err_u1_vs_ref': 1.865938275801435e-12} 228s
+pe_run oracle M 2 err 2.247234e-12 ok {'tight_1e-10': 79} None 288s
+pe_run hermite M 2 err 2.252549e-12 ok {'tight_floor': 1, 'tight_1e-10': 79} {'passes': 5, 'stop': 'tight_floor', 'err_u1_vs_ref': 7.565226708591378e-14} 362s
+ratio {'16': 1.1262715461036152, '8': 1.0624159485334403, '4': 1.0257587455362378, '2': 1.002365387122484} orders oracle {'2->4': 2.525350052140199, '4->8': 3.6666775616138603, '8->16': 3.706264913918096} hermite {'2->4': 2.558633004079896, '4->8': 3.7173348161099735, '8->16': 3.7904709105741596} PASS False ref_selferr 3.3e-15
