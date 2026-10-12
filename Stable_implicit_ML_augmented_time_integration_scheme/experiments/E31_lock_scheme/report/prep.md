@@ -1,6 +1,6 @@
 # E31 lane P: preparation (spec v2, §5.2, §8.2, §6.3)
 
-Laptop items 1 and 2 are float64 numpy/scipy. Item 3 is on ORCD GPU (L40S). Sets: E27 `results/O1/sets/pe_pfloor.json` and `pe_run.json`, with E and P unchanged in every derived set.
+Laptop items 1 and 2 are float64 numpy/scipy. Item 3: laptop part done; GPU cells still queued (§3). Sets: E27 `results/O1/sets/pe_pfloor.json` and `pe_run.json`, with E and P unchanged in every derived set.
 
 **Two items need Sanaa.**
 - (1d) The Hermite start fails the "within 1 % of the oracle" check at M = 4, 8, 16. Its excess error falls like Δt⁵, so the start keeps the order, and it passes at M = 2.
@@ -132,4 +132,48 @@ Reference rows: θ = 0 gives 1.0 on both sets (pass). θ = 1 gives 1.7273 on pe_
 
 ## 3. Real-arithmetic cost of pe_pfloor's complex factor solves (spec §6.3)
 
-SECTION3_PLACEHOLDER
+Code: `code/p_realforms.py`, `code/p_realforms_check.py`, `code/p_cost_gpu.py`, `code/p_cost.slurm`, `code/deploy_p.sh` (commit 84bac542). Results: `results/P/cost/laptop_check.json`; GPU output goes to `results/P/cost/COST__<case>.json`.
+
+**What production does now.** The path is `o1_gpu.make_mheat_r2`, under `install_heat_wrapper(tform=True)`.
+- Real factor: 6c (Jacobi-CG, then one exact-L Richardson correction).
+- Complex pair: partial fractions, $z=2\,\mathrm{Re}[A(I-X/p)^{-1}z]$ with $A=1/(1-p/p^*)$, so one complex solve per pair.
+- That solve is COCG on the energy row $Sy=b$, with $S=D+c_1\Delta tK$ and $c_1=-1/p$.
+  - Preconditioner: the complex Jacobi diagonal $d$.
+  - Stop: $\tau_{CG}=10^{-3}$ on the recursive residual.
+  - Then one complex Richardson correction (two real JVPs).
+- Per $M^{-1}$: pe_pfloor = 2 real + 4 complex solves; pe_run = 10 real solves.
+
+**Real forms.** Write $c_1=a+ib$. Then $S=A+iB$, with $A=D+a\Delta tK$ (SPD) and $B=b\Delta tK$, both real symmetric. The unknown is $y=x+iz$ and the right side is $r+is$.
+- **Nonsymmetric form:** $\begin{bmatrix}A&-B\B&A\end{bmatrix}\begin{bmatrix}x\z\end{bmatrix}=\begin{bmatrix}r\s\end{bmatrix}$, solved by GMRES(50) with right preconditioning. The preconditioner is the complex Jacobi written as real 2×2 blocks, which is identical to dividing by $d$.
+- **Symmetric-indefinite form:** $\begin{bmatrix}A&B\B&-A\end{bmatrix}\begin{bmatrix}x\-z\end{bmatrix}=\begin{bmatrix}r\s\end{bmatrix}$, solved by MINRES with the SPD preconditioner blockdiag(|d|, |d|).
+  - On the laptop at x_max = 1e3 / 1e4, |d| took 62 / 103 iterations. Re d took 83 / 135 and D took 322 / 2433.
+- **Cost per matvec:** one real-form matvec = 2 real K applications = 1 complex K application.
+- **Stopping rule, same for every form:** $\|b-Sy\|\le\tau\|b\|$ in the unpreconditioned 2-norm.
+  - COCG: its recursive residual.
+  - MINRES: a recursive true residual, not its preconditioned-norm estimate.
+  - GMRES: the Arnoldi residual, with the true residual recomputed at each restart.
+- **Unchanged:** the real factor, the Richardson correction, the $2\,\mathrm{Re}[Ay]$ recombination and the T-form wrapper. Only the inner Krylov solve of a complex factor changes.
+
+**Laptop check: PASS.** Model energy row on a 16³ periodic grid, frozen κ = T³ faces, heater-like T. Both complex poles of pe_pfloor, at x_max = 50, 1e3 and 1e4.
+
+| x_max | pole | τ=1e-12: its COCG / MINRES / GMRES | τ=1e-12: rel. diff to COCG, MINRES / GMRES | τ=1e-3: its COCG / MINRES / GMRES | τ=1e-3: true rel. residual | 6c factor: rel. diff to COCG, MINRES / GMRES |
+|---|---|---|---|---|---|---|
+| 50 | 1.113+5.139i | 21 / 63 / 30 | 7.3e-13 / 9.5e-13 | 7 / 21 / 11 | ≤ 8.6e-4 | 4.4e-5 / 3.0e-5 |
+| 50 | 3.450+2.505i | 21 / 65 / 28 | 4.7e-13 / 1.7e-13 | 7 / 21 / 9 | ≤ 9.0e-4 | 2.6e-5 / 2.4e-5 |
+| 1e3 | 1.113+5.139i | 36 / 150 / 49 | 1.4e-13 / 3.1e-13 | 13 / 62 / 21 | ≤ 7.7e-4 | 1.3e-5 / 1.4e-5 |
+| 1e3 | 3.450+2.505i | 35 / 147 / 46 | 1.7e-13 / 1.8e-13 | 13 / 61 / 19 | ≤ 9.3e-4 | 8.6e-6 / 1.2e-5 |
+| 1e4 | 1.113+5.139i | 47 / 223 / 80 | 9.4e-14 / 3.8e-13 | 19 / 103 / 29 | ≤ 8.0e-4 | 7.6e-6 / 1.0e-5 |
+| 1e4 | 3.450+2.505i | 43 / 221 / 76 | 8.0e-14 / 3.1e-13 | 17 / 101 / 27 | ≤ 9.7e-4 | 8.6e-6 / 1.3e-5 |
+
+- Both real forms reproduce the complex solve: to round-off at τ = 1e-12, and to O(τ) at the production τ.
+- Each iteration costs the same in all three forms, so they differ only in iteration count. Against COCG, MINRES needs 3–6× the iterations (its spectrum is mirrored ±) and GMRES 1.4–1.8× (plus orthogonalisation).
+- **On the laptop the complex solve is the cheapest of the three, so the complex arithmetic is no implementation handicap there.**
+
+**GPU cells: PENDING.** Job 25665568 (mit_preemptable, L40S, requeue) has been waiting for about 1 h ("Priority", 1822 jobs ahead, no start estimate).
+- It is restartable: per-case JSON is written atomically, and recorded cases are skipped on restart.
+- **Cases:** strong heater 128³ 450×, weak heater 128³ 300×, Taylor–Green 128³ 40× and 120×, each from its stored developed state.
+- **Arms:** pe_pfloor with COCG, with MINRES, with GMRES; pe_run with 5 real factors.
+- **Protocol:** deterministic flag, float64, warm-up excluded, 5 device-synced repetitions.
+- **Reported:** wall per $M^{-1}$ (median [min, max]), iterations per solve, and the relative difference of each form's result to the complex one.
+- **Caveat:** `p_cost_gpu.py` has not run yet, not even as a smoke test (no JAX on the laptop). Its first run may need an integration fix.
+
