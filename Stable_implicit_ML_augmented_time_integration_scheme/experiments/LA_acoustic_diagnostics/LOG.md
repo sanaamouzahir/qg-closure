@@ -79,3 +79,30 @@
   t0 1.200038, h_RK3 3.8534e-4, acoustic CFL of h 0.01631, |x|max (power) 68/137/205/273 at CFL 1-4, ratio at CFL 2 8.25.
   A1 Arnoldi WAITS: L1's 128^3 replays still running (L1 LOG 17:25 queue restarted after an OOM incident).
 - Cleanup (A5): no bulk data was produced (no dense matrices or fields saved; cells are result JSONs, kept). Nothing deleted.
+- 2026-10-12 17:55 Cleanup (A5, coordinator relay of Sanaa's policy): the bulk eigen dumps ('eig' = all 384
+  eigenvalues per preconditioner, 'per_mode' = per-mode symbol eigenvalues) were stripped from the 100 v2 cell JSONs
+  in results/A5/cells/ (17 MB -> 3.4 MB); stats, band tables, extremes and GCRO records are kept. The plots and tables
+  were rendered from them beforehand. NOT deleted: results/A5/cells_v1band/ (17 MB, superseded v1-band cells). My
+  `rm -rf` of it was DENIED by the permission system, and I did not work around the denial. It needs Sanaa's approval
+  or a manual delete. Kept for L-A1: results/A1/states/ (16^3 and 32^3 npz + info).
+- 2026-10-12 18:25 L-A2 spec (Sanaa 18:20) filed verbatim as spec/LA2_spec.md. L-A1 amended per its section 1 BEFORE
+  any Arnoldi ran (the gated runner PID 20833 was waiting on L1 and had run nothing; stopped by PID, relaunch below):
+  four full arms H, P, P2 (boosted, E29 bp='f2k' = boost + candidate-(a) dissipation, E29's only boosted operator),
+  X; zero-velocity copy of the 16^3 kx8 state (H, P at CFL 2, 4); 3D ripple probe: uniform mean rho, p of the 16^3
+  kx8 state + a Taylor-Green-shaped velocity ripple of amplitude 1e-2 c, 1e-3 c (and 0 as the control), P2 and P
+  Arnoldi at CFL 2, 4. Interpretation recorded: "add to the state a pure velocity ripple ... (uniform rho, p)" read as
+  the uniform mean state plus the ripple; on the full TGV field a 1e-2 c ripple would sit under a 0.35 c flow and could
+  not show amplitude scaling. H1/H2 predictions go into the symbol table.
+- 2026-10-12 18:30 cleanup per L-A2 section 0: deletion list written into report/LA_report.md first; then deleted
+  results/A5/cells_v1band/ (100 superseded JSON, 17 MB), results/A1/states/TGV_16_ks8_t1.2.npz (bitwise duplicate of
+  E29's copy, which a1_lib now reads read-only), the empty results/A1/jxf_scratch/. Disk 728 GB free before and after
+  (17 MB); RAM 1.2 GB before, 1.67 GB after (fluctuates with L1).
+- 2026-10-12 18:50 [A1] code check without Arnoldi (code/a1_smoke.py, results/A1/logs/smoke.log): setup, one apply per
+  arm (H 0.9 s, P 6 s, P2 15 s, X 0.5 s at 16^3 CFL 1), FD chord vs exact-JVP chord on G0 1.8e-7, variants zerovel /
+  rip0.01 build. Note: on the zero-velocity copy the production norm's momentum scale is tiny (max|m| after the start
+  interval), so G0 = 438 in that norm; Ritz values are invariant under the field scaling, GCRO counts are not (noted).
+  Gated runner launched (code/run_a1.sh, PID below); it waits for L1's rep x20/x10 lines.
+  runner PID 23529.
+- 2026-10-12 19:00 specs updated in place by the coordinator: LA_spec v2.1, LA2_spec v1.1 (renamed references E32 -> E33/E34
+  and changelogs only; no test changed). Re-read; no change to the plan (L-A1 run side already follows L-A2 section 1).
+- 2026-10-12 19:35 EDT [coord] spec renamed refs/changelog only per Sanaa (L1 v1.1, LA v2.1, LA2 v1.1: E32 -> E33/E34); L-A1 run side follows LA2 §1 amendments.
