@@ -815,6 +815,59 @@ KEEP_RAMP = ("j", "status", "stop_fired", "failed", "fail_reason", "passes", "in
              "deferred_passes")
 
 
+RESETS = []
+RAMP_PREDICTOR = {"mode": "sbdf2"}     # v2.2 section 4.2a: implicit Euler on ramp steps -- switched by the coordinator's
+#                                        status table (ORDERS.md); 'sbdf2' = the code that ran every cell so far
+
+
+def size_change_reset(eid, where, h_old, h_new, q, items, unit):
+    """Spec v2.2 section 4.2a: the ONE routine called at every change of step size (between ramp steps of different
+    size; at the switch to dt).  Every step is a fresh step object, so the GCRO kept space, the E1 / stall2g / floor
+    state, the e_est L-product cache and the heat-block factors are new by construction; this routine builds the
+    carried state for the next size -- item-5 memory with ONE stored slope (no extrapolation across a size change),
+    the e-floor history cleared (admitted by 4.2a) -- and writes one log line naming what it cleared."""
+    mem = Z.X.init_mem(items, {"Jfn": q}) if q is not None else {}
+    rec = {"where": where, "h_old_over_unit": h_old / unit if h_old else None, "h_new_over_unit": h_new / unit,
+           "cleared": ["GCRO kept space (new step object)", "E1/stall2g/floor state (new rule)",
+                       "e_est history L-cache (new step)", "heat-block factors (rebuilt at new dt)",
+                       "e-floor history (cleared)", "item-5 slopes -> one stored (no extrapolation)"],
+           "predictor_next": ("implicit Euler" if (RAMP_PREDICTOR["mode"] == "ie" and where.startswith("ramp"))
+                              else "SBDF2 (u_{n-1} = the step's own history node)")}
+    RESETS.append(rec)
+    log("%s RESET %s: h %s -> %s units; cleared: %s; predictor: %s" % (
+        eid, where, g6(rec["h_old_over_unit"]), g6(rec["h_new_over_unit"]), "; ".join(rec["cleared"]),
+        rec["predictor_next"]))
+    return mem, [], rec
+
+
+RAMPSTEP = {"on": False, "n_ie": 0}
+
+
+def install_ramp_predictor():
+    """v2.2 section 4.2a: on ramp steps the Newton start is implicit Euler (I - hL)u^P = u_n + h N_n, solved by the
+    SBDF2 predictor's own solver: e8_step.pred_exactL_pc with (u_{n-1}, N_{n-1}) := (u_n, N_n) and dt := 1.5 h solves
+    (I - (2/3)(1.5h)L) u^P = (2/3)(2u_n - u_n/2 + 1.5h(2N_n - N_n)) = u_n + h N_n exactly.  Active only while a ramp
+    step runs (RAMPSTEP['on']) and only when RAMP_PREDICTOR['mode'] == 'ie'."""
+    S8m = F.R.S8
+    if getattr(S8m.pred_exactL_pc, "_e31_ie", False):
+        return
+    orig = S8m.pred_exactL_pc
+
+    def pred(ops, un, un1, Nn, Nn1, dt, tau, tau_cg):
+        if RAMPSTEP["on"] and RAMP_PREDICTOR["mode"] == "ie":
+            RAMPSTEP["n_ie"] += 1
+            uP, info, b = orig(ops, un, un, Nn, Nn, 1.5 * dt, tau, tau_cg)
+            info = dict(info, e31_predictor="implicit Euler (ramp step, v2.2 4.2a)")
+            return uP, info, b
+        return orig(ops, un, un1, Nn, Nn1, dt, tau, tau_cg)
+    pred._e31_ie = True
+    S8m.pred_exactL_pc = pred
+
+
+def g6(x):
+    return "%.6g" % x if isinstance(x, (int, float)) else str(x)
+
+
 def ramp_start(S, cx, case, u0, dt, M, eid):
     """Spec 4.2 (logic of c1_gate.ramp_start): returns (hist, mem, start, u_end or None)."""
     S6, X = Z.S6, Z.X
@@ -826,7 +879,7 @@ def ramp_start(S, cx, case, u0, dt, M, eid):
     S6.sync(hist["Jfn"])
     w0 = time.perf_counter() - t1
     f0 = hist["fn"]
-    start = {"starter": "ramp (spec 4.2)", "ramp_K": K, "ramp_sizes_over_unit": [x / cx.S.h_rk3 for x in sizes],
+    start = {"starter": "ramp (spec 4.2)", "ramp_predictor": RAMP_PREDICTOR["mode"], "ramp_K": K, "ramp_sizes_over_unit": [x / cx.S.h_rk3 for x in sizes],
              "h_ramp": H_RAMP, "f_calls_ts1_hist": nf, "wall_ts1_hist_s": w0, "taylor_diag": td,
              "f_calls_rk3": 0, "ramp_steps": [], "ramp_warm_s": 0.0}
     mem = X.init_mem(S["vcfg"]["items"], hist)
@@ -836,8 +889,18 @@ def ramp_start(S, cx, case, u0, dt, M, eid):
         if k > 0:
             hist = {"un1": u0, "fn1": f0, "un": u, "fn": fu, "Jfn": q}
             mem = X.init_mem(S["vcfg"]["items"], hist)
-        start["ramp_warm_s"] += warm(S, cx, hist, sk, mem)
-        u, fu, q, info, mo, rec, st = run_one_step(S, cx, hist, sk, mem, [], 1, M)
+            if sk != sizes[k - 1]:
+                mem, _, rr = size_change_reset(eid, "ramp step %d" % (k + 1), sizes[k - 1], sk, q,
+                                               S["vcfg"]["items"], cx.S.h_rk3)
+                start.setdefault("resets", []).append(rr)
+        nodes = [t_cum - sk, t_cum] if k > 0 else [-sk, 0.0]       # history nodes of this step (ts1 node at k = 0)
+        assert abs((nodes[1] - nodes[0]) - sk) <= 1e-12 * dt and (k == 0 or abs(nodes[0]) <= 1e-12 * dt), nodes
+        RAMPSTEP["on"] = True
+        try:
+            start["ramp_warm_s"] += warm(S, cx, hist, sk, mem)
+            u, fu, q, info, mo, rec, st = run_one_step(S, cx, hist, sk, mem, [], 1, M)
+        finally:
+            RAMPSTEP["on"] = False
         S6.sync(u)
         post_step(S, st, rec, fam, ramp=True)
         rec["finite"] = Z.F.finite(u) and info["status"] != "nonfinite"
@@ -846,6 +909,8 @@ def ramp_start(S, cx, case, u0, dt, M, eid):
         t_cum += sk
         rs = {kk: rec.get(kk) for kk in KEEP_RAMP}
         rs["size_over_unit"] = sk / cx.S.h_rk3
+        rs["hist_nodes_over_unit"] = [x / cx.S.h_rk3 for x in nodes]
+        rs["e_est_formula"] = "step-1 fallback (nodes t_n+1 x2, t_n x2, t_n - h: uniform h)"
         rs["t_over_unit_end"] = t_cum / cx.S.h_rk3
         start["ramp_steps"].append(rs)
         write_step(eid, "ramp_%02d" % k, rs)
@@ -865,7 +930,9 @@ def ramp_start(S, cx, case, u0, dt, M, eid):
         return None, None, start, None
     start["err"] = err_at(case, M, u)
     hist = {"un1": u0, "fn1": f0, "un": u, "fn": fu, "Jfn": q}
-    mem = X.init_mem(S["vcfg"]["items"], {"Jfn": q})
+    mem, _, rr = size_change_reset(eid, "switch to dt", sizes[-1], dt, q, S["vcfg"]["items"], cx.S.h_rk3)
+    assert mem == {} or len(mem["q"]) == 1
+    start.setdefault("resets", []).append(rr)
     return hist, mem, start, u
 
 
@@ -952,8 +1019,12 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
         row["warmup_s"] = warm(S, cx, hist, dt, mem)
         e_hist = []
         for j in range(j0, nint + 1):
+            nodes = [(j - 3) * M, (j - 2) * M, (j - 1) * M] if hist.get("un2") is not None else [(j - 2) * M, (j - 1) * M]
             u, fu, q, info, mo, rec, st = run_one_step(S, cx, hist, dt, mem, e_hist, j, M)
             post_step(S, st, rec, fam)
+            rec["hist_nodes_over_unit"] = nodes                  # spacing M everywhere: e_est formula exact (4.2a (i))
+            rec["e_est_formula"] = ("uniform 4-difference (nodes t_n+1 x2, t_n, t_n-1, t_n-2)" if len(nodes) == 3
+                                    else "step-1 fallback (nodes t_n+1 x2, t_n x2, t_n-1)")
             fin = Z.F.finite(u) and info["status"] != "nonfinite"
             rec["finite"] = fin
             if not fin:
@@ -1249,6 +1320,7 @@ def run_entry(eid):
     O._capture()
     forbid_rk3(cx)
     stall2g_install()
+    install_ramp_predictor()
     if "conv" in opts:
         install_conv()
     info = O.install_set(SET)
