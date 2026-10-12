@@ -160,7 +160,9 @@ REFS_DEFAULT = {   # the E31 references (ORDERS J2; lanes DH / DS / K, LOG.md 20
     "SLABprm_64": {"dir": P31 + "/DS/ref", "key": "SLABprm_64", "recon": "UPWIND5", "src": "lane DS REF (400)"},
     "BLOBcm_64@WENO5Z": {"dir": P31 + "/K/ref", "key": "BLOBcm_64", "recon": "WENO5Z", "src": "lane K REF (WENO5-Z)"},
     "B2_64@WENO5Z": {"dir": P31 + "/K/ref", "key": "B2_64", "recon": "WENO5Z", "src": "lane K REF (WENO5-Z, 400)"},
-    # linear arm of cloud / blast (lane K) and WENO5-Z arm of KHr / KHm (lane DS): folders posted in LOG.md -> refs.json
+    "BLOBcm_64": {"dir": P31 + "/K/ref", "key": "BLOBcm_64_lin", "recon": "UPWIND5", "src": "lane K REF (linear arm)"},
+    "B2_64": {"dir": P31 + "/K/ref", "key": "B2_64_lin", "recon": "UPWIND5", "src": "lane K REF (linear arm)"},
+    # WENO5-Z arm of KHr / KHm (lane DS): folder to be posted in LOG.md -> refs.json or here
 }
 REFS_LEGACY = {   # SMOKE entries only (wiring of the error path): pre-E31 references, NOT valid for E31 tables (J2)
     "H1_128": {"dir": "/orcd/pool/005/sanaamz/E26/ref", "recon": "UPWIND5", "src": "E26 REF (9000 h window)"},
