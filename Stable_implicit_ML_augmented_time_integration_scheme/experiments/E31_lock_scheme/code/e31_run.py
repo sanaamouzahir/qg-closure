@@ -1,0 +1,1269 @@
+"""E31 Stage-0 runner (lane R; ORDERS "Shared infrastructure"): the locked scheme of spec section 2 (Table 1) on every
+case of spec section 1, with the interim ramp start of section 4.2.  ONE runner for lanes R, S and K.
+
+What it runs (all through the E27/E26/E15/E16/E12/E10/E8 code that ran the weekend cells, imported READ-ONLY):
+  step      E(x)u_{n+1} - dt EW_{n+1} N(u_{n+1}) - dt^2 EW_d Ndot(u_{n+1}) = P(x)u_n + dt EW_n N_n + dt EW_{n-1} N_{n-1}
+            weights pe_pfloor (E27 results/O1/sets/pe_pfloor.json, o1_gpu.install_set: production Horner form + Route-2
+            heat factors, one factor per pole, complex pairs by partial fractions), 6c in TEMPERATURE form
+            (o1_gate.heat_form_install, config code/gatecfg/config.json), tau_CG 1e-3, one exact-L Richardson / factor
+  L, N      exact heat Jacobian at u_n incl. kappa'; N = f - L u; history re-formed with the current L (StepR); float64
+  slope     FD, eps = 1e-7 (1 + |u|) / |f| (e8_step.EPS_C = 1e-7, asserted)
+  start u0  SBDF2 predictor exact L, FGMRES 1e-3 (heaters, S, K); hot bump u0 = u_n (E16 arm ii)
+  chord     H: frozen at u_n, items 1+3+5 (1 f / Krylov vector), tau_in 3e-2 (E26 arm g; hot bump E16 arm ii)
+            S: frozen at u_n, item 1, tau_in 3e-3 (E26 arm gt);  K: rebuilt every pass (E12 arm b), item 1, tau_in 3e-3
+  Krylov    GCRO(10) kept space, item 2 OFF, caps 10 passes / 100 inner (e8_paths.NEW, asserted)
+  stop      E1 + guard |G_k| <= c |G0| (c = 1e-3 H, S; 1e-2 K) + fail-safe 1e-6 / floor, stall2g (floor only after two
+            consecutive passes without a 10 % decrease; fail at once on |G_k| > 10 |G0| or non-finite), NO floor band
+  recon     linear upwind-5 (E17 UPWIND5, d = 1/10, 6/10, 3/10) on H and S; WENO5-Z as coded (JAX-Fluids' stock lane f)
+            on K
+  start     the interim ramp (spec 4.2): sizes h_r, h_r, 2h_r, ..., dt/2, h_r = dt / 2^K, K = ceil(log2(M/8)) >= 1; the
+            first ramp step takes the ts1 history at size h_r; later ramp steps take (u0, f0) as N_{n-1}; then the march
+            at dt from t0 + dt (logic copied from E27 c1_gate.ramp_start, the weekend tsr cells).  Ramp f logged apart.
+Asserts (every entry): deterministic XLA flag set BEFORE jax is imported; RK3 start forbidden (every RK3 builder of the
+imported code raises); band OFF; Table-1 configuration per family; float64.  Per step: n_p, inner its per pass,
+clauses, heat-CG its per M^-1, n_f by purpose, item 5 applied, wall (device-synced, compile excluded by an untimed
+warm-up step per step size), the f-count law f = 2(n_p + 1) - delta + c_v n_K checked against the counters.
+
+Entry ids  KIND|<case>|x<M>|<mode>     (M in step units: h_RK3, dt_cond on the hot bump; '7p5' = 7.5)
+  OURS|c|xM|base     Table 1 production over the case's window (spec section 1)
+  OURS|c|xM|ext      the same over the extended window (ceiling rungs)
+  TIGHT|c|xM|base    tight solve at every step (incl. the ramp): |G| <= 1e-9 |G0|, cap 50 (E14 arm T engine, as the
+                     weekend tight cells); the scheme error without the solve floor (S, K; Table B)
+  ONE|c|xM|ts100     one-step error (spec 4.4 C3): history u(ts - dt), u(ts) and their f from the saved reference
+                     states (J3), ts = t0 + 100 units, one step to ts + dt, error vs the reference state there
+  SMOKE|c|xM|n<k>    Table 1 production over k intervals (ramp + k-1 steps); SMOKE|c|xM|tight<k>; SMOKE|c|xM|one
+  IDCHK|c|xM|ts1n<k> RUNNER VALIDATION ONLY (not Table 1): the ts1 start of the weekend C1_pf_ts1 cells, k intervals
+Results: results/<lane>/entries/<id with | -> __>.json (lane = env E31_LANE, default R); per-step records in
+results/<lane>/steps/<id>/; end / last-good states in /orcd/pool/005/sanaamz/E31/states/<lane>/<id>/u_<c>.npy.
+References: results/refs.json {case: {"dir", "recon", "src"}} overrides the built-in registry (REFS_DEFAULT); an error is
+computed only when the reference file exists AND its reconstruction equals the run's (no cross-f errors).
+Queue: code/queue_<lane>.txt (one id per line, '#' comments; env E31_QUEUE overrides); --next skips recorded / claimed.
+    python e31_run.py --selftest | --plan | --entries | --next | --remaining     (no jax: laptop / login node)
+    python e31_run.py --entry ID                                                  (GPU job only)
+"""
+import gc
+import hashlib
+import json
+import math
+import os
+import sys
+import time
+from datetime import datetime, timezone
+
+DETFLAG = "--xla_gpu_deterministic_ops=true"
+JAX_BEFORE = "jax" in sys.modules
+if DETFLAG not in os.environ.get("XLA_FLAGS", "").split():
+    os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + DETFLAG).strip()
+assert not JAX_BEFORE, "E31: jax was imported before the deterministic flag was set"
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+E31 = os.path.dirname(HERE)
+EXP = os.path.dirname(E31)
+E27C = os.path.join(EXP, "E27_order4_recovery", "code")
+LANE = os.environ.get("E31_LANE", "R")
+assert LANE in ("R", "S", "K", "DH", "DS", "P"), LANE
+RES = os.path.join(E31, "results")
+LRES = os.path.join(RES, LANE)
+ENT = os.path.join(LRES, "entries")
+STEPS = os.path.join(LRES, "steps")
+LOGS = os.path.join(E31, "logs")
+POOL = "/orcd/pool/005/sanaamz/E31"
+STATES = os.path.join(POOL, "states", LANE)
+GATECFG = os.path.join(HERE, "gatecfg")
+os.environ["GATE_RES"] = GATECFG                    # o1_gate.config() -> {"set": "pe_pfloor", "heat_form": "T"}
+if E27C not in sys.path:
+    sys.path.insert(0, E27C)
+import o1_gate as OG  # noqa: E402  (pure python at import: o1_gpu -> e27_gpu -> e26_gpu -> e16/e15/e12)
+
+O, Z, F, GB, A4, GD = OG.O, OG.Z, OG.F, OG.GB, OG.A4, OG.GD
+assert not JAX_BEFORE and ("jax" not in sys.modules or DETFLAG in os.environ["XLA_FLAGS"].split())
+SET = "pe_pfloor"
+MAX_ATTEMPTS = 3
+
+# ------------------------------------------------------------------------------------------------ cases (spec section 1)
+# h: the step unit (h_RK3; dt_cond on the hot bump), asserted against the state files (Z.make_ctx) and the spec values.
+E30DEF = {   # copied from E30 code/e30_gpu.py NEWCASES (read-only there); t0 / h asserted at context creation
+    "B2_64": {"state": "B2", "grid": 64, "kind": "flow", "arm": "b", "fam": "B2", "family": "blast",
+              "name": "shocked blast 64^3", "t0": 0.5020680670647895, "h": 0.004333687743690049},
+    "BLOBcm_64": {"state": "BLOBcm", "grid": 64, "kind": "flow", "arm": "b", "fam": "BLOBcm", "family": "blast",
+                  "name": "shocked cloud 64^3 (largest-Mach state)", "t0": 0.15003715857914204,
+                  "h": 0.0001473334741341253},
+    "KHr_64": {"state": "KHr", "grid": 64, "kind": "flow", "arm": "gt", "fam": "KHr", "family": "taylor_green",
+               "name": "Kelvin-Helmholtz 64^3 (lowest-stiffness state)", "t0": 1.6003562338377446,
+               "h": 0.0003834593551573516},
+    "TGVm_64": {"state": "TGVm", "grid": 64, "kind": "flow", "arm": "gt", "fam": "TGVm", "family": "taylor_green",
+                "name": "Taylor-Green P3 64^3 (largest-Mach state)", "t0": 0.3001465470681463,
+                "h": 0.0002730562676330205},
+    "SLABprm_64": {"state": "SLABprm", "grid": 64, "kind": "flow", "arm": "gt", "fam": "SLABprm",
+                   "family": "taylor_green", "name": "slab with pressure 64^3", "t0": 0.7204285517947614,
+                   "h": 0.001229579318116269},
+    "KHm_64": {"state": "KHm", "grid": 64, "kind": "flow", "arm": "gt", "fam": "KHm", "family": "taylor_green",
+               "name": "Kelvin-Helmholtz 64^3 (largest-Mach state)", "t0": 0.3000022232441948,
+               "h": 0.00011266830175945046},
+}
+for _c, _v in E30DEF.items():
+    Z.CASES.setdefault(_c, dict(_v, K=400, ladder=[1, 2, 5, 10, 20, 50, 100], lock=[], cbase=[10], ref="own",
+                                group="R"))
+    GB.STATE_FAMILY.setdefault(_v["state"], _v["family"])
+Z.bind()
+
+# family, window (units), extended window, ladder, spec h (3 significant digits, cross-check), smoke M, one-step ts
+CASES31 = {
+    "H1_128": dict(fam="H", K=9000, Kext=13500, ladder=[10, 20, 50, 90, 450, 1000, 1500, 2250, 3000], h_spec=2.80e-6,
+                   name="strong heater 128^3"),
+    "Q1a_128": dict(fam="H", K=2700, Kext=4050, ladder=[10, 20, 50, 90, 300, 400, 540, 675, 900], h_spec=2.31e-5,
+                    name="weak heater 128^3"),
+    "HOT_64": dict(fam="H", K=None, Kext=None, nint=31, ladder=[50, 100, 200, 500, 1000, 2000, 3000], h_spec=3.23e-8,
+                   name="hot conduction bump 64^3 (unit dt_cond)"),
+    "TGVL_128": dict(fam="S", K=400, Kext=1200, ladder=[2, 5, 10, 20, 40, 80, 120, 150, 200, 300], h_spec=1.02e-4,
+                     name="Taylor-Green 128^3"),
+    "TGVL_64": dict(fam="S", K=200, Kext=600, ladder=[2, 5, 10, 20, 40, 80, 120], h_spec=4.08e-4,
+                    name="Taylor-Green 64^3"),
+    "TGVm_64": dict(fam="S", K=400, Kext=1200, ladder=[1, 2, 5, 10, 20, 50, 100, 150, 200], h_spec=2.73e-4,
+                    name="Taylor-Green P3 64^3, largest Mach"),
+    "KHr_64": dict(fam="S", K=400, Kext=None, ladder=[1, 2, 5, 10, 20, 50, 75, 100], h_spec=3.83e-4,
+                   name="Kelvin-Helmholtz 64^3, lowest stiffness"),
+    "KHm_64": dict(fam="S", K=400, Kext=1200, ladder=[1, 2, 5, 10, 20, 50, 100, 150, 200], h_spec=1.13e-4,
+                   name="Kelvin-Helmholtz 64^3, largest Mach"),
+    "SLABprm_64": dict(fam="S", K=400, Kext=None, ladder=[1, 2, 3, 5, 10, 20, 50], h_spec=1.23e-3,
+                       name="slab with pressure 64^3"),
+    "BLOBcm_64": dict(fam="K", K=400, Kext=None, ladder=[1, 2, 5, 10, 20, 50, 75, 100], h_spec=1.47e-4,
+                      name="shocked cloud 64^3, largest Mach"),
+    "B2_64": dict(fam="K", K=400, Kext=None, ladder=[1, 2, 5, 10, 20], h_spec=4.33e-3, name="blast 64^3"),
+}
+ARM = {"H": "g", "S": "gt", "K": "b"}             # E26 arm g / gt, E12 arm b (hot bump: E16 arm ii, set below)
+CV = {"H": 1, "S": 2, "K": 2}                       # f per Krylov vector (spec section 2 f-count law)
+GUARD_C = {"H": 1e-3, "S": 1e-3, "K": 1e-2}
+# Amendment 1 (Sanaa 2026-10-12): reconstruction is an ARM, not a family property.  Every case runs linear upwind-5
+# (default); cloud, blast and both Kelvin-Helmholtz states also run every test with WENO5-Z (entry suffix '+weno5z').
+RECON_ARMS = {"linear": "UPWIND5", "weno5z": "WENO5Z"}
+WENO_CASES = ("BLOBcm_64", "B2_64", "KHr_64", "KHm_64")
+RUN = {"recon": "UPWIND5"}
+TS_ONE = 100                                        # one-step cells: t_s = t0 + 100 units (spec 4.4 C3)
+H_RAMP = 8.0                                        # spec 4.2: K = ceil(log2(M / 8)), K >= 1
+TIGHT_REL, TIGHT_CAP = 1e-9, 50
+
+P31 = "/orcd/pool/005/sanaamz/E31"
+REFS_DEFAULT = {   # the E31 references (ORDERS J2; lanes DH / DS / K, LOG.md 2012-10-12): <dir>/<key>/h4_<c:06d>.npy,
+    #                index c = multiple of the step unit from t0; results/refs.json overrides
+    "H1_128": {"dir": P31 + "/ref", "key": "H1_128", "recon": "UPWIND5", "src": "lane DH REF (RK3 h/4, to 13500)"},
+    "Q1a_128": {"dir": P31 + "/ref", "key": "Q1a_128", "recon": "UPWIND5", "src": "lane DH REF (RK3 h/4, to 4050)"},
+    "HOT_64": {"dir": P31 + "/ref", "key": "HOT_64", "recon": "UPWIND5", "src": "lane DH REF (RK3 h/4)"},
+    "TGVL_128": {"dir": P31 + "/DS/ref", "key": "TGV128", "recon": "UPWIND5", "src": "lane DS REF (to 1200)"},
+    "TGVL_64": {"dir": P31 + "/DS/ref", "key": "TGV64", "recon": "UPWIND5", "src": "lane DS REF (to 600)"},
+    "TGVm_64": {"dir": P31 + "/DS/ref", "key": "TGVm_64", "recon": "UPWIND5", "src": "lane DS REF (to 1200)"},
+    "KHr_64": {"dir": P31 + "/DS/ref", "key": "KHr_64", "recon": "UPWIND5", "src": "lane DS REF (400)"},
+    "KHm_64": {"dir": P31 + "/DS/ref", "key": "KHm_64", "recon": "UPWIND5", "src": "lane DS REF (to 1200)"},
+    "SLABprm_64": {"dir": P31 + "/DS/ref", "key": "SLABprm_64", "recon": "UPWIND5", "src": "lane DS REF (400)"},
+    "BLOBcm_64@WENO5Z": {"dir": P31 + "/K/ref", "key": "BLOBcm_64", "recon": "WENO5Z", "src": "lane K REF (WENO5-Z)"},
+    "B2_64@WENO5Z": {"dir": P31 + "/K/ref", "key": "B2_64", "recon": "WENO5Z", "src": "lane K REF (WENO5-Z, 400)"},
+    # linear arm of cloud / blast (lane K) and WENO5-Z arm of KHr / KHm (lane DS): folders posted in LOG.md -> refs.json
+}
+REFS_LEGACY = {   # SMOKE entries only (wiring of the error path): pre-E31 references, NOT valid for E31 tables (J2)
+    "H1_128": {"dir": "/orcd/pool/005/sanaamz/E26/ref", "recon": "UPWIND5", "src": "E26 REF (9000 h window)"},
+    "Q1a_128": {"dir": "/orcd/pool/005/sanaamz/E26/ref", "recon": "UPWIND5", "src": "E26 REF (2700 h window)"},
+    "HOT_64": {"dir": "/orcd/pool/005/sanaamz/E26/ref", "recon": "UPWIND5", "src": "E26 REF (j*M, M in E26 ladder)"},
+    "TGVL_64": {"dir": "/orcd/pool/005/sanaamz/E26/ref", "recon": "UPWIND5", "src": "E26 REF (200 h window)"},
+    "TGVL_128": {"dir": "/orcd/pool/005/sanaamz/E17/ref", "recon": "UPWIND5", "src": "E17 REF4 (400 h, every 10 h)"},
+    "TGVm_64": {"dir": "/orcd/pool/005/sanaamz/E30/ref", "recon": "UPWIND5", "src": "E30 REF (400 h)"},
+    "KHr_64": {"dir": "/orcd/pool/005/sanaamz/E30/ref", "recon": "UPWIND5", "src": "E30 REF (400 h)"},
+    "KHm_64": {"dir": "/orcd/pool/005/sanaamz/E30/ref", "recon": "UPWIND5", "src": "E30 REF (400 h)"},
+    "SLABprm_64": {"dir": "/orcd/pool/005/sanaamz/E30/ref", "recon": "UPWIND5", "src": "E30 REF (not converged)"},
+    "BLOBcm_64": {"dir": "/orcd/pool/005/sanaamz/E30/ref", "recon": "UPWIND5", "src": "E30 REF, LINEAR f (not K's f)"},
+    "B2_64": {"dir": "/orcd/pool/005/sanaamz/E30/ref", "recon": "UPWIND5", "src": "E30 REF, LINEAR f (not K's f)"},
+}
+
+
+REFMODE = {"legacy": False}
+
+
+def ref_key(case):
+    return case if RUN["recon"] == "UPWIND5" else "%s@%s" % (case, RUN["recon"])
+
+
+def refs():
+    if REFMODE["legacy"]:
+        return {k: dict(v, legacy=True) for k, v in REFS_LEGACY.items()}
+    r = {k: dict(v) for k, v in REFS_DEFAULT.items()}
+    p = os.path.join(RES, "refs.json")
+    if os.path.exists(p):
+        for k, v in json.load(open(p)).items():
+            if not k.startswith("_"):
+                r[k] = dict(v)
+    return r
+
+
+# ------------------------------------------------------------------------------------------------ ids, windows (no jax)
+def mtok(M):
+    return ("%g" % M).replace(".", "p")
+
+
+def parse(eid):
+    p = eid.split("|")
+    assert len(p) == 4, eid
+    kind, case, mx, mode = p
+    mode = mode.split("+")[0]
+    assert kind in ("OURS", "TIGHT", "ONE", "SMOKE", "IDCHK"), eid
+    assert case in CASES31, eid
+    assert mx.startswith("x"), eid
+    M = float(mx[1:].replace("p", "."))
+    if M == int(M):
+        M = int(M)
+    assert M > 0, eid
+    return kind, case, M, mode
+
+
+def n_intervals(case, M, kind, mode):
+    """Intervals of length dt = M units in the march (the ramp fills interval 1)."""
+    cs = CASES31[case]
+    if kind == "SMOKE":
+        assert mode.startswith(("n", "tight")), ("no march in", kind, mode)
+        k = int(mode[1:]) if mode.startswith("n") else int(mode[5:] or 3)
+        return max(2, k)
+    if kind == "IDCHK":
+        return max(2, int(mode.split("n")[-1]))
+    if case == "HOT_64":
+        return cs["nint"]                            # window 31 M dt_cond (spec section 1)
+    Kw = cs["Kext"] if mode == "ext" else cs["K"]
+    assert Kw is not None, ("no extended window for", case)
+    return int(math.floor(Kw / M + 1e-9))
+
+
+def window_units(case, M, kind, mode):
+    return n_intervals(case, M, kind, mode) * M
+
+
+def ramp_sizes(M, dt):
+    """Spec 4.2 (code of E27 c1_gate.ramp_start): K = ceil(log2(M/8)), K >= 1; sizes h_r, h_r, 2h_r, ..., dt/2."""
+    K = max(1, int(math.ceil(math.log2(max(M / H_RAMP, 1.0000001)))))
+    hr = dt / 2.0 ** K
+    sizes = [hr] + [hr * 2.0 ** k for k in range(K)]
+    assert K >= 1 and abs(sum(sizes) - dt) <= 1e-12 * dt and abs(sizes[-1] - dt / 2.0) <= 1e-15 * dt, (sizes, dt)
+    return K, sizes
+
+
+def f_law(rec, fam, ramp=False):
+    """Spec section 2: f_step = 2(n_p + 1) - delta + c_v n_K; delta = 1 iff the step used the extrapolated pass-0
+    slope (item 5, H only).  Returns a dict with the prediction, the counter and the verdict."""
+    npas = int(rec.get("passes") or 0)
+    nK = sum(int(x or 0) for x in (rec.get("inner_its_per_pass") or []))
+    i5 = bool(rec.get("item5_applied"))
+    delta = 1 if i5 else 0
+    pred = 2 * (npas + 1) - delta + CV[fam] * nK
+    nf = rec.get("n_f")
+    fbp = rec.get("f_by_purpose") or {}
+    sfbp = sum(int(v or 0) for v in fbp.values()) if fbp else None
+    out = {"n_p": npas, "n_K": nK, "delta": delta, "c_v": CV[fam], "pred": pred, "n_f": nf,
+           "f_by_purpose_sum": sfbp, "ok": (nf is not None and int(nf) == pred)}
+    if i5 and (fam != "H" or ramp):
+        out["finding"] = "item 5 applied on a %s step" % ("ramp" if ramp else fam)
+        out["ok"] = False
+    if not out["ok"] and rec.get("failed"):
+        out["exception"] = "failed step (stops early: %s)" % rec.get("stop_fired")
+    return out
+
+
+def deferred_of(rec):
+    """Amendment 2: passes whose stall was deferred by stall2g (the 'o2_stall_deferred' flag of the per-pass E1 log).
+    Also used in post-processing of entries written before the field existed."""
+    if rec.get("deferred_passes") is not None:
+        return int(rec["deferred_passes"])
+    lg = rec.get("e1_log")
+    if lg is None:
+        return None
+    return sum(1 for x in lg if x.get("o2_stall_deferred"))
+
+
+def queue_file():
+    return os.environ.get("E31_QUEUE") or os.path.join(HERE, "queue_%s.txt" % LANE)
+
+
+def queue():
+    p = queue_file()
+    if not os.path.exists(p):
+        return []
+    return [x.split("#")[0].strip() for x in open(p) if x.split("#")[0].strip()]
+
+
+def epath(eid):
+    return os.path.join(ENT, eid.replace("|", "__") + ".json")
+
+
+def done(eid):
+    return os.path.exists(epath(eid))
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def log(msg):
+    os.makedirs(LOGS, exist_ok=True)
+    with open(os.path.join(LOGS, "progress_%s.log" % LANE), "a") as fh:
+        fh.write("%s [%s] %s\n" % (_now(), os.environ.get("SLURM_JOB_ID"), msg))
+    print(msg, flush=True)
+
+
+OG.log = A4.log = Z.log = O.log = log
+
+
+def sha_file(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        h.update(fh.read())
+    return h.hexdigest()
+
+
+def provenance():
+    files = {"e31_run.py": os.path.abspath(__file__), "gatecfg/config.json": os.path.join(GATECFG, "config.json"),
+             "o1_gate.py": os.path.join(E27C, "o1_gate.py"), "o1_gpu.py": os.path.join(E27C, "o1_gpu.py"),
+             "c1_gate.py (logic copied)": os.path.join(E27C, "c1_gate.py"),
+             "o2_cg.py (stall2g copied)": os.path.join(E27C, "o2_cg.py"),
+             "e25_guard_band_copy.py": os.path.join(E27C, "e25_guard_band_copy.py"),
+             "e26_gpu.py": os.path.join(A4.E26_CODE, "e26_gpu.py"),
+             "e15_gpu.py": os.path.join(EXP, "E15_final_config_validation", "code", "e15_gpu.py"),
+             "e16_gpu.py": os.path.join(EXP, "E16_positivity_and_heat_limit", "code", "e16_gpu.py"),
+             "e12_gpu.py": os.path.join(EXP, "E12_cheap_variant_decisive", "code", "e12_gpu.py"),
+             "e10_reuse.py": os.path.join(EXP, "E10_step_reuse", "code", "e10_reuse.py"),
+             "e8_step.py": os.path.join(EXP, "E8_implicit_slope_first_march", "code", "e8_step.py"),
+             "set:" + SET: os.path.join(O.SETS, SET + ".json")}
+    return {k: (sha_file(p) if os.path.exists(p) else None) for k, p in files.items()}
+
+
+def atomic_json(path, obj):
+    Z.atomic_json(path, obj)
+
+
+def write(eid, row):
+    rec = {"entry_id": eid, "lane": LANE, "row": row, "job_id": os.environ.get("SLURM_JOB_ID"),
+           "partition": os.environ.get("SLURM_JOB_PARTITION"), "node": os.environ.get("SLURMD_NODENAME"),
+           "gpu": GPU.get("kind"), "finished_utc": _now(), "code_sha256": provenance(),
+           "xla_flags": os.environ.get("XLA_FLAGS", ""), "refs_registry": refs().get(ref_key(parse(eid)[1])),
+           "recon_arm": RUN["recon"]}
+    atomic_json(epath(eid), rec)
+    log("recorded %s status=%s" % (eid, row.get("status")))
+
+
+def write_step(eid, tag, rec):
+    atomic_json(os.path.join(STEPS, eid.replace("|", "__"), "%s.json" % tag), rec)
+
+
+def attempts_bump(eid, d):
+    p = os.path.join(LRES, "attempts", eid.replace("|", "__") + ".n")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    n = (int(open(p).read().strip() or 0) if os.path.exists(p) else 0) + d
+    with open(p + ".tmp", "w") as fh:
+        fh.write("%d\n" % n)
+    os.replace(p + ".tmp", p)
+    return n
+
+
+def _claim_path(eid):
+    return os.path.join(LRES, "claims", eid.replace("|", "__") + ".claim")
+
+
+def claimed_by_other(eid):
+    p = _claim_path(eid)
+    if not os.path.exists(p):
+        return False
+    try:
+        jid = open(p).read().split()[0]
+    except Exception:
+        return False
+    if jid == os.environ.get("SLURM_JOB_ID"):
+        return False
+    import subprocess
+    try:
+        st = subprocess.run(["squeue", "-h", "-j", jid, "-o", "%T"], capture_output=True, text=True, timeout=30).stdout
+    except Exception:
+        return True
+    return "RUNNING" in st
+
+
+def claim(eid):
+    p = _claim_path(eid)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    if claimed_by_other(eid):
+        return False
+    tmp = p + ".tmp.%d" % os.getpid()
+    with open(tmp, "w") as fh:
+        fh.write("%s %s %s\n" % (os.environ.get("SLURM_JOB_ID"), os.environ.get("SLURMD_NODENAME"), _now()))
+    os.replace(tmp, p)
+    return True
+
+
+def next_entry():
+    for e in queue():
+        if not done(e) and not claimed_by_other(e):
+            return e
+    return ""
+
+
+GPU = {}
+
+
+# ================================================================================================ jax part
+def _forbidden(name):
+    def f(*a, **k):
+        raise AssertionError("E31: %s called -- the RK3 start is forbidden in E31 (spec section 0)" % name)
+    return f
+
+
+def forbid_rk3(cx):
+    """Every RK3 entry point of the imported code raises from here on (the RK3 start is not used anywhere in E31)."""
+    F.march15 = _forbidden("e15_gpu.march15 (RK3 start)")
+    Z.G.march16 = _forbidden("e16_gpu.march16 (RK3 start)")
+    Z.run_new = _forbidden("e26_gpu.run_new (RK3 start)")
+    Z.X.build_rk3 = _forbidden("e12_gpu.build_rk3")
+    cx.march_rk3 = _forbidden("Ctx.march_rk3")
+    cx.rk3 = _forbidden("Ctx.rk3")
+    return True
+
+
+STALL = {}
+
+
+def stall2g_install():
+    """stall2g (Table 1 stop rule), logic copied VERBATIM from E27 code/c1_gate.py stall2g_install (= o2_cg.py
+    make_stall2(guard=True)): the floor is registered only after TWO consecutive passes without a 10 % decrease of the
+    true |G|; fail at once if |G_k| > 10 |G0| or non-finite.  Installed over the guarded E1 rule."""
+    import math as _m
+    base = F.E1Rule
+    assert getattr(base, "_e25_guarded", False), "stall2g: install after the guarded rule"
+    if getattr(base, "_c1_stall2g", False):
+        return True
+    if "FAIL_divergence_guard" not in Z.X.FAIL_KINDS:
+        Z.X.FAIL_KINDS = tuple(Z.X.FAIL_KINDS) + ("FAIL_divergence_guard",)
+        F.FAIL_KINDS = tuple(F.FAIL_KINDS) + ("FAIL_divergence_guard",)
+
+    class Stall2Rule(base):
+        _c1_stall2g = True
+
+        def __init__(self, g0, st):
+            super().__init__(g0, st)
+            self._o2_run = 0
+            self._o2_deferred = 0
+
+        def update(self, g):
+            if not _m.isfinite(g) or g > 10.0 * self.g0:
+                acc, kind, thr = super().update(g)
+                if self.log:
+                    self.log[-1]["clause_base"] = kind
+                    self.log[-1]["clause"] = "FAIL_divergence_guard"
+                STALL["guard_fired"] = STALL.get("guard_fired", 0) + 1
+                return True, "FAIL_divergence_guard", thr
+            prev = self.hist[-1]
+            defer = False
+            if (self.floor is None and _m.isfinite(g) and _m.isfinite(prev) and g >= 0.9 * prev):
+                self._o2_run += 1
+                defer = self._o2_run < 2
+            else:
+                self._o2_run = 0
+            if not defer:
+                return super().update(g)
+            self.hist.append(float("inf"))
+            try:
+                out = super().update(g)
+            finally:
+                del self.hist[-2]
+            self._o2_deferred += 1
+            STALL["deferred"] = STALL.get("deferred", 0) + 1
+            if self.log:
+                self.log[-1]["o2_stall_deferred"] = True
+            return out
+    Stall2Rule.__name__ = "Stall2Rule"
+    F.E1Rule = Stall2Rule
+    return True
+
+
+def kc():
+    """Lane K's helpers (code/K/k_comp.py, coordinator 2026-10-12): weno5z_switch() and recon_info_wz() -- imported,
+    not re-implemented.  k_comp imports e26_gpu by name, so it shares this process's module object (asserted)."""
+    d = os.path.join(HERE, "K")
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    import k_comp as KC
+    assert KC.Z is Z, "k_comp holds another e26_gpu module"
+    return KC
+
+
+def make_ctx31(case):
+    if RUN["recon"] == "UPWIND5":
+        cx = Z.make_ctx(case)                         # E26: linear weights (LinState), h / t0 asserted, recon asserted
+    else:
+        KC = kc()
+        KC.weno5z_switch()                            # JAX-Fluids' stock lane f (WENO5-Z), not E17's LinState
+        cs = Z.CASES[case]
+        cx = Z.WK.Ctx(cs["state"], cs["grid"])
+        assert abs(cx.S.h_rk3 / cs["h"] - 1.0) <= 1e-12, ("h_RK3", case, cx.S.h_rk3, cs["h"])
+        assert abs(cx.S.t - cs["t0"]) <= 1e-12 * max(1.0, abs(cs["t0"])), ("t0", case, cx.S.t, cs["t0"])
+        assert cx.S.u.dtype == Z.jnp.float64
+        assert case in WENO_CASES, ("WENO5-Z arm only on", WENO_CASES)
+        cx.recon_info = KC.recon_info_wz(cx)         # WENO5Z live, eps 1e-30, limiters on, f(u0) = lane f
+        Z.X.CX = cx
+    live = cx.recon_info["flag"]["class"]
+    assert live == RUN["recon"], ("live stencil differs from the entry's reconstruction arm", live, RUN["recon"])
+    hs = CASES31[case]["h_spec"]
+    assert abs(cx.S.h_rk3 / hs - 1.0) <= 6e-3, ("step unit vs spec section 1", case, cx.S.h_rk3, hs)
+    return cx
+
+
+def common31(cx, case):
+    jnp = Z.jnp
+    out = {"case": case, "name": CASES31[case]["name"], "family": CASES31[case]["fam"], "h_unit": cx.S.h_rk3,
+           "t0": cx.S.t, "dx": [float(x) for x in cx.ops.sc.dx], "t_f_ms": cx.t_f, "unit": cx.unit,
+           "recon": cx.recon_info["flag"], "recon_info": cx.recon_info,
+           "x64": bool(Z.jax.config.read("jax_enable_x64")), "clipping": "none",
+           "default_dtype": str(jnp.zeros(1).dtype)}
+    return out
+
+
+def table1_check(case, fam, conf, cfg, arm, cls_arm):
+    items = tuple(conf["items"])
+    chk = {"items": list(items), "tau_in": conf["tau_in"], "arm": arm, "class_arm": cls_arm,
+           "cfg": {k: cfg.get(k) for k in ("pred", "tau_P", "tau_cg_pred", "tau_cg", "restart", "outer_cap",
+                                           "inner_cap")},
+           "guard_c": GB.GUARD["c"], "band_on": GB.BAND["on"], "eps_slope": float(Z.F.S8.EPS_C),
+           "stall2g": bool(getattr(F.E1Rule, "_c1_stall2g", False))}
+    want_items = (1, 3, 5) if fam == "H" else (1,)
+    want_tau = 3e-2 if fam == "H" else 3e-3
+    want_cls = "b" if fam == "K" else "a"
+    assert items == want_items and 2 not in items, chk
+    assert chk["tau_in"] == want_tau, chk
+    if case != "HOT_64":
+        assert cls_arm == want_cls, chk
+    c = chk["cfg"]
+    assert (c["pred"], c["tau_P"], c["tau_cg_pred"], c["tau_cg"], c["restart"], c["outer_cap"], c["inner_cap"]) == \
+        ("exactL_pc", 1e-3, 1e-3, 1e-3, 10, 10, 100), chk
+    assert chk["guard_c"] == GUARD_C[fam] and chk["band_on"] is False and chk["eps_slope"] == 1e-7, chk
+    assert chk["stall2g"], chk
+    assert GB.GUARD["theta_clause"] is False, GB.GUARD
+    return chk
+
+
+def step_setup(cx, case):
+    fam = CASES31[case]["fam"]
+    if case == "HOT_64":
+        arm = "ii"
+        conf = dict(Z.X.CONF["heater"])
+        cls, cap = Z.G.make_e16_class(arm)
+        cls_arm = "e16:ii"
+    else:
+        arm = ARM[fam]
+        conf = F.arm_conf(case, arm)
+        cls_arm = F.class_arm(arm)
+        cls, cap = F.make_e15_class(case, cls_arm)
+    cfg = Z.P.cfg(Z.P.NEW, tau_in=conf["tau_in"])
+    vcfg = {"items": conf["items"], "rec": None}
+    chk = table1_check(case, fam, conf, cfg, arm, cls_arm)
+    return dict(fam=fam, arm=arm, conf=conf, cls=cls, cap=cap, cfg=cfg, vcfg=vcfg, table1=chk)
+
+
+# ---------------------------------------------------------------- references, norms, states
+REFCACHE = {}
+
+
+def ref_path(case, c):
+    if c is None or abs(c - round(c)) > 1e-9:
+        return None
+    r = refs().get(ref_key(case)) or {}
+    if r.get("recon") != RUN["recon"]:
+        return None                                       # never an error against another f
+    p = os.path.join(r["dir"], r.get("key", case), "h4_%06d.npy" % int(round(c)))
+    return p if os.path.exists(p) else None
+
+
+def load_ref(case, c, shape):
+    p = ref_path(case, c)
+    if p is None:
+        return None
+    a = Z.np.load(p)
+    assert a.dtype == Z.np.float64 and a.shape == tuple(shape), (p, a.dtype, a.shape)
+    return Z.jnp.asarray(a)
+
+
+def err_at(case, c, u):
+    uref = load_ref(case, c, u.shape)
+    if uref is None:
+        return None
+    e = Z.S6.Norm(uref)(u - uref)
+    del uref
+    return float(e)
+
+
+def save_state(eid, c, u, tag="u"):
+    d = os.path.join(STATES, eid.replace("|", "__"))
+    os.makedirs(d, exist_ok=True)
+    a = Z.np.asarray(u)
+    assert a.dtype == Z.np.float64
+    p = os.path.join(d, "%s_%s.npy" % (tag, mtok(c)))
+    tmp = p + ".tmp.%d.npy" % os.getpid()
+    Z.np.save(tmp, a)
+    os.replace(tmp, p)
+    return p
+
+
+def make_smax(cx):
+    jnp = Z.jnp
+    g = float(cx.gas[0])
+
+    def smax(u):
+        rho = u[0]
+        v = u[1:4] / rho
+        v2 = jnp.sum(v * v, axis=0)
+        p = (g - 1.0) * (u[4] - 0.5 * rho * v2)
+        c = jnp.sqrt(jnp.where(p > 0, g * p / rho, jnp.nan))
+        return jnp.max(c + jnp.sqrt(v2))
+    return Z.jax.jit(smax)
+
+
+def mh_counters(cap):
+    mh = cap.get("mh")
+    if mh is None:
+        return None
+    return {k: int(getattr(mh, k, 0)) for k in ("n_real", "n_cplx", "real_its", "cplx_its", "n_Lx")}
+
+
+HOOK = {"lim": None}
+
+
+def install_lim_hook(cx):
+    """Mode suffix '+lim' (lane K, blast): E27 o2_stall.install_instruments -- at every true residual (every Newton
+    iterate incl. u^P) the positivity-limited faces newly limited / released vs the previous iterate and the HLLC code
+    changes; per GCRO solve claimed vs true linear residual.  Diagnostic work is timed apart (t_diag, subtracted from
+    the step wall); it calls a counted f of its own that is NOT in n_f.  The limiter itself is unchanged (o1_frozen
+    mode 'off')."""
+    import o1_frozen as FR
+    import o2_stall as S2
+    if getattr(Z.L, "jnp", None) is None:
+        Z.L.jnp = Z.jnp
+    fns = FR.install(cx.ops.RC, Z.L.make_counted)
+    assert FR.FZ["mode"] == "off", FR.FZ
+    S2.install_instruments(cx, fns)
+    HOOK["lim"] = S2
+    return {"selftest_frozen_off_vs_f": FR.selftest(fns, cx.ops._f, cx.S.u)}
+
+
+def hook_reset():
+    S2 = HOOK["lim"]
+    if S2 is not None:
+        S2.INS.update(iter=[], prev=None, last_change=None)
+        S2.INS["pass"] = []
+
+
+def hook_collect(rec):
+    S2 = HOOK["lim"]
+    if S2 is not None:
+        rec["limiter_per_iterate"] = list(S2.INS["iter"])
+        rec["gcro_claimed_vs_true"] = list(S2.INS["pass"])
+
+
+def post_step(S, st, rec, fam, ramp=False):
+    hook_collect(rec)
+    if S["arm"] == "ii":
+        Z.G.e16_fields(st, rec)
+    hc = mh_counters(S["cap"])
+    rec["heat_r2"] = hc
+    nM = int(rec.get("n_Minv") or 0)
+    rec["heat_cg_its_r2"] = (hc["real_its"] + hc["cplx_its"]) if hc else None
+    rec["heat_cg_per_Minv"] = (rec["heat_cg_its_r2"] / nM) if (hc and nM) else None
+    rec["f_law"] = f_law(rec, fam, ramp)
+    rec["deferred_passes"] = deferred_of(rec)
+    return rec
+
+
+def run_one_step(S, cx, hist, dt, mem, e_hist, j, M):
+    hook_reset()
+    return F.run_step(S["cls"], S["cap"], cx, hist, dt, S["cfg"], S["vcfg"], mem, list(e_hist), j, M, S["arm"])
+
+
+def warm(S, cx, hist, dt, mem, e_hist=()):
+    """Untimed warm-up step (compilation for this step size), discarded -- the weekend cells' convention."""
+    t1 = time.perf_counter()
+    w_ = S["cls"](cx, hist, dt, S["cfg"], S["vcfg"])
+    w_.e_hist = list(e_hist)
+    w_.run(dict(mem))
+    del w_
+    gc.collect()
+    hook_reset()
+    return time.perf_counter() - t1
+
+
+def taylor_hist(cx, u0, s):
+    """ts1 history at size s (c1_gate.taylor_hist, theta = 1): u_{-1} = u0 - s f0, f_{-1} = f0 - s Jf0 (2 f)."""
+    S6 = Z.S6
+    f0 = S6.sync(cx.ops._f(u0))
+    Jf0 = S6.sync(cx.jf(u0, f0))
+    nrm = S6.Norm(u0)
+    diag = {"norm_f0": nrm(f0), "norm_s_Jf0": nrm(s * Jf0)}
+    return {"un1": u0 - s * f0, "fn1": f0 - s * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, 2, diag
+
+
+KEEP_RAMP = ("j", "status", "stop_fired", "failed", "fail_reason", "passes", "inner_its_per_pass", "inner_cap_hits", "G0",
+             "G_norms_true", "G_final_over_G0", "n_true_G", "n_f", "f_by_purpose", "item5_applied", "n_L", "n_Lk",
+             "n_A", "n_Minv", "cg_its_heat", "cg_its_total", "n_pred_cg_its", "wall_s", "e1_log", "guard_refusals",
+             "e_raw_final", "heat_r2", "heat_cg_its_r2", "heat_cg_per_Minv", "f_law", "finite", "e16",
+             "deferred_passes")
+
+
+def ramp_start(S, cx, case, u0, dt, M, eid):
+    """Spec 4.2 (logic of c1_gate.ramp_start): returns (hist, mem, start, u_end or None)."""
+    S6, X = Z.S6, Z.X
+    fam = S["fam"]
+    K, sizes = ramp_sizes(M, dt)
+    S6.sync(cx.start_hist(u0, u0)["Jfn"])            # warm-up of the history kernels (as the weekend cells), discarded
+    t1 = time.perf_counter()
+    hist, nf, td = taylor_hist(cx, u0, sizes[0])
+    S6.sync(hist["Jfn"])
+    w0 = time.perf_counter() - t1
+    f0 = hist["fn"]
+    start = {"starter": "ramp (spec 4.2)", "ramp_K": K, "ramp_sizes_over_unit": [x / cx.S.h_rk3 for x in sizes],
+             "h_ramp": H_RAMP, "f_calls_ts1_hist": nf, "wall_ts1_hist_s": w0, "taylor_diag": td,
+             "f_calls_rk3": 0, "ramp_steps": [], "ramp_warm_s": 0.0}
+    mem = X.init_mem(S["vcfg"]["items"], hist)
+    u = fu = q = None
+    t_cum = 0.0
+    for k, sk in enumerate(sizes):
+        if k > 0:
+            hist = {"un1": u0, "fn1": f0, "un": u, "fn": fu, "Jfn": q}
+            mem = X.init_mem(S["vcfg"]["items"], hist)
+        start["ramp_warm_s"] += warm(S, cx, hist, sk, mem)
+        u, fu, q, info, mo, rec, st = run_one_step(S, cx, hist, sk, mem, [], 1, M)
+        S6.sync(u)
+        post_step(S, st, rec, fam, ramp=True)
+        rec["finite"] = Z.F.finite(u) and info["status"] != "nonfinite"
+        if not rec["finite"]:
+            rec["failed"], rec["fail_reason"] = True, rec.get("fail_reason") or "non-finite iterate"
+        t_cum += sk
+        rs = {kk: rec.get(kk) for kk in KEEP_RAMP}
+        rs["size_over_unit"] = sk / cx.S.h_rk3
+        rs["t_over_unit_end"] = t_cum / cx.S.h_rk3
+        start["ramp_steps"].append(rs)
+        write_step(eid, "ramp_%02d" % k, rs)
+        log("%s ramp %d/%d size %.4g u: %s passes=%s inner=%s n_f=%s law=%s fail=%s" % (
+            eid, k + 1, len(sizes), sk / cx.S.h_rk3, rec["stop_fired"], rec["passes"], rec["inner_its_per_pass"],
+            rec["n_f"], rec["f_law"]["ok"], rec["failed"]))
+        del st, info, mo
+        gc.collect()
+        if rec.get("failed"):
+            start["failed_at_ramp_step"] = k + 1
+            break
+    start["f_calls_ramp_steps"] = sum(int(r.get("n_f") or 0) for r in start["ramp_steps"])
+    start["f_start"] = start["f_calls_ts1_hist"] + start["f_calls_ramp_steps"]
+    start["wall_ramp_steps_s"] = sum(float(r.get("wall_s") or 0.0) for r in start["ramp_steps"])
+    start["wall_start_s"] = start["wall_ts1_hist_s"] + start["wall_ramp_steps_s"]
+    if start.get("failed_at_ramp_step"):
+        return None, None, start, None
+    start["err"] = err_at(case, M, u)
+    hist = {"un1": u0, "fn1": f0, "un": u, "fn": fu, "Jfn": q}
+    mem = X.init_mem(S["vcfg"]["items"], {"Jfn": q})
+    return hist, mem, start, u
+
+
+def ts1_start(S, cx, u0, dt):
+    """IDCHK only (runner validation against the weekend C1_pf_ts1 cells; NOT Table 1): c1_gate.make_start."""
+    S6, X = Z.S6, Z.X
+    S6.sync(cx.start_hist(u0, u0)["Jfn"])
+    t1 = time.perf_counter()
+    hist, nf, td = taylor_hist(cx, u0, dt)
+    S6.sync(hist["Jfn"])
+    w = time.perf_counter() - t1
+    start = {"starter": "ts1 (IDCHK diagnostic, not Table 1)", "f_calls_ts1_hist": nf, "wall_ts1_hist_s": w,
+             "taylor_diag": td, "f_calls_rk3": 0, "f_start": nf, "wall_start_s": w, "ramp_steps": []}
+    return hist, X.init_mem(S["vcfg"]["items"], hist), start
+
+
+def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
+    S6 = Z.S6
+    S = step_setup(cx, case)
+    fam = S["fam"]
+    h, u0 = cx.S.h_rk3, cx.S.u
+    assert u0.dtype == Z.jnp.float64
+    dt = M * h
+    smax = make_smax(cx)
+    dxm = min(float(x) for x in cx.ops.sc.dx)
+    s0 = float(smax(u0))
+    row = {"M": M, "dt": dt, "n_intervals": nint, "window_units": nint * M, "t_end": cx.S.t + nint * dt,
+           "table1": S["table1"], "arm": S["arm"], "conf": {k: (list(v) if isinstance(v, tuple) else v)
+                                                              for k, v in S["conf"].items()}, "cfg": S["cfg"],
+           "acoustic_cfl_u0": s0 * dt / dxm, "smax_u0": s0}
+    if starter == "ramp":
+        hist, mem, start, u_r = ramp_start(S, cx, case, u0, dt, M, eid)
+        j0 = 2
+    else:
+        hist, mem, start = ts1_start(S, cx, u0, dt)
+        u_r = None
+        j0 = 1
+    row["start"] = start
+    steps, status = [], "ok"
+    last_valid = {"j": 0, "c": 0, "t": cx.S.t, "err": 0.0, "what": "u0"}
+    smax_max = s0
+    if hist is None:
+        status = "failed_start"
+        rs = start["ramp_steps"]
+        if len(rs) > 1:
+            last_valid = {"j": "ramp step %d" % (len(rs) - 1), "t_over_unit": rs[-2]["t_over_unit_end"], "err": None,
+                          "what": "last accepted ramp step"}
+    else:
+        if u_r is not None:
+            last_valid = {"j": 1, "c": M, "t": cx.S.t + dt, "err": start.get("err"), "what": "end of the ramp"}
+            smax_max = max(smax_max, float(smax(u_r)))
+        row["warmup_s"] = warm(S, cx, hist, dt, mem)
+        e_hist = []
+        for j in range(j0, nint + 1):
+            u, fu, q, info, mo, rec, st = run_one_step(S, cx, hist, dt, mem, e_hist, j, M)
+            post_step(S, st, rec, fam)
+            fin = Z.F.finite(u) and info["status"] != "nonfinite"
+            rec["finite"] = fin
+            if not fin:
+                rec["failed"], rec["fail_reason"] = True, rec.get("fail_reason") or "non-finite iterate"
+            c = j * M
+            if fin and not rec["failed"]:
+                rec["phys"] = Z.F.phys3(u)
+                sm = float(smax(u))
+                rec["acoustic_cfl"] = sm * dt / dxm
+                smax_max = max(smax_max, sm)
+                rec["err"] = err_at(case, c, u)
+                if j == nint or c in save_c:
+                    rec["state_saved"] = save_state(eid, c, u)
+            write_step(eid, "step_%05d" % j, rec)
+            steps.append(rec)
+            log("%s j=%d %s passes=%d inner=%s n_f=%d law=%s G/G0=%.3g err=%s cg/M=%s wall=%.2fs fail=%s" % (
+                eid, j, rec["stop_fired"], rec["passes"], rec["inner_its_per_pass"], rec["n_f"], rec["f_law"]["ok"],
+                rec.get("G_final_over_G0") or float("nan"), rec.get("err"), rec.get("heat_cg_per_Minv"),
+                rec["wall_s"], rec["failed"]))
+            if rec["failed"]:
+                status = "failed_step"
+                if j - 1 >= 1:
+                    last_valid["state_saved"] = save_state(eid, (j - 1) * M, hist["un"], "lastgood")
+                break
+            last_valid = {"j": j, "c": c, "t": cx.S.t + j * dt, "err": rec.get("err"), "what": "accepted step"}
+            mem = mo
+            if rec.get("e_raw_final") is not None and math.isfinite(rec["e_raw_final"]):
+                e_hist = (e_hist + [float(rec["e_raw_final"])])[-3:]
+            hist = {"un2": hist["un1"], "fn2": hist["fn1"], "un1": hist["un"], "fn1": hist["fn"], "un": u, "fn": fu}
+            del st, q, info
+            gc.collect()
+    row["status"] = status
+    row["steps"] = steps
+    row["last_valid"] = last_valid
+    row["acoustic_cfl_max"] = smax_max * dt / dxm
+    return summarize(row, case, M, nint, j0, fam)
+
+
+def summarize(row, case, M, nint, j0, fam):
+    ss = row.get("steps") or []
+    st = row.get("start") or {}
+    rs = st.get("ramp_steps") or []
+    nplan = nint - j0 + 1
+    t = {"steps_planned": nplan, "steps_done": len(ss), "ramp_steps": len(rs),
+         "f_start": int(st.get("f_start") or 0), "f_steps": sum(int(s.get("n_f") or 0) for s in ss),
+         "wall_start_s": float(st.get("wall_start_s") or 0.0), "wall_steps_s": sum(float(s.get("wall_s") or 0.0)
+                                                                                for s in ss),
+         "passes": sum(int(s.get("passes") or 0) for s in ss),
+         "inner_its": sum(sum(int(x or 0) for x in (s.get("inner_its_per_pass") or [])) for s in ss),
+         "inner_cap_hits": sum(int(s.get("inner_cap_hits") or 0) for s in ss),
+         "guard_refusals": sum(int(s.get("guard_refusals") or 0) for s in ss),
+         "n_L_exact": sum(int(s.get("n_L") or 0) for s in ss), "n_L_frozen": sum(int(s.get("n_Lk") or 0) for s in ss),
+         "heat_cg_its_r2": sum(int(s.get("heat_cg_its_r2") or 0) for s in ss),
+         "n_Minv": sum(int(s.get("n_Minv") or 0) for s in ss)}
+    t["deferred_passes"] = sum(deferred_of(s) or 0 for s in ss)
+    t["deferred_passes_ramp"] = sum(deferred_of(s) or 0 for s in rs)
+    t["deferred_per_step"] = [deferred_of(s) for s in ss]
+    t["f_total"] = t["f_start"] + t["f_steps"]
+    t["wall_total_s"] = t["wall_start_s"] + t["wall_steps_s"]
+    t["heat_cg_per_Minv"] = t["heat_cg_its_r2"] / t["n_Minv"] if t["n_Minv"] else None
+    assert t["f_total"] == t["f_start"] + t["f_steps"]
+    cl = {}
+    for s in ss:
+        cl[s.get("stop_fired")] = cl.get(s.get("stop_fired"), 0) + 1
+    t["clauses"] = cl
+    t["clauses_ramp"] = {}
+    for s in rs:
+        t["clauses_ramp"][s.get("stop_fired")] = t["clauses_ramp"].get(s.get("stop_fired"), 0) + 1
+    laws = [("ramp", i + 1, r.get("f_law") or {}) for i, r in enumerate(rs)] + [("step", s["j"], s["f_law"]) for s in ss]
+    bad = [{"where": w, "j": j, **lw} for w, j, lw in laws if not lw.get("ok")]
+    t["f_law"] = {"checked": len(laws), "held": len(laws) - len(bad), "exceptions": bad,
+                  "f_start_check": t["f_start"] == int(st.get("f_calls_ts1_hist") or 0)
+                  + sum(int(r.get("n_f") or 0) for r in rs)}
+    row["errs"] = {}
+    if st.get("err") is not None:
+        row["errs"][str(mtok(M))] = st["err"]
+    for s in ss:
+        if s.get("err") is not None:
+            row["errs"][str(mtok(s["j"] * M))] = s["err"]
+    row["totals"] = t
+    row["completed"] = (row.get("status") == "ok" and len(ss) == nplan and not any(s.get("failed") for s in ss))
+    row["err_end"] = ss[-1].get("err") if (row["completed"] and ss) else None
+    row["end_units"] = nint * M
+    f = next((s for s in ss if s.get("failed")), None)
+    row["failed_at_step"] = f["j"] if f else None
+    row["fail_clause"] = (f.get("stop_fired") or f.get("fail_reason")) if f else (
+        "ramp step %s: %s" % (st.get("failed_at_ramp_step"), rs[-1].get("stop_fired")) if st.get("failed_at_ramp_step")
+        else None)
+    row["item5_steps"] = [s["j"] for s in ss if s.get("item5_applied")]
+    row["deferred_passes"] = t["deferred_passes"]
+    return row
+
+
+# ---------------------------------------------------------------- tight march (E14 arm T engine)
+def tight_engine(cx, case):
+    if F.E14_CODE not in sys.path:
+        sys.path.append(F.E14_CODE)
+    import e14_gpu as T14
+    T14._imports()
+    F.redirect()
+    F.R.S8.S0Rule = F.rule_factory
+    T14.ITEMS["cur"] = (1,)
+    assert (T14.TIGHT_REL, T14.TIGHT_CAP) == (TIGHT_REL, TIGHT_CAP), (T14.TIGHT_REL, T14.TIGHT_CAP)
+    return T14, T14.make_step_class()
+
+
+def march_tight(cx, case, M, nint, eid):
+    """Every step (ramp included) solved to |G| <= 1e-9 |G0| (cap 50; E14 TightRule: stops 'unreachable' after 8 passes
+    without a 10 % gain of the best |G|, answer = smallest true |G|) -- o1_gate.run_tightmarch's engine with the ramp
+    start instead of its RK3 start.  Walls include compilation (no warm-up): Table B uses errors only."""
+    S6 = Z.S6
+    fam = CASES31[case]["fam"]
+    assert fam in ("S", "K"), "tight mode is for the S and K cases (spec 4.4 Table B)"
+    conf = F.arm_conf(case, ARM[fam])
+    cfg = Z.P.cfg(Z.P.NEW, tau_in=conf["tau_in"])
+    T14, StepE14 = tight_engine(cx, case)
+    h, u0 = cx.S.h_rk3, cx.S.u
+    dt = M * h
+    K, sizes = ramp_sizes(M, dt)
+    hist, nf, td = taylor_hist(cx, u0, sizes[0])
+    f0 = hist["fn"]
+    row = {"M": M, "dt": dt, "n_intervals": nint, "window_units": nint * M, "ramp_K": K,
+           "ramp_sizes_over_unit": [x / h for x in sizes], "tight": {"rel": T14.TIGHT_REL, "cap": T14.TIGHT_CAP,
+                                                                  "stall": T14.TIGHT_STALL}, "tau_in": conf["tau_in"]}
+    recs, status, u = [], "ok", None
+
+    def one(hst, s, tag, j):
+        t1 = time.perf_counter()
+        T = StepE14(cx, hst, s, cfg, None).run_arm("T")
+        r = {"tag": tag, "j": j, "size_over_unit": s / h, "stop": T.get("stop"), "best_pass": T.get("best_pass"),
+             "reached_1e-9": T.get("reached_1e-9"), "G_final_true_over_G0": T.get("G_final_true_over_G0"),
+             "cost": T.get("cost"), "wall_s": time.perf_counter() - t1}
+        return T, r
+    for k, sk in enumerate(sizes):
+        if k > 0:
+            hist = {"un1": u0, "fn1": f0, "un": u, "fn": fu}
+        T, r = one(hist, sk, "ramp_%02d" % k, 1)
+        u, fu = T["u"], T["fu"]
+        r["finite"] = bool(Z.F.finite(u))
+        recs.append(r)
+        write_step(eid, r["tag"], r)
+        del T
+        gc.collect()
+        if not r["finite"]:
+            status = "tight_nonfinite_ramp"
+            break
+    errs = {}
+    if status == "ok":
+        e = err_at(case, M, u)
+        if e is not None:
+            errs[mtok(M)] = e
+        hist = {"un1": u0, "fn1": f0, "un": u, "fn": fu}
+        for j in range(2, nint + 1):
+            T, r = one(hist, dt, "step_%05d" % j, j)
+            ut = T["u"]
+            r["finite"] = bool(Z.F.finite(ut))
+            if r["finite"]:
+                r["err"] = err_at(case, j * M, ut)
+                if r["err"] is not None:
+                    errs[mtok(j * M)] = r["err"]
+                if j == nint:
+                    r["state_saved"] = save_state(eid, j * M, ut)
+            recs.append(r)
+            write_step(eid, r["tag"], r)
+            log("TIGHT %s j=%d %s best=%s G/G0=%.2e err=%s" % (eid, j, r["stop"], r["best_pass"],
+                                                              r["G_final_true_over_G0"] or -1, r.get("err")))
+            if not r["finite"]:
+                status = "tight_nonfinite"
+                break
+            hist = {"un2": hist["un1"], "fn2": hist["fn1"], "un1": hist["un"], "fn1": hist["fn"], "un": ut,
+                    "fn": T["fu"]}
+            del T
+            gc.collect()
+    row.update(status=status, steps=recs, errs=errs, f_ts1_hist=nf, taylor_diag=td,
+               completed=(status == "ok" and sum(1 for r in recs if r["tag"].startswith("step")) == nint - 1),
+               n_not_reached=sum(1 for r in recs if not r.get("reached_1e-9")))
+    row["err_end"] = errs.get(mtok(nint * M)) if row["completed"] else None
+    row["deferred_passes"] = None          # tight mode: E14 TightRule, no stall2g (not applicable)
+    return row
+
+
+# ---------------------------------------------------------------- one-step error cell (spec 4.4 C3, J3)
+def one_step(cx, case, M, eid, ts=TS_ONE):
+    S6 = Z.S6
+    S = step_setup(cx, case)
+    h = cx.S.h_rk3
+    dt = M * h
+    need = [ts - M, ts, ts + M]
+    row = {"M": M, "dt": dt, "t_s_units": ts, "table1": S["table1"], "needs_ref_units": need}
+
+    def state(c):
+        if abs(c) < 1e-12:
+            return cx.S.u
+        return load_ref(case, c, cx.S.u.shape)
+    if need[0] < 0:
+        row["status"] = "not_run:t_s - dt before t0"
+        return row
+    miss = [c for c in need if (abs(c) > 1e-12 and ref_path(case, c) is None)]
+    if miss:
+        row["status"] = "not_run:reference_states_missing"
+        row["missing_units"] = miss
+        return row
+    un1, un = state(need[0]), state(need[1])
+    t1 = time.perf_counter()
+    fn1 = S6.sync(cx.ops._f(un1))
+    fn = S6.sync(cx.ops._f(un))
+    Jfn = S6.sync(cx.jf(un, fn))
+    row["history_setup"] = {"f_calls": 3, "wall_s": time.perf_counter() - t1,
+                            "what": "f(u(ts-dt)), f(u(ts)), Jf(u(ts)) from the saved reference states (oracle, zero "
+                                    "start cost by J3; listed, not charged)"}
+    hist = {"un1": un1, "fn1": fn1, "un": un, "fn": fn, "Jfn": Jfn}
+    mem = Z.X.init_mem(S["vcfg"]["items"], {"Jfn": Jfn})
+    row["warmup_s"] = warm(S, cx, hist, dt, mem)
+    u, fu, q, info, mo, rec, st = run_one_step(S, cx, hist, dt, mem, [], 1, M)
+    post_step(S, st, rec, S["fam"])
+    rec["finite"] = Z.F.finite(u) and info["status"] != "nonfinite"
+    if rec["finite"] and not rec["failed"]:
+        rec["err_one_step"] = err_at(case, ts + M, u)
+    row["step"] = rec
+    row["err_one_step"] = rec.get("err_one_step")
+    row["deferred_passes"] = rec.get("deferred_passes")
+    row["status"] = "ok" if (rec["finite"] and not rec["failed"]) else "failed_step"
+    row["completed"] = row["status"] == "ok"
+    return row
+
+
+# ---------------------------------------------------------------- entry
+def setup_process(case):
+    fam = CASES31[case]["fam"]
+    cs = Z.CASES[case]
+    Z._imports(bool(cs.get("hot")))
+    import jax
+    assert DETFLAG in os.environ.get("XLA_FLAGS", "").split(), "deterministic flag lost"
+    d0 = jax.devices()[0]
+    if d0.platform != "gpu":
+        return None
+    GPU["kind"] = d0.device_kind
+    import e6_state as ST
+    ST.STATES.setdefault("SLABprm", {"source": "e4", "limiters": "on", "heater": False})
+    for k, v in (("RES", LRES), ("ENT", ENT), ("STEPS", os.path.join(LRES, "steps_e26")),
+                 ("SLICES", os.path.join(LRES, "slices")), ("LOGS", LOGS), ("POOL", POOL),
+                 ("REFDIR", os.path.join(POOL, "unused_refdir")), ("CKPT", os.path.join(POOL, "ckpt", LANE))):
+        setattr(Z, k, v)
+    Z.bind()
+    Z.ORIG.setdefault("E1Rule", F.E1Rule)
+    GB.install(F, cs["fam"], band=False)
+    assert GB.BAND["on"] is False, GB.BAND
+    assert GB.GUARD["c"] == GUARD_C[fam] and GB.GUARD["theta_clause"] is False, GB.GUARD
+    if cs.get("hot"):
+        Z.X.CONF["heater"] = dict(Z.X.CONF["heater"], items=GD.e1_items("heater"), e10_variant="V135")
+    return d0
+
+
+def run_entry(eid):
+    if done(eid):
+        print("already recorded: %s" % eid)
+        return 0
+    kind, case, M, mode = parse(eid)
+    opts = eid.split("|")[3].split("+")[1:]
+    REFMODE["legacy"] = kind in ("SMOKE", "IDCHK")
+    assert set(opts) <= {"lim", "weno5z"}, opts
+    RUN["recon"] = "WENO5Z" if "weno5z" in opts else "UPWIND5"
+    if not claim(eid):
+        print("== %s claimed by another live job" % eid)
+        return 4
+    n = attempts_bump(eid, +1)
+    if n > MAX_ATTEMPTS:
+        write(eid, {"status": "not_run:attempts_exhausted", "attempts": n - 1})
+        return 0
+    d0 = setup_process(case)
+    if d0 is None:
+        attempts_bump(eid, -1)
+        print("== no GPU visible to JAX: nothing recorded", flush=True)
+        return 3
+    log("start %s (job %s, %s, %s) XLA_FLAGS=%r" % (eid, os.environ.get("SLURM_JOB_ID"),
+                                                   os.environ.get("SLURM_JOB_PARTITION"), GPU["kind"],
+                                                   os.environ.get("XLA_FLAGS")))
+    try:
+        cx = make_ctx31(case)
+    except Exception as ex:
+        import traceback
+        write(eid, {"status": "error:context:%s" % type(ex).__name__, "error": str(ex)[:800],
+                    "traceback": traceback.format_exc()[-3000:]})
+        return 0
+    O._capture()
+    forbid_rk3(cx)
+    stall2g_install()
+    info = O.install_set(SET)
+    hf = OG.heat_form_install()
+    assert hf == "T", hf
+    fam = CASES31[case]["fam"]
+    hook = install_lim_hook(cx) if "lim" in opts else None
+    t0 = time.perf_counter()
+    nint = None if (kind == "ONE" or mode == "one") else n_intervals(case, M, kind, mode)
+    save_c = set()
+    if kind == "OURS" and mode == "ext" and CASES31[case]["K"]:
+        nb = int(math.floor(CASES31[case]["K"] / M + 1e-9))
+        save_c.add(nb * M)                                  # the base window end inside an extended run
+    if kind == "OURS" or (kind == "SMOKE" and mode.startswith("n")):
+        row = Z.guarded(march, cx, case, M, nint, eid, mode, "ramp", save_c)
+    elif kind == "IDCHK":
+        assert mode.startswith("ts1"), eid
+        row = Z.guarded(march, cx, case, M, nint, eid, mode, "ts1", save_c)
+    elif kind == "TIGHT" or (kind == "SMOKE" and mode.startswith("tight")):
+        row = Z.guarded(march_tight, cx, case, M, nint, eid)
+    elif kind == "ONE" or (kind == "SMOKE" and mode == "one"):
+        row = Z.guarded(one_step, cx, case, M, eid)
+    else:
+        raise ValueError(eid)
+    if row is None:
+        attempts_bump(eid, -1)
+        return 0
+    row.update({k: v for k, v in common31(cx, case).items() if k not in row})
+    row["kind"], row["mode"], row["entry_wall_s"] = kind, mode, time.perf_counter() - t0
+    row["set_info"] = info
+    row["heat_form"] = hf
+    row["mheat_counts_process"] = O.mh_counts()
+    row["guard"] = dict(GB.GUARD)
+    row["band"] = {k: v for k, v in GB.BAND.items() if isinstance(v, (int, float, bool, str, type(None)))}
+    row["stall2g_counts"] = dict(STALL)
+    row["asserts"] = {"det_flag_set_before_jax_import": (not JAX_BEFORE) and DETFLAG in os.environ["XLA_FLAGS"],
+                      "rk3_start_forbidden": True, "band_off": GB.BAND["on"] is False,
+                      "start": (row.get("start") or {}).get("starter", "ramp" if kind in ("TIGHT", "SMOKE") else None),
+                      "rk3_f_calls_in_start": (row.get("start") or {}).get("f_calls_rk3", 0)}
+    assert row["asserts"]["rk3_f_calls_in_start"] == 0
+    row["recon_arm"] = RUN["recon"]
+    row["live_stencil"] = cx.recon_info["flag"]
+    row["hooks"] = {"lim": hook} if hook else {}
+    write(eid, row)
+    return 0
+
+
+# ================================================================================================ laptop self-test
+def selftest():
+    """Pure-python checks (no jax): ids / windows / ramp sizes; the f-count law on every weekend step record that
+    the audit used (E27 C1_pf_tsr, C1_hb, C1_pf_ts1, GATE_TP, E30 OURS) as a check of f_law itself; stall2g vs
+    c1_gate source (verbatim copy); Table 1 constants vs the spec."""
+    out = {}
+    # 1. ramp sizes against the weekend tsr cells (hot bump 200 / 500 / 1000 dt_cond)
+    for M, want in ((200, [6.25, 6.25, 12.5, 25, 50, 100]), (500, None), (1000, None), (1, [0.5, 0.5]),
+                    (8, [4, 4]), (9, [4.5, 4.5]), (17, [4.25, 4.25, 8.5]), (10, [5, 5])):
+        K, s = ramp_sizes(M, float(M))
+        assert K >= 1
+        if want:
+            assert all(abs(a - b) < 1e-12 for a, b in zip(s, want)) and len(s) == len(want), (M, s)
+    E27R = os.path.join(EXP, "E27_order4_recovery", "results")
+    for M in (200, 500, 1000):
+        p = os.path.join(E27R, "C1_pf_tsr", "entries", "NEW__HOT_64__x%d__ii5g.json" % M)
+        if os.path.exists(p):
+            r = json.load(open(p))["row"]
+            _, s = ramp_sizes(M, float(M))
+            assert [round(x, 9) for x in s] == [round(x, 9) for x in r["start"]["ramp_sizes_over_unit"]], (M, s)
+    out["ramp_sizes"] = "ok (incl. identical to C1_pf_tsr 200/500/1000)"
+    # 2. windows
+    assert n_intervals("H1_128", 3000, "OURS", "base") == 3 and n_intervals("H1_128", 2250, "OURS", "ext") == 6
+    assert n_intervals("Q1a_128", 400, "OURS", "base") == 6 and n_intervals("HOT_64", 500, "OURS", "base") == 31
+    assert n_intervals("TGVL_128", 200, "OURS", "ext") == 6 and n_intervals("B2_64", 5, "SMOKE", "n3") == 3
+    assert n_intervals("TGVm_64", 10, "SMOKE", "tight3") == 3 and n_intervals("H1_128", 90, "IDCHK", "ts1n10") == 10
+    assert parse("OURS|TGVL_128|x7p5|base")[2] == 7.5 and parse("ONE|HOT_64|x50|ts100")[2] == 50
+    out["windows"] = "ok"
+    # 3. f-law on the weekend records (the function is the spec's; the records are the audit's)
+    tally = {}
+    for sub, fam_of in (("E27_order4_recovery/results/C1_pf_tsr/entries", lambda c: "H"),
+                        ("E27_order4_recovery/results/C1_hb/entries", lambda c: "H"),
+                        ("E27_order4_recovery/results/C1_pf_ts1/entries", lambda c: "H"),
+                        ("E27_order4_recovery/results/GATE_TP/entries", lambda c: "H" if c in ("H1_128", "Q1a_128",
+                                                                                               "HOT_64") else "S"),
+                        ("E30_case_breadth/results/OURS/entries", lambda c: CASES31.get(c, {}).get("fam", "S"))):
+        d = os.path.join(EXP, sub)
+        if not os.path.isdir(d):
+            continue
+        for fn in sorted(os.listdir(d)):
+            if not fn.endswith(".json"):
+                continue
+            r = json.load(open(os.path.join(d, fn)))["row"]
+            case = r.get("case")
+            if not case or not r.get("steps"):
+                continue
+            fam = fam_of(case)
+            if fam == "K" or (sub.startswith("E30") and str(r.get("arm")) == "b"):
+                fam = "K"
+            for s in r["steps"]:
+                if s.get("n_f") is None:
+                    continue
+                lw = f_law(s, fam)
+                k = "held" if lw["ok"] else ("failed-step exception" if s.get("failed") else "VIOLATION")
+                tally[k] = tally.get(k, 0) + 1
+                if k == "VIOLATION":
+                    tally.setdefault("violations", []).append((sub.split("/")[-2], fn, s.get("j"), lw))
+            for s in (r.get("start") or {}).get("ramp_steps") or []:
+                if s.get("n_f") is None:
+                    continue
+                s2 = dict(s, item5_applied=False)
+                lw = f_law(s2, fam, ramp=True)
+                tally["ramp_held" if lw["ok"] else "ramp_VIOLATION"] = tally.get(
+                    "ramp_held" if lw["ok"] else "ramp_VIOLATION", 0) + 1
+    out["f_law_weekend"] = {k: (v if k != "violations" else v[:5]) for k, v in tally.items()}
+    assert not tally.get("VIOLATION") and not tally.get("ramp_VIOLATION"), out["f_law_weekend"]
+    # 4. stall2g: the copy equals c1_gate's class body (verbatim, modulo the config read)
+    import inspect
+    src = open(os.path.join(E27C, "c1_gate.py")).read()
+    a = src[src.index("    class Stall2Rule(base):"):src.index("    Stall2Rule.__name__")]
+    b = inspect.getsource(stall2g_install)
+    b = b[b.index("    class Stall2Rule(base):"):b.index("    Stall2Rule.__name__")]
+    assert a == b, "stall2g copy differs from c1_gate.py"
+    out["stall2g_copy"] = "verbatim"
+    # 5. spec constants
+    assert GUARD_C == {"H": 1e-3, "S": 1e-3, "K": 1e-2} and CV == {"H": 1, "S": 2, "K": 2}
+    assert json.load(open(os.path.join(GATECFG, "config.json")))["set"] == "pe_pfloor"
+    assert os.path.exists(os.path.join(O.SETS, "pe_pfloor.json")), O.SETS
+    for c, v in CASES31.items():
+        if c in Z.CASES:
+            assert abs(Z.CASES[c]["h"] / v["h_spec"] - 1.0) <= 6e-3, (c, Z.CASES[c]["h"], v["h_spec"])
+    out["constants"] = "ok (h of every case within 0.6 % of spec section 1)"
+    print(json.dumps(out, indent=1, default=str))
+    return out
+
+
+def plan():
+    rows = []
+    for c, v in CASES31.items():
+        rows.append("%-11s %s K=%s ext=%s ladder=%s steps(base)=%s" % (
+            c, v["fam"], v["K"], v["Kext"], v["ladder"],
+            [n_intervals(c, M, "OURS", "base") - 1 for M in v["ladder"]]))
+    print("\n".join(rows))
+
+
+def main():
+    a = sys.argv[1:]
+    if "--selftest" in a:
+        selftest()
+    elif "--plan" in a:
+        plan()
+    elif "--entries" in a:
+        print("\n".join(e.replace("|", "__") for e in queue()))
+    elif "--next" in a:
+        print(next_entry().replace("|", "__"))
+    elif "--remaining" in a:
+        print(sum(0 if done(e) else 1 for e in queue()))
+    elif "--entry" in a:
+        eid = a[a.index("--entry") + 1].replace("__", "|")
+        if "--recon" in a:                                  # --recon {linear, weno5z}: the arm, encoded in the id
+            r = a[a.index("--recon") + 1]
+            assert r in RECON_ARMS, r
+            if r == "weno5z" and "+weno5z" not in eid:
+                eid += "+weno5z"
+        parse(eid)
+        sys.exit(run_entry(eid))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
