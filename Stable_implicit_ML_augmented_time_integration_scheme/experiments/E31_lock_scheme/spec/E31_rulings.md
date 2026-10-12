@@ -36,3 +36,11 @@ Every Stage-0 reference saves its state at t0 and at t0 + M·Δt_RK3 for every r
 Every Stage-1 table carries, per cell (case, reconstruction, start, M):
 - r = e_cand / e_oracle (errors at the common end time);
 - p_start = log2[(e_cand − e_oracle)|_{2M} / (e_cand − e_oracle)|_{M}]; where the next rung is not 2M, p_start = ln(ratio)/ln(M2/M1), labelled with the pair used.
+
+## Orders 2026-10-12, ~18:40 EDT (Sanaa, relayed by the coordinator; recorded by lane R)
+
+### 7. Step-size reset audit of the runner (before any Taylor–Green 128³ 120× failure is recorded)
+Verify by code reading AND an instrumented check that every Δt-dependent piece of state is reset at every change of step size (between ramp steps; at the end of the ramp when the march switches to Δt): GCRO kept space (U, C); stored slope products / quotients of item 5 and the slope extrapolation; the history N_n, N_{n−1} re-formed with the new L and x = Δt L; the weight polynomials at the new x; heat-block factor caches; E1's e_est / divided-difference history and the floor state. Each logged with file:line and its reset point. A missing reset is a runner defect: fix, log the incident, rerun every affected cell (incl. Taylor–Green 128³ 120× and WENO5-Z Kelvin–Helmholtz lowest stiffness 10×).
+
+### 8. Scheme-order columns of Table B: converged solve replaces the tight target
+The tight mode's ‖G‖ ≤ 1e-9‖G⁰‖ target (unreachable: FD-slope floor) is replaced by the E27 O2 "dconv" rule: accept when ‖δ_k‖ ≤ 1e-12 (scheme norm), or when stalled with ‖δ_k‖ ≤ 1e-9 and ‖δ_k‖ ≥ 0.5‖δ_{k−1}‖; cap 50 passes. Runner mode `--solve conv` (id suffix `+conv`). Old tight cells superseded (quarantined, not deleted); lanes S and K rerun their M = 2, 5, 10 cells with it.

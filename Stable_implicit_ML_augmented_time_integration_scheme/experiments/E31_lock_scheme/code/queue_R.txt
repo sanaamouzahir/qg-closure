@@ -45,3 +45,25 @@ OURS|HOT_64|x1000|base
 OURS|HOT_64|x2000|base
 OURS|HOT_64|x3000|base
 OURS|HOT_64|x50|base+allst   # x50 base ran before the all-states rule
+# bisections (spec section 1 admissible-dt rule): hot bump 2000 ok / 3000 fail -> 2450 (ratios 1.225 / 1.224)
+OURS|HOT_64|x2450|base
+# strong heater 2250 ok (5 steps on 13500) / 3000 fail: any M > 2250 has < 5 steps on 13500 (window-limited);
+# 2600 run for information only (4 steps, does not count)
+OURS|H1_128|x2600|ext
+# one-step cells (spec 4.4 C3; history from the lane DH reference states, J3): weak heater (M <= 100)
+ONE|Q1a_128|x10|ts100
+ONE|Q1a_128|x20|ts100
+ONE|Q1a_128|x50|ts100
+ONE|Q1a_128|x90|ts100
+# step-size-reset audit (coordinator order 2026-10-12, ruling 7): every step dumped with all its inputs, then replayed
+# from the inputs alone in a FRESH process (no warm-up, no prior step); bitwise comparison
+XDUMP|TGVL_128|x120|n3
+XREPLAY|TGVL_128|x120|n3
+XDUMP|Q1a_128|x90|n4
+XREPLAY|Q1a_128|x90|n4
+XDUMP|HOT_64|x200|n3
+XREPLAY|HOT_64|x200|n3
+XDUMP|BLOBcm_64|x10|n3+weno5z
+XREPLAY|BLOBcm_64|x10|n3+weno5z
+XDUMP|KHr_64|x10|n2+weno5z
+XREPLAY|KHr_64|x10|n2+weno5z

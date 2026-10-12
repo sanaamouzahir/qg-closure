@@ -125,10 +125,13 @@ def ours_cell(d):
     errs = merge_errs(errs, rescore(d["_lane_dir"], eid), eid)
     opts = eid.split("|")[3].split("+")[1:]
     start = "oracle" if "oracle" in opts else ("ts1" if "ts1" in opts else (row.get("starter_opt") or "ramp"))
-    c = {"start": start, "src": d["_path"], "eid": eid, "method": {"OURS": "ours", "TIGHT": "ours-tight", "ONE": "ours-one"}[kind],
+    meth = {"OURS": "ours", "TIGHT": "ours-tight", "ONE": "ours-one"}[kind]
+    if meth == "ours" and "conv" in opts:
+        meth = "ours-conv"                            # ruling 8: converged solve (dconv), scheme-order columns
+    c = {"start": start, "src": d["_path"], "eid": eid, "method": meth,
          "case": case, "recon": recon_of(row), "M": M, "mode": mode, "status": row.get("status"),
          "completed": bool(row.get("completed")), "errs": errs, "dt": row.get("dt")}
-    if kind == "OURS":
+    if kind == "OURS" and row.get("status") != "not_run:superseded_by_conv":
         c.update(steps_done=t.get("steps_done"), steps_planned=t.get("steps_planned"), ramp_steps=t.get("ramp_steps"),
                  f_start=t.get("f_start"), wall_start=t.get("wall_start_s"), fail_clause=row.get("fail_clause"),
                  failed_at=row.get("failed_at_step"), last_valid=row.get("last_valid"),
@@ -236,6 +239,8 @@ def collect():
         eid = d.get("entry_id", "")
         tok = eid.split("|")[0]
         try:
+            if str(row.get("status", "")).startswith("not_run:superseded"):
+                continue
             if row.get("kind") in ("OURS", "TIGHT", "ONE") and tok in ("OURS", "TIGHT", "ONE"):
                 c = ours_cell(d)
                 (ours if c["recon"] else refused).append(c)
@@ -388,7 +393,8 @@ def table_B(case, recon, ours, comp, rc, T):
     L = ["Pairs: %s; p = ln(e2/e1)/ln(M2/M1) at the common time (T unless stated)." % lab, "",
          "| scheme | pair | time | e(M1) | e(M2) | order |", "|---|---|---|---|---|---|"]
     for meth, cells in (("ours (production)", [c for c in ours if c["method"] == "ours" and c["completed"]]),
-                        ("ours (tight)", [c for c in ours if c["method"] == "ours-tight" and c["completed"]]),
+                        ("ours (converged solve, ruling 8)", [c for c in ours if c["method"] == "ours-conv"
+                                                              and c["completed"]]),
                         ("split", [c for c in comp if c["method"] == "split" and c.get("completed")])):
         by = {}
         for c in cells:
@@ -505,9 +511,12 @@ def ladder_table(case, recon, ours, rc, T):
             ("%s at step %s; last valid t = %s units (err %s)" % (c.get("fail_clause"), c.get("failed_at"),
                                                                 lv.get("c"), g(lv.get("err")))) if not c["completed"]
             else ""))
-    for c in sorted([c for c in ours if c["method"] == "ours-tight"], key=lambda c: c["M"]):
-        L.append("| %g× tight | %s | %s | %s | (1e-9 not reached: %s steps) | | | n/a | | | | | | |" % (
-            c["M"], c["status"], c.get("steps_done"), efmt(c["errs"].get(T), rc), c.get("n_not_reached")))
+    for c in sorted([c for c in ours if c["method"] == "ours-conv"], key=lambda c: c["M"]):
+        L.append("| %g× conv | %s | %s/%s | %s | %s | %s | %s | %s | | %s | | | %s/%s | %s |" % (
+            c["M"], c["status"], c.get("steps_done"), c.get("steps_planned"), efmt(c["errs"].get(T), rc),
+            json.dumps(c.get("clauses") or {}).replace("|", "/"), c.get("passes"), c.get("inner"), c.get("deferred"),
+            c.get("f_start"), (c.get("f_law") or {}).get("held"), (c.get("f_law") or {}).get("checked"),
+            c.get("fail_clause") or ""))
     return L
 
 

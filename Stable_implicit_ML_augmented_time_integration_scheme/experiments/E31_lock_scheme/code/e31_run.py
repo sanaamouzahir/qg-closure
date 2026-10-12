@@ -208,7 +208,7 @@ def parse(eid):
     assert len(p) == 4, eid
     kind, case, mx, mode = p
     mode = mode.split("+")[0]
-    assert kind in ("OURS", "TIGHT", "ONE", "SMOKE", "IDCHK"), eid
+    assert kind in ("OURS", "TIGHT", "ONE", "SMOKE", "IDCHK", "XDUMP", "XREPLAY"), eid
     assert case in CASES31, eid
     assert mx.startswith("x"), eid
     M = float(mx[1:].replace("p", "."))
@@ -221,6 +221,8 @@ def parse(eid):
 def n_intervals(case, M, kind, mode):
     """Intervals of length dt = M units in the march (the ramp fills interval 1)."""
     cs = CASES31[case]
+    if kind in ("XDUMP", "XREPLAY"):
+        return max(2, int(mode[1:]))
     if kind == "SMOKE":
         assert mode.startswith(("n", "tight")), ("no march in", kind, mode)
         k = int(mode[1:]) if mode.startswith("n") else int(mode[5:] or 3)
@@ -481,6 +483,42 @@ def stall2g_install():
     return True
 
 
+CONV = {"on": False, "cap": 50}
+
+
+def make_dconv_rule(base):
+    """Converged-solve stop (ruling 8; E27 code/o2_gpu.py make_dconv_rule VERBATIM): accept when the Newton update has
+    reached round-off, |d_k| <= 1e-12 (scheme norm), or has stalled (|d_k| <= 1e-9 and |d_k| >= 0.5 |d_{k-1}|);
+    E1 / 1e-6 / floor clauses never decide (logged as clause_base).  Pass cap 50 (set in step_setup)."""
+    class DconvRule(base):
+        DTOL = 1e-12
+        STALL = 1e-9                                   # kex: the Krylov tol 1e-10 floors |d| at ~1e-10 (smoke)
+
+        def update(self, g):
+            st0, kind0, thr = super().update(g)
+            ds = self.st._e1_d
+            ok = False
+            if math.isfinite(g) and ds:
+                dk = ds[-1]
+                if dk <= self.DTOL:
+                    ok = True
+                elif len(ds) >= 2 and dk <= self.STALL and dk >= 0.5 * ds[-2]:
+                    ok = True
+            kind = "S0_dconv_diag" if ok else None
+            rec = self.log[-1]
+            rec["clause_base"] = kind0
+            rec["clause"] = kind
+            return ok, kind, thr
+    DconvRule.__name__ = "DconvRule"
+    return DconvRule
+
+
+def install_conv():
+    F.E1Rule = make_dconv_rule(F.E1Rule)
+    F.CONVERGED = tuple(F.CONVERGED) + ("S0_dconv_diag",)
+    CONV["on"] = True
+
+
 def kc():
     """Lane K's helpers (code/K/k_comp.py, coordinator 2026-10-12): weno5z_switch() and recon_info_wz() -- imported,
     not re-implemented.  k_comp imports e26_gpu by name, so it shares this process's module object (asserted)."""
@@ -561,6 +599,11 @@ def step_setup(cx, case):
     cfg = Z.P.cfg(Z.P.NEW, tau_in=conf["tau_in"])
     vcfg = {"items": conf["items"], "rec": None}
     chk = table1_check(case, fam, conf, cfg, arm, cls_arm)
+    if CONV["on"]:                                    # ruling 8: converged-solve mode, the ONE change: stop + cap 50
+        cfg = dict(cfg, outer_cap=CONV["cap"])
+        assert F.E1Rule.__name__ == "DconvRule", F.E1Rule
+        chk["solve"] = {"mode": "conv (dconv: |d| <= 1e-12, or stalled |d| <= 1e-9 and >= 0.5 |d_prev|)",
+                        "outer_cap": CONV["cap"]}
     return dict(fam=fam, arm=arm, conf=conf, cls=cls, cap=cap, cfg=cfg, vcfg=vcfg, table1=chk)
 
 
@@ -678,9 +721,69 @@ def post_step(S, st, rec, fam, ramp=False):
     return rec
 
 
+DUMP = {"dir": None, "k": 0}
+HKEYS = ("un2", "fn2", "un1", "fn1", "un", "fn", "Jfn")
+
+
+def _sha_arr(a):
+    return hashlib.sha256(Z.np.ascontiguousarray(Z.np.asarray(a)).tobytes()).hexdigest()
+
+
 def run_one_step(S, cx, hist, dt, mem, e_hist, j, M):
     hook_reset()
-    return F.run_step(S["cls"], S["cap"], cx, hist, dt, S["cfg"], S["vcfg"], mem, list(e_hist), j, M, S["arm"])
+    k = DUMP["k"]
+    if DUMP["dir"]:                                       # XDUMP: every input of the step, before it runs
+        arrs = {x: Z.np.asarray(hist[x]) for x in HKEYS if hist.get(x) is not None}
+        for i, qv in enumerate((mem or {}).get("q") or []):
+            arrs["q%d" % i] = Z.np.asarray(qv)
+        Z.np.savez(os.path.join(DUMP["dir"], "in_%03d.npz" % k), **arrs)
+        atomic_json(os.path.join(DUMP["dir"], "in_%03d.json" % k),
+                    {"dt": dt, "j": j, "M": M, "e_hist": list(e_hist), "hist_keys": sorted(arrs)})
+    out = F.run_step(S["cls"], S["cap"], cx, hist, dt, S["cfg"], S["vcfg"], mem, list(e_hist), j, M, S["arm"])
+    if DUMP["dir"]:
+        u, fu, q, info, mo, rec, st = out
+        atomic_json(os.path.join(DUMP["dir"], "out_%03d.json" % k), step_fingerprint(u, fu, q, rec, mo, info))
+    DUMP["k"] = k + 1
+    return out
+
+
+def step_fingerprint(u, fu, q, rec, mo, info):
+    return {"G0": repr(rec.get("G0")), "G_norms_true": [repr(x) for x in rec.get("G_norms_true") or []],
+            "passes": rec.get("passes"), "inner": rec.get("inner_its_per_pass"), "stop": rec.get("stop_fired"),
+            "n_f": rec.get("n_f"), "item5": rec.get("item5_applied"), "e_raw_final": repr(rec.get("e_raw_final")),
+            "u_sha": _sha_arr(u), "fu_sha": _sha_arr(fu), "q_sha": _sha_arr(q) if q is not None else None,
+            "mem_q_sha": [_sha_arr(x) for x in (mo or {}).get("q") or []],
+            "kept_at_start_per_pass": [o.get("kept_at_start") for o in (info or {}).get("outer") or []]}
+
+
+def replay(cx, case, M, eid):
+    """XREPLAY (step-size-reset audit, coordinator order 2026-10-12): in a FRESH process, re-run every step dumped by
+    XDUMP|case|xM|<mode> from its saved inputs alone (hist arrays, item-5 quotients, e_hist, dt) with NO warm-up and
+    no preceding step, and compare bitwise with the step as it ran inside the march (after ramp steps of other sizes
+    and warm-ups).  Any Delta t-dependent state carried across a step-size change would make them differ."""
+    S = step_setup(cx, case)
+    src = os.path.join(STATES, eid.replace("XREPLAY", "XDUMP").replace("|", "__"), "dump")
+    ks = sorted(int(f[3:6]) for f in os.listdir(src) if f.startswith("in_") and f.endswith(".json"))
+    rows = []
+    for k in ks:
+        meta = json.load(open(os.path.join(src, "in_%03d.json" % k)))
+        z = Z.np.load(os.path.join(src, "in_%03d.npz" % k))
+        hist = {x: Z.jnp.asarray(z[x]) for x in HKEYS if x in z.files}
+        qs = [Z.np.asarray(z[x]) for x in ("q0", "q1") if x in z.files]
+        mem = {"q": qs} if qs else {}
+        out = F.run_step(S["cls"], S["cap"], cx, hist, meta["dt"], S["cfg"], S["vcfg"], mem, list(meta["e_hist"]),
+                         meta["j"], meta["M"], S["arm"])
+        u, fu, q, info, mo, rec, st = out
+        fp = step_fingerprint(u, fu, q, rec, mo, info)
+        ref = json.load(open(os.path.join(src, "out_%03d.json" % k)))
+        diff = sorted(x for x in fp if fp[x] != ref.get(x))
+        rows.append({"k": k, "dt_over_unit": meta["dt"] / cx.S.h_rk3, "j": meta["j"], "identical": not diff,
+                     "differs_in": diff, "replay": fp, "march": ref})
+        log("XREPLAY %s step %d (dt %.4g u): %s" % (eid, k, meta["dt"] / cx.S.h_rk3, "IDENTICAL" if not diff else diff))
+        del st, info
+        gc.collect()
+    return {"status": "ok", "M": M, "steps": rows, "all_identical": all(r["identical"] for r in rows),
+            "what": "fresh-process replay of every dumped step from its inputs alone (no warm-up, no prior step)"}
 
 
 def warm(S, cx, hist, dt, mem, e_hist=()):
@@ -1109,9 +1212,14 @@ def run_entry(eid):
         print("already recorded: %s" % eid)
         return 0
     kind, case, M, mode = parse(eid)
+    if kind == "TIGHT" or (kind == "SMOKE" and mode.startswith("tight")):
+        write(eid, {"status": "not_run:superseded_by_conv",
+                    "why": "ruling 8 (2026-10-12): the tight residual target 1e-9 |G0| is unreachable (FD-slope floor); "
+                           "scheme-order cells use OURS|<case>|x<M>|base+conv (dconv rule, cap 50)"})
+        return 0
     opts = eid.split("|")[3].split("+")[1:]
-    REFMODE["legacy"] = kind in ("SMOKE", "IDCHK")
-    assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1"}, opts
+    REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
+    assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "conv"}, opts
     assert not ({"oracle", "ts1"} <= set(opts)), opts
     starter = "oracle" if "oracle" in opts else ("ts1" if "ts1" in opts else "ramp")
     SAVE_ALL["on"] = ("allst" in opts) or case == "HOT_64"
@@ -1141,6 +1249,8 @@ def run_entry(eid):
     O._capture()
     forbid_rk3(cx)
     stall2g_install()
+    if "conv" in opts:
+        install_conv()
     info = O.install_set(SET)
     hf = OG.heat_form_install()
     assert hf == "T", hf
@@ -1154,6 +1264,13 @@ def run_entry(eid):
         save_c.add(nb * M)                                  # the base window end inside an extended run
     if kind == "OURS" or (kind == "SMOKE" and mode.startswith("n")):
         row = Z.guarded(march, cx, case, M, nint, eid, mode, starter, save_c)
+    elif kind == "XDUMP":
+        DUMP["dir"] = os.path.join(STATES, eid.replace("|", "__"), "dump")
+        os.makedirs(DUMP["dir"], exist_ok=True)
+        row = Z.guarded(march, cx, case, M, nint, eid, mode, starter, save_c)
+        DUMP["dir"] = None
+    elif kind == "XREPLAY":
+        row = Z.guarded(replay, cx, case, M, eid)
     elif kind == "IDCHK":
         assert mode.startswith("ts1"), eid
         row = Z.guarded(march, cx, case, M, nint, eid, mode, "ts1", save_c)
@@ -1261,6 +1378,12 @@ def selftest():
     b = b[b.index("    class Stall2Rule(base):"):b.index("    Stall2Rule.__name__")]
     assert a == b, "stall2g copy differs from c1_gate.py"
     out["stall2g_copy"] = "verbatim"
+    src = open(os.path.join(E27C, "o2_gpu.py")).read()
+    a = src[src.index("    class DconvRule(base):"):src.index("    DconvRule.__name__")]
+    b = inspect.getsource(make_dconv_rule)
+    b = b[b.index("    class DconvRule(base):"):b.index("    DconvRule.__name__")]
+    assert a == b, "dconv copy differs from o2_gpu.py"
+    out["dconv_copy"] = "verbatim"
     # 5. spec constants
     assert GUARD_C == {"H": 1e-3, "S": 1e-3, "K": 1e-2} and CV == {"H": 1, "S": 2, "K": 2}
     assert json.load(open(os.path.join(GATECFG, "config.json")))["set"] == "pe_pfloor"
@@ -1296,6 +1419,10 @@ def main():
         print(sum(0 if done(e) else 1 for e in queue()))
     elif "--entry" in a:
         eid = a[a.index("--entry") + 1].replace("__", "|")
+        if "--solve" in a:                                  # --solve conv: ruling 8, encoded in the id
+            assert a[a.index("--solve") + 1] in ("prod", "conv")
+            if a[a.index("--solve") + 1] == "conv" and "+conv" not in eid:
+                eid += "+conv"
         if "--recon" in a:                                  # --recon {linear, weno5z}: the arm, encoded in the id
             r = a[a.index("--recon") + 1]
             assert r in RECON_ARMS, r
