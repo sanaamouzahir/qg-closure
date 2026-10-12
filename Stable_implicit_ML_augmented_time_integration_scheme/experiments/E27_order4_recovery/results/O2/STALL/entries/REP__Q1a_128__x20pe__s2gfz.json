@@ -1,0 +1,169 @@
+{
+ "entry_id": "REP|Q1a_128|x20pe|s2gfz",
+ "row": {
+  "status": "ok",
+  "arm": "s2gfz",
+  "freeze": {
+   "armed_at_pass": null,
+   "n_frozen_calls": 0,
+   "unfrozen_check_rel": 0.0
+  },
+  "j": 19,
+  "tau_in": 0.03,
+  "eps_c": 1e-07,
+  "outer_cap": 10,
+  "step": {
+   "j": 19,
+   "stop_fired": "FAIL_divergence_guard",
+   "passes": 1,
+   "G0": 3.8333577639698945e-05,
+   "G_final_over_G0": 138.2362531718565,
+   "G_norms_true": [
+    3.8333577639698945e-05,
+    0.005299090143584441
+   ],
+   "floor_over_G0": 138.2362531718565,
+   "d_per_pass": [
+    3.965467764003809e-06
+   ],
+   "contraction_per_pass": [
+    137.88086091540998
+   ],
+   "inner_its_per_pass": [
+    1
+   ],
+   "n_f": 4,
+   "n_f_diag": 2,
+   "wall_s": 2.328465536236763,
+   "failed": true,
+   "fail_reason": "FAIL_divergence_guard",
+   "err": null,
+   "e_raw_final": 0.0008243283686140717,
+   "contraction_true": [
+    138.2362531718565
+   ]
+  },
+  "iters": [
+   {
+    "k": 0,
+    "lim_count": [
+     14472.0,
+     0.0
+    ]
+   }
+  ],
+  "gcro": [
+   {
+    "claimed_rel": 0.001012557391449069,
+    "true_rel": 0.0010125573914492596,
+    "new": 1,
+    "kept_in": 0,
+    "status": "ok"
+   }
+  ],
+  "e1_log": [
+   {
+    "pass": 0,
+    "G": 3.8333577639698945e-05,
+    "e_raw": 2.097636668561492e-07,
+    "e_guarded": 3.364352968227096e-07,
+    "pass0_slope": "item-5 extrapolated",
+    "guard_c": 0.001,
+    "band_on": true
+   },
+   {
+    "pass": 1,
+    "G": 0.005299090143584441,
+    "G_over_G0": 138.2362531718565,
+    "d": 3.965467764003809e-06,
+    "rho": null,
+    "s_hat": Infinity,
+    "e_raw": 0.0008243283686140717,
+    "e_guarded": 0.0008243283686140717,
+    "floor": 0.005299090143584441,
+    "forced_by_E1": false,
+    "clause": "FAIL_divergence_guard",
+    "guard_c": 0.001,
+    "guard_theta": null,
+    "guard_ok": false,
+    "e1_test_passed": false,
+    "clause_base": "FAIL_floor_gt_1e-3"
+   }
+  ],
+  "wall_incl_compile_s": 2.8675779877230525,
+  "entry_wall_s": 4.4360719891265035,
+  "frozen_selftest": {
+   "off_vs_production_bitwise": true,
+   "capture_vs_production_bitwise": true,
+   "apply_own_masks_vs_production_bitwise": true,
+   "limited_faces_at_u": 14352.0,
+   "n_mask_arrays": 12
+  },
+  "weights": "pe_run",
+  "set_info": {
+   "set": "pe_run",
+   "taylor_checks": {
+    "P_minus_T4(E e^x)_max": 5.551115123125783e-17,
+    "x0_values": {
+     "Wnp1": 0.6041666666666666,
+     "Wn": 0.4166666666666667,
+     "Wnm1": -0.02083333333333334,
+     "Wd": -0.125
+    },
+    "x0_max_dev": 6.938893903907228e-18,
+    "joint_low_coeff_max": 1.1102230246251565e-16,
+    "E_from_poles_vs_stored_max": 1.1102230246251565e-16,
+    "E_from_poles_imag_max": 0.0,
+    "pass": true
+   },
+   "poles": [
+    [
+     3.5964257710407224,
+     0.0
+    ],
+    [
+     3.5964257710407224,
+     0.0
+    ],
+    [
+     3.5964257710407224,
+     0.0
+    ],
+    [
+     3.5964257710407224,
+     0.0
+    ],
+    [
+     3.5964257710407224,
+     0.0
+    ]
+   ],
+   "old_E": [
+    1.0,
+    -1.3902692056822616,
+    0.7731393857073546,
+    -0.21497437592980714,
+    0.029887225486597287,
+    -0.0016620515694919303
+   ],
+   "new_E": [
+    1.0,
+    -1.3902692056822616,
+    0.7731393857073546,
+    -0.21497437592980714,
+    0.029887225486597287,
+    -0.0016620515694919303
+   ],
+   "design": "polynomial-exact family (E D_J == 0 as polynomials, J = 0..3, + x->0 values) with the RUNNING denominator E = (1 - gamma x)^5 (production preconditioner structure, 5 real factors); P = running P; residual 3.2e-16 rank 24"
+  }
+ },
+ "job_id": "25508752",
+ "node": "node4503",
+ "partition": "mit_preemptable",
+ "finished_utc": "2026-10-10T23:44:27+00:00",
+ "code_sha256": {
+  "o2_stall.py": "8a8694ca0e549a6912da634db4645e6b4d2da3ec7db7fc034a0d3266dca59195",
+  "o1_gate.py": "7b46832b7b432973c813d23d1bb676331e270f0b2a031003ef2fc0d11c20e330",
+  "o1_frozen.py": "150d9cc75d8d928bcd7f92458e5d53eefce9383bf2cbe65f722e02209b0b17c5"
+ }
+}

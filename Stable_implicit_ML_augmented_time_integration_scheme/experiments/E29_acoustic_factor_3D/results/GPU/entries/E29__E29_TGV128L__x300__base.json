@@ -1,0 +1,418 @@
+{
+ "entry_id": "E29|E29_TGV128L|x300|base",
+ "row": {
+  "status": "failed_step",
+  "case": "E29_TGV128L",
+  "M": 300,
+  "dt": 0.03059977940861859,
+  "h_rk3": 0.0001019992646953953,
+  "dx": [
+   0.0078125,
+   0.0078125,
+   0.0078125
+  ],
+  "t0": 1.2000250241207746,
+  "arm": "gt",
+  "arm_desc": "E26 scheme, Taylor-Green: as 'g' but GCRO(10) item 1 only, tau_in 3e-3; LINEAR reconstruction weights",
+  "conf": {
+   "items": [
+    1
+   ],
+   "tau_in": 0.003,
+   "e10_variant": "V1"
+  },
+  "cfg": {
+   "scheme": "new",
+   "arm": "S0",
+   "pred": "exactL_pc",
+   "tau_P": 0.001,
+   "tau_cg_pred": 0.001,
+   "tau_in": 0.003,
+   "inner_cap": 100,
+   "outer_cap": 10,
+   "restart": 10,
+   "tau_cg": 0.001
+  },
+  "n_intervals": 8,
+  "n_steps_planned": 7,
+  "n_steps_done": 1,
+  "start": {
+   "wall_rk3_s": 47.78677569422871,
+   "wall_hist_s": 0.2187086222693324,
+   "f_calls_rk3": 900,
+   "f_calls_hist": 3,
+   "fcount_start": 903,
+   "err": 4.007870720380952e-12
+  },
+  "resumed": false,
+  "warmup_s": 221.47559894248843,
+  "steps": [
+   {
+    "j": 2,
+    "c": 600,
+    "status": "ok",
+    "stop_fired": "FAIL_floor_gt_1e-3",
+    "failed": true,
+    "fail_reason": "floor over passes > 1e-3 |G0|",
+    "passes": 5,
+    "inner_its_per_pass": [
+     100,
+     100,
+     100,
+     100,
+     100
+    ],
+    "inner_cap_hits": 5,
+    "G0": 29.208374311000558,
+    "G_norms_true": [
+     29.208374311000558,
+     6.8362742393199705,
+     4.714430950702361,
+     3.9861655417537256,
+     3.5361282726792886,
+     3.229619802585479
+    ],
+    "G_final_over_G0": 0.11057170687411824,
+    "floor_passes": 3.229619802585479,
+    "floor_over_G0": 0.11057170687411824,
+    "stall_pass": 5,
+    "capped": true,
+    "n_true_G": 6,
+    "accept_fail_after_linear_stop": 0,
+    "n_f": 1012,
+    "f_by_purpose": {
+     "res_base": 6,
+     "res_slope": 6,
+     "prod1": 500,
+     "prod2": 500,
+     "refresh": 0
+    },
+    "n_f_diag": 0,
+    "n_L_step": 3549,
+    "n_L_exact_prec": 2500,
+    "n_L": 6049,
+    "n_Lk": 61993,
+    "n_A": 500,
+    "n_Minv": 500,
+    "cg_its_heat": 58897,
+    "cg_its_total": 58991,
+    "new_vectors_total": 500,
+    "kept_final": 50,
+    "kept_cap_hit": true,
+    "item5_applied": false,
+    "n_pred_B": 3,
+    "n_pred_cg_its": 94,
+    "fcount": 2088.7760000000003,
+    "wall_s": 218.55053615383804,
+    "t_step_s": 218.4904223708436,
+    "phases_s": {
+     "a_history": 0.0055529335513710976,
+     "b_predictor": 0.06065548676997423,
+     "c_F": 0.019168484956026077,
+     "g_build": 0.0037030167877674103,
+     "h_G0": 0.15736073721200228,
+     "i_solve": 217.46569813322276,
+     "k_G": 0.7782835783436894
+    },
+    "A_s": 77.28669427707791,
+    "Minv_s": 118.33185889944434,
+    "dist_uP": 0.0001784799013163759,
+    "arm": "gt",
+    "n_refresh": 0,
+    "n_clear": null,
+    "contraction_per_pass": [
+     0.23405185672196996,
+     0.6896199282917186,
+     0.845524217755244,
+     0.8871002058593779,
+     0.9133208847478909
+    ],
+    "wall_raw_s": 218.55053615383804,
+    "converged_clause": false,
+    "e1_log": [
+     {
+      "pass": 0,
+      "G": 29.208374311000558,
+      "e_raw": 0.00013241073800545087,
+      "e_guarded": 0.00013241073800545087,
+      "pass0_slope": "true",
+      "guard_c": 0.001,
+      "band_on": true
+     },
+     {
+      "pass": 1,
+      "G": 6.8362742393199705,
+      "G_over_G0": 0.23405185672196996,
+      "d": 0.0001245837618635491,
+      "rho": null,
+      "s_hat": Infinity,
+      "e_raw": 0.00015980115679930365,
+      "e_guarded": 0.00015980115679930365,
+      "floor": null,
+      "forced_by_E1": false,
+      "clause": null,
+      "guard_c": 0.001,
+      "guard_theta": null,
+      "guard_ok": false,
+      "e1_test_passed": false
+     },
+     {
+      "pass": 2,
+      "G": 4.714430950702361,
+      "G_over_G0": 0.16140682464914852,
+      "d": 5.938691573155922e-05,
+      "rho": 0.47668263378178444,
+      "s_hat": 5.409472956663209e-05,
+      "e_raw": 0.00014006372573741884,
+      "e_guarded": 0.00014006372573741884,
+      "floor": null,
+      "forced_by_E1": false,
+      "clause": null,
+      "guard_c": 0.001,
+      "guard_theta": 0.47668263378178444,
+      "guard_ok": false,
+      "e1_test_passed": false
+     },
+     {
+      "pass": 3,
+      "G": 3.9861655417537256,
+      "G_over_G0": 0.13647337915182914,
+      "d": 4.977196682786375e-05,
+      "rho": 0.8380965102286677,
+      "s_hat": 0.00025764553787299357,
+      "e_raw": 0.00013262762728713284,
+      "e_guarded": 0.00013262762728713284,
+      "floor": null,
+      "forced_by_E1": false,
+      "clause": null,
+      "guard_c": 0.001,
+      "guard_theta": 0.8380965102286677,
+      "guard_ok": false,
+      "e1_test_passed": false
+     },
+     {
+      "pass": 4,
+      "G": 3.5361282726792886,
+      "G_over_G0": 0.12106556273991258,
+      "d": 4.60550415661482e-05,
+      "rho": 0.9253209085634384,
+      "s_hat": Infinity,
+      "e_raw": 0.0001284329908142481,
+      "e_guarded": 0.0001284329908142481,
+      "floor": null,
+      "forced_by_E1": false,
+      "clause": null,
+      "guard_c": 0.001,
+      "guard_theta": 0.9253209085634384,
+      "guard_ok": false,
+      "e1_test_passed": false
+     },
+     {
+      "pass": 5,
+      "G": 3.229619802585479,
+      "G_over_G0": 0.11057170687411824,
+      "d": 4.23727362144283e-05,
+      "rho": 0.9200455536136894,
+      "s_hat": Infinity,
+      "e_raw": 0.00012567428978323727,
+      "e_guarded": 0.00012567428978323727,
+      "floor": 3.229619802585479,
+      "forced_by_E1": false,
+      "clause": "FAIL_floor_gt_1e-3",
+      "guard_c": 0.001,
+      "guard_theta": 0.9200455536136894,
+      "guard_ok": false,
+      "e1_test_passed": false
+     }
+    ],
+    "d_per_pass": [
+     0.0001245837618635491,
+     5.938691573155922e-05,
+     4.977196682786375e-05,
+     4.60550415661482e-05,
+     4.23727362144283e-05
+    ],
+    "e_raw_final": 0.00012567428978323727,
+    "e_guarded_final": 0.00012567428978323727,
+    "s_hat_final": Infinity,
+    "n_true_forced_by_E1": 0,
+    "e1_history_L_extra": 1,
+    "t_diag_s": 0.0,
+    "items": [
+     1
+    ],
+    "e1_guard": {
+     "c": 0.001,
+     "family": "taylor_green",
+     "refusals": 0,
+     "refused": [],
+     "accept_clause": "FAIL_floor_gt_1e-3",
+     "theta_at_accept": 0.9200455536136894,
+     "G_over_G0_at_accept": 0.11057170687411824,
+     "theta_last": 0.9200455536136894,
+     "G_over_G0_last": 0.11057170687411824,
+     "passes_logged": 5,
+     "band": {
+      "on": true,
+      "fired": false,
+      "floor_over_G0": 0.11057170687411824,
+      "armed_at_pass": null,
+      "rescue_pass": null,
+      "rescue_G_over_G0": null,
+      "tau_factor": 0.1,
+      "outcome": "floor_gt_hi_fail"
+     }
+    },
+    "guard_refusals": 0,
+    "guard_c": 0.001,
+    "theta_at_accept": 0.9200455536136894,
+    "G_over_G0_at_accept": 0.11057170687411824,
+    "finite": true,
+    "phys": {
+     "min_rho": 0.9928272259816401,
+     "argmin_rho": [
+      97,
+      54,
+      112
+     ],
+     "min_p": 0.5699939025212208,
+     "argmin_p": [
+      33,
+      119,
+      81
+     ],
+     "min_T": 0.953445929074514,
+     "argmin_T": [
+      40,
+      0,
+      79
+     ]
+    },
+    "E4": {
+     "p": 1.6239768377399897e-07,
+     "rho": 2.3197621425232547e-07
+    },
+    "err": 0.00018320574887191362
+   }
+  ],
+  "stops": {
+   "FAIL_floor_gt_1e-3": 1
+  },
+  "failed_at_interval": 2,
+  "fail_reason": "floor over passes > 1e-3 |G0|",
+  "n_E1": 0,
+  "n_1e6": 0,
+  "n_floor_accept": 0,
+  "n_capped": 1,
+  "t_f_ms": 61.44271828234196,
+  "unit": {
+   "t_f_ms": 61.44271828234196,
+   "t_f_std_ms": 0.2131693737671947,
+   "t_L_exact_ms": 2.343745529651642,
+   "t_L_frozen_ms": 0.4593239165842533,
+   "t_fG_ms": 0.9648740291595459,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.0001019992646953953,
+   "t_state": 1.2000250241207746,
+   "scalar_kappa": "lambda T: 0.05 * T**3",
+   "allow_unverified": true,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25510245"
+  },
+  "rk3_fcount_per_step": 900.0,
+  "peak_mem_GB": 17.122985984,
+  "name": "Taylor-Green 128^3 (E29 acoustic ladder)",
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.00640633475109568,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.038145212242753454,
+   "frozen_L_over_f": 0.007475644460806002,
+   "f_heat_over_f": 0.01570363512769326
+  },
+  "errs": {
+   "300": 4.007870720380952e-12,
+   "600": 0.00018320574887191362
+  },
+  "totals": {
+   "steps_done": 1,
+   "steps_planned": 7,
+   "f_raw_steps": 1012,
+   "f_raw_start": 903,
+   "n_L_exact": 6049,
+   "n_L_pred": 3,
+   "n_L_frozen": 61993,
+   "n_f_diag_excluded": 0,
+   "wall_steps_s": 218.55053615383804,
+   "wall_start_s": 48.00548431649804,
+   "passes": 5,
+   "inner_its": 500,
+   "inner_cap_hits": 5,
+   "guard_refusals": 0,
+   "max_G_over_G0_accepted": null,
+   "clauses": {
+    "FAIL_floor_gt_1e-3": 1
+   },
+   "f_raw_total": 1915,
+   "wall_total_s": 266.5560204703361
+  },
+  "T_M_over_h": 2400,
+  "n_scheme_steps_planned": 7,
+  "one_step_cell": false,
+  "completed": false,
+  "e29_arm": "base",
+  "e29_popts": null,
+  "e29_set": "pe_pfloor",
+  "ac_counts_per_step": [],
+  "entry_wall_s": 541.1789586655796
+ },
+ "job_id": "25510245",
+ "partition": "mit_preemptable",
+ "node": "node4503"
+}
