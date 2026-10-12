@@ -1,0 +1,177 @@
+{
+ "entry_id": "ONE|Q1a_128|split",
+ "row": {
+  "case": "Q1a_128",
+  "name": "weak heater 128^3",
+  "h_rk3": 2.3096753100284842e-05,
+  "t0": 0.6000003901903609,
+  "dx": [
+   0.0078125,
+   0.0078125,
+   0.0078125
+  ],
+  "t_f_ms": 61.743776220828295,
+  "unit": {
+   "t_f_ms": 61.743776220828295,
+   "t_f_std_ms": 0.28744771774009975,
+   "t_L_exact_ms": 2.327205426990986,
+   "t_L_frozen_ms": 0.46071046963334084,
+   "t_fG_ms": 0.959909800440073,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": true,
+   "h_rk3": 2.3096753100284842e-05,
+   "t_state": 0.6000003901903609,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665428"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.18852749086997164,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.03769133618694899,
+   "frozen_L_over_f": 0.007461650352994241,
+   "f_heat_over_f": 0.015546664930355563
+  },
+  "tau_cg": 1e-10,
+  "pic_max": 3,
+  "pic_tol": 1e-10,
+  "method": "Strang: conduction dt/2 (SDIRK2 L-stable, gamma = 1 - 1/sqrt2, energy row, rho, m, ke fixed; kappa and the Jacobi diagonal re-evaluated at every stage, <= 3 fixed-point updates to |dy|/|y| <= 1e-10, Jacobi-CG tau_CG 1e-10 per solve) - RK3 on f - f_heat (acoustic CFL 0.9 substeps) - conduction dt/2  [E19 arm ii / E23], LINEAR reconstruction weights in f",
+  "per_flow_step_traced": {
+   "fC": 3,
+   "fG": 3
+  },
+  "per_flow_step_runtime": {
+   "fC": 3.0,
+   "fG": 3.0
+  },
+  "counts_traced_equal_runtime": true,
+  "t_fheat_over_t_f_measured": 0.015546664930355563,
+  "t_kappa_ms": 0.17911912873387337,
+  "t_kappa_over_t_f": 0.00290100702770833,
+  "status": "ok",
+  "method_one": "split",
+  "t_s_over_h": 20,
+  "rows": [
+   {
+    "M": 10,
+    "dt_max_over_h": 471.91409025048415,
+    "cfl_ac": 0.019071267813221996,
+    "status": "ok",
+    "wall_s": 0.24188572820276022,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 68,
+     "Lk_apps": 84,
+     "kappa_evals": 14
+    },
+    "f_equiv_by_wall_ratio": 3.0466399947910667,
+    "finite": true,
+    "err": 3.2128029301239165e-07,
+    "ref_norm": 0.17299548135066004
+   },
+   {
+    "M": 20,
+    "dt_max_over_h": 471.91409025048415,
+    "cfl_ac": 0.03814253562644399,
+    "status": "ok",
+    "wall_s": 0.25981363095343113,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 103,
+     "Lk_apps": 119,
+     "kappa_evals": 14
+    },
+    "f_equiv_by_wall_ratio": 3.0466399947910667,
+    "finite": true,
+    "err": 1.4273699576617899e-06,
+    "ref_norm": 0.17270685442779873
+   }
+  ],
+  "errs": {
+   "10": 3.2128029301239165e-07,
+   "20": 1.4273699576617899e-06
+  },
+  "t_fheat_over_t_f": 0.015546664930355563,
+  "entry_wall_s": 87.6374657060951,
+  "case_def": {
+   "K": 20,
+   "Kext": 40,
+   "ladder": [
+    10,
+    20
+   ],
+   "cbase": [
+    10
+   ],
+   "ncheck": 20,
+   "ts": 20,
+   "h": 2.3096753100284842e-05,
+   "t0": 0.6000003901903609,
+   "name": "weak heater 128^3"
+  },
+  "deterministic_flag": true
+ },
+ "job_id": "25665428",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T20:50:33+00:00",
+ "code_sha256": {
+  "e31_dh.py": "d55512fce92065acf5cd15bf0340983467688736d4bf5c36d290d39e5599110c",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "lane": "DH"
+}

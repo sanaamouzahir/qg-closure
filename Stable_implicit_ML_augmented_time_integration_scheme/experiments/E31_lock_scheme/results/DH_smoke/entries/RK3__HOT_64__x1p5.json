@@ -1,0 +1,193 @@
+{
+ "entry_id": "RK3|HOT_64|x1p5",
+ "row": {
+  "case": "HOT_64",
+  "name": "hot conduction bump 64^3",
+  "h_rk3": 3.2304790146553213e-08,
+  "t0": 0.0,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.114230189472437,
+  "unit": {
+   "t_f_ms": 7.114230189472437,
+   "t_f_std_ms": 0.23796451773384225,
+   "t_L_exact_ms": 0.33409325405955315,
+   "t_L_frozen_ms": 0.0960102304816246,
+   "t_fG_ms": 0.20552854984998703,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 3.2304790146553213e-08,
+   "t_state": 0.0,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665428"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 2.626299966179886e-18,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.046961265683241576,
+   "frozen_L_over_f": 0.013495519251499555,
+   "f_heat_over_f": 0.028889780675655678
+  },
+  "status": "ok",
+  "M": 1.5,
+  "dt": 4.845718521982982e-08,
+  "window_end": 300,
+  "steps_to_end": 200,
+  "completed": true,
+  "last_valid_c": 300,
+  "rows": [
+   {
+    "c": 150,
+    "n_steps": 100,
+    "steps_cum": 100,
+    "wall_s": 1.9546993840485811,
+    "wall_cum_s": 1.9546993840485811,
+    "f_calls_cum": 300,
+    "finite": true,
+    "err": 3.529135763138051e-08,
+    "ref_norm": 0.6154127446993737,
+    "unstable_10x": false,
+    "cfl_ac": 3.2385011044068932e-06,
+    "phys": {
+     "min_rho": 0.0006418399435867052,
+     "argmin_rho": [
+      31,
+      31,
+      31
+     ],
+     "min_p": 0.0004199412645390586,
+     "argmin_p": [
+      31,
+      31,
+      31
+     ],
+     "min_T": 0.39255613349685897,
+     "argmin_T": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   {
+    "c": 300,
+    "n_steps": 100,
+    "steps_cum": 200,
+    "wall_s": 1.8850072836503386,
+    "wall_cum_s": 3.8397066676989198,
+    "f_calls_cum": 600,
+    "finite": true,
+    "err": 1.484691027192705e-08,
+    "ref_norm": 0.611191541234774,
+    "unstable_10x": false,
+    "cfl_ac": 3.0734549892964496e-06,
+    "phys": {
+     "min_rho": 0.0006418399452027515,
+     "argmin_rho": [
+      31,
+      31,
+      31
+     ],
+     "min_p": 0.0003782271631661282,
+     "argmin_p": [
+      31,
+      31,
+      31
+     ],
+     "min_T": 0.39255613349685897,
+     "argmin_T": [
+      0,
+      0,
+      0
+     ]
+    }
+   }
+  ],
+  "errs": {
+   "150": 3.529135763138051e-08,
+   "300": 1.484691027192705e-08
+  },
+  "f_calls_per_rk3_step_traced": 3,
+  "f_calls_per_rk3_step_runtime": 3.0,
+  "wall_per_rk3_step_s": 0.019198533338494597,
+  "saved_tag": null,
+  "method": "SSP-RK3 at 1.5 h_RK3, counted linear-weight f, deterministic flag",
+  "entry_wall_s": 92.03292350005358,
+  "case_def": {
+   "nint": 3,
+   "ladder": [
+    50,
+    100
+   ],
+   "ts": 100,
+   "hot": true,
+   "h": 3.2304790146553213e-08,
+   "t0": 0.0,
+   "name": "hot conduction bump 64^3"
+  },
+  "deterministic_flag": true
+ },
+ "job_id": "25665428",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T20:59:27+00:00",
+ "code_sha256": {
+  "e31_dh.py": "d55512fce92065acf5cd15bf0340983467688736d4bf5c36d290d39e5599110c",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "lane": "DH"
+}

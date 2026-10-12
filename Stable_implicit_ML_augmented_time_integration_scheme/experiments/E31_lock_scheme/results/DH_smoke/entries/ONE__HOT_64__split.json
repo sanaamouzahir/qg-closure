@@ -1,0 +1,173 @@
+{
+ "entry_id": "ONE|HOT_64|split",
+ "row": {
+  "case": "HOT_64",
+  "name": "hot conduction bump 64^3",
+  "h_rk3": 3.2304790146553213e-08,
+  "t0": 0.0,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.115497346967459,
+  "unit": {
+   "t_f_ms": 7.115497346967459,
+   "t_f_std_ms": 0.24601655078316534,
+   "t_L_exact_ms": 0.33081769943237305,
+   "t_L_frozen_ms": 0.09986087679862976,
+   "t_fG_ms": 0.20463382825255394,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 3.2304790146553213e-08,
+   "t_state": 0.0,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665428"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 2.626299966179886e-18,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.046492561700323544,
+   "frozen_L_over_f": 0.014034279254027027,
+   "f_heat_over_f": 0.028758893198065273
+  },
+  "tau_cg": 1e-10,
+  "pic_max": 3,
+  "pic_tol": 1e-10,
+  "method": "Strang: conduction dt/2 (SDIRK2 L-stable, gamma = 1 - 1/sqrt2, energy row, rho, m, ke fixed; kappa and the Jacobi diagonal re-evaluated at every stage, <= 3 fixed-point updates to |dy|/|y| <= 1e-10, Jacobi-CG tau_CG 1e-10 per solve) - RK3 on f - f_heat (acoustic CFL 0.9 substeps) - conduction dt/2  [E19 arm ii / E23], LINEAR reconstruction weights in f",
+  "per_flow_step_traced": {
+   "fC": 3,
+   "fG": 3
+  },
+  "per_flow_step_runtime": {
+   "fC": 3.0,
+   "fG": 3.0
+  },
+  "counts_traced_equal_runtime": true,
+  "t_fheat_over_t_f_measured": 0.028758893198065273,
+  "t_kappa_ms": 0.07909713312983513,
+  "t_kappa_over_t_f": 0.011116177727695365,
+  "status": "ok",
+  "method_one": "split",
+  "t_s_over_h": 100,
+  "rows": [
+   {
+    "M": 50,
+    "dt_max_over_h": 405333.67397431895,
+    "cfl_ac": 0.00011101964354151118,
+    "status": "ok",
+    "wall_s": 0.053502063266932964,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 166,
+     "Lk_apps": 182,
+     "kappa_evals": 14
+    },
+    "f_equiv_by_wall_ratio": 3.086276679594196,
+    "finite": true,
+    "err": 0.00010623344693206008,
+    "ref_norm": 0.6154127446993737
+   },
+   {
+    "M": 100,
+    "dt_max_over_h": 405333.67397431895,
+    "cfl_ac": 0.00022203928708302236,
+    "status": "ok",
+    "wall_s": 0.05919085629284382,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 240,
+     "Lk_apps": 256,
+     "kappa_evals": 14
+    },
+    "f_equiv_by_wall_ratio": 3.086276679594196,
+    "finite": true,
+    "err": 0.00047981470049462716,
+    "ref_norm": 0.6136526093134859
+   }
+  ],
+  "errs": {
+   "50": 0.00010623344693206008,
+   "100": 0.00047981470049462716
+  },
+  "t_fheat_over_t_f": 0.028758893198065273,
+  "entry_wall_s": 69.90177295636386,
+  "case_def": {
+   "nint": 3,
+   "ladder": [
+    50,
+    100
+   ],
+   "ts": 100,
+   "hot": true,
+   "h": 3.2304790146553213e-08,
+   "t0": 0.0,
+   "name": "hot conduction bump 64^3"
+  },
+  "deterministic_flag": true
+ },
+ "job_id": "25665428",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T21:12:50+00:00",
+ "code_sha256": {
+  "e31_dh.py": "c53c8e7d6851d8d0a88c6b92dca27e553633a9fc13aa3fb498e5cea063ae1a55",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "lane": "DH"
+}
