@@ -1,4 +1,4 @@
-# lane R queue (one id per line; e31_run.py docstring).  Smoke of the runner on every case of spec section 1:
+# lane R queue. Smoke (done):
 SMOKE|HOT_64|x200|n3
 SMOKE|TGVm_64|x10|n3
 SMOKE|KHr_64|x10|n3
@@ -17,3 +17,31 @@ SMOKE|H1_128|x90|n3
 SMOKE|TGVm_64|x10|tight3
 SMOKE|TGVL_128|x10|one
 IDCHK|H1_128|x90|ts1n6
+# Stage 0 ours, H family (spec section 1 ladders; ceiling rungs on the extended window, which also saves the base-window end state):
+OURS|Q1a_128|x10|base
+OURS|Q1a_128|x20|base
+OURS|Q1a_128|x50|base
+OURS|Q1a_128|x90|base
+OURS|Q1a_128|x300|base
+OURS|Q1a_128|x400|ext
+OURS|Q1a_128|x540|ext
+OURS|Q1a_128|x675|ext
+OURS|Q1a_128|x900|ext
+OURS|H1_128|x450|base
+OURS|H1_128|x90|base
+OURS|H1_128|x50|base
+OURS|H1_128|x20|base
+OURS|H1_128|x10|base
+OURS|H1_128|x1000|ext
+OURS|H1_128|x1500|ext
+OURS|H1_128|x2250|ext
+OURS|H1_128|x3000|ext
+# hot bump last (64^3, every interval-end state saved for rescoring):
+OURS|HOT_64|x50|base
+OURS|HOT_64|x100|base
+OURS|HOT_64|x200|base
+OURS|HOT_64|x500|base
+OURS|HOT_64|x1000|base
+OURS|HOT_64|x2000|base
+OURS|HOT_64|x3000|base
+OURS|HOT_64|x50|base+allst   # x50 base ran before the all-states rule

@@ -33,6 +33,9 @@ Entry ids  KIND|<case>|x<M>|<mode>     (M in step units: h_RK3, dt_cond on the h
                      states (J3), ts = t0 + 100 units, one step to ts + dt, error vs the reference state there
   SMOKE|c|xM|n<k>    Table 1 production over k intervals (ramp + k-1 steps); SMOKE|c|xM|tight<k>; SMOKE|c|xM|one
   IDCHK|c|xM|ts1n<k> RUNNER VALIDATION ONLY (not Table 1): the ts1 start of the weekend C1_pf_ts1 cells, k intervals
+Mode options (suffixes, combinable): +weno5z (reconstruction arm, Amendment 1), +lim (limiter instruments, blast),
+  +allst (state at every interval end; automatic on the hot bump), +oracle (Stage-1 comparator: exact history from
+  the reference states at t0 and t0 + dt, ruling 5), +ts1 (Stage-1 candidate ts1: u_-1 = u0 - dt f0, f_-1 = f0 - dt Jf0).
 Results: results/<lane>/entries/<id with | -> __>.json (lane = env E31_LANE, default R); per-step records in
 results/<lane>/steps/<id>/; end / last-good states in /orcd/pool/005/sanaamz/E31/states/<lane>/<id>/u_<c>.npy.
 References: results/refs.json {case: {"dir", "recon", "src"}} overrides the built-in registry (REFS_DEFAULT); an error is
@@ -625,6 +628,7 @@ def mh_counters(cap):
 
 
 HOOK = {"lim": None}
+SAVE_ALL = {"on": False}      # '+allst' or the hot bump: state saved at EVERY interval end (rescore at any common time)
 
 
 def install_lim_hook(cx):
@@ -773,6 +777,33 @@ def ts1_start(S, cx, u0, dt):
     return hist, X.init_mem(S["vcfg"]["items"], hist), start
 
 
+def oracle_start(S, cx, case, u0, M):
+    """Stage-1 comparator (spec 5.2; ruling 5 of spec/E31_rulings.md): exact history from the saved reference states
+    at t0 and t0 + dt: u(t0), u(t0 + dt), their f and the slope quotient at t0 + dt (zero cost: listed, not charged);
+    the march continues at dt from t0 + dt (j = 2).  Returns (hist, mem, start, u1) or (None, None, start, None)."""
+    S6, X = Z.S6, Z.X
+    start = {"starter": "oracle (reference states at t0 and t0 + dt)", "f_calls_rk3": 0, "f_start": 0,
+             "wall_start_s": 0.0, "ramp_steps": [], "f_calls_ts1_hist": 0}
+    u1 = load_ref(case, M, u0.shape)
+    p0 = ref_path(case, 0)
+    if u1 is None:
+        start["missing_ref_units"] = [M]
+        return None, None, start, None
+    if p0 is not None:                                     # the reference's own t0 state must be u0 (bitwise)
+        a = Z.np.load(p0)
+        start["ref_t0_equals_u0_bitwise"] = bool(a.tobytes() == Z.np.asarray(u0).tobytes())
+        assert start["ref_t0_equals_u0_bitwise"], "reference state at t0 differs from the case's u0"
+    t1 = time.perf_counter()
+    f0 = S6.sync(cx.ops._f(u0))
+    f1 = S6.sync(cx.ops._f(u1))
+    q1 = S6.sync(cx.jf(u1, f1))
+    start["oracle_setup"] = {"f_calls": 3, "wall_s": time.perf_counter() - t1,
+                             "what": "f(u0), f(u(t0+dt)), Jf(u(t0+dt)): oracle, not charged"}
+    start["err"] = 0.0
+    hist = {"un1": u0, "fn1": f0, "un": u1, "fn": f1, "Jfn": q1}
+    return hist, X.init_mem(S["vcfg"]["items"], {"Jfn": q1}), start, u1
+
+
 def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
     S6 = Z.S6
     S = step_setup(cx, case)
@@ -790,6 +821,9 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
     if starter == "ramp":
         hist, mem, start, u_r = ramp_start(S, cx, case, u0, dt, M, eid)
         j0 = 2
+    elif starter == "oracle":
+        hist, mem, start, u_r = oracle_start(S, cx, case, u0, M)
+        j0 = 2
     else:
         hist, mem, start = ts1_start(S, cx, u0, dt)
         u_r = None
@@ -798,7 +832,9 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
     steps, status = [], "ok"
     last_valid = {"j": 0, "c": 0, "t": cx.S.t, "err": 0.0, "what": "u0"}
     smax_max = s0
-    if hist is None:
+    if hist is None and starter == "oracle":
+        status = "not_run:oracle_states_missing"
+    elif hist is None:
         status = "failed_start"
         rs = start["ramp_steps"]
         if len(rs) > 1:
@@ -806,7 +842,7 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
                           "what": "last accepted ramp step"}
     else:
         if u_r is not None:
-            last_valid = {"j": 1, "c": M, "t": cx.S.t + dt, "err": start.get("err"), "what": "end of the ramp"}
+            last_valid = {"j": 1, "c": M, "t": cx.S.t + dt, "err": start.get("err"), "what": "end of the start interval"}
             smax_max = max(smax_max, float(smax(u_r)))
         row["warmup_s"] = warm(S, cx, hist, dt, mem)
         e_hist = []
@@ -824,7 +860,7 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
                 rec["acoustic_cfl"] = sm * dt / dxm
                 smax_max = max(smax_max, sm)
                 rec["err"] = err_at(case, c, u)
-                if j == nint or c in save_c:
+                if j == nint or c in save_c or SAVE_ALL["on"]:
                     rec["state_saved"] = save_state(eid, c, u)
             write_step(eid, "step_%05d" % j, rec)
             steps.append(rec)
@@ -1073,7 +1109,10 @@ def run_entry(eid):
     kind, case, M, mode = parse(eid)
     opts = eid.split("|")[3].split("+")[1:]
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK")
-    assert set(opts) <= {"lim", "weno5z"}, opts
+    assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1"}, opts
+    assert not ({"oracle", "ts1"} <= set(opts)), opts
+    starter = "oracle" if "oracle" in opts else ("ts1" if "ts1" in opts else "ramp")
+    SAVE_ALL["on"] = ("allst" in opts) or case == "HOT_64"
     RUN["recon"] = "WENO5Z" if "weno5z" in opts else "UPWIND5"
     if not claim(eid):
         print("== %s claimed by another live job" % eid)
@@ -1112,7 +1151,7 @@ def run_entry(eid):
         nb = int(math.floor(CASES31[case]["K"] / M + 1e-9))
         save_c.add(nb * M)                                  # the base window end inside an extended run
     if kind == "OURS" or (kind == "SMOKE" and mode.startswith("n")):
-        row = Z.guarded(march, cx, case, M, nint, eid, mode, "ramp", save_c)
+        row = Z.guarded(march, cx, case, M, nint, eid, mode, starter, save_c)
     elif kind == "IDCHK":
         assert mode.startswith("ts1"), eid
         row = Z.guarded(march, cx, case, M, nint, eid, mode, "ts1", save_c)
@@ -1127,6 +1166,7 @@ def run_entry(eid):
         return 0
     row.update({k: v for k, v in common31(cx, case).items() if k not in row})
     row["kind"], row["mode"], row["entry_wall_s"] = kind, mode, time.perf_counter() - t0
+    row["starter_opt"] = starter
     row["set_info"] = info
     row["heat_form"] = hf
     row["mheat_counts_process"] = O.mh_counts()

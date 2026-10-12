@@ -26,3 +26,13 @@ The oracle comparison stays as a measurement, not pass/fail.
 
 ### 4. Complex solves (§6.3, B2b) — closed by the prep lane
 COCG in complex arithmetic is the cheapest form: 7 / 13 / 17–19 iterations, vs 9–29 for the GMRES form and 21–103 for MINRES, at equal cost per iteration at τ 1e-3. So pe_pfloor's extra heat-block cost vs pe_run is intrinsic to two complex pole pairs, not an implementation handicap; pe_run's 12–25 % wall advantage is a real property of the set. The GPU timings (prep job) only put numbers on it.
+
+## Rulings 2026-10-12, ~16:50 EDT (Sanaa, relayed by the coordinator; recorded by lane R)
+
+### 5. Oracle states for every rung (Stage 0 references; feeds Stage 1)
+Every Stage-0 reference saves its state at t0 and at t0 + M·Δt_RK3 for every rung M of the case's ladder (Δt_cond on the hot bump). The runner's oracle-start mode (Stage 1 comparator, spec §5.2) reads exactly these two states: history u(t0), u(t0 + Δt) and their f, march from t0 + Δt.
+
+### 6. Two extra columns per Stage-1 cell
+Every Stage-1 table carries, per cell (case, reconstruction, start, M):
+- r = e_cand / e_oracle (errors at the common end time);
+- p_start = log2[(e_cand − e_oracle)|_{2M} / (e_cand − e_oracle)|_{M}]; where the next rung is not 2M, p_start = ln(ratio)/ln(M2/M1), labelled with the pair used.
