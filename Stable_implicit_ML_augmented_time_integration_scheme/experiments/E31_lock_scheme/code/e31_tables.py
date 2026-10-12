@@ -148,6 +148,16 @@ def ours_cell(d):
             w += float(s.get("wall_s") or 0.0)
             cum[cint(s["j"] * M)] = (f, w)
         c["cost_at"] = cum
+
+        def smin(x, tag):
+            gl = x.get("G_norms_true") or []
+            return {"tag": tag, "j": x.get("j"), "clause": x.get("stop_fired"), "passes": x.get("passes"),
+                    "deferred": R.deferred_of(x), "e_est": x.get("e_raw_final"), "G0": x.get("G0"),
+                    "inner1": (x.get("inner_its_per_pass") or [None])[0], "inner": x.get("inner_its_per_pass"),
+                    "G1_over_G0": (gl[1] / gl[0]) if len(gl) > 1 and gl[0] else None, "n_f": x.get("n_f"),
+                    "acfl": x.get("acoustic_cfl"), "err": x.get("err")}
+        c["steps_min"] = ([smin(x, "ramp %d" % (i + 1)) for i, x in enumerate(st.get("ramp_steps") or [])]
+                          + [smin(x, "step %d" % x["j"]) for x in ss])
     elif kind == "TIGHT":
         c["n_not_reached"] = row.get("n_not_reached")
         c["steps_done"] = sum(1 for r in row.get("steps") or [] if str(r.get("tag", "")).startswith("step"))
@@ -496,23 +506,25 @@ def table_C(case, recon, ours, comp, rc, T):
 
 
 def ladder_table(case, recon, ours, rc, T):
-    L = ["| cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | heat-CG / M⁻¹ | start f | "
-         "f to T | wall to T s | f-law | fail / last valid |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    L = ["| cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | "
+         "start f | f to T | wall to T s | f-law | fail / last valid |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for c in sorted([c for c in ours if c["method"] == "ours"], key=lambda c: (c["M"], c["mode"])):
         cost = (c.get("cost_at") or {}).get(T)
         fl = c.get("f_law") or {}
         lv = c.get("last_valid") or {}
-        L.append("| %g× %s | %s | %s/%s (%s) | %s | %s | %s | %s | %s (%s) | %s | %s | %s | %s | %s/%s | %s |" % (
+        L.append("| %g× %s | %s | %s/%s (%s) | %s | %s | %s | %s | %s (%s) | %s | %s | %s | %s | %s | %s/%s | %s |" % (
             c["M"], c["mode"], c["status"], c.get("steps_done"), c.get("steps_planned"), c.get("ramp_steps"),
             efmt(c["errs"].get(T), rc), json.dumps(c.get("clauses") or {}).replace("|", "/"), c.get("passes"),
-            c.get("inner"), c.get("deferred"), c.get("deferred_ramp"), g(c.get("heat_cg_per_Minv"), "%.1f"),
+            c.get("inner"), c.get("deferred"), c.get("deferred_ramp"), g(c.get("acfl"), "%.3g"),
+            g(c.get("heat_cg_per_Minv"), "%.1f"),
             c.get("f_start"), g(cost[0], "%.0f") if cost else "—", g(cost[1], "%.1f") if cost else "—",
             fl.get("held"), fl.get("checked"),
             ("%s at step %s; last valid t = %s units (err %s)" % (c.get("fail_clause"), c.get("failed_at"),
                                                                 lv.get("c"), g(lv.get("err")))) if not c["completed"]
             else ""))
     for c in sorted([c for c in ours if c["method"] == "ours-conv"], key=lambda c: c["M"]):
-        L.append("| %g× conv | %s | %s/%s | %s | %s | %s | %s | %s | | %s | | | %s/%s | %s |" % (
+        L.append("| %g× conv | %s | %s/%s | %s | %s | %s | %s | %s | | | %s | | | %s/%s | %s |" % (
             c["M"], c["status"], c.get("steps_done"), c.get("steps_planned"), efmt(c["errs"].get(T), rc),
             json.dumps(c.get("clauses") or {}).replace("|", "/"), c.get("passes"), c.get("inner"), c.get("deferred"),
             c.get("f_start"), (c.get("f_law") or {}).get("held"), (c.get("f_law") or {}).get("checked"),
@@ -552,6 +564,47 @@ def start_columns(o, T, ladder):
     return L
 
 
+def recheck_43b(cells):
+    """Spec 4.3(b), from the logs, no reruns: (1) e_est on the first four steps at dt vs the following four -- a jump
+    by more than 10x between consecutive steps flags the uniform-spacing formula; (2) first step at dt vs the second --
+    inner iterations per pass more than 2x higher, or |G_1|/|G0| more than 10x worse, flags the kept space."""
+    out = []
+    for c in sorted(cells, key=lambda c: (list(R.CASES31).index(c["case"]), c["recon"], c["M"], c["mode"])):
+        st = [x for x in c.get("steps_min") or [] if x["tag"].startswith("step")]
+        flags = []
+        es = [x["e_est"] for x in st[:8]]
+        for a, b, x in zip(es, es[1:], st[1:8]):
+            if a and b and (b / a > 10 or a / b > 10):
+                flags.append("e_est jump %.3g -> %.3g at %s" % (a, b, x["tag"]))
+        if len(st) >= 2:
+            s1, s2 = st[0], st[1]
+            i1 = sum(s1["inner"] or []) / max(len(s1["inner"] or []), 1)
+            i2 = sum(s2["inner"] or []) / max(len(s2["inner"] or []), 1)
+            if i2 > 0 and i1 > 2 * i2:
+                flags.append("inner/pass %.1f vs %.1f" % (i1, i2))
+            if s1["G1_over_G0"] and s2["G1_over_G0"] and s1["G1_over_G0"] > 10 * s2["G1_over_G0"]:
+                flags.append("|G1|/|G0| %.2e vs %.2e" % (s1["G1_over_G0"], s2["G1_over_G0"]))
+        out.append((c, flags, st[:2]))
+    return out
+
+
+def step_tables(cells):
+    L = ["# E31 Stage 0 — per-step columns of every cell (spec §4.4 [2.2]; generated by code/e31_tables.py)", ""]
+    for c in sorted(cells, key=lambda c: (list(R.CASES31).index(c["case"]), c["recon"], c["M"], c["mode"])):
+        L += ["## %s %s — %g× %s (%s)" % (R.CASES31[c["case"]]["name"], RECON_NAME.get(c["recon"], c["recon"]), c["M"],
+                                         c["mode"], c["status"]),
+              "deferred passes: %s (ramp %s); acoustic CFL of the rung: %s" % (c.get("deferred"), c.get("deferred_ramp"),
+                                                                         g(c.get("acfl"))), "",
+              "| step | clause | passes | deferred | e_est | ‖G0‖ | inner (1st pass) | ‖G1‖/‖G0‖ | n_f |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for x in c.get("steps_min") or []:
+            L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (x["tag"], x["clause"], x["passes"], x["deferred"],
+                                                                     g(x["e_est"]), g(x["G0"]), x["inner1"],
+                                                                     g(x["G1_over_G0"]), x["n_f"]))
+        L.append("")
+    return L
+
+
 def main():
     ours, comp, refused = collect()
     L = ["# E31 Stage 0 — Tables A, B, C (generated by code/e31_tables.py from result entries only)", "",
@@ -588,6 +641,18 @@ def main():
         L += ["### Table B — order", ""] + table_B(case, recon, o, cm, rc, Tc if Tc else -1) + [""]
         if Tc:
             L += ["### Table C — cost and error", ""] + table_C(case, recon, o, cm, rc, Tc) + [""]
+    prod = [c for c in ours if c["method"] in ("ours", "ours-conv") and c.get("steps_min") is not None
+            and c.get("start", "ramp") == "ramp"]
+    rc43 = recheck_43b(prod)
+    L += ["## §4.3(b) ramp-cell re-check (from the logs)", "",
+          "| cell | first two Δt steps: inner per pass; ‖G1‖/‖G0‖ | flags |", "|---|---|---|"]
+    for c, flags, s2 in rc43:
+        L.append("| %s | %s | %s |" % (c["eid"],
+                                               "; ".join("%s: %s, %s" % (x["tag"], x["inner"], g(x["G1_over_G0"]))
+                                                         for x in s2) or "—", "; ".join(flags) or "none"))
+    L.append("")
+    open(os.path.join(E31, "report", "stage0_steps.md"), "w", encoding="utf-8", newline="\n").write(
+        "\n".join(step_tables(prod)) + "\n")
     if refused:
         L += ["## Refused cells (reconstruction unreadable or entry unreadable)", ""] + [
             "- %s %s" % (c.get("src"), c.get("why", "no reconstruction recorded")) for c in refused] + [""]
