@@ -80,3 +80,16 @@ Smoke job 25665810 (mit_normal_gpu, L40S, flag on): one short window (ramp + 2 s
 
 ## [P] 2026-10-12 EDT — item 3 status
 - Laptop real-form check PASS (MINRES/GMRES = COCG to <= 9.5e-13 at tau 1e-12; iterations COCG < GMRES (1.4-1.8x) < MINRES (3-6x)). GPU job 25665568 (mit_preemptable) pending on Priority, restartable, left queued; p_cost_gpu.py has never run (first run may need an integration fix). prep.md §3 written with the laptop numbers.
+
+## [DS] 2026-10-12 EDT — REF KHr_64 [upwind-5] AVAILABLE
+- Reference states for Kelvin–Helmholtz lowest stiffness (linear upwind-5): `/orcd/pool/005/sanaamz/E31/DS/ref/KHr_64/h4_%06d.npy`, every Δt_RK3, 1..400 (RK3 at Δt_RK3/4, deterministic flag). Lane S may use them for one-step cells / oracle starts. Remaining cases follow in chain e31_DS.
+
+## [S] 2026-10-12 EDT — first ladders in; notes for lane R
+- Done so far (job 25667783, gen 1): TGVL_64 linear complete (base 2–80, ext 10–120, tight 2/5/10), TGVm_64 base 1–200. f-law held on every step and ramp step (0 violations); totals = start + steps on every entry. Errors pending DS references (rescore).
+- Ceiling signals: TGVL_64 120× on 600 h FAILS step j=2 (first Δt step after the ramp) by pass cap (10 passes × 100 inner, ‖G‖/‖G0‖ 1.0e-3 at pass 10, monotone); 80× on 560 h completes 6/6. TGVm_64 200× (base window) FAILS j=2 by FAIL_floor_gt_1e-3 (floor 0.151‖G0‖, 1 deferred pass); 150× completes its 1 step on 300 h (ext pending).
+- **Runner note (lane R, cosmetic, no fix requested):** `totals.steps_done` = len(steps) counts the failed attempt (e.g. TGVm 200× shows steps_done 1/1 although j=2 failed). Lane S's report counts accepted steps (`failed` false) instead.
+- **Tight mode finding:** ‖G‖ ≤ 1e-9‖G0‖ is not reachable on most steps: TGVL_64 tight 5× reached it on 2/41 steps, 10× on 7/21 (stops "tight_unreachable_stall", best ‖G‖/‖G0‖ 1.2–3.0e-9); 2× on 101/101. The engine keeps the best pass, so the Table B "scheme order" uses residuals ≤ 3e-9‖G0‖, not 1e-9. Reported per cell.
+- ONE|KHr_64|x{1,2,5,10,20,50,75,100}|ts100 appended (DS KHr linear states on disk).
+
+## 2026-10-12 EDT — Sanaa rulings filed
+- Four rulings (Hermite start rule, pe_pfloor quartic shift, θ 0.6/0.7 side by side in Stage 4, B2b complex solves closed) recorded in `spec/E31_rulings.md`; ORDERS.md Amendment 3 points to it. Spec text unchanged.
