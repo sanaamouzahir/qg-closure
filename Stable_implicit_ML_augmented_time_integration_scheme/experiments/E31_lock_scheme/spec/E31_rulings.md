@@ -44,3 +44,14 @@ Verify by code reading AND an instrumented check that every Δt-dependent piece 
 
 ### 8. Scheme-order columns of Table B: converged solve replaces the tight target
 The tight mode's ‖G‖ ≤ 1e-9‖G⁰‖ target (unreachable: FD-slope floor) is replaced by the E27 O2 "dconv" rule: accept when ‖δ_k‖ ≤ 1e-12 (scheme norm), or when stalled with ‖δ_k‖ ≤ 1e-9 and ‖δ_k‖ ≥ 0.5‖δ_{k−1}‖; cap 50 passes. Runner mode `--solve conv` (id suffix `+conv`). Old tight cells superseded (quarantined, not deleted); lanes S and K rerun their M = 2, 5, 10 cells with it.
+
+## Rulings 2026-10-12, ~19:45 EDT (Sanaa, on the v2.2 runner audit; relayed by the coordinator; recorded by lane R). Spec v2.3 will fold them in; the spec file is not edited here.
+
+### 9. No predictor switch inside the ramp
+SBDF2 stays on ramp steps. Reasoning: the ramp nodes are t0, t0+h_r, t0+2h_r, t0+4h_r, …, so every ramp step's history node is t0 at a spacing equal to that step; SBDF2's 4/3·u_n − 1/3·u_{n−1} and 2N_n − N_{n−1} are therefore correctly spaced. The v2.2 implicit-Euler clause targeted a defect this runner does not have. RAMP_PREDICTOR stays off by default (code kept, unused). No deviation, no rerun.
+
+### 10. The Taylor node in e_est on the first ramp step: keep as coded
+Rule (iii) (first-step fallback as coded) wins; rule (ii) is withdrawn. Reasoning: the first step's error is dominated by the ts1 history defect δ = −½h_r²N̈, which puts h_r³‖N̈‖/96 into u_1; the same δ enters the fourth divided difference with weight 1/(4h_r⁴), giving e_est ≈ (7/480)h_r³‖N̈‖ = 1.4 × the committed error — the honest estimate (verified by the coordinator).
+
+### 11. The coded e_est is kept on every step
+Its data are equally spaced by the ramp's construction, so the uniform formula is exact; v2.2's "five most recent accepted nodes" mis-described the estimator. Bit-identity preserved. (The "no f / wall added" conflict of v2.2 is moot under ruling 9.)
