@@ -41,3 +41,14 @@
 - Probe preview only (2 intervals, not a result): with item 3, ramp steps take 3 passes vs 2 and the first Δt step 4 vs 3,
   but f is 17 vs 18 per ramp step and 24 vs 32 at j=2. The f-law with c_v = 1 holds on all 3 steps.
 - 12:09 Queue restarted, reordered (code/queue.txt): TGVL_64 10/20/5/40× base, i3, i5; then TGVm e1f0p3; then the rest.
+- 2026-10-13 ~12:30 Spec versions held (version lines and changelogs read; every [2.3] / [1.2] passage read, plus E31
+  §4.5, §4.6, §7 in full): SPEC_INDEX v2 (13 Oct 12:15), E31 v2.3 (13 Oct 12:15), E33 v1.2 (13 Oct 12:15),
+  E34 v1.1, L1 v1.1 (closed), LA v2.1 (done), LA2 v1.2. Bearing on X1:
+  - E33 v1.2 now has T2e (factor 0.3), T3c (item 3 on S) and T5 (item 5 on S/K). T3c and T5 are conditional on X1's
+    laptop measurements. E31 v2.3 §7 takes block orthogonalisation into Stage 3 with a 3-cell identity check.
+  - SPEC_INDEX v2 still names a 4 GB gate for this queue. The coordinator's later order (Sanaa: queue running;
+    1.5 GB start / 0.75 GB yield) is what the queue uses. Noted here as a discrepancy for the reviewer.
+- Role rule (SPEC_INDEX v2, coordinator): Opus writes code only; Sonnet launches and monitors. The queue already
+  launched (bash, 12:09) continues as it is. Any NEW cell type or code change is posted here as "READY <sha>" with its
+  checks logged, for a Sonnet launcher. Deletions: written list, Sanaa's yes; no kills by process name. X1 only ever
+  stopped its own processes by PID, after listing them by command line.
