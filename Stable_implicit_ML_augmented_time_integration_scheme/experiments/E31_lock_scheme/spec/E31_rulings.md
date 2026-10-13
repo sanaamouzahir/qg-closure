@@ -55,3 +55,23 @@ Rule (iii) (first-step fallback as coded) wins; rule (ii) is withdrawn. Reasonin
 
 ### 11. The coded e_est is kept on every step
 Its data are equally spaced by the ramp's construction, so the uniform formula is exact; v2.2's "five most recent accepted nodes" mis-described the estimator. Bit-identity preserved. (The "no f / wall added" conflict of v2.2 is moot under ruling 9.)
+
+## Rulings 2026-10-13, ~12:30 EDT (Sanaa: Stage 0 signed off and approved; relayed by the coordinator; recorded by lane R)
+
+### 12. Stage 0 signed off
+Stage 0 is signed off. Addenda: the ramp re-check of §4.3(b) for lanes R and K, the Taylor–Green 64³ 5× flag explained, and per-step and acoustic-CFL columns in the generated tables. Lane R's parts are done; lanes K and S owe theirs.
+
+### 13. Reconstruction locked: linear upwind-5 on every case
+Locked by elimination. WENO5-Z stays as an arm, but with no FD-product ladders: one exact-JVP confirmation cell only, the shocked cloud at 1× with WENO5-Z (lane K).
+
+### 14. WENO5-Z Kelvin–Helmholtz references: robustness-only for now
+The Δt_RK3/8 references are run anyway (lane DS), so the error bar exists when an exact-product arm runs.
+
+### 15. Complex-solve GPU timing job skipped
+§6.3 is closed on the laptop counts; Stage 2's C1 wall is the measurement that matters.
+
+### 16. Stage 1 launched
+Oracle converged cells first. With Stage 0 signed off, the "provisional" label is dropped for new Stage-1/2 cells. Existing provisional cells with an identical configuration count as Stage-1/2 cells.
+
+### 17. Slope ε under suspicion for the order deficit
+Noted; no arm yet.
