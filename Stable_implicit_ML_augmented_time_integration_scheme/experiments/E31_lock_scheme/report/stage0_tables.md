@@ -4,30 +4,30 @@ Every table is per (case, reconstruction); no comparison crosses reconstructions
 
 ## strong heater 128^3 — linear upwind-5
 
-Window T = 9000 units (spec §1). Reference check: T 9000; status pending (RK3 h and/or h/2 entry not yet recorded)
+Window T = 9000 units (spec §1). Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__H1_128.json)
 
 ### Ladder (ours)
 
 | cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | start f | f to T | wall to T s | f-law | fail / last valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 10× base | ok | 899/899 (2) | 1.58e-06 | {"E1": 888, "S0_rel1e-6": 11} | 1798 | 1799 | 0 (0) | 0.00311 | 34.2 | 18 | 6313 | 800.4 | 901/901 |  |
-| 20× base | ok | 449/449 (3) | 3.11e-06 | {"E1": 449} | 898 | 898 | 0 (0) | 0.00622 | 54.1 | 26 | 3170 | 437.6 | 452/452 |  |
-| 50× base | ok | 179/179 (4) | 7.79e-06 | {"E1": 179} | 359 | 359 | 0 (0) | 0.0155 | 71.1 | 34 | 1291 | 188.4 | 183/183 |  |
-| 90× base | ok | 99/99 (5) | 1.42e-05 | {"E1": 99} | 201 | 203 | 0 (0) | 0.028 | 86.6 | 42 | 747 | 115.5 | 104/104 |  |
-| 450× base | ok | 19/19 (7) | 7.08e-05 | {"E1": 18, "S0_rel1e-6": 1} | 50 | 81 | 0 (0) | 0.14 | 171.3 | 61 | 262 | 55.5 | 26/26 |  |
-| 1000× ext | ok | 12/12 (8) | 0.000144 | {"E1": 9, "S0_rel1e-6": 3} | 45 | 161 | 1 (1) | 0.311 | 210.0 | 74 | 262 | 77.2 | 20/20 |  |
-| 1500× ext | ok | 8/8 (9) | 0.000221 | {"E1": 7, "S0_floor_passes": 1} | 29 | 194 | 3 (1) | 0.466 | 229.8 | 84 | 173 | 44.8 | 17/17 |  |
-| 2250× ext | ok | 5/5 (10) | 0.00031 | {"E1": 5} | 21 | 231 | 2 (2) | 0.699 | 279.7 | 107 | 256 | 100.3 | 15/15 |  |
+| 10× base | ok | 899/899 (2) | 1.58e-06 (e_ref 2.29e-08) | {"E1": 888, "S0_rel1e-6": 11} | 1798 | 1799 | 0 (0) | 0.00311 | 34.2 | 18 | 6313 | 800.4 | 901/901 |  |
+| 20× base | ok | 449/449 (3) | 3.11e-06 (e_ref 2.29e-08) | {"E1": 449} | 898 | 898 | 0 (0) | 0.00622 | 54.1 | 26 | 3170 | 437.6 | 452/452 |  |
+| 50× base | ok | 179/179 (4) | 7.79e-06 (e_ref 2.29e-08) | {"E1": 179} | 359 | 359 | 0 (0) | 0.0155 | 71.1 | 34 | 1291 | 188.4 | 183/183 |  |
+| 90× base | ok | 99/99 (5) | 1.42e-05 (e_ref 2.29e-08) | {"E1": 99} | 201 | 203 | 0 (0) | 0.028 | 86.6 | 42 | 747 | 115.5 | 104/104 |  |
+| 450× base | ok | 19/19 (7) | 7.08e-05 (e_ref 2.29e-08) | {"E1": 18, "S0_rel1e-6": 1} | 50 | 81 | 0 (0) | 0.14 | 171.3 | 61 | 262 | 55.5 | 26/26 |  |
+| 1000× ext | ok | 12/12 (8) | 0.000144 (e_ref 2.29e-08) | {"E1": 9, "S0_rel1e-6": 3} | 45 | 161 | 1 (1) | 0.311 | 210.0 | 74 | 262 | 77.2 | 20/20 |  |
+| 1500× ext | ok | 8/8 (9) | 0.000221 (e_ref 2.29e-08) | {"E1": 7, "S0_floor_passes": 1} | 29 | 194 | 3 (1) | 0.466 | 229.8 | 84 | 173 | 44.8 | 17/17 |  |
+| 2250× ext | ok | 5/5 (10) | 0.00031 (e_ref 2.29e-08) | {"E1": 5} | 21 | 231 | 2 (2) | 0.699 | 279.7 | 107 | 256 | 100.3 | 15/15 |  |
 | 2600× ext | failed_step | 2/4 (10) | — | {"E1": 1, "FAIL_floor_gt_1e-3": 1} | 13 | 111 | 2 (3) | 0.808 | 309.6 | 105 | — | — | 12/12 | FAIL_floor_gt_1e-3 at step 3; last valid t = 5200 units (err —) |
-| 3000× ext | failed_step | 1/3 (10) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 17 | 2 (1) | 0.932 | 246.4 | 104 | — | — | 11/11 | FAIL_floor_gt_1e-3 at step 2; last valid t = 3000 units (err —) |
+| 3000× ext | failed_step | 1/3 (10) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 17 | 2 (1) | 0.932 | 246.4 | 104 | — | — | 11/11 | FAIL_floor_gt_1e-3 at step 2; last valid t = 3000 units (err 9.66e-05) |
 
 ### Table A — largest admissible Δt
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
 | ours | 2250×, 0.0063, 5 | 2600×, step 3: FAIL_floor_gt_1e-3 | 0.699 |  |
-| RK3 | (no entries yet) | | | |
-| split | (no entries yet) | | | |
+| RK3 | 1×, 2.8e-06, 13500 | — | 0.000311 | lower bound |
+| split | 1800×, 0.00504, 7 | 2250× (nonphysical_state(rho<=0 or p<0)) | 0.559 | own max: 6.75e+03× (nonfinite) |
 
 ### Table B — order
 
@@ -35,84 +35,106 @@ Pairs: lowest available pairs (no M = 1 on this ladder; J1); p = ln(e2/e1)/ln(M2
 
 | scheme | pair | time | e(M1) | e(M2) | order |
 |---|---|---|---|---|---|
-| ours (production) | 10→20 | 9000 | 1.58e-06 | 3.11e-06 | 0.98 |
-| ours (production) | 20→50 | 9000 | 3.11e-06 | 7.79e-06 | 1.00 |
-| ours (production) | 50→90 | 9000 | 7.79e-06 | 1.42e-05 | 1.02 |
+| ours (production) | 10→20 | 9000 | 1.58e-06 (e_ref 2.29e-08) | 3.11e-06 (e_ref 2.29e-08) | 0.98 |
+| ours (production) | 20→50 | 9000 | 3.11e-06 (e_ref 2.29e-08) | 7.79e-06 (e_ref 2.29e-08) | 1.00 |
+| ours (production) | 50→90 | 9000 | 7.79e-06 (e_ref 2.29e-08) | 1.42e-05 (e_ref 2.29e-08) | 1.02 |
+| split | 10→20 | 9000 | 8.24e-07 (e_ref 2.29e-08) | 1.63e-06 (e_ref 2.29e-08) | 0.99 |
+| split | 20→50 | 9000 | 1.63e-06 (e_ref 2.29e-08) | 4.46e-06 (e_ref 2.29e-08) | 1.10 |
+| split | 50→90 | 9000 | 4.46e-06 (e_ref 2.29e-08) | 9.64e-06 (e_ref 2.29e-08) | 1.31 |
+| RK3 | h/2→h | 9000 | 4.86e-08 (e_ref 2.29e-08, RL) | 8.42e-08 (e_ref 2.29e-08, RL) | 0.79 |
 
 ### Table C — cost and error
 
-Our curve at T = 9000: ours 10×: e 1.58e-06, f 6313, wall 800.4 s; ours 20×: e 3.11e-06, f 3170, wall 437.6 s; ours 50×: e 7.79e-06, f 1291, wall 188.4 s; ours 90×: e 1.42e-05, f 747, wall 115.5 s; ours 450×: e 7.08e-05, f 262, wall 55.5 s; ours 1000× (ext): e 0.000144, f 262, wall 77.2 s; ours 1500× (ext): e 0.000221, f 173, wall 44.8 s; ours 2250× (ext): e 0.00031, f 256, wall 100.3 s
+Our curve at T = 9000: ours 10×: e 1.58e-06 (e_ref 2.29e-08), f 6313, wall 800.4 s; ours 20×: e 3.11e-06 (e_ref 2.29e-08), f 3170, wall 437.6 s; ours 50×: e 7.79e-06 (e_ref 2.29e-08), f 1291, wall 188.4 s; ours 90×: e 1.42e-05 (e_ref 2.29e-08), f 747, wall 115.5 s; ours 450×: e 7.08e-05 (e_ref 2.29e-08), f 262, wall 55.5 s; ours 1000× (ext): e 0.000144 (e_ref 2.29e-08), f 262, wall 77.2 s; ours 1500× (ext): e 0.000221 (e_ref 2.29e-08), f 173, wall 44.8 s; ours 2250× (ext): e 0.00031 (e_ref 2.29e-08), f 256, wall 100.3 s
 
 **C1 — cost at the same error (whole simulation).** Ours at each comparator cell's error:
 
 | comparator | its error | its f / wall (f_heat, f-equiv) | ours f / wall at that error | ratio f / wall |
 |---|---|---|---|---|
+| RK3 1× | 8.42e-08 (e_ref 2.29e-08, RL) | 27000 / 1438.7 | outside the curve: comparator error 8.42e-08, cost 27000 | — |
+| split 10× | 8.24e-07 (e_ref 2.29e-08) | 2700 / 213.9 (2700, 2742) | outside the curve: comparator error 8.24e-07, cost 2700 | — |
+| split 1e+03× | 0.000575 (e_ref 2.29e-08) | 27 / 6.1 (27, 27) | outside the curve: comparator error 0.000575, cost 27 | — |
+| split 1.5e+03× | 0.00109 (e_ref 2.29e-08) | 18 / 4.8 (18, 18) | outside the curve: comparator error 0.00109, cost 18 | — |
+| split 1.8e+03× | 0.00145 (e_ref 2.29e-08) | 15 / 4.3 (15, 15) | outside the curve: comparator error 0.00145, cost 15 | — |
+| split 20× | 1.63e-06 (e_ref 2.29e-08) | 1350 / 113.5 (1350, 1371) | 6090 / 775.6 | 4.51 / 6.83 |
+| split 450× | 0.00015 (e_ref 2.29e-08) | 60 / 10.3 (60, 61) | 252 / 73.5 | 4.20 / 7.12 |
+| split 50× | 4.46e-06 (e_ref 2.29e-08) | 540 / 51.9 (540, 548) | 2228 / 314.4 | 4.13 / 6.06 |
+| split 90× | 9.64e-06 (e_ref 2.29e-08) | 300 / 32.4 (300, 305) | 1062 / 158.3 | 3.54 / 4.89 |
 
 Comparators at each of our errors:
 
 | our cell | our error | our f / wall | RK3 f / wall at it | split f / wall at it | ratio vs RK3 | ratio vs split |
 |---|---|---|---|---|---|---|
-| ours 10× | 1.58e-06 | 6313 / 800.4 | outside the curve | outside the curve | — | — |
-| ours 20× | 3.11e-06 | 3170 / 437.6 | outside the curve | outside the curve | — | — |
-| ours 50× | 7.79e-06 | 1291 / 188.4 | outside the curve | outside the curve | — | — |
-| ours 90× | 1.42e-05 | 747 / 115.5 | outside the curve | outside the curve | — | — |
-| ours 450× | 7.08e-05 | 262 / 55.5 | outside the curve | outside the curve | — | — |
-| ours 1000× (ext) | 0.000144 | 262 / 77.2 | outside the curve | outside the curve | — | — |
-| ours 1500× (ext) | 0.000221 | 173 / 44.8 | outside the curve | outside the curve | — | — |
-| ours 2250× (ext) | 0.00031 | 256 / 100.3 | outside the curve | outside the curve | — | — |
+| ours 10× | 1.58e-06 (e_ref 2.29e-08) | 6313 / 800.4 | outside the curve | 1399 / 117.3 | — | 4.51 / 6.82 |
+| ours 20× | 3.11e-06 (e_ref 2.29e-08) | 3170 / 437.6 | outside the curve | 751 / 68.7 | — | 4.22 / 6.37 |
+| ours 50× | 7.79e-06 (e_ref 2.29e-08) | 1291 / 188.4 | outside the curve | 353 / 36.9 | — | 3.66 / 5.11 |
+| ours 90× | 1.42e-05 (e_ref 2.29e-08) | 747 / 115.5 | outside the curve | 239 / 27.6 | — | 3.12 / 4.19 |
+| ours 450× | 7.08e-05 (e_ref 2.29e-08) | 262 / 55.5 | outside the curve | 93 / 14.1 | — | 2.81 / 3.93 |
+| ours 1000× (ext) | 0.000144 (e_ref 2.29e-08) | 262 / 77.2 | outside the curve | 61 / 10.5 | — | 4.27 / 7.36 |
+| ours 1500× (ext) | 0.000221 (e_ref 2.29e-08) | 173 / 44.8 | outside the curve | 48 / 8.9 | — | 3.63 / 5.03 |
+| ours 2250× (ext) | 0.00031 (e_ref 2.29e-08) | 256 / 100.3 | outside the curve | 39 / 7.8 | — | 6.57 / 12.86 |
 
 **C2 — error at the same cost.** Our error at each comparator cell's f (and wall), and the comparator's at each of ours:
 
 | at | cost f / wall | our error at that f / at that wall | comparator error |
 |---|---|---|---|
-| ours 1500× (ext) | 173 / 44.8 | 0.000221 | RK3 outside the curve; split outside the curve |
-| ours 2250× (ext) | 256 / 100.3 | 0.00031 | RK3 outside the curve; split outside the curve |
-| ours 450× | 262 / 55.5 | 7.08e-05 | RK3 outside the curve; split outside the curve |
-| ours 1000× (ext) | 262 / 77.2 | 0.000144 | RK3 outside the curve; split outside the curve |
-| ours 90× | 747 / 115.5 | 1.42e-05 | RK3 outside the curve; split outside the curve |
-| ours 50× | 1291 / 188.4 | 7.79e-06 | RK3 outside the curve; split outside the curve |
-| ours 20× | 3170 / 437.6 | 3.11e-06 | RK3 outside the curve; split outside the curve |
-| ours 10× | 6313 / 800.4 | 1.58e-06 | RK3 outside the curve; split outside the curve |
+| RK3 1× | 27000 / 1438.7 | outside the curve / outside the curve | 8.42e-08 (e_ref 2.29e-08, RL) |
+| split 10× | 2700 / 213.9 | 3.66e-06 (e_ref 2.29e-08) / 6.78e-06 (e_ref 2.29e-08) | 8.24e-07 (e_ref 2.29e-08) |
+| split 1e+03× | 27 / 6.1 | outside the curve / outside the curve | 0.000575 (e_ref 2.29e-08) |
+| split 1.5e+03× | 18 / 4.8 | outside the curve / outside the curve | 0.00109 (e_ref 2.29e-08) |
+| split 1.8e+03× | 15 / 4.3 | outside the curve / outside the curve | 0.00145 (e_ref 2.29e-08) |
+| split 20× | 1350 / 113.5 | 7.44e-06 (e_ref 2.29e-08) / 2.08e-05 (e_ref 2.29e-08) | 1.63e-06 (e_ref 2.29e-08) |
+| split 450× | 60 / 10.3 | outside the curve / outside the curve | 0.00015 (e_ref 2.29e-08) |
+| split 50× | 540 / 51.9 | 2.91e-05 (e_ref 2.29e-08) / 0.000101 (e_ref 2.29e-08) | 4.46e-06 (e_ref 2.29e-08) |
+| split 90× | 300 / 32.4 | 0.000107 (e_ref 2.29e-08) / outside the curve | 9.64e-06 (e_ref 2.29e-08) |
+| ours 1500× (ext) | 173 / 44.8 | 0.000221 (e_ref 2.29e-08) | RK3 outside the curve; split 2.46e-05 (e_ref 2.29e-08) |
+| ours 2250× (ext) | 256 / 100.3 | 0.00031 (e_ref 2.29e-08) | RK3 outside the curve; split 1.26e-05 (e_ref 2.29e-08) |
+| ours 450× | 262 / 55.5 | 7.08e-05 (e_ref 2.29e-08) | RK3 outside the curve; split 1.21e-05 (e_ref 2.29e-08) |
+| ours 1000× (ext) | 262 / 77.2 | 0.000144 (e_ref 2.29e-08) | RK3 outside the curve; split 1.21e-05 (e_ref 2.29e-08) |
+| ours 90× | 747 / 115.5 | 1.42e-05 (e_ref 2.29e-08) | RK3 outside the curve; split 3.12e-06 (e_ref 2.29e-08) |
+| ours 50× | 1291 / 188.4 | 7.79e-06 (e_ref 2.29e-08) | RK3 outside the curve; split 1.71e-06 (e_ref 2.29e-08) |
+| ours 20× | 3170 / 437.6 | 3.11e-06 (e_ref 2.29e-08) | RK3 outside the curve; split outside the curve |
+| ours 10× | 6313 / 800.4 | 1.58e-06 (e_ref 2.29e-08) | RK3 outside the curve; split outside the curve |
 
 **C3 — same Δt.** End error at T for each common M (RK3 at M = 1 only), and the one-step error from t_s = t0 + 100 units (oracle history):
 
 | M | ours | split | RK3 | ours one-step | split one-step | RK3 one-step (M substeps) |
 |---|---|---|---|---|---|---|
-| 10 | 1.58e-06 | — |  | — | — | — |
-| 20 | 3.11e-06 | — |  | — | — | — |
-| 50 | 7.79e-06 | — |  | — | — | — |
-| 90 | 1.42e-05 | — |  | — | — | — |
-| 450 | 7.08e-05 | — |  | — | — | — |
-| 1000 | 0.000144 | — |  | — | — | — |
-| 1500 | 0.000221 | — |  | — | — | — |
-| 2250 | 0.00031 | — |  | — | — | — |
+| 10 | 1.58e-06 (e_ref 2.29e-08) | 8.24e-07 (e_ref 2.29e-08) |  | 1.36e-08 (e_ref 2.29e-08, RL) | — | — |
+| 20 | 3.11e-06 (e_ref 2.29e-08) | 1.63e-06 (e_ref 2.29e-08) |  | 2.05e-07 (e_ref 2.29e-08, RL) | — | — |
+| 50 | 7.79e-06 (e_ref 2.29e-08) | 4.46e-06 (e_ref 2.29e-08) |  | 3.55e-07 (e_ref 2.29e-08) | — | — |
+| 90 | 1.42e-05 (e_ref 2.29e-08) | 9.64e-06 (e_ref 2.29e-08) |  | 1.62e-06 (e_ref 2.29e-08) | — | — |
+| 450 | 7.08e-05 (e_ref 2.29e-08) | 0.00015 (e_ref 2.29e-08) |  | — | — | — |
+| 1000 | 0.000144 (e_ref 2.29e-08) | 0.000575 (e_ref 2.29e-08) |  | — | — | — |
+| 1500 | 0.000221 (e_ref 2.29e-08) | 0.00109 (e_ref 2.29e-08) |  | — | — | — |
+| 2250 | 0.00031 (e_ref 2.29e-08) | — |  | — | — | — |
 | 3000 | — | — |  | — | — | — |
 
 ## weak heater 128^3 — linear upwind-5
 
-Window T = 2700 units (spec §1). Reference check: T 2700; status pending (RK3 h and/or h/2 entry not yet recorded)
+Window T = 2700 units (spec §1). Reference check: T 2700; e_h 6.36e-07; e_h2 3.33e-07; R 1.91; p -0.133; e_ref 1.62e-07; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__Q1a_128.json)
 
 ### Ladder (ours)
 
 | cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | start f | f to T | wall to T s | f-law | fail / last valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 10× base | failed_step | 197/269 (2) | — | {"E1": 196, "FAIL_floor_gt_1e-3": 1} | 395 | 394 | 1 (0) | 0.0191 | 38.7 | 18 | — | — | 199/199 | FAIL_floor_gt_1e-3 at step 198; last valid t = 1970 units (err —) |
-| 20× base | failed_step | 18/134 (3) | — | {"E1": 17, "FAIL_divergence_guard": 1} | 35 | 36 | 0 (0) | 0.0382 | 54.3 | 26 | — | — | 21/21 | FAIL_divergence_guard at step 19; last valid t = 360 units (err —) |
-| 50× base | ok | 53/53 (4) | 5.75e-05 | {"E1": 53} | 114 | 146 | 0 (0) | 0.0955 | 73.9 | 38 | 466 | 72.4 | 57/57 |  |
-| 90× base | ok | 29/29 (5) | 0.000101 | {"E1": 28, "S0_floor_passes": 1} | 68 | 88 | 1 (0) | 0.172 | 92.0 | 51 | 305 | 49.4 | 34/34 |  |
-| 300× base | ok | 8/8 (7) | 0.000337 | {"E1": 7, "S0_floor_passes": 1} | 36 | 82 | 3 (0) | 0.573 | 130.6 | 65 | 228 | 46.6 | 15/15 |  |
+| 20× base | failed_step | 18/134 (3) | — | {"E1": 17, "FAIL_divergence_guard": 1} | 35 | 36 | 0 (0) | 0.0382 | 54.3 | 26 | — | — | 21/21 | FAIL_divergence_guard at step 19; last valid t = 360 units (err 7.95e-06) |
+| 50× base | ok | 53/53 (4) | 5.75e-05 (e_ref 1.62e-07) | {"E1": 53} | 114 | 146 | 0 (0) | 0.0955 | 73.9 | 38 | 466 | 72.4 | 57/57 |  |
+| 90× base | ok | 29/29 (5) | 0.000101 (e_ref 1.62e-07) | {"E1": 28, "S0_floor_passes": 1} | 68 | 88 | 1 (0) | 0.172 | 92.0 | 51 | 305 | 49.4 | 34/34 |  |
+| 300× base | ok | 8/8 (7) | 0.000337 (e_ref 1.62e-07) | {"E1": 7, "S0_floor_passes": 1} | 36 | 82 | 3 (0) | 0.573 | 130.6 | 65 | 228 | 46.6 | 15/15 |  |
 | 400× ext | ok | 9/9 (7) | — | {"E1": 8, "S0_floor_passes": 1} | 45 | 122 | 6 (0) | 0.764 | 144.0 | 71 | — | — | 16/16 |  |
-| 540× ext | ok | 6/6 (8) | 0.000572 | {"E1": 6} | 33 | 119 | 4 (1) | 1.03 | 154.3 | 98 | 237 | 55.5 | 14/14 |  |
-| 675× ext | failed_step | 1/5 (8) | — | {"cap_hit": 1} | 10 | 36 | 2 (0) | 1.29 | 137.3 | 99 | — | — | 9/9 | cap_hit at step 2; last valid t = 675 units (err —) |
-| 900× ext | failed_step | 1/3 (8) | — | {"cap_hit": 1} | 10 | 48 | 2 (1) | 1.72 | 150.1 | 101 | — | — | 9/9 | cap_hit at step 2; last valid t = 900 units (err —) |
+| 540× ext | ok | 6/6 (8) | 0.000572 (e_ref 1.62e-07) | {"E1": 6} | 33 | 119 | 4 (1) | 1.03 | 154.3 | 98 | 237 | 55.5 | 14/14 |  |
+| 675× ext | failed_step | 1/5 (8) | — | {"cap_hit": 1} | 10 | 36 | 2 (0) | 1.29 | 137.3 | 99 | — | — | 9/9 | cap_hit at step 2; last valid t = 675 units (err 0.000144) |
+| 900× ext | failed_step | 1/3 (8) | — | {"cap_hit": 1} | 10 | 48 | 2 (1) | 1.72 | 150.1 | 101 | — | — | 9/9 | cap_hit at step 2; last valid t = 900 units (err 0.000222) |
 
 ### Table A — largest admissible Δt
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
 | ours | 540×, 0.0125, 6 | 675×, step 2: cap_hit | 1.03 |  |
-| RK3 | 1×, 2.31e-05, 4050 | — | 0.00191 | lower bound |
-| split | (no entries yet) | | | |
+| RK3 | 3×, 6.93e-05, 1350 | — | 0.00594 | lower bound |
+| split | 400×, 0.00924, 10 | — | 0.763 | own max: 450× (ok); lower bound |
 
 ### Table B — order
 
@@ -120,50 +142,73 @@ Pairs: lowest available pairs (no M = 1 on this ladder; J1); p = ln(e2/e1)/ln(M2
 
 | scheme | pair | time | e(M1) | e(M2) | order |
 |---|---|---|---|---|---|
-| ours (production) | 50→90 | 2700 | 5.75e-05 | 0.000101 | 0.95 |
+| ours (production) | 50→90 | 2700 | 5.75e-05 (e_ref 1.62e-07) | 0.000101 (e_ref 1.62e-07) | 0.95 |
+| split | 10→20 | 2700 | 6.02e-06 (e_ref 1.62e-07) | 1.23e-05 (e_ref 1.62e-07) | 1.03 |
+| split | 20→50 | 2700 | 1.23e-05 (e_ref 1.62e-07) | 2.93e-05 (e_ref 1.62e-07) | 0.95 |
+| split | 50→90 | 2700 | 2.93e-05 (e_ref 1.62e-07) | 5.57e-05 (e_ref 1.62e-07) | 1.09 |
+| RK3 | h/2→h | 2700 | 3.33e-07 (e_ref 1.62e-07, RL) | 6.36e-07 (e_ref 1.62e-07, RL) | 0.93 |
+| RK3 | h→2h | 2700 | 6.36e-07 (e_ref 1.62e-07, RL) | 1.21e-06 (e_ref 1.62e-07, RL) | 0.93 |
 
 ### Table C — cost and error
 
-Our curve at T = 2700: ours 50×: e 5.75e-05, f 466, wall 72.4 s; ours 90×: e 0.000101, f 305, wall 49.4 s; ours 300×: e 0.000337, f 228, wall 46.6 s; ours 540× (ext): e 0.000572, f 237, wall 55.5 s
+Our curve at T = 2700: ours 50×: e 5.75e-05 (e_ref 1.62e-07), f 466, wall 72.4 s; ours 90×: e 0.000101 (e_ref 1.62e-07), f 305, wall 49.4 s; ours 300×: e 0.000337 (e_ref 1.62e-07), f 228, wall 46.6 s; ours 540× (ext): e 0.000572 (e_ref 1.62e-07), f 237, wall 55.5 s
 
 **C1 — cost at the same error (whole simulation).** Ours at each comparator cell's error:
 
 | comparator | its error | its f / wall (f_heat, f-equiv) | ours f / wall at that error | ratio f / wall |
 |---|---|---|---|---|
-| RK3 1× | 6.36e-07 | 8100 / 431.5 | outside the curve: comparator error 6.36e-07, cost 8100 | — |
+| RK3 1× | 6.36e-07 (e_ref 1.62e-07, RL) | 8100 / 431.5 | outside the curve: comparator error 6.36e-07, cost 8100 | — |
+| RK3 1.25× | 7.64e-07 (e_ref 1.62e-07, RL) | 6480 / 345.2 | outside the curve: comparator error 7.64e-07, cost 6480 | — |
+| RK3 1.5× | 8.8e-07 (e_ref 1.62e-07, RL) | 5400 / 287.8 | outside the curve: comparator error 8.8e-07, cost 5400 | — |
+| RK3 2× | 1.21e-06 (e_ref 1.62e-07, RL) | 4050 / 215.9 | outside the curve: comparator error 1.21e-06, cost 4050 | — |
+| RK3 3× | 0.000432 (e_ref 1.62e-07) | 2700 / 143.9 | 232 / 50.6 | 0.09 / 0.35 |
+| split 10× | 6.02e-06 (e_ref 1.62e-07) | 810 / 65.9 (810, 823) | outside the curve: comparator error 6.02e-06, cost 810 | — |
+| split 20× | 1.23e-05 (e_ref 1.62e-07) | 405 / 35.3 (405, 411) | outside the curve: comparator error 1.23e-05, cost 405 | — |
+| split 300× | 0.000278 (e_ref 1.62e-07) | 27 / 4.6 (27, 27) | 239 / 47.1 | 8.84 / 10.32 |
+| split 50× | 2.93e-05 (e_ref 1.62e-07) | 162 / 16.7 (162, 165) | outside the curve: comparator error 2.93e-05, cost 162 | — |
+| split 90× | 5.57e-05 (e_ref 1.62e-07) | 90 / 10.7 (90, 91) | outside the curve: comparator error 5.57e-05, cost 90 | — |
 
 Comparators at each of our errors:
 
 | our cell | our error | our f / wall | RK3 f / wall at it | split f / wall at it | ratio vs RK3 | ratio vs split |
 |---|---|---|---|---|---|---|
-| ours 50× | 5.75e-05 | 466 / 72.4 | outside the curve | outside the curve | — | — |
-| ours 90× | 0.000101 | 305 / 49.4 | outside the curve | outside the curve | — | — |
-| ours 300× | 0.000337 | 228 / 46.6 | outside the curve | outside the curve | — | — |
-| ours 540× (ext) | 0.000572 | 237 / 55.5 | outside the curve | outside the curve | — | — |
+| ours 50× | 5.75e-05 (e_ref 1.62e-07) | 466 / 72.4 | 3103 / 165.4 | 88 / 10.5 | 0.15 / 0.44 | 5.30 / 6.89 |
+| ours 90× | 0.000101 (e_ref 1.62e-07) | 305 / 49.4 | 2986 / 159.2 | 58 / 7.8 | 0.10 / 0.31 | 5.27 / 6.32 |
+| ours 300× | 0.000337 (e_ref 1.62e-07) | 228 / 46.6 | 2747 / 146.4 | outside the curve | 0.08 / 0.32 | — |
+| ours 540× (ext) | 0.000572 (e_ref 1.62e-07) | 237 / 55.5 | outside the curve | outside the curve | — | — |
 
 **C2 — error at the same cost.** Our error at each comparator cell's f (and wall), and the comparator's at each of ours:
 
 | at | cost f / wall | our error at that f / at that wall | comparator error |
 |---|---|---|---|
-| RK3 1× | 8100 / 431.5 | outside the curve / outside the curve | 6.36e-07 |
-| ours 300× | 228 / 46.6 | 0.000337 | RK3 outside the curve; split outside the curve |
-| ours 540× (ext) | 237 / 55.5 | 0.000572 | RK3 outside the curve; split outside the curve |
-| ours 90× | 305 / 49.4 | 0.000101 | RK3 outside the curve; split outside the curve |
-| ours 50× | 466 / 72.4 | 5.75e-05 | RK3 outside the curve; split outside the curve |
+| RK3 1× | 8100 / 431.5 | outside the curve / outside the curve | 6.36e-07 (e_ref 1.62e-07, RL) |
+| RK3 1.25× | 6480 / 345.2 | outside the curve / outside the curve | 7.64e-07 (e_ref 1.62e-07, RL) |
+| RK3 1.5× | 5400 / 287.8 | outside the curve / outside the curve | 8.8e-07 (e_ref 1.62e-07, RL) |
+| RK3 2× | 4050 / 215.9 | outside the curve / outside the curve | 1.21e-06 (e_ref 1.62e-07, RL) |
+| RK3 3× | 2700 / 143.9 | outside the curve / outside the curve | 0.000432 (e_ref 1.62e-07) |
+| split 10× | 810 / 65.9 | outside the curve / 0.000129 (e_ref 1.62e-07) | 6.02e-06 (e_ref 1.62e-07) |
+| split 20× | 405 / 35.3 | 6.92e-05 (e_ref 1.62e-07) / outside the curve | 1.23e-05 (e_ref 1.62e-07) |
+| split 300× | 27 / 4.6 | outside the curve / outside the curve | 0.000278 (e_ref 1.62e-07) |
+| split 50× | 162 / 16.7 | outside the curve / outside the curve | 2.93e-05 (e_ref 1.62e-07) |
+| split 90× | 90 / 10.7 | outside the curve / outside the curve | 5.57e-05 (e_ref 1.62e-07) |
+| ours 300× | 228 / 46.6 | 0.000337 (e_ref 1.62e-07) | RK3 outside the curve; split 2.12e-05 (e_ref 1.62e-07) |
+| ours 540× (ext) | 237 / 55.5 | 0.000572 (e_ref 1.62e-07) | RK3 outside the curve; split 2.04e-05 (e_ref 1.62e-07) |
+| ours 90× | 305 / 49.4 | 0.000101 (e_ref 1.62e-07) | RK3 outside the curve; split 1.61e-05 (e_ref 1.62e-07) |
+| ours 50× | 466 / 72.4 | 5.75e-05 (e_ref 1.62e-07) | RK3 outside the curve; split 1.06e-05 (e_ref 1.62e-07) |
 
 **C3 — same Δt.** End error at T for each common M (RK3 at M = 1 only), and the one-step error from t_s = t0 + 100 units (oracle history):
 
 | M | ours | split | RK3 | ours one-step | split one-step | RK3 one-step (M substeps) |
 |---|---|---|---|---|---|---|
-| 10 | — | — |  | 3.35e-07 | — | — |
-| 20 | — | — |  | 1.63e-06 | — | — |
-| 50 | 5.75e-05 | — |  | 6.49e-06 | — | — |
-| 90 | 0.000101 | — |  | 1.11e-05 | — | — |
-| 300 | 0.000337 | — |  | — | — | — |
-| 400 | — | — |  | — | — | — |
-| 540 | 0.000572 | — |  | — | — | — |
-| 675 | — | — |  | — | — | — |
-| 900 | — | — |  | — | — | — |
+| 10 | — | 6.02e-06 (e_ref 1.62e-07) |  | 3.35e-07 (e_ref 1.62e-07, RL) | 4.22e-07 (e_ref 1.62e-07, RL) | 4.45e-08 (e_ref 1.62e-07, RL) |
+| 20 | — | 1.23e-05 (e_ref 1.62e-07) |  | 1.63e-06 (e_ref 1.62e-07) | 9.26e-07 (e_ref 1.62e-07, RL) | 6.53e-08 (e_ref 1.62e-07, RL) |
+| 50 | 5.75e-05 (e_ref 1.62e-07) | 2.93e-05 (e_ref 1.62e-07) |  | 6.49e-06 (e_ref 1.62e-07) | 3.14e-06 (e_ref 1.62e-07) | 8.03e-08 (e_ref 1.62e-07, RL) |
+| 90 | 0.000101 (e_ref 1.62e-07) | 5.57e-05 (e_ref 1.62e-07) |  | 1.11e-05 (e_ref 1.62e-07) | 8.43e-06 (e_ref 1.62e-07) | 9.77e-08 (e_ref 1.62e-07, RL) |
+| 300 | 0.000337 (e_ref 1.62e-07) | 0.000278 (e_ref 1.62e-07) |  | — | 0.000102 (e_ref 1.62e-07) | 1.95e-07 (e_ref 1.62e-07, RL) |
+| 400 | — | — |  | — | 0.000171 (e_ref 1.62e-07) | 2.21e-07 (e_ref 1.62e-07, RL) |
+| 540 | 0.000572 (e_ref 1.62e-07) | — |  | — | — | 2.74e-07 (e_ref 1.62e-07, RL) |
+| 675 | — | — |  | — | — | 3.09e-07 (e_ref 1.62e-07, RL) |
+| 900 | — | — |  | — | — | 3.58e-07 (e_ref 1.62e-07, RL) |
 
 ## hot conduction bump 64^3 (unit dt_cond) — linear upwind-5
 
@@ -183,15 +228,15 @@ Hot bump: errors at each cell's own end (31 M Δt_cond); pair orders at the larg
 | 1000× base | ok | 30/30 (8) | — | {"E1": 30} | 91 | 152 | 0 (0) | 0.00258 | 106.9 | 154 | — | — | 38/38 |  |
 | 2000× base | ok | 30/30 (9) | — | {"E1": 30} | 92 | 171 | 0 (0) | 0.00516 | 125.2 | 199 | — | — | 39/39 |  |
 | 2450× base | failed_step | 2/30 (10) | — | {"E1": 1, "cap_hit": 1} | 16 | 88 | 0 (0) | 0.00632 | 161.7 | 210 | — | — | 12/12 | cap_hit at step 3; last valid t = 4900 units (err —) |
-| 3000× base | failed_step | 2/30 (10) | — | {"E1": 1, "cap_hit": 1} | 16 | 84 | 0 (0) | 0.00774 | 165.1 | 211 | — | — | 12/12 | cap_hit at step 3; last valid t = 6000 units (err —) |
+| 3000× base | failed_step | 2/30 (10) | — | {"E1": 1, "cap_hit": 1} | 16 | 84 | 0 (0) | 0.00774 | 165.1 | 211 | — | — | 12/12 | cap_hit at step 3; last valid t = 6000 units (err 0.00126) |
 
 ### Table A — largest admissible Δt
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
 | ours | 2000×, 6.46e-05, 30 | 2450×, step 3: cap_hit | 0.00516 |  |
-| RK3 | (no entries yet) | | | |
-| split | (no entries yet) | | | |
+| RK3 | 1.5×, 4.85e-08, 62000 | — | 3.24e-06 | lower bound |
+| split | 6000×, 0.000194, 31 | 12000× (nonfinite) | 0.0155 | own max: 9.3e+04× (nonfinite) |
 
 ### Table B — order
 
@@ -202,6 +247,22 @@ Pairs: lowest available pairs (no M = 1 on this ladder; J1); p = ln(e2/e1)/ln(M2
 | ours (production) | 50→100 | 1500 | 3.88e-06 | 1.85e-05 | 2.25 |
 | ours (production) | 100→200 | 3000 | 8.66e-06 | 3.62e-05 | 2.07 |
 | ours (production) | 200→500 | 6000 | 1.75e-05 | 9.65e-05 | 1.86 |
+| split | 50→100 | 1500 | 6.63e-05 | 0.000237 | 1.84 |
+| split | 100→200 | 3000 | 0.000109 | 0.000367 | 1.75 |
+| split | 200→500 | 6000 | 0.000176 | 0.000788 | 1.64 |
+
+### Table C — equal time per cell (hot bump)
+
+| M | end t (Δt_cond) | ours: error, f, wall s | split same M: error, f, wall s (f_heat) | RK3 at h: error, f, wall s | e_ref (p) at t | ours f ÷ split f / wall ÷ wall |
+|---|---|---|---|---|---|---|
+| 50 | 1550 | 3.74e-06, 358, 9.4 | 6.39e-05, 93, 1.7 (93) | 6.06e-10, 4650, 29.2 | 8.98e-12 (3.05) | 3.85 / 5.40 |
+| 100 | 3100 | 8.36e-06, 377, 9.4 | 0.000105, 93, 1.8 (93) | 2.81e-10, 9300, 58.4 | 4.17e-12 (3.05) | 4.05 / 5.28 |
+| 200 | 6200 | 1.69e-05, 403, 10.3 | 0.00017, 93, 1.8 (93) | 1.36e-10, 18600, 116.6 | 2.02e-12 (3.05) | 4.33 / 5.61 |
+| 500 | 15500 | 3.59e-05, 455, 13.0 | 0.000294, 93, 1.9 (93) | 5.25e-11, 46500, 291.4 | 8.38e-13 (3.00) | 4.89 / 6.92 |
+| 1000 | 31000 | 5.78e-05, 519, 17.3 | 0.000424, 93, 1.9 (93) | 2.66e-11, 93000, 582.8 | 8.22e-13 (2.53) | 5.58 / 8.91 |
+| 2000 | 62000 | 8.65e-05, 585, 21.5 | 0.000579, 93, 2.0 (93) | 1.53e-11, 186000, 1165.4 | 9.18e-12 (0.71) | 6.29 / 10.89 |
+| 2450 | 75950 | failed_step, —, — | —, —, — (—) | —, —, — | — (pending (no reference check at t = 75950)) | — |
+| 3000 | 93000 | failed_step, —, — | 0.000682, 93, 2.0 (93) | 1.45e-11, 279000, 1748.4 | — (-0.56) | — |
 
 ## Taylor-Green 128^3 — linear upwind-5
 
@@ -227,6 +288,7 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 4.06e-12; e_h2 4.54
 | 150× ext | ok | 7/7 (6) | — | {"E1": 7} | 16 | 1557 | 0 (0) | 2.67 | 102.9 | 228 | — | — | 13/13 |  |
 | 200× base | ok | 1/1 (6) | 1.62e-06 (e_ref 6.52e-14) | {"E1": 1} | 7 | 700 | 0 (0) | 3.56 | 98.6 | 260 | 1676 | 320.2 | 7/7 |  |
 | 200× ext | ok | 5/5 (6) | 1.62e-06 (e_ref 6.52e-14) | {"E1": 5} | 40 | 4000 | 0 (0) | 3.56 | 112.3 | 260 | 1676 | 320.2 | 11/11 |  |
+| 245× ext | failed_step | 1/3 (6) | — | {"cap_hit": 1} | 10 | 1000 | 0 (0) | 4.36 | 107.3 | 448 | — | — | 7/7 | cap_hit at step 2; last valid t = 245 units (err —) |
 | 300× ext | failed_step | 1/3 (7) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 500 | 1 (0) | 5.34 | 118.4 | 828 | — | — | 8/8 | FAIL_floor_gt_1e-3 at step 2; last valid t = 300 units (err 9.43e-07) |
 | 2× conv | ok | 199/199 | 1.92e-12 (e_ref 6.52e-14) | {"S0_dconv_diag": 199} | 796 | 1592 | 199 | | | 42 | | | 201/201 |  |
 | 5× conv | ok | 79/79 | 1.68e-11 (e_ref 6.52e-14) | {"S0_dconv_diag": 79} | 367 | 841 | 51 | | | 54 | | | 81/81 |  |
@@ -236,7 +298,7 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 4.06e-12; e_h2 4.54
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| ours | 200×, 0.0204, 5 | 300×, step 2: FAIL_floor_gt_1e-3 | 3.56 | bracket 200 → 300× wider than 1.25: bisection due |
+| ours | 200×, 0.0204, 5 | 245×, step 2: cap_hit | 3.56 |  |
 | RK3 | 2×, 0.000204, 600 | 2.5× (nonfinite) | — |  |
 | split | 40×, 0.00408, 30 | — | — | own max: 50× (ok), 50× (ok); lower bound |
 
@@ -331,18 +393,30 @@ Window T = 200 units (spec §1). Reference check: T 200; e_h 1.75e-10; e_h2 1.95
 
 | cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | start f | f to T | wall to T s | f-law | fail / last valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2× base | ok | 99/99 (2) | 1.29e-10 (e_ref 2.8e-12) | {"E1": 49, "S0_rel1e-6": 50} | 297 | 594 | 0 (0) | 0.0706 | 36.2 | 30 | 2010 | 38.8 | 101/101 |  |
 | 2× base | ok | 99/99 (2) | 1.29e-10 (e_ref 2.8e-12) | {"E1": 49, "S0_rel1e-6": 50} | 297 | 594 | 0 (0) | 0.0706 | 21.0 | 30 | 2010 | 36.7 | 101/101 |  |
+| 5× base | ok | 39/39 (2) | 2.02e-09 (e_ref 2.8e-12) | {"E1": 22, "S0_rel1e-6": 17} | 99 | 297 | 0 (0) | 0.176 | 50.9 | 38 | 908 | 18.9 | 41/41 |  |
 | 5× base | ok | 39/39 (2) | 1.32e-09 (e_ref 2.8e-12) | {"E1": 39} | 116 | 348 | 0 (0) | 0.176 | 29.9 | 38 | 1044 | 20.8 | 41/41 |  |
+| 10× base | ok | 19/19 (2) | 9.31e-09 (e_ref 2.8e-12) | {"E1": 19} | 57 | 228 | 0 (0) | 0.353 | 68.2 | 38 | 646 | 14.3 | 21/21 |  |
 | 10× base | ok | 19/19 (2) | 9.18e-09 (e_ref 2.8e-12) | {"E1": 19} | 57 | 235 | 0 (0) | 0.353 | 40.8 | 38 | 660 | 14.3 | 21/21 |  |
+| 10× ext | ok | 59/59 (2) | 9.31e-09 (e_ref 2.8e-12) | {"E1": 59} | 177 | 708 | 0 (0) | 0.353 | 68.5 | 38 | 646 | 14.2 | 61/61 |  |
 | 10× ext | ok | 59/59 (2) | 9.18e-09 (e_ref 2.8e-12) | {"E1": 59} | 177 | 720 | 0 (0) | 0.353 | 41.3 | 38 | 660 | 14.4 | 61/61 |  |
+| 20× base | ok | 9/9 (3) | 1.11e-07 (e_ref 2.8e-12) | {"E1": 9} | 20 | 139 | 0 (0) | 0.706 | 91.0 | 70 | 406 | 9.7 | 12/12 |  |
 | 20× base | ok | 9/9 (3) | 1.11e-07 (e_ref 2.8e-12) | {"E1": 9} | 20 | 141 | 0 (0) | 0.706 | 53.4 | 70 | 410 | 9.7 | 12/12 |  |
+| 20× ext | ok | 29/29 (3) | 1.11e-07 (e_ref 2.8e-12) | {"E1": 29} | 74 | 490 | 0 (0) | 0.706 | 92.5 | 70 | 406 | 9.6 | 32/32 |  |
 | 20× ext | ok | 29/29 (3) | 1.11e-07 (e_ref 2.8e-12) | {"E1": 29} | 70 | 471 | 0 (0) | 0.706 | 54.3 | 70 | 410 | 9.7 | 32/32 |  |
+| 40× base | ok | 4/4 (4) | 1.36e-06 (e_ref 2.8e-12) | {"E1": 4} | 8 | 139 | 0 (0) | 1.41 | 116.7 | 112 | 414 | 10.9 | 8/8 |  |
 | 40× base | ok | 4/4 (4) | 1.36e-06 (e_ref 2.8e-12) | {"E1": 4} | 8 | 139 | 0 (0) | 1.41 | 68.0 | 114 | 416 | 11.4 | 8/8 |  |
+| 40× ext | ok | 14/14 (4) | 1.36e-06 (e_ref 2.8e-12) | {"E1": 14} | 30 | 540 | 0 (0) | 1.41 | 119.7 | 112 | 414 | 11.1 | 18/18 |  |
 | 40× ext | ok | 14/14 (4) | 1.36e-06 (e_ref 2.8e-12) | {"E1": 14} | 30 | 540 | 0 (0) | 1.41 | 71.1 | 114 | 416 | 11.2 | 18/18 |  |
+| 80× base | ok | 1/1 (5) | — | {"E1": 1} | 3 | 300 | 0 (0) | 2.82 | 152.5 | 182 | — | — | 6/6 |  |
 | 80× base | ok | 1/1 (5) | — | {"E1": 1} | 3 | 300 | 0 (0) | 2.82 | 88.5 | 184 | — | — | 6/6 |  |
+| 80× ext | ok | 6/6 (5) | — | {"E1": 6} | 18 | 1800 | 0 (0) | 2.82 | 155.8 | 182 | — | — | 11/11 |  |
 | 80× ext | ok | 6/6 (5) | — | {"E1": 6} | 18 | 1800 | 0 (0) | 2.82 | 91.0 | 184 | — | — | 11/11 |  |
+| 98× ext | ok | 5/5 (5) | — | {"E1": 5} | 27 | 2700 | 0 (0) | 3.46 | 166.2 | 228 | — | — | 10/10 |  |
 | 98× ext | ok | 5/5 (5) | — | {"E1": 5} | 27 | 2700 | 0 (0) | 3.46 | 97.2 | 234 | — | — | 10/10 |  |
-| 120× ext | failed_step | 1/4 (5) | — | {"cap_hit": 1} | 10 | 1000 | 0 (0) | 4.24 | 98.9 | 422 | — | — | 6/6 | cap_hit at step 2; last valid t = 120 units (err —) |
+| 120× ext | failed_step | 1/4 (5) | — | {"cap_hit": 1} | 10 | 1000 | 0 (0) | 4.24 | 172.7 | 430 | — | — | 6/6 | cap_hit at step 2; last valid t = 120 units (err 3.78e-06) |
+| 120× ext | failed_step | 1/4 (5) | — | {"cap_hit": 1} | 10 | 1000 | 0 (0) | 4.24 | 98.9 | 422 | — | — | 6/6 | cap_hit at step 2; last valid t = 120 units (err 3.77e-06) |
 | 2× conv | ok | 99/99 | 1.28e-10 (e_ref 2.8e-12) | {"S0_dconv_diag": 99} | 396 | 807 | 0 | | | 54 | | | 101/101 |  |
 | 5× conv | ok | 39/39 | 1.25e-09 (e_ref 2.8e-12) | {"S0_dconv_diag": 39} | 159 | 477 | 3 | | | 62 | | | 41/41 |  |
 | 10× conv | ok | 19/19 | 9.21e-09 (e_ref 2.8e-12) | {"S0_dconv_diag": 19} | 95 | 400 | 19 | | | 86 | | | 21/21 |  |
@@ -437,20 +511,34 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 2.79e-10; e_h2 3.1e
 
 | cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | start f | f to T | wall to T s | f-law | fail / last valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1× base | ok | 399/399 (2) | 2.11e-11 (e_ref 4.42e-12, RL) | {"S0_rel1e-6": 399} | 798 | 1596 | 0 (0) | 0.0249 | 23.8 | 26 | 5612 | 104.7 | 401/401 |  |
 | 1× base | ok | 399/399 (2) | 2.1e-11 (e_ref 4.42e-12, RL) | {"S0_rel1e-6": 399} | 798 | 1596 | 0 (0) | 0.0249 | 12.5 | 26 | 5612 | 98.0 | 401/401 |  |
+| 2× base | ok | 199/199 (2) | 1.99e-10 (e_ref 4.42e-12) | {"S0_rel1e-6": 199} | 398 | 796 | 0 (0) | 0.0497 | 30.2 | 30 | 2816 | 53.5 | 201/201 |  |
 | 2× base | ok | 199/199 (2) | 1.99e-10 (e_ref 4.42e-12) | {"S0_rel1e-6": 199} | 398 | 796 | 0 (0) | 0.0497 | 18.0 | 30 | 2816 | 50.0 | 201/201 |  |
+| 5× base | ok | 79/79 (2) | 6.84e-10 (e_ref 4.42e-12) | {"E1": 68, "S0_rel1e-6": 11} | 226 | 590 | 0 (0) | 0.124 | 49.0 | 30 | 1820 | 37.0 | 81/81 |  |
 | 5× base | ok | 79/79 (2) | 6.82e-10 (e_ref 4.42e-12) | {"E1": 57, "S0_rel1e-6": 22} | 207 | 534 | 0 (0) | 0.124 | 28.7 | 30 | 1670 | 32.2 | 81/81 |  |
+| 10× base | ok | 39/39 (2) | 6.89e-09 (e_ref 4.42e-12) | {"E1": 39} | 116 | 362 | 0 (0) | 0.249 | 61.9 | 42 | 1076 | 22.9 | 41/41 |  |
 | 10× base | ok | 39/39 (2) | 6.91e-09 (e_ref 4.42e-12) | {"E1": 39} | 115 | 386 | 0 (0) | 0.249 | 37.8 | 42 | 1122 | 23.5 | 41/41 |  |
+| 20× base | ok | 19/19 (3) | 5.59e-08 (e_ref 4.42e-12) | {"E1": 19} | 57 | 245 | 0 (0) | 0.497 | 84.3 | 60 | 702 | 15.8 | 22/22 |  |
 | 20× base | ok | 19/19 (3) | 5.6e-08 (e_ref 4.42e-12) | {"E1": 19} | 56 | 260 | 0 (0) | 0.497 | 51.5 | 60 | 730 | 17.3 | 22/22 |  |
+| 50× base | ok | 7/7 (4) | 1.81e-06 (e_ref 4.42e-12) | {"E1": 7} | 21 | 214 | 0 (0) | 1.24 | 124.1 | 102 | 586 | 15.3 | 11/11 |  |
 | 50× base | ok | 7/7 (4) | 1.92e-06 (e_ref 4.42e-12) | {"E1": 7} | 21 | 217 | 0 (0) | 1.24 | 79.2 | 100 | 590 | 16.5 | 11/11 |  |
+| 50× ext | ok | 23/23 (4) | 1.81e-06 (e_ref 4.42e-12) | {"E1": 23} | 71 | 723 | 0 (0) | 1.24 | 118.4 | 102 | 586 | 15.5 | 27/27 |  |
 | 50× ext | ok | 23/23 (4) | 1.92e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 727 | 0 (0) | 1.24 | 74.2 | 100 | 590 | 16.3 | 27/27 |  |
+| 100× base | ok | 3/3 (5) | 2.34e-05 (e_ref 4.42e-12) | {"E1": 3} | 9 | 620 | 0 (0) | 2.49 | 158.9 | 174 | 1438 | 64.1 | 8/8 |  |
 | 100× base | ok | 3/3 (5) | 2.35e-05 (e_ref 4.42e-12) | {"E1": 3} | 9 | 642 | 0 (0) | 2.49 | 107.8 | 178 | 1486 | 71.0 | 8/8 |  |
+| 100× ext | ok | 11/11 (5) | 2.34e-05 (e_ref 4.42e-12) | {"E1": 11} | 43 | 2583 | 5 (0) | 2.49 | 156.4 | 174 | 1438 | 63.4 | 16/16 |  |
 | 100× ext | ok | 11/11 (5) | 2.35e-05 (e_ref 4.42e-12) | {"E1": 11} | 41 | 2539 | 5 (0) | 2.49 | 100.8 | 178 | 1486 | 70.9 | 16/16 |  |
+| 122× ext | ok | 8/8 (5) | — | {"E1": 8} | 32 | 3073 | 2 (0) | 3.03 | 170.3 | 214 | — | — | 13/13 |  |
 | 122× ext | ok | 8/8 (5) | — | {"E1": 8} | 31 | 2985 | 2 (0) | 3.03 | 111.2 | 214 | — | — | 13/13 |  |
+| 150× base | ok | 1/1 (6) | — | {"E1": 1} | 8 | 800 | 0 (0) | 3.73 | 181.3 | 302 | — | — | 7/7 |  |
 | 150× base | ok | 1/1 (6) | — | {"E1": 1} | 9 | 900 | 0 (0) | 3.73 | 125.4 | 280 | — | — | 7/7 |  |
-| 150× ext | failed_step | 7/7 (6) | — | {"E1": 6, "FAIL_floor_gt_1e-3": 1} | 52 | 5200 | 1 (0) | 3.73 | 121.1 | 280 | — | — | 13/13 | FAIL_floor_gt_1e-3 at step 8; last valid t = 1050 units (err —) |
-| 200× base | failed_step | 1/1 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 500 | 1 (0) | 4.97 | 132.0 | 616 | 1628 | 78.3 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err —) |
-| 200× ext | failed_step | 1/5 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 500 | 1 (0) | 4.97 | 132.0 | 616 | 1628 | 78.5 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err —) |
+| 150× ext | failed_step | 7/7 (6) | — | {"E1": 6, "FAIL_floor_gt_1e-3": 1} | 51 | 5100 | 1 (0) | 3.73 | 187.0 | 302 | — | — | 13/13 | FAIL_floor_gt_1e-3 at step 8; last valid t = 1050 units (err 0.000104) |
+| 150× ext | failed_step | 7/7 (6) | — | {"E1": 6, "FAIL_floor_gt_1e-3": 1} | 52 | 5200 | 1 (0) | 3.73 | 121.1 | 280 | — | — | 13/13 | FAIL_floor_gt_1e-3 at step 8; last valid t = 1050 units (err 0.000102) |
+| 200× base | failed_step | 1/1 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 6 | 600 | 1 (0) | 4.97 | 200.5 | 612 | 1826 | 79.1 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.13e-05) |
+| 200× base | failed_step | 1/1 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 500 | 1 (0) | 4.97 | 132.0 | 616 | 1628 | 78.3 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.12e-05) |
+| 200× ext | failed_step | 1/5 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 6 | 600 | 1 (0) | 4.97 | 200.5 | 612 | 1826 | 79.4 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.13e-05) |
+| 200× ext | failed_step | 1/5 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 500 | 1 (0) | 4.97 | 132.0 | 616 | 1628 | 78.5 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.12e-05) |
 | 2× conv | ok | 199/199 | 3.74e-11 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 199} | 757 | 1514 | 160 | | | 42 | | | 201/201 |  |
 | 5× conv | ok | 79/79 | 6.86e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 79} | 294 | 795 | 57 | | | 54 | | | 81/81 |  |
 | 10× conv | ok | 39/39 | 6.9e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 39} | 156 | 509 | 35 | | | 66 | | | 41/41 |  |
@@ -555,14 +643,23 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 2.15e-09; e_h2 2.54
 
 | cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | start f | f to T | wall to T s | f-law | fail / last valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1× base | ok | 399/399 (2) | 1.54e-09 (e_ref 3.93e-11) | {"E1": 373, "S0_rel1e-6": 26} | 798 | 1596 | 0 (0) | 0.0497 | 27.1 | 30 | 5616 | 105.4 | 401/401 |  |
 | 1× base | ok | 399/399 (2) | 1.54e-09 (e_ref 3.93e-11) | {"E1": 373, "S0_rel1e-6": 26} | 798 | 1596 | 0 (0) | 0.0497 | 14.4 | 30 | 5616 | 98.3 | 401/401 |  |
+| 2× base | ok | 199/199 (2) | 6.96e-09 (e_ref 3.93e-11) | {"E1": 46, "S0_rel1e-6": 153} | 402 | 853 | 0 (0) | 0.0995 | 31.3 | 30 | 2938 | 55.6 | 201/201 |  |
 | 2× base | ok | 199/199 (2) | 6.92e-09 (e_ref 3.93e-11) | {"E1": 46, "S0_rel1e-6": 153} | 402 | 852 | 0 (0) | 0.0995 | 18.4 | 30 | 2936 | 52.8 | 201/201 |  |
+| 5× base | ok | 79/79 (2) | 3.57e-08 (e_ref 3.93e-11) | {"E1": 79} | 182 | 627 | 0 (0) | 0.249 | 49.3 | 34 | 1810 | 37.7 | 81/81 |  |
 | 5× base | ok | 79/79 (2) | 3.57e-08 (e_ref 3.93e-11) | {"E1": 79} | 182 | 646 | 0 (0) | 0.249 | 29.3 | 34 | 1848 | 36.6 | 81/81 |  |
+| 10× base | ok | 39/39 (2) | 1.66e-07 (e_ref 3.93e-11) | {"E1": 39} | 78 | 399 | 0 (0) | 0.497 | 65.0 | 44 | 1076 | 23.7 | 41/41 |  |
 | 10× base | ok | 39/39 (2) | 1.66e-07 (e_ref 3.93e-11) | {"E1": 39} | 78 | 422 | 0 (0) | 0.497 | 39.1 | 44 | 1122 | 24.7 | 41/41 |  |
+| 20× base | ok | 19/19 (3) | 1.22e-06 (e_ref 3.93e-11) | {"E1": 19} | 40 | 395 | 0 (0) | 0.995 | 87.2 | 70 | 978 | 24.3 | 22/22 |  |
 | 20× base | ok | 19/19 (3) | 1.21e-06 (e_ref 3.93e-11) | {"E1": 19} | 38 | 394 | 0 (0) | 0.995 | 54.5 | 72 | 974 | 24.4 | 22/22 |  |
+| 50× base | ok | 7/7 (4) | 2.58e-05 (e_ref 3.93e-11) | {"E1": 7} | 21 | 1463 | 0 (0) | 2.49 | 127.0 | 134 | 3116 | 138.1 | 11/11 |  |
 | 50× base | ok | 7/7 (4) | 2.58e-05 (e_ref 3.93e-11) | {"E1": 7} | 21 | 1468 | 0 (0) | 2.49 | 81.4 | 140 | 3132 | 144.3 | 11/11 |  |
+| 61× base | ok | 5/5 (4) | — | {"E1": 5} | 15 | 1500 | 0 (0) | 3.03 | 135.5 | 166 | — | — | 9/9 |  |
 | 61× base | ok | 5/5 (4) | — | {"E1": 5} | 15 | 1500 | 0 (0) | 3.03 | 86.7 | 170 | — | — | 9/9 |  |
+| 75× base | ok | 4/4 (5) | — | {"E1": 4} | 27 | 2700 | 0 (0) | 3.72 | 145.6 | 300 | — | — | 9/9 |  |
 | 75× base | ok | 4/4 (5) | — | {"E1": 4} | 27 | 2700 | 0 (0) | 3.72 | 94.1 | 302 | — | — | 9/9 |  |
+| 100× base | failed_step | 1/3 (5) | — | {"cap_hit": 1} | 10 | 1000 | 3 (0) | 4.9 | 149.5 | 534 | — | — | 6/6 | cap_hit at step 2; last valid t = 100 units (err 2.89e-05) |
 | 100× base | failed_step | 1/3 (5) | — | {"cap_hit": 1} | 10 | 1000 | 3 (0) | 4.9 | 95.9 | 554 | — | — | 6/6 | cap_hit at step 2; last valid t = 100 units (err 2.88e-05) |
 | 2× conv | ok | 199/199 | 5.13e-09 (e_ref 3.93e-11) | {"S0_dconv_diag": 199} | 796 | 2034 | 171 | | | 58 | | | 201/201 |  |
 | 5× conv | ok | 79/79 | 3.57e-08 (e_ref 3.93e-11) | {"S0_dconv_diag": 79} | 340 | 1278 | 79 | | | 66 | | | 81/81 |  |
@@ -662,8 +759,9 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 2.67e-08; e_h2 1.13
 | cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | start f | f to T | wall to T s | f-law | fail / last valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1× base | ok | 399/399 (2) | 8.4e-08 (e_ref 4.49e-09) | {"E1": 392, "S0_rel1e-6": 5, "S0_floor_passes": 2} | 865 | 1994 | 3 (0) | 0.0497 | 16.9 | 30 | 6546 | 130.9 | 401/401 |  |
-| 2× base | failed_step | 29/199 (2) | — | {"E1": 27, "S0_floor_passes": 1, "cap_hit": 1} | 72 | 189 | 7 (0) | 0.0979 | 21.0 | 30 | — | — | 31/31 | cap_hit at step 30; last valid t = 58 units (err —) |
-| 5× base | failed_step | 1/79 (2) | — | {"FAIL_floor_gt_1e-3": 1} | 8 | 34 | 2 (0) | 0.245 | 28.8 | 34 | — | — | 3/3 | FAIL_floor_gt_1e-3 at step 2; last valid t = 5 units (err —) |
+| 1.4× base | failed_step | 75/284 (2) | — | {"E1": 72, "S0_rel1e-6": 2, "cap_hit": 1} | 179 | 441 | 1 (0) | 0.0686 | 17.8 | 30 | — | — | 77/77 | cap_hit at step 76; last valid t = 105.0 units (err 3.41e-07) |
+| 2× base | failed_step | 29/199 (2) | — | {"E1": 27, "S0_floor_passes": 1, "cap_hit": 1} | 72 | 189 | 7 (0) | 0.0979 | 21.0 | 30 | — | — | 31/31 | cap_hit at step 30; last valid t = 58 units (err 3.64e-07) |
+| 5× base | failed_step | 1/79 (2) | — | {"FAIL_floor_gt_1e-3": 1} | 8 | 34 | 2 (0) | 0.245 | 28.8 | 34 | — | — | 3/3 | FAIL_floor_gt_1e-3 at step 2; last valid t = 5 units (err 2.47e-08) |
 | 10× base | failed_start | 0/39 (1) | — | {} | 0 | 0 | 0 (1) | 0.489 | — | 34 | — | — | 1/1 | ramp step 1: FAIL_floor_gt_1e-3 at step None; last valid t = 0 units (err 0) |
 | 20× base | failed_start | 0/19 (1) | — | {} | 0 | 0 | 0 (1) | 0.978 | — | 34 | — | — | 1/1 | ramp step 1: FAIL_floor_gt_1e-3 at step None; last valid t = 0 units (err 0) |
 | 50× base | failed_start | 0/7 (1) | — | {} | 0 | 0 | 0 (1) | 2.45 | — | 38 | — | — | 1/1 | ramp step 1: FAIL_floor_gt_1e-3 at step None; last valid t = 0 units (err 0) |
@@ -677,7 +775,7 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 2.67e-08; e_h2 1.13
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| ours | 1×, 0.000383, 399 | 2×, step 30: cap_hit | 0.0497 | bracket 1 → 2× wider than 1.25: bisection due |
+| ours | 1×, 0.000383, 399 | 1.4×, step 76: cap_hit | 0.0497 | bracket 1 → 1.4× wider than 1.25: bisection due |
 | RK3 | 2×, 0.000766, 200 | 2.5× (nonfinite) | — |  |
 | split | 10×, 0.00383, 40 | — | — | own max: 18.2× (ok); lower bound |
 
@@ -762,8 +860,9 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 4.32e-09; e_h2 8.76
 | 100× ext | ok | 11/11 (5) | 0.000354 (e_ref 2.99e-10) | {"E1": 11} | 43 | 746 | 0 (0) | 1.56 | 96.6 | 124 | 536 | 17.7 | 16/16 |  |
 | 150× base | ok | 1/1 (6) | — | {"E1": 1} | 6 | 340 | 0 (0) | 2.34 | 124.6 | 176 | — | — | 7/7 |  |
 | 150× ext | ok | 7/7 (6) | — | {"E1": 7} | 32 | 1837 | 0 (0) | 2.34 | 119.1 | 176 | — | — | 13/13 |  |
-| 200× base | failed_step | 1/1 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 6 | 600 | 2 (0) | 3.12 | 134.4 | 252 | 1466 | 69.3 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err —) |
-| 200× ext | failed_step | 1/5 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 6 | 600 | 2 (0) | 3.12 | 134.4 | 252 | 1466 | 69.5 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err —) |
+| 173× ext | ok | 5/5 (6) | — | {"E1": 5} | 25 | 2291 | 2 (0) | 2.7 | 121.9 | 214 | — | — | 11/11 |  |
+| 200× base | failed_step | 1/1 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 6 | 600 | 2 (0) | 3.12 | 134.4 | 252 | 1466 | 69.3 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 0.000136) |
+| 200× ext | failed_step | 1/5 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 6 | 600 | 2 (0) | 3.12 | 134.4 | 252 | 1466 | 69.5 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 0.000136) |
 | 2× conv | ok | 199/199 | 4.45e-08 (e_ref 2.99e-10) | {"S0_dconv_diag": 199} | 995 | 1997 | 199 | | | 54 | | | 201/201 |  |
 | 5× conv | ok | 79/79 | 1.96e-07 (e_ref 2.99e-10) | {"S0_dconv_diag": 79} | 323 | 815 | 79 | | | 62 | | | 81/81 |  |
 | 10× conv | ok | 39/39 | 6.15e-07 (e_ref 2.99e-10) | {"S0_dconv_diag": 39} | 192 | 615 | 39 | | | 78 | | | 41/41 |  |
@@ -772,7 +871,7 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 4.32e-09; e_h2 8.76
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| ours | 150×, 0.0169, 7 | 200×, step 2: FAIL_floor_gt_1e-3 | 2.34 | bracket 150 → 200× wider than 1.25: bisection due |
+| ours | 173×, 0.0195, 5 | 200×, step 2: FAIL_floor_gt_1e-3 | 2.7 |  |
 | RK3 | 2×, 0.000226, 600 | 2.5× (nonfinite) | — |  |
 | split | 50×, 0.00565, 24 | — | — | own max: 57.1× (ok), 57.1× (ok); lower bound |
 
@@ -870,9 +969,10 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 3.85e-07; e_h2 1.39
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1× base | ok | 399/399 (2) | 1.23e-06 (e_ref 1.8e-07, RL) | {"E1": 387, "S0_rel1e-6": 12} | 798 | 1859 | 0 (0) | 0.0156 | 15.2 | 34 | 6146 | 120.2 | 401/401 |  |
 | 2× base | ok | 199/199 (2) | 3.52e-06 (e_ref 1.8e-07) | {"E1": 159, "S0_rel1e-6": 38, "S0_floor_passes": 2} | 503 | 1320 | 5 (0) | 0.0312 | 18.6 | 34 | 4078 | 82.9 | 201/201 |  |
-| 5× base | failed_step | 6/79 (2) | — | {"E1": 5, "FAIL_floor_gt_1e-3": 1} | 19 | 54 | 1 (0) | 0.0779 | 27.9 | 34 | — | — | 8/8 | FAIL_floor_gt_1e-3 at step 7; last valid t = 30 units (err —) |
-| 10× base | failed_step | 5/39 (2) | — | {"E1": 4, "FAIL_floor_gt_1e-3": 1} | 20 | 80 | 1 (0) | 0.156 | 38.1 | 58 | — | — | 7/7 | FAIL_floor_gt_1e-3 at step 6; last valid t = 50 units (err —) |
-| 20× base | failed_step | 2/19 (3) | — | {"S0_floor_passes": 1, "FAIL_floor_gt_1e-3": 1} | 11 | 55 | 2 (0) | 0.312 | 50.5 | 88 | — | — | 5/5 | FAIL_floor_gt_1e-3 at step 3; last valid t = 40 units (err —) |
+| 3.2× base | failed_step | 15/124 (2) | — | {"E1": 14, "FAIL_floor_gt_1e-3": 1} | 31 | 84 | 1 (0) | 0.0499 | 22.6 | 34 | — | — | 17/17 | FAIL_floor_gt_1e-3 at step 16; last valid t = 48.0 units (err 2.72e-07) |
+| 5× base | failed_step | 6/79 (2) | — | {"E1": 5, "FAIL_floor_gt_1e-3": 1} | 19 | 54 | 1 (0) | 0.0779 | 27.9 | 34 | — | — | 8/8 | FAIL_floor_gt_1e-3 at step 7; last valid t = 30 units (err 2.8e-07) |
+| 10× base | failed_step | 5/39 (2) | — | {"E1": 4, "FAIL_floor_gt_1e-3": 1} | 20 | 80 | 1 (0) | 0.156 | 38.1 | 58 | — | — | 7/7 | FAIL_floor_gt_1e-3 at step 6; last valid t = 50 units (err 1.24e-06) |
+| 20× base | failed_step | 2/19 (3) | — | {"S0_floor_passes": 1, "FAIL_floor_gt_1e-3": 1} | 11 | 55 | 2 (0) | 0.312 | 50.5 | 88 | — | — | 5/5 | FAIL_floor_gt_1e-3 at step 3; last valid t = 40 units (err 1.36e-06) |
 | 50× base | failed_start | 0/7 (4) | — | {} | 0 | 0 | 0 (0) | 0.779 | — | 204 | — | — | 4/4 | ramp step 4: cap_hit at step None; last valid t = None units (err —) |
 | 50× ext | failed_start | 0/23 (4) | — | {} | 0 | 0 | 0 (0) | 0.779 | — | 204 | — | — | 4/4 | ramp step 4: cap_hit at step None; last valid t = None units (err —) |
 | 100× base | failed_start | 0/3 (4) | — | {} | 0 | 0 | 0 (0) | 1.56 | — | 204 | — | — | 4/4 | ramp step 4: cap_hit at step None; last valid t = None units (err —) |
@@ -887,9 +987,9 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 3.85e-07; e_h2 1.39
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| ours | 2×, 0.000226, 199 | 5×, step 7: FAIL_floor_gt_1e-3 | 0.0312 | bracket 2 → 5× wider than 1.25: bisection due |
+| ours | 2×, 0.000226, 199 | 3.2×, step 16: FAIL_floor_gt_1e-3 | 0.0312 | bracket 2 → 3.2× wider than 1.25: bisection due |
 | RK3 | 2×, 0.000226, 600 | 2.5× (nonfinite) | — |  |
-| split | 10×, 0.00113, 120 | — | — | lower bound |
+| split | 50×, 0.00565, 24 | — | — | own max: 57.1× (ok), 57.1× (ok); lower bound |
 
 ### Table B — order
 
@@ -915,10 +1015,13 @@ Our curve at T = 400: ours 1×: e 1.23e-06 (e_ref 1.8e-07, RL), f 6146, wall 120
 | RK3 1× | 3.85e-07 (e_ref 1.8e-07, RL) | 1200 / 9.2 | outside the curve: comparator error 3.85e-07, cost 1200 | — |
 | RK3 1.25× | 5.34e-07 (e_ref 1.8e-07, RL) | 960 / 7.4 | outside the curve: comparator error 5.34e-07, cost 960 | — |
 | RK3 2× | 1.03e-06 (e_ref 1.8e-07, RL) | 600 / 4.6 | outside the curve: comparator error 1.03e-06, cost 600 | — |
+| split own max 57.1× | 0.00198 (e_ref 1.8e-07) | 21 / 0.5 (21, 22) | outside the curve: comparator error 0.00198, cost 21 | — |
 | split 1× | 7.4e-07 (e_ref 1.8e-07, RL) | 1200 / 18.9 (1200, 1229) | outside the curve: comparator error 7.4e-07, cost 1200 | — |
 | split 10× | 6.22e-05 (e_ref 1.8e-07) | 120 / 2.3 (120, 123) | outside the curve: comparator error 6.22e-05, cost 120 | — |
 | split 2× | 2.65e-06 (e_ref 1.8e-07) | 600 / 10.1 (600, 614) | 4555 / 91.6 | 7.59 / 9.11 |
+| split 20× | 0.000253 (e_ref 1.8e-07) | 60 / 1.4 (60, 61) | outside the curve: comparator error 0.000253, cost 60 | — |
 | split 5× | 1.55e-05 (e_ref 1.8e-07) | 240 / 4.3 (240, 246) | outside the curve: comparator error 1.55e-05, cost 240 | — |
+| split 50× | 0.00159 (e_ref 1.8e-07) | 24 / 0.7 (24, 25) | outside the curve: comparator error 0.00159, cost 24 | — |
 
 Comparators at each of our errors:
 
@@ -934,10 +1037,13 @@ Comparators at each of our errors:
 | RK3 1× | 1200 / 9.2 | outside the curve / outside the curve | 3.85e-07 (e_ref 1.8e-07, RL) |
 | RK3 1.25× | 960 / 7.4 | outside the curve / outside the curve | 5.34e-07 (e_ref 1.8e-07, RL) |
 | RK3 2× | 600 / 4.6 | outside the curve / outside the curve | 1.03e-06 (e_ref 1.8e-07, RL) |
+| split own max 57.1× | 21 / 0.5 | outside the curve / outside the curve | 0.00198 (e_ref 1.8e-07) |
 | split 1× | 1200 / 18.9 | outside the curve / outside the curve | 7.4e-07 (e_ref 1.8e-07, RL) |
 | split 10× | 120 / 2.3 | outside the curve / outside the curve | 6.22e-05 (e_ref 1.8e-07) |
 | split 2× | 600 / 10.1 | outside the curve / outside the curve | 2.65e-06 (e_ref 1.8e-07) |
+| split 20× | 60 / 1.4 | outside the curve / outside the curve | 0.000253 (e_ref 1.8e-07) |
 | split 5× | 240 / 4.3 | outside the curve / outside the curve | 1.55e-05 (e_ref 1.8e-07) |
+| split 50× | 24 / 0.7 | outside the curve / outside the curve | 0.00159 (e_ref 1.8e-07) |
 | ours 2× | 4078 / 82.9 | 3.52e-06 (e_ref 1.8e-07) | RK3 outside the curve; split outside the curve |
 | ours 1× | 6146 / 120.2 | 1.23e-06 (e_ref 1.8e-07, RL) | RK3 outside the curve; split outside the curve |
 
@@ -945,15 +1051,15 @@ Comparators at each of our errors:
 
 | M | ours | split | RK3 | ours one-step | split one-step | RK3 one-step (M substeps) |
 |---|---|---|---|---|---|---|
-| 1 | 1.23e-06 (e_ref 1.8e-07, RL) | 7.4e-07 (e_ref 1.8e-07, RL) | 3.85e-07 (e_ref 1.8e-07, RL) | 1.49e-09 (e_ref 1.8e-07, RL) | — | — |
-| 2 | 3.52e-06 (e_ref 1.8e-07) | 2.65e-06 (e_ref 1.8e-07) |  | 2.42e-08 (e_ref 1.8e-07, RL) | — | — |
-| 5 | — | 1.55e-05 (e_ref 1.8e-07) |  | — | — | — |
-| 10 | — | 6.22e-05 (e_ref 1.8e-07) |  | — | — | — |
-| 20 | — | — |  | — | — | — |
-| 50 | — | — |  | — | — | — |
-| 100 | — | — |  | — | — | — |
-| 150 | — | — |  | — | — | — |
-| 200 | — | — |  | — | — | — |
+| 1 | 1.23e-06 (e_ref 1.8e-07, RL) | 7.4e-07 (e_ref 1.8e-07, RL) | 3.85e-07 (e_ref 1.8e-07, RL) | 1.49e-09 (e_ref 1.8e-07, RL) | 3.32e-08 (e_ref 1.8e-07, RL) | 8.62e-10 (e_ref 1.8e-07, RL) |
+| 2 | 3.52e-06 (e_ref 1.8e-07) | 2.65e-06 (e_ref 1.8e-07) |  | 2.42e-08 (e_ref 1.8e-07, RL) | 2.41e-07 (e_ref 1.8e-07, RL) | 1.33e-09 (e_ref 1.8e-07, RL) |
+| 5 | — | 1.55e-05 (e_ref 1.8e-07) |  | — | 2.95e-06 (e_ref 1.8e-07) | 7.16e-09 (e_ref 1.8e-07, RL) |
+| 10 | — | 6.22e-05 (e_ref 1.8e-07) |  | 2.88e-07 (e_ref 1.8e-07, RL) | 1.7e-05 (e_ref 1.8e-07) | 9.74e-09 (e_ref 1.8e-07, RL) |
+| 20 | — | 0.000253 (e_ref 1.8e-07) |  | — | 8.81e-05 (e_ref 1.8e-07) | 1.61e-08 (e_ref 1.8e-07, RL) |
+| 50 | — | 0.00159 (e_ref 1.8e-07) |  | — | 0.000705 (e_ref 1.8e-07) | 3.26e-08 (e_ref 1.8e-07, RL) |
+| 100 | — | — |  | — | — | 5.53e-08 (e_ref 1.8e-07, RL) |
+| 150 | — | — |  | — | — | 1.66e-07 (e_ref 1.8e-07, RL) |
+| 200 | — | — |  | — | — | 2.45e-07 (e_ref 1.8e-07, RL) |
 
 ## slab with pressure 64^3 — linear upwind-5
 
@@ -969,6 +1075,7 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 1.47e-05; e_h2 7.85
 | 5× base | ok | 79/79 (2) | 0.000528 (e_ref 3.24e-06) | {"E1": 79} | 161 | 405 | 1 (0) | 0.211 | 17.9 | 34 | 1324 | 24.9 | 81/81 |  |
 | 10× base | ok | 39/39 (2) | 0.000866 (e_ref 3.24e-06) | {"E1": 39} | 111 | 306 | 0 (1) | 0.422 | 19.3 | 46 | 958 | 18.4 | 41/41 |  |
 | 20× base | ok | 19/19 (3) | 0.000389 (e_ref 3.24e-06) | {"E1": 19} | 77 | 244 | 0 (1) | 0.844 | 24.1 | 72 | 752 | 14.9 | 22/22 |  |
+| 32× base | failed_step | 3/11 (3) | — | {"E1": 2, "nonfinite": 1} | 16 | 74 | 0 (0) | 1.35 | 35.7 | 80 | — | — | 5/6 | nonfinite at step 4; last valid t = 96 units (err 0.00556) |
 | 50× base | failed_step | 1/7 (4) | — | {"nonfinite_before_solve": 1} | 0 | 0 | 0 (0) | 2.11 | — | 124 | — | — | 4/5 | nonfinite_before_solve at step 2; last valid t = 50 units (err 0.00396) |
 | 2× conv | ok | 199/199 | 0.00012 (e_ref 3.24e-06) | {"S0_dconv_diag": 199} | 814 | 1636 | 28 | | | 54 | | | 201/201 |  |
 | 5× conv | ok | 79/79 | 0.000529 (e_ref 3.24e-06) | {"S0_dconv_diag": 79} | 483 | 1203 | 64 | | | 64 | | | 81/81 |  |
@@ -978,7 +1085,7 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 1.47e-05; e_h2 7.85
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| ours | 20×, 0.0246, 19 | 50×, step 2: nonfinite_before_solve | 0.844 | bracket 20 → 50× wider than 1.25: bisection due |
+| ours | 20×, 0.0246, 19 | 32×, step 4: nonfinite | 0.844 | bracket 20 → 32× wider than 1.25: bisection due |
 | RK3 | 3×, 0.00369, 133 | — | — | lower bound |
 | split | 20×, 0.0246, 20 | — | — | own max: 22.2× (ok); lower bound |
 
@@ -1070,12 +1177,19 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 1.83e-08; e_h2 2.03
 | 2× base | ok | 199/199 (2) | 4.74e-09 (e_ref 2.91e-10) | {"E1": 199} | 398 | 796 | 0 (0) | 0.0474 | 18.0 | 30 | 2816 | 50.2 | 201/201 |  |
 | 5× base | ok | 79/79 (2) | 5.32e-08 (e_ref 2.91e-10) | {"E1": 79} | 158 | 462 | 0 (0) | 0.119 | 25.3 | 30 | 1428 | 27.6 | 81/81 |  |
 | 10× base | ok | 39/39 (2) | 7.47e-07 (e_ref 2.91e-10) | {"E1": 39} | 78 | 234 | 0 (0) | 0.237 | 36.8 | 38 | 740 | 15.0 | 41/41 |  |
+| 20× base | ok | 19/19 (3) | 1.11e-05 (e_ref 2.91e-10) | {"E1": 19} | 38 | 157 | 0 (0) | 0.474 | 49.5 | 56 | 484 | 10.5 | 22/22 |  |
+| 50× base | ok | 7/7 (4) | 0.000367 (e_ref 2.91e-10) | {"E1": 7} | 14 | 184 | 0 (0) | 1.18 | 68.5 | 86 | 496 | 12.7 | 11/11 |  |
+| 75× base | failed_step | 1/4 (5) | — | {"nonfinite_before_solve": 1} | 0 | 0 | 0 (0) | 1.77 | — | 120 | — | — | 5/6 | nonfinite_before_solve at step 2; last valid t = 75 units (err 3.3e-05) |
+| 100× base | failed_step | 1/3 (5) | — | {"nonfinite_before_solve": 1} | 0 | 0 | 0 (0) | 2.36 | — | 146 | — | — | 5/6 | nonfinite_before_solve at step 2; last valid t = 100 units (err 0.000122) |
+| 2× conv | ok | 199/199 | 4.74e-09 (e_ref 2.91e-10) | {"S0_dconv_diag": 199} | 768 | 1536 | 171 | | | 42 | | | 201/201 |  |
+| 5× conv | ok | 79/79 | 5.32e-08 (e_ref 2.91e-10) | {"S0_dconv_diag": 79} | 317 | 939 | 78 | | | 54 | | | 81/81 |  |
+| 10× conv | ok | 39/39 | 7.47e-07 (e_ref 2.91e-10) | {"S0_dconv_diag": 39} | 201 | 617 | 39 | | | 70 | | | 41/41 |  |
 
 ### Table A — largest admissible Δt
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| ours | 10×, 0.00147, 39 | — | 0.237 | lower bound (no failed rung above) |
+| ours | 50×, 0.00735, 7 | 75×, step 2: nonfinite_before_solve | 1.18 | bracket 50 → 75× wider than 1.25: bisection due |
 | RK3 | 2.5×, 0.000367, 160 | 3× (nonfinite) | — |  |
 | split | 20×, 0.00294, 20 | — | — | own max: 36.4× (ok); lower bound |
 
@@ -1088,6 +1202,8 @@ Pairs: J1 pairs 1→2, 2→5, 5→10; p = ln(e2/e1)/ln(M2/M1) at the common time
 | ours (production) | 1→2 | 400 | 1.25e-09 (e_ref 2.91e-10, RL) | 4.74e-09 (e_ref 2.91e-10) | 1.92 |
 | ours (production) | 2→5 | 400 | 4.74e-09 (e_ref 2.91e-10) | 5.32e-08 (e_ref 2.91e-10) | 2.64 |
 | ours (production) | 5→10 | 400 | 5.32e-08 (e_ref 2.91e-10) | 7.47e-07 (e_ref 2.91e-10) | 3.81 |
+| ours (converged solve, ruling 8) | 2→5 | 400 | 4.74e-09 (e_ref 2.91e-10) | 5.32e-08 (e_ref 2.91e-10) | 2.64 |
+| ours (converged solve, ruling 8) | 5→10 | 400 | 5.32e-08 (e_ref 2.91e-10) | 7.47e-07 (e_ref 2.91e-10) | 3.81 |
 | split | 1→2 | 400 | 6.67e-07 (e_ref 2.91e-10) | 2.77e-06 (e_ref 2.91e-10) | 2.05 |
 | split | 2→5 | 400 | 2.77e-06 (e_ref 2.91e-10) | 1.91e-05 (e_ref 2.91e-10) | 2.11 |
 | split | 5→10 | 400 | 1.91e-05 (e_ref 2.91e-10) | 8.82e-05 (e_ref 2.91e-10) | 2.20 |
@@ -1096,7 +1212,7 @@ Pairs: J1 pairs 1→2, 2→5, 5→10; p = ln(e2/e1)/ln(M2/M1) at the common time
 
 ### Table C — cost and error
 
-Our curve at T = 400: ours 1×: e 1.25e-09 (e_ref 2.91e-10, RL), f 5616, wall 99.1 s; ours 2×: e 4.74e-09 (e_ref 2.91e-10), f 2816, wall 50.2 s; ours 5×: e 5.32e-08 (e_ref 2.91e-10), f 1428, wall 27.6 s; ours 10×: e 7.47e-07 (e_ref 2.91e-10), f 740, wall 15.0 s
+Our curve at T = 400: ours 1×: e 1.25e-09 (e_ref 2.91e-10, RL), f 5616, wall 99.1 s; ours 2×: e 4.74e-09 (e_ref 2.91e-10), f 2816, wall 50.2 s; ours 5×: e 5.32e-08 (e_ref 2.91e-10), f 1428, wall 27.6 s; ours 10×: e 7.47e-07 (e_ref 2.91e-10), f 740, wall 15.0 s; ours 20×: e 1.11e-05 (e_ref 2.91e-10), f 484, wall 10.5 s; ours 50×: e 0.000367 (e_ref 2.91e-10), f 496, wall 12.7 s
 
 **C1 — cost at the same error (whole simulation).** Ours at each comparator cell's error:
 
@@ -1108,10 +1224,10 @@ Our curve at T = 400: ours 1×: e 1.25e-09 (e_ref 2.91e-10, RL), f 5616, wall 99
 | RK3 2.5× | 0.000764 (e_ref 2.91e-10) | 480 / 3.1 | outside the curve: comparator error 0.000764, cost 480 | — |
 | split own max 36.4× | 0.00179 (e_ref 2.91e-10) | 33 / 0.7 (33, 34) | outside the curve: comparator error 0.00179, cost 33 | — |
 | split 1× | 6.67e-07 (e_ref 2.91e-10) | 1200 / 19.2 (1200, 1234) | 761 / 15.4 | 0.63 / 0.80 |
-| split 10× | 8.82e-05 (e_ref 2.91e-10) | 120 / 2.2 (120, 123) | outside the curve: comparator error 8.82e-05, cost 120 | — |
-| split 2× | 2.77e-06 (e_ref 2.91e-10) | 600 / 9.6 (600, 619) | outside the curve: comparator error 2.77e-06, cost 600 | — |
+| split 10× | 8.82e-05 (e_ref 2.91e-10) | 120 / 2.2 (120, 123) | 491 / 11.7 | 4.09 / 5.33 |
+| split 2× | 2.77e-06 (e_ref 2.91e-10) | 600 / 9.6 (600, 619) | 602 / 12.6 | 1.00 / 1.32 |
 | split 20× | 0.000431 (e_ref 2.91e-10) | 60 / 1.3 (60, 62) | outside the curve: comparator error 0.000431, cost 60 | — |
-| split 5× | 1.91e-05 (e_ref 2.91e-10) | 240 / 4.1 (240, 247) | outside the curve: comparator error 1.91e-05, cost 240 | — |
+| split 5× | 1.91e-05 (e_ref 2.91e-10) | 240 / 4.1 (240, 247) | 486 / 10.8 | 2.02 / 2.64 |
 
 Comparators at each of our errors:
 
@@ -1121,6 +1237,8 @@ Comparators at each of our errors:
 | ours 2× | 4.74e-09 (e_ref 2.91e-10) | 2816 / 50.2 | outside the curve | outside the curve | — | — |
 | ours 5× | 5.32e-08 (e_ref 2.91e-10) | 1428 / 27.6 | 843 / 5.4 | outside the curve | 1.69 / 5.10 | — |
 | ours 10× | 7.47e-07 (e_ref 2.91e-10) | 740 / 15.0 | 575 / 3.7 | 1136 / 18.2 | 1.29 / 4.02 | 0.65 / 0.83 |
+| ours 20× | 1.11e-05 (e_ref 2.91e-10) | 484 / 10.5 | 536 / 3.5 | 311 / 5.2 | 0.90 / 3.02 | 1.56 / 2.01 |
+| ours 50× | 0.000367 (e_ref 2.91e-10) | 496 / 12.7 | 489 / 3.2 | 64 / 1.4 | 1.01 / 3.99 | 7.70 / 9.40 |
 
 **C2 — error at the same cost.** Our error at each comparator cell's f (and wall), and the comparator's at each of ours:
 
@@ -1128,14 +1246,16 @@ Comparators at each of our errors:
 |---|---|---|---|
 | RK3 1× | 1200 / 7.7 | 1.07e-07 (e_ref 2.91e-10) / outside the curve | 1.83e-08 (e_ref 2.91e-10) |
 | RK3 1.25× | 960 / 6.1 | 2.62e-07 (e_ref 2.91e-10) / outside the curve | 3.6e-08 (e_ref 2.91e-10) |
-| RK3 2× | 600 / 3.9 | outside the curve / outside the curve | 1.49e-07 (e_ref 2.91e-10) |
+| RK3 2× | 600 / 3.9 | 1.92e-05 (e_ref 2.91e-10) / outside the curve | 1.49e-07 (e_ref 2.91e-10) |
 | RK3 2.5× | 480 / 3.1 | outside the curve / outside the curve | 0.000764 (e_ref 2.91e-10) |
 | split own max 36.4× | 33 / 0.7 | outside the curve / outside the curve | 0.00179 (e_ref 2.91e-10) |
 | split 1× | 1200 / 19.2 | 1.07e-07 (e_ref 2.91e-10) / 2.57e-07 (e_ref 2.91e-10) | 6.67e-07 (e_ref 2.91e-10) |
 | split 10× | 120 / 2.2 | outside the curve / outside the curve | 8.82e-05 (e_ref 2.91e-10) |
-| split 2× | 600 / 9.6 | outside the curve / outside the curve | 2.77e-06 (e_ref 2.91e-10) |
+| split 2× | 600 / 9.6 | 1.92e-05 (e_ref 2.91e-10) / outside the curve | 2.77e-06 (e_ref 2.91e-10) |
 | split 20× | 60 / 1.3 | outside the curve / outside the curve | 0.000431 (e_ref 2.91e-10) |
 | split 5× | 240 / 4.1 | outside the curve / outside the curve | 1.91e-05 (e_ref 2.91e-10) |
+| ours 20× | 484 / 10.5 | 1.11e-05 (e_ref 2.91e-10) | RK3 0.000556 (e_ref 2.91e-10); split 4.35e-06 (e_ref 2.91e-10) |
+| ours 50× | 496 / 12.7 | 0.000367 (e_ref 2.91e-10) | RK3 0.000218 (e_ref 2.91e-10); split 4.13e-06 (e_ref 2.91e-10) |
 | ours 10× | 740 / 15.0 | 7.47e-07 (e_ref 2.91e-10) | RK3 7.89e-08 (e_ref 2.91e-10); split 1.8e-06 (e_ref 2.91e-10) |
 | ours 5× | 1428 / 27.6 | 5.32e-08 (e_ref 2.91e-10) | RK3 outside the curve; split outside the curve |
 | ours 2× | 2816 / 50.2 | 4.74e-09 (e_ref 2.91e-10) | RK3 outside the curve; split outside the curve |
@@ -1145,13 +1265,13 @@ Comparators at each of our errors:
 
 | M | ours | split | RK3 | ours one-step | split one-step | RK3 one-step (M substeps) |
 |---|---|---|---|---|---|---|
-| 1 | 1.25e-09 (e_ref 2.91e-10, RL) | 6.67e-07 (e_ref 2.91e-10) | 1.83e-08 (e_ref 2.91e-10) | — | 3.29e-08 (e_ref 2.91e-10) | 8.07e-10 (e_ref 2.91e-10, RL) |
-| 2 | 4.74e-09 (e_ref 2.91e-10) | 2.77e-06 (e_ref 2.91e-10) |  | — | 2.4e-07 (e_ref 2.91e-10) | 1.46e-09 (e_ref 2.91e-10, RL) |
-| 5 | 5.32e-08 (e_ref 2.91e-10) | 1.91e-05 (e_ref 2.91e-10) |  | — | 2.94e-06 (e_ref 2.91e-10) | 2.81e-09 (e_ref 2.91e-10, RL) |
-| 10 | 7.47e-07 (e_ref 2.91e-10) | 8.82e-05 (e_ref 2.91e-10) |  | — | 1.71e-05 (e_ref 2.91e-10) | 4.04e-09 (e_ref 2.91e-10) |
-| 20 | — | 0.000431 (e_ref 2.91e-10) |  | — | 9.01e-05 (e_ref 2.91e-10) | 5.48e-09 (e_ref 2.91e-10) |
-| 50 | — | — |  | — | — | 7.88e-09 (e_ref 2.91e-10) |
-| 75 | — | — |  | — | — | 9.77e-09 (e_ref 2.91e-10) |
+| 1 | 1.25e-09 (e_ref 2.91e-10, RL) | 6.67e-07 (e_ref 2.91e-10) | 1.83e-08 (e_ref 2.91e-10) | 1.87e-10 (e_ref 2.91e-10, RL) | 3.29e-08 (e_ref 2.91e-10) | 8.07e-10 (e_ref 2.91e-10, RL) |
+| 2 | 4.74e-09 (e_ref 2.91e-10) | 2.77e-06 (e_ref 2.91e-10) |  | 4.12e-10 (e_ref 2.91e-10, RL) | 2.4e-07 (e_ref 2.91e-10) | 1.46e-09 (e_ref 2.91e-10, RL) |
+| 5 | 5.32e-08 (e_ref 2.91e-10) | 1.91e-05 (e_ref 2.91e-10) |  | 5.63e-09 (e_ref 2.91e-10) | 2.94e-06 (e_ref 2.91e-10) | 2.81e-09 (e_ref 2.91e-10, RL) |
+| 10 | 7.47e-07 (e_ref 2.91e-10) | 8.82e-05 (e_ref 2.91e-10) |  | 6.78e-08 (e_ref 2.91e-10) | 1.71e-05 (e_ref 2.91e-10) | 4.04e-09 (e_ref 2.91e-10) |
+| 20 | 1.11e-05 (e_ref 2.91e-10) | 0.000431 (e_ref 2.91e-10) |  | 2.26e-06 (e_ref 2.91e-10) | 9.01e-05 (e_ref 2.91e-10) | 5.48e-09 (e_ref 2.91e-10) |
+| 50 | 0.000367 (e_ref 2.91e-10) | — |  | 0.000177 (e_ref 2.91e-10) | — | 7.88e-09 (e_ref 2.91e-10) |
+| 75 | — | — |  | 0.000827 (e_ref 2.91e-10) | — | 9.77e-09 (e_ref 2.91e-10) |
 | 100 | — | — |  | — | — | 1.2e-08 (e_ref 2.91e-10) |
 
 ## shocked cloud 64^3, largest Mach — WENO5-Z
@@ -1254,11 +1374,20 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 0.000108; e_h2 5.07
 
 | cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | start f | f to T | wall to T s | f-law | fail / last valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1× base | failed_step | 11/399 (2) | — | {"E1": 10, "FAIL_floor_gt_1e-3": 1} | 23 | 57 | 1 (0) | 0.111 | 14.2 | 30 | — | — | 13/13 | FAIL_floor_gt_1e-3 at step 12; last valid t = 11 units (err 0.000102) |
+| 2× base | failed_step | 5/199 (2) | — | {"E1": 4, "FAIL_floor_gt_1e-3": 1} | 13 | 33 | 1 (0) | 0.223 | 13.5 | 36 | — | — | 7/7 | FAIL_floor_gt_1e-3 at step 6; last valid t = 10 units (err 0.000181) |
+| 5× base | failed_step | 30/79 (2) | — | {"E1": 29, "FAIL_floor_gt_1e-3": 1} | 93 | 346 | 6 (0) | 0.557 | 15.2 | 38 | — | — | 32/32 | FAIL_floor_gt_1e-3 at step 31; last valid t = 150 units (err 0.000895) |
+| 10× base | failed_step | 1/39 (2) | — | {"nonfinite_before_solve": 1} | 0 | 0 | 0 (0) | 1.11 | — | 60 | — | — | 2/3 | nonfinite_before_solve at step 2; last valid t = 10 units (err 0.000459) |
+| 20× base | failed_start | 0/19 (3) | — | {} | 0 | 0 | 0 (0) | 2.23 | — | 61 | — | — | 2/3 | ramp step 3: nonfinite_before_solve at step None; last valid t = None units (err —) |
+| 2× conv | failed_step | 5/199 | — | {"S0_dconv_diag": 4, "cap_hit": 1} | 73 | 167 | 4 | | | 66 | | | 7/7 | cap_hit |
+| 5× conv | failed_step | 3/79 | — | {"S0_dconv_diag": 2, "cap_hit": 1} | 68 | 290 | 3 | | | 112 | | | 5/5 | cap_hit |
+| 10× conv | failed_step | 1/39 | — | {"nonfinite_before_solve": 1} | 0 | 0 | 0 | | | 232 | | | 2/3 | nonfinite_before_solve |
 
 ### Table A — largest admissible Δt
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
+| ours | none | 1×, step 12: FAIL_floor_gt_1e-3 | — |  |
 | RK3 | 3×, 0.013, 133 | — | — | lower bound |
 | split | 5×, 0.0216, 80 | — | — | own max: 10.5× (ok); lower bound |
 
@@ -1310,9 +1439,9 @@ Comparators at each of our errors:
 
 | M | ours | split | RK3 | ours one-step | split one-step | RK3 one-step (M substeps) |
 |---|---|---|---|---|---|---|
-| 1 | — | 0.000108 (e_ref 2.21e-05, RL) | 0.000108 (e_ref 2.21e-05, RL) | — | 5.2e-06 (e_ref 2.21e-05, RL) | 5.2e-06 (e_ref 2.21e-05, RL) |
-| 2 | — | 0.000233 (e_ref 2.21e-05) |  | — | 4.17e-05 (e_ref 2.21e-05, RL) | 2.07e-05 (e_ref 2.21e-05, RL) |
-| 5 | — | 0.00355 (e_ref 2.21e-05) |  | — | 0.000231 (e_ref 2.21e-05) | 3.62e-05 (e_ref 2.21e-05, RL) |
+| 1 | — | 0.000108 (e_ref 2.21e-05, RL) | 0.000108 (e_ref 2.21e-05, RL) | 2.06e-05 (e_ref 2.21e-05, RL) | 5.2e-06 (e_ref 2.21e-05, RL) | 5.2e-06 (e_ref 2.21e-05, RL) |
+| 2 | — | 0.000233 (e_ref 2.21e-05) |  | 6.08e-05 (e_ref 2.21e-05, RL) | 4.17e-05 (e_ref 2.21e-05, RL) | 2.07e-05 (e_ref 2.21e-05, RL) |
+| 5 | — | 0.00355 (e_ref 2.21e-05) |  | 0.000307 (e_ref 2.21e-05) | 0.000231 (e_ref 2.21e-05) | 3.62e-05 (e_ref 2.21e-05, RL) |
 | 10 | — | — |  | — | — | 5.22e-05 (e_ref 2.21e-05, RL) |
 | 20 | — | — |  | — | — | 7.03e-05 (e_ref 2.21e-05, RL) |
 
@@ -1446,6 +1575,7 @@ Comparators at each of our errors:
 | OURS|TGVL_128|x150|ext | step 2: [96, 100, 100], 0.08; step 3: [100, 100, 100], 0.0559 | none |
 | OURS|TGVL_128|x200|base | step 2: [100, 100, 100, 100, 100, 100, 100], 0.127 | none |
 | OURS|TGVL_128|x200|ext | step 2: [100, 100, 100, 100, 100, 100, 100], 0.127; step 3: [100, 100, 100, 100, 100, 100, 100, 100], 0.111 | none |
+| OURS|TGVL_128|x245|ext | step 2: [100, 100, 100, 100, 100, 100, 100, 100, 100, 100], 0.169 | none |
 | OURS|TGVL_128|x300|ext | step 2: [100, 100, 100, 100, 100], 0.23 | none |
 | OURS|TGVL_64|x2|base+conv | step 2: [2, 2, 2, 3], 0.00142; step 3: [2, 2, 2, 3], 0.00142 | none |
 | OURS|TGVL_64|x2|base | step 2: [2, 2, 2], 0.00142; step 3: [2, 2, 2], 0.00142 | none |
@@ -1492,6 +1622,7 @@ Comparators at each of our errors:
 | OURS|KHr_64|x75|base | step 2: [100, 100, 100, 100, 100, 100], 0.204; step 3: [100, 100, 100, 100, 100, 100, 100], 0.184 | none |
 | OURS|KHr_64|x100|base | step 2: [100, 100, 100, 100, 100, 100, 100, 100, 100, 100], 0.384 | none |
 | OURS|KHr_64|x1|base+weno5z | step 2: [2, 2], 0.000106; step 3: [2, 3], 0.000129 | none |
+| OURS|KHr_64|x1p4|base+weno5z | step 2: [2, 3], 0.00023; step 3: [2, 3], 0.000256 | none |
 | OURS|KHr_64|x2|base+conv+weno5z | step 2: [2, 3, 3, 3, 2, 2, 3], 0.000648; step 3: [2, 3, 3, 3, 3, 2, 2, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0.000658 | inner/pass 2.6 vs 0.4 |
 | OURS|KHr_64|x2|base+weno5z | step 2: [2, 3], 0.000648; step 3: [2, 3], 0.000659 | none |
 | OURS|KHr_64|x5|base+conv+weno5z | step 2: [6, 5, 5, 4, 4, 3, 4, 3, 2, 2, 1, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0.153 | none |
@@ -1516,11 +1647,13 @@ Comparators at each of our errors:
 | OURS|KHm_64|x100|ext | step 2: [13, 14, 13, 19], 0.409; step 3: [11, 17, 12, 19], 0.356 | none |
 | OURS|KHm_64|x150|base | step 2: [46, 54, 73, 65, 58, 44], 0.588 | none |
 | OURS|KHm_64|x150|ext | step 2: [46, 54, 73, 65, 58, 44], 0.588; step 3: [41, 46, 49, 46, 67], 0.45 | none |
+| OURS|KHm_64|x173|ext | step 2: [81, 75, 84, 91, 100], 0.547; step 3: [60, 61, 100, 100, 100], 0.884 | none |
 | OURS|KHm_64|x200|base | step 2: [100, 100, 100, 100, 100, 100], 0.952 | none |
 | OURS|KHm_64|x200|ext | step 2: [100, 100, 100, 100, 100, 100], 0.952 | none |
 | OURS|KHm_64|x1|base+weno5z | step 2: [2, 3], 9.85e-05; step 3: [2, 3], 9.57e-05 | none |
 | OURS|KHm_64|x2|base+conv+weno5z | step 2: [2, 3, 3, 2, 2, 3, 3], 0.000474; step 3: [2, 3, 3, 2, 2, 3, 3], 0.00046 | none |
 | OURS|KHm_64|x2|base+weno5z | step 2: [2, 3], 0.000474; step 3: [2, 3], 0.00046 | none |
+| OURS|KHm_64|x3p2|base+weno5z | step 2: [2, 4], 0.00215; step 3: [2, 3], 0.0022 | none |
 | OURS|KHm_64|x5|base+conv+weno5z | step 2: [4, 3, 3, 3, 3, 3, 3], 0.203; step 3: [4, 3, 3, 3, 3, 3, 3], 0.306 | none |
 | OURS|KHm_64|x5|base+weno5z | step 2: [4, 3, 3], 0.203; step 3: [4, 3, 3], 0.307 | none |
 | OURS|KHm_64|x10|base+conv+weno5z | step 2: [4, 3, 4, 4, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0.201 | none |
@@ -1541,11 +1674,19 @@ Comparators at each of our errors:
 | OURS|SLABprm_64|x10|base+conv | step 2: [4, 3, 2, 2, 1, 2, 3, 4, 4], 0.056; step 3: [4, 3, 2, 2, 2, 3, 4, 4], 0.0493 | e_est jump 8.58e-06 -> 9.3e-05 at step 5 |
 | OURS|SLABprm_64|x10|base | step 2: [4, 3, 2], 0.056; step 3: [4, 3, 2], 0.0493 | e_est jump 8.58e-06 -> 9.3e-05 at step 5 |
 | OURS|SLABprm_64|x20|base | step 2: [5, 4, 4, 2, 2], 0.185; step 3: [5, 3, 2, 3], 0.173 | none |
+| OURS|SLABprm_64|x32|base | step 2: [7, 6, 5, 5, 5, 2], 0.188; step 3: [7, 5, 5, 3, 4, 3, 3, 2], 0.473 | none |
 | OURS|SLABprm_64|x50|base | step 2: [], — | none |
 | OURS|BLOBcm_64|x1|base | step 2: [2, 2], 0.000272; step 3: [2, 2], 0.000271 | none |
+| OURS|BLOBcm_64|x2|base+conv | step 2: [2, 2, 2, 2], 0.00123; step 3: [2, 2, 2, 2], 0.00123 | none |
 | OURS|BLOBcm_64|x2|base | step 2: [2, 2], 0.00123; step 3: [2, 2], 0.00123 | none |
+| OURS|BLOBcm_64|x5|base+conv | step 2: [3, 3, 3, 3], 0.00145; step 3: [3, 3, 3, 3], 0.00152 | none |
 | OURS|BLOBcm_64|x5|base | step 2: [3, 3], 0.00145; step 3: [3, 3], 0.00152 | none |
+| OURS|BLOBcm_64|x10|base+conv | step 2: [3, 3, 4, 3, 3], 0.00438; step 3: [3, 3, 4, 3, 3], 0.00493 | none |
 | OURS|BLOBcm_64|x10|base | step 2: [3, 3], 0.00438; step 3: [3, 3], 0.00493 | none |
+| OURS|BLOBcm_64|x20|base | step 2: [4, 5], 0.00881; step 3: [4, 4], 0.0202 | none |
+| OURS|BLOBcm_64|x50|base | step 2: [15, 12], 0.195; step 3: [15, 12], 0.155 | none |
+| OURS|BLOBcm_64|x75|base | step 2: [], — | none |
+| OURS|BLOBcm_64|x100|base | step 2: [], — | none |
 | OURS|BLOBcm_64|x1|base+weno5z | step 2: [2, 2], 0.000402; step 3: [2, 2], 0.000422 | none |
 | OURS|BLOBcm_64|x2|base+conv+weno5z | step 2: [2, 2, 3, 3, 3, 3], 0.00246; step 3: [2, 3, 3, 2, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3], 0.00594 | none |
 | OURS|BLOBcm_64|x2|base+weno5z | step 2: [2, 2], 0.00246; step 3: [2, 3], 0.00594 | none |
@@ -1557,6 +1698,14 @@ Comparators at each of our errors:
 | OURS|BLOBcm_64|x50|base+weno5z | step 2: [31, 86], 0.523 | none |
 | OURS|BLOBcm_64|x75|base+weno5z | — | none |
 | OURS|BLOBcm_64|x100|base+weno5z | — | none |
+| OURS|B2_64|x1|base | step 2: [3, 3], 0.000649; step 3: [2, 3], 0.00234 | none |
+| OURS|B2_64|x2|base+conv | step 2: [3, 2, 3, 3, 3, 3], 0.109; step 3: [3, 2, 3, 3, 3, 3], 0.163 | none |
+| OURS|B2_64|x2|base | step 2: [3, 2], 0.109; step 3: [3, 2, 3], 0.163 | none |
+| OURS|B2_64|x5|base+conv | step 2: [4, 4, 4, 6, 5, 6, 5, 6, 6], 0.0575; step 3: [4, 4, 5, 4, 5, 5, 5, 6, 6], 0.0909 | none |
+| OURS|B2_64|x5|base | step 2: [4, 4], 0.0575; step 3: [4, 4, 5], 0.0909 | none |
+| OURS|B2_64|x10|base+conv | step 2: [], — | none |
+| OURS|B2_64|x10|base | step 2: [], — | none |
+| OURS|B2_64|x20|base | — | none |
 | OURS|B2_64|x1|base+weno5z | step 2: [3, 2], 0.00644; step 3: [3, 2], 0.00744 | none |
 | OURS|B2_64|x2|base+conv+weno5z | step 2: [3, 3, 4, 3, 3, 3, 3, 4], 0.0442; step 3: [3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4], 0.044 | none |
 | OURS|B2_64|x2|base+weno5z | step 2: [3, 3], 0.0442; step 3: [3, 3], 0.044 | none |

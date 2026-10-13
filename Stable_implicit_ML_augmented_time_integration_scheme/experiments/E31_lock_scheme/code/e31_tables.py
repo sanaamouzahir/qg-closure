@@ -326,6 +326,7 @@ def refcheck(comp, case, recon, T):
 
 
 H8BAR = {}
+REFCHK_ROWS = {}        # (case, recon) -> {c: row} from the reference lanes' REFCHK entries (hot bump: per-cell times)
 
 
 def scan_h8(entries):
@@ -334,6 +335,12 @@ def scan_h8(entries):
     for d in entries:
         eid = d.get("entry_id", "")
         p = eid.split("|")
+        if p[0] == "REFCHK" and len(p) >= 2:
+            key = p[1][:-5] if p[1].endswith(".json") else p[1]
+            row = d.get("row") or {}
+            REFCHK_ROWS[(CASEMAP.get(key, key), recon_of(row) or "UPWIND5")] = {
+                cint(r["c"]): r for r in row.get("rows") or [] if r.get("c") is not None}
+            continue
         if p[0] not in ("REF8", "RK3E", "REFCHK8") or len(p) < 2:
             continue
         row = d.get("row") or {}
@@ -398,6 +405,48 @@ def curve(cells, T):
 
 
 # ------------------------------------------------------------------------------------------------ tables
+def rc_at(case, recon, c):
+    """Reference check at time c from the lane's REFCHK rows (hot bump: every cell has its own end)."""
+    r = (REFCHK_ROWS.get((case, recon)) or {}).get(c)
+    if not r:
+        return {"status": "pending (no reference check at t = %s)" % c}
+    p = r.get("p")
+    if p is not None and p == p and p > 0.5:
+        return {"e_ref": r.get("e_ref"), "p": p, "status": "converged"}
+    return {"status": "NOT converged (p <= 0.5)", "p": p}
+
+
+def hot_table(case, recon, ours, comp):
+    """Hot bump: each cell ends at its own time 31 M dt_cond, so comparisons are per cell at equal TIME (as E27
+    o1_cost_equal.py): ours, the split at the same M and RK3 at h, all at t = 31 M, with that time's e_ref."""
+    L = ["| M | end t (Δt_cond) | ours: error, f, wall s | split same M: error, f, wall s (f_heat) | RK3 at h: error, "
+         "f, wall s | e_ref (p) at t | ours f ÷ split f / wall ÷ wall |", "|---|---|---|---|---|---|---|"]
+    o = {c["M"]: c for c in ours if c["method"] == "ours"}
+    lad = set(R.CASES31[case]["ladder"]) | set(o)
+    sp = {c["M"]: c for c in comp if c["method"] == "split" and c["M"] in lad}
+    rk = next((c for c in comp if c["method"] == "RK3" and c["M"] == 1.0), None)
+    for M in sorted(set(o) | set(sp)):
+        T = int(31 * M)
+        rc = rc_at(case, recon, T)
+        oc = o.get(M)
+        oe = oc["errs"].get(T) if oc and oc["completed"] else None
+        ocost = (oc.get("cost_at") or {}).get(T) if oc else None
+        sc = sp.get(M)
+        se = sc["errs"].get(T) if sc else None
+        scost = (sc.get("cost_at") or {}).get(T) if sc else None
+        re_ = rk["errs"].get(T) if rk else None
+        rcost = (rk.get("cost_at") or {}).get(T) if rk else None
+        rat = ("%.2f / %.2f" % (ocost[0] / scost[0], ocost[1] / scost[1])) if (ocost and scost and scost[0] and
+                                                                              scost[1]) else "—"
+        L.append("| %g | %d | %s, %s, %s | %s, %s, %s (%s) | %s, %s, %s | %s (%s) | %s |" % (
+            M, T, g(oe) if oe is not None else (oc["status"] if oc else "—"), g(ocost[0], "%.0f") if ocost else "—",
+            g(ocost[1], "%.1f") if ocost else "—", g(se), g(scost[0], "%.0f") if scost else "—",
+            g(scost[1], "%.1f") if scost else "—", g(scost[2], "%.0f") if scost and len(scost) > 2 else "—",
+            g(re_), g(rcost[0], "%.0f") if rcost else "—", g(rcost[1], "%.1f") if rcost else "—",
+            g(rc.get("e_ref")), g(rc.get("p"), "%.2f") if rc.get("p") is not None else rc["status"], rat))
+    return L
+
+
 def table_A(case, recon, ours, comp):
     L = ["| scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at "
          "the ceiling | note |", "|---|---|---|---|---|"]
@@ -678,6 +727,122 @@ def step_tables(cells):
     return L
 
 
+def ceilings(case, o, cm):
+    """Table A values per scheme (same rule as table_A): returns {scheme: dict}."""
+    out = {}
+    byM = {}
+    for c in sorted([c for c in o if c["method"] == "ours"], key=lambda c: (c["M"], c["mode"] != "ext")):
+        byM.setdefault(c["M"], c)
+        if c["mode"] == "ext":
+            byM[c["M"]] = c
+    ok = [c for M, c in sorted(byM.items()) if c["completed"] and (c.get("steps_done") or 0) >= MIN_STEPS]
+    top = ok[-1] if ok else None
+    fail = next((c for M, c in sorted(byM.items()) if not c["completed"] and (top is None or M > top["M"])), None)
+    lowfail = [c for M, c in sorted(byM.items()) if not c["completed"] and top is not None and M < top["M"]]
+    out["ours"] = {"top": top, "fail": fail, "lowfail": lowfail}
+    for meth in ("RK3", "split"):
+        cs = sorted([c for c in cm if c["method"] == meth and (c["M"] or 0) >= 1.0], key=lambda c: c["M"])
+        okc = [c for c in cs if c.get("completed")]
+        t = okc[-1] if okc else None
+        f = next((c for c in cs if c.get("failed") and (t is None or c["M"] > t["M"])), None)
+        out[meth] = {"top": t, "fail": f, "n": len(cs)}
+    out["split"]["own"] = [c for c in cm if c["method"] == "split own max"]
+    return out
+
+
+def summary_md(ours, comp):
+    """Stage-0 summary tables for report/stage0.md (same data as stage0_tables.md, one row per case x arm)."""
+    keys = sorted(set((c["case"], c["recon"]) for c in ours + comp if c.get("recon")),
+                  key=lambda k: (list(R.CASES31).index(k[0]), k[1]))
+    A = ["| case | arm | ours: ceiling M (Δt, steps) | ours: next rung failing (clause) | acoustic CFL at ceiling | "
+         "ours: lower rungs failing | RK3 ceiling | split ceiling (own max) |", "|---|---|---|---|---|---|---|---|"]
+    B = ["| case | arm | e_ref at T | ours production pair orders | ours converged-solve pair orders | split pair orders | "
+         "RK3 h/2→h, h→2h |", "|---|---|---|---|---|---|---|"]
+    C = ["| case | arm | ours error at T (best / at ceiling) | RK3 at h: error, f | split at lowest rung: error, f | "
+         "ours f at the split's error, ratio | C3 one-step at the lowest common M: ours / split / RK3 |",
+         "|---|---|---|---|---|---|---|"]
+    for case, recon in keys:
+        h = R.CASES31[case]["h_spec"]
+        o = [c for c in ours if c["case"] == case and c["recon"] == recon and c.get("start", "ramp") == "ramp"
+             and c.get("set", "pe_pfloor") == "pe_pfloor"]
+        cm = [c for c in comp if c["case"] == case and c["recon"] == recon]
+        T = window_T(case) if case != "HOT_64" else None
+        rc = refcheck(cm, case, recon, T) if T else {"status": "per cell (hot bump)"}
+        ce = ceilings(case, o, cm)
+        t, f = ce["ours"]["top"], ce["ours"]["fail"]
+        arm = RECON_NAME.get(recon, recon)
+        rk3t = ce["RK3"]
+        if rk3t["top"]:
+            rk3s = "%g×" % rk3t["top"]["M"] + (" (%g× fails)" % rk3t["fail"]["M"] if rk3t["fail"] else " (lower bound)")
+        else:
+            rk3s = "none" if rk3t["n"] else "pending"
+        spt = ce["split"]
+        sps = ("%g×" % spt["top"]["M"]) if spt["top"] else ("none" if spt["n"] else "pending")
+        if spt["own"]:
+            sps += " (own max %s)" % ", ".join("%.1f×" % c["M"] for c in spt["own"] if c.get("M"))
+        A.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            case, arm, ("%g× (%s, %s)" % (t["M"], g(t["M"] * h), t.get("steps_done"))) if t else "none ≥ 5 steps",
+            ("%g× (step %s: %s)" % (f["M"], f.get("failed_at") or "ramp", f.get("fail_clause"))) if f else
+            ("lower bound" if t else "—"), g(t.get("acfl")) if t else "—",
+            ", ".join("%g×" % c["M"] for c in ce["ours"]["lowfail"]) or "—", rk3s, sps))
+        if not T:
+            continue
+        ladder = R.CASES31[case]["ladder"]
+        pairs, lab = j1_pairs(ladder)
+
+        def po(meth):
+            cells = {}
+            for c in (o if meth.startswith("ours") else cm):
+                if c["method"] == meth and c.get("completed"):
+                    cells.setdefault(c["M"], c)
+            r = pair_orders(list(cells.values()), T, pairs)
+            return "; ".join("%g→%g %s" % (a, b, g(pp, "%.2f")) for a, b, tc, e1, e2, pp in r) or "—"
+        rk = {c["M"]: c for c in cm if c["method"] == "RK3"}
+        rko = []
+        for a, b, l2 in ((0.5, 1.0, "h/2→h"), (1.0, 2.0, "h→2h")):
+            if a in rk and b in rk and rk[a]["errs"].get(T) and rk[b]["errs"].get(T):
+                rko.append("%s %.2f" % (l2, math.log2(rk[b]["errs"][T] / rk[a]["errs"][T])))
+        if rc.get("e_ref"):
+            erf = g(rc["e_ref"]) + (" (h/8 bar; p %.2f)" % rc["p"] if rc.get("e_ref_kind") else " (p %.2f)" % rc["p"])
+        else:
+            erf = rc.get("status")
+        B.append("| %s | %s | %s | %s | %s | %s | %s |" % (case, arm, erf, po("ours"), po("ours-conv"), po("split"),
+                                                         "; ".join(rko) or "—"))
+        oc = {}
+        for c in sorted([c for c in o if c["method"] == "ours"], key=lambda c: c["mode"] == "ext"):
+            oc[c["M"]] = c
+        pts = []
+        for M, c in sorted(oc.items()):
+            if c["completed"] and (c.get("steps_done") or 0) >= MIN_STEPS and c["errs"].get(T) and \
+                    (c.get("cost_at") or {}).get(T):
+                pts.append({"M": M, "err": c["errs"][T], "f": c["cost_at"][T][0]})
+        best = min(pts, key=lambda p: p["err"]) if pts else None
+        r1 = rk.get(1.0)
+        sp = sorted([c for c in cm if c["method"] == "split" and c.get("completed")], key=lambda c: c["M"])
+        s0 = sp[0] if sp else None
+        s0e, s0c = (at_T(s0, T) if s0 else (None, None))
+        of = interp([(p["err"], p["f"]) for p in pts], s0e) if s0e else None
+        one = {}
+        for c in o:
+            if c["method"] == "ours-one" and c.get("err_one") is not None and "conv" not in c["eid"]:
+                one[("o", c["M"])] = c["err_one"]
+        for c in cm:
+            if c["method"] in ("one:spl", "one:rk3"):
+                one[(c["method"], c["M"])] = c["err_one"]
+        Ms = sorted(M for (k, M) in one if k == "o")
+        m1 = next((M for M in Ms if ("one:spl", M) in one or ("one:rk3", M) in one), None)
+        cc = t["errs"].get(T) if t else None
+        C.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+            case, arm, ("%s at %g× / %s at %g×" % (g(best["err"]), best["M"], g(cc), t["M"])) if (best and t) else "—",
+            ("%s, %s" % (g(r1["errs"].get(T)), g(((r1.get("cost_at") or {}).get(T) or [None])[0], "%.0f")))
+            if r1 else "pending",
+            ("%g×: %s, %s" % (s0["M"], g(s0e), g(s0c[0], "%.0f") if s0c else "—")) if s0 else "pending",
+            ("%.0f, %.2f" % (of, of / s0c[0])) if (of and s0c and s0c[0]) else ("outside the curve" if s0 else "—"),
+            ("%g×: %s / %s / %s" % (m1, g(one.get(("o", m1))), g(one.get(("one:spl", m1))),
+                                    g(one.get(("one:rk3", m1))))) if m1 else "—"))
+    return A, B, C
+
+
 def main():
     ours, comp, refused = collect()
     L = ["# E31 Stage 0 — Tables A, B, C (generated by code/e31_tables.py from result entries only)", "",
@@ -715,8 +880,10 @@ def main():
         L += ["### Table B — order", ""] + table_B(case, recon, o, cm, rc, Tc if Tc else -1) + [""]
         if Tc:
             L += ["### Table C — cost and error", ""] + table_C(case, recon, o, cm, rc, Tc) + [""]
+        else:
+            L += ["### Table C — equal time per cell (hot bump)", ""] + hot_table(case, recon, o, cm) + [""]
     prod = [c for c in ours if c["method"] in ("ours", "ours-conv") and c.get("steps_min") is not None
-            and c.get("start", "ramp") == "ramp"]
+            and c.get("start", "ramp") == "ramp" and c.get("set", "pe_pfloor") == "pe_pfloor"]
     rc43 = recheck_43b(prod)
     L += ["## §4.3(b) ramp-cell re-check (from the logs)", "",
           "| cell | first two Δt steps: inner per pass; ‖G1‖/‖G0‖ | flags |", "|---|---|---|"]
@@ -732,6 +899,10 @@ def main():
             "- %s %s" % (c.get("src"), c.get("why", "no reconstruction recorded")) for c in refused] + [""]
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     open(OUT, "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
+    A, B, C = summary_md(ours, comp)
+    open(os.path.join(E31, "report", "stage0_summary_tables.md"), "w", encoding="utf-8", newline="\n").write(
+        "\n".join(["## Table A — largest admissible Δt (summary)", ""] + A + ["", "## Table B — order (summary)", ""]
+                  + B + ["", "## Table C — cost and error (summary)", ""] + C) + "\n")
     json.dump({"ours": ours, "comparators": comp, "refused": refused, "contradictions": CONTRA},
               open(OUTJ, "w"), indent=0, default=str)
     print("written", OUT, "cells: ours %d, comparators %d, refused %d, contradictions %d" % (
