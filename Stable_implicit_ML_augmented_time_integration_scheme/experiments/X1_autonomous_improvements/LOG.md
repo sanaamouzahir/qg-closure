@@ -52,3 +52,4 @@
   launched (bash, 12:09) continues as it is. Any NEW cell type or code change is posted here as "READY <sha>" with its
   checks logged, for a Sonnet launcher. Deletions: written list, Sanaa's yes; no kills by process name. X1 only ever
   stopped its own processes by PID, after listing them by command line.
+- 12:25 YIELD as designed: an L1/L-A python process appeared (2 procs, 1820 MB free) while X1|TGVL_64|x10|base ran; the queue stopped its own PID 13680. Nothing recorded; the cell stays queued and restarts when the gate reopens.
