@@ -359,12 +359,68 @@ def ceiling_table(ents):
     return out + [""]
 
 
+def compare_section(ents_all, ents, label, strip):
+    """One change against Stage 0: per cell, this arm vs the Stage-0 cell with the same id minus the option."""
+    base = {e["eid"]: e for e in ents_all if keep_stage0(e)}
+    out = ["## %s vs Stage 0 (same case, rung, window, reconstruction; one change)" % label, "",
+           "| cell (Stage-0 id) | status 0 → this | accepted steps 0 → this | error 0 | error this | ratio | f 0 | f this | wall 0 s | wall this s | passes 0 → this | deferred 0 → this |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for e in ents:
+        bid = e["eid"].replace(strip, "")
+        b = base.get(bid)
+        if b is None:
+            continue
+        cb, ce = cell_row(b), cell_row(e)
+        ratio = (ce["err"] / cb["err"]) if (ce["err"] and cb["err"] and cb["status"] == "ok" and ce["status"] == "ok") else None
+        out.append("| %s | %s → %s | %s → %s | %s | %s | %s | %s | %s | %s | %s | %s → %s | %s → %s |" % (
+            bid.replace("|", "/"), cb["status"].split(" ")[0], ce["status"].split(" ")[0], cb["steps_done"], ce["steps_done"],
+            fmt(cb["err"]), fmt(ce["err"]), fmt(ratio), cb["f_tot"], ce["f_tot"], fmt(cb["wall"]), fmt(ce["wall"]),
+            cb["n_p"], ce["n_p"], cb["defer"], ce["defer"]))
+    return out + [""]
+
+
+def keep_stage0(e):
+    r = e["row"]
+    return ((r.get("weight_set") or "pe_pfloor") == "pe_pfloor" and "perun" not in e["opts"]
+            and not any(o in e["opts"] for o in ("oracle", "ts1", "ts2", "hermite")))
+
+
+FILT = {"set": "pe_pfloor", "starter": "ramp", "tag": "stage0"}
+
+
+def keep(e):
+    r = e["row"]
+    st = r.get("starter_opt") or "ramp"
+    ws = r.get("weight_set") or "pe_pfloor"
+    if "perun" in e["opts"]:
+        ws = "pe_run"
+    for o in ("oracle", "ts1", "ts2", "hermite"):
+        if o in e["opts"]:
+            st = o
+    return ws == FILT["set"] and (FILT["starter"] == "any" or st == FILT["starter"])
+
+
 def main():
-    ents = entries()
+    global OUT, STEPS_OUT
+    a = sys.argv[1:]
+    if "--set" in a:
+        FILT["set"] = a[a.index("--set") + 1]
+    if "--starter" in a:
+        FILT["starter"] = a[a.index("--starter") + 1]
+    if "--tag" in a:
+        FILT["tag"] = a[a.index("--tag") + 1]
+        OUT = os.path.join(E31, "report", "%s_S_ladders.md" % FILT["tag"])
+        STEPS_OUT = os.path.join(E31, "report", "%s_S_steps.md" % FILT["tag"])
+    ents = [e for e in entries() if keep(e)]
     sys.path.insert(0, HERE)
     from summary_S import SUMMARY
     lines = ["# Stage 0 — ours (Table 1, interim ramp start, pe_pfloor) on the S family: ladders", ""]
-    lines += SUMMARY.split(chr(10)) + [""]
+    if FILT["tag"] == "stage0":
+        lines += SUMMARY.split(chr(10)) + [""]
+    else:
+        lines[0] = "# PROVISIONAL (Stage 0 not yet signed off) — %s: weight set %s, start %s, S family" % (
+            FILT["tag"], FILT["set"], FILT["starter"])
+        lines += ["**provisional - Stage 0 not yet signed off; nothing adopted.** One change against Stage 0.", ""]
     lines += [
              "Lane S, E31. Built by `code/S/s_report.py` from `results/S/entries/*.json` (+ `results/S/rescore/`). "
              "Runner `code/e31_run.py` (lane R). Units: M × Δt_RK3. Steps = scheme steps at Δt (ramp counted apart). "
@@ -375,6 +431,8 @@ def main():
              "n_p = sum of best passes; f = ts1 history + Σ step f.", ""]
     allmsgs = []
     lines += ceiling_table(ents)
+    if FILT["set"] == "pe_run":
+        lines += compare_section(entries(), ents, "pe_run (Stage 2 pre-run)", "+perun")
     for case, name in CASES:
         for recon in ("UPWIND5", "WENO5Z"):
             es = [e for e in ents if e["case"] == case and e["recon"] == recon and e["kind"] in ("OURS", "CONV", "TIGHT", "ONE")]
