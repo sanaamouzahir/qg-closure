@@ -24,3 +24,8 @@
   PIDs (19036, 9824, 8144, 41284); the e1f0p3 cell (25/40 steps) wrote nothing and stays queued. Incident logged in
   docs/INCIDENT_LOG.md. x1_queue.sh now gated (start only with no L1/L-A python process and ≥ 4 GB free RAM; a running
   cell yields if either appears / RAM < 2 GB). Queue restarted gated: WAIT (2 L1 procs, 1 GB free).
+- 22:10 ORCD: E31 lanes still running/pending on both partitions → no X1 GPU job. Laptop: L1 128³ RK3 jobs (~2 h), then
+  L-A1 Arnoldi, then L-A2 → the gated X1 queue (bash PID 42332, nohup) waits and runs unattended once the laptop is free;
+  entries land in results/entries; analyse with `python code/x1_compare.py` (pairs each arm with its base, recomputes
+  ratios, checks the laptop base against the GPU Stage-0 cell). Block-GCRO unit test (`python code/x1_gcro_block.py`,
+  ~1 GB RAM) not yet run (gated on the same condition). Hand-back to the coordinator with the offline result.
