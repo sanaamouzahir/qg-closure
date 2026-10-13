@@ -110,10 +110,12 @@ def main():
           "- **KH WENO5-Z arm (Amendment 1):** selected only through `code/K/k_comp.py` (weno5z_switch, recon_info_wz). "
           "The stored Kelvin–Helmholtz lane f IS the WENO5-Z f: f(u0) matches the stored f_C with relative difference 0.0 "
           "on both states, against 8.8e-2 for the linear f. Finding: with WENO5-Z (ε = 1e-30), RK3 does not converge at "
-          "its order on these states beyond ~100 Δt_RK3. R ≈ 1.8–2.4, p ≤ 0.83 at 400; the Δt_RK3/8 attempt keeps "
-          "p ≤ 0.5. The linear twins give p = 2.90 (KHr) and 1.97 / 2.83 (KHm at 400 / 1200). Proposed: WENO5-Z KH "
-          "errors carry the h/8 bar e(h/4 vs h/8), and the order verdict rests on the linear arm. **This needs Sanaa's "
-          "ruling.**",
+          "its order on these states beyond ~100 Δt_RK3. R ≈ 1.8–2.4, p ≤ 0.83 at 400; against Δt_RK3/8, KHr_64_wz keeps "
+          "p₈ ≤ 0.5 from 100 on, and KHm_64_wz gives p₈ ≈ 1.2–1.4 (both far from 3). The linear twins give p = 2.90 (KHr) and 1.97 / 2.83 (KHm at 400 / 1200). **Sanaa's ruling "
+          "(2026-10-13): the WENO5-Z Kelvin–Helmholtz arms are robustness-only for now.** Their Δt_RK3/8 references "
+          "exist (REF8: KHr_64_wz to 400, KHm_64_wz to 1200; states h8_%06d.npy every 10 Δt_RK3), so an error bar "
+          "e(h/4 vs h/8) is available: KHr_64_wz 1.32e-8 at 100, 4.49e-9 at 400; KHm_64_wz 1.18e-8 at 100, 3.69e-8 at "
+          "400, 5.52e-8 at 1200 (full tables in §1).",
           "- **Slab:** p ≤ 0.5 persists with Δt_RK3/8 → robustness-only (spec §3). RK3 errors at 400 are not monotone "
           "in M: 1.47e-5 at M = 1, 1.05e-5 at 1.25. This is explained by the reference itself: e(h/4 vs h/8) = 3.2e-6 at "
           "400, the same size, so these are differences of unconverged solutions. Every other case is monotone in M "
