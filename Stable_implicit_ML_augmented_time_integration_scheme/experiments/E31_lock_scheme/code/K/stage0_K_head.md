@@ -2,7 +2,7 @@
 
 Spec: `spec/E31_spec.md` v2.2 (18:55), with rulings 1–11 in `spec/E31_rulings.md`, ORDERS v2 and Amendments 1–3. Lane K wrote this head. The sections after it are generated from result entries only, by `code/K/k_report.py` and `code/K/k_tables.py`. Each section covers one (case, reconstruction) pair and includes ladders, reference check, Tables A, B and C, and the one-step cells.
 
-**Status: complete except one bisection rung.** Recorded: 187 Stage-0 cells — references, RK3 and split ladders, one-step comparators, and ours (production, converged solve, one-step, limiter log), on both arms. Cloud-linear bisection rung 62× (between 50× ok and 75× failed) is queued (job 25708114, mit_normal_gpu, pending under the 2-GPU cap); its row appears in the ladder when it lands (regenerate with `code/K/k_report.py`).
+**Status: complete.** Recorded: 188 Stage-0 cells (incl. the bisection rung) — references, RK3 and split ladders, one-step comparators, and ours (production, converged solve, one-step, limiter log), on both arms. Cloud-linear bisection rung 62× (between 50× ok and 75× failed): completed, 5/5 steps at Δt after a 4-step ramp, E1 on every step, acoustic CFL 1.46 (job 25708114, mit_normal_gpu).
 
 ## Setting
 - **Cases.** Both on a 64³ grid, Δx = 1/64, window 400 Δt_RK3.
@@ -46,7 +46,7 @@ Spec: `spec/E31_spec.md` v2.2 (18:55), with rulings 1–11 in `spec/E31_rulings.
 
 ## Findings
 1. **Ours completes windows only on cloud linear.**
-   - Cloud linear completes 1–50×. 50× is 7 steps at acoustic CFL 1.18. 75× and 100× fail: non-finite before the solve at step 2, the first step after the ramp. Bisection rung 62× pending (see Status).
+   - Cloud linear completes 1–50× and the bisection rung 62× (5 steps at acoustic CFL 1.46; 50× is 7 steps at CFL 1.18). 75× and 100× fail: non-finite before the solve at step 2, the first step after the ramp. Bisection rung 62× completes (5 steps at Δt; the window ends at t = 372 Δt_RK3, a non-divisor end; error there 8.3e-4). **Ceiling: 62× (Δt = 9.13e-3), bracket 62→75 = 1.21, acoustic CFL 1.46.**
    - Cloud WENO5-Z completes no window:
      - 1× fails at step 32, 2× at step 4, 5× at step 41 and 20× at step 7, all `FAIL_floor_gt_1e-3`: the Newton floor sits at 1e-2 to 1.5e-1 ‖G0‖, above the K guard c = 1e-2;
      - 10× hits the pass cap at step 23, with ‖G‖ oscillating between 0.0148 and 0.0105 ‖G0‖ for ten passes;
@@ -75,7 +75,7 @@ Spec: `spec/E31_spec.md` v2.2 (18:55), with rulings 1–11 in `spec/E31_rulings.
    - Blast WENO5-Z pair orders: 3.0 and 2.3. Blast linear: 1.1 and 3.0, robustness-only.
 5. **Cloud linear: our order and cost.**
    - Ours, production pair orders: 1.92 (1→2, reference-limited at 1×), 2.64 (2→5), 3.81 (5→10). The converged solve gives the same orders: 2.64 and 3.81.
-   - Ceiling: ours reaches 50× against RK3's 2.5× and the split's 20× ladder (own largest step 36×).
+   - Ceiling: ours reaches 62× against RK3's 2.5× and the split's 20× ladder (own largest step 36×).
    - Cost at equal error, whole simulation:
      - At the split's 1× error (6.7e-7), ours needs 761 f against the split's 1200 (1234 with f_heat).
      - At the split's 2× error (2.8e-6), ours needs 602 f against 600.
