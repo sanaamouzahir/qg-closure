@@ -599,6 +599,12 @@ def step_setup(cx, case):
     cfg = Z.P.cfg(Z.P.NEW, tau_in=conf["tau_in"])
     vcfg = {"items": conf["items"], "rec": None}
     chk = table1_check(case, fam, conf, cfg, arm, cls_arm)
+    if JVP["on"]:
+        cls = jvp_cls(cls, cx)
+        chk["products"] = "chord: exact forward-mode tangent (option +jvp, spec 4.6(b)); slope FD"
+    if SLOPE["arm"]:
+        cls = slope_cls(cls, SLOPE["arm"])
+        chk["slope"] = "%s eps_rel %g (spec 4.6(a) arm %s)" % (SLOPE_ARMS[SLOPE["arm"]] + (SLOPE["arm"],))
     if CONV["on"]:                                    # ruling 8: converged-solve mode, the ONE change: stop + cap 50
         cfg = dict(cfg, outer_cap=CONV["cap"])
         assert F.E1Rule.__name__ == "DconvRule", F.E1Rule
@@ -717,6 +723,18 @@ def post_step(S, st, rec, fam, ramp=False):
     rec["heat_cg_its_r2"] = (hc["real_its"] + hc["cplx_its"]) if hc else None
     rec["heat_cg_per_Minv"] = (rec["heat_cg_its_r2"] / nM) if (hc and nM) else None
     rec["f_law"] = f_law(rec, fam, ramp)
+    if JVP["on"]:                                     # chord products exact: they leave n_f
+        nj = int(getattr(st, "_e31_njvp", 0))
+        lw = rec["f_law"]
+        rec["n_jvp_exact"] = nj
+        pred_f, pred_j = 2 * (lw["n_p"] + 1) - lw["delta"], lw["c_v"] * lw["n_K"]
+        rec["f_law"] = dict(lw, mode="chord by exact tangent", pred=pred_f, pred_jvp=pred_j, n_jvp=nj,
+                            ok=(rec.get("n_f") == pred_f and nj == pred_j))
+    if SLOPE["arm"] and SLOPE_ARMS[SLOPE["arm"]][0] == "central":   # +1 f per true residual (n_p + 1 of them)
+        lw = rec["f_law"]
+        pred = lw["pred"] + (lw["n_p"] + 1)
+        rec["f_law"] = dict(lw, mode="central slope (+1 f per true residual)", pred=pred,
+                            ok=(rec.get("n_f") == pred))
     rec["deferred_passes"] = deferred_of(rec)
     return rec
 
@@ -1024,6 +1042,111 @@ def ts2_start(S, cx, case, u0, dt, M, eid):
     h2 = {"un1": u0_ - dt * f0 + (0.5 * dt) * (f1 - f0), "fn1": f0 - dt * Jf0 + (0.5 * dt) * (q1 - Jf0),
           "un": u0_, "fn": f0, "Jfn": Jf0}
     return h2, X.init_mem(S["vcfg"]["items"], h2), start
+
+
+JVP = {"on": False}
+
+
+def jvp_cls(base, cx):
+    """Option '+jvp' (spec v2.3 section 4.6(b), ruling 13): the CHORD products J v by the exact forward-mode tangent
+    of the same f (e6_core Ops._jC = jax.jvp of the lane residual; for WENO5-Z its stable-tangent custom JVP) instead
+    of [f(u_A + e v) - f(u_A)]/e, u_A = the chord point (u_n; the rebuilt point on arm b).  Kept space, stop rule, the
+    FD slope of the true residual and everything else unchanged.  ONE switch, default off.  The exact products are
+    counted in n_jvp_exact (not in n_f): n_f = 2(n_p + 1) - delta and n_jvp_exact = c_v n_K per step."""
+    jC = cx.ops._jC
+
+    class JvpStep(base):
+        def jfd(self, v, cat, diag=False):
+            if diag:
+                return base.jfd(self, v, cat, diag)
+            self._e31_njvp = getattr(self, "_e31_njvp", 0) + 1
+            pt = self.Au if hasattr(type(self), "n_clear") else self.un        # arm b: the rebuilt chord point
+            return jC(pt, v)
+    JvpStep.__name__ = "JvpStep_" + base.__name__
+    return JvpStep
+
+
+def tangent_cost(cx, n=11):
+    """Cost of one exact tangent product in f-equivalents: wall of ops._jC(u0, v) against ops._f(u0) on the same
+    machine, interleaved, median of n (compilation excluded by one untimed call of each)."""
+    S6 = Z.S6
+    u0 = cx.S.u
+    v = S6.sync(cx.ops._f(u0))
+    S6.sync(cx.ops._jC(u0, v))
+    tf, tj = [], []
+    for _ in range(n):
+        t1 = time.perf_counter()
+        S6.sync(cx.ops._f(u0))
+        tf.append(time.perf_counter() - t1)
+        t1 = time.perf_counter()
+        S6.sync(cx.ops._jC(u0, v))
+        tj.append(time.perf_counter() - t1)
+    tf.sort()
+    tj.sort()
+    return {"t_f_median_s": tf[n // 2], "t_jvp_median_s": tj[n // 2], "jvp_over_f": tj[n // 2] / tf[n // 2], "n": n}
+
+
+# (a) slope arms (spec v2.3 section 4.6(a)): only the slope Ndot of the true residual changes
+SLOPE = {"arm": None}
+SLOPE_ARMS = {"eps8": ("one-sided", 1e-8), "eps9": ("one-sided", 1e-9), "c5": ("central", 1e-5),
+              "c7": ("central", 1e-7)}
+
+
+def slope_cls(base, arm):
+    """One change against the base slope (one-sided, eps_rel 1e-7): the slope of the TRUE residual (every pass) by
+    the arm's formula, e = eps_rel (1 + |u|) / |f(u)| as in production:
+      one-sided  Jf = [f(u + e f) - f(u)] / e                    (eps8 / eps9: eps_rel 1e-8 / 1e-9)
+      central    Jf = [f(u + e f) - f(u - e f)] / (2e)           (c5 / c7: eps_rel 1e-5 / 1e-7; +1 f per residual)
+    The chord's FD products are unchanged."""
+    kind, er = SLOPE_ARMS[arm]
+
+    class SlopeStep(base):
+        def Geval(self, u, F):
+            fu = self.f(u)
+            nfu = Z.F.f_(Z.F._n2(fu))
+            e = er * (1.0 + Z.F.f_(Z.F._n2(u))) / nfu if nfu > 0 else 0.0
+            if e > 0 and kind == "one-sided":
+                Jfu = (self.f(u + e * fu) - fu) / e
+            elif e > 0:
+                Jfu = (self.f(u + e * fu) - self.f(u - e * fu)) / (2.0 * e)
+            else:
+                Jfu = Z.jnp.zeros_like(fu)
+            N, Nd = self.FMm.NNd(self.L, u, fu, Jfu)
+            lhs = self.FMm.Lhs8(self.L, self.dt, u, N, Nd)
+            return F - lhs, {"fu": fu, "Jfu": Jfu, "N": N, "Nd": Nd, "lhs": lhs, "e": e, "slope_arm": arm}
+    SlopeStep.FMm = F.R.FM
+    SlopeStep.__name__ = "SlopeStep_%s_%s" % (arm, base.__name__)
+    return SlopeStep
+
+
+def slope_fd_error(st, u, fu, arm):
+    """The slope's own FD error at the accepted state: |Ndot_arm - Ndot_ref| / |Ndot_ref| in the step's (scheme)
+    norm, Ndot_ref = the central product at eps_rel 1e-5 Richardson-extrapolated from (e, e/2) (O(e^2) -> O(e^4)).
+    Diagnostic f (4 calls) through ops._f, excluded from every count."""
+    f = st.ops._f
+    nrm = st.norm
+    nfu = Z.F.f_(Z.F._n2(fu))
+    unl = Z.F.f_(Z.F._n2(u))
+
+    def central(er):
+        e = er * (1.0 + unl) / nfu
+        return (f(u + e * fu) - f(u - e * fu)) / (2.0 * e)
+
+    def onesided(er):
+        e = er * (1.0 + unl) / nfu
+        return (f(u + e * fu) - fu) / e
+    c1, c2 = central(1e-5), central(0.5e-5)
+    Jref = (4.0 * c2 - c1) / 3.0
+    if arm is None:
+        Jarm = onesided(float(Z.F.S8.EPS_C))
+    else:
+        kind, er = SLOPE_ARMS[arm]
+        Jarm = onesided(er) if kind == "one-sided" else central(er)
+    Lf = st.L(fu)
+    Ndref = Jref - Lf
+    return {"rel": float(nrm(Jarm - Jref) / nrm(Ndref)), "Ndot_ref_norm": float(nrm(Ndref)),
+            "ref": "central 1e-5 Richardson (e, e/2)", "diag_f_calls": 4 + (1 if arm and SLOPE_ARMS[arm][0] == "central"
+                                                                              else 1)}
 
 
 def g6(x):
@@ -1418,6 +1541,7 @@ def one_step(cx, case, M, eid, ts=TS_ONE):
     rec["finite"] = Z.F.finite(u) and info["status"] != "nonfinite"
     if rec["finite"] and not rec["failed"]:
         rec["err_one_step"] = err_at(case, ts + M, u)
+        rec["slope_fd_error"] = slope_fd_error(st, u, fu, SLOPE["arm"])
     row["step"] = rec
     row["err_one_step"] = rec.get("err_one_step")
     row["deferred_passes"] = rec.get("deferred_passes")
@@ -1466,7 +1590,11 @@ def run_entry(eid):
     opts = eid.split("|")[3].split("+")[1:]
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie",
-                         "perun"}, opts
+                         "perun", "jvp"} | set(SLOPE_ARMS), opts
+    JVP["on"] = "jvp" in opts
+    sl = [o for o in opts if o in SLOPE_ARMS]
+    assert len(sl) <= 1, opts
+    SLOPE["arm"] = sl[0] if sl else None
     assert "hermconv" not in opts or "hermite" in opts, opts
     HERM["conv"] = "hermconv" in opts
     if "rampie" in opts:                                  # v2.2 implicit-Euler ramp predictor for this entry
@@ -1503,6 +1631,7 @@ def run_entry(eid):
         return 0
     O._capture()
     forbid_rk3(cx)
+    tcost = tangent_cost(cx) if JVP["on"] else None
     stall2g_install()
     install_ramp_predictor()
     if "conv" in opts:
@@ -1544,7 +1673,12 @@ def run_entry(eid):
     row["starter_opt"] = starter
     row["weight_set"] = setname
     if starter in ("oracle", "ts1", "ts2", "hermite") or setname != SET:
-        row["provisional"] = PROVISIONAL               # autonomy orders 2026-10-12: Stage-1 / Stage-2 pre-runs
+        row["stage"] = "Stage 2" if setname != SET else "Stage 1"     # ruling 16: Stage 0 signed off, no provisional
+    if JVP["on"]:
+        row["products"] = "chord by the exact forward-mode tangent (spec 4.6(b)); slope FD"
+        row["tangent_cost"] = tcost
+    if SLOPE["arm"] or kind == "ONE":
+        row["slope_arm"] = SLOPE["arm"] or "base (one-sided 1e-7)"
     row["set_info"] = info
     row["heat_form"] = hf
     row["mheat_counts_process"] = O.mh_counts()
@@ -1696,6 +1830,30 @@ def selftest():
     rhs = N0v - dtv * Nd0v + 0.5 * dtv * (Nd1v - Nd0v)
     assert _np.max(_np.abs(lhs - rhs)) <= 1e-13 * _np.max(_np.abs(rhs)), "ts2 history identity"
     out["ts2_history_identity"] = float(_np.max(_np.abs(lhs - rhs)))
+    # 4d. slope arms (spec 4.6(a)): the FD formulas of slope_cls / slope_fd_error on a smooth vector field
+    #     f(u) = sin(u) + u^3 / 10 (exact J f known): one-sided error ~ e, central ~ e^2, Richardson ~ e^4
+    uu = _np.linspace(0.1, 1.3, 50)
+    fF = lambda x: _np.sin(x) + x ** 3 / 10.0
+    Jf_exact = (_np.cos(uu) + 0.3 * uu ** 2) * fF(uu)
+    fu_ = fF(uu)
+    nrm_ = lambda x: float(_np.sqrt(_np.sum(x * x)))
+    scale = (1.0 + nrm_(uu)) / nrm_(fu_)
+    errs = {}
+    for name, er in (("one-sided 1e-4", 1e-4), ("one-sided 1e-5", 1e-5)):
+        e = er * scale
+        errs[name] = nrm_((fF(uu + e * fu_) - fu_) / e - Jf_exact) / nrm_(Jf_exact)
+    for name, er in (("central 1e-3", 1e-3), ("central 1e-4", 1e-4)):
+        e = er * scale
+        errs[name] = nrm_((fF(uu + e * fu_) - fF(uu - e * fu_)) / (2 * e) - Jf_exact) / nrm_(Jf_exact)
+    e1 = 1e-2 * scale
+    c1 = (fF(uu + e1 * fu_) - fF(uu - e1 * fu_)) / (2 * e1)
+    c2 = (fF(uu + 0.5 * e1 * fu_) - fF(uu - 0.5 * e1 * fu_)) / e1
+    errs["Richardson 1e-2"] = nrm_((4 * c2 - c1) / 3 - Jf_exact) / nrm_(Jf_exact)
+    r1 = errs["one-sided 1e-4"] / errs["one-sided 1e-5"]
+    r2 = errs["central 1e-3"] / errs["central 1e-4"]
+    assert 8 < r1 < 12 and 80 < r2 < 120 and errs["Richardson 1e-2"] < errs["central 1e-3"], errs
+    out["slope_formula_orders"] = {"one-sided ratio (x10 eps)": r1, "central ratio (x10 eps)": r2,
+                                   "Richardson 1e-2 rel err": errs["Richardson 1e-2"]}
     # 5. spec constants
     assert GUARD_C == {"H": 1e-3, "S": 1e-3, "K": 1e-2} and CV == {"H": 1, "S": 2, "K": 2}
     assert json.load(open(os.path.join(GATECFG, "config.json")))["set"] == "pe_pfloor"
