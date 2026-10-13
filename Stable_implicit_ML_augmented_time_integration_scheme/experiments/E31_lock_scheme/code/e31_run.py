@@ -1796,12 +1796,15 @@ def run_entry(eid):
     opts = eid.split("|")[3].split("+")[1:]
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie",
-                         "perun", "jvp", "e36", "xtan", "xslope", "mech"} | set(SLOPE_ARMS), opts
+                         "perun", "jvp", "e36", "xtan", "xslope", "mech", "lin"} | set(SLOPE_ARMS), opts
     E36["xtan"] = ("e36" in opts) or ("xtan" in opts)
     E36["xslope"] = ("e36" in opts) or ("xslope" in opts)
     E36["on"] = E36["xtan"] or E36["xslope"]
     E36["mech"] = "mech" in opts
-    if E36["on"] and not E36["mech"]:                 # E36 1.1: the reconstruction follows the case
+    E36["lin"] = "lin" in opts                        # E36 1.3 confound arm: linear + exact products on slab / weak heater
+    if E36["lin"]:
+        assert E36["on"] and "weno5z" not in opts and case in ("SLABprm_64", "Q1a_128"), ("E36 +lin arm", case, opts)
+    elif E36["on"] and not E36["mech"]:               # E36 1.1: the reconstruction follows the case
         assert ("weno5z" in opts) == (case in E36_WENO), ("E36 reconstruction rule (section 1.1)", case, opts)
     assert not (E36["on"] and "jvp" in opts), opts
     JVP["on"] = "jvp" in opts
@@ -1906,6 +1909,7 @@ def run_entry(eid):
     if E36["on"]:
         row["e36"] = {"switches": {"chord_tangent": E36["xtan"], "slope_tangent": E36["xslope"],
                                    "reconstruction": RUN["recon"]}, "mechanism_cell": E36["mech"],
+                      "confound_arm_linear": E36["lin"],
                       "tangent_cost": tcost, "instruments": instr_info,
                       "accounting": e36_accounting(row, CASES31[case]["fam"], tcost)}
     if SLOPE["arm"] or kind == "ONE":
