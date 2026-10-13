@@ -71,9 +71,13 @@ CASES = {
 for _c in ("KHr_64", "KHm_64"):
     CASES[_c + "_wz"] = dict(CASES[_c], name=CASES[_c]["name"] + " [WENO5-Z]", recon="WENO5Z",
                              h8=True, h8_with_h2=True)   # h/8 attempt: KHr_64_wz check gave p = 0.45 (R ~ 2 from 100 h on)
+# E36 v1 §2.1 (2026-10-13): the slab with WENO5-Z (references, RK3 ladder, split ladder + own max, one-step cells,
+# oracle states); h/8 with h/2 alongside from the start (the linear slab's check gave p <= 0.5)
+CASES["SLABprm_64_wz"] = dict(CASES["SLABprm_64"], name=CASES["SLABprm_64"]["name"] + " [WENO5-Z]", recon="WENO5Z",
+                              h8=True, h8_with_h2=True)
 for _c in CASES:
     CASES[_c].setdefault("recon", "UPWIND5")
-ORDER = ["KHr_64", "TGV64", "SLABprm_64", "TGVm_64", "KHm_64", "TGV128", "KHr_64_wz", "KHm_64_wz"]
+ORDER = ["KHr_64", "TGV64", "SLABprm_64", "TGVm_64", "KHm_64", "TGV128", "KHr_64_wz", "KHm_64_wz", "SLABprm_64_wz"]
 KC_DIR = os.path.join(E31, "code", "K")
 
 for _c, _v in CASES.items():                               # E26's case table (bind() builds F.PLAN from it)
@@ -157,8 +161,8 @@ def entries():
     out = ["SMOKE|KHr_64"]
     for c in ORDER:
         if not sel or c in sel:
-            if c == "KHr_64_wz":
-                out.append("SMOKE|KHr_64_wz")
+            if c in ("KHr_64_wz", "SLABprm_64_wz"):        # WENO5-Z arms gated by their own smoke (f identity)
+                out.append("SMOKE|%s" % c)
             out += case_entries(c)
     return out
 
@@ -249,8 +253,9 @@ def next_entry():
             return e
         if status("SMOKE|KHr_64") != "ok":
             return ""
-        if e.split("|")[1].endswith("_wz") and status("SMOKE|KHr_64_wz") != "ok":
-            return ""
+        cw = e.split("|")[1]
+        if cw.endswith("_wz") and status("SMOKE|%s" % ("SLABprm_64_wz" if cw == "SLABprm_64_wz" else "KHr_64_wz")) != "ok":
+            continue
         return e
     return ""
 

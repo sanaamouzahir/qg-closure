@@ -33,6 +33,7 @@ R = e(Δt_RK3)/e(Δt_RK3/2), p = log2(R−1), e_ref = e(Δt_RK3/2)/(2^p−1); bo
 | Kelvin–Helmholtz lowest stiffness 64³ [WENO5-Z] | 3.835e-04 | 400 | 2.671e-08 | 1.128e-08 | 2.368 | 0.45 | 3.06e-08 | 400 files, ok |
 | Kelvin–Helmholtz largest Mach 64³ [WENO5-Z] | 1.127e-04 | 400 | 3.852e-07 | 1.389e-07 | 2.773 | 0.83 | 1.80e-07 | 1200 files, ok |
 | Kelvin–Helmholtz largest Mach 64³ [WENO5-Z] | 1.127e-04 | 1200 | 8.063e-07 | 2.205e-07 | 3.656 | 1.41 | 1.33e-07 | 1200 files, ok |
+| slab with pressure 64³ [WENO5-Z] | 1.230e-03 | 400 | — | — | — | — | — | pending |
 
 slab with pressure 64³ [upwind-5], RK3 at Δt_RK3/8 (status ok): distance of the Δt_RK3/4 reference from the Δt_RK3/8 run, and the check (Δt_RK3/2, Δt_RK3/4 against Δt_RK3/8):
 
@@ -301,6 +302,11 @@ Pair order log[e(M₂)/e(M₁)]/log(M₂/M₁) at the common end time (J1 for no
 | Kelvin–Helmholtz largest Mach 64³ [WENO5-Z] | 1200 | split | 1→2 | 1.444e-06 | 5.318e-06 | 1.88 | 1.33e-07 |
 | Kelvin–Helmholtz largest Mach 64³ [WENO5-Z] | 1200 | split | 2→5 | 5.318e-06 | 2.984e-05 | 1.88 | 1.33e-07 |
 | Kelvin–Helmholtz largest Mach 64³ [WENO5-Z] | 1200 | split | 5→10 | 2.984e-05 | 1.167e-04 | 1.97 | 1.33e-07 |
+| slab with pressure 64³ [WENO5-Z] | 400 | RK3 | 0.5→1 (no common end time / not run) | — | — | — | — |
+| slab with pressure 64³ [WENO5-Z] | 400 | RK3 | 1→2 (no common end time / not run) | — | — | — | — |
+| slab with pressure 64³ [WENO5-Z] | 400 | split | 1→2 (no common end time / not run) | — | — | — | — |
+| slab with pressure 64³ [WENO5-Z] | 400 | split | 2→5 (no common end time / not run) | — | — | — | — |
+| slab with pressure 64³ [WENO5-Z] | 400 | split | 5→10 (no common end time / not run) | — | — | — | — |
 
 ## 4. Table C data — comparator cost and error (whole simulation, t0 to the window end)
 

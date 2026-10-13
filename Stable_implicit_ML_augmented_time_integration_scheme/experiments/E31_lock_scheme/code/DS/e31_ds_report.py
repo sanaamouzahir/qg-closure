@@ -22,9 +22,9 @@ CASES = {
 for _c in list(CASES):
     _n, _h, _K, _KX, _l = CASES[_c]
     CASES[_c] = (_n + " [upwind-5]", _h, _K, _KX, _l)
-    if _c in ("KHr_64", "KHm_64"):
+    if _c in ("KHr_64", "KHm_64", "SLABprm_64"):
         CASES[_c + "_wz"] = (_n + " [WENO5-Z]", _h, _K, _KX, _l)
-ORDER = ["TGV128", "TGV64", "TGVm_64", "KHr_64", "KHm_64", "SLABprm_64", "KHr_64_wz", "KHm_64_wz"]
+ORDER = ["TGV128", "TGV64", "TGVm_64", "KHr_64", "KHm_64", "SLABprm_64", "KHr_64_wz", "KHm_64_wz", "SLABprm_64_wz"]
 RK3L = [1, 1.25, 1.5, 1.75, 2, 2.5, 3]
 
 
@@ -153,7 +153,7 @@ def main():
                     name, h, k, ck["e_h"], ck["e_h2"], ck["R"], ck["p"], ck["e_ref"], states))
             else:
                 L.append("| %s | %.3e | %d | — | — | — | — | — | %s |" % (name, h, k, states))
-    for c8 in ("SLABprm_64", "KHr_64_wz", "KHm_64_wz"):
+    for c8 in ("SLABprm_64", "KHr_64_wz", "KHm_64_wz", "SLABprm_64_wz"):
         L += h8_section(c8)
     # (old single-case slab block retired)
     r8 = None
