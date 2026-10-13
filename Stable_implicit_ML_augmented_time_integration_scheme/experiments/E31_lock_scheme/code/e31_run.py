@@ -140,7 +140,7 @@ GUARD_C = {"H": 1e-3, "S": 1e-3, "K": 1e-2}
 # Amendment 1 (Sanaa 2026-10-12): reconstruction is an ARM, not a family property.  Every case runs linear upwind-5
 # (default); cloud, blast and both Kelvin-Helmholtz states also run every test with WENO5-Z (entry suffix '+weno5z').
 RECON_ARMS = {"linear": "UPWIND5", "weno5z": "WENO5Z"}
-WENO_CASES = ("BLOBcm_64", "B2_64", "KHr_64", "KHm_64")
+WENO_CASES = ("BLOBcm_64", "B2_64", "KHr_64", "KHm_64", "SLABprm_64", "Q1a_128")   # + E36 1.1 (slab, weak heater)
 RUN = {"recon": "UPWIND5"}
 TS_ONE = 100                                        # one-step cells: t_s = t0 + 100 units (spec 4.4 C3)
 H_RAMP = 8.0                                        # spec 4.2: K = ceil(log2(M / 8)), K >= 1
@@ -599,6 +599,15 @@ def step_setup(cx, case):
     cfg = Z.P.cfg(Z.P.NEW, tau_in=conf["tau_in"])
     vcfg = {"items": conf["items"], "rec": None}
     chk = table1_check(case, fam, conf, cfg, arm, cls_arm)
+    if E36["on"]:                                     # E36 1: item 3 off with tangent products, item 5 off with the slope
+        drop = ({3} if E36["xtan"] else set()) | ({5} if E36["xslope"] else set())
+        conf = dict(conf, items=tuple(i for i in conf["items"] if i not in drop))
+        vcfg = {"items": conf["items"], "rec": None}
+        if case == "HOT_64":
+            Z.X.CONF["heater"] = dict(Z.X.CONF["heater"], items=conf["items"])
+        cls = e36_cls(cls, cx)
+        chk["e36"] = {"chord": "exact tangent x2 per vector" if E36["xtan"] else "FD",
+                      "slope": "exact tangent" if E36["xslope"] else "FD", "items": list(conf["items"])}
     if JVP["on"]:
         cls = jvp_cls(cls, cx)
         chk["products"] = "chord: exact forward-mode tangent (option +jvp, spec 4.6(b)); slope FD"
@@ -735,6 +744,17 @@ def post_step(S, st, rec, fam, ramp=False):
         pred = lw["pred"] + (lw["n_p"] + 1)
         rec["f_law"] = dict(lw, mode="central slope (+1 f per true residual)", pred=pred,
                             ok=(rec.get("n_f") == pred))
+    if E36["on"]:
+        nt = int(getattr(st, "_e31_ntan", 0))
+        lw = rec["f_law"]
+        rec["n_tan"] = nt
+        pred_f = (lw["n_p"] + 1) if E36["xslope"] else (2 * (lw["n_p"] + 1))
+        pred_t = ((lw["n_p"] + 1) if E36["xslope"] else 0) + ((2 * lw["n_K"]) if E36["xtan"] else 0)
+        rec["f_law"] = dict(lw, mode="E36 exact products", pred=pred_f, pred_tan=pred_t, n_tan=nt,
+                            ok=(rec.get("n_f") == pred_f and nt == pred_t))
+        if INSTR["on"]:
+            instr_collect(rec)
+        rec["nonfinite_events"] = int(not rec.get("finite", True) or str(rec.get("stop_fired", "")).startswith("nonfinite"))
     rec["deferred_passes"] = deferred_of(rec)
     return rec
 
@@ -749,6 +769,7 @@ def _sha_arr(a):
 
 def run_one_step(S, cx, hist, dt, mem, e_hist, j, M):
     hook_reset()
+    instr_reset()
     k = DUMP["k"]
     if DUMP["dir"]:                                       # XDUMP: every input of the step, before it runs
         arrs = {x: Z.np.asarray(hist[x]) for x in HKEYS if hist.get(x) is not None}
@@ -813,6 +834,7 @@ def warm(S, cx, hist, dt, mem, e_hist=()):
     del w_
     gc.collect()
     hook_reset()
+    instr_reset()
     return time.perf_counter() - t1
 
 
@@ -820,17 +842,22 @@ def taylor_hist(cx, u0, s):
     """ts1 history at size s (c1_gate.taylor_hist, theta = 1): u_{-1} = u0 - s f0, f_{-1} = f0 - s Jf0 (2 f)."""
     S6 = Z.S6
     f0 = S6.sync(cx.ops._f(u0))
-    Jf0 = S6.sync(cx.jf(u0, f0))
+    E36["count_start"] = True
+    try:
+        Jf0 = S6.sync(cx.jf(u0, f0))
+    finally:
+        E36["count_start"] = False
     nrm = S6.Norm(u0)
     diag = {"norm_f0": nrm(f0), "norm_s_Jf0": nrm(s * Jf0)}
-    return {"un1": u0 - s * f0, "fn1": f0 - s * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, 2, diag
+    nf = 1 if E36["xslope"] else 2                    # E36: J f0 by the tangent (counted in E36['start_tan'])
+    return {"un1": u0 - s * f0, "fn1": f0 - s * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, nf, diag
 
 
 KEEP_RAMP = ("j", "status", "stop_fired", "failed", "fail_reason", "passes", "inner_its_per_pass", "inner_cap_hits", "G0",
              "G_norms_true", "G_final_over_G0", "n_true_G", "n_f", "f_by_purpose", "item5_applied", "n_L", "n_Lk",
              "n_A", "n_Minv", "cg_its_heat", "cg_its_total", "n_pred_cg_its", "wall_s", "e1_log", "guard_refusals",
              "e_raw_final", "heat_r2", "heat_cg_its_r2", "heat_cg_per_Minv", "f_law", "finite", "e16",
-             "deferred_passes")
+             "deferred_passes", "n_tan", "instr", "nonfinite_events")
 
 
 RESETS = []
@@ -947,8 +974,12 @@ def hermite_cls(base):
 def hermite_hist(cx, u0, h):
     S6 = Z.S6
     f0 = S6.sync(cx.ops._f(u0))
-    Jf0 = S6.sync(cx.jf(u0, f0))
-    return {"un1": h * f0, "fn1": h * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, 2
+    E36["count_start"] = True
+    try:
+        Jf0 = S6.sync(cx.jf(u0, f0))
+    finally:
+        E36["count_start"] = False
+    return {"un1": h * f0, "fn1": h * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, (1 if E36["xslope"] else 2)
 
 
 def hermite_step(S, cx, u0, h, M, eid, tag):
@@ -1147,6 +1178,181 @@ def slope_fd_error(st, u, fu, arm):
     return {"rel": float(nrm(Jarm - Jref) / nrm(Ndref)), "Ndot_ref_norm": float(nrm(Ndref)),
             "ref": "central 1e-5 Richardson (e, e/2)", "diag_f_calls": 4 + (1 if arm and SLOPE_ARMS[arm][0] == "central"
                                                                               else 1)}
+
+
+# ------------------------------------------------------------------------------------------------ E36 (exact products)
+E36 = {"xtan": False, "xslope": False, "on": False, "mech": False, "start_tan": 0, "unit": None}
+E36_WENO = ("BLOBcm_64", "B2_64", "SLABprm_64", "Q1a_128")      # E36 1.1: WENO5-Z here, linear weights elsewhere
+
+
+def e36_cls(base, cx):
+    """E36 v1 section 1, two of the three switches (the third is the reconstruction arm '+weno5z'):
+      xtan    the chord products J v by the forward-mode tangent of the same discrete f (ops._jC = jax.jvp of the
+              lane residual; WENO5-Z: its stable-tangent custom JVP), applied TWICE per Krylov vector on every family
+              (J v and J (J v) in A = E - dt EW_{n+1}(J - L_n) - dt^2 EW_d (J - L_n) J): item 3 off (set in
+              step_setup), so StepR.Aparts takes both products; chord point u_n (H, S) or the rebuilt point (K)
+      xslope  the slope Ndot = (J - L_n) f by ONE tangent application, J f = jvp(f, u; f(u)), no epsilon; item 5 off
+    Tangent applications are counted (_e31_ntan); f is counted as before (n_f = n_p + 1 per step)."""
+    jC = cx.ops._jC
+    xt, xs = E36["xtan"], E36["xslope"]
+
+    class E36Step(base):
+        if xs:
+            def Geval(self, u, F):
+                fu = self.f(u)
+                self._e31_ntan = getattr(self, "_e31_ntan", 0) + 1
+                Jfu = jC(u, fu)
+                N, Nd = self.FMm.NNd(self.L, u, fu, Jfu)
+                lhs = self.FMm.Lhs8(self.L, self.dt, u, N, Nd)
+                return F - lhs, {"fu": fu, "Jfu": Jfu, "N": N, "Nd": Nd, "lhs": lhs, "e": 0.0, "slope": "exact tangent"}
+        if xt:
+            def jfd(self, v, cat, diag=False):
+                if diag:
+                    return base.jfd(self, v, cat, diag)
+                self._e31_ntan = getattr(self, "_e31_ntan", 0) + 1
+                pt = self.Au if hasattr(type(self), "n_clear") else self.un
+                return jC(pt, v)
+    E36Step.FMm = F.R.FM
+    E36Step.__name__ = "E36Step_" + base.__name__
+    return E36Step
+
+
+def e36_unit(cx, n=11):
+    """t_tan / t_f: one tangent application against one f, same machine, same round, interleaved, median of n."""
+    return tangent_cost(cx, n)
+
+
+def fd_equiv(rec, fam, ramp, first_regular):
+    """E36 section 3: the family's Table-1 FD law on the run's own n_p, n_K: 2(n_p + 1) - delta + c_v n_K, c_v = 1 (H,
+    item 3) / 2 (S, K), delta = 1 on H steps that would have had a stored slope (every regular step after the first;
+    never on ramp steps)."""
+    npas = int(rec.get("passes") or 0)
+    nK = sum(int(x or 0) for x in (rec.get("inner_its_per_pass") or []))
+    delta = 1 if (fam == "H" and not ramp and not first_regular) else 0
+    return 2 * (npas + 1) - delta + CV[fam] * nK
+
+
+# ---------------------------------------------------------------- E36 instruments (every cell)
+INSTR = {"on": False, "fns": None, "capw": None, "iter": [], "prev_masks": None, "prev_om": None, "t": 0.0}
+CAPW = {"on": False, "list": []}
+
+
+def install_instruments36(cx):
+    """E36 section 2.3, per true residual (every Newton iterate): the positivity-limiter mask summary (faces limited,
+    newly limited, released vs the previous iterate; E27 o1_frozen capture, limiter itself unchanged) and, on WENO5-Z
+    cells, the number of reconstruction outputs whose WENO5-Z weights moved by max_k |d omega_k| > 0.1 between
+    consecutive iterates (weights recomputed from the stencil's own inputs by the WENO5-Z formula of the live
+    instance: beta_k, tau = |beta_0 - beta_2|, alpha_k = d_k (1 + tau/(beta_k + eps)), omega = alpha / sum alpha).
+    Diagnostic f calls are separate, timed apart (t_diag, excluded from the step wall), and not in n_f."""
+    import o1_frozen as FR
+    jax, jnp = Z.jax, Z.jnp
+    if getattr(Z.L, "jnp", None) is None:
+        Z.L.jnp = Z.jnp
+    fns = FR.install(cx.ops.RC, Z.L.make_counted)
+    INSTR["fns"] = fns
+    rs = cx.ops.RC.ss.convective_flux_solver.reconstruction_stencil
+    if type(rs).__name__ == "WENO5Z" or getattr(rs.reconstruct_xi, "_e2_stable_tangent", False):
+        prev = rs.reconstruct_xi
+        dr, eps = rs._dr, rs.eps
+
+        def cap_new(buffer, axis, j, dx=None, **kw):
+            y = prev(buffer, axis, j, dx=dx, **kw)
+            if CAPW["on"]:
+                u0, u1, u2, u3, u4 = [buffer[sl] for sl in rs.s_[j][axis]]
+                b0 = 13.0 / 12.0 * jnp.square(u0 - 2 * u1 + u2) + 0.25 * jnp.square(u0 - 4 * u1 + 3 * u2)
+                b1 = 13.0 / 12.0 * jnp.square(u1 - 2 * u2 + u3) + 0.25 * jnp.square(u1 - u3)
+                b2 = 13.0 / 12.0 * jnp.square(u2 - 2 * u3 + u4) + 0.25 * jnp.square(3 * u2 - 4 * u3 + u4)
+                tau = jnp.abs(b0 - b2)
+                al = [dr[k] * (1.0 + tau / (bk + eps)) for k, bk in enumerate((b0, b1, b2))]
+                S_ = al[0] + al[1] + al[2]
+                CAPW["list"].append(jnp.stack([a / S_ for a in al]))
+            return y
+        cap_new._e2_stable_tangent = getattr(prev, "_e2_stable_tangent", False)
+        rs.reconstruct_xi = cap_new
+        RC = cx.ops.RC
+
+        def g(u):
+            CAPW["on"], CAPW["list"] = True, []
+            try:
+                out = RC.f(u)
+                oms = tuple(CAPW["list"])
+            finally:
+                CAPW["on"] = False
+            return out, oms
+        INSTR["capw"] = jax.jit(g)
+    base_geval = F.R.StepR.geval_cat
+
+    def geval_cat(self, u, Fv):
+        out = base_geval(self, u, Fv)
+        if INSTR["on"]:
+            t1 = time.perf_counter()
+            rec = {"k": len(INSTR["iter"])}
+            _, cnt, masks = fns["cap"](u)
+            rec["lim_count"] = [float(x) for x in jnp.asarray(cnt)]
+            pm = INSTR["prev_masks"]
+            if pm is not None:
+                new = rel = 0
+                for key, m in masks.items():
+                    a = jnp.asarray(m).astype(jnp.int8)
+                    b = jnp.asarray(pm[key]).astype(jnp.int8)
+                    new += int(jnp.sum((a == 1) & (b == 0)))
+                    rel += int(jnp.sum((a == 0) & (b == 1)))
+                rec["lim_new"], rec["lim_released"] = new, rel
+            INSTR["prev_masks"] = masks
+            if INSTR["capw"] is not None:
+                _, oms = INSTR["capw"](u)
+                po = INSTR["prev_om"]
+                if po is not None:
+                    rec["weno_moves_gt_0p1"] = int(sum(int(jnp.sum(jnp.max(jnp.abs(a - b), axis=0) > 0.1))
+                                                       for a, b in zip(oms, po)))
+                INSTR["prev_om"] = oms
+            INSTR["iter"].append(rec)
+            self.t_diag = getattr(self, "t_diag", 0.0) + time.perf_counter() - t1
+        return out
+    F.R.StepR.geval_cat = geval_cat
+    return {"limiter_masks": True, "weno_weights": INSTR["capw"] is not None}
+
+
+def instr_reset():
+    INSTR.update(iter=[], prev_masks=None, prev_om=None)
+
+
+def instr_collect(rec):
+    it = list(INSTR["iter"])
+    rec["instr_per_iterate"] = it
+    rec["instr"] = {"iterates": len(it),
+                    "lim_flips_total": sum(int(x.get("lim_new", 0)) + int(x.get("lim_released", 0)) for x in it),
+                    "lim_flips_last": (int(it[-1].get("lim_new", 0)) + int(it[-1].get("lim_released", 0))) if it else None,
+                    "weno_moves_total": sum(int(x.get("weno_moves_gt_0p1", 0)) for x in it)
+                    if INSTR["capw"] is not None else None,
+                    "weno_moves_last": int(it[-1].get("weno_moves_gt_0p1", 0)) if (it and INSTR["capw"] is not None)
+                    else None,
+                    "faces_limited_last": it[-1].get("lim_count") if it else None}
+
+
+def e36_accounting(row, fam, unit):
+    """E36 section 3, the four cost columns: true f; true tangents; true wall (+ t_tan / t_f); FD-equivalent f by the
+    family's Table-1 law on the run's own n_p, n_K; FD-equivalent wall = W_true - n_tan t_tan + (f_eq - f_true) t_f."""
+    st = row.get("start") or {}
+    ss = row.get("steps") or []
+    rs = st.get("ramp_steps") or []
+    if row.get("kind") == "ONE" or row.get("step"):
+        ss = [row["step"]] if row.get("step") else ss
+    first_j = ss[0]["j"] if ss else None
+    f_true = int(st.get("f_start") or 0) + sum(int(x.get("n_f") or 0) for x in ss)
+    t_true = int(E36.get("start_tan") or 0) + sum(int(x.get("n_tan") or 0) for x in rs) + \
+        sum(int(x.get("n_tan") or 0) for x in ss)
+    f_true_ramp = sum(int(x.get("n_f") or 0) for x in rs)
+    f_eq = (2 if st.get("f_calls_ts1_hist") else 0) + sum(fd_equiv(x, fam, True, False) for x in rs) + \
+        sum(fd_equiv(x, fam, False, x.get("j") == first_j) for x in ss)
+    w_true = float(st.get("wall_start_s") or 0.0) + sum(float(x.get("wall_s") or 0.0) for x in ss)
+    tt, tf = (unit or {}).get("t_jvp_median_s"), (unit or {}).get("t_f_median_s")
+    w_eq = (w_true - t_true * tt + (f_eq - f_true) * tf) if (tt is not None and tf is not None) else None
+    return {"true_f": f_true, "true_tangents": t_true, "true_wall_s": w_true,
+            "t_tan_over_t_f": (unit or {}).get("jvp_over_f"), "fd_equiv_f": f_eq, "fd_equiv_wall_s": w_eq,
+            "note": "f_true includes the ramp's f (in f_start); f_eq: ts1 history 2 f + the family law per ramp step "
+                    "(delta 0) and per step (delta 1 on H after the first regular step)",
+            "f_true_ramp": f_true_ramp}
 
 
 def g6(x):
@@ -1590,7 +1796,14 @@ def run_entry(eid):
     opts = eid.split("|")[3].split("+")[1:]
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie",
-                         "perun", "jvp"} | set(SLOPE_ARMS), opts
+                         "perun", "jvp", "e36", "xtan", "xslope", "mech"} | set(SLOPE_ARMS), opts
+    E36["xtan"] = ("e36" in opts) or ("xtan" in opts)
+    E36["xslope"] = ("e36" in opts) or ("xslope" in opts)
+    E36["on"] = E36["xtan"] or E36["xslope"]
+    E36["mech"] = "mech" in opts
+    if E36["on"] and not E36["mech"]:                 # E36 1.1: the reconstruction follows the case
+        assert ("weno5z" in opts) == (case in E36_WENO), ("E36 reconstruction rule (section 1.1)", case, opts)
+    assert not (E36["on"] and "jvp" in opts), opts
     JVP["on"] = "jvp" in opts
     sl = [o for o in opts if o in SLOPE_ARMS]
     assert len(sl) <= 1, opts
@@ -1631,7 +1844,20 @@ def run_entry(eid):
         return 0
     O._capture()
     forbid_rk3(cx)
-    tcost = tangent_cost(cx) if JVP["on"] else None
+    tcost = tangent_cost(cx) if (JVP["on"] or E36["on"]) else None
+    E36["start_tan"] = 0
+    if E36["on"]:
+        E36["unit"] = tcost
+        if E36["xslope"]:                             # start / history quotients J f by the tangent as well (no eps)
+            def jf_tan(u, fu):                        # counted only inside the charged start (ts1 / Hermite)
+                if E36.get("count_start"):
+                    E36["start_tan"] += 1
+                return cx.ops._jC(u, fu)
+            cx.jf = jf_tan
+        INSTR["on"] = True
+        instr_info = install_instruments36(cx)
+    else:
+        instr_info = None
     stall2g_install()
     install_ramp_predictor()
     if "conv" in opts:
@@ -1677,6 +1903,11 @@ def run_entry(eid):
     if JVP["on"]:
         row["products"] = "chord by the exact forward-mode tangent (spec 4.6(b)); slope FD"
         row["tangent_cost"] = tcost
+    if E36["on"]:
+        row["e36"] = {"switches": {"chord_tangent": E36["xtan"], "slope_tangent": E36["xslope"],
+                                   "reconstruction": RUN["recon"]}, "mechanism_cell": E36["mech"],
+                      "tangent_cost": tcost, "instruments": instr_info,
+                      "accounting": e36_accounting(row, CASES31[case]["fam"], tcost)}
     if SLOPE["arm"] or kind == "ONE":
         row["slope_arm"] = SLOPE["arm"] or "base (one-sided 1e-7)"
     row["set_info"] = info
@@ -1854,6 +2085,47 @@ def selftest():
     assert 8 < r1 < 12 and 80 < r2 < 120 and errs["Richardson 1e-2"] < errs["central 1e-3"], errs
     out["slope_formula_orders"] = {"one-sided ratio (x10 eps)": r1, "central ratio (x10 eps)": r2,
                                    "Richardson 1e-2 rel err": errs["Richardson 1e-2"]}
+    # 4e. E36 FD-equivalent law (section 3) reproduces the RECORDED n_f of FD-variant runs (weekend tsr / ts1 cells
+    #     and lane R's own Stage-0 cells): it is the Table-1 law with delta on H steps after the first regular step
+    hit = miss = 0
+    for sub, fam in (("E27_order4_recovery/results/C1_pf_tsr/entries", "H"), ("E27_order4_recovery/results/C1_hb/entries",
+                                                                              "H"),
+                     ("E31_lock_scheme/results/R/entries", None)):
+        d = os.path.join(EXP, sub)
+        if not os.path.isdir(d):
+            continue
+        for fn in sorted(os.listdir(d)):
+            if not fn.endswith(".json") or (fam is None and not fn.startswith("OURS__")) or "+" in fn:
+                continue
+            r = json.load(open(os.path.join(d, fn)))["row"]
+            fm = fam or CASES31.get(r.get("case"), {}).get("fam")
+            ss = r.get("steps") or []
+            if not ss or not fm:
+                continue
+            j0 = ss[0]["j"]
+            for x in ss:
+                if x.get("failed") or x.get("n_f") is None:
+                    continue
+                ok = fd_equiv(x, fm, False, x["j"] == j0) == int(x["n_f"])
+                hit, miss = hit + ok, miss + (not ok)
+            for x in (r.get("start") or {}).get("ramp_steps") or []:
+                if x.get("n_f") is not None and not x.get("failed"):
+                    ok = fd_equiv(x, fm, True, False) == int(x["n_f"])
+                    hit, miss = hit + ok, miss + (not ok)
+    assert miss == 0 and hit > 1000, (hit, miss)
+    out["e36_fd_equiv_law_on_fd_records"] = {"steps_reproduced": hit, "mismatches": miss}
+    # 4f. E36 accounting arithmetic on a synthetic cell
+    E36["start_tan"] = 1
+    row_ = {"start": {"f_start": 1 + 7, "f_calls_ts1_hist": 1, "wall_start_s": 2.0,
+                      "ramp_steps": [{"passes": 2, "inner_its_per_pass": [1, 1], "n_f": 3, "n_tan": 7}]},
+            "steps": [{"j": 2, "passes": 2, "inner_its_per_pass": [2, 1], "n_f": 3, "n_tan": 9, "wall_s": 1.0},
+                      {"j": 3, "passes": 1, "inner_its_per_pass": [2], "n_f": 2, "n_tan": 6, "wall_s": 0.5}]}
+    acc = e36_accounting(row_, "H", {"t_jvp_median_s": 0.02, "t_f_median_s": 0.01, "jvp_over_f": 2.0})
+    want_feq = 2 + (2 * 3 + 2) + (2 * 3 + 3) + (2 * 2 - 1 + 2)
+    want_w = 3.5 - (1 + 7 + 9 + 6) * 0.02 + (want_feq - (8 + 3 + 2)) * 0.01
+    assert acc["fd_equiv_f"] == want_feq and abs(acc["fd_equiv_wall_s"] - want_w) < 1e-12 and         acc["true_tangents"] == 23 and acc["true_f"] == 13, acc
+    E36["start_tan"] = 0
+    out["e36_accounting_arithmetic"] = "ok"
     # 5. spec constants
     assert GUARD_C == {"H": 1e-3, "S": 1e-3, "K": 1e-2} and CV == {"H": 1, "S": 2, "K": 2}
     assert json.load(open(os.path.join(GATECFG, "config.json")))["set"] == "pe_pfloor"

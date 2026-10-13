@@ -139,3 +139,74 @@ ONE|TGVL_128|x5|ts100+conv+c7
 ONE|TGVL_128|x10|ts100+conv+c7
 # --- switches-off identity (vs SMOKE|TGVm_64|x10|n3)
 SMOKE|TGVm_64|x10|n4
+# ===== E36 v1 batch 1 (section 2.1): the WENO cases, exact products (+e36 = chord tangent x2 + exact slope,
+#       items 3/5 off) + WENO5-Z; behind lanes DS / DH reference entries for the slab and weak heater (launcher order)
+# smoke first: f(u0) = stored lane f (WENO5-Z) on the slab and weak heater is asserted at context creation -> a failure is a STOP
+SMOKE|SLABprm_64|x10|n3+weno5z+e36
+SMOKE|Q1a_128|x90|n3+weno5z+e36
+# the two former E31 4.6(b) cells (E36's first cells): cloud 1x; KHr 10x WENO5-Z as a mechanism cell only (+mech)
+OURS|BLOBcm_64|x1|base+weno5z+e36
+OURS|KHr_64|x10|base+weno5z+e36+mech
+# full Stage-0 ladders, production solve (ceiling rungs on the extended window where the case has one)
+OURS|BLOBcm_64|x2|base+weno5z+e36
+OURS|BLOBcm_64|x5|base+weno5z+e36
+OURS|BLOBcm_64|x10|base+weno5z+e36
+OURS|BLOBcm_64|x20|base+weno5z+e36
+OURS|BLOBcm_64|x50|base+weno5z+e36
+OURS|BLOBcm_64|x62|base+weno5z+e36
+OURS|BLOBcm_64|x75|base+weno5z+e36
+OURS|BLOBcm_64|x100|base+weno5z+e36
+OURS|B2_64|x1|base+weno5z+e36
+OURS|B2_64|x2|base+weno5z+e36
+OURS|B2_64|x5|base+weno5z+e36
+OURS|B2_64|x10|base+weno5z+e36
+OURS|B2_64|x20|base+weno5z+e36
+OURS|SLABprm_64|x1|base+weno5z+e36
+OURS|SLABprm_64|x2|base+weno5z+e36
+OURS|SLABprm_64|x3|base+weno5z+e36
+OURS|SLABprm_64|x5|base+weno5z+e36
+OURS|SLABprm_64|x10|base+weno5z+e36
+OURS|SLABprm_64|x20|base+weno5z+e36
+OURS|SLABprm_64|x32|base+weno5z+e36
+OURS|SLABprm_64|x50|base+weno5z+e36
+OURS|Q1a_128|x10|base+weno5z+e36
+OURS|Q1a_128|x20|base+weno5z+e36
+OURS|Q1a_128|x50|base+weno5z+e36
+OURS|Q1a_128|x90|base+weno5z+e36
+OURS|Q1a_128|x300|base+weno5z+e36
+OURS|Q1a_128|x400|ext+weno5z+e36
+OURS|Q1a_128|x540|ext+weno5z+e36
+OURS|Q1a_128|x675|ext+weno5z+e36
+OURS|Q1a_128|x900|ext+weno5z+e36
+# converged-solve order cells 2/5/10 (cloud, slab)
+OURS|BLOBcm_64|x2|base+weno5z+e36+conv
+OURS|BLOBcm_64|x5|base+weno5z+e36+conv
+OURS|BLOBcm_64|x10|base+weno5z+e36+conv
+OURS|SLABprm_64|x2|base+weno5z+e36+conv
+OURS|SLABprm_64|x5|base+weno5z+e36+conv
+OURS|SLABprm_64|x10|base+weno5z+e36+conv
+# one-step cells (Table C3) at the ladder values with reference states (t_s = t0 + 100 units, M <= 100)
+ONE|BLOBcm_64|x1|ts100+weno5z+e36
+ONE|BLOBcm_64|x2|ts100+weno5z+e36
+ONE|BLOBcm_64|x5|ts100+weno5z+e36
+ONE|BLOBcm_64|x10|ts100+weno5z+e36
+ONE|BLOBcm_64|x20|ts100+weno5z+e36
+ONE|BLOBcm_64|x50|ts100+weno5z+e36
+ONE|BLOBcm_64|x75|ts100+weno5z+e36
+ONE|BLOBcm_64|x100|ts100+weno5z+e36
+ONE|B2_64|x1|ts100+weno5z+e36
+ONE|B2_64|x2|ts100+weno5z+e36
+ONE|B2_64|x5|ts100+weno5z+e36
+ONE|B2_64|x10|ts100+weno5z+e36
+ONE|B2_64|x20|ts100+weno5z+e36
+ONE|SLABprm_64|x1|ts100+weno5z+e36
+ONE|SLABprm_64|x2|ts100+weno5z+e36
+ONE|SLABprm_64|x3|ts100+weno5z+e36
+ONE|SLABprm_64|x5|ts100+weno5z+e36
+ONE|SLABprm_64|x10|ts100+weno5z+e36
+ONE|SLABprm_64|x20|ts100+weno5z+e36
+ONE|SLABprm_64|x50|ts100+weno5z+e36
+ONE|Q1a_128|x10|ts100+weno5z+e36
+ONE|Q1a_128|x20|ts100+weno5z+e36
+ONE|Q1a_128|x50|ts100+weno5z+e36
+ONE|Q1a_128|x90|ts100+weno5z+e36
