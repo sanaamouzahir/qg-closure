@@ -1,6 +1,6 @@
 # Lane S — Stage 1 on the EXACT-PRODUCT base (E36 v1.3 sec 0; +e36 = tangent products + exact slope), linear weights, S family.
 # One change against the E36 batch-2 cell with the ramp start (lane R's queue_R_e36_batch2.txt). Rungs = E31 Stage-0 ladders incl. bisection rungs;
-# if batch 2 moves a ceiling, lane S adds the new rungs/bisection. Appended by the launcher when E36 batch 2 is in. No WENO5-Z.
+# if batch 2 moves a ceiling, lane S adds the new rungs/bisection. Appended by the launcher when E36 batch 2 is in. No WENO5-Z except the slab, whose E36 base is WENO5-Z (sec 1.1).
 # (1) converged x oracle at 2/5/10 (A M^2: start vs per step, FD-free slope)
 OURS|TGVL_128|x2|base+conv+e36+oracle
 OURS|TGVL_128|x5|base+conv+e36+oracle
@@ -336,55 +336,55 @@ OURS|KHr_64|x10|base+conv+e36+ts2
 OURS|KHm_64|x2|base+conv+e36+ts2
 OURS|KHm_64|x5|base+conv+e36+ts2
 OURS|KHm_64|x10|base+conv+e36+ts2
-# --- slab, LINEAR + exact (E36 v1.3 sec 2.1 linear+exact arm; +lin = runner's E36 1.3 linear+exact arm)
+# --- slab: E36 base = WENO5-Z + exact products (E36 v1.3 sec 1.1); ramp counterpart = lane R's batch-1 WENO5-Z slab cells
 # (1) converged x oracle at 2/5/10 (A M^2: start vs per step, FD-free slope)
-OURS|SLABprm_64|x2|base+conv+e36+oracle+lin
-OURS|SLABprm_64|x5|base+conv+e36+oracle+lin
-OURS|SLABprm_64|x10|base+conv+e36+oracle+lin
+OURS|SLABprm_64|x2|base+conv+e36+oracle+weno5z
+OURS|SLABprm_64|x5|base+conv+e36+oracle+weno5z
+OURS|SLABprm_64|x10|base+conv+e36+oracle+weno5z
 # (2) converged x hermite
-OURS|SLABprm_64|x2|base+conv+e36+hermite+lin
-OURS|SLABprm_64|x5|base+conv+e36+hermite+lin
-OURS|SLABprm_64|x10|base+conv+e36+hermite+lin
+OURS|SLABprm_64|x2|base+conv+e36+hermite+weno5z
+OURS|SLABprm_64|x5|base+conv+e36+hermite+weno5z
+OURS|SLABprm_64|x10|base+conv+e36+hermite+weno5z
 # (3) production ladders x oracle (ramp = E36 batch-2 cells, lane R)
-OURS|SLABprm_64|x1|base+e36+oracle+lin
-OURS|SLABprm_64|x2|base+e36+oracle+lin
-OURS|SLABprm_64|x3|base+e36+oracle+lin
-OURS|SLABprm_64|x5|base+e36+oracle+lin
-OURS|SLABprm_64|x10|base+e36+oracle+lin
-OURS|SLABprm_64|x20|base+e36+oracle+lin
-OURS|SLABprm_64|x32|base+e36+oracle+lin
-OURS|SLABprm_64|x50|base+e36+oracle+lin
+OURS|SLABprm_64|x1|base+e36+oracle+weno5z
+OURS|SLABprm_64|x2|base+e36+oracle+weno5z
+OURS|SLABprm_64|x3|base+e36+oracle+weno5z
+OURS|SLABprm_64|x5|base+e36+oracle+weno5z
+OURS|SLABprm_64|x10|base+e36+oracle+weno5z
+OURS|SLABprm_64|x20|base+e36+oracle+weno5z
+OURS|SLABprm_64|x32|base+e36+oracle+weno5z
+OURS|SLABprm_64|x50|base+e36+oracle+weno5z
 # (3) production ladders x hermite (ramp = E36 batch-2 cells, lane R)
-OURS|SLABprm_64|x1|base+e36+hermite+lin
-OURS|SLABprm_64|x2|base+e36+hermite+lin
-OURS|SLABprm_64|x3|base+e36+hermite+lin
-OURS|SLABprm_64|x5|base+e36+hermite+lin
-OURS|SLABprm_64|x10|base+e36+hermite+lin
-OURS|SLABprm_64|x20|base+e36+hermite+lin
-OURS|SLABprm_64|x32|base+e36+hermite+lin
-OURS|SLABprm_64|x50|base+e36+hermite+lin
+OURS|SLABprm_64|x1|base+e36+hermite+weno5z
+OURS|SLABprm_64|x2|base+e36+hermite+weno5z
+OURS|SLABprm_64|x3|base+e36+hermite+weno5z
+OURS|SLABprm_64|x5|base+e36+hermite+weno5z
+OURS|SLABprm_64|x10|base+e36+hermite+weno5z
+OURS|SLABprm_64|x20|base+e36+hermite+weno5z
+OURS|SLABprm_64|x32|base+e36+hermite+weno5z
+OURS|SLABprm_64|x50|base+e36+hermite+weno5z
 # (3) production ladders x ts1 (ramp = E36 batch-2 cells, lane R)
-OURS|SLABprm_64|x1|base+e36+ts1+lin
-OURS|SLABprm_64|x2|base+e36+ts1+lin
-OURS|SLABprm_64|x3|base+e36+ts1+lin
-OURS|SLABprm_64|x5|base+e36+ts1+lin
-OURS|SLABprm_64|x10|base+e36+ts1+lin
-OURS|SLABprm_64|x20|base+e36+ts1+lin
-OURS|SLABprm_64|x32|base+e36+ts1+lin
-OURS|SLABprm_64|x50|base+e36+ts1+lin
+OURS|SLABprm_64|x1|base+e36+ts1+weno5z
+OURS|SLABprm_64|x2|base+e36+ts1+weno5z
+OURS|SLABprm_64|x3|base+e36+ts1+weno5z
+OURS|SLABprm_64|x5|base+e36+ts1+weno5z
+OURS|SLABprm_64|x10|base+e36+ts1+weno5z
+OURS|SLABprm_64|x20|base+e36+ts1+weno5z
+OURS|SLABprm_64|x32|base+e36+ts1+weno5z
+OURS|SLABprm_64|x50|base+e36+ts1+weno5z
 # (3) production ladders x ts2 (ramp = E36 batch-2 cells, lane R)
-OURS|SLABprm_64|x1|base+e36+ts2+lin
-OURS|SLABprm_64|x2|base+e36+ts2+lin
-OURS|SLABprm_64|x3|base+e36+ts2+lin
-OURS|SLABprm_64|x5|base+e36+ts2+lin
-OURS|SLABprm_64|x10|base+e36+ts2+lin
-OURS|SLABprm_64|x20|base+e36+ts2+lin
-OURS|SLABprm_64|x32|base+e36+ts2+lin
-OURS|SLABprm_64|x50|base+e36+ts2+lin
+OURS|SLABprm_64|x1|base+e36+ts2+weno5z
+OURS|SLABprm_64|x2|base+e36+ts2+weno5z
+OURS|SLABprm_64|x3|base+e36+ts2+weno5z
+OURS|SLABprm_64|x5|base+e36+ts2+weno5z
+OURS|SLABprm_64|x10|base+e36+ts2+weno5z
+OURS|SLABprm_64|x20|base+e36+ts2+weno5z
+OURS|SLABprm_64|x32|base+e36+ts2+weno5z
+OURS|SLABprm_64|x50|base+e36+ts2+weno5z
 # (4) converged x ts1 / ts2
-OURS|SLABprm_64|x2|base+conv+e36+ts1+lin
-OURS|SLABprm_64|x5|base+conv+e36+ts1+lin
-OURS|SLABprm_64|x10|base+conv+e36+ts1+lin
-OURS|SLABprm_64|x2|base+conv+e36+ts2+lin
-OURS|SLABprm_64|x5|base+conv+e36+ts2+lin
-OURS|SLABprm_64|x10|base+conv+e36+ts2+lin
+OURS|SLABprm_64|x2|base+conv+e36+ts1+weno5z
+OURS|SLABprm_64|x5|base+conv+e36+ts1+weno5z
+OURS|SLABprm_64|x10|base+conv+e36+ts1+weno5z
+OURS|SLABprm_64|x2|base+conv+e36+ts2+weno5z
+OURS|SLABprm_64|x5|base+conv+e36+ts2+weno5z
+OURS|SLABprm_64|x10|base+conv+e36+ts2+weno5z

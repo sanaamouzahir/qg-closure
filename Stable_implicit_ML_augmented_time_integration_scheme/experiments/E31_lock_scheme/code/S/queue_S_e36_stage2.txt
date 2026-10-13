@@ -1,4 +1,4 @@
-# Lane S — Stage 2 on the EXACT-PRODUCT base: pe_run (+perun) vs pe_pfloor (= E36 batch-2 cells), +e36, linear weights, ramp start; no WENO5-Z.
+# Lane S — Stage 2 on the EXACT-PRODUCT base: pe_run (+perun) vs pe_pfloor (= E36 batch-2 cells), +e36, linear weights, ramp start; no WENO5-Z except the slab (E36 base, sec 1.1).
 # One change against the E36 batch-2 cell. Rungs = E31 Stage-0 ladders incl. bisection rungs. Appended by the launcher when E36 batch 2 is in.
 # converged 2/5/10 first
 OURS|TGVL_128|x2|base+conv+e36+perun
@@ -84,15 +84,15 @@ OURS|KHm_64|x100|ext+e36+perun
 OURS|KHm_64|x150|ext+e36+perun
 OURS|KHm_64|x173|ext+e36+perun
 OURS|KHm_64|x200|ext+e36+perun
-# --- slab, LINEAR + exact (same caveat as in the Stage-1 file)
-OURS|SLABprm_64|x2|base+conv+e36+perun+lin
-OURS|SLABprm_64|x5|base+conv+e36+perun+lin
-OURS|SLABprm_64|x10|base+conv+e36+perun+lin
-OURS|SLABprm_64|x1|base+e36+perun+lin
-OURS|SLABprm_64|x2|base+e36+perun+lin
-OURS|SLABprm_64|x3|base+e36+perun+lin
-OURS|SLABprm_64|x5|base+e36+perun+lin
-OURS|SLABprm_64|x10|base+e36+perun+lin
-OURS|SLABprm_64|x20|base+e36+perun+lin
-OURS|SLABprm_64|x32|base+e36+perun+lin
-OURS|SLABprm_64|x50|base+e36+perun+lin
+# --- slab: E36 base = WENO5-Z + exact products (E36 v1.3 sec 1.1); pe_pfloor counterpart = lane R's batch-1 WENO5-Z slab cells
+OURS|SLABprm_64|x2|base+conv+e36+perun+weno5z
+OURS|SLABprm_64|x5|base+conv+e36+perun+weno5z
+OURS|SLABprm_64|x10|base+conv+e36+perun+weno5z
+OURS|SLABprm_64|x1|base+e36+perun+weno5z
+OURS|SLABprm_64|x2|base+e36+perun+weno5z
+OURS|SLABprm_64|x3|base+e36+perun+weno5z
+OURS|SLABprm_64|x5|base+e36+perun+weno5z
+OURS|SLABprm_64|x10|base+e36+perun+weno5z
+OURS|SLABprm_64|x20|base+e36+perun+weno5z
+OURS|SLABprm_64|x32|base+e36+perun+weno5z
+OURS|SLABprm_64|x50|base+e36+perun+weno5z
