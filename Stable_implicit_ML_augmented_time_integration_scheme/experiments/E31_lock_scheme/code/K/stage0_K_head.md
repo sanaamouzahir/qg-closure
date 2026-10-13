@@ -41,7 +41,7 @@ Spec: `spec/E31_spec.md` v2.2 (18:55), with rulings 1–11 in `spec/E31_rulings.
 - **Monotone in M.** Our linear-cloud errors are monotone in M: 1.25e-9, 4.74e-9, 5.32e-8, 7.47e-7, 1.11e-5, 3.67e-4. So are RK3's and the split's on every arm.
 - **Converged solve vs production (cloud linear, 2, 5, 10×).** End errors agree to ≤ 0.07 %, e.g. 7.4707e-7 vs 7.4651e-7 at 10×. The converged cells take 2–2.6× the f. So the production solve error is negligible here, and production order equals scheme order.
 - **`+lim` cells (blast, both arms, 1–20×).** ‖G‖ per pass is identical to the production cell on every step. The instrumentation does not change the path, and the frozen-mode self-test is bitwise.
-- **§4.3(b) ramp-cell re-check.** No K cell flagged. Between the first and second Δt step, inner iterations per pass and ‖G1‖/‖G0‖ stay within the thresholds. The e_est windows are uniform by construction (ruling 11).
+- **§4.3(b) ramp-cell re-check (addendum, from the step logs; full table in the section after Findings).** 27 production cells read (both arms, every rung), 0 flagged: the largest consecutive e_est ratio over the first eight Δt steps is 4.8 (blast linear 2×); first vs second Δt step, inner per pass and ‖G1‖/‖G0‖ stay within the 2× and 10× thresholds in every cell with two or more Δt steps. The e_est windows are uniform by construction (ruling 11).
 - **§4.3 identity with the weekend cells.** Not applicable. The weekend K cells (E30) used linear weights, the floor band and the RK3 start, and all three differ from Table 1.
 
 ## Findings
@@ -97,3 +97,9 @@ Spec: `spec/E31_spec.md` v2.2 (18:55), with rulings 1–11 in `spec/E31_rulings.
 - **Split cost.** Reported as f, f_heat, and f + r·f_heat with the measured r = t(f_heat)/t(f) (spec §3). The E26 f-equivalent including CG applications is shown beside it.
 - **Tight cells.** TIGHT cells were withdrawn (ruling 8). Converged-solve cells (`+conv`) ran at 2, 5 and 10× on both arms.
 - **Mid-run move to mit_normal_gpu.** The linear-arm runner cells ran on mit_normal_gpu (job 25700674, coordinator order) after the preemptable chain was starved for 5 h. The preemptable jobs were cancelled by ID. Runner claims and skip-if-done keep any entry from running twice.
+
+## §4.3(b) ramp-cell re-check — addendum (Sanaa's Stage-0 sign-off, owed item)
+
+Read from the step logs by `code/K/k_recheck.py`; no rerun. Criteria: (a) e_est of the first four Δt steps against the following four, flag on a jump > 10× between consecutive steps; (b) first Δt step against the second, flag on mean inner iterations per pass > 2× or ‖G1‖/‖G0‖ > 10× worse.
+
+RECHECK_TABLE

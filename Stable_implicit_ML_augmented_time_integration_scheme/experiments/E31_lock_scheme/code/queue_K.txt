@@ -85,3 +85,62 @@ OURS|B2_64|x10|base+lim
 OURS|B2_64|x20|base+lim
 # --- bisection (spec 1 admissible-dt rule): cloud linear 50x ok (7 steps), 75x fails -> one rung at 62x (brackets 1.24 / 1.21)
 OURS|BLOBcm_64|x62|base
+# ===== Stage 1 (spec 5; Sanaa signed off Stage 0 2026-10-13), K family, LINEAR arm only (coordinator): one change per cell vs Stage 0
+# starters: +oracle (comparator), +ts1, +ts2, +hermite (ramp fallback); ramp = the Stage-0 cells. Oracle converged cells first.
+# blast: no Stage-0 cell completes; its candidate cells are run and recorded as failures where they fail.
+OURS|BLOBcm_64|x2|base+conv+oracle
+OURS|BLOBcm_64|x5|base+conv+oracle
+OURS|BLOBcm_64|x10|base+conv+oracle
+OURS|B2_64|x2|base+conv+oracle
+OURS|B2_64|x5|base+conv+oracle
+OURS|B2_64|x10|base+conv+oracle
+OURS|BLOBcm_64|x1|base+oracle
+OURS|BLOBcm_64|x2|base+oracle
+OURS|BLOBcm_64|x5|base+oracle
+OURS|BLOBcm_64|x10|base+oracle
+OURS|BLOBcm_64|x20|base+oracle
+OURS|BLOBcm_64|x50|base+oracle
+OURS|BLOBcm_64|x62|base+oracle
+OURS|BLOBcm_64|x1|base+ts1
+OURS|BLOBcm_64|x2|base+ts1
+OURS|BLOBcm_64|x5|base+ts1
+OURS|BLOBcm_64|x10|base+ts1
+OURS|BLOBcm_64|x20|base+ts1
+OURS|BLOBcm_64|x50|base+ts1
+OURS|BLOBcm_64|x62|base+ts1
+OURS|BLOBcm_64|x1|base+ts2
+OURS|BLOBcm_64|x2|base+ts2
+OURS|BLOBcm_64|x5|base+ts2
+OURS|BLOBcm_64|x10|base+ts2
+OURS|BLOBcm_64|x20|base+ts2
+OURS|BLOBcm_64|x50|base+ts2
+OURS|BLOBcm_64|x62|base+ts2
+OURS|BLOBcm_64|x1|base+hermite
+OURS|BLOBcm_64|x2|base+hermite
+OURS|BLOBcm_64|x5|base+hermite
+OURS|BLOBcm_64|x10|base+hermite
+OURS|BLOBcm_64|x20|base+hermite
+OURS|BLOBcm_64|x50|base+hermite
+OURS|BLOBcm_64|x62|base+hermite
+OURS|B2_64|x1|base+oracle
+OURS|B2_64|x2|base+oracle
+OURS|B2_64|x5|base+oracle
+OURS|B2_64|x10|base+oracle
+OURS|B2_64|x20|base+oracle
+OURS|B2_64|x1|base+ts1
+OURS|B2_64|x2|base+ts1
+OURS|B2_64|x5|base+ts1
+OURS|B2_64|x10|base+ts1
+OURS|B2_64|x20|base+ts1
+OURS|B2_64|x1|base+ts2
+OURS|B2_64|x2|base+ts2
+OURS|B2_64|x5|base+ts2
+OURS|B2_64|x10|base+ts2
+OURS|B2_64|x20|base+ts2
+OURS|B2_64|x1|base+hermite
+OURS|B2_64|x2|base+hermite
+OURS|B2_64|x5|base+hermite
+OURS|B2_64|x10|base+hermite
+OURS|B2_64|x20|base+hermite
+# ===== spec v2.3 4.6(b) exact-tangent WENO5-Z cells: they live in queue_R.txt (lane R, EXACT-JVP READY 5ba2fb73) -- NOT duplicated here
+# (results dirs differ per lane, so a second copy would run twice): OURS|BLOBcm_64|x1|base+weno5z+jvp, OURS|KHr_64|x10|base+weno5z+jvp

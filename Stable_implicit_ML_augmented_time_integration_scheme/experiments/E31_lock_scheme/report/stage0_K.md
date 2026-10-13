@@ -41,7 +41,7 @@ Spec: `spec/E31_spec.md` v2.2 (18:55), with rulings 1–11 in `spec/E31_rulings.
 - **Monotone in M.** Our linear-cloud errors are monotone in M: 1.25e-9, 4.74e-9, 5.32e-8, 7.47e-7, 1.11e-5, 3.67e-4. So are RK3's and the split's on every arm.
 - **Converged solve vs production (cloud linear, 2, 5, 10×).** End errors agree to ≤ 0.07 %, e.g. 7.4707e-7 vs 7.4651e-7 at 10×. The converged cells take 2–2.6× the f. So the production solve error is negligible here, and production order equals scheme order.
 - **`+lim` cells (blast, both arms, 1–20×).** ‖G‖ per pass is identical to the production cell on every step. The instrumentation does not change the path, and the frozen-mode self-test is bitwise.
-- **§4.3(b) ramp-cell re-check.** No K cell flagged. Between the first and second Δt step, inner iterations per pass and ‖G1‖/‖G0‖ stay within the thresholds. The e_est windows are uniform by construction (ruling 11).
+- **§4.3(b) ramp-cell re-check (addendum, from the step logs; full table in the section after Findings).** 27 production cells read (both arms, every rung), 0 flagged: the largest consecutive e_est ratio over the first eight Δt steps is 4.8 (blast linear 2×); first vs second Δt step, inner per pass and ‖G1‖/‖G0‖ stay within the 2× and 10× thresholds in every cell with two or more Δt steps. The e_est windows are uniform by construction (ruling 11).
 - **§4.3 identity with the weekend cells.** Not applicable. The weekend K cells (E30) used linear weights, the floor band and the RK3 start, and all three differ from Table 1.
 
 ## Findings
@@ -97,6 +97,43 @@ Spec: `spec/E31_spec.md` v2.2 (18:55), with rulings 1–11 in `spec/E31_rulings.
 - **Split cost.** Reported as f, f_heat, and f + r·f_heat with the measured r = t(f_heat)/t(f) (spec §3). The E26 f-equivalent including CG applications is shown beside it.
 - **Tight cells.** TIGHT cells were withdrawn (ruling 8). Converged-solve cells (`+conv`) ran at 2, 5 and 10× on both arms.
 - **Mid-run move to mit_normal_gpu.** The linear-arm runner cells ran on mit_normal_gpu (job 25700674, coordinator order) after the preemptable chain was starved for 5 h. The preemptable jobs were cancelled by ID. Runner claims and skip-if-done keep any entry from running twice.
+
+## §4.3(b) ramp-cell re-check — addendum (Sanaa's Stage-0 sign-off, owed item)
+
+Read from the step logs by `code/K/k_recheck.py`; no rerun. Criteria: (a) e_est of the first four Δt steps against the following four, flag on a jump > 10× between consecutive steps; (b) first Δt step against the second, flag on mean inner iterations per pass > 2× or ‖G1‖/‖G0‖ > 10× worse.
+
+| cell | arm | status | accepted Δt steps | max consecutive e_est ratio (first 8 Δt steps) | first vs second Δt step: inner/pass; ‖G1‖/‖G0‖ | flags |
+|---|---|---|---|---|---|---|
+| OURS|B2_64|x10|base+weno5z | WENO5Z | failed_step | 0 | — | fewer than 2 Δt steps | none |
+| OURS|B2_64|x10|base | UPWIND5 | failed_step | 0 | — | fewer than 2 Δt steps | none |
+| OURS|B2_64|x1|base+weno5z | WENO5Z | failed_step | 199 | 2.06 | 2.5 vs 2.5; 0.00644 vs 0.00744 | none |
+| OURS|B2_64|x1|base | UPWIND5 | failed_step | 10 | 3.32 | 3 vs 2.5; 0.000649 vs 0.00234 | none |
+| OURS|B2_64|x20|base+weno5z | WENO5Z | failed_start | 0 | — | fewer than 2 Δt steps | none |
+| OURS|B2_64|x20|base | UPWIND5 | failed_start | 0 | — | fewer than 2 Δt steps | none |
+| OURS|B2_64|x2|base+weno5z | WENO5Z | failed_step | 48 | 1.76 | 3 vs 3; 0.0442 vs 0.044 | none |
+| OURS|B2_64|x2|base | UPWIND5 | failed_step | 4 | 4.8 | 2.5 vs 2.67; 0.109 vs 0.163 | none |
+| OURS|B2_64|x5|base+weno5z | WENO5Z | failed_step | 48 | 3.35 | 5 vs 5; 0.312 vs 0.331 | none |
+| OURS|B2_64|x5|base | UPWIND5 | failed_step | 29 | 2.85 | 4 vs 4.33; 0.0575 vs 0.0909 | none |
+| OURS|BLOBcm_64|x100|base+weno5z | WENO5Z | failed_start | 0 | — | fewer than 2 Δt steps | none |
+| OURS|BLOBcm_64|x100|base | UPWIND5 | failed_step | 0 | — | fewer than 2 Δt steps | none |
+| OURS|BLOBcm_64|x10|base+weno5z | WENO5Z | failed_step | 21 | 1.89 | 4 vs 4; 0.0172 vs 0.0328 | none |
+| OURS|BLOBcm_64|x10|base | UPWIND5 | ok | 39 | 1.37 | 3 vs 3; 0.00438 vs 0.00493 | none |
+| OURS|BLOBcm_64|x1|base+weno5z | WENO5Z | failed_step | 30 | 2.88 | 2 vs 2; 0.000402 vs 0.000422 | none |
+| OURS|BLOBcm_64|x1|base | UPWIND5 | ok | 399 | 2.71 | 2 vs 2; 0.000272 vs 0.000271 | none |
+| OURS|BLOBcm_64|x20|base+weno5z | WENO5Z | failed_step | 5 | 2.91 | 5.5 vs 5.67; 0.0425 vs 0.0812 | none |
+| OURS|BLOBcm_64|x20|base | UPWIND5 | ok | 19 | 1.53 | 4.5 vs 4; 0.00881 vs 0.0202 | none |
+| OURS|BLOBcm_64|x2|base+weno5z | WENO5Z | failed_step | 2 | 3.72 | 2 vs 2.5; 0.00246 vs 0.00594 | none |
+| OURS|BLOBcm_64|x2|base | UPWIND5 | ok | 199 | 2.44 | 2 vs 2; 0.00123 vs 0.00123 | none |
+| OURS|BLOBcm_64|x50|base+weno5z | WENO5Z | failed_step | 0 | — | fewer than 2 Δt steps | none |
+| OURS|BLOBcm_64|x50|base | UPWIND5 | ok | 7 | 1.54 | 13.5 vs 13.5; 0.195 vs 0.155 | none |
+| OURS|BLOBcm_64|x5|base+weno5z | WENO5Z | failed_step | 39 | 3.03 | 3 vs 3; 0.00955 vs 0.00614 | none |
+| OURS|BLOBcm_64|x5|base | UPWIND5 | ok | 79 | 1.98 | 3 vs 3; 0.00145 vs 0.00152 | none |
+| OURS|BLOBcm_64|x62|base | UPWIND5 | ok | 5 | 1.24 | 25.5 vs 24.5; 0.42 vs 0.424 | none |
+| OURS|BLOBcm_64|x75|base+weno5z | WENO5Z | failed_start | 0 | — | fewer than 2 Δt steps | none |
+| OURS|BLOBcm_64|x75|base | UPWIND5 | failed_step | 0 | — | fewer than 2 Δt steps | none |
+
+27 cells read, 0 flagged.
+
 
 ## shocked cloud, largest Mach, 64^3 — WENO5-Z (Δt_RK3 = 1.4733e-04, Δx = 1/64, window 400 Δt_RK3 = 0.05893)
 

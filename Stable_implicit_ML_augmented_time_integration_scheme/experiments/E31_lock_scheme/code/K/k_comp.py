@@ -18,7 +18,7 @@ Entries (one fresh python process per entry; skip-if-done; atomic JSON under res
   RK3|<c>|x<M>     RK3 at M h_RK3, M in {1, 1.25, 1.5, 2, 3}; n = floor(K/M) steps; unstable = non-finite or
                    err > 10 x |u_ref| (scheme norm of the reference state); x1 also saves its states at the error points
   RK3H|<c>         RK3 at h/2 to the window end (reference check); saves its states at the error points
-  RK3E|B2_64       RK3 at h/8 (blast only): errors of h, h/2, h/4 against h/8 at the error points
+  RK3E|<c>         RK3 at h/8 (blast both arms; cloud WENO5-Z arm per spec v2.3 4.6(c)): errors of h, h/2, h/4 vs h/8
   SPL|<c>|x<M>     corrected split (E23/E26 verbatim) at M h_RK3 on the case ladder
   SPLF|<c>         the split at its own largest stable step
   ONE|<c>|x<M>|rk3 one-step comparator from the reference state at t_s = t0 + 100 h_RK3: RK3, M substeps of h_RK3
@@ -107,7 +107,7 @@ def rk3_rungs(c):
 def case_entries(c, every=False):
     R = sorted(set(RK3_LADDER) | {1.75, 2.5}) if every else rk3_rungs(c)
     E = ["REF|%s" % c] + ["RK3|%s|x%s" % (c, mt(M)) for M in R] + ["RK3H|%s" % c]
-    if CASES[c]["base"] == "B2_64":
+    if CASES[c]["base"] == "B2_64" or c == "BLOBcm_64":   # blast both arms; cloud WENO5-Z arm: spec v2.3 4.6(c)
         E.append("RK3E|%s" % c)
     E += ["SPL|%s|x%s" % (c, mt(M)) for M in CASES[c]["ladder"]] + ["SPLF|%s" % c]
     E += ["ONE|%s|x%s|%s" % (c, mt(M), k) for M in CASES[c]["ladder"] for k in ("rk3", "spl")]
