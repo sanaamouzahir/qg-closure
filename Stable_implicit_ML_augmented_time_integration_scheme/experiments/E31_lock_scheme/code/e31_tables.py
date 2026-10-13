@@ -99,6 +99,10 @@ def recon_of(row):
 CONTRA = []
 
 
+class LimCell(Exception):
+    """'+lim' cells: diagnostic duplicates of the production cell (limiter instruments), never table rows."""
+
+
 def merge_errs(a, b, where):
     """In-run errors a, rescored b: identical where both exist (else a STOP, logged as a contradiction)."""
     out = dict(a)
@@ -124,6 +128,8 @@ def ours_cell(d):
             errs[cint(k)] = v
     errs = merge_errs(errs, rescore(d["_lane_dir"], eid), eid)
     opts = eid.split("|")[3].split("+")[1:]
+    if "lim" in opts:
+        raise LimCell(eid)
     start = "oracle" if "oracle" in opts else ("ts1" if "ts1" in opts else (row.get("starter_opt") or "ramp"))
     meth = {"OURS": "ours", "TIGHT": "ours-tight", "ONE": "ours-one"}[kind]
     if meth == "ours" and "conv" in opts:
@@ -177,10 +183,18 @@ def comp_cells(d):
     tok = p[0]
     if len(p) < 2:
         return []
-    case = CASEMAP.get(p[1], p[1])
+    key = p[1][:-5] if p[1].endswith(".json") else p[1]
+    suffix = None
+    for sfx in ("_lin", "_wz"):
+        if key.endswith(sfx):
+            key, suffix = key[: -len(sfx)], sfx
+    case = CASEMAP.get(key, key)
     if case not in R.CASES31:
         return []
     rec = recon_of(row)
+    if suffix is not None:                            # lane K / DS arm keys: the stored field decides, asserted
+        want = {"_lin": "UPWIND5", "_wz": "WENO5Z"}[suffix]
+        assert rec == want, ("arm suffix vs stored reconstruction", eid, suffix, rec)
     base = {"src": d["_path"], "eid": eid, "case": case, "recon": rec, "status": row.get("status")}
     rows = row.get("rows") or []
     errs = {cint(k): v for k, v in (row.get("errs") or {}).items() if v is not None}
@@ -203,14 +217,20 @@ def comp_cells(d):
     if tok in ("SPL", "SPLF"):
         if tok == "SPL":
             M = float(p[2][1:].replace("p", "."))
-        else:
-            M = (row.get("dt_over_h") or row.get("M") or (row.get("dt") / row["h_rk3"] if row.get("dt") and
-                                                           row.get("h_rk3") else None))
+        else:                                         # own largest step: mean step over the window (lanes K, DS)
+            M = (row.get("mean_dt_over_h") or row.get("dt_over_h") or row.get("M")
+                 or (row.get("dt") / row["h_rk3"] if row.get("dt") and row.get("h_rk3") else None))
         cost = {}
         ratio = row.get("t_fheat_over_t_f") or row.get("t_fheat_over_t_f_measured")
         acc = [0.0, 0.0, 0.0]
         for r in rows:
-            if "c" not in r:
+            if "c" not in r and r.get("hit_checkpoint") is not None:
+                r = dict(r, c=r["hit_checkpoint"])
+            if "c" not in r:                              # SPLF steps between checkpoints: accumulate only
+                raw = r.get("raw") or {}
+                acc[0] += float(raw.get("f_calls") or 0)
+                acc[1] += float(r.get("wall_s") or 0.0)
+                acc[2] += float(raw.get("fheat_calls") or 0)
                 continue
             if r.get("cum"):                                  # lanes DH / DS: cumulative counters per row
                 cost[cint(r["c"])] = (r["cum"].get("f_calls"), r["cum"].get("wall_s"), r["cum"].get("fheat_calls"),
@@ -229,11 +249,24 @@ def comp_cells(d):
                      steps_done=len([r for r in rows if r.get("finite")]))]
     if tok == "ONE":
         out = []
+        if row.get("cells"):                          # lane DS: one entry per case, a cell per M with rk3 / split
+            for cc in row["cells"]:
+                for k_, lab in (("rk3", "one:rk3"), ("split", "one:spl")):
+                    x = cc.get(k_) or {}
+                    if x.get("err") is not None:
+                        out.append(dict(base, method=lab, M=float(cc["M"]), err_one=x["err"],
+                                        f=x.get("f_calls") or (x.get("raw") or {}).get("f_calls"), wall=x.get("wall_s")))
+            return out
+        if len(p) >= 4 and p[2].startswith("x") and row.get("err") is not None:     # lane K: one entry per (M, method)
+            lab = "one:spl" if p[3].startswith("spl") else "one:rk3"
+            return [dict(base, method=lab, M=float(p[2][1:].replace("p", ".")), err_one=row["err"],
+                         f=row.get("f_calls"), wall=row.get("wall_s"))]
         meth = row.get("method_one") or (p[3] if len(p) > 3 else None)
         for r in rows:
             if r.get("err") is None:
                 continue
-            out.append(dict(base, method="one:" + str(meth), M=float(r["M"]), err_one=r["err"],
+            lab = {"rk3": "one:rk3", "split": "one:spl", "rk3h": "one:rk3h"}.get(str(meth), "one:" + str(meth))
+            out.append(dict(base, method=lab, M=float(r["M"]), err_one=r["err"],
                             f=r.get("f_calls") or (r.get("raw") or {}).get("f_calls"), wall=r.get("wall_s")))
         if not rows and row.get("errs"):
             for M, e in row["errs"].items():
@@ -244,7 +277,9 @@ def comp_cells(d):
 
 def collect():
     ours, comp, refused = [], [], []
-    for d in load_entries():
+    ents = load_entries()
+    scan_h8(ents)
+    for d in ents:
         row = d.get("row") or {}
         eid = d.get("entry_id", "")
         tok = eid.split("|")[0]
@@ -252,7 +287,10 @@ def collect():
             if str(row.get("status", "")).startswith("not_run:superseded"):
                 continue
             if row.get("kind") in ("OURS", "TIGHT", "ONE") and tok in ("OURS", "TIGHT", "ONE"):
-                c = ours_cell(d)
+                try:
+                    c = ours_cell(d)
+                except LimCell:
+                    continue
                 (ours if c["recon"] else refused).append(c)
             elif tok in ("RK3", "RK3L", "RK3H", "SPL", "SPLF", "ONE"):
                 for c in comp_cells(d):
@@ -267,15 +305,47 @@ def refcheck(comp, case, recon, T):
     r1 = [c for c in comp if c["method"] == "RK3" and c["M"] == 1.0 and c["case"] == case and c["recon"] == recon]
     r2 = [c for c in comp if c["method"] == "RK3" and c["M"] == 0.5 and c["case"] == case and c["recon"] == recon]
     if not r1 or not r2:
-        return {"T": T, "status": "missing (RK3 h and/or h/2 entry)"}
+        return {"T": T, "status": "pending (RK3 h and/or h/2 entry not yet recorded)"}
     e1, e2 = r1[0]["errs"].get(T), r2[0]["errs"].get(T)
     if e1 is None or e2 is None:
-        return {"T": T, "status": "missing error at T", "e_h": e1, "e_h2": e2}
+        return {"T": T, "status": "pending: missing RK3 error at T", "e_h": e1, "e_h2": e2}
     Rr = e1 / e2 if e2 > 0 else float("nan")
     p = math.log2(Rr - 1.0) if Rr > 1.0 else float("nan")
     eref = e2 / (2.0 ** p - 1.0) if (p == p and p > 0) else None
-    return {"T": T, "e_h": e1, "e_h2": e2, "R": Rr, "p": p, "e_ref": eref,
-            "status": "converged" if (p == p and p > 0.5) else "NOT converged (p <= 0.5)"}
+    out = {"T": T, "e_h": e1, "e_h2": e2, "R": Rr, "p": p, "e_ref": eref,
+           "status": "converged" if (p == p and p > 0.5) else "NOT converged (p <= 0.5)"}
+    if not (p == p and p > 0.5):                      # spec section 3: no e_ref from a non-converged check; the
+        out["e_ref_formal"] = eref                    # h/8 bar (|u_h/4 - u_h/8| at T) where the lane ran h/8
+        out["e_ref"] = None
+        b = H8BAR.get((case, recon, T))
+        if b is not None:
+            out["e_ref"] = b[0]
+            out["e_ref_kind"] = "h/8 bar: |u(h/4) - u(h/8)| at T (%s)" % b[1]
+    return out
+
+
+H8BAR = {}
+
+
+def scan_h8(entries):
+    """h/8 runs of the reference lanes (DS REF8, K RK3E, DH REFCHK8): the error of the h/4 reference against the h/8
+    run at each checkpoint, keyed (case, reconstruction, c)."""
+    for d in entries:
+        eid = d.get("entry_id", "")
+        p = eid.split("|")
+        if p[0] not in ("REF8", "RK3E", "REFCHK8") or len(p) < 2:
+            continue
+        row = d.get("row") or {}
+        key = p[1][:-5] if p[1].endswith(".json") else p[1]
+        for sfx in ("_lin", "_wz"):
+            if key.endswith(sfx):
+                key = key[: -len(sfx)]
+        case = CASEMAP.get(key, key)
+        rec = recon_of(row) or "UPWIND5"
+        for r in row.get("rows") or []:
+            v = r.get("err_h4_vs_h8", r.get("e8_h4", r.get("e_h4_vs8")))
+            if v is not None and r.get("c") is not None:
+                H8BAR[(case, rec, cint(r["c"]))] = (v, d["_path"])
 
 
 def efmt(e, rc):
@@ -491,7 +561,7 @@ def table_C(case, recon, ours, comp, rc, T):
             one[("ours", c["M"])] = c["err_one"]
     for c in comp:
         if c["method"].startswith("one:"):
-            k = "split" if ("spl" in c["method"]) else ("RK3" if c["method"] in ("one:rk3", "one:None") else c["method"])
+            k = {"one:spl": "split", "one:rk3": "RK3"}.get(c["method"], c["method"])
             one[(k, c["M"])] = c["err_one"]
     spl = {c["M"]: c for c in comp if c["method"] == "split"}
     rk1 = next((c for c in comp if c["method"] == "RK3" and c["M"] == 1.0), None)
