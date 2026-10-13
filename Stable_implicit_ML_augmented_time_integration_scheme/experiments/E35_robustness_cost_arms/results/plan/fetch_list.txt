@@ -1,0 +1,28 @@
+# E35 data to fetch from ORCD (READ-ONLY copies; nothing on ORCD is changed).  <orcd path> -> <laptop path>
+# Use the existing fetch route (L1 code/l1_fetch.sh pattern; one ssh call per batch; ORCD access rule: <= 1 call / 30 min).
+# Paths relative to the ORCD repo root (~/Stable_implicit_ML_augmented_time_integration_scheme) unless absolute.
+# 1. initial states (whole folders: output/state.npy, output/f_C_lane.npy, output/state.json, setup/*.json)
+experiments/E4_followups/states/KHr_64          -> experiments/E35_robustness_cost_arms/data/exp/E4_followups/states/KHr_64
+experiments/E4_followups/states/KHm_64          -> experiments/E35_robustness_cost_arms/data/exp/E4_followups/states/KHm_64
+experiments/E4_followups/states/SLABprm_64      -> experiments/E35_robustness_cost_arms/data/exp/E4_followups/states/SLABprm_64
+experiments/E4_followups/states/BLOBcm_64       -> experiments/E35_robustness_cost_arms/data/exp/E4_followups/states/BLOBcm_64
+experiments/cost_step_count_run_stats/states/H1_128 -> experiments/E35_robustness_cost_arms/data/exp/cost_step_count_run_stats/states/H1_128
+experiments/E11_overnight_autonomy/results/trackD/states/HOTCOND_64 -> experiments/E35_robustness_cost_arms/data/exp/trackD_states/HOTCOND_64
+# (already on the laptop, read in place: TGVm_64, TGVr_64 (X1 data/exp); Q1a_128, B2_64 (L1 data/exp); the L1 weak-heater
+#  histories hist_Q1a_128_x20_j122 / x10_j198 (L1 data/pool); the hard RK3 states rk3_x20_base / rk3_x10_base (L1 scratch))
+# 2. references for the short cost marches' end errors (E31 RK3 h/4 states, same f: linear upwind-5); file h4_%06d.npy
+/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000050.npy      -> experiments/E35_robustness_cost_arms/data/ref/TGV64/
+/orcd/pool/005/sanaamz/E31/DS/ref/TGV64/h4_000100.npy      -> experiments/E35_robustness_cost_arms/data/ref/TGV64/
+/orcd/pool/005/sanaamz/E31/DS/ref/TGVm_64/h4_000100.npy    -> experiments/E35_robustness_cost_arms/data/ref/TGVm_64/
+/orcd/pool/005/sanaamz/E31/DS/ref/TGVm_64/h4_000200.npy    -> experiments/E35_robustness_cost_arms/data/ref/TGVm_64/
+/orcd/pool/005/sanaamz/E31/DS/ref/KHm_64/h4_000050.npy     -> experiments/E35_robustness_cost_arms/data/ref/KHm_64/
+/orcd/pool/005/sanaamz/E31/DS/ref/KHm_64/h4_000100.npy     -> experiments/E35_robustness_cost_arms/data/ref/KHm_64/
+/orcd/pool/005/sanaamz/E31/DS/ref/KHm_64/h4_000200.npy     -> experiments/E35_robustness_cost_arms/data/ref/KHm_64/
+/orcd/pool/005/sanaamz/E31/DS/ref/KHm_64/h4_000400.npy     -> experiments/E35_robustness_cost_arms/data/ref/KHm_64/
+/orcd/pool/005/sanaamz/E31/K/ref/BLOBcm_64_lin/h4_000050.npy  -> experiments/E35_robustness_cost_arms/data/ref/BLOBcm_64_lin/
+/orcd/pool/005/sanaamz/E31/K/ref/BLOBcm_64_lin/h4_000100.npy  -> experiments/E35_robustness_cost_arms/data/ref/BLOBcm_64_lin/
+/orcd/pool/005/sanaamz/E31/K/ref/BLOBcm_64_lin/h4_000200.npy  -> experiments/E35_robustness_cost_arms/data/ref/BLOBcm_64_lin/
+/orcd/pool/005/sanaamz/E31/K/ref/BLOBcm_64_lin/h4_000400.npy  -> experiments/E35_robustness_cost_arms/data/ref/BLOBcm_64_lin/
+# (TGV64 h4_000200, TGVm_64 h4_000050 / h4_000400 are already in X1 data/ref and are read there.)
+# No E31 Stage-0 state copy is needed: the saved steps come from CPU reruns of the cells (spec 1.1); the GPU records the
+# reruns are compared with are the local synced entries under E31_lock_scheme/results/<lane>/entries.
