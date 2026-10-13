@@ -81,7 +81,7 @@ def rescore(lane, eid):
     out = {}
     for k, v in (r.get("errs") or {}).items():
         tag, c = k.split("@")
-        if tag == "u":
+        if tag in ("u", "lastgood"):                  # the same saved state under either tag
             out[cint(c)] = v
     return out
 
@@ -591,7 +591,9 @@ def ladder_table(case, recon, ours, rc, T):
             c.get("f_start"), g(cost[0], "%.0f") if cost else "—", g(cost[1], "%.1f") if cost else "—",
             fl.get("held"), fl.get("checked"),
             ("%s at step %s; last valid t = %s units (err %s)" % (c.get("fail_clause"), c.get("failed_at"),
-                                                                lv.get("c"), g(lv.get("err")))) if not c["completed"]
+                                                                lv.get("c"), g(lv.get("err") if lv.get("err") is not None
+                                                                               else c["errs"].get(cint(lv.get("c"))))))
+             if not c["completed"]
             else ""))
     for c in sorted([c for c in ours if c["method"] == "ours-conv"], key=lambda c: c["M"]):
         L.append("| %g× conv | %s | %s/%s | %s | %s | %s | %s | %s | | | %s | | | %s/%s | %s |" % (
