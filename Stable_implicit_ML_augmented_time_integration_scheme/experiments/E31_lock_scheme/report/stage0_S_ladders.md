@@ -12,6 +12,31 @@ Lane S, E31 Stage 0, spec v2.2. Runner `code/e31_run.py` (lane R; sha 5c4b9a41 -
 
 **Deviations from Table 1 / spec:** none in the runs. Non-divisor rungs end at floor(window/M)·M (TGV64 80× 560 h, KHr 75× 375 h, slab 3× 399 h; bisection rungs likewise). Bisection rungs: TGV64 98×, P3 122×, KHr 61×, KHm 173×, slab 32× (bracket 1.6 after the one allowed bisection), TGV128 245× (3 steps on 1200 h: informative only), KHr-WENO 1.4×, KHm-WENO 3.2×. Old TIGHT cells quarantined by lane R and not used. Variant ledger: none tried — Table 1 only, plus the spec's `+conv` scheme-order arm.
 
+**§4.3(b) flag, Taylor–Green 64³ at 5× (owed addendum).** The cell is `OURS|TGVL_64|x5|base`: Δt = 5 × 4.080e-4 = 2.040e-3, Δx 1/64, 200 h window, ramp K = 1 (two ramp steps of 2.5 Δt_RK3).
+- **Which criterion fired:** the e_est jump of more than 10× between consecutive steps. The kept-space criterion (inner/pass more than 2×, or ‖G₁‖/‖G⁰‖ more than 10× worse at the first Δt step) did not fire.
+- **e_est per step** (E1's raw e of the accepted iterate):
+
+| step | ramp 1 | ramp 2 | j=2 | j=3 | j=4 | j=5 | j=6 | j=7 | j=8 | j=9 | j=10 | j=11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| e_est | 8.77e-9 | 1.01e-9 | 7.28e-9 | 2.427e-9 | **2.186e-10** | 8.25e-11 | 8.40e-11 | 7.78e-11 | 7.21e-11 | 8.74e-11 | 7.94e-11 | 6.40e-11 |
+
+  - The flag is j=3 → j=4: 2.427e-9 / 2.186e-10 = 11.1×.
+  - The steady level from j=5 on is about 8e-11. j=2 is 90× above it and j=3 is 30× above. These are the steps whose five-node window still holds the ramp's half-size nodes, where the step-1 fallback estimator is used (the §4.2a non-uniform window).
+  - The guarded e_g (the maximum of the last three accepted e) therefore stays at 7.28e-9 through j=5 and at 2.43e-9 at j=6. It reaches the steady level only at j=7–8. E1's tolerance was 30–90× looser on j=2–6.
+- **Inner iterations and contraction ‖G_{k+1}‖/‖G_k‖ per pass:**
+
+| step | passes | inner per pass | contraction per pass |
+|---|---|---|---|
+| ramp 1 | 2 | 2, 2 | 2.30e-3, 2.19e-3 |
+| ramp 2 | 3 | 2, 2, 3 | 2.31e-3, 2.20e-3, 2.89e-4 |
+| j=2 (first Δt step) | 2 | 3, 3 | 1.27e-3, 1.77e-3 |
+| j=3 | 3 | 3, 3, 3 | 1.28e-3, 1.74e-3, 2.94e-3 |
+| j=4 to j=11 | 3 | 3, 3, 3 | ≈1.1–1.3e-3, 1.6–1.7e-3, ≈2.9e-3 |
+
+  - First versus second Δt step: 3.0 versus 3.0 inner iterations per pass, and ‖G₁‖/‖G⁰‖ of 1.27e-3 versus 1.28e-3. The kept space is clean.
+  - The only visible effect of the loose e_g is that j=2 was accepted after 2 passes, where later steps take 3.
+- **Reading:** this is an estimator transient after the ramp, not a reset defect. Lane R's audit found the resets present, so there is no rerun. The end error is unaffected: production 1.32e-9 against converged-solve 1.25e-9 at 200 h.
+
 Lane S, E31. Built by `code/S/s_report.py` from `results/S/entries/*.json` (+ `results/S/rescore/`). Runner `code/e31_run.py` (lane R). Units: M × Δt_RK3. Steps = scheme steps at Δt (ramp counted apart). f = raw f calls from t0 to the window end, start included; wall device-synced, compile excluded. Error = scheme norm at the window end vs the case's RK3 Δt_RK3/4 reference of the SAME reconstruction. Steps column = ACCEPTED scheme steps / planned (the runner's `steps_done` also counts the failed attempt). TIGHT rows: ‖G‖ ≤ 1e-9‖G0‖, cap 50, at every step incl. the ramp; steps column = steps that reached 1e-9; n_p = sum of best passes; f = ts1 history + Σ step f.
 
 ## Ceilings — ours, Table A input (spec §1 admissible Δt; ≥ 5 accepted Δt steps, no failed step)

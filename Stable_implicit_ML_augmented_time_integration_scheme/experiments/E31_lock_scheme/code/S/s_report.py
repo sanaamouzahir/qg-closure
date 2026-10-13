@@ -418,9 +418,10 @@ def main():
     if FILT["tag"] == "stage0":
         lines += SUMMARY.split(chr(10)) + [""]
     else:
-        lines[0] = "# PROVISIONAL (Stage 0 not yet signed off) — %s: weight set %s, start %s, S family" % (
+        lines[0] = "# %s — weight set %s, start %s, S family (one change against Stage 0)" % (
             FILT["tag"], FILT["set"], FILT["starter"])
-        lines += ["**provisional - Stage 0 not yet signed off; nothing adopted.** One change against Stage 0.", ""]
+        lines += ["Stage 0 signed off by Sanaa (2026-10-13). Cells run before the sign-off carry the runner's "
+                  "'provisional' label; under ruling 16 they count as Stage-1/2 cells. Nothing adopted until Sanaa rules.", ""]
     lines += [
              "Lane S, E31. Built by `code/S/s_report.py` from `results/S/entries/*.json` (+ `results/S/rescore/`). "
              "Runner `code/e31_run.py` (lane R). Units: M × Δt_RK3. Steps = scheme steps at Δt (ramp counted apart). "
