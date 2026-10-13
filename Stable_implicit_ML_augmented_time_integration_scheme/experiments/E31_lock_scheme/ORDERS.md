@@ -91,3 +91,8 @@ The accepted step changes only through the solve tolerance. Ramp passes and f ca
 - (c) §4.2a (ii) excludes the ts1 node, while (iii) keeps the coded fallback. On ramp step 0 that fallback is exactly what uses the ts1 node: only t0 and the iterate are accepted there, so no fourth difference exists without it.
 - (d) E33 §1 says "Reconstruction per family as in E31 (linear on H and S, WENO5-Z on K)". This contradicts E31 v2.2 §1: linear on every case, with WENO5-Z as an added arm on the cloud, the blast and both KH states.
 - (e) E33 T4a names "slab 50× and 100×", but the slab ladder (§1) stops at 50.
+
+## ORCD access rule, 2026-10-13
+- No per-lane ORCD pollers (cause of the 09:26 EDT refused login: DH's `hourly_dh.sh` polling every 10 min).
+- ORCD status comes only from the 2-hourly coordinator heartbeat and from a lane's own job-submission/fetch calls.
+- Never more than one ORCD call per lane per 30 minutes.
