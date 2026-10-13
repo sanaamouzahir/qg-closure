@@ -1,0 +1,26 @@
+# X1 — autonomous improvements: log (EDT)
+
+## 2026-10-12 ~20:00 — start
+- Read: AUTONOMY_ORDERS_20261012, SPEC_INDEX, E31 v2.2 (whole), E31 ORDERS + rulings 1–11, E33 v1.1, E34 v1.1, L1 v1.1,
+  LA v2.1, LA2 v1.1, weekend ledger parts A (cost sections A.35–A.37), B (whole), E (E.0, E.5–E.9).
+- ORCD queue at 19:55: E31 lanes R, S, DH, DS, K running/pending → no X1 GPU job (orders: only when E31 queues drain).
+- Laptop: L1 replay (PIDs 15836/48752) running on cores 0–9. X1 runs below-normal priority pinned to cores 10–13.
+- Data fetched read-only (x1_fetch.sh = copy of L1's l1_fetch.sh): E4 states TGVr_64, TGVm_64 (15 MB each) → data/exp;
+  E31 lane-DS references TGV64 h4_{0,2,5,10,20,40,200}, TGVm_64 h4_{0,2,5,10,20,50,400} → data/ref (gitignored).
+- Ledger: IDEAS.md (7 ranked ideas, 13 dropped with reasons).
+- Offline exact what-if of the E1 factor over all 62 Stage-0 base cells: results/e1_whatif.json (x1_e1_whatif.py).
+  F = 0.3: −18 to −22 % whole-cell f on KHm 5×, TGVm 10×, 20× (skipped update median 0.11–0.29 e_est).
+  F = 1: also H1 450× −17 %, Q1a 300× −19 %, Q1a 90× −12.5 %. Small M (1×, 2×): no change.
+- Laptop driver code/x1_run.py: e31_run imported read-only, every path redirected into X1, variants base / i3 / i5 /
+  e1f<F> installed in-process. Smoke X1|TGVL_64|x10|base (2 intervals) launched.
+- 20:00 Smoke X1|TGVL_64|x10|base (2 intervals): reproduces the GPU Stage-0 cell OURS|TGVL_64|x10|base exactly in
+  passes / inner its / n_f / heat-CG per M⁻¹ on both ramp steps and j=2; G⁰ agrees to 1e-10 relative (CPU vs GPU
+  round-off). Laptop t_f = 1.12 s (4 cores, loaded). Harness validated. Smoke entry moved to data/smoke.
+- 20:05 Queue started (code/queue.txt, x1_queue.sh): TGVm_64 10×/20× base vs e1f0p3; TGVL_64 5/10/20/40× base vs i3;
+  i5 at 10×/20×; e1f1 bracket.
+- 20:54 X1|TGVm_64|x10|base done: f_total 1122 (= the GPU Stage-0 cell's 1122), err_end 6.913e-9 at 400 units,
+  wall 3102 s (laptop CPU, loaded; walls not comparable to GPU).
+- ~21:40 Coordinator: L-A Arnoldi waiting for RAM while X1 ran → breach of the laptop priority rule. Stopped my own
+  PIDs (19036, 9824, 8144, 41284); the e1f0p3 cell (25/40 steps) wrote nothing and stays queued. Incident logged in
+  docs/INCIDENT_LOG.md. x1_queue.sh now gated (start only with no L1/L-A python process and ≥ 4 GB free RAM; a running
+  cell yields if either appears / RAM < 2 GB). Queue restarted gated: WAIT (2 L1 procs, 1 GB free).
