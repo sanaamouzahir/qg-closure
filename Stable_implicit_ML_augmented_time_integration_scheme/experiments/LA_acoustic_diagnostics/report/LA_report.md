@@ -169,13 +169,147 @@ $M_{P2}$ as one declared diagnostic arm.
 7. Mode probe on the uniform moving gas (`results/A5/modeprobe.json`): heat removed, and plain advection added to
    $B_P$. Neither removes the outliers; only the Galilean boost does.
 
-## Part L-A1 — 3D Taylor–Green copies (states built; Arnoldi pending L1)
+## Part L-A1: 3D Taylor–Green copies (complete; run side as amended by L-A2 §1)
+
+Full tables: `results/A1/tables_A1.md` (symbol side per band and CFL with the H1/H2 marks; run side per arm and cell).
+Cells: `results/A1/arnoldi/*.json`. Symbols: `results/A1/symbols_N{16,32}_*.json`. Plots: `results/A1/plots/ritz_N{16,32}.png`.
+
+### States
 
 | copy | κ0 | t0 | $\Delta t_{\rm RK3}$ | acoustic CFL of $\Delta t_{\rm RK3}$ | $|x|_{\max}$ at CFL 1/2/3/4 (power) | $|x_k|/|B_k|$ at CFL 2 (axis / diagonal) | κ ratio | max |u|/c |
 |---|---|---|---|---|---|---|---|---|
 | 16³ | 0.4 | 1.200373 | 7.2554e-4 | 0.01519 | 71 / 142 / 213 / 283 | 8.14 / 8.16 | 1.10 | 0.34 |
 | 32³ | 0.2 | 1.200038 | 3.8534e-4 | 0.01631 | 68 / 137 / 205 / 273 | 8.25 / 8.25 | 1.11 | 0.35 |
 
-The 16³ rebuild reproduces E29's cached D16 state bitwise (max relative difference 0). $\Delta t_{\rm RK3}$ and the
-acoustic CFL match ledger D16. $|x|_{\max}$ is 4 % above D16's 68/133/199/271: here 40 power iterations, there 20.
-Caveat on record: scaling κ changes the developed field; the match is of the stiffness ratio.
+- The 16³ rebuild equals E29's cached D16 state bitwise.
+- κ0 was not adjusted. The ratio matches 128³ by κ0/Δx = 6.4 on every grid; the spec's ≈5 is the continuous estimate.
+- Caveat on record: scaling κ changes the developed field; the match is of the stiffness ratio.
+
+### Arms and checks
+
+| arm | preconditioner |
+|---|---|
+| H | heat-only block, temperature form (E29 'HT') |
+| P | product, at-rest heat-consistent $B_P$ (E29 'c6') |
+| P2 | boosted product: E29 bp='f2k', the E28 F2 boost plus the candidate-(a) dissipation (E29's only boosted operator) |
+| X | per-mode exact inverse at the volume-mean state |
+
+- Inner solves exact (heat CG and shifted solves to 1e-10), Arnoldi from $G^0$ in scaled variables, A from exact JVPs.
+- GCRO counts: one production isolated solve (FD chord, heat CG 1e-3, shifted 1e-6, $\tau_{in}$ 3e-3, cap 100, true
+  residual recorded).
+- One-change variants (zero velocity, ripple) take Δt from the base state. An earlier zero-velocity run with its own
+  Δt is quarantined; incident logged.
+- **Symbol code check:** eig($\hat M_X^{-1}\hat A$) = 1 to ≤ 9e-15 in every band and CFL, on both grids.
+- **3D exactness on a uniform state with uniform flow** (u = 0.3, CFL 2): $|M_X^{-1}Av-v|/|v|$ = 9e-12 (16³) and 1e-11
+  (32³), against eps·cond = 3e-9.
+- FD chord vs exact-JVP chord on $G^0$: 1.8e-7.
+
+### Run side (pe_pfloor; GCRO count, with min Re / max |λ| of the Ritz values)
+
+| copy | CFL | H | P | P2 | X |
+|---|---|---|---|---|---|
+| 16³ | 1 | 15 (0.26 / 2.4) | 18 (0.18 / 2.5) | 10 (0.19 / 1.9) | **10** (0.54 / 1.6) |
+| 16³ | 2 | 49 (−0.27 / 4.6) | cap (0.10 / 9.0) | cap (−1.47 / 5.9) | **19** (−0.30 / 1.4) |
+| 16³ | 3 | cap (−2.1 / 7.8) | cap (0.09 / 20) | cap (−4.3 / 12) | **41** (−1.1 / 1.5) |
+| 16³ | 4 | cap (−4.8 / 12) | cap (−0.07 / 34) | cap (−6.9 / 19) | cap (−3.8 / 3.8; true residual 9e-3) |
+| 32³ | 1 | 14 (0.26 / 2.4) | 17 (0.17 / 2.6) | **8** (0.18 / 1.5) | 10 (0.42 / 1.4) |
+| 32³ | 2 | 69 (−0.44 / 4.6) | cap (0.07 / 10) | 71 (−0.31 / 3.7) | **23** (−0.45 / 1.4) |
+| 32³ | 3 | cap (−2.6 / 7.7) | cap (0.13 / 24) | cap (−2.6 / 7.6) | cap (−2.1 / 2.1; true 2e-2) |
+| 32³ | 4 | cap (−5.6 / 12) | cap (0.16 / 40) | cap (−5.1 / 13) | cap (−5.8 / 5.8; true 0.33) |
+
+pe_run check (16³, CFL 2 / 4): H 32 / cap, P 54 / cap. The product still loses to heat-only, with the same bands.
+
+Band of the 20 extreme Ritz vectors: at CFL 1 they sit in [3,4)–[4,6); at CFL 2 the smallest Re are in [6,8) and the
+largest |λ| in [8,∞); at CFL 3–4 all twenty are in [8,∞), for every arm and on both copies.
+
+**Convergence (32³).** The 1 % rule is NOT met at 100 vectors. Following the spec, 140 vectors were run; the rule is
+mostly still not met at 140, and this is stated here as the spec requires. Measure: the largest relative distance of
+the 20 extremes to the nearest Ritz value of the smaller basis.
+- Between 100 and 140: H 1.1–4.8 %, P2 0.6–2.8 %, X 0–2.1 %.
+- P 38–89 %: its large-|λ| outliers keep moving.
+- min Re, max |λ| (3 digits) and the band locations are the same at 60, 100 and 140 vectors. The band verdicts stand;
+  the P outlier magnitudes are lower bounds.
+
+### H1 / H2 table (16³; bands of the product's bad Ritz values against each prediction)
+
+| CFL | H1 predicts | H2 predicts (s6 peak, axis → diagonal) | P measured: smallest Re / largest |λ| | P at zero velocity (same Δt) | 0.35 c ripple on a uniform gas | P2 (boost) |
+|---|---|---|---|---|---|---|
+| 1 | [2,3),[3,4) | [1,2)–[3,4) | [3,4),[4,6) / [4,6); P 18 vs H 15 | – | – | fine (10) |
+| 2 | [2,3),[3,4) | [3,4)–[6,8) | **[6,8) / [8,∞)**; max |λ| 9.0, cap vs H 49 | max |λ| 4.9, **24 vs H 37** | max |λ| 8.6, cap | min Re −1.47, cap |
+| 4 | [2,3),[3,4) | [6,8),[8,∞) | **[8,∞) / [8,∞)**; max |λ| 34 | max |λ| 13, cap (H cap) | max |λ| 31 | min Re −6.9 |
+
+Ripple probe (P2 at the uniform mean state plus a Taylor–Green-shaped velocity ripple, same Δt):
+
+| amplitude / c | 1e-3 | 1e-2 | 0.1 | 0.35 |
+|---|---|---|---|---|
+| CFL 2: min Re, count of Re < 0, GCRO | 0.23, 0, 2 | 0.23, 0, 3 | 0.15, 0, 7 | **−0.78, 15, cap** |
+| CFL 4: min Re, count of Re < 0, GCRO | 0.13, 0, 2 | 0.13, 0, 7 | **−2.0, 22, cap** | **−5.3, 22, cap** |
+
+The amplitude-0 control cannot be run from $G^0$: the uniform resting gas is steady, so $G^0 = 0$.
+
+### Reading (L-A1, as amended)
+
+- **H1 (heat-weight mismatch): not confirmed in 3D.**
+  - The product's bad Ritz values never sit in [2,4) at CFL ≥ 2.
+  - At zero velocity the product beats heat-only at CFL 2 (24 vs 37).
+  - In the symbol, which is at rest because TGV's mean velocity is zero, the product has no Re < 0. Its min Re in
+    [2,4) is ≥ 0.84, although $|x_k|/|B_k|$ is 2.6–8.5 there.
+- **H2 (velocity / Doppler): confirmed in location and cause, but the fix fails.**
+  - Location: the bad values sit at the s6-peak bands (CFL 2: [6,8) and [8,∞), within one band of [3,4)–[6,8);
+    CFL 3–4: [8,∞)).
+  - Cause: they halve when the velocity is zeroed (9.0 → 4.9; cap → 24). A pure 0.35 c Taylor–Green-shaped ripple on a
+    uniform gas reproduces the full TGV spectra (8.6 / 31 against 9.0 / 34).
+  - The fix: the boost removes the large-|λ| outliers (9.0 → 5.9) but brings the gradient defect E28 saw in 1D. The
+    defect appears between 0.1 c and 0.35 c at CFL 2 and between 1e-2 c and 0.1 c at CFL 4, and TGV sits at 0.35 c.
+    **H2's fix is not a fix on Taylor–Green.**
+  - Per L-A2 §3: the amplitude is recorded and the boosted-product line stops. The one exception: on 32³ at CFL 2,
+    P2 ties heat-only (71 vs 69).
+- **Residual at rest.** At CFL 4 the zero-velocity product still caps, with max |λ| 13 in [8,∞). This is the at-rest
+  product's high-|B| limit (1D at CFL 8: 15), not H1.
+- **The heat-only base's own indefiniteness** (symbol) starts at |B| = 4.4–5.1 in the spec's |B| (with (c+|u|)_max).
+  That is 3.3–3.8 in mean-c̄ units, and 4.4–4.8 in the central-6 symbol. It does NOT start at 2√2 = 2.83: dissipation
+  and heat move the μ root up, as in 1D (3.3–3.5). The negative set grows from [4,8) at CFL 2 to all of |B| ≥ 4.4 at
+  CFL 4. This is the base's inner-cap mechanism (cap from CFL 3).
+- **The per-mode inverse X (feeds L-A2)** is the best arm wherever any arm converges:
+  - GCRO 10 / 19 / 41 at CFL 1–3 on 16³ (heat-only 15 / 49 / cap);
+  - GCRO 10 / 23 at CFL 1–2 on 32³ (heat-only 14 / 69).
+
+  Its spectrum stays bounded (max |λ| ≤ 5.8, min |λ| ≥ 0.48) but has a Re < 0 cluster in [8,∞): the variable velocity
+  is absent from the mean state. It caps at CFL 3 (32³) and CFL 4, with the smallest true residual of the arms.
+
+## Clean-up ledger (L-A2 §0 rule; list written BEFORE any deletion)
+
+Free disk / RAM before: C: 728 GB free of 952 GB; RAM 1.2 GB free of 15.5 GB (L1 and this study running).
+
+Already done (17:55, under the coordinator's earlier relay): the per-eigenvalue dumps ('eig': every eigenvalue of
+every preconditioned operator; 'per_mode': per-mode symbol eigenvalues) were stripped from the 100 L-A5 cells in
+`results/A5/cells/`. The stats, band tables, extremes and GCRO records that the report tables cite are kept. The
+band-located plots were rendered from those dumps before the strip and are kept, but they cannot be re-rendered
+without rerunning the cells.
+
+To be deleted now:
+1. `results/A5/cells_v1band/`: 100 JSON, 17 MB. These are L-A5 cells banded by the superseded spec-v1 |k| bands. No
+   table references them; their spectra and GCRO numbers are identical to the v2 cells.
+2. `results/A1/states/TGV_16_ks8_t1.2.npz`: 165 kB. It duplicates E29's `results/states/TGV_16_ks8_t1.2.npz`
+   (bitwise identical, max relative difference 0). E29's copy stays as the one copy; L-A1 reads it read-only.
+3. `results/A1/jxf_scratch/`: an empty scratch directory.
+
+Kept: the 32³ κ×4 state (the only copy), both state info JSONs, every log, every cell referenced by a table, the code,
+the specs and the quarantined spec v1.
+
+### L-A1 clean-up (list written before deleting)
+
+Free disk / RAM before: C: 723 GB free; RAM 3.0 GB free.
+
+To delete:
+1. `quarantine/A1_zerovel_dtvariant/`: 2 JSON. These are the zero-velocity cells run with their own Δt (superseded
+   by the same-Δt cells; not referenced by any table).
+2. `results/A1/jxf_scratch/`: an empty JAX-Fluids scratch directory.
+
+Kept:
+- every Arnoldi cell (m = 60, 100 and 140; all are in tables_A1.md) and both symbol files;
+- the 32³ κ×4 state (the only copy; the 16³ state is read from E29's single copy);
+- all logs, the code, and the specs with their quarantined superseded versions.
+
+No intermediate Arnoldi bases were ever written to disk; they were held in memory and discarded.
+Free disk / RAM after: C: 723 GB free (2 small JSON removed); RAM 3.0 GB free.

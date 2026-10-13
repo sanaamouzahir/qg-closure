@@ -106,3 +106,32 @@
 - 2026-10-12 19:00 specs updated in place by the coordinator: LA_spec v2.1, LA2_spec v1.1 (renamed references E32 -> E33/E34
   and changelogs only; no test changed). Re-read; no change to the plan (L-A1 run side already follows L-A2 section 1).
 - 2026-10-12 19:35 EDT [coord] spec renamed refs/changelog only per Sanaa (L1 v1.1, LA v2.1, LA2 v1.1: E32 -> E33/E34); L-A1 run side follows LA2 §1 amendments.
+- 2026-10-12 21:40 [A1] 16^3 base cells done (H, P, P2, X at CFL 1-4). DEFECT found and fixed: variant states took dt
+  from their OWN (c+|u|)_max, so the zero-velocity copy ran at M = 174 instead of the base's 131.7 at "CFL 2" (two
+  changes: velocity AND dt). Fix: a1_lib.setup takes M from the base state for every variant (one change). The two
+  zerovel CFL-2 cells (H 68 / P 50 GCRO) moved to quarantine/A1_zerovel_dtvariant/ (kept, not used). Runner stopped by
+  its PIDs (23529 / 23531, it was waiting for RAM) and relaunched (resumable; base cells are kept). Incident logged.
+- 2026-10-12 22:10 [A1] 16^3 run side complete (base 4 arms x CFL 1-4, zerovel CFL 2/4, ripple 1e-2/1e-3 CFL 2/4,
+  pe_run CFL 2/4). rip0 (uniform rest, the amplitude-0 control) cannot run from G0: the uniform state is steady, G0 = 0
+  (ZeroDivisionError at the Arnoldi start); recorded, not rerun. Declared extension: ripple amplitudes 0.1 c and 0.35 c
+  (TGV's local Mach) for P2 and P at CFL 2/4, because 1e-2 / 1e-3 show no defect while P2 is indefinite on the TGV
+  field (spec L-A2 section 3: record the amplitude at which the defect appears). Runner PID in the next line.
+  rip runner PID 49536
+- 2026-10-12 23:20 [A1] 32^3 started 23:06 (L1 queue empty 22:57). First cells FAIL the 60-vs-100 1 % convergence check
+  (H 3.5, P 0.50 max relative move of the 20 extremes). Per spec: 140 vectors on 32^3 (run_a1_m140.sh, PID 55924, starts
+  after the m = 100 runner; cells stored with suffix _m140, check 100 vs 140 recorded). The check is now also computed
+  matching-free (nearest Ritz value of the smaller basis), in a1_arnoldi (new cells) and a1_tables (all cells).
+- 2026-10-12 23:20 [A1] ripple extension result: the TGV-shaped ripple at 0.35 c on the uniform mean state reproduces
+  the full-TGV spectra (P2 min Re -0.78 / -5.3 at CFL 2 / 4, P max abs 8.6 / 31 vs 9.0 / 33.5 on TGV). P2's
+  indefiniteness appears between 0.1 c and 0.35 c at CFL 2, between 0.01 c and 0.1 c at CFL 4 (none at 1e-3, 1e-2 c).
+- 2026-10-13 01:45 [A1] COMPLETE. 16^3 (60 vectors) and 32^3 (100 and 140) for H, P, P2, X at CFL 1-4; zerovel CFL 2/4;
+  ripple 1e-3 / 1e-2 / 0.1 / 0.35 c at CFL 2/4; pe_run check. Symbol side rerun with the central-6 onset added.
+  VERDICT: H1 not confirmed. H2 confirmed in location (s6-peak bands, [6,8)/[8,inf) at CFL 2, [8,inf) at 3-4) and in
+  cause (zero velocity halves the outliers; a pure 0.35 c TGV-shaped ripple reproduces them). The boost is NOT a fix:
+  its gradient defect appears between 0.1 and 0.35 c (CFL 2) and between 0.01 and 0.1 c (CFL 4); TGV = 0.35 c. The
+  heat-only indefiniteness starts at |B| 4.4-5.1 ((c+|u|)_max units; 3.3-3.8 in mean c), not at 2 sqrt 2. The per-mode
+  inverse X is the best arm (16^3: 10/19/41 vs H 15/49/cap at CFL 1-3; 32^3: 10/23 vs 14/69 at CFL 1-2) and caps at
+  CFL 4. The 1 % convergence rule fails at 100 and mostly at 140 (H 1-5 %, P2 0.6-3 %, X 0-2 %, P 38-89 %), while
+  extremes (3 digits) and bands are stable; stated in the report.
+- 2026-10-13 01:50 cleanup (A1, L-A2 section 0): list in the report first; deleted quarantine/A1_zerovel_dtvariant/
+  (2 superseded JSON) and the empty results/A1/jxf_scratch/. Disk 723 GB free before and after; RAM 3.0 GB.
