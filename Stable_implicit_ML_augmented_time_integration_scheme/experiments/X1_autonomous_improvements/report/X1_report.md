@@ -76,3 +76,7 @@ Largest whole-cell f savings (start included):
 Laptop walls are a loaded CPU: they are not compared with GPU walls.
 
 (Arm results are added here as they complete.)
+
+## 5. Deletion list (not executed — coordinator order 2026-10-13)
+
+Nothing is deleted until Sanaa rules. Candidates for the laptop cleanup after results are reported: data/ref (14 reference states, ~147 MB), data/exp (two state folders, 30 MB), data/steps and data/states (per-step JSONs and end states written by the cells), data/smoke. Kept regardless: code, logs, results/entries, report, LOG, IDEAS.

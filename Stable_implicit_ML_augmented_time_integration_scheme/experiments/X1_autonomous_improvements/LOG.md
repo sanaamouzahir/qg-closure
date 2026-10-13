@@ -30,3 +30,4 @@
   ratios, checks the laptop base against the GPU Stage-0 cell). Block-GCRO unit test (`python code/x1_gcro_block.py`,
   ~1 GB RAM) not yet run (gated on the same condition). Hand-back to the coordinator with the offline result.
 - ~22:45 Block-GCRO unit test (code/x1_gcro_block.py; dense 1080-dim model, 5 passes with kept space carried, caps 200 and 25): PASS — inner counts, cycles, statuses, kept sizes identical; solutions agree to <= 2e-15 relative.
+- 2026-10-13 Coordinator order received: no deletions of any kind until Sanaa reviews another study's permission incident; deletion candidates go into the report as lists only; a denied tool call is stopped and reported, never retried in another form. X1 has deleted nothing (the smoke entry was moved to data/smoke, not deleted); no tool call has been denied. The queue scripts delete nothing.
