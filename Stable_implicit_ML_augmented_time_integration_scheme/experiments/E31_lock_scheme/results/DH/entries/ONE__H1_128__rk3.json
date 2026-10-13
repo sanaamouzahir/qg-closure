@@ -1,0 +1,221 @@
+{
+ "entry_id": "ONE|H1_128|rk3",
+ "row": {
+  "case": "H1_128",
+  "name": "strong heater 128^3",
+  "h_rk3": 2.802058165838502e-06,
+  "t0": 1.1000020124797114,
+  "dx": [
+   0.0078125,
+   0.0078125,
+   0.0078125
+  ],
+  "t_f_ms": 61.42604285851121,
+  "unit": {
+   "t_f_ms": 61.42604285851121,
+   "t_f_std_ms": 0.19265149646286636,
+   "t_L_exact_ms": 2.3157638497650623,
+   "t_L_frozen_ms": 0.46225208789110184,
+   "t_fG_ms": 0.9569668211042881,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": true,
+   "h_rk3": 2.802058165838502e-06,
+   "t_state": 1.1000020124797114,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25707951"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.17678487848715854,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.03770003311297774,
+   "frozen_L_over_f": 0.007525343752907112,
+   "f_heat_over_f": 0.015579170927688867
+  },
+  "status": "ok",
+  "method_one": "rk3",
+  "t_s_over_h": 100,
+  "rows": [
+   {
+    "M": 10,
+    "n_substeps": 10,
+    "wall_s": 1.5992502588778734,
+    "f_calls": 30,
+    "finite": true,
+    "err": 1.2759301711331987e-10,
+    "ref_norm": 0.2617052465569412
+   },
+   {
+    "M": 20,
+    "n_substeps": 20,
+    "wall_s": 3.197439920157194,
+    "f_calls": 60,
+    "finite": true,
+    "err": 3.2865802803825438e-09,
+    "ref_norm": 0.2616936096789246
+   },
+   {
+    "M": 50,
+    "n_substeps": 50,
+    "wall_s": 7.990691185928881,
+    "f_calls": 150,
+    "finite": true,
+    "err": 3.6301137085871778e-09,
+    "ref_norm": 0.2616596282455147
+   },
+   {
+    "M": 90,
+    "n_substeps": 90,
+    "wall_s": 14.38202819507569,
+    "f_calls": 270,
+    "finite": true,
+    "err": 8.762493646062291e-09,
+    "ref_norm": 0.2616030232803161
+   },
+   {
+    "M": 450,
+    "n_substeps": 450,
+    "wall_s": 71.91134203597903,
+    "f_calls": 1350,
+    "finite": true,
+    "err": 1.8148289643399044e-08,
+    "ref_norm": 0.2607983457831325
+   },
+   {
+    "M": 1000,
+    "n_substeps": 1000,
+    "wall_s": 159.7616447256878,
+    "f_calls": 3000,
+    "finite": true,
+    "err": 2.6722229193709718e-08,
+    "ref_norm": 0.25860855171143904
+   },
+   {
+    "M": 1500,
+    "n_substeps": 1500,
+    "wall_s": 239.72584522794932,
+    "f_calls": 4500,
+    "finite": true,
+    "err": 3.174154681508711e-08,
+    "ref_norm": 0.2565144226219594
+   },
+   {
+    "M": 2250,
+    "n_substeps": 2250,
+    "wall_s": 359.596498045139,
+    "f_calls": 6750,
+    "finite": true,
+    "err": 3.903695690200235e-08,
+    "ref_norm": 0.25340557940090647
+   },
+   {
+    "M": 3000,
+    "n_substeps": 3000,
+    "wall_s": 479.4441792983562,
+    "f_calls": 9000,
+    "finite": true,
+    "err": 4.615171997473814e-08,
+    "ref_norm": 0.2506579216226366
+   }
+  ],
+  "errs": {
+   "10": 1.2759301711331987e-10,
+   "20": 3.2865802803825438e-09,
+   "50": 3.6301137085871778e-09,
+   "90": 8.762493646062291e-09,
+   "450": 1.8148289643399044e-08,
+   "1000": 2.6722229193709718e-08,
+   "1500": 3.174154681508711e-08,
+   "2250": 3.903695690200235e-08,
+   "3000": 4.615171997473814e-08
+  },
+  "f_calls_per_rk3_step_traced": 3,
+  "entry_wall_s": 1375.7215621592477,
+  "case_def": {
+   "K": 9000,
+   "Kext": 13500,
+   "ladder": [
+    10,
+    20,
+    50,
+    90,
+    450,
+    1000,
+    1500,
+    2250,
+    3000
+   ],
+   "cbase": [
+    450,
+    1000,
+    1500,
+    2250
+   ],
+   "ncheck": 900,
+   "ts": 100,
+   "h": 2.802058165838502e-06,
+   "t0": 1.1000020124797114,
+   "name": "strong heater 128^3"
+  },
+  "deterministic_flag": true
+ },
+ "job_id": "25707951",
+ "partition": "mit_normal_gpu",
+ "node": "node3500",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-13T12:32:27+00:00",
+ "code_sha256": {
+  "e31_dh.py": "81ad348022c9a9bce194fdc3de8fda3ae374671c13e2fc1909f746d3cd007e8b",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "lane": "DH"
+}
