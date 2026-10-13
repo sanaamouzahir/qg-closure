@@ -91,7 +91,11 @@ def section(case, arm, aname, suf, opt, L):
     L.append("| M | Δt | status | steps at Δt (ramp) | clause ending the ladder / cell | err at T | f start | f total | "
              "wall s | n_p | n_K | deferred | heat-CG/M⁻¹ | acoustic CFL | f-law |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     cells = []
-    for M in lad:
+    import glob as _g
+    extra = sorted({int(os.path.basename(p).split("__")[2][1:]) for p in _g.glob(os.path.join(ENT, "OURS__%s__x*__base%s.json" % (case, opt)))
+                    if os.path.basename(p).split("__")[2][1:].isdigit()} - set(lad))
+    ladx = sorted(set(lad) | set(extra))
+    for M in ladx:
         r = ours("OURS|%s|x%d|base%s" % (case, M, opt), arm)
         if r is None:
             L.append("| %d | %.3e | (pending) |  |  |  |  |  |  |  |  |  |  |  |  |" % (M, M * h))
@@ -190,12 +194,12 @@ def section(case, arm, aname, suf, opt, L):
             sf2 = sf
         return best, sf2, sf
     of = []
-    for M in lad:
+    for M in ladx:
         r = ours("OURS|%s|x%d|base%s" % (case, M, opt), arm)
         if r is not None and r.get("status") != "ok":
             of.append((M, "%s at step %s" % (r.get("fail_clause"), r.get("failed_at_step") or "ramp")))
     b, s, s0 = tA(cells, of, None)
-    rcfl = {M: (ours("OURS|%s|x%d|base%s" % (case, M, opt), arm) or {}).get("acoustic_cfl_u0") for M in lad}
+    rcfl = {M: (ours("OURS|%s|x%d|base%s" % (case, M, opt), arm) or {}).get("acoustic_cfl_u0") for M in ladx}
     L.append("| ours | %s | %s | %s |" % ("%d×, %.3e, %d" % (b["M"], b["M"] * h, b["steps"]) if b else "none (lowest rung fails)",
                                         "%s×, %s" % s if s else "— (lower bound)", g(rcfl.get(b["M"])) if b else "—"))
     rf = [(M, (KT.row("RK3|%s|x%s" % (ck, KT.mt(M))) or {}).get("status")) for M in (1, 1.25, 1.5, 1.75, 2, 2.5, 3)]

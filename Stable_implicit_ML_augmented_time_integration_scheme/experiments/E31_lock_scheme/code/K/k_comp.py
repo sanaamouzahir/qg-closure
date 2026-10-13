@@ -44,12 +44,11 @@ ENT = os.path.join(RES, "entries")
 LOGS = os.path.join(E31, "logs")
 POOL = "/orcd/pool/005/sanaamz/E31/K"
 DETFLAG = "--xla_gpu_deterministic_ops=true"
-os.environ["E26_RES"] = RES                         # e26_gpu module paths -> lane K (set before its import)
-if E26C not in sys.path:
-    sys.path.insert(0, E26C)
-import e26_gpu as Z  # noqa: E402  (pure python at import)
-
-F, X = Z.F, Z.X
+# NO import-time side effects (incident 2026-10-13, lane DS: importing this module used to rebind e26_gpu.checkpoints,
+# paths and log for every importer).  Lane K's own driver calls setup_driver(); importers of weno5z_switch() /
+# recon_info_wz() get only those two functions' effects.
+Z = sys.modules.get("e26_gpu")                       # read-only: the importer's e26_gpu if already loaded (the runner
+F, X = (Z.F, Z.X) if Z is not None else (None, None)  # asserts KC.Z is its Z); nothing is rebound at import
 K = 400
 MAX_ATTEMPTS = 4
 RK3_LADDER = [1, 1.25, 1.5, 2, 3]
@@ -67,12 +66,6 @@ for _c in list(CASES):
     CASES[_c]["name"] += " [WENO5-Z]"
 ORDER = ["BLOBcm_64", "B2_64", "BLOBcm_64_lin", "B2_64_lin"]
 TS = 100                                            # t_s = t0 + 100 h_RK3 (one-step cells)
-for _c, _v in CASES.items():
-    Z.CASES[_c] = dict(_v, K=K, lock=[], cbase=[10], ref="own", group="K")
-for _k, _v in (("RES", RES), ("ENT", ENT), ("STEPS", os.path.join(RES, "steps")), ("SLICES", os.path.join(RES, "slices")),
-               ("LOGS", LOGS), ("POOL", POOL), ("REFDIR", os.path.join(POOL, "ref")), ("CKPT", os.path.join(POOL, "ckpt"))):
-    setattr(Z, _k, _v)
-Z.bind()
 
 
 def mt(M):
@@ -99,7 +92,6 @@ def Z_checkpoints(case):                            # the module function E26's 
     return err_points(case)
 
 
-Z.checkpoints = Z_checkpoints
 
 
 def rk3_rungs(c):
@@ -138,7 +130,27 @@ def log(msg):
     print(msg, flush=True)
 
 
-Z.log = F.log = log
+def setup_driver():
+    """Lane K driver ONLY (k_comp.py --entries/--next/--remaining/--entry): bind e26_gpu to lane K's paths, cases,
+    error points and log.  Never called on import."""
+    global Z, F, X
+    if getattr(Z, "_k_driver_bound", False):
+        return Z
+    os.environ["E26_RES"] = RES                     # e26_gpu module paths -> lane K (set before its import)
+    if E26C not in sys.path:
+        sys.path.insert(0, E26C)
+    import e26_gpu as Zm
+    Z, F, X = Zm, Zm.F, Zm.X
+    for c, v in CASES.items():
+        Z.CASES[c] = dict(v, K=K, lock=[], cbase=[10], ref="own", group="K")
+    for k, v in (("RES", RES), ("ENT", ENT), ("STEPS", os.path.join(RES, "steps")), ("SLICES", os.path.join(RES, "slices")),
+                 ("LOGS", LOGS), ("POOL", POOL), ("REFDIR", os.path.join(POOL, "ref")), ("CKPT", os.path.join(POOL, "ckpt"))):
+        setattr(Z, k, v)
+    Z.bind()
+    Z.checkpoints = Z_checkpoints
+    Z.log = F.log = log
+    Z._k_driver_bound = True
+    return Z
 
 
 def epath(eid):
@@ -218,8 +230,9 @@ GPU = {}
 def weno5z_switch():
     """Call AFTER e26_gpu._imports(...): every context built afterwards uses the lane state's own setup (WENO5-Z)."""
     import e6_state as ST
-    assert "State" in Z.ORIG, "e26_gpu._imports must run first"
-    ST.State = Z.ORIG["State"]
+    Zm = sys.modules.get("e26_gpu")
+    assert Zm is not None and "State" in Zm.ORIG, "e26_gpu._imports must run first"
+    ST.State = Zm.ORIG["State"]
     return ST.State
 
 
@@ -586,6 +599,7 @@ def run_entry(eid):
 
 
 def main():
+    setup_driver()
     a = sys.argv[1:]
     if "--entries" in a:
         print("\n".join(e.replace("|", "__") for e in entries()))
