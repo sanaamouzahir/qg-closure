@@ -55,7 +55,7 @@ R8 by wrapping e8_scheme.MHeat.__init__; R4 = E33 T3a code (imported); R11 = e31
 
 E35-L READY (see the next entry for the command list).
 
-## 2026-10-13 15:30 EDT — E35-L READY (commit below) — command list for the Sonnet launcher
+## 2026-10-13 15:30 EDT — E35-L READY e01b883f — command list for the Sonnet launcher
 Priority (SPEC_INDEX v4): E36 first; then L-A2 §2b and the X1 queue before E35. Gate (built into e35_queue.sh): an item
 starts only with **no L1 / L-A / X1 python process AND free RAM ≥ max(1.5 GB, the item's estimate)**; it yields (own PIDs,
 by number) if one appears or free RAM < 0.75 GB.
