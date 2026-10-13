@@ -156,3 +156,29 @@
   denied `rm -rf` followed by `rm -r` of the same folder, the list of all L-A deletions, and the 16:48 kill near-miss
   in detail. L-A stops here (L-A2 complete).
 - 2026-10-13 Freeze lifted by Sanaa; inventory re-run: nothing deletable remains (all remaining data in KEEP classes). 0 bytes deleted. See report 'Clean-up 2026-10-13'.
+- 2026-10-13 [A2 2b] Spec versions held: SPEC_INDEX v2; LA2_spec.md v1.2 (13 Oct 12:15); LA_spec.md v2.1 (12 Oct 18:55).
+  New role rule acknowledged (Opus writes code; a Sonnet agent launches/monitors runs). Processes: none of mine alive
+  (recorded PIDs 69684 45007 55924 49536 61970 16126 16299 19727 23529 23531 13648 checked by numeric PID: none
+  exists); nothing stopped. Deletions remain frozen pending Sanaa's yes on a written list.
+- 2026-10-13 [A2 2b] CODE: a2_march.py arms XR (per-mode inverse X + chord rebuilt every pass) and HR (control:
+  heat-only H + chord rebuilt every pass), exactly v1.2 section 2b: before EVERY GCRO solve incl. pass 1, the chord
+  linearisation point moves to the latest iterate u^k with f(u^k) reused from its residual (E12 arm b / E31 K-family
+  logic via Step8.refresh_A; no extra f; heat Jacobian L stays at u_n) and the kept Krylov space is cleared;
+  preconditioner, stop rule (E1 + E25 guard, band off, stall2g), ramp start, window and reference as in section 2.
+  a2_tables.py lists XR / HR (counted M^-1 cost = X / H; the rebuilt chord products are 2 f each and are in raw f).
+- 2026-10-13 [A2 2b] CHECKS (code/a2_check2b.py, results/A2/checks_2b.json, log results/A2/logs/checks_2b.log): PASS.
+  16^3 kx8, first ramp step of the CFL-2 march. C1: XR with the rebuild forced off == X bitwise (u, inner its, n_f);
+  HR (off) == H bitwise. C2: XR / HR with rebuild on: n_refresh == passes (2), kept space empty at every solve, FD
+  chord product at the refreshed point vs exact JVP 4.4e-7 (FD accuracy); n_f differences = the probe's own product
+  (1 f per pass) + inner differences only (HR [4,6] vs [4,5]).
+- LA2-2b READY 94f106c5
+  Commands (run sequentially from experiments/LA_acoustic_diagnostics/code, laptop CPU; wait for >= 1.5 GB free RAM
+  before each cell; each cell resumable: an existing result JSON is skipped):
+    export XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=2" OMP_NUM_THREADS=2
+    PY=/c/Users/mouza/u1venv/Scripts/python.exe
+    for c in 2 3 4 6; do for a in XR HR; do $PY -u -W ignore a2_march.py 32 4 $c $a > ../results/A2/logs/march_N32_cfl${c}_$a.log 2>&1; done; done
+    for c in 2 3 4 6; do for a in XR HR; do $PY -u -W ignore a2_march.py 16 8 $c $a > ../results/A2/logs/march_N16_cfl${c}_$a.log 2>&1; done; done
+    python a2_tables.py        # system python: regenerates results/A2/tables_A2.md incl. XR / HR rows
+  Outputs: results/A2/march/N<N>_cfl<C>_<XR|HR>_pe_pfloor.json (16 cells). Comparison rows (section 2 X and H at
+  CFL 2/3/4/6 on both grids) already exist. RK3 references for the common end time are cached in results/A2/ref/.
+  Expected walls: 16^3 cells minutes; 32^3 cells up to about 1 h each when they complete (32^3 CFL 2 H took 30 min).
