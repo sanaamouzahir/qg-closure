@@ -206,9 +206,44 @@ def rung_status(c, M):
     return status(e) if done(e) else None
 
 
+def _claim_path(eid):
+    return os.path.join(RES, "claims", eid.replace("|", "__") + ".claim")
+
+
+def claimed_by_other(eid):
+    """True when another RUNNING Slurm job holds the entry's claim (two DS jobs may run at once: the preemptable chain
+    and a mit_normal_gpu job; claims keep an entry from running twice).  A claim of a job no longer running is stale."""
+    p = _claim_path(eid)
+    if not os.path.exists(p):
+        return False
+    try:
+        jid = open(p).read().split()[0]
+    except Exception:
+        return False
+    if jid == os.environ.get("SLURM_JOB_ID"):
+        return False
+    import subprocess
+    try:
+        st = subprocess.run(["squeue", "-h", "-j", jid, "-o", "%T"], capture_output=True, text=True, timeout=30).stdout
+    except Exception:
+        return True
+    return "RUNNING" in st
+
+
+def claim(eid):
+    p = _claim_path(eid)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    if claimed_by_other(eid):
+        return False
+    tmp = p + ".tmp.%d" % os.getpid()
+    open(tmp, "w").write("%s %s %s" % (os.environ.get("SLURM_JOB_ID"), os.environ.get("SLURMD_NODENAME"), _now()) + chr(10))
+    os.replace(tmp, p)
+    return True
+
+
 def next_entry():
     for e in entries():
-        if done(e):
+        if done(e) or claimed_by_other(e):
             continue
         if e.startswith("SMOKE"):
             return e
@@ -553,6 +588,9 @@ def run_entry(eid):
             return 0
     assert "jax" not in sys.modules, "jax imported before the deterministic flag was set"
     os.environ["XLA_FLAGS"] = (os.environ.get("XLA_FLAGS", "") + " " + DETFLAG).strip()
+    if not claim(eid):
+        print("== %s is claimed by another running job: not run" % eid, flush=True)
+        return 4
     n = attempts_bump(eid, +1)
     if n > MAX_ATTEMPTS:
         write(eid, {"status": "not_run:attempts_exhausted", "attempts": n - 1})

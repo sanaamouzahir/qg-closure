@@ -97,6 +97,42 @@ def main():
          "Times are multiples of Δt_RK3 from t0. Reconstruction is in brackets after every case name ([upwind-5] = "
          "E26 LinState; [WENO5-Z] = the lane states' own setup via lane K's weno5z_switch(), Amendment 1); never mixed "
          "within a comparison: every [WENO5-Z] error is against the [WENO5-Z] reference.", ""]
+    L += ["## 0. Findings, deviations, ledger", "",
+          "- **Reuse (ORDERS J2):** none. E30 references cover 400 Δt_RK3 only and have no states at t_s ± M; E17's "
+          "Taylor–Green 128³ reference covers 400 only and ran without the deterministic flag; E26's Taylor–Green 64³ ran "
+          "without the flag. All references were rerun. KHm_64 [upwind-5] reproduces E30's RK3 and RK3H errors to 4 "
+          "digits at 50–400 Δt_RK3.",
+          "- **Saved states (oracle starts, spec §3 v2.2):** `/orcd/pool/005/sanaamz/E31/DS/ref/<case>/h4_%06d.npy`. "
+          "The index is the multiple of Δt_RK3 from t0, and the t0 state is included. The 64³ cases have every index up "
+          "to the extended window. Taylor–Green 128³ has 0, 2, 5, every 10 to 1200, and 95, 98, 102, 105. Every ladder "
+          "rung, t_s = 100 and t_s ± M are present, verified by each case's T0 entry (bitwise u0, missing list empty). A "
+          "later bisection rung gets its state from a short Δt_RK3/4 resume from the nearest earlier saved state.",
+          "- **KH WENO5-Z arm (Amendment 1):** selected only through `code/K/k_comp.py` (weno5z_switch, recon_info_wz). "
+          "The stored Kelvin–Helmholtz lane f IS the WENO5-Z f: f(u0) matches the stored f_C with relative difference 0.0 "
+          "on both states, against 8.8e-2 for the linear f. Finding: with WENO5-Z (ε = 1e-30), RK3 does not converge at "
+          "its order on these states beyond ~100 Δt_RK3. R ≈ 1.8–2.4, p ≤ 0.83 at 400; the Δt_RK3/8 attempt keeps "
+          "p ≤ 0.5. The linear twins give p = 2.90 (KHr) and 1.97 / 2.83 (KHm at 400 / 1200). Proposed: WENO5-Z KH "
+          "errors carry the h/8 bar e(h/4 vs h/8), and the order verdict rests on the linear arm. **This needs Sanaa's "
+          "ruling.**",
+          "- **Slab:** p ≤ 0.5 persists with Δt_RK3/8 → robustness-only (spec §3). RK3 errors at 400 are not monotone "
+          "in M: 1.47e-5 at M = 1, 1.05e-5 at 1.25. This is explained by the reference itself: e(h/4 vs h/8) = 3.2e-6 at "
+          "400, the same size, so these are differences of unconverged solutions. Every other case is monotone in M "
+          "for RK3 (h/2, 1, 1.25, 2) and for the split ladder at the order-window end.",
+          "- **KHm_64 [upwind-5]:** reference-check p dips to 1.7–2.0 between 100 and 400 Δt_RK3 (2.72 at 50, 2.83 at "
+          "1200). The same happens in E30. The e_ref formula then gives a conservative (larger) bar.",
+          "- **Jobs:** e31_DS 25665264 (mit_preemptable, 5.5 h guard). The preemptable successor 25671789 starved for "
+          "5 h and was cancelled once empty. The last 8 entries ran in e31_DSn 25700560 (mit_normal_gpu, L40S, per the "
+          "coordinator), with entry claims.",
+          "- **Interpretations (declared):** non-divisor rungs run floor(window/M) steps, with the error at floor(window/M)·M. "
+          "The RK3 ladder runs on the extended window, with errors also read at the order-window end on the way. The split "
+          "ladder refuses a rung whose M Δt_RK3 exceeds the split's acoustic step at t0 (E26 rule); its own largest step "
+          "is the acoustic CFL 0.9 step recomputed every step (SPLF). One-step split cell = one Strang step of M Δt_RK3 "
+          "from u(t_s), refused above the acoustic step at u(t_s).",
+          "- **Incident:** importing k_comp replaced `e26_gpu.checkpoints`, so seven WENO5-Z split cells recorded a "
+          "KeyError. Fixed, the entries were quarantined (not deleted) and rerun; see docs/INCIDENT_LOG.md 2026-10-12 "
+          "20:55.",
+          "- **Ledger of variants:** none. Every entry is the E26 RK3 / corrected split on the stated f; the only "
+          "additions are references (h/4, h/2, h/8) and state saving.", ""]
     # ---------------------------------------------------------------- reference checks
     L += ["## 1. Reference checks (spec §3)", "",
           "R = e(Δt_RK3)/e(Δt_RK3/2), p = log2(R−1), e_ref = e(Δt_RK3/2)/(2^p−1); both errors against the Δt_RK3/4 run. "
