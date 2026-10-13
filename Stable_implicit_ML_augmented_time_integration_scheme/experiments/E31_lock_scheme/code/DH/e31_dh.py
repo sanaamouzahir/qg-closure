@@ -81,11 +81,29 @@ if SMOKE:
     DH = {"Q1a_128": {"K": 20, "Kext": 40, "ladder": [10, 20], "cbase": [10], "ncheck": 20, "ts": 20},
           "HOT_64": {"nint": 3, "ladder": [50, 100], "ts": 100, "hot": True}}
     ORDER = ["Q1a_128", "HOT_64"]
+# E36 v1 section 2.1 (batch 1): the weak heater with WENO5-Z in f -- same windows, ladders and saved times as the linear
+# arm; reconstruction selected ONLY through lane K's helpers (code/K/k_comp.py weno5z_switch / recon_info_wz)
+WZ = "Q1a_128_wz"
+DH[WZ] = dict(DH["Q1a_128"], recon="WENO5Z", base="Q1a_128")
 RK3_LADDER = [1, 1.25, 1.5, 2, 3]
+Z.CASES[WZ] = dict(Z.CASES["Q1a_128"], name=Z.CASES["Q1a_128"]["name"] + " [WENO5-Z]")
 for _c, _d in DH.items():
     Z.CASES[_c]["ladder"] = list(_d["ladder"])
     if not _d.get("hot"):
         Z.CASES[_c]["K"] = _d["Kext"]
+KC_DIR = os.path.join(os.path.dirname(HERE), "K")
+
+
+def wz_entries():
+    """E36 batch 1, weak heater WENO5-Z: identity/smoke gate first, then reference + check (h/8 only if p <= 0.5),
+    split ladder + own max, RK3 ladder, one-step cells."""
+    c = WZ
+    E = ["SMOKEWZ|%s" % c, "REF|%s" % c, "RK3|%s|x1" % c, "RK3H|%s" % c, "REFCHK|%s" % c, "REF8|%s" % c,
+         "REFCHK8|%s" % c]
+    E += ["SPL|%s|x%s" % (c, mt(M)) for M in DH[c]["ladder"]] + ["SPLF|%s" % c]
+    E += ["RK3|%s|x%s" % (c, mt(M)) for M in RK3_LADDER[1:]]
+    E += ["ONE|%s|%s" % (c, m) for m in ("rk3", "rk3h", "split")]
+    return E
 
 
 def mt(M):
@@ -168,10 +186,25 @@ def entries():
     for c in ORDER:
         E += case_entries(c)
     E += ["REF8|Q1a_128", "REFCHK8|Q1a_128"] if SMOKE else ["REF8|H1_128", "REFCHK8|H1_128"]
-    return E + [e for e in extra_entries() if e not in E]
+    E += [e for e in extra_entries() if e not in E]
+    return E + [e for e in wz_entries() if e not in E]
 
 
 def prereqs(eid):
+    p = eid.split("|")
+    kind, case = p[0], p[1]
+    if kind == "SMOKEWZ":
+        return ["REF|%s" % DH[case]["base"]]
+    if case.endswith("_wz"):
+        if kind == "REF":
+            return ["SMOKEWZ|%s" % case]
+        if kind == "REF8":
+            return ["SMOKEWZ|%s" % case, "REFCHK|%s" % case]
+        return ["SMOKEWZ|%s" % case] + prereqs_base(eid)
+    return prereqs_base(eid)
+
+
+def prereqs_base(eid):
     p = eid.split("|")
     kind, case = p[0], p[1]
     if kind in ("REF", "REF8"):
@@ -253,6 +286,9 @@ def chain_entries():
     heater comparators; the same entry set, so skip-if-done + live-job claims keep every entry to one run."""
     E = entries()
     ch = os.environ.get("DH_CHAIN", "A")
+    if ch == "E36":
+        return wz_entries()
+    E = [e for e in E if e not in wz_entries()]
     if ch == "A":
         return E
     # chains B / C (coordinator 2026-10-13 ~02:00): reference checks first (RK3 h, h/2, REFCHK per case), then the split
@@ -685,6 +721,75 @@ def run_one(cx, case, meth):
                 errs={r["M"]: r["err"] for r in rows if "err" in r}, **extra)
 
 
+# ------------------------------------------------------------------------------------------------ WENO5-Z arm (E36)
+def _kc():
+    if KC_DIR not in sys.path:
+        sys.path.insert(0, KC_DIR)
+    import k_comp as KC
+    assert KC.Z is Z, "k_comp must see this process's e26_gpu"
+    assert Z.checkpoints is checkpoints, "k_comp import must not rebind e26_gpu.checkpoints"
+    return KC
+
+
+def make_ctx_wz(case):
+    """WENO5-Z context through lane K's helpers only.  weno5z_switch() restores the stock State, i.e. the lane state's
+    own setup; recon_info_wz() asserts the live stencil is WENO5Z (exponent 1, eps 1e-30), limiters on, and f(u0) equals
+    the STORED lane f to 1e-12 -- so the stored weak-heater lane f is the WENO5-Z f (the case was built with WENO5-Z;
+    E26's linear arm recorded f_lin vs stored f = 0.1885)."""
+    KC = _kc()
+    KC.weno5z_switch()
+    cs = Z.CASES[case]
+    cx = Z.WK.Ctx(cs["state"], cs["grid"])
+    assert abs(cx.S.h_rk3 / cs["h"] - 1.0) <= 1e-12, ("h_RK3", case, cx.S.h_rk3, cs["h"])
+    assert abs(cx.S.t - cs["t0"]) <= 1e-12 * max(1.0, abs(cs["t0"])), ("t0", case, cx.S.t, cs["t0"])
+    assert cx.S.u.dtype == Z.jnp.float64
+    cx.recon_info = KC.recon_info_wz(cx)
+    X.CX = cx
+    return cx
+
+
+def run_smoke_wz(case):
+    """Identity + wiring gate of the WENO5-Z arm (one process, no file of the linear arm written):
+    (1) linear path unchanged: 40 RK3 steps at h/4 with the linear-weight f from u0 reproduce the linear reference state
+        h4_000010 bitwise; (2) WENO5-Z context through lane K's helpers (recon_info_wz: live WENO5Z, eps 1e-30, limiters
+        on, f(u0) = stored lane f to 1e-12); (3) f_WZ(u0) vs f_lin(u0) relative L2 (expected ~0.19 as E26 recorded);
+    (4) one RK3 step at h and one corrected-split step at 10 h with WENO5-Z: finite; f counts per RK3 step = 3."""
+    base = DH[case]["base"]
+    out = {"case": case}
+    cxl = Z.make_ctx(base)
+    h, u0 = cxl.S.h_rk3, cxl.S.u
+    rk3l = Z.rk3_counted(cxl)
+    u = u0
+    for _ in range(40):
+        u = rk3l(u, h / 4.0)
+    a = Z.np.asarray(Z.S6.sync(u))
+    b = Z.np.load(refpath(base, "h4", 10))
+    out["linear_identity"] = {"what": "40 RK3 steps at h/4, linear f, vs %s h4_000010" % base,
+                              "bitwise_equal": bool(a.tobytes() == b.tobytes()),
+                              "max_abs_diff": float(Z.np.max(Z.np.abs(a - b)))}
+    fl = Z.np.asarray(Z.S6.sync(cxl.ops._f(u0)))
+    out["linear_recon"] = cxl.recon_info["flag"]
+    del cxl, rk3l
+    cx = make_ctx_wz(case)
+    out["wz_recon_info"] = cx.recon_info
+    fw = Z.np.asarray(Z.S6.sync(cx.ops._f(cx.S.u)))
+    out["u0_same"] = bool(Z.np.asarray(cx.S.u).tobytes() == Z.np.asarray(u0).tobytes())
+    out["f_wz_vs_f_lin_rel_l2"] = float(Z.np.linalg.norm(fw - fl) / max(float(Z.np.linalg.norm(fw)), 1e-300))
+    rk3 = Z.rk3_counted(cx)
+    per, u1 = X.per_call_counts(rk3, cx.S.u, h)
+    out["rk3_step_finite"] = F.finite(u1)
+    out["f_calls_per_rk3_step"] = per["fC"]
+    Z.split_setup(cx)
+    u2 = F.split_substep(Z.SP["rk3f"], Z.SP["cond"], cx.S.u, 10 * h)
+    out["split_step_finite"] = F.finite(u2)
+    out["t_fheat_over_t_f"] = F.SPLIT_PER.get("tfG_over_tf")
+    ok = (out["linear_identity"]["bitwise_equal"] and out["u0_same"] and out["rk3_step_finite"]
+          and out["split_step_finite"] and per["fC"] == 3 and out["f_wz_vs_f_lin_rel_l2"] > 1e-8)
+    out.update(Z.common(cx, case))
+    out["status"] = "ok" if ok else "fail"
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ dispatch
 def run_entry(eid):
     if done(eid):
@@ -718,8 +823,21 @@ def run_entry(eid):
                                                        os.environ.get("SLURM_JOB_PARTITION"),
                                                        os.environ.get("SLURMD_NODENAME"), GPU["kind"],
                                                        os.environ.get("XLA_FLAGS")))
+    if kind == "SMOKEWZ":
+        row = Z.guarded(run_smoke_wz, case)
+        row = row if row is not None else {"status": "error:none"}
+        row["deterministic_flag"] = DETFLAG in os.environ.get("XLA_FLAGS", "")
+        write(eid, row)
+        return 0
+    if kind == "REF8" and case.endswith("_wz"):
+        rc = (json.load(open(epath("REFCHK|%s" % case)))["row"].get("rows") or [])
+        last = [r for r in rc if not r.get("missing")]
+        pend = last[-1].get("p") if last else None
+        if not (pend is None or pend != pend or pend <= 0.5):
+            write(eid, {"status": "not_run:p_gt_half_at_window_end", "p_end": pend})
+            return 0
     try:
-        cx = Z.make_ctx(case)
+        cx = make_ctx_wz(case) if case.endswith("_wz") else Z.make_ctx(case)
     except Exception as ex:
         write(eid, {"status": "error:context:%s" % type(ex).__name__, "error": str(ex)[:800],
                     "traceback": traceback.format_exc()[-3000:]})

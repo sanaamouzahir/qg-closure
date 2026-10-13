@@ -302,6 +302,11 @@ Split ceiling: largest completed rung with ≥ 5 steps = 9600; failed / not-run 
 | 2000 | 9.02e-12 | 1.08e-12 | 2.88 | 1.71e-13 | 0.015 | 3 / 3 | 0.087 | 37.583 | 0.0044 |
 | 3000 | 5.99e-12 | 8.7e-13 | 2.56 | 1.78e-13 | 0.0179 | 3 / 3 | 0.090 | 56.376 | 0.0067 |
 
+## weak heater 128³ [WENO5-Z, E36 batch 1]
+
+### weak heater 128³ [WENO5-Z, E36 batch 1] — reference (RK3 at Δt_RK3/4)
+not run yet.
+
 ## Consistency checks
 
 STOP items: none (f = 3 × RK3 steps for RK3; f = f_heat = 3 × substeps for the split)

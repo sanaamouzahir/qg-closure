@@ -12,8 +12,9 @@ E31 = os.path.dirname(os.path.dirname(HERE))
 SMOKE = "--smoke" in sys.argv
 ENT = os.path.join(E31, "results", "DH_smoke" if SMOKE else "DH", "entries")
 OUT = os.path.join(E31, "report", "stage0_refs_H_smoke.md" if SMOKE else "stage0_refs_H.md")
-NAMES = {"H1_128": "strong heater 128³", "Q1a_128": "weak heater 128³", "HOT_64": "hot conduction bump 64³"}
-ORDER = ["H1_128", "Q1a_128", "HOT_64"]
+NAMES = {"H1_128": "strong heater 128³", "Q1a_128": "weak heater 128³", "HOT_64": "hot conduction bump 64³",
+         "Q1a_128_wz": "weak heater 128³ [WENO5-Z, E36 batch 1]"}
+ORDER = ["H1_128", "Q1a_128", "HOT_64", "Q1a_128_wz"]
 RK3L = ["1", "1p25", "1p5", "2", "3"]
 STOPS = []
 
