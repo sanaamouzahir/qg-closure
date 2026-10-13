@@ -277,6 +277,101 @@ The amplitude-0 control cannot be run from $G^0$: the uniform resting gas is ste
   Its spectrum stays bounded (max |λ| ≤ 5.8, min |λ| ≥ 0.48) but has a Re < 0 cluster in [8,∞): the variable velocity
   is absent from the mean state. It caps at CFL 3 (32³) and CFL 4, with the smallest true residual of the arms.
 
+## Part L-A2 — follow-on (spec `spec/LA2_spec.md` v1.1; complete)
+
+Full tables: `results/A2/tables_A2.md`. Cells: `results/A2/march/*.json`. Logs: `results/A2/logs/`. RK3 references at
+$\Delta t_{\rm RK3}/4$: `results/A2/ref/` (kept as reference states).
+
+### §0 Clean-up
+
+Done before launch; the lists and the disk/RAM figures are in the clean-up ledgers below. Nothing that §0 says to keep
+was deleted. The L-A5 eigen dumps were stripped earlier, under the first policy; the report tables cite the retained
+statistics, and the plots were rendered from the dumps before the strip.
+
+### §1 Amendments to L-A1
+
+Applied before the Arnoldi runs; results are in Part L-A1 (H1/H2 table, ripple probe, zero-velocity copy).
+
+### §2 Marches: the per-mode inverse (X) and the L-A3 hybrid (X3) against heat-only (H) and the product (P)
+
+Protocol:
+- Laptop CPU, deterministic, float64.
+- Common end time: 24 CFL-1 intervals.
+- Start: E31 §4.2 ramp (no RK3 start).
+- Step: E29 Step29 with FD chord, $\tau_{in}$ 3e-3, caps 10 passes / 100 inner.
+- Stop: E1 + E25 guard, band off, stall2g.
+- Error: against RK3 at $\Delta t_{\rm RK3}/4$.
+- κ range of the states: 1.10× (16³), 1.11× (32³), so the κ guard of §2 (< 3×) holds.
+
+| copy | arm | counted M⁻¹ cost (f) | CFL 1 | CFL 2 | CFL 3 | CFL 4 | CFL 6 | CFL 8 |
+|---|---|---|---|---|---|---|---|---|
+| 16³ | H | 6.0 | ok, 13 inner, 2977 f | fail step 2 | fail step 2 | fail ramp | fail ramp | fail ramp |
+| 16³ | P | 6.6 | ok, 13, 2777 f | ok, 75 (17 caps), 10363 f | fail step 2 | fail step 2 | fail ramp | fail ramp |
+| 16³ | X | 0.20 | ok, 7, **1787 f** | **ok, 12, 1935 f** | fail step 2 (pass cap) | fail step 2 | fail ramp | fail ramp |
+| 16³ | X3 | 2.4 | ok, 4, 2099 f | ok, 7, 2285 f | fail step 2 (pass cap) | fail step 2 | fail ramp | fail ramp |
+| 32³ | H | 10.1 | ok, 14, 2577 f | ok, 62, 5797 f | fail step 2 | fail step 2 | fail ramp | fail ramp |
+| 32³ | P | 10.2 | ok, 17, 2539 f | ok, 100 (44 caps), 9177 f | fail step 2 | fail step 2 | fail ramp | fail ramp |
+| 32³ | X | 0.42 | ok, 9, **1497 f** | **ok, 22, 2043 f** | fail step 2 | fail step 2 | fail ramp | fail ramp |
+| 32³ | X3 | 2.85 | ok, 5, 1613 f | ok, 13, 2391 f | fail step 2 | fail step 2 | fail ramp | fail ramp |
+
+(Inner = median inner iterations per pass over the scheme steps; f = raw f calls including the start.)
+
+- End errors agree across arms at each completed cell: 16³ 3.17e-4 (CFL 1) and 4.07e-3 (CFL 2); 32³ 2.91–2.97e-5
+  (CFL 1) and 3.82–3.84e-4 (CFL 2). Their ratio is 12.8–12.9× for a doubling of the step, i.e. order 3.7, coherent on
+  both copies.
+- **Counted cost of one M⁻¹** (f-equivalents: median of 11 interleaved rounds, [min, max]):
+  - X: 0.20 [0.16, 0.32] at 16³ and 0.42 [0.34, 0.55] at 32³. The spec estimated 0.3 f at 32³.
+  - H: 6.0 [4.8, 8.3] and 10.1 [8.4, 11.0].
+  - P: 6.6 [4.9, 11.2] and 10.2 [8.5, 13.2].
+  - X3: 2X + one chord product (2 f by the f-count law) = 2.4 and 2.85. Its measured wall is 6.0 / 5.2 f, because the
+    chord's exact-L Horner applies are not counted as f.
+- **Reading rule:**
+  - X keeps every rung that heat-only reaches, and gains CFL 2 on 16³ where heat-only fails.
+  - It costs 0.03–0.04× heat-only per application, and 0.33–0.35× heat-only's total f where both complete
+    (32³ CFL 2: 2043 vs 5797).
+  - It is NOT flat to CFL 4: the inner count ratio at CFL 2 is 1.7× (16³) and 2.4× (32³), and every arm fails at
+    CFL 3.
+  - So neither X nor X3 is a 3D candidate under §2's rule as written. X3 halves X's inner iterations but not its f.
+- **Why CFL 3 fails:**
+  - 16³, X and X3: the linear solves converge (inner 9–74), but the frozen-chord outer passes contract only about 2×
+    per pass, and |G| reaches 7e-3 (X) and 1.2e-3 (X3) at the 10-pass cap. The ceiling there is the chord's nonlinear
+    contraction, no longer the preconditioner.
+  - 32³: X and X3 hit the inner cap and |G| floors at 0.11 (X) and 0.034 (X3). This is the linear limit that L-A1's
+    Arnoldi showed: a Re < 0 cluster at |B| ≥ 8, from the velocity the mean state does not contain.
+
+### §3 The boosted product
+
+The L-A1 ripple probe found the gradient defect at Taylor–Green amplitudes. It appears between 0.1 c and 0.35 c at
+CFL 2 and between 0.01 c and 0.1 c at CFL 4; Taylor–Green's local Mach number is 0.35. As §3 prescribes, the amplitude
+is recorded and this line stops: the boosted product was not marched.
+
+### §4 One-change controls
+
+| control | result |
+|---|---|
+| Zero-velocity copy of 16³ κ×8 (same Δt), product vs heat-only Arnoldi | CFL 2: P 24 vs H 37 GCRO, P max abs λ 4.9 (9.0 with velocity). CFL 4: both cap. This is the H1/H2 discriminator, see L-A1. |
+| Per-mode inverse with the weights at $x=0$ (X0), 16³ | CFL 2: GCRO **50** (X 19, H 49), min Re 0.013. CFL 4: cap, 8 Re < 0, min Re −1.47 (X: cap, true residual 9e-3). |
+| Heat-only, inner cap 400, 32³ CFL 3 (one isolated solve) | **converges in 261 iterations** (true residual 3.0e-3 = tol): the base's ceiling there is slow convergence, not stagnation. |
+
+The X0 row is the one positive trace of H1 in this study. The per-mode inverse's gain over heat-only at CFL 2 comes
+almost entirely from the mode-dependent weights $W(x_k)$: with the weights frozen at $x=0$ the gain vanishes (50 vs
+49). The product's failure, by contrast, is not a weight effect (L-A1).
+
+### §5 128³ proposal
+
+Not justified. No arm halves heat-only's inner iterations at CFL 2–4 on 32³, because every arm fails at CFL 3–4. What
+X does show is narrower: at CFL 2 on 32³ it uses 2.8× fewer inner iterations per pass than heat-only (22 vs 62) and
+2.8× fewer f (2043 vs 5797). That is recorded as a partial result, not as a proposal.
+
+### One-line verdicts (L-A2)
+
+- **Per-mode mean-state inverse:** the best preconditioner up to CFL 2 (at 0.03–0.04× heat-only's cost per
+  application), but no ceiling gain past CFL 2. At CFL 3 it is stopped by the frozen chord (16³) or by the velocity
+  the mean state lacks (32³).
+- **L-A3 hybrid:** halves X's inner iterations, costs more f; same ceiling.
+- **Boosted product:** stopped (gradient defect at Taylor–Green amplitude).
+- **Heat-only at CFL 3, 32³:** converges with 261 iterations; the cap of 100 is what fails, not the method.
+
 ## Clean-up ledger (L-A2 §0 rule; list written BEFORE any deletion)
 
 Free disk / RAM before: C: 728 GB free of 952 GB; RAM 1.2 GB free of 15.5 GB (L1 and this study running).

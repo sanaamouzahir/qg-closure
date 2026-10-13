@@ -135,3 +135,19 @@
   extremes (3 digits) and bands are stable; stated in the report.
 - 2026-10-13 01:50 cleanup (A1, L-A2 section 0): list in the report first; deleted quarantine/A1_zerovel_dtvariant/
   (2 superseded JSON) and the empty results/A1/jxf_scratch/. Disk 723 GB free before and after; RAM 3.0 GB.
+- 2026-10-13 02:00 [A2] started (L-A1 reported; L1 reported 23:02). Code: code/a2_march.py (E29 Step29 step, E31 4.2
+  ramp start, E1 + E25 guard with band OFF + stall2g ported from E31, window = 24 CFL-1 intervals so every CFL
+  1/2/3/4/6/8 has an integer count, RK3 reference at h/4 cached in results/A2/ref), a2_units.py (interleaved,
+  median of 11), a2_controls.py (cap 400), X0 arm in a1_arnoldi (weights at x = 0). Harness smoke: 16^3 CFL 8 X ran
+  (ramp to step 8, FAIL_floor at the dt/2 ramp step; that cell is kept, log smoke_march_N16_cfl8_X.log).
+  P2 is not marched: the ripple probe found the gradient defect at TGV amplitude (L-A2 section 3 stop).
+  Queue runner PID 69684 (code/run_a2.sh): units 16^3, X0 Arnoldi CFL 2/4, marches 16^3 (H, P, X, X3 x 6 CFL),
+  units 32^3, cap-400 control, marches 32^3.
+- 2026-10-13 07:05 [A2] COMPLETE (queue done 06:55). Marches 16^3 / 32^3 x CFL 1,2,3,4,6,8 x H, P, X, X3; units; X0
+  Arnoldi; cap-400 control. VERDICT: X (per-mode mean-state inverse) is the best preconditioner to CFL 2 (16^3:
+  1935 f where H fails; 32^3: 2043 vs H 5797 f; M^-1 0.20 / 0.42 f vs H 6.0 / 10.1 f), equal end errors; no arm passes
+  CFL 3 (16^3: frozen-chord pass contraction with X; 32^3: linear cap, Re<0 cluster at |B| >= 8). No arm meets the
+  section 2 flatness rule to CFL 4, so section 5's 128^3 trigger is not met. X0 (weights at x = 0): GCRO 50 vs X 19 at
+  CFL 2, i.e. the per-mode gain is carried by the mode-dependent weights. Heat-only with cap 400 at 32^3 CFL 3
+  converges in 261. Boosted product not marched (section 3 stop). Cleanup (A2): nothing to delete (results/A2/ref holds
+  reference states, kept); disk 722 GB free, RAM 2.3 GB.

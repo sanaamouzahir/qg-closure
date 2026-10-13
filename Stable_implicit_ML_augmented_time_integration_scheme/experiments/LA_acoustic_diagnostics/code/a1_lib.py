@@ -157,6 +157,8 @@ def symbols(ctx):
     Xh, Kh = dt * Lh, dt * (Jh - Lh)
     E, W1, Wd = (sym_poly(c, Xh) for c in (ws.E, ws.Wnp1, ws.Wd))
     Ah = E - W1 @ Kh - Wd @ Kh @ (Xh + Kh)
+    # L-A2 section 4 control (one change): the weights W = EW/E replaced by their x = 0 values, EW(xh) -> E(xh) W(0)
+    Ah0 = E - ws.Wnp1[0] * (E @ Kh) - ws.Wd[0] * (E @ Kh @ (Xh + Kh))
     sc = ops.sc
     kf = sc.kappa_faces(sc.temperature(Ub))
     diagLEE = sc.diagK(kf) / (Ub[0] * sc.cv)
@@ -172,7 +174,7 @@ def symbols(ctx):
     Bs6 = (dt * ctx["smax"] * np.sqrt(np.sum(s6 ** 2, axis=0)) * N).ravel()   # central-6 acoustic symbol, (c+|u|)_max
     # heat eigenvalue of the mode = the single nonzero eigenvalue of Xh (rank one): trace
     xk = np.real(np.trace(Xh, axis1=1, axis2=2))
-    return {"Ah": Ah, "Eh": E, "Bh": Bh, "Kh": Kh, "Xh": Xh, "Bk": Bk, "Bs6": Bs6, "kinf": kinf, "xk": xk, "Ub": Ub,
+    return {"Ah": Ah, "Ah0": Ah0, "Eh": E, "Bh": Bh, "Kh": Kh, "Xh": Xh, "Bk": Bk, "Bs6": Bs6, "kinf": kinf, "xk": xk, "Ub": Ub,
             "mean": (rb, ub, pb), "w_mean_BP": float(jnp.mean(ac.w))}
 
 

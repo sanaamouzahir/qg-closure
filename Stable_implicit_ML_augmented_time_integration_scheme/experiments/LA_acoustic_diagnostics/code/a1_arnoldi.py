@@ -107,6 +107,8 @@ def main():
             Pinv = ST.AcPrec(st, mh, "AC", k=1, tau_cg=1e-10, tau_ac=1e-10, bp="f2k").Pinv
         elif arm == "X":
             Pinv = Xi
+        elif arm == "X0":
+            Pinv = AL.X_apply(np.linalg.inv(sy["Ah0"]), N)
         else:
             raise ValueError(arm)
         op = jax.jit(lambda v: v) if False else (lambda v: A(Pinv(v / w)) * w)
@@ -142,8 +144,8 @@ def main():
         del V, Vm
         # production GCRO count (one isolated solve)
         t2 = time.perf_counter()
-        if arm == "X":
-            Ms = lambda vs: ST.S8._sync_tree(Xi(vs / w) * w)  # noqa
+        if arm in ("X", "X0"):
+            Ms = lambda vs: ST.S8._sync_tree(Pinv(vs / w) * w)  # noqa
             As = lambda zs: (ST.S8._sync_tree(st.A(zs / w) * w), None, None)  # noqa
             solver = ST.GCROTrue(As, Ms, 10, 3e-3, 100, 200)
             d, r, _, _, g = solver.solve(b, ST.R.Kept())
