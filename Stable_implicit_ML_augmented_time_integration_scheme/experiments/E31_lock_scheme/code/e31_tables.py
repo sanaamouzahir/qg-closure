@@ -130,11 +130,12 @@ def ours_cell(d):
     opts = eid.split("|")[3].split("+")[1:]
     if "lim" in opts:
         raise LimCell(eid)
-    start = "oracle" if "oracle" in opts else ("ts1" if "ts1" in opts else (row.get("starter_opt") or "ramp"))
+    start = next((o for o in ("oracle", "ts1", "ts2", "hermite") if o in opts), row.get("starter_opt") or "ramp")
+    wset = "pe_run" if "perun" in opts else (row.get("weight_set") or "pe_pfloor")
     meth = {"OURS": "ours", "TIGHT": "ours-tight", "ONE": "ours-one"}[kind]
     if meth == "ours" and "conv" in opts:
         meth = "ours-conv"                            # ruling 8: converged solve (dconv), scheme-order columns
-    c = {"start": start, "src": d["_path"], "eid": eid, "method": meth,
+    c = {"start": start, "set": wset, "provisional": row.get("provisional"), "src": d["_path"], "eid": eid, "method": meth,
          "case": case, "recon": recon_of(row), "M": M, "mode": mode, "status": row.get("status"),
          "completed": bool(row.get("completed")), "errs": errs, "dt": row.get("dt")}
     if kind == "OURS" and row.get("status") != "not_run:superseded_by_conv":
@@ -608,7 +609,7 @@ def start_columns(o, T, ladder):
     """Ruling 6 (Stage 1): per candidate cell r = e_cand / e_oracle at T, and
     p_start = ln[(e_cand - e_or)|_M2 / (e_cand - e_or)|_M1] / ln(M2/M1) with M2 = 2M where that rung exists (log2),
     else the next rung of the ladder (labelled)."""
-    cells = [c for c in o if c["method"] == "ours" and c["completed"]]
+    cells = [c for c in o if c["method"] == "ours" and c["completed"] and c.get("set", "pe_pfloor") == "pe_pfloor"]
     orc = {}
     for c in cells:
         if c["start"] == "oracle":
@@ -708,7 +709,8 @@ def main():
         sc = start_columns(o, Tc, R.CASES31[case]["ladder"]) if Tc else []
         if sc:
             L += ["### Start vs oracle (ruling 6)", ""] + sc + [""]
-        o = [c for c in o if c.get("start", "ramp") == "ramp"]      # Tables A-C: the Stage-0 start (ramp) only
+        o = [c for c in o if c.get("start", "ramp") == "ramp" and c.get("set", "pe_pfloor") == "pe_pfloor"]
+        #                                                  Tables A-C of Stage 0: ramp start, pe_pfloor only
         L += ["### Table A — largest admissible Δt", ""] + table_A(case, recon, o, cm) + [""]
         L += ["### Table B — order", ""] + table_B(case, recon, o, cm, rc, Tc if Tc else -1) + [""]
         if Tc:

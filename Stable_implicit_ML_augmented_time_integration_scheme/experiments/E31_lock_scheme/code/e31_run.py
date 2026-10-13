@@ -854,7 +854,7 @@ def install_ramp_predictor():
     orig = S8m.pred_exactL_pc
 
     def pred(ops, un, un1, Nn, Nn1, dt, tau, tau_cg):
-        if RAMPSTEP["on"] and RAMP_PREDICTOR["mode"] == "ie":
+        if (RAMPSTEP["on"] and RAMP_PREDICTOR["mode"] == "ie") or HERM["on"]:
             RAMPSTEP["n_ie"] += 1
             uP, info, b = orig(ops, un, un, Nn, Nn, 1.5 * dt, tau, tau_cg)
             info = dict(info, e31_predictor="implicit Euler (ramp step, v2.2 4.2a)")
@@ -864,11 +864,157 @@ def install_ramp_predictor():
     S8m.pred_exactL_pc = pred
 
 
+# ------------------------------------------------------------------------------------------------ Stage-1 starters
+PROVISIONAL = "provisional - Stage 0 not yet signed off"
+HERM = {"on": False, "set": None, "coef": None}
+P_HERM = os.path.join(E31, "results", "P", "hermite")
+
+
+def hermite_coef(setname):
+    """Lane P's Hermite step-1 numerators (results/P/hermite/hermite_<set>.json; spec 5.2, ruling 1) for the installed
+    set; E and P must equal the set's (asserted)."""
+    d = json.load(open(os.path.join(P_HERM, "hermite_%s.json" % setname)))
+    w = json.load(open(os.path.join(O.SETS, setname + ".json")))
+    assert d["E"] == w["E"] and d["P"] == w["P"], ("Hermite numerators built on another E / P", setname)
+    return d
+
+
+class hermite_weights:
+    """Context: the step formula's numerators swapped to the Hermite one-step form,
+        E u1 - dt EW1 N(u1) - dt^2 EWd Ndot(u1) = P u0 + dt EW0 N0 + dt^2 EWd0 Ndot0,
+    through the production code path: W8.WNP1 <- EW1, W8.WD <- EWd, W8.WN <- EW0, W8.WNM1 <- EWd0, and the history slot
+    N_{n-1} carries dt Ndot0 (hist un1 = dt f0, fn1 = dt Jf0, so StepR's N_{n-1} = fn1 - L un1 = dt (Jf0 - L f0) =
+    dt Ndot0 exactly for any L; F8's dt EW_{n-1} N_{n-1} is then dt^2 EWd0 Ndot0).  The chord (A8 / item-3 A1) reads
+    WNP1 / WD, so it is the Hermite step's own Jacobian.  Restored on exit."""
+
+    def __init__(self, coef):
+        self.c = coef
+
+    def __enter__(self):
+        W8 = F.R.W8
+        self.old = {k: getattr(W8, k) for k in ("WNP1", "WN", "WNM1", "WD")}
+        W8.WNP1 = tuple(float(x) for x in self.c["W1"])
+        W8.WD = tuple(float(x) for x in self.c["Wd"])
+        W8.WN = tuple(float(x) for x in self.c["W0"])
+        W8.WNM1 = tuple(float(x) for x in self.c["Wd0"])
+        HERM["on"] = True
+        return self
+
+    def __exit__(self, *a):
+        W8 = F.R.W8
+        for k, v in self.old.items():
+            setattr(W8, k, v)
+        HERM["on"] = False
+        return False
+
+
+def hermite_cls(base):
+    """Step class for the Hermite step: e_est by the existing first-step fallback (spec 5.2), its N_{n-1} node being
+    the ts1 (Taylor) value N0 - dt Ndot0 at t0 - dt (the history slot holds dt Ndot0, not a node value) -- the same
+    estimator the ramp's first step uses (ruling 10)."""
+    class HermiteStep(base):
+        def s2_hist(self):
+            if self._Nh is None:
+                h, L = self.h, self.L
+                n0 = L.n
+                Nn = h["fn"] - L(h["un"])
+                Ndn = h["Jfn"] - L(h["fn"])
+                self._Nh = (Nn, Nn - self.dt * Ndn, None, Ndn)
+                self.s2_extra_L = L.n - n0
+            return self._Nh
+    HermiteStep.__name__ = "HermiteStep_" + base.__name__
+    return HermiteStep
+
+
+def hermite_hist(cx, u0, h):
+    S6 = Z.S6
+    f0 = S6.sync(cx.ops._f(u0))
+    Jf0 = S6.sync(cx.jf(u0, f0))
+    return {"un1": h * f0, "fn1": h * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, 2
+
+
+def hermite_step(S, cx, u0, h, M, eid, tag):
+    """One Hermite step from u0 over h (untimed warm-up first, as every step).  Returns (out, rec, nf, hist)."""
+    hist, nf = hermite_hist(cx, u0, h)
+    mem = Z.X.init_mem(S["vcfg"]["items"], {"Jfn": hist["Jfn"]})
+    SH = dict(S, cls=hermite_cls(S["cls"]))
+    with hermite_weights(HERM["coef"]):
+        warm(SH, cx, hist, h, mem)
+        out = run_one_step(SH, cx, hist, h, mem, [], 1, M)
+    u, fu, q, info, mo, rec, st = out
+    post_step(S, st, rec, S["fam"], ramp=True)
+    rec["finite"] = Z.F.finite(u) and info["status"] != "nonfinite"
+    if not rec["finite"]:
+        rec["failed"], rec["fail_reason"] = True, rec.get("fail_reason") or "non-finite iterate"
+    rec["hermite"] = {"tag": tag, "size_over_unit": h / cx.S.h_rk3,
+                      "predictor": "u0 = u_n (hot bump)" if S["arm"] == "ii" else "implicit Euler, exact L",
+                      "e_est": "first-step fallback, Taylor node N0 - dt Ndot0"}
+    write_step(eid, tag, {k: rec.get(k) for k in KEEP_RAMP + ("hermite",)})
+    log("%s HERMITE %s size %.4g u: %s passes=%s inner=%s n_f=%s fail=%s" % (
+        eid, tag, h / cx.S.h_rk3, rec["stop_fired"], rec["passes"], rec["inner_its_per_pass"], rec["n_f"],
+        rec["failed"]))
+    return out, rec, nf, hist
+
+
+def hermite_start(S, cx, case, u0, dt, M, eid):
+    """Stage-1 candidate 'Hermite one-step form for step 1, ramp as fallback' (spec 5.2): step 1 at dt by the Hermite
+    form; if it fails any clause, the first interval is redone as the ramp with its first ramp step by the Hermite form
+    at size h_r (the firing is logged with its clause)."""
+    Z.S6.sync(cx.start_hist(u0, u0)["Jfn"])
+    out, rec, nf, hist = hermite_step(S, cx, u0, dt, M, eid, "hermite_dt")
+    start = {"starter": "hermite (Stage-1 candidate)", "f_calls_rk3": 0, "f_calls_ts1_hist": 0,
+             "f_hermite_hist": nf, "hermite_step": {k: rec.get(k) for k in KEEP_RAMP}, "ramp_steps": [],
+             "fallback_fired": False}
+    u, fu, q, info, mo, _r, st = out
+    if not rec.get("failed"):
+        start["f_start"] = nf + int(rec.get("n_f") or 0)
+        start["wall_start_s"] = float(rec.get("wall_s") or 0.0)
+        start["err"] = err_at(case, M, u)
+        hist = {"un1": u0, "fn1": hist["fn"], "un": u, "fn": fu, "Jfn": q}
+        return hist, mo, start, u
+    start["fallback_fired"] = True
+    start["fallback_clause"] = rec.get("stop_fired") or rec.get("fail_reason")
+    log("%s HERMITE FALLBACK fired (%s): ramp with the first ramp step by the Hermite form" % (
+        eid, start["fallback_clause"]))
+    h2, m2, st2, u2 = ramp_start(S, cx, case, u0, dt, M, eid, hermite_first=True)
+    st2.update(starter="hermite -> ramp fallback (Stage-1 candidate)", fallback_fired=True,
+               fallback_clause=start["fallback_clause"], hermite_step=start["hermite_step"],
+               f_hermite_failed_step=nf + int(rec.get("n_f") or 0))
+    st2["f_start"] = int(st2.get("f_start") or 0) + st2["f_hermite_failed_step"]
+    st2["wall_start_s"] = float(st2.get("wall_start_s") or 0.0) + float(rec.get("wall_s") or 0.0)
+    return h2, m2, st2, u2
+
+
+def ts2_start(S, cx, case, u0, dt, M, eid):
+    """Stage-1 candidate ts2 (spec 5.2; logic of E27 c1_gate.ts2_redo): ts1 history, a trial first step (u1*, f1*,
+    q1* = its FD quotient), DISCARDED; history corrected to N_{-1} = N0 - dt Ndot0 + (dt/2)(Ndot1* - Ndot0):
+    u_{-1} = u0 - dt f0 + (dt/2)(f1* - f0), f_{-1} = f0 - dt Jf0 + (dt/2)(q1* - Jf0); step 1 redone (march j = 1).
+    The trial step's f is part of the start."""
+    X = Z.X
+    Z.S6.sync(cx.start_hist(u0, u0)["Jfn"])
+    hist, nf, td = taylor_hist(cx, u0, dt)
+    mem = X.init_mem(S["vcfg"]["items"], hist)
+    warm(S, cx, hist, dt, mem)
+    u1, f1, q1, info, mo, rec, st = run_one_step(S, cx, hist, dt, dict(mem), [], 1, M)
+    post_step(S, st, rec, S["fam"], ramp=True)
+    start = {"starter": "ts2 (Stage-1 candidate)", "f_calls_rk3": 0, "f_calls_ts1_hist": nf, "taylor_diag": td,
+             "trial_step": {k: rec.get(k) for k in KEEP_RAMP}, "ramp_steps": []}
+    start["f_start"] = nf + int(rec.get("n_f") or 0)
+    start["wall_start_s"] = float(rec.get("wall_s") or 0.0)
+    if rec.get("failed") or not Z.F.finite(u1):
+        start["failed_trial"] = rec.get("stop_fired") or rec.get("fail_reason")
+        return None, None, start
+    u0_, f0, Jf0 = hist["un"], hist["fn"], hist["Jfn"]
+    h2 = {"un1": u0_ - dt * f0 + (0.5 * dt) * (f1 - f0), "fn1": f0 - dt * Jf0 + (0.5 * dt) * (q1 - Jf0),
+          "un": u0_, "fn": f0, "Jfn": Jf0}
+    return h2, X.init_mem(S["vcfg"]["items"], h2), start
+
+
 def g6(x):
     return "%.6g" % x if isinstance(x, (int, float)) else str(x)
 
 
-def ramp_start(S, cx, case, u0, dt, M, eid):
+def ramp_start(S, cx, case, u0, dt, M, eid, hermite_first=False):
     """Spec 4.2 (logic of c1_gate.ramp_start): returns (hist, mem, start, u_end or None)."""
     S6, X = Z.S6, Z.X
     fam = S["fam"]
@@ -895,12 +1041,17 @@ def ramp_start(S, cx, case, u0, dt, M, eid):
                 start.setdefault("resets", []).append(rr)
         nodes = [t_cum - sk, t_cum] if k > 0 else [-sk, 0.0]       # history nodes of this step (ts1 node at k = 0)
         assert abs((nodes[1] - nodes[0]) - sk) <= 1e-12 * dt and (k == 0 or abs(nodes[0]) <= 1e-12 * dt), nodes
-        RAMPSTEP["on"] = True
-        try:
-            start["ramp_warm_s"] += warm(S, cx, hist, sk, mem)
-            u, fu, q, info, mo, rec, st = run_one_step(S, cx, hist, sk, mem, [], 1, M)
-        finally:
-            RAMPSTEP["on"] = False
+        if k == 0 and hermite_first:                     # Hermite fallback: first ramp step by the Hermite form
+            (u, fu, q, info, mo, rec, st), _rr, nfh, _hh = hermite_step(S, cx, u0, sk, M, eid, "ramp_00_hermite")
+            start["f_calls_ts1_hist"] = start["f_calls_ts1_hist"] + nfh   # ts1 history built before the loop + Hermite's
+            rec = dict(rec)
+        else:
+            RAMPSTEP["on"] = True
+            try:
+                start["ramp_warm_s"] += warm(S, cx, hist, sk, mem)
+                u, fu, q, info, mo, rec, st = run_one_step(S, cx, hist, sk, mem, [], 1, M)
+            finally:
+                RAMPSTEP["on"] = False
         S6.sync(u)
         post_step(S, st, rec, fam, ramp=True)
         rec["finite"] = Z.F.finite(u) and info["status"] != "nonfinite"
@@ -996,6 +1147,13 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
     elif starter == "oracle":
         hist, mem, start, u_r = oracle_start(S, cx, case, u0, M)
         j0 = 2
+    elif starter == "hermite":
+        hist, mem, start, u_r = hermite_start(S, cx, case, u0, dt, M, eid)
+        j0 = 2
+    elif starter == "ts2":
+        hist, mem, start = ts2_start(S, cx, case, u0, dt, M, eid)
+        u_r = None
+        j0 = 1
     else:
         hist, mem, start = ts1_start(S, cx, u0, dt)
         u_r = None
@@ -1096,8 +1254,9 @@ def summarize(row, case, M, nint, j0, fam):
     laws = [("ramp", i + 1, r.get("f_law") or {}) for i, r in enumerate(rs)] + [("step", s["j"], s["f_law"]) for s in ss]
     bad = [{"where": w, "j": j, **lw} for w, j, lw in laws if not lw.get("ok")]
     t["f_law"] = {"checked": len(laws), "held": len(laws) - len(bad), "exceptions": bad,
-                  "f_start_check": t["f_start"] == int(st.get("f_calls_ts1_hist") or 0)
-                  + sum(int(r.get("n_f") or 0) for r in rs)}
+                  "f_start_check": (t["f_start"] == int(st.get("f_calls_ts1_hist") or 0)
+                                    + sum(int(r.get("n_f") or 0) for r in rs))
+                  if str(st.get("starter", "")).startswith("ramp") else None}
     row["errs"] = {}
     if st.get("err") is not None:
         row["errs"][str(mtok(M))] = st["err"]
@@ -1290,9 +1449,15 @@ def run_entry(eid):
         return 0
     opts = eid.split("|")[3].split("+")[1:]
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
-    assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "conv"}, opts
-    assert not ({"oracle", "ts1"} <= set(opts)), opts
-    starter = "oracle" if "oracle" in opts else ("ts1" if "ts1" in opts else "ramp")
+    assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "conv", "rampie", "perun"}, opts
+    if "rampie" in opts:                                  # v2.2 implicit-Euler ramp predictor for this entry
+        RAMP_PREDICTOR["mode"] = "ie"
+    st_opts = [o for o in ("oracle", "ts1", "ts2", "hermite") if o in opts]
+    assert len(st_opts) <= 1, opts                    # one change per cell
+    starter = st_opts[0] if st_opts else "ramp"
+    setname = "pe_run" if "perun" in opts else SET    # Stage 2: the weight denominator, one change
+    if starter == "hermite":
+        HERM["coef"], HERM["set"] = hermite_coef(setname), setname
     SAVE_ALL["on"] = ("allst" in opts) or case == "HOT_64"
     RUN["recon"] = "WENO5Z" if "weno5z" in opts else "UPWIND5"
     if not claim(eid):
@@ -1323,7 +1488,7 @@ def run_entry(eid):
     install_ramp_predictor()
     if "conv" in opts:
         install_conv()
-    info = O.install_set(SET)
+    info = O.install_set(setname)
     hf = OG.heat_form_install()
     assert hf == "T", hf
     fam = CASES31[case]["fam"]
@@ -1358,6 +1523,9 @@ def run_entry(eid):
     row.update({k: v for k, v in common31(cx, case).items() if k not in row})
     row["kind"], row["mode"], row["entry_wall_s"] = kind, mode, time.perf_counter() - t0
     row["starter_opt"] = starter
+    row["weight_set"] = setname
+    if starter in ("oracle", "ts1", "ts2", "hermite") or setname != SET:
+        row["provisional"] = PROVISIONAL               # autonomy orders 2026-10-12: Stage-1 / Stage-2 pre-runs
     row["set_info"] = info
     row["heat_form"] = hf
     row["mheat_counts_process"] = O.mh_counts()
@@ -1456,6 +1624,59 @@ def selftest():
     b = b[b.index("    class DconvRule(base):"):b.index("    DconvRule.__name__")]
     assert a == b, "dconv copy differs from o2_gpu.py"
     out["dconv_copy"] = "verbatim"
+    # 4b. Stage-1 Hermite form through the PRODUCTION formulas (e8_formulas F8 / Lhs8, jax-free) with the swapped
+    #     numerators and the history slot dt*Ndot0: exact on cubic solutions of u' = lam u + N(t) for every x = dt*lam
+    E8C = os.path.join(EXP, "E8_implicit_slope_first_march", "code")
+    if E8C not in sys.path:
+        sys.path.append(E8C)
+    import e8_formulas as FMl
+    W = FMl.W
+    worst = {}
+    for setname in ("pe_pfloor", "pe_run"):
+        cf = hermite_coef(setname)
+        old = {k: getattr(W, k) for k in ("ECO", "PCO", "WNP1", "WN", "WNM1", "WD")}
+        try:
+            W.ECO, W.PCO = tuple(cf["E"]), tuple(cf["P"])
+            W.WNP1, W.WD, W.WN, W.WNM1 = tuple(cf["W1"]), tuple(cf["Wd"]), tuple(cf["W0"]), tuple(cf["Wd0"])
+            mx = 0.0
+            for x in (0.0, -1.0, -10.0, -100.0, -1000.0):
+                for J in range(4):
+                    dt = 0.37
+                    lam = x / dt
+                    L = (lambda v, lam=lam: lam * v)
+                    u = lambda t, J=J: t ** J                       # exact solution
+                    du = lambda t, J=J: J * t ** (J - 1) if J else 0.0
+                    d2u = lambda t, J=J: J * (J - 1) * t ** (J - 2) if J > 1 else 0.0
+                    f = lambda t: du(t)                           # f(u(t), t) along the solution
+                    Jf = lambda t: d2u(t)                         # d f / d t along the solution = J f (exact slope)
+                    u0, f0, Jf0 = u(0.0), f(0.0), Jf(0.0)
+                    un1, fn1 = dt * f0, dt * Jf0                  # the history slot of hermite_weights
+                    Nn, Nn1 = f0 - L(u0), fn1 - L(un1)
+                    F_ = FMl.F8(L, dt, u0, Nn, Nn1)
+                    N1, Nd1 = FMl.NNd(L, u(dt), f(dt), Jf(dt))  # N(t) given: the step is affine in u1
+                    c0 = FMl.Lhs8(L, dt, 0.0, N1, Nd1)
+                    e1 = FMl.Lhs8(L, dt, 1.0, 0.0, 0.0) - 0.0
+                    u1 = (F_ - c0) / e1                           # the Hermite step's u1 (production formulas)
+                    mx = max(mx, abs(u1 - u(dt)) / max(abs(u(dt)), 1.0))
+            worst[setname] = mx
+        finally:
+            for k, v in old.items():
+                setattr(W, k, v)
+    assert all(v <= 1e-13 for v in worst.values()), worst
+    out["hermite_exact_cubic_production_formulas"] = worst
+    # 4c. ts2 history identity: N_{-1} = fn1 - L un1 = N0 - dt Ndot0 + (dt/2)(Ndot1* - Ndot0) for any linear L
+    import numpy as _np
+    rng = _np.random.default_rng(3)
+    Lm = rng.standard_normal((6, 6))
+    u0v, f0v, Jf0v, f1v, q1v = (rng.standard_normal(6) for _ in range(5))
+    dtv = 0.3
+    un1 = u0v - dtv * f0v + 0.5 * dtv * (f1v - f0v)
+    fn1 = f0v - dtv * Jf0v + 0.5 * dtv * (q1v - Jf0v)
+    lhs = fn1 - Lm @ un1
+    N0v, Nd0v, Nd1v = f0v - Lm @ u0v, Jf0v - Lm @ f0v, q1v - Lm @ f1v
+    rhs = N0v - dtv * Nd0v + 0.5 * dtv * (Nd1v - Nd0v)
+    assert _np.max(_np.abs(lhs - rhs)) <= 1e-13 * _np.max(_np.abs(rhs)), "ts2 history identity"
+    out["ts2_history_identity"] = float(_np.max(_np.abs(lhs - rhs)))
     # 5. spec constants
     assert GUARD_C == {"H": 1e-3, "S": 1e-3, "K": 1e-2} and CV == {"H": 1, "S": 2, "K": 2}
     assert json.load(open(os.path.join(GATECFG, "config.json")))["set"] == "pe_pfloor"

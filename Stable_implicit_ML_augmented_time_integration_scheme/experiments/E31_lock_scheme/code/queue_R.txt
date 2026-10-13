@@ -67,3 +67,43 @@ XDUMP|BLOBcm_64|x10|n3+weno5z
 XREPLAY|BLOBcm_64|x10|n3+weno5z
 XDUMP|KHr_64|x10|n2+weno5z
 XREPLAY|KHr_64|x10|n2+weno5z
+# v2.2 checks: reset-routine bookkeeping bit-identical (vs XDUMP cells) and the implicit-Euler ramp predictor (+rampie)
+SMOKE|Q1a_128|x90|n4
+SMOKE|Q1a_128|x90|n4+rampie
+SMOKE|TGVL_128|x120|n3
+SMOKE|TGVL_128|x120|n3+rampie
+SMOKE|HOT_64|x200|n3+rampie
+# one-step cells, hot bump (t_s = 100 dt_cond; M <= 100)
+ONE|HOT_64|x50|ts100
+ONE|HOT_64|x100|ts100
+# one-step cells, strong heater (lane DH REF|H1_128 landed 22:34)
+ONE|H1_128|x10|ts100
+ONE|H1_128|x20|ts100
+ONE|H1_128|x50|ts100
+ONE|H1_128|x90|ts100
+# Stage-1 / Stage-2 starter and set checks (provisional - Stage 0 not yet signed off):
+SMOKE|HOT_64|x200|n4
+SMOKE|TGVL_128|x10|n4
+SMOKE|TGVm_64|x10|n3+hermite
+SMOKE|HOT_64|x200|n3+hermite
+SMOKE|Q1a_128|x90|n3+hermite
+SMOKE|BLOBcm_64|x10|n3+hermite+weno5z
+SMOKE|KHr_64|x10|n2+hermite+weno5z
+SMOKE|TGVm_64|x10|n3+hermite+perun
+SMOKE|TGVm_64|x10|n3+ts2
+SMOKE|H1_128|x90|n3+ts2
+SMOKE|H1_128|x90|n3+perun
+SMOKE|Q1a_128|x90|n3+perun
+SMOKE|HOT_64|x200|n3+perun
+SMOKE|TGVL_128|x10|n3+perun
+SMOKE|TGVL_64|x10|n3+perun
+SMOKE|TGVm_64|x10|n3+perun
+SMOKE|KHr_64|x10|n3+perun
+SMOKE|KHm_64|x10|n3+perun
+SMOKE|SLABprm_64|x10|n3+perun
+SMOKE|BLOBcm_64|x10|n3+perun
+SMOKE|B2_64|x5|n3+perun
+SMOKE|KHr_64|x10|n3+perun+weno5z
+SMOKE|KHm_64|x10|n3+perun+weno5z
+SMOKE|BLOBcm_64|x10|n3+perun+weno5z
+SMOKE|B2_64|x5|n3+perun+weno5z
