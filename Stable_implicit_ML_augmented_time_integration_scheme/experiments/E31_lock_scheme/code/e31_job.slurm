@@ -25,7 +25,7 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_P
 N=$($PY e31_run.py --remaining); NX=$($PY e31_run.py --next); echo "== remaining before: $N (next: ${NX:-none})"
 [ -z "$NX" ] && exit 0
 if [ "${N:-0}" -gt 1 ] && [ "$GEN" -lt 20 ] && [ -z "$(squeue -u $USER -h -n ${SLURM_JOB_NAME} -t PD)" ]; then
-  j=$(sbatch --parsable -J ${SLURM_JOB_NAME} -p ${SLURM_JOB_PARTITION} --export=ALL,E31_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} e31_job.slurm) \
+  j=$(sbatch --parsable -J ${SLURM_JOB_NAME} -p ${SLURM_JOB_PARTITION} --nice=${E31_NICE:-0} --export=ALL,E31_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} e31_job.slurm) \
     && echo "== successor $j" && echo "$j ${SLURM_JOB_NAME} gen $((GEN+1)) $(date)" >> $E31/results/$E31_LANE/JOBS
 fi
 $PY -c "import jax; d = jax.devices()[0]; assert d.platform == \"gpu\", d; print(\"== GPU visible to JAX:\", d.device_kind)" || { echo "== NO GPU visible to JAX: refusing to run"; exit 3; }
