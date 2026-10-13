@@ -1,0 +1,184 @@
+{
+ "entry_id": "RK3|BLOBcm_64_lin|x3",
+ "row": {
+  "case": "BLOBcm_64_lin",
+  "name": "shocked cloud 64^3 (Mach-2 shock, cold blobs; largest-Mach state) [linear upwind-5]",
+  "h_rk3": 0.0001473334741341253,
+  "t0": 0.15003715857914204,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.0487672463059425,
+  "unit": {
+   "t_f_ms": 7.0487672463059425,
+   "t_f_std_ms": 0.19832445552519748,
+   "t_L_exact_ms": 0.3343050368130207,
+   "t_L_frozen_ms": 0.09508058428764343,
+   "t_fG_ms": 0.20597819238901138,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.0001473334741341253,
+   "t_state": 0.15003715857914204,
+   "scalar_kappa": "lambda T: 2.5e-2 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665416"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on",
+   "exponent": null,
+   "eps": null
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.11629544297000385,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on",
+    "exponent": null,
+    "eps": null
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.04742744725869909,
+   "frozen_L_over_f": 0.013488966363227904,
+   "f_heat_over_f": 0.02922187457628973
+  },
+  "case_def": {
+   "state": "BLOBcm",
+   "grid": 64,
+   "kind": "flow",
+   "arm": "b",
+   "fam": "BLOBcm",
+   "name": "shocked cloud 64^3 (Mach-2 shock, cold blobs; largest-Mach state) [linear upwind-5]",
+   "t0": 0.15003715857914204,
+   "h": 0.0001473334741341253,
+   "ladder": [
+    1,
+    2,
+    5,
+    10,
+    20,
+    50,
+    75,
+    100
+   ],
+   "recon": "UPWIND5",
+   "base": "BLOBcm_64",
+   "K": 400
+  },
+  "window": "400 h_RK3",
+  "status": "nonfinite",
+  "M": 3.0,
+  "dt": 0.0004420004224023759,
+  "n_steps": 133,
+  "T_over_h": 399.0,
+  "rows": [
+   {
+    "j": 10,
+    "t_over_h": 30.0,
+    "c": 30,
+    "wall_s": 0.246240328066051,
+    "wall_cum_s": 0.246240328066051,
+    "f_calls_cum": 30,
+    "finite": true,
+    "err": 1.351645090968929e-06,
+    "ref_norm": 0.09960668144106116,
+    "err_over_ref_norm": 1.35698235441035e-05
+   },
+   {
+    "j": 20,
+    "t_over_h": 60.0,
+    "c": 60,
+    "wall_s": 0.18956289440393448,
+    "wall_cum_s": 0.4358032224699855,
+    "f_calls_cum": 60,
+    "finite": true,
+    "err": 0.0036947126728425978,
+    "ref_norm": 0.11173143526947943,
+    "err_over_ref_norm": 0.033067799262861935
+   },
+   {
+    "j": 25,
+    "t_over_h": 75.0,
+    "c": 75,
+    "wall_s": 0.0991603210568428,
+    "wall_cum_s": 0.5349635435268283,
+    "f_calls_cum": 75,
+    "finite": false
+   }
+  ],
+  "errs": {
+   "30": 1.351645090968929e-06,
+   "60": 0.0036947126728425978
+  },
+  "fail": {
+   "j": 25,
+   "c": 75,
+   "clause": "non-finite"
+  },
+  "acoustic_cfl_at_t0": {
+   "cfl_speed": 0.0705554825857115,
+   "cfl_split_convention": 0.07055447364922159
+  },
+  "f_calls_total": 75,
+  "wall_total_s": 0.5349635435268283,
+  "f_calls_per_rk3_step_traced": 3,
+  "f_calls_per_rk3_step_runtime": 3.0,
+  "completed": false,
+  "states_dir": null,
+  "method": "SSP-RK3 at M h_RK3, counted WENO5-Z f; unstable = non-finite or err > 10 x |u_ref| (scheme norm)",
+  "entry_wall_s": 80.26174903288484,
+  "reconstruction": "UPWIND5"
+ },
+ "job_id": "25665416",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T22:30:55+00:00",
+ "code_sha256": {
+  "E31_lock_scheme/code/K/k_comp.py": "ae1efa3e2d6a6068eaa104f80f460c1af654ef0155f690d6063ac8e27e4ceba2",
+  "E26_linear_weights_fair/code/e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

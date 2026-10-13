@@ -1,0 +1,326 @@
+{
+ "entry_id": "SPLF|BLOBcm_64",
+ "row": {
+  "case": "BLOBcm_64",
+  "name": "shocked cloud 64^3 (Mach-2 shock, cold blobs; largest-Mach state) [WENO5-Z]",
+  "h_rk3": 0.0001473334741341253,
+  "t0": 0.15003715857914204,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 8.85908743366599,
+  "unit": {
+   "t_f_ms": 8.85908743366599,
+   "t_f_std_ms": 0.19637676330872608,
+   "t_L_exact_ms": 0.3351452760398388,
+   "t_L_frozen_ms": 0.10054325684905052,
+   "t_fG_ms": 0.21585868671536446,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.0001473334741341253,
+   "t_state": 0.15003715857914204,
+   "scalar_kappa": "lambda T: 2.5e-2 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665416"
+  },
+  "recon": {
+   "class": "WENO5Z",
+   "exponent": 1,
+   "eps": 1e-30,
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "State",
+   "parsed_class": "WENO5Z",
+   "live_class": "WENO5Z",
+   "live_module": "jaxfluids.stencils.reconstruction.shock_capturing.weno.weno5_z",
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "live_eps": 1e-30,
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "flag": {
+    "class": "WENO5Z",
+    "exponent": 1,
+    "eps": 1e-30,
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.03783067709279305,
+   "frozen_L_over_f": 0.011349166333653012,
+   "f_heat_over_f": 0.0243657925640361
+  },
+  "tau_cg": 1e-10,
+  "pic_max": 3,
+  "pic_tol": 1e-10,
+  "method": "Strang: conduction dt/2 (SDIRK2 L-stable, gamma = 1 - 1/sqrt2, energy row, rho, m, ke fixed; kappa and the Jacobi diagonal re-evaluated at every stage, <= 3 fixed-point updates to |dy|/|y| <= 1e-10, Jacobi-CG tau_CG 1e-10 per solve) - RK3 on f - f_heat (acoustic CFL 0.9 substeps) - conduction dt/2  [E19 arm ii / E23], WENO5-Z reconstruction in f",
+  "per_flow_step_traced": {
+   "fC": 3,
+   "fG": 3
+  },
+  "per_flow_step_runtime": {
+   "fC": 3.0,
+   "fG": 3.0
+  },
+  "counts_traced_equal_runtime": true,
+  "t_fheat_over_t_f_measured": 0.0243657925640361,
+  "t_kappa_ms": 0.07832255214452744,
+  "t_kappa_over_t_f": 0.008840927773992707,
+  "status": "ok",
+  "T_over_h": 400,
+  "n_steps": 11,
+  "mean_dt_over_h": 36.36363636363637,
+  "rows": [
+   {
+    "n": 1,
+    "t_over_h": 38.26830334563467,
+    "dt_over_h": 38.26830334563467,
+    "dt_max_over_h": 38.26830334563467,
+    "wall_s": 0.06794121768325567,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 272,
+     "Lk_apps": 288,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.652870366528007,
+    "finite": true
+   },
+   {
+    "n": 2,
+    "t_over_h": 76.52403457808163,
+    "dt_over_h": 38.255731232446955,
+    "dt_max_over_h": 38.255731232446955,
+    "wall_s": 0.07041497249156237,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 272,
+     "Lk_apps": 288,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.652870366528007,
+    "finite": true
+   },
+   {
+    "n": 3,
+    "t_over_h": 114.86079084959023,
+    "dt_over_h": 38.33675627150861,
+    "dt_max_over_h": 38.33675627150861,
+    "wall_s": 0.0694963475689292,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 270,
+     "Lk_apps": 286,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.628870366528006,
+    "finite": true
+   },
+   {
+    "n": 4,
+    "t_over_h": 153.3367469474018,
+    "dt_over_h": 38.475956097811576,
+    "dt_max_over_h": 38.475956097811576,
+    "wall_s": 0.06964312493801117,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 269,
+     "Lk_apps": 285,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.616870366528007,
+    "finite": true
+   },
+   {
+    "n": 5,
+    "t_over_h": 191.87592997100592,
+    "dt_over_h": 38.53918302360412,
+    "dt_max_over_h": 38.53918302360412,
+    "wall_s": 0.0689580561593175,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 267,
+     "Lk_apps": 283,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.592870366528007,
+    "finite": true
+   },
+   {
+    "n": 6,
+    "t_over_h": 230.45212646879213,
+    "dt_over_h": 38.576196497786206,
+    "dt_max_over_h": 38.576196497786206,
+    "wall_s": 0.06868890952318907,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 261,
+     "Lk_apps": 277,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.5208703665280074,
+    "finite": true
+   },
+   {
+    "n": 7,
+    "t_over_h": 269.1847677276497,
+    "dt_over_h": 38.732641258857605,
+    "dt_max_over_h": 38.732641258857605,
+    "wall_s": 0.06814549397677183,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 258,
+     "Lk_apps": 274,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.484870366528007,
+    "finite": true
+   },
+   {
+    "n": 8,
+    "t_over_h": 307.987761750614,
+    "dt_over_h": 38.80299402296429,
+    "dt_max_over_h": 38.80299402296429,
+    "wall_s": 0.06777908653020859,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 255,
+     "Lk_apps": 271,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.4488703665280065,
+    "finite": true
+   },
+   {
+    "n": 9,
+    "t_over_h": 346.912494725885,
+    "dt_over_h": 38.92473297527096,
+    "dt_max_over_h": 38.92473297527096,
+    "wall_s": 0.0676949666813016,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 254,
+     "Lk_apps": 270,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.436870366528007,
+    "finite": true
+   },
+   {
+    "n": 10,
+    "t_over_h": 385.9724123509531,
+    "dt_over_h": 39.05991762506812,
+    "dt_max_over_h": 39.05991762506812,
+    "wall_s": 0.06769340950995684,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 253,
+     "Lk_apps": 269,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.424870366528007,
+    "finite": true
+   },
+   {
+    "n": 11,
+    "t_over_h": 400.0,
+    "dt_over_h": 14.02758764904691,
+    "dt_max_over_h": 39.025282033572786,
+    "wall_s": 0.05814885161817074,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 129,
+     "Lk_apps": 145,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 4.936870366528007,
+    "finite": true,
+    "hit_checkpoint": 400,
+    "err": 0.0010040227933918544,
+    "wall_cum_s": 0.7446044366806746
+   }
+  ],
+  "err_T_end": 0.0010040227933918544,
+  "errs": {
+   "400": 0.0010040227933918544
+  },
+  "totals": {
+   "f_calls": 33,
+   "fheat_calls": 33,
+   "cg_solves": 176,
+   "cg_its": 2760,
+   "Lk_apps": 2936,
+   "kappa_evals": 154,
+   "wall_total_s": 0.7446044366806746,
+   "fcount_equiv": 70.39757403180808,
+   "substeps": 11
+  },
+  "entry_wall_s": 87.4174940502271,
+  "reconstruction": "WENO5Z"
+ },
+ "job_id": "25665416",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T21:00:25+00:00",
+ "code_sha256": {
+  "E31_lock_scheme/code/K/k_comp.py": "ae1efa3e2d6a6068eaa104f80f460c1af654ef0155f690d6063ac8e27e4ceba2",
+  "E26_linear_weights_fair/code/e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

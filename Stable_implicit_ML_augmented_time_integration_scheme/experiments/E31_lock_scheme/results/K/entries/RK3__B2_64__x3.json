@@ -1,0 +1,362 @@
+{
+ "entry_id": "RK3|B2_64|x3",
+ "row": {
+  "case": "B2_64",
+  "name": "shocked blast 64^3 [WENO5-Z]",
+  "h_rk3": 0.004333687743690049,
+  "t0": 0.5020680670647895,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 9.23567470163107,
+  "unit": {
+   "t_f_ms": 9.23567470163107,
+   "t_f_std_ms": 0.22880765684356302,
+   "t_L_exact_ms": 0.33472394570708275,
+   "t_L_frozen_ms": 0.0981534831225872,
+   "t_fG_ms": 0.21546166390180588,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.004333687743690049,
+   "t_state": 0.5020680670647895,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665416"
+  },
+  "recon": {
+   "class": "WENO5Z",
+   "exponent": 1,
+   "eps": 1e-30,
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "State",
+   "parsed_class": "WENO5Z",
+   "live_class": "WENO5Z",
+   "live_module": "jaxfluids.stencils.reconstruction.shock_capturing.weno.weno5_z",
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "live_eps": 1e-30,
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "flag": {
+    "class": "WENO5Z",
+    "exponent": 1,
+    "eps": 1e-30,
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.03624250057745849,
+   "frozen_L_over_f": 0.010627646197332263,
+   "f_heat_over_f": 0.023329282468529798
+  },
+  "case_def": {
+   "state": "B2",
+   "grid": 64,
+   "kind": "flow",
+   "arm": "b",
+   "fam": "B2",
+   "name": "shocked blast 64^3 [WENO5-Z]",
+   "t0": 0.5020680670647895,
+   "h": 0.004333687743690049,
+   "ladder": [
+    1,
+    2,
+    5,
+    10,
+    20
+   ],
+   "recon": "WENO5Z",
+   "base": "B2_64",
+   "K": 400
+  },
+  "window": "400 h_RK3",
+  "status": "ok",
+  "M": 3.0,
+  "dt": 0.013001063231070146,
+  "n_steps": 133,
+  "T_over_h": 399.0,
+  "rows": [
+   {
+    "j": 10,
+    "t_over_h": 30.0,
+    "c": 30,
+    "wall_s": 0.3033218439668417,
+    "wall_cum_s": 0.3033218439668417,
+    "f_calls_cum": 30,
+    "finite": true,
+    "err": 0.00012230999524886108,
+    "ref_norm": 0.18097255023868647,
+    "err_over_ref_norm": 0.0006758483266525516
+   },
+   {
+    "j": 20,
+    "t_over_h": 60.0,
+    "c": 60,
+    "wall_s": 0.2402857355773449,
+    "wall_cum_s": 0.5436075795441866,
+    "f_calls_cum": 60,
+    "finite": true,
+    "err": 0.00014831684151589774,
+    "ref_norm": 0.1881190921965173,
+    "err_over_ref_norm": 0.0007884199300779083
+   },
+   {
+    "j": 30,
+    "t_over_h": 90.0,
+    "c": 90,
+    "wall_s": 0.24025715328752995,
+    "wall_cum_s": 0.7838647328317165,
+    "f_calls_cum": 90,
+    "finite": true,
+    "err": 0.0001570091383743452,
+    "ref_norm": 0.19095640625476995,
+    "err_over_ref_norm": 0.0008222250379223569
+   },
+   {
+    "j": 33,
+    "t_over_h": 99.0,
+    "c": 99,
+    "wall_s": 0.07408694550395012,
+    "wall_cum_s": 0.8579516783356667,
+    "f_calls_cum": 99,
+    "finite": true,
+    "err": 0.00016002614800761196,
+    "ref_norm": 0.19628632470241578,
+    "err_over_ref_norm": 0.0008152689610456721
+   },
+   {
+    "j": 34,
+    "t_over_h": 102.0,
+    "c": 102,
+    "wall_s": 0.02551655750721693,
+    "wall_cum_s": 0.8834682358428836,
+    "f_calls_cum": 102,
+    "finite": true,
+    "err": 0.00015904993281842995,
+    "ref_norm": 0.19623490828653936,
+    "err_over_ref_norm": 0.0008105078459648349
+   },
+   {
+    "j": 35,
+    "t_over_h": 105.0,
+    "c": 105,
+    "wall_s": 0.025570943020284176,
+    "wall_cum_s": 0.9090391788631678,
+    "f_calls_cum": 105,
+    "finite": true,
+    "err": 0.0001558358528636334,
+    "ref_norm": 0.19487318102454382,
+    "err_over_ref_norm": 0.0007996782935667594
+   },
+   {
+    "j": 40,
+    "t_over_h": 120.0,
+    "c": 120,
+    "wall_s": 0.11977080069482327,
+    "wall_cum_s": 1.028809979557991,
+    "f_calls_cum": 120,
+    "finite": true,
+    "err": 0.00015242059725604153,
+    "ref_norm": 0.1985654819466699,
+    "err_over_ref_norm": 0.000767608729179718
+   },
+   {
+    "j": 50,
+    "t_over_h": 150.0,
+    "c": 150,
+    "wall_s": 0.23873047530651093,
+    "wall_cum_s": 1.267540454864502,
+    "f_calls_cum": 150,
+    "finite": true,
+    "err": 0.00014205603971017015,
+    "ref_norm": 0.20585668425092205,
+    "err_over_ref_norm": 0.000690072514415008
+   },
+   {
+    "j": 60,
+    "t_over_h": 180.0,
+    "c": 180,
+    "wall_s": 0.2385151805356145,
+    "wall_cum_s": 1.5060556354001164,
+    "f_calls_cum": 180,
+    "finite": true,
+    "err": 0.0001318318906067546,
+    "ref_norm": 0.21421604870504338,
+    "err_over_ref_norm": 0.0006154155648173471
+   },
+   {
+    "j": 70,
+    "t_over_h": 210.0,
+    "c": 210,
+    "wall_s": 0.23861754685640335,
+    "wall_cum_s": 1.7446731822565198,
+    "f_calls_cum": 210,
+    "finite": true,
+    "err": 0.0001238131442162349,
+    "ref_norm": 0.22214949236990328,
+    "err_over_ref_norm": 0.0005573415581345215
+   },
+   {
+    "j": 80,
+    "t_over_h": 240.0,
+    "c": 240,
+    "wall_s": 0.23842048831284046,
+    "wall_cum_s": 1.9830936705693603,
+    "f_calls_cum": 240,
+    "finite": true,
+    "err": 0.00011614957242670891,
+    "ref_norm": 0.22804518850548205,
+    "err_over_ref_norm": 0.0005093270030729754
+   },
+   {
+    "j": 90,
+    "t_over_h": 270.0,
+    "c": 270,
+    "wall_s": 0.23814708460122347,
+    "wall_cum_s": 2.2212407551705837,
+    "f_calls_cum": 270,
+    "finite": true,
+    "err": 0.00011108292539972737,
+    "ref_norm": 0.23676166673662918,
+    "err_over_ref_norm": 0.00046917614211296573
+   },
+   {
+    "j": 100,
+    "t_over_h": 300.0,
+    "c": 300,
+    "wall_s": 0.23778350371867418,
+    "wall_cum_s": 2.459024258889258,
+    "f_calls_cum": 300,
+    "finite": true,
+    "err": 0.00010515515787715233,
+    "ref_norm": 0.24401795625139627,
+    "err_over_ref_norm": 0.0004309320489874836
+   },
+   {
+    "j": 110,
+    "t_over_h": 330.0,
+    "c": 330,
+    "wall_s": 0.2377313170582056,
+    "wall_cum_s": 2.6967555759474635,
+    "f_calls_cum": 330,
+    "finite": true,
+    "err": 0.00010141290664590763,
+    "ref_norm": 0.25307257451394277,
+    "err_over_ref_norm": 0.000400726577507198
+   },
+   {
+    "j": 120,
+    "t_over_h": 360.0,
+    "c": 360,
+    "wall_s": 0.23739992175251245,
+    "wall_cum_s": 2.934155497699976,
+    "f_calls_cum": 360,
+    "finite": true,
+    "err": 9.788391125448413e-05,
+    "ref_norm": 0.2618966230398286,
+    "err_over_ref_norm": 0.00037375018478034435
+   },
+   {
+    "j": 130,
+    "t_over_h": 390.0,
+    "c": 390,
+    "wall_s": 0.2374592823907733,
+    "wall_cum_s": 3.1716147800907493,
+    "f_calls_cum": 390,
+    "finite": true,
+    "err": 9.510092381916772e-05,
+    "ref_norm": 0.2703908990870334,
+    "err_over_ref_norm": 0.0003517164377213622
+   },
+   {
+    "j": 133,
+    "t_over_h": 399.0,
+    "c": 399,
+    "wall_s": 0.07332145515829325,
+    "wall_cum_s": 3.2449362352490425,
+    "f_calls_cum": 399,
+    "finite": true,
+    "err": 9.40611130713496e-05,
+    "ref_norm": 0.273136769053541,
+    "err_over_ref_norm": 0.0003443736754933624
+   }
+  ],
+  "errs": {
+   "30": 0.00012230999524886108,
+   "60": 0.00014831684151589774,
+   "90": 0.0001570091383743452,
+   "99": 0.00016002614800761196,
+   "102": 0.00015904993281842995,
+   "105": 0.0001558358528636334,
+   "120": 0.00015242059725604153,
+   "150": 0.00014205603971017015,
+   "180": 0.0001318318906067546,
+   "210": 0.0001238131442162349,
+   "240": 0.00011614957242670891,
+   "270": 0.00011108292539972737,
+   "300": 0.00010515515787715233,
+   "330": 0.00010141290664590763,
+   "360": 9.788391125448413e-05,
+   "390": 9.510092381916772e-05,
+   "399": 9.40611130713496e-05
+  },
+  "fail": null,
+  "acoustic_cfl_at_t0": {
+   "cfl_speed": 0.3341457213909276,
+   "cfl_split_convention": 0.3330495487425648
+  },
+  "f_calls_total": 399,
+  "wall_total_s": 3.2449362352490425,
+  "f_calls_per_rk3_step_traced": 3,
+  "f_calls_per_rk3_step_runtime": 3.0,
+  "completed": true,
+  "states_dir": null,
+  "method": "SSP-RK3 at M h_RK3, counted WENO5-Z f; unstable = non-finite or err > 10 x |u_ref| (scheme norm)",
+  "entry_wall_s": 93.74809822719544,
+  "reconstruction": "WENO5Z"
+ },
+ "job_id": "25665416",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T21:42:48+00:00",
+ "code_sha256": {
+  "E31_lock_scheme/code/K/k_comp.py": "ae1efa3e2d6a6068eaa104f80f460c1af654ef0155f690d6063ac8e27e4ceba2",
+  "E26_linear_weights_fair/code/e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

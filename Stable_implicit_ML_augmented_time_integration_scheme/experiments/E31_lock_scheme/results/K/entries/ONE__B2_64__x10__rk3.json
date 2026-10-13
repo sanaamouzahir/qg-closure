@@ -1,0 +1,140 @@
+{
+ "entry_id": "ONE|B2_64|x10|rk3",
+ "row": {
+  "case": "B2_64",
+  "name": "shocked blast 64^3 [WENO5-Z]",
+  "h_rk3": 0.004333687743690049,
+  "t0": 0.5020680670647895,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 9.224551171064377,
+  "unit": {
+   "t_f_ms": 9.224551171064377,
+   "t_f_std_ms": 0.19284967211027404,
+   "t_L_exact_ms": 0.3371010534465313,
+   "t_L_frozen_ms": 0.09660525247454643,
+   "t_fG_ms": 0.19904524087905884,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.004333687743690049,
+   "t_state": 0.5020680670647895,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665416"
+  },
+  "recon": {
+   "class": "WENO5Z",
+   "exponent": 1,
+   "eps": 1e-30,
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "State",
+   "parsed_class": "WENO5Z",
+   "live_class": "WENO5Z",
+   "live_module": "jaxfluids.stencils.reconstruction.shock_capturing.weno.weno5_z",
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "live_eps": 1e-30,
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "flag": {
+    "class": "WENO5Z",
+    "exponent": 1,
+    "eps": 1e-30,
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.036543897604899386,
+   "frozen_L_over_f": 0.010472623619626972,
+   "f_heat_over_f": 0.021577769713438746
+  },
+  "case_def": {
+   "state": "B2",
+   "grid": 64,
+   "kind": "flow",
+   "arm": "b",
+   "fam": "B2",
+   "name": "shocked blast 64^3 [WENO5-Z]",
+   "t0": 0.5020680670647895,
+   "h": 0.004333687743690049,
+   "ladder": [
+    1,
+    2,
+    5,
+    10,
+    20
+   ],
+   "recon": "WENO5Z",
+   "base": "B2_64",
+   "K": 400
+  },
+  "window": "400 h_RK3",
+  "M": 10,
+  "dt": 0.04333687743690049,
+  "t_s_over_h": 100,
+  "kind": "rk3",
+  "ref_points": [
+   100,
+   110
+  ],
+  "n_substeps": 10,
+  "f_calls": 30,
+  "wall_s": 0.23752756509929895,
+  "method": "RK3, M substeps of h_RK3 from the reference state at t_s",
+  "finite": true,
+  "err": 1.48686350507426e-06,
+  "ref_norm": 0.1970721065206563,
+  "acoustic_cfl_at_ts": {
+   "cfl_speed": 0.9515439594350346,
+   "cfl_split_convention": 0.9414939669897491
+  },
+  "status": "ok",
+  "entry_wall_s": 46.29814083687961,
+  "reconstruction": "WENO5Z"
+ },
+ "job_id": "25665416",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T22:12:55+00:00",
+ "code_sha256": {
+  "E31_lock_scheme/code/K/k_comp.py": "ae1efa3e2d6a6068eaa104f80f460c1af654ef0155f690d6063ac8e27e4ceba2",
+  "E26_linear_weights_fair/code/e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

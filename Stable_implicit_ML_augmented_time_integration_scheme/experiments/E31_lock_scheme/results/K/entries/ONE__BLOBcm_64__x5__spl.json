@@ -1,0 +1,168 @@
+{
+ "entry_id": "ONE|BLOBcm_64|x5|spl",
+ "row": {
+  "case": "BLOBcm_64",
+  "name": "shocked cloud 64^3 (Mach-2 shock, cold blobs; largest-Mach state) [WENO5-Z]",
+  "h_rk3": 0.0001473334741341253,
+  "t0": 0.15003715857914204,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 8.844722714275122,
+  "unit": {
+   "t_f_ms": 8.844722714275122,
+   "t_f_std_ms": 0.17743475911812018,
+   "t_L_exact_ms": 0.3395655192434788,
+   "t_L_frozen_ms": 0.10854778811335564,
+   "t_fG_ms": 0.21260865032672882,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.0001473334741341253,
+   "t_state": 0.15003715857914204,
+   "scalar_kappa": "lambda T: 2.5e-2 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665416"
+  },
+  "recon": {
+   "class": "WENO5Z",
+   "exponent": 1,
+   "eps": 1e-30,
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "State",
+   "parsed_class": "WENO5Z",
+   "live_class": "WENO5Z",
+   "live_module": "jaxfluids.stencils.reconstruction.shock_capturing.weno.weno5_z",
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "live_eps": 1e-30,
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stable_tangent",
+   "flag": {
+    "class": "WENO5Z",
+    "exponent": 1,
+    "eps": 1e-30,
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.03839187843564955,
+   "frozen_L_over_f": 0.012272604989432027,
+   "f_heat_over_f": 0.024037910197408984
+  },
+  "case_def": {
+   "state": "BLOBcm",
+   "grid": 64,
+   "kind": "flow",
+   "arm": "b",
+   "fam": "BLOBcm",
+   "name": "shocked cloud 64^3 (Mach-2 shock, cold blobs; largest-Mach state) [WENO5-Z]",
+   "t0": 0.15003715857914204,
+   "h": 0.0001473334741341253,
+   "ladder": [
+    1,
+    2,
+    5,
+    10,
+    20,
+    50,
+    75,
+    100
+   ],
+   "recon": "WENO5Z",
+   "base": "BLOBcm_64",
+   "K": 400
+  },
+  "window": "400 h_RK3",
+  "M": 5,
+  "dt": 0.0007366673706706266,
+  "t_s_over_h": 100,
+  "kind": "spl",
+  "ref_points": [
+   100,
+   105
+  ],
+  "dt_max_at_ts_over_h": 38.497171376875954,
+  "tau_cg": 1e-10,
+  "pic_max": 3,
+  "pic_tol": 1e-10,
+  "method": "corrected split: ONE Strang step of M h_RK3 from the reference state at t_s",
+  "per_flow_step_traced": {
+   "fC": 3,
+   "fG": 3
+  },
+  "per_flow_step_runtime": {
+   "fC": 3.0,
+   "fG": 3.0
+  },
+  "counts_traced_equal_runtime": true,
+  "t_fheat_over_t_f_measured": 0.024037910197408984,
+  "t_kappa_ms": 0.07166629657149315,
+  "t_kappa_over_t_f": 0.008102718297299005,
+  "n_substeps": 1,
+  "raw": {
+   "f_calls": 3,
+   "fheat_calls": 3,
+   "cg_solves": 16,
+   "cg_its": 76,
+   "Lk_apps": 92,
+   "kappa_evals": 14
+  },
+  "f_calls": 3,
+  "fheat_calls": 3,
+  "wall_s": 0.05227033328264952,
+  "finite": true,
+  "err": 4.790289826139887e-06,
+  "ref_norm": 0.14427667408675265,
+  "acoustic_cfl_at_ts": {
+   "cfl_speed": 0.11689308109438915,
+   "cfl_split_convention": 0.11689170500207217
+  },
+  "status": "ok",
+  "entry_wall_s": 85.5789083018899,
+  "reconstruction": "WENO5Z"
+ },
+ "job_id": "25665416",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T21:10:59+00:00",
+ "code_sha256": {
+  "E31_lock_scheme/code/K/k_comp.py": "ae1efa3e2d6a6068eaa104f80f460c1af654ef0155f690d6063ac8e27e4ceba2",
+  "E26_linear_weights_fair/code/e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

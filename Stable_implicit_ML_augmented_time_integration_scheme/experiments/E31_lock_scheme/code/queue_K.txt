@@ -1,0 +1,85 @@
+# lane K queue, Stage 0 ours (Table 1, K family, interim ramp), cloud + blast, BOTH reconstruction arms (Amendment 1).
+# v2.2 (18:55): TIGHT cells replaced by '+conv' (converged solve, ruling 8 / spec 4.4); ramp predictor SBDF2 per rulings 9-11 (runner default = Table 1).
+# arm in the id: '+weno5z' = WENO5-Z; no option = linear upwind-5 (E26 LinState). Every entry records recon_arm/live_stencil.
+# '+lim' = E27 o2_stall instruments (limited faces newly limited / released per Newton iterate), blast only, run as
+# separate cells beside the production cells (production walls stay clean). Bisection rungs appended after the ladders.
+# --- BLOBcm_64 WENO5-Z
+OURS|BLOBcm_64|x1|base+weno5z
+OURS|BLOBcm_64|x2|base+weno5z
+OURS|BLOBcm_64|x5|base+weno5z
+OURS|BLOBcm_64|x10|base+weno5z
+OURS|BLOBcm_64|x20|base+weno5z
+OURS|BLOBcm_64|x50|base+weno5z
+OURS|BLOBcm_64|x75|base+weno5z
+OURS|BLOBcm_64|x100|base+weno5z
+OURS|BLOBcm_64|x2|base+conv+weno5z
+OURS|BLOBcm_64|x5|base+conv+weno5z
+OURS|BLOBcm_64|x10|base+conv+weno5z
+ONE|BLOBcm_64|x1|ts100+weno5z
+ONE|BLOBcm_64|x2|ts100+weno5z
+ONE|BLOBcm_64|x5|ts100+weno5z
+ONE|BLOBcm_64|x10|ts100+weno5z
+ONE|BLOBcm_64|x20|ts100+weno5z
+ONE|BLOBcm_64|x50|ts100+weno5z
+ONE|BLOBcm_64|x75|ts100+weno5z
+ONE|BLOBcm_64|x100|ts100+weno5z
+# --- B2_64 WENO5-Z
+OURS|B2_64|x1|base+weno5z
+OURS|B2_64|x2|base+weno5z
+OURS|B2_64|x5|base+weno5z
+OURS|B2_64|x10|base+weno5z
+OURS|B2_64|x20|base+weno5z
+OURS|B2_64|x2|base+conv+weno5z
+OURS|B2_64|x5|base+conv+weno5z
+OURS|B2_64|x10|base+conv+weno5z
+ONE|B2_64|x1|ts100+weno5z
+ONE|B2_64|x2|ts100+weno5z
+ONE|B2_64|x5|ts100+weno5z
+ONE|B2_64|x10|ts100+weno5z
+ONE|B2_64|x20|ts100+weno5z
+# --- B2_64 WENO5-Z limiter log
+OURS|B2_64|x1|base+weno5z+lim
+OURS|B2_64|x2|base+weno5z+lim
+OURS|B2_64|x5|base+weno5z+lim
+OURS|B2_64|x10|base+weno5z+lim
+OURS|B2_64|x20|base+weno5z+lim
+# --- BLOBcm_64 linear upwind-5
+OURS|BLOBcm_64|x1|base
+OURS|BLOBcm_64|x2|base
+OURS|BLOBcm_64|x5|base
+OURS|BLOBcm_64|x10|base
+OURS|BLOBcm_64|x20|base
+OURS|BLOBcm_64|x50|base
+OURS|BLOBcm_64|x75|base
+OURS|BLOBcm_64|x100|base
+OURS|BLOBcm_64|x2|base+conv
+OURS|BLOBcm_64|x5|base+conv
+OURS|BLOBcm_64|x10|base+conv
+ONE|BLOBcm_64|x1|ts100
+ONE|BLOBcm_64|x2|ts100
+ONE|BLOBcm_64|x5|ts100
+ONE|BLOBcm_64|x10|ts100
+ONE|BLOBcm_64|x20|ts100
+ONE|BLOBcm_64|x50|ts100
+ONE|BLOBcm_64|x75|ts100
+ONE|BLOBcm_64|x100|ts100
+# --- B2_64 linear upwind-5
+OURS|B2_64|x1|base
+OURS|B2_64|x2|base
+OURS|B2_64|x5|base
+OURS|B2_64|x10|base
+OURS|B2_64|x20|base
+OURS|B2_64|x2|base+conv
+OURS|B2_64|x5|base+conv
+OURS|B2_64|x10|base+conv
+ONE|B2_64|x1|ts100
+ONE|B2_64|x2|ts100
+ONE|B2_64|x5|ts100
+ONE|B2_64|x10|ts100
+ONE|B2_64|x20|ts100
+# --- B2_64 linear upwind-5 limiter log
+OURS|B2_64|x1|base+lim
+OURS|B2_64|x2|base+lim
+OURS|B2_64|x5|base+lim
+OURS|B2_64|x10|base+lim
+OURS|B2_64|x20|base+lim

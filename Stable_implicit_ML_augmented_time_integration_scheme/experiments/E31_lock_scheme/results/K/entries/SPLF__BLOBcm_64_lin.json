@@ -1,0 +1,327 @@
+{
+ "entry_id": "SPLF|BLOBcm_64_lin",
+ "row": {
+  "case": "BLOBcm_64_lin",
+  "name": "shocked cloud 64^3 (Mach-2 shock, cold blobs; largest-Mach state) [linear upwind-5]",
+  "h_rk3": 0.0001473334741341253,
+  "t0": 0.15003715857914204,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.082461751997471,
+  "unit": {
+   "t_f_ms": 7.082461751997471,
+   "t_f_std_ms": 0.24654681547066357,
+   "t_L_exact_ms": 0.34323912113904953,
+   "t_L_frozen_ms": 0.09915642440319061,
+   "t_fG_ms": 0.20481077954173088,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.0001473334741341253,
+   "t_state": 0.15003715857914204,
+   "scalar_kappa": "lambda T: 2.5e-2 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665416"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on",
+   "exponent": null,
+   "eps": null
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.11629544297000385,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on",
+    "exponent": null,
+    "eps": null
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.04846325093704115,
+   "frozen_L_over_f": 0.014000276722316992,
+   "f_heat_over_f": 0.02891802126343541
+  },
+  "tau_cg": 1e-10,
+  "pic_max": 3,
+  "pic_tol": 1e-10,
+  "method": "Strang: conduction dt/2 (SDIRK2 L-stable, gamma = 1 - 1/sqrt2, energy row, rho, m, ke fixed; kappa and the Jacobi diagonal re-evaluated at every stage, <= 3 fixed-point updates to |dy|/|y| <= 1e-10, Jacobi-CG tau_CG 1e-10 per solve) - RK3 on f - f_heat (acoustic CFL 0.9 substeps) - conduction dt/2  [E19 arm ii / E23], WENO5-Z reconstruction in f",
+  "per_flow_step_traced": {
+   "fC": 3,
+   "fG": 3
+  },
+  "per_flow_step_runtime": {
+   "fC": 3.0,
+   "fG": 3.0
+  },
+  "counts_traced_equal_runtime": true,
+  "t_fheat_over_t_f_measured": 0.02891802126343541,
+  "t_kappa_ms": 0.08880198001861572,
+  "t_kappa_over_t_f": 0.012538292916805494,
+  "status": "ok",
+  "T_over_h": 400,
+  "n_steps": 11,
+  "mean_dt_over_h": 36.36363636363637,
+  "rows": [
+   {
+    "n": 1,
+    "t_over_h": 38.26830334563467,
+    "dt_over_h": 38.26830334563467,
+    "dt_max_over_h": 38.26830334563467,
+    "wall_s": 0.06488877162337303,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 272,
+     "Lk_apps": 288,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.718290164625584,
+    "finite": true
+   },
+   {
+    "n": 2,
+    "t_over_h": 76.5772324070776,
+    "dt_over_h": 38.308929061442925,
+    "dt_max_over_h": 38.308929061442925,
+    "wall_s": 0.06709964293986559,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 272,
+     "Lk_apps": 288,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.718290164625584,
+    "finite": true
+   },
+   {
+    "n": 3,
+    "t_over_h": 114.75524061501855,
+    "dt_over_h": 38.178008207940955,
+    "dt_max_over_h": 38.178008207940955,
+    "wall_s": 0.06719048134982586,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 270,
+     "Lk_apps": 286,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.694290164625583,
+    "finite": true
+   },
+   {
+    "n": 4,
+    "t_over_h": 152.9544486796739,
+    "dt_over_h": 38.199208064655345,
+    "dt_max_over_h": 38.199208064655345,
+    "wall_s": 0.06645475793629885,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 268,
+     "Lk_apps": 284,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.670290164625584,
+    "finite": true
+   },
+   {
+    "n": 5,
+    "t_over_h": 191.41269940742734,
+    "dt_over_h": 38.45825072775344,
+    "dt_max_over_h": 38.45825072775344,
+    "wall_s": 0.06634681578725576,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 268,
+     "Lk_apps": 284,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.670290164625584,
+    "finite": true
+   },
+   {
+    "n": 6,
+    "t_over_h": 229.73390756748043,
+    "dt_over_h": 38.3212081600531,
+    "dt_max_over_h": 38.3212081600531,
+    "wall_s": 0.06565893720835447,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 263,
+     "Lk_apps": 279,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.610290164625583,
+    "finite": true
+   },
+   {
+    "n": 7,
+    "t_over_h": 268.1164632371812,
+    "dt_over_h": 38.38255566970077,
+    "dt_max_over_h": 38.38255566970077,
+    "wall_s": 0.06543945800513029,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 259,
+     "Lk_apps": 275,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.562290164625583,
+    "finite": true
+   },
+   {
+    "n": 8,
+    "t_over_h": 306.7887972666736,
+    "dt_over_h": 38.672334029492426,
+    "dt_max_over_h": 38.672334029492426,
+    "wall_s": 0.06470071524381638,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 257,
+     "Lk_apps": 273,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.538290164625584,
+    "finite": true
+   },
+   {
+    "n": 9,
+    "t_over_h": 345.4127153843152,
+    "dt_over_h": 38.6239181176416,
+    "dt_max_over_h": 38.6239181176416,
+    "wall_s": 0.06425223778933287,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 255,
+     "Lk_apps": 271,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.514290164625583,
+    "finite": true
+   },
+   {
+    "n": 10,
+    "t_over_h": 384.03437444729735,
+    "dt_over_h": 38.62165906298209,
+    "dt_max_over_h": 38.62165906298209,
+    "wall_s": 0.06386957969516516,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 254,
+     "Lk_apps": 270,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 6.502290164625584,
+    "finite": true
+   },
+   {
+    "n": 11,
+    "t_over_h": 400.0,
+    "dt_over_h": 15.965625552702678,
+    "dt_max_over_h": 38.84279452925848,
+    "wall_s": 0.05679512210190296,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 16,
+     "cg_its": 142,
+     "Lk_apps": 158,
+     "kappa_evals": 14
+    },
+    "fcount_equiv": 5.158290164625583,
+    "finite": true,
+    "hit_checkpoint": 400,
+    "err": 0.0017855425034915995,
+    "wall_cum_s": 0.7126965196803212
+   }
+  ],
+  "err_T_end": 0.0017855425034915995,
+  "errs": {
+   "400": 0.0017855425034915995
+  },
+  "totals": {
+   "f_calls": 33,
+   "fheat_calls": 33,
+   "cg_solves": 176,
+   "cg_its": 2780,
+   "Lk_apps": 2956,
+   "kappa_evals": 154,
+   "wall_total_s": 0.7126965196803212,
+   "fcount_equiv": 71.35719181088142,
+   "substeps": 11
+  },
+  "entry_wall_s": 67.3246411215514,
+  "reconstruction": "UPWIND5"
+ },
+ "job_id": "25665416",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T22:50:26+00:00",
+ "code_sha256": {
+  "E31_lock_scheme/code/K/k_comp.py": "ae1efa3e2d6a6068eaa104f80f460c1af654ef0155f690d6063ac8e27e4ceba2",
+  "E26_linear_weights_fair/code/e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

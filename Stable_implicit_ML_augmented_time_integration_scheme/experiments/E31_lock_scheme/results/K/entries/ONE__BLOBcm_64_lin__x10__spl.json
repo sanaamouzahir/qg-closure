@@ -1,0 +1,169 @@
+{
+ "entry_id": "ONE|BLOBcm_64_lin|x10|spl",
+ "row": {
+  "case": "BLOBcm_64_lin",
+  "name": "shocked cloud 64^3 (Mach-2 shock, cold blobs; largest-Mach state) [linear upwind-5]",
+  "h_rk3": 0.0001473334741341253,
+  "t0": 0.15003715857914204,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.034129370003939,
+  "unit": {
+   "t_f_ms": 7.034129370003939,
+   "t_f_std_ms": 0.1798118918981209,
+   "t_L_exact_ms": 0.34336671233177185,
+   "t_L_frozen_ms": 0.10004956275224686,
+   "t_fG_ms": 0.20712334662675858,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.0001473334741341253,
+   "t_state": 0.15003715857914204,
+   "scalar_kappa": "lambda T: 2.5e-2 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665416"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on",
+   "exponent": null,
+   "eps": null
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.11629544297000385,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on",
+    "exponent": null,
+    "eps": null
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.04881438686584458,
+   "frozen_L_over_f": 0.014223446497713595,
+   "f_heat_over_f": 0.029445484399250193
+  },
+  "case_def": {
+   "state": "BLOBcm",
+   "grid": 64,
+   "kind": "flow",
+   "arm": "b",
+   "fam": "BLOBcm",
+   "name": "shocked cloud 64^3 (Mach-2 shock, cold blobs; largest-Mach state) [linear upwind-5]",
+   "t0": 0.15003715857914204,
+   "h": 0.0001473334741341253,
+   "ladder": [
+    1,
+    2,
+    5,
+    10,
+    20,
+    50,
+    75,
+    100
+   ],
+   "recon": "UPWIND5",
+   "base": "BLOBcm_64",
+   "K": 400
+  },
+  "window": "400 h_RK3",
+  "M": 10,
+  "dt": 0.0014733347413412531,
+  "t_s_over_h": 100,
+  "kind": "spl",
+  "ref_points": [
+   100,
+   110
+  ],
+  "dt_max_at_ts_over_h": 38.123202581882786,
+  "tau_cg": 1e-10,
+  "pic_max": 3,
+  "pic_tol": 1e-10,
+  "method": "corrected split: ONE Strang step of M h_RK3 from the reference state at t_s",
+  "per_flow_step_traced": {
+   "fC": 3,
+   "fG": 3
+  },
+  "per_flow_step_runtime": {
+   "fC": 3.0,
+   "fG": 3.0
+  },
+  "counts_traced_equal_runtime": true,
+  "t_fheat_over_t_f_measured": 0.029445484399250193,
+  "t_kappa_ms": 0.08370699360966682,
+  "t_kappa_over_t_f": 0.011900121423217435,
+  "n_substeps": 1,
+  "raw": {
+   "f_calls": 3,
+   "fheat_calls": 3,
+   "cg_solves": 16,
+   "cg_its": 119,
+   "Lk_apps": 135,
+   "kappa_evals": 14
+  },
+  "f_calls": 3,
+  "fheat_calls": 3,
+  "wall_s": 0.04849860817193985,
+  "finite": true,
+  "err": 1.712557291259834e-05,
+  "ref_norm": 0.14819943646263187,
+  "acoustic_cfl_at_ts": {
+   "cfl_speed": 0.23608091707695078,
+   "cfl_split_convention": 0.23607670369952216
+  },
+  "status": "ok",
+  "entry_wall_s": 68.33090889640152,
+  "reconstruction": "UPWIND5"
+ },
+ "job_id": "25665416",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T23:01:48+00:00",
+ "code_sha256": {
+  "E31_lock_scheme/code/K/k_comp.py": "ae1efa3e2d6a6068eaa104f80f460c1af654ef0155f690d6063ac8e27e4ceba2",
+  "E26_linear_weights_fair/code/e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}

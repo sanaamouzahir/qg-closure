@@ -1,0 +1,363 @@
+{
+ "entry_id": "RK3|B2_64_lin|x3",
+ "row": {
+  "case": "B2_64_lin",
+  "name": "shocked blast 64^3 [linear upwind-5]",
+  "h_rk3": 0.004333687743690049,
+  "t0": 0.5020680670647895,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.076246943324804,
+  "unit": {
+   "t_f_ms": 7.076246943324804,
+   "t_f_std_ms": 0.22090212609245266,
+   "t_L_exact_ms": 0.3292057663202286,
+   "t_L_frozen_ms": 0.09753108024597168,
+   "t_fG_ms": 0.2050545997917652,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.004333687743690049,
+   "t_state": 0.5020680670647895,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25665416"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on",
+   "exponent": null,
+   "eps": null
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.1442281479698766,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on",
+    "exponent": null,
+    "eps": null
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.04652265091324666,
+   "frozen_L_over_f": 0.013782882512032048,
+   "f_heat_over_f": 0.02897787505638115
+  },
+  "case_def": {
+   "state": "B2",
+   "grid": 64,
+   "kind": "flow",
+   "arm": "b",
+   "fam": "B2",
+   "name": "shocked blast 64^3 [linear upwind-5]",
+   "t0": 0.5020680670647895,
+   "h": 0.004333687743690049,
+   "ladder": [
+    1,
+    2,
+    5,
+    10,
+    20
+   ],
+   "recon": "UPWIND5",
+   "base": "B2_64",
+   "K": 400
+  },
+  "window": "400 h_RK3",
+  "status": "ok",
+  "M": 3.0,
+  "dt": 0.013001063231070146,
+  "n_steps": 133,
+  "T_over_h": 399.0,
+  "rows": [
+   {
+    "j": 10,
+    "t_over_h": 30.0,
+    "c": 30,
+    "wall_s": 0.26370813976973295,
+    "wall_cum_s": 0.26370813976973295,
+    "f_calls_cum": 30,
+    "finite": true,
+    "err": 0.00039316914967201726,
+    "ref_norm": 0.16478691289747494,
+    "err_over_ref_norm": 0.002385924602620806
+   },
+   {
+    "j": 20,
+    "t_over_h": 60.0,
+    "c": 60,
+    "wall_s": 0.1912583615630865,
+    "wall_cum_s": 0.45496650133281946,
+    "f_calls_cum": 60,
+    "finite": true,
+    "err": 0.00045814096061885454,
+    "ref_norm": 0.17233157329117166,
+    "err_over_ref_norm": 0.002658485336548161
+   },
+   {
+    "j": 30,
+    "t_over_h": 90.0,
+    "c": 90,
+    "wall_s": 0.1909456793218851,
+    "wall_cum_s": 0.6459121806547046,
+    "f_calls_cum": 90,
+    "finite": true,
+    "err": 0.00048608198127523205,
+    "ref_norm": 0.17531123313234145,
+    "err_over_ref_norm": 0.002772680179074957
+   },
+   {
+    "j": 33,
+    "t_over_h": 99.0,
+    "c": 99,
+    "wall_s": 0.05812687613070011,
+    "wall_cum_s": 0.7040390567854047,
+    "f_calls_cum": 99,
+    "finite": true,
+    "err": 0.0004997064020568737,
+    "ref_norm": 0.18017767618861064,
+    "err_over_ref_norm": 0.002773409073906466
+   },
+   {
+    "j": 34,
+    "t_over_h": 102.0,
+    "c": 102,
+    "wall_s": 0.020319689065217972,
+    "wall_cum_s": 0.7243587458506227,
+    "f_calls_cum": 102,
+    "finite": true,
+    "err": 0.0004965778441692927,
+    "ref_norm": 0.17994883605273343,
+    "err_over_ref_norm": 0.0027595501869418716
+   },
+   {
+    "j": 35,
+    "t_over_h": 105.0,
+    "c": 105,
+    "wall_s": 0.020153416320681572,
+    "wall_cum_s": 0.7445121621713042,
+    "f_calls_cum": 105,
+    "finite": true,
+    "err": 0.0004952584784621838,
+    "ref_norm": 0.17966931556381002,
+    "err_over_ref_norm": 0.002756500056273056
+   },
+   {
+    "j": 40,
+    "t_over_h": 120.0,
+    "c": 120,
+    "wall_s": 0.09544708952307701,
+    "wall_cum_s": 0.8399592516943812,
+    "f_calls_cum": 120,
+    "finite": true,
+    "err": 0.0004901222741900822,
+    "ref_norm": 0.1821227072903602,
+    "err_over_ref_norm": 0.002691165102266325
+   },
+   {
+    "j": 50,
+    "t_over_h": 150.0,
+    "c": 150,
+    "wall_s": 0.1895748283714056,
+    "wall_cum_s": 1.0295340800657868,
+    "f_calls_cum": 150,
+    "finite": true,
+    "err": 0.0005296041115858269,
+    "ref_norm": 0.1888962031695987,
+    "err_over_ref_norm": 0.002803677907227848
+   },
+   {
+    "j": 60,
+    "t_over_h": 180.0,
+    "c": 180,
+    "wall_s": 0.19057846441864967,
+    "wall_cum_s": 1.2201125444844365,
+    "f_calls_cum": 180,
+    "finite": true,
+    "err": 0.0005504059337206071,
+    "ref_norm": 0.19514795684933195,
+    "err_over_ref_norm": 0.002820454503377453
+   },
+   {
+    "j": 70,
+    "t_over_h": 210.0,
+    "c": 210,
+    "wall_s": 0.190447261556983,
+    "wall_cum_s": 1.4105598060414195,
+    "f_calls_cum": 210,
+    "finite": true,
+    "err": 0.0005850097144455939,
+    "ref_norm": 0.20189873446992526,
+    "err_over_ref_norm": 0.0028975402742444463
+   },
+   {
+    "j": 80,
+    "t_over_h": 240.0,
+    "c": 240,
+    "wall_s": 0.19007002376019955,
+    "wall_cum_s": 1.600629829801619,
+    "f_calls_cum": 240,
+    "finite": true,
+    "err": 0.0006199086083449334,
+    "ref_norm": 0.20928888882024912,
+    "err_over_ref_norm": 0.002961975725703007
+   },
+   {
+    "j": 90,
+    "t_over_h": 270.0,
+    "c": 270,
+    "wall_s": 0.1907534608617425,
+    "wall_cum_s": 1.7913832906633615,
+    "f_calls_cum": 270,
+    "finite": true,
+    "err": 0.0006063876306123503,
+    "ref_norm": 0.21482886558950293,
+    "err_over_ref_norm": 0.002822654343718603
+   },
+   {
+    "j": 100,
+    "t_over_h": 300.0,
+    "c": 300,
+    "wall_s": 0.19089246913790703,
+    "wall_cum_s": 1.9822757598012686,
+    "f_calls_cum": 300,
+    "finite": true,
+    "err": 0.0006248932385626812,
+    "ref_norm": 0.22216766112072586,
+    "err_over_ref_norm": 0.0028127101640734037
+   },
+   {
+    "j": 110,
+    "t_over_h": 330.0,
+    "c": 330,
+    "wall_s": 0.19074544310569763,
+    "wall_cum_s": 2.173021202906966,
+    "f_calls_cum": 330,
+    "finite": true,
+    "err": 0.0006296651398064367,
+    "ref_norm": 0.227446068193099,
+    "err_over_ref_norm": 0.0027684151447799855
+   },
+   {
+    "j": 120,
+    "t_over_h": 360.0,
+    "c": 360,
+    "wall_s": 0.19080782029777765,
+    "wall_cum_s": 2.363829023204744,
+    "f_calls_cum": 360,
+    "finite": true,
+    "err": 0.0006342798790848194,
+    "ref_norm": 0.23621192494940604,
+    "err_over_ref_norm": 0.002685215317646114
+   },
+   {
+    "j": 130,
+    "t_over_h": 390.0,
+    "c": 390,
+    "wall_s": 0.1908170022070408,
+    "wall_cum_s": 2.5546460254117846,
+    "f_calls_cum": 390,
+    "finite": true,
+    "err": 0.0006047445860372886,
+    "ref_norm": 0.2421657970303481,
+    "err_over_ref_norm": 0.0024972336863966892
+   },
+   {
+    "j": 133,
+    "t_over_h": 399.0,
+    "c": 399,
+    "wall_s": 0.05920077580958605,
+    "wall_cum_s": 2.6138468012213707,
+    "f_calls_cum": 399,
+    "finite": true,
+    "err": 0.0006004046293100414,
+    "ref_norm": 0.24458046009726625,
+    "err_over_ref_norm": 0.00245483481824864
+   }
+  ],
+  "errs": {
+   "30": 0.00039316914967201726,
+   "60": 0.00045814096061885454,
+   "90": 0.00048608198127523205,
+   "99": 0.0004997064020568737,
+   "102": 0.0004965778441692927,
+   "105": 0.0004952584784621838,
+   "120": 0.0004901222741900822,
+   "150": 0.0005296041115858269,
+   "180": 0.0005504059337206071,
+   "210": 0.0005850097144455939,
+   "240": 0.0006199086083449334,
+   "270": 0.0006063876306123503,
+   "300": 0.0006248932385626812,
+   "330": 0.0006296651398064367,
+   "360": 0.0006342798790848194,
+   "390": 0.0006047445860372886,
+   "399": 0.0006004046293100414
+  },
+  "fail": null,
+  "acoustic_cfl_at_t0": {
+   "cfl_speed": 0.3341457213909276,
+   "cfl_split_convention": 0.3330495487425648
+  },
+  "f_calls_total": 399,
+  "wall_total_s": 2.6138468012213707,
+  "f_calls_per_rk3_step_traced": 3,
+  "f_calls_per_rk3_step_runtime": 3.0,
+  "completed": true,
+  "states_dir": null,
+  "method": "SSP-RK3 at M h_RK3, counted WENO5-Z f; unstable = non-finite or err > 10 x |u_ref| (scheme norm)",
+  "entry_wall_s": 83.52307146508247,
+  "reconstruction": "UPWIND5"
+ },
+ "job_id": "25665416",
+ "partition": "mit_preemptable",
+ "node": "node4506",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-12T23:25:16+00:00",
+ "code_sha256": {
+  "E31_lock_scheme/code/K/k_comp.py": "ae1efa3e2d6a6068eaa104f80f460c1af654ef0155f690d6063ac8e27e4ceba2",
+  "E26_linear_weights_fair/code/e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}
