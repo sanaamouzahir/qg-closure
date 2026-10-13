@@ -1,0 +1,91 @@
+# Lane S, E31 Stage 0 (ours, Table 1, interim ramp start, pe_pfloor). One line per cell: case window_h M mode
+# mode: prod = production Table 1; tight = ||G|| <= 1e-9 ||G0||, cap 50; onestep = one step from ref state at ts = t0+100 h_RK3.
+# Windows in units of h_RK3. Non-divisor rungs (window/M not integer) are flagged NONDIV: run on floor(window/M) intervals,
+# error at that end time (declared deviation; not on the common end time).
+# Bisect rung (one per case, geometric mean of the bracket) appended after the ladder is read.
+# --- Taylor-Green 128^3 (h_RK3 1.02e-4) ---
+TGV128 400 2 prod
+TGV128 400 5 prod
+TGV128 400 10 prod
+TGV128 400 20 prod
+TGV128 400 40 prod
+TGV128 400 80 prod
+TGV128 1200 10 prod
+TGV128 1200 20 prod
+TGV128 1200 40 prod
+TGV128 1200 80 prod
+TGV128 1200 120 prod
+TGV128 1200 150 prod
+TGV128 1200 200 prod
+TGV128 1200 300 prod
+TGV128 400 2 tight
+TGV128 400 5 tight
+TGV128 400 10 tight
+# --- Taylor-Green 64^3 (h_RK3 4.08e-4) ---
+TGV64 200 2 prod
+TGV64 200 5 prod
+TGV64 200 10 prod
+TGV64 200 20 prod
+TGV64 200 40 prod
+TGV64 600 10 prod
+TGV64 600 20 prod
+TGV64 600 40 prod
+TGV64 600 80 prod   # NONDIV (600/80 = 7.5)
+TGV64 600 120 prod
+TGV64 200 2 tight
+TGV64 200 5 tight
+TGV64 200 10 tight
+# --- Taylor-Green P3 64^3 (h_RK3 2.73e-4) ---
+TGVP3 400 1 prod
+TGVP3 400 2 prod
+TGVP3 400 5 prod
+TGVP3 400 10 prod
+TGVP3 400 20 prod
+TGVP3 400 50 prod
+TGVP3 400 100 prod
+TGVP3 1200 50 prod
+TGVP3 1200 100 prod
+TGVP3 1200 150 prod
+TGVP3 1200 200 prod
+TGVP3 400 2 tight
+TGVP3 400 5 tight
+TGVP3 400 10 tight
+# --- Kelvin-Helmholtz lowest stiffness 64^3 (h_RK3 3.83e-4) ---
+KHr 400 1 prod
+KHr 400 2 prod
+KHr 400 5 prod
+KHr 400 10 prod
+KHr 400 20 prod
+KHr 400 50 prod
+KHr 400 75 prod   # NONDIV (400/75 = 5.33)
+KHr 400 100 prod
+KHr 400 2 tight
+KHr 400 5 tight
+KHr 400 10 tight
+# --- Kelvin-Helmholtz largest Mach 64^3 (h_RK3 1.13e-4) ---
+KHm 400 1 prod
+KHm 400 2 prod
+KHm 400 5 prod
+KHm 400 10 prod
+KHm 400 20 prod
+KHm 400 50 prod
+KHm 400 100 prod
+KHm 1200 50 prod
+KHm 1200 100 prod
+KHm 1200 150 prod
+KHm 1200 200 prod
+KHm 400 2 tight
+KHm 400 5 tight
+KHm 400 10 tight
+# --- slab with pressure 64^3 (h_RK3 1.23e-3) ---
+SLAB 400 1 prod
+SLAB 400 2 prod
+SLAB 400 3 prod   # NONDIV (400/3)
+SLAB 400 5 prod
+SLAB 400 10 prod
+SLAB 400 20 prod
+SLAB 400 50 prod
+SLAB 400 2 tight
+SLAB 400 5 tight
+SLAB 400 10 tight
+# --- one-step cells (after lane DS reference states exist): every ladder M whose states t_s - M h, t_s exist ---
