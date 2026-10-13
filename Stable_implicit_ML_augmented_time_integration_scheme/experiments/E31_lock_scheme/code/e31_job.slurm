@@ -10,7 +10,7 @@
 #   sbatch -J e31_K -p mit_preemptable --requeue --export=ALL,E31_LANE=K e31_job.slurm
 # Runs the lane's queue (code/queue_<lane>.txt or E31_QUEUE) one FRESH python process per entry, skip-if-done, live-job
 # claims (two chains of one lane never run the same entry).  Work left -> ONE successor (afterany, same partition and
-# job name), generation cap 20.  GPU visibility asserted before any entry.  No scancel / scontrol.
+# job name), generation cap 400 (whole chained queue, ~5.5 h per job).  GPU visibility asserted before any entry.  No scancel / scontrol.
 set -u
 export E15_JOB_T0=$(date +%s)
 export E15_GUARD_S=${E15_GUARD_S:-19800}
@@ -24,7 +24,7 @@ cd $E31/code
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_PARTITION}  lane $E31_LANE  gen $GEN  queue ${E31_QUEUE:-queue_$E31_LANE.txt}"
 N=$($PY e31_run.py --remaining); NX=$($PY e31_run.py --next); echo "== remaining before: $N (next: ${NX:-none})"
 [ -z "$NX" ] && exit 0
-if [ "${N:-0}" -gt 1 ] && [ "$GEN" -lt 20 ] && [ -z "$(squeue -u $USER -h -n ${SLURM_JOB_NAME} -t PD)" ]; then
+if [ "${N:-0}" -gt 1 ] && [ "$GEN" -lt 400 ] && [ -z "$(squeue -u $USER -h -n ${SLURM_JOB_NAME} -t PD)" ]; then
   j=$(sbatch --parsable -J ${SLURM_JOB_NAME} -p ${SLURM_JOB_PARTITION} --nice=${E31_NICE:-0} --export=ALL,E31_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} e31_job.slurm) \
     && echo "== successor $j" && echo "$j ${SLURM_JOB_NAME} gen $((GEN+1)) $(date)" >> $E31/results/$E31_LANE/JOBS
 fi
