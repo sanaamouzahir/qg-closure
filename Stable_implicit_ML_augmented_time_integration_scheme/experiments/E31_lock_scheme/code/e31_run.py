@@ -866,7 +866,7 @@ def install_ramp_predictor():
 
 # ------------------------------------------------------------------------------------------------ Stage-1 starters
 PROVISIONAL = "provisional - Stage 0 not yet signed off"
-HERM = {"on": False, "set": None, "coef": None}
+HERM = {"on": False, "set": None, "coef": None, "conv": False}
 P_HERM = os.path.join(E31, "results", "P", "hermite")
 
 
@@ -938,9 +938,18 @@ def hermite_step(S, cx, u0, h, M, eid, tag):
     hist, nf = hermite_hist(cx, u0, h)
     mem = Z.X.init_mem(S["vcfg"]["items"], {"Jfn": hist["Jfn"]})
     SH = dict(S, cls=hermite_cls(S["cls"]))
-    with hermite_weights(HERM["coef"]):
-        warm(SH, cx, hist, h, mem)
-        out = run_one_step(SH, cx, hist, h, mem, [], 1, M)
+    rule0 = F.E1Rule
+    if HERM["conv"]:                                  # declared diagnostic arm: step 1 under the converged-solve rule
+        SH["cfg"] = dict(S["cfg"], outer_cap=CONV["cap"])
+        F.E1Rule = make_dconv_rule(rule0)
+        if "S0_dconv_diag" not in F.CONVERGED:
+            F.CONVERGED = tuple(F.CONVERGED) + ("S0_dconv_diag",)
+    try:
+        with hermite_weights(HERM["coef"]):
+            warm(SH, cx, hist, h, mem)
+            out = run_one_step(SH, cx, hist, h, mem, [], 1, M)
+    finally:
+        F.E1Rule = rule0
     u, fu, q, info, mo, rec, st = out
     post_step(S, st, rec, S["fam"], ramp=True)
     rec["finite"] = Z.F.finite(u) and info["status"] != "nonfinite"
@@ -948,8 +957,14 @@ def hermite_step(S, cx, u0, h, M, eid, tag):
         rec["failed"], rec["fail_reason"] = True, rec.get("fail_reason") or "non-finite iterate"
     rec["hermite"] = {"tag": tag, "size_over_unit": h / cx.S.h_rk3,
                       "predictor": "u0 = u_n (hot bump)" if S["arm"] == "ii" else "implicit Euler, exact L",
-                      "e_est": "first-step fallback, Taylor node N0 - dt Ndot0"}
-    write_step(eid, tag, {k: rec.get(k) for k in KEEP_RAMP + ("hermite",)})
+                      "e_est": "first-step fallback, Taylor node N0 - dt Ndot0",
+                      "solve": "conv (dconv, cap 50; declared diagnostic arm)" if HERM["conv"] else "production",
+                      "clause": rec.get("stop_fired"), "d_per_pass": rec.get("d_per_pass"),
+                      "e_est_per_pass": [x.get("e_raw") for x in rec.get("e1_log") or []],
+                      "shat_over_eest_per_pass": [(x.get("s_hat") / x["e_raw"]) if (x.get("s_hat") is not None and
+                                                  x.get("e_raw") and math.isfinite(x.get("s_hat"))) else None
+                                                  for x in rec.get("e1_log") or []]}
+    write_step(eid, tag, {k: rec.get(k) for k in KEEP_RAMP + ("hermite", "d_per_pass")})
     log("%s HERMITE %s size %.4g u: %s passes=%s inner=%s n_f=%s fail=%s" % (
         eid, tag, h / cx.S.h_rk3, rec["stop_fired"], rec["passes"], rec["inner_its_per_pass"], rec["n_f"],
         rec["failed"]))
@@ -963,7 +978,8 @@ def hermite_start(S, cx, case, u0, dt, M, eid):
     Z.S6.sync(cx.start_hist(u0, u0)["Jfn"])
     out, rec, nf, hist = hermite_step(S, cx, u0, dt, M, eid, "hermite_dt")
     start = {"starter": "hermite (Stage-1 candidate)", "f_calls_rk3": 0, "f_calls_ts1_hist": 0,
-             "f_hermite_hist": nf, "hermite_step": {k: rec.get(k) for k in KEEP_RAMP}, "ramp_steps": [],
+             "f_hermite_hist": nf, "hermite_step": {k: rec.get(k) for k in KEEP_RAMP + ("hermite", "d_per_pass")},
+             "ramp_steps": [],
              "fallback_fired": False}
     u, fu, q, info, mo, _r, st = out
     if not rec.get("failed"):
@@ -1449,7 +1465,10 @@ def run_entry(eid):
         return 0
     opts = eid.split("|")[3].split("+")[1:]
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
-    assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "conv", "rampie", "perun"}, opts
+    assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie",
+                         "perun"}, opts
+    assert "hermconv" not in opts or "hermite" in opts, opts
+    HERM["conv"] = "hermconv" in opts
     if "rampie" in opts:                                  # v2.2 implicit-Euler ramp predictor for this entry
         RAMP_PREDICTOR["mode"] = "ie"
     st_opts = [o for o in ("oracle", "ts1", "ts2", "hermite") if o in opts]
