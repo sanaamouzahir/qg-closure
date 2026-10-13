@@ -29,3 +29,4 @@
   entries land in results/entries; analyse with `python code/x1_compare.py` (pairs each arm with its base, recomputes
   ratios, checks the laptop base against the GPU Stage-0 cell). Block-GCRO unit test (`python code/x1_gcro_block.py`,
   ~1 GB RAM) not yet run (gated on the same condition). Hand-back to the coordinator with the offline result.
+- ~22:45 Block-GCRO unit test (code/x1_gcro_block.py; dense 1080-dim model, 5 passes with kept space carried, caps 200 and 25): PASS — inner counts, cycles, statuses, kept sizes identical; solutions agree to <= 2e-15 relative.
