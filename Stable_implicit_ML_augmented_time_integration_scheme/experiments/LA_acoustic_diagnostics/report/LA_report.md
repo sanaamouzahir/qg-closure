@@ -408,3 +408,10 @@ Kept:
 
 No intermediate Arnoldi bases were ever written to disk; they were held in memory and discarded.
 Free disk / RAM after: C: 723 GB free (2 small JSON removed); RAM 3.0 GB free.
+
+---
+
+## Clean-up 2026-10-13 (freeze lifted by Sanaa)
+
+Inventory of experiments/LA_acoustic_diagnostics/: 15 MB total, 265 tracked files. Only 2 arrays remain (results/A1/states/TGV_32_ks4_t1.2.npz 1.31 MB and results/A2/ref/TGV_32_ks4_1.7668920614.npz 1.31 MB), both reference states and kept. All other files are result JSONs, tables, plots referenced by the report, code, specs, quarantine specs (tracked).
+Deletion list: EMPTY. Bulk was already removed in the earlier ledgers (L-A5 eigen dumps, L-A1/L-A2 clean-ups). Bytes deleted: 0. Free disk C: 722G before and after; free RAM 2.52 GB before and after.

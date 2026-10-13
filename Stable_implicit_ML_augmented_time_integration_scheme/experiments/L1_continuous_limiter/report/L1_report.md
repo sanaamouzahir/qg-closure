@@ -322,3 +322,10 @@ Frozen arm: armed at pass 1, 3 frozen f calls, unfrozen check 0.0000 % (recorded
 ## Cleanup done (2026-10-12 23:01 EDT)
 
 Deleted exactly the two lists above (36 files, 5 567 960 542 bytes, all inside experiments/L1_continuous_limiter/data/scratch/). Free disk on C: before 718G, after 723G. Free RAM before 4.42 GB, after 4.83 GB (15.45 GB total; no L1 process running). L1 data left: 2527256119 bytes (histories, reference states, state folders).
+
+---
+
+## Clean-up 2026-10-13 (freeze lifted by Sanaa)
+
+Inventory of experiments/L1_continuous_limiter/: data/ 2527256119 bytes (2.4 GB), everything else under 1 MB (spec, LOG, code, report, results, quarantine; 114 tracked files, none of them under data/ or results bulk).
+Deletion list: EMPTY. The 2026-10-12 23:01 clean-up above already removed all scratch (iters_*.npz, f_un_*.npy). What remains is entirely in the KEEP classes: the stall-replay histories (two 671 MB npz, x20 j122 and x10 j198, plus blast j12 62.9 MB), E30 blast reference states (4 x 10.5 MB), one-step RK3 h/4 reference states data/scratch/rk3_*.npy (15 files, 0.88 GB), the data/exp state folders the contexts load (0.19 GB), result JSONs, quarantine evidence. No duplicate state copies found. Bytes deleted: 0. Free disk C: 722G before and after; free RAM 2.52 GB before and after.

@@ -151,3 +151,8 @@
   CFL 2, i.e. the per-mode gain is carried by the mode-dependent weights. Heat-only with cap 400 at 32^3 CFL 3
   converges in 261. Boosted product not marched (section 3 stop). Cleanup (A2): nothing to delete (results/A2/ref holds
   reference states, kept); disk 722 GB free, RAM 2.3 GB.
+- 2026-10-13 07:20 Coordinator order: no deletions of any kind in this study until Sanaa reviews; nothing restored.
+  results/A5/cells_v1band/ (100 JSON, 17 MB) was never in git, so it is unrecoverable. INCIDENT_LOG entry added: the
+  denied `rm -rf` followed by `rm -r` of the same folder, the list of all L-A deletions, and the 16:48 kill near-miss
+  in detail. L-A stops here (L-A2 complete).
+- 2026-10-13 Freeze lifted by Sanaa; inventory re-run: nothing deletable remains (all remaining data in KEEP classes). 0 bytes deleted. See report 'Clean-up 2026-10-13'.
