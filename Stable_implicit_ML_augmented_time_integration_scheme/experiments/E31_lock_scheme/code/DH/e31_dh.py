@@ -247,9 +247,41 @@ def claim(eid):
     return True
 
 
+def chain_entries():
+    """Chain A (preemptable, default): entries() order.  Chain B (DH_CHAIN=B, mit_normal_gpu, coordinator 2026-10-12
+    ~21:30): the h/8 reference first (independent of h/4), then weak heater and hot bump comparators, then the strong
+    heater comparators; the same entry set, so skip-if-done + live-job claims keep every entry to one run."""
+    E = entries()
+    ch = os.environ.get("DH_CHAIN", "A")
+    if ch == "A":
+        return E
+    # chains B / C (coordinator 2026-10-13 ~02:00): reference checks first (RK3 h, h/2, REFCHK per case), then the split
+    # ladders + own max, then the RK3 ladders and the one-step cells; chain B starts with the h/8 reference
+    key = {"Q1a_128": 0, "HOT_64": 1, "H1_128": 2}
+
+    def tier(e):
+        k = e.split("|")[0]
+        if k in ("RK3H", "REFCHK") or e.endswith("|x1"):
+            return 0
+        if k in ("SPL", "SPLF"):
+            return 1
+        if k in ("REF8", "REFCHK8"):
+            return 0.5        # h/8 extension (weak heater, declared deviation) right after the h, h/2 checks
+        return 2
+    first = ["REF8|H1_128"] if ch == "B" else []
+    rest = [e for e in E if e not in first and not e.startswith("REF|") and not e.startswith("REFADD|")]
+    adds = [e for e in E if e.startswith("REFADD|")]
+    return adds + first + sorted(rest, key=lambda e: (tier(e), key.get(e.split("|")[1], 3)))
+
+
+def prereqs_pending(eid):
+    """True while a prerequisite is not yet recorded (the entry waits; it is not marked not_run)."""
+    return any(not done(q) for q in prereqs(eid))
+
+
 def next_entry():
-    for e in entries():
-        if not done(e) and not claimed_by_other(e):
+    for e in chain_entries():
+        if not done(e) and not prereqs_pending(e) and not claimed_by_other(e):
             return e
     return ""
 
@@ -537,11 +569,18 @@ def run_split_dh(cx, case, M, eid):
         i0, p0, k0 = len(cg_its), len(pic), kev[0]
         t1 = time.perf_counter()
         dmax0 = dt_ac(u)
+        if not math.isfinite(dmax0):                  # finite u, non-physical state (rho <= 0 or p < 0): a failure
+            rows.append(Z._py({"j": j, "c": j * M, "finite": True, "nonphysical": True, "dt_ac": dmax0,
+                               "phys": X.phys3(u)}))
+            status = "nonphysical_state(rho<=0 or p<0)"
+            break
         x = T_int / dmax0
         n = max(1, int(math.ceil(x - 1e-12)))
         n0, nsub, t_done, regrid = n, 0, 0.0, 0
         while nsub < n:
             dmax = dmax0 if nsub == 0 else dt_ac(u)
+            if not math.isfinite(dmax):
+                break
             sub = (T_int - t_done) / (n - nsub)
             if sub > dmax * (1.0 + 1e-12):
                 n = nsub + int(math.ceil((T_int - t_done) / dmax - 1e-12))
@@ -556,7 +595,7 @@ def run_split_dh(cx, case, M, eid):
         cgl = cg_its[i0:]
         nk = kev[0] - k0
         c = j * M
-        fin = F.finite(u)
+        fin = F.finite(u) and nsub == n
         raw = Z.split_raw(nsub, cgl, nk)
         for k in ("f_calls", "fheat_calls", "cg_its"):
             cum[k] += raw[k]
@@ -571,22 +610,22 @@ def run_split_dh(cx, case, M, eid):
             r["phys"] = X.phys3(u)
         rows.append(Z._py(r))
         if not fin:
-            status = "nonfinite"
+            status = "nonfinite" if not F.finite(u) else "nonphysical_state(rho<=0 or p<0)"
             break
         if time.time() - tck > CK_EVERY_S:
             F.ck_save(eid, {"u": u}, {"next_j": j + 1, "rows": Z._py(rows)})
             tck = time.time()
-    tot = {k: sum(r["raw"][k] for r in rows) for k in ("f_calls", "fheat_calls", "cg_solves", "cg_its", "Lk_apps",
-                                                        "kappa_evals")}
-    last_ok = max([r["c"] for r in rows if r.get("finite")], default=0)
+    tot = {k: sum(r["raw"][k] for r in rows if "raw" in r) for k in ("f_calls", "fheat_calls", "cg_solves", "cg_its",
+                                                                     "Lk_apps", "kappa_evals")}
+    last_ok = max([r["c"] for r in rows if r.get("finite") and not r.get("nonphysical")], default=0)
     return dict(Z.split_common(cx, case), status=status, M=M, dt=T_int, n_intervals=nint, T_M_over_h=nint * M,
                 dt_max_at_t0_over_h=d0 / h, cfl_ac_at_t0=0.9 * T_int / d0, rows=rows,
                 errs={r["c"]: r["err"] for r in rows if "err" in r}, last_valid_c=last_ok,
-                totals=dict(tot, wall_total_s=sum(r["wall_s"] for r in rows),
-                            fcount_equiv_e26=sum(r["fcount_equiv_e26"] for r in rows),
+                totals=dict(tot, wall_total_s=sum(r.get("wall_s", 0.0) for r in rows),
+                            fcount_equiv_e26=sum(r.get("fcount_equiv_e26", 0.0) for r in rows),
                             f_equiv_by_wall_ratio=tot["f_calls"] + tot["fheat_calls"] * ratio,
-                            substeps=sum(r["n_substeps"] for r in rows)),
-                t_fheat_over_t_f=ratio, any_subdivided=any(r["n_substeps"] > 1 for r in rows),
+                            substeps=sum(r.get("n_substeps", 0) for r in rows)),
+                t_fheat_over_t_f=ratio, any_subdivided=any(r.get("n_substeps", 0) > 1 for r in rows),
                 completed=status == "ok" and len(rows) == nint)
 
 

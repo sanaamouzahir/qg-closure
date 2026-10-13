@@ -1,0 +1,166 @@
+{
+ "entry_id": "SPLF|HOT_64",
+ "row": {
+  "case": "HOT_64",
+  "name": "hot conduction bump 64^3",
+  "h_rk3": 3.2304790146553213e-08,
+  "t0": 0.0,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.113366946578026,
+  "unit": {
+   "t_f_ms": 7.113366946578026,
+   "t_f_std_ms": 0.20859117075139852,
+   "t_L_exact_ms": 0.3329860046505928,
+   "t_L_frozen_ms": 0.09574955329298973,
+   "t_fG_ms": 0.19893022254109383,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 3.2304790146553213e-08,
+   "t_state": 0.0,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25706373"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 2.626299966179886e-18,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.046811307099907155,
+   "frozen_L_over_f": 0.013460510896186967,
+   "f_heat_over_f": 0.02796569107640253
+  },
+  "tau_cg": 1e-10,
+  "pic_max": 3,
+  "pic_tol": 1e-10,
+  "method": "Strang: conduction dt/2 (SDIRK2 L-stable, gamma = 1 - 1/sqrt2, energy row, rho, m, ke fixed; kappa and the Jacobi diagonal re-evaluated at every stage, <= 3 fixed-point updates to |dy|/|y| <= 1e-10, Jacobi-CG tau_CG 1e-10 per solve) - RK3 on f - f_heat (acoustic CFL 0.9 substeps) - conduction dt/2  [E19 arm ii / E23], LINEAR reconstruction weights in f",
+  "per_flow_step_traced": {
+   "fC": 3,
+   "fG": 3
+  },
+  "per_flow_step_runtime": {
+   "fC": 3.0,
+   "fG": 3.0
+  },
+  "counts_traced_equal_runtime": true,
+  "t_fheat_over_t_f_measured": 0.02796569107640253,
+  "t_kappa_ms": 0.07551321759819984,
+  "t_kappa_over_t_f": 0.010615678646316204,
+  "status": "nonfinite",
+  "T_over_h": 93000,
+  "n_steps": 1,
+  "mean_dt_over_h": 93000.0,
+  "rows": [
+   {
+    "n": 1,
+    "t_over_h": 93000.0,
+    "dt_over_h": 93000.0,
+    "dt_max_over_h": 348745.79672754736,
+    "wall_s": 0.12003341503441334,
+    "raw": {
+     "f_calls": 3,
+     "fheat_calls": 3,
+     "cg_solves": 12,
+     "cg_its": 1067,
+     "Lk_apps": 1079,
+     "kappa_evals": 10
+    },
+    "fcount_equiv": 16.13805385969237,
+    "finite": false
+   }
+  ],
+  "err_T_end": null,
+  "errs": {},
+  "totals": {
+   "f_calls": 3,
+   "fheat_calls": 3,
+   "cg_solves": 12,
+   "cg_its": 1067,
+   "Lk_apps": 1079,
+   "kappa_evals": 10,
+   "wall_total_s": 0.12003341503441334,
+   "fcount_equiv": 16.13805385969237,
+   "substeps": 1
+  },
+  "entry_wall_s": 63.711812443099916,
+  "case_def": {
+   "nint": 31,
+   "ladder": [
+    50,
+    100,
+    200,
+    500,
+    1000,
+    2000,
+    3000
+   ],
+   "ts": 100,
+   "hot": true,
+   "h": 3.2304790146553213e-08,
+   "t0": 0.0,
+   "name": "hot conduction bump 64^3"
+  },
+  "deterministic_flag": true
+ },
+ "job_id": "25706373",
+ "partition": "mit_normal_gpu",
+ "node": "node3502",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-13T09:50:05+00:00",
+ "code_sha256": {
+  "e31_dh.py": "ff845e10a3a1e350752e667f811f4d977f4bb9c1a408897265fd3de5554cc087",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "lane": "DH"
+}

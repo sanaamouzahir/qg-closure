@@ -1,0 +1,48 @@
+{
+ "entry_id": "SPL|H1_128|x2250",
+ "row": {
+  "status": "error:ValueError",
+  "error": "cannot convert float NaN to integer",
+  "traceback": "Traceback (most recent call last):\n  File \"/orcd/home/002/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E26_linear_weights_fair/code/e26_gpu.py\", line 1001, in guarded\n    row = fn(*a)\n          ^^^^^^\n  File \"/orcd/home/002/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/code/DH/e31_dh.py\", line 573, in run_split_dh\n    n = max(1, int(math.ceil(x - 1e-12)))\n                   ^^^^^^^^^^^^^^^^^^^^\nValueError: cannot convert float NaN to integer\n",
+  "entry_wall_s": 78.68698589783162,
+  "case_def": {
+   "K": 9000,
+   "Kext": 13500,
+   "ladder": [
+    10,
+    20,
+    50,
+    90,
+    450,
+    1000,
+    1500,
+    2250,
+    3000
+   ],
+   "cbase": [
+    450,
+    1000,
+    1500,
+    2250
+   ],
+   "ncheck": 900,
+   "ts": 100,
+   "h": 2.802058165838502e-06,
+   "t0": 1.1000020124797114,
+   "name": "strong heater 128^3"
+  },
+  "deterministic_flag": true
+ },
+ "job_id": "25707951",
+ "partition": "mit_normal_gpu",
+ "node": "node3500",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-13T10:03:44+00:00",
+ "code_sha256": {
+  "e31_dh.py": "ff845e10a3a1e350752e667f811f4d977f4bb9c1a408897265fd3de5554cc087",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "lane": "DH"
+}
