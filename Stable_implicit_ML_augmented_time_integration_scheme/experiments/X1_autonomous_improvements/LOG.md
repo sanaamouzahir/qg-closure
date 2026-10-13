@@ -53,3 +53,13 @@
   checks logged, for a Sonnet launcher. Deletions: written list, Sanaa's yes; no kills by process name. X1 only ever
   stopped its own processes by PID, after listing them by command line.
 - 12:25 YIELD as designed: an L1/L-A python process appeared (2 procs, 1820 MB free) while X1|TGVL_64|x10|base ran; the queue stopped its own PID 13680. Nothing recorded; the cell stays queued and restarts when the gate reopens.
+- 2026-10-13 ~14:15 Spec versions held: SPEC_INDEX v4 (13 Oct 14:05); E36 v1 (14:05, new; read in full); E35 v1 (12:50;
+  header and the lines bearing on X1 read: §1.5 cost arms use the X1 harness, R6 lagged slope); E31 v2.3; E33 v1.2;
+  E34 v1.1; L1 v1.1 (closed); LA v2.1 (done); LA2 v1.2.
+- Coordinator: E36 (exact products) has priority; E33 T3b and T5 wait for E36's verdict. The X1 item-5 cells (they
+  feed T5) are moved to the back of code/queue.txt, marked "held for E36". The item-3-on-S cells (T3c) and the rest
+  keep their order.
+- Observation for the reviewer: E36 §1 switches item 3 off together with FD products, but its §5.4 verdict table
+  lists only T3b and T5. T3c (item 3 on S, a lagged FD product) appears to belong to the same class. Kept in order
+  as the coordinator ordered.
+- Queue state: WAIT (2 L1/L-A python procs; 1.1–1.8 GB free); the 10× base cell has not completed.
