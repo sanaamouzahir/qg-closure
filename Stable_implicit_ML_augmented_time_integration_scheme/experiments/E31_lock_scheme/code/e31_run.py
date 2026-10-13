@@ -867,7 +867,7 @@ def install_ramp_predictor():
 # ------------------------------------------------------------------------------------------------ Stage-1 starters
 PROVISIONAL = "provisional - Stage 0 not yet signed off"
 HERM = {"on": False, "set": None, "coef": None, "conv": False}
-P_HERM = os.path.join(E31, "results", "P", "hermite")
+P_HERM = os.path.join(HERE, "hermite")   # copies of lane P results/P/hermite/hermite_<set>.json (+ trailing LF only)
 
 
 def hermite_coef(setname):
