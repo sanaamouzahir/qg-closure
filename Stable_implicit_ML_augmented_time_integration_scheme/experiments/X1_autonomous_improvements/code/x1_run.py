@@ -351,12 +351,27 @@ def run(eid, nint=None):
     row["heat_form"] = hf
     row["stall2g_counts"] = dict(R31.STALL)
     row["consistency"] = check(row)
-    out = os.path.join(RESULTS, "entries", tag + ".json")
+    row["x1"]["peak_rss_gb"] = peak_rss_gb()
+    out = os.path.join(DATA, "probe", tag + ".json") if PROBE["on"] else os.path.join(RESULTS, "entries", tag + ".json")
     R31.atomic_json(out, {"entry_id": eid, "lane": "X1", "row": row})
+    log("X1 peak RSS %.2f GB" % (row["x1"]["peak_rss_gb"] or -1))
     log("X1 done %s status=%s err_end=%s f_total=%s wall=%.1f s consistency=%s" % (
         eid, row.get("status"), row.get("err_end"), row["totals"]["f_total"], row["entry_wall_s"],
         row["consistency"]["ok"]))
     return 0
+
+
+PROBE = {"on": False}
+
+
+def peak_rss_gb():
+    """Peak working set of THIS process (the real interpreter; the venv launcher is a separate small process)."""
+    try:
+        import psutil
+        mi = psutil.Process().memory_info()
+        return getattr(mi, "peak_wset", mi.rss) / 2 ** 30
+    except Exception:                              # noqa: BLE001
+        return None
 
 
 def check(row):
@@ -385,4 +400,7 @@ def check(row):
 if __name__ == "__main__":
     a = sys.argv[1:]
     nint = int(a[a.index("--nint") + 1]) if "--nint" in a else None
+    PROBE["on"] = "--probe" in a
+    if PROBE["on"]:
+        os.makedirs(os.path.join(DATA, "probe"), exist_ok=True)
     sys.exit(run(a[0], nint))

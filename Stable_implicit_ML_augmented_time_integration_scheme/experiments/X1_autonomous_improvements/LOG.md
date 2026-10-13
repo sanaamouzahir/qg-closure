@@ -32,3 +32,12 @@
 - ~22:45 Block-GCRO unit test (code/x1_gcro_block.py; dense 1080-dim model, 5 passes with kept space carried, caps 200 and 25): PASS — inner counts, cycles, statuses, kept sizes identical; solutions agree to <= 2e-15 relative.
 - 2026-10-13 Coordinator order received: no deletions of any kind until Sanaa reviews another study's permission incident; deletion candidates go into the report as lists only; a denied tool call is stopped and reported, never retried in another form. X1 has deleted nothing (the smoke entry was moved to data/smoke, not deleted); no tool call has been denied. The queue scripts delete nothing.
 - 2026-10-13 09:35 Overnight: the e1f0p3 cell restarted at 22:59, then yielded at 23:07 when L1/L-A came back (killed own PID 31852; nothing recorded). Since then the gate stays closed: no L1/L-A process, but only 1–2 GB of RAM free, so a non-L1/L-A user holds the memory. Claude Code reaped eight of my idle background wait loops for low memory (wait loops only, not cells); they are not restarted. Queue bash 42332 is alive and gated. No X1 result since the TGVm 10× base cell.
+- 2026-10-13 ~11:50 Coordinator (Sanaa wants the queue running): start gate 4 GB -> 1.5 GB free, yield 2 GB -> 0.75 GB;
+  order: item 3 and item 5 on S first, then E1 factor 0.3, then the rest. Stopped my queue bash 42332 to change it.
+- Memory check before relaxing the gate. Probe cell X1|TGVL_64|x10|i3, 2 intervals, entry in data/probe (x1_probe.sh,
+  same guards). Peak working set of the cell process: 1.63 GB (psutil peak_wset, now recorded in every entry). Lowest
+  system free RAM during the probe: 1.89 GB, from ~2.37 GB at the start, so the observed drop is ~0.5 GB (Windows
+  reclaims standby pages). Verdict: a 64³ cell fits under the 1.5 GB start / 0.75 GB yield gate.
+- Probe preview only (2 intervals, not a result): with item 3, ramp steps take 3 passes vs 2 and the first Δt step 4 vs 3,
+  but f is 17 vs 18 per ramp step and 24 vs 32 at j=2. The f-law with c_v = 1 holds on all 3 steps.
+- 12:09 Queue restarted, reordered (code/queue.txt): TGVL_64 10/20/5/40× base, i3, i5; then TGVm e1f0p3; then the rest.
