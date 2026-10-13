@@ -11792,6 +11792,21 @@ deferred passes: 0 (ramp 0); acoustic CFL of the rung: 1.18
 | step 7 | E1 | 2 | 0 | 0.000191 | 0.141 | 13 | 0.189 | 52 |
 | step 8 | E1 | 2 | 0 | 0.000179 | 0.147 | 12 | 0.222 | 52 |
 
+## shocked cloud 64^3, largest Mach linear upwind-5 — 62× base (ok)
+deferred passes: 0 (ramp 0); acoustic CFL of the rung: 1.47
+
+| step | clause | passes | deferred | e_est | ‖G0‖ | inner (1st pass) | ‖G1‖/‖G0‖ | n_f |
+|---|---|---|---|---|---|---|---|---|
+| ramp 1 | E1 | 2 | 0 | 7.7e-07 | 5.02e-05 | 3 | 0.00356 | 18 |
+| ramp 2 | E1 | 2 | 0 | 2.83e-08 | 4.49e-05 | 3 | 0.00298 | 18 |
+| ramp 3 | E1 | 2 | 0 | 4.75e-07 | 0.000372 | 4 | 0.00656 | 22 |
+| ramp 4 | E1 | 2 | 0 | 1.14e-05 | 0.00603 | 6 | 0.0172 | 34 |
+| step 2 | E1 | 2 | 0 | 0.000507 | 0.39 | 31 | 0.42 | 108 |
+| step 3 | E1 | 2 | 0 | 0.00041 | 0.472 | 29 | 0.424 | 104 |
+| step 4 | E1 | 2 | 0 | 0.000466 | 0.432 | 27 | 0.399 | 100 |
+| step 5 | E1 | 2 | 0 | 0.000479 | 0.417 | 25 | 0.326 | 96 |
+| step 6 | E1 | 2 | 0 | 0.000412 | 0.334 | 23 | 0.212 | 92 |
+
 ## shocked cloud 64^3, largest Mach linear upwind-5 — 75× base (failed_step)
 deferred passes: 0 (ramp 0); acoustic CFL of the rung: 1.77
 

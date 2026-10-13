@@ -370,17 +370,17 @@ def efmt(e, rc):
 
 # ------------------------------------------------------------------------------------------------ curves
 def interp(P, x):
-    """P = [(x_i, y_i)] (any order); log-log interpolation between adjacent points sorted by x; None outside."""
-    Q = sorted((a, b) for a, b in P if a and b and a > 0 and b > 0)
+    """P = [(x_i, y_i)] IN LADDER ORDER (increasing M): log-log interpolation between ADJACENT rungs of the curve
+    (E27 o1_cost_equal convention); never extrapolation.  The cost along a ladder is not monotone in M (passes grow
+    near a ceiling), so a value can be bracketed by more than one adjacent pair: the smallest interpolated y is
+    returned (the cheapest cost at a given error, the smallest error at a given cost).  None outside the curve."""
+    Q = [(a, b) for a, b in P if a and b and a > 0 and b > 0]
+    cands = [b for a, b in Q if a == x]
     for (x1, y1), (x2, y2) in zip(Q, Q[1:]):
-        if x1 <= x <= x2 and x1 != x2:
+        if min(x1, x2) <= x <= max(x1, x2) and x1 != x2:
             t = (math.log(x) - math.log(x1)) / (math.log(x2) - math.log(x1))
-            return math.exp(math.log(y1) + t * (math.log(y2) - math.log(y1)))
-        if x == x1:
-            return y1
-    if Q and x == Q[-1][0]:
-        return Q[-1][1]
-    return None
+            cands.append(math.exp(math.log(y1) + t * (math.log(y2) - math.log(y1))))
+    return min(cands) if cands else None
 
 
 def at_T(c, T):
@@ -399,9 +399,10 @@ def curve(cells, T):
         e, cost = at_T(c, T)
         if e is None or not cost or not cost[0]:
             continue
-        pts.append({"label": c["label"], "err": e, "f": float(cost[0]), "w": float(cost[1] or 0) or None,
+        pts.append({"label": c["label"], "M": c.get("M") or 0.0, "err": e, "f": float(cost[0]),
+                    "w": float(cost[1] or 0) or None,
                     "fheat": cost[2] if len(cost) > 2 else None, "feq": cost[3] if len(cost) > 3 else None})
-    return pts
+    return sorted(pts, key=lambda p: p["M"])                     # ladder order (interp brackets adjacent rungs)
 
 
 # ------------------------------------------------------------------------------------------------ tables
@@ -759,8 +760,9 @@ def summary_md(ours, comp):
     B = ["| case | arm | e_ref at T | ours production pair orders | ours converged-solve pair orders | split pair orders | "
          "RK3 h/2→h, h→2h |", "|---|---|---|---|---|---|---|"]
     C = ["| case | arm | ours error at T (best / at ceiling) | RK3 at h: error, f | split at lowest rung: error, f | "
-         "ours f at the split's error, ratio | C3 one-step at the lowest common M: ours / split / RK3 |",
-         "|---|---|---|---|---|---|---|"]
+         "ours f at the split's error, ratio | C2: ours error at RK3's f / at the split's f | C2: split error at our "
+         "f (each of our cells: M → split e / ours e) | C3 one-step at the lowest common M: ours / split / RK3 |",
+         "|---|---|---|---|---|---|---|---|---|"]
     for case, recon in keys:
         h = R.CASES31[case]["h_spec"]
         o = [c for c in ours if c["case"] == case and c["recon"] == recon and c.get("start", "ramp") == "ramp"
@@ -779,7 +781,9 @@ def summary_md(ours, comp):
         spt = ce["split"]
         sps = ("%g×" % spt["top"]["M"]) if spt["top"] else ("none" if spt["n"] else "pending")
         if spt["own"]:
-            sps += " (own max %s)" % ", ".join("%.1f×" % c["M"] for c in spt["own"] if c.get("M"))
+            sps += " (own max %s)" % ", ".join(("%.1f×" % c["M"]) + ("" if c.get("status") == "ok" else
+                                                                  " %s" % str(c.get("status")).replace("_", " "))
+                                               for c in spt["own"] if c.get("M"))
         A.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
             case, arm, ("%g× (%s, %s)" % (t["M"], g(t["M"] * h), t.get("steps_done"))) if t else "none ≥ 5 steps",
             ("%g× (step %s: %s)" % (f["M"], f.get("failed_at") or "ramp", f.get("fail_clause"))) if f else
@@ -832,12 +836,26 @@ def summary_md(ours, comp):
         Ms = sorted(M for (k, M) in one if k == "o")
         m1 = next((M for M in Ms if ("one:spl", M) in one or ("one:rk3", M) in one), None)
         cc = t["errs"].get(T) if t else None
-        C.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+        spc = []
+        for c in sp:
+            e_, k_ = at_T(c, T)
+            if e_ and k_ and k_[0]:
+                spc.append((k_[0], e_))
+        rkf = ((r1.get("cost_at") or {}).get(T) or [None])[0] if r1 else None
+        e_at_rk = interp([(p["f"], p["err"]) for p in pts], rkf) if rkf else None
+        e_at_sp = interp([(p["f"], p["err"]) for p in pts], s0c[0]) if (s0c and s0c[0]) else None
+        c2b = []
+        for p_ in pts:
+            se_ = interp(spc, p_["f"])
+            c2b.append("%g→%s" % (p_["M"], ("%.3g" % (se_ / p_["err"])) if se_ else "out"))
+        C.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             case, arm, ("%s at %g× / %s at %g×" % (g(best["err"]), best["M"], g(cc), t["M"])) if (best and t) else "—",
             ("%s, %s" % (g(r1["errs"].get(T)), g(((r1.get("cost_at") or {}).get(T) or [None])[0], "%.0f")))
             if r1 else "pending",
             ("%g×: %s, %s" % (s0["M"], g(s0e), g(s0c[0], "%.0f") if s0c else "—")) if s0 else "pending",
             ("%.0f, %.2f" % (of, of / s0c[0])) if (of and s0c and s0c[0]) else ("outside the curve" if s0 else "—"),
+            "%s / %s" % (g(e_at_rk) if e_at_rk else "out", g(e_at_sp) if e_at_sp else "out"),
+            "; ".join(c2b) or "—",
             ("%g×: %s / %s / %s" % (m1, g(one.get(("o", m1))), g(one.get(("one:spl", m1))),
                                     g(one.get(("one:rk3", m1))))) if m1 else "—"))
     return A, B, C
@@ -888,7 +906,7 @@ def main():
     L += ["## §4.3(b) ramp-cell re-check (from the logs)", "",
           "| cell | first two Δt steps: inner per pass; ‖G1‖/‖G0‖ | flags |", "|---|---|---|"]
     for c, flags, s2 in rc43:
-        L.append("| %s | %s | %s |" % (c["eid"],
+        L.append("| %s | %s | %s |" % (c["eid"].replace("|", " "),
                                                "; ".join("%s: %s, %s" % (x["tag"], x["inner"], g(x["G1_over_G0"]))
                                                          for x in s2) or "—", "; ".join(flags) or "none"))
     L.append("")
