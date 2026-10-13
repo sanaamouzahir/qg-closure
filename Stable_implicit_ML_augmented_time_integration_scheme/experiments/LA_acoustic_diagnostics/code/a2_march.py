@@ -14,10 +14,12 @@ Protocol (E29 fixed window, E31 interim ramp start, E31 Table-1 stop rule):
            X   per-mode exact inverse of the chord at the volume-mean state of u_n (rebuilt per step: 10 JVPs at the
                uniform state + one 5x5 inverse per mode)
            X3  L-A3 hybrid: z = X r + X (r - A X r)   (one chord product = 2 f per application)
+           XR  (v1.2 section 2b) X + chord rebuilt every pass (refresh at the latest iterate, f reused, kept cleared)
+           HR  (v1.2 section 2b control) H + chord rebuilt every pass
   error    vs RK3 at h_RK3/4 from the same t0 (reference cached in results/A2/ref)
   cost     counted f per step (true residuals, chord products, start) + M^-1 applications; FFT-apply unit cost measured
            against one f (a2_units.py)
-Usage: python a2_march.py N ks CFL arm [wname]  -> results/A2/march/N<N>_cfl<C>_<arm>_<w>.json (resumable)"""
+Usage: python a2_march.py N ks CFL arm [wname]   (arm in H, P, P2, X, X3, XR, HR)  -> results/A2/march/N<N>_cfl<C>_<arm>_<w>.json (resumable)"""
 import json
 import math
 import os
@@ -138,7 +140,17 @@ class Arm:
         return out
 
 
-def run_step(cx, hist, dt, ws, arm_name, gas, F_):
+REBUILD_ARMS = {"XR": "X", "HR": "H"}          # spec L-A2 v1.2 section 2b: chord rebuilt every pass (one change)
+
+
+def run_step(cx, hist, dt, ws, arm_name, gas, F_, rebuild=None, probe=None):
+    """rebuild: None -> True for the 2b arms (XR, HR), False otherwise; can be forced (identity check).
+    2b (E12 arm b / E31 K-family logic): before EVERY GCRO solve, including pass 1 (at the predictor), the chord
+    linearisation point moves to the latest iterate u^k with f(u^k) reused from its residual (no extra f; the heat
+    Jacobian L stays at u_n), and the kept Krylov space is cleared.  probe: optional dict filled with per-pass checks."""
+    if rebuild is None:
+        rebuild = arm_name in REBUILD_ARMS
+    arm_name = REBUILD_ARMS.get(arm_name, arm_name)
     """One implicit-slope step (Step29.run logic, band OFF + stall2g, arm-provided M^-1).  Returns (u, fu, q, info)."""
     st = ST.Step29(cx, hist, dt, ws, "TGV")
     ops = cx.ops
@@ -165,12 +177,26 @@ def run_step(cx, hist, dt, ws, arm_name, gas, F_):
     if not ok0:
         status, fired = "nonfinite", "nonfinite_before_solve"
     k = 0
+    n_refresh = 0
+    u_last, fu_last = uP, st._lastGd["fu"]
     while ok0 and k < c["outer_cap"]:
+        if rebuild:
+            st.refresh_A(u_last, fu_last)
+            kept = R.Kept()
+            n_refresh += 1
+            assert kept.n == 0
+            if probe is not None:                     # identity: FD chord product at the refreshed point vs exact JVP
+                v = jnp.asarray(np.random.default_rng(k).standard_normal(u_last.shape)) * w ** -1 * 1e-3
+                Jfd = st.jfd_n(v)
+                Jex = ops._jC(u_last, v)
+                probe.setdefault("chord_rel_err", []).append(float(S6.f_(S6._n2(Jfd - Jex)) / S6.f_(S6._n2(Jex))))
+                probe.setdefault("kept_at_solve", []).append(kept.n)
         dS, rS, _, _, srec = solver.solve(r * w, kept)
         d = S8._sync_tree(dS / w)
         st._e1_d.append(float(nrm(d)))
         u = u + d
-        G1, _ = st.Geval(u, F)
+        G1, Gd1 = st.Geval(u, F)
+        u_last, fu_last = u, Gd1["fu"]
         g1 = nrm(G1)
         st0, kind, thr = rule.update(g1)
         outer.append({"k": k + 1, "its": srec["new"], "status": srec["status"], "G_over_G0": g1 / g0, "clause": kind})
@@ -185,7 +211,7 @@ def run_step(cx, hist, dt, ws, arm_name, gas, F_):
     if fired == "cap_hit":
         status = "failed_stop_rule"
     Gd = st._lastGd
-    info = {"status": status, "stop": fired, "passes": len(outer), "inner_its": [o["its"] for o in outer],
+    info = {"status": status, "stop": fired, "passes": len(outer), "rebuild": bool(rebuild), "n_refresh": n_refresh, "inner_its": [o["its"] for o in outer],
             "inner_total": sum(o["its"] for o in outer), "G_over_G0": [o["G_over_G0"] for o in outer],
             "inner_cap_hit": any(o["its"] >= c["inner_cap"] and o["status"] != "ok" for o in outer),
             "n_f": st.nf - nf0, "n_L": L.n, "prec": arm.counters(), "pred_its": pinfo.get("fgmres_its"),

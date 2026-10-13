@@ -10,7 +10,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RES = os.path.join(os.path.dirname(HERE), "results", "A2")
-ARMS = ["H", "P", "X", "X3"]
+ARMS = ["H", "P", "X", "X3", "XR", "HR"]   # XR / HR: v1.2 section 2b (chord rebuilt every pass)
 CFLS = [1, 2, 3, 4, 6, 8]
 
 
@@ -27,7 +27,7 @@ def per_apply(N):
     if not os.path.exists(fn):
         return None
     u = json.load(open(fn))["f_equiv_median"]
-    return {"H": u["H"], "P": u["P"], "X": u["X"], "X3": 2 * u["X"] + 2.0}
+    return {"H": u["H"], "P": u["P"], "X": u["X"], "X3": 2 * u["X"] + 2.0, "XR": u["X"], "HR": u["H"]}
 
 
 def cell_str(d):
