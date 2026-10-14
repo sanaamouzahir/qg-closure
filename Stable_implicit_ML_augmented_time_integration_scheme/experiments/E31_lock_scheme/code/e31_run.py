@@ -35,7 +35,9 @@ Entry ids  KIND|<case>|x<M>|<mode>     (M in step units: h_RK3, dt_cond on the h
   IDCHK|c|xM|ts1n<k> RUNNER VALIDATION ONLY (not Table 1): the ts1 start of the weekend C1_pf_ts1 cells, k intervals
 Mode options (suffixes, combinable): +weno5z (reconstruction arm, Amendment 1), +lim (limiter instruments, blast),
   +allst (state at every interval end; automatic on the hot bump), +oracle (Stage-1 comparator: exact history from
-  the reference states at t0 and t0 + dt, ruling 5), +ts1 (Stage-1 candidate ts1: u_-1 = u0 - dt f0, f_-1 = f0 - dt Jf0).
+  the reference states at t0 and t0 + dt, ruling 5), +ts1 (Stage-1 candidate ts1: u_-1 = u0 - dt f0, f_-1 = f0 - dt Jf0),
+  +herm2 (Stage-1 candidate, E31 2.4 5.0: two Hermite half-steps t0 -> t0 + dt/2 -> t0 + dt, ramp fallback; off by
+  default, the default path unchanged).
 Results: results/<lane>/entries/<id with | -> __>.json (lane = env E31_LANE, default R); per-step records in
 results/<lane>/steps/<id>/; end / last-good states in /orcd/pool/005/sanaamz/E31/states/<lane>/<id>/u_<c>.npy.
 References: results/refs.json {case: {"dir", "recon", "src"}} overrides the built-in registry (REFS_DEFAULT); an error is
@@ -995,9 +997,16 @@ def hermite_hist(cx, u0, h):
     return {"un1": h * f0, "fn1": h * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, (1 if E36["xslope"] else 2)
 
 
-def hermite_step(S, cx, u0, h, M, eid, tag):
-    """One Hermite step from u0 over h (untimed warm-up first, as every step).  Returns (out, rec, nf, hist)."""
-    hist, nf = hermite_hist(cx, u0, h)
+def hermite_step(S, cx, u0, h, M, eid, tag, hist0=None):
+    """One Hermite step from u0 over h (untimed warm-up first, as every step).  Returns (out, rec, nf, hist).
+    hist0 = (f(u0), Jf(u0)) already in hand (two Hermite half-steps, +herm2: the accepted state's f and slope quotient
+    of the first half-step, carried exactly as the march and the ramp carry them) -> no new f; default None = the
+    unchanged path (f0 and J f0 computed here)."""
+    if hist0 is None:
+        hist, nf = hermite_hist(cx, u0, h)
+    else:
+        f0, Jf0 = hist0
+        hist, nf = {"un1": h * f0, "fn1": h * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, 0
     mem = Z.X.init_mem(S["vcfg"]["items"], {"Jfn": hist["Jfn"]})
     SH = dict(S, cls=hermite_cls(S["cls"]))
     rule0 = F.E1Rule
@@ -1060,6 +1069,70 @@ def hermite_start(S, cx, case, u0, dt, M, eid):
                f_hermite_failed_step=nf + int(rec.get("n_f") or 0))
     st2["f_start"] = int(st2.get("f_start") or 0) + st2["f_hermite_failed_step"]
     st2["wall_start_s"] = float(st2.get("wall_start_s") or 0.0) + float(rec.get("wall_s") or 0.0)
+    return h2, m2, st2, u2
+
+
+def herm2_start(S, cx, case, u0, dt, M, eid):
+    """Stage-1 candidate 'two Hermite half-steps' (+herm2; E31 v2.4 section 5.0, Sanaa 14 Oct): the Hermite one-step
+    form applied twice at dt/2, t0 -> t0 + dt/2 -> t0 + dt; then the two-step scheme continues at dt from t0 + dt with
+    the history nodes t0 and t0 + dt (equally spaced by construction, as after the ramp).
+      half-step a: hermite_step from u0 at h = dt/2 -- f0 and J f0 by hermite_hist (1 FD product, as +hermite);
+      half-step b: hermite_step from u_a at h = dt/2 -- f(u_a) and the slope quotient q_a are the ones half-step a
+                   returned for its accepted state (the true residual's own pair, carried exactly as the march and the
+                   ramp carry them): the "one FD product at the start of each" is that product, no extra f.
+    Each half-step: implicit-Euler predictor with exact L (hot bump: u0 = u_n), e_est by the first-step fallback, the
+    production stop rule, post_step(ramp=True) with the f-count law (as +hermite).  The size change dt/2 -> dt goes
+    through size_change_reset (spec 4.2a), like the ramp's switch to dt.  Fallback: if either half-step fails any
+    clause, the first interval is redone as the ramp with its first ramp step by the Hermite form (identical to the
+    +hermite fallback); the firing is logged with the half-step and its clause, and the failed half-steps' f are
+    charged to the start."""
+    Z.S6.sync(cx.start_hist(u0, u0)["Jfn"])           # warm-up of the history kernels (as +hermite), discarded
+    h = 0.5 * dt
+    keep = KEEP_RAMP + ("hermite", "d_per_pass")
+    start = {"starter": "two Hermite half-steps (Stage-1 candidate, E31 2.4 5.0)", "f_calls_rk3": 0,
+             "f_calls_ts1_hist": 0, "ramp_steps": [], "fallback_fired": False, "herm2_steps": [],
+             "half_size_over_unit": h / cx.S.h_rk3}
+    outa, reca, nfa, hista = hermite_step(S, cx, u0, h, M, eid, "herm2_a")
+    start["f_hermite_hist"] = nfa
+    start["herm2_steps"].append({k: reca.get(k) for k in keep})
+    start["hermite_step"] = start["herm2_steps"][0]          # tables: step-1 passes / clause = the first half-step
+    f_spent = nfa + int(reca.get("n_f") or 0)
+    w_spent = float(reca.get("wall_s") or 0.0)
+    failed_at = "a" if reca.get("failed") else None
+    if failed_at is None:
+        ua, fa, qa = outa[0], outa[1], outa[2]
+        start["err_half"] = err_at(case, 0.5 * M, ua)        # None unless a reference state exists at t0 + dt/2
+        outb, recb, nfb, _hb = hermite_step(S, cx, ua, h, M, eid, "herm2_b", hist0=(fa, qa))
+        assert nfb == 0, nfb
+        start["herm2_steps"].append({k: recb.get(k) for k in keep})
+        f_spent += int(recb.get("n_f") or 0)
+        w_spent += float(recb.get("wall_s") or 0.0)
+        if recb.get("failed"):
+            failed_at = "b"
+            rec_fail = recb
+        else:
+            u, fu, q = outb[0], outb[1], outb[2]
+            start["f_start"] = f_spent
+            start["wall_start_s"] = w_spent
+            start["err"] = err_at(case, M, u)
+            hist = {"un1": u0, "fn1": hista["fn"], "un": u, "fn": fu, "Jfn": q}
+            mem, _, rr = size_change_reset(eid, "switch to dt (after two Hermite half-steps)", h, dt, q,
+                                           S["vcfg"]["items"], cx.S.h_rk3)
+            start["resets"] = [rr]
+            return hist, mem, start, u
+    else:
+        rec_fail = reca
+    start["fallback_fired"] = True
+    start["fallback_half_step"] = failed_at
+    start["fallback_clause"] = rec_fail.get("stop_fired") or rec_fail.get("fail_reason")
+    log("%s HERM2 FALLBACK fired at half-step %s (%s): ramp with the first ramp step by the Hermite form" % (
+        eid, failed_at, start["fallback_clause"]))
+    h2, m2, st2, u2 = ramp_start(S, cx, case, u0, dt, M, eid, hermite_first=True)
+    st2.update(starter="two Hermite half-steps -> ramp fallback (Stage-1 candidate)", fallback_fired=True,
+               fallback_half_step=failed_at, fallback_clause=start["fallback_clause"],
+               herm2_steps=start["herm2_steps"], hermite_step=start["hermite_step"], f_herm2_failed=f_spent)
+    st2["f_start"] = int(st2.get("f_start") or 0) + f_spent
+    st2["wall_start_s"] = float(st2.get("wall_start_s") or 0.0) + w_spent
     return h2, m2, st2, u2
 
 
@@ -1613,11 +1686,28 @@ def e36_accounting(row, fam, unit):
     w_true = float(st.get("wall_start_s") or 0.0) + sum(float(x.get("wall_s") or 0.0) for x in ss)
     tt, tf = (unit or {}).get("t_jvp_median_s"), (unit or {}).get("t_f_median_s")
     w_eq = (w_true - t_true * tt + (f_eq - f_true) * tf) if (tt is not None and tf is not None) else None
-    return {"true_f": f_true, "true_tangents": t_true, "true_wall_s": w_true,
-            "t_tan_over_t_f": (unit or {}).get("jvp_over_f"), "fd_equiv_f": f_eq, "fd_equiv_wall_s": w_eq,
-            "note": "f_true includes the ramp's f (in f_start); f_eq: ts1 history 2 f + the family law per ramp step "
-                    "(delta 0) and per step (delta 1 on H after the first regular step)",
-            "f_true_ramp": f_true_ramp}
+    out = {"true_f": f_true, "true_tangents": t_true, "true_wall_s": w_true,
+           "t_tan_over_t_f": (unit or {}).get("jvp_over_f"), "fd_equiv_f": f_eq, "fd_equiv_wall_s": w_eq,
+           "note": "f_true includes the ramp's f (in f_start); f_eq: ts1 history 2 f + the family law per ramp step "
+                   "(delta 0) and per step (delta 1 on H after the first regular step)",
+           "f_true_ramp": f_true_ramp}
+    one = start_one_steps(st)
+    if one:                                           # ADDITIVE (fields above unchanged): the one-step starters' own
+        out["start_one_step_steps"] = {                # steps are not in ramp_steps, so true_tangents / fd_equiv_f
+            "n_steps": len(one),                       # above omit them; these are their columns, to be added
+            "true_f": sum(int(x.get("n_f") or 0) for x in one),
+            "true_tangents": sum(int(x.get("n_tan") or 0) for x in one),
+            "fd_equiv_f": sum(fd_equiv(x, fam, True, False) for x in one),
+            "note": "Hermite / two-half-step / ts2-trial step records of the start (their f are in f_start); history "
+                    "products (f0, J f0) not included"}
+    return out
+
+
+def start_one_steps(st):
+    """The start's one-step records outside ramp_steps: +herm2 half-steps, +hermite step at dt, ts2's trial step."""
+    if st.get("herm2_steps"):
+        return list(st["herm2_steps"])
+    return [x for x in (st.get("hermite_step"), st.get("trial_step")) if x]
 
 
 def g6(x):
@@ -1760,6 +1850,9 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
     elif starter == "hermite":
         hist, mem, start, u_r = hermite_start(S, cx, case, u0, dt, M, eid)
         j0 = 2
+    elif starter == "herm2":
+        hist, mem, start, u_r = herm2_start(S, cx, case, u0, dt, M, eid)
+        j0 = 2
     elif starter == "ts2":
         hist, mem, start = ts2_start(S, cx, case, u0, dt, M, eid)
         u_r = None
@@ -1863,6 +1956,13 @@ def summarize(row, case, M, nint, j0, fam):
         t["clauses_ramp"][s.get("stop_fired")] = t["clauses_ramp"].get(s.get("stop_fired"), 0) + 1
     laws = [("ramp", i + 1, r.get("f_law") or {}) for i, r in enumerate(rs)] + [("step", s["j"], s["f_law"]) for s in ss]
     bad = [{"where": w, "j": j, **lw} for w, j, lw in laws if not lw.get("ok")]
+    if st.get("herm2_steps"):                         # +herm2: the half-steps' f-count laws (additive key)
+        hl = [(i, (x.get("f_law") or {})) for i, x in enumerate(st["herm2_steps"])]
+        t["f_law_herm2_steps"] = {"checked": len(hl), "held": sum(1 for _, lw in hl if lw.get("ok")),
+                                  "exceptions": [{"half_step": "ab"[i], **lw} for i, lw in hl if not lw.get("ok")],
+                                  "f_start_check": (None if st.get("fallback_fired") else
+                                                    t["f_start"] == int(st.get("f_hermite_hist") or 0)
+                                                    + sum(int(x.get("n_f") or 0) for x in st["herm2_steps"]))}
     t["f_law"] = {"checked": len(laws), "held": len(laws) - len(bad), "exceptions": bad,
                   "f_start_check": (t["f_start"] == int(st.get("f_calls_ts1_hist") or 0)
                                     + sum(int(r.get("n_f") or 0) for r in rs))
@@ -2061,7 +2161,7 @@ def run_entry(eid):
     opts = eid.split("|")[3].split("+")[1:]
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie",
-                         "perun", "jvp", "e36", "xtan", "xslope", "mech", "lin", "fw", "fwh"} | set(SLOPE_ARMS), opts
+                         "perun", "jvp", "e36", "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2"} | set(SLOPE_ARMS), opts
     E36["xtan"] = ("e36" in opts) or ("xtan" in opts)
     E36["xslope"] = ("e36" in opts) or ("xslope" in opts)
     E36["on"] = E36["xtan"] or E36["xslope"]
@@ -2083,11 +2183,11 @@ def run_entry(eid):
     HERM["conv"] = "hermconv" in opts
     if "rampie" in opts:                                  # v2.2 implicit-Euler ramp predictor for this entry
         RAMP_PREDICTOR["mode"] = "ie"
-    st_opts = [o for o in ("oracle", "ts1", "ts2", "hermite") if o in opts]
+    st_opts = [o for o in ("oracle", "ts1", "ts2", "hermite", "herm2") if o in opts]
     assert len(st_opts) <= 1, opts                    # one change per cell
     starter = st_opts[0] if st_opts else "ramp"
     setname = "pe_run" if "perun" in opts else SET    # Stage 2: the weight denominator, one change
-    if starter == "hermite":
+    if starter in ("hermite", "herm2"):              # +herm2: the same numerators, applied twice at dt/2
         HERM["coef"], HERM["set"] = hermite_coef(setname), setname
     SAVE_ALL["on"] = ("allst" in opts) or case == "HOT_64"
     RUN["recon"] = "WENO5Z" if "weno5z" in opts else "UPWIND5"
@@ -2181,7 +2281,7 @@ def run_entry(eid):
     row["kind"], row["mode"], row["entry_wall_s"] = kind, mode, time.perf_counter() - t0
     row["starter_opt"] = starter
     row["weight_set"] = setname
-    if starter in ("oracle", "ts1", "ts2", "hermite") or setname != SET:
+    if starter in ("oracle", "ts1", "ts2", "hermite", "herm2") or setname != SET:
         row["stage"] = "Stage 2" if setname != SET else "Stage 1"     # ruling 16: Stage 0 signed off, no provisional
     if JVP["on"]:
         row["products"] = "chord by the exact forward-mode tangent (spec 4.6(b)); slope FD"
@@ -2214,6 +2314,84 @@ def run_entry(eid):
 
 
 # ================================================================================================ laptop self-test
+def herm2_machine_checks(FMl):
+    """E31 v2.4 5.0 / 5.2 machine checks of +herm2 (two Hermite half-steps), jax-free, both denominators:
+    (a) the numerators at x = 0 (W1 = W0 = 1/2, Wd = -1/12, Wd0 = 1/12) -- the half-steps use them unchanged;
+    (b) exactness of the COMPOSITION through the production formulas (e8_formulas F8 / Lhs8 with the swapped numerators
+        and the history slot h Ndot, exactly as hermite_weights installs them): u' = lam u + N(t) with u = t^J, J = 0..3,
+        x = dt lam in {0, -1, -10, -100, -1000}; half-step a from the exact u(0), half-step b from the COMPUTED u_a with
+        f_a = lam u_a + N(dt/2) and the slope J f_a = lam f_a + N'(dt/2) formed at u_a (the carried pair), to 1e-13;
+    (c) one-interval amplification |g(z_L/2, z_N/2)|^2 <= 1 + 1e-12 on the spec 5.2 map z_L in {0} U -[1e-3, 2000],
+        z_N on rays 90..180 deg, |z_N| in [0.01, 1000], with g(x, z) = [P + z W0 E + z (x + z) Wd0 E] /
+        [E - z W1 E - z (x + z) Wd E] (one Hermite step on u' = (lam_L + lam_N) u, N = lam_N u, Ndot = lam_N u');
+    (d) the local constant of the composition: 2 (1/2)^5 / 720 = 1/11520 against the regular step's 7/1440 (1/56)."""
+    import numpy as _np
+    W = FMl.W
+    res = {}
+    for setname in ("pe_pfloor", "pe_run"):
+        cf = hermite_coef(setname)
+        x0 = {k: float(cf[k][0]) for k in ("W1", "W0", "Wd", "Wd0")}
+        assert abs(x0["W1"] - 0.5) < 1e-14 and abs(x0["W0"] - 0.5) < 1e-14 and abs(x0["Wd"] + 1 / 12) < 1e-14 \
+            and abs(x0["Wd0"] - 1 / 12) < 1e-14, x0
+        old = {k: getattr(W, k) for k in ("ECO", "PCO", "WNP1", "WN", "WNM1", "WD")}
+        try:
+            W.ECO, W.PCO = tuple(cf["E"]), tuple(cf["P"])
+            W.WNP1, W.WD, W.WN, W.WNM1 = tuple(cf["W1"]), tuple(cf["Wd"]), tuple(cf["W0"]), tuple(cf["Wd0"])
+            mx = 0.0
+            for x in (0.0, -1.0, -10.0, -100.0, -1000.0):
+                for J in range(4):
+                    dt = 0.37
+                    h = 0.5 * dt
+                    lam = x / dt
+                    L = (lambda v, lam=lam: lam * v)
+                    u = lambda t, J=J: t ** J
+                    du = lambda t, J=J: J * t ** (J - 1) if J else 0.0
+                    d2u = lambda t, J=J: J * (J - 1) * t ** (J - 2) if J > 1 else 0.0
+                    Nt = lambda t, lam=lam: du(t) - lam * u(t)              # the given forcing N(t)
+                    dNt = lambda t, lam=lam: d2u(t) - lam * du(t)
+
+                    def half(t0, un, lam=lam, L=L, Nt=Nt, dNt=dNt):
+                        fn = lam * un + Nt(t0)                              # f at the step's start state
+                        Jfn = lam * fn + dNt(t0)                            # its slope (d f / dt through un)
+                        un1, fn1 = h * fn, h * Jfn                          # hermite_weights' history slot
+                        Nn, Nn1 = fn - L(un), fn1 - L(un1)
+                        F_ = FMl.F8(L, h, un, Nn, Nn1)
+                        t1 = t0 + h
+                        N1, Nd1 = Nt(t1), dNt(t1)                           # N(t) given: the step is affine in u1
+                        c0 = FMl.Lhs8(L, h, 0.0, N1, Nd1)
+                        e1 = FMl.Lhs8(L, h, 1.0, 0.0, 0.0)
+                        return (F_ - c0) / e1
+                    ua = half(0.0, u(0.0))
+                    ub = half(h, ua)
+                    mx = max(mx, abs(ub - u(dt)) / max(abs(u(dt)), 1.0), abs(ua - u(h)) / max(abs(u(h)), 1.0))
+        finally:
+            for k, v in old.items():
+                setattr(W, k, v)
+        assert mx <= 1e-13, (setname, mx)
+        pe = lambda c, z: sum(float(a) * z ** i for i, a in enumerate(c))
+        zl = _np.concatenate([[0.0], -_np.logspace(-3, _np.log10(2000.0), 81)])
+        ang = _np.deg2rad(_np.linspace(90.0, 180.0, 19))
+        rad = _np.logspace(-2, 3, 81)
+        gmax, arg = 0.0, None
+        for xl in zl:
+            xh = 0.5 * xl
+            Ex, Px = pe(cf["E"], xh), pe(cf["P"], xh)
+            w1, w0, wd, wd0 = (pe(cf[k], xh) for k in ("W1", "W0", "Wd", "Wd0"))
+            zn = 0.5 * (rad[:, None] * _np.exp(1j * ang[None, :]))
+            g = (Px + zn * w0 + zn * (xh + zn) * wd0) / (Ex - zn * w1 - zn * (xh + zn) * wd)
+            a = _np.abs(g) ** 2
+            if a.max() > gmax:
+                gmax = float(a.max())
+                i = _np.unravel_index(int(_np.argmax(a)), a.shape)
+                arg = {"z_L": float(xl), "|z_N|": float(rad[i[0]]), "deg": float(_np.rad2deg(ang[i[1]]))}
+        assert gmax <= 1.0 + 1e-12, (setname, gmax, arg)
+        res[setname] = {"x0_values": x0, "exact_cubic_composition_max_rel": mx,
+                        "max_abs_g_squared_on_map": gmax, "at": arg}
+    res["local_constant"] = {"two_half_steps": 2 * 0.5 ** 5 / 720.0, "regular_step": 7 / 1440.0,
+                             "ratio": (2 * 0.5 ** 5 / 720.0) / (7 / 1440.0)}
+    return res
+
+
 def selftest():
     """Pure-python checks (no jax): ids / windows / ramp sizes; the f-count law on every weekend step record that
     the audit used (E27 C1_pf_tsr, C1_hb, C1_pf_ts1, GATE_TP, E30 OURS) as a check of f_law itself; stall2g vs
@@ -2333,6 +2511,7 @@ def selftest():
                 setattr(W, k, v)
     assert all(v <= 1e-13 for v in worst.values()), worst
     out["hermite_exact_cubic_production_formulas"] = worst
+    out["herm2_machine_checks"] = herm2_machine_checks(FMl)
     # 4c. ts2 history identity: N_{-1} = fn1 - L un1 = N0 - dt Ndot0 + (dt/2)(Ndot1* - Ndot0) for any linear L
     import numpy as _np
     rng = _np.random.default_rng(3)

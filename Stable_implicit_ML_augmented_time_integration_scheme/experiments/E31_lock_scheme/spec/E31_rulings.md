@@ -75,3 +75,8 @@ Oracle converged cells first. With Stage 0 signed off, the "provisional" label i
 
 ### 17. Slope ε under suspicion for the order deficit
 Noted; no arm yet.
+
+## Ruling 2026-10-14 (Sanaa; relayed by the coordinator; recorded by the Opus code lane). The spec file is not edited here.
+
+### 18. Stage 1 as trimmed, on the exact-product base
+"Stage 1 runs as trimmed, E31 2.4 §5.0, on the exact-product base (E36 §1): accuracy block = Taylor–Green P3 64³, hot bump 64³, slab 64³, full ladders; cost block = Taylor–Green 128³ at 120× and 200×, Kelvin–Helmholtz largest Mach at 100× and 173×. Candidates: ramp (default), Hermite one-step + ramp fallback, ts2, two Hermite half-steps (new arm — Opus writes it with the §5.2 machine checks logged before hand-over), oracle as comparator. If the laptop clause was not a size effect, replace the half-step arm by the arm that addresses the clause and say so before launching. Reading rule §5.4. The exact-base full Stage-1 chain is stopped; the oracle cells already in are kept."

@@ -1,0 +1,197 @@
+{
+ "doc": "E31 v2.4 section 5.0 / 5.2 machine check (1D order) of the new Stage-1 arm '+herm2' (two Hermite half-steps).\n\nSetting, steps and reference = lane P's p_hermite_1d.py exactly (imported read-only: StepSet, StepHermite, the O2-10\n'nl' entropy wave with conduction, N = 128, developed start at 100 h_RK3, fixed window 160 h_RK3, tight solve,\nM in {16, 8, 4, 2}, the set's rational weights).  One start added:\n  herm2: u_a by the Hermite one-step form from u(t_dev) over dt/2, u_1 by the Hermite one-step form from u_a over\n         dt/2 (each with its own FD product for Ndot at its start state, implicit-Euler predictor, tight solve), then\n         the same n - 1 scheme steps with the history u(t_dev), u_1 (nodes t_dev and t_dev + dt).\nThe oracle errors are read from lane P's 1d_<set>.json (same code, same CPU arithmetic); oracle M = 16 is recomputed\nhere as a determinism check (must agree to 1e-12 relative).\nRead by the 5.4 rule (ruling 1): excess e_herm2 - e_oracle scales as dt^5 (p_start ~ 5) and is at most one regular\nstep's local error; expected excess ~ (2 (1/2)^5 / 720) / (1/720) = 1/16 of the Hermite one-step start's.\nUsage: python p_herm2_1d.py <set>  ->  ../results/P/hermite/1d_herm2_<set>.json (resumable per cell)\n",
+ "cells": {
+  "herm2_16": {
+   "start": "herm2",
+   "M": 16,
+   "dt": 0.00018100961538461557,
+   "steps_after_start": 9,
+   "err": 2.246582790741391e-09,
+   "status": "ok",
+   "f_calls": 2289,
+   "passes": 56,
+   "stops": {
+    "tight_floor": 11
+   },
+   "half_steps": [
+    {
+     "passes": 5,
+     "stop": "tight_floor",
+     "status": "ok",
+     "f": 182,
+     "err_vs_ref": 6.232724665917258e-11
+    },
+    {
+     "passes": 5,
+     "stop": "tight_floor",
+     "status": "ok",
+     "f": 182,
+     "err_vs_ref": 8.042196647728884e-11
+    }
+   ],
+   "wall_s": 106.11111750000055
+  },
+  "herm2_8": {
+   "start": "herm2",
+   "M": 8,
+   "dt": 9.050480769230778e-05,
+   "steps_after_start": 19,
+   "err": 1.6808114504122256e-10,
+   "status": "ok",
+   "f_calls": 3961,
+   "passes": 97,
+   "stops": {
+    "tight_floor": 21
+   },
+   "half_steps": [
+    {
+     "passes": 4,
+     "stop": "tight_floor",
+     "status": "ok",
+     "f": 136,
+     "err_vs_ref": 2.445095749619718e-12
+    },
+    {
+     "passes": 4,
+     "stop": "tight_floor",
+     "status": "ok",
+     "f": 136,
+     "err_vs_ref": 3.8413892173289496e-12
+    }
+   ],
+   "wall_s": 120.10113629999978
+  },
+  "herm2_4": {
+   "start": "herm2",
+   "M": 4,
+   "dt": 4.525240384615389e-05,
+   "steps_after_start": 39,
+   "err": 1.303721179638697e-11,
+   "status": "ok",
+   "f_calls": 6415,
+   "passes": 167,
+   "stops": {
+    "tight_floor": 25,
+    "tight_1e-10": 16
+   },
+   "half_steps": [
+    {
+     "passes": 4,
+     "stop": "tight_floor",
+     "status": "ok",
+     "f": 124,
+     "err_vs_ref": 8.389609193747667e-14
+    },
+    {
+     "passes": 4,
+     "stop": "tight_floor",
+     "status": "ok",
+     "f": 124,
+     "err_vs_ref": 1.4638348383811987e-13
+    }
+   ],
+   "wall_s": 135.05751480000072
+  },
+  "herm2_2": {
+   "start": "herm2",
+   "M": 2,
+   "dt": 2.2626201923076946e-05,
+   "steps_after_start": 79,
+   "err": 2.2421658909897465e-12,
+   "status": "ok",
+   "f_calls": 7503,
+   "passes": 244,
+   "stops": {
+    "tight_floor": 2,
+    "tight_1e-10": 79
+   },
+   "half_steps": [
+    {
+     "passes": 3,
+     "stop": "tight_floor",
+     "status": "ok",
+     "f": 74,
+     "err_vs_ref": 3.890439151940798e-15
+    },
+    {
+     "passes": 4,
+     "stop": "tight_floor",
+     "status": "ok",
+     "f": 106,
+     "err_vs_ref": 5.458818103831373e-15
+    }
+   ],
+   "wall_s": 206.85707159999947
+  },
+  "oracle_recheck_16": {
+   "start": "oracle_recheck",
+   "M": 16,
+   "dt": 0.00018100961538461557,
+   "steps_after_start": 9,
+   "err": 2.227376826018413e-09,
+   "status": "ok",
+   "f_calls": 1967,
+   "passes": 47,
+   "stops": {
+    "tight_floor": 9
+   },
+   "half_steps": null,
+   "wall_s": 59.81295780000073
+  }
+ },
+ "set": "pe_pfloor",
+ "case": "ewave",
+ "variant": "nl",
+ "tight": true,
+ "h_rk3": 1.1313100961538473e-05,
+ "T_dev_over_h": 100.0,
+ "T_w_over_h": 160.0,
+ "oracle_and_hermite_from": "results/P/hermite/1d_pe_pfloor.json",
+ "oracle_recheck_rel": 0.0,
+ "ratio_herm2_over_oracle": {
+  "16": 1.0086226831933554,
+  "8": 1.0041114983497275,
+  "4": 1.0016744056349642,
+  "2": 1.0000677556651787
+ },
+ "ratio_hermite_over_oracle": {
+  "16": 1.1387978821962377,
+  "8": 1.0655597121285272,
+  "4": 1.0264517509033921,
+  "2": 1.0027898485142956
+ },
+ "excess_herm2": {
+  "16": 1.9205964722978138e-11,
+  "8": 6.882356706332391e-13,
+  "4": 2.1793090422684585e-14,
+  "2": 1.5190914867981593e-16
+ },
+ "excess_hermite": {
+  "16": 3.091551863043333e-10,
+  "8": 1.097423095069247e-11,
+  "4": 3.4428061351351857e-13,
+  "2": 6.254879376269193e-15
+ },
+ "excess_ratio_herm2_over_hermite": {
+  "16": 0.06212402564733858,
+  "8": 0.0627137950463683,
+  "4": 0.06330037059094777,
+  "2": 0.024286503310703998
+ },
+ "p_start_herm2": {
+  "2->4": 7.164518227344403,
+  "4->8": 4.980959966608275,
+  "8->16": 4.802507954995608
+ },
+ "orders_herm2": {
+  "2->4": 2.539670432753939,
+  "4->8": 3.6884506297570323,
+  "8->16": 3.7405024282979706
+ },
+ "orders_oracle": {
+  "2->4": 2.537354543638543,
+  "4->8": 3.6849447886829596,
+  "8->16": 3.7340353299992604
+ },
+ "determinism_ok": true
+}
