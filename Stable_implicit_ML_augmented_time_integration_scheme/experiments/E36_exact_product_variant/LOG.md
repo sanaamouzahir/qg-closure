@@ -69,3 +69,7 @@ Gate: an item starts only with no L1 / L-A / X1 python process and free RAM >= m
   - If login-node load matters, wrap either line in `srun -c 2 --mem=8G -t 00:30:00 <partition of your choice> ...`.
 
 **Commit: E36-1b READY 483e71d1 + checks logged.**
+
+## [R] 2026-10-14 13:12 EDT - correction + WENO switch-off gate relaunched
+- Correction: the READY entry said the SLABprm_64 gate chain was running; it had died with my process (no wz_chain2.txt). Not verified then - my error.
+- Relaunched detached at 13:10 (nohup bash logs/run_gate.sh, bash pid 3929, ppid 1; python e36_lap.py pids seen alive; logs/wz_chain2.txt growing: START, RUN chk_wz_base). SLABprm_64 1x 3 intervals, +weno5z+e36: base vs fwoff vs fwhoff (wrappers installed, flags off), then eval -> results/checks/lap_identity.json (wz_fwoff_vs_base / wz_fwhoff_vs_base bitwise). GATE PASS / FAIL not yet known; whoever reads lap_identity.json when wz_chain2.txt shows DONE posts it.
