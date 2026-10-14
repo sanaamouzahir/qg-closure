@@ -17,6 +17,9 @@
                      with delta = 1e-3 c the flux change is reported
   smooth_off_bitwise switch off -> euler1dh.hllc is the production object and f is bitwise the base f
   dconv_1d           the 1D adapter decides as e31_run's rule on synthetic update sequences
+  ref_delta0_bitwise ORDERS: the delta-arm reference path with delta = 0 bitwise equals the kinked (base) reference
+  ref_delta_smoothed the delta = 1e-2 c reference is integrated with that flux (recorded), differs from the kinked one,
+                     and a reference file of one flux is refused under another
   switch_off_step    one oracle step of the base through the L-O1 path (instrument on) vs a bare StepSet step (no
                      instrument, kfac 1 written as kap0 * 1.0): bitwise equal u
 3D (Taylor-Green 16^3 kappa x 8, M = 20)
@@ -174,6 +177,25 @@ def checks_1d():
     ub, _, ib = sb.run(wall_limit=1800.0)
     out["switch_off_step"] = {"sha_lo1": sha(ua), "sha_bare": sha(ub), "stop": [ia["stop"], ib["stop"]],
                               "ok": sha(ua) == sha(ub)}
+    # ORDERS (Sanaa 14 Oct): each delta arm's reference is RK4 h/32 of the SAME smoothed flux
+    KK.install_smooth(EH, False)
+    rb, _ = D.reference("wave_rest_h30", st, udev, st["kap0"], "base")
+    KK.install_smooth(EH, True, 0.0)
+    r0, i0 = D.reference("wave_rest_h30", st, udev, st["kap0"], "smooth0")
+    same = all(np.array_equal(r0[m], rb[m]) for m in rb)
+    out["ref_delta0_bitwise"] = {"marks": len(rb), "bitwise": bool(same), "flux_delta": i0["flux_delta"], "ok": bool(same)}
+    KK.install_smooth(EH, True, 1e-2)
+    r2, i2 = D.reference("wave_rest_h30", st, udev, st["kap0"], "smooth1e-2")
+    d2 = rel(r2[D.T_W], rb[D.T_W])
+    KK.install_smooth(EH, False)
+    try:
+        D.reference("wave_rest_h30", st, udev, st["kap0"], "smooth1e-2")
+        guard = False
+    except RuntimeError:
+        guard = True
+    out["ref_delta_smoothed"] = {"flux_delta": i2["flux_delta"], "rel_diff_vs_kinked_ref_at_T": d2,
+                                 "mixed_flux_refused": guard,
+                                 "ok": bool(i2["flux_delta"] == 1e-2 and d2 > 0 and guard)}
     out["f_law"] = {"note": "1D: not applicable (StepA counts FGMRES products and the first-step FD product in its own "
                             "counters; the f-law is checked on the 3D path)", "ok": True}
     return out

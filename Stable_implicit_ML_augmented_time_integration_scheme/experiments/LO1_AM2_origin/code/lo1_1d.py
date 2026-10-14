@@ -26,8 +26,15 @@ Arms (one change each; everything else identical):
   base    pe_pfloor (above)                                    kappa factor 0.3 / 1 / 3 = arm (b)
   phi     exact phi weights, dense: R = e^X, W = int_0^1 e^{X(1-s)} l(s) ds (e27_step1d.exact_weight_mats: augmented
           expm, block form), same form / preconditioner / rule                      [arm (a)]
-  smooth  base with the smooth-dissipation HLLC (lo1_kink: |lambda| -> sqrt(lambda^2 + delta^2), delta = 1e-3 c), in
+  smooth  base with the smooth-dissipation HLLC (lo1_kink: |lambda| -> sqrt(lambda^2 + delta^2), delta = 1e-3 c = the
+          null control), in
           the step, the reference and the one-step cell                              [arm (c) control]
+  smooth1e-2, smooth1e-1   ORDERS (Sanaa 14 Oct): the same with delta = 1e-2 c and 1e-1 c, one arm each; each arm's
+          reference is RK4 h/32 of the SAME smoothed flux (the flux object is recorded in the reference file and
+          asserted on every load: a reference of another flux is never used)
+Gate (ORDERS): a library state with zero sign crossings in its window cannot test the kink hypothesis.  Its delta arms
+(smooth*) skip, and the chosen replacement with a stagnation point (CANDIDATES) runs base x1 and the three delta arms.
+The decision is read from results/gate1d.json (written by lo1_switch1d.py survey); without it no delta arm runs.
 Kink instrument (arm (c), on every cell, free): per step, faces with HLLC-branch / S*-sign change and with an upwind
 eigenvalue sign change between u_n and u_{n+1} (lo1_kink).
 Usage: python lo1_1d.py <state> <arm> <kfac> [--Ms 2,5,10,20]  -> results/1d/<state>__<arm>__k<kfac>.json (resumable per M)
@@ -51,7 +58,16 @@ import lo1_kink as KK  # noqa: E402
 
 A2, S27, SA, SE, EH = H1.A2, H1.S27, H1.SA, H1.SE, H1.EH
 STATES = ("wave_rest_h30", "wave_m03_h30", "wave_rest_r5", "wave_m03_r5")
-ARMS = ("base", "phi", "smooth")
+# ORDERS gate: replacement candidates with a stagnation point, closest first (la_lib1d 'uvar<A>_<family>': the same heated
+# wave on a velocity ripple u = A c sin(2 pi x), two stagnation points, kap0 of the replaced state's family; A = 0.3 keeps
+# the Mach-0.3 character, smaller A lets the wave move the stagnation points across faces).  The survey picks the first
+# candidate whose window HAS sign crossings.
+CANDIDATES = {"wave_m03_h30": ("uvar03_h30", "uvar02_h30", "uvar01_h30"),
+              "wave_m03_r5": ("uvar03_r5", "uvar02_r5", "uvar01_r5")}
+STATES = STATES + tuple(c for v in CANDIDATES.values() for c in v)
+DELTAS = {"smooth": 1e-3, "smooth1e-2": 1e-2, "smooth1e-1": 1e-1}
+ARMS = ("base", "phi") + tuple(DELTAS)
+GATE = os.path.join(C.RES, "gate1d.json")
 T_DEV, T_W, TS_ONE = 100.0, 160.0, 20.0
 CAP = 50
 OUT = os.path.join(C.RES, "1d")
@@ -128,7 +144,8 @@ def developed(name, st):
     fn = os.path.join(DEV, "%s.npz" % name)
     assert not KK.SMOOTH["on"], "the developed start is always built with the base f"
     if os.path.exists(fn):
-        return np.load(fn)["u"]
+        with np.load(fn) as z:
+            return z["u"].copy()
     h = st["h_rk3"]
     u, _ = A2.rk4_to(st["U0"].copy(), T_DEV * h, h / 32, fP(st, st["kap0"]))
     tmp = fn + ".tmp%d.npz" % os.getpid()
@@ -149,12 +166,17 @@ def reference(name, st, udev, kap, ftag):
     os.makedirs(REF, exist_ok=True)
     fn = os.path.join(REF, "%s__%s__k%s.npz" % (name, ftag, C.kfac_tag(kap / st["kap0"])))
     marks = ref_marks(C.MS)
+    fdelta = float(getattr(EH.hllc, "_lo1_smooth", 0.0))        # the flux the reference is integrated with
     if os.path.exists(fn):
-        d = np.load(fn)
-        if list(d["marks"]) == marks:
+        with np.load(fn) as z:                       # read fully and close (Windows: an open npz blocks os.replace)
+            d = {k: z[k] for k in z.files}
+        if "flux_delta" in d and float(d["flux_delta"]) != fdelta:
+            raise RuntimeError("reference %s was integrated with flux delta %g, the live flux has %g: never mixed"
+                               % (fn, float(d["flux_delta"]), fdelta))
+        if list(d["marks"]) == marks and "flux_delta" in d:
             out = {float(m): d["u_%d" % i] for i, m in enumerate(marks)}
             out[0.0] = udev
-            return out, {"selferr_end": float(d["selferr"]), "cached": True,
+            return out, {"selferr_end": float(d["selferr"]), "cached": True, "flux_delta": fdelta,
                          "selferr_what": "RK4 h/16 vs h/32 at the window end (~16x the h/32 error)"}
     h = st["h_rk3"]
     P = fP(st, kap)
@@ -168,10 +190,10 @@ def reference(name, st, udev, kap, ftag):
     w = SE.CS.Norm(udev).w
     self_err = float(np.linalg.norm((out[T_W] - u16) * w))
     tmp = fn + ".tmp%d.npz" % os.getpid()
-    np.savez(tmp, marks=np.array(marks), selferr=self_err, **{"u_%d" % i: out[m] for i, m in enumerate(marks)})
+    np.savez(tmp, marks=np.array(marks), selferr=self_err, flux_delta=fdelta, **{"u_%d" % i: out[m] for i, m in enumerate(marks)})
     os.replace(tmp, fn)
     return out, {"selferr_end": self_err, "selferr_what": "RK4 h/16 vs h/32 at the window end (~16x the h/32 error)",
-                 "cached": False, "wall_s": time.perf_counter() - t0}
+                 "cached": False, "flux_delta": fdelta, "wall_s": time.perf_counter() - t0}
 
 
 # ------------------------------------------------------------------------------------------------ marching
@@ -251,6 +273,29 @@ def one_step_cell(cls, st, kap, ref, M, w, f):
     return r
 
 
+def gate_skip(state, arm, kfac):
+    """ORDERS gate.  Returns a reason string to skip, or None to run."""
+    cand = [k for k, v in CANDIDATES.items() if state in v]
+    if not (arm in DELTAS or cand):
+        return None
+    if not os.path.exists(GATE):
+        raise SystemExit("gate1d.json missing: run lo1_switch1d.py survey first (ORDERS: switch counts before delta arms)")
+    g = C.load_json(GATE, {})
+    replaced = set(g.get("replaced", []))
+    if cand:
+        orig = cand[0]
+        if orig not in replaced:
+            return "replacement not needed (%s has sign crossings)" % orig
+        if g.get("replacement", {}).get(orig) != state:
+            return "not the chosen replacement of %s (chosen: %s)" % (orig, g.get("replacement", {}).get(orig))
+        if arm not in DELTAS and not (arm == "base" and kfac == 1.0):
+            return "replacement states run base x1 and the delta arms only"
+        return None
+    if state in replaced:
+        return "zero sign crossings in the window: delta arms move to %s" % g.get("replacement", {}).get(state)
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("state", choices=STATES)
@@ -261,14 +306,18 @@ def main(argv=None):
     a = ap.parse_args(argv)
     assert a.kfac in C.KFACS, a.kfac
     assert a.arm == "base" or a.kfac == 1.0, "arms (a) and (c) run at kappa x 1 (one change each)"
+    skip = gate_skip(a.state, a.arm, a.kfac)
+    if skip:
+        print("GATE SKIP", a.state, a.arm, a.kfac, ":", skip, flush=True)
+        return 0
     pol = C.set_cpu_policy()
     set_classes()
     install_rule()
     st = state(a.state)
     udev = developed(a.state, st)
-    KK.install_smooth(EH, a.arm == "smooth")
+    KK.install_smooth(EH, a.arm in DELTAS, DELTAS.get(a.arm, 1e-3))
     kap = st["kap0"] * a.kfac
-    ftag = "smooth" if a.arm == "smooth" else "base"
+    ftag = a.arm if a.arm in DELTAS else "base"
     fn = os.path.join(OUT, "%s__%s__k%s.json" % (a.state, a.arm, C.kfac_tag(a.kfac)))
     res = C.load_json(fn, {"doc": __doc__, "cells": {}, "one_step": {}})
     ref, rinfo = reference(a.state, st, udev, kap, ftag)

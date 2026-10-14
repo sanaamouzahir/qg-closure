@@ -20,7 +20,9 @@ F*_R - F*_L = S* (U*_R - U*_L)):
     F = (F_L + F_R)/2 - (|S_L| (U*_L - U_L) + |S*| (U*_R - U*_L) + |S_R| (U_R - U*_R)) / 2
 with every |lambda| -> sqrt(lambda^2 + delta^2), delta = 1e-3 c, c = (c_L + c_R)/2 (the face's sound speed).
 Check (lo1_checks): with delta = 0 the form reproduces euler1dh.hllc to round-off (identity of the form); with the switch
-off euler1dh.hllc is the production function object itself (bitwise base).
+off, and with the switch on at delta = 0, euler1dh.hllc is the production function object itself (bitwise base).
+ORDERS (Sanaa 14 Oct): delta = 1e-3 c (null control), 1e-2 c and 1e-1 c, one arm each; each arm's reference is RK4 of the
+same smoothed flux.
 """
 import inspect
 import textwrap
@@ -85,7 +87,9 @@ def install_smooth(EH, on, delta_frac=1e-3):
         SMOOTH["orig"] = EH.hllc
     if "f" not in _PARTS:
         _PARTS["f"] = _parts_fn(EH)
-    if on:
+    if on and delta_frac == 0.0:
+        EH.hllc = SMOOTH["orig"]        # delta = 0: the switch is the identity (production object; ORDERS check)
+    elif on:
         orig = SMOOTH["orig"]
 
         def hllc_smooth(WL, WR):

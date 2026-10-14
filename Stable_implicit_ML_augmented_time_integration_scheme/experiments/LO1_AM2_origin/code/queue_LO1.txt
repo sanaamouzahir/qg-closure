@@ -1,27 +1,67 @@
 # L-O1 laptop queue: '<est_gb> <tag> <script> <args>'.  chk_* items gate everything after them (a failure stops the queue).
+# Order per ORDERS (Sanaa 14 Oct): arm-(c) switch counts for every 1D state first (survey + gate, base x1 marches, table),
+# then the delta arms (1e-3 c null control, 1e-2 c, 1e-1 c; a replaced state's delta arms skip, its replacement runs them),
+# then arms (a) and (b), then 3D.  The runner re-reads this file before every item; done items are skipped.
 1.0 chk_1d lo1_checks.py 1d
-2.0 chk_3d lo1_checks.py 3d
-# 1D heated-wave library: base (kappa x 1), arm (a) phi, arm (c) smooth control, arm (b) kappa x 0.3 / x 3
+1.0 switch1d_survey lo1_switch1d.py survey
+# base x1 marches (their per-step switch counts go into the switch table); replacement candidates run only if the gate chose them
 1.0 1d_wave_rest_h30_base_k1 lo1_1d.py wave_rest_h30 base 1
-1.0 1d_wave_rest_h30_phi_k1 lo1_1d.py wave_rest_h30 phi 1
+1.0 1d_wave_m03_h30_base_k1 lo1_1d.py wave_m03_h30 base 1
+1.0 1d_wave_rest_r5_base_k1 lo1_1d.py wave_rest_r5 base 1
+1.0 1d_wave_m03_r5_base_k1 lo1_1d.py wave_m03_r5 base 1
+1.0 1d_uvar03_h30_base_k1 lo1_1d.py uvar03_h30 base 1
+1.0 1d_uvar02_h30_base_k1 lo1_1d.py uvar02_h30 base 1
+1.0 1d_uvar01_h30_base_k1 lo1_1d.py uvar01_h30 base 1
+1.0 1d_uvar03_r5_base_k1 lo1_1d.py uvar03_r5 base 1
+1.0 1d_uvar02_r5_base_k1 lo1_1d.py uvar02_r5 base 1
+1.0 1d_uvar01_r5_base_k1 lo1_1d.py uvar01_r5 base 1
+0.5 switch1d_march lo1_switch1d.py march
+2.0 chk_3d lo1_checks.py 3d
+# arm (c) delta arms (ORDERS): null control 1e-3 c, then 1e-2 c, 1e-1 c; gate-skipped on replaced states
 1.0 1d_wave_rest_h30_smooth_k1 lo1_1d.py wave_rest_h30 smooth 1
+1.0 1d_wave_rest_h30_smooth1e-2_k1 lo1_1d.py wave_rest_h30 smooth1e-2 1
+1.0 1d_wave_rest_h30_smooth1e-1_k1 lo1_1d.py wave_rest_h30 smooth1e-1 1
+1.0 1d_wave_m03_h30_smooth_k1 lo1_1d.py wave_m03_h30 smooth 1
+1.0 1d_wave_m03_h30_smooth1e-2_k1 lo1_1d.py wave_m03_h30 smooth1e-2 1
+1.0 1d_wave_m03_h30_smooth1e-1_k1 lo1_1d.py wave_m03_h30 smooth1e-1 1
+1.0 1d_wave_rest_r5_smooth_k1 lo1_1d.py wave_rest_r5 smooth 1
+1.0 1d_wave_rest_r5_smooth1e-2_k1 lo1_1d.py wave_rest_r5 smooth1e-2 1
+1.0 1d_wave_rest_r5_smooth1e-1_k1 lo1_1d.py wave_rest_r5 smooth1e-1 1
+1.0 1d_wave_m03_r5_smooth_k1 lo1_1d.py wave_m03_r5 smooth 1
+1.0 1d_wave_m03_r5_smooth1e-2_k1 lo1_1d.py wave_m03_r5 smooth1e-2 1
+1.0 1d_wave_m03_r5_smooth1e-1_k1 lo1_1d.py wave_m03_r5 smooth1e-1 1
+1.0 1d_uvar03_h30_smooth_k1 lo1_1d.py uvar03_h30 smooth 1
+1.0 1d_uvar03_h30_smooth1e-2_k1 lo1_1d.py uvar03_h30 smooth1e-2 1
+1.0 1d_uvar03_h30_smooth1e-1_k1 lo1_1d.py uvar03_h30 smooth1e-1 1
+1.0 1d_uvar02_h30_smooth_k1 lo1_1d.py uvar02_h30 smooth 1
+1.0 1d_uvar02_h30_smooth1e-2_k1 lo1_1d.py uvar02_h30 smooth1e-2 1
+1.0 1d_uvar02_h30_smooth1e-1_k1 lo1_1d.py uvar02_h30 smooth1e-1 1
+1.0 1d_uvar01_h30_smooth_k1 lo1_1d.py uvar01_h30 smooth 1
+1.0 1d_uvar01_h30_smooth1e-2_k1 lo1_1d.py uvar01_h30 smooth1e-2 1
+1.0 1d_uvar01_h30_smooth1e-1_k1 lo1_1d.py uvar01_h30 smooth1e-1 1
+1.0 1d_uvar03_r5_smooth_k1 lo1_1d.py uvar03_r5 smooth 1
+1.0 1d_uvar03_r5_smooth1e-2_k1 lo1_1d.py uvar03_r5 smooth1e-2 1
+1.0 1d_uvar03_r5_smooth1e-1_k1 lo1_1d.py uvar03_r5 smooth1e-1 1
+1.0 1d_uvar02_r5_smooth_k1 lo1_1d.py uvar02_r5 smooth 1
+1.0 1d_uvar02_r5_smooth1e-2_k1 lo1_1d.py uvar02_r5 smooth1e-2 1
+1.0 1d_uvar02_r5_smooth1e-1_k1 lo1_1d.py uvar02_r5 smooth1e-1 1
+1.0 1d_uvar01_r5_smooth_k1 lo1_1d.py uvar01_r5 smooth 1
+1.0 1d_uvar01_r5_smooth1e-2_k1 lo1_1d.py uvar01_r5 smooth1e-2 1
+1.0 1d_uvar01_r5_smooth1e-1_k1 lo1_1d.py uvar01_r5 smooth1e-1 1
+# arms (a) and (b) on the four library states
+1.0 1d_wave_rest_h30_phi_k1 lo1_1d.py wave_rest_h30 phi 1
 1.0 1d_wave_rest_h30_base_k0p3 lo1_1d.py wave_rest_h30 base 0.3
 1.0 1d_wave_rest_h30_base_k3 lo1_1d.py wave_rest_h30 base 3
-1.0 1d_wave_m03_h30_base_k1 lo1_1d.py wave_m03_h30 base 1
 1.0 1d_wave_m03_h30_phi_k1 lo1_1d.py wave_m03_h30 phi 1
-1.0 1d_wave_m03_h30_smooth_k1 lo1_1d.py wave_m03_h30 smooth 1
 1.0 1d_wave_m03_h30_base_k0p3 lo1_1d.py wave_m03_h30 base 0.3
 1.0 1d_wave_m03_h30_base_k3 lo1_1d.py wave_m03_h30 base 3
-1.0 1d_wave_rest_r5_base_k1 lo1_1d.py wave_rest_r5 base 1
 1.0 1d_wave_rest_r5_phi_k1 lo1_1d.py wave_rest_r5 phi 1
-1.0 1d_wave_rest_r5_smooth_k1 lo1_1d.py wave_rest_r5 smooth 1
 1.0 1d_wave_rest_r5_base_k0p3 lo1_1d.py wave_rest_r5 base 0.3
 1.0 1d_wave_rest_r5_base_k3 lo1_1d.py wave_rest_r5 base 3
-1.0 1d_wave_m03_r5_base_k1 lo1_1d.py wave_m03_r5 base 1
 1.0 1d_wave_m03_r5_phi_k1 lo1_1d.py wave_m03_r5 phi 1
-1.0 1d_wave_m03_r5_smooth_k1 lo1_1d.py wave_m03_r5 smooth 1
 1.0 1d_wave_m03_r5_base_k0p3 lo1_1d.py wave_m03_r5 base 0.3
 1.0 1d_wave_m03_r5_base_k3 lo1_1d.py wave_m03_r5 base 3
+0.5 switch1d_march2 lo1_switch1d.py march
 # Taylor-Green 16^3 kappa x 8
 2.0 3d_N16_base_k1 lo1_3d.py 16 base 1
 2.0 3d_N16_phi_k1 lo1_3d.py 16 phi 1

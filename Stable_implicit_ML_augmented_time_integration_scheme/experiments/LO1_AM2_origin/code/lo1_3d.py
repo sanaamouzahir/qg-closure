@@ -140,7 +140,8 @@ def reference(N, kfac, S, ops):
     fn = os.path.join(REF, "TGV_%d__k%s.npz" % (N, C.kfac_tag(kfac)))
     marks = ref_marks()
     if os.path.exists(fn):
-        d = np.load(fn)
+        with np.load(fn) as z:                       # read fully and close (Windows: an open npz blocks os.replace)
+            d = {k: z[k] for k in z.files}
         if list(d["marks"]) == marks:
             out = {float(m): jnp.asarray(d["u_%d" % i]) for i, m in enumerate(marks)}
             out[0.0] = S.u

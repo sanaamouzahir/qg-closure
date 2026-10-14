@@ -92,3 +92,41 @@ Start command (from `experiments/LO1_AM2_origin`, detached, parent PID 1):
 - It skips items already done (`code/queue_LO1.done`). A failed `chk_*` stops it. Create `code/STOP_LO1` to stop it between items.
 - Progress is in `logs/queue.log` and `logs/<tag>.out`. Results go to `results/1d`, `results/3d`, and the table to `report/LO1_table.md`; regenerate it at any time with `python code/lo1_table.py`.
 - Not started by the code lane.
+
+[LAUNCH] 2026-10-14 14:57 EDT: lo1_queue.sh started detached, PID 7971, PPID 1; code clean vs a319ea08; first state WAIT chk_1d (2 other python procs).
+
+## 2026-10-14 15:45 EDT — ORDERS (Sanaa, 14 Oct) implemented: δ arms, switch counts first, stagnation gate
+
+The ruling is recorded verbatim in `ORDERS.md`. The spec is untouched.
+
+### New arms
+- `lo1_1d.py` arms `smooth1e-2` and `smooth1e-1`: δ = 1e-2c and 1e-1c, one change each. `smooth` (δ = 1e-3c) stays as the null control.
+- Each δ arm's reference is RK4 h/32 integrated with the same smoothed flux. The flux's δ is stored in the reference file and checked on every load. A reference made with one flux is refused under another, so it is never mixed or silently recomputed.
+- `install_smooth(δ = 0)` is now the identity: it restores the production `hllc` object.
+
+### Order and the gate (`lo1_switch1d.py`)
+- **Survey item (runs first):** for every 1D state it walks the reference trajectory (base f, base κ, 160 h_RK3, sampled every h_RK3). It writes the per-step switch counts (HLLC branch / S* sign; upwind-eigenvalue sign) for M = 2/5/10/20 to `report/LO1_switch_counts_1d.md`. It also writes `results/gate1d.json`.
+- **March item:** after the base ×1 cells, it adds the counts measured inside the marches to the same report.
+- **Gate rule:** a library state with zero crossings of both kinds is replaced, for the δ arms only, by the first candidate that has crossings. Candidates: `uvar03/02/01_<family>`, which is the same heated wave on a ripple u = A c sin 2πx, giving two stagnation points; la_lib1d builds it with the replaced state's κ0.
+- **Effect on the queue:** δ items of a replaced state exit with "GATE SKIP". Candidates run only if the gate chose them, and then only base ×1 and the three δ arms. Without `gate1d.json` no δ arm runs.
+- **Code-lane smoke (scratchpad, same deterministic code):**
+  - wave_m03_h30 and wave_m03_r5 have 0 crossings. wave_rest_h30 has 32 and wave_rest_r5 has 104.
+  - The gate would choose wave_m03_h30 → uvar01_h30 (A = 0.1; uvar03_h30 and uvar02_h30 also have 0) and wave_m03_r5 → uvar03_r5.
+  - FLAG for the coordinator: each chosen replacement has only 2 crossings in its window. That passes the ">0" rule but is a thin test.
+  - The binding decision is the queue's survey item, which writes `results/gate1d.json`.
+
+### Checks (code lane, logs/checks_1d_codelane2.out; the live queue's chk_1d at 15:32 also passed: logs/chk_1d.out)
+| check | result |
+|---|---|
+| ref_delta0_bitwise: the δ-arm reference path at δ = 0 vs the kinked reference | bitwise equal, all 12 marks |
+| ref_delta_smoothed: the δ = 1e-2c reference records δ 1e-2 | yes |
+| … it differs from the kinked reference at T | 8.5e-11 relative |
+| … the same file is refused under the kinked flux | yes |
+| all earlier 1D checks | PASS |
+
+- The 3D code changed only in how the reference file is read: it is now loaded fully and closed before any replace (on Windows an open npz blocked `os.replace`; found in the 1D checks). chk_3d stays in the queue.
+
+### Live queue
+- PID 7971 (PPID 1), seen alive at 15:44 and not touched. `queue_LO1.txt` was rewritten atomically. The runner re-reads the file before every item, and it already moved from chk_1d to switch1d_survey under the new order.
+- No restart is needed and the queue script is unchanged.
+- Leftover temp file from the failed replace: `results/ref1d/wave_rest_h30__base__k1.npz.tmp5268.npz`. Not deleted (deletion rule).

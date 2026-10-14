@@ -20,7 +20,8 @@ import lo1_common as C  # noqa: E402
 
 REPORT = (os.path.join(C.RES, "LO1_table.md") if os.environ.get("LO1_RES")     # smoke tests only
           else os.path.join(C.LO1, "report", "LO1_table.md"))
-ARM_TXT = {"base": "pe_pfloor", "phi": "(a) exact phi", "smooth": "(c) smooth dissipation"}
+ARM_TXT = {"base": "pe_pfloor", "phi": "(a) exact phi", "smooth": "(c) smooth δ=1e-3c (null)",
+           "smooth1e-2": "(c) smooth δ=1e-2c", "smooth1e-1": "(c) smooth δ=1e-1c"}
 
 
 def g(x, f="%.2f"):
@@ -80,7 +81,7 @@ def main():
              "(mean per step; 3D counts include JAX-Fluids' N+1 faces per line). * after the error list: an error "
              "below 10× the reference error estimate.", "", hdr, sep]
     rows = []
-    order = {"base": 0, "phi": 1, "smooth": 2}
+    order = {"base": 0, "phi": 1, "smooth": 2, "smooth1e-2": 3, "smooth1e-1": 4}
     for p in sorted(glob.glob(os.path.join(C.RES, "1d", "*.json"))):
         d = json.load(open(p))
         rows.append(((0, d["state"], order[d["arm"]], d["kfac"]), row(d, "1D " + d["state"])))
