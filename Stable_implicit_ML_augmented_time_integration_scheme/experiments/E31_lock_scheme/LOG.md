@@ -625,3 +625,273 @@ Cell `OURS|TGVL_64|x5|base` (Δt = 5 × 4.080e-4 = 2.040e-3, Δx 1/64, 200 h, ra
   `bash code/DS/deploy_ds.sh code/DS/e31_ds.py code/DS/ds_normal.slurm` (also make sure code/K/k_comp.py f7eab69e is deployed: lane K's deploy)
   then on ORCD: `cd ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/code/DS && sbatch -J e31_DS36 --export=ALL,E31DS_CASES=SLABprm_64_wz ds_normal.slurm`
   (mit_normal_gpu, L40S, 2 h limit, no successor; expected ~40 min). Fetch: `bash code/DS/fetch_ds.sh`; tables: `python code/DS/e31_ds_report.py` (SLABprm_64_wz rows plus an h/8 section).
+
+## [LAUNCH] [LAUNCHER] 2026-10-13 13:56 EDT — status call (13:55, rc 0) + deploy of S's trimmed queue; specs held: SPEC_INDEX v4 (14:05), E36 v1, E31 v2.3, E33 v1.2, E34 v1.1, E35 1, L1 1.1, LA 2.1, LA2 1.2
+- Deployed code/queue_S.txt (S QUEUE TRIMMED, sha256 cc0304f3… = ORCD copy). Lane S `--remaining` = 0 on ORCD now.
+- Jobs: e31_R 25741503 RUNNING 1:04 (node3501), successor e31_R 25741570 PD (Dependency); S 25720462 RUNNING 5:17, successor 25726979 PD; e31_K1 25741504 and e31_K 25741505 PENDING (Priority, mit_preemptable).
+- Entries on ORCD: R 142, S 313, K 189 (K: lane K's Stage-0 entries; K1 not started). R's next = OURS__H1_128__x10__base+oracle+conv (rem 119): R has ALREADY done the eps cells, identity/jvp smokes, both 4.6(b) +jvp cells, and Stage-1 H oracle+conv on HOT_64 and Q1a_128; it is inside the Stage-1 H block. Coordinator order: scancel 25741503 on reaching it. NOT issued yet: the one-call-per-30-min rule (call at 13:55) — to be issued in the call at >= 14:25 unless R's trimmed queue is deployed first. Successor 25741570 would restart the same queue; NOT cancelled (no instruction).
+- S: one entry matching *weno5z* is newer than 12:50 (id to be read at the fetch; may predate the 12:50 redeploy).
+
+## [K] 2026-10-13 EDT — E36 taken: versions held; K QUEUE TRIMMED 785b3f78cc1a762713388d41415a86b95ccaa12769cc2f774738f35b06adead3; WENO5-Z helpers READY for E36
+- **Specs held:** SPEC_INDEX v4 (2026-10-13 14:05), E36_spec v1 (2026-10-13 14:05, changelog read), E31_spec v2.3 (12:15), E31_rulings 1–11.
+- **K QUEUE TRIMMED 785b3f78cc1a762713388d41415a86b95ccaa12769cc2f774738f35b06adead3** (`code/queue_K.txt`, E31_LANE=K): active = the 6 FD-base Stage-1 oracle-start converged cells `OURS|{BLOBcm_64,B2_64}|x{2,5,10}|base+conv+oracle` (runner `--entries` lists exactly these 6). The other 123 lines are parked with the prefix `#PARKED-E36 ` (not deleted): the Stage-1 candidates (+oracle, +ts1, +ts2, +hermite) are relaunched on the exact-product base after E36. Unchanged: the cloud WENO5-Z Δt_RK3/8 reference `RK3E|BLOBcm_64` stays queued in lane K's comparator driver (`code/K/k_comp.py`, `k_job.slurm`).
+- **WENO5-Z helpers for E36 (`code/K/k_comp.py`: `weno5z_switch()`, `recon_info_wz(cx)`) — checked for the slab (SLABprm_64) and the weak heater (Q1a_128), READY:**
+  - No case list or case-specific branch in either helper; import is side-effect free (fixed 2026-10-13). `weno5z_switch()` needs e26_gpu imported and `_imports` run first (asserts it); `recon_info_wz` reads only `cx`.
+  - The stencil path the helper reads (`numerical_setup.conservatives.convective_fluxes.godunov.reconstruction_stencil`) is the one E26/E30's `recon_info` read on both states; the recorded setups are WENO5-Z (`setup_original = "WENO5-Z"` in E30 REF|SLABprm_64 and E26 REF|Q1a_128), limiters on — the helper's limiter assert holds.
+  - The stored lane f of both states differs from the linear f by 13 % (slab) / 19 % (heater), consistent with a WENO5-Z lane f; the WENO5-Z identity f(u0) = stored f (≤ 1e-12, asserted by the stock Ctx and re-asserted by `recon_info_wz`) has never been executed on these two states (only on cloud, blast and both KH, where it is 0.0 bitwise). First execution = E36's smoke; if it fails, the context fails before any cell is written (fail-fast, no silent run). The heater's lane f includes the heater term (residual 'C' with heater), same as the stock Ctx builds.
+  - For lane R's switch: the runner's `WENO_CASES = (BLOBcm_64, B2_64, KHr_64, KHm_64)` assert must be extended to SLABprm_64 and Q1a_128 (lane R's code, not the helpers). SLABprm needs its registry entry (`e6_state.STATES["SLABprm"]`, source e4, limiters on) before the context, as E30 did.
+  - Lane K can add WENO5-Z references and comparators for the slab and the weak heater (E36 §2.1) to `k_comp.py` if assigned (case keys `SLABprm_64_wz`, `Q1a_128_wz`; heater states at t0 and every rung only, not every integer, at 84 MB per 128³ state).
+
+## [DH] 2026-10-13 EDT — DH-E36 READY eb363607 (E36 batch 1: weak heater with WENO5-Z)
+- Specs held: SPEC_INDEX version 4 (14:05), E36 version 1 (14:05), E31 version 2.2 read earlier (SPEC_INDEX v4 names E31 2.3 as the base; DH's comparators are unaffected by the 2.3 items).
+- Case `Q1a_128_wz` added to `code/DH/e31_dh.py`: same windows (2700, extended 4050), rungs, saved times as the linear arm (t0 and t0 + M·Δt_RK3 for every rung 10…900, t_s ± M, both window ends; `/orcd/pool/005/sanaamz/E31/ref/Q1a_128_wz/h4_%06d.npy`). Entries, in order (chain E36): SMOKEWZ (identity gate) → REF (RK3 Δt_RK3/4 to 4050) → RK3 x1 (h) → RK3H (h/2) → REFCHK → REF8 (RK3 Δt_RK3/8; runs only if p ≤ 0.5 at the window end, else not_run:p_gt_half) → REFCHK8 → split ladder 10…900 + own max (SPLF) → RK3 ladder 1.25, 1.5, 2, 3 → one-step cells (rk3, rk3h, split). Deterministic flag; f / f_heat counted; walls device-synced.
+- Reconstruction: selected ONLY via lane K's helpers (`code/K/k_comp.py` weno5z_switch → stock State = the lane state's own setup; recon_info_wz asserts live WENO5Z, exponent 1, eps 1e-30, limiters on, AND f(u0) = the STORED lane f to 1e-12). Statement: the weak-heater lane state was BUILT with WENO5-Z (E26's setup readback "WENO5-Z"; its linear arm recorded f_lin vs stored f = 0.1885), so the stored f matches the WENO5-Z f — asserted at every context build; a mismatch raises and the cell records error:context.
+- Checks done on the laptop (no JAX): entry list / prerequisites / chain isolation (chains A/B/C exclude the wz entries; E36 chain = the 24 wz entries only), saved-time schedule identical to the linear arm, k_comp imports without rebinding e26_gpu (asserted at run time too). GPU checks run as the first chain entry SMOKEWZ: (1) linear path unchanged — 40 RK3 steps at h/4 with the linear f reproduce Q1a_128 h4_000010 bitwise; (2) recon_info_wz passes; (3) f_WZ(u0) ≠ f_lin(u0) (rel L2 recorded, ~0.19 expected); (4) one RK3 step (3 f) and one split step finite. Every other wz entry has SMOKEWZ = ok as prerequisite (a failed smoke blocks the arm, records not_run).
+- Launch (Sonnet launcher; one ORCD call each, ≥ 30 min apart):
+  1. deploy: `bash code/DH/deploy_dh.sh code/DH/e31_dh.py code/DH/dh_job_E36.slurm code/DH/dh_tables.py` (also confirm ORCD's code/K/k_comp.py sha256 starts f7eab69e — lane K's no-side-effect version).
+  2. submit: `bash ../E27_order4_recovery/code/orcd_call.sh <<'EOF'` / `cd ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/code/DH && sbatch -J e31dhE36 dh_job_E36.slurm` / `EOF` (mit_normal_gpu L40S, 6 h, self-chaining successor; ~5–6 GPU-h total incl. h/8).
+  3. fetch: `bash code/DH/fetch_dh.sh`; tables: `python code/DH/dh_tables.py` (section "weak heater 128³ [WENO5-Z, E36 batch 1]" in report/stage0_refs_H.md).
+
+## [R] 2026-10-13 13:57 EDT — R QUEUE TRIMMED 2f05175fd0d796cf2bb0487fa3b1aedf64ff5879272291c7b4836529f314eb7b (code/queue_R.txt)
+- Dropped from code/queue_R.txt and PARKED (not deleted) in code/queue_R_parked_stage1_FD.txt: every FD-base Stage-1 H line (135 cells + headers: +oracle+conv, +oracle, +ts1, +ts2, +hermite on the strong heater, weak heater, hot bump) and the E31 §4.6(b) +jvp lines and +jvp smoke (they become E36's first cells, set up per E36). Kept: everything already recorded, the §4.6(a) ε one-step cells (15, ahead) and the switches-off identity cell SMOKE|TGVm_64|x10|n4. Launcher: deploy code/queue_R.txt (sha256 above); the running chain re-reads it at the next entry. Entries job 25741503 already recorded stay as recorded (FD record). E36 switches + batch-1 queue follow with their own READY.
+
+## [R] 2026-10-13 14:00 EDT — E36 READY 49cfb5d5 (code/e31_run.py; code/queue_R.txt sha256 4375364c4ef6337132cf6e7cfb037a2ef71d196026ef62aa8988886e14867ba7)
+- Specs held: SPEC_INDEX version 4 (14:05), E36_spec.md **version 1** (14:05, read in full), E31_spec.md v2.3, rulings 1–17. No spec edited.
+- **Switches** (entry-id options, off by default): `+e36` = both product switches; `+xtan` / `+xslope` separately.
+  - `xtan`: chord products J v by the forward-mode tangent of the same discrete f (Ops._jC; WENO5-Z: its stable-tangent JVP), applied TWICE per Krylov vector on every family (J v and J(Jv)); item 3 off. Chord point u_n (H, S) / the rebuilt point (K).
+  - `xslope`: Ṅ = (J − L_n) f by ONE tangent application (no ε), the ts1 / Hermite start quotient J f0 too; item 5 off.
+  - Reconstruction: `+weno5z` through lane K's helpers. **WENO_CASES now include SLABprm_64 and Q1a_128**, and the runner asserts the §1.1 rule on every `+e36` id: WENO5-Z exactly on cloud, blast, slab, weak heater (`+mech` = the declared KHr 10× WENO5-Z mechanism cell). The SLABprm state is registered in setup_process before any context (as E30). The stock Ctx asserts f(u0) = stored lane f ≤ 1e-12 on every WENO context: the first two batch-1 entries are the slab and weak-heater smokes — a failure there is a STOP.
+  - Nothing else in Table 1 moves (guard c, τ_in, caps, stop rule, heat block, predictor, ramp, pe_pfloor; asserted by table1_check before the E36 change, recorded in `table1.e36`).
+- **Accounting (section 3), `row.e36.accounting` on every cell**: true f; true tangents (start + ramp + steps); true wall + t_tan/t_f (interleaved, median of 11, same round); FD-equivalent f = the family law 2(n_p+1) − δ + c_v n_K on the run's own n_p, n_K (δ on H steps after the first regular step, c_v 1 H / 2 S, K; ts1 history 2 f); FD-equivalent wall = W_true − n_tan·t_tan + (f_eq − f_true)·t_f. Per step: n_tan, and an E36 f-law (n_f = n_p + 1, n_tan = (n_p+1) + 2 n_K) checked.
+- **Instruments (section 2.3), every E36 cell, per true residual**: limiter mask summary (faces limited, newly limited, released; o1_frozen capture, limiter unchanged), WENO5-Z weight moves (outputs with max_k|Δω_k| > 0.1 between iterates, from the live stencil's own formula, jit capture), non-finite events, plus passes, inner, deferred, clause, ‖G⁰‖, e_est as before. Diagnostic f is timed apart (t_diag) and kept out of n_f.
+- **Checks (laptop)**: selftest pass, including: the E36 FD-equivalent law reproduces the RECORDED n_f of 2640 FD-variant steps (weekend tsr/ts1 cells + lane R's Stage-0 cells), 0 mismatches; accounting arithmetic on a synthetic cell exact; slope / Hermite / ts2 / dconv / stall2g checks unchanged. **Identity when off**: the switches only wrap the step class and edit items when an option is present; with no option the class, items, cfg and every code path are those of the Stage-0 runs (`SMOKE|TGVm_64|x10|n4` ahead in the queue reproduces SMOKE n3's errors — the launcher logs it before batch 1 starts; a mismatch is a STOP).
+- **Queue** (`code/queue_R.txt`, after the 15 ε cells and the identity smoke): batch 1 = slab and weak-heater WENO5-Z smokes, cloud 1× and KHr 10× (mech) — the former §4.6(b) cells — then the full ladders of the cloud (2–100 incl. 62), blast (1–20), slab (1–50 incl. 32), weak heater (10–300 base, 400–900 ext), converged order cells 2/5/10 on the cloud and slab, one-step cells (C3) at the rungs ≤ 100. The slab's and weak heater's WENO5-Z references (lanes DS / DH) must be registered (results/refs.json keys `SLABprm_64@WENO5Z`, `Q1a_128@WENO5Z`) for in-run errors; cells run before them are scored later with e31_rescore.py. **Batch 2** (every other case, linear, exact products; converged order cells 2/5/10 on the S cases; one-step cells) is in `code/queue_R_e36_batch2.txt` — append it only after Stop 1.
+- Launcher: deploy `code/e31_run.py code/queue_R.txt code/queue_R_e36_batch2.txt code/hermite/*.json code/e31_job.slurm` (deploy_e31.sh), then the usual chain.
+
+## [LAUNCHER] 2026-10-13 14:10 EDT — spec versions held: E36 v1.3 (14:25 stamp), SPEC_INDEX v4, E31 v2.3. Stops are read-points; identity mismatch = STOP; deletions wait. No ORCD call since 13:55; the next (>= 14:25) deploys R/K/DS/DH files and submits DS slab + DH weak-heater E36 jobs (one batched call); R's "E36 v1.3 READY" files will be re-hashed and redeployed if they changed.
+
+## [K] 2026-10-13 EDT — E36 v1.3 held; K EXACT-BASE QUEUES READY 43147293
+- **Specs held:** E36_spec v1.3 (2026-10-13 14:25, changelog read), SPEC_INDEX v4, E31_spec v2.3, rulings 1–17 as cited by lane R.
+- **K EXACT-BASE QUEUES READY 43147293** — for the launcher to append to `code/queue_K.txt` (E31_LANE=K) when E36 batch 2 is in; option syntax per lane R's E36 READY 49cfb5d5 (runner `code/e31_run.py`):
+  - `code/queue_K_e36_stage1.txt` (sha256 1eb0c9068c6b454ae941c0f7d1407915a71942982c976937e12473be4fd7e450), 62 ids: oracle converged first `OURS|{BLOBcm_64,B2_64}|x{2,5,10}|base+weno5z+e36+conv+oracle`, then `+oracle`, `+ts1`, `+ts2`, `+hermite` (each with `+weno5z+e36`) on the cloud ladder 1, 2, 5, 10, 20, 50, 62, 75, 100 and the blast ladder 1, 2, 5, 10, 20. Ramp candidate = E36 batch-1 cells (lane R's queue), not repeated.
+  - `code/queue_K_e36_stage2.txt` (sha256 e2a0de9d9f86a58378e4c321130eda3259adeb8dd7928fc10254e6823d932399), 20 ids: `+perun` (pe_run) with `+weno5z+e36` on both full ladders, plus `+perun+conv` at 2/5/10; the pe_pfloor side = E36 batch-1 cells.
+  - Checks: all 82 ids pass the runner's parse and option rules (options ⊂ the runner's set, §1.1 WENO rule `weno5z` ⇔ case ∈ E36_WENO, one starter per cell), `--entries` lists 62 / 20; oracle states (WENO5-Z references, t0 and every rung incl. 62, 75, 100) are on disk (401/401). Linear-arm FD-base Stage-1 lines stay parked in queue_K.txt.
+
+## [R] 2026-10-13 14:13 EDT — E36 v1.3 READY c1f9e286 (code/queue_R.txt sha256 82bfd73582bacf2a967b991d591bb6e0952634f01a73bf6fd00f1cb432c97584)
+- Spec held: **E36_spec.md version 1.3** (14:25; version line and changelog read; §2.1 confound arm, §2.3 per-iterate weight moves, §0 standing release; v1.1: no one-step cells in E36).
+- `+lin` (declared, default off): linear weights + exact products on the slab and the weak heater only (asserted: needs +e36, no +weno5z, case ∈ {SLABprm_64, Q1a_128}); recorded as `row.e36.confound_arm_linear`. Without it the §1.1 assertion is unchanged; identity unchanged (no option → no wrapper).
+- Queue `code/queue_R.txt` (launcher order): the 15 ε cells → identity smoke → **batch 1** (slab and weak-heater WENO5-Z smokes [f(u0) check: STOP on failure], cloud 1×, KHr 10× mech, WENO5-Z ladders of cloud / blast / slab / weak heater, **the +lin ladders of the slab (1–50) and weak heater (10–900)**, converged order cells 2/5/10 cloud and slab) → **batch 2 directly behind** (strong heater, hot bump, TGV128 / 64 / P3, KHr, KHm linear + exact; converged order cells 2/5/10 on the S cases). One-step cells removed from both batches per E36 v1.1 (parked in code/queue_R_parked_stage1_FD.txt, not deleted). Batch 2 also kept as `code/queue_R_e36_batch2.txt` (record).
+- **Exact-base Stage-1 H queue**: `code/queue_R_e36_stage1_H.txt` (+e36; weak heater +weno5z; +oracle+conv on all 27 rungs first, then +oracle, +ts1, +ts2, +hermite; ramp = the batch cells) — launcher appends it to queue_R.txt (or sets E31_QUEUE) when batch 2 is in.
+- **§5.4 verdict table** generator: `code/e31_tables.py` writes `E36_exact_product_variant/report/verdict_table.md` from entries only, provisional (drop (provisional) / held / pending; nothing deleted). Criteria: converged pairs ≥ 3.5 on TGV 128³/64³/P3 (+e36+conv); WENO accepted steps with mask flips at the last iterate = 0 and no period-2 residual tail; K floor clauses = 0; weak heater 10× and 20× complete under WENO5-Z; the FD-cost add-ons 'superseded by exact products'. Synthetic test: all branches give the expected verdicts. Stage-0 / Stage-1 FD tables now exclude E36 cells.
+- Checks: selftest pass (incl. FD-equivalent law on 2640 recorded FD steps, accounting arithmetic); every queued id parses; the §1.1 / +lin rule holds on every queued E36 id (0 violations, 395 ids).
+
+## [R] 2026-10-13 14:16 EDT — E36 TABLES READY 985db7d2 (code/e31_tables.py → E36_exact_product_variant/report/tables_e36.md)
+- Generator (from result entries only; run `python code/e31_tables.py` after each fetch — also regenerates the verdict table and the E31 tables): per case and arm (WENO5-Z + exact, linear + exact (+lin confound arm), mechanism cell):
+  - ladder table with the four cost columns per cell — true f, true tangents, true wall + t_tan/t_f, FD-equivalent f and wall — plus status, steps, error at T with the arm's e_ref (h/8 bar where p ≤ 0.5), clauses, n_p, n_K, deferred, acoustic CFL, f-law;
+  - Table A: exact vs FD-variant Stage 0 (same reconstruction where FD rows exist, else the Stage-0 linear rows), RK3 and split under the case's E36 reconstruction;
+  - Table B: production and converged pair orders, exact vs FD;
+  - Table C1 / C2: at each FD-variant and comparator cell's error, the exact variant's FD-equivalent f / wall (true f beside) and ratios; the exact variant's error at that cell's f (interpolation along each ladder, as in E31);
+  - Table C3: same-Δt end errors, exact / FD / split / RK3;
+  - instrument table: per cell iterates instrumented, mask flips (total; accepted steps with flips at the last iterate), WENO weight moves > 0.1, non-finite events, passes, inner, deferred — the exact cells and the FD side (FD passes / inner / deferred / non-finite from the Stage-0 cells; lane K's +lim FD blast records where they exist);
+  - slab and weak heater: FD (linear) vs linear + exact vs WENO5-Z + exact per rung, with the product effect (linear + exact ÷ FD) and the reconstruction effect (WENO + exact ÷ linear + exact) as error and FD-equivalent-f ratios.
+- Checks: runs on the existing entries (no E36 cell yet: sections appear as cells land; the slab / weak-heater difference table already lists the FD rows). Synthetic test on cells derived from real FD entries (slab 10× as +lin and as WENO5-Z, cloud 10× WENO5-Z, with tangents and instruments filled): every section renders; the per-step cumulative FD-equivalent f / true f / tangents / wall at the window end equal the runner's own `e36_accounting` exactly (958 / 159 / 799 / 11.185941 s); a +lin cell with the FD cell's passes and inner gives FD-equivalent f = the FD cell's recorded f (958 = 958), as it must.
+
+## [S] 2026-10-13 EDT — E36 v1.3 held; S EXACT-BASE QUEUES READY 3fa51415
+- Spec held: **E36_spec.md version 1.3** (14:25; version line and changelog read: §2.1 linear+exact arm on slab / weak heater, §2.3 per-iterate weight moves, §0 stops are read-points while Sanaa is away). Also SPEC_INDEX v4, E31 v2.3. Option syntax from lane R's E36 v1.3 READY c1f9e286 (`+e36`, `+lin`).
+- **Stage 1, exact base:** `code/S/queue_S_e36_stage1.txt` (sha256 af1b247c…, 372 ids). Cases TGVL_128, TGVL_64, TGVm_64, KHr_64, KHm_64 (linear, `+e36`), plus the slab as the `+e36+lin` linear+exact arm.
+  - Order: converged × oracle at 2/5/10 first (the FD-free start-vs-per-step A·M² answer); then converged × hermite; then production ladders × oracle / hermite / ts1 / ts2 (every Stage-0 rung incl. bisection rungs); then converged × ts1 / ts2.
+  - The ramp counterpart = E36 batch-2 cells (lane R's queue).
+- **Stage 2, exact base:** `code/S/queue_S_e36_stage2.txt` (sha256 14daffec…, 93 ids). Each id is `+e36+perun` on the same rungs: converged 2/5/10 first, then production. pe_pfloor counterpart = batch 2. No WENO5-Z, no one-step cells (E36 v1.1).
+- Checks:
+  - every id parses with the runner (`--remaining` 372 / 93);
+  - static mirror of the runner's option assertions (allowed set, §1.1 rule, +lin rule, one starter): 465 ids, 0 violations;
+  - no WENO5-Z id.
+- **Launcher:** append both files to `code/queue_S.txt` (Stage 1 first, then Stage 2) when E36 batch 2 is in, then deploy. If batch 2 moves a ceiling, lane S adds the new rungs / bisection to these files (one READY note).
+
+## [S] 2026-10-13 EDT — S EXACT-BASE QUEUES READY a0d4f9a0 (supersedes 3fa51415: slab corrected)
+- **Slab corrected to the E36 base:** E36 v1.3 §1.1 lists "slab with pressure 64³ | WENO5-Z" and §1 "WENO5-Z on the cloud, the blast, the slab and the weak heater". `+lin` is only the §2.1 declared confound arm, so the slab's Stage-1 (44 ids) and Stage-2 (11 ids) lines are now `+weno5z+e36`, with no `+lin` left. The slab's ramp / pe_pfloor counterpart = lane R's batch-1 WENO5-Z slab cells. The other S cases stay linear + `+e36`.
+- Files: `code/S/queue_S_e36_stage1.txt` (372 ids, sha256 44fadfb8b1787504556cd4d01e4c1e6db42d7ac3e749012a0ec1c36ca1300917), `code/S/queue_S_e36_stage2.txt` (93 ids, sha256 9519bb52b626990df301517ba02b866e31825dd5496099b9c8911df39c94e134). Order unchanged: converged × oracle first.
+- **Check through the production rules:** `python code/S/s_dryrun_ids.py <files>` imports e31_run and executes `run_entry(eid)` itself up to `claim()`, which is replaced by a sentinel; write and attempts are trapped as errors, so there is no GPU, file or claim side effect. That covers parse, the option set, the E36 §1.1 / +lin rule, the one-starter rule, the hermconv rule and the Hermite coefficient load.
+  - Result: **465 ids, 0 refused.**
+  - Negative test, same harness: slab +e36 without +weno5z, TGV64 +e36+weno5z, and two starters were all REFUSED by the runner's own assertions; a valid id passed.
+- Launcher: append Stage 1, then Stage 2, to `code/queue_S.txt` when E36 batch 2 is in, then deploy.
+
+## [LAUNCH] [LAUNCHER] 2026-10-13 14:26 EDT — one ORCD call (rc 0): deploy (sha256 equal, 16 files) + E36 batch-1 reference jobs
+- Deployed: e31_run.py, queue_R.txt (E36 v1.3 batch 1 + batch 2 directly behind, as R posted), queue_R_e36_batch2.txt, queue_R_e36_stage1_H.txt (not appended), queue_K.txt (K QUEUE TRIMMED 785b3f78), queue_K_e36_stage1/2.txt (not appended), queue_S.txt, hermite json x2, e31_job.slurm, code/DS/e31_ds.py, ds_normal.slurm, code/DH/e31_dh.py, dh_job_E36.slurm, dh_tables.py. k_comp.py on ORCD sha checked (f7eab69e…).
+- [LAUNCH] job 25748826 e31_DS36 (E31DS_CASES=SLABprm_64_wz, slab WENO5-Z references/comparators), mit_normal_gpu, PD (Priority).
+- [LAUNCH] job 25748828 e31dhE36 (weak-heater WENO5-Z references/comparators, self-chaining), mit_normal_gpu, PD (Priority).
+- State: e31_R 25741503 RUNNING 1:34 (next SMOKE|SLABprm_64|x10|n3+weno5z+e36, rem 138); successor 25741570 PD. K1 25741504 and K 25741505 PD (Priority). S chain finished (S rem 0). Counts R 143, S 314, K 189, DS 164, DH 74. Nothing cancelled.
+- Stray S WENO5-Z entry: exactly one, OURS__KHm_64__x5__base+conv+weno5z+oracle.json, written 12:50:49 — the chain's in-flight entry when the WENO-free queue was deployed (S's --next is now empty). No weno5z entry since.
+- Both DS/DH jobs queue behind R on the 2-slot mit_normal cap; R not cancelled. Next call (fetch + tables) not before 14:56.
+
+## [R] 2026-10-13 EDT — R QUEUE CHAINED 2393f49b2f2afd17c499739fd0b587ee515320e326284437d15db47bcac600a8 (code/queue_R.txt; commit c109f90b)
+- code/queue_R.txt now runs, in one self-chaining lane-R job (no laptop step needed): ε cells → identity smoke → E36 batch 1 → batch 2 → exact-base Stage-1 H (code/queue_R_e36_stage1_H.txt, 135) → lane S Stage 1 (S/queue_S_e36_stage1.txt, 372) → lane S Stage 2 (S/queue_S_e36_stage2.txt, 93) → lane K Stage 1 (queue_K_e36_stage1.txt, 62) → lane K Stage 2 (queue_K_e36_stage2.txt, 20). 942 ids, all unique.
+- Checks: (a) dry-run validation of all 682 appended ids against the runner's own rules (parse, allowed options, one starter, slope arm, +lin / §1.1 reconstruction rule, WENO cases, windows, Hermite numerators): 0 invalid. (b) the table generator globs results/*/entries, so cells filed under results/R land in the S and K tables of e31_tables.py (lanes S / K: your own report scripts must read results/R too). (c) no appended id is in queue_S.txt, queue_K.txt (6 FD oracle cells only), S/queue_S_stage1.txt or S/queue_S_stage2_full.txt; none duplicated within queue_R.txt.
+- code/e31_job.slurm: generation cap raised 20 → 400 (sha256 e96b6686…); each job runs entries for ~5.5 h and submits ONE successor (afterany, same partition, nice E31_NICE) before its first entry, so the chain survives a crashed entry (attempts capped at 3, then recorded not_run).
+- Launcher: deploy code/e31_run.py code/queue_R.txt code/e31_job.slurm code/hermite/*.json (deploy_e31.sh); the running chain picks the new queue up at its next entry; if no e31_R job is queued, submit one chain.
+
+## [DS] 2026-10-13 14:36 EDT — DS-E36 CHAIN READY 307e0dc6db97d6077b623025a6844b9839caf83f0af680f54d2150c416333970 (code/DS/ds_chain_E36.slurm; driver e31_ds.py 59278e9c… unchanged)
+- Self-chaining slab WENO5-Z job, modelled on DH's dh_job_E36.slurm: mit_normal_gpu, L40S, 6 h, deterministic flag (set in e31_ds.py before jax is imported). While work remains it submits ONE successor (afterany), and only if none of its name is pending; generation cap 40. If every remaining entry is claimed by a running job (e.g. 25748826), the successor waits 20 min (--begin). Skip-if-done and live-job claims mean it can take over from 25748826 without double runs.
+- Dry test on the laptop (stub sbatch/squeue, E31DS_DRY=1): with no pending job it submits exactly one successor (gen 2, afterany on the job, E31DS_CASES kept) and writes JOBS; with one pending it submits none; at gen 40 it submits none.
+- Launcher: `bash code/DS/deploy_ds.sh code/DS/ds_chain_E36.slurm` (laptop, E31_lock_scheme/), then on ORCD `cd ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/code/DS && sbatch -J e31_DS36c --export=ALL,E31DS_CASES=SLABprm_64_wz ds_chain_E36.slurm`
+
+## [LAUNCH] [LAUNCHER] 2026-10-13 14:57 EDT — **STOP: deployed queue_R.txt (2393f49b) is not valid UTF-8; the runner crashes on it. Lane R must fix; launcher redeploys at >= 15:26.**
+- ORCD `e31_run.py --next` / `--remaining` for lane R: `UnicodeDecodeError: 'utf-8' codec can't decode byte 0x97 in position 7221` (queue() line 292). Cause: two COMMENT lines contain a cp1252 em dash (byte 0x97): `code/queue_R.txt` lines 430 and 821 ("# Lane S ? Stage 1 ..." and "# Lane S ? Stage 2 ..."). Every R chain job (25741503 running, 25741570, 25750446) calls `--next` per entry, so each stops after its current entry. Fix needed (lane R, Opus; I do not edit queues): replace those two dashes by ASCII "-" and add a no-non-ASCII check to the queue builder. Then the launcher redeploys queue_R.txt (no other change) in the next allowed call.
+- Deployed 14:56 (sha256 equal both sides): e31_run.py, queue_R.txt 2393f49b, e31_job.slurm e96b6686, hermite json x2, code/DS/ds_chain_E36.slurm.
+- [LAUNCH] job 25750446 e31_R (second R chain, nice 0), mit_normal_gpu, PD. [LAUNCH] job 25750447 e31_DS36c (DS self-chaining slab, E31DS_CASES=SLABprm_64_wz), mit_normal_gpu, PD.
+- Claims mechanism active: results/R/claims/*.claim exists; e31_run.py claim()/claimed_by_other() and --next skips claimed ids.
+- squeue 14:56: RUNNING 25741503 e31_R (2:05), 25748826 e31_DS36 (0:30, node3102). PENDING: 25741570 e31_R (afterany 25741503), 25750446 e31_R, 25750447 e31_DS36c, 25748828 e31dhE36 (QOSMaxGRESPerUser), K1 25741504 and K 25741505 (mit_preemptable, Priority). Entries R 150, S 314, K 189, DS 179, DH 74.
+- PLAN as submitted (what runs after what): R lane = 25741503 -> 25741570 (successor) + 25750446 (second chain), each self-chains (gen cap 400); one queue_R.txt, 942 ids in order eps -> identity -> E36 batch 1 -> batch 2 -> exact-base Stage 1 H -> S Stage 1/2 -> K Stage 1/2; claims + skip-if-done prevent double runs. DS = 25748826 (one-off) then 25750447 (e31_DS36c self-chain, takes over via skip-if-done). DH = 25748828 e31dhE36 (self-chaining). K = K1 25741504 (6 FD oracle cells, preemptable) and K 25741505 (RK3E|BLOBcm_64 comparator). S lane queue is empty (rem 0). Only the queue_R.txt encoding fix above blocks the R lane.
+- RESULTS (fetched 14:56, R entries): identity cell SMOKE|TGVm_64|x10|n4 errs at units 10/20/30 = 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 — REPRODUCES 5.2186e-9 / 5.3447e-9 / 5.4845e-9 (units 40: 5.608360123377856e-09); the +jvp n3 smoke: 5.218646870434293e-09 / 5.344722710898776e-09 / 5.4845080467883905e-09, status ok, n_f per ramp step 6 (vs 16).
+- eps one-step cells, TGV128, (err_one_step | slope FD rel error | passes | n_f), all status ok:
+  - 2x: base 1.2117e-14|6.92e-07|4|26; eps8 2.7358e-14|3.976e-06|4|26; eps9 2.5191e-13|3.975e-05|4|26; c5 1.0895e-14|7.41e-09|4|31; c7 1.0998e-14|2.39e-07|4|31
+  - 5x: base 3.5464e-13|1.057e-06|4|30; eps8 3.6392e-13|4.050e-06|4|28; eps9 9.4683e-13|3.974e-05|5|34; c5 3.9279e-13|3.200e-06|4|35; c7 3.5327e-13|8.35e-07|4|35
+  - 10x: base 1.8762e-11|6.96e-07|5|42; eps8 1.8763e-11|3.966e-06|5|42; eps9 1.8889e-11|3.971e-05|5|40; c5 1.8761e-11|2.555e-07|5|48; c7 1.8762e-11|2.403e-07|5|48
+  - Reading: the one-step error does NOT track the slope FD error (arms differ by 100x in slope error at fixed one-step error; one-sided eps8/eps9 are WORSE in slope error than base, and eps9 worse in one-step error at 2x/5x). Per the reading rule: "does not move" => the M^2 term is elsewhere; E36/Stage-1 oracle cells take over.
+- 4.6(b) exact-tangent WENO5-Z (+jvp): BOTH FAIL the same way as the FD twin. Cloud 1x: status failed_step, step 32, FAIL_floor_gt_1e-3, 3 deferred passes (errors through step 31 reach 1.9e-8). KHr 10x: failed_start, ramp step 1 FAIL_floor_gt_1e-3. The exact tangent does not remove the floor => the FD-product mechanism is NOT confirmed (for Sanaa).
+
+[FIX 2026-10-13 coordinator] STOP from the 14:56 deploy: queue_R.txt lines 430 and 821 (plus one line each in S/queue_S_e36_stage1.txt and stage2.txt) held a cp1252 em dash (0x97), so `--next`/`--remaining` raised UnicodeDecodeError on ORCD. e31_job.slurm reads an empty --next as "queue drained" and exits 0 without a successor, so each R chain ends after its current entry.
+- Fix: 0x97 -> ASCII '-' in all three files (every queue file now decodes as UTF-8). New shas: queue_R.txt adf0ad4a..., S/queue_S_e36_stage1.txt 38672a66..., S/queue_S_e36_stage2.txt 021a3a85...
+- Hardening (one line): e31_run.queue() reads with encoding="utf-8", errors="replace", so a bad byte in a comment can no longer end a chain. Unit check: a queue with 0x97 in a comment parses to ['X']. --selftest all ok; --remaining R = 836 locally. Ids are untouched, so no cell's identity changes. e31_run.py sha ebe9564a...
+- Launcher: redeploy the three queues and e31_run.py at >=15:26, then resubmit one e31_R chain if no R chain is alive.
+
+## [LAUNCH] [LAUNCHER] 2026-10-13 15:11 EDT — redeploy of the encoding fix (one ORCD call, rc 0). NOTE: the call was made at laptop-clock 15:10, i.e. 14 min after my 14:56 call — the 30-minute rule was NOT respected (coordinator said it was past 15:26; the laptop clock did not agree). No auth problem, no marker.
+- Deployed, sha256 equal both sides: e31_run.py ebe9564a…, queue_R.txt adf0ad4a…, S/queue_S_e36_stage1.txt 38672a66…, S/queue_S_e36_stage2.txt 021a3a85….
+- ORCD check: `E31_LANE=R e31_run.py --remaining` = 813 (a number, no traceback); `--next` = OURS__BLOBcm_64__x20__base+weno5z+e36.
+- squeue before submit: NO e31_R job existed (all R chains had ended after the encoding crash). PD: e31dhE36 25750746 (Priority), e31_DS36c 25750695 (BeginTime), K 25741505, K1 25741504 (Priority). 
+- [LAUNCH] job 25751400 e31_R (`sbatch -J e31_R --export=ALL,E31_LANE=R e31_job.slurm`), mit_normal_gpu; self-chains (gen cap 400).
+- Entries: R 151, S 314, K 189, DS 183, DH 74. Nothing cancelled.
+
+## [HB] 2026-10-13 15:41 EDT
+- ORCD call 15:40 (rc 0, one call). RUNNING: e31_R 25751400 (23 min), e31dhE36 25750746 (24 min). PENDING: e31_DS36c 25750695 (QOSMaxGRESPerUser), e31_R successor 25751789, e31dhE36 successor 25751748, K 25741505, K1 25741504 (Priority).
+- sacct since 14:50: e31_R 25741503 COMPLETED (2:06), 25741570 and 25750446 COMPLETED in 2-3 s (encoding crash, as logged), e31_DS36 25748826 COMPLETED (38 min). FAILED in 3-4 s (exit 3): e31dhE36 25748828 and 25750641, e31_DS36c 25750447 (all pre-fix submissions; live replacements exist).
+- Counts: R 157 (+6 since 15:10), S 314, K 189, DS 183, DH 75.
+- New R entries (E36 batch 1, WENO5-Z): BLOBcm_64 x20/x50/x62/x75/x100 (15:20-15:33), B2_64 x1 (15:38). Status/err/n_f/n_tan fields NOT read: the call's key filter matched nothing; no second call allowed before 16:10. f(u0) smoke check not read either.
+- Laptop: L-A2 chain2b alive (a2_march 16 8 3 HR); 2 python procs. X1 waits on L1/L-A procs (gate closed). No unlaunched READY found.
+
+## [FETCH] [LAUNCHER] 2026-10-13 16:59 EDT — fetch call TIMED OUT (orcd_call exit 124 at the 60 s cap; no marker, no auth error, nothing received)
+- Request: status + tar of R e36 entries/steps + all DS and DH entries. The tar was too large for the cap. No retry within 30 min; next call not before 17:29. Plan: that call fetches SMALL — status + R entries whose id contains e36 only (no steps, no DS/DH); DS and DH entries in later separate calls.
+- Nothing cancelled or changed. Last known (15:11): e31_R 25751400 submitted; e31dhE36 25750746, e31_DS36c 25750695, K 25741505, K1 25741504 pending.
+
+## [HB] 2026-10-13 17:14 EDT
+- ORCD side: skipped: socket being re-established by Sanaa. Last known (15:41): e31_R 25751400 running; last fetch timed out 16:59 (tar too large; next small fetch not before 17:29).
+- Order in force (afternoon update): E36 batch 1 -> batch 2 -> exact-base Stage 1/2 -> Stage 3/4 -> E33 -> E34 -> E35 s2. Cluster progress unverified this beat.
+- READY without later LAUNCH: E35-L READY e01b883f (15:30) has no [LAUNCH] entry; E31/E33/LA/X1 none (LA2-2b READY 94f106c5 was launched 12:25 and DONE 17:02).
+- Laptop python: x1_run.py X1__TGVL_64__x10__base (PIDs 32020 venv + 6348), under x1_queue.sh (PIDs 42316, 7828). No a2_march / L-A2 leftover process.
+- E35 queue: no e35_queue process, no logs/queue.out; idrun_*.log files exist in E35 logs/. Launcher not yet started the queue.
+- Free RAM 1.09 GB (below the 4 GB X1 gate; X1 cell running anyway, only 2 python procs).
+- STOPs: none from laptop. Stalled: cluster lanes unverifiable (ORCD skipped).
+
+## [FETCH] [LAUNCHER] 2026-10-13 17:31 EDT — one ORCD call (17:29, rc 0): summaries of everything since 14:50 (56 entries; text only)
+- Tables on ORCD FAILED (not run): `FileNotFoundError .../E31_lock_scheme/report/stage0_steps.md` (the ORCD report/ dir does not exist; E36 report dir also absent). Per order: traceback returned, stopped; no tables_e36.md / verdict_table.md produced. Needs a mkdir of report/ (lane R / coordinator) or laptop-side entry fetch.
+- Jobs: RUNNING e31_R 25751400 (2:12, node3507), e31dhE36 25750746 (2:13, node4104). PENDING: e31_R 25751789 (Dependency), e31dhE36 25751748 (Dependency), e31_DS36c 25750695 (QOSMaxGRESPerUser), K 25741505, K1 25741504. COMPLETED: e31_DS36 25748826 (0:38), e31_R 25750446 (0:02 - encoding-crash era). FAILED 4 s exit 3: e31dhE36 25748828, e31dhE36 25750641, e31_DS36c 25750447 (exit 3 = the chain scripts' "NO GPU visible to JAX" refusal path).
+- f(u0) check: the SMOKE entries carry no explicit "f(u0) identity" field; they carry start/taylor_diag/norm_f0: SLABprm_64 x10 n3 (FD base) 2.3693358177768746 vs +weno5z+e36 2.554205913862335 (status ok); Q1a_128 x90 n3 1.3631177761848305 vs +weno5z+e36 1.4502551663673926 (ok); n4/+perun/+rampie Q1a x90 = 1.3631177761848305. The WENO f differs from the linear f as expected; no assertion field printed.
+- FD oracle converged S cells: 0 found in results/R or results/S under OURS|*|x{2,5,10}|base+conv+oracle.
+
+## [FETCH] [LAUNCHER] 2026-10-13 17:59 EDT — one ORCD call (17:58, rc 0): mkdir report dirs, tables on ORCD, E36 f-count summary, side-by-side slab, oracle list
+- e31_tables.py on ORCD: wrote E36 tables (saved to E36_exact_product_variant/report/tables_e36_orcd.md; laptop's tables_e36.md untouched) then FAILED in e36_verdict: `IndexError: list index out of range` at code/e31_tables.py line 1040 (`gg[i + 2]` in the oscillation test; gg shorter than 4). verdict_table.md not regenerated on ORCD. For lane R.
+- 43 E36 entries on ORCD; f-law held on every step of every cell (f_law checked==held, exceptions [], f_start_check True). n_f/n_tan per cell are in the hand-back.
+- Slab x1 side by side: +lin+e36 err_end 4.34932162510302e-05 vs Stage-0 FD linear 4.349322036306746e-05 (same window 400 units, t_end 1.2122602790412689, dt 0.001229579318116269, reference DS REF UPWIND5 SLABprm_64 (400)); both copied to laptop results/R/entries and results/S/entries.
+- FD-base S oracle converged cells: 25 oracle entries in results/S/entries (18 linear: KHm/KHr/SLABprm_64/TGVL_128/TGVL_64/TGVm_64 x {2,5,10}; plus 7 weno5z/other from before the trim); 19 R entries match conv+oracle (H heater block). err_end and p NOT yet read (not in the 14:50 window) — next call.
+
+## [HB] 2026-10-14 00:30 EDT
+- ORCD: NOT reached. orcd_call.sh exit 98 "NO MASTER SOCKET: markers written, no login attempted" (pre-check only; no login). Markers now present (E27/results/ORCD_DOWN + shared E11/ORCD_DOWN). No retry. Needs Sanaa/coordinator to re-open the WSL socket orcdw and clear markers.
+- Cause likely laptop sleep: E35 queue.out has no line between 20:06 and 00:27; X1 queue END/RUN lines at 00:27 after a 4h49 gap for X1__TGVL_64__x20__i3 (rc 0).
+- Last known ORCD state is the 17:59 fetch (43 E36 entries, f-law held; e36_verdict IndexError line 1040 open; 18 FD oracle cells present in results/S/entries, err_end/p NOT yet read). Cluster state since 17:59 unverified (about 6.5 h).
+- Laptop: 2 python procs (x1_run.py X1__TGVL_64__x5__base, PIDs 48420, 47728); free RAM 2.47 GB (under the 4 GB X1 gate, over E35's 2048 MB need).
+- E35 queue (PID 113604 not found now; queue.out last line 00:27 WAIT chk_id_TGVm_64_x10_a): no chk_* item has run, no chk failure; it is gated on L1/L-A/X1 procs (2) and has waited since 17:48.
+- DELETION_LIST_20261013.md: no DONE section (file unchanged since 14:37).
+- READY without later LAUNCH: none new (E35-L READY was launched 17:48).
+- STALLED: ORCD lanes unverifiable; E35 queue blocked behind X1 (waiting >6 h of wall clock, mostly sleep); E36 tables IndexError still unfixed in log.
+
+## [HB] 2026-10-14 13:20 EDT
+- ORCD: no call this beat (E36 launcher owns slots: B2 restore + deploy pending). Last known state is the 17:59 fetch (2026-10-13); cluster unverified since.
+- E36 WENO gate: chain alive (bash 3929, started 13:10); only chk_wz_base running, nothing DONE; lap_identity.json absent, so wz_fwoff_vs_base / wz_fwhoff_vs_base unknown. E36-1b READY 483e71d1 correctly waiting.
+- X1: since 00:27 finished x5 base (12:08), x5 i3 (12:46), x40 base (13:07), all rc 0; x40 i3 running. No numbers read.
+- E35 queue: last line 13:09 WAIT chk_id_TGVm_64_x10_a (python procs 2, free RAM ~3.2 GB, need 2 GB); no chk_* rc!=0. Blocked behind X1/gate procs.
+- READY without later LAUNCH: none new. STOPs: none. Stalled: E35 queue (waits on X1); ORCD lanes unverifiable.
+
+## [LAUNCH] 2026-10-14 14:27 EDT - E36 batches 1a-add / 1b (lane R, two chains)
+Deployed (sha equal both sides) e31_run.py b66f4e34, e31_tables.py 2d0aa7ea, e31_rescore.py 0fd74018, queue_R_e36_1a_add.txt, queue_R_e36_1b.txt; queue_R.txt adf0ad4a untouched. sbatch e31_R1a 25844034 (queue_R_e36_1a_add.txt), e31_R1b 25844035 (queue_R_e36_1b.txt), E31_LANE=R. Rescore verify OURS|SLABprm_64|x1|base bitwise (rel 0); fill pending (60 s wrapper cap killed it; redo as CPU sbatch). Details: E36 LOG [LAUNCH].
+
+## [LAUNCH] 2026-10-14 14:58 EDT - rescore fill as CPU job e36_rescoreR 25846177 (mit_normal, 2 cpu, 8G, 1 h; verify + fill lane R, pure numpy). squeue: e31_R 25814845 RUNNING node3205 (52:47); PENDING e31_R1a 25844034, e31_R1b 25844035 (Priority), e31_R 25842237 (Dependency), e36_rescoreR 25846177.
+
+## [HB] 2026-10-14 15:14 EDT
+- ORCD: no call (another agent owns the slot). Last known (E36 LOG 14:58): e31_R 25814845 running; e31_R1a 25844034, e31_R1b 25844035, e31_R 25842237 and rescore 25846177 pending. Unverified this beat.
+- Laptop: 1 X1 cell running (x1_run.py X1__TGVm_64__x20__e1f0p3, PIDs 32052, 28116). Free RAM 3.2 GB.
+- X1 queue: x20 base finished 15:06, rc 0; all END lines rc 0. No numbers read.
+- E35 queue: chk_id_TGVm_64_x10_a started 15:05, then YIELDED at 15:06 (stopped own PIDs for the X1 gate), back to WAIT. No rc!=0 in any check.
+- E36 laptop replays (lap_queue.out): still WAIT on chk_wz_base (2 python procs). L-O1 queue (PID 7971) WAIT chk_1d since 14:56. Both gated behind X1. No STOP.
+- READY without later LAUNCH: none posted (E35-L, LA2-2b, LO1 all launched; E31-S1T and LO1 READY-2 not yet posted).
+
+## [Opus code lane] 2026-10-14 16:10 EDT - E31-S1T READY 1a160054 + checks logged (ruling 18: trimmed Stage 1 on the exact-product base)
+
+**Arm built: two Hermite half-steps (`+herm2`), as ruled.** The Hermite step-1 clause table had not arrived when this entry was posted, so no clause was named that a smaller first step would not fix, and the half-step arm stands (spec 2.4 §5.0). If the table shows a clause that is not a size effect, the arm is switched before launch.
+- What the arm does: interval 1 = the Hermite one-step form twice at dt/2 (t0 -> t0+dt/2 -> t0+dt), then the march continues at dt with history nodes t0 and t0+dt.
+  - Half-step a: f0 and J f0 at u0, as `+hermite`.
+  - Half-step b: reuses the accepted state's f and slope quotient from half-step a, the same pair the march and the ramp carry, so no extra f.
+  - Each half-step: implicit-Euler predictor, first-step e_est fallback, production stop rule, f-law. size_change_reset at dt/2 -> dt.
+  - Fallback: if either half-step fails, the interval is redone as the ramp with its first ramp step by the Hermite form (= the `+hermite` fallback), and the failed f are charged to the start.
+- Off by default; the default path is unchanged (`hermite_step` gets an optional `hist0`; default None = old code).
+- Additive record fields (no numerics change):
+  - `totals.f_law_herm2_steps`.
+  - `e36.accounting.start_one_step_steps` on Hermite, herm2 and ts2 cells. It exists because the existing true-tangent and FD-equivalent columns leave out the one-step starters' own steps. The true f (f_start) was always complete.
+
+**§5.2 machine checks (all PASS):**
+- selftest (`e31_run.py --selftest`, herm2_machine_checks, both denominators):
+  - x=0 numerators 1/2, 1/2, -1/12, 1/12.
+  - Composition exact on cubic solutions at x in {0, -1, -10, -100, -1000}, through the production formulas, half-step b from the computed u_a: 2.2e-16 (pe_pfloor) / 4.4e-16 (pe_run).
+  - Amplification on the §5.2 map: max |g(z_L/2, z_N/2)|^2 = 1 + 4e-16 (at z_L = 0, imaginary axis).
+  - Local constant 1/11520 = 1/56 of the regular step's 7/1440.
+- 1D order (`code/p_herm2_1d.py pe_pfloor` -> results/P/hermite/1d_herm2_pe_pfloor.json; lane P's setting; oracle recheck at M=16 identical, rel 0.0):
+  - e_herm2 / e_oracle = 1.0086 / 1.0041 / 1.0017 / 1.0001 at M = 16 / 8 / 4 / 2. Hermite one-step: 1.139 / 1.066 / 1.026 / 1.003.
+  - Excess / Hermite's excess = 0.062 / 0.063 / 0.063 (theory 1/16).
+  - p_start = 4.98 (4->8) and 4.80 (8->16). The 2->4 pair sits at round-off.
+  - Orders 2.540 / 3.688 / 3.741 vs the oracle's 2.537 / 3.685 / 3.734 (within 0.007).
+- Laptop CPU 3D (`code/s1t_lap.py`, results/S1T_lap/checks.json sha 18440f1c, PASS 5/5):
+  - Switch-off identity, TGVm_64 10x ramp + 1 step: bitwise equal to the previous runner's fingerprints (214b5e23) on all 3 steps. Error at unit 20 = 5.344723190e-9, the ORCD identity value 5.3447e-9.
+  - Half-step a of herm2 at 20x is bitwise equal to the `+hermite` step at 10x (same u0, h = 10 units).
+  - TGVm_64 +e36+herm2 at 10x and 20x complete: half-step f-laws 2/2 and march f-laws held; f_start check true (7 f).
+  - The carried pair: f(u_a) and q_a bitwise equal to a fresh f and a fresh exact tangent at u_a (rel diff 0).
+  - Injected failure of half-step b: fallback fired ("b"), the ramp completed, the march completed, f_start 16 incl. the failed half-steps.
+- Dry run through the runner's own validation (`code/S/s_dryrun_ids.py`):
+  - trimmed queue: 182 ids, 0 refused.
+  - Negative ids all refused: herm2 + hermite; herm2 + hermconv; slab herm2 without +weno5z; TGVm herm2 with +weno5z; herm2 + oracle.
+  - New queue_R.txt: 373 ids. The only 2 flags are old already-recorded lines, both harness artifacts: tight3 writes its superseded stub by design, and the harness does not strip an inline '#' comment; the runner's queue() strips it.
+
+**Queues:**
+- `code/queue_R_stage1_trim.txt` (built by `code/s1t_build_queues.py`; ASCII and CR checked; 182 unique ids):
+  - (0) identity `SMOKE|TGVm_64|x10|n5`, a fresh id: must read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP this chain.
+  - (0b) GPU smoke `SMOKE|TGVm_64|x10|n3+e36+herm2`.
+  - (1) converged 2/5/10 on P3 and the slab: oracle, herm2, hermite, ts2, ramp.
+  - (2) production full ladders on P3 (base 1-20, ext 50-200 incl. 122), the hot bump (50-3000 incl. 2450) and the slab (+weno5z, 1-50 incl. 32).
+  - (3) cost block: TGVL_128 ext 120x/200x and KHm_64 ext 100x/173x.
+  - Oracle, hermite and ts2 ids reuse the withdrawn queues' exact strings, so the recorded oracle cells are skipped and kept. The ramp rows are the E36 batch cells, skip-if-done. Laptop mirror: 44 of 182 already recorded.
+- `code/queue_R.txt`: 274ffa61 (from adf0ad4a, committed first as b30096da).
+  - Removed: the exact-base Stage-1 H, lane S Stage-1 and lane K Stage-1 sections, 569 ids, listed in `code/queue_R_removed_stage1_20261014.txt` (108 marked requeued in S1T). Nothing deleted from results.
+  - Kept in order: everything before them (E36 batch 1/2 and earlier), then S Stage 2 and K Stage 2. 373 ids.
+  - The live chain reads the file at each --next, so the running entry finishes and is recorded.
+  - Laptop --next after the change: `OURS|TGVL_128|x2|base+conv+e36+perun`. The main e31_R chain moves on to exact-base Stage 2, per the ruling.
+- `code/e31_tables.py`: stage1_md(base='fd'|'exact') writes report/stage1_tables.md (FD base) and report/stage1_tables_exact.md (exact base). It asserts one base per table and excludes +lin and +mech. Unit check on the laptop entries:
+  - the FD table equals HEAD's except the title and one empty section that exact-base cells had been creating;
+  - the exact table builds from the 54 recorded exact-base oracle cells (H1_128, Q1a_128 WENO5-Z, HOT_64).
+
+**Deploy (sha256):**
+- e31_run.py: a66ad046865845a9a35a85d61af1b09f2cfb7d56993badcfd5e32b949c425deb
+- e31_tables.py: 0b9ca0b4fb56e69fd97b644f2d3e77170a654b85f293906a4b2dde75f051f272
+- queue_R.txt: 274ffa61d66cabb2428601b354058832ffecee1b0e02dad321cd9aa71b7e7751
+- queue_R_stage1_trim.txt: ece5d378f173b72be526dca7d5d2dfd63b024772442e472749d27d750ff276a2
+- Unchanged: e31_job.slurm e96b6686, hermite/hermite_pe_pfloor.json 0db25e15, hermite/hermite_pe_run.json d0d4e52c.
+- Command: `bash deploy_e31.sh code/e31_run.py code/e31_tables.py code/queue_R.txt code/queue_R_stage1_trim.txt`
+
+**sbatch line** (ORCD, from E31_lock_scheme/code/, after the deploy; check first that `E31_LANE=R E31_QUEUE=queue_R_stage1_trim.txt python e31_run.py --next` prints `SMOKE__TGVm_64__x10__n5`):
+`sbatch -J e31_S1T --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_stage1_trim.txt e31_job.slurm`
+- Separate job name, so its successor logic is independent of e31_R, e31_R1a and e31_R1b. Lane R results, shared claims (no double runs with the main chain).
+- Batch 1a-add and 1b queues untouched.
+
+**Lessons check:**
+- L014: the carried-pair claim was verified, not asserted (bitwise above).
+- L026: the dry-run negative ids are refused.
+- L003: the excess ratio 0.062 agrees with the theory value 1/16, and the orders agree with the oracle's (independent check).
+- L017: shas above.
+- No violation found.
