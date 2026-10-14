@@ -1,0 +1,36 @@
+# L-O1 laptop queue: '<est_gb> <tag> <script> <args>'.  chk_* items gate everything after them (a failure stops the queue).
+1.0 chk_1d lo1_checks.py 1d
+2.0 chk_3d lo1_checks.py 3d
+# 1D heated-wave library: base (kappa x 1), arm (a) phi, arm (c) smooth control, arm (b) kappa x 0.3 / x 3
+1.0 1d_wave_rest_h30_base_k1 lo1_1d.py wave_rest_h30 base 1
+1.0 1d_wave_rest_h30_phi_k1 lo1_1d.py wave_rest_h30 phi 1
+1.0 1d_wave_rest_h30_smooth_k1 lo1_1d.py wave_rest_h30 smooth 1
+1.0 1d_wave_rest_h30_base_k0p3 lo1_1d.py wave_rest_h30 base 0.3
+1.0 1d_wave_rest_h30_base_k3 lo1_1d.py wave_rest_h30 base 3
+1.0 1d_wave_m03_h30_base_k1 lo1_1d.py wave_m03_h30 base 1
+1.0 1d_wave_m03_h30_phi_k1 lo1_1d.py wave_m03_h30 phi 1
+1.0 1d_wave_m03_h30_smooth_k1 lo1_1d.py wave_m03_h30 smooth 1
+1.0 1d_wave_m03_h30_base_k0p3 lo1_1d.py wave_m03_h30 base 0.3
+1.0 1d_wave_m03_h30_base_k3 lo1_1d.py wave_m03_h30 base 3
+1.0 1d_wave_rest_r5_base_k1 lo1_1d.py wave_rest_r5 base 1
+1.0 1d_wave_rest_r5_phi_k1 lo1_1d.py wave_rest_r5 phi 1
+1.0 1d_wave_rest_r5_smooth_k1 lo1_1d.py wave_rest_r5 smooth 1
+1.0 1d_wave_rest_r5_base_k0p3 lo1_1d.py wave_rest_r5 base 0.3
+1.0 1d_wave_rest_r5_base_k3 lo1_1d.py wave_rest_r5 base 3
+1.0 1d_wave_m03_r5_base_k1 lo1_1d.py wave_m03_r5 base 1
+1.0 1d_wave_m03_r5_phi_k1 lo1_1d.py wave_m03_r5 phi 1
+1.0 1d_wave_m03_r5_smooth_k1 lo1_1d.py wave_m03_r5 smooth 1
+1.0 1d_wave_m03_r5_base_k0p3 lo1_1d.py wave_m03_r5 base 0.3
+1.0 1d_wave_m03_r5_base_k3 lo1_1d.py wave_m03_r5 base 3
+# Taylor-Green 16^3 kappa x 8
+2.0 3d_N16_base_k1 lo1_3d.py 16 base 1
+2.0 3d_N16_phi_k1 lo1_3d.py 16 phi 1
+2.0 3d_N16_base_k0p3 lo1_3d.py 16 base 0.3
+2.0 3d_N16_base_k3 lo1_3d.py 16 base 3
+# Taylor-Green 32^3 kappa x 4 (phi last: the longest item, ~5-6 h)
+3.0 3d_N32_base_k1 lo1_3d.py 32 base 1
+3.0 3d_N32_base_k0p3 lo1_3d.py 32 base 0.3
+3.0 3d_N32_base_k3 lo1_3d.py 32 base 3
+3.0 3d_N32_phi_k1 lo1_3d.py 32 phi 1
+# the table (cheap; rerun by hand any time: python lo1_table.py)
+0.2 table lo1_table.py

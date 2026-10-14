@@ -1,0 +1,122 @@
+{
+ "phi_x0_scalar": {
+  "diffs": {
+   "P": 0.0,
+   "Wnp1": 1.1102230246251565e-16,
+   "Wn": 5.551115123125783e-17,
+   "Wnm1": 1.0408340855860843e-17,
+   "Wd": 2.7755575615628914e-17
+  },
+  "max": 1.1102230246251565e-16,
+  "ok": true
+ },
+ "phi_x0_matrix": {
+  "max_abs": 2.42861286636753e-17,
+  "ok": true
+ },
+ "phi_dense_vs_quad": {
+  "x_max": 135.44312891673823,
+  "rel": {
+   "eX": 2.463901064578079e-15,
+   "Wnm1": 4.741770946578413e-15,
+   "Wn": 2.386089908061386e-15,
+   "Wnp1": 1.5377341508161151e-15,
+   "Wd": 1.8802082687769735e-15
+  },
+  "max": 4.741770946578413e-15,
+  "ok": true
+ },
+ "krylov_vs_dense": {
+  "tol": 1e-13,
+  "rel": {
+   "F": 7.443998626777469e-13,
+   "Lhs": 3.158585314539176e-14
+  },
+  "max": 7.443998626777469e-13,
+  "ok": true
+ },
+ "hllc_parts": {
+  "bitwise": true,
+  "ok": true
+ },
+ "smooth_delta0_wave_rest_h30": {
+  "rel_delta0": 1.8236357092558062e-16,
+  "rel_delta1e-3": 6.103293036659997e-14,
+  "ok": true
+ },
+ "smooth_delta0_wave_m03_r5": {
+  "rel_delta0": 1.5518485606509828e-16,
+  "rel_delta1e-3": 3.664630156983898e-14,
+  "ok": true
+ },
+ "smooth_off_bitwise": {
+  "orig_object": true,
+  "f_bitwise": true,
+  "on_changes_f_rel": 3.111289044598498e-12,
+  "ok": true
+ },
+ "dconv_1d": {
+  "cases": {
+   "roundoff": {
+    "got": [
+     false,
+     false,
+     true
+    ],
+    "want": [
+     false,
+     false,
+     true
+    ]
+   },
+   "stall": {
+    "got": [
+     false,
+     false,
+     true
+    ],
+    "want": [
+     false,
+     false,
+     true
+    ]
+   },
+   "no_stall_fast": {
+    "got": [
+     false,
+     false,
+     false
+    ],
+    "want": [
+     false,
+     false,
+     false
+    ]
+   }
+  },
+  "ok": true
+ },
+ "switch_off_step": {
+  "sha_lo1": "6cef53b70517f0059b50c3750ea36f02d8f79deb094a3884767b08e923263990",
+  "sha_bare": "6cef53b70517f0059b50c3750ea36f02d8f79deb094a3884767b08e923263990",
+  "stop": [
+   "S0_dconv_diag",
+   "S0_dconv_diag"
+  ],
+  "ok": true
+ },
+ "f_law": {
+  "note": "1D: not applicable (StepA counts FGMRES products and the first-step FD product in its own counters; the f-law is checked on the 3D path)",
+  "ok": true
+ },
+ "ALL_OK": true,
+ "code_shas": {
+  "lo1_1d.py": "aa5f69b0df00c55d",
+  "lo1_3d.py": "02f90745d2f6f1ca",
+  "lo1_checks.py": "c640a695af421215",
+  "lo1_common.py": "a9bf5d4c5bdae847",
+  "lo1_kink.py": "e24e099f42a65796",
+  "lo1_queue.sh": "c5a66043c7b47228",
+  "lo1_table.py": "479481918db96779"
+ }
+}
