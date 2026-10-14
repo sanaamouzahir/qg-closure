@@ -163,6 +163,14 @@ REFS_DEFAULT = {   # the E31 references (ORDERS J2; lanes DH / DS / K, LOG.md 20
     "BLOBcm_64": {"dir": P31 + "/K/ref", "key": "BLOBcm_64_lin", "recon": "UPWIND5", "src": "lane K REF (linear arm)"},
     "B2_64": {"dir": P31 + "/K/ref", "key": "B2_64_lin", "recon": "UPWIND5", "src": "lane K REF (linear arm)"},
     # WENO5-Z arm of KHr / KHm (lane DS): folder to be posted in LOG.md -> refs.json or here
+    # E36 1.1 WENO5-Z references of the slab and the weak heater (coordinator 2026-10-14; folders read from the entries
+    # results/DS/entries/REF__SLABprm_64_wz.json and results/DH/entries/REF__Q1a_128_wz.json: ref_dir, recon WENO5Z,
+    # t0 / h_RK3 equal to the runner's cases (slab 0.7204285517947614 / 0.001229579318116269, heater
+    # 0.6000003901903609 / 2.3096753100284842e-05), status ok)
+    "SLABprm_64@WENO5Z": {"dir": P31 + "/DS/ref", "key": "SLABprm_64_wz", "recon": "WENO5Z",
+                          "src": "lane DS REF SLABprm_64_wz (WENO5-Z, RK3 h/4, 0..400)"},
+    "Q1a_128@WENO5Z": {"dir": P31 + "/ref", "key": "Q1a_128_wz", "recon": "WENO5Z",
+                       "src": "lane DH REF Q1a_128_wz (WENO5-Z, RK3 h/4, to 4050)"},
 }
 REFS_LEGACY = {   # SMOKE entries only (wiring of the error path): pre-E31 references, NOT valid for E31 tables (J2)
     "H1_128": {"dir": "/orcd/pool/005/sanaamz/E26/ref", "recon": "UPWIND5", "src": "E26 REF (9000 h window)"},
@@ -289,7 +297,9 @@ def queue():
     p = queue_file()
     if not os.path.exists(p):
         return []
-    return [x.split("#")[0].strip() for x in open(p) if x.split("#")[0].strip()]
+    # errors="replace": a non-UTF-8 byte in a comment (cp1252 dash, 2026-10-13) must not crash --next and end the chain;
+    # a non-ASCII byte inside an id still fails loudly at the entry's own validation
+    return [x.split("#")[0].strip() for x in open(p, encoding="utf-8", errors="replace") if x.split("#")[0].strip()]
 
 
 def epath(eid):
@@ -1194,6 +1204,7 @@ def e36_cls(base, cx):
       xslope  the slope Ndot = (J - L_n) f by ONE tangent application, J f = jvp(f, u; f(u)), no epsilon; item 5 off
     Tangent applications are counted (_e31_ntan); f is counted as before (n_f = n_p + 1 per step)."""
     jC = cx.ops._jC
+    jCp = FW["jC"] if FW["on"] else jC                # 1b: chord products by the frozen tangent; slope stays exact
     xt, xs = E36["xtan"], E36["xslope"]
 
     class E36Step(base):
@@ -1211,7 +1222,7 @@ def e36_cls(base, cx):
                     return base.jfd(self, v, cat, diag)
                 self._e31_ntan = getattr(self, "_e31_ntan", 0) + 1
                 pt = self.Au if hasattr(type(self), "n_clear") else self.un
-                return jC(pt, v)
+                return jCp(pt, v)
     E36Step.FMm = F.R.FM
     E36Step.__name__ = "E36Step_" + base.__name__
     return E36Step
@@ -1232,17 +1243,178 @@ def fd_equiv(rec, fam, ramp, first_regular):
     return 2 * (npas + 1) - delta + CV[fam] * nK
 
 
+# ---------------------------------------------------------------- E36 batch 1b: the frozen-weight tangent (ORDERS 17:50)
+FW = {"on": False, "hllc": False, "active": False, "hllc_active": False, "jC": None}
+FW_ARMS = ("fw", "fwh")
+
+
+def fw_base_id(eid):
+    """The batch-1 cell of a 1b id: the same id without '+fw' / '+fwh'."""
+    p = eid.split("|")
+    return "|".join(p[:3] + ["+".join(o for o in p[3].split("+") if o not in FW_ARMS)])
+
+
+def fw_gate(eid):
+    """Batch 1b runs on the FAILING rungs of batch 1 only: if the batch-1 cell (fw_base_id) is recorded and completed
+    its window, the 1b cell is recorded as not_run (no run, no GPU).  A missing or failed batch-1 cell -> the 1b cell
+    runs.  Returns the not_run row or None."""
+    b = fw_base_id(eid)
+    if not done(b):
+        return None
+    try:
+        r = json.load(open(epath(b))).get("row") or {}
+    except Exception:
+        return None
+    if r.get("status") == "ok" and r.get("completed"):
+        return {"status": "not_run:base_rung_completed", "base_entry": b,
+                "why": "E36 1b runs on the failing rungs of batch 1 only (ORDERS 17:50); the batch-1 cell completed"}
+    return None
+
+
+def tangent_cost_fn(cx, jfn, n=11):
+    """tangent_cost for an arbitrary tangent function jfn(u, v) (the 1b frozen tangent): median of n, interleaved
+    with f, one untimed call of each first."""
+    S6 = Z.S6
+    u0 = cx.S.u
+    v = S6.sync(cx.ops._f(u0))
+    S6.sync(jfn(u0, v))
+    tf, tj = [], []
+    for _ in range(n):
+        t1 = time.perf_counter()
+        S6.sync(cx.ops._f(u0))
+        tf.append(time.perf_counter() - t1)
+        t1 = time.perf_counter()
+        S6.sync(jfn(u0, v))
+        tj.append(time.perf_counter() - t1)
+    tf.sort()
+    tj.sort()
+    return {"t_f_median_s": tf[n // 2], "t_jvp_median_s": tj[n // 2], "jvp_over_f": tj[n // 2] / tf[n // 2], "n": n}
+
+
+def weno_weights(u0, u1, u2, u3, u4, dr, eps):
+    """WENO5-Z (Borges 2008, exponent 1) weights by the live instance's formula; also returns beta_0 - beta_2."""
+    jnp = Z.jnp
+    b0 = 13.0 / 12.0 * jnp.square(u0 - 2 * u1 + u2) + 0.25 * jnp.square(u0 - 4 * u1 + 3 * u2)
+    b1 = 13.0 / 12.0 * jnp.square(u1 - 2 * u2 + u3) + 0.25 * jnp.square(u1 - u3)
+    b2 = 13.0 / 12.0 * jnp.square(u2 - 2 * u3 + u4) + 0.25 * jnp.square(3 * u2 - 4 * u3 + u4)
+    tau = jnp.abs(b0 - b2)
+    al = [dr[k] * (1.0 + tau / (bk + eps)) for k, bk in enumerate((b0, b1, b2))]
+    S_ = al[0] + al[1] + al[2]
+    return [a / S_ for a in al], b0 - b2
+
+
+def install_fw(cx):
+    """E36 batch 1b (ORDERS 17:50).  A SECOND tangent, used ONLY for the chord products J v of Newton (E36Step.jfd):
+      +fw   the WENO5-Z nonlinear weights held fixed: d y = sum_k omega_k d p_k with omega = stop_gradient(omega(u)),
+            i.e. the JVP of sum_k stop_gradient(omega_k) p_k (the weight derivatives ~ tau_5 / beta_k^(3/2) removed);
+      +fwh  the same plus the HLLC wave selection frozen: stop_gradient on the signal speeds S_L, S_R and on the contact
+            speed S* (they decide the branch: sign(S*), min(S_L, 0), max(S_R, 0); the branch indicators themselves
+            carry no derivative, the speeds that select them do).
+    The residual is UNCHANGED: f, the true residual G and the slope Ndot = (J - L_n) f keep the exact tangent
+    (ops._f / ops._jC trace the instance methods with the freeze flags off, i.e. the original stable-tangent WENO and
+    the stock HLLC).  Checked here, per cell, at u0: ops._f(u0) and ops._jC(u0, f0) bitwise equal to fresh jits taken
+    BEFORE the wrappers were installed (assert -> the cell records an error, never runs a changed residual); the
+    frozen tangent's relative difference from the exact one along f0 is recorded."""
+    jax, jnp = Z.jax, Z.jnp
+    RC = cx.ops.RC
+    rs = RC.ss.convective_flux_solver.reconstruction_stencil
+    assert type(rs).__name__ == "WENO5Z", ("1b frozen weights need the WENO5-Z stencil", type(rs).__name__)
+    u0 = cx.S.u
+    f_ref = jax.jit(RC.f)(u0)
+    j_ref = jax.jit(lambda u, w: jax.jvp(RC.f, (u,), (w,))[1])(u0, f_ref)
+    prev = rs.reconstruct_xi
+    dr, cr, eps = rs._dr, rs._cr, rs.eps
+    cache = {}
+
+    def build(axis, j):
+        S_ = rs.s_[j][axis]
+
+        @jax.custom_jvp
+        def rec(b):
+            return prev(b, axis, j)
+
+        @rec.defjvp
+        def rec_jvp(primals, tangents):
+            (b,), (db,) = primals, tangents
+            y = rec(b)
+            u = [b[s] for s in S_]
+            d = [db[s] for s in S_]
+            om, _ = weno_weights(*u, dr=dr, eps=eps)
+            om = [jax.lax.stop_gradient(w) for w in om]
+            dp = [cr[0][0] * d[0] + cr[0][1] * d[1] + cr[0][2] * d[2],
+                  cr[1][0] * d[1] + cr[1][1] * d[2] + cr[1][2] * d[3],
+                  cr[2][0] * d[2] + cr[2][1] * d[3] + cr[2][2] * d[4]]
+            return y, om[0] * dp[0] + om[1] * dp[1] + om[2] * dp[2]
+        return rec
+
+    def new(buffer, axis, j, dx=None, **kw):
+        if not FW["active"]:
+            return prev(buffer, axis, j, dx=dx, **kw)
+        k = (axis, j)
+        if k not in cache:
+            cache[k] = build(axis, j)
+        return cache[k](buffer)
+    new._e2_stable_tangent = getattr(prev, "_e2_stable_tangent", False)
+    new._e36_frozen_weights = True
+    rs.reconstruct_xi = new
+    info = {"arm": "fwh" if FW["hllc"] else "fw", "weights": "stop_gradient (frozen) in the chord tangent",
+            "stencil_class": type(rs).__name__, "prev_stable_tangent": bool(new._e2_stable_tangent)}
+    if FW["hllc"]:
+        rsol = RC.ss.convective_flux_solver.riemann_solver
+        assert type(rsol).__name__ == "HLLC", ("1b +fwh needs the stock HLLC solver", type(rsol).__name__)
+        ss0, sst0 = rsol.signal_speed, rsol.s_star
+
+        def ss_w(*a, **k):
+            out = ss0(*a, **k)
+            return tuple(jax.lax.stop_gradient(x) for x in out) if FW["hllc_active"] else out
+
+        def sst_w(*a, **k):
+            out = sst0(*a, **k)
+            return jax.lax.stop_gradient(out) if FW["hllc_active"] else out
+        rsol.signal_speed, rsol.s_star = ss_w, sst_w
+        info["hllc"] = "stop_gradient on S_L, S_R (signal_speed) and S* (s_star) in the chord tangent"
+        info["riemann_solver"] = type(rsol).__name__
+
+    def _jfw(u, w):
+        FW["active"], FW["hllc_active"] = True, FW["hllc"]
+        try:
+            return jax.jvp(RC.f, (u,), (w,))[1]
+        finally:
+            FW["active"] = FW["hllc_active"] = False
+    FW["jC"] = jax.jit(_jfw)
+    S6 = Z.S6
+    np_ = Z.np
+    f_aft = S6.sync(cx.ops._f(u0))
+    j_aft = S6.sync(cx.ops._jC(u0, f_ref))
+    j_fw = S6.sync(FW["jC"](u0, f_ref))
+    same_f = bool(np_.array_equal(np_.asarray(f_aft), np_.asarray(f_ref)))
+    same_j = bool(np_.array_equal(np_.asarray(j_aft), np_.asarray(j_ref)))
+    nr = float(jnp.sqrt(jnp.sum(j_ref * j_ref)))
+    info.update({"f_u0_bitwise_unchanged": same_f, "exact_tangent_u0_bitwise_unchanged": same_j,
+                 "rel_diff_frozen_vs_exact_tangent_along_f0": float(jnp.sqrt(jnp.sum((j_fw - j_ref) ** 2))) / nr,
+                 "frozen_tangent_finite": bool(Z.F.finite(j_fw))})
+    assert same_f and same_j, ("E36 1b: the residual or the exact tangent changed with the wrappers installed", info)
+    del f_ref, j_ref, f_aft, j_aft, j_fw
+    return info
+
+
 # ---------------------------------------------------------------- E36 instruments (every cell)
-INSTR = {"on": False, "fns": None, "capw": None, "iter": [], "prev_masks": None, "prev_om": None, "t": 0.0}
-CAPW = {"on": False, "list": []}
+INSTR = {"on": False, "fns": None, "capw": None, "iter": [], "prev_masks": None, "prev_om": None, "prev_bs": None,
+         "prev_hc": None, "t": 0.0}
+CAPW = {"on": False, "list": [], "bs": [], "hc": []}
 
 
-def install_instruments36(cx):
+def install_instruments36(cx, hllc=False):
     """E36 section 2.3, per true residual (every Newton iterate): the positivity-limiter mask summary (faces limited,
     newly limited, released vs the previous iterate; E27 o1_frozen capture, limiter itself unchanged) and, on WENO5-Z
     cells, the number of reconstruction outputs whose WENO5-Z weights moved by max_k |d omega_k| > 0.1 between
     consecutive iterates (weights recomputed from the stencil's own inputs by the WENO5-Z formula of the live
     instance: beta_k, tau = |beta_0 - beta_2|, alpha_k = d_k (1 + tau/(beta_k + eps)), omega = alpha / sum alpha).
+    Batch 1b additions (ORDERS 17:50; on every +e36 cell of the four WENO cases, base arm included, like for like):
+    max and mean over reconstruction outputs of max_k |d omega_k| between iterates; the count of outputs whose
+    sign(beta_0 - beta_2) changed; with hllc=True the count of faces whose HLLC branch changed (branch = 0 F_L
+    (S_L >= 0), 1 F*_L, 2 F*_R, 3 F_R (S_R <= 0), 4 S* = 0) and the branch histogram.  The capture wrappers are
+    transparent (flags off) in every traced f / tangent of the step.
     Diagnostic f calls are separate, timed apart (t_diag, excluded from the step wall), and not in n_f."""
     import o1_frozen as FR
     jax, jnp = Z.jax, Z.jnp
@@ -1251,34 +1423,55 @@ def install_instruments36(cx):
     fns = FR.install(cx.ops.RC, Z.L.make_counted)
     INSTR["fns"] = fns
     rs = cx.ops.RC.ss.convective_flux_solver.reconstruction_stencil
-    if type(rs).__name__ == "WENO5Z" or getattr(rs.reconstruct_xi, "_e2_stable_tangent", False):
+    weno = type(rs).__name__ == "WENO5Z" or getattr(rs.reconstruct_xi, "_e2_stable_tangent", False)
+    out_info = {"limiter_masks": True, "weno_weights": False, "hllc_selection": False}
+    if weno:
         prev = rs.reconstruct_xi
         dr, eps = rs._dr, rs.eps
 
         def cap_new(buffer, axis, j, dx=None, **kw):
             y = prev(buffer, axis, j, dx=dx, **kw)
             if CAPW["on"]:
-                u0, u1, u2, u3, u4 = [buffer[sl] for sl in rs.s_[j][axis]]
-                b0 = 13.0 / 12.0 * jnp.square(u0 - 2 * u1 + u2) + 0.25 * jnp.square(u0 - 4 * u1 + 3 * u2)
-                b1 = 13.0 / 12.0 * jnp.square(u1 - 2 * u2 + u3) + 0.25 * jnp.square(u1 - u3)
-                b2 = 13.0 / 12.0 * jnp.square(u2 - 2 * u3 + u4) + 0.25 * jnp.square(3 * u2 - 4 * u3 + u4)
-                tau = jnp.abs(b0 - b2)
-                al = [dr[k] * (1.0 + tau / (bk + eps)) for k, bk in enumerate((b0, b1, b2))]
-                S_ = al[0] + al[1] + al[2]
-                CAPW["list"].append(jnp.stack([a / S_ for a in al]))
+                us = [buffer[sl] for sl in rs.s_[j][axis]]
+                om, bd = weno_weights(*us, dr=dr, eps=eps)
+                CAPW["list"].append(jnp.stack(om))
+                CAPW["bs"].append(jnp.sign(bd).astype(jnp.int8))
             return y
         cap_new._e2_stable_tangent = getattr(prev, "_e2_stable_tangent", False)
+        cap_new._e36_frozen_weights = getattr(prev, "_e36_frozen_weights", False)
         rs.reconstruct_xi = cap_new
+        out_info["weno_weights"] = True
+    if hllc:
+        rsol = cx.ops.RC.ss.convective_flux_solver.riemann_solver
+        out_info["riemann_solver"] = type(rsol).__name__
+        if type(rsol).__name__ == "HLLC":
+            sst0 = rsol.s_star
+            import inspect                            # L012: positional args 6 / 7 = S_L, S_R (stock compute_sstar)
+            pn = list(inspect.signature(sst0).parameters)
+            assert pn[6:8] == ["S_L", "S_R"], ("s_star signature", pn)
+
+            def sst_cap(*a, **k):
+                out = sst0(*a, **k)
+                if CAPW["on"]:
+                    sl = a[6] if len(a) > 6 else k.get("S_L")
+                    sr = a[7] if len(a) > 7 else k.get("S_R")
+                    code = jnp.where(out > 0, jnp.where(sl >= 0, 0, 1),
+                                     jnp.where(out < 0, jnp.where(sr <= 0, 3, 2), 4))
+                    CAPW["hc"].append(code.astype(jnp.int8))
+                return out
+            rsol.s_star = sst_cap
+            out_info["hllc_selection"] = True
+    if out_info["weno_weights"] or out_info["hllc_selection"]:
         RC = cx.ops.RC
 
         def g(u):
-            CAPW["on"], CAPW["list"] = True, []
+            CAPW.update(on=True, list=[], bs=[], hc=[])
             try:
                 out = RC.f(u)
-                oms = tuple(CAPW["list"])
+                res = (tuple(CAPW["list"]), tuple(CAPW["bs"]), tuple(CAPW["hc"]))
             finally:
                 CAPW["on"] = False
-            return out, oms
+            return out, res
         INSTR["capw"] = jax.jit(g)
     base_geval = F.R.StepR.geval_cat
 
@@ -1300,26 +1493,40 @@ def install_instruments36(cx):
                 rec["lim_new"], rec["lim_released"] = new, rel
             INSTR["prev_masks"] = masks
             if INSTR["capw"] is not None:
-                _, oms = INSTR["capw"](u)
-                po = INSTR["prev_om"]
-                if po is not None:
-                    rec["weno_moves_gt_0p1"] = int(sum(int(jnp.sum(jnp.max(jnp.abs(a - b), axis=0) > 0.1))
-                                                       for a, b in zip(oms, po)))
-                INSTR["prev_om"] = oms
+                _, (oms, bss, hcs) = INSTR["capw"](u)
+                po, pb, ph = INSTR["prev_om"], INSTR["prev_bs"], INSTR["prev_hc"]
+                if po is not None and oms:
+                    mv = [jnp.max(jnp.abs(a - b), axis=0) for a, b in zip(oms, po)]
+                    rec["weno_moves_gt_0p1"] = int(sum(int(jnp.sum(m > 0.1)) for m in mv))
+                    rec["w_dmax"] = float(max(float(jnp.max(m)) for m in mv))
+                    rec["w_dmean"] = float(sum(float(jnp.sum(m)) for m in mv) / max(1, sum(int(m.size) for m in mv)))
+                if pb is not None and bss:
+                    rec["beta02_sign_flips"] = int(sum(int(jnp.sum(a != b)) for a, b in zip(bss, pb)))
+                if ph is not None and hcs:
+                    rec["hllc_branch_changes"] = int(sum(int(jnp.sum(a != b)) for a, b in zip(hcs, ph)))
+                if hcs:
+                    rec["hllc_branch_hist"] = [int(sum(int(jnp.sum(h == c)) for h in hcs)) for c in range(5)]
+                INSTR["prev_om"] = oms or None
+                INSTR["prev_bs"] = bss or None
+                INSTR["prev_hc"] = hcs or None
             INSTR["iter"].append(rec)
             self.t_diag = getattr(self, "t_diag", 0.0) + time.perf_counter() - t1
         return out
     F.R.StepR.geval_cat = geval_cat
-    return {"limiter_masks": True, "weno_weights": INSTR["capw"] is not None}
+    return out_info
 
 
 def instr_reset():
-    INSTR.update(iter=[], prev_masks=None, prev_om=None)
+    INSTR.update(iter=[], prev_masks=None, prev_om=None, prev_bs=None, prev_hc=None)
 
 
 def instr_collect(rec):
     it = list(INSTR["iter"])
     rec["instr_per_iterate"] = it
+    hw = INSTR["capw"] is not None and any("w_dmax" in x for x in it)
+    hh = any("hllc_branch_hist" in x for x in it)
+    g0 = rec.get("G0")
+    gs = list(rec.get("G_norms_true") or [])
     rec["instr"] = {"iterates": len(it),
                     "lim_flips_total": sum(int(x.get("lim_new", 0)) + int(x.get("lim_released", 0)) for x in it),
                     "lim_flips_last": (int(it[-1].get("lim_new", 0)) + int(it[-1].get("lim_released", 0))) if it else None,
@@ -1327,7 +1534,18 @@ def instr_collect(rec):
                     if INSTR["capw"] is not None else None,
                     "weno_moves_last": int(it[-1].get("weno_moves_gt_0p1", 0)) if (it and INSTR["capw"] is not None)
                     else None,
-                    "faces_limited_last": it[-1].get("lim_count") if it else None}
+                    "faces_limited_last": it[-1].get("lim_count") if it else None,
+                    # batch 1b (ORDERS 17:50), per pass = iterate k against iterate k - 1, k >= 1
+                    "lim_flips_per_pass": [int(x.get("lim_new", 0)) + int(x.get("lim_released", 0)) for x in it[1:]],
+                    "weno_moves_per_pass": [x.get("weno_moves_gt_0p1") for x in it[1:]] if hw else None,
+                    "w_dmax_per_pass": [x.get("w_dmax") for x in it[1:]] if hw else None,
+                    "w_dmean_per_pass": [x.get("w_dmean") for x in it[1:]] if hw else None,
+                    "beta02_sign_flips_per_pass": [x.get("beta02_sign_flips") for x in it[1:]] if hw else None,
+                    "hllc_branch_changes_per_pass": [x.get("hllc_branch_changes") for x in it[1:]] if hh else None,
+                    "pass_history_G": gs,
+                    "pass_history_G_over_G0": [(x / g0) if (x is not None and g0) else None for x in gs],
+                    "chord_tangent": ("frozen weights + HLLC selection" if FW["hllc"] else "frozen weights")
+                    if FW["on"] else "exact"}
 
 
 def e36_accounting(row, fam, unit):
@@ -1796,17 +2014,20 @@ def run_entry(eid):
     opts = eid.split("|")[3].split("+")[1:]
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie",
-                         "perun", "jvp", "e36", "xtan", "xslope", "mech", "lin"} | set(SLOPE_ARMS), opts
+                         "perun", "jvp", "e36", "xtan", "xslope", "mech", "lin", "fw", "fwh"} | set(SLOPE_ARMS), opts
     E36["xtan"] = ("e36" in opts) or ("xtan" in opts)
     E36["xslope"] = ("e36" in opts) or ("xslope" in opts)
     E36["on"] = E36["xtan"] or E36["xslope"]
     E36["mech"] = "mech" in opts
     E36["lin"] = "lin" in opts                        # E36 1.3 confound arm: linear + exact products on slab / weak heater
-    if E36["lin"]:
-        assert E36["on"] and "weno5z" not in opts and case in ("SLABprm_64", "Q1a_128"), ("E36 +lin arm", case, opts)
+    if E36["lin"]:                                    # ORDERS 17:50: also on the cloud and the blast (batch 1a-add)
+        assert E36["on"] and "weno5z" not in opts and case in E36_WENO, ("E36 +lin arm", case, opts)
     elif E36["on"] and not E36["mech"]:               # E36 1.1: the reconstruction follows the case
         assert ("weno5z" in opts) == (case in E36_WENO), ("E36 reconstruction rule (section 1.1)", case, opts)
     assert not (E36["on"] and "jvp" in opts), opts
+    FW["on"], FW["hllc"] = ("fw" in opts) or ("fwh" in opts), "fwh" in opts     # E36 batch 1b (ORDERS 17:50)
+    if FW["on"]:
+        assert E36["xtan"] and "weno5z" in opts and not ("fw" in opts and "fwh" in opts) and not E36["lin"],             ("E36 1b +fw / +fwh: needs the exact chord tangent (+e36 / +xtan) and +weno5z; one of the two", opts)
     JVP["on"] = "jvp" in opts
     sl = [o for o in opts if o in SLOPE_ARMS]
     assert len(sl) <= 1, opts
@@ -1823,6 +2044,11 @@ def run_entry(eid):
         HERM["coef"], HERM["set"] = hermite_coef(setname), setname
     SAVE_ALL["on"] = ("allst" in opts) or case == "HOT_64"
     RUN["recon"] = "WENO5Z" if "weno5z" in opts else "UPWIND5"
+    if FW["on"]:                                      # batch 1b runs on the FAILING rungs of batch 1 only
+        g = fw_gate(eid)
+        if g is not None:
+            write(eid, g)
+            return 0
     if not claim(eid):
         print("== %s claimed by another live job" % eid)
         return 4
@@ -1847,7 +2073,10 @@ def run_entry(eid):
         return 0
     O._capture()
     forbid_rk3(cx)
+    fw_info = install_fw(cx) if FW["on"] else None    # before ANY tangent is traced (tangent_cost is the first)
     tcost = tangent_cost(cx) if (JVP["on"] or E36["on"]) else None
+    if fw_info is not None:
+        fw_info["cost"] = tangent_cost_fn(cx, FW["jC"])
     E36["start_tan"] = 0
     if E36["on"]:
         E36["unit"] = tcost
@@ -1858,7 +2087,7 @@ def run_entry(eid):
                 return cx.ops._jC(u, fu)
             cx.jf = jf_tan
         INSTR["on"] = True
-        instr_info = install_instruments36(cx)
+        instr_info = install_instruments36(cx, hllc=(case in E36_WENO))
     else:
         instr_info = None
     stall2g_install()
@@ -1910,6 +2139,7 @@ def run_entry(eid):
         row["e36"] = {"switches": {"chord_tangent": E36["xtan"], "slope_tangent": E36["xslope"],
                                    "reconstruction": RUN["recon"]}, "mechanism_cell": E36["mech"],
                       "confound_arm_linear": E36["lin"],
+                      "frozen_tangent": fw_info,
                       "tangent_cost": tcost, "instruments": instr_info,
                       "accounting": e36_accounting(row, CASES31[case]["fam"], tcost)}
     if SLOPE["arm"] or kind == "ONE":

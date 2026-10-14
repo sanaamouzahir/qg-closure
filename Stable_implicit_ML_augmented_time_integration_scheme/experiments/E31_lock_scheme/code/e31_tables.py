@@ -44,6 +44,18 @@ def mkey(M):
     return float(M)
 
 
+def period2_tail(gg):
+    """Period-2 residual tail test on a pass history |G_0|, |G_1|, ...: the last three differences alternate in sign
+    and the last residual is above half the one two passes earlier.  None when the history has fewer than 4 entries
+    (too short to test: no verdict), else True / False.  (Fix 2026-10-13: the old inline test indexed gg[len(gg)] and
+    raised IndexError on ORCD.)"""
+    if len(gg) < 4:
+        return None
+    n = len(gg)
+    alt = all((gg[i + 1] - gg[i]) * (gg[i + 2] - gg[i + 1]) < 0 for i in range(n - 4, n - 2))
+    return bool(alt and gg[-1] > 0.5 * gg[-3])
+
+
 def window_T(case):
     cs = R.CASES31[case]
     return cs["K"]
@@ -1033,18 +1045,19 @@ def e36_verdict(ours):
     acc_steps = [x for c in weno for x in (c.get("steps_min") or []) if not x.get("failed")
                  and x.get("lim_flips_last") is not None]
     flips = sum(1 for x in acc_steps if (x.get("lim_flips_last") or 0) > 0)
-    p2 = 0
+    p2 = p2_short = 0
     for c in weno:
         for x in c.get("steps_min") or []:
-            gg = [v for v in (x.get("G_norms") or []) if v]
-            if len(gg) >= 4 and all((gg[i + 1] - gg[i]) * (gg[i + 2] - gg[i + 1]) < 0 for i in range(len(gg) - 3, len(gg) - 1)) \
-                    and gg[-1] > 0.5 * gg[-3]:
+            t = period2_tail([v for v in (x.get("G_norms") or []) if v])
+            if t is None:
+                p2_short += 1                         # too short to test: no verdict either way
+            elif t:
                 p2 += 1
     L.append("| E35 R9 (step halving on a cycle), R10 (small-δ limiter + exact products), the frozen-mask idea, E33 T1's "
              "limiter-cycle classification | the limiter cycle | no residual cycle on any WENO case: mask flips between "
              "iterates = 0 on accepted steps, no period-2 residual | accepted WENO steps with instruments: %d; with mask "
-             "flips at the last iterate: %d; period-2 residual tails: %d | %s |" % (
-                 len(acc_steps), flips, p2, "pending" if not acc_steps else
+             "flips at the last iterate: %d; period-2 residual tails: %d (too short to test: %d) | %s |" % (
+                 len(acc_steps), flips, p2, p2_short, "pending" if not acc_steps else
                  ("drop (provisional)" if flips == 0 and p2 == 0 else "held")))
     kc = [c for c in e if c["case"] in ("BLOBcm_64", "B2_64") and not c.get("lin36")]
     kfloor = sum(1 for c in kc for x in c.get("steps_min") or [] if str(x.get("clause") or "").startswith(("S0_floor",

@@ -1,0 +1,19 @@
+# E36 batch 1b laptop queue: '<est_gb> <tag> <e36_lap.py args>'. Run by e36_lap_queue.sh (gated on RAM; never kills).
+# 1. identity checks (any failure stops the queue)
+2.0 chk_idS e36_lap.py idS ../results/checks/id/idS_TGVm_64_x10.json
+2.5 chk_wz_base e36_lap.py wz SLABprm_64 1 3 base ../results/checks/id/wz_SLABprm_64_x1_base.json
+2.5 chk_wz_fwoff e36_lap.py wz SLABprm_64 1 3 fwoff ../results/checks/id/wz_SLABprm_64_x1_fwoff.json
+2.5 chk_wz_fwhoff e36_lap.py wz SLABprm_64 1 3 fwhoff ../results/checks/id/wz_SLABprm_64_x1_fwhoff.json
+2.5 chk_wz_fw e36_lap.py wz SLABprm_64 1 3 fw ../results/checks/id/wz_SLABprm_64_x1_fw.json
+2.5 chk_wz_fwh e36_lap.py wz SLABprm_64 1 3 fwh ../results/checks/id/wz_SLABprm_64_x1_fwh.json
+1.0 chk_eval e36_lap.py eval
+# 2. saves (cloud first: 4 steps; blast: 201 steps at 1x)
+2.5 save_BLOB64_x2_j4 e36_lap.py save BLOB64_x2_j4
+2.5 save_B264_x1_j201 e36_lap.py save B264_x1_j201
+# 3. replays, arms base / fw / fwh (base must reproduce the saved step bit for bit)
+2.5 rep_BLOB64_x2_j4_base e36_lap.py rep BLOB64_x2_j4 base
+2.5 rep_BLOB64_x2_j4_fw e36_lap.py rep BLOB64_x2_j4 fw
+2.5 rep_BLOB64_x2_j4_fwh e36_lap.py rep BLOB64_x2_j4 fwh
+2.5 rep_B264_x1_j201_base e36_lap.py rep B264_x1_j201 base
+2.5 rep_B264_x1_j201_fw e36_lap.py rep B264_x1_j201 fw
+2.5 rep_B264_x1_j201_fwh e36_lap.py rep B264_x1_j201 fwh

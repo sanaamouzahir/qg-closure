@@ -1,0 +1,28 @@
+# E36 batch 1a-add (ORDERS 17:50, Sanaa). Separate R-lane chain: E31_QUEUE=queue_R_e36_1a_add.txt, E31_LANE=R.
+# ASCII only (checked). Claims + skip-if-done are shared with the main R chain (same results/R/entries, results/R/claims).
+# 1. Linear + exact products (+e36+lin, linear upwind-5), full Stage-0 ladders, base window (K = 400), existing
+#    Stage-0 linear references (lane K REF BLOBcm_64_lin / B2_64_lin; ref_key(case) under UPWIND5).
+# cloud BLOBcm_64: Stage-0 linear ladder 1, 2, 5, 10, 20, 50, 62, 75, 100
+OURS|BLOBcm_64|x1|base+e36+lin
+OURS|BLOBcm_64|x2|base+e36+lin
+OURS|BLOBcm_64|x5|base+e36+lin
+OURS|BLOBcm_64|x10|base+e36+lin
+OURS|BLOBcm_64|x20|base+e36+lin
+OURS|BLOBcm_64|x50|base+e36+lin
+OURS|BLOBcm_64|x62|base+e36+lin
+OURS|BLOBcm_64|x75|base+e36+lin
+OURS|BLOBcm_64|x100|base+e36+lin
+# blast B2_64: Stage-0 linear ladder 1, 2, 5, 10, 20
+OURS|B2_64|x1|base+e36+lin
+OURS|B2_64|x2|base+e36+lin
+OURS|B2_64|x5|base+e36+lin
+OURS|B2_64|x10|base+e36+lin
+OURS|B2_64|x20|base+e36+lin
+# 2. Weak heater Q1a_128 WENO5-Z + exact at 400x / 540x on the window of its Stage-0 linear rungs.
+#    The window is chosen by the mode token: 'base' -> K = 2700 units, 'ext' -> Kext = 4050 units, intervals =
+#    floor(K / M). The Stage-0 linear rungs at 400x / 540x are OURS|Q1a_128|x400|ext and x540|ext (10 and 7 intervals,
+#    4000 / 3780 units; the base-window end 2400 / 2700 saved and scored at T). These ids select exactly that window.
+#    NOTE: they are the SAME ids as batch 1 (queue_R.txt lines 177-178): if batch 1 recorded them, skip-if-done skips
+#    them here. See LOG E36-1b READY for the finding.
+OURS|Q1a_128|x400|ext+weno5z+e36
+OURS|Q1a_128|x540|ext+weno5z+e36

@@ -1,0 +1,73 @@
+# E36 batch 1b (ORDERS 17:50, Sanaa): frozen-weight tangent. Separate R-lane chain: E31_QUEUE=queue_R_e36_1b.txt.
+# ASCII only (checked). Arms: +fw (WENO5-Z weights frozen in the chord tangent), +fwh (+ HLLC wave selection frozen).
+# Residual unchanged (f, true residual, exact slope). Ids = the batch-1 ids (queue_R.txt) + '+fw' / '+fwh'.
+# Failing rungs only: e31_run.fw_gate records not_run:base_rung_completed (no GPU) when the batch-1 cell completed;
+# a failed or not-yet-recorded batch-1 cell -> the 1b cell runs.
+# Order: known lowest failing rungs first (blast 1x step 201, cloud 2x step 4, from the 18:00 fetch), then the
+# ladders round-robin by rung index across the four cases (the gate drops completed rungs, so the first cell that
+# runs on the slab and the weak heater is their lowest failing rung).
+# Switch-off identity on ORCD with THIS e31_run.py (new id, same cell as SMOKE|TGVm_64|x10|n4; +allst only saves the
+# 4 interval states): errs at 10/20/30 must read 5.2186e-9 / 5.3447e-9 / 5.4845e-9, else STOP the 1b chain.
+SMOKE|TGVm_64|x10|n4+allst
+OURS|B2_64|x1|base+weno5z+e36+fw
+OURS|B2_64|x1|base+weno5z+e36+fwh
+OURS|BLOBcm_64|x2|base+weno5z+e36+fw
+OURS|BLOBcm_64|x2|base+weno5z+e36+fwh
+OURS|BLOBcm_64|x1|base+weno5z+e36+fw
+OURS|BLOBcm_64|x1|base+weno5z+e36+fwh
+OURS|SLABprm_64|x1|base+weno5z+e36+fw
+OURS|SLABprm_64|x1|base+weno5z+e36+fwh
+OURS|Q1a_128|x10|base+weno5z+e36+fw
+OURS|Q1a_128|x10|base+weno5z+e36+fwh
+OURS|B2_64|x2|base+weno5z+e36+fw
+OURS|B2_64|x2|base+weno5z+e36+fwh
+OURS|SLABprm_64|x2|base+weno5z+e36+fw
+OURS|SLABprm_64|x2|base+weno5z+e36+fwh
+OURS|Q1a_128|x20|base+weno5z+e36+fw
+OURS|Q1a_128|x20|base+weno5z+e36+fwh
+OURS|B2_64|x5|base+weno5z+e36+fw
+OURS|B2_64|x5|base+weno5z+e36+fwh
+OURS|BLOBcm_64|x5|base+weno5z+e36+fw
+OURS|BLOBcm_64|x5|base+weno5z+e36+fwh
+OURS|SLABprm_64|x3|base+weno5z+e36+fw
+OURS|SLABprm_64|x3|base+weno5z+e36+fwh
+OURS|Q1a_128|x50|base+weno5z+e36+fw
+OURS|Q1a_128|x50|base+weno5z+e36+fwh
+OURS|B2_64|x10|base+weno5z+e36+fw
+OURS|B2_64|x10|base+weno5z+e36+fwh
+OURS|BLOBcm_64|x10|base+weno5z+e36+fw
+OURS|BLOBcm_64|x10|base+weno5z+e36+fwh
+OURS|SLABprm_64|x5|base+weno5z+e36+fw
+OURS|SLABprm_64|x5|base+weno5z+e36+fwh
+OURS|Q1a_128|x90|base+weno5z+e36+fw
+OURS|Q1a_128|x90|base+weno5z+e36+fwh
+OURS|B2_64|x20|base+weno5z+e36+fw
+OURS|B2_64|x20|base+weno5z+e36+fwh
+OURS|BLOBcm_64|x20|base+weno5z+e36+fw
+OURS|BLOBcm_64|x20|base+weno5z+e36+fwh
+OURS|SLABprm_64|x10|base+weno5z+e36+fw
+OURS|SLABprm_64|x10|base+weno5z+e36+fwh
+OURS|Q1a_128|x300|base+weno5z+e36+fw
+OURS|Q1a_128|x300|base+weno5z+e36+fwh
+OURS|BLOBcm_64|x50|base+weno5z+e36+fw
+OURS|BLOBcm_64|x50|base+weno5z+e36+fwh
+OURS|SLABprm_64|x20|base+weno5z+e36+fw
+OURS|SLABprm_64|x20|base+weno5z+e36+fwh
+OURS|Q1a_128|x400|ext+weno5z+e36+fw
+OURS|Q1a_128|x400|ext+weno5z+e36+fwh
+OURS|BLOBcm_64|x62|base+weno5z+e36+fw
+OURS|BLOBcm_64|x62|base+weno5z+e36+fwh
+OURS|SLABprm_64|x32|base+weno5z+e36+fw
+OURS|SLABprm_64|x32|base+weno5z+e36+fwh
+OURS|Q1a_128|x540|ext+weno5z+e36+fw
+OURS|Q1a_128|x540|ext+weno5z+e36+fwh
+OURS|BLOBcm_64|x75|base+weno5z+e36+fw
+OURS|BLOBcm_64|x75|base+weno5z+e36+fwh
+OURS|SLABprm_64|x50|base+weno5z+e36+fw
+OURS|SLABprm_64|x50|base+weno5z+e36+fwh
+OURS|Q1a_128|x675|ext+weno5z+e36+fw
+OURS|Q1a_128|x675|ext+weno5z+e36+fwh
+OURS|BLOBcm_64|x100|base+weno5z+e36+fw
+OURS|BLOBcm_64|x100|base+weno5z+e36+fwh
+OURS|Q1a_128|x900|ext+weno5z+e36+fw
+OURS|Q1a_128|x900|ext+weno5z+e36+fwh

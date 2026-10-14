@@ -1,0 +1,43 @@
+{
+ "refs": {
+  "SLABprm_64@WENO5Z": {
+   "dir": "/orcd/pool/005/sanaamz/E31/DS/ref",
+   "key": "SLABprm_64_wz",
+   "recon": "WENO5Z",
+   "src": "lane DS REF SLABprm_64_wz (WENO5-Z, RK3 h/4, 0..400)"
+  },
+  "Q1a_128@WENO5Z": {
+   "dir": "/orcd/pool/005/sanaamz/E31/ref",
+   "key": "Q1a_128_wz",
+   "recon": "WENO5Z",
+   "src": "lane DH REF Q1a_128_wz (WENO5-Z, RK3 h/4, to 4050)"
+  }
+ },
+ "norm_numpy_vs_e8_scheme_Norm": {
+  "jax_cpu": 4.998402240524968e-06,
+  "numpy": 4.998402240524968e-06,
+  "bitwise": true,
+  "rel": 0.0
+ },
+ "runs": {
+  "write": {
+   "rc": 0,
+   "out": "OURS|SLABprm_64|x1|base+e36+lin {'u@400': 4.998402240524968e-06} missing: []\nOURS|SLABprm_64|x1|base+weno5z+e36 {'u@400': 4.998402240524968e-06} missing: []\n",
+   "err": ""
+  },
+  "verify": {
+   "rc": 0,
+   "out": "VERIFY OURS|SLABprm_64|x1|base+e36+lin u@400: in-run 4.998402240524968e-06 rescored 4.998402240524968e-06 bitwise True rel 0\nVERIFY OURS|SLABprm_64|x1|base+e36+lin err_end in-run 4.998402240524968e-06\nVERIFY OURS|SLABprm_64|x1|base+weno5z+e36 u@400: in-run 4.998402240524968e-06 rescored 4.998402240524968e-06 bitwise True rel 0\nVERIFY OURS|SLABprm_64|x1|base+weno5z+e36 err_end in-run 4.998402240524968e-06\nVERIFY worst relative difference 0 (tables accept <= 1e-12)\n",
+   "err": ""
+  }
+ },
+ "rescored": {
+  "OURS|SLABprm_64|x1|base+weno5z+e36": {
+   "u@400": 4.998402240524968e-06
+  },
+  "OURS|SLABprm_64|x1|base+e36+lin": {
+   "u@400": 4.998402240524968e-06
+  }
+ },
+ "PASS": true
+}
