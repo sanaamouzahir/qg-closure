@@ -81,3 +81,14 @@ Smoke runs, in the scratchpad (not results):
 | total | about 12–15 h of laptop time |
 
 The queue waits while any other study's python runs (X1 was running at 14:55).
+
+## 2026-10-14 15:00 EDT — LO1 READY a319ea08 + checks logged
+
+Start command (from `experiments/LO1_AM2_origin`, detached, parent PID 1):
+
+    (nohup bash code/lo1_queue.sh >> logs/queue.log 2>&1 &)
+
+- The queue waits while another study's python runs, or while free RAM is below the item's estimate (min 1.5 GB). It never stops or kills anything.
+- It skips items already done (`code/queue_LO1.done`). A failed `chk_*` stops it. Create `code/STOP_LO1` to stop it between items.
+- Progress is in `logs/queue.log` and `logs/<tag>.out`. Results go to `results/1d`, `results/3d`, and the table to `report/LO1_table.md`; regenerate it at any time with `python code/lo1_table.py`.
+- Not started by the code lane.
