@@ -67,3 +67,5 @@ Gate: an item starts only with no L1 / L-A / X1 python process and free RAM >= m
   - bit check on an already-scored linear cell: `E31_LANE=S ~/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python e31_rescore.py S --verify OURS__SLABprm_64__x1__base`
   - fill the WENO cells: `E31_LANE=R ~/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python e31_rescore.py R` (every R entry with saved states; writes rescore/*.json only, entries untouched); then fetch results/R/rescore and regenerate the tables.
   - If login-node load matters, wrap either line in `srun -c 2 --mem=8G -t 00:30:00 <partition of your choice> ...`.
+
+**Commit: E36-1b READY 483e71d1 + checks logged.**
