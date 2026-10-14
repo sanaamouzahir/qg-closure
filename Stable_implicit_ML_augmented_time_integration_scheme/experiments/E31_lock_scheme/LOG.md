@@ -895,3 +895,136 @@ Deployed (sha equal both sides) e31_run.py b66f4e34, e31_tables.py 2d0aa7ea, e31
 - L003: the excess ratio 0.062 agrees with the theory value 1/16, and the orders agree with the oracle's (independent check).
 - L017: shas above.
 - No violation found.
+
+## [HB] 2026-10-14 17:15 EDT
+- ORCD (calls 17:14, one read-only query; two extra short read-only calls only to learn the entry schema): e31_R 25814845 RUNNING 3:09 (node3205, on Q1a_128 x540 hermite, writing entries); e31_R1b 25844035 RUNNING 1:12; e31_R1a 25844034 COMPLETED 0:34:58 rc 0; PENDING: e36_rescoreR 25846177 (Priority), e31_R1a 25847186 (QOSMaxGRESPerUser), e31_R1b 25850201 and e31_R 25842237 (Dependency).
+- 1b smoke SMOKE|TGVm_64|x10|n4+allst: 5.218646824e-9 / 5.344722959e-9 / 5.484508254e-9 (units 10/20/30) = identity OK; unit 40 5.608e-9.
+- 71 entries since 15:00: ts2 H1_128 (ok to x2600, x3000 failed_step), BLOBcm/B2 +lin (B2 x1..x10 failed_step, x20 failed_start), HOT_64 hermite (ok to x2000, x2450 failed_step, x3000 failed_step), Q1a_128 WENO5-Z hermite (ok to x300, x400 failed_step j=5 cap_hit).
+- 1b +fw/+fwh: B2_64 x1/2/5/10, BLOBcm_64 x1/2/5/10 all failed_step (errors fw ~ fwh); SLABprm_64 x1/2/3/5 and Q1a_128 x10/20/50/90 not_run:base_rung_completed.
+- Rescore job 25846177 has not started; no log, nothing filled. Main-chain gap 12:40-15:29 is over: entries flow 15:01-17:13.
+- Laptop: python procs 2 (X1 e1f1 since 16:52); free RAM ~3.1 GB; E35, E36 lap and L-O1 queues all WAIT (RAM/procs gate); X1 last END rc=0. No rc!=0. LO1_switch_counts_1d.md exists (wave_m03_h30 / wave_m03_r5 have 0 crossings; gate replaces by uvar01_h30 / uvar03_r5).
+- S1T READY 1a160054 held on purpose.
+
+## [HB] 2026-10-14 19:22 EDT
+- ORCD: NOT queried. Limiter refused at 19:13 (last call 18:49:55, next 19:19:55); after waiting, my single call at 19:20 was refused again because another lane called at 19:20:01 (next allowed 19:50:01). No second call made. Job table, lane-R entries, TGVL_128 +e36+hermite 80x/120x/200x step 1 and rescore 25846177 log: unknown this beat; carry to next heartbeat. Last known (17:15 HB): e31_R 25814845 running, e31_R1b running, rescore 25846177 pending.
+- Laptop: python procs 2 (X1 TGVL_64 x5 i5 running, j=4 at 19:13, err 2.06e-9, law True); free RAM about 1.8 GB.
+- X1 recent ok: TGVL_64 x20 i5 err_end 1.1107937705005654e-07 (18:57), x10 i5 9.09349531388936e-09 (18:24); all consistency=True.
+- E35 queue, E36 lap_queue, L-O1 queue all WAIT on RAM/proc gate (need 2048 / 2560 / 1536 MB; free 1.4-2.5 GB). Not stalls, gate working as designed.
+- v3-video BUILDLOG.md present, last lines are deviation notes only, no failure.
+- No rc!=0 found in laptop queue logs.
+- S1T READY 1a160054 and cloud dx check held on purpose.
+
+## [CDX] 2026-10-14 20:15 EDT - CLOUD-DX READY 64a98545 + checks logged (Opus code lane)
+Question: is the WENO5-Z + exact cloud failure (1x, step 32, at the floor, few weight switches) a dx under-resolution effect? ONE change against BLOBcm_64 = the grid.
+
+**How BLOBcm_64 was made (ORCD read 19:27, lane CDX).**
+- E4 L4 state 'BLOBcm' at 64^3. Rule 'mmax' = the P3 output with the largest max_mach, chosen PER GRID by e4_select_outputs.py.
+- Source: P3 N64_t1.0 output data_0.1500371586.h5. This is the save_dt-grid output "0.150". JAX-Fluids writes at the first step past the output time, so t0 = 0.15003715857914204.
+- E4's 'BLOBcm' at 128^3 is a DIFFERENT time (t = 0.2750, the 128^3 max-Mach output), so it is not used.
+
+**The 128^3 state.**
+- New state **BLOBcm64t_128** = the P3 N128_t1.0 output nearest t = 0.150037, i.e. the same nominal output: data_0.1500170203.h5, t0 = 0.1500170202785043.
+- h_RK3 = steps.csv row 4621 dt_next = 3.3456310450888039e-05 (heat_cp). The 64^3 value is 1.4733e-4: a ratio of 4.40, not 4.
+- Same P3 lane BLOBc_k1 case, numerics and lane-limiter files: Ms2, Tb 0.2, rho_b 5, r_b 0.08, kappa0 2.5e-2 T^3, mu 1e-6.
+- Window: 1762 h_128 = BLOBcm_64's 400 h_64 in physical time, 0.150017 -> 0.208967. The end is 3.5e-6 (0.10 h_128) before the 64^3 end. The start is 2.0e-5 (0.60 h_128) earlier, which is the gap between the two runs' own output times.
+- M is in units of h_128 (the runner's rule), so 1x at 128^3 = 0.227 h_64 physical.
+
+**Code (reused machinery, nothing re-implemented):**
+- `code/CDX/cdx_state.py` (pure python):
+  - constants;
+  - in-memory e6_state registry entry and state_dir redirect: ('BLOBcm64t', 128) -> /orcd/pool/005/sanaamz/E31/states/prep/BLOBcm64t_128;
+  - helpers: restrict2 (conservative 2x2x2 average), totals, per-variable rel L2.
+- `code/CDX/cdx_prep_state.py` (GPU job):
+  - runs E4's own builder e4_states.build, imported unedited (restart path + E2's verification checks);
+  - the registry and folder are patched in memory only; nothing of E4 is written;
+  - never overwrites an existing state.json.
+  - Then numpy checks, written to results/R/cdx/state_prep.json:
+    - (1) built t and h = the runner constants;
+    - (2) mass and E_total (sum * dx^3) vs the P3 diagnostics.csv row, for 128^3 AND for BLOBcm_64 (control of the check);
+    - (3) identity: the restriction preserves the totals;
+    - (4) R(u_128) vs BLOBcm_64, per variable + scheme norm (a measured difference, not an identity).
+- `e31_run.py` (+28/-3, additive):
+  - BLOBcm_128 added the way TGVL_128 / H1_128 / BLOBcm_64 are: a Z.CASES entry + a CASES31 entry (fam K, K 1762, ladder 1/2/5/10/62/75, h_spec 3.35e-5);
+  - in WENO_CASES and E36_WENO, so the E36 per-pass instruments (weight moves, beta flips, HLLC branch changes; fail-soft) are on for its +e36 cells;
+  - REFS_DEFAULT gets BLOBcm_128 and BLOBcm_128@WENO5Z (DS/ref);
+  - setup_process calls CDX.register_e6.
+- `DS/e31_ds.py`:
+  - cases BLOBcm_128 / BLOBcm_128_wz, refs_only: REF h/4, T0, REF8 h/8 with h/2 alongside, RK3H h/2, RK3L x1;
+  - states every 20 h + the ladder points: 109 h4 + ~90 h8 per arm, 84 MB each, about 33 GB for both arms;
+  - not in ORDER: selected only by E31DS_CASES. The default DS entry list is unchanged (183 ids, diff vs HEAD empty).
+- `DS/ds_job.slurm`: the successor uses ${SLURM_JOB_NAME} / ${SLURM_JOB_PARTITION}; identical for e31_DS.
+- `code/CDX/cdx_dx_diff.py` (pure numpy, CPU job):
+  - per arm: R(u_128 ref) vs the u_64 ref (lane K, every unit), interpolated in time to the 128^3 time; the nearest state and its offset beside it;
+  - per-variable rel L2 + scheme norm, and the ratio to the 64^3 temporal error bars (WENO 9.84e-9, linear 2.91e-10);
+  - output: results/R/cdx/dx_diff.json + report/cdx_dx_diff.md.
+- `code/queue_R_cloud_dx.txt` (ASCII, no CR, 8 ids):
+  - identity cell SMOKE|TGVm_64|x10|n7 (fresh id). It must read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+  - WENO5-Z + exact: 1x, 2x, 5x.
+  - linear + exact: 75x, 62x, 10x, 1x.
+  - 128^3 march steps per rung: 1761 / 880 / 351 / 175 / 27 / 22.
+
+**Checks (laptop):**
+- `code/CDX/cdx_unit.py`: 5/5 PASS.
+  - restrict2 exact on analytic cell averages (rel 2.6e-16), totals preserved.
+  - register_e6 redirects only BLOBcm64t and is idempotent.
+  - patch_e4 on the real e4_paths: folder, run and t_target correct; H1 unchanged.
+  - check_totals passes on equal totals and fails on a 1e-9 perturbation.
+  - dx_diff on synthetic references (128 = prolongation of a 64 field linear in time):
+    - interpolated difference 7e-17;
+    - nearest-state difference 1e-5 to 1e-4 (the time offset);
+    - a missing file is reported (rc 3);
+    - the identity holds.
+- Runner identity, static, vs HEAD a66ad046:
+  - Z.CASES, CASES31, REFS, STATE_FAMILY, WENO_CASES and E36_WENO only gain the CDX keys. Nothing is removed or changed.
+  - `--selftest` all ok, including the new n_intervals / t0 / h asserts.
+  - The bitwise switch-off cell is first in the queue.
+  - A laptop CPU replay was NOT run: free RAM was 0.9 GB with two X1 processes alive, and I kill nothing.
+- Dry run (`S/s_dryrun_ids.py`):
+  - CDX queue: 8 ids, 0 refused.
+  - Negative ids refused 3/3: +e36 with no arm, +weno5z+lin, +lin+fw. An `ext` id is refused at run time (Kext None).
+  - Regression: queue_R_stage1_trim 182, 1b 63 and 1a-add 16 ids, all 0 refused.
+  - `E31_QUEUE=queue_R_cloud_dx.txt --next` -> SMOKE__TGVm_64__x10__n7.
+- PENDING: the ORCD state checks (totals vs P3, the 64^3 control, restriction vs BLOBcm_64) run inside the prep job, which prints "CDX STATE PREP PASS/FAIL".
+
+**Memory, 128^3 WENO5-Z + exact on an L40S (48 GB, MEM_FRACTION 0.95): about 25 GB estimated, margin about 1.8x.**
+- Basis: the laptop B2_64 WENO5-Z + exact peak was 3.55 GB for the whole process. x8 for the grid part, plus about 0.5 GB runtime.
+- Krylov / GCRO space: 84 MB per vector, up to 200 vectors = 17 GB. Same structure as the TGVL_128 +e36 cells, which ran on this partition.
+- Instruments: about 1.5 GB.
+
+**Deploy (sha256):**
+- e31_run.py 78c874c2782fc6573a12ffd4440532973e89745dd2ff59a308191597b930d153
+- DS/e31_ds.py 15ea287cd65fca86c3b9778b87c30b8fd6581869c4375643e4e4bfbb7d32850d
+- DS/ds_job.slurm f1115f2226a2876eb58cb443addca7699b24f68c91a5445c578c68ffa4a9a740
+- CDX/cdx_state.py dc3e23cd33529164e201ab1e123ce4620af418b3f3e4f9d54a374223063d1b61
+- CDX/cdx_prep_state.py a9ce0d2082412bff371a66f011539137d645779e525ef9096ec2761fe3bb1852
+- CDX/cdx_dx_diff.py 0ce0fe36b8c8badb52742d1a1ac0e7065e8f08fb5f847b854350755ca92498b8
+- queue_R_cloud_dx.txt 56aa71fa344ed50dffc291ec24e7c05e81b1148f9bb3f9d960dae5074bd3bf16
+- Unchanged: e31_job.slurm e96b6686; e31_rescore.py 0fd74018 (its norm_err is imported).
+- **COORDINATOR NOTE:** ORCD runs e31_run.py b66f4e34. This file is built on HEAD a66ad046, so it ALSO carries S1T's +herm2 code (1a160054; default off; S1T verified the switch-off identity bitwise). Deploying it releases S1T's runner to the live e31_R / R1a / R1b chains at their next entry. That is the coordinator's call.
+- e31_ds.py imports code/CDX/cdx_state.py at module level, so both must go in the SAME deploy, or the DS chain breaks.
+- Command (from E31_lock_scheme/code/): `ORCD_LANE=CDX bash deploy_e31.sh code/e31_run.py code/DS/e31_ds.py code/DS/ds_job.slurm code/CDX/cdx_state.py code/CDX/cdx_prep_state.py code/CDX/cdx_dx_diff.py code/queue_R_cloud_dx.txt`
+
+**Jobs (launcher; ORCD_LANE=CDX on every orcd_call / deploy):**
+1. State prep (GPU job, never on the login node). From experiments/E4_followups/code/:
+   `sbatch -J e31_CDXprep -t 02:00:00 -o $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/logs/%x.%j.log run_py_gpu.slurm $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/code/CDX/cdx_prep_state.py`
+   - Gate: the log line "CDX STATE PREP PASS". On FAIL, stop and report. The runner asserts t0 and h at context, so nothing runs on a bad state.
+2. References, from E31_lock_scheme/code/DS/:
+   `sbatch -J e31_CDXref -p mit_normal_gpu --dependency=afterok:<prep> --export=ALL,E31DS_CASES=BLOBcm_128:BLOBcm_128_wz ds_job.slurm`
+   - Check first: `E31DS_CASES=BLOBcm_128:BLOBcm_128_wz python e31_ds.py --next` must print REF__BLOBcm_128. This needs SMOKE|KHr_64 ok; the _wz arm also needs SMOKE|KHr_64_wz ok.
+   - Use mit_normal_gpu, not preemptable: REF8 with h/2 alongside does not resume.
+   - Estimated about 1.2 h per arm.
+3. Our scheme (lane R results), from E31_lock_scheme/code/:
+   `sbatch -J e31_CDX --dependency=afterany:<ref> --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_cloud_dx.txt e31_job.slurm`
+   - Check first: `E31_LANE=R E31_QUEUE=queue_R_cloud_dx.txt python e31_run.py --next` must print SMOKE__TGVm_64__x10__n7.
+4. dx diagnostic (CPU, pure numpy), from E31_lock_scheme/code/:
+   `sbatch -J e31_CDXdx -p mit_normal -c 2 --mem=8G -t 00:30:00 --dependency=afterok:<ref> -o $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/logs/%x.%j.log --wrap "$HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python CDX/cdx_dx_diff.py"`
+   - Exit 3 = a reference file is missing (e.g. the refs went on to a successor job). Rerun once the refs are complete.
+
+**Lessons check:**
+- L011: built on the existing machinery (E4 builder, DS driver, runner registry).
+- L024: the P3 row is selected with a time tolerance, and the row's time is recorded.
+- L026: a missing column or reference fails or is reported; it never passes by default.
+- L003: the 64^3 totals control and the restriction identity check the checks themselves.
+- L017: shas listed above.
+- L010: the scheme norm with 64^3 scales is labelled as such.
+- No violation found.
