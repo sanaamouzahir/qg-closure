@@ -73,3 +73,11 @@ Gate: an item starts only with no L1 / L-A / X1 python process and free RAM >= m
 ## [R] 2026-10-14 13:12 EDT - correction + WENO switch-off gate relaunched
 - Correction: the READY entry said the SLABprm_64 gate chain was running; it had died with my process (no wz_chain2.txt). Not verified then - my error.
 - Relaunched detached at 13:10 (nohup bash logs/run_gate.sh, bash pid 3929, ppid 1; python e36_lap.py pids seen alive; logs/wz_chain2.txt growing: START, RUN chk_wz_base). SLABprm_64 1x 3 intervals, +weno5z+e36: base vs fwoff vs fwhoff (wrappers installed, flags off), then eval -> results/checks/lap_identity.json (wz_fwoff_vs_base / wz_fwhoff_vs_base bitwise). GATE PASS / FAIL not yet known; whoever reads lap_identity.json when wz_chain2.txt shows DONE posts it.
+
+## [LAUNCHER] 2026-10-14 13:32 EDT - GATE: NOT PASSED (STOP), nothing launched
+wz_chain2: chk_wz_base rc 0; chk_wz_fwoff rc 0 (wz_fwoff_vs_base bitwise true, 4 steps); chk_wz_fwhoff rc 1: AssertionError in e31_run.py:1451 install_instruments36 `assert pn[6:8] == ["S_L","S_R"]`, got ['a','k'] (s_star signature) on SLABprm_64 (hllc=True). wz_fwhoff_vs_base key absent, so the gate (both keys bitwise equal) is not met. No ORCD deploy, no sbatch, no laptop queue. ORCD find call 13:25 (rc 0): B2_64 source = ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/cost_step_count_run_stats/states/B2_64/output/state.npy, 10485888 B, sha256 8a8b4594...6b4 (f_C_lane.npy same size beside it). B2 fetch not done.
+
+## [R] 2026-10-14 13:35 EDT - WENO switch-off gate: PARTIAL (fwhoff bug found and fixed)
+- SLABprm_64 1x 3 intervals (+weno5z+e36), laptop CPU: base vs fwoff (+fw wrappers installed, off) **bitwise identical, 4 steps**. TGVm_64 S-path identity bitwise (3 steps).
+- fwhoff CRASHED (rc 1): AssertionError s_star signature [a, k] - my L012 pin in install_instruments36 saw install_fw's *a/**k wrapper, not the stock compute_sstar. Every +fwh cluster cell would have errored at context. Fix: functools.wraps on the three HLLC wrappers (signature follows __wrapped__). e31_run.py now d9205915 (selftest ok, 1b dry-run 0 refused) - **the launcher must deploy d9205915, not 60ee1d71**.
+- fwhoff rerun launched detached 13:33 (logs/run_gate2.sh); GATE PASS/FAIL for fwhoff posted on DONE2 in logs/wz_chain2.txt / results/checks/lap_identity.json.

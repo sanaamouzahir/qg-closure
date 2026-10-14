@@ -1363,11 +1363,14 @@ def install_fw(cx):
         rsol = RC.ss.convective_flux_solver.riemann_solver
         assert type(rsol).__name__ == "HLLC", ("1b +fwh needs the stock HLLC solver", type(rsol).__name__)
         ss0, sst0 = rsol.signal_speed, rsol.s_star
+        import functools                              # wraps: inspect.signature still sees the stock S_L / S_R names
 
+        @functools.wraps(ss0)
         def ss_w(*a, **k):
             out = ss0(*a, **k)
             return tuple(jax.lax.stop_gradient(x) for x in out) if FW["hllc_active"] else out
 
+        @functools.wraps(sst0)
         def sst_w(*a, **k):
             out = sst0(*a, **k)
             return jax.lax.stop_gradient(out) if FW["hllc_active"] else out
@@ -1446,10 +1449,12 @@ def install_instruments36(cx, hllc=False):
         out_info["riemann_solver"] = type(rsol).__name__
         if type(rsol).__name__ == "HLLC":
             sst0 = rsol.s_star
+            import functools
             import inspect                            # L012: positional args 6 / 7 = S_L, S_R (stock compute_sstar)
             pn = list(inspect.signature(sst0).parameters)
             assert pn[6:8] == ["S_L", "S_R"], ("s_star signature", pn)
 
+            @functools.wraps(sst0)
             def sst_cap(*a, **k):
                 out = sst0(*a, **k)
                 if CAPW["on"]:
