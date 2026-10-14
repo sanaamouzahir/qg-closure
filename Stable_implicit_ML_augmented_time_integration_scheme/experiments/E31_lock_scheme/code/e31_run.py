@@ -763,7 +763,10 @@ def post_step(S, st, rec, fam, ramp=False):
         rec["f_law"] = dict(lw, mode="E36 exact products", pred=pred_f, pred_tan=pred_t, n_tan=nt,
                             ok=(rec.get("n_f") == pred_f and nt == pred_t))
         if INSTR["on"]:
-            instr_collect(rec)
+            try:
+                instr_collect(rec)
+            except Exception as ex:                   # noqa: BLE001  fail-soft
+                rec["instr"] = {"instrument_unavailable": "%s: %s" % (type(ex).__name__, str(ex)[:200])}
         rec["nonfinite_events"] = int(not rec.get("finite", True) or str(rec.get("stop_fired", "")).startswith("nonfinite"))
     rec["deferred_passes"] = deferred_of(rec)
     return rec
@@ -1404,7 +1407,52 @@ def install_fw(cx):
 # ---------------------------------------------------------------- E36 instruments (every cell)
 INSTR = {"on": False, "fns": None, "capw": None, "iter": [], "prev_masks": None, "prev_om": None, "prev_bs": None,
          "prev_hc": None, "t": 0.0}
-CAPW = {"on": False, "list": [], "bs": [], "hc": []}
+CAPW = {"on": False, "list": [], "bs": [], "hc": [], "hc_err": None}
+
+
+def _install_hllc_capture(cx):
+    """HLLC selection hook (E36 1b instrument).  S_L, S_R, S* are found by the call's real structure: the s_star
+    callable is unwrapped (inspect.unwrap follows functools.wraps of the 1b freeze wrappers) and every call is bound
+    to ITS signature (inspect.Signature.bind); S_L / S_R are the bound arguments named S_L / S_R (stock
+    compute_sstar(u_L, u_R, p_L, p_R, rho_L, rho_R, S_L, S_R)), else the last two positional arguments (the
+    wave-speed estimates come last in every stock JAX-Fluids s_star).  Returns the info dict; raises only at install
+    (caught by the caller -> 'instrument unavailable').  At trace time a capture problem is recorded, not raised."""
+    import inspect
+    jnp = Z.jnp
+    rsol = cx.ops.RC.ss.convective_flux_solver.riemann_solver
+    info = {"riemann_solver": type(rsol).__name__, "hllc_selection": False}
+    sst0 = getattr(rsol, "s_star", None)
+    if sst0 is None or not callable(sst0):
+        info["hllc_unavailable"] = "instrument unavailable: %s has no s_star" % type(rsol).__name__
+        return info
+    sig = inspect.signature(inspect.unwrap(sst0))
+    names = list(sig.parameters)
+    info["s_star_params"] = names
+
+    def speeds(a, k):
+        try:
+            ba = sig.bind(*a, **k).arguments
+            if "S_L" in ba and "S_R" in ba:
+                return ba["S_L"], ba["S_R"]
+        except TypeError:
+            pass
+        pos = list(a)
+        return (pos[-2], pos[-1]) if len(pos) >= 2 else (None, None)
+
+    def sst_cap(*a, **k):
+        out = sst0(*a, **k)
+        if CAPW["on"]:
+            sl, sr = speeds(a, k)
+            if sl is None or getattr(sl, "shape", None) != getattr(out, "shape", None):
+                CAPW["hc_err"] = "S_L / S_R not found in the s_star call"
+            else:
+                code = jnp.where(out > 0, jnp.where(sl >= 0, 0, 1), jnp.where(out < 0, jnp.where(sr <= 0, 3, 2), 4))
+                CAPW["hc"].append(code.astype(jnp.int8))
+        return out
+    import functools
+    rsol.s_star = functools.wraps(sst0)(sst_cap)
+    info["hllc_selection"] = True
+    return info
 
 
 def install_instruments36(cx, hllc=False):
@@ -1444,33 +1492,17 @@ def install_instruments36(cx, hllc=False):
         cap_new._e36_frozen_weights = getattr(prev, "_e36_frozen_weights", False)
         rs.reconstruct_xi = cap_new
         out_info["weno_weights"] = True
-    if hllc:
-        rsol = cx.ops.RC.ss.convective_flux_solver.riemann_solver
-        out_info["riemann_solver"] = type(rsol).__name__
-        if type(rsol).__name__ == "HLLC":
-            sst0 = rsol.s_star
-            import functools
-            import inspect                            # L012: positional args 6 / 7 = S_L, S_R (stock compute_sstar)
-            pn = list(inspect.signature(sst0).parameters)
-            assert pn[6:8] == ["S_L", "S_R"], ("s_star signature", pn)
-
-            @functools.wraps(sst0)
-            def sst_cap(*a, **k):
-                out = sst0(*a, **k)
-                if CAPW["on"]:
-                    sl = a[6] if len(a) > 6 else k.get("S_L")
-                    sr = a[7] if len(a) > 7 else k.get("S_R")
-                    code = jnp.where(out > 0, jnp.where(sl >= 0, 0, 1),
-                                     jnp.where(out < 0, jnp.where(sr <= 0, 3, 2), 4))
-                    CAPW["hc"].append(code.astype(jnp.int8))
-                return out
-            rsol.s_star = sst_cap
-            out_info["hllc_selection"] = True
+    if hllc:                                          # FAIL-SOFT: a missing hook is recorded, never raised
+        try:
+            out_info.update(_install_hllc_capture(cx))
+        except Exception as ex:                       # noqa: BLE001
+            out_info["hllc_selection"] = False
+            out_info["hllc_unavailable"] = "instrument unavailable: %s: %s" % (type(ex).__name__, str(ex)[:200])
     if out_info["weno_weights"] or out_info["hllc_selection"]:
         RC = cx.ops.RC
 
         def g(u):
-            CAPW.update(on=True, list=[], bs=[], hc=[])
+            CAPW.update(on=True, list=[], bs=[], hc=[], hc_err=None)
             try:
                 out = RC.f(u)
                 res = (tuple(CAPW["list"]), tuple(CAPW["bs"]), tuple(CAPW["hc"]))
@@ -1484,38 +1516,48 @@ def install_instruments36(cx, hllc=False):
         out = base_geval(self, u, Fv)
         if INSTR["on"]:
             t1 = time.perf_counter()
-            rec = {"k": len(INSTR["iter"])}
-            _, cnt, masks = fns["cap"](u)
-            rec["lim_count"] = [float(x) for x in jnp.asarray(cnt)]
-            pm = INSTR["prev_masks"]
-            if pm is not None:
-                new = rel = 0
-                for key, m in masks.items():
-                    a = jnp.asarray(m).astype(jnp.int8)
-                    b = jnp.asarray(pm[key]).astype(jnp.int8)
-                    new += int(jnp.sum((a == 1) & (b == 0)))
-                    rel += int(jnp.sum((a == 0) & (b == 1)))
-                rec["lim_new"], rec["lim_released"] = new, rel
-            INSTR["prev_masks"] = masks
-            if INSTR["capw"] is not None:
-                _, (oms, bss, hcs) = INSTR["capw"](u)
-                po, pb, ph = INSTR["prev_om"], INSTR["prev_bs"], INSTR["prev_hc"]
-                if po is not None and oms:
-                    mv = [jnp.max(jnp.abs(a - b), axis=0) for a, b in zip(oms, po)]
-                    rec["weno_moves_gt_0p1"] = int(sum(int(jnp.sum(m > 0.1)) for m in mv))
-                    rec["w_dmax"] = float(max(float(jnp.max(m)) for m in mv))
-                    rec["w_dmean"] = float(sum(float(jnp.sum(m)) for m in mv) / max(1, sum(int(m.size) for m in mv)))
-                if pb is not None and bss:
-                    rec["beta02_sign_flips"] = int(sum(int(jnp.sum(a != b)) for a, b in zip(bss, pb)))
-                if ph is not None and hcs:
-                    rec["hllc_branch_changes"] = int(sum(int(jnp.sum(a != b)) for a, b in zip(hcs, ph)))
-                if hcs:
-                    rec["hllc_branch_hist"] = [int(sum(int(jnp.sum(h == c)) for h in hcs)) for c in range(5)]
-                INSTR["prev_om"] = oms or None
-                INSTR["prev_bs"] = bss or None
-                INSTR["prev_hc"] = hcs or None
-            INSTR["iter"].append(rec)
-            self.t_diag = getattr(self, "t_diag", 0.0) + time.perf_counter() - t1
+            try:
+                rec = {"k": len(INSTR["iter"])}
+                _, cnt, masks = fns["cap"](u)
+                rec["lim_count"] = [float(x) for x in jnp.asarray(cnt)]
+                pm = INSTR["prev_masks"]
+                if pm is not None:
+                    new = rel = 0
+                    for key, m in masks.items():
+                        a = jnp.asarray(m).astype(jnp.int8)
+                        b = jnp.asarray(pm[key]).astype(jnp.int8)
+                        new += int(jnp.sum((a == 1) & (b == 0)))
+                        rel += int(jnp.sum((a == 0) & (b == 1)))
+                    rec["lim_new"], rec["lim_released"] = new, rel
+                INSTR["prev_masks"] = masks
+                if INSTR["capw"] is not None:
+                  try:
+                    _, (oms, bss, hcs) = INSTR["capw"](u)
+                    po, pb, ph = INSTR["prev_om"], INSTR["prev_bs"], INSTR["prev_hc"]
+                    if po is not None and oms:
+                        mv = [jnp.max(jnp.abs(a - b), axis=0) for a, b in zip(oms, po)]
+                        rec["weno_moves_gt_0p1"] = int(sum(int(jnp.sum(m > 0.1)) for m in mv))
+                        rec["w_dmax"] = float(max(float(jnp.max(m)) for m in mv))
+                        rec["w_dmean"] = float(sum(float(jnp.sum(m)) for m in mv) / max(1, sum(int(m.size) for m in mv)))
+                    if pb is not None and bss:
+                        rec["beta02_sign_flips"] = int(sum(int(jnp.sum(a != b)) for a, b in zip(bss, pb)))
+                    if ph is not None and hcs:
+                        rec["hllc_branch_changes"] = int(sum(int(jnp.sum(a != b)) for a, b in zip(hcs, ph)))
+                    if hcs:
+                        rec["hllc_branch_hist"] = [int(sum(int(jnp.sum(h == c)) for h in hcs)) for c in range(5)]
+                    INSTR["prev_om"] = oms or None
+                    INSTR["prev_bs"] = bss or None
+                    INSTR["prev_hc"] = hcs or None
+                    if CAPW.get("hc_err"):
+                        rec["hllc_unavailable"] = "instrument unavailable: " + CAPW["hc_err"]
+                  except Exception as ex:                 # noqa: BLE001  fail-soft: never raise inside a production cell
+                    rec["instrument_unavailable"] = "%s: %s" % (type(ex).__name__, str(ex)[:200])
+                INSTR["iter"].append(rec)
+                self.t_diag = getattr(self, "t_diag", 0.0) + time.perf_counter() - t1
+            except Exception as ex:               # noqa: BLE001  fail-soft: an instrument never fails a cell
+                INSTR["iter"].append({"k": len(INSTR["iter"]), "instrument_unavailable": "%s: %s" % (
+                    type(ex).__name__, str(ex)[:200])})
+                self.t_diag = getattr(self, "t_diag", 0.0) + time.perf_counter() - t1
         return out
     F.R.StepR.geval_cat = geval_cat
     return out_info
@@ -2092,7 +2134,11 @@ def run_entry(eid):
                 return cx.ops._jC(u, fu)
             cx.jf = jf_tan
         INSTR["on"] = True
-        instr_info = install_instruments36(cx, hllc=(case in E36_WENO))
+        try:                                          # fail-soft: an instrument never fails a cell
+            instr_info = install_instruments36(cx, hllc=(case in E36_WENO))
+        except Exception as ex:                       # noqa: BLE001
+            INSTR["on"] = False
+            instr_info = {"instrument_unavailable": "%s: %s" % (type(ex).__name__, str(ex)[:300])}
     else:
         instr_info = None
     stall2g_install()

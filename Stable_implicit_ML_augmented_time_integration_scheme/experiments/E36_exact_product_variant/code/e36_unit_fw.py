@@ -175,5 +175,41 @@ def main():
     return 0 if ok else 1
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and os.environ.get("E36_UNIT_HLLC") != "1":
     sys.exit(main())
+
+
+def hllc_capture_unit():
+    """_install_hllc_capture on the fake HLLC: (a) stock s_star, (b) s_star behind a *a/**k freeze wrapper with
+    functools.wraps, (c) behind a wrapper WITHOUT wraps (falls back to the last two positionals), (d) an object with
+    no s_star (-> 'instrument unavailable', no raise).  Branch codes must agree in (a)-(c)."""
+    import functools
+    R.Z = types.SimpleNamespace(jax=jax, jnp=jnp, np=np)
+    codes = {}
+    for case in ("stock", "wraps", "nowraps", "missing"):
+        cx, rs, rsol, orig = make_cx()
+        s0 = rsol.s_star
+        if case == "wraps":
+            rsol.s_star = functools.wraps(s0)(lambda *a, **k: s0(*a, **k))
+        elif case == "nowraps":
+            rsol.s_star = lambda *a, **k: s0(*a, **k)
+        elif case == "missing":
+            del rsol.s_star
+        info = R._install_hllc_capture(cx)
+        if case == "missing":
+            codes[case] = info.get("hllc_unavailable")
+            continue
+        R.CAPW.update(on=True, hc=[], hc_err=None)
+        try:
+            cx.ops.RC.f(cx.S.u)
+        finally:
+            R.CAPW["on"] = False
+        codes[case] = [np.asarray(c).tolist() for c in R.CAPW["hc"]]
+    ok = (codes["stock"] == codes["wraps"] == codes["nowraps"] and len(codes["stock"]) == 1
+          and str(codes["missing"]).startswith("instrument unavailable"))
+    return {"pass": bool(ok), "missing": codes["missing"], "n_faces": len(codes["stock"][0]) if codes["stock"] else 0,
+            "hist": [codes["stock"][0].count(c) for c in range(5)] if codes["stock"] else None}
+
+
+if __name__ == "__main__" and os.environ.get("E36_UNIT_HLLC") == "1":
+    print(json.dumps(hllc_capture_unit()))

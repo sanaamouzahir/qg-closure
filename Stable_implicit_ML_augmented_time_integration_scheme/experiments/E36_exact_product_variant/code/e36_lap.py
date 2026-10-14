@@ -262,7 +262,15 @@ def job_eval():
                                                 .get("rel_diff_frozen_vs_exact_tangent_along_f0"),
                                             "passes": [f["passes"] for f in wz[arm]["fingerprints"]],
                                             "passes_base": [f["passes"] for f in wz["base"]["fingerprints"]]}
-    need = ["S_switch_off_vs_previous_runner", "wz_fwoff_vs_base", "wz_fwhoff_vs_base"]
+    bl = {}
+    for arm in ("base", "fwhoff"):
+        p = os.path.join(CHK, "id", "wz_BLOBcm_64_x1_%s.json" % arm)
+        if os.path.exists(p):
+            bl[arm] = json.load(open(p))
+    if len(bl) == 2:
+        out["wz_BLOBcm_64_fwhoff_vs_base"] = {"bitwise": bl["fwhoff"]["fingerprints"] == bl["base"]["fingerprints"],
+                                              "n_steps": len(bl["base"]["fingerprints"])}
+    need = ["S_switch_off_vs_previous_runner", "wz_fwoff_vs_base", "wz_fwhoff_vs_base", "wz_BLOBcm_64_fwhoff_vs_base"]
     out["PASS"] = all(k in out and out[k]["bitwise"] for k in need)
     C.atomic_json(os.path.join(CHK, "lap_identity.json"), out)
     print(json.dumps(out, indent=1))
