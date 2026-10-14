@@ -106,7 +106,17 @@ E30DEF = {   # copied from E30 code/e30_gpu.py NEWCASES (read-only there); t0 / 
                "name": "Kelvin-Helmholtz 64^3 (largest-Mach state)", "t0": 0.3000022232441948,
                "h": 0.00011266830175945046},
 }
-for _c, _v in E30DEF.items():
+# E31 CDX (cloud spatial-resolution check, Sanaa 2026-10-14): the shocked cloud at 128^3 at BLOBcm_64's time, ONE change
+# = the grid.  State BLOBcm64t_128 (code/CDX/cdx_state.py: P3 N128_t1.0 output data_0.1500170203.h5, built by E4's
+# builder into the E31 pool by code/CDX/cdx_prep_state.py); same physics / numerics files as the 64^3 state (P3 lane
+# BLOBc_k1); window 1762 h = BLOBcm_64's 400 h in physical time; h = the 128^3 state's own h_RK3 (heat_cp).
+sys.path.insert(0, os.path.join(HERE, "CDX"))
+import cdx_state as CDX  # noqa: E402  (pure python)
+E31DEF128 = {
+    "BLOBcm_128": {"state": CDX.STATE, "grid": CDX.GRID, "kind": "flow", "arm": "b", "fam": "BLOBcm", "family": "blast",
+                   "name": "shocked cloud 128^3 at the 64^3 cloud time (CDX)", "t0": CDX.T0_128, "h": CDX.H_128},
+}
+for _c, _v in list(E30DEF.items()) + list(E31DEF128.items()):
     Z.CASES.setdefault(_c, dict(_v, K=400, ladder=[1, 2, 5, 10, 20, 50, 100], lock=[], cbase=[10], ref="own",
                                 group="R"))
     GB.STATE_FAMILY.setdefault(_v["state"], _v["family"])
@@ -135,6 +145,10 @@ CASES31 = {
     "BLOBcm_64": dict(fam="K", K=400, Kext=None, ladder=[1, 2, 5, 10, 20, 50, 75, 100], h_spec=1.47e-4,
                       name="shocked cloud 64^3, largest Mach"),
     "B2_64": dict(fam="K", K=400, Kext=None, ladder=[1, 2, 5, 10, 20], h_spec=4.33e-3, name="blast 64^3"),
+    # CDX: not a spec section-1 case (a one-change grid check of the cloud); ladder = the CDX rungs; h_spec = the
+    # 128^3 state's h_RK3 (3.35e-5, heat_cp), NOT the 64^3 1.47e-4
+    "BLOBcm_128": dict(fam="K", K=CDX.K128, Kext=None, ladder=[1, 2, 5, 10, 62, 75], h_spec=3.35e-5,
+                       name="shocked cloud 128^3 at the 64^3 cloud time (CDX grid check)"),
 }
 ARM = {"H": "g", "S": "gt", "K": "b"}             # E26 arm g / gt, E12 arm b (hot bump: E16 arm ii, set below)
 CV = {"H": 1, "S": 2, "K": 2}                       # f per Krylov vector (spec section 2 f-count law)
@@ -142,7 +156,8 @@ GUARD_C = {"H": 1e-3, "S": 1e-3, "K": 1e-2}
 # Amendment 1 (Sanaa 2026-10-12): reconstruction is an ARM, not a family property.  Every case runs linear upwind-5
 # (default); cloud, blast and both Kelvin-Helmholtz states also run every test with WENO5-Z (entry suffix '+weno5z').
 RECON_ARMS = {"linear": "UPWIND5", "weno5z": "WENO5Z"}
-WENO_CASES = ("BLOBcm_64", "B2_64", "KHr_64", "KHm_64", "SLABprm_64", "Q1a_128")   # + E36 1.1 (slab, weak heater)
+WENO_CASES = ("BLOBcm_64", "B2_64", "KHr_64", "KHm_64", "SLABprm_64", "Q1a_128",   # + E36 1.1 (slab, weak heater)
+              "BLOBcm_128")                                                       # + CDX (the cloud at 128^3)
 RUN = {"recon": "UPWIND5"}
 TS_ONE = 100                                        # one-step cells: t_s = t0 + 100 units (spec 4.4 C3)
 H_RAMP = 8.0                                        # spec 4.2: K = ceil(log2(M / 8)), K >= 1
@@ -164,6 +179,12 @@ REFS_DEFAULT = {   # the E31 references (ORDERS J2; lanes DH / DS / K, LOG.md 20
     "B2_64@WENO5Z": {"dir": P31 + "/K/ref", "key": "B2_64", "recon": "WENO5Z", "src": "lane K REF (WENO5-Z, 400)"},
     "BLOBcm_64": {"dir": P31 + "/K/ref", "key": "BLOBcm_64_lin", "recon": "UPWIND5", "src": "lane K REF (linear arm)"},
     "B2_64": {"dir": P31 + "/K/ref", "key": "B2_64_lin", "recon": "UPWIND5", "src": "lane K REF (linear arm)"},
+    # CDX references (lane DS driver, cases BLOBcm_128 / BLOBcm_128_wz, refs_only: RK3 h/4 to 1762 h, every 20 h +
+    # ladder points; h/8 with h/2 alongside)
+    "BLOBcm_128": {"dir": P31 + "/DS/ref", "key": "BLOBcm_128", "recon": "UPWIND5",
+                   "src": "lane DS driver REF BLOBcm_128 (CDX, linear, RK3 h/4, 0..1762)"},
+    "BLOBcm_128@WENO5Z": {"dir": P31 + "/DS/ref", "key": "BLOBcm_128_wz", "recon": "WENO5Z",
+                          "src": "lane DS driver REF BLOBcm_128_wz (CDX, WENO5-Z, RK3 h/4, 0..1762)"},
     # WENO5-Z arm of KHr / KHm (lane DS): folder to be posted in LOG.md -> refs.json or here
     # E36 1.1 WENO5-Z references of the slab and the weak heater (coordinator 2026-10-14; folders read from the entries
     # results/DS/entries/REF__SLABprm_64_wz.json and results/DH/entries/REF__Q1a_128_wz.json: ref_dir, recon WENO5Z,
@@ -1268,7 +1289,8 @@ def slope_fd_error(st, u, fu, arm):
 
 # ------------------------------------------------------------------------------------------------ E36 (exact products)
 E36 = {"xtan": False, "xslope": False, "on": False, "mech": False, "start_tan": 0, "unit": None}
-E36_WENO = ("BLOBcm_64", "B2_64", "SLABprm_64", "Q1a_128")      # E36 1.1: WENO5-Z here, linear weights elsewhere
+E36_WENO = ("BLOBcm_64", "B2_64", "SLABprm_64", "Q1a_128",      # E36 1.1: WENO5-Z here, linear weights elsewhere
+            "BLOBcm_128")                                         # CDX: the cloud at 128^3 (HLLC instruments on)
 
 
 def e36_cls(base, cx):
@@ -2134,6 +2156,7 @@ def setup_process(case):
     GPU["kind"] = d0.device_kind
     import e6_state as ST
     ST.STATES.setdefault("SLABprm", {"source": "e4", "limiters": "on", "heater": False})
+    CDX.register_e6(ST)                               # ('BLOBcm64t', 128) -> E31 pool; every other state unchanged
     for k, v in (("RES", LRES), ("ENT", ENT), ("STEPS", os.path.join(LRES, "steps_e26")),
                  ("SLICES", os.path.join(LRES, "slices")), ("LOGS", LOGS), ("POOL", POOL),
                  ("REFDIR", os.path.join(POOL, "unused_refdir")), ("CKPT", os.path.join(POOL, "ckpt", LANE))):
@@ -2418,6 +2441,8 @@ def selftest():
     assert n_intervals("TGVL_128", 200, "OURS", "ext") == 6 and n_intervals("B2_64", 5, "SMOKE", "n3") == 3
     assert n_intervals("TGVm_64", 10, "SMOKE", "tight3") == 3 and n_intervals("H1_128", 90, "IDCHK", "ts1n10") == 10
     assert parse("OURS|TGVL_128|x7p5|base")[2] == 7.5 and parse("ONE|HOT_64|x50|ts100")[2] == 50
+    assert n_intervals("BLOBcm_128", 1, "OURS", "base") == 1762 and n_intervals("BLOBcm_128", 62, "OURS", "base") == 28
+    assert Z.CASES["BLOBcm_128"]["t0"] == CDX.T0_128 and Z.CASES["BLOBcm_128"]["h"] == CDX.H_128
     out["windows"] = "ok"
     # 3. f-law on the weekend records (the function is the spec's; the records are the audit's)
     tally = {}

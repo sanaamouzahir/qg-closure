@@ -75,9 +75,23 @@ for _c in ("KHr_64", "KHm_64"):
 # oracle states); h/8 with h/2 alongside from the start (the linear slab's check gave p <= 0.5)
 CASES["SLABprm_64_wz"] = dict(CASES["SLABprm_64"], name=CASES["SLABprm_64"]["name"] + " [WENO5-Z]", recon="WENO5Z",
                               h8=True, h8_with_h2=True)
+# E31 CDX (cloud spatial-resolution check, Sanaa 2026-10-14): the shocked cloud at 128^3 at the 64^3 cloud's time
+# (state BLOBcm64t_128, code/CDX/cdx_state.py), window 1762 h = BLOBcm_64's 400 h in physical time.  References ONLY
+# (refs_only: REF h/4, T0, REF8 h/8 with h/2 alongside, RK3H h/2, RK3L x1), both reconstructions; states every 20 h
+# (128^3: 84 MB each).  NOT in ORDER: selected only by E31DS_CASES=BLOBcm_128:BLOBcm_128_wz (separate job), so the DS
+# chain's entry list is unchanged.
+CDX_DIR = os.path.join(E31, "code", "CDX")
+if CDX_DIR not in sys.path:
+    sys.path.insert(0, CDX_DIR)
+import cdx_state as CDX  # noqa: E402  (pure python)
+CASES["BLOBcm_128"] = dict(state=CDX.STATE, grid=CDX.GRID, fam="BLOBcm", t0=CDX.T0_128, h=CDX.H_128, K=CDX.K128,
+                           KX=CDX.K128, ladder=[1, 2, 5, 10, 62, 75], every=20, every8=20, h8=True, h8_with_h2=True,
+                           refs_only=True, name="shocked cloud 128^3 at the 64^3 cloud time (CDX)")
+CASES["BLOBcm_128_wz"] = dict(CASES["BLOBcm_128"], name=CASES["BLOBcm_128"]["name"] + " [WENO5-Z]", recon="WENO5Z")
 for _c in CASES:
     CASES[_c].setdefault("recon", "UPWIND5")
 ORDER = ["KHr_64", "TGV64", "SLABprm_64", "TGVm_64", "KHm_64", "TGV128", "KHr_64_wz", "KHm_64_wz", "SLABprm_64_wz"]
+ORDER_SELECTED_ONLY = ["BLOBcm_128", "BLOBcm_128_wz"]       # run only when named in E31DS_CASES (CDX)
 KC_DIR = os.path.join(E31, "code", "K")
 
 for _c, _v in CASES.items():                               # E26's case table (bind() builds F.PLAN from it)
@@ -148,6 +162,8 @@ def mt(M):
 
 def case_entries(c):
     cs = CASES[c]
+    if cs.get("refs_only"):                                # CDX: references only (h/4, t0 file, h/8 + h/2, h/2, h)
+        return ["REF|%s" % c, "T0|%s" % c, "REF8|%s" % c, "RK3H|%s" % c, "RK3L|%s|x1" % c]
     E = ["REF|%s" % c, "T0|%s" % c] + (["REF8|%s" % c] if cs.get("h8") else []) + ["RK3H|%s" % c]
     E += ["RK3L|%s|x%s" % (c, mt(M)) for M in rk3_rungs(c)]
     E += ["SPL|%s|x%s" % (c, mt(M)) for M in cs["ladder"]]
@@ -159,7 +175,7 @@ def case_entries(c):
 def entries():
     sel = [x for x in os.environ.get("E31DS_CASES", "").split(":") if x]
     out = ["SMOKE|KHr_64"]
-    for c in ORDER:
+    for c in ORDER + [x for x in ORDER_SELECTED_ONLY if x in sel]:
         if not sel or c in sel:
             if c in ("KHr_64_wz", "SLABprm_64_wz"):        # WENO5-Z arms gated by their own smoke (f identity)
                 out.append("SMOKE|%s" % c)
@@ -610,6 +626,7 @@ def run_entry(eid):
     GPU["kind"] = d0.device_kind
     import e6_state as ST
     ST.STATES.setdefault("SLABprm", {"source": "e4", "limiters": "on", "heater": False})
+    CDX.register_e6(ST)                                   # ('BLOBcm64t', 128) -> E31 pool; other states unchanged
     log("start %s (job %s, %s, %s, %s) XLA_FLAGS=%r" % (eid, os.environ.get("SLURM_JOB_ID"),
         os.environ.get("SLURM_JOB_PARTITION"), os.environ.get("SLURMD_NODENAME"), GPU["kind"], os.environ.get("XLA_FLAGS")))
     try:
@@ -629,7 +646,8 @@ def run_entry(eid):
     elif kind == "T0":
         row = Z.guarded(run_t0, cx, c)
     elif kind == "REF8":
-        pts = sorted(set(range(10, CASES[c]["KX"] + 1, 10)) | {CASES[c]["K"], CASES[c]["KX"], TS})
+        e8 = CASES[c].get("every8", 10)                    # CDX 128^3: every 20 h (default 10, unchanged)
+        pts = sorted(set(range(e8, CASES[c]["KX"] + 1, e8)) | {CASES[c]["K"], CASES[c]["KX"], TS})
         row = Z.guarded(run_ref, cx, c, "h8", 8, pts)
     elif kind == "RK3H":
         row = Z.guarded(march_rk3, cx, c, 0.5, "h8" if CASES[c].get("h8") else None)

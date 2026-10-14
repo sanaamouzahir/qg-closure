@@ -1,0 +1,19 @@
+# E31 CDX - cloud spatial-resolution check (Sanaa 2026-10-14 "go"). ONE change against BLOBcm_64 = the grid.
+# BLOBcm_128 = P3 N128_t1.0 output data_0.1500170203.h5 (t0 0.1500170202785043, the same nominal 0.150 output as
+# BLOBcm_64's data_0.1500371586.h5), state BLOBcm64t_128 (code/CDX/cdx_state.py, built by code/CDX/cdx_prep_state.py).
+# h = the 128^3 state's own h_RK3 = 3.3456e-5 (heat_cp; 64^3: 1.4733e-4, ratio 4.40); window 1762 h = BLOBcm_64's
+# 400 h in physical time (0.15002 -> 0.20897). M below is in units of the 128^3 h.
+# References (item a) are NOT runner ids: lane DS driver chain e31_CDXref (E31DS_CASES=BLOBcm_128:BLOBcm_128_wz):
+#   REF (RK3 h/4), T0, REF8 (h/8 with h/2 alongside), RK3H (h/2), RK3L x1 (h), linear and WENO5-Z.
+# Run this queue after e31_CDXref: errors are computed in-run only where the reference file exists.
+# (0) switch-off identity, fresh id: must read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+SMOKE|TGVm_64|x10|n7
+# (b) WENO5-Z + exact products (E36 base; per-pass weight moves, beta flips, HLLC branch changes on)
+OURS|BLOBcm_128|x1|base+weno5z+e36
+OURS|BLOBcm_128|x2|base+weno5z+e36
+OURS|BLOBcm_128|x5|base+weno5z+e36
+# (c) linear upwind-5 + exact products: the 64^3 ceiling rungs 62 / 75 first, then 10, 1
+OURS|BLOBcm_128|x75|base+e36+lin
+OURS|BLOBcm_128|x62|base+e36+lin
+OURS|BLOBcm_128|x10|base+e36+lin
+OURS|BLOBcm_128|x1|base+e36+lin

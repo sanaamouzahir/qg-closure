@@ -7,6 +7,8 @@
 #SBATCH --requeue
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/logs/%x.%j.log
 # E31 lane DS chain (references + comparators, S family).  Submit FROM code/DS:  sbatch -J e31_DS ds_job.slurm
+# A second chain (CDX, 2026-10-14) uses its own job name and partition, inherited by its successors:
+#   sbatch -J e31_CDXref -p mit_normal_gpu --export=ALL,E31DS_CASES=BLOBcm_128:BLOBcm_128_wz ds_job.slurm
 # mit_preemptable, ONE DS job at a time.  Preemption REQUEUES this job: entries are atomic and skip-if-done; REF resumes
 # from its last saved state; attempts capped at 4 per entry.  ONE FRESH PYTHON PROCESS PER ENTRY.
 # Work left -> ONE successor (afterany), generation cap 12.  GPU visibility asserted before any entry.  No scancel/scontrol.
@@ -22,9 +24,9 @@ mkdir -p $R
 cd $E31/code/DS
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_PARTITION}  gen $GEN  restart ${SLURM_RESTART_COUNT:-0}"
 N=$($PY e31_ds.py --remaining); NX=$($PY e31_ds.py --next); echo "== remaining before: $N (next: ${NX:-none})"
-if [ -n "$NX" ] && [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 12 ] && [ -z "$(squeue -u $USER -h -n e31_DS -t PD)" ]; then
-  j=$(sbatch --parsable -J e31_DS --export=ALL,E31DS_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} ds_job.slurm) \
-    && echo "== successor $j" && echo "$j e31_DS gen $((GEN+1)) $(date)" >> $R/JOBS
+if [ -n "$NX" ] && [ "${N:-0}" -gt 0 ] && [ "$GEN" -lt 12 ] && [ -z "$(squeue -u $USER -h -n ${SLURM_JOB_NAME} -t PD)" ]; then
+  j=$(sbatch --parsable -J ${SLURM_JOB_NAME} -p ${SLURM_JOB_PARTITION} --export=ALL,E31DS_GEN=$((GEN+1)) --dependency=afterany:${SLURM_JOB_ID} ds_job.slurm) \
+    && echo "== successor $j" && echo "$j ${SLURM_JOB_NAME} gen $((GEN+1)) $(date)" >> $R/JOBS
 fi
 $PY -c "import jax; d = jax.devices()[0]; assert d.platform == \"gpu\", d; print(\"== GPU visible to JAX:\", d.device_kind)" || { echo "== NO GPU visible to JAX: refusing to run"; exit 3; }
 nvidia-smi --query-gpu=name,memory.total --format=csv
