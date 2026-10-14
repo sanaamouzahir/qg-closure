@@ -4,9 +4,11 @@
 # (incident 2026-10-10).  Also refuses while the SHARED marker experiments/E11_overnight_autonomy/ORCD_DOWN exists and
 # writes it on an auth failure -- usable by every lane as the single ORCD entry point.
 # Usage: bash orcd_call.sh <<'EOF' ... EOF       (exit 97 = refused by a marker, 98 = auth failure,
-#                                                 96 = refused by the 1800 s ORCD rate limit)
-# Rate limit (incident 2026-10-14, second breach of the 30-min rule): orcd_stamp.sh acquire checks the shared stamp
-# experiments/E11_overnight_autonomy/ORCD_LAST_CALL under a lock and writes it BEFORE the ssh call.
+#                                                 96 = refused by the ORCD rate limit or ORCD_LANE unset)
+# ORCD_LANE=<lane> is REQUIRED (e.g. ORCD_LANE=E31 bash orcd_call.sh <<'EOF' ...).
+# Rate limit (incident 2026-10-14, second breach of the 30-min rule): orcd_stamp.sh acquire enforces <=1 call per lane
+# per 1800 s plus a 120 s global floor (stamps in experiments/E11_overnight_autonomy/ORCD_LAST_CALL[.<lane>]) under a
+# lock and writes the stamps BEFORE the ssh call.
 # ORCD_RATE_OVERRIDE=1 bypasses the refusal -- SANAA ONLY, never set by any agent (see orcd_stamp.sh).
 L="$(cd "$(dirname "$0")" && pwd)"; M="$L/../results/ORCD_DOWN"
 S="$L/../../E11_overnight_autonomy/ORCD_DOWN"            # shared marker (all lanes; coordinator 2026-10-10)
