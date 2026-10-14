@@ -130,3 +130,7 @@ The ruling is recorded verbatim in `ORDERS.md`. The spec is untouched.
 - PID 7971 (PPID 1), seen alive at 15:44 and not touched. `queue_LO1.txt` was rewritten atomically. The runner re-reads the file before every item, and it already moved from chk_1d to switch1d_survey under the new order.
 - No restart is needed and the queue script is unchanged.
 - Leftover temp file from the failed replace: `results/ref1d/wave_rest_h30__base__k1.npz.tmp5268.npz`. Not deleted (deletion rule).
+
+## 2026-10-14 15:47 EDT — LO1 READY-2 50b64e87 + checks logged
+
+The start command is unchanged. The live queue (PID 7971) picks up the new items itself.
