@@ -1897,3 +1897,51 @@ Rule:     never edit a shell script that has live instances; publish a new versi
   `experiments/E11_overnight_autonomy/quarantine/` with a timestamp suffix. No jobs were killed.
 - Standing rule: no per-lane ORCD pollers. ORCD status comes only from the 2-hourly coordinator heartbeat and from a
   lane's own job-submission/fetch calls. Never more than one ORCD call per lane per 30 minutes.
+
+## 2026-10-13 [user settings] Machine check installed for name-kills and results/ref deletions (closes second occurrence)
+- Symptom: two classes recurred across streams. (a) Name-based kills: T1 `taskkill /F /IM python.exe` (2026-10-09/10,
+  E28) and the L-A5 `ps | grep | awk | while read p; do kill $p` near-miss (2026-10-12 16:48). (b) Deletions of
+  outputs in results/ and ref/ (E28 T2 ref/ref_wave_rest_h0.npz, T4 results/T4/cond_smoke.jsonl, and others).
+- Cause: prose rules only. No check sat between the agent and the shell.
+- Action: Sanaa approved both hooks on 2026-10-13 ("both proposed hooks — yes"). Installed a user-level PreToolUse
+  hook (`~/.claude/settings.json`, matcher `Bash|PowerShell`) that runs `~/.claude/hooks/safety_guard.py`. It exits 2,
+  which blocks the command, for:
+  (A) pkill, killall, taskkill /IM or /FI, Stop-Process -Name, Get-Process <name> | Stop-Process,
+      grep/pgrep/ps/awk ... | (xargs) kill, ... | while read p; do kill, kill $(pgrep ...), scancel --name/--user;
+  (B) rm/rmdir/del/Remove-Item/find -delete/git rm/git clean/python rmtree or os.remove on any path with a
+      results/ or ref/ component (including the ORCD pool, text inside `wsl ssh '...'`, heredocs, and relative
+      deletes after a `cd` into such a folder or with cwd inside one).
+  Still allowed: kill <PID>, scancel <jobid>, taskkill /PID <n>, Stop-Process -Id <n>, and every non-deleting
+  access to results/. Tested on 44 synthetic hook inputs plus a cwd-in-results case: all decisions correct.
+  Nothing was killed or deleted during testing. Confirmed live in-session: it blocked a heredoc whose text merely
+  quoted the banned patterns.
+- Standing rule: lessons rule 4 (second occurrence) is closed by this check. Limits: matching is on the command
+  text only. (1) A delete hidden inside a script file (`python cleanup.py`, `bash orcd_call.sh script.sh`) or a path
+  built in a variable is not caught. (2) False positives: any Bash text that quotes the patterns (e.g. a heredoc
+  writing docs) is blocked, so write such text with the Edit/Write tools. (3) The guard fails open on malformed
+  input.
+
+## 2026-10-13 - E31 R chains halted by a cp1252 dash in a queue comment
+- Symptom: after the 14:56 ORCD deploy, `e31_run.py --next` on lane R raised UnicodeDecodeError (byte 0x97).
+- Root cause: queue comment lines written with a Windows-1252 em dash. The job script treats an empty --next as "queue drained" and exits 0 without a successor, so a crash looked like a finished queue and the self-chaining stopped silently.
+- Action: dashes replaced with ASCII in queue_R.txt and the two S exact-base queues. queue() now reads with errors="replace". Redeploy plus one fresh R chain via the launcher.
+- Standing rule: queue/config text deployed to ORCD is ASCII. A chain script must never let a runner crash look like an empty queue (to fold into the next job-script revision).
+
+## 2026-10-13 15:10 - ORCD 30-minute rule broken (coordinator error)
+- Symptom: the launcher made an ORCD call at 15:10, 14 minutes after its 14:56 call.
+- Root cause: the coordinator told the launcher "it is past 15:26" without checking the clock (it was 15:10). The correction arrived after the call. No auth failure; rc 0.
+- Action: launcher holds until 15:40. Breach logged in E31 LOG.md.
+- Standing rule: the coordinator reads `date` in the same turn before any time-gated go-ahead, and never asserts a wall-clock time from memory.
+
+## 2026-10-14 17:14 - ORCD 30-minute rule broken again (second occurrence; machine check added)
+- Symptom: a heartbeat agent made 3 ORCD calls between 17:14 and 17:15. First occurrence: 2026-10-13 15:10, a launcher call 14 min after the 14:56 call (entry above).
+- Root cause: the 30-minute rule was prose only. Nothing in the call path knew when the last call was, so neither a wrong wall-clock claim (first) nor a looping agent (second) was stopped.
+- Action: rate limit inside the shared wrapper `experiments/E27_order4_recovery/code/orcd_call.sh`. New helper `orcd_stamp.sh check|acquire|write` keeps the epoch of the last call in the shared stamp `experiments/E11_overnight_autonomy/ORCD_LAST_CALL`. `acquire` takes a mkdir lock (no flock in Git Bash), refuses with exit 96 and prints the next allowed time if fewer than 1800 s have passed, otherwise writes the stamp atomically (tmp + mv) BEFORE the ssh call. Override `ORCD_RATE_OVERRIDE=1` is for Sanaa only. Marker logic and socket pre-check unchanged. Test `test_orcd_rate_limit.sh` (fake wsl on PATH): first call passes, second refused 96, override passes, call after 1800 s passes, 5 of 5 concurrent pairs give exactly one login (rc 0 + 96), no lock left behind.
+- Not yet covered: scripts that reach orcdw directly instead of through the wrapper (deploy_*.sh in E29, E30, E31 P/DH/DS/K and E27 deploy_o1; fetch_gate/fetch_o1/fetch_e30/fetch_ds/fetch_k; l1_fetch.sh, x1_fetch.sh bulk tar; cost_step_count_run_stats poll.sh; older E1-E26 deploys). Each must call `bash .../orcd_stamp.sh acquire || exit 96` immediately before its ssh. Owners adopt; this lane did not edit them.
+- Standing rule: every ORCD call passes `orcd_stamp.sh acquire` first. Exit 96 means stop, never retry in a loop. No agent sets ORCD_RATE_OVERRIDE. Lessons rule 4 closed by this check for wrapper callers; closed for all lanes once the list above is adopted.
+
+## 2026-10-14 17:17 - the rate-limit unit test reached the real ORCD (8 sessions)
+- Symptom: the first run of `test_orcd_rate_limit.sh` printed "hello" from 8 calls but the fake wsl logged none.
+- Root cause: the test workdir was passed as `C:/...`. Prepending `C:/.../bin` to PATH splits at the colon, so the fake wsl was never on PATH and `/c/Windows/system32/wsl` ran. The 8 `echo hello` sessions went through the live master socket (multiplexed, so no new logins; still 8 calls within ~20 s, breaking the 30-minute rule).
+- Action: real stamp written at 17:18 (1792012706), so every wrapper caller is held until 17:48. Test now converts the workdir to a POSIX path and aborts (exit 2, no call made) unless `command -v wsl` resolves to the fake, in the parent and in a child shell. Rerun: all PASS, real stamp untouched.
+- Standing rule: any test that shims a network command asserts the shim resolves BEFORE the first call. PATH entries are POSIX paths (`cd "$d" && pwd`), never `C:/...`.
