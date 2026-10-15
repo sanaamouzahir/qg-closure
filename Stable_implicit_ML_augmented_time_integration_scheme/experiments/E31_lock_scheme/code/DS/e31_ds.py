@@ -88,10 +88,21 @@ CASES["BLOBcm_128"] = dict(state=CDX.STATE, grid=CDX.GRID, fam="BLOBcm", t0=CDX.
                            KX=CDX.K128, ladder=[1, 2, 5, 10, 62, 75], every=20, every8=20, h8=True, h8_with_h2=True,
                            refs_only=True, name="shocked cloud 128^3 at the 64^3 cloud time (CDX)")
 CASES["BLOBcm_128_wz"] = dict(CASES["BLOBcm_128"], name=CASES["BLOBcm_128"]["name"] + " [WENO5-Z]", recon="WENO5Z")
+# E31 DXA (spatial-convergence checks, Sanaa 2026-10-14; code/DXA/dxa_state.py): KHr_128 (E4 KHr at 128, window 1646 h
+# = KHr_64's 400 h), B2_128 (E2 B2 at 128, window 1715 h = B2_64's 400 h; WENO5-Z arm B2_128_wz optional).  References
+# ONLY (refs_only: REF h/4, T0, REF8 h/8 with h/2 alongside, RK3H h/2, RK3L x1), states every 20 h.  NOT in ORDER:
+# selected only by E31DS_CASES (e.g. KHr_128:B2_128), so the DS chain's entry list is unchanged.
+DXA_DIR = os.path.join(E31, "code", "DXA")
+if DXA_DIR not in sys.path:
+    sys.path.insert(0, DXA_DIR)
+import dxa_state as DXA  # noqa: E402  (pure python)
+for _c, _v in DXA.DS_ADD.items():
+    assert _c not in CASES, _c
+    CASES[_c] = dict(_v)
 for _c in CASES:
     CASES[_c].setdefault("recon", "UPWIND5")
 ORDER = ["KHr_64", "TGV64", "SLABprm_64", "TGVm_64", "KHm_64", "TGV128", "KHr_64_wz", "KHm_64_wz", "SLABprm_64_wz"]
-ORDER_SELECTED_ONLY = ["BLOBcm_128", "BLOBcm_128_wz"]       # run only when named in E31DS_CASES (CDX)
+ORDER_SELECTED_ONLY = ["BLOBcm_128", "BLOBcm_128_wz"] + DXA.DS_SELECTED   # run only when named in E31DS_CASES
 KC_DIR = os.path.join(E31, "code", "K")
 
 for _c, _v in CASES.items():                               # E26's case table (bind() builds F.PLAN from it)

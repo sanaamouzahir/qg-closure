@@ -120,6 +120,12 @@ for _c, _v in list(E30DEF.items()) + list(E31DEF128.items()):
     Z.CASES.setdefault(_c, dict(_v, K=400, ladder=[1, 2, 5, 10, 20, 50, 100], lock=[], cbase=[10], ref="own",
                                 group="R"))
     GB.STATE_FAMILY.setdefault(_v["state"], _v["family"])
+# E31 DXA (spatial-convergence checks, Sanaa 2026-10-14; code/DXA/dxa_state.py): ONE change per case = the grid.
+# KHr_128 (E4 KHr at 128), B2_128 (E2 B2 at 128), H1_64 / Q1a_64 (coarse twins: no 256^3 run exists), HOT_128 (new
+# bump state, same physical width, unit dt_cond_64 / 4).  Z.CASES entries by setdefault (no existing key changes).
+sys.path.insert(0, os.path.join(HERE, "DXA"))
+import dxa_state as DXA  # noqa: E402  (pure python)
+DXA.register_cases(Z, GB)
 Z.bind()
 
 # family, window (units), extended window, ladder, spec h (3 significant digits, cross-check), smoke M, one-step ts
@@ -150,6 +156,7 @@ CASES31 = {
     "BLOBcm_128": dict(fam="K", K=CDX.K128, Kext=None, ladder=[1, 2, 5, 10, 62, 75], h_spec=3.35e-5,
                        name="shocked cloud 128^3 at the 64^3 cloud time (CDX grid check)"),
 }
+CASES31.update(DXA.cases31())                       # DXA grid checks (not spec section-1 cases; one change = grid)
 ARM = {"H": "g", "S": "gt", "K": "b"}             # E26 arm g / gt, E12 arm b (hot bump: E16 arm ii, set below)
 CV = {"H": 1, "S": 2, "K": 2}                       # f per Krylov vector (spec section 2 f-count law)
 GUARD_C = {"H": 1e-3, "S": 1e-3, "K": 1e-2}
@@ -157,7 +164,8 @@ GUARD_C = {"H": 1e-3, "S": 1e-3, "K": 1e-2}
 # (default); cloud, blast and both Kelvin-Helmholtz states also run every test with WENO5-Z (entry suffix '+weno5z').
 RECON_ARMS = {"linear": "UPWIND5", "weno5z": "WENO5Z"}
 WENO_CASES = ("BLOBcm_64", "B2_64", "KHr_64", "KHm_64", "SLABprm_64", "Q1a_128",   # + E36 1.1 (slab, weak heater)
-              "BLOBcm_128")                                                       # + CDX (the cloud at 128^3)
+              "BLOBcm_128") + DXA.WENO_ADD                                       # + CDX; + DXA B2_128, Q1a_64
+HOT_CASES = ("HOT_64",) + DXA.HOT_CASES_ADD         # hot-bump cases (E16 arm ii path, interval count nint)
 RUN = {"recon": "UPWIND5"}
 TS_ONE = 100                                        # one-step cells: t_s = t0 + 100 units (spec 4.4 C3)
 H_RAMP = 8.0                                        # spec 4.2: K = ceil(log2(M / 8)), K >= 1
@@ -195,6 +203,7 @@ REFS_DEFAULT = {   # the E31 references (ORDERS J2; lanes DH / DS / K, LOG.md 20
     "Q1a_128@WENO5Z": {"dir": P31 + "/ref", "key": "Q1a_128_wz", "recon": "WENO5Z",
                        "src": "lane DH REF Q1a_128_wz (WENO5-Z, RK3 h/4, to 4050)"},
 }
+REFS_DEFAULT.update(DXA.REFS_ADD)                   # DXA references (lanes DS / DH drivers, E31DS_CASES / E31DH_CASES)
 REFS_LEGACY = {   # SMOKE entries only (wiring of the error path): pre-E31 references, NOT valid for E31 tables (J2)
     "H1_128": {"dir": "/orcd/pool/005/sanaamz/E26/ref", "recon": "UPWIND5", "src": "E26 REF (9000 h window)"},
     "Q1a_128": {"dir": "/orcd/pool/005/sanaamz/E26/ref", "recon": "UPWIND5", "src": "E26 REF (2700 h window)"},
@@ -260,7 +269,7 @@ def n_intervals(case, M, kind, mode):
         return max(2, k)
     if kind == "IDCHK":
         return max(2, int(mode.split("n")[-1]))
-    if case == "HOT_64":
+    if case in HOT_CASES:
         return cs["nint"]                            # window 31 M dt_cond (spec section 1)
     Kw = cs["Kext"] if mode == "ext" else cs["K"]
     assert Kw is not None, ("no extended window for", case)
@@ -606,7 +615,7 @@ def table1_check(case, fam, conf, cfg, arm, cls_arm):
     want_cls = "b" if fam == "K" else "a"
     assert items == want_items and 2 not in items, chk
     assert chk["tau_in"] == want_tau, chk
-    if case != "HOT_64":
+    if case not in HOT_CASES:
         assert cls_arm == want_cls, chk
     c = chk["cfg"]
     assert (c["pred"], c["tau_P"], c["tau_cg_pred"], c["tau_cg"], c["restart"], c["outer_cap"], c["inner_cap"]) == \
@@ -619,7 +628,7 @@ def table1_check(case, fam, conf, cfg, arm, cls_arm):
 
 def step_setup(cx, case):
     fam = CASES31[case]["fam"]
-    if case == "HOT_64":
+    if case in HOT_CASES:
         arm = "ii"
         conf = dict(Z.X.CONF["heater"])
         cls, cap = Z.G.make_e16_class(arm)
@@ -636,7 +645,7 @@ def step_setup(cx, case):
         drop = ({3} if E36["xtan"] else set()) | ({5} if E36["xslope"] else set())
         conf = dict(conf, items=tuple(i for i in conf["items"] if i not in drop))
         vcfg = {"items": conf["items"], "rec": None}
-        if case == "HOT_64":
+        if case in HOT_CASES:
             Z.X.CONF["heater"] = dict(Z.X.CONF["heater"], items=conf["items"])
         cls = e36_cls(cls, cx)
         chk["e36"] = {"chord": "exact tangent x2 per vector" if E36["xtan"] else "FD",
@@ -1290,7 +1299,7 @@ def slope_fd_error(st, u, fu, arm):
 # ------------------------------------------------------------------------------------------------ E36 (exact products)
 E36 = {"xtan": False, "xslope": False, "on": False, "mech": False, "start_tan": 0, "unit": None}
 E36_WENO = ("BLOBcm_64", "B2_64", "SLABprm_64", "Q1a_128",      # E36 1.1: WENO5-Z here, linear weights elsewhere
-            "BLOBcm_128")                                         # CDX: the cloud at 128^3 (HLLC instruments on)
+            "BLOBcm_128") + DXA.WENO_ADD                         # CDX: the cloud at 128^3; DXA: B2_128, Q1a_64
 
 
 def e36_cls(base, cx):
@@ -2157,6 +2166,8 @@ def setup_process(case):
     import e6_state as ST
     ST.STATES.setdefault("SLABprm", {"source": "e4", "limiters": "on", "heater": False})
     CDX.register_e6(ST)                               # ('BLOBcm64t', 128) -> E31 pool; every other state unchanged
+    DXA.register_e6(ST)                               # ('HOTCOND', 128) -> E31 pool; every other state unchanged
+    DXA.patch_make_ctx(Z)                             # HOT_128 context (E26 sends every hot case to HOT_64)
     for k, v in (("RES", LRES), ("ENT", ENT), ("STEPS", os.path.join(LRES, "steps_e26")),
                  ("SLICES", os.path.join(LRES, "slices")), ("LOGS", LOGS), ("POOL", POOL),
                  ("REFDIR", os.path.join(POOL, "unused_refdir")), ("CKPT", os.path.join(POOL, "ckpt", LANE))):
@@ -2212,7 +2223,7 @@ def run_entry(eid):
     setname = "pe_run" if "perun" in opts else SET    # Stage 2: the weight denominator, one change
     if starter in ("hermite", "herm2"):              # +herm2: the same numerators, applied twice at dt/2
         HERM["coef"], HERM["set"] = hermite_coef(setname), setname
-    SAVE_ALL["on"] = ("allst" in opts) or case == "HOT_64"
+    SAVE_ALL["on"] = ("allst" in opts) or case in HOT_CASES
     RUN["recon"] = "WENO5Z" if "weno5z" in opts else "UPWIND5"
     if FW["on"]:                                      # batch 1b runs on the FAILING rungs of batch 1 only
         g = fw_gate(eid)
@@ -2443,6 +2454,11 @@ def selftest():
     assert parse("OURS|TGVL_128|x7p5|base")[2] == 7.5 and parse("ONE|HOT_64|x50|ts100")[2] == 50
     assert n_intervals("BLOBcm_128", 1, "OURS", "base") == 1762 and n_intervals("BLOBcm_128", 62, "OURS", "base") == 28
     assert Z.CASES["BLOBcm_128"]["t0"] == CDX.T0_128 and Z.CASES["BLOBcm_128"]["h"] == CDX.H_128
+    assert n_intervals("KHr_128", 308, "OURS", "base") == 5 and n_intervals("H1_64", 653, "OURS", "ext") == 5
+    assert n_intervals("HOT_128", 9800, "OURS", "base") == 31 and n_intervals("Q1a_64", 135, "OURS", "ext") == 7
+    assert n_intervals("B2_128", 1, "OURS", "base") == 1715 and Z.CASES["HOT_128"]["h"] == Z.CASES["HOT_64"]["h"] / 4
+    assert all(Z.CASES[c]["t0"] == DXA.RCASES[c]["t0"] and Z.CASES[c]["h"] == DXA.RCASES[c]["h"] for c in DXA.RCASES)
+    assert "HOT_128" in HOT_CASES and "B2_128" in E36_WENO and "KHr_128" not in WENO_CASES
     out["windows"] = "ok"
     # 3. f-law on the weekend records (the function is the spec's; the records are the audit's)
     tally = {}

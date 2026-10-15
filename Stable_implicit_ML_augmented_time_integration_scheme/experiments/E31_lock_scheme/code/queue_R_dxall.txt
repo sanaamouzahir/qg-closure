@@ -1,0 +1,41 @@
+# E31 DXA - spatial-convergence checks of the remaining E31 cases (Sanaa 2026-10-14: before Stage 1, priority over
+# the WENO fixes). ONE change per case = the grid (code/DXA/dxa_state.py). Our scheme = the locked base: linear
+# upwind-5 + exact products (+e36; '+lin' where the case is an E36 WENO case), ramp start. M in units of the case's OWN
+# h. Rungs: 1x; the coarse grid's linear + exact ceiling / first failing rung, as the same M in own units AND as the
+# physically equal dt. Errors are computed in-run only where the reference file exists (refs: DS / DH driver chains).
+# (0) switch-off identity, fresh id: must read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+SMOKE|TGVm_64|x10|n9
+# Kelvin-Helmholtz 128^3 (E4 KHr_128, t0 1.6000856 = the same nominal output as KHr_64; h 9.33e-5 = h_64 / 4.11;
+# window 1646 h = KHr_64's 400 h). KHr_64 linear + exact: 75 ok, 100 failed_step. 308 = 75 h_64 in physical time.
+OURS|KHr_128|x75|base+e36
+OURS|KHr_128|x100|base+e36
+OURS|KHr_128|x308|base+e36
+OURS|KHr_128|x150|base+e36
+OURS|KHr_128|x200|base+e36
+# Blast 128^3 (E2 B2_128, t0 0.5007576, 1.3e-3 = 0.30 h_64 before B2_64; h 1.01e-3 = h_64 / 4.28; window 1715 h).
+# B2_64 linear + exact: 1x already fails (step 12). 4 = 1 h_64 in physical time.
+OURS|B2_128|x1|base+e36+lin
+OURS|B2_128|x2|base+e36+lin
+OURS|B2_128|x4|base+e36+lin
+OURS|B2_128|x10|base+e36+lin
+# Strong heater 64^3 (coarse twin of H1_128: no 256^3 run exists; E2 H1_64, h 1.11e-5 = 3.98 h_128; windows 2261 /
+# 3392 h = H1_128's 9000 / 13500 h). H1_128 linear + exact: 2600 ok, 3000 failed_step (ext) = 653 / 754 h_64.
+OURS|H1_64|x653|ext+e36
+OURS|H1_64|x754|ext+e36
+OURS|H1_64|x1|base+e36
+# Weak heater 64^3 (coarse twin of Q1a_128; E4 Q1a_64, h 9.27e-5 = 4.01 h_128; windows 672 / 1009 h).
+# Q1a_128 linear + exact: 10, 20 fail; 50..400 ok; 540 failed_step = 2.5 / 5 / 12.5 / 100 / 135 h_64.
+OURS|Q1a_64|x100|ext+e36+lin
+OURS|Q1a_64|x135|ext+e36+lin
+OURS|Q1a_64|x12|base+e36+lin
+OURS|Q1a_64|x5|base+e36+lin
+OURS|Q1a_64|x1|base+e36+lin
+# Hot bump 128^3 (new state HOTCOND_128, same physical bump; unit h = dt_cond_64 / 4, 31 intervals per cell).
+# HOT_64 linear + exact: 2450 ok, 3000 failed_step = 9800 / 12000 here; 200 = HOT_64's lowest rung 50 (inside the
+# reference window, so its error is measured); 2450 = the 64^3 ceiling M in own units.
+OURS|HOT_128|x200|base+e36
+OURS|HOT_128|x2450|base+e36
+OURS|HOT_128|x9800|base+e36
+OURS|HOT_128|x12000|base+e36
+# KHr_128 at 1x last (1646 steps of 128^3).
+OURS|KHr_128|x1|base+e36

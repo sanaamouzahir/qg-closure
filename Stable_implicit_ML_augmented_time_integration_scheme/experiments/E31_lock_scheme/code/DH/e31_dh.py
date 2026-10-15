@@ -87,6 +87,21 @@ WZ = "Q1a_128_wz"
 DH[WZ] = dict(DH["Q1a_128"], recon="WENO5Z", base="Q1a_128")
 RK3_LADDER = [1, 1.25, 1.5, 2, 3]
 Z.CASES[WZ] = dict(Z.CASES["Q1a_128"], name=Z.CASES["Q1a_128"]["name"] + " [WENO5-Z]")
+# E31 DXA (spatial-convergence checks, Sanaa 2026-10-14; code/DXA/dxa_state.py): H1_64, Q1a_64 (coarse twins of the
+# 128^3 heaters; no 256^3 run exists) and HOT_128 (the bump at 128^3, unit dt_cond_64 / 4).  References ONLY (REF h/4,
+# RK3 h, RK3H h/2, REFCHK, REF8 h/8, REFCHK8); extra checkpoints = the dx-diagnostic comparison times ("extra").
+# NOT in ORDER: selected only by E31DH_CASES (e.g. H1_64:Q1a_64:HOT_128); the default entry list is unchanged.
+DXA_DIR = os.path.join(os.path.dirname(HERE), "DXA")
+if DXA_DIR not in sys.path:
+    sys.path.insert(0, DXA_DIR)
+import dxa_state as DXA  # noqa: E402  (pure python)
+DXA.register_cases(Z)
+if not SMOKE:
+    for _c, _d in DXA.DH_ADD.items():
+        assert _c not in DH, _c
+        DH[_c] = dict(_d)
+DXA_SEL = [x for x in os.environ.get("E31DH_CASES", "").split(":") if x]
+assert all(c in DXA.DH_ADD for c in DXA_SEL), DXA_SEL
 for _c, _d in DH.items():
     Z.CASES[_c]["ladder"] = list(_d["ladder"])
     if not _d.get("hot"):
@@ -138,7 +153,7 @@ def checkpoints(case):
     (heaters, E26 convention) / every interval end j M (hot bump, E26 convention), t_s, t_s - M, t_s + M, and 0 (u0)."""
     d = DH[case]
     K = kmax(case)
-    C = set(d["ladder"]) | ends(case) | onestep_pts(case) | {K, 0}
+    C = set(d["ladder"]) | ends(case) | onestep_pts(case) | {K, 0} | set(d.get("extra", ()))   # extra: DXA cases only
     if d.get("hot"):
         C |= {j * M for M in d["ladder"] for j in range(1, d["nint"] + 1)}
     else:
@@ -175,12 +190,22 @@ def case_entries(c):
     return E
 
 
+def dxa_entries():
+    """DXA refs-only entries of the cases named in E31DH_CASES (reference ladder h, h/2, h/4, h/8 and both checks)."""
+    E = []
+    for c in DXA_SEL:
+        E += ["REF|%s" % c, "RK3|%s|x1" % c, "RK3H|%s" % c, "REFCHK|%s" % c, "REF8|%s" % c, "REFCHK8|%s" % c]
+    return E
+
+
 def extra_entries():
     p = os.path.join(HERE, "extra_queue.txt")
     return [x.strip() for x in open(p) if x.strip() and not x.startswith("#")] if os.path.exists(p) else []
 
 
 def entries():
+    if DXA_SEL:                                # DXA chain (E31DH_CASES set): its refs-only entries, nothing else
+        return dxa_entries()
     E = ["REF|%s" % c for c in ORDER]
     E += [e for e in extra_entries() if e.startswith("REFADD|") and "|h8" not in e]     # oracle states first
     for c in ORDER:
@@ -812,6 +837,7 @@ def run_entry(eid):
         return 0
     hot = bool(DH[case].get("hot"))
     Z._imports(hot)
+    DXA.patch_make_ctx(Z)                      # HOT_128 context only; every other case calls E26's make_ctx unchanged
     import jax
     d0 = jax.devices()[0]
     if d0.platform != "gpu":
