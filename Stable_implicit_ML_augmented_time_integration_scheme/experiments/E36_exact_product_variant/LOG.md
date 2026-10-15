@@ -145,3 +145,37 @@ GATE PASS (wz_chain3 DONE3 14:23): S_switch_off bitwise (3 steps), wz_fwoff_vs_b
 - Rerun: code/run_fdreal_nanfix.sh (gated on >= 3.5 GB free, nohup, logs/wres/w_fdreal_nanfix.out) started at 01:25. It runs fdreal and then eval, which rewrites lap_wres.json. Whoever reads it next posts FDREAL_PASS and the h = 1e-3 diagnosis here.
 - Judgment: the WRES arm stands. Its frozen tangent matches central FD of its own residual to 5.9e-8, with clean convergence over 4 decades. The NaN was produced only by the reduction. live_best 0.045 is the production stable tangent against live f (prev_stable_tangent), not a WRES quantity. No STOP for e31_WRES 25890346.
 - **Rerun result, 01:30 (rc 0, eval rc 0).** lap_wres.json: IDENTITY_PASS, F_LAWS_PASS, FDREAL_FINITE and FDREAL_PASS are all true. frozen_best is 5.852e-8 at u0 and 5.852e-8 at the perturbed state; slope fit 1.11 (O(h), kinks); live_best 0.0449. The h = 1e-3 NaN is confirmed as an inadmissible FD state. u0 has min rho*e = 9.0e-4. u0 + 1e-3 v has rho*e <= 0 in 18 cells and u0 - 1e-3 v in 11 cells (rho stays >= 0.363). This gives 620 and 385 non-finite f entries. The cause is the test's step size, not the arm. Verdict final: the WRES arm stands, no STOP.
+
+## [JUDGMENT] 2026-10-15 EDT - batch 1b laptop replay, blast B2_64 1x step 201 (base / fw / fwh) - verdict (Opus judgment lane)
+Source: results/replays/B264_x1_j201__{base,fw,fwh}.json; saved step data/steps/B264_x1_j201/j00201 (rec.json e1_log). Same saved input for all three arms, G0 = 3.576e-5. Laptop save trajectory: steps 1-200 accepted by E1 (2 passes each, one 4-pass step); step 201 fails with FAIL_floor_gt_1e-3, the same step and clause as the GPU batch-1 cell. The base replay is bitwise equal to the saved step.
+
+Residual per pass, ||G_k|| / ||G0||:
+- base: 1, 0.0195, 0.0317, 0.0054, 0.0280, 0.0913 (5 passes, inner its 3/3/2/2/3). Rejected.
+- fw: 1, 0.0202, 0.0076 (2 passes, inner its 2/2). Accepted by E1.
+- fwh: 1, 0.0221, 0.0077 (2 passes, inner its 2/2). Accepted by E1.
+
+Why base fails (e1_log). The guard for family K is c = 1e-2. At pass 3 the guard holds (0.0054), but the contraction test fails (rho = 0.85, s_hat = 6.2e-6, which is more than 0.1 e_est ~ 2.3e-8). At pass 4 the contraction test passes (s_hat = 1.5e-8), but the guard fails (0.028). At pass 5 the step size jumps (rho = 27). stall2g then registers the floor at 1.93e-7 = 5.4e-3 G0, which is above 1e-3, so the step fails. The base iterates come within 0.5-3 % of G0, but the two halves of E1 are never true on the same pass.
+
+Instruments per pass (base | fw | fwh):
+- WENO weight moves > 0.1 (faces): 40480, 17352, 5331, 746, 1254 | 38798, 14897 | 36746, 16690. max |d omega|: 0.82, 0.46, 0.39, 0.30, 0.33 | 0.75, 0.52 | 0.66, 0.68.
+- beta0 - beta2 sign flips: 79742, 60241, 2186250, 755509, 45712 | 76496, 2174793 | 75042, 2173430.
+- HLLC branch changes: 16023, 29208, 29240, 12847, 22230 | 14748, 28900 | 15230, 30666.
+- Limiter flips: 0 in every pass of every arm. No faces are limited, so the limiter is not involved.
+- Frozen vs exact tangent along f0: 0.27 relative difference (fw) and 0.35 (fwh). The residual is unchanged: f(u0) and the exact tangent at u0 are bitwise unchanged with the wrappers installed.
+
+What changed and what did not. The switching activity is the same in all three arms. The first pass gives about 4e4 weight moves and about 7.6e4 beta flips. The second pass of fw / fwh gives about 2.17e6 beta flips, the same burst as base pass 3 (2.19e6). HLLC changes are about 1.5e4, then about 3e4. Freezing the tangent cannot remove these switches, because they come from the residual. The first-pass reduction is almost the same in all arms (0.0195 / 0.0202 / 0.0221). The only difference is that fw / fwh happen to meet both E1 conditions at pass 2: G = 0.0076 G0, below the 1e-2 guard, together with a contracting step. Their final residual is not lower than the base's best iterate (0.0054 at pass 3).
+
+Consistency check (L003). Independent diagnostic: the distance from each accepted state to the saved base output (out_u = the base's rejected pass-5 iterate), compared with the base's own pass-5 residual and pass-5 step size.
+- ||u_fw - u_base5|| = 2.937e-6 and ||u_fwh - u_base5|| = 2.935e-6 (scheme norm).
+- ||G(u_base5)|| = 3.27e-6 and the base pass-5 step d5 = 3.28e-6.
+- G is in state units: the first step d1 = 3.53e-5 is close to G0 = 3.58e-5.
+- So the fw / fwh states sit one bad base step away from the base's last iterate, within ~1x its residual. Their e_est (2.27697e-7 / 2.27699e-7) matches the base's pass-2/5 e_est (2.275e-7 / 2.277e-7).
+- fw and fwh agree with each other to about 2e-9 in that distance.
+- Nothing points to a different root. The arms reach the same residual neighbourhood as base (5e-3 to 3e-2 of G0, the floor set by the non-smooth residual). The residual left in the accepted step, 2.7e-7 in state units, is as large as the step's own error estimate e_est = 2.3e-7. E1 allows this (c = 1e-2 on K), but the accepted step is a floor-level iterate, not a converged root.
+- Error against a reference: NOT MEASURABLE on the laptop. The only local B2_64 reference (L1 pool E30/ref) has units 1, 2, 5 and 10, not step 201. The WENO references are on ORCD, which is down. No accuracy claim is made.
+
+Reconciliation with the cluster table (report/tables_wres.md). The cluster 1b cell for this same rung, OURS B2_64 x1, behaves the same way. Both fw and fwh get past step 201: 209 / 399 steps done, against base's 200. Both then fail at step 210 with cap_hit. This is the ONLY rung of the 22 where either arm beats base. Recount from the current table by steps done: fw is worse on 13 / 22, equal on 8 and better on 1; fwh is worse on 15 / 22, equal on 6 and better on 1. The "17 of 22" figure quoted for the earlier ruling does not reproduce from the current tables_wres.md with this metric. It may have used another metric or an older table. The direction is the same: frozen tangents are worse or no better on all rungs except one.
+
+**Verdict.** The replay confirms the cluster cell. It does NOT change the FW1 / FW2 ruling. The frozen-weight tangent lets this one step pass E1 at G = 7.6e-3 G0, because the acceptance conditions happen to line up at pass 2. The residual floor of about 5e-3 G0 is unchanged, and so is the switching (beta flips, HLLC changes). On the cluster the same cell fails 9 steps later (step 210, cap_hit). A one-step pass is not a cell pass, and passing at the floor is not convergence. The cause stays the non-smooth residual (WENO weight / beta switches and HLLC branches in f itself), which a tangent-only change cannot remove. Residual-side arms (WRES: fwr_*, sweno*) are the right test. No new run requested from this replay.
+
+Lessons check: L003 applied (the consistency line above; the reference error is declared unmeasurable rather than inferred). L016: e_raw_final / G values are those of the actual last iterate, and the label "final" means the step's returned state; all reported scalars are finite. Flag: the earlier "17 of 22" count does not reproduce from the table now on disk. It should be re-derived with its metric named before it is quoted again (L003 / L016 reporting integrity).
