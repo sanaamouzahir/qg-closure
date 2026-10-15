@@ -1600,3 +1600,7 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
   - `sbatch -J e31_X4tg -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_tgv.txt,E31_NICE=200 e31_job.slurm`
 - First check in each chain: the identity cell must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09. A mismatch is a STOP. Then the SMOKE self-checks: status ok and the f-law held.
 - Still provisional: `+hems` with pe_run uses lane P's numerators, verified against the HEM-S conditions; the numerics file is pending. The "pe_run + ramp known failure" is not in the records (the only hot+perun cell, SMOKE x200 n3, completed). Block B measures it.
+
+## Status addendum 2026-10-15 16:30 EDT (status agent, facts only)
+- ORCD: running 25946269 (href grid-check, 2:25:50). Pending: Stage 1 jobs 25961011/12/15/16 and WENO fix 25961017 (all QOSMaxGRESPerUser), 25946272 and 25953686 (Dependency), 25915687 cheap-wins (Priority, preempt). Completed: 25946266/67/68/70/71 (68 ran 2:47:55).
+- Laptop: E35 save_KHm64_x200 NOT done; yielded 16:26:38 at 672 MB free RAM, stays queued, E35 runner stopped (STOP file). v2 swap NOT done. L-O1 v1 runner running 3d_N16_base_k1 since 16:27:42. Windows: X3 spectrum x2 plus a DONE-file waiter.
