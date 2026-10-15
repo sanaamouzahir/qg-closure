@@ -95,5 +95,3 @@ damped by later steps. That matches the laptop picture: the heater's h_r ≥ 4.4
     oracle; one regular step);
   - the §8.4 direct test: `Wm_ratio`, `direct_P1`, `direct_P2`.
 - No runner edit, no switch, no queue: the start is the locked ramp, and the existing +oracle cells answer §6.3.
-EOF
-cd "C:/Users/mouza/Downloads/qg-closure/Stable_implicit_ML_augmented_time_integration_scheme/experiments/X3_numerics_lane/code/item5_start" && grep -n "^def step\|^def ramp\|^def fit_order\|^def unit_checks\|^def run_P1\|^def direct_P1" x3_start.py
