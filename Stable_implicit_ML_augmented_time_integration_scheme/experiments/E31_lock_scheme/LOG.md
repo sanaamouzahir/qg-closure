@@ -1733,3 +1733,9 @@ Checks run for this note:
 - Incident: my first WSL check (16:22-16:29, 3.46 GB, ungated) made E35's runner stop save_KHm64_x200.  The
   coordinator logged it (3387c0b8).  All later checks follow the RAM rule: MemAvailable >= peak + 1.5 GB, MemoryMax
   cap, x3_ name.
+
+## [X3/X4 DEPLOY 2026-10-15 ~18:00] combined deploy done, SUBMIT NOT YET DONE (Sonnet launch agent)
+- Call 1 (lane R): preconditions OK (PERSTEP_LOGGING_OK, HOTBUMP_COEFS_OK exist; ORCD e31_run.py dfcedb81 and e31_run_x3.py absent before; hermite_pe_run.json d0d4e52c present). 19 files deployed, remote sha256 == local for every file (READY-note list + code/queue_R_x3_e1sweep.txt 0162e947, copied from X3_numerics_lane/code/item4_e1sweep/). extra_queue_x3.txt created on ORCD with 7 ids (sha f927e29d).
+- e1sweep: all 33 ids parse via e31_run_x3.parse (local dry parse), included.
+- Sanaa 17:40 "chebychev can be dropped": local filtered copies made (not yet on ORCD): code/queue_R_x3_heatpc_nocheb.txt sha256 68b569fd31454dc20491987bf0999610f0b88c9fbbc5ae0ff59ad6023cdca4f1, 12 ids (was 18; identity n31 first). Removed: SMOKE|H1_128|x1000|n2+e36+chebpc, OURS|H1_128|x1000|ext+e36+chebpc, OURS|H1_128|x2600|ext+e36+chebpc, OURS|H1_128|x50|base+e36+chebpc, OURS|Q1a_128|x400|ext+e36+lin+chebpc, OURS|HOT_64|x1000|base+e36+chebpc. code/DH/extra_queue_x3.txt filtered sha256 2cc42bc51683fddf0ac0e98ab1955a31f279c34ea405594fc49aff774f051c56 (6 ids, SPL|H1_128|x1000|chebpc removed).
+- Call 2 (redeploy of the two filtered files + sbatch e31_X3pc[nocheb queue], e31_X4hot, e31_X3e1, e31dhx3) was BLOCKED by the permission classifier while building the payload; not retried. No job IDs yet.

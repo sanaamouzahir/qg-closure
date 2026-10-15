@@ -1,0 +1,71 @@
+# X3 item 4 COMBINED queue (spec X3_spec_v1.2 sections 3.4 and 8.2).  SUPERSEDES E31/code/queue_R_wins_h1order.txt
+# FOR LAUNCH (that file is not edited).  Content = the full h1order queue (F = 1 / 0.3, same order, its header facts
+# copied verbatim below) PLUS F = 0.01 (+e1f001) and F = 0.001 (+e1f0001) on exactly the same rungs and window rules,
+# and at x90 / x450 (where F = 1 / 0.3 are already recorded).  Identity cell once, at the head.  Skip-if-done makes
+# recorded ids harmless.  Analysis: code/item4_e1sweep/order_fit.py (pair orders + LS slope per F; cells with < 90 % E1
+# acceptances do not measure F and are listed apart).
+# Est. GPU-h (L40S) of the NEW cells: recorded F = 0.1 entry walls x (1 + extra passes x measured wall/pass / wall),
+# extra passes per step = ceil(log(q/F)/log(1/rho_step)) from the recorded per-step q = s_hat/e_est at acceptance and
+# the step's worst contraction (cap 10): F = 0.01 1.40 GPU-h (multipliers 1.00-1.41), F = 0.001 1.60 GPU-h (1.00-1.64)
+# = ~3.0 GPU-h; plus the h1order cells ~2.3 GPU-h (its own estimate) if none of them has run.
+# PREPARED, NOT LAUNCHED.  Launch copy goes to E31/code/ via the coordinator.  Launch form (from E31 code/, touched
+# files deployed git-anchored, L017):
+#   sbatch -J e31_X3e1 -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x3_e1sweep.txt,E31_NICE=200 e31_job.slurm
+# (0) switch-off identity, FRESH id n32 (n23 = h1order's, n24 taken elsewhere, n31 = X3 item 1): MUST read
+#     5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
+#     (E1 tokens run X1 code already GPU-verified via +e1f1 / +e1f03; the new tokens only change the parsed factor,
+#     unit-tested in test_tokens.py: no extra GPU self-check entry needed.)
+SMOKE|TGVm_64|x10|n32
+#
+# ---------------- h1order header (verbatim) ----------------
+# E31 WINS follow-up (Opus judge 2026-10-15, Sanaa requirement A): observed temporal order of the STRONG HEATER 128^3
+# ladder at E1 acceptance factors 0.1 (current scheme, all rungs already recorded), 0.3 (+e1f03) and 1.0 (+e1f1).
+# Question: does the order drop as the factor loosens?  If it does, the factor's heater saving is borrowed from
+# accuracy and the every-case lock rule rejects it.  One change per cell against the recorded factor-0.1 cell of the
+# same id without the switch (exact products +e36, linear upwind-5, ramp start, Stage-0 reference errors in-run).
+# Factor-0.1 baseline (recorded): base+e36 at 10/20/50/90/450 (window 9000 units), ext+e36 at 1000/1500/2250/2600
+# (extended window 13000 units); errors 1.58e-6 / 3.11e-6 / 7.79e-6 / 1.42e-5 / 7.07e-5 and 1.82e-4 / 2.80e-4 /
+# 4.08e-4 / 4.49e-4 (pair orders 0.98 / 1.00 / 1.02 / 1.00 and 1.06 / 0.93 / 0.67).
+# Already recorded at both loosened factors: 90 and 450 (pair order 90->450 = 0.998 at both).  Ids shared with
+# queue_R_wins.txt (2250) are skipped if recorded (skip-if-done).  Cheap cells first; est. ~2.3 L40S GPU-h in all
+# (2 x the factor-0.1 entry walls: 10x 1767 s, 20x 927, 50x 410, 1000x 187, 1500x 199, 2250x 261, 2600x 317).
+# Launch (Sonnet, from code/, via orcd_call.sh after deploying this file; nice 200, mit_normal_gpu or preemptable):
+#   sbatch -J e31_H1ord -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wins_h1order.txt,E31_NICE=200 e31_job.slurm
+# (0) switch-off identity, FRESH id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+# (1) extended-window rungs (cheap)
+# (2) production-window low rungs
+# ---------------- h1order cells (verbatim order; its identity cell replaced by the one above) ----------------
+OURS|H1_128|x1000|ext+e36+e1f1
+OURS|H1_128|x1000|ext+e36+e1f03
+OURS|H1_128|x1500|ext+e36+e1f1
+OURS|H1_128|x1500|ext+e36+e1f03
+OURS|H1_128|x2250|ext+e36+e1f1
+OURS|H1_128|x2250|ext+e36+e1f03
+OURS|H1_128|x2600|ext+e36+e1f1
+OURS|H1_128|x2600|ext+e36+e1f03
+OURS|H1_128|x50|base+e36+e1f1
+OURS|H1_128|x50|base+e36+e1f03
+OURS|H1_128|x20|base+e36+e1f1
+OURS|H1_128|x20|base+e36+e1f03
+OURS|H1_128|x10|base+e36+e1f1
+OURS|H1_128|x10|base+e36+e1f03
+# ---------------- X3 item 4 additions: F = 0.01 / 0.001, cheap rungs first ----------------
+OURS|H1_128|x450|base+e36+e1f001
+OURS|H1_128|x450|base+e36+e1f0001
+OURS|H1_128|x90|base+e36+e1f001
+OURS|H1_128|x90|base+e36+e1f0001
+OURS|H1_128|x1000|ext+e36+e1f001
+OURS|H1_128|x1000|ext+e36+e1f0001
+OURS|H1_128|x1500|ext+e36+e1f001
+OURS|H1_128|x1500|ext+e36+e1f0001
+OURS|H1_128|x2250|ext+e36+e1f001
+OURS|H1_128|x2250|ext+e36+e1f0001
+OURS|H1_128|x2600|ext+e36+e1f001
+OURS|H1_128|x2600|ext+e36+e1f0001
+# production-window low rungs (expensive last)
+OURS|H1_128|x50|base+e36+e1f001
+OURS|H1_128|x50|base+e36+e1f0001
+OURS|H1_128|x20|base+e36+e1f001
+OURS|H1_128|x20|base+e36+e1f0001
+OURS|H1_128|x10|base+e36+e1f001
+OURS|H1_128|x10|base+e36+e1f0001
