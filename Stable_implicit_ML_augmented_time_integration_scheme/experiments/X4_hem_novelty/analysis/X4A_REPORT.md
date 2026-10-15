@@ -1162,3 +1162,28 @@ For this family $M$, $xM+EW_{n+1}$, $A$, $D$ and $EW_n$ are affine in $x$, so wi
 For real $z_L\le0$ and $e<0$, rHEM$_2(E_e)$ is sum-stable for every $e\le-\tfrac1{48}$ (inclusive, with $|\zeta|=1$ only at $z_L+z_N=0$), and not sum-stable for $-\tfrac1{48}<e\le-\tfrac1{96}$ (proved) and for $-\tfrac1{96}<e<0$ (numerically). In the proved range: $\chi(1;s)=s\,[sM-(A-D)]<0<a(s)$ for $s\in((A-D)/M,0)$, which is non-empty once $A-D<0$, so a real root exceeds one.
 \end{proposition}
 ```
+
+
+---
+
+## 24. Audit of SUM_STABILITY_PROOF_v1b (Sanaa's corrections)
+
+Source: `inputs/bundle_v5/SUM_STABILITY_PROOF_v1b.md`, sha256 384de0ce…2e17e, recorded in MANIFEST.
+
+The diff against the bundle_v5 version has **exactly three hunks**. There is nothing else new.
+
+1. **C-i formula (line 138).** It now reads (4/27)(1−cos θ)²(12cos²θ − 52cos θ + 61). This **matches §23.1(7) exactly.** The added note "the quadratic has no real root" is correct: 52² − 4·12·61 = −224.
+   - The "merging of Φ₁'s zeros" explanation is attached to the e = −1/48 sentence (line 146), not to C-i. That placement is correct.
+   - At e = −1/32 the zeros of Φ₁ at θ = 0 are 0 and 2; they do not merge. The (1−c)² factor comes from the single zero at s = 0.
+2. **e = −1/48 (line 146).** "Fails on strictness … marginal for complex z_L and included for real z_L" **matches §23.2.**
+   - **One over-statement to fix.** "There the scheme is still stable (interior points have |ζ| < 1, lane check to 60 digits)" claims more than was checked.
+   - What was checked: sampled interior points, of which only the two float hits were re-evaluated at 60 digits.
+   - Non-strict stability at −1/48 for complex z_L is **not proved**.
+   - Suggested wording: "interior points sampled numerically have |ζ| < 1 (two candidate violations re-evaluated at 60 digits are roundoff); non-strict stability at −1/48 is not proved."
+3. **D″ necessity (line 117).** **Correct; matches §23.3.**
+   - e ≤ −5/288: A = 1 − (6e + 5/48)t ≥ 1 for all t ≥ 0.
+   - −5/288 < e ≤ −1/96: use the window 1/(1/8 + 6e) < t < 1/(6e + 5/48). It is non-empty because 1/8 + 6e > 6e + 5/48 > 0. On it, A − D = 1 − (1/8 + 6e)t < 0 < A = 1 − (6e + 5/48)t.
+   - Also M = 1/8 − et > 0, and xM + EW₁ = 29/48 − (1/24 + 4e)t > 0 because 1/24 + 4e ≤ 0.
+   - So a(s) = Ms² + |s|(xM + EW₁) + A > 0 on (s₂, 0), and χ(1; s) < 0 there.
+   - **−1/96 < e < 0 is still marked "confirmed numerically only".** Good.
+   - **Minor.** Her worked example (e = −1/60, x = −300, s = s₂/2) has t = 300, outside the window (40, 240). There A = −0.25 < 0. The example remains valid by direct evaluation: a(s) = 6.950 > 0, with roots 1.650056 and 0.543832, which reproduces her numbers. It should not be presented as an instance of the window argument; use, e.g., t = 100.

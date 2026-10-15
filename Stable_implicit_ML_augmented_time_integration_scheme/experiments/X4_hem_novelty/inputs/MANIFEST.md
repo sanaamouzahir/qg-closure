@@ -335,3 +335,8 @@ Smoke runs: python -I -B, cwd scratchpad x4v5_smoke_20261015 (full captures *.ou
 - c19_F_positivity.py: exit 0, 2 s. Delta=u^5 q(u), q>0 by Sturm (0 roots); P, D positive; "F > 0 for all y, theta != 0: [PROVED]" at e=-1/32. Family: PROVED at -1/40, -327613/10000000, -1/24, -1/16, -1/8; not proved by certificate at -1/48, -1/60, -1/96.
 Last-30-line tails of each run are in the .out files.
 Docs copied as inputs/HEM_SCHEME_v1_2_bundle_v5.md and inputs/SUM_STABILITY_PROOF_bundle_v5.md. Chat note: inputs/NOTE_bundle_v5_chat.md.
+
+## SUM_STABILITY_PROOF_v1b.md (X4A, 2026-10-15)
+- Source: C:/Users/mouza/Downloads/SUM_STABILITY_PROOF (1).md, copied as data to inputs/bundle_v5/SUM_STABILITY_PROOF_v1b.md
+- sha256: 384de0ce4b3ece9bd51829533f4362f4b6f8187c0bf41f9a254555bdacc2e17e
+- Diff vs bundle_v5 zip/loose version (identical to each other): three hunks only (D-double-prime necessity, C-i formula, e=-1/48 sentence). Audited in X4A_REPORT section 24.
