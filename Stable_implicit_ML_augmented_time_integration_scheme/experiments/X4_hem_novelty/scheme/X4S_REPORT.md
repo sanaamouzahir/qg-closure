@@ -77,7 +77,11 @@ Data:
 - HEM-S for pe_pfloor: the numerics file `rHEM1_locked_E_numerators_v1.json`.
   - It equals lane P's `hermite_pe_pfloor.json` to ≤ 3.3e-16.
   - So the existing `+hermite` starter already runs the HEM-S step. `+hems` differs in two ways: it has no ramp fallback, and it reads the numerics file.
-- HEM-S for pe_run: lane P's `hermite_pe_run.json`, verified against the defining conditions. **Provisional.**
+- HEM-S for pe_run: `scheme/sets/hems_pe_run_v1.json` = one_step(E_full).
+  - Built by `code/x4s_build_hems_perun.py` with Sanaa's exact_hem.strict_numerators (bundle_v4), on Fractions of the exact float64 pe_run E. The result is unique: full rank, consistent system.
+  - Rounded once to float64.
+  - Strict accuracy 2.3e-16; order 4 at x = 0, 5.6e-17; Padé(2,2) at x = 0 exactly.
+  - Differs from lane P's file by 2.2e-16. Not provisional (Sanaa's condition 2, 17:10).
 - HEM-S and the two-step set for E_deg3: numerics `rHEM2_Edeg3_numerators_v2.json`.
   - E is Sanaa's exact E_DEG3_RATIONAL = [1, −11/16, 5/24, −1/32] (τ = 1/32).
   - It agrees with hem_coefficients v3 on the same E to 9.3e-16.
@@ -175,7 +179,7 @@ Data:
 
 - Total: about 14.2 GPU-h. The basis is in each header and in `tasks/TASK_A2_RESULT.md`.
 - One change per arm. The declared combinations are edeg3+hems and perun+hems.
-- The "pe_run + ramp = known failure" premise is not in the records. The only hot+perun entry (SMOKE x200 n3) completed. The E27 pe_run failures were non-ramp gate cells at x1000.
+- pe_run + ramp is NOT a known failure: pe_run completed on the hot bump (SMOKE x200 n3; the E27 failures were non-ramp gate cells). The pe_run + HEM-S arm tests whether HEM-S changes anything for pe_run, and pe_run + ramp is its control.
 - The TGVL_64 x120 control is recorded as failed_step (the explosion).
 - At M = 300 and 750 the reference covers only some units.
 
@@ -185,6 +189,20 @@ Data:
 - §10 (d) multigrid/Chebyshev factor solves and (e′) the |x| ~ 1e3 iteration counts belong to the X3 item-1 tokens (`+mgpc`, `+chebpc`, `queue_R_x3_heatpc.txt`). They are not in these queues. They could be combined with `+edeg3` later, as one change at a time.
 - (e) and (f) are analysis work.
 - P7′ (variable step) is a later item, as instructed.
-- Still provisional: HEM-S for pe_run (numerics file pending). E_deg3 now uses numerics v2. The requests are in `NEEDS_FROM_NUMERICS.md`.
+- Nothing is provisional for the hot-bump queue. E_deg3 uses numerics v2 (e = −1/32 exact; x4s_deg3.select() refuses any other set). HEM-S for pe_run is the exact one_step(E_full). The requests are in `NEEDS_FROM_NUMERICS.md`.
 - `+embest` and `+embnd` are refused with `+edeg3`. The numerics lane gives EW_ω = 0.14886 (a constant) for E_deg3. It can be wired in if wanted.
 - L016: reductions in the new scripts go over finite values (`finite_max`; the order helper skips non-positive values). `tools/lesson_rules/check_lessons.py` is not on this branch, so the rule was not run mechanically.
+
+## 6. Before deploy (Sanaa's conditions, 17:10)
+
+1. Every E_deg3 arm loads the exact e = −1/32 numerators from numerics v2.
+   - Source `rHEM2_Edeg3_numerators_v2.json`, sha256 77f28d94…
+   - Set `pe_deg3.json` 203ddffe…; HEM-S `hems_pe_deg3.json` fbf7857d…
+   - `x4s_deg3.select()` asserts the v2 source and the rational E.
+   - Each cell records the set sha, the source and the source sha in `row["x4s"]["edeg3"]`, and the HEM-S file sha in `row["x4s"]["hems"]`. The shas are also in the queue header.
+2. The pe_run + HEM-S numerators are the exact one_step(E_full): `hems_pe_run_v1.json` a7de3ab3…
+3. Re-run after these changes:
+   - unit checks K1 (pe_run: Obreshkov 4.3e-16, conditions 2.3e-16), K3, K5;
+   - deg3 checks PASS;
+   - static off identity 31/31 PASS.
+   - e31_run.py is unchanged since the bitwise CPU identity run (sha 035637f7), so that run still stands.

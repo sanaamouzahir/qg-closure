@@ -63,8 +63,9 @@ HEMS_SOURCES = {
                  {"Wd1": "Wd1"})],
     "pe_pfloor": [(os.path.join(NUMLF, "rHEM1_locked_E_numerators_v1.json"), "numerics", {"Wd1": "Wd1"})],
     "pe_run": [(os.path.join(NUMC, "rHEM1_pe_run_numerators_v1.json"), "numerics", {"Wd1": "Wd1"}),
-               (os.path.join(E31C, "hermite", "hermite_pe_run.json"), "laneP-verified (numerics file pending)",
-                {"Wd1": "Wd"})],
+               (os.path.join(HERE, "..", "sets", "hems_pe_run_v1.json"),
+                "exact",   # one_step(E_full): exact_hem Fractions of the exact float64 pe_run E (x4s_build_hems_perun.py)
+                {"Wd1": "Wd1"})],
 }
 EWOM_SOURCES = {
     "pe_pfloor": [os.path.join(NUMLF, "rHEM2_estimator_EWomega_v1.json")],
@@ -185,7 +186,8 @@ def load_hems(setname, sets_dir):
     assert chk["ok"], ("HEMS numerators fail their defining conditions", path, chk)
     info = {"set": setname, "file": os.path.relpath(path, EXP).replace("\\", "/"), "sha256": _sha(path),
             "numerics_original_sha256": _same_as_numerics(path), "hems_source": kind, "conditions": chk,
-            "provisional": kind != "numerics" or bool((d.get("provenance") or {}).get("provisional", False)),
+            "provisional": kind not in ("numerics", "exact") or bool((d.get("provenance") or {}).get("provisional", False)),
+            "file_provenance": d.get("provenance"),
             "switch_sha256": _sha(os.path.abspath(__file__))}
     INFO["hems"] = info
     return c, info

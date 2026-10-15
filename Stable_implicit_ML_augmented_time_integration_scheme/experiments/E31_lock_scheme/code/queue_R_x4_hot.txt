@@ -1,12 +1,16 @@
 # X4 queue (tag X4hot, ORDER FIRST): hot bump 200-1000x. Block A = degree-3 E (+edeg3) and HEM-S start (+hems) vs the current ramp scheme;
-# Block B = pe_run + ramp control; Block C = predictor arms (+hpred, +psbdf2) on the current base (hot-bump start u0 = u_n).
+# Block B = pe_run + ramp (a control, NOT a known failure: pe_run completed on the hot bump); Block C = predictor arms (+hpred, +psbdf2) on the current base (hot-bump start u0 = u_n).
 # PREPARED NOT LAUNCHED.  Id count: 44.  Skip-if-done makes ids marked "recorded" harmless.
 # ONE CHANGE PER ARM vs base+e36 (current: locked E + ramp), except the DECLARED COMBINATIONS: base+e36+edeg3+hems (degree-3 E + HEM-S) and
 # base+e36+perun+hems (pe_run + HEM-S).
 # M = 300 and 750: the reference covers only some multiples (Task A A2): errors at the covered units only.
 # Denominators (numerics lane X4N_REPORT): locked E (pe_pfloor) is sum-stable only to ~78.8 deg off the real z_L axis; E_deg3 to >= 88 deg.
 # E_deg3 arms (+edeg3) use numerics v2 = the exact E_DEG3_RATIONAL [1, -11/16, 5/24, -1/32] (tau = 1/32; sup|P/E - e^x| on [-2000,0] = 9.87e-3; poles 2.886; 1.891 +/- 2.741i); set pe_deg3.json sha256 203ddffe...
-# +hems with pe_run uses lane P's hermite_pe_run.json verified against the HEM-S conditions (numerics file pending): provisional.
+# pe_run + HEM-S tests whether HEM-S changes anything for pe_run (pe_run + ramp is not a known failure). Its HEM-S numerators: X4_hem_novelty/scheme/sets/hems_pe_run_v1.json
+#   (sha256 a7de3ab3e5af6317f2521cc84ea00033148d36fd13032488246339a8259ca6ec) = one_step(E_full), exact_hem Fractions of the exact float64 pe_run E, script x4s_build_hems_perun.py;
+#   checked: strict accuracy (cubics, all x) 2.3e-16, order 4 at x = 0 5.6e-17, Pade(2,2) at x = 0 exact; |diff| vs lane P 2.2e-16.
+# E_deg3 files: set pe_deg3.json sha256 203ddffe8de43b793be6193167858afca3f03333ddc07a867e013f6809234904, HEM-S hems_pe_deg3.json sha256 fbf7857d13842fa668b910a1a4cf531727bc771150e6cc26b6f5e75af3570398,
+#   both from numerics/coef/rHEM2_Edeg3_numerators_v2.json (sha256 77f28d947521e7e37d927a847e6cf0e0e3957cf4a20a20ef308b924c8f3d6ec5; e = -1/32 exact); x4s_deg3.select() refuses any other set. Every cell records these shas in row["x4s"].
 # (0) switch-off identity, FRESH id n36: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
 # (1) GPU self-checks of the new switches (legacy refs, 3 intervals): must complete, f-law held on every step.
 # GPU-h (L40S): 0.81 gross, 0.76 net of the recorded ids.  Basis: recorded OURS|HOT_64|x200|base+e36 wall 45.4 s, x1000 64.8 s;

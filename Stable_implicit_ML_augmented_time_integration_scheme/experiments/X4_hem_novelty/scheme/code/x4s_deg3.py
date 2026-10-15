@@ -9,6 +9,7 @@ select() refuses +edeg3 with +perun / +x3r (alternative denominators), checks th
 to the lane copy, and returns 'pe_deg3'.  Its HEM-S numerators (+hems) are loaded by x4s_switch.load_hems('pe_deg3').
 Pure python at import."""
 import hashlib
+import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,10 +29,12 @@ def select(opts, setname, sets_dir):
     dep = os.path.join(sets_dir, SET + ".json")
     assert os.path.exists(dep), ("pe_deg3.json not deployed to the sets directory", dep)
     assert _sha(dep) == _sha(LANE_COPY), "deployed pe_deg3.json differs from the X4 lane copy"
-    import json
+    _p = json.load(open(dep)).get("provenance") or {}
+    assert _p.get("source", "").endswith("rHEM2_Edeg3_numerators_v2.json") and json.load(open(dep))["E"] ==         [1.0, -11.0 / 16.0, 5.0 / 24.0, -1.0 / 32.0], ("pe_deg3 must be the exact e = -1/32 set (numerics v2)", _p)
     prov = json.load(open(dep)).get("provenance") or {}
     INFO.update({"set": SET, "replaces": setname, "sha256": _sha(dep), "provisional": bool(prov.get("provisional", True)),
-                 "source": prov.get("source"), "provisional_why": prov.get("provisional_why"),
+                 "source": prov.get("source"), "source_sha256": prov.get("source_sha256"),
+                 "provisional_why": prov.get("provisional_why"),
                  "tau": -json.load(open(dep))["E"][3],
                  "switch_sha256": _sha(os.path.abspath(__file__))})
     return SET

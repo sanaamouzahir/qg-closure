@@ -1587,19 +1587,24 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
   2. `queue_R_x4_embest.txt`: 53 ids, ~9.9 GPU-h, identity n37. Merges the X3 E1-factor sweep; it SUPERSEDES queue_R_x3_e1sweep.txt for launch. Then the embnd ladder, then the embest ladder.
   3. `queue_R_x4_tgv.txt`: 19 ids, ~3.5 GPU-h, identity n38. TGVL_64 ext at 100/120/150/200: control / p9pc / p9pc20 / hpred.
 - Deploy (lane R, from E31_lock_scheme/code/, ONE ORCD call; paths relative to E31):
-  `ORCD_LANE=R bash deploy_e31.sh code/e31_run.py ../X4_hem_novelty/scheme/code/x4s_switch.py ../X4_hem_novelty/scheme/code/x4s_deg3.py ../X4_hem_novelty/scheme/code/x4s_p9.py ../X4_hem_novelty/scheme/sets/pe_deg3.json ../X4_hem_novelty/scheme/sets/hems_pe_deg3.json ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM1_locked_E_numerators_v1.json ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM2_estimator_EWomega_v1.json ../E27_order4_recovery/results/O1/sets/pe_deg3.json code/hermite/hermite_pe_run.json code/queue_R_x4_hot.txt code/queue_R_x4_embest.txt code/queue_R_x4_tgv.txt`
+  `ORCD_LANE=R bash deploy_e31.sh code/e31_run.py ../X4_hem_novelty/scheme/code/x4s_switch.py ../X4_hem_novelty/scheme/code/x4s_deg3.py ../X4_hem_novelty/scheme/code/x4s_p9.py ../X4_hem_novelty/scheme/sets/pe_deg3.json ../X4_hem_novelty/scheme/sets/hems_pe_deg3.json ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM1_locked_E_numerators_v1.json ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM2_estimator_EWomega_v1.json ../X4_hem_novelty/scheme/sets/hems_pe_run_v1.json ../E27_order4_recovery/results/O1/sets/pe_deg3.json code/queue_R_x4_hot.txt code/queue_R_x4_embest.txt code/queue_R_x4_tgv.txt`
 - Expected sha256 (prefix):
-  - e31_run.py 035637f7; x4s_switch.py 3543a5af; x4s_deg3.py 8361bc23; x4s_p9.py 6bd76062;
+  - e31_run.py 035637f7; x4s_switch.py 37a73810; x4s_deg3.py 85115959; x4s_p9.py 6bd76062;
   - pe_deg3.json 203ddffe (both copies); hems_pe_deg3.json fbf7857d;
-  - rHEM1 LF f01762e1; EW_om LF 8bf0a188; hermite_pe_run.json d0d4e52c;
-  - queues: hot cdad39df, embest f2e997a3, tgv 7a73c170.
+  - rHEM1 LF f01762e1; EW_om LF 8bf0a188; hems_pe_run_v1.json a7de3ab3;
+  - queues: hot 26686418, embest f2e997a3, tgv 7a73c170.
 - The embest queue's X3 cells (+e1f001 / +e1f0001) also need the X3 item-4 files from its own READY note: WINS/wins_arms.py and X1 x1_run.py. Deploy those first if they are not already on ORCD.
 - Submit (on ORCD, from code/, after Sanaa approves; one queue per job; hot first):
   - `sbatch -J e31_X4hot -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_hot.txt,E31_NICE=200 e31_job.slurm`
   - `sbatch -J e31_X4eb -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_embest.txt,E31_NICE=200 e31_job.slurm`
   - `sbatch -J e31_X4tg -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_tgv.txt,E31_NICE=200 e31_job.slurm`
 - First check in each chain: the identity cell must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09. A mismatch is a STOP. Then the SMOKE self-checks: status ok and the f-law held.
-- Still provisional: `+hems` with pe_run uses lane P's numerators, verified against the HEM-S conditions; the numerics file is pending. The "pe_run + ramp known failure" is not in the records (the only hot+perun cell, SMOKE x200 n3, completed). Block B measures it.
+- [17:30 update: Sanaa approved the hot queue at 17:10 on two conditions; both now hold]
+  - (1) Every +edeg3 arm loads the exact e = -1/32 numerators. Source: numerics rHEM2_Edeg3_numerators_v2.json, sha 77f28d94. Set pe_deg3.json 203ddffe; HEM-S file hems_pe_deg3.json fbf7857d. x4s_deg3.select() asserts the v2 source and the rational E. Every cell records these shas in row["x4s"].
+  - (2) pe_run + HEM-S uses hems_pe_run_v1.json (a7de3ab3). It is one_step(E_full): exact_hem Fractions of the exact float64 pe_run E, script x4s_build_hems_perun.py (sha 51ff1869). Checks: strict accuracy 2.3e-16, order 4 at x = 0 5.6e-17, Pade(2,2) at x = 0 exact.
+  - pe_run + ramp is NOT a known failure: pe_run completed on the hot bump. pe_run + HEM-S tests whether HEM-S changes anything for pe_run.
+  - Re-checked: unit checks K1/K3/K5 PASS, deg3 PASS, static off 31/31 PASS. e31_run.py is unchanged (035637f7), so the bitwise CPU identity stands.
+  - Signal file: experiments/X4_hem_novelty/scheme/HOTBUMP_COEFS_OK.
 
 ## Status addendum 2026-10-15 16:30 EDT (status agent, facts only)
 - ORCD: running 25946269 (href grid-check, 2:25:50). Pending: Stage 1 jobs 25961011/12/15/16 and WENO fix 25961017 (all QOSMaxGRESPerUser), 25946272 and 25953686 (Dependency), 25915687 cheap-wins (Priority, preempt). Completed: 25946266/67/68/70/71 (68 ran 2:47:55).
