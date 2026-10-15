@@ -1,0 +1,40 @@
+=== (a) principal error on t^4 (h=1): residual r4(x); local error ~ r4(x) * h^4 u^(4)/4! ===
+    x        exact r4     rational r4   ratio
+    -1e-03    1.166e-04    1.158e-04    0.9931
+    -1e-02    1.160e-03    1.152e-03    0.9932
+    -1e-01    1.102e-02    1.095e-02    0.9935
+    -1e+00    6.726e-02    6.708e-02    0.9974
+    -3e+00    7.612e-02    7.612e-02    1.0000
+    -1e+01    2.441e-02    2.442e-02    1.0005
+    -3e+01    3.863e-03    3.861e-03    0.9993
+    -1e+02    3.822e-04    3.835e-04    1.0032
+    -1e+03    3.982e-06    4.014e-06    1.0081
+    -1e+04    3.998e-08    4.033e-08    1.0088
+  asymptotics: exact r4 ~ 24*(omega''(1)/4!)/x^3... check r4*x^2 and r4*x^3 at x=-1e4: 3.9982  -39982.0024
+
+=== restricted denominator E = (1 - g x)^5: fit, stability and r4 for several g ===
+  g=0.2000  sup|P/E-e^x|=1.76e-01  max|P/E| on (-inf,0]=0.9990  max|P/E(iy)|=1.0096  r4/r4_exact at x=-1,-10,-100: 0.850 1.646 3.039
+  g=0.2500  sup|P/E-e^x|=1.71e-01  max|P/E| on (-inf,0]=0.9990  max|P/E(iy)|=1.0000  r4/r4_exact at x=-1,-10,-100: 0.866 1.624 3.020
+  g=0.2785  sup|P/E-e^x|=1.27e-01  max|P/E| on (-inf,0]=0.9990  max|P/E(iy)|=1.0000  r4/r4_exact at x=-1,-10,-100: 0.950 1.458 2.488
+  g=0.3000  sup|P/E-e^x|=9.19e-02  max|P/E| on (-inf,0]=0.9990  max|P/E(iy)|=1.0000  r4/r4_exact at x=-1,-10,-100: 1.044 1.317 2.089
+  g=0.3500  sup|P/E-e^x|=2.36e-02  max|P/E| on (-inf,0]=0.9990  max|P/E(iy)|=1.0000  r4/r4_exact at x=-1,-10,-100: 1.333 1.014 1.348
+
+=== (b) stability in z_N for fixed real z_L (max root modulus over the left half-plane and along rays) ===
+  z_L       A(alpha) in z_N   max|zeta| on imaginary z_N axis   max|zeta| over Re z_N<=0 grid
+  0e+00        90 deg          1.000000                        0.999001
+  -1e-01       90 deg          0.906971                        0.906076
+  -1e+00       90 deg          0.481934                        0.481148
+  -3e+00       90 deg          0.211185                        0.210982
+  -1e+01       90 deg          0.056446                        0.056429
+  -3e+01       90 deg          0.017384                        0.017380
+  -1e+02       90 deg          0.005047                        0.005046
+  -1e+03       90 deg          0.000511                        0.000511
+  -1e+04       90 deg          0.000051                        0.000051
+
+=== (c) embedded estimator weight W_omega(x) (exact), vs 7/60 at x=0 and -4/x^3 asymptotically ===
+  x=     0.0  W_omega=1.1667e-01   7/60=1.1667e-01   -4/x^3=n/a
+  x=    -0.1  W_omega=1.1021e-01   7/60=1.1667e-01   -4/x^3=4.000e+03
+  x=    -1.0  W_omega=6.7255e-02   7/60=1.1667e-01   -4/x^3=4.000e+00
+  x=   -10.0  W_omega=2.4405e-03   7/60=1.1667e-01   -4/x^3=4.000e-03
+  x=  -100.0  W_omega=3.8224e-06   7/60=1.1667e-01   -4/x^3=4.000e-06
+  x= -1000.0  W_omega=3.9820e-09   7/60=1.1667e-01   -4/x^3=4.000e-09

@@ -1,0 +1,725 @@
+# X4A analysis report: HEM₂ / rHEM₂ theorems, literature, ledger audit
+
+Date: 15 October 2026. Inputs: `inputs/NOVEL_SCHEME_PLAN_v2.md` (plan v2), `inputs/NOVEL_SCHEME_PLAN_v2_PART_II.md` (Part II, whose §II.5 replaces §5), scripts c1, c2, c4 (and c3/common, which they import).
+Scripts c7 and c8 are not on the laptop. Every place that depends on them is marked **[c7]** or **[c8]**.
+`main.tex` was not touched. The LaTeX blocks in §12 are ready to paste.
+
+Throughout:
+- **Proved** means a complete proof is written below.
+- **Proved (computer-assisted)** means a proof that ends in a positivity certificate computed in exact rational arithmetic. The script is in `analysis/cert/`.
+- **Checked** means numerical evidence only (grids or samples).
+
+---
+
+## 0. Summary of verdicts
+
+| Item | Verdict |
+|---|---|
+| Thm 1(a): stiff-limit identity | **Proved.** It is an exact finite identity, not only an asymptotic one (§2.1). |
+| Thm 1(a): osculation iff | **Proved** (§2.1). Lemma: no values-only method can satisfy the m = 1 condition for every smooth N (§2.2). |
+| Thm 1(b), exact-φ HEM₂ | **Proved**, with a two-sided bound on the slow-manifold defect: \|δ_s\| ≤ h²·max\|N⁽⁴⁾\|/(6\|λ\|³) (§2.3). |
+| Thm 1(b), rHEM₂ (locked E) | **Proved** from five Laurent identities, all verified in exact arithmetic (§2.4). c1's rational check is aimed at the wrong target: it leaves out the R(x)uₙ term. Read alone, its output would seem to refute SOSA for rHEM₂. |
+| Values-only defect | **Proved:** the defect is +h³N⁽⁴⁾/(4λ²). The plan's sign for p'(1) − hṄ is wrong; it should be −h⁴N⁽⁴⁾/4. |
+| Thm 1(c), PR, stiffness in L | **Proved** for exact-φ HEM₂ and EAM4. Error representation is exact; uniform bounds have explicit constants C₁ = 7T·M₅/1440, C₂ = M₄/6 (HEM₂) and C₂' = M₄/4 (EAM4); stiff asymptotics included (§3). |
+| PR "1/75 vs 1/70" | **Reconciled.** 1/75 is the ε → 0 leading term. The refined prediction gives 71.68 and C2 measures 71.68. All 15 C2 numbers in tables A and D match the closed forms to within 1.3%. |
+| Thm 1(c), PR, stiffness in N | **Proved** for HEM₂: \|e\| ≤ (7/90)ε²h⁵M₅ for ε ≤ 1.48, with asymptotic constant −(8ε²/(1+8ε))(7/1440)h⁵g⁽⁵⁾. EAM4 is unstable there. |
+| Thm 1(c), rHEM₂ | **Checked** only: the rational/exact ratio is 0.999–1.005 in C2 and 0.993–1.009 for r₄ in C4. |
+| Family theorem F2 (general k) | x = 0 weights **computed exactly** for k = 1..4 and they match the γ₀ quoted in Part II. SOSA and the PR constants for general k are **derived** (§4). The rigorous PR bounds are proved for k = 2 only. Enright 1974 could not be fetched, so the table itself is **unread**. |
+| Thm 3: A-stable in z_N for every real z_L ≤ 0 | **Proved (computer-assisted, exact rationals)**, both for the exact numerators and for the documented 6-digit set (§5). |
+| Thm 3: max over the left half-plane is attained on the imaginary axis | **Proved** (subharmonicity). |
+| Thm 3: spectral radius decreasing in \|z_L\| | **Checked only** (81 grid values, monotone). Not proved. |
+| Semilinear convergence (Hochbruck–Ostermann framework) | **Statement plus proof sketch.** One extra commutator-type hypothesis is needed for the h²Ṅ term. The open items are listed in §6. |
+| Dallerit–Tokman 2025 | **Read in full.** Explicit Rosenbrock-type schemes; no derivative data at the new level; exact φ; no rational realisation. Thm 1(b) **does not shrink.** φ-order and strict accuracy coincide on the linear class exactly when R = eˣ (bridge proposition, §7.2). |
+| Prop 4 (Daniel–Moore) | The hypotheses of WHN 1978 Thm 12 **are met at z_L = 0 only**. The barrier says nothing directly about z_L ≠ 0. Restating Prop 4 at z_L = 0 makes it correct for any number of steps (§7.4). |
+| Prop 8 (conservation) | 1ᵀL = 0 holds **structurally** for the E31 energy-row L (file:line in §8). It is not executed. The one-line proof is necessary but not sufficient. Exactness also needs 1ᵀN = 0 and exact linear solves; in practice it holds to solver tolerance. |
+| Ledger audit | 18 items reviewed. Over-statements flagged on items 3, 5, 6, 8, 9, 11, 12, 15 and 17, plus a name clash between HEM₁ and k = 1 (§10). |
+
+**Consistency check (L003).**
+- Every closed form was compared against an independent measurement: c2's `run`, re-executed. Tables A and D: 15 cells, ratios 0.987–1.010.
+- The stiff-limit defect of rHEM₂ was compared against a 60-digit direct step: 0.1558/0.1584/0.1596 measured vs 0.1561/0.1585/0.1596 predicted.
+- The Theorem 3 certificate was cross-checked against 20 000 random boundary-locus samples (minimum Re z_N = +1.0e-4) and against Helper N's ρ(z_L) grid: the grid max never exceeds the imaginary-axis max, as the maximum principle requires.
+- None of my own numbers contradict each other.
+
+---
+
+## 1. Setting and notation
+
+Linear model: u' = λ_L u + N, with x = hλ_L ≤ 0.
+
+HEM₂ step:
+```
+u_{n+1} = e^x u_n + h[W_{-1}(x) N_{n-1} + W_0(x) N_n + W_1(x) N_{n+1}] + h² W_d(x) Ṅ_{n+1}
+W_j(x) = ∫_0^1 e^{x(1-s)} l_j(s) ds
+```
+Here l_j is the cubic Hermite basis on the nodes s = −1, 0, 1, plus the derivative at s = 1. The interpolant is p(s) = Σ l_j N_j + l_d·hṄ_{n+1}, with p(1) = N_{n+1} and p'(1) = hṄ_{n+1}.
+
+rHEM₂ replaces eˣ by R = P/E and each W by EW/E.
+- E is the locked degree-5 denominator: the documented decimals, read as exact rationals.
+- The numerators are the **unique** exact solution of strict accuracy (exact on u = tᵏ, k ≤ 3, identically in x) plus order 4 at x = 0, with degree pattern (P 4, W₁ 4, W₀ 3, W₋₁ 2, W_d 3). Uniqueness is re-established in exact arithmetic by `cert/x4a_thm3_certificate.py`.
+- The x = 0 values come out exactly Enright's: 1, 29/48, 5/12, −1/48, −1/8.
+- The documented 6-digit set agrees to within 4×10⁻⁷ in absolute terms. In relative terms the top coefficients differ by 2.3%: P₄ is 1.7327e-5 documented vs 1.6933e-5 exact, and W₀,₃ is 1.73e-5 vs 1.6933e-5.
+
+Interpolation-error polynomials:
+- ω(s) = (s+1)s(s−1)² ≥ 0 on [0,1] (Hermite).
+- ω_A(s) = (s+2)(s+1)s(s−1) ≤ 0 on [0,1] (values-only cubic, EAM4).
+- W_ω(x) = ∫₀¹ e^{x(1−s)} ω(s) ds, and W_{ωA} likewise.
+
+Integration by parts, exact for any polynomial q:
+```
+∫_0^1 e^{x(1-s)} q(s) ds = Σ_{m≥0} [e^x q^{(m)}(0) − q^{(m)}(1)] / x^{m+1}        (I)
+```
+For x = −y < 0:
+```
+W_ω  =  4/y³ − 18/y⁴ + 24/y⁵ + e^{−y}( 1/y² + 2/y³ − 6/y⁴ − 24/y⁵ )
+W_ωA = −6/y² + 22/y³ − 36/y⁴ + 24/y⁵ + e^{−y}( −2/y² + 2/y³ + 12/y⁴ − 24/y⁵ )
+```
+Limits at x = 0: W_ω(0) = 7/60 and W_{ωA}(0) = −19/30.
+
+---
+
+## 2. Theorem 1(a), (b): proofs
+
+### 2.1 (a) Stiff-limit identity and the osculation criterion
+
+**Statement.** Take any variation-of-constants (VOC) multistep method whose nonlinear term is replaced by a polynomial p(s) of degree q. For every x ≠ 0, exactly:
+```
+u_{n+1} = e^x u_n + h Σ_{m=0}^{q} [e^x p^{(m)}(0) − p^{(m)}(1)] / x^{m+1}
+```
+Consequently, as x → −∞ with the data fixed:
+```
+u_{n+1} = −Σ_{m=0}^{q} h p^{(m)}(1)/x^{m+1} + O(e^x)
+```
+
+**Proof.** Apply (I) with q = p and multiply by h. ∎
+
+This is the plan's C1 formula. It is exact up to the eˣ terms, not merely asymptotic.
+
+**Corollary (osculation iff).** Take the linear forced problem u' = λu + N(t). Its slow manifold is s(t) = −Σ_{m≥0} N⁽ᵐ⁾(t)/λ^{m+1}. The series is exact for polynomial N and asymptotic in 1/λ otherwise.
+
+Write the numerical stiff limit in powers of 1/λ at fixed h, using x = hλ:
+```
+u_{n+1} ≃ −Σ_m h^{−m} p^{(m)}(1) / λ^{m+1}
+```
+Expansions in 1/λ are unique. So the coefficient of λ^{−(m+1)} equals −N⁽ᵐ⁾(t_{n+1}) if and only if p⁽ᵐ⁾(1) = hᵐN⁽ᵐ⁾(t_{n+1}).
+
+The derivative is in s, and p(s) approximates N(t_n + sh). ∎
+
+A correction to c1: its comment line uses the sign (−1)^{m+1} in "W_j = Σ(−1)^{m+1} l_j⁽ᵐ⁾(1)/x^{m+1}", and that sign is wrong for odd m. The correct coefficient is −l_j⁽ᵐ⁾(1)/x^{m+1}. Check with l = s: ∫e^{x(1−s)} s ds = φ₂(x) ≈ −1/x − 1/x². c1 only prints l_j⁽ᵐ⁾(1), so its printed numbers are unaffected. The plan's formula is correct.
+
+### 2.2 Lemma: no values-only method has m = 1 osculation
+
+**Lemma.** Suppose p is built only from values N(t_n + c_j h) at finitely many nodes c_j. Then p'(1) = hN'(t_{n+1}) cannot hold for every smooth N.
+
+**Proof.** p'(1) = Σβ_j N(t_n + c_j h) is a linear functional of the node values. Choose a smooth bump N that vanishes at every node and has N'(t_{n+1}) ≠ 0. ∎
+
+Hence no values-only exponential multistep method reproduces the second slow-manifold term for general smooth N. This includes the Dallerit–Tokman and Hochbruck–Ostermann exponential Adams classes, whose nodes c_j carry values of r only. Such a method can still be exact for polynomials up to its degree.
+
+### 2.3 (b) Exact-φ HEM₂, with explicit defect
+
+Hermite conditions at s = 1 give p(1) = N_{n+1} and p'(1) = hṄ_{n+1}. By the corollary, the first two slow-manifold terms are exact.
+
+**Quantitative statement.** The slow manifold s satisfies the VOC formula. So the slow-manifold defect δ_s = s(t_{n+1}) − [step applied to s] is
+```
+δ_s = h ∫_0^1 e^{x(1-σ)} (N − p)(σ) dσ
+    = h ∫_0^1 e^{x(1-σ)} ω(σ) h⁴ N[t_{n-1},t_n,t_{n+1},t_{n+1},t_n+σh] dσ
+```
+Since ω ≥ 0, the mean-value theorem for integrals gives
+```
+δ_s = (h⁵/24) W_ω(x) N^{(4)}(ξ)
+```
+By Lemma 3.1 below, 0 < W_ω(x) ≤ 4/|x|³. Therefore
+```
+|δ_s| ≤ h² max|N^{(4)}| / (6|λ|³)
+```
+The third term is also exact up to O(h²/λ³).
+
+The constant is sharp: W_ω·|x|³ → 4. Equivalently, p''(1) = h²N̈(t_{n+1}) − (h⁴/6)N⁽⁴⁾(ξ), because (N − p)''(1) = ω''(1)·D(1) = 4D(1).
+
+For values-only EAM4 (nodes −2, −1, 0, 1): ω_A ≤ 0 on [0,1], and Lemma 3.1 gives |W_{ωA}| ≤ 6/x². Hence
+```
+δ_s^A = (h⁵/24) W_ωA N^{(4)}(ξ),   |δ_s^A| ≤ h³ max|N^{(4)}| / (4λ²)
+```
+The leading term is +h³N⁽⁴⁾/(4λ²). The plan's "c" is therefore exactly 1/4.
+
+Sign correction to the plan's C1: p'(1) − hṄ = −h⁴N⁽⁴⁾/4 at leading order, not +. Check with N = s⁴: p = s⁴ − ω_A, so p'(1) = −2 while hṄ = 4.
+
+### 2.4 (b) rHEM₂ (locked E): proof via Laurent identities
+
+Here R(x) = P/E decays only algebraically: R ≈ −0.0354/x with the exact numerators, or −0.0362/x with the documented set. So the term R(x)uₙ is **not** negligible in the stiff limit.
+
+c1 drops it. It then reports "coefficient of N/(λ²h) = −0.036 (target 0)" and "Ṅ/λ² = −0.9639 (target −1)". Put back R(x)uₙ with uₙ = −Nₙ/λ − Ṅₙ/λ²: it contributes +0.0362 N/(hλ²) − 0.0362 Ṅ/λ². The totals become 0 and −1.00006, the residue being the 6-digit rounding. c1's "N̈/λ³ = −2.59 (target −1)" line has the same omission.
+
+**Laurent facts at x = ∞.** These were verified in exact arithmetic by `cert/x4a_thm1_checks.py` and the sympy session. With cₘ(·) denoting the coefficient of x^{−m}:
+```
+c₀(all weights, R) = 0
+c₁(W₁) = −1,   c₁(W₀) = c₁(W₋₁) = c₁(W_d) = 0
+c₂(W₁) = c₂(W₋₁) = 0,   c₂(W_d) = −1,   c₂(W₀) = c₁(R) = −635/17949
+```
+They follow from the degree pattern together with the identities W₁,₄ = −E₅, W_d,₃ = −E₅, W₁,₃ = −E₄ and P₄ = W₀,₃, which are top-degree coefficients of the strict-accuracy identities. In particular c₂(W₀) = c₁(R) follows from E − P + x(W₁ + W₀ + W₋₁) ≡ 0.
+
+**Claim.** For every smooth u, the step residual
+```
+ρ[u] = u(1) − R u(0) − Σ W_j (u' − x u)(s_j) − W_d (u'' − x u')(1)        (h = 1)
+```
+has a Laurent expansion starting at x^{−2}.
+
+**Proof.**
+- Order x⁰: u(1) + x·(−1/x)u(1) = 0.
+- Order x^{−1}: the terms are −c₁(R)u(0), +u'(1) from −W₁u'(1), +c₂(W₀)u(0) from xW₀u(0), and −u'(1) from xW_d u'(1). Their sum is zero.
+
+Both cancellations are pointwise identities in the data, so they hold for every smooth function. ∎
+
+Every Laurent coefficient functional annihilates cubics, because strict accuracy holds for all x. A Peano-kernel bound then gives
+```
+δ_s = (h⁴/24) s^{(4)} r₄(x) + O(h⁵ s^{(5)} x^{−2})
+```
+Here r₄(x) is the residual on t⁴, with r₄·x² → 4.0354. Using s⁽⁴⁾ = −N⁽⁴⁾/λ + O(λ⁻²):
+```
+δ_s ≈ −(4.0354/24) h² N^{(4)} / λ³
+```
+The first two slow-manifold terms are exact; the third is exact up to O(h²/λ³). This is SOSA for rHEM₂, for every smooth N.
+
+Higher residuals also decay as x^{−2}: the residual on t⁵ has leading coefficient 8.035 and on t⁶ 16.07, as the claim requires.
+
+**Check.** A 60-digit direct step on u' = λu + cos t, with uₙ on the manifold, gives err·λ³/h² = 0.1558, 0.1584, 0.1596 for h = 0.2, 0.1, 0.05. The prediction (4.0354/24)·cos(t_n + 2h/5) gives 0.1561, 0.1585, 0.1596. Output: `cert/thm1_checks.out`, part (iii).
+
+---
+
+## 3. Theorem 1(c): Prothero–Robinson
+
+### 3.1 Lemma: weight-function bounds (all proved)
+
+Define
+```
+F(x)   := |x| W_ω(x) / (1 − e^x)
+F_A(x) := |x| |W_ωA(x)| / (1 − e^x)
+```
+For all x < 0:
+
+**(i) F(x) ≤ max_{[0,1]} ω = 0.20172** (attained at s = 0.39039) **and F(x) ≤ 4/x².**
+
+**(ii) F_A(x) ≤ max_{[0,1]} |ω_A| = 1** (attained at s = (√5 − 1)/2, since ω_A = q(q − 2) with q = s² + s) **and F_A(x) ≤ 6/|x|.**
+
+Both inverse-power bounds are sharp as x → −∞.
+
+**Proof of the first bounds.** Note (1 − eˣ)/|x| = ∫₀¹ e^{x(1−s)} ds. So F and F_A are averages of ω and |ω_A| under a probability density, and are bounded by the maxima.
+
+**Proof of F ≤ 4/x².** Put y = −x. The claim is equivalent to y³W_ω ≤ 4(1 − e^{−y}). Using the closed form, this is equivalent to H(y) ≤ 0, where
+```
+H(y) = y³ + 6y² − 6y − 24 + (24 − 18y) e^y
+```
+Then H(0) = H'(0) = H''(0) = 0 and H'''(y) = 6 − (30 + 18y)eʸ < 0 for y ≥ 0. Integrating three times gives H ≤ 0.
+
+**Proof of F_A ≤ 6/|x|.** This is equivalent to H_A(y) ≤ 0, where
+```
+H_A(y) = 8y³ − 2y² − 12y + 24 + e^y(−22y² + 36y − 24)
+```
+Then H_A, H_A', H_A'', H_A''' all vanish at 0 and H_A'''' = −eʸ(22y² + 140y + 144) < 0. ∎
+
+Numerical confirmation on 1401 points in y ∈ [10⁻⁴, 10⁵] (`cert/thm1_checks.out`, part (i)): sup x²F/4 = 0.99996 and sup |x|F_A/6 = 0.99996.
+
+F ≤ 7/60 (the value at x = 0) also holds on the grid, with sup ratio 0.999993. I have not proved it; the proof uses the 0.2017 bound instead.
+
+### 3.2 Theorem PR-L (stiffness in L)
+
+**Setting.** u' = λu + φ(t) with φ = g' − λg and λ = λ_L ≤ 0. This is c2 with λ_N = 0; the exact solution is g. Let x = hλ, ε = 1/|x|, M_j = max_{[0,T]}|g⁽ʲ⁾|, and start exactly (e₀ = e₁ = 0).
+
+**(1) Exact error representation.**
+```
+e_n = −Σ_{k=1}^{n−1} e^{(n−1−k)x} d_k
+d_k = (h⁴/24) W_ω(x) [ h g^{(5)}(ξ_k) + |x| g^{(4)}(η_k) ]
+```
+Proof:
+- The recursion e_{k+1} = eˣe_k − d_k is exact, because λ_N = 0 means there is no feedback through N.
+- The defect is d_k = h∫e^{x(1−s)}(φ − p_k).
+- φ − p_k = ω·h⁴φ[t_{k−1}, t_k, t_{k+1}, t_{k+1}, t_k + sh], and the divided difference is linear in φ = g' − λg.
+- Apply the mean-value theorem for integrals to each part separately; this is valid because e^{x(1−s)}ω ≥ 0.
+
+**(2) Uniform bound.**
+```
+|e_n| ≤ (h⁴/24) [ M₄ · min(0.2017, 4ε²) + M₅ · min(7T/60, 4hε³) ]
+```
+Hence the plan's form holds:
+```
+|e_n| ≤ C₁ h⁴ + C₂ h⁴ ε²,   C₁ = 7 T M₅ / 1440,   C₂ = M₄ / 6
+```
+Proof:
+- The |x|g⁽⁴⁾ part sums to (h⁴/24)M₄F(x); apply Lemma 3.1.
+- For the h g⁽⁵⁾ part, Σ e^{jx} ≤ min(n, 1/(1 − eˣ)). Also W_ω(x) ≤ W_ω(0) = 7/60 (since e^{x(1−s)} ≤ 1 and ω ≥ 0), and hW_ω/(1 − eˣ) = hF/|x| ≤ 4hε³.
+
+**(3) Stiff asymptotics.**
+```
+e_n = −(ε²/6) h⁴ g^{(4)}(η) (1 − 9ε/2 + O(ε²)) + O(h⁵ε³ M₅) + O(e^{−1/ε})
+```
+The factor 1 − 9ε/2 comes from W_ω = 4ε³ − 18ε⁴ + 24ε⁵.
+
+**EAM4** (exact-φ, values-only, nodes −2..1). Same structure, with W_{ωA} < 0:
+```
+|e_n| ≤ (h⁴/24) [ M₄ · min(1, 6ε) + M₅ · min(19T/30, 6hε²) ]
+      ⇒  C₁' = 19 T M₅ / 720,   C₂' = M₄ / 4
+e_n = +(ε/4) h⁴ g^{(4)}(η) (1 − 11ε/3 + O(ε²)) + O(h⁵ε² M₅)
+```
+
+**Ratio.** HEM₂/EAM4 → −(2/3)ε. This is the plan's 1/75 at ε = 1/50.
+
+**The 1/75 vs 1/70 gap: three corrections, all computed.**
+- The O(ε) factors: (1 − 4.5ε)/(1 − 3.667ε) = 0.983 at ε = 0.02.
+- The Peano centres differ. The weight concentrates at s = 1, so the divided difference sits at the mean of its nodes: t_n + 2h/5 for HEM₂ and t_n − h/5 for EAM4. With t_n = T − h, these give g⁽⁴⁾(T − 3h/5) and g⁽⁴⁾(T − 6h/5). At T = 2, h = 0.05 that is a factor 1.066.
+- Together: predicted 71.68, measured 71.68. The plan's "70" is a rounded 71.2–71.7.
+
+C2 table D re-executed against these closed forms (`cert/thm1_checks.out`, part (ii-b)):
+
+| h | ε | HEM meas/pred | EAM4 meas/pred | EAM4/HEM measured | predicted | leading 3/(2ε) |
+|---|---|---|---|---|---|---|
+| 0.2 | 0.005 | 0.9936 | 0.9870 | 190.16 | 191.42 | 300 |
+| 0.1 | 0.010 | 0.9990 | 0.9976 | 129.86 | 130.04 | 150 |
+| 0.05 | 0.020 | 1.0004 | 1.0003 | 71.68 | 71.68 | 75 |
+| 0.025 | 0.040 | 1.0007 | 1.0010 | 37.89 | 37.88 | 37.5 |
+| 0.0125 | 0.080 | 1.0009 | 1.0012 | 20.26 | 20.25 | 18.8 |
+
+These rows also explain c2's "order ≈ 2" for HER and "≈ 3" for EAM4 at fixed λ_L. The errors scale as h⁴ε² = h²/λ² and h⁴ε = h³/|λ|.
+
+### 3.3 Theorem PR-N (stiffness in N; λ_L = 0, λ_N = λ < 0, z = hλ, ε = 1/|z|)
+
+The weights are Enright's constants and φ = g'. Hence d_k = (7/1440)h⁵g⁽⁵⁾(ξ_k). The error obeys
+```
+a e_{n+1} = b e_n + c' e_{n−1} − d_n
+a  = 1 + 29|z|/48 + z²/8
+b  = 1 − 5|z|/12
+c' = |z|/48
+```
+
+**Bound.** For |z| ≥ z* = (√5641 − 67)/12 ≈ 0.6755, i.e. ε ≤ 1.48, we have (|b| + |c'|)/a ≤ 1/2. The proof splits at |z| = 12/5 and reduces each side to a quadratic inequality. Hence sup|e| ≤ 2 sup|d|/a, and since a ≥ z²/8:
+```
+|e_n| ≤ (7/90) ε² h⁵ M₅        (e₀ = e₁ = 0)
+```
+
+**Asymptotics.** The characteristic value at ζ = 1 is a − b − c' = (z²/8)(1 + 8ε), and both roots are O(ε). So for slowly varying d:
+```
+e_n = −(8ε²/(1+8ε)) (7/1440) h⁵ g^{(5)}(T − 5h/7) + O(h⁶ε²)
+```
+The centre is the ω-weighted node mean of the last defect, s̄ = 3/7.
+
+Re-execution of c2 table A (h = 0.05):
+
+| λ_N | ε | meas/pred |
+|---|---|---|
+| −10² | 0.2 | 0.990 |
+| −10³ | 0.02 | 0.995 |
+| −10⁴ | 0.002 | 0.999 |
+| −10⁵ | 0.0002 | 1.010 (roundoff level, 3.8e-15) |
+
+The formula also reproduces the "×87, ×98 per decade" of C2: (z²/8 − z) ratios are 44.6, 87.6 and 98.6, against measured 44.4, 87.3 and 97.5.
+
+EAM4 has a bounded real stability interval, (−6, 0), so the comparison has no EAM4 counterpart; C2 shows it exploding.
+
+**Note.** The stiff-in-N error is h⁵ε², one power of h better than the stiff-in-L error h⁴ε². In stiffness in L the forcing φ = g' − λg carries a factor λ. This bears on the division of labour (§9).
+
+### 3.4 rHEM₂ (checked, not proved)
+
+Strict accuracy gives d^r = (h⁴/24)r₄(x)g⁽⁴⁾ + …, with recursion factor R(x) = P/E.
+
+Evidence:
+- c4: r₄^rat/r₄^exact ∈ [0.993, 1.009] on [−10⁴, −10⁻³].
+- c4: max|P/E| on (−∞, 0] is 0.999.
+- c2 RAT/HEM ∈ [0.999, 1.005].
+
+So Theorem PR-L should hold for rHEM₂ with C₂ multiplied by at most 1.009. That multiplier is grid-based and not proved. A proof would need sup_x |x|²|r₄^rat|/(1 − R) ≤ 4.04 on all of (−∞, 0); the endpoint value is 4.035.
+
+---
+
+## 4. Family theorem (Part II F2)
+
+HEM_k is VOC with the Hermite interpolant of degree k+1 through N_{n−k+1}, …, N_{n+1} and Ṅ_{n+1}.
+
+**Exact x = 0 weights**, computed in rational arithmetic (values from oldest to newest; then the weight on hṄ_{n+1}):
+
+| k | weights on N | weight on hṄ_{n+1} |
+|---|---|---|
+| 1 | 1/3, 2/3 | −1/6 |
+| 2 | −1/48, 5/12, 29/48 | −1/8 |
+| 3 | 7/1080, −1/20, 19/40, 307/540 | −19/180 |
+| 4 | −17/5760, 1/45, −41/480, 47/90, 3133/5760 | −3/32 |
+
+The γ₀ values agree with Part II. I could not compare them with Enright's Table 1, because Enright 1974 could not be fetched: SIAM is behind a challenge and there is no open copy (log item 7). The c7 cross-check is not on the laptop.
+
+**Theorem (family; derived; rigorous bounds for k = 2 only).** Let ω_k(s) = (s − 1)²∏_{j=0}^{k−1}(s + j). It is ≥ 0 on [0,1], so the mean-value argument of §2.3 applies.
+
+(i) Exact-φ HEM_k has local defect (h^{k+3}/(k+2)!)·W_{ω_k}(x)·N^{(k+2)}(ξ). It has order k+2.
+
+(ii) SOSA holds for every k, since p(1) and p'(1) are interpolated. The slow-manifold defect is ~ (2h^k/((k+1)(k+2))) N^{(k+2)}/|λ|³, because ω_k''(1) = 2·k!.
+
+(iii) Asymptotic PR-L constant: e ≈ −(2/((k+1)(k+2)))·ε²h^{k+2}g^{(k+2)}. The values-only (k+1)-step EAM of the same order gives +(1/(k+2))·ε h^{k+2}g^{(k+2)}. The ratio is 2ε/(k+1); at k = 2 this recovers 1/6, 1/4 and 2ε/3.
+
+(iv) A-stability in z_N at z_L = 0 holds only for k ≤ 2. For k ≥ 3 the order k + 2 exceeds 4, so WHN Thm 12 (§7.4) forbids A-stability. This agrees with the "stiffly stable to k = 7" quoted from Enright's Table 2, which I have not read. Theorem 3 is certified for k = 2 only.
+
+**Naming clash to fix in the paper.** Part II's k = 1 member (nodes 0, 1 plus Ṅ₁; order 3; weights 1/3, 2/3, −1/6) is **not** the "one-step HEM₁" of Prop 6 / C5 (data N₀, Ṅ₀, N₁, Ṅ₁; Padé(2,2); order 4). Use different names, for example HEM_k for the family and OHEM₁ for the start.
+
+---
+
+## 5. Theorem 3: two-parameter A-stability
+
+**Statement (proved, computer-assisted).** Consider rHEM₂ with the locked E. Take either the unique exact strict-accuracy numerators or the documented 6-digit numerators. Then for every real z_L ≤ 0:
+
+(a) z_L < 0: every root of the characteristic quadratic
+```
+[E − z_N W₁ − z_N(z_L + z_N) W_d] ζ² − [P + z_N W₀] ζ − z_N W₋₁ = 0      (numerators at z_L)
+```
+satisfies |ζ| < 1 for all Re z_N ≤ 0, including z_N → ∞ (where ζ → 0).
+
+(b) z_L = 0: the scheme is Enright's method in z_N. Then |ζ| < 1 for Re z_N ≤ 0 with z_N ≠ 0. At z_N = 0 the roots are ζ = 1 (simple) and 0. So the scheme is A-stable.
+
+(c) ρ*(z_L) := sup_{Re z_N ≤ 0} ρ is attained on the imaginary axis (or at z_N = 0), and ρ*(z_L) < 1 for z_L < 0.
+
+**Proof.**
+
+1. **Sign facts, from exact coefficients.** On z_L = −y ≤ 0, every coefficient of E(−y) and of −W_d(−y) is positive. So E > 0 and ω_d := −W_d > 0, and the leading coefficient of the quadratic in z_N below never vanishes.
+
+2. **Boundary locus.** For ζ = e^{iθ}, the equation is quadratic in z_N. Divide by −W_d ζ² and set w = −z_N:
+   ```
+   w² + S w + 𝒫 = 0
+   ω_d S = (W₁ + z_L W_d) + W₀ ζ̄ + W₋₁ ζ̄²
+   ω_d 𝒫 = E − P ζ̄
+   ```
+
+3. **Complex Hurwitz criterion for degree 2** (Bilharz/Frank). The polynomial w² + (a₁ + ib₁)w + (a₂ + ib₂) has both roots in Re w < 0 if and only if a₁ > 0 and a₁²a₂ + a₁b₁b₂ − b₂² > 0. A 20 000-sample random test gives 0 mismatches. Clearing ω_d³ > 0, both boundary-locus roots satisfy Re z_N > 0 if and only if
+   ```
+   A₁ := W₁ + z_L W_d + W₀ c + W₋₁(2c² − 1) > 0
+   Q  := A₁²(E − Pc) − A₁(1 − c²)(W₀ + 2c W₋₁) P − ω_d P²(1 − c²) > 0
+   ```
+   with c = cos θ. The sine enters only squared, so Q is a polynomial in (z_L, c).
+
+4. **Hand check at z_L = 0.** Q = (3 − c)(1 − c)³/576 ≥ 0, with equality only at θ = 0, where the roots are z_N = 0 and z_N = 8. I derived the same factor by hand, as 8(1 − c)³(3 − c)/9 times the normalisation. This is an independent proof of Enright's A-stability.
+
+5. **Certificate.** Substitute z_L = −y and c = 1 − 2v, then v = t/(1+t), and clear (1+t)^{deg_v}. Every coefficient of the resulting polynomials in (y, t) is ≥ 0:
+   - A₁: 15 monomials, constant term 1.
+   - Q: 67 monomials. The pure-y monomial y¹ and the pure-t monomial t³ are positive.
+   - The edge v = 1 (θ = π) is checked separately; all coefficients are positive.
+
+   Hence A₁ > 0 on the closed strip, and Q > 0 on the closed strip except at the single corner (y, θ) = (0, 0). The documented set certifies too; there the lowest pure-t monomial is t¹. Output: `cert/thm3_exact.out` and `cert/thm3_documented.out`.
+
+6. **Continuation.** Fix z_L.
+   - For Re z_N ≤ 0, no root lies on |ζ| = 1, except z_N = 0 when z_L = 0.
+   - As z_N → −∞, both roots tend to 0.
+   - The closed left half-plane is connected. A root could reach |ζ| > 1, or ∞ at a zero of the leading coefficient, only by crossing |ζ| = 1 first. Hence |ζ| < 1 throughout, and the leading coefficient has no zeros there (WHN Prop. 1(ii)).
+
+7. **(c).** log max_i|ζ_i(z_N)| is subharmonic on the half-plane, since the roots are branches of an algebraic function. So its supremum is attained on the boundary (the imaginary axis together with ∞, where it is 0). Compactness plus (a) gives ρ* < 1. ∎
+
+**Only checked:**
+- "Spectral radius decreasing in |z_L|": Helper N, `runs/rho_vs_zL.csv`, 81 log-spaced z_L from −10⁻⁴ to −10⁶. Monotone; ρ* = 0.9999 at 10⁻⁴, 0.628 at 0.56, 0.0564 at 10, 5.1e-7 at 10⁶. The grid max never exceeds the imaginary-axis max, consistent with (c).
+- A(88.8°) off-axis in z_L: not examined in this lane.
+
+**Acoustic fact F3.** At z_L = 0 on z_N = iy, recomputed here: max|ζ| = 0.999547 at y = 1, 0.97894 at 2, 0.6666 at 5, 0.3677 at 10, 0.0911 at 50. Part II's 0.979, 0.667, 0.368 and 0.091 are correct. Its "1.000 for y ≤ 1" is 0.9995 rounded, and "non-dissipative" overstates it. The defect 1 − |ζ| scales like y⁶: 6.9e-6 at y = 0.5 and 4.5e-4 at y = 1, a ratio of about 2⁶. Suggested wording: "dissipation O(y⁶) per step: 5×10⁻⁴ at one step per radian".
+
+---
+
+## 6. Semilinear convergence (Hochbruck–Ostermann framework): statement and sketch
+
+The problem is u' + Au = g(u), with L = −A held fixed. The scheme is exact-φ HEM₂ with implicit G(u_{n+1}) and with
+```
+Ġ(v) := g'(v)(−Av + g(v))
+```
+Citations are to HO 2010, Acta Numerica 19; journal page = PDF page + 208.
+
+**Assumptions.**
+- (A1) HO Assumption 2.9 (p. 222): −A generates an analytic semigroup, so ‖e^{−tA}‖ + ‖tᵞAᵞe^{−tA}‖ ≤ C (eq. (2.27), p. 222).
+- (A2) HO Assumption 2.10 (p. 222): g: V = D(A^α) → X is locally Lipschitz in a strip along u, with 0 ≤ α < 1.
+- (A3) HO Assumption 2.16 (p. 225): u is smooth with values in V, g is smooth, and f(t) = g(u(t)) ∈ C⁴([0,T], X).
+- (A4) **New: splitting of the derivative term.** Ġ(v) = −AΓ(v) + Λ(v), with Γ, Λ: V → X locally Lipschitz in the strip. Example: A = −Δ and g(u) = φ(u) pointwise give Γ = φ(u) and Λ = −φ''(u)|∇u|² + φ'(u)φ(u). This needs V ⊂ W^{1,∞}-type control, i.e. α large enough.
+- (A5) h·Lip(g) ≤ c₀: N is non-stiff relative to h. This is needed for solvability and Gronwall absorption of the implicit terms.
+
+**Theorem 4 (statement; proof sketch; not fully written).** Assume (A1)–(A5) and starting values with ‖u_j − u(t_j)‖_V ≤ c h⁴ for j = 0, 1. Then
+```
+‖u_n − u(t_n)‖_V ≤ C h⁴ sup‖f^{(4)}‖
+```
+uniformly for nh ≤ T.
+
+**Sketch** (the pattern of HO Thm 2.27, p. 237):
+- **Defect.** δ = h∫e^{−h(1−θ)A}(f − p)dθ, and f − p = ω h⁴ f[…]. So ‖δ‖ ≤ Ch⁵M₄ and ‖δ‖_V ≤ Ch^{5−α}M₄, using (2.27).
+- **Error recursion.** e_{n+1} = e^{−hA}e_n + hΣW_j(−hA)(G_j − f_j) + h²W_d(−hA)(Ġ(u_{n+1}) − ḟ_{n+1}) − δ.
+- **The h²W_d term.** By (A4) it equals h·[(hA)W_d(−hA)]·(Γ(u_{n+1}) − Γ(u(t_{n+1}))) + h²W_d(Λ − Λ). The function zW_d(−z) ~ −1/z (because l_d(1) = 0 and l_d'(1) = 1) is bounded and holomorphic on the sector. So ‖(hA)W_d(−hA)‖ ≤ C, and this term is O(h)‖e_{n+1}‖_V.
+- **Weights.** ‖A^αW_j(−hA)‖ ≤ Ch^{−α}.
+- **Closing.** The implicit e_{n+1} terms carry factors h^{1−α} and are absorbed for h ≤ h₀. Discrete Gronwall (HO Lemma 2.15, p. 225) finishes the argument.
+
+**Open (stated honestly):**
+1. **The linearised version.** L_n = J(u_n)-type, re-formed each step, as run in E31 (HO §2.6, Thm 2.29, p. 239). This needs stability of products of varying e^{hJ_n} (HO cite Hochbruck et al. 2009c, App. A). Not done.
+2. **The rational realisation.** This needs a sector bound on R and EW/E (A(88.8°) suffices if A's sector is narrower, e.g. self-adjoint heat) and a BCT-type strict-accuracy defect argument. Plausible via BCT Thms 1–3, not done.
+3. **Stiff N** (h·Lip large, i.e. B-convergence). Theorem 3 is a linear statement only. Open.
+4. **Semilinear analogue of ε² vs ε (conjecture).** If f⁽⁴⁾ = A^β w with w bounded, then ‖δ‖ ≤ Ch^{5−β}‖w‖ for β ≤ 3 for HEM₂, because W_ω(−z) ~ 4/z³. For values-only EAM4 the range is only β ≤ 2, because W_{ωA} ~ 6/z². PR-L is the case β = 1. A proof needs bounded holomorphic calculus on the sector; W_ω is entire and decays on left sectors, so this is plausible but not written.
+
+---
+
+## 7. Literature verdicts (full texts in `docs/papers/`, read by me)
+
+### 7.1 Dallerit & Tokman 2025, BIT 65:23 (34 pp., read in full)
+
+- **Method class.** Ansatz (17), p. 11: y_{n+1} = y_n + φ₁(hJ)hf(y_n) + Σ_{k=3}^{p} φ_k(hJ)Σ_j α_{k,j}·h·r(Z_j), with J = f'(y_n), the full Jacobian recomputed each step (Rosenbrock-type), and r(y) = f(y) − f(y_n) − J(y − y_n) (Thm 4, p. 7).
+- **Interpolation view.** Thm 8 (pp. 19–20): this is VOC with a degree-(p−1) polynomial P interpolating R(θ) = h·r(y(t_n + θh)), with P(0) = P'(0) = 0 and P(c_j) = h·r(Z_j).
+- **Nodes.** 0 < c_j ≤ 1, with stages explicit from lower-order formulas (§6.1, p. 23); c_j = −j (multistep, §6.2, p. 26, "identical to the methods derived in [4]" = Hochbruck–Ostermann 2011); or −1 < c_j < 0 (multivalue, §6.3, pp. 26–27).
+- **Implicitness and data.** No node uses the unknown y_{n+1} implicitly. **No derivative data at the new level.** The only derivative information is at θ = 0 (the old level), through the linearisation that forces P(0) = P'(0) = 0.
+- **Functions.** φ functions are exact (Krylov, KIOPS, §5.3, p. 21). No rational approximation is considered anywhere.
+- **φ-order conditions.** Def. 4 (p. 10) and Thm 7 (pp. 17–18): φ-order p holds if and only if the classical conditions hold for |t| ≤ p **and** the coefficients of the J-amplified trees [τ]_k = J^kF(τ) are exact. Their solution: Thm 6 (pp. 11–12), α_{k,j} by Vandermonde inversion; Z_j of classical order p − 2.
+
+**Answers to the task questions.**
+- **Do their φ-order conditions coincide with our strict accuracy?** On the linear class, partly; see §7.2. φ-order p implies exactness for polynomial forcing of degree ≤ p − 1 for every J (because φ is exact). Our strict accuracy is the BCT condition for the rational realisation, which their paper does not address. In general, no: their conditions are nonlinear B-series conditions for explicit Rosenbrock-type schemes, and ours are linear conditions on rational functions in a W-type (arbitrary L), implicit-in-N setting.
+- **Do they include derivative data at the new level?** No. **Theorem 1(b) does not shrink.** By Lemma 2.2, their methods (values of r at nodes c_j ≠ 0) cannot satisfy the m = 1 osculation condition for general smooth data.
+- Their paper contains no stiff-limit (negative powers of J) analysis. The statement above is our Theorem 1(a) applied to their form. We should attribute it as ours and not claim it as their deficiency.
+- **Positioning sentence.** φ-order does not distinguish HEM₂ from the exponential Adams–Moulton EAM4: both are exact on cubic forcing for every L. The PR theorem does distinguish them (ε² vs ε). So our result is orthogonal to their framework, not contained in it.
+
+### 7.2 Bridge proposition (Part II §II.3), proved
+
+**Proposition.** Consider a two-step VOC-type scheme on the linear class u' = Lu + N(t), with any R(x) and weights. The following are equivalent:
+
+(i) The step is exact for every polynomial forcing N of degree ≤ q, for every initial value and every L (D–T style; φ-order q+1 implies (i) on this class, by their Thm 8).
+
+(ii) The step is strictly accurate of order q+1 in the sense of Brenner–Crouzeix–Thomée (exact whenever the solution is a polynomial of degree ≤ q), **and** R(x) = eˣ.
+
+**Proof.**
+- (i) ⇒ (ii): polynomial solutions are a special case of (i). Taking N = 0 gives R(x)u₀ = eˣu₀ for all u₀.
+- (ii) ⇒ (i): with N polynomial, every solution is u = s + e^{tL}c, where s is the polynomial slow manifold. The step is affine with the same N-data for both pieces. So it maps s exactly (strict accuracy), and it maps the homogeneous piece by R(x) = eˣ, which is exact. ∎
+
+In words: φ-order / polynomial-forcing exactness is the exact-φ specialisation of BCT strict accuracy. For a rational R ≠ eˣ, (i) is impossible and BCT's notion is the right one.
+
+Sources:
+- BCT 1982, RAIRO 16 (numdam PDF, 23 pp.), pp. 6–7: "strictly accurate of order p₀ if the truncation error vanishes for all f and v such that the solution is a polynomial in t of degree at most p₀ − 1"; equivalent to the first p₀ relations in (1.5) holding with zero right-hand side.
+- D–T exactness on polynomial forcing for every J follows from their Thm 8: for linear f = Jy + N(t), r depends only on t; R(θ) is then a polynomial of degree ≤ p − 1 with R(0) = R'(0) = 0, and it is interpolated exactly.
+
+Caveat: their framework uses L = J(y_n), the full Jacobian. Ours allows any L with N implicit. The bridge is a statement on the common linear class only.
+
+### 7.3 Other items
+
+- **Dallerit–Tokman–Joseph 2022.** The only located item is arXiv 2207.02439 (LLNL TR, 13 pp.). Pp. 2–3, eqs. (2)–(5), use standard EPI2 and EPIRK4 with Jacobian linearisation: no transformed variable, no derivative data at the new node. The intended "EPIRK, transformed variable" paper was **not located and is unread**.
+- **Thenery Manikantan & Schütz 2024** (Appl. Numer. Math. 205, Hermite–Birkhoff predictor–corrector): **not found** (closed access). The plan's description of it is therefore **unverified by this lane**. Two related UHasselt preprints from the same group are saved but were not judged here.
+- **Enright 1974:** not found. The ancestry claims in Part II rest on c7 and the quoted Table 1.
+
+### 7.4 Prop 4 (maximality via Daniel–Moore)
+
+Source: WHN 1978, BIT 18:475–489.
+- §6 (p. 485): characteristic equation (11), Q(z, R) = Σ Q_r(z)R^{k−r} = 0, under hypotheses (12): Q irreducible, Q₀(0) ≠ 0, ∂Q/∂R(0,1) ≠ 0, deg Q_r ≤ j.
+- Order p means e^z − R₁(z) = Cz^{p+1} + … on the principal sheet (eq. (13), p. 486). Consistency means R = 1 is a root at z = 0.
+- Thm 12 (p. 487): A-acceptable implies p ≤ 2j, with sign C = (−1)^j when p = 2j.
+- Thm 13 (p. 487): |C| ≥ (j!)²/((2j)!(2j+1)!).
+
+**Is the hypothesis met by our variable-coefficient VOC method?**
+- **At z_L = 0: yes.** The scheme in z_N has polynomial coefficients of degree ≤ 2 (a = 1 − 29z/48 + z²/8, b, c linear), so j = 2. It is consistent, of order 4, and irreducible (two distinct roots). Hence p = 4 = 2j is maximal. Consistency check: C = +7/1440 > 0 = (−1)², and |C| = 7/1440 ≥ 1/720, the Padé(2,2) bound.
+- **For z_L ≠ 0: not as stated.** At z_N = 0 the roots are R(x) and 0, so "R = 1 at z = 0" fails. The order relative to e^{z_N} is not the relevant notion: the principal root approximates e^{z_L + z_N}. The barrier says nothing there.
+- Since every member of the class reduces at z_L = 0 to a two-derivative multistep method (any number of steps), the correct statement is: **among methods using N and Ṅ only, A-stability in z_N at z_L = 0 forces order ≤ 4, for any number of steps.** The plan's "two-step" qualifier is unnecessary.
+- This also explains why the order-6 Thenery Manikantan & Schütz member can only be A(α), and why HEM_k for k ≥ 3 is not A-stable.
+
+---
+
+## 8. Prop 8: conservation, checked on the E31 code (static reading, not executed)
+
+**Production chain:**
+- `e31_run.py` → `o1_gate` → `E27_order4_recovery/code/o1_gpu.py:250–258`.
+- `MHeatR2._F` applies L as `ops_._jG(u_n, w)[4]`. That is the energy row only; x = dt·L with L the exact heat Jacobian, including κ' (o1_gpu.py:4).
+- `_jG` is the JVP of `RG.f` (`E8_implicit_slope_first_march/code/e6_core.py:203, 208`).
+- RG is the residual with term set "G" = heat flux only (`cost_step_count_run_stats/code/e2_wrapper.py:27–29`), built with periodic `wrap` padding (line 98).
+- The scalar copy of the same operator (`e6_core.py:95–98`, flux difference at lines 158–163) is the conservative finite-volume flux difference (fl − roll(fl, 1))/dx with uniform dx and asserted periodic boundaries (line 124).
+
+**Hence 1ᵀL = 0.** For every state u, Σ_cells H_i(T(u)) ≡ 0 (telescoping). Differentiating gives zero column sums of the energy-row Jacobian. The other rows of L are zero.
+
+**Corrected proposition.** Assume:
+- 1ᵀL = 0, where 1 is uniform cell volume per conserved variable;
+- 1ᵀf ≡ 0, i.e. no sources, so 1ᵀJ = 0 and 1ᵀṄ = 1ᵀ(J − L)f = 0;
+- exact linear and nonlinear solves.
+
+Then:
+```
+1ᵀ u_{n+1} = 1ᵀ u_n
+```
+Proof: 1ᵀE(hL) = E(0)1ᵀ = 1ᵀ gives 1ᵀE(hL)⁻¹ = 1ᵀ. Likewise 1ᵀ(P/E)(hL) = 1ᵀ and 1ᵀ(EW/E)(hL) = W(0)1ᵀ. Then 1ᵀ(step) = 1ᵀu_n + hΣW_j(0)1ᵀN_j + h²W_d(0)1ᵀṄ = 1ᵀu_n. ∎
+
+So the one-line fact "1ᵀr(hL)v = 1ᵀv" is necessary but not sufficient.
+
+**In E31:**
+- **Heater states.** The total-energy budget equals Enright's quadrature of the heater integral, which is exact bookkeeping, not conservation.
+- **Inexact solves.** The CG factor solves to tolerance τ inside MHeatR2, and the Newton tolerance, leave a conservation residual bounded by Σ‖residuals‖₁. "Exact conservation" should read "exact in exact arithmetic; to solver tolerance in practice".
+- **Not measured.** This needs one ORCD run; none was made, per the lane rules.
+
+---
+
+## 9. Division of labour (Part II F4(iii)): the honest paragraph, and a PR finding that sharpens it
+
+**PR finding.** The same linear stiffness λ was placed once in N and once in L (c2 tables A and B, h = 0.05, |λ| = 10⁴):
+- In N (Enright-type implicit Hermite): 3.68e-13.
+- In L (exponential weights): 1.58e-11.
+
+So **L-placement is 43× less accurate.** Theory (§3.2–3.3) predicts the ratio (30/7)|g⁽⁴⁾|/(h|g⁽⁵⁾|), which evaluates to 42.6 at the Peano centres. The reason: in L the forcing φ = g' − λg carries λ, which costs one power of h/ε. On the nonlinear mirror, F4 reports L = 0 worse by 2.5× **[c8]**, so the sign of the effect is problem-dependent. On neither problem does the exponential part buy order.
+
+**Proposed paragraph** (paste-ready LaTeX in §12.9):
+> Accuracy and A-stability in z_N come from the Hermite structure: the derivative datum at the new node gives second-order stiff accuracy (Theorem 1), and the z_N² term gives A-stability for every z_L ≤ 0 (Theorem 3). Neither depends on L. With L = 0 the method is Enright's, of the same order, and on Prothero–Robinson it is even more accurate than the exponential realisation. The matrix coefficients buy three things that the formula alone does not:
+> (i) the linear transient eˣ, through P/E, with first-order stiff decay;
+> (ii) the conditioning of the implicit problem: the chord operator E − z(EW₁ + xEW_d) − z²EW_d acts on z = h(J − L), so it carries only the residual stiffness J − L, not the full stiffness;
+> (iii) the order-4 consistency of the history with a stiff L that is re-formed each step.
+> The evidence for (ii) is the Newton–Krylov failure at |x| ~ 10³ with L = 0 **[c8; the measurement must be shown before this sentence goes in]**.
+
+---
+
+## 10. Claims-ledger audit (Part II §II.4)
+
+| # | Ledger status | Audit |
+|---|---|---|
+| 1 | verified (c7) | **Partly.** x = 0 weights for k = 1..4 recomputed exactly here and they match the quoted γ₀. Enright's table itself is unread and c7 is absent. Add: A-stable only for k ≤ 2. Rename to avoid the clash with Prop 6's HEM₁ (§4). |
+| 2 | proved (exact arithmetic), c1 | **Upgrade.** It is an exact identity, proved in §2.1. c1 is a coefficient check, not a proof. Fix c1's comment sign. |
+| 3 | proved, c1 | **Over-stated as evidenced.** c1's rational lines contradict SOSA because they omit R(x)uₙ. The proof is now in §2.3–2.4. The values-only defect is c = +1/4, and the sign of the plan's p'(1) − hṄ must flip. |
+| 4 | verified numerically; proof to write | **Now proved** for exact-φ in both regimes, with explicit constants. Rational: checked only. "1/70" is 71.2–71.7; the refined prediction gives 71.68. State the bound form C₁h⁴ + C₂h⁴ε² with C₁ = 7TM₅/1440 and C₂ = M₄/6. Note that stiffness in N gives h⁵ε². |
+| 5 | verified on grids; proof to write | **A-stability now proved** (computer-assisted). **"Spectral radius decreasing in \|z_L\|" stays grid-only:** say "checked", or drop "decreasing". Maximum on the imaginary axis is proved. |
+| 6 | verified, c3 | Uniqueness confirmed in exact arithmetic. "To 2×10⁻⁶" is absolute; P₄ and W₀,₃ differ by 2.3% relative. Theorem 3 holds for both sets. |
+| 7 | verified, c4 | Fine as "checked on grid [−10⁴, 0]". Not proved. |
+| 8 | verified, c7 | **Over-stated.** Infeasibility for deg E ≤ 4 rests on least-squares residuals over a fixed degree pattern. The general degree-4 E (complex pair) is a nonlinear search, which cannot prove nonexistence. Say "computed: no solution found"; "minimum" holds only under the stated pattern. [c7] |
+| 9 | verified on mirror, c8 | **Over-stated.** F4 calls it a "Corollary of Theorem 2", but Theorem 2 has no written proof. The measured order is 3.4–3.8, not 4. Say "observed order 3.4–3.8 for four choices of L (pre-asymptotic)". [c8] |
+| 10 | verified, c6 | Not re-run in this lane; no objection. |
+| 11 | verified, c8 | The numbers reproduce from c4's quadratic (§5). **"Non-dissipative" is over-stated:** 1 − \|ζ\| = 4.5e-4 at y = 1, O(y⁶). |
+| 12 | derived + verified | Derivation confirmed: α = hṄₙ − p₃'(0) with p₃'(0) = −¼N_{n−1} − Nₙ + (5/4)N_{n+1} − ½hṄ_{n+1}; the overestimate factor 7\|x\|³/240 ≈ \|x\|³/34.3 is confirmed. **Flag:** Ṅₙ is "free" only if L is frozen. With L re-formed each step ("history re-formed with L_n"), Ṅₙ = (J_n − L_n)f_n must be recomputed (one extra L application). Otherwise α picks up h(L_n − L_{n−1})f_n = O(h²), which swamps the O(h⁵) estimate. |
+| 13 | verified, c5 | Not re-run. Padé(2,2) at x = 0 is standard. Name clash, see item 1. |
+| 14 | verified for the weights | SOSA for every ω is a direct corollary of Thm 1(a): the Hermite conditions at 1 are ω-independent. Can be upgraded to "proved". |
+| 15 | one-line proof; check pending | **Over-stated as written.** The one-liner also needs 1ᵀN = 0, 1ᵀṄ = 0 and exact solves. In E31, 1ᵀL = 0 is structural (§8); the practical statement is "to solver tolerance"; heaters are budget, not conservation. |
+| 16 | literature | Correct at z_L = 0, for any number of steps (WHN Thm 12, p. 487). Do not apply it to z_L ≠ 0 (§7.4). |
+| 17 | proposal, untested | α, β = 0.30208 ± 0.18370i confirmed (αβ = 1/8, α + β = 29/48). **Flag:** the factorisation is exact only at x = 0, or when x and z commute. With matrix x = hL ≠ 0 the chord operator E(x) − z(EW₁ + xEW_d) − z²EW_d does not factor into shifted first-order operators. As a preconditioner this is legitimate, as Part II says. |
+| 18 | optional | No comment. |
+
+---
+
+## 11. Artefacts and reproducibility
+
+All analysis scripts were run with `python -I` from outside `inputs/`.
+
+- `analysis/cert/x4a_thm3_certificate.py`: exact construction, Hurwitz reduction, positivity certificate, numeric cross-checks. Outputs `thm3_exact.out` and `thm3_documented.out` (pass `--documented` for the 6-digit set). Runtime about 1 minute.
+- `analysis/cert/x4a_thm1_checks.py`: Lemma 3.1 sampling; PR closed forms vs re-executed c2 `run`; rHEM₂ slow-manifold defect at 60 digits. Output `thm1_checks.out`.
+- Helper N (`analysis/runs/`, runlog in `RUNLOG.md`):
+  - c1, c2 and c4 outputs, unmodified (sha256 recorded);
+  - `plots/pr_err_vs_eps.png` and `plots/pr_scaled.png`: the HER/h⁵ curves for h = 0.1, 0.05, 0.025 collapse onto one line of slope 2 in ε until roundoff, which confirms the h⁵ε² law of PR-N;
+  - `plots/root_loci.png`;
+  - `plots/rho_vs_zL.png` with `.csv`.
+- Helper L: `docs/papers/X4_FETCH_LOG.md` and the PDFs.
+- **Dependence on c7/c8.** Ledger items 1, 8, 9 and 11, and F4(ii)/(iii), cite c7/c8, which are not on the laptop. Items 1 and 11 were independently recomputed here; items 8 and 9 were not.
+
+---
+
+## 12. Paste-ready LaTeX
+
+### 12.1 Theorem 1 (a)–(b)
+```latex
+\begin{theorem}[Stiff limit and second-order stiff accuracy]\label{thm:sosa}
+Let a VOC multistep step replace the nonlinear term on $[t_n,t_{n+1}]$ by a polynomial $p(s)$, $s=(t-t_n)/h$, of degree $q$, and let $x=h\lambda\neq0$.
+\begin{enumerate}
+\item[(a)] Exactly,
+\[
+u_{n+1}=e^{x}u_n+h\sum_{m=0}^{q}\frac{e^{x}p^{(m)}(0)-p^{(m)}(1)}{x^{m+1}},
+\qquad\text{so}\qquad
+u_{n+1}=-\sum_{m=0}^{q}\frac{h\,p^{(m)}(1)}{x^{m+1}}+O(e^{x})\quad(x\to-\infty).
+\]
+For $u'=\lambda u+N(t)$ the coefficient of $\lambda^{-(m+1)}$ equals that of the slow manifold $-\sum_m N^{(m)}/\lambda^{m+1}$ if and only if $p^{(m)}(1)=h^mN^{(m)}(t_{n+1})$.
+\item[(b)] For \hem{} the first two slow-manifold terms are exact, and the slow-manifold defect satisfies
+\[
+\delta_s=\frac{h^5}{24}\,W_\omega(x)\,N^{(4)}(\xi),\qquad 0<W_\omega(x)\le\frac{4}{|x|^3},\qquad |\delta_s|\le\frac{h^2\max|N^{(4)}|}{6|\lambda|^3},
+\]
+with $\omega(s)=(s+1)s(s-1)^2$. For the values-only exponential Adams--Moulton method of the same order, $\delta_s^{A}=\tfrac{h^5}{24}W_{\omega_A}(x)N^{(4)}(\xi)$ with $|W_{\omega_A}|\le 6/x^2$, and the leading defect is $+h^3N^{(4)}/(4\lambda^2)$. No method using values of $N$ only can satisfy $p'(1)=hN'(t_{n+1})$ for all smooth $N$.
+\item[(c)] The rational realisation \rhem{} with the locked denominator also reproduces the first two terms; its defect is $-\tfrac{4.035}{24}h^2N^{(4)}/\lambda^3+O(h^3\lambda^{-3})$.
+\end{enumerate}
+\end{theorem}
+\begin{proof}
+(a) Integrate $\int_0^1e^{x(1-s)}p(s)\,ds$ by parts $q+1$ times; uniqueness of the expansion in $1/\lambda$ gives the criterion.
+(b) The slow manifold satisfies the variation-of-constants formula, so $\delta_s=h\int_0^1e^{x(1-\sigma)}(N-p)\,d\sigma$ with $N-p=\omega(\sigma)h^4N[t_{n-1},t_n,t_{n+1},t_{n+1},t_n+\sigma h]$; since $\omega\ge0$ on $[0,1]$ the mean-value theorem applies, and the bound on $W_\omega$ is Lemma~\ref{lem:weights}. A bump function vanishing at the nodes with nonzero derivative at $t_{n+1}$ shows the last claim.
+(c) The degree pattern and strict accuracy give the Laurent coefficients $c_1(W_{n+1})=-1$, $c_2(W_d)=-1$, $c_2(W_n)=c_1(P/E)$, all others of orders $0,1$ (and $c_2(W_{n+1}),c_2(W_{n-1})$) zero. The orders $x^0$ and $x^{-1}$ of the step residual then cancel pointwise for every smooth function, including the contribution of $(P/E)\,u_n$. Every Laurent functional annihilates cubics by strict accuracy, so the $x^{-2}$ term is $\tfrac{h^4}{24}s^{(4)}r_4(x)$ with $x^2r_4\to4.035$.
+\end{proof}
+```
+
+### 12.2 Lemma (weights)
+```latex
+\begin{lemma}\label{lem:weights}
+For $x<0$ let $F(x)=|x|W_\omega(x)/(1-e^x)$ and $F_A(x)=|x|\,|W_{\omega_A}(x)|/(1-e^x)$, $\omega_A(s)=(s+2)(s+1)s(s-1)$. Then
+$F(x)\le\min\{\max_{[0,1]}\omega,\,4/x^2\}$ with $\max_{[0,1]}\omega=0.2017$, and $F_A(x)\le\min\{1,\,6/|x|\}$; both inverse-power bounds are sharp as $x\to-\infty$.
+\end{lemma}
+\begin{proof}
+$(1-e^x)/|x|=\int_0^1e^{x(1-s)}ds$, so $F,F_A$ are weighted averages of $\omega,|\omega_A|$. With $y=-x$ and the closed forms from repeated integration by parts, $F\le4/y^2$ is equivalent to $H(y)=y^3+6y^2-6y-24+(24-18y)e^{y}\le0$; $H(0)=H'(0)=H''(0)=0$ and $H'''(y)=6-(30+18y)e^{y}<0$. Likewise $F_A\le6/y$ is equivalent to $H_A(y)=8y^3-2y^2-12y+24+e^{y}(-22y^2+36y-24)\le0$, whose first three derivatives vanish at $0$ and $H_A''''(y)=-e^{y}(22y^2+140y+144)<0$.
+\end{proof}
+```
+
+### 12.3 Theorem PR
+```latex
+\begin{theorem}[Prothero--Robinson]\label{thm:pr}
+Let $u'=\lambda_Lu+N(u,t)$, $N=\lambda_N(u-g)+g'-\lambda_Lg$, with exact start, $M_j=\max_{[0,T]}|g^{(j)}|$, and exact $\varphi$-weights.
+\begin{enumerate}
+\item[(a)] (Stiffness in $L$: $\lambda_N=0$, $x=h\lambda_L<0$, $\varepsilon=1/|x|$.) The error is
+$e_n=-\sum_{k}e^{(n-1-k)x}d_k$ with $d_k=\tfrac{h^4}{24}W_\omega(x)\,[\,h g^{(5)}(\xi_k)+|x|g^{(4)}(\eta_k)\,]$, and
+\[
+|e_n|\le\frac{h^4}{24}\Big[M_4\min(0.2017,\,4\varepsilon^2)+M_5\min(\tfrac{7T}{60},\,4h\varepsilon^3)\Big]\le C_1h^4+C_2h^4\varepsilon^2,
+\quad C_1=\tfrac{7TM_5}{1440},\ C_2=\tfrac{M_4}{6}.
+\]
+As $\varepsilon\to0$, $e_n=-\tfrac{\varepsilon^2}{6}h^4g^{(4)}(\eta)\,(1-\tfrac92\varepsilon+O(\varepsilon^2))+O(h^5\varepsilon^3)$.
+For the values-only exponential Adams--Moulton method of order four, $|e_n|\le\tfrac{h^4}{24}[M_4\min(1,6\varepsilon)+M_5\min(\tfrac{19T}{30},6h\varepsilon^2)]$, i.e.\ $C_1'=\tfrac{19TM_5}{720}$, $C_2'=\tfrac{M_4}{4}$, and $e_n=+\tfrac{\varepsilon}{4}h^4g^{(4)}(\eta)(1-\tfrac{11}{3}\varepsilon+O(\varepsilon^2))$.
+\item[(b)] (Stiffness in $N$: $\lambda_L=0$, $z=h\lambda_N<0$, $\varepsilon=1/|z|$.) For $\varepsilon\le1.48$,
+$|e_n|\le\tfrac{7}{90}\varepsilon^2h^5M_5$, and $e_n=-\tfrac{8\varepsilon^2}{1+8\varepsilon}\cdot\tfrac{7}{1440}h^5g^{(5)}+O(h^6\varepsilon^2)$.
+\end{enumerate}
+\end{theorem}
+\begin{proof}[Proof sketch]
+(a) With $\lambda_N=0$ there is no feedback, $e_{k+1}=e^xe_k-d_k$ exactly; $d_k$ follows from the Hermite remainder and the mean-value theorem ($\omega\ge0$), applied separately to $g'$ and $g$. Sum the geometric series and apply Lemma~\ref{lem:weights}; $W_\omega\le W_\omega(0)=7/60$ bounds the non-stiff part. (b) The recursion is $a e_{n+1}=be_n+c'e_{n-1}-d_n$ with $a=1+\tfrac{29}{48}|z|+\tfrac{z^2}{8}$, $b=1-\tfrac{5}{12}|z|$, $c'=\tfrac{|z|}{48}$ and $d_n=\tfrac{7}{1440}h^5g^{(5)}(\xi_n)$; for $|z|\ge(\sqrt{5641}-67)/12$ one has $(|b|+|c'|)/a\le\tfrac12$, and $a\ge z^2/8$.
+\end{proof}
+\begin{remark}
+On the test of Table~\ref{tab:pr} the closed forms, evaluated at the Peano centres $T-3h/5$ (Hermite) and $T-6h/5$ (Adams--Moulton), reproduce every measured error to within $1.3\%$; the ratio at $h=0.05$, $\lambda_L=-10^3$ is $71.7$ predicted and measured, against the leading-order value $3/(2\varepsilon)=75$.
+\end{remark}
+```
+
+### 12.4 Family theorem
+```latex
+\begin{theorem}[Hermite exponential multistep family]\label{thm:family}
+Let \hemk{} interpolate $N_{n-k+1},\dots,N_{n+1}$ and $\dot N_{n+1}$ by a polynomial of degree $k+1$. Then: (i) at $x=0$ it is Enright's $k$-step second-derivative formula (weights on $h\dot N_{n+1}$: $-\tfrac16,-\tfrac18,-\tfrac{19}{180},-\tfrac{3}{32}$ for $k=1,\dots,4$); (ii) the exact-$\varphi$ method has local defect $\tfrac{h^{k+3}}{(k+2)!}W_{\omega_k}(x)N^{(k+2)}(\xi)$, $\omega_k(s)=(s-1)^2\prod_{j=0}^{k-1}(s+j)\ge0$ on $[0,1]$, hence order $k+2$; (iii) it is second-order stiffly accurate for every $k$, with slow-manifold defect $\sim\tfrac{2h^k}{(k+1)(k+2)}N^{(k+2)}/|\lambda|^3$; (iv) it is A-stable in $z_N$ at $z_L=0$ only for $k\le2$.
+\end{theorem}
+```
+
+### 12.5 Theorem 3
+```latex
+\begin{theorem}[A-stability in the part not in $L$]\label{thm:twoparam}
+Let \rhem{} use the locked denominator $E$ and the numerators of Theorem~\ref{thm:construction}. For every real $z_L\le0$ the roots of
+$[E-z_NW_{n+1}-z_N(z_L+z_N)W_d]\zeta^2-[P+z_NW_n]\zeta-z_NW_{n-1}=0$ satisfy $|\zeta|<1$ for all $\operatorname{Re}z_N\le0$, except the simple root $\zeta=1$ at $z_N=z_L=0$. The supremum of $\max|\zeta|$ over $\operatorname{Re}z_N\le0$ is attained on the imaginary axis and is $<1$ for $z_L<0$.
+\end{theorem}
+\begin{proof}
+For $\zeta=e^{i\theta}$ the equation is a quadratic in $w=-z_N$, $w^2+Sw+\mathcal P=0$, with $\omega_dS=(W_{n+1}+z_LW_d)+W_n\bar\zeta+W_{n-1}\bar\zeta^2$, $\omega_d\mathcal P=E-P\bar\zeta$, $\omega_d=-W_d>0$. By the Hurwitz criterion for complex quadratics, both roots have $\operatorname{Re}z_N>0$ iff $A_1>0$ and $Q=A_1^2(E-Pc)-A_1(1-c^2)(W_n+2cW_{n-1})P-\omega_dP^2(1-c^2)>0$, $c=\cos\theta$. At $z_L=0$, $Q=(3-c)(1-c)^3/576$. For $z_L=-y\le0$, the substitution $c=1-2v$, $v=t/(1+t)$ turns $A_1$ and $Q$ into polynomials in $(y,t)$ whose coefficients are all non-negative in exact rational arithmetic, with positive constant term (for $A_1$) and positive pure monomials $y$ and $t^3$ (for $Q$); the edge $\theta=\pi$ is checked separately. Hence the boundary locus lies in $\operatorname{Re}z_N>0$ except at $z_N=0$ for $z_L=0$. The roots tend to $0$ as $z_N\to-\infty$, the closed left half-plane is connected, and roots cannot reach $|\zeta|>1$ without crossing the unit circle; the maximum principle for the subharmonic function $\log\max_i|\zeta_i|$ gives the last statement.
+\end{proof}
+\begin{remark}
+That $\sup_{\operatorname{Re}z_N\le0}\max|\zeta|$ decreases monotonically in $|z_L|$ was checked on $81$ values $|z_L|\in[10^{-4},10^6]$; it is not proved.
+\end{remark}
+```
+
+### 12.6 Bridge proposition (positioning against Dallerit–Tokman)
+```latex
+\begin{proposition}\label{prop:bridge}
+On the linear class $u'=Lu+N(t)$, a step with amplification $R(x)$ is exact for every polynomial forcing of degree $\le q$, every initial value and every $L$, if and only if it is strictly accurate of order $q+1$ in the sense of Brenner, Crouzeix and Thom\'ee (exact whenever the solution is a polynomial of degree $\le q$) and $R(x)=e^x$.
+\end{proposition}
+Dallerit and Tokman's $\varphi$-order conditions imply the first property on this class (their Theorem~8: the method interpolates the nonlinear remainder, which is a polynomial when $N$ is). Their schemes are explicit, use the full Jacobian $J(y_n)$, evaluate the $\varphi$-functions exactly, and use values of the remainder at nodes $c_j$ only; there is no derivative datum at the new level. \rhem{} cannot satisfy the first property ($P/E\neq e^x$); it satisfies the second, which is the appropriate notion for rational realisations. Moreover $\varphi$-order does not separate \hem{} from the exponential Adams--Moulton method (both are exact on cubic forcing); Theorem~\ref{thm:pr} does.
+```
+
+### 12.7 Proposition 4 (maximality)
+```latex
+\begin{proposition}\label{prop:maximal}
+At $z_L=0$ every method of the class reduces to a linear multistep method using $N$ and $\dot N$ only, whose characteristic polynomial has coefficients of degree at most two in $z_N$. By Wanner, Hairer and N\o rsett (1978, Thm.~12), A-stability in $z_N$ then forces order $p\le4$, for any number of steps; at $p=4$ the error constant is positive and at least $1/720$ in modulus (ibid., Thm.~13). \hem{} attains $p=4$ with error constant $7/1440$. For $z_L\neq0$ the barrier does not apply as stated (the amplification at $z_N=0$ is $P/E\neq1$).
+\end{proposition}
+```
+
+### 12.8 Proposition 8 (conservation)
+```latex
+\begin{proposition}\label{prop:conservation}
+Let $\mathbf 1$ be the vector of cell volumes of one conserved variable. If $\mathbf 1^{\mathsf T}L=0$ and $\mathbf 1^{\mathsf T}f\equiv0$ (hence $\mathbf 1^{\mathsf T}J=0$ and $\mathbf 1^{\mathsf T}\dot N=0$), then, with exact solves, $\mathbf 1^{\mathsf T}u_{n+1}=\mathbf 1^{\mathsf T}u_n$. With a source, $\mathbf 1^{\mathsf T}(u_{n+1}-u_n)$ equals the step's quadrature of $\mathbf 1^{\mathsf T}f$. With inexact solves the defect is bounded by the solver residuals.
+\end{proposition}
+\begin{proof}
+$\mathbf 1^{\mathsf T}E(hL)=E(0)\mathbf 1^{\mathsf T}=\mathbf 1^{\mathsf T}$ gives $\mathbf 1^{\mathsf T}E(hL)^{-1}=\mathbf 1^{\mathsf T}$, hence $\mathbf 1^{\mathsf T}r(hL)=r(0)\mathbf 1^{\mathsf T}$ for every rational weight $r$; then $\mathbf 1^{\mathsf T}u_{n+1}=\mathbf 1^{\mathsf T}u_n+h\sum_jW_j(0)\mathbf 1^{\mathsf T}N_j+h^2W_d(0)\mathbf 1^{\mathsf T}\dot N_{n+1}$.
+\end{proof}
+```
+
+### 12.9 Division of labour
+```latex
+\paragraph{What the exponential part buys.}
+Accuracy and A-stability in $z_N$ come from the Hermite structure: the derivative datum at the new node gives second-order stiff accuracy (Theorem~\ref{thm:sosa}), and the $z_N^2$ term gives A-stability for every $z_L\le0$ (Theorem~\ref{thm:twoparam}). Neither depends on $L$: with $L=0$ the method is Enright's, of the same order, and on the Prothero--Robinson problem it is even more accurate than the exponential realisation, because a stiff linear part moved into $L$ reappears as a large forcing $g'-\lambda g$ (Theorem~\ref{thm:pr}: $h^4\varepsilon^2$ against $h^5\varepsilon^2$). What the matrix coefficients buy is the linear transient $e^x$, realised by $P/E$ with first-order stiff decay, and the conditioning of the implicit problem: the chord operator acts on $h(J-L)$ and carries only the residual stiffness.
+```
+
+### 12.10 Theorem 4 (semilinear; statement only)
+```latex
+\begin{theorem}[Semilinear convergence; proof sketched]\label{thm:semilinear}
+Let $-A$ generate an analytic semigroup on $X$, $V=D(A^\alpha)$, $0\le\alpha<1$; let $g:V\to X$ be locally Lipschitz and smooth along a solution $u$ with $f=g(u)\in C^4([0,T],X)$ \cite[Ass.~2.9, 2.10, 2.16]{HochbruckOstermann2010}; assume $g'(v)(-Av+g(v))=-A\Gamma(v)+\Lambda(v)$ with $\Gamma,\Lambda:V\to X$ locally Lipschitz, and $h\operatorname{Lip}(g)\le c_0$. If the starting errors are $O(h^4)$ in $V$, exact-$\varphi$ \hem{} with $L=-A$ satisfies $\|u_n-u(t_n)\|_V\le Ch^4\sup_t\|f^{(4)}(t)\|$ for $nh\le T$.
+\end{theorem}
+\begin{remark}
+Open: the version with $L$ re-formed every step, the rational realisation, and stiff $N$ ($h\operatorname{Lip}(g)$ large).
+\end{remark}
+```

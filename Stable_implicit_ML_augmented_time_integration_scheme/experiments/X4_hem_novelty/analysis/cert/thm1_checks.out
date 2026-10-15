@@ -1,0 +1,24 @@
+(i) weight-function bounds
+  max_[0,1] om = 0.2017156 at s = 0.3903882
+  sup x^2 F/4 = 0.999955   sup |x| F_A/6 = 0.99996333   sup F/(7/60) = 0.99999286   (all must be <= 1)
+(ii-a) stiffness in N (lamL=0, h=0.05): e = -(8 eps^2/(1+8 eps)) (7/1440) h^5 g5(T - 5h/7)
+  lamN=-100    eps=2e-01  pred 1.4398e-09  meas 1.4255e-09  meas/pred 0.9901
+  lamN=-1000   eps=2e-02  pred 3.2272e-11  meas 3.2121e-11  meas/pred 0.9953
+  lamN=-10000  eps=2e-03  pred 3.6846e-13  meas 3.6804e-13  meas/pred 0.9989
+  lamN=-100000 eps=2e-04  pred 3.7376e-15  meas 3.7748e-15  meas/pred 1.0099
+(ii-b) stiffness in L (lamL=-1e3, lamN=0): HEM e = -(h^4/24)|x|W_om/(1-e^x) g4(T-3h/5); EAM4 e = +(h^4/24)|x||W_omA|/(1-e^x) g4(T-6h/5)
+  h=0.2     eps=0.0050 HEM 1.9992e-08/2.0120e-08 (0.9936)  EAM4 3.8015e-06/3.8515e-06 (0.9870)  RAT/HEM 1.0050  EAM4/HEM meas 190.16 pred 191.42 lead 3/(2eps) 300.0
+  h=0.1     eps=0.0100 HEM 5.7148e-09/5.7205e-09 (0.9990)  EAM4 7.4214e-07/7.4392e-07 (0.9976)  RAT/HEM 1.0031  EAM4/HEM meas 129.86 pred 130.04 lead 3/(2eps) 150.0
+  h=0.05    eps=0.0200 HEM 1.4553e-09/1.4548e-09 (1.0004)  EAM4 1.0431e-07/1.0428e-07 (1.0003)  RAT/HEM 1.0004  EAM4/HEM meas 71.68 pred 71.68 lead 3/(2eps) 75.0
+  h=0.025   eps=0.0400 HEM 3.4067e-10/3.4043e-10 (1.0007)  EAM4 1.2908e-08/1.2895e-08 (1.0010)  RAT/HEM 0.9990  EAM4/HEM meas 37.89 pred 37.88 lead 3/(2eps) 37.5
+  h=0.0125  eps=0.0800 HEM 7.0631e-11/7.0571e-11 (1.0009)  EAM4 1.4309e-09/1.4292e-09 (1.0012)  RAT/HEM 0.9999  EAM4/HEM meas 20.26 pred 20.25 lead 3/(2eps) 18.8
+(iii) rHEM2 (exact numerators) slow-manifold defect for u' = lam u + cos t, u_n on the manifold (R(x)u_n included)
+  h=0.2 lam=-1.0e+4  err*lam^2 = -6.217e-7   err*lam^3/h^2 = 0.15543   [prediction -(4.0354/24) N''''(xi) ~ 0.1561]
+  h=0.2 lam=-1.0e+6  err*lam^2 = -6.233e-9   err*lam^3/h^2 = 0.15583   [prediction -(4.0354/24) N''''(xi) ~ 0.1561]
+  h=0.2 lam=-1.0e+8  err*lam^2 = -6.233e-11   err*lam^3/h^2 = 0.15583   [prediction -(4.0354/24) N''''(xi) ~ 0.1561]
+  h=0.1 lam=-1.0e+4  err*lam^2 = -1.576e-7   err*lam^3/h^2 = 0.15762   [prediction -(4.0354/24) N''''(xi) ~ 0.1585]
+  h=0.1 lam=-1.0e+6  err*lam^2 = -1.584e-9   err*lam^3/h^2 = 0.15843   [prediction -(4.0354/24) N''''(xi) ~ 0.1585]
+  h=0.1 lam=-1.0e+8  err*lam^2 = -1.584e-11   err*lam^3/h^2 = 0.15844   [prediction -(4.0354/24) N''''(xi) ~ 0.1585]
+  h=0.05 lam=-1.0e+4  err*lam^2 = -3.948e-8   err*lam^3/h^2 = 0.15794   [prediction -(4.0354/24) N''''(xi) ~ 0.1596]
+  h=0.05 lam=-1.0e+6  err*lam^2 = -3.989e-10   err*lam^3/h^2 = 0.15957   [prediction -(4.0354/24) N''''(xi) ~ 0.1596]
+  h=0.05 lam=-1.0e+8  err*lam^2 = -3.99e-12   err*lam^3/h^2 = 0.15959   [prediction -(4.0354/24) N''''(xi) ~ 0.1596]
