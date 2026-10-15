@@ -1752,3 +1752,4 @@ Checks run for this note:
 - WSL (19:14): E35 v3 runner 11050 and L-O1 v2 runner 11564 alive. e35_replay L1_x20_j122 fail R1 (RSS 7.7 GB, 46 min). X3 x4_eform_state (1.1 GB). MemAvailable 754 MB. L-O1 waiting since ~18:56 on 3d_N32_base_k0p3 (needs 3072+1024 MB, free ~500-1000 MB).
 - E35: done 77, failed 1 (save_KHm64_x200), queue txt 359; last done rep_B264_x1_ctl_late_R1. L-O1: done 71, failed 0, txt 76; last done 3d_N32_base_k1. BLOB64 saves: 1 BLOB64 line in done; save_BLOB64_x75 itself not confirmed started.
 - Lanes: Stage 1 / WRESX / X3pc / X4hot / X3e1 / dhx3: OK (queued behind GPU QOS). Grid-check: OK. WINS: OK. E35: OK. L-O1: IDLE-WITH-WORK-LEFT (RAM-blocked). X3: OK.
+- [HB 19:14 correction] save_BLOB64_x75 HAS run and ended rc=1 (listed in queue_E35.done); failure not diagnosed. E35 failed file count 1 is save_KHm64_x200.
