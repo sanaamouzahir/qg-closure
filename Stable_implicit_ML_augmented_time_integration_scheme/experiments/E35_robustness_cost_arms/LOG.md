@@ -144,3 +144,10 @@ Laptop memory per item: 64³ S cap-hit steps ~5.5 GB (kept space 200 pairs), 128
 - Dry run 15:49 under WSL: E35 `RUN|save_KHm64_x200|5632|...`, jaxok=1 winbig=0 wslnamed=0 start_gate=0; LO1 others=0 free=9325 MB. bash -n OK both.
 - Applied: STOP_E35 / STOP_LO1 at 15:49:41 (no item running); runners exited 15:52:00 / 15:49:47; markers moved to *.used_wingate; relaunched with `setsid nohup nice -n 10`: E35 runner PID 3529, LO1 runner PID 3528. 15:52:35 RUN save_KHm64_x200 (python PID 3637). L-O1 WAITs on that E35 item (its gate counts e35_ scripts by design, 03:25 judgment), not on Windows processes.
 - Residual: a Windows python.exe > 1.5 GB still defers starts (unknown big job, RAM caution); a lane check > 1.5 GB would hold starts but never kill a running item.
+
+## [CODE] 2026-10-15 16:05 EDT - v2 WSL runners written; swap pending the end of save_KHm64_x200 (Opus judgment lane)
+- Coordinator decision: L-O1 may run beside an E35 item if free RAM >= L-O1 need + max(0, E35 declared need - E35 item RSS) + 1 GB. This is safe because WSL has 9.9 GB and neither queue reports laptop wall time. The v1 files are not edited in place, because the live runners read them as they run.
+- Found first: the v1 E35 runner stops its running item when any WSL `lo1_*.py` appears. Changing L-O1 alone would therefore have killed the save, so the change needs both files.
+- New files: code/e35_queue_wsl_v2.sh (lo1_ dropped from wslnamed; low-RAM stop kept) and ../LO1_AM2_origin/code/lo1_queue_wsl_v2.sh (e35_ excluded from others; e35hr() reserve from queue_E35.txt need and `ps` RSS).
+- Dry runs 16:0x, with the save running at RSS 1.29 GB: E35 v2 `RUN|save_BLOB64_x75|2048|...`, winbig=0, wslnamed=0. LO1 v2: others=0, free=8159 MB, e35hr=5368 MB (= 5632 - 1288 + 1024), so 3d_N16_base_k1 (2048 MB) would start (8159 >= 7416). LO1 v1 at the same moment: others=1. bash -n OK.
+- STOP_E35 placed now. The runner checks it only after the item ends, so the save continues. Swap steps and trigger: SWAP_TO_V2_READY.md (for the heartbeat).
