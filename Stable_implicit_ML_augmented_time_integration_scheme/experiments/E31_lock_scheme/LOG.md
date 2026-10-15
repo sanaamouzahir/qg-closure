@@ -1746,3 +1746,9 @@ Checks run for this note:
 - DH extra_queue_x3.txt: before f927e29d, after 6c552a02; id set verified as exactly the 6 ids SPL|H1_128|{x50,x1000,x1500}|{mgpc,pslog}, with SPL|H1_128|x1000|chebpc removed.
 - Jobs, in submission order: 26002022 e31_X3pc (multigrid without Chebyshev, 12 ids, identity n31); 26002023 e31_X4hot (hot bump, 44 ids, identity n36, E_deg3 v2 exact numerators and pe_run HEM-S one_step(E_full)); 26002024 e31_X3e1 (tolerance ladder, 33 ids, Sanaa-approved stand-alone); 26002025 e31dhx3 (split comparator, 6 ids).
 - First checks on landing: the identity cells must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP that chain; +pslog cells must equal their base cells to all digits; the x3_perstep consistency flags must be true.
+
+## [HB 2026-10-15 19:14] (Sonnet monitor; facts only)
+- ORCD (one HB call, rc 0): RUNNING 25961011 Stage 1 TGV 64^3 (2:43), 25946269 href grid-check (5:09). PENDING QOSMaxGRESPerUser: 25961012 KH, 25961015 TGV128, 25961016 slab, 25961017 WRESX, 26002022 X3pc multigrid, 26002023 X4hot, 26002024 X3e1 tolerance ladder, 26002025 dhx3 split. PENDING Dependency: 25946272, 25953686, 25979286. 25915687 WINS PENDING (Priority). No COMPLETED or FAILED job in the 17:00+ window, no nonzero exit codes, nothing to fetch.
+- WSL (19:14): E35 v3 runner 11050 and L-O1 v2 runner 11564 alive. e35_replay L1_x20_j122 fail R1 (RSS 7.7 GB, 46 min). X3 x4_eform_state (1.1 GB). MemAvailable 754 MB. L-O1 waiting since ~18:56 on 3d_N32_base_k0p3 (needs 3072+1024 MB, free ~500-1000 MB).
+- E35: done 77, failed 1 (save_KHm64_x200), queue txt 359; last done rep_B264_x1_ctl_late_R1. L-O1: done 71, failed 0, txt 76; last done 3d_N32_base_k1. BLOB64 saves: 1 BLOB64 line in done; save_BLOB64_x75 itself not confirmed started.
+- Lanes: Stage 1 / WRESX / X3pc / X4hot / X3e1 / dhx3: OK (queued behind GPU QOS). Grid-check: OK. WINS: OK. E35: OK. L-O1: IDLE-WITH-WORK-LEFT (RAM-blocked). X3: OK.
