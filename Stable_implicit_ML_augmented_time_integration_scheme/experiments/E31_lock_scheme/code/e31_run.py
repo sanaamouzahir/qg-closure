@@ -2654,7 +2654,7 @@ def run_entry(eid):
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(o for o in opts if sweno_k(o) is None) <= {
         "lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie", "perun", "jvp", "e36",
-        "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2"} | set(SLOPE_ARMS) | set(FWR_ARMS), opts
+        "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2", "x3r"} | set(SLOPE_ARMS) | set(FWR_ARMS), opts
     E36["xtan"] = ("e36" in opts) or ("xtan" in opts)
     E36["xslope"] = ("e36" in opts) or ("xslope" in opts)
     E36["on"] = E36["xtan"] or E36["xslope"]
@@ -2687,6 +2687,10 @@ def run_entry(eid):
     assert len(st_opts) <= 1, opts                    # one change per cell
     starter = st_opts[0] if st_opts else "ramp"
     setname = "pe_run" if "perun" in opts else SET    # Stage 2: the weight denominator, one change
+    if "x3r" in opts:                                 # X3 items 3+2b: constrained-Remez denominator, OFF by default
+        sys.path.append(os.path.join(HERE, "..", "..", "X3_numerics_lane", "code", "item23_refit"))
+        import x3r_switch as X3R
+        setname = X3R.select(opts, setname, starter, sets_dir=O.SETS)
     if starter in ("hermite", "herm2"):              # +herm2: the same numerators, applied twice at dt/2
         HERM["coef"], HERM["set"] = hermite_coef(setname), setname
     SAVE_ALL["on"] = ("allst" in opts) or case in HOT_CASES
