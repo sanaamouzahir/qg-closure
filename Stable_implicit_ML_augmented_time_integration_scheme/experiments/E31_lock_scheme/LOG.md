@@ -1556,3 +1556,11 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
 - Lanes: Stage 1 four cases + WRES-EXT: READY-NOT-LAUNCHED (deploy blocked by permission rule). DXALL-FIX chain: OK (queued). WINS 25915687: OK (queued). VID: RESULTS-LANDED-NOT-PROCESSED (new videos_group_meeting renders + _step_size_summary PNGs, 13:44). X3: OK (running, LOG 12:54). L-O1: IDLE-WITH-WORK-LEFT (3D arms blocked by SAC). E35 laptop: READY-NOT-LAUNCHED, blocker SAC.
 
 [LAUNCH] 2026-10-15 ~15:0x EDT (Sonnet launcher, lane R only, Sanaa's yes ~13:00 and ~14:00): Stage 1 on the four ready cases + WRES-EXT. Call 1 (deploy, sha-verified on ORCD equal to local): queue_R_wres_ext.txt 86c5489c, e31_job.slurm e96b6686, queue_S1_TGVm_64 644bf9dd, queue_S1_KHm_64 8f01d8b3, queue_S1_TGVL_128 2aa16991, queue_S1_SLABprm_64 49c5db1a; ORCD e31_run.py dfcedb81 verified. Call 2 (sbatch, one call): e31_S1_TGVm_64 25961011; e31_S1_KHm_64 25961012; e31_S1_TGVL_128 25961015; e31_S1_SLABprm_64 25961016; e31_WRESX 25961017 (nice 100). All PENDING at submit. WENO slab and hot bump NOT launched. First check on landing: identity cells n16/n20/n19/n18 and n24 (WRESX); mismatch = STOP that chain.
+
+## [HB 2026-10-15 15:15] (Sonnet monitor)
+- ORCD: call NOT completed. `orcd_call.sh <payload file>` (payload as argument, stdin empty) timed out rc=124; the lane-HB rate stamp (30 min) is now consumed, so no retry before ~15:45. Job states for Stage 1 (25961011/12/15/16), WRESX 25961017, DXA chain 25946266-72, WINS 25915687 UNKNOWN this beat. Last known (13:14): all pending. No results listed/fetchable.
+- WSL: only e35_save.py KHm64_x200 (pid 1657, 11 min) running; no LO1 runner visible.
+- E35: queue_E35.done 71, .failed 0 (cleared 15:03, WSL), last done march_TGVL_64_x10_M2_m20 rc=0; queue.txt 549 lines.
+- L-O1: queue_LO1.done 66, .failed 0, txt 76 (about 10 items left), no runner process seen.
+- Windows python.exe: 8 procs (X3/X4 not individually identified, wmic gave no command lines).
+- Lanes: Stage 1 / WRESX / DXA / WINS: UNKNOWN (ORCD not read). E35: OK. L-O1: IDLE-WITH-WORK-LEFT. X3, X4: OK (processes alive, unverified).
