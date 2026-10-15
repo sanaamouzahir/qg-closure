@@ -1546,3 +1546,4 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
 - Reported alongside, not deciding: the criterion-1c ratio vs live WENO5-Z over the common saved units (often only 1-4 units, because live failed early).
 - Caveat: linear-cell errors are measured against the linear reference (different f), so (ii) compares two errors against different references. The table will label it.
 - Reductions over finite entries only (L016); the n24 identity and an in-run vs offline rescore spot check come before any verdict (L003).
+- WRES-EXT READY commit: 1ef8a55e (queue sha256 86c5489c...).
