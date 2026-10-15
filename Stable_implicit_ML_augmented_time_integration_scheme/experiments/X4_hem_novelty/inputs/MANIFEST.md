@@ -232,3 +232,89 @@ Identical (sha256) to inputs/novelty/: common.py, c1..c6, numerators_exact.npy. 
 | estimator_numerator.npy | 6e0eb45395209ebeb82770d6e9fbc62371c7911028d0d7960bebb40b1a016089 | data | | |
 
 Smoke outputs (full tails): scratchpad novelty_v2_smoke_20261015/*.out. Key lines: c7 deg E=5 feasible/unique, k-step Hermite matches Enright Table 1 (k=1..4); c9 PR theorem pred/meas ratios 0.8-1.05, locus min Re z >= 0 for all z_L; c10 HEM_3 rational numerators infeasible for all 8 patterns (resid >= 2.2e-5).
+
+## bundle_v4 (2026-10-15 ~16:10-16:40)
+- Source: Downloads/new_bundle/ (4 files, all mtime 16:05): `novelty_calculations (3).zip` (72958 bytes, sha256 240ff458e258c510e55a85d0617ba46161be33561d13745e40d820e3d5ca999b; 29 members, all paths clean), `hem_coefficients (2).py` (9975 bytes), `HEM_SCHEME_v1_1.md` (22903), `SUM_STABILITY_PROOF.md` (23821).
+- Copied to inputs/bundle_v4/: the zip, `zip_novelty_calculations_3/` (extracted), `loose/` (the three loose files; `hem_coefficients (2).py` saved as loose/hem_coefficients_loose.py). Nothing run from the source folder.
+- `hem_coefficients (2).py` (sha 6549c37b6f5d97980e126ede87a1a84ce754b08caf5dca99b6f530251802c252) is byte-identical to the zip's hem_coefficients.py and to nothing earlier. Against novelty_v3/hem_coefficients.py (5301c70a...): 154 -> 183 lines; adds E_DEG3_RATIONAL=[1,-11/16,5/24,-1/32], deg3_family(e) closed form, HEM3_Q23 dict, a closed-form self-test line; degree-3 comment rewritten (sum-stable iff e<=-1/48). E_LOCKED and E_DEG3 values unchanged.
+- The zip's HEM_SCHEME_v1_1.md and SUM_STABILITY_PROOF.md are byte-identical to the loose ones (sha 758798562c08d5d0..., 9aa65b8caa45694a...).
+- Documents copied to inputs/HEM_SCHEME_v1_1_bundle_v4.md and inputs/SUM_STABILITY_PROOF_bundle_v4.md. No PDFs in the bundle, so docs/papers/bundle_v4_20261015/ was not created.
+
+### Classification (sha256 vs inputs/novelty, novelty_v2, novelty_v3, plan/response .md)
+- Identical: common.py, c1-c6, c7, c8, c9, c10, numerators_exact.npy, estimator_numerator.npy, E3_candidate.npy.
+- Changed: hem_coefficients.py (see above).
+- New: exact_hem.py, c11_sumstab_setup.py, c12_sumstab_exact.py, c13_sumstab_univariate.py, c14_deg3_exact.py, c15_sumstab_proof.py, c16_deg3_family.py; pickles c14_E3_exact.pkl, c14_E4_exact.pkl, c14_E5_exact.pkl, c15_certificates.pkl, c17_HEM3_Q23.pkl (not loaded by me; there is no c17 script in the zip); HEM_SCHEME_v1_1.md; SUM_STABILITY_PROOF.md.
+
+### Scripts (sha256 | imports | functions | smoke result)
+
+Smoke runs: python -I, cwd = scratchpad x4v4_smoke_20261015 (pickles and outputs written there; full captures in *.out). Order: hem_coefficients, exact_hem, c11, c14, c12, c13, c15, c16 (c15 reads the c14 pickle that the c14 run produced). No script exceeded 15 min (longest c11, 86 s). Last-30-line tails are in the .out files; key lines:
+- hem_coefficients: exit 0, 1 s. Self-test PASS (documented 6-digit set); final line `degree-3 closed form (e=-1/32) vs solver: max diff 7.5e-16 ... PASS`.
+- exact_hem: exit 1, 1 s. deg5 block ran, exact identity residuals [0]. The deg3 pass with float E_DEG3 raised `AssertionError: inconsistent system` (solve_exact line 65, via two_step_exact line 109). Likely cause: the 16-digit float E_DEG3 is on the feasible line only to about 4e-15, so the exact rational solve is inconsistent (c14 builds the exact rational E_deg3). Script not modified.
+- c11_sumstab_setup: exit 0, 86 s. Min Re s on locus between -5e-17 and +1e-13 for x in [-1e4,0]; random check 0 violations; max|zeta| 0.99902 (deg5), 0.99893 (deg3).
+- c14_deg3_exact: exit 0, 1 s. Left null space dim 14, 2 independent conditions, 1-dim affine family; lane E_DEG3 residuals 4.3e-15, -1.7e-15; poles 1.851+-2.705i, 2.841; x=0 weights 29/48, 5/12, -1/48, -1/8.
+- c12_sumstab_exact: exit 0, 2 s. K(c,x) of degree (1,9); min K on grid 3.47e-3.
+- c13_sumstab_univariate: exit 0, 2 s. `ALL PROVED: True`. FLAG: its numeric line `identity G = M^3 Re s1 Re s2 |s1+conj(s2)|^2 = (1-c)^3 K: max rel. err 37493.47` (2000 random points, relative to |rhs|+1e-300). Possibly a near-zero-rhs artefact; not diagnosed and not reconciled. The proof text uses this identity, so check it before citing.
+- c15_sumstab_proof: exit 0, 26 s. `ALL UNIVARIATE INEQUALITIES PROVED: True`; numerics min Re s -2.55e-17, 0 violations, max|zeta| 0.99996.
+- c16_deg3_family: exit 0, 2 s. Sign certificate holds for e in [-0.2, -0.0209] on the grid; e=-0.0328 sup|P/E-e^x| 1.19e-2; e=-0.02 fails.
+
+### Documents: 5-line summaries vs plan v2 / Part II / Part III / Response (headings quoted, maths not interpreted)
+HEM_SCHEME_v1_1_bundle_v4.md ("# The HEM scheme, v1 (15 October 2026)", 188 lines, "Version 1.1 (15 Oct, 16:20)"):
+1. Standalone scheme document, "## 0. The scheme in one paragraph" through "## 10. Pending before lock"; items tagged [UNCHANGED]/[CHANGED]/[NEW]/[OPTIONAL] and [K]/[K→N]/[N]; refers to claims C1-C20 of the plan ledger.
+2. New sections: "### 3.3 Variable step [NEW capability]", "## 5. Start [CHANGED]", "## 8. Differences from the base scheme, in one table", "## 9. Where the novelty is, explicitly" (eight items plus an explicit "What is *not* claimed" list).
+3. Claims in "## 7. Properties (status as of 15 Oct)": sum-stability "proved for real z_L<=0", complex z_L locked E to 74.88 deg, minimal stable degree 3, feasibility lemma, Enright table for k<=4.
+4. Not claimed: a new class of integrators; "exponential integrator" unqualified; A-stability in L for the degree-5 set (A(88.8 deg)); order 4 uniformly in stiffness.
+5. Lane tasks in "## 10. Pending before lock": hot bump 200-1000x with E_deg3 + HEM-S start; heater ladder with the new estimator; predictor A/B; multigrid/Chebyshev factor solves; complex-z_L proof for the cubic family; Newton-Krylov iteration counts; WENO fix; per-case grid verdicts.
+SUM_STABILITY_PROOF_bundle_v4.md ("# Sum-stability of rHEM$_2$: the analytic proof for real $z_L$, the degree-3 family in closed form, and the feasibility lemma", 173 lines, 15 Oct 16:10):
+1. New sections "## 3. Theorem D′ and its proof", "## 4. Theorem D″: the degree-3 family in closed form", "## 5. Feasibility lemma", "## 6. Complex $z_L$"; answers the analysis lane's review of Part III (§§14-21 of X4A_REPORT).
+2. New claims: sum-stability for every real z_L<=0 (both denominators); region strictly larger than the half-plane; cubic line E_lambda sum-stable iff lambda<=1/2; recommended e=-1/32; HEM_3 unique cubic Q_{2,3}; Enright k=2 closed form.
+3. Withdrawn: "the stability region equals {Re(z_L+z_N)<=0}"; "verified for complex z_L to 85°" for the locked E (true only to about 79°); "Theorem E(ii)" of Part III.
+4. "## 7. Replies to the rest of the review": Theorem B sign convention, 71.68 vs 75 decomposition, Theorem E(i) now "for every degree-5 E", Theorem F cites Enright p. 326; solvability sentence removed pending a Newton-Krylov run at |x|~1e3.
+5. "## 8. On the launches": multigrid preconditioner runs (1.1 + 0.17 GPU-h) yes; tolerance ladder (33 runs, ~3 GPU-h) yes; hot bump with e=-1/32; the message "ended at 'One more launch condition:'" (condition missing, resend asked); complex-z_L proof for the cubic family not yet written.
+No separate plan or response .md is in this bundle.
+
+## bundle_v4 (2026-10-15 ~16:10-16:40)
+- Source: Downloads/new_bundle/ (4 files, all mtime 16:05): `novelty_calculations (3).zip` (72958 bytes, sha256 240ff458e258c510e55a85d0617ba46161be33561d13745e40d820e3d5ca999b; 29 members, all paths clean), `hem_coefficients (2).py` (9975 bytes), `HEM_SCHEME_v1_1.md` (22903), `SUM_STABILITY_PROOF.md` (23821).
+- Copied to inputs/bundle_v4/: the zip, `zip_novelty_calculations_3/` (extracted), `loose/` (the three loose files; `hem_coefficients (2).py` saved as loose/hem_coefficients_loose.py). Nothing run from the source folder.
+- `hem_coefficients (2).py` (sha 6549c37b6f5d97980e126ede87a1a84ce754b08caf5dca99b6f530251802c252) is byte-identical to the zip's hem_coefficients.py and to nothing earlier. Against novelty_v3/hem_coefficients.py (5301c70a...): 154 -> 183 lines; adds E_DEG3_RATIONAL=[1,-11/16,5/24,-1/32], deg3_family(e) closed form, HEM3_Q23 dict, a closed-form self-test line; degree-3 comment rewritten (sum-stable iff e<=-1/48). E_LOCKED and E_DEG3 values unchanged.
+- The zip's HEM_SCHEME_v1_1.md and SUM_STABILITY_PROOF.md are byte-identical to the loose ones (sha 758798562c08d5d0..., 9aa65b8caa45694a...).
+- Documents copied to inputs/HEM_SCHEME_v1_1_bundle_v4.md and inputs/SUM_STABILITY_PROOF_bundle_v4.md. No PDFs in the bundle, so docs/papers/bundle_v4_20261015/ was not created.
+
+### Classification (sha256 vs inputs/novelty, novelty_v2, novelty_v3, plan/response .md)
+- Identical: common.py, c1-c6, c7, c8, c9, c10, numerators_exact.npy, estimator_numerator.npy, E3_candidate.npy.
+- Changed: hem_coefficients.py (see above).
+- New: exact_hem.py, c11_sumstab_setup.py, c12_sumstab_exact.py, c13_sumstab_univariate.py, c14_deg3_exact.py, c15_sumstab_proof.py, c16_deg3_family.py; pickles c14_E3_exact.pkl, c14_E4_exact.pkl, c14_E5_exact.pkl, c15_certificates.pkl, c17_HEM3_Q23.pkl (not loaded by me; there is no c17 script in the zip); HEM_SCHEME_v1_1.md; SUM_STABILITY_PROOF.md.
+
+### Scripts (sha256 | imports | functions | smoke result)
+- hem_coefficients.py | 6549c37b6f5d97980e126ede87a1a84ce754b08caf5dca99b6f530251802c252 | numpy as np; | deg3_family _pmul _solve_strict two_step one_step estimator predictor_coeffs  | hem_coefficients rc=0 secs=1
+- exact_hem.py | d2b99d761abeba7a83d13e324d75fcec4dcfc5bee9581a3f99273e40a1bf5187 | fractions;numpy as np;hem_coefficients; | to_fr padd pscale pneg psub pmul pev pder pstr solve_exact strict_numerators two_step_exact  | exact_hem rc=1 secs=1
+- c11_sumstab_setup.py | 78b6f054713b243a204543e53ee5b636c44d07321a948cdd087b523d663705db | numpy as np;hem_coefficients; | pev locus_roots amp_roots  | c11_sumstab_setup rc=0 secs=86
+- c12_sumstab_exact.py | 48648bf3b4fdb7c216b6c29abd3d1b94cefadf7e68cfc7e210a0fc1f1c4f0045 | fractions;itertools, sys, time;exact_hem;hem_coefficients; | bp_from_x bp_const bp_add bp_neg bp_sub bp_mul bp_scale bp_eval bp_deg bp_coeff_c bp_div_1mc build  | c12_sumstab_exact rc=0 secs=2
+- c13_sumstab_univariate.py | 963d7881910b83ff4cbe61f7afdc9d8548d0d0f717b325163bd8c0184fbb6ce3 | fractions;pickle, numpy as np;exact_hem;c12_sumstab_exact;c11_sumstab_setup;hem_coefficients; | sub_neg pdivmod sturm_count prove_positive  | c13_sumstab_univariate rc=0 secs=2
+- c14_deg3_exact.py | 193d3807d72f755f6b044574be8d38d40a3f490e8a0f34186aaf4c31c46b150f | fractions;numpy as np;exact_hem;hem_coefficients; | system_matrix left_nullspace  | c14_deg3_exact rc=0 secs=1
+- c15_sumstab_proof.py | 18f0552c3869a4002523eb8b9fff230ef8b9f2f711a3034d706114b73055bf93 | fractions;sys, pickle;numpy as np;exact_hem;c12_sumstab_exact;c13_sumstab_univariate;c11_sumstab_setup; | certificate  | c15_sumstab_proof rc=0 secs=26
+- c16_deg3_family.py | a86bddd4402cef45be98665818c01a1ba56f9f46817e49bfb59a6813f8a80a52 | fractions;numpy as np, pickle;exact_hem;c12_sumstab_exact;hem_coefficients; | E_of cert_polys neg_t stability_numbers  | c16_deg3_family rc=0 secs=2
+
+Smoke runs: python -I, cwd = scratchpad x4v4_smoke_20261015 (pickles and outputs written there; full captures in *.out). Order: hem_coefficients, exact_hem, c11, c14, c12, c13, c15, c16 (c15 reads the c14 pickle that the c14 run produced). No script exceeded 15 min (longest c11, 86 s). Last-30-line tails are in the .out files; key lines:
+- hem_coefficients: exit 0, 1 s. Self-test PASS (documented 6-digit set); final line `degree-3 closed form (e=-1/32) vs solver: max diff 7.5e-16 ... PASS`.
+- exact_hem: exit 1, 1 s. deg5 block ran, exact identity residuals [0]. The deg3 pass with float E_DEG3 raised `AssertionError: inconsistent system` (solve_exact line 65, via two_step_exact line 109). Likely cause: the 16-digit float E_DEG3 is on the feasible line only to about 4e-15, so the exact rational solve is inconsistent (c14 builds the exact rational E_deg3). Script not modified.
+- c11_sumstab_setup: exit 0, 86 s. Min Re s on locus between -5e-17 and +1e-13 for x in [-1e4,0]; random check 0 violations; max|zeta| 0.99902 (deg5), 0.99893 (deg3).
+- c14_deg3_exact: exit 0, 1 s. Left null space dim 14, 2 independent conditions, 1-dim affine family; lane E_DEG3 residuals 4.3e-15, -1.7e-15; poles 1.851+-2.705i, 2.841; x=0 weights 29/48, 5/12, -1/48, -1/8.
+- c12_sumstab_exact: exit 0, 2 s. K(c,x) of degree (1,9); min K on grid 3.47e-3.
+- c13_sumstab_univariate: exit 0, 2 s. `ALL PROVED: True`. FLAG: its numeric line `identity G = M^3 Re s1 Re s2 |s1+conj(s2)|^2 = (1-c)^3 K: max rel. err 37493.47` (2000 random points, relative to |rhs|+1e-300). Possibly a near-zero-rhs artefact; not diagnosed and not reconciled. The proof text uses this identity, so check it before citing.
+- c15_sumstab_proof: exit 0, 26 s. `ALL UNIVARIATE INEQUALITIES PROVED: True`; numerics min Re s -2.55e-17, 0 violations, max|zeta| 0.99996.
+- c16_deg3_family: exit 0, 2 s. Sign certificate holds for e in [-0.2, -0.0209] on the grid; e=-0.0328 sup|P/E-e^x| 1.19e-2; e=-0.02 fails.
+
+### Documents: 5-line summaries vs plan v2 / Part II / Part III / Response (headings quoted, maths not interpreted)
+HEM_SCHEME_v1_1_bundle_v4.md ("# The HEM scheme, v1 (15 October 2026)", 188 lines, "Version 1.1 (15 Oct, 16:20)"):
+1. Standalone scheme document, "## 0. The scheme in one paragraph" through "## 10. Pending before lock"; items tagged [UNCHANGED]/[CHANGED]/[NEW]/[OPTIONAL] and [K]/[K→N]/[N]; refers to claims C1-C20 of the plan ledger.
+2. New sections: "### 3.3 Variable step [NEW capability]", "## 5. Start [CHANGED]", "## 8. Differences from the base scheme, in one table", "## 9. Where the novelty is, explicitly" (eight items plus an explicit "What is *not* claimed" list).
+3. Claims in "## 7. Properties (status as of 15 Oct)": sum-stability "proved for real z_L<=0", complex z_L locked E to 74.88 deg, minimal stable degree 3, feasibility lemma, Enright table for k<=4.
+4. Not claimed: a new class of integrators; "exponential integrator" unqualified; A-stability in L for the degree-5 set (A(88.8 deg)); order 4 uniformly in stiffness.
+5. Lane tasks in "## 10. Pending before lock": hot bump 200-1000x with E_deg3 + HEM-S start; heater ladder with the new estimator; predictor A/B; multigrid/Chebyshev factor solves; complex-z_L proof for the cubic family; Newton-Krylov iteration counts; WENO fix; per-case grid verdicts.
+SUM_STABILITY_PROOF_bundle_v4.md ("# Sum-stability of rHEM$_2$: the analytic proof for real $z_L$, the degree-3 family in closed form, and the feasibility lemma", 173 lines, 15 Oct 16:10):
+1. New sections "## 3. Theorem D′ and its proof", "## 4. Theorem D″: the degree-3 family in closed form", "## 5. Feasibility lemma", "## 6. Complex $z_L$"; answers the analysis lane's review of Part III (§§14-21 of X4A_REPORT).
+2. New claims: sum-stability for every real z_L<=0 (both denominators); region strictly larger than the half-plane; cubic line E_lambda sum-stable iff lambda<=1/2; recommended e=-1/32; HEM_3 unique cubic Q_{2,3}; Enright k=2 closed form.
+3. Withdrawn: "the stability region equals {Re(z_L+z_N)<=0}"; "verified for complex z_L to 85°" for the locked E (true only to about 79°); "Theorem E(ii)" of Part III.
+4. "## 7. Replies to the rest of the review": Theorem B sign convention, 71.68 vs 75 decomposition, Theorem E(i) now "for every degree-5 E", Theorem F cites Enright p. 326; solvability sentence removed pending a Newton-Krylov run at |x|~1e3.
+5. "## 8. On the launches": multigrid preconditioner runs (1.1 + 0.17 GPU-h) yes; tolerance ladder (33 runs, ~3 GPU-h) yes; hot bump with e=-1/32; the message "ended at 'One more launch condition:'" (condition missing, resend asked); complex-z_L proof for the cubic family not yet written.
+No separate plan or response .md is in this bundle.
