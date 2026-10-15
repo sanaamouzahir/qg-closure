@@ -215,3 +215,17 @@ Checks run for this note:
 - DH extra_queue_x3.txt: before f927e29d, after 6c552a02; id set verified as exactly the 6 ids SPL|H1_128|{x50,x1000,x1500}|{mgpc,pslog}, with SPL|H1_128|x1000|chebpc removed.
 - Jobs, in submission order: 26002022 e31_X3pc (multigrid without Chebyshev, 12 ids, identity n31); 26002023 e31_X4hot (hot bump, 44 ids, identity n36, E_deg3 v2 exact numerators and pe_run HEM-S one_step(E_full)); 26002024 e31_X3e1 (tolerance ladder, 33 ids, Sanaa-approved stand-alone); 26002025 e31dhx3 (split comparator, 6 ids).
 - First checks on landing: the identity cells must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP that chain; +pslog cells must equal their base cells to all digits; the x3_perstep consistency flags must be true.
+
+## [REVIEW] item 2a — APPROVED (2026-10-15, lead)
+- Spot-checked results: H1 128³ full grid, V1 jvp vs complex step 1.76e-16, 0 clamped faces; per rung x10..x2600
+  |Δtλ|max 11.0..2857, all Ritz values real, max|R_pfloor| <= 1.9e-4, none > 1. CPU-JAX parity vs production
+  JAX-Fluids heat jvp 5.2e-16..6.0e-16 (32³). Recomputed independently from the dense 16³ eigenvalues (4096):
+  max|P/E(Δtλ)| over Re <= 0 = 1.0000000000 (x10) / 0.9999999999 (x2600) with pe_pfloor; max Re λ = 0.703.
+- Accepted: the frozen-coefficient symbol is reported for scale only (not an angle bound: hot-bump counterexample).
+- Reviewed x3_spectrum.slurm: payloads .py, provenance stamp + sha256, identity n34 through e31_run + x3_idcheck gate,
+  same PY/partition conventions as e31_job.slurm.
+- Lead judgment: the κ' term does not make the stiff part complex; complex eigenvalues sit in a cluster at
+  |λ| <= 3e-5 |λ|max where pe_pfloor's |R| excess is < 1e-17. pe_pfloor's non-A-stability is NOT exercised by these
+  heater states, so the A-stable refit (1.69x less accurate) is not justified. Caveats: single snapshots (H1 t = 1.1,
+  HOT t = 0); weak heater and fine-grid rightmost (growth) eigenvalues only via the ORCD job (~1.5 GPU-h).
+- 2026-10-15: ALL FIVE ITEMS APPROVED; report/X3_READY.md written; committing lane paths only.

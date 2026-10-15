@@ -1,0 +1,33 @@
+#!/bin/sh
+# Lane commit guard (INCIDENT_LOG 2026-10-15 "X3 commit deleted 18 X4 files"; second occurrence of the
+# concurrent-commit class -> machine check).  Installed as .git/hooks/pre-commit (shared by every worktree).
+# Refuses a commit that DELETES any file outside the committer's declared lane paths.
+#   GIT_LANE_PATHS="dir1:dir2"   repo-relative path prefixes the committer owns (e.g. its experiments/<lane>/ folder)
+#   ALLOW_FOREIGN_DELETE=1       explicit override (approved deletion lists only); logged in the commit by the human
+# Commits that delete nothing pass untouched.  Prints the staged stat so the committer sees what goes in.
+dels=$(git diff --cached --name-only --diff-filter=D)
+[ -z "$dels" ] && exit 0
+if [ "${ALLOW_FOREIGN_DELETE:-0}" = "1" ]; then
+  echo "lane-guard: ALLOW_FOREIGN_DELETE=1 -> deletions allowed:" >&2; echo "$dels" | sed 's/^/  D /' >&2; exit 0
+fi
+bad=""
+IFS_OLD=$IFS
+for f in $dels; do
+  ok=0
+  IFS=":"; for p in ${GIT_LANE_PATHS:-}; do
+    p=${p%/}
+    [ -n "$p" ] || continue
+    case "$f" in "$p"/*|"$p") ok=1 ;; esac
+  done; IFS=$IFS_OLD
+  [ $ok -eq 1 ] || bad="$bad
+  D $f"
+done
+if [ -n "$bad" ]; then
+  echo "lane-guard: REFUSED. This commit deletes files outside GIT_LANE_PATHS='${GIT_LANE_PATHS:-<unset>}':$bad" >&2
+  echo "lane-guard: stage ONLY the explicit paths you wrote (git add <path>...; never -A / . / -u / commit -a);" >&2
+  echo "lane-guard: check 'git diff --cached --stat' first.  Unstage with: git restore --staged <path>" >&2
+  echo "lane-guard: an approved deletion list commits with ALLOW_FOREIGN_DELETE=1 (or GIT_LANE_PATHS covering it)." >&2
+  git diff --cached --stat >&2
+  exit 1
+fi
+exit 0
