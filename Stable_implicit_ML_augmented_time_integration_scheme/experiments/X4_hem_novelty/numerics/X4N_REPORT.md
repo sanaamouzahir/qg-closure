@@ -323,7 +323,7 @@ k = 2, d = 4 it found 2.8e-2, while Sanaa's candidates reach 4.1e-3.
 | strict accuracy + order 4 | unique (11/11); W(0) exact; P = trunc₂(E eˣ) |
 | exactness defect with the float E | 4.3e-15 |
 | poles | 2.84147, 1.85109 ± 2.70476i, all Re > 0 |
-| \|P/E(iy)\| ≤ 1 | **certified exactly**: \|E(iy)\|² − \|P(iy)\|² = 1.0733e-3·y⁸ ≥ 0; A(90°) |
+| \|P/E(iy)\| ≤ 1 | **certified exactly**: \|E(iy)\|² − \|P(iy)\|² = 1.0733e-3·y⁶ = e²y⁶ ≥ 0 (corrected from a "y⁸" typo in the first issue); A(90°) |
 | \|P/E\| on x ≤ 0 | ≤ 1 (negative lobe −0.0093) |
 | sup\|P/E − eˣ\|, [−2000, 0] | **1.192e-2** (claim 1.2e-2) |
 | A-stable in z_N for real z_L | yes; monotone; min Re(zero of a) 2.417 |
@@ -424,3 +424,109 @@ k = 2, d = 4 it found 2.8e-2, while Sanaa's candidates reach 4.1e-3.
   - No X3 work was stopped.
 - Not loaded: `inputs/novelty_v3/E3_candidate.npy`. It is an object array and allow_pickle=False refused it. It was not
   needed, because E_DEG3 is in hem_coefficients v3.
+
+---
+
+## Bundle v4 (Sanaa 16:10–16:20): exact_hem.py, the rational E_deg3, Theorem D″, HEM_SCHEME_v1_1
+
+Code: `code/x4_v2_deg3.py`. Output: `out/x4_v2_deg3.json`. Sanaa's scripts were run only on a copy, with `python -I -B`;
+none were edited. Sha256: exact_hem.py `d2b99d76…`, hem_coefficients.py `6549c37b…`.
+
+**1. Why exact_hem.py exits 1 — cause confirmed.**
+- The deg5 block runs. Note that it uses the rounded 6-digit `E_LOCKED` (its P₄ is 1.6933e-5, not the production 1.7327e-5).
+- The deg3 block fails with "inconsistent system". The float `E_DEG3` violates the two feasibility conditions
+  e₀+3e₁+6e₂+6e₃ = 0 and e₀+4e₁+12e₂+24e₃ = 0 by 3.1e-15 and −2.5e-15. `to_fr(repr(·))` makes those floats exact
+  decimals, so the exact system is inconsistent.
+- **`E_DEG3_RATIONAL` passed as floats fails the same way.** 5/24 is not representable in binary: the conditions are
+  off by 4e-17 and 8e-17, and to_fr(5/24) − 5/24 = 6.7e-18.
+- It runs cleanly only with Fractions [1, −11/16, 5/24, −1/32]. The result is then P = [1, 5/16, 1/48],
+  EW₁ = [29/48, −5/24, 1/32], EW₀ = [5/12, 1/48], EW_m = [−1/48], EW_d = [−1/8, 1/32].
+- Suggested fix, for Sanaa to make: pass `Fraction` coefficients, or use `deg3_family(e)` with a Fraction e.
+
+**2. `coef/rHEM2_Edeg3_numerators_v2.json`** (version x4n-v2; the scheme lane switches to it).
+- Computed exactly from Fractions, then rounded to float64.
+- Two-step numerators: identical to the closed form of D″ at e = −1/32.
+- EW_ω = 7/48.
+- HEM-S: P = [1, 5/16, 1/48], EW₁ = [1/2, −5/24, 1/32], EW₀ = [1/2, 1/48], EW_d0 = [1/12], EW_d1 = [−1/12, 1/32].
+- The file also stores exact strings for every coefficient.
+- **Diff against v1** (the lane point e = −0.0327613). These differences come from the different e, as expected:
+
+| quantity | max abs diff |
+|---|---|
+| E₁, P₁, HEM-S P | 9.07e-3 |
+| W1 | 6.05e-3 |
+| W0, EW_ω | 3.02e-3 |
+| Wd | 1.51e-3 |
+| Wm, Wd0 | 0 |
+
+**3. Theorem D″ checked independently. It holds, and the iff is confirmed.**
+- **Closed form.** The numerators are affine in e. They equal the exact solve at e = −1/48, −1/10 and −7/3; with
+  affinity and uniqueness, that covers every e.
+- **Imaginary axis.** |E(iy)|² − |P(iy)|² = e²y⁶ (sympy, symbolic e). So P/E is A-stable for every e ≠ 0.
+- **Real-axis sum-stability against e** (boundary-locus deficit, x down to −1e6):
+  - e ≤ −1/48: no failure. The residual deficits of −1e-10 to −2e-8 at |x| = 1e6 are round-off; the exact
+    certificate below excludes a real failure.
+  - e > −1/48: it fails at exactly the predicted t = −x > 1/(1/8+6e):
+
+| e | worst deficit | at x | predicted failure for t > |
+|---|---|---|---|
+| −0.020733 | −4.3e-6 | −3162 | 1667 |
+| −0.020 | −2.8e-4 | −316 | 200 |
+| −1/60 | −8.4e-3 | −100 | 40 |
+| −0.001 | −0.56 | −56 | 8.4 |
+
+- **Certificate.** We recomputed symbolically the polynomials of the D′ proof: M, EW₁+xM, A, −EW_m, A−D, B₁(−1), EW_ω,
+  K(−1) and k₀−k₂.
+  - G is exactly divisible by (1−c)², and K is quadratic in c.
+  - K(1, x) = ρ₄(A−D)²/6 holds identically.
+  - All coefficients in t are ≥ 0 for e = −1/32.
+  - **The proof's table used the 6-digit E. The same certificate holds for the PRODUCTION E** (all coefficients
+    positive; the smallest, in K(−1) and k₀−k₂, are 1.98e-9 and 1.08e-9). So Theorem D′ holds for the deployed set.
+- **Rational E_deg3, e = −1/32:**
+
+| property | result |
+|---|---|
+| poles | 2.88567, 1.89050 ± 2.74141i |
+| A-stability in L | A(90°), certified exactly: \|E\|² − \|P\|² = (1/1024)y⁶ |
+| \|P/E\| on x ≤ 0 | ≤ 1 (negative lobe −0.0066) |
+| sup\|P/E − eˣ\|, [−2000, 0] | **9.87e-3**; matches the claim and is the minimum on the line (our earlier scan: τ = 0.03126 ≈ 1/32) |
+| A-stable in z_N for real z_L | yes, monotone |
+| sum-stability, real z_L | yes (exact certificate) |
+| sum-stability, complex z_L | no failure at 30°–90°, including 89°, 89.5°, 89.9° and 90° (deficits about −2e-13, round-off) |
+| r₄ ratio W_ω^rat/W_ω | **0.965 to 1.250** on [−1e4, 0]: 1.25 at x = 0 (EW_ω = 7/48 against 7/60), 1.167 at −∞ (tail −4.667/x³) |
+| HEM-S | unique |
+
+- **HEM₃ with E = Q₂,₃** (her pattern (2,2,1,0,0,1)):
+  - Unique (12/12). Our exact numerators match hers: P = [1, 2/5, 1/20], EW₁ = [307/540, −3/20, 1/60],
+    EW₀ = [19/40, 1/20], EW₋₁ = −1/20, EW₋₂ = 7/1080, EW_d = [−19/180, 1/60].
+  - **Not A-stable in z_N:** the largest root on the imaginary z_N axis is 1.061 at z_L = 0. That is Enright k = 3,
+    which is only stiffly stable. So it is not sum-stable either.
+
+**4. HEM_SCHEME_v1_1.md against this report: mismatches.**
+1. **§3.2 degree-5 table, its EW_ω row and the §5 HEM-S table are computed from the 6-digit E_LOCKED, not the
+   production E.**
+   - Example: P₄ = 1.6933e-5 against the production 1.7327e-5 (2.3%); EW_{n+1,1} = −0.2106335 against −0.2106321.
+   - The sentence "the table above removes that [5e-6 floor]" is therefore false. Paired with the production E these
+     numerators give a 1.4e-6 exactness defect.
+   - Use pe_pfloor.json or `coef/rHEM2_locked_E_numerators_v1.json`, `rHEM1_…`, `rHEM2_estimator_…`.
+2. **Locked-E complex sum-stability "fails from 78.95°"**: our bisection gives **78.79°** (worst near |z_L| ≈ 4.2;
+   at 79.5°, |ζ| = 1.000016). Her own §6 sweep (78° passes, 79° fails) brackets our value.
+3. **"Decoupling within 13% (degree 3)"** is false at both cubic points:
+   - e = −1/32: 25% at x = 0, 16.7% at −∞;
+   - lane point: 27.6% and 13.6%.
+   - The cause is the same exact 24c₅ term as in (c).
+4. **"EW_ω … reduces to 7/1440 at 0" / "within 1% of 7/60"** holds for the exact weight only. The rational value at 0 is
+   7/60 + 24c₅: −0.7% for degree 5, and +25% for e = −1/32 (7/48).
+   - The bound form EW_ω(0)·Δt‖α‖ was verified as an upper bound for degree 5 only (§(c)). For degree 3 it is not
+     checked here.
+5. **"P/E ∼ 2/x" for the cubic**: the tail is (2 + 1/(12e))/x, which is −(2/3)/x at e = −1/32. "2/x" holds only as
+   e → −∞.
+6. **Feasibility lemma / "HEM₃ minimal degree 3"**: true for her pattern (EW₀ of degree d−2). Under the strict
+   stiff-decay pattern (EW₀ of degree d−3, matching the exact W_n ~ 1/x³ for k = 3) the minimum is 4 (our (j′)). The
+   statement is pattern-dependent and should name its pattern.
+7. **"HEM₃ (Q₂,₃) stability not analysed"**: it is not A-stable in z_N (1.061), as above.
+8. **Theorem D′ "proved for the locked E"**: the proof's table is for the 6-digit E. It is confirmed here for the
+   production E too (no change of verdict).
+- Confirmed with no mismatch: the acoustic |ζ| ≥ 0.9995 for y ≤ 1; sup 1.47e-4; A(88.8°); "67× worse transient fit"
+  (9.87e-3/1.47e-4); e = −1/32 is the best fit on the line; |E|² − |P|² = e²y⁶; the iff at λ = 1/2; the HEM₃ Q₂,₃
+  numerators; the cubic numerators' closed form.
