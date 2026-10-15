@@ -1072,3 +1072,93 @@ c15 reruns clean for the locked E and E_deg3: "ALL UNIVARIATE INEQUALITIES PROVE
 With the degree pattern of Theorem~\ref{thm:construction} ($P,EW_{n+1}$: $d-1$; $EW_n,EW_d$: $d-2$; older history: $d-3$), the order-five member \hemk[3] admits a strictly accurate rational realisation of degree three, and only one: $E=1-\tfrac35x+\tfrac3{20}x^2-\tfrac1{60}x^3$, the denominator of the $(2,3)$ Pad\'e approximant, with $|E(iy)|^2-|P(iy)|^2=y^6/3600$. No realisation of degree two exists. Like Enright's $k=3$ formula, to which it reduces at $x=0$, it is not A-stable in $z_N$.
 \end{remark}
 ```
+
+
+---
+
+## 23. Audit of bundle_v5: Theorem D‴ (cubic family, complex z_L), the e = −1/48 boundary, D″ necessity, fixed c13
+
+Independent script: `cert/x4a_Dtriple_check.py`, output `cert/Dtriple_check.out`. It uses its own strict-accuracy solve, checks Lemma 1 against the characteristic polynomial symbolically, computes F, Δ, P and D, and counts real roots exactly with Sturm/sympy.
+
+Her c13, exact_hem, c18 and c19 were rerun from bundle_v5 with `python -I` (outputs `cert/v5_*.out`).
+
+### 23.1 Theorem D‴, step by step
+
+1. **Affine cancellation: verified.**
+   - For E_e, the quantities M = 1/8 + ex, xM + EW₁ = 29/48 + (1/24 + 4e)x, A = 1 + (6e + 5/48)x, D = −x/48 and EW₀ = 5/12 + (1/12 + 2e)x all have degree 1 in x, for every e tested.
+   - The locus quadratic is exactly Φ₀(s) + xΦ₁(s). The check is symbolic: χ(ζ; z_N = s − x) − (Φ₀ + xΦ₁) ≡ 0.
+   - For degree 5 these quantities are cubic in x, which confirms her structural explanation of the 78.8° wedge.
+2. **(2,2) structure: verified.**
+   - Φ₀ and Φ₁ are quadratics in s, and Φ₁'s s² coefficient is eζ² ≠ 0.
+   - g_θ = −Φ₀/Φ₁ → −1/(8e) as |s| → ∞; this limit is 4 at e = −1/32.
+   - At θ = 0 the common zero s = 0 cancels, leaving g₀ = 4(8 − s)/(2 − s) = 4[1 + 6/(2 − s)], so Re g₀ > 4 on Re s ≤ 0.
+3. **Positive-real reduction: valid.** The exact lemma used is the minimum principle for bounded harmonic functions on a half-plane (Poisson representation): Re g_θ ≥ min(inf over the axis, value at ∞). Its hypotheses are met:
+   - g_θ is analytic on Re s < 0, since Φ₁ has its zeros in Re s > 0 for θ ≠ 0 (C-i);
+   - g_θ is continuous to the axis;
+   - g_θ has a finite limit at ∞.
+
+   For θ ≠ 0, F > 0 on the axis together with the limit 4 gives Re g_θ > 0 on Re s ≤ 0.
+4. **F(y, θ): her exact formula 2304F = 9y⁴ + … + 96(1−c)(4−c) is verified identically** at e = −1/32.
+5. **Quartic criterion.** "A real quartic with positive leading coefficient has no real zero iff Δ > 0 and (P > 0 or D > 0)" is Rees's classification, used correctly. Δ, P and D are even in σ, because y → −y flips σ, so they are polynomials in c. At e = −1/32:
+   - Δ = (1−c)⁵q, with q free of roots on [−1, 1]: q(1) = 47/695784701952 and q(−1) > 0 (exact).
+   - P has no roots on [½, 1] and P(½) > 0.
+   - D has no roots on [−1, ½] and D(−1) > 0.
+   - Endpoint c = 1: 2304F = 9y⁴ + 144y², which vanishes only at y = 0 (the tangency), and g₀ is handled by step 2.
+6. **Leading coefficient.** −Re[a₀(iy)·conj(a₁(iy))] = y⁴/256 + 5y²/576 + 1/12: verified by hand. The zeros of a₁ are 4/3 ± (√8/3)i.
+7. **(C-i): her displayed formula is wrong; the conclusion stands.**
+   - Her "(2/27)(1−c)[(8−2c)²(3−2c) + 6(1+c)(5−2c)]" does not match the root form of Lemma 2 numerically: at θ = 0.7 the root form gives 0.2314 and her formula 1.712.
+   - The correct value is (4/27)(1−c)²(12c² − 52c + 61) (equivalently (2/27)(1−c)[(8−2c)²(3−2c) + 2(1+c)(5−2c)(4c−7)]). It matches the root form to 1e-14, and it is positive for c < 1 because 52² < 4·12·61.
+   - So the zeros of Φ₁ do lie in Re s > 0. Please fix the displayed expression.
+8. **Members tested.** Both my check and her rerun c19 give PROVED for e = −1/32, −0.0327613 (lane point), −1/24 (Q₁,₃), −1/16, −1/8 and −1/40. The certificate does **not** pass at e = −1/48 or at −1/60.
+
+**Verdict.** Theorem D‴ at e = −1/32 is **proved**: strict, for the whole closed left half-plane in z_L. The only defect is the C-i display error.
+
+### 23.2 The e = −1/48 boundary: exact statement
+
+- **D″ (real z_L): sum-stable iff e ≤ −1/48, inclusive, and strict at −1/48.**
+  - At u = 0 (e = −1/48) all nine certificate polynomials still have non-negative coefficients (A − D ≡ 1, K(−1) and k₀ − k₂ have positive constants), and K(1,x) = −xEW_ω(A−D)²/6 > 0 for x < 0.
+  - So D′ applies: |ζ| < 1 for Re s ≤ 0 except at s = 0.
+  - For every e > −1/48 instability is proved, at least on part of the range (§23.3).
+- **D‴ (complex z_L): proved, strict, for each tested e < −1/48.** At e = −1/48 the certificate fails, but **not because of instability.**
+  - Δ acquires (1−c)⁸, q has a root on [−1, 1], P(½) < 0, and F(θ = 0) = y⁴/384 has no y² term.
+  - The two zeros of Φ₁ coalesce at s = 0 at θ = 0, so for small θ, g_θ has a pole near the axis.
+  - Re g_θ(iy) dips to −0.0208 (θ = y ≈ 0.0152, |z_L| ≈ 65). Hence there are complex z_L with Re z_L < 0 and **|ζ| = 1 on Re(z_L + z_N) = 0 at s ≠ 0**: a loss of strictness.
+  - At interior points the 60-digit amplification stays below 1: two float hits of 1.0017 and 1.0000007 at |z_L| ≈ 10⁵ were roundoff, and recompute to 0.999999.
+  - **So e = −1/48 is marginal for complex z_L.** The non-strict statement (|ζ| ≤ 1 on the closed region) is plausible numerically but unproved. Her "fails at −1/48 as it must" should read "fails strictness at −1/48".
+
+### 23.3 D″ necessity, "rigorous for e ≤ −1/96"
+
+**The algebra χ(1; s) = s[sM − (A−D)] is verified.** a + b + c = (E − P) − zΣW − zsW_d with z = s − x. Then (I0) gives E − P = −xΣW, and (I1) gives ΣW + xM = A − D.
+
+**The argument is correct.** For s ∈ (s₂, 0) with s₂ = (A−D)/M < 0: χ(1; s) = sM(s − s₂) < 0. A real quadratic whose value at ζ = 1 has the opposite sign to its leading coefficient has a real root > 1, so a(s) > 0 suffices.
+
+**What "e ≤ −1/96" means.** It is the sub-range **−1/48 < e ≤ −1/96** of the *unstable side*, where the witness can be made rigorous. It is not a new threshold. Precisely:
+- The condition is xM + EW₁ = 29/48 − (1/24 + 4e)t > 0 for all t, which holds iff e ≤ −1/96.
+- Her parenthesis "all three coefficients positive" overstates it. A = 1 − (6e + 5/48)t is positive for all t only when e ≤ −5/288.
+- For −5/288 < e ≤ −1/96 one must take t in the window 1/(1/8 + 6e) < t < 1/(6e + 5/48), where A − D < 0 < A. The window is non-empty.
+- Then a(s) = Ms² + |s|(xM + EW₁) + A > 0 on (s₂, 0), and the argument closes.
+
+**Statement to use.** "Necessity is proved for −1/48 < e ≤ −1/96 (taking t in the window above when e > −5/288), and confirmed numerically for −1/96 < e < 0."
+
+### 23.4 Fixed c13 and exact_hem
+
+- **c13 (bundle_v5):** a single division; identity G = (1−c)²K with maximum scaled error 2.14e-11 → PASS; the printed verdict is "ALL PROVED (univariate inequalities AND identity check): True".
+  - The identity now gates the verdict, so c13 can be cited as a check.
+  - The **proof** remains c15 (exact). c13's identity check is floating-point, so cite it as a consistency check, not as a proof step.
+- **exact_hem.py self-test:** Fraction E. The u = 1 and u = t identity residuals are exactly 0 for the locked E and for e = −1/32; the numerators agree with mine (e.g. the cubic P = 1 + 5x/16 + x²/48). **Citable.**
+- c19 uses the truncated lane point e = −327613/10⁷, not the 16-digit value. Harmless: my check at the full value also passes.
+
+### 23.5 Paste-ready LaTeX
+
+```latex
+\begin{theorem}[Sum-stability of the cubic for complex $z_L$]\label{thm:Dtriple}
+Let $E_e=1-\tfrac x2+\tfrac{x^2}{12}+e\,x(x^2-4x+6)$ with $e=-\tfrac1{32}$ and its strictly accurate numerators. For every $z_L$ with $\operatorname{Re}z_L\le0$ and every $z_N$ with $\operatorname{Re}(z_L+z_N)\le0$, both characteristic roots satisfy $|\zeta|\le1$, with equality only at $z_L+z_N=0$. The same holds for $e\in\{-\tfrac1{40},-\tfrac1{24},-\tfrac1{16},-\tfrac18\}$. At $e=-\tfrac1{48}$ the equality case is no longer confined to $z_L+z_N=0$.
+\end{theorem}
+\begin{proof}[Proof sketch]
+For this family $M$, $xM+EW_{n+1}$, $A$, $D$ and $EW_n$ are affine in $x$, so with $s=z_L+z_N$ and $\zeta=e^{i\theta}$ the characteristic equation reads $\Phi_0(s)+x\,\Phi_1(s)=0$ with quadratics $\Phi_0,\Phi_1$. For $\theta\neq0$ the zeros of $\Phi_1$ lie in $\operatorname{Re}s>0$ (Lemma~2: $\operatorname{Re}b=\tfrac{8-2\cos\theta}3>0$ and $b_1^2c_1+b_1b_2c_2-c_2^2=\tfrac4{27}(1-\cos\theta)^2(12\cos^2\theta-52\cos\theta+61)>0$), so $g_\theta=-\Phi_0/\Phi_1$ is analytic and bounded on $\operatorname{Re}s\le0$ with $g_\theta(\infty)=-1/(8e)$. Its real part on the imaginary axis is $F(y,\theta)/|\Phi_1(iy)|^2$ with an explicit quartic $F$; its discriminant equals $(1-\cos\theta)^5q(\cos\theta)$ with $q>0$ on $[-1,1]$, and the invariants $P$, $D$ are positive on $[\tfrac12,1]$ and $[-1,\tfrac12]$ respectively (Sturm, exact arithmetic), so $F>0$ for $\theta\neq0$. By the minimum principle for bounded harmonic functions, $\operatorname{Re}g_\theta>0$ on $\operatorname{Re}s\le0$, i.e.\ no root lies on the unit circle for $\operatorname{Re}x\le0$, $\operatorname{Re}s\le0$, $s\neq0$. The case $\theta=0$ is explicit ($g_0=4(8-s)/(2-s)$), the leading coefficient does not vanish by the same argument applied to $-a_0/a_1$, and continuation from $s\to-\infty$ completes the proof.
+\end{proof}
+
+\begin{proposition}[Real axis, cubic family]
+For real $z_L\le0$ and $e<0$, rHEM$_2(E_e)$ is sum-stable for every $e\le-\tfrac1{48}$ (inclusive, with $|\zeta|=1$ only at $z_L+z_N=0$), and not sum-stable for $-\tfrac1{48}<e\le-\tfrac1{96}$ (proved) and for $-\tfrac1{96}<e<0$ (numerically). In the proved range: $\chi(1;s)=s\,[sM-(A-D)]<0<a(s)$ for $s\in((A-D)/M,0)$, which is non-empty once $A-D<0$, so a real root exceeds one.
+\end{proposition}
+```
