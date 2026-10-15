@@ -1349,3 +1349,5 @@ Rulings recorded verbatim in spec/E31_rulings.md: 19-24 (Sanaa's six rulings of 
 - L017: shas above.
 - L026: an install error writes an error entry, never a silent pass.
 - No violation found.
+
+**WINS READY 29aa2f24 + checks logged.** Deploy shas: e31_run.py dfcedb81 (only with or after WRES READY; see the coordinator note above), WINS/wins_arms.py 81ec955a, ../X1_autonomous_improvements/code/x1_run.py 73670467, queue_R_wins.txt 6e95c683. sbatch (ORCD_LANE=WINS via orcd_call.sh, from code/): `sbatch -J e31_WINS -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wins.txt,E31_NICE=200 e31_job.slurm`. Priorities: CDX/DXA nice 0 > WRES nice 100 > WINS nice 200.
