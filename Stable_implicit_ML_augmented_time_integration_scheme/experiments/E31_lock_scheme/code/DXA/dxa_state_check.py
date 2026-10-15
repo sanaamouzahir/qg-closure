@@ -9,7 +9,8 @@
   (4) R(u_fine) vs u_coarse per conserved variable (relative L2) and in the scheme norm with the coarse scales: the
       two grids evolved independently from t = 0 and their t differ (offset recorded) -- a measured difference, not an
       identity.
-    python dxa_state_check.py     -> results/R/dxa/state_check.json; last line "== DXA STATE CHECK PASS|FAIL"
+    python dxa_state_check.py     -> results/R/dxa/state_check.json; one "== DXA STATE CHECK <pair> PASS|FAIL" line per
+                                     pair; exit 0 once written (gate per case with dxa_gate.py, never with afterok here)
 """
 import json
 import os
@@ -57,6 +58,18 @@ def load_state(key):
     return u, meta, dx
 
 
+def vstep_pass():
+    """E5 VSTEP|TGVr_128 verdict (e5_paths.tgv128_verified: None = no entry, True / False = recorded status)."""
+    e5c = os.path.join(EXP, "E5_scheme_cost", "code")
+    if e5c not in sys.path:
+        sys.path.append(e5c)
+    try:
+        import e5_paths
+        return e5_paths.tgv128_verified()
+    except Exception as ex:
+        return "error:%s" % type(ex).__name__
+
+
 def one_state(key, acc):
     u, meta, dx = load_state(key)
     t0, h = DXA.ST_[key]
@@ -66,7 +79,13 @@ def one_state(key, acc):
     r = {"state": sid, "dir": sdir(key), "verified": meta.get("verified"), "accepted_E4": acc.get(sid),
          "t": meta.get("t"), "h_RK3": meta.get("h_RK3"), "t_equal": meta.get("t") == t0, "h_equal": meta.get("h_RK3") == h,
          "h5": src.get("h5") if isinstance(src, dict) else None, "run": run}
-    r["builder_ok"] = bool((meta.get("verified") is True or sid in acc) and r["t_equal"] and r["h_equal"])
+    r["vstep_E5"] = vstep_pass() if key == ("TGVr", 128) else None
+    # admission rule of the project for an E4 state whose builder check failed: listed in E4 ACCEPTED_STATES.json, or
+    # (TGVr_128 only) E5's own wrapper-vs-stepper verification VSTEP|TGVr_128 = pass -- the rule E8 / E17 / E26 use
+    # (e8_worker: allow_unverified iff P.tgv128_verified()).  DXA-FIX 2026-10-14: the first check omitted it.
+    r["admission"] = ("builder verified" if meta.get("verified") is True else "E4 ACCEPTED_STATES" if sid in acc
+                      else "E5 VSTEP pass" if r["vstep_E5"] is True else "none")
+    r["builder_ok"] = bool(r["admission"] != "none" and r["t_equal"] and r["h_equal"])
     try:
         tot = CP.check_totals(u, dx, run, float(meta["t"]))
         miss = [k for k in ("mass", "E_total") if k not in tot["p3"]]
@@ -119,8 +138,12 @@ def main():
         json.dump(rec, fh, indent=1, default=str)
         fh.write("\n")
     os.replace(OUT + ".tmp", OUT)
-    print("== DXA STATE CHECK %s" % ("PASS" if ok_all else "FAIL"))
-    return 0 if ok_all else 4
+    for pair, p in rec["pairs"].items():
+        print("== DXA STATE CHECK %s %s" % (pair, "PASS" if p["pass"] else "FAIL"))
+    print("== DXA STATE CHECK %s" % ("PASS" if ok_all else "FAIL (per pair above)"))
+    # DXA-FIX: exit 0 whenever the check completed -- verdicts are PER PAIR (dxa_gate.py reads them per case), so one
+    # pair's failure can never cancel another pair's jobs through afterok
+    return 0
 
 
 if __name__ == "__main__":

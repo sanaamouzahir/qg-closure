@@ -7,7 +7,7 @@
     difference at round-off, nearest-state difference = the time offset (non-zero), exact mode, missing files reported,
     REFCHK rows read, identity held
   5 dxa_state_check.one_state on synthetic states: totals pass; a 1e-9 perturbation fails; no columns -> not_available
-  6 HEAD identity (separate processes, HEAD source executed from git with its real file path): runner Z.CASES /
+  6 base identity (separate processes, pre-DXA source c35e80c8 executed from git with its real file path): Z.CASES /
     CASES31 / REFS_DEFAULT / WENO_CASES / E36_WENO and the DS / DH default entry lists only GAIN the DXA keys
     python dxa_unit.py      -> PASS / FAIL per item; exit 0 only if all pass
 """
@@ -28,6 +28,7 @@ sys.path.insert(0, CODE)
 import dxa_state as DXA  # noqa: E402
 
 RES = {}
+BASE = "c35e80c8"     # the commit before DXA (d75c5ac2): identity = only DXA keys gained vs the pre-DXA code
 
 
 def item(name, ok, detail=""):
@@ -187,9 +188,9 @@ def t5():
 
 DUMP = r'''
 import json, os, sys, subprocess
-which, path, mod = sys.argv[1], sys.argv[2], sys.argv[3]
+which, path, mod, BASE = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 os.environ.setdefault("E31_LANE", "S")
-src = open(path).read() if which == "work" else subprocess.run(["git", "show", "HEAD:./" + os.path.basename(path)],
+src = open(path).read() if which == "work" else subprocess.run(["git", "show", BASE + ":./" + os.path.basename(path)],
       cwd=os.path.dirname(path), capture_output=True, check=True).stdout.decode()
 sys.path.insert(0, os.path.dirname(path))
 g = {"__file__": path, "__name__": "dxa_identity_" + which}
@@ -216,7 +217,7 @@ def dump(which, path, mod):
         env = dict(os.environ)
         env.pop("E31DH_CASES", None)
         env.pop("E31DS_CASES", None)
-        r = subprocess.run([sys.executable, p, which, path, mod], capture_output=True, text=True, env=env, timeout=900)
+        r = subprocess.run([sys.executable, p, which, path, mod, BASE], capture_output=True, text=True, env=env, timeout=900)
     line = [x for x in r.stdout.splitlines() if x.startswith("@@JSON")]
     assert line, (which, path, r.stderr[-2000:])
     return json.loads(line[0][6:])
@@ -245,8 +246,65 @@ def t6():
     item("6_head_identity", ok, "; ".join(det))
 
 
+def t7():
+    """DXA-FIX: per-case gate and the TGVr_128 admission rule (E5 VSTEP)."""
+    import dxa_gate as GT
+    import dxa_state_check as SC
+    with tempfile.TemporaryDirectory() as td:
+        def pair(ok):
+            return {"pass": ok, "fine": {"admission": "x"}, "coarse": {"admission": "y"},
+                    "restriction_preserves_totals_rel": 1e-16}
+        json.dump({"pairs": {"KHr": pair(True), "B2": pair(True), "H1": pair(True), "Q1a": pair(True),
+                             "TGVL": pair(False)}}, open(os.path.join(td, "state_check.json"), "w"))
+        GT.DXA_RES = td
+        r1 = GT.main(["g", "KHr,B2"])
+        r2 = GT.main(["g", "H1,Q1a,HOT"])                       # no hot_prep.json yet -> 4
+        json.dump({"pass": True}, open(os.path.join(td, "hot_prep.json"), "w"))
+        r3 = GT.main(["g", "H1,Q1a,HOT"])
+        r4 = GT.main(["g", "TGVL"])
+        r5 = GT.main(["g", "XYZ"])
+        ok = (r1, r2, r3, r4, r5) == (0, 4, 0, 4, 2)
+        # admission: TGVr_128 builder-unverified, admitted only by the E5 VSTEP pass
+        rng = np.random.default_rng(9)
+        u = rng.standard_normal((5, 8, 8, 8)) + 3.0
+        d = os.path.join(td, "TGVr_8")
+        for s in ("output", "setup"):
+            os.makedirs(os.path.join(d, s))
+        np.save(os.path.join(d, "output", "state.npy"), u)
+        json.dump({"t": 1.0, "h_RK3": 0.1, "verified": False, "source": {}}, open(os.path.join(d, "output", "state.json"), "w"))
+        json.dump({"domain": {"x": {"range": [0.0, 1.0], "cells": 8}}}, open(os.path.join(d, "setup", "case.json"), "w"))
+        SC.SRC["TGVr"] = td
+        DXA.ST_[("TGVr", 8)] = (1.0, 0.1)
+        orig = SC.vstep_pass
+        res = {}
+        for v in (True, None, False):
+            SC.vstep_pass = lambda v=v: v
+            key = ("TGVr", 8)
+            # the rule is keyed on ('TGVr', 128): on any other state it must not apply
+            r, _, _ = SC.one_state(key, {})
+            res[v] = r
+        SC.vstep_pass = orig
+        ok = ok and all(res[v]["admission"] == "none" for v in res)        # 8^3 is not TGVr_128: rule not applied
+        r6, _, _ = SC.one_state(("TGVr", 8), {"TGVr_8": "accepted"})
+        ok = ok and r6["admission"] == "E4 ACCEPTED_STATES" and r6["builder_ok"]
+        SC.vstep_pass = lambda: True
+        k128 = ("TGVr", 128)
+        saved = DXA.ST_[k128]
+        os.rename(d, os.path.join(td, "TGVr_128"))
+        DXA.ST_[k128] = (1.0, 0.1)
+        orig_load = SC.load_state
+        SC.load_state = lambda key: (u, json.load(open(os.path.join(td, "TGVr_128", "output", "state.json"))), 1.0 / 8)
+        r7, _, _ = SC.one_state(k128, {})
+        SC.vstep_pass = lambda: None
+        r8, _, _ = SC.one_state(k128, {})
+        SC.load_state, SC.vstep_pass, DXA.ST_[k128] = orig_load, orig, saved
+        ok = ok and r7["admission"] == "E5 VSTEP pass" and r7["builder_ok"] and r8["admission"] == "none"             and not r8["builder_ok"]
+    item("7_gate_per_case_and_admission", ok, "gate exits %s; TGVr_128 %s / %s" % ((r1, r2, r3, r4, r5),
+                                                                                    r7["admission"], r8["admission"]))
+
+
 if __name__ == "__main__":
-    for f in (t1, t2, t3, t4, t5, t6):
+    for f in (t1, t2, t3, t4, t5, t6, t7):
         try:
             f()
         except Exception as ex:
