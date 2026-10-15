@@ -93,3 +93,31 @@ Remove-Item -LiteralPath 'C:\Users\mouza\u1reg\runs\07_modified_sod\patched\modi
 
 ## Note
 The real reclaim is in ASK (1.02 GB, mostly E36 laptop WRES/lap data). One answer settles A1-A3: "I have seen the E36 laptop WRES and step-201 verdicts". Then they move to SAFE (A3 only if you also release the saved step inputs). L1's 1.64 GB stays KEEP while E35 runs and its failed items await retry.
+
+## Done (2026-10-15 15:47-15:50 EDT, Opus agent)
+Approval: Sanaa ~15:50, verbatim "laptop; approved". Covers SAFE S1-S8 and ASK A1-A3 (E36 laptop data). A4-A8 and every KEEP item untouched.
+
+Re-verification before any move (WSL relaunch 15:03, X3/X4 started since the list):
+- Grepped 1,026 files: all queue files (`queue*`, `*.moved*`, `*.failed*` incl. `.pre_sac_*` / `.pre_fix_*` backups), runner scripts (`*queue*.sh` incl. both `*_queue_wsl.sh` WSL copies, `*runner*`, `WSL_RUNNER_READY.md`), `.deploy_payload*`, `deploy*.sh`, `*.slurm`, all of `experiments/X3_numerics_lane/` and `experiments/X4_hem_novelty/` (<5 MB files), and the E31 notes/queues mentioning READY (72 files).
+- Patterns: `u1reg/runs`, `u1reg\runs`, the seven example dir names, `UsersmouzaAppData`, `E36_exact_product_variant/data`, `data/wres`, `wres/`, `e31/states`, `B264_x1_j201`, `BLOB64_x2_j4`.
+- U1 hits: only generic JAX-Fluids example paths (`examples/examples_3D/01_tgv/numerical_setup.json`, U1 ORCD slurm loop). None point at `u1reg\runs`.
+- E36 hits: only E36's own laptop queues (`queue_lap_E36.txt`, `queue_lap_WRES.txt`), every item already in `.done` (0 pending), `.failed` empty, `STOP_WRESLAP` present, no E36 runner process. `e31_tables.py` only WRITES `E36/report/*.md`. "e36" tokens in X3 queues are an E31 option flag, not a data path.
+- Running processes (Windows: X3 `x3_spectrum.py` H1_128 / HOTCOND_64, X3 `check_item1.py`, X4 `x4_jprime.py`, `x4a_sumstab_certificate.py`; WSL: none at check time): X3 states come from `E35/data/exp/...` (KEEP); X4 reads its own `inputs/`.
+- Result: nothing newly referenced. No item moved to KEEP. No INCIDENT_LOG entry needed.
+
+Moved to the Recycle Bin (one `DeleteDirectory(..., 'SendToRecycleBin')` per path, all rc=0):
+| # | path | bytes |
+|---|---|---|
+| S1-S7 | the 12 `C:\Users\mouza\u1reg\runs\...\domain` folders | 66,193,614 |
+| A1 | `experiments\E36_exact_product_variant\data\wres` | 545,266,176 |
+| A2 | `experiments\E36_exact_product_variant\data\e31\states` | 230,689,536 |
+| A3 | `experiments\E36_exact_product_variant\data\steps` | 146,846,440 |
+| | total | 988,995,766 (0.99 GB) |
+Kept beside them: u1reg `*.json` / `output.log` per run; `E36/data/e31/steps/` (1.7 MB, not on the list).
+
+Skipped:
+- S8 (repo-root `C` + U+F03A + `UsersmouzaAppDataLocalTemp`, empty folders, 0 bytes): the move was DENIED by the permission system (auto-mode classifier, "Irreversible Local Destruction"). Not retried. Command for Sanaa to run herself (PowerShell):
+  `Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(('C:\Users\mouza\Downloads\qg-closure\Stable_implicit_ML_augmented_time_integration_scheme\C' + [char]0xF03A + 'UsersmouzaAppDataLocalTemp'),'OnlyErrorDialogs','SendToRecycleBin')`
+  Note: A1-A3 were issued in the same parallel batch as S8 and had already run when the denial came back; no move was issued after it.
+
+Free space on C: before 766,267,670,528 B (15:47), after 766,265,876,480 B (15:50). No change because the Recycle Bin stays on C:. The 0.99 GB is reclaimed only when the Recycle Bin is emptied (other live jobs also write meanwhile).
