@@ -1029,6 +1029,12 @@ Question: is the WENO5-Z + exact cloud failure (1x, step 32, at the floor, few w
 - L010: the scheme norm with 64^3 scales is labelled as such.
 - No violation found.
 
+## [LAUNCH] 2026-10-14 20:01 EDT - CDX deploy (launcher, ORCD_LANE=CDX)
+Deployed, sha256 equal both sides: e31_run.py 78c874c2, DS/e31_ds.py 15ea287c, DS/ds_job.slurm f1115f22, CDX/cdx_state.py dc3e23cd, CDX/cdx_prep_state.py a9ce0d20, CDX/cdx_dx_diff.py 0ce0fe36, queue_R_cloud_dx.txt 56aa71fa. Trimmed queue_R.txt / queue_R_stage1_trim not deployed. An earlier deploy attempt at 19:38 was refused by the rate limit (no ORCD call made). No sbatch yet; next CDX call allowed 20:31 (prep + dependent jobs + queue_R.txt sha check).
+
+## [LAUNCH] 2026-10-14 20:32 EDT - CDX jobs submitted (launcher, ORCD_LANE=CDX)
+ORCD queue_R.txt sha unchanged adf0ad4a. sbatch: e31_CDXprep 25873102 (mit_normal_gpu), e31_CDXref 25873103 (afterok prep), e31_CDX 25873105 (afterany ref, E31_LANE=R, queue_R_cloud_dx.txt), e31_CDXdx 25873108 (CPU, afterok ref). All PENDING at 20:32. The `--next` pre-checks were skipped (would import jax on the login node). Next: read prep log for "CDX STATE PREP PASS" and the identity cell (SMOKE|TGVm_64|x10|n7 = 5.2186e-9 / 5.3447e-9 / 5.4845e-9) in a later call (>= 21:02).
+
 ## [DXA] 2026-10-14 21:05 EDT - DXALL READY d75c5ac2 + checks logged (Opus code lane)
 Question: is each remaining E31 case resolved in space? ONE change per case = the grid. The other grid's state is the parent pipeline's own state at the same physical time. Template: CDX. Its helpers (restrict2, totals, rel_l2_per_var, check_totals) are imported, not re-implemented (L011).
 
@@ -1139,6 +1145,17 @@ Question: is each remaining E31 case resolved in space? ONE change per case = th
 - L010: the scheme norm uses coarse scales, labelled.
 - No violation found.
 
+## [LAUNCH] 2026-10-14 21:03 EDT - CDX status (launcher)
+e31_CDXprep 25873102 COMPLETED 0:0 (2:43): "CDX STATE PREP PASS" (totals restriction identity mass 0 / E 0; R(u_128) vs BLOBcm_64 rel L2 rho 0.025, rho_u 0.052, rho_v 0.245, rho_w 0.244, E 0.032, scheme norm 0.0058; t_128 0.150017020, t_64 0.150037159). e31_CDXref 25873103 RUNNING 21 min on mit_normal_gpu; it spawned successor e31_CDXref 25873988 (PENDING, afterany). e31_CDX 25873105 and e31_CDXdx 25873108 PENDING on 25873103. Note: both depend on the first ref segment only, so CDX may start while the successor still runs (CDX needs no refs), and CDXdx may exit 3 (missing ref file) and need one rerun after the refs are complete. Identity cell not landed yet.
+
+## [HB] 2026-10-14 21:15 EDT
+- ORCD (one call, rc 0): RUNNING e31_R 25842237 (1:32), e31_CDXref 25873103 (33 min). PENDING e31_CDXref 25873988, e31_CDX 25873105, e31_CDXdx 25873108, e31_R 25868769, gmv3 25867466. No failures since 20:00; e31_CDXprep, e36_rescoreR, e31_R1a/R1b COMPLETED 0:0. No DXA job submitted yet (DXALL READY d75c5ac2 posted 21:05, no [LAUNCH]).
+- Newest R entries: TGVL_128/TGVL_64/TGVm_64 x2/5/10 hermite and oracle, KHm/KHr oracle, WENO fw/fwh ext cells (Q1a_128 x675/x900, BLOBcm_64 x100, H1_128 x3000 hermite). Identity cells SMOKE|TGVm_64|x10|n7/n9 not among the newest 30 (CDX/DXA not started); not read, TGVL_128 Hermite 80/120/200x not read (one call per lane per 30 min). Identity NOT verified this beat.
+- Laptop: 6 python procs. E36 lap queue: chk_wz_fwhoff running since 21:05 (fwoff rc 0). E35: chk_id_TGVm_64_x10_o running (a, b rc 0). WRES queue waits on RAM (w_slab_base, 1.3 GB free, needs 3.9 GB). LO1 queue waits (1d_wave_rest_r5_base_k1, needs 1.5 GB). X1 last RUN 19:56 (TGVL_64 x5 i5), no newer line. No check rc!=0.
+- LO1: no new report files since 16:10 (LO1_table.md 14:50, LO1_switch_counts_1d.md 16:10); results/1d and ref1d still being written (20:54).
+- READY without LAUNCH: DXALL (posted 21:05, not launched). WRES and WINS: queue files exist (queue_R_wres, queue_R_wins, queue_R_wins_weno_held), but no READY heading found in any LOG; not launched. CDX launched. S1T held on purpose.
+- STOPs: none. Stalls: laptop RAM contention (WRES, LO1 waiting).
+
 ## [Opus night lead] 2026-10-14 night - S1-PERCASE READY 12c7e530 + checks logged (overnight orders, tasks 1-4)
 
 **1. Per-case Stage-1 queues, new base** (`code/stage1/queue_S1_<case>.txt`, built by `code/stage1/s1_percase.py`; candidates and rungs imported from s1t_build_queues.py = the held S1T design 1a160054).
@@ -1199,3 +1216,31 @@ Question: is each remaining E31 case resolved in space? ONE change per case = th
 - L003: the line above.
 - L017: commit 12c7e530.
 - No violation found.
+
+## [LAUNCH] 2026-10-14 21:42 EDT - DXALL chain submitted (Sonnet launcher, lane DXALL)
+- Deployed COMMITTED d75c5ac2 versions (git show, not working tree), one call; remote sha256 equal to local, BLOBcm_128 present in remote e31_run.py (11 hits). e31_run.py 197b223d..., e31_ds 07a7b8df, e31_dh a079dcca, dh_job_dxa 710fb373, dxa_state 831f41d8, prep_hot 496a4a9b, state_check c8def64a, dx_diff b5ee164e, queue_R_dxall 566062d9.
+- First attempt (21:11) wrote the files but aborted before submit (launcher payload bug, temp-file name); second call (21:42) redeployed, sha-gated, submitted.
+- Jobs: tgv 25879399, prep 25879400, chk 25879401 (afterok prep), dsref 25879402 + dhref 25879403 (afterok chk), cells 25879404 (afterany dsref:dhref), dx 25879405 (afterok dsref:dhref). All nice 0.
+- Pending: prep/check gates, identity cell SMOKE|TGVm_64|x10|n9 = 5.2186e-9 / 5.3447e-9 / 5.4845e-9.
+- [LAUNCH] 22:13 EDT check (lane DXALL): TGVL dx job 25879399 COMPLETE (restriction identity max rel 2.1e-16). Prep 25879400 still PENDING (QOSMaxGRESPerUser: GPU limit, not a failure); chk/dsref/dhref/cells/dx wait on dependencies. Identity cell not yet available (cells job not started). The call hit the 60 s timeout (rc 124) on a recursive grep; no retry. Next check allowed after 22:43.
+
+## PARK READY 34455ed882ec877c65c55c6003f107c02adce46e3fd78247feefc904483b0720 (2026-10-14 night, Opus)
+- New `code/queue_R.txt` sha256 34455ed882ec877c65c55c6003f107c02adce46e3fd78247feefc904483b0720. Comments only, 0 ids, ASCII, LF.
+  - Laptop check: `e31_run.py --remaining` = 0 and `--next` is empty.
+  - The running e31_R 25842237 re-reads it at the next --next: the in-flight entry finishes and is recorded, then the loop breaks and the job exits 0.
+  - Pending successor 25868769: --next is empty, so it exits 0 with no successor.
+- Parked: `code/queue_R_parked_20261014_night.txt` (sha256 c54367ec6439b2073d1896a7b9f4effa320b505f43b1c9c7aa948eef4188a29e).
+  - Header with the reason (ruling 25: pre-Stage-1 first, Stage 1 per case on the new base), then the deployed adf0ad4a queue verbatim.
+  - All 942 ids, order identical (checked against `--entries`). Laptop mirror: 546 not recorded.
+  - The undeployed laptop queue_R 274ffa61 is a strict subset of these ids, so it is superseded.
+- Pre-Stage-1 ids kept in the main queue: none. The 40 ids shared with the WINS/WRES queues (base cells) are all recorded.
+- Nothing deleted, no result touched, no job killed.
+- Scheduling recommendation: ORDERS.md "Overnight scheduling".
+  - CDX and DXALL go on mit_normal_gpu.
+  - WRES and WINS go on mit_preemptable with --requeue plus SBATCH_REQUEUE=1, because the successor line does not carry --requeue.
+  - Caveat: a preemption costs an attempt (cap 3).
+  - WINS stays blocked until the runner wiring is deployed.
+- DEPLOY (Sonnet launcher): deploy ONLY `code/queue_R.txt` to ORCD `experiments/E31_lock_scheme/code/queue_R.txt` via E27/code/orcd_call.sh with ORCD_LANE=PARK.
+  - Verify that the remote sha256 equals 34455ed8...
+  - Do not deploy the parked file or any other file. No sbatch, no scancel.
+  - Confirm in a later call that 25842237 logs "remaining after: 0" and that 25868769 exits 0.

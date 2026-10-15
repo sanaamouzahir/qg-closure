@@ -96,3 +96,28 @@ The accepted step changes only through the solve tolerance. Ramp passes and f ca
 - No per-lane ORCD pollers (cause of the 09:26 EDT refused login: DH's `hourly_dh.sh` polling every 10 min).
 - ORCD status comes only from the 2-hourly coordinator heartbeat and from a lane's own job-submission/fetch calls.
 - Never more than one ORCD call per lane per 30 minutes.
+
+## Plan before Stage 1 (Sanaa ruling 25, 2026-10-14 evening; verbatim in spec/E31_rulings.md)
+"Before stage 1: the convergence checks, weno fixes, and adding the approved cheap wins to the scheme (which becomes our new base scheme), with exact products and measuring the wall time and f calls /3 since jvp costs 3 f instead of 1 [for] fd. … Once the pre stage 1 runs complete and their results [are] approved > move to stage 1 with that locked scheme and continue evaluating results and add-ons."
+1. Spatial convergence checks (CDX), nice 0 (ruling 24: priority over the WENO fixes).
+2. WENO fix options on the WENO-needing cases (WRES), nice 100.
+3. Cheap wins (WINS: +e1f03, +e1f1, +fftpc; rulings 19, 23) on every case, exact base, ramp start, nice 200.
+4. New base = locked scheme + exact products + the wins that win on EVERY case + the approved WENO fix. Then Stage 1 on that base.
+Accounting (coordinator's reading, Sanaa to correct): one tangent = one FD-equivalent f; tangent wall / 3: f_eq3 = f_true + n_tan, W_eq3 = W_true - (2/3) n_tan t_tan (t_tan = the cell's measured median tangent wall). Raw and FD-equivalent columns side by side. Parked: block orthogonalisation (ruling 22); dropped: item 5 (ruling 20); chord-kept arm superseded (ruling 21).
+
+Correction (Sanaa ruling 26, 14 Oct late; verbatim in spec/E31_rulings.md): "Everybody gets exact products, but the wall and f count should count as if we had FD not exact JVP." Accounting = E36 §3 FD-equivalent (family FD f-law on the run's n_p, n_K; tangent wall replaced by FD-f wall), headline, raw beside. The "tangent = 1 f, wall / 3" reading above is WITHDRAWN. Reconstruction: linear upwind-5 on every case now (+lin on cloud, blast, slab, weak heater); their WENO5-Z versions get the same add-ons once the WENO fix is approved (held queue code/queue_R_wins_weno_held.txt).
+
+## Overnight scheduling (Opus, 2026-10-14 night; overnight orders 20261014)
+Constraint: mit_normal_gpu allows 2 GPUs per user (QOSMaxGRESPerUser). The old main e31_R chain is parked (code/queue_R.txt holds no ids; old ids in code/queue_R_parked_20261014_night.txt), so it exits after its in-flight entry and frees its slot.
+- mit_normal_gpu (the 2 slots, nice 0): spatial convergence only. CDX chain (queue_R_cloud_dx.txt) and the DXALL chain (prep 25879400 -> chk -> dsref/dhref -> cells on queue_R_dxall.txt, DH/dh_job_dxa.slurm). Top priority (ruling 24); not preemptable, so dx references are never lost mid-run.
+- mit_preemptable with requeue: WRES (queue_R_wres.txt, E31_NICE=100) and WINS (queue_R_wins.txt, E31_NICE=200), via e31_job.slurm:
+  `SBATCH_REQUEUE=1 sbatch -J e31_WRES -p mit_preemptable --requeue --nice=100 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wres.txt,E31_NICE=100 e31_job.slurm` (WINS likewise: -J e31_WINS, nice 200, queue_R_wins.txt).
+- Requeue safety of e31_job.slurm, checked by reading it and e31_run.py:
+  - Skip-if-done: --next skips any id with a recorded entry JSON, written atomically at the end of the entry, so a preempted entry is simply rerun from scratch. No partial record exists.
+  - Claims: a claim file stores the job id. A requeued job keeps its SLURM_JOB_ID, so claimed_by_other() is False for its own claim and it re-claims. Another live chain still cannot take the entry.
+  - Successor: it is submitted only if no PENDING job of the same name exists, so a requeue does not duplicate the chain. The successor keeps the partition (-p $SLURM_JOB_PARTITION).
+  - Caveat 1: the successor's sbatch line does not pass --requeue. Hence SBATCH_REQUEUE=1 at submit time: --export=ALL carries it into the job, and the in-job sbatch honours it. No code change, and the file is not edited while chains run on it.
+  - Caveat 2: attempts_bump(+1) happens before the run and is not undone on preemption. An entry preempted 3 times is recorded not_run:attempts_exhausted (MAX_ATTEMPTS = 3). For WINS, put the long ceilings (HOT_64 x2450, H1 ext) late, as the builder already does. If an id shows attempts_exhausted, Opus re-queues it under a fresh id, or onto mit_normal_gpu after CDX/DXALL finish.
+  - The identity cell heads each queue (WRES SMOKE|TGVm_64|x10|n8, WINS n21). It is cheap, so a rerun after preemption costs nothing.
+- Blockers, not scheduling: WINS tokens are not wired in the e31_run.py read at 21:5x (65 of 67 ids refused; LOG). Do not launch WINS until the WINS runner code is deployed. WRES has also been running on the laptop (RAM-limited), and claims do not span laptop and ORCD. Launch WRES on ORCD only for the rungs the laptop has not started, or accept duplicate work.
+- After CDX and DXALL drain, give their slots to the Stage-1-per-case chains on the new base (S1T), on mit_normal_gpu with nice 0.
