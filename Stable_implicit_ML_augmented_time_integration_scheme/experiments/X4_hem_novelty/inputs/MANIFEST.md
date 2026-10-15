@@ -173,3 +173,33 @@ grid 48, |lambda_max(L)| = 752.2, explicit dt limit ~ 2.66e-03, T = 0.4
 ```
 
 numerators_exact.npy sha256: f91daaace7fad59c6509a6ba0298c2db82242ec1b1a6eb5e00e06a2afe57485a
+
+## hem_coefficients.py (copied from Downloads, mtime 2026-10-15 14:59, 7037 bytes)
+- sha256: 6c7d877980f70993a765731c36cc9211a242ef76c9a8080c94120febba999928
+- imports: ['numpy']
+- functions: ['_pmul', '_solve_strict', 'two_step', 'one_step', 'estimator', 'predictor_coeffs']
+- smoke (python -I, script dir on sys.path, cwd=scratch): exit 0, about 1s; self-test PASS. Last 30 lines:
+~~~
+two-step numerators (locked E):
+  P    ['1', '0.29939', '0.031791', '0.001323666667', '1.693333333e-05']   max|diff vs documented| = 2.0e-06
+  EW1  ['0.6041666667', '-0.2106335133', '0.04578492667', '-0.0063571', '0.00047864']   max|diff vs documented| = 1.5e-06
+  EW0  ['0.4166666667', '0.007876906667', '0.003221293333', '1.693333333e-05']   max|diff vs documented| = 7.1e-07
+  EWm  ['-0.02083333333', '0.002146606667', '-0.0002435533333']   max|diff vs documented| = 1.9e-07
+  EWd  ['-0.125', '0.02914178667', '-0.004929646667', '0.00047864']   max|diff vs documented| = 7.9e-07
+  self-test: PASS (documented set is rounded to 6 digits)
+one-step (HEM_1) numerators:
+  P    ['1', '0.29939', '0.031791', '0.001323666667', '1.693333333e-05']
+  EW1  ['0.5', '-0.19990048', '0.04456716', '-0.0063571', '0.00047864']
+  EW0  ['0.5', '-0.00070952', '0.004195506667', '1.693333333e-05']
+  EWd0 ['0.08333333333', '-0.008586426667', '0.0009742133333']
+  EWd1 ['-0.08333333333', '0.02484857333', '-0.00444254', '0.00047864']
+  x=0 check: EW1(0)=0.500000 (1/2), EW0(0)=0.500000 (1/2), EWd0(0)=0.083333 (1/12), EWd1(0)=-0.083333 (-1/12)
+estimator numerator EW_omega: ['0.1158576267', '-0.01552308', '0.001931493333']   (EW_omega(0)=0.115858, 7/60=0.116667)
+variable step omega=0.5: x=0 weights EW1,EW0,EWm,EWd = ['0.574074', '0.500000', '-0.074074', '-0.111111']
+variable step omega=2.0: x=0 weights EW1,EW0,EWm,EWd = ['0.629630', '0.375000', '-0.004630', '-0.138889']
+expected omega=0.5: 31/54=0.574074, 1/2, -2/27=-0.074074, -1/9=-0.111111 ; omega=2: 17/27=0.629630, 3/8, -1/216=-0.004630, -5/36=-0.138889
+predictor: {'NP': {'N_{n-1}': 1.0, 'h*Ndot_n': 2.0}, 'hNdotP': {'N_{n-1}': 2.0, 'N_n': -2.0, 'h*Ndot_n': 3.0}}
+~~~
+
+## Re-check 2026-10-15
+novelty_calculations.zip unchanged: 17090 bytes, mtime 2026-10-15 14:12, sha256 6481d55a006a5f196b8923dd8e29e4e9809712aa292199a7a8c0a82ff623df41 (predates earlier extraction at 14:35). No c7_degree_family_acoustic.py, c8_L_choice.py, c9_proofs_locus_restart.py, c10_predictor_hem3.py or estimator_numerator.npy in Downloads, loose or zipped.
