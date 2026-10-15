@@ -1,0 +1,32 @@
+# X4G queue (tag X4g): hot bump 750x / 1000x rerun of the X4hot target arms with +admguard (admissibility guard on the Newton
+# initial guess; X4_hem_novelty/scheme/code/x4s_admguard.py; report X4_hem_novelty/scheme/ADMISSIBILITY_GUARD_20261015.md).
+# PREPARED NOT LAUNCHED (coordinator asks Sanaa).  Runner: the versioned e31_run_x4g.py (= e31_run_x3.py@0ba042d5 + token
+# +admguard, build_runner_x4g.py; 15 changed lines) through e31_job_x4g.slurm.  Id count: 11.
+# ONE CHANGE PER ARM vs the same id without +admguard in queue_R_x4_hot.txt (job 26002023).
+# PREDICTION FROM THE CODE: on the hot bump every Newton solve starts from u^P = u_n (E16 arm ii; the HEM-S / Hermite step
+# runs through hermite_step with arm ii as well), u_n is the accepted state, so the guard is SILENT on Block A: those 4 cells
+# must equal their X4hot twins bitwise in every recorded error (only the wall differs by the check, which is subtracted).
+# The guard can fire only where a predictor replaces u_n: Block B (+hpred, +psbdf2).  +psbdf2 cells ALSO gain the guess
+# positivity record (rec.admguard.raw) that arm i lacks in e31_run_x3.py (post_step writes rec.e16 only for arm ii).
+# (0) switch-off identity, FRESH id n43: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at
+#     units 10/20/30, else STOP.  (0b) switch-ON identity on TGV (guard silent): the same three numbers, admguard.fired false
+#     at every step.  (1) hot SMOKE self-check with the guard on a predictor arm: must complete, f-law held on every step.
+# GPU-h (L40S) ~0.26: x1000 64.8 s, x750 61.3 s (the X4hot basis), 4 + 4 cells; 2 identities 26.3 s; SMOKE 3/31 x 45.4 s;
+#   360 s start-up.  Guard cost: one fused reduction per step when silent.
+# Deploy first (sha-checked, deploy_e31.sh): code/e31_run_x4g.py code/e31_job_x4g.slurm code/queue_R_x4g_admguard.txt
+#   ../X4_hem_novelty/scheme/code/x4s_admguard.py
+# Launch:
+#   sbatch -J e31_X4g -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4g_admguard.txt,E31_NICE=200 e31_job_x4g.slurm
+SMOKE|TGVm_64|x10|n43
+SMOKE|TGVm_64|x10|n3+admguard
+SMOKE|HOT_64|x200|n3+e36+hpred+admguard
+# Block A: targets and locked-E controls at the two largest steps (expected silent = bitwise equal to the X4hot twins)
+OURS|HOT_64|x1000|base+e36+edeg3+hems+admguard
+OURS|HOT_64|x1000|base+e36+admguard
+OURS|HOT_64|x750|base+e36+edeg3+hems+admguard
+OURS|HOT_64|x750|base+e36+admguard
+# Block B: predictor arms (the only hot-bump arms where the guess can be inadmissible)
+OURS|HOT_64|x1000|base+e36+hpred+admguard
+OURS|HOT_64|x1000|base+e36+psbdf2+admguard
+OURS|HOT_64|x750|base+e36+hpred+admguard
+OURS|HOT_64|x750|base+e36+psbdf2+admguard

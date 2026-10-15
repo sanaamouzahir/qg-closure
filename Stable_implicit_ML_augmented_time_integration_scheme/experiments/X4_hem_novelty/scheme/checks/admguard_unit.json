@@ -1,0 +1,161 @@
+{
+ "pass": true,
+ "checks": [
+  {
+   "check": "U1 silent: same object",
+   "pass_": true
+  },
+  {
+   "theta": 0.01960775210723144,
+   "hi": 0.019607752107231445,
+   "theta_exact": 0.01960775210723144,
+   "raw_min_p": -0.041530434669779744,
+   "guarded_min_p": 1.466174327027791e-19,
+   "check": "U2 p<0 one cell: theta = exact root",
+   "pass_": true
+  },
+  {
+   "theta": 0.24999857576362206,
+   "theta_rho": 0.25,
+   "theta_p": 0.24999857576362208,
+   "check": "U3 rho<0: theta = first root of rho or p",
+   "pass_": true
+  },
+  {
+   "theta": 0.9999999999999999,
+   "masked": 2,
+   "check": "U4 non-finite entries masked",
+   "pass_": true
+  },
+  {
+   "theta": 0.0,
+   "check": "U5 theta*<2^-60 -> u_n bitwise",
+   "pass_": true
+  },
+  {
+   "check": "U6 inadmissible u_n refused",
+   "pass_": true
+  },
+  {
+   "mismatches": 0,
+   "check": "U7 bisect_theta == e35_arms.bisect_theta (R3 rule)",
+   "pass_": true
+  },
+  {
+   "violations": 0,
+   "pairs": 300,
+   "check": "U8 admissible thetas form one interval [0, theta*)",
+   "pass_": true
+  },
+  {
+   "install": {
+    "installed": true,
+    "rule": "admissibility guard on the Newton initial guess: if u^P is not admissible (finite; rho, p, T > 0 in every cell = e16_gpu.pos_ok), u^0 = u_n + theta (u^P - u_n), theta the largest admissible (bisection, 60 halvings, non-finite entries of u^P - u_n masked to 0); else u^P unchanged (same object)",
+    "halvings": 60
+   },
+   "install_again": {
+    "installed": "already",
+    "rule": "admissibility guard on the Newton initial guess: if u^P is not admissible (finite; rho, p, T > 0 in every cell = e16_gpu.pos_ok), u^0 = u_n + theta (u^P - u_n), theta the largest admissible (bisection, 60 halvings, non-finite entries of u^P - u_n masked to 0); else u^P unchanged (same object)"
+   },
+   "silent_ok": true,
+   "fired_ok": true,
+   "keep_ok": true,
+   "theta": 0.09090908099869129,
+   "summary": {
+    "installed": true,
+    "rule": "admissibility guard on the Newton initial guess: if u^P is not admissible (finite; rho, p, T > 0 in every cell = e16_gpu.pos_ok), u^0 = u_n + theta (u^P - u_n), theta the largest admissible (bisection, 60 halvings, non-finite entries of u^P - u_n masked to 0); else u^P unchanged (same object)",
+    "halvings": 60,
+    "n_checked_incl_warmups": 2,
+    "n_fired_incl_warmups": 1,
+    "theta_min": 0.09090908099869129,
+    "theta_max": 0.09090908099869129
+   },
+   "check": "U9 wiring (fake runner)",
+   "pass_": true
+  },
+  {
+   "changed_lines": 15,
+   "source_commit": "0ba042d5",
+   "check": "S1 runner = builder output; diff only header/token/install/row",
+   "pass_": true
+  },
+  {
+   "rows": [
+    {
+     "eid": "SMOKE|TGVm_64|x10|n43",
+     "expect": "off",
+     "pass": true,
+     "reached": "setup stub (before jax)",
+     "admg_imported": false,
+     "replaced": []
+    },
+    {
+     "eid": "OURS|HOT_64|x1000|base+e36",
+     "expect": "off",
+     "pass": true,
+     "reached": "setup stub (before jax)",
+     "admg_imported": false,
+     "replaced": []
+    },
+    {
+     "eid": "OURS|HOT_64|x1000|base+e36+edeg3+hems",
+     "expect": "off_x4s",
+     "pass": true,
+     "reached": "setup stub (before jax)",
+     "admg_imported": false,
+     "replaced": []
+    },
+    {
+     "eid": "OURS|HOT_64|x1000|base+e36+hpred",
+     "expect": "off_x4s",
+     "pass": true,
+     "reached": "setup stub (before jax)",
+     "admg_imported": false,
+     "replaced": []
+    },
+    {
+     "eid": "OURS|HOT_64|x1000|base+e36+edeg3+hems+admguard",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)",
+     "admg_imported": false,
+     "replaced": []
+    },
+    {
+     "eid": "OURS|HOT_64|x750|base+e36+admguard",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)",
+     "admg_imported": false,
+     "replaced": []
+    },
+    {
+     "eid": "OURS|HOT_64|x1000|base+e36+psbdf2+admguard",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)",
+     "admg_imported": false,
+     "replaced": []
+    },
+    {
+     "eid": "SMOKE|TGVm_64|x10|n3+admguard",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)",
+     "admg_imported": false,
+     "replaced": []
+    },
+    {
+     "eid": "OURS|HOT_64|x1000|base+e36+admgard",
+     "expect": "refuse",
+     "pass": true,
+     "reached": "refused: AssertionError ['e36', 'admgard']",
+     "admg_imported": false,
+     "replaced": []
+    }
+   ],
+   "check": "S2 fresh-process parse (OFF never imports the guard)",
+   "pass_": true
+  }
+ ]
+}
