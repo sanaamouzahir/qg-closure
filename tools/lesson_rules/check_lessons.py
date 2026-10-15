@@ -30,6 +30,11 @@ Rules (ids from ~/.claude/lessons.yaml and CONVENTIONS.md sections):
         row, pd.read_*, genfromtxt names) cast to float with no dtype /
         type / try / allowlist guard -- mixed-type tables crash (AST rule;
         tests in test_check_lessons.py).
+  L016  builtin min/max/sorted over a float metric collection (dict
+        .values(), err/res/rho/norm/best lists) with no isfinite filter --
+        a leading NaN becomes the "best"; and `if x:` / `if not x:`
+        truthiness on a metric-named float (AST rule; opt-out
+        `# lesson-ok: L016`; tests in test_check_lessons.py).
   S1a   the legacy RING-INDEX band scheme 0-10/10-25/25-50/50-85/85-128
         copied into new code (CONVENTIONS section 1 forbids it).
   S1b   band edges parsed out of a band NAME (int() on a key) instead of
@@ -511,6 +516,243 @@ def scan_l022(src):
     return _L022().run(tree)
 
 
+# ---------------------------------------------------------------------------
+# L016: NaN passing through a check or a reducer (AST).
+#
+# Builtin min()/max()/sorted() are ORDER-DEPENDENT with NaN: every comparison
+# against NaN is False, so min([nan, 1e-8, ...]) returns nan when nan comes
+# first and the NaN ships as the "best" (2026-10-15 e36_wres_lap.py,
+# `"frozen_best": min(tab.values())`).  Truthiness has the same hole: NaN is
+# truthy, so `if err:` passes it (2026-08-04 C3 frac_096 guard).
+#
+# Flagged:  (a) builtin min/max/sorted over a float metric collection --
+#   any dict .values(); a name / attribute / subscript key whose tokens name
+#   a metric (err, res, resid, rho, norm, best, loss, eps, G, ...); a list
+#   literal or comprehension of such names; key= reductions over .items() or
+#   via d.get -- with no finite filter (isfinite / isnan / nanmin / finite)
+#   in the expression or the 3 preceding lines.
+#   (b) `if x:` / `if not x:` / `while x:` / `a if x else b` / `x and y`
+#   truthiness tests on a metric-named scalar (container-bound and plural
+#   names are skipped: `if errs:` is an emptiness test).
+# Opt-out: `# lesson-ok: L016` (or a reasoned `# convention-ok:`) on the line.
+# ---------------------------------------------------------------------------
+_L016_TOKENS = {'err', 'errs', 'error', 'errors', 'res', 'resid', 'resids',
+                'residual', 'residuals', 'rho', 'rhos', 'norm', 'norms',
+                'best', 'loss', 'losses', 'eps', 'misfit', 'l2', 'linf',
+                'rel', 'relerr', 'rmse', 'mse'}
+_L016_SINGULAR = {'err', 'error', 'res', 'resid', 'residual', 'rho', 'norm',
+                  'best', 'loss', 'eps', 'misfit', 'l2', 'linf', 'rel',
+                  'relerr', 'rmse', 'mse'}
+_L016_G = re.compile(r'^G\d*$')
+_L016_FINITE = re.compile(r'isfinite|isnan|nanmin|nanmax|nanargmin|'
+                          r'nanargmax|nan_to_num|finite')
+_L016_OPTOUT = re.compile(r'#\s*lesson-ok\s*:\s*([^#]*)')
+_L016_CONTAINER_CALLS = {'list', 'dict', 'set', 'tuple', 'sorted', 'open',
+                         'load', 'loads', 'defaultdict', 'OrderedDict',
+                         'zeros', 'empty', 'ones', 'array', 'asarray',
+                         'linspace', 'arange', 'range', 'enumerate', 'zip',
+                         'items', 'keys', 'values', 'split', 'glob', 'Path',
+                         'DataFrame', 'read_csv', 'run', 'Popen', 'search',
+                         'match', 'fullmatch', 'get', 'copy', 'deepcopy'}
+_L016_NONFLOAT_SUFFIX = re.compile(r'(?:tab|dict|list|map|path|file|dir|json|'
+                                   r'df|rows|keys|names|cfg|args|ok|flag|'
+                                   r'done|pass|fn|func|dict_|bitwise|bool|'
+                                   r'equal|match|same|exists|found)$', re.I)
+_L016_NONFLOAT_PREFIX = re.compile(r'(?:keep|use|do|is|has|want|save|print|'
+                                   r'show|plot|write|with|no|skip|n|num|'
+                                   r'need|allow|enable)_', re.I)
+_L016_REDUCE_MSG = ('builtin {f}() over a float metric collection with no '
+                    'finite filter -- NaN compares False, so a leading NaN '
+                    'is returned as the "best" (2026-10-15 e36_wres_lap.py); '
+                    'filter with np.isfinite first and raise when none is '
+                    'finite, or use np.nanmin + an explicit isfinite gate')
+_L016_TRUTH_MSG = ('truthiness test on float metric "{n}" -- NaN is truthy '
+                   'and 0.0 is falsy; test np.isfinite(x) / x is None / '
+                   'x > 0 explicitly (L016, 2026-08-04 C3)')
+
+
+def _l016_ident(n):
+    if isinstance(n, ast.Name):
+        return n.id
+    if isinstance(n, ast.Attribute):
+        return n.attr
+    if isinstance(n, ast.Subscript):
+        s = n.slice
+        if isinstance(s, ast.Constant) and isinstance(s.value, str):
+            return s.value
+        return _l016_ident(n.value)
+    return None
+
+
+def _l016_metricish(name, singular=False):
+    if not name:
+        return False
+    toks = [t for t in re.split(r'[_\W]+', name) if t]
+    if any(_L016_G.match(t) for t in toks):
+        return True
+    pool = _L016_SINGULAR if singular else _L016_TOKENS
+    return any(t.lower() in pool for t in toks)
+
+
+def _l016_mentions_metric(node):
+    for n in ast.walk(node):
+        if isinstance(n, (ast.Name, ast.Attribute)) and \
+                _l016_metricish(_l016_ident(n)):
+            return True
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and \
+                _l016_metricish(n.value):
+            return True
+    return False
+
+
+def _l016_is_metric_collection(arg):
+    if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Attribute) \
+            and arg.func.attr == 'values' and not arg.args:
+        return True                      # any dict .values()
+    if isinstance(arg, (ast.Name, ast.Attribute, ast.Subscript)):
+        return _l016_metricish(_l016_ident(arg))
+    if isinstance(arg, (ast.List, ast.Tuple, ast.Set)):
+        return any(_l016_mentions_metric(e) for e in arg.elts)
+    if isinstance(arg, (ast.ListComp, ast.GeneratorExp, ast.SetComp)):
+        if _l016_mentions_metric(arg.elt):
+            return True
+        # identity comprehension over a metric collection:
+        # [x for x in d.values()]
+        e = arg.elt
+        return isinstance(e, ast.Name) and any(
+            isinstance(g.target, ast.Name) and g.target.id == e.id and
+            _l016_is_metric_collection(g.iter) for g in arg.generators)
+    return False
+
+
+def _l016_keyed(call):
+    """min(d, key=d.get) / sorted(d.items(), key=lambda kv: kv[1])."""
+    kw = [k.value for k in call.keywords if k.arg == 'key']
+    if not kw or not call.args:
+        return False
+    key, it = kw[0], call.args[0]
+    if isinstance(key, ast.Attribute) and key.attr == 'get':
+        return True
+    if not isinstance(key, ast.Lambda):
+        return False
+    if isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute) \
+            and it.func.attr == 'items' and any(
+                isinstance(n, ast.Subscript) and
+                isinstance(n.slice, ast.Constant) and n.slice.value == 1
+                for n in ast.walk(key.body)):
+        return True                      # sorted(d.items(), key=kv[1])
+    return _l016_mentions_metric(key.body)
+
+
+class _L016(ast.NodeVisitor):
+    def __init__(self, lines):
+        self.lines = lines
+        self.hits = []
+        self.shadowed = set()
+        self.containers = set()
+
+    def _text(self, a, b):
+        return '\n'.join(self.lines[max(0, a - 1):b])
+
+    def prepass(self, tree):
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and \
+                    n.name in ('min', 'max', 'sorted'):
+                self.shadowed.add(n.name)
+            tgts, val = [], None
+            if isinstance(n, ast.Assign):
+                tgts, val = n.targets, n.value
+            elif isinstance(n, ast.AnnAssign) and n.value is not None:
+                tgts, val = [n.target], n.value
+            for t in tgts:
+                if isinstance(t, ast.Name) and t.id in ('min', 'max',
+                                                        'sorted'):
+                    self.shadowed.add(t.id)
+                if isinstance(t, ast.Name) and self._containerish(val):
+                    self.containers.add(t.id)
+
+    @staticmethod
+    def _containerish(v):
+        if isinstance(v, (ast.List, ast.Dict, ast.Set, ast.Tuple,
+                          ast.ListComp, ast.DictComp, ast.SetComp,
+                          ast.JoinedStr)):
+            return True
+        if isinstance(v, ast.Constant):
+            return isinstance(v.value, (str, bytes, bool)) or v.value is None
+        if isinstance(v, ast.Call):
+            f = v.func
+            nm = f.id if isinstance(f, ast.Name) else \
+                f.attr if isinstance(f, ast.Attribute) else ''
+            return nm in _L016_CONTAINER_CALLS
+        return False
+
+    def visit_Call(self, node):
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in ('min', 'max', 'sorted') \
+                and f.id not in self.shadowed and node.args:
+            one_iter = len(node.args) == 1
+            if (one_iter and _l016_is_metric_collection(node.args[0])) or \
+                    _l016_keyed(node):
+                end = getattr(node, 'end_lineno', None) or node.lineno
+                ctx = self._text(node.lineno - 3, end)
+                if not _L016_FINITE.search(ctx):
+                    self.hits.append((node.lineno,
+                                      _L016_REDUCE_MSG.format(f=f.id)))
+        self.generic_visit(node)
+
+    def _truth(self, test):
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            return self._truth(test.operand)
+        if isinstance(test, ast.BoolOp):
+            for v in test.values:
+                self._truth(v)
+            return
+        if isinstance(test, (ast.Name, ast.Attribute, ast.Subscript)):
+            if isinstance(test, ast.Subscript) and not (
+                    isinstance(test.slice, ast.Constant) and
+                    isinstance(test.slice.value, str)):
+                return       # G[k] / errs[i]: element of unknown type
+            nm = _l016_ident(test)
+            base = test.id if isinstance(test, ast.Name) else None
+            if _l016_metricish(nm, singular=True) and \
+                    base not in self.containers and \
+                    not _L016_NONFLOAT_SUFFIX.search(nm) and \
+                    not _L016_NONFLOAT_PREFIX.match(nm):
+                self.hits.append((test.lineno,
+                                  _L016_TRUTH_MSG.format(n=nm)))
+
+    def visit_If(self, node):
+        self._truth(node.test)
+        self.generic_visit(node)
+
+    visit_While = visit_If
+    visit_IfExp = visit_If
+
+
+def scan_l016(src):
+    """[(lineno, message)] for rule L016 (AST); [] on unparsable source.
+    Lines carrying `# lesson-ok: L016` are dropped here."""
+    import warnings
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        return []
+    lines = src.splitlines()
+    v = _L016(lines)
+    v.prepass(tree)
+    v.visit(tree)
+    out = []
+    for i, msg in sorted(set(v.hits)):
+        ln = lines[i - 1] if 0 < i <= len(lines) else ''
+        m = _L016_OPTOUT.search(ln)
+        if m and 'L016' in m.group(1):
+            continue
+        out.append((i, msg))
+    return out
+
+
 def scan_file(f):
     """[(rule, lineno, message)] for one file."""
     out = []
@@ -630,6 +872,13 @@ def scan_file(f):
         if w:
             continue                     # (a bare waiver is already L014)
         out.append(('L022', i, msg))
+
+    # ---- L016: NaN through a builtin reducer / truthiness check (AST) ----
+    for i, msg in scan_l016(src):
+        w = _waived(lines[i - 1]) if 0 < i <= len(lines) else None
+        if w:
+            continue
+        out.append(('L016', i, msg))
     return out
 
 
