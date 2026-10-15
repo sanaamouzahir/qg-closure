@@ -191,3 +191,4 @@ Consistency checks first (L003):
 - The target denominator is E_deg3 (cubic, e = −1/32, E = [1, −11/16, 5/24, −1/32]; 3 solves; A-stable in L; sum-stable on the whole closed left half-plane by Theorem D‴), decided by the hot-bump queue (job 26002023).
 - If E_deg3 fails on transients, the fallbacks are the degree-4 two-real-pole candidate (fit 8.2e-3, A-stable) or the locked E. Not the refit.
 - Sanaa's words: "yes i agree with your recomendation".
+- Sanaa 2026-10-15 ~19:10 ("agreed"): X3 item 2a ORCD spectrum job (x3_spectrum.slurm, ~1.5 GPU-h; weak heater + fine-grid growth modes) is HELD, not launched. Run it only if the hot bump (job 26002023) rejects E_deg3 and the locked E is kept; drop it if E_deg3 is adopted.

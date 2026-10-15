@@ -231,3 +231,4 @@ Checks run for this note:
 - 2026-10-15: ALL FIVE ITEMS APPROVED; report/X3_READY.md written; committing lane paths only.
 
 - 2026-10-15 ~19:00: Sanaa ruling (denominator direction): degree-5 Remez refit (pe_x3r, 2.48e-4) SHELVED, not locked, no insurance arm; target = E_deg3 (e = -1/32, E = [1, -11/16, 5/24, -1/32], 3 solves, A-stable, sum-stable on closed LHP by Thm D-triple-prime), decided by hot-bump queue (job 26002023); fallbacks if it fails on transients: degree-4 two-real-pole (8.2e-3) or locked E, not the refit. "yes i agree with your recomendation".
+Sanaa 2026-10-15 ~19:10 ("agreed"): X3 item 2a ORCD spectrum job (x3_spectrum.slurm, ~1.5 GPU-h; weak heater + fine-grid growth modes) is HELD, not launched. Run it only if the hot bump (job 26002023) rejects E_deg3 and the locked E is kept; drop it if E_deg3 is adopted.
