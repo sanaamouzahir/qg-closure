@@ -1244,3 +1244,108 @@ e31_CDXprep 25873102 COMPLETED 0:0 (2:43): "CDX STATE PREP PASS" (totals restric
   - Verify that the remote sha256 equals 34455ed8...
   - Do not deploy the parked file or any other file. No sbatch, no scancel.
   - Confirm in a later call that 25842237 logs "remaining after: 0" and that 25868769 exits 0.
+
+## [WINS] 2026-10-14 22:50 EDT - WINS READY (commit sha in the next LOG line) + checks logged (Opus code lane)
+Rulings recorded verbatim in spec/E31_rulings.md: 19-24 (Sanaa's six rulings of 14 Oct), 25 (the pre-Stage-1 base), 26 (linear everywhere for now; FD-equivalent accounting). Plan section in ORDERS.md.
+
+**Accounting correction.** Ruling 25 was first read as "1 tangent = 1 f, tangent wall / 3". Ruling 26 withdraws that reading. The headline is now the E36 §3 FD-equivalent cost: the family FD f-law on the run's own n_p and n_K, and the wall with the tangents' time replaced by FD-f time. Raw columns are printed beside it. The /3 columns I had added to e31_tables.py were removed.
+
+**Arms.** Runner switches (entry-id options), off by default:
+- `+e1f1` / `+e1f03`: the E1 acceptance factor goes from 0.1 to 1.0 / 0.3.
+- `+fftpc`: the heat-factor COCG uses a diagonally scaled FFT preconditioner instead of Jacobi.
+- They compose (`+e1f1+fftpc`). The two E1 factors are alternatives and are refused together.
+- The default path never imports the WINS module.
+
+**Code.**
+- `code/WINS/wins_arms.py` imports X1's `install_variant` from `x1_run.py` and re-implements nothing (L011). Importing x1_run sets JAX_PLATFORMS=cpu and the guard defaults; every such environment change is reverted (asserted).
+- e31_run.py, +21 additive lines in four places:
+  - the `WINS_ARMS` constant;
+  - the token split in run_entry, before the existing option assert;
+  - the install, before `O.install_set` (the X1 order);
+  - `row["wins"]`.
+  - An install error writes an `error:wins_install` entry; the chain continues.
+- `wins_build_queue.py`, `wins_tables.py`, `wins_lap.py` (laptop checks).
+
+**Checks (laptop CPU; `results/WINS_lap/checks.json` 7213cc27, PASS 4/4):**
+- (1) Switch-off identity, TGVm_64 10× (ramp + 1 step), runner dfcedb81: bitwise equal to the E35 fingerprints on all 3 steps.
+- (2) Unit: token parsing, composability rules, x1_run import with the environment restored.
+- (3) X1 reproduced through the switch, TGVm_64 10× `+e1f1`, full 400-unit window: f 780 = X1 780 (base 1122), error 7.067524384e-9, equal to X1 to every digit; f-law 41/41.
+- (4) X1 reproduced, TGVL_64 10× `+fftpc`, full window: f 660 = 660, heat CG per M⁻¹ 12.0 = 12.0 (Jacobi base 40.8), error 9.177744676e-9, equal to X1; f-law 21/21.
+- Extra smokes, 2 intervals:
+  - `+fftpc` builds and runs on hot bump 100×, cloud 5×, slab 2×.
+  - Heat CG per M⁻¹ there: 78 / 23 / 17.5, against the base ramp/first steps' 30–89 / 19–26 / 15.5–17.7. So fftpc may NOT help outside Taylor-Green; the GPU table decides.
+  - `+e1f1+fftpc`, TGVL_64 10×, 3 intervals: both arms installed (E1 scaled 1.0); f-law 4/4; equal to `+fftpc` alone (102 f, 6 passes, 24 inner; on TG 64³ at 10× E1 does not act on the first steps).
+- Dry run (`S/s_dryrun_ids.py`):
+  - queue_R_wins 148 ids, 0 refused; held WENO queue 53, 0 refused.
+  - Negatives refused 3/3: +e1f1+e1f03, +fftpc+fftpc, an unknown token.
+  - Regression, 0 refused each: stage1_trim 182, cloud_dx 8, dxall 23, e36_1b 63.
+  - `--selftest` ok.
+- Table generator: synthetic unit (WIN / LOSS / NEUTRAL / n/a / LOCKABLE) PASS. On the real base cells, FD-eq f equals the E36 accounting (TGVm_64 10× base 1122 = X1's FD 1122).
+
+**Queue `code/queue_R_wins.txt`** (ASCII, 148 ids, 113 new cells):
+- Identity cell `SMOKE|TGVm_64|x10|n21` first (fresh id: n8 = WRES, n16–20 = Stage-1). It MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+- Exact base `+e36`, ramp start, linear upwind-5 on every case (`+e36+lin` on slab, weak heater, cloud, blast; ruling 26).
+- Per rung: the existing base id (recorded, skipped), then `+e1f1`, `+e1f03`, `+fftpc`. One `+e1f1+fftpc` cell per case at the mid rung.
+- Order: low rungs of every case, then mid, then ceilings.
+- Errors use the Stage-0 references, in-run.
+
+**Rung choice** (low / mid / ceiling of the exact-base Table A; E36 tables and the results/R entries). Why: the ceiling tests that an arm keeps the admissible Δt; the low rung is where the X1 cells and the offline E1 what-if showed savings (at 1–2× E1 already accepts at S0, so no arm can act); the mid rung is near the log-middle.
+
+| case | rungs | note |
+|---|---|---|
+| TGVm_64 | 10, 50, 150 | 10 = X1 cell |
+| TGVL_64 | 10, 40, 98 | 10 = X1 cell |
+| KHr_64 | 5, 20, 61 | 75 has 4 steps |
+| KHm_64 | 5, 50, 173 | 5 = what-if −18 % |
+| SLABprm_64 | 2, 5, 20 | linear + exact |
+| BLOBcm_64 | 5, 20, 62 | linear + exact |
+| B2_64 | 1, 5, 20 | every base rung fails; recorded as ordered |
+| HOT_64 | 100, 500, 2000, 2450 | 2450 = ceiling, but no reference error there |
+| H1_128 | 90, 450, 2250 | 2600 has 4 steps |
+| Q1a_128 | 50, 90, 400 | linear + exact fails at 10, 20 |
+| TGVL_128 | 20, 80, 200 | 200 = Stage-1 cost cell |
+
+- Estimated cost: about 9.5 L40S GPU-h (base-cell walls × 113/102, plus process start-up).
+
+**Held queue `code/queue_R_wins_weno_held.txt` — DO NOT LAUNCH.**
+- WENO5-Z versions of slab, weak heater, cloud and blast (ruling 26), 53 ids.
+- Before launch, regenerate it with `python WINS/wins_build_queue.py --weno-fix <approved WRES token>`.
+
+**Table generator `code/WINS/wins_tables.py`** -> report/wins_tables.md + report/wins_cells.json:
+- Columns per case and M: FD-eq f and wall (headline); raw f / tangents / wall; heat CG per M⁻¹; ratios vs base (FD-eq f, error, FD-eq wall, raw wall); verdict.
+- Declared thresholds (Sanaa may change them):
+  - LOSS = the arm fails where the base completed, or error ratio > 1.10, or FD-eq wall ratio > 1.02;
+  - WIN = FD-eq wall ratio ≤ 0.98 with no loss.
+- Case verdict, then a lock row: LOCKABLE only if the arm is a WIN on every case with an admissible rung. The blast is n/a.
+- The combination's verdict is printed per case.
+- Wall ratios carry node-to-node noise: the base cells ran earlier, on other nodes.
+
+**Priorities for the launcher** (ruling 24: spatial checks before WENO fixes):
+- CDX/DXA (spatial) at nice 0;
+- WRES at nice 100;
+- WINS at nice 200 on mit_normal_gpu, or mit_preemptable with --requeue if the 2-GPU cap blocks. The cells are short, a requeued entry restarts (attempt cap 3) and claims prevent doubles.
+
+**Deploy (sha256)** — paths relative to E31; ONE deploy:
+- code/e31_run.py dfcedb81 (= HEAD + WRES's uncommitted hunks + WINS)
+- code/WINS/wins_arms.py 81ec955a
+- ../X1_autonomous_improvements/code/x1_run.py 73670467 (the working copy was CRLF and deploy_e31 refuses CR; it was normalised to LF. Its content is the committed blob, git shows no change. The laptop checks ran the CRLF copy 940da458, which is the same code.)
+- code/queue_R_wins.txt 6e95c683
+- Unchanged: e31_job.slurm e96b6686.
+- **COORDINATOR NOTE:** e31_run.py dfcedb81 contains WRES's hunks, which are not yet committed (no WRES READY yet). Deploy it only with or after WRES READY. If WRES changes the file again, deploy WRES's posted sha instead: it contains my hunks unchanged, and the n21 identity cell checks the deployed runner.
+- Command (from E31_lock_scheme/code/): `ORCD_LANE=WINS bash deploy_e31.sh code/e31_run.py code/WINS/wins_arms.py ../X1_autonomous_improvements/code/x1_run.py code/queue_R_wins.txt`
+
+**sbatch** (ORCD, from E31_lock_scheme/code/, through `ORCD_LANE=WINS bash ../../E27_order4_recovery/code/orcd_call.sh`):
+- Check first: `E31_LANE=R E31_QUEUE=queue_R_wins.txt ~/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python e31_run.py --next` must print `SMOKE__TGVm_64__x10__n21`.
+- `sbatch -J e31_WINS -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wins.txt,E31_NICE=200 e31_job.slurm`
+- If blocked by the GPU cap: `sbatch -J e31_WINS -p mit_preemptable --requeue --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wins.txt,E31_NICE=200 e31_job.slurm`
+- Successors inherit the nice value through E31_NICE (e31_job.slurm).
+- After results: fetch results/R, then `python code/WINS/wins_tables.py`.
+
+**Incident (docs/INCIDENT_LOG.md).** At 20:48 my `git checkout -- code/e31_tables.py`, meant to undo my own /3 columns, discarded WRES's uncommitted e31_tables edits. Restored at 20:52 from WRES's own patch script; WRES confirmed the file byte-for-byte. Standing rule: undo your own edits with a reverse patch, never with checkout.
+
+**Lessons check:**
+- L011: X1 imported, not copied.
+- L003: FD-eq f identity 1122 = 1122; reproductions equal X1 to the last digit.
+- L017: shas above.
+- L026: an install error writes an error entry, never a silent pass.
+- No violation found.

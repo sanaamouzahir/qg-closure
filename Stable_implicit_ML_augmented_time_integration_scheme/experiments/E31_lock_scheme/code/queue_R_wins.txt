@@ -1,0 +1,190 @@
+# E31 WINS - cheap wins across every case before Stage 1 (Sanaa rulings 19-25, 14 Oct; spec/E31_rulings.md).
+# Exact-product base +e36, ramp start, linear upwind-5 everywhere (+lin on slab, weak heater, cloud, blast).
+# Arms (one change each vs the base id): +e1f1 (E1 factor 1.0), +e1f03 (0.3), +fftpc (FFT heat preconditioner);
+# imported from X1 code/x1_run.py by code/WINS/wins_arms.py. Base ids already recorded are skipped (skip-if-done).
+# Combined cell per case (mid rung): +e1f1+fftpc, so the combination is measured before it can be locked.
+# Order: identity, then low rungs of every case, then mid, then ceilings (HOT_64 2450 last). Built by
+# code/WINS/wins_build_queue.py; ASCII only.
+# (0) switch-off identity, fresh id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+SMOKE|TGVm_64|x10|n21
+# low TGVm_64
+OURS|TGVm_64|x10|base+e36
+OURS|TGVm_64|x10|base+e36+e1f1
+OURS|TGVm_64|x10|base+e36+e1f03
+OURS|TGVm_64|x10|base+e36+fftpc
+# low TGVL_64
+OURS|TGVL_64|x10|ext+e36
+OURS|TGVL_64|x10|ext+e36+e1f1
+OURS|TGVL_64|x10|ext+e36+e1f03
+OURS|TGVL_64|x10|ext+e36+fftpc
+# low KHr_64
+OURS|KHr_64|x5|base+e36
+OURS|KHr_64|x5|base+e36+e1f1
+OURS|KHr_64|x5|base+e36+e1f03
+OURS|KHr_64|x5|base+e36+fftpc
+# low KHm_64
+OURS|KHm_64|x5|base+e36
+OURS|KHm_64|x5|base+e36+e1f1
+OURS|KHm_64|x5|base+e36+e1f03
+OURS|KHm_64|x5|base+e36+fftpc
+# low SLABprm_64
+OURS|SLABprm_64|x2|base+e36+lin
+OURS|SLABprm_64|x2|base+e36+lin+e1f1
+OURS|SLABprm_64|x2|base+e36+lin+e1f03
+OURS|SLABprm_64|x2|base+e36+lin+fftpc
+# low BLOBcm_64
+OURS|BLOBcm_64|x5|base+e36+lin
+OURS|BLOBcm_64|x5|base+e36+lin+e1f1
+OURS|BLOBcm_64|x5|base+e36+lin+e1f03
+OURS|BLOBcm_64|x5|base+e36+lin+fftpc
+# low B2_64
+OURS|B2_64|x1|base+e36+lin
+OURS|B2_64|x1|base+e36+lin+e1f1
+OURS|B2_64|x1|base+e36+lin+e1f03
+OURS|B2_64|x1|base+e36+lin+fftpc
+# low HOT_64
+OURS|HOT_64|x100|base+e36
+OURS|HOT_64|x100|base+e36+e1f1
+OURS|HOT_64|x100|base+e36+e1f03
+OURS|HOT_64|x100|base+e36+fftpc
+# low H1_128
+OURS|H1_128|x90|base+e36
+OURS|H1_128|x90|base+e36+e1f1
+OURS|H1_128|x90|base+e36+e1f03
+OURS|H1_128|x90|base+e36+fftpc
+# low Q1a_128
+OURS|Q1a_128|x50|base+e36+lin
+OURS|Q1a_128|x50|base+e36+lin+e1f1
+OURS|Q1a_128|x50|base+e36+lin+e1f03
+OURS|Q1a_128|x50|base+e36+lin+fftpc
+# low TGVL_128
+OURS|TGVL_128|x20|ext+e36
+OURS|TGVL_128|x20|ext+e36+e1f1
+OURS|TGVL_128|x20|ext+e36+e1f03
+OURS|TGVL_128|x20|ext+e36+fftpc
+# mid TGVm_64
+OURS|TGVm_64|x50|ext+e36
+OURS|TGVm_64|x50|ext+e36+e1f1
+OURS|TGVm_64|x50|ext+e36+e1f03
+OURS|TGVm_64|x50|ext+e36+fftpc
+OURS|TGVm_64|x50|ext+e36+e1f1+fftpc
+# mid TGVL_64
+OURS|TGVL_64|x40|ext+e36
+OURS|TGVL_64|x40|ext+e36+e1f1
+OURS|TGVL_64|x40|ext+e36+e1f03
+OURS|TGVL_64|x40|ext+e36+fftpc
+OURS|TGVL_64|x40|ext+e36+e1f1+fftpc
+# mid KHr_64
+OURS|KHr_64|x20|base+e36
+OURS|KHr_64|x20|base+e36+e1f1
+OURS|KHr_64|x20|base+e36+e1f03
+OURS|KHr_64|x20|base+e36+fftpc
+OURS|KHr_64|x20|base+e36+e1f1+fftpc
+# mid KHm_64
+OURS|KHm_64|x50|ext+e36
+OURS|KHm_64|x50|ext+e36+e1f1
+OURS|KHm_64|x50|ext+e36+e1f03
+OURS|KHm_64|x50|ext+e36+fftpc
+OURS|KHm_64|x50|ext+e36+e1f1+fftpc
+# mid SLABprm_64
+OURS|SLABprm_64|x5|base+e36+lin
+OURS|SLABprm_64|x5|base+e36+lin+e1f1
+OURS|SLABprm_64|x5|base+e36+lin+e1f03
+OURS|SLABprm_64|x5|base+e36+lin+fftpc
+OURS|SLABprm_64|x5|base+e36+lin+e1f1+fftpc
+# mid BLOBcm_64
+OURS|BLOBcm_64|x20|base+e36+lin
+OURS|BLOBcm_64|x20|base+e36+lin+e1f1
+OURS|BLOBcm_64|x20|base+e36+lin+e1f03
+OURS|BLOBcm_64|x20|base+e36+lin+fftpc
+OURS|BLOBcm_64|x20|base+e36+lin+e1f1+fftpc
+# mid B2_64
+OURS|B2_64|x5|base+e36+lin
+OURS|B2_64|x5|base+e36+lin+e1f1
+OURS|B2_64|x5|base+e36+lin+e1f03
+OURS|B2_64|x5|base+e36+lin+fftpc
+OURS|B2_64|x5|base+e36+lin+e1f1+fftpc
+# mid HOT_64
+OURS|HOT_64|x500|base+e36
+OURS|HOT_64|x500|base+e36+e1f1
+OURS|HOT_64|x500|base+e36+e1f03
+OURS|HOT_64|x500|base+e36+fftpc
+OURS|HOT_64|x500|base+e36+e1f1+fftpc
+# mid H1_128
+OURS|H1_128|x450|base+e36
+OURS|H1_128|x450|base+e36+e1f1
+OURS|H1_128|x450|base+e36+e1f03
+OURS|H1_128|x450|base+e36+fftpc
+OURS|H1_128|x450|base+e36+e1f1+fftpc
+# mid Q1a_128
+OURS|Q1a_128|x90|base+e36+lin
+OURS|Q1a_128|x90|base+e36+lin+e1f1
+OURS|Q1a_128|x90|base+e36+lin+e1f03
+OURS|Q1a_128|x90|base+e36+lin+fftpc
+OURS|Q1a_128|x90|base+e36+lin+e1f1+fftpc
+# mid TGVL_128
+OURS|TGVL_128|x80|ext+e36
+OURS|TGVL_128|x80|ext+e36+e1f1
+OURS|TGVL_128|x80|ext+e36+e1f03
+OURS|TGVL_128|x80|ext+e36+fftpc
+OURS|TGVL_128|x80|ext+e36+e1f1+fftpc
+# ceiling TGVm_64
+OURS|TGVm_64|x150|ext+e36
+OURS|TGVm_64|x150|ext+e36+e1f1
+OURS|TGVm_64|x150|ext+e36+e1f03
+OURS|TGVm_64|x150|ext+e36+fftpc
+# ceiling TGVL_64
+OURS|TGVL_64|x98|ext+e36
+OURS|TGVL_64|x98|ext+e36+e1f1
+OURS|TGVL_64|x98|ext+e36+e1f03
+OURS|TGVL_64|x98|ext+e36+fftpc
+# ceiling KHr_64
+OURS|KHr_64|x61|base+e36
+OURS|KHr_64|x61|base+e36+e1f1
+OURS|KHr_64|x61|base+e36+e1f03
+OURS|KHr_64|x61|base+e36+fftpc
+# ceiling KHm_64
+OURS|KHm_64|x173|ext+e36
+OURS|KHm_64|x173|ext+e36+e1f1
+OURS|KHm_64|x173|ext+e36+e1f03
+OURS|KHm_64|x173|ext+e36+fftpc
+# ceiling SLABprm_64
+OURS|SLABprm_64|x20|base+e36+lin
+OURS|SLABprm_64|x20|base+e36+lin+e1f1
+OURS|SLABprm_64|x20|base+e36+lin+e1f03
+OURS|SLABprm_64|x20|base+e36+lin+fftpc
+# ceiling BLOBcm_64
+OURS|BLOBcm_64|x62|base+e36+lin
+OURS|BLOBcm_64|x62|base+e36+lin+e1f1
+OURS|BLOBcm_64|x62|base+e36+lin+e1f03
+OURS|BLOBcm_64|x62|base+e36+lin+fftpc
+# ceiling B2_64
+OURS|B2_64|x20|base+e36+lin
+OURS|B2_64|x20|base+e36+lin+e1f1
+OURS|B2_64|x20|base+e36+lin+e1f03
+OURS|B2_64|x20|base+e36+lin+fftpc
+# ceiling HOT_64
+OURS|HOT_64|x2000|base+e36
+OURS|HOT_64|x2000|base+e36+e1f1
+OURS|HOT_64|x2000|base+e36+e1f03
+OURS|HOT_64|x2000|base+e36+fftpc
+# ceiling H1_128
+OURS|H1_128|x2250|ext+e36
+OURS|H1_128|x2250|ext+e36+e1f1
+OURS|H1_128|x2250|ext+e36+e1f03
+OURS|H1_128|x2250|ext+e36+fftpc
+# ceiling Q1a_128
+OURS|Q1a_128|x400|ext+e36+lin
+OURS|Q1a_128|x400|ext+e36+lin+e1f1
+OURS|Q1a_128|x400|ext+e36+lin+e1f03
+OURS|Q1a_128|x400|ext+e36+lin+fftpc
+# ceiling TGVL_128
+OURS|TGVL_128|x200|ext+e36
+OURS|TGVL_128|x200|ext+e36+e1f1
+OURS|TGVL_128|x200|ext+e36+e1f03
+OURS|TGVL_128|x200|ext+e36+fftpc
+# extra HOT_64
+OURS|HOT_64|x2450|base+e36
+OURS|HOT_64|x2450|base+e36+e1f1
+OURS|HOT_64|x2450|base+e36+e1f03
+OURS|HOT_64|x2450|base+e36+fftpc

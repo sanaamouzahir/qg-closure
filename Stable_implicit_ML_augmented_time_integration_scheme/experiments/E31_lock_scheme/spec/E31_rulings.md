@@ -80,3 +80,40 @@ Noted; no arm yet.
 
 ### 18. Stage 1 as trimmed, on the exact-product base
 "Stage 1 runs as trimmed, E31 2.4 §5.0, on the exact-product base (E36 §1): accuracy block = Taylor–Green P3 64³, hot bump 64³, slab 64³, full ladders; cost block = Taylor–Green 128³ at 120× and 200×, Kelvin–Helmholtz largest Mach at 100× and 173×. Candidates: ramp (default), Hermite one-step + ramp fallback, ts2, two Hermite half-steps (new arm — Opus writes it with the §5.2 machine checks logged before hand-over), oracle as comparator. If the laptop clause was not a size effect, replace the half-step arm by the arm that addresses the clause and say so before launching. Reading rule §5.4. The exact-base full Stage-1 chain is stopped; the oracle cells already in are kept."
+
+## Rulings 2026-10-14, evening (Sanaa; relayed by the coordinator; recorded by the Opus code lane, WINS). The spec file is not edited here.
+
+### 19. Cheap wins across every case before Stage 1 — approved
+"Run E1 factor 1 (and 0.3) and the FFT heat preconditioner across every case on the GPU, on the exact base, before Stage 1. They're the only candidates that could lock."
+
+### 20. Item 5 — approved
+"Drop item 5"
+
+### 21. Chord-kept arm — approved
+"Leave the chord-kept arm as superseded"
+
+### 22. Block orthogonalisation
+Parked until after Stage 1.
+
+### 23. Start
+Start to use: Ramp.
+
+### 24. Placement on the GPU
+These runs launch on GPU for all cases, alongside the WENO fix options on the WENO-needing cases and the spatial convergence checks. Spatial convergence checks have priority over the WENO fixes.
+
+### 25. Pre-Stage-1 base and FD-equivalent accounting
+"Before stage 1: the convergence checks, weno fixes, and adding the approved cheap wins to the scheme (which becomes our new base scheme), with exact products and measuring the wall time and f calls /3 since jvp costs 3 f instead of 1 [for] fd. … Once the pre stage 1 runs complete and their results [are] approved > move to stage 1 with that locked scheme and continue evaluating results and add-ons."
+- Coordinator's reading (to be corrected by Sanaa if wrong): every JVP tangent counts as ONE FD-equivalent f; the JVP wall share is divided by 3. Implemented (WINS lane) as f_eq3 = f_true + n_tan and W_eq3 = W_true - n_tan t_tan + n_tan t_tan / 3, with t_tan the cell's own measured median tangent wall (11 interleaved timings, same GPU). Raw and FD-equivalent columns are both reported.
+- Lock rule (unchanged): a win joins the new base only if it wins on every case. New base = locked scheme + exact products + locked wins + the WENO fix (once approved).
+
+## Rulings 2026-10-14 (Sanaa, binding; relayed by the coordinator; recorded by the Opus code lane, WRES). The spec file is not edited here.
+
+### 26. (R-a) Locked base with exact products, wall as if FD
+"Adopt the full locked scheme with the exact products, but the wall time measured as if we had used FD." The exact-product base (+e36) is the locked base. Every table reports wall time as FD-equivalent (the existing FD-eq columns).
+
+### 27. (R-b) WENO first, before Stage 1
+"We have to fix the WENO issue before Stage 1: the residual trial, the spatial convergence tests, and the frozen-weight tests go first." The spatial test (cloud at 128³) is already being launched by another lane.
+
+### 26. Reconstruction during the WENO fix; FD-equivalent accounting (14 Oct, late)
+"Yes weno gets fixed and in the meantime the cases approved with linear weight run with that with the pre stage 1 fixes and once weno is fixed it gets the same pre stage1 addons. So everything but the cloud blast slab and weak heater must get weno fixed for them or convergence fixed if the issue comes from that, the rest gets linear weights. Everybody gets exact products, but the wall and f count should count as if we had FD not exact JVP."
+- Coordinator's application: pre-Stage-1 runs use linear upwind-5 on every case (`+e36+lin` on cloud, blast, slab, weak heater); the WENO5-Z versions of those four get the same add-ons once the WENO fix is approved (held queue). Accounting = the E36 §3 FD-equivalent rule already coded (`e36_accounting` / `fd_equiv`: the family's FD f-law on the run's own n_p, n_K; wall with the tangents' time replaced by FD-f time). This SUPERSEDES the coordinator's earlier reading under ruling 25 ("one tangent = one f, tangent wall / 3"), which is withdrawn.

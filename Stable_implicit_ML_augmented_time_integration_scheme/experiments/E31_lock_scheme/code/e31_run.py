@@ -2153,6 +2153,13 @@ def one_step(cx, case, M, eid, ts=TS_ONE):
 
 
 # ---------------------------------------------------------------- entry
+# E31 WINS (Sanaa rulings 19-26, 2026-10-14): the X1 cheap-win arms as entry options, composable (except the two E1
+# factors), OFF by default; the default path never imports code/WINS/wins_arms.py.  +e1f03 / +e1f1: E1 acceptance
+# factor 0.1 -> 0.3 / 1.0; +fftpc: FFT-preconditioned heat-factor COCG.  Implementation imported from X1
+# code/x1_run.py install_variant (L011), installed after stall2g / ramp predictor / conv, before O.install_set.
+WINS_ARMS = ("e1f03", "e1f1", "fftpc")
+
+
 def setup_process(case):
     fam = CASES31[case]["fam"]
     cs = Z.CASES[case]
@@ -2193,6 +2200,11 @@ def run_entry(eid):
                            "scheme-order cells use OURS|<case>|x<M>|base+conv (dconv rule, cap 50)"})
         return 0
     opts = eid.split("|")[3].split("+")[1:]
+    wins = [o for o in opts if o in WINS_ARMS]           # WINS: split off before the option checks below
+    if wins:
+        sys.path.insert(0, os.path.join(HERE, "WINS"))
+        import wins_arms as WINS
+        wins, opts = WINS.split_opts(opts)            # canonical order; refuses +e1f03 with +e1f1
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie",
                          "perun", "jvp", "e36", "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2"} | set(SLOPE_ARMS), opts
@@ -2279,6 +2291,15 @@ def run_entry(eid):
     install_ramp_predictor()
     if "conv" in opts:
         install_conv()
+    wins_info = None
+    if wins:                                          # WINS arms: before install_set (the X1 order)
+        try:
+            wins_info = WINS.install(sys.modules[__name__], wins)
+        except Exception as ex:
+            import traceback
+            write(eid, {"status": "error:wins_install:%s" % type(ex).__name__, "error": str(ex)[:800],
+                        "traceback": traceback.format_exc()[-3000:]})
+            return 0
     info = O.install_set(setname)
     hf = OG.heat_form_install()
     assert hf == "T", hf
@@ -2340,6 +2361,8 @@ def run_entry(eid):
                       "start": (row.get("start") or {}).get("starter", "ramp" if kind in ("TIGHT", "SMOKE") else None),
                       "rk3_f_calls_in_start": (row.get("start") or {}).get("f_calls_rk3", 0)}
     assert row["asserts"]["rk3_f_calls_in_start"] == 0
+    if wins_info is not None:
+        row["wins"] = wins_info
     row["recon_arm"] = RUN["recon"]
     row["live_stencil"] = cx.recon_info["flag"]
     row["hooks"] = {"lim": hook} if hook else {}
