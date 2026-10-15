@@ -126,7 +126,7 @@ def end_err(c):
     T = ET.window_T(c["case"])
     if T in errs and c["case"] not in R.HOT_CASES:
         return errs[T], T
-    u = max(errs, key=float)
+    u = max(errs, key=float)  # lesson-ok: L016 keys and values passed fnum (finite) above
     return errs[u], u
 
 
@@ -195,9 +195,19 @@ def judge_convergence(case, cells, qfine):
         return out
     m = row_metrics(rows)
     sn = [x["scheme_norm"] for x in m if x["scheme_norm"] is not None]
-    dmax = max(sn) if sn else None
+    dmax = max(sn) if sn else None  # lesson-ok: L016 values passed fnum (finite); non-finite rows stop below
     vmax = max([x["max_rel_l2_var"] for x in m if x["max_rel_l2_var"] is not None], default=None)
     out["dx"] = {"scheme_norm_max_over_window": dmax, "max_rel_l2_per_var_over_window": vmax, "rows": m}
+    nonfin = []                                       # L016: fnum drops non-finite values -- never silently
+    for r in rows:
+        src = r.get("interp") or r.get("nearest") or {}
+        vals = [("scheme_norm", src.get("scheme_norm"))] + list((src.get("rel_l2_per_var") or {}).items())
+        nonfin += ["c %s %s %r" % (r.get("c_fine", r.get("c128")), k, v) for k, v in vals
+                   if ET.isnum(v) and fnum(v) is None]
+    if nonfin:
+        print("L016 NON-FINITE dx metric (%s): %s" % (case, "; ".join(nonfin)), file=sys.stderr)
+        out.update(status="pending", reason="L016 STOP: non-finite dx metric(s) in the dx json: %s" % "; ".join(nonfin))
+        return out
     if dmax is None:
         out.update(status="pending", reason="dx json has no scheme-norm values")
         return out
@@ -304,7 +314,7 @@ def judge_weno(case, cells, plan):
           and not str(c["status"]).startswith("not_run")]
     out["evidence_1b_frozen_tangent"] = "%d of %d +fw/+fwh cells on failing WENO5-Z rungs complete" % (
         sum(1 for c in fw if c["status"] == "ok"), len(fw))
-    wz = sorted([c for c in cells.values() if c["case"] == case and c.get("recon") == "WENO5Z" and c.get("e36")
+    wz = sorted([c for c in cells.values() if c["case"] == case and c.get("recon") == "WENO5Z" and c.get("e36")  # lesson-ok: L016 key is M, a queued ladder multiplier (config), not a metric
                  and not c.get("wres_arm") and c.get("start") == "ramp" and c["method"] == "ours"],
                 key=lambda c: float(c["M"]))
     out["live_weno5z_ladder"] = [{"M": c["M"], "mode": c["mode"], "status": c["status"], "err": end_err(c)[0],

@@ -109,6 +109,24 @@ def recon_of(row):
 
 
 CONTRA = []
+NONFINITE = []                                        # L016: non-finite metrics met by a reducer -- listed, never ranked
+
+
+def nonfinite(where):
+    """L016: record a non-finite metric loudly (stderr + report section), once per site."""
+    if where not in NONFINITE:
+        NONFINITE.append(where)
+        print("L016 NON-FINITE METRIC: " + where, file=sys.stderr)
+
+
+def isnum(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def errkey(p):
+    """Sort key on p["err"]: finite values ascending, non-finite last (a NaN must never sort as the best)."""
+    e = p["err"]
+    return (0, e) if math.isfinite(e) else (1, 0.0)
 LIMCELLS = []           # '+lim' FD cells (lane K, blast): never table rows, read only for the E36 instrument table
 
 
@@ -492,6 +510,8 @@ def curve(cells, T):
         e, cost = at_T(c, T)
         if e is None or not cost or not cost[0]:
             continue
+        if isnum(e) and not math.isfinite(e):
+            nonfinite("curve: %s err %r at T = %s" % (c.get("eid", c["label"]), e, T))
         pts.append({"label": c["label"], "M": c.get("M") or 0.0, "err": e, "f": float(cost[0]),
                     "w": float(cost[1] or 0) or None,
                     "fheat": cost[2] if len(cost) > 2 else None, "feq": cost[3] if len(cost) > 3 else None})
@@ -651,7 +671,7 @@ def table_C(case, recon, ours, comp, rc, T):
     sp = curve([c for c in comps if c["method"].startswith("split")], T)
     L = ["Our curve at T = %s: %s" % (T, "; ".join("%s: e %s, f %d, wall %s s" % (p["label"], efmt(p["err"], rc),
                                                                                   p["f"], g(p["w"], "%.1f"))
-                                                   for p in sorted(ocv, key=lambda p: p["err"])) or "none yet"), "",
+                                                   for p in sorted(ocv, key=errkey)) or "none yet"), "",
          "**C1 — cost at the same error (whole simulation).** Ours at each comparator cell's error:", "",
          "| comparator | its error | its f / wall (f_heat, f-equiv) | ours f / wall at that error | ratio f / wall |",
          "|---|---|---|---|---|"]
@@ -668,7 +688,7 @@ def table_C(case, recon, ours, comp, rc, T):
                 g(ow / p["w"] if (ow and p["w"]) else None, "%.2f")))
     L += ["", "Comparators at each of our errors:", "", "| our cell | our error | our f / wall | RK3 f / wall at it | "
           "split f / wall at it | ratio vs RK3 | ratio vs split |", "|---|---|---|---|---|---|---|"]
-    for q in sorted(ocv, key=lambda q: q["err"]):
+    for q in sorted(ocv, key=errkey):
         cells = []
         for cv in (rk, sp):
             f_ = interp([(p["err"], p["f"]) for p in cv], q["err"])
@@ -798,8 +818,13 @@ def recheck_43b(cells):
             i2 = sum(s2["inner"] or []) / max(len(s2["inner"] or []), 1)
             if i2 > 0 and i1 > 2 * i2:
                 flags.append("inner/pass %.1f vs %.1f" % (i1, i2))
-            if s1["G1_over_G0"] and s2["G1_over_G0"] and s1["G1_over_G0"] > 10 * s2["G1_over_G0"]:
-                flags.append("|G1|/|G0| %.2e vs %.2e" % (s1["G1_over_G0"], s2["G1_over_G0"]))
+            g1, g2 = s1["G1_over_G0"], s2["G1_over_G0"]
+            bad = [x["tag"] for x, v in ((s1, g1), (s2, g2)) if isnum(v) and not math.isfinite(v)]
+            if bad:                                    # L016: a NaN ratio is a flag, never a silent pass
+                flags.append("non-finite |G1|/|G0| at %s" % ", ".join(bad))
+                nonfinite("4.3(b): %s |G1|/|G0| non-finite at %s" % (c["eid"], ", ".join(bad)))
+            elif g1 and g2 and g1 > 10 * g2:  # lesson-ok: L016 finite here (non-finite branch above); 0/None = not recorded
+                flags.append("|G1|/|G0| %.2e vs %.2e" % (g1, g2))
         out.append((c, flags, st[:2]))
     return out
 
@@ -913,7 +938,11 @@ def summary_md(ours, comp):
             if c["completed"] and (c.get("steps_done") or 0) >= MIN_STEPS and c["errs"].get(T) and \
                     (c.get("cost_at") or {}).get(T):
                 pts.append({"M": M, "err": c["errs"][T], "f": c["cost_at"][T][0]})
-        best = min(pts, key=lambda p: p["err"]) if pts else None
+        for p_ in pts:
+            if isnum(p_["err"]) and not math.isfinite(p_["err"]):
+                nonfinite("summary C: %s %s ours %g× err %r at T = %s" % (case, arm, p_["M"], p_["err"], T))
+        best = min((p_ for p_ in pts if math.isfinite(p_["err"])), key=lambda p_: p_["err"],  # lesson-ok: L016 finite filter
+                   default=None)
         r1 = rk.get(1.0)
         sp = sorted([c for c in cm if c["method"] == "split" and c.get("completed")], key=lambda c: c["M"])
         s0 = sp[0] if sp else None
@@ -942,7 +971,8 @@ def summary_md(ours, comp):
             se_ = interp(spc, p_["f"])
             c2b.append("%g→%s" % (p_["M"], ("%.3g" % (se_ / p_["err"])) if se_ else "out"))
         C.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
-            case, arm, ("%s at %g× / %s at %g×" % (g(best["err"]), best["M"], g(cc), t["M"])) if (best and t) else "—",
+            case, arm, ("%s at %g× / %s at %g×" % (g(best["err"]), best["M"], g(cc), t["M"])) if (best and t)  # lesson-ok: L016 best is a dict or None
+            else "—",
             ("%s, %s" % (g(r1["errs"].get(T)), g(((r1.get("cost_at") or {}).get(T) or [None])[0], "%.0f")))
             if r1 else "pending",
             ("%g×: %s, %s" % (s0["M"], g(s0e), g(s0c[0], "%.0f") if s0c else "—")) if s0 else "pending",
@@ -1444,6 +1474,8 @@ def main():
                                                "; ".join("%s: %s, %s" % (x["tag"], x["inner"], g(x["G1_over_G0"]))
                                                          for x in s2) or "—", "; ".join(flags) or "none"))
     L.append("")
+    if NONFINITE:
+        L += ["## NON-FINITE METRICS (L016 -- STOP: listed, never ranked)", ""] + ["- " + x for x in NONFINITE] + [""]
     open(os.path.join(E31, "report", "stage0_steps.md"), "w", encoding="utf-8", newline="\n").write(
         "\n".join(step_tables(prod)) + "\n")
     if refused:
@@ -1466,8 +1498,10 @@ def main():
     open(os.path.join(E31, "report", "stage0_summary_tables.md"), "w", encoding="utf-8", newline="\n").write(
         "\n".join(["## Table A — largest admissible Δt (summary)", ""] + A + ["", "## Table B — order (summary)", ""]
                   + B + ["", "## Table C — cost and error (summary)", ""] + C) + "\n")
-    json.dump({"ours": ours, "comparators": comp, "refused": refused, "contradictions": CONTRA},
-              open(OUTJ, "w"), indent=0, default=str)
+    dj = {"ours": ours, "comparators": comp, "refused": refused, "contradictions": CONTRA}
+    if NONFINITE:
+        dj["nonfinite_L016"] = NONFINITE
+    json.dump(dj, open(OUTJ, "w"), indent=0, default=str)
     print("written", OUT, "cells: ours %d, comparators %d, refused %d, contradictions %d" % (
         len(ours), len(comp), len(refused), len(CONTRA)))
 

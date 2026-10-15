@@ -152,7 +152,12 @@ def run_case(case):
         out["arms"][arm] = {"dir_fine": d_f, "dir_coarse": d_c, "e_ref_coarse_T_stage0": eref, "rows": rr,
                             "complete": ok}
     good = [r for a in out["arms"].values() for r in a.get("rows", []) if r.get("status") == "ok"]
-    out["identity_max"] = max([r["identity_restriction_totals_rel"] for r in good], default=None)
+    idv = [r["identity_restriction_totals_rel"] for r in good]
+    bad = [v for v in idv if isinstance(v, (int, float)) and not isinstance(v, bool) and not math.isfinite(v)]
+    if bad:                                           # L016: a NaN identity is never hidden behind a finite max
+        print("L016 NON-FINITE identity_restriction_totals_rel in %d of %d states" % (len(bad), len(idv)),
+              file=sys.stderr)
+    out["identity_max"] = float("nan") if bad else max(idv, default=None)  # lesson-ok: L016 non-finite -> NaN above
     out["complete"] = complete
     out["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     os.makedirs(OUTD, exist_ok=True)

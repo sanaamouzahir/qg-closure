@@ -118,7 +118,12 @@ def main():
                 f(v["rho_w"]), f(v["E"]), src["scheme_norm"] / eref))
         lines.append("")
     ok = [r for a in out["arms"].values() for r in a["rows"] if r.get("status") == "ok"]
-    out["identity_max"] = max([r["identity_restriction_totals_rel"] for r in ok], default=None)
+    idv = [r["identity_restriction_totals_rel"] for r in ok]
+    bad = [v for v in idv if isinstance(v, (int, float)) and not isinstance(v, bool) and not math.isfinite(v)]
+    if bad:                                           # L016: a NaN identity is never hidden behind a finite max
+        print("L016 NON-FINITE identity_restriction_totals_rel in %d of %d states" % (len(bad), len(idv)),
+              file=sys.stderr)
+    out["identity_max"] = float("nan") if bad else max(idv, default=None)  # lesson-ok: L016 non-finite -> NaN above
     out["n_ok"] = len(ok)
     out["n_rows"] = sum(len(a["rows"]) for a in out["arms"].values())
     out["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")

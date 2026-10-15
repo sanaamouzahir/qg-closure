@@ -52,6 +52,17 @@ def rel(a, b):
     return float(np.linalg.norm(a - b) / max(np.linalg.norm(b), 1e-300))
 
 
+def fmax(vals):
+    """L016: max of check metrics, NaN when any is non-finite (so every `fmax(...) <= tol` gate FAILS) -- a NaN
+    behind a finite max would otherwise pass the gate.  Announced on stderr."""
+    v = list(vals)
+    bad = [x for x in v if not np.isfinite(float(x))]
+    if bad:
+        print("L016 NON-FINITE check metric(s): %r" % (bad,), file=sys.stderr)
+        return float("nan")
+    return max(v)  # lesson-ok: L016 all finite (checked above)
+
+
 def gl_quad_weights(X, HB, nlev=46, npt=16):
     """Independent route: W_X = int_0^1 e^{X(1-s)} l_X(s) ds by composite Gauss-Legendre on [0, 1 - 2^-nlev] split at
     s_k = 1 - 2^-k, plus the last piece, every node with scipy expm(X (1 - s)).  Returns (e^X, {name: W})."""
@@ -83,7 +94,7 @@ def checks_1d():
     diffs = {"P": abs(e0 - S["P"][0] / E0)}
     for k in ("Wnp1", "Wn", "Wnm1", "Wd"):
         diffs[k] = abs(W0[k] - S[k][0] / E0)
-    out["phi_x0_scalar"] = {"diffs": diffs, "max": max(diffs.values()), "ok": max(diffs.values()) <= 1e-14}
+    out["phi_x0_scalar"] = {"diffs": diffs, "max": fmax(diffs.values()), "ok": fmax(diffs.values()) <= 1e-14}
     # phi at x = 0, matrix (kap0 = 0 state)
     st0 = D.LL.build("wave_rest_h0")
     assert st0["kap0"] == 0.0
@@ -92,7 +103,7 @@ def checks_1d():
     cfg = D.cfg_of(st0)
     a = D.H1.StepSet(u, u, f(u), f(u), 1e-3, st0["dx"], 0.0, cfg)
     b = D.StepPhi(u, u, f(u), f(u), 1e-3, st0["dx"], 0.0, cfg)
-    md = max(float(np.max(np.abs(getattr(a, k) - getattr(b, k)))) for k in ("Pm", "M1", "Mn", "Mm", "Md"))
+    md = fmax(float(np.max(np.abs(getattr(a, k) - getattr(b, k)))) for k in ("Pm", "M1", "Mn", "Mm", "Md"))
     out["phi_x0_matrix"] = {"max_abs": md, "ok": md <= 1e-14}
     # dense vs independent quadrature at the largest |x|
     st = D.state("wave_rest_r5")
@@ -106,7 +117,7 @@ def checks_1d():
     r = {"eX": rel(eX, qe)}
     r.update({k: rel(Wx[k], qW[k]) for k in Wx})
     xmax = float(np.max(np.abs(np.linalg.eigvals(X))))
-    out["phi_dense_vs_quad"] = {"x_max": xmax, "rel": r, "max": max(r.values()), "ok": max(r.values()) <= 1e-12}
+    out["phi_dense_vs_quad"] = {"x_max": xmax, "rel": r, "max": fmax(r.values()), "ok": fmax(r.values()) <= 1e-12}
     # Krylov (tol 1e-12) vs dense on the same X
     rng = np.random.default_rng(0)
     shp = udev.shape
@@ -128,7 +139,7 @@ def checks_1d():
     dF = mv(eX, un) + dt * mv(Wx["Wn"], Nn) + dt * mv(Wx["Wnm1"], Nn1)
     dL = Nu - dt * mv(Wx["Wnp1"], Nu) - dt ** 2 * mv(Wx["Wd"], Ndu)
     rk = {"F": rel(kF, dF), "Lhs": rel(kL, dL)}
-    out["krylov_vs_dense"] = {"tol": PHI_TOL, "rel": rk, "max": max(rk.values()), "ok": max(rk.values()) <= 1e-12}
+    out["krylov_vs_dense"] = {"tol": PHI_TOL, "rel": rk, "max": fmax(rk.values()), "ok": fmax(rk.values()) <= 1e-12}
     # HLLC parts / smooth form
     WL, WR = EH.reconstruct(udev, EH.linear5_left)
     p = KK.hllc_parts(EH, WL, WR)
@@ -234,7 +245,7 @@ def checks_3d():
     r0 = {"F": rel(F8x(L0, dt, vs[0], vs[1], vs[2]), pF(ws, L0, dt, vs[0], vs[1], vs[2])),
           "Lhs": rel(Lhs8x(L0, dt, vs[0], vs[3], vs[4]), pL(ws, L0, dt, vs[0], vs[3], vs[4])),
           "A": rel(A8x(L0, dt, vs[0], vs[3], vs[4]), pA(ws, L0, dt, vs[0], vs[3], vs[4]))}
-    out["phi_x0_forms"] = {"rel": r0, "max": max(r0.values()), "ok": max(r0.values()) <= 1e-14}
+    out["phi_x0_forms"] = {"rel": r0, "max": fmax(r0.values()), "ok": fmax(r0.values()) <= 1e-14}
     D.install_phi(False, ws)
     # Krylov tolerance self-check at the largest |x| (kappa x 3, M = 20)
     S3 = D.scaled_state(S0, 16, 3.0)
@@ -253,7 +264,7 @@ def checks_3d():
         res[tol] = (np.asarray(Fx(L3, dt, un, Nn, Nn)), np.asarray(Lx(L3, dt, un, Nn, Nn)))
     K.phi_comb = orig
     rt = {"F": rel(res[D.PHI_TOL][0], res[1e-14][0]), "Lhs": rel(res[D.PHI_TOL][1], res[1e-14][1])}
-    out["krylov_tol"] = {"rel": rt, "max": max(rt.values()), "m_max": K.STATS["m_max"], "ok": max(rt.values()) <= 1e-12}
+    out["krylov_tol"] = {"rel": rt, "max": fmax(rt.values()), "m_max": K.STATS["m_max"], "ok": fmax(rt.values()) <= 1e-12}
     # switch-off identity: phi on -> off, kink hook installed, then the L-O1 step
     D.install_phi(True, ws)
     D.install_phi(False, ws)
