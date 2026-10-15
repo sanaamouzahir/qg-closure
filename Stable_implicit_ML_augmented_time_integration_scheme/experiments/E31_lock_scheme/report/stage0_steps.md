@@ -7281,6 +7281,13 @@ deferred passes: 0 (ramp 1); acoustic CFL of the rung: 0.489
 
 | step | clause | passes | deferred | e_est | ‖G0‖ | inner (1st pass) | ‖G1‖/‖G0‖ | n_f |
 |---|---|---|---|---|---|---|---|---|
+| ramp 1 | FAIL_floor_gt_1e-3 | 3 | 1 | 9.81e-08 | 7.81e-06 | 4 | 0.0438 | 8 |
+
+## Kelvin-Helmholtz 64^3, lowest stiffness WENO5-Z — 10× base (failed_start)
+deferred passes: 0 (ramp 1); acoustic CFL of the rung: 0.489
+
+| step | clause | passes | deferred | e_est | ‖G0‖ | inner (1st pass) | ‖G1‖/‖G0‖ | n_f |
+|---|---|---|---|---|---|---|---|---|
 | ramp 1 | cap_hit | 50 | 1 | 1.52e-07 | 7.81e-06 | 4 | 0.0439 | 140 |
 
 ## Kelvin-Helmholtz 64^3, lowest stiffness WENO5-Z — 10× base (failed_start)
@@ -11869,6 +11876,45 @@ deferred passes: 2 (ramp 0); acoustic CFL of the rung: 0.0235
 | step 30 | E1 | 2 | 0 | 2.09e-09 | 4.74e-07 | 2 | 0.00147 | 14 |
 | step 31 | E1 | 2 | 0 | 1.48e-09 | 4.74e-07 | 2 | 0.000618 | 14 |
 | step 32 | FAIL_floor_gt_1e-3 | 3 | 1 | 1.85e-09 | 4.71e-07 | 2 | 0.00486 | 20 |
+
+## shocked cloud 64^3, largest Mach WENO5-Z — 1× base (failed_step)
+deferred passes: 3 (ramp 0); acoustic CFL of the rung: 0.0235
+
+| step | clause | passes | deferred | e_est | ‖G0‖ | inner (1st pass) | ‖G1‖/‖G0‖ | n_f |
+|---|---|---|---|---|---|---|---|---|
+| ramp 1 | E1 | 2 | 0 | 4.3e-10 | 4.38e-05 | 2 | 0.0002 | 6 |
+| ramp 2 | E1 | 2 | 0 | 1.35e-10 | 4.38e-05 | 2 | 0.000278 | 6 |
+| step 2 | E1 | 2 | 0 | 3.27e-09 | 4.43e-07 | 2 | 0.000402 | 6 |
+| step 3 | E1 | 2 | 0 | 1.14e-09 | 4.44e-07 | 2 | 0.000421 | 6 |
+| step 4 | E1 | 2 | 0 | 1.89e-09 | 4.45e-07 | 2 | 0.000429 | 6 |
+| step 5 | E1 | 2 | 0 | 1.82e-09 | 4.49e-07 | 2 | 0.000407 | 6 |
+| step 6 | E1 | 2 | 0 | 1.48e-09 | 4.47e-07 | 2 | 0.00187 | 6 |
+| step 7 | E1 | 2 | 0 | 1.45e-09 | 4.49e-07 | 2 | 0.000544 | 6 |
+| step 8 | E1 | 2 | 1 | 2.49e-09 | 4.52e-07 | 2 | 0.00987 | 6 |
+| step 9 | E1 | 2 | 0 | 1.96e-09 | 4.52e-07 | 2 | 0.00038 | 6 |
+| step 10 | E1 | 2 | 0 | 1e-09 | 4.54e-07 | 2 | 0.00112 | 6 |
+| step 11 | E1 | 2 | 0 | 9.97e-10 | 4.56e-07 | 2 | 0.000359 | 6 |
+| step 12 | E1 | 2 | 0 | 1.55e-09 | 4.57e-07 | 2 | 0.00141 | 6 |
+| step 13 | E1 | 2 | 0 | 1.9e-09 | 4.58e-07 | 2 | 0.000586 | 6 |
+| step 14 | E1 | 2 | 0 | 2.19e-09 | 4.58e-07 | 2 | 0.000339 | 6 |
+| step 15 | E1 | 2 | 0 | 1.68e-09 | 4.61e-07 | 2 | 0.000521 | 6 |
+| step 16 | E1 | 2 | 0 | 1.15e-09 | 4.62e-07 | 2 | 0.000412 | 6 |
+| step 17 | E1 | 2 | 0 | 6.44e-10 | 4.63e-07 | 2 | 0.00115 | 6 |
+| step 18 | E1 | 2 | 0 | 1.37e-09 | 4.63e-07 | 2 | 0.000389 | 6 |
+| step 19 | E1 | 2 | 0 | 1.52e-09 | 4.66e-07 | 2 | 0.000374 | 6 |
+| step 20 | E1 | 2 | 0 | 1.6e-09 | 4.67e-07 | 2 | 0.00314 | 6 |
+| step 21 | E1 | 2 | 0 | 1.64e-09 | 4.7e-07 | 2 | 0.000387 | 6 |
+| step 22 | E1 | 2 | 0 | 1.39e-09 | 4.69e-07 | 2 | 0.000535 | 6 |
+| step 23 | E1 | 2 | 0 | 1.36e-09 | 4.69e-07 | 2 | 0.00411 | 6 |
+| step 24 | E1 | 2 | 0 | 1.04e-09 | 4.68e-07 | 2 | 0.000737 | 6 |
+| step 25 | E1 | 2 | 0 | 9.13e-10 | 4.7e-07 | 2 | 0.00334 | 6 |
+| step 26 | E1 | 2 | 0 | 8.63e-09 | 4.86e-07 | 2 | 0.0184 | 6 |
+| step 27 | E1 | 2 | 0 | 8.75e-09 | 4.5e-07 | 2 | 0.0173 | 6 |
+| step 28 | E1 | 2 | 0 | 4.5e-09 | 4.7e-07 | 2 | 0.000898 | 6 |
+| step 29 | E1 | 2 | 0 | 3.61e-09 | 4.74e-07 | 2 | 0.000754 | 6 |
+| step 30 | E1 | 2 | 0 | 2.09e-09 | 4.74e-07 | 2 | 0.00147 | 6 |
+| step 31 | E1 | 2 | 0 | 1.48e-09 | 4.74e-07 | 2 | 0.000618 | 6 |
+| step 32 | FAIL_floor_gt_1e-3 | 5 | 2 | 1.85e-09 | 4.71e-07 | 2 | 0.00486 | 12 |
 
 ## shocked cloud 64^3, largest Mach WENO5-Z — 2× base (failed_step)
 deferred passes: 3 (ramp 1); acoustic CFL of the rung: 0.047
