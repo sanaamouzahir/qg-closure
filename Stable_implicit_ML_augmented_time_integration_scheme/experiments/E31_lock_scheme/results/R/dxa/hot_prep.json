@@ -1,0 +1,123 @@
+{
+ "what": "E31 DXA state prep (HOTCOND_128)",
+ "started": "2026-10-14T22:24:30",
+ "job": "25879400",
+ "state_dir": "/orcd/pool/005/sanaamz/E31/states/prep/HOTCOND_128",
+ "checks": {
+  "b_case_num_vs_Q1a_64": {
+   "case_paths_differing": [
+    ".domain.x.cells",
+    ".domain.y.cells",
+    ".domain.z.cells",
+    ".general.case_name",
+    ".general.save_path"
+   ],
+   "expected_only": [
+    ".domain.x.cells",
+    ".domain.y.cells",
+    ".domain.z.cells",
+    ".general.save_path"
+   ],
+   "physics_paths_differing": [],
+   "num_equal": true,
+   "pass": true,
+   "rule": "material / boundary / domain (bar cells) / forcings and the numerics file equal; other differing paths (names, output) recorded"
+  },
+  "a_control_Tbg_p_from_Q1a_64": {
+   "Tbg_recomputed": 0.392556133496859,
+   "p_recomputed": 0.0006,
+   "Tbg_recorded": 0.392556133496859,
+   "p_recorded": 0.0006,
+   "pass": true
+  },
+  "e_step_unit": {
+   "h_unit": 8.076197536638303e-09,
+   "h_unit_expected": 8.076197536638303e-09,
+   "dt_cond_128": 7.4476676514312324e-09,
+   "h_ac": 0.005616627707009575,
+   "dt_cond_64": 3.2304790146553213e-08,
+   "dt_cond_64_over_128": 4.3375713926151285,
+   "pass": true
+  },
+  "c_state_sanity": {
+   "p_uniform_max_rel": 0.0,
+   "velocity_max_abs": 0.0,
+   "T_max_over_Tbg": 3.9921976637014693,
+   "totals_128": {
+    "mass": 0.0024918983867433554,
+    "momx": 0.0,
+    "momy": 0.0,
+    "momz": 0.0,
+    "E_total": 0.0008999999999999999
+   },
+   "totals_64": {
+    "mass": 0.0024918983860301343,
+    "momx": 0.0,
+    "momy": 0.0,
+    "momz": 0.0,
+    "E_total": 0.0008999999999999999
+   },
+   "mass_rel_128_vs_64": 2.8621598408884057e-10,
+   "E_total_rel_128_vs_64": 0.0,
+   "note": "point-sampled Gaussian on two grids: O(dx^2) mass difference expected; E is uniform (p / (gamma - 1)) so E_total agrees to round-off",
+   "pass": true
+  },
+  "d_restricted_128_vs_HOTCOND_64": {
+   "rel_l2_per_var": {
+    "rho": 0.00010460751837738135,
+    "rho_u": null,
+    "rho_v": null,
+    "rho_w": null,
+    "E": 0.0
+   },
+   "scheme_norm_vs_64": 4.5939514150320865e-05,
+   "note": "point values vs point values on two grids: a measured O(dx^2) sampling difference, not an identity"
+  }
+ },
+ "build": {
+  "h_sources": {
+   "acoustic_CFL0.9": 0.005616627707009575,
+   "cmax": 1.251863282877904,
+   "lambda_max_JG": -303316434.85271305,
+   "conduction_RK3_0.9x2.51/|lambda|": 7.4476676514312324e-09,
+   "power_status": "ok",
+   "power_its": 34,
+   "unit_rule": "h_64 / 4 exactly (DXA declared change 3)",
+   "h_unit_over_dt_cond_128": 1.0843928481537821
+  },
+  "desc": {
+   "T_background": 0.392556133496859,
+   "T_background_rule": "HOTCOND_64 recorded value (max T of Q1a_64)",
+   "p_uniform": 0.0006,
+   "p_rule": "HOTCOND_64 recorded value (median p of Q1a_64)",
+   "peak_over_background": 4.0,
+   "sigma_cells": 12.0,
+   "sigma_cells_64": 6.0,
+   "sigma_physical": 0.09375,
+   "center": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "kappa": {
+    "model": "CUSTOM",
+    "value": "lambda T: 0.216 * T**3"
+   }
+  },
+  "changes": {
+   "active_forcings_original": {
+    "is_custom_forcing": true
+   }
+  }
+ },
+ "meta": {
+  "t": 0.0,
+  "h_RK3": 8.076197536638303e-09,
+  "verified": true,
+  "u_sha256": "e02df22d527eb4d520f90ddae232d48af67e3d0e81d3f45789f984b1c0998b61",
+  "synthetic": "HOTCOND",
+  "base_state": "Q1a_128 (case / numerics); bump parameters of HOTCOND_64 (E31 DXA)"
+ },
+ "pass": true,
+ "finished": "2026-10-14T22:24:55"
+}

@@ -1245,6 +1245,8 @@ e31_CDXprep 25873102 COMPLETED 0:0 (2:43): "CDX STATE PREP PASS" (totals restric
   - Do not deploy the parked file or any other file. No sbatch, no scancel.
   - Confirm in a later call that 25842237 logs "remaining after: 0" and that 25868769 exits 0.
 
+[LAUNCH] PARK 2026-10-14 22:18:44: queue_R.txt deployed to ORCD via orcd_call.sh (lane PARK); remote sha256 34455ed882ec877c65c55c6003f107c02adce46e3fd78247feefc904483b0720 = expected; squeue: 12 jobs (2 R: 25873103, 25842237; 10 PD).
+
 ## [WINS] 2026-10-14 22:50 EDT - WINS READY (commit sha in the next LOG line) + checks logged (Opus code lane)
 Rulings recorded verbatim in spec/E31_rulings.md: 19-24 (Sanaa's six rulings of 14 Oct), 25 (the pre-Stage-1 base), 26 (linear everywhere for now; FD-equivalent accounting). Plan section in ORDERS.md.
 
@@ -1351,3 +1353,31 @@ Rulings recorded verbatim in spec/E31_rulings.md: 19-24 (Sanaa's six rulings of 
 - No violation found.
 
 **WINS READY 29aa2f24 + checks logged.** Deploy shas: e31_run.py dfcedb81 (only with or after WRES READY; see the coordinator note above), WINS/wins_arms.py 81ec955a, ../X1_autonomous_improvements/code/x1_run.py 73670467, queue_R_wins.txt 6e95c683. sbatch (ORCD_LANE=WINS via orcd_call.sh, from code/): `sbatch -J e31_WINS -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wins.txt,E31_NICE=200 e31_job.slurm`. Priorities: CDX/DXA nice 0 > WRES nice 100 > WINS nice 200.
+- [LAUNCH] 22:44 EDT check (lane DXALL): prep 25879400 COMPLETED, "== DXA HOT PREP PASS" (hot_prep.json pass true, 22:24). chk 25879401 PENDING (Priority); dsref/dhref/cells/dx wait. Identity cell not yet run. dx_diff_TGVL.json present. Next check after 23:14.
+
+## [LAUNCH] 2026-10-14 23:06 EDT - CDX status (launcher)
+e31_CDXref 25873103 RUNNING 2:24 (estimate was ~1.2 h per arm, 2 arms); successor 25873988, e31_CDX 25873105, e31_CDXdx 25873108 still PENDING. Prep PASS stands. No STOP. Identity cell not landed (CDX waits for the ref job).
+
+## [HB] 2026-10-14 23:15 EDT
+- ORCD (one HB call, rc 0). RUNNING: e31_CDXref 25873103 (2:33, node3204), e31_DXA 25879404 (0:24, node4104). PENDING (Dependency): e31_CDXref 25873988, e31_CDX 25873105, e31_CDXdx 25873108, e31_DXA 25886083. sacct since 22:00: e31_R 25842237 COMPLETED 2:39, gmv3 25867466 COMPLETED 0:7, e31_R 25868769 COMPLETED 0:0:2. No failures. WRES and WINS not launched.
+- Identity: n9 (DXA) errs 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at 10/20/30: MATCH. n7 (CDX), n8 (WRES), n21 (WINS): entry files do not exist yet (chains not run).
+- Prep/checks: no e31_DXAp / e31_DXAc logs found at the paths tried (not grepped; state_check.json exists 22:48, hot_prep.json 22:24 pass per 22:44 [LAUNCH]). No BLOBcm_128 entries yet. dx-diff: only results/R/dxa/dx_diff_TGVL.json; no cdx dx_diff.json yet.
+- rsync SKIPPED: orcd_stamp acquire refused (the HB call just used the lane; next allowed 23:43:45). Laptop tables/judge ran on the existing local entries only.
+- e31_tables.py rc 0 (799 ours cells, 0 contradictions). preS1_judge.py rc 0: stage1_ready False for all 11 cases (conv pending except TGVm_64/KHm_64/SLABprm_64 not_scheduled; weno pending for Q1a_128, SLABprm_64, BLOBcm_64, B2_64; WINS pending).
+- STOP (laptop) E36-lap queue: rep_B264_x1_j201_base rc 1 at 22:35, FileNotFoundError: E36/data/steps/B264_x1_j201/manifest.json; queue halted by its own STOP. Report to code lane.
+- STOP (laptop) E35 queue: gate check chk_id_B2_64_x5_a rc 1 at 21:34, queue halted since then. Report to code lane.
+- Laptop running: wres_queue2 (E36 WRES-lap, w_blob_fwr_p started 23:13, slab arms done rc 0); L-O1 queue waiting on RAM (free 2.4 GB, needs 1.5 GB).
+- [LAUNCH] 23:24 EDT check (lane DXALL) - STOP: state check 25879401 FAILED (exit 4): KHr/B2/H1/Q1a PASS; TGVL FAIL (identity 2.1e-16, R(fine) vs coarse scheme norm 9.6e-4, totals ok/ok). Per design refs never started: dsref 25879402, dhref 25879403, dx 25879405 CANCELLED (dependency). cells 25879404 (afterany) RUNNING; a second e31_DXA 25886083 pending. Prep PASS. Identity entry results/R/entries/SMOKE__TGVm_64__x10__n9.json exists (22:50, from cells job); n9 values at units 10/20/30 not yet extracted (expected 5.2186e-9 / 5.3447e-9 / 5.4845e-9). Nothing cancelled by launcher.
+
+## [LAUNCH] 2026-10-14 23:37 EDT - CDX status (launcher)
+e31_CDXref 25873103 still RUNNING at 2:55 (over the ~2.4 h estimate for two arms; no STOP: running, not failed). 25873988 (ref successor), e31_CDX 25873105, e31_CDXdx 25873108 PENDING. Prep PASS stands. Identity cell not landed. Launcher handing back; next CDX ORCD call allowed from 00:06 EDT.
+
+**[LAUNCH] 2026-10-14 23:40 EDT (Sonnet launcher).** Deployed (sha-verified on ORCD): e31_run.py dfcedb81 (BLOBcm_128 + DXA present), e31_tables.py c71cef4e, queue_R_wres.txt 55ad6287, WINS/wins_arms.py 81ec955a, WINS/wins_tables.py ce21f6b2, x1_run.py 73670467, queue_R_wins.txt 6e95c683. Submitted on mit_preemptable --requeue (no SBATCH_REQUEUE env: sbatch rejected it as 'Invalid --requeue specification'): e31_WRES 25890346 (nice 100), e31_WINS 25890347 (nice 200); successors lack --requeue; claimed_by_other counts only RUNNING jobs, so dead claims are ignored. Identity cells n8 (WRES) / n21 (WINS) to be checked at the next allowed call (>= 00:10).
+
+## [JUDGE] 2026-10-14 23:55 EDT - TGVL_64 / TGVL_128 convergence: provisional PASS (Opus fix lane)
+- Input: results/R/dxa/dx_diff_TGVL.json (ORCD job 25879399, finished 21:52), fetched in one gated call (lane FIX, 23:46) with hot_prep.json, state_check.json and report/dxa_dx_diff.md; sha256 equal both sides (dx_diff_TGVL.json 8a3b45eaa9314ac4ef6ba5c9d14260b3481f0e7c9b258b20ddb501848fc1cc3e).
+- d = R(u_128) - u_64 (2x2x2 conservative average, coarse ref interpolated in time; nearest-state check agrees to 3 digits), TGVr refs, linear upwind-5, 13 rows c_fine 0..1200 (t 1.2000 -> 1.3224), all ok; restriction identity 2.1e-16.
+- Per-variable rel L2, t=1.2000 -> 1.3224 (monotone growth): rho 1.52e-4 -> 2.00e-4; rho u 2.17e-3 -> 2.97e-3; rho v 3.62e-3 -> 5.75e-3; rho w 5.88e-3 -> 8.39e-3; E 1.48e-4 -> 1.84e-4. Scheme norm 9.6e-4 -> 1.44e-3.
+- Against TGVL_64's temporal error bars: the reference bar e_ref = 2.8e-12 (stage-0 at T), ratio 3.4e8 -> 5.2e8. Our scheme's error at the coarse ceiling OURS|TGVL_64|x98|ext+e36 is 9.94e-6 (unit 588): the dx difference is ~100-145x larger. One coarse time unit changes the state by 1.0e-4 (scheme norm), so d is ~10-14 units of evolution.
+- Verdict (stage1/preS1_judge.py --no-wins-regen, results/preS1_verdicts.json): TGVL_64 pass, TGVL_128 pass (resolves: 1.44e-3 <= 1e-2; documented; dominates = true, but no designed rung pairs for TGVL, so no ceiling change is measurable: restriction diff only). Only these two entries changed vs the 23:14 file (799 cells read, 0 contradictions).
+- Caveats stated with the verdict: (1) grid error dominates the time error by ~2 orders at the ceiling, so all TGVL accuracy numbers are vs the same-grid reference (time-integration error, not PDE error). (2) Coverage is t <= 1.3224 = the full TGVL_128 extended window (1200 units) but only units 0..300 of TGVL_64's 600-unit extended window; the ceiling unit 588 lies outside it (growth is smooth and monotone, ~1.5x over the covered span). (3) TGVL_128 pass is inferred from 64^3 resolving (no 256^3). stage1_ready stays false: wins pending.

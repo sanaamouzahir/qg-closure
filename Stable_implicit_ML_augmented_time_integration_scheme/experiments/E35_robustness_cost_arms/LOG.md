@@ -76,3 +76,16 @@ by number) if one appears or free RAM < 0.75 GB.
    **HELD for E36 (commented '#HELD_E36', 143 items): R6, M1, M9, R9, R9d, R10 (d001/d002/rh) and the R10 RK3 jobs.**
 4. Not on the laptop: TGVL128_x245 (Taylor–Green 128³ 245×; kept space ~10 GB) → cluster single-step job, no driver yet.
 Laptop memory per item: 64³ S cap-hit steps ~5.5 GB (kept space 200 pairs), 128³ heaters 4.5–6 GB, blast/cloud/slab ~2 GB.
+
+## [LAUNCH] [LAUNCHER] 2026-10-13 17:48 EDT -- fetch done (one du call 17:45 + 4 read-only tar fetches via l1_fetch.sh, all rc 0) and queue started
+- Sizes: states KHr_64 20M, KHm_64 18M, SLABprm_64 1.4M, BLOBcm_64 20M, H1_128 161M, HOTCOND_64 21M (49 files under data/exp). References: 12 files x 10485888 B (TGV64 x2, TGVm_64 x2, KHm_64 x4, BLOBcm_64_lin x4) in data/ref/<case>/.
+- Note: the tar kept the remote prefix, so the raw copies also sit at data/ref/DS/ref/* and data/ref/K/ref/* (duplicates, not deleted); the files at data/ref/<case>/ are the ones to read.
+- Queue: `nohup bash e35_queue.sh` started from code/ at 17:48, PID 113604 (ppid 1, detached). Stop file: code/STOP_E35. Log: logs/queue.out.
+- 17:48 first line: WAIT chk_id_TGVm_64_x10_a (L1/L-A/X1 procs: 2, free RAM 1027 MB, need 2048 MB). No chk_* item has run.
+[LAUNCH] 2026-10-14T11:33:10 relaunch after laptop sleep (queue PID 2180, orphaned parent 28620)
+
+## [FIX] 2026-10-14 23:16 EDT - chk_id_B2_64_x5_a rc 1 (21:34): missing f_C_lane.npy (Opus fix lane)
+- Cause (logs/chk_id_B2_64_x5_a.out): FileNotFoundError in e6_state.check_f_ref for L1_continuous_limiter/data/exp/cost_step_count_run_stats/states/B2_64/output/f_C_lane.npy. find_state_dir picks the L1 copy (the only B2_64 dir on the laptop); state.npy had been restored at 13:55, its sibling f_C_lane.npy had not. Both were deleted in the approved cleanup (DELETION_LIST_20261013.md row 6). Not a code or path bug.
+- Fix: one gated ORCD call (ORCD_LANE=FIX, 23:16) read ~/.../experiments/cost_step_count_run_stats/states/B2_64/output/: f_C_lane.npy sha256 b8e7b82c7db2ccd17c341cc90036cbf9129deab465f747cf92950bd95dc31310, 10485888 B; state.npy on ORCD sha 8a8b4594...36b4 = laptop copy. Fetched (base64), decoded sha equal, copied into place.
+- Requeue: queue_E35.failed copied to queue_E35.failed.pre_fix_20261014, the tag chk_id_B2_64_x5_a removed from queue_E35.failed (it was the only line). Relaunched 23:16 from code/ with the documented `nohup bash e35_queue.sh >> ../logs/queue.out 2>&1 &`; bash + python e35_checks.py (chk_id_B2_64_x5_a) alive.
+- Same cause, latent (found 23:30): L1_continuous_limiter/data/exp/E4_followups/states/Q1a_128/output/f_C_lane.npy was also deleted by row 6 (state.npy kept). find_state_dir resolves Q1a_128 to that L1 copy, so save_Q1a128_x675 (item 30) and rep_Q1a128_x675_* (55-57) would have failed the same way. Restored in one gated ORCD call (lane FIX, 23:46) from ~/.../experiments/E4_followups/states/Q1a_128/output/: sha256 0db1b076f985ced17ec1aa1778a9b3ea1e589c1d92d06077af0c18dfd080f487 both sides; ORCD state.npy sha 745ea207...2e6f = laptop copy. No queue change needed (items not yet run).
