@@ -183,6 +183,45 @@ def job_wz(case, M, nint, arm, outp):
 
 
 # ------------------------------------------------------------------------------------------------ real-state FD test
+def _finite_min(tab, what):
+    """min over the FINITE entries only (builtin min() returns NaN when NaN comes first: L016). Raises when no
+    entry is finite, so a NaN can never become the verdict."""
+    import numpy as np
+    fin = [x for x in tab.values() if np.isfinite(x)]
+    if not fin:
+        raise RuntimeError("fdreal %s: no finite FD error in %r" % (what, tab))
+    return min(fin)
+
+
+def _order_fit(tab):
+    """log-log slope of the finite FD errors vs h (2 = smooth central FD; 1 = kinks crossed in O(h) cells)."""
+    import numpy as np
+    hs = [(float(k), x) for k, x in tab.items() if np.isfinite(x) and x > 0]
+    if len(hs) < 2:
+        return None
+    a = np.log10(np.array(hs))
+    return float(np.polyfit(a[:, 0], a[:, 1], 1)[0])
+
+
+def _fd_nonfinite_diag(u0, v, h, fp, fm):
+    """Why f(u0 +- h v) is not finite: admissibility of the perturbed states (density and rho*e = E - |m|^2/(2 rho),
+    both gamma-free) and the count of non-finite f entries."""
+    import numpy as np
+    d = {}
+    for sgn, fx in (("+", fp), ("-", fm)):
+        u = np.asarray(u0) + (1.0 if sgn == "+" else -1.0) * h * np.asarray(v)
+        rho = u[0]
+        rhoe = u[4] - 0.5 * (u[1] ** 2 + u[2] ** 2 + u[3] ** 2) / rho
+        fx = np.asarray(fx)
+        d[sgn] = {"min_rho": float(rho.min()), "n_rho_le0": int((rho <= 0).sum()),
+                  "min_rhoe": float(rhoe.min()), "n_rhoe_le0": int((rhoe <= 0).sum()),
+                  "n_f_nonfinite": int((~np.isfinite(fx)).sum())}
+    u = np.asarray(u0)
+    d["u0"] = {"min_rho": float(u[0].min()),
+               "min_rhoe": float((u[4] - 0.5 * (u[1] ** 2 + u[2] ** 2 + u[3] ** 2) / u[0]).min())}
+    return d
+
+
 def job_fdreal(case, outp):
     import numpy as np
     R31 = C.bootstrap("wres_fdreal_" + case)
@@ -206,17 +245,24 @@ def job_fdreal(case, outp):
         _, W = R31.FWR["wcap"](uw)
         jv = R31.FWR["jC"](u0, v, W)
         nj = float(nrm(jv))
-        tab = {}
+        if not (np.isfinite(nj) and nj > 0):
+            raise RuntimeError("fdreal %s: frozen tangent norm not finite/positive: %r" % (tag, nj))
+        tab, nonfin = {}, {}
         for h in (1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8):
-            fd = (R31.FWR["f"](u0 + h * v, W) - R31.FWR["f"](u0 - h * v, W)) / (2 * h)
+            fp, fm = R31.FWR["f"](u0 + h * v, W), R31.FWR["f"](u0 - h * v, W)
+            fd = (fp - fm) / (2 * h)
             tab["%.0e" % h] = float(nrm(fd - jv)) / nj
+            if not np.isfinite(tab["%.0e" % h]):
+                nonfin["%.0e" % h] = _fd_nonfinite_diag(u0, v, h, fp, fm)
         jl = cx.ops._jC(u0, v)
         tabl = {}
         for h in (1e-4, 1e-6, 1e-8):
             fd = (cx.ops._f(u0 + h * v) - cx.ops._f(u0 - h * v)) / (2 * h)
             tabl["%.0e" % h] = float(nrm(fd - jl)) / float(nrm(jl))
-        out["tests"][tag] = {"frozen_fd_rel_err_by_h": tab, "frozen_best": min(tab.values()),
-                             "live_fd_rel_err_by_h": tabl, "live_best": min(tabl.values()),
+        out["tests"][tag] = {"frozen_fd_rel_err_by_h": tab, "frozen_best": _finite_min(tab, "frozen " + tag),
+                             "frozen_nonfinite_h": nonfin,
+                             "frozen_order_fit": _order_fit(tab),
+                             "live_fd_rel_err_by_h": tabl, "live_best": _finite_min(tabl, "live " + tag),
                              "note": "real f also has HLLC / positivity-limiter kinks: a residual mismatch at small h "
                                      "can come from them; the 1e-7 criterion is the unit test's (WENO isolated)"}
         del W, jv, jl
@@ -290,8 +336,20 @@ def job_eval():
                                                        "sweno_f_change")}
     f = _load(os.path.join(CHK, "fdreal_SLABprm_64.json"))
     if f:
-        out["fdreal_SLABprm_64"] = {k: {"frozen_best": v["frozen_best"], "live_best": v["live_best"]}
+        out["fdreal_SLABprm_64"] = {k: {"frozen_best": v["frozen_best"], "live_best": v["live_best"],
+                                        "frozen_order_fit": v.get("frozen_order_fit"),
+                                        "frozen_nonfinite_h": sorted((v.get("frozen_nonfinite_h") or {}).keys())}
                                     for k, v in f["tests"].items()}
+        # L016: a NaN must never pass. Every best must be a finite float; the frozen tangent must match central FD
+        # of its own residual to <= 1e-6 (measured 5.9e-8 at h = 1e-8; unit test 6e-11 with WENO isolated).
+        fb = [v["frozen_best"] for v in out["fdreal_SLABprm_64"].values()]
+        lb = [v["live_best"] for v in out["fdreal_SLABprm_64"].values()]
+        fin = all(isinstance(x, (int, float)) and np.isfinite(x) for x in fb + lb)
+        out["FDREAL_FINITE"] = bool(fin)
+        out["FDREAL_PASS"] = bool(fin and all(x <= 1e-6 for x in fb))
+    else:
+        out["FDREAL_FINITE"] = None
+        out["FDREAL_PASS"] = None
     need = ["S_switch_off_vs_previous_runner", "SLABprm_64_fwroff_vs_base", "SLABprm_64_swenooff_vs_base",
             "BLOBcm_64_fwroff_vs_base", "BLOBcm_64_swenooff_vs_base"]
     out["IDENTITY_PASS"] = all(k in out and out[k]["bitwise"] for k in need)
@@ -299,8 +357,9 @@ def job_eval():
     out["F_LAWS_PASS"] = all(v.get("all_f_laws_ok") for k, v in out.items() if isinstance(v, dict) and
                              "all_f_laws_ok" in v)
     C.atomic_json(os.path.join(CHK, "lap_wres.json"), out)
-    print(json.dumps({k: out[k] for k in ("IDENTITY_PASS", "IDENTITY_MISSING", "F_LAWS_PASS")}, indent=1))
-    return 0 if out["IDENTITY_PASS"] and out["F_LAWS_PASS"] else 1
+    print(json.dumps({k: out[k] for k in ("IDENTITY_PASS", "IDENTITY_MISSING", "F_LAWS_PASS", "FDREAL_FINITE",
+                                          "FDREAL_PASS")}, indent=1))
+    return 0 if out["IDENTITY_PASS"] and out["F_LAWS_PASS"] and out["FDREAL_PASS"] is True else 1
 
 
 def main():
