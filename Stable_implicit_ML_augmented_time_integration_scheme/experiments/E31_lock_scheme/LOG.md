@@ -1427,3 +1427,22 @@ L = $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_l
 - L026 held: the missing record was reported, not passed. The flaw was a gate scoped to ALL cases.
 - Standing fix, now a machine check (unit item 7): every DXA gate is per case.
 - INCIDENT_LOG entry pending: coordinator's call, the file is shared.
+
+[LAUNCH] 2026-10-15 00:26 EDT DXALL deploy NOT done: first call rate-limited (exit 96, next 00:24:41); retry at 00:25 hit "NO MASTER SOCKET" (exit 98), ORCD_DOWN markers written (lane + shared), no login attempted. Nothing deployed or submitted. Local shas match 5187e207 (dxa_state_check b9f68703, dxa_gate 30eb10ef). Needs socket restored and markers cleared by coordinator/Sanaa.
+
+## [HB] 2026-10-15 01:15 EDT (ORCD down, laptop only)
+- No ORCD call made. Python procs: 2 (one ~2.7 GB, E36 save_B264_x1_j201 per lap_queue); free RAM 3-5 GB, so RAM-gated queues wait.
+- L-O1: queue.log WAITing on 1d_wave_rest_r5_base_k1 since 00:01 (needs 1536 MB; free 3.0-5.3 GB; blocked by "other studies' python procs"). No new result; LO1_table.md 14:50 and LO1_switch_counts_1d.md 16:10 unchanged (uvar01_r5 passes 6/6, switches 2/2 at k=5,10,20). No delta-arm or phi-weight result.
+- E35: queue.out last RUN is save_KHr64_x100, WAIT (free 3.4-5.0 GB, needs 5632 MB), no python of its own. chk_rk3_B264_x1_base, chk_rk3_B264_x1_R10_d001, chk_e2e_eval rc=0 (00:24-00:27). Last rc!=0: chk_id_B2_64_x5_a 21:34 (stale STOP, queue ran on after).
+- E36 laptop: lap_queue STOP rep_B264_x1_j201_base rc=1 at 22:35 (stale, code-lane item); save_B264_x1_j201 started 23:16, no END yet. No step-201 / cloud step-4 replay results yet.
+- WRES laptop DONE 00:10 (queue empty, all rc=0): lap_wres.json IDENTITY_PASS true, IDENTITY_MISSING [], F_LAWS_PASS true; fwr arms 2 passes/step, G_frozen/G0 SLABprm 3.7e-8..3.2e-7, BLOBcm 4.2e-9..3.2e-8 (fwr_fix vs fwr_p same order); sweno4/6 ok 4 steps; fdreal SLABprm frozen_best nan, live_best 0.0449.
+- X1: last queue.out line 19:56 RUN X1__TGVL_64__x5__i5; no newer entries.
+
+## [HB] 2026-10-15 03:15 EDT (ORCD down, laptop only)
+- ORCD_DOWN markers present (E27 results, E11), written 00:25. No ORCD call made. Last ORCD fetch: 23:13. All ORCD lanes (DXALL-FIX 5187e207, S1-PERCASE 12c7e530, WINS, WRES-cloud, CDX/DXA chains) are READY-NOT-LAUNCHED or state-unknown: blocker = socket dead, needs Sanaa Duo.
+- Laptop python: 2 procs, both L-O1 (lo1_1d.py wave_rest_h30 base 0.3, started 03:13). No E35/E36/X1 python.
+- L-O1: ALIVE, queue.log 03:13; uvar01/02/03_r5 smooth variants and wave_rest_h30 phi k1 done rc=0 since 01:15 (new results/1d/*.json).
+- E35: queue ALIVE but WAITing on save_KHr64_x100 (needs 5632 MB, free 4.4-5.1 GB). It ran 02:07-02:43 (ramp 4/5 at 02:14), YIELDed at 02:43 on free RAM 516 MB (own PIDs stopped), stays queued. Stalled by RAM, not by error.
+- E36 laptop: lap_queue EMPTY 02:05. NEW results/replays/B264_x1_j201__{base,fw,fwh}.json: base rejected (FAIL_floor_gt_1e-3, 5 passes); fw and fwh accepted clause E1, 2 passes; G0 3.58e-5. RESULTS-LANDED-NOT-PROCESSED (no verdict written).
+- X1: paused by Sanaa, untouched; last queue.out 19:56.
+- Lane classes: DXALL-FIX, S1-PERCASE, WINS, R, S, K: READY-NOT-LAUNCHED (ORCD down). WRES laptop: OK (done 00:10). E36 step-201: RESULTS-LANDED-NOT-PROCESSED. E35 save_KHr64: IDLE-WITH-WORK-LEFT (RAM). L-O1: OK.
