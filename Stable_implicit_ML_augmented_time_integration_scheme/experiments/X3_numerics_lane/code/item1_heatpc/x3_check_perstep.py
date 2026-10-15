@@ -255,7 +255,7 @@ def job_split(arm, onoff, count):
     return 0
 
 
-def job_ids():
+def job_ids(plain=False):
     import x3_heatpc  # noqa: F401  (not installed: switch-off path)
     sys.path.insert(0, E35C)
     import e35_common as C
@@ -265,12 +265,13 @@ def job_ids():
     C.STEPDIR = os.path.join(C.DATA, "steps")
     if E31C not in sys.path:
         sys.path.insert(0, E31C)
-    spec = importlib.util.spec_from_file_location("e31_run", os.path.join(E31C, "e31_run_x3.py"))
-    m = importlib.util.module_from_spec(spec)
-    sys.modules["e31_run"] = m
-    spec.loader.exec_module(m)
+    if not plain:                                  # plain: the committed e31_run.py itself (same-platform baseline)
+        spec = importlib.util.spec_from_file_location("e31_run", os.path.join(E31C, "e31_run_x3.py"))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules["e31_run"] = m
+        spec.loader.exec_module(m)
     import e35_checks as K
-    return K.idrun("TGVm_64", 10, 2, "base", os.path.join(OUT, "ids_TGVm_64_x10.json"))
+    return K.idrun("TGVm_64", 10, 2, "base", os.path.join(OUT, "ids_TGVm_64_x10%s.json" % ("_e31run" if plain else "")))
 
 
 # ------------------------------------------------------------------------------------------------ eval
@@ -288,7 +289,16 @@ def job_eval():
                                                  "n_steps": len(a["fingerprints"]),
                                                  "previous_runner_sha": b["code_sha256"].get("e31_run.py"),
                                                  "this_runner_sha": a["code_sha256"].get("e31_run.py")}
-        ok.append(out["switch_off_identity_e31_run_x3"]["bitwise"])
+        c = J("ids_TGVm_64_x10_e31run.json")
+        if c:                                      # same platform (WSL): e31_run.py vs e31_run_x3.py, the binding laptop check
+            out["switch_off_identity_same_platform"] = {"bitwise": a["fingerprints"] == c["fingerprints"],
+                                                        "n_steps": len(a["fingerprints"]),
+                                                        "note": "E35 reference is a Windows-jaxlib file; WSL vs Windows "
+                                                                "is reported, the same-platform pair decides"}
+            ok.append(out["switch_off_identity_same_platform"]["bitwise"])
+            out["switch_off_identity_e31_run_x3"]["platform_note"] = "WSL run vs Windows reference (not a verdict)"
+        else:
+            ok.append(out["switch_off_identity_e31_run_x3"]["bitwise"])
     pairs = [("run_base_on.json", "run_pslog_on.json", "runner: no token vs +pslog (Jacobi, logging on)"),
              ("run_mgpc_off.json", "run_mgpc_on.json", "runner: +mgpc logging off vs on"),
              ("run_chebpc_off.json", "run_chebpc_on.json", "runner: +chebpc logging off vs on"),
@@ -349,7 +359,7 @@ def main():
     if a[0] == "split":
         return job_split(a[1], a[2], len(a) > 3 and a[3] == "count")
     if a[0] == "ids":
-        return job_ids()
+        return job_ids(plain=len(a) > 1 and a[1] == "plain")
     if a[0] == "eval":
         return job_eval()
     raise SystemExit(__doc__)

@@ -82,3 +82,15 @@ Jacobi path (x3_heatpc.py:841).
 - Tools: x3_check_perstep.py, check_parse_x3.py, build_runner_x3.py, x3_perstep_table.py (per case / rung / arm:
   mean, max, full per-step series; tested on the run_pslog_on records), x3_run_perstep_checks.sh
 Deploy commands, ORCD shas and the running-jobs decision: E31_lock_scheme/LOG.md [X3 READY 2026-10-15].
+
+UPDATE 2026-10-15 ~19:20: the pending laptop checks were run (WSL, RAM rule).  The first batch failed at once: `exec -a`
+broke the venv prefix.  Fixed, rerun 17:34-18:38.  Results in out/perstep/checks.json:
+- Bit identity, logging off vs on, +mgpc runner (HOT_64 x50): u / f / q sha256 equal on 5/5 steps.
+- Bit identity, split, no token vs pslog: u sha256 equal on 3/3 substeps.
+- L008 one-runner-step callback count, +mgpc, every step (4 ramp + 1 regular).  Counted picard-K _poly_B executions
+  equal the logged heat S_total (59 / 90 / 105 / 143 / 146).  Counted A2 per level equals mg_level_apps
+  (last step 584 / 584 / 584 / 2774).  No other counted operator.
+- L008 split substep counts, all 6 equal: pslog S 245 / 205 / 184; mgpc S 93 / 80 / 76 with A2 per level as logged.
+- Still open: the same-platform switch-off identity (e31_run.py vs e31_run_x3.py, both on WSL TGVm_64 x10).  It is
+  queued in x3_run_perstep_checks.sh behind the coordinator's E35 gate: no start while an E35 item is paused or
+  above 4 GB RSS.  It does not gate the launch: GPU identity cell n31 does.
