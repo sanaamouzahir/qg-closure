@@ -218,3 +218,17 @@ novelty_calculations.zip unchanged: 17090 bytes, mtime 2026-10-15 14:12, sha256 
 ## sources_for_lane_20261015 (docs/papers/sources_for_lane_20261015/)
 - Source: Downloads/sources_for_lane.zip, 2765319 bytes, mtime 15:17. Paths clean; extracted only, nothing opened or executed.
 - Files (bytes): lambert-1.png 434114; lambert-2.png 455965; lambert-3.png 395138; lambert-4.png 421201; lambert-5.png 439810; lambert-6.png 349152; lambert-7.png 219843; cash1981siam.txt 137296; cash1981.txt 10984; enright1974.txt 78175; liniger1970.txt 172315; bct1982.txt 40875; thenery_manikantan_schutz_2024_notes.md 1183
+
+## novelty_v2 (from "novelty_calculations (1).zip", extracted 2026-10-15)
+
+Identical (sha256) to inputs/novelty/: common.py, c1..c6, numerators_exact.npy. No changed files. hem_coefficients.py not in zip. No plan markdown in zip.
+
+| file | sha256 | imports | functions | smoke (exit, time) |
+|---|---|---|---|---|
+| c7_degree_family_acoustic.py | f6ace5b5ef76f607e86944c1bcd65b29c952aa88d59bc7ef2c8e4e739f9ea8e8 | numpy, math, fractions.Fraction, common | system_general, try_degree, solve_frac, roots | 0, 1s |
+| c8_L_choice.py | 5f880f1b1bf13f12acdfb849bc03efb6571f1017d050747700f7429fded53a13 | numpy, math, scipy.integrate.solve_ivp, common, c6_nonlinear_1d | run_L | 0, 545s |
+| c9_proofs_locus_restart.py | 7dbcb000141afc948669fa8ca67d121f8e0619b8d310c707a37575cf7b7d3d5d | numpy, math, common, c2_pr_scaling | coeffs, locus_min_re, run_switch | 0, 2s |
+| c10_predictor_hem3.py | 79149906aaa694cdc3c34db53d2a082fcbacb6a733384231c5e9bb3d34b15fdc | numpy, math, scipy.linalg.solve, scipy.integrate.solve_ivp, common, c6_nonlinear_1d | newton_count, run_pred | 0, 198s |
+| estimator_numerator.npy | 6e0eb45395209ebeb82770d6e9fbc62371c7911028d0d7960bebb40b1a016089 | data | | |
+
+Smoke outputs (full tails): scratchpad novelty_v2_smoke_20261015/*.out. Key lines: c7 deg E=5 feasible/unique, k-step Hermite matches Enright Table 1 (k=1..4); c9 PR theorem pred/meas ratios 0.8-1.05, locus min Re z >= 0 for all z_L; c10 HEM_3 rational numerators infeasible for all 8 patterns (resid >= 2.2e-5).
