@@ -1505,3 +1505,5 @@ READY-NOT-LAUNCHED (for Sonnet):
 - Priority below the DXA grid checks.
 
 Proposed ruling for Sanaa (not locked): FFT heat PC stays off; optional per-case switch only on near-uniform-conductivity cases.
+
+[LAUNCH] 2026-10-15 12:40 EDT (Sonnet launcher, lane R, Sanaa's yes ~12:3x): DXALL-FIX 5187e207 SUBMITTED per READY steps 1-7, one call, shas dxa_state_check b9f68703 / dxa_gate 30eb10ef verified on ORCD. IDs: gate1 (KHr,B2) 25946266; gate2 (H1,Q1a,HOT) 25946267; DS refs 25946268 (afterok gate1); DH refs 25946269 (afterok gate2); state check rerun 25946270; TGVL gate+diff 25946271 (afterok 25946270); dx diagnostic 25946272 (afterany 25946268:25946269). WINS successor 25915687 still PENDING (Priority). Rescore (READY note, 22 cells) NOT yet submitted: waits until both ref chains report --remaining 0. Next fetch/rescore: lane R from 13:10, after the refs complete (HOT h/8 refs ~4.4 h).
