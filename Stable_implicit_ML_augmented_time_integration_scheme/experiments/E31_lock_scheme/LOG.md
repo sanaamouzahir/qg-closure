@@ -1564,3 +1564,7 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
 - L-O1: queue_LO1.done 66, .failed 0, txt 76 (about 10 items left), no runner process seen.
 - Windows python.exe: 8 procs (X3/X4 not individually identified, wmic gave no command lines).
 - Lanes: Stage 1 / WRESX / DXA / WINS: UNKNOWN (ORCD not read). E35: OK. L-O1: IDLE-WITH-WORK-LEFT. X3, X4: OK (processes alive, unverified).
+
+[HB addendum] 2026-10-15 15:46 EDT (Sonnet monitor; facts only)
+- WSL: L-O1 runner PID 1592 ALIVE (etime 42 min, started 15:03), no STOP_LO1 present (only STOP_LO1.used_gatefix). It is not dead: queue.log shows WAIT 3d_N16_base_k1 every 5 min since 15:04 (other python procs: 1, free RAM 9363 MB, need 2048 MB), last WAIT 15:44:47; no job started. E35 runner PID 1560 alive, its python child (e35_save KHm64_x200, PID 1657) is no longer in ps at 15:46.
+- ORCD (one HB call 15:46, rc 0): Stage 1 25961011/12/15/16 and WRESX 25961017 all PENDING (QOSMaxGRESPerUser, 0:00). Grid-check chain: 25946266/67 gates, 25946270 chk2, 25946271 tgv2 COMPLETED; 25946268 dsref RUNNING 2:05, 25946269 dhref RUNNING 1:41; 25946272 PD (Dependency); 25946267-72 otherwise as listed. WINS 25915687 PENDING (Priority). No job COMPLETED among the Stage 1/WRESX set, so no result paths to list.
