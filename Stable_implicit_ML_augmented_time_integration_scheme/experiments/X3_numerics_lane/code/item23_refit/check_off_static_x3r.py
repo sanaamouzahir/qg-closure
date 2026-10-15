@@ -30,6 +30,8 @@ CASES = [
     ("OURS|TGVm_64|x10|base+e36", "off"),
     ("SMOKE|TGVm_64|x10|n33", "off"),
     ("OURS|H1_128|x1000|ext+e36+perun", "off"),
+    ("ONE|H1_128|x10|ts100+e36", "off"),
+    ("ONE|H1_128|x90|ts100+e36+x3r", "on"),
     ("OURS|H1_128|x1000|ext+e36+x3r", "on"),
     ("OURS|H1_128|x50|base+e36+x3r", "on"),
     ("OURS|TGVm_64|x10|base+e36+x3r", "on"),

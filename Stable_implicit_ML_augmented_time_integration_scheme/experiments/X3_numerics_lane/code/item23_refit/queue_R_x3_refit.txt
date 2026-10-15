@@ -1,4 +1,4 @@
-# X3 items 3 + 2(b) (Opus Builder B, 2026-10-15): the constrained-Remez denominator pe_x3r behind the +x3r switch.
+# X3 items 3 + 2(b) (Opus Builder B, 2026-10-15; revision 1): the constrained-Remez denominator pe_x3r behind +x3r.
 # LOCKING ITEM: PREPARED, NOT FOR LAUNCH until Sanaa rules (Stage-2 discipline: one denominator change).
 # What +x3r changes (one change vs the same id without it): the weight set pe_pfloor -> pe_x3r = the minimiser of
 # sup_(-inf,0] |P/E - e^x| under the five Taylor conditions AND |P/E(iy)| <= 1 (A-stable: A(alpha) = 90 deg, peak
@@ -6,19 +6,27 @@
 # the new poles (1.5596 +- 5.6921i, 3.4833 +- 2.9095i, 4.0385).  Laptop facts (code/item23_refit/DONE_item23.md):
 # sup|P/E - e^x| = 2.4796e-4 vs pe_pfloor 1.4694e-4 -> the A-stable set is 1.69x LESS accurate on the stiff axis
 # (sup R_m 9.6e-5 vs 3.7e-5).  The only reason to run it is A-stability (pe_pfloor is A(88.83 deg), |P/E(iy)| <= 1.127).
-# Comparators (recorded, factor 0.1, exact base): ONE ts100 x10 / x90; TGVm_64 x10 base+e36 6.9169e-9;
-# H1_128 base+e36 x50 7.788e-6, ext+e36 x1000 1.820e-4, x2600 4.491e-4.
-# Est. ~0.4 L40S GPU-h (recorded walls: x50 410 s, x1000 187 s, x2600 317 s, TGV x10 and the ONE cells < 300 s each).
-# Requires deployed: E27_order4_recovery/results/O1/sets/pe_x3r.json (byte-equal to code/item23_refit/sets/pe_x3r.json,
-# asserted by x3r_switch.select) and X3_numerics_lane/code/item23_refit/x3r_switch.py.  +x3r refuses +perun and the
-# Hermite starters.
-# Launch (coordinator only, from E31/code/, after copying this file there):
-#   sbatch -J e31_x3r -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x3_refit.txt,E31_NICE=200 e31_job.slurm
-# (0) switch-off identity, FRESH id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+# Comparators (one change each):
+#   ONE|H1_128|x<M>|ts100+e36+x3r  vs  ONE|H1_128|x<M>|ts100+e36 (NOT recorded: queued here; the recorded ONE|..|ts100
+#     cells ran the pre-E36 FD-product base; +e36 is legal on ONE ids: one_step -> step_setup applies the E36 class);
+#   OURS|TGVm_64|x10|base+e36+x3r  vs recorded base+e36 6.9169e-9;
+#   OURS|H1_128 base+e36 x50 7.788e-6, ext+e36 x1000 1.820e-4, x2600 4.491e-4 (recorded).
+# Est. ~0.5 L40S GPU-h (recorded walls: x50 410 s, x1000 187 s, x2600 317 s; TGV x10 and the four ONE cells < 300 s each).
+# DEPLOY (L017, git-anchored, sha stamps recorded with the run): X3_numerics_lane/code/item23_refit/ (x3r_switch.py,
+# sets/pe_x3r.json) and E27_order4_recovery/results/O1/sets/pe_x3r.json (LF, sha256 769b7a794e6ba5c52a1b8066d58715357056db
+# 589f59297bbc94e96b80994a37; x3r_switch.select asserts deployed copy == lane copy byte for byte), plus e31_run.py
+# (token lines 2657, 2690-2693).  +x3r refuses +perun and the Hermite starters.  No new JAX code path (coefficients swapped
+# through the existing O.install_set; numpy prechecks in-process at select time): no GPU self-check entry needed.
+# PREPARED, NOT LAUNCHED.  Launch copy goes to E31/code/ via the coordinator.  Launch form (from E31 code/):
+#   sbatch -J e31_X3r -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x3_refit.txt,E31_NICE=200 e31_job.slurm
+# (0) switch-off identity, FRESH id n33 (X3 registry: n31 item 1, n32 item 4, n33 item 23, n34 item 2a, n35 item 5):
+#     MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
 SMOKE|TGVm_64|x10|n33
-# (1) one-step cells (the step defect at x = M dt_RK3 lambda, no march)
-ONE|H1_128|x10|ts100+x3r
-ONE|H1_128|x90|ts100+x3r
+# (1) one-step cells (the step defect at x = M dt_RK3 lambda, no march), base then switch
+ONE|H1_128|x10|ts100+e36
+ONE|H1_128|x10|ts100+e36+x3r
+ONE|H1_128|x90|ts100+e36
+ONE|H1_128|x90|ts100+e36+x3r
 # (2) smooth control
 OURS|TGVm_64|x10|base+e36+x3r
 # (3) strong-heater short ladder, cheap first

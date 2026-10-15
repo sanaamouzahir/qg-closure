@@ -20,9 +20,10 @@ at the alternation points.
   because those pole layouts have no 6-point alternation. The lead's 1.134e-4 had only 4 equal extrema, so it was a
   local Nelder–Mead stall.
 - **What the fifth Taylor condition costs (D).** Without C2 it costs 1.61× (D0 2.10e-5 vs B 3.39e-5). D0 is not even
-  admissible: it puts a pole pair in the left half plane. With C2 and poles kept in Re > 0, no improvement over (C) was
-  found by dropping the fifth condition (D1 = 2.4796e-4). So under A-stability the fifth Taylor condition is free, and
-  the accuracy loss is entirely the price of C2. (D) is diagnostic only: never written as a runner set, never queued,
+  admissible: it puts a pole pair in the left half plane. With C2 and poles kept in Re > 0, dropping the fifth condition
+  gave **no improvement found** (D1 = 2.4796e-4). That rests on an unpolished SLSQP grid search from three starts, so it
+  is a search outcome, not a proven optimum. It suggests that the accuracy loss comes from C2, not from the fifth Taylor
+  condition. (D) is diagnostic only: never written as a runner set, never queued,
   and the scheme order is unchanged.
 - **The C2 price is large.** The A-stable optimum (C) has sup error 2.480e-4. That is **1.69× WORSE than pe_pfloor**
   (gain (A)/(C) = 0.593) and 7.3× worse than (B).
@@ -138,3 +139,25 @@ Est. ~0.4 L40S GPU-h from the recorded walls (410 + 187 + 317 s, plus the TGV an
 +x3r swaps coefficients through the existing `install_set`, so no GPU self-check entry is needed. The in-process numpy
 prechecks run at select time. **NOT for launch until Sanaa rules.** On accuracy alone it should not be launched; it is an
 A-stability arm only.
+
+## Revision 1 (answers REVISE.md, 2026-10-15)
+
+1. **Identity id.** The queue head is now `SMOKE|TGVm_64|x10|n33` (X3 registry). The static check list uses n33 too.
+2. **ONE comparator: option (a), confirmed legal.** `one_step` → `step_setup` (e31_run.py:630–652) applies the E36 class
+   and item drops whenever `+e36` is in the id. The opts parser accepts `ONE|...|ts100+e36` (H1_128 is not in
+   `E36_WENO`, so the reconstruction rule holds). The queue now has base and switch pairs:
+   - `ONE|H1_128|x10|ts100+e36`, `ONE|H1_128|x10|ts100+e36+x3r`;
+   - `ONE|H1_128|x90|ts100+e36`, `ONE|H1_128|x90|ts100+e36+x3r`.
+   - The static check gained `ONE|H1_128|x10|ts100+e36` (off) and `ONE|H1_128|x90|ts100+e36+x3r` (on). Re-run: **STATIC OFF CHECK x3r PASS, 12/12 ids** (`results/off_static_x3r.log`).
+   - Est. now ~0.5 GPU-h.
+3. **Queue header.** It now carries:
+   - the L017 deploy note: the X3 item23 dir and the E27 set copy deployed git-anchored with sha stamps, the LF sha256
+     of pe_x3r.json, and `x3r_switch.select` asserting byte equality;
+   - the runner token lines;
+   - the launch form in item 4's style (`sbatch -J e31_X3r ... E31_QUEUE=queue_R_x3_refit.txt ... e31_job.slurm`);
+   - why no GPU self-check entry is needed.
+4. **D1 wording.** The verdict bullet now says "no improvement found", from an unpolished SLSQP grid search. It is not
+   presented as a result.
+5. **Spec §8.1 (laptop JAX).** The +x3r path has no JAX code: `x3r_switch` is numpy and the production `e8_formulas` is
+   backend-agnostic. So item 23 has no local JAX re-check. Its runner-level identity is the lead's single CPU identity
+   run.
