@@ -18,7 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 E31C = os.path.dirname(HERE)
 EXP = os.path.dirname(os.path.dirname(E31C))
 X1C = os.path.join(EXP, "X1_autonomous_improvements", "code")
-ARMS = {"e1f03": "e1f0p3", "e1f1": "e1f1", "fftpc": "fftpc"}   # runner option -> X1 variant name
+ARMS = {"e1f03": "e1f0p3", "e1f1": "e1f1", "fftpc": "fftpc",   # runner option -> X1 variant name
+        "e1f001": "e1f0p01", "e1f0001": "e1f0p001"}               # X3 item 4: E1 factors 0.01 / 0.001
 
 
 def _sha(p):
@@ -48,7 +49,7 @@ def x1_module():
     return x1_run, sorted(changed)
 
 
-E1_ARMS = ("e1f03", "e1f1")
+E1_ARMS = ("e1f03", "e1f1", "e1f001", "e1f0001")   # X3 item 4 adds 0.01 / 0.001 (alternatives of one parameter)
 
 
 def split_opts(opts):

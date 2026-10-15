@@ -2597,7 +2597,8 @@ def one_step(cx, case, M, eid, ts=TS_ONE):
 # factors), OFF by default; the default path never imports code/WINS/wins_arms.py.  +e1f03 / +e1f1: E1 acceptance
 # factor 0.1 -> 0.3 / 1.0; +fftpc: FFT-preconditioned heat-factor COCG.  Implementation imported from X1
 # code/x1_run.py install_variant (L011), installed after stall2g / ramp predictor / conv, before O.install_set.
-WINS_ARMS = ("e1f03", "e1f1", "fftpc")
+WINS_ARMS = ("e1f03", "e1f1", "fftpc", "e1f001", "e1f0001")   # X3 item 4: + E1 factors 0.01 / 0.001
+X3_ARMS = ("mgpc", "chebpc", "mgpcp")   # X3 item 1 (X3_numerics_lane/code/item1_heatpc/x3_heatpc.py), OFF by default
 
 
 def setup_process(case):
@@ -2645,6 +2646,11 @@ def run_entry(eid):
         sys.path.insert(0, os.path.join(HERE, "WINS"))
         import wins_arms as WINS
         wins, opts = WINS.split_opts(opts)            # canonical order; refuses +e1f03 with +e1f1
+    x3 = [o for o in opts if o in X3_ARMS]           # X3 item 1: split off; module imported only when present
+    if x3:
+        sys.path.append(os.path.join(HERE, "..", "..", "X3_numerics_lane", "code", "item1_heatpc"))
+        import x3_heatpc as X3
+        x3, opts = X3.split_opts(opts, others=wins)   # +mgpc / +chebpc / +fftpc mutually exclusive
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(o for o in opts if sweno_k(o) is None) <= {
         "lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie", "perun", "jvp", "e36",
@@ -2764,6 +2770,15 @@ def run_entry(eid):
             write(eid, {"status": "error:wins_install:%s" % type(ex).__name__, "error": str(ex)[:800],
                         "traceback": traceback.format_exc()[-3000:]})
             return 0
+    x3_info = None
+    if x3:                                            # X3 item 1: after WINS, before install_set (wraps make_mheat_r2)
+        try:
+            x3_info = X3.install(sys.modules[__name__], x3)
+        except Exception as ex:
+            import traceback
+            write(eid, {"status": "error:x3_install:%s" % type(ex).__name__, "error": str(ex)[:800],
+                        "traceback": traceback.format_exc()[-3000:]})
+            return 0
     info = O.install_set(setname)
     hf = OG.heat_form_install()
     assert hf == "T", hf
@@ -2827,6 +2842,8 @@ def run_entry(eid):
     assert row["asserts"]["rk3_f_calls_in_start"] == 0
     if wins_info is not None:
         row["wins"] = wins_info
+    if x3_info is not None:
+        row["x3"] = x3_info
     row["recon_arm"] = RUN["recon"]
     row["live_stencil"] = cx.recon_info["flag"]
     row["hooks"] = {"lim": hook} if hook else {}
