@@ -131,7 +131,7 @@ RAM: every check peaked under 0.4 GB. Disclosure: the first Remez runs were star
 
 `code/item23_refit/queue_R_x3_refit.txt`:
 - identity cell `SMOKE|TGVm_64|x10|n33` (lead registry);
-- `ONE|H1_128|x10|ts100+x3r`, `ONE|H1_128|x90|ts100+x3r`;
+- `ONE|H1_128|x10|ts100+e36` and `ts100+e36+x3r`, `ONE|H1_128|x90|ts100+e36` and `ts100+e36+x3r` (revision 1; the queue file is authoritative);
 - `OURS|TGVm_64|x10|base+e36+x3r`;
 - `OURS|H1_128|x1000|ext+e36+x3r`, `x2600|ext+e36+x3r`, `x50|base+e36+x3r`.
 
