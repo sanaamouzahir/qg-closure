@@ -184,3 +184,9 @@ Laptop memory per item: 64³ S cap-hit steps ~5.5 GB (kept space 200 pairs), 128
 - Consistency check: base history vs stop rule (stall at pass 2: 0.304 >= 0.9 x 0.302; floor 0.302 |G0| > 1e-3 -> FAIL after 1 deferred pass, as recorded); off_all bitwise = base; independent diagnostic = GPU record.
 - Deletion list: the three incomplete partial-save folders (188,748,842 bytes); one Sonnet agent moves them to the Recycle Bin, one path per command, after re-checking the live queue. B264_x1 and data/rk3 kept (support conclusions; 15 queued replays need them).
 - Deletion outcome: Sonnet agent pre-checks passed (live queue and queue_E35.moved: 0 references; no WSL process); KHm64_x200, KHr64_x100, TGVL64_x120 sent to the Recycle Bin (VisualBasic DeleteDirectory SendToRecycleBin, one path per command, rc=0 each), 188,748,842 bytes = 0.19 GB; data/steps now holds B264_x1 only.
+
+## [RESTORE] 2026-10-15 ~18:00 EDT - four small 64^3 saves restored (Sanaa: "1. OK 2. Yes.")
+- Restored to code/queue_E35.txt (appended at the end, order from queue_E35.txt.bak_20261015_174503): save_BLOB64_x75, save_SLAB64_x32, save_HOT64_x2450, save_B264_x1_wz (declared 2.0 GB; finished B264_x1 peaked 1.49 GB) + 108 dependents = 112 lines (76 active, 36 HELD_E36 kept held).
+- Backups before edit: code/queue_E35.txt.bak_20261015_restore64, code/queue_E35.cancelled.bak_20261015_restore64. The 112 lines removed from queue_E35.cancelled (now 193 lines, restore note line appended). No KH, TGV or other >= 4 GB save restored.
+- Runner (v3) is mid-item (rep_L1_x20_j122_fail_base); it re-reads the queue between items. Pick-up not yet visible in logs/queue.out at 17:58.
+- E31_rulings.md: cost-reporting ruling confirmed by Sanaa ('Yes') line appended; memory cost-reporting-f-and-plain-wall written.

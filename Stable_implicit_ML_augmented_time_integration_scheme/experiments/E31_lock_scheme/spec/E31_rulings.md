@@ -184,3 +184,4 @@ Consistency checks first (L003):
 - **Coordinator's reading (not Sanaa's words):** every cost table reports (1) the function-evaluation count f per cell, the machine-independent cost, with the FD-equivalent f available as an option beside it; and (2) the plain measured wall time of the experiment, not re-priced. The FD-equivalent re-priced wall (E36 §3) is no longer the headline.
 - Evidence: experiments/GPU_DISCREPANCIES_20261015.md shows the FD-equivalent wall magnifies wall noise by about 1.2–1.8x and flips cheap-wins labels.
 - Supersedes the 2026-10-14 FD-equivalent-headline ruling for wall time; pending Sanaa's confirmation of this reading.
+- Confirmed by Sanaa 2026-10-15 ~18:00 ('Yes')
