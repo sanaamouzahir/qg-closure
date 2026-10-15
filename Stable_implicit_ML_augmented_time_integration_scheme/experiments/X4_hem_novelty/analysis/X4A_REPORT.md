@@ -723,3 +723,23 @@ Let $-A$ generate an analytic semigroup on $X$, $V=D(A^\alpha)$, $0\le\alpha<1$;
 Open: the version with $L$ re-formed every step, the rational realisation, and stiff $N$ ($h\operatorname{Lip}(g)$ large).
 \end{remark}
 ```
+
+---
+
+## 13. Addendum (L003/L008): is the "measured" 71.68 independent of the prediction?
+
+The case: λ_L = −1000, λ_N = 0, h = 0.05 (x = −50, ε = 0.02), T = 2, exact start.
+
+**Measured.** Source: `c2_pr_scaling.run`, file `inputs/novelty/c2_pr_scaling.py`. The function is defined at line 37. The time-stepping loop starts at line 57, and the implicit update `u[i+1] = rhs/A` is at lines 66 (HER) and 72 (EAM4). The returned value is |u_N − g(T)| (line 73). The weights come from `common.exact_weights` / `eam_weights` via the `phi()` series and recursion.
+- HER error 1.455287e-09
+- EAM4 error 1.043145e-07
+- ratio **71.6797**
+
+**Predicted.** Source: `analysis/cert/x4a_thm1_checks.py`. It uses the closed-form Wpoly (integration-by-parts formula (I)) evaluated at the Peano centres, g⁽⁴⁾(T − 3h/5) for HER and g⁽⁴⁾(T − 6h/5) for EAM4.
+- HER 1.454770e-09
+- EAM4 1.042785e-07
+- ratio **71.6804**
+
+**The code paths are disjoint.** The prediction never calls `run`, `phi` or `exact_weights`. The measurement contains no asymptotic formula; it marches 40 steps. They agree to 1e-5 relative in the ratio, and each error agrees to 3.6e-4.
+
+**The plan's "1/70".** It matches c2.out's 3-digit rounded table entries: 1.04e-07 / 1.46e-09 = 71.23. The unrounded run gives 71.68.
