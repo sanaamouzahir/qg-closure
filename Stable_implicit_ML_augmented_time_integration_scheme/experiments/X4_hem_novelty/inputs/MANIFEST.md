@@ -318,3 +318,20 @@ SUM_STABILITY_PROOF_bundle_v4.md ("# Sum-stability of rHEM$_2$: the analytic pro
 4. "## 7. Replies to the rest of the review": Theorem B sign convention, 71.68 vs 75 decomposition, Theorem E(i) now "for every degree-5 E", Theorem F cites Enright p. 326; solvability sentence removed pending a Newton-Krylov run at |x|~1e3.
 5. "## 8. On the launches": multigrid preconditioner runs (1.1 + 0.17 GPU-h) yes; tolerance ladder (33 runs, ~3 GPU-h) yes; hot bump with e=-1/32; the message "ended at 'One more launch condition:'" (condition missing, resend asked); complex-z_L proof for the cubic family not yet written.
 No separate plan or response .md is in this bundle.
+
+## bundle_v5 (Sanaa, 2026-10-15 evening; source C:\Users\mouza\Downloads\new_bundle_v2)
+Source listing: HEM_SCHEME_v1_2.md 24646 B; SUM_STABILITY_PROOF (1).md 31660 B; novelty_calculations (3).zip 82624 B (all 2026-10-15 16:32). Zip listed before extraction: 32 entries, 0 absolute/.. paths. Stored in inputs/bundle_v5/{loose,zip_novelty_calculations_3}; zip kept as-is. Pickles present, never loaded.
+Comparison vs bundle_v4/earlier (sha256):
+- CHANGED HEM_SCHEME_v1_2.md (7b11c423b4cf): 188 -> 189 lines, no headings added/removed; 15 changed lines; version line 1.2 (16:45) added: Theorem D‴, numerics-lane mismatches applied, HEM3 with degree pattern (pattern-dependent minimal degree; Daniel-Moore remark in construction-uniqueness row).
+- CHANGED SUM_STABILITY_PROOF.md (9379ac1c843d): 173 -> 200 lines; heading added "## 4b. Theorem D‴: the cubic family for complex z_L (proof)"; "## 6" retitled (locked degree-5 E; cubic settled in 4b); 37 changed lines. Identical to the zip's copy? loose vs zip copy checked by sha (same sizes 31660/24646).
+- CHANGED c13_sumstab_univariate.py (4d89ab7bbad0): single division by (1-c), asserts zero remainder, identity now scaled error vs (1-c)^2 K, verdict includes identity.
+- CHANGED exact_hem.py (3a74a3c1a831): adds E_DEG3_RATIONAL = Fractions [1,-11/16,5/24,-1/32]; float E_DEG3 attempt caught and reported; deg3 pass uses rational E.
+- NEW c18_complex_zL_cubic.py (613ce1a5805a); NEW c19_F_positivity.py (12c64dcbd908).
+- IDENTICAL to bundle_v4: all other scripts (common, hem_coefficients, c1-c12, c14-c16), c14/c15/c17 pickles, three .npy.
+Smoke runs: python -I -B, cwd scratchpad x4v5_smoke_20261015 (full captures *.out there).
+- exact_hem.py: exit 0, 1 s. Prints note that float E_DEG3 is off the feasible line (~4e-15); deg5 and deg3 (e=-1/32, Fraction E) identity residuals all Fraction(0). Self-test PASSES (no script-level assert error, unlike v4 exit 1). Last line: deg3 u=t residual [Fraction(0, 1)].
+- c13_sumstab_univariate.py: exit 0, 7 s. Prints "identity  M^3 Re s1 Re s2 |s1+conj(s2)|^2 = (1-c)^2 K(c,x):  max scaled error 2.14e-11  -> PASS" and verdict "ALL PROVED (univariate inequalities AND identity check): True". Confirmed: identity error printed and in verdict.
+- c18_complex_zL_cubic.py: exit 0, 7 s. F(y,theta) coefficients exact rationals at e=-1/32; min F on grid -5.9e-18 (rounding at theta~2pi, y~0); random Re s<0: 0 violations of Re x<0 in 20000, min Re x +0.387.
+- c19_F_positivity.py: exit 0, 2 s. Delta=u^5 q(u), q>0 by Sturm (0 roots); P, D positive; "F > 0 for all y, theta != 0: [PROVED]" at e=-1/32. Family: PROVED at -1/40, -327613/10000000, -1/24, -1/16, -1/8; not proved by certificate at -1/48, -1/60, -1/96.
+Last-30-line tails of each run are in the .out files.
+Docs copied as inputs/HEM_SCHEME_v1_2_bundle_v5.md and inputs/SUM_STABILITY_PROOF_bundle_v5.md. Chat note: inputs/NOTE_bundle_v5_chat.md.
