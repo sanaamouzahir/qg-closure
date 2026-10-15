@@ -22,6 +22,17 @@ import math
 import os
 import sys
 
+def lock_verdict(adm):
+    """Lock row from the per-case verdicts of the cases with an admissible rung. A case LOSS, or a final NEUTRAL
+    (no cell missing), already makes the arm not lockable whatever the missing cells say (lock rule: win on EVERY
+    case); PENDING only while the outcome can still change."""
+    if any(v == "LOSS" or v == "NEUTRAL" for v in adm):
+        return "not lockable"
+    if any(v == "PENDING" for v in adm):
+        return "PENDING"
+    return "LOCKABLE" if adm and all(v == "WIN" for v in adm) else "not lockable"
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 E31C = os.path.dirname(HERE)
 E31 = os.path.dirname(E31C)
@@ -118,12 +129,13 @@ def main():
         L.append("")
         for a in Q.ARMS:
             vs = rv[a]
-            if any(v.startswith("PENDING") for v in vs):
+            # a recorded LOSS is final: no missing cell can undo it (Opus judge 2026-10-15), so it outranks PENDING
+            if any(v.startswith("LOSS") for v in vs):
+                cv = "LOSS"
+            elif any(v.startswith("PENDING") for v in vs):
                 cv = "PENDING"
             elif all(v.startswith("n/a") for v in vs):
                 cv = "n/a (base fails every rung)"
-            elif any(v.startswith("LOSS") for v in vs):
-                cv = "LOSS"
             elif any(v.startswith("WIN") for v in vs):
                 cv = "WIN"
             else:
@@ -136,8 +148,7 @@ def main():
     for a in Q.ARMS:
         vs = case_v[a]
         adm = [v for v in vs.values() if not v.startswith("n/a")]
-        lock = ("PENDING" if any(v == "PENDING" for v in adm) else
-                ("LOCKABLE" if adm and all(v == "WIN" for v in adm) else "not lockable"))
+        lock = lock_verdict(adm)
         L.append("| %s | %s | %s |" % (a, " | ".join(vs[c] for c in Q.RUNGS), lock))
     L.append("")
     os.makedirs(os.path.dirname(OUT), exist_ok=True)

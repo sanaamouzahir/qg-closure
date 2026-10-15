@@ -1,3 +1,66 @@
-# HELD: slab WENO5-Z Stage-1 queue. No WENO fix approved (results/preS1_verdicts.json).
-# Regenerate with: python stage1/s1_percase.py --from-verdicts   (or --weno-fix <token>).
-# This file intentionally holds no ids.
+# E31 Stage 1 per case, NEW base -- SLABprm_64, accuracy block (spec v2.4 5.0, rulings 18 / 23 / 26; overnight orders 2026-10-14).
+# Base: WENO5-Z + exact products + WENO fix +fwr_fix, ramp default start, pe_pfloor; locked wins: none yet (WINS pending).
+# Candidates: oracle (comparator), +herm2 (two Hermite half-steps), +hermite (one-step, ramp fallback), +ts2, ramp. Reading rule 5.4.
+# Launch only when results/preS1_verdicts.json says stage1_ready_weno for this case.
+# Built by code/stage1/s1_percase.py (regenerate there; do not hand-edit). ASCII only.
+# (0) switch-off identity, FRESH id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP this chain.
+SMOKE|TGVm_64|x10|n22
+# (0b) GPU smoke of the +herm2 arm (skip-if-done across chains; a crash is a STOP)
+SMOKE|TGVm_64|x10|n3+e36+herm2
+# converged solve at 2/5/10 (Table B scheme-order columns; oracle first, E31 5.2a)
+OURS|SLABprm_64|x2|base+conv+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x5|base+conv+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x10|base+conv+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x2|base+conv+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x5|base+conv+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x10|base+conv+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x2|base+conv+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x5|base+conv+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x10|base+conv+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x2|base+conv+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x5|base+conv+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x10|base+conv+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x2|base+weno5z+e36+conv+fwr_fix
+OURS|SLABprm_64|x5|base+weno5z+e36+conv+fwr_fix
+OURS|SLABprm_64|x10|base+weno5z+e36+conv+fwr_fix
+# production solve, full ladder: oracle, herm2, hermite, ts2, ramp counterpart
+OURS|SLABprm_64|x1|base+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x2|base+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x3|base+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x5|base+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x10|base+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x20|base+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x32|base+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x50|base+e36+oracle+weno5z+fwr_fix
+OURS|SLABprm_64|x1|base+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x2|base+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x3|base+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x5|base+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x10|base+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x20|base+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x32|base+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x50|base+e36+herm2+weno5z+fwr_fix
+OURS|SLABprm_64|x1|base+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x2|base+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x3|base+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x5|base+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x10|base+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x20|base+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x32|base+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x50|base+e36+hermite+weno5z+fwr_fix
+OURS|SLABprm_64|x1|base+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x2|base+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x3|base+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x5|base+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x10|base+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x20|base+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x32|base+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x50|base+e36+ts2+weno5z+fwr_fix
+OURS|SLABprm_64|x1|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x2|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x3|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x5|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x10|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x20|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x32|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x50|base+weno5z+e36+fwr_fix

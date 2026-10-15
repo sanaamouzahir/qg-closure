@@ -117,3 +117,64 @@ These runs launch on GPU for all cases, alongside the WENO fix options on the WE
 ### 28. Reconstruction during the WENO fix; FD-equivalent accounting (14 Oct, late)
 "Yes weno gets fixed and in the meantime the cases approved with linear weight run with that with the pre stage 1 fixes and once weno is fixed it gets the same pre stage1 addons. So everything but the cloud blast slab and weak heater must get weno fixed for them or convergence fixed if the issue comes from that, the rest gets linear weights. Everybody gets exact products, but the wall and f count should count as if we had FD not exact JVP."
 - Coordinator's application: pre-Stage-1 runs use linear upwind-5 on every case (`+e36+lin` on cloud, blast, slab, weak heater); the WENO5-Z versions of those four get the same add-ons once the WENO fix is approved (held queue). Accounting = the E36 §3 FD-equivalent rule already coded (`e36_accounting` / `fd_equiv`: the family's FD f-law on the run's own n_p, n_K; wall with the tangents' time replaced by FD-f time). This SUPERSEDES the coordinator's earlier reading under ruling 25 ("one tangent = one f, tangent wall / 3"), which is withdrawn.
+
+## Autonomous Opus verdicts 2026-10-15 ~13:30 EDT (pre-Stage-1 items; overnight orders 2026-10-14 criteria 1a/1b/1c). Not Sanaa rulings: judge decisions under the orders' delegation, Sanaa may overturn any. Full per-cell tables: report/PRES1_LANDED_20261015.md.
+
+### 29. Pre-Stage-1 verdicts
+Consistency checks first (L003):
+- identity n7/n8/n9/n21 = 5.218646823913908e-9 / 5.344722958653048e-9 / 5.484508254404822e-9;
+- in-run vs offline scoring agree (weak heater 400x Hermite: 6.08e-5 vs 6.0785e-5);
+- WINS 90 recorded + 23 missing = 113 queued (124 = 90 + 34 base cells);
+- cloud WENO5-Z 50x / 100x bit-identical last-good error 1.8629e-4 at unit 100, explained by the fixed 6.25-unit ramp (same node sequence).
+- No contradiction, no STOP.
+
+- **(a) WENO fix, criterion 1c (APPROVED only if the previously failing WENO5-Z rungs complete AND the worst ratio vs live WENO5-Z over common saved units is <= 1.10):**
+  - **APPROVED arm = `+fwr_fix`** (weights frozen from the predictor + one live-weight correction pass) on:
+    - shocked cloud 64^3, 1x/2x/5x/10x: ratios 1.011 / 0.999 / 1.031 / 1.083; FD-eq f 9241 / 4645 / 2301 / 1217, raw f 2407 / 1207 / 487 / 247;
+    - blast 64^3, 1x/2x/5x: ratios 1.053 / 1.055 / 1.034; end errors vs the WENO5-Z ref 5.73e-6 / 3.87e-5 / 2.66e-4;
+    - slab 64^3, 10x: ratio 1.013, on one common unit; end error 5.24e-4.
+  - **REJECTED on the weak heater 128^3:**
+    - every arm fails 1c. fwr_fix completes 400x ext (9/9 steps, err 2.59e-4 at 4000), but is 3.553x worse than live WENO5-Z at unit 1600 (2.1645e-4 vs 6.0913e-5);
+    - the excess arises at the first regular step;
+    - the weak heater keeps linear upwind-5, and its WENO5-Z version stays held.
+  - All other arms (fwr_p, fwr_n, sweno6, sweno4) fail 1c everywhere: ratios 2-8600x, or rungs still failing.
+  - **Coverage limit:** the approval holds only on the tested rungs. Untested and still failing live: cloud 20-100x, blast 10/20x, slab 20/32/50x, weak heater 540-900x.
+  - **Cost of the fix:** about 1.5x FD-eq f per step vs live WENO5-Z where both ran (cloud 1x 23.2 vs 16.0; blast 1x 23.8 vs 15.9).
+- **(b) Cloud 128^3 grid check, criterion 1a: documented; RESOLUTION-LIMITED, not a clean PASS.**
+  - dx_diff 20/20 rows, restriction identity 3.5e-16.
+  - d = R(u_128) - u_64: scheme norm 5.6e-3 to 9.9e-3 (linear) / 4.8e-3 to 7.2e-3 (WENO5-Z). Per variable: transverse momenta 16-25 %, density 2.3-3.4 %, energy 2.4-5.8 %.
+  - d is already 5.8e-3 at t0 (independent 128^3 spin-up) and does not grow.
+  - d exceeds our temporal error at every completing 64^3 rung: 8.6-12x at the 62x ceiling (8.26e-4), up to 7.9e6x at 1x.
+  - The grid moves the ceiling in step-ratio units: 75x fails at 64^3 and completes at 128^3 (7.23e-5).
+  - **The cloud's WENO fix is "WENO residual", not "resolution":** live WENO5-Z still fails at 128^3 (1x step 863/1761, 2x 712/880, 5x 27/351, cap_hit). The finer grid delays the failure but does not cure it.
+  - Meaning: cloud 64^3 numbers are time-integration error vs the same-grid reference, never PDE error.
+  - No Stage-1 effect (the cloud is not in the trimmed Stage 1). A later cloud stage runs at 128^3 or labels it.
+- **(c) Taylor-Green late window 64^3/128^3 grid check: PASS (provisional), confirmed from dx_diff_TGVL.json.**
+  - Scheme norm 9.6e-4 to 1.44e-3, monotone; per variable <= 8.4e-3; 97-145x our 64^3 ceiling error 9.94e-6.
+  - Provisional because:
+    - only units 0-300 of the 600-unit 64^3 extended window are covered (the ceiling ends at unit 588);
+    - there are no paired scheme cells across the grids;
+    - the 128^3 verdict is inferred (no 256^3);
+    - the state-admission re-check is deployed, not submitted.
+- **(d) Cheap wins, criterion 1b: NO switch locks.** The Stage-1 base gains none.
+  - e1f1: LOSS on TGV P3 64^3 (150x fails at its last step; the base completes), TGV late 64^3 (98x error 1.18x) and KH lowest stiffness.
+  - e1f03: LOSS on TGV P3 64^3 (150x fails), TGV late 64^3 (98x error 1.13x), KH lowest stiffness and the hot bump.
+  - fftpc: LOSS on 9 cases, e.g. heaters at FD-eq wall 1.20-1.26x and TGV P3 150x fails. It wins only on Taylor-Green late.
+  - The TGVm_64 10x FD-eq wall ratios 0.686 / 0.732 / 1.056 are confirmed.
+  - The 23 missing cells (ceilings: the WINS successor job never ran) cannot change any lock verdict.
+  - The judge printed PENDING because wins_tables.py ranked PENDING above a recorded LOSS. This is a judge precedence defect, not a data contradiction. It is fixed in this commit (unit 6/6, judge unit 20/20); the per-cell verdicts are unchanged.
+- **(e) Stage 1:**
+  - **READY:** Taylor-Green P3 64^3 (accuracy), KH largest Mach 64^3 (cost reading; accuracy columns provisional until the KH dx difference lands), Taylor-Green 128^3 (cost), slab 64^3 linear (accuracy).
+  - **HOLD:** slab 64^3 WENO5-Z + fwr_fix. The judge says weno-ready; this verdict overrides it, because the fix is verified at 10x only while its Stage-1 queue includes 20/32/50x. Run the three fwr_fix cells at 20/32/50x first.
+  - **NOT READY:** hot bump 64^3. Its only open item is the grid check (DXA refs deployed, not submitted); the orders put convergence checks first, so wait, and launch on a pass.
+  - Base: exact products, FD-eq accounting, linear upwind-5, ramp start, no wins. WENO5-Z versions: + fwr_fix on the cloud, blast and slab within the verified rungs.
+  - Queues regenerated by s1_percase.py --from-verdicts. Nothing launched.
+- **(f) Addendum on Sanaa's two analysis requirements for the cheap wins** (report §4A / §4B):
+  - The 0.686x headline is Taylor-Green P3 **64^3**, rung 10. Its equal-error ratio is 0.688.
+  - At equal error (log-log interpolation along the factor-0.1 ladder, no extrapolation) every same-rung verdict stands. TGV late 98x has no equal-error point: the E1 errors 1.17e-5 / 1.12e-5 exceed every completing factor-0.1 cell. On the slab the error is non-monotone in M, so the same-rung ratio is the meaningful one.
+  - Heaters: E1 is not the binding test. At acceptance s_hat/e_est = 1e-2 to 1e-4, and G/G0 at acceptance and the errors are identical at factors 0.1 / 0.3 / 1.
+  - Strong heater, sum(e_est)/error = 1.28 / 0.62 / 0.48 at 90 / 450 / 2250x: e_est mildly under-estimates (~2x) at large dt, with >= 100x margin to the factor.
+  - Strong heater observed order at factor 0.1: p = 0.98 / 1.00 / 1.02 / 1.00 (10-450x) and 1.06 / 0.93 / 0.67 (1000-2600x), i.e. first order already (the ruling-17 order deficit). At factors 0.3 / 1 there is only one pair, 90->450, p = 0.998 = base.
+  - WINS lacks the rungs to fit an order at the loosened factors. Queue written, NOT launched: `code/queue_R_wins_h1order.txt` (sha256 8fbd1814..., identity n23, 14 cells, dry run 0 refused).
+  - FFT PC: heat-block (M^-1) share of the wall is 21-55 % on heaters, 23-47 % elsewhere. Heater CG per M^-1: Jacobi -> FFT 83.6 -> 81.6 and 169.5 -> 154.8 (strong), 73.3 -> 73.1 and 89.6 -> 88.5 (weak). FFT loses on the heaters (wall 1.20-1.26), so the preconditioner is not the remedy and the heater-cost hypothesis (item 1) is wrong as tested. It wins only on Taylor-Green late, so a per-family switch is not justified either.
+  - **PROPOSED RULING for Sanaa (not locked):** keep Jacobi; optionally allow FFT as a per-case switch on near-uniform-conductivity cases with Jacobi CG > ~40 per M^-1; close the heaters with the missing 2250x / 400x cells.

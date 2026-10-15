@@ -1462,3 +1462,46 @@ L = $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_l
 - Identity n7 / n8 / n9 / n21 at units 10/20/30: 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 each. MATCH, no STOP.
 - Tables: e31_tables.py (1000 ours cells, 533 comparators, 0 contradictions); preS1_judge.py (11 cases, 0 contradictions, stage1_ready False for all); s1_percase.py --from-verdicts (queues regenerated); wins_tables 124 cells. Stage 1 not launched.
 - E35 save_KHr64_x100: not submitted, PARKED (code and state not on ORCD; see E35 LOG). L-O1 1D runner relaunched 11:40 (rerunning 1d_wave_rest_r5_base_k3). X1 untouched.
+
+## [JUDGE] 2026-10-15 ~14:30 EDT - pre-Stage-1 verdicts: WENO fix, cloud and TGV grid checks, cheap wins (Opus judgment agent)
+Full report: report/PRES1_LANDED_20261015.md (plain English, formulas with file:line, full per-cell tables). Verdicts: spec/E31_rulings.md section 29 (autonomous Opus verdicts, Sanaa may overturn).
+
+Consistency (L003):
+- identity n7/n8/n9/n21 match;
+- in-run vs offline scoring agree (6.08e-5 vs 6.0785e-5);
+- WINS 90 recorded + 23 missing = 113 (124 = 90 + 34 base cells);
+- cloud WENO5-Z 50x/100x identical last-good error explained by the fixed ramp.
+- No STOP.
+
+Verdicts:
+- **WENO fix (1c):** APPROVED arm fwr_fix (frozen-from-predictor + one live-weight correction pass):
+  - cloud 1/2/5/10x, worst ratio vs live 1.011 / 0.999 / 1.031 / 1.083;
+  - blast 1/2/5x, 1.053 / 1.055 / 1.034;
+  - slab 10x, 1.013 (one common unit).
+  - REJECTED on the weak heater: all arms fail; fwr_fix completes 400x but is 3.55x worse at unit 1600.
+  - Approval holds on the tested rungs only (cloud 20-100x, blast 10/20x, slab 20/32/50x untested). Fix costs about 1.5x FD-eq f per step.
+- **Cloud 128^3 grid check (1a):** documented, RESOLUTION-LIMITED.
+  - dx scheme norm 4.8e-3 to 9.9e-3, transverse momentum 16-25 %; 8.6-12x our ceiling error; 75x completes on 128^3 but fails on 64^3.
+  - The WENO failure persists on 128^3 (cap hits at 1/2/5x), so the cloud fix is "WENO residual", not "resolution".
+- **TGV late grid check:** PASS (provisional), confirmed. Scheme norm <= 1.44e-3, all variables < 1 %; provisional for coverage, no paired cells, no 256^3, and the state re-check not submitted.
+- **Cheap wins (1b):** NO switch locks.
+  - e1f1 loses TGV P3 64^3 (150x ceiling), TGV late 64^3 (98x error 1.18x), KH lowest stiffness.
+  - e1f03 loses the same three plus the hot bump.
+  - fftpc loses 9 cases.
+  - The TGVm_64 10x ratios 0.686 / 0.732 / 1.056 are confirmed (64^3 grid). At equal error the verdicts are unchanged.
+  - Heaters: E1 is not binding (s_hat/e_est 1e-2 to 1e-4 at acceptance). Strong heater order at factor 0.1 is ~1.0 (the ruling-17 deficit); the loosened-factor ladder is too short to fit an order.
+  - FFT PC barely cuts heater CG (-0.3 % to -9 %) and loses there; heat share 21-55 % on heaters.
+- **Judge defect** (PENDING outranked a recorded LOSS in wins_tables.py, so preS1_judge held every case) fixed: lock_verdict + LOSS precedence; unit 6/6, preS1_judge_unit 20/20; regenerated wins_tables (per-cell verdicts unchanged), preS1_verdicts.json, s1_percase --from-verdicts. Not an incident on data; noted here.
+
+Stage 1:
+- READY: TGV P3 64^3, KH largest Mach 64^3 (cost), TGV 128^3 (cost), slab 64^3 linear.
+- HOLD: slab WENO5-Z + fwr_fix (verified at 10x only; its queue has 20/32/50x). This overrides the judge's weno-ready.
+- NOT READY: hot bump. Grid check pending; launch on pass.
+- Nothing launched.
+
+READY-NOT-LAUNCHED (for Sonnet):
+- `code/queue_R_wins_h1order.txt`, sha256 8fbd181465706aeb79d270bf82f86f7b0ac05af2c329f729bde73ac4b72ed312 (identity n23; strong-heater order ladder at factors 0.3 / 1; 14 cells, ~2.3 GPU-h).
+- Deploy with deploy_e31.sh, then: `sbatch -J e31_H1ord -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wins_h1order.txt,E31_NICE=200 e31_job.slurm`.
+- Priority below the DXA grid checks.
+
+Proposed ruling for Sanaa (not locked): FFT heat PC stays off; optional per-case switch only on near-uniform-conductivity cases.

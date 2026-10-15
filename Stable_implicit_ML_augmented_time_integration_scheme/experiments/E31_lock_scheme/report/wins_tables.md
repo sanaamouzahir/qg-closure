@@ -110,7 +110,7 @@ Rungs: ceiling 20 (linear + exact); 2 low; 5 mid
 | 20 base | e1f03 | not recorded | | | | | | | | PENDING |
 | 20 base | fftpc | not recorded | | | | | | | | PENDING |
 
-Case verdict: e1f1 WIN; e1f03 PENDING; fftpc PENDING; combination e1f1+fftpc at the mid rung: LOSS (wall x1.10)
+Case verdict: e1f1 WIN; e1f03 PENDING; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.10)
 
 ## BLOBcm_64
 
@@ -132,7 +132,7 @@ Rungs: ceiling 62 (linear + exact); 5 low; 20 mid
 | 62 base | e1f03 | not recorded | | | | | | | | PENDING |
 | 62 base | fftpc | not recorded | | | | | | | | PENDING |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc PENDING; combination e1f1+fftpc at the mid rung: LOSS (wall x1.05)
+Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.05)
 
 ## B2_64
 
@@ -180,7 +180,7 @@ Rungs: ceiling 2450 (no reference error at 2450: not a reference rung) + 2000 (l
 | 2450 base | e1f03 | not recorded | | | | | | | | PENDING |
 | 2450 base | fftpc | not recorded | | | | | | | | PENDING |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc PENDING; combination e1f1+fftpc at the mid rung: LOSS (wall x1.07)
+Case verdict: e1f1 PENDING; e1f03 LOSS; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.07)
 
 ## H1_128
 
@@ -202,7 +202,7 @@ Rungs: ceiling 2250 (2600 has 4 steps); 450 = the X1 what-if's -17% cell; 90 low
 | 2250 ext | e1f03 | not recorded | | | | | | | | PENDING |
 | 2250 ext | fftpc | not recorded | | | | | | | | PENDING |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc PENDING; combination e1f1+fftpc at the mid rung: LOSS (wall x1.26)
+Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.26)
 
 ## Q1a_128
 
@@ -224,7 +224,7 @@ Rungs: linear + exact admissible 50-400 only (10x / 20x fail); 50 low, 90 mid, 4
 | 400 ext | e1f03 | not recorded | | | | | | | | PENDING |
 | 400 ext | fftpc | not recorded | | | | | | | | PENDING |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc PENDING; combination e1f1+fftpc at the mid rung: LOSS (wall x1.07)
+Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.07)
 
 ## TGVL_128
 
@@ -252,7 +252,7 @@ Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc PENDING; combination e1f1+fftpc
 
 | arm | TGVm_64 | TGVL_64 | KHr_64 | KHm_64 | SLABprm_64 | BLOBcm_64 | B2_64 | HOT_64 | H1_128 | Q1a_128 | TGVL_128 | lockable |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| e1f1 | LOSS | LOSS | LOSS | WIN | WIN | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
-| e1f03 | LOSS | LOSS | LOSS | WIN | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
-| fftpc | LOSS | WIN | LOSS | LOSS | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING |
+| e1f1 | LOSS | LOSS | LOSS | WIN | WIN | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | not lockable |
+| e1f03 | LOSS | LOSS | LOSS | WIN | PENDING | PENDING | PENDING | LOSS | PENDING | PENDING | PENDING | not lockable |
+| fftpc | LOSS | WIN | LOSS | LOSS | LOSS | LOSS | PENDING | LOSS | LOSS | LOSS | PENDING | not lockable |
 

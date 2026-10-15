@@ -1,0 +1,31 @@
+# E31 WINS follow-up (Opus judge 2026-10-15, Sanaa requirement A): observed temporal order of the STRONG HEATER 128^3
+# ladder at E1 acceptance factors 0.1 (current scheme, all rungs already recorded), 0.3 (+e1f03) and 1.0 (+e1f1).
+# Question: does the order drop as the factor loosens?  If it does, the factor's heater saving is borrowed from
+# accuracy and the every-case lock rule rejects it.  One change per cell against the recorded factor-0.1 cell of the
+# same id without the switch (exact products +e36, linear upwind-5, ramp start, Stage-0 reference errors in-run).
+# Factor-0.1 baseline (recorded): base+e36 at 10/20/50/90/450 (window 9000 units), ext+e36 at 1000/1500/2250/2600
+# (extended window 13000 units); errors 1.58e-6 / 3.11e-6 / 7.79e-6 / 1.42e-5 / 7.07e-5 and 1.82e-4 / 2.80e-4 /
+# 4.08e-4 / 4.49e-4 (pair orders 0.98 / 1.00 / 1.02 / 1.00 and 1.06 / 0.93 / 0.67).
+# Already recorded at both loosened factors: 90 and 450 (pair order 90->450 = 0.998 at both).  Ids shared with
+# queue_R_wins.txt (2250) are skipped if recorded (skip-if-done).  Cheap cells first; est. ~2.3 L40S GPU-h in all
+# (2 x the factor-0.1 entry walls: 10x 1767 s, 20x 927, 50x 410, 1000x 187, 1500x 199, 2250x 261, 2600x 317).
+# Launch (Sonnet, from code/, via orcd_call.sh after deploying this file; nice 200, mit_normal_gpu or preemptable):
+#   sbatch -J e31_H1ord -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wins_h1order.txt,E31_NICE=200 e31_job.slurm
+# (0) switch-off identity, FRESH id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+SMOKE|TGVm_64|x10|n23
+# (1) extended-window rungs (cheap)
+OURS|H1_128|x1000|ext+e36+e1f1
+OURS|H1_128|x1000|ext+e36+e1f03
+OURS|H1_128|x1500|ext+e36+e1f1
+OURS|H1_128|x1500|ext+e36+e1f03
+OURS|H1_128|x2250|ext+e36+e1f1
+OURS|H1_128|x2250|ext+e36+e1f03
+OURS|H1_128|x2600|ext+e36+e1f1
+OURS|H1_128|x2600|ext+e36+e1f03
+# (2) production-window low rungs
+OURS|H1_128|x50|base+e36+e1f1
+OURS|H1_128|x50|base+e36+e1f03
+OURS|H1_128|x20|base+e36+e1f1
+OURS|H1_128|x20|base+e36+e1f03
+OURS|H1_128|x10|base+e36+e1f1
+OURS|H1_128|x10|base+e36+e1f03
