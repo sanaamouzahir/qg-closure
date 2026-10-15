@@ -1,0 +1,860 @@
+                                                                                                                                     SIAM J. NUMER. ANAL.                                                   (C) 1981 Society for Industrial and Applied Mathematics
+                                                                                                                                     Vol. 18, No. 5, October 1981                                                            0036-1429/81/1805-0005 $01.00/0
+
+
+
+                                                                                                                                                     ON THE EXPONENTIAL FITTING OF COMPOSITE,
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                    MULTIDERIVATIVE LINEAR MULTISTEP METHODS*
+                                                                                                                                                                                     J. R. CASH
+
+                                                                                                                                           Abstract. Exponentially fitted composite, multiderivative linear multistep methods of orders up to 5 are
+                                                                                                                                     derived. A numerical investigation of these formulae indicates that they may be A-stable for all choices of the
+                                                                                                                                     fitting parameters. An important aspect of the class of integration formulae considered is that each formula
+                                                                                                                                     contains a "built-in" local error estimate--a facility lacking in most other exponentially fitted formulae. Some
+                                                                                                                                     preliminary numerical results are given and these show that, for problems for which exponential fitting is
+                                                                                                                                     appropriate, the new formulae provide a large saving in computational effort compared with conventional
+                                                                                                                                     ones.
+
+
+                                                                                                                                          1. Introduction. The idea of using exponentially fitted formulae for the approxi-
+                                                                                                                                     mate numerical integration of certain classes of stiff systems of first order ordinary
+                                                                                                                                     differential equations of the form
+
+                                                                                                                                     (1.1)                                 d__y_y -f(x, y),         y(x0)      yo
+                                                                                                                                                                            dx
+                                                                                                                                     has recently received considerable attention [2], [5], [6], [9]. The basic idea behind
+                                                                                                                                     exponential fitting, which was originally proposed by Liniger and Willoughby [9], is to
+                                                                                                                                     derive integration formulae containing free parameters (other than the steplength of
+                                                                                                                                     integration) and then to choose these parameters so that a given function exp (qo),
+                                                                                                                                     where qo is real, satisfies the integration formula exactly. Liniger and Willoughby
+                                                                                                                                     derived three 1-step integration formulae with orders ranging from 1 to 3 and they
+                                                                                                                                     showed that for all choices of the fitting parameter qo their formulae are A-stable. The
+                                                                                                                                     derivation of higher order exponentially fitted formulae based on linear k-step methods
+                                                                                                                                     with k > 1 is rather more difficult. However, Jackson and Kenue [6] have derived a
+                                                                                                                                     fourth order exponentially fitted formula which is based on a linear 2-step formula and
+                                                                                                                                     which is effectively A-stable. All of the methods which we have cited are deficient in the
+                                                                                                                                     sense that they do not attempt to estimate the local truncation error of the formula
+                                                                                                                                     being used. This makes the control of the steplength h very difficult and can lead to gross
+                                                                                                                                     inefficiencies if an appropriate value of h is not used.
+                                                                                                                                          The aim of the present paper is to derive exponentially fitted formulae of orders 2
+                                                                                                                                     to 5 which may be A-stable for all choices of the fitting parameters and which contain a
+                                                                                                                                     "built-in" local error estimate. This error estimate may be used as a basis of a step
+                                                                                                                                     control procedure, and the resulting variable step formulae have been found to be
+                                                                                                                                     particularly efficient in the transient phase of the range of integration. It needs to be
+                                                                                                                                     emphasized that exponential fitting is really applicable to only a limited class of stiff
+                                                                                                                                     systems, i.e., to systems having a Jacobian matrix which ,is in some sense slowly varying,
+                                                                                                                                     with all the eigenvalues of large modulus of this Jacobian lying in two or fewer clusters.
+                                                                                                                                     For this reason we are not proposing our exponentially fitted formulae as the basis for
+                                                                                                                                     an efficient general purpose algorithm. However for systems for which exponential
+                                                                                                                                     fitting is appropriate, and these can often be recognized through some knowledge of the
+                                                                                                                                     physical behavior of the solution, it is usually found that exponentially fitted integration
+                                                                                                                                     formulae are substantially more efficient than conventional ones.
+
+
+                                                                                                                                              Received by the editors January 26, 1979, and in final revised form September 2, 1980.
+                                                                                                                                             fDepartment of Mathematics, Imperial College, South Kensington, London SW7 2AZ, England.
+
+                                                                                                                                                                                              808
+                                                                                                                                                             EXPONENTIAL FITTING OF MULTISTEP METHODS                             809
+
+                                                                                                                                          The algorithms to be derived in this paper are based on composite, multiderivative
+                                                                                                                                     linear multistep methods. These are similar in structure to the advanced multistep
+                                                                                                                                     formulae of Williams and de Hoog [11] and to the heavily implicit formulae of Bickart
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                      1]. However, the way in which our composite linear multistep methods will be used in
+                                                                                                                                     practice differs fundamentally from that proposed in [1] and [11].
+                                                                                                                                           In 2 we introduce the particular class of composite linear multistep methods, to be
+                                                                                                                                     discussed in this paper. In 3 we derive exponentially fitted formulae of orders 2 to 5.
+                                                                                                                                     We have not been able to obtain any analytic results regarding the stability of these
+                                                                                                                                     formulae but a numerical investigation (described fully in 3) indicates that they may be
+                                                                                                                                     A-stable for all choices of the fitting parameters. In 4 we examine some of the
+                                                                                                                                     important computational aspects associated with our formulae, and in 5 we present
+                                                                                                                                     some numerical results comparing our formulae with certain existing ones.
+                                                                                                                                         2. Composite linear multistep formulae. The general form taken by the
+                                                                                                                                     composite linear multistep formulae (CLMF) considered in this paper is
+                                                                                                                                                                   k                k+l                  k
+                                                                                                                                     (2.1)                         Z ciy.+i        h Z if+i + ha Z Yig+i,
+                                                                                                                                                                  i=0               /=0                 1=0
+
+                                                                                                                                     where Y,+i is the approximate numerical solution obtained at x,+i, f,+j =-f(x,+j, y,+.)
+                                                                                                                                     and
+                                                                                                                                                                                    dr(x, y (x))
+                                                                                                                                                                          g,+i
+                                                                                                                                                                                          dx           Yn+i"
+                                                                                                                                     We note that if/3k+1 0, formula (2.1) reduces to a conventional second derivative
+                                                                                                                                     linear multistep formula and so we will be concerned exclusively with the case flk +1 # 0
+                                                                                                                                     from now on. Associated with (2.1) there is a conventional second derivative linear
+                                                                                                                                     multistep method given by
+                                                                                                                                                                   k                  k                   k
+                                                                                                                                     (2.2)                         Y diy.+i h 2 flL+i + h 2 Z 37ig.+
+                                                                                                                                                                  j=o         /=o           1=o
+
+                                                                                                                                     We will use these two formulae as a predictor-corrector pair, with (2.2) serving as the
+                                                                                                                                     implicit "predictor" and (2.1) serving as the corrector. The strategy for doing this can be
+                                                                                                                                     described in the following way. We assume that the required solution has already been
+                                                                                                                                     computed at the points x+i, 0 _-< / =< k 1, and that we wish to compute the approximate
+                                                                                                                                     solution at x,+,.
+                                                                                                                                             1) Compute p,+ as the solution of (2.2).
+                                                                                                                                             2) Compute f,,+, =-f(x,,+,, y.+k) and g.+ =--g(x,,+,, y.+).
+                                                                                                                                             3) Compute 7.++ as the solution of
+                                                                                                                                             k-2
+                                                                                                                                              Z       +;+1    hd,.L       h Yig,,+i+l) + d,_ ,,+, -’hfl,_a f,,+,   h 2"yk-ln+ k
+                                                                                                                                             /=0
+
+                                                                                                                                                   --Ck Y,+k+a + hkf,,+k+a + hZYkg,,+k+a.
+                                                                                                                                             4) Compute f,+k+l----f(x,+,+, y,+,+).
+                                                                                                                                             5) Compute y,+ as the solution of
+                                                                                                                                                              k                k                   k
+                                                                                                                                                              Z oziYn+i   h Z ifn+i q- 62 Z Tign+i +hk+IL+k+l"
+                                                                                                                                                             i=o              i=0              i=o
+
+                                                                                                                                     From now on we will refer to the complete scheme defined by steps 1)-5) as the
+                                                                                                                                     composite integration formula. In this section we will not be concerned with the
+                                                                                                                                     810                                         J.R. CASH
+
+
+                                                                                                                                     practical difficulties associated with the implementation of this approach. Instead, we
+                                                                                                                                     will postpone a discussion of these problems until 4. The main reason for listing steps
+                                                                                                                                     1)-5) is to outline our general approach. This approach is rather novel although a
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     special case has been considered elsewhere by the author in the derivation of nonex-
+                                                                                                                                     ponentially fitted formulae [3]. When we are deriving exponentially fitted composite
+                                                                                                                                     linear multistep methods the approach is to allow both (2.1) and (2.2) to contain free
+                                                                                                                                     parameters other than h. Then in order to fit our composite integration formula to the,
+                                                                                                                                     parameter q0 (i.e., so that exp (qo) satisfies the composite integration formula exactly)
+                                                                                                                                     we choose the free parameters in (2.1) and (2.2) so that both formulae are fitted to qo. It
+                                                                                                                                     is straightforward to show by standard arguments that if (2.2) is of order p and (2.1) is of
+                                                                                                                                     order p+ 1, and the algebraic equations defining 37+k, y+k and 37++1 are solved
+                                                                                                                                     exactly, then the composite integration formula is of order p + 1. The most straightfor-
+                                                                                                                                     ward way of proceeding at this stage is to consider some particular formulae, and this we
+                                                                                                                                     do in the next section.
+                                                                                                                                          3. Some particular formulae.
+                                                                                                                                          A formula of order 2. To derive our first integration formula we consider (2.1) and
+                                                                                                                                     (2.2) for the case k 1 and with %. /. 0 for all j. The predictor formula correspond-
+                                                                                                                                     ing to (2.2) and containing one free parameter is
+
+                                                                                                                                     (3.1)                       yn+l_ y,        h{ay,n+l + (1- a)y,},
+                                                                                                                                     while the corrector formula corresponding to (2.1) is given by
+
+                                                                                                                                                           y,+l- y,    h{ry’+2 + (1/2- 2r)y’+ +(+ r)y,}.
+                                                                                                                                     If formulae (3.1) and (3.2) are now fitted to the real parameter qo (i.e., so that both
+                                                                                                                                     formulae integrate the scalar equation y’= A0 y, q0 hA0 exactly) we find after rear-
+                                                                                                                                     rangement that
+                                                                                                                                                                (exp (qo)- 1)/qo- 1
+                                                                                                                                                           a
+                                                                                                                                                                    exp (qo)- 1
+                                                                                                                                     (3.3)
+                                                                                                                                                                (exp (qo)- 1)/qo- exp (qo)/2-
+                                                                                                                                                            r
+                                                                                                                                                                    exp (2qo)- 2 exp (qo)+ 1
+
+                                                                                                                                     We now consider the stability aspects of our composite formula based on (3.1) and (3.2).
+                                                                                                                                     Applying steps 1) to 5) of 2 to the scalar test equation y’= Ay for the particular case
+                                                                                                                                     where (3.1) is the predictor and (3.2) is the corrector, we obtain from step 1)
+
+                                                                                                                                                                   ;+1      1 +(1-a)q
+                                                                                                                                                                                                q       hA,
+                                                                                                                                                                    y          1 aq
+
+                                                                                                                                     and from step 3)
+                                                                                                                                                                                                    2
+                                                                                                                                                                                    + (1
+                                                                                                                                                                         )7,+2
+                                                                                                                                                                          y      (1 1 a)q) aq
+                                                                                                                                     Finally from step 5) we have
+
+                                                                                                                                                     y+l-y=q r                           yn+(1/2-2r)y"+l+(1/2+r)y
+                                                                                                                                                                          1-aq       /
+                                                                                                                                                         EXPONENTIAL FITTING OF MULTISTEP METHODS                                    811
+
+                                                                                                                                     which gives after rearrangement
+                                                                                                                                                            n+l     1 + rq((1 + (1 a)q)/(1 aq)) + ( + r)q
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                             y.                       1-(1/2-2r)q
+                                                                                                                                     (3.4)
+                                                                                                                                                                    R (q) (say).
+                                                                                                                                     It is straightforward to find the conditions which a and r need to satisfy such that
+                                                                                                                                     ]y//yl< 1 for all q with Re (q)<0. Necessary and sufficient conditions for this
+                                                                                                                                     inequality to hold are given by application of the maximum modulus theorem and are
+                                                                                                                                            (i) [R (q)[ _-< 1 on Re (q) 0,
+                                                                                                                                           (ii) R (q) analytic in Re (q) < 0.
+                                                                                                                                     If condition (i) holds it follows that R (q) is analytic at q -c and thus (i) and (ii) will
+                                                                                                                                     guarantee A-stability by the maximum modulus theorem. It can easily be shown that,
+                                                                                                                                     for our problem, condition (i) gives
+                                                                                                                                                                                    ra 2
+
+                                                                                                                                     (3.5a)
+                                                                                                                                                                         2
+                                                                                                                                                                      r (1/2- a)
+                                                                                                                                                                                   +-< O,
+                                                                                                                                                                      r(-1 + 2a + 4a:) + r:(-8a) < 0,
+                                                                                                                                     while condition (ii) gives the two inequalities
+                                                                                                                                     (3.5b)                                a>0,       r<1/4.
+                                                                                                                                     We have been unable to show analytically that inequalities (3.5a) and (3.5b) are
+                                                                                                                                     satisfied for all qo (-, 0]. However by numerically plotting the values of a and r for a
+                                                                                                                                     large sample, S, of qo using the relations (3.3) (and this is computationally a very simple
+                                                                                                                                     procedure) it was found that a is monotonically increasing and r is monotonically
+
+
+                                                                                                                                     and for qo -c, and at qo 0 we have a              r   ,
+                                                                                                                                     decreasing for all qo S. The values of a and r for a particular subset of S are given in
+                                                                                                                                     Table 3.1. It may also be shown analytically that a and r have finite limits both for qo 0
+                                                                                                                                                                                               while at qo -c we have a 1,
+
+                                                                                                                                                                                 TABLE 3.1
+                                                                                                                                                                  Parameter values a and as a function of qo.
+
+                                                                                                                                                                    qo
+
+                                                                                                                                                                    -1.0            0.5820          -0.1297
+                                                                                                                                                                    -2.0            0.6565          -0.1818
+                                                                                                                                                                    -5.0            O.8068          -0.3089
+                                                                                                                                                                   -20.0            0.9500          -0.4500
+                                                                                                                                                                  -2OO.O            0.9975          -0.4975
+
+
+                                                                                                                                     r   -1/2. It is easy to verify analytically that inequalities (3.5a, b) are satisfied if a -> 1/2 and
+                                                                                                                                     r-<-z. These numerical results indicate that our composite integration procedure
+                                                                                                                                     based on formulae (3.1) and (3.2) may be A-stable for all choices of the fitting
+                                                                                                                                     parameter.
+                                                                                                                                          We note in passing that the corrector formula by itself is unstable at q 0. This may
+                                                                                                                                     be seen by the following example" The characteristic polynomial of (3.2) for r 0 is of
+                                                                                                                                     the form
+                                                                                                                                                                             x-l-q(rx2+ux +v).
+                                                                                                                                     As q   0 one of the zeros of this polynomial tends to infinity. Despite this, the stability
+                                                                                                                                     properties of the composite integration formula are satisfactory.
+                                                                                                                                     812                                       J.R. CASH
+
+
+                                                                                                                                          A formula of order 3. In order to obtain a third order exponentially fitted com-
+                                                                                                                                     posite integration formula, we turn our attention to linear multistep methods employing
+                                                                                                                                     second derivatives. Our aim is to derive a third order composite formula containing two
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     free parameters. The second order formula corresponding to (2.2) with k 1 and
+                                                                                                                                     containing two free parameters is given by
+
+                                                                                                                                     (3.6)     Yn+- Y          (1 + a)y’n+X +(1-a)y’}           ---{(b+a)y" -(b a)y},
+                                                                                                                                                                                                                  n+l
+
+
+                                                                                                                                     while the third order formula corresponding to (2.1) with k                      1 and containing two free
+                                                                                                                                     parameters is
+
+
+
+
+                                                                                                                                                                                    --
+                                                                                                                                     (3.7)                      n+2 t-syn+l   +(1-r-s)y,,}+h                      -2r-       Yn+l+        Yn."
+                                                                                                                                     If we now fit these two formulae to qo and q and let
+
+                                                                                                                                                                 Cg    exp (qi) 1-                   1
+                                                                                                                                                                                                          2
+
+                                                                                                                                                                 Ai exp (qi)       (qi q2i]
+                                                                                                                                                                                        4
+                                                                                                                                                                                                qi
+                                                                                                                                                                                                2
+                                                                                                                                                                                                         qi
+                                                                                                                                                                                                         4
+                                                                                                                                                                                                                      i=0, 1,
+                                                                                                                                                                         2
+                                                                                                                                                                       qi      2exp (qi)
+
+
+
+
+                                                                                                                                                                                                              -
+                                                                                                                                                                 Bi           q
+                                                                                                                                                                        -4         4
+                                                                                                                                     then a =(B1Co-BoC1)/(B1Ao-BoA1), b =(AICo-AoC1)/(A1Bo-BIAo). Similar-
+                                                                                                                                     ly, if we set
+
+                                                                                                                                                                                   ( q,6 1 qg
+                                                                                                                                                                                                              2
+
+                                                                                                                                                                  T    exp (qg) 1
+                                                                                                                                                                                            ]
+
+                                                                                                                                                                 Rg    qg exp (2qg) qg- 2q exp (qg)                              0, 1,
+
+                                                                                                                                                                    Si =exp   (qi)(qg- -qi-q-L2
+                                                                                                                                     we have
+                                                                                                                                                                    S To So T1                  R To R o T1
+                                                                                                                                                               r-                        $--
+                                                                                                                                                                    RoS1-R1So’                  R1So-RoS1
+                                                                                                                                     Applying (3.6) to the scalar test equation y’= ay and setting q                      ha, we have
+                                                                                                                                                        y,+l     l+(1-a)q/2+(b-a)q2/4
+                                                                                                                                                         Y,,-l_(l+a)q/2+(b+a)q2/4=R(q) (say).
+                                                                                                                                     Applying (3.7) to the same scalar test equation, we have
+                                                                                                                                                      y,+       l +rql(q)+(1-r-s)q+(1/2-s/2)q
+                                                                                                                                                                                                                        R (q).
+                                                                                                                                                        Yn            1 sq -(- 2r s/2)q 2
+                                                                                                                                     In order to examine the stability properties of our composite integration formula, we
+                                                                                                                                     again make use of the maximum modulus theorem. Necessary and sufficient conditions
+                                                                                                                                     for R (q) to be analytic in Re (q)< 0 are
+                                                                                                                                                                                                                  s
+                                                                                                                                                             l+a>0, b+a>0, s>0,
+                                                                                                                                                                                                     -2r-<0.
+                                                                                                                                                           EXPONENTIAL FITTING OF MULTISTEP METHODS                                       813
+
+                                                                                                                                     Again, we have been unable to obtain any analytical results regarding the behavior of
+                                                                                                                                     the parameters a, b, r and s. However the behavior of these parameters may be
+                                                                                                                                     investigated by the following numerical procedure. Fix the value of qo and compute the
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     values of a, b, r and s from their defining relations for a sample of values of q in the
+                                                                                                                                     range (-c, 0]. Carry out this procedure again with a different value of qo and continue
+                                                                                                                                     this for a whole range of qo (-, 0]. In this way we may compute the values of a, b, r
+                                                                                                                                     and s for a subset, S, of points in the complex left half-plane (in practice we took 10,000
+                                                                                                                                     sample points). The results obtained from this numerical investigation showed that the
+                                                                                                                                     above inequalities are satisfied for all qo, q S indicating that R (q) may be analytic in
+                                                                                                                                     Re (q)< 0. The behavior of the parameters a, b, r and s indicated by this numerical
+                                                                                                                                     approach is given in Table 3.2. In deriving the expressions for a, b, r and s we have
+                                                                                                                                     assumed that qoqa, but meaningful expressions are obtained using continuity
+
+
+                                                                                                                                                                                       TABLE 3.2
+                                                                                                                                                         Parameter values associated with the 3rd order formula as a function of qo.
+
+                                                                                                                                               qO          range of a            range of b          range of                range of s
+
+                                                                                                                                               -0.1       (0.000, 0.338)        (0.333, 0.339)     (0.000, 0.043)        (0.500, 0.667)
+                                                                                                                                               -0.5       (0.019, 0.362)        (0.333, 0.362)     (0.009, 0.051)        (0.539, 0.667)
+                                                                                                                                               -2.0       (0.068, 0.456)        (0.334, 0.456)     (0.014, 0.082)        (0.555, 0.666)
+                                                                                                                                               -6.0       (0.167, 0.682)        (0.336, 0.682)     (0.024, 0.176)        (0.593, 0.666)
+                                                                                                                                              -20.0       (0.275, 0.900)        (0.337, 0.900)     (0.036, 0.283)        (0.639, 0.666)
+                                                                                                                                              -50.0       (0.312, 0.960)        (0.338, 0.960)     (0.040, 0.313)        (0.655, 0.666)
+                                                                                                                                             -2OO.0       (0.332, 0.990)        (0.339, 0.990)     (0.042, 0.328)        (0.664, 0.666)
+                                                                                                                                             -103         (0.338, 0.998)        (0.339, 0.998)     (0.043, 0.332)        (0.666, 0.666)
+                                                                                                                                             -104         (0.339, 1.000)        (0.339, 1.000)     (0.043, 0.333)        (0.666, 0.666)
+                                                                                                                                             -108         (0.339, 1.000)        (0.339, 1.000)     (0.043, 0.333)        (0.666, 0.666)
+
+
+
+                                                                                                                                     arguments as qo q with ql fixed. In the limit qo ql we obtain a fit to order 1 in the
+                                                                                                                                     sense of Liniger and Willoughby, [9, p. 53], at q.
+                                                                                                                                          Having shown numerically that R (q) may be analytic in Re (q)< 0 it remains to
+                                                                                                                                     show that IR(q)l<= 1 on Re (q)=0. Again we do this using an entirely numerical
+                                                                                                                                                                                                                          IR
+                                                                                                                                     approach in the following way. For all qo, q S compute the value of (i/3)1 for a range
+                                                                                                                                     of values of 3 e (-c, ). (In practice we took 200 sample points in this range.) This is
+                                                                                                                                     again a particularly straightforward, easily checkable numerical procedure. For all
+                                                                                                                                                                           IR
+                                                                                                                                     points chosen it was found that (iB)l --< 1, indicating that our integration formula may
+                                                                                                                                     be A-stable for all choices of the fitting parameters qo and q l.
+                                                                                                                                          A formula of order 4. In order to derive an exponentially fitted composite
+                                                                                                                                     integration formula of order 4 we consider linear multistep formulae employing second
+                                                                                                                                     derivatives and containing one free parameter. As a predictor we use the third order
+                                                                                                                                     formula
+
+
+
+
+                                                                                                                                                                                      -
+                                                                                                                                     (3.8)            Yn+l--Yn--h{t’Y n+l +(1-r)y}+h 2           { (61---)Yn+1 (31---)Y),
+                                                                                                                                                                                                                 "b
+                                                                                                                                                                                                                         r
+
+
+                                                                                                                                     and as a corrector we use the fourth order formula
+                                                                                                                                                             Y,,,+l- Y,,   h{ay’ +z + (4a + 1/2)y’,,+1 + (1/2- 5a)y,,}
+                                                                                                                                     (3.9)
+                                                                                                                                                                           + h2{(- 4a)y+l + (- 2a)y }.
+                                                                                                                                     814                                               J.R. CASH
+
+                                                                                                                                     If we now fit (3.8) to the real parameter qo, the expression for r is
+                                                                                                                                                                            exp (qo)(1 q/6) 1 qo- qo/3
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                                    y--
+                                                                                                                                                                             exp (qo)(qo- qo/2) qo- qo/2
+                                                                                                                                     Similarly, if we fit (3.9) to qo, the expression for a is
+                                                                                                                                                                  exp (qo)(1 qo/2 + q/12) 1 qo/2 q/12
+                                                                                                                                                            a--
+                                                                                                                                                                  exp (qo)(4qo-4qo)+ qo exp (2qo)- 5qo- 2qo"
+                                                                                                                                     Applying the predictor-corrector pair (3.8), (3.9) to the scalar test equation y’= ,y and
+                                                                                                                                     putting q hA, we obtain from (3.8)
+                                                                                                                                                                   Yn+l       1 + (1    r)q + (- r/2)q 2
+                                                                                                                                                                                 l_rq_(_r/2)q2
+                                                                                                                                                                                                           =/(q)
+                                                                                                                                                                    Yn
+                                                                                                                                     and from (3.9) we obtain
+                                                                                                                                                                            1 + (1/2- 5a)q + (- 2a)q 2 + aql2(q)
+                                                                                                                                                                                   1 (4a + 1/2)q + ( + 4a)q
+                                                                                                                                     (3.10)
+                                                                                                                                                                        =R(q)           (say).
+                                                                                                                                     We recall that necessary and sufficient conditions for IR (q)l < 1 for all q with Re (q) < 0
+                                                                                                                                     are given by
+                                                                                                                                           (i) R (q) analytic for Re (q) < 0,
+                                                                                                                                          (ii) IR (q)l <- 1 on Re (q) 0.
+                                                                                                                                     Necessary and sufficient conditions for R (q) to be analytic, i.e., that there are no zeros in
+                                                                                                                                     the denominator of R (q), for Re (q)< 0, are
+                                                                                                                                                                                                  Y
+                                                                                                                                                                        +4a >0,               -<0,         r>0.
+
+                                                                                                                                     It may be shown that r and a both have finite limits at 0 and -oo, and that these are
+                                                                                                                                     given by
+                                                                                                                                                 limr(q) 1/2, lima(q) -1.o, lim r(q)=, lim a(q)-4.
+                                                                                                                                                  =0q          =0       q     q                q
+
+
+                                                                                                                                     Again we use a numerical procedure to examine the behavior of our parameters. By
+                                                                                                                                     plotting the values of r(q) and a(q) for a large sample of values of q in the range (-oe, 0]
+                                                                                                                                     it was found that r(q) is monotonically increasing and a (q) is monotonically decreasing
+                                                                                                                                     over this sample. This suggests that r [1/2, ] and a e[-0, ]. It is easy to verify
+                                                                                                                                     analytically that for r and a contained in these intervals the conditions for R (q) to be
+                                                                                                                                     analytic in Re (q) < 0 are satisfied. It now remains to investigate whether condition (ii) is
+                                                                                                                                     satisfied. Putting q i/3 in (3.10) we obtain a relation of the form
+                                                                                                                                                                    6
+                                                                                                                                                                 Zj--o aj(i )j
+                                                                                                                                                        R (i/3)= -ff--                 where the a and %. are constants.
+
+                                                                                                                                     Thus for (ii) to be valid we require               ]Y--o ,(i/3);]]Z,o
+                                                                                                                                                                                                c(i/3)]. Taking moduli of
+                                                                                                                                     both sides and rearranging, we end up, after much tedious algebra, with a requirement
+                                                                                                                                     of the form
+
+                                                                                                                                     (3.11)                                            .,
+                                                                                                                                                                                        6
+
+                                                                                                                                                                                       j=l
+                                                                                                                                                                                             "ri8 :i <0.
+                                                                                                                                     By computing the z for a large sample of values of q0 (-oo, 0] it was found that r < 0
+                                                                                                                                                        EXPONENTIAL FITTING OF MULTISTEP METHODS                            815
+
+                                                                                                                                     for all ] and for all qo contained in this sample. Thus we have found that conditions (i)
+                                                                                                                                     and (ii) are satisfied for all qo in our sample and this indicates that our composite
+                                                                                                                                     integration formula may be A-stable for all choices of the, fitting parameter. In Table 3.3
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     we give the values of a and r for a range of values of the fitting parameter qo.
+
+                                                                                                                                                                               TABLE 3.3
+                                                                                                                                                              Parameter values a and associated with the 4th
+                                                                                                                                                                                order formula
+
+                                                                                                                                                                 qo
+
+                                                                                                                                                                 -1.0              0.5165          0.0109
+                                                                                                                                                                 -2.0              0.5324          0.0137
+                                                                                                                                                                -10.0              0.6083          O.0289
+                                                                                                                                                                -20.0              0.6351          0.0348
+                                                                                                                                                               -100.0              0.6601          0.0402
+
+
+                                                                                                                                         A formula of order 5. Finally, in this section we consider the possibility of
+                                                                                                                                     obtaining an exponentially fitted formula of order 5 based on a linear 2-step for,mula.
+                                                                                                                                     As far as the author is aware, there are no A-stable fifth order exponentially fitted
+                                                                                                                                     formulae based on secc-nd derivative linear multistep methods known at the present
+                                                                                                                                     time. As our predictor we use the standard linear 2-step formula of order 4 containing
+                                                                                                                                     two free parameters,
+
+                                                                                                                                     (3 12) y+-y+=                 {Ay+By++Cy +}+                        Dy+y++Fy"n+2},
+                                                                                                                                     where               A    50a +26b-65,                  D 20a + 13b-30,
+                                                                                                                                                         B    -40a      52b + 220,          E 40a,
+                                                                                                                                                         C =-10a +26b +85,                  F =-13b.
+                                                                                                                                     Formula (3.12) is the basis of the fourth order exponentially fitted method derived by
+                                                                                                                                     Jackson and Kenue [6]. The formula of order 5 which we use as the corrector is
+
+                                                                                                                                               Y.+2- Yn+l    h{ry’+3 + sy + + (- 9r)y’+ +(+8r-s)y}
+                                                                                                                                     (3.13)
+                                                                                                                                                             +ha{(         3r     )"y+++6r-
+                                                                                                                                                                                       /131
+                                                                                                                                                                                            4),,y,,++ (s
+                                                                                                                                                                                                      3r-+11) y }
+                                                                                                                                     If we now apply (3.12) and (3.13) to the scalar test equation y’= ho y, we obtain the
+                                                                                                                                     difference equations
+                                                                                                                                     (3.14) y+a(240- @o- Fq) + y+1(-240-Bqo-Eq)+ y,(-Aqo-Dqg)=O
+                                                                                                                                     and
+
+
+                                                                                                                                     (3.15)
+                                                                                                                                              Yn+2 1-sqo-    o-3r-- qo -Yn+l l+(-9r)qo+ 1-g6+6r--- qo
+                                                                                                                                                        -yn (+8r-s)qo+
+                                                                                                                                                                                   3r--+ q -rqoy+3=O.
+                                                                                                                                     Following the procedure suggested by Liniger [8] we choose the parameters a and b so
+                                                                                                                                     that the solutions of (3.14) are 0 and exp (qo), and we choose the parameters r and s so
+                                                                                                                                     816                                        J.R. CASH
+
+                                                                                                                                     that the solutions of (3.15) are 0 and exp (qo). In order that 0 and exp (qo) should be
+                                                                                                                                     solutions of (3.14), we require
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                     A +Dqo 0
+                                                                                                                                     and
+                                                                                                                                                     exp (qo)(240- Ccfo        Fqo) (240 + Bqo + Eq)             O.
+                                                                                                                                     The solution of these two algebraic equations has been given by Jackson and Kenue [6].
+                                                                                                                                     In particular, a (qo) is monotonically increasing and b(qo) is monotonically decreasing
+                                                                                                                                     on (-oo, 0]. The parameters a(qo) and b(qo) have finite limits both at qo 0 and
+                                                                                                                                     qo--oo, and these are given by
+                                                                                                                                                                                                                          50
+                                                                                                                                              lim a (qo)
+                                                                                                                                              qo=0
+                                                                                                                                                           O,    lim a (qo)
+                                                                                                                                                                qo
+                                                                                                                                                                                1@o,    limb (qo)
+                                                                                                                                                                                       qo=0
+                                                                                                                                                                                                    ,3       lim b (qo)
+                                                                                                                                                                                                            qo
+                                                                                                                                                                                                                          39.
+
+
+                                                                                                                                     If the parameters r and s in (3.15) are chosen so that 0 and exp (qo) are solutions of
+                                                                                                                                     (3.15) it follows that
+
+                                                                                                                                                                     +8r-s+ 3r-+ qo=0,
+                                                                                                                                                                                        S
+                                                                                                                                                                                              11)
+                                                                                                                                     (3.16)            -rqo exp (2qo)+ 1- sqo- 3@o-
+                                                                                                                                                                                               3r-- qg exp (qo)
+                                                                                                                                                                     + (- 9r)qo +   (8131o + 6r     q2o   ) O.
+                                                                                                                                     The solution of these two equations is
+                                                                                                                                                                               N1
+                                                                                                                                                                               D’
+                                                                                                                                     where
+
+                                                                                                                                                      D                                 9qo-6q)( l +-)
+                                                                                                                                                            (-qo exp (2qo) + 3qao exp (qo) +
+
+                                                                                                                                                                       4q
+                                                                                                                                                            +(8+ 3qo)(
+                                                                                                                                                                       -+ exp (qo)\3(qo qo)),
+                                                                                                                                                                                                   180 )
+                                                                                                                                                      NI=-(1+--)               31qo
+                                                                                                                                                                                360]
+                                                                                                                                                                                           8qo 131qo
+                                                                                                                                                                                            15
+
+                                                                                                                                                         -(+ 172lqo (4qo3 +exp(qo)(--qO_qo)),
+                                                                                                                                                                          ]\
+
+                                                                                                                                                             1
+                                                                                                                                                      N2   + lqo.) (-qo exp (2qo) + 3qo exp (qo) + 9qo-6qo)
+                                                                                                                                                              72
+                                                                                                                                                                                     8qo 131qg
+                                                                                                                                                            -(8+3qo)(exp(qo)(1 31q-i
+                                                                                                                                                                               360]   15  180 ]"
+                                                                                                                                     Using these relations it is straightforward to show that r and s have finite limits at both
+                                                                                                                                     qo 0 and qo -oe. At qo 0, r 11 and s 56-6        151
+                                                                                                                                                                                          while at qo -eo, r 3@0 and s 60.
+                                                                                                                                                                                                                              38
+
+                                                                                                                                     Applying (3.12) to the scalar test equation y’= Ay gives the relation
+                                                                                                                                                                        Yn+2    W1Yn+l + Wo Yn,
+                                                                                                                                                          EXPONENTIAL FITTING OF MULTISTEP METHODS                            817
+
+                                                                                                                                     where
+                                                                                                                                                               240 + Bq + Eq 2                               Aq + Dq 2
+                                                                                                                                                          WI                              and       Wo 240 Cq Fq2.
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                               240 Cq Fq2
+                                                                                                                                     Repeating this process with n replaced by n + 1, we have
+                                                                                                                                                                  Yn+3       (W + Wo)Yn+l + Wl WoYn.
+                                                                                                                                     Substituting this expression for yn+3 into (3.15) we have
+                                                                                                                                                           (1+( 9r)q+tlso+6r-4s/3)q
+                                                                                                                                                                     /,131          2
+                                                                                                                                                                                      +rq(W + Wo))y.+l
+                                                                                                                                                   Yn+2
+                                                                                                                                                                                                  W2
+                                                                                                                                                               ((5+8r-s)q +(3r-s/3+)q
+                                                                                                                                                                                   11 2
+                                                                                                                                                                                        + rqWi Wo)yn
+                                                                                                                                                           +
+                                                                                                                                                                                               W2
+                                                                                                                                     where W2-- 1- sq -(3o- 3r- s/3)q 2.
+                                                                                                                                         For convenience we rewrite this recurrence relation as
+                                                                                                                                                                    Yn+2 + zl(q)Yn+l + Z2(q)yn               O.
+                                                                                                                                     The general solution of this recurrence relation is
+                                                                                                                                                                                 Y,,    OglA "+" 2A2,
+                                                                                                                                     where al, O2 are constants and A1, /2 are the roots, assumed distinct, of the equation
+                                                                                                                                                                             2
+                                                                                                                                                                         Z       +zl(q)z + zz(q)        O.
+                                                                                                                                     The necessary and sufficient conditions given by Schur’s theorem for the /i to be less
+                                                                                                                                     than one in modulus are
+                                                                                                                                          (i) Iza(q)l < 1,
+                                                                                                                                          (ii) Iz2(q)-2a(q)z(q)l< 1-1zE(q)l              a.
+                                                                                                                                     These inequalities were examined using an entirely numerical approach. The quantities
+                                                                                                                                     z(q) and z2(q) were computed for a sample of values of q contained in the complex left
+                                                                                                                                     half-plane and the validity of inequalities (i) and (ii) was tested. It was found that (i) and
+                                                                                                                                     (ii) were satisfied for all values of q considered indicating that our formula may be
+                                                                                                                                     A-stable for all choices of the fitting parameter. Table 3.4 gives the values of s and r for
+                                                                                                                                     a range of values of the fitting parameter q0.
+                                                                                                                                           We need to emphasize again that throughout this section, in the A-stability analysis
+                                                                                                                                     of our methods, we have not succeeded in analytically verifying the monotonicity and
+
+                                                                                                                                                                                TABLE 3.4
+                                                                                                                                                                 Parameter values and associated with 5th
+                                                                                                                                                                                       order formula
+
+                                                                                                                                                                    qo
+
+                                                                                                                                                                     -0.1                     0.0047         0.5044
+                                                                                                                                                                     -0.5                     0.0O52         0.5090
+                                                                                                                                                                     -1.0                     0.0058         0.5146
+                                                                                                                                                                     -2.0                     0.0071         0.5260
+                                                                                                                                                                    -10.0                     0.0138         0.5846
+                                                                                                                                                                    -20.0                     0.0163         0.6067
+                                                                                                                                                                   -500.0                     0.0193         0.6322
+                                                                                                                                                                  10000.0                     0.0194         0.6333
+                                                                                                                                     818                                           J.R. CASH
+
+                                                                                                                                     boundedness of the appropriate parameters for all choices of the fitting points. Instead
+                                                                                                                                     we have numerically sampled these parameters and determined that they are mono-
+                                                                                                                                     tonic and bounded within this sample. Furthermore the numerical results which we
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     have obtained support the claim that our methods are highly stable. However we do
+                                                                                                                                     need to point out clearly that our analysis does contain this deficiency.
+                                                                                                                                          Finally, in this section we note that all of our stability analysis has been for scalar
+                                                                                                                                     equations, whereas our formulae are only of real use if they are applicable to systems of
+                                                                                                                                     equations. In the stability analysis of conventional linear multistep methods it is usual to
+                                                                                                                                     consider the scalar test equation y’= A y, and this can be motivated using a standard
+                                                                                                                                     argument (Lambert [7, p. 64], for example). By using an extension of this argument we
+                                                                                                                                     can justify the scalar equation y’=,y to examine the stability of composite linear
+                                                                                                                                     multistep methods. Details are left to the reader.
+                                                                                                                                          4. Computational aspects. In this section we examine some of the computational
+                                                                                                                                     aspects associated with the formulae which we have derived in the previous two
+                                                                                                                                     sections. The two main problems which concern us are automatic step control and the
+                                                                                                                                     efficient solution of the algebraic equations defining the required solutions. From (2.2)
+                                                                                                                                     we see that the expression defining yn+k has the form
+
+                                                                                                                                                                 dk yn+      hflf+ _h2 /g+k                ?+,
+                                                                                                                                     where G+ is a known quantity. A modified Newton iteration scheme is used to obtain
+                                                                                                                                     the required solution. To cut down the computational effort we follow the suggestion
+                                                                                                                                     made by Liniger and Willoughby and write the modified Newton scheme as
+                                                                                                                                                                                                 "-)
+                                                                                                                                                          (d,I   hflJ ha;/kJ2){y ")n+k                 }
+                                                                                                                                     (4.1)
+                                                                                                                                                                  -a,y,,+, +,,m,,,+, + h 3,,g+ +
+                                                                                                                                                                          (p--l)   L,t ,(p--1)    2-
+
+
+                                                                                                                                     where J is a suitable approximation to the Jacobian matrix. The way in which this
+                                                                                                                                     iteration scheme is applied, and in particular the criteria which are used for updating the
+                                                                                                                                     coefficient matrix, are exactly the same as has been suggested by Enright [4] and so will
+                                                                                                                                     not be discussed any further. Now in order to obtain Y,+k+l we replace n by n + 1 in
+                                                                                                                                     (4.1) and carry out the iteration with the same coefficient matrix. Only if the iteration
+                                                                                                                                     fails to converge inside ten tries is the coefficient matrix updated. Finally, when we are
+                                                                                                                                     solving for y,+ from (2.1), the solution of a system of equations of the form
+                                                                                                                                                                a y+, hflfn+k h 2Tkgn+k rn+k
+                                                                                                                                     needs to be generated. If the usual modified Newton scheme were to be used to generate
+                                                                                                                                     the solution of this equation it would be necessary to compute and LU decompose the
+                                                                                                                                     matrix
+                                                                                                                                                                           cI hflJ h 2"}/k J2.
+                                                                                                                                     To avoid having to do this we operate with the same coefficient matrix as was used with
+                                                                                                                                     (4.1) and use the iteration scheme
+                                                                                                                                                                (p)  (p--I)                 I,D (p--1)         (p--l)
+                                                                                                                                     (4.2)(fft, I-hfl:j-h2,J2){y,+k-y,+              (p-l)
+                                                                                                                                                                            }=-cet, y,+    +"pl+k      +h 2 y:gn+     +r+t,.
+                                                                                                                                     In all practical examples that have been tried it has been found that this iteration scheme
+                                                                                                                                     converges very rapidly with the initial approximation y+ =]+k. The probable
+                                                                                                                                     reasons for this are two-fold. First, since ag =cTk and Ifl-g[+[y-/kl is normally
+                                                                                                                                     "small", the coefficient matrix used in (4.2) is in a sense "close" to that which would
+                                                                                                                                     normally be used. More important, however, is the fact that )7,+g is normally a very good
+                                                                                                                                     initial approximation to yn+k, and this seems to guarantee rapid convergence.
+                                                                                                                                                         EXPONENTIAL FITTING OF MULTISTEP METHODS                              819
+
+                                                                                                                                          If we now examine the cost of implementing our approach we note first of all that
+                                                                                                                                     three different integration formulae are applied at each step. Thus for every Newton
+                                                                                                                                     iteration three function and three Jacobian evaluations are required per step. Each time
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     that the coefficient matrix of the Newton scheme is updated it is necessary to compute
+                                                                                                                                     the square of the Jacobian matrix and to perform an LU decomposition. As previously
+                                                                                                                                     mentioned, we may normally use the same coefficient matrix for each iteration scheme,
+                                                                                                                                     and this matrix is kept constant for as long as possible. This facility of being able to use at
+                                                                                                                                     most one coefficient matrix per step makes our formulae generally competitive with
+                                                                                                                                     existing ones; some evidence of this is given in 5.
+                                                                                                                                          We now turn to the problem of automatic step control. In order to obtain an
+                                                                                                                                     estimate of the local truncation error we follow the procedure suggested by Shampine
+                                                                                                                                     and Gordon [10]. From the two relations
+                                                                                                                                                       y(x.+)    7.+ + O(h"+),            y (x.+)= y.+ + O(h "+)
+                                                                                                                                     it follows that, if the term O(h v+2) can be neglected,
+                                                                                                                                                                           TE----- y+k --)+k
+                                                                                                                                     is an estimate of the local truncation error in Y,+k and it is this error which we will
+                                                                                                                                     control. Thus our scheme is based on local extrapolation in that our error estimate is for
+                                                                                                                                     the predicted solution Y,+k, but it is the asymptotically more accurate solution Y,+k
+                                                                                                                                     which is actually carried forward. However, this procedure where the step control
+                                                                                                                                     algorithm is based on an estimate of the local error in the predicted, rather than the
+                                                                                                                                     corrected, solution is a common one.
+                                                                                                                                          Putting
+
+
+                                                                                                                                     and denoting the local accuracy required by e, the way in which the steplength is
+                                                                                                                                     controlled when using a pth order formula is as follows
+                                                                                                                                            (i) If TE > e, halve h and recompute the solution at x,/,-1/2.
+                                                                                                                                           (ii) If e > TE > e/2 "/1, accept the solution and keep h fixed.
+                                                                                                                                          (iii) If TE < e/2 v+l, accept the solution and double h.
+                                                                                                                                          5. Numerical results. The purpose of the numerical results presented in this
+                                                                                                                                     section is firstly to show how our schemes compare with various other exponentially
+                                                                                                                                     fitted formulae and secondly to demonstrate the performance of our step control
+                                                                                                                                     procedure. The two test problems considered are the following two, considered by
+                                                                                                                                     Jackson and Kenue [6],
+
+                                                                                                                                     (5.1)
+                                                                                                                                                              Y’= -y + 95z,        y(0)     1,
+                                                                                                                                                                                                 x e [0, 1].
+                                                                                                                                                              z’ -y 972,           z(0)     1,
+                                                                                                                                             The eigenvalues of the Jacobian at x     0 are -2, -96.
+                                                                                                                                               y’ 0.01- (0.01 + y + z)(y2+ 1001y + 1001),           y(0) 0,
+                                                                                                                                     (5.2)                                                              x [0, 100].
+                                                                                                                                               z’= 0.01 (0.01 + y + z)(1 + z2),              z(0) 0,
+                                                                                                                                             The eigenvalues of the Jacobian at x =0 are -1012, -0.01. We note that the
+                                                                                                                                     stability analysis given in 3 is for constant stepsize, whereas our numerical results are
+                                                                                                                                     obtained using a variable steplength of integration. Again this is what is usually done
+                                                                                                                                     with conventional linear multistep methods, and practical experience has shown that
+                                                                                                                                     the formulae derived in 3 are still suitable for the integration of stiff systems when used
+                                                                                                                                     820                                        J.R. CASH
+
+                                                                                                                                     in the variable step mode described in 4. The results obtained for the integration of
+                                                                                                                                     (5.1) using fixed stepsizes are given in Table 5.1. Here J-K denotes the formulae due to
+                                                                                                                                     Jackson and Kenue, while F1 denotes the fourth order formula and F2 the fifth order
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     formula from 3. As can be seen the fourth order 1-step method of 3 behaves in a very
+                                                                                                                                     similar fashion to the fourth order formula of Jackson and Kenue, while the fifth order
+                                                                                                                                     formula is the most accurate of all formulae. In Table 5.2 we give the results obtained
+
+                                                                                                                                                                                TABLE 5.1
+
+                                                                                                                                                                                        y(1)           z(1)x 10
+                                                                                                                                                     Step         Method              (lerror)         error x 10 2)
+
+                                                                                                                                                   0.0625           J-K             0.2735503         -0.2879477
+                                                                                                                                                                                     (3x10 -7)         (410 -7
+                                                                                                                                                                     El             0.2735498          -0.2879471
+                                                                                                                                                                                     (3x10 -7)          (3 x 10 -7)
+                                                                                                                                                                                    0.27355005        -0.28794742
+                                                                                                                                                                                     (1 x 10 -8)        (1 x 10 -8)
+                                                                                                                                                   0.03125           J-K            0.273550O5        -0.28794742
+                                                                                                                                                                                     (1 x 10 -8)        (1 x 10 -8)
+                                                                                                                                                                     El             0.27355003        -0.28794740
+                                                                                                                                                                                     (1 x 10 -8)        (1 x 10 -8)
+                                                                                                                                                                True solution       0.27355004     -0.28794741 * 10 -2
+
+
+
+                                                                                                                                                                                TABLE 5.2
+
+                                                                                                                                                                                      y(lO0)           z(lO0)
+                                                                                                                                                        Step        Method            (lerror)         (lerror)
+                                                                                                                                                       0.125         J-K           -0.991641966     0.983336240
+                                                                                                                                                                                     (1 x 10 -7)      (1 x 10 -7)
+                                                                                                                                                                     El            -0.991641973     0.983336248
+                                                                                                                                                                                     (1 x 10 -7)      (lxl0 -7)
+                                                                                                                                                                                   -0.991641898     0.983336162
+                                                                                                                                                                                     (1 x 10 -7)      (2x10 -7)
+                                                                                                                                                       0.0625        J-K           -0.991642044     0.983336329
+                                                                                                                                                                                     (3 x 10 -8)      (3 x 10 -8)
+                                                                                                                                                                     El            -0.991641975     0.983336251
+                                                                                                                                                                                     (1 x 10 -7)      (1 x 10 -7)
+                                                                                                                                                                                   -0.991642011     O.983336292
+                                                                                                                                                                                     (6 x O -s)       (7 x 10 -s)
+
+
+                                                                                                                                     for the solution of problem 5.2 using fixed stepsizes. In this case there is little to choose
+                                                                                                                                     between the three formulae with J-K being generally the more accurate.
+                                                                                                                                          Finally in this section we illustrate the performance of the step control procedure
+                                                                                                                                     described in the previous section. The problem integrated was (5.2) and the results
+                                                                                                                                     obtained for a range of values of the local accuracy requirement, e, are given in Table
+                                                                                                                                     5.3. As can be seen the step control procedure, which for our example was used with
+                                                                                                                                     formula F1, does perform well for this problem. We note that as the local accuracy
+                                                                                                                                     requirement is decreased, the global accuracy obtained is also decreased. This pro-
+                                                                                                                                     cedure is considerably more efficient than the fixed step approach of Jackson and Kenue
+                                                                                                                                     who require 1600 steps to obtain a global accuracy of 10 -8.
+                                                                                                                                                             EXPONENTIAL FITTING OF MULTISTEP METHODS                                         821
+
+                                                                                                                                                                                     TABLE 5.3
+
+                                                                                                                                                                     Number of             y(100)               z(lOO)
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                                       steps               (lerrorl)            (terrorl)
+                                                                                                                                                           10 -8          80           -0.991642062         0.9833363492
+                                                                                                                                                                                         (1 10 -8)            (1 10 -8)
+                                                                                                                                                           10 -7          59           -0.991641852         0.9833361095
+                                                                                                                                                                                          (210 -7             (210 -7
+                                                                                                                                                           10 -6          43           -0.991641274         0.9833354479
+                                                                                                                                                                                         (810 -7              (910 -7
+                                                                                                                                                                          29           -0.991632257         0.9833251241
+                                                                                                                                                                                         (1 x 10 -s)          (1 x 10 -s)
+
+
+
+                                                                                                                                          Acknowledgment. The author is extremely grateful to two anonymous referees
+                                                                                                                                     for their many helpful comments and suggestions.
+
+
+                                                                                                                                                                                   REFERENCES
+                                                                                                                                          T. A. BICKART AND W. B. RUBIN, Composite multistep methods and stiff stability, in Stiff Differential
+                                                                                                                                               Systems, R. A. Willoughby, ed., Plenum, New York, 1974.
+                                                                                                                                      [2] J. R. CASH, On a class of implicit R unge-Kutta procedures, J. Inst. Math. Appl., 19 (1977), pp. 455-470.
+                                                                                                                                      [3]         Stable Recursions With Applications to the Numerical Solution of Stiff Systems, Academic Press,
+                                                                                                                                               New York, 1979.
+                                                                                                                                      [4] W. H. ENRIGHT, Optimal second derivative methods for stiff systems, in Stiff Differential Systems, R. A.
+                                                                                                                                               Willoughby, ed., Plenum, New York, 1974.
+                                                                                                                                      [5] A. ISERLES, Functional fitting--.new family of schemes for integration of stiff o.d.e., Math. Comp., 31
+                                                                                                                                               (1977), pp. 112-123.
+                                                                                                                                      [6] L. W. JACKSON AND S. K. KENUZ, A fourth order exponentially fitted method, this Journal, 11 (1974),
+                                                                                                                                              pp. 965-978.
+                                                                                                                                      [7] J. D. LAMBERT, Computational Methods in Ordinary Differential Equations, John Wiley, New York,
+                                                                                                                                              1973.
+                                                                                                                                      [8] W. LINIGER, Global accuracy and A-stability of one and two step integration formulae for stiff ordinary
+                                                                                                                                              differential equations, Conference on the numerical solution of ordinary differential equations,
+                                                                                                                                              Springer-Verlag, Berlin, 1969, pp. 188-195.
+                                                                                                                                      [9] W. LINIGER AND R. A. WILLOUGHBY, Efficient integration methods for stiff systems of ordinary
+                                                                                                                                              differential equations, this Journal, 7 (1970), pp. 47-65.
+                                                                                                                                     [10] L. F. SHAMPINZ AND M. K. GORDON, Computer Solution of Ordinary Differential Equations, W. H.
+                                                                                                                                              Freeman, San Francisco, 1975.
+                                                                                                                                     [11] J. WILLIAMS AND F. DE HOOG, A class of A-stable advanced multistep methods, Math. Comp., 28
+                                                                                                                                              (1974), pp. 163-177.
+

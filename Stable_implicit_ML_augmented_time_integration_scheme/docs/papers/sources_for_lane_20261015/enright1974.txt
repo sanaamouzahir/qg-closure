@@ -1,0 +1,519 @@
+                                                                                                                                     SIAM J. NUMER. ANAL.
+                                                                                                                                     Vol. l, No. 2, April 1974
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                             SECOND DERIVATIVE MULTISTEP METHODS FOR STIFF
+                                                                                                                                                   ORDINARY DIFFERENTIAL EQUATIONS*
+                                                                                                                                                                                W. H. ENRIGHT]"
+
+                                                                                                                                          Abstract. The difficulty associated with the numerical solution of stiff ordinary differential equa-
+                                                                                                                                     tions is considered and the stability requirements of methods suitable for stiff equations are described.
+                                                                                                                                     A class of second derivative formulas is developed and the stability of these formulas is investigated.
+                                                                                                                                                                                                                                  =<
+                                                                                                                                     These k-step (k + 2)nd order formulas are shown to be suitable for stiff equations for k 7. These
+                                                                                                                                     formulas have been implemented in a variable order, variable-step method and some numerical results
+                                                                                                                                     are presented.
+
+                                                                                                                                           1. Introduction. In many areas such as control theory, chemical kinetics,
+                                                                                                                                     circuit theory and biology, dynamic behavior is modeled by systems of ordinary
+                                                                                                                                     differential equations. These systems of equations are usually very stable, but
+                                                                                                                                     often standard numerical methods are impractical because of the severe step size
+                                                                                                                                     restriction imposed by the requirements for numerical stability. Because this
+                                                                                                                                     difficulty was first encountered in equations governing masses controlled by
+                                                                                                                                     springs of different stiffnesses, these equations became,known as stiff equations.
+                                                                                                                                          Consider the model stiff system
+                                                                                                                                                                                        y’= Ay,
+                                                                                                                                     1)
+                                                                                                                                                                                 y(Xo)         Yo,
+                                                                                                                                     where y(x) R m, A is an m x m real matrix with all its eigenvalues /j}j= contained
+                                                                                                                                     in the open left half-plane, and the ratio
+                                                                                                                                                                                         Re (2j)
+                                                                                                                                                                                 max
+                                                                                                                                                                                  i,j
+                                                                                                                                                                                         Re (2i)
+                                                                                                                                     is large.
+                                                                                                                                           This system of equations is asymptotically stable and Lyapanov about stable
+                                                                                                                                     y 0 since the true solution
+                                                                                                                                     (2)                                    e(X-x)Ay o
+                                                                                                                                                                              y(x)
+                                                                                                                                     approaches zero exponentially as x increases. If 2j is an eigenvalue of A whose real
+                                                                                                                                     part is large in magnitude, then the corresponding component of y(x) can only be
+                                                                                                                                     significant in the initial stages of the computation. The main difficulty associated
+                                                                                                                                     with stiff equations is that even though the component of the true solution corre-
+                                                                                                                                     sponding to this eigenvalue soon becomes negligible, the restriction on step size
+                                                                                                                                     imposed by the numerical stability of standard methods requires that Ih2jI remain
+                                                                                                                                     small throughout the range of integration.
+                                                                                                                                          For example, if we consider a fourth order explicit Runge-Kutta formula
+                                                                                                                                     applied to (1), and let r/j(x) be the component of the numerical solution correspond-
+                                                                                                                                     ing to the eigenvalue 2j, then the following relationship holds:
+                                                                                                                                           * Received by the editors February 6, 1973, and in revised form May 7, 1973.
+                                                                                                                                           5" Department of Computer Science, University of Toronto, Toronto, Ontario, Canada. This work
+                                                                                                                                     was supported by the National Research Council of Canada.
+
+                                                                                                                                                                                         321
+                                                                                                                                     322
+
+                                                                                                                                     (3)            r/;(xi+ 1)
+
+
+                                                                                                                                                                                  --
+                                                                                                                                                                             w.H. ENRIGHT
+
+                                                                                                                                                                                    2        3
+                                                                                                                                                                      + hi2 q- (hi2) q- (hi,j)
+                                                                                                                                                                                           6
+                                                                                                                                                                                               + (hi2;)4
+                                                                                                                                                                                                 --]rl(xi),
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     where hi (xi/l x). Initially we require r/(x) to be accurate so we expect to
+                                                                                                                                     keep Ihg,l small, but when Ir/(x)l has become negligible relative to liT(x)II it is
+                                                                                                                                     unnecessary to require accuracy and we need only ensure that I(x) does not grow.
+                                                                                                                                     From (3) it can be shown that to keep I;(x+)l < I(x31 it is necessary that
+                                                                                                                                     IhAl 2.8 (approx.). A formula suitable for stiff equations would be one that would
+                                                                                                                                     not require that IhAl remain small when the corresponding component of y(x) is
+                                                                                                                                     negligible.
+                                                                                                                                            Dahlquist (1963) investigated the special stability problem connected with
+                                                                                                                                     stiff equations. He associated a stability region with a multistep formula and intro-
+                                                                                                                                     duced the concept of A-stability. We shall now present these two important
+                                                                                                                                     definitions.
+                                                                                                                                           DEFINITION. The stability region R associated with a multistep formula is
+                                                                                                                                     defined as the set
+                                                                                                                                           R   {h2: the formula applied to y’= 2y, y(x0)= To, with constant
+                                                                                                                                                    step size h > 0, produces a sequence {y,} satisfying y, 0 as
+
+                                                                                                                                           DEFINITION. A formula is A-stable if the stability region associated with that
+                                                                                                                                     formula contains the open left half-plane.
+                                                                                                                                           The property of A-stability is desirable in formulas to be used in the solution
+                                                                                                                                     of stiff equations. Dahlquist proved that an A-stable linear multistep formula must
+                                                                                                                                     be implicit, its maximum order is two, and, of those of second order, the one with
+                                                                                                                                     the smallest truncation error coefficient is the trapezoidal rule. A method is defined
+                                                                                                                                     to be A-stable if it is based on an A-stable formula and, in addition, in the solution
+                                                                                                                                     of the linear equation, y’ 2y, the resulting implicit difference equation is solved
+                                                                                                                                     exactly.
+                                                                                                                                           In 1968, Gear introduced the concept of stiff stability.
+                                                                                                                                           DEFINITION. A formula is stiffly-stable if its stability region contains a region of
+                                                                                                                                     the form R U R 2 where
+                                                                                                                                                                        {Re,z) O < 0},
+                                                                                                                                                                 R2     {D < Re(z) < 0, IIm(z)l < 0)
+                                                                                                                                     (i.e. R and R2 correspond to the region illustrated in Fig. 1).
+                                                                                                                                           Gear then derived stiffly-stable multistep formulas of orders up to six and
+                                                                                                                                     implemented them in a variable-step variable order method which has become the
+                                                                                                                                     most widely used method for stiff equations (Gear (1971a), (1971b)).
+                                                                                                                                           Although some formulas may have large stability regions they may suffer
+                                                                                                                                     from the following objectionable property:
+                                                                                                                                     (4)                              ly./y.-,I     as h
+
+                                                                                                                                     (where {y,) is the sequence generated by solving the equation y’ 2y with constant
+                                                                                                                                     step size h). As a result of this property some transients that decay to zero rapidly in
+                                                                                                                                     the analytic solution may be present in the numerical solution as slowly dampened,
+                                                                                                                                                           SECOND DERIVATIVE MULTISTEP METHODS                            323
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                                                             Oi
+
+
+
+
+                                                                                                                                                          FIG. 1. Region R I.J R associated with stiff stability
+
+
+
+                                                                                                                                     possibly oscillatory components. This property can restrict the step size, especially
+                                                                                                                                     if there are several transients. Formulas that do not suffer from this property will
+                                                                                                                                     be called "stable at infinity."
+                                                                                                                                           DEFINITION. A formula is stable at infinity if the following condition is satisfied
+                                                                                                                                     There exists real W < 0 such that
+
+                                                                                                                                                                          sup lY,,/Y,,-11- c < 1,
+                                                                                                                                                                      h)t <W
+
+
+                                                                                                                                     (As before {y,) is the sequence generated by solving the equation y’= 2y with
+                                                                                                                                     constant step size h > 0.) The formulas of Gear are stable at infinity, but the
+                                                                                                                                     trapezoidal rule is not.
+                                                                                                                                          Recently there have been several new formulas proposed for the numerical
+                                                                                                                                     solution of stiff equations. These methods often are based on local-linearization
+                                                                                                                                     and are unable to cope with general nonlinear systems of equations. We are in-
+                                                                                                                                     terested in deriving stiffly-stable formulas which can be applied to nonlinear
+                                                                                                                                     systems of equations.
+                                                                                                                                          We shall consider the following autonomous system of ordinary differential
+                                                                                                                                     equations:
+
+                                                                                                                                     (5)                             y’      f (y),    y(xo)      Yo.
+                                                                                                                                     We restrict our attention to autonomous systems because the majority of stiff
+                                                                                                                                     equations we have encountered are independent of time, and in any event, those
+                                                                                                                                     324                                     w.H. ENRIGHT
+
+                                                                                                                                     that are not can be made autonomous by adding an extra equation to the system.
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                          2. Motivation for introducing y"(x). The usual multistep formula can be
+                                                                                                                                     written as"
+
+                                                                                                                                     (6)                        Y,+I
+                                                                                                                                                                       r=l
+                                                                                                                                                                             erY,+l-r+h
+                                                                                                                                                                                           r=O
+                                                                                                                                                                                                 //rY,+l-r,
+                                                                                                                                     with at least one/r 0 and/, not both equal to O. If/o 0, the formula is
+
+                                                                                                                                                                                                               -
+                                                                                                                                     implicit. From the definition of stability reion it follows that the stability region
+                                                                                                                                     associated with this formula is
+
+                                                                                                                                     (7)
+                                                                                                                                     where
+                                                                                                                                           R   {z" all the roots of the polynomial (x)
+                                                                                                                                                   open unit circle},
+                                                                                                                                                                                                 z(x) are contained in the
+
+
+
+                                                                                                                                                      e(x)=x k-
+                                                                                                                                                                       r=l
+                                                                                                                                                                             arx k-r   and fl(x)=
+                                                                                                                                                                                                     r=0
+                                                                                                                                                                                                           flrx -r.
+                                                                                                                                            In his derivation of stiffly-stable multistep formulas, Gear noted that by
+                                                                                                                                                            x
+                                                                                                                                     choosing/(x) =/3o he could ensure stability in a large region ofthe left half-plane.
+                                                                                                                                     He then chose the coefficients er to maximize the order of the formula and was able
+                                                                                                                                     to derive k-step kth order formulas for k __< 6. For k > 6 the formulas were not
+                                                                                                                                     stiffly-stable since the origin was not on the boundary of the stability region.
+                                                                                                                                            From the definitions of the stability requirements presented in 1, we know
+                                                                                                                                     that the stability regions of formulas suitable for stiff equations should contain at
+                                                                                                                                     least the negative real axis. The following lemma implies that we need only consider
+                                                                                                                                     implicit formulas.
+                                                                                                                                            LEMNA 2.1. A formula whose stability region contains the negative real axis
+                                                                                                                                     must be implicit.
+                                                                                                                                            Proof At least one/Jr 4 0 implies//(x) 0. Assume/o 0 and the negative
+                                                                                                                                     real axis is in R. Then as z --, c at least one of the coefficients of e(x) z(x)
+                                                                                                                                     must become unbounded. But e(x) z(x) is a monic polynomial when//o 0.
+                                                                                                                                     This implies that one of the roots of the polynomial e(x) z(x) is unbounded as
+                                                                                                                                     z ---, -oo. Therefore there exists real Zo < 0 such that e(x)     ZoO(X) has one root
+                                                                                                                                     outside the unit circle.
+                                                                                                                                            Therefore the negative real axis is not contained in R. This is a contradiction.
+                                                                                                                                     Hence/o must be nonzero.
+                                                                                                                                            A method suitable for stiff equations must then contain a scheme to solve the
+                                                                                                                                     implicit system of equations"
+
+                                                                                                                                     (8)
+                                                                                                                                                                                 r=l                r=l
+
+                                                                                                                                     at each step. The usual predictor-corrector iteration scheme
+
+                                                                                                                                     (9)             +
+                                                                                                                                                    y,+11       hflof(y’,+l) + E rY,+l-r + h Z
+                                                                                                                                     is not feasible since h(#f/@) must remain small to ensure convergence. In the
+                                                                                                                                     solution of stiff equations this is precisely the type of restriction we try to avoid.
+                                                                                                                                                                SECOND DERIVATIVE MULTISTEP METHODS                               325
+
+                                                                                                                                     Iteration schemes that have been proposed for stiff equations are usually based on a
+                                                                                                                                     modified Newton-Raphson technique that uses the following recurrence relation"
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                          -,+
+                                                                                                                                     (10)
+                                                                                                                                                    W. + 1,Pn+ll        yln+ 1)    --yln+l 21- hflof(y’.+ 1)
+
+                                                                                                                                                                                       r=l                  r=l
+                                                                                                                                     where
+                                                                                                                                                                          Wln+l ,, [I ho(C3f/3y)].
+                                                                                                                                     This type of iteration scheme is exact for linear equations and avoids the con-
+                                                                                                                                     vergence difficulty for most stiff equations, but it does require that a procedure
+                                                                                                                                     be available to calculate an approximation to the Jacobian
+                                                                                                                                          Realizing that the actual Jacobian matrix might be used for the iteration
+                                                                                                                                     scheme, we consider the possibility of developing a class of formulas that-explicitly
+                                                                                                                                     uses the Jacobian matrix. Since y" (f/?y)y’ in the autonomous system we are
+                                                                                                                                     investigating, we consider the following class of second derivative multistep
+                                                                                                                                     formulas"
+
+                                                                                                                                     (11)           Y,+          Z y,+l- + h 2 flY;+l-
+                                                                                                                                                                r=l                    r=O                  r=0
+
+                                                                                                                                     If either   o or Yo is nonzero the formula is implicit.
+                                                                                                                                          3. Second derivative formulas. Before we discuss our choice o coecients we
+                                                                                                                                     shall mention some particular cases of(11) that have been discussed in the litera-
+                                                                                                                                     ture. The fourth order formula
+                                                                                                                                                                             h                    h2
+                                                                                                                                     (12)                      y, +1     y, + (y’, + y’, +1)           (y      y +1)
+                                                                                                                                     has been considered by Obrechkoff (1942)and more recently in connection with
+                                                                                                                                     stiff equations by Ehle (1968), Thompson (1968), Davison (1970) and others. This
+                                                                                                                                     formuIa is A-stable but not stable at inanity.
+                                                                                                                                           Liniger and Willoughby (1967) have considered the two-parameter class of
+                                                                                                                                     formulas
+                                                                                                                                                           h                                     h2
+                                                                                                                                     (13) Yn+l      Yn +   [(1         a)y; + (1 + a)y;+ ] +     [(b        a)y -(b + a)y;’+ ].
+
+                                                                                                                                     If a and b satisfy 1/3 a + b 2 and 0 b a 1/3, then this formula is
+                                                                                                                                     A-stable. Liniger and Willoughby suggest the possibility of choosing a and b to
+                                                                                                                                     ensure that the numerical solution will follow certain components of the linearized
+                                                                                                                                     problem y’= (f/Oy)y, or alternatively, of setting a b 1/3 and obtaining a
+                                                                                                                                     third order formula which is A-stable and stable at infinity.
+                                                                                                                                          Turning our attention to formula (11), it follows from the definition that the
+                                                                                                                                     stability region is
+
+                                                                                                                                     (14)
+                                                                                                                                            R    {z" all roots of (x)         zfl(x)     zZT(x) are contained in the open unit
+                                                                                                                                                     circle},
+                                                                                                                                     where (x), (x) are as before and 7(x)               =o 7x-.
+                                                                                                                                     326                                   w.H. ENRIGHT
+
+                                                                                                                                            Our purpose is to derive stiffly-stable formulas that satisfy the following three
+                                                                                                                                     principal requirements"
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                             (i) stability at infinity"
+                                                                                                                                            (ii) a reasonable stability property in a neighborhood of the origin (i.e., the
+                                                                                                                                                 value 0 in the definition of stiff-stability should not be too small);
+                                                                                                                                           (iii) high an order as possible.
+                                                                                                                                                 as
+                                                                                                                                           By considering the polynomial which determines the stability region in (14)
+
+
+                                                                                                                                     as is done in the standard Adams formulas.
+                                                                                                                                           The polynomial fl(x) and the coefficient 7o are then chosen to maximize the
+                                                                                                                                                                                                                        x
+
+
+                                                                                                                                     order of the formula. In this way we are able to derive a class of k-step, (k + 2)nd
+                                                                                                                                     order formulas of the following type"
+                                                                                                                                                                                                                         -
+                                                                                                                                     we see that stability at infinity requires that 7o # 0 and that all roots of 7(x) lie
+                                                                                                                                     strictly inside the unit circle. To ensure stability at infinity we set 7(x) 7o xk. To
+                                                                                                                                     ensure reasonable stability in a neighborhood of the origin we set (x) x
+
+
+
+
+                                                                                                                                     (15)                   Y,+I       Y, + h   flrY,+l-r + h27oY+l"
+                                                                                                                                     The coefficients for k __< 7 appear in Table 1. It should be noted that for k  our
+                                                                                                                                     formula corresponds to the third-order formula (13) suggested by Liniger and
+                                                                                                                                     Willoughby with a b 1/3.
+                                                                                                                                           The stability regions for these formulas can be determined by observing that
+                                                                                                                                     on the boundary of R(defined by (14)) one of the roots of the polynomial e(x)
+                                                                                                                                         z(x) z27(x) will have modulus one. We can therefore plot the stability regions
+                                                                                                                                     in the z-plane by plotting the loci of the roots of e()- zfl()- z27(), for
+                                                                                                                                     --e    2i, 0 0 < 1. This has been done for k 1,2,..., 8. For k 7 the           =<
+                                                                                                                                     formulas are stiffly stable, but for k 8 the stability region is not connected.
+                                                                                                                                     Plots of the stability regions for the methods corresponding to formulas for
+                                                                                                                                     k __< 8 are given in Fig. 2. A table of the best values of D and 0 required by the
+                                                                                                                                     definition of stiff-stability is presented in Table 2. The corresponding values for
+                                                                                                                                     Gear’s formulas are also presented for comparison.
+                                                                                                                                          4. Numerical results. These formulas have been implemented in a variable
+                                                                                                                                     order, variable-step method. The iteration scheme we have adopted to solve the
+                                                                                                                                     implicit set of equations (15) is a modified Newton-Raphson technique similar to
+                                                                                                                                     that suggested by Liniger and Willoughby (1967):
+                                                                                                                                                                                                   f",’l 1)
+                                                                                                                                                 Win + I(Y.+
+                                                                                                                                                         l+
+                                                                                                                                                                Y.+ 1) --Y+I + hflof(Yt.+ 1) + hZTo-yJtY.+
+                                                                                                                                     (16)
+                                                                                                                                                                           +y,+h
+                                                                                                                                                                                    r=l
+
+                                                                                                                                     where
+
+                                                                                                                                                                   +   " I hflo-y- h27o
+                                                                                                                                     wl, +1 is recalculated only when there is convergence difficulty, or the step size or
+                                                                                                                                     order has changed.
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     SECOND DERIVATIVE MULTISTEP METHODS
+                                                                                                                                        327
+                                                                                                                                     328                                           w.H. ENRIGHT
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     FIG. 2. Boundaries of the stability regions for the k-step second derivative multistep formulas. Regions are
+                                                                                                                                      symmetric about the real axis. For k      8 the region is disconnected.
+
+
+                                                                                                                                          Of course any implementation must include several strategies such as those
+                                                                                                                                     used to monitor the local error and choose the next step size. The particular
+                                                                                                                                     strategies we have chosen were motivated by a theoretical investigation of the
+                                                                                                                                     reliability of numerical methods for stiff equations (Enright (1972)). Our imple-
+                                                                                                                                     mentation is still being modified and is not ready for publication. The numerical
+
+                                                                                                                                                                                        TABLE 2
+                                                                                                                                                Best values of D and 0 required by st!ff stability br the new second derivative formulas.
+                                                                                                                                                      For comparison the corresponding values for Gear’s formulas are included.
+
+                                                                                                                                                      Sccond derivative formulas                                     Gear’s formulas
+
+                                                                                                                                        Minimum                Maximum                                 Minimum            Maximum
+                                                                                                                                                                                          Order
+                                                                                                                                            D                                                             D
+
+
+                                                                                                                                                                                                          0               A-stable
+                                                                                                                                                                                                          0               A-stable
+                                                                                                                                           0                  A-stable                                    0.1               0.75
+                                                                                                                                           0                  A-stable                                    0.7               0.75
+                                                                                                                                           0.1                   2.0                                      2.4               0.75
+                                                                                                                                           0.52                  2.0                                      6.1               0.5
+                                                                                                                                           1.4                   2.0
+                                                                                                                                           2.7                   2.0
+                                                                                                                                           5.3                    1.9
+                                                                                                                                                          SECOND DERIVATIVE MULTISTEP METHODS                                     329
+
+                                                                                                                                     results indicate that a well-structured and well-tested implementation would be
+                                                                                                                                     useful and we are now working on this.
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                          Any comparison of methods for stiff equations must take into account both
+                                                                                                                                     reliability and efficiency. We measure the reliability of a method by assessing its
+                                                                                                                                     ability to keep the local error per unit step less than the error tolerance.
+                                                                                                                                           The efficiency of a method can be measured in several ways. Besides measuring
+                                                                                                                                     machine time (in seconds on the IBM 370/165) one could include some machine
+                                                                                                                                     independent statistics such as number of function calls, Jacobian evaluations and
+                                                                                                                                     matrix inversions. To justify consideration of second derivative methods we shall
+                                                                                                                                     include numerical results on three problems. For comparison the problems were
+                                                                                                                                     also solved by Gear’s variable order variable-step stiffly-stable method modified
+                                                                                                                                     to conform to an error per unit step error requirement. (For a more detailed
+                                                                                                                                     discussion of this change see Hull et al. (1972).)
+                                                                                                                                           Problem 1. Linear.
+                                                                                                                                                                          -.1          0         0         0
+                                                                                                                                                                          0            10        0         0
+                                                                                                                                                                                       0         100       0
+                                                                                                                                                                                       0         0       -1000
+
+
+
+                                                                                                                                     initial conditions y(0)               range            [0, 10], error tolerance r   10-6.
+
+                                                                                                                                                                     1
+                                                                                                                                          Problem 2. Nonlinear chemical problem of Robertson (1966).
+                                                                                                                                                                y’              .04y       + .0 ly2y3,
+                                                                                                                                                                Yz 400yx                    100yzy3      3000y22,
+                                                                                                                                                                y; 30y22,
+
+                                                                                                                                                                                                                         10 -6.
+                                                                                                                                     initial conditions y(0)
+                                                                                                                                                                     0^    range            [0, 10], error tolerance r
+
+                                                                                                                                          Problem 3. Nonlinear problem from control systems (Davison (1971)).
+                                                                                                                                                   Y’    Y2,
+
+                                                                                                                                                   Y     Y3,
+                                                                                                                                                   y     y,,
+
+                                                                                                                                                   y, (y2        sin (ya)- F4)y +
+                                                                                                                                                                                                     Y2Y3(y2 + 1)- 41,3 Y2
+                                                                                                                                                         + (1         61,2)y3 + (10e-r                 4F)y, + 1,
+                                                                                                                                     330                                        w.H. ENRIGHT
+
+                                                                                                                                     where F          100 (gain of system).
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                            Initial conditions y(0)               range       [0, 13, error tolerance r            10 -6.
+
+
+                                                                                                                                          The numerical results appear in Table 3. Although it is difficult to draw any
+                                                                                                                                     definite conclusions from these limited results, a general pattern is indicated. The
+                                                                                                                                     second derivative method seems more reliable and as efficient on both nonlinear
+                                                                                                                                     and linear problems. It appears that our method is at least comparable to Gear’s
+                                                                                                                                     and therefore worth considering in a comprehensive comparison.
+
+                                                                                                                                                                                     TABLE 3
+                                                                                                                                                                      Numerical results on three stiff problems
+
+                                                                                                                                                                                                                                            Total
+                                                                                                                                                                                  Function    Jacobian    Matrix      Maximum Local         Time
+                                                                                                                                           i’roblem       Method        Steps
+                                                                                                                                                                                    calls       calls    Inversions   Error tJnit Step      Iscc)
+
+
+                                                                                                                                                         Second          125        384         384          30        0.44 x 10 -6         .43
+                                                                                                                                                         Derivative
+                                                                                                                                           ILincarl                                               18          18       1.06 x 10 -6         .72
+                                                                                                                                                         Gear           422       1111
+
+                                                                                                                                                         Second          112      1395         1126           80       0.99 x 10 -6         .53
+                                                                                                                                                         Derivative
+                                                                                                                                            2
+                                                                                                                                       (Nonlinear)                                  874          25           25       7.30 x 10 -6         .41
+                                                                                                                                                         Gear            330
+
+                                                                                                                                                         Second           51        150         126           19       0.30 x 10 -6         .14
+                                                                                                                                                         Derivative
+                                                                                                                                              3
+                                                                                                                                       INonlinear)                                                15          15       1.10 x 10 -6         .15
+                                                                                                                                                         Gear            135        337
+
+
+
+                                                                                                                                          It is hoped that extensive comparison we are currently conducting will result
+                                                                                                                                     in a precise statement about what methods should be used in the solution of stiff
+                                                                                                                                     equations.
+                                                                                                                                          Acknowledgment. The author is grateful to his supervisor Professor T. E. Hull
+                                                                                                                                     for the helpful discussions which have influenced this work, which is based on part
+                                                                                                                                     of the author’s doctoral thesis (Enright (1972)).
+
+                                                                                                                                                                                  REFERENCES
+                                                                                                                                     C. F. CURTISS AND J. O. HmSCHVELDER (1952), Integration of st!ff equations, Proc. Nat. Acad. Sci.
+                                                                                                                                              U.S.A., 38, pp. 235-243.
+                                                                                                                                     G. DAHLQUIST (1963), A special stability problem for linear multistep methods, BIT, 3, pp. 27-43.
+                                                                                                                                     E. J. DAVISON (1970), A numerical method for integrating "stiff" nonlinear differential equations,
+                                                                                                                                              unpublished manuscript, Univ. of Toronto.
+                                                                                                                                     E. J. DavISON (1971), Private communication.
+                                                                                                                                                               SECOND DERIVATIVE MULTISTEP METHODS                                       331
+
+                                                                                                                                     B. L. EHLE (1968), High order A-stable methods for the numerical solution of differential equations,
+                                                                                                                                               BIT, 8, pp. 276-278.
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     W. H. ENRIGHT (1972), Studies in the numerical solution ofstiff ordinary differential equations, Doctoral
+                                                                                                                                               thesis, Univ. of Toronto also appeared as Department of Computer Science Tech. Rep. 46,
+                                                                                                                                               Univ. of Toronto, Toronto, Canada.
+                                                                                                                                     C. W. GEAR (1968), The automatic integration ofstiffordinary differential equations, Proc. IFIP Congress,
+                                                                                                                                              vol. 1, North-Holland, Amsterdam, pp. 187-194.
+                                                                                                                                             (1971a), Algorithm 407, DIFSUBfor solution of ordinary differential equations, Comm. ACM,
+                                                                                                                                               14, pp. 185-190.
+                                                                                                                                     -, (1971b), Numerical Initial Value Problems in Ordinary Differential Equations, Prentice-Hall,
+                                                                                                                                               Englewood Cliffs, N.J.
+                                                                                                                                     T. E. HULL, W. H. ENRIGHT, B. M. FELLEN AND A. E. SEDGWICK (1972). Comparing numerical methods
+                                                                                                                                              for ordinary differential equations, this Journal, 9, pp. 603-637.
+                                                                                                                                     W. LINIGER AND R. WILLOUGHBY (1967), Efficient numerical integration of stiffsystems of ordinary
+                                                                                                                                             differential equations, Tech. Report RC-1970, IBM Thomas J. Watson Research Center,
+                                                                                                                                             Yorktown Heights, New York.
+                                                                                                                                     N. OBRECHIOFF (1942), Sur les quadrature mecaniques, Spisanic Bulgar. Akad. Nauk., 65, pp. 191-
+                                                                                                                                             289 (in Bulgarian, French summary), (Reviewed in Math. Rev., 10, p. 70).
+                                                                                                                                     H. H. ROBERa’SON (1966), The solution of a set of reaction rate equations, Numerical Analysis: An
+                                                                                                                                             Introduction, J. Walsh, ed., Academic Press, New York, pp. 178-182.
+                                                                                                                                     C. E. THOMPSON (1968), Solution of linear differential equations, Comput. J. (Correspondence), 10,
+                                                                                                                                             pp. 417-418.
+

@@ -1,0 +1,1074 @@
+                                                                                                                                     SIAM J. NUMER. ANAL.
+                                                                                                                                     Vol. 7, No. 1, March 1970
+
+
+
+                                                                                                                                              EFFICIENT INTEGRATION METHODS FOR STIFF SYSTEMS
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                    OF ORDINARY DIFFERENTIAL EQUATIONS*
+                                                                                                                                                             WERNER LINIGER AND RALPH A. WILLOUGHBY"
+
+                                                                                                                                         Abstract. Linear one step methods of a novel design are given for the numerical solution of stiff
+                                                                                                                                     systems of ordinary differential equations. These methods permit fast integration with increments h
+                                                                                                                                     of the independent variable adjusted to the slowly varying, dominant solutions. The integration
+                                                                                                                                     formulas owe their efficiency to combining a reasonable order of accuracy for h 0 with a precise
+                                                                                                                                     simulation of specific rapidly varying solutions, and with A-stability in the sense of Dahlquist.
+
+
+                                                                                                                                          1. Introduction. The present paper is concerned with the numerical integra-
+                                                                                                                                     tion of stiff [1] systems of ordinary differential equations; i.e., of systems with
+                                                                                                                                     widely separated time constants. Locally, the time constants of a system
+
+                                                                                                                                     (.)                                        ,
+                                                                                                                                                                             f(t, x)
+                                                                                                                                     of N first order equations are minus the reciprocals of the real parts of the eigen-
+                                                                                                                                     values of the Jacobian matrix J J(t) f,,(t, F(t)), where x F(t) is the particular
+                                                                                                                                     solution of (1.1) which we attempt to compute. Stiff systems are encountered in
+                                                                                                                                     many areas of applied mathematics, e.g., in reactor calculations, circuit analysis,
+                                                                                                                                     and chemical kinetics.
+                                                                                                                                         We are concerned with the solutions of (1.1) in a neighborhood of x F(t)
+                                                                                                                                     and are thereby led to considering the variational equation
+
+                                                                                                                                     (1.2)                                       k--- J(t)x
+                                                                                                                                     associated with (1.1) and the particular solution. We assume that J(t) varies
+                                                                                                                                     slowly in an appropriate sense and, thus, the eigensolutions of (1.2) are approxi-
+                                                                                                                                     mately exponentials,
+                                                                                                                                     (1.3)                                    x(t)     x(O)e- z,,
+                                                                                                                                     provided -2 is a simple eigenvalue of J. We address ourselves to the case where
+                                                                                                                                     the eigenvalues of J have negative real parts.
+                                                                                                                                          On a grid {t, nh}, h > 0, n 0, 1,                 ...,
+                                                                                                                                                                                    the solution (1.3) satisfies
+
+                                                                                                                                     (1.4)                                  x(t,+ 1)        e-qx(t,),
+                                                                                                                                     where q 2h. With an h appropriate for sampling the dominant, slowly varying
+                                                                                                                                     solutions, the q’s associated with the small time constants satisfy, typically,
+                                                                                                                                     [q[ >> 1. Most conventional integration formulas are accurate only in the limit
+                                                                                                                                     q 0. They are, in general, inefficient for solving stiff systems as they do not
+                                                                                                                                     properly simulate the rapidly varying solutions. Formulas for integrating stiff
+
+                                                                                                                                         * Received by the editors February 29, 1968, and in revised form May 27, 1969.
+
+                                                                                                                                          "IBM Watson Research Center, Yorktown Heights, New York 10598. This work was supported
+                                                                                                                                     by the Air Force Office of Scientific Research under Contract AF 49(638)-1474 and International
+                                                                                                                                     Business Machines Corporation.
+                                                                                                                                                                                       47
+                                                                                                                                     48                WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                     equations should instead be accurate and stable for all, or at least specific, fixed,
+                                                                                                                                     arbitrarily large values of Re q, as well as for ]ql << 1. To achieve accuracy for
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     large q’s, several authors have proposed schemes which, in one way or another,
+                                                                                                                                     account for the exponential character of the rapidly decaying solutions directly
+                                                                                                                                     rather than via their Taylor expansions (e.g., [2]-[7]). In the present paper we
+                                                                                                                                     adopt the same point of view. More specifically, we consider families of integra-
+                                                                                                                                     tion formulas containing free parameters (other than h) which we assume to be
+                                                                                                                                     real. We use these parameters to make our formulas accurate with respect to
+                                                                                                                                     certain rapidly varying solutions of a stiff system. We refer to this procedure as
+                                                                                                                                     exponential fitting. It is a novel feature of our integration methods that, via
+                                                                                                                                     exponential fitting, they are adapted to the special character of the problem we are
+                                                                                                                                     solving.
+                                                                                                                                           A strategy for solving stiff equations by the forward Euler method with step
+                                                                                                                                     size control has been proposed and shown to be efficient in a special case [8].
+                                                                                                                                     In other cases, however, varying the step size does not, in the presence of stiff-
+                                                                                                                                     ness, appreciably enhance the efficiency of conventional integration algorithms.
+
+
+                                                                                                                                                  -
+                                                                                                                                           In dealing with stiff systems, we must replace the concept of stability [9, p. 11
+                                                                                                                                     in the limit h 0 by a much stronger one; e.g., A-stability in the sense of Dahlquist
+                                                                                                                                     [10]. Consider the difference equation obtained by applying a given integration
+                                                                                                                                     formula to the scalar equation
+                                                                                                                                     (1.5)
+                                                                                                                                     Let {x,} be any solution of the difference equation defined on the grid {t,}. The
+                                                                                                                                     integration formula is called A-stable if Ix,I 0 as n and t, ---,       for any fixed
+                                                                                                                                     h > 0 and any constant 2, Re 2 > 0. Demanding A-stability imposes rather strong
+                                                                                                                                     restrictions on the integration methods in other respects. In particular, an A-stable
+                                                                                                                                     linear multistep formula necessarily has an order of accuracy p __< 2 [10]. How-
+                                                                                                                                     ever, there do exist A-stable methods of other types with p > 2. Examples of such
+                                                                                                                                     methods are given in [10] and in the present paper (linear one step formulas
+                                                                                                                                     involving second derivatives). On the other hand, there exist linear multistep
+                                                                                                                                     formulas with p > 2 which are somewhat less than A-stable, yet well suited for
+                                                                                                                                     integrating stiff systems 11], [12].
+                                                                                                                                          The difference equations resulting from the use of A-stable methods are
+                                                                                                                                     necessarily implicit [10] and thus require solving systems of (in general) nonlinear
+                                                                                                                                     functional equations at each time step. In the present paper, we indicate that
+                                                                                                                                     Newton’s method is efficient for this purpose, whereas the conventional predictor-
+                                                                                                                                     corrector algorithms are not. A special limiting case of the simplest of our integra-
+                                                                                                                                     tion algorithms consists of applying the backward Euler formula together with
+                                                                                                                                     Newton’s method. This particular procedure has been analyzed by Sandberg and
+                                                                                                                                     Shichman 13].
+                                                                                                                                          In applying Newton’s method, each step involves solving a linear algebraic
+                                                                                                                                     system. If the coefficient matrix is sparse, the linear equations can be solved effi-
+                                                                                                                                     ciently by a special algorithm [14] based on the Crout elimination method. This
+                                                                                                                                     algorithm is generated by symbolic processing on a computer and systematically
+                                                                                                                                     exploits any arbitrary sparseness structure in the sense of minimizing the number
+                                                                                                                                     of arithmetic operations, and of storing only nonzero numbers in compact, one-
+                                                                                                                                     dimensional arrays.
+                                                                                                                                                                     EFFICIENT INTEGRATION METHODS                                     49
+
+                                                                                                                                          In 2 of the present paper we propose three one step integration formulas
+                                                                                                                                     denoted by F ), v 1, 2, or 3, respectively. The formulas F 1) and F 3) contain one
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     free parameter each, and F (2) contains two free parameters, other than h. We
+                                                                                                                                     show that for arbitrary values of the parameters and for each v, the minimal order
+                                                                                                                                     of accuracy of F ) as h ---, 0 is v. Then we derive necessary and sufficient conditions
+                                                                                                                                     on the parameters for A-stability of the F ). Finally, we show that we can choose
+                                                                                                                                     the parameter in F 1) or F 3) in such a way that the formula in question gives exact
+                                                                                                                                     discrete values of the exponential solution of (1.5) for any given specific real
+                                                                                                                                     value qo 2oh. Similarly, we can select the two parameters in F 2) in such a way
+                                                                                                                                     as to reproduce exactly the solutions of (1.5) for any two specific real values
+                                                                                                                                     q, q2, where qi 2ih,            1,2, or any two conjugate complex values qo,?/o for
+                                                                                                                                     which D(, r/) 4: 0, where qo           + iv and D(, t/) is defined by (2.25) below.
+                                                                                                                                          The main theoretical contribution of the present paper is Theorems 3 through
+                                                                                                                                     6 given in 3. In essence, these theorems imply that exponential fitting is compatible
+                                                                                                                                     with A-stability and accuracy in the limit q--, 0. The theorems are nontrivial as
+                                                                                                                                     they require proving that the parameters, selected by exponential fitting, satisfy
+                                                                                                                                     certain sharp inequalities globally with respect to all q’s in Re q > 0 at which
+                                                                                                                                     we fit.
+                                                                                                                                          In 4 we first propose and motivate strategies for applying our implicit inte-
+                                                                                                                                     gration formulas to the nonlinear system (1.1). We then show that our formulas
+                                                                                                                                     are accurate to their respective order p for linear inhomogeneous systems with
+                                                                                                                                     constant coefficients but arbitrary, variable forcing term. Finally, we describe the
+                                                                                                                                     application of F ) and F 3) to several practical problems. We draw comparisons
+                                                                                                                                     between the efficiency of the present algorithms and a conventional scheme such
+                                                                                                                                     as the Runge-Kutta. Some concluding remarks are made in 5.
+
+                                                                                                                                             2. Formulas definition, A-stability and exponential fitting.
+                                                                                                                                             2.1. Consider the identity
+                                                                                                                                     (2.1)        x(t + h)- x(t)- hi(1 -/)(t + h) + #(t)]                            e(t),
+                                                                                                                                     where x(t) C 2, t is a real parameter, h > 0 is fixed and
+
+                                                                                                                                     (2.2)                         e(t)         h         (0   l)(t + Oh) dO.
+                                                                                                                                     With (2.1) we can associate an integration formula, referred to as
+                                                                                                                                     (2.3)                   F(1):x,+         x,     hi(1 -/02,+ +/2,]               0,
+                                                                                                                                     with a local truncation error given by (2.2) and with x o x(to), p n, n + 1. If
+                                                                                                                                     we integrate by parts in (2.2), we find that for/ va 1/2, F () has order of accuracy
+                                                                                                                                     p 1 and (2.2) is an appropriate expression for the local error. The forward and
+                                                                                                                                     backward Euler formulas are special cases of F () with/ 1 and 0, respectively.
+                                                                                                                                     For/ 1/2 and x(t)e C 3, we obtain the trapezoidal rule (TR) with p 2 and the
+                                                                                                                                     error term
+
+                                                                                                                                     (2.4)                                     20(0- 1)x((t + Oh)dO.
+                                                                                                                                                                        4
+                                                                                                                                             Except for a weak restriction in fitting F    at a pair of complex conjugate locations.
+                                                                                                                                     50                     WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                             Consider also the identity
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                                               h
+                                                                                                                                                   x(t + h)        x(t)        [(1 + a)2(t + h) + (1                     a)2(t)]
+                                                                                                                                     (2.5)
+                                                                                                                                                                               h2
+
+
+
+
+                                                                                                                                                              -
+                                                                                                                                                                          + -[(b + a)Si(t + h)                     (b      a)2(t)] =_ e2(t),
+                                                                                                                                     where x(t) e C 3, a and b are real parameters, and
+
+                                                                                                                                     (2.6)          e2(t)                 [202             2(1        a)O + (b     a)]xt3)(t + Oh)dO.
+                                                                                                                                     With (2.5) we associate the integration formula
+                                                                                                                                                                                                 h
+                                                                                                                                                            FtZ)’xn+               Xn        [(1 + a)2,+ + (1                  a)2,]
+                                                                                                                                     (e.7)
+                                                                                                                                                                                                 ha
+                                                                                                                                                                                           + T[(b + a).+                 (b       a),]          0,
+
+
+                                                                                                                                     shows that for b         ,
+                                                                                                                                     with a local truncation error given by (2.6). Again, integration by parts in (2.6)
+                                                                                                                                                           F (2) has p 2 and (2.6) is an appropriate error expression.
+                                                                                                                                     The TR and its error term (2.4) are also special cases of (2.7) and (2.6), respectively,
+                                                                                                                                     with a b 0.
+                                                                                                                                          For b     and x(t) C 4, we obtain, as a special case of F (2), the formula
+                                                                                                                                                                                       h
+                                                                                                                                                      F 3). x, +          x,               [(1 + a)2, + + (1              a)2,]
+                                                                                                                                     (2.8)
+                                                                                                                                                                                       h:
+                                                                                                                                                                                 + [( + 3a)&+ -(                              3a),]         0
+
+                                                                                                                                     with the error expression
+
+                                                                                                                                     (2.9)
+
+
+
+                                                                                                                                              -   e3(t)
+                                                                                                                                                              h4fol
+                                                                                                                                                              12
+                                                                                                                                                                          0[202             3(1
+
+                                                                                                                                     For a 0, F (3) has p 3 and (2.9) is the error expression. For a
+                                                                                                                                     we arrive, as a special case of F (3), at the well-known formula
+
+                                                                                                                                     (2.10)                          x.
+                                                                                                                                                                                   h
+                                                                                                                                                                                   (. + + .) + i5(5e.+
+                                                                                                                                                                                                       a)O + (1
+
+
+
+                                                                                                                                                                                                             h2
+                                                                                                                                                                                                                        3a)]x(4)(t + Oh)dO.
+
+
+
+                                                                                                                                                                                                                              5.)      0,
+                                                                                                                                                                                                                                            0 and x(t) C
+
+
+
+
+                                                                                                                                     (2.11)                       e4(t)
+
+
+                                                                                                                                                                               -
+                                                                                                                                     which corresponds to the second diagonal Pad6 approximation [15, p. 266], has
+                                                                                                                                     p 4, and whose error term can be written in the form
+
+
+                                                                                                                                                                               hSf          02(0        1)2xtS)(t -+- Oh) dO.
+
+                                                                                                                                          2.2. As stated above, the exact solution of (1.5) satisfies the recurrence rela-
+                                                                                                                                     tion (1.4). The numerical solution of (1.5) obtained by F () instead obeys
+                                                                                                                                     (2.12)                                             x,+            r()(q)x,,                                     v   1, 2, 3,
+                                                                                                                                                                        EFFICIENT INTEGRATION METHODS                                     51
+
+                                                                                                                                     where
+                                                                                                                                     (2.13)                             rl)(q)      (1       tq)[1 + (1 -/z)q]- 1,
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     (2.14)    r(Z)(q)        [4    2(1          a)q + (b       a)qZ][4 + 2(1 + a)q + (b + a)qZ] -1
+                                                                                                                                     and
+                                                                                                                                                              r(3)(q)6(1 a)q + (1 3a)q 2]
+                                                                                                                                                                           [12
+                                                                                                                                     (2.15)
+                                                                                                                                                                  [12+6(1 +a)q+(1 + 3a)q 2]-1
+                                                                                                                                               )
+                                                                                                                                     Clearly, F is A-stable if and only if Ir)(q)[ < for all q, Re q > 0. This in turn
+                                                                                                                                     is true if and only if z
+                                                                                                                                                         =<
+                                                                                                                                           (i) r)(q)l 1 on Re q 0, and
+                                                                                                                                          (ii) r()(q) analytic in Re q > 0
+                                                                                                                                     hold. In fact, (i) implies that the rational functions )(q) are analytic at q
+                                                                                                                                     and thus (i) and (ii) guarantee A-stability by the maximum modulus theorem.
+                                                                                                                                     For v 1, condition (i) is equivalent to
+                                                                                                                                     (2.16)                                                     _<
+
+                                                                                                                                     and implies condition (ii). For v 2, condition (i) is equivalent to ab >_ 0, and
+                                                                                                                                     condition (ii) is equivalent to a + b _>_ 0 and a + > 0. The two conditions hold
+                                                                                                                                     simultaneously if and only if
+                                                                                                                                     (2.17)                             a >= 0,      b => 0.
+                                                                                                                                     From what we have said, it follows that F 1) and F (2) are A-stable if and only if
+                                                                                                                                     (2.16) or (2.17) holds, respectively. The A-stability of the TR (F 1) with/ 1/2) is
+                                                                                                                                     mentioned by Stiefel [17, p. 158], and Dahlquist [10] showed that, among all
+                                                                                                                                     A-stable linear multistep formulas of maximum order p- 2, the TR has the
+                                                                                                                                     smallest coefficient in the error term. For F 3) we have b 1/2 and the necessary
+                                                                                                                                     and sufficient A-stability condition (2.17) reduces to
+                                                                                                                                     (2.18)                                   a __> O.
+
+                                                                                                                                           2.3. Consider the error committed in approximating the propagation factor
+                                                                                                                                     e -q of (1.4) by r)(q) of (2.12); i.e.,
+                                                                                                                                     (2.19)                                       e(V)(q)     r(V)(q) e- q.
+                                                                                                                                     If for a certain special value qo                      2oh we have e()(qo)= 0, then the numerical
+                                                                                                                                     solution of (1.5) with 2 2o computed by F ) is exact in a discrete sense; i.e.,
+                                                                                                                                     x, x(t,) for all n and arbitrary fixed h > 0 provided only Xo x(0). We then
+                                                                                                                                     say that formula F () is fitted exponentially at q qo. More specifically, we say
+                                                                                                                                     that F () is fitted exponentially to order at q qo 0 if qo is a zero of d)(q) of
+                                                                                                                                     multiplicity + 1 i.e., qo is a contact point of order between the curves repre-
+                                                                                                                                     senting r()(q) and e -q. Fitting exponentially to a certain order p at qo 0 amounts
+                                                                                                                                     to polynomial fitting to that order in the usual sense.
+                                                                                                                                          For arbitrary values of the parameters, the formulas F v) are fitted to order
+                                                                                                                                     p >  v at qo 0. In addition, the values of the free parameters can be so chosen
+                                                                                                                                            The present derivation of the A-stability conditions for the formulas F    is similar to that for
+                                                                                                                                     linear multistep methods [16].
+                                                                                                                                     52                 WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                     that these formulas are fitted at other places as well. For example, if we let # 0
+                                                                                                                                     in F 1), we obtain the backward Euler (BE) formula which is fitted to order p 1
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     at qo 0, and to order             0 at qo oe. If, instead of fitting exponentially
+                                                                                                                                     away from qo 0, we use the parameters in the conventional manner; i.e., to
+                                                                                                                                     raise the order p of the fit at qo 0 to a maximum, the approximation of e -q
+                                                                                                                                     by r(V)(q) may be quite poor for large values of Iql. For example, in the case of the
+                                                                                                                                     trapezoidal rule (g 1/2), F (1) is fitted to maximum order p 2, but
+                                                                                                                                                                    lim e(l)(q)    lim r(1)(q)            1;
+                                                                                                                                                                   q+             q-+
+
+                                                                                                                                     i.e., F tl comes arbitrarily close to the limit of A-stability.
+                                                                                                                                            Demanding that F tl be fitted (to order         0) at a given qo yields a linear
+                                                                                                                                     algebraic equation for determining t; its solution is           kttl(qo), where
+                                                                                                                                     (2.20)                            ktt l)(q) q-1    (eq      1)- 1.
+                                                                                                                                     Hence, for any given real 20, F (1) can be fitted exponentially at qo 2oh by letting
+                                                                                                                                     /t take the real value/(1)(qo). The fitting of F
+                                                                                                                                                                                         (1)
+                                                                                                                                                                                             at qo will be indicated by the
+                                                                                                                                     symbol F(1)[qo]. In particular, the TR (/ 1/2) and the backward Euler formula
+                                                                                                                                     (/ 0) can be characterized as F(1)[0] and F(1)[oe], respectively. Similarly, we
+                                                                                                                                     can fit F (3) to order k 0 at any given real qo and we shall denote the resulting
+                                                                                                                                     formula by F(3)[qo]. In order to fit, we must let a a(3)(qo), where
+                                                                                                                                                       at3)(q)      1/2[q2   6q + 12    e-q(q 2 + 6q + 12)]
+                                                                                                                                     (2.21)
+                                                                                                                                                                        [e-q(q 2 + 2q) + q2      2q]-1.
+                                                                                                                                          Formula F (2) contains two free parameters which we can use to fit it to order
+                                                                                                                                     ff 0 at two places, say q and q’. The specific formula F (2) fitted at q and q’ will
+                                                                                                                                     be denoted by the symbol FZ)lq, q’]. Fitting amounts to imposing the conditions
+                                                                                                                                     eZ)(q) e2)(q ’) 0 which represent two linear algebraic equations for the param-
+                                                                                                                                     eters a and b. Their formal solution is
+                                                                                                                                                                 a/Z)(q, q’)= 2[r(q’)- r(q)][q’r(q)- qr(q’)]-1,
+                                                                                                                                     (2.22)
+                                                                                                                                                                 b(Z)(q, q’) 2(q’ q)[q’r(q) qr(q’)]-1,
+                                                                                                                                     where
+                                                                                                                                     (2.23)              r(q)      q2(1      e-q)[-(2    q) + (2 + q)e-] -1.
+                                                                                                                                     Real parameter values (a, b) are obtained if (q, q’) is either a pair of real numbers
+                                                                                                                                     (q l, q2), or of conjugate complex numbers (qo, g/o). In the latter case, the equa-
+                                                                                                                                     tions (2.22) can be written in terms of the real and imaginary parts, and q, of
+                                                                                                                                     qo= + irl:
+                                                                                                                                                 a(2)(, r/)= 2( 2 + r/2)( sin q + q sinh )
+                                                                                                                                                                       4r/(cosh      cos r/)] [D(, q)]-l,
+                                                                                                                                     (2.24)
+                                                                                                                                                 b(2)(, r/)      2r/[( + r/2 + 4)cosh + (2 + r/2 4)cos r/
+                                                                                                                                                                        4( sinh + r/sin r/)] [D(, r/)]-1,
+                                                                                                                                                                EFFICIENT INTEGRATION METHODS                               53
+
+                                                                                                                                     where
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     (2.25)        D(, r/) (2 + qz)[2q(cosh          cos q) (2 + r/z) sin r/].
+                                                                                                                                     In deriving (2.22) we assume q 4: q’, but meaningful expressions are obtained as
+                                                                                                                                     q’- q for fixed q; i.e., as in aZ)(ql,q2 and bZ)(ql,q2 we let q2 qa, or in
+                                                                                                                                     a(2)(, r/) and b(2)(, r/) we let q 0. In the limit we obtain a fit to order 1 at
+                                                                                                                                     q, or at (, 0), respectively.
+                                                                                                                                           3. Compatibility of exponential fitting with A-stability anti accuracy
+                                                                                                                                     for Iql << 1. If we fit one of our formulas F v), we fix its parameters. It is then
+                                                                                                                                     important to ask whether or not the fitted formula is A-stable. Furthermore, the
+                                                                                                                                     A-stability domains in parameter space, defined by (2.16) through (2.18), are
+                                                                                                                                     unbounded in certain directions. Thus, even if a fitted formula is A-stable, its
+                                                                                                                                     parameter(s) could be arbitrarily large in absolute value. Since the local truncation
+                                                                                                                                     error depends linearly on the parameters, this error could, for any given h, then be
+                                                                                                                                     arbitrarily large as well. Thus, we must also ask whether or not an exponentially
+                                                                                                                                     fitted formula is accurate for ]q] << 1. To answer these questions we first define a
+                                                                                                                                     property of our integration formulas which we call intermediacy. Theorems 1 and
+                                                                                                                                     2 given below then state that intermediacy implies both A-stability and accuracy
+                                                                                                                                     for ]ql << 1. Finally, Theorems 3 through 6 guarantee that exponentially fitted
+                                                                                                                                     formulas are intermediate, thereby indirectly answering in the affirmative the
+                                                                                                                                     questions raised above.
+                                                                                                                                           The formulas F v) have the structure
+                                                                                                                                     (3.1)        x,+      Xn          h(Cln+ "+" C2n) + hZ(3n+l C4n)--- O,
+                                                                                                                                     where by definition c3 c4 0 for v 1. Any specific formula is characterized
+                                                                                                                                     by a vector c {cj}, j 1,2,3,4. In particular, the coefficient vector
+                                                                                                                                     sta)     {1/2, 1/2, 0, 0} is associated with the trapezoidal rule (F ta) with / 1/2), btl)
+                                                                                                                                         {1, 0, 0, 0} with the backward Euler formula (Fta) with/ 0),st2) {, 1/2, 2, (2}
+                                                                                                                                     with formula (2.10) and bt2)= {1,0,1/2,0} with the second partial sum of the
+                                                                                                                                     backward Taylor expansion represented by F t2) with a b 1. The symbols
+                                                                                                                                     s and b are mnemonic for "symmetrical" and "backward," respectively.
+                                                                                                                                          DEFINITION. The formula F ) is intermediate if min(s), b)) _< cj
+                                                                                                                                     =< max (s"), b’)), j 1, 2, 3, 4, with a 1 for v 1 and a 2 for v 2, 3. For
+                                                                                                                                     v    1 and j 3, 4, the above inequality is, of course, trivially satisfied. An inter-
+                                                                                                                                     mediate formula is one that, in the sense of the above definition, lies between the
+                                                                                                                                     two extremes associated with the diagonal Pad6 approximation and the truncated
+                                                                                                                                     backward Taylor expansion of appropriate degrees.
+                                                                                                                                          It is easy to show that the following conditions are necessary and sufficient
+                                                                                                                                     for intermediacy.
+                                                                                                                                     (3.2)                           F )" 0=</t=< 1/2,
+                                                                                                                                                                             1/3<=a+b<=2,
+                                                                                                                                     (3.3)                           F(2).
+                                                                                                                                                                             O<=b-a<=l/3,
+                                                                                                                                     and
+                                                                                                                                     (3.4)                           F (3)" 0 __< a __< 1/3.
+                                                                                                                                     54                 WERNER LINIGER AND RALPH A. WILLOUGHBY
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                                                 FIG. 1. Domain of intermediacy q[’F
+
+                                                                                                                                     The region defined by (3.3) is the rectangle of Fig. 1. The constraints (3.2) through
+                                                                                                                                     (3.4) imply the A-stability conditions (2.16) through (2.18), respectively; we have
+                                                                                                                                     the following theorem.
+                                                                                                                                           THEOREM 1. Intermediate formulas of type F (v), v 1, 2, 3, are A-stable.
+                                                                                                                                           It is also easy to verify that intermediate formulas are accurate for Iql <<
+                                                                                                                                     as we see in our next theorem.
+                                                                                                                                           THEOREM 2. The local truncation errors of intermediate formulas of type F )
+                                                                                                                                      are bounded, uniformly with respect to changes in the parameters, by
+                                                                                                                                                                            max Ix + )(t + Oh)l/v!.
+                                                                                                                                                             IG(t)] <= h + 0<0<1
+                                                                                                                                           The following four theorems concern the relationship between exponential
+                                                                                                                                     fitting and intermediacy.
+                                                                                                                                                                                <=
+                                                                                                                                           THEOREM 3. For any qo, 0 <__ qo oo, the exponentially .fitted formula
+                                                                                                                                     F()[qo] is intermediate. Conversely, with any specific intermediate formula F 1) we
+                                                                                                                                     can associate a unique value qo, 0 qo  <= <=
+                                                                                                                                                                                oo, such that Fa =_ Fa[qo].
+                                                                                                                                                                                <=
+                                                                                                                                           THEOREM 4. For any qo, 0 _< qo oo, the exponentially .fitted formula
+                                                                                                                                     F(3)[qo] is intermediate.
+                                                                                                                                                                        EFFICIENT INTEGRATION METHODS                                 55
+
+                                                                                                                                          THEOREM 5. For any pair (ql, q2), 0 _< ql, q2 <               ,
+                                                                                                                                                                                                   the exponentially.fitted
+                                                                                                                                     formula Ft2)[q, q2] is intermediate.
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                          THEOREM 6. Consider the domains D 2 C D C Re z > 0 represented in Fig. 2
+                                                                                                                                     and described hereafter. The exponentially fitted formula F(Z)[q o, ?/o] is A-stable for
+                                                                                                                                     qo D1 and intermediate for qo D2.
+                                                                                                                                          A complete analytical definition of the domains D and D E is given in [18].
+                                                                                                                                     Asymptotically as                  ,
+                                                                                                                                                                   the boundary of D is / e and that of D E is
+                                                                                                                                     r/   //-x/4e/4, where, as before, qo + it/. In principle, Theorem 6 places
+                                                                                                                                     certain restrictions on the complex values qo at which it is safe to fit F (2). In
+                                                                                                                                     practice, the free parameters will be used to fit rapidly decaying solutions whether
+                                                                                                                                     or not these solutions are oscillatory; in general, we will thus have >> 1 and
+                                                                                                                                     qo will be well within the tolerable limits. Both conditions involved in the formula-
+                                                                                                                                     tion of Theorem 6 are only sufficient. We have observed, in a purely numerical
+                                                                                                                                     fashion, that F(2)[qo, /o] is intermediate if and only if qo D3, where D 3 is defined
+                                                                                                                                     by > if(r/) and where the border if(r/) is represented by the dotted curve of Fig. 2.
+
+                                                                                                                                                     4O
+
+
+
+
+                                                                                                                                                     5O
+
+
+
+
+                                                                                                                                                 I   2O
+
+
+
+
+                                                                                                                                                     IO
+
+                                                                                                                                                     2"7T
+
+                                                                                                                                                                    /
+                                                                                                                                                                /
+                                                                                                                                                            L
+                                                                                                                                                            0
+
+
+                                                                                                                                          FIG. 2. Constraints on .fitting F 2) in the complex case sufficient to guarantee A-stability and
+                                                                                                                                     intermediacy
+                                                                                                                                     56                        WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                          In essence, the proofs of Theorems 3 through 6 proceed as follows. First we
+                                                                                                                                     substitute, in the intermediacy conditions (3.2) through (3.4) or in the A-stability
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     condition (2.17), for the parameters the appropriate expressions among (2.20)
+                                                                                                                                     through (2.22) governing the exponential fitting. These conditions then represent
+                                                                                                                                     transcendental inequalities in one or two variables. We must show that these
+                                                                                                                                     inequalities are satisfied globally with respect to all possible fitting locations on
+                                                                                                                                     the positive real axis or, in the case of Theorem 6, in the appropriate subsets of
+                                                                                                                                     the right-half complex plane. To do this is not trivial as some of the inequalities
+                                                                                                                                     are sharp. The proofs make extensive use of monotonicity arguments and of
+                                                                                                                                     Rolle’s theorem. The details are rather technical and are given in 18].
+
+                                                                                                                                          4. Application to nonlinear systems. Numerical examples.
+                                                                                                                                          4.1. Strategies for using the free parameters. In applying our integration
+                                                                                                                                     formulas to stiff systems, we must have a strategy for selecting parameter values.
+                                                                                                                                     If we compute the Jacobian matrix J fx, we can determine its "large" eigen-
+                                                                                                                                     values say by the power method. We can then select parameter values as follows"
+                                                                                                                                     If there exists one cluster of large eigenvalues near the real axis, we can fit F <1)
+                                                                                                                                     or F 3) at the arithmetic average 3 qo > 0 of this cluster. If there exist two separate
+                                                                                                                                     clusters near the real axis, we can fit F <2) at the real averages ql and q2 of these
+                                                                                                                                     clusters, and similarly for two separate conjugate complex clusters with conjugate
+                                                                                                                                     averages qo and ?/o, provided the latter satisfy the constraints of Theorem 6.
+                                                                                                                                     Depending on the rate of change of J(t), the eigenvalues of this matrix may have
+                                                                                                                                     to be recomputed and the parameters reevaluated at certain intervals of time.
+                                                                                                                                     One extreme would be to readjust at every time step; another, to choose param-
+
+                                                                                                                                                                                                        .
+                                                                                                                                     eter values once and for all. In particular, we can fit F (1) or F (3) at      or we can              ,
+                                                                                                                                     use one degree of freedom in F (2) to fit at     In fitting once and  for all, there may
+                                                                                                                                     be a unique best choice with respect to a given range of qo-values. For example,
+                                                                                                                                     as shown in [19], there exists an optimal choice of/ in the sense of minimizing
+                                                                                                                                     the maximum discrepancy,
+                                                                                                                                                                          E(#)            max           Irl)(q)- e-q[.
+                                                                                                                                                                                         O__<q__<
+
+                                                                                                                                           4.2. Strategies for solving the nonlinear implicit difference equations. If we
+                                                                                                                                     apply the implicit formula F ) to a nonlinear system (1.1), we must solve, at
+                                                                                                                                     each time step, a set of nonlinear functional equations"
+                                                                                                                                     (4.1)                 [x,+a (1 /)hf,+ 1] (x, + #hf,) 0,
+                                                                                                                                     where fp f(tp, Xp), p n,n + 1. We propose that (4.1) be solved by Newton’s
+
+
+
+
+                                                                                                                                                                                                        -
+                                                                                                                                     method, i.e., through a sequence A,+,-t) 0, 1,... of approximations to x,+
+                                                                                                                                     defined by
+                                                                                                                                                                                                                                           ,(l)
+                                                                                                                                     (4.2)          [I    (1     la)hjnl)+ 1]AX(n/)_I_              X       /hf, + (1        #)hf,/)+      --,+1,
+
+                                                                                                                                     where
+                                                                                                                                                            AX(n/)+I     X(/+11)
+                                                                                                                                                                           n+
+                                                                                                                                                                                          v(l)
+                                                                                                                                                                                          A,+,,             f(n/)+   f(t,+      v(l) 1),
+                                                                                                                                                                                                                                An+
+
+
+
+                                                                                                                                             As the complex eigenvalues occur in conjugate pairs, this average is real.
+                                                                                                                                                                      EFFICIENT INTEGRATION METHODS                                  57
+
+                                                                                                                                     J       f,, as before, and ’n]’(l)+     J(t, + 1, nV(/)+ 1)" As a first guess, we suggest using
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     (4.3)                                         x(,+ x,.
+                                                                                                                                          We shall now motivate the strategy suggested above. For simplicity, we
+                                                                                                                                     study the autonomous case. First we consider the linear homogeneous equations
+                                                                                                                                     :t    -Ax with constant A. For this system and for     0, the recurrence relation
+                                                                                                                                     (4.2) becomes [I + (1 /)QJx(,l+) -(I- #Q)x,, where Q hA. Thus, x,+l           (1)
+
+                                                                                                                                        r(i)()Xn, where r(1)() I + (1 /A)J-1I ]J. These relations are anal-
+                                                                                                                                     ogous to the scalar equations (2.12) and (2.13), respectively, and, as may be
+                                                                                                                                     expected, we obtain the exact solution of the difference equations in one single
+                                                                                                                                     Newton step.
+                                                                                                                                          Next we study the recurrence relation (4.2) in the general nonlinear case.
+
+
+
+
+                                                                                                                                                                                                       -
+                                                                                                                                     We consider the function
+                                                                                                                                     (4.4)                          (I)(x) f(x) a(x t),
+                                                                                                                                     where a         (1 -/0hi- and t x, + #hf,. For     1, equation (4.1) is equivalent
+                                                                                                                                     to (I)(x,+ 1) 0. The eigenvalues of ,+1 are assumed to have negative real parts
+                                                                                                                                     and, in the range of intermediacy of F 1), o is positive. Thus, the eigenvalues of
+                                                                                                                                     (I)x(X(n/)+ 1) l(l)
+                                                                                                                                                    n+   oI also have negative real parts and p(l)
+                                                                                                                                                                                              --n+  [(l)x(X(n/)+ 1)] exists.
+                                                                                                                                     We can thus write (4.2) in the form
+                                                                                                                                     (4.5)                                 A,()
+                                                                                                                                                                           "’n+l
+                                                                                                                                                                                         ]9(1)
+                                                                                                                                                                                      --an+l,n+  trgw(1)1)"
+                                                                                                                                     For         0, p(o)
+                                                                                                                                                    ,+1        P, and (4.5) is equivalent to
+                                                                                                                                     (4.6)                          ,(z)     x, + h[I-(1            l)hJ,] if,,
+                                                                                                                                                                    ,+1
+
+                                                                                                                                     which we can view as a nonlinear integration formula in its own right if we drop
+                                                                                                                                     the superscript, i.e., if we decide to carry out only a single Newton step at each
+                                                                                                                                     time step.
+                                                                                                                                          Now assume that F (1) is fitted at any given 2o > 0 and consider n 0.
+                                                                                                                                     Asymptotically as          h --.     and qo 2oh                  ,
+                                                                                                                                                                                                  we have/ =/z(1)(qo) q-1,
+                                                                                                                                     /h 2ff 1,  a    Xo + 2-ifo,      a    0, and  (I)(X) f(x).  Thus,  in this case, (4.5) repre-
+                                                                                                                                     sents Newton’s   method    for  finding (bounded)
+                                                                                                                                                                              a              solution  to  the steady state prob-
+                                                                                                                                     lem :tl f(xl)--0; i.e., formally,         the   strategy of  applying F (1) together with
+                                                                                                                                     Newton’s method makes        sense   even   for  h
+                                                                                                                                          We now study the convergence of Newton’s method in the general nonlinear
+                                                                                                                                     case by applying the Kantorovich theorem (see, e.g., [20]). Let -2, k                1,      ...,
+                                                                                                                                                                                                                                  s,
+                                                                                                                                     s _< N, be the distinct eigenvalues of J,. The eigenvalues of J,               aI are
+                                                                                                                                                                                                                           ...,
+                                                                                                                                                                                                                                   -,,
+                                                                                                                                     where        2 + or, and those of Fo (J, aI)-1 are -,-1, k 1,                            s. By
+                                                                                                                                     assumption   we  have   Re  2>     0 and,  thus,   L=  min12l   >  0.  Since a >  0,  minl,l
+                                                                                                                                     => L for all /, 0 =</ __< 1/2, and all h > 0. Let Fo Tf’oT-1, where                    Io
+                                                                                                                                                                                                                             is the
+                                                                                                                                     Jordan canonical form of Fo. We have
+                                                                                                                                     (4.7)                          Bo     IlFoll =< IITll
+                                                                                                                                     where II"     denotes the maximum norm. The columns of T are the principal
+                                                                                                                                     vectors vj, j    1,     ...,
+                                                                                                                                                             N, of F o (and of J,). These vectors depend on the system
+                                                                                                                                     of coordinates we use and, as a consequence, so does the value of T-1I]       T
+                                                                                                                                     But, since T and        1o
+                                                                                                                                                           are independent of one another, the quantity T-all      IT
+                                                                                                                                     58                     WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                     is independent of stiffness. It is easy to see that              lol
+                                                                                                                                                                                               + maxklY[ll < + L -1.
+                                                                                                                                     By definition of L, this estimate is independent of stiffness 4 as well and, conse-
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     quently, so is Bo.
+                                                                                                                                          Next we focus on            ,,,,
+                                                                                                                                                                         fxx in a neighborhood of x x,;
+                                                                                                                                     rank tensor whose components are 2qgi/xjc3x k, where oi and x,
+                                                                                                                                                                                                               is a third
+                                                                                                                                                                                                               1,      N,
+                                                                                                                                                                                                                             ,,,, ...,
+                                                                                                                                     denote the components of and x, respectively. Let K be such that, in the region
+                                                                                                                                     defined by inequality (4.12) below,
+                                                                                                                                     (4.8)                                              IIxx =< K.
+                                                                                                                                     Here,
+                                                                                                                                                                                               N
+                                                                                                                                                                          x,,       max
+                                                                                                                                                                                        <i<N j,k=
+                                                                                                                                                                                                    ]c2qgi/cxjxkl.
+
+                                                                                                                                     The value of K can be arbitrarily small independently of stiffness. In fact, for an
+                                                                                                                                     arbitrarily stiff, linear system we have K 0 and if f(x) Ax + g(x), K          gxll
+                                                                                                                                     can be as small as we want no matter how large the spectral radius of A is.
+                                                                                                                                          Finally, we consider Fo(X,). As stated above, (x,+ 1) 0 and, by Taylor’s
+                                                                                                                                     theorem,
+                                                                                                                                     (4.9)                    p(x,+ )= q(x,) + F 1Axn -F 7(qxxAx.)Ax.
+                                                                                                                                                                                            (0)
+
+
+                                                                                                                                     Here, q,,x)       Pxx[0X, + (1             0)x+ ], 0 < 0 < 1, and Ax,            x,+      x, (note that
+                                                                                                                                     Ax, is a matrix) Thus, Fo(X,)= Ax,- Fo[(xxAx,)Ax,]
+                                                                                                                                                                               (0)      and
+                                                                                                                                     (4.10)                    Ilro(X,)ll _-< r/o           IlAx, [1 + 1/2BoK Ax 3.
+                                                                                                                                          By the Kantorovich theorem, Newton’s method converges to x,+ 1, the
+                                                                                                                                     solution of (x) 0, if
+                                                                                                                                     (4.11)                                        ho      BorloK <= 1/2,
+                                                                                                                                     and this solution lies in
+                                                                                                                                     (4.12)                         Ilx      xnll < [1 -(1           2ho)l/Z]rlo/ho
+                                                                                                                                     By (4.7), (4.8), and (4.10), condition (4.11) is equivalent to
+
+                                                                                                                                     (4.13)                                Ilax,          (         1)Bff 1K-1.
+                                                                                                                                     If IIx.    c, n 0,1,
+                                                                                                                                                 =<                  ..., we have lax. -< x. / x.+a __< 2C uniformly
+                                                                                                                                     with respect to h. Then, if
+
+                                                                                                                                     (4.14)                                      CBoK <__ (x/- 1)/2
+                                                                                                                                     is satisfied, so is (4.13) and Newton’s method converges for all h > 0. The quantity
+                                                                                                                                     C is a measure for the amplitude of the solution, not its slope. Thus, regardless
+                                                                                                                                     of stiffness, the bound C and the left side of (4.14) can be arbitrarily small and this
+                                                                                                                                     inequality can be satisfied.
+
+                                                                                                                                             Here, we think of the "small" eigenvalues as fixed and let the "large" ones be arbitrarily "large."
+                                                                                                                                                                  EFFICIENT INTEGRATION METHODS                                                59
+
+                                                                                                                                          If instead of solving the functional equations for x,+l by a Newton itera-
+                                                                                                                                     tion we try direct iteration, i.e.,
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     (4.15)                       ,+’(l+ 1)    x, +/hf, + (1        /)hfd)+ 1,
+                                                                                                                                     the difficulty of the small time constants creeps in through the back door as the
+                                                                                                                                     iteration (4.15) converges only if hp(J) < (1 -/)-1 __< 2 for 0 =</ 1/2. Yet,                =<
+                                                                                                                                     efficient integration in the presence of stiffness requires that hp(J)>> 1. The
+                                                                                                                                     danger of using direct iteration is illustrated clearly by considering the first step
+                                                                                                                                     for which, in the autonomous case with the initial guess (4.3), we obtain the open
+                                                                                                                                     Euler formula
+                                                                                                                                                                                1)
+                                                                                                                                     (4.16)                                    Xn+l   Xn   -" hr,
+                                                                                                                                     as opposed to the "filtering" formula (4.6) associated with Newton’s method.
+                                                                                                                                          To describe the application of formula F 2) (or, for that matter, F O) which is
+                                                                                                                                     a special case of F 2)) in the nonlinear case we again consider for simplicity the
+                                                                                                                                     autonomous system t f(x). We obtain the nonlinear difference equation
+                                                                                                                                                             h                  h2
+                                                                                                                                                  x,+l     --(1 + a)f,+l + (b + a)J,+lf,,+l               x,- (1          a)f,,
+                                                                                                                                     (4.17)
+                                                                                                                                                                                                                 h2
+                                                                                                                                                                                                                 -(b       a)J,f          O.
+
+                                                                                                                                     We compute x,+ by a sequence of approximations based on a modified Newton
+                                                                                                                                                                                           1)
+                                                                                                                                                                               o,+ EX.+(l+l
+                                                                                                                                     method" For f, + we substitute .,+’(l) q- It(l)          ,(I) 1] as before. However,
+                                                                                                                                                                                              -,+
+                                                                                                                                     in the linearized expression for J,+ lf,+1,
+                                                                                                                                       {S(tn+l,
+                                                                                                                                     we drop the term having Jx f,,x as a factor. This simplifies the iteration scheme
+                                                                                                                                     and is consistent with our philosophy of focusing on the linear constant coeffi-
+                                                                                                                                     cient case in trying to design efficient integration methods for stiff systems. The
+                                                                                                                                     resulting recurrence relation is
+                                                                                                                                          {41       2h(1 + a)Jtnt)+l -+- hZ(b + a)tOn[l(l)+ ,]2}AX(n/)_I_
+                                                                                                                                     (4.1S)                               h[2(1 + a)I h(b + a)jl)+
+                                                                                                                                                                              + 4x, + 2h(1       a)f, + hZ(b     a)J,f,       4x,/)+ 1.
+                                                                                                                                     If we again use the initial guess (4.3), we observe that, for f(x)                Ax, the formula
+                                                                                                                                     (4.18) with     0 reduces to
+                                                                                                                                              [41 + 2(1 + a)Q + (b + a)Q2] "tl)-.+         [41      2(1    a)Q + (b        a)QZ]x,.
+                                                                                                                                     The exact solution x,+ of this matricial analogue of the scalar difference equa-
+                                                                                                                                     tion, defined by relations (2.12) with v 2 and (2.14), is thus obtained in one
+                                                                                                                                     iteration step of type (4.18). Furthermore, for  0 and a general f(x), formula
+                                                                                                                                     (4.18) takes the form
+                                                                                                                                     (4.19)         X(1)
+                                                                                                                                                      .+   = x. + 2h[4I 2h(1 + a)J,, + h2(b + a)j2. 1(21- haJ,,)f,,.
+                                                                                                                                     60                WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                     Again we can view (4.19) as an integration formula in its own right if we drop the
+                                                                                                                                     superscript, and this formula is designed to filter the effect of stiffness, as is (4.6).
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                         4.3. Linear, inhomogeneous systems. As a special case, we apply any one of
+
+
+
+                                                                                                                                                                                                                                  .
+                                                                                                                                     our integration formulas to the linear inhomogeneous system
+                                                                                                                                     (4.20)                                 zt       Ax + g(t),
+                                                                                                                                     where A is nonsingular and constant, with the initial condition x(0)= We
+                                                                                                                                     want to demonstrate that our formulas, though designed with the system
+                                                                                                                                          -Ax in mind, are efficient for integrating inhomogeneous systems as well.
+                                                                                                                                     In particular, we show that if g(t) is any polynomial in with vector coefficients
+                                                                                                                                     whose degree m does not exceed the order of accuracy of the integration formula
+                                                                                                                                     in question, the accumulated truncation error produced by applying the formula
+                                                                                                                                     to the inhomogeneous equation (4.20) reduces to that generated in integrating
+                                                                                                                                     the associated homogeneous system.
+                                                                                                                                          Consider the linear homogeneous one step differential difference operator H
+                                                                                                                                     defined by
+
+                                                                                                                                     (4.21)      H[x(t,)]           jx(t,+j)- h            /3j:t(t,+j)+ h 2         7jt(t,+j).
+                                                                                                                                                              j=O                    j=O                      j=O
+
+                                                                                                                                     Consider also the inhomogeneous difference operator
+
+                                                                                                                                         A[x(t.)]           (j + Qflj + QZTj)x(t,+j)- h                fljg(t,+j)
+                                                                                                                                                      j=o                                        j=o
+                                                                                                                                     (4.t
+                                                                                                                                                                                             -+- h2 Z YJE(tn+J)          Ag(t.+
+                                                                                                                                                                                                   j=0
+
+                                                                                                                                     with Q hA, which results from substituting, in (4.21), [- Ax(t, + j) + g(t, +j)]
+                                                                                                                                     for (t,+j), and [AZx(t,+j)+ t(t,+j)- Ag(t,+j)] for (t,+j) according to (4.20).
+                                                                                                                                     Now let q(t) be any particular solution of (4.20). We apply A to q(t), and substi-
+                                                                                                                                     tute + Aq for g and/li A2q for I Ag. We then find that
+                                                                                                                                     (4.23)                            A[q(t,)] H[q(t,)].
+                                                                                                                                     Now, if the operator H has order of accuracy p, and if p(t) is at least p + 1 times
+                                                                                                                                     differentiable, then H[p(t,)] O(h p+ 1). If in particular g(t) itself is a polynomial
+                                                                                                                                     of degree m, we can explicitly compute a particular solution q(t) of (4.20) which
+                                                                                                                                     is also a polynomial of degree m. If m _< p, then H[q(t)] 0 for this q(t). In other
+                                                                                                                                     words, q(t) is then a particular solution of A[x(t,)] 0, as well as of (4.20). Now,
+                                                                                                                                     if x(t) is the specific solution of (4.20) satisfying x(0) {, we can write x(t) y(t)
+                                                                                                                                     + q(t), where y(t) is the solution of the homogeneous differential equation
+                                                                                                                                     (4.24)                                      3    -Ay
+                                                                                                                                     satisfying y(0) { q(0). Similarly, if {x,} is the solution of the inhomogeneous
+                                                                                                                                     difference equation A[x,] 0 satisfying Xo {, then y, x, p(t,) satisfies the
+                                                                                                                                     homogeneous difference equation
+
+                                                                                                                                     (4.25)                               ( + Qfij + QZTj)y,+            0
+                                                                                                                                                                    j=0
+                                                                                                                                                                EFFICIENT INTEGRATION METHODS                              61
+
+                                                                                                                                     and the initial condition Yo y(0). Equation (4.25) is associated with the operator
+                                                                                                                                     H and the homogeneous equation (4.24). Therefore
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     (4.26)                         e,     Xn- x(t,)= y,- y(t,),          eo    O.
+                                                                                                                                     The operators associated with F (1), F (2), and F (3) are all of type (4.21) and, thus,
+                                                                                                                                     we have proved the assertion made at the beginning of this subsection.
+                                                                                                                                           As an example of an inhomogeneous system with a forcing term other than
+                                                                                                                                     a polynomial, we analyze the accumulated truncation error produced when
+                                                                                                                                     F (1) is applied to (4.20) with g(t) e-ta; here, is a scalar with Re > 0 and
+                                                                                                                                     a is a constant vector. Let x h and let us assume that the problem is non-
+                                                                                                                                     pathological with respect to resonance; i.e., is not near any eigenvalue 2 of A.
+                                                                                                                                     With the g(t) specified above the solution of (4.20), satisfying x(0) Xo and evalu-
+                                                                                                                                     ated at the grid points t,, is x(t,)= e-"Q(Xo- d)+ e-"d, where d Da,
+                                                                                                                                     D (A I)- and A I is nonsingular by assumption. Similarly, the solution
+                                                                                                                                     of the finite equation associated with (4.20) and F (1) is x, [r(1)(Q)]"(Xo d*)
+                                                                                                                                     + e-"d *, where r(1)(Q) [I + (1 #)Q]-I[I #Q] is analogous to (2.13) and
+                                                                                                                                     d* D’a, D* hi(1 t)e +/][I + (1 )Q]-l[e-I r(1)(Q)] -1. The ac-
+                                                                                                                                     cumulated truncation error, e, x, x(t,), can then be written in the form
+                                                                                                                                     (4.27)               e,    M,a + {[r(l)(Q)]            e-"Q}(x0      d),
+                                                                                                                                     where
+                                                                                                                                     (4.28)                    M,        {[r(1)(Q)] "- e-"I}(D        D*).
+
+
+
+                                                                                                                                                               -
+                                                                                                                                     Note that the stiffness of the homogeneous system does not cause Ildll to be
+                                                                                                                                     large, as this norm is governed by the moduli of the 2- l’s, not by those of the 2’s.
+                                                                                                                                     The quantity II[rta)(Q)]     e-ll is small because of consistency, exponential fit-
+                                                                                                                                     ting, and A-stability [21]. The second term oft;, is thus small in norm to an extent
+                                                                                                                                     measured by the accuracy of F tl) as applied to the homogeneous system (4.24).
+                                                                                                                                          We now consider I[MII. A simple calculation gives
+                                                                                                                                     (4.29)                         M,      [r(1)(tc)   e-]S,W- 1,
+                                                                                                                                     where
+
+                                                                                                                                                                    S,           [r(1)(Q)] n-je -(j-a )
+                                                                                                                                                                           j=l
+
+                                                                                                                                     and W= [1 + (1 -/)tc][A I]I + (1 -/t)Q]. It is well known that, for a
+                                                                                                                                     general square matrix T, we have T" 0 as n --* if and only if p(T) < 1, where
+                                                                                                                                     p(T) is the spectral radius of T. We have shown in 2 that, for/ < 1/2, F (1) is
+                                                                                                                                     A-stable; i.e., ]r(1)(q)] < 1 for all q with Re q > 0. Since we have assumed that all
+                                                                                                                                     eigenvalues of A (and thus of Q) have positive real parts, p(r(l)(Q)) < 1. This implies,
+                                                                                                                                     in particular, that II[r(1)(Q)]"ll < C, where C is independent of n. Thus IIS, =< nC;
+                                                                                                                                     i.e., S, is O(1/h). Now, le         rl)(x)l is O(h 2) because of the consistency of F 1)
+                                                                                                                                     and IlW-Xll is O(1). Thus IIMII is O(h) and we have shown that F Ca) gives an
+                                                                                                                                     accurate result when applied to the linear inhomogeneous system (4.20) with
+                                                                                                                                     slowly varying exponential forcing term.
+                                                                                                                                     62                     WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                           4.4. Numerical examples. We became interested in the subject matter of the
+                                                                                                                                     present paper through analyzing numerical difficulties encountered by engineers
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     in their studies of the transient behavior of high-speed transistor switching circuits.
+                                                                                                                                     An analysis of such circuits, in terms of lumped circuit models of the transistor,
+                                                                                                                                     involves the solution of systems of ordinary differential equations. The numerical
+                                                                                                                                     difficulties encountered by the engineers resulted from stiffness, which one fre-
+                                                                                                                                     quently encounters in these systems. In some cases, the source of stiffness can be
+                                                                                                                                     pinpointed and eliminated [22], but in general, this is not possible, and a numerical
+                                                                                                                                     integration scheme should be able to cope with stiffness directly.
+                                                                                                                                           Problem 1. One of the practical applications of our integration methods was
+                                                                                                                                     to a lumped circuit model for a common emitter inverter stage with two diode-
+                                                                                                                                     capacitor-current source sections. This model was described by eight nonlinear
+                                                                                                                                     differential equations to which we applied our integration formula F (1). In this
+                                                                                                                                     formula, # was fitted to the largest eigenvalue, which was negative real and fixed
+                                                                                                                                     throughout the integration. The nonlinear difference equations were solved by
+                                                                                                                                     Newton’s method with a single iteration step per time step. We used an integra-
+                                                                                                                                     tion step h 0.1, and qmax was 96.2, i.e., 50 to 100 times as large as would be suit-
+                                                                                                                                     able for a Runge-Kutta integration. The amount of work per time step with F tl)
+                                                                                                                                     was not more than twice that performed with Runge-Kutta and the increase in
+                                                                                                                                     integration speed was thus at least a factor 25. The emitter-base voltage response,
+                                                                                                                                     VBE, for a given input voltage pulse, V/n, is represented in Fig. 3 with time in
+                                                                                                                                     nanoseconds. The crosses represent numerical values obtained by F(1). The solid
+                                                                                                                                      VBE-curve was computed by Runge-Kutta, with a step size of h 5 10 -4, to
+                                                                                                                                     test the accuracy of the Ft)-integration. Despite the extremely large q-values
+                                                                                                                                     involved, the latter is sufficiently accurate for practical purposes. The very strong
+
+
+
+
+                                                                                                                                          .45
+                                                                                                                                                                                                                      //-VIN
+                                                                                                                                                                                                                            VBE
+                                                                                                                                       > .35
+                                                                                                                                                                   /
+                                                                                                                                          .30
+
+
+                                                                                                                                           .25
+                                                                                                                                                                                                                                  XX,x
+                                                                                                                                                 0    0.5        1.0     .s      2.o     2.5      s.o      s.s 4.0          4.s     5.0
+                                                                                                                                                                                        T(ns)
+                                                                                                                                                 FIG. 3. Numerical solution by F (1) of the equations associated with Problem
+                                                                                                                                                                 EFFICIENT INTEGRATION METHODS                                    63
+
+                                                                                                                                               14
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                               4-
+
+
+
+                                                                                                                                               2-
+
+                                                                                                                                                I-
+                                                                                                                                               0
+                                                                                                                                                                                            IB IE IC             V
+
+                                                                                                                                                                                                                 /
+                                                                                                                                                                l.:
+                                                                                                                                                   0   0.5     1.0    1.5    2.0     2.5    5.0    5.5     4.0    4.5       5.0
+                                                                                                                                                                                   T(ns)
+                                                                                                                                              FIG. 4. Numerical solution by F(1) of the equations associated with Problem
+
+                                                                                                                                     stability of the integration method reveals itself in the response of the collector
+                                                                                                                                     current, I c, and of the base current, In, represented in Fig. 4.
+                                                                                                                                          Problem 2. A calculation is presently under way in which the formula F
+                                                                                                                                     is being applied to the differential equations associated with a more complicated
+                                                                                                                                     model of an emitter follower-current switch circuit with fan-in and fan-out. This
+                                                                                                                                     circuit is represented by a mixed system of 57 nonlinear differential and algebraic
+                                                                                                                                     equations of the form
+                                                                                                                                                                P(x) A(x)x + By + Cu(t),
+                                                                                                                                     (4.30)
+                                                                                                                                                                   Dy E(x)x + Fu(t),
+                                                                                                                                     where x is the state vector. Newton’s method can and should be applied directly
+                                                                                                                                     64                 WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                     to the above implicit, mixed system to preserve sparseness of the resulting coeffi-
+                                                                                                                                     cient matrix. We can then exploit this sparseness by applying the efficient direct
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     elimination algorithm referred to above [14]. That algorithm is particularly well-
+                                                                                                                                     suited for the present application as the sparseness structure remains fixed through-
+                                                                                                                                     out the integration and only the numerical values of the nonzero elements change.
+                                                                                                                                     Based on a preliminary operations count, we estimate that we will be able to solve
+                                                                                                                                     the problem in question by F (1) at least ten times as fast as by Runge-Kutta with
+                                                                                                                                     sufficient accuracy. By combining a circuit design package with efficient integra-
+                                                                                                                                     tion methods and sparse matrix techniques, Calahan [23] also obtained very
+                                                                                                                                     efficient results.
+                                                                                                                                           Problem 3. While the sparseness is important only for large order N, a
+                                                                                                                                     system can be arbitrarily stiff even with very small N. We give a practical example
+                                                                                                                                     with N 2 which is related to the motion of a control rod in a nuclear reactor
+                                                                                                                                     and expressed by the two equations
+                                                                                                                                                               1     al(x2     x1),
+                                                                                                                                                               2     a2xl      (a3    a4t)x2 -+- an, t,
+                                                                                                                                     where al 0.2, a 2 10, a3 60 and a 4 0.125. Initially, the two eigenvalues of
+                                                                                                                                     J are 0.17 and 60, a ratio of more than "300. As increases, the stiffness (i.e., the
+                                                                                                                                     ratio of the 2’s) decreases, but initially, if we were to apply Runge-Kutta, we might
+                                                                                                                                     have to use a step as small as, say, h 0.02 to obtain useful results. We have com-
+                                                                                                                                     puted solutions to this problem by F (3), fitted to the large eigenvalue with h 5
+                                                                                                                                     over 0 =< =< 400. We achieved an accuracy of five significant digits for a whole
+                                                                                                                                     family of initial conditions.
+                                                                                                                                           Physically reasonable initial conditions are x 1(0)= x2(0)- 0. With these
+                                                                                                                                     particular conditions, we have also successfully solved the problem by F 3) with
+                                                                                                                                     a    0, i.e., by the formula associated with second diagonal Pad6 approximation.
+                                                                                                                                     In this case, F (3) is just A-stable, but not exponentially fitted to a large q. With
+                                                                                                                                     different initial conditions, we could still use F (3) with a 0 and the following
+                                                                                                                                     strategy proposed by Dahlquist. We use small time steps during the initial
+                                                                                                                                     "transient" phase when the rapidly decaying solutions have not yet died out. But
+                                                                                                                                     in the "asymptotic" phase, i.e., when the amplitude of these solutions becomes
+                                                                                                                                     negligibly small, we use large integration steps adjusted to the rate of change of
+                                                                                                                                     the slowly varying solutions. A-stability alone then keeps the amplitude of the
+                                                                                                                                     rapid transients small and the accuracy of the overall solution is preserved. Alter-
+                                                                                                                                     nate strategies are described by Dahlquist [24] and Lee [25].
+                                                                                                                                           However, with the exponentially fitted F 3), we are able to use large steps
+                                                                                                                                     even in the transient phase. In the asymptotic phase we can then still switch to
+                                                                                                                                     a- 0. In addition, whereas the strategy used with the nonfitted formula works
+                                                                                                                                     only in problems where’ the rapid transients really die out and are never re-
+                                                                                                                                     introduced, the exponentially fitted formula is not restricted by this aspect as it
+                                                                                                                                     accurately simulates solutions with Iql >> 1.
+                                                                                                                                           5. Concluding remarks. As implied in 1, the aim of our study was to design
+                                                                                                                                     efficient algorithms for solving stiff systems of ordinary differential equations.
+
+                                                                                                                                          Oral communication to the authors.
+                                                                                                                                                                   EFFICIENT INTEGRATION METHODS                                         65
+                                                                                                                                     Both the numerical results discussed in 4.4 and the theorems of 3 are evidence
+                                                                                                                                     that this aim has been achieved. This success hinges on the following aspects of
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                     our approach: the global stability (A-stability) and global accuracy (exponential
+                                                                                                                                     fitting); the use of Newton’s method (in lieu of, say, predictor-corrector iterations);
+                                                                                                                                     and, in the case of large systems, the exploiting of the sparseness of the coefficient
+                                                                                                                                     matrix in each Newton step.
+                                                                                                                                           Extensive comparative testing, on a meaningful class of stiff systems, of the
+                                                                                                                                     various special algorithms proposed thus far is beyond the scope of the present
+                                                                                                                                     investigation. Future research in this area might include studies of: (a) the effi-
+                                                                                                                                     ciency of such algorithms as a function of the integration step; (b) the effect of
+                                                                                                                                     rounding errors; (c) the usefulness of various strategies for the control of the step
+                                                                                                                                     size and for selecting and varying other parameters (if any) in the formulas.
+                                                                                                                                           An essential part of our algorithms is the computation of the Jacobian matrix
+                                                                                                                                     J. The amount of work that this requires depends, of course, on the nature of
+                                                                                                                                     f(t, x), but in many cases, is not excessive. If we do compute J, this matrix has
+                                                                                                                                     two uses in addition to the one in Newton’s method (a) We can evaluate or estimate
+                                                                                                                                     its large eigenvalues for exponential fitting; and (b) we can apply a formula con-
+                                                                                                                                     taining second derivatives, e.g., F 2) or F (3), and express these in terms of J. In the
+                                                                                                                                     latter case, we use a modified Newton method to solve the resulting difference
+                                                                                                                                     equations such as described in 4.2. Formulas with second derivatives give more
+                                                                                                                                     accuracy than standard formulas, either in the conventional sense or in terms of
+                                                                                                                                     exponential fitting, without increasing the step number k, i.e., without introducing
+                                                                                                                                     parasitic solutions.
+                                                                                                                                           A study of one step methods with second derivatives is described in [26], [27]
+                                                                                                                                     in which the accuracy requirement for Iql << 1 is reduced or dropped. As a conse-
+                                                                                                                                     quence, the resulting formulas contain more free parameters than ours. The authors
+                                                                                                                                     give the A-stability conditions in this higher dimensional parameter space.
+                                                                                                                                         Acknowledgment. We would like to thank Professor P. Henrici, R. K.
+                                                                                                                                     Brayton, W. L. Miranker, R. A. Toupin, and B. Weiss for many useful discussions
+                                                                                                                                     we had with them during the course of the present investigation.
+
+                                                                                                                                                                                  REFERENCES
+                                                                                                                                       1] C. F. CURTISS AND J. O. HIRSCHFELDER, Integration ofstiff equations, Proc. Nat. Acad. Sci. U.S.A.,
+                                                                                                                                               38 (1952), pp. 235-243.
+                                                                                                                                      [2] P. BROCK AND F. T. MURRAY, The use of exponential sums in step by step integration, Math. Comp.,
+                                                                                                                                                6 (1952), pp. 63-78, 138-150.
+                                                                                                                                      [3] J. CERTAINE, The solution of ordinary differential equations with large time constants, Mathematical
+                                                                                                                                               Methods for Digital Computers, John Wiley, New York, 1960, pp. 128-132.
+                                                                                                                                      [4] M. E. FOWLER AND R. M. WARTEN, 4 numerical integration technique for ordinary differential
+                                                                                                                                               equations with widely separated eigenvalues, IBM J. Res. Develop., 11 (1967), pp. 537-543.
+                                                                                                                                      [5] J. DOUGLAS LAWSON, Generalized Runge-Kutta processes for stable systems with large Lipschitz
+                                                                                                                                               constants, this Journal, 4 (1967), pp. 372-380.
+                                                                                                                                      [6] DAVID A. POPE, An exponential method of numerical integration of ordinary differential equations,
+                                                                                                                                               Comm. ACM, 6 (1963), pp. 491-493.
+                                                                                                                                      [7] CHARLES E. TREANOR, 4 method for the numerical integration of coupled.first-order differential
+                                                                                                                                               equations with greatly different time constants, Math. Comp., 20 (1966), pp. 39-45.
+                                                                                                                                      [8] P.L. RICHARDS, W. D. LANNING AND M. D. TORREY, Numerical integration of large, highly-damped
+                                                                                                                                               nonlinear systems, SIAM Rev., 7 (1965), pp. 376-380.
+                                                                                                                                      [9] PETER HENRICI, Error. Propagation for Difference Methods, John Wiley, New York, 1963.
+                                                                                                                                     66                    WERNER LINIGER AND RALPH A. WILLOUGHBY
+
+                                                                                                                                     [10] GERMUND G. DAHLQUIST, A special stability criterion for linear multistep methods, BIT, 3 (1963),
+                                                                                                                                               pp. 22-43.
+Downloaded 10/15/26 to 18.29.52.11 . Redistribution subject to SIAM license or copyright; see https://epubs.siam.org/terms-privacy
+
+
+
+
+                                                                                                                                      11 C.W. GEAR, The automatic integration of stiff ordinary differential equations, Proc. IFIP Congress,
+                                                                                                                                               Edinburgh, 1968.
+                                                                                                                                     [12] OLov B. WIDLUND, A note on unconditionally stable linear multistep methods, BIT, 7 (1967),
+                                                                                                                                               pp. 65-70.
+                                                                                                                                     [13] I. W. SANDBERG AND H. SHICHMAN, Numerical integration of systems of stiff nonlinear differential
+                                                                                                                                               equations, Bell Systems Tech. J., 47 (1968), pp. 511-527.
+                                                                                                                                     [14] F. GUSTAVSON, W. LINIGER AND R. WILLOUGHBY, Symbolic generation of an optimal Crout
+                                                                                                                                               algorithm for sparse systems of linear equations, J. Assoc. Comput. Mach., 17 (1970), no. 1.
+                                                                                                                                     I15] RICHARD S. VARGA, Matrix lterative Analysis, Prentice-Hall, Englewood Cliffs, New Jersey, 1962.
+                                                                                                                                     I16] W. LINIGER, A criterion for A-stability of linear multistep methods, Computing, 3 (1968), pp. 280-
+                                                                                                                                               285.
+                                                                                                                                     [17] E. Sa’IFEL, Einfuehrung in die numerische Mathematik, 2nd ed., Teubner, Stuttgart, 1963.
+                                                                                                                                     [18] W. LINIGR AND R. A. WILLOUGHBY, Efficient numerical integration of stiff systems of ordinary
+                                                                                                                                               differential equations, Res. Rep. RC 1970, IBM, Yorktown Heights, N.Y., 1967.
+                                                                                                                                     [19] W. LINIGR, Global accuracy and A-stability of one- and two-step integration formulae for stiff
+                                                                                                                                               ordinary differential equations, Conference on the Numerical Solution of Differential Equa-
+                                                                                                                                               tions, Springer-Verlag, Berlin, 1969, pp. 188-193.
+                                                                                                                                     [20] PETEg HENgIC, Discrete Variable Methods in Ordinary Differential Equations, John Wiley, New
+                                                                                                                                               York, 1962.
+                                                                                                                                     [21] W. L. MIgANI(Eg, Difference schemes for the integration of stiff systems of ordinary differential
+                                                                                                                                               equations, Res. Rep. RC-1977, IBM, Yorktown Heights, N.Y., 1968.
+                                                                                                                                     [22] R. BRAYTON, F. GUSTAVSON AND W. LINIGER, A numerical analysis of the transient behavior of
+                                                                                                                                               a transistor circuit, IBM J. Res. Develop., l0 (1966), pp. 292-299.
+                                                                                                                                     [23] D. A. CALAHAN, Efficient numerical analysis of nonlinear circuits, Proc. 6th Annual Allerton Con-
+                                                                                                                                               ference on Circuit and System Theory, University of Illinois, Urbana, 1968.
+                                                                                                                                     [24] G. DAHLQUIST, A numerical method for some ordinary differential equations with large Lipschitz
+                                                                                                                                               constants, Proc. IFIP Congress, Edinburgh, 1968.
+                                                                                                                                     [25] H.B. LEE, Matrix.filtering as an aid to numerical integration, Proc. IEEE, 55 (1967), pp. 1826-1831.
+                                                                                                                                     [26] D. A. CALAHAN, Numerical solutions of linear systems with widely separated time constants, Ibid.,
+                                                                                                                                               55 (1967), pp. 2016-2017.
+                                                                                                                                     [27] D. A. CALAHAN AND N. E. ABBOTT, Stability analysis of numerical integration, Proc. 10th Midwest
+                                                                                                                                               Syrup. on Circuit Theory, Purdue University, Lafayette, Indiana, 1967.
+

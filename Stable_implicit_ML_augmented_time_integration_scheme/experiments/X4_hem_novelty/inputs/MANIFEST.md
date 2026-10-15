@@ -203,3 +203,18 @@ predictor: {'NP': {'N_{n-1}': 1.0, 'h*Ndot_n': 2.0}, 'hNdotP': {'N_{n-1}': 2.0, 
 
 ## Re-check 2026-10-15
 novelty_calculations.zip unchanged: 17090 bytes, mtime 2026-10-15 14:12, sha256 6481d55a006a5f196b8923dd8e29e4e9809712aa292199a7a8c0a82ff623df41 (predates earlier extraction at 14:35). No c7_degree_family_acoustic.py, c8_L_choice.py, c9_proofs_locus_restart.py, c10_predictor_hem3.py or estimator_numerator.npy in Downloads, loose or zipped.
+
+## novelty_v3 (2026-10-15 ~15:35)
+- Source: novelty_calculations (2).zip, 32222 bytes, mtime 15:17, sha256 8ca91b5454589d9a3d3ada851e06867f892c3b2d23a4d7b0446efc11b37b0248 (differs from the earlier zips 6481d55a... and 85287202...). All paths clean. Extracted to inputs/novelty_v3/.
+- Present: c7_degree_family_acoustic.py, c8_L_choice.py, c9_proofs_locus_restart.py, c10_predictor_hem3.py, estimator_numerator.npy. Byte-identical to novelty_v2 for all c1-c10, common.py, numerators_exact.npy, estimator_numerator.npy.
+- New vs v2: hem_coefficients.py, E3_candidate.npy (630 bytes, pickled object array; not loaded).
+- Downloads/hem_coefficients (1).py (15:17, 7731 bytes) sha256 5301c70ac1249fd4e7b887d8b4b59f2c40fb3439e598cb50f59d309c0826ec3e == the copy inside the zip == novelty_v3/hem_coefficients.py. It differs from inputs/novelty/hem_coefficients.py (6c7d8779...). Defines E_DEG3 (line 23) = [1.0, -0.6965676083457748, 0.2143784055638511, -0.032761268057629855].
+### novelty_v3/hem_coefficients.py
+- sha256: 5301c70ac1249fd4e7b887d8b4b59f2c40fb3439e598cb50f59d309c0826ec3e
+- imports: ['numpy']
+- functions: ['_pmul', '_solve_strict', 'two_step', 'one_step', 'estimator', 'predictor_coeffs']
+- smoke (python -I, cwd=scratch): exit 0, about 1s. Output = the earlier self-test PASS block plus a new final line: degree-3 option numerators P [1,0.303432,0.017811], EW1 [0.604167,-0.214378,0.032761], EW0 [0.416667,0.017811], EWm [-0.020833], EWd [-0.125,0.032761] (x=0 weights 29/48, 5/12, -1/48, -1/8). Full capture: scratchpad x4v3_smoke_hem/out.txt.
+
+## sources_for_lane_20261015 (docs/papers/sources_for_lane_20261015/)
+- Source: Downloads/sources_for_lane.zip, 2765319 bytes, mtime 15:17. Paths clean; extracted only, nothing opened or executed.
+- Files (bytes): lambert-1.png 434114; lambert-2.png 455965; lambert-3.png 395138; lambert-4.png 421201; lambert-5.png 439810; lambert-6.png 349152; lambert-7.png 219843; cash1981siam.txt 137296; cash1981.txt 10984; enright1974.txt 78175; liniger1970.txt 172315; bct1982.txt 40875; thenery_manikantan_schutz_2024_notes.md 1183

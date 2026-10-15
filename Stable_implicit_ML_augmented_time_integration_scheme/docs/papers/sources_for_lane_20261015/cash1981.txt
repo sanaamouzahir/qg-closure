@@ -1,0 +1,222 @@
+BIT 21 (1981), 450-454
+
+
+
+
+                                            A NOTE         ON
+            THE          EXPONENTIAL                  FITTING      OF       BLENDED,
+             EXTENDED                 LINEAR          MULTISTEP             METHODS
+
+                                                J. R. CASH
+Abstract.
+  A class of exponentially fitted blended, extended linear multistep methods is investigated
+and A-stable formulae of order 3, 4 and 5 are derived.
+
+1. Introduction.
+   Recently there has been considerable interest in the approximate numerical
+integration of the stiff differential system
+
+(1.1)                               dy = f ( x , y ) , y(xo) = Yo, Y ~ RS
+                                    dx
+
+using exponential fitting techniques [1, 2, 6, 7, 8, 11]. Many of these techniques are
+based on second derivative formulae which have been widely used for the
+numerical integration of stiff equations [4, 5, 6, 9, 12-1. In particular the present
+author [2-1 has investigated a class of predictor-corrector schemes for the
+integration of (1.1). The predictor is the conventional second derivative linear
+multistep method
+        k                       k                 k                    df
+(1.2) ~ ~jy,,+j = h ~ fljf.+j+h 2 ~ 7jg.+j, g.+j =     (x=xn+j, y=y.+j)
+     j=o            j=0          j=o               ~-x
+while the corrector is an extended linear muttistep method of the form
+                            k                   k+l              k+l
+(1.3)                       Z ~Y,,+J = h ~ flJ.+~+h 2 ~ "/jg.+j.
+                           j=o           1=o          j=o
+These formulae enjoy several computational advantages, such as automatic error
+control, which are missing from other exponentially fitted formulae already
+proposed. However, a major disadvantage of these predictor-corrector formulae is
+that, in common with most other exponentially fitted methods, they require
+second derivatives to be computed. As a direct result of this it is necessary for the
+exact Jacobian to be evaluated an excessive number of times. A further
+disadvantage of using a second derivative method is that the Newton iteration
+scheme used to solve for Y,+k can be extremely expensive to implement.
+
+   Received February 17, 198t. Revised May 4, 198t.
+                      A NOTE ON THE EXPONENTIAL FITTING O F , , ,                   451
+
+   The purpose of the present note is to describe a class of formulae which enjoy
+all the computational advantages described in [2] but which do not require
+second derivatives to be computed and so do not suffer from the disadvantages
+just described. We will be particularly concerned with systems for which the
+Jacobian matrix is expensive to evaluate and for such systems the formulae which
+we shall propose give a large saving in computational effort compared with
+conventional second derivative formulae.
+
+
+2. The general approach.
+  In this section we consider a class of exponentially fitted predictor-corrector
+formulae where the predictor has the form
+
+(2.1)       Yn+k--Yn+k-1   =   h         (~jf.+j+hJ       By.+j+h         ~.if.+~
+                                   j=O                j             j=O
+
+and the corrector is of the form
+
+(2.2)       Y,+k--Y,+k-1 = h j=o
+                              ~ ~J,+j+hJ~.j~=o l~Y"+'i+h j=o 7Jf~+~ '
+
+The piecewise constant matrix J is chosen as an approximation to the Jacobian
+t?f/~y(X,+k,y,+ k) and the coefficients appearing in (2.1), (2.2) are chosen so that the
+order of these formulae is independent of the choice of J. Formula (2.1) is a
+blended linear multistep method [10] and we define (2.2) to be a blended extended
+linear multistep method. These formulae enjoy all the computational advantages
+associated with the formulae discussed in [2] but also have the important
+advantage of not requiring second derivatives to be computed.
+   Finally we note that when using exponentially fitted formulae it is usual to
+assume that the Jacobian matrix is in some sense slowly varying (see e.g. [8]). In
+such situations we are normally able to keep the matrix J fixed for several
+integration steps and this results in a further saving of computational effort.
+
+
+3. Formulae and computational aspects.
+   By taking k = 1, 2, 3 in (2.1) and (2.2) we can obtain formulae of order 3, 4 and 5
+respectively and these formulae are given below.
+
+Order 3
+Predictor
+                      h
+(3.1)   Y,+I-Y, = ~{f,,+l +f,}
+
+
+                       + h aJ{~y.+1-a~y.- h[(1/a+a)f.+l-(1/a-a)fJ}
+452                                              J, R. CASH
+
+
+Corrector
+
+(3.2)    Y.+I-Y. = h{-hf.+2+~f.+l+~f.}
+
+                           + h J { ( r + ~ ) y . + 2 - (r + ~ ) y n - - h(~ + 2r)f. + d
+
+Order 4
+Predictor
+(3.3)    y.+l-y.       =   h{~L+,+~L-hL-d
+
+        ',,{(r                 l+(~_r)yn+._i~yn_ 1                  {1         r\ h                       1        r
+
+Corrector
+
+(3.4)     Y.+a-Y. = h{-f,,+2+13f.+l+13f.-f.-1}
+
+                           + h J{ (a + ~)Yn +2 + (4a - ~-~4)Y.+1 - (2-~+ 5a)y.
+                           + ~ Y . - 1 - ( ~ + 4a)hf. +1 + ( ~ - 2a)hf.}
+
+Order 5
+Predictor
+
+(3.5)                         h {9f.+2 + 19f.+ 1 - 5 f . + f . - x }
+         Y . + 2 - Y . + I = ~-~
+
+
+            + 2~0 { ( - lOa + 26b - 5)y. + 2 + ( - 40a - 52b + 30)y. + 1 + (5Oa+ 26b                                                  1 5)y.
+
+
+         - lOy,,_ 1 - 13bhf.+2+4Oahf.+l + ( 2 0 a + 13b-30)hf.}
+
+Corrector
+(3.6)     Y,,+z-Yn+I       =    h{-7~ofn+3      _1_346
+                                                T 7 2 0 J nf + 2   _i_456
+                                                                   r 7 2 0 J n:(-+   I - - ' Y '724" OrJ"n ..1_    11 ¢"
+                                                                                                           * ' 7 - ' 2 - O d n - 1~
+
+
+
+               +hJ{(r+7@o)y.+3+(s _ 346~,,72o~.+~.2 - @6 + 9r)y,,+ 1
+
+                  41 + 8r-- s)y n - 7@oY.-1 Ta_{31
+               + (yf                           ~360 -
+                                                      3r - - ~s•t'e
+                                                               J"./n + 2
+
+
+
+
+  By taking larger values of k we can derive still higher order formulae but an
+investigation of these formulae is lengthy and beyond the scope of this paper.
+                      A NOTE ON THE EXPONENTIAL FITTING OF...                           453
+
+  We now examine the computational advantages of the formulae above
+compared with those proposed in [2]. To do this it is convenient to compare (3.1)
+with the formula
+                               h                    h2
+(3.7)         y,,+,--y,, = ~ {f,,+, +f,,} - ~ - [ ( ~ + a ) g , , + , -   (½--a)g,,].
+
+It is clear that since (3.1) does not call for the evaluation of second derivatives it
+will generally be more efficient than (3.7) in cases where the Jacobian is very
+expensive to evaluate.
+   We now examine the modified Newton scheme used to solve for y.+ r Formally
+the coefficient matrix of the Newton iteration scheme used with (3.7) is
+                                   h       h 2 [1        )
+(3.8)                        i__~ fr + ~_~5 + a. (fyrf 2 +~) ,
+assuming that system (1.1) is first put into the autonomous form y' =f(y), while
+the corresponding coefficient matrix for (3.1) is
+                                       h       a     h2(1        )
+(3.9)                          I-~fy-~hJ+~-                  ~+a Jfy
+where fy-Of/@ is evaluated at an appropriate point. Since we are assuming that
+J is slowly varying, and that J ~f~., we can normally neglect fry and use in place of
+(3.8) the coefficient matrix
+                                           h       h2 1
+(3.10)                                 I-~f, +--~(~+ a)Jfy
+which is of a form similar to (3.9). We would therefore expect the modified
+Newton scheme for (3.10) to be as efficient as scheme (3.9). Finally we note that
+for each of the predictor formulae (3.1), (3.3), (3.5) the coefficient matrix is
+"almost" a complete square. We approximate the coefficient matrices of these
+predictor formulae by (I - clhJ)(I- clhfy) where cl = V (1/12 + a/4), V(r/2-1/6),
+V(13b/240) for (3.1), (3.3), (3.5) respectively. This cuts down the number of matrix
+multiplications from three to one per step and since these are O(s s) operations
+this normally represents a significant saving in computational effort. All of the
+other computational aspects of our formulae together with the stability analysis is
+identical with that given in [2, 10] and will not be considered further.
+   From the discussion above it is clear that for many problems, especially when
+the Jacobian matrix is expensive to evaluate, the methods proposed in this paper
+offer a significant saving in computational effort. In general we would expect
+slightly more function evaluations, as a result of using an approximate
+factorisation of the coefficient matrix, but less matrix multiplications and
+Jacobian evaluations compared with the formulae described in [2]. These
+expectations have been borne out by our numerical experiments.
+
+
+BIT 21 - 30
+454                                           LR. CASH
+
+                                          REFERENCES
+ 1. J. R. Cash, On a class of implicit Runge-Kutta procedures, J. IMA 19 (1977), 455470.
+ 2. J. R. Cash, On the exponential fitting of composite, multiderivative linear multistep methods, to
+       appear, SIAM J. Numer. Anal. (1981).
+ 3. W. H. Enright, Second derivative multistep methods for stiff ordinary differential equations, SIAM J.
+       Numer. Anal. 11 (1974), 321-331.
+ 4. W. H. Enright, Optimal second derivative methods for stiff systems, in Stiff Differential Systems
+       (R. A. Willoughby ed.) Plenum Press (1974), 95-111,
+ 5. W. H. Enright, Improving the efficiency of matrix operations in the numerical solution of stiff ODEs,
+       Tech. Rep. 98, Dept. of Computer Science, Univ. of Toronto, Canada.
+ 6. A. Iserles, Functional fitting-- new family of schemes for integration of stiff ODE's, Math. Comp. 31
+       (1977), 112-123.
+ 7. L. W. Jackson and S. K. Kenue, A fourth order exponentially fitted method, SIAM J. Numer. Anal.
+       11 (1974), 965-978.
+ 8. W. Liniger and R. A. Willoughby, Efficient integration methods for stiff systems of ordinary
+       differential equations, SIAM J. Numer. Anal. 7 (1970), 47-65.
+ 9. R. Sacks-Davis, Fixed leading coefficient implementation of SD-formulas for stiff ODE's, ACM
+       Trans. Math. Software 6 (1980), 540-562.
+10. R. D. Skeel and A. K. Kong, Blended linear multistep methods, TOMS 3 (1977), 326-345.
+11. P. J. Van der Houwen, Construction of Integration Formulas for Initial Value Problems, North
+       Holland Publishing Co. (1977).
+12. K. Visnak and M. Kubicek, A class of numerical methods of high order for stiff problems in ordinary
+       differential equations, J. IMA 21 (1978), 251-264.
+
+
+   DEPARTMENT OF MATHEMATICS
+   IMPERIAL COLLEGE
+   SOUTH KENSINGTON
+   LONDON S.W.7
+   ENGLAND
+
