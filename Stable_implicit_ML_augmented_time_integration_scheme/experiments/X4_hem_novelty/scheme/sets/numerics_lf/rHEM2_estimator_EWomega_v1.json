@@ -1,0 +1,49 @@
+{
+ "version": "x4n-v1",
+ "generated_utc": "2026-10-15T18:43:27+00:00",
+ "generating_script": "../code/x4_c_estimator.py",
+ "generating_script_sha256": "3a39a53cf6e86db4ce85be6282176f4c3fcbb667616492983d50164a3710579a",
+ "core_module_sha256": "e2d92895ed9037970afa806deaf8c684698ab5f12545c068bc25e5344d35791b",
+ "inputs_sha256": {
+  "pe_pfloor.json": "79139cbf3d17aca4ea921e8a357cde9a0d40eeadff5529dcf01e35d900f75d44"
+ },
+ "name": "EW_omega for the embedded estimator of rHEM2 (locked E)",
+ "definition": "local error of rHEM2 on any quartic N (slow-manifold data) = h * (EW_om(x)/E(x)) * alpha, alpha = h Ndot_n - p3'(0), p3'(0) = sum l_j'(0) N_j + l_d'(0) h Ndot_{n+1}",
+ "p3prime0_coeffs": {
+  "N_{n-1}": "-1/4",
+  "N_n": "-1",
+  "N_{n+1}": "5/4",
+  "h Ndot_{n+1}": "-1/2"
+ },
+ "E": [
+  1.0,
+  -0.7006085568297601,
+  0.23240144373267047,
+  -0.04743911428204897,
+  0.006357145324864983,
+  -0.00047864309651467636
+ ],
+ "EW_om": [
+  0.11585476646992521,
+  -0.015522941401503431,
+  0.001931899156916601
+ ],
+ "EW_om_30_digits": [
+  "0.115854766469925201845490396006",
+  "-0.0155229414015034317637341717185",
+  "0.00193189915691660096634663101867"
+ ],
+ "checks": {
+  "W_om_rat(0)": {
+   "exact": "801428710046286295/6917529027641081856",
+   "float": 0.11585476646992521,
+   "equals_7_over_60": false,
+   "diff_vs_7_60": -0.0008119001967414649
+  },
+  "asymptote": {
+   "coef": -4.036199771779983,
+   "power": -3,
+   "exact_target": "-4/x^3"
+  }
+ }
+}

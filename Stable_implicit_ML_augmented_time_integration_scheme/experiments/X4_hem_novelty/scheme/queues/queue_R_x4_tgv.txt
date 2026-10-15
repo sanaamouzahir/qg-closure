@@ -1,0 +1,30 @@
+# X4 queue (tag X4tg): Taylor-Green 64^3, extended window 600 units: P9 (inner-GMRES preconditioner, +p9pc 10 inner its, +p9pc20 20 inner its) and P10 predictor (+hpred) vs control.
+# PREPARED NOT LAUNCHED.  Id count: 19.
+# ONE CHANGE PER ARM vs the control OURS|TGVL_64|x<M>|ext+e36; no combinations.
+# P9 is a preconditioner only: compare outer GCRO vectors per step, inner iterations (rec p9), tangents (n_tan + p9.n_tan) and wall; the end-state error must equal the control's to the solve tolerance.
+# (0) switch-off identity, FRESH id n38: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
+# (1) GPU self-checks of the new switches (legacy refs, 3 intervals): must complete, f-law held on every step.
+# GPU-h (L40S): 3.50.  Basis: recorded OURS|TGVL_64|x98|ext+e36 wall 394 s / 6 intervals = 65.7 s per interval; control walls for x100/x120/x150/x200 are NOT recorded as ok
+#   (x120 ext+e36 is recorded failed_step, 281 s), so control = 65.7 s x intervals (6/5/4/3) = 394/328/263/197 s; arms = control x (1 + 3 + 5 + 1)
+#   (p9pc 3x, p9pc20 5x: inner tangents; hpred 1x); identity 26 s; 2 self-checks = 2 x 3/6 x x100 control; 360 s start-up.
+# Launch:
+#   sbatch -J e31_X4tg -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_tgv.txt,E31_NICE=200 e31_job.slurm
+SMOKE|TGVm_64|x10|n38
+SMOKE|TGVL_64|x100|n3+e36+p9pc
+SMOKE|TGVL_64|x100|n3+e36+hpred
+OURS|TGVL_64|x100|ext+e36
+OURS|TGVL_64|x100|ext+e36+p9pc
+OURS|TGVL_64|x100|ext+e36+p9pc20
+OURS|TGVL_64|x100|ext+e36+hpred
+OURS|TGVL_64|x120|ext+e36   # recorded
+OURS|TGVL_64|x120|ext+e36+p9pc
+OURS|TGVL_64|x120|ext+e36+p9pc20
+OURS|TGVL_64|x120|ext+e36+hpred
+OURS|TGVL_64|x150|ext+e36
+OURS|TGVL_64|x150|ext+e36+p9pc
+OURS|TGVL_64|x150|ext+e36+p9pc20
+OURS|TGVL_64|x150|ext+e36+hpred
+OURS|TGVL_64|x200|ext+e36
+OURS|TGVL_64|x200|ext+e36+p9pc
+OURS|TGVL_64|x200|ext+e36+p9pc20
+OURS|TGVL_64|x200|ext+e36+hpred

@@ -1,0 +1,63 @@
+# X4 queue (tag X4eb): embedded estimator on the strong-heater ladder: BOUND form (+embnd) first, then rational form (+embest), alongside the X3 E1-factor ladder.
+# MERGED from X3_numerics_lane/code/item4_e1sweep/queue_R_x3_e1sweep.txt (not edited; this file supersedes it FOR LAUNCH); X3's own identity cell n32 dropped (one identity per queue).
+# PREPARED NOT LAUNCHED.  Id count: 53 (3 identity/self-check + 32 X3 ids + 18 embedded-estimator ids); duplicate check: PASS.
+# ONE CHANGE PER ARM vs the recorded base+e36 / ext+e36 cell of the same rung (switch +embnd or +embest); no combinations.
+# (0) switch-off identity, FRESH id n37: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
+# (1) GPU self-checks of the new switches (legacy refs, 3 intervals): must complete, f-law held on every step.
+# GPU-h (L40S): 9.94.  Basis: X3 header's own ~3.0 + ~2.3 = 5.3 (none of its ids recorded); embnd = 1.65x and embest = 2.0x the recorded base+e36 / ext+e36 wall of the
+#   same rung (sum of the 9 rung walls = 4463 s: 1.65x = 2.05, 2.0x = 2.48 GPU-h); identity 26 s; 2 self-checks = 2 x 3/179 x 410 s; 360 s start-up.
+# Launch:
+#   sbatch -J e31_X4eb -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_embest.txt,E31_NICE=200 e31_job.slurm
+SMOKE|TGVm_64|x10|n37
+SMOKE|H1_128|x50|n3+e36+embnd
+SMOKE|H1_128|x50|n3+e36+embest
+OURS|H1_128|x1000|ext+e36+e1f1
+OURS|H1_128|x1000|ext+e36+e1f03
+OURS|H1_128|x1500|ext+e36+e1f1
+OURS|H1_128|x1500|ext+e36+e1f03
+OURS|H1_128|x2250|ext+e36+e1f1
+OURS|H1_128|x2250|ext+e36+e1f03
+OURS|H1_128|x2600|ext+e36+e1f1
+OURS|H1_128|x2600|ext+e36+e1f03
+OURS|H1_128|x50|base+e36+e1f1
+OURS|H1_128|x50|base+e36+e1f03
+OURS|H1_128|x20|base+e36+e1f1
+OURS|H1_128|x20|base+e36+e1f03
+OURS|H1_128|x10|base+e36+e1f1
+OURS|H1_128|x10|base+e36+e1f03
+OURS|H1_128|x450|base+e36+e1f001
+OURS|H1_128|x450|base+e36+e1f0001
+OURS|H1_128|x90|base+e36+e1f001
+OURS|H1_128|x90|base+e36+e1f0001
+OURS|H1_128|x1000|ext+e36+e1f001
+OURS|H1_128|x1000|ext+e36+e1f0001
+OURS|H1_128|x1500|ext+e36+e1f001
+OURS|H1_128|x1500|ext+e36+e1f0001
+OURS|H1_128|x2250|ext+e36+e1f001
+OURS|H1_128|x2250|ext+e36+e1f0001
+OURS|H1_128|x2600|ext+e36+e1f001
+OURS|H1_128|x2600|ext+e36+e1f0001
+OURS|H1_128|x50|base+e36+e1f001
+OURS|H1_128|x50|base+e36+e1f0001
+OURS|H1_128|x20|base+e36+e1f001
+OURS|H1_128|x20|base+e36+e1f0001
+OURS|H1_128|x10|base+e36+e1f001
+OURS|H1_128|x10|base+e36+e1f0001
+OURS|H1_128|x450|base+e36+embnd
+OURS|H1_128|x90|base+e36+embnd
+OURS|H1_128|x1000|ext+e36+embnd
+OURS|H1_128|x1500|ext+e36+embnd
+OURS|H1_128|x2250|ext+e36+embnd
+OURS|H1_128|x2600|ext+e36+embnd
+OURS|H1_128|x50|base+e36+embnd
+OURS|H1_128|x20|base+e36+embnd
+OURS|H1_128|x10|base+e36+embnd
+OURS|H1_128|x450|base+e36+embest
+OURS|H1_128|x90|base+e36+embest
+OURS|H1_128|x1000|ext+e36+embest
+OURS|H1_128|x1500|ext+e36+embest
+OURS|H1_128|x2250|ext+e36+embest
+OURS|H1_128|x2600|ext+e36+embest
+OURS|H1_128|x50|base+e36+embest
+OURS|H1_128|x20|base+e36+embest
+OURS|H1_128|x10|base+e36+embest

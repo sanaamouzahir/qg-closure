@@ -1,0 +1,60 @@
+# X4 queue (tag X4hot, ORDER FIRST): hot bump 200-1000x. Block A = degree-3 E (+edeg3) and HEM-S start (+hems) vs the current ramp scheme;
+# Block B = pe_run + ramp control; Block C = predictor arms (+hpred, +psbdf2) on the current base (hot-bump start u0 = u_n).
+# PREPARED NOT LAUNCHED.  Id count: 44.  Skip-if-done makes ids marked "recorded" harmless.
+# ONE CHANGE PER ARM vs base+e36 (current: locked E + ramp), except the DECLARED COMBINATIONS: base+e36+edeg3+hems (degree-3 E + HEM-S) and
+# base+e36+perun+hems (pe_run + HEM-S).
+# M = 300 and 750: the reference covers only some multiples (Task A A2): errors at the covered units only.
+# Denominators (numerics lane X4N_REPORT): locked E (pe_pfloor) is sum-stable only to ~78.8 deg off the real z_L axis; E_deg3 to >= 88 deg.
+# E_deg3 arms (+edeg3) use numerics v2 = the exact E_DEG3_RATIONAL [1, -11/16, 5/24, -1/32] (tau = 1/32; sup|P/E - e^x| on [-2000,0] = 9.87e-3; poles 2.886; 1.891 +/- 2.741i); set pe_deg3.json sha256 203ddffe...
+# +hems with pe_run uses lane P's hermite_pe_run.json verified against the HEM-S conditions (numerics file pending): provisional.
+# (0) switch-off identity, FRESH id n36: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
+# (1) GPU self-checks of the new switches (legacy refs, 3 intervals): must complete, f-law held on every step.
+# GPU-h (L40S): 0.81 gross, 0.76 net of the recorded ids.  Basis: recorded OURS|HOT_64|x200|base+e36 wall 45.4 s, x1000 64.8 s;
+#   x300/x500/x750 log-M interpolation (50.3/56.4/61.3 s); multipliers: edeg3 arms 1.0x the locked-E wall of the same start (3 factor solves vs 5: upper
+#   bound), hems 1.0x, perun 1.5x, hpred / psbdf2 1.0x; identity 26.3 s; 3 hot SMOKE self-checks = 3 x 3/31 x 45.4 s; 360 s start-up.
+# Launch:
+#   sbatch -J e31_X4hot -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_hot.txt,E31_NICE=200 e31_job.slurm
+SMOKE|TGVm_64|x10|n36
+SMOKE|HOT_64|x200|n3+e36+edeg3+hems
+SMOKE|HOT_64|x200|n3+e36+hems
+SMOKE|HOT_64|x200|n3+e36+hpred
+OURS|HOT_64|x1000|base+e36+edeg3+hems
+OURS|HOT_64|x1000|base+e36+edeg3
+OURS|HOT_64|x1000|base+e36+hems
+OURS|HOT_64|x1000|base+e36   # recorded
+OURS|HOT_64|x1000|base+e36+perun+hems
+OURS|HOT_64|x750|base+e36+edeg3+hems
+OURS|HOT_64|x750|base+e36+edeg3
+OURS|HOT_64|x750|base+e36+hems
+OURS|HOT_64|x750|base+e36
+OURS|HOT_64|x750|base+e36+perun+hems
+OURS|HOT_64|x500|base+e36+edeg3+hems
+OURS|HOT_64|x500|base+e36+edeg3
+OURS|HOT_64|x500|base+e36+hems
+OURS|HOT_64|x500|base+e36   # recorded
+OURS|HOT_64|x500|base+e36+perun+hems
+OURS|HOT_64|x300|base+e36+edeg3+hems
+OURS|HOT_64|x300|base+e36+edeg3
+OURS|HOT_64|x300|base+e36+hems
+OURS|HOT_64|x300|base+e36
+OURS|HOT_64|x300|base+e36+perun+hems
+OURS|HOT_64|x200|base+e36+edeg3+hems
+OURS|HOT_64|x200|base+e36+edeg3
+OURS|HOT_64|x200|base+e36+hems
+OURS|HOT_64|x200|base+e36   # recorded
+OURS|HOT_64|x200|base+e36+perun+hems
+OURS|HOT_64|x1000|base+e36+perun
+OURS|HOT_64|x750|base+e36+perun
+OURS|HOT_64|x500|base+e36+perun
+OURS|HOT_64|x300|base+e36+perun
+OURS|HOT_64|x200|base+e36+perun
+OURS|HOT_64|x1000|base+e36+hpred
+OURS|HOT_64|x1000|base+e36+psbdf2
+OURS|HOT_64|x750|base+e36+hpred
+OURS|HOT_64|x750|base+e36+psbdf2
+OURS|HOT_64|x500|base+e36+hpred
+OURS|HOT_64|x500|base+e36+psbdf2
+OURS|HOT_64|x300|base+e36+hpred
+OURS|HOT_64|x300|base+e36+psbdf2
+OURS|HOT_64|x200|base+e36+hpred
+OURS|HOT_64|x200|base+e36+psbdf2

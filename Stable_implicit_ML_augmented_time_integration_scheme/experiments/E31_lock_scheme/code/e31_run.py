@@ -629,7 +629,7 @@ def table1_check(case, fam, conf, cfg, arm, cls_arm):
 def step_setup(cx, case):
     fam = CASES31[case]["fam"]
     if case in HOT_CASES:
-        arm = "ii"
+        arm = "i" if HPRED["psbdf2"] else "ii"         # X4 +psbdf2: the hot bump with the SBDF2 predictor (E16 arm i)
         conf = dict(Z.X.CONF["heater"])
         cls, cap = Z.G.make_e16_class(arm)
         cls_arm = "e16:ii"
@@ -663,6 +663,13 @@ def step_setup(cx, case):
     if SLOPE["arm"]:
         cls = slope_cls(cls, SLOPE["arm"])
         chk["slope"] = "%s eps_rel %g (spec 4.6(a) arm %s)" % (SLOPE_ARMS[SLOPE["arm"]] + (SLOPE["arm"],))
+    if X4X["p9"]:                                     # X4 +p9pc: M = Q o Mheat inside GCRO (flexible)
+        cls = X4X["p9mod"].p9_cls(cls, F, cx, m=X4X["p9"])
+        chk["p9"] = {"inner_m": X4X["p9"], "inner_tol": X4X["p9mod"].P9["tol"], "alpha": [X4X["p9mod"].ALPHA.real,
+                                                                                         X4X["p9mod"].ALPHA.imag]}
+    if EMB["on"]:                                     # X4 +embest: s2_eest -> h W_om(X) alpha (outermost subclass)
+        cls = EMB["mod"].emb_cls(cls, cap, F.R.FM, EMB["ewom"], EMB["mode"], EMB["info"]["W_bound_sup_x_le_0"])
+        chk["embest"] = EMB["info"]
     if CONV["on"]:                                    # ruling 8: converged-solve mode, the ONE change: stop + cap 50
         cfg = dict(cfg, outer_cap=CONV["cap"])
         assert F.E1Rule.__name__ == "DconvRule", F.E1Rule
@@ -816,6 +823,10 @@ def post_step(S, st, rec, fam, ramp=False):
             except Exception as ex:                   # noqa: BLE001  fail-soft
                 rec["instr"] = {"instrument_unavailable": "%s: %s" % (type(ex).__name__, str(ex)[:200])}
         rec["nonfinite_events"] = int(not rec.get("finite", True) or str(rec.get("stop_fired", "")).startswith("nonfinite"))
+    if EMB["on"]:                                     # X4 +embest: estimator record (additive key)
+        rec["embest"] = getattr(st, "emb_record", None)
+    if X4X["p9"]:                                     # X4 +p9pc: inner solves / tangents counted apart (additive key)
+        rec["p9"] = getattr(st, "p9_record", None)
     rec["deferred_passes"] = deferred_of(rec)
     return rec
 
@@ -973,6 +984,12 @@ def install_ramp_predictor():
 # ------------------------------------------------------------------------------------------------ Stage-1 starters
 PROVISIONAL = "provisional - Stage 0 not yet signed off"
 HERM = {"on": False, "set": None, "coef": None, "conv": False}
+# X4 scheme lane: +hems (HEM-S start), +embest/+embnd (estimator), +hpred/+psbdf2, +edeg3, +p9pc/+p9pc20;
+# OFF by default; module X4_hem_novelty/scheme/code/x4s_switch.py imported only when a token is present.
+HEMS = {"coef": None, "info": None, "mod": None}
+EMB = {"on": False, "ewom": None, "info": None, "mod": None, "mode": None}
+HPRED = {"on": False, "psbdf2": False, "info": None}
+X4X = {"edeg3": None, "p9": None, "p9mod": None}   # X4 +edeg3 (set info) and +p9pc / +p9pc20 (inner iterations m)
 P_HERM = os.path.join(HERE, "hermite")   # copies of lane P results/P/hermite/hermite_<set>.json (+ trailing LF only)
 
 
@@ -1043,7 +1060,7 @@ def hermite_hist(cx, u0, h):
     return {"un1": h * f0, "fn1": h * Jf0, "un": u0, "fn": f0, "Jfn": Jf0}, (1 if E36["xslope"] else 2)
 
 
-def hermite_step(S, cx, u0, h, M, eid, tag, hist0=None):
+def hermite_step(S, cx, u0, h, M, eid, tag, hist0=None, wctx=None):
     """One Hermite step from u0 over h (untimed warm-up first, as every step).  Returns (out, rec, nf, hist).
     hist0 = (f(u0), Jf(u0)) already in hand (two Hermite half-steps, +herm2: the accepted state's f and slope quotient
     of the first half-step, carried exactly as the march and the ramp carry them) -> no new f; default None = the
@@ -1062,7 +1079,7 @@ def hermite_step(S, cx, u0, h, M, eid, tag, hist0=None):
         if "S0_dconv_diag" not in F.CONVERGED:
             F.CONVERGED = tuple(F.CONVERGED) + ("S0_dconv_diag",)
     try:
-        with hermite_weights(HERM["coef"]):
+        with (hermite_weights(HERM["coef"]) if wctx is None else wctx):   # wctx: X4 +hems weights (P too)
             warm(SH, cx, hist, h, mem)
             out = run_one_step(SH, cx, hist, h, mem, [], 1, M)
     finally:
@@ -1180,6 +1197,32 @@ def herm2_start(S, cx, case, u0, dt, M, eid):
     st2["f_start"] = int(st2.get("f_start") or 0) + f_spent
     st2["wall_start_s"] = float(st2.get("wall_start_s") or 0.0) + w_spent
     return h2, m2, st2, u2
+
+
+def hems_start(S, cx, case, u0, dt, M, eid):
+    """X4 '+hems' (plan v2 Prop 6): ONE HEMS step from u0 at the full dt (hermite_step with the HEMS numerators,
+    P swapped too; chord = the production operator with EW1 / EWd1; right side P u0 + dt EW0 N0 + dt^2 EWd0 Ndot0 via
+    the history slot (dt f0, dt J f0); J f0 one exact tangent), then the two-step march at dt from t0 + dt with the
+    history nodes t0, t0 + dt.  NO ramp and NO fallback: a failed HEMS step is a failed start."""
+    Z.S6.sync(cx.start_hist(u0, u0)["Jfn"])           # warm-up of the history kernels (as +hermite), discarded
+    wctx = HEMS["mod"].hems_weights_cls(sys.modules[__name__])(HEMS["coef"])
+    out, rec, nf, hist = hermite_step(S, cx, u0, dt, M, eid, "hems_dt", wctx=wctx)
+    hs = {k: rec.get(k) for k in KEEP_RAMP + ("hermite", "d_per_pass")}
+    if EMB["on"]:
+        hs["embest"] = rec.get("embest")
+    start = {"starter": "HEM-S (one-step Hermite start, no ramp)", "f_calls_rk3": 0, "f_calls_ts1_hist": 0,
+             "f_hermite_hist": nf, "hermite_step": hs, "ramp_steps": [], "fallback_fired": False,
+             "hems": HEMS["info"]}
+    u, fu, q, info, mo, _r, st = out
+    start["f_start"] = nf + int(rec.get("n_f") or 0)
+    start["wall_start_s"] = float(rec.get("wall_s") or 0.0)
+    if rec.get("failed"):
+        start["failed_hems"] = rec.get("stop_fired") or rec.get("fail_reason")
+        log("%s HEMS START FAILED (%s): no fallback (failed_start)" % (eid, start["failed_hems"]))
+        return None, None, start, None
+    start["err"] = err_at(case, M, u)
+    hist = {"un1": u0, "fn1": hist["fn"], "un": u, "fn": fu, "Jfn": q}
+    return hist, mo, start, u
 
 
 def ts2_start(S, cx, case, u0, dt, M, eid):
@@ -2230,6 +2273,8 @@ def ramp_start(S, cx, case, u0, dt, M, eid, hermite_first=False):
         rs = {kk: rec.get(kk) for kk in KEEP_RAMP}
         if FWR["on"]:                                    # WRES: additive keys, only on +fwr cells
             rs["fwr"], rs["fwr_f_extra_eq"] = rec.get("fwr"), rec.get("fwr_f_extra_eq")
+        if EMB["on"]:                                    # X4 +embest: additive key
+            rs["embest"] = rec.get("embest")
         rs["size_over_unit"] = sk / cx.S.h_rk3
         rs["hist_nodes_over_unit"] = [x / cx.S.h_rk3 for x in nodes]
         rs["e_est_formula"] = "step-1 fallback (nodes t_n+1 x2, t_n x2, t_n - h: uniform h)"
@@ -2324,6 +2369,9 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
     elif starter == "herm2":
         hist, mem, start, u_r = herm2_start(S, cx, case, u0, dt, M, eid)
         j0 = 2
+    elif starter == "hems":
+        hist, mem, start, u_r = hems_start(S, cx, case, u0, dt, M, eid)
+        j0 = 2
     elif starter == "ts2":
         hist, mem, start = ts2_start(S, cx, case, u0, dt, M, eid)
         u_r = None
@@ -2386,6 +2434,8 @@ def march(cx, case, M, nint, eid, mode, starter="ramp", save_c=()):
             if rec.get("e_raw_final") is not None and math.isfinite(rec["e_raw_final"]):
                 e_hist = (e_hist + [float(rec["e_raw_final"])])[-3:]
             hist = {"un2": hist["un1"], "fn2": hist["fn1"], "un1": hist["un"], "fn1": hist["fn"], "un": u, "fn": fu}
+            if EMB["on"] or HPRED["on"]:                         # X4 +embest/+hpred: Ndot_n's J f_n = q (free)
+                hist["Jfn_emb"] = q
             del st, q, info
             gc.collect()
     row["status"] = status
@@ -2654,7 +2704,7 @@ def run_entry(eid):
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(o for o in opts if sweno_k(o) is None) <= {
         "lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie", "perun", "jvp", "e36",
-        "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2", "x3r"} | set(SLOPE_ARMS) | set(FWR_ARMS), opts
+        "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2", "x3r", "hems", "embest", "embnd", "hpred", "psbdf2", "edeg3", "p9pc", "p9pc20"} | set(SLOPE_ARMS) | set(FWR_ARMS), opts
     E36["xtan"] = ("e36" in opts) or ("xtan" in opts)
     E36["xslope"] = ("e36" in opts) or ("xslope" in opts)
     E36["on"] = E36["xtan"] or E36["xslope"]
@@ -2683,7 +2733,7 @@ def run_entry(eid):
     HERM["conv"] = "hermconv" in opts
     if "rampie" in opts:                                  # v2.2 implicit-Euler ramp predictor for this entry
         RAMP_PREDICTOR["mode"] = "ie"
-    st_opts = [o for o in ("oracle", "ts1", "ts2", "hermite", "herm2") if o in opts]
+    st_opts = [o for o in ("oracle", "ts1", "ts2", "hermite", "herm2", "hems") if o in opts]
     assert len(st_opts) <= 1, opts                    # one change per cell
     starter = st_opts[0] if st_opts else "ramp"
     setname = "pe_run" if "perun" in opts else SET    # Stage 2: the weight denominator, one change
@@ -2691,6 +2741,32 @@ def run_entry(eid):
         sys.path.append(os.path.join(HERE, "..", "..", "X3_numerics_lane", "code", "item23_refit"))
         import x3r_switch as X3R
         setname = X3R.select(opts, setname, starter, sets_dir=O.SETS)
+    EMB.update(on=False, ewom=None, info=None, mode=None)
+    HPRED.update(on="hpred" in opts, psbdf2="psbdf2" in opts, info=None)
+    assert not HPRED["psbdf2"] or case in HOT_CASES, ("+psbdf2 only on the hot bump (elsewhere SBDF2 is the default)",
+                                                     case)
+    if "x4s_switch" in sys.modules:                   # one entry per process in production; reset for safety
+        sys.modules["x4s_switch"].HP["on"] = HPRED["on"]
+    X4X.update(edeg3=None, p9=None, p9mod=None)
+    if any(o in opts for o in ("hems", "embest", "embnd", "hpred", "psbdf2", "edeg3", "p9pc", "p9pc20")):      # X4 scheme lane switches: module imported only here
+        sys.path.append(os.path.join(HERE, "..", "..", "X4_hem_novelty", "scheme", "code"))
+        import x4s_switch as X4S
+        X4S.refuse(opts, kind, starter, setname)
+        if "edeg3" in opts:                          # X4 +edeg3: the degree-3 denominator set (ONE change: the set)
+            import x4s_deg3 as X4D
+            setname = X4D.select(opts, setname, O.SETS)
+            X4X["edeg3"] = dict(X4D.INFO)
+        if "p9pc" in opts or "p9pc20" in opts:        # X4 P9: factored chord preconditioner (preconditioner only)
+            import x4s_p9 as X4P
+            X4X["p9"], X4X["p9mod"] = (20 if "p9pc20" in opts else 10), X4P
+        HEMS["mod"] = EMB["mod"] = X4S
+        if starter == "hems":
+            HEMS["coef"], HEMS["info"] = X4S.load_hems(setname, O.SETS)
+        if "embest" in opts or "embnd" in opts:      # rational form (+embest) or the free bound form (+embnd)
+            EMB["ewom"], EMB["info"] = X4S.load_ewom(setname, O.SETS)
+            EMB["mode"] = "rational" if "embest" in opts else "bound"
+            EMB["info"] = dict(EMB["info"], mode=EMB["mode"])
+            EMB["on"] = True
     if starter in ("hermite", "herm2"):              # +herm2: the same numerators, applied twice at dt/2
         HERM["coef"], HERM["set"] = hermite_coef(setname), setname
     SAVE_ALL["on"] = ("allst" in opts) or case in HOT_CASES
@@ -2763,6 +2839,8 @@ def run_entry(eid):
         instr_info = None
     stall2g_install()
     install_ramp_predictor()
+    if HPRED["on"]:                                   # X4 P10: outermost predictor wrapper (after the ramp predictor)
+        HPRED["info"] = HEMS["mod"].install_hpred(sys.modules[__name__])
     if "conv" in opts:
         install_conv()
     wins_info = None
@@ -2819,7 +2897,7 @@ def run_entry(eid):
     row["kind"], row["mode"], row["entry_wall_s"] = kind, mode, time.perf_counter() - t0
     row["starter_opt"] = starter
     row["weight_set"] = setname
-    if starter in ("oracle", "ts1", "ts2", "hermite", "herm2") or setname != SET:
+    if starter in ("oracle", "ts1", "ts2", "hermite", "herm2", "hems") or setname != SET:
         row["stage"] = "Stage 2" if setname != SET else "Stage 1"     # ruling 16: Stage 0 signed off, no provisional
     if JVP["on"]:
         row["products"] = "chord by the exact forward-mode tangent (spec 4.6(b)); slope FD"
@@ -2848,6 +2926,10 @@ def run_entry(eid):
         row["wins"] = wins_info
     if x3_info is not None:
         row["x3"] = x3_info
+    if starter == "hems" or EMB["on"] or HPRED["on"] or HPRED["psbdf2"] or X4X["edeg3"] or X4X["p9"]:   # X4 (additive)
+        row["x4s"] = {"hems": HEMS["info"] if starter == "hems" else None, "embest": EMB["info"],
+                      "hpred": HPRED["info"], "psbdf2_hot": HPRED["psbdf2"], "edeg3": X4X["edeg3"],
+                      "p9_inner_m": X4X["p9"]}
     row["recon_arm"] = RUN["recon"]
     row["live_stencil"] = cx.recon_info["flag"]
     row["hooks"] = {"lim": hook} if hook else {}

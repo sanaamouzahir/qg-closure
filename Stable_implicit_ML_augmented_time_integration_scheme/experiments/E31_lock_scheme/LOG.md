@@ -1568,3 +1568,35 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
 [HB addendum] 2026-10-15 15:46 EDT (Sonnet monitor; facts only)
 - WSL: L-O1 runner PID 1592 ALIVE (etime 42 min, started 15:03), no STOP_LO1 present (only STOP_LO1.used_gatefix). It is not dead: queue.log shows WAIT 3d_N16_base_k1 every 5 min since 15:04 (other python procs: 1, free RAM 9363 MB, need 2048 MB), last WAIT 15:44:47; no job started. E35 runner PID 1560 alive, its python child (e35_save KHm64_x200, PID 1657) is no longer in ps at 15:46.
 - ORCD (one HB call 15:46, rc 0): Stage 1 25961011/12/15/16 and WRESX 25961017 all PENDING (QOSMaxGRESPerUser, 0:00). Grid-check chain: 25946266/67 gates, 25946270 chk2, 25946271 tgv2 COMPLETED; 25946268 dsref RUNNING 2:05, 25946269 dhref RUNNING 1:41; 25946272 PD (Dependency); 25946267-72 otherwise as listed. WINS 25915687 PENDING (Priority). No job COMPLETED among the Stage 1/WRESX set, so no result paths to list.
+
+## [X4 SCHEME READY 2026-10-15 ~16:30] HEM-S start, embedded estimator, Hermite predictor, degree-3 E, P9 — PREPARED, NOT LAUNCHED (Opus lead, X4 scheme lane)
+- Report: `experiments/X4_hem_novelty/scheme/X4S_REPORT.md`. Coordinator asks Sanaa before launch.
+- New runner tokens, all OFF by default:
+  - `+hems`: HEM-S start, one step at dt, no ramp, no fallback.
+  - `+embnd` / `+embest`: embedded estimator, bound / rational form. Replaces 7/1440 h D4 in E1.
+  - `+hpred`: P10 predictor.
+  - `+psbdf2`: SBDF2 predictor on the hot bump.
+  - `+edeg3`: set pe_deg3 = numerics v2, E = [1, -11/16, 5/24, -1/32].
+  - `+p9pc` / `+p9pc20`: factored chord preconditioner, 10 / 20 inner iterations.
+- Off identity:
+  - Static: 31/31 PASS.
+  - CPU runner idS TGVm_64 10x: bitwise equal to the E35/E36 fingerprints.
+  - Toy full stack: base = off_mod bitwise; every ON arm completes with the f-law held.
+- Queues, in launch order (code/ copies):
+  1. `queue_R_x4_hot.txt`: 44 ids, ~0.8 GPU-h, identity n36. FIRST: E_deg3+HEM-S and its controls, then pe_run+ramp, then the predictor A/B.
+  2. `queue_R_x4_embest.txt`: 53 ids, ~9.9 GPU-h, identity n37. Merges the X3 E1-factor sweep; it SUPERSEDES queue_R_x3_e1sweep.txt for launch. Then the embnd ladder, then the embest ladder.
+  3. `queue_R_x4_tgv.txt`: 19 ids, ~3.5 GPU-h, identity n38. TGVL_64 ext at 100/120/150/200: control / p9pc / p9pc20 / hpred.
+- Deploy (lane R, from E31_lock_scheme/code/, ONE ORCD call; paths relative to E31):
+  `ORCD_LANE=R bash deploy_e31.sh code/e31_run.py ../X4_hem_novelty/scheme/code/x4s_switch.py ../X4_hem_novelty/scheme/code/x4s_deg3.py ../X4_hem_novelty/scheme/code/x4s_p9.py ../X4_hem_novelty/scheme/sets/pe_deg3.json ../X4_hem_novelty/scheme/sets/hems_pe_deg3.json ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM1_locked_E_numerators_v1.json ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM2_estimator_EWomega_v1.json ../E27_order4_recovery/results/O1/sets/pe_deg3.json code/hermite/hermite_pe_run.json code/queue_R_x4_hot.txt code/queue_R_x4_embest.txt code/queue_R_x4_tgv.txt`
+- Expected sha256 (prefix):
+  - e31_run.py 035637f7; x4s_switch.py 3543a5af; x4s_deg3.py 8361bc23; x4s_p9.py 6bd76062;
+  - pe_deg3.json 203ddffe (both copies); hems_pe_deg3.json fbf7857d;
+  - rHEM1 LF f01762e1; EW_om LF 8bf0a188; hermite_pe_run.json d0d4e52c;
+  - queues: hot cdad39df, embest f2e997a3, tgv 7a73c170.
+- The embest queue's X3 cells (+e1f001 / +e1f0001) also need the X3 item-4 files from its own READY note: WINS/wins_arms.py and X1 x1_run.py. Deploy those first if they are not already on ORCD.
+- Submit (on ORCD, from code/, after Sanaa approves; one queue per job; hot first):
+  - `sbatch -J e31_X4hot -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_hot.txt,E31_NICE=200 e31_job.slurm`
+  - `sbatch -J e31_X4eb -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_embest.txt,E31_NICE=200 e31_job.slurm`
+  - `sbatch -J e31_X4tg -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_tgv.txt,E31_NICE=200 e31_job.slurm`
+- First check in each chain: the identity cell must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09. A mismatch is a STOP. Then the SMOKE self-checks: status ok and the f-law held.
+- Still provisional: `+hems` with pe_run uses lane P's numerators, verified against the HEM-S conditions; the numerics file is pending. The "pe_run + ramp known failure" is not in the records (the only hot+perun cell, SMOKE x200 n3, completed). Block B measures it.
