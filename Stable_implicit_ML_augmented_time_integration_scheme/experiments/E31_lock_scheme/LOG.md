@@ -1825,3 +1825,8 @@ Checks run for this note:
 - Queue: code/queue_R_x4pd_posdamp.txt f5babbed, 16 ids, <= 0.9 GPU-h: identity n44 (must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP), n3+posdamp TGV (same numbers), hot SMOKE; Block A locked E 3000x / 2450x and E_deg3+HEM-S 1000x / 750x with +posdamp (twins recorded / in 26002023); Block B the recorded type-(b) cells: +hermite 1000x / 2000x / 2450x and +ts1 1000x / 2450x with +posdamp.
 - Prediction: locked E 2450x (completes) and 3000x (cap_hit step 3) never lost positivity (type c) -> +posdamp silent there; Block B is where it acts.
 - Deploy (sha-checked): code/e31_run_x4g.py code/e31_job_x4g.slurm code/queue_R_x4pd_posdamp.txt ../X4_hem_novelty/scheme/code/x4s_posdamp.py ../X4_hem_novelty/scheme/code/x4s_admguard.py. Launch: sbatch -J e31_X4pd -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4pd_posdamp.txt,E31_NICE=200 e31_job_x4g.slurm
+
+## [X4PD LAUNCHED 2026-10-15 ~20:00] job 26013043 (e31_X4pd, lane R)
+- Launched under full autonomy (Sanaa ~19:55), coordinator decision; type-(b) cells already recorded (Hermite start at 1000x/2000x/2450x, ts1 start at 1000x/2450x lost positivity in a Newton pass); queue <= 0.9 GPU-h.
+- sha256 verified on ORCD against local before sbatch: e31_run_x4g.py 61dcd185..., e31_job_x4g.slurm 6ea14984..., queue_R_x4pd_posdamp.txt f5babbed..., x4s_posdamp.py 8f670f05..., x4s_admguard.py c18d0658... (all SHA OK).
+- Submitted exactly per READY note: sbatch -J e31_X4pd -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4pd_posdamp.txt,E31_NICE=200 e31_job_x4g.slurm. Identity n44 first must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP.
