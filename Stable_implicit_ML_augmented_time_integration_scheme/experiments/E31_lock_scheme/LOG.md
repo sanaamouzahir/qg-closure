@@ -1507,3 +1507,42 @@ READY-NOT-LAUNCHED (for Sonnet):
 Proposed ruling for Sanaa (not locked): FFT heat PC stays off; optional per-case switch only on near-uniform-conductivity cases.
 
 [LAUNCH] 2026-10-15 12:40 EDT (Sonnet launcher, lane R, Sanaa's yes ~12:3x): DXALL-FIX 5187e207 SUBMITTED per READY steps 1-7, one call, shas dxa_state_check b9f68703 / dxa_gate 30eb10ef verified on ORCD. IDs: gate1 (KHr,B2) 25946266; gate2 (H1,Q1a,HOT) 25946267; DS refs 25946268 (afterok gate1); DH refs 25946269 (afterok gate2); state check rerun 25946270; TGVL gate+diff 25946271 (afterok 25946270); dx diagnostic 25946272 (afterany 25946268:25946269). WINS successor 25915687 still PENDING (Priority). Rescore (READY note, 22 cells) NOT yet submitted: waits until both ref chains report --remaining 0. Next fetch/rescore: lane R from 13:10, after the refs complete (HOT h/8 refs ~4.4 h).
+
+## [WRES-EXT] 2026-10-15 - WRES-EXT READY (commit sha in the next LOG line) + checks logged (Opus code lane, lane R)
+
+Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". Arm = the approved `+fwr_fix` (rulings 29a). It was approved only on cloud 1-10x, blast 1-5x, slab 10x; this queue runs it at every other rung where live WENO5-Z failed.
+
+**Queue `code/queue_R_wres_ext.txt`** (sha256 86c5489c757636f81035aa1f0b2a6aeefe832aec2d86cad9aba0bd017024838d; ASCII, LF, 11 ids):
+- Identity `SMOKE|TGVm_64|x10|n24` first (fresh: n3-n9, n16-n23 used). MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+- 10 cells `base+weno5z+e36+fwr_fix`: slab 20 / 32 / 50x; blast 10 / 20x; cloud 20 / 50 / 62 / 75 / 100x (the Stage-0 cloud ladder; 62 included).
+- Slab first: its three ids are the same ids as in `stage1/queue_S1_SLABprm_64_weno.txt`, so they unblock the held Stage-1 slab WENO queue, and skip-if-done (lane R entries) stops them from running twice.
+- Same window (400 units), ramp start, exact products, FD-eq accounting, in-run errors vs the Stage-0 WENO5-Z RK3 h/4 references as the Stage-0 cells.
+- No live WENO5-Z comparator is queued: all 10 live cells are already recorded (failed_step / failed_start). The linear `+e36+lin` cells are recorded at all 10 rungs too.
+
+**Checks (laptop, no ORCD call):**
+- Dry run (`S/s_dryrun_ids.py`, the runner's own validation): 11 ids, 0 refused. Negatives refused 3/3 (two residual arms in one cell; `+fwr_fix` without `+weno5z`; misspelled token). Regression: queue_R_wres + S1 slab WENO queue 103 ids, 0 refused.
+- References (manifest = the REF entries recorded by the ORCD ref jobs; runner registry resolved through `e31_run.refs()`):
+  - cloud -> `/orcd/pool/005/sanaamz/E31/K/ref/BLOBcm_64` (REF|BLOBcm_64, job 25665416, status ok, WENO5Z);
+  - blast -> `.../E31/K/ref/B2_64` (REF|B2_64, job 25665416, ok, WENO5Z);
+  - slab -> `.../E31/DS/ref/SLABprm_64_wz` (REF|SLABprm_64_wz, job 25748826, ok, WENO5Z).
+  - Each holds every integer unit to 400, so every multiple of M in each cell's window is covered: 10/10 cells OK.
+  - The same three folders served the in-run errors of the fwr_fix cells of job 25890346 (15 Oct).
+- Runner: no code change. The queue needs `e31_run.py` dfcedb81 (local HEAD, the runner that ran WRES job 25890346). The launcher verifies the ORCD sha before submitting.
+
+**Cost:** about 0.4 GPU-h expected; at most 1 GPU-h. Basis: the 10x fwr_fix cells took 103-105 s per entry for 39 steps. The new rungs have 3-19 steps each, but harder Newton solves (live cells failed by cap hits). Budget: at most 3 min per cell for 10 cells, plus the identity cell (38 s) and job start-up. One 6-h job is enough; no successor is expected.
+
+**Deploy and submit (Sonnet launcher, lane R; one ORCD call each; separate from Stage 1 because only the queue file is new. It can ride in the Stage-1 deploy call: append `code/queue_R_wres_ext.txt` to that call's file list):**
+0. Verify on ORCD: `sha256sum code/e31_run.py` = dfcedb819ab38ef4d8fff9d9e7a01f09dce8960e88a1ea7e5fc6b8769d8dd991. If it differs, STOP and report; do not deploy the runner.
+1. Deploy (from E31_lock_scheme/code/): `ORCD_LANE=R bash deploy_e31.sh code/queue_R_wres_ext.txt` (the remote sha must equal 86c5489c...).
+2. Submit (on ORCD, from code/): `sbatch -J e31_WRESX -p mit_normal_gpu --nice=100 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_wres_ext.txt,E31_NICE=100 e31_job.slurm`
+3. Priority: below the DXA/DS/DH grid-check chains (ruling 24: grid checks first), above WINS.
+4. First check: the n24 identity values. A mismatch is a STOP for this chain.
+
+**Decision rule when the cells land (per rung, pre-registered):**
+- APPROVE `+fwr_fix` at rung M if both hold:
+  - (i) the cell completes (status ok, all planned steps); and
+  - (ii) its error vs the WENO5-Z reference is no worse than the best finite error of the recorded linear (`+e36+lin`) and WENO cells at that rung. Compare at the end unit, and at every common saved unit where the comparator stopped early.
+- Otherwise the rung stays REJECTED, and the case's WENO5-Z ceiling is the highest approved rung.
+- Reported alongside, not deciding: the criterion-1c ratio vs live WENO5-Z over the common saved units (often only 1-4 units, because live failed early).
+- Caveat: linear-cell errors are measured against the linear reference (different f), so (ii) compares two errors against different references. The table will label it.
+- Reductions over finite entries only (L016); the n24 identity and an in-run vs offline rescore spot check come before any verdict (L003).

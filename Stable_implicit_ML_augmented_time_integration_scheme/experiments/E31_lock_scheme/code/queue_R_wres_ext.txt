@@ -1,0 +1,26 @@
+# E31 WRES-EXT - the approved WENO fix (+fwr_fix: weights frozen from the predictor + one live-weight correction pass,
+# rulings 29a; report/PRES1_LANDED_20261015.md sec. 1) at EVERY rung where live WENO5-Z failed and the fix was never run
+# (Sanaa ~13:00 15 Oct: "run weno fix at the steps where weno5-Z failed"). ONE change per cell against the recorded live
+# cell of the same rung (the id without +fwr_fix). Same case setup, production window (400 units), ramp start, exact
+# products, FD-eq accounting and in-run error vs the Stage-0 WENO5-Z RK3 h/4 references as the Stage-0 cells:
+#   cloud  K/ref/BLOBcm_64 (REF|BLOBcm_64), blast K/ref/B2_64 (REF|B2_64), slab DS/ref/SLABprm_64_wz (REF|SLABprm_64_wz),
+#   all at every integer unit 0..400.
+# Live WENO5-Z comparators: ALL already recorded at these rungs (results/R/entries, failed_step / failed_start), so none
+# is re-queued. Linear comparators (+e36+lin) also recorded at every rung.
+# Order: slab first (it unblocks the held Stage-1 slab WENO queue), then blast, then cloud; low rung first per case.
+# (0) switch-off identity, FRESH id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP this chain.
+SMOKE|TGVm_64|x10|n24
+# (1) slab 20x / 32x / 50x (live: 20 failed step 3 cap_hit; 32 failed step 2 nonfinite; 50 failed_start)
+OURS|SLABprm_64|x20|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x32|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x50|base+weno5z+e36+fwr_fix
+# (2) blast 10x / 20x (live: 10 failed step 2 nonfinite; 20 failed_start)
+OURS|B2_64|x10|base+weno5z+e36+fwr_fix
+OURS|B2_64|x20|base+weno5z+e36+fwr_fix
+# (3) cloud 20x / 50x / 62x / 75x / 100x (the Stage-0 cloud ladder above 10; live: 20 step 5 cap_hit, 50 step 3,
+#     62 step 2, 75 failed_start, 100 step 2 nonfinite)
+OURS|BLOBcm_64|x20|base+weno5z+e36+fwr_fix
+OURS|BLOBcm_64|x50|base+weno5z+e36+fwr_fix
+OURS|BLOBcm_64|x62|base+weno5z+e36+fwr_fix
+OURS|BLOBcm_64|x75|base+weno5z+e36+fwr_fix
+OURS|BLOBcm_64|x100|base+weno5z+e36+fwr_fix
