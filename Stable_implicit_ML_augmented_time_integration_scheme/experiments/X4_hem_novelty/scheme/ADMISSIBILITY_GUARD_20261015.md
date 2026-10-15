@@ -208,3 +208,7 @@ recorded hot-bump failure so far is class 2 or 3.
 - `X4_hem_novelty/scheme/checks/admguard_unit.json`, `admguard_unit.log`
 - `E31_lock_scheme/code/e31_run_x4g.py`, `e31_job_x4g.slurm`, `queue_R_x4g_admguard.txt`; `X4_hem_novelty/scheme/queues/queue_R_x4g_admguard.txt`
 - READY note: `E31_lock_scheme/LOG.md`, section `[X4G READY 2026-10-15 ~20:00]`.
+
+**Update ~21:00.** The coordinator decided not to launch +admguard for now; it is kept ready. `e31_run_x4g.py` was then
+rebuilt with a second token (+posdamp, see POSDAMP_20261015.md): new sha256 61dcd185..., 22 changed lines. Both unit
+suites were re-run on it: PASS. The 11 ids of the +admguard queue still parse.

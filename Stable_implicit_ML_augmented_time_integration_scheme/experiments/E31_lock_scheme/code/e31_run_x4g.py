@@ -1,6 +1,6 @@
-"""VERSIONED COPY e31_run_x4g.py (X4 admissibility guard, built by X4_hem_novelty/scheme/code/build_runner_x4g.py):
-e31_run_x3.py at commit 0ba042d5 (sha256 151f52a4...) + the token +admguard (x4s_admguard.py, imported only when
-present).  Own name and own chain script (e31_job_x4g.slurm): the chains on e31_run_x3.py never see it.
+"""VERSIONED COPY e31_run_x4g.py (X4 guess guard + positivity damping, built by X4_hem_novelty/scheme/code/build_runner_x4g.py):
+e31_run_x3.py at commit 0ba042d5 (sha256 151f52a4...) + the tokens +admguard / +posdamp (x4s_admguard.py /
+x4s_posdamp.py, imported only when present).  Own name and own chain script (e31_job_x4g.slurm): the chains on e31_run_x3.py never see it.
 
 VERSIONED COPY e31_run_x3.py (X3 lane, built by X3_numerics_lane/code/item1_heatpc/build_runner_x3.py):
 e31_run.py at commit 938d17b4 (sha256 035637f7...) + the +pslog token (X3_ARMS).  Deployed under its own name so live
@@ -2714,7 +2714,7 @@ def run_entry(eid):
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
     assert set(o for o in opts if sweno_k(o) is None) <= {
         "lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie", "perun", "jvp", "e36",
-        "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2", "x3r", "hems", "embest", "embnd", "hpred", "psbdf2", "edeg3", "p9pc", "p9pc20", "admguard"} | set(SLOPE_ARMS) | set(FWR_ARMS), opts
+        "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2", "x3r", "hems", "embest", "embnd", "hpred", "psbdf2", "edeg3", "p9pc", "p9pc20", "admguard", "posdamp"} | set(SLOPE_ARMS) | set(FWR_ARMS), opts
     E36["xtan"] = ("e36" in opts) or ("xtan" in opts)
     E36["xslope"] = ("e36" in opts) or ("xslope" in opts)
     E36["on"] = E36["xtan"] or E36["xslope"]
@@ -2856,6 +2856,11 @@ def run_entry(eid):
         sys.path.append(os.path.join(HERE, "..", "..", "X4_hem_novelty", "scheme", "code"))
         import x4s_admguard as X4G                   # by default; outermost predictor wrapper (after +hpred)
         admg_info = X4G.install(sys.modules[__name__])
+    pd_info = None
+    if "posdamp" in opts:                             # X4 +posdamp: positivity-damped Newton update (x4s_posdamp.py),
+        sys.path.append(os.path.join(HERE, "..", "..", "X4_hem_novelty", "scheme", "code"))
+        import x4s_posdamp as X4PD                   # OFF by default; after +admguard (u^0 = the final guess)
+        pd_info = X4PD.install(sys.modules[__name__])
     if "conv" in opts:
         install_conv()
     wins_info = None
@@ -2943,6 +2948,8 @@ def run_entry(eid):
         row["x3"] = x3_info
     if admg_info is not None:
         row["x4g"] = X4G.summary(admg_info)
+    if pd_info is not None:
+        row["x4pd"] = X4PD.summary(pd_info)
     if starter == "hems" or EMB["on"] or HPRED["on"] or HPRED["psbdf2"] or X4X["edeg3"] or X4X["p9"]:   # X4 (additive)
         row["x4s"] = {"hems": HEMS["info"] if starter == "hems" else None, "embest": EMB["info"],
                       "hpred": HPRED["info"], "psbdf2_hot": HPRED["psbdf2"], "edeg3": X4X["edeg3"],

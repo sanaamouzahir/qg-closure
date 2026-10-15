@@ -1,0 +1,41 @@
+# X4PD queue (tag X4pd): positivity-damped Newton update (+posdamp; X4_hem_novelty/scheme/code/x4s_posdamp.py; report
+# X4_hem_novelty/scheme/POSDAMP_20261015.md).  PREPARED NOT LAUNCHED.
+# LAUNCH ONLY AFTER JOB 26002023's RESULTS ARE CLASSIFIED AND SHOW TYPE-(b) FAILURES (Newton update leaves the admissible set:
+# e16.first_positivity_loss.stage == "after pass k").  Under the autonomy orders of 2026-10-15 this is a fix: the coordinator
+# may launch it once that condition holds.
+# Runner: the versioned e31_run_x4g.py (= e31_run_x3.py@0ba042d5 + tokens +admguard / +posdamp, build_runner_x4g.py, 22 changed
+# lines) through e31_job_x4g.slurm.  Id count: 16 (4 twins already recorded or in 26002023: skip-if-done).
+# ONE CHANGE PER ARM: +posdamp vs the same id without it.  Rule: u_{k+1} = u_k + theta_k delta_k, theta_k = 1 if u_k + delta_k
+# keeps every component finite, min rho >= 0.1 min rho(u^0), min T >= 0.1 min T(u^0) (u^0 = the step's Newton start), else the
+# largest such theta (bisection, 60 halvings).  rec.posdamp.passes[k].theta per pass.
+# PREDICTION FROM THE RECORDS: the locked-E cells at 2450x (completes) and 3000x (cap_hit at step 3) never lost positivity in
+# any pass (type c): +posdamp should stay silent there (theta 1 every pass) and change nothing.  The recorded type-(b) cells
+# are Block B (Hermite step 1 at 1000x / 2000x / 2450x lost positivity after pass 5 / 8 / 10; ts1 step 1 at 1000x / 2450x
+# after pass 3 / 10): there the arm can act.
+# (0) switch-off identity, FRESH id n44: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at
+#     units 10/20/30, else STOP.  (0b) switch-ON identity on TGV (expected silent): the same three numbers, every pass theta 1.
+#     (1) hot SMOKE self-check: must complete, f-law held on every step.
+# GPU-h (L40S) <= 0.9: recorded walls x3000 73 s, x2450 88 s, x1000 65 s, x750 61 s, +hermite 124 / 145 / 134 s (1000 / 2000 /
+#   2450), each x1.5 for extra damped passes, x2 overall safety; identities 26 s; 360 s start-up.  Cap 2 GPU-h respected.
+# Deploy first (sha-checked, deploy_e31.sh): code/e31_run_x4g.py code/e31_job_x4g.slurm code/queue_R_x4pd_posdamp.txt
+#   ../X4_hem_novelty/scheme/code/x4s_posdamp.py ../X4_hem_novelty/scheme/code/x4s_admguard.py
+# Launch:
+#   sbatch -J e31_X4pd -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4pd_posdamp.txt,E31_NICE=200 e31_job_x4g.slurm
+SMOKE|TGVm_64|x10|n44
+SMOKE|TGVm_64|x10|n3+posdamp
+SMOKE|HOT_64|x200|n3+e36+posdamp
+# Block A (coordinator): locked E at the failing rungs; E_deg3 + HEM-S at 750x / 1000x
+OURS|HOT_64|x3000|base+e36+posdamp
+OURS|HOT_64|x3000|base+e36   # recorded
+OURS|HOT_64|x2450|base+e36+posdamp
+OURS|HOT_64|x2450|base+e36   # recorded
+OURS|HOT_64|x1000|base+e36+edeg3+hems+posdamp
+OURS|HOT_64|x1000|base+e36+edeg3+hems   # in 26002023
+OURS|HOT_64|x750|base+e36+edeg3+hems+posdamp
+OURS|HOT_64|x750|base+e36+edeg3+hems   # in 26002023
+# Block B: the recorded type-(b) cells (twins recorded in lane R)
+OURS|HOT_64|x1000|base+e36+hermite+posdamp
+OURS|HOT_64|x2000|base+e36+hermite+posdamp
+OURS|HOT_64|x2450|base+e36+hermite+posdamp
+OURS|HOT_64|x1000|base+e36+ts1+posdamp
+OURS|HOT_64|x2450|base+e36+ts1+posdamp

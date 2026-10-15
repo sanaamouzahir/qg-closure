@@ -17,7 +17,7 @@ U9 wiring with a fake runner module: the guard is the outermost predictor wrappe
    rec['admguard'] = {'fired': False}; fired -> the step receives the guarded guess, st._e16_u / _e16_pred follow it,
    st.t_diag grows, post_step writes rec['admguard'], KEEP_RAMP gets the key once; install idempotent.
 S1 static: e31_run_x4g.py == the builder's output from the committed e31_run_x3.py, and its diff to e31_run_x3.py is
-   only the header, the token, the install block and the row key.
+   only the header, the tokens, the install blocks and the row keys (22 lines since +posdamp was added).
 S2 static fresh-process parse (X3 harness): OFF ids never import x4s_admguard and replace no function object; ON ids
    are accepted by the option check (they reach the setup stub, before jax); +admguard alone stays off the X4S module.
 """
@@ -260,9 +260,10 @@ def s1():
          if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
     allowed = all(("admguard" in ln or "admg_info" in ln or "X4G" in ln or "x4s_admguard" in ln or "VERSIONED COPY" in ln
                    or "e31_run_x3.py at commit" in ln or "present).  Own name" in ln or ln.strip() in ("+", "-")
-                   or "X4_hem_novelty" in ln or ln.startswith("-        \"xtan\"")) for ln in d)
+                   or "X4_hem_novelty" in ln or "posdamp" in ln or "pd_info" in ln or "X4PD" in ln
+                   or ln.startswith("-        \"xtan\"")) for ln in d)
     return check("S1 runner = builder output; diff only header/token/install/row", on_disk == out and job_disk == job2
-                 and allowed and len(d) == 15, changed_lines=len(d), source_commit=commit)
+                 and allowed and len(d) == 22, changed_lines=len(d), source_commit=commit)
 
 
 def s2():

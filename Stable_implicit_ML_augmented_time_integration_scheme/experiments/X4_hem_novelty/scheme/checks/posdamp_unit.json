@@ -1,0 +1,155 @@
+{
+ "pass": true,
+ "checks": [
+  {
+   "check": "P1 silent: theta 1, same object",
+   "pass_": true
+  },
+  {
+   "theta": 0.018214020708570585,
+   "theta_exact": 0.018214020708570585,
+   "full_min_T": -60.80489149774513,
+   "damped_min_T": 0.08644104715526771,
+   "T_floor": 0.08644104715526771,
+   "T_ref": 0.864410471552677,
+   "check": "P2 full step loses positivity -> damped to the margin",
+   "pass_": true
+  },
+  {
+   "max_err": 4.440892098500626e-16,
+   "check": "P3 damped linear residual = b - A(theta delta)",
+   "pass_": true
+  },
+  {
+   "admguard_min_p": 1.4983483441336535e-19,
+   "posdamp_min_T": 0.08644104715526771,
+   "T_floor": 0.08644104715526771,
+   "check": "P4 margin removes the admguard edge",
+   "pass_": true
+  },
+  {
+   "min_T_per_pass": [
+    0.08644104715526774,
+    0.08644104715526772,
+    0.08644104715526772,
+    0.08644104715526772,
+    0.08644104715526772,
+    0.08644104715526772,
+    0.08644104715526772,
+    0.08644104715526772,
+    0.08644104715526772,
+    0.08644104715526772
+   ],
+   "T_floor": 0.08644104715526771,
+   "per_pass_reference_would_allow": 8.644104715526775e-11,
+   "check": "P5 no ratchet over 10 hostile passes",
+   "pass_": true
+  },
+  {
+   "theta": 0.0,
+   "check": "P6 iterate on the floor -> theta 0, unchanged",
+   "pass_": true
+  },
+  {
+   "violations": 0,
+   "check": "P7 margin-feasible thetas form one interval",
+   "pass_": true
+  },
+  {
+   "theta": 0.018214020708570585,
+   "record": {
+    "fired": true,
+    "theta": 0.018214020708570585,
+    "theta_bracket_hi": 0.01821402070857059,
+    "theta_zero": false,
+    "pass": 1,
+    "min_rho_after": 0.0006407340090706896,
+    "min_T_after": 0.08644104715526771,
+    "finite_after": true
+   },
+   "summary": {
+    "installed": true,
+    "rule": "positivity-damped Newton update: u_{k+1} = u_k + theta_k delta_k, theta_k = 1 if admissible with margin, else the largest theta in (0, 1] (bisection, 60 halvings) with every component finite, min rho >= eta min rho(u^0), min T >= eta min T(u^0), eta = 0.1, u^0 = the step's Newton start; linear residual (1-theta) b + theta r",
+    "eta": 0.1,
+    "halvings": 60,
+    "n_pass_incl_warmups": 1,
+    "n_fired_incl_warmups": 1,
+    "theta_min": 0.018214020708570585
+   },
+   "check": "P8 wiring (fake runner)",
+   "pass_": true
+  },
+  {
+   "changed_lines": 22,
+   "source_commit": "0ba042d5",
+   "check": "S1 runner = builder output; 22-line diff",
+   "pass_": true
+  },
+  {
+   "rows": [
+    {
+     "eid": "SMOKE|TGVm_64|x10|n44",
+     "expect": "off",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "OURS|HOT_64|x3000|base+e36",
+     "expect": "off",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "OURS|HOT_64|x1000|base+e36+edeg3+hems",
+     "expect": "off",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "SMOKE|TGVm_64|x10|n3+posdamp",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "OURS|HOT_64|x3000|base+e36+posdamp",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "OURS|HOT_64|x2450|base+e36+posdamp",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "OURS|HOT_64|x750|base+e36+edeg3+hems+posdamp",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "OURS|HOT_64|x1000|base+e36+edeg3+hems+posdamp",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "SMOKE|HOT_64|x2450|n3+e36+posdamp",
+     "expect": "on",
+     "pass": true,
+     "reached": "setup stub (before jax)"
+    },
+    {
+     "eid": "OURS|HOT_64|x3000|base+e36+posdmp",
+     "expect": "refuse",
+     "pass": true,
+     "reached": "refused: AssertionError ['e36', 'posdmp']"
+    }
+   ],
+   "check": "S2 fresh-process parse",
+   "pass_": true
+  }
+ ]
+}
