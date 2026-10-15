@@ -94,3 +94,8 @@ broke the venv prefix.  Fixed, rerun 17:34-18:38.  Results in out/perstep/checks
 - Still open: the same-platform switch-off identity (e31_run.py vs e31_run_x3.py, both on WSL TGVm_64 x10).  It is
   queued in x3_run_perstep_checks.sh behind the coordinator's E35 gate: no start while an E35 item is paused or
   above 4 GB RSS.  It does not gate the launch: GPU identity cell n31 does.
+
+UPDATE 2026-10-15 19:45: the same-platform switch-off identity passed.  The run waited for the E35 gate until 19:29.
+- TGVm_64 x10 (ramp + 1 step) on WSL: e31_run.py@938d17b4 vs e31_run_x3.py.  Fingerprints bitwise equal on 3/3 steps.
+- So the WSL-vs-Windows-E35 step-3 difference is the platform, not the runner.
+- out/perstep/checks.json: PASS, 16/16 checks.  No laptop check is open.
