@@ -1028,3 +1028,113 @@ Question: is the WENO5-Z + exact cloud failure (1x, step 32, at the floor, few w
 - L017: shas listed above.
 - L010: the scheme norm with 64^3 scales is labelled as such.
 - No violation found.
+
+## [DXA] 2026-10-14 21:05 EDT - DXALL READY d75c5ac2 + checks logged (Opus code lane)
+Question: is each remaining E31 case resolved in space? ONE change per case = the grid. The other grid's state is the parent pipeline's own state at the same physical time. Template: CDX. Its helpers (restrict2, totals, rel_l2_per_var, check_totals) are imported, not re-implemented (L011).
+
+**ORCD facts (one read, about 20:50, lane DXALL).**
+- No P2 256^3 run exists. 256^3 also does not fit an L40S: the CDX 128^3 estimate is ~25 GB, x8 = ~200 GB (one state 671 MB; 200 Krylov vectors 134 GB). So H1 and Q1a are checked at the COARSER pair 64^3 -> 128^3.
+- KHr: E4 already has KHr_128 at t0 1.6000856080710155 (verified). It is the same nominal output 1.600 as KHr_64 (outputs are 0.05 apart). REUSED, no rebuild. t0 offset -2.71e-4 = -0.71 h_64. h 9.330e-5 = h_64 / 4.11.
+- B2: the P2 C3 N128 run has ONE output near 0.5, data_0.5007575822.h5, which IS the existing E2 B2_128 (verified). So "the output nearest 0.50207" = E2 B2_128: REUSED, not rebuilt. Residual offset -1.3105e-3 = -0.302 h_64 = -1.30 h_128. The dx diagnostic interpolates the 64^3 reference in time (the CDX rule). h 1.0115e-3 = h_64 / 4.28.
+- H1_64 (E2, t0 1.1000093, h 1.1149e-5 = 3.98 h_128) and Q1a_64 (E4 L7, t0 0.6000234, h 9.268e-5 = 4.01 h_128) exist and are verified.
+- HOTCOND_64 desc: Tbg 0.392556133496859, p 6e-4, sigma 6 cells, centre (0.5, 0.5, 0.5).
+- TGV refs: TGV128 every 10 h (0..1200), TGV64 every h (0..600). The CDX prep log reads "CDX STATE PREP PASS".
+
+**Cases (code/DXA/dxa_state.py; M always in the case's own h).**
+- KHr_128: window 1646 h = KHr_64's 400 h. Refs: DS driver, refs-only, linear.
+- B2_128: window 1715 h = B2_64's 400 h. Refs: DS driver, linear. A WENO5-Z arm B2_128_wz is defined but optional (add it to E31DS_CASES to run it).
+- H1_64: windows 2261 / 3392 h = H1_128's 9000 / 13500 h. Refs: DH driver, run one unit further (3393) so that the 128^3 end is bracketed.
+- Q1a_64: windows 672 / 1009 h (refs to 1010).
+- HOT_128: NEW state ('HOTCOND', 128), built by code/DXA/dxa_prep_hot.py, a copy of e8b_gpu2.build_hotcond with 3 declared changes:
+  - case and numerics from Q1a_128, asserted equal to Q1a_64's apart from the cell counts (only case_name and save_path also differ);
+  - the bump parameters are HOTCOND_64's recorded values, with the same PHYSICAL width sigma = 6 dx_64 = 12 dx_128 (Tbg and p recomputed from Q1a_64 as a control, which must be bit-equal);
+  - unit h = h_64 / 4 exactly, so c_128 = 4 c_64 with no time interpolation. The measured dt_cond_128 is recorded. PASS needs dt_cond_128 < h_ac and h <= dt_cond_128 / 0.9.
+  - Ref window: 12400 h_128 = 3100 h_64, every 200 h_128.
+- TGVL: restriction diff only (CPU, numpy), at 0..1200 h_128 every 100. This covers t0 = 1.2 and both window ends (400 and 1200).
+
+**Per case.**
+- Reference ladder on the new grid: h, h/2, h/4, h/8, plus REFCHK and REFCHK8 (DH) or REF8 with h/2 alongside (DS).
+- The dx diagnostic (code/DXA/dxa_dx_diff.py): R(u_fine) vs u_coarse at the same t, per variable rel L2 and in the scheme norm (coarse scales). It sits beside the coarse temporal bar: stage-0 at T for KHr / B2 / TGVL, the coarse REFCHK row for H1_64 / Q1a_64 / HOT_64.
+  - Output: results/R/dxa/dx_diff_<case>.json and report/dxa_dx_diff.md.
+- Our scheme, linear + exact (+e36; +lin on the E36 WENO cases B2_128, Q1a_64), ramp. queue_R_dxall.txt, 23 ids:
+  - fresh identity SMOKE|TGVm_64|x10|n9 (must read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP);
+  - KHr_128: 75 and 100 (KHr_64 ceiling / first fail, same M), 308 (= 75 h_64 physical), 150, 200, 1;
+  - B2_128: 1, 2, 4 (= 1 h_64), 10;
+  - H1_64: 653 and 754 ext (= H1_128's 2600 ok / 3000 fail), 1;
+  - Q1a_64: 100 and 135 ext (= 400 / 540), 12, 5, 1;
+  - HOT_128: 200 (= HOT_64's 50, error measured), 2450 (same M), 9800 and 12000 (= 2450 ok / 3000 fail; pass/fail only, no ref there).
+
+**Code changes (additive; defaults unchanged).**
+- e31_run.py (+30/-9 vs HEAD c35e80c8): DXA.register_cases before Z.bind (setdefault), CASES31.update, REFS_DEFAULT.update, WENO_CASES / E36_WENO + (B2_128, Q1a_64), HOT_CASES = (HOT_64, HOT_128) replacing the 5 `case == "HOT_64"` tests, setup_process calls DXA.register_e6 + DXA.patch_make_ctx (HOT_128 only; E26 sends every hot case to HOT_64), selftest asserts.
+- DS/e31_ds.py: KHr_128, B2_128, B2_128_wz in ORDER_SELECTED_ONLY (E31DS_CASES only).
+- DH/e31_dh.py: the DXA cases, "extra" checkpoints, E31DH_CASES selects the 18 refs-only entries; patch_make_ctx after Z._imports.
+- DH/dh_job_dxa.slurm (new): copy of dh_job_B with name / partition inherited; refuses without E31DH_CASES.
+- COMMIT NOTE: e31_run.py was committed as HEAD + my 12 edits only (the index blob was built from HEAD; the WRES / WINS uncommitted work stays in the working tree, untouched).
+
+**Checks (laptop).**
+- code/DXA/dxa_unit.py 6/6 PASS:
+  - windows and maps; every comparison time after t0 is inside the coarse window; the brackets and the extra points are saved by DH;
+  - register_e6 chains with CDX and is idempotent;
+  - patch_make_ctx touches HOT_128 only;
+  - dx diff on synthetic prolongations: interpolated 4.6e-17, nearest 5.8e-3 (the offset); exact mode, missing-file and REFCHK-reader checks pass;
+  - state check: ok / 1e-9 mismatch / no-column = not_available;
+  - HEAD identity, run in separate processes with the HEAD source executed from git: Z.CASES / CASES31 gain only the 5 DXA keys, REFS gains 6, and every existing entry is byte-identical; WENO tuples = HEAD + 2; DS default entries 183 identical; DH default entries 98 identical.
+- `e31_run.py --selftest` all ok (windows, constants within 0.6 %).
+- Dry run: queue_R_dxall 23 ids, 0 refused. Negative ids refused 4/4 (B2_128 / Q1a_64 without +lin, KHr_128 +lin, HOT_128 +weno5z). Regression: stage1_trim 182, cloud_dx 8, 1b 63, 1a-add 16, all 0 refused.
+- `E31_QUEUE=queue_R_dxall.txt --next` -> SMOKE__TGVm_64__x10__n9.
+- Identity cell: first in the queue. A laptop GPU replay was not run.
+- PENDING (ORCD, inside the jobs): HOT state checks (prep), the totals of KHr / B2 / H1 / Q1a / TGVr fine and coarse vs their P2 / P3 diagnostics rows, and R(fine) vs coarse (dxa_state_check.py). A csv without mass / E_total columns is reported not_available, never passed.
+
+**Memory (L40S 48 GB).**
+- Every new 128^3 cell matches cells that already ran on this partition: KHr_128 / B2_128 like TGVL_128 +e36, HOT_128 like H1_128 +e36. CDX estimate ~25 GB.
+- 64^3 cells: trivial.
+- 256^3: ~200 GB, does not fit (hence the 64/128 pair).
+- Disk: ~25 GB of 128^3 reference states (583 GB free).
+
+**GPU time (measured RK3 step: 0.16 s at 128^3, 0.019 s at 64^3).**
+- DS refs: ~1.3 h per case.
+- DH refs: HOT_128 ~8.3 h (h/8 4.4 h; chain successors), heaters ~0.3 h.
+- Prep: ~0.2 h. Cells: a few h (KHr_128 x1 = 1646 steps last).
+
+**Deploy (sha256; ALL in ONE call: e31_run.py, e31_ds.py and e31_dh.py import code/DXA/dxa_state.py at module level, so a split deploy breaks every live chain).**
+- e31_run.py ef917035350f5a571111b3c68762c47ad74328e07597554653bcec77b4562b45 = the WORKING TREE file. It also carries the WRES / WINS lanes' uncommitted runner code (default off per their docstrings). Deploying it releases that code to the live e31_R chains: coordinator's call, as with CDX. The committed version (HEAD + DXA only) is sha 197b223de3c34cdc1fa9b3ff24e24e03b6e6aecf40e09e34cfec70520456de99.
+- DS/e31_ds.py 07a7b8df7a38e65df6185609dd6e2c43c7adabb7112f02a474a77a7a1d2d740f
+- DH/e31_dh.py a079dccacefb3d53ef1255100a0bab3aa3980018d1ecdb9303bd080c07c2d3aa
+- DH/dh_job_dxa.slurm 710fb37351b97c5d77481b1bb310e56d388edf9412c4be52e5dd0e11ddbda9e9
+- DXA/dxa_state.py 831f41d8c0dbdecaf96a02f27b526918ea496c03296de5b5919404ca395759c9
+- DXA/dxa_prep_hot.py 496a4a9b553834e19e14f1e44a3c986e6acc861d9e338488d8eabc72b1aaaf60
+- DXA/dxa_state_check.py c8def64a131cb7f7baf261cec84a3bc9a3840e26f9e77796af0de2c16cfdadcb
+- DXA/dxa_dx_diff.py b5ee164e1b4ad3cb358e4b9c0be65ac8e369c7630ac784bc6b3e679fed1749e5
+- queue_R_dxall.txt 566062d926f2f2210f3047b4a005e20e8705873a88b9730c68ebc1e51ef0a759
+- Unchanged and needed: CDX/cdx_state.py dc3e23cd, CDX/cdx_prep_state.py a9ce0d20 (deployed by CDX), e31_rescore.py 0fd74018, e31_job.slurm e96b6686, DS/ds_job.slurm f1115f22.
+- Command: `ORCD_LANE=DXALL bash code/deploy_e31.sh code/e31_run.py code/DS/e31_ds.py code/DH/e31_dh.py code/DH/dh_job_dxa.slurm code/DXA/dxa_state.py code/DXA/dxa_prep_hot.py code/DXA/dxa_state_check.py code/DXA/dxa_dx_diff.py code/queue_R_dxall.txt`. Use deploy_e31.sh, not deploy_dh.sh: deploy_dh.sh bypasses the rate limiter.
+
+**Jobs (launcher; ORCD_LANE=DXALL on every orcd_call / deploy; `--nice=0` on every sbatch, same priority as CDX).** Every python call on ORCD goes through sbatch; no jax on the login node. L = $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/logs, PY = $HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python.
+1. TGVL diff, no dependency, from code/:
+   `sbatch -J e31_DXAtgv -p mit_normal -c 2 --mem=16G -t 00:30:00 --nice=0 -o $L/%x.%j.log --wrap "$PY DXA/dxa_dx_diff.py --cases TGVL"`
+2. Prep (GPU), from experiments/E4_followups/code/:
+   `sbatch -J e31_DXAprep -t 01:00:00 --nice=0 -o $L/%x.%j.log run_py_gpu.slurm $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/code/DXA/dxa_prep_hot.py`
+   - Gate: "== DXA HOT PREP PASS". On FAIL, stop and report.
+3. State checks (CPU), afterok:<prep>, from code/:
+   `sbatch -J e31_DXAchk -p mit_normal -c 2 --mem=16G -t 00:30:00 --nice=0 --dependency=afterok:<prep> -o $L/%x.%j.log --wrap "$PY DXA/dxa_state_check.py"`
+   - Gate: "== DXA STATE CHECK PASS". Exit 4 = FAIL, so the refs never start.
+4. DS refs, afterok:<chk>, from code/DS/:
+   `sbatch -J e31_DXAdsref -p mit_normal_gpu --nice=0 --dependency=afterok:<chk> --export=ALL,E31DS_CASES=KHr_128:B2_128 ds_job.slurm`
+   - Needs SMOKE|KHr_64 ok (it is).
+5. DH refs, afterok:<chk>, from code/DH/:
+   `sbatch -J e31_DXAdhref --nice=0 --dependency=afterok:<chk> --export=ALL,E31DH_CASES=H1_64:Q1a_64:HOT_128 dh_job_dxa.slurm`
+6. Our scheme, afterany:<dsref>:<dhref>, from code/:
+   `sbatch -J e31_DXA --nice=0 --dependency=afterany:<dsref>:<dhref> --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_dxall.txt,E31_NICE=0 e31_job.slurm`
+   - The ref chains spawn successors (HOT h/8 alone is 4.4 h), so cells can start before the last refs exist. Errors are written only where a ref file exists. Rescore later if needed (the pass/fail ceiling is unaffected).
+7. dx diagnostic (CPU), afterok:<dsref>:<dhref>, from code/:
+   `sbatch -J e31_DXAdx -p mit_normal -c 2 --mem=16G -t 01:00:00 --nice=0 --dependency=afterok:<dsref>:<dhref> -o $L/%x.%j.log --wrap "$PY DXA/dxa_dx_diff.py"`
+   - Exit 3 = a ref missing (refs still on a successor job): rerun when the chains end.
+
+**Lessons check.**
+- L011: reused states (E4 KHr_128, E2 B2_128 / H1_64, E4 Q1a_64), builder copy (build_hotcond), drivers, CDX helpers.
+- L024: row match by tolerance.
+- L026: missing columns or refs are reported, never passed.
+- L003: control checks (Tbg / p recompute, the restriction identity, the HEAD identity).
+- L017: shas above.
+- L010: the scheme norm uses coarse scales, labelled.
+- No violation found.
