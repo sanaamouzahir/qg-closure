@@ -185,3 +185,9 @@ Consistency checks first (L003):
 - Evidence: experiments/GPU_DISCREPANCIES_20261015.md shows the FD-equivalent wall magnifies wall noise by about 1.2–1.8x and flips cheap-wins labels.
 - Supersedes the 2026-10-14 FD-equivalent-headline ruling for wall time; pending Sanaa's confirmation of this reading.
 - Confirmed by Sanaa 2026-10-15 ~18:00 ('Yes')
+
+## Sanaa ruling 2026-10-15 ~19:00 — denominator direction
+- The A-stable degree-5 Remez refit (pe_x3r, X3 items 3+2b, error 2.48e-4) is SHELVED: not locked, and not kept as an insurance arm.
+- The target denominator is E_deg3 (cubic, e = −1/32, E = [1, −11/16, 5/24, −1/32]; 3 solves; A-stable in L; sum-stable on the whole closed left half-plane by Theorem D‴), decided by the hot-bump queue (job 26002023).
+- If E_deg3 fails on transients, the fallbacks are the degree-4 two-real-pole candidate (fit 8.2e-3, A-stable) or the locked E. Not the refit.
+- Sanaa's words: "yes i agree with your recomendation".

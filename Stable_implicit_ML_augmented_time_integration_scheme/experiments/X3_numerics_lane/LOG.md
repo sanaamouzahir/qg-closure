@@ -229,3 +229,5 @@ Checks run for this note:
   heater states, so the A-stable refit (1.69x less accurate) is not justified. Caveats: single snapshots (H1 t = 1.1,
   HOT t = 0); weak heater and fine-grid rightmost (growth) eigenvalues only via the ORCD job (~1.5 GPU-h).
 - 2026-10-15: ALL FIVE ITEMS APPROVED; report/X3_READY.md written; committing lane paths only.
+
+- 2026-10-15 ~19:00: Sanaa ruling (denominator direction): degree-5 Remez refit (pe_x3r, 2.48e-4) SHELVED, not locked, no insurance arm; target = E_deg3 (e = -1/32, E = [1, -11/16, 5/24, -1/32], 3 solves, A-stable, sum-stable on closed LHP by Thm D-triple-prime), decided by hot-bump queue (job 26002023); fallbacks if it fails on transients: degree-4 two-real-pole (8.2e-3) or locked E, not the refit. "yes i agree with your recomendation".
