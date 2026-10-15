@@ -1,0 +1,20 @@
+# E31 Stage 1 per case, NEW base -- KHm_64, cost block (spec v2.4 5.0, rulings 18 / 23 / 26; overnight orders 2026-10-14).
+# Base: linear upwind-5 + exact products, ramp default start, pe_pfloor; locked wins: none yet (WINS pending).
+# Candidates: oracle (comparator), +herm2 (two Hermite half-steps), +hermite (one-step, ramp fallback), +ts2, ramp. Reading rule 5.4.
+# Launch only when results/preS1_verdicts.json says stage1_ready for this case.
+# Built by code/stage1/s1_percase.py (regenerate there; do not hand-edit). ASCII only.
+# (0) switch-off identity, FRESH id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP this chain.
+SMOKE|TGVm_64|x10|n20
+# (0b) GPU smoke of the +herm2 arm (skip-if-done across chains; a crash is a STOP)
+SMOKE|TGVm_64|x10|n3+e36+herm2
+# cost block: the start's f at the ceilings (extended window as the ramp cells): oracle, herm2, hermite, ts2, ramp
+OURS|KHm_64|x100|ext+e36+oracle
+OURS|KHm_64|x173|ext+e36+oracle
+OURS|KHm_64|x100|ext+e36+herm2
+OURS|KHm_64|x173|ext+e36+herm2
+OURS|KHm_64|x100|ext+e36+hermite
+OURS|KHm_64|x173|ext+e36+hermite
+OURS|KHm_64|x100|ext+e36+ts2
+OURS|KHm_64|x173|ext+e36+ts2
+OURS|KHm_64|x100|ext+e36
+OURS|KHm_64|x173|ext+e36
