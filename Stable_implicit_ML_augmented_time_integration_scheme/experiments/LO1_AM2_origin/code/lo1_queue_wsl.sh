@@ -23,12 +23,13 @@ others() {
     t=UNKNOWN; sleep 60
   done
   if [ "$t" = UNKNOWN ]; then echo 99; return; fi
-  w=$(printf "%s" "$t" | tr -d "" | awk -F'","' '{m=$5; gsub(/[^0-9]/,"",m); if (m+0 > 500000) c++} END {print c+0}')  # python.exe with working set > 500 MB (cmdline unavailable; small helper pythons ignored)
+  w=$(printf "%s" "$t" | tr -d "" | awk -F'","' -v lim="${WINBIG_KB:-1536000}" '{m=$5; gsub(/[^0-9]/,"",m); if (m+0 > lim) c++} END {print c+0}')  # 2026-10-15 15:49: Windows python.exe with working set > 1.5 GB (was 500 MB: small X3/X4 lane checks ~0.5 GB held the queue; laptop wall is not reported, LO1 spec "costs not reported")
   n=$(pgrep -af "python" | grep -E "(l1_|a1_|a2_|a5_|x1_|e[0-9][0-9]?_)[A-Za-z0-9_]*\.py" | grep -vE "lo1_" | grep -vc pgrep)
   echo $((w+n))
 }
 freemb() { awk '/MemAvailable/ {printf "%d", $2/1024}' /proc/meminfo; }
 mkdir -p ../logs
+if [ -n "${LO1_DRYRUN:-}" ]; then echo "others=$(others) free=$(freemb) MB WINBIG_KB=${WINBIG_KB:-1536000}"; exit 0; fi
 echo "$(date +%FT%T) QUEUE START pid=$$ ppid=$PPID"
 while true; do
   [ -e STOP_LO1 ] && { echo "$(date +%FT%T) STOP file: queue stopped"; exit 0; }

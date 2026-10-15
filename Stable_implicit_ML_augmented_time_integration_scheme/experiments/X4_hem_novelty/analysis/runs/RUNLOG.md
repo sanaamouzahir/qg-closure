@@ -3,3 +3,10 @@ python 3.12.10 numpy 2.5.1
 c1_stiff_limit.py exit=0 runtime_s=0.3 sha256=ad9edc8192e79f05db518ffc24f013350c414822d88e7d3e3a5315e22be5f64c
 c2_pr_scaling.py exit=0 runtime_s=0.6 sha256=bca0055e0c59071b49c5fdfd0bf23222ea8a474962c6afd190a4098f4b87a0cb
 c4_error_and_stability.py exit=0 runtime_s=0.6 sha256=3d8decf9798e105d1a7e83f165c343332401821a28b67fc5b40c9d1a9872d7cc
+
+## v3 runs
+c7_degree_family_acoustic.py exit=0 runtime_s=0.5 sha256=f6ace5b5ef76f607e86944c1bcd65b29c952aa88d59bc7ef2c8e4e739f9ea8e8
+c8_L_choice.py exit=0 runtime_s=540.4 sha256=5f880f1b1bf13f12acdfb849bc03efb6571f1017d050747700f7429fded53a13
+c9_proofs_locus_restart.py exit=0 runtime_s=1.8 sha256=7dbcb000141afc948669fa8ca67d121f8e0619b8d310c707a37575cf7b7d3d5d
+c10_predictor_hem3.py exit=0 runtime_s=139.2 sha256=79149906aaa694cdc3c34db53d2a082fcbacb6a733384231c5e9bb3d34b15fdc
+hem_coefficients.py exit=0 runtime_s=0.4 sha256=5301c70ac1249fd4e7b887d8b4b59f2c40fb3439e598cb50f59d309c0826ec3e

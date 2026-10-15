@@ -1,8 +1,9 @@
 #!/bin/bash
 # E35 laptop queue runner (for the Sonnet launcher).  Items: code/queue_E35.txt ('<est_gb> <tag> <args>').
 # Priority (Sanaa / SPEC_INDEX v3 row 6b): L-A2 section 2b and the X1 improvement queue go BEFORE E35.  An item STARTS only
-# when no L1 / L-A / X1 python process is running AND free RAM >= max(1.5 GB, the item's estimate); while it runs, if an
-# L1 / L-A / X1 python process appears or free RAM drops below 0.75 GB, the item is stopped (own PIDs only, found by the
+# when no L1 / L-A / X1 python process is running AND free RAM >= max(1.5 GB, the item's estimate); while it runs, if a
+# WSL-side L1 / L-A / X1 / E-lane python process appears or free RAM drops below 0.75 GB, the item is stopped (Windows-side
+# python.exe defer starts only, see winbig below) (own PIDs only, found by the
 # item's unique tag in the command line, stopped by numeric PID) and stays queued (it restarts from scratch later).
 # Done = a marker line in code/queue_E35.done ('<tag> rc=<rc>'); rc != 0 -> queue_E35.failed (not retried).  Re-reads the
 # queue after every item.  Below-normal priority is set inside every E35 process (e35_common.set_cpu_policy).
@@ -15,19 +16,24 @@
 cd "$(dirname "$0")"
 PY=$HOME/venvs/u1wsl/bin/python
 export PYTHONPATH=/mnt/c/Users/mouza/u1reg/stock/src
-others() {
-  # 2026-10-15: no powershell (hung when detached). WSL side: read-only pgrep; Windows side: tasklist.exe count of python.exe (no cmdline available).
-  # Timeout/unknown -> wait 60 s and retry; never hang.
-  local w n t i
+# 2026-10-15 15:49 gate split (Opus judgment lane, LOG [DECISION+CODE] 15:49): wall time on the laptop is NOT a reported
+# metric (spec: f and counted f-equivalents only), so CPU contention does not invalidate results; the gate protects RAM
+# and the 6b priority only.  winbig = Windows python.exe with working set > WINBIG_KB (default 1.5 GB; tasklist shows no
+# command line, so small X3/X4 lane checks ~0.5 GB no longer count); it defers STARTS only and never stops a running item.
+# wslnamed = WSL-side other-lane python identified by script name; it defers starts AND stops a running item (priority).
+WINBIG_KB=${WINBIG_KB:-1536000}
+winbig() {
+  # no powershell (hung when detached). tasklist.exe with timeout; unknown after 5 tries -> 99 (wait); never hang.
+  local t i
   for i in 1 2 3 4 5; do
     t=$(timeout 10 tasklist.exe /FI "IMAGENAME eq python.exe" /FO CSV /NH 2>/dev/null </dev/null); [ $? -eq 0 ] && break
     t=UNKNOWN; sleep 60
   done
   if [ "$t" = UNKNOWN ]; then echo 99; return; fi
-  w=$(printf "%s" "$t" | tr -d "" | awk -F'","' '{m=$5; gsub(/[^0-9]/,"",m); if (m+0 > 500000) c++} END {print c+0}')  # python.exe with working set > 500 MB (cmdline unavailable; small helper pythons ignored)
-  n=$(pgrep -af "python" | grep -E "(l1_|a1_|a2_|a5_|x1_|lo1_|e[0-9][0-9]?_)[A-Za-z0-9_]*\.py" | grep -vE "e35_" | grep -vc pgrep)
-  echo $((w+n))
+  printf "%s" "$t" | tr -d "" | awk -F'","' -v lim="$WINBIG_KB" '{m=$5; gsub(/[^0-9]/,"",m); if (m+0 > lim) c++} END {print c+0}'
 }
+wslnamed() { pgrep -af "python" | grep -E "(l1_|a1_|a2_|a5_|x1_|lo1_|e[0-9][0-9]?_)[A-Za-z0-9_]*\.py" | grep -vE "e35_" | grep -vc pgrep; }
+others() { echo $(( $(winbig) + $(wslnamed) )); }   # start gate
 freemb() { awk '/MemAvailable/ {printf "%d", $2/1024}' /proc/meminfo; }
 jaxok() {  # 2026-10-15 incident: Windows Smart App Control blocked jaxlib DLLs after a restart -> every item rc=1 in ~65 s.
   # Gate: an item starts only if the venv can load jaxlib's native module; otherwise WAIT (nothing is marked failed).
@@ -53,7 +59,7 @@ pick() {  # $1 = free MB -> "RUN|tag|need|head|hneed|args" | "WAIT|||head|hneed"
 }
 mkdir -p ../logs
 touch queue_E35.done queue_E35.failed queue_E35.moved
-if [ -n "${E35_DRYRUN:-}" ]; then pick "$E35_DRYRUN"; echo "jaxok=$(jaxok)"; exit 0; fi
+if [ -n "${E35_DRYRUN:-}" ]; then pick "$E35_DRYRUN"; echo "jaxok=$(jaxok) winbig=$(winbig) wslnamed=$(wslnamed) start_gate=$(others) WINBIG_KB=$WINBIG_KB"; exit 0; fi
 while true; do
   [ -e STOP_E35 ] && { echo "$(date +%FT%T) STOP file: queue stopped"; exit 0; }
   while true; do
@@ -75,11 +81,11 @@ while true; do
   yielded=0
   while kill -0 $pid 2>/dev/null; do
     sleep 60
-    o=$(others); f=$(freemb)
+    o=$(wslnamed); f=$(freemb)   # running item: stopped only by WSL-side named lanes or low RAM, never by Windows-side procs
     if [ "$o" != "0" ] || [ "$f" -lt 768 ]; then
       wp=""
       kill $pid 2>/dev/null
-      echo "$(date +%FT%T) YIELD $next (L1/L-A/X1 procs: $o, free RAM: $f MB): stopped own PIDs $wp; stays queued"
+      echo "$(date +%FT%T) YIELD $next (WSL-side named lane procs: $o, free RAM: $f MB): stopped own PIDs $wp; stays queued"
       yielded=1
       break
     fi
