@@ -743,3 +743,223 @@ The case: λ_L = −1000, λ_N = 0, h = 0.05 (x = −50, ε = 0.02), T = 2, exac
 **The code paths are disjoint.** The prediction never calls `run`, `phi` or `exact_weights`. The measurement contains no asymptotic formula; it marches 40 steps. They agree to 1e-5 relative in the ratio, and each error agrees to 3.6e-4.
 
 **The plan's "1/70".** It matches c2.out's 3-digit rounded table entries: 1.04e-07 / 1.46e-09 = 71.23. The unrounded run gives 71.68.
+
+
+---
+
+# Part III review (Part III theorems A–F; Sanaa's response of 15:30)
+
+This part covers Part III (`inputs/NOVEL_SCHEME_PLAN_v2_PART_III.md`), the response (`inputs/RESPONSE_TO_LANE_REVIEW_20261015.md`), scripts c7–c10 (`inputs/novelty_v3`, run by Helper N, outputs in `analysis/runs/v3_*.out`), and the supplied sources (`docs/papers/sources_for_lane_20261015/`).
+
+Every new claim below is backed by an exact-arithmetic script in `analysis/cert/`, a rerun of the original stepper, or a page in a source I read.
+
+## 14. Theorem C: reconciliation (L003)
+
+**C(i), stiffness in N: the two statements agree.**
+- Part III gives the asymptotic form e → −8τ/z². My report gives a rigorous **bound**, (7/90)ε²h⁵M₅, together with the asymptotic −(8ε²/(1+8ε))τ.
+- The leading terms are identical: 8·7/1440 = 7/180.
+- The factor 2 is the price of the bound. The contraction estimate (|b| + |c'|)/a ≤ ½ gives sup|e| ≤ 2 sup|d|/a. It is not a discrepancy.
+- Part III's "+O(z⁻³)" is consistent with my factor 1/(1+8ε) = 1 − 8ε + ….
+
+**Her ratios, rerun from c2's stepper.**
+- Her numbers are measured/leading-order-prediction with g⁽ᵏ⁾ taken at t = T:
+  - N case: 0.92, 1.05, 1.05.
+  - L case, HEM₂: 0.86, 0.81, 0.94.
+  - L case, EAM4: 0.82, 0.82, 0.88.
+- I reproduce all nine exactly (`runs/v3_c9.out`, and my rerun of c2's `run`).
+- With my refined forms (the O(ε) factor, plus g⁽ᵏ⁾ at the Peano centres) the same six cases give:
+  - N case: 0.9953, 0.9989, 0.9944.
+  - L case, HEM₂: 1.0004, 1.0007, 0.9996.
+  - L case, EAM4: 1.0003, 1.0010, 0.9991.
+- The 6–19% deficits in her ratios are fully explained.
+
+The leading-order ratios do not stay in 0.81–1.05. Across the c2 sweep they fall to 0.47 (EAM4, h = 0.2) and to 0.25 (stiffness in N, ε = 0.4). Ledger item 4's "confirmed to 0.81–1.05" should therefore cite the refined forms: "0.987–1.010 on all 21 tested cells".
+
+**C(ii): the constants are confirmed.** 1/6 (HEM₂) and 1/4 (EAM4) equal my C₂ and C₂'.
+
+**Over-reach in C.**
+- "In both partitions the stiff error of HEM₂ is one power of ε smaller": in the N partition there is no stable values-only comparator. Adams–Moulton methods of order 3 and 4 have real stability intervals (−6, 0) and (−3, 0).
+  - Correction to my own §3.3: I wrote (−6, 0) for EAM4. EAM4 is the order-4, k = 3 Adams–Moulton method, and its interval is (−3, 0). The (−6, 0) interval belongs to the order-3 method.
+  - Suggested wording: "In the L partition HEM₂ gains a factor (2/3)ε asymptotically. In the N partition the values-only comparators are unstable once |z| > 3 (order 4) or |z| > 6 (order 3)."
+- "For every stiff step HEM₂ is better by the factor (2/3)ε. State it exactly this way": this is true only as ε → 0. At h = 0.2 and ε = 0.005 the measured ratio is 190, against 300 from (2/3)ε. Write "asymptotically as ε → 0".
+
+## 15. On 71.68 (Sanaa's response, item "1/70 vs 1/75")
+
+**Agreement with her first point.** Yes. With the exact weights, the closed form is the stepper's defect, so 4-digit agreement is expected. The constants 1/6 and 1/4 are the independent content.
+
+**Disagreement with her attribution of the 4.6% gap to O(1/|x|).** The gap from the leading-order 75 to 71.68 is the product of two factors:
+- (1 − 3.667ε)/(1 − 4.5ε) = 1.018. This is the O(1/|x|) part, and it is +1.8%.
+- g⁽⁴⁾(T − 6h/5)/g⁽⁴⁾(T − 3h/5) = 0.939. This is an O(h·g⁽⁵⁾/g⁽⁴⁾) Peano-centre shift, and it is −6.1%.
+
+The h-sweep makes the point. At fixed λ, if the correction were O(1/|x|), the ratio should approach 3/(2ε) as |x| grows. Instead the deviation grows with |x|: 190 vs 300 at x = −200. The dominant correction is the O(h) centre shift.
+
+## 16. Corrections accepted in the response: are they right as she phrased them?
+
+| Item | Her phrasing | Verdict |
+|---|---|---|
+| Sign | p'(1) − hṄ = −¼h⁴N⁽⁴⁾, so the second slow-manifold term is off by +h³N⁽⁴⁾/(4λ²) | **Correct**; matches §2.3. **But** Part III Theorem B still mixes conventions. It writes the HEM₂ m = 2 defect as "−(ω₃''(1)/4!)h⁴N⁽⁴⁾" in the p − hᵐN⁽ᵐ⁾ convention, and the EAM4 m = 1 defect as "+(ω₄'(1)/4!)h⁴N⁽⁴⁾", which is the hᵐN⁽ᵐ⁾ − p convention. Use one convention throughout: p⁽ᵐ⁾(1) − hᵐN⁽ᵐ⁾ = −(ω⁽ᵐ⁾(1)/4!)h⁴N⁽⁴⁾(ξ), i.e. −1/6 (HEM₂, m = 2) and −1/4 (EAM4, m = 1). |
+| Naming | HEM-S = the two-point Hermite one-step start; HEM₁ = the k = 1 family member | **Accepted.** HEM_k for the family, HEM-S for the start, rHEM for rational realisations. HEM-S at x = 0 is Obreshkov/Padé(2,2), checked in the `hem_coefficients.py` self-test: EW₁(0) = EW₀(0) = ½, EW_d0(0) = −EW_d1(0) = 1/12. |
+| Prop 4 | at x = 0 only, any number of steps; x ≠ 0 is Theorem D | **Correct.** |
+| Prop 8 | 1ᵀL = 0, 1ᵀf = 0, to solver tolerance | **Correct.** Uniform cell volume (dx per axis) is also needed; it is satisfied in E31. |
+| Item 12 | tangent (Jf)ₙ reused; re-forming costs one application of L_n | **Correct.** |
+| Item 11 | \|ζ\| ≥ 0.9995 for y ≤ 1 | **Correct:** min over y ≤ 1 is 0.999547 at y = 1. |
+| Item 9 | verified on the mirror, order 3.4–3.8 for L = J, ½J, 0; analytic W-property a sketch | **Correct.** c8 confirms: L = J(uₙ) 1.020e-5 → 7.05e-9; L = 0 2.552e-5 → 1.103e-8; observed orders 3.37–3.77. |
+
+## 17. Theorem D (sum-stability): certificate, and a counterexample to the stated 85° range
+
+**Reduction.** Put ν = z_L + z_N = x + z_N and ζ = e^{iθ}. The characteristic equation becomes a quadratic in ν. Exactness on constants makes ν = 0 a root at θ = 0 for every x: the ζ = 1 equation factors as −(x + z_N)(ΣW + z_N W_d) = 0.
+
+The complex Hurwitz criterion on w = −ν then gives: the boundary locus lies in Re ν ≥ 0 if a₁ > 0 and Δ ≥ 0. Clearing denominators makes these polynomials in (y, k, τ), with x = −y(1 + ik), τ = tan(θ/2) and k = tan(arg(−x)). Δ carries the factor τ⁴, a double contact at θ = 0.
+
+Certificate: Bernstein expansion in exact rationals on the compactified box, with subdivision. Continuation: roots → 0 as ν → −∞, and the half-plane is connected. Script: `analysis/cert/x4a_sumstab_certificate.py`.
+
+**Analytic route.** The strict-accuracy identities give exactly the factorisation at ζ = 1 (the root ν = 0) and the double contact (factor (1 − c)², i.e. τ⁴). They do not give the sign of the cofactor. That sign depends on E: the locked E fails beyond 79°, while E_deg3 holds to 88.8°. So a proof from the identities alone is not possible. What can be proved analytically is the x = 0 case: there the cofactor is (3 − c)(1 − c)/576 (§5) and the result is Enright's.
+
+**Results.** Exact numerators throughout.
+
+| E | x-region certified | Output |
+|---|---|---|
+| locked (deg 5), real axis z_L ∈ (−∞, 0] | **certified:** a₁ > 0; R = Δ/τ⁴ ≥ 0, with R > 0 except at the corner (x = 0, θ = 0) | `sumstab_locked_K0` (console) |
+| locked, wedge \|arg(−z_L)\| ≤ 74.88° (k ≤ 37/10) | **certified** | `sumstab_locked_K37.out` |
+| locked, wedge 85° | **FALSE** (counterexample below) | numeric scan |
+| E_deg3, real axis | **certified** | `sumstab_deg3_K0.out` |
+| E_deg3, wedge \|arg(−z_L)\| ≤ 88.8° (k ≤ 47.74) | **certified** | `sumstab_deg3_K1143.out` (85°) and console (88.8°) |
+| E_deg3, 89.9° | not decided (box budget); a numeric scan up to 90° shows no violation | — |
+
+E_deg3 is the one-parameter degree-3 family member with E₃ = −0.032761268057629855. Solving for E₁, E₂ in exact arithmetic reproduces `hem_coefficients.py` to 4e-15.
+
+**Counterexample to Part III's "|arg(−z_L)| ≤ 85° (tested)" for the locked E.**
+- Take z_L = −3e^{i·85°} = −0.26147 − 2.98858i.
+- The boundary locus reaches Re ν = −5.38e-3, at ν = −0.005382 − 1.87965i.
+- The mode z_N = ν' − z_L with ν' = −0.002691 − 1.87965i has Re(z_L + z_N) = −2.69e-3 < 0, yet ρ = 1.002887 > 1.
+- The critical half-angle as a function of |z_L| has minimum 78.95° at |z_L| ≈ 3.85. For |z_L| ≥ 8.8 it is 90°, and for |z_L| ≤ 0.05 it is 90°.
+
+Part III's tested grid (|x| ∈ {1, 10, 100}) skipped the bad band |x| ∈ (2, 6). This is a genuine error in Theorem D as stated.
+
+**The "exactly" claim is also false.** The region strictly contains {Re ν ≤ 0}. It is not equal to it.
+- Locked E: z_L = −10, z_N = 20 has Re(x + z) = 10 but ρ = 0.116.
+- Enright (z_L = 0) at z_N = 20 has ρ = 0.18.
+- Like implicit Euler, the scheme damps unstable modes with large |ν|.
+
+What is true (certified for real z_L): the boundary touches the line Re ν = 0 only at ν = 0. So the scheme is unstable for real ν slightly above 0, as she says. But it is stable again for large Re ν.
+
+Suggested statement: "**contains** {Re(z_L + z_N) ≤ 0}, touching its boundary at z_N = −z_L".
+
+**Documented 6-digit numerators.** These break the exact factorisation: the k = 0 identity holds only to about 1e-6. Q then loses its (1 − c)² factor and has negative coefficients. So the documented set is sum-stable only up to an O(10⁻⁶) defect near θ = 0. Use the regenerated numerators, as the plan already says.
+
+**Novelty claim, over-reach.**
+- "A scheme stable exactly when the mode is stable … is new in this setting": every A-stable method applied to the unsplit operator is trivially sum-stable, because it sees only z_L + z_N. Examples: Enright with L = 0, BDF2, the trapezoidal rule.
+- The non-trivial content is that **this partition** — L in rational matrix coefficients, N implicit with Hermite data — loses nothing relative to the unsplit A-stable method on the certified region. IMEX methods (explicit N) cannot have this property. The paper should say exactly that.
+
+## 18. Theorem E: what a proof needs, and what the exact ranks show
+
+**What is needed.** Counting conditions against unknowns proves nothing: the d = 5 system has 25 equations for 21 numerators, yet it is consistent. Infeasibility needs rank[A | b] > rank A. Because E enters the identities **linearly** (E·u(1)), the question "does some E of degree d work?" is a single linear system in (E, numerators). It is decided by one exact rank computation; no search over E is needed.
+
+**Exact ranks (sympy, rational arithmetic).** Pattern P d−1, W₁ d−1, W₀ d−2, W₋₁ d−3, W_d d−2; strict accuracy of order 4 plus order 4 at x = 0; E free.
+
+| d | unknowns (E + numerators) | rank A | rank [A\|b] | admissible E | numerators given E |
+|---|---|---|---|---|---|
+| ≤ 2 | 12 (most permissive decay pattern: all numerators deg ≤ 1) | 12 | 13 | **none (infeasible)** | — |
+| 3 | 3 + 11 | 13 | 13 | one-parameter line: E = 1 + (3τ − ¾)x + (¼ − 2τ)x² + (τ/2 − 1/24)x³ | unique |
+| 4 | 4 + 16 | 17 | 17 | one linear constraint on E (3-parameter family) | unique |
+| 5 | 5 + 21 | 21 | 21 | **every** E with E(0) = 1 | unique |
+| 6 | 6 + 26 | 25 | 25 | every E | one-parameter family |
+
+The free parameter τ in the d = 3 line is the x² coefficient of P (τ = 0.0178108 for E_deg3).
+
+Consequences:
+- **Theorem E(i) is proved for every degree-5 E**, not only the locked one.
+- **E(ii) as stated in Part III ("no denominator of degree ≤ 4") is false.** Degrees 3 and 4 are feasible, as Sanaa's response now accepts.
+- **The corrected lemma, "minimal degree 3", is proved on the nonexistence side.** d ≤ 2 is infeasible even for the most permissive stiff-decay pattern (all numerators of degree ≤ 1), by the rank inequality 13 > 12. Degree-1 E is included, since E₂ = 0 is allowed.
+- Without stiff decay (numerators of degree 2), d = 2 has the unique solution E = 1 − x/2 + x²/12, P = 1 + x/2 + x²/12. That is Padé(2,2): A-stable, no stiff decay.
+- **"Minimal *stable* degree is 3" is correct.** Nonexistence for d ≤ 2 holds regardless of stability. Existence of a stable d = 3 member is proved:
+  - E_deg3 poles: 2.84, 1.85 ± 2.70i.
+  - |E(iy)|² − |P(iy)|² = 0.0010733·y⁶ ≥ 0 exactly.
+  - E(−y) − P(−y) and E(−y) + P(−y) have positive coefficients.
+  - So E_deg3 is A-stable in L, and sum-stable as certified above.
+- c7's "INFEASIBLE" lines for d = 3 and 4 used restricted denominators. They are superseded, as she says.
+- **HEM₃ ("2k+1", degree 7) is withdrawn correctly.** With the permissive decay pattern, k = 3 is infeasible at d = 2 (rank 15 > 14) and feasible and unique at d = 3. The stability and SOSA pattern of that member are unchecked. c10(b)'s "infeasible with the locked E" is consistent: for d = 5, HEM₃ needs a specific E, not the locked one.
+
+## 19. Audit of Theorems A–F and the III.4 ledger
+
+| Theorem | Verdict |
+|---|---|
+| A | **Correct.** Exact finite identity (my §2.1). |
+| B | **Correct up to the sign-convention mix** (§16). The Corollary ("derivative must be at the new node") is right for all smooth N, by the bump lemma (§2.2), provided the three value nodes include s = 1. |
+| C | **Correct asymptotically.** Constants confirmed; refined forms in §3/§14; the N-partition comparison is reworded (§14). |
+| D | **Certified on the real axis and on \|arg(−z_L)\| ≤ 74.88° for the locked E**, and on 88.8° for E_deg3. **False at 85° for the locked E** (counterexample §17). **"Exactly" is false**; the region strictly contains the half-plane. |
+| E | (i) proved for every degree-5 E. (ii) false as stated; corrected lemma "minimal degree 3" proved (§18). (iii) withdrawn; HEM₃ is feasible at d = 3 (permissive pattern). |
+| F | **Proved without Table 1 values.** Enright's text (p. 326) fixes the form (15): ρ(ζ) = ζᵏ − ζ^{k−1}, γ(ζ) = γ₀ζᵏ, with β and γ₀ "chosen to maximize the order", giving k-step formulas of order k+2. That is k+2 coefficients and k+2 linear order conditions, which have a unique solution (Hermite–Birkhoff interpolation with values at k+1 distinct nodes and one derivative at a node is unisolvent). HEM_k at x = 0 has that form and order k+2. Hence they coincide. Stiff stability for k ≤ 7 and A-stability for orders 3, 4 (k = 1, 2) are read from Enright's p. 326 text and Table 2 (p. 328). The extracted Table 1 is an image and not legible; c7 hard-codes the transcribed values, and my exact computation agrees with them. The k = 1 member equals Liniger–Willoughby's third-order formula (Enright p. 326). |
+
+**III.4 ledger.**
+
+| # | Her status | Audit |
+|---|---|---|
+| 4 | proved with constants; confirmed 0.81–1.05 | Proved. Cite the refined agreement 0.987–1.010. |
+| 5 | sum-stability, computer-assisted | Certified on the regions in §17 only. Change "85°" to "74.9° (locked E), 88.8° (E_deg3)". Change "exactly" to "contains". |
+| 8 | 2k+1, k = 2 cost-optimal | Withdrawn by her. Replace with the §18 lemma: minimal degree 3, proved; every degree-5 E admissible. |
+| 14 | variable step validated | c9(C) at λ_L = −1e3 shows ratio-ignored = proper (history independence for \|x\| ≥ 1). The quoted 4× jump result at λ_L = −2 is not in c9's output, so it is unverified here. |
+| 19 | explicit Hermite predictor | c10(a): residual 2.3e-3 vs 8.0e-3 (SBDF2), Newton 2.00 vs 3.00 at h\|λ\| = 75. **Consistent.** At h\|λ\| = 18.8 c10 prints 1.33 vs 2.00, so "lower cost" holds on the mirror only. |
+| 20 | HEM₃ needs degree 7 | Withdrawn; see §18. |
+
+**III.3 positioning paragraphs.**
+- **IMEX "proper subsets … shrink with the explicit part".** True for explicit N: the explicit component's stability function is polynomial in z_N, so its region is bounded. The two-parameter stability function is Kennedy & Carpenter's eq. (16)–(17), NASA TM p. 10.
+  - Ascher–Ruuth–Wetton 1995 was not fetched, so that citation is unread here.
+  - The comparison is apples to oranges unless it says HEM₂ is implicit in N. The relevant contrast is §17's "this partition costs nothing".
+- **Krylov "grow with the stiffness".** Over-reaches as written.
+  - For polynomial Krylov this is right: for Hermitian negative semidefinite A with spectrum in [−4ρ, 0], Hochbruck–Lubich 1997, Thm 2 / eq. (3.1), needs m ≳ √(4ρτ) before superlinear convergence. That is growth like √(h‖L‖), not linear.
+  - Shift-and-invert / rational Krylov has error bounds "independent of the norm of A … independent of the mesh width" (van den Eshof–Hochbruck 2006, abstract and §2). It costs shifted solves of exactly our kind.
+  - Our "five solves, stiffness-independent count" is matched by that class. Each solve's inner CG count also grows unless the preconditioner is stiffness-robust.
+  - Fair wording: "the number of shifted solves is fixed (5, or 3 with E_deg3); polynomial Krylov needs O(√(h‖L‖)) iterations; rational Krylov removes that growth with shifted solves of the same kind".
+- **Ostermann–Roche.** Neither OR 1993 (SINUM) nor OR 1992 (Math. Comp.) could be fetched, so they are unread here. From the titles, both concern order reduction ("fractional orders of convergence") for PDEs, not inexact Jacobians. The standard reference for order under inexact Jacobians, the W-method framework, is Steihaug–Wolfbrandt 1979, which is in `docs/papers/`. **Likely mis-cited**; check before submission.
+- **Multirate (Schütz et al. 2026).** "No substeps are needed for the stiff component" follows from SOSA in the stiff limit. The heater-regime judgement (10³) is a modelling claim, not a theorem. Fine as positioning.
+- **TMS 2S-HBPC(6).** I checked the weights in exact arithmetic (quintic Hermite quadrature on nodes −1, 0, 1 with values and derivatives): b⁽¹⁾ = (11, 128, 101)/240 and b⁽²⁾ = (3, 40, −13)/240. **Confirmed.** Order 6, with derivatives at all nodes. A(α) only is consistent with WHN Thm 12 (j = 2 ⇒ A-stable order ≤ 4). Her notes say constant coefficients, no VOC, A(α) up to 89.99°, no two-step order-4 member. These come from her fetch; the 2024 paper itself remains unread by me.
+
+## 20. Division of labour, after c8
+
+**c8, `runs/v3_c8.out`.** L = 0 (Enright, all stiffness in N): 2.552e-5 → 1.103e-8, orders 3.70–3.77. L = J(uₙ): 1.020e-5 → 7.05e-9, orders 3.37–3.65. Ratio 2.5 at h|λ| = 75, falling to 1.56 at 9.4.
+
+**What c8 supports.** "The exponential part does not buy order, and buys at most 2.5× accuracy here."
+
+**What c8 does not support.** It does not back the **solvability** claim. c8 uses dense direct Newton (`m.newton`) at h|λ| ≤ 75. It does not record iteration counts or failures, and it has no Newton–Krylov runs at |x| ~ 10³. The L = 0 row shows that L = 0 *is* solvable on this problem. Sanaa's response cites the L = 0 row for solvability; it is accuracy evidence only.
+
+**Revised paragraph** (replaces §12.9):
+```latex
+\paragraph{What the exponential part buys.}
+Accuracy and A-stability in $z_N$ come from the Hermite structure: the derivative datum at the new node gives second-order stiff accuracy (Theorem~\ref{thm:sosa}), and the $z_N^2$ term gives A-stability for every $z_L\le0$ (Theorem~\ref{thm:twoparam}). Neither depends on $L$. With $L=0$ the method is Enright's: on the nonlinear test it has the same observed order ($3.7$--$3.8$) and is at most $2.5\times$ less accurate, and on the Prothero--Robinson problem it is more accurate than the exponential realisation, because a stiff linear part moved into $L$ reappears as a large forcing $g'-\lambda g$ (Theorem~\ref{thm:pr}). What the matrix coefficients add is structural: the linear transient $e^x$ realised by $P/E$ with stiff decay, and a chord operator acting on $h(J-L)$ that carries only the residual stiffness. Whether the latter is decisive for the Newton--Krylov solve at $|x|\sim10^3$ is a measurement we report separately.
+```
+The last sentence stays until a Newton–Krylov iteration-count run at |x| ~ 10³ with L = 0 vs L = J exists. No such run is on the laptop.
+
+## 21. Paste-ready LaTeX (Part III)
+
+```latex
+\begin{theorem}[Sum-stability]\label{thm:sum}
+Let $\mathcal W_\phi=\{z_L:\ |\arg(-z_L)|\le\phi\}\cup\{0\}$. For \rhem{} with the locked denominator and its strictly accurate numerators, and for every $z_L\in\mathcal W_{74.88^\circ}$, all roots of the characteristic equation satisfy $|\zeta|\le1$ whenever $\operatorname{Re}(z_L+z_N)\le0$; for real $z_L\le0$ the boundary locus meets the line $\operatorname{Re}(z_L+z_N)=0$ only at $z_N=-z_L$. For the degree-three denominator $E_3$ the same holds on $\mathcal W_{88.8^\circ}$. For the locked denominator the statement fails on $\mathcal W_{85^\circ}$: at $z_L=-3e^{i\,85^\circ}$ there are modes with $\operatorname{Re}(z_L+z_N)<0$ and $|\zeta|>1$.
+\end{theorem}
+\begin{proof}[Proof (computer-assisted)]
+With $\nu=z_L+z_N$ and $\zeta=e^{i\theta}$ the characteristic equation is quadratic in $\nu$; exactness on constants makes $\nu=0$ a root at $\theta=0$ for every $z_L$. The complex Hurwitz criterion for $w=-\nu$ reduces the claim to $a_1>0$ and $\Delta\ge0$, polynomials in $y=|{\operatorname{Re}}\,z_L|$, $k=\tan\arg(-z_L)$ and $\tau=\tan(\theta/2)$; $\Delta=\tau^4R$. Bernstein expansion in exact rational arithmetic on the compactified domain, with subdivision, shows $a_1>0$ and $R\ge0$ on the stated wedges. The roots tend to $0$ as $\nu\to-\infty$ and the half-plane is connected, so no root leaves the closed unit disc.
+\end{proof}
+\begin{remark}
+The stability region strictly contains $\{\operatorname{Re}(z_L+z_N)\le0\}$ (e.g.\ $|\zeta|=0.12$ at $z_L=-10$, $z_N=20$). Sum-stability is automatic for any A-stable method applied to the unsplit operator; the content of Theorem~\ref{thm:sum} is that the partition into rational matrix coefficients in $L$ and implicit Hermite data in $N$ loses nothing on the certified region, which no method explicit in $N$ can achieve.
+\end{remark}
+
+\begin{proposition}[Denominator degree]\label{prop:degree}
+Impose strict accuracy of order four for every $x$, order four at $x=0$, and stiff decay ($\deg$ numerators $<\deg E$). Then: no denominator of degree $\le2$ is admissible; for degree $3$ the admissible denominators form the line $E=1+(3t-\tfrac34)x+(\tfrac14-2t)x^2+(\tfrac t2-\tfrac1{24})x^3$; every degree-five $E$ with $E(0)=1$ is admissible; and in each admissible case the numerators are unique. There are A-stable degree-three members, e.g.\ $t=0.0178108$, for which $|E(iy)|^2-|P(iy)|^2=1.0733\times10^{-3}y^6$.
+\end{proposition}
+\begin{proof}
+$E$ enters the defining identities linearly, so admissibility is a linear system in the coefficients of $E$ and of the numerators; the claims are exact rank statements ($\operatorname{rank}[A\,|\,b]=13>12=\operatorname{rank}A$ for degree two; full numerator rank in degrees $3$--$5$).
+\end{proof}
+
+\begin{theorem}[Hermite family]\label{thm:family2}
+At $x=0$, \hemk{} coincides with Enright's $k$-step formula $y_{n+1}=y_n+h\sum_{r=0}^{k}\beta_rf_{n+1-r}+h^2\gamma_0f'_{n+1}$ of order $k+2$, for every $k\ge1$.
+\end{theorem}
+\begin{proof}
+Both have the stated form and order $k+2$; the $k+2$ order conditions for $(\beta_0,\dots,\beta_k,\gamma_0)$ form a nonsingular system, since Hermite--Birkhoff interpolation with values at $k+1$ distinct nodes and one derivative at a node is unisolvent.
+\end{proof}
+```
+
+**Artefacts (Part III).**
+- `analysis/cert/x4a_sumstab_certificate.py`, with outputs `sumstab_locked_K37.out`, `sumstab_deg3_K0.out` and `sumstab_deg3_K1143.out`.
+- `analysis/runs/v3_*.out` (Helper N).
+- The rank computations for §18 are reproduced in-line in `cert/x4a_degree_ranks.py`.
+- **Literature:** Enright 1974, BCT 1982 and Cash/Liniger are from Sanaa's text extractions; Kennedy–Carpenter (NASA TM), Hochbruck–Lubich 1997 and van den Eshof–Hochbruck 2006 were fetched by Helper L. Still unread: Ascher–Ruuth–Wetton 1995, Ostermann–Roche 1992/1993, and Thenery Manikantan–Schütz 2024 itself (only her notes).
