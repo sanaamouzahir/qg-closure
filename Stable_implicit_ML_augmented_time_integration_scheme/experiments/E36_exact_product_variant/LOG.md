@@ -128,3 +128,5 @@ GATE PASS (wz_chain3 DONE3 14:23): S_switch_off bitwise (3 steps), wz_fwoff_vs_b
 **Rulings file:** rulings 26 (R-a) and 27 (R-b) recorded verbatim. The WINS lane's later "26. Reconstruction during the WENO fix" duplicated the number; it is renumbered 28 (text unchanged).
 
 **Lessons check:** L003 (the fix-start G_live equals the fwr_p diagnostic to 3 digits; the fix-end equals the independent diagnostic); L011 (stock WENO5Z class + production stable tangent in the unit; runner machinery reused: the fix pass is the stock step run with a predictor override); L012 (no positional pins); L017 (shas above); L026 (fail-soft instruments record "unavailable" and never pass silently; install asserts write an error row). No violation found.
+
+**WRES READY 83b33905 + checks logged.** (e31_run.py dfcedb81, e31_tables.py c71cef4e, queue_R_wres.txt 55ad6287; identity id SMOKE|TGVm_64|x10|n8 kept for WRES.)
