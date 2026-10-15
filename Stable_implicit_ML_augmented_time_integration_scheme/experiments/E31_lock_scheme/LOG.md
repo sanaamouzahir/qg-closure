@@ -1446,3 +1446,9 @@ L = $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_l
 - E36 laptop: lap_queue EMPTY 02:05. NEW results/replays/B264_x1_j201__{base,fw,fwh}.json: base rejected (FAIL_floor_gt_1e-3, 5 passes); fw and fwh accepted clause E1, 2 passes; G0 3.58e-5. RESULTS-LANDED-NOT-PROCESSED (no verdict written).
 - X1: paused by Sanaa, untouched; last queue.out 19:56.
 - Lane classes: DXALL-FIX, S1-PERCASE, WINS, R, S, K: READY-NOT-LAUNCHED (ORCD down). WRES laptop: OK (done 00:10). E36 step-201: RESULTS-LANDED-NOT-PROCESSED. E35 save_KHr64: IDLE-WITH-WORK-LEFT (RAM). L-O1: OK.
+
+## [CORRECTION] 2026-10-15 11:35 EDT - frozen-weight tangent count (Opus code lane)
+- The earlier statement "frozen-weight tangent worse on 17 of 22 cells" does not reproduce from E36_exact_product_variant/report/tables_wres.md.
+- Recount, metric named: Newton-tangent arms +fw (WENO5-Z weights frozen) and +fwh (weights + HLLC speeds frozen) against the base cell of the same rung, compared by **steps done** (column "steps (done / planned)"), 22 rungs: fw worse on 13 / 22, equal on 8, better on 1; fwh worse on 15 / 22, equal on 6, better on 1. The one better rung is B2_64 x1 (209 vs 200 steps; both then fail at step 210, cap_hit). Recounted independently here from the table (awk over the rows); same numbers as E36 LOG line 177.
+- The ruling is unchanged: frozen tangents are worse than or no better than the exact tangent on every rung but one.
+- Text check: LOCKED_SCHEME_20261014.md and the morning-report drafts (E11 report/MORNING_SUMMARY.md, OVERNIGHT_ORDERS_20261014.md) do not quote 17/22; nothing else to fix. Lessons: L003 (number re-derived with its metric before re-quoting).

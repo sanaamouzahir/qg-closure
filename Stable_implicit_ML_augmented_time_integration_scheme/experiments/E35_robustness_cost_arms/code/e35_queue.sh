@@ -7,6 +7,11 @@
 # Done = a marker line in code/queue_E35.done ('<tag> rc=<rc>'); rc != 0 -> queue_E35.failed (not retried).  Re-reads the
 # queue after every item.  Below-normal priority is set inside every E35 process (e35_common.set_cpu_policy).
 # Stop the queue: touch code/STOP_E35 (checked between items).
+# Skip-ahead (2026-10-15, coordinator): the item that STARTS is the first eligible one whose RAM need fits the current free
+# RAM, so a RAM-WAITing item no longer blocks smaller items behind it.  Eligible = not done / failed / parked; a replay
+# ('e35_replay.py rep|rk3 <SAVE>') only after save_<SAVE> (or chk_save_<SAVE>) has rc=0 when the queue has that save (saves precede replays in the file).  Barriers (never jump, nothing
+# jumps them): chk_* gate checks and e35_tables.py.  Parked: '<tag> MOVED_TO_ORCD ...' in code/queue_E35.moved (not run
+# here; its replays stay blocked until its save has rc=0 in queue_E35.done).  Dry run: E35_DRYRUN=<free MB> bash e35_queue.sh
 cd "$(dirname "$0")"
 PY=/c/Users/mouza/u1venv/Scripts/python.exe
 export PYTHONPATH='C:\Users\mouza\u1reg\stock\src'
@@ -16,25 +21,40 @@ others() {
 freemb() {
   powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1KB)" | tr -d '\r'
 }
+pick() {  # $1 = free MB -> "RUN|tag|need|head|hneed|args" | "WAIT|||head|hneed" | "EMPTY"
+  awk -v free="$1" '
+    FILENAME == "queue_E35.done"   { if ($2 == "rc=0") ok[$1] = 1; next }
+    FILENAME == "queue_E35.failed" { bad[$0] = 1; next }
+    FILENAME == "queue_E35.moved"  { if ($2 == "MOVED_TO_ORCD") mv[$1] = 1; next }
+    $1 == "" || $1 ~ /^#/ { next }
+    $3 == "e35_save.py" { hassave[$4] = 1 }
+    { tag = $2; if (ok[tag] || bad[tag] || mv[tag]) next
+      if ($3 == "e35_replay.py" && hassave[$5] && !ok["save_" $5] && !ok["chk_save_" $5]) next
+      need = $1 * 1024; if (need < 1536) need = 1536; need = int(need)
+      args = $0; sub(/^[^ ]+ +[^ ]+ +/, "", args)
+      if (head == "") { head = tag; hneed = need }
+      if (tag ~ /^chk_/ || $3 == "e35_tables.py") { if (tag == head && need <= free) sel = 1; exit }
+      if (need <= free) { sel = 1; exit } }
+    END { if (sel) print "RUN|" tag "|" need "|" head "|" hneed "|" args
+          else if (head != "") print "WAIT|||" head "|" hneed
+          else print "EMPTY" }' queue_E35.done queue_E35.failed queue_E35.moved queue_E35.txt
+}
 mkdir -p ../logs
+touch queue_E35.done queue_E35.failed queue_E35.moved
+if [ -n "${E35_DRYRUN:-}" ]; then pick "$E35_DRYRUN"; exit 0; fi
 while true; do
   [ -e STOP_E35 ] && { echo "$(date +%FT%T) STOP file: queue stopped"; exit 0; }
-  next=""
-  while read -r est tag args; do
-    case "$est" in ''|\#*) continue;; esac
-    grep -q "^$tag rc=0" queue_E35.done 2>/dev/null && continue
-    grep -qx "$tag" queue_E35.failed 2>/dev/null && continue
-    next="$tag"; nest="$est"; nargs="$args"; break
-  done < queue_E35.txt
-  [ -z "$next" ] && { echo "$(date +%FT%T) QUEUE EMPTY"; exit 0; }
-  need=$(awk -v e="$nest" 'BEGIN{x=e*1024; if (x<1536) x=1536; printf "%d", x}')
   while true; do
     o=$(others); f=$(freemb)
-    [ "$o" = "0" ] && [ "$f" -ge "$need" ] && break
-    echo "$(date +%FT%T) WAIT $next (L1/L-A/X1 python procs: $o, free RAM: $f MB, need $need MB)"
+    IFS='|' read -r st next nneed head hneed nargs <<< "$(pick "${f:-0}")"
+    [ "$st" = "EMPTY" ] && { echo "$(date +%FT%T) QUEUE EMPTY (parked: $(awk '{printf "%s ", $1}' queue_E35.moved))"; exit 0; }
+    [ "$o" = "0" ] && [ "$st" = "RUN" ] && break
+    [ "$st" = "RUN" ] && { head=$next; hneed=$nneed; }
+    echo "$(date +%FT%T) WAIT $head (L1/L-A/X1 python procs: $o, free RAM: $f MB, need $hneed MB)"
     sleep 300
     [ -e STOP_E35 ] && { echo "$(date +%FT%T) STOP file: queue stopped"; exit 0; }
   done
+  [ "$next" != "$head" ] && echo "$(date +%FT%T) SKIP-AHEAD $next (need $nneed MB) runs before $head (need $hneed MB, free RAM $f MB)"
   echo "$(date +%FT%T) RUN $next ($nargs)"
   E35_TAG="$next" $PY -u -W ignore $nargs --e35tag "$next" > "../logs/$next.out" 2>&1 &
   pid=$!
