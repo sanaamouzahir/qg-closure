@@ -178,3 +178,9 @@ Consistency checks first (L003):
   - WINS lacks the rungs to fit an order at the loosened factors. Queue written, NOT launched: `code/queue_R_wins_h1order.txt` (sha256 8fbd1814..., identity n23, 14 cells, dry run 0 refused).
   - FFT PC: heat-block (M^-1) share of the wall is 21-55 % on heaters, 23-47 % elsewhere. Heater CG per M^-1: Jacobi -> FFT 83.6 -> 81.6 and 169.5 -> 154.8 (strong), 73.3 -> 73.1 and 89.6 -> 88.5 (weak). FFT loses on the heaters (wall 1.20-1.26), so the preconditioner is not the remedy and the heater-cost hypothesis (item 1) is wrong as tested. It wins only on Taylor-Green late, so a per-family switch is not justified either.
   - **PROPOSED RULING for Sanaa (not locked):** keep Jacobi; optionally allow FFT as a per-case switch on near-uniform-conductivity cases with Jacobi CG > ~40 per M^-1; close the heaters with the missing 2250x / 400x cells.
+
+## Sanaa ruling 2026-10-15 ~18:00 — cost reporting
+- Sanaa (verbatim): "I still think in terms of the counts it should always have a per f count option and then plain wall time (experiment)"
+- **Coordinator's reading (not Sanaa's words):** every cost table reports (1) the function-evaluation count f per cell, the machine-independent cost, with the FD-equivalent f available as an option beside it; and (2) the plain measured wall time of the experiment, not re-priced. The FD-equivalent re-priced wall (E36 §3) is no longer the headline.
+- Evidence: experiments/GPU_DISCREPANCIES_20261015.md shows the FD-equivalent wall magnifies wall noise by about 1.2–1.8x and flips cheap-wins labels.
+- Supersedes the 2026-10-14 FD-equivalent-headline ruling for wall time; pending Sanaa's confirmation of this reading.
