@@ -49,8 +49,11 @@ CHEB_POWER_ITS = 10         # spec 2.1 (CHEB_BOUND = 'power')
 CHEB_HI_SAFETY = 1.05       # spec 2.1 (CHEB_BOUND = 'power')
 CHEB_LO_DIV = 30.0          # spec 2.1 (lambda_lo = lambda_hi / 30)
 CHEB_COMPLEX = "jacobi"     # decided by check_item1.py U1 (see DONE)
-ARMS = ("mgpc", "chebpc", "mgpcp")
+ARMS = ("mgpc", "chebpc", "mgpcp", "pslog")
 EXCLUSIVE = ("mgpc", "chebpc", "fftpc")
+# '+pslog' (Sanaa 2026-10-15, "record CG iterations and operator applications per step"): the production Jacobi
+# preconditioner UNCHANGED, only the per-step operator-count record below is installed (the Jacobi comparison arm of the
+# +mgpc / +chebpc cells, and SPL|<case>|x<M>|pslog for the split).  Every X3 arm writes the same per-step record.
 
 
 def constants():
@@ -243,6 +246,210 @@ def vcycle_cost(nlev, nu=None, sweeps=None, coarse=None):
     coarse = MG_COARSE if coarse is None else coarse
     c = sum((2 * nu) / 8.0 ** l for l in range(nlev - 1))
     return c + ((sweeps - 1) if coarse == "jacobi" else 0) / 8.0 ** (nlev - 1)
+
+
+# ------------------------------------------------------------------------------------------------- per-step counts
+# Sanaa 2026-10-15: "record CG iterations and operator applications per step".  Pure-python bookkeeping of integers the
+# kernels already return (its) and of the FIXED structure of each preconditioner; no array is read, written or
+# synchronised by it, so the numerics cannot change (bit-identity logging on / off: x3_check_perstep.py, PERSTEP_LOGGING_OK).
+# Exact counts per (CO)CG solve with its iterations (e6_core Kernels.cg, and pcg() below, same loop):
+#   heat-operator applications by the CG itself  S_cg = its + 1   (initial residual b - S y0, one S p per iteration;
+#                                                                  S = _poly_B of a degree-1 factor = ONE Lk call)
+#   preconditioner applications                  pc_apps = its + 1 (M r0 before the loop, one M r per iteration)
+# Cost of ONE preconditioner application:
+#   jacobi  r / dS (pointwise)                    0 operator applications
+#   cheb    cheb_apply                            CHEB_DEG applications of the fine S (the production _poly_B)
+#   mg      vcycle                                vcycle_level_apps(nlev) level-operator applications per level; in
+#                                                 fine-matvec equivalents sum_l n_l / 8^l (grid-point ratio; the level
+#                                                 operator A2 is the 7-point flux form, S4 the 13-point one, so this
+#                                                 weighting counts points, not stencil width: the per-level integers
+#                                                 are recorded so any other weighting can be applied).  Restriction /
+#                                                 prolongation (one each per level transition) are NOT operator
+#                                                 applications and are not counted.  1/8^l is exact in binary floating
+#                                                 point, so the fine-eq sums are exact.
+# Verified by an INDEPENDENT count (L008): x3_check_perstep.py wraps e6_core._poly_B and x3_heatpc.A2 with a
+# jax.debug.callback counter (runtime count of every execution inside the jitted while loops) and compares it with
+# these formulas on real solves and on one full runner step (results in PERSTEP_LOGGING_OK).
+PERSTEP = {"on": True}      # production: always on.  False only in x3_check_perstep.py (the logging-off identity run)
+STEP = {"active": False}    # the current step's buffers (reset at every run_one_step; warm-up steps are discarded)
+SPLIT = {"subs": []}        # the split comparator's substep records since the last split_take()
+
+
+def vcycle_level_apps(nlev, nu=None, sweeps=None, coarse=None):
+    """Exact level-operator applications of ONE vcycle() call per level (0 = fine).  Level < last: (nu - 1) pre-sweeps
+    with a residual (the first pre-sweep starts from x = 0: omega r / d, no operator) + 1 residual for the restriction
+    + nu post-sweeps = 2 nu.  Last level: sweeps - 1 (damped Jacobi from x = 0) or 0 ('exact').  Same count as
+    vcycle_cost (which sums these with weight 8^-l); verified against a wrapped A2 counter in x3_check_perstep.py."""
+    nu = MG_NU if nu is None else nu
+    sweeps = MG_COARSE_SWEEPS if sweeps is None else sweeps
+    coarse = MG_COARSE if coarse is None else coarse
+    return [2 * nu] * (nlev - 1) + [(sweeps - 1) if coarse == "jacobi" else 0]
+
+
+def mg_nlev(n):
+    m, k = int(n), 1
+    while m > MG_NC:
+        m //= 2
+        k += 1
+    return k
+
+
+def solve_counts(its, pc, n=None):
+    """Exact per-solve counts (formulas in the block comment above).  n = grid size (mg only)."""
+    its = int(its)
+    napp = its + 1
+    d = {"its": its, "pc": pc, "S_cg": napp, "pc_apps": napp, "S_pc": 0, "mg_level_apps": None, "pc_fine_eq": 0.0}
+    if pc == "cheb":
+        d["S_pc"] = CHEB_DEG * napp
+        d["pc_fine_eq"] = float(d["S_pc"])
+    elif pc == "mg":
+        lv = vcycle_level_apps(mg_nlev(n))
+        d["mg_level_apps"] = [napp * x for x in lv]
+        d["pc_fine_eq"] = float(sum(x / 8.0 ** l for l, x in enumerate(d["mg_level_apps"])))
+        d["mg_fine_op"] = MG_FINE_OP          # 'S4': level-0 applications are applications of the true S
+    else:
+        assert pc == "jacobi", pc
+    d["S_total"] = d["S_cg"] + d["S_pc"]
+    d["fine_eq_total"] = float(d["S_cg"]) + d["pc_fine_eq"]
+    return d
+
+
+SUMK = ("its", "S_cg", "pc_apps", "S_pc", "pc_fine_eq", "S_total", "fine_eq_total")
+
+
+def sum_counts(rows):
+    out = {k: 0 for k in SUMK}
+    out["pc_fine_eq"] = out["fine_eq_total"] = 0.0
+    lv = None
+    for r in rows:
+        for k in SUMK:
+            out[k] += r[k]
+        if r.get("mg_level_apps") is not None:
+            lv = list(r["mg_level_apps"]) if lv is None else [a + b for a, b in zip(lv, r["mg_level_apps"])]
+    out["n_solves"] = len(rows)
+    out["mg_level_apps"] = lv
+    out["cg_its"] = out.pop("its")
+    return out
+
+
+def step_begin(dt, j, M, h):
+    STEP.clear()
+    STEP.update(active=True, dt=float(dt), j=j, M=M, h=float(h), heat=[], pred=[], objs={})
+
+
+def step_record(rec, ramp):
+    """The per-step record (rec['x3_perstep']) from this step's buffers and the production step record."""
+    heat = list(STEP.get("heat") or [])
+    hs = sum_counts(heat)
+    hs["n_Minv_applies"] = sum(len(v) for v in (STEP.get("objs") or {}).values())
+    hs["cheb_bounds_S"] = int(STEP.get("cheb_bounds_S", 0))       # power-iteration bounds only (gershgorin: 0)
+    hs["S_total"] += hs["cheb_bounds_S"]
+    hs["fine_eq_total"] += float(hs["cheb_bounds_S"])
+    pred = list(STEP.get("pred") or [])
+    psol = [s for p in pred for s in p["solves"]]
+    ps = sum_counts(psol)
+    ps.update(n_calls=len(pred), fgmres_its=[p.get("fgmres_its") for p in pred], n_B=[p.get("n_B") for p in pred],
+              solves=psol)
+    ipp = [int(x or 0) for x in (rec.get("inner_its_per_pass") or [])]
+    out = {"schema": "x3_perstep v1", "j": STEP.get("j"), "ramp": bool(ramp), "dt": STEP.get("dt"),
+           "dt_over_h": (STEP["dt"] / STEP["h"]) if STEP.get("h") else None, "M_rung": STEP.get("M"),
+           "newton_passes": rec.get("passes"), "outer_krylov_its_per_pass": ipp, "outer_krylov_its": sum(ipp),
+           "n_A_krylov_operator": rec.get("n_A"), "n_Minv": rec.get("n_Minv"),
+           "jvp": {"n_L_exact": rec.get("n_L"), "n_L_exact_in_prec": rec.get("n_L_exact_prec"),
+                   "n_Lk_frozen": rec.get("n_Lk"), "n_tan_exact_tangent": rec.get("n_tan"),
+                   "n_jvp_exact": rec.get("n_jvp_exact"), "n_f": rec.get("n_f")},
+           "heat": dict(hs, solves=heat), "pred": ps}
+    # consistency with the production counters of the same step (same source for its: NOT the L008 independent check,
+    # which is x3_check_perstep.py's runtime callback count; here only the bookkeeping is reconciled)
+    prod_its = rec.get("cg_its_heat")
+    out["consistency"] = {"cg_its_heat_production": prod_its,
+                          "cg_its_equal": (prod_its == hs["cg_its"]) if prod_its is not None else None,
+                          "n_Minv_equal": (rec.get("n_Minv") == hs["n_Minv_applies"]) if rec.get("n_Minv") is not None
+                          else None,
+                          "n_Lk_production": rec.get("n_Lk"),
+                          "n_Lk_equals_S_cg_heat_plus_pred": (rec.get("n_Lk") == hs["S_cg"] + ps["S_cg"])
+                          if rec.get("n_Lk") is not None else None}
+    return out
+
+
+def _rec_solve(mh, c, its, rel, pc):
+    """Called from the (wrapped) MHeat _solve: one record per partial-fraction solve of this step."""
+    if not (PERSTEP["on"] and STEP.get("active")):
+        return
+    objs = STEP["objs"]
+    if id(mh) not in objs:
+        objs[id(mh)] = mh.log                     # MHeatR2.log: one entry per apply (appended after the apply)
+    oi = list(objs).index(id(mh))
+    fac, pole = None, None
+    for i, f in enumerate(mh.fr):
+        if f[0] is c:
+            fac, pole = "real%d" % i, 1.0 / complex(f[2])
+    for i, f in enumerate(mh.fp):
+        if f[0] is c:
+            fac, pole = "pair%d" % i, 1.0 / complex(f[2])
+        elif len(f) > 4 and f[4] is c:
+            fac, pole = "pair%d_conj" % i, 1.0 / complex(f[6])
+    a = len(mh.log)
+    stage = sum(1 for r in STEP["heat"] if r["obj"] == oi and r["apply"] == a and r["factor"] == fac)
+    d = solve_counts(its, pc, mh.er.D.shape[0])
+    d.update(obj=oi, apply=a, factor=fac, pole=str(pole), stage=stage, cplx=bool(fac is not None and "pair" in fac),
+             rel=float(rel))
+    STEP["heat"].append(d)
+
+
+def _wrap_runner(R31, pred_pc):
+    """Per-step hooks on the runner module (installed only with an X3 token): run_one_step opens the step buffers,
+    post_step writes rec['x3_perstep'] (also kept on ramp / start steps: KEEP_RAMP gets the key), the SBDF2 predictor
+    call is recorded (its inner CG solves)."""
+    if not PERSTEP["on"]:
+        return
+    orig_one, orig_post = R31.run_one_step, R31.post_step
+
+    def run_one_step(S, cx, hist, dt, mem, e_hist, j, M):
+        step_begin(dt, j, M, cx.S.h_rk3)
+        return orig_one(S, cx, hist, dt, mem, e_hist, j, M)
+
+    def post_step(S, st, rec, fam, ramp=False):
+        out = orig_post(S, st, rec, fam, ramp)
+        rec["x3_perstep"] = step_record(rec, ramp)
+        STEP["active"] = False
+        return out
+    R31.run_one_step, R31.post_step = run_one_step, post_step
+    if "x3_perstep" not in R31.KEEP_RAMP:
+        R31.KEEP_RAMP = tuple(R31.KEEP_RAMP) + ("x3_perstep",)
+    S8m = R31.F.R.S8
+    origp = S8m.pred_exactL_pc
+
+    def pred(ops, un, un1, Nn, Nn1, dt, tau, tau_cg):
+        out = origp(ops, un, un1, Nn, Nn1, dt, tau, tau_cg)
+        if STEP.get("active"):
+            info = out[1] or {}
+            n = int(un.shape[1])
+            STEP["pred"].append({"fgmres_its": info.get("fgmres_its"), "n_B": info.get("n_A"),
+                                 "solves": [solve_counts(i, pred_pc, n) for i in (info.get("pc_cg_its") or [])]})
+        return out
+    S8m.pred_exactL_pc = pred
+
+
+def split_sub_record(its_list, dt_sub, pic, nk, pc, n):
+    rows = [solve_counts(i, pc, n) for i in its_list]
+    d = sum_counts(rows)
+    d.update(dt_sub=float(dt_sub), solve_its=[int(i) for i in its_list], picard=list(pic), kappa_evals=int(nk))
+    return d
+
+
+def split_take(cgl, nsub=None, M=None, h=None):
+    """DH runner, once per split step (after its substeps): the per-substep and per-step records since the last call;
+    cgl = the runner's own solve list for the step (reconciled, same source).  cgl None: discard (warm-up)."""
+    subs, SPLIT["subs"] = SPLIT["subs"], []
+    if cgl is None:
+        return None
+    flat = [i for s in subs for i in s["solve_its"]]
+    tot = sum_counts([dict(s, its=s["cg_its"]) for s in subs])
+    tot.pop("n_solves")
+    tot["n_solves"] = sum(s["n_solves"] for s in subs)
+    return {"schema": "x3_perstep_split v1", "dt_over_h": M, "n_substeps": len(subs), "n_substeps_runner": nsub,
+            "substeps": subs, "step": tot, "consistency": {"solve_its_equal_runner": flat == [int(i) for i in cgl]}}
 
 
 # ------------------------------------------------------------------------------------------------- Chebyshev
@@ -486,6 +693,8 @@ def split_opts(opts, others=()):
     already split off by the runner, e.g. the WINS arms, which hold +fftpc)."""
     x = [o for o in opts if o in ARMS]
     assert len(x) == len(set(x)), ("X3: repeated arm", opts)
+    assert "pslog" not in x or x == ["pslog"], ("X3: +pslog is the logging-only Jacobi arm; every other X3 arm already "
+                                                 "writes the per-step record", opts)
     allo = list(opts) + list(others)
     assert sum(1 for o in allo if o in EXCLUSIVE) <= 1, ("X3: +mgpc, +chebpc, +fftpc are mutually exclusive", allo)
     return [a for a in ARMS if a in x], [o for o in opts if o not in ARMS]
@@ -563,8 +772,27 @@ def install(R31, arms):
     jnp = R31.Z.jnp
     import e6_core as C
     desc = {"opts": arms, "constants": constants(), "x3_heatpc_sha256": sha_self(), "counters": COUNT,
-            "self_check": SELF}
+            "self_check": SELF, "perstep": {"on": PERSTEP["on"], "key": "x3_perstep (every step record; ramp too)",
+                                            "schema": "x3_perstep v1 (x3_heatpc.py step_record / solve_counts)"}}
     heat = [a for a in arms if a in ("mgpc", "chebpc")]
+    _wrap_runner(R31, "mg" if "mgpcp" in arms else "jacobi")
+    if not heat and PERSTEP["on"]:                  # +pslog / +mgpcp alone: production _solve, recorded per solve
+        origj = O.make_mheat_r2
+
+        def mkj(Base, poles):
+            cls = origj(Base, poles)
+
+            class MHeatLog(cls):
+                def _solve(self, z, c, dS, rec):
+                    n0 = len(rec)
+                    out = cls._solve(self, z, c, dS, rec)          # production code path, unchanged
+                    _rec_solve(self, c, rec[n0][0], rec[n0][1], "jacobi")
+                    return out
+            MHeatLog.arm = getattr(cls, "arm", None)
+            MHeatLog.rich = getattr(cls, "rich", None)
+            return MHeatLog
+        O.make_mheat_r2 = mkj
+        desc["heat"] = "jacobi (production, logged)"
     if heat:
         arm = heat[0]
         orig = O.make_mheat_r2
@@ -592,19 +820,25 @@ def install(R31, arms):
                     if arm == "mgpc":
                         y, its, rel = self._x3k["mg_cg"](*args, jnp.asarray(True))
                         napp = int(its) + 1
+                        pck = "mg"
                     elif cplx and CHEB_COMPLEX == "jacobi":
                         y, its, rel = self.kern.cg(*args, jnp.asarray(True))      # production Jacobi (logged)
                         COUNT["cheb_complex_jacobi_solves"] += 1
                         napp = 0
+                        pck = "jacobi"
                     else:
                         kb = id(dS)
                         if kb not in self._x3b:                                  # bounds once per factor build
                             self._x3b[kb] = self._x3k["cheb_bounds"](self.er.params, c, self.dt, dS, rhs)
+                            if CHEB_BOUND == "power" and STEP.get("active"):     # gershgorin: no operator application
+                                STEP["cheb_bounds_S"] = STEP.get("cheb_bounds_S", 0) + CHEB_POWER_ITS
                         lo, hi = self._x3b[kb]
                         y, its, rel = self._x3k["cheb_cg_lh"](*args, lo, hi)
                         napp = int(its) + 1
+                        pck = "cheb"
                     its = int(its)
                     rec.append([its, R31.Z.S6.f_(rel)])                         # o1_gpu MHeatR2._solve bookkeeping
+                    _rec_solve(self, c, its, rel, pck)                         # per-step record (pure python)
                     self.pc_apps += napp
                     COUNT["pc_apps"] += napp
                     COUNT["solves"] += 1
@@ -646,13 +880,19 @@ def install(R31, arms):
 
 def install_split(Z, arm):
     """DH runner (SPL|<case>|x<M>|<arm>): wrap e19_gpu.make_cond_nl so its kp.cg is the X3 kernel (scoped swap of
-    S6._KERN['kern_picard'] during each conduction call).  Tolerance 1e-10 and everything else unchanged."""
-    assert arm in ("mgpc", "chebpc"), arm
+    S6._KERN['kern_picard'] during each conduction call).  Tolerance 1e-10 and everything else unchanged.
+    arm 'pslog': no kernel swap (production Jacobi-CG), only the per-substep record.  Every arm records per substep
+    (wrapped F.split_substep; the solve list is the one make_cond_nl appends to) -> split_take() per step."""
+    assert arm in ("mgpc", "chebpc", "pslog"), arm
     Y19 = Z.Y19
     orig = Y19.make_cond_nl
+    pc = {"mgpc": "mg", "chebpc": "cheb", "pslog": "jacobi"}[arm]
 
     def make_cond_nl(cxa, cg_its, pic, kev):
         cond0 = orig(cxa, cg_its, pic, kev)
+        SPLIT["lists"] = (cg_its, pic, kev)                         # the lists this conduction appends to
+        if arm == "pslog":
+            return cond0
         import numpy as np
         import jax.numpy as jnp
         import e6_core as C
@@ -671,5 +911,18 @@ def install_split(Z, arm):
                 return cond0(u, hc)
         return cond
     Y19.make_cond_nl = make_cond_nl
+    if PERSTEP["on"]:
+        Fm = Z.F
+        origs = Fm.split_substep
+
+        def split_substep(rk3f, cond, u, dt):
+            L = SPLIT.get("lists")
+            i0, p0, k0 = (len(L[0]), len(L[1]), L[2][0]) if L else (0, 0, 0)
+            out = origs(rk3f, cond, u, dt)
+            if L:                                                    # pure python: list slices of returned ints
+                SPLIT["subs"].append(split_sub_record(L[0][i0:], dt, L[1][p0:], L[2][0] - k0, pc, int(u.shape[1])))
+            return out
+        Fm.split_substep = split_substep
     return {"split_arm": arm, "constants": constants(), "x3_heatpc_sha256": sha_self(), "counters": COUNT,
-            "self_check": SELF}
+            "self_check": SELF, "perstep": {"on": PERSTEP["on"], "key": "rows[j].x3_perstep (per substep + per step)",
+                                            "schema": "x3_perstep_split v1 (x3_heatpc.py split_take)"}}

@@ -1,11 +1,17 @@
-# X3 item 1, split comparator (spec 2.2 item 3): lines to APPEND to E31/code/DH/extra_queue.txt (coordinator).  The DH
+# X3 item 1, split comparator (spec 2.2 item 3).  REVISED 2026-10-15: these ids go to E31/code/DH/extra_queue_x3.txt (read ONLY
+# by the versioned DH runner e31_dh_x3.py with E31DH_X3=1, chain dh_job_x3.slurm), NOT to extra_queue.txt: an old-runner DH
+# chain reading extra_queue.txt would run SPL|..|mgpc as a plain Jacobi split and record it under the mgpc id.
+# Per-step + per-substep record rows[j].x3_perstep on every line; |pslog = the Jacobi split with the record (vs SPL|..|x<M>).  The DH
 # runner's corrected split with ONE change: e19_gpu.make_cond_nl's conduction PCG preconditioner Jacobi -> +mgpc /
 # +chebpc (tolerance 1e-10, SDIRK2 shift 1 - 1/sqrt2, Picard updates, everything else unchanged).  Baselines recorded:
 # SPL|H1_128|x50 (155 s), x1000 (85 s), x1500 (85 s).  x2600 is not on the split ladder (x2250 nonphysical, x3000 beyond
 # the split's max), so x1500 stands in for the top rung.  The in-process GPU self-check runs at the first conduction
 # call of each cell (refuses on failure).  Est. 0.17 GPU-h ((155 + 85 + 85) x 1.5 + 85 x 1.5 s).
-# Run with the existing DH chain (dh_job_C.slurm / dh_job.slurm per the coordinator); identity cell of the R queue first.
+# Run with dh_job_x3.slurm (from code/DH: sbatch -J e31dhx3 --nice=200 dh_job_x3.slurm); identity cell of the R queue first.
 SPL|H1_128|x1000|mgpc
 SPL|H1_128|x1000|chebpc
 SPL|H1_128|x1500|mgpc
 SPL|H1_128|x50|mgpc
+SPL|H1_128|x1000|pslog
+SPL|H1_128|x1500|pslog
+SPL|H1_128|x50|pslog

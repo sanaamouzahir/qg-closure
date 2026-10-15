@@ -1617,3 +1617,119 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
 - E35: done 71, failed 0; last done march_TGVL_64_x10_M2_m20; save_KHm64_x200 still queued (needs 9216 MB). L-O1: done 69, failed 0. swap_watch: E35 and L-O1 both moved to v2 runners (L-O1 swapped 17:02; E35 v2 live).
 - Windows python: x3_spectrum H1_128 capped (5948), x3_spectrum HOTCOND_64 capped (25036), check_parse_x3 (1860), DONE-file waiter (5032). All X3 lane.
 - Lanes: Stage 1 and WENO fix: OK (queued, GPU QOS limit). Grid-check chain: OK. WINS: OK (queued). X3/X4 deploy: READY-NOT-LAUNCHED not yet (waiting READY + PERSTEP_LOGGING_OK). E35: OK. L-O1: OK. X3: OK.
+
+## [X3 READY 2026-10-15 ~17:45] X3 multigrid heat-PC queue + DH split lines, and the X4 hot-bump queue: ONE combined deploy (Opus code lane, X3)
+Scope (Sanaa approvals): (a) X3 multigrid queue `queue_R_x3_heatpc.txt` and the DH split lines; (b) X4 hot-bump queue
+`queue_R_x4_hot.txt` (after HOTBUMP_COEFS_OK 17:30, present).
+NOT in this deploy:
+- `queue_R_x4_embest.txt`: not approved.
+- `queue_R_x4_tgv.txt` (P9): not approved.
+- `queue_R_x3_e1sweep.txt`: superseded by the X4 strong-heater queue; launch only one.  Id overlap checked: all 32
+  non-identity ids of e1sweep are in queue_R_x4_embest.txt; only its identity id n32 is unique.
+Note: the X3 queue also holds the +chebpc arms of item 1 (its approved file, unchanged).  Drop them before launch if
+only multigrid is approved.
+Per-step logging (Sanaa: "record CG iterations and operator applications per step"): present on every X3 cell.  It is
+also on the +pslog Jacobi arms (5 runner cells and 3 split cells, added to the queues).  Details, checks and
+pending laptop checks: X3_numerics_lane/code/item1_heatpc/PERSTEP_LOGGING_OK.
+
+**(6) Running-jobs decision: VERSIONED FILENAMES; deploy now, no wait.**
+- Every runner chain starts a fresh python per entry.  A swapped e31_run.py / e31_dh.py would therefore reach the next
+  entry of each live chain.  That covers Stage 1 25961011/12/15/16, WRESX 25961017 and the grid-check chain
+  (e31_dh.py / e31_ds.py under the dxa / ds jobs).  Those chains would then stamp mixed runner shas.
+- The X4 + X3 runner edits (e31_run.py 035637f7 vs ORCD dfcedb81) are off-identical by static checks.  Still, swapping
+  the file mid-chain breaks L017 per-chain provenance.
+- So the combined runner ships as NEW files that no live job reads: code/e31_run_x3.py and code/e31_job_x3.slurm (its
+  successor script is itself), plus code/DH/e31_dh_x3.py and code/DH/dh_job_x3.slurm.
+- This deploy touches NO existing file: e31_run.py, e31_dh.py, e31_ds.py, e31_job.slurm, dh_job*.slurm, WINS/,
+  hermite/ and the E27 code all stay as they are.
+- The other new paths are imported only when a token asks for them:
+  - x3_heatpc.py: X3 tokens only.
+  - x4s_*.py: X4 tokens only.
+  - E27 results/O1/sets/pe_deg3.json: a new file.  Sets are read by name (pe_pfloor / pe_run); the glob in
+    o1_gpu.set_names() is O1's own CLI only.
+- Live cells therefore cannot change behaviour.
+- e31_run_x3.py = e31_run.py@938d17b4 (035637f7: both lanes' edits) + a docstring paragraph + "pslog" in X3_ARMS.
+  Nothing else (X3_numerics_lane/code/item1_heatpc/build_runner_x3.py rebuilds it and asserts this).
+- DH x3 = e31_dh.py@9b056f55, plus three changes:
+  - E31DH_X3=1 means only ids from code/DH/extra_queue_x3.txt run.  With the variable unset, the entry list is
+    byte-identical to e31_dh.py (98 ids, checked).
+  - The split per-step record.
+  - |pslog.
+
+**(1) Files to deploy (local sha256), ONE call, paths relative to E31_lock_scheme/**
+X3 (multigrid + split):
+- code/e31_run_x3.py                                   151f52a4621917a3079148b518e9149f6d180eb9fa30a5225bff98e254250983
+- code/e31_job_x3.slurm                                a9b2c156c15d5ee707c8adec3b996868a8867f16f8576b8efd22e5389148e7f8
+- code/queue_R_x3_heatpc.txt                           180695cb808e6748bc4d930691f043a7aeefe0898465fb67922d88fa1aedaf80
+- code/DH/e31_dh_x3.py                                 25d0336e12493b2f93b1a5426fa6033fdc199020a9630eaf685113ef62c0b97a
+- code/DH/dh_job_x3.slurm                              5bf5d805ca37f7ca08307259c1d1713e44fbc67612517424ee9989cbae99df06
+- code/DH/extra_queue_x3.add                           3415b3dcb3bd6c496623caa011498993c01156a6ff442d0cbbe92a44aada17de
+- code/DH/x3_append_ids.sh                             6a152f768cee191e5e44952d591d684265bedcbd2254aa624f9cabcc3202963b
+- ../X3_numerics_lane/code/item1_heatpc/x3_heatpc.py   3151edd6f28a0f2089dc71e6e0de1c55f87f0435c17d8a2d6275a65d6dafd15f
+X4 hot bump (shas as of HOTBUMP_COEFS_OK 17:30 / commit 25f0dfe2):
+- ../X4_hem_novelty/scheme/code/x4s_switch.py          37a738108093e9378e04bebf8d8008ecdda4714203463ddee7bab6162a315ba9
+- ../X4_hem_novelty/scheme/code/x4s_deg3.py            8511595978dd2402817ab326dfba22598fae438bfe896c090e1d380d457aec22
+- ../X4_hem_novelty/scheme/code/x4s_p9.py              6bd76062eb3a5a15b8b7a8967cf3a8c43c073576acd7ede00ab7ea725cc2c6f3
+- ../X4_hem_novelty/scheme/sets/pe_deg3.json           203ddffe8de43b793be6193167858afca3f03333ddc07a867e013f6809234904
+- ../X4_hem_novelty/scheme/sets/hems_pe_deg3.json      fbf7857d13842fa668b910a1a4cf531727bc771150e6cc26b6f5e75af3570398
+- ../X4_hem_novelty/scheme/sets/hems_pe_run_v1.json    a7de3ab3e5af6317f2521cc84ea00033148d36fd13032488246339a8259ca6ec
+- ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM1_locked_E_numerators_v1.json   f01762e1cf0918b614e2c038093cada9d5bf9df0afe11e0c19bc831a1085012a
+- ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM2_estimator_EWomega_v1.json     8bf0a18857aacaea666fb6029b8014ec47c13f16f5618740619569427b2c3448
+- ../E27_order4_recovery/results/O1/sets/pe_deg3.json  203ddffe8de43b793be6193167858afca3f03333ddc07a867e013f6809234904
+- code/queue_R_x4_hot.txt                              26686418543daa4c9ab39f00d0ae69f12d8bf0a3b4aaa3a3b9a798bcdd4de5b8
+Not redeployed:
+- code/hermite/hermite_pe_run.json (d0d4e52c): unchanged since 245441f5.  Verify it on ORCD; deploy only if missing or
+  different.
+- code/e31_run.py: stays.
+All files are ASCII LF with a trailing LF (checked).
+
+**(2) ORCD runner shas**
+- BEFORE: sha256sum code/e31_run.py must equal dfcedb819ab38ef4d8fff9d9e7a01f09dce8960e88a1ea7e5fc6b8769d8dd991.  This
+  is from the LOG ([LAUNCH] ~15:0x, verified at the Stage-1 deploy).  I made no ORCD call, so the launcher re-verifies
+  it.
+- AFTER: e31_run.py is unchanged (dfcedb81), and so are e31_dh.py and every live file.  The new runner is
+  e31_run_x3.py 151f52a4.  code/e31_run_x3.py must not exist before the deploy; if it does, STOP and report.
+
+**(3) Deploy payload** (from E31_lock_scheme/code/, ONE ORCD call, deploy_e31.sh convention: sha-checked heredoc
+transfer, refuses CR/control bytes):
+ORCD_LANE=R bash deploy_e31.sh code/e31_run_x3.py code/e31_job_x3.slurm code/queue_R_x3_heatpc.txt code/DH/e31_dh_x3.py code/DH/dh_job_x3.slurm code/DH/extra_queue_x3.add code/DH/x3_append_ids.sh ../X3_numerics_lane/code/item1_heatpc/x3_heatpc.py ../X4_hem_novelty/scheme/code/x4s_switch.py ../X4_hem_novelty/scheme/code/x4s_deg3.py ../X4_hem_novelty/scheme/code/x4s_p9.py ../X4_hem_novelty/scheme/sets/pe_deg3.json ../X4_hem_novelty/scheme/sets/hems_pe_deg3.json ../X4_hem_novelty/scheme/sets/hems_pe_run_v1.json ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM1_locked_E_numerators_v1.json ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM2_estimator_EWomega_v1.json ../E27_order4_recovery/results/O1/sets/pe_deg3.json code/queue_R_x4_hot.txt
+ORCD paths mirror the repo under ~/Stable_implicit_ML_augmented_time_integration_scheme/experiments/.  The remote
+sha256 must equal the local list above (DEPLOY OK line).
+
+**(4) DH queue append (append-only, idempotent)**
+- On ORCD, from E31_lock_scheme/:
+  bash code/DH/x3_append_ids.sh code/DH/extra_queue_x3.add code/DH/extra_queue_x3.txt
+- How it works:
+  - Each id not already a whole line of the target is appended with >>.
+  - Ids already present are skipped and listed.
+  - The target is created if absent and never truncated or reordered.
+  - It prints the sha256 before and after.
+  - A rerun appends 0 (tested locally).
+- Target is extra_queue_x3.txt, NOT extra_queue.txt.  An old-runner DH chain reading extra_queue.txt would run
+  SPL|H1_128|x1000|mgpc as a plain Jacobi split and record it under the mgpc id.  The X3 file is read only by
+  e31_dh_x3.py with E31DH_X3=1.
+- 7 ids: SPL|H1_128|x1000|mgpc, x1000|chebpc, x1500|mgpc, x50|mgpc, x1000|pslog, x1500|pslog, x50|pslog.
+
+**(5) sbatch lines** (on ORCD after the deploy; R-lane jobs from code/, DH from code/DH)
+- sbatch -J e31_X3pc -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x3_heatpc.txt,E31_NICE=200 e31_job_x3.slurm
+- sbatch -J e31_X4hot -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_hot.txt,E31_NICE=200 e31_job_x3.slurm
+- sbatch -J e31dhx3 --nice=200 dh_job_x3.slurm   (mit_normal_gpu from the script; runs only the 7 X3 split ids)
+- e31_X3e1: NOT submitted (superseded, see above).
+- First checks:
+  - Identity cells n31 (X3pc) and n36 (X4hot), on the versioned runner: they must read 5.218646823913908e-09 /
+    5.344722958653048e-09 / 5.484508254404822e-09, else STOP that chain.
+  - X3 SMOKE self-checks: status ok, x3.self_check.pass = true.
+  - Each +pslog cell's errs must equal the recorded base+e36 / ext+e36 cell to all digits (logging inert on GPU).
+  - Each step record carries x3_perstep with consistency flags true.
+- Tables after fetch: python X3_numerics_lane/code/item1_heatpc/x3_perstep_table.py (per case, rung, arm: mean, max,
+  full per-step series).
+
+Checks run for this note:
+- Parse of all 72 launch ids through the versioned runners: PASS.
+- L008 callback count on real solves: 18/18.
+- Runner bit-identity no-token vs +pslog, HOT_64: 5/5 steps.
+- Pending (laptop RAM-gated; not launch-blocking): mgpc logging on/off, one-step runner callback count, split
+  identity / counts, same-platform switch-off identity.
+- Incident: my first WSL check (16:22-16:29, 3.46 GB, ungated) made E35's runner stop save_KHm64_x200.  The
+  coordinator logged it (3387c0b8).  All later checks follow the RAM rule: MemAvailable >= peak + 1.5 GB, MemoryMax
+  cap, x3_ name.

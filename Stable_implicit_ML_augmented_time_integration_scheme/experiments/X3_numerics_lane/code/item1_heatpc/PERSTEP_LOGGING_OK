@@ -1,0 +1,84 @@
+PERSTEP_LOGGING_OK 2026-10-15 (X3 Opus code lane)
+Sanaa: "record CG iterations and operator applications per step, because that run is what the solvability sentence has
+to be written from."  Applies to the +mgpc / +chebpc heat-PC cells, their Jacobi arms and the split comparator.
+
+STATUS: logging BUILT and VERIFIED for the launch.  Two laptop checks are still QUEUED (RAM-gated, see "Pending").
+Redeploy needed: YES, NEW files only (versioned runners).  e31_run.py, e31_dh.py and every live job file stay untouched.
+
+1. What was recorded BEFORE (unchanged, still written)
+- Per step (E12 step_record, E12_cheap_variant_decisive/code/e12_gpu.py:478-505): passes (Newton),
+  inner_its_per_pass (outer GCRO vectors per pass), n_A, n_Minv, cg_its_heat, cg_its_total, n_L (incl. n_L_exact_prec =
+  Richardson JVPs), n_Lk, n_pred_B, n_pred_cg_its.  E10 info: E10_step_reuse/code/e10_reuse.py:547-553.
+  n_Lk = lk_count (its + 1 per solve), E8_implicit_slope_first_march/code/e8_step.py:99-108.
+- Per step, heat block totals: heat_r2 {n_real, n_cplx, real_its, cplx_its, n_Lx}, heat_cg_per_Minv
+  (E31_lock_scheme/code/e31_run.py:787-789); n_tan with +e36 (e31_run.py post_step, E36 block).
+- Split, per step: raw {cg_solves, cg_its, Lk_apps = sum(its + 1), kappa_evals}, picard list
+  (E26_linear_weights_fair/code/e26_gpu.py:817-820; E31_lock_scheme/code/DH/e31_dh.py run_split_dh).
+- MISSING before: the step's dt multiple; per partial-fraction solve counts; preconditioner applications and their cost
+  (multigrid level sweeps / coarse solve, Chebyshev's extra S applications: n_Lk undercounted those); per-substep split
+  counts; X3 counters were process totals only (row x3.counters).
+
+2. What is recorded NOW (every X3 cell; key rec["x3_perstep"], ramp steps too; split rows[j]["x3_perstep"])
+- Step: j, ramp, dt, dt_over_h, M_rung, newton_passes, outer_krylov_its(_per_pass), n_A_krylov_operator, n_Minv,
+  jvp {n_L_exact, n_L_exact_in_prec, n_Lk_frozen, n_tan_exact_tangent, n_jvp_exact, n_f}.
+- heat.solves[]: one record per partial-fraction solve: obj, apply, factor (real<i> / pair<i>), pole, stage
+  (0 = first solve, 1 = Richardson correction), cplx, its, rel, pc, S_cg, pc_apps, S_pc, mg_level_apps,
+  pc_fine_eq, S_total, fine_eq_total; + step totals; pred {per-solve, fgmres_its, n_B}; consistency flags.
+- Split: substeps[] {dt_sub, solve_its, picard, kappa_evals, cg_its, S_cg, pc_apps, S_pc, mg_level_apps, pc_fine_eq,
+  S_total, fine_eq_total} + step totals.
+- Exact-count formulas (x3_heatpc.py:251-338, comment block + solve_counts / vcycle_level_apps):
+  S_cg = its + 1; pc_apps = its + 1; Jacobi M = 0 operator applications; Chebyshev M = CHEB_DEG (4) S applications;
+  V-cycle per level 2 nu (= 4) for l < last, MG_COARSE_SWEEPS - 1 (= 19) on the 8^3 level; fine-eq = sum n_l / 8^l
+  (point-count weighting, exact in binary).  Verified by the independent callback count below.
+
+3. Checks (outputs in out/perstep/)
+- L008 independent count on real solves (x3_check_perstep.py unit, WSL JAX CPU, H1_128 at 32^3): e6_core._poly_B and
+  x3_heatpc.A2 wrapped with jax.debug.callback (a run-time count inside the jitted while loops) vs the formulas.
+  18/18 equal: Jacobi (production Kernels.cg text), +mgpc, +chebpc; real and complex poles; M = 10 / 450 / 2600 and the
+  split shift at tau 1e-10.  Example: split M = 1000, mgpc its 8 -> counted S 9, A2 36 / 36 / 171, formula identical.
+  unit.json PASS.
+- Bit identity, runner level (HOT_64 x50, ramp 3 steps + 1 step, e31_run_x3.py through E35's bootstrap):
+  no token vs +pslog (production Jacobi, logging on): u / f / q sha256 equal on all 5 steps.
+  run_base_on.json / run_pslog_on.json.
+- Consistency on every one of those 5 steps: logged cg_its == production cg_its_heat, logged n_Minv_applies ==
+  n_Minv, and production n_Lk == logged S_cg (heat + pred).  Last step: 36 solves, 437 its, 473 S.
+  Same its source, so this is bookkeeping, not the L008 check.
+- Parse (check_parse_x3.py): all 72 launch ids reach the setup stub before jax: X3 heat-PC queue (18), X4 hot queue
+  (44, 26686418), DH split (7), plus the off and refuse controls.  Off ids import nothing new and replace nothing.
+  parse_x3.json PASS.
+- Switch-off identity of the combined runner: e31_run_x3.py = e31_run.py@938d17b4 (035637f7, X3 + X4) + docstring +
+  the X3_ARMS token, nothing else (build_runner_x3.py asserts it).  X4 measured e31_run.py 035637f7 bitwise equal to
+  E35 TGVm_64 x10 on Windows CPU.  My WSL run of e31_run_x3 matched steps 1-2 bitwise; step 3 differs.  The E35
+  reference is a Windows-jaxlib file, so the mismatch is a platform effect, not code: the only code difference is the
+  tuple.  This is not proven by a same-platform run yet; see Pending.  The binding gate is the GPU identity cell n31 at
+  the queue head: 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP.
+- GPU-side identity, free: the 5 +pslog Jacobi cells must reproduce the recorded base+e36 / ext+e36 errors to all digits.
+- Provenance note: run_base_on started on the first copy of e31_run_x3.py (header text differed only).  x3_heatpc.py
+  at run time was 286873c4.  It differs from the deployed file only in the script name inside comments
+  (verified: reverse-substituting gives 286873c4).
+
+4. Pending laptop checks (queued: x3_run_perstep_checks.sh; RAM gate MemAvailable >= 5.2 GB; MemoryMax 4.2 GB; command
+   line starts x3_).  Results go to out/perstep/checks.json.  These were blocked at 17:15: E35's TGVL save holds 6.3 GB.
+- +mgpc logging off vs on, bit identity (runner).
+- One-runner-step L008 callback count (+mgpc): picard-K _poly_B executions == heat S_total, and A2 per level ==
+  mg_level_apps.
+- Split: none vs pslog bit identity; pslog / mgpc substep callback counts.
+- Same-platform switch-off identity: e31_run.py vs e31_run_x3.py on WSL, or Windows vs E35 when host RAM allows.
+None of these gates the GPU launch.  The logging code on the mgpc path is the same _rec_solve call proven inert on the
+Jacobi path (x3_heatpc.py:841).
+
+5. Changed / new files (sha256)
+- X3_numerics_lane/code/item1_heatpc/x3_heatpc.py                  3151edd6f28a0f2089dc71e6e0de1c55f87f0435c17d8a2d6275a65d6dafd15f
+- E31_lock_scheme/code/e31_run_x3.py (NEW, versioned runner)       151f52a4621917a3079148b518e9149f6d180eb9fa30a5225bff98e254250983
+- E31_lock_scheme/code/e31_job_x3.slurm (NEW)                      a9b2c156c15d5ee707c8adec3b996868a8867f16f8576b8efd22e5389148e7f8
+- E31_lock_scheme/code/queue_R_x3_heatpc.txt (NEW launch copy)     180695cb808e6748bc4d930691f043a7aeefe0898465fb67922d88fa1aedaf80
+- E31_lock_scheme/code/DH/e31_dh_x3.py (NEW, versioned DH runner)  25d0336e12493b2f93b1a5426fa6033fdc199020a9630eaf685113ef62c0b97a
+- E31_lock_scheme/code/DH/dh_job_x3.slurm (NEW)                    5bf5d805ca37f7ca08307259c1d1713e44fbc67612517424ee9989cbae99df06
+- E31_lock_scheme/code/DH/extra_queue_x3.add (NEW, append source)  3415b3dcb3bd6c496623caa011498993c01156a6ff442d0cbbe92a44aada17de
+- E31_lock_scheme/code/DH/extra_queue_x3.txt (local mirror)        3415b3dcb3bd6c496623caa011498993c01156a6ff442d0cbbe92a44aada17de
+- E31_lock_scheme/code/DH/x3_append_ids.sh (NEW)                   6a152f768cee191e5e44952d591d684265bedcbd2254aa624f9cabcc3202963b
+- X3 queues: item1_heatpc/queue_R_x3_heatpc.txt (+5 +pslog Jacobi cells), queue_DH_x3_split.txt (+3 |pslog, target
+  extra_queue_x3.txt)
+- Tools: x3_check_perstep.py, check_parse_x3.py, build_runner_x3.py, x3_perstep_table.py (per case / rung / arm:
+  mean, max, full per-step series; tested on the run_pslog_on records), x3_run_perstep_checks.sh
+Deploy commands, ORCD shas and the running-jobs decision: E31_lock_scheme/LOG.md [X3 READY 2026-10-15].
