@@ -1,0 +1,38 @@
+# X3 item 1 (spec X3_spec_v1.2 section 2.4): heat-factor preconditioners +mgpc (multigrid V-cycle PCG) and +chebpc
+# (Chebyshev-Jacobi polynomial PCG, real factors; complex pairs keep Jacobi) vs the recorded Jacobi-CG cells, lane R.
+# One change per cell vs the recorded id without the token (base+e36 / ext+e36 are recorded: skip-if-done, not listed).
+# +fftpc is NOT repeated here (WINS queues hold it: x90 / x450 H1, x50 / x90 Q1a recorded).
+# What it decides: whether the heater cost loss is the preconditioner -- per cell compare heat_cg_per_Minv, the heat
+# block wall share (Minv_s / wall_s per step), x3.counters.pc_apps, wall, and the error (must equal the Jacobi cell's
+# to the solve tolerance: same tau_CG 1e-3).
+# GPU self-check (spec U3): runs IN-PROCESS at the first factor build of EVERY X3 cell (JAX V-cycle / Chebyshev vs the
+# numpy twin on the cell's own state, full grid: M(r) rel <= 1e-12, PCG solution rel <= 1e-10, both solves to 1e-12);
+# a failure raises before any step, so no X3 cell can run past a failed check.  The two SMOKE cells below are the
+# head-of-queue self-check entries (ramp + 1 step; their row.x3.self_check is the record).  STOP the chain if either
+# is not status ok with x3.self_check.pass = true.
+# Est. GPU-h (L40S), from recorded base walls x 1.5 (MG / Chebyshev cost unknown on GPU; laptop V-cycle = 4.6-5.1 S4
+# applications): H1 x1000/x2600/x50 = 187 + 317 + 410 s = 914 s -> 1371 s per arm, 2 arms 0.76 h; smokes 2 x ~150 s
+# 0.08 h; Q1a_128 x400 ext+e36+lin 205 s and HOT_64 x1000 base+e36 65 s, x1.5 x 2 arms 0.23 h; identity 38 s.
+# Total ~1.1 GPU-h (+ split cells, queue_DH_x3_split.txt, ~0.17 h).
+# PREPARED, NOT LAUNCHED.  Launch copy goes to E31/code/ via the coordinator.  Launch form (from E31 code/, touched
+# files deployed git-anchored incl. X3_numerics_lane/code/item1_heatpc/x3_heatpc.py, L017):
+#   sbatch -J e31_X3pc -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x3_heatpc.txt,E31_NICE=200 e31_job.slurm
+# (0) switch-off identity, FRESH id n31 (n23 = h1order, n24 taken, n32 = X3 item 4): MUST read 5.218646823913908e-09 /
+#     5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
+SMOKE|TGVm_64|x10|n31
+# (1) GPU self-check entries (strong heater, x1000, ramp + 1 step)
+SMOKE|H1_128|x1000|n2+e36+mgpc
+SMOKE|H1_128|x1000|n2+e36+chebpc
+# (2) strong heater 128^3: cheap rungs first (ext x1000, x2600), then base x50
+OURS|H1_128|x1000|ext+e36+mgpc
+OURS|H1_128|x1000|ext+e36+chebpc
+OURS|H1_128|x2600|ext+e36+mgpc
+OURS|H1_128|x2600|ext+e36+chebpc
+OURS|H1_128|x50|base+e36+mgpc
+OURS|H1_128|x50|base+e36+chebpc
+# (3) weak heater 128^3 (linear + exact products, D3) and the hot bump 64^3, one rung each (largest recorded heat CG)
+OURS|Q1a_128|x400|ext+e36+lin+mgpc
+OURS|Q1a_128|x400|ext+e36+lin+chebpc
+OURS|HOT_64|x1000|base+e36+mgpc
+OURS|HOT_64|x1000|base+e36+chebpc
+# (4) the split comparator cells run in the DH runner: see queue_DH_x3_split.txt (lines for DH/extra_queue.txt)

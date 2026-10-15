@@ -868,6 +868,11 @@ def run_entry(eid):
         write(eid, {"status": "error:context:%s" % type(ex).__name__, "error": str(ex)[:800],
                     "traceback": traceback.format_exc()[-3000:]})
         return 0
+    x3_info = None
+    if kind == "SPL" and len(p) == 4:                 # X3 item 1: SPL|<case>|x<M>|mgpc / |chebpc (split's PCG only)
+        sys.path.append(os.path.join(HERE, "..", "..", "..", "X3_numerics_lane", "code", "item1_heatpc"))
+        import x3_heatpc as X3
+        x3_info = X3.install_split(Z, p[3])
     if kind == "REF":
         row = Z.guarded(run_refmarch, cx, case, 4, "h4")
     elif kind == "REF8":
@@ -895,6 +900,8 @@ def run_entry(eid):
         attempts_bump(eid, -1)
         return 0
     row["case_def"] = dict(DH[case], h=Z.CASES[case]["h"], t0=Z.CASES[case]["t0"], name=Z.CASES[case]["name"])
+    if x3_info is not None:
+        row["x3"] = x3_info
     row["deterministic_flag"] = DETFLAG in os.environ.get("XLA_FLAGS", "")
     write(eid, row)
     return 0

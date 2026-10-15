@@ -35,11 +35,3 @@
 7. Enright (1974), "Second derivative multistep methods for stiff ordinary differential equations", SIAM J. Numer. Anal. 11(2):321-331, doi 10.1137/0711029.
    Tried: OpenAlex (closed, no OA location), Semantic Scholar (openAccessPdf CLOSED, empty url), epubs.siam.org pdf (Cloudflare challenge), cs.toronto.edu/pub/reports/na/enright.74.ps.Z (404), cs.toronto.edu/~enright/ (page loads, no PDF link found), web search (only citing/follow-on papers).
    Result: NOT FOUND (no full text saved).
-
-8. Round 3 fetches.
- 8a. Ostermann & Roche (1993), Rosenbrock methods for PDEs and fractional orders of convergence, SINUM 30(4):1084-1098, doi 10.1137/0730056. OpenAlex: no OA location. Result: NOT FOUND.
- 8b. Ostermann & Roche (1992), Runge-Kutta methods for PDEs and fractional orders of convergence, Math. Comp. 59:403-420. OpenAlex lists ams.org PDF (www.ams.org/mcom/1992-59-200/S0025-5718-1992-1142285-6/...pdf) but AMS returns a "Verifying your connection" bot-check page to curl (tried 3 URL variants). Result: NOT FOUND (blocked; AMS link would likely work in a browser).
- 8c. Ascher, Ruuth, Wetton (1995), IMEX methods for time-dependent PDEs, SINUM 32(3):797-823, doi 10.1137/0732037. OpenAlex: no OA; guessed UBC/SFU author URLs 404/error; web search no PDF. Result: NOT FOUND.
- 8d. Kennedy & Carpenter (2003), Additive RK schemes for convection-diffusion-reaction equations, Appl. Numer. Math. 44:139-181. Saved NASA/TM-2001-211038 version (not the journal version): Kennedy_Carpenter_2003_NASA_TM.pdf, 54 pages, title verified. URL https://ntrs.nasa.gov/api/citations/20010075154/downloads/20010075154.pdf. Result: FULL TEXT (TM version).
- 8e. Hochbruck & Lubich (1997), On Krylov subspace approximations to the matrix exponential operator, SINUM 34(5):1911-1925. KIT repository https://publikationen.bibliothek.kit.edu/1000042063/3153626. Saved Hochbruck_Lubich_1997_SINUM_KIT.pdf, 16 pages, title verified (author preprint "to appear" revised Jan 1996; text extraction has spacing artifacts). Result: FULL TEXT (preprint).
- 8f. van den Eshof & Hochbruck (2006), Preconditioning Lanczos approximations to the matrix exponential, SISC 27:1438-1457. KIT repository https://publikationen.bibliothek.kit.edu/1000041864/3153494. Saved vdEshof_Hochbruck_2006_SISC_KIT.pdf, 17 pages, title verified. Result: FULL TEXT.
