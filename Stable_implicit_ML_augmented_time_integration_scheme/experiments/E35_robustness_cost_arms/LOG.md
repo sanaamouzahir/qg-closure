@@ -129,3 +129,10 @@ Laptop memory per item: 64³ S cap-hit steps ~5.5 GB (kept space 200 pairs), 128
 - Launched both detached with `setsid nohup nice -n 10 bash ...` (plain nohup in a subshell was killed when the wsl session ended). After the fix the first others() powershell.exe call hangs inside the detached runner (works in ~4 s when run by hand), so no item has started; E35 queue.out last item line 14:32:17 (old, pre-fix), LO1 'QUEUE START' 14:38:13.
 - Stop files written (STOP_E35, STOP_LO1) so runners exit if/when the hung call returns. A kill-by-name attempt of the hung powershell was blocked by the safety hook and was not retried.
 - platform=wsl-linux: runner does not write it; sidecar markers NOT yet written (no result produced yet).
+
+## [LAUNCH] 2026-10-15 15:03 EDT - WSL runners relaunched with gate fix (Sonnet launcher)
+- Sanaa killed hung PIDs 983 1061 982 1060 978 996 herself; ps confirmed none remained.
+- others() in both *_queue_wsl.sh replaced (no powershell): WSL-side read-only pgrep of other-lane python + Windows-side `timeout 10 tasklist.exe` count of python.exe with working set >500 MB (tasklist has no command line, so lane-name matching is not possible; small helper pythons ignored; RAM gate covers the rest). Timeout -> retry after 60 s, 5 tries, then reports 99 (wait). bash -n OK; dry gate = 0.
+- STOP files renamed *.used_gatefix. Relaunched `setsid nohup nice -n 10`: E35 runner PID 1560, LO1 runner PID 1592.
+- First item save_KHm64_x200 started 15:03:27 (python PID 1657), import jax OK (no ImportError in log). LO1 waits while an E35 item runs (by design).
+- Platform: runners do not write it; sidecar PLATFORM_wsl written in data/steps/KHm64_x200/ (add one per later result folder).

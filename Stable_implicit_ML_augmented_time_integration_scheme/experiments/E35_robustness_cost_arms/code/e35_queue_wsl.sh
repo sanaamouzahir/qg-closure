@@ -16,7 +16,17 @@ cd "$(dirname "$0")"
 PY=$HOME/venvs/u1wsl/bin/python
 export PYTHONPATH=/mnt/c/Users/mouza/u1reg/stock/src
 others() {
-  powershell.exe -NoProfile -Command "@(Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | Where-Object { (\$_.CommandLine -notmatch 'e35_') -and (\$_.CommandLine -match 'l1_rep|l1_checks|l1_smoke|a1_arnoldi|a1_states|a1_symbols|a1_smoke|a2_march|a2_check|a5_modeprobe|a5_sweep|a5_checks|x1_run|x1_gcro') }).Count" | tr -d '\r'
+  # 2026-10-15: no powershell (hung when detached). WSL side: read-only pgrep; Windows side: tasklist.exe count of python.exe (no cmdline available).
+  # Timeout/unknown -> wait 60 s and retry; never hang.
+  local w n t i
+  for i in 1 2 3 4 5; do
+    t=$(timeout 10 tasklist.exe /FI "IMAGENAME eq python.exe" /FO CSV /NH 2>/dev/null </dev/null); [ $? -eq 0 ] && break
+    t=UNKNOWN; sleep 60
+  done
+  if [ "$t" = UNKNOWN ]; then echo 99; return; fi
+  w=$(printf "%s" "$t" | tr -d "" | awk -F'","' '{m=$5; gsub(/[^0-9]/,"",m); if (m+0 > 500000) c++} END {print c+0}')  # python.exe with working set > 500 MB (cmdline unavailable; small helper pythons ignored)
+  n=$(pgrep -af "python" | grep -E "(l1_|a1_|a2_|a5_|x1_|lo1_|e[0-9][0-9]?_)[A-Za-z0-9_]*\.py" | grep -vE "e35_" | grep -vc pgrep)
+  echo $((w+n))
 }
 freemb() { awk '/MemAvailable/ {printf "%d", $2/1024}' /proc/meminfo; }
 jaxok() {  # 2026-10-15 incident: Windows Smart App Control blocked jaxlib DLLs after a restart -> every item rc=1 in ~65 s.

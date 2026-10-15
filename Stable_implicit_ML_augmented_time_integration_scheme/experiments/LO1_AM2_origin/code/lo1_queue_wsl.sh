@@ -15,7 +15,17 @@ export PYTHONPATH=/mnt/c/Users/mouza/u1reg/stock/src
 export XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=2" OMP_NUM_THREADS=2
 unset LO1_RES
 others() {
-  powershell.exe -NoProfile -Command "@(Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | Where-Object { (\$_.CommandLine -notmatch 'lo1_') -and (\$_.CommandLine -match '(?<![A-Za-z0-9])(l1_|a1_|a2_|a5_|x1_|e\d\d?_|o1_|o2_|p_hermite|p_quartic|p_real|t\d_|c1_|m9_|u1_|s_stage|k_comp|gm_)[A-Za-z0-9_]*\.py') }).Count" | tr -d '\r'
+  # 2026-10-15: no powershell (hung when detached). WSL side: read-only pgrep; Windows side: tasklist.exe count of python.exe (no cmdline available).
+  # Timeout/unknown -> wait 60 s and retry; never hang.
+  local w n t i
+  for i in 1 2 3 4 5; do
+    t=$(timeout 10 tasklist.exe /FI "IMAGENAME eq python.exe" /FO CSV /NH 2>/dev/null </dev/null); [ $? -eq 0 ] && break
+    t=UNKNOWN; sleep 60
+  done
+  if [ "$t" = UNKNOWN ]; then echo 99; return; fi
+  w=$(printf "%s" "$t" | tr -d "" | awk -F'","' '{m=$5; gsub(/[^0-9]/,"",m); if (m+0 > 500000) c++} END {print c+0}')  # python.exe with working set > 500 MB (cmdline unavailable; small helper pythons ignored)
+  n=$(pgrep -af "python" | grep -E "(l1_|a1_|a2_|a5_|x1_|e[0-9][0-9]?_)[A-Za-z0-9_]*\.py" | grep -vE "lo1_" | grep -vc pgrep)
+  echo $((w+n))
 }
 freemb() { awk '/MemAvailable/ {printf "%d", $2/1024}' /proc/meminfo; }
 mkdir -p ../logs
