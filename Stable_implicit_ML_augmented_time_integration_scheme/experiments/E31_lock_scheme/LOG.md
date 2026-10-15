@@ -1609,3 +1609,11 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
 ## Status addendum 2026-10-15 16:30 EDT (status agent, facts only)
 - ORCD: running 25946269 (href grid-check, 2:25:50). Pending: Stage 1 jobs 25961011/12/15/16 and WENO fix 25961017 (all QOSMaxGRESPerUser), 25946272 and 25953686 (Dependency), 25915687 cheap-wins (Priority, preempt). Completed: 25946266/67/68/70/71 (68 ran 2:47:55).
 - Laptop: E35 save_KHm64_x200 NOT done; yielded 16:26:38 at 672 MB free RAM, stays queued, E35 runner stopped (STOP file). v2 swap NOT done. L-O1 v1 runner running 3d_N16_base_k1 since 16:27:42. Windows: X3 spectrum x2 plus a DONE-file waiter.
+
+## [HB 2026-10-15 17:15] (Sonnet monitor; facts only)
+- ORCD (one HB call, rc 0): RUNNING 25961011 Stage 1 TGV 64^3 largest Mach (42 min, node3504), 25946269 href grid-check (3:09). PENDING: 25961012 KH, 25961015 TGV 128^3, 25961016 slab, 25961017 WENO fix (all QOSMaxGRESPerUser); 25946272 and 25953686 and new 25979286 (e31_S1_T..., Dependency); 25915687 cheap wins (Priority). COMPLETED: 25946268 dsref (2:48). No Stage 1 / WRESX result exists yet; nothing to fetch.
+- Pending deploy (X3 multigrid + DH split + X4 hot bump): item1_heatpc has x3_check_perstep.py / x3_perstep_table.py but no combined READY note or PERSTEP_LOGGING_OK seen; HOTBUMP_COEFS_OK exists (X4). Deploy not ready.
+- WSL: E35 v2 runner PID 5686 (40 min) running e35_save TGVL64_x120 (PID 5731, RSS 6.4 GB and rising ~+0.2 GB per 3 min, started 16:33; MemAvailable ~2.5-3.0 GB, swap_used 0). L-O1 v2 runner PID 9205 running 3d_N16_base_k3 (since 17:11).
+- E35: done 71, failed 0; last done march_TGVL_64_x10_M2_m20; save_KHm64_x200 still queued (needs 9216 MB). L-O1: done 69, failed 0. swap_watch: E35 and L-O1 both moved to v2 runners (L-O1 swapped 17:02; E35 v2 live).
+- Windows python: x3_spectrum H1_128 capped (5948), x3_spectrum HOTCOND_64 capped (25036), check_parse_x3 (1860), DONE-file waiter (5032). All X3 lane.
+- Lanes: Stage 1 and WENO fix: OK (queued, GPU QOS limit). Grid-check chain: OK. WINS: OK (queued). X3/X4 deploy: READY-NOT-LAUNCHED not yet (waiting READY + PERSTEP_LOGGING_OK). E35: OK. L-O1: OK. X3: OK.
