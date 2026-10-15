@@ -21,6 +21,10 @@ others() {
 freemb() {
   powershell -NoProfile -Command "[math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1KB)" | tr -d '\r'
 }
+jaxok() {  # 2026-10-15 incident: Windows Smart App Control blocked jaxlib DLLs after a restart -> every item rc=1 in ~65 s.
+  # Gate: an item starts only if the venv can load jaxlib's native module; otherwise WAIT (nothing is marked failed).
+  "$PY" -c "import jaxlib._jax" >/dev/null 2>&1 && echo 1 || echo 0
+}
 pick() {  # $1 = free MB -> "RUN|tag|need|head|hneed|args" | "WAIT|||head|hneed" | "EMPTY"
   awk -v free="$1" '
     FILENAME == "queue_E35.done"   { if ($2 == "rc=0") ok[$1] = 1; next }
@@ -41,15 +45,17 @@ pick() {  # $1 = free MB -> "RUN|tag|need|head|hneed|args" | "WAIT|||head|hneed"
 }
 mkdir -p ../logs
 touch queue_E35.done queue_E35.failed queue_E35.moved
-if [ -n "${E35_DRYRUN:-}" ]; then pick "$E35_DRYRUN"; exit 0; fi
+if [ -n "${E35_DRYRUN:-}" ]; then pick "$E35_DRYRUN"; echo "jaxok=$(jaxok)"; exit 0; fi
 while true; do
   [ -e STOP_E35 ] && { echo "$(date +%FT%T) STOP file: queue stopped"; exit 0; }
   while true; do
     o=$(others); f=$(freemb)
     IFS='|' read -r st next nneed head hneed nargs <<< "$(pick "${f:-0}")"
     [ "$st" = "EMPTY" ] && { echo "$(date +%FT%T) QUEUE EMPTY (parked: $(awk '{printf "%s ", $1}' queue_E35.moved))"; exit 0; }
-    [ "$o" = "0" ] && [ "$st" = "RUN" ] && break
+    j=1; [ "$o" = "0" ] && [ "$st" = "RUN" ] && j=$(jaxok)
+    [ "$o" = "0" ] && [ "$st" = "RUN" ] && [ "$j" = "1" ] && break
     [ "$st" = "RUN" ] && { head=$next; hneed=$nneed; }
+    [ "$j" != "1" ] && echo "$(date +%FT%T) WAIT $head: jaxlib native module BLOCKED (Windows App Control?) - not starting anything"
     echo "$(date +%FT%T) WAIT $head (L1/L-A/X1 python procs: $o, free RAM: $f MB, need $hneed MB)"
     sleep 300
     [ -e STOP_E35 ] && { echo "$(date +%FT%T) STOP file: queue stopped"; exit 0; }
