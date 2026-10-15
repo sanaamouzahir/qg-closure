@@ -963,3 +963,112 @@ Both have the stated form and order $k+2$; the $k+2$ order conditions for $(\bet
 - `analysis/runs/v3_*.out` (Helper N).
 - The rank computations for §18 are reproduced in-line in `cert/x4a_degree_ranks.py`.
 - **Literature:** Enright 1974, BCT 1982 and Cash/Liniger are from Sanaa's text extractions; Kennedy–Carpenter (NASA TM), Hochbruck–Lubich 1997 and van den Eshof–Hochbruck 2006 were fetched by Helper L. Still unread: Ascher–Ruuth–Wetton 1995, Ostermann–Roche 1992/1993, and Thenery Manikantan–Schütz 2024 itself (only her notes).
+
+
+---
+
+## 22. Reconciliation with the numerics lane (L003), and audit of bundle_v4 (D′, D″, feasibility lemma, c13)
+
+### 22.1 HEM₃ minimal degree: no arithmetic contradiction; the two lanes used different degree patterns
+
+Both lanes solve the same constraint set:
+- strict accuracy on t⁰..t⁴ for every x;
+- exactness on t⁵ at x = 0 (order 5);
+- E unknown, entering linearly;
+- exact rank in rational arithmetic.
+
+The only difference is the degree of the W₀ numerator (weight on N_n). Pattern order is (P, W₁, W₀, W₋₁, W₋₂, W_d). Script: `cert/x4a_hem3_patterns.py`, output `cert/hem3_patterns.out`.
+
+| pattern | used by | d = 3 | d = 4 |
+|---|---|---|---|
+| (d−1, d−1, d−3, d−3, d−3, d−2) | X4N `x4_jprime.py` "A" | rank 14 < 15: **infeasible** (reproduces X4N exactly) | 1-dimensional set |
+| (d−1, d−1, d−2, d−2, d−2, d−2) | SOSA-necessary: c₁(W_j) = 0 for j ≠ n+1, c₁(W_d) = 0 | 17 = 17: **unique** | 2-dimensional |
+| (d−1)⁶ | X4A §18 (permissive) | 21 = 21: **unique**, same solution | 2-dimensional |
+
+The unique d = 3 solution has actual degrees (2, 2, 1, 0, 0, 1). So W₀ has degree d−2 = 1, which X4N's pattern forbids. It is
+
+E = Q₂,₃ = 1 − 3x/5 + 3x²/20 − x³/60,  P = 1 + 2x/5 + x²/20
+
+that is, the L-stable subdiagonal Padé(2,3) pair. Its properties:
+- poles 3.638 and 2.681 ± 3.050i;
+- |E(iy)|² − |P(iy)|² = y⁶/3600 exactly;
+- max |P/E| on (−∞, 0] is 0.999;
+- the SOSA Laurent identities hold: c₁(W₁) = −1, c₂(W_d) = −1, c₁(W₀) = 0, c₂(W₀) = c₁(R) = −3.
+
+Sanaa's bundle_v4 (§5) obtains the same Q₂,₃ with pattern (2, 2, 1, 0, 0, 1). X4N's "one extra condition beyond the Taylor count" is an artefact of its W₀ ≤ d−3 restriction. SOSA requires only W₀ ≤ d−2.
+
+**Settled statement.** With the SOSA-compatible pattern (P, W₁: d−1; W₀, W_d: d−2; older history: d−3):
+- HEM₃ is infeasible at d = 2;
+- HEM₃ is feasible and unique at d = 3, with E = Q₂,₃;
+- the minimal degree for HEM₃ is 3.
+
+With X4N's stricter pattern the minimum is 4. Both rank computations are correct for their own patterns.
+
+**Agreed by both lanes.** HEM₃ is **not A-stable in z_N** for any E, because its z_L = 0 member is Enright k = 3: stiffly stable only, by Enright's Table 2 and WHN Thm 12. X4N's root 1.06 is consistent with that. Q₂,₃'s own z_N-stability has not been analysed by either lane.
+
+### 22.2 Critical angle of Theorem D for the locked E
+
+- My 78.95° at |z_L| ≈ 3.85 came from a coarse |z_L| grid: 60 log-spaced points.
+- Refined run (`cert/x4a_crit_angle.py`; 71 values of |z_L| in [2.5, 6], 4000 locus angles, 22 bisections): **78.790° at |z_L| = 4.250**. This agrees with X4N's 78.79° and with bundle_v4 (minimum at |z_L| ≈ 4.25).
+- **Certified number: 74.88°** (`cert/sumstab_locked_K37.out`, exact rational).
+- **78.79° is numerical**: an upper estimate of the true critical angle, not certified.
+
+### 22.3 c13: the identity "G = (1−c)³K" is false, and c13's verdict does not check it
+
+Audit script: `cert/x4a_audit_c13.py`, output `cert/audit_c13.out`; c13, c15 and c16 rerun outputs in `cert/v4_c13.out`, `v4_c15.out`, `v4_c16.out`.
+
+**What c13 computes.**
+- c12 defines G = (1−c)H exactly.
+- c13 then divides H by (1−c) **twice** and discards the second remainder.
+- That remainder is not zero: it equals K(1,x) = −x·EW_ω(A−D)²/6, whose x-coefficient is −EW_ω(0)/6 = −0.019310 (printed in full in `audit_c13.out`).
+- So c13's "K" is a linear polynomial that is not a factor of G, and "G = (1−c)³K" is a **false identity**. It is not a near-zero-denominator artefact:
+  - absolute error up to 2.3e12;
+  - relative error 1.00 measured against the actual locus quantity, on the set where it is nonzero.
+- The correct identity of the proof document, G = (1−c)²K with K = H/(1−c) quadratic, holds to relative error 3.7e-8 on the same 2000 samples.
+
+**Does "ALL PROVED" depend on it?** No:
+- c13's verdict is computed **before** the identity check and never consults it.
+- Worse, c13's K(±1) checks test the wrong linear polynomial.
+- **So c13 is not a proof of anything about K.** As L008 requires, the identity check must gate the verdict.
+
+**Is D′ affected? No.** The certificate D′ actually rests on is **c15**:
+- one exact division by (1−c), with the remainder asserted zero;
+- the quotient asserted quadratic;
+- Bernstein coefficients K(−1), k₀ − k₂ and K(1) (the middle coefficient checked by hand: b₁ = k₀ − k₂);
+- the exact identity K(1,x) − ρ₄(A−D)²/6 ≡ 0.
+
+c15 reruns clean for the locked E and E_deg3: "ALL UNIVARIATE INEQUALITIES PROVED: True"; minimum Re s on the locus is −2.6e-17; no violations at random points.
+
+**Recommended actions.**
+- Fix c13: divide once, and AND the identity check into the verdict, with an absolute tolerance on exact rationals.
+- Until then, cite c15, not c13.
+
+### 22.4 Audit of D′, D″ and the feasibility lemma
+
+- **D′ (real z_L, locked E and the cubic family): correct.**
+  - The proof logic is sound:
+    - (i) the leading coefficient has no zero in Re s ≤ 0;
+    - (ii) Re(s₁ + s₂) > 0 by concavity of B₁, and Re s₁·Re s₂ > 0 by Bernstein positivity of the quadratic K;
+    - (iii) continuation.
+  - Lemma 2 (the root form of Routh–Hurwitz) checks by expansion.
+  - It agrees with my independent certificate of §5 / §17: the same (1−c)² factor and the same touching point.
+- **D″ (cubic line E_e = Q₂,₂ + e·x(x² − 4x + 6), sum-stable iff e ≤ −1/48).**
+  - **Line:** identical to mine (§18) and to X4N's under the reparametrisations e = τ/2 − 1/24 (mine) and e = −τ (X4N).
+  - **Sufficiency: independently confirmed.** `cert/x4a_deg3_family_check.py` uses its own strict-accuracy solve, with e = −1/48 − u. All nine certificate polynomials (M, EW₁ + xM, A, −EW_m, A − D, B₁(−1), EW_ω, K(−1), k₀ − k₂) have non-negative coefficients in (t, u), and K(1,x) = ρ₄(A−D)²/6 holds identically.
+  - **Necessity: rigorous only partly.** A − D = 1 − (6e + 1/8)t becomes negative for e > −1/48. The θ = 0 locus root s₂ = (A−D)/M then lies in Re s < 0, where |ζ| = 1. That proves the closed half-plane is not inside the region of |ζ| < 1. The strict |ζ| > 1 nearby is numerical (c16; |ζ| up to 25). State "iff" with that qualification, or prove the transversal crossing.
+  - (a) "|E(iy)|² − |P(iy)|² = e²y⁶": consistent with my exact 1.0733e-3·y⁶ at e = −0.032761 (e² = 1.0733e-3).
+- **Feasibility lemma.**
+  - Exact for the cases both lanes computed:
+    - HEM₂, d = 2..6: identical ranks and dimensions to mine;
+    - HEM₃, d = 3: unique Q₂,₃ (same as mine).
+  - The dimension formula 2d − k − 3 and the minimal degree ⌈(k+3)/2⌉ match every computed case.
+  - The general-k statement is labelled a conjecture in her text. That label is correct.
+  - **The pattern must be stated with the lemma.** Under X4N's stricter W₀ pattern the HEM₃ numbers change (d = 3 infeasible, d = 4 one-dimensional).
+
+### 22.5 Paste-ready LaTeX
+
+```latex
+\begin{remark}[Order-five member]
+With the degree pattern of Theorem~\ref{thm:construction} ($P,EW_{n+1}$: $d-1$; $EW_n,EW_d$: $d-2$; older history: $d-3$), the order-five member \hemk[3] admits a strictly accurate rational realisation of degree three, and only one: $E=1-\tfrac35x+\tfrac3{20}x^2-\tfrac1{60}x^3$, the denominator of the $(2,3)$ Pad\'e approximant, with $|E(iy)|^2-|P(iy)|^2=y^6/3600$. No realisation of degree two exists. Like Enright's $k=3$ formula, to which it reduces at $x=0$, it is not A-stable in $z_N$.
+\end{remark}
+```
