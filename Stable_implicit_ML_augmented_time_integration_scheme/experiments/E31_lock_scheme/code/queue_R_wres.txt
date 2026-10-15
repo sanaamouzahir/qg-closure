@@ -1,0 +1,65 @@
+# E31 / E36 WRES - WENO residual trials (Sanaa rulings R-a / R-b, 14 Oct; spec/E31_rulings.md 19-20).
+# All on the exact base +weno5z+e36 (FD-equivalent wall in every table). One change per cell against the base cell
+# of the same rung (the id without the WRES token):
+#   +fwr_p    WENO5-Z weights frozen in the RESIDUAL (and slope, chord) within a step, from the predictor state
+#   +fwr_n    the same, weights from u_n
+#   +fwr_fix  +fwr_p plus one final live-weight correction pass (Newton start = frozen solution, cap 1)
+#   +sweno6   smoothed WENO5-Z weights in residual and tangent, delta_w = 1e-6 (tau5 = sqrt((b0-b2)^2+d^2), eps = d)
+#   +sweno4   the same, delta_w = 1e-4
+# Per step (fwr): ||G_live(u_n+1)|| / ||G0|| (diagnostic, not charged), live-vs-frozen weight moves; E36 instruments.
+# Failing rungs first (base failures: cloud 1x step 32, 2x step 4, 5x step 41, 10x step 23; blast 1x step 201,
+# 2x / 5x step 50; slab 10x step 30; weak heater 400x ext step 5). Cases: the four WENO cases only (coordinator,
+# Sanaa's late ruling 14 Oct): cloud, blast, slab, weak heater; every other case stays linear (no KHr cells).
+# (0) switch-off identity, fresh id: must read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+SMOKE|TGVm_64|x10|n8
+# (1) cloud 1x, blast 1x
+OURS|BLOBcm_64|x1|base+weno5z+e36+fwr_p
+OURS|BLOBcm_64|x1|base+weno5z+e36+fwr_n
+OURS|BLOBcm_64|x1|base+weno5z+e36+fwr_fix
+OURS|BLOBcm_64|x1|base+weno5z+e36+sweno6
+OURS|BLOBcm_64|x1|base+weno5z+e36+sweno4
+OURS|B2_64|x1|base+weno5z+e36+fwr_p
+OURS|B2_64|x1|base+weno5z+e36+fwr_n
+OURS|B2_64|x1|base+weno5z+e36+fwr_fix
+OURS|B2_64|x1|base+weno5z+e36+sweno6
+OURS|B2_64|x1|base+weno5z+e36+sweno4
+# (2) cloud 2x, blast 2x
+OURS|BLOBcm_64|x2|base+weno5z+e36+fwr_p
+OURS|BLOBcm_64|x2|base+weno5z+e36+fwr_n
+OURS|BLOBcm_64|x2|base+weno5z+e36+fwr_fix
+OURS|BLOBcm_64|x2|base+weno5z+e36+sweno6
+OURS|BLOBcm_64|x2|base+weno5z+e36+sweno4
+OURS|B2_64|x2|base+weno5z+e36+fwr_p
+OURS|B2_64|x2|base+weno5z+e36+fwr_n
+OURS|B2_64|x2|base+weno5z+e36+fwr_fix
+OURS|B2_64|x2|base+weno5z+e36+sweno6
+OURS|B2_64|x2|base+weno5z+e36+sweno4
+# (3) cloud 5x, blast 5x
+OURS|BLOBcm_64|x5|base+weno5z+e36+fwr_p
+OURS|BLOBcm_64|x5|base+weno5z+e36+fwr_n
+OURS|BLOBcm_64|x5|base+weno5z+e36+fwr_fix
+OURS|BLOBcm_64|x5|base+weno5z+e36+sweno6
+OURS|BLOBcm_64|x5|base+weno5z+e36+sweno4
+OURS|B2_64|x5|base+weno5z+e36+fwr_p
+OURS|B2_64|x5|base+weno5z+e36+fwr_n
+OURS|B2_64|x5|base+weno5z+e36+fwr_fix
+OURS|B2_64|x5|base+weno5z+e36+sweno6
+OURS|B2_64|x5|base+weno5z+e36+sweno4
+# (4) cloud 10x
+OURS|BLOBcm_64|x10|base+weno5z+e36+fwr_p
+OURS|BLOBcm_64|x10|base+weno5z+e36+fwr_n
+OURS|BLOBcm_64|x10|base+weno5z+e36+fwr_fix
+OURS|BLOBcm_64|x10|base+weno5z+e36+sweno6
+OURS|BLOBcm_64|x10|base+weno5z+e36+sweno4
+# (5) slab 10x
+OURS|SLABprm_64|x10|base+weno5z+e36+fwr_p
+OURS|SLABprm_64|x10|base+weno5z+e36+fwr_n
+OURS|SLABprm_64|x10|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x10|base+weno5z+e36+sweno6
+OURS|SLABprm_64|x10|base+weno5z+e36+sweno4
+# (6) weak heater 400x (extended window, as the batch-1 cell OURS|Q1a_128|x400|ext+weno5z+e36)
+OURS|Q1a_128|x400|ext+weno5z+e36+fwr_p
+OURS|Q1a_128|x400|ext+weno5z+e36+fwr_n
+OURS|Q1a_128|x400|ext+weno5z+e36+fwr_fix
+OURS|Q1a_128|x400|ext+weno5z+e36+sweno6
+OURS|Q1a_128|x400|ext+weno5z+e36+sweno4

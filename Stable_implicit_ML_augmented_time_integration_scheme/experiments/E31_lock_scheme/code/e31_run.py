@@ -650,6 +650,13 @@ def step_setup(cx, case):
         cls = e36_cls(cls, cx)
         chk["e36"] = {"chord": "exact tangent x2 per vector" if E36["xtan"] else "FD",
                       "slope": "exact tangent" if E36["xslope"] else "FD", "items": list(conf["items"])}
+    if FWR["on"]:                                     # WRES +fwr (outside E36Step: its f / run take precedence)
+        assert E36["xtan"] and E36["xslope"], ("WRES +fwr needs the exact base (+e36)", E36)
+        cls = fwr_cls(cls, cx)
+        FWR["cap"] = cap
+        chk["wres"] = {"arm": "fwr", "src": FWR["src"], "fix": FWR["fix"], "enabled": FWR["enabled"]}
+    if SWENO["on"]:
+        chk["wres"] = {"arm": "sweno", "k": SWENO["k"], "delta_w": SWENO["delta"]}
     if JVP["on"]:
         cls = jvp_cls(cls, cx)
         chk["products"] = "chord: exact forward-mode tangent (option +jvp, spec 4.6(b)); slope FD"
@@ -794,6 +801,15 @@ def post_step(S, st, rec, fam, ramp=False):
         pred_t = ((lw["n_p"] + 1) if E36["xslope"] else 0) + ((2 * lw["n_K"]) if E36["xtan"] else 0)
         rec["f_law"] = dict(lw, mode="E36 exact products", pred=pred_f, pred_tan=pred_t, n_tan=nt,
                             ok=(rec.get("n_f") == pred_f and nt == pred_t))
+        if FWR["on"] and FWR["enabled"]:              # WRES +fwr: weight evaluation (+ the +fwr_fix pass) charged
+            fr = getattr(st, "_fwr_rec", None)
+            if fr is not None:
+                rec["fwr"] = fr
+                xf, xt_, xeq = fwr_law(rec, lw)
+                rec["fwr_f_extra_eq"] = xeq
+                rec["f_law"] = dict(rec["f_law"], mode="E36 exact products + WRES fwr", pred=pred_f + xf,
+                                    pred_tan=pred_t + xt_, fwr_extra_f=xf, fwr_extra_tan=xt_,
+                                    ok=(rec.get("n_f") == pred_f + xf and nt == pred_t + xt_))
         if INSTR["on"]:
             try:
                 instr_collect(rec)
@@ -1312,6 +1328,8 @@ def e36_cls(base, cx):
     Tangent applications are counted (_e31_ntan); f is counted as before (n_f = n_p + 1 per step)."""
     jC = cx.ops._jC
     jCp = FW["jC"] if FW["on"] else jC                # 1b: chord products by the frozen tangent; slope stays exact
+    if FWR["on"]:                                     # WRES +fwr: slope AND chord through the step's frozen weights
+        jC = jCp = fwr_jC_dispatch(cx)                # (live exact tangent whenever no frozen weights are set)
     xt, xs = E36["xtan"], E36["xslope"]
 
     class E36Step(base):
@@ -1347,7 +1365,7 @@ def fd_equiv(rec, fam, ramp, first_regular):
     npas = int(rec.get("passes") or 0)
     nK = sum(int(x or 0) for x in (rec.get("inner_its_per_pass") or []))
     delta = 1 if (fam == "H" and not ramp and not first_regular) else 0
-    return 2 * (npas + 1) - delta + CV[fam] * nK
+    return 2 * (npas + 1) - delta + CV[fam] * nK + int(rec.get("fwr_f_extra_eq") or 0)   # WRES +fwr extras (else 0)
 
 
 # ---------------------------------------------------------------- E36 batch 1b: the frozen-weight tangent (ORDERS 17:50)
@@ -1398,13 +1416,19 @@ def tangent_cost_fn(cx, jfn, n=11):
     return {"t_f_median_s": tf[n // 2], "t_jvp_median_s": tj[n // 2], "jvp_over_f": tj[n // 2] / tf[n // 2], "n": n}
 
 
-def weno_weights(u0, u1, u2, u3, u4, dr, eps):
-    """WENO5-Z (Borges 2008, exponent 1) weights by the live instance's formula; also returns beta_0 - beta_2."""
+def weno_weights(u0, u1, u2, u3, u4, dr, eps, delta=None):
+    """WENO5-Z (Borges 2008, exponent 1) weights by the live instance's formula; also returns beta_0 - beta_2.
+    delta (WRES +sweno only; None = the stock formula, unchanged): tau = sqrt((beta_0 - beta_2)^2 + delta^2) and
+    eps -> delta (the smoothed weights of install_sweno)."""
     jnp = Z.jnp
     b0 = 13.0 / 12.0 * jnp.square(u0 - 2 * u1 + u2) + 0.25 * jnp.square(u0 - 4 * u1 + 3 * u2)
     b1 = 13.0 / 12.0 * jnp.square(u1 - 2 * u2 + u3) + 0.25 * jnp.square(u1 - u3)
     b2 = 13.0 / 12.0 * jnp.square(u2 - 2 * u3 + u4) + 0.25 * jnp.square(3 * u2 - 4 * u3 + u4)
-    tau = jnp.abs(b0 - b2)
+    if delta is None:
+        tau = jnp.abs(b0 - b2)
+    else:
+        tau = jnp.sqrt(jnp.square(b0 - b2) + delta * delta)
+        eps = delta
     al = [dr[k] * (1.0 + tau / (bk + eps)) for k, bk in enumerate((b0, b1, b2))]
     S_ = al[0] + al[1] + al[2]
     return [a / S_ for a in al], b0 - b2
@@ -1508,6 +1532,420 @@ def install_fw(cx):
     return info
 
 
+# ---------------------------------------------------------------- WRES: WENO residual trials (Sanaa rulings R-a / R-b, 14 Oct)
+# Two residual arms on the exact base (+weno5z+e36), one change each, off by default (nothing below is installed
+# unless the id carries the token; an id without it runs the code above byte for byte).
+#   +fwr_p / +fwr_n  frozen WENO5-Z weights in the RESIDUAL within a step: once per step the nonlinear weights are
+#                    computed (one counted f evaluation, 'wcap') from the predictor state u^P (+fwr_p) or from u_n
+#                    (+fwr_n) and held for every Newton pass of that step; f (true residual G), the exact slope
+#                    Ndot = (J - L_n) f and the chord products J v all use the frozen weights, so within the step f is
+#                    the linear combination sum_k W_k p_k(u) of the three candidate polynomials (smooth: the system
+#                    Newton solves is differentiable), and the tangent is its exact JVP.  Recomputed at the next step.
+#                    The step returns what its residual computed (f, J f at u_{n+1} with the frozen weights) as the
+#                    next step's history, exactly as the base step returns its last residual's values.
+#   +fwr_fix         = +fwr_p plus ONE final live-weight correction pass: Newton start = the frozen solution u*, one
+#                    pass of the stock step with live weights (true residual, exact live slope and chord), pass cap 1;
+#                    the step returns u, f, J f of that pass (live).  The step's acceptance is the frozen solve's; the
+#                    correction pass can only fail it by a non-finite result.  Charged in full (f, tangents, wall).
+#   +sweno<k>        smoothed WENO5-Z weights in BOTH residual and tangent, delta_w = 10^-k:
+#                    tau_5 = sqrt((beta_0 - beta_2)^2 + delta_w^2) (the C-infinity "pseudo-Huber" regularisation of
+#                    |x|) and eps = delta_w in alpha_k = d_k (1 + tau_5 / (beta_k + eps)) (a larger eps as in
+#                    Jiang & Shu 1996, eps = 1e-6, instead of 1e-30); WENO5-Z form of Borges et al. 2008, exponent 1.
+#                    The weights become C-infinity in u; the tangent is the plain JVP of the smoothed formula.  This
+#                    changes f (the spatial discretisation): the change is measured at u0 per cell (row.e36.wres).
+# Instruments (fail-soft): per step 'fwr' record: ||G_live(u_{n+1})|| / ||G0|| (live weights, live exact slope, the
+# step's own F; diagnostic, timed apart, not charged), ||f_frozen - f_live|| / ||f_live|| at u_{n+1}, max |W_live -
+# W_frozen| and the count of reconstruction outputs with a move > 0.1, the frozen weights' source; plus every E36
+# instrument (live weight moves per pass, beta flips, HLLC changes, residual history).
+FWR = {"on": False, "enabled": False, "src": None, "fix": False, "mode": None, "Wt": None, "i": 0, "capt": None,
+       "W": None, "wcap": None, "f": None, "jC": None, "pred_override": None, "armed": False, "step": None,
+       "cap": None, "n_calls": None}
+FWR_ARMS = {"fwr_p": ("p", False), "fwr_n": ("n", False), "fwr_fix": ("p", True)}
+SWENO = {"on": False, "delta": None, "k": None}
+
+
+def sweno_k(tok):
+    """'sweno<k>' -> k (delta_w = 10^-k), k = 1..12; else None."""
+    if not tok.startswith("sweno"):
+        return None
+    s = tok[5:]
+    if not s.isdigit() or not 1 <= int(s) <= 12:
+        return None
+    return int(s)
+
+
+def wres_opts(opts):
+    """The WRES tokens of an id: (fwr arm or None, sweno k or None).  Validates the combination rules."""
+    fa = [o for o in opts if o in FWR_ARMS]
+    sk = [sweno_k(o) for o in opts if sweno_k(o) is not None]
+    assert len(fa) <= 1 and len(sk) <= 1 and not (fa and sk), ("WRES: one residual arm per cell", opts)
+    return (fa[0] if fa else None), (sk[0] if sk else None)
+
+
+def _wz_stock_weights(rs, u):
+    """The WENO5-Z weights by the stock JAX-Fluids arithmetic, operation for operation (weno5_z.py reconstruct_xi):
+    beta by rs.smoothness, tau_5 = |beta_0 - beta_2|, alpha_k = d_k (1 + tau_5 / (beta_k + eps)), omega_k = alpha_k *
+    (1 / sum alpha)."""
+    jnp = Z.jnp
+    b0, b1, b2 = rs.smoothness(*u)
+    t5 = jnp.abs(b0 - b2)
+    a0 = rs._dr[0] * (1.0 + t5 / (b0 + rs.eps))
+    a1 = rs._dr[1] * (1.0 + t5 / (b1 + rs.eps))
+    a2 = rs._dr[2] * (1.0 + t5 / (b2 + rs.eps))
+    one = 1.0 / (a0 + a1 + a2)
+    return a0 * one, a1 * one, a2 * one
+
+
+def install_fwr(cx):
+    """WRES +fwr: wraps the live WENO5-Z reconstruct_xi (stable-tangent instance method) with a mode switch read at
+    TRACE time: None -> the previous method unchanged (every jit traced so far or later without a mode is the stock
+    f); 'cap' -> the previous method, and the weights of this call (stock arithmetic) are appended to a list;
+    'frz' -> sum_k W_k p_k with W the next frozen array of the list (call order = trace order, asserted complete).
+    Three fresh jits: wcap(u) -> (f(u), weights), f_frz(u, W), jC_frz(u, v, W) = jvp of f_frz in u.  Checked at u0:
+    ops._f / ops._jC bitwise unchanged with the wrapper installed; f_frz(u0; W(u0)) vs f(u0) (difference recorded)."""
+    jax, jnp, np_ = Z.jax, Z.jnp, Z.np
+    RC = cx.ops.RC
+    rs = RC.ss.convective_flux_solver.reconstruction_stencil
+    assert type(rs).__name__ == "WENO5Z", ("WRES +fwr needs the WENO5-Z stencil", type(rs).__name__)
+    u0 = cx.S.u
+    f_ref = jax.jit(RC.f)(u0)
+    j_ref = jax.jit(lambda u, w: jax.jvp(RC.f, (u,), (w,))[1])(u0, f_ref)
+    prev = rs.reconstruct_xi
+
+    def new(buffer, axis, j, dx=None, **kw):
+        mode = FWR["mode"]
+        if mode is None:
+            return prev(buffer, axis, j, dx=dx, **kw)
+        u = [buffer[s] for s in rs.s_[j][axis]]
+        if mode == "cap":
+            FWR["capt"].append(jnp.stack(_wz_stock_weights(rs, u)))
+            return prev(buffer, axis, j, dx=dx, **kw)
+        assert mode == "frz", mode
+        i = FWR["i"]
+        assert i < len(FWR["Wt"]), ("WRES +fwr: more reconstruction calls than frozen weight arrays", i)
+        W = FWR["Wt"][i]
+        FWR["i"] = i + 1
+        p0, p1, p2 = rs.polynomials(*u)
+        assert tuple(W.shape) == (3,) + tuple(p0.shape), ("WRES +fwr: frozen weights do not match the call", i,
+                                                          W.shape, p0.shape)
+        return W[0] * p0 + W[1] * p1 + W[2] * p2
+    new._e2_stable_tangent = getattr(prev, "_e2_stable_tangent", False)
+    new._e31_fwr = True
+    rs.reconstruct_xi = new
+
+    def _wcap(u):
+        FWR.update(mode="cap", capt=[])
+        try:
+            out = RC.f(u)
+            W = tuple(FWR["capt"])
+        finally:
+            FWR.update(mode=None, capt=None)
+        return out, W
+
+    def _frz(u, W):
+        FWR.update(mode="frz", Wt=W, i=0)
+        try:
+            out = RC.f(u)
+            assert FWR["i"] == len(W), ("WRES +fwr: frozen weight arrays left unused", FWR["i"], len(W))
+        finally:
+            FWR.update(mode=None, Wt=None, i=0)
+        return out
+    FWR["wcap"] = jax.jit(_wcap)
+    FWR["f"] = jax.jit(_frz)
+    FWR["jC"] = jax.jit(lambda u, v, W: jax.jvp(lambda x: _frz(x, W), (u,), (v,))[1])
+    S6 = Z.S6
+    f_aft = S6.sync(cx.ops._f(u0))
+    j_aft = S6.sync(cx.ops._jC(u0, f_ref))
+    fl, W0 = FWR["wcap"](u0)
+    ff = S6.sync(FWR["f"](u0, W0))
+    jf = S6.sync(FWR["jC"](u0, f_ref, W0))
+    FWR["n_calls"] = len(W0)
+    nr = float(jnp.sqrt(jnp.sum(f_ref * f_ref)))
+    nj = float(jnp.sqrt(jnp.sum(j_ref * j_ref)))
+    info = {"arm": "fwr", "weights": "WENO5-Z weights frozen in the residual, slope and chord within a step",
+            "stencil_class": type(rs).__name__, "prev_stable_tangent": bool(new._e2_stable_tangent),
+            "reconstruction_calls_per_f": len(W0), "weight_bytes": int(sum(int(np_.prod(w.shape)) * 8 for w in W0)),
+            "f_u0_bitwise_unchanged": bool(np_.array_equal(np_.asarray(f_aft), np_.asarray(f_ref))),
+            "exact_tangent_u0_bitwise_unchanged": bool(np_.array_equal(np_.asarray(j_aft), np_.asarray(j_ref))),
+            "wcap_f_equals_f_bitwise": bool(np_.array_equal(np_.asarray(fl), np_.asarray(f_ref))),
+            "f_frozen_at_own_weights_bitwise": bool(np_.array_equal(np_.asarray(ff), np_.asarray(f_ref))),
+            "f_frozen_at_own_weights_rel": float(jnp.sqrt(jnp.sum((ff - f_ref) ** 2))) / nr,
+            "frozen_tangent_vs_exact_rel_along_f0": float(jnp.sqrt(jnp.sum((jf - j_ref) ** 2))) / nj,
+            "frozen_tangent_finite": bool(Z.F.finite(jf))}
+    assert info["f_u0_bitwise_unchanged"] and info["exact_tangent_u0_bitwise_unchanged"], (
+        "WRES +fwr: the live f or the exact tangent changed with the wrapper installed", info)
+    assert info["f_frozen_at_own_weights_rel"] <= 1e-13, ("WRES +fwr: f_frz(u0; W(u0)) != f(u0)", info)
+    del f_ref, j_ref, f_aft, j_aft, fl, W0, ff, jf
+    return info
+
+
+def fwr_jC_dispatch(cx):
+    """The E36 step's tangent under +fwr: the frozen-weight tangent while the step's weights are set, else the live
+    exact tangent (ops._jC)."""
+    live = cx.ops._jC
+
+    def jC(u, v):
+        W = FWR["W"]
+        return live(u, v) if W is None else FWR["jC"](u, v, W)
+    return jC
+
+
+def install_fwr_predictor():
+    """+fwr_p / +fwr_fix: the weights are taken at u^P, right after the predictor returns (before the step's first
+    f); +fwr_fix's correction pass starts Newton from the frozen solution (FWR['pred_override']).  Wraps the module
+    function the step calls by name (e8_step.pred_exactL_pc), like install_ramp_predictor; transparent otherwise."""
+    S8m = F.R.S8
+    if getattr(S8m.pred_exactL_pc, "_e31_fwr", False):
+        return
+    orig = S8m.pred_exactL_pc
+
+    def pred(ops, un, un1, Nn, Nn1, dt, tau, tau_cg):
+        ov = FWR["pred_override"]
+        if ov is not None:
+            return ov, {"kind_detail": "WRES +fwr_fix correction pass: Newton start = the frozen-weight solution",
+                        "fgmres_its": 0, "fgmres_status": "skipped", "n_A": 0, "pc_cg_its": [], "pc_cg_solves": 0,
+                        "pc_cg_its_total": 0}, None
+        out = orig(ops, un, un1, Nn, Nn1, dt, tau, tau_cg)
+        st = FWR["step"]
+        if FWR["armed"] and st is not None:
+            FWR["armed"] = False
+            st._fwr_set(out[0], "u^P")
+        return out
+    pred._e31_fwr = True
+    S8m.pred_exactL_pc = pred
+
+
+def _wmax_diff(Wa, Wb):
+    jnp = Z.jnp
+    mv = [jnp.max(jnp.abs(a - b), axis=0) for a, b in zip(Wa, Wb)]
+    return float(max(float(jnp.max(m)) for m in mv)), int(sum(int(jnp.sum(m > 0.1)) for m in mv))
+
+
+def fwr_cls(base, cx):
+    """WRES +fwr step: f, slope and chord through the frozen weights of the step (see the block comment)."""
+    S6 = Z.S6
+
+    class FWRStep(base):
+        def f(self, u):
+            self.nf += 1
+            W = FWR["W"]
+            return self.ops._f(u) if W is None else FWR["f"](u, W)
+
+        def geval_cat(self, u, F_):
+            self._fwr_F = F_
+            return super().geval_cat(u, F_)
+
+        def _fwr_set(self, u, where):
+            fl, W = FWR["wcap"](u)                     # counted: one f evaluation (+ the weights)
+            S6.sync(fl)
+            self.nf += 1
+            self._fwr_rec["n_wcap"] += 1
+            self._fwr_rec["weights_from"] = where
+            self._fwr_W = W
+            FWR["W"] = W
+            del fl
+
+        def run(self, mem=None):
+            if not FWR["enabled"]:
+                return super().run(mem)
+            self._fwr_rec = {"src": FWR["src"], "fix": FWR["fix"], "n_wcap": 0, "weights_from": None}
+            self._fwr_W = None
+            FWR["W"], FWR["step"] = None, self
+            try:
+                if FWR["src"] == "n":
+                    self._fwr_set(self.un, "u_n")
+                else:
+                    FWR["armed"] = True
+                u, fu, q, info, mo = super().run(mem)
+            finally:
+                FWR["armed"] = False
+            rec = self._fwr_rec
+            rec["n_iter_frozen"] = len(INSTR["iter"]) if INSTR["on"] else None
+            rec["G_frozen_final_over_G0"] = info.get("G_final_over_G0")
+            fin = info.get("status") != "nonfinite" and bool(Z.F.finite(u))
+            if FWR["fix"] and fin and info.get("stop_fired") not in Z.X.FAIL_KINDS:
+                u, fu, q, info = self._fwr_fix(u, fu, q, info, mem)
+            try:
+                self._fwr_live_check(u, fu, info)
+            except Exception as ex:                   # noqa: BLE001  fail-soft
+                rec["live_check_unavailable"] = "%s: %s" % (type(ex).__name__, str(ex)[:200])
+            FWR["W"], FWR["step"] = None, None
+            self._fwr_W = None
+            info["fwr"] = rec
+            return u, fu, q, info, mo
+
+        def _fwr_fix(self, u, fu, q, info, mem):
+            """One live-weight pass of the stock step from the frozen solution (cap 1)."""
+            rec = self._fwr_rec
+            cap = FWR["cap"]
+            mh1 = cap["mh"] if cap is not None else None
+            e1_rule, e1_d = getattr(self, "_e1_rule", None), list(getattr(self, "_e1_d", []))
+            c0 = self.c
+            nf0, nt0 = self.nf, int(getattr(self, "_e31_ntan", 0))
+            FWR["W"], FWR["pred_override"] = None, u
+            self.c = dict(c0, outer_cap=1)
+            try:
+                u2, fu2, q2, info2, _mo2 = super().run(mem)
+            finally:
+                FWR["pred_override"] = None
+                self.c = c0
+                fix_e1 = getattr(self, "_e1_rule", None)
+                self._e1_rule = e1_rule
+                d2 = list(getattr(self, "_e1_d", []))[len(e1_d):]
+                self._e1_d = e1_d
+                mh2 = cap["mh"] if cap is not None else None
+                if cap is not None:
+                    cap["mh"] = mh1
+            g0 = info.get("G0")
+            gl = info2.get("G_norms_true") or []
+            fx = {"passes": info2.get("m_outer"), "inner": info2.get("new_vectors_per_pass"),
+                  "n_K": int(sum(int(x or 0) for x in (info2.get("new_vectors_per_pass") or []))),
+                  "n_f": self.nf - nf0, "n_tan": int(getattr(self, "_e31_ntan", 0)) - nt0,
+                  "status": info2.get("status"), "stop": info2.get("stop_fired"),
+                  "G_live_start": info2.get("G0"), "G_live_end": gl[-1] if gl else None,
+                  "G_live_start_over_G0": (info2.get("G0") / g0) if (g0 and info2.get("G0") is not None) else None,
+                  "G_live_end_over_G0": (gl[-1] / g0) if (g0 and gl and gl[-1] is not None) else None,
+                  "d": d2, "e1_log": getattr(fix_e1, "log", None) if fix_e1 is not None else None,
+                  "n_Minv": int(info2.get("n_Minv") or 0) - int(info.get("n_Minv") or 0),
+                  "cg_its_heat": info2.get("cg_its_heat"),
+                  "heat_r2": mh_counters({"mh": mh2}) if mh2 is not None else None,
+                  "t_step_s": info2.get("t_step_s"), "dist_u_star": info2.get("dist_uP")}
+            rec["fix"] = fx
+            info = dict(info)
+            info["n_f"] = self.nf                      # every f of the step is charged (frozen + wcap + fix)
+            info["f_by_purpose"] = dict(self.cat)
+            if info2.get("status") == "nonfinite" or not bool(Z.F.finite(u2)):
+                info["status"], info["stop_fired"] = "nonfinite", "nonfinite"
+            return u2, fu2, q2, info
+
+        def _fwr_live_check(self, u, fu, info):
+            """||G_live(u)|| with live weights and the live exact slope against the step's own F (diagnostic: not
+            counted, timed apart)."""
+            rec = self._fwr_rec
+            if info.get("status") == "nonfinite" or getattr(self, "_fwr_F", None) is None or not bool(Z.F.finite(u)):
+                rec["G_live_over_G0"] = None
+                return
+            t1 = time.perf_counter()
+            try:
+                fl, Wl = FWR["wcap"](u)
+                Jl = cx.ops._jC(u, fl)
+                L = self.Ld
+                FMm = F.R.FM
+                N, Nd = FMm.NNd(L, u, fl, Jl)
+                Gl = self._fwr_F - FMm.Lhs8(L, self.dt, u, N, Nd)
+                gl = float(self.norm(Gl))
+                g0 = info.get("G0")
+                nfl = float(self.norm(fl))
+                rec["G_live"] = gl
+                rec["G_live_over_G0"] = (gl / g0) if g0 else None
+                rec["f_returned_vs_live_rel"] = float(self.norm(fu - fl)) / nfl if nfl > 0 else None
+                if self._fwr_W is not None:
+                    rec["w_live_vs_frozen_max"], rec["w_live_vs_frozen_moves_gt_0p1"] = _wmax_diff(Wl, self._fwr_W)
+                S6.sync(Gl)
+                del fl, Wl, Jl, N, Nd, Gl
+            finally:
+                self.t_diag = getattr(self, "t_diag", 0.0) + time.perf_counter() - t1
+    FWRStep.__name__ = "FWRStep_" + base.__name__
+    return FWRStep
+
+
+def fwr_law(rec, lw):
+    """f / tangent law of a +fwr step on top of the E36 law (pred_f = n_p + 1, pred_tan = (n_p + 1) + 2 n_K):
+    + n_wcap f (one weight evaluation per step), + the correction pass of +fwr_fix: 2 true residuals (u*, u**) = 2 f
+    and 2 slopes + 2 n_K_fix chord tangents.  FD-equivalent extra (E36 section 3 law on the same counts): n_wcap +
+    2 * 2 + c_v n_K_fix.  Returns (extra f, extra tangents, extra FD-equivalent f)."""
+    fr = rec.get("fwr") or {}
+    fx = fr.get("fix") or None
+    nw = int(fr.get("n_wcap") or 0)
+    pf, pt, eq = nw, 0, nw
+    if fx is not None:
+        nkf = int(fx.get("n_K") or 0)
+        pf += 2
+        pt += 2 + 2 * nkf
+        eq += 4 + lw["c_v"] * nkf
+    return pf, pt, eq
+
+
+def fwr_cost(cx, n=11):
+    """Per-cell unit costs of the +fwr kernels at u0 (median of n, interleaved, one untimed call of each first): f,
+    wcap (f + weights), f_frz, the frozen tangent, the live exact tangent.  Recorded beside E36's tangent_cost (the
+    E36 accounting keeps the live t_tan / t_f, as on every E36 cell)."""
+    S6 = Z.S6
+    u0 = cx.S.u
+    v = S6.sync(cx.ops._f(u0))
+    _, W = FWR["wcap"](u0)
+    fns = {"f": lambda: cx.ops._f(u0), "wcap": lambda: FWR["wcap"](u0)[0], "f_frz": lambda: FWR["f"](u0, W),
+           "jC_frz": lambda: FWR["jC"](u0, v, W), "jC_live": lambda: cx.ops._jC(u0, v)}
+    for fn in fns.values():
+        S6.sync(fn())
+    T = {k: [] for k in fns}
+    for _ in range(n):
+        for k, fn in fns.items():
+            t1 = time.perf_counter()
+            S6.sync(fn())
+            T[k].append(time.perf_counter() - t1)
+    med = {k: sorted(x)[n // 2] for k, x in T.items()}
+    out = {"median_s": med, "n": n}
+    out.update({"%s_over_f" % k: med[k] / med["f"] for k in fns if k != "f"})
+    del W, v
+    return out
+
+
+def install_sweno(cx, k):
+    """WRES +sweno<k>: the smoothed WENO5-Z weights (block comment above), delta_w = 10^-k, in the live
+    reconstruct_xi of the residual (no custom JVP: the tangent is the exact JVP of the smoothed formula).  Every jit
+    traced before is cleared (jax.clear_caches) so ops._f / ops._jC retrace through the new method; checked: f(u0)
+    after == a fresh jit of the residual, and the change against the stock f(u0) is recorded.  k = None installs
+    the wrapper with the stock formula (identity check: must equal base bitwise)."""
+    jax, jnp, np_ = Z.jax, Z.jnp, Z.np
+    RC = cx.ops.RC
+    rs = RC.ss.convective_flux_solver.reconstruction_stencil
+    assert type(rs).__name__ == "WENO5Z", ("WRES +sweno needs the WENO5-Z stencil", type(rs).__name__)
+    u0 = cx.S.u
+    f_ref = jax.jit(RC.f)(u0)
+    prev = rs.reconstruct_xi
+    delta = None if k is None else 10.0 ** (-int(k))
+    SWENO.update(on=True, delta=delta, k=k)
+
+    def new(buffer, axis, j, dx=None, **kw):
+        d = SWENO["delta"]
+        if d is None:
+            return prev(buffer, axis, j, dx=dx, **kw)
+        u = [buffer[s] for s in rs.s_[j][axis]]
+        b0, b1, b2 = rs.smoothness(*u)
+        t5 = jnp.sqrt(jnp.square(b0 - b2) + d * d)
+        a0 = rs._dr[0] * (1.0 + t5 / (b0 + d))
+        a1 = rs._dr[1] * (1.0 + t5 / (b1 + d))
+        a2 = rs._dr[2] * (1.0 + t5 / (b2 + d))
+        one = 1.0 / (a0 + a1 + a2)
+        p0, p1, p2 = rs.polynomials(*u)
+        return a0 * one * p0 + a1 * one * p1 + a2 * one * p2
+    new._e2_stable_tangent = False if delta is not None else getattr(prev, "_e2_stable_tangent", False)
+    new._e31_sweno = delta
+    rs.reconstruct_xi = new
+    jax.clear_caches()
+    S6 = Z.S6
+    f_aft = S6.sync(cx.ops._f(u0))
+    f_fresh = S6.sync(jax.jit(RC.f)(u0))
+    j_aft = S6.sync(cx.ops._jC(u0, f_aft))
+    nr = float(jnp.sqrt(jnp.sum(f_ref * f_ref)))
+    nrm = S6.Norm(u0)
+    info = {"arm": "sweno", "k": k, "delta_w": delta,
+            "formula": "tau5 = sqrt((b0-b2)^2 + delta^2), alpha_k = d_k (1 + tau5/(b_k + delta)), omega = alpha/sum"
+            if delta is not None else "stock (installed, off)",
+            "ops_f_retraced_equals_fresh_jit_bitwise": bool(np_.array_equal(np_.asarray(f_aft), np_.asarray(f_fresh))),
+            "f_u0_rel_change_vs_stock": float(jnp.sqrt(jnp.sum((f_aft - f_ref) ** 2))) / nr,
+            "f_u0_change_scheme_norm": float(nrm(f_aft - f_ref)),
+            "f_u0_change_times_h_rk3_scheme_norm": float(nrm(f_aft - f_ref)) * float(cx.S.h_rk3),
+            "f_u0_bitwise_equal_stock": bool(np_.array_equal(np_.asarray(f_aft), np_.asarray(f_ref))),
+            "tangent_finite": bool(Z.F.finite(j_aft))}
+    assert info["ops_f_retraced_equals_fresh_jit_bitwise"], ("WRES +sweno: ops._f was not retraced", info)
+    if delta is None:
+        assert info["f_u0_bitwise_equal_stock"], ("WRES +sweno installed-off changed f", info)
+    del f_ref, f_aft, f_fresh, j_aft
+    return info
+
+
 # ---------------------------------------------------------------- E36 instruments (every cell)
 INSTR = {"on": False, "fns": None, "capw": None, "iter": [], "prev_masks": None, "prev_om": None, "prev_bs": None,
          "prev_hc": None, "t": 0.0}
@@ -1588,7 +2026,7 @@ def install_instruments36(cx, hllc=False):
             y = prev(buffer, axis, j, dx=dx, **kw)
             if CAPW["on"]:
                 us = [buffer[sl] for sl in rs.s_[j][axis]]
-                om, bd = weno_weights(*us, dr=dr, eps=eps)
+                om, bd = weno_weights(*us, dr=dr, eps=eps, delta=SWENO["delta"] if SWENO["on"] else None)
                 CAPW["list"].append(jnp.stack(om))
                 CAPW["bs"].append(jnp.sign(bd).astype(jnp.int8))
             return y
@@ -1790,6 +2228,8 @@ def ramp_start(S, cx, case, u0, dt, M, eid, hermite_first=False):
             rec["failed"], rec["fail_reason"] = True, rec.get("fail_reason") or "non-finite iterate"
         t_cum += sk
         rs = {kk: rec.get(kk) for kk in KEEP_RAMP}
+        if FWR["on"]:                                    # WRES: additive keys, only on +fwr cells
+            rs["fwr"], rs["fwr_f_extra_eq"] = rec.get("fwr"), rec.get("fwr_f_extra_eq")
         rs["size_over_unit"] = sk / cx.S.h_rk3
         rs["hist_nodes_over_unit"] = [x / cx.S.h_rk3 for x in nodes]
         rs["e_est_formula"] = "step-1 fallback (nodes t_n+1 x2, t_n x2, t_n - h: uniform h)"
@@ -2206,8 +2646,9 @@ def run_entry(eid):
         import wins_arms as WINS
         wins, opts = WINS.split_opts(opts)            # canonical order; refuses +e1f03 with +e1f1
     REFMODE["legacy"] = kind in ("SMOKE", "IDCHK", "XDUMP", "XREPLAY")
-    assert set(opts) <= {"lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie",
-                         "perun", "jvp", "e36", "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2"} | set(SLOPE_ARMS), opts
+    assert set(o for o in opts if sweno_k(o) is None) <= {
+        "lim", "weno5z", "allst", "oracle", "ts1", "ts2", "hermite", "hermconv", "conv", "rampie", "perun", "jvp", "e36",
+        "xtan", "xslope", "mech", "lin", "fw", "fwh", "herm2"} | set(SLOPE_ARMS) | set(FWR_ARMS), opts
     E36["xtan"] = ("e36" in opts) or ("xtan" in opts)
     E36["xslope"] = ("e36" in opts) or ("xslope" in opts)
     E36["on"] = E36["xtan"] or E36["xslope"]
@@ -2221,6 +2662,13 @@ def run_entry(eid):
     FW["on"], FW["hllc"] = ("fw" in opts) or ("fwh" in opts), "fwh" in opts     # E36 batch 1b (ORDERS 17:50)
     if FW["on"]:
         assert E36["xtan"] and "weno5z" in opts and not ("fw" in opts and "fwh" in opts) and not E36["lin"],             ("E36 1b +fw / +fwh: needs the exact chord tangent (+e36 / +xtan) and +weno5z; one of the two", opts)
+    fwa, swk = wres_opts(opts)                        # WRES residual arms (rulings R-a / R-b): one per cell
+    FWR.update(on=fwa is not None, enabled=fwa is not None, src=FWR_ARMS[fwa][0] if fwa else None,
+               fix=FWR_ARMS[fwa][1] if fwa else False, W=None, armed=False, step=None, pred_override=None)
+    SWENO.update(on=False, delta=None, k=swk)
+    if fwa is not None or swk is not None:
+        assert E36["xtan"] and E36["xslope"] and "weno5z" in opts and not E36["lin"] and not FW["on"]             and "jvp" not in opts, ("WRES arms run on the exact base +weno5z+e36 only (not +lin / +fw / +fwh / +jvp)",
+                                    opts)
     JVP["on"] = "jvp" in opts
     sl = [o for o in opts if o in SLOPE_ARMS]
     assert len(sl) <= 1, opts
@@ -2267,6 +2715,22 @@ def run_entry(eid):
     O._capture()
     forbid_rk3(cx)
     fw_info = install_fw(cx) if FW["on"] else None    # before ANY tangent is traced (tangent_cost is the first)
+    wres_info = None
+    if fwa is not None or swk is not None:            # WRES: installed before any tangent is traced
+        try:
+            if fwa is not None:
+                wres_info = install_fwr(cx)
+                install_fwr_predictor()
+                wres_info["arm_token"] = fwa
+                wres_info["cost"] = fwr_cost(cx)
+            else:
+                wres_info = install_sweno(cx, swk)
+                wres_info["arm_token"] = "sweno%d" % swk
+        except Exception as ex:
+            import traceback
+            write(eid, {"status": "error:wres_install:%s" % type(ex).__name__, "error": str(ex)[:800],
+                        "traceback": traceback.format_exc()[-3000:]})
+            return 0
     tcost = tangent_cost(cx) if (JVP["on"] or E36["on"]) else None
     if fw_info is not None:
         fw_info["cost"] = tangent_cost_fn(cx, FW["jC"])
@@ -2345,7 +2809,7 @@ def run_entry(eid):
         row["e36"] = {"switches": {"chord_tangent": E36["xtan"], "slope_tangent": E36["xslope"],
                                    "reconstruction": RUN["recon"]}, "mechanism_cell": E36["mech"],
                       "confound_arm_linear": E36["lin"],
-                      "frozen_tangent": fw_info,
+                      "frozen_tangent": fw_info, "wres": wres_info,
                       "tangent_cost": tcost, "instruments": instr_info,
                       "accounting": e36_accounting(row, CASES31[case]["fam"], tcost)}
     if SLOPE["arm"] or kind == "ONE":
@@ -2654,6 +3118,24 @@ def selftest():
     assert acc["fd_equiv_f"] == want_feq and abs(acc["fd_equiv_wall_s"] - want_w) < 1e-12 and         acc["true_tangents"] == 23 and acc["true_f"] == 13, acc
     E36["start_tan"] = 0
     out["e36_accounting_arithmetic"] = "ok"
+    # 4g. WRES tokens and laws (pure python)
+    assert wres_opts(["weno5z", "e36", "fwr_p"]) == ("fwr_p", None)
+    assert wres_opts(["weno5z", "e36", "sweno6"]) == (None, 6) and sweno_k("sweno") is None and \
+        sweno_k("sweno13") is None and sweno_k("swenox") is None and sweno_k("fwr_p") is None
+    for bad in (["fwr_p", "fwr_n"], ["fwr_p", "sweno6"], ["sweno6", "sweno4"]):
+        try:
+            wres_opts(bad)
+            raise RuntimeError("accepted %r" % bad)
+        except AssertionError:
+            pass
+    lw_ = {"c_v": 2}
+    assert fwr_law({}, lw_) == (0, 0, 0)
+    assert fwr_law({"fwr": {"n_wcap": 1}}, lw_) == (1, 0, 1)
+    assert fwr_law({"fwr": {"n_wcap": 1, "fix": {"n_K": 3}}}, lw_) == (3, 8, 11)
+    r_ = {"passes": 2, "inner_its_per_pass": [2, 1]}
+    assert fd_equiv(r_, "K", False, False) == 2 * 3 + 2 * 3
+    assert fd_equiv(dict(r_, fwr_f_extra_eq=11), "K", False, False) == 2 * 3 + 2 * 3 + 11
+    out["wres_tokens_laws"] = "ok"
     # 5. spec constants
     assert GUARD_C == {"H": 1e-3, "S": 1e-3, "K": 1e-2} and CV == {"H": 1, "S": 2, "K": 2}
     assert json.load(open(os.path.join(GATECFG, "config.json")))["set"] == "pe_pfloor"

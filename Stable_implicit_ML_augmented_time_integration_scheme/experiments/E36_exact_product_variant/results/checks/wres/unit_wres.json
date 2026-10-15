@@ -1,0 +1,136 @@
+{
+ "1_install_fwr": {
+  "install_info": {
+   "arm": "fwr",
+   "weights": "WENO5-Z weights frozen in the residual, slope and chord within a step",
+   "stencil_class": "WENO5Z",
+   "prev_stable_tangent": true,
+   "reconstruction_calls_per_f": 6,
+   "weight_bytes": 82944,
+   "f_u0_bitwise_unchanged": true,
+   "exact_tangent_u0_bitwise_unchanged": true,
+   "wcap_f_equals_f_bitwise": false,
+   "f_frozen_at_own_weights_bitwise": false,
+   "f_frozen_at_own_weights_rel": 4.2787149792143875e-16,
+   "frozen_tangent_vs_exact_rel_along_f0": 0.19449180343561054,
+   "frozen_tangent_finite": true
+  },
+  "f_stock_bitwise_with_wrapper": true,
+  "tangent_stock_bitwise_with_wrapper": true,
+  "f_frz_at_own_weights_bitwise": false,
+  "f_frz_at_own_weights_rel": 4.2787149792143875e-16,
+  "reconstruction_calls_per_f": 6
+ },
+ "2_fd_jacobian_frozen_residual": {
+  "frozen_fd_rel_err_by_h": {
+   "1e-02": 0.0002889765500955526,
+   "1e-03": 2.8930620589666125e-06,
+   "1e-04": 2.893095343497054e-08,
+   "1e-05": 2.8949842155059387e-10,
+   "1e-06": 6.168237842142265e-11,
+   "1e-07": 6.682777771895172e-10
+  },
+  "frozen_best": 6.168237842142265e-11,
+  "live_fd_rel_err_by_h": {
+   "1e-02": 0.3023896601887495,
+   "1e-03": 0.06451396618179715,
+   "1e-04": 0.003734661318102194,
+   "1e-05": 7.474558815026331e-06,
+   "1e-06": 7.475304218320109e-08,
+   "1e-07": 1.0672636267713579e-09
+  },
+  "live_best": 1.0672636267713579e-09,
+  "frozen_vs_live_tangent_rel": 0.38843239086646497,
+  "criterion": "frozen best <= 1e-7"
+ },
+ "3_fd_jacobian_weights_from_other_state": {
+  "fd_rel_err_by_h": {
+   "1e-02": 0.00021334841960654138,
+   "1e-03": 2.135349642875832e-06,
+   "1e-04": 2.1353634015464194e-08,
+   "1e-05": 2.1391474617141504e-10,
+   "1e-06": 6.077276400919267e-11,
+   "1e-07": 6.184858184597857e-10
+  },
+  "best": 6.077276400919267e-11,
+  "affinity_defect_rel": 0.7386630261946326,
+  "note": "f_frz(.; W) is linear in the buffer -> f_frz(u + v) - f_frz(u) - J v is the flux nonlinearity only: not zero; the FD test is the criterion"
+ },
+ "4_sweno": {
+  "off": {
+   "install_info": {
+    "arm": "sweno",
+    "k": null,
+    "delta_w": null,
+    "formula": "stock (installed, off)",
+    "ops_f_retraced_equals_fresh_jit_bitwise": true,
+    "f_u0_rel_change_vs_stock": 0.0,
+    "f_u0_change_scheme_norm": 0.0,
+    "f_u0_change_times_h_rk3_scheme_norm": 0.0,
+    "f_u0_bitwise_equal_stock": true,
+    "tangent_finite": true
+   },
+   "fd_rel_err_by_h": {
+    "1e-02": 0.3023896601887495,
+    "1e-03": 0.06451396618179715,
+    "1e-04": 0.003734661318102194,
+    "1e-05": 7.474558815026331e-06,
+    "1e-06": 7.475304218320109e-08,
+    "1e-07": 1.0672636267713579e-09
+   },
+   "best": 1.0672636267713579e-09,
+   "f_rel_change_vs_stock": 0.0,
+   "bitwise_equal_stock_f": true,
+   "bitwise_equal_stock_tangent": true
+  },
+  "k6": {
+   "install_info": {
+    "arm": "sweno",
+    "k": 6,
+    "delta_w": 1e-06,
+    "formula": "tau5 = sqrt((b0-b2)^2 + delta^2), alpha_k = d_k (1 + tau5/(b_k + delta)), omega = alpha/sum",
+    "ops_f_retraced_equals_fresh_jit_bitwise": true,
+    "f_u0_rel_change_vs_stock": 5.305503400430744e-05,
+    "f_u0_change_scheme_norm": 0.0043385467802329845,
+    "f_u0_change_times_h_rk3_scheme_norm": 4.338546780232985e-06,
+    "f_u0_bitwise_equal_stock": false,
+    "tangent_finite": true
+   },
+   "fd_rel_err_by_h": {
+    "1e-02": 0.2997979360778286,
+    "1e-03": 0.06354949992147996,
+    "1e-04": 0.0037174554838476895,
+    "1e-05": 8.180331147607345e-06,
+    "1e-06": 8.144599458405712e-08,
+    "1e-07": 1.1013290412763393e-09
+   },
+   "best": 1.1013290412763393e-09,
+   "f_rel_change_vs_stock": 5.3055034004307426e-05
+  },
+  "k4": {
+   "install_info": {
+    "arm": "sweno",
+    "k": 4,
+    "delta_w": 0.0001,
+    "formula": "tau5 = sqrt((b0-b2)^2 + delta^2), alpha_k = d_k (1 + tau5/(b_k + delta)), omega = alpha/sum",
+    "ops_f_retraced_equals_fresh_jit_bitwise": true,
+    "f_u0_rel_change_vs_stock": 0.0029865806265332055,
+    "f_u0_change_scheme_norm": 0.24422601934624827,
+    "f_u0_change_times_h_rk3_scheme_norm": 0.0002442260193462483,
+    "f_u0_bitwise_equal_stock": false,
+    "tangent_finite": true
+   },
+   "fd_rel_err_by_h": {
+    "1e-02": 0.18965451065435449,
+    "1e-03": 0.02879617621455832,
+    "1e-04": 0.0017818102579460913,
+    "1e-05": 1.796960098058848e-05,
+    "1e-06": 1.794422806904522e-07,
+    "1e-07": 1.9767062122094968e-09
+   },
+   "best": 1.9767062122094968e-09,
+   "f_rel_change_vs_stock": 0.002986580626533205
+  }
+ },
+ "PASS": true
+}

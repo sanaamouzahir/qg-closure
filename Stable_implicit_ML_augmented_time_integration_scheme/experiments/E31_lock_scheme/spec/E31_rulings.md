@@ -114,6 +114,6 @@ These runs launch on GPU for all cases, alongside the WENO fix options on the WE
 ### 27. (R-b) WENO first, before Stage 1
 "We have to fix the WENO issue before Stage 1: the residual trial, the spatial convergence tests, and the frozen-weight tests go first." The spatial test (cloud at 128³) is already being launched by another lane.
 
-### 26. Reconstruction during the WENO fix; FD-equivalent accounting (14 Oct, late)
+### 28. Reconstruction during the WENO fix; FD-equivalent accounting (14 Oct, late)
 "Yes weno gets fixed and in the meantime the cases approved with linear weight run with that with the pre stage 1 fixes and once weno is fixed it gets the same pre stage1 addons. So everything but the cloud blast slab and weak heater must get weno fixed for them or convergence fixed if the issue comes from that, the rest gets linear weights. Everybody gets exact products, but the wall and f count should count as if we had FD not exact JVP."
 - Coordinator's application: pre-Stage-1 runs use linear upwind-5 on every case (`+e36+lin` on cloud, blast, slab, weak heater); the WENO5-Z versions of those four get the same add-ons once the WENO fix is approved (held queue). Accounting = the E36 §3 FD-equivalent rule already coded (`e36_accounting` / `fd_equiv`: the family's FD f-law on the run's own n_p, n_K; wall with the tangents' time replaced by FD-f time). This SUPERSEDES the coordinator's earlier reading under ruling 25 ("one tangent = one f, tangent wall / 3"), which is withdrawn.

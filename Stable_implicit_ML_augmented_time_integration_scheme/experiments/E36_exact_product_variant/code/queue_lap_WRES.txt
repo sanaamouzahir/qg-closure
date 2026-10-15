@@ -1,0 +1,26 @@
+# WRES laptop queue: '<est_gb> <tag> <script> <args>'. Run by e36_wres_queue.sh (gated on free RAM and on no other
+# E36 laptop python process; never kills). Failures are recorded and the queue continues (eval reports them).
+# 1. identity: runner switch-off on the S path (vs E35's fingerprints of the previous runner)
+2.0 w_idS e36_lap.py idS ../results/checks/wres/idS_TGVm_64_x10.json
+# 2. WENO switch-off identity, SLABprm_64 1x and BLOBcm_64 1x, 3 intervals (base with the new runner first)
+3.1 w_slab_base e36_wres_lap.py wz SLABprm_64 1 3 base ../results/checks/wres/wz_SLABprm_64_x1_base.json
+3.1 w_slab_fwroff e36_wres_lap.py wz SLABprm_64 1 3 fwroff ../results/checks/wres/wz_SLABprm_64_x1_fwroff.json
+3.1 w_slab_swenooff e36_wres_lap.py wz SLABprm_64 1 3 swenooff ../results/checks/wres/wz_SLABprm_64_x1_swenooff.json
+3.4 w_slab_fwr_p e36_wres_lap.py wz SLABprm_64 1 3 fwr_p ../results/checks/wres/wz_SLABprm_64_x1_fwr_p.json
+3.4 w_slab_fwr_fix e36_wres_lap.py wz SLABprm_64 1 3 fwr_fix ../results/checks/wres/wz_SLABprm_64_x1_fwr_fix.json
+3.1 w_slab_sweno4 e36_wres_lap.py wz SLABprm_64 1 3 sweno4 ../results/checks/wres/wz_SLABprm_64_x1_sweno4.json
+3.1 w_blob_base e36_wres_lap.py wz BLOBcm_64 1 3 base ../results/checks/wres/wz_BLOBcm_64_x1_base.json
+3.1 w_blob_fwroff e36_wres_lap.py wz BLOBcm_64 1 3 fwroff ../results/checks/wres/wz_BLOBcm_64_x1_fwroff.json
+3.1 w_blob_swenooff e36_wres_lap.py wz BLOBcm_64 1 3 swenooff ../results/checks/wres/wz_BLOBcm_64_x1_swenooff.json
+# 3. arms ON: f-law per step, G_live / G0, one-step difference vs base (SLABprm_64 1x; cloud 1x fwr_p and fwr_fix)
+3.4 w_slab_fwr_n e36_wres_lap.py wz SLABprm_64 1 3 fwr_n ../results/checks/wres/wz_SLABprm_64_x1_fwr_n.json
+3.1 w_slab_sweno6 e36_wres_lap.py wz SLABprm_64 1 3 sweno6 ../results/checks/wres/wz_SLABprm_64_x1_sweno6.json
+3.4 w_blob_fwr_p e36_wres_lap.py wz BLOBcm_64 1 3 fwr_p ../results/checks/wres/wz_BLOBcm_64_x1_fwr_p.json
+3.4 w_blob_fwr_fix e36_wres_lap.py wz BLOBcm_64 1 3 fwr_fix ../results/checks/wres/wz_BLOBcm_64_x1_fwr_fix.json
+# 4. beta statistics + sweno f change (delta_w record), real-state Jacobian consistency of the frozen residual
+2.8 w_beta_KHr e36_wres_lap.py beta KHr_64 ../results/checks/wres/beta_KHr_64.json
+2.8 w_beta_BLOB e36_wres_lap.py beta BLOBcm_64 ../results/checks/wres/beta_BLOBcm_64.json
+2.8 w_beta_SLAB e36_wres_lap.py beta SLABprm_64 ../results/checks/wres/beta_SLABprm_64.json
+2.8 w_beta_B2 e36_wres_lap.py beta B2_64 ../results/checks/wres/beta_B2_64.json
+3.0 w_fdreal e36_wres_lap.py fdreal SLABprm_64 ../results/checks/wres/fdreal_SLABprm_64.json
+1.0 w_eval e36_wres_lap.py eval
