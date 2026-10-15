@@ -192,3 +192,8 @@ Consistency checks first (L003):
 - If E_deg3 fails on transients, the fallbacks are the degree-4 two-real-pole candidate (fit 8.2e-3, A-stable) or the locked E. Not the refit.
 - Sanaa's words: "yes i agree with your recomendation".
 - Sanaa 2026-10-15 ~19:10 ("agreed"): X3 item 2a ORCD spectrum job (x3_spectrum.slurm, ~1.5 GPU-h; weak heater + fine-grid growth modes) is HELD, not launched. Run it only if the hot bump (job 26002023) rejects E_deg3 and the locked E is kept; drop it if E_deg3 is adopted.
+
+## Sanaa ruling 2026-10-15 ~19:35 — X4 strong-heater ladders and Taylor–Green P9 approved (after the running jobs)
+- Sanaa (verbatim): "i mean since i am going to leave, this cna go after the currently running ones - the strong-heater estimator ladders and the Taylor–Green P9 queue"
+- APPROVED, to start after 26002022 / 26002023 / 26002024 / 26002025 (afterany): the strong-heater embedded-estimator ladders (+embnd / +embest, queue_R_x4_embest_dedup.txt, 21 ids: the 32 E1-factor ids already in the submitted tolerance ladder 26002024 removed) and the Taylor–Green P9 + hpred queue (queue_R_x4_tgv.txt, 19 ids, as is). Both on the versioned runner e31_run_x3.py.
+- Lifts the 2026-10-15 hold on these two queues only. The X3 spectrum job and the A-stable refit stay held.

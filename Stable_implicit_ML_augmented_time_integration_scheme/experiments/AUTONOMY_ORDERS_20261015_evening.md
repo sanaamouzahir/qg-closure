@@ -30,3 +30,5 @@ A cheap, accurate scheme with the theoretical guarantees: E_deg3 (e = −1/32, T
 
 ## Morning report for Sanaa
 Per-case results with numbers, including the hot-bump verdict on E_deg3, the multigrid per-step counts (for the solvability sentence), the tolerance-ladder order, the Stage-1 results, the WENO-fix extension verdict, the E-form/W-form audit, the admissibility guard, the GPU-h spent, and the open decisions.
+
+- Amendment ~19:35: Sanaa, verbatim: "i mean since i am going to leave, this cna go after the currently running ones - the strong-heater estimator ladders and the Taylor–Green P9 queue". Both are APPROVED, to run AFTER the X3/X4 jobs 26002022 (multigrid), 26002023 (hot bump), 26002024 (tolerance ladder), 26002025 (split): e31_X4heat (strong-heater embnd/embest ladders, deduplicated against the already-submitted tolerance ladder) and e31_X4p9 (Taylor–Green P9 + hpred). The X3 spectrum job and the A-stable refit stay HELD. READY note: E31 LOG [X4heat/X4p9 READY 2026-10-15 ~19:50].

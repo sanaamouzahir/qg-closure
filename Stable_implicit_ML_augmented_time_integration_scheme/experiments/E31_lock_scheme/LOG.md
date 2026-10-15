@@ -1764,3 +1764,54 @@ Checks run for this note:
 - Queue: code/queue_R_x4g_admguard.txt 2f9d5910, 11 ids, ~0.26 GPU-h: identity n43 (must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP), on-path identity n3+admguard (same numbers), hot SMOKE hpred+admguard; Block A E_deg3+HEM-S and locked E at 1000x/750x (+admguard; predicted silent = bitwise equal to the X4hot twins; droppable); Block B +hpred / +psbdf2 at 1000x/750x (+admguard).
 - Deploy (sha-checked): code/e31_run_x4g.py code/e31_job_x4g.slurm code/queue_R_x4g_admguard.txt ../X4_hem_novelty/scheme/code/x4s_admguard.py. Launch after Sanaa: sbatch -J e31_X4g -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4g_admguard.txt,E31_NICE=200 e31_job_x4g.slurm
 - Not built (the change the records point to): a positivity-damped Newton update per pass (E16 arm iii was undone by item 2; item 2 is off under +e36).
+
+## [X4heat/X4p9 READY 2026-10-15 ~19:50] strong-heater estimator ladders (deduplicated) + Taylor–Green P9/hpred, after the X3/X4 jobs (Opus, lane R)
+- Approval: Sanaa ~19:35, verbatim: "i mean since i am going to leave, this cna go after the currently running ones - the strong-heater estimator ladders and the Taylor–Green P9 queue". Recorded in spec/E31_rulings.md and AUTONOMY_ORDERS_20261015_evening.md. Spectrum job and refit stay held.
+- **Strong heater:** `code/queue_R_x4_embest_dedup.txt` sha256 ddc6e387cc683bb26c0e8e7b2f1ebda38369939b7be86dd967551989624458ac, 21 ids, ASCII LF. Source queue_R_x4_embest.txt f2e997a3 (53 ids) is not edited.
+  - Removed: the 32 ids also in queue_R_x3_e1sweep.txt (0162e947, running as 26002024). Kept: fresh identity n37 at the head (unused anywhere), 2 GPU self-checks, 9 embnd + 9 embest rungs. 53 - 32 = 21.
+  - GPU-h ~4.64 (was 9.94): embnd 2.05 + embest 2.48 + identity/self-checks/start-up 0.11. Consistency: 9.94 - 5.3 (the X3 part, per the source header) = 4.64.
+  - Removed ids:
+    - OURS|H1_128|x1000|ext+e36+e1f1
+    - OURS|H1_128|x1000|ext+e36+e1f03
+    - OURS|H1_128|x1500|ext+e36+e1f1
+    - OURS|H1_128|x1500|ext+e36+e1f03
+    - OURS|H1_128|x2250|ext+e36+e1f1
+    - OURS|H1_128|x2250|ext+e36+e1f03
+    - OURS|H1_128|x2600|ext+e36+e1f1
+    - OURS|H1_128|x2600|ext+e36+e1f03
+    - OURS|H1_128|x50|base+e36+e1f1
+    - OURS|H1_128|x50|base+e36+e1f03
+    - OURS|H1_128|x20|base+e36+e1f1
+    - OURS|H1_128|x20|base+e36+e1f03
+    - OURS|H1_128|x10|base+e36+e1f1
+    - OURS|H1_128|x10|base+e36+e1f03
+    - OURS|H1_128|x450|base+e36+e1f001
+    - OURS|H1_128|x450|base+e36+e1f0001
+    - OURS|H1_128|x90|base+e36+e1f001
+    - OURS|H1_128|x90|base+e36+e1f0001
+    - OURS|H1_128|x1000|ext+e36+e1f001
+    - OURS|H1_128|x1000|ext+e36+e1f0001
+    - OURS|H1_128|x1500|ext+e36+e1f001
+    - OURS|H1_128|x1500|ext+e36+e1f0001
+    - OURS|H1_128|x2250|ext+e36+e1f001
+    - OURS|H1_128|x2250|ext+e36+e1f0001
+    - OURS|H1_128|x2600|ext+e36+e1f001
+    - OURS|H1_128|x2600|ext+e36+e1f0001
+    - OURS|H1_128|x50|base+e36+e1f001
+    - OURS|H1_128|x50|base+e36+e1f0001
+    - OURS|H1_128|x20|base+e36+e1f001
+    - OURS|H1_128|x20|base+e36+e1f0001
+    - OURS|H1_128|x10|base+e36+e1f001
+    - OURS|H1_128|x10|base+e36+e1f0001
+- **Taylor–Green P9 + hpred:** `code/queue_R_x4_tgv.txt` sha256 7a73c17040fc4d78efc3749aada67cef27d668b795cd72febb9d7a9c759dd251, 19 ids as is, identity n38 at the head, ~3.5 GPU-h.
+- Total ~8.1 GPU-h. Both jobs run on e31_job_x3.slurm (versioned runner), nice 200; X3 chains keep priority.
+- **Dry parse** (laptop, fresh python per id, e31_run_x3.run_entry with side-effect stubs, stopped at setup_process before jax): 21/21 + 19/19 reach the setup stub; 0 refused; embnd/embest import x4s_switch and load the EW_omega file; p9pc/p9pc20 import x4s_p9; controls import no x4s module.
+- **Code on ORCD (18:00 deploy, shas in [X3 READY ~17:45] and [X3/X4 DEPLOY ~18:00]):** e31_run_x3.py 151f52a4, e31_job_x3.slurm a9b2c156, x4s_switch.py 37a73810, x4s_p9.py 6bd76062, numerics_lf/rHEM2_estimator_EWomega_v1.json 8bf0a188. Local shas identical. Pre-existing, read by the live runner too: E27 sets/pe_pfloor.json, gatecfg/config.json, E8 e8_formulas. The deduped queue has no E1-factor token, so WINS/wins_arms.py and X1 x1_run.py are not needed.
+- **Missing on ORCD: only the two queue files.** No code deploy.
+- **Payload:** `code/payload_x4heat_p9.sh` (sha in the commit). ONE call: `ORCD_LANE=R bash experiments/E27_order4_recovery/code/orcd_call.sh < experiments/E31_lock_scheme/code/payload_x4heat_p9.sh`. It:
+  1. verifies the 5 code shas above plus live e31_run.py dfcedb81 on ORCD (abort on mismatch, nothing written);
+  2. writes both queue files from data heredocs to .new, sha256-gates them against the local shas, then moves them (aborts if a file exists with another sha);
+  3. refuses if e31_X4heat / e31_X4p9 is already in squeue;
+  4. submits, from code/: `sbatch -J e31_X4heat -p mit_normal_gpu --nice=200 --dependency=afterany:26002022:26002023:26002024:26002025 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_embest_dedup.txt,E31_NICE=200 e31_job_x3.slurm` and the same with `-J e31_X4p9`, `E31_QUEUE=queue_R_x4_tgv.txt`.
+  - Dependency detail: the list is those four ids that squeue still knows, plus any live successor generation of those chains (job names e31_X3pc / e31_X4hot / e31_X3e1 / e31dhx3). A plain afterany on the gen-1 ids alone would not wait for a successor, and a purged finished id makes sbatch reject the flag.
+- First checks on landing: n37 / n38 identity must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP that chain; SMOKE self-checks status ok with the f-law held; P9 end-state error equals the control's to the solve tolerance.
