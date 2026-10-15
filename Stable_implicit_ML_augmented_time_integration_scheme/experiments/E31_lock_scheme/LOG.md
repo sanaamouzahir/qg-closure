@@ -1547,3 +1547,10 @@ Order (Sanaa ~13:00 15 Oct): "run weno fix at the steps where weno5-Z failed". A
 - Caveat: linear-cell errors are measured against the linear reference (different f), so (ii) compares two errors against different references. The table will label it.
 - Reductions over finite entries only (L016); the n24 identity and an in-run vs offline rescore spot check come before any verdict (L003).
 - WRES-EXT READY commit: 1ef8a55e (queue sha256 86c5489c...).
+
+## [HB 2026-10-15 13:14] (Sonnet monitor)
+- ORCD (one call, lane HB, ok): ALL PENDING, none started. DXA chain 25946266 gate1 (Priority), 25946267 gate2 (Priority), 25946268/69 DS refs (Dependency), 25946270 chk2 (Priority), 25946271 (Dependency), 25946272 (Dependency); WINS 25915687 PENDING (mit_preempt, Priority). No grid-check reference job finished. No new ORCD results.
+- Laptop python: 6 procs: E35 march_KHm_64_x10_base (2 procs, runner still the old one, no jaxok gate), x3_spectrum H1_128, check_item1 u1/spd (X3), one -c helper.
+- queue_LO1.failed: 9 lines (all 3d_N16/N32 base/phi); every log ends "ImportError: DLL load failed while importing _jax: An Application Control policy has blocked this file." = Smart App Control. Queue itself EMPTY since 12:31 (1D table done rc=0).
+- E35: queue_E35.failed 46 lines (39 SAC failures per diagnosis 12:55, plus earlier); items still being launched; SAC decision pending Sanaa.
+- Lanes: Stage 1 four cases + WRES-EXT: READY-NOT-LAUNCHED (deploy blocked by permission rule). DXALL-FIX chain: OK (queued). WINS 25915687: OK (queued). VID: RESULTS-LANDED-NOT-PROCESSED (new videos_group_meeting renders + _step_size_summary PNGs, 13:44). X3: OK (running, LOG 12:54). L-O1: IDLE-WITH-WORK-LEFT (3D arms blocked by SAC). E35 laptop: READY-NOT-LAUNCHED, blocker SAC.
