@@ -1381,3 +1381,49 @@ e31_CDXref 25873103 still RUNNING at 2:55 (over the ~2.4 h estimate for two arms
 - Against TGVL_64's temporal error bars: the reference bar e_ref = 2.8e-12 (stage-0 at T), ratio 3.4e8 -> 5.2e8. Our scheme's error at the coarse ceiling OURS|TGVL_64|x98|ext+e36 is 9.94e-6 (unit 588): the dx difference is ~100-145x larger. One coarse time unit changes the state by 1.0e-4 (scheme norm), so d is ~10-14 units of evolution.
 - Verdict (stage1/preS1_judge.py --no-wins-regen, results/preS1_verdicts.json): TGVL_64 pass, TGVL_128 pass (resolves: 1.44e-3 <= 1e-2; documented; dominates = true, but no designed rung pairs for TGVL, so no ceiling change is measurable: restriction diff only). Only these two entries changed vs the 23:14 file (799 cells read, 0 contradictions).
 - Caveats stated with the verdict: (1) grid error dominates the time error by ~2 orders at the ceiling, so all TGVL accuracy numbers are vs the same-grid reference (time-integration error, not PDE error). (2) Coverage is t <= 1.3224 = the full TGVL_128 extended window (1200 units) but only units 0..300 of TGVL_64's 600-unit extended window; the ceiling unit 588 lies outside it (growth is smooth and monotone, ~1.5x over the covered span). (3) TGVL_128 pass is inferred from 64^3 resolving (no 256^3). stage1_ready stays false: wins pending.
+
+## [DXA] 2026-10-15 00:05 EDT - DXALL-FIX READY 5187e207 + checks logged (Opus code lane)
+**Why the state check (25879401) failed: not a real failure.**
+- ORCD read 23:54, lane DXALL. TGVL pair: identity 2.1e-16; totals vs P3 ok / ok; t and h equal.
+- The fine state TGVr_128 has `builder_ok` False: its E4 state.json says verified False, and there is no E4 setup/ACCEPTED_STATES.json.
+- The project admits TGVr_128 by a different rule: E5's own wrapper-vs-stepper verification VSTEP|TGVr_128 = pass (e8_worker: allow_unverified iff tgv128_verified()). It is the state every TGVL_128 cell already runs on.
+- My gate omitted that rule. It also failed the whole job (exit 4), and the single afterok cancelled the refs of the four PASSED pairs. That was my design error.
+- VSTEP could not be read on the login node (no numpy in system python3). The rerun check below records it.
+
+**Fix (commit 5187e207, no co-author trailer).**
+- `DXA/dxa_state_check.py`: the admission is now "builder verified | E4 ACCEPTED_STATES | E5 VSTEP pass (TGVr_128 only)", and the basis is recorded per state. It prints one "== DXA STATE CHECK <pair> PASS|FAIL" line per pair and exits 0 once written, so nothing can chain afterok on the whole check.
+- `DXA/dxa_gate.py` (new): `dxa_gate.py <cases>` exits 0 iff every named case passed. Pairs are read from state_check.json; HOT from hot_prep.json (PASS on ORCD). Each reference chain waits on its own gate, so one case's failure cancels only that case.
+- `DXA/dxa_unit.py`: 7/7 PASS. Item 7 is the gate: KHr,B2 -> 0; H1,Q1a,HOT -> 4 without hot_prep, then 0 with it; TGVL fail -> 4; unknown case -> 2. Admission: TGVr_128 unverified is admitted only with VSTEP pass, the rule does not apply to other states, and ACCEPTED_STATES still works. Item 6 (identity vs pre-DXA c35e80c8) is unchanged: +5 / +5 / +6 keys, DS 183 and DH 98 default entries identical.
+- Deploy sha256: DXA/dxa_state_check.py b9f68703007c86b2872c05f1a6c1f256bdbcdcd233570376e8383f59c34432a6, DXA/dxa_gate.py 30eb10efb130337b475c3ac25663b964011974ef16e9e5ce2028f52ff1b02200. Nothing else changes; the DXA deploy of d75c5ac2 stays.
+
+**Resubmission (launcher; ORCD_LANE=DXALL; `--nice=0` on every sbatch; one call per 30 min, so deploy in one call and submit in the next).**
+L = $HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/E31_lock_scheme/logs, PY = $HOME/Stable_implicit_ML_augmented_time_integration_scheme/env/bin/python. All from E31_lock_scheme/code/ unless noted.
+0. Deploy: `ORCD_LANE=DXALL bash code/deploy_e31.sh code/DXA/dxa_state_check.py code/DXA/dxa_gate.py`
+1. Gate for the DS refs (reads the existing state_check.json, where KHr and B2 PASS):
+   `G1=$(sbatch --parsable -J e31_DXAgate1 -p mit_normal -c 1 --mem=2G -t 00:10:00 --nice=0 -o $L/%x.%j.log --wrap "$PY DXA/dxa_gate.py KHr,B2")`
+2. Gate for the DH refs (H1 / Q1a PASS; HOT prep PASS):
+   `G2=$(sbatch --parsable -J e31_DXAgate2 -p mit_normal -c 1 --mem=2G -t 00:10:00 --nice=0 -o $L/%x.%j.log --wrap "$PY DXA/dxa_gate.py H1,Q1a,HOT")`
+3. DS refs, from code/DS/:
+   `R1=$(sbatch --parsable -J e31_DXAdsref -p mit_normal_gpu --nice=0 --dependency=afterok:$G1 --export=ALL,E31DS_CASES=KHr_128:B2_128 ds_job.slurm)`
+4. DH refs, from code/DH/:
+   `R2=$(sbatch --parsable -J e31_DXAdhref --nice=0 --dependency=afterok:$G2 --export=ALL,E31DH_CASES=H1_64:Q1a_64:HOT_128 dh_job_dxa.slurm)`
+5. State check rerun with the admission fix (record only; it gates nothing now):
+   `C2=$(sbatch --parsable -J e31_DXAchk2 -p mit_normal -c 2 --mem=16G -t 00:30:00 --nice=0 -o $L/%x.%j.log --wrap "$PY DXA/dxa_state_check.py")`
+6. TGVL: gated on its own pair, then its diff is refreshed. TGVL needs no new refs; dx_diff_TGVL.json already exists from e31_DXAtgv.
+   `sbatch -J e31_DXAtgv2 -p mit_normal -c 2 --mem=16G -t 00:30:00 --nice=0 --dependency=afterok:$C2 -o $L/%x.%j.log --wrap "$PY DXA/dxa_gate.py TGVL && $PY DXA/dxa_dx_diff.py --cases TGVL"`
+   - If the log shows "DXA GATE TGVL FAIL (... admission none)", VSTEP|TGVr_128 is not pass: report it, do not override.
+7. dx diagnostic, afterany so that one chain cannot cancel the other cases:
+   `sbatch -J e31_DXAdx -p mit_normal -c 2 --mem=16G -t 01:00:00 --nice=0 --dependency=afterany:$R1:$R2 -o $L/%x.%j.log --wrap "$PY DXA/dxa_dx_diff.py --cases KHr,B2,H1,Q1a,HOT"`
+   - Exit 3 = refs still on a successor job (HOT h/8 is ~4.4 h): rerun the same line when `e31_dh.py --remaining` (E31DH_CASES set) and `e31_ds.py --remaining` (E31DS_CASES set) read 0.
+- The cells chain e31_DXA (25879404 running, successor 25886083 pending) stays as is. Its entries skip refs that do not exist.
+
+**Rescore of the cells that ran without refs.** Run once BOTH ref chains have finished (both --remaining 0), as a CPU job from code/:
+`sbatch -J e31_DXArsc -p mit_normal -c 2 --mem=16G -t 01:00:00 --nice=0 -o $L/%x.%j.log --wrap "$PY e31_rescore.py R OURS__KHr_128__x75__base+e36 OURS__KHr_128__x100__base+e36 OURS__KHr_128__x308__base+e36 OURS__KHr_128__x150__base+e36 OURS__KHr_128__x200__base+e36 OURS__B2_128__x1__base+e36+lin OURS__B2_128__x2__base+e36+lin OURS__B2_128__x4__base+e36+lin OURS__B2_128__x10__base+e36+lin OURS__H1_64__x653__ext+e36 OURS__H1_64__x754__ext+e36 OURS__H1_64__x1__base+e36 OURS__Q1a_64__x100__ext+e36+lin OURS__Q1a_64__x135__ext+e36+lin OURS__Q1a_64__x12__base+e36+lin OURS__Q1a_64__x5__base+e36+lin OURS__Q1a_64__x1__base+e36+lin OURS__HOT_128__x200__base+e36 OURS__HOT_128__x2450__base+e36 OURS__HOT_128__x9800__base+e36 OURS__HOT_128__x12000__base+e36 OURS__KHr_128__x1__base+e36"`
+- Output: results/R/rescore/<entry>.json. Entries are never touched.
+- Scope: errors only at saved states (end / last good; every interval on HOT_128) with a reference file at that index. HOT_128 9800 / 12000 and KHr_128 2450-type ends beyond the ref window stay pass/fail only.
+- Cells that ran after the refs existed carry in-run errors. Check them with `$PY e31_rescore.py R --verify <ids>`: exit 1 if any relative difference exceeds 1e-12.
+
+**Lessons.**
+- L026 held: the missing record was reported, not passed. The flaw was a gate scoped to ALL cases.
+- Standing fix, now a machine check (unit item 7): every DXA gate is per case.
+- INCIDENT_LOG entry pending: coordinator's call, the file is shared.
