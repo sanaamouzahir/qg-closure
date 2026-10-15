@@ -1,0 +1,116 @@
+{
+ "case": "SLABprm_64",
+ "install_info": {
+  "arm": "fwr",
+  "weights": "WENO5-Z weights frozen in the residual, slope and chord within a step",
+  "stencil_class": "WENO5Z",
+  "prev_stable_tangent": true,
+  "reconstruction_calls_per_f": 6,
+  "weight_bytes": 191692800,
+  "f_u0_bitwise_unchanged": true,
+  "exact_tangent_u0_bitwise_unchanged": true,
+  "wcap_f_equals_f_bitwise": true,
+  "f_frozen_at_own_weights_bitwise": true,
+  "f_frozen_at_own_weights_rel": 0.0,
+  "frozen_tangent_vs_exact_rel_along_f0": 0.26399488011089456,
+  "frozen_tangent_finite": true
+ },
+ "tests": {
+  "weights_at_u0": {
+   "frozen_fd_rel_err_by_h": {
+    "1e-03": "nan",
+    "1e-04": 0.001458855971962763,
+    "1e-05": 0.00012589715089834452,
+    "1e-06": 1.123449084401355e-05,
+    "1e-07": 6.169852850916944e-07,
+    "1e-08": 5.8524023989060486e-08
+   },
+   "frozen_best": 5.8524023989060486e-08,
+   "frozen_nonfinite_h": {
+    "1e-03": {
+     "+": {
+      "min_rho": 0.3628395789895663,
+      "n_rho_le0": 0,
+      "min_rhoe": -0.00043710920200463126,
+      "n_rhoe_le0": 18,
+      "n_f_nonfinite": 620
+     },
+     "-": {
+      "min_rho": 0.36275363761262897,
+      "n_rho_le0": 0,
+      "min_rhoe": -0.00016414631477317012,
+      "n_rhoe_le0": 11,
+      "n_f_nonfinite": 385
+     },
+     "u0": {
+      "min_rho": 0.37682878403042974,
+      "min_rhoe": 0.0009000000051541005
+     }
+    }
+   },
+   "frozen_order_fit": 1.1103097571380647,
+   "live_fd_rel_err_by_h": {
+    "1e-04": 0.059345676571829376,
+    "1e-06": 0.05449552093486791,
+    "1e-08": 0.044899554471309874
+   },
+   "live_best": 0.044899554471309874,
+   "note": "real f also has HLLC / positivity-limiter kinks: a residual mismatch at small h can come from them; the 1e-7 criterion is the unit test's (WENO isolated)"
+  },
+  "weights_at_perturbed_state": {
+   "frozen_fd_rel_err_by_h": {
+    "1e-03": "nan",
+    "1e-04": 0.001458852748347247,
+    "1e-05": 0.00012589685173214772,
+    "1e-06": 1.1234514470765597e-05,
+    "1e-07": 6.169907577906829e-07,
+    "1e-08": 5.852434380048322e-08
+   },
+   "frozen_best": 5.852434380048322e-08,
+   "frozen_nonfinite_h": {
+    "1e-03": {
+     "+": {
+      "min_rho": 0.3628395789895663,
+      "n_rho_le0": 0,
+      "min_rhoe": -0.00043710920200463126,
+      "n_rhoe_le0": 18,
+      "n_f_nonfinite": 620
+     },
+     "-": {
+      "min_rho": 0.36275363761262897,
+      "n_rho_le0": 0,
+      "min_rhoe": -0.00016414631477317012,
+      "n_rhoe_le0": 11,
+      "n_f_nonfinite": 385
+     },
+     "u0": {
+      "min_rho": 0.37682878403042974,
+      "min_rhoe": 0.0009000000051541005
+     }
+    }
+   },
+   "frozen_order_fit": 1.110308602136785,
+   "live_fd_rel_err_by_h": {
+    "1e-04": 0.059345676571829376,
+    "1e-06": 0.05449552093486791,
+    "1e-08": 0.044899554471309874
+   },
+   "live_best": 0.044899554471309874,
+   "note": "real f also has HLLC / positivity-limiter kinks: a residual mismatch at small h can come from them; the 1e-7 criterion is the unit test's (WENO isolated)"
+  }
+ },
+ "code_sha256": {
+  "e35_arms.py": "7a364750ec15c87e89cf87489f3e475154a6240cfc0e36af608de435be9f9c57",
+  "e35_checks.py": "eb6d6bf5e03ae08527d77539a82a4b2dde34e80f9c7397655be79129196ed4e6",
+  "e35_common.py": "5b8fdeea93bba568fb43e96205ecec6e200a74fd4edd9783083fe248e6ea6e89",
+  "e35_m8_design.py": "afe3d715ab629c72cfb84b3b0da500fe701a0d9e386d1219a743a4494c48f672",
+  "e35_m9_1d.py": "5518c8beaa2749894e42ef1addf5003a3cdcfa8189a5bbd7444fcdc01adf290a",
+  "e35_march.py": "769c4f75553cb7f225efb89270808863618a84e430d8027db7eb4b7c66993f08",
+  "e35_plan.py": "1b6fd033ac72c4ab1e791730212ce731e07d9a0ab0693b6cdfe9bacef304dbf9",
+  "e35_replay.py": "26e0945e8ed1d50ab6b1d32622cab1ea46636bfb93c4318d540979ecf98e55bb",
+  "e35_save.py": "614fe050f62e2298c5353aa2c87089a96dd44680a7a680ceab0c9eded68e6b24",
+  "e35_steps.py": "bb75d907caef9c5f33c1b0d284975cdbda40f51a109634b74b10cb841f6e6d29",
+  "e35_tables.py": "9bf08984187149498cb35290b6a47d8be02f005144dea43351c0c51e53df51c6",
+  "e31_run.py": "dfcedb819ab38ef4d8fff9d9e7a01f09dce8960e88a1ea7e5fc6b8769d8dd991"
+ }
+}
