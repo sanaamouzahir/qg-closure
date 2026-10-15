@@ -39,7 +39,7 @@ forward-mode tangent (a Jacobian-vector product); $n_p$ Newton passes; $n_K$ Kry
 | 15 | GPU non-determinism without the deterministic flag | established | one heater cell converged in 1 of 4 runs | yes: flag on every entry |
 | 16 | identity cell across GPU jobs | established within L40S | bit-equal printed scalars across 7 jobs, 2 partitions | yes within L40S; untested across GPU types |
 | 17 | CPU vs GPU | established | round-off level differences; identical control flow on the tested steps | yes for mechanism replays |
-| 18 | Windows vs Linux CPU | established, with an internal contradiction in one record | differ from step 3; platform-specific fingerprints | partly: one number to reconcile |
+| 18 | Windows vs Linux CPU | established; the record mislabels which residual differs by 1.6e-4 (resolved in item 18) | differ from step 3 at 4e-11 (G0) to 1.6e-4 (last-pass residual); platform-specific fingerprints | yes, with the corrected label |
 | 19 | GPU norm vs offline numpy rescoring | established | 1e-16 relative | yes |
 | 20 | GPU memory limits shaping the design | established | grid checks at 64³→128³ only; route changes in the inventory | yes, if stated |
 | 21 | silent CPU fallback | established | none recorded (guarded) | yes |
@@ -78,8 +78,8 @@ $$\text{FD-equivalent rule:}\quad f_{\rm eq}=2(n_p+1)-\delta+c_v n_K,\qquad W_{\
 with $c_v=2,\ \delta=0$ on the shock and Taylor–Green families and $c_v=1,\ \delta=1$ on the heat families. Since an
 exact-product step does $n_f=n_p+1$ evaluations and $n_{\rm tan}=(n_p+1)+2n_K$ tangents, $f+n_{\rm tan}=2(n_p+1)+2n_K$:
 **the two readings give the same f on the shock and Taylor–Green families and differ on the heat families.**
-Recomputed on the 124 cells: $f_{\rm eq3}/f_{\rm eq}$ = 1.000 on every non-heat case, 1.42–1.61 on the strong heater,
-weak heater and hot bump. Walls: $W_{\rm eq3}/W_{\rm eq}$ = 0.90–0.97 (non-heat) and 1.05–1.10 (heat). One per-cell
+Recomputed (f only): $f_{\rm eq3}/f_{\rm eq}$ = 1.000 on the 93 non-heat cells and 1.42–1.61 on the 31 cells of the
+strong heater, weak heater and hot bump. Walls: $W_{\rm eq3}/W_{\rm eq}$ = 0.90–0.97 (non-heat) and 1.05–1.10 (heat). One per-cell
 label would flip (Kelvin–Helmholtz lowest stiffness 20× with E1 factor 1.0 plus the FFT preconditioner: 1.019
 NEUTRAL vs 1.021 LOSS). Adequate: the withdrawn reading was removed from the tables before any verdict used it.
 
@@ -463,18 +463,32 @@ Sources: `E35_robustness_cost_arms/results/save/B264_x1.json` (recomputed); `E35
 (a) Observed. Same code, same pinned versions (jax / jaxlib 0.11.2, numpy 2.5.3), identity item on the laptop: steps 1 and
 2 bit-identical (state, $f$ and slope hashes, G0, all norms); step 3 (after the step-size switch) differs, same clause,
 passes, inner and f. The numerics lane's combined runner showed the same pattern (steps 1–2 bitwise, step 3 differs).
-**Internal inconsistency in the record:** it reports "max relative diff 1.6e-4 on G_norms_true[1]" but prints the two
-values as "5.65643e-08 vs 5.65643e-08, 6th digit", which bounds the difference near 1e-6. One of the two numbers is
-wrong; the repo does not say which.
+**Label error in the record, resolved (amended 2026-10-15).** The record says "max relative diff 1.6e-4 on
+G_norms_true[1] (5.65643e-08 vs 5.65643e-08, 6th digit)". Recomputed from the two stored step-3 records
+(Windows: `E35_robustness_cost_arms/results/checks/id/TGVm_64_x10_a.json`, fingerprint 3, written 14 Oct 20:57;
+WSL: `E35_robustness_cost_arms/data/e31/steps/E35ID__TGVm_64__x10__base/step_00002.json`, written 15 Oct 12:58 while
+Windows jaxlib was blocked, hence by the WSL run; its log is `E35_robustness_cost_arms/logs/idrun_TGVm_64_x10_base_1877.log`):
+
+| quantity (step 3) | Windows | WSL | relative difference |
+|---|---|---|---|
+| G0 = G_norms_true[0] | 1.1529914441541007e-05 | 1.152991444201201e-05 | 4.1e-11 |
+| G_norms_true[1] (after pass 1) | 5.6564272532375385e-08 | 5.6564305714649815e-08 | 5.9e-7 |
+| G_norms_true[2] (after pass 2) | 4.154266636808967e-10 | 4.1535994594819927e-10 | 1.6e-4 |
+| e_raw_final | 8.031039658319402e-10 | 8.031038817095329e-10 | 1.0e-7 |
+| error at unit 20 (run logs) | 5.344723189821372e-09 | 5.344723040989869e-09 | 2.8e-8 |
+
+Verdict: the "6-digit agreement" description of G_norms_true[1] is right (5.9e-7). The 1.6e-4 is real but belongs to
+G_norms_true[2], the last-pass residual (3.6e-5 of G0, where round-off is amplified most); the record attached it to
+the wrong index. G0 and e_raw_final match the record's "1e-10" and "1e-7".
 
 (b) Cause: established in class (different BLAS/FFT summation order between the Windows and Linux CPU builds), not a code
-difference. The exact magnitude is unresolved (above).
+difference. Magnitudes: table above.
 
 (c) Impact. Laptop fingerprints are platform-specific: a Windows-made fingerprint cannot serve as the identity reference
 for a WSL run from step 3 on. No reported number is affected (laptop results are mechanism only).
 
 (d) Handling. A platform sidecar marker is written per result folder; a same-platform switch-off identity is pending.
-Partly adequate: the 1.6e-4 vs 6-digit statement should be re-derived from the two records before it is quoted.
+Adequate, with the record's index label corrected as above (the record file itself is not edited here).
 
 Sources: `E35_robustness_cost_arms/WSL_RUNNER_READY.md:10-15`; `X3_numerics_lane/code/item1_heatpc/PERSTEP_LOGGING_OK` (section 3);
 `E35_robustness_cost_arms/LOG.md` (15:03 entry).
@@ -541,13 +555,20 @@ Sources: `E31_lock_scheme/code/e31_job.slurm:31`; `E31_lock_scheme/LOG.md:430`;
 
 - The FD-eq noise magnification (item 3) was checked against the independent per-cell data: predicted from the raw ratio and
   $W_{\rm true}/W_{\rm eq}$, recorded within 0.2–0.4 % (explained by the per-cell $t_{\rm tan}/t_f$).
-- The ÷3 vs FD-eq equality on non-heat families (item 1) follows from the step laws and was confirmed on all 124 cells
-  (ratio 1.000 exactly); on the heat families it is not an identity and the data show 1.42–1.61.
+- Correction (amended 2026-10-15, after a coordinator L003 stop). My hand-back summary said the ÷3 vs FD-equivalent
+  equality "holds exactly (ratio 1.000) on all 124 cells", which contradicts item 1. The correct statement, with its
+  population: the compared quantity is **f only** ($f_{\rm eq3}=f+n_{\rm tan}$, each tangent priced at 1 f, against the
+  FD law $f_{\rm eq}$; the tangent price 2.34 vs 3 enters only the walls). $f_{\rm eq3}/f_{\rm eq}$ = 1.000 exactly on the
+  **93 non-heat cells** (Taylor–Green 64³ late window, 64³ largest Mach and 128³; both Kelvin–Helmholtz states; slab;
+  cloud; blast), as the step laws require, and **1.42–1.61 on the 31 heat-family cells** (strong heater, weak heater,
+  hot bump), where $c_v=1$ and $\delta=1$ make the FD law cheaper than $f+n_{\rm tan}$. The walls differ on all 124 cells
+  ($W_{\rm eq3}/W_{\rm eq}$ 0.90–0.97 non-heat, 1.05–1.10 heat). Item 1 already said this; the hand-back line was wrong.
 - The FD-eq accounting identity itself holds where it must: a linear-plus-exact slab cell with the FD cell's passes and inner
   gives FD-eq f equal to the FD cell's recorded f (5634 = 5634; 958 = 958).
 - The node-variation estimate (item 8) uses two independent sources (identical-result identity cells; inert-switch cells);
   both give a few-% band, and the stable kernel timings (<1 %) are consistent with the variation lying outside the kernels.
-- One contradiction found in the record (item 18: 1.6e-4 vs a 6-digit match). It is reported as unresolved, not used.
+- The record contradiction in item 18 (1.6e-4 vs a 6-digit match) is resolved from the stored values: the 1.6e-4 is on
+  G_norms_true[2], not [1] (table in item 18).
 
 ---
 
@@ -570,4 +591,4 @@ Sources: `E31_lock_scheme/code/e31_job.slurm:31`; `E31_lock_scheme/LOG.md:430`;
    round-off; nothing is claimed across GPU types.
 7. **Before the paper:** re-time the cheap-wins base cells in the same jobs as their switches (or record node names);
    add a per-step wall-jump check for recompiles; measure the multigrid arm's wall rather than its fine-operator count;
-   resolve the Windows/Linux 1.6e-4 statement.
+   correct the Windows/Linux record's index label (the 1.6e-4 is on the last-pass residual, item 18).
