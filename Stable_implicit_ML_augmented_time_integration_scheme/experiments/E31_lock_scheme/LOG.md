@@ -1911,3 +1911,11 @@ Checks run for this note:
 - Job e31_X4r 26018473 (queue_R_x4r_rhem.txt, 26 ids, <=3 GPU-h, identity n47 first). Submitted from code/: sbatch -J e31_X4r -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4r_rhem.txt,E31_NICE=200 e31_job_x4r.slurm
 - Deployed, ORCD sha256 verified equal to local (new versioned files only): e31_run_x4r.py 21f0cf68, e31_job_x4r.slurm 28b88fab, queue_R_x4r_rhem.txt 47ea84fd, x4_re31.py 16eb352b, x4_rhem2.py d1ee3112. Preconditions checked on ORCD: e31_run.py dfcedb81 and x3_heatpc.py 3151edd6 unchanged.
 - First check: identity n47 must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP; each cell's hess_mode recorded.
+
+## [HB] 2026-10-15 21:15 EDT (Sonnet monitor)
+- ORCD (one call, rc 0): RUNNING 25953686 dhref (1:24), 25961012 Stage 1 KH 64 (0:38). COMPLETED: 25946269 dhref grid-check (5:30:42, rc 0), 25961011 Stage 1 TGVm_64 (4:03:36, rc 0). No FAILED/TIMEOUT.
+- PENDING (all QOSMaxGRESPerUser unless noted): 25961015, 25961016, 25961017 WRESX, 25979286 (S1 TGVm succ.), 26002022-25, 26013043, 26016354, 26016355, 26018473 X4r; Dependency: 25946272, 26012990, 26017228, 26009123/24; Priority: 25915687 WINS (preempt).
+- FETCH-LIST for lane R + Opus judge: 25961011 -> experiments/E31_lock_scheme/results/R/ (queue_S1_TGVm_64 entries); 25946269 -> results/DH/ (href grid-check, dhref outputs). Exact paths per the READY notes are not itemized in the LOG; fetcher to confirm by job-name.
+- Laptop (WSL): e35_queue_wsl_v3.sh (pid 11050); e35_march.py TGVL_64 40 base (pid 30133, RSS 3.17 GB, 10 min). E35 queue: x20_base END rc=0 21:02; x40_base running. L-O1 queue: QUEUE EMPTY 21:06 (last 3d_N32_phi_k1 rc=0). E35 results dir: 10 entries.
+- Paused replay rep_L1_x10_j198_fail_R1: NOT running, NOT killed; skip-ahead (needs 9932 MB, free 7751 MB), waits in queue.
+- Lanes: Stage 1 TGVm and grid-check dhref: RESULTS-LANDED-NOT-PROCESSED. Stage 1 others, WRESX, X3/X4/X4r chains, WINS: OK (queued). E35: OK (R1 replay gated by RAM). L-O1: IDLE-WITH-WORK-LEFT? (queue empty; check ORDERS).
