@@ -1,0 +1,27 @@
+# X4E W-form record v2 (tag X4wf2), Opus judge 2026-10-16, report/ESTIMATOR_P9_WFORM_20261016.md section 3.
+# Replaces queue_R_x4e_wform.txt (job 26016354 TIMEOUT at 6 h; its successor 26052688 is to be cancelled).
+# Runner e31_run_x4e2.py (= e31_run_x4e.py@c1885da9 + x4s_eform_v2.py, token +wfacc) via e31_job_x4e2.slurm:
+# ONE job, NO successor, -t 03:00:00 = the GPU-h cap; preflight of every id on the deployed bytes before any entry.
+# +wfacc is RECORD ONLY: the true W-form residual G_W = u - sum_j (I - X/p_j)^-1 b_j (independent path, tight
+# shifted solves, true residual <= 1e-11) at the ACCEPTED iterate of each MARCH step only (v1 measured every counted
+# residual, ramp included: ~220-270 s per evaluation, 67 evaluations in the 2600x cell alone).
+# FIRST CHECKS on landing:
+#   (0) identity, FRESH id n6: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at
+#       units 10/20/30, else STOP (the job script refuses OURS cells otherwise).
+#   (1) every rec["wform"]["at_last_eval"]["solve_rel_max"] <= 1e-10 and G_E_equals_stop_rule_last true, else the W
+#       numbers are not trustworthy: STOP and report.
+#   (2) RECORD-ONLY identity: errs / G_norms_true / passes per step equal the recorded twin without +wfacc
+#       (ext+e36 / ext / base+e36) to all digits. Any difference = the hook touched the state: STOP.
+# Decision (pre-registered, unchanged from the v1 queue): G_W/|u| at acceptance >~ 1e-5 and >> s_hat -> the E-form
+#   stop accepts unconverged steps (candidate cause of the strong-heater first order at 1e3-1e4x); G_W/|u| <~ s_hat
+#   (1e-6 or below) -> the stop rule is not the cause.
+# Order = decisiveness: 2600x exact base, 2600x FD-slope arm (fails at the floor clause; its last evaluation is the
+#   floor stop), 1000x, 450x. Estimate (per evaluation 220-270 s, from 26016354; one evaluation per march step):
+#   identity 0.05 h, 2600x 0.38 h, 2600x FD 0.19 h, 1000x 0.7-0.95 h, 450x 0.8-1.5 h; ~2.2-3.0 GPU-h. The 03:00:00
+#   wall is the hard cap; entries do not start after 9000 s; anything cut goes to a v3 queue under a new name.
+# Launch: payload_X4wf_v2.sh (READY line in E31 LOG).
+SMOKE|TGVm_64|x10|n6
+OURS|H1_128|x2600|ext+e36+wfacc
+OURS|H1_128|x2600|ext+wfacc
+OURS|H1_128|x1000|ext+e36+wfacc
+OURS|H1_128|x450|base+e36+wfacc
