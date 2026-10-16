@@ -982,21 +982,41 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 2.79e-10; e_h2 3.1e
 
 | cell | status | steps (ramp) | error at T | clauses | n_p | n_K | deferred (ramp) | acoustic CFL | heat-CG / M⁻¹ | start f | f to T | wall to T s | f-law | fail / last valid |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1× base | ok | 399/399 (0) | 2.03e-11 (e_ref 4.42e-12, RL) | {"S0_rel1e-6": 399} | 798 | 1596 | 0 (0) | 0.0249 | 12.5 | 7 | 1204 | 136.8 | 399/399 |  |
+| 1× base | ok | 399/399 (0) | 2.03e-11 (e_ref 4.42e-12, RL) | {"S0_rel1e-6": 399} | 798 | 1596 | 0 (0) | 0.0249 | 12.5 | 4 | 1201 | 137.1 | 399/399 |  |
+| 1× base | ok | 399/399 (0) | 2.02e-11 (e_ref 4.42e-12, RL) | {"S0_rel1e-6": 399} | 798 | 1596 | 0 (0) | 0.0249 | 12.5 | 0 | 1197 | 136.4 | 399/399 |  |
+| 1× base | ok | 400/400 (0) | 2.03e-11 (e_ref 4.42e-12, RL) | {"E1": 1, "S0_rel1e-6": 399} | 800 | 1600 | 0 (0) | 0.0249 | 12.5 | 4 | 1204 | 137.5 | 400/400 |  |
 | 1× base | ok | 399/399 (2) | 2.09e-11 (e_ref 4.42e-12, RL) | {"S0_rel1e-6": 399} | 798 | 1596 | 0 (0) | 0.0249 | 12.5 | 7 | 1204 | 136.3 | 401/401 |  |
 | 1× base | ok | 399/399 (2) | 2.11e-11 (e_ref 4.42e-12, RL) | {"S0_rel1e-6": 399} | 798 | 1596 | 0 (0) | 0.0249 | 23.8 | 26 | 5612 | 104.7 | 401/401 |  |
 | 1× base | ok | 399/399 (2) | 2.1e-11 (e_ref 4.42e-12, RL) | {"S0_rel1e-6": 399} | 798 | 1596 | 0 (0) | 0.0249 | 12.5 | 26 | 5612 | 98.0 | 401/401 |  |
+| 2× base | ok | 199/199 (0) | 1.97e-10 (e_ref 4.42e-12) | {"S0_rel1e-6": 199} | 398 | 796 | 0 (0) | 0.0497 | 18.0 | 7 | 604 | 69.6 | 199/199 |  |
+| 2× base | ok | 199/199 (0) | 1.97e-10 (e_ref 4.42e-12) | {"S0_rel1e-6": 199} | 398 | 796 | 0 (0) | 0.0497 | 18.0 | 4 | 601 | 69.4 | 199/199 |  |
+| 2× base | ok | 199/199 (0) | 1.97e-10 (e_ref 4.42e-12) | {"S0_rel1e-6": 199} | 398 | 796 | 0 (0) | 0.0497 | 18.0 | 0 | 597 | 69.4 | 199/199 |  |
+| 2× base | ok | 200/200 (0) | 1.99e-10 (e_ref 4.42e-12) | {"E1": 1, "S0_rel1e-6": 199} | 400 | 800 | 0 (0) | 0.0497 | 18.0 | 4 | 604 | 69.6 | 200/200 |  |
 | 2× base | ok | 199/199 (2) | 1.98e-10 (e_ref 4.42e-12) | {"S0_rel1e-6": 199} | 398 | 796 | 0 (0) | 0.0497 | 18.0 | 7 | 604 | 70.3 | 201/201 |  |
 | 2× base | ok | 199/199 (2) | 1.99e-10 (e_ref 4.42e-12) | {"S0_rel1e-6": 199} | 398 | 796 | 0 (0) | 0.0497 | 30.2 | 30 | 2816 | 53.5 | 201/201 |  |
 | 2× base | ok | 199/199 (2) | 1.99e-10 (e_ref 4.42e-12) | {"S0_rel1e-6": 199} | 398 | 796 | 0 (0) | 0.0497 | 18.0 | 30 | 2816 | 50.0 | 201/201 |  |
+| 5× base | ok | 79/79 (0) | 2.18e-10 (e_ref 4.42e-12) | {"E1": 56, "S0_rel1e-6": 23} | 206 | 531 | 0 (0) | 0.124 | 28.7 | 7 | 292 | 44.2 | 79/79 |  |
+| 5× base | ok | 79/79 (0) | 2.19e-10 (e_ref 4.42e-12) | {"E1": 56, "S0_rel1e-6": 23} | 206 | 531 | 0 (0) | 0.124 | 28.7 | 4 | 289 | 43.9 | 79/79 |  |
+| 5× base | ok | 79/79 (0) | 2.19e-10 (e_ref 4.42e-12) | {"E1": 56, "S0_rel1e-6": 23} | 206 | 531 | 0 (0) | 0.124 | 28.7 | 0 | 285 | 43.9 | 79/79 |  |
+| 5× base | ok | 80/80 (0) | 2.14e-10 (e_ref 4.42e-12) | {"E1": 57, "S0_rel1e-6": 23} | 208 | 537 | 0 (0) | 0.124 | 28.7 | 4 | 292 | 44.8 | 80/80 |  |
 | 5× base | ok | 79/79 (2) | 6.83e-10 (e_ref 4.42e-12) | {"E1": 56, "S0_rel1e-6": 23} | 206 | 531 | 0 (0) | 0.124 | 28.7 | 7 | 292 | 44.7 | 81/81 |  |
 | 5× base | ok | 79/79 (2) | 6.84e-10 (e_ref 4.42e-12) | {"E1": 68, "S0_rel1e-6": 11} | 226 | 590 | 0 (0) | 0.124 | 49.0 | 30 | 1820 | 37.0 | 81/81 |  |
 | 5× base | ok | 79/79 (2) | 6.82e-10 (e_ref 4.42e-12) | {"E1": 57, "S0_rel1e-6": 22} | 207 | 534 | 0 (0) | 0.124 | 28.7 | 30 | 1670 | 32.2 | 81/81 |  |
 | 10× base | ok | 39/39 (2) | 7.02e-09 (e_ref 4.42e-12) | {"E1": 39} | 82 | 272 | 0 (0) | 0.249 | 37.6 | 7 | 128 | 23.5 | 41/41 |  |
 | 10× base | ok | 39/39 (2) | 7.04e-09 (e_ref 4.42e-12) | {"E1": 39} | 78 | 256 | 0 (0) | 0.249 | 37.6 | 7 | 124 | 22.2 | 41/41 |  |
 | 10× base | ok | 39/39 (2) | 6.92e-09 (e_ref 4.42e-12) | {"E1": 39} | 115 | 386 | 0 (0) | 0.249 | 25.3 | 8 | 162 | 33.6 | 41/41 |  |
+| 10× base | ok | 39/39 (0) | 3.44e-09 (e_ref 4.42e-12) | {"E1": 39} | 115 | 386 | 0 (0) | 0.249 | 37.8 | 7 | 161 | 31.9 | 39/39 |  |
+| 10× base | ok | 39/39 (0) | 3.48e-09 (e_ref 4.42e-12) | {"E1": 39} | 115 | 386 | 0 (0) | 0.249 | 37.8 | 4 | 158 | 31.4 | 39/39 |  |
+| 10× base | ok | 39/39 (0) | 3.44e-09 (e_ref 4.42e-12) | {"E1": 39} | 115 | 386 | 0 (0) | 0.249 | 37.8 | 0 | 154 | 30.9 | 39/39 |  |
+| 10× base | ok | 40/40 (0) | 3.46e-09 (e_ref 4.42e-12) | {"E1": 40} | 117 | 392 | 0 (0) | 0.249 | 37.8 | 4 | 161 | 31.9 | 40/40 |  |
 | 10× base | ok | 39/39 (2) | 6.92e-09 (e_ref 4.42e-12) | {"E1": 39} | 115 | 386 | 0 (0) | 0.249 | 37.8 | 8 | 162 | 32.4 | 41/41 |  |
 | 10× base | ok | 39/39 (2) | 6.89e-09 (e_ref 4.42e-12) | {"E1": 39} | 116 | 362 | 0 (0) | 0.249 | 61.9 | 42 | 1076 | 22.9 | 41/41 |  |
 | 10× base | ok | 39/39 (2) | 6.91e-09 (e_ref 4.42e-12) | {"E1": 39} | 115 | 386 | 0 (0) | 0.249 | 37.8 | 42 | 1122 | 23.5 | 41/41 |  |
+| 20× base | ok | 19/19 (0) | 5.34e-08 (e_ref 4.42e-12) | {"E1": 19} | 56 | 260 | 0 (0) | 0.497 | 51.4 | 7 | 82 | 21.8 | 19/19 |  |
+| 20× base | ok | 19/19 (0) | 5.49e-08 (e_ref 4.42e-12) | {"E1": 19} | 56 | 260 | 0 (0) | 0.497 | 51.4 | 4 | 79 | 21.4 | 19/19 |  |
+| 20× base | ok | 19/19 (0) | 5.33e-08 (e_ref 4.42e-12) | {"E1": 19} | 56 | 260 | 0 (0) | 0.497 | 51.4 | 0 | 75 | 20.8 | 19/19 |  |
+| 20× base | ok | 20/20 (0) | 5.41e-08 (e_ref 4.42e-12) | {"E1": 20} | 58 | 269 | 0 (0) | 0.497 | 51.5 | 4 | 82 | 22.4 | 20/20 |  |
 | 20× base | ok | 19/19 (3) | 5.6e-08 (e_ref 4.42e-12) | {"E1": 19} | 56 | 260 | 0 (0) | 0.497 | 51.4 | 11 | 86 | 22.6 | 22/22 |  |
 | 20× base | ok | 19/19 (3) | 5.59e-08 (e_ref 4.42e-12) | {"E1": 19} | 57 | 245 | 0 (0) | 0.497 | 84.3 | 60 | 702 | 15.8 | 22/22 |  |
 | 20× base | ok | 19/19 (3) | 5.6e-08 (e_ref 4.42e-12) | {"E1": 19} | 56 | 260 | 0 (0) | 0.497 | 51.5 | 60 | 730 | 17.3 | 22/22 |  |
@@ -1006,14 +1026,26 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 2.79e-10; e_h2 3.1e
 | 50× ext | ok | 23/23 (4) | 1.92e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 742 | 0 (0) | 1.24 | 30.9 | 13 | 41 | 21.0 | 27/27 |  |
 | 50× ext | ok | 23/23 (4) | 1.92e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 724 | 0 (0) | 1.24 | 74.1 | 13 | 41 | 20.8 | 27/27 |  |
 | 50× ext | ok | 23/23 (4) | 1.93e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 723 | 0 (0) | 1.24 | 30.7 | 15 | 43 | 21.5 | 27/27 |  |
+| 50× ext | ok | 23/23 (0) | 1.91e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 735 | 0 (0) | 1.24 | 74.2 | 7 | 35 | 20.3 | 23/23 |  |
+| 50× ext | ok | 23/23 (0) | 2.02e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 718 | 0 (0) | 1.24 | 74.0 | 4 | 32 | 19.3 | 23/23 |  |
+| 50× ext | ok | 23/23 (0) | 1.9e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 726 | 0 (0) | 1.24 | 74.1 | 0 | 28 | 18.2 | 23/23 |  |
+| 50× ext | ok | 24/24 (0) | 2.11e-06 (e_ref 4.42e-12) | {"E1": 24} | 72 | 753 | 0 (0) | 1.24 | 74.3 | 5 | 37 | 24.2 | 24/24 |  |
 | 50× ext | ok | 23/23 (4) | 1.91e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 720 | 0 (0) | 1.24 | 74.2 | 15 | 43 | 21.9 | 27/27 |  |
 | 50× ext | ok | 23/23 (4) | 1.81e-06 (e_ref 4.42e-12) | {"E1": 23} | 71 | 723 | 0 (0) | 1.24 | 118.4 | 102 | 586 | 15.5 | 27/27 |  |
 | 50× ext | ok | 23/23 (4) | 1.92e-06 (e_ref 4.42e-12) | {"E1": 23} | 69 | 727 | 0 (0) | 1.24 | 74.2 | 100 | 590 | 16.3 | 27/27 |  |
 | 100× base | ok | 3/3 (5) | 2.34e-05 (e_ref 4.42e-12) | {"E1": 3} | 9 | 620 | 0 (0) | 2.49 | 158.9 | 174 | 1438 | 64.1 | 8/8 |  |
 | 100× base | ok | 3/3 (5) | 2.35e-05 (e_ref 4.42e-12) | {"E1": 3} | 9 | 642 | 0 (0) | 2.49 | 107.8 | 178 | 1486 | 71.0 | 8/8 |  |
+| 100× ext | ok | 11/11 (0) | 2.34e-05 (e_ref 4.42e-12) | {"E1": 11} | 41 | 2582 | 5 (0) | 2.49 | 100.9 | 7 | 19 | 80.5 | 11/11 |  |
+| 100× ext | ok | 11/11 (0) | 2.57e-05 (e_ref 4.42e-12) | {"E1": 11} | 41 | 2554 | 5 (0) | 2.49 | 101.0 | 5 | 17 | 88.8 | 11/11 |  |
+| 100× ext | ok | 11/11 (0) | 2.31e-05 (e_ref 4.42e-12) | {"E1": 11} | 43 | 2625 | 5 (0) | 2.49 | 100.9 | 0 | 12 | 77.7 | 11/11 |  |
+| 100× ext | ok | 12/12 (0) | 2.97e-05 (e_ref 4.42e-12) | {"E1": 12} | 47 | 2858 | 5 (0) | 2.49 | 101.4 | 6 | 23 | 136.6 | 12/12 |  |
 | 100× ext | ok | 11/11 (5) | 2.34e-05 (e_ref 4.42e-12) | {"E1": 11} | 41 | 2502 | 5 (0) | 2.49 | 100.8 | 19 | 31 | 81.3 | 16/16 |  |
 | 100× ext | ok | 11/11 (5) | 2.34e-05 (e_ref 4.42e-12) | {"E1": 11} | 43 | 2583 | 5 (0) | 2.49 | 156.4 | 174 | 1438 | 63.4 | 16/16 |  |
 | 100× ext | ok | 11/11 (5) | 2.35e-05 (e_ref 4.42e-12) | {"E1": 11} | 41 | 2539 | 5 (0) | 2.49 | 100.8 | 178 | 1486 | 70.9 | 16/16 |  |
+| 122× ext | ok | 8/8 (0) | — | {"E1": 8} | 32 | 3084 | 2 (0) | 3.03 | 111.3 | 8 | — | — | 8/8 |  |
+| 122× ext | ok | 8/8 (0) | — | {"E1": 8} | 31 | 2984 | 2 (0) | 3.03 | 110.9 | 5 | — | — | 8/8 |  |
+| 122× ext | ok | 8/8 (0) | — | {"E1": 8} | 30 | 2878 | 2 (0) | 3.03 | 110.9 | 0 | — | — | 8/8 |  |
+| 122× ext | ok | 9/9 (0) | — | {"E1": 9} | 35 | 3376 | 2 (0) | 3.03 | 111.4 | 6 | — | — | 9/9 |  |
 | 122× ext | ok | 8/8 (5) | — | {"E1": 8} | 32 | 3084 | 2 (0) | 3.03 | 110.2 | 19 | — | — | 13/13 |  |
 | 122× ext | ok | 8/8 (5) | — | {"E1": 8} | 32 | 3073 | 2 (0) | 3.03 | 170.3 | 214 | — | — | 13/13 |  |
 | 122× ext | ok | 8/8 (5) | — | {"E1": 8} | 31 | 2985 | 2 (0) | 3.03 | 111.2 | 214 | — | — | 13/13 |  |
@@ -1022,32 +1054,85 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 2.79e-10; e_h2 3.1e
 | 150× ext | failed_step | 7/7 (6) | — | {"E1": 6, "FAIL_floor_gt_1e-3": 1} | 46 | 4600 | 1 (0) | 3.73 | 120.7 | 21 | — | — | 13/13 | FAIL_floor_gt_1e-3 at step 8; last valid t = 1050 units (err 0.000105) |
 | 150× ext | failed_step | 7/7 (6) | — | {"E1": 6, "FAIL_floor_gt_1e-3": 1} | 46 | 4600 | 1 (0) | 3.73 | 120.9 | 20 | — | — | 13/13 | FAIL_floor_gt_1e-3 at step 8; last valid t = 1050 units (err 0.000104) |
 | 150× ext | failed_step | 7/7 (6) | — | {"E1": 6, "cap_hit": 1} | 55 | 5500 | 2 (0) | 3.73 | 28.2 | 21 | — | — | 13/13 | cap_hit at step 8; last valid t = 1050 units (err 0.000105) |
+| 150× ext | failed_step | 7/7 (0) | — | {"E1": 6, "cap_hit": 1} | 55 | 5500 | 3 (0) | 3.73 | 118.3 | 9 | — | — | 7/7 | cap_hit at step 8; last valid t = 1050 units (err 0.000101) |
+| 150× ext | ok | 7/7 (0) | — | {"E1": 7} | 53 | 5300 | 2 (0) | 3.73 | 119.9 | 6 | — | — | 7/7 |  |
+| 150× ext | ok | 7/7 (0) | — | {"E1": 7} | 57 | 5700 | 2 (0) | 3.73 | 119.8 | 0 | — | — | 7/7 |  |
+| 150× ext | failed_step | 8/8 (0) | — | {"E1": 7, "FAIL_floor_gt_1e-3": 1} | 62 | 6199 | 3 (0) | 3.73 | 120.5 | 9 | — | — | 8/8 | FAIL_floor_gt_1e-3 at step 8; last valid t = 1050 units (err 0.00011) |
 | 150× ext | ok | 7/7 (6) | — | {"E1": 7} | 55 | 5500 | 2 (0) | 3.73 | 119.3 | 21 | — | — | 13/13 |  |
 | 150× ext | failed_step | 7/7 (6) | — | {"E1": 6, "FAIL_floor_gt_1e-3": 1} | 51 | 5100 | 1 (0) | 3.73 | 187.0 | 302 | — | — | 13/13 | FAIL_floor_gt_1e-3 at step 8; last valid t = 1050 units (err 0.000104) |
 | 150× ext | failed_step | 7/7 (6) | — | {"E1": 6, "FAIL_floor_gt_1e-3": 1} | 52 | 5200 | 1 (0) | 3.73 | 121.1 | 280 | — | — | 13/13 | FAIL_floor_gt_1e-3 at step 8; last valid t = 1050 units (err 0.000102) |
 | 200× base | failed_step | 1/1 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 6 | 600 | 1 (0) | 4.97 | 200.5 | 612 | 1826 | 79.1 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.13e-05) |
 | 200× base | failed_step | 1/1 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 500 | 1 (0) | 4.97 | 132.0 | 616 | 1628 | 78.3 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.12e-05) |
+| 200× ext | failed_step | 1/5 (0) | — | {"FAIL_floor_gt_1e-3": 1} | 9 | 900 | 1 (0) | 4.97 | 135.6 | 9 | 19 | 132.3 | 1/1 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 6.36e-06) |
+| 200× ext | failed_step | 1/5 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 7 | 700 | 1 (0) | 4.97 | 133.9 | 36 | 44 | 240.5 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.12e-05) |
+| 200× ext | failed_step | 1/5 (0) | — | {"FAIL_floor_gt_1e-3": 1} | 10 | 1000 | 2 (0) | 4.97 | 135.3 | 0 | 11 | 119.9 | 1/1 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 0) |
+| 200× ext | failed_start | 0/6 (0) | — | {} | 0 | 0 | 0 (0) | 4.97 | — | 10 | — | — | 0/0 | None at step None; last valid t = 0 units (err 0) |
 | 200× ext | failed_step | 1/5 (6) | — | {"cap_hit": 1} | 10 | 1000 | 1 (0) | 4.97 | 132.7 | 23 | 34 | 151.5 | 7/7 | cap_hit at step 2; last valid t = 200 units (err 1.12e-05) |
 | 200× ext | failed_step | 1/5 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 6 | 600 | 1 (0) | 4.97 | 200.5 | 612 | 1826 | 79.4 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.13e-05) |
 | 200× ext | failed_step | 1/5 (6) | — | {"FAIL_floor_gt_1e-3": 1} | 5 | 500 | 1 (0) | 4.97 | 132.0 | 616 | 1628 | 78.5 | 7/7 | FAIL_floor_gt_1e-3 at step 2; last valid t = 200 units (err 1.12e-05) |
+| 2× conv | ok | 199/199 | 8.03e-12 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 199} | 757 | 1514 | 0 | | | 9 | | | 199/199 |  |
 | 2× conv | ok | 199/199 | 8.04e-12 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 199} | 757 | 1514 | 0 | | | 5 | | | 199/199 |  |
 | 2× conv | ok | 199/199 | 8.01e-12 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 199} | 757 | 1514 | 0 | | | 0 | | | 199/199 |  |
+| 2× conv | ok | 200/200 | 6.19e-12 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 200} | 761 | 1522 | 0 | | | 6 | | | 200/200 |  |
 | 2× conv | ok | 199/199 | 3.74e-11 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 199} | 757 | 1514 | 0 | | | 9 | | | 201/201 |  |
 | 2× conv | ok | 199/199 | 7.24e-12 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 199} | 757 | 1514 | 160 | | | 22 | | | 199/199 |  |
 | 2× conv | ok | 199/199 | 7.22e-12 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 199} | 757 | 1514 | 160 | | | 0 | | | 199/199 |  |
 | 2× conv | ok | 199/199 | 3.74e-11 (e_ref 4.42e-12, RL) | {"S0_dconv_diag": 199} | 757 | 1514 | 160 | | | 42 | | | 201/201 |  |
+| 5× conv | ok | 79/79 | 2.18e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 79} | 294 | 795 | 0 | | | 9 | | | 79/79 |  |
 | 5× conv | ok | 79/79 | 2.19e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 79} | 294 | 795 | 0 | | | 6 | | | 79/79 |  |
 | 5× conv | ok | 79/79 | 2.18e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 79} | 294 | 795 | 0 | | | 0 | | | 79/79 |  |
+| 5× conv | ok | 80/80 | 2.15e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 80} | 297 | 803 | 0 | | | 6 | | | 80/80 |  |
 | 5× conv | ok | 79/79 | 6.87e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 79} | 294 | 795 | 0 | | | 11 | | | 81/81 |  |
 | 5× conv | ok | 79/79 | 2.15e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 79} | 294 | 795 | 57 | | | 32 | | | 79/79 |  |
 | 5× conv | ok | 79/79 | 2.14e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 79} | 294 | 795 | 57 | | | 0 | | | 79/79 |  |
 | 5× conv | ok | 79/79 | 6.86e-10 (e_ref 4.42e-12) | {"S0_dconv_diag": 79} | 294 | 795 | 57 | | | 54 | | | 81/81 |  |
+| 10× conv | ok | 39/39 | 3.43e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 39} | 156 | 512 | 0 | | | 11 | | | 39/39 |  |
 | 10× conv | ok | 39/39 | 3.46e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 39} | 156 | 512 | 0 | | | 6 | | | 39/39 |  |
 | 10× conv | ok | 39/39 | 3.43e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 39} | 156 | 512 | 0 | | | 0 | | | 39/39 |  |
+| 10× conv | ok | 40/40 | 3.45e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 40} | 160 | 525 | 0 | | | 6 | | | 40/40 |  |
 | 10× conv | ok | 39/39 | 6.9e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 39} | 156 | 512 | 0 | | | 11 | | | 41/41 |  |
 | 10× conv | ok | 39/39 | 3.45e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 39} | 156 | 509 | 36 | | | 36 | | | 39/39 |  |
 | 10× conv | ok | 39/39 | 3.42e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 39} | 156 | 509 | 36 | | | 0 | | | 39/39 |  |
 | 10× conv | ok | 39/39 | 6.9e-09 (e_ref 4.42e-12) | {"S0_dconv_diag": 39} | 156 | 509 | 35 | | | 66 | | | 41/41 |  |
+
+### Start vs oracle (ruling 6)
+
+| start | M | e_cand | e_oracle | r = e_cand/e_oracle | pair for p_start | p_start |
+|---|---|---|---|---|---|---|
+| herm2 | 1 | 2.03e-11 | 2.02e-11 | 1.0002 | 1→2 | — |
+| herm2 | 2 | 1.97e-10 | 1.97e-10 | 1.0000 | 2→5 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| herm2 | 5 | 2.18e-10 | 2.19e-10 | 0.9989 | 5→10 | — |
+| herm2 | 10 | 3.44e-09 | 3.44e-09 | 1.0003 | 10→20 | 6.20 |
+| herm2 | 20 | 5.34e-08 | 5.33e-08 | 1.0015 | 20→50 (not 2M: ln(ratio)/ln(M2/M1)) | 5.51 |
+| herm2 | 50 | 1.91e-06 | 1.9e-06 | 1.0064 | 50→100 | 4.70 |
+| herm2 | 100 | 2.34e-05 | 2.31e-05 | 1.0137 | 100→122 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| herm2 | 122 | — | — | — | — | — |
+| hermite | 1 | 2.03e-11 | 2.02e-11 | 1.0001 | 1→2 | — |
+| hermite | 2 | 1.97e-10 | 1.97e-10 | 1.0000 | 2→5 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| hermite | 5 | 2.19e-10 | 2.19e-10 | 1.0029 | 5→10 | 6.03 |
+| hermite | 10 | 3.48e-09 | 3.44e-09 | 1.0118 | 10→20 | 5.27 |
+| hermite | 20 | 5.49e-08 | 5.33e-08 | 1.0295 | 20→50 (not 2M: ln(ratio)/ln(M2/M1)) | 4.74 |
+| hermite | 50 | 2.02e-06 | 1.9e-06 | 1.0638 | 50→100 | 4.47 |
+| hermite | 100 | 2.57e-05 | 2.31e-05 | 1.1161 | 100→122 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| hermite | 122 | — | — | — | — | — |
+| hermite | 150 | — | — | — | — | — |
+| ramp | 1 | 2.1e-11 | 2.02e-11 | 1.0394 | 1→2 | 1.06 |
+| ramp | 2 | 1.99e-10 | 1.97e-10 | 1.0084 | 2→5 (not 2M: ln(ratio)/ln(M2/M1)) | 6.14 |
+| ramp | 5 | 6.82e-10 | 2.19e-10 | 3.1227 | 5→10 | 2.90 |
+| ramp | 10 | 6.91e-09 | 3.44e-09 | 2.0091 | 10→20 | -0.36 |
+| ramp | 20 | 5.6e-08 | 5.33e-08 | 1.0508 | 20→50 (not 2M: ln(ratio)/ln(M2/M1)) | 2.16 |
+| ramp | 50 | 1.92e-06 | 1.9e-06 | 1.0104 | 50→100 | 4.30 |
+| ramp | 100 | 2.35e-05 | 2.31e-05 | 1.0168 | 100→122 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| ramp | 122 | — | — | — | — | — |
+| ramp | 150 | — | — | — | — | — |
+| ts2 | 1 | 2.03e-11 | 2.02e-11 | 1.0013 | 1→2 | 5.88 |
+| ts2 | 2 | 1.99e-10 | 1.97e-10 | 1.0081 | 2→5 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| ts2 | 5 | 2.14e-10 | 2.19e-10 | 0.9799 | 5→10 | — |
+| ts2 | 10 | 3.46e-09 | 3.44e-09 | 1.0063 | 10→20 | 5.25 |
+| ts2 | 20 | 5.41e-08 | 5.33e-08 | 1.0154 | 20→50 (not 2M: ln(ratio)/ln(M2/M1)) | 6.06 |
+| ts2 | 50 | 2.11e-06 | 1.9e-06 | 1.1120 | 50→100 | 4.96 |
+| ts2 | 100 | 2.97e-05 | 2.31e-05 | 1.2862 | 100→122 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| ts2 | 122 | — | — | — | — | — |
 
 ### Table A — largest admissible Δt
 
@@ -2617,7 +2702,7 @@ Comparators at each of our errors:
 
 ## strong heater 64^3 (DXA grid check, coarse twin of H1_128) — linear upwind-5
 
-Window T = 2261 units (spec §1). Reference check: T 2261; status pending (RK3 h and/or h/2 entry not yet recorded)
+Window T = 2261 units (spec §1). Reference check: T 2261; e_h 1.52e-07; e_h2 9.84e-08; R 1.54; p -0.877; e_ref 5.19e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__H1_64.json)
 
 ### Ladder (ours)
 
@@ -2631,7 +2716,7 @@ Window T = 2261 units (spec §1). Reference check: T 2261; status pending (RK3 h
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| RK3 | (no entries yet) | | | |
+| RK3 | 1×, 1.11e-05, 3393 | — | 0.000618 | lower bound |
 | split | (no entries yet) | | | |
 
 ### Table B — order
@@ -2640,6 +2725,7 @@ Pairs: J1 pairs 1→2, 2→5, 5→10; p = ln(e2/e1)/ln(M2/M1) at the common time
 
 | scheme | pair | time | e(M1) | e(M2) | order |
 |---|---|---|---|---|---|
+| RK3 | h/2→h | 2261 | 9.84e-08 (e_ref 5.19e-08, RL) | 1.52e-07 (e_ref 5.19e-08, RL) | 0.63 |
 
 ### Table C — cost and error
 
@@ -2649,6 +2735,7 @@ Our curve at T = 2261: none yet
 
 | comparator | its error | its f / wall (f_heat, f-equiv) | ours f / wall at that error | ratio f / wall |
 |---|---|---|---|---|
+| RK3 1× | 1.52e-07 (e_ref 5.19e-08, RL) | 6783 / 42.8 | outside the curve: comparator error 1.52e-07, cost 6783 | — |
 
 Comparators at each of our errors:
 
@@ -2659,18 +2746,19 @@ Comparators at each of our errors:
 
 | at | cost f / wall | our error at that f / at that wall | comparator error |
 |---|---|---|---|
+| RK3 1× | 6783 / 42.8 | outside the curve / outside the curve | 1.52e-07 (e_ref 5.19e-08, RL) |
 
 **C3 — same Δt.** End error at T for each common M (RK3 at M = 1 only), and the one-step error from t_s = t0 + 100 units (oracle history):
 
 | M | ours | split | RK3 | ours one-step | split one-step | RK3 one-step (M substeps) |
 |---|---|---|---|---|---|---|
-| 1 | — | — | — | — | — | — |
+| 1 | — | — | 1.52e-07 (e_ref 5.19e-08, RL) | — | — | — |
 | 653 | — | — |  | — | — | — |
 | 754 | — | — |  | — | — | — |
 
 ## weak heater 64^3 (DXA grid check, coarse twin of Q1a_128) — linear upwind-5
 
-Window T = 672 units (spec §1). Reference check: T 672; status pending (RK3 h and/or h/2 entry not yet recorded)
+Window T = 672 units (spec §1). Reference check: T 672; e_h 1.4e-06; e_h2 7.96e-07; R 1.76; p -0.392; e_ref 4.1e-07; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__Q1a_64.json)
 
 ### Ladder (ours)
 
@@ -2686,7 +2774,7 @@ Window T = 672 units (spec §1). Reference check: T 672; status pending (RK3 h a
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| RK3 | (no entries yet) | | | |
+| RK3 | 1×, 9.27e-05, 1010 | — | 0.00382 | lower bound |
 | split | (no entries yet) | | | |
 
 ### Table B — order
@@ -2695,6 +2783,7 @@ Pairs: J1 pairs 1→2, 2→5, 5→10; p = ln(e2/e1)/ln(M2/M1) at the common time
 
 | scheme | pair | time | e(M1) | e(M2) | order |
 |---|---|---|---|---|---|
+| RK3 | h/2→h | 672 | 7.96e-07 (e_ref 4.1e-07, RL) | 1.4e-06 (e_ref 4.1e-07, RL) | 0.82 |
 
 ### Table C — cost and error
 
@@ -2704,6 +2793,7 @@ Our curve at T = 672: none yet
 
 | comparator | its error | its f / wall (f_heat, f-equiv) | ours f / wall at that error | ratio f / wall |
 |---|---|---|---|---|
+| RK3 1× | 1.4e-06 (e_ref 4.1e-07, RL) | 2016 / 12.8 | outside the curve: comparator error 1.4e-06, cost 2016 | — |
 
 Comparators at each of our errors:
 
@@ -2714,12 +2804,13 @@ Comparators at each of our errors:
 
 | at | cost f / wall | our error at that f / at that wall | comparator error |
 |---|---|---|---|
+| RK3 1× | 2016 / 12.8 | outside the curve / outside the curve | 1.4e-06 (e_ref 4.1e-07, RL) |
 
 **C3 — same Δt.** End error at T for each common M (RK3 at M = 1 only), and the one-step error from t_s = t0 + 100 units (oracle history):
 
 | M | ours | split | RK3 | ours one-step | split one-step | RK3 one-step (M substeps) |
 |---|---|---|---|---|---|---|
-| 1 | — | — | — | — | — | — |
+| 1 | — | — | 1.4e-06 (e_ref 4.1e-07, RL) | — | — | — |
 | 5 | — | — |  | — | — | — |
 | 12 | — | — |  | — | — | — |
 | 100 | — | — |  | — | — | — |
@@ -2744,7 +2835,7 @@ Hot bump: errors at each cell's own end (31 M Δt_cond); pair orders at the larg
 
 | scheme | largest completed (M, Δt, steps at Δt) | smallest failed (M, clause / instability) | acoustic CFL at the ceiling | note |
 |---|---|---|---|---|
-| RK3 | (no entries yet) | | | |
+| RK3 | 1×, 8.08e-09, 12400 | — | 1.2e-06 | lower bound |
 | split | (no entries yet) | | | |
 
 ### Table B — order

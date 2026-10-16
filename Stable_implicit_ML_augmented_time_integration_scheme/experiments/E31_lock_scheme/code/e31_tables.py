@@ -992,6 +992,11 @@ def stage1_base_of(c):
     (a +lin / +mech / partial-switch cell: never in a Stage-1 table)."""
     if c.get("wres_arm"):
         return None
+    # cheap-win arms (+e1f1 / +e1f03 / +fftpc, WINS lane) are not the ramp counterpart: none locked (verdict 29d), so
+    # they never enter a Stage-1 table (2026-10-15 judge fix: a +e1f03 cell had been read as the 10x ramp row).
+    wopts = (c.get("eid") or "").split("|")[-1].split("+")[1:]
+    if any(o.startswith("e1f") or o == "fftpc" for o in wopts):
+        return None
     if not c.get("e36"):
         return "fd"
     if c.get("lin36") or c.get("mech") or "+e36" not in (c.get("eid") or ""):
