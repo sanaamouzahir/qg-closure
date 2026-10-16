@@ -1944,3 +1944,8 @@ Checks run for this note:
 - FETCH + JUDGE NEEDED: 25961012 (Stage 1 KHm_64), 25946272 (DXAdx grid-check).
 - Laptop: e35_queue_wsl_v3.sh pid 11050; replay rep_L1_x10_j198_fail_R2 pid 32174 RSS 9.36 GB (26 min); WSL MemAvailable 0.28 GB (tight). E35 TGVL_64 x40 base marched. No x3_/x4_ laptop procs. No python on Windows.
 - Lanes: S1h2r parked (awaits Sanaa). Stage-1 KHm and DXAdx: RESULTS-LANDED-NOT-PROCESSED. No other stalls.
+
+## [FETCH] 2026-10-15 23:17 EDT (Sonnet fetch helper, lane R)
+- ORCD (one call, rc 0, 23:15 EDT; two earlier tries refused exit 96 by the 120 s floor): 25961012 e31_S1_KHm_64 COMPLETED 00:48:05 exit 0; 25946272 e31_DXAdx COMPLETED 00:40 exit 0. ORCD e31_run.py sha dfcedb81 (unchanged), dxa_dx_diff.py sha b5ee164e.
+- Fetched: results/R/entries/*KHm_64* (33 local, byte-equal to ORCD), results/R/rescore/*KHm_64*, results/R/JOBS, results/R/dxa/dx_diff_{KHr,B2,H1,Q1a,HOT}.json (new), dx_diff_TGVL.json + state_check.json (ORCD copies dated 13:35 differ from earlier local copies, overwritten), report/dxa_dx_diff.md, logs/R/e31_S1_KHm_64.25961012.log, logs/R/e31_DXAdx.25946272.log.
+- Identity (SMOKE TGVm_64 x10 n20, run inside 25961012): 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 bit-exact: PASS. Not judged.
