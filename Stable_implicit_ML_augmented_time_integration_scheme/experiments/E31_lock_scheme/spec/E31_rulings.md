@@ -197,3 +197,47 @@ Consistency checks first (L003):
 - Sanaa (verbatim): "i mean since i am going to leave, this cna go after the currently running ones - the strong-heater estimator ladders and the Taylor–Green P9 queue"
 - APPROVED, to start after 26002022 / 26002023 / 26002024 / 26002025 (afterany): the strong-heater embedded-estimator ladders (+embnd / +embest, queue_R_x4_embest_dedup.txt, 21 ids: the 32 E1-factor ids already in the submitted tolerance ladder 26002024 removed) and the Taylor–Green P9 + hpred queue (queue_R_x4_tgv.txt, 19 ids, as is). Both on the versioned runner e31_run_x3.py.
 - Lifts the 2026-10-15 hold on these two queues only. The X3 spectrum job and the A-stable refit stay held.
+
+## Sanaa rulings 2026-10-16 ~14:10 EDT (relayed by the coordinator; recorded by the Sonnet clerical lane). The spec file is not edited here.
+- NOTE: the §A–§G agent spec file Sanaa refers to ("the spec for the agents": §A run triage, §B ten decisions, §C sum-stability, §F, §G, §3–§7, §10) has not yet been located in the repo; when found, it governs. Numbering below continues after ruling 29 (the later unnumbered 15 Oct rulings carry no numbers).
+- Sanaa's framing (verbatim): "The spec for the agents — §A triages every run in their list (keep / superseded / stop, with reasons) and §B answers all ten open decisions. The headline decisions: run the W-form 'round 1' first and in the production form (functional corrections, one shared action, L at the predictor, two-half-step start, inner tolerance tied to the estimate); keep the cubic ceiling run; drop the E-form tolerance ladder and left-preconditioning check (the E-form is retired); stop spending on the shocked cases (blast, cloud, slab, WENO fix, replays) — they are outside the envelope. Start = two half-steps, ramp on the hot bump; stop rule stays the contraction-rate one (theirs costs the same in the W-form and is kept as an ablation)."
+- Sanaa's reading of the report (verbatim): "The key reading: every production number they have is still the E-form with L at uₙ — the stalls, the x^2.5 accepted error, the 7–11× wall gap (45–60% tangents) are that formulation's. Confirmed: cubic ≥ locked on the hot bump, degree 3 minimal, multigrid solvability (3–5 CG per solve), the sharp estimator (0.99), one-correction accuracy, the Padé(2,2) start, and the raw-f advantage where the split's step is limited. Changed: the start (one Hermite step withdrawn), the inner tolerance rule, the predictor's multigrid, the tangent weight (2.3 f), and — the largest — the positioning for compressible flow."
+
+### 30. Start rule
+- Sanaa (verbatim): "The lanes' ramp (Δt/2⁴, Δt/2⁴, Δt/2³, Δt/2², Δt/2 with the one-step member) reproduces the reference start to 1–2% on the hot spot, where the two half-steps carry 1.2–1.7× the error; on the heater every start is within 2%. K = 6 buys nothing over K = 4. Rule: ramp on transients (hot bump), two half-steps on smooth starts, damped full Newton for the start solves — a functional-first start loop was tried and failed on the hot spot, so it stays out."
+- Operational: default start = two half-steps; ramp K = 4 on the hot bump; K = 6 not used; start solves by damped full Newton; no functional-first start loop. The one-step Hermite start is withdrawn.
+
+### 31. Stop rule
+- Stop rule stays the contraction-rate one, measured against the sharp embedded estimate (W-form). The lanes' own stop rule costs the same in the W-form and is kept as an ablation.
+
+### 32. E-form retired
+- The E-form is retired. All production numbers so far (stalls, x^2.5 accepted error, 7–11x wall gap with 45–60% tangents) are the E-form with L at u_n and are not the W-form's.
+
+### 33. Envelope: acoustic CFL ≲ 1.6
+- Sanaa (verbatim): "Envelope: SANAA is a conduction-stiff scheme; in the compressible code run it at acoustic CFL ≲ 1.6 (§G.4). Do not spend GPU-hours chasing the acoustic ceiling without an acoustic solver."
+
+### 34. Shocked cases stopped (out of envelope)
+- Blast, cloud, slab, the WENO-fix rerun and the replays are outside the envelope: no further spending on them.
+
+### 35. Round 1 goes first, in the production form (spec §4–§7, §F)
+- Sanaa (verbatim): "Round 1 goes first, in the production form (spec §4–§7, §F): W-form, one shared E⁻¹ action per vector, L at the predictor, functional corrections with the local contraction test and Newton–GMRES fallback, stop rule against the sharp embedded estimate, inner heat-solve tolerance per spec §3 (10⁻³ is not enough — it is the operator now), predictor on the multigrid, start = two half-steps (ramp K = 4 on the hot bump), start solves by damped full Newton. Keep your four ablations. Log the counters of spec §10 plus the measured tangent weight."
+- Pre-check (verbatim): "Before anything else, check one line of code (§G.3): how N_{n−1} and Ṅ_n are formed. They must be re-formed every step with the current L_n from stored f and Jf + f_t — never stored as N or Ṅ from the previous step."
+
+### 36. Cubic ceiling run kept, in the W-form
+- Sanaa (verbatim): "Cubic ceiling run: keep, but in the W-form."
+
+### 37. Stops list
+- Sanaa (verbatim): "Stop: the E-form tolerance ladder, the left-preconditioning check, the positivity-damping follow-up, the FD cost arms, the WENO-fix rerun, the blast replays, the slab start move (all superseded or out of envelope — reasons in §A)."
+
+### 38. Estimator cadence rejected
+- Sanaa (verbatim): "Estimator cadence — tried and rejected. Refreshing the error estimate every second step saves 5–11% on the conduction problems with errors unchanged to four digits, but moves the error by 37% at one point of the Burgers steep front. By the two-digit rule it is not adopted; the production line keeps one estimate per step."
+
+### 39. Sum-stability demand and the "88.8°" disagreement
+- Sanaa's numbers (verbatim): "their '88.8°' is a certificate margin; 99 099 points within 2° of the imaginary axis and on it give max|ζ| = 0.99999999."
+- Demand (verbatim): "Sum-stability (§C.3): either send one (z_L, z_N) with Re(z_L + z_N) < 0 and |ζ| > 1 + 10⁻⁹, or retire the '88.8°' sentence."
+
+### 40. Literature gate
+- Sanaa (verbatim): "Literature pass (NOVELTY_POSITION.md, the two ▲ items): Hochbruck–Ostermann 2011 §5, any 'exponential Hermite / two-derivative exponential' paper after 2015, and arXiv:2507.01245 §3. Nothing gets written as 'new' before that."
+
+### 41. Pending on Sanaa's side
+- Sanaa (verbatim): "Decisions 1–10 are answered in §B; nothing else is pending on my side except Sanaa's approval of the TG P3 150× command." The Taylor–Green P3 150x command is NOT approved; it awaits Sanaa's own approval and must not be launched by any lane.
