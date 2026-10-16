@@ -2033,3 +2033,8 @@ Checks run for this note:
 - ORCD: ONE lane-HB call, exit 98 "NO MASTER SOCKET: markers written, no login attempted". STOP per orders; no retry. Job states NOT observed this beat. Last known (launcher ~08:20): 26060691 e31_X3e1v2 submitted, 26046012 cancelled by id (expected). 26054572 X4ceil and the other tracked ids: no state this beat.
 - Laptop: no Windows python; WSL: e35_queue_wsl_v3.sh pid 11050 alive (etime 17:41:59), running e35_march.py TGVm_64 10 M6 (pid 54689, RSS ~704 MB). MemAvailable WSL 8.4 GB, Windows free ~3.7 GB. None of the 8 #HELD_ORCD replays started.
 - Lanes: no READY-not-launched found in the LOG tail (latest READY X3e1 v2 launched as 26060691). COMPLETED-unfetched and ORCD-side stalls cannot be assessed without ORCD.
+
+## [HB] 2026-10-16 13:15 EDT (Sonnet monitor)
+- ORCD (one call, lane HB, rc 0). RUNNING: 26018473 X4r (6:07), 26016355 X4lp (7:07), both just started. PENDING QOSMaxGRESPerUser: 26054572 X4ceil, 26060691 X3e1v2, 26052688 X4wf succ., 26052772 X4heat succ., 26042488 X3pc succ., 26045035 X4hot succ., 26049582 X4pd succ., 26063162 X4p9 succ. PENDING Dependency: 26084743 X4r succ., 26084633 X4lp succ. No FAILED/TIMEOUT/OOM/CANCELLED since 11:00 (26016354 X4wf TIMEOUT 6:00:06 and 26009124 X4p9 COMPLETED 2:01:17 already known).
+- Laptop: WSL was restarted (uptime 1:02, since ~12:11); e35 v3 runner pid 11050 is GONE, no e35_march or python process running; queue_E35.done last written 12:10. MemAvailable 9.6 GB. queue_E35.txt still has 8 #HELD_ORCD lines, none started. FLAG for coordinator: v3 runner needs a restart decision.
+- Lanes: no STALLED ORCD lane (all pending on QOS GRES cap, 2 running). Laptop E35 runner dead ~1 h (stalled).
