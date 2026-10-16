@@ -1,0 +1,28 @@
+# X4E +lpred queue (Sanaa 2026-10-15 ~18:30: "evaluating L at the Hermite predictor instead of u_n halves cost, Krylov per
+# solve 28 -> 5-10, no accuracy loss"; X4_hem_novelty/scheme/EFORM_WFORM_AUDIT_20261015.md section 5).
+# PREPARED NOT LAUNCHED (the coordinator asks Sanaa).  Runner = e31_run_x4e.py via e31_job_x4e.slurm (as queue_R_x4e_wform).
+# ONE CHANGE PER ARM, on the strong-heater ladder 128^3 (x450 base window, x1000 / x2600 extended):
+#   control  base/ext+e36+pslog+hpred          (Hermite predictor, L at u_n; +hpred has NO H1_128 record yet)
+#   arm      base/ext+e36+pslog+hpred+lpred    (the ONE change: L -- the splitting in every weight, N = f - L u, the
+#            history N_n, N_{n-1}, the chord's L term and the heat preconditioner built with it -- at u^P instead of u_n;
+#            the chord tangent J stays at u_n, so A = E - dt EW_{n+1}(J_n - L_P) - ... remains the exact derivative of
+#            G for the constant splitting L_P)
+# +pslog on both: per-step CG / Krylov / operator counts (rec["x3_perstep"]); rec["lpred"] says per step whether the
+# move was applied (Hermite / HEMS start steps run unchanged and say so).
+# FIRST CHECKS on landing: identity cell n42 (must read 5.218646823913908e-09 / 5.344722958653048e-09 /
+#   5.484508254404822e-09, else STOP); the SMOKE pair must complete with f-law ok on every step and rec["lpred"].applied
+#   true on the march steps.
+# Compare per rung: Krylov its per pass and per step (inner_its_per_pass, x3_perstep), heat CG per M^-1, passes, wall,
+#   and the error (errs) -- the arm passes only if the error is unchanged (Tri-objective law) AND Krylov drops.
+# Est. GPU-h (L40S): 2 x (141 + 187 + 317 s) + identity + 2 smokes ~0.45 GPU-h.
+# Launch form:
+#   sbatch -J e31_X4lp -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4e_lpred.txt,E31_NICE=200 e31_job_x4e.slurm
+SMOKE|TGVm_64|x10|n42
+SMOKE|H1_128|x2600|n3+e36+pslog+hpred
+SMOKE|H1_128|x2600|n3+e36+pslog+hpred+lpred
+OURS|H1_128|x2600|ext+e36+pslog+hpred
+OURS|H1_128|x2600|ext+e36+pslog+hpred+lpred
+OURS|H1_128|x1000|ext+e36+pslog+hpred
+OURS|H1_128|x1000|ext+e36+pslog+hpred+lpred
+OURS|H1_128|x450|base+e36+pslog+hpred
+OURS|H1_128|x450|base+e36+pslog+hpred+lpred

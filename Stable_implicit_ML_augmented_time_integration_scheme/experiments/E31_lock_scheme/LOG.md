@@ -1830,3 +1830,27 @@ Checks run for this note:
 - Launched under full autonomy (Sanaa ~19:55), coordinator decision; type-(b) cells already recorded (Hermite start at 1000x/2000x/2450x, ts1 start at 1000x/2450x lost positivity in a Newton pass); queue <= 0.9 GPU-h.
 - sha256 verified on ORCD against local before sbatch: e31_run_x4g.py 61dcd185..., e31_job_x4g.slurm 6ea14984..., queue_R_x4pd_posdamp.txt f5babbed..., x4s_posdamp.py 8f670f05..., x4s_admguard.py c18d0658... (all SHA OK).
 - Submitted exactly per READY note: sbatch -J e31_X4pd -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4pd_posdamp.txt,E31_NICE=200 e31_job_x4g.slurm. Identity n44 first must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP.
+
+## [X4E READY 2026-10-15 ~20:05] E-form vs W-form audit: +wform and +lpred queues PREPARED, NOT LAUNCHED (coordinator asks Sanaa)
+- Audit: X4_hem_novelty/scheme/EFORM_WFORM_AUDIT_20261015.md. Production is E-form: the residual and chord use Horner, the Krylov solve is right-preconditioned, and the preconditioner is an approximate E^-1 in product form (one 2-term PF per complex pair).
+- Sanaa's left-preconditioned misreport cannot occur here: the stop rule recomputes the true E-form G every pass. Horner rounding does not reach the solution (|E^-1 delta| 1e-17 at 128^3, 2600x).
+- But |G_E| certifies nothing at 2600x. In the real-state heat-block model, the 1e-3 guard tolerates a true W error of 1.2e-5 relative at 2600x, against 9e-8 at 450x. Candidate cause of the first order: OPEN; the +wform cells decide.
+- Runner: VERSIONED e31_run_x4e.py c1885da9f2c01ee83f282806e495a839b36fb15a85ded17437d572ba16398bdd (from e31_run_x3.py@0ba042d5, X4_hem_novelty/scheme/code/build_runner_x4e.py). Chain script: e31_job_x4e.slurm be3a89ffef7e61068b1545d7bb2748e0533f7b98596e62ccb4211db3660e64d3. Live chains on e31_run.py / e31_run_x3.py are untouched.
+- Deploy (deploy_e31.sh convention, from E31 code/):
+  ORCD_LANE=R bash deploy_e31.sh code/e31_run_x4e.py code/e31_job_x4e.slurm code/queue_R_x4e_wform.txt code/queue_R_x4e_lpred.txt ../X4_hem_novelty/scheme/code/x4s_eform.py
+  Remote sha256 must equal local: queue_R_x4e_wform.txt 5bbab8af53ebee3f9c897b6b5ae1a89c9855c7a2663418738474f66606f5d05c, queue_R_x4e_lpred.txt eaad876c987328e8885c60c5dcb75c8f2fa162c59f09714db0bb479bdb3411e9, x4s_eform.py 3de260d5297d906229df766c3c20602c9653eaae0d56a25920b05b1f0f842462.
+- sbatch (from code/):
+  sbatch -J e31_X4wf -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4e_wform.txt,E31_NICE=200 e31_job_x4e.slurm   (~0.75 GPU-h, 6 ids)
+  sbatch -J e31_X4lp -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4e_lpred.txt,E31_NICE=200 e31_job_x4e.slurm   (~0.45 GPU-h, 9 ids)
+- First checks on landing:
+  - Identity n41 (wform) / n42 (lpred) must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP.
+  - wform SMOKE: every rec.wform.evals[*].solve_rel_max must be <= 1e-10.
+  - Each +wform OURS cell must equal its recorded cell (without +pslog+wform) to all digits (record-only switch). Any difference: STOP.
+  - lpred: rec.lpred.applied must be true on march steps; f-law ok.
+- Read-out:
+  - wform: G_W/|u| at acceptance vs E1's s_hat and e_est, per (rung, step); identity_rel (O(1) means the E-form G is at its Horner floor).
+  - lpred: Krylov its per pass / per step (x3_perstep), heat CG per M^-1, and errs. The arm passes only if errs are unchanged AND Krylov drops.
+- Laptop checks:
+  - Runner --selftest PASS. Parse check of 18 ids PASS (X4_hem_novelty/scheme/code/x4e_check_parse.py; +lpred without +hpred is refused).
+  - Toy JAX check of the +wform algebra (x4e_toy_wform.py): PENDING, held by the E35 RAM rule.
+  - Laptop runs: 128^3 heat-block audit (WSL, peak about 1.6 GB, 18:48-19:20). I stopped it myself (my own PIDs) after the 2600x floor data, to let the E35 replay resume. The rest ran on Windows numpy at 64^3 (about 125 MB).

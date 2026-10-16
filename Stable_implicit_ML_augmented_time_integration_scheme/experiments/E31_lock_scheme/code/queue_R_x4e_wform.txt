@@ -1,0 +1,30 @@
+# X4E +wform queue (Sanaa 2026-10-15 ~18:30, E-form vs W-form audit; X4_hem_novelty/scheme/EFORM_WFORM_AUDIT_20261015.md).
+# PREPARED NOT LAUNCHED (the coordinator asks Sanaa).  Runner = the VERSIONED e31_run_x4e.py (= e31_run_x3.py@0ba042d5 +
+# tokens +wform / +lpred; build_runner_x4e.py) via e31_job_x4e.slurm; live chains on e31_run.py / e31_run_x3.py untouched.
+# +wform is RECORD ONLY: at every true residual the stop rule sees (E-form, Horner) the step also forms the TRUE W-form
+# residual G_W = u - sum_j (I - X/p_j)^-1 b_j (partial fractions of every W = EW/E, independent code path, tight
+# shifted solves on the exact heat JVP, true residual <= 1e-11 per solve) and the cross-path identity
+# |G_E + E(X) G_W| / |G_E|.  Per step: rec["wform"] (every evaluation: G_E = the stop rule's number, G_W, G_W/|u|, row
+# groups, identity, solve residuals) + rec["x3_perstep"] (+pslog: CG / Krylov / operator counts per step).
+# FIRST CHECKS on landing:
+#   (0) identity cell, FRESH id n41: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at
+#       units 10/20/30, else STOP the chain.
+#   (1) the SMOKE cell must be status ok with every rec["wform"]["evals"][*]["solve_rel_max"] <= 1e-10 (else the W
+#       numbers are not trustworthy: STOP and report).
+#   (2) RECORD-ONLY identity: each OURS cell's errs / G_norms_true / passes per step must equal the recorded cell without
+#       +pslog+wform (base+e36 / ext+e36 / ext) to all digits.  Any difference = the hook touched the state: STOP.
+# What it decides: if G_W / |u| at acceptance at x2600 is far above E1's own solution-space estimate s_hat (and above
+#   the per-step time-error estimate e_est ~3e-5), the E-form stop is accepting unconverged steps -> candidate cause of
+#   the strong-heater first order; if identity_rel is O(1) the E-form residual is at its Horner rounding floor.
+# Est. GPU-h (L40S): recorded walls 141 / 187 / 317 / 164 s (x450 base, x1000 ext, x2600 ext, x2600 ext FD) + the W
+#   evaluation: 3 tight shifted solves per true residual (~5-10 per step) -- assume 3x the step wall: ~0.75 GPU-h total
+#   incl. identity (38 s) and smoke (~150 s).  Walls of +wform cells are NOT cost data (diagnostic time in t_diag).
+# Launch form (from E31 code/, after deploying e31_run_x4e.py, e31_job_x4e.slurm, this queue and
+#   X4_hem_novelty/scheme/code/x4s_eform.py; sha256 stamped by deploy_e31.sh):
+#   sbatch -J e31_X4wf -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4e_wform.txt,E31_NICE=200 e31_job_x4e.slurm
+SMOKE|TGVm_64|x10|n41
+SMOKE|H1_128|x2600|n3+e36+pslog+wform
+OURS|H1_128|x2600|ext+e36+pslog+wform
+OURS|H1_128|x1000|ext+e36+pslog+wform
+OURS|H1_128|x450|base+e36+pslog+wform
+OURS|H1_128|x2600|ext+pslog+wform
