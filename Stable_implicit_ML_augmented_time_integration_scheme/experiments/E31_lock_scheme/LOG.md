@@ -2106,3 +2106,9 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - squeue: all 6 PENDING (Priority), 0:00: 26097951 e31_X4r2, 26101337 e31_X4r2c, plus empty successors 26042488, 26045035, 26052772, 26063162. Nothing RUNNING, so no production log to tail (no gates/identity/FAIL lines to report). sacct since 15:00: no FAILED/TIMEOUT/OOM.
 - Laptop: no project python (WSL: only system daemons; Windows: none); MemAvailable 9.5 GB. E35 stopped by ruling.
 - STALLED: none (X4r2 / X4r2c launched 15:52 / 16:23, queued; round-1 fetch done 16:55; rescore awaits landing). No STOP/denial.
+
+## [HB] 2026-10-16 19:15 EDT (Sonnet monitor; one ORCD call, lane R, rc 0; last prior call 18:32)
+- squeue: all 6 still PENDING (Priority, 0:00): 26097951 e31_X4r2 (production W-form round 1), 26101337 e31_X4r2c (cubic ceiling), empty successors 26042488, 26045035, 26052772, 26063162. Nothing RUNNING; sacct since 17:00: no FAILED/TIMEOUT/OOM/CANCELLED, nothing COMPLETED.
+- Laptop: no python process (Windows or listed); Windows free memory ~2.4 GB (2563664 KB). E35 stopped by ruling.
+- READY notes: none posted-but-unlaunched found; rescore tool x4r2_rescore_v1.py awaits landing (parked, not stalled).
+- STALLED: none. No STOP. No decision needed.
