@@ -1,0 +1,28 @@
+{
+ "cell": "a",
+ "rows": [
+  {
+   "N": 32,
+   "max_abs_diff": 5.10702591327572e-15,
+   "rel_diff": 1.5401242801200645e-15,
+   "pass_1e-14": true
+  },
+  {
+   "N": 64,
+   "max_abs_diff": 1.0658141036401503e-14,
+   "rel_diff": 3.2141730661555978e-15,
+   "pass_1e-14": true
+  }
+ ],
+ "pass": true,
+ "wall_s": 160.60553280000022,
+ "declared": {
+  "start_predictor": "one-step start: explicit predictor of the same family, N(u1) ~ N0 + dt Ndot0, Ndot(u1) ~ Ndot0, u^P = E^-1[P u0 + dt EW0s N0 + dt^2 EWd0 Ndot0 + dt EW1s (N0 + dt Ndot0) + dt^2 EWd1 Ndot0] (1 action); guard: admissible else u0; then L <- L(u^P) (spec section 7 fixes neither)",
+  "first_steps_tight": "the start step AND the first two-step step after it are solved to |du| <= 1e-9 (1 + |u|) (section 7 / section 5; e_prev does not exist before the first two-step estimate)",
+  "backtracking": "tight solves: residual backtracking lambda <- lambda/2 while |G(u + lambda du)| > (1 - 1e-4 lambda) |G(u)|, at most 8 halvings",
+  "gmres": "unpreconditioned GMRES, no restart, modified Gram-Schmidt with one re-orthogonalisation pass, rtol 1e-9 on the Arnoldi residual estimate, x0 = 0, at most GMRES_MAX vectors; 'stagnation' = GMRES_MAX reached with relative residual > GMRES_STAG",
+  "inner_product": "prob.dot (1-D: plain Euclidean; 3-D: the run's fixed field-weighted product, the same weights as prob.norm)",
+  "ft": "f_t enters Ndot only through prob.ft (1-D heater: analytic; 3-D: f is autonomous, f_t = 0)",
+  "hessian_term": "default ON (spec section 6 tangent); option nohess drops it (spec section 8: allowed option)"
+ }
+}

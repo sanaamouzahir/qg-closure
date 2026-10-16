@@ -1,0 +1,53 @@
+# X4R rHEM2(E3) W-form, round 1 (spec X4_hem_novelty/inputs/RHEM2_DEPLOY_SPEC.md, sha256 38a7bc92...; build report
+# X4_hem_novelty/scheme/RHEM2_E3_BUILD.md).  Runner = the VERSIONED e31_run_x4r.py (= e31_run_x4e.py@51b78a9c + entry
+# kind RHEM -> X4_hem_novelty/scheme/code/x4_re31.py; build_runner_x4r.py) via e31_job_x4r.slurm.  Every non-RHEM id runs
+# the e31_run_x4e.py statements unchanged.
+# FIRST CHECKS on landing (STOP the chain on any failure):
+#   (0) identity cell, FRESH id n47: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at
+#       units 10/20/30.
+#   (1) both SMOKEs status ok; every converged shifted solve rel_true <= 1e-10 (rec.solves_summary.{r,c}.rel_true_max);
+#       hess_mode recorded (nested_jvp expected; fd_of_exact_tangent = fallback, report it); unit_costs present.
+#   (2) V-cycles per converged solve (rec.solves_summary.{r,c}.vcycles_mean / max): the laptop twin predicts 7-8 at
+#       |x| ~ 10, 11-14 at 1e2, 15-19 at 1e3-1e4 (spec 3(1): above ~8 the +tcyc4 arm is the declared fallback; both run).
+# Cells (one change per arm vs the default RHEM cell of the same case / M):
+#   hot bump HOT_64 (the E_deg3 decision case): M 500 / 1000 / 2000 / 3000, window 31 intervals; +oracle (start effect:
+#     the 1-D hot-spot mirror shows the one-step start 5-6x worse than exact history); +tcyc4 at 2000
+#   strong heater H1_128 (production first order at 10^3-10^4 x): x450 base, x1000 / x1500 / x2600 / x3000 ext;
+#     +tcyc4 and +nohess at 2600
+#   weak heater Q1a_128: x300 / x900 base
+#   X4N ablation arms on the W-form step (coordinator 2026-10-15 ~21:20; the X4N queue is held): at HOT_64 x1000 and
+#     H1_128 x1000 ext, one change each: +nohess (minus Hessian), +nopred (minus Hermite predictor: u^P = u_n, L at u_n),
+#     +embnd (old/bound estimator in the stop rule), +gstop (X4N stop |G| <= 0.1 e_prev; Sanaa rules on it)
+# Comparators already recorded (no new runs): OURS|<case>|x<M>|base/ext(+e36) of the production locked scheme.
+# Est. GPU-h (L40S): 128^3 ~12 s/step (laptop-twin solve counts x measured t_f 61 ms) + ~2 min compile per entry;
+#   64^3 ~1.5 s/step.  ~85 min nominal incl. the ablations (+nopred ~3x per step); budget 3.0 GPU-h (x2 margin).  Cap per chain: 6 h guard (job script).
+# Launch form (from E31 code/, after deploying e31_run_x4r.py, e31_job_x4r.slurm, this queue as queue_R_x4r_rhem.txt and
+#   X4_hem_novelty/scheme/code/{x4_re31.py,x4_rhem2.py} (+ X3_numerics_lane/code/item1_heatpc/x3_heatpc.py, already
+#   deployed for X3); sha256 stamped by deploy_e31.sh):
+#   sbatch -J e31_X4r -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4r_rhem.txt,E31_NICE=200 e31_job_x4r.slurm
+SMOKE|TGVm_64|x10|n47
+RHEM|HOT_64|x200|n4
+RHEM|H1_128|x2600|n3
+RHEM|HOT_64|x500|base
+RHEM|HOT_64|x1000|base
+RHEM|HOT_64|x2000|base
+RHEM|HOT_64|x3000|base
+RHEM|HOT_64|x1000|base+oracle
+RHEM|HOT_64|x2000|base+tcyc4
+RHEM|H1_128|x450|base
+RHEM|H1_128|x1000|ext
+RHEM|H1_128|x1500|ext
+RHEM|H1_128|x2600|ext
+RHEM|H1_128|x3000|ext
+RHEM|H1_128|x2600|ext+tcyc4
+RHEM|H1_128|x2600|ext+nohess
+RHEM|Q1a_128|x300|base
+RHEM|Q1a_128|x900|base
+RHEM|HOT_64|x1000|base+nohess
+RHEM|HOT_64|x1000|base+nopred
+RHEM|HOT_64|x1000|base+embnd
+RHEM|HOT_64|x1000|base+gstop
+RHEM|H1_128|x1000|ext+nohess
+RHEM|H1_128|x1000|ext+nopred
+RHEM|H1_128|x1000|ext+embnd
+RHEM|H1_128|x1000|ext+gstop

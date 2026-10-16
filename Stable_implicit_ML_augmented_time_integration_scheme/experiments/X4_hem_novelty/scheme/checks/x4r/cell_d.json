@@ -1,0 +1,151 @@
+{
+ "cell": "d",
+ "kind": "hotspot",
+ "T": 0.1,
+ "rows": [
+  {
+   "N": 16,
+   "err_exact_start": 0.00016692404739018912,
+   "err_onestep_start": 0.001058283770310381,
+   "err_nohess": 0.0001669223931719826,
+   "spec_err": 0.000167,
+   "err_ratio_vs_spec": 0.9995451939532283,
+   "match_2digits": true,
+   "solves_per_step": 45.6,
+   "solves_per_step_regular": 28.5,
+   "spec_solves": null,
+   "solves_within_20pct": null,
+   "corr_per_step": 1.6666666666666667,
+   "spec_corr": null,
+   "krylov_per_corr_regular": 4.526315789473684,
+   "cost_C_per_step": 300.26666666666665,
+   "cost_C_nohess": 305.26666666666665,
+   "guards": [
+    "hermite"
+   ],
+   "halvings": 0,
+   "counters_total": {
+    "n_f": 41,
+    "n_J": 557,
+    "n_H": 172,
+    "n_L": 972,
+    "n_S": 684,
+    "n_actions": 228,
+    "n_krylov": 172,
+    "n_corr": 25
+   },
+   "onestep_counters_total": {
+    "n_f": 46,
+    "n_J": 703,
+    "n_H": 219,
+    "n_L": 1180,
+    "n_S": 837,
+    "n_actions": 279,
+    "n_krylov": 219,
+    "n_corr": 29
+   },
+   "fails": []
+  },
+  {
+   "N": 32,
+   "err_exact_start": 3.761999356508183e-05,
+   "err_onestep_start": 0.00023868982888156675,
+   "err_nohess": 3.7621724787949775e-05,
+   "spec_err": 3.76e-05,
+   "err_ratio_vs_spec": 1.0005317437521764,
+   "match_2digits": true,
+   "solves_per_step": 29.903225806451612,
+   "solves_per_step_regular": 23.4,
+   "spec_solves": null,
+   "solves_within_20pct": null,
+   "corr_per_step": 1.2903225806451613,
+   "spec_corr": null,
+   "krylov_per_corr_regular": 4.117647058823529,
+   "cost_C_per_step": 196.06451612903226,
+   "cost_C_nohess": 172.83870967741936,
+   "guards": [
+    "hermite"
+   ],
+   "halvings": 0,
+   "counters_total": {
+    "n_f": 71,
+    "n_J": 692,
+    "n_H": 207,
+    "n_L": 1360,
+    "n_S": 927,
+    "n_actions": 309,
+    "n_krylov": 207,
+    "n_corr": 40
+   },
+   "onestep_counters_total": {
+    "n_f": 77,
+    "n_J": 797,
+    "n_H": 240,
+    "n_L": 1516,
+    "n_S": 1041,
+    "n_actions": 347,
+    "n_krylov": 240,
+    "n_corr": 44
+   },
+   "fails": []
+  },
+  {
+   "N": 64,
+   "err_exact_start": 8.245587362600784e-06,
+   "err_onestep_start": 4.3905148287880436e-05,
+   "err_nohess": 8.245836453287552e-06,
+   "spec_err": 8.25e-06,
+   "err_ratio_vs_spec": 0.999465134860701,
+   "match_2digits": true,
+   "solves_per_step": 22.857142857142858,
+   "solves_per_step_regular": 20.85483870967742,
+   "spec_solves": null,
+   "solves_within_20pct": null,
+   "corr_per_step": 1.1428571428571428,
+   "spec_corr": null,
+   "krylov_per_corr_regular": 3.582089552238806,
+   "cost_C_per_step": 149.23809523809524,
+   "cost_C_nohess": 123.34920634920636,
+   "guards": [
+    "hermite"
+   ],
+   "halvings": 0,
+   "counters_total": {
+    "n_f": 135,
+    "n_J": 981,
+    "n_H": 282,
+    "n_L": 2172,
+    "n_S": 1440,
+    "n_actions": 480,
+    "n_krylov": 282,
+    "n_corr": 72
+   },
+   "onestep_counters_total": {
+    "n_f": 141,
+    "n_J": 1077,
+    "n_H": 312,
+    "n_L": 2316,
+    "n_S": 1545,
+    "n_actions": 515,
+    "n_krylov": 312,
+    "n_corr": 76
+   },
+   "fails": []
+  }
+ ],
+ "observed_order": [
+  2.1496202998160663,
+  2.1898054313375916
+ ],
+ "wall_s": 15.161193699997966,
+ "declared": {
+  "start_predictor": "one-step start: explicit predictor of the same family, N(u1) ~ N0 + dt Ndot0, Ndot(u1) ~ Ndot0, u^P = E^-1[P u0 + dt EW0s N0 + dt^2 EWd0 Ndot0 + dt EW1s (N0 + dt Ndot0) + dt^2 EWd1 Ndot0] (1 action); guard: admissible else u0; then L <- L(u^P) (spec section 7 fixes neither)",
+  "first_steps_tight": "the start step AND the first two-step step after it are solved to |du| <= 1e-9 (1 + |u|) (section 7 / section 5; e_prev does not exist before the first two-step estimate)",
+  "backtracking": "tight solves: residual backtracking lambda <- lambda/2 while |G(u + lambda du)| > (1 - 1e-4 lambda) |G(u)|, at most 8 halvings",
+  "gmres": "unpreconditioned GMRES, no restart, modified Gram-Schmidt with one re-orthogonalisation pass, rtol 1e-9 on the Arnoldi residual estimate, x0 = 0, at most GMRES_MAX vectors; 'stagnation' = GMRES_MAX reached with relative residual > GMRES_STAG",
+  "inner_product": "prob.dot (1-D: plain Euclidean; 3-D: the run's fixed field-weighted product, the same weights as prob.norm)",
+  "ft": "f_t enters Ndot only through prob.ft (1-D heater: analytic; 3-D: f is autonomous, f_t = 0)",
+  "tcyc": "option: tangent shifted solves by a fixed number of stationary MG cycles (linear operator; outer GMRES unchanged); residual / predictor / estimate solves converged",
+  "hessian_term": "default ON (spec section 6 tangent); option nohess drops it (spec section 8: allowed option)"
+ }
+}

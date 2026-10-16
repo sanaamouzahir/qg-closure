@@ -1891,3 +1891,19 @@ Checks run for this note:
   - Already deployed and unchanged: x4s_switch.py 37a73810, x4s_deg3.py, pe_deg3.json 203ddffe.
 - Launch (after the coordinator's ruling): sbatch -J e31_X4n -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4n_newton.txt,E31_NICE=200 e31_job_x4n.slurm
 - Consistency check: 1-D ONE-exact error = full error to 3 digits AND measured next update <= 7e-3 e_est (independent diagnostic). Toy one-pass states = full Newton to 2.4e-13, while the base (E1 stop) differs by ~e_est.
+
+## [X4R READY 2026-10-15 ~21:45] rHEM2(E3) W-form (spec RHEM2_DEPLOY_SPEC.md, sha 38a7bc92) on the stability-constraining cases (Opus numerics agent)
+- Report: X4_hem_novelty/scheme/RHEM2_E3_BUILD.md.
+- Laptop checks, spec section 9: (a) PASS 1.1e-14; (c) PASS 2.471e-5 / 2.000e-6 / 1.409e-7 at 45 / 23 / 21 solves per step; (d) PASS 1.669e-4 / 3.762e-5 / 8.246e-6.
+- Cell (b): the step code equals the companion polynomial, but the SPEC TABLE disagrees with the spec formula in 8 of 9 cells. Flagged to Sanaa; not a launch blocker.
+- Other checks: order 4 (Prothero-Robinson); the E-form stagnates at |x| >= 435 while the W-form is exact to 4e-14.
+- 3-D toy, full stack: T1-T3 PASS. Solve vs dense 6e-11; tangent vs finite difference O(eps^2).
+- Multigrid twin: 7-8 V-cycles at |x| 10, 15-19 at 1e3-1e4; the +tcyc4 fallback arm is included.
+- Files to deploy (none on ORCD yet):
+  - code/e31_run_x4r.py 21f0cf68, code/e31_job_x4r.slurm 28b88fab, code/queue_R_x4r_rhem.txt 47ea84fd;
+  - ../X4_hem_novelty/scheme/code/x4_re31.py 16eb352b, ../X4_hem_novelty/scheme/code/x4_rhem2.py d1ee3112;
+  - x3_heatpc.py 3151edd6 (already deployed for X3; check the sha).
+- Queue: 26 ids, ~85 min nominal, budget 3.0 GPU-h. Identity n47 first: it MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP.
+- Launch: sbatch -J e31_X4r -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4r_rhem.txt,E31_NICE=200 e31_job_x4r.slurm
+- Supersedes the held X4N queue as the faithful spec implementation. The X4N ablations (nohess / nopred / embnd / gstop) are included at HOT_64 x1000 and H1_128 x1000 ext.
+- Consistency check (L003): the 1-D errors match bench1d to 3 digits (independent code); the 3-D solve matches an independent dense solve.

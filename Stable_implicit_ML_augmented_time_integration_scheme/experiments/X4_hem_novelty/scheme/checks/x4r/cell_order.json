@@ -1,0 +1,85 @@
+{
+ "cell": "order",
+ "start": "one-step (production)",
+ "-10.0": {
+  "rows": [
+   {
+    "N": 8,
+    "err": 9.402815741577086e-07
+   },
+   {
+    "N": 16,
+    "err": 6.757154291658907e-08
+   },
+   {
+    "N": 32,
+    "err": 4.511742091040105e-09
+   },
+   {
+    "N": 64,
+    "err": 2.9111379973301155e-10
+   },
+   {
+    "N": 128,
+    "err": 1.8473556018250292e-11
+   },
+   {
+    "N": 256,
+    "err": 1.1457501614131615e-12
+   }
+  ],
+  "order": [
+   3.79860514416465,
+   3.904659292665926,
+   3.9540294653669745,
+   3.978049723553016,
+   4.011097206742327
+  ]
+ },
+ "-10000.0": {
+  "rows": [
+   {
+    "N": 8,
+    "err": 1.2405876326226917e-10
+   },
+   {
+    "N": 16,
+    "err": 2.947131427788463e-11
+   },
+   {
+    "N": 32,
+    "err": 7.643441435334353e-12
+   },
+   {
+    "N": 64,
+    "err": 2.6412205755832474e-12
+   },
+   {
+    "N": 128,
+    "err": 4.811706588725428e-13
+   },
+   {
+    "N": 256,
+    "err": 1.1168843627729075e-13
+   }
+  ],
+  "order": [
+   2.0736403436936954,
+   1.94701714057778,
+   1.5330175634569818,
+   2.4565842132188234,
+   2.1070688482881463
+  ]
+ },
+ "wall_s": 0.7063204000005499,
+ "declared": {
+  "start_predictor": "one-step start: explicit predictor of the same family, N(u1) ~ N0 + dt Ndot0, Ndot(u1) ~ Ndot0, u^P = E^-1[P u0 + dt EW0s N0 + dt^2 EWd0 Ndot0 + dt EW1s (N0 + dt Ndot0) + dt^2 EWd1 Ndot0] (1 action); guard: admissible else u0; then L <- L(u^P) (spec section 7 fixes neither)",
+  "first_steps_tight": "the start step AND the first two-step step after it are solved to |du| <= 1e-9 (1 + |u|) (section 7 / section 5; e_prev does not exist before the first two-step estimate)",
+  "backtracking": "tight solves: residual backtracking lambda <- lambda/2 while |G(u + lambda du)| > (1 - 1e-4 lambda) |G(u)|, at most 8 halvings",
+  "gmres": "unpreconditioned GMRES, no restart, modified Gram-Schmidt with one re-orthogonalisation pass, rtol 1e-9 on the Arnoldi residual estimate, x0 = 0, at most GMRES_MAX vectors; 'stagnation' = GMRES_MAX reached with relative residual > GMRES_STAG",
+  "inner_product": "prob.dot (1-D: plain Euclidean; 3-D: the run's fixed field-weighted product, the same weights as prob.norm)",
+  "ft": "f_t enters Ndot only through prob.ft (1-D heater: analytic; 3-D: f is autonomous, f_t = 0)",
+  "tcyc": "option: tangent shifted solves by a fixed number of stationary MG cycles (linear operator; outer GMRES unchanged); residual / predictor / estimate solves converged",
+  "hessian_term": "default ON (spec section 6 tangent); option nohess drops it (spec section 8: allowed option)"
+ }
+}
