@@ -2101,3 +2101,8 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - LABEL: all round-1 entries (this and the 15:21 fetch) are "accuracy-only reference: full Newton + one-step start, NOT production form".
 
 - 2026-10-16 [Opus code] c-rounding defect (x4_re31.py:374/385, x4_re31_v2.py:430 vs e31_run_x4r2.py:704 ref_path 1e-9): planned paths of 26097951/26101337 lose only RHEMP|H1_128|x450|base window end (unit 9000), state saved -> NO relaunch; rescore offline with code/x4r2_rescore_v1.py --plan / --apply after landing (test_x4r2_rescore_v1.py 4/4 PASS); INCIDENT_LOG 2026-10-16.
+
+## [HB] 2026-10-16 17:13 EDT — heartbeat (one ORCD call, lane HB; nothing launched/killed)
+- squeue: all 6 PENDING (Priority), 0:00: 26097951 e31_X4r2, 26101337 e31_X4r2c, plus empty successors 26042488, 26045035, 26052772, 26063162. Nothing RUNNING, so no production log to tail (no gates/identity/FAIL lines to report). sacct since 15:00: no FAILED/TIMEOUT/OOM.
+- Laptop: no project python (WSL: only system daemons; Windows: none); MemAvailable 9.5 GB. E35 stopped by ruling.
+- STALLED: none (X4r2 / X4r2c launched 15:52 / 16:23, queued; round-1 fetch done 16:55; rescore awaits landing). No STOP/denial.
