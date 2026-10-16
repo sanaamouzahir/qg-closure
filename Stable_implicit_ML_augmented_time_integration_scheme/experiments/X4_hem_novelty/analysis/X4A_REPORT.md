@@ -813,7 +813,7 @@ The complex Hurwitz criterion on w = −ν then gives: the boundary locus lies i
 
 Certificate: Bernstein expansion in exact rationals on the compactified box, with subdivision. Continuation: roots → 0 as ν → −∞, and the half-plane is connected. Script: `analysis/cert/x4a_sumstab_certificate.py`.
 
-**Analytic route.** The strict-accuracy identities give exactly the factorisation at ζ = 1 (the root ν = 0) and the double contact (factor (1 − c)², i.e. τ⁴). They do not give the sign of the cofactor. That sign depends on E: the locked E fails beyond 79°, while E_deg3 holds to 88.8°. So a proof from the identities alone is not possible. What can be proved analytically is the x = 0 case: there the cofactor is (3 − c)(1 − c)/576 (§5) and the result is Enright's.
+**Analytic route.** The strict-accuracy identities give exactly the factorisation at ζ = 1 (the root ν = 0) and the double contact (factor (1 − c)², i.e. τ⁴). They do not give the sign of the cofactor. That sign depends on E: the locked E fails beyond 79°, while E_deg3 holds to 88.8°. *[SUPERSEDED 2026-10-16: 88.8° was a certificate margin, not a limit; the cubic is proved sum-stable on the whole closed half-plane. See §25.]* So a proof from the identities alone is not possible. What can be proved analytically is the x = 0 case: there the cofactor is (3 − c)(1 − c)/576 (§5) and the result is Enright's.
 
 **Results.** Exact numerators throughout.
 
@@ -823,7 +823,7 @@ Certificate: Bernstein expansion in exact rationals on the compactified box, wit
 | locked, wedge \|arg(−z_L)\| ≤ 74.88° (k ≤ 37/10) | **certified** | `sumstab_locked_K37.out` |
 | locked, wedge 85° | **FALSE** (counterexample below) | numeric scan |
 | E_deg3, real axis | **certified** | `sumstab_deg3_K0.out` |
-| E_deg3, wedge \|arg(−z_L)\| ≤ 88.8° (k ≤ 47.74) | **certified** | `sumstab_deg3_K1143.out` (85°) and console (88.8°) |
+| E_deg3, wedge \|arg(−z_L)\| ≤ 88.8° (k ≤ 47.74) | **certified** | `sumstab_deg3_K1143.out` (85°) and console (88.8°). *[SUPERSEDED 2026-10-16: 88.8° was a certificate margin, not a limit; the cubic is proved sum-stable on the whole closed half-plane. See §25.]* |
 | E_deg3, 89.9° | not decided (box budget); a numeric scan up to 90° shows no violation | — |
 
 E_deg3 is the one-parameter degree-3 family member with E₃ = −0.032761268057629855. Solving for E₁, E₂ in exact arithmetic reproduces `hem_coefficients.py` to 4e-15.
@@ -887,7 +887,7 @@ Consequences:
 | A | **Correct.** Exact finite identity (my §2.1). |
 | B | **Correct up to the sign-convention mix** (§16). The Corollary ("derivative must be at the new node") is right for all smooth N, by the bump lemma (§2.2), provided the three value nodes include s = 1. |
 | C | **Correct asymptotically.** Constants confirmed; refined forms in §3/§14; the N-partition comparison is reworded (§14). |
-| D | **Certified on the real axis and on \|arg(−z_L)\| ≤ 74.88° for the locked E**, and on 88.8° for E_deg3. **False at 85° for the locked E** (counterexample §17). **"Exactly" is false**; the region strictly contains the half-plane. |
+| D | **Certified on the real axis and on \|arg(−z_L)\| ≤ 74.88° for the locked E**, and on 88.8° for E_deg3. *[SUPERSEDED 2026-10-16: 88.8° was a certificate margin, not a limit; the cubic is proved sum-stable on the whole closed half-plane. See §25.]* **False at 85° for the locked E** (counterexample §17). **"Exactly" is false**; the region strictly contains the half-plane. |
 | E | (i) proved for every degree-5 E. (ii) false as stated; corrected lemma "minimal degree 3" proved (§18). (iii) withdrawn; HEM₃ is feasible at d = 3 (permissive pattern). |
 | F | **Proved without Table 1 values.** Enright's text (p. 326) fixes the form (15): ρ(ζ) = ζᵏ − ζ^{k−1}, γ(ζ) = γ₀ζᵏ, with β and γ₀ "chosen to maximize the order", giving k-step formulas of order k+2. That is k+2 coefficients and k+2 linear order conditions, which have a unique solution (Hermite–Birkhoff interpolation with values at k+1 distinct nodes and one derivative at a node is unisolvent). HEM_k at x = 0 has that form and order k+2. Hence they coincide. Stiff stability for k ≤ 7 and A-stability for orders 3, 4 (k = 1, 2) are read from Enright's p. 326 text and Table 2 (p. 328). The extracted Table 1 is an image and not legible; c7 hard-codes the transcribed values, and my exact computation agrees with them. The k = 1 member equals Liniger–Willoughby's third-order formula (Enright p. 326). |
 
@@ -896,7 +896,7 @@ Consequences:
 | # | Her status | Audit |
 |---|---|---|
 | 4 | proved with constants; confirmed 0.81–1.05 | Proved. Cite the refined agreement 0.987–1.010. |
-| 5 | sum-stability, computer-assisted | Certified on the regions in §17 only. Change "85°" to "74.9° (locked E), 88.8° (E_deg3)". Change "exactly" to "contains". |
+| 5 | sum-stability, computer-assisted | Certified on the regions in §17 only. Change "85°" to "74.9° (locked E), 88.8° (E_deg3)". *[SUPERSEDED 2026-10-16: 88.8° was a certificate margin, not a limit; the cubic is proved sum-stable on the whole closed half-plane. See §25.]* Change "exactly" to "contains". |
 | 8 | 2k+1, k = 2 cost-optimal | Withdrawn by her. Replace with the §18 lemma: minimal degree 3, proved; every degree-5 E admissible. |
 | 14 | variable step validated | c9(C) at λ_L = −1e3 shows ratio-ignored = proper (history independence for \|x\| ≥ 1). The quoted 4× jump result at λ_L = −2 is not in c9's output, so it is unverified here. |
 | 19 | explicit Hermite predictor | c10(a): residual 2.3e-3 vs 8.0e-3 (SBDF2), Newton 2.00 vs 3.00 at h\|λ\| = 75. **Consistent.** At h\|λ\| = 18.8 c10 prints 1.33 vs 2.00, so "lower cost" holds on the mirror only. |
@@ -931,6 +931,8 @@ Accuracy and A-stability in $z_N$ come from the Hermite structure: the derivativ
 The last sentence stays until a Newton–Krylov iteration-count run at |x| ~ 10³ with L = 0 vs L = J exists. No such run is on the laptop.
 
 ## 21. Paste-ready LaTeX (Part III)
+
+*[SUPERSEDED IN PART 2026-10-16: the sentence "For the degree-three denominator E_3 the same holds on W_{88.8°}" in the theorem below is retired. Use §25's statement instead.]*
 
 ```latex
 \begin{theorem}[Sum-stability]\label{thm:sum}
@@ -1187,3 +1189,38 @@ The diff against the bundle_v5 version has **exactly three hunks**. There is not
    - So a(s) = Ms² + |s|(xM + EW₁) + A > 0 on (s₂, 0), and χ(1; s) < 0 there.
    - **−1/96 < e < 0 is still marked "confirmed numerically only".** Good.
    - **Minor.** Her worked example (e = −1/60, x = −300, s = s₂/2) has t = 300, outside the window (40, 240). There A = −0.25 < 0. The example remains valid by direct evaluation: a(s) = 6.950 > 0, with roots 1.650056 and 0.543832, which reproduces her numbers. It should not be presented as an instance of the window argument; use, e.g., t = 100.
+
+---
+
+## 25. Correction (2026-10-16): the "88.8° for the cubic" sentence is retired
+
+Full analysis: `analysis/SUMSTAB_C3_20261016.md`. Scripts: `cert/x4a_sumstab_c3.py` and `cert/x4a_sumstab_c3_mp.py`, with outputs `cert/sumstab_c3*.out` and `.json`.
+
+**What was wrong.**
+- §17, §19 and §21 say the cubic (E_deg3) "holds to 88.8°". That figure was only the widest wedge on which the exact Bernstein certificate was run: k = 47.74, console run; the record holds k = 11.43, i.e. 85°.
+- It is not an instability boundary. Placed next to the locked E's genuine 79°, it reads like one.
+- §23 (Theorem D‴) had already superseded it, but the earlier sentences were never marked. They are marked now.
+
+**Corrected statement.**
+- For E = 1 − (11/16)x + (5/24)x² − (1/32)x³ (e = −1/32), and for the lane's member e = −0.0327613, rHEM₂ is sum-stable for every z_L with Re z_L ≤ 0.
+- For all z_N with Re(z_L + z_N) ≤ 0, |ζ| ≤ 1, with equality only at z_L + z_N = 0.
+- This is proved (Theorem D‴). No instability exists beyond 88.8°.
+
+**Search for a witness (Sanaa's order, §C.3).** None found. The search space ran to |z_L| = 10⁸ and covered the imaginary axis exactly:
+- about 2.8·10⁸ float points;
+- a Nelder–Mead search whose objective was evaluated in mpmath;
+- a 60–100-digit recheck of every candidate.
+- Every float64 value above 1 (up to 1.03) is cancellation roundoff at |z_L| ≳ 10⁵. Each recomputes below 1.
+- Near s = 0 the supremum behaves like max |ζ| ≈ 1 − δ = e^{Re s} on Re s = −δ. Sanaa's 0.99999999 is this.
+
+**Unchanged, with witnesses rechecked at 60 digits (locked degree-5 E):**
+- Sum-stability: certified to 74.88° (certificate margin); numerical boundary 78.79°.
+  - Witnesses: |ζ| = 1.0000024 at 79°, 1.000129 at 80°, and 1.002887 and 1.084127 at 85° (the latter two from §17 and from the numerics lane).
+- A-stability in z_N (Re z_N ≤ 0): fails beyond 86.244°. **This is a real failure, not a certificate limit.**
+  - Witnesses: |ζ| = 1.01434 at 86.3°, 1.06915 at 86.5°, 1.24022 at 87°. At 86.2° the maximum found is 0.98923.
+  - It applies to the locked E only. For the cubic it holds on the whole half-plane, by D‴.
+- P/E alone: A(88.83°) is genuine (|P/E| = 1.01628 at 89°). This is the only legitimate "88.8°" in the record.
+
+**Consistency (L003).** The nested regions force P/E-alone ≥ A-in-z_N ≥ sum ≥ certified.
+- Locked E: 88.83 ≥ 86.24 ≥ 78.79 ≥ 74.88. Holds.
+- Cubic: 90 = 90 = 90. Holds.
