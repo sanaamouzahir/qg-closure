@@ -4,7 +4,7 @@ Candidates against Stage 0 (ramp) and the oracle (exact history from the referen
 
 ## strong heater 128^3 — linear upwind-5
 
-Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DH/entries/REFCHK8__H1_128.json)
+Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__H1_128.json)
 
 | start | M (mode) | status | steps | error at T | e_oracle (production / converged) | r | p_start (pair) | start f | start wall s | err at 1st checkpoint | step 1: passes, clause | fallback |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -222,25 +222,34 @@ Reference check: T 400; e_h 4.06e-12; e_h2 4.54e-13; R 8.96; p 2.99; e_ref 6.52e
 | ramp | 80× (ext) | ok | 14/14 | 2.58e-07 (e_ref 6.52e-14) | 2.54e-07 / — | 1.0157 | — (80→120 (non-doubling)) | 21 | 28.08 | 8.37e-08 | 3, E1 | — |
 | ramp | 120× (ext) | ok | 9/9 | — | — / — | — | — (—) | 20 | 36.42 | 5.22e-08 | 2, E1 | — |
 | ramp | 150× (ext) | ok | 7/7 | — | — / — | — | — (—) | 25 | 48.69 | 1.21e-07 | 3, E1 | — |
-| ramp | 200× (ext) | ok | 5/5 | 1.62e-06 (e_ref 6.52e-14) | — / — | — | — (—) | 20 | 61.09 | 3.21e-07 | 2, S0_rel1e-6 | — |
+| ramp | 200× (ext) | ok | 5/5 | 1.62e-06 (e_ref 6.52e-14) | 1.48e-06 / — | 1.0938 | — (—) | 20 | 61.09 | 3.21e-07 | 2, S0_rel1e-6 | — |
 | ramp | 245× (ext) | failed_step | 1/3 | — | — / — | — | — (—) | 24 | 110.73 | — | 3, E1 | — |
 | ramp | 300× (ext) | failed_step | 1/3 | — | — / — | — | — (—) | 29 | 213.98 | 9.43e-07 | 3, E1 | — |
+| ts2 | 120× (ext) | ok | 10/10 | — | — / — | — | — (—) | 4 | 51.30 | 5.95e-07 | 2, E1 | — |
+| ts2 | 200× (ext) | ok | 6/6 | 2.11e-06 (e_ref 6.52e-14) | 1.48e-06 / — | 1.4253 | — (—) | 9 | 385.62 | 1.83e-06 | 7, E1 | — |
+| hermite | 120× (ext) | ok | 9/9 | — | — / — | — | — (—) | 4 | 32.56 | 5.39e-07 | 2, E1 | no |
+| hermite | 200× (ext) | ok | 5/5 | 2.24e-06 (e_ref 6.52e-14) | 1.48e-06 / — | 1.5122 | — (—) | 6 | 232.09 | 1.73e-06 | 4, E1 | no |
+| herm2 | 120× (ext) | ok | 9/9 | — | — / — | — | — (—) | 7 | 20.07 | 9.48e-08 | 2, E1 | no |
+| herm2 | 200× (ext) | ok | 5/5 | 1.52e-06 (e_ref 6.52e-14) | 1.48e-06 / — | 1.0303 | — (—) | 7 | 45.20 | 2.87e-07 | 2, E1 | no |
 | oracle | 2× (base) | ok | 199/199 | 1.53e-10 (e_ref 6.52e-14) | 1.53e-10 / 1.99e-12 | 1.0000 | — (—) | 0 | 0.00 | 0 | 2, S0_rel1e-6 | — |
 | oracle | 5× (base) | ok | 79/79 | 3.19e-11 (e_ref 6.52e-14) | 3.19e-11 / 1.97e-11 | 1.0000 | — (—) | 0 | 0.00 | 0 | 3, E1 | — |
 | oracle | 10× (base) | ok | 39/39 | 1.3e-10 (e_ref 6.52e-14) | 1.3e-10 / 1.27e-10 | 1.0000 | — (—) | 0 | 0.00 | 0 | 3, E1 | — |
 | oracle | 20× (base) | ok | 19/19 | 1.6e-09 (e_ref 6.52e-14) | 1.6e-09 / — | 1.0000 | — (—) | 0 | 0.00 | 0 | 3, E1 | — |
 | oracle | 40× (base) | ok | 9/9 | 4.26e-08 (e_ref 6.52e-14) | 4.26e-08 / — | 1.0000 | — (—) | 0 | 0.00 | 0 | 3, E1 | — |
 | oracle | 80× (base) | ok | 4/4 | 2.54e-07 (e_ref 6.52e-14) | 2.54e-07 / — | 1.0000 | — (—) | 0 | 0.00 | 0 | 2, E1 | — |
-| oracle | 120× (base) | ok | 2/2 | — | — / — | — | — (—) | 0 | 0.00 | 0 | 2, E1 | — |
+| oracle | 120× (ext) | ok | 9/9 | — | — / — | — | — (—) | 0 | 0.00 | 0 | 2, E1 | — |
 | oracle | 150× (base) | ok | 1/1 | — | — / — | — | — (—) | 0 | 0.00 | 0 | 3, E1 | — |
+| oracle | 200× (ext) | ok | 5/5 | 1.48e-06 (e_ref 6.52e-14) | 1.48e-06 / — | 1.0000 | — (—) | 0 | 0.00 | 0 | 7, E1 | — |
 
 Table A per start (ceiling, ≥ 5 steps, next rung failing):
 
 | start | ceiling M (steps) | next rung failing (clause) | acoustic CFL at ceiling |
 |---|---|---|---|
 | ramp | 200× (5) | 245× (step 2: cap_hit) | 3.56 |
-| hermite | none | — | — |
-| oracle | 40× (9) | lower bound | 0.712 |
+| ts2 | 200× (6) | lower bound | 3.56 |
+| hermite | 200× (5) | lower bound | 3.56 |
+| herm2 | 200× (5) | lower bound | 3.56 |
+| oracle | 200× (5) | lower bound | 3.56 |
 
 Table B per start (lowest available pairs (no M = 1 on this ladder; J1)):
 
@@ -248,7 +257,10 @@ Table B per start (lowest available pairs (no M = 1 on this ladder; J1)):
 |---|---|
 | ramp | 2→5 -1.75; 5→10 2.11; 10→20 3.60 |
 | ramp (converged) | 2→5 2.40; 5→10 2.97 |
+| ts2 | — |
+| hermite | — |
 | hermite (converged) | 2→5 2.95; 5→10 3.14 |
+| herm2 | — |
 | oracle | 2→5 -1.71; 5→10 2.02; 10→20 3.62 |
 | oracle (converged) | 2→5 2.50; 5→10 2.68 |
 
