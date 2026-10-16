@@ -1,0 +1,26 @@
+# X4 queue v1 (tag X4ceil): E_deg3 at the hot-bump CEILING rungs. Opus judge, 2026-10-16. READY, NOT LAUNCHED.
+# Why: report X4_hem_novelty/report/HOTBUMP_EDEG3_VERDICT_20261016.md. Job 26002023 tested E_deg3 (+edeg3, production ramp start)
+#   only at 200-1000x: 5/5 complete, error 0.90-0.99x the locked E at every common unit after the start. The locked E's hot-bump
+#   ceiling is 2450x ok / 3000x cap_hit at step 3. E_deg3 has never run at 2000x / 2450x / 3000x. This queue closes that gap.
+# ONE CHANGE PER CELL: +edeg3 vs the recorded base+e36 twin (locked E, ramp start). No other token.
+# Runner: the DEPLOYED e31_run_x3.py (sha256 151f52a4621917a3079148b518e9149f6d180eb9fa30a5225bff98e254250983), chain e31_job_x3.slurm
+#   (a9b2c156c15d5ee707c8adec3b996868a8867f16f8576b8efd22e5389148e7f8), gatecfg/config.json f3c31e54f63b352a27fa8d50b9fe627ab57b03908748064314aeac619c916345,
+#   set ../X4_hem_novelty/scheme/sets/pe_deg3.json 203ddffe8de43b793be6193167858afca3f03333ddc07a867e013f6809234904. Nothing new to deploy except THIS file.
+# SHA GATE (launcher, on ORCD, before sbatch): the four shas above AND this file's sha must match, else STOP (do not submit).
+# Parse check (laptop, fresh process, e31_run_x3 imported, stub before jax): all 5 ids reach the setup stub; +edeg3 ids load set pe_deg3. PASS.
+# (0) switch-off identity, FRESH id n48: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
+# PRE-REGISTERED READING (twins recorded, job 25751400 / 25879404):
+#   x2000: locked E ok, end error 8.583e-05 at unit 62000.  x2450: locked E ok (30 steps; reference has no 2450 multiples: completion only).
+#   x3000: locked E failed_step 3 cap_hit (type c).  HOT_128 x2450: locked E failed_start, ramp step 9 (1225 h_128) FAIL_floor_gt_1e-3 (type c).
+#   E_deg3 ACCEPTED (final) if x2000 AND x2450 complete and x2000 end error <= 1.1 x 8.583e-05.
+#   E_deg3 REJECTED (lower ceiling than the locked E) if x2000 or x2450 fails while its locked twin completes -> fallback degree-4, X3 spectrum unblocked.
+#   x3000 and HOT_128 x2450 are informational (the locked E fails both): a completion there is a stability gain, a failure changes nothing.
+# GPU-h (L40S) <= 1.3: identity 26 s; HOT_64 twins' walls 39 / 41 / 30 s (x1.0 for E_deg3; it ran faster than the locked E on every rung);
+#   HOT_128 x2450 twin entry wall 1762 s as a failed start; if E_deg3 passes the ramp, 30 128^3 steps ~ up to 3600 s; 360 s start-up.
+# Launch (from code/, after the sha gate):
+#   sbatch -J e31_X4ceil -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4_edeg3ceil_v1.txt,E31_NICE=200 e31_job_x3.slurm
+SMOKE|TGVm_64|x10|n48
+OURS|HOT_64|x2450|base+e36+edeg3
+OURS|HOT_64|x3000|base+e36+edeg3
+OURS|HOT_64|x2000|base+e36+edeg3
+OURS|HOT_128|x2450|base+e36+edeg3
