@@ -1854,3 +1854,5 @@ Checks run for this note:
   - Runner --selftest PASS. Parse check of 18 ids PASS (X4_hem_novelty/scheme/code/x4e_check_parse.py; +lpred without +hpred is refused).
   - Toy JAX check of the +wform algebra (x4e_toy_wform.py): PENDING, held by the E35 RAM rule.
   - Laptop runs: 128^3 heat-block audit (WSL, peak about 1.6 GB, 18:48-19:20). I stopped it myself (my own PIDs) after the 2600x floor data, to let the E35 replay resume. The rest ran on Windows numpy at 64^3 (about 125 MB).
+
+- E-form/W-form audit queues LAUNCHED 2026-10-15 (coordinator decision under full autonomy, logged by the launch agent): deployed e31_run_x4e.py, e31_job_x4e.slurm, queue_R_x4e_wform.txt, queue_R_x4e_lpred.txt, x4s_eform.py; remote sha256 equal local for all 5 (runner c1885da9..., job be3a89ff..., wform 5bbab8af..., lpred eaad876c..., x4s_eform 3de260d5...). sbatch: e31_X4wf (wform, 6 ids) job 26016354; e31_X4lp (lpred, 9 ids) job 26016355. First checks: identity n41/n42 = 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 else STOP.
