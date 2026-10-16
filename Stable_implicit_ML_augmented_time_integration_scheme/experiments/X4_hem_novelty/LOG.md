@@ -23,3 +23,5 @@
 - Launch: sbatch -J e31_X4r -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4r_rhem.txt,E31_NICE=200 e31_job_x4r.slurm
 - Supersedes the held X4N queue as the faithful spec implementation. The X4N ablations (nohess / nopred / embnd / gstop) are included at HOT_64 x1000 and H1_128 x1000 ext.
 - Consistency check (L003): the 1-D errors match bench1d to 3 digits (independent code); the 3-D solve matches an independent dense solve.
+
+[X4R LAUNCH 2026-10-15 ~21:1x EDT] rHEM2(E3) W-form round 1 submitted: job e31_X4r 26018473 (queue_R_x4r_rhem.txt 47ea84fd, 26 ids). Shas: e31_run_x4r.py 21f0cf68, e31_job_x4r.slurm 28b88fab, x4_re31.py 16eb352b, x4_rhem2.py d1ee3112. First check: identity n47 must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP; each cell's hess_mode recorded.

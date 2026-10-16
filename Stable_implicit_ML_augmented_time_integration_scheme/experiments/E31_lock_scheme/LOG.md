@@ -1907,3 +1907,7 @@ Checks run for this note:
 - Launch: sbatch -J e31_X4r -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4r_rhem.txt,E31_NICE=200 e31_job_x4r.slurm
 - Supersedes the held X4N queue as the faithful spec implementation. The X4N ablations (nohess / nopred / embnd / gstop) are included at HOT_64 x1000 and H1_128 x1000 ext.
 - Consistency check (L003): the 1-D errors match bench1d to 3 digits (independent code); the 3-D solve matches an independent dense solve.
+[LAUNCH] 2026-10-15 21:1x EDT (Sonnet launcher, lane R): COORDINATOR DECISION under Sanaa's full autonomy (AUTONOMY_ORDERS_20261015_evening.md): launch round 1 of rHEM2(E3). Laptop cells (c) heater and (d) hot spot PASS, L=0 Enright reduction and order 4 PASS; the section 9(b) mismatch is in the spec's printed table (step code and an independent companion polynomial agree), not a blocker.
+- Job e31_X4r 26018473 (queue_R_x4r_rhem.txt, 26 ids, <=3 GPU-h, identity n47 first). Submitted from code/: sbatch -J e31_X4r -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4r_rhem.txt,E31_NICE=200 e31_job_x4r.slurm
+- Deployed, ORCD sha256 verified equal to local (new versioned files only): e31_run_x4r.py 21f0cf68, e31_job_x4r.slurm 28b88fab, queue_R_x4r_rhem.txt 47ea84fd, x4_re31.py 16eb352b, x4_rhem2.py d1ee3112. Preconditions checked on ORCD: e31_run.py dfcedb81 and x3_heatpc.py 3151edd6 unchanged.
+- First check: identity n47 must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP; each cell's hess_mode recorded.
