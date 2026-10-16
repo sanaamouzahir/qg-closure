@@ -25,3 +25,5 @@
 - Consistency check (L003): the 1-D errors match bench1d to 3 digits (independent code); the 3-D solve matches an independent dense solve.
 
 [X4R LAUNCH 2026-10-15 ~21:1x EDT] rHEM2(E3) W-form round 1 submitted: job e31_X4r 26018473 (queue_R_x4r_rhem.txt 47ea84fd, 26 ids). Shas: e31_run_x4r.py 21f0cf68, e31_job_x4r.slurm 28b88fab, x4_re31.py 16eb352b, x4_rhem2.py d1ee3112. First check: identity n47 must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP; each cell's hess_mode recorded.
+
+[G3 AUDIT 2026-10-16 ~14:40 EDT] (Opus, read-only) N_{n-1}/Ndot_n history: RE-FORMED with the current L in every runner. StepR family: e10_reuse.py:376; rHEM2: x4_rhem2.py:413/431. Only u, f, Jf are stored, never N or Ndot. The section A-G spec was not found on the laptop. Round 1 (26018473) lacks functional corrections and the two-half-step start, so the recommendation is to stop it and its successor 26084743 as not-production-form. Report: report/G3_HISTORY_FORMATION_AUDIT_20261016.md
