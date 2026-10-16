@@ -2099,3 +2099,5 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - Fetched the remaining 8: RHEM__HOT_64 x200__n4, x500__base, x1000__base, x1000__base+oracle, x2000__base, x2000__base+tcyc4, x3000__base; SMOKE__TGVm_64__x10__n47 (single call).
 - Identity cell SMOKE n47: errs at units 10/20/30 = 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 -- exact match, no STOP.
 - LABEL: all round-1 entries (this and the 15:21 fetch) are "accuracy-only reference: full Newton + one-step start, NOT production form".
+
+- 2026-10-16 [Opus code] c-rounding defect (x4_re31.py:374/385, x4_re31_v2.py:430 vs e31_run_x4r2.py:704 ref_path 1e-9): planned paths of 26097951/26101337 lose only RHEMP|H1_128|x450|base window end (unit 9000), state saved -> NO relaunch; rescore offline with code/x4r2_rescore_v1.py --plan / --apply after landing (test_x4r2_rescore_v1.py 4/4 PASS); INCIDENT_LOG 2026-10-16.
