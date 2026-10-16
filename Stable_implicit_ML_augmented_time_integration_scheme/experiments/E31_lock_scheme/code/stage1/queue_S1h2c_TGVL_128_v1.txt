@@ -1,0 +1,12 @@
+# E31 Stage 1 -- TGVL_128 converged small rungs for the two Hermite half-steps (+herm2), v1 (Opus judge 2026-10-16).
+# Why: report/STAGE1_TGVL128_20261016.md. One Hermite step fails 5.4 (ii)/(iii) on this case at converged 2/5/10x
+# (r 1.62 / 2.23; orders 2.95 / 3.14 vs oracle 2.50 / 2.68). herm2 has no converged cells here; these 3 cells decide
+# (i)-(iii) for herm2 on this case. Comparators already on disk: base+conv+e36+oracle / +hermite / base+e36+conv (ramp).
+# Runner: e31_run.py sha256 dfcedb81 (commit 83b33905, the runner of 25961015). Job script: stage1/e31_job_s1h2c_v1.slurm.
+# (0) switch-off identity, FRESH id: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09
+#     at units 10/20/30 (exact repr); the job script checks it and STOPS the chain on any mismatch.
+SMOKE|TGVm_64|x10|n62
+# (1) converged-solve herm2 cells, base window T = 400
+OURS|TGVL_128|x2|base+conv+e36+herm2
+OURS|TGVL_128|x5|base+conv+e36+herm2
+OURS|TGVL_128|x10|base+conv+e36+herm2
