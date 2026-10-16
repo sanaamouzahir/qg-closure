@@ -1,0 +1,178 @@
+{
+ "entry_id": "T0|B2_128",
+ "row": {
+  "case": "B2_128",
+  "name": "blast 128^3 at the B2_64 time (DXA)",
+  "h_rk3": 0.001011453420219382,
+  "t0": 0.5007575822120252,
+  "dx": [
+   0.0078125,
+   0.0078125,
+   0.0078125
+  ],
+  "t_f_ms": 61.413316894322634,
+  "unit": {
+   "t_f_ms": 61.413316894322634,
+   "t_f_std_ms": 0.16744556656141477,
+   "t_L_exact_ms": 2.3177851922810078,
+   "t_L_frozen_ms": 0.44953254982829094,
+   "t_fG_ms": 0.9553737007081509,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 0.001011453420219382,
+   "t_state": 0.5007575822120252,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25946268"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.16313082509918836,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.03774075899970281,
+   "frozen_L_over_f": 0.007319789461979834,
+   "f_heat_over_f": 0.01555645825728834
+  },
+  "K": 1715,
+  "KX": 1715,
+  "ladder": [
+   1,
+   2,
+   4,
+   10
+  ],
+  "deterministic_flag": true,
+  "t_fheat_over_t_f": 0.01555645825728834,
+  "status": "ok",
+  "t0_file": "present",
+  "t0_bitwise_equal_u0": true,
+  "n_saved": 102,
+  "saved_first": [
+   0,
+   1,
+   2,
+   4,
+   10,
+   20,
+   40,
+   60,
+   80,
+   90,
+   96,
+   98
+  ],
+  "saved_last": [
+   1712,
+   1714,
+   1715
+  ],
+  "required": [
+   0,
+   1,
+   2,
+   4,
+   10,
+   90,
+   96,
+   98,
+   99,
+   100,
+   101,
+   102,
+   104,
+   110
+  ],
+  "missing": [],
+  "entry_wall_s": 0.26703446358442307,
+  "case_def": {
+   "state": "B2",
+   "grid": 128,
+   "fam": "B2",
+   "t0": 0.5007575822120252,
+   "h": 0.001011453420219382,
+   "K": 1715,
+   "KX": 1715,
+   "ladder": [
+    1,
+    2,
+    4,
+    10
+   ],
+   "every": 20,
+   "every8": 20,
+   "h8": true,
+   "h8_with_h2": true,
+   "refs_only": true,
+   "name": "blast 128^3 at the B2_64 time (DXA)",
+   "recon": "UPWIND5"
+  },
+  "reconstruction": "UPWIND5",
+  "recon_flag": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  }
+ },
+ "job_id": "25946268",
+ "partition": "mit_normal_gpu",
+ "node": "node4107",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-15T19:23:45+00:00",
+ "code_sha256": {
+  "e31_ds.py": "07a7b8df7a38e65df6185609dd6e2c43c7adabb7112f02a474a77a7a1d2d740f",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72",
+  "k_comp.py": "f7eab69e11e01e11fffc02845124e8439cb19046d87d6153535fa6dbfa4515c7"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true"
+}
