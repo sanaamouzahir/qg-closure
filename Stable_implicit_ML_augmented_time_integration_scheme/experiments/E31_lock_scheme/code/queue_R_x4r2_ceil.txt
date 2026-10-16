@@ -1,0 +1,32 @@
+# X4R2 CUBIC CEILING RUN IN THE W-FORM (E31 ruling 36, Sanaa 2026-10-16: "Cubic ceiling run: keep, but in the W-form").
+# Replaces queue_R_x4_edeg3ceil_v1.txt (E-form +edeg3 on e31_run_x3.py; job 26054572 cancelled 14:17 per Sanaa).
+# Scheme: rHEM2(E3) W-form, PRODUCTION FORM (ruling 35) -- the same RHEMP entry kind as queue_R_x4r2_round1.txt; hot
+# bump start = ramp K = 4 with the one-step member (ruling 30), start solves by damped full Newton.  READY, NOT LAUNCHED.
+# Runner: VERSIONED e31_run_x4r2.py via e31_job_x4r2.slurm (gated; ONE job, no successor, -t 3 h).
+# CROSS-FORMULATION COMPARISON (read before judging): the pre-registered twins below are the LOCKED E (degree 5) in the
+#   E-FORM with L at u_n and the production ramp K = 8 (job 25751400 / 25879404).  These cells are E3 in the W-FORM with
+#   L at the predictor, functional corrections and ramp K = 4.  The rule compares the two formulations' end errors at
+#   the same unit; a difference is a difference of scheme + formulation + start, not of the denominator alone.
+#   (The E-form E3 twins at 2000x / 2450x never ran: queue v1 was cancelled before it started.)
+# ENVELOPE (ruling 33): HOT_64 acoustic CFL at u0 0.0052 / 0.0063 / 0.0077 (x2000 / x2450 / x3000), HOT_128 x2450
+#   0.0032: all inside 1.6.
+# (0) identity, FRESH id n73: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units
+#     10/20/30, else STOP (the job script enforces it before the first RHEMP cell).
+# PRE-REGISTERED READING (rule of queue v1, kept verbatim, applied to the W-form cells):
+#   x2000: locked E (E-form) ok, end error 8.583e-05 at unit 62000.  x2450: locked E ok (30 steps; the reference has no
+#   2450 multiples: completion only).  x3000: locked E failed_step 3 cap_hit.  HOT_128 x2450: locked E failed_start
+#   (ramp step 9, FAIL_floor_gt_1e-3).
+#   W-form E3 ACCEPTED if x2000 AND x2450 complete and the x2000 end error <= 1.1 x 8.583e-05 = 9.441e-05.
+#   REJECTED (lower ceiling) if x2000 or x2450 fails while its locked twin completes.
+#   x3000 and HOT_128 x2450 are informational (the locked E fails both): a completion there is a stability gain, a
+#   failure changes nothing.  A halved run (status ok_halved) counts as NOT complete for the rule (the constant-step
+#   rung was not held) and is reported with its halvings.
+# GPU-h (L40S), estimate 0.4-0.8, cap 3.0 (job -t 03:00:00): 64^3 31 steps x ~1-1.5 s + ramp4 (5 damped-Newton
+#   one-step steps) and the tight first step (~30 step equivalents) + ~2 min compile, x3; HOT_128 x2450 31 steps at
+#   128^3 ~8-12 s + start (~35 equivalents) + compile, <= 20 min.  Order: the two decisive rungs first.
+# Launch: see the READY line in E31_lock_scheme/LOG.md (payload_X4r2_ceil.sh through orcd_call.sh).
+SMOKE|TGVm_64|x10|n73
+RHEMP|HOT_64|x2000|base
+RHEMP|HOT_64|x2450|base
+RHEMP|HOT_64|x3000|base
+RHEMP|HOT_128|x2450|base

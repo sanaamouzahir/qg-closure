@@ -2051,3 +2051,29 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - sacct since 13:00: 26018473 e31_X4r CANCELLED (1:41:05); 26084743 not listed (absent from sacct window); CANCELLED as expected: 26060691, 26084633, 26049582, 26054572, 26052688; 26016355 X4lp COMPLETED 0:38:55. No FAILED/TIMEOUT/OOM.
 - Laptop: WSL x4_rbench1d_v2.py cell_a (Opus build lane identity run, RSS ~85 MB, 1.6 min old); no Windows python; MemAvailable 9.5 GB. E35 stopped by ruling (not stalled).
 - STALLED: none identified. COMPLETED-unfetched: none identified by this check.
+
+## [X4R2 READY 2026-10-16 ~15:30 EDT] rHEM2(E3) W-form PRODUCTION FORM, round 1 (ruling 35) + W-form cubic ceiling (ruling 36) (Opus code lane; NOT launched)
+- Report: X4_hem_novelty/scheme/RHEM2_PRODUCTION_BUILD_20261016.md. Spec: X4_hem_novelty/inputs/RHEM2_DEPLOY_SPEC_rev2110_20261015.md (sha256 ba3dda80..., read-only copy of Downloads/RHEM2_DEPLOY_SPEC (1).md, rev 21:10) + rulings 30-41. The §A-§G agent spec is not on the laptop: the open points are listed in report §8.
+- What is new vs round 1 (job 26018473, cancelled): functional corrections with the rho <= 0.5 contraction test and Newton-GMRES fallback (bench1d line for line); two-half-step start, with ramp K=4 on the hot bump (every ramp step by the one-step member: the only reading that reproduces ruling 30's 1-2 %); damped full-Newton start solves; restart after a halving with the same rule; acoustic-CFL > 1.6 refusal (ruling 33); WENO refused (ruling 34); tangent weight + measured-weight cost logged; c1 := 1 - 2 Re c2 (removes a 4-ulp/step bias, identity (a)). Kept: W-form, one shared action, L at the predictor, predictor on the MG, solves to 1e-10 true, sharp estimate once per step, contraction-rate stop (ruling 31); four ablations nohess/nopred/embnd/gstop.
+- Laptop checks (WSL, scope-capped; checks/x4r2/):
+  - (a) L=0 vs Enright-2: 8.4e-15 / 1.0e-14 PASS.
+  - (b) all 9 cells of the corrected table to 6 digits PASS.
+  - (c) heater 2.377e-5 / 2.005e-6 / 1.408e-7 / 9.194e-9 at 15.8 / 13.5 / 12.4 / 10.2 solves per step, 2 functional / 0 Newton corrections per step PASS. Equal to bench1d's own RHEM2 run here to <= 9e-6 relative. newtonk: 45 / 23 / 21 solves.
+  - (d) hot spot 1.669e-4 / 3.768e-5 / 8.261e-6 PASS.
+  - Starts on the hot spot: ramp4 1.4-2.0 % above exact history, half2 1.97 / 1.62 / 1.34x.
+  - MG solver: same errors to 3 digits, <= 7 V-cycles.
+  - Burgers fallback: the switch counts equal bench1d.
+  - 3-D toy on the full stack (e31_run_x4r2 -> x4_re31_v2): 18 runs ok; solves vs dense <= 5.9e-11; tangent vs finite difference O(eps^2); regular steps 2 functional / 0 Newton, 12 solves, C 79 vs newtonk 137 (1.7x); production vs newtonk final state 2.7e-8; self-convergence orders identical with newtonk (2.86 / 2.65 / 3.09, pre-asymptotic toy)
+- Preflight (preflight_queue.py f59774e9, jax blocked, laptop): round1 21/21 PASS, ceil 5/5 PASS; 5 negative controls refused (+weno5z, two starts, oracle+start, bare tcyc, unknown kind); RHEM (v1 kind) still dispatches.
+- Files (new names only; the e31_run_x4r.py / x4_re31.py / x4_rhem2.py chain is untouched):
+  - E31 code/e31_run_x4r2.py 4387a0d5, e31_job_x4r2.slurm 6f41ed51, queue_R_x4r2_round1.txt d2d1988f, queue_R_x4r2_ceil.txt 8fad8e0c;
+  - payload_X4r2_round1.sh cdb278a1, payload_X4r2_ceil.sh bc319960;
+  - X4_hem_novelty/scheme/code/x4_re31_v2.py 668a5960, x4_rhem2_v2.py 11526ba5;
+  - preconditions read back on ORCD: x3_heatpc.py 3151edd6, gatecfg/config.json f3c31e54, e31_run_x4r.py 21f0cf68, preflight_queue.py f59774e9 (written if absent).
+- Job script gates, each a STOP: queue pinned; 6 shas; jax-free module import; preflight of every id; identity before any RHEMP cell. ONE job, no successor, -t 03:00:00, no entry after 9000 s.
+- READY 1, round 1: 21 ids (identity n72, 2 smokes, HOT_64 x500/x1000 + oracle, H1_128 x450/x1000/x1500/x2600/x3000, Q1a_128 x300/x540, 4 ablations x 2 cases). Q1a x900 dropped (acoustic CFL 1.72). Est 1.8-2.6 GPU-h, cap 3.0. Command (from the repo root):
+  ORCD_LANE=R bash experiments/E27_order4_recovery/code/orcd_call.sh < experiments/E31_lock_scheme/code/payload_X4r2_round1.sh
+- READY 2, W-form cubic ceiling: 5 ids (identity n73, HOT_64 x2000 / x2450 / x3000, HOT_128 x2450). Pre-registered rule from queue v1: accept if x2000 AND x2450 complete (no halving) AND x2000 end error <= 1.1 x 8.583e-5. The comparison is CROSS-FORMULATION: the twins are the locked E in the E-form with L at u_n and ramp K=8. Est 0.4-0.8 GPU-h, cap 3.0. Command (a separate ORCD call, >= 30 min after READY 1 per the lane rate rule):
+  ORCD_LANE=R bash experiments/E27_order4_recovery/code/orcd_call.sh < experiments/E31_lock_scheme/code/payload_X4r2_ceil.sh
+- Landing checks: the identity must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30; every converged solve has rel_true <= 1e-10; tangent_weight_f is present; regular steps are 'picard' with rho recorded. Watch n_switch on the hot bump's first steps.
+- L003: the 1-D numbers agree with spec §9 AND with bench1d's independent run AND with the multigrid-solver variant; the toy agrees with a dense solve and with the FD tangent. No contradiction, no STOP.

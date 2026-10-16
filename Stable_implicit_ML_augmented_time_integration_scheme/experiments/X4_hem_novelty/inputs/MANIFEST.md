@@ -340,3 +340,9 @@ Docs copied as inputs/HEM_SCHEME_v1_2_bundle_v5.md and inputs/SUM_STABILITY_PROO
 - Source: C:/Users/mouza/Downloads/SUM_STABILITY_PROOF (1).md, copied as data to inputs/bundle_v5/SUM_STABILITY_PROOF_v1b.md
 - sha256: 384de0ce4b3ece9bd51829533f4362f4b6f8187c0bf41f9a254555bdacc2e17e
 - Diff vs bundle_v5 zip/loose version (identical to each other): three hunks only (D-double-prime necessity, C-i formula, e=-1/48 sentence). Audited in X4A_REPORT section 24.
+
+## RHEM2_DEPLOY_SPEC rev. 21:10 (Sanaa, 2026-10-15; functional corrections) — copied 2026-10-16 by the Opus code lane (production-form build)
+- Source: C:\Users\mouza\Downloads\RHEM2_DEPLOY_SPEC (1).md (263 lines), copied byte-for-byte, read-only, as inputs/RHEM2_DEPLOY_SPEC_rev2110_20261015.md
+- sha256: ba3dda800f60bdb996fed6dee7a3bdea5532c49c02bb5b06990da8e88f2a5bd1
+- Supersedes for the build inputs/RHEM2_DEPLOY_SPEC.md (sha 38a7bc92..., 15 Oct 20:05; kept). Diff: §0 cost sentence; §3 per-step counts (functional corrections: 3-4 actions, 10-13 solves); §4 step 7 = functional corrections with the local contraction test and Newton-GMRES fallback; §5 rewritten (rho test, rate_1 = max(min(1, crate), rho), one crate per mode); §9(b) closed form + corrected table (stale-cache fix 15 Oct 20:20); §9(c) new solve counts 15.4/13.4/12.3/10.1 and N = 128 row.
+- The §A–§G agent spec named in E31 rulings 30–41 is NOT on the laptop; the production build follows this file + rulings 30–41.

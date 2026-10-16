@@ -1,0 +1,63 @@
+# X4R2 ROUND 1, PRODUCTION FORM (E31 ruling 35, Sanaa 2026-10-16 ~14:10): rHEM2(E3) W-form, one shared E^-1 action per
+# vector, L at the predictor, functional corrections with the local contraction test rho <= 0.5 and Newton-GMRES
+# fallback, stop rule = contraction rate vs the sharp embedded estimate (ruling 31), one estimate per step (ruling 38),
+# inner shifted solves to TRUE relative residual 1e-10 (spec 3(1)), predictor on the multigrid, start = two half-steps
+# (ramp K = 4 on the hot bump; ruling 30), start solves by damped full Newton.  Spec
+# X4_hem_novelty/inputs/RHEM2_DEPLOY_SPEC_rev2110_20261015.md (sha256 ba3dda80...).  Build report
+# X4_hem_novelty/scheme/RHEM2_PRODUCTION_BUILD_20261016.md.  READY, NOT LAUNCHED (Opus code lane); launch = Sonnet.
+# Runner: VERSIONED e31_run_x4r2.py (= deployed e31_run_x4r.py 21f0cf68 + kind RHEMP -> x4_re31_v2.py -> x4_rhem2_v2.py)
+#   via e31_job_x4r2.slurm (gated: shas, module import, preflight of every id, identity before any RHEMP cell; ONE job,
+#   no successor, -t 3 h; no entry starts after 9000 s).  Kind RHEMP writes RHEMP__* entries: no collision with the
+#   round-1 RHEM__* entries of job 26018473 / 26084743 (not-production-form: the G3 audit recommends stopping them).
+# ENVELOPE (ruling 33, acoustic CFL <= 1.6, the OURS rows' acoustic_cfl_u0): HOT_64 x1000 0.0026; H1_128 x3000 0.93;
+#   Q1a_128 x300 0.57, x540 1.03.  DROPPED vs the round-1 queue: Q1a_128 x900 (1.72 > 1.6).  Also dropped: the +tcyc4
+#   cells (tangent-solve fallback; the production loop takes no tangent solves on conduction steps) and the HOT_64
+#   x2000 / x3000 cells (they run in the W-form ceiling queue queue_R_x4r2_ceil.txt; one entry id, one job).  The runner
+#   refuses any entry above 1.6 (status not_run:outside_envelope_acoustic_cfl).
+# FIRST CHECKS on landing (STOP on any failure):
+#   (0) identity, FRESH id n72: 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30
+#       (the job script enforces it before the first RHEMP cell).
+#   (1) both SMOKEs status ok; every converged shifted solve rel_true <= 1e-10 (solves_summary.{r,c}.rel_true_max);
+#       hess_mode recorded; unit_costs present with tangent_weight_f (ruling 35: Sanaa's reading 2.3 f).
+#   (2) regular steps: modes = functional ('picard') on the conduction cases, rho recorded per correction; a Newton
+#       switch (rho > 0.5) is reported, not a failure.
+# Cells (one change per arm vs the default RHEMP cell of the same case / M):
+#   hot bump HOT_64 (ramp4): x500 / x1000 base (31 intervals); +oracle at x1000 (start effect vs exact history)
+#   strong heater H1_128 (half2): x450 base, x1000 / x1500 / x2600 / x3000 ext
+#   weak heater Q1a_128 (half2, linear upwind-5): x300 base, x540 ext (the production ceiling rung)
+#   the four ablations (one change each) at HOT_64 x1000 and H1_128 x1000 ext: +nohess (no Hessian term in the tangent),
+#     +nopred (no Hermite predictor: u^P = u_n, L at u_n), +embnd (bound-form estimate in the stop rule), +gstop (the
+#     lanes' stop |G| <= 0.1 e_prev; ruling 31 keeps it as an ablation)
+# Comparators already recorded (no new runs): OURS|<case>|x<M>|base/ext+e36 (locked scheme, E-form, L at u_n) and the
+#   round-1 RHEM entries (W-form, Newton-GMRES every correction, one-step start) where they landed.
+# Counters per step (spec 10 + ruling 35): n_f, n_J (Hessian incl.), n_H, n_L, n_S (complex = 2), V-cycles per solve,
+#   corrections functional / Newton / switches / rho, Krylov vectors, e_est, wall, acoustic CFL; per entry the unit walls
+#   and the measured tangent weight t_Jv / t_f, cost C (spec weights) and C (measured weights).
+# GPU-h (L40S), estimate 1.8-2.6, cap 3.0 (job -t 03:00:00, no entry starts after 9000 s): 128^3 ~8-12 s per regular
+#   step (4 actions = 12 converged solves at 15-19 V-cycles, laptop-twin counts; the locked scheme's 128^3 walls are
+#   10-14 s per step) x ~122 steps, + the start (two damped-Newton half-steps + the tight first step ~ 15 regular steps)
+#   x 12 entries, + ~2-3 min compile / unit costs per entry; 64^3 ~1-1.5 s per step x 9 entries x (31 steps + ramp4 and
+#   the tight first step ~ 30 equivalents); +nopred ~2-3x per step.  The ablations sit at the tail: if the 9000 s guard
+#   cuts them, the remainder is re-queued by the launcher (same ids, same job script), nothing else changes.
+# Launch: see the READY line in E31_lock_scheme/LOG.md (payload_X4r2_round1.sh through orcd_call.sh).
+SMOKE|TGVm_64|x10|n72
+RHEMP|HOT_64|x200|n4
+RHEMP|H1_128|x2600|n3
+RHEMP|HOT_64|x500|base
+RHEMP|HOT_64|x1000|base
+RHEMP|HOT_64|x1000|base+oracle
+RHEMP|H1_128|x450|base
+RHEMP|H1_128|x1000|ext
+RHEMP|H1_128|x1500|ext
+RHEMP|H1_128|x2600|ext
+RHEMP|H1_128|x3000|ext
+RHEMP|Q1a_128|x300|base
+RHEMP|Q1a_128|x540|ext
+RHEMP|HOT_64|x1000|base+nohess
+RHEMP|HOT_64|x1000|base+nopred
+RHEMP|HOT_64|x1000|base+embnd
+RHEMP|HOT_64|x1000|base+gstop
+RHEMP|H1_128|x1000|ext+nohess
+RHEMP|H1_128|x1000|ext+nopred
+RHEMP|H1_128|x1000|ext+embnd
+RHEMP|H1_128|x1000|ext+gstop
