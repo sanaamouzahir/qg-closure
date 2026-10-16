@@ -2077,3 +2077,9 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
   ORCD_LANE=R bash experiments/E27_order4_recovery/code/orcd_call.sh < experiments/E31_lock_scheme/code/payload_X4r2_ceil.sh
 - Landing checks: the identity must read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30; every converged solve has rel_true <= 1e-10; tangent_weight_f is present; regular steps are 'picard' with rho recorded. Watch n_switch on the hot bump's first steps.
 - L003: the 1-D numbers agree with spec §9 AND with bench1d's independent run AND with the multigrid-solver variant; the toy agrees with a dense solve and with the FD tangent. No contradiction, no STOP.
+
+## 2026-10-16 ~14:48 X4r round-1 cancel + fetch (launcher)
+- CANCELLED by exact id per Sanaa ruling 35 (round 1 must be the production form; audit G3_HISTORY_FORMATION_AUDIT_20261016): ORCD 26018473 (e31_X4r, was RUNNING 1:41:04) and 26084743 (e31_X4r, was PENDING on Dependency). Other queued jobs (X3pc, X4hot, X4heat, X4p9) untouched.
+- Fetched (lane R, 15:21) into results/R/entries/: RHEM__H1_128__x450__base, x1000__ext, x1500__ext, x2600__ext, x2600__ext+nohess, x2600__ext+tcyc4, x2600__n3, x3000__ext, RHEM__Q1a_128__x300__base.
+- NOT yet fetched (lane rate limit, next window 15:51:27): RHEM__HOT_64 x200__n4, x500__base, x1000__base, x1000__base+oracle, x2000__base, x2000__base+tcyc4, x3000__base, and SMOKE__TGVm_64__x10__n47. Identity values 5.2186e-09 / 5.3447e-09 / 5.4845e-09 were not found in any fetched RHEM file; the identity cell is presumably the SMOKE n47 entry (pending fetch).
+- LABEL: all round-1 entries above are "accuracy-only reference: full Newton + one-step start, NOT production form".

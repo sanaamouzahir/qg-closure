@@ -1,0 +1,487 @@
+{
+ "entry_id": "RHEM|H1_128|x2600|ext+tcyc4",
+ "lane": "R",
+ "row": {
+  "scheme": "rHEM2(E3) W-form (x4_rhem2.py)",
+  "spec": "X4_hem_novelty/inputs/RHEM2_DEPLOY_SPEC.md sha256 38a7bc921139fc5d74d70a8cc3f0fc54c6d658850b4da2980864aa5398ce6ff2",
+  "cfg": {
+   "nohess": false,
+   "tcyc": 4,
+   "polewise": false,
+   "start": "onestep",
+   "allst": false,
+   "weno5z": false,
+   "nopred": false,
+   "embnd": false,
+   "gstop": false
+  },
+  "M": 2600,
+  "dt": 0.007285351231180105,
+  "n_intervals": 5,
+  "window_units": 13000,
+  "t_end": 1.136428768635612,
+  "declared": {
+   "start_predictor": "one-step start: explicit predictor of the same family, N(u1) ~ N0 + dt Ndot0, Ndot(u1) ~ Ndot0, u^P = E^-1[P u0 + dt EW0s N0 + dt^2 EWd0 Ndot0 + dt EW1s (N0 + dt Ndot0) + dt^2 EWd1 Ndot0] (1 action); guard: admissible else u0; then L <- L(u^P) (spec section 7 fixes neither)",
+   "first_steps_tight": "the start step AND the first two-step step after it are solved to |du| <= 1e-9 (1 + |u|) (section 7 / section 5; e_prev does not exist before the first two-step estimate)",
+   "backtracking": "tight solves: residual backtracking lambda <- lambda/2 while |G(u + lambda du)| > (1 - 1e-4 lambda) |G(u)|, at most 8 halvings",
+   "gmres": "unpreconditioned GMRES, no restart, modified Gram-Schmidt with one re-orthogonalisation pass, rtol 1e-9 on the Arnoldi residual estimate, x0 = 0, at most GMRES_MAX vectors; 'stagnation' = GMRES_MAX reached with relative residual > GMRES_STAG",
+   "inner_product": "prob.dot (1-D: plain Euclidean; 3-D: the run's fixed field-weighted product, the same weights as prob.norm)",
+   "ft": "f_t enters Ndot only through prob.ft (1-D heater: analytic; 3-D: f is autonomous, f_t = 0)",
+   "tcyc": "option: tangent shifted solves by a fixed number of stationary MG cycles (linear operator; outer GMRES unchanged); residual / predictor / estimate solves converged",
+   "hessian_term": "default ON (spec section 6 tangent); option nohess drops it (spec section 8: allowed option)"
+  },
+  "hess_mode": "nested_jvp",
+  "hess_trace_error": null,
+  "poles": {
+   "g1": 0.3465404709909043,
+   "c1": 1.3037551862732824,
+   "g2": [
+    0.17047976450454796,
+    -0.24721186754716756
+   ],
+   "c2": [
+    -0.15187759313664076,
+    0.5814449345965904
+   ]
+  },
+  "solve": {
+   "tol_true": 1e-10,
+   "maxit": 80,
+   "family": "exact_5field",
+   "precond": "one X3 V-cycle of the frozen-kappa operator per GMRES iteration"
+  },
+  "unit_costs": {
+   "t_f_s": 0.061590489000082016,
+   "t_jvp_s": 0.14416500832885504,
+   "t_hvp_s": 0.2946691894903779,
+   "t_L_s": 0.0022994494065642357,
+   "solve_real": {
+    "wall_s": 0.15962600614875555,
+    "vcycles": 11,
+    "rel_true": 3.1728358395982124e-11,
+    "f_equivalents": 2.5917314302950736
+   },
+   "solve_complex": {
+    "wall_s": 0.17827362939715385,
+    "vcycles": 12,
+    "rel_true": 1.0298189356192156e-11,
+    "f_equivalents": 2.8944993340922567
+   }
+  },
+  "status": "ok",
+  "halvings": [],
+  "steps": [
+   {
+    "j": 1,
+    "c": 2600.0,
+    "t": 1.1072873637108915,
+    "dt": 0.007285351231180105,
+    "start": "one-step (spec section 7)",
+    "guard": "family_predictor",
+    "tight": true,
+    "e_est": null,
+    "err": null,
+    "n_corr_step": 4,
+    "krylov_per_corr": [
+     17,
+     15,
+     12,
+     17
+    ],
+    "n_f": 6,
+    "n_J": 189,
+    "n_H": 61,
+    "n_L": 268,
+    "n_S": 198,
+    "n_S_real": 66,
+    "n_S_cplx": 66,
+    "n_actions": 66,
+    "n_krylov": 61,
+    "n_corr": 4,
+    "cost_C": 1319.0,
+    "vcycles_total": 608,
+    "vcycles_max": 12,
+    "wall_s": 44.27198861353099,
+    "solves_summary": {
+     "r": {
+      "n": 5,
+      "vcycles_mean": 12.0,
+      "vcycles_max": 12,
+      "rel_true_max": 1.143197994259349e-11,
+      "wall_mean_s": 0.3487488403916359,
+      "n_fixed": 61,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.599582050499491
+     },
+     "c": {
+      "n": 5,
+      "vcycles_mean": 12.0,
+      "vcycles_max": 12,
+      "rel_true_max": 2.277857305815383e-11,
+      "wall_mean_s": 0.17678516916930676,
+      "n_fixed": 61,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.04019633611877922
+     }
+    }
+   },
+   {
+    "j": 2,
+    "c": 5200.0,
+    "t": 1.1145727149420717,
+    "dt": 0.007285351231180105,
+    "start": null,
+    "guard": "hermite",
+    "tight": true,
+    "e_est": 0.00015385313447535803,
+    "err": null,
+    "n_corr_step": 4,
+    "krylov_per_corr": [
+     22,
+     20,
+     16,
+     23
+    ],
+    "n_f": 5,
+    "n_J": 248,
+    "n_H": 81,
+    "n_L": 352,
+    "n_S": 261,
+    "n_S_real": 87,
+    "n_S_cplx": 87,
+    "n_actions": 87,
+    "n_krylov": 81,
+    "n_corr": 4,
+    "cost_C": 1734.0,
+    "vcycles_total": 788,
+    "vcycles_max": 12,
+    "wall_s": 58.33562442287803,
+    "solves_summary": {
+     "r": {
+      "n": 6,
+      "vcycles_mean": 11.666666666666666,
+      "vcycles_max": 12,
+      "rel_true_max": 2.0788755148639046e-11,
+      "wall_mean_s": 0.35143421419585746,
+      "n_fixed": 81,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.5959379181472791
+     },
+     "c": {
+      "n": 6,
+      "vcycles_mean": 11.666666666666666,
+      "vcycles_max": 12,
+      "rel_true_max": 3.458821100231112e-11,
+      "wall_mean_s": 0.17121662634114423,
+      "n_fixed": 81,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.040172881101844485
+     }
+    }
+   },
+   {
+    "j": 3,
+    "c": 7800.0,
+    "t": 1.1218580661732518,
+    "dt": 0.007285351231180105,
+    "start": null,
+    "guard": "hermite",
+    "tight": false,
+    "e_est": 0.00015618231016801897,
+    "err": null,
+    "n_corr_step": 2,
+    "krylov_per_corr": [
+     21,
+     20
+    ],
+    "n_f": 3,
+    "n_J": 126,
+    "n_H": 41,
+    "n_L": 184,
+    "n_S": 135,
+    "n_S_real": 45,
+    "n_S_cplx": 45,
+    "n_actions": 45,
+    "n_krylov": 41,
+    "n_corr": 2,
+    "cost_C": 896.0,
+    "vcycles_total": 420,
+    "vcycles_max": 12,
+    "wall_s": 29.865094400011003,
+    "solves_summary": {
+     "r": {
+      "n": 4,
+      "vcycles_mean": 11.5,
+      "vcycles_max": 12,
+      "rel_true_max": 1.8630953239171334e-11,
+      "wall_mean_s": 0.3310290505178273,
+      "n_fixed": 41,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.5953370053548275
+     },
+     "c": {
+      "n": 4,
+      "vcycles_mean": 11.5,
+      "vcycles_max": 12,
+      "rel_true_max": 3.543952868634892e-11,
+      "wall_mean_s": 0.16816841275431216,
+      "n_fixed": 41,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.04018983069989013
+     }
+    }
+   },
+   {
+    "j": 4,
+    "c": 10400.0,
+    "t": 1.129143417404432,
+    "dt": 0.007285351231180105,
+    "start": null,
+    "guard": "hermite",
+    "tight": false,
+    "e_est": 0.00016973484901244712,
+    "err": null,
+    "n_corr_step": 2,
+    "krylov_per_corr": [
+     21,
+     20
+    ],
+    "n_f": 3,
+    "n_J": 126,
+    "n_H": 41,
+    "n_L": 184,
+    "n_S": 135,
+    "n_S_real": 45,
+    "n_S_cplx": 45,
+    "n_actions": 45,
+    "n_krylov": 41,
+    "n_corr": 2,
+    "cost_C": 896.0,
+    "vcycles_total": 420,
+    "vcycles_max": 12,
+    "wall_s": 29.931819609366357,
+    "solves_summary": {
+     "r": {
+      "n": 4,
+      "vcycles_mean": 11.5,
+      "vcycles_max": 12,
+      "rel_true_max": 1.783347556212474e-11,
+      "wall_mean_s": 0.33017818769440055,
+      "n_fixed": 41,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.589923944324255
+     },
+     "c": {
+      "n": 4,
+      "vcycles_mean": 11.5,
+      "vcycles_max": 12,
+      "rel_true_max": 3.270225552853481e-11,
+      "wall_mean_s": 0.16838810103945434,
+      "n_fixed": 41,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.04013815544909093
+     }
+    }
+   },
+   {
+    "j": 5,
+    "c": 13000.0,
+    "t": 1.136428768635612,
+    "dt": 0.007285351231180105,
+    "start": null,
+    "guard": "hermite",
+    "tight": false,
+    "e_est": 0.00018096704243731224,
+    "err": 0.00048821071252946093,
+    "n_corr_step": 2,
+    "krylov_per_corr": [
+     21,
+     20
+    ],
+    "n_f": 3,
+    "n_J": 126,
+    "n_H": 41,
+    "n_L": 184,
+    "n_S": 135,
+    "n_S_real": 45,
+    "n_S_cplx": 45,
+    "n_actions": 45,
+    "n_krylov": 41,
+    "n_corr": 2,
+    "cost_C": 896.0,
+    "vcycles_total": 420,
+    "vcycles_max": 12,
+    "wall_s": 29.863312447443604,
+    "solves_summary": {
+     "r": {
+      "n": 4,
+      "vcycles_mean": 11.5,
+      "vcycles_max": 12,
+      "rel_true_max": 1.828741655134076e-11,
+      "wall_mean_s": 0.33036907319910824,
+      "n_fixed": 41,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.5953987839790743
+     },
+     "c": {
+      "n": 4,
+      "vcycles_mean": 11.5,
+      "vcycles_max": 12,
+      "rel_true_max": 3.121925081824011e-11,
+      "wall_mean_s": 0.16801219037733972,
+      "n_fixed": 41,
+      "fixed_cycles": 4,
+      "fixed_wall_mean_s": 0.04014355764247295
+     }
+    }
+   }
+  ],
+  "last_valid": {
+   "j": 5,
+   "t_over_unit": 13000.000000000036,
+   "what": "accepted step"
+  },
+  "final_err": 0.00048821071252946093,
+  "final_err_label": "at the window end",
+  "max_err": 0.00048821071252946093,
+  "per_step_regular": {
+   "n_f": 3.0,
+   "n_J": 126.0,
+   "n_H": 41.0,
+   "n_L": 184.0,
+   "n_S": 135.0,
+   "n_actions": 45.0,
+   "n_krylov": 41.0,
+   "n_corr": 2.0,
+   "cost_C": 896.0,
+   "wall_s": 29.886742152273655
+  },
+  "totals": {
+   "n_f": 20,
+   "n_J": 815,
+   "n_H": 265,
+   "n_L": 1172,
+   "n_S": 864,
+   "n_actions": 288,
+   "n_krylov": 265,
+   "n_corr": 14,
+   "wall_s": 192.26783949322999
+  },
+  "n_heat_jvp_in_solves": 4784,
+  "entry_wall_s": 346.4401193568483,
+  "case": "H1_128",
+  "name": "strong heater 128^3",
+  "family": "H",
+  "h_unit": 2.802058165838502e-06,
+  "t0": 1.1000020124797114,
+  "dx": [
+   0.0078125,
+   0.0078125,
+   0.0078125
+  ],
+  "t_f_ms": 61.75675289705396,
+  "unit": {
+   "t_f_ms": 61.75675289705396,
+   "t_f_std_ms": 0.28175740772298696,
+   "t_L_exact_ms": 2.320705633610487,
+   "t_L_frozen_ms": 0.4567146301269531,
+   "t_fG_ms": 0.9612604975700378,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": true,
+   "h_rk3": 2.802058165838502e-06,
+   "t_state": 1.1000020124797114,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "26018473"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 0.17678487848715854,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "default_dtype": "float64",
+  "kind": "RHEM",
+  "mode": "ext",
+  "x4r": {
+   "module": "x4_re31.py",
+   "core": "x4_rhem2.py",
+   "sha256": {
+    "x4_re31.py": "16eb352b78d12572dbc49ffa331f54a80eca3d4e31e87e69ab88eff16a212964",
+    "x4_rhem2.py": "d1ee31124cd5fb6be99c0af6f7864b8c10ddc051c3c9a6e72dc11e52a63b4b65"
+   }
+  }
+ },
+ "job_id": "26018473",
+ "partition": "mit_normal_gpu",
+ "node": "node3512",
+ "gpu": "NVIDIA L40S",
+ "finished_utc": "2026-10-16T18:31:15+00:00",
+ "code_sha256": {
+  "e31_run.py": "21f0cf6899ee4c30f9970e1bfabab4a6297069a0dce1e023087c6411038ebcc2",
+  "gatecfg/config.json": "f3c31e54f63b352a27fa8d50b9fe627ab57b03908748064314aeac619c916345",
+  "o1_gate.py": "7b46832b7b432973c813d23d1bb676331e270f0b2a031003ef2fc0d11c20e330",
+  "o1_gpu.py": "dcff9716c96f83001c77e7a20b0192f22821b0b8a20b3827aa30548ca16bf6e7",
+  "c1_gate.py (logic copied)": "b17f2e681885ca310c6ecdd96bcf5f7004f4b8679daa4469dbdd8f388e9f1beb",
+  "o2_cg.py (stall2g copied)": "3ff05f8425724787d4d8db944d9f68e44ecb21e6cf0f3fceb642d857e1a00963",
+  "e25_guard_band_copy.py": "d64b2aeaa749a1a33742a8f122fe813cd2c9b1ecc128e52844fc8bf62b3f02ff",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72",
+  "e15_gpu.py": "62dcf6af50116203fae5d8c639e491e7a3b1a34fffe2247875ed3727090e640e",
+  "e16_gpu.py": "500d3e19ba2a567c33976153c8b554c05b290d06e2e089e5262229429990de3a",
+  "e12_gpu.py": "f7c4cfa1bf90ae958af1a909c8a9a164a6bcf2e688967703c87c617fb74f3d65",
+  "e10_reuse.py": "eef2943b4dcc7fa160b933270332d61e0b515a37625f92760f1005d90b78da55",
+  "e8_step.py": "b9bb831e4b3d2d615a26b246bf275e5a60288475a4b7392e79bc5962d0e3dc3f",
+  "set:pe_pfloor": "79139cbf3d17aca4ea921e8a357cde9a0d40eeadff5529dcf01e35d900f75d44"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "refs_registry": {
+  "dir": "/orcd/pool/005/sanaamz/E31/ref",
+  "key": "H1_128",
+  "recon": "UPWIND5",
+  "src": "lane DH REF (RK3 h/4, to 13500)"
+ },
+ "recon_arm": "UPWIND5"
+}
