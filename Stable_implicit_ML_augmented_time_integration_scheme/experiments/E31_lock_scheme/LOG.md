@@ -2083,3 +2083,9 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - Fetched (lane R, 15:21) into results/R/entries/: RHEM__H1_128__x450__base, x1000__ext, x1500__ext, x2600__ext, x2600__ext+nohess, x2600__ext+tcyc4, x2600__n3, x3000__ext, RHEM__Q1a_128__x300__base.
 - NOT yet fetched (lane rate limit, next window 15:51:27): RHEM__HOT_64 x200__n4, x500__base, x1000__base, x1000__base+oracle, x2000__base, x2000__base+tcyc4, x3000__base, and SMOKE__TGVm_64__x10__n47. Identity values 5.2186e-09 / 5.3447e-09 / 5.4845e-09 were not found in any fetched RHEM file; the identity cell is presumably the SMOKE n47 entry (pending fetch).
 - LABEL: all round-1 entries above are "accuracy-only reference: full Newton + one-step start, NOT production form".
+
+## [X4R2 LAUNCHED 2026-10-16 15:52 EDT] round 1 submitted (Sonnet launcher)
+- payload_X4r2_round1.sh sha256 cdb278a1 (verified); lane R; first attempt 15:27 refused exit 96 (rate limit), relaunched 15:52.
+- Job e31_X4r2 = 26097951 (PENDING, Priority). Est 1.8-2.6 GPU-h, cap 3.0.
+- Gate output: source readback shas all match; sha ok on all deployed files; preflight PASS 2 ids (SMOKE TGVm_64 x10 n72; RHEMP H1_128 x2600 ext), 0 failures.
+- Ceiling payload (bc319960, est 0.4-0.8 GPU-h) NOT yet launched; next lane-R window >= 16:22 EDT.
