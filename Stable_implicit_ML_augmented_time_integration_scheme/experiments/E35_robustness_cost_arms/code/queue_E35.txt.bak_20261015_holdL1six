@@ -1,0 +1,359 @@
+# E35 laptop queue (e35_plan.py).  Columns: est. peak RAM [GB] | tag | args of the u1venv python, run from experiments/E35_robustness_cost_arms/code
+# Gate (e35_queue.sh): start an item only with no L1 / L-A / X1 python process AND free RAM >= max(1.5, est); yield (kill own PIDs, item stays queued) if one appears or free RAM < 0.75 GB.
+# The M8 1D order check is added by hand only if results/m8/m8_design.json has a stable set:
+#   1.0 m8_1d e35_m9_1d.py --setfile ../results/m8/sets/pe4_<layout>.json --arms os1e-7
+2.0 chk_id_TGVm_64_x10_a e35_checks.py --idrun TGVm_64 10 2 base ../results/checks/id/TGVm_64_x10_a.json
+2.0 chk_id_TGVm_64_x10_b e35_checks.py --idrun TGVm_64 10 2 base ../results/checks/id/TGVm_64_x10_b.json
+2.0 chk_id_TGVm_64_x10_o e35_checks.py --idrun TGVm_64 10 2 off_all ../results/checks/id/TGVm_64_x10_o.json
+2.0 chk_id_B2_64_x5_a e35_checks.py --idrun B2_64 5 3 base ../results/checks/id/B2_64_x5_a.json
+2.0 chk_id_B2_64_x5_b e35_checks.py --idrun B2_64 5 3 base ../results/checks/id/B2_64_x5_b.json
+2.0 chk_id_B2_64_x5_o e35_checks.py --idrun B2_64 5 3 off_all ../results/checks/id/B2_64_x5_o.json
+1.5 chk_identity_eval e35_checks.py --eval identity
+2.0 chk_save_B264_x1 e35_save.py B264_x1
+2.0 chk_rep_B264_x1_fail_base e35_replay.py rep B264_x1 fail base
+2.0 chk_rep_B264_x1_ctl_early_base e35_replay.py rep B264_x1 ctl_early base
+2.0 chk_rep_B264_x1_ctl_late_base e35_replay.py rep B264_x1 ctl_late base
+2.0 chk_rep_B264_x1_fail_off_all e35_replay.py rep B264_x1 fail off_all
+2.0 chk_rep_B264_x1_fail_R2 e35_replay.py rep B264_x1 fail R2
+2.0 chk_rep_B264_x1_fail_R10_d001 e35_replay.py rep B264_x1 fail R10_d001
+2.0 chk_rk3_B264_x1_base e35_replay.py rk3 B264_x1 base
+2.0 chk_rk3_B264_x1_R10_d001 e35_replay.py rk3 B264_x1 R10_d001
+1.5 chk_e2e_eval e35_checks.py --eval e2e
+8.5 rep_L1_x20_j122_fail_base e35_replay.py rep L1_x20_j122 fail base
+8.5 rep_L1_x10_j198_fail_base e35_replay.py rep L1_x10_j198 fail base
+3.2 rep_B264_x1_fail_R1 e35_replay.py rep B264_x1 fail R1
+3.2 rep_B264_x1_ctl_early_R1 e35_replay.py rep B264_x1 ctl_early R1
+3.2 rep_B264_x1_ctl_late_R1 e35_replay.py rep B264_x1 ctl_late R1
+7.2 rep_L1_x20_j122_fail_R1 e35_replay.py rep L1_x20_j122 fail R1
+#HELD_ORCD 9.7 rep_L1_x10_j198_fail_R1 e35_replay.py rep L1_x10_j198 fail R1   # HELD ORCD-only: exceeds laptop rule (need ~9.9 GB + 1.5 GB margin)
+2.0 rep_B264_x1_fail_R2 e35_replay.py rep B264_x1 fail R2
+2.0 rep_B264_x1_ctl_early_R2 e35_replay.py rep B264_x1 ctl_early R2
+2.0 rep_B264_x1_ctl_late_R2 e35_replay.py rep B264_x1 ctl_late R2
+8.5 rep_L1_x20_j122_fail_R2 e35_replay.py rep L1_x20_j122 fail R2
+#HELD_ORCD 8.5 rep_L1_x10_j198_fail_R2 e35_replay.py rep L1_x10_j198 fail R2   # HELD ORCD-only: exceeds laptop rule (need ~9.9 GB + 1.5 GB margin)
+2.0 rep_B264_x1_fail_R3 e35_replay.py rep B264_x1 fail R3
+2.0 rep_B264_x1_ctl_early_R3 e35_replay.py rep B264_x1 ctl_early R3
+2.0 rep_B264_x1_ctl_late_R3 e35_replay.py rep B264_x1 ctl_late R3
+8.5 rep_L1_x20_j122_fail_R3 e35_replay.py rep L1_x20_j122 fail R3
+8.5 rep_L1_x10_j198_fail_R3 e35_replay.py rep L1_x10_j198 fail R3
+8.5 rep_L1_x20_j122_fail_R4 e35_replay.py rep L1_x20_j122 fail R4
+8.5 rep_L1_x10_j198_fail_R4 e35_replay.py rep L1_x10_j198 fail R4
+2.0 rep_B264_x1_fail_R5 e35_replay.py rep B264_x1 fail R5
+2.0 rep_B264_x1_ctl_early_R5 e35_replay.py rep B264_x1 ctl_early R5
+2.0 rep_B264_x1_ctl_late_R5 e35_replay.py rep B264_x1 ctl_late R5
+8.5 rep_L1_x20_j122_fail_R5 e35_replay.py rep L1_x20_j122 fail R5
+8.5 rep_L1_x10_j198_fail_R5 e35_replay.py rep L1_x10_j198 fail R5
+2.0 rep_B264_x1_fail_R11 e35_replay.py rep B264_x1 fail R11
+2.0 rep_B264_x1_ctl_early_R11 e35_replay.py rep B264_x1 ctl_early R11
+2.0 rep_B264_x1_ctl_late_R11 e35_replay.py rep B264_x1 ctl_late R11
+2.5 march_TGVL_64_x5_base e35_march.py TGVL_64 5 base
+2.5 march_TGVL_64_x10_base e35_march.py TGVL_64 10 base
+2.5 march_TGVL_64_x20_base e35_march.py TGVL_64 20 base
+2.5 march_TGVL_64_x40_base e35_march.py TGVL_64 40 base
+3.5 march_TGVm_64_x5_base e35_march.py TGVm_64 5 base
+3.5 march_TGVm_64_x10_base e35_march.py TGVm_64 10 base
+3.5 march_TGVm_64_x20_base e35_march.py TGVm_64 20 base
+3.5 march_TGVm_64_x40_base e35_march.py TGVm_64 40 base
+3.5 march_KHm_64_x5_base e35_march.py KHm_64 5 base
+3.5 march_KHm_64_x10_base e35_march.py KHm_64 10 base
+3.5 march_KHm_64_x20_base e35_march.py KHm_64 20 base
+3.5 march_KHm_64_x40_base e35_march.py KHm_64 40 base
+2.5 march_BLOBcm_64_x5_base e35_march.py BLOBcm_64 5 base
+2.5 march_BLOBcm_64_x10_base e35_march.py BLOBcm_64 10 base
+2.5 march_BLOBcm_64_x20_base e35_march.py BLOBcm_64 20 base
+2.5 march_BLOBcm_64_x40_base e35_march.py BLOBcm_64 40 base
+2.5 march_TGVL_64_x5_M5 e35_march.py TGVL_64 5 M5
+2.5 march_TGVL_64_x10_M5 e35_march.py TGVL_64 10 M5
+2.5 march_TGVL_64_x20_M5 e35_march.py TGVL_64 20 M5
+2.5 march_TGVL_64_x40_M5 e35_march.py TGVL_64 40 M5
+3.5 march_TGVm_64_x5_M5 e35_march.py TGVm_64 5 M5
+3.5 march_TGVm_64_x10_M5 e35_march.py TGVm_64 10 M5
+3.5 march_TGVm_64_x20_M5 e35_march.py TGVm_64 20 M5
+3.5 march_TGVm_64_x40_M5 e35_march.py TGVm_64 40 M5
+3.5 march_KHm_64_x5_M5 e35_march.py KHm_64 5 M5
+3.5 march_KHm_64_x10_M5 e35_march.py KHm_64 10 M5
+3.5 march_KHm_64_x20_M5 e35_march.py KHm_64 20 M5
+3.5 march_KHm_64_x40_M5 e35_march.py KHm_64 40 M5
+2.5 march_BLOBcm_64_x5_M5 e35_march.py BLOBcm_64 5 M5
+2.5 march_BLOBcm_64_x10_M5 e35_march.py BLOBcm_64 10 M5
+2.5 march_BLOBcm_64_x20_M5 e35_march.py BLOBcm_64 20 M5
+2.5 march_BLOBcm_64_x40_M5 e35_march.py BLOBcm_64 40 M5
+2.5 march_TGVL_64_x5_M2_m5 e35_march.py TGVL_64 5 M2_m5
+2.5 march_TGVL_64_x10_M2_m5 e35_march.py TGVL_64 10 M2_m5
+2.5 march_TGVL_64_x20_M2_m5 e35_march.py TGVL_64 20 M2_m5
+2.5 march_TGVL_64_x40_M2_m5 e35_march.py TGVL_64 40 M2_m5
+3.5 march_TGVm_64_x5_M2_m5 e35_march.py TGVm_64 5 M2_m5
+3.5 march_TGVm_64_x10_M2_m5 e35_march.py TGVm_64 10 M2_m5
+3.5 march_TGVm_64_x20_M2_m5 e35_march.py TGVm_64 20 M2_m5
+3.5 march_TGVm_64_x40_M2_m5 e35_march.py TGVm_64 40 M2_m5
+3.5 march_KHm_64_x5_M2_m5 e35_march.py KHm_64 5 M2_m5
+3.5 march_KHm_64_x10_M2_m5 e35_march.py KHm_64 10 M2_m5
+3.5 march_KHm_64_x20_M2_m5 e35_march.py KHm_64 20 M2_m5
+3.5 march_KHm_64_x40_M2_m5 e35_march.py KHm_64 40 M2_m5
+2.5 march_BLOBcm_64_x5_M2_m5 e35_march.py BLOBcm_64 5 M2_m5
+2.5 march_BLOBcm_64_x10_M2_m5 e35_march.py BLOBcm_64 10 M2_m5
+2.5 march_BLOBcm_64_x20_M2_m5 e35_march.py BLOBcm_64 20 M2_m5
+2.5 march_BLOBcm_64_x40_M2_m5 e35_march.py BLOBcm_64 40 M2_m5
+2.5 march_TGVL_64_x5_M2_m20 e35_march.py TGVL_64 5 M2_m20
+2.5 march_TGVL_64_x10_M2_m20 e35_march.py TGVL_64 10 M2_m20
+2.5 march_TGVL_64_x20_M2_m20 e35_march.py TGVL_64 20 M2_m20
+2.5 march_TGVL_64_x40_M2_m20 e35_march.py TGVL_64 40 M2_m20
+3.5 march_TGVm_64_x5_M2_m20 e35_march.py TGVm_64 5 M2_m20
+3.5 march_TGVm_64_x10_M2_m20 e35_march.py TGVm_64 10 M2_m20
+3.5 march_TGVm_64_x20_M2_m20 e35_march.py TGVm_64 20 M2_m20
+3.5 march_TGVm_64_x40_M2_m20 e35_march.py TGVm_64 40 M2_m20
+3.5 march_KHm_64_x5_M2_m20 e35_march.py KHm_64 5 M2_m20
+3.5 march_KHm_64_x10_M2_m20 e35_march.py KHm_64 10 M2_m20
+3.5 march_KHm_64_x20_M2_m20 e35_march.py KHm_64 20 M2_m20
+3.5 march_KHm_64_x40_M2_m20 e35_march.py KHm_64 40 M2_m20
+2.5 march_BLOBcm_64_x5_M2_m20 e35_march.py BLOBcm_64 5 M2_m20
+2.5 march_BLOBcm_64_x10_M2_m20 e35_march.py BLOBcm_64 10 M2_m20
+2.5 march_BLOBcm_64_x20_M2_m20 e35_march.py BLOBcm_64 20 M2_m20
+2.5 march_BLOBcm_64_x40_M2_m20 e35_march.py BLOBcm_64 40 M2_m20
+2.5 march_TGVL_64_x5_M3 e35_march.py TGVL_64 5 M3
+2.5 march_TGVL_64_x10_M3 e35_march.py TGVL_64 10 M3
+2.5 march_TGVL_64_x20_M3 e35_march.py TGVL_64 20 M3
+2.5 march_TGVL_64_x40_M3 e35_march.py TGVL_64 40 M3
+3.5 march_TGVm_64_x5_M3 e35_march.py TGVm_64 5 M3
+3.5 march_TGVm_64_x10_M3 e35_march.py TGVm_64 10 M3
+3.5 march_TGVm_64_x20_M3 e35_march.py TGVm_64 20 M3
+3.5 march_TGVm_64_x40_M3 e35_march.py TGVm_64 40 M3
+3.5 march_KHm_64_x5_M3 e35_march.py KHm_64 5 M3
+3.5 march_KHm_64_x10_M3 e35_march.py KHm_64 10 M3
+3.5 march_KHm_64_x20_M3 e35_march.py KHm_64 20 M3
+3.5 march_KHm_64_x40_M3 e35_march.py KHm_64 40 M3
+2.5 march_BLOBcm_64_x5_M3 e35_march.py BLOBcm_64 5 M3
+2.5 march_BLOBcm_64_x10_M3 e35_march.py BLOBcm_64 10 M3
+2.5 march_BLOBcm_64_x20_M3 e35_march.py BLOBcm_64 20 M3
+2.5 march_BLOBcm_64_x40_M3 e35_march.py BLOBcm_64 40 M3
+2.5 march_TGVL_64_x5_M4 e35_march.py TGVL_64 5 M4
+2.5 march_TGVL_64_x10_M4 e35_march.py TGVL_64 10 M4
+2.5 march_TGVL_64_x20_M4 e35_march.py TGVL_64 20 M4
+2.5 march_TGVL_64_x40_M4 e35_march.py TGVL_64 40 M4
+3.5 march_TGVm_64_x5_M4 e35_march.py TGVm_64 5 M4
+3.5 march_TGVm_64_x10_M4 e35_march.py TGVm_64 10 M4
+3.5 march_TGVm_64_x20_M4 e35_march.py TGVm_64 20 M4
+3.5 march_TGVm_64_x40_M4 e35_march.py TGVm_64 40 M4
+3.5 march_KHm_64_x5_M4 e35_march.py KHm_64 5 M4
+3.5 march_KHm_64_x10_M4 e35_march.py KHm_64 10 M4
+3.5 march_KHm_64_x20_M4 e35_march.py KHm_64 20 M4
+3.5 march_KHm_64_x40_M4 e35_march.py KHm_64 40 M4
+2.5 march_BLOBcm_64_x5_M4 e35_march.py BLOBcm_64 5 M4
+2.5 march_BLOBcm_64_x10_M4 e35_march.py BLOBcm_64 10 M4
+2.5 march_BLOBcm_64_x20_M4 e35_march.py BLOBcm_64 20 M4
+2.5 march_BLOBcm_64_x40_M4 e35_march.py BLOBcm_64 40 M4
+2.5 march_TGVL_64_x5_M6 e35_march.py TGVL_64 5 M6
+2.5 march_TGVL_64_x10_M6 e35_march.py TGVL_64 10 M6
+2.5 march_TGVL_64_x20_M6 e35_march.py TGVL_64 20 M6
+2.5 march_TGVL_64_x40_M6 e35_march.py TGVL_64 40 M6
+3.5 march_TGVm_64_x5_M6 e35_march.py TGVm_64 5 M6
+3.5 march_TGVm_64_x10_M6 e35_march.py TGVm_64 10 M6
+3.5 march_TGVm_64_x20_M6 e35_march.py TGVm_64 20 M6
+3.5 march_TGVm_64_x40_M6 e35_march.py TGVm_64 40 M6
+3.5 march_KHm_64_x5_M6 e35_march.py KHm_64 5 M6
+3.5 march_KHm_64_x10_M6 e35_march.py KHm_64 10 M6
+3.5 march_KHm_64_x20_M6 e35_march.py KHm_64 20 M6
+3.5 march_KHm_64_x40_M6 e35_march.py KHm_64 40 M6
+2.5 march_BLOBcm_64_x5_M6 e35_march.py BLOBcm_64 5 M6
+2.5 march_BLOBcm_64_x10_M6 e35_march.py BLOBcm_64 10 M6
+2.5 march_BLOBcm_64_x20_M6 e35_march.py BLOBcm_64 20 M6
+2.5 march_BLOBcm_64_x40_M6 e35_march.py BLOBcm_64 40 M6
+2.5 march_TGVL_64_x5_base_perun e35_march.py TGVL_64 5 base --set pe_run
+2.5 march_TGVL_64_x5_M7 e35_march.py TGVL_64 5 M7
+2.5 march_TGVL_64_x10_base_perun e35_march.py TGVL_64 10 base --set pe_run
+2.5 march_TGVL_64_x10_M7 e35_march.py TGVL_64 10 M7
+2.5 march_TGVL_64_x20_base_perun e35_march.py TGVL_64 20 base --set pe_run
+2.5 march_TGVL_64_x20_M7 e35_march.py TGVL_64 20 M7
+2.5 march_TGVL_64_x40_base_perun e35_march.py TGVL_64 40 base --set pe_run
+2.5 march_TGVL_64_x40_M7 e35_march.py TGVL_64 40 M7
+3.5 march_TGVm_64_x5_base_perun e35_march.py TGVm_64 5 base --set pe_run
+3.5 march_TGVm_64_x5_M7 e35_march.py TGVm_64 5 M7
+3.5 march_TGVm_64_x10_base_perun e35_march.py TGVm_64 10 base --set pe_run
+3.5 march_TGVm_64_x10_M7 e35_march.py TGVm_64 10 M7
+3.5 march_TGVm_64_x20_base_perun e35_march.py TGVm_64 20 base --set pe_run
+3.5 march_TGVm_64_x20_M7 e35_march.py TGVm_64 20 M7
+3.5 march_TGVm_64_x40_base_perun e35_march.py TGVm_64 40 base --set pe_run
+3.5 march_TGVm_64_x40_M7 e35_march.py TGVm_64 40 M7
+3.5 march_KHm_64_x5_base_perun e35_march.py KHm_64 5 base --set pe_run
+3.5 march_KHm_64_x5_M7 e35_march.py KHm_64 5 M7
+3.5 march_KHm_64_x10_base_perun e35_march.py KHm_64 10 base --set pe_run
+3.5 march_KHm_64_x10_M7 e35_march.py KHm_64 10 M7
+3.5 march_KHm_64_x20_base_perun e35_march.py KHm_64 20 base --set pe_run
+3.5 march_KHm_64_x20_M7 e35_march.py KHm_64 20 M7
+3.5 march_KHm_64_x40_base_perun e35_march.py KHm_64 40 base --set pe_run
+3.5 march_KHm_64_x40_M7 e35_march.py KHm_64 40 M7
+2.5 march_BLOBcm_64_x5_base_perun e35_march.py BLOBcm_64 5 base --set pe_run
+2.5 march_BLOBcm_64_x5_M7 e35_march.py BLOBcm_64 5 M7
+2.5 march_BLOBcm_64_x10_base_perun e35_march.py BLOBcm_64 10 base --set pe_run
+2.5 march_BLOBcm_64_x10_M7 e35_march.py BLOBcm_64 10 M7
+2.5 march_BLOBcm_64_x20_base_perun e35_march.py BLOBcm_64 20 base --set pe_run
+2.5 march_BLOBcm_64_x20_M7 e35_march.py BLOBcm_64 20 M7
+2.5 march_BLOBcm_64_x40_base_perun e35_march.py BLOBcm_64 40 base --set pe_run
+2.5 march_BLOBcm_64_x40_M7 e35_march.py BLOBcm_64 40 M7
+1.5 m8_design e35_m8_design.py
+1.5 tables e35_tables.py
+# ---- HELD for E36 (SPEC_INDEX v4 / E36 v1 sec. 5.4: R6, M1, M9, R9, R10 wait for E36's verdict table).
+# Un-comment only on Sanaa's ruling after E36; the queue skips commented lines.
+#HELD_E36 2.0 rep_B264_x1_fail_R6 e35_replay.py rep B264_x1 fail R6
+#HELD_E36 2.0 rep_B264_x1_ctl_early_R6 e35_replay.py rep B264_x1 ctl_early R6
+#HELD_E36 2.0 rep_B264_x1_ctl_late_R6 e35_replay.py rep B264_x1 ctl_late R6
+#HELD_E36 8.5 rep_L1_x20_j122_fail_R6 e35_replay.py rep L1_x20_j122 fail R6
+#HELD_E36 8.5 rep_L1_x10_j198_fail_R6 e35_replay.py rep L1_x10_j198 fail R6
+#HELD_E36 2.0 rep_B264_x1_fail_R9 e35_replay.py rep B264_x1 fail R9
+#HELD_E36 2.0 rep_B264_x1_ctl_early_R9 e35_replay.py rep B264_x1 ctl_early R9
+#HELD_E36 2.0 rep_B264_x1_ctl_late_R9 e35_replay.py rep B264_x1 ctl_late R9
+#HELD_E36 8.5 rep_L1_x20_j122_fail_R9 e35_replay.py rep L1_x20_j122 fail R9
+#HELD_E36 8.5 rep_L1_x10_j198_fail_R9 e35_replay.py rep L1_x10_j198 fail R9
+#HELD_E36 2.0 rep_B264_x1_fail_R9d e35_replay.py rep B264_x1 fail R9d
+#HELD_E36 2.0 rep_B264_x1_ctl_early_R9d e35_replay.py rep B264_x1 ctl_early R9d
+#HELD_E36 2.0 rep_B264_x1_ctl_late_R9d e35_replay.py rep B264_x1 ctl_late R9d
+#HELD_E36 8.5 rep_L1_x20_j122_fail_R9d e35_replay.py rep L1_x20_j122 fail R9d
+#HELD_E36 8.5 rep_L1_x10_j198_fail_R9d e35_replay.py rep L1_x10_j198 fail R9d
+#HELD_E36 2.0 rep_B264_x1_fail_R10_rh e35_replay.py rep B264_x1 fail R10_rh
+#HELD_E36 2.0 rep_B264_x1_fail_R10_d001 e35_replay.py rep B264_x1 fail R10_d001
+#HELD_E36 2.0 rep_B264_x1_fail_R10_d002 e35_replay.py rep B264_x1 fail R10_d002
+#HELD_E36 2.0 rk3_B264_x1_base e35_replay.py rk3 B264_x1 base
+#HELD_E36 2.0 rk3_B264_x1_R10_d001 e35_replay.py rk3 B264_x1 R10_d001
+#HELD_E36 2.0 rk3_B264_x1_R10_d002 e35_replay.py rk3 B264_x1 R10_d002
+#HELD_E36 8.5 rep_L1_x20_j122_fail_R10_rh e35_replay.py rep L1_x20_j122 fail R10_rh
+#HELD_E36 8.5 rep_L1_x20_j122_fail_R10_d001 e35_replay.py rep L1_x20_j122 fail R10_d001
+#HELD_E36 8.5 rep_L1_x20_j122_fail_R10_d002 e35_replay.py rep L1_x20_j122 fail R10_d002
+#HELD_E36 4.5 rk3_L1_x20_j122_base e35_replay.py rk3 L1_x20_j122 base
+#HELD_E36 4.5 rk3_L1_x20_j122_R10_d001 e35_replay.py rk3 L1_x20_j122 R10_d001
+#HELD_E36 4.5 rk3_L1_x20_j122_R10_d002 e35_replay.py rk3 L1_x20_j122 R10_d002
+#HELD_E36 8.5 rep_L1_x10_j198_fail_R10_rh e35_replay.py rep L1_x10_j198 fail R10_rh
+#HELD_E36 8.5 rep_L1_x10_j198_fail_R10_d001 e35_replay.py rep L1_x10_j198 fail R10_d001
+#HELD_E36 8.5 rep_L1_x10_j198_fail_R10_d002 e35_replay.py rep L1_x10_j198 fail R10_d002
+#HELD_E36 4.5 rk3_L1_x10_j198_base e35_replay.py rk3 L1_x10_j198 base
+#HELD_E36 4.5 rk3_L1_x10_j198_R10_d001 e35_replay.py rk3 L1_x10_j198 R10_d001
+#HELD_E36 4.5 rk3_L1_x10_j198_R10_d002 e35_replay.py rk3 L1_x10_j198 R10_d002
+#HELD_E36 2.5 march_TGVL_64_x5_M1 e35_march.py TGVL_64 5 M1
+#HELD_E36 2.5 march_TGVL_64_x10_M1 e35_march.py TGVL_64 10 M1
+#HELD_E36 2.5 march_TGVL_64_x20_M1 e35_march.py TGVL_64 20 M1
+#HELD_E36 2.5 march_TGVL_64_x40_M1 e35_march.py TGVL_64 40 M1
+#HELD_E36 3.5 march_TGVm_64_x5_M1 e35_march.py TGVm_64 5 M1
+#HELD_E36 3.5 march_TGVm_64_x10_M1 e35_march.py TGVm_64 10 M1
+#HELD_E36 3.5 march_TGVm_64_x20_M1 e35_march.py TGVm_64 20 M1
+#HELD_E36 3.5 march_TGVm_64_x40_M1 e35_march.py TGVm_64 40 M1
+#HELD_E36 3.5 march_KHm_64_x5_M1 e35_march.py KHm_64 5 M1
+#HELD_E36 3.5 march_KHm_64_x10_M1 e35_march.py KHm_64 10 M1
+#HELD_E36 3.5 march_KHm_64_x20_M1 e35_march.py KHm_64 20 M1
+#HELD_E36 3.5 march_KHm_64_x40_M1 e35_march.py KHm_64 40 M1
+#HELD_E36 2.5 march_BLOBcm_64_x5_M1 e35_march.py BLOBcm_64 5 M1
+#HELD_E36 2.5 march_BLOBcm_64_x10_M1 e35_march.py BLOBcm_64 10 M1
+#HELD_E36 2.5 march_BLOBcm_64_x20_M1 e35_march.py BLOBcm_64 20 M1
+#HELD_E36 2.5 march_BLOBcm_64_x40_M1 e35_march.py BLOBcm_64 40 M1
+#HELD_E36 1.5 m9_pe_pfloor e35_m9_1d.py --set pe_pfloor
+# --- restored 2026-10-15 ~18:00 (Sanaa): small 64^3 saves (blob, slab, hot bump, blast WENO) + dependents, original order ---
+2.0 save_BLOB64_x75 e35_save.py BLOB64_x75
+2.0 save_SLAB64_x32 e35_save.py SLAB64_x32
+2.0 save_HOT64_x2450 e35_save.py HOT64_x2450
+2.0 save_B264_x1_wz e35_save.py B264_x1_wz
+2.0 rep_BLOB64_x75_fail_base e35_replay.py rep BLOB64_x75 fail base
+2.0 rep_BLOB64_x75_ctl_early_base e35_replay.py rep BLOB64_x75 ctl_early base
+2.0 rep_BLOB64_x75_ctl_late_base e35_replay.py rep BLOB64_x75 ctl_late base
+2.0 rep_SLAB64_x32_fail_base e35_replay.py rep SLAB64_x32 fail base
+2.0 rep_SLAB64_x32_ctl_early_base e35_replay.py rep SLAB64_x32 ctl_early base
+2.0 rep_SLAB64_x32_ctl_late_base e35_replay.py rep SLAB64_x32 ctl_late base
+2.0 rep_HOT64_x2450_fail_base e35_replay.py rep HOT64_x2450 fail base
+2.0 rep_HOT64_x2450_ctl_early_base e35_replay.py rep HOT64_x2450 ctl_early base
+2.0 rep_HOT64_x2450_ctl_late_base e35_replay.py rep HOT64_x2450 ctl_late base
+2.0 rep_B264_x1_wz_fail_base e35_replay.py rep B264_x1_wz fail base
+2.0 rep_B264_x1_wz_ctl_early_base e35_replay.py rep B264_x1_wz ctl_early base
+2.0 rep_B264_x1_wz_ctl_late_base e35_replay.py rep B264_x1_wz ctl_late base
+3.2 rep_BLOB64_x75_fail_R1 e35_replay.py rep BLOB64_x75 fail R1
+3.2 rep_BLOB64_x75_ctl_early_R1 e35_replay.py rep BLOB64_x75 ctl_early R1
+3.2 rep_BLOB64_x75_ctl_late_R1 e35_replay.py rep BLOB64_x75 ctl_late R1
+3.2 rep_SLAB64_x32_fail_R1 e35_replay.py rep SLAB64_x32 fail R1
+3.2 rep_SLAB64_x32_ctl_early_R1 e35_replay.py rep SLAB64_x32 ctl_early R1
+3.2 rep_SLAB64_x32_ctl_late_R1 e35_replay.py rep SLAB64_x32 ctl_late R1
+3.2 rep_HOT64_x2450_fail_R1 e35_replay.py rep HOT64_x2450 fail R1
+3.2 rep_HOT64_x2450_ctl_early_R1 e35_replay.py rep HOT64_x2450 ctl_early R1
+3.2 rep_HOT64_x2450_ctl_late_R1 e35_replay.py rep HOT64_x2450 ctl_late R1
+3.2 rep_B264_x1_wz_fail_R1 e35_replay.py rep B264_x1_wz fail R1
+3.2 rep_B264_x1_wz_ctl_early_R1 e35_replay.py rep B264_x1_wz ctl_early R1
+3.2 rep_B264_x1_wz_ctl_late_R1 e35_replay.py rep B264_x1_wz ctl_late R1
+2.0 rep_BLOB64_x75_fail_R2 e35_replay.py rep BLOB64_x75 fail R2
+2.0 rep_BLOB64_x75_ctl_early_R2 e35_replay.py rep BLOB64_x75 ctl_early R2
+2.0 rep_BLOB64_x75_ctl_late_R2 e35_replay.py rep BLOB64_x75 ctl_late R2
+2.0 rep_SLAB64_x32_fail_R2 e35_replay.py rep SLAB64_x32 fail R2
+2.0 rep_SLAB64_x32_ctl_early_R2 e35_replay.py rep SLAB64_x32 ctl_early R2
+2.0 rep_SLAB64_x32_ctl_late_R2 e35_replay.py rep SLAB64_x32 ctl_late R2
+2.0 rep_HOT64_x2450_fail_R2 e35_replay.py rep HOT64_x2450 fail R2
+2.0 rep_HOT64_x2450_ctl_early_R2 e35_replay.py rep HOT64_x2450 ctl_early R2
+2.0 rep_HOT64_x2450_ctl_late_R2 e35_replay.py rep HOT64_x2450 ctl_late R2
+2.0 rep_B264_x1_wz_fail_R2 e35_replay.py rep B264_x1_wz fail R2
+2.0 rep_B264_x1_wz_ctl_early_R2 e35_replay.py rep B264_x1_wz ctl_early R2
+2.0 rep_B264_x1_wz_ctl_late_R2 e35_replay.py rep B264_x1_wz ctl_late R2
+2.0 rep_BLOB64_x75_fail_R3 e35_replay.py rep BLOB64_x75 fail R3
+2.0 rep_BLOB64_x75_ctl_early_R3 e35_replay.py rep BLOB64_x75 ctl_early R3
+2.0 rep_BLOB64_x75_ctl_late_R3 e35_replay.py rep BLOB64_x75 ctl_late R3
+2.0 rep_SLAB64_x32_fail_R3 e35_replay.py rep SLAB64_x32 fail R3
+2.0 rep_SLAB64_x32_ctl_early_R3 e35_replay.py rep SLAB64_x32 ctl_early R3
+2.0 rep_SLAB64_x32_ctl_late_R3 e35_replay.py rep SLAB64_x32 ctl_late R3
+2.0 rep_B264_x1_wz_fail_R3 e35_replay.py rep B264_x1_wz fail R3
+2.0 rep_B264_x1_wz_ctl_early_R3 e35_replay.py rep B264_x1_wz ctl_early R3
+2.0 rep_B264_x1_wz_ctl_late_R3 e35_replay.py rep B264_x1_wz ctl_late R3
+2.0 rep_SLAB64_x32_fail_R4 e35_replay.py rep SLAB64_x32 fail R4
+2.0 rep_SLAB64_x32_ctl_early_R4 e35_replay.py rep SLAB64_x32 ctl_early R4
+2.0 rep_SLAB64_x32_ctl_late_R4 e35_replay.py rep SLAB64_x32 ctl_late R4
+2.0 rep_HOT64_x2450_fail_R4 e35_replay.py rep HOT64_x2450 fail R4
+2.0 rep_HOT64_x2450_ctl_early_R4 e35_replay.py rep HOT64_x2450 ctl_early R4
+2.0 rep_HOT64_x2450_ctl_late_R4 e35_replay.py rep HOT64_x2450 ctl_late R4
+2.0 rep_BLOB64_x75_fail_R5 e35_replay.py rep BLOB64_x75 fail R5
+2.0 rep_BLOB64_x75_ctl_early_R5 e35_replay.py rep BLOB64_x75 ctl_early R5
+2.0 rep_BLOB64_x75_ctl_late_R5 e35_replay.py rep BLOB64_x75 ctl_late R5
+2.0 rep_SLAB64_x32_fail_R5 e35_replay.py rep SLAB64_x32 fail R5
+2.0 rep_SLAB64_x32_ctl_early_R5 e35_replay.py rep SLAB64_x32 ctl_early R5
+2.0 rep_SLAB64_x32_ctl_late_R5 e35_replay.py rep SLAB64_x32 ctl_late R5
+2.0 rep_HOT64_x2450_fail_R5 e35_replay.py rep HOT64_x2450 fail R5
+2.0 rep_HOT64_x2450_ctl_early_R5 e35_replay.py rep HOT64_x2450 ctl_early R5
+2.0 rep_HOT64_x2450_ctl_late_R5 e35_replay.py rep HOT64_x2450 ctl_late R5
+2.0 rep_B264_x1_wz_fail_R5 e35_replay.py rep B264_x1_wz fail R5
+2.0 rep_B264_x1_wz_ctl_early_R5 e35_replay.py rep B264_x1_wz ctl_early R5
+2.0 rep_B264_x1_wz_ctl_late_R5 e35_replay.py rep B264_x1_wz ctl_late R5
+2.0 rep_HOT64_x2450_fail_R7 e35_replay.py rep HOT64_x2450 fail R7
+2.0 rep_HOT64_x2450_ctl_early_R7 e35_replay.py rep HOT64_x2450 ctl_early R7
+2.0 rep_HOT64_x2450_ctl_late_R7 e35_replay.py rep HOT64_x2450 ctl_late R7
+2.0 rep_BLOB64_x75_fail_R11 e35_replay.py rep BLOB64_x75 fail R11
+2.0 rep_BLOB64_x75_ctl_early_R11 e35_replay.py rep BLOB64_x75 ctl_early R11
+2.0 rep_BLOB64_x75_ctl_late_R11 e35_replay.py rep BLOB64_x75 ctl_late R11
+2.0 rep_B264_x1_wz_fail_R11 e35_replay.py rep B264_x1_wz fail R11
+2.0 rep_B264_x1_wz_ctl_early_R11 e35_replay.py rep B264_x1_wz ctl_early R11
+2.0 rep_B264_x1_wz_ctl_late_R11 e35_replay.py rep B264_x1_wz ctl_late R11
+#HELD_E36 2.0 rep_BLOB64_x75_fail_R6 e35_replay.py rep BLOB64_x75 fail R6
+#HELD_E36 2.0 rep_BLOB64_x75_ctl_early_R6 e35_replay.py rep BLOB64_x75 ctl_early R6
+#HELD_E36 2.0 rep_BLOB64_x75_ctl_late_R6 e35_replay.py rep BLOB64_x75 ctl_late R6
+#HELD_E36 2.0 rep_SLAB64_x32_fail_R6 e35_replay.py rep SLAB64_x32 fail R6
+#HELD_E36 2.0 rep_SLAB64_x32_ctl_early_R6 e35_replay.py rep SLAB64_x32 ctl_early R6
+#HELD_E36 2.0 rep_SLAB64_x32_ctl_late_R6 e35_replay.py rep SLAB64_x32 ctl_late R6
+#HELD_E36 2.0 rep_HOT64_x2450_fail_R6 e35_replay.py rep HOT64_x2450 fail R6
+#HELD_E36 2.0 rep_HOT64_x2450_ctl_early_R6 e35_replay.py rep HOT64_x2450 ctl_early R6
+#HELD_E36 2.0 rep_HOT64_x2450_ctl_late_R6 e35_replay.py rep HOT64_x2450 ctl_late R6
+#HELD_E36 2.0 rep_B264_x1_wz_fail_R6 e35_replay.py rep B264_x1_wz fail R6
+#HELD_E36 2.0 rep_B264_x1_wz_ctl_early_R6 e35_replay.py rep B264_x1_wz ctl_early R6
+#HELD_E36 2.0 rep_B264_x1_wz_ctl_late_R6 e35_replay.py rep B264_x1_wz ctl_late R6
+#HELD_E36 2.0 rep_BLOB64_x75_fail_R9 e35_replay.py rep BLOB64_x75 fail R9
+#HELD_E36 2.0 rep_BLOB64_x75_ctl_early_R9 e35_replay.py rep BLOB64_x75 ctl_early R9
+#HELD_E36 2.0 rep_BLOB64_x75_ctl_late_R9 e35_replay.py rep BLOB64_x75 ctl_late R9
+#HELD_E36 2.0 rep_SLAB64_x32_fail_R9 e35_replay.py rep SLAB64_x32 fail R9
+#HELD_E36 2.0 rep_SLAB64_x32_ctl_early_R9 e35_replay.py rep SLAB64_x32 ctl_early R9
+#HELD_E36 2.0 rep_SLAB64_x32_ctl_late_R9 e35_replay.py rep SLAB64_x32 ctl_late R9
+#HELD_E36 2.0 rep_HOT64_x2450_fail_R9 e35_replay.py rep HOT64_x2450 fail R9
+#HELD_E36 2.0 rep_HOT64_x2450_ctl_early_R9 e35_replay.py rep HOT64_x2450 ctl_early R9
+#HELD_E36 2.0 rep_HOT64_x2450_ctl_late_R9 e35_replay.py rep HOT64_x2450 ctl_late R9
+#HELD_E36 2.0 rep_B264_x1_wz_fail_R9 e35_replay.py rep B264_x1_wz fail R9
+#HELD_E36 2.0 rep_B264_x1_wz_ctl_early_R9 e35_replay.py rep B264_x1_wz ctl_early R9
+#HELD_E36 2.0 rep_B264_x1_wz_ctl_late_R9 e35_replay.py rep B264_x1_wz ctl_late R9
+#HELD_E36 2.0 rep_BLOB64_x75_fail_R9d e35_replay.py rep BLOB64_x75 fail R9d
+#HELD_E36 2.0 rep_BLOB64_x75_ctl_early_R9d e35_replay.py rep BLOB64_x75 ctl_early R9d
+#HELD_E36 2.0 rep_BLOB64_x75_ctl_late_R9d e35_replay.py rep BLOB64_x75 ctl_late R9d
+#HELD_E36 2.0 rep_SLAB64_x32_fail_R9d e35_replay.py rep SLAB64_x32 fail R9d
+#HELD_E36 2.0 rep_SLAB64_x32_ctl_early_R9d e35_replay.py rep SLAB64_x32 ctl_early R9d
+#HELD_E36 2.0 rep_SLAB64_x32_ctl_late_R9d e35_replay.py rep SLAB64_x32 ctl_late R9d
+#HELD_E36 2.0 rep_HOT64_x2450_fail_R9d e35_replay.py rep HOT64_x2450 fail R9d
+#HELD_E36 2.0 rep_HOT64_x2450_ctl_early_R9d e35_replay.py rep HOT64_x2450 ctl_early R9d
+#HELD_E36 2.0 rep_HOT64_x2450_ctl_late_R9d e35_replay.py rep HOT64_x2450 ctl_late R9d
+#HELD_E36 2.0 rep_B264_x1_wz_fail_R9d e35_replay.py rep B264_x1_wz fail R9d
+#HELD_E36 2.0 rep_B264_x1_wz_ctl_early_R9d e35_replay.py rep B264_x1_wz ctl_early R9d
+#HELD_E36 2.0 rep_B264_x1_wz_ctl_late_R9d e35_replay.py rep B264_x1_wz ctl_late R9d
