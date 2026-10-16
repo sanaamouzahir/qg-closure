@@ -1,0 +1,257 @@
+{
+ "entry_id": "REFCHK8|HOT_128",
+ "row": {
+  "case": "HOT_128",
+  "name": "hot conduction bump 128^3 (DXA grid check; unit dt_cond_64 / 4)",
+  "h_rk3": 8.076197536638303e-09,
+  "t0": 0.0,
+  "dx": [
+   0.0078125,
+   0.0078125,
+   0.0078125
+  ],
+  "t_f_ms": 61.56171252951026,
+  "unit": {
+   "t_f_ms": 61.56171252951026,
+   "t_f_std_ms": 0.14177626021808698,
+   "t_L_exact_ms": 2.3235960863530636,
+   "t_L_frozen_ms": 0.45334603637456894,
+   "t_fG_ms": 0.9624135680496693,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 8.076197536638303e-09,
+   "t_state": 0.0,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "25953686"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 5.1211696101305526e-18,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "weights_measured": {
+   "exact_L_over_f": 0.03774417557405056,
+   "frozen_L_over_f": 0.007364090726963658,
+   "f_heat_over_f": 0.01563331376768192
+  },
+  "status": "ok",
+  "rows": [
+   {
+    "c": 200,
+    "e_h": 6.160634694653164e-10,
+    "e_h2": 6.785579570207727e-11,
+    "ref_norm": 0.6212316756020742,
+    "R": 9.079010320211408,
+    "p": 3.0141785734754962,
+    "e_ref": 9.585491845991663e-12,
+    "p_le_half": false,
+    "e_h_vs8": 6.245040034570197e-10,
+    "e_h2_vs8": 7.629808325464927e-11,
+    "e_h4_vs8": 8.462703305021885e-12,
+    "R8": 9.015805057158618,
+    "p8": 3.0028474228931037,
+    "e_ref_h8": 1.206234100872988e-12,
+    "e_ref_h4_from_h8": 9.668937405894873e-12,
+    "R_h_h2_vs8": 8.185054942634686,
+    "consistency": {
+     "e_h4_vs8_over_eref_h4": 0.8828658394363674,
+     "note": "e(h/4 vs h/8) should be ~ (1 - 2^-p) x the true h/4 error"
+    }
+   },
+   {
+    "c": 400,
+    "e_h": 2.5334715383236524e-10,
+    "e_h2": 2.791870599163814e-11,
+    "ref_norm": 0.6177010560086522,
+    "R": 9.074459035037103,
+    "p": 3.0133656067276124,
+    "e_ref": 3.946408602179674e-12,
+    "p_le_half": false,
+    "e_h_vs8": 2.568243300508439e-10,
+    "e_h2_vs8": 3.140074714023544e-11,
+    "e_h4_vs8": 3.546256414416024e-12,
+    "R8": 8.854618355454233,
+    "p8": 2.9735411787569395,
+    "e_ref_h8": 5.173528605854855e-13,
+    "e_ref_h4_from_h8": 4.063609275001509e-12,
+    "R_h_h2_vs8": 8.178924179856896,
+    "consistency": {
+     "e_h4_vs8_over_eref_h4": 0.8986034574466926,
+     "note": "e(h/4 vs h/8) should be ~ (1 - 2^-p) x the true h/4 error"
+    }
+   },
+   {
+    "c": 2000,
+    "e_h": 3.3872144698866364e-11,
+    "e_h2": 3.78664821918462e-12,
+    "ref_norm": 0.6081984968075796,
+    "R": 8.945152213310182,
+    "p": 2.9900748590054143,
+    "e_ref": 5.452217752589525e-13,
+    "p_le_half": false,
+    "e_h_vs8": 3.43711598472552e-11,
+    "e_h2_vs8": 4.4245187723816126e-12,
+    "e_h4_vs8": 1.3060275473825193e-12,
+    "R8": 3.3877683370837244,
+    "p8": 1.2556628721332794,
+    "e_ref_h8": 9.410991103364007e-13,
+    "e_ref_h4_from_h8": 2.24712665771892e-12,
+    "R_h_h2_vs8": 7.768338573180926,
+    "consistency": {
+     "e_h4_vs8_over_eref_h4": 2.3954060652882454,
+     "note": "e(h/4 vs h/8) should be ~ (1 - 2^-p) x the true h/4 error"
+    }
+   },
+   {
+    "c": 4000,
+    "e_h": 1.5085860838416437e-11,
+    "e_h2": 2.1452338524076456e-12,
+    "ref_norm": 0.6051585477190428,
+    "R": 7.03226868319518,
+    "p": 2.59270068909737,
+    "e_ref": 4.262955711350363e-13,
+    "p_le_half": false,
+    "e_h_vs8": 1.550444155883294e-11,
+    "e_h2_vs8": 3.2368630092200376e-12,
+    "e_h4_vs8": 2.53550129926344e-12,
+    "R8": 1.276616584720482,
+    "p8": -1.8540404381216247,
+    "e_ref_h8": null,
+    "e_ref_h4_from_h8": null,
+    "R_h_h2_vs8": 4.789959140893308,
+    "consistency": {
+     "e_h4_vs8_over_eref_h4": 5.947754260060743,
+     "note": "e(h/4 vs h/8) should be ~ (1 - 2^-p) x the true h/4 error"
+    }
+   },
+   {
+    "c": 6200,
+    "e_h": 9.402295922706126e-12,
+    "e_h2": 2.522088290547994e-12,
+    "ref_norm": 0.6039493198661611,
+    "R": 3.7279804826591594,
+    "p": 1.4478333226349709,
+    "e_ref": 1.4595583201650495e-12,
+    "p_le_half": false,
+    "e_h_vs8": 1.032250510469478e-11,
+    "e_h2_vs8": 4.368127545304338e-12,
+    "e_h4_vs8": 4.283830675719294e-12,
+    "R8": 1.0196779181919673,
+    "p8": -5.6672785896763855,
+    "e_ref_h8": null,
+    "e_ref_h4_from_h8": null,
+    "R_h_h2_vs8": 2.36314187203423,
+    "consistency": {
+     "e_h4_vs8_over_eref_h4": 2.9350185028816598,
+     "note": "e(h/4 vs h/8) should be ~ (1 - 2^-p) x the true h/4 error"
+    }
+   },
+   {
+    "c": 12400,
+    "e_h": 6.175778743163594e-12,
+    "e_h2": 4.6686019331809706e-12,
+    "ref_norm": 0.6034165101561783,
+    "R": 1.3228325806213472,
+    "p": -1.6311419105438993,
+    "e_ref": null,
+    "p_le_half": true,
+    "e_h_vs8": 1.0003518417303256e-11,
+    "e_h2_vs8": 8.373026922077464e-12,
+    "e_h4_vs8": 8.730657351827877e-12,
+    "R8": 0.9590373994375648,
+    "p8": NaN,
+    "e_ref_h8": null,
+    "e_ref_h4_from_h8": null,
+    "R_h_h2_vs8": 1.194731428717447,
+    "consistency": {
+     "e_h4_vs8_over_eref_h4": null,
+     "note": "e(h/4 vs h/8) should be ~ (1 - 2^-p) x the true h/4 error"
+    }
+   }
+  ],
+  "with_h8": true,
+  "rule": "R = e(h)/e(h/2) both vs h/4, p = log2(R - 1), e_ref = e(h/2)/(2^p - 1); p <= 0.5 flagged",
+  "entry_wall_s": 7.640443962998688,
+  "case_def": {
+   "nint": 31,
+   "ladder": [
+    200,
+    400
+   ],
+   "ts": 100,
+   "hot": true,
+   "extra": [
+    0,
+    200,
+    400,
+    800,
+    2000,
+    4000,
+    6200,
+    8000,
+    12400
+   ],
+   "h": 8.076197536638303e-09,
+   "t0": 0.0,
+   "name": "hot conduction bump 128^3 (DXA grid check; unit dt_cond_64 / 4)"
+  },
+  "deterministic_flag": true
+ },
+ "job_id": "25953686",
+ "partition": "mit_normal_gpu",
+ "node": "node4204",
+ "gpu": "NVIDIA L40S",
+ "restart_count": null,
+ "finished_utc": "2026-10-16T03:20:00+00:00",
+ "code_sha256": {
+  "e31_dh.py": "a079dccacefb3d53ef1255100a0bab3aa3980018d1ecdb9303bd080c07c2d3aa",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "lane": "DH"
+}
