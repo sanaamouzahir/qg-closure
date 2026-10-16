@@ -179,3 +179,12 @@ See sections 1 and 2c.
 ## 6. Cost note (GPU-h)
 
 About 28.4 GPU-h of completed jobs overnight (most queued before the autonomy orders: Taylor–Green P3 Stage 1 4.06, Kelvin–Helmholtz Stage 1 0.80, Taylor–Green 128³ Stage 1 4.63, slab Stage 1 2.53, WENO extension 0.98, grid-check hot-bump continuation 3.51, blast/Kelvin–Helmholtz references 2.80, multigrid 0.95, hot bump 1.23, tolerance ladder (crashed) 2.47, split 0.25, cheap-win arms 3.04, positivity-damped 0.49, half-step converged cells 0.64). Launched under the 15 GPU-h autonomy cap: about 9.2 at most (actual 1.13 logged). Inconsistency to reconcile, not a finding: the W-form record was budgeted at 0.75 GPU-h and ran 6 h to timeout; the estimator ladders and P9 finished inside their estimates (3:17 against 4.64; 2:01 against 3.5).
+
+## Erratum 2026-10-16 (sum-stability)
+
+Source: `experiments/X4_hem_novelty/analysis/SUMSTAB_C3_20261016.md`. This section appends to the text above; nothing above was edited.
+
+- **"88.8 deg for the cubic" is retracted.** It was the widest wedge the exact-rational certificate was run on, not a stability limit. The cubic is proved sum-stable on the whole closed left half-plane in z_L (Theorem D'''). No instability was found: |zeta| <= 1, with |zeta| = 1 only at z_L + z_N = 0.
+- **"Fails beyond 86.24 deg for complex z_L" applies to the LOCKED degree-5 denominator only.** It is a failure of A-stability in z_N. Witnesses: 86.3 deg gives |zeta| = 1.01434, and 87 deg gives 1.24022. For the cubic the property holds on the whole half-plane.
+- **Locked denominator, sum-stability:** certified to 74.88 deg (a certificate margin). The numerical boundary is 78.79 deg (witness at 79 deg: |zeta| = 1.0000024).
+- **Locked P/E alone (z_N = 0)** is stable to 88.834 deg. This is the only genuine "88.8 deg" in the record, and it is unrelated to the cubic.

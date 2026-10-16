@@ -461,3 +461,12 @@ Prepared, not launched:
 9. **Stop-rule ruling.** The preconditioned-residual rule takes 1 correction with the same error. Sanaa's update-norm rule takes 2. Sanaa to rule on it.
 10. **Which start does Sanaa approve?** §5.4 ends with "Sanaa approves one start". Nothing locks until then. The ramp stays meanwhile.
 11. **Re-open the ORCD relay socket** so the running and queued jobs can be landed (section C). Delete the two marker files if they exist.
+
+## Erratum 2026-10-16 (sum-stability)
+
+Source: `experiments/X4_hem_novelty/analysis/SUMSTAB_C3_20261016.md`. This section appends to the text above; nothing above was edited.
+
+- **"88.8 deg for the cubic" is retracted.** It was the widest wedge the exact-rational certificate was run on, not a stability limit. The cubic is proved sum-stable on the whole closed left half-plane in z_L (Theorem D'''). No instability was found: |zeta| <= 1, with |zeta| = 1 only at z_L + z_N = 0.
+- **"Fails beyond 86.24 deg for complex z_L" applies to the LOCKED degree-5 denominator only.** It is a failure of A-stability in z_N. Witnesses: 86.3 deg gives |zeta| = 1.01434, and 87 deg gives 1.24022. For the cubic the property holds on the whole half-plane.
+- **Locked denominator, sum-stability:** certified to 74.88 deg (a certificate margin). The numerical boundary is 78.79 deg (witness at 79 deg: |zeta| = 1.0000024).
+- **Locked P/E alone (z_N = 0)** is stable to 88.834 deg. This is the only genuine "88.8 deg" in the record, and it is unrelated to the cubic.
