@@ -2089,3 +2089,8 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - Job e31_X4r2 = 26097951 (PENDING, Priority). Est 1.8-2.6 GPU-h, cap 3.0.
 - Gate output: source readback shas all match; sha ok on all deployed files; preflight PASS 2 ids (SMOKE TGVm_64 x10 n72; RHEMP H1_128 x2600 ext), 0 failures.
 - Ceiling payload (bc319960, est 0.4-0.8 GPU-h) NOT yet launched; next lane-R window >= 16:22 EDT.
+
+## [X4R2 CEILING LAUNCHED 2026-10-16 16:23 EDT] W-form cubic ceiling submitted (Sonnet launcher)
+- payload_X4r2_ceil.sh sha256 bc319960 (verified); lane R.
+- Job e31_X4r2c = 26101337 (PENDING, Priority). Est 0.4-0.8 GPU-h, cap 3.0.
+- Gate output: source readback shas match; sha ok on all deployed files + queue_R_x4r2_ceil.txt; preflight PASS 2 ids (SMOKE TGVm_64 x10 n73; RHEMP HOT_64 x2450 base), 0 failures.
