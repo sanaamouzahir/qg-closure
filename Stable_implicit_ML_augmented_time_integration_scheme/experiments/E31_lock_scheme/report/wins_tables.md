@@ -107,10 +107,10 @@ Rungs: ceiling 20 (linear + exact); 2 low; 5 mid
 | 5 base | e1f1+fftpc | ok (79) | 0.000528 | 1318 / 26.5 | 246 / 1072 / 36.5 | 19.1 | 0.995 | 1.000 | 1.104 (1.068) | LOSS (wall x1.10) |
 | 20 base | base | ok (19) | 0.000389 | 752 / 14.9 | 109 / 643 / 20.9 | 24.1 | — | — | — (—) | — |
 | 20 base | e1f1 | ok (19) | 0.000394 | 720 / 14.5 | 104 / 616 / 20.3 | 24.1 | 0.957 | 1.012 | 0.977 (0.967) | WIN |
-| 20 base | e1f03 | not recorded | | | | | | | | PENDING |
-| 20 base | fftpc | not recorded | | | | | | | | PENDING |
+| 20 base | e1f03 | ok (19) | 0.000394 | 720 / 14.3 | 104 / 616 / 20.1 | 24.1 | 0.957 | 1.012 | 0.959 (0.957) | WIN |
+| 20 base | fftpc | ok (19) | 0.000389 | 752 / 16.7 | 109 / 643 / 22.7 | 26.3 | 1.000 | 1.000 | 1.123 (1.084) | LOSS (wall x1.12) |
 
-Case verdict: e1f1 WIN; e1f03 PENDING; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.10)
+Case verdict: e1f1 WIN; e1f03 WIN; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.10)
 
 ## BLOBcm_64
 
@@ -128,11 +128,11 @@ Rungs: ceiling 62 (linear + exact); 5 low; 20 mid
 | 20 base | fftpc | ok (19) | 1.11e-05 | 484 / 11.0 | 67 / 417 / 14.9 | 32.9 | 1.000 | 1.000 | 1.041 (1.025) | LOSS (wall x1.04) |
 | 20 base | e1f1+fftpc | ok (19) | 1.11e-05 | 484 / 11.1 | 67 / 417 / 15.0 | 32.9 | 1.000 | 1.000 | 1.051 (1.032) | LOSS (wall x1.05) |
 | 62 base | base | ok (5) | 0.000826 | 592 / 16.2 | 28 / 564 / 21.5 | 71.3 | — | — | — (—) | — |
-| 62 base | e1f1 | not recorded | | | | | | | | PENDING |
-| 62 base | e1f03 | not recorded | | | | | | | | PENDING |
-| 62 base | fftpc | not recorded | | | | | | | | PENDING |
+| 62 base | e1f1 | ok (5) | 0.000826 | 592 / 16.2 | 28 / 564 / 21.5 | 71.3 | 1.000 | 1.000 | 1.002 (1.001) | NEUTRAL |
+| 62 base | e1f03 | ok (5) | 0.000826 | 592 / 16.2 | 28 / 564 / 21.5 | 71.3 | 1.000 | 1.000 | 0.998 (0.999) | NEUTRAL |
+| 62 base | fftpc | ok (5) | 0.000826 | 594 / 17.1 | 28 / 566 / 22.4 | 46.4 | 1.003 | 1.000 | 1.055 (1.042) | LOSS (wall x1.06) |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.05)
+Case verdict: e1f1 NEUTRAL; e1f03 NEUTRAL; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.05)
 
 ## B2_64
 
@@ -150,11 +150,11 @@ Rungs: no admissible rung on the exact base (every rung fails); 1 / 5 / 20 recor
 | 5 base | fftpc | failed_step (30) | — | 976 / 19.2 | 130 / 846 / 27.1 | 14.9 | 1.000 | — | 1.066 (1.046) | n/a (base fails) |
 | 5 base | e1f1+fftpc | failed_step (51) | — | 1152 / 22.5 | 173 / 979 / 31.7 | 14.4 | 1.180 | — | 1.248 (1.221) | n/a (base fails) |
 | 20 base | base | failed_start (0) | — | 62 / 1.4 | 9 / 53 / 1.9 | — | — | — | — (—) | — |
-| 20 base | e1f1 | not recorded | | | | | | | | PENDING |
-| 20 base | e1f03 | not recorded | | | | | | | | PENDING |
-| 20 base | fftpc | not recorded | | | | | | | | PENDING |
+| 20 base | e1f1 | failed_start (0) | — | 50 / 1.1 | 8 / 42 / 1.5 | — | 0.806 | — | 0.812 (0.807) | n/a (base fails) |
+| 20 base | e1f03 | failed_start (0) | — | 50 / 1.1 | 8 / 42 / 1.5 | — | 0.806 | — | 0.814 (0.809) | n/a (base fails) |
+| 20 base | fftpc | failed_start (0) | — | 62 / 1.5 | 9 / 53 / 2.0 | — | 1.000 | — | 1.059 (1.044) | n/a (base fails) |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc PENDING; combination e1f1+fftpc at the mid rung: n/a (base fails)
+Case verdict: e1f1 n/a (base fails every rung); e1f03 n/a (base fails every rung); fftpc n/a (base fails every rung); combination e1f1+fftpc at the mid rung: n/a (base fails)
 
 ## HOT_64
 
@@ -172,15 +172,15 @@ Rungs: ceiling 2450 (no reference error at 2450: not a reference rung) + 2000 (l
 | 500 base | fftpc | ok (30) | 3.51e-05 | 442 / 13.9 | 144 / 510 / 20.2 | 60.6 | 0.980 | 1.001 | 1.065 (1.032) | LOSS (wall x1.06) |
 | 500 base | e1f1+fftpc | ok (30) | 3.51e-05 | 442 / 14.0 | 144 / 510 / 20.3 | 60.6 | 0.980 | 1.001 | 1.073 (1.037) | LOSS (wall x1.07) |
 | 2000 base | base | ok (30) | 8.58e-05 | 664 / 27.5 | 163 / 897 / 38.8 | 133.6 | — | — | — (—) | — |
-| 2000 base | e1f1 | not recorded | | | | | | | | PENDING |
-| 2000 base | e1f03 | not recorded | | | | | | | | PENDING |
-| 2000 base | fftpc | not recorded | | | | | | | | PENDING |
+| 2000 base | e1f1 | ok (30) | 8.58e-05 | 664 / 27.7 | 163 / 897 / 38.9 | 133.6 | 1.000 | 1.000 | 1.005 (1.001) | NEUTRAL |
+| 2000 base | e1f03 | ok (30) | 8.58e-05 | 664 / 28.0 | 163 / 897 / 39.2 | 133.6 | 1.000 | 1.000 | 1.018 (1.011) | NEUTRAL |
+| 2000 base | fftpc | ok (30) | 8.6e-05 | 507 / 16.6 | 158 / 598 / 24.0 | 48.1 | 0.764 | 1.001 | 0.605 (0.618) | WIN |
 | 2450 base | base | ok (30) | — | 690 / 29.5 | 167 / 937 / 41.3 | 139.5 | — | — | — (—) | — |
-| 2450 base | e1f1 | not recorded | | | | | | | | PENDING |
-| 2450 base | e1f03 | not recorded | | | | | | | | PENDING |
-| 2450 base | fftpc | not recorded | | | | | | | | PENDING |
+| 2450 base | e1f1 | ok (30) | — | 692 / 29.5 | 167 / 941 / 41.3 | 139.2 | 1.003 | — | 0.997 (0.998) | NEUTRAL |
+| 2450 base | e1f03 | ok (30) | — | 690 / 29.5 | 167 / 937 / 41.2 | 139.5 | 1.000 | — | 0.998 (0.997) | NEUTRAL |
+| 2450 base | fftpc | ok (30) | — | 519 / 16.7 | 162 / 610 / 24.3 | 46.3 | 0.752 | — | 0.566 (0.587) | WIN |
 
-Case verdict: e1f1 PENDING; e1f03 LOSS; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.07)
+Case verdict: e1f1 NEUTRAL; e1f03 LOSS; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.07)
 
 ## H1_128
 
@@ -198,11 +198,11 @@ Rungs: ceiling 2250 (2600 has 4 steps); 450 = the X1 what-if's -17% cell; 90 low
 | 450 base | fftpc | ok (19) | 7.07e-05 | 281 / 71.0 | 99 / 301 / 103.2 | 154.8 | 0.996 | 1.000 | 1.255 (1.160) | LOSS (wall x1.25) |
 | 450 base | e1f1+fftpc | ok (19) | 7.07e-05 | 281 / 71.1 | 99 / 301 / 103.2 | 154.8 | 0.996 | 1.000 | 1.256 (1.160) | LOSS (wall x1.26) |
 | 2250 ext | base | ok (5) | 0.000408 | 326 / 125.1 | 67 / 459 / 175.2 | 265.2 | — | — | — (—) | — |
-| 2250 ext | e1f1 | not recorded | | | | | | | | PENDING |
-| 2250 ext | e1f03 | not recorded | | | | | | | | PENDING |
-| 2250 ext | fftpc | not recorded | | | | | | | | PENDING |
+| 2250 ext | e1f1 | ok (5) | 0.000408 | 302 / 113.7 | 62 / 426 / 160.3 | 258.6 | 0.926 | 1.000 | 0.909 (0.915) | WIN |
+| 2250 ext | e1f03 | ok (5) | 0.000407 | 314 / 120.5 | 63 / 447 / 169.5 | 260.3 | 0.963 | 1.000 | 0.963 (0.967) | WIN |
+| 2250 ext | fftpc | ok (5) | 0.000408 | 337 / 154.7 | 67 / 481 / 207.4 | 192.6 | 1.034 | 1.000 | 1.236 (1.183) | LOSS (wall x1.24) |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.26)
+Case verdict: e1f1 WIN; e1f03 WIN; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.26)
 
 ## Q1a_128
 
@@ -220,11 +220,11 @@ Rungs: linear + exact admissible 50-400 only (10x / 20x fail); 50 low, 90 mid, 4
 | 90 base | fftpc | ok (29) | 0.0001 | 321 / 61.5 | 116 / 350 / 99.3 | 88.5 | 0.994 | 1.000 | 1.225 (1.122) | LOSS (wall x1.22) |
 | 90 base | e1f1+fftpc | ok (29) | 0.000101 | 279 / 53.5 | 103 / 305 / 86.6 | 88.4 | 0.864 | 1.001 | 1.066 (0.979) | LOSS (wall x1.07) |
 | 400 ext | base | ok (9) | 0.00049 | 370 / 89.0 | 93 / 477 / 140.7 | 148.9 | — | — | — (—) | — |
-| 400 ext | e1f1 | not recorded | | | | | | | | PENDING |
-| 400 ext | e1f03 | not recorded | | | | | | | | PENDING |
-| 400 ext | fftpc | not recorded | | | | | | | | PENDING |
+| 400 ext | e1f1 | failed_step (3) | — | 180 / 40.1 | 46 / 226 / 64.4 | 139.4 | 0.486 | — | 0.450 (0.458) | LOSS (arm fails) |
+| 400 ext | e1f03 | failed_step (3) | — | 180 / 40.0 | 46 / 226 / 64.3 | 139.4 | 0.486 | — | 0.449 (0.457) | LOSS (arm fails) |
+| 400 ext | fftpc | ok (9) | 0.000487 | 329 / 103.3 | 84 / 422 / 149.1 | 144.0 | 0.889 | 0.995 | 1.161 (1.060) | LOSS (wall x1.16) |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.07)
+Case verdict: e1f1 LOSS; e1f03 LOSS; fftpc LOSS; combination e1f1+fftpc at the mid rung: LOSS (wall x1.07)
 
 ## TGVL_128
 
@@ -242,17 +242,17 @@ Rungs: ceiling 200 (= Stage-1 cost cell); 20 low (half the steps of 10); 80 mid
 | 80 ext | fftpc | ok (14) | 2.04e-07 | 1540 / 207.0 | 70 / 1470 / 328.6 | 10.5 | 0.999 | 1.000 | 0.750 (0.826) | WIN |
 | 80 ext | e1f1+fftpc | ok (14) | 2.03e-07 | 1408 / 186.6 | 65 / 1343 / 297.3 | 10.5 | 0.913 | 0.994 | 0.676 (0.747) | WIN |
 | 200 ext | base | ok (5) | 1.29e-06 | 8350 / 1711.1 | 65 / 8285 / 2396.4 | 112.2 | — | — | — (—) | — |
-| 200 ext | e1f1 | not recorded | | | | | | | | PENDING |
-| 200 ext | e1f03 | not recorded | | | | | | | | PENDING |
-| 200 ext | fftpc | not recorded | | | | | | | | PENDING |
+| 200 ext | e1f1 | ok (5) | 1.41e-06 | 6330 / 1292.9 | 55 / 6275 / 1812.4 | 113.1 | 0.758 | 1.090 | 0.756 (0.756) | WIN |
+| 200 ext | e1f03 | ok (5) | 1.31e-06 | 7138 / 1459.0 | 59 / 7079 / 2044.7 | 113.1 | 0.855 | 1.013 | 0.853 (0.853) | WIN |
+| 200 ext | fftpc | ok (5) | 1.29e-06 | 8350 / 1093.3 | 65 / 8285 / 1778.0 | 8.6 | 1.000 | 1.000 | 0.639 (0.742) | WIN |
 
-Case verdict: e1f1 PENDING; e1f03 PENDING; fftpc PENDING; combination e1f1+fftpc at the mid rung: WIN
+Case verdict: e1f1 WIN; e1f03 WIN; fftpc WIN; combination e1f1+fftpc at the mid rung: WIN
 
 ## Lock verdict (win on every case = lockable)
 
 | arm | TGVm_64 | TGVL_64 | KHr_64 | KHm_64 | SLABprm_64 | BLOBcm_64 | B2_64 | HOT_64 | H1_128 | Q1a_128 | TGVL_128 | lockable |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| e1f1 | LOSS | LOSS | LOSS | WIN | WIN | PENDING | PENDING | PENDING | PENDING | PENDING | PENDING | not lockable |
-| e1f03 | LOSS | LOSS | LOSS | WIN | PENDING | PENDING | PENDING | LOSS | PENDING | PENDING | PENDING | not lockable |
-| fftpc | LOSS | WIN | LOSS | LOSS | LOSS | LOSS | PENDING | LOSS | LOSS | LOSS | PENDING | not lockable |
+| e1f1 | LOSS | LOSS | LOSS | WIN | WIN | NEUTRAL | n/a (base fails every rung) | NEUTRAL | WIN | LOSS | WIN | not lockable |
+| e1f03 | LOSS | LOSS | LOSS | WIN | WIN | NEUTRAL | n/a (base fails every rung) | LOSS | WIN | LOSS | WIN | not lockable |
+| fftpc | LOSS | WIN | LOSS | LOSS | LOSS | LOSS | n/a (base fails every rung) | LOSS | LOSS | LOSS | WIN | not lockable |
 

@@ -1,0 +1,34 @@
+# X3 item 4 tolerance ladder, v2 (Opus judge 2026-10-16).  SUPERSEDES queue_R_x3_e1sweep.txt (0162e947) for launch;
+# that file is not edited.  Content = its 18 ids that have no entry (F = 0.01 +e1f001, F = 0.001 +e1f0001; ids
+# unchanged), behind a FRESH identity id.  The 15 recorded ids (identity n32 + F = 1 / 0.3 on 9 rungs) are dropped.
+# Why v2: 26002024 crashed at OURS|H1_128|x450|base+e36+e1f001 (ORCD WINS/wins_arms.py 81ec955a lacks the token).
+# Runner e31_run_x3v2.py (imports WINS/wins_arms_x3v2.py = c008bbdd), job script e31_job_x3e1_v2.slurm (preflight
+# of every id on the deployed bytes, then identity gate; one job, no successor, -t 03:00:00 = the GPU-h cap).
+# Order: per rung F = 0.001 then F = 0.01, cheapest rung first (both factors at a rung before the next rung), so that
+# a cut at the 3 h wall still leaves complete factor pairs; the two expensive low rungs (20x, 10x) last, F = 0.001
+# first.  Estimates (F = 0.1 entry walls x the X3 header multipliers 1.0-1.64): 450 2x~2.3 min, 90 2x~4.5,
+# 1000/1500/2250/2600 2x~3-6 each, 50 2x~8, 20 2x~20, 10 2x~38: total ~2.6 GPU-h; anything cut goes to a v3 follow-up.
+# report/TOLLADDER_WINS_20261016.md.
+# (0) switch-off identity, FRESH id: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09
+#     at units 10/20/30; the job script STOPS before any OURS cell otherwise.
+SMOKE|TGVm_64|x10|n71
+# (1) production-window rung 450 and 90, extended-window rungs
+OURS|H1_128|x450|base+e36+e1f0001
+OURS|H1_128|x450|base+e36+e1f001
+OURS|H1_128|x90|base+e36+e1f0001
+OURS|H1_128|x90|base+e36+e1f001
+OURS|H1_128|x1000|ext+e36+e1f0001
+OURS|H1_128|x1000|ext+e36+e1f001
+OURS|H1_128|x1500|ext+e36+e1f0001
+OURS|H1_128|x1500|ext+e36+e1f001
+OURS|H1_128|x2250|ext+e36+e1f0001
+OURS|H1_128|x2250|ext+e36+e1f001
+OURS|H1_128|x2600|ext+e36+e1f0001
+OURS|H1_128|x2600|ext+e36+e1f001
+OURS|H1_128|x50|base+e36+e1f0001
+OURS|H1_128|x50|base+e36+e1f001
+# (2) expensive low production-window rungs, tightest factor first
+OURS|H1_128|x20|base+e36+e1f0001
+OURS|H1_128|x10|base+e36+e1f0001
+OURS|H1_128|x20|base+e36+e1f001
+OURS|H1_128|x10|base+e36+e1f001

@@ -2424,6 +2424,92 @@
   "verdict": "WIN"
  },
  {
+  "id": "OURS|SLABprm_64|x20|base+e36+lin+e1f03",
+  "status": "ok",
+  "ok": true,
+  "steps": 19,
+  "err": 0.0003937873025400526,
+  "f_true": 104,
+  "n_tan": 616,
+  "w_true": 20.055148440180346,
+  "t_tan": 0.016472750809043646,
+  "t_f": 0.007054965011775494,
+  "f_eq": 720,
+  "w_eq": 14.253792389063165,
+  "cg_per_Minv": 24.051502145922747,
+  "wins": {
+   "opts": [
+    "e1f03"
+   ],
+   "x1_variants": [
+    "e1f0p3"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f0p3",
+     "change": "E1 factor 0.1 -> 0.3 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 0.3
+  },
+  "f_law": 22,
+  "f_law_checked": 22,
+  "case": "SLABprm_64",
+  "M": 20,
+  "arm": "e1f03",
+  "verdict": "WIN"
+ },
+ {
+  "id": "OURS|SLABprm_64|x20|base+e36+lin+fftpc",
+  "status": "ok",
+  "ok": true,
+  "steps": 19,
+  "err": 0.00038911032180003136,
+  "f_true": 109,
+  "n_tan": 643,
+  "w_true": 22.698382074013352,
+  "t_tan": 0.016390287084504962,
+  "t_f": 0.007053749170154333,
+  "f_eq": 752,
+  "w_eq": 16.694988195085898,
+  "cg_per_Minv": 26.2827868852459,
+  "wins": {
+   "opts": [
+    "fftpc"
+   ],
+   "x1_variants": [
+    "fftpc"
+   ],
+   "x1_desc": [
+    {
+     "variant": "fftpc",
+     "change": "heat-factor COCG preconditioner Jacobi -> diagonally scaled FFT (constant-coefficient inverse at mean face kappa and mean D; c1_gate C1-17 code, verbatim copy); same tolerance, factors, 6c Richardson"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": null
+  },
+  "f_law": 22,
+  "f_law_checked": 22,
+  "case": "SLABprm_64",
+  "M": 20,
+  "arm": "fftpc",
+  "verdict": "LOSS (wall x1.12)"
+ },
+ {
   "id": "OURS|BLOBcm_64|x5|base+e36+lin",
   "status": "ok",
   "ok": true,
@@ -2795,6 +2881,135 @@
   "M": 62,
   "arm": "base",
   "verdict": "\u2014"
+ },
+ {
+  "id": "OURS|BLOBcm_64|x62|base+e36+lin+e1f1",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 0.0008259886951843674,
+  "f_true": 28,
+  "n_tan": 564,
+  "w_true": 21.49417997454293,
+  "t_tan": 0.016384229995310307,
+  "t_f": 0.007023680955171585,
+  "f_eq": 592,
+  "w_eq": 16.214830315904692,
+  "cg_per_Minv": 71.26495726495726,
+  "wins": {
+   "opts": [
+    "e1f1"
+   ],
+   "x1_variants": [
+    "e1f1"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f1",
+     "change": "E1 factor 0.1 -> 1 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 1.0
+  },
+  "f_law": 9,
+  "f_law_checked": 9,
+  "case": "BLOBcm_64",
+  "M": 62,
+  "arm": "e1f1",
+  "verdict": "NEUTRAL"
+ },
+ {
+  "id": "OURS|BLOBcm_64|x62|base+e36+lin+e1f03",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 0.0008259886951843674,
+  "f_true": 28,
+  "n_tan": 564,
+  "w_true": 21.462577192811295,
+  "t_tan": 0.016435446916148067,
+  "t_f": 0.007029621163383126,
+  "f_eq": 592,
+  "w_eq": 16.15769146825187,
+  "cg_per_Minv": 71.26495726495726,
+  "wins": {
+   "opts": [
+    "e1f03"
+   ],
+   "x1_variants": [
+    "e1f0p3"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f0p3",
+     "change": "E1 factor 0.1 -> 0.3 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 0.3
+  },
+  "f_law": 9,
+  "f_law_checked": 9,
+  "case": "BLOBcm_64",
+  "M": 62,
+  "arm": "e1f03",
+  "verdict": "NEUTRAL"
+ },
+ {
+  "id": "OURS|BLOBcm_64|x62|base+e36+lin+fftpc",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 0.0008259725295066479,
+  "f_true": 28,
+  "n_tan": 566,
+  "w_true": 22.36880223173648,
+  "t_tan": 0.0163693621288985,
+  "t_f": 0.007026436971500516,
+  "f_eq": 594,
+  "w_eq": 17.08070659264922,
+  "cg_per_Minv": 46.40851063829787,
+  "wins": {
+   "opts": [
+    "fftpc"
+   ],
+   "x1_variants": [
+    "fftpc"
+   ],
+   "x1_desc": [
+    {
+     "variant": "fftpc",
+     "change": "heat-factor COCG preconditioner Jacobi -> diagonally scaled FFT (constant-coefficient inverse at mean face kappa and mean D; c1_gate C1-17 code, verbatim copy); same tolerance, factors, 6c Richardson"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": null
+  },
+  "f_law": 9,
+  "f_law_checked": 9,
+  "case": "BLOBcm_64",
+  "M": 62,
+  "arm": "fftpc",
+  "verdict": "LOSS (wall x1.06)"
  },
  {
   "id": "OURS|B2_64|x1|base+e36+lin",
@@ -3170,6 +3385,135 @@
   "verdict": "\u2014"
  },
  {
+  "id": "OURS|B2_64|x20|base+e36+lin+e1f1",
+  "status": "failed_start",
+  "ok": false,
+  "steps": 0,
+  "err": null,
+  "f_true": 8,
+  "n_tan": 42,
+  "w_true": 1.538039236329496,
+  "t_tan": 0.01642408687621355,
+  "t_f": 0.007070816121995449,
+  "f_eq": 50,
+  "w_eq": 1.1452018646523356,
+  "cg_per_Minv": null,
+  "wins": {
+   "opts": [
+    "e1f1"
+   ],
+   "x1_variants": [
+    "e1f1"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f1",
+     "change": "E1 factor 0.1 -> 1 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 1.0
+  },
+  "f_law": 3,
+  "f_law_checked": 3,
+  "case": "B2_64",
+  "M": 20,
+  "arm": "e1f1",
+  "verdict": "n/a (base fails)"
+ },
+ {
+  "id": "OURS|B2_64|x20|base+e36+lin+e1f03",
+  "status": "failed_start",
+  "ok": false,
+  "steps": 0,
+  "err": null,
+  "f_true": 8,
+  "n_tan": 42,
+  "w_true": 1.542276585008949,
+  "t_tan": 0.016482270089909434,
+  "t_f": 0.007068932987749577,
+  "f_eq": 50,
+  "w_eq": 1.146916426718235,
+  "cg_per_Minv": null,
+  "wins": {
+   "opts": [
+    "e1f03"
+   ],
+   "x1_variants": [
+    "e1f0p3"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f0p3",
+     "change": "E1 factor 0.1 -> 0.3 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 0.3
+  },
+  "f_law": 3,
+  "f_law_checked": 3,
+  "case": "B2_64",
+  "M": 20,
+  "arm": "e1f03",
+  "verdict": "n/a (base fails)"
+ },
+ {
+  "id": "OURS|B2_64|x20|base+e36+lin+fftpc",
+  "status": "failed_start",
+  "ok": false,
+  "steps": 0,
+  "err": null,
+  "f_true": 9,
+  "n_tan": 53,
+  "w_true": 1.9911768352612853,
+  "t_tan": 0.016468282090499997,
+  "t_f": 0.007072168169543147,
+  "f_eq": 62,
+  "w_eq": 1.4931827974505723,
+  "cg_per_Minv": null,
+  "wins": {
+   "opts": [
+    "fftpc"
+   ],
+   "x1_variants": [
+    "fftpc"
+   ],
+   "x1_desc": [
+    {
+     "variant": "fftpc",
+     "change": "heat-factor COCG preconditioner Jacobi -> diagonally scaled FFT (constant-coefficient inverse at mean face kappa and mean D; c1_gate C1-17 code, verbatim copy); same tolerance, factors, 6c Richardson"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": null
+  },
+  "f_law": 3,
+  "f_law_checked": 3,
+  "case": "B2_64",
+  "M": 20,
+  "arm": "fftpc",
+  "verdict": "n/a (base fails)"
+ },
+ {
   "id": "OURS|HOT_64|x100|base+e36",
   "status": "ok",
   "ok": true,
@@ -3543,6 +3887,135 @@
   "verdict": "\u2014"
  },
  {
+  "id": "OURS|HOT_64|x2000|base+e36+e1f1",
+  "status": "ok",
+  "ok": true,
+  "steps": 30,
+  "err": 8.583434941628816e-05,
+  "f_true": 163,
+  "n_tan": 897,
+  "w_true": 38.87284468486905,
+  "t_tan": 0.01644556294195354,
+  "t_f": 0.007076680893078446,
+  "f_eq": 664,
+  "w_eq": 27.666591853369027,
+  "cg_per_Minv": 133.61157024793388,
+  "wins": {
+   "opts": [
+    "e1f1"
+   ],
+   "x1_variants": [
+    "e1f1"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f1",
+     "change": "E1 factor 0.1 -> 1 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 1.0
+  },
+  "f_law": 39,
+  "f_law_checked": 39,
+  "case": "HOT_64",
+  "M": 2000,
+  "arm": "e1f1",
+  "verdict": "NEUTRAL"
+ },
+ {
+  "id": "OURS|HOT_64|x2000|base+e36+e1f03",
+  "status": "ok",
+  "ok": true,
+  "steps": 30,
+  "err": 8.583434941628816e-05,
+  "f_true": 163,
+  "n_tan": 897,
+  "w_true": 39.22921330970712,
+  "t_tan": 0.01646419195458293,
+  "t_f": 0.007083171978592873,
+  "f_eq": 664,
+  "w_eq": 28.00950228772126,
+  "cg_per_Minv": 133.61157024793388,
+  "wins": {
+   "opts": [
+    "e1f03"
+   ],
+   "x1_variants": [
+    "e1f0p3"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f0p3",
+     "change": "E1 factor 0.1 -> 0.3 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 0.3
+  },
+  "f_law": 39,
+  "f_law_checked": 39,
+  "case": "HOT_64",
+  "M": 2000,
+  "arm": "e1f03",
+  "verdict": "NEUTRAL"
+ },
+ {
+  "id": "OURS|HOT_64|x2000|base+e36+fftpc",
+  "status": "ok",
+  "ok": true,
+  "steps": 30,
+  "err": 8.595686684514653e-05,
+  "f_true": 158,
+  "n_tan": 598,
+  "w_true": 24.000953695271164,
+  "t_tan": 0.016434293007478118,
+  "t_f": 0.007087686099112034,
+  "f_eq": 507,
+  "w_eq": 16.64684892538935,
+  "cg_per_Minv": 48.14018691588785,
+  "wins": {
+   "opts": [
+    "fftpc"
+   ],
+   "x1_variants": [
+    "fftpc"
+   ],
+   "x1_desc": [
+    {
+     "variant": "fftpc",
+     "change": "heat-factor COCG preconditioner Jacobi -> diagonally scaled FFT (constant-coefficient inverse at mean face kappa and mean D; c1_gate C1-17 code, verbatim copy); same tolerance, factors, 6c Richardson"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": null
+  },
+  "f_law": 39,
+  "f_law_checked": 39,
+  "case": "HOT_64",
+  "M": 2000,
+  "arm": "fftpc",
+  "verdict": "WIN"
+ },
+ {
   "id": "OURS|HOT_64|x2450|base+e36",
   "status": "ok",
   "ok": true,
@@ -3563,6 +4036,135 @@
   "M": 2450,
   "arm": "base",
   "verdict": "\u2014"
+ },
+ {
+  "id": "OURS|HOT_64|x2450|base+e36+e1f1",
+  "status": "ok",
+  "ok": true,
+  "steps": 30,
+  "err": null,
+  "f_true": 167,
+  "n_tan": 941,
+  "w_true": 41.2789112359751,
+  "t_tan": 0.016500955913215876,
+  "t_f": 0.007067498052492738,
+  "f_eq": 692,
+  "w_eq": 29.46194819919765,
+  "cg_per_Minv": 139.23868312757202,
+  "wins": {
+   "opts": [
+    "e1f1"
+   ],
+   "x1_variants": [
+    "e1f1"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f1",
+     "change": "E1 factor 0.1 -> 1 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 1.0
+  },
+  "f_law": 40,
+  "f_law_checked": 40,
+  "case": "HOT_64",
+  "M": 2450,
+  "arm": "e1f1",
+  "verdict": "NEUTRAL"
+ },
+ {
+  "id": "OURS|HOT_64|x2450|base+e36+e1f03",
+  "status": "ok",
+  "ok": true,
+  "steps": 30,
+  "err": null,
+  "f_true": 167,
+  "n_tan": 937,
+  "w_true": 41.206171301426366,
+  "t_tan": 0.016452492214739323,
+  "t_f": 0.00708410213701427,
+  "f_eq": 690,
+  "w_eq": 29.495171513874084,
+  "cg_per_Minv": 139.49792531120332,
+  "wins": {
+   "opts": [
+    "e1f03"
+   ],
+   "x1_variants": [
+    "e1f0p3"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f0p3",
+     "change": "E1 factor 0.1 -> 0.3 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 0.3
+  },
+  "f_law": 40,
+  "f_law_checked": 40,
+  "case": "HOT_64",
+  "M": 2450,
+  "arm": "e1f03",
+  "verdict": "NEUTRAL"
+ },
+ {
+  "id": "OURS|HOT_64|x2450|base+e36+fftpc",
+  "status": "ok",
+  "ok": true,
+  "steps": 30,
+  "err": null,
+  "f_true": 162,
+  "n_tan": 610,
+  "w_true": 24.27196240052581,
+  "t_tan": 0.0165355468634516,
+  "t_f": 0.007085702149197459,
+  "f_eq": 519,
+  "w_eq": 16.714874481083825,
+  "cg_per_Minv": 46.25961538461539,
+  "wins": {
+   "opts": [
+    "fftpc"
+   ],
+   "x1_variants": [
+    "fftpc"
+   ],
+   "x1_desc": [
+    {
+     "variant": "fftpc",
+     "change": "heat-factor COCG preconditioner Jacobi -> diagonally scaled FFT (constant-coefficient inverse at mean face kappa and mean D; c1_gate C1-17 code, verbatim copy); same tolerance, factors, 6c Richardson"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": null
+  },
+  "f_law": 40,
+  "f_law_checked": 40,
+  "case": "HOT_64",
+  "M": 2450,
+  "arm": "fftpc",
+  "verdict": "WIN"
  },
  {
   "id": "OURS|H1_128|x90|base+e36",
@@ -3938,6 +4540,135 @@
   "verdict": "\u2014"
  },
  {
+  "id": "OURS|H1_128|x2250|ext+e36+e1f1",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 0.00040771825678104294,
+  "f_true": 62,
+  "n_tan": 426,
+  "w_true": 160.3333521769382,
+  "t_tan": 0.1440085128415376,
+  "t_f": 0.06128503801301122,
+  "f_eq": 302,
+  "w_eq": 113.69413482956588,
+  "cg_per_Minv": 258.6040268456376,
+  "wins": {
+   "opts": [
+    "e1f1"
+   ],
+   "x1_variants": [
+    "e1f1"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f1",
+     "change": "E1 factor 0.1 -> 1 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 1.0
+  },
+  "f_law": 15,
+  "f_law_checked": 15,
+  "case": "H1_128",
+  "M": 2250,
+  "arm": "e1f1",
+  "verdict": "WIN"
+ },
+ {
+  "id": "OURS|H1_128|x2250|ext+e36+e1f03",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 0.00040740236624245977,
+  "f_true": 63,
+  "n_tan": 447,
+  "w_true": 169.54608971672133,
+  "t_tan": 0.14407434687018394,
+  "t_f": 0.061251661041751504,
+  "f_eq": 314,
+  "w_eq": 120.51902358722873,
+  "cg_per_Minv": 260.314465408805,
+  "wins": {
+   "opts": [
+    "e1f03"
+   ],
+   "x1_variants": [
+    "e1f0p3"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f0p3",
+     "change": "E1 factor 0.1 -> 0.3 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 0.3
+  },
+  "f_law": 15,
+  "f_law_checked": 15,
+  "case": "H1_128",
+  "M": 2250,
+  "arm": "e1f03",
+  "verdict": "WIN"
+ },
+ {
+  "id": "OURS|H1_128|x2250|ext+e36+fftpc",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 0.0004077504721897374,
+  "f_true": 67,
+  "n_tan": 481,
+  "w_true": 207.3761803607922,
+  "t_tan": 0.14398510986939073,
+  "t_f": 0.061262981966137886,
+  "f_eq": 337,
+  "w_eq": 154.6603476444725,
+  "cg_per_Minv": 192.58620689655172,
+  "wins": {
+   "opts": [
+    "fftpc"
+   ],
+   "x1_variants": [
+    "fftpc"
+   ],
+   "x1_desc": [
+    {
+     "variant": "fftpc",
+     "change": "heat-factor COCG preconditioner Jacobi -> diagonally scaled FFT (constant-coefficient inverse at mean face kappa and mean D; c1_gate C1-17 code, verbatim copy); same tolerance, factors, 6c Richardson"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": null
+  },
+  "f_law": 15,
+  "f_law_checked": 15,
+  "case": "H1_128",
+  "M": 2250,
+  "arm": "fftpc",
+  "verdict": "LOSS (wall x1.24)"
+ },
+ {
   "id": "OURS|Q1a_128|x50|base+e36+lin",
   "status": "ok",
   "ok": true,
@@ -4311,6 +5042,135 @@
   "verdict": "\u2014"
  },
  {
+  "id": "OURS|Q1a_128|x400|ext+e36+lin+e1f1",
+  "status": "failed_step",
+  "ok": false,
+  "steps": 3,
+  "err": null,
+  "f_true": 46,
+  "n_tan": 226,
+  "w_true": 64.3885925016366,
+  "t_tan": 0.1439401088282466,
+  "t_f": 0.06122343405149877,
+  "f_eq": 180,
+  "w_eq": 40.0620680693537,
+  "cg_per_Minv": 139.3913043478261,
+  "wins": {
+   "opts": [
+    "e1f1"
+   ],
+   "x1_variants": [
+    "e1f1"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f1",
+     "change": "E1 factor 0.1 -> 1 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 1.0
+  },
+  "f_law": 10,
+  "f_law_checked": 10,
+  "case": "Q1a_128",
+  "M": 400,
+  "arm": "e1f1",
+  "verdict": "LOSS (arm fails)"
+ },
+ {
+  "id": "OURS|Q1a_128|x400|ext+e36+lin+e1f03",
+  "status": "failed_step",
+  "ok": false,
+  "steps": 3,
+  "err": null,
+  "f_true": 46,
+  "n_tan": 226,
+  "w_true": 64.30465408391319,
+  "t_tan": 0.14390081609599292,
+  "t_f": 0.0612440281547606,
+  "f_eq": 180,
+  "w_eq": 39.98976941895671,
+  "cg_per_Minv": 139.3913043478261,
+  "wins": {
+   "opts": [
+    "e1f03"
+   ],
+   "x1_variants": [
+    "e1f0p3"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f0p3",
+     "change": "E1 factor 0.1 -> 0.3 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 0.3
+  },
+  "f_law": 10,
+  "f_law_checked": 10,
+  "case": "Q1a_128",
+  "M": 400,
+  "arm": "e1f03",
+  "verdict": "LOSS (arm fails)"
+ },
+ {
+  "id": "OURS|Q1a_128|x400|ext+e36+lin+fftpc",
+  "status": "ok",
+  "ok": true,
+  "steps": 9,
+  "err": 0.0004873148822532519,
+  "f_true": 84,
+  "n_tan": 422,
+  "w_true": 149.13548158528283,
+  "t_tan": 0.14405346009880304,
+  "t_f": 0.06120866187848151,
+  "f_eq": 329,
+  "w_eq": 103.34104358381592,
+  "cg_per_Minv": 144.0068493150685,
+  "wins": {
+   "opts": [
+    "fftpc"
+   ],
+   "x1_variants": [
+    "fftpc"
+   ],
+   "x1_desc": [
+    {
+     "variant": "fftpc",
+     "change": "heat-factor COCG preconditioner Jacobi -> diagonally scaled FFT (constant-coefficient inverse at mean face kappa and mean D; c1_gate C1-17 code, verbatim copy); same tolerance, factors, 6c Richardson"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": null
+  },
+  "f_law": 16,
+  "f_law_checked": 16,
+  "case": "Q1a_128",
+  "M": 400,
+  "arm": "fftpc",
+  "verdict": "LOSS (wall x1.16)"
+ },
+ {
   "id": "OURS|TGVL_128|x20|ext+e36",
   "status": "ok",
   "ok": true,
@@ -4682,5 +5542,134 @@
   "M": 200,
   "arm": "base",
   "verdict": "\u2014"
+ },
+ {
+  "id": "OURS|TGVL_128|x200|ext+e36+e1f1",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 1.4076446779073165e-06,
+  "f_true": 55,
+  "n_tan": 6275,
+  "w_true": 1812.4493553445209,
+  "t_tan": 0.14390008803457022,
+  "t_f": 0.061111105140298605,
+  "f_eq": 6330,
+  "w_eq": 1292.9484876829665,
+  "cg_per_Minv": 113.084,
+  "wins": {
+   "opts": [
+    "e1f1"
+   ],
+   "x1_variants": [
+    "e1f1"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f1",
+     "change": "E1 factor 0.1 -> 1 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 1.0
+  },
+  "f_law": 11,
+  "f_law_checked": 11,
+  "case": "TGVL_128",
+  "M": 200,
+  "arm": "e1f1",
+  "verdict": "WIN"
+ },
+ {
+  "id": "OURS|TGVL_128|x200|ext+e36+e1f03",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 1.3080278058183318e-06,
+  "f_true": 59,
+  "n_tan": 7079,
+  "w_true": 2044.7145247922745,
+  "t_tan": 0.14387579588219523,
+  "t_f": 0.061131482012569904,
+  "f_eq": 7138,
+  "w_eq": 1458.9675269091967,
+  "cg_per_Minv": 113.05911764705883,
+  "wins": {
+   "opts": [
+    "e1f03"
+   ],
+   "x1_variants": [
+    "e1f0p3"
+   ],
+   "x1_desc": [
+    {
+     "variant": "e1f0p3",
+     "change": "E1 factor 0.1 -> 0.3 (s_hat scaled by 0.1/F in E1Rule.shat; logged s_hat is scaled)"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": 0.3
+  },
+  "f_law": 11,
+  "f_law_checked": 11,
+  "case": "TGVL_128",
+  "M": 200,
+  "arm": "e1f03",
+  "verdict": "WIN"
+ },
+ {
+  "id": "OURS|TGVL_128|x200|ext+e36+fftpc",
+  "status": "ok",
+  "ok": true,
+  "steps": 5,
+  "err": 1.2913524746369747e-06,
+  "f_true": 65,
+  "n_tan": 8285,
+  "w_true": 1778.0361501998268,
+  "t_tan": 0.14369839383289218,
+  "t_f": 0.061048778938129544,
+  "f_eq": 8350,
+  "w_eq": 1093.2840907967184,
+  "cg_per_Minv": 8.621,
+  "wins": {
+   "opts": [
+    "fftpc"
+   ],
+   "x1_variants": [
+    "fftpc"
+   ],
+   "x1_desc": [
+    {
+     "variant": "fftpc",
+     "change": "heat-factor COCG preconditioner Jacobi -> diagonally scaled FFT (constant-coefficient inverse at mean face kappa and mean D; c1_gate C1-17 code, verbatim copy); same tolerance, factors, 6c Richardson"
+    }
+   ],
+   "env_reverted_after_x1_import": [
+    "E12_GUARD_S",
+    "E12_JOB_T0",
+    "JAX_PLATFORMS"
+   ],
+   "impl": "X1 code/x1_run.py install_variant (imported, not copied)",
+   "x1_run_sha256": "73670467c772b2d3e58a7147742b453bb258e4bb45903c1df4e6c77aa2969b95",
+   "e1_scaled": null
+  },
+  "f_law": 11,
+  "f_law_checked": 11,
+  "case": "TGVL_128",
+  "M": 200,
+  "arm": "fftpc",
+  "verdict": "WIN"
  }
 ]
