@@ -1856,3 +1856,38 @@ Checks run for this note:
   - Laptop runs: 128^3 heat-block audit (WSL, peak about 1.6 GB, 18:48-19:20). I stopped it myself (my own PIDs) after the 2600x floor data, to let the E35 replay resume. The rest ran on Windows numpy at 64^3 (about 125 MB).
 
 - E-form/W-form audit queues LAUNCHED 2026-10-15 (coordinator decision under full autonomy, logged by the launch agent): deployed e31_run_x4e.py, e31_job_x4e.slurm, queue_R_x4e_wform.txt, queue_R_x4e_lpred.txt, x4s_eform.py; remote sha256 equal local for all 5 (runner c1885da9..., job be3a89ff..., wform 5bbab8af..., lpred eaad876c..., x4s_eform 3de260d5...). sbatch: e31_X4wf (wform, 6 ids) job 26016354; e31_X4lp (lpred, 9 ids) job 26016355. First checks: identity n41/n42 = 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 else STOP.
+
+## [X4N READY 2026-10-15 ~20:45] Newton corrector after the Hermite predictor: +adaptcorr (main line) / +onecorr (fixed 1) + ablations — PREPARED, NOT LAUNCHED (Opus numerics agent)
+- Report: experiments/X4_hem_novelty/scheme/ONECORR_20261015.md (formulas, file:line, checks, queue). Coordinator decides fix-vs-Sanaa per the autonomy orders.
+- Switches (OFF by default; x4s_newton.py ab95de23, runner code/e31_run_x4n.py f085016c = e31_run_x3.py@0ba042d5 151f52a4 + 31 gated lines, build_runner_x4n.py; own chain e31_job_x4n.slurm 38e3b6cc):
+  - +xhess: exact Newton tangent at the current iterate, f''[f,v] + JJv by one nested jvp (+xnohess = the same without f'').
+  - +e1r: accept at pass k >= 1 when |M^-1 G(u_k)| <= 0.1 e_est, guard kept, plus forcing eta = clip(min(0.05 e/s, 0.3 c), 1e-10, tau_in). Bundled, declared.
+  - +onecorr / +adaptcorr = +hpred +xhess +embest +e1r. Fixed-1 rejects with FAIL_onecorr; adaptive runs until accepted.
+  - E_deg3 embedded estimator EW_om = 7/48 (numerics v2) wired for this runner only. x4s_switch.py is not edited.
+- Findings:
+  - Production today is a frozen chord at u_n without f'' (H family: the whole h^2 EW_d term is dropped; e10_reuse.py:309-332).
+  - E1 cannot accept after one pass (e15_gpu.py:290-295: s_hat = inf before two updates).
+  - No nested-jvp Hessian was ever in the Newton tangent (git log -G on *.py). f'' was dropped by design in E8 SPEC.md:26.
+- 1-D (x4_newton_1d.py):
+  - Heater, |x| 34-1095: ONE exact correction = full Newton to 3 digits, order 3.89-4.00.
+  - Without f'': ALSO order 4, same error. Sanaa's "no Hessian -> no order 4" is NOT reproduced.
+  - Sanaa's rule |d_k| <= 0.1 e costs 2 corrections on every step. The |M^-1 G| rule costs 1, with the same error. The raw |G| overstates the error by up to 2.5e5.
+  - Hot spot (64x contrast): ONE is 21x / 5.4x / 2.4x worse than full at the three coarsest working steps (reproduces her ~10x). The adaptive |M^-1 G| rule takes 1.9 / 1.3 / 1.06 corrections and gives the full error.
+  - At x ~ 250 even full Newton diverges from the predictor. One pass is NOT enough on hard steps.
+  - Linear test: one correction = the direct solve to cond*eps.
+- 3-D toy (full stack, 8^3, x4_newton_toy.py):
+  - Off path bitwise = e31_run.py (both families).
+  - adapt / one / noH take 1 pass per step and agree with full Newton to 2.4e-13 (production base: 3.4e-11). The X4N f-law holds on every step.
+- Static: x4n_check_off.py 69/69 PASS (S1 builder = file; off ids import nothing; 52 queue ids parse; 10 refusals).
+- **Queue:** code/queue_R_x4n_newton.txt sha256 d9f33216e84f7ef9bf1bef1ec581621d68006f3ef2188538e464855f716decf0, 53 ids, ~2.6 GPU-h (<= 3).
+  - Identity n46 first: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09, else STOP.
+  - Then 3 self-checks.
+  - Then, all with +e36 +edeg3 +pslog: HOT_64 x1000/500/200, H1_128 ext x2250/1000, TGVL_64 ext x40/80.
+    - Arms: A adaptcorr; B minus Hessian; C minus hpred; D old estimator; E onecorr; F full Newton (conv).
+    - G production E_deg3 on H1/TGVL only.
+    - One locked-E adaptcorr per case.
+- Deploy (none on ORCD yet):
+  - files: code/e31_run_x4n.py, code/e31_job_x4n.slurm, code/queue_R_x4n_newton.txt, ../X4_hem_novelty/scheme/code/x4s_newton.py, ../X4_hem_novelty/scheme/sets/numerics_lf/rHEM2_Edeg3_numerators_v2.json (c0bf4502).
+  - Already deployed and unchanged: x4s_switch.py 37a73810, x4s_deg3.py, pe_deg3.json 203ddffe.
+- Launch (after the coordinator's ruling): sbatch -J e31_X4n -p mit_normal_gpu --nice=200 --export=ALL,E31_LANE=R,E31_QUEUE=queue_R_x4n_newton.txt,E31_NICE=200 e31_job_x4n.slurm
+- Consistency check: 1-D ONE-exact error = full error to 3 digits AND measured next update <= 7e-3 e_est (independent diagnostic). Toy one-pass states = full Newton to 2.4e-13, while the base (E1 stop) differs by ~e_est.

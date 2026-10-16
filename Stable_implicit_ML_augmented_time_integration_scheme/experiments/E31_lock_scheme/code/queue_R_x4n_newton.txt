@@ -1,0 +1,69 @@
+# X4N queue (tag X4n): Newton corrector after the Hermite predictor, Sanaa's adaptive mode + ablations (2026-10-15 evening).
+# PREPARED, NOT LAUNCHED.  Runner: e31_run_x4n.py via e31_job_x4n.slurm (versioned; = e31_run_x3.py@0ba042d5 + gated X4N insertions).
+# Every arm: +e36 (exact base) +edeg3 (E_deg3, numerics v2, e = -1/32) +pslog (X3 per-step heat-solve record).  Last id per case: the full
+# combination with the LOCKED E (no +edeg3).  One change per arm against A (declared): B -f'', C -hpred, D -embedded estimator, E fixed-1, F full Newton.
+# G = production E_deg3 (base+e36+edeg3+pslog) only where queue_R_x4_hot.txt does not already hold base+e36+edeg3 (H1_128, TGVL_64).
+# (0) switch-off identity, FRESH id n46: MUST read 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 at units 10/20/30, else STOP.
+# (1) GPU self-checks (3 intervals): status ok, f-law (X4N law) held every step, rec.x4n present.
+# GPU-h (L40S) ~2.6: basis = recorded base+e36 walls (HOT x1000/500/200 26/20/16 s; H1 x2250/x1000 175/128 s; TGVL x80/x40 211/48 s),
+#   multipliers A-E 1.5x, F 2.5x, G 1.0x, +45 s start-up per entry; identity + 3 self-checks ~200 s.  TGVL x80 last: Krylov-heavy (300 vectors/step on base).
+SMOKE|TGVm_64|x10|n46
+SMOKE|HOT_64|x200|n3+e36+edeg3+adaptcorr+pslog
+SMOKE|HOT_64|x200|n3+e36+edeg3+onecorr+pslog
+SMOKE|TGVL_64|x40|n3+e36+edeg3+adaptcorr+pslog
+# HOT_64 x1000
+OURS|HOT_64|x1000|base+e36+edeg3+adaptcorr+pslog
+OURS|HOT_64|x1000|base+e36+edeg3+hpred+xnohess+embest+e1r+pslog
+OURS|HOT_64|x1000|base+e36+edeg3+xhess+embest+e1r+pslog
+OURS|HOT_64|x1000|base+e36+edeg3+hpred+xhess+e1r+pslog
+OURS|HOT_64|x1000|base+e36+edeg3+onecorr+pslog
+OURS|HOT_64|x1000|base+e36+edeg3+hpred+xhess+embest+conv+pslog
+# HOT_64 x500
+OURS|HOT_64|x500|base+e36+edeg3+adaptcorr+pslog
+OURS|HOT_64|x500|base+e36+edeg3+hpred+xnohess+embest+e1r+pslog
+OURS|HOT_64|x500|base+e36+edeg3+xhess+embest+e1r+pslog
+OURS|HOT_64|x500|base+e36+edeg3+hpred+xhess+e1r+pslog
+OURS|HOT_64|x500|base+e36+edeg3+onecorr+pslog
+OURS|HOT_64|x500|base+e36+edeg3+hpred+xhess+embest+conv+pslog
+# HOT_64 x200
+OURS|HOT_64|x200|base+e36+edeg3+adaptcorr+pslog
+OURS|HOT_64|x200|base+e36+edeg3+hpred+xnohess+embest+e1r+pslog
+OURS|HOT_64|x200|base+e36+edeg3+xhess+embest+e1r+pslog
+OURS|HOT_64|x200|base+e36+edeg3+hpred+xhess+e1r+pslog
+OURS|HOT_64|x200|base+e36+edeg3+onecorr+pslog
+OURS|HOT_64|x200|base+e36+edeg3+hpred+xhess+embest+conv+pslog
+OURS|HOT_64|x1000|base+e36+adaptcorr+pslog
+# H1_128 x2250
+OURS|H1_128|x2250|ext+e36+edeg3+adaptcorr+pslog
+OURS|H1_128|x2250|ext+e36+edeg3+hpred+xnohess+embest+e1r+pslog
+OURS|H1_128|x2250|ext+e36+edeg3+xhess+embest+e1r+pslog
+OURS|H1_128|x2250|ext+e36+edeg3+hpred+xhess+e1r+pslog
+OURS|H1_128|x2250|ext+e36+edeg3+onecorr+pslog
+OURS|H1_128|x2250|ext+e36+edeg3+hpred+xhess+embest+conv+pslog
+OURS|H1_128|x2250|ext+e36+edeg3+pslog
+# H1_128 x1000
+OURS|H1_128|x1000|ext+e36+edeg3+adaptcorr+pslog
+OURS|H1_128|x1000|ext+e36+edeg3+hpred+xnohess+embest+e1r+pslog
+OURS|H1_128|x1000|ext+e36+edeg3+xhess+embest+e1r+pslog
+OURS|H1_128|x1000|ext+e36+edeg3+hpred+xhess+e1r+pslog
+OURS|H1_128|x1000|ext+e36+edeg3+onecorr+pslog
+OURS|H1_128|x1000|ext+e36+edeg3+hpred+xhess+embest+conv+pslog
+OURS|H1_128|x1000|ext+e36+edeg3+pslog
+OURS|H1_128|x2250|ext+e36+adaptcorr+pslog
+# TGVL_64 x40
+OURS|TGVL_64|x40|ext+e36+edeg3+adaptcorr+pslog
+OURS|TGVL_64|x40|ext+e36+edeg3+hpred+xnohess+embest+e1r+pslog
+OURS|TGVL_64|x40|ext+e36+edeg3+xhess+embest+e1r+pslog
+OURS|TGVL_64|x40|ext+e36+edeg3+hpred+xhess+e1r+pslog
+OURS|TGVL_64|x40|ext+e36+edeg3+onecorr+pslog
+OURS|TGVL_64|x40|ext+e36+edeg3+hpred+xhess+embest+conv+pslog
+OURS|TGVL_64|x40|ext+e36+edeg3+pslog
+# TGVL_64 x80
+OURS|TGVL_64|x80|ext+e36+edeg3+adaptcorr+pslog
+OURS|TGVL_64|x80|ext+e36+edeg3+hpred+xnohess+embest+e1r+pslog
+OURS|TGVL_64|x80|ext+e36+edeg3+xhess+embest+e1r+pslog
+OURS|TGVL_64|x80|ext+e36+edeg3+hpred+xhess+e1r+pslog
+OURS|TGVL_64|x80|ext+e36+edeg3+onecorr+pslog
+OURS|TGVL_64|x80|ext+e36+edeg3+hpred+xhess+embest+conv+pslog
+OURS|TGVL_64|x80|ext+e36+edeg3+pslog
+OURS|TGVL_64|x40|ext+e36+adaptcorr+pslog
