@@ -1,0 +1,437 @@
+{
+ "entry_id": "RHEM|HOT_64|x200|n4",
+ "lane": "R",
+ "row": {
+  "scheme": "rHEM2(E3) W-form (x4_rhem2.py)",
+  "spec": "X4_hem_novelty/inputs/RHEM2_DEPLOY_SPEC.md sha256 38a7bc921139fc5d74d70a8cc3f0fc54c6d658850b4da2980864aa5398ce6ff2",
+  "cfg": {
+   "nohess": false,
+   "tcyc": null,
+   "polewise": false,
+   "start": "onestep",
+   "allst": false,
+   "weno5z": false,
+   "nopred": false,
+   "embnd": false,
+   "gstop": false
+  },
+  "M": 200,
+  "dt": 6.460958029310642e-06,
+  "n_intervals": 4,
+  "window_units": 800,
+  "t_end": 2.584383211724257e-05,
+  "declared": {
+   "start_predictor": "one-step start: explicit predictor of the same family, N(u1) ~ N0 + dt Ndot0, Ndot(u1) ~ Ndot0, u^P = E^-1[P u0 + dt EW0s N0 + dt^2 EWd0 Ndot0 + dt EW1s (N0 + dt Ndot0) + dt^2 EWd1 Ndot0] (1 action); guard: admissible else u0; then L <- L(u^P) (spec section 7 fixes neither)",
+   "first_steps_tight": "the start step AND the first two-step step after it are solved to |du| <= 1e-9 (1 + |u|) (section 7 / section 5; e_prev does not exist before the first two-step estimate)",
+   "backtracking": "tight solves: residual backtracking lambda <- lambda/2 while |G(u + lambda du)| > (1 - 1e-4 lambda) |G(u)|, at most 8 halvings",
+   "gmres": "unpreconditioned GMRES, no restart, modified Gram-Schmidt with one re-orthogonalisation pass, rtol 1e-9 on the Arnoldi residual estimate, x0 = 0, at most GMRES_MAX vectors; 'stagnation' = GMRES_MAX reached with relative residual > GMRES_STAG",
+   "inner_product": "prob.dot (1-D: plain Euclidean; 3-D: the run's fixed field-weighted product, the same weights as prob.norm)",
+   "ft": "f_t enters Ndot only through prob.ft (1-D heater: analytic; 3-D: f is autonomous, f_t = 0)",
+   "tcyc": "option: tangent shifted solves by a fixed number of stationary MG cycles (linear operator; outer GMRES unchanged); residual / predictor / estimate solves converged",
+   "hessian_term": "default ON (spec section 6 tangent); option nohess drops it (spec section 8: allowed option)"
+  },
+  "hess_mode": "nested_jvp",
+  "hess_trace_error": null,
+  "poles": {
+   "g1": 0.3465404709909043,
+   "c1": 1.3037551862732824,
+   "g2": [
+    0.17047976450454796,
+    -0.24721186754716756
+   ],
+   "c2": [
+    -0.15187759313664076,
+    0.5814449345965904
+   ]
+  },
+  "solve": {
+   "tol_true": 1e-10,
+   "maxit": 80,
+   "family": "exact_5field",
+   "precond": "one X3 V-cycle of the frozen-kappa operator per GMRES iteration"
+  },
+  "unit_costs": {
+   "t_f_s": 0.007031818851828575,
+   "t_jvp_s": 0.01654226239770651,
+   "t_hvp_s": 0.03580801282078028,
+   "t_L_s": 0.00030591152608394623,
+   "solve_real": {
+    "wall_s": 0.06501118000596762,
+    "vcycles": 12,
+    "rel_true": 2.1369419076884794e-11,
+    "f_equivalents": 9.245286514891083
+   },
+   "solve_complex": {
+    "wall_s": 0.06875712610781193,
+    "vcycles": 12,
+    "rel_true": 3.29382235061594e-11,
+    "f_equivalents": 9.778000195487419
+   }
+  },
+  "status": "ok",
+  "halvings": [],
+  "steps": [
+   {
+    "j": 1,
+    "c": 200.0,
+    "t": 6.460958029310642e-06,
+    "dt": 6.460958029310642e-06,
+    "start": "one-step (spec section 7)",
+    "guard": "family_predictor",
+    "tight": true,
+    "e_est": null,
+    "err": 0.007849618963186316,
+    "n_corr_step": 5,
+    "krylov_per_corr": [
+     6,
+     10,
+     11,
+     11,
+     11
+    ],
+    "n_f": 7,
+    "n_J": 154,
+    "n_H": 49,
+    "n_L": 224,
+    "n_S": 165,
+    "n_S_real": 55,
+    "n_S_cplx": 55,
+    "n_actions": 55,
+    "n_krylov": 49,
+    "n_corr": 5,
+    "cost_C": 1098.0,
+    "vcycles_total": 1260,
+    "vcycles_max": 12,
+    "wall_s": 10.640496679581702,
+    "solves_summary": {
+     "r": {
+      "n": 55,
+      "vcycles_mean": 11.4,
+      "vcycles_max": 12,
+      "rel_true_max": 4.81984927800158e-11,
+      "wall_mean_s": 0.11547668312083591,
+      "n_fixed": 0,
+      "fixed_cycles": null,
+      "fixed_wall_mean_s": null
+     },
+     "c": {
+      "n": 55,
+      "vcycles_mean": 11.50909090909091,
+      "vcycles_max": 12,
+      "rel_true_max": 4.6432538505226305e-11,
+      "wall_mean_s": 0.05888059591366486,
+      "n_fixed": 0,
+      "fixed_cycles": null,
+      "fixed_wall_mean_s": null
+     }
+    }
+   },
+   {
+    "j": 2,
+    "c": 400.0,
+    "t": 1.2921916058621285e-05,
+    "dt": 6.460958029310642e-06,
+    "start": null,
+    "guard": "hermite",
+    "tight": true,
+    "e_est": 7.560048172078833e-05,
+    "err": 0.002863112774565169,
+    "n_corr_step": 5,
+    "krylov_per_corr": [
+     6,
+     15,
+     14,
+     13,
+     13
+    ],
+    "n_f": 6,
+    "n_J": 189,
+    "n_H": 61,
+    "n_L": 276,
+    "n_S": 204,
+    "n_S_real": 68,
+    "n_S_cplx": 68,
+    "n_actions": 68,
+    "n_krylov": 61,
+    "n_corr": 5,
+    "cost_C": 1353.0,
+    "vcycles_total": 1388,
+    "vcycles_max": 12,
+    "wall_s": 11.375748968683183,
+    "solves_summary": {
+     "r": {
+      "n": 68,
+      "vcycles_mean": 10.117647058823529,
+      "vcycles_max": 11,
+      "rel_true_max": 4.732236607357596e-11,
+      "wall_mean_s": 0.10487561548293076,
+      "n_fixed": 0,
+      "fixed_cycles": null,
+      "fixed_wall_mean_s": null
+     },
+     "c": {
+      "n": 68,
+      "vcycles_mean": 10.294117647058824,
+      "vcycles_max": 12,
+      "rel_true_max": 4.4204981187159016e-11,
+      "wall_mean_s": 0.05026802024804056,
+      "n_fixed": 0,
+      "fixed_cycles": null,
+      "fixed_wall_mean_s": null
+     }
+    }
+   },
+   {
+    "j": 3,
+    "c": 600.0,
+    "t": 1.9382874087931926e-05,
+    "dt": 6.460958029310642e-06,
+    "start": null,
+    "guard": "hermite",
+    "tight": false,
+    "e_est": 6.060352172013823e-06,
+    "err": 0.0018738378132541434,
+    "n_corr_step": 2,
+    "krylov_per_corr": [
+     4,
+     6
+    ],
+    "n_f": 3,
+    "n_J": 33,
+    "n_H": 10,
+    "n_L": 60,
+    "n_S": 42,
+    "n_S_real": 14,
+    "n_S_cplx": 14,
+    "n_actions": 14,
+    "n_krylov": 10,
+    "n_corr": 2,
+    "cost_C": 276.0,
+    "vcycles_total": 284,
+    "vcycles_max": 11,
+    "wall_s": 2.178776635788381,
+    "solves_summary": {
+     "r": {
+      "n": 14,
+      "vcycles_mean": 9.928571428571429,
+      "vcycles_max": 11,
+      "rel_true_max": 4.708488726930601e-11,
+      "wall_mean_s": 0.0967537567817739,
+      "n_fixed": 0,
+      "fixed_cycles": null,
+      "fixed_wall_mean_s": null
+     },
+     "c": {
+      "n": 14,
+      "vcycles_mean": 10.357142857142858,
+      "vcycles_max": 11,
+      "rel_true_max": 2.3072572885029575e-11,
+      "wall_mean_s": 0.05075234341035996,
+      "n_fixed": 0,
+      "fixed_cycles": null,
+      "fixed_wall_mean_s": null
+     }
+    }
+   },
+   {
+    "j": 4,
+    "c": 800.0,
+    "t": 2.584383211724257e-05,
+    "dt": 6.460958029310642e-06,
+    "start": null,
+    "guard": "hermite",
+    "tight": false,
+    "e_est": 7.738714619706391e-07,
+    "err": 0.0013589584792375357,
+    "n_corr_step": 2,
+    "krylov_per_corr": [
+     4,
+     4
+    ],
+    "n_f": 3,
+    "n_J": 27,
+    "n_H": 8,
+    "n_L": 52,
+    "n_S": 36,
+    "n_S_real": 12,
+    "n_S_cplx": 12,
+    "n_actions": 12,
+    "n_krylov": 8,
+    "n_corr": 2,
+    "cost_C": 236.0,
+    "vcycles_total": 241,
+    "vcycles_max": 11,
+    "wall_s": 1.8388006361201406,
+    "solves_summary": {
+     "r": {
+      "n": 12,
+      "vcycles_mean": 9.75,
+      "vcycles_max": 11,
+      "rel_true_max": 3.540510033898311e-11,
+      "wall_mean_s": 0.09417837516715129,
+      "n_fixed": 0,
+      "fixed_cycles": null,
+      "fixed_wall_mean_s": null
+     },
+     "c": {
+      "n": 12,
+      "vcycles_mean": 10.333333333333334,
+      "vcycles_max": 11,
+      "rel_true_max": 3.4242503021898166e-11,
+      "wall_mean_s": 0.05192550069962939,
+      "n_fixed": 0,
+      "fixed_cycles": null,
+      "fixed_wall_mean_s": null
+     }
+    }
+   }
+  ],
+  "last_valid": {
+   "j": 4,
+   "t_over_unit": 800.0,
+   "what": "accepted step"
+  },
+  "final_err": 0.0013589584792375357,
+  "final_err_label": "at the window end",
+  "max_err": 0.007849618963186316,
+  "per_step_regular": {
+   "n_f": 3.0,
+   "n_J": 30.0,
+   "n_H": 9.0,
+   "n_L": 56.0,
+   "n_S": 39.0,
+   "n_actions": 13.0,
+   "n_krylov": 9.0,
+   "n_corr": 2.0,
+   "cost_C": 256.0,
+   "wall_s": 2.008788635954261
+  },
+  "totals": {
+   "n_f": 19,
+   "n_J": 403,
+   "n_H": 128,
+   "n_L": 612,
+   "n_S": 447,
+   "n_actions": 149,
+   "n_krylov": 128,
+   "n_corr": 14,
+   "wall_s": 26.033822920173407
+  },
+  "n_heat_jvp_in_solves": 6055,
+  "entry_wall_s": 151.2925989208743,
+  "case": "HOT_64",
+  "name": "hot conduction bump 64^3 (unit dt_cond)",
+  "family": "H",
+  "h_unit": 3.2304790146553213e-08,
+  "t0": 0.0,
+  "dx": [
+   0.015625,
+   0.015625,
+   0.015625
+  ],
+  "t_f_ms": 7.117617689073086,
+  "unit": {
+   "t_f_ms": 7.117617689073086,
+   "t_f_std_ms": 0.2729678770900229,
+   "t_L_exact_ms": 0.33223340287804604,
+   "t_L_frozen_ms": 0.1008165068924427,
+   "t_fG_ms": 0.20695580169558525,
+   "f_vs_stored_f_C_lane": 0.0,
+   "jvp_rule": "stock_jvp",
+   "limiters": "on",
+   "heater": false,
+   "h_rk3": 3.2304790146553213e-08,
+   "t_state": 0.0,
+   "scalar_kappa": "lambda T: 0.216 * T**3",
+   "allow_unverified": false,
+   "variant": null,
+   "kappa_patch": null,
+   "job": "26018473"
+  },
+  "recon": {
+   "class": "UPWIND5",
+   "dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "limiters": "on"
+  },
+  "recon_info": {
+   "state_class": "LinState",
+   "setup_original": "WENO5-Z",
+   "registry_key": "UPWIND5",
+   "parsed_is_registered_class": true,
+   "live_class": "UPWIND5",
+   "live_is_registered_class": true,
+   "live_dr": [
+    0.1,
+    0.6,
+    0.3
+   ],
+   "jvp_rule": "stock_jvp",
+   "lane_limiters": "on",
+   "positivity_readback": {
+    "flux_limiter": "NASA",
+    "flux_partition": "UNIFORM",
+    "is_interpolation_limiter": true,
+    "limit_velocity": false,
+    "is_thinc_interpolation_limiter": false,
+    "is_volume_fraction_limiter": false,
+    "is_acdi_flux_limiter": false
+   },
+   "f_lin_vs_stored_WZ_f_rel_l2": 2.626299966179886e-18,
+   "flag": {
+    "class": "UPWIND5",
+    "dr": [
+     0.1,
+     0.6,
+     0.3
+    ],
+    "limiters": "on"
+   }
+  },
+  "x64": true,
+  "clipping": "none",
+  "default_dtype": "float64",
+  "kind": "RHEM",
+  "mode": "n4",
+  "x4r": {
+   "module": "x4_re31.py",
+   "core": "x4_rhem2.py",
+   "sha256": {
+    "x4_re31.py": "16eb352b78d12572dbc49ffa331f54a80eca3d4e31e87e69ab88eff16a212964",
+    "x4_rhem2.py": "d1ee31124cd5fb6be99c0af6f7864b8c10ddc051c3c9a6e72dc11e52a63b4b65"
+   }
+  }
+ },
+ "job_id": "26018473",
+ "partition": "mit_normal_gpu",
+ "node": "node3512",
+ "gpu": "NVIDIA L40S",
+ "finished_utc": "2026-10-16T17:12:50+00:00",
+ "code_sha256": {
+  "e31_run.py": "21f0cf6899ee4c30f9970e1bfabab4a6297069a0dce1e023087c6411038ebcc2",
+  "gatecfg/config.json": "f3c31e54f63b352a27fa8d50b9fe627ab57b03908748064314aeac619c916345",
+  "o1_gate.py": "7b46832b7b432973c813d23d1bb676331e270f0b2a031003ef2fc0d11c20e330",
+  "o1_gpu.py": "dcff9716c96f83001c77e7a20b0192f22821b0b8a20b3827aa30548ca16bf6e7",
+  "c1_gate.py (logic copied)": "b17f2e681885ca310c6ecdd96bcf5f7004f4b8679daa4469dbdd8f388e9f1beb",
+  "o2_cg.py (stall2g copied)": "3ff05f8425724787d4d8db944d9f68e44ecb21e6cf0f3fceb642d857e1a00963",
+  "e25_guard_band_copy.py": "d64b2aeaa749a1a33742a8f122fe813cd2c9b1ecc128e52844fc8bf62b3f02ff",
+  "e26_gpu.py": "9b3b9a5c2bb04b372a6dd28eece9ff7094da0e58b7f71cb6ee2c32e6ae658a72",
+  "e15_gpu.py": "62dcf6af50116203fae5d8c639e491e7a3b1a34fffe2247875ed3727090e640e",
+  "e16_gpu.py": "500d3e19ba2a567c33976153c8b554c05b290d06e2e089e5262229429990de3a",
+  "e12_gpu.py": "f7c4cfa1bf90ae958af1a909c8a9a164a6bcf2e688967703c87c617fb74f3d65",
+  "e10_reuse.py": "eef2943b4dcc7fa160b933270332d61e0b515a37625f92760f1005d90b78da55",
+  "e8_step.py": "b9bb831e4b3d2d615a26b246bf275e5a60288475a4b7392e79bc5962d0e3dc3f",
+  "set:pe_pfloor": "79139cbf3d17aca4ea921e8a357cde9a0d40eeadff5529dcf01e35d900f75d44"
+ },
+ "xla_flags": "--xla_gpu_deterministic_ops=true",
+ "refs_registry": {
+  "dir": "/orcd/pool/005/sanaamz/E31/ref",
+  "key": "HOT_64",
+  "recon": "UPWIND5",
+  "src": "lane DH REF (RK3 h/4)"
+ },
+ "recon_arm": "UPWIND5"
+}

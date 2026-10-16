@@ -2094,3 +2094,8 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - payload_X4r2_ceil.sh sha256 bc319960 (verified); lane R.
 - Job e31_X4r2c = 26101337 (PENDING, Priority). Est 0.4-0.8 GPU-h, cap 3.0.
 - Gate output: source readback shas match; sha ok on all deployed files + queue_R_x4r2_ceil.txt; preflight PASS 2 ids (SMOKE TGVm_64 x10 n73; RHEMP HOT_64 x2450 base), 0 failures.
+
+## 2026-10-16 ~16:55 X4r round-1 fetch completed (launcher, lane R)
+- Fetched the remaining 8: RHEM__HOT_64 x200__n4, x500__base, x1000__base, x1000__base+oracle, x2000__base, x2000__base+tcyc4, x3000__base; SMOKE__TGVm_64__x10__n47 (single call).
+- Identity cell SMOKE n47: errs at units 10/20/30 = 5.218646823913908e-09 / 5.344722958653048e-09 / 5.484508254404822e-09 -- exact match, no STOP.
+- LABEL: all round-1 entries (this and the 15:21 fetch) are "accuracy-only reference: full Newton + one-step start, NOT production form".
