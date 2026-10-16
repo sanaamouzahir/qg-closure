@@ -1,0 +1,13 @@
+# E31 Stage 1 ONE-CELL RERUN -- TGVm_64, two Hermite half-steps (+herm2) at 150x (Opus judge 2026-10-15 ~23:00 EDT).
+# Why: herm2 is the most accurate start measured on this case but failed rule (v) because its 150x cell
+# (OURS|TGVm_64|x150|ext+e36+herm2, job 25961011) failed on the window's last step (step 8, inner pass cap hit),
+# a step that is marginal for every start. Question: is that loss reproducible?
+# Runner: e31_run.py sha256 dfcedb81 (the runner that ran 25961011; commit 83b33905). e31_job.slurm e96b6686.
+# The recorded id cannot be re-run (skip-if-done), so the rerun carries +allst: state saved at every interval end.
+# +allst changes only state saving (e31_run.py L2371), never the numerics; it also marks the cell as a diagnostic
+# arm, so e31_tables keeps it out of the Stage-1 tables. Compare it step by step with the recorded cell.
+# NOT included: a 12-pass-cap arm. Runner dfcedb81 has no pass-cap token (only +conv, cap 50), so it would need a code change.
+# (0) switch-off identity, FRESH id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP this chain.
+SMOKE|TGVm_64|x10|n61
+# (1) the rerun, as recorded (+allst only)
+OURS|TGVm_64|x150|ext+e36+herm2+allst
