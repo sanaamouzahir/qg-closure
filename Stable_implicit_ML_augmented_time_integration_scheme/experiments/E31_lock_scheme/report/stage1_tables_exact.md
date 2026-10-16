@@ -4,7 +4,7 @@ Candidates against Stage 0 (ramp) and the oracle (exact history from the referen
 
 ## strong heater 128^3 — linear upwind-5
 
-Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__H1_128.json)
+Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DH/entries/REFCHK8__H1_128.json)
 
 | start | M (mode) | status | steps | error at T | e_oracle (production / converged) | r | p_start (pair) | start f | start wall s | err at 1st checkpoint | step 1: passes, clause | fallback |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -411,18 +411,28 @@ Reference check: T 400; e_h 4.32e-09; e_h2 8.76e-10; R 4.93; p 1.97; e_ref 2.99e
 | ramp | 10× (base) | ok | 39/39 | 6.15e-07 (e_ref 2.99e-10) | — / 6.12e-07 | — | — (—) | 7 | 0.97 | 4.2e-08 | 2, E1 | — |
 | ramp | 20× (base) | ok | 19/19 | 1.55e-06 (e_ref 2.99e-10) | — / — | — | — (—) | 10 | 1.47 | 3.7e-08 | 2, E1 | — |
 | ramp | 50× (ext) | ok | 23/23 | 2.94e-05 (e_ref 2.99e-10) | — / — | — | — (—) | 13 | 2.43 | 3.22e-07 | 2, E1 | — |
-| ramp | 100× (ext) | ok | 11/11 | 0.000354 (e_ref 2.99e-10) | — / — | — | — (—) | 17 | 4.08 | 5.3e-06 | 2, E1 | — |
+| ramp | 100× (ext) | ok | 11/11 | 0.000354 (e_ref 2.99e-10) | 0.000351 / — | 1.0084 | — (100→173 (non-doubling)) | 17 | 4.08 | 5.3e-06 | 2, E1 | — |
 | ramp | 150× (ext) | ok | 7/7 | — | — / — | — | — (—) | 21 | 6.02 | 3.62e-05 | 2, E1 | — |
 | ramp | 173× (ext) | ok | 5/5 | — | — / — | — | — (—) | 22 | 7.66 | 6.99e-05 | 2, E1 | — |
 | ramp | 200× (ext) | failed_step | 2/5 | 0.00242 (e_ref 2.99e-10) | — / — | — | — (—) | 22 | 9.77 | 0.000136 | 2, E1 | — |
+| ts2 | 100× (ext) | ok | 12/12 | 0.000411 (e_ref 2.99e-10) | 0.000351 / — | 1.1727 | — (100→173 (non-doubling)) | 6 | 6.60 | 0.000199 | 4, E1 | — |
+| ts2 | 173× (ext) | ok | 6/6 | — | — / — | — | — (—) | 8 | 59.92 | 0.00136 | 6, E1 | — |
+| hermite | 100× (ext) | ok | 11/11 | 0.000378 (e_ref 2.99e-10) | 0.000351 / — | 1.0772 | — (100→173 (non-doubling)) | 7 | 5.54 | 6.02e-05 | 5, E1 | no |
+| hermite | 173× (ext) | ok | 5/5 | — | — / — | — | — (—) | 9 | 44.34 | 0.000515 | 7, E1 | no |
+| herm2 | 100× (ext) | ok | 11/11 | 0.000353 (e_ref 2.99e-10) | 0.000351 / — | 1.0064 | — (100→173 (non-doubling)) | 11 | 3.00 | 6.44e-06 | 4, E1 | no |
+| herm2 | 173× (ext) | ok | 5/5 | — | — / — | — | — (—) | 11 | 6.28 | 4.17e-05 | 4, E1 | no |
+| oracle | 100× (ext) | ok | 11/11 | 0.000351 (e_ref 2.99e-10) | 0.000351 / — | 1.0000 | — (—) | 0 | 0.00 | 0 | 4, E1 | — |
+| oracle | 173× (ext) | ok | 5/5 | — | — / — | — | — (—) | 0 | 0.00 | 0 | 5, E1 | — |
 
 Table A per start (ceiling, ≥ 5 steps, next rung failing):
 
 | start | ceiling M (steps) | next rung failing (clause) | acoustic CFL at ceiling |
 |---|---|---|---|
 | ramp | 173× (5) | 200× (step 3: FAIL_floor_gt_1e-3) | 2.7 |
-| hermite | none | — | — |
-| oracle | none | — | — |
+| ts2 | 173× (6) | lower bound | 2.7 |
+| hermite | 173× (5) | lower bound | 2.7 |
+| herm2 | 173× (5) | lower bound | 2.7 |
+| oracle | 173× (5) | lower bound | 2.7 |
 
 Table B per start (J1 pairs 1→2, 2→5, 5→10):
 
@@ -430,6 +440,10 @@ Table B per start (J1 pairs 1→2, 2→5, 5→10):
 |---|---|
 | ramp | 1→2 2.04; 2→5 1.62; 5→10 1.65 |
 | ramp (converged) | 2→5 1.62; 5→10 1.65 |
+| ts2 | — |
+| hermite | — |
 | hermite (converged) | 2→5 1.62; 5→10 1.64 |
+| herm2 | — |
+| oracle | — |
 | oracle (converged) | 2→5 1.62; 5→10 1.64 |
 

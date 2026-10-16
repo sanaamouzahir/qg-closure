@@ -4,7 +4,7 @@ Every table is per (case, reconstruction); no comparison crosses reconstructions
 
 ## strong heater 128^3 — linear upwind-5
 
-Window T = 9000 units (spec §1). Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__H1_128.json)
+Window T = 9000 units (spec §1). Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DH/entries/REFCHK8__H1_128.json)
 
 ### Ladder (ours)
 
@@ -231,7 +231,7 @@ Comparators at each of our errors:
 
 ## weak heater 128^3 — linear upwind-5
 
-Window T = 2700 units (spec §1). Reference check: T 2700; e_h 6.36e-07; e_h2 3.33e-07; R 1.91; p -0.133; e_ref 1.62e-07; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__Q1a_128.json)
+Window T = 2700 units (spec §1). Reference check: T 2700; e_h 6.36e-07; e_h2 3.33e-07; R 1.91; p -0.133; e_ref 1.62e-07; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DH/entries/REFCHK8__Q1a_128.json)
 
 ### Ladder (ours)
 
@@ -1377,7 +1377,7 @@ Comparators at each of our errors:
 
 ## Kelvin-Helmholtz 64^3, lowest stiffness — WENO5-Z
 
-Window T = 400 units (spec §1). Reference check: T 400; e_h 2.67e-08; e_h2 1.13e-08; R 2.37; p 0.452; e_ref 4.49e-09; status NOT converged (p <= 0.5); e_ref_formal 3.06e-08; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DS\entries\REF8__KHr_64_wz.json)
+Window T = 400 units (spec §1). Reference check: T 400; e_h 2.67e-08; e_h2 1.13e-08; R 2.37; p 0.452; e_ref 4.49e-09; status NOT converged (p <= 0.5); e_ref_formal 3.06e-08; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DS/entries/REF8__KHr_64_wz.json)
 
 ### Ladder (ours)
 
@@ -1517,6 +1517,10 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 4.32e-09; e_h2 8.76
 | 50× ext | ok | 23/23 (4) | 2.94e-05 (e_ref 2.99e-10) | {"E1": 23} | 57 | 379 | 0 (0) | 0.779 | 68.0 | 78 | 400 | 10.1 | 27/27 |  |
 | 100× base | ok | 3/3 (5) | 0.000354 (e_ref 2.99e-10) | {"E1": 3} | 12 | 192 | 0 (0) | 1.56 | 139.2 | 124 | 538 | 16.0 | 8/8 |  |
 | 100× base | ok | 3/3 (5) | 0.000354 (e_ref 2.99e-10) | {"E1": 3} | 12 | 191 | 0 (0) | 1.56 | 99.0 | 124 | 536 | 17.5 | 8/8 |  |
+| 100× ext | ok | 11/11 (0) | 0.000353 (e_ref 2.99e-10) | {"E1": 11} | 43 | 754 | 0 (0) | 1.56 | 96.9 | 11 | 26 | 21.7 | 11/11 |  |
+| 100× ext | ok | 11/11 (0) | 0.000378 (e_ref 2.99e-10) | {"E1": 11} | 43 | 740 | 0 (0) | 1.56 | 96.8 | 7 | 22 | 22.8 | 11/11 |  |
+| 100× ext | ok | 11/11 (0) | 0.000351 (e_ref 2.99e-10) | {"E1": 11} | 44 | 783 | 0 (0) | 1.56 | 97.1 | 0 | 15 | 18.6 | 11/11 |  |
+| 100× ext | ok | 12/12 (0) | 0.000411 (e_ref 2.99e-10) | {"E1": 12} | 46 | 799 | 0 (0) | 1.56 | 97.0 | 6 | 26 | 30.3 | 12/12 |  |
 | 100× ext | ok | 11/11 (5) | 0.000354 (e_ref 2.99e-10) | {"E1": 11} | 43 | 739 | 0 (0) | 1.56 | 96.5 | 17 | 32 | 21.3 | 16/16 |  |
 | 100× ext | ok | 11/11 (5) | 0.000354 (e_ref 2.99e-10) | {"E1": 11} | 43 | 752 | 0 (0) | 1.56 | 137.1 | 124 | 538 | 15.9 | 16/16 |  |
 | 100× ext | ok | 11/11 (5) | 0.000354 (e_ref 2.99e-10) | {"E1": 11} | 43 | 746 | 0 (0) | 1.56 | 96.6 | 124 | 536 | 17.7 | 16/16 |  |
@@ -1528,6 +1532,10 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 4.32e-09; e_h2 8.76
 | 173× ext | ok | 5/5 (6) | — | {"E1": 5} | 26 | 2424 | 2 (0) | 2.7 | 122.7 | 22 | — | — | 11/11 |  |
 | 173× ext | ok | 5/5 (6) | — | {"E1": 5} | 26 | 2424 | 2 (0) | 2.7 | 122.7 | 22 | — | — | 11/11 |  |
 | 173× ext | ok | 5/5 (6) | — | {"E1": 5} | 28 | 2532 | 2 (0) | 2.7 | 60.2 | 22 | — | — | 11/11 |  |
+| 173× ext | ok | 5/5 (0) | — | {"E1": 5} | 26 | 2442 | 2 (0) | 2.7 | 123.0 | 11 | — | — | 5/5 |  |
+| 173× ext | ok | 5/5 (0) | — | {"E1": 5} | 28 | 2661 | 2 (0) | 2.7 | 123.5 | 9 | — | — | 5/5 |  |
+| 173× ext | ok | 5/5 (0) | — | {"E1": 5} | 26 | 2452 | 2 (0) | 2.7 | 122.7 | 0 | — | — | 5/5 |  |
+| 173× ext | ok | 6/6 (0) | — | {"E1": 6} | 31 | 2875 | 2 (0) | 2.7 | 124.9 | 8 | — | — | 6/6 |  |
 | 173× ext | ok | 5/5 (6) | — | {"E1": 5} | 26 | 2424 | 2 (0) | 2.7 | 122.7 | 22 | — | — | 11/11 |  |
 | 173× ext | ok | 5/5 (6) | — | {"E1": 5} | 28 | 2616 | 2 (0) | 2.7 | 167.2 | 216 | — | — | 11/11 |  |
 | 173× ext | ok | 5/5 (6) | — | {"E1": 5} | 25 | 2291 | 2 (0) | 2.7 | 121.9 | 214 | — | — | 11/11 |  |
@@ -1554,6 +1562,26 @@ Window T = 400 units (spec §1). Reference check: T 400; e_h 4.32e-09; e_h2 8.76
 | 10× conv | ok | 39/39 | 6.13e-07 (e_ref 2.99e-10) | {"S0_dconv_diag": 39} | 192 | 615 | 39 | | | 44 | | | 39/39 |  |
 | 10× conv | ok | 39/39 | 6.12e-07 (e_ref 2.99e-10) | {"S0_dconv_diag": 39} | 192 | 615 | 39 | | | 0 | | | 39/39 |  |
 | 10× conv | ok | 39/39 | 6.15e-07 (e_ref 2.99e-10) | {"S0_dconv_diag": 39} | 192 | 615 | 39 | | | 78 | | | 41/41 |  |
+
+### Start vs oracle (ruling 6)
+
+| start | M | e_cand | e_oracle | r = e_cand/e_oracle | pair for p_start | p_start |
+|---|---|---|---|---|---|---|
+| herm2 | 100 | 0.000353 | 0.000351 | 1.0064 | 100→173 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| herm2 | 173 | — | — | — | — | — |
+| hermite | 100 | 0.000378 | 0.000351 | 1.0772 | 100→173 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| hermite | 173 | — | — | — | — | — |
+| ramp | 1 | 1.08e-08 | — | — | — | — |
+| ramp | 2 | 4.45e-08 | — | — | — | — |
+| ramp | 5 | 1.96e-07 | — | — | — | — |
+| ramp | 10 | 6.15e-07 | — | — | — | — |
+| ramp | 20 | 1.55e-06 | — | — | — | — |
+| ramp | 50 | 2.94e-05 | — | — | — | — |
+| ramp | 100 | 0.000354 | 0.000351 | 1.0110 | 100→173 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| ramp | 150 | — | — | — | — | — |
+| ramp | 173 | — | — | — | — | — |
+| ts2 | 100 | 0.000411 | 0.000351 | 1.1727 | 100→173 (not 2M: ln(ratio)/ln(M2/M1)) | — |
+| ts2 | 173 | — | — | — | — | — |
 
 ### Table A — largest admissible Δt
 
@@ -1765,7 +1793,7 @@ Comparators at each of our errors:
 
 ## slab with pressure 64^3 — linear upwind-5
 
-Window T = 400 units (spec §1). Reference check: T 400; e_h 1.47e-05; e_h2 7.85e-06; R 1.87; p -0.2; e_ref 3.24e-06; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DS\entries\REF8__SLABprm_64.json)
+Window T = 400 units (spec §1). Reference check: T 400; e_h 1.47e-05; e_h2 7.85e-06; R 1.87; p -0.2; e_ref 3.24e-06; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DS/entries/REF8__SLABprm_64.json)
 
 ### Ladder (ours)
 
@@ -1899,7 +1927,7 @@ Comparators at each of our errors:
 
 ## slab with pressure 64^3 — WENO5-Z
 
-Window T = 400 units (spec §1). Reference check: T 400; e_h 3.37e-06; e_h2 2.57e-06; R 1.31; p -1.68; e_ref 1.1e-06; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DS\entries\REF8__SLABprm_64_wz.json)
+Window T = 400 units (spec §1). Reference check: T 400; e_h 3.37e-06; e_h2 2.57e-06; R 1.31; p -1.68; e_ref 1.1e-06; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DS/entries/REF8__SLABprm_64_wz.json)
 
 ### Ladder (ours)
 
@@ -2272,7 +2300,7 @@ Comparators at each of our errors:
 
 ## blast 64^3 — linear upwind-5
 
-Window T = 400 units (spec §1). Reference check: T 400; e_h 0.000108; e_h2 5.07e-05; R 2.12; p 0.166; e_ref 2.21e-05; status NOT converged (p <= 0.5); e_ref_formal 0.000417; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\K\entries\RK3E__B2_64_lin.json)
+Window T = 400 units (spec §1). Reference check: T 400; e_h 0.000108; e_h2 5.07e-05; R 2.12; p 0.166; e_ref 2.21e-05; status NOT converged (p <= 0.5); e_ref_formal 0.000417; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/K/entries/RK3E__B2_64_lin.json)
 
 ### Ladder (ours)
 
@@ -2702,7 +2730,7 @@ Comparators at each of our errors:
 
 ## strong heater 64^3 (DXA grid check, coarse twin of H1_128) — linear upwind-5
 
-Window T = 2261 units (spec §1). Reference check: T 2261; e_h 1.52e-07; e_h2 9.84e-08; R 1.54; p -0.877; e_ref 5.19e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__H1_64.json)
+Window T = 2261 units (spec §1). Reference check: T 2261; e_h 1.52e-07; e_h2 9.84e-08; R 1.54; p -0.877; e_ref 5.19e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DH/entries/REFCHK8__H1_64.json)
 
 ### Ladder (ours)
 
@@ -2758,7 +2786,7 @@ Comparators at each of our errors:
 
 ## weak heater 64^3 (DXA grid check, coarse twin of Q1a_128) — linear upwind-5
 
-Window T = 672 units (spec §1). Reference check: T 672; e_h 1.4e-06; e_h2 7.96e-07; R 1.76; p -0.392; e_ref 4.1e-07; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__Q1a_64.json)
+Window T = 672 units (spec §1). Reference check: T 672; e_h 1.4e-06; e_h2 7.96e-07; R 1.76; p -0.392; e_ref 4.1e-07; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DH/entries/REFCHK8__Q1a_64.json)
 
 ### Ladder (ours)
 

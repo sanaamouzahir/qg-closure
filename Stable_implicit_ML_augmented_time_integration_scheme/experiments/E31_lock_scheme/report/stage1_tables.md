@@ -4,7 +4,7 @@ Candidates against Stage 0 (ramp) and the oracle (exact history from the referen
 
 ## strong heater 128^3 — linear upwind-5
 
-Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__H1_128.json)
+Reference check: T 9000; e_h 8.42e-08; e_h2 4.86e-08; R 1.73; p -0.445; e_ref 2.29e-08; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DH/entries/REFCHK8__H1_128.json)
 
 | start | M (mode) | status | steps | error at T | e_oracle (production / converged) | r | p_start (pair) | start f | start wall s | err at 1st checkpoint | step 1: passes, clause | fallback |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -35,7 +35,7 @@ Table B per start (lowest available pairs (no M = 1 on this ladder; J1)):
 
 ## weak heater 128^3 — linear upwind-5
 
-Reference check: T 2700; e_h 6.36e-07; e_h2 3.33e-07; R 1.91; p -0.133; e_ref 1.62e-07; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DH\entries\REFCHK8__Q1a_128.json)
+Reference check: T 2700; e_h 6.36e-07; e_h2 3.33e-07; R 1.91; p -0.133; e_ref 1.62e-07; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DH/entries/REFCHK8__Q1a_128.json)
 
 | start | M (mode) | status | steps | error at T | e_oracle (production / converged) | r | p_start (pair) | start f | start wall s | err at 1st checkpoint | step 1: passes, clause | fallback |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -228,7 +228,7 @@ Table B per start (J1 pairs 1→2, 2→5, 5→10):
 
 ## Kelvin-Helmholtz 64^3, lowest stiffness — WENO5-Z
 
-Reference check: T 400; e_h 2.67e-08; e_h2 1.13e-08; R 2.37; p 0.452; e_ref 4.49e-09; status NOT converged (p <= 0.5); e_ref_formal 3.06e-08; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DS\entries\REF8__KHr_64_wz.json)
+Reference check: T 400; e_h 2.67e-08; e_h2 1.13e-08; R 2.37; p 0.452; e_ref 4.49e-09; status NOT converged (p <= 0.5); e_ref_formal 3.06e-08; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DS/entries/REF8__KHr_64_wz.json)
 
 | start | M (mode) | status | steps | error at T | e_oracle (production / converged) | r | p_start (pair) | start f | start wall s | err at 1st checkpoint | step 1: passes, clause | fallback |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -321,7 +321,7 @@ Table B per start (J1 pairs 1→2, 2→5, 5→10):
 
 ## slab with pressure 64^3 — linear upwind-5
 
-Reference check: T 400; e_h 1.47e-05; e_h2 7.85e-06; R 1.87; p -0.2; e_ref 3.24e-06; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\DS\entries\REF8__SLABprm_64.json)
+Reference check: T 400; e_h 1.47e-05; e_h2 7.85e-06; R 1.87; p -0.2; e_ref 3.24e-06; status NOT converged (p <= 0.5); e_ref_formal None; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/DS/entries/REF8__SLABprm_64.json)
 
 | start | M (mode) | status | steps | error at T | e_oracle (production / converged) | r | p_start (pair) | start f | start wall s | err at 1st checkpoint | step 1: passes, clause | fallback |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -384,7 +384,7 @@ Table B per start (J1 pairs 1→2, 2→5, 5→10):
 
 ## blast 64^3 — linear upwind-5
 
-Reference check: T 400; e_h 0.000108; e_h2 5.07e-05; R 2.12; p 0.166; e_ref 2.21e-05; status NOT converged (p <= 0.5); e_ref_formal 0.000417; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results\K\entries\RK3E__B2_64_lin.json)
+Reference check: T 400; e_h 0.000108; e_h2 5.07e-05; R 2.12; p 0.166; e_ref 2.21e-05; status NOT converged (p <= 0.5); e_ref_formal 0.000417; e_ref_kind h/8 bar: |u(h/4) - u(h/8)| at T (results/K/entries/RK3E__B2_64_lin.json)
 
 | start | M (mode) | status | steps | error at T | e_oracle (production / converged) | r | p_start (pair) | start f | start wall s | err at 1st checkpoint | step 1: passes, clause | fallback |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
