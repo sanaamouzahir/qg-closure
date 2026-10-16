@@ -2,6 +2,8 @@
 
 Generated 2026-10-15 by a throwaway script reading E31 result entries through `code/e31_tables.py` (collect(), interp(), e36_cells_cum). Numbers only, no verdicts.
 
+**Regenerated 2026-10-15 ~23:00 EDT (L009 follow-up to the Stage-1 table-selection fix).** The cell filter now also excludes the cheap-win arms (+e1f1 / +e1f03 / +fftpc), via the fixed `stage1_base_of` in `code/e31_tables.py`. Those arms were in the "ours" pool at the same M as the ramp cells, but the per-M selection had kept the ramp cell every time. So no table number and no rung value changes. The only change from the defect is the failed-rung footnote for Taylor-Green P3 64^3 at the largest Mach: "150x, 150x, 150x, 200x" becomes "200x". The three 150x entries were cheap-win cells; the ramp 150x cell completed. One change is unrelated to the defect. Results that arrived after 19:40 add an RK3 cell for the strong heater 64^3, so that case moves from the "no cell" list to its own "No table" section. The hand checks below still hold unchanged.
+
 **The three schemes (per case and reconstruction, never mixed):** (1) OUR locked implicit scheme with exact products (the E36 `+e36` cells, production solve, ramp start, completed, at least 5 steps); (2) explicit RK3 at step h and larger (E31 comparator `RK3`, M >= 1 times h); (3) the split scheme (heat split off; E31 comparator `split`, including its recorded own-largest-step cell). These are the only comparators the E31 entries record per case. Cases with no exact-product cells are not listed; the hot conduction bump is excluded (errors are at per-cell times, not at one window T).
 
 **f definitions.** Ours raw = true f calls from t0 to T (ramp included), exact tangents not counted. Ours FD-eq = E36 section 3 convention as coded in e31_tables.py (fd_equiv): 2(n_p+1) - delta + c_v n_K per step (c_v = 1 heater family, 2 otherwise; delta = 1 on heater steps after the first), i.e. each exact tangent counted at its finite-difference cost. Extra column 'ours FD variant' = Stage-0 cells with measured finite-difference products (their own recorded f). RK3 f = cumulative f calls at T. Split f = cumulative f calls at T (its cheaper heat sub-solves are NOT added).
@@ -112,7 +114,7 @@ Rung lists (M; error at T; f):
 - RK3: 1x; 2.79e-10; 1200; 1.25x; 5.49e-10; 960; 2x; 2.26e-09; 600; 2.5x; 0.00187; 480
 - split: 1x; 8.25e-08; 1200; 2x; 3.69e-07; 600; 5x; 2.33e-06; 240; 10x; 9.45e-06; 120; 20x; 3.88e-05; 60; own-max; 0.000135; 33
 
-Failed (not completed) rungs, excluded: ours exact: 150x, 150x, 150x, 200x; RK3: 3x.
+Failed (not completed) rungs, excluded: ours exact: 200x; RK3: 3x.
 
 ## Kelvin-Helmholtz 64^3, lowest stiffness (KHr_64, grid 64) — linear upwind-5, window T = 400
 
@@ -191,13 +193,18 @@ Reference check: e_ref 1.21e-07, p 2.47, status converged. Errors below 10 e_ref
 No table: no completed finite cell at T for: ours.
 Rungs available (M, error, f): ours FD-eq []; RK3 [(1.0, '3.61e-06', 1200.0), (1.25, '7.15e-06', 960.0), (2.0, '2.96e-05', 600.0)]; split [(1.0, '3.59e-06', 1200.0), (2.0, '2.96e-05', 600.0), (5.0, '0.000242', 240.0), (1000000000.0, '0.00596', 114.0)]
 
+## strong heater 64^3 (DXA grid check, coarse twin of H1_128) (H1_64, grid 64) — linear upwind-5, window T = 2261
+
+Reference check: e_ref 5.19e-08, p -0.877, status NOT converged (p <= 0.5). Errors below 10 e_ref are reference-limited.
+
+No table: no completed finite cell at T for: ours, split.
+Rungs available (M, error, f): ours FD-eq []; RK3 [(1.0, '1.52e-07', 6783.0)]; split []
+
 ## Cases with exact-product cells but no completed finite cell for any of the three schemes at the window time
 
 - shocked cloud 128^3 at the 64^3 cloud time (CDX grid check) (BLOBcm_128, WENO5-Z)
 - Kelvin-Helmholtz 128^3 at the KHr_64 time (DXA grid check) (KHr_128, linear upwind-5)
-- strong heater 64^3 (DXA grid check, coarse twin of H1_128) (H1_64, linear upwind-5)
 - hot conduction bump 128^3 (DXA grid check; unit dt_cond_64 / 4) (HOT_128, linear upwind-5)
-
 
 ## Check (L003): two interpolated values recomputed by hand from the raw rung values
 
