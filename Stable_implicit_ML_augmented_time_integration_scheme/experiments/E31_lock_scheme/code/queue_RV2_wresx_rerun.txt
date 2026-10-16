@@ -1,0 +1,17 @@
+# E31 WRESX rerun under e31_run_v2.py (lane RV2, results/RV2) - the 6 +fwr_fix cells of job 25961017 that ended
+# status error:AttributeError ('bool' object has no attribute 'get', e31_run.py@dfcedb81:1862 fwr_law). Each crashed
+# on a step whose FROZEN pass failed (the +fwr_fix pass is skipped there by design; the record kept the bool switch).
+# v2 records that step as the failed step it is. PURPOSE: the failing clause + failed-at-step for Table A, and an
+# end-to-end check of v2 on real failing steps. NOT decisive: every one of these rungs is already REJECTED (a step
+# that reaches the crash line has failed). Same ids as lane R (whose error entries stay untouched, deletion rule).
+# (0) switch-off identity, FRESH id: MUST read 5.2186e-9 / 5.3447e-9 / 5.4845e-9 at units 10/20/30, else STOP.
+SMOKE|TGVm_64|x10|n51
+# (1) slab 20x / 32x / 50x (v1 crash at regular step 9 / 3 / 2)
+OURS|SLABprm_64|x20|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x32|base+weno5z+e36+fwr_fix
+OURS|SLABprm_64|x50|base+weno5z+e36+fwr_fix
+# (2) blast 10x (crash at step 2) / 20x (crash in ramp step 3 = start)
+OURS|B2_64|x10|base+weno5z+e36+fwr_fix
+OURS|B2_64|x20|base+weno5z+e36+fwr_fix
+# (3) cloud 100x (crash at step 2)
+OURS|BLOBcm_64|x100|base+weno5z+e36+fwr_fix

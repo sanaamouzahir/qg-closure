@@ -152,3 +152,54 @@ Grid error cannot enter the time-error verdicts directly. Each time error is sco
 - **Not fetched.** The 128³ reference-check entries of the DS lane for KH and blast (job 25946268). This is a lane-R fetch, and it cannot change these verdicts.
 - **Stale rows.** `report/stage0_summary_tables.md` still says "none ≥ 5 steps" for KH 128³ and hot bump 128³. Those rows predate the grid-check cells and are not a data contradiction.
 - **Script version.** `dxa_dx_diff.py` ran on ORCD as b5ee164e. The local HEAD (43ced454) adds only the L016 NaN-safe reducer. No rerun is needed.
+
+## 5. Addendum 2026-10-16: paired-cell rescore landed (job 26040187); Opus judge
+
+**What landed.**
+- Script `code/DXA/dxa_rescore_paired_v1.py` (sha fa58b56e) ran with rc 0 in 36 s. It reports "written 18/22".
+- Only **16 cells are actually scored**:
+  - **2 files are EMPTY.** B2_128 1× and 2× (both failed_step) saved their last-good states at units 421 and 306. The B2_128 reference has no state at those units, so their `errs` are `{}`.
+  - **4 ids have no file.** B2_128 10× and HOT_128 2450× / 9800× / 12000× are failed_start cells, which save no state.
+- **Why the 4 have no file.** `e31_rescore.py` skips a cell with no states folder and prints nothing (`continue`). v1 asserted that these were failed_start cells but never checked it. The entries confirm it, so the skips are legitimate.
+- **The defect is in the reporting.** A silent skip, plus empty files counted as written. Fixed in `code/DXA/dxa_rescore_paired_v2.py`:
+  - every id gets one printed line, classed SCORED / EMPTY / SKIP-EXPECTED / SKIP-UNEXPECTED;
+  - any SKIP-UNEXPECTED exits 5;
+  - a `--audit-local` mode classifies fetched output without pool access.
+- On the 26040187 output, v2 `--audit-local` gives SCORED 16, EMPTY 2, SKIP-EXPECTED 4, rc 0. Its negative checks pass 5 of 5.
+- No rerun is needed: v2 would score the same states identically.
+
+**Paired errors.** Same physical dt on both grids, each grid scored against its own reference. The ratio is fine-grid error / coarse-grid error at the same time. A pair is "matched" when dt and time agree within 1 %; otherwise the comparison method is named.
+
+| case | pair (fine ↔ coarse rung) | ratio fine/coarse | how matched |
+|---|---|---|---|
+| KH lowest stiffness | 128³ 308× ↔ 64³ 75× | 0.92 (1.13e-5 vs 1.23e-5) | matched, end of the start interval |
+| KH lowest stiffness | 128³ 75× / 100× / 150× | 1.12 / 1.02 / 0.86 | 64³ error log-log interpolated in dt between rungs 10–20 / 20–50 / 20–50, time within 6 % |
+| KH lowest stiffness | 128³ 200× at unit 200 | 2.0 | early time; bracket 10–50× too wide; interpolation-limited, not used |
+| strong heater | 128³ 2600× ↔ 64³ 653× | 1.91 (64³/128³ = 0.524) | matched |
+| weak heater | 128³ 400× ↔ 64³ 100× | 1.82 / 1.50 (at 64³ units 600 / 1000) | matched |
+| weak heater | 128³ 50× ↔ 64³ 12× | 1.60 | dt 3.8 % apart, same time |
+| hot bump | 128³ 200× ↔ 64³ 50× | 0.98 / 1.15 / 1.13 / 1.14 / 1.16 (64³ units 100 / 250 / 500 / 1000 / 1550) | matched |
+| blast | 128³ 4× (last good at unit 80) | — | no common time with any 64³ cell; 1× / 2× empty |
+
+**L003 consistency checks (no contradiction, no STOP).**
+- Independent check on the strong heater: 64³ 1× against 128³ 10× gives 0.57 after an order-1.0 dt scaling (the ruling-17 order at factor 0.1). This agrees with the matched 0.524.
+- Each case's ratios cohere across rungs: KH 0.86–1.12, heaters 1.5–1.9, hot bump 0.98–1.16.
+- Direction: the fine grid's time error is never smaller than about 0.86 of the coarse grid's. On the heat-stiff cases it is 1.5–1.9× larger, the direction expected from the stiffer fine-grid heat operator.
+
+**Verdict changes.**
+
+None. All six verdicts of section 3 stand:
+- **KH: RESOLUTION-LIMITED, now with paired evidence.** The time error is grid-independent within about 15 % at equal dt.
+- **Blast: FAILS ON BOTH GRIDS.** There is no new pair.
+- **Strong and weak heater: PASS.** The verdicts use E31-grid (128³) errors against the 128³ reference. New fact: the 64³ twin's time errors are 0.52–0.67× the 128³ ones at equal dt, so a 64³ error must never be quoted as a 128³ one.
+- **Hot bump: error columns PASS, confirmed by pairing.** The 128³ / 64³ ratio is 0.98–1.16 at 200 h_128 = 50 h_64. The ceiling stays grid-dependent.
+
+**Does Taylor–Green late move to PASS? No. It stays PASS (provisional).**
+- The 22 rescore ids contain **no Taylor–Green cell**, so this rescore cannot move it. Section 4's sentence linking the rescore to the Taylor–Green provisional status was imprecise.
+- Paired cells for Taylor–Green late already exist in the record: the Stage-0 / Stage-1 TGVL_128 `ext+e36` cells (h_128 = h_64/4). Matched at 64³ unit 300 = 128³ unit 1200:
+  - 128³ 40× ↔ 64³ 10×: 2.70e-8 vs 7.60e-9, ratio 3.55;
+  - 128³ 80× ↔ 64³ 20×: 2.04e-7 vs 8.61e-8, ratio 2.37.
+- So the fine-grid time error is 2.4–3.6× larger at equal dt.
+- Even with that factor, R_dt at the 98× ceiling stays at least about 27 (≥ 97 / 3.6). The PASS reading (grid difference ≫ time error, so the time verdicts are same-grid integration error) holds.
+- This closes the "no paired cells" sub-item. The provisional label stays because the dx difference still covers only coarse units 0–300 of the 600-unit window (the ceiling's error is at unit 588), and the 128³ grid has no finer twin.
+- Ceiling note: 128³ completes 200× and fails at 245× / 300×. That is the same acoustic CFL as the 64³ 98× ceiling (CFL ∝ M h / dx, so 98 × 4 / 2 = 196). As on KH, the acoustic CFL sets the ceiling, not resolution.
