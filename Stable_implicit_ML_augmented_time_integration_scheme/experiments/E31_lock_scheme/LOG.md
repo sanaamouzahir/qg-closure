@@ -2124,3 +2124,9 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - Laptop: no python process; Windows free ~2.7 GB.
 - STALLED: ceiling results landed but unprocessed (fetch pending, just landed). No STOP. After round 1 lands, rescore tool x4r2_rescore_v1.py runs.
 - [fetch] 23:5x: X4R2 W-form ceiling results (job 26101337) fetched into results/R/entries (5), results/R/steps (247 files), logs/e31_X4r2c.26101337.log; identity n73 bit-exact.
+
+## [HB] 2026-10-17 01:15 EDT (Sonnet monitor; one ORCD call, lane R, rc 0; last prior lane R call 23:44)
+- 26097951 e31_X4r2 (production W-form round 1) COMPLETED, Elapsed 2:03:54. No FAILED/TIMEOUT/OOM/CANCELLED since 23:00; squeue empty. NOT yet fetched locally (no fetch commit after 412c0fb5): needs lane R fetch, then rescore x4r2_rescore_v1.py (--plan/--apply).
+- Ceiling 26101337: fetched (0110c3b0) and judged (412c0fb5), not stalled.
+- Laptop: no python process; Windows free ~2.6 GB.
+- STALLED: none (round-1 fetch just became due). No STOP. No decision needed.
