@@ -2112,3 +2112,8 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - Laptop: no python process (Windows or listed); Windows free memory ~2.4 GB (2563664 KB). E35 stopped by ruling.
 - READY notes: none posted-but-unlaunched found; rescore tool x4r2_rescore_v1.py awaits landing (parked, not stalled).
 - STALLED: none. No STOP. No decision needed.
+
+## [HB] 2026-10-16 21:15 EDT (Sonnet monitor; one ORCD call, lane R, rc 0; last prior call 19:14)
+- squeue: 26097951 e31_X4r2 and 26101337 e31_X4r2c still PENDING (Priority, 0:00). The 4 empty successors (26042488, 26045035, 26052772, 26063162) COMPLETED in 2-3 s (empty, expected). sacct since 19:00: no FAILED/TIMEOUT/OOM/CANCELLED.
+- Laptop: no python process; Windows free ~2.9 GB. No file activity under E31/X4 in the last 2 h; no READY posted-but-unlaunched.
+- STALLED: none (both key jobs queued behind Priority). No STOP, no decision needed.
