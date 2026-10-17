@@ -2135,3 +2135,8 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - Round 1 (26097951, elapsed 2:03:54) COMPLETED at last observation (01:15); fetch in progress. No fetch commit yet in git (HEAD was dac4f941 at check).
 - Laptop: no python process; Windows free ~2.7 GB. No READY posted-but-unlaunched. STALLED: none. No STOP.
 - [fetch] X4R2 production round-1 (job 26097951) fetched: 21 entries + first-two-step/last step JSONs (62 files incl. log); identity n72 bit-exact.
+
+## [HB] 2026-10-17 05:15 EDT (Sonnet monitor; one ORCD call, lane R, rc 0; last prior lane R call 03:13)
+- squeue empty; sacct since 01:00 empty (no jobs, no FAILED/TIMEOUT/OOM). Nothing of ours on ORCD.
+- Processed, not stalled: round 1 fetched (5757af6c) and judged (8397e89a); v3 failed-attempt logging built (7de69d5e), READY_v3_failed_attempt_logging.md intentionally NOT launched, waits on Sanaa's rulings (hot-bump predictor, heater Newton arm, tight-solve floor).
+- Laptop: no python process; Windows free ~2.6 GB. STALLED: none. No STOP.
