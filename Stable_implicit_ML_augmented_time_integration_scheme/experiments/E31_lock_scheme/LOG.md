@@ -2117,3 +2117,9 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - squeue: 26097951 e31_X4r2 and 26101337 e31_X4r2c still PENDING (Priority, 0:00). The 4 empty successors (26042488, 26045035, 26052772, 26063162) COMPLETED in 2-3 s (empty, expected). sacct since 19:00: no FAILED/TIMEOUT/OOM/CANCELLED.
 - Laptop: no python process; Windows free ~2.9 GB. No file activity under E31/X4 in the last 2 h; no READY posted-but-unlaunched.
 - STALLED: none (both key jobs queued behind Priority). No STOP, no decision needed.
+
+## [HB] 2026-10-16 23:15 EDT (Sonnet monitor; one ORCD call, lane R, rc 0; last prior call 21:13)
+- 26101337 e31_X4r2c (cubic ceiling) COMPLETED, Elapsed 0:20:05. NOT yet fetched or processed locally (no LOG/file activity since 21:15): needs a lane R fetch.
+- 26097951 e31_X4r2 (production W-form round 1) RUNNING, 1:07:59, reason None. No FAILED/TIMEOUT/OOM/CANCELLED since 21:00. No production log tailed (read-only, one call).
+- Laptop: no python process; Windows free ~2.7 GB.
+- STALLED: ceiling results landed but unprocessed (fetch pending, just landed). No STOP. After round 1 lands, rescore tool x4r2_rescore_v1.py runs.
