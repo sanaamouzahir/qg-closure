@@ -2140,3 +2140,7 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - squeue empty; sacct since 01:00 empty (no jobs, no FAILED/TIMEOUT/OOM). Nothing of ours on ORCD.
 - Processed, not stalled: round 1 fetched (5757af6c) and judged (8397e89a); v3 failed-attempt logging built (7de69d5e), READY_v3_failed_attempt_logging.md intentionally NOT launched, waits on Sanaa's rulings (hot-bump predictor, heater Newton arm, tight-solve floor).
 - Laptop: no python process; Windows free ~2.6 GB. STALLED: none. No STOP.
+
+## [HB] 2026-10-17 07:15 EDT (Sonnet monitor; one ORCD call, lane R, rc 0; last prior lane R call 05:13)
+- squeue empty; sacct since 05:00 empty. Nothing of ours on ORCD. No new commits since 768f6c78.
+- Laptop: no python process; Windows free ~2.3 GB. READY: only v3 failed-attempt logging, parked on Sanaa's rulings (not stalled). STALLED: none. No STOP.
