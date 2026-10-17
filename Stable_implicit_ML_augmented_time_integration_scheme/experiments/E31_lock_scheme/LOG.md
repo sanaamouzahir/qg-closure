@@ -2123,3 +2123,4 @@ After: 26063162 e31_X4p9 PD; 26052772 e31_X4heat PD; 26045035 e31_X4hot PD; 2604
 - 26097951 e31_X4r2 (production W-form round 1) RUNNING, 1:07:59, reason None. No FAILED/TIMEOUT/OOM/CANCELLED since 21:00. No production log tailed (read-only, one call).
 - Laptop: no python process; Windows free ~2.7 GB.
 - STALLED: ceiling results landed but unprocessed (fetch pending, just landed). No STOP. After round 1 lands, rescore tool x4r2_rescore_v1.py runs.
+- [fetch] 23:5x: X4R2 W-form ceiling results (job 26101337) fetched into results/R/entries (5), results/R/steps (247 files), logs/e31_X4r2c.26101337.log; identity n73 bit-exact.
