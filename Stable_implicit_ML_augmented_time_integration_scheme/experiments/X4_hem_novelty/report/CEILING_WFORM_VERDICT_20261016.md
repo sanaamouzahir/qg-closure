@@ -206,3 +206,22 @@ Flags, which change no verdict number:
     - (ii) solve the first step with functional corrections and a TIGHT absolute stop (no e_prev needed), with Newton only on a ρ switch.
   - (ii) departs from the build's reading of ruling 30, so it needs her ruling.
 - The cost split shows the start phase is 75 % of the W march wall on these 31-interval windows. For short windows, the ramp and the tight step dominate.
+
+## ADDENDUM (2026-10-17, Opus code lane): the predictor on the tight first two-step step
+
+Appended after the round-1 production verdict (`ROUND1_PRODUCTION_VERDICT_20261017.md` §2). Nothing above is edited.
+
+**Finding.** The round-1 judge found that all three 64³ ceiling cells took their tight first two-step step (j = 6) with the predictor guarded out, not only 3000×.
+- Re-checked here in the fetched entries and step files (`RHEMP__HOT_64__x{2000,2450,3000}__base`, `step_00006.json`): `guard = "u_n"` in all three, at units 4000 / 4900 / 6000. Krylov vectors per correction 5 / 12 / 12 / 12, 5 / 11 / 12 / 12, 5 / 11 / 12 / 12.
+- `guard = "u_n"` is the last fallback of `x4_rhem2_v2.py:529–538`. The Hermite predictor was rejected (inadmissible, or |u^P − u_n| > 3|u_n − u_{n−1}| + 0.5|u_n|), and the linear extrapolation 2u_n − u_{n−1} was inadmissible. v2 does not record which test rejected the Hermite predictor; v3 does (`guard_detail`).
+- So on that step the Newton guess was u_n and L was L(u_n). That is the +nopred configuration, which also passes at 1000× with the same Krylov counts.
+- §6 above flagged this for 3000× only ("guess u_n, the predictor was guarded out"). The same holds at 2000× and 2450×.
+
+**Correction to §6, "Inference vs the W reference: ramp4 is the likely cause" (3000×).**
+- That inference compared two runs of the failing step and credited the difference to the start state (3.44e-4 vs 0.163, 473× less error).
+- A second difference was not counted: the production run started tight Newton from u_n with L(u_n), because the guard rejected the Hermite predictor.
+- Round 1 shows this matters on its own. Every Hermite-guess attempt at this step on the hot bump failed (500× and 1000×, all arms but +nopred), and the u_n guess passed (+nopred 1000×, and the ceiling cells at 2000–3000×).
+- **Qualified reading:** the ramp4 start remains a likely cause, and the u_n Newton start is a co-factor. The data cannot separate the two. The W reference's guard on its failing 3000× step (j = 2, full Δt) is not recorded: it was a failed attempt, and `x4_re31.py:398–401` keeps no record of one. Its restart tight step at Δt/2 (j = 3) recorded `hermite`.
+- §0's ACCEPT verdict is unchanged. It rests on completion and error, not on the cause. But the ceiling acceptance says nothing about the Hermite predictor on the tight step.
+
+**What would separate them (one change each, not queued):** the ceiling cell with the tight-step guess forced to u_n *and* the one-step start, or ramp4 with the Hermite guess forced through. Both need Sanaa's ruling on the hot-bump predictor (round-1 verdict §9 item 1). v3 records every attempt, including the guard decision and its numbers on failed attempts (`scheme/READY_v3_failed_attempt_logging.md`).
