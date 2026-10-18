@@ -146,3 +146,6 @@ sha256 laptop == ORCD for all 37 deployed files (checked):
   f3c31e54f63b352a27fa8d50b9fe627ab57b03908748064314aeac619c916345 integrators/weights/gatecfg_config.json
   79139cbf3d17aca4ea921e8a357cde9a0d40eeadff5529dcf01e35d900f75d44 integrators/weights/pe_pfloor.json
   f4a60f0b504bb128e9e54fa30b9e7322530b5f539b453ad45deab2a457106f9b integrators/weights/rhem2_E3.json
+
+## Sonnet: GPU identity check cancelled by Sanaa (2026-10-18)
+Per supervisor order on Sanaa's instruction: the GPU identity check (identity_3d.slurm) is cancelled and has NOT run as a verified check. Job 26289354 had been submitted; scancel was issued, but sacct already showed it as FAILED (it had left the queue before the cancel; cause not investigated, logs not fetched, per the order to stop). No results exist; no identity verdict from the GPU. Polling stopped. Commit c4d9c36e and the code deploy stand.
