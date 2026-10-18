@@ -105,3 +105,44 @@ Side effects:
 - No file outside `integrators/` was written, apart from scratch outputs in the session scratchpad.
 
 No INCIDENT entry: no problem was resolved. Nothing failed that needed a fix.
+
+## Sonnet: commit + deploy + submit (2026-10-18)
+Commit c4d9c36e (branch e1-land, pushed, 34 files: the 33 HANDOFF paths + spec/integrators_spec.md which was untracked). No conflicts on ORCD; the 4 pre-existing reference files matched their pinned sha. ORCD got ADDED-only files (34 package files + 3 v3 files); tests/gpu/logs created; DEPLOY_STAMP.txt written under ORCD integrators/. Job 26289354 submitted from integrators/tests/gpu.
+sha256 laptop == ORCD for all 37 deployed files (checked):
+  4c8f919dc7fda4b2e2239a66b30f5a97bc068fd25a1b24c316128c75549cc168 experiments/E31_lock_scheme/code/e31_run_x4r2_v3.py
+  ecd0eb36170e193214e0a5e36c888f85b39ddd208b9b41b3c5b2201a20207400 experiments/X4_hem_novelty/scheme/code/x4_re31_v3.py
+  f206955a4cf01cc6b640274637840f0e76a9537ed16f4cf38bcd369e216e0ceb experiments/X4_hem_novelty/scheme/code/x4_rhem2_v3.py
+  b7fd1758846dc3d9e0ce13457f142d9b96255fb91fbf70c7b6efa4547fd6d39c integrators/CHANGELOG.md
+  613533cd43402ab8e79dda0ff82d26448cb0804576b3887b2b72515557d0fefc integrators/HANDOFF.md
+  1a456142a322f9b7494b3aa6615085002fe621d39a1af3de931c3caa948467cf integrators/LOG.md
+  031019e7eb57bed564b9aac71f8aac33fafe1753c51d98c92cf92de2bbc994ed integrators/README.md
+  59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03 integrators/VERSION
+  e8d7e0179deb26bb30cc496ae24ead97f3eecef1596d8097d114379cd94570ad integrators/__init__.py
+  81f54a6364e2cc4a8051fb6991f3200ad5ffbf6efd1af4a541603ad8da310d9a integrators/baseline/__init__.py
+  22e61db25ba10a7d73443470096cece889995b4e1db0a2fdc68eec4ceb107ece integrators/baseline/enright2.py
+  b42ed893396191ab26745b79ec542f411e45f451dfbc3883f158c07bebbca758 integrators/baseline/rk3.py
+  e5abbdb3a8143b4785214abc1025a32d1a2c66179b8a36a63a16786d4ede8ce5 integrators/baseline/sbdf2.py
+  63b694908018f2952c355369ea45507a1512596bacc860fed2d7f90ca48c7450 integrators/baseline/strang.py
+  39e1abccd7956409f9bd75818e8accd2079ac0bf17f6daf5dd26c8c82694ad08 integrators/rhs/__init__.py
+  a30176d1ed70f71b4fdacd76987e94968ffdddfd64142a7c9d1f7119efa70a1f integrators/rhs/jaxfluids_heat.py
+  dc151af9e356a0d27ea833a2a245201cacc7d2933b088e30413b98c09b27e4d9 integrators/rhs/jaxfluids_split.py
+  08192c96869661c0389307b3006d38ac899dc1cb4870393db334cfa886b317be integrators/scheme/SCHEME.md
+  76a60369d29485e9fe0f790a032800dbfa78ee4f9db99d4593e05d119bc49281 integrators/scheme/__init__.py
+  843c5656bd35e15f4eaa3ba583fe7441c33d7acdf10c6c7fde0b94a16f3a3cd8 integrators/scheme/addons/__init__.py
+  345b6f66db4337b7187a4b7a6a8983cffb0a3bf8ae04c87a2000c8f6f1de8644 integrators/scheme/march.py
+  fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2 integrators/scheme/rhem2.py
+  e24ecbfe889873908ff624f7c5750c3f5faec775c6ceb2bd0fc635ad5286963f integrators/spec/integrators_spec.md
+  8a3c7edb0deeae0d4386d2c762871449e9ff9debb3966352dfedca1bb61899e5 integrators/tests/_refs.py
+  589ca9874a75587fac8a729a88ecd4a8739674041a330930c5a629700c849009 integrators/tests/gpu/identity_3d.py
+  302170ea30494310828e8f17c6da1f1050a34ad3c98f771fdd0b9f37b747d5c2 integrators/tests/gpu/identity_3d.slurm
+  e83b8a0327890faf25580ca5b8fb114c42fe94c4bc070e88ac1ad9f45e635f4a integrators/tests/test_addons.py
+  158bf8acedd8a2ef4df12ab7535542da7939425fb261c0555a493a4fe597bc99 integrators/tests/test_baseline_1d.py
+  dd3b25aff78cbebe68e272117fdb51656e6d64536759a1aee34418c0325b91b7 integrators/tests/test_new_run.py
+  0f41eee0279f93469fc1979b60ab5999b63187ed516751a2cc0f97a9ab77726b integrators/tests/test_rhs_verbatim.py
+  0d47af52d0fd0ddad0669c08493286047045be79dfd1ceef906cf4f62dd4daa8 integrators/tests/test_scheme_identity_1d.py
+  c1ddd650ed4542d17ba4f6aaa925631a838930f19b3d6019695c971935735985 integrators/tools/new_run.py
+  851d13f1f598aa5976dd4993e775bcfa7fcea7f836debf6dff6567c51d8c8371 integrators/tools/promote_addon.md
+  d4f08a00d220597b2e70cc7e412c6d54cb058c9f05e4d3e09bd8cd76ea31079f integrators/weights/SHA256.txt
+  f3c31e54f63b352a27fa8d50b9fe627ab57b03908748064314aeac619c916345 integrators/weights/gatecfg_config.json
+  79139cbf3d17aca4ea921e8a357cde9a0d40eeadff5529dcf01e35d900f75d44 integrators/weights/pe_pfloor.json
+  f4a60f0b504bb128e9e54fa30b9e7322530b5f539b453ad45deab2a457106f9b integrators/weights/rhem2_E3.json
