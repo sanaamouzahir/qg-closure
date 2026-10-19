@@ -65,6 +65,9 @@ REGISTRY = {
 # jaxlegacy: the legacy-data nets trained by the JAX port (D.5.3 regression); v2: the ensemble nets (D.4.2).
 REGISTRY['SANAA5-ML-jaxlegacy'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_jaxlegacy', pred='ml3', pred_model='jaxlegacy', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
 REGISTRY['SANAA5-ML-v2'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+# SANAA-5 with NO ML (19 Oct, Sanaa R8 lane 4): the SANAA5-ML option set with the two learned components replaced by the
+# exact ones (embedded estimate computed, rational predictor); the a-posteriori validation's no-ML twin. (rHEM3 differs: E1 0.1.)
+REGISTRY['SANAA5-noML'] = lambda p, **kw: RHEM3(p, solver='hybrid', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
 
 
 PRODUCTION = ('SANAA5-ML', 'SANAA-ML', 'rHEM3', 'rHEM2-E3', 'ARK3', 'ARK3-NI', 'ETDRK4', 'EXPRB43', 'ROS3P', 'SDIRK3', 'BDF4')
