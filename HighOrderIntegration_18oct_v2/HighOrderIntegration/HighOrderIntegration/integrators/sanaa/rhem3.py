@@ -1,0 +1,233 @@
+"""integrators/sanaa/rhem3.py — the three-step order-5 member (rHEM3 / SANAA-5): Padé(2,3) denominator, quintic
+action-free predictor, learned estimate/predictor (est='ml', pred='ml3'), variable-step weights (varstep=True).
+Ported from bench1d/schemes.py (18 Oct)."""
+import numpy as np, math
+from ..base import Integrator, StartTooCoarse, hermite_quintic
+from ..linear.solvers import newton, KrylovRational
+from ...paths import model_path
+from .rhem2 import RHEM2, _PredFallback, _polymat
+from .coefficients import HEM3, ALPHA3, PRED3_N, PRED3_ND, QUINTIC
+
+class RHEM3(RHEM2):
+    """three-step member; see HEM3 above. Options as RHEM2 (solver, E1, est, pred in rational|quintic|ml3, L_at, first_step,
+    est_check, pred_fallback)."""
+    family = 'ours'; order = 5; nhist = 2
+    def __init__(self, problem, **kw):
+        kw.pop('E', None); Integrator.__init__(self, problem, **kw)
+        self.Ecoef = HEM3['E']; self.num = HEM3; self.EWom = HEM3['EWom']; self.L_scale = 1.0; self.hermite = True; self.degE = 3
+        self.name = 'rHEM3 (Q23)'; self._fc = {}; self.e_prev = None; self.crate = 1.0; self.crate_p = 1.0; self.e_log = []; self.e_check = []
+        if self.opts.get('est') == 'ml' or self.opts.get('pred') == 'ml3':
+            import pickle as _pk
+            from ...ml.models import Dense, Net, Conv1dP
+            if self.opts.get('est') == 'ml':
+                rng = np.random.default_rng(0); net = Net([Dense(9, 16, rng), Dense(16, 16, rng), Dense(16, 1, rng, act='none')])
+                meta = net.load(model_path(self.opts.get('est_model', 'estimator3'))); self._ml_est = (net, meta)
+            if self.opts.get('pred') == 'ml3' or (self.opts.get('pred') == 'auto' and self.opts.get('pred_model')):
+                tag = self.opts.get('pred_model', 'tiny2_h3'); path = model_path(f"predictor3_{tag}")
+                meta = _pk.load(open(path, 'rb'))['meta']; size = meta.get('arch', 'tiny2'); CH = meta.get('channels'); cin = len(CH); rng = np.random.default_rng(0)
+                if size == 'tiny2': net = Net([Conv1dP(cin, 2, 3, rng), Conv1dP(2, 1, 3, rng, act='none')])
+                elif size == 'tiny': net = Net([Conv1dP(cin, 3, 3, rng), Conv1dP(3, 1, 3, rng, act='none')])
+                elif size == 'small': net = Net([Conv1dP(cin, 4, 3, rng), Conv1dP(4, 4, 3, rng), Conv1dP(4, 1, 3, rng, act='none')])
+                elif size == 'small3': net = Net([Conv1dP(cin, 3, 3, rng), Conv1dP(3, 3, 3, rng), Conv1dP(3, 1, 3, rng, act='none')])
+                elif size == 'mid': net = Net([Conv1dP(cin, 4, 3, rng), Conv1dP(4, 1, 3, rng, act='none')])
+                meta = net.load(path); meta['channels'] = CH; self._ml_pred = (net, meta)
+
+    def practical_start(self, t0, u0, dt):
+        if self.opts.get('start', 'ramp') != 'ramp': raise ValueError(self.opts.get('start'))
+        return self._ramp_history(t0, u0, dt, 3)
+    def _step_core(self, t, h):
+        (tn, un), (tm, um), (tq, uq) = self.hist[-1], self.hist[-2], self.hist[-3]; tn1 = t + h
+        self._fc = {k: v for k, v in self._fc.items() if k in (float(tn), float(tm), float(tq))}
+        fn, fm, fq = self._fval(un, tn), self._fval(um, tm), self._fval(uq, tq); Jfn = self._Jf_ft(un, tn)
+        E, P, EW1, EW0, EWm1, EWm2, EWd = (HEM3[k] for k in ('E', 'P', 'EW1', 'EW0', 'EWm1', 'EWm2', 'EWd'))
+        ALPHA, PREDN, PREDND, QUIN, EWOM = ALPHA3, PRED3_N, PRED3_ND, QUINTIC, self.EWom; uniform = True
+        w1, w2 = (tn - tm) / h, (tm - tq) / h
+        if self.opts.get('varstep', False) and (abs(w1 - 1.0) > 1e-9 or abs(w2 - 1.0) > 1e-9):
+            # variable step: the N-weights, the estimate's alpha and EW_omega and the predictors for the actual nodes
+            # (E and P are the same Padé (2,3) pair for every ratio: hem3_varstep.py); the learned components, trained on
+            # uniform spacing, are not used on such a step (exact estimate, quintic predictor)
+            from .varstep import coeffs, ratios_key
+            C = coeffs(*ratios_key(w1, w2)); EW1, EW0, EWm1, EWm2, EWd = C['EW1'], C['EW0'], C['EWm1'], C['EWm2'], C['EWd']
+            ALPHA, PREDN, PREDND, QUIN, EWOM = C['ALPHA'], C['PRED_N'], C['PRED_ND'], C['QUINTIC'], [C['EWom']]; uniform = False; self.c.nvarstep += 1
+        thE1 = self.opts.get('E1', 0.1); theta = thE1 if thE1 is not None else 0.1
+        L_un = self._L(un); S = [None]; S0 = [None]; fb0 = self.c.npredfb
+        fform = self.opts.get('fform', True)
+        class _D(dict):
+            # N-vectors (N_k = f_k - L u_k, Ndot_n = (Jf + f_t)_n - L f_n) formed only when a path needs them (rational predictor, first-step estimate, record)
+            def __getitem__(me, k):
+                if k in ('Nn', 'Nm', 'Nq', 'Ndn') and not dict.__contains__(me, k):
+                    L = dict.__getitem__(me, 'L')
+                    me['Nn'] = fn - self._Lv(L, un); me['Nm'] = fm - self._Lv(L, um); me['Nq'] = fq - self._Lv(L, uq); me['Ndn'] = Jfn - self._Lv(L, fn)
+                return dict.__getitem__(me, k)
+        def setup(L):
+            Xv = lambda v: h * self._Lv(L, v); Einv = self.lin.inv_op(E, h * L)
+            if fform:
+                # r = P(X) u_n + h EW0(X) N_n + h EWm1 N_m + h EWm2 N_q with N_k = f_k - X u_k / h: one Horner of degree 2 (2 L-applications)
+                r = self._horner(Xv, self._comb([(P, un, 1.0), (EW0, fn, h), ([0.0] + list(EW0), un, -1.0), (EWm1, fm, h), ([0.0] + list(EWm1), um, -1.0), (EWm2, fq, h), ([0.0] + list(EWm2), uq, -1.0)]))
+                return _D(L=L, Xv=Xv, Einv=Einv, r=r)
+            Nn, Nm, Nq = fn - self._Lv(L, un), fm - self._Lv(L, um), fq - self._Lv(L, uq); Ndn = Jfn - self._Lv(L, fn)
+            r = self._horner(Xv, self._comb([(P, un, 1.0), (EW0, Nn, h), (EWm1, Nm, h), (EWm2, Nq, h)]))
+            return _D(L=L, Xv=Xv, Einv=Einv, Nn=Nn, Nm=Nm, Nq=Nq, Ndn=Ndn, r=r)
+        def setup0():
+            if S0[0] is None: S0[0] = setup(L_un)
+            return S0[0]
+        def itol(kind):
+            if not hasattr(self.lin, 'tol'): return
+            self.lin.direct = self.e_prev is None
+            if self.opts.get('inner_tol', 'fixed') != 'est': self.lin.tol = getattr(self.lin, 'tol_default', self.lin.tol); self.lin.atol = 0.0; return
+            if self.e_prev is None: return
+            scale = min(self.e_prev, getattr(self, '_last_delta', self.e_prev))
+            a = {'pred': self.opts.get('cP', 1.0) * scale, 'corr': self.opts.get('cC', 0.1) * theta * scale}.get(kind, 0.1 * scale)
+            self.lin.tol = 1e-13; self.lin.atol = float(a)
+        Fbox = [None]
+        def G(u):
+            d = S[0]; L, Xv = d['L'], d['Xv']
+            fu = self._f(u, tn1); Fbox[0] = fu; Jfu = self._jvp(u, fu, tn1) + self._ft(u, tn1)
+            itol('corr')
+            if fform:   # h EW1(X) N(u) + h^2 EWd(X) Ndot(u) with N = f - X u / h, Ndot = (Jf + f_t) - X f / h: one Horner of degree 3 (3 L-applications instead of 4)
+                return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, fu, h), ([0.0] + list(EW1), u, -1.0), (EWd, Jfu, h * h), ([0.0] + list(EWd), fu, -h)])))
+            Nu = fu - self._Lv(L, u); Ndu = Jfu - self._Lv(L, fu)
+            return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, Nu, h), (EWd, Ndu, h * h)])))
+        def jmv(u, v):
+            d = S[0]; L, Xv = d['L'], d['Xv']
+            Jv = self._jvp(u, v, tn1); terms = [(EW1, Jv - self._Lv(L, v), h)]
+            Ndv = self._jvp(u, Jv, tn1) - self._Lv(L, Jv)
+            if hasattr(self.p, 'hvp'):
+                f0 = Fbox[0] if Fbox[0] is not None else self._f(u, tn1); self.c.nJ += 1; Ndv = Ndv + self.p.hvp(u, v, f0, tn1)
+            terms.append((EWd, Ndv, h * h))
+            if hasattr(self.lin, 'tol'): self.lin.direct = True
+            return v - d['Einv'].apply(self._horner(Xv, self._comb(terms)))
+        Jg = None
+        # ---- predictor ----
+        def rational_pred():
+            d = setup0(); S[0] = d
+            NP = self._comb([([PREDN[0]], d['Nq'], 1.0), ([PREDN[1]], d['Nm'], 1.0), ([PREDN[2]], d['Nn'], 1.0), ([PREDN[3]], d['Ndn'], h)])[0]
+            hNdP = self._comb([([PREDND[0]], d['Nq'], 1.0), ([PREDND[1]], d['Nm'], 1.0), ([PREDND[2]], d['Nn'], 1.0), ([PREDND[3]], d['Ndn'], h)])[0]
+            itol('pred'); return d['Einv'].apply(d['r'] + self._horner(d['Xv'], self._comb([(EW1, NP, h), (EWd, hNdP, h)])))
+        pmode = self.opts.get('pred', 'rational')
+        if pmode == 'auto': pmode = self._auto_choice()
+        if self.e_prev is None or thE1 is None: pmode = 'rational'
+        if pmode == 'ml3' and getattr(self, '_ml_off', 0) > 0: self._ml_off -= 1; pmode = 'rational'; self.c.nmloff += 1
+        if pmode == 'ml3' and not uniform: pmode = 'quintic'
+        free_pred = pmode in ('quintic', 'ml3')
+        uQ = QUIN[0] * uq + QUIN[1] * h * fq + QUIN[2] * um + QUIN[3] * h * fm + QUIN[4] * un + QUIN[5] * h * fn
+        if pmode == 'quintic': uP = uQ
+        elif pmode == 'ml3':
+            from ...ml.features import pred_channels3
+            ch, sQ = pred_channels3(uq, um, un, fq, fm, fn, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
+            net, meta = self._ml_pred; self.c.nMAC += meta['macs_per_point'] * self.n
+            uP = uQ + sQ * net.forward(ch[meta['channels']][None, :, :])[0, 0]
+        else: uP = rational_pred()
+        def guard(v): return (not self.p.admissible(v)) or np.linalg.norm(v - un) > 3.0 * np.linalg.norm(un - um) + 0.5 * np.linalg.norm(un)
+        if guard(uP) and free_pred: uP = rational_pred(); self.c.npredfb += 1; free_pred = False
+        if guard(uP): uP = self._guess(2 * un - um, un); self.c.npredguard += 1
+        uP0 = uP
+        # ---- first step: embedded estimate at the predictor ----
+        first_est = False
+        if self.e_prev is None and thE1 is not None and self.opts.get('first_step', 'estimate') == 'estimate' and np.all(np.isfinite(uP)):
+            d = S[0] if S[0] is not None else setup0(); S[0] = d; L = d['L']
+            fP = self._f(uP, tn1); NP_ = fP - self._Lv(L, uP); NdP_ = self._jvp(uP, fP, tn1) + self._ft(uP, tn1) - self._Lv(L, fP)
+            aP = ALPHA[0] * d['Nq'] + ALPHA[1] * d['Nm'] + ALPHA[2] * d['Nn'] + ALPHA[3] * h * d['Ndn'] + ALPHA[4] * NP_ + ALPHA[5] * h * NdP_
+            if hasattr(self.lin, 'tol'): self.lin.direct = False; self.lin.tol = 1e-3; self.lin.atol = 0.0
+            self.e_prev = float(np.linalg.norm(h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, aP, 1.0)]))))); self.c.nfirstest += 1; first_est = True
+        use_stop = thE1 is not None and self.e_prev is not None
+        kw = dict(tol=self.opts.get('newton_tol', 1e-9), counters=self.c, precond=None, jmv=jmv, chord_at=None, fixed_iters=self.opts.get('corrections'), stop_fn=None, trace=[])
+        picard_rate = self.opts.get('picard_rate', 0.5); solver = self.opts.get('solver', 'hybrid')
+        def corrections(uP, fb_on_switch=False):
+            if not use_stop or solver == 'newton': return newton(G, Jg, uP, self.lin, **kw)[0]
+            d = S[0]; L = d['L']; u = uP.copy(); nu = 1.0 + np.linalg.norm(u); g = G(u); nd_prev = 0.0; mode = 'picard'; self.lin.begin_newton(Jg, None, jmv)
+            refreshed = 0; m_and = int(self.opts.get('anderson', 0)); AR, AF, r_prev, F_prev = [], [], None, None
+            for it in range(60):
+                self.c.nnewton += 1
+                if mode == 'picard':
+                    dup = -g; ndp = np.linalg.norm(dup); rho = (ndp / nd_prev if nd_prev > 0 else 0.0) if it > 0 else 0.0
+                    if solver == 'hybrid' and rho > picard_rate:
+                        # fallback to the rational predictor only when the iteration is clearly worse than its usual contraction
+                        # (a slow rate that the carried rate already shows is the iteration's, not the predictor's)
+                        if fb_on_switch and rho > max(picard_rate, 2.0 * self.crate_p): self._fb_reason = ('rate', it, rho); raise _PredFallback()
+                        if self.opts.get('L_at', 'iterate') in ('iterate', 'adaptive') and refreshed < self.opts.get('max_refresh', 3) and (ndp < nd_prev * 4 or refreshed == 0):
+                            # quasi-Newton: with L = J(u) at the current iterate the functional iteration contracts again
+                            # (for conduction J - L is then only the source part); the functional path stays action-only
+                            refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); L = S[0]['L']; g = G(u); dup = -g; ndp = np.linalg.norm(dup); AR, AF, r_prev, F_prev = [], [], None, None
+                        elif not self.opts.get('newton_switch', False): raise RuntimeError('corrections do not contract')     # production: rejected step -> substep fallback
+                        else:
+                            mode = 'newton'; self.c.nswitch += 1
+                if mode == 'picard':
+                    du = dup; self.c.npicard += 1; rate = min(1.0, self.crate_p) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
+                    if m_and > 0:                   # Anderson(m) mixing of the functional iteration (vector operations only, no extra actions)
+                        r_k = dup; F_k = u + dup
+                        if r_prev is not None:
+                            AR.append(r_k - r_prev); AF.append(F_k - F_prev); AR, AF = AR[-m_and:], AF[-m_and:]
+                            gam = np.linalg.lstsq(np.array(AR).T, r_k, rcond=None)[0]; u_new = F_k - np.array(AF).T @ gam
+                            if np.all(np.isfinite(u_new)): du = u_new - u
+                        r_prev, F_prev = r_k, F_k
+                else:
+                    du = self.lin.newton_solve(G, Jg, u, g, None, jmv, None); rate = min(1.0, self.crate) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
+                u = u + du; nd = np.linalg.norm(du); self._last_delta = nd
+                if it == 1:
+                    if mode == 'picard': self.crate_p = max(0.3 * self.crate_p, rate)
+                    else: self.crate = max(0.3 * self.crate, rate)
+                if not np.all(np.isfinite(u)): raise RuntimeError('corrections diverged')
+                if rate * nd <= theta * self.e_prev or nd <= kw['tol'] * nu: return u
+                # L refreshed at the iterate before the next correction: always ('iterate') or only when this correction did not
+                # contract fast ('adaptive': rate > refresh_rate; a refresh costs ~7 L-applications of set-up)
+                La = self.opts.get('L_at', 'iterate')
+                if mode == 'picard' and (La == 'iterate' or (La == 'adaptive' and rate > self.opts.get('refresh_rate', 0.2))): S[0] = setup(self._L(u)); L = S[0]['L']
+                nd_prev = nd; g = G(u)
+            return u
+        def solve_from(uP, fb):
+            if self.opts.get('L_at', 'iterate') in ('pred', 'iterate', 'adaptive') and np.all(np.isfinite(uP)):
+                try:
+                    S[0] = setup(self._L(uP)); return corrections(uP, fb)
+                except _PredFallback: raise
+                except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
+                    if fb: self._fb_reason = ('exc', str(e)[:40]); raise _PredFallback()
+                    S[0] = setup0(); return corrections(uP, fb)
+            if S[0] is None: S[0] = setup0()
+            try: return corrections(uP, fb)
+            except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
+                if fb: self._fb_reason = ('exc', str(e)[:40]); raise _PredFallback()
+                raise
+        fb = free_pred and self.opts.get('pred_fallback', True)
+        try:
+            u = solve_from(uP, fb or first_est)
+        except _PredFallback:
+            if free_pred and fb: self.c.npredfb += 1; uP = rational_pred(); uP0 = uP
+            if first_est:
+                if not self.opts.get('first_newton', False): raise RuntimeError('first step: corrections did not contract')   # -> substep fallback of step()
+                self.e_prev = None; kw['stop_fn'] = None; self.c.nfirstnewton += 1
+                if hasattr(self.lin, 'tol'): self.lin.direct = True
+                if not np.all(np.isfinite(uP)): uP = rational_pred(); uP0 = uP
+                S[0] = setup(self._L(uP)); u = newton(G, Jg, uP, self.lin, **kw)[0]
+            else: u = solve_from(uP, False)
+        if pmode == 'ml3' or self.opts.get('pred') in ('ml3', 'auto'):
+            hist = getattr(self, '_fb_hist', []); hist.append(1 if self.c.npredfb > fb0 else 0); self._fb_hist = hist[-8:]
+            if sum(self._fb_hist) >= 4 and getattr(self, '_ml_off', 0) == 0: self._ml_off = 8; self._fb_hist = []
+        # ---- embedded estimate at the accepted state ----
+        if np.all(np.isfinite(u)):
+            d = S[0]; L = d['L']; fu = self._fval(u, tn1); Jfu = self._Jf_ft(u, tn1)
+            self._nest = getattr(self, '_nest', 0) + 1
+            if fform:   # alpha = sum c_k N_k + ...: the f-part minus L applied once to the u-part (1 L-application instead of 2 + the four N-vectors)
+                a_f = ALPHA[0] * fq + ALPHA[1] * fm + ALPHA[2] * fn + ALPHA[3] * h * Jfn + ALPHA[4] * fu + ALPHA[5] * h * Jfu
+                a_u = ALPHA[0] * uq + ALPHA[1] * um + ALPHA[2] * un + ALPHA[3] * h * fn + ALPHA[4] * u + ALPHA[5] * h * fu
+                alpha = a_f - self._Lv(L, a_u)
+            else:
+                Nu = fu - self._Lv(L, u); Ndu = Jfu - self._Lv(L, fu)
+                alpha = ALPHA[0] * d['Nq'] + ALPHA[1] * d['Nm'] + ALPHA[2] * d['Nn'] + ALPHA[3] * h * d['Ndn'] + ALPHA[4] * Nu + ALPHA[5] * h * Ndu
+            if self.opts.get('est', 'exact') == 'ml' and uniform:
+                from ...ml.features import est_features
+                feats, eb, es = est_features(alpha, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0), ewom=self.EWom[0])
+                net, meta = self._ml_est; self.c.nMAC += meta['macs'] + 12 * alpha.size
+                self.e_prev = float(eb * 10 ** min(0.0, net.forward(((feats - meta['mu']) / meta['sd'])[None, :])[0, 0])); self.e_log.append((tn1, self.e_prev))
+                if (self._nest % int(self.opts.get('est_check', 32))) == 0:
+                    itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, alpha, 1.0)]))); self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev))
+            else:
+                itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, alpha, 1.0)])))
+                self.e_prev = float(np.linalg.norm(e_vec)); self.e_log.append((tn1, self.e_prev))
+            rec = self.opts.get('record')
+            if rec is not None:
+                rec.append(dict(h=h, t=tn, un=un.copy(), um=um.copy(), uq=uq.copy(), fn=fn.copy(), fm=fm.copy(), fq=fq.copy(), uP=uP0.copy(), u1=u.copy(), alpha=alpha.copy(),
+                                e_sharp=self.e_prev, e_bound=float(self.EWom[0] * h * np.linalg.norm(alpha)), kappa=self._diffusivity(un).copy(), upp=Jfn.copy(),
+                                dx=getattr(self.p, 'dx', 1.0), ncorr=0))
+        return u
+

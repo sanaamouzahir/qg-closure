@@ -1,0 +1,149 @@
+/home/claude/bench1d/ml/features.py:23: RuntimeWarning: invalid value encountered in log10
+  return np.array([np.log10(eb), np.log10(es / eb), np.log10(h), np.log10(xmax + 1e-12), np.log10(xmean + 1e-12),
+saved ml/models/estimator3_clean.pkl
+CNN (small): val mse 2.0482e-03, residual rms 0.0453 (target rms 0.111)
+heater128: 6 rows (2s)
+hotspot128: 9 rows (7s)
+burgers_smooth: 5 rows (2s)
+/home/claude/bench1d/core.py:374: RuntimeWarning: overflow encountered in matmul
+  self.c.nL += 1; return L @ v
+/home/claude/bench1d/core.py:374: RuntimeWarning: invalid value encountered in matmul
+  self.c.nL += 1; return L @ v
+/home/claude/bench1d/problems.py:89: RuntimeWarning: overflow encountered in square
+  F = 0.5 * uface ** 2
+/home/claude/bench1d/problems.py:89: RuntimeWarning: invalid value encountered in multiply
+  F = 0.5 * uface ** 2
+/home/claude/bench1d/problems.py:90: RuntimeWarning: invalid value encountered in subtract
+  return (F - np.roll(F, 1)) / self.dx
+/home/claude/bench1d/problems.py:90: RuntimeWarning: invalid value encountered in divide
+  return (F - np.roll(F, 1)) / self.dx
+/home/claude/bench1d/problems.py:44: RuntimeWarning: overflow encountered in power
+  up = np.roll(u, -1); k = 0.5 * self.k0 * (u ** 3 + up ** 3)      # kappa at i+1/2
+/home/claude/bench1d/problems.py:44: RuntimeWarning: invalid value encountered in add
+  up = np.roll(u, -1); k = 0.5 * self.k0 * (u ** 3 + up ** 3)      # kappa at i+1/2
+/home/claude/bench1d/problems.py:44: RuntimeWarning: invalid value encountered in multiply
+  up = np.roll(u, -1); k = 0.5 * self.k0 * (u ** 3 + up ** 3)      # kappa at i+1/2
+/home/claude/bench1d/problems.py:45: RuntimeWarning: overflow encountered in multiply
+  flux = k * (up - u) / self.dx
+/home/claude/bench1d/problems.py:45: RuntimeWarning: overflow encountered in divide
+  flux = k * (up - u) / self.dx
+/home/claude/bench1d/problems.py:45: RuntimeWarning: invalid value encountered in divide
+  flux = k * (up - u) / self.dx
+/home/claude/bench1d/problems.py:46: RuntimeWarning: invalid value encountered in subtract
+  return (flux - np.roll(flux, 1)) / self.dx
+/home/claude/bench1d/problems.py:46: RuntimeWarning: invalid value encountered in divide
+  return (flux - np.roll(flux, 1)) / self.dx
+/home/claude/bench1d/problems.py:61: RuntimeWarning: overflow encountered in power
+  k = 0.5 * self.k0 * (u ** 3 + up ** 3); km = np.roll(k, 1)
+/home/claude/bench1d/problems.py:62: RuntimeWarning: overflow encountered in multiply
+  diag = (1.5 * self.k0 * u ** 2 * (D - Dm) - k - km) / dx2
+/home/claude/bench1d/problems.py:62: RuntimeWarning: invalid value encountered in subtract
+  diag = (1.5 * self.k0 * u ** 2 * (D - Dm) - k - km) / dx2
+/home/claude/bench1d/problems.py:62: RuntimeWarning: overflow encountered in divide
+  diag = (1.5 * self.k0 * u ** 2 * (D - Dm) - k - km) / dx2
+/home/claude/bench1d/problems.py:63: RuntimeWarning: overflow encountered in multiply
+  sup = (1.5 * self.k0 * up ** 2 * D + k) / dx2                  # d f_i / d u_{i+1}
+/home/claude/bench1d/problems.py:63: RuntimeWarning: invalid value encountered in add
+  sup = (1.5 * self.k0 * up ** 2 * D + k) / dx2                  # d f_i / d u_{i+1}
+/home/claude/bench1d/problems.py:63: RuntimeWarning: overflow encountered in divide
+  sup = (1.5 * self.k0 * up ** 2 * D + k) / dx2                  # d f_i / d u_{i+1}
+/home/claude/bench1d/problems.py:64: RuntimeWarning: overflow encountered in multiply
+  sub = (km - 1.5 * self.k0 * um ** 2 * Dm) / dx2                # d f_i / d u_{i-1}
+/home/claude/bench1d/problems.py:64: RuntimeWarning: invalid value encountered in subtract
+  sub = (km - 1.5 * self.k0 * um ** 2 * Dm) / dx2                # d f_i / d u_{i-1}
+/home/claude/bench1d/problems.py:64: RuntimeWarning: overflow encountered in divide
+  sub = (km - 1.5 * self.k0 * um ** 2 * Dm) / dx2                # d f_i / d u_{i-1}
+/usr/local/lib/python3.13/dist-packages/numpy/linalg/_linalg.py:2767: RuntimeWarning: overflow encountered in dot
+  sqnorm = x.dot(x)
+/home/claude/bench1d/problems.py:61: RuntimeWarning: invalid value encountered in add
+  k = 0.5 * self.k0 * (u ** 3 + up ** 3); km = np.roll(k, 1)
+/home/claude/bench1d/problems.py:62: RuntimeWarning: overflow encountered in square
+  diag = (1.5 * self.k0 * u ** 2 * (D - Dm) - k - km) / dx2
+/home/claude/bench1d/problems.py:63: RuntimeWarning: overflow encountered in square
+  sup = (1.5 * self.k0 * up ** 2 * D + k) / dx2                  # d f_i / d u_{i+1}
+/home/claude/bench1d/problems.py:64: RuntimeWarning: overflow encountered in square
+  sub = (km - 1.5 * self.k0 * um ** 2 * Dm) / dx2                # d f_i / d u_{i-1}
+/home/claude/bench1d/problems.py:46: RuntimeWarning: overflow encountered in divide
+  return (flux - np.roll(flux, 1)) / self.dx
+/home/claude/bench1d/core.py:60: RuntimeWarning: invalid value encountered in multiply
+  return np.imag(self.f(u.astype(complex) + 1j * h * v, t)) / h
+/home/claude/bench1d/problems.py:88: RuntimeWarning: invalid value encountered in multiply
+  uface = (2 * um2 - 13 * um1 + 47 * u + 27 * up1 - 3 * np.roll(u, -2)) / 60.0   # 5th-order upwind-biased
+/home/claude/bench1d/problems.py:44: RuntimeWarning: invalid value encountered in power
+  up = np.roll(u, -1); k = 0.5 * self.k0 * (u ** 3 + up ** 3)      # kappa at i+1/2
+/home/claude/bench1d/problems.py:45: RuntimeWarning: invalid value encountered in subtract
+  flux = k * (up - u) / self.dx
+/home/claude/bench1d/schemes.py:540: RuntimeWarning: invalid value encountered in multiply
+  w = (a * ci) * v; out[i] = w if out[i] is None else out[i] + w
+/home/claude/bench1d/schemes.py:540: RuntimeWarning: invalid value encountered in add
+  w = (a * ci) * v; out[i] = w if out[i] is None else out[i] + w
+burgers_steep: 8 rows (10s)
+burgers_conv: 6 rows (3s)
+/usr/local/lib/python3.13/dist-packages/scipy/_lib/_util.py:1138: LinAlgWarning: Diagonal number 128 is exactly zero. Singular matrix.
+  return f(*arrays, *other_args, **kwargs)
+S1: 6 rows (4s)
+S2: 6 rows (2s)
+S3: 9 rows (8s)
+S4: 6 rows (3s)
+case                N   err prod  err clean  ratio   C prod  C clean
+heater128           4   9.81e-04   9.81e-04   1.00     1128     1128
+heater128           8   2.15e-04   2.08e-04   0.97     1138     1098
+heater128          16   1.72e-05   1.71e-05   1.00     1333     1333
+heater128          32   7.85e-07   7.71e-07   0.98     2051     2032
+heater128          64   2.44e-08   2.44e-08   1.00     2821     2821
+heater128         128   8.30e-10   8.30e-10   1.00     5085     5085
+hotspot128          4   7.84e-05   7.84e-05   1.00      992      992
+hotspot128          8   9.34e-06   9.34e-06   1.00     1208     1208
+hotspot128         16   1.47e-06   1.46e-06   1.00     1466     1486
+hotspot128         32   1.71e-07   1.72e-07   1.00     2005     2005
+hotspot128         64   1.94e-08   1.92e-08   0.99     3139     3158
+hotspot128        128   2.20e-08   2.19e-08   1.00     5453     5453
+hotspot128        256   8.52e-09   8.52e-09   1.00     9901     9901
+hotspot128        512   2.14e-09   2.14e-09   1.00    18851    18831
+hotspot128       1024   3.64e-10   3.64e-10   1.00    36883    36883
+burgers_smooth      4   4.25e-06   4.25e-06   1.00     1764     1764
+burgers_smooth      8   9.17e-06   9.12e-06   0.99     1270     1270
+burgers_smooth     16   3.14e-07   3.13e-07   1.00     1726     1726
+burgers_smooth     32   1.00e-08   9.99e-09   1.00     2535     2535
+burgers_smooth     64   3.04e-10   2.96e-10   0.97     4527     4547
+burgers_steep       4   1.62e-05   1.62e-05   1.00     6831     6831
+burgers_steep       8   5.56e-02   5.56e-02   1.00     6595     6595
+burgers_steep      16   1.21e-03   1.18e-03   0.97     3175     2969
+burgers_steep      32   3.40e-05   2.95e-05   0.87     3171     3152
+burgers_steep      64   7.54e-06   7.55e-06   1.00     5001     5021
+burgers_steep     128   3.53e-07   3.56e-07   1.01     7721     7721
+burgers_steep     256   1.20e-08   1.21e-08   1.01    14755    14755
+burgers_steep     512   3.84e-10   3.86e-10   1.00    28439    28439
+burgers_conv        4   6.15e-07   6.15e-07   1.00     3578     3578
+burgers_conv        8   6.24e-07   6.24e-07   1.00     3391     3391
+burgers_conv       16   1.13e-06   1.13e-06   1.00     4331     4312
+burgers_conv       32   7.37e-08   7.37e-08   1.00     4063     4044
+burgers_conv       64   2.38e-09   2.38e-09   1.00     5676     5676
+burgers_conv      128   4.10e-10   4.05e-10   0.99     8132     8132
+S1                  4   1.58e-03   1.58e-03   1.00     2887     2887
+S1                  8   6.81e-05   6.55e-05   0.96     1801     1821
+S1                 16   1.61e-06   1.56e-06   0.97     1692     1751
+S1                 32   7.13e-08   7.12e-08   1.00     2208     2208
+S1                 64   2.52e-09   2.51e-09   0.99     3860     3860
+S1                128   9.07e-11   9.00e-11   0.99     6496     6281
+S2                  4   1.13e-04   1.13e-04   1.00      995      995
+S2                  8   8.92e-06   8.93e-06   1.00     1012     1012
+S2                 16   7.35e-07   7.35e-07   1.00     1333     1353
+S2                 32   3.66e-08   3.66e-08   1.00     2132     2132
+S2                 64   1.45e-09   1.44e-09   1.00     2958     2938
+S2                128   5.08e-11   5.08e-11   1.00     5242     5242
+S3                  4   1.38e-04   1.38e-04   1.00     2350     2350
+S3                  8   9.24e-05   9.24e-05   1.00     2344     2344
+S3                 16   8.33e-05   8.33e-05   1.00     2532     2532
+S3                 32   1.81e-05   1.81e-05   1.00     2914     2933
+S3                 64   3.06e-06   3.06e-06   1.00     3736     3716
+S3                128   3.98e-07   3.98e-07   1.00     5827     5866
+S3                256   4.53e-08   4.54e-08   1.00    10484    10484
+S3                512   4.82e-09   4.80e-09   1.00    19683    19703
+S3               1024   6.28e-09   6.28e-09   1.00    37790    37809
+S4                  4   4.84e-04   4.84e-04   1.00     1049     1049
+S4                  8   2.09e-05   2.08e-05   0.99     1039     1039
+S4                 16   1.48e-06   1.48e-06   1.00     1332     1332
+S4                 32   5.06e-08   5.05e-08   1.00     2087     2087
+S4                 64   1.75e-09   1.75e-09   1.00     2893     2912
+S4                128   6.04e-11   6.08e-11   1.01     5150     5130
