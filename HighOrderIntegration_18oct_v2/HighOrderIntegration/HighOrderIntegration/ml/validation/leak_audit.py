@@ -14,12 +14,15 @@ from ..training import splits
 def audit(names=None, verbose=True):
     names = names or ['train', 'val'] + sorted(splits.test_settings())
     phys = {s: splits.physics_labels(s) for s in names}; bad = []
+    for s in ('train', 'val'):                        # inexact L (T6 variants) never in training or validation (Sanaa 19 Oct)
+        inexact = sorted({kw['Lvar'] for _, kw, _ in splits.settings(s) if kw.get('Lvar', 'exact') != 'exact'})
+        if inexact: bad.append((s, 'inexact L', inexact))
     for i, a in enumerate(names):
         for b in names[i + 1:]:
             both = phys[a] & phys[b]
             if both and not (a.startswith('T') and b.startswith('T')): bad.append((a, b, sorted(both)))     # test groups may share a setting with each other, never with train/val
     if verbose:
-        for a, b, both in bad: print(f'LEAK: {a} & {b} = {len(both)} settings, e.g. {both[:3]}')
+        for a, b, both in bad: print(f'LEAK: {a} & {b} = {len(both)} settings, e.g. {both[:3]}' if b != 'inexact L' else f'LEAK: {a} holds inexact-L settings {both}')
         if not bad: print('leak audit: train / val / test are disjoint (' + ', '.join(f'{s}:{len(phys[s])}' for s in names) + ')')
     return bad
 

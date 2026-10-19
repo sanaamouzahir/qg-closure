@@ -41,9 +41,10 @@ def assert_role(split, role, folders=()):
     for d in folders:
         if paths.under_test_root(d): raise TestDataAccess(f'GATE: role {role!r} may not read test folder {d}')
 
-# test groups that get records (ruling R2). T6 (inexact L, splits.py T6) stays EXCLUDED ("still excluded: inexact L").
-# T0, T4, T7 and the benchmark-ladder groups T0campaign / T3sweep are rows, never records.
-RECORD_TEST_GROUPS = ('T1', 'T2', 'T3', 'T5')
+# test groups that get records (ruling R2; T6 added by Sanaa 19 Oct: inexact-L records for EVALUATION under data/test/T6;
+# inexact L stays excluded from train / val, checked by leak_audit.audit). T0, T4, T7 and the benchmark-ladder groups
+# T0campaign / T3sweep are rows, never records.
+RECORD_TEST_GROUPS = ('T1', 'T2', 'T3', 'T5', 'T6')
 BANDED_FROM_M = 2048          # M >= 2048 (T3 only): Banded back-end (dense LU is O(M^3)); counts identical to KrylovRational
 def check_record_split(split, allow_parked=False):
     if paths.is_test_split(split) and split not in RECORD_TEST_GROUPS and not allow_parked:

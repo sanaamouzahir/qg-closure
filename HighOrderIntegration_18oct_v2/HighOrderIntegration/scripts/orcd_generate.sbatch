@@ -26,9 +26,9 @@
 #
 # Test-group records (ruling R2, 19 Oct; evaluation only, written to $HOI_ROOT/data/test/<group>/): SPLIT=T1
 # (interpolation, 26 settings), T2 (physics extrapolation, 6), T3 (resolution, M = 2048/4096, 6 settings, Banded
-# back-end, 12 h), T5 (equation transfer, F5, 36), each with CHUNK=all. ONLY these four (datasets.RECORD_TEST_GROUPS).
-# Refused unless ALLOW_PARKED=1: T6 (inexact L: "still excluded: inexact L"), T0 / T4 (rows only), T0campaign / T3sweep
-# (benchmark ladders = rows, never records). T7 (adaptive) has no records. Training never reads data/test (the role
+# back-end, 12 h), T5 (equation transfer, F5, 36), T6 (inexact L, 6; Sanaa 19 Oct: evaluation records allowed, inexact
+# L stays out of train/val), each with CHUNK=all. ONLY these five (datasets.RECORD_TEST_GROUPS).
+# Refused unless ALLOW_PARKED=1: T0 / T4 (rows only), T0campaign / T3sweep (benchmark ladders = rows, never records). T7 (adaptive) has no records. Training never reads data/test (the role
 # gate in datasets.py raises TestDataAccess).
 #
 # Environment (all optional except where stated):
@@ -59,7 +59,7 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
   cd "$(dirname "$0")/.."                       # repo root: the package is imported from here (not installed)
   mkdir -p logs                                 # Slurm opens --output before the job starts: logs/ must exist now
   PARKED=""
-  case "$SPLIT" in train|val|legacy_*|T1|T2|T3|T5) ;; *) if [ "${ALLOW_PARKED:-0}" != 1 ]; then echo "ERROR: $SPLIT gets no records (ruling R2: test record groups are T1 T2 T3 T5; T6 inexact L excluded; T0campaign/T3sweep are rows); ALLOW_PARKED=1 to override" >&2; exit 2; fi; PARKED="--allow-parked" ;; esac
+  case "$SPLIT" in train|val|legacy_*|T1|T2|T3|T5|T6) ;; *) if [ "${ALLOW_PARKED:-0}" != 1 ]; then echo "ERROR: $SPLIT gets no records (ruling R2: test record groups are T1 T2 T3 T5 T6; T0/T4/T0campaign/T3sweep are rows); ALLOW_PARKED=1 to override" >&2; exit 2; fi; PARKED="--allow-parked" ;; esac
   PLAN="$(python3 -m HighOrderIntegration.ml.training.datasets array_plan "$SPLIT")"
   if [ -z "$PLAN" ]; then echo "ERROR: $SPLIT has no constant-step settings (no records by design)" >&2; exit 2; fi
   echo "plan for $SPLIT (chunk mem time offset stride ntasks indices); HOI_ROOT=$HOI_ROOT"; echo "$PLAN"

@@ -175,6 +175,13 @@ one record per accepted step: `h, t, un, um, uq, fn, fm, fq, uP, u1, alpha, e_sh
   redone by substeps: `nsubfb` in `counters`), inadmissible states ($u \le 0$) on steep fronts with `cen4`.
 - Record sanity: `datasets.clean()` drops records whose $|u_{n+1}-u_n| > 10\,\max|u_n-u_{n-1}|$ or $|u| > 50$. Report how
   many it drops per family; more than 2 % in a family means a grid value is wrong — stop and report.
+  This rule counts records dropped INSIDE COMPLETED runs only (`clean()`, rejected steps), never empty runs.
+- Empty runs (finished, 0 records; rulings R3 / R3b, 19 Oct) are judged per (family, $M$, $N_t$) by `qc`, which tables
+  them, prints the full list and writes it to `<data root>/<split>.qc_empty.tsv` (exit 3 = STOP). Every empty run carries
+  its reason in `meta.json` (`fail`; `qc` derives it from the counters for older metas). STOP on any empty run in F1/F2.
+  At $N_t < 16$ (F3/F4/F6) a finer rung of the same setting must hold records. At $N_t \ge 16$ an empty run is allowed
+  only in F3/F4 when every step was rejected in first-step mode (`nsubfb` = `nfirstest` = `nsteps`) and a finer rung
+  holds records. The ramp and the rate test stay frozen (no deeper ramp, no looser rate test).
 - Balance table: records per (family, $M$, $N_t$). The trainer subsamples to this table (D.3).
 - `leak_audit` after generation, on the folders as well: no run label may exist under two splits
   (`find data -name meta.json | xargs -n1 basename`-style check — add it to `leak_audit.py` as `--on-disk`).

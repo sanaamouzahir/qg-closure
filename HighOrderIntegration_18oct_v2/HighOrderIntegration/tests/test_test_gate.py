@@ -64,9 +64,10 @@ def test_training_paths_touching_data_test_raise():
             assert len(list(datasets.iter_records('val', role='val'))) == 1
     finally: REGISTRY.pop('_stub', None)
 
-def test_record_groups_only_T1_T2_T3_T5():
-    assert datasets.RECORD_TEST_GROUPS == ('T1', 'T2', 'T3', 'T5')
-    for g in ('T6', 'T0', 'T4', 'T0campaign', 'T3sweep'):
+def test_record_groups_only_T1_T2_T3_T5_T6():
+    assert datasets.RECORD_TEST_GROUPS == ('T1', 'T2', 'T3', 'T5', 'T6')
+    assert datasets.array_plan('T6') and paths.data_dir('T6').endswith(os.path.join('test', 'T6'))
+    for g in ('T0', 'T4', 'T0campaign', 'T3sweep'):
         assert _raises(lambda: datasets.generate_index(g, 0), ValueError)
         assert _raises(lambda: datasets.generate(g), ValueError)
     for g in datasets.RECORD_TEST_GROUPS: datasets.check_record_split(g)
@@ -85,11 +86,20 @@ def test_on_disk_audit_lists_test_folders_and_flags_misplacement():
             shutil.rmtree(paths.MODELS)
             os.makedirs(os.path.join(paths.DATA, 'T1', 'F1', 'labX')); assert audit_on_disk(verbose=False) != []   # T1 outside data/test
             shutil.rmtree(os.path.join(paths.DATA, 'T1'))
-            os.makedirs(os.path.join(paths.DATA, 'test', 'T6', 'F1', 'labY')); assert audit_on_disk(verbose=False) != []   # T6: no records (R2)
+            os.makedirs(os.path.join(paths.DATA, 'test', 'T6', 'F1', 'labY')); assert audit_on_disk(verbose=False) == []   # T6 records allowed (19 Oct)
             shutil.rmtree(os.path.join(paths.DATA, 'test', 'T6'))
+            os.makedirs(os.path.join(paths.DATA, 'test', 'T4', 'F1', 'labY')); assert audit_on_disk(verbose=False) != []   # T4: rows, no records
+            shutil.rmtree(os.path.join(paths.DATA, 'test', 'T4'))
             os.makedirs(os.path.join(paths.DATA, 'test', 'train', 'F1', 'labZ')); assert audit_on_disk(verbose=False) != []
             shutil.rmtree(os.path.join(paths.DATA, 'test', 'train')); assert audit_on_disk(verbose=False) == []
     finally: REGISTRY.pop('_stub', None)
+
+def test_inexact_L_never_in_train_or_val():
+    from HighOrderIntegration.ml.validation.leak_audit import audit
+    assert audit(verbose=False) == []
+    old = splits.SPLITS['val']; splits.SPLITS['val'] = lambda: old() + [('F1', dict(M=128, Lvar='frozen'), (4,))]
+    try: assert any(b[1] == 'inexact L' for b in audit(verbose=False))
+    finally: splits.SPLITS['val'] = old
 
 def _fake_split(name, S):
     splits.SPLITS[name] = lambda: S
