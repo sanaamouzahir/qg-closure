@@ -167,5 +167,6 @@ def test_group_rows_carry_exact_start_costs_and_compare_table():
             assert abs((r['cost_start'] - r['cost_start1d']) % 4.0) < 1e-9 or abs((r['cost_start'] - r['cost_start1d']) % 4.0 - 4.0) < 1e-9
             from HighOrderIntegration.benchmark.protocols import save_row; save_row(r, 'tab')
         t = compare.table('tab', 'SANAA5-ML', 'ARK3')
-        assert '| scheme | target | cost | cost1d | cost3d |' in t and 'wall' in t and 'speed-up of SANAA5-ML over ARK3' in t
+        assert '| scheme | target | cost | cost1d | cost3d |' in t and 'speed-up of SANAA5-ML over ARK3' in t
+        assert '| wall |' not in t and '| dt_max | dt_stable_rung |' in t      # R6: no wall column until v5; M1: bisected dt_max + rung beside
     finally: paths.RESULTS = saved

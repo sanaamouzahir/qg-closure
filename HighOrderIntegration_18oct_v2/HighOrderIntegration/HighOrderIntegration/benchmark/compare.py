@@ -8,7 +8,11 @@ Columns (cost.py; Sanaa's names, 18 Oct evening):
   cost    C_5: solve = 5 f, ML at 30 flops per f-point (1-D MAC price);
   cost1d  C_1: solve = 1 f, ML at 30 flops per f-point (the 1-D price of the 1-D study);
   cost3d  solve = 5 f, ML at 3000 flops per f-point (3-D MAC price);
-  wall    measured seconds at the same target (log-log interpolated like the cost), beside the counts, never a cost.
+  wall    measured seconds at the same target (log-log interpolated like the cost), beside the counts, never a cost;
+          NOT printed while cost.WALL_REPORTED is False (Sanaa R6, 19 Oct: no wall in any table until the v5 banded solver).
+  dt_max  the bisected largest stable step (results/limits/<group>/, cost.dt_max — the same reader as figures.py F-D);
+          '(cap)' = the coarsest ladder rung was already stable; '—' = no limits file. dt_stable_rung = the largest stable
+          LADDER step, printed beside it (not the stability limit).
 "steady" = the run with its counted start removed and the rest scaled to the whole interval (cost.steady_rows, exact in
 every currency: the start's cost per currency is a row field written by benchmark/group.py; rows without it give '—').
 
@@ -20,7 +24,7 @@ import sys, os, math, collections
 from ..io.records import read_rows
 from ..io.naming import parse_label
 from .. import paths
-from .cost import cost_at, steady_rows, COUNTED
+from .cost import cost_at, steady_rows, COUNTED, WALL_REPORTED, dt_max
 TARGETS = (1e-3, 1e-6, 1e-8)
 
 def by_setting(rows):
@@ -53,20 +57,25 @@ def table(group, ours='SANAA5-ML', ref='ARK3', out=None):
     rows = read_rows(paths.results_dir(group)); be = sorted({str(r.get('backend', '?')) for r in rows})
     L = [f'# {group}: cost at target error (back-end {",".join(be)})', '',
          'cost = C_5 (solve = 5 f), cost1d = C_1 (solve = 1 f), cost3d = solve 5 f with ML at the 3-D price (3000 flops per '
-         'f-point; cost and cost1d use 30). steady = start removed. wall = measured seconds at the same target, beside the '
-         'counts, never a cost. [stab] = cost set by a stability limit (a coarser ladder step failed); [floor] = cost set by '
+         'f-point; cost and cost1d use 30). steady = start removed. '
+         + ('wall = measured seconds at the same target, beside the counts, never a cost. ' if WALL_REPORTED else
+            'Wall time is not reported until the v5 banded solver (R6). ')
+         + 'dt_max = bisected stability limit ((cap) = coarsest rung already stable); dt_stable_rung = largest stable ladder step. '
+         '[stab] = cost set by a stability limit (a coarser ladder step failed); [floor] = cost set by '
          'the coarsest ladder step (not a stability limit). — = target not reached / not reconstructable. '
          'ETDRK4 / EXPRB43 (dense phi-functions) are run only to M = 512.', '']
-    head = ['scheme', 'target'] + list(COUNTED) + [f'steady({k})' for k in COUNTED] + ['wall', 'dt_max']
+    head = ['scheme', 'target'] + list(COUNTED) + [f'steady({k})' for k in COUNTED] + (['wall'] if WALL_REPORTED else []) + ['dt_max', 'dt_stable_rung']
     for setting, rs in sorted(by_setting(rows).items()):
         schemes = sorted({r['scheme'] for r in rs}); st_rows = {k: steady_rows(rs, key=k) for k in COUNTED}
         L += [f'## {setting}', '', '| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)]
         for s in schemes:
             sr = [r for r in rs if r['scheme'] == s]; st = [r for r in sr if _ok(r)]
-            dmax = f"{max(r['dt'] for r in st):.2e}" if st else '—'
+            v, capped = dt_max(group, sr, s, missing='none')
+            dmax = f'{v:.2e}' + (' (cap)' if capped else '') if v is not None else '—'
+            drung = f"{max(r['dt'] for r in st):.2e}" if st else '—'
             for t in TARGETS:
                 cells = [_cell(sr, t, k)[0] for k in COUNTED] + [_cell([r for r in st_rows[k] if r['scheme'] == s], t, k)[0] for k in COUNTED]
-                cells += [_cell(sr, t, 'wall', digits=2)[0], dmax]
+                cells += ([_cell(sr, t, 'wall', digits=2)[0]] if WALL_REPORTED else []) + [dmax, drung]
                 L.append(f'| {s} | {t:.0e} | ' + ' | '.join(cells) + ' |')
         L.append('')
         for rf in refs:

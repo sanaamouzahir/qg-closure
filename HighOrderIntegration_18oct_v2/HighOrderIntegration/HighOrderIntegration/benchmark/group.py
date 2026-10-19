@@ -13,9 +13,14 @@ them). Each Nt is one protocols.run_one (frozen rules: ramp start, Radau referen
 is kept: stop once err <= FLOOR at two stable points. After the ladder the largest stable step is bisected
 (protocols.stability_limit) and stored by protocols.save_limit in results/limits/<group>/ (read by figures.fig_D).
 Adaptive settings ('tol', ...) run protocols.run_adaptive per tolerance. Resumable: an Nt whose row file already exists is
-read, not rerun. ETDRK4 / EXPRB43 (dense phi-functions) are not paired with settings of M > 512 (18 Oct 18:55).
+read, not rerun, and when every rung was read and the limits file exists the bisection is not redone (review L2).
+Forced rerun (Sanaa R6: wall rows at M >= 512 are redone after the v5 banded solver): HOI_RERUN_MMIN=<M> reruns and
+overwrites every rung of settings with M >= <M> (and redoes the bisection); unset = resume as above.
+References: when benchmark/refcache.py has a cached Radau reference for the setting (M >= 2048 job, orcd_refcache.sbatch) it
+is installed first; the reference is the identical object Equation.reference() would compute.
+ETDRK4 / EXPRB43 (dense phi-functions) are not paired with settings of M > 512 (18 Oct 18:55).
 
-Three fields are added to each constant-step row (protocols.py is not changed):
+Three fields are added to each constant-step row (by this module; the frozen protocol rules are not changed here):
   nMAC_start   ML multiply-accumulates spent in the start (counted at the end of practical_start; 0 for one-step schemes,
                whose ramp runs inside advance and has no ML),
   cost_start3d the start's counted cost in the 3-D MAC currency = cost_start - 2 nMAC_start / (n * 30) + 2 nMAC_start / (n * 3000),
@@ -28,6 +33,9 @@ from ..integrators.base import Counters
 from .protocols import run_one, run_adaptive, save_row, save_limit, stability_limit, FLOOR
 from ..io.naming import run_label
 from .. import paths
+from . import refcache
+from .cost import limit_path
+from ..io.naming import physics_label
 
 DENSE_PHI = ('ETDRK4', 'EXPRB43'); DENSE_PHI_MAX_M = 512      # dense phi-functions: run only to M = 512 (18 Oct 18:55)
 
@@ -70,22 +78,29 @@ def run_one_counted(eq, scheme, Nt):
 
 def run_pair(group, setting, scheme, verbose=True, floor=None):
     fam, kw, lad = setting; eq = splits.make_equation(fam, kw); floor = FLOOR if floor is None else floor
+    if refcache.install(eq): print(f'  reference from cache {refcache.cache_path(eq)}', flush=True)   # E.1: M >= 2048 references cached by orcd_refcache.sbatch
     os.makedirs(paths.results_dir(group), exist_ok=True)
     if lad and lad[0] == 'tol':
         for tol in lad[1:]:
             r = run_adaptive(eq, scheme, tol); p = save_row(r, group)
             if verbose: print(f'  {scheme} tol={tol:g} err={r["err"]:.2e} C={r["cost"]:.0f} -> {os.path.basename(p)}', flush=True)
         return
-    nstable = 0; rows = []
+    M = int(getattr(eq, 'M', eq.n)); mmin = os.environ.get('HOI_RERUN_MMIN', '').strip()
+    rerun = bool(mmin) and M >= int(mmin)
+    nstable = 0; rows = []; all_kept = True
     for Nt in campaign_ladder():
         path = _row_path(run_label(eq, Nt=Nt), scheme, group)
-        if os.path.exists(path): r = _read_row(path); how = 'kept'
-        else: r = run_one_counted(eq, scheme, Nt); save_row(r, group); how = 'run'
+        if os.path.exists(path) and not rerun: r = _read_row(path); how = 'kept'
+        else: r = run_one_counted(eq, scheme, Nt); save_row(r, group); how = 'rerun' if rerun else 'run'; all_kept = False
         rows.append(r)
         if verbose: print(f'  {scheme:16s} Nt={Nt:5d} err={r["err"]:.2e} ({how})', flush=True)
         if r['stable'] and not r['rejected_regime']:
             nstable += 1
             if r['err'] <= floor and nstable >= 2: break
+    lp = limit_path(group, physics_label(eq), M, scheme)
+    if all_kept and os.path.exists(lp):
+        if verbose: print(f'  {scheme:16s} limit kept -> {os.path.basename(lp)}', flush=True)
+        return
     lim = stability_limit(eq, scheme, rows); p = save_limit(lim, eq, scheme, group)
     if verbose: print(f'  {scheme:16s} dt_max={lim["dt_max"]:.4e} capped={lim["capped"]} -> {os.path.basename(p)}', flush=True)
 

@@ -7,8 +7,15 @@ Counted currencies on every row (names fixed by Sanaa, 18 Oct evening):
   'cost'   C_5: r_heat = 5 (solve = 5 f), ML at 30 flops per f-point;
   'cost1d' C_1: r_heat = 1 (a 1-D tridiagonal solve costs about one f), ML at 30 flops per f-point;
   'cost3d' r_heat = 5, ML at 3000 flops per f-point (the declared 3-D right-hand side).
-'wall' is the measured wall time (one run, one core) and is reported beside the counts, never alone."""
-import math
+'wall' is the measured wall time (one run, one core) and is reported beside the counts, never alone.
+WALL_REPORTED = False (Sanaa R6, 19 Oct): until the v5 banded solver lands, wall stays in the rows but goes into NO table or
+figure (compare.py, figures.py read this one constant).
+dt_max(): the ONE reader of the bisected stability limit (results/limits/<group>/, written by protocols.save_limit through
+benchmark/group.py); compare.py and figures.py both use it (review M1, 19 Oct)."""
+import os, json, math
+from .. import paths
+from ..io.naming import parse_label
+WALL_REPORTED = False
 CURRENCIES = {'cost': 'C_5', 'cost1d': 'C_1', 'cost3d': 'C_5^{3\\mathrm{D}}', 'wall': 't_{\\mathrm{wall}}'}
 COUNTED = ('cost', 'cost1d', 'cost3d')
 START_KEY = {'cost': 'cost_start', 'cost1d': 'cost_start1d', 'cost3d': 'cost_start3d'}     # the start's cost per currency
@@ -48,3 +55,22 @@ def steady_rows(rows, key='cost'):
         if cs > 0 and ns > 0 and _fin(r.get(key)): r2[key] = max(float(r[key]) - cs, 1.0) * N / ns
         out.append(r2)
     return out
+
+def limit_path(group, physics, M, scheme):
+    """results/limits/<group>/<physics>__N<M>__<scheme>.json — the name protocols.save_limit writes"""
+    return os.path.join(paths.RESULTS, 'limits', group, f'{physics}__N{int(M)}__{scheme}.json')
+
+def dt_max(group, rows, scheme, missing='raise'):
+    """(dt_max, capped) of one (setting, M, scheme) from the bisection file; rows = that pair's rows. (None, False) when no
+    stable row exists or the stored value is not finite and positive. A missing file raises FileNotFoundError
+    (missing='raise') or gives (None, False) (missing='none'); the coarsest stable rung is never substituted for it."""
+    st = [r for r in rows if r['scheme'] == scheme and r['stable'] and not r.get('rejected_regime') and r['err'] > 0]
+    if not st: return None, False
+    fn = limit_path(group, parse_label(st[0]['label'])['physics'], st[0]['M'], scheme)
+    if not os.path.exists(fn):
+        if missing == 'raise': raise FileNotFoundError(f'no stability limit {fn} (run the ladder through benchmark/group.py or run.py ladder)')
+        return None, False
+    with open(fn) as fh: d = json.load(fh)
+    v = float(d['dt_max'])
+    if not (math.isfinite(v) and v > 0): return None, False
+    return v, bool(d.get('capped', False))

@@ -3,8 +3,9 @@ from the row files of a results group (results/rows/<group>/) and the coefficien
 PDF and its companion CSV (every plotted number with the row file it came from) to results/figures/<group>/.
 
   python -m HighOrderIntegration.benchmark.figures S  <group>                 # stability regions (coefficients only)
-  python -m HighOrderIntegration.benchmark.figures M  <group> [cost|cost1d|wall]   # cost at fixed error vs M
-  python -m HighOrderIntegration.benchmark.figures E  <group> [cost|cost1d|wall]   # cost vs error, one figure per (setting, M)
+  python -m HighOrderIntegration.benchmark.figures M  <group> [cost|cost1d]   # cost at fixed error vs M
+  python -m HighOrderIntegration.benchmark.figures E  <group> [cost|cost1d]   # cost vs error, one figure per (setting, M)
+  (currency 'wall' only when cost.WALL_REPORTED is True: Sanaa R6, 19 Oct — no wall figure until the v5 banded solver)
   python -m HighOrderIntegration.benchmark.figures D  <group>                 # step size vs stiffness
   python -m HighOrderIntegration.benchmark.figures all <group>               # everything, both currencies
 
@@ -21,7 +22,7 @@ from ..io.records import read_rows
 from ..io.naming import parse_label
 from ..integrators.registry import FIGURE_SET
 from .. import paths
-from .cost import cost_at, CURRENCIES
+from .cost import cost_at, CURRENCIES, WALL_REPORTED, dt_max as _limit
 from . import stability_regions as SR
 
 TARGETS = (1e-3, 1e-6, 1e-8)
@@ -126,7 +127,11 @@ def fig_S(group, zLs=(-1.0, -10.0, -100.0, -1000.0), n_re=401, n_im=802, schemes
     return out + '.png'
 
 # ============================================================ F-M ============================================================
+def _no_wall(currency):
+    if currency == 'wall' and not WALL_REPORTED: raise ValueError('wall is not plotted until the v5 banded solver (Sanaa R6, 19 Oct; cost.WALL_REPORTED)')
+
 def fig_M(group, currency='cost', targets=TARGETS):
+    _no_wall(currency)
     plt.rcParams.update(STYLE); rows = read_rows(paths.results_dir(group)); G = _groups(rows); outs = []
     by_phys = collections.defaultdict(dict)
     for (phys, M), rs in G.items(): by_phys[phys][M] = rs
@@ -154,6 +159,7 @@ def fig_M(group, currency='cost', targets=TARGETS):
 
 # ============================================================ F-E ============================================================
 def fig_E(group, currency='cost', schemes=None):
+    _no_wall(currency)
     plt.rcParams.update(STYLE); rows = read_rows(paths.results_dir(group)); G = _groups(rows); outs = []
     for (phys, M), rs in sorted(G.items()):
         r0 = rs[0]; fam = r0['family']; params = _params(r0)
@@ -186,14 +192,7 @@ def _dt_max(group, rs, nm):
     """largest stable step: the bisection result stored by the ladder (protocols.save_limit -> results/limits/<group>/,
     written by benchmark/group.py and run.py ladder); capped = the ladder's coarsest rung was already stable. A missing
     limits file is an error: the coarsest stable rung is not the stability limit, so there is no fallback to it."""
-    st = _stable(rs)
-    if not st: return None, False
-    lab = parse_label(st[0]['label']); fn = os.path.join(paths.RESULTS, 'limits', group, f"{lab['physics']}__N{int(st[0]['M'])}__{nm}.json")
-    if not os.path.exists(fn): raise FileNotFoundError(f'figures.fig_D: no stability limit {fn} (run the ladder through benchmark/group.py or run.py ladder)')
-    with open(fn) as fh: d = json.load(fh)
-    v = float(d['dt_max'])
-    if not (math.isfinite(v) and v > 0): return None, False
-    return v, bool(d.get('capped', False))
+    return _limit(group, rs, nm, missing='raise')        # cost.dt_max: the one reader, shared with compare.py (M1)
 def fig_D(group, families=('F1', 'F2', 'F5'), targets=TARGETS):
     plt.rcParams.update(STYLE); rows = read_rows(paths.results_dir(group)); G = _groups(rows); outs = []
     for fam in families:
@@ -230,7 +229,7 @@ def fig_D(group, families=('F1', 'F2', 'F5'), targets=TARGETS):
 
 def make_all(group):
     outs = [fig_S(group)]
-    for cur in ('cost', 'cost1d', 'wall'): outs += fig_M(group, cur) + fig_E(group, cur)
+    for cur in ('cost', 'cost1d') + (('wall',) if WALL_REPORTED else ()): outs += fig_M(group, cur) + fig_E(group, cur)
     return outs + fig_D(group)
 
 if __name__ == '__main__':
