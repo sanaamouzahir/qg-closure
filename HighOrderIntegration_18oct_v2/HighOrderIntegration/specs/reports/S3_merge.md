@@ -2,7 +2,7 @@
 
 Date: 2026-10-19. Git root `C:\Users\mouza\Downloads\qg-closure`, branch `e1-land`.
 Commit 1 = `b2dadf0c` "HOI v3 tree as of 18 Oct (pre-v4 merge)" (supervisor, Sanaa-authorised); recorded in `specs/DECISIONS.md` (2026-10-19 13:40 merge).
-Commit 2 = the commit that adds this file (hash in the merge agent's hand-back; see `git log -- specs/reports/S3_merge.md`) "HOI v4 merge (git apply v3_to_v4.patch + hand-merge)".
+Commit 2 = `7cc405a6` "HOI v4 merge (git apply v3_to_v4.patch + hand-merge)", pushed to origin e1-land (b2dadf0c..7cc405a6); 27 files, all under HighOrderIntegration_18oct_v2/. (This hash line was added after the commit; it is uncommitted.) "HOI v4 merge (git apply v3_to_v4.patch + hand-merge)".
 
 ## 1. Patch result
 
