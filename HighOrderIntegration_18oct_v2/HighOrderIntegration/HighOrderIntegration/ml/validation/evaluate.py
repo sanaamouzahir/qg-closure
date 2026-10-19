@@ -72,7 +72,7 @@ def evaluate_predictor(name, recs):
 
 if __name__ == '__main__':
     a = sys.argv[1:]; split = a[0]; opt = lambda k: a[a.index(k) + 1] if k in a else None
-    recs = datasets.clean(datasets.load_many(split)); out_rows = []
+    recs = datasets.clean(datasets.load_many(split, role='eval')); out_rows = []      # role eval: may read data/test (gate, R2)
     if opt('--estimator'):
         print('estimator', opt('--estimator'), '(family, M, Nt): rms log-error, max, count, skipped')
         for k, v in evaluate_estimator(opt('--estimator'), recs).items():

@@ -43,10 +43,11 @@ and `HOI_ROOT` (default `/home/sanaamz/scratch/HighOrderIntegration`; `$SCRATCH`
 SPLIT=train bash scripts/orcd_generate.sbatch            # plan only (train = 10 chunks)
 SPLIT=train CHUNK=0 bash scripts/orcd_generate.sbatch    # submit chunk 0; the next one when it has drained
 SPLIT=val CHUNK=all bash scripts/orcd_generate.sbatch    # 24 settings
-SPLIT=T1 CHUNK=all bash scripts/orcd_generate.sbatch     # test-group records: T1 (26), T2 (6), T5 (36); T3 parked, T6 excluded
-python -m HighOrderIntegration.ml.training.datasets qc train     # finished / failed (with fail message) / missing
+SPLIT=T1 CHUNK=all bash scripts/orcd_generate.sbatch     # test-group records -> data/test/<group>/: T1 (26), T2 (6), T3 (6, M 2048/4096, 12 h), T5 (36); T6 excluded (inexact L)
+python -m HighOrderIntegration.ml.training.datasets qc train     # finished / failed / missing; empty runs per (family, M, Nt); exit 3 = R3 STOP
 python -m HighOrderIntegration.ml.validation.leak_audit --on-disk   # fails on overlap AND on a missing or empty data root
 ```
+Test records are evaluation-only: every loader takes `role=` (default `train`); a training-side role touching data/test raises `TestDataAccess`; only `evaluate.py` (`role='eval'`) reads them.
 Failed runs (meta `finished=false`, `fail` = the message) are rerun on resubmission (`--retry-failed`; `RETRY_FAILED=0` turns
 it off). Legacy splits (`legacy_*`) are written under their own root `HOI_DATA_LEGACY` (default `$HOI_ROOT/data_legacy`).
 They reuse train/val run labels by design, so keeping them out of `data/` keeps the strict on-disk audit meaningful.

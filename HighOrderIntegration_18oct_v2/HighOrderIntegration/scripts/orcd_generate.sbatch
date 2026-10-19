@@ -15,7 +15,7 @@
 #     SPLIT=train CHUNK=3   bash scripts/orcd_generate.sbatch  # submits chunk 3 only
 #     DRY_RUN=1 ... prints the sbatch lines instead of running them.
 #   The plan comes from `datasets array_plan SPLIT`: chunks of <= 400 tasks (ORCD MaxSubmitJobs = 500 per user and every
-#   array task counts), 8G for M = 1024 settings, 4G otherwise. Task k of a chunk runs setting OFFSET + STRIDE*k, so the
+#   array task counts), 8G for M >= 1024 settings, 4G otherwise; --time 12:00:00 for M >= 2048 (T3), 02:00:00 otherwise. Task k of a chunk runs setting OFFSET + STRIDE*k, so the
 #   indices are always those of splits.settings(SPLIT). train = 10 chunks (0..9): submit the next chunk when the
 #   previous one has drained (squeue), never more than ~400 tasks queued at once.
 #
@@ -24,11 +24,12 @@
 #   (task index = OFFSET + array id):  SPLIT=val OFFSET=0 sbatch --array=0-23 --mem=4G scripts/orcd_generate.sbatch
 #   (run `mkdir -p logs` first in that case). The submit mode adds STRIDE only to keep the 8G (M = 1024) tasks apart.
 #
-# Test-group records (Sanaa ruling 18 Oct): SPLIT=T1 (interpolation, 26 settings), T2 (physics extrapolation, 6),
-# T5 (equation transfer, F5, 36), each with CHUNK=all. T3 (resolution, M = 2048/4096) is PARKED until a banded L exists
-# and T6 (inexact L) is EXCLUDED: both are refused unless ALLOW_PARKED=1. T7 (adaptive) has no records.
-# T0campaign / T3sweep (and any T3*/T6* name) are benchmark-ladder groups only, never records (ruling 18 Oct evening):
-# refused the same way.
+# Test-group records (ruling R2, 19 Oct; evaluation only, written to $HOI_ROOT/data/test/<group>/): SPLIT=T1
+# (interpolation, 26 settings), T2 (physics extrapolation, 6), T3 (resolution, M = 2048/4096, 6 settings, Banded
+# back-end, 12 h), T5 (equation transfer, F5, 36), each with CHUNK=all. ONLY these four (datasets.RECORD_TEST_GROUPS).
+# Refused unless ALLOW_PARKED=1: T6 (inexact L: "still excluded: inexact L"), T0 / T4 (rows only), T0campaign / T3sweep
+# (benchmark ladders = rows, never records). T7 (adaptive) has no records. Training never reads data/test (the role
+# gate in datasets.py raises TestDataAccess).
 #
 # Environment (all optional except where stated):
 #   VENV       venv to activate (default: the existing ORCD JAX venv, ruling 3). Error if it has no bin/activate.
@@ -57,14 +58,15 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
   # ---------------- SUBMIT mode ----------------
   cd "$(dirname "$0")/.."                       # repo root: the package is imported from here (not installed)
   mkdir -p logs                                 # Slurm opens --output before the job starts: logs/ must exist now
-  case "$SPLIT" in T0campaign|T3*|T6*) if [ "${ALLOW_PARKED:-0}" != 1 ]; then echo "ERROR: $SPLIT is parked/excluded (ruling 18 Oct); ALLOW_PARKED=1 to override" >&2; exit 2; fi ;; esac
+  PARKED=""
+  case "$SPLIT" in train|val|legacy_*|T1|T2|T3|T5) ;; *) if [ "${ALLOW_PARKED:-0}" != 1 ]; then echo "ERROR: $SPLIT gets no records (ruling R2: test record groups are T1 T2 T3 T5; T6 inexact L excluded; T0campaign/T3sweep are rows); ALLOW_PARKED=1 to override" >&2; exit 2; fi; PARKED="--allow-parked" ;; esac
   PLAN="$(python3 -m HighOrderIntegration.ml.training.datasets array_plan "$SPLIT")"
   if [ -z "$PLAN" ]; then echo "ERROR: $SPLIT has no constant-step settings (no records by design)" >&2; exit 2; fi
-  echo "plan for $SPLIT (chunk mem offset stride ntasks indices); HOI_ROOT=$HOI_ROOT"; echo "$PLAN"
+  echo "plan for $SPLIT (chunk mem time offset stride ntasks indices); HOI_ROOT=$HOI_ROOT"; echo "$PLAN"
   [ -z "${CHUNK:-}" ] && { echo "nothing submitted: set CHUNK=<n> or CHUNK=all"; exit 0; }
-  echo "$PLAN" | while read -r c mem off stride n span; do
+  echo "$PLAN" | while read -r c mem tlim off stride n span; do
     if [ "$CHUNK" != all ] && [ "$CHUNK" != "$c" ]; then continue; fi
-    cmd=(sbatch --array=0-$((n - 1))%"${THROTTLE:-200}" --mem="$mem" --export=ALL,SPLIT="$SPLIT",OFFSET="$off",STRIDE="$stride",VENV="$VENV",HOI_ROOT="$HOI_ROOT",HOI_DATA_LEGACY="$HOI_DATA_LEGACY",RETRY_FAILED="${RETRY_FAILED:-1}" scripts/orcd_generate.sbatch)
+    cmd=(sbatch --array=0-$((n - 1))%"${THROTTLE:-200}" --mem="$mem" --time="$tlim" --export=ALL,SPLIT="$SPLIT",OFFSET="$off",STRIDE="$stride",VENV="$VENV",HOI_ROOT="$HOI_ROOT",HOI_DATA_LEGACY="$HOI_DATA_LEGACY",RETRY_FAILED="${RETRY_FAILED:-1}",PARKED="$PARKED" scripts/orcd_generate.sbatch)
     if [ "${DRY_RUN:-0}" = 1 ]; then echo "DRY_RUN: ${cmd[*]}"; else echo "chunk $c ($span):"; "${cmd[@]}"; fi
   done
   exit 0
@@ -76,4 +78,4 @@ cd "$SLURM_SUBMIT_DIR"; mkdir -p logs
 IDX=$(( ${OFFSET:-0} + ${STRIDE:-1} * SLURM_ARRAY_TASK_ID ))
 RETRY=""; [ "${RETRY_FAILED:-1}" = 1 ] && RETRY="--retry-failed"
 echo "split=$SPLIT setting=$IDX (offset ${OFFSET:-0} stride ${STRIDE:-1} task $SLURM_ARRAY_TASK_ID) HOI_ROOT=$HOI_ROOT host=$(hostname)"
-python3 -m HighOrderIntegration.ml.training.datasets generate_index "$SPLIT" "$IDX" $RETRY
+python3 -m HighOrderIntegration.ml.training.datasets generate_index "$SPLIT" "$IDX" $RETRY ${PARKED:-}
