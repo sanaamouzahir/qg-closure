@@ -10,11 +10,14 @@
 
   python -m HighOrderIntegration.ml.training.acceptance_jax fixed-epoch <est|pred>  -> D5_fixed_epoch.json + D5_fixed_epoch_<net>.csv
 
-D.5.2 (Sanaa rulings 18 Oct; the evening ruling replaced the band-only rule): numpy and JAX trainers on the SAME
+D.5.2 (Sanaa ruling 19 Oct, R1; replaces the 18 Oct 1e-10-at-every-epoch rule): numpy and JAX trainers on the SAME
 regenerated legacy data. PASS per net iff
-  (1) FIXED-EPOCH CURVES MATCH: 50 epochs, no early stopping, same seed, same init and batch order, each framework loading
-      the data through its own code path; inputs identical and per-epoch train AND val losses within 1e-10 relative at
-      every epoch; AND
+  (1) FIXED-EPOCH CURVES MATCH (curve_rule): 50 epochs, no early stopping, same seed, same init and batch order, each
+      framework loading the data through its own code path, inputs identical, all values finite. The gate also trains a
+      CONTROL itself: JAX vs JAX with every init weight moved by one ulp (np.nextafter), same data and batch order.
+      Divergence onset = the first epoch where the control gap (train or val, relative) exceeds 1e-12 (None if never).
+      (a) before onset: numpy-vs-JAX train AND val gaps <= 1e-12 relative at every epoch;
+      (b) from onset on: at every epoch, each gap <= max(10 x the control gap of the same curve, 1e-12); AND
   (2) the pre-registered seeds 0..4 of each framework (exact seed sets, finite values; anything else is FAIL), early
       stopped as usual, satisfy |mean_jax - mean_numpy| <= 2 sigma_numpy (sample std, ddof 1).
 A JAX seed outside [min_numpy - sigma, max_numpy + sigma] is then ACCEPTED (the curves show the port is exact and the
@@ -188,13 +191,49 @@ def verdict(np_vals, jax_vals, np_seeds=None, jax_seeds=None):
     return dict(mean_numpy=float(a.mean()), sigma_numpy=s, mean_jax=float(b.mean()), mean_diff=float(b.mean() - a.mean()), band=[lo, hi],
                 mean_within_2sigma=bool(c1), all_jax_in_band=c2, passed=bool(c1 and c2))
 
-FIXED_EPOCHS, CURVE_TOL = 50, 1e-10           # Sanaa ruling 18 Oct evening: 50 epochs, round-off agreement at EVERY epoch
+FIXED_EPOCHS, CURVE_TOL, CTRL_RATIO = 50, 1e-12, 10.0   # Sanaa ruling 19 Oct (R1): round-off before onset, <= 10x control after
+CURVE_RULE = 'R1-19oct: onset = first epoch control gap > 1e-12; before onset gap <= 1e-12; after, gap <= max(10 x control, 1e-12)'
+
+def _rel(a, b):
+    return np.abs(a - b) / np.maximum(np.abs(a), 1e-300)
+
+def curve_rule(hn, hj, hc, epochs=FIXED_EPOCHS, tol=CURVE_TOL, ratio=CTRL_RATIO):
+    """R1 (19 Oct). hn, hj, hc: per-epoch (train, val) losses of numpy, JAX and the one-ulp JAX control. gap = |n - j| / |n|,
+    control gap = |c - j| / |j|, per curve. Raises if no value is finite; any non-finite value is a FAIL."""
+    N, J, C = (np.asarray(h, float).reshape(-1, 2) for h in (hn, hj, hc))
+    allv = np.concatenate([N.ravel(), J.ravel(), C.ravel()])
+    if not np.any(np.isfinite(allv)): raise ValueError('curve_rule: no finite loss value in any curve')
+    base = dict(rule=CURVE_RULE, tol=tol, ratio=ratio, epochs=epochs)
+    if not (len(N) == len(J) == len(C) == epochs): return dict(base, passed=False, why=f'curve lengths {len(N)}, {len(J)}, {len(C)} != {epochs}')
+    if not np.all(np.isfinite(allv)): return dict(base, passed=False, why='non-finite loss value in a curve')
+    g, c = _rel(N, J), _rel(J, C)
+    over = np.flatnonzero(c.max(1) > tol); onset = int(over[0]) if len(over) else None
+    pre = np.arange(epochs) < (onset if onset is not None else epochs)
+    bad_a = [int(e) for e in np.flatnonzero(pre & (g.max(1) > tol))]
+    bad_b = [int(e) for e in np.flatnonzero(~pre & np.any(g > np.maximum(ratio * c, tol), 1))]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        r = np.where(g <= tol, 0.0, g / c)                              # gaps at round-off count as ratio 0
+    rpost = r[~pre].max(1) if np.any(~pre) else np.zeros(0)
+    ib = np.flatnonzero(g.max(1) > tol)
+    return dict(base, passed=not bad_a and not bad_b, onset_epoch=onset, first_gap_over_tol=int(ib[0]) if len(ib) else None,
+                epochs_failing_a=bad_a, epochs_failing_b=bad_b,
+                max_gap_pre_onset=float(g[pre].max()) if np.any(pre) else None,
+                max_ratio_post_onset=float(rpost.max()) if len(rpost) else None,
+                epoch_max_ratio=int(np.flatnonzero(~pre)[int(np.argmax(rpost))]) if len(rpost) else None,
+                final_gap=[float(g[-1, 0]), float(g[-1, 1])], final_control_gap=[float(c[-1, 0]), float(c[-1, 1])],
+                why='curves match (R1)' if not bad_a and not bad_b else
+                    (f'gap > {tol:g} before onset at epochs {bad_a}' if bad_a else '') + ('; ' if bad_a and bad_b else '') +
+                    (f'gap > {ratio:g} x control after onset at epochs {bad_b}' if bad_b else ''))
+
+def _ulp(params):
+    return [np.nextafter(np.asarray(p, float), np.inf) for p in params]
 
 def fixed_epoch(net, epochs=FIXED_EPOCHS, seed=0, tol=CURVE_TOL):
     """the D.5 curve check: numpy and JAX trained for a FIXED number of epochs (no early stopping), same seed, same init,
     same batch order, each framework loading the data through its own code path (numpy: load_many + clean + build;
-    jax: iter_records). PASS iff the inputs are identical and the per-epoch train AND val losses agree to tol relative
-    at every epoch. Writes D5_fixed_epoch_<net>.csv (side by side) and the result into D5_fixed_epoch.json."""
+    jax: iter_records), plus the one-ulp JAX-vs-JAX control. PASS iff the inputs are identical and curve_rule (R1, 19 Oct)
+    passes. Writes D5_fixed_epoch_<net>.csv (numpy/jax/control losses,
+    rel_gap_train, rel_gap_val, ctrl_gap_train, ctrl_gap_val) and the result into D5_fixed_epoch.json."""
     from .. import models_jax as mj
     from ..models import train as np_train
     from . import datasets, train_estimator as te, train_predictor as tp, train_estimator_jax as tej, train_predictor_jax as tpj
@@ -208,6 +247,8 @@ def fixed_epoch(net, epochs=FIXED_EPOCHS, seed=0, tol=CURVE_TOL):
         _, hn = np_train(nn, (X - mu) / sd, Y, (Xv - mu) / sd, Yv, epochs=epochs, batch=64, lr=2e-3, patience=epochs + 1)   # permutations: default_rng(0)
         pj, info = mj.fit(mj.init(spec, np.random.default_rng(seed)), spec, [((Xj - mu) / sd, Yj)], [((Xvj - mu) / sd, Yvj)], np.random.default_rng(0), 64,
                           epochs=epochs, patience=None)
+        _, ic = mj.fit(_ulp(mj.init(spec, np.random.default_rng(seed))), spec, [((Xj - mu) / sd, Yj)], [((Xvj - mu) / sd, Yvj)], np.random.default_rng(0), 64,
+                       epochs=epochs, patience=None)                    # control: one ulp on the init, same batch order
     else:
         Xp, Yp = tp.build(tr); Xpv, Ypv = tp.build(va); G, Gv = tp._stack(Xp, Yp), tp._stack(Xpv, Ypv)
         Gj, _, _ = tpj.load_groups(TR, None); Gvj, _, _ = tpj.load_groups(VA, None)
@@ -217,27 +258,30 @@ def fixed_epoch(net, epochs=FIXED_EPOCHS, seed=0, tol=CURVE_TOL):
         for q, v in zip(nn.params(), mj.init(spec, rn)): q[...] = v           # = train_predictor.main: one Generator, init then permutations
         _, _, hn = tp.fit_loop(nn, G, Gv, rn, epochs=epochs, patience=None, log=False)
         rj = np.random.default_rng(seed); pj, info = mj.fit(mj.init(spec, rj), spec, list(Gj.values()), list(Gvj.values()), rj, 32, epochs=epochs, patience=None)
-    hj = info['history']; rows = []
-    for e, ((a0, a1), (b0, b1)) in enumerate(zip(hn, hj)):
-        rows.append((e, a0, b0, abs(a0 - b0) / max(abs(a0), 1e-300), a1, b1, abs(a1 - b1) / max(abs(a1), 1e-300)))
-    R = np.array([r[3:4] + r[6:7] for r in rows]) if rows else np.zeros((0, 2))
-    bad = [r[0] for r in rows if not (r[3] <= tol and r[6] <= tol)]
+        rc = np.random.default_rng(seed); _, ic = mj.fit(_ulp(mj.init(spec, rc)), spec, list(Gj.values()), list(Gvj.values()), rc, 32, epochs=epochs, patience=None)
+    hj, hc = info['history'], ic['history']; rows = []
+    for e, ((a0, a1), (b0, b1), (c0, c1)) in enumerate(zip(hn, hj, hc)):
+        rows.append((e, a0, b0, abs(a0 - b0) / max(abs(a0), 1e-300), a1, b1, abs(a1 - b1) / max(abs(a1), 1e-300),
+                     c0, abs(c0 - b0) / max(abs(b0), 1e-300), c1, abs(c1 - b1) / max(abs(b1), 1e-300)))
+    R = np.array([[r[3], r[6]] for r in rows]) if rows else np.zeros((0, 2))
+    cr = curve_rule(hn, hj, hc, epochs=epochs, tol=tol)               # raises if nothing is finite
     finite = bool(len(rows) and np.all(np.isfinite(np.array([r[1:] for r in rows]))))
     res = dict(net=net, epochs=epochs, epochs_compared=len(rows), seed=seed, tol=tol, inputs_identical=bool(same), finite=finite,
                max_rel_train=float(R[:, 0].max()) if len(R) else None, max_rel_val=float(R[:, 1].max()) if len(R) else None,
-               first_epoch_over_tol=bad[0] if bad else None, rel_by_epoch=[[r[0], r[3], r[6]] for r in rows], wall=time.time() - t0,
-               passed=bool(same and finite and len(rows) == epochs and not bad))
+               curve_rule=cr, rel_by_epoch=[[r[0], r[3], r[6], r[8], r[10]] for r in rows], wall=time.time() - t0,
+               passed=bool(same and finite and len(rows) == epochs and cr['passed']))
     csv = _p(f'D5_fixed_epoch_{net}.csv'); os.makedirs(paths.MODELS, exist_ok=True)
     with open(csv, 'w') as fh:
-        fh.write('epoch,numpy_train,jax_train,rel_train,numpy_val,jax_val,rel_val\n')
-        for r in rows: fh.write(','.join([str(r[0])] + [f'{x:.17e}' for x in r[1:]]) + '\n')
+        fh.write('epoch,numpy_train,jax_train,numpy_val,jax_val,ctrl_train,ctrl_val,rel_gap_train,rel_gap_val,ctrl_gap_train,ctrl_gap_val\n')
+        for r in rows: fh.write(','.join([str(r[0])] + [f'{r[i]:.17e}' for i in (1, 2, 4, 5, 7, 9, 3, 6, 8, 10)]) + '\n')
     try: allr = _read('D5_fixed_epoch.json')
     except OSError: allr = dict(nets={})
     allr['nets'][net] = res; allr['fingerprint'] = fingerprint(); allr['date'] = time.strftime('%Y-%m-%d %H:%M')
     allr['passed'] = all(allr['nets'].get(k, {}).get('passed') is True for k in ('est', 'pred'))
     _write('D5_fixed_epoch.json', allr)
-    print(f"fixed-epoch {net}: {len(rows)} epochs, inputs identical {same}, max rel train {res['max_rel_train']:.1e} val {res['max_rel_val']:.1e} "
-          f"(tol {tol:g}) -> {'PASS' if res['passed'] else 'FAIL, first epoch over tol: ' + str(res['first_epoch_over_tol'])}  [{csv}]")
+    print(f"fixed-epoch {net}: {len(rows)} epochs, inputs identical {same}, max rel train {res['max_rel_train']:.1e} val {res['max_rel_val']:.1e}; "
+          f"onset {cr.get('onset_epoch')}, max gap/control after onset {cr.get('max_ratio_post_onset')}, final gap {cr.get('final_gap')} "
+          f"vs control {cr.get('final_control_gap')} -> {'PASS' if res['passed'] else 'FAIL: ' + cr['why']}  [{csv}]")
     return res
 
 def d5_rule(v, curves_ok):
@@ -258,14 +302,15 @@ def compare():
         for fw, rec in (('numpy', n), ('jax', j)): prov += [f'D5_seeds_{fw}_{net}.json: {x}' for x in fingerprint_diff(rec.get('fingerprint'), fp)]
         if n['data_root'] != j['data_root']: raise SystemExit(f'{net}: numpy and jax runs used different data roots ({n["data_root"]} vs {j["data_root"]})')
         nv = {int(r['seed']): r['value'] for r in n['rows']}; jv = {int(r['seed']): r['value'] for r in j['rows']}
-        v = verdict(nv, jv); fn = fe['nets'].get(net, {}); curves = fn.get('passed') is True and fn.get('epochs') == FIXED_EPOCHS and fn.get('tol') == CURVE_TOL; rule = d5_rule(v, curves)
+        v = verdict(nv, jv); fn = fe['nets'].get(net, {}); curves = fn.get('passed') is True and fn.get('epochs') == FIXED_EPOCHS and fn.get('tol') == CURVE_TOL and \
+            (fn.get('curve_rule') or {}).get('rule') == CURVE_RULE; rule = d5_rule(v, curves)
         out[net] = dict(metric=METRIC[net], numpy=nv, jax=jv, band_verdict=v, curves_match=curves, **rule)
         print(f"{net} ({METRIC[net]}): seed | numpy | jax"); [print(f'  {s} | {nv.get(s, float("nan")):.4f} | {jv.get(s, float("nan")):.4f}') for s in sorted(set(nv) | set(jv))]
         if 'reason' not in v:
             print(f"  mean numpy {v['mean_numpy']:.4f} sigma {v['sigma_numpy']:.4f}  mean jax {v['mean_jax']:.4f}  band [{v['band'][0]:.4f}, {v['band'][1]:.4f}]  all in band {v['all_jax_in_band']}")
         print(f"  curves match {curves} -> {'PASS' if rule['passed'] else 'FAIL'} ({rule['why']})")
     if prov: print('inputs not made by this code/data (rerun to refresh them):', *prov, sep='\n  ')
-    res = dict(check='D.5.2 (ruling 18 Oct evening): fixed-epoch curves match AND 5-seed |dmean| <= 2 sigma_numpy', nets=out, provenance_problems=prov,
+    res = dict(check='D.5.2 (ruling 19 Oct, R1): fixed-epoch curves match (round-off before onset, <= 10x one-ulp control after) AND 5-seed |dmean| <= 2 sigma_numpy', nets=out, provenance_problems=prov,
                band_exceptions=[k for k, v in out.items() if v['band_exception']], passed=all(v['passed'] for v in out.values()) and not prov,
                fingerprint=fp, date=time.strftime('%Y-%m-%d %H:%M'))
     _write('D5_seedspread.json', res); return res
@@ -274,10 +319,12 @@ def compare():
 def mark(d53=None):
     from ..validation import leak_audit
     probs = []; fp = fingerprint(); ss = {}
+    fe = {}
     for name, what in (('D5_roundtrip.json', 'round-trip'), ('D5_fixed_epoch.json', 'fixed-epoch curve check'), ('D5_seedspread.json', 'D.5.2 rule')):
         try: r = _read(name)
         except OSError: probs.append(f'no {name}'); continue
         if name == 'D5_seedspread.json': ss = r
+        if name == 'D5_fixed_epoch.json': fe = r
         if r.get('passed') is not True: probs.append(f'{what} did not pass')
         probs += [f'{name} made by other code/data: {x}' for x in fingerprint_diff(r.get('fingerprint'), fp)]
     d53 = d53 or os.environ.get('D53_RESULT')
@@ -292,7 +339,10 @@ def mark(d53=None):
     if probs:
         print('NOT ACCEPTED:', *probs, sep='\n  '); sys.exit(1)
     exc = {k: dict(numpy=v['numpy'], jax=v['jax'], band=v['band_verdict'].get('band')) for k, v in ss['nets'].items() if v.get('band_exception')}
-    return _write(MARKER, dict(accepted=True, rule=ss.get('check'), band_exceptions=exc, fingerprint=fp, models=os.path.abspath(paths.MODELS),
+    curves = {k: {q: (v.get('curve_rule') or {}).get(q) for q in ('rule', 'onset_epoch', 'max_gap_pre_onset', 'max_ratio_post_onset',
+                                                                  'epoch_max_ratio', 'final_gap', 'final_control_gap')}
+              for k, v in fe.get('nets', {}).items()}
+    return _write(MARKER, dict(accepted=True, rule=ss.get('check'), curves=curves, band_exceptions=exc, fingerprint=fp, models=os.path.abspath(paths.MODELS),
                                model_names=MODEL_NAMES, d53=d53, date=time.strftime('%Y-%m-%d %H:%M')))
 
 def marker_problems():

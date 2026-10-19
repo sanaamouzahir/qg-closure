@@ -11,7 +11,8 @@
 #
 #  MODE=accept  sbatch scripts/orcd_train.sbatch
 #     The D.5 acceptance runs on the LEGACY data (HOI_DATA_LEGACY): round-trip test, the FIXED-EPOCH curve check (numpy
-#     vs JAX, 50 epochs, same seed and batch order, every epoch within 1e-10; ruling 18 Oct evening), the 5-seed numpy and
+#     vs JAX, 50 epochs, same seed and batch order, plus a one-ulp JAX-vs-JAX control; ruling 19 Oct R1: <= 1e-12 before the
+#     control's divergence onset, <= 10x the control gap after), the 5-seed numpy and
 #     JAX early-stopped runs of both nets, the D.5.2 rule (curves match AND |dmean| <= 2 sigma_numpy), and the seed-0 JAX nets saved as estimator3_jaxlegacy and
 #     predictor3_jaxlegacy (for the D.5.3 regression of SANAA5-ML-jaxlegacy). It writes D5_*.json in HOI_MODELS but
 #     NOT the marker: after D.5.3 has passed, run on a CPU node (no JAX needed):
@@ -49,7 +50,7 @@ LEG="--train legacy_train_small,legacy_train_small2,legacy_burgers_small --val l
 if [ "$MODE" = accept ]; then
     $ACC roundtrip
     $ACC fixed-epoch est  || { echo "ACCEPTANCE FAILED: estimator fixed-epoch curves (see $HOI_MODELS/D5_fixed_epoch_est.csv)"; exit 1; }
-    $ACC fixed-epoch pred || { echo "ACCEPTANCE FAILED: predictor fixed-epoch curves (see $HOI_MODELS/D5_fixed_epoch_pred.csv); a lockstep run is needed"; exit 1; }
+    $ACC fixed-epoch pred || { echo "ACCEPTANCE FAILED: predictor fixed-epoch curves (see $HOI_MODELS/D5_fixed_epoch_pred.csv); see lockstep_jax.py for a step-by-step diagnosis"; exit 1; }
     $ACC seeds numpy est --workers 5 &  P1=$!          # CPU, in parallel with the GPU runs below
     $ACC seeds numpy pred --workers 5 & P2=$!
     $ACC seeds jax est

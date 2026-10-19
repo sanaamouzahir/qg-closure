@@ -17,4 +17,4 @@ def test_rejected_step_records_are_dropped():
 
 def test_accepted_run_record_count_unchanged():
     eq, rec, c, u = _run('F1', dict(M=128), 16)
-    assert c.nsubfb == 0 and len(rec) == c.nsteps == 13         # Nt - 3, the pre-fix count (pilot 18 Oct)
+    assert c.nsubfb == 0 and len(rec) == c.nsteps == 13         # expects Nt - 3 (current ramp start); the 18 Oct exact start gave Nt - 2 (DECISIONS 19 Oct)

@@ -168,3 +168,21 @@ def test_fixed_epoch_curves_estimator_tiny():
     _, info = mj.fit(mj.init(spec, np.random.default_rng(4)), spec, [(X, Y)], [(Xv, Yv)], np.random.default_rng(0), 64, epochs=5, patience=None)
     assert len(hn) == len(info['history']) == 5
     for (a0, a1), (b0, b1) in zip(hn, info['history']): assert abs(a0 - b0) <= 1e-10 * a0 and abs(a1 - b1) <= 1e-10 * a1
+
+def test_curve_rule_r1():
+    """R1 (19 Oct): round-off (<= 1e-12) before the control's onset, <= 10x the one-ulp control after; finite guards"""
+    E = 50; e = np.arange(E); base = np.stack([1.0 / (1 + e), 2.0 / (1 + e)], 1)       # (train, val)
+    grow = np.where(e < 20, 1e-15, 3e-15 * 10.0 ** ((e - 20) / 4.0))[:, None]          # control gap: crosses 1e-12 at epoch 31
+    J = base; C = J * (1 + grow); ok = J * (1 + grow / 5)                               # numpy 5x closer than the control
+    r = acc.curve_rule(ok, J, C)
+    assert r['passed'] is True and r['onset_epoch'] == 31 and r['max_ratio_post_onset'] < 10 * (1 + 1e-9)
+    assert abs(r['final_gap'][1] / r['final_control_gap'][1] - 0.2) < 1e-3
+    assert acc.curve_rule(J * (1 + 20 * grow), J, C)['epochs_failing_b']                   # 20x the control after onset: FAIL
+    early = ok.copy(); early[10] *= 1 + 5e-12; ra = acc.curve_rule(early, J, C)             # gap above round-off before onset: FAIL
+    assert ra['passed'] is False and ra['epochs_failing_a'] == [10]
+    quiet = acc.curve_rule(J * (1 + 1e-15), J, J)                                           # control never diverges: no onset
+    assert quiet['passed'] is True and quiet['onset_epoch'] is None
+    assert acc.curve_rule(ok[:49], J, C)['passed'] is False                                 # wrong epoch count
+    nan = ok.copy(); nan[3, 0] = np.nan; assert acc.curve_rule(nan, J, C)['passed'] is False
+    with pytest.raises(ValueError): acc.curve_rule(np.full((E, 2), np.nan), np.full((E, 2), np.nan), np.full((E, 2), np.inf))
+    assert acc.CURVE_TOL == 1e-12 and acc.CTRL_RATIO == 10.0
