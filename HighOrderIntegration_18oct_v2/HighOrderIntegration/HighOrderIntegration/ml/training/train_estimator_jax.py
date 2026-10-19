@@ -5,7 +5,8 @@ restored. Features and targets come from train_estimator.build (the numpy code p
 the numpy format (models.Net.load reads them); best weights are checkpointed at every improvement.
 
   python -m HighOrderIntegration.ml.training.train_estimator_jax <name> [--train a,b] [--val c,d] [--families F1,F2]
-        [--max-records K] [--balance redistribute|equal] [--seed S] [--epochs E] [--numpy-perm] [--no-gate]
+        [--exclude-M 1024[,512]] [--max-records K] [--balance redistribute|equal] [--seed S] [--epochs E] [--numpy-perm] [--no-gate]
+--exclude-M: drop every run with that grid size M from train AND val (spec D.4 ablation 3, resolution transfer); recorded.
 Startup gate (acceptance_jax.gate): ensemble runs need the on-disk leak audit green and a valid D.5 marker for this
 code/data; --no-gate is accepted only when every split is legacy_* (acceptance runs) and is recorded in the manifest.
 --numpy-perm: draw the batch permutations from default_rng(0) whatever the seed, as numpy train_estimator does
@@ -35,8 +36,8 @@ def write_json(path, obj):
     with open(tmp, 'w') as fh: json.dump(obj, fh, indent=1, default=str)
     os.replace(tmp, path)
 
-def load_xy(split, families, max_records=None, seed=0, policy='redistribute'):
-    stream, info, bal = datasets.load_for_training(split, families, max_records, seed, policy)
+def load_xy(split, families, max_records=None, seed=0, policy='redistribute', exclude_M=None):
+    stream, info, bal = datasets.load_for_training(split, families, max_records, seed, policy, exclude_M=exclude_M)
     X, Y, n = [], [], 0
     for recs in datasets.by_folder(stream):
         x, y = build(recs, ewom=0.3)           # EWom(0) of rHEM3; est_features' own default (7/48, rHEM2) would shift the target
@@ -46,18 +47,19 @@ def load_xy(split, families, max_records=None, seed=0, policy='redistribute'):
     X, Y = np.concatenate(X), np.concatenate(Y); info = dict(info, n_records=n, n_used=len(X))
     return X, Y, info, bal
 
-def main(name, train_split='train', val_split='val', families=None, epochs=400, seed=0, max_records=None, policy='redistribute', numpy_perm=False, no_gate=False):
+def main(name, train_split='train', val_split='val', families=None, epochs=400, seed=0, max_records=None, policy='redistribute', numpy_perm=False, no_gate=False,
+         exclude_M=None):
     from .acceptance_jax import gate
     t0 = time.time(); g = gate(train_split, val_split, no_gate); audit = leak_check(train_split, val_split); print(audit, flush=True)
-    X, Y, sub, bal = load_xy(train_split, families, max_records, seed, policy)
-    Xv, Yv, vinfo, _ = load_xy(val_split, families)                     # val is never subsampled
+    X, Y, sub, bal = load_xy(train_split, families, max_records, seed, policy, exclude_M=exclude_M)
+    Xv, Yv, vinfo, _ = load_xy(val_split, families, exclude_M=exclude_M)   # val is never subsampled; same M filter
     mu, sd = X.mean(0), X.std(0) + 1e-12
     print(f"train {X.shape} val {Xv.shape}; bound-form rms log-error (val) {np.sqrt(np.mean(Yv ** 2)):.3f}", flush=True)
     spec = mj.arch('estimator'); params = mj.init(spec, np.random.default_rng(seed))
     perm_seed = 0 if numpy_perm else seed
     d = os.path.dirname(paths.model_path(name)); os.makedirs(d, exist_ok=True)
     meta = dict(mu=mu, sd=sd, macs=mj.macs(spec), arch='9-16-16-1 tanh')
-    man = dict(name=name, kind='estimator', train=train_split, val=val_split, families=families, n_train=int(len(X)), n_val=int(len(Xv)),
+    man = dict(name=name, kind='estimator', train=train_split, val=val_split, families=families, exclude_M=sorted(exclude_M or []), n_train=int(len(X)), n_val=int(len(Xv)),
                macs=mj.macs(spec), framework='jax', jax_version=mj.jax.__version__, x64=True, seed=int(seed), perm_seed=int(perm_seed),
                numpy_perm=bool(numpy_perm), subsample=sub, balance=bal, val_info=vinfo, optimiser=dict(adam='coupled L2', lr=LR, wd=WD, batch=BATCH,
                lr_drop=0.3, lr_drop_after_epoch=LR_DROP_EPOCH, patience=PATIENCE, max_epochs=epochs), leak_audit=audit, gate=g, git=git_info(),
@@ -82,7 +84,12 @@ def _cli(a):
     opt = lambda k, d: a[a.index(k) + 1] if k in a else d
     fam = opt('--families', None); K = opt('--max-records', None)
     return dict(name=a[0], train_split=opt('--train', 'train'), val_split=opt('--val', 'val'), families=fam.split(',') if fam else None,
-                epochs=int(opt('--epochs', 400)), seed=int(opt('--seed', 0)), max_records=int(float(K)) if K else None, policy=opt('--balance', 'redistribute'))
+                epochs=int(opt('--epochs', 400)), seed=int(opt('--seed', 0)), max_records=int(float(K)) if K else None, policy=opt('--balance', 'redistribute'),
+                exclude_M=parse_M(opt('--exclude-M', None)))
+
+def parse_M(v):
+    """'1024' / '512,1024' -> [1024] / [512, 1024]; None or '' -> None"""
+    return sorted(int(x) for x in v.split(',') if x.strip()) if v else None
 
 if __name__ == '__main__':
     a = sys.argv[1:]; main(**_cli(a), numpy_perm='--numpy-perm' in a, no_gate='--no-gate' in a)

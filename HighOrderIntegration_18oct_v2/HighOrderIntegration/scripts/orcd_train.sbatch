@@ -31,7 +31,13 @@
 #   HOI_ROOT    data/results root (default /home/sanaamz/scratch/HighOrderIntegration; $SCRATCH is unset on ORCD)
 #   HOI_DATA_LEGACY  legacy data root (default $HOI_ROOT/data_legacy)
 #   HOI_MODELS  where nets are written AND read by the benchmark (default: the repo's models/)
-#   MAX_RECORDS (default 100000), BALANCE (redistribute | equal; default redistribute), SEED (default 0), SIZE (default small)
+#   MAX_RECORDS (default 100000; 'all' = no subsample), BALANCE (redistribute | equal; default redistribute), SEED (default 0),
+#   SIZE (default small), FAMILIES (e.g. F1 or F1,F3; default all), EXCLUDE_M (e.g. 1024: drop that M from train AND val)
+# Ablations (spec D.4 item 3; each its own NAME, so its own models + manifest):
+#   NAME=v2_F1only  FAMILIES=F1      sbatch scripts/orcd_train.sbatch     per-family (does F3 data help F1? also F1,F3)
+#   NAME=v2_noM1024 EXCLUDE_M=1024   sbatch scripts/orcd_train.sbatch     resolution transfer
+#   NAME=v2_K3e4    MAX_RECORDS=30000 sbatch scripts/orcd_train.sbatch    K = 3e4 (1e5 = the v2 run; MAX_RECORDS=all = every record)
+#   NAME=v2_tiny2   SIZE=tiny2       sbatch scripts/orcd_train.sbatch     predictor size
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"; mkdir -p logs
 VENV=${VENV:-/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env}
@@ -68,5 +74,8 @@ fi
 python -m HighOrderIntegration.ml.validation.leak_audit --on-disk || { echo "REFUSED: leak audit (definition or on-disk) not green"; exit 3; }
 $ACC check-marker || { echo "REFUSED: no valid D.5 marker at $HOI_MODELS/D5_ACCEPTED.json"; exit 3; }
 K=${MAX_RECORDS:-100000}; B=${BALANCE:-redistribute}; S=${SEED:-0}
-python -m HighOrderIntegration.ml.training.train_estimator_jax "estimator3_${NAME}" --train train --val val --max-records "$K" --balance "$B" --seed "$S"
-python -m HighOrderIntegration.ml.training.train_predictor_jax "predictor3_${NAME}" --size "${SIZE:-small}" --train train --val val --max-records "$K" --balance "$B" --seed "$S"
+X=(--balance "$B" --seed "$S"); [ "$K" = all ] || X+=(--max-records "$K")
+[ -z "${FAMILIES:-}" ] || X+=(--families "$FAMILIES"); [ -z "${EXCLUDE_M:-}" ] || X+=(--exclude-M "$EXCLUDE_M")
+echo "train NAME=$NAME args: ${X[*]}"
+python -m HighOrderIntegration.ml.training.train_estimator_jax "estimator3_${NAME}" --train train --val val "${X[@]}"
+python -m HighOrderIntegration.ml.training.train_predictor_jax "predictor3_${NAME}" --size "${SIZE:-small}" --train train --val val "${X[@]}"

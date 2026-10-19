@@ -372,21 +372,25 @@ def balanced_subsample(records, K, seed=0, policy='redistribute', bucket=bucket_
         chosen += [v[i] for i in pick]; balance[f'{b[0]}|M{b[1]}|Nt{b[2]}'] = dict(available=len(v), taken=t)
     return [recs[p] for p in sorted(chosen)], balance
 
-def load_for_training(split, families=None, max_records=None, seed=0, policy='redistribute', keys=None, role='train'):
+def load_for_training(split, families=None, max_records=None, seed=0, policy='redistribute', keys=None, role='train', exclude_M=None):
     """records for a trainer as a stream (one folder at a time). max_records None: every clean record. Otherwise two
     passes: (1) index of the clean records (reads un, um, u1 only) -> balanced_subsample; (2) stream only the chosen ones.
-    Returns (record iterator, info dict, balance table or None). role: a training-side role only (gate, R2)."""
+    Returns (record iterator, info dict, balance table or None). role: a training-side role only (gate, R2).
+    exclude_M: grid sizes M whose records are dropped BEFORE the subsample (spec D.4 ablation 3, 'no M = 1024')."""
     if role not in TRAINING_ROLES: raise ValueError(f'load_for_training is a training path: role must be one of {TRAINING_ROLES}, got {role!r}')
     assert_role(split, role)
+    ex = sorted({int(m) for m in (exclude_M or ())}); keep = lambda r: int(r['M']) not in ex
     if max_records is None:
-        st = {}; return iter_records(split, families, keys=keys, stats=st, role=role), dict(max_records=None, policy=None, seed=None, stats=st), None
+        st = {}; it = iter_records(split, families, keys=keys, stats=st, role=role)
+        return (filter(keep, it) if ex else it), dict(max_records=None, policy=None, seed=None, stats=st, exclude_M=ex), None
     st1 = {}
     index = [{k: r[k] for k in ('kind', 'M', 'N', 'label', 'split', '_folder', '_idx')} for r in iter_records(split, families, keys=('un', 'um', 'u1'), stats=st1, role=role)]
+    n_all = len(index); index = [r for r in index if keep(r)]
     sel, bal = balanced_subsample(index, int(max_records), seed=seed, policy=policy)
     select = {}
     for r in sel: select.setdefault(r['_folder'], set()).add(r['_idx'])
     info = dict(max_records=int(max_records), policy=policy if isinstance(policy, str) else getattr(policy, '__name__', 'custom'), seed=int(seed),
-                n_available=len(index), n_selected=len(sel), n_buckets=len(bal), stats_pass1=st1)
+                n_available=len(index), n_selected=len(sel), n_buckets=len(bal), stats_pass1=st1, exclude_M=ex, n_excluded_M=n_all - len(index))
     return iter_records(split, families, keys=keys, select=select, role=role), info, bal
 
 def by_folder(stream):
