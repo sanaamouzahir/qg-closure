@@ -1,6 +1,7 @@
 """benchmark/figures.py — the four figure types of the test campaign, exactly as specs/PLOT_CONVENTIONS_TEST.md fixes them,
-from the row files of a results group (results/rows/<group>/) and the coefficients (F-S). Every figure writes its PNG, its
-PDF and its companion CSV (every plotted number with the row file it came from) to results/figures/<group>/.
+from the row files of a results group (results/testing/csv/rows/<group>/) and the coefficients (F-S). Every figure writes its
+PNG, its PDF and its companion CSV (every plotted number with the row file it came from) in the R7 layout:
+results/testing/{png,pdf,csv,md}/<group>/<stem>.<ext> (paths.results_dir).
 
   python -m HighOrderIntegration.benchmark.figures S  <group>                 # stability regions (coefficients only)
   python -m HighOrderIntegration.benchmark.figures M  <group> [cost|cost1d]   # cost at fixed error vs M
@@ -73,9 +74,10 @@ def _write_csv(path, header, rows):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', newline='') as fh:
         w = csv.writer(fh); w.writerow(header); w.writerows(rows)
+def _fig(group, stem, ext): return paths.results_file('testing', f'{stem}.{ext}', group)     # R7: one folder per file type
 def _save(fig, out):
-    os.makedirs(os.path.dirname(out), exist_ok=True); fig.savefig(out + '.png'); fig.savefig(out + '.pdf'); plt.close(fig)
-def _figdir(group): return os.path.join(paths.RESULTS, 'figures', group)
+    """out = (group, stem): PNG and PDF, each in its own type folder; returns the PNG path"""
+    png = _fig(*out, 'png'); fig.savefig(png); fig.savefig(_fig(*out, 'pdf')); plt.close(fig); return png
 def _ylabel(currency): return '$' + CURRENCIES[currency] + '$'
 def _how(rs, target, currency, Nmin):
     """cost at target plus the line-style class: 'interp' | 'stability-limited' | 'cap' (coarsest rung = the ladder cap)"""
@@ -114,17 +116,17 @@ def fig_S(group, zLs=(-1.0, -10.0, -100.0, -1000.0), n_re=401, n_im=802, schemes
             if j == 0: ax.set_ylabel(r'$\mathrm{Im}\,z_N$'); ax.text(-0.45, 0.5, nm, transform=ax.transAxes, rotation=90, va='center', ha='center', fontsize=8.5, color=HUE[nm])
             if i == len(names) - 1: ax.set_xlabel(r'$\mathrm{Re}\,z_N$')
             neg, imag = SR.axis_extents(nm, zL); table.append((nm, zL, neg, imag))
-    out = os.path.join(_figdir(group), 'F-S'); _save(fig, out)
-    _write_csv(out + '.csv', ['scheme', 'z_L', 'max_stable_|z_N|_neg_real_axis', 'max_stable_|z_N|_imag_axis', 'window_Re', 'window_Im', 'grid'],
+    out = (group, 'F-S'); png = _save(fig, out)
+    _write_csv(_fig(*out, 'csv'), ['scheme', 'z_L', 'max_stable_|z_N|_neg_real_axis', 'max_stable_|z_N|_imag_axis', 'window_Re', 'window_Im', 'grid'],
                [(nm, zL, neg, imag, f'[-2|zL|,2|zL|]', f'[-4|zL|,4|zL|]', f'{n_re}x{n_im}') for nm, zL, neg, imag in table])
     def _ext(v, zL): return f'>= {8 * abs(zL):g} (scan end)' if v == float('inf') else f'{v:.4g}'
-    with open(out + '_table.md', 'w', encoding='utf-8') as fh:
+    with open(_fig(group, 'F-S_table', 'md'), 'w', encoding='utf-8') as fh:
         fh.write('| scheme | $z_L$ | largest stable $|z_N|$, negative real axis | largest stable $|z_N|$, imaginary axis |\n|---|---|---|---|\n')
         for nm, zL, neg, imag in table: fh.write(f'| {nm} | {zL:g} | {_ext(neg, zL)} | {_ext(imag, zL)} |\n')
         fh.write('\nlargest stable $|z_N|$ = the largest $t$ such that every scanned point of $[0, t]$ on the axis is stable '
                  '($z_N = 0$ included; 0 = already unstable at $z_N = 0$; scan to $8|z_L|$).\n')
         fh.write('\nARK3-NI coincides with ARK3 on this test equation (the split is exact); EXPRB43 is exact on it (half-plane).\n')
-    return out + '.png'
+    return png
 
 # ============================================================ F-M ============================================================
 def _no_wall(currency):
@@ -132,7 +134,7 @@ def _no_wall(currency):
 
 def fig_M(group, currency='cost', targets=TARGETS):
     _no_wall(currency)
-    plt.rcParams.update(STYLE); rows = read_rows(paths.results_dir(group)); G = _groups(rows); outs = []
+    plt.rcParams.update(STYLE); rows = read_rows(paths.rows_dir(group)); G = _groups(rows); outs = []
     by_phys = collections.defaultdict(dict)
     for (phys, M), rs in G.items(): by_phys[phys][M] = rs
     for phys, byM in sorted(by_phys.items()):
@@ -153,14 +155,14 @@ def fig_M(group, currency='cost', targets=TARGETS):
             ax.set_xlabel(r'$M$'); ax.set_title(rf'$\|e\|=10^{{{int(round(math.log10(tgt)))}}}$')
         axes[0].set_ylabel(_ylabel(currency)); _legend(axes[-1], present, loc='upper left', bbox_to_anchor=(1.02, 1.0))
         fig.suptitle(equation_title(fam, params), fontsize=10)
-        out = os.path.join(_figdir(group), f'F-M_{phys}_{currency}'); _save(fig, out)
-        _write_csv(out + '.csv', ['physics', 'M', 'scheme', 'target', 'currency', 'C', 'how', 'source_rows'], csv_rows); outs.append(out + '.png')
+        out = (group, f'F-M_{phys}_{currency}'); png = _save(fig, out)
+        _write_csv(_fig(*out, 'csv'), ['physics', 'M', 'scheme', 'target', 'currency', 'C', 'how', 'source_rows'], csv_rows); outs.append(png)
     return outs
 
 # ============================================================ F-E ============================================================
 def fig_E(group, currency='cost', schemes=None):
     _no_wall(currency)
-    plt.rcParams.update(STYLE); rows = read_rows(paths.results_dir(group)); G = _groups(rows); outs = []
+    plt.rcParams.update(STYLE); rows = read_rows(paths.rows_dir(group)); G = _groups(rows); outs = []
     for (phys, M), rs in sorted(G.items()):
         r0 = rs[0]; fam = r0['family']; params = _params(r0)
         fig, ax = plt.subplots(figsize=(6.2, 4.4), constrained_layout=True); present = set(); csv_rows = []
@@ -174,8 +176,8 @@ def fig_E(group, currency='cost', schemes=None):
         if not present: plt.close(fig); continue
         ax.set_xscale('log'); ax.set_yscale('log'); ax.set_xlabel(r'$\|e\|$'); ax.set_ylabel(_ylabel(currency))
         ax.set_title(equation_title(fam, params, M)); _legend(ax, present, loc='upper right')
-        out = os.path.join(_figdir(group), f'F-E_{phys}__N{M}_{currency}'); _save(fig, out)
-        _write_csv(out + '.csv', ['physics', 'M', 'scheme', 'Nt', 'dt', 'err', 'C', 'currency', 'source_row'], csv_rows); outs.append(out + '.png')
+        out = (group, f'F-E_{phys}__N{M}_{currency}'); png = _save(fig, out)
+        _write_csv(_fig(*out, 'csv'), ['physics', 'M', 'scheme', 'Nt', 'dt', 'err', 'C', 'currency', 'source_row'], csv_rows); outs.append(png)
     return outs
 
 # ============================================================ F-D ============================================================
@@ -189,12 +191,12 @@ def _dt_at(rs, target):
             la, lb, lt = math.log(a['err']), math.log(b['err']), math.log(target); w = (la - lt) / (la - lb)
             return math.exp((1 - w) * math.log(a['dt']) + w * math.log(b['dt']))
 def _dt_max(group, rs, nm):
-    """largest stable step: the bisection result stored by the ladder (protocols.save_limit -> results/limits/<group>/,
+    """largest stable step: the bisection result stored by the ladder (protocols.save_limit -> results/testing/json/limits/<group>/,
     written by benchmark/group.py and run.py ladder); capped = the ladder's coarsest rung was already stable. A missing
     limits file is an error: the coarsest stable rung is not the stability limit, so there is no fallback to it."""
     return _limit(group, rs, nm, missing='raise')        # cost.dt_max: the one reader, shared with compare.py (M1)
 def fig_D(group, families=('F1', 'F2', 'F5'), targets=TARGETS):
-    plt.rcParams.update(STYLE); rows = read_rows(paths.results_dir(group)); G = _groups(rows); outs = []
+    plt.rcParams.update(STYLE); rows = read_rows(paths.rows_dir(group)); G = _groups(rows); outs = []
     for fam in families:
         keys = sorted(k for k, rs in G.items() if rs[0]['family'] == fam)
         if not keys: continue
@@ -223,8 +225,8 @@ def fig_D(group, families=('F1', 'F2', 'F5'), targets=TARGETS):
         for ax, tgt in zip(axes[1:], targets): ax.set_title(rf'$\Delta t\,(\|e\|=10^{{{int(round(math.log10(tgt)))}}})$')
         for ax in axes: ax.set_xscale('log'); ax.set_yscale('log'); ax.set_xlabel(r'$\sigma=\max_t 4\kappa_{\max}/\Delta x^2$'); ax.set_xlim(lo, hi); ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
         _legend(axes[0], present, loc='lower left', fontsize=7); fig.suptitle('$' + EQ[fam] + '$', fontsize=10)
-        out = os.path.join(_figdir(group), f'F-D_{fam}'); _save(fig, out)
-        _write_csv(out + '.csv', ['physics', 'M', 'sigma', 'scheme', 'dt_max', 'capped'] + [f'dt_at_{t:.0e}' for t in targets] + ['source_rows'], csv_rows); outs.append(out + '.png')
+        out = (group, f'F-D_{fam}'); png = _save(fig, out)
+        _write_csv(_fig(*out, 'csv'), ['physics', 'M', 'sigma', 'scheme', 'dt_max', 'capped'] + [f'dt_at_{t:.0e}' for t in targets] + ['source_rows'], csv_rows); outs.append(png)
     return outs
 
 def make_all(group):

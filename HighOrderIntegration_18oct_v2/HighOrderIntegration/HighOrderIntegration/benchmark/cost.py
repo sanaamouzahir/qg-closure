@@ -58,7 +58,7 @@ def steady_rows(rows, key='cost'):
 
 def limit_path(group, physics, M, scheme):
     """results/limits/<group>/<physics>__N<M>__<scheme>.json — the name protocols.save_limit writes"""
-    return os.path.join(paths.RESULTS, 'limits', group, f'{physics}__N{int(M)}__{scheme}.json')
+    return os.path.join(paths.results_dir('testing', 'json', 'limits', group), f'{physics}__N{int(M)}__{scheme}.json')
 
 def dt_max(group, rows, scheme, missing='raise'):
     """(dt_max, capped) of one (setting, M, scheme) from the bisection file; rows = that pair's rows. (None, False) when no

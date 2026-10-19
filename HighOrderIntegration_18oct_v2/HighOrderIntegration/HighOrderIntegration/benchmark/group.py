@@ -11,7 +11,7 @@ CAMPAIGN ladder Nt = Nmin, 2 Nmin, ... <= Nmax with (Nmin, Nmax) = splits.CAMPAI
 splits.py setting carries (splits ladders are for data generation and validation only; no benchmark table is built from
 them). Each Nt is one protocols.run_one (frozen rules: ramp start, Radau reference, counted cost); the protocol's stop rule
 is kept: stop once err <= FLOOR at two stable points. After the ladder the largest stable step is bisected
-(protocols.stability_limit) and stored by protocols.save_limit in results/limits/<group>/ (read by figures.fig_D).
+(protocols.stability_limit) and stored by protocols.save_limit in results/testing/json/limits/<group>/ (read by figures.fig_D).
 Adaptive settings ('tol', ...) run protocols.run_adaptive per tolerance. Resumable: an Nt whose row file already exists is
 read, not rerun, and when every rung was read and the limits file exists the bisection is not redone (review L2).
 Forced rerun (Sanaa R6: wall rows at M >= 512 are redone after the v5 banded solver): HOI_RERUN_MMIN=<M> reruns and
@@ -52,7 +52,7 @@ def pairs(group, schemes):
     return [(i, st, s) for i, st in enumerate(S) for s in schemes if not (s in DENSE_PHI and int(st[1].get('M', 128)) > DENSE_PHI_MAX_M)]
 
 def _row_path(label, scheme, group):
-    return os.path.join(paths.results_dir(group), f'{label}__{scheme}.csv')
+    return os.path.join(paths.rows_dir(group), f'{label}__{scheme}.csv')
 
 def _read_row(path):
     with open(path, newline='') as fh: r = next(csv.DictReader(fh))
@@ -79,7 +79,7 @@ def run_one_counted(eq, scheme, Nt):
 def run_pair(group, setting, scheme, verbose=True, floor=None):
     fam, kw, lad = setting; eq = splits.make_equation(fam, kw); floor = FLOOR if floor is None else floor
     if refcache.install(eq): print(f'  reference from cache {refcache.cache_path(eq)}', flush=True)   # E.1: M >= 2048 references cached by orcd_refcache.sbatch
-    os.makedirs(paths.results_dir(group), exist_ok=True)
+    os.makedirs(paths.rows_dir(group), exist_ok=True)
     if lad and lad[0] == 'tol':
         for tol in lad[1:]:
             r = run_adaptive(eq, scheme, tol); p = save_row(r, group)

@@ -1,10 +1,10 @@
 """ml/training/acceptance_jax.py — the D.5 checks of the JAX trainer and the marker file that gates the JAX trainers.
 
   python -m HighOrderIntegration.ml.training.acceptance_jax roundtrip [--file <weights.pkl> --arch <name>]
-                                                                                 -> $HOI_MODELS/D5_roundtrip.json
+                                                                                 -> results/training/json/D5/D5_roundtrip.json
   python -m HighOrderIntegration.ml.training.acceptance_jax seeds <numpy|jax> <est|pred> [--workers W]
-                                                                                 -> $HOI_MODELS/D5_seeds_<fw>_<net>.json
-  python -m HighOrderIntegration.ml.training.acceptance_jax compare              -> $HOI_MODELS/D5_seedspread.json (table + verdict)
+                                                                                 -> results/training/json/D5/D5_seeds_<fw>_<net>.json
+  python -m HighOrderIntegration.ml.training.acceptance_jax compare              -> results/training/json/D5/D5_seedspread.json
   python -m HighOrderIntegration.ml.training.acceptance_jax mark [--d53 <json>]  -> $HOI_MODELS/D5_ACCEPTED.json only if all pass
   python -m HighOrderIntegration.ml.training.acceptance_jax check-marker         -> exit 0 iff the marker is valid for THIS code/data
 
@@ -40,12 +40,16 @@ MODEL_NAMES = dict(legacy=['estimator3_jaxlegacy', 'predictor3_jaxlegacy'], ense
 MARKER = 'D5_ACCEPTED.json'
 
 def _p(name): return os.path.join(paths.MODELS, name)
+def _r(name):
+    """R7: the D.5 reports (D5_*.json, D5_fixed_epoch_<net>.csv) live in results/training/<ext>/D5/; the marker
+    (MARKER) stays in $HOI_MODELS beside the nets it gates (models/ is unchanged by R7)"""
+    return _p(name) if name == MARKER else paths.results_file('training', name, 'D5')
 def _write(name, obj):
-    os.makedirs(paths.MODELS, exist_ok=True); f = _p(name); tmp = f + '.tmp'
+    f = _r(name); os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
     with open(tmp, 'w') as fh: json.dump(obj, fh, indent=1, default=str)
     os.replace(tmp, f); print('wrote', f); return f
 def _read(name):
-    with open(_p(name)) as fh: return json.load(fh)
+    with open(_r(name)) as fh: return json.load(fh)
 
 # ---------------------------------------------------------------- fingerprint (what a marker certifies)
 def code_files():
@@ -270,7 +274,7 @@ def fixed_epoch(net, epochs=FIXED_EPOCHS, seed=0, tol=CURVE_TOL):
                max_rel_train=float(R[:, 0].max()) if len(R) else None, max_rel_val=float(R[:, 1].max()) if len(R) else None,
                curve_rule=cr, rel_by_epoch=[[r[0], r[3], r[6], r[8], r[10]] for r in rows], wall=time.time() - t0,
                passed=bool(same and finite and len(rows) == epochs and cr['passed']))
-    csv = _p(f'D5_fixed_epoch_{net}.csv'); os.makedirs(paths.MODELS, exist_ok=True)
+    csv = _r(f'D5_fixed_epoch_{net}.csv')
     with open(csv, 'w') as fh:
         fh.write('epoch,numpy_train,jax_train,numpy_val,jax_val,ctrl_train,ctrl_val,rel_gap_train,rel_gap_val,ctrl_gap_train,ctrl_gap_val\n')
         for r in rows: fh.write(','.join([str(r[0])] + [f'{r[i]:.17e}' for i in (1, 2, 4, 5, 7, 9, 3, 6, 8, 10)]) + '\n')

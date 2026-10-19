@@ -14,7 +14,7 @@
 #     vs JAX, 50 epochs, same seed and batch order, plus a one-ulp JAX-vs-JAX control; ruling 19 Oct R1: <= 1e-12 before the
 #     control's divergence onset, <= 10x the control gap after), the 5-seed numpy and
 #     JAX early-stopped runs of both nets, the D.5.2 rule (curves match AND |dmean| <= 2 sigma_numpy), and the seed-0 JAX nets saved as estimator3_jaxlegacy and
-#     predictor3_jaxlegacy (for the D.5.3 regression of SANAA5-ML-jaxlegacy). It writes D5_*.json in HOI_MODELS but
+#     predictor3_jaxlegacy (for the D.5.3 regression of SANAA5-ML-jaxlegacy). It writes the D5_* reports to $HOI_ROOT/results/training/{json,csv}/D5/ (R7) but
 #     NOT the marker: after D.5.3 has passed, run on a CPU node (no JAX needed):
 #        python -m HighOrderIntegration.ml.training.acceptance_jax mark --d53 <D.5.3 result json>
 #     which writes $HOI_MODELS/D5_ACCEPTED.json only if round-trip, fixed-epoch curves, the D.5.2 rule, D.5.3 and both leak
@@ -55,8 +55,8 @@ LEG="--train legacy_train_small,legacy_train_small2,legacy_burgers_small --val l
 
 if [ "$MODE" = accept ]; then
     $ACC roundtrip
-    $ACC fixed-epoch est  || { echo "ACCEPTANCE FAILED: estimator fixed-epoch curves (see $HOI_MODELS/D5_fixed_epoch_est.csv)"; exit 1; }
-    $ACC fixed-epoch pred || { echo "ACCEPTANCE FAILED: predictor fixed-epoch curves (see $HOI_MODELS/D5_fixed_epoch_pred.csv); see lockstep_jax.py for a step-by-step diagnosis"; exit 1; }
+    $ACC fixed-epoch est  || { echo "ACCEPTANCE FAILED: estimator fixed-epoch curves (see $HOI_ROOT/results/training/csv/D5/D5_fixed_epoch_est.csv)"; exit 1; }
+    $ACC fixed-epoch pred || { echo "ACCEPTANCE FAILED: predictor fixed-epoch curves (see $HOI_ROOT/results/training/csv/D5/D5_fixed_epoch_pred.csv); see lockstep_jax.py for a step-by-step diagnosis"; exit 1; }
     $ACC seeds numpy est --workers 5 &  P1=$!          # CPU, in parallel with the GPU runs below
     $ACC seeds numpy pred --workers 5 & P2=$!
     $ACC seeds jax est
@@ -66,7 +66,7 @@ if [ "$MODE" = accept ]; then
     $ACC roundtrip --file "$HOI_MODELS/estimator3_jaxlegacy/weights.pkl" --arch estimator
     $ACC roundtrip --file "$HOI_MODELS/predictor3_jaxlegacy/weights.pkl" --arch small
     wait $P1; wait $P2
-    $ACC compare || { echo "ACCEPTANCE FAILED: D.5.2 rule (see $HOI_MODELS/D5_seedspread.json)"; exit 1; }
+    $ACC compare || { echo "ACCEPTANCE FAILED: D.5.2 rule (see $HOI_ROOT/results/training/json/D5/D5_seedspread.json)"; exit 1; }
     echo "acceptance runs passed; next: acceptance_jax mark --d53 <D.5.3 result json>"; exit 0
 fi
 

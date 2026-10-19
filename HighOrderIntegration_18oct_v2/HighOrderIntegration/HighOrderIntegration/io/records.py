@@ -1,7 +1,7 @@
 """io/records.py — the two on-disk objects, one schema each:
   * a RECORD file (data/<split>/<family>/<run_label>/records.npz): one accepted step per index, arrays stacked along axis 0
     (h, t, un, um, uq, fn, fm, fq, u1, uP, alpha, e_sharp, e_bound, kappa, dx, ncorr) + meta.json (equation params, integrator, counters)
-  * a ROW file (results/rows/<group>/<run_label>__<integrator>.csv): one line per run — the benchmark table unit."""
+  * a ROW file (results/testing/csv/rows/<group>/<run_label>__<integrator>.csv): one line per run — the benchmark table unit."""
 import os, json, csv, numpy as np
 
 def write_records(path_dir, recs, meta):

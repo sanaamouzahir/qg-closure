@@ -74,7 +74,7 @@ def main(name, train_split='train', val_split='val', families=None, epochs=400, 
     rms_c = float(np.sqrt(np.mean((np.minimum(out, 0.0) - Yv) ** 2)))                            # clipped as at inference (evaluate.py)
     print(f"MLP (val): rms log-error {rms:.3f}, max |log-error| {mx:.2f}; MACs {mj.macs(spec)}  [jax; best epoch {info['best_epoch']}, {info['epochs_run']} epochs]")
     mj.save(paths.model_path(name), params, meta, spec)
-    write_json(os.path.join(d, 'history.json'), dict(train_val_mse=info['history']))
+    write_json(paths.results_file('training', 'history.json', name), dict(train_val_mse=info['history']))      # R7: results/training/json/<name>/
     write_json(os.path.join(d, 'manifest.json'), dict(man, val_rms_log=rms, val_max_log=mx, val_rms_log_clipped=rms_c, best_epoch=info['best_epoch'],
                epochs_run=info['epochs_run'], adam_steps=info['steps'], wall=time.time() - t0, date=time.strftime('%Y-%m-%d %H:%M'), complete=True))
     print('saved', paths.model_path(name))

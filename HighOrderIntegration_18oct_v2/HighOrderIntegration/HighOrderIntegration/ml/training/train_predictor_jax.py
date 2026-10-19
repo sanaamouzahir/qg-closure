@@ -57,7 +57,7 @@ def main(name, size='small', train_split='train', val_split='val', families=None
     rms = float(np.sqrt(info['best_val'])); per_n = dict(zip([int(n) for n in Gv], mj.group_mse(mj.to_device(params), vgroups, mj.make_sse(spec))))
     print(f"CNN ({size}): val mse {info['best_val']:.4e}, residual rms {rms:.4f}  [jax; best epoch {info['best_epoch']}, {info['epochs_run']} epochs]")
     mj.save(paths.model_path(name), params, meta, spec)
-    write_json(os.path.join(d, 'history.json'), dict(train_val_mse=info['history']))
+    write_json(paths.results_file('training', 'history.json', name), dict(train_val_mse=info['history']))      # R7: results/training/json/<name>/
     write_json(os.path.join(d, 'manifest.json'), dict(man, val_residual_rms=rms, val_mse_per_n=per_n, best_epoch=info['best_epoch'], epochs_run=info['epochs_run'],
                adam_steps=info['steps'], wall=time.time() - t0, date=time.strftime('%Y-%m-%d %H:%M'), complete=True))
     print('saved', paths.model_path(name))

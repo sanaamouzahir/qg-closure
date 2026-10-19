@@ -1,4 +1,4 @@
-"""benchmark/run.py — command line: one run, one ladder, or one adaptive run; one CSV per run in results/rows/<group>/.
+"""benchmark/run.py — command line: one run, one ladder, or one adaptive run; one CSV per run in results/testing/csv/rows/<group>/.
 
   python -m HighOrderIntegration.benchmark.run ladder   <group> <equation-spec> <scheme> [Nmin Nmax]
   python -m HighOrderIntegration.benchmark.run one      <group> <equation-spec> <scheme> <Nt>
@@ -29,8 +29,8 @@ def main(argv):
         r = run_one(eq, scheme, int(argv[4])); print(save_row(r, group)); print(json.dumps({k: r[k] for k in ('label', 'err', 'cost', 'nsteps', 'stable')}, default=str))
     elif mode == 'ladder':
         Nmin = int(argv[4]) if len(argv) > 4 else 4; Nmax = int(argv[5]) if len(argv) > 5 else 2 ** 15
-        rows = ladder(eq, scheme, Nmin=Nmin, Nmax=Nmax, group=group)        # also stores the bisection limit in results/limits/<group>/ (read by figures.fig_D)
-        print('dt_max', json.load(open(os.path.join(paths.RESULTS, 'limits', group, f"{physics_label(eq)}__N{getattr(eq, 'M', eq.n)}__{scheme}.json"))))
+        rows = ladder(eq, scheme, Nmin=Nmin, Nmax=Nmax, group=group)        # also stores the bisection limit in results/testing/json/limits/<group>/ (read by figures.fig_D)
+        print('dt_max', json.load(open(os.path.join(paths.results_dir('testing', 'json', 'limits', group), f"{physics_label(eq)}__N{getattr(eq, 'M', eq.n)}__{scheme}.json"))))
     elif mode == 'adaptive':
         r = run_adaptive(eq, scheme, float(argv[4])); print(save_row(r, group)); print(json.dumps({k: r[k] for k in ('label', 'err', 'cost', 'nsteps', 'nrej', 'stable')}, default=str))
     else: raise SystemExit(__doc__)

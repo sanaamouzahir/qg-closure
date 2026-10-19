@@ -98,8 +98,8 @@ def equation_spec(equation):
     return f'{equation.family}:' + ','.join(parts)
 
 def ladder(equation, name, Nmin=4, Nmax=2 ** 15, backend=None, verbose=True, floor=None, group=None, limits=True):
-    """constant-step ladder; writes one CSV per run into results/rows/<group>/ when group is given, and (limits=True) the
-    bisection result of stability_limit to results/limits/<group>/<physics>__N<M>__<scheme>.json (read by figures.fig_D)"""
+    """constant-step ladder; writes one CSV per run into results/testing/csv/rows/<group>/ when group is given, and (limits=True) the
+    bisection result of stability_limit to results/testing/json/limits/<group>/<physics>__N<M>__<scheme>.json (read by figures.fig_D)"""
     floor = FLOOR if floor is None else floor
     rows = []; N = Nmin; nstable = 0
     while N <= Nmax:
@@ -115,7 +115,7 @@ def ladder(equation, name, Nmin=4, Nmax=2 ** 15, backend=None, verbose=True, flo
 
 def save_limit(lim, equation, name, group):
     from ..io.naming import physics_label
-    d = os.path.join(paths.RESULTS, 'limits', group); os.makedirs(d, exist_ok=True)
+    d = paths.results_dir('testing', 'json', 'limits', group); os.makedirs(d, exist_ok=True)
     path = os.path.join(d, f"{physics_label(equation)}__N{getattr(equation, 'M', equation.n)}__{name}.json")
     json.dump(dict(lim, label=equation.label(), scheme=name), open(path, 'w')); return path
 
@@ -135,4 +135,4 @@ def stability_limit(equation, name, rows, backend=None):
     return dict(scheme=name, dt_max=equation.T / hi, capped=False)
 
 def save_row(row, group):
-    path = os.path.join(paths.results_dir(group), f"{row['label']}__{row['scheme']}.csv"); write_row(path, row); return path
+    path = os.path.join(paths.rows_dir(group), f"{row['label']}__{row['scheme']}.csv"); write_row(path, row); return path

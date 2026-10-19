@@ -24,4 +24,40 @@ def under_test_root(path):
 def data_dir(split, family=None):
     base = data_root(split)
     return os.path.join(base, split, family) if family else os.path.join(base, split)
-def results_dir(group): return os.path.join(RESULTS, 'rows', group)
+# ---- results layout (R7, Sanaa 19 Oct; BINDING): results/<stage>/<ext>/<sub...>. results_dir is the ONLY place that
+# builds a result path (tests/test_results_layout.py enforces it); results_file and rows_dir are thin wrappers of it.
+STAGES = ('training', 'validation', 'testing')
+def results_dir(stage, ext, *sub, root=None):
+    """results/<stage>/<ext>/<sub...>. stage: training (loss curves, history, D.5 acceptance curves + verdicts, balance
+    tables), validation (evaluate.py on val, val figures), testing (evaluate.py on test groups, benchmark rows, tables,
+    figures, stability limits, reference cache). ext: the type of every file in the folder (png, pdf, csv, json, txt
+    for captions, md for tables, pkl). sub: group / model sub-folders. root replaces RESULTS (tests, --out); RESULTS is
+    read at call time. Does not create the folder."""
+    if stage not in STAGES: raise ValueError(f'results_dir: stage must be one of {STAGES}, got {stage!r}')
+    e = str(ext).lstrip('.').lower()
+    if not e.isalnum(): raise ValueError(f'results_dir: ext must be a bare file type (png, csv, ...), got {ext!r}')
+    sub = tuple(str(s) for s in sub)
+    for s in sub:
+        if not s or os.path.isabs(s) or '..' in s.replace('\\', '/').split('/'): raise ValueError(f'results_dir: bad sub-folder {s!r}')
+    return os.path.join(root or RESULTS, stage, e, *sub)
+def results_file(stage, filename, *sub, root=None, make=True):
+    """results_dir(stage, <extension of filename>, *sub)/filename, the folder created when make"""
+    ext = os.path.splitext(filename)[1]
+    if not ext: raise ValueError(f'results_file: {filename!r} has no extension')
+    d = results_dir(stage, ext, *sub, root=root)
+    if make: os.makedirs(d, exist_ok=True)
+    return os.path.join(d, filename)
+def rows_dir(group, root=None):
+    """benchmark row files of a results group (one CSV per run): results/testing/csv/rows/<group>/"""
+    return results_dir('testing', 'csv', 'rows', group, root=root)
+def stage_of_split(split):
+    """validation for val splits (val, val*, *_val*), training for train splits (train*, *_train*), testing for every
+    other split (T0..T7 and the other test groups). A comma list must be one stage; a mix raises."""
+    def one(s):
+        s = s.strip().lower()
+        if s.startswith('val') or '_val' in s: return 'validation'
+        if s.startswith('train') or '_train' in s: return 'training'
+        return 'testing'
+    st = {one(s) for s in str(split).split(',') if s.strip()} or {'testing'}
+    if len(st) > 1: raise ValueError(f'split {split!r} mixes stages {sorted(st)}; evaluate them separately')
+    return st.pop()

@@ -66,7 +66,7 @@ def main(name, size='small', train_split='train', val_split='val', families=None
     net.save(paths.model_path(name), meta=dict(macs_per_point=net.macs_per_point(), arch=size, version=3, channels=list(range(cin))))
     json.dump(dict(name=name, kind='predictor3', size=size, train=train_split, val=val_split, families=families, n_train=len(X), n_val=len(Xv), val_residual_rms=rms, macs_per_point=net.macs_per_point(), best_epoch=best_ep, epochs_run=len(hist), date=time.strftime('%Y-%m-%d %H:%M')),
               open(os.path.join(d, 'manifest.json'), 'w'), indent=1)
-    json.dump(dict(train_val_mse=hist), open(os.path.join(d, 'history.json'), 'w'))      # A10: per-epoch curves on the numpy side too
+    json.dump(dict(train_val_mse=hist), open(paths.results_file('training', 'history.json', name), 'w'))      # A10 + R7: results/training/json/<name>/
     print('saved', paths.model_path(name))
 
 if __name__ == '__main__':

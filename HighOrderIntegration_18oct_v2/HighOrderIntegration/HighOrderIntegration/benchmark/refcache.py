@@ -7,7 +7,7 @@ the exact multistep history read the identical object.
   python -m HighOrderIntegration.benchmark.refcache list  <group> [Mmin]           -> index, setting, cache path, present?
   python -m HighOrderIntegration.benchmark.refcache build <group> <index> [Mmin]   -> compute + write one setting (skips if present)
 
-Cache file: <HOI_ROOT>/results/ref_cache/<physics>__N<M>_t<T>_rtol1e-12.pkl, written atomically (tmp + rename). Each file
+Cache file: <HOI_ROOT>/results/testing/pkl/ref_cache/<physics>__N<M>_t<T>_rtol1e-12.pkl (R7), written atomically (tmp + rename). Each file
 carries meta (spec, n, T, rtol, atol, scipy/numpy versions, u0 sha256, Radau nfev/njev/nlu, wall); install() refuses a file
 whose meta does not match the equation (no silent reuse)."""
 import os, sys, time, pickle, hashlib, numpy as np, scipy
@@ -19,7 +19,7 @@ from .. import paths
 ATOL = 1e-13          # Equation.reference default
 
 def cache_path(eq, rtol=REF_RTOL):
-    d = os.path.join(paths.RESULTS, 'ref_cache')
+    d = paths.results_dir('testing', 'pkl', 'ref_cache')
     return os.path.join(d, f"{physics_label(eq)}__N{getattr(eq, 'M', eq.n)}_t{float(eq.T):g}_rtol{rtol:g}.pkl")
 
 def _meta(eq, rtol):

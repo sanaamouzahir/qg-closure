@@ -34,8 +34,7 @@ ML_DEFAULT, NOML_DEFAULT = 'SANAA5-ML-v2', 'SANAA5-noML'
 FLAGS = ('nfail', 'nsubfb', 'npredfb', 'npredguard', 'nmloff', 'nsteps')
 
 def out_dir(ext, ml):
-    # R7: results/validation/<ext>/aposteriori/<ML scheme>/ (to be routed through the shared results-layout helper when it exists)
-    return os.path.join(paths.RESULTS, 'validation', ext, 'aposteriori', ml)
+    return paths.results_dir('validation', ext, 'aposteriori', ml)      # R7: results/validation/<ext>/aposteriori/<ML scheme>/
 
 def _run(eq, name, Nt, opts=None):
     """one constant-step ramp run on the Krylov back-end -> (u(T) or None, integrator, accepted-step records)"""

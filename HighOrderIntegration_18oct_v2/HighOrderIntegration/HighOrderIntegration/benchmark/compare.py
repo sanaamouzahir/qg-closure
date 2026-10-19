@@ -1,8 +1,8 @@
 """benchmark/compare.py — tables from a results group: cost at target error per (physics label, M, T, scheme) in every
 counted currency, total and steady, with the measured wall time beside it; speed-up of a scheme over one or more
-references; largest stable step. Reads results/rows/<group>/*.csv (one row per file).
+references; largest stable step. Reads results/testing/csv/rows/<group>/*.csv (one row per file).
 
-  python -m HighOrderIntegration.benchmark.compare <group> [ours=SANAA5-ML] [refs=ARK3[,ROS3P,...]]   -> results/tables/<group>.md
+  python -m HighOrderIntegration.benchmark.compare <group> [ours=SANAA5-ML] [refs=ARK3[,ROS3P,...]]   -> results/testing/md/tables/<group>.md
 
 Columns (cost.py; Sanaa's names, 18 Oct evening):
   cost    C_5: solve = 5 f, ML at 30 flops per f-point (1-D MAC price);
@@ -54,7 +54,7 @@ def _cell(rows, t, key='cost', digits=0):
 
 def table(group, ours='SANAA5-ML', ref='ARK3', out=None):
     refs = [x for x in (ref.split(',') if isinstance(ref, str) else ref) if x]
-    rows = read_rows(paths.results_dir(group)); be = sorted({str(r.get('backend', '?')) for r in rows})
+    rows = read_rows(paths.rows_dir(group)); be = sorted({str(r.get('backend', '?')) for r in rows})
     L = [f'# {group}: cost at target error (back-end {",".join(be)})', '',
          'cost = C_5 (solve = 5 f), cost1d = C_1 (solve = 1 f), cost3d = solve 5 f with ML at the 3-D price (3000 flops per '
          'f-point; cost and cost1d use 30). steady = start removed. '
@@ -98,4 +98,4 @@ def table(group, ours='SANAA5-ML', ref='ARK3', out=None):
 
 if __name__ == '__main__':
     g = sys.argv[1]; ours = sys.argv[2] if len(sys.argv) > 2 else 'SANAA5-ML'; ref = sys.argv[3] if len(sys.argv) > 3 else 'ARK3'
-    print(table(g, ours, ref, out=os.path.join(paths.RESULTS, 'tables', f'{g}.md')))
+    print(table(g, ours, ref, out=paths.results_file('testing', f'{g}.md', 'tables')))

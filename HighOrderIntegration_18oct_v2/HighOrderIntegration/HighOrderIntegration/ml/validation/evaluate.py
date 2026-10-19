@@ -4,11 +4,15 @@ resolution M and step count Nt: estimator rms and max log10 error against the ex
 
   python -m HighOrderIntegration.ml.validation.evaluate <split[,split2]> --estimator <name> --predictor <name> [--out file.csv]
 
+The CSV is always written: by default to results/<stage>/csv/eval/<split>__<estimator>__<predictor>.csv, stage =
+paths.stage_of_split(split) (validation for val splits, testing for test groups; R7). --out NAME (no folder) keeps that
+folder with the given file name; --out with a folder writes exactly there.
+
 Nets are built from the shapes of the saved parameters (load_net), so any stack of Dense / Conv1dP layers loads — the
 same layer stacks the scheme builds in integrators/sanaa/rhem3.py (hidden tanh, linear output). The predictor uses the
 channel subset stored in meta['channels'], as the scheme does. Records with a non-finite feature, channel or target are
 skipped and counted (column 'skipped'), never averaged in."""
-import sys, csv, pickle, collections, numpy as np
+import os, sys, csv, pickle, collections, numpy as np
 from ... import paths
 from ...io.naming import parse_label
 from ..features import est_features, pred_channels3, quintic_u
@@ -81,8 +85,12 @@ if __name__ == '__main__':
         print('predictor', opt('--predictor'), '(family, M, Nt): median ML/rational, max, median quintic/rational, count, skipped')
         for k, v in evaluate_predictor(opt('--predictor'), recs).items():
             print(f'  {k}: {v[0]:.3f} {v[1]:.2f} {v[2]:.3f} {v[3]} {v[4]}'); out_rows.append(dict(split=split, kind='predictor', model=opt('--predictor'), family=k[0], M=k[1], Nt=k[2], med_ratio=v[0], max_ratio=v[1], med_quintic_ratio=v[2], count=v[3], skipped=v[4]))
-    if opt('--out') and out_rows:
+    out = opt('--out')
+    if out_rows:
+        if not out or not os.path.dirname(out):
+            out = paths.results_file(paths.stage_of_split(split), out or f"{split.replace(',', '+')}__{opt('--estimator') or '-'}__{opt('--predictor') or '-'}.csv", 'eval')
         keys = list(dict.fromkeys(k for r in out_rows for k in r))      # union of columns, first-seen order
-        with open(opt('--out'), 'w', newline='') as fh:
+        with open(out, 'w', newline='') as fh:
             w = csv.DictWriter(fh, fieldnames=keys); w.writeheader()
             for r in out_rows: w.writerow(r)
+        print('wrote', out)

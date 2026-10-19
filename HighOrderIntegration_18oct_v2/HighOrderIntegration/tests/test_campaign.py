@@ -109,8 +109,9 @@ def _figures_tiny(F, save_row):
             for r in rows: save_row(r, 'tiny')
             save_limit(stability_limit(p, name, rows), p, name, 'tiny')       # fig_D reads the stored limit (no fallback)
     outs = F.fig_M('tiny', 'cost') + F.fig_E('tiny', 'cost1d') + F.fig_D('tiny')
-    assert len(outs) == 1 + 2 + 1 and all(os.path.exists(o) and os.path.exists(o[:-4] + '.csv') for o in outs)
-    out = F.fig_S('tiny', zLs=(-1.0, -100.0), n_re=41, n_im=82); assert os.path.exists(out) and os.path.exists(out[:-4] + '_table.md')
+    sib = lambda o, ext, tail='': o.replace(os.sep + 'png' + os.sep, os.sep + ext + os.sep)[:-4] + tail + '.' + ext     # R7: same stem, other type folder
+    assert len(outs) == 1 + 2 + 1 and all(os.path.exists(o) and os.path.exists(sib(o, 'csv')) and os.path.exists(sib(o, 'pdf')) for o in outs)
+    out = F.fig_S('tiny', zLs=(-1.0, -100.0), n_re=41, n_im=82); assert os.path.exists(out) and os.path.exists(sib(out, 'md', '_table'))
 
 # ---------------- merge fixes (19 Oct): titles parse, F-S table, missing limit, campaign ladder, tables ----------------
 def test_every_family_title_parses_in_mathtext():

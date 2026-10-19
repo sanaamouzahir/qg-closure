@@ -26,7 +26,7 @@ def test_compare_prints_bisected_dt_max_and_rung_no_wall(results, monkeypatch):
     _pair(monkeypatch)
     group.run_pair('g', ('F1', dict(M=32), None), 'ARK3', verbose=False)
     p = Heater1D(M=32); fn = cost.limit_path('g', physics_label(p), 32, 'ARK3')
-    rows = read_rows(paths.results_dir('g'))
+    rows = read_rows(paths.rows_dir('g'))
     v, capped = cost.dt_max('g', rows, 'ARK3'); assert v is not None and os.path.exists(fn)
     t = compare.table('g', 'ARK3', 'ARK3')
     assert '| wall |' not in t and '| dt_max | dt_stable_rung |' in t and f'{v:.2e}' in t

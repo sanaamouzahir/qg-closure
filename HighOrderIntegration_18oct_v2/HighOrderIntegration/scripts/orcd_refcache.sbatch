@@ -7,7 +7,7 @@
 #SBATCH --array=0-0                           # ALWAYS overridden on the command line; one task = one setting with M >= MMIN
 #SBATCH --output=logs/refcache_%A_%a.out
 # The Radau reference (rtol 1e-12, dense Jacobian by n complex-step jvps, dense LU) once per T3sweep setting with M >= 2048,
-# written to $HOI_ROOT/results/ref_cache/ (benchmark/refcache.py). REVIEW BEFORE RUN. Pilot first (index of one M = 2048 setting).
+# written to $HOI_ROOT/results/testing/pkl/ref_cache/ (benchmark/refcache.py). REVIEW BEFORE RUN. Pilot first (index of one M = 2048 setting).
 # usage (from the repo root):
 #   mkdir -p logs
 #   N=$(python3 -m HighOrderIntegration.benchmark.refcache list T3sweep 2048 | wc -l)
