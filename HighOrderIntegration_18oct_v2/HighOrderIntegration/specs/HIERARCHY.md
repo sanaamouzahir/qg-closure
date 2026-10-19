@@ -24,3 +24,11 @@ Principles: integrators see only `Equation.f`, `Equation.L`, `Equation.jvp` (sam
 
 Run label: `<family>_<name>_<params>_kappa<k0>T<n>_<diff>_<kmode>_L<variant>[_<conv>]__N<M>_Nt<steps>_t<T>`
 (adaptive: `_tol<tol>` instead of `_Nt`); result rows append `__<integrator>.csv`.
+
+## Added 18 Oct 18:55 (campaign)
+- `integrators/competitors/imex.py::ARK3NI` — registry `ARK3-NI` (in `PRODUCTION` and `FIGURE_SET`).
+- `integrators/linear/banded.py` — the `Banded` back-end (default in `benchmark/protocols.py`; `HOI_BACKEND=krylov` restores the old one).
+- `equations/base.py::Equation.f_stiff / jvp_stiff` — the nonlinear stiff part (conduction) every family overrides; needed by ARK3-NI.
+- `benchmark/protocols.py` — rows carry `cost1d`, `sigma`, `spec`, `backend`; `run.py ladder` stores the bisection limit in `results/limits/<group>/`.
+- `benchmark/stability_regions.py`, `benchmark/figures.py` — F-S, F-M, F-E, F-D exactly as `specs/PLOT_CONVENTIONS_TEST.md`.
+- `specs/PLOT_CONVENTIONS_TEST.md`, `specs/sample_figures_mock.py` (the approved samples), `tests/test_campaign.py`.

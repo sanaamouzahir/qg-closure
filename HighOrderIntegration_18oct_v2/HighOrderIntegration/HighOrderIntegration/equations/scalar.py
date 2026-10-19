@@ -11,6 +11,8 @@ class Linear2(Problem):
     def L(self, u): return np.array([[self.lamL]], dtype=complex)
     def jac(self, u, t): return np.array([[self.lamL + self.lamN]], dtype=complex)
     def jvp(self, u, v, t): return (self.lamL + self.lamN) * v
+    def f_stiff(self, u, t): return self.lamL * u          # analytic: the complex-step default is invalid on a complex state
+    def jvp_stiff(self, u, v, t): return self.lamL * v
     def u0(self): return np.array([1.0 + 0.0j])
     def ref_at(self, t): return np.exp((self.lamL + self.lamN) * t) * self.u0()
 

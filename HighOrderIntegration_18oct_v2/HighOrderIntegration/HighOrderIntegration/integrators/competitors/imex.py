@@ -58,3 +58,45 @@ class ARK3(Integrator, _Split):
         return u1, float(np.linalg.norm(u1 - u2))
 
 # ============================================================ exponential (exact phi via the backend) ============
+
+class ARK3NI(Integrator, _Split):
+    """ARK3-NI: ARS(3,4,3) with NONLINEAR implicit stages — the implicit part is the full stiff term f_stiff(u) (the
+    conduction term with its state-dependent kappa), solved by Newton in every implicit stage; the explicit part is
+    f - f_stiff. Same tableau as ARK3. Unlike ARK3 (linearly implicit: L_n u implicit, f - L_n u explicit, hence a
+    stability limit that shrinks with kappa_max/dx^2), ARK3-NI has no M-dependent stability limit, so the large-M claim
+    is made against IMEX in both of its common forms (decision 18 Oct 18:55).
+    Newton: same helper, same tolerance policy as SDIRK3 (newton_tol 1e-9), modified Newton frozen at u_n with refresh
+    (opts chord=True) or full Newton (default), preconditioner = one heat solve with L_n (the frozen conduction Jacobian).
+    Counting: f_stiff = 1 f, its tangent = 1 J (base._fs/_jvps); the Newton preconditioner solves = nS."""
+    name = 'ARK3-NI'; family = 'imex'; order = 3; nhist = 0
+    g = ARK3.g; AI = ARK3.AI; AE = ARK3.AE; cn = ARK3.cn; b = ARK3.b
+    def _stages(self, t, h):
+        un = self.hist[-1][1]; Ln = self._split(un); I = np.eye(self.n); g = self.g
+        fs0 = self._fs(un, t); U = [un]; S = [fs0]; NN = [self._f(un, t) - fs0]
+        for i in range(1, 4):
+            base = un + h * sum(self.AE[i][j] * NN[j] for j in range(i)) + h * sum(self.AI[i][j] * S[j] for j in range(1, i))
+            ti = t + self.cn[i] * h
+            G = lambda V, base=base, ti=ti: V - base - h * g * self._fs(V, ti)
+            Jg = lambda V, ti=ti: I - h * g * self._jac_stiff(V, ti)
+            jmv = lambda V, v, ti=ti: v - h * g * self._jvps(V, v, ti)
+            guess = self._guess(U[-1] + h * g * S[-1] if i > 1 else un + h * g * fs0, un)
+            Lg = Ln if self.opts.get('precond_at', 'guess') == 'un' else self._L(guess)      # preconditioner: the conduction Jacobian at the stage guess (forming L is free, as for every scheme)
+            Ui, _ = newton(G, Jg, guess, self.lin, tol=self.opts.get('newton_tol', 1e-9), counters=self.c, precond=('shiftL', h * g, Lg), jmv=jmv, chord_at=self._chord(un))
+            fsi = self._fs(Ui, ti); U.append(Ui); S.append(fsi); NN.append(self._f(Ui, ti) - fsi)
+        return un, U, S, NN
+    def _jac_stiff(self, u, t):
+        """dense Jacobian of f_stiff (dense backend only; charged n tangents like _jac)"""
+        self.c.nJ += self.n; n = u.size; J = np.empty((n, n))
+        for j in range(n):
+            e = np.zeros(n); e[j] = 1.0; J[:, j] = self.p.jvp_stiff(u, e, t)
+        return J
+    def step(self, t, h):
+        un, U, S, NN = self._stages(t, h)
+        return un + h * sum(self.b[i] * (NN[i] + S[i]) for i in range(4))
+    order_est = 2
+    def step_est(self, t, h):
+        """the step plus the same embedded second-order combination as ARK3 (no extra stage)"""
+        un, U, S, NN = self._stages(t, h)
+        c1, c2 = self.cn[1], self.cn[2]; bh2 = (0.5 - c1) / (c2 - c1); bh1 = 1.0 - bh2; bhat = [0.0, bh1, bh2, 0.0]
+        u1 = un + h * sum(self.b[i] * (NN[i] + S[i]) for i in range(4)); u2 = un + h * sum(bhat[i] * (NN[i] + S[i]) for i in range(4))
+        return u1, float(np.linalg.norm(u1 - u2))

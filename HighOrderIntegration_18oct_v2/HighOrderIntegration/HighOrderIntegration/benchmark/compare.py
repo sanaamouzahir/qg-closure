@@ -1,14 +1,16 @@
-"""benchmark/compare.py — tables from a results group: cost at target error per (physics label, M, T, scheme) in both
-counted currencies, total and steady, with the measured wall time beside it; speed-up of a scheme over one or more
+"""benchmark/compare.py — tables from a results group: cost at target error per (physics label, M, T, scheme) in every
+counted currency, total and steady, with the measured wall time beside it; speed-up of a scheme over one or more
 references; largest stable step. Reads results/rows/<group>/*.csv (one row per file).
 
-  python -m HighOrderIntegration.benchmark.compare <group> [ours=SANAA5-ML] [refs=ARK3[,ROS3P,...]]
+  python -m HighOrderIntegration.benchmark.compare <group> [ours=SANAA5-ML] [refs=ARK3[,ROS3P,...]]   -> results/tables/<group>.md
 
-Cost is COUNTED (cost.py: 1-D currency 'cost', 3-D currency 'cost3d'); wall time is recorded beside it and is never a cost.
-"steady" = the run with its counted start removed and the rest scaled to the whole interval (cost.steady_rows). For the
-3-D currency the start's 3-D cost is the row field 'cost_start3d' (written by benchmark/group.py); for rows without it
-(benchmark.run CLI rows) it equals 'cost_start' exactly when the run used no ML (nMAC = 0), otherwise it is not
-reconstructable and the cell reads '—'.
+Columns (cost.py; Sanaa's names, 18 Oct evening):
+  cost    C_5: solve = 5 f, ML at 30 flops per f-point (1-D MAC price);
+  cost1d  C_1: solve = 1 f, ML at 30 flops per f-point (the 1-D price of the 1-D study);
+  cost3d  solve = 5 f, ML at 3000 flops per f-point (3-D MAC price);
+  wall    measured seconds at the same target (log-log interpolated like the cost), beside the counts, never a cost.
+"steady" = the run with its counted start removed and the rest scaled to the whole interval (cost.steady_rows, exact in
+every currency: the start's cost per currency is a row field written by benchmark/group.py; rows without it give '—').
 
 Markers on a cost cell (the coarsest stable ladder point already meets the target, so the cell is that run's cost):
   [stab]  a coarser step of the same ladder was run and was unstable / rejected -> the cost is set by STABILITY;
@@ -18,7 +20,7 @@ import sys, os, math, collections
 from ..io.records import read_rows
 from ..io.naming import parse_label
 from .. import paths
-from .cost import cost_at, steady_rows
+from .cost import cost_at, steady_rows, COUNTED
 TARGETS = (1e-3, 1e-6, 1e-8)
 
 def by_setting(rows):
@@ -31,20 +33,6 @@ def by_setting(rows):
 def _ok(r): return bool(r['stable']) and not r.get('rejected_regime')
 
 def _fin(v): return v is not None and isinstance(v, (int, float)) and math.isfinite(v)
-
-def steady3d_rows(rows):
-    """3-D currency version of cost.steady_rows: key 'cost3d' with the start's 3-D cost removed; rows whose start cost in
-    the 3-D currency is unknown are dropped (cell '—')."""
-    out = []
-    for r in rows:
-        cs3 = r.get('cost_start3d', None)
-        if not _fin(cs3):
-            if float(r.get('nMAC', 0) or 0) == 0: cs3 = float(r.get('cost_start', 0) or 0)     # no ML anywhere: the currencies coincide
-            else: continue
-        ns = int(r.get('nsteps', 0) or 0); N = int(r['N']); r2 = dict(r)
-        if cs3 > 0 and ns > 0: r2['cost3d'] = max(float(r['cost3d']) - cs3, 1.0) * N / ns
-        out.append(r2)
-    return out
 
 def _marker(rows, how):
     """split cost_at's 'stability-limited' into [stab] (a coarser step ran and failed) and [floor] (no coarser step ran)"""
@@ -62,34 +50,32 @@ def _cell(rows, t, key='cost', digits=0):
 
 def table(group, ours='SANAA5-ML', ref='ARK3', out=None):
     refs = [x for x in (ref.split(',') if isinstance(ref, str) else ref) if x]
-    rows = read_rows(paths.results_dir(group))
-    L = [f'# {group}: cost at target error', '',
-         'C = counted f-equivalents (1-D currency: ML at 30 flops per f-point; 3-D: 3000). steady = start removed. wall = measured '
-         'seconds at the same target (log-log interpolated like the cost), recorded beside the cost, never used as a cost. '
-         '[stab] = cost set by a stability limit (a coarser ladder step failed); [floor] = cost set by the coarsest ladder step '
-         '(not a stability limit). — = target not reached / not reconstructable.', '']
+    rows = read_rows(paths.results_dir(group)); be = sorted({str(r.get('backend', '?')) for r in rows})
+    L = [f'# {group}: cost at target error (back-end {",".join(be)})', '',
+         'cost = C_5 (solve = 5 f), cost1d = C_1 (solve = 1 f), cost3d = solve 5 f with ML at the 3-D price (3000 flops per '
+         'f-point; cost and cost1d use 30). steady = start removed. wall = measured seconds at the same target, beside the '
+         'counts, never a cost. [stab] = cost set by a stability limit (a coarser ladder step failed); [floor] = cost set by '
+         'the coarsest ladder step (not a stability limit). — = target not reached / not reconstructable. '
+         'ETDRK4 / EXPRB43 (dense phi-functions) are run only to M = 512.', '']
+    head = ['scheme', 'target'] + list(COUNTED) + [f'steady({k})' for k in COUNTED] + ['wall', 'dt_max']
     for setting, rs in sorted(by_setting(rows).items()):
-        schemes = sorted({r['scheme'] for r in rs}); m1 = steady_rows(rs); m3 = steady3d_rows(rs)
-        head = ['scheme']
-        for t in TARGETS: head += [f'C1d@{t:.0e}', f'C3d@{t:.0e}', f'steady1d@{t:.0e}', f'steady3d@{t:.0e}', f'wall_s@{t:.0e}']
-        head += ['dt_max']
+        schemes = sorted({r['scheme'] for r in rs}); st_rows = {k: steady_rows(rs, key=k) for k in COUNTED}
         L += [f'## {setting}', '', '| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)]
         for s in schemes:
             sr = [r for r in rs if r['scheme'] == s]; st = [r for r in sr if _ok(r)]
-            cells = []
+            dmax = f"{max(r['dt'] for r in st):.2e}" if st else '—'
             for t in TARGETS:
-                cells += [_cell(sr, t)[0], _cell(sr, t, 'cost3d')[0], _cell([r for r in m1 if r['scheme'] == s], t)[0],
-                          _cell([r for r in m3 if r['scheme'] == s], t, 'cost3d')[0], _cell(sr, t, 'wall', digits=2)[0]]
-            cells.append(f"{max(r['dt'] for r in st):.2e}" if st else '—')
-            L.append(f'| {s} | ' + ' | '.join(cells) + ' |')
+                cells = [_cell(sr, t, k)[0] for k in COUNTED] + [_cell([r for r in st_rows[k] if r['scheme'] == s], t, k)[0] for k in COUNTED]
+                cells += [_cell(sr, t, 'wall', digits=2)[0], dmax]
+                L.append(f'| {s} | {t:.0e} | ' + ' | '.join(cells) + ' |')
         L.append('')
         for rf in refs:
             sp = []
             for t in TARGETS:
                 part = []
-                for key, tag in (('cost', '1-D'), ('cost3d', '3-D')):
-                    a, ha = cost_at([r for r in rs if r['scheme'] == rf], t, key=key); b, hb = cost_at([r for r in rs if r['scheme'] == ours], t, key=key)
-                    part.append(f"{tag} " + ('—' if not (_fin(a) and _fin(b) and b > 0) else f'{a / b:.2g}×'))
+                for key in COUNTED:
+                    a, _ = cost_at([r for r in rs if r['scheme'] == rf], t, key=key); b, _ = cost_at([r for r in rs if r['scheme'] == ours], t, key=key)
+                    part.append(f"{key} " + ('—' if not (_fin(a) and _fin(b) and b > 0) else f'{a / b:.2g}×'))
                 ma = _marker([r for r in rs if r['scheme'] == rf], cost_at([r for r in rs if r['scheme'] == rf], t)[1])
                 mb = _marker([r for r in rs if r['scheme'] == ours], cost_at([r for r in rs if r['scheme'] == ours], t)[1])
                 sp.append(f"{t:.0e}: " + ', '.join(part) + (f' ({rf}{ma})' if ma else '') + (f' ({ours}{mb})' if mb else ''))

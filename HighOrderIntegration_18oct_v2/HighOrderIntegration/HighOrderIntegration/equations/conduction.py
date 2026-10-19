@@ -25,6 +25,7 @@ class Diffusive1D(Equation):
     def cond(self, u): return op.diffusion(u, self.kappa(u), self.dx, self.diff_order, self.kmode)
     def admissible(self, u): return bool(np.all(np.isfinite(u)) and np.all(np.real(u) > 0))
     def f(self, u, t): return self.cond(u)
+    def f_stiff(self, u, t): return self.cond(u)              # the conduction term: what every L variant linearises
     # ---- the split operator ----
     def _L_exact(self, u):
         bw = 1 if self.diff_order == 2 else 3

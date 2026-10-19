@@ -6,41 +6,55 @@ per array task. Replaces the heredoc of scripts/orcd_benchmark.sbatch and script
   python -m HighOrderIntegration.benchmark.group run   <group> "<schemes>" <index>          -> rows of pair <index>
   python -m HighOrderIntegration.benchmark.group all   <group> "<schemes>"                  -> every pair, serially
 
-Ladder = the setting's OWN ladder in splits.py (e.g. LADDER_ALL = 4, 6, 8, 12, ... 96, plus the T0/T3 extras), ascending,
-not the doubling ladder of protocols.ladder. Each Nt is one protocols.run_one (frozen rules: ramp start, Radau reference,
-counted cost); the protocol's stop rule is kept: stop once err <= FLOOR at two stable points. Adaptive settings ('tol', ...)
-run protocols.run_adaptive per tolerance. Resumable: an Nt whose row file already exists is read, not rerun.
+Ladder (Sanaa ruling, 18 Oct evening; supersedes the 18:30 splits-ladder ruling): every constant-step benchmark runs the
+CAMPAIGN ladder Nt = Nmin, 2 Nmin, ... <= Nmax with (Nmin, Nmax) = splits.CAMPAIGN_LADDER = (4, 2^15), whatever ladder the
+splits.py setting carries (splits ladders are for data generation and validation only; no benchmark table is built from
+them). Each Nt is one protocols.run_one (frozen rules: ramp start, Radau reference, counted cost); the protocol's stop rule
+is kept: stop once err <= FLOOR at two stable points. After the ladder the largest stable step is bisected
+(protocols.stability_limit) and stored by protocols.save_limit in results/limits/<group>/ (read by figures.fig_D).
+Adaptive settings ('tol', ...) run protocols.run_adaptive per tolerance. Resumable: an Nt whose row file already exists is
+read, not rerun. ETDRK4 / EXPRB43 (dense phi-functions) are not paired with settings of M > 512 (18 Oct 18:55).
 
-Two fields are added to each constant-step row (protocols.py is not changed):
+Three fields are added to each constant-step row (protocols.py is not changed):
   nMAC_start   ML multiply-accumulates spent in the start (counted at the end of practical_start; 0 for one-step schemes,
-               whose ramp runs inside advance and has no ML), and
-  cost_start3d the start's counted cost in the 3-D currency = cost_start - 2 nMAC_start / (n * 30) + 2 nMAC_start / (n * 3000).
-With them compare.py forms the 3-D steady cost exactly."""
-import os, sys, csv
+               whose ramp runs inside advance and has no ML),
+  cost_start3d the start's counted cost in the 3-D MAC currency = cost_start - 2 nMAC_start / (n * 30) + 2 nMAC_start / (n * 3000),
+  cost_start1d the start's counted cost in C_1 (solve = 1 f), recorded by Integrator.advance at the end of the start.
+With them cost.steady_rows forms the steady cost exactly in every currency."""
+import os, sys, csv, math
 from ..ml.training import splits
 from ..integrators import registry
 from ..integrators.base import Counters
-from .protocols import run_one, run_adaptive, save_row, FLOOR
+from .protocols import run_one, run_adaptive, save_row, save_limit, stability_limit, FLOOR
 from ..io.naming import run_label
 from .. import paths
 
+DENSE_PHI = ('ETDRK4', 'EXPRB43'); DENSE_PHI_MAX_M = 512      # dense phi-functions: run only to M = 512 (18 Oct 18:55)
+
+def campaign_ladder():
+    """the benchmark ladder: Nmin, 2 Nmin, ... <= Nmax with (Nmin, Nmax) = splits.CAMPAIGN_LADDER"""
+    nmin, nmax = splits.CAMPAIGN_LADDER; out = []; N = int(nmin)
+    while N <= nmax: out.append(N); N *= 2
+    return out
+
 def pairs(group, schemes):
-    """[(setting index, (family, kwargs, ladder), scheme)] in a fixed order: settings outer, schemes inner"""
+    """[(setting index, (family, kwargs, ladder), scheme)] in a fixed order: settings outer, schemes inner; dense-phi
+    schemes are not paired with M > 512"""
     S = splits.settings(group)
-    return [(i, st, s) for i, st in enumerate(S) for s in schemes]
+    return [(i, st, s) for i, st in enumerate(S) for s in schemes if not (s in DENSE_PHI and int(st[1].get('M', 128)) > DENSE_PHI_MAX_M)]
 
 def _row_path(label, scheme, group):
     return os.path.join(paths.results_dir(group), f'{label}__{scheme}.csv')
 
 def _read_row(path):
     with open(path, newline='') as fh: r = next(csv.DictReader(fh))
-    err = float(r['err']); return dict(err=err, stable=r['stable'] == 'True', rejected_regime=r.get('rejected_regime') == 'True')
+    err = float(r['err']); return dict(err=err, N=int(r['N']), dt=float(r['dt']), stable=r['stable'] == 'True', rejected_regime=r.get('rejected_regime') == 'True')
 
 def run_one_counted(eq, scheme, Nt):
     """protocols.run_one with the start's MAC count recorded (the registry constructor is wrapped for this call only)"""
     make = registry.REGISTRY[scheme]; snap = {}
     def factory(p, **kw):
-        s = make(p, **kw); ps = s.practical_start
+        s = make(p, **kw); ps = s.practical_start; snap['integrator'] = s
         def practical_start(*a, **k):
             h = ps(*a, **k); snap['nMAC_start'] = s.c.nMAC; return h
         s.practical_start = practical_start; return s
@@ -50,6 +64,8 @@ def run_one_counted(eq, scheme, Nt):
     m = float(snap.get('nMAC_start', 0)); n = eq.n
     row['nMAC_start'] = m
     row['cost_start3d'] = float(row.get('cost_start', 0) or 0) - 2.0 * m / (n * Counters.FLOPS_PER_F_POINT_1D) + 2.0 * m / (n * Counters.FLOPS_PER_F_POINT_3D)
+    s = snap.get('integrator'); cs1 = getattr(s.c, 'cost_start1d', None) if s is not None else None
+    row['cost_start1d'] = float(cs1) if cs1 is not None else math.nan          # nan: the run failed before its start ended
     return row
 
 def run_pair(group, setting, scheme, verbose=True, floor=None):
@@ -60,15 +76,18 @@ def run_pair(group, setting, scheme, verbose=True, floor=None):
             r = run_adaptive(eq, scheme, tol); p = save_row(r, group)
             if verbose: print(f'  {scheme} tol={tol:g} err={r["err"]:.2e} C={r["cost"]:.0f} -> {os.path.basename(p)}', flush=True)
         return
-    nstable = 0
-    for Nt in sorted(set(int(x) for x in lad)):
+    nstable = 0; rows = []
+    for Nt in campaign_ladder():
         path = _row_path(run_label(eq, Nt=Nt), scheme, group)
         if os.path.exists(path): r = _read_row(path); how = 'kept'
         else: r = run_one_counted(eq, scheme, Nt); save_row(r, group); how = 'run'
+        rows.append(r)
         if verbose: print(f'  {scheme:16s} Nt={Nt:5d} err={r["err"]:.2e} ({how})', flush=True)
         if r['stable'] and not r['rejected_regime']:
             nstable += 1
             if r['err'] <= floor and nstable >= 2: break
+    lim = stability_limit(eq, scheme, rows); p = save_limit(lim, eq, scheme, group)
+    if verbose: print(f'  {scheme:16s} dt_max={lim["dt_max"]:.4e} capped={lim["capped"]} -> {os.path.basename(p)}', flush=True)
 
 def main(argv):
     cmd, group, schemes = argv[0], argv[1], argv[2].split()

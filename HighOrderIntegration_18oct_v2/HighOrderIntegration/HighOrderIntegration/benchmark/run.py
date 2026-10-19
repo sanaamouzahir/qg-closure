@@ -6,8 +6,10 @@
 
 <equation-spec> = Family:key=value,key=value  e.g.  F1:M=256,S=50,kappa0=1,n_exp=3   F3:case=steep,kappa0=0.2  F5:S=5
 (keys are the constructor arguments of the family class; see equations/)."""
-import sys, json
+import sys, json, os
 from ..equations import FAMILIES
+from .. import paths
+from ..io.naming import physics_label
 from .protocols import run_one, ladder, run_adaptive, save_row, stability_limit
 
 def parse_spec(spec):
@@ -26,8 +28,9 @@ def main(argv):
     if mode == 'one':
         r = run_one(eq, scheme, int(argv[4])); print(save_row(r, group)); print(json.dumps({k: r[k] for k in ('label', 'err', 'cost', 'nsteps', 'stable')}, default=str))
     elif mode == 'ladder':
-        Nmin = int(argv[4]) if len(argv) > 4 else 4; Nmax = int(argv[5]) if len(argv) > 5 else 2 ** 13
-        rows = ladder(eq, scheme, Nmin=Nmin, Nmax=Nmax, group=group); lim = stability_limit(eq, scheme, rows); print('dt_max', lim)
+        Nmin = int(argv[4]) if len(argv) > 4 else 4; Nmax = int(argv[5]) if len(argv) > 5 else 2 ** 15
+        rows = ladder(eq, scheme, Nmin=Nmin, Nmax=Nmax, group=group)        # also stores the bisection limit in results/limits/<group>/ (read by figures.fig_D)
+        print('dt_max', json.load(open(os.path.join(paths.RESULTS, 'limits', group, f"{physics_label(eq)}__N{getattr(eq, 'M', eq.n)}__{scheme}.json"))))
     elif mode == 'adaptive':
         r = run_adaptive(eq, scheme, float(argv[4])); print(save_row(r, group)); print(json.dumps({k: r[k] for k in ('label', 'err', 'cost', 'nsteps', 'nrej', 'stable')}, default=str))
     else: raise SystemExit(__doc__)

@@ -54,6 +54,12 @@ class Integrator:
         self.c.nJ += 1; return self.p.jvp(u, v, t)
     def _jac(self, u, t):
         self.c.nJ += self.n; return self.p.jac(u, t)       # a dense Jacobian costs n tangents
+    # the nonlinear stiff part on its own (ARK3-NI): an evaluation is charged one f (the conduction stencil is the bulk of f
+    # on the conduction families), its tangent one J — the same price as the full right-hand side, i.e. conservative for ARK3-NI
+    def _fs(self, u, t):
+        self.c.nf += 1; return self.p.f_stiff(u, t)
+    def _jvps(self, u, v, t):
+        self.c.nJ += 1; return self.p.jvp_stiff(u, v, t)
     def _chord(self, un): return un if self.opts.get('chord', False) else None   # default: full Newton (tangent at the iterate); chord=True freezes at u_n with refresh
     def _guess(self, extrap, un):
         """initial guess for an implicit solve: the extrapolation if admissible, else u_n."""
@@ -95,6 +101,7 @@ class Integrator:
         else: self.hist = self.practical_start(t0, u0, dt)
         t = self.hist[-1][0]; nsteps = Nst - int(round((t - t0) / dt))
         self.c.cost_start = self.c.cost(n=self.n)      # counted cost of the start-up (ramp / history), for the marginal cost per step
+        self.c.cost_start1d = self.c.cost(r_heat=1.0, n=self.n)     # the same in C_1 (solve = 1 f); not a row field (FIELDS), read by benchmark/group.py
         for k in range(nsteps):
             h = min(dt, T - t)
             u_new = self.step(t, h)

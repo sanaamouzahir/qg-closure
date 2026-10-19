@@ -16,6 +16,8 @@ Test groups (one axis of generalisation each):
   T5 equation        family F5 entirely held out of training
   T6 inexact L       L variants not in training ('frozen', 'lagged')
   T7 adaptive        constant-tolerance runs on T1-T3 settings (tolerances instead of ladders)
+  T0campaign, T3sweep (18 Oct 18:55, the test campaign of specs/AGENT_SPEC.md §E): the T0 settings and the resolution
+                     sweep M = 128 ... 4096 (F1, F2; F5 to 2048) with the FULL ladder Nt = 4 ... 2^15 to the error floor
 Legacy splits ('legacy_train_small', ...) reproduce the 18 Oct data families exactly (for the regression tests only)."""
 import itertools
 from ...equations import FAMILIES
@@ -25,6 +27,7 @@ TRAIN_M = (64, 128, 256, 512, 1024)
 TEST_M = (2048, 4096)
 LADDER_A = (4, 8, 16, 32, 64); LADDER_B = (6, 12, 24, 48, 96); LADDER_ALL = (4, 6, 8, 12, 16, 24, 32, 48, 64, 96)
 EXPONENTS = (0.0, 0.7, 1.0, 3.0)
+SWEEP_M = (128, 256, 512, 1024, 2048, 4096); CAMPAIGN_LADDER = (4, 2 ** 15)      # Nmin, Nmax: the ladder stops at the error floor (protocols.ladder)
 
 def _grid(family, ladder, M_list, **axes):
     """Cartesian product of the axes -> list of (family, kwargs, ladder)"""
@@ -95,6 +98,10 @@ def test_settings():
     T['T5'] = [('F5', dict(M=M, S=S, kappa0=k, n_exp=n), LADDER_ALL) for M in (128, 256) for S in (2.0, 5.0, 10.0) for k in (0.02, 0.05, 0.2) for n in (0.7, 1.0)]
     T['T6'] = [('F1', dict(M=128, Lvar=v), LADDER_ALL) for v in ('frozen', 'lagged')] + [('F2', dict(M=128, Lvar=v), LADDER_ALL) for v in ('frozen', 'lagged')] + \
               [('F3', dict(M=128, case='steep', Lvar='frozen'), LADDER_ALL), ('F6', dict(M=128, Lvar='frozen'), LADDER_ALL)]
+    T['T0campaign'] = [(fam, kw, CAMPAIGN_LADDER) for fam, kw, _ in T['T0']]
+    T['T3sweep'] = [('F1', dict(M=M), CAMPAIGN_LADDER) for M in SWEEP_M] + [('F2', dict(M=M), CAMPAIGN_LADDER) for M in SWEEP_M] + \
+                   [('F1', dict(M=M, S=150.0), CAMPAIGN_LADDER) for M in SWEEP_M] + [('F2', dict(M=M, A=5.0, kappa0=3.0), CAMPAIGN_LADDER) for M in SWEEP_M] + \
+                   [('F5', dict(M=M), CAMPAIGN_LADDER) for M in SWEEP_M if M <= 2048]
     T['T7'] = [('F1', dict(M=128, S=55.0, tau=0.055, width=0.45, kappa0=1.1), ('tol', 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9)),
                ('F2', dict(M=256, A=3.2, width=0.45, kappa0=1.1), ('tol', 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9)),
                ('F4', dict(M=128, r=5.0, a=1.35, eps=0.04, kappa0=0.04, n_exp=1.0), ('tol', 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8))]

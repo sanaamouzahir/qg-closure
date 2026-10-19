@@ -27,6 +27,8 @@
 # Test-group records (Sanaa ruling 18 Oct): SPLIT=T1 (interpolation, 26 settings), T2 (physics extrapolation, 6),
 # T5 (equation transfer, F5, 36), each with CHUNK=all. T3 (resolution, M = 2048/4096) is PARKED until a banded L exists
 # and T6 (inexact L) is EXCLUDED: both are refused unless ALLOW_PARKED=1. T7 (adaptive) has no records.
+# T0campaign / T3sweep (and any T3*/T6* name) are benchmark-ladder groups only, never records (ruling 18 Oct evening):
+# refused the same way.
 #
 # Environment (all optional except where stated):
 #   VENV       venv to activate (default: the existing ORCD JAX venv, ruling 3). Error if it has no bin/activate.
@@ -55,7 +57,7 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
   # ---------------- SUBMIT mode ----------------
   cd "$(dirname "$0")/.."                       # repo root: the package is imported from here (not installed)
   mkdir -p logs                                 # Slurm opens --output before the job starts: logs/ must exist now
-  case "$SPLIT" in T3|T6) if [ "${ALLOW_PARKED:-0}" != 1 ]; then echo "ERROR: $SPLIT is parked/excluded (ruling 18 Oct); ALLOW_PARKED=1 to override" >&2; exit 2; fi ;; esac
+  case "$SPLIT" in T0campaign|T3*|T6*) if [ "${ALLOW_PARKED:-0}" != 1 ]; then echo "ERROR: $SPLIT is parked/excluded (ruling 18 Oct); ALLOW_PARKED=1 to override" >&2; exit 2; fi ;; esac
   PLAN="$(python3 -m HighOrderIntegration.ml.training.datasets array_plan "$SPLIT")"
   if [ -z "$PLAN" ]; then echo "ERROR: $SPLIT has no constant-step settings (no records by design)" >&2; exit 2; fi
   echo "plan for $SPLIT (chunk mem offset stride ntasks indices); HOI_ROOT=$HOI_ROOT"; echo "$PLAN"

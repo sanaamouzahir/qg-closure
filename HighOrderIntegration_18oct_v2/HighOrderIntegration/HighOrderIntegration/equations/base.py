@@ -10,6 +10,14 @@ class Equation:
     def f(self, u, t): raise NotImplementedError
     def L(self, u): raise NotImplementedError
     def u0(self): raise NotImplementedError
+    def f_stiff(self, u, t):
+        """the NONLINEAR stiff part of f (what L linearises): f = f_stiff + f_rest. Needed by competitors that treat the
+        stiff term implicitly with Newton (ARK3-NI). Default: the linear part L(u) u (exact for linear stiff terms);
+        the families override it with their conduction term."""
+        return self.L(u) @ u
+    def jvp_stiff(self, u, v, t, h=1e-30):
+        """exact tangent of f_stiff by complex step"""
+        return np.imag(self.f_stiff(u.astype(complex) + 1j * h * v, t)) / h
     def admissible(self, u):
         """physical admissibility of a state (used only to guard initial guesses / predictors); default: finite."""
         return bool(np.all(np.isfinite(u)))

@@ -76,7 +76,7 @@ Read in this order; each item says what to extract and what to run. Budget: half
 
 ### B.1 Orientation
 1. `README.md`, `specs/HIERARCHY.md`, `specs/DECISIONS.md`, `specs/REVIEW_18OCT.md`.
-2. Run `python tests/run_tests.py`. Expected: 37 passed. Paste the last line.
+2. Run `python tests/run_tests.py`. Expected: all pass (37 of v3 + the campaign tests of `tests/test_campaign.py`). Paste the last line.
 
 ### B.2 The equations — `HighOrderIntegration/equations/`
 - `base.py`: the contract (`f`, `L`, `jvp` by complex step, `ft`, `jac`, `u0`, `admissible`, `reference` = Radau rtol 1e-12, `label`).
@@ -246,12 +246,110 @@ the evaluation table of D.6, model names and manifests, and the first `compare` 
 
 ---
 
-## E–G. Outline (to be detailed after C and D)
-- **E. The ensemble and the test groups.** Grids as in `splits.py` once confirmed; T0 regression, T1 interpolation,
-  T2 physics extrapolation, T3 resolution, T4 operator, T5 equation (F5), T6 inexact L, T7 adaptive. Competitors on every
-  group under the frozen protocol.
-- **F. Competitors and cost.** The set `PRODUCTION` in `registry.py`; counted cost in both currencies; wall time beside it;
-  the banded/operator form of $L$ before $M \ge 2048$.
-- **G. Roles, schema, acceptance.** Reader/verifier, data generator, trainer, benchmarker, writer; one CSV per run; a
-  result enters a report only with its path; the review's open work packages (order under L refresh, tight-solve vs
-  production stop rule, dimension-agnostic features, literature review).
+## E. The test campaign (after C and D): what gets run
+
+Goal: the four figures of `specs/PLOT_CONVENTIONS_TEST.md` and their tables, on the test groups, for every scheme in
+`registry.FIGURE_SET`, under the frozen protocol. Nothing here is trained on; the leak audit (`ml/validation/leak_audit.py
+--on-disk`) must be green before the first ladder.
+
+### E.1 Settings and resolutions
+- Settings: T0 (the nine 18 Oct settings), T1 (interpolation), T2 (physics extrapolation), T4 (operator transfer),
+  T5 (F5, equation transfer), T6 (inexact $L$), as defined in `ml/training/splits.py::test_settings()`. T3 is the
+  resolution sweep below.
+- Resolutions (decision 18 Oct 18:55): the conduction families F1, F2 at $M\in\{128,256,512,1024,2048,4096\}$ and F5
+  at $M\in\{128,\dots,2048\}$; the Burgers families F3, F4 and F6 at $M\in\{128,\dots,1024\}$ with $\kappa_0$ FIXED
+  (no rescaling with $\Delta x$). The sweep includes the small grids where SANAA loses: the crossing is the claim.
+- Step ladders: `benchmark/run.py ladder <group> <spec> <scheme> 4 32768` — $N_t = 4\cdot2^k$ until the error floor
+  $10^{-9}$ (after two stable rungs) or $N_t = 2^{15}$; the same ladder for every scheme. The ladder's bisection result
+  ($\Delta t_{\max}$) is written to `results/limits/<group>/` and read by F-D.
+- References: Radau at rtol $10^{-12}$ on the identical semi-discretisation (cached by the equation; at $M \ge 2048$
+  compute them once per setting in a dedicated job and keep the cache on shared storage).
+- Adaptive group T7 (`run.py adaptive`), extended to $M = 1024$: the schemes with an embedded estimate (SANAA5-ML,
+  ARK3, ARK3-NI, ROS3P), tolerances $10^{-2}\dots10^{-9}$.
+
+### E.2 Schemes
+- `FIGURE_SET` = SANAA5-ML, ARK3, ARK3-NI, ETDRK4, EXPRB43, ROS3P, SDIRK3, BDF4, SSPRK3 — on every setting of E.1.
+- ETDRK4 / EXPRB43 only to $M = 512$ (dense $\varphi$-functions); say so in every caption. No Krylov-$\varphi$ this round.
+- rHEM3 (exact components) and SANAA-ML (order 4) on T0 only, for the tables (not on the figures).
+- ARK3-NI is the new comparator: ARS(3,4,3) with Newton on the full stiff term in every implicit stage (`competitors/
+  imex.py::ARK3NI`). It has no $M$-dependent stability limit; it is solved by the same Newton–GMRES as SDIRK3 and BDF4
+  (tolerance $10^{-9}$, preconditioner one conduction solve at the stage guess). Its cost is what that solve costs; do
+  not give it a direct banded Newton that the other implicit schemes do not get.
+
+### E.3 Groups and naming
+- One results group per test group and resolution: `T0_M128`, `T3_M2048`, `T5_M256`, `T7_M1024`, … One CSV per run
+  in `results/rows/<group>/` (frozen schema + the new columns `cost1d`, `sigma`, `spec`, `backend`).
+- Back-end: `Banded` (default, `HOI_BACKEND=banded`). Rows are identical to the Krylov back-end's (tests); only the
+  wall time and memory differ. Report the back-end in every table header.
+
+### E.4 Stability campaign
+- $\Delta t_{\max}$ per (scheme, setting, $M$) from the ladder's bisection (E.1), capped at $T/4$.
+- $\sigma = \max_t 4\kappa_{\max}/\Delta x^2$ per (setting, $M$) — already in every row (`protocols.stiffness_number`).
+- Linear stability regions from the coefficients: `benchmark/figures.py S <group>` (no runs; `stability_regions.py`).
+
+### E.5 Orders of convergence
+- Observed order per (scheme, setting, $M$) from the three finest stable ladder rungs; a table, never a plot.
+  Report SANAA-5's order per $M$ (the reviewer's open item: order uniform in stiffness is unproven).
+
+---
+
+## F. Competitors, cost and the figures
+
+### F.1 Cost
+- Counted cost only, both currencies on every row and every table: `cost` ($C_5$: solve = 5 $f$, the 3-D price) and
+  `cost1d` ($C_1$: solve = 1 $f$, the 1-D price). The ranking against ARK3 is insensitive to the price (it also does
+  three solves per step); against ROS3P/BDF4/SDIRK3 it shrinks ≈ 1.5× under $C_1$. Say which currency a number is in.
+- Wall time: `wall` is measured once per run, one core, banded back-end, and is reported BESIDE the counts, in the
+  appendix figures and tables only. Never a dense-LU wall time; never a wall time alone.
+- Start-up included (ramp protocol); the steady-state view (`cost.steady_rows`) is a table, not a figure.
+
+### F.2 Figures (one command, nothing by hand)
+- `python -m HighOrderIntegration.benchmark.figures all <group>` writes, to `results/figures/<group>/`: `F-S` (+
+  `F-S_table.md`), `F-M_<setting>_<currency>`, `F-E_<setting>__N<M>_<currency>`, `F-D_<family>`, each with its PNG,
+  PDF and companion CSV (every plotted number and the row file it came from). A figure without its CSV is not a
+  deliverable. The conventions are enforced in the script (hues, line styles, math-only titles, legend = present
+  schemes); do not restyle by hand. The approved samples are in `specs/sample_figures_mock.py` (mock data) and the
+  conventions in `specs/PLOT_CONVENTIONS_TEST.md`.
+- Main text: F-S; F-M for each T0 setting ($C_5$ and $C_1$); F-E for each T0 setting at $M = 128$ and at its largest
+  $M$; F-D for F1, F2, F5. Everything else is the appendix set.
+
+### F.3 Tables (`benchmark/compare.py <group>`, extended)
+- Cost at target error per (setting, $M$, scheme), both currencies, `*` = stability-limited, cap stated.
+- Steady-state cost, same layout. Observed orders (E.5). $\Delta t_{\max}$ and $\sigma$ per (setting, $M$).
+- The F-S companion table: largest stable $|z_N|$ on the real and imaginary axes per $z_L$.
+
+---
+
+## G. Roles, schema, acceptance
+
+### G.1 Roles
+- Verifier: runs `python tests/run_tests.py` (expected: all pass; the campaign additions are `tests/test_campaign.py`),
+  reproduces three T0 rows from the 18 Oct tables with the banded back-end, checks the leak audit on disk.
+- Benchmarker: launches the ladders of E.1 as array jobs (`scripts/orcd_benchmark.sbatch`, one (setting, scheme) per
+  task), then the limits, then `figures all` and `compare` per group.
+- Writer: assembles `results/tables/<group>.md`, the figure set and `specs/reports/E_campaign.md` (template below).
+
+### G.2 Acceptance criteria (a result enters a report only when all hold)
+1. Every row file has `cost`, `cost1d`, `wall`, `sigma`, `spec`, `backend`, and `rejected_regime` set; no row is
+   missing for a (setting, $M$, scheme) that the plan lists (missing ETDRK4/EXPRB43 beyond $M = 512$ is expected).
+2. The ladder of every scheme reaches the floor $10^{-9}$ or $N_t = 2^{15}$; no "not reached" cell for a scheme that
+   is stable somewhere on the ladder, except at the floor end.
+3. Every figure has its companion CSV and every CSV row names its source row file.
+4. The three T0 reproduction rows agree with the 18 Oct tables to the printed digits (error) and to 1 $f$-eq (cost).
+5. The F-S consistency tests pass (`test_stability_function_matches_class`, the SANAA-5 characteristic polynomial).
+6. No wall time appears without its counted cost beside it; no number without a path.
+
+### G.3 Report template (`specs/reports/E_campaign.md`)
+- Groups run, back-end, dates, the commit/zip version of the package.
+- Per group: the four figures (paths), the tables (paths), the observed orders.
+- Cost at equal error vs ARK3 and vs ARK3-NI at $10^{-3}, 10^{-6}, 10^{-8}$, both currencies, per setting and $M$ —
+  with the crossing $M$ (where the ratio passes 1) stated where it exists.
+- Where stability binds (F-D reading, per scheme and family), with $\sigma$ at the crossing.
+- Anomalies: rejected-regime rows, failed runs (`nfail`), bisection disagreements with the ladder.
+- Open items the campaign could not settle, with the reason.
+
+### G.4 Still open (not blocking the campaign)
+- Operator form of $L$ (dense $L$ is formed at every $M$: 134 MB at $M = 4096$); the banded back-end removes the
+  dense LU, not the dense matrix.
+- Order under the $L$-refresh policy (proof), tight-solve vs production stop rule for SANAA-5 on all nine settings,
+  dimension-agnostic features, the literature review.

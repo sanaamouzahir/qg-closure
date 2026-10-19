@@ -34,6 +34,9 @@ class LowMachHeatedGas1D(Equation):
     def stiff(self, T, p0):
         """the conduction term with its density prefactor: T/(p0 c_p) (kappa T_x)_x — this is what L linearises"""
         return T / (p0 * self.cp) * self.cond(T)
+    def f_stiff(self, w, t):
+        """the conduction block with its density prefactor (the p0 slot carries no stiff term)"""
+        T, p0 = w[:self.M], w[self.M]; return np.concatenate([self.stiff(T, p0), [0.0 * p0]])
     def velocity_face(self, div):
         u = np.cumsum(div) * self.dx            # u_{i+1/2} = sum_{j<=i} d_j dx (periodic since sum d_j = 0)
         return u - np.mean(u)

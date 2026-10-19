@@ -1,11 +1,12 @@
 """integrators/registry.py — name -> constructor. The production configurations are FROZEN here (SANAA5-ML, SANAA-ML,
 ARK3, ...); a change needs a logged decision in specs/DECISIONS.md. Every entry takes (equation, backend=..., **opts)."""
-from .competitors import SSPRK3, BDF2, BDF4, SDIRK3, Enright2, SBDF2, CNAB2, ARK3, ETDRK4, EAM4, EAB3, EXPRB43, HEM2, ROS3P
+from .competitors import SSPRK3, BDF2, BDF4, SDIRK3, Enright2, SBDF2, CNAB2, ARK3, ARK3NI, ETDRK4, EAM4, EAB3, EXPRB43, HEM2, ROS3P
 from .sanaa import RHEM2, RHEM3
 
 REGISTRY = {
     'SSPRK3': SSPRK3, 'BDF2': BDF2, 'BDF4': BDF4, 'SDIRK3': SDIRK3, 'Enright2': Enright2,
     'SBDF2': SBDF2, 'CNAB2': CNAB2, 'ARK3': ARK3,
+    'ARK3-NI': ARK3NI,      # ARS(3,4,3) with Newton on the full stiff term in each implicit stage (18 Oct 18:55)
     'ETDRK4': ETDRK4, 'EAM4': EAM4, 'EAB3': EAB3, 'EXPRB43': EXPRB43, 'HEM2': HEM2,
     'ROS3P': ROS3P,
     # production: functional (Picard) corrections with Newton-Krylov fallback, stopped by the embedded estimate (15 Oct, 20:40)
@@ -66,7 +67,8 @@ REGISTRY['SANAA5-ML-jaxlegacy'] = lambda p, **kw: RHEM3(p, solver='hybrid', est=
 REGISTRY['SANAA5-ML-v2'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
 
 
-PRODUCTION = ('SANAA5-ML', 'SANAA-ML', 'rHEM3', 'rHEM2-E3', 'ARK3', 'ETDRK4', 'EXPRB43', 'ROS3P', 'SDIRK3', 'BDF4')
+PRODUCTION = ('SANAA5-ML', 'SANAA-ML', 'rHEM3', 'rHEM2-E3', 'ARK3', 'ARK3-NI', 'ETDRK4', 'EXPRB43', 'ROS3P', 'SDIRK3', 'BDF4')
+FIGURE_SET = ('SANAA5-ML', 'ARK3', 'ARK3-NI', 'ETDRK4', 'EXPRB43', 'ROS3P', 'SDIRK3', 'BDF4', 'SSPRK3')   # the schemes on every figure (PLOT_CONVENTIONS_TEST.md §0)
 def make(name, equation, backend=None, **opts):
     from .linear.solvers import KrylovRational
     return REGISTRY[name](equation, backend=backend or KrylovRational, **opts)
