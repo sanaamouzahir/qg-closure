@@ -7,7 +7,7 @@ Contract with the numpy scheme (models.Net.load must read our files with no chan
   * hidden layers tanh, last layer identity;
   * the file is pickle({'params': [float64 numpy arrays], 'meta': {...}}) — no jax arrays, so loading needs no jax.
 float64 everywhere: x64 is switched on at import (numpy trains in float64)."""
-import pickle
+import os, time, pickle
 import numpy as np
 import jax
 jax.config.update('jax_enable_x64', True)
@@ -220,9 +220,30 @@ def group_mse(params, groups, sse, chunk=512):
     return out
 
 class NonFiniteLoss(RuntimeError): pass
+class ResumeMismatch(RuntimeError): pass
+
+STATE_VERSION = 1
+
+def data_digest(groups):
+    """sha256 over the shapes and float64 bytes of a list of (X, Y) groups, in order: a resumed run must see the same data"""
+    import hashlib
+    h = hashlib.sha256()
+    for X, Y in groups:
+        for A in (X, Y):
+            a = np.ascontiguousarray(np.asarray(A, dtype=np.float64)); h.update(repr(a.shape).encode()); h.update(a.tobytes())
+    return h.hexdigest()
+
+def _save_state(path, st):
+    """atomic: write <path>.tmp, then os.replace (a kill mid-write leaves the previous epoch's state intact)"""
+    tmp = path + '.tmp'
+    with open(tmp, 'wb') as fh: pickle.dump(st, fh, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp, path)
+
+def load_state(path):
+    with open(path, 'rb') as fh: return pickle.load(fh)
 
 def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e-6, patience=40, lr_drop_epoch=80, lr_drop=0.3,
-        on_improve=None, log=None, under_weight=None):
+        on_improve=None, log=None, under_weight=None, state_path=None, resume=False, on_epoch=None, data_sha=None, config_extra=None):
     """the numpy training loop (models.train / train_predictor.main) on jax:
       * every epoch, groups in the given order; inside a group rng.permutation(len) and consecutive batches (the short
         last batch is its own Adam step with its own mean); one Adam state across groups;
@@ -231,11 +252,48 @@ def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e
       * after epoch index lr_drop_epoch, lr *= lr_drop (counted in epochs; Adam's t is not reset); best params restored.
     rng is a numpy Generator (host side, so a same-seed run draws the numpy permutations). Aborts with NonFiniteLoss
     on the first non-finite batch or val loss. Returns (params, info).
+    TRUE RESUME (state_path given): at the end of EVERY epoch (after the lr update; at an early stop, before it) the whole
+    loop state is written atomically to state_path: current params, Adam m, v and t, the current lr, the next epoch
+    index, best val / best params / best epoch, the patience counter, the per-epoch history, the numpy Generator state
+    (bit_generator.state = the permutation stream) and `finished` (early stop or epoch budget reached).
+    resume=True with an existing state restores all of it (the passed params are ignored; the passed Generator is SET to
+    the saved state) and continues; the result is bit-identical to an uninterrupted run (tests/test_resume.py). The state
+    holds a config (parameter shapes, batch, epochs, lr0, wd, patience, lr-drop rule, sha256 of the train + val data);
+    a resume with any other config raises ResumeMismatch. on_epoch(info) is called after each epoch's state is written.
+    The config also holds under_weight, the layer spec, and config_extra (a dict of trainer-level options that change
+    training: loss name, features, e_prev_est, target, sizes; R20a). Without state_path no state is written and, with
+    under_weight None, the loop is that of commit 673d8444 (same arithmetic, same order).
     under_weight (ML-2b; default None = MSE, bit-identical to the v2 path): asymmetric loss for training AND val selection."""
     step = make_step(spec, wd=wd, under_weight=under_weight); sse = make_sse(spec, under_weight=under_weight)
+    cfg = None
+    if state_path is not None:
+        cfg = dict(version=STATE_VERSION, shapes=[list(s) for s in shapes(spec)], batch=int(batch), epochs=int(epochs), lr0=float(lr), wd=float(wd),
+                   patience=None if patience is None else int(patience), lr_drop_epoch=int(lr_drop_epoch), lr_drop=float(lr_drop),
+                   data_sha256=data_sha or data_digest(list(groups) + list(val_groups)),
+                   under_weight=None if under_weight is None else float(under_weight), spec=repr(spec),
+                   extra=None if config_extra is None else {str(k): (v if isinstance(v, (str, int, float, bool, type(None))) else repr(v))
+                                                            for k, v in sorted(config_extra.items())})
     p = to_device(params); st = adam_init(p); m, v, t = st['m'], st['v'], 0
     best, best_p, best_ep, bad, hist = np.inf, None, -1, 0, []
-    for ep in range(epochs):
+    ep0, finished, segments = 0, False, []
+    if resume and state_path is not None and os.path.exists(state_path):
+        S = load_state(state_path)
+        diff = {k: (S['config'].get(k), cfg[k]) for k in cfg if S['config'].get(k) != cfg[k]}
+        if diff: raise ResumeMismatch(f'{state_path}: the saved config differs from this run: {diff}')
+        p, m, v, t, lr = to_device(S['params']), to_device(S['m']), to_device(S['v']), int(S['t']), float(S['lr'])
+        best, best_ep, bad, hist = float(S['best']), int(S['best_epoch']), int(S['bad']), [tuple(h) for h in S['history']]
+        best_p = None if S['best_params'] is None else to_device(S['best_params'])
+        rng.bit_generator.state = S['rng_state']; ep0, finished, segments = int(S['next_epoch']), bool(S['finished']), list(S['segments'])
+        if log is not None: print(f'  resumed from {state_path}: next epoch {ep0}, best epoch {best_ep}, patience counter {bad}, lr {lr:.3e}, '
+                                  f'adam steps {t}, finished {finished}', file=log, flush=True)
+    if state_path is not None: segments.append(dict(start_epoch=ep0, job=os.environ.get('SLURM_JOB_ID'), started=time.strftime('%Y-%m-%d %H:%M')))
+    def checkpoint(next_ep, fin):
+        if state_path is None: return
+        _save_state(state_path, dict(config=cfg, params=to_numpy(p), m=to_numpy(m), v=to_numpy(v), t=int(t), lr=float(lr), next_epoch=int(next_ep),
+                                     best=float(best), best_params=None if best_p is None else to_numpy(best_p), best_epoch=int(best_ep), bad=int(bad),
+                                     history=[list(h) for h in hist], rng_state=rng.bit_generator.state, finished=bool(fin), segments=segments))
+    for ep in range(ep0, epochs):
+        if finished: break
         losses = []; sizes = []
         for gi, (A, B) in enumerate(groups):
             perm = rng.permutation(len(A))
@@ -256,7 +314,14 @@ def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e
             if on_improve: on_improve(to_numpy(best_p), dict(epoch=ep, val=vl, val_groups=vg))
         else:
             bad += 1
-            if patience is not None and bad >= patience: break      # patience=None: fixed epoch budget (D.5 curve check)
+            if patience is not None and bad >= patience:                 # patience=None: fixed epoch budget (D.5 curve check)
+                checkpoint(ep + 1, True)
+                if on_epoch: on_epoch(dict(epoch=ep, history=hist, finished=True))
+                break
         if log is not None and (ep % 10 == 0 or ep == epochs - 1): print(f'  epoch {ep:4d}  train {tl:.3e}  val {vl:.3e}', file=log, flush=True)
         if ep == lr_drop_epoch: lr *= lr_drop
-    return to_numpy(best_p), dict(best_val=best, best_epoch=best_ep, epochs_run=len(hist), history=hist, steps=t)
+        checkpoint(ep + 1, ep + 1 >= epochs)
+        if on_epoch: on_epoch(dict(epoch=ep, history=hist, finished=ep + 1 >= epochs))
+    if best_p is None: raise RuntimeError('fit: no epoch was run and no best params exist (epochs = 0?)')
+    return to_numpy(best_p), dict(best_val=best, best_epoch=best_ep, epochs_run=len(hist), history=hist, steps=t, resumed_from=ep0 if ep0 else None,
+                                  segments=segments)

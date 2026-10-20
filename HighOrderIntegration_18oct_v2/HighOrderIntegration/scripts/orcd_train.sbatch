@@ -4,7 +4,7 @@
 #SBATCH --gres=gpu:l40s:1                     # override on the command line, e.g. sbatch --gres=gpu:1 ...
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
-#SBATCH --time=05:50:00                       # under the 6 h cap; trainers also checkpoint the best weights at every improvement
+#SBATCH --time=05:50:00                       # under the 6 h cap; trainers checkpoint the full resume state every epoch (RESUME below)
 #SBATCH --output=logs/train_%j.out
 #
 # Two modes. Run sbatch from the repo root (cd "$SLURM_SUBMIT_DIR").
@@ -33,6 +33,12 @@
 #   HOI_MODELS  where nets are written AND read by the benchmark (default: the repo's models/)
 #   MAX_RECORDS (default 100000; 'all' = no subsample), BALANCE (redistribute | equal; default redistribute), SEED (default 0),
 #   SIZE (default small), FAMILIES (e.g. F1 or F1,F3; default all), EXCLUDE_M (e.g. 1024: drop that M from train AND val)
+#   RESUME (default 1): pass --resume to both trainers. Each trainer writes models/<net>/train_state.pkl at the end of EVERY
+#               epoch (params, Adam m/v/t, lr, next epoch, patience counter, best weights, history, Generator state), so
+#               a job killed by --time or a maintenance is continued, bit-identically, by resubmitting the SAME command
+#               (same NAME and settings; another config or other data is refused). A net whose state is finished and
+#               whose manifest is complete is skipped. RESUME=0: no flag (refused if a state exists).
+#   FRESH=1     pass --fresh instead: the old state is moved aside and both nets start over.
 # Ablations (spec D.4 item 3; each its own NAME, so its own models + manifest):
 #   NAME=v2_F1only  FAMILIES=F1      sbatch scripts/orcd_train.sbatch     per-family (does F3 data help F1? also F1,F3)
 #   NAME=v2_noM1024 EXCLUDE_M=1024   sbatch scripts/orcd_train.sbatch     resolution transfer
@@ -73,13 +79,13 @@ if [ "$MODE" = accept ]; then
     $ACC seeds numpy pred --workers 5 & P2=$!
     $ACC seeds jax est
     $ACC seeds jax pred
-    python -m HighOrderIntegration.ml.training.train_estimator_jax estimator3_jaxlegacy $LEG --seed 0 --numpy-perm --no-gate
-    python -m HighOrderIntegration.ml.training.train_predictor_jax predictor3_jaxlegacy --size small $LEG --seed 0 --no-gate
+    python -m HighOrderIntegration.ml.training.train_estimator_jax estimator3_jaxlegacy $LEG --seed 0 --numpy-perm --no-gate --fresh
+    python -m HighOrderIntegration.ml.training.train_predictor_jax predictor3_jaxlegacy --size small $LEG --seed 0 --no-gate --fresh
     $ACC roundtrip --file "$HOI_MODELS/estimator3_jaxlegacy/weights.pkl" --arch estimator
     $ACC roundtrip --file "$HOI_MODELS/predictor3_jaxlegacy/weights.pkl" --arch small
     wait $P1; wait $P2
     $ACC compare || { echo "ACCEPTANCE FAILED: D.5.2 rule (see $HOI_ROOT/results/training/json/D5/D5_seedspread.json)"; exit 1; }
-    echo "acceptance runs passed; next: acceptance_jax mark --d53 <D.5.3 result json>"; exit 0
+    echo "acceptance runs passed; next (CPU node): python -m HighOrderIntegration.ml.training.d53, then acceptance_jax mark --d53 <its json>"; exit 0
 fi
 
 [ "$MODE" = train ] || { echo "unknown MODE=$MODE (accept | train)"; exit 2; }
@@ -88,6 +94,7 @@ $ACC check-marker || { echo "REFUSED: no valid D.5 marker at $HOI_MODELS/D5_ACCE
 K=${MAX_RECORDS:-100000}; B=${BALANCE:-redistribute}; S=${SEED:-0}
 X=(--balance "$B" --seed "$S"); [ "$K" = all ] || X+=(--max-records "$K")
 [ -z "${FAMILIES:-}" ] || X+=(--families "$FAMILIES"); [ -z "${EXCLUDE_M:-}" ] || X+=(--exclude-M "$EXCLUDE_M")
+if [ "${FRESH:-0}" = 1 ]; then X+=(--fresh); elif [ "${RESUME:-1}" = 1 ]; then X+=(--resume); fi
 P=(); [ -z "${FEATURES:-}" ] || P+=(--features "$FEATURES")
 [ -z "${TARGET:-}" ] || [ "$TARGET" = u1 ] || { export HOI_DATA_TIGHT=${HOI_DATA_TIGHT:-$HOI_ROOT/data_tight}; P+=(--target "$TARGET"); }
 XE=(); [ -z "${EST_LOSS:-}" ] || XE+=(--loss "$EST_LOSS" --under-weight "${UNDER_WEIGHT:-3}")

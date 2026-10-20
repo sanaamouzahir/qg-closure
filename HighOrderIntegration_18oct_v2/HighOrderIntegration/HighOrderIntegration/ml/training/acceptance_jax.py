@@ -6,7 +6,13 @@
                                                                                  -> results/training/json/D5/D5_seeds_<fw>_<net>.json
   python -m HighOrderIntegration.ml.training.acceptance_jax compare              -> results/training/json/D5/D5_seedspread.json
   python -m HighOrderIntegration.ml.training.acceptance_jax mark [--d53 <json>]  -> $HOI_MODELS/D5_ACCEPTED.json only if all pass
+      (the D.5.3 JSON comes from `python -m HighOrderIntegration.ml.training.d53`; mark requires its row-level fields, recomputes
+       every row under the R12 rule, and checks its commit / sha stamps against THIS tree, not just "pass": true)
   python -m HighOrderIntegration.ml.training.acceptance_jax check-marker         -> exit 0 iff the marker is valid for THIS code/data
+  python -m HighOrderIntegration.ml.training.acceptance_jax carry --from <old marker>  -> R20 carry-forward of an accepted marker to
+      THIS code (same data), no new acceptance run; refuses unless the CARRY_TESTS bit-identity tests pass in this tree
+      (R20a: incl. golden bytes of the 673d8444 code; the carried marker's scope is the DEFAULT trainer path only and it
+       lists the ML2 opt-in options it does not cover, CARRY_NOT_COVERED)
 
   python -m HighOrderIntegration.ml.training.acceptance_jax fixed-epoch <est|pred>  -> D5_fixed_epoch.json + D5_fixed_epoch_<net>.csv
 
@@ -28,7 +34,11 @@ Metrics: estimator val rms log-error (unclipped, the trainer's), predictor val r
 The marker is BOUND (S3 review A2): it records a fingerprint = sha256 over the code the trainers depend on (git commit too
 when the tree is tracked), the data roots, the record counts of every legacy split and their sha256, and the model names.
 check-marker recomputes all of them and refuses on any mismatch; its path is fixed ($HOI_MODELS/D5_ACCEPTED.json).
-Every D5_*.json carries the same fingerprint and mark refuses inputs made by other code or data."""
+Every D5_*.json carries the same fingerprint and mark refuses inputs made by other code or data.
+COMMIT STAMP (19 Oct): a deploy is `git archive` + DEPLOYED_COMMIT.txt (R5), so git_info() is empty there. commit_stamp() gives
+the commit of THIS tree: git HEAD of a clean tracked tree, else the first token of DEPLOYED_COMMIT.txt (PKG_ROOT or up to 3
+parents, or $HOI_DEPLOYED_COMMIT) with every bound code file checked against its sha256 manifest. mark refuses without a
+stamp, the marker records it, and check-marker refuses a marker whose commit is not the current one."""
 import os, sys, json, time, hashlib, subprocess, numpy as np
 from ... import paths
 
@@ -84,6 +94,61 @@ def git_info():
         except (OSError, subprocess.SubprocessError): return ''
     h = run('rev-parse', 'HEAD'); st = run('status', '--porcelain', '--', '.')
     return dict(hash=h or None, tracked=bool(h) and not st.startswith('??'), dirty=bool(st))
+
+def _find_deployed():
+    d = paths.PKG_ROOT
+    for _ in range(4):
+        f = os.path.join(d, 'DEPLOYED_COMMIT.txt')
+        if os.path.exists(f): return f
+        d = os.path.dirname(d)
+    return None
+
+def commit_stamp(commit_file=None):
+    """{commit, source, dirty, manifest_problems}: the commit of THIS tree (module docstring). commit None = no stamp.
+    Order: commit_file / $HOI_DEPLOYED_COMMIT if given, else git (clean tracked tree), else DEPLOYED_COMMIT.txt found upward."""
+    f = commit_file or os.environ.get('HOI_DEPLOYED_COMMIT')
+    if f and not os.path.exists(f): return dict(commit=None, source=f, dirty=None, manifest_problems=[f'commit file {f} does not exist'])
+    if not f:
+        g = git_info()
+        if g.get('tracked') and g.get('hash'): return dict(commit=g['hash'], source='git', dirty=bool(g.get('dirty')), manifest_problems=[])
+        f = _find_deployed()
+    if not f: return dict(commit=None, source=None, dirty=None, manifest_problems=['no clean git checkout and no DEPLOYED_COMMIT.txt'])
+    with open(f) as fh: lines = fh.read().splitlines()
+    commit = lines[0].split()[0] if lines and lines[0].split() else None
+    base = os.path.dirname(os.path.abspath(f)); man = {}
+    for ln in lines[1:]:
+        q = ln.split(None, 1)
+        if len(q) == 2: man[q[1].strip()] = q[0]
+    probs = []
+    for cf in code_files():
+        rel = os.path.relpath(cf, base).replace('\\', '/')
+        if rel not in man: probs.append(f'{rel}: not in the deploy manifest'); continue
+        with open(cf, 'rb') as fh:
+            if hashlib.sha256(fh.read()).hexdigest() != man[rel]: probs.append(f'{rel}: sha256 differs from the deploy manifest')
+    return dict(commit=commit, source=os.path.abspath(f), dirty=bool(probs), manifest_problems=probs)
+
+def same_commit(a, b):
+    """prefix match of two hex commit ids (short or full), at least 7 characters"""
+    a, b = str(a or '').lower(), str(b or '').lower()
+    return min(len(a), len(b)) >= 7 and (a.startswith(b) or b.startswith(a))
+
+def stamp_problems(st):
+    if not st.get('commit'): return ['no commit stamp for this tree: ' + '; '.join(st.get('manifest_problems') or ['unknown'])]
+    if st.get('source') == 'git' and st.get('dirty'): return [f"git tree is dirty at {st['commit']}: the marker binds committed bytes only"]
+    return [f'deploy manifest: {p}' for p in st.get('manifest_problems') or []]
+
+def d53_problems(R, st=None):
+    """row-level D.5.3 check for mark: d53.problems (fields, row count, R12 rule recomputed per row, pass consistent) + stamps:
+    commit == this tree's commit, models == $HOI_MODELS, d53 / test_regression sha256 == this tree's files"""
+    from . import d53 as D
+    st = st or commit_stamp(); probs = D.problems(R)
+    if any('lacks' in p for p in probs): return probs
+    if not same_commit(R['deployed_commit'], st.get('commit')): probs.append(f"D.5.3 ran on commit {R['deployed_commit']!r}, this tree is {st.get('commit')!r}")
+    if os.path.abspath(str(R['models'])) != os.path.abspath(paths.MODELS): probs.append(f"D.5.3 nets from {R['models']}, HOI_MODELS is {paths.MODELS}")
+    if R['d53_sha256'] != D.sha256_file(os.path.abspath(D.__file__)): probs.append("D.5.3 was not produced by this tree's ml/training/d53.py (sha256 differs)")
+    tr = D.regression_module_path()
+    if not os.path.exists(tr) or R['test_regression_sha256'] != D.sha256_file(tr): probs.append("D.5.3 rows are not this tree's tests/test_regression.py (sha256 differs or missing)")
+    return probs
 
 def fingerprint():
     c, ch = legacy_counts()
@@ -165,8 +230,8 @@ def _run(fw, net, seed):
         with open(os.path.join(_p(f'acc_np_{net}_s{seed}'), 'manifest.json')) as fh: m = json.load(fh)
         return dict(seed=seed, value=float(m[METRIC[net]]), n_train=m['n_train'], n_val=m['n_val'])
     from . import train_estimator_jax as tej, train_predictor_jax as tpj
-    if net == 'est': r = tej.main(f'acc_jax_est_s{seed}', TR, VA, None, 400, seed, numpy_perm=True, no_gate=True)
-    else: r = tpj.main(f'acc_jax_pred_s{seed}', 'small', TR, VA, None, 400, seed, no_gate=True)
+    if net == 'est': r = tej.main(f'acc_jax_est_s{seed}', TR, VA, None, 400, seed, numpy_perm=True, no_gate=True, fresh=True)   # seeds: always from scratch
+    else: r = tpj.main(f'acc_jax_pred_s{seed}', 'small', TR, VA, None, 400, seed, no_gate=True, fresh=True)
     with open(os.path.join(_p(f'acc_jax_{net}_s{seed}'), 'manifest.json')) as fh: m = json.load(fh)
     return dict(seed=seed, value=float(m[METRIC[net]]), n_train=m['n_train'], n_val=m['n_val'], best_epoch=r['best_epoch'], epochs_run=r['epochs_run'])
 
@@ -331,10 +396,13 @@ def mark(d53=None):
         if name == 'D5_fixed_epoch.json': fe = r
         if r.get('passed') is not True: probs.append(f'{what} did not pass')
         probs += [f'{name} made by other code/data: {x}' for x in fingerprint_diff(r.get('fingerprint'), fp)]
-    d53 = d53 or os.environ.get('D53_RESULT')
+    d53 = d53 or os.environ.get('D53_RESULT'); st = commit_stamp(); probs += stamp_problems(st); R = None
     if not d53 or not os.path.exists(d53): probs.append('no D.5.3 regression result (--d53 or $D53_RESULT)')
     else:
-        with open(d53) as fh: probs += [] if json.load(fh).get('pass') is True else ['D.5.3 regression did not pass']
+        try:
+            with open(d53) as fh: R = json.load(fh)
+        except ValueError as e: probs.append(f'D.5.3 result unreadable: {e}')
+        else: probs += d53_problems(R, st)           # row-level fields + R12 rule recomputed + commit / sha stamps, not just "pass"
     for nm in MODEL_NAMES['legacy']:
         if not os.path.exists(paths.model_path(nm)): probs.append(f'legacy net {nm} missing under {paths.MODELS}')
     if not os.path.isdir(os.path.join(paths.DATA, 'train')): probs.append(f'no train data under {paths.DATA} (on-disk audit would be vacuous)')
@@ -346,8 +414,11 @@ def mark(d53=None):
     curves = {k: {q: (v.get('curve_rule') or {}).get(q) for q in ('rule', 'onset_epoch', 'max_gap_pre_onset', 'max_ratio_post_onset',
                                                                   'epoch_max_ratio', 'final_gap', 'final_control_gap')}
               for k, v in fe.get('nets', {}).items()}
+    from . import d53 as D
+    d53rows = [{k: r[k] for k in ('setting', 'Nt', 'rel_err_diff', 'rel_cost_diff', 'passed')} for r in R['rows']]
     return _write(MARKER, dict(accepted=True, rule=ss.get('check'), curves=curves, band_exceptions=exc, fingerprint=fp, models=os.path.abspath(paths.MODELS),
-                               model_names=MODEL_NAMES, d53=d53, date=time.strftime('%Y-%m-%d %H:%M')))
+                               model_names=MODEL_NAMES, commit=st['commit'], commit_source=st['source'], d53=os.path.abspath(d53),
+                               d53_file_sha256=D.sha256_file(d53), d53_rule=R['rule'], d53_rows=d53rows, date=time.strftime('%Y-%m-%d %H:%M')))
 
 def marker_problems():
     """[] iff $HOI_MODELS/D5_ACCEPTED.json says accepted AND was made for this code, these data roots and these legacy counts"""
@@ -357,6 +428,14 @@ def marker_problems():
     except (OSError, ValueError): return [f'no readable marker at {f}']
     probs = [] if m.get('accepted') is True else ['marker does not say accepted']
     if os.path.abspath(m.get('models', '')) != os.path.abspath(paths.MODELS): probs.append(f"marker made for HOI_MODELS {m.get('models')}, now {paths.MODELS}")
+    st = commit_stamp(); probs += stamp_problems(st)
+    if not m.get('commit'): probs.append('marker has no commit stamp (made before the 19 Oct stamp rule): re-mark')
+    elif not same_commit(m['commit'], st.get('commit')): probs.append(f"marker made at commit {m['commit']}, this tree is {st.get('commit')}")
+    f53 = m.get('d53')
+    if not f53 or not os.path.exists(f53): probs.append(f'D.5.3 result named by the marker is missing: {f53}')
+    else:
+        from . import d53 as D
+        if D.sha256_file(f53) != m.get('d53_file_sha256'): probs.append(f'D.5.3 result {f53} changed since the marker was written')
     return probs + fingerprint_diff(m.get('fingerprint'))
 
 def check_marker():
@@ -376,7 +455,89 @@ def gate(train_csv, val_csv, no_gate=False):
     if bad: raise SystemExit(f'REFUSED: on-disk leak audit not green ({len(bad)} problems)')
     probs = marker_problems()
     if probs: raise SystemExit('REFUSED: no valid D.5 marker:\n  ' + '\n  '.join(probs) + '\n(legacy acceptance runs: pass --no-gate)')
-    return dict(checked=True, no_gate=False, marker=_p(MARKER))
+    rec = dict(checked=True, no_gate=False, marker=_p(MARKER))
+    try:
+        with open(_p(MARKER)) as fh: c = json.load(fh).get('carried_forward')
+    except (OSError, ValueError): c = None
+    if c: rec.update(d5_scope=c.get('scope'), d5_not_covered=c.get('not_covered'), d5_carried_from=c.get('from_commit'))   # R20a
+    return rec
+
+# ---------------------------------------------------------------- carry-forward (Sanaa ruling 19 Oct, R20)
+CARRY_RULING = 'Sanaa 2026-10-19: resume patch, acceptance carried forward'
+CARRY_TESTS = {   # the bit-identity evidence R20 names; ALL must pass (none skipped) in THIS tree before a carry is written
+    'training without resume bit-identical to 673d8444': ['tests/test_resume_d53.py::test_fit_without_state_is_the_673d8444_loop'],
+    'resume bit-identical to an uninterrupted run': ['tests/test_resume_d53.py::test_resume_is_bit_identical_at_every_epoch_estimator',
+                                                     'tests/test_resume_d53.py::test_resume_is_bit_identical_predictor_shared_generator'],
+    # R20a (supervisor, 20 Oct): the independent operand. Golden bytes made by the 673d8444 code in a separate clone
+    # (tests/golden/r20a_673d8444.npz), compared with this tree's default-path training (with and without a resume state)
+    'default-path training bit-identical to 673d8444 (stored golden bytes, R20a)': [
+        'tests/test_resume_d53.py::test_default_path_bit_identical_to_673d8444_golden']}
+CARRY_SCOPE = 'default path'                       # R20a: the carry covers the DEFAULT trainer path only
+CARRY_SCOPE_RULING = 'Supervisor R20a 2026-10-20 (under R19 autonomy; Sanaa may overrule)'
+CARRY_NOT_COVERED = ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes']   # ML2 opt-ins NOT acceptance-tested
+
+def _run_carry_tests():
+    """run the CARRY_TESTS of this tree with pytest in a subprocess -> (ok, output tail). ok needs exit 0, every node passed
+    and nothing skipped (a skip = jax missing = no evidence)."""
+    ids = [t for v in CARRY_TESTS.values() for t in v]
+    r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-rs', '-p', 'no:cacheprovider'] + [os.path.join(paths.PKG_ROOT, t) for t in ids],
+                       cwd=paths.PKG_ROOT, capture_output=True, text=True)
+    out = (r.stdout + r.stderr)[-3000:]
+    ok = r.returncode == 0 and f'{len(ids)} passed' in out and 'skipped' not in out and 'failed' not in out
+    return ok, out
+
+def _deployed_commit_near(f):
+    d = os.path.dirname(os.path.abspath(f))
+    for _ in range(6):
+        c = os.path.join(d, 'DEPLOYED_COMMIT.txt')
+        if os.path.exists(c):
+            with open(c) as fh: t = fh.read().split()
+            return t[0] if t else None
+        d = os.path.dirname(d)
+    return None
+
+def carry(from_marker, run_tests=None):
+    """R20: write $HOI_MODELS/D5_ACCEPTED.json for THIS code from an accepted marker of an earlier tree, with NO new
+    acceptance run. Refuses unless: the old marker says accepted; the data fingerprint (data roots, legacy counts) is the
+    same; this tree has a valid commit stamp; and every CARRY_TESTS node passes here. The new marker records the old
+    marker's sha256 / code sha256 / commit, the new code sha256 / commit, CARRY_RULING and the test names + output tail;
+    the old verdict fields (curves, band exceptions, D.5.3 file) are copied, not recomputed. An existing marker at the
+    target is kept as D5_ACCEPTED.replaced-<sha8>.json."""
+    probs = []
+    try:
+        with open(from_marker, 'rb') as fh: raw = fh.read()
+        old = json.loads(raw)
+    except (OSError, ValueError) as e: raise SystemExit(f'NOT CARRIED: cannot read {from_marker}: {e}')
+    old_sha = hashlib.sha256(raw).hexdigest(); fp = fingerprint(); st = commit_stamp()
+    if old.get('accepted') is not True: probs.append('old marker does not say accepted')
+    of = old.get('fingerprint') or {}
+    for k in ('data', 'data_legacy', 'legacy_counts_sha256'):
+        if of.get(k) != fp.get(k): probs.append(f'data fingerprint {k}: old {of.get(k)!r}, now {fp.get(k)!r} (a carry covers code only)')
+    if of.get('code_sha256') == fp['code_sha256']: probs.append('code unchanged: nothing to carry (the old marker is already valid for this code)')
+    probs += stamp_problems(st)
+    f53 = old.get('d53')
+    if not f53 or not os.path.exists(f53): probs.append(f'D.5.3 result of the old marker is missing: {f53}')
+    else:
+        from . import d53 as D
+        if old.get('d53_file_sha256') and D.sha256_file(f53) != old['d53_file_sha256']: probs.append(f'D.5.3 result {f53} changed since the old marker')
+    if probs: print('NOT CARRIED:', *probs, sep='\n  '); sys.exit(1)
+    ok, out = (run_tests or _run_carry_tests)()
+    if not ok: print('NOT CARRIED: the bit-identity tests did not all pass in this tree:\n' + out); sys.exit(1)
+    from . import d53 as D
+    tgt = _p(MARKER)
+    if os.path.exists(tgt):
+        with open(tgt, 'rb') as fh: b = fh.read()
+        os.replace(tgt, _p(f'D5_ACCEPTED.replaced-{hashlib.sha256(b).hexdigest()[:8]}.json'))
+    keep = {k: old.get(k) for k in ('rule', 'curves', 'band_exceptions', 'model_names', 'd53', 'd53_rule', 'd53_rows')}
+    return _write(MARKER, dict(accepted=True, **keep, d53_file_sha256=D.sha256_file(f53), fingerprint=fp, models=os.path.abspath(paths.MODELS),
+                               commit=st['commit'], commit_source=st['source'],
+                               carried_forward=dict(ruling=CARRY_RULING, from_marker=os.path.abspath(from_marker), from_marker_sha256=old_sha,
+                                                    from_code_sha256=of.get('code_sha256'), from_commit=old.get('commit') or _deployed_commit_near(from_marker),
+                                                    from_models=old.get('models'), from_date=old.get('date'), from_carried=old.get('carried_forward'),
+                                                    to_code_sha256=fp['code_sha256'], to_commit=st['commit'], tests=CARRY_TESTS, tests_passed=True,
+                                                    scope=CARRY_SCOPE, scope_ruling=CARRY_SCOPE_RULING, not_covered=list(CARRY_NOT_COVERED),
+                                                    tests_output_tail=out[-1500:]),
+                               date=time.strftime('%Y-%m-%d %H:%M')))
 
 if __name__ == '__main__':
     a = sys.argv[1:]; opt = lambda k, d: a[a.index(k) + 1] if k in a else d
@@ -389,4 +550,7 @@ if __name__ == '__main__':
     elif cmd == 'fixed-epoch': sys.exit(0 if fixed_epoch(a[1], int(opt('--epochs', FIXED_EPOCHS)))['passed'] else 1)
     elif cmd == 'mark': mark(opt('--d53', None))
     elif cmd == 'check-marker': check_marker()
+    elif cmd == 'carry':
+        if '--from' not in a: raise SystemExit('carry needs --from <accepted D5_ACCEPTED.json of the earlier tree>')
+        carry(opt('--from', None))
     else: raise SystemExit(__doc__)

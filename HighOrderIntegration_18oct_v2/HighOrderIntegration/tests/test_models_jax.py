@@ -91,17 +91,33 @@ def test_verdict_requires_the_preregistered_seed_set():
     assert acc.verdict(five, five[:4] + [float('nan')])['passed'] is False                 # non-finite
     assert acc.verdict(five, [0.040, 0.041, 0.042, 0.043, 0.0475])['passed'] is False      # outside [min - s, max + s]
 
+def deploy_stamp(d, commit='abcdef1234567890'):
+    """a DEPLOYED_COMMIT.txt in d (R5 format: commit, then 'sha256  relpath' of the bound code files), exported via
+    $HOI_DEPLOYED_COMMIT; returns its path"""
+    import hashlib
+    f = os.path.join(d, 'DEPLOYED_COMMIT.txt'); lines = [commit]
+    for cf in acc.code_files():
+        lines.append(hashlib.sha256(open(cf, 'rb').read()).hexdigest() + '  ' + os.path.relpath(cf, d).replace('\\', '/'))
+    open(f, 'w').write('\n'.join(lines) + '\n'); os.environ['HOI_DEPLOYED_COMMIT'] = f
+    return f
+
 def test_marker_is_bound_to_code_data_and_models():
     import json
     from HighOrderIntegration import paths
-    old = paths.MODELS
+    old = paths.MODELS; old_env = os.environ.get('HOI_DEPLOYED_COMMIT')
     with tempfile.TemporaryDirectory() as d:
         try:
             paths.MODELS = d
             assert acc.marker_problems()                                                   # no marker -> refused
-            m = dict(accepted=True, fingerprint=acc.fingerprint(), models=os.path.abspath(d))
+            deploy_stamp(d); f53 = os.path.join(d, 'd53.json'); open(f53, 'w').write('{}')
+            from HighOrderIntegration.ml.training import d53 as D
+            m = dict(accepted=True, fingerprint=acc.fingerprint(), models=os.path.abspath(d), commit='abcdef1', d53=f53, d53_file_sha256=D.sha256_file(f53))
             json.dump(m, open(os.path.join(d, acc.MARKER), 'w'), default=str)
-            assert acc.marker_problems() == []
+            assert acc.marker_problems() == [], acc.marker_problems()
+            for k, v in (('commit', None), ('commit', '1234567'), ('d53_file_sha256', 'x')):  # 19 Oct: commit stamp + D.5.3 file bound
+                json.dump(dict(m, **{k: v}), open(os.path.join(d, acc.MARKER), 'w'), default=str)
+                assert acc.marker_problems(), k
+            json.dump(m, open(os.path.join(d, acc.MARKER), 'w'), default=str)
             for k, v in (('code_sha256', '0' * 64), ('legacy_counts_sha256', 'x'), ('data', 'elsewhere')):
                 bad = dict(m, fingerprint=dict(m['fingerprint'], **{k: v})); json.dump(bad, open(os.path.join(d, acc.MARKER), 'w'), default=str)
                 assert any(k in p for p in acc.marker_problems()), k
@@ -109,7 +125,10 @@ def test_marker_is_bound_to_code_data_and_models():
             assert acc.marker_problems()
             json.dump(dict(m, accepted=False), open(os.path.join(d, acc.MARKER), 'w'), default=str)
             assert acc.marker_problems()
-        finally: paths.MODELS = old
+        finally:
+            paths.MODELS = old
+            if old_env is None: os.environ.pop('HOI_DEPLOYED_COMMIT', None)
+            else: os.environ['HOI_DEPLOYED_COMMIT'] = old_env
 
 def test_no_gate_only_for_legacy_runs():
     g = acc.gate('legacy_train_small,legacy_train_small2', 'legacy_val_clean', no_gate=True)
