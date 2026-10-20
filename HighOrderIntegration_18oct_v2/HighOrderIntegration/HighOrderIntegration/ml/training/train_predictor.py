@@ -6,16 +6,20 @@ stencil features of (u, f, h, diag L, dx) is the first ML work package of the sp
   python -m HighOrderIntegration.ml.training.train_predictor <name> [--size small|tiny2|tiny] [--train train] [--val val] [--families ...]"""
 import sys, os, json, time, numpy as np
 from ... import paths
-from ..features import pred_channels3, quintic_u
+from ..features import pred_channels3, quintic_u, record_inputs3
 from ..models import Conv1dP, Net, train
 from . import datasets
 
-def build(recs):
+def build(recs, feat_meta=None, target='u1'):
+    """feat_meta: None (default, the v2 channels) or {'features': 'reg', 'reg_mu': ..., 'reg_sd': ...} (ML-1c; reg_mu None =
+    raw regime channels, for the normalisation fit). The reg path needs records read with 'e_prev' in keys (iter_records).
+    target: the record field of the corrected state (default 'u1', the production target; 'u1_tight' = ML-1e)"""
     X, Y = [], []
     for r in recs:
-        ch, sQ = pred_channels3(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h']), r['kappa'], float(r['dx']))
+        if feat_meta is not None: ch, sQ = record_inputs3(r, feat_meta)
+        else: ch, sQ = pred_channels3(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h']), r['kappa'], float(r['dx']))
         uQ = quintic_u(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h']))
-        X.append(ch); Y.append(((r['u1'] - uQ) / sQ)[None, :])
+        X.append(ch); Y.append(((r[target] - uQ) / sQ)[None, :])
     return X, Y
 
 def _stack(X, Y):

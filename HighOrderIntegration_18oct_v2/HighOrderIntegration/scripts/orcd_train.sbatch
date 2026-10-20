@@ -38,6 +38,18 @@
 #   NAME=v2_noM1024 EXCLUDE_M=1024   sbatch scripts/orcd_train.sbatch     resolution transfer
 #   NAME=v2_K3e4    MAX_RECORDS=30000 sbatch scripts/orcd_train.sbatch    K = 3e4 (1e5 = the v2 run; MAX_RECORDS=all = every record)
 #   NAME=v2_tiny2   SIZE=tiny2       sbatch scripts/orcd_train.sbatch     predictor size
+# ML-2b estimator loss (19 Oct; default unset = the v2 MSE loss, unchanged):
+#   EST_LOSS=asym (UNDER_WEIGHT, default 3) adds --loss asym --under-weight W to the estimator trainer only;
+#   EST_ONLY=1 skips the predictor (the arm reuses predictor3_v2):
+#   NAME=v2est2 EST_LOSS=asym UNDER_WEIGHT=3 EST_ONLY=1 sbatch scripts/orcd_train.sbatch   -> estimator3_v2est2 (arm SANAA5-ML-est2)
+# ML-1e tight targets (predictor only; the estimator of the arm stays estimator3_v2; needs scripts/orcd_tight.sbatch done):
+#   NAME=v2_tight TARGET=u1_tight PRED_ONLY=1 sbatch scripts/orcd_train.sbatch   -> predictor3_v2_tight (arm SANAA5-ML-tight)
+#   TARGET (default u1 = the production target, nothing passed), PRED_ONLY=1 skips the estimator, HOI_DATA_TIGHT (default $HOI_ROOT/data_tight)
+# ML-1d size sweep (PRED_ONLY=1: train the predictor only; the estimator stays estimator3_v2),
+#   one GPU job per size, everything else as the v2 run:
+#   NAME=v2_s24 SIZE=s24 PRED_ONLY=1 sbatch scripts/orcd_train.sbatch     (also s8; s180 = predictor3_v2, s60 = predictor3_v2_tiny2: reused)
+#   NAME=v2_reg FEATURES=reg PRED_ONLY=1 sbatch scripts/orcd_train.sbatch  ML-1c regime channels (arm SANAA5-ML-reg; predictor
+#                                    only: the arm reuses estimator3_v2). FEATURES and PRED_ONLY default off (unchanged run).
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"; mkdir -p logs
 VENV=${VENV:-/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env}
@@ -76,6 +88,11 @@ $ACC check-marker || { echo "REFUSED: no valid D.5 marker at $HOI_MODELS/D5_ACCE
 K=${MAX_RECORDS:-100000}; B=${BALANCE:-redistribute}; S=${SEED:-0}
 X=(--balance "$B" --seed "$S"); [ "$K" = all ] || X+=(--max-records "$K")
 [ -z "${FAMILIES:-}" ] || X+=(--families "$FAMILIES"); [ -z "${EXCLUDE_M:-}" ] || X+=(--exclude-M "$EXCLUDE_M")
-echo "train NAME=$NAME args: ${X[*]}"
-python -m HighOrderIntegration.ml.training.train_estimator_jax "estimator3_${NAME}" --train train --val val "${X[@]}"
-python -m HighOrderIntegration.ml.training.train_predictor_jax "predictor3_${NAME}" --size "${SIZE:-small}" --train train --val val "${X[@]}"
+P=(); [ -z "${FEATURES:-}" ] || P+=(--features "$FEATURES")
+[ -z "${TARGET:-}" ] || [ "$TARGET" = u1 ] || { export HOI_DATA_TIGHT=${HOI_DATA_TIGHT:-$HOI_ROOT/data_tight}; P+=(--target "$TARGET"); }
+XE=(); [ -z "${EST_LOSS:-}" ] || XE+=(--loss "$EST_LOSS" --under-weight "${UNDER_WEIGHT:-3}")
+[ "${PRED_ONLY:-0}" = 1 ] && [ "${EST_ONLY:-0}" = 1 ] && { echo "REFUSED: PRED_ONLY=1 and EST_ONLY=1 train nothing"; exit 1; }
+echo "train NAME=$NAME SIZE=${SIZE:-small} FEATURES=${FEATURES:-} TARGET=${TARGET:-u1} args: ${X[*]} predictor extra: ${P[*]:-} estimator extra: ${XE[*]:-} pred_only=${PRED_ONLY:-0} est_only=${EST_ONLY:-0}"
+[ "${PRED_ONLY:-0}" = 1 ] || python -m HighOrderIntegration.ml.training.train_estimator_jax "estimator3_${NAME}" --train train --val val "${X[@]}" ${XE[@]+"${XE[@]}"}
+[ "${EST_ONLY:-0}" = 1 ] && { echo "EST_ONLY=1: predictor not trained"; exit 0; }
+python -m HighOrderIntegration.ml.training.train_predictor_jax "predictor3_${NAME}" --size "${SIZE:-small}" --train train --val val "${X[@]}" ${P[@]+"${P[@]}"}

@@ -39,6 +39,8 @@
 #              legacy splits reuse train/val run labels, so they live apart and the strict on-disk audit stays green.
 #   RETRY_FAILED=0   do NOT rerun failed runs (default: failed runs, meta finished=false, are run again; qc lists them).
 #   THROTTLE   max tasks running at once per chunk (default 200).
+#   NDOT=1     ML-3 data lane (round 2; off by default): also write ndot.npz per run (datasets --ndot); needs HOI_DATA ending
+#              in data_ndot (use scripts/orcd_generate_ndot.sbatch, which sets both). TIME_SMALL replaces the 02:00:00 limit.
 set -e
 
 VENV="${VENV:-/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env}"
@@ -60,12 +62,14 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
   mkdir -p logs                                 # Slurm opens --output before the job starts: logs/ must exist now
   PARKED=""
   case "$SPLIT" in train|val|legacy_*|T1|T2|T3|T5|T6) ;; *) if [ "${ALLOW_PARKED:-0}" != 1 ]; then echo "ERROR: $SPLIT gets no records (ruling R2: test record groups are T1 T2 T3 T5 T6; T0/T4/T0campaign/T3sweep are rows); ALLOW_PARKED=1 to override" >&2; exit 2; fi; PARKED="--allow-parked" ;; esac
+  if [ "${NDOT:-0}" = 1 ] && [ "$(basename "${HOI_DATA:-$HOI_ROOT/data}")" != data_ndot ]; then echo "ERROR: NDOT=1 needs HOI_DATA=.../data_ndot (got '${HOI_DATA:-$HOI_ROOT/data}')" >&2; exit 2; fi
   PLAN="$(python3 -m HighOrderIntegration.ml.training.datasets array_plan "$SPLIT")"
   if [ -z "$PLAN" ]; then echo "ERROR: $SPLIT has no constant-step settings (no records by design)" >&2; exit 2; fi
   echo "plan for $SPLIT (chunk mem time offset stride ntasks indices); HOI_ROOT=$HOI_ROOT"; echo "$PLAN"
   [ -z "${CHUNK:-}" ] && { echo "nothing submitted: set CHUNK=<n> or CHUNK=all"; exit 0; }
   echo "$PLAN" | while read -r c mem tlim off stride n span; do
     if [ "$CHUNK" != all ] && [ "$CHUNK" != "$c" ]; then continue; fi
+    if [ -n "${TIME_SMALL:-}" ] && [ "$tlim" = 02:00:00 ]; then tlim="$TIME_SMALL"; fi
     cmd=(sbatch --array=0-$((n - 1))%"${THROTTLE:-200}" --mem="$mem" --time="$tlim" --export=ALL,SPLIT="$SPLIT",OFFSET="$off",STRIDE="$stride",VENV="$VENV",HOI_ROOT="$HOI_ROOT",HOI_DATA_LEGACY="$HOI_DATA_LEGACY",RETRY_FAILED="${RETRY_FAILED:-1}",PARKED="$PARKED" scripts/orcd_generate.sbatch)
     if [ "${DRY_RUN:-0}" = 1 ]; then echo "DRY_RUN: ${cmd[*]}"; else echo "chunk $c ($span):"; "${cmd[@]}"; fi
   done
@@ -78,4 +82,5 @@ cd "$SLURM_SUBMIT_DIR"; mkdir -p logs
 IDX=$(( ${OFFSET:-0} + ${STRIDE:-1} * SLURM_ARRAY_TASK_ID ))
 RETRY=""; [ "${RETRY_FAILED:-1}" = 1 ] && RETRY="--retry-failed"
 echo "split=$SPLIT setting=$IDX (offset ${OFFSET:-0} stride ${STRIDE:-1} task $SLURM_ARRAY_TASK_ID) HOI_ROOT=$HOI_ROOT host=$(hostname)"
-python3 -m HighOrderIntegration.ml.training.datasets generate_index "$SPLIT" "$IDX" $RETRY ${PARKED:-}
+NDOTFLAG=""; [ "${NDOT:-0}" = 1 ] && NDOTFLAG="--ndot"
+python3 -m HighOrderIntegration.ml.training.datasets generate_index "$SPLIT" "$IDX" $RETRY ${PARKED:-} $NDOTFLAG

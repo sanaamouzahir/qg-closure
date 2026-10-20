@@ -7,7 +7,7 @@ from ..equations.banded_operator import BandedOperator, as_dense
 from ..equations import operators as op
 
 class Counters:
-    FIELDS = ('nf', 'nJ', 'nL', 'nS', 'nphi', 'nlin', 'nnewton', 'njacref', 'nkry', 'nsteps', 'nfail', 'npicard', 'nswitch', 'npredguard', 'nSJ', 'nrampsteps', 'nMAC', 'npredfb', 'nmloff', 'nfirstest', 'nfirstnewton', 'nV', 'nVfail', 'nSdirect', 'nsubfb', 'nLrefresh', 'ninadm', 'nautosw', 'nexactstart', 'nstarthalve', 'nsmoothstart', 'cost_start', 'nrej', 'nregrid', 'nstartrej', 'nvarstep', 'nkryphi', 'nft', 'w_ft', 'nfft', 'nrfft', 'nNN', 'nfeat')
+    FIELDS = ('nf', 'nJ', 'nL', 'nS', 'nphi', 'nlin', 'nnewton', 'njacref', 'nkry', 'nsteps', 'nfail', 'npicard', 'nswitch', 'npredguard', 'nSJ', 'nrampsteps', 'nMAC', 'npredfb', 'nmloff', 'nfirstest', 'nfirstnewton', 'nV', 'nVfail', 'nSdirect', 'nsubfb', 'nLrefresh', 'ninadm', 'nautosw', 'nexactstart', 'nstarthalve', 'nsmoothstart', 'cost_start', 'nrej', 'nregrid', 'nstartrej', 'nvarstep', 'nkryphi', 'nft', 'w_ft', 'nfft', 'nrfft', 'nNN', 'nfeat', 'nJrem')
     # R13 (Sanaa, 19 Oct night): count the REQUEST exactly, price it by MEASUREMENT. nphi = phi-action requests (exact);
     # nkryphi = Krylov vectors the phi-actions built (RECORD ONLY, never priced); nNN = network forward passes (exact),
     # nMAC = their multiply-accumulates (exact). Measured per run: t_f, t_phi, t_NN (perf_counter around every f, phi-action
@@ -15,7 +15,9 @@ class Counters:
     # follow-up (R13, 20 Oct): the ML features' FFTs are their own exact counters (nfft complex, nrfft real, length n) with a
     # measured time t_fft -> w_fft = mean t_fft per transform / mean t_f; the rest of the run-time feature construction
     # (est_features / pred_channels*, FFTs excluded) is counted in nfeat and timed in t_feat -> w_feat. nMAC = network layers only.
-    TIMERS = ('t_f', 't_phi', 't_NN', 't_fft', 't_feat')
+    # nJrem (ML-3, 20 Oct): exact remainder-tangent evaluations (J - L) f of the ndot='analytic' arms (integrators/sanaa/
+    # remainder.py), timed t_Jrem -> w_Jrem = mean t_Jrem / mean t_f. 0 in every other run (no change to their counts).
+    TIMERS = ('t_f', 't_phi', 't_NN', 't_fft', 't_feat', 't_Jrem')
     def __init__(self):
         for k in self.FIELDS: setattr(self, k, 0)
         for k in self.TIMERS: setattr(self, k, 0.0)
@@ -33,7 +35,8 @@ class Counters:
         nt = self.nfft + self.nrfft
         w_fft = (self.t_fft / nt) / mf if nt else 0.0
         w_feat = (self.t_feat / self.nfeat) / mf if self.nfeat else 0.0
-        return dict(w_phi=w_phi, w_NN=w_NN, w_fft=w_fft, w_feat=w_feat)
+        w_Jrem = (self.t_Jrem / self.nJrem) / mf if self.nJrem else 0.0
+        return dict(w_phi=w_phi, w_NN=w_NN, w_fft=w_fft, w_feat=w_feat, w_Jrem=w_Jrem)
     def row(self, n):
         """the counters + measured weights as a row dict (what cost.reprice reads)"""
         d = self.as_dict(); d['n'] = n; return d
@@ -74,6 +77,25 @@ def hermite_quintic(ts, us, fs, tau):
         rhs += [us[i], sc * fs[i]]
     w = np.linalg.solve(A.T, np.array([st ** k for k in range(6)]))     # weights of the value at tau on the 6 data
     return sum(wi * r for wi, r in zip(w, rhs))
+
+# Step-size controller of advance_adaptive (ML-2 lane VS, 19 Oct). The defaults ARE the frozen controller (bit-identical when
+# opts['ctrl'] is absent or {}); a scheme option ctrl={...} overrides any subset (SANAA5-VS-tuned). gain = kI, the multiplier of
+# the elementary exponent 1/(p_est+1); kP = the PI term (e_last_accepted / e)^(kP/(p_est+1)), 0 = off; fac_min/fac_max clip the
+# accepted-step ratio; rej_max caps the rejected-step ratio; dead = the dead band [lo, hi] of ratios replaced by 1.
+ADAPT_CTRL_DEFAULTS = dict(safety=0.9, gain=1.0, kP=0.0, fac_min=0.2, fac_max=3.0, rej_max=0.5, dead=(0.85, 1.4))
+
+def adapt_ctrl(opts, safety, fac_max, fac_min, dead):
+    """the controller parameters of one adaptive run: the call's arguments, overridden by opts['ctrl'] (validated)"""
+    c = dict(ADAPT_CTRL_DEFAULTS, safety=safety, fac_max=fac_max, fac_min=fac_min, dead=dead)
+    ctrl = opts.get('ctrl') or {}
+    bad = sorted(set(ctrl) - set(ADAPT_CTRL_DEFAULTS))
+    if bad: raise ValueError(f'ctrl: unknown controller keys {bad} (known: {sorted(ADAPT_CTRL_DEFAULTS)})')
+    try:
+        for k, v in ctrl.items(): c[k] = tuple(float(x) for x in v) if k == 'dead' else float(v)
+    except (TypeError, ValueError) as ex: raise ValueError(f'ctrl: non-numeric controller value in {ctrl} ({ex})')
+    if not (0.0 < c['fac_min'] <= c['rej_max'] < 1.0 < c['fac_max']) or not (0.0 < c['safety'] <= 1.0) or c['gain'] <= 0.0             or len(c['dead']) != 2 or not (c['dead'][0] <= 1.0 <= c['dead'][1]):
+        raise ValueError(f'ctrl: inadmissible controller {c}')
+    return c
 
 class StartTooCoarse(Exception):
     """raised by the ramp start of an adaptive run when its first substeps fail the error-per-unit-step budget; carries the ratio"""
@@ -209,6 +231,8 @@ class Integrator:
         Returns u(T); counters: nsteps (accepted), nrej (rejected), nregrid."""
         hmax = (T - t0) / 4 if hmax is None else hmax
         p1 = getattr(self, 'order_est', self.order) + 1
+        C = adapt_ctrl(self.opts, safety, fac_max, fac_min, dead); safety, fac_max, fac_min, dead = C['safety'], C['fac_max'], C['fac_min'], C['dead']
+        xI = C['gain'] / p1; xP = C['kP'] / p1; rej_max = C['rej_max']; e_acc = None      # defaults: xI = 1/p1, xP = 0, rej_max = 0.5 (frozen)
         h = min(hmax, (T - t0) / 16 * min(1.0, (tol / 1e-3) ** (1.0 / p1)) if h0 is None else h0)   # first step from the tolerance (then the controller)
         hmin = 1e-12 * (T - t0) if hmin is None else hmin
         tic = time.perf_counter(); self.dt = h
@@ -224,7 +248,8 @@ class Integrator:
             bound = tol * (1.0 + np.linalg.norm(self.hist[-1][1]))
             if ok and (e is None or e <= bound):
                 t = t + h; self.hist.append((t, u_new)); self.hist = self.hist[-max(self.nhist + 1, keep):]; self.c.nsteps += 1
-                fac = 1.0 if (e is None or e == 0) else min(fac_max, max(fac_min, safety * (bound / e) ** (1.0 / p1)))
+                fac = 1.0 if (e is None or e == 0) else min(fac_max, max(fac_min, safety * (bound / e) ** xI * ((e_acc / e) ** xP if (xP and e_acc) else 1.0)))
+                if e: e_acc = e
                 if dead[0] <= fac <= dead[1]: fac = 1.0              # dead band: a multistep re-grid is not free
                 if self.nhist > 0 and fac > 1.0 and not self.opts.get('varstep', False):   # growth limited by the stored span (re-gridded history must lie inside it)
                     span = t - self.hist[0][0]; fac = min(fac, span / (self.nhist * h))
@@ -232,7 +257,7 @@ class Integrator:
                 if not last: h = min(hmax, h * fac)
             else:
                 self.c.nrej += 1
-                fac = fac_min if (not ok or e is None or e == 0) else min(0.5, max(fac_min, safety * (bound / e) ** (1.0 / p1)))
+                fac = fac_min if (not ok or e is None or e == 0) else min(rej_max, max(fac_min, safety * (bound / e) ** xI))
                 h = h * fac
                 if h < hmin: self.c.nfail += 1; self.c.wall += time.perf_counter() - tic; return None
                 if fresh and self.nhist > 0 and nrestart < 8:
@@ -241,7 +266,7 @@ class Integrator:
                     # error on a transient grows slower than h^(p+1), so the reduction uses exponent 1/3: a too-small restart
                     # costs a few small steps, a too-large one costs another whole start.
                     h = h / fac * (fac_min if (not ok or e is None or e == 0) else min(0.5, max(0.05, (bound / e) ** (1.0 / 3))))
-                    nrestart += 1; self.c.nstartrej += 1; self.e_prev = None; self._fc = {}
+                    nrestart += 1; self.c.nstartrej += 1; self.e_prev = None; self._fc = {}; e_acc = None
                     h = self._start_adaptive(t0, u0, h, hmin); t = self.hist[-1][0]
                 continue
             fresh = False

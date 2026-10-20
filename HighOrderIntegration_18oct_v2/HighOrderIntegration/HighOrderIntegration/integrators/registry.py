@@ -70,9 +70,61 @@ REGISTRY = {
 # jaxlegacy: the legacy-data nets trained by the JAX port (D.5.3 regression); v2: the ensemble nets (D.4.2).
 REGISTRY['SANAA5-ML-jaxlegacy'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_jaxlegacy', pred='ml3', pred_model='jaxlegacy', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
 REGISTRY['SANAA5-ML-v2'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+# ML-2b (19 Oct, ML round 2): the estimator trained with the asymmetric squared log-ratio loss (weight 3 on underestimates),
+# models/estimator3_v2est2 (train_estimator_jax --loss asym). Each est2 key = its base arm with ONLY est_model changed
+# (tests/test_est2_loss.py checks it against the live R17 arms once SANAA5-num exists, else against the v2 / mlEst keys):
+#   SANAA5-ML-est2     = SANAA5-ML-v2 (ML predictor v2) with est_model -> estimator3_v2est2
+#   SANAA5-mlEst-v2    = SANAA5-mlEst (quintic predictor) with est_model -> estimator3_v2 (the base of the estimator-only pair)
+#   SANAA5-mlEst-est2  = SANAA5-mlEst (quintic predictor) with est_model -> estimator3_v2est2
+REGISTRY['SANAA5-ML-est2'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2est2', pred='ml3', pred_model='v2', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+REGISTRY['SANAA5-mlEst-v2'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='quintic', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+REGISTRY['SANAA5-mlEst-est2'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2est2', pred='quintic', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
 # SANAA-5 with NO ML (19 Oct, Sanaa R8 lane 4): the SANAA5-ML option set with the two learned components replaced by the
 # exact ones (embedded estimate computed, rational predictor); the a-posteriori validation's no-ML twin. (rHEM3 differs: E1 0.1.)
 REGISTRY['SANAA5-noML'] = lambda p, **kw: RHEM3(p, solver='hybrid', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+# ML round 2, lane ML-1d (predictor size sweep, ML2_SPEC §1): the SANAA5-ML-v2 option set with ONLY the predictor net
+# changed: s60 = models/predictor3_v2_tiny2/ (the D.4 tiny2 ablation: same data, seed, code), s24 / s8 = predictor3_v2_s24 / _s8
+# (nominal MACs/pt 60 / 24 / 8; measured 66 / 26 / 10, stored in the weights file).
+# s180 is the v2 predictor itself (10->4->4->1, kernel 3, 180 MACs/pt): the same nets as SANAA5-ML-v2.
+REGISTRY['SANAA5-ML-s180'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+REGISTRY['SANAA5-ML-s60'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2_tiny2', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+REGISTRY['SANAA5-ML-s24'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2_s24', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+REGISTRY['SANAA5-ML-s8'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2_s8', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+
+# ML-1e tight targets (ML round 2, 19 Oct; not a production entry): the SANAA5-ML-v2 option set with ONLY the predictor
+# changed, models/predictor3_v2_tight/ = the v2 predictor recipe trained on the tight fixed-point targets (--target u1_tight,
+# ml/training/tight_targets.py). The estimator stays estimator3_v2.
+REGISTRY['SANAA5-ML-tight'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2_tight', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+
+# ML-2 lane VS (20 Oct): the variable-step member with the v2 nets (the deployed ML-2/ML-1, R18): SANAA5-ML-v2 options + varstep.
+REGISTRY['SANAA5-VS-v2'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, varstep=True, **kw)
+# Tuned step-size controllers (benchmark/vs_tune.py): same scheme and nets as the base arm; only the controller parameters of
+# Integrator.advance_adaptive (ctrl) come from <HOI_MODELS>/controller_vs_tuned_<base>/ctrl.json (written by vs_tune select,
+# validated at load). Tuned on T7: their rows on T7 tuning cells are IN-SAMPLE (label match), the rest of T1/T2 held out.
+#   SANAA5-VS-v2-tuned: v2 nets, ctrl tuned on v2 (primary);  SANAA5-VS-tuned: 18 Oct nets, ctrl tuned on 18 Oct;
+#   SANAA5-VS-ctrlv2: 18 Oct nets with the ctrl tuned on v2 (the cross-net transfer check).
+def _tuned(arm, ctrl_base):
+    def make_arm(p, _arm=REGISTRY[arm], **kw):
+        from .sanaa.vs_ctrl import load_tuned_ctrl
+        return _arm(p, ctrl=load_tuned_ctrl(ctrl_base), **kw)
+    return make_arm
+REGISTRY['SANAA5-VS-v2-tuned'] = _tuned('SANAA5-VS-v2', 'SANAA5-VS-v2')
+REGISTRY['SANAA5-VS-tuned'] = _tuned('SANAA5-VS', 'SANAA5-VS')
+REGISTRY['SANAA5-VS-ctrlv2'] = _tuned('SANAA5-VS', 'SANAA5-VS-v2')
+
+# ML round 2, lane ML-1c (19 Oct): SANAA5-ML-v2 with only the predictor net changed to predictor3_v2_reg, trained with the 3
+# regime channels (C = |a| h/dx, D = kappa h/dx^2, log10(e_prev/|u_n|); ml/features.pred_inputs3, selected by the net's meta).
+REGISTRY['SANAA5-ML-reg'] = lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_v2', pred='ml3', pred_model='v2_reg', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw)
+
+# ML round 2, lane ML-3 (supervisor default R19, 20 Oct). Ndot = (J - L) f + f_t at every pass without the full tangent:
+#   SANAA5-ndotA      = SANAA5-ML  + ndot='analytic' (the exact remainder stencil, integrators/sanaa/remainder.py; THE arm)
+#   SANAA5-num-ndotA  = SANAA5-num + ndot='analytic' (the same algebra on the no-ML arm, so the ML-vs-noML comparison is fair)
+#   SANAA5-ML-ndot    = SANAA5-ML  + ndot='ml' (the net models/ndot3_<ndot_model>/; for the record: least squares recovers the
+#                       stencil, Adam stalls at eps 3e-3)
+# F1/F2: no tangent at all (J - L = 0); F5, cen4, inexact L: the original exact tangent. Each = whatever its base entry is.
+REGISTRY['SANAA5-ndotA'] = lambda p, **kw: REGISTRY['SANAA5-ML'](p, **{'ndot': 'analytic', **kw})
+REGISTRY['SANAA5-num-ndotA'] = lambda p, **kw: REGISTRY['SANAA5-num'](p, **{'ndot': 'analytic', **kw})
+REGISTRY['SANAA5-ML-ndot'] = lambda p, **kw: REGISTRY['SANAA5-ML'](p, **{'ndot': 'ml', 'ndot_model': 'v1', **kw})
 
 
 PRODUCTION = ('SANAA5-ML', 'SANAA-ML', 'rHEM3', 'rHEM2-E3', 'ARK3', 'ARK3-NI', 'ETDRK4', 'EXPRB43', 'ROS3P', 'SDIRK3', 'BDF4')

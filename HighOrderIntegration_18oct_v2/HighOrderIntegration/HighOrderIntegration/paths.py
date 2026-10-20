@@ -11,6 +11,10 @@ def model_path(name): return os.path.join(MODELS, NET_MAP.get(name, name), 'weig
 # Legacy splits (legacy_*) live under their OWN data root. They reuse train/val run labels on purpose (same physics, same
 # role), so keeping them out of DATA keeps the strict on-disk leak audit meaningful. Override with HOI_DATA_LEGACY.
 DATA_LEGACY = os.environ.get('HOI_DATA_LEGACY') or os.path.join(ROOT, 'data_legacy')
+# ML-1e tight predictor targets (19 Oct): a separate root mirroring the splits, DATA_TIGHT/<split>/<family>/<run_label>/
+# (u1_tight.npz + meta_tight.json, ml/training/tight_targets.py); the records under DATA are never written. HOI_DATA_TIGHT overrides.
+DATA_TIGHT = os.environ.get('HOI_DATA_TIGHT') or os.path.join(ROOT, 'data_tight')
+def tight_dir(split, family=None): return os.path.join(DATA_TIGHT, split, family) if family else os.path.join(DATA_TIGHT, split)
 # Test groups (T0..T7, T0campaign, T3sweep, ...) live under DATA/test/<group>/ (ruling R2, 19 Oct): evaluation only.
 # Training, validation, early stopping and model selection must never read there: the gate is
 # ml.training.datasets.assert_role (raises TestDataAccess); the on-disk leak audit lists test/ as present and untouched.

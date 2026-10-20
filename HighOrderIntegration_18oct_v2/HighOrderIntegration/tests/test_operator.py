@@ -145,7 +145,7 @@ def test_exprb43_rows_identical_with_stencil_jacobian():
 def test_reprice_reproduces_every_currency():
     p = Heater1D(M=32); r = run_one(p, 'SANAA5-ML', 16)
     for key, price in PRICES.items(): assert abs(reprice(r, price) - r[key]) <= 1e-12 * max(1.0, r[key])
-    three_d = dict(w_f=1.0, w_J=3.0, w_L=0.002, r_heat=5.0, w_phi=27.5, nn='macs', flops_per_f_point=3000.0, fft_flops=5.0, rfft_flops=2.5, fft='flops', w_feat=0.0)
+    three_d = dict(w_f=1.0, w_J=3.0, w_L=0.002, r_heat=5.0, w_phi=27.5, nn='macs', flops_per_f_point=3000.0, fft_flops=5.0, rfft_flops=2.5, fft='flops', w_feat=0.0, w_Jrem=3.0)
     # supervisor edit at merge (19 Oct): f_t is counted as the integer nft and priced w_ft (it was a fractional 0.1 inside nf)
     assert reprice(r, three_d) == 1.0 * (r['nf'] + r['w_ft'] * r['nft']) + 3.0 * r['nJ'] + 0.002 * r['nL'] + 5.0 * r['nS'] + 2.0 * r['nMAC'] / (r['n'] * 3000.0) + (5.0 * r['nfft'] + 2.5 * r['nrfft']) * np.log2(r['n']) / 3000.0   # FFTs counted (19 Oct)
 

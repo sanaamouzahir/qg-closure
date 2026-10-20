@@ -8,6 +8,22 @@ from ...paths import model_path
 from .rhem2 import RHEM2, _PredFallback, _polymat
 from .coefficients import HEM3, ALPHA3, PRED3_N, PRED3_ND, QUINTIC
 
+def _net_from_layers(path, size, layers, cin, rng):
+    """ML-1d (predictor size sweep): a predictor stack the loader does not know by name, built from meta['layers'] =
+    [[kind, cin, cout, k, dil, act], ...] as written by train_predictor_jax (models_jax layer spec). Conv layers only."""
+    from ...ml.models import Net, Conv1dP
+    if not layers: raise ValueError(f'{path}: unknown predictor arch {size!r} and no meta["layers"] to build it from')
+    if any(l[0] != 'conv' for l in layers) or int(layers[0][1]) != cin: raise ValueError(f'{path}: meta["layers"] must be conv layers with cin = {cin}: {layers}')
+    return Net([Conv1dP(int(a), int(b), int(k), rng, act=act, dil=int(dil)) for kind, a, b, k, dil, act in layers])
+
+def _check_pred_net(path, net, meta):
+    """the loaded predictor must match its file exactly (Net.load zips silently) and its counted MACs per point must be
+    the ones of the ACTUAL network (R13: n_MAC exact; the counter charges meta['macs_per_point'] per point)"""
+    import pickle as _pk
+    P = _pk.load(open(path, 'rb'))['params']; Q = net.params()
+    if len(P) != len(Q) or any(np.shape(p) != q.shape for p, q in zip(P, Q)): raise ValueError(f'{path}: parameter shapes do not fit the {meta.get("arch")!r} stack')
+    if meta.get('macs_per_point') != net.macs_per_point(): raise ValueError(f'{path}: meta macs_per_point {meta.get("macs_per_point")} != network {net.macs_per_point()}')
+
 class RHEM3(RHEM2):
     """three-step member; see HEM3 above. Options as RHEM2 (solver, E1, est, pred in rational|quintic|ml3, L_at, first_step,
     est_check, pred_fallback)."""
@@ -30,7 +46,49 @@ class RHEM3(RHEM2):
                 elif size == 'small': net = Net([Conv1dP(cin, 4, 3, rng), Conv1dP(4, 4, 3, rng), Conv1dP(4, 1, 3, rng, act='none')])
                 elif size == 'small3': net = Net([Conv1dP(cin, 3, 3, rng), Conv1dP(3, 3, 3, rng), Conv1dP(3, 1, 3, rng, act='none')])
                 elif size == 'mid': net = Net([Conv1dP(cin, 4, 3, rng), Conv1dP(4, 1, 3, rng, act='none')])
+                else: net = _net_from_layers(path, size, meta.get('layers'), cin, rng)      # ML-1d size sweep (s24, s8, ...)
                 meta = net.load(path); meta['channels'] = CH; self._ml_pred = (net, meta)
+                _check_pred_net(path, net, meta)
+        # ML-3 (round 2; OFF by default, ndot=None): Ndot = (J - L) f + f_t at every pass (every residual G) WITHOUT the full
+        # tangent J f. L = J_cond at the iterate stays exact (L f is folded into the Horner as before) and f_t stays exact.
+        #   ndot='analytic' (arms SANAA5-ndotA, SANAA5-num-ndotA; supervisor default R19, 20 Oct): (J - L) f by the exact discrete
+        #       remainder stencil (integrators/sanaa/remainder.py), counted nJrem (own primitive, timed t_Jrem: R13)
+        #   ndot='ml' (arm SANAA5-ML-ndot, kept for the record): the bilinear net models/ndot3_<ndot_model>/ (counted nNN, nMAC)
+        # Mode per equation (remainder.ndot_mode): 'stencil' (F3, F4, F6 with conv='upw5'); 'zero' (F1/F2: J - L = 0 identically:
+        # no tangent at all); 'exact' (F5: global coupling; conv != 'upw5'; an inexact L; L not at the iterate): the original path.
+        self._ndot = None; self._ndot_on = False; nd = self.opts.get('ndot')
+        if nd is not None:
+            if nd not in ('analytic', 'ml'): raise ValueError(f"ndot={nd!r}: 'analytic', 'ml' or None (the default)")
+            from .remainder import ndot_mode
+            self.ndot_mode = ndot_mode(problem, self.opts.get('L_at', 'iterate')); self._ndot_on = self.ndot_mode != 'exact'
+            if self.ndot_mode == 'stencil' and nd == 'ml':
+                from ...ml.models import NdotNet
+                self._ndot = NdotNet.from_file(self.opts.get('ndot_path') or model_path(f"ndot3_{self.opts.get('ndot_model', 'v1')}"))   # ndot_path: an explicit weights file (tests, evaluation)
+    def _ndot_eval(self, u, fu, t, L):
+        """Ndot(u) = (J - L) f + f_t, f_t exact (counted as before); (J - L) f = 0 (mode 'zero'), the exact remainder stencil
+        (ndot='analytic': one nJrem, timed t_Jrem) or the net (ndot='ml': one nNN + its MACs; a non-finite output falls back to
+        the exact tangent for that pass, counted as before)."""
+        ftu = self._ft(u, t)
+        if self.ndot_mode == 'zero': return ftu
+        if self.opts['ndot'] == 'analytic':
+            import time as _time
+            from .remainder import remainder_tangent
+            t0 = _time.perf_counter(); r = remainder_tangent(self.p, u, fu, t); self.c.t_Jrem += _time.perf_counter() - t0; self.c.nJrem += 1
+            return r + ftu
+        from ...ml.features import ndot_inputs
+        net = self._ndot; x, s_out, fmacs = self._feat(ndot_inputs, self.p, u, fu, t, self._diffusivity(u), net.meta['channels'])   # counted nfeat, timed (R13)
+        y = self._nn(net, x[None])[0, 0]
+        self.c.nMAC += net.macs_per_point() * u.size          # n_MAC = network layers only (the inputs are nfeat)
+        r = s_out * y
+        if not np.all(np.isfinite(r)): self.ndot_fallbacks = getattr(self, 'ndot_fallbacks', 0) + 1; return self._jvp(u, fu, t) + ftu - self._Lv(L, fu)
+        return r + ftu
+    def _ndot_record(self, k, u, fu, jv, ftu, L, t, h, theta):
+        """one pass of the ML-3 record (record_ndot=True; never counted, never changes the run): the state u^(k), f, L f with
+        the L that G used, J f (the tangent, without f_t), f_t, kappa, t, h, dx, e_prev, theta, and whether that L is L(u^(k))
+        (1 / 0; -1 for a 'lagged' L, whose L() call would change the run). Target of G: Ndot = Jf + ft - Lf (rhem3.py G)."""
+        lv = getattr(self.p, 'Lvar', 'exact'); fresh = -1 if lv == 'lagged' else int(np.array_equal(L, self.p.L(u)))
+        return dict(k=k, u=u.copy(), f=fu.copy(), Lf=L @ fu, Jf=jv.copy(), ft=np.array(ftu, dtype=float).copy(), kappa=self._diffusivity(u).copy(), t=float(t), h=float(h),
+                    dx=float(getattr(self.p, 'dx', 1.0)), e_prev=float(self.e_prev) if self.e_prev is not None else np.nan, theta=float(theta), Lfresh=fresh)
 
     def practical_start(self, t0, u0, dt):
         if self.opts.get('start', 'ramp') != 'ramp': raise ValueError(self.opts.get('start'))
@@ -80,9 +138,20 @@ class RHEM3(RHEM2):
             a = {'pred': self.opts.get('cP', 1.0) * scale, 'corr': self.opts.get('cC', 0.1) * theta * scale}.get(kind, 0.1 * scale)
             self.lin.tol = 1e-13; self.lin.atol = float(a)
         Fbox = [None]
+        passes = [] if (self.opts.get('record_ndot') and self.opts.get('record') is not None) else None     # ML-3 records (off by default)
         def G(u):
             d = S[0]; L, Xv = d['L'], d['Xv']
-            fu = self._f(u, tn1); Fbox[0] = fu; Jfu = self._jvp(u, fu, tn1) + self._ft(u, tn1)
+            if self._ndot_on:   # ML-3 arm: Ndot = (J - L) f [net] + f_t [exact]; no tangent, and in the f-form no L f term
+                fu = self._f(u, tn1); Fbox[0] = fu; Nd = self._ndot_eval(u, fu, tn1, L)
+                itol('corr')
+                if fform: return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, fu, h), ([0.0] + list(EW1), u, -1.0), (EWd, Nd, h * h)])))
+                Nu = fu - self._Lv(L, u)
+                return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, Nu, h), (EWd, Nd, h * h)])))
+            if passes is not None:
+                fu = self._f(u, tn1); Fbox[0] = fu; jv = self._jvp(u, fu, tn1); ftu = self._ft(u, tn1); Jfu = jv + ftu
+                passes.append(self._ndot_record(len(passes), u, fu, jv, ftu, L, tn1, h, theta))
+            else:
+                fu = self._f(u, tn1); Fbox[0] = fu; Jfu = self._jvp(u, fu, tn1) + self._ft(u, tn1)
             itol('corr')
             if fform:   # h EW1(X) N(u) + h^2 EWd(X) Ndot(u) with N = f - X u / h, Ndot = (Jf + f_t) - X f / h: one Horner of degree 3 (3 L-applications instead of 4)
                 return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, fu, h), ([0.0] + list(EW1), u, -1.0), (EWd, Jfu, h * h), ([0.0] + list(EWd), fu, -h)])))
@@ -111,17 +180,26 @@ class RHEM3(RHEM2):
         if pmode == 'ml3' and not uniform: pmode = 'quintic'
         free_pred = pmode in ('quintic', 'ml3')
         uQ = QUIN[0] * uq + QUIN[1] * h * fq + QUIN[2] * um + QUIN[3] * h * fm + QUIN[4] * un + QUIN[5] * h * fn
-        if pmode == 'quintic': uP = uQ
+        # pred_given (ML-1e tight-target regeneration only; default None = production path unchanged): the corrections start
+        # from this given state (a record's stored predictor uP, already guarded in production), not from a predictor
+        pgiven = self.opts.get('pred_given')
+        if pgiven is not None: uP = np.array(pgiven, dtype=float); free_pred = False
+        elif pmode == 'quintic': uP = uQ
         elif pmode == 'ml3':
-            from ...ml.features import pred_channels3
-            ch, sQ = self._feat(pred_channels3, uq, um, un, fq, fm, fn, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
-            net, meta = self._ml_pred; self.c.nMAC += meta['macs_per_point'] * self.n
+            from ...ml.features import pred_channels3, pred_inputs3, convection_speed, REG_FEATURES
+            net, meta = self._ml_pred
+            if meta.get('features') == REG_FEATURES:     # ML-1c: the whole build (speed incl. F5's velocity, channels) = ONE measured feature construction (nfeat, t_feat -> w_feat)
+                ch, sQ = self._feat(lambda: pred_inputs3(uq, um, un, fq, fm, fn, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0), meta=meta,
+                                                         speed=convection_speed(self.p, un, tn), e_prev=self.e_prev))
+            else: ch, sQ = self._feat(pred_channels3, uq, um, un, fq, fm, fn, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
+            if self.opts.get('feat_probe') is not None: self.opts['feat_probe'].append(dict(t=float(tn), h=float(h), ch=ch[meta['channels']].copy()))   # test hook (off by default)
+            self.c.nMAC += meta['macs_per_point'] * self.n
             uP = uQ + sQ * self._nn(net, ch[meta['channels']][None, :, :])[0, 0]
         else: uP = rational_pred()
         def guard(v): return (not self.p.admissible(v)) or np.linalg.norm(v - un) > 3.0 * np.linalg.norm(un - um) + 0.5 * np.linalg.norm(un)
         fb_ok = self.opts.get('pred_fallback', True)        # False (19 Oct, 'ML only' arm): no rational fallback, no ML-off window
         if guard(uP) and free_pred and fb_ok: uP = rational_pred(); self.c.npredfb += 1; free_pred = False
-        if guard(uP): uP = self._guess(2 * un - um, un); self.c.npredguard += 1
+        if pgiven is None and guard(uP): uP = self._guess(2 * un - um, un); self.c.npredguard += 1
         uP0 = uP
         # ---- first step: embedded estimate at the predictor ----
         first_est = False
@@ -237,5 +315,6 @@ class RHEM3(RHEM2):
                                 # R19 record-only stop diagnostics (nan when the step was not stopped by the rate test: Newton path, 60 passes)
                                 rate0=stop.get('rate0', np.nan), npass=stop.get('npass', -1), nd1=stop.get('nd1', np.nan),
                                 e_prev_used=stop.get('e_prev_used', np.nan), theta=float(theta)))
+                if passes is not None: rec[-1]['ndot_passes'] = passes      # not a RECORD_KEYS field: records.npz is unchanged
         return u
 

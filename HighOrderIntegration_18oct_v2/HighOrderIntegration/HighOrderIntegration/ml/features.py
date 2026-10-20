@@ -96,3 +96,156 @@ def pred_channels3(uq, um, un, fq, fm, fn, h, kappa, dx):
     ch = np.stack([(uq - un) / s, (um - un) / s, h * fq / s, h * fm / s, h * fn / s, (uQ - uH) / sQ, kappa / (kappa.max() + 1e-300),
                    np.full(n, np.log10(h) / 3.0), np.full(n, np.log10(xmax + 1e-12) / 5.0), np.full(n, np.log10(sQ / s + 1e-300) / 5.0)])
     return ch, sQ
+
+# ---- regime features (ML round 2, lane ML-1c, arm SANAA5-ML-reg; OFF by default) ----
+# Three extra channels for the rHEM3 predictor: the local step numbers C(x) = |a(x)| h / dx (a = the convection speed of the
+# family; 0 on F1/F2) and D(x) = kappa(u_n) h / dx^2, and the lagged estimate log10(e_prev / ||u_n||) (a constant channel).
+# Transform log10(1 + .) on C and D (both span decades, C = 0 on the conduction families), then (z - mu) / sd with mu, sd
+# fitted on the TRAIN split only and stored in the net's meta (reg_mu, reg_sd) and manifest. A non-finite raw value (e_prev
+# unknown: first record of a run, or after a redone step) maps to 0 = the train mean. ONE code path for records and run time:
+# pred_inputs3 is called by the trainer (record_inputs3), by evaluate/aposteriori and by rhem3.py (the live state); a model
+# without meta['features'] == 'reg' gets exactly pred_channels3 (bit-identical to v2).
+# e_prev of a record: the predecessor rule is predmetric.annotate (ONE derivation); the channel's VALUE is the estimate the
+# arm's stop rule really uses: meta['e_prev_est'] = an estimator model name (the ML-2 estimate of the predecessor record,
+# ml_estimate, the arithmetic of rhem3.py) or 'exact' (the predecessor's stored e_sharp).
+REG_FEATURES = 'reg'
+REG_NAMES = ('log10(1+C)', 'log10(1+D)', 'log10(e_prev/|u_n|)')
+REG_SD_FLOOR = 1e-6          # a channel constant on train (e.g. C = 0 on an F1-only net) is centred, never blown up by 1/sd
+CONVECTIVE = ('F3', 'F4', 'F5', 'F6')
+CONDUCTIVE = ('F0', 'F1', 'F2')
+
+def convection_speed(eq, u, t):
+    """the convection speed field at the cell centres of the state u at time t (len u.size): F3/F4 Burgers flux u^2/2 -> u;
+    F6 the prescribed a(x,t) (face values averaged to the centres); F5 the diagnostic expansion velocity (faces averaged to
+    centres; p0 slot 0; eq.velocity evaluates the conduction term: at run time it is inside the measured feature build,
+    Integrator._feat); F0-F2 (pure conduction) 0. Any other family raises (no silent 0)."""
+    fam = getattr(eq, 'family', None); u = np.asarray(u)
+    if fam in ('F3', 'F4'): return np.abs(u)
+    if fam == 'F6':
+        a = eq.a_face(t); return np.abs(0.5 * (a + np.roll(a, 1)))
+    if fam == 'F5':
+        a = eq.velocity(u, t); return np.concatenate([np.abs(0.5 * (a + np.roll(a, 1))), [0.0]])
+    if fam in CONDUCTIVE: return np.zeros(u.size)
+    raise ValueError(f'convection_speed: family {fam!r} has no declared convection speed (ML-1c regime features)')
+
+def load_estimator(name):
+    """the ML-2 estimator net + meta exactly as rhem3.py builds it (MLP 9-16-16-1, numpy)"""
+    from .models import Dense, Net
+    from ..paths import model_path
+    rng = np.random.default_rng(0); net = Net([Dense(9, 16, rng), Dense(16, 16, rng), Dense(16, 1, rng, act='none')])
+    meta = net.load(model_path(name)); return net, meta
+
+def ml_estimate(est, alpha, h, kappa, dx, ewom):
+    """the learned estimate of one step, the arithmetic of rhem3.py (est='ml'): e_bound * 10^min(0, net(normalised features))"""
+    net, meta = est; feats, eb, es = est_features(alpha, h, kappa, dx, ewom=ewom)
+    return float(eb * 10 ** min(0.0, net.forward(((feats - meta['mu']) / meta['sd'])[None, :])[0, 0]))
+
+def reg_raw(un, kappa, speed, e_prev, h, dx):
+    """(3, n) raw regime channels (before the train normalisation); e_prev None / NaN / <= 0 -> NaN channel"""
+    n = un.size; ep = np.nan if e_prev is None else float(e_prev)
+    lE = np.log10(ep / max(float(np.linalg.norm(un)), 1e-300)) if (np.isfinite(ep) and ep > 0) else np.nan
+    return np.stack([np.log10(1.0 + np.abs(speed) * h / dx), np.log10(1.0 + np.abs(kappa) * h / dx ** 2), np.full(n, lE)])
+
+def reg_normalise(raw, mu, sd):
+    """(raw - mu) / sd per channel; non-finite -> 0 (the train mean). mu = None: raw returned unchanged (fitting pass)."""
+    if mu is None: return raw
+    z = (raw - np.asarray(mu, dtype=float)[:, None]) / np.asarray(sd, dtype=float)[:, None]
+    return np.where(np.isfinite(z), z, 0.0)
+
+def fit_reg_norm(raws):
+    """mu, sd per regime channel over every finite point of the given (3, n) raw arrays (the TRAIN split only); sd floored"""
+    mu, sd = [], []
+    for c in range(len(REG_NAMES)):
+        v = np.concatenate([np.asarray(r[c]).ravel() for r in raws]); v = v[np.isfinite(v)]
+        mu.append(float(v.mean()) if v.size else 0.0); sd.append(max(float(v.std()), REG_SD_FLOOR) if v.size else 1.0)
+    return np.array(mu), np.array(sd)
+
+def pred_inputs3(uq, um, un, fq, fm, fn, h, kappa, dx, meta=None, speed=None, e_prev=None):
+    """THE predictor inputs of the rHEM3 net, shared by records (trainer, evaluate, aposteriori) and the scheme at run time.
+    meta: the net's meta; meta['features'] == 'reg' appends the 3 regime channels (speed = convection_speed(...), e_prev =
+    the lagged estimate), normalised by meta['reg_mu'], meta['reg_sd'] (None while fitting: raw channels). Any other meta
+    (v2, legacy): exactly pred_channels3. At run time rhem3 wraps the whole build in Integrator._feat (nfeat, t_feat -> w_feat; R13).
+    Returns (channels, s_Q) — the caller then selects meta['channels']."""
+    ch, sQ = pred_channels3(uq, um, un, fq, fm, fn, h, kappa, dx)
+    if meta is None or meta.get('features') != REG_FEATURES: return ch, sQ
+    raw = reg_raw(un, kappa, speed if speed is not None else np.zeros(un.size), e_prev, h, dx)
+    return np.concatenate([ch, reg_normalise(raw, meta.get('reg_mu'), meta.get('reg_sd'))]), sQ
+
+_EQ_CACHE = {}
+def _record_equation(kind, kwargs):
+    """the equation of a run (family + the setting kwargs of its meta.json), cached: built once per setting"""
+    import json
+    key = (kind, json.dumps(kwargs, sort_keys=True, default=str))
+    if key not in _EQ_CACHE:
+        from .training.splits import make_equation
+        if len(_EQ_CACHE) > 256: _EQ_CACHE.clear()
+        _EQ_CACHE[key] = make_equation(kind, dict(kwargs))
+    return _EQ_CACHE[key]
+
+def record_inputs3(r, meta=None, eq=None):
+    """pred_inputs3 on a record: speed from the record's equation (eq, or rebuilt from r['_kwargs'] + r['kind']) at the
+    record's (u_n, t_n), e_prev = r['e_prev_in'] (datasets.iter_records(e_prev_source=...)). Only the reg path needs eq."""
+    reg = meta is not None and meta.get('features') == REG_FEATURES; speed = None
+    if reg:
+        if eq is None: eq = _record_equation(str(r['kind']), r['_kwargs'])
+        speed = convection_speed(eq, r['un'], float(r['t']))
+    return pred_inputs3(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h']), r['kappa'], float(r['dx']), meta=meta, speed=speed,
+                        e_prev=r.get('e_prev_in', np.nan) if reg else None)
+
+# ---- ML-3 (round 2): the remainder's tangent (J - L) f in Ndot = (J - L) f + f_t (rhem3.py G), net 'ndot3_<tag>' ----
+# With L = J_cond(u) at the iterate (L_at='iterate'), (J - L) f is the tangent of the REMAINDER of f in the direction f:
+#   F1/F2  0 identically (the source does not depend on u)                       -> mode 'zero': no net, no tangent
+#   F3     -[c (D5 f)]_x,  c = D5 u the upwind-5 face velocity (Burgers flux u^2/2)   -> bilinear in (c, f): the net class is exact
+#   F4     F3 + sigma f, sigma = r R'(u) the pointwise reaction tangent (an input channel, ~6 MACs/pt)  -> exact as well
+#   F6     -[a+ (D5 f) + a- (D5' f)]_x, a = A sin(x) e^{-nu t} the prescribed face velocity -> bilinear in (a+-, f): exact
+#   F5     global coupling (p0, diagnostic velocity): not stencil-local          -> mode 'exact' (excluded)
+# default channels: what the exact form needs (f, c+-, sigma); 'u' and 'kappa' are available for ablations
+NDOT_CHANNELS = ('f', 'c_plus', 'c_minus', 'sigma')
+# 3 products: c+ D5 f, c- D5' f (flux, divergence form), sigma f (pointwise); factor a sees (c+, c-, sigma), b sees f: 42 MACs/pt
+NDOT_ARCH = dict(C=3, ka=1, kb=7, kd=3, a=('c_plus', 'c_minus', 'sigma'), b=('f',))
+def ndot_mode(p, L_at='iterate'):
+    """'zero' (F1/F2 with the exact L at the iterate), 'net' (F3, F4, F6 with the exact L at the iterate AND conv='upw5'),
+    else 'exact' (F5: global coupling; conv != 'upw5', e.g. T4 cen4; an inexact L; L not at the iterate). The single source
+    is integrators/sanaa/remainder.ndot_mode ('stencil' there = 'net' here)."""
+    from ..integrators.sanaa.remainder import ndot_mode as _m
+    m = _m(p, L_at); return 'net' if m == 'stencil' else m
+
+def advecting_face_velocity(p, u, t):
+    """(c at the faces i + 1/2, MACs per point, upwind split): the velocity that carries the remainder's flux. Burgers
+    families (F3, F4): c = the face reconstruction of u (the flux u^2/2 has tangent c * (D f)); the Burgers stencil is
+    left-biased at EVERY face (operators.burgers_flux_div, direction None), so no sign split (c+ = c, c- = 0), also where an
+    iterate makes c < 0. F6: the prescribed a(x, t), upwinded by its sign (split). Else 0."""
+    from ..equations.burgers import BurgersConduction1D
+    from ..equations.advection import Advection1D
+    from ..equations import operators as op
+    if isinstance(p, Advection1D): return np.real(p.a_face(t)), 1.0, True          # sin(x_f) is a fixed field: one multiply by e^{-nu t}
+    if isinstance(p, BurgersConduction1D): return ((op.face_upwind5(u), 5.0) if p.conv == 'upw5' else (op.face_central4(u), 4.0)) + (False,)
+    return np.zeros_like(u), 0.0, True
+
+def pointwise_source_tangent(p, u):
+    """(sigma(u), MACs per point): the derivative of the remainder's pointwise source, F4 r d/du[(u - 1)(u - a)(2 - u)]; else 0"""
+    from ..equations.burgers import BistableBurgers1D
+    if isinstance(p, BistableBurgers1D):
+        a = p.a; return p.r * ((u - a) * (2.0 - u) + (u - 1.0) * (2.0 - u) - (u - 1.0) * (u - a)), 6.0
+    return np.zeros_like(u), 0.0
+
+def ndot_inputs(p, u, f, t, kappa, channels=NDOT_CHANNELS):
+    """input channels (len(channels), n) of the ndot net, the output scale s_out and the input MACs per point.
+    Scales (per field, max norms): s_u, s_f, s_c; target y = (J - L) f / s_out with s_out = s_f s_c / dx (dimensionless and
+    O(1): the flux tangent is c (D f) / dx). MACs per point: c (5 for Burgers, 1 for F6), kappa (1, if used), one multiply
+    per scaled channel, one for s_out * y; sigma (6 on F4). sigma enters as sigma dx / s_c, so (sigma dx / s_c)(f / s_f) =
+    sigma f / s_out."""
+    dx = float(getattr(p, 'dx', 1.0)); c, cm, split = advecting_face_velocity(p, u, t)
+    su = max(float(np.abs(u).max()), 1e-300); sf = max(float(np.abs(f).max()), 1e-300); sc = max(float(np.abs(c).max()), 1e-300)
+    kmax = max(float(np.abs(kappa).max()), 1e-300)
+    sig, sm = pointwise_source_tangent(p, u) if 'sigma' in channels else (None, 0.0)
+    src = {'u': lambda: u / su, 'f': lambda: f / sf, 'kappa': lambda: kappa / kmax, 'c_plus': lambda: (np.maximum(c, 0.0) if split else c) / sc, 'c_minus': lambda: (np.minimum(c, 0.0) if split else 0.0 * c) / sc,
+           'sigma': lambda: sig * (dx / sc)}
+    x = np.stack([src[k]() for k in channels])
+    macs = cm + sm + (1.0 if 'kappa' in channels else 0.0) + len(channels) + 1.0
+    return x, sf * sc / dx, macs
+
+def ndot_target(rec):
+    """the ML-3 net target of one pass record: the remainder tangent (J - L) f = Jf - Lf (f_t stays exact; G's full
+    Ndot = Jf + ft - Lf, rhem3.py G)"""
+    return rec['Jf'] - rec['Lf']

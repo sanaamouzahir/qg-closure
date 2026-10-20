@@ -29,12 +29,26 @@ def arch(name, cin=10):
          'medium': [_conv(cin, 8, 5), _conv(8, 8, 5), _conv(8, 1, 3, act='none')],
          'dilated': [_conv(cin, 4), _conv(4, 4, dil=2), _conv(4, 4, dil=4), _conv(4, 4, dil=8), _conv(4, 1, act='none')],
          'tiny5': [_conv(cin, 2, 5), _conv(2, 1, act='none')],
-         'linear': [_conv(cin, 1, 5, act='none')]}
+         'linear': [_conv(cin, 1, 5, act='none')],
+         # ML round 2, lane ML-1d (predictor size sweep; used only when --size names them). MACs per point at cin = 10
+         # (the ~60 point is the existing 'tiny2', 10->2->1 kernel 3: 60 + 6 = 66):
+         's24': [_conv(cin, 2, 1), _conv(2, 1, 3, act='none')],         # 10->2 (k1) ->1 (k3): 20 + 6 = 26
+         's8': [_conv(cin, 1, 1, act='none')]}                          # 10->1 (k1), linear pointwise: 10
     if name not in A: raise KeyError(f'unknown architecture {name!r}; known: {sorted(A)}')
     return A[name]
 
+# ---- ML-3 (round 2): the bilinear periodic CNN of the remainder tangent (models.NdotNet). Its spec is a DICT
+#      (kind 'bil'); every function below dispatches on it, the tuple-list specs above are untouched. ----
+def bil(cin, C=3, ka=1, kb=7, kd=3, a_ch=None, b_ch=None):
+    """spec of models.NdotNet: a_ch / b_ch = the input channels of the two factors (default every channel)"""
+    A = tuple(range(int(cin))) if a_ch is None else tuple(int(i) for i in a_ch); B = tuple(range(int(cin))) if b_ch is None else tuple(int(i) for i in b_ch)
+    return dict(kind='bil', cin=int(cin), C=int(C), ka=int(ka), kb=int(kb), kd=int(kd), a_ch=A, b_ch=B)
+def _is_bil(spec): return isinstance(spec, dict) and spec.get('kind') == 'bil'
+
 def shapes(spec):
     """expected parameter shapes, in file order"""
+    if _is_bil(spec):
+        C = spec['C']; return [(C, len(spec['a_ch']), spec['ka']), (C,), (C, len(spec['b_ch']), spec['kb']), (C,), (1, C, spec['kd'])]
     out = []
     for kind, a, b, k, dil, act in spec:
         out += [(a, b), (b,)] if kind == 'dense' else [(b, a, k), (b,)]
@@ -42,7 +56,11 @@ def shapes(spec):
 
 def init(spec, rng):
     """numpy-identical init: one numpy Generator, W ~ N(0,1) sqrt(1/fan_in) drawn layer by layer, b = 0 (models.py:14, 32).
-    Returns float64 numpy arrays (convert with to_device for jax)."""
+    Returns float64 numpy arrays (convert with to_device for jax). 'bil': models.NdotNet's init (same draw order)."""
+    if _is_bil(spec):
+        C, ka, kb, kd = (spec[k] for k in ('C', 'ka', 'kb', 'kd')); na, nb = len(spec['a_ch']), len(spec['b_ch'])
+        Wa = rng.standard_normal((C, na, ka)) * np.sqrt(1.0 / (na * ka)); Wb = rng.standard_normal((C, nb, kb)) * np.sqrt(1.0 / (nb * kb))
+        return [Wa, np.zeros(C), Wb, np.zeros(C), rng.standard_normal((1, C, kd)) * np.sqrt(1.0 / (C * kd))]
     ps = []
     for kind, a, b, k, dil, act in spec:
         if kind == 'dense': ps += [rng.standard_normal((a, b)) * np.sqrt(1.0 / a), np.zeros(b)]
@@ -60,6 +78,10 @@ def _conv1dp(x, W, b, k, dil):
 
 def forward(params, x, spec):
     """x: (B, 9) for the MLP, (B, cin, n) for the CNN (any n >= 2r dil + 1, not only powers of two)."""
+    if _is_bil(spec):
+        Wa, ba, Wb, bb, Wd = params; z0 = jnp.zeros(Wd.shape[0], dtype=x.dtype)
+        A = _conv1dp(x[:, list(spec['a_ch'])], Wa, ba, spec['ka'], 1); B = _conv1dp(x[:, list(spec['b_ch'])], Wb, bb, spec['kb'], 1)
+        return _conv1dp(A * B, Wd, z0, spec['kd'], 1)
     for li, (kind, a, b, k, dil, act) in enumerate(spec):
         W, bb = params[2 * li], params[2 * li + 1]
         x = x @ W + bb if kind == 'dense' else _conv1dp(x, W, bb, k, dil)
@@ -67,8 +89,51 @@ def forward(params, x, spec):
     return x
 
 def macs(spec):
-    """estimator: MACs per inference (models.Net.macs); CNN: MACs per point (macs_per_point)"""
+    """estimator: MACs per inference (models.Net.macs); CNN: MACs per point (macs_per_point); 'bil': NdotNet.macs_per_point
+    (the convolutions and the C products; the input channels are counted by the scheme, features.ndot_inputs)"""
+    if _is_bil(spec): return int(spec['C'] * (len(spec['a_ch']) * spec['ka'] + len(spec['b_ch']) * spec['kb']) + spec['C'] + spec['C'] * spec['kd'])
     return int(sum(a * b * (k if kind == 'conv' else 1) for kind, a, b, k, dil, act in spec))
+
+# Size-sweep arms (ML-1d): arm suffix -> arch, by nominal MACs/pt (measured: 180 / 66 / 26 / 10). s180 is the v2 net
+# itself ('small', 10->4->4->1, kernel 3); s60 is the existing 'tiny2'. Only s24 and s8 are new layer stacks.
+SIZE_SWEEP = {'s180': 'small', 's60': 'tiny2', 's24': 's24', 's8': 's8'}
+# the arch names the scheme's loader (integrators/sanaa/rhem3.py) knows by name; any other arch is built there from
+# meta['layers'], which the trainer writes ONLY for these other archs (so a legacy-name weights file is unchanged)
+NAMED_IN_SCHEME = ('tiny2', 'tiny', 'small', 'small3', 'mid')
+
+def params_macs(params):
+    """MACs per point (CNN) / per inference (MLP) counted from the ACTUAL parameter arrays: one multiply-accumulate per
+    weight entry per output point (conv W (cout, cin, k), dense W (in, out)); biases are adds, not MACs."""
+    return int(sum(np.asarray(params[i]).size for i in range(0, len(params), 2)))
+
+def measured_macs(params, spec, n=64):
+    """MACs per point (CNN) / per inference (MLP) MEASURED on the computation actually executed (R13: n_MAC exact): trace
+    forward() on one input of n points and count, in the jaxpr, the multiply-accumulates of every conv_general_dilated
+    (prod(out shape) * cin/groups * prod(kernel spatial)) and dot_general (prod(out shape) * contracted size). Divided by
+    the n points for a CNN. Any other multiply in the graph is counted too (elementwise mul: prod(out shape)); tanh, add,
+    pad are not MACs."""
+    from jax import make_jaxpr
+    p = to_device(params)
+    x = jnp.zeros((1, spec[0][1], n), jnp.float64) if spec[0][0] == 'conv' else jnp.zeros((1, spec[0][1]), jnp.float64)
+    jp = make_jaxpr(lambda q, z: forward(q, z, spec))(p, x)
+    def count(jaxpr):
+        tot = 0
+        for e in jaxpr.eqns:
+            nm = e.primitive.name; out = int(np.prod(e.outvars[0].aval.shape))
+            if nm == 'conv_general_dilated':
+                rhs = e.invars[1].aval.shape; dn = e.params['dimension_numbers']
+                cin = rhs[dn.rhs_spec[1]]; ks = int(np.prod([rhs[d] for d in dn.rhs_spec[2:]]))
+                tot += out * cin * ks                                         # rhs in-feature dim is already cin / groups
+            elif nm == 'dot_general':
+                (lc, _), _ = e.params['dimension_numbers']; lhs = e.invars[0].aval.shape
+                tot += out * int(np.prod([lhs[d] for d in lc]))
+            elif nm == 'mul': tot += out
+            for v in e.params.values():                                      # nested jaxprs (pjit / custom_jvp)
+                if hasattr(v, 'jaxpr') and hasattr(v.jaxpr, 'eqns'): tot += count(v.jaxpr)
+                elif hasattr(v, 'eqns'): tot += count(v)
+        return tot
+    tot = count(jp.jaxpr)
+    return int(tot // n) if spec[0][0] == 'conv' else int(tot)
 
 def check_params(params, spec):
     """strict: same count, exact shapes, finite float64 — models.Net.load would broadcast or truncate silently"""
@@ -103,12 +168,22 @@ def numpy_net(spec, seed=0):
 # ---- Adam with COUPLED L2 (models.py:60-70): g <- g + wd p on every array incl. biases; eps outside the sqrt ----
 def adam_init(params): return dict(m=[jnp.zeros_like(p) for p in params], v=[jnp.zeros_like(p) for p in params], t=0)
 
-def make_step(spec, b1=0.9, b2=0.999, eps=1e-8, wd=1e-6):
+def _asym_sq(d, under_weight):
+    """ML-2b (19 Oct): weight under_weight on d < 0, 1 elsewhere, times d^2. For the estimator d = net - log10(e_sharp/e_bound)
+    = log10(e_hat/e), so d < 0 is an underestimate (e_hat < e)."""
+    return jnp.where(d < 0, under_weight, 1.0) * d * d
+
+def make_step(spec, b1=0.9, b2=0.999, eps=1e-8, wd=1e-6, under_weight=None):
     """jitted (params, m, v, t, lr, xb, yb) -> (params, m, v, loss). loss = mean over ALL elements of the batch output,
-    so its gradient is the numpy seed 2 diff / diff.size. t is the step count AFTER increment (numpy: t += 1 first)."""
+    so its gradient is the numpy seed 2 diff / diff.size. t is the step count AFTER increment (numpy: t += 1 first).
+    under_weight None (default): plain MSE, the v2 code path unchanged. A number: the asymmetric squared error _asym_sq."""
     def loss_fn(params, xb, yb):
         d = forward(params, xb, spec) - yb
         return jnp.mean(d * d)
+    if under_weight is not None:
+        w = float(under_weight)
+        def loss_fn(params, xb, yb):          # noqa: F811 (ML-2b option)
+            return jnp.mean(_asym_sq(forward(params, xb, spec) - yb, w))
     @jax.jit
     def step(params, m, v, t, lr, xb, yb):
         loss, g = jax.value_and_grad(loss_fn)(params, xb, yb)
@@ -121,12 +196,18 @@ def make_step(spec, b1=0.9, b2=0.999, eps=1e-8, wd=1e-6):
         return new_p, new_m, new_v, loss
     return step
 
-def make_sse(spec):
-    """jitted sum of squared errors (for exact chunked validation MSE)"""
+def make_sse(spec, under_weight=None):
+    """jitted sum of squared errors (for exact chunked validation MSE); under_weight as in make_step (the val metric
+    then uses the same asymmetric weight as the training loss)"""
     @jax.jit
     def sse(params, x, y):
         d = forward(params, x, spec) - y
         return jnp.sum(d * d)
+    if under_weight is not None:
+        w = float(under_weight)
+        @jax.jit
+        def sse(params, x, y):                # noqa: F811 (ML-2b option)
+            return jnp.sum(_asym_sq(forward(params, x, spec) - y, w))
     return sse
 
 def group_mse(params, groups, sse, chunk=512):
@@ -141,7 +222,7 @@ def group_mse(params, groups, sse, chunk=512):
 class NonFiniteLoss(RuntimeError): pass
 
 def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e-6, patience=40, lr_drop_epoch=80, lr_drop=0.3,
-        on_improve=None, log=None):
+        on_improve=None, log=None, under_weight=None):
     """the numpy training loop (models.train / train_predictor.main) on jax:
       * every epoch, groups in the given order; inside a group rng.permutation(len) and consecutive batches (the short
         last batch is its own Adam step with its own mean); one Adam state across groups;
@@ -149,8 +230,9 @@ def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e
       * improvement iff val < best - 1e-12, else bad += 1 and stop at bad >= patience (checked before the lr update);
       * after epoch index lr_drop_epoch, lr *= lr_drop (counted in epochs; Adam's t is not reset); best params restored.
     rng is a numpy Generator (host side, so a same-seed run draws the numpy permutations). Aborts with NonFiniteLoss
-    on the first non-finite batch or val loss. Returns (params, info)."""
-    step = make_step(spec, wd=wd); sse = make_sse(spec)
+    on the first non-finite batch or val loss. Returns (params, info).
+    under_weight (ML-2b; default None = MSE, bit-identical to the v2 path): asymmetric loss for training AND val selection."""
+    step = make_step(spec, wd=wd, under_weight=under_weight); sse = make_sse(spec, under_weight=under_weight)
     p = to_device(params); st = adam_init(p); m, v, t = st['m'], st['v'], 0
     best, best_p, best_ep, bad, hist = np.inf, None, -1, 0, []
     for ep in range(epochs):

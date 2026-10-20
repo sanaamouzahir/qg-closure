@@ -30,20 +30,24 @@ import os, json, math
 from .. import paths
 from ..io.naming import parse_label
 WALL_REPORTED = False
-PRICE_KEYS = ('w_f', 'w_J', 'w_L', 'r_heat', 'w_phi', 'nn', 'flops_per_f_point', 'fft_flops', 'rfft_flops', 'fft', 'w_feat')
+PRICE_KEYS = ('w_f', 'w_J', 'w_L', 'r_heat', 'w_phi', 'nn', 'flops_per_f_point', 'fft_flops', 'rfft_flops', 'fft', 'w_feat', 'w_Jrem')
 # follow-up (20 Oct): fft = 'flops' (declared fft_flops / rfft_flops n log2 n per transform) | 'measured' (w_fft per transform,
 # the run's row field); w_feat = price of one run-time feature construction (FFTs excluded): 0.0 in the declared currencies
 # (as before), 'measured' (row field w_feat) in costm
+# w_Jrem (ML-3, 20 Oct): price of one exact remainder tangent (J - L) f (row counter nJrem, the ndot='analytic' arms).
+# Declared currencies: w_Jrem = 1.0, a DECLARED price of one tangent-equivalent (the remainder tangent is the tangent of a
+# part of f, charged like a full tangent: no saving is claimed in the declared currencies on F3/F4/F6). costm: MEASURED
+# (row field w_Jrem = mean t_Jrem / mean t_f). Rows written before the nJrem counter existed made no such request: nJrem 0.
 D_PHI = 5      # R13: kept ONLY as the declared comparability weight of one phi-action (d_phi solves + d_phi L-applications)
 MEASURED = 'measured'      # a price taken from the row's own measured weight (w_phi, w_NN)
 # fft_flops / rfft_flops: flops of one length-n complex / real FFT per n log2 n (Cooley-Tukey radix-2 counts, Van Loan 1992:
 # 5 n log2 n complex, 2.5 n log2 n real); the transforms themselves are COUNTED (nfft, nrfft) where the ML features do them
 PRICES = {
-    'cost':   dict(w_f=1.0, w_J=1.0, w_L=0.5, r_heat=5.0, w_phi=D_PHI * (5.0 + 0.5), nn='macs', flops_per_f_point=30.0, fft_flops=5.0, rfft_flops=2.5, fft='flops', w_feat=0.0),
-    'cost1d': dict(w_f=1.0, w_J=1.0, w_L=0.5, r_heat=1.0, w_phi=D_PHI * (1.0 + 0.5), nn='macs', flops_per_f_point=30.0, fft_flops=5.0, rfft_flops=2.5, fft='flops', w_feat=0.0),
-    'cost3d': dict(w_f=1.0, w_J=1.0, w_L=0.5, r_heat=5.0, w_phi=D_PHI * (5.0 + 0.5), nn='macs', flops_per_f_point=3000.0, fft_flops=5.0, rfft_flops=2.5, fft='flops', w_feat=0.0),
+    'cost':   dict(w_f=1.0, w_J=1.0, w_L=0.5, r_heat=5.0, w_phi=D_PHI * (5.0 + 0.5), nn='macs', flops_per_f_point=30.0, fft_flops=5.0, rfft_flops=2.5, fft='flops', w_feat=0.0, w_Jrem=1.0),
+    'cost1d': dict(w_f=1.0, w_J=1.0, w_L=0.5, r_heat=1.0, w_phi=D_PHI * (1.0 + 0.5), nn='macs', flops_per_f_point=30.0, fft_flops=5.0, rfft_flops=2.5, fft='flops', w_feat=0.0, w_Jrem=1.0),
+    'cost3d': dict(w_f=1.0, w_J=1.0, w_L=0.5, r_heat=5.0, w_phi=D_PHI * (5.0 + 0.5), nn='macs', flops_per_f_point=3000.0, fft_flops=5.0, rfft_flops=2.5, fft='flops', w_feat=0.0, w_Jrem=1.0),
     # R13: C_5 with the phi-action and the network priced by the run's MEASURED weights (row fields w_phi, w_NN)
-    'costm':  dict(w_f=1.0, w_J=1.0, w_L=0.5, r_heat=5.0, w_phi=MEASURED, nn=MEASURED, flops_per_f_point=30.0, fft_flops=5.0, rfft_flops=2.5, fft=MEASURED, w_feat=MEASURED),
+    'costm':  dict(w_f=1.0, w_J=1.0, w_L=0.5, r_heat=5.0, w_phi=MEASURED, nn=MEASURED, flops_per_f_point=30.0, fft_flops=5.0, rfft_flops=2.5, fft=MEASURED, w_feat=MEASURED, w_Jrem=MEASURED),
 }
 CURRENCIES = {'cost': 'C_5', 'cost1d': 'C_1', 'cost3d': 'C_5^{3\\mathrm{D}}', 'costm': 'C_5^{\\mathrm{meas}}', 'wall': 't_{\\mathrm{wall}}'}
 COUNTED = ('cost', 'cost1d', 'cost3d', 'costm')
@@ -80,6 +84,11 @@ def reprice(row, price, suffix=''):
             c += w_NN * v['nNN']
     elif v['nMAC'] and n:
         c += 2.0 * v['nMAC'] / (n * price['flops_per_f_point'])
+    nrem = float(row.get('nJrem' + suffix) or 0.0)          # counter added 20 Oct: a row written before it made no such request
+    if nrem:
+        w_rem = float(row['w_Jrem']) if price['w_Jrem'] == MEASURED else float(price['w_Jrem'])
+        if not math.isfinite(w_rem): raise ValueError(f'reprice: remainder tangents made but w_Jrem = {w_rem} (not measured)')
+        c += w_rem * nrem
     if price['fft'] == MEASURED:
         nt = v['nfft'] + v['nrfft']
         if nt:

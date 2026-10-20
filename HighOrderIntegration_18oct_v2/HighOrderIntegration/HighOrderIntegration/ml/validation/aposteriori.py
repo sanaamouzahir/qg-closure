@@ -38,7 +38,7 @@ from ...benchmark import protocols as _protocols          # the back-end selecti
 from ...benchmark.cost import PRICES, reprice
 from ...equations.base import rel_err
 from ...io.naming import physics_label
-from ..features import pred_channels3
+from ..features import pred_channels3, pred_inputs3, convection_speed, REG_FEATURES
 from ...integrators.sanaa.coefficients import QUINTIC
 from ... import paths
 from . import predmetric
@@ -67,6 +67,13 @@ def _err(eq, u):
 def _states(rec):
     return {round(float(r['t']) + float(r['h']), 12): r['u1'] for r in rec}
 
+def _net_inputs(s, meta, r):
+    """the scheme's net inputs on a step record: pred_channels3, or (ML-1c regime net) pred_inputs3 with the run's own
+    convection speed and e_prev = the predecessor's e_sharp (= the scheme's self.e_prev; records annotated)"""
+    h = float(r['h']); uq, um, un, fq, fm, fn = (r[k] for k in ('uq', 'um', 'un', 'fq', 'fm', 'fn'))
+    if meta.get('features') != REG_FEATURES: return pred_channels3(uq, um, un, fq, fm, fn, h, r['kappa'], float(r['dx']))
+    return pred_inputs3(uq, um, un, fq, fm, fn, h, r['kappa'], float(r['dx']), meta=meta, speed=convection_speed(s.p, un, float(r['t'])), e_prev=r['_eprev'])
+
 def _pred_errors(s, rec):
     """the scheme's own predictor net on each accepted step: (ratios to the increment, ratios to the quintic, used-net count,
     skipped count = re-evaluations with a non-finite net output, left out of the ratios and counted, stage-3b review).
@@ -74,9 +81,10 @@ def _pred_errors(s, rec):
     field), so a step counts as having used the net when its recorded uP equals the re-evaluated net output bit for bit."""
     if not hasattr(s, '_ml_pred'): return [], [], 0, 0
     net, meta = s._ml_pred; CH = meta['channels']; a, b, used, skipped = [], [], 0, 0
+    if meta.get('features') == REG_FEATURES and rec and '_eprev' not in rec[0]: predmetric.annotate(rec)
     for r in rec:
         h = float(r['h']); uq, um, un, fq, fm, fn = (r[k] for k in ('uq', 'um', 'un', 'fq', 'fm', 'fn'))
-        ch, sQ = pred_channels3(uq, um, un, fq, fm, fn, h, r['kappa'], float(r['dx']))
+        ch, sQ = _net_inputs(s, meta, r)
         uQ = QUINTIC[0] * uq + QUINTIC[1] * h * fq + QUINTIC[2] * um + QUINTIC[3] * h * fm + QUINTIC[4] * un + QUINTIC[5] * h * fn
         uML = uQ + sQ * net.forward(ch[CH][None, :, :])[0, 0]
         if not np.all(np.isfinite(uML)): skipped += 1; continue
@@ -103,7 +111,7 @@ def _tol_metric(s, rec, rec0, s0):
     net, meta = s._ml_pred; CH = meta['channels']; q, unmatched, pe = [], 0, []
     for r in rec:
         h = float(r['h']); uq, um, un, fq, fm, fn = (r[k] for k in ('uq', 'um', 'un', 'fq', 'fm', 'fn'))
-        ch, sQ = pred_channels3(uq, um, un, fq, fm, fn, h, r['kappa'], float(r['dx']))
+        ch, sQ = _net_inputs(s, meta, r)
         uQ = QUINTIC[0] * uq + QUINTIC[1] * h * fq + QUINTIC[2] * um + QUINTIC[3] * h * fm + QUINTIC[4] * un + QUINTIC[5] * h * fn
         uML = uQ + sQ * net.forward(ch[CH][None, :, :])[0, 0]
         if not np.all(np.isfinite(uML)): continue                       # counted by _pred_errors (pred_skipped_nonfinite)

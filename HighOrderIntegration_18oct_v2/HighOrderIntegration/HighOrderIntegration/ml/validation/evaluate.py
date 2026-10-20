@@ -9,6 +9,8 @@ the record-only stop fields: training / validation records generated before R19 
 with onepass_note = 'stop fields missing' (never a fallback under the same name).
 
   python -m HighOrderIntegration.ml.validation.evaluate <split[,split2]> --estimator <name> --predictor <name> [--out file.csv]
+        [--regime-records exact|<estimator>]   (ML-1c: records via iter_records with the regime e_prev channel input; automatic
+                                                for a regime net; give it to the v2 baseline too so both read through the same loader)
 
 The CSV is always written: by default to results/<stage>/csv/eval/<split>__<estimator>__<predictor>.csv, stage =
 paths.stage_of_split(split) (validation for val splits, testing for test groups; R7). --out NAME (no folder) keeps that
@@ -21,7 +23,7 @@ skipped and counted (column 'skipped'), never averaged in."""
 import os, sys, csv, pickle, collections, numpy as np
 from ... import paths
 from ...io.naming import parse_label
-from ..features import est_features, pred_channels3, quintic_u
+from ..features import est_features, pred_channels3, quintic_u, record_inputs3, REG_FEATURES
 from ..models import Dense, Net, Conv1dP
 from . import predmetric
 from ..training import datasets
@@ -70,12 +72,15 @@ def predictor_cells(name, recs):
     adopted metric (tolq_<field>, rat_tolq_<field>, fields predmetric.FIELDS). Records need predmetric.annotate (done
     here when missing: then k and e_prev come from the order of recs, which must be the stored step order)."""
     if recs and '_eprev' not in recs[0]: predmetric.annotate(recs)
-    net, meta = load_net(name); CH = list(meta.get('channels', range(10)))
+    net, meta = load_net(name); CH = list(meta.get('channels', range(10))); reg = meta.get('features') == REG_FEATURES
+    if reg and recs and 'e_prev_in' not in recs[0]: raise ValueError(f'{name} is an ML-1c regime net: read the records with datasets.iter_records(e_prev_source=...) (--regime-records)')
+    noep = collections.Counter()
     agg = collections.defaultdict(list); skip = collections.Counter(); qml = collections.defaultdict(list); qrat = collections.defaultdict(list); pe = collections.defaultdict(list)
     for r in recs:
         k = _key(r)
-        ch, sQ = pred_channels3(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h']), r['kappa'], float(r['dx']))
+        ch, sQ = record_inputs3(r, meta)          # = pred_channels3 for every net without the ML-1c regime channels
         if not (np.all(np.isfinite(ch)) and np.all(np.isfinite(sQ))): skip[k] += 1; continue
+        if reg and not np.isfinite(r['e_prev_in']): noep[k] += 1        # scored with the e_prev channel at the train mean (counted)
         uQ = quintic_u(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h'])); uML = uQ + sQ * net.forward(ch[CH][None])[0, 0]
         d_rat = float(np.linalg.norm(r['uP'] - r['u1'])); e_rat = d_rat + 1e-300; d_ml = float(np.linalg.norm(uML - r['u1']))
         a, b = d_ml / e_rat, np.linalg.norm(uQ - r['u1']) / e_rat
@@ -86,6 +91,7 @@ def predictor_cells(name, recs):
         A = agg[k]
         d = dict(med_ratio=float(np.median([a for a, _ in A])) if A else nan, max_ratio=float(max(a for a, _ in A)) if A else nan,
                  med_quintic_ratio=float(np.median([b for _, b in A])) if A else nan, count=len(A), skipped=skip[k])
+        if reg: d['reg_n_no_eprev_channel'] = noep[k]
         d.update(predmetric.columns('tolq', predmetric.summarize(qml[k]))); d.update(predmetric.columns('rat_tolq', predmetric.summarize(qrat[k]))); d.update(predmetric.onepass(pe[k]))
         out[k] = d
     return out
@@ -96,8 +102,15 @@ def evaluate_predictor(name, recs):
 
 if __name__ == '__main__':
     a = sys.argv[1:]; split = a[0]; opt = lambda k: a[a.index(k) + 1] if k in a else None
-    recs = datasets.load_many(split, role='eval')                                      # role eval: may read data/test (gate, R2)
-    recs = datasets.clean(predmetric.annotate(recs)); out_rows = []                   # k, e_prev from the raw step order, BEFORE clean
+    src = opt('--regime-records')                 # ML-1c: 'exact' | estimator name; automatic for a regime net (its meta e_prev_est)
+    if src is None and opt('--predictor'):
+        m = load_net(opt('--predictor'))[1]
+        if m.get('features') == REG_FEATURES: src = m.get('e_prev_est', 'exact')
+    if src is not None:   # same folders and order as load_many (finished runs with records), annotated on the raw order inside iter_records
+        recs = datasets.clean(list(datasets.iter_records(split, clean_records=False, role='eval', e_prev_source=src))); out_rows = []
+    else:
+        recs = datasets.load_many(split, role='eval')                                      # role eval: may read data/test (gate, R2)
+        recs = datasets.clean(predmetric.annotate(recs)); out_rows = []                   # k, e_prev from the raw step order, BEFORE clean
     if opt('--estimator'):
         print('estimator', opt('--estimator'), '(family, M, Nt): rms log-error, max, count, skipped')
         for k, v in evaluate_estimator(opt('--estimator'), recs).items():

@@ -5,7 +5,7 @@ Records go to data/<split>/<family>/<run_label>/records.npz + meta.json (io/reco
 computed for training data (it is not needed and is the expensive part).
 
   python -m HighOrderIntegration.ml.training.datasets generate <split> [--scheme rHEM3] [--limit K] [--workers W]
-  python -m HighOrderIntegration.ml.training.datasets generate_index <split> <i> [--retry-failed]
+  python -m HighOrderIntegration.ml.training.datasets generate_index <split> <i> [--retry-failed] [--ndot]
   python -m HighOrderIntegration.ml.training.datasets count <split>        (reads meta.json only, never the records)
   python -m HighOrderIntegration.ml.training.datasets qc <split>        exit 0 = complete and clean, 3 = R3/R3b STOP,
                                                                          4 = incomplete (failed, missing or pending runs)
@@ -16,8 +16,13 @@ Legacy splits (legacy_*) are written under paths.DATA_LEGACY, not paths.DATA (pa
 Test groups with records (RECORD_TEST_GROUPS, ruling R2 19 Oct) are written under paths.DATA/test/<group>/ and are for
 EVALUATION ONLY. THE GATE: every reader (load, load_many, iter_records, load_for_training) takes role= and defaults to
 'train'; any training-side role (train, val, early_stopping, model_selection) that would touch data/test/ raises
-TestDataAccess before a byte is read. Only role='eval' (ml/validation/evaluate.py) may read test groups."""
-import os, sys, json, time, numpy as np
+TestDataAccess before a byte is read. Only role='eval' (ml/validation/evaluate.py) may read test groups.
+ML-3 data lane (round 2; --ndot, OFF by default): the same runs, plus ndot.npz per run folder = one row per residual
+evaluation (pass k) of every accepted step: u^(k), f, L f, J f, f_t, kappa, t, h, dx, e_prev, theta, Lfresh, step index
+istep (into records.npz) and pass index k. The run itself is unchanged (records.npz and meta counters bit-identical: the
+pass record is uncounted). Refused unless the data root (HOI_DATA) is a folder named data_ndot (NDOT_ROOT_NAME), so the
+production data root never receives an ndot file and the ndot root never mixes with it."""
+import os, sys, json, time, math, numpy as np
 from ... import paths
 from ...integrators.registry import REGISTRY
 from ...integrators.linear.solvers import KrylovRational
@@ -74,7 +79,21 @@ RECORD_KEYS_673D = ('h', 't', 'un', 'um', 'uq', 'fn', 'fm', 'fq', 'uP', 'u1', 'a
 STOP_RECORD_KEYS = ('rate0', 'npass', 'nd1', 'e_prev_used', 'theta')
 RECORD_KEYS = RECORD_KEYS_673D + STOP_RECORD_KEYS
 
-def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, retry_failed=False):
+NDOT_ROOT_NAME = 'data_ndot'
+NDOT_KEYS = ('k', 'u', 'f', 'Lf', 'Jf', 'ft', 'kappa', 't', 'h', 'dx', 'e_prev', 'theta', 'Lfresh')
+def check_ndot_root():
+    """the ML-3 lane writes only under a data root named data_ndot (HOI_DATA=$HOI_ROOT/data_ndot)"""
+    if os.path.basename(os.path.normpath(paths.DATA)) != NDOT_ROOT_NAME:
+        raise ValueError(f'--ndot writes only under a data root named {NDOT_ROOT_NAME!r} (HOI_DATA={paths.DATA}); set HOI_DATA=$HOI_ROOT/{NDOT_ROOT_NAME}')
+def write_ndot(d, rec):
+    """<run folder>/ndot.npz: the passes of every accepted step, stacked, with istep (record index) and k (pass index)"""
+    rows = [(i, q) for i, r in enumerate(rec) for q in r.get('ndot_passes', [])]
+    if not rows: return 0
+    arr = {k: np.stack([np.asarray(q[k]) for _, q in rows]) for k in NDOT_KEYS}; arr['istep'] = np.array([i for i, _ in rows])
+    np.savez_compressed(os.path.join(d, 'ndot.npz'), **arr); return len(rows)
+
+def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, retry_failed=False, ndot=False):
+    if ndot: check_ndot_root()
     eq = splits.make_equation(family, kw); out = []; backend = generator_backend(split, kw.get('M', 128))
     if ladder and ladder[0] == 'tol': return out            # adaptive (T7) settings have no constant-step records
     for Nt in ladder:
@@ -88,7 +107,8 @@ def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, re
             if verbose: print(f"  retrying failed run {label} (attempt {prev.get('attempt', 1) + 1}; last fail: {prev.get('fail', '?')})", flush=True)
             rp = os.path.join(d, 'records.npz')
             if os.path.exists(rp): os.remove(rp)
-        rec = []; s = REGISTRY[scheme](eq, backend=backend, record=rec); dt = eq.T / Nt; t0 = time.time(); err = ''
+            if os.path.exists(os.path.join(d, 'ndot.npz')): os.remove(os.path.join(d, 'ndot.npz'))
+        rec = []; s = REGISTRY[scheme](eq, backend=backend, record=rec, **({'record_ndot': True} if ndot else {})); dt = eq.T / Nt; t0 = time.time(); err = ''
         try: u = s.advance(eq.u0(), dt, eq.T, start='ramp')
         except Exception as e: u = None; err = f'{type(e).__name__}: {e}'[:200]
         ok = u is not None and bool(np.all(np.isfinite(u)))
@@ -99,18 +119,22 @@ def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, re
                     scheme=scheme, backend=backend.__name__, theta_gen=(s.opts.get('E1', 0.1) if hasattr(s, 'opts') else None),   # generator's correction stop theta (rhem3.py default 0.1)
                     finished=bool(ok), fail=err, nrecords=len(recs), counters=s.c.as_dict(), wall=time.time() - t0, record_fields=dict(kind=family, N=Nt, label=label),
                     attempt=(prev.get('attempt', 1) + 1) if prev else 1, previous_fails=(prev.get('previous_fails', []) + [prev.get('fail', '')]) if prev else [])
+        if ndot:      # ndot.npz before meta.json: a folder with meta.json is complete (resumable generation)
+            meta['ndot'] = dict(npasses=0, keys=list(NDOT_KEYS) + ['istep'])
+            if ok: os.makedirs(d, exist_ok=True); meta['ndot']['npasses'] = write_ndot(d, rec)
         write_records(d, recs, meta); out.append(d)
         if verbose: print(f"  {label}: {len(recs)} records{(' (' + err + ')' if err else '') if ok else ' (FAILED: ' + err + ')'} ({time.time() - t0:.0f}s)", flush=True)
     return out
 
-def generate(split, scheme='rHEM3', limit=None, workers=1, verbose=True, retry_failed=False, allow_parked=False):
+def generate(split, scheme='rHEM3', limit=None, workers=1, verbose=True, retry_failed=False, allow_parked=False, ndot=False):
     check_record_split(split, allow_parked); S = splits.settings(split)
+    if ndot: check_ndot_root()
     if limit: S = S[:limit]
     if workers > 1:
         from multiprocessing import Pool
-        with Pool(workers) as pool: pool.starmap(generate_setting, [(f, kw, l, split, scheme, verbose, retry_failed) for f, kw, l in S])
+        with Pool(workers) as pool: pool.starmap(generate_setting, [(f, kw, l, split, scheme, verbose, retry_failed, ndot) for f, kw, l in S])
     else:
-        for f, kw, l in S: generate_setting(f, kw, l, split, scheme, verbose, retry_failed)
+        for f, kw, l in S: generate_setting(f, kw, l, split, scheme, verbose, retry_failed, ndot)
 
 def load(split, families=None, max_settings=None, role='train'):
     """all records of a split as a list of dicts (fields of RECORD_KEYS + kind, N, label) — the training input.
@@ -140,9 +164,9 @@ def clean(recs, umax=50.0, tmax=10.0):
         out.append(r)
     return out
 
-def generate_index(split, i, scheme='rHEM3', retry_failed=False, allow_parked=False):
+def generate_index(split, i, scheme='rHEM3', retry_failed=False, allow_parked=False, ndot=False):
     """one setting (all its ladder steps) by index — the unit of a cluster array job"""
-    check_record_split(split, allow_parked); f, kw, l = splits.settings(split)[i]; return generate_setting(f, kw, l, split, scheme, retry_failed=retry_failed)
+    check_record_split(split, allow_parked); f, kw, l = splits.settings(split)[i]; return generate_setting(f, kw, l, split, scheme, retry_failed=retry_failed, ndot=ndot)
 
 def _progressions(ix, max_step=64):
     """cover a sorted index list by arithmetic progressions (start, step, count), greedily longest first"""
@@ -293,8 +317,8 @@ if __name__ == '__main__':
     cmd, split = sys.argv[1], sys.argv[2]; args = sys.argv[3:]
     def opt(name, default, cast=str):
         return cast(args[args.index(name) + 1]) if name in args else default
-    if cmd == 'generate': generate(split, scheme=opt('--scheme', 'rHEM3'), limit=opt('--limit', None, int), workers=opt('--workers', 1, int), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args)
-    elif cmd == 'generate_index': generate_index(split, int(args[0]), scheme=opt('--scheme', 'rHEM3'), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args)
+    if cmd == 'generate': generate(split, scheme=opt('--scheme', 'rHEM3'), limit=opt('--limit', None, int), workers=opt('--workers', 1, int), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args, ndot='--ndot' in args)
+    elif cmd == 'generate_index': generate_index(split, int(args[0]), scheme=opt('--scheme', 'rHEM3'), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args, ndot='--ndot' in args)
     elif cmd == 'count': print(split, 'settings', len(splits.settings(split)), 'runs', splits.size(split), 'records on disk', count_on_disk(split))
     elif cmd == 'array_plan':
         for r in array_plan(split, chunk=opt('--chunk', 400, int)): print(r['chunk'], r['mem'], r['time'], r['offset'], r['stride'], r['ntasks'], f"{r['first']}-{r['last']}")
@@ -305,7 +329,28 @@ if __name__ == '__main__':
 # ==================================================================================================================
 def _split_list(splits_csv): return [s.strip() for s in (splits_csv.split(',') if isinstance(splits_csv, str) else splits_csv) if s.strip()]
 
-def iter_records(split, families=None, per_setting=None, keys=None, clean_records=True, select=None, stats=None, role='train'):
+def _regime_eprev(z, idx, source):
+    """ML-1c: for the raw records idx of one run (npz z, raw run order): (_k, _eprev, e_prev_in) per index. _k, _eprev =
+    predmetric.annotate (the ONE predecessor rule; e_sharp <= 0 is missing); e_prev_in = the regime channel's input: 'exact' =
+    _eprev, else the ML-2 estimate (estimator model `source`, rhem3.py arithmetic) of the linked predecessor record."""
+    from ..validation import predmetric
+    from ..features import load_estimator, ml_estimate
+    from ...integrators.sanaa.coefficients import HEM3
+    t, h, es = z['t'], z['h'], z['e_sharp']; n = t.shape[0]
+    lite = predmetric.annotate([dict(t=t[i], h=h[i], e_sharp=es[i]) for i in range(n)])
+    est = None if source == 'exact' else _EST_CACHE.setdefault(source, load_estimator(source))
+    A = K = DX = None; out = {}
+    for i in idx:
+        if est is None: ein = lite[i]['_eprev']
+        elif i > 0 and predmetric.linked(lite[i - 1], lite[i]):
+            if A is None: A, K, DX = z['alpha'], z['kappa'], z['dx']
+            e = ml_estimate(est, A[i - 1], float(h[i - 1]), K[i - 1], float(DX[i - 1]), HEM3['EWom'][0]); ein = e if e > 0 else math.nan
+        else: ein = math.nan
+        out[i] = (lite[i]['_k'], lite[i]['_eprev'], float(ein))
+    return out
+_EST_CACHE = {}
+
+def iter_records(split, families=None, per_setting=None, keys=None, clean_records=True, select=None, stats=None, role='train', attach=None, e_prev_source=None):
     """stream the records of one or more splits ('a,b' or a list), ONE run folder at a time (never the whole split in memory).
     Order: splits as given, families sorted, run folders sorted — the order of load_many, so the same data give the same
     arrays as the numpy trainers. A folder is read only if meta.json says finished and records.npz exists; each npz key is
@@ -314,7 +359,13 @@ def iter_records(split, families=None, per_setting=None, keys=None, clean_record
     keys: npz fields to read (None = all). clean_records: apply clean() per folder (needs un, um, u1).
     select: {folder path: set of raw record indices} — yield only those (pass 2 of a subsample; clean is not re-applied).
     Every record gets kind, N, label (meta record_fields), M (meta['M'], never un.size: F5 has M + 1 points), split,
-    _folder, _idx (raw index in its run). stats (dict, optional) counts folders read / unfinished / empty / dropped."""
+    _folder, _idx (raw index in its run). stats (dict, optional) counts folders read / unfinished / empty / dropped.
+    attach (ML-1e; default None = unchanged): 'u1_tight' adds the tight target of each record from the mirror root
+    paths.DATA_TIGHT (tight_targets.load_field; a folder without it raises) and drops the records whose tight solve failed
+    BEFORE per_setting / select / clean (counted as records_dropped_tight).
+    e_prev_source (ML-1c, default None = unchanged): 'exact' or an estimator model name -> every record also gets _k, _eprev
+    (predmetric.annotate on the raw run order, before any subsample/clean), e_prev_in (the regime channel's input) and
+    _kwargs (the setting, to rebuild the equation for the convection speed)."""
     assert_role(split, role, folders=(select or ()))      # test-data gate (datacoder, R2): before any read
     st = stats if stats is not None else {}
     for k in ('folders', 'unfinished', 'no_records', 'records_raw', 'records_dropped_by_clean', 'records_yielded'): st.setdefault(k, 0)
@@ -333,18 +384,31 @@ def iter_records(split, families=None, per_setting=None, keys=None, clean_record
                 with open(mp) as fh: meta = json.load(fh)
                 if meta.get('finished') is not True: st['unfinished'] += 1; continue
                 if not os.path.exists(rp): st['no_records'] += 1; continue
+                want_ep = e_prev_source is not None                  # ML-1c derived fields (only when asked for: default unchanged)
                 with np.load(rp) as z:
                     names = [k for k in z.files if keys is None or k in keys or (clean_records and k in ('un', 'um', 'u1'))]
                     arr = {k: z[k] for k in names}
                 st['folders'] += 1
                 n = arr[names[0]].shape[0]; st['records_raw'] += n
                 idx = range(n)
-                if per_setting is not None and n > per_setting: idx = sorted(set(np.linspace(0, n - 1, int(per_setting)).round().astype(int).tolist()))
-                if select is not None: idx = sorted(i for i in select[d] if i < n)
+                if attach is not None:
+                    if attach != 'u1_tight': raise ValueError(f'iter_records: unknown attach {attach!r} (only u1_tight)')
+                    from .tight_targets import load_field
+                    UT, OK = load_field(d)
+                    if UT.shape[0] != n: raise RuntimeError(f'{d}: tight field has {UT.shape[0]} records, records.npz {n} (regenerate: tight_targets regen_folder --force)')
+                    arr = dict(arr, u1_tight=UT); names = names + ['u1_tight']; idx = [i for i in range(n) if OK[i]]
+                    st['records_dropped_tight'] = st.get('records_dropped_tight', 0) + n - len(idx)
+                if per_setting is not None and n > per_setting: idx = sorted(set(np.linspace(0, n - 1, int(per_setting)).round().astype(int).tolist()) & set(idx))
+                if select is not None: idx = sorted(i for i in select[d] if i < n and (attach is None or OK[i]))
+                if want_ep:
+                    with np.load(rp) as z: ep = _regime_eprev(z, list(idx), e_prev_source)
                 extra = dict(meta.get('record_fields', {})); extra.update(M=int(meta['M']), split=sp, _folder=d)
+                if want_ep: extra['_kwargs'] = meta.get('kwargs', {})       # the setting, to rebuild the equation (convection speed)
                 recs = []
                 for i in idx:
-                    r = {k: arr[k][i] for k in names}; r.update(extra); r['_idx'] = int(i); recs.append(r)
+                    r = {k: arr[k][i] for k in names}; r.update(extra); r['_idx'] = int(i)
+                    if want_ep: r['_k'], r['_eprev'], r['e_prev_in'] = ep[i]
+                    recs.append(r)
                 if clean_records and select is None:
                     kept = clean(recs); st['records_dropped_by_clean'] += len(recs) - len(kept); recs = kept
                 st['records_yielded'] += len(recs)
@@ -394,16 +458,22 @@ def balanced_subsample(records, K, seed=0, policy='redistribute', bucket=bucket_
         chosen += [v[i] for i in pick]; balance[f'{b[0]}|M{b[1]}|Nt{b[2]}'] = dict(available=len(v), taken=t)
     return [recs[p] for p in sorted(chosen)], balance
 
-def load_for_training(split, families=None, max_records=None, seed=0, policy='redistribute', keys=None, role='train', exclude_M=None):
+def load_for_training(split, families=None, max_records=None, seed=0, policy='redistribute', keys=None, role='train', exclude_M=None, target='u1', e_prev_source=None):
     """records for a trainer as a stream (one folder at a time). max_records None: every clean record. Otherwise two
     passes: (1) index of the clean records (reads un, um, u1 only) -> balanced_subsample; (2) stream only the chosen ones.
     Returns (record iterator, info dict, balance table or None). role: a training-side role only (gate, R2).
-    exclude_M: grid sizes M whose records are dropped BEFORE the subsample (spec D.4 ablation 3, 'no M = 1024')."""
+    exclude_M: grid sizes M whose records are dropped BEFORE the subsample (spec D.4 ablation 3, 'no M = 1024').
+    target (ML-1e): 'u1' (default, the production target; the calls are unchanged) or 'u1_tight': pass 1 is the production
+    index, so the K selection equals v2's; pass 2 (iter_records attach='u1_tight') drops the selected records without a
+    converged tight target AFTER the selection (info n_dropped_tight). max_records None: attach in the single pass."""
     if role not in TRAINING_ROLES: raise ValueError(f'load_for_training is a training path: role must be one of {TRAINING_ROLES}, got {role!r}')
     assert_role(split, role)
+    ep_kw = {} if e_prev_source is None else dict(e_prev_source=e_prev_source)      # ML-1c; default call unchanged
     ex = sorted({int(m) for m in (exclude_M or ())}); keep = lambda r: int(r['M']) not in ex
+    if target not in ('u1', 'u1_tight'): raise ValueError(f"load_for_training: target must be 'u1' or 'u1_tight', got {target!r}")
+    ak = {} if target == 'u1' else dict(attach=target)          # default: exactly the production calls
     if max_records is None:
-        st = {}; it = iter_records(split, families, keys=keys, stats=st, role=role)
+        st = {}; it = iter_records(split, families, keys=keys, stats=st, role=role, **ak, **ep_kw)
         return (filter(keep, it) if ex else it), dict(max_records=None, policy=None, seed=None, stats=st, exclude_M=ex), None
     st1 = {}
     index = [{k: r[k] for k in ('kind', 'M', 'N', 'label', 'split', '_folder', '_idx')} for r in iter_records(split, families, keys=('un', 'um', 'u1'), stats=st1, role=role)]
@@ -413,7 +483,14 @@ def load_for_training(split, families=None, max_records=None, seed=0, policy='re
     for r in sel: select.setdefault(r['_folder'], set()).add(r['_idx'])
     info = dict(max_records=int(max_records), policy=policy if isinstance(policy, str) else getattr(policy, '__name__', 'custom'), seed=int(seed),
                 n_available=len(index), n_selected=len(sel), n_buckets=len(bal), stats_pass1=st1, exclude_M=ex, n_excluded_M=n_all - len(index))
-    return iter_records(split, families, keys=keys, select=select, role=role), info, bal
+    if target == 'u1': return iter_records(split, families, keys=keys, select=select, role=role, **ep_kw), info, bal
+    # ML-1e (review A2): pass 1 above is the production index, so the K selection equals v2's; the selected records without a
+    # converged tight target are dropped AFTER the selection (pass 2, select + attach), counted in info['n_dropped_tight']
+    info['target'] = target; st2 = {}; info['stats_pass2'] = st2
+    def _stream():
+        for r in iter_records(split, families, keys=keys, select=select, role=role, stats=st2, **ak, **ep_kw): yield r
+        info['n_dropped_tight'] = int(info['n_selected']) - int(st2.get('records_yielded', 0))
+    return _stream(), info, bal
 
 def by_folder(stream):
     """group a record stream into per-run lists (records of one folder are consecutive)"""

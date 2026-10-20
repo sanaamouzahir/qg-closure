@@ -43,15 +43,21 @@ ONEPASS_FIELDS = ('onepass_frac', 'onepass_n', 'onepass_n_missing', 'onepass_not
 def _run_of(r):
     return r.get('_folder', r.get('label', ''))
 
+def linked(p, r):
+    """True when record p is the previous constant step of record r (t_p + h_p == t_r, h_p == h_r): the ONE predecessor rule
+    (annotate; ML-1c's regime e_prev channel uses it too)"""
+    t, h = float(r['t']), float(r['h'])
+    return p is not None and abs(float(p['t']) + float(p['h']) - t) <= 1e-9 * max(1.0, abs(t)) and abs(float(p['h']) - h) <= 1e-12 * max(1.0, h)
+
 def annotate(recs):
     """in place, in the stored (step) order of each run: r['_k'] = raw record index in its run, r['_eprev'] = e_sharp of
     the previous record when that record is the previous constant step (t_prev + h_prev == t), else nan. Call BEFORE any
     record is dropped (clean), so k and the predecessor are the scheme's own. Returns recs."""
     last = {}
     for r in recs:
-        run = _run_of(r); p = last.get(run); t, h = float(r['t']), float(r['h'])
+        run = _run_of(r); p = last.get(run)
         r['_k'] = 0 if p is None else p['_k'] + 1
-        ok = p is not None and abs(float(p['t']) + float(p['h']) - t) <= 1e-9 * max(1.0, abs(t)) and abs(float(p['h']) - h) <= 1e-12 * max(1.0, h)
+        ok = linked(p, r)
         es = float(p['e_sharp']) if ok else math.nan
         r['_eprev'] = es if (math.isfinite(es) and es > 0) else math.nan
         last[run] = r
