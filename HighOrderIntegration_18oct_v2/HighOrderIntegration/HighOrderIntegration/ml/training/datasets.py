@@ -10,6 +10,10 @@ computed for training data (it is not needed and is the expensive part).
   python -m HighOrderIntegration.ml.training.datasets qc <split>        exit 0 = complete and clean, 3 = R3/R3b STOP,
                                                                          4 = incomplete (failed, missing or pending runs)
   python -m HighOrderIntegration.ml.training.datasets array_plan <split> [--chunk 400]   (Slurm chunks: scripts/orcd_generate.sbatch)
+  python -m HighOrderIntegration.ml.training.datasets generate_pack <split> <task> <ntasks> [--retry-failed] [--stop-bound q|exact]
+  python -m HighOrderIntegration.ml.training.datasets pack_plan <split> <ntasks>     (PACK=<ntasks> mode of orcd_generate.sbatch)
+stop_bound (Sanaa, 20 Oct): --stop-bound or $HOI_STOP_BOUND ('q' default = the production records; 'exact' = the q/(1-q) stop
+test, written only under a data root named data_qexact: HOI_DATA=$HOI_ROOT/data_qexact). meta.json carries stop_bound.
 Resumable: a run whose folder has meta.json is skipped, except a FAILED run (finished = false) when retry_failed /
 --retry-failed is given: it is run again and its earlier fail messages are kept in meta['previous_fails'].
 Legacy splits (legacy_*) are written under paths.DATA_LEGACY, not paths.DATA (paths.data_root).
@@ -77,7 +81,11 @@ RECORD_KEYS_673D = ('h', 't', 'un', 'um', 'uq', 'fn', 'fm', 'fq', 'uP', 'u1', 'a
 # ||du_1||, e_prev_used, theta. APPENDED (every 673d8444 field stays byte-identical); lane 1b's tolerance loss needs them, so
 # training data must be regenerated to carry them (only when the 1b lane runs). Records written before have none of them.
 STOP_RECORD_KEYS = ('rate0', 'npass', 'nd1', 'e_prev_used', 'theta')
-RECORD_KEYS = RECORD_KEYS_673D + STOP_RECORD_KEYS
+# stop_bound (Sanaa, 20 Oct): the correction stop test of the generator (rhem3 option stop_bound). APPENDED like the R19
+# fields: stop_bound = 0 ('q', the default) or 1 ('exact', q/(1-q) with the 0.9 cap), rate_stop = the rate the test used at
+# the accepting pass, stop_fac = its multiplier of ||du||. Records written before have none of them.
+STOP_BOUND_RECORD_KEYS = ('stop_bound', 'rate_stop', 'stop_fac')
+RECORD_KEYS = RECORD_KEYS_673D + STOP_RECORD_KEYS + STOP_BOUND_RECORD_KEYS
 
 NDOT_ROOT_NAME = 'data_ndot'
 NDOT_KEYS = ('k', 'u', 'f', 'Lf', 'Jf', 'ft', 'kappa', 't', 'h', 'dx', 'e_prev', 'theta', 'Lfresh')
@@ -92,8 +100,27 @@ def write_ndot(d, rec):
     arr = {k: np.stack([np.asarray(q[k]) for _, q in rows]) for k in NDOT_KEYS}; arr['istep'] = np.array([i for i, _ in rows])
     np.savez_compressed(os.path.join(d, 'ndot.npz'), **arr); return len(rows)
 
-def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, retry_failed=False, ndot=False):
+# stop_bound='exact' data (Sanaa, 20 Oct): written ONLY under a data root named data_qexact (HOI_DATA=$HOI_ROOT/data_qexact),
+# so it never mixes with (or overwrites) the production 'q' records; that root receives 'exact' records only.
+QEXACT_ROOT_NAME = 'data_qexact'
+STOP_BOUND_ENV = 'HOI_STOP_BOUND'
+def resolve_stop_bound(stop_bound=None):
+    """the generator's stop bound: the argument, else $HOI_STOP_BOUND, else 'q' (the default)"""
+    from ...integrators.sanaa.rhem3 import STOP_BOUNDS
+    sb = stop_bound if stop_bound is not None else (os.environ.get(STOP_BOUND_ENV) or 'q')
+    if sb not in STOP_BOUNDS: raise ValueError(f'stop_bound={sb!r} (or ${STOP_BOUND_ENV}): one of {STOP_BOUNDS}')
+    return sb
+def check_stop_bound_root(sb, split=None):
+    """'exact' only under a root named data_qexact; that root takes 'exact' only; legacy_* splits (paths.DATA_LEGACY) never 'exact'"""
+    if sb == 'exact' and split is not None and paths.data_root(split) == paths.DATA_LEGACY: raise ValueError(f"stop_bound='exact' is refused for legacy split {split!r} (it would write under HOI_DATA_LEGACY={paths.DATA_LEGACY})")
+    root_is_qx = os.path.basename(os.path.normpath(paths.DATA)) == QEXACT_ROOT_NAME
+    if sb == 'exact' and not root_is_qx: raise ValueError(f"stop_bound='exact' writes only under a data root named {QEXACT_ROOT_NAME!r} (HOI_DATA={paths.DATA}); set HOI_DATA=$HOI_ROOT/{QEXACT_ROOT_NAME}")
+    if sb != 'exact' and root_is_qx: raise ValueError(f"the data root {paths.DATA} ({QEXACT_ROOT_NAME}) takes stop_bound='exact' records only (got {sb!r})")
+
+def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, retry_failed=False, ndot=False, stop_bound=None):
     if ndot: check_ndot_root()
+    sb = resolve_stop_bound(stop_bound); check_stop_bound_root(sb, split)
+    sbkw = {} if sb == 'q' else dict(stop_bound=sb)          # the default call is literally unchanged
     eq = splits.make_equation(family, kw); out = []; backend = generator_backend(split, kw.get('M', 128))
     if ladder and ladder[0] == 'tol': return out            # adaptive (T7) settings have no constant-step records
     for Nt in ladder:
@@ -108,7 +135,7 @@ def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, re
             rp = os.path.join(d, 'records.npz')
             if os.path.exists(rp): os.remove(rp)
             if os.path.exists(os.path.join(d, 'ndot.npz')): os.remove(os.path.join(d, 'ndot.npz'))
-        rec = []; s = REGISTRY[scheme](eq, backend=backend, record=rec, **({'record_ndot': True} if ndot else {})); dt = eq.T / Nt; t0 = time.time(); err = ''
+        rec = []; s = REGISTRY[scheme](eq, backend=backend, record=rec, **({'record_ndot': True} if ndot else {}), **sbkw); dt = eq.T / Nt; t0 = time.time(); err = ''
         try: u = s.advance(eq.u0(), dt, eq.T, start='ramp')
         except Exception as e: u = None; err = f'{type(e).__name__}: {e}'[:200]
         ok = u is not None and bool(np.all(np.isfinite(u)))
@@ -117,7 +144,7 @@ def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, re
         if ok and not recs: err = 'empty run: ' + empty_reason(s.c.as_dict())      # R3(a): finished, 0 records -> the reason
         meta = dict(label=label, split=split, family=family, equation=eq.name, params=eq.params, kwargs=kw, M=eq.M if hasattr(eq, 'M') else eq.n, n=eq.n, Nt=Nt, dt=dt, T=eq.T,
                     scheme=scheme, backend=backend.__name__, theta_gen=(s.opts.get('E1', 0.1) if hasattr(s, 'opts') else None),   # generator's correction stop theta (rhem3.py default 0.1)
-                    finished=bool(ok), fail=err, nrecords=len(recs), counters=s.c.as_dict(), wall=time.time() - t0, record_fields=dict(kind=family, N=Nt, label=label),
+                    stop_bound=sb, finished=bool(ok), fail=err, nrecords=len(recs), counters=s.c.as_dict(), wall=time.time() - t0, record_fields=dict(kind=family, N=Nt, label=label),
                     attempt=(prev.get('attempt', 1) + 1) if prev else 1, previous_fails=(prev.get('previous_fails', []) + [prev.get('fail', '')]) if prev else [])
         if ndot:      # ndot.npz before meta.json: a folder with meta.json is complete (resumable generation)
             meta['ndot'] = dict(npasses=0, keys=list(NDOT_KEYS) + ['istep'])
@@ -126,15 +153,16 @@ def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, re
         if verbose: print(f"  {label}: {len(recs)} records{(' (' + err + ')' if err else '') if ok else ' (FAILED: ' + err + ')'} ({time.time() - t0:.0f}s)", flush=True)
     return out
 
-def generate(split, scheme='rHEM3', limit=None, workers=1, verbose=True, retry_failed=False, allow_parked=False, ndot=False):
+def generate(split, scheme='rHEM3', limit=None, workers=1, verbose=True, retry_failed=False, allow_parked=False, ndot=False, stop_bound=None):
     check_record_split(split, allow_parked); S = splits.settings(split)
     if ndot: check_ndot_root()
+    sb = resolve_stop_bound(stop_bound); check_stop_bound_root(sb, split)
     if limit: S = S[:limit]
     if workers > 1:
         from multiprocessing import Pool
-        with Pool(workers) as pool: pool.starmap(generate_setting, [(f, kw, l, split, scheme, verbose, retry_failed, ndot) for f, kw, l in S])
+        with Pool(workers) as pool: pool.starmap(generate_setting, [(f, kw, l, split, scheme, verbose, retry_failed, ndot, sb) for f, kw, l in S])
     else:
-        for f, kw, l in S: generate_setting(f, kw, l, split, scheme, verbose, retry_failed, ndot)
+        for f, kw, l in S: generate_setting(f, kw, l, split, scheme, verbose, retry_failed, ndot, sb)
 
 def load(split, families=None, max_settings=None, role='train'):
     """all records of a split as a list of dicts (fields of RECORD_KEYS + kind, N, label) — the training input.
@@ -164,9 +192,38 @@ def clean(recs, umax=50.0, tmax=10.0):
         out.append(r)
     return out
 
-def generate_index(split, i, scheme='rHEM3', retry_failed=False, allow_parked=False, ndot=False):
+def generate_index(split, i, scheme='rHEM3', retry_failed=False, allow_parked=False, ndot=False, stop_bound=None):
     """one setting (all its ladder steps) by index — the unit of a cluster array job"""
-    check_record_split(split, allow_parked); f, kw, l = splits.settings(split)[i]; return generate_setting(f, kw, l, split, scheme, retry_failed=retry_failed, ndot=ndot)
+    check_record_split(split, allow_parked); f, kw, l = splits.settings(split)[i]; return generate_setting(f, kw, l, split, scheme, retry_failed=retry_failed, ndot=ndot, stop_bound=stop_bound)
+
+# ---- packed array tasks (20 Oct, stop_bound regeneration): many settings per Slurm task, so a whole split fits under the
+#      per-user queue cap. Deterministic: the assignment depends only on (split, ntasks).
+PACK_WALL_PER_STEP = {64: 0.088, 128: 0.155, 256: 0.513, 512: 3.10, 1024: 25.2}    # mean s per run at the train ladders (673d8444 train metas)
+def _pack_weight(kw, ladder):
+    M = int(kw.get('M', 128)); w = PACK_WALL_PER_STEP.get(M, 25.2 * (M / 1024.0) ** 3)
+    return w * sum(ladder) / 50.0          # per run ~ proportional to Nt (mean ladder sum per run ~ 50 steps)
+def pack_plan(split, ntasks):
+    """{task: [setting indices]}: the constant-step settings of the split (adaptive 'tol' settings have no records) assigned
+    longest-first to the least-loaded task (estimated wall _pack_weight); ties by setting index, then task index"""
+    ntasks = int(ntasks)
+    if ntasks < 1: raise ValueError('pack_plan: ntasks >= 1')
+    items = [(i, _pack_weight(kw, l)) for i, (f, kw, l) in enumerate(splits.settings(split)) if not (l and l[0] == 'tol')]
+    items.sort(key=lambda x: (-x[1], x[0])); load = [0.0] * ntasks; plan = {k: [] for k in range(ntasks)}
+    for i, w in items:
+        k = min(range(ntasks), key=lambda j: (load[j], j)); plan[k].append(i); load[k] += w
+    assert sorted(i for v in plan.values() for i in v) == sorted(i for i, _ in items), 'pack_plan: not a partition'
+    return {k: sorted(v) for k, v in plan.items()}
+def generate_pack(split, task, ntasks, scheme='rHEM3', retry_failed=False, allow_parked=False, ndot=False, stop_bound=None):
+    """pack task `task` of `ntasks`: generate_setting for each of its settings (resumable like generate_index). A setting
+    that raises outside the scheme (the scheme's own failures are written to meta.json) is reported and the task goes on;
+    returns the number of such settings (the CLI exits 5 when > 0)"""
+    check_record_split(split, allow_parked); S = splits.settings(split); bad = 0; ix = pack_plan(split, ntasks)[int(task)]
+    print(f'pack task {task}/{ntasks}: {len(ix)} settings {ix}', flush=True)
+    for i in ix:
+        f, kw, l = S[i]
+        try: generate_setting(f, kw, l, split, scheme, retry_failed=retry_failed, ndot=ndot, stop_bound=stop_bound)
+        except Exception as e: bad += 1; print(f'  setting {i} FAILED outside the scheme: {type(e).__name__}: {e}', flush=True)
+    return bad
 
 def _progressions(ix, max_step=64):
     """cover a sorted index list by arithmetic progressions (start, step, count), greedily longest first"""
@@ -317,8 +374,11 @@ if __name__ == '__main__':
     cmd, split = sys.argv[1], sys.argv[2]; args = sys.argv[3:]
     def opt(name, default, cast=str):
         return cast(args[args.index(name) + 1]) if name in args else default
-    if cmd == 'generate': generate(split, scheme=opt('--scheme', 'rHEM3'), limit=opt('--limit', None, int), workers=opt('--workers', 1, int), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args, ndot='--ndot' in args)
-    elif cmd == 'generate_index': generate_index(split, int(args[0]), scheme=opt('--scheme', 'rHEM3'), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args, ndot='--ndot' in args)
+    if cmd == 'generate': generate(split, scheme=opt('--scheme', 'rHEM3'), limit=opt('--limit', None, int), workers=opt('--workers', 1, int), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args, ndot='--ndot' in args, stop_bound=opt('--stop-bound', None))
+    elif cmd == 'generate_index': generate_index(split, int(args[0]), scheme=opt('--scheme', 'rHEM3'), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args, ndot='--ndot' in args, stop_bound=opt('--stop-bound', None))
+    elif cmd == 'generate_pack': sys.exit(5 if generate_pack(split, int(args[0]), int(args[1]), scheme=opt('--scheme', 'rHEM3'), retry_failed='--retry-failed' in args, allow_parked='--allow-parked' in args, ndot='--ndot' in args, stop_bound=opt('--stop-bound', None)) else 0)
+    elif cmd == 'pack_plan':
+        for k, v in pack_plan(split, int(args[0])).items(): print(k, len(v), round(sum(_pack_weight(splits.settings(split)[i][1], splits.settings(split)[i][2]) for i in v)), v)
     elif cmd == 'count': print(split, 'settings', len(splits.settings(split)), 'runs', splits.size(split), 'records on disk', count_on_disk(split))
     elif cmd == 'array_plan':
         for r in array_plan(split, chunk=opt('--chunk', 400, int)): print(r['chunk'], r['mem'], r['time'], r['offset'], r['stride'], r['ntasks'], f"{r['first']}-{r['last']}")

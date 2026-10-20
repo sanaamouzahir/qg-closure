@@ -24,6 +24,20 @@ def _check_pred_net(path, net, meta):
     if len(P) != len(Q) or any(np.shape(p) != q.shape for p, q in zip(P, Q)): raise ValueError(f'{path}: parameter shapes do not fit the {meta.get("arch")!r} stack')
     if meta.get('macs_per_point') != net.macs_per_point(): raise ValueError(f'{path}: meta macs_per_point {meta.get("macs_per_point")} != network {net.macs_per_point()}')
 
+STOP_BOUNDS = ('q', 'exact')          # rHEM3 option stop_bound (default 'q')
+STOP_BOUND_CODE = {'q': 0.0, 'exact': 1.0}     # the record field 'stop_bound' (records.npz holds numbers only)
+STOP_QCAP = 0.9                       # 'exact': the contraction rate is capped here, so q / (1 - q) <= 9
+
+def stop_factor(rate, bound):
+    """the multiplier of ||du_k|| in the stop test factor * ||du_k|| <= theta e_prev.
+    'q': the rate itself (unchanged arithmetic). 'exact': q / (1 - q), q = min(STOP_QCAP, rate); a non-finite or negative
+    rate is replaced by the cap (the most conservative factor, 9)."""
+    if bound == 'q': return rate
+    q = float(rate)
+    if not math.isfinite(q) or q < 0.0: q = STOP_QCAP
+    q = min(STOP_QCAP, q)
+    return q / (1.0 - q)
+
 class RHEM3(RHEM2):
     """three-step member; see HEM3 above. Options as RHEM2 (solver, E1, est, pred in rational|quintic|ml3, L_at, first_step,
     est_check, pred_fallback)."""
@@ -32,6 +46,12 @@ class RHEM3(RHEM2):
         kw.pop('E', None); Integrator.__init__(self, problem, **kw)
         self.Ecoef = HEM3['E']; self.num = HEM3; self.EWom = HEM3['EWom']; self.L_scale = 1.0; self.hermite = True; self.degE = 3
         self.name = 'rHEM3 (Q23)'; self._fc = {}; self.e_prev = None; self.crate = 1.0; self.crate_p = 1.0; self.e_log = []; self.e_check = []
+        # stop_bound (Sanaa, 20 Oct): the correction stop test. 'q' (default, unchanged): rate_k ||du_k|| <= theta e_prev.
+        # 'exact': the distance of the accepted iterate to the fixed point, q/(1 - q) ||du_k|| <= theta e_prev, q = min(STOP_QCAP,
+        # rate_k). The ONLY change: the same rate_k in both (first pass: min(1, carried rate); then the measured ratio), same
+        # theta, floor and 60-pass cap.
+        sb = self.opts.get('stop_bound', 'q')
+        if sb not in STOP_BOUNDS: raise ValueError(f'stop_bound={sb!r}: one of {STOP_BOUNDS}')
         if self.opts.get('est') == 'ml' or self.opts.get('pred') == 'ml3':
             import pickle as _pk
             from ...ml.models import Dense, Net, Conv1dP
@@ -213,6 +233,7 @@ class RHEM3(RHEM2):
         kw = dict(tol=self.opts.get('newton_tol', 1e-9), counters=self.c, precond=None, jmv=jmv, chord_at=None, fixed_iters=self.opts.get('corrections'), stop_fn=None, trace=[])
         picard_rate = self.opts.get('picard_rate', 0.5); solver = self.opts.get('solver', 'hybrid')
         stop = {}      # RECORD-ONLY diagnostics of the stop (R19, 19 Oct night): written into the step record, never read by the scheme
+        sbound = self.opts.get('stop_bound', 'q')
         def corrections(uP, fb_on_switch=False):
             stop.clear()
             if not use_stop or solver == 'newton': return newton(G, Jg, uP, self.lin, **kw)[0]
@@ -245,13 +266,15 @@ class RHEM3(RHEM2):
                 else:
                     du = self.lin.newton_solve(G, Jg, u, g, None, jmv, None); rate = min(1.0, self.crate) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
                 u = u + du; nd = np.linalg.norm(du); self._last_delta = nd
-                if it == 0: stop['rate0'] = float(rate); stop['nd1'] = float(nd)
+                srate = rate                # the rate of the stop test, the same in both bounds (first pass: min(1, carried rate))
+                fac = stop_factor(srate, sbound)
+                if it == 0: stop['rate0'] = float(srate); stop['nd1'] = float(nd)
                 if it == 1:
                     if mode == 'picard': self.crate_p = max(0.3 * self.crate_p, rate)
                     else: self.crate = max(0.3 * self.crate, rate)
                 if not np.all(np.isfinite(u)): raise RuntimeError('corrections diverged')
-                if rate * nd <= theta * self.e_prev or nd <= kw['tol'] * nu:
-                    stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); return u
+                if fac * nd <= theta * self.e_prev or nd <= kw['tol'] * nu:
+                    stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); stop['rate_stop'] = float(srate); stop['stop_fac'] = float(fac); return u
                 # L refreshed at the iterate before the next correction: always ('iterate') or only when this correction did not
                 # contract fast ('adaptive': rate > refresh_rate; a refresh costs ~7 L-applications of set-up)
                 La = self.opts.get('L_at', 'iterate')
@@ -314,7 +337,10 @@ class RHEM3(RHEM2):
                                 dx=getattr(self.p, 'dx', 1.0), ncorr=0,
                                 # R19 record-only stop diagnostics (nan when the step was not stopped by the rate test: Newton path, 60 passes)
                                 rate0=stop.get('rate0', np.nan), npass=stop.get('npass', -1), nd1=stop.get('nd1', np.nan),
-                                e_prev_used=stop.get('e_prev_used', np.nan), theta=float(theta)))
+                                e_prev_used=stop.get('e_prev_used', np.nan), theta=float(theta),
+                                # stop_bound (20 Oct): 0 = 'q', 1 = 'exact'; rate_stop = the (uncapped) rate the test used at the
+                                # accepting pass; stop_fac = its multiplier of ||du|| (rate, or q/(1-q)); nan when not stopped by the test
+                                stop_bound=STOP_BOUND_CODE[sbound], rate_stop=stop.get('rate_stop', np.nan), stop_fac=stop.get('stop_fac', np.nan)))
                 if passes is not None: rec[-1]['ndot_passes'] = passes      # not a RECORD_KEYS field: records.npz is unchanged
         return u
 

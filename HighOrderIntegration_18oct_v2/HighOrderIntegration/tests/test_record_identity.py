@@ -49,6 +49,7 @@ def test_stop_fields_are_record_only():
     eq = Heater1D(M=32); rec = []; s = REGISTRY['rHEM3'](eq, backend=KrylovRational, record=rec); s.advance(eq.u0(), eq.T / 8, eq.T, start='ramp')
     assert rec and all(all(k in r for k in STOP_FIELDS) for r in rec)
     assert datasets.RECORD_KEYS[:len(datasets.RECORD_KEYS_673D)] == datasets.RECORD_KEYS_673D and datasets.STOP_RECORD_KEYS == STOP_FIELDS   # appended only
+    assert datasets.RECORD_KEYS == datasets.RECORD_KEYS_673D + STOP_FIELDS + datasets.STOP_BOUND_RECORD_KEYS
     for r in rec:
         assert r['npass'] >= 1 and r['theta'] == 0.1
         assert abs(r['nd1'] - np.linalg.norm(r['u1'] - r['uP'])) <= 1e-12 * max(r['nd1'], 1e-300) or r['npass'] > 1
@@ -67,6 +68,7 @@ def test_records_npz_old_fields_byte_identical_new_fields_present(tmp_path):
     new = [{k: r[k] for k in datasets.RECORD_KEYS if k in r} for r in rec]; old = [{k: r[k] for k in datasets.RECORD_KEYS_673D if k in r} for r in rec]
     write_records(str(tmp_path / 'new'), new, {}); write_records(str(tmp_path / 'old'), old, {})
     zn, zo = np.load(tmp_path / 'new' / 'records.npz'), np.load(tmp_path / 'old' / 'records.npz')
-    assert set(zn.files) == set(zo.files) | set(STOP_FIELDS)
+    assert set(zn.files) == set(zo.files) | set(STOP_FIELDS) | set(datasets.STOP_BOUND_RECORD_KEYS)     # + the stop_bound fields (20 Oct)
+    assert np.all(zn['stop_bound'] == 0.0)                                            # default generator = 'q'
     for k in zo.files: assert zn[k].dtype == zo[k].dtype and zn[k].tobytes() == zo[k].tobytes(), k
     assert np.all(zn['npass'] >= 1) and np.all(zn['theta'] == 0.1)

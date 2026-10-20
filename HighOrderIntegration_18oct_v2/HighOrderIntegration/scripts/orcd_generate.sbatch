@@ -41,6 +41,12 @@
 #   THROTTLE   max tasks running at once per chunk (default 200).
 #   NDOT=1     ML-3 data lane (round 2; off by default): also write ndot.npz per run (datasets --ndot); needs HOI_DATA ending
 #              in data_ndot (use scripts/orcd_generate_ndot.sbatch, which sets both). TIME_SMALL replaces the 02:00:00 limit.
+#   PACK=<n>   packed mode (20 Oct): ONE array of n tasks for the whole split, each task running many settings (datasets
+#              pack_plan: longest-first onto the least-loaded task), so a full split stays under the per-user queue cap.
+#              --mem=${PACK_MEM:-8G} --time=${PACK_TIME:-04:00:00} --cpus-per-task=1 --partition=mit_normal for every task
+#              (a resubmission skips every run whose meta.json exists, as in chunk mode). CHUNK is ignored (CHUNK=all to submit).
+#   HOI_STOP_BOUND=exact  the q/(1-q) correction stop test (rhem3 stop_bound; default q). Needs HOI_DATA ending in
+#              data_qexact (use scripts/orcd_generate_qexact.sbatch, which sets both).
 set -e
 
 VENV="${VENV:-/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env}"
@@ -63,6 +69,15 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
   PARKED=""
   case "$SPLIT" in train|val|legacy_*|T1|T2|T3|T5|T6) ;; *) if [ "${ALLOW_PARKED:-0}" != 1 ]; then echo "ERROR: $SPLIT gets no records (ruling R2: test record groups are T1 T2 T3 T5 T6; T0/T4/T0campaign/T3sweep are rows); ALLOW_PARKED=1 to override" >&2; exit 2; fi; PARKED="--allow-parked" ;; esac
   if [ "${NDOT:-0}" = 1 ] && [ "$(basename "${HOI_DATA:-$HOI_ROOT/data}")" != data_ndot ]; then echo "ERROR: NDOT=1 needs HOI_DATA=.../data_ndot (got '${HOI_DATA:-$HOI_ROOT/data}')" >&2; exit 2; fi
+  if [ "${HOI_STOP_BOUND:-q}" = exact ] && [ "$(basename "${HOI_DATA:-$HOI_ROOT/data}")" != data_qexact ]; then echo "ERROR: HOI_STOP_BOUND=exact needs HOI_DATA=.../data_qexact (got '${HOI_DATA:-$HOI_ROOT/data}')" >&2; exit 2; fi
+  if [ -n "${PACK:-}" ]; then
+    echo "packed plan for $SPLIT: $PACK tasks (task nsettings est_wall_s indices); HOI_ROOT=$HOI_ROOT HOI_DATA=${HOI_DATA:-$HOI_ROOT/data} HOI_STOP_BOUND=${HOI_STOP_BOUND:-q}"
+    python3 -m HighOrderIntegration.ml.training.datasets pack_plan "$SPLIT" "$PACK" | cut -c1-160
+    [ -z "${CHUNK:-}" ] && { echo "nothing submitted: set CHUNK=all"; exit 0; }
+    cmd=(sbatch --array=0-$((PACK - 1))%"${THROTTLE:-200}" --partition=mit_normal --cpus-per-task=1 --mem="${PACK_MEM:-8G}" --time="${PACK_TIME:-04:00:00}" --export=ALL,SPLIT="$SPLIT",PACK="$PACK",VENV="$VENV",HOI_ROOT="$HOI_ROOT",HOI_DATA="${HOI_DATA:-$HOI_ROOT/data}",HOI_STOP_BOUND="${HOI_STOP_BOUND:-q}",HOI_DATA_LEGACY="$HOI_DATA_LEGACY",RETRY_FAILED="${RETRY_FAILED:-1}",PARKED="$PARKED" scripts/orcd_generate.sbatch)
+    if [ "${DRY_RUN:-0}" = 1 ]; then echo "DRY_RUN: ${cmd[*]}"; else "${cmd[@]}"; fi
+    exit 0
+  fi
   PLAN="$(python3 -m HighOrderIntegration.ml.training.datasets array_plan "$SPLIT")"
   if [ -z "$PLAN" ]; then echo "ERROR: $SPLIT has no constant-step settings (no records by design)" >&2; exit 2; fi
   echo "plan for $SPLIT (chunk mem time offset stride ntasks indices); HOI_ROOT=$HOI_ROOT"; echo "$PLAN"
@@ -83,4 +98,8 @@ IDX=$(( ${OFFSET:-0} + ${STRIDE:-1} * SLURM_ARRAY_TASK_ID ))
 RETRY=""; [ "${RETRY_FAILED:-1}" = 1 ] && RETRY="--retry-failed"
 echo "split=$SPLIT setting=$IDX (offset ${OFFSET:-0} stride ${STRIDE:-1} task $SLURM_ARRAY_TASK_ID) HOI_ROOT=$HOI_ROOT host=$(hostname)"
 NDOTFLAG=""; [ "${NDOT:-0}" = 1 ] && NDOTFLAG="--ndot"
+if [ -n "${PACK:-}" ]; then
+  echo "split=$SPLIT pack task $SLURM_ARRAY_TASK_ID of $PACK HOI_DATA=${HOI_DATA:-$HOI_ROOT/data} stop_bound=${HOI_STOP_BOUND:-q} host=$(hostname)"
+  exec python3 -m HighOrderIntegration.ml.training.datasets generate_pack "$SPLIT" "$SLURM_ARRAY_TASK_ID" "$PACK" $RETRY ${PARKED:-} $NDOTFLAG
+fi
 python3 -m HighOrderIntegration.ml.training.datasets generate_index "$SPLIT" "$IDX" $RETRY ${PARKED:-} $NDOTFLAG
