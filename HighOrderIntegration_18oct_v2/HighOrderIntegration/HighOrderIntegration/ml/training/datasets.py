@@ -120,7 +120,7 @@ def check_stop_bound_root(sb, split=None):
 def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, retry_failed=False, ndot=False, stop_bound=None):
     if ndot: check_ndot_root()
     sb = resolve_stop_bound(stop_bound); check_stop_bound_root(sb, split)
-    sbkw = {} if sb == 'q' else dict(stop_bound=sb)          # the default call is literally unchanged
+    sbkw = {} if sb == 'q' else dict(stop_bound=sb, picard_rate=0.9)   # the default call is literally unchanged; 'exact' regen: picard_rate 0.9 (Sanaa 2026-10-20)
     eq = splits.make_equation(family, kw); out = []; backend = generator_backend(split, kw.get('M', 128))
     if ladder and ladder[0] == 'tol': return out            # adaptive (T7) settings have no constant-step records
     for Nt in ladder:
@@ -144,7 +144,7 @@ def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, re
         if ok and not recs: err = 'empty run: ' + empty_reason(s.c.as_dict())      # R3(a): finished, 0 records -> the reason
         meta = dict(label=label, split=split, family=family, equation=eq.name, params=eq.params, kwargs=kw, M=eq.M if hasattr(eq, 'M') else eq.n, n=eq.n, Nt=Nt, dt=dt, T=eq.T,
                     scheme=scheme, backend=backend.__name__, theta_gen=(s.opts.get('E1', 0.1) if hasattr(s, 'opts') else None),   # generator's correction stop theta (rhem3.py default 0.1)
-                    stop_bound=sb, finished=bool(ok), fail=err, nrecords=len(recs), counters=s.c.as_dict(), wall=time.time() - t0, record_fields=dict(kind=family, N=Nt, label=label),
+                    stop_bound=sb, picard_rate=(s.opts.get('picard_rate', 0.5) if hasattr(s, 'opts') else None), finished=bool(ok), fail=err, nrecords=len(recs), counters=s.c.as_dict(), wall=time.time() - t0, record_fields=dict(kind=family, N=Nt, label=label),
                     attempt=(prev.get('attempt', 1) + 1) if prev else 1, previous_fails=(prev.get('previous_fails', []) + [prev.get('fail', '')]) if prev else [])
         if ndot:      # ndot.npz before meta.json: a folder with meta.json is complete (resumable generation)
             meta['ndot'] = dict(npasses=0, keys=list(NDOT_KEYS) + ['istep'])
