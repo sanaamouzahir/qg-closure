@@ -122,13 +122,14 @@ def _golden_module():
     sp = importlib.util.spec_from_file_location('r20a_golden', os.path.join(HERE, 'golden', 'r20a_golden.py'))
     g = importlib.util.module_from_spec(sp); sp.loader.exec_module(g); return g
 
-def _bits(a): return np.ascontiguousarray(np.asarray(a, dtype=np.float64)).view(np.uint64)
-
 def test_default_path_bit_identical_to_673d8444_golden():
-    """R20a: every ML2 option at its default, a short fixed-seed f64 run of the estimator and the predictor (tests/golden/
+    """R20a + R20b: every ML2 option at its default, a short fixed-seed f64 run of the estimator and the predictor (tests/golden/
     r20a_golden.py) gives loss curves and final parameters BIT-identical to the golden bytes that the 673d8444 code wrote
     in a separate clone (L008: independent operand, not a recomputation through this tree). Checked twice: without a
-    resume state, and with one as the trainers call fit (state_path + resume=True on a fresh path + their config_extra)."""
+    resume state, and with one as the trainers call fit (state_path + resume=True on a fresh path + their config_extra).
+    R20b (Sanaa 2026-10-20): the golden bytes were made on the laptop; on another host (ORCD) XLA CPU code generation may move
+    the last bit, so each float64 value may differ by at most MAX_ULP_R20B = 4 ulp (keys, shapes, ints exact). A one-ulp
+    change of every init weight is still detected (sensitivity check below; measured max gap 1737 ulp)."""
     if _skip(): return
     g = _golden_module()
     with open(GOLDEN) as fh: G0 = json.load(fh)
@@ -137,21 +138,41 @@ def test_default_path_bit_identical_to_673d8444_golden():
     from HighOrderIntegration.ml.training import train_estimator_jax as E, train_predictor_jax as P
     ce = E.resume_config('mse', None, 0, 0); cp = P.resume_config('small', 'small', None, P.E_PREV_EST_DEFAULT, 'u1', 0)
     extra = dict(est_a=ce, est_b=ce, pred_a=cp, pred_b=cp)
-    keys = sorted(gold)
+    keys = sorted(gold); worst = 0.0
     with tempfile.TemporaryDirectory() as d:
         for label, kw in (('no state', lambda run: {}),
                           ('trainer call', lambda run: dict(state_path=os.path.join(d, run + '.pkl'), resume=True, on_epoch=lambda e: None,
                                                             config_extra=extra[run]))):
             new = g.to_arrays(g.runs(kw))
             assert keys == sorted(new), (label, sorted(set(keys) ^ set(new)))
-            for k in keys:
-                a, b = gold[k], new[k]
-                assert a.shape == b.shape and a.dtype == b.dtype, (label, k, a.shape, b.shape)
-                if a.dtype == np.int64: assert np.array_equal(a, b), (label, k, a, b)
-                else: assert np.array_equal(_bits(a), _bits(b)), (label, k, float(np.max(np.abs(a - b))))
+            probs, w = g.compare(gold, new, max_ulp=g.MAX_ULP_R20B)                  # R20b: <= 4 ulp per value (cross-host)
+            assert not probs, (label, probs[:5]); worst = max(worst, w)
     sc = {r: gold[f'{r}/scalars'] for r in g.RUNS}; hb = gold['est_b/history'][:, 1]
     assert sc['est_a'][1] == 6 and sc['pred_a'][1] == 4 and sc['pred_b'][1] == 6 and sc['est_b'][1] > 4      # past the lr drops
     assert np.any(np.diff(hb) > 0) and sc['est_b'][0] < sc['est_b'][1] - 1     # non-improving epochs: the patience counter ran
+    # sensitivity (R20b): the tolerant comparison still fails on a one-ulp change of every init weight (and on 1e-12 relative)
+    for lab, f in (('1 ulp', lambda P: [np.nextafter(np.asarray(q, float), np.inf) for q in P]),
+                   ('1e-12 rel', lambda P: [np.asarray(q, float) * (1 + 1e-12) for q in P])):
+        probs, w = g.compare(gold, g.to_arrays(g.runs(init_map=f)), max_ulp=g.MAX_ULP_R20B)
+        assert probs and w > g.MAX_ULP_R20B, (lab, w)
+    rep = os.environ.get('HOI_CARRY_REPORT')                                           # read by acceptance_jax.carry (R20b record)
+    if rep:
+        import socket
+        with open(rep, 'w') as fh: json.dump(dict(max_ulp_gap=worst, max_ulp_allowed=g.MAX_ULP_R20B, host=socket.gethostname(),
+                                                  golden=os.path.abspath(GOLDEN), golden_commit=G0['source_commit']), fh)
+
+def test_r20b_ulp_compare():
+    """R20b tolerance: <= 4 ulp passes, 5 ulp fails, non-finite fails, keys / shapes / ints exact"""
+    g = _golden_module(); x = np.array([1.0, -3.5, 0.0, 1e-300])
+    def step(v, n):
+        for _ in range(n): v = np.nextafter(v, np.inf)
+        return v
+    assert g.compare({'a': x}, {'a': x})[0] == [] and g.compare({'a': x}, {'a': x})[1] == 0
+    assert g.compare({'a': x}, {'a': step(x, 4)}, 4) == ([], 4.0) and g.compare({'a': x}, {'a': step(x, 4)}, 0)[0]
+    assert g.compare({'a': x}, {'a': step(x, 5)}, 4)[0] and g.compare({'a': x}, {'a': -x}, 4)[0]
+    assert g.compare({'a': x}, {'a': np.where(x == 1.0, np.nan, x)}, 4)[0] and g.compare({'a': x}, {'b': x}, 4)[0]
+    assert g.compare({'a': x}, {'a': x[:3]}, 4)[0] and g.compare({'i': np.array([1])}, {'i': np.array([2])}, 4)[0]
+    assert g.ulp_gap(np.array([0.0]), np.array([-0.0]))[0] == 0
 
 def test_resume_refuses_changed_ml2_options():
     """R20a fix 1: a resume with any training-changing ML2 option changed raises ResumeMismatch. Estimator: loss,
@@ -251,6 +272,54 @@ def test_sbatch_passes_resume_by_default():
     s = open(os.path.join(HERE, '..', 'scripts', 'orcd_train.sbatch')).read()
     assert 'if [ "${FRESH:-0}" = 1 ]; then X+=(--fresh); elif [ "${RESUME:-1}" = 1 ]; then X+=(--resume); fi' in s
     assert s.count('--no-gate --fresh') == 2                                            # accept-mode jaxlegacy nets always from scratch
+
+def _carry_block(s):
+    i = s.index('if [ "$MODE" = carry ]; then'); return s[i:s.index('\nfi\n', i) + 4]
+
+def test_sbatch_carry_mode_static():
+    """MODE=carry (R20/R20a as a Slurm job): FROM required, the module is called (no inline python, no heredoc: L017),
+    CPU JAX forced (golden bytes are CPU f64), the marker is re-checked, LF endings, accept/train branches still reached."""
+    b = open(os.path.join(HERE, '..', 'scripts', 'orcd_train.sbatch'), 'rb').read()
+    assert b'\r' not in b                                                               # LF only (bash breaks on CRLF)
+    s = b.decode(); blk = _carry_block(s)
+    assert '<<' not in s and 'python -c' not in s and 'python - ' not in s              # L017: no heredoc / inline python
+    assert '[ -n "${FROM:-}" ] ||' in blk and 'exit 2; }' in blk.split('\n')[1]          # FROM required, refused before anything runs
+    assert '[ -f "$FROM" ] ||' in blk
+    assert 'ACC="python -m HighOrderIntegration.ml.training.acceptance_jax"' in s
+    assert '$ACC carry --from "$FROM" ||' in blk and '$ACC check-marker ||' in blk
+    assert blk.index('$ACC carry') < blk.index('$ACC check-marker')
+    assert 'export JAX_PLATFORMS=cpu' in blk and blk.index('JAX_PLATFORMS') < blk.index('$ACC carry')
+    assert 'MARKER' not in blk.replace('D5_ACCEPTED', '')                               # no marker override: fixed path
+    assert '--marker' not in blk and '--to' not in blk
+    i_acc, i_carry, i_train = s.index('if [ "$MODE" = accept ]'), s.index('if [ "$MODE" = carry ]'), s.index('[ "$MODE" = train ] ||')
+    assert i_acc < i_carry < i_train and blk.rstrip().endswith('exit 0\nfi')            # carry never falls through to train
+    assert s.index('source "$VENV/bin/activate"') < i_acc and s.index('export HOI_MODELS=') < i_acc   # same env setup as accept
+
+def _git_bash():
+    import shutil
+    if os.name == 'nt':                                                                 # not System32 bash.exe (WSL)
+        for c in (r'C:\Program Files\Git\bin\bash.exe', r'C:\Program Files (x86)\Git\bin\bash.exe'):
+            if os.path.exists(c): return c
+        return None
+    return shutil.which('bash')
+
+def test_sbatch_carry_mode_refuses_without_from():
+    """run the script: MODE=carry without FROM (or with a missing file) exits 2 with a clear message, before any python."""
+    import subprocess
+    bash = _git_bash()
+    if bash is None:
+        if hasattr(pytest, 'skip'): pytest.skip('no bash')
+        return
+    sb = os.path.abspath(os.path.join(HERE, '..', 'scripts', 'orcd_train.sbatch'))
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, 'venv', 'bin')); open(os.path.join(d, 'venv', 'bin', 'activate'), 'w').close()
+        env = {k: v for k, v in os.environ.items() if k not in ('FROM', 'MARKER', 'HOI_MODELS')}
+        env.update(MODE='carry', SLURM_SUBMIT_DIR=d.replace('\\', '/'), VENV=os.path.join(d, 'venv').replace('\\', '/'), HOI_ROOT=d.replace('\\', '/'))
+        r = subprocess.run([bash, sb.replace('\\', '/')], env=env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 2 and 'MODE=carry needs FROM=' in r.stdout, (r.returncode, r.stdout, r.stderr)
+        env['FROM'] = os.path.join(d, 'missing.json').replace('\\', '/')
+        r = subprocess.run([bash, sb.replace('\\', '/')], env=env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 2 and 'is not a file' in r.stdout, (r.returncode, r.stdout, r.stderr)
 
 # ---------------------------------------------------------------- D.5.3 (R12)
 # the 19 Oct ORCD run (job 26416442, d53_26416442.out): S1 cheaper by 6.72 % -> passes under the one-sided rule

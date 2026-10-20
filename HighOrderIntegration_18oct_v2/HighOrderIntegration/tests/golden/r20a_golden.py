@@ -22,9 +22,10 @@ def fixtures():
     Gv = [(rng.standard_normal((3, 10, 16)), 0.1 * rng.standard_normal((3, 1, 16))), (rng.standard_normal((11, 10, 24)), 0.1 * rng.standard_normal((11, 1, 24)))]
     return est, (G, Gv)
 
-def runs(fit_kw=lambda run: {}):
+def runs(fit_kw=lambda run: {}, init_map=None):
     """-> {run: (params list, info)}. fit_kw(run) adds keyword arguments to fit (the new tree's resume state); empty at
-    673d8444. est_a / pred_a: the trainers' constants exactly (few epochs). est_b / pred_b: same code path with a large lr,
+    673d8444. init_map (None at 673d8444 / in the comparison): applied to the init params (the sensitivity check of R20b).
+    est_a / pred_a: the trainers' constants exactly (few epochs). est_b / pred_b: same code path with a large lr,
     short patience and an early lr drop so the patience counter, early stop and lr drop branches are exercised."""
     from HighOrderIntegration.ml import models_jax as mj
     from HighOrderIntegration.ml.training import train_estimator_jax as E, train_predictor_jax as P
@@ -33,12 +34,14 @@ def runs(fit_kw=lambda run: {}):
     for run, c in (('est_a', dict(epochs=6, lr=E.LR, wd=E.WD, patience=E.PATIENCE, lr_drop_epoch=E.LR_DROP_EPOCH)),
                    ('est_b', dict(epochs=20, lr=3e-2, wd=E.WD, patience=3, lr_drop_epoch=3))):
         seed = 0; perm_seed = 0                                  # trainer: init default_rng(seed), permutations default_rng(perm_seed)
-        out[run] = mj.fit(mj.init(spec, np.random.default_rng(seed)), spec, G, Gv, np.random.default_rng(perm_seed), E.BATCH, **c, **fit_kw(run))
+        p0 = mj.init(spec, np.random.default_rng(seed)); p0 = init_map(p0) if init_map else p0
+        out[run] = mj.fit(p0, spec, G, Gv, np.random.default_rng(perm_seed), E.BATCH, **c, **fit_kw(run))
     spec = mj.arch('small', H[0][0].shape[1])
     for run, c in (('pred_a', dict(epochs=4, lr=P.LR, wd=P.WD, patience=P.PATIENCE, lr_drop_epoch=P.LR_DROP_EPOCH)),
                    ('pred_b', dict(epochs=6, lr=P.LR, wd=P.WD, patience=P.PATIENCE, lr_drop_epoch=2))):
         rng = np.random.default_rng(0)                           # trainer: ONE Generator for the init and every permutation
-        out[run] = mj.fit(mj.init(spec, rng), spec, H, Hv, rng, P.BATCH, **c, **fit_kw(run))
+        p0 = mj.init(spec, rng); p0 = init_map(p0) if init_map else p0
+        out[run] = mj.fit(p0, spec, H, Hv, rng, P.BATCH, **c, **fit_kw(run))
     return out
 
 def to_arrays(res):
@@ -49,6 +52,35 @@ def to_arrays(res):
         a[f'{run}/best_val'] = np.array([info['best_val']], dtype=np.float64)
         for i, q in enumerate(params): a[f'{run}/param{i}'] = np.asarray(q, dtype=np.float64)
     return a
+
+MAX_ULP_R20B = 4      # R20b (Sanaa 2026-10-20): cross-host tolerance, at most 4 ulp per float64 value
+
+def ulp_gap(a, b):
+    """per-value distance in units in the last place of two float64 arrays (0 = bit-identical; +-0 count as 0 apart).
+    Non-finite on either side -> inf unless both bit-identical."""
+    a = np.ascontiguousarray(np.asarray(a, dtype=np.float64)); b = np.ascontiguousarray(np.asarray(b, dtype=np.float64))
+    def ordered(x):                                                # monotone map float64 -> int (lexicographic order of floats)
+        i = x.view(np.int64).astype(object)
+        return np.where(i < 0, -(i & 0x7FFFFFFFFFFFFFFF), i)
+    g = np.abs(ordered(a) - ordered(b)).astype(np.float64)
+    same = a.view(np.uint64) == b.view(np.uint64)
+    g[~(np.isfinite(a) & np.isfinite(b)) & ~same] = np.inf
+    return g
+
+def compare(gold, new, max_ulp=0):
+    """-> (problems, max ulp gap over every float64 value). Keys, shapes, dtypes and int64 values must be EXACTLY equal;
+    float64 values within max_ulp ulp (0 = bit for bit, R20a; MAX_ULP_R20B = the R20b cross-host tolerance)."""
+    probs, worst = [], 0.0
+    if sorted(gold) != sorted(new): return [f'keys differ: {sorted(set(gold) ^ set(new))}'], np.inf
+    for k in sorted(gold):
+        a, b = gold[k], new[k]
+        if a.shape != b.shape or a.dtype != b.dtype: probs.append(f'{k}: shape/dtype {a.shape} {a.dtype} vs {b.shape} {b.dtype}'); continue
+        if a.dtype == np.int64:
+            if not np.array_equal(a, b): probs.append(f'{k}: int values differ {a} vs {b}')
+            continue
+        g = float(np.max(ulp_gap(a, b))) if a.size else 0.0; worst = max(worst, g)
+        if not g <= max_ulp: probs.append(f'{k}: {g:g} ulp > {max_ulp} (max |diff| {float(np.max(np.abs(a - b)))})')
+    return probs, worst
 
 def encode(arrays):
     """{key: array} -> JSON-safe {key: {dtype, shape, values}}: float64 as float.hex() (exact bytes), int64 as ints"""

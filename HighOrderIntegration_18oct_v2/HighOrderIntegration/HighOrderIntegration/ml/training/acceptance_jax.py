@@ -469,11 +469,14 @@ CARRY_TESTS = {   # the bit-identity evidence R20 names; ALL must pass (none ski
     'resume bit-identical to an uninterrupted run': ['tests/test_resume_d53.py::test_resume_is_bit_identical_at_every_epoch_estimator',
                                                      'tests/test_resume_d53.py::test_resume_is_bit_identical_predictor_shared_generator'],
     # R20a (supervisor, 20 Oct): the independent operand. Golden bytes made by the 673d8444 code in a separate clone
-    # (tests/golden/r20a_673d8444.npz), compared with this tree's default-path training (with and without a resume state)
+    # (tests/golden/r20a_673d8444.json), compared with this tree's default-path training (with and without a resume state);
+    # R20b (Sanaa 2026-10-20): at most 4 ulp per value across hosts (golden made on the laptop, checked on ORCD)
     'default-path training bit-identical to 673d8444 (stored golden bytes, R20a)': [
         'tests/test_resume_d53.py::test_default_path_bit_identical_to_673d8444_golden']}
 CARRY_SCOPE = 'default path'                       # R20a: the carry covers the DEFAULT trainer path only
 CARRY_SCOPE_RULING = 'Supervisor R20a 2026-10-20 (under R19 autonomy; Sanaa may overrule)'
+R20B = 'R20b: cross-host ulp tolerance (<=4 ulp), Sanaa 2026-10-20'
+def CARRY_REPORT_FILE(): return _p('D5_carry_r20b_report.json')                 # written by the R20a test, read by carry
 CARRY_NOT_COVERED = ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes']   # ML2 opt-ins NOT acceptance-tested
 
 def _run_carry_tests():
@@ -481,7 +484,7 @@ def _run_carry_tests():
     and nothing skipped (a skip = jax missing = no evidence)."""
     ids = [t for v in CARRY_TESTS.values() for t in v]
     r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-rs', '-p', 'no:cacheprovider'] + [os.path.join(paths.PKG_ROOT, t) for t in ids],
-                       cwd=paths.PKG_ROOT, capture_output=True, text=True)
+                       cwd=paths.PKG_ROOT, capture_output=True, text=True, env=dict(os.environ, HOI_CARRY_REPORT=CARRY_REPORT_FILE()))
     out = (r.stdout + r.stderr)[-3000:]
     ok = r.returncode == 0 and f'{len(ids)} passed' in out and 'skipped' not in out and 'failed' not in out
     return ok, out
@@ -523,6 +526,13 @@ def carry(from_marker, run_tests=None):
     if probs: print('NOT CARRIED:', *probs, sep='\n  '); sys.exit(1)
     ok, out = (run_tests or _run_carry_tests)()
     if not ok: print('NOT CARRIED: the bit-identity tests did not all pass in this tree:\n' + out); sys.exit(1)
+    try:
+        with open(CARRY_REPORT_FILE()) as fh: rep = json.load(fh)
+        os.remove(CARRY_REPORT_FILE())
+    except (OSError, ValueError): rep = None
+    tol = None if rep is None else dict(max_ulp_gap=rep.get('max_ulp_gap'), max_ulp_allowed=rep.get('max_ulp_allowed'), host=rep.get('host'),
+                                        golden=rep.get('golden'), golden_commit=rep.get('golden_commit'),
+                                        ruling=R20B if (rep.get('max_ulp_gap') or 0) > 0 else 'bit-identical (no tolerance used)')
     from . import d53 as D
     tgt = _p(MARKER)
     if os.path.exists(tgt):
@@ -536,7 +546,7 @@ def carry(from_marker, run_tests=None):
                                                     from_models=old.get('models'), from_date=old.get('date'), from_carried=old.get('carried_forward'),
                                                     to_code_sha256=fp['code_sha256'], to_commit=st['commit'], tests=CARRY_TESTS, tests_passed=True,
                                                     scope=CARRY_SCOPE, scope_ruling=CARRY_SCOPE_RULING, not_covered=list(CARRY_NOT_COVERED),
-                                                    tests_output_tail=out[-1500:]),
+                                                    golden_comparison=tol, tests_output_tail=out[-1500:]),
                                date=time.strftime('%Y-%m-%d %H:%M')))
 
 if __name__ == '__main__':

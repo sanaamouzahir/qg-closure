@@ -7,7 +7,7 @@
 #SBATCH --time=05:50:00                       # under the 6 h cap; trainers checkpoint the full resume state every epoch (RESUME below)
 #SBATCH --output=logs/train_%j.out
 #
-# Two modes. Run sbatch from the repo root (cd "$SLURM_SUBMIT_DIR").
+# Three modes. Run sbatch from the repo root (cd "$SLURM_SUBMIT_DIR").
 #
 #  MODE=accept  sbatch scripts/orcd_train.sbatch
 #     The D.5 acceptance runs on the LEGACY data (HOI_DATA_LEGACY): round-trip test, the FIXED-EPOCH curve check (numpy
@@ -19,6 +19,14 @@
 #        python -m HighOrderIntegration.ml.training.acceptance_jax mark --d53 <D.5.3 result json>
 #     which writes $HOI_MODELS/D5_ACCEPTED.json only if round-trip, fixed-epoch curves, the D.5.2 rule, D.5.3 and both leak
 #     audits pass (a seed outside the band, accepted because the curves match, is recorded in the marker).
+#
+#  MODE=carry FROM=<old marker>  sbatch --partition=mit_normal --gres=none --cpus-per-task=4 --mem=16G --time=01:00:00 scripts/orcd_train.sbatch
+#     R20/R20a carry-forward: acceptance_jax carry --from "$FROM" writes $HOI_MODELS/D5_ACCEPTED.json for THIS deploy from
+#     the accepted marker of an earlier deploy (FROM is required, e.g. ~/hoi_v2_673d8444_r2/models/D5_ACCEPTED.json), with
+#     no new acceptance run; it refuses unless the data fingerprint is the same and the CARRY_TESTS bit-identity tests pass
+#     here (pytest on JAX, so a compute node, never the login node). CPU only: the tests are tiny f64 runs compared bit
+#     for bit with golden bytes made on CPU, so JAX_PLATFORMS=cpu is forced (no GPU; override the GPU header as shown).
+#     Then check-marker must accept the new marker. Submit from the NEW deploy's root (HOI_MODELS as the trainers use).
 #
 #  MODE=train NAME=v2  sbatch scripts/orcd_train.sbatch        (default)
 #     The ensemble nets estimator3_<NAME>, predictor3_<NAME>. REFUSES to start unless (1) leak_audit --on-disk is green
@@ -88,7 +96,16 @@ if [ "$MODE" = accept ]; then
     echo "acceptance runs passed; next (CPU node): python -m HighOrderIntegration.ml.training.d53, then acceptance_jax mark --d53 <its json>"; exit 0
 fi
 
-[ "$MODE" = train ] || { echo "unknown MODE=$MODE (accept | train)"; exit 2; }
+if [ "$MODE" = carry ]; then
+    [ -n "${FROM:-}" ] || { echo "MODE=carry needs FROM=<accepted D5_ACCEPTED.json of the earlier deploy>, e.g. FROM=\$HOME/hoi_v2_673d8444_r2/models/D5_ACCEPTED.json"; exit 2; }
+    [ -f "$FROM" ] || { echo "FROM=$FROM is not a file"; exit 2; }
+    export JAX_PLATFORMS=cpu                     # CARRY_TESTS compare CPU f64 runs bit for bit with CPU-made golden bytes
+    $ACC carry --from "$FROM" || { echo "NOT CARRIED (see above); \$HOI_MODELS/D5_ACCEPTED.json unchanged"; exit 1; }
+    $ACC check-marker || { echo "CARRY FAILED: the new marker at $HOI_MODELS/D5_ACCEPTED.json is not valid for this deploy"; exit 1; }
+    echo "carried: $HOI_MODELS/D5_ACCEPTED.json (from $FROM)"; exit 0
+fi
+
+[ "$MODE" = train ] || { echo "unknown MODE=$MODE (accept | train | carry)"; exit 2; }
 python -m HighOrderIntegration.ml.validation.leak_audit --on-disk || { echo "REFUSED: leak audit (definition or on-disk) not green"; exit 3; }
 $ACC check-marker || { echo "REFUSED: no valid D.5 marker at $HOI_MODELS/D5_ACCEPTED.json"; exit 3; }
 K=${MAX_RECORDS:-100000}; B=${BALANCE:-redistribute}; S=${SEED:-0}
