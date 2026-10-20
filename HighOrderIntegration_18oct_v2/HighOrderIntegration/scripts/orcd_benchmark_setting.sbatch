@@ -18,9 +18,14 @@
 #   COMP="ARK3 ARK3-NI ETDRK4 EXPRB43 ROS3P SDIRK3 BDF4 SSPRK3 rHEM3 SANAA5-num"
 #   N=$(python3 -m HighOrderIntegration.benchmark.group count-settings T1 "$COMP" 256)
 #   GROUP=T1 SCHEMES="$COMP" sbatch --array=0-$((N-1)) --time=HH:MM:SS scripts/orcd_benchmark_setting.sbatch
+# PACKED mode (Sanaa 20 Oct, backfill): PLAN=<file> (path relative to the repo root or absolute). Line k+1 of the file is array
+# task k; it holds one or more entries separated by ';', each entry = GROUP|setting-task index|space-separated SCHEMES. The
+# entries run one after another in this task, each exactly as a single-index task would run it (same python command, same
+# rows / markers / resume / node + cpu_model per row); a failing entry does not stop the next; the task exits 1 if any failed.
+#   PLAN=scripts/plans/x.plan sbatch --array=0-$(($(wc -l < scripts/plans/x.plan)-1)) --time=HH:MM:SS scripts/orcd_benchmark_setting.sbatch
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"; mkdir -p logs
-: "${GROUP:?set GROUP (T0campaign, T1, ...)}"; : "${SCHEMES:?set SCHEMES (space-separated registry names)}"
+if [ -z "${PLAN:-}" ]; then : "${GROUP:?set GROUP (T0campaign, T1, ...) or PLAN}"; : "${SCHEMES:?set SCHEMES (space-separated registry names)}"; fi
 MMAX=${MMAX:-256}
 VENV=${VENV:-/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env}
 source "$VENV/bin/activate"
@@ -33,6 +38,18 @@ export HOI_TIMING_REPEATS=${HOI_TIMING_REPEATS:-3} HOI_TIMING_WARMUP=${HOI_TIMIN
 DEPLOYED=$(ls ../DEPLOYED_COMMIT.txt ../../DEPLOYED_COMMIT.txt DEPLOYED_COMMIT.txt 2>/dev/null | head -1 || true)
 if [ -n "$DEPLOYED" ]; then export HOI_GIT_HASH=$(head -1 "$DEPLOYED" | awk '{print $1}'); fi
 export HOI_EXPECT_GIT=${HOI_EXPECT_GIT:-${HOI_GIT_HASH:-}}
+if [ -n "${PLAN:-}" ]; then
+  LINE=$(sed -n "$(( SLURM_ARRAY_TASK_ID + 1 ))p" "$PLAN")
+  if [ -z "$LINE" ]; then echo "PLAN $PLAN has no line for array task $SLURM_ARRAY_TASK_ID" >&2; exit 2; fi
+  echo "plan=$PLAN task=$SLURM_ARRAY_TASK_ID entries=[$LINE] mmax=$MMAX HOI_ROOT=$ROOT_REAL git=${HOI_GIT_HASH:-?} node=$(hostname) venv=$VENV python=$(command -v python3)"
+  IFS=';' read -ra ENTRIES <<< "$LINE"; FAIL=0
+  for E in "${ENTRIES[@]}"; do
+    IFS='|' read -r G I S <<< "$E"
+    echo "== entry group=$G setting-task=$I schemes=[$S]"
+    python3 -m HighOrderIntegration.benchmark.group run-setting "$G" "$S" "$I" "$MMAX" || { echo "== entry group=$G setting-task=$I FAILED (exit $?)" >&2; FAIL=1; }
+  done
+  exit $FAIL
+fi
 IDX=$(( ${OFFSET:-0} + SLURM_ARRAY_TASK_ID ))
 echo "group=$GROUP schemes=[$SCHEMES] setting-task=$IDX mmax=$MMAX HOI_ROOT=$ROOT_REAL git=${HOI_GIT_HASH:-?} node=$(hostname) venv=$VENV python=$(command -v python3)"
 python3 -m HighOrderIntegration.benchmark.group run-setting "$GROUP" "$SCHEMES" "$IDX" "$MMAX"
