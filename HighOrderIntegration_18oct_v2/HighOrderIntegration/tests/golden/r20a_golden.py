@@ -53,7 +53,20 @@ def to_arrays(res):
         for i, q in enumerate(params): a[f'{run}/param{i}'] = np.asarray(q, dtype=np.float64)
     return a
 
-MAX_ULP_R20B = 4      # R20b (Sanaa 2026-10-20): cross-host tolerance, at most 4 ulp per float64 value
+MAX_ULP_R20B = 4      # R20b (Sanaa 2026-10-20), SUPERSEDED by R20c: kept only for ulp_gap reporting
+REL_TOL_R20C = 1e-10  # R20c (Sanaa 2026-10-20): relative tolerance per float64 value, cross-host round-off cannot fail it
+SENS_REL_R20C = 1e-6  # R20c sensitivity check: every init weight moved by this relative amount must FAIL the comparison
+
+def rel_gap(a, b):
+    """R20c: per-value relative gap |a - b| / max(|a|, |b|, tiny) of two float64 arrays (0 = equal; +-0 are 0 apart).
+    Non-finite on either side -> inf unless both bit-identical."""
+    a = np.asarray(a, dtype=np.float64); b = np.asarray(b, dtype=np.float64)
+    fin = np.isfinite(a) & np.isfinite(b)
+    with np.errstate(all='ignore'):
+        g = np.where(fin, np.abs(a - b) / np.maximum(np.maximum(np.abs(a), np.abs(b)), np.finfo(np.float64).tiny), np.inf)
+    same = np.ascontiguousarray(a).view(np.uint64) == np.ascontiguousarray(b).view(np.uint64)
+    g[~fin & same] = 0.0
+    return g
 
 def ulp_gap(a, b):
     """per-value distance in units in the last place of two float64 arrays (0 = bit-identical; +-0 count as 0 apart).
@@ -67,9 +80,10 @@ def ulp_gap(a, b):
     g[~(np.isfinite(a) & np.isfinite(b)) & ~same] = np.inf
     return g
 
-def compare(gold, new, max_ulp=0):
-    """-> (problems, max ulp gap over every float64 value). Keys, shapes, dtypes and int64 values must be EXACTLY equal;
-    float64 values within max_ulp ulp (0 = bit for bit, R20a; MAX_ULP_R20B = the R20b cross-host tolerance)."""
+def compare(gold, new, rel_tol=0.0):
+    """-> (problems, max relative gap over every float64 value). Keys, shapes, dtypes and int64 values must be EXACTLY
+    equal; float64 values within rel_tol RELATIVE per value, |a - b| <= rel_tol * max(|a|, |b|, tiny), non-finite fails
+    unless bit-identical (0 = equal, R20a; REL_TOL_R20C = 1e-10 = the R20c cross-host tolerance, replacing R20b's 4 ulp)."""
     probs, worst = [], 0.0
     if sorted(gold) != sorted(new): return [f'keys differ: {sorted(set(gold) ^ set(new))}'], np.inf
     for k in sorted(gold):
@@ -78,8 +92,8 @@ def compare(gold, new, max_ulp=0):
         if a.dtype == np.int64:
             if not np.array_equal(a, b): probs.append(f'{k}: int values differ {a} vs {b}')
             continue
-        g = float(np.max(ulp_gap(a, b))) if a.size else 0.0; worst = max(worst, g)
-        if not g <= max_ulp: probs.append(f'{k}: {g:g} ulp > {max_ulp} (max |diff| {float(np.max(np.abs(a - b)))})')
+        g = float(np.max(rel_gap(a, b))) if a.size else 0.0; worst = max(worst, g)
+        if not g <= rel_tol: probs.append(f'{k}: relative gap {g:g} > {rel_tol:g} (max |diff| {float(np.max(np.abs(a - b)))}, max {float(np.max(ulp_gap(a, b))):g} ulp)')
     return probs, worst
 
 def encode(arrays):

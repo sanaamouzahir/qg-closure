@@ -127,9 +127,10 @@ def test_default_path_bit_identical_to_673d8444_golden():
     r20a_golden.py) gives loss curves and final parameters BIT-identical to the golden bytes that the 673d8444 code wrote
     in a separate clone (L008: independent operand, not a recomputation through this tree). Checked twice: without a
     resume state, and with one as the trainers call fit (state_path + resume=True on a fresh path + their config_extra).
-    R20b (Sanaa 2026-10-20): the golden bytes were made on the laptop; on another host (ORCD) XLA CPU code generation may move
-    the last bit, so each float64 value may differ by at most MAX_ULP_R20B = 4 ulp (keys, shapes, ints exact). A one-ulp
-    change of every init weight is still detected (sensitivity check below; measured max gap 1737 ulp)."""
+    R20c (Sanaa 2026-10-20, replaces R20b's 4 ulp, which ORCD exceeded with 7-19 ulp, |diff| <= 1.9e-16): the golden bytes
+    were made on the laptop; on another host XLA CPU code generation moves the last bits, so each float64 value may differ
+    by a RELATIVE 1e-10 (REL_TOL_R20C; keys, shapes, ints exact; non-finite fails). Sensitivity: a 1e-6 relative change of
+    every init weight must still FAIL the comparison (check below; its gap is reported)."""
     if _skip(): return
     g = _golden_module()
     with open(GOLDEN) as fh: G0 = json.load(fh)
@@ -145,34 +146,42 @@ def test_default_path_bit_identical_to_673d8444_golden():
                                                             config_extra=extra[run]))):
             new = g.to_arrays(g.runs(kw))
             assert keys == sorted(new), (label, sorted(set(keys) ^ set(new)))
-            probs, w = g.compare(gold, new, max_ulp=g.MAX_ULP_R20B)                  # R20b: <= 4 ulp per value (cross-host)
+            probs, w = g.compare(gold, new, rel_tol=g.REL_TOL_R20C)                  # R20c: <= 1e-10 relative per value
             assert not probs, (label, probs[:5]); worst = max(worst, w)
     sc = {r: gold[f'{r}/scalars'] for r in g.RUNS}; hb = gold['est_b/history'][:, 1]
     assert sc['est_a'][1] == 6 and sc['pred_a'][1] == 4 and sc['pred_b'][1] == 6 and sc['est_b'][1] > 4      # past the lr drops
     assert np.any(np.diff(hb) > 0) and sc['est_b'][0] < sc['est_b'][1] - 1     # non-improving epochs: the patience counter ran
-    # sensitivity (R20b): the tolerant comparison still fails on a one-ulp change of every init weight (and on 1e-12 relative)
-    for lab, f in (('1 ulp', lambda P: [np.nextafter(np.asarray(q, float), np.inf) for q in P]),
-                   ('1e-12 rel', lambda P: [np.asarray(q, float) * (1 + 1e-12) for q in P])):
-        probs, w = g.compare(gold, g.to_arrays(g.runs(init_map=f)), max_ulp=g.MAX_ULP_R20B)
-        assert probs and w > g.MAX_ULP_R20B, (lab, w)
-    rep = os.environ.get('HOI_CARRY_REPORT')                                           # read by acceptance_jax.carry (R20b record)
+    # sensitivity (R20c): the tolerant comparison still FAILS on a 1e-6 relative change of every init weight
+    sprobs, sens = g.compare(gold, g.to_arrays(g.runs(init_map=lambda P: [np.asarray(q, float) * (1 + g.SENS_REL_R20C) for q in P])),
+                             rel_tol=g.REL_TOL_R20C)
+    print(f'R20c: max relative gap {worst:.3e} (tolerance {g.REL_TOL_R20C:g}); sensitivity 1e-6 rel init -> gap {sens:.3e}, {len(sprobs)} keys fail')
+    assert sprobs and sens > g.REL_TOL_R20C, ('1e-6 rel init change not detected', sens)
+    rep = os.environ.get('HOI_CARRY_REPORT')                                           # read by acceptance_jax.carry (R20c record)
     if rep:
         import socket
-        with open(rep, 'w') as fh: json.dump(dict(max_ulp_gap=worst, max_ulp_allowed=g.MAX_ULP_R20B, host=socket.gethostname(),
+        with open(rep, 'w') as fh: json.dump(dict(max_rel_gap=worst, rel_tol=g.REL_TOL_R20C, sensitivity_rel_init=g.SENS_REL_R20C,
+                                                  sensitivity_rel_gap=sens, sensitivity_failed_keys=len(sprobs), host=socket.gethostname(),
                                                   golden=os.path.abspath(GOLDEN), golden_commit=G0['source_commit']), fh)
 
-def test_r20b_ulp_compare():
-    """R20b tolerance: <= 4 ulp passes, 5 ulp fails, non-finite fails, keys / shapes / ints exact"""
-    g = _golden_module(); x = np.array([1.0, -3.5, 0.0, 1e-300])
+def test_r20c_rel_compare():
+    """R20c tolerance: 1e-10 relative per value. 20 ulp and 1e-11 relative pass, 1e-9 relative fails, non-finite fails
+    (inf == inf bit-identical passes), keys / shapes / dtypes / ints exact, +-0 equal"""
+    g = _golden_module(); x = np.array([1.0, -3.5, 0.0, 1e-300, 2.5e-17]); T = g.REL_TOL_R20C
+    assert T == 1e-10
     def step(v, n):
         for _ in range(n): v = np.nextafter(v, np.inf)
         return v
-    assert g.compare({'a': x}, {'a': x})[0] == [] and g.compare({'a': x}, {'a': x})[1] == 0
-    assert g.compare({'a': x}, {'a': step(x, 4)}, 4) == ([], 4.0) and g.compare({'a': x}, {'a': step(x, 4)}, 0)[0]
-    assert g.compare({'a': x}, {'a': step(x, 5)}, 4)[0] and g.compare({'a': x}, {'a': -x}, 4)[0]
-    assert g.compare({'a': x}, {'a': np.where(x == 1.0, np.nan, x)}, 4)[0] and g.compare({'a': x}, {'b': x}, 4)[0]
-    assert g.compare({'a': x}, {'a': x[:3]}, 4)[0] and g.compare({'i': np.array([1])}, {'i': np.array([2])}, 4)[0]
-    assert g.ulp_gap(np.array([0.0]), np.array([-0.0]))[0] == 0
+    assert g.compare({'a': x}, {'a': x}) == ([], 0.0) and g.compare({'a': x}, {'a': x}, T) == ([], 0.0)
+    p, w = g.compare({'a': x}, {'a': step(x, 20)}, T); assert p == [] and 0 < w < 1e-14       # 20 ulp everywhere (0 -> subnormal: / tiny)
+    nz = x[x != 0]
+    assert g.compare({'a': nz}, {'a': step(nz, 1)})[0]                                        # rel_tol 0 = exact
+    assert g.compare({'a': nz}, {'a': nz * (1 + 1e-11)}, T)[0] == [] and g.compare({'a': nz}, {'a': nz * (1 + 1e-9)}, T)[0]
+    assert g.compare({'a': x}, {'a': -x}, T)[0] and g.compare({'a': x}, {'a': np.where(x == 1.0, np.nan, x)}, T)[0]
+    assert g.compare({'a': x}, {'a': np.where(x == 1.0, np.inf, x)}, T)[0]
+    y = np.where(x == 1.0, np.inf, x); assert g.compare({'a': y}, {'a': y.copy()}, T) == ([], 0.0)
+    assert g.compare({'a': x}, {'b': x}, T)[0] and g.compare({'a': x}, {'a': x[:3]}, T)[0]
+    assert g.compare({'i': np.array([1])}, {'i': np.array([2])}, T)[0] and g.compare({'a': x}, {'a': x.astype(np.float32)}, T)[0]
+    assert g.rel_gap(np.array([0.0]), np.array([-0.0]))[0] == 0 and g.ulp_gap(np.array([0.0]), np.array([-0.0]))[0] == 0
 
 def test_resume_refuses_changed_ml2_options():
     """R20a fix 1: a resume with any training-changing ML2 option changed raises ResumeMismatch. Estimator: loss,
@@ -419,6 +428,7 @@ def test_carry_forward_marker():
                                        'default-path training bit-identical to 673d8444 (stored golden bytes, R20a)'}
             assert c['scope'] == 'default path' and c['not_covered'] == ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes']
             assert 'R20a' in c['scope_ruling']
+            assert c['golden_comparison']['ruling'] == acc.R20C == 'R20c: relative tolerance 1e-10 (Sanaa 2026-10-20)'
             assert m['curves'] == om['curves'] and acc.marker_problems() == [], acc.marker_problems()
             for v in acc.CARRY_TESTS.values():                                          # the named tests exist in this file
                 for t in v: assert t.split('::')[1] in globals(), t

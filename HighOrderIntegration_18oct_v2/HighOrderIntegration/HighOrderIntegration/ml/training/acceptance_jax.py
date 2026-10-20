@@ -470,13 +470,13 @@ CARRY_TESTS = {   # the bit-identity evidence R20 names; ALL must pass (none ski
                                                      'tests/test_resume_d53.py::test_resume_is_bit_identical_predictor_shared_generator'],
     # R20a (supervisor, 20 Oct): the independent operand. Golden bytes made by the 673d8444 code in a separate clone
     # (tests/golden/r20a_673d8444.json), compared with this tree's default-path training (with and without a resume state);
-    # R20b (Sanaa 2026-10-20): at most 4 ulp per value across hosts (golden made on the laptop, checked on ORCD)
+    # R20c (Sanaa 2026-10-20, replaces R20b's 4 ulp): at most 1e-10 RELATIVE per value across hosts (golden made on the laptop)
     'default-path training bit-identical to 673d8444 (stored golden bytes, R20a)': [
         'tests/test_resume_d53.py::test_default_path_bit_identical_to_673d8444_golden']}
 CARRY_SCOPE = 'default path'                       # R20a: the carry covers the DEFAULT trainer path only
 CARRY_SCOPE_RULING = 'Supervisor R20a 2026-10-20 (under R19 autonomy; Sanaa may overrule)'
-R20B = 'R20b: cross-host ulp tolerance (<=4 ulp), Sanaa 2026-10-20'
-def CARRY_REPORT_FILE(): return _p('D5_carry_r20b_report.json')                 # written by the R20a test, read by carry
+R20C = 'R20c: relative tolerance 1e-10 (Sanaa 2026-10-20)'                   # replaces R20b (<= 4 ulp)
+def CARRY_REPORT_FILE(): return _p('D5_carry_r20c_report.json')                 # written by the R20a test, read by carry
 CARRY_NOT_COVERED = ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes']   # ML2 opt-ins NOT acceptance-tested
 
 def _run_carry_tests():
@@ -530,9 +530,9 @@ def carry(from_marker, run_tests=None):
         with open(CARRY_REPORT_FILE()) as fh: rep = json.load(fh)
         os.remove(CARRY_REPORT_FILE())
     except (OSError, ValueError): rep = None
-    tol = None if rep is None else dict(max_ulp_gap=rep.get('max_ulp_gap'), max_ulp_allowed=rep.get('max_ulp_allowed'), host=rep.get('host'),
-                                        golden=rep.get('golden'), golden_commit=rep.get('golden_commit'),
-                                        ruling=R20B if (rep.get('max_ulp_gap') or 0) > 0 else 'bit-identical (no tolerance used)')
+    rep = rep or {}                                     # R20c: the ruling is recorded always; the gaps when the test reported them
+    tol = dict(ruling=R20C, max_rel_gap=rep.get('max_rel_gap'), rel_tol=rep.get('rel_tol'), sensitivity_rel_init=rep.get('sensitivity_rel_init'),
+               sensitivity_rel_gap=rep.get('sensitivity_rel_gap'), host=rep.get('host'), golden=rep.get('golden'), golden_commit=rep.get('golden_commit'))
     from . import d53 as D
     tgt = _p(MARKER)
     if os.path.exists(tgt):
