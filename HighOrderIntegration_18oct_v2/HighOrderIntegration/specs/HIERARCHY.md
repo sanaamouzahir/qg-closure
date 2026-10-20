@@ -32,3 +32,10 @@ Run label: `<family>_<name>_<params>_kappa<k0>T<n>_<diff>_<kmode>_L<variant>[_<c
 - `benchmark/protocols.py` — rows carry `cost1d`, `sigma`, `spec`, `backend`; `run.py ladder` stores the bisection limit in `results/limits/<group>/`.
 - `benchmark/stability_regions.py`, `benchmark/figures.py` — F-S, F-M, F-E, F-D exactly as `specs/PLOT_CONVENTIONS_TEST.md`.
 - `specs/PLOT_CONVENTIONS_TEST.md`, `specs/sample_figures_mock.py` (the approved samples), `tests/test_campaign.py`.
+
+## Added 19 Oct (v5: operator form of $L$, sparse $\varphi$)
+- `equations/banded_operator.py::BandedOperator` — $L$ as diagonals + corner entries; `as_dense`, `is_operator`. `operators.banded_jacobian` returns one; `lowmach.L`, `acoustics.L` embed their blocks.
+- `integrators/linear/banded.py` — rewritten: band storage from the operator, Woodbury from the corners, `shifted(a, A, b)`, `_PhiOp` + shift-and-invert Krylov `phi_apply`; counter `nkryphi` (recorded only).
+- `integrators/base.py::Integrator._eye()` — the identity as an operator; every competitor forms `I - g h L` with it.
+- `linear/solvers.py::DenseExact.phi_dense`, `multigrid.py` — `as_dense` at the dense entry points (reference back-end unchanged).
+- `tests/test_operator.py` (30 tests); `tests/run_tests.py -k` matches file names too.

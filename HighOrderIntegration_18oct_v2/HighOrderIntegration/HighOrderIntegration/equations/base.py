@@ -28,6 +28,9 @@ class Equation:
         """partial derivative of f with respect to t (complex step); zero for autonomous problems."""
         if getattr(self, 'autonomous', True): return np.zeros_like(u)
         return np.imag(self.f(u, t + 1j * h)) / h
+    jac_bw = None       # half-bandwidth of the FULL Jacobian of f when f is a local stencil (then _jac probes it with
+                        # comb_period(n, jac_bw) tangents, v5); None = global coupling (F5: the diagnostic velocity is a cumulative
+                        # sum of the whole field; acoustics: the two fields sit M apart) -> dense Jacobian by n tangents
     def jac(self, u, t):
         n = u.size; J = np.empty((n, n))
         for j in range(n):

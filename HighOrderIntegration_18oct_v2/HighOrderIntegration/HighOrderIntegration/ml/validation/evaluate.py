@@ -1,6 +1,12 @@
 """ml/validation/evaluate.py — metrics of a trained estimator / predictor on the records of a split, per family,
 resolution M and step count Nt: estimator rms and max log10 error against the exact estimate; predictor: median and max of
-|u^ML - u_{n+1}| / |u^rational - u_{n+1}| and of the plain quintic's ratio.
+|u^ML - u_{n+1}| / |u^rational - u_{n+1}| and of the plain quintic's ratio, and the R16 predictor error in stop-tolerance
+units (predmetric.py; R19: an accuracy measure, not a pass count): q = ||u^ML - u_1|| / (0.1 e_prev) with its median, p95,
+fraction q < 1 and the max split into start-up and later records, near-0/0 records (rational error < max(1e-10 ||u_1||,
+tol_eff), tol_eff = max(0.1 e_prev, 1e-9 (1 + ||u_1||))) excluded and counted; the same q of the rational predictor (u^P of
+the record) on the same population (columns tolq_* and rat_tolq_*); and the R19 one-pass fraction (onepass_*), which needs
+the record-only stop fields: training / validation records generated before R19 do not have them, so onepass_frac is nan
+with onepass_note = 'stop fields missing' (never a fallback under the same name).
 
   python -m HighOrderIntegration.ml.validation.evaluate <split[,split2]> --estimator <name> --predictor <name> [--out file.csv]
 
@@ -17,6 +23,7 @@ from ... import paths
 from ...io.naming import parse_label
 from ..features import est_features, pred_channels3, quintic_u
 from ..models import Dense, Net, Conv1dP
+from . import predmetric
 from ..training import datasets
 
 def load_net(name):
@@ -58,33 +65,48 @@ def evaluate_estimator(name, recs, ewom=0.3):
     keys = sorted(set(agg) | set(skip))
     return {k: ((float(np.sqrt(np.mean(np.square(agg[k])))), float(np.abs(agg[k]).max())) if agg[k] else (float('nan'), float('nan'))) + (len(agg[k]), skip[k]) for k in keys}
 
-def evaluate_predictor(name, recs):
-    """{(family, M, Nt): (median ML/rat, max ML/rat, median quintic/rat, count, skipped)}"""
+def predictor_cells(name, recs):
+    """{(family, M, Nt): dict} with the ratio statistics (med_ratio, max_ratio, med_quintic_ratio, count, skipped) and the
+    adopted metric (tolq_<field>, rat_tolq_<field>, fields predmetric.FIELDS). Records need predmetric.annotate (done
+    here when missing: then k and e_prev come from the order of recs, which must be the stored step order)."""
+    if recs and '_eprev' not in recs[0]: predmetric.annotate(recs)
     net, meta = load_net(name); CH = list(meta.get('channels', range(10)))
-    agg = collections.defaultdict(list); skip = collections.Counter()
+    agg = collections.defaultdict(list); skip = collections.Counter(); qml = collections.defaultdict(list); qrat = collections.defaultdict(list); pe = collections.defaultdict(list)
     for r in recs:
         k = _key(r)
         ch, sQ = pred_channels3(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h']), r['kappa'], float(r['dx']))
         if not (np.all(np.isfinite(ch)) and np.all(np.isfinite(sQ))): skip[k] += 1; continue
         uQ = quintic_u(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h'])); uML = uQ + sQ * net.forward(ch[CH][None])[0, 0]
-        e_rat = np.linalg.norm(r['uP'] - r['u1']) + 1e-300
-        a, b = np.linalg.norm(uML - r['u1']) / e_rat, np.linalg.norm(uQ - r['u1']) / e_rat
+        d_rat = float(np.linalg.norm(r['uP'] - r['u1'])); e_rat = d_rat + 1e-300; d_ml = float(np.linalg.norm(uML - r['u1']))
+        a, b = d_ml / e_rat, np.linalg.norm(uQ - r['u1']) / e_rat
         if not (np.isfinite(a) and np.isfinite(b)): skip[k] += 1; continue
-        agg[k].append((a, b))
-    keys = sorted(set(agg) | set(skip)); nan = float('nan')
-    return {k: ((float(np.median([a for a, _ in agg[k]])), float(max(a for a, _ in agg[k])), float(np.median([b for _, b in agg[k]]))) if agg[k] else (nan, nan, nan)) + (len(agg[k]), skip[k]) for k in keys}
+        agg[k].append((a, b)); qml[k].append(predmetric.record_q(r, d_ml, d_rat)); qrat[k].append(predmetric.record_q(r, d_rat, d_rat)); pe[k].append((r, d_ml))
+    keys = sorted(set(agg) | set(skip)); nan = float('nan'); out = {}
+    for k in keys:
+        A = agg[k]
+        d = dict(med_ratio=float(np.median([a for a, _ in A])) if A else nan, max_ratio=float(max(a for a, _ in A)) if A else nan,
+                 med_quintic_ratio=float(np.median([b for _, b in A])) if A else nan, count=len(A), skipped=skip[k])
+        d.update(predmetric.columns('tolq', predmetric.summarize(qml[k]))); d.update(predmetric.columns('rat_tolq', predmetric.summarize(qrat[k]))); d.update(predmetric.onepass(pe[k]))
+        out[k] = d
+    return out
+
+def evaluate_predictor(name, recs):
+    """{(family, M, Nt): (median ML/rat, max ML/rat, median quintic/rat, count, skipped)} (the ratio view of predictor_cells)"""
+    return {k: (d['med_ratio'], d['max_ratio'], d['med_quintic_ratio'], d['count'], d['skipped']) for k, d in predictor_cells(name, recs).items()}
 
 if __name__ == '__main__':
     a = sys.argv[1:]; split = a[0]; opt = lambda k: a[a.index(k) + 1] if k in a else None
-    recs = datasets.clean(datasets.load_many(split, role='eval')); out_rows = []      # role eval: may read data/test (gate, R2)
+    recs = datasets.load_many(split, role='eval')                                      # role eval: may read data/test (gate, R2)
+    recs = datasets.clean(predmetric.annotate(recs)); out_rows = []                   # k, e_prev from the raw step order, BEFORE clean
     if opt('--estimator'):
         print('estimator', opt('--estimator'), '(family, M, Nt): rms log-error, max, count, skipped')
         for k, v in evaluate_estimator(opt('--estimator'), recs).items():
             print(f'  {k}: {v[0]:.3f} {v[1]:.2f} {v[2]} {v[3]}'); out_rows.append(dict(split=split, kind='estimator', model=opt('--estimator'), family=k[0], M=k[1], Nt=k[2], rms_log=v[0], max_log=v[1], count=v[2], skipped=v[3]))
     if opt('--predictor'):
-        print('predictor', opt('--predictor'), '(family, M, Nt): median ML/rational, max, median quintic/rational, count, skipped')
-        for k, v in evaluate_predictor(opt('--predictor'), recs).items():
-            print(f'  {k}: {v[0]:.3f} {v[1]:.2f} {v[2]:.3f} {v[3]} {v[4]}'); out_rows.append(dict(split=split, kind='predictor', model=opt('--predictor'), family=k[0], M=k[1], Nt=k[2], med_ratio=v[0], max_ratio=v[1], med_quintic_ratio=v[2], count=v[3], skipped=v[4]))
+        print('predictor', opt('--predictor'), '(family, M, Nt): q = |u_ML - u_1| / (0.1 e_prev): median, p95, frac < 1, max start / later, n, no e_prev, excluded 0/0 | median ML/rational, max, count, skipped')
+        for k, v in predictor_cells(opt('--predictor'), recs).items():
+            print(f"  {k}: {v['tolq_med']:.3g} {v['tolq_p95']:.3g} {v['tolq_frac_lt1']:.2f} {v['tolq_max_start']:.3g}/{v['tolq_max_later']:.3g} {v['tolq_n']} {v['tolq_n_no_eprev']} {v['tolq_n_excl_00']} | {v['med_ratio']:.3f} {v['max_ratio']:.2f} {v['count']} {v['skipped']}")
+            out_rows.append(dict(split=split, kind='predictor', model=opt('--predictor'), family=k[0], M=k[1], Nt=k[2], **v))
     out = opt('--out')
     if out_rows:
         if not out or not os.path.dirname(out):

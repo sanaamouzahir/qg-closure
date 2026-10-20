@@ -6,7 +6,8 @@
 #SBATCH --time=12:00:00
 #SBATCH --array=0-23                          # one task = one validation setting (splits.settings('val'), 24), its full ladder
 #SBATCH --output=logs/apost_%A_%a.out
-# A-posteriori validation simulations (Sanaa R8 lane 4): ML scheme vs SANAA-5 without ML (SANAA5-noML), Krylov back-end.
+# A-posteriori validation simulations (Sanaa R8 lane 4): ML scheme vs SANAA-5 without ML (SANAA5-num, R17), v5 back-end
+# (Banded + stencil Jacobian, the benchmark selection; HOI_BACKEND=krylov only for a cross-check).
 # usage (from the repo root; logs/ must exist before sbatch):
 #   mkdir -p logs
 #   ML=SANAA5-ML-v2 sbatch scripts/orcd_aposteriori.sbatch                     # production, once the v2 nets are in models/
@@ -16,7 +17,7 @@
 # A rerun of a task overwrites that setting's CSV. Before 2026-10-20 21:00, lower --time so the job ends before monthly_maint.
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"; mkdir -p logs
-ML=${ML:-SANAA5-ML-v2}; NOML=${NOML:-SANAA5-noML}
+ML=${ML:-SANAA5-ML-v2}; NOML=${NOML:-SANAA5-num}
 VENV=${VENV:-/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env}
 source "$VENV/bin/activate"
 export HOI_ROOT=${HOI_ROOT:-/home/sanaamz/scratch/HighOrderIntegration}

@@ -1,70 +1,144 @@
-"""benchmark/refcache.py — on-disk cache of the Radau reference solution (AGENT_SPEC E.1: at M >= 2048 compute it once per
-setting in a dedicated job, keep it on shared storage). Not a change to the reference: the SAME Equation.reference()
-(Radau, rtol 1e-12, atol 1e-13, dense output, identical semi-discretisation) is computed once and its OdeSolution pickled;
-install() puts it back into the equation's in-memory cache under the key reference() uses, so ref_at / stiffness_number /
-the exact multistep history read the identical object.
+"""benchmark/refcache.py — the reference solution of every benchmark row, its measured floor and its provenance
+(comparator-lane spec §1, Sanaa 19 Oct night; cache threshold M >= 512, R13).
 
-  python -m HighOrderIntegration.benchmark.refcache list  <group> [Mmin]           -> index, setting, cache path, present?
-  python -m HighOrderIntegration.benchmark.refcache build <group> <index> [Mmin]   -> compute + write one setting (skips if present)
+Reference = scipy Radau IIA (order 5, L-stable) on the identical semi-discretisation, rtol 1e-12, atol 1e-13 (REF_RTOL),
+dense output; the error of a run is therefore the time error only. The Radau Jacobian is the exact banded one (comb
+probing of Equation.jvp, operators.banded_jacobian, passed to Radau as a sparse matrix, so Radau factors it with a sparse
+LU) on every family with a stencil Jacobian (jac_bw); dense (Equation.jac, n tangents) on F5 (global coupling).
+Exception: F3 sindecay with n = 0 has the exact Cole-Hopf (Bessel series) solution, and BurgersConduction1D.ref_at already
+returns it; its row reference is that series (ref_kind 'cole_hopf'). NOTE: that is the PDE solution, not the semi-discrete
+one, so those errors include the spatial error; the distance Radau(semi-discrete) vs Cole-Hopf is recorded (ref_semidisc_dist).
+Floor: a second Radau at rtol 1e-10 (atol 1e-11); ref_floor := ||y_12(T) - y_10(T)|| / ||y_12(T)|| (measured, not assumed).
+For Cole-Hopf: the series truncation, ||CH_200(T) - CH_400(T)|| / ||CH_400(T)||.
+Provenance (row fields): ref_kind, ref_path (cache file | 'in-memory' | 'analytic'), ref_solver, ref_rtol, ref_atol,
+ref_floor, ref_hash (sha256 of u_ref(T), float64), ref_semidisc_dist (Cole-Hopf rows only).
+Cache: settings with M >= REF_CACHE_MMIN (512): one file per setting, built by the cache job (orcd_refcache.sbatch) and
+reused by every scheme; a missing file at M >= 512 is an error unless HOI_REF_INLINE=1. Below 512 the reference is computed
+in the task's process (both solves) and kept in memory.
 
-Cache file: <HOI_ROOT>/results/testing/pkl/ref_cache/<physics>__N<M>_t<T>_rtol1e-12.pkl (R7), written atomically (tmp + rename). Each file
-carries meta (spec, n, T, rtol, atol, scipy/numpy versions, u0 sha256, Radau nfev/njev/nlu, wall); install() refuses a file
-whose meta does not match the equation (no silent reuse)."""
-import os, sys, time, pickle, hashlib, numpy as np, scipy
+  python -m HighOrderIntegration.benchmark.refcache list  <group[,group...]> [Mmin=512]
+  python -m HighOrderIntegration.benchmark.refcache build <group[,group...]> <index> [Mmin=512]"""
+import os, sys, time, pickle, hashlib, math, numpy as np, scipy
 from ..ml.training import splits
 from ..io.naming import physics_label
 from .protocols import equation_spec, REF_RTOL
 from .. import paths
 
-ATOL = 1e-13          # Equation.reference default
+ATOL = 1e-13                      # Equation.reference default
+FLOOR_RTOL, FLOOR_ATOL = 1e-10, 1e-11
+REF_CACHE_MMIN = int(os.environ.get('HOI_REF_CACHE_MMIN', 512))
+KEY = lambda eq: ('ref', eq.T, REF_RTOL)
 
 def cache_path(eq, rtol=REF_RTOL):
     d = paths.results_dir('testing', 'pkl', 'ref_cache')
     return os.path.join(d, f"{physics_label(eq)}__N{getattr(eq, 'M', eq.n)}_t{float(eq.T):g}_rtol{rtol:g}.pkl")
 
-def _meta(eq, rtol):
+def kind(eq):
+    return 'cole_hopf' if (eq.family == 'F3' and getattr(eq, 'case', None) == 'sindecay' and float(getattr(eq, 'n_exp', 1.0)) == 0.0) else 'radau'
+
+def _to_sparse(A):
+    """BandedOperator (A[i, i + d] = diags[d][i], plus explicit corner entries) -> scipy csc"""
+    import scipy.sparse as sp
+    n = A.n; R, C, V = [], [], []
+    for d, a in A.diags.items():
+        i = np.arange(n); j = i + d; m = (j >= 0) & (j < n); R.append(i[m]); C.append(j[m]); V.append(np.asarray(a)[m])
+    for (i, j), v in A.corners.items(): R.append(np.array([i])); C.append(np.array([j])); V.append(np.array([v]))
+    return sp.csc_matrix((np.concatenate(V), (np.concatenate(R), np.concatenate(C))), shape=(n, n))
+
+def jac_fun(eq):
+    """Radau's Jacobian: exact banded (sparse) when the equation has a stencil Jacobian, dense otherwise (F5)"""
+    from ..equations import operators as op
+    bw = getattr(eq, 'jac_bw', None)
+    if bw is None: return (lambda t, u: eq.jac(u, t)), 'scipy Radau IIA (order 5), dense Jacobian (n tangents, Equation.jac)'
+    def J(t, u): return _to_sparse(op.banded_jacobian(lambda v: eq.jvp(u, v, t), eq.n, bw))
+    return J, f'scipy Radau IIA (order 5), exact banded Jacobian (comb probing, bw {bw}) as a sparse matrix'
+
+def radau(eq, rtol=REF_RTOL, atol=ATOL):
+    from scipy.integrate import solve_ivp
+    J, solver = jac_fun(eq); t0 = time.perf_counter()
+    sol = solve_ivp(lambda t, u: eq.f(u, t), (0.0, eq.T), eq.u0(), method='Radau', rtol=rtol, atol=atol, jac=J, dense_output=True)
+    if not sol.success: raise RuntimeError(f'reference Radau failed ({sol.message}) for {physics_label(eq)} M={eq.n}')
+    sol.wall_s = time.perf_counter() - t0; return sol, solver
+
+def _hash(u): return hashlib.sha256(np.ascontiguousarray(np.real(u), dtype=np.float64).tobytes()).hexdigest()
+def _rel(a, b): return float(np.linalg.norm(a - b) / max(np.linalg.norm(b), 1e-300))
+
+def _meta(eq):
     u0 = np.ascontiguousarray(eq.u0(), dtype=float)
-    return dict(spec=equation_spec(eq), n=int(eq.n), T=float(eq.T), rtol=float(rtol), atol=ATOL,
+    return dict(spec=equation_spec(eq), n=int(eq.n), T=float(eq.T), rtol=float(REF_RTOL), atol=ATOL,
                 u0_sha256=hashlib.sha256(u0.tobytes()).hexdigest(), scipy=scipy.__version__, numpy=np.__version__)
 
-def build(eq, rtol=REF_RTOL):
-    p = cache_path(eq, rtol)
+def compute(eq):
+    """(the rtol 1e-12 OdeSolution or None, meta with floor / solver / hash): both Radau solves; Cole-Hopf: the series"""
+    m = _meta(eq); m['kind'] = kind(eq)
+    sol, solver = radau(eq); s10, _ = radau(eq, FLOOR_RTOL, FLOOR_ATOL); yT = sol.sol(eq.T)
+    m.update(solver=solver, nfev=int(sol.nfev), njev=int(sol.njev), nlu=int(sol.nlu), nsteps=int(len(sol.t) - 1), wall_s=float(sol.wall_s),
+             wall_floor_s=float(s10.wall_s), radau_floor=_rel(yT, s10.sol(eq.T)), radau_hash=_hash(yT))
+    if m['kind'] == 'cole_hopf':
+        c200, c400 = eq.cole_hopf(eq.T, 200), eq.cole_hopf(eq.T, 400)
+        m.update(floor=_rel(c200, c400), hash=_hash(c200), semidisc_dist=_rel(yT, c200),
+                 solver_ref='Cole-Hopf Bessel series, 200 terms, Galilean shift (BurgersConduction1D.cole_hopf)')
+    else: m.update(floor=m['radau_floor'], hash=m['radau_hash'], semidisc_dist=math.nan, solver_ref=solver)
+    if not (np.all(np.isfinite(yT)) and np.isfinite(m['floor'])): raise RuntimeError(f'reference not finite for {physics_label(eq)} M={eq.n}')
+    return sol, m
+
+def build(eq):
+    p = cache_path(eq)
     if os.path.exists(p): return p, 'present'
     if not os.path.isdir(os.path.dirname(p)): os.makedirs(os.path.dirname(p), exist_ok=True)
-    t0 = time.perf_counter(); sol = eq.reference(rtol=rtol, atol=ATOL); wall = time.perf_counter() - t0
-    m = _meta(eq, rtol); m.update(nfev=int(getattr(sol, 'nfev', -1)), njev=int(getattr(sol, 'njev', -1)), nlu=int(getattr(sol, 'nlu', -1)),
-                                  nsteps=int(len(sol.t) - 1), wall_s=wall)
-    sol_dense = sol.sol
-    if sol_dense is None or not np.all(np.isfinite(sol.y[:, -1])): raise SystemExit(f'reference not finite / no dense output: {p}')
-    tmp = p + f'.tmp{os.getpid()}'
+    sol, m = compute(eq); tmp = p + f'.tmp{os.getpid()}'
     with open(tmp, 'wb') as fh: pickle.dump(dict(meta=m, sol=sol), fh, protocol=pickle.HIGHEST_PROTOCOL)
-    os.replace(tmp, p); return p, f'built in {wall:.0f} s, {m["nsteps"]} steps, nfev {m["nfev"]}, njev {m["njev"]}, nlu {m["nlu"]}'
+    os.replace(tmp, p)
+    return p, f"built: Radau {m['wall_s']:.0f} s + floor solve {m['wall_floor_s']:.0f} s, {m['nsteps']} steps, floor {m['floor']:.2e}"
 
-def install(eq, rtol=REF_RTOL):
-    """load the cached reference into eq's in-memory cache; returns True when installed, False when no file exists"""
-    p = cache_path(eq, rtol)
-    if not os.path.exists(p): return False
+def install(eq):
+    """load the cached reference into eq's in-memory cache; returns the meta, or None when no file exists"""
+    p = cache_path(eq)
+    if not os.path.exists(p): return None
     with open(p, 'rb') as fh: d = pickle.load(fh)
-    want = _meta(eq, rtol); got = d['meta']
+    want = _meta(eq); got = d['meta']
     bad = [k for k in want if got.get(k) != want[k]]
     if bad: raise RuntimeError(f'reference cache {p} does not match the equation in {bad}')
     if not hasattr(eq, '_cache'): eq._cache = {}
-    eq._cache[('ref', eq.T, rtol)] = d['sol']; return True
+    eq._cache[KEY(eq)] = d['sol']; eq._ref_source = p; d['meta']['path'] = p; return d['meta']
 
-def settings(group, Mmin=2048):
-    return [(i, st) for i, st in enumerate(splits.settings(group)) if int(st[1].get('M', 128)) >= Mmin]
+def prepare(eq, mmin=None):
+    """install the reference of eq (cache at M >= mmin, else computed here) and return its provenance row fields"""
+    mmin = REF_CACHE_MMIN if mmin is None else mmin; M = int(getattr(eq, 'M', eq.n))
+    m = install(eq)
+    if m is None:
+        if M >= mmin and os.environ.get('HOI_REF_INLINE', '') != '1':
+            raise FileNotFoundError(f'no reference cache {cache_path(eq)} (M = {M} >= {mmin}): run scripts/orcd_refcache.sbatch first, or HOI_REF_INLINE=1')
+        sol, m = compute(eq); m['path'] = 'in-memory'
+        if not hasattr(eq, '_cache'): eq._cache = {}
+        eq._cache[KEY(eq)] = sol; eq._ref_source = 'in-memory (benchmark/refcache.compute)'
+    ch = m['kind'] == 'cole_hopf'
+    return dict(ref_kind=m['kind'], ref_path='analytic (' + m['path'] + ' for the Radau check)' if ch else m['path'], ref_solver=m['solver_ref'],
+                ref_rtol=None if ch else m['rtol'], ref_atol=None if ch else m['atol'], ref_floor=m['floor'], ref_hash=m['hash'],
+                ref_radau_floor=m['radau_floor'], ref_semidisc_dist=m['semidisc_dist'], ref_scipy=m['scipy'])
+
+def settings(groups, Mmin=None):
+    """[(group, setting index, setting)] over a comma list of groups, M >= Mmin, one entry per cache file"""
+    Mmin = REF_CACHE_MMIN if Mmin is None else Mmin; out = []; seen = set()
+    for g in groups.split(','):
+        for i, st in enumerate(splits.settings(g)):
+            if int(st[1].get('M', 128)) < Mmin: continue
+            p = cache_path(splits.make_equation(st[0], st[1]))
+            if p in seen: continue
+            seen.add(p); out.append((g, i, st))
+    return out
 
 def main(argv):
-    cmd, group = argv[0], argv[1]
+    cmd, groups = argv[0], argv[1]
     if cmd == 'list':
-        Mmin = int(argv[2]) if len(argv) > 2 else 2048
-        for k, (i, (fam, kw, _)) in enumerate(settings(group, Mmin)):
-            p = cache_path(splits.make_equation(fam, kw)); print(k, i, fam, kw, p, os.path.exists(p))
+        Mmin = int(argv[2]) if len(argv) > 2 else None
+        for k, (g, i, (fam, kw, _)) in enumerate(settings(groups, Mmin)):
+            p = cache_path(splits.make_equation(fam, kw)); print(k, g, i, fam, kw, p, os.path.exists(p))
     elif cmd == 'build':
-        k = int(argv[2]); Mmin = int(argv[3]) if len(argv) > 3 else 2048; S = settings(group, Mmin)
-        if not 0 <= k < len(S): raise SystemExit(f'index {k} out of range: {len(S)} settings of {group} with M >= {Mmin}')
-        i, (fam, kw, _) = S[k]; eq = splits.make_equation(fam, kw)
-        print(f'setting {i} {fam} {kw} n={eq.n}', flush=True); p, how = build(eq); print(p, how, flush=True)
+        k = int(argv[2]); Mmin = int(argv[3]) if len(argv) > 3 else None; S = settings(groups, Mmin)
+        if not 0 <= k < len(S): raise SystemExit(f'index {k} out of range: {len(S)} settings of {groups} with M >= {Mmin or REF_CACHE_MMIN}')
+        g, i, (fam, kw, _) = S[k]; eq = splits.make_equation(fam, kw)
+        print(f'{g} setting {i} {fam} {kw} n={eq.n} kind={kind(eq)}', flush=True); p, how = build(eq); print(p, how, flush=True)
     else: raise SystemExit(__doc__)
 
 if __name__ == '__main__': main(sys.argv[1:])

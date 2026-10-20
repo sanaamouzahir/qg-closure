@@ -40,7 +40,7 @@ def test_curves_all_nonfinite_raises():
         try: plots.curves([m], root=d); raise AssertionError('should raise')
         except ValueError: pass
 
-def _eval_csv(path, models=('estimator3_v2', 'estimator3_clean')):
+def _eval_csv(path, models=('estimator3_v2', 'estimator3_jaxlegacy')):
     rows = []
     for m in models:
         for fam in ('F1', 'F3'):
@@ -70,6 +70,37 @@ def test_eval_figures_and_full_table():
         assert 'without a finite value' in cap and 'nothing is pooled' in cap
         c = list(csv.DictReader(open(P(root, 'validation', 'ev', 'eval_val_F1', 'csv'))))
         assert any(r['M'] == '1024' for r in c)
+
+def test_eval_legacy_ratio_csv_falls_back_to_ratio_panels():
+    """a CSV written before R16 (no tolq_* column) still plots, with the ratio panels, and the caption says so"""
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, 'ev.csv'); _eval_csv(f); root = os.path.join(d, 'fig'); plots.evaluation([f], name='ev', root=root)
+        cap = open(P(root, 'validation', 'ev', 'eval_val_F1', 'txt'), encoding='utf-8').read(); assert 'written before R16' in cap
+        c = list(csv.DictReader(open(P(root, 'validation', 'ev', 'eval_val_F1', 'csv')))); assert {r['metric'] for r in c} >= {'med_ratio', 'max_ratio'}
+
+def test_eval_adopted_metric_panels_and_dropped_models():
+    """R16: predictor panels draw q = |u_ML - u_1| / (0.1 e_prev) (median, p95, fraction < 1 on a linear axis, max later and
+    start-up); rows of the 'clean' 18 Oct nets are dropped from figures and table, and counted"""
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, 'ev.csv'); rows = []
+        for m in ('predictor3_v2', 'predictor3_small_h3_clean'):
+            for M in (128, 512):
+                for Nt in (8, 16, 32):
+                    rows.append(dict(split='val', kind='predictor', model=m, family='F2', M=M, Nt=Nt, med_ratio=2.0, max_ratio=5.0, med_quintic_ratio=4.0,
+                                     count=10, skipped=0, tolq_n=8, tolq_med=300.0, tolq_p95=900.0, tolq_frac_lt1=0.0 if Nt < 32 else 0.25,
+                                     tolq_max_start=2e3, tolq_max_later=1e3, tolq_n_start=2, tolq_n_later=6, tolq_n_no_eprev=1, tolq_n_excl_00=1,
+                                     rat_tolq_med=150.0, rat_tolq_frac_lt1=0.0))
+        with open(f, 'w', newline='') as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
+        root = os.path.join(d, 'fig'); plots.evaluation([f], name='ev', root=root)
+        c = list(csv.DictReader(open(P(root, 'validation', 'ev', 'eval_val_F2', 'csv'))))
+        assert {r['metric'] for r in c} == {'tolq_med', 'tolq_p95', 'tolq_frac_lt1', 'tolq_max_later', 'tolq_max_start'}
+        assert {r['model'] for r in c} == {'predictor3_v2'}
+        assert sum(1 for r in c if r['metric'] == 'tolq_frac_lt1' and float(r['value']) == 0.0) == 4      # zeros kept (linear axis)
+        cap = open(P(root, 'validation', 'ev', 'eval_val_F2', 'txt'), encoding='utf-8').read()
+        assert '0.1 e_prev' in cap and "{'predictor3_small_h3_clean': 6}" in cap
+        tab = open(P(root, 'validation', 'ev', 'table', 'md'), encoding='utf-8').read()
+        assert sum(1 for ln in tab.splitlines() if ln.startswith('| val |')) == 6 and 'tolq_max_start' in tab and 'small_h3_clean' not in tab.split('Dropped')[0]
 
 def test_eval_estimator_only_csv():
     with tempfile.TemporaryDirectory() as d:

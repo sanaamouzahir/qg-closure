@@ -9,7 +9,7 @@ class SDIRK3(Integrator):
     name = 'SDIRK3'; family = 'implicit'; order = 3; nhist = 0
     g = 0.4358665215084590
     def step(self, t, h):
-        g = self.g; un = self.hist[-1][1]; I = np.eye(self.n); Ln = self._L(un)
+        g = self.g; un = self.hist[-1][1]; I = self._eye(); Ln = self._L(un)
         b1 = -(6 * g * g - 16 * g + 1) / 4; b2 = (6 * g * g - 20 * g + 5) / 4
         A = [[g, 0, 0], [(1 - g) / 2, g, 0], [b1, b2, g]]; c = [g, (1 + g) / 2, 1.0]
         F = []
@@ -29,7 +29,7 @@ class Enright2(Integrator):
     name = 'Enright2'; family = 'implicit'; order = 4; nhist = 1
     def step(self, t, h):
         un, um = self.hist[-1][1], self.hist[-2][1]; tn, tm, tn1 = self.hist[-1][0], self.hist[-2][0], t + h
-        fn, fm = self._f(un, tn), self._f(um, tm); I = np.eye(self.n); Fbox = [None, None]   # f cached at the Newton iterate (16 Oct fix: it was re-evaluated per Krylov vector)
+        fn, fm = self._f(un, tn), self._f(um, tm); I = self._eye(); Fbox = [None, None]   # f cached at the Newton iterate (16 Oct fix: it was re-evaluated per Krylov vector)
         def G(u):
             fu = self._f(u, tn1); Fbox[0] = u; Fbox[1] = fu; fd = self._jvp(u, fu, tn1) + self._ft(u, tn1)
             return u - un - h * (29 / 48 * fu + 5 / 12 * fn - 1 / 48 * fm) + h * h / 8 * fd

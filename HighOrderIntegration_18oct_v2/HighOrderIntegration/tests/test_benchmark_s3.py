@@ -9,7 +9,10 @@ from HighOrderIntegration.io.records import read_rows
 
 @pytest.fixture
 def results(monkeypatch):
-    monkeypatch.setattr(paths, 'RESULTS', tempfile.mkdtemp()); return paths.RESULTS
+    monkeypatch.setattr(paths, 'RESULTS', tempfile.mkdtemp())
+    for v in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): monkeypatch.setenv(v, '1')     # the comparator-lane row checklist
+    monkeypatch.setattr(group, 'REPEATS', 1); monkeypatch.setattr(group, 'WARMUP', 0)
+    return paths.RESULTS
 
 def test_limit_path_is_the_file_save_limit_writes(results):
     p = Heater1D(M=32)
@@ -59,7 +62,7 @@ def test_resumed_pair_keeps_limit_and_rerun_overwrites(results, monkeypatch):
 def test_refcache_roundtrip_identical_and_refuses_other_setting(results, monkeypatch):
     a = Heater1D(M=32); p, how = refcache.build(a); assert os.path.exists(p) and how.startswith('built')
     assert refcache.build(Heater1D(M=32))[1] == 'present'
-    b = Heater1D(M=32); assert refcache.install(b); c = Heater1D(M=32)
+    b = Heater1D(M=32); assert refcache.install(b); c = Heater1D(M=32); refcache.prepare(c, mmin=10 ** 9)      # c: the same banded Radau, computed here
     for t in (0.0, 0.4 * c.T, c.T): assert np.array_equal(b.ref_at(t), c.ref_at(t))
     assert protocols.stiffness_number(b) == protocols.stiffness_number(c)
     r1, r2 = protocols.run_one(b, 'ARK3', 32), protocols.run_one(c, 'ARK3', 32); assert r1['err'] == r2['err'] and r1['cost'] == r2['cost']

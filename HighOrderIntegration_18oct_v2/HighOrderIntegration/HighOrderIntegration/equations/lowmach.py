@@ -57,7 +57,7 @@ class LowMachHeatedGas1D(Equation):
             B = op.banded_jacobian(lin, self.M, bw)
         else:
             B = op.banded_jacobian(lambda v: op.jvp_complex(lambda TT: self.stiff(TT, p0), T, v), self.M, bw)
-        Lm = np.zeros((self.n, self.n)); Lm[:self.M, :self.M] = B
+        Lm = B.embed(self.n)                                   # the p0 slot carries no stiff term (v5: operator form)
         if self.Lvar == 'lagged':
             out = self._L_prev if self._L_prev is not None else Lm; self._L_prev = Lm; return out
         return Lm

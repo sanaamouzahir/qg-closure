@@ -47,7 +47,7 @@ class BurgersConduction1D(Diffusive1D):
 class BistableBurgers1D(BurgersConduction1D):
     family = 'F4'; name = 'bistable'
     PARAMS = (('r', 'r'), ('a', 'a'), ('eps', 'eps'))
-    def __init__(self, M=128, kappa0=0.05, T=2.0, r=4.0, a=1.4, eps=0.05, n_exp=1.0, conv='upw5', **kw):
+    def __init__(self, M=128, kappa0=0.05, T=5.0, r=4.0, a=1.4, eps=0.05, n_exp=1.0, conv='upw5', **kw):   # T = 5 (Sanaa 19 Oct): saturated plateaus + fronts (t ~ 3-4); was 2
         super().__init__(M=M, kappa0=kappa0, T=T, case='smooth', mean=a, amp=eps, n_exp=n_exp, conv=conv, **kw)
         self.r, self.a, self.eps = r, a, eps; self.PARAMS = BistableBurgers1D.PARAMS
     def u0(self): return self.a + self.eps * (np.sin(self.x) + 0.5 * np.sin(2 * self.x))

@@ -12,8 +12,8 @@ results/testing/{png,pdf,csv,md}/<group>/<stem>.<ext> (paths.results_dir).
 
 Rules enforced here (not optional): one fixed hue per scheme; SANAA thick blue; solid = set by accuracy, dashed = set by
 stability, a ladder-cap point solid; no markers; legend = schemes present in the panel; math-only labels and titles
-(the setting's equation); both currencies; log axes; isolated points as short ticks; ETDRK4/EXPRB43 absent beyond
-M = 512 because their rows do not exist there."""
+(the setting's equation); both currencies; log axes; isolated points as short ticks; EXPRB43 absent on F5 beyond
+M = 512 because those rows do not exist there (v5)."""
 import os, sys, json, csv, math, collections, numpy as np
 import matplotlib, matplotlib.ticker
 matplotlib.use('Agg')
@@ -195,13 +195,14 @@ def _dt_max(group, rs, nm):
     written by benchmark/group.py and run.py ladder); capped = the ladder's coarsest rung was already stable. A missing
     limits file is an error: the coarsest stable rung is not the stability limit, so there is no fallback to it."""
     return _limit(group, rs, nm, missing='raise')        # cost.dt_max: the one reader, shared with compare.py (M1)
-def fig_D(group, families=('F1', 'F2', 'F5'), targets=TARGETS):
+CAP_FAMILIES = ('F3', 'F4', 'F6')      # R13: dashed cap line dt_C (q_loc = 1, benchmark/envelope.py) on the convective families
+def fig_D(group, families=('F1', 'F2', 'F3', 'F4', 'F5', 'F6'), targets=TARGETS):
     plt.rcParams.update(STYLE); rows = read_rows(paths.rows_dir(group)); G = _groups(rows); outs = []
     for fam in families:
         keys = sorted(k for k, rs in G.items() if rs[0]['family'] == fam)
         if not keys: continue
         fig, axes = plt.subplots(1, 1 + len(targets), figsize=(3.3 * (1 + len(targets)), 3.5), sharex=True, sharey=True, constrained_layout=True)
-        present = set(); csv_rows = []; sig_all = []
+        present = set(); csv_rows = []; sig_all = []; caps = {}
         by_phys = collections.defaultdict(list)
         for (phys, M) in keys: by_phys[phys].append(M)
         for nm in FIGURE_SET:
@@ -210,23 +211,28 @@ def fig_D(group, families=('F1', 'F2', 'F5'), targets=TARGETS):
                 for M in sorted(Ms):
                     rs = G[(phys, M)]; mine = [r for r in rs if r['scheme'] == nm]
                     sig = next((float(r['sigma']) for r in rs if _fin(r.get('sigma')) and r['sigma'] > 0), None)
+                    cap = next((float(r['dt_cap']) for r in rs if _fin(r.get('dt_cap')) and r['dt_cap'] > 0), None)
+                    if fam in CAP_FAMILIES and sig is not None and cap is not None: caps[(phys, M)] = (float(sig), cap)
                     if not mine or sig is None: continue
                     dtm, capped = _dt_max(group, mine, nm); dts = [_dt_at(mine, t) for t in targets]
                     if dtm is None: continue
                     pts.append((float(sig), dtm, capped, dts)); sig_all.append(float(sig))
-                    csv_rows.append((phys, M, float(sig), nm, dtm, capped, *[_blank(d) for d in dts], f"{phys}__N{M}_*__{nm}.csv"))
+                    csv_rows.append((phys, M, float(sig), nm, dtm, capped, *[_blank(d) for d in dts], _blank(caps.get((phys, M), (None, None))[1]), f"{phys}__N{M}_*__{nm}.csv"))
                 if not pts: continue
                 present.add(nm); pts.sort(key=lambda p: p[0]); s = [p[0] for p in pts]
                 _plot_series(axes[0], s, [p[1] for p in pts], ['interp'] * len(pts), nm)
                 for k, ax in enumerate(axes[1:]): _plot_series(ax, s, [_nan(p[3][k]) for p in pts], ['interp'] * len(pts), nm)
         if not present: plt.close(fig); continue
+        for phys in sorted({p for p, _ in caps}):                  # the cap dt_C(sigma) of each physics, dashed, on every panel
+            cp = sorted(v for (p, _), v in caps.items() if p == phys)
+            for ax in axes: ax.plot([c[0] for c in cp], [c[1] for c in cp], ls='--', color='k', lw=0.9)
         lo, hi = min(sig_all) / 2, max(sig_all) * 2; sg = np.logspace(math.log10(lo), math.log10(hi), 50); axes[0].plot(sg, C_RK3 / sg, color='0.6', lw=0.8)
         axes[0].set_title(r'$\Delta t_{\max}$'); axes[0].set_ylabel(r'$\Delta t$')
         for ax, tgt in zip(axes[1:], targets): ax.set_title(rf'$\Delta t\,(\|e\|=10^{{{int(round(math.log10(tgt)))}}})$')
         for ax in axes: ax.set_xscale('log'); ax.set_yscale('log'); ax.set_xlabel(r'$\sigma=\max_t 4\kappa_{\max}/\Delta x^2$'); ax.set_xlim(lo, hi); ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
         _legend(axes[0], present, loc='lower left', fontsize=7); fig.suptitle('$' + EQ[fam] + '$', fontsize=10)
         out = (group, f'F-D_{fam}'); png = _save(fig, out)
-        _write_csv(_fig(*out, 'csv'), ['physics', 'M', 'sigma', 'scheme', 'dt_max', 'capped'] + [f'dt_at_{t:.0e}' for t in targets] + ['source_rows'], csv_rows); outs.append(png)
+        _write_csv(_fig(*out, 'csv'), ['physics', 'M', 'sigma', 'scheme', 'dt_max', 'capped'] + [f'dt_at_{t:.0e}' for t in targets] + ['dt_cap', 'source_rows'], csv_rows); outs.append(png)
     return outs
 
 def make_all(group):

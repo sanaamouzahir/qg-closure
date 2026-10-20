@@ -7,7 +7,8 @@ computed for training data (it is not needed and is the expensive part).
   python -m HighOrderIntegration.ml.training.datasets generate <split> [--scheme rHEM3] [--limit K] [--workers W]
   python -m HighOrderIntegration.ml.training.datasets generate_index <split> <i> [--retry-failed]
   python -m HighOrderIntegration.ml.training.datasets count <split>        (reads meta.json only, never the records)
-  python -m HighOrderIntegration.ml.training.datasets qc <split>
+  python -m HighOrderIntegration.ml.training.datasets qc <split>        exit 0 = complete and clean, 3 = R3/R3b STOP,
+                                                                         4 = incomplete (failed, missing or pending runs)
   python -m HighOrderIntegration.ml.training.datasets array_plan <split> [--chunk 400]   (Slurm chunks: scripts/orcd_generate.sbatch)
 Resumable: a run whose folder has meta.json is skipped, except a FAILED run (finished = false) when retry_failed /
 --retry-failed is given: it is run again and its earlier fail messages are kept in meta['previous_fails'].
@@ -45,7 +46,12 @@ def assert_role(split, role, folders=()):
 # inexact L stays excluded from train / val, checked by leak_audit.audit). T0, T4, T7 and the benchmark-ladder groups
 # T0campaign / T3sweep are rows, never records.
 RECORD_TEST_GROUPS = ('T1', 'T2', 'T3', 'T5', 'T6')
-BANDED_FROM_M = 2048          # M >= 2048 (T3 only): Banded back-end (dense LU is O(M^3)); counts identical to KrylovRational
+BANDED_FROM_M = 2048          # train / val at M >= 2048: Banded back-end (dense LU is O(M^3)); below it KrylovRational, AS FROZEN (the
+                              # 673d8444 data; counts agree with Banded only up to rule R15: one flipped step decision at most)
+def generator_backend(split, M):
+    """the linear back-end of a record run. Test groups (data/test/<group>) ALWAYS use Banded with the banded Jacobian (R9:
+    test records are v5 runs). Train / val keep the frozen choice: Krylov below BANDED_FROM_M, Banded at or above it."""
+    return Banded if (paths.is_test_split(split) or M >= BANDED_FROM_M) else KrylovRational
 def check_record_split(split, allow_parked=False):
     if paths.is_test_split(split) and split not in RECORD_TEST_GROUPS and not allow_parked:
         raise ValueError(f'{split} gets no records (ruling R2: record test groups are {RECORD_TEST_GROUPS}); allow_parked=True to override')
@@ -61,10 +67,15 @@ def empty_reason(counters):
     if all_first_step_rejected(c): return f'all {n} steps rejected in first-step mode (nsubfb={sub}, nfirstest={fe})'
     return f'0 records from {n} steps: not all rejected in first-step mode (nsubfb={sub}, nfirstest={fe}, ninadm={inadm})'
 
-RECORD_KEYS = ('h', 't', 'un', 'um', 'uq', 'fn', 'fm', 'fq', 'uP', 'u1', 'alpha', 'e_sharp', 'e_bound', 'kappa', 'upp', 'dx', 'ncorr')
+RECORD_KEYS_673D = ('h', 't', 'un', 'um', 'uq', 'fn', 'fm', 'fq', 'uP', 'u1', 'alpha', 'e_sharp', 'e_bound', 'kappa', 'upp', 'dx', 'ncorr')   # the 673d8444 fields
+# R19 stop fields (record-only in the scheme; rhem3 corrections()): rate0 = the rate used at the first correction, npass, nd1 =
+# ||du_1||, e_prev_used, theta. APPENDED (every 673d8444 field stays byte-identical); lane 1b's tolerance loss needs them, so
+# training data must be regenerated to carry them (only when the 1b lane runs). Records written before have none of them.
+STOP_RECORD_KEYS = ('rate0', 'npass', 'nd1', 'e_prev_used', 'theta')
+RECORD_KEYS = RECORD_KEYS_673D + STOP_RECORD_KEYS
 
 def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, retry_failed=False):
-    eq = splits.make_equation(family, kw); out = []; backend = Banded if kw.get('M', 128) >= BANDED_FROM_M else KrylovRational
+    eq = splits.make_equation(family, kw); out = []; backend = generator_backend(split, kw.get('M', 128))
     if ladder and ladder[0] == 'tol': return out            # adaptive (T7) settings have no constant-step records
     for Nt in ladder:
         label = run_label(eq, Nt=Nt); d = os.path.join(paths.data_dir(split, family), label); mp = os.path.join(d, 'meta.json'); prev = None
@@ -253,6 +264,16 @@ def qc(split):
     return dict(done=dict(done), failed=dict(failed), missing=dict(missing), records=dict(nrec), fails=[lab for lab, _ in fails], fail_messages=dict(fails), expected=expected, empty=dict(empty), empties=empties,
                 empty_table=empty_table, next_rung=next_rung, stop=stop)
 
+QC_OK, QC_STOP, QC_INCOMPLETE = 0, 3, 4
+
+def qc_exit_code(q):
+    """the CLI exit code of a qc() result (stage-3b review, 19 Oct: qc exited 0 with failed / missing / pending runs):
+    3 = STOP (rulings R3 / R3b; takes precedence), 4 = incomplete (any failed run, or any run not on disk yet = missing /
+    pending), 0 = every expected run finished and no STOP"""
+    if q['stop']: return QC_STOP
+    if sum(q['failed'].values()) or sum(q['missing'].values()) or q['fails']: return QC_INCOMPLETE
+    return QC_OK
+
 def count_on_disk(split):
     """records on disk from meta.json only (never loads records.npz: the train split is ~14 GB of arrays)"""
     n = 0; base = paths.data_dir(split)
@@ -277,7 +298,7 @@ if __name__ == '__main__':
     elif cmd == 'count': print(split, 'settings', len(splits.settings(split)), 'runs', splits.size(split), 'records on disk', count_on_disk(split))
     elif cmd == 'array_plan':
         for r in array_plan(split, chunk=opt('--chunk', 400, int)): print(r['chunk'], r['mem'], r['time'], r['offset'], r['stride'], r['ntasks'], f"{r['first']}-{r['last']}")
-    elif cmd == 'qc': sys.exit(3 if qc(split)['stop'] else 0)
+    elif cmd == 'qc': sys.exit(qc_exit_code(qc(split)))
 
 # ==================================================================================================================
 # Streaming loader and balanced subsample for the JAX trainers (spec D.1, D.3). Appended by the trainer agent (S2).

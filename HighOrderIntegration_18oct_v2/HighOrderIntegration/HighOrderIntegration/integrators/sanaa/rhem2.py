@@ -115,7 +115,7 @@ class RHEM2(Integrator, _Split):
             return u - Einv.apply(r + self._horner(Xv, self._comb([(EW1_, fu, h), ([0.0] + list(EW1_), u, -1.0), (EWd1, Jfu, h * h), ([0.0] + list(EWd1), fu, -h)])))
         def Jg(u):
             L, Einv = S[0]['L'], S[0]['Einv']
-            X = h * L; I = np.eye(self.n); J = self._jac(u, t1); JmL = J - L
+            X = h * L; I = self._eye(); J = self._jac(u, t1); JmL = J - L
             return I - Einv.mat @ (h * (_polymat(EW1_, X) @ JmL) + h * h * (_polymat(EWd1, X) @ (JmL @ J)))
         def jmv(u, v):
             L, Xv, Einv = S[0]['L'], S[0]['Xv'], S[0]['Einv']
@@ -263,10 +263,10 @@ class RHEM2(Integrator, _Split):
         changing the constant-step protocol. Counter: nsubfb (steps redone)."""
         if not self.opts.get('substep_fallback', True): return self._step_core(t, h)
         if self.n >= 1024: import gc; gc.collect()          # 1-D harness only: dense operators of the previous step are cyclic garbage (closures); collect before allocating new ones
-        c0 = self.c.cost(n=self.n)
+        c0 = self.c.decision_work(self.n)                 # frozen 18 Oct work measure: decisions never read the accounting (v5 merge)
         rec = self.opts.get('record'); nrec0 = len(rec) if rec is not None else 0
         try:
-            k0 = self.c.nnewton; u = self._step_core(t, h); self._auto_record(self.c.cost(n=self.n) - c0, self.c.nnewton - k0)
+            k0 = self.c.nnewton; u = self._step_core(t, h); self._auto_record(self.c.decision_work(self.n) - c0, self.c.nnewton - k0)
             if np.all(np.isfinite(u)) and np.linalg.norm(u) <= 1e6 * (1 + np.linalg.norm(self.hist[-1][1])) and self.p.admissible(u): return u
             self.c.ninadm += 1                        # an inadmissible accepted state (e.g. u <= 0 with kappa = u^3) is a rejected step
         except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError): pass
@@ -379,7 +379,7 @@ class RHEM2(Integrator, _Split):
                 Nd = self._jvp(u, fu, tn1) - self._Lv(L, fu) + self._ft(u, tn1); terms.append((EWd, Nd, h * h))
             itol('corr'); return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb(terms)))
         def Jg(u):        # dense Newton matrix (dense backend only; forming it is not charged beyond the n tangents of J)
-            d = S[0]; L, X = d['L'], h * d['L']; I = np.eye(self.n)
+            d = S[0]; L, X = d['L'], h * d['L']; I = self._eye()
             J = self._jac(u, tn1); JmL = J - L
             M = h * (_polymat(EW1, X) @ JmL)
             if herm: M = M + h * h * (_polymat(EWd, X) @ (JmL @ J))
@@ -436,17 +436,17 @@ class RHEM2(Integrator, _Split):
             # action-free O(h^5) predictor u_Q = u_H - 2D in units of the curvature defect s_E; no action, no new f
             from ...ml.features import pred_channels2
             Ndn_un = self._Jf_ft(un, tn) - self._Lv(L_un, fn)              # one L-application instead of the full set-up at u_n
-            ch, uQ, sE = pred_channels2(un, um, fn, fm, self._Jf_ft(un, tn), Ndn_un, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
+            ch, uQ, sE = self._feat(pred_channels2, un, um, fn, fm, self._Jf_ft(un, tn), Ndn_un, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
             net, meta = self._ml_pred; self.c.nMAC += meta['macs_per_point'] * self.n
-            out = net.forward(ch[meta['channels']][None, :, :])[0, 0]; uP = uQ + sE * out
+            out = self._nn(net, ch[meta['channels']][None, :, :])[0, 0]; uP = uQ + sE * out
             self._ml_diag = dict(sE=sE, s_max=float(np.abs(un - um).max()), out_max=float(np.abs(out).max()), out_rms=float(np.sqrt(np.mean(out ** 2))),
                                  dQ=float(np.linalg.norm(uQ - un)), dlin=float(np.linalg.norm(un - um)), dP=float(np.linalg.norm(uP - un)))
         elif pmode == 'ml1':
             # v1 (kept for the record): CNN on 7 channels -> (u_{n+1} - u_n)/s; its error is a fixed fraction of the increment
             from ...ml.features import pred_channels
-            ch, sc = pred_channels(un, um, fn, fm, setup0()['Ndn'], h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
+            ch, sc = self._feat(pred_channels, un, um, fn, fm, setup0()['Ndn'], h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
             net, meta = self._ml_pred; self.c.nMAC += meta['macs_per_point'] * self.n
-            uP = un + sc * net.forward(ch[None, :, :])[0, 0]
+            uP = un + sc * self._nn(net, ch[None, :, :])[0, 0]
         elif pmode == 'quartic':
             # action-free O(h^5) predictor: cubic Hermite of u corrected by its curvature defect (uses the cached u_tt = J f + f_t)
             from ...ml.features import quartic_u
@@ -610,10 +610,11 @@ class RHEM2(Integrator, _Split):
             if self.opts.get('est', 'exact') == 'ml':
                 # learned estimate: MLP on 9 cheap features (two FFTs + norms), no action; exact estimate every est_check steps for the log
                 from ...ml.features import est_features
-                feats, eb, es = est_features(alpha, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
+                feats, eb, es = self._feat(est_features, alpha, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0), counters=self.c)   # counts its FFTs (nfft, nrfft)
                 net, meta = self._ml_est
-                self.c.nMAC += meta['macs'] + 12 * alpha.size      # MLP MACs + ~two FFTs
-                self.e_prev = float(eb * 10 ** min(0.0, net.forward(((feats - meta['mu']) / meta['sd'])[None, :])[0, 0])); self.e_log.append((tn1, self.e_prev))   # e_sharp <= e_bound always (|E^-1| <= 1 on the left half-plane): clip
+                self.c.nMAC += meta['macs']                        # the MLP forward pass (Sanaa ruling 19 Oct: no '+12 n' FFT estimate)
+                self.c._mac_extra += 12 * alpha.size               # decision_work only (the 18 Oct measure the pred='auto' switch reads); never recorded
+                self.e_prev = float(eb * 10 ** min(0.0, self._nn(net, ((feats - meta['mu']) / meta['sd'])[None, :])[0, 0])); self.e_log.append((tn1, self.e_prev))   # e_sharp <= e_bound always (|E^-1| <= 1 on the left half-plane): clip
                 if (self._nest % int(self.opts.get('est_check', 8))) == 0:
                     itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(self.EWom, alpha, 1.0)])))
                     self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev))

@@ -144,8 +144,9 @@ def test_campaign_ladder_and_dense_phi_cap():
     from HighOrderIntegration.benchmark import group
     from HighOrderIntegration.ml.training import splits
     lad = group.campaign_ladder(); assert lad[0] == 4 and lad[-1] == 2 ** 15 and all(b == 2 * a for a, b in zip(lad[:-1], lad[1:]))
-    P = group.pairs('T3sweep', ['ARK3', 'ETDRK4'])
-    assert all(int(st[1]['M']) <= 512 for _, st, s in P if s == 'ETDRK4') and any(int(st[1]['M']) > 512 for _, st, s in P if s == 'ARK3')
+    P = group.pairs('T3sweep', ['ARK3', 'ETDRK4', 'EXPRB43'])          # v5 (19 Oct): only EXPRB43 on F5 keeps the M <= 512 cap
+    assert all(int(st[1]['M']) <= 512 for _, st, s in P if s == 'EXPRB43' and st[0] == 'F5') and any(int(st[1]['M']) > 512 for _, st, s in P if s == 'ARK3')
+    assert any(int(st[1]['M']) > 512 for _, st, s in P if s == 'ETDRK4') and any(int(st[1]['M']) > 512 and st[0] != 'F5' for _, st, s in P if s == 'EXPRB43')
     assert all(st[2] == splits.CAMPAIGN_LADDER for st in splits.settings('T0campaign') + splits.settings('T3sweep'))
 
 def test_cost_at_refuses_nonfinite_and_steady_is_exact_per_currency():

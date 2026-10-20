@@ -64,7 +64,7 @@ resolution), F-E (cost vs error), F-D (step size vs stiffness).
   interpolation (`cost.cost_at`). One panel per target $\|e\|\in\{10^{-3},10^{-6},10^{-8}\}$, three panels side by side,
   shared $y$-range. One line per scheme; dashed segments where the point is stability-limited.
 - A scheme that never reaches the target at some $M$ has no point there and its line is interrupted (no extrapolation,
-  no annotation). ETDRK4 and EXPRB43 stop at $M=512$ (dense $\varphi$; decision 18 Oct).
+  no annotation). EXPRB43 stops at $M=512$ on F5 only (dense Jacobian, global coupling); elsewhere both exponential schemes run the full ladder (decision 19 Oct).
 - One figure per physics setting (the T0 nine, the T1 interpolation points, T5); title = equation of the setting.
 - Companion: `F-M_<...>.csv` with $(M,\ \mathrm{scheme},\ C,\ \mathrm{how},\ N_t)$ and the slope of $\log C$ vs
   $\log M$ per scheme (fitted over the available $M$).

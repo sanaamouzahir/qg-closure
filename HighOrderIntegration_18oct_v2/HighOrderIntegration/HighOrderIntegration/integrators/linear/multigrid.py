@@ -5,10 +5,11 @@ periodic tridiagonal), damped Jacobi smoothing (nu1 pre, nu2 post), coarsest lev
 (a complex system's cycle counts 2, like the solve-count convention), so that the cost of a solve is what the outer
 scheme asks for: tolerance and warm start decide it, not the factorisation."""
 import numpy as np, scipy.linalg as sla
+from ...equations.banded_operator import as_dense
 
 def _bands(A):
     """periodic tridiagonal bands of a dense matrix A: (diag, sup, sub) with A[i,i+1] = sup[i], A[i,i-1] = sub[i] (periodic)."""
-    n = A.shape[0]; i = np.arange(n)
+    A = as_dense(A); n = A.shape[0]; i = np.arange(n)
     return A[i, i].copy(), A[i, (i + 1) % n].copy(), A[i, (i - 1) % n].copy()
 
 def _apply(b, x):
@@ -109,6 +110,7 @@ class MultigridBackend(KrylovRational):
         if not hasattr(counters, 'nVfail'): counters.nVfail = 0
         if not hasattr(counters, 'nSdirect'): counters.nSdirect = 0
     def _solve(self, A, rhs, key):
+        A = as_dense(A)
         if getattr(self, 'direct', False):
             # the Newton-GMRES fallback needs an exact linear operator: direct solve, charged like the old model (5 f per solve)
             self.c.nSdirect += 2 if np.iscomplexobj(A) else 1; x = sla.solve(A, rhs.astype(A.dtype))
@@ -124,11 +126,11 @@ class MultigridBackend(KrylovRational):
         return x
     def heat_solve(self, I_minus_gL, rhs, nfactors=1):
         self.c.nS += nfactors
-        d = np.diag(I_minus_gL); key = ('heat', round(float(np.real(d[0]) - 1.0), 10) if d.size else 0)   # shift slot ~ g*dt*L[0,0]
+        I_minus_gL = as_dense(I_minus_gL); d = np.diag(I_minus_gL); key = ('heat', round(float(np.real(d[0]) - 1.0), 10) if d.size else 0)   # shift slot ~ g*dt*L[0,0]
         x = self._solve(I_minus_gL, rhs, key)
         return x.real if not np.iscomplexobj(rhs) and not np.iscomplexobj(I_minus_gL) else x
     def inv_op(self, den_coeffs, dtL):
-        rho, A_k = _poles_residues(den_coeffs); n = dtL.shape[0]; I = np.eye(n); be = self
+        rho, A_k = _poles_residues(den_coeffs); dtL = as_dense(dtL); n = dtL.shape[0]; I = np.eye(n); be = self
         terms = []; done = set()
         for k, (r, a) in enumerate(zip(rho, A_k)):
             if k in done: continue

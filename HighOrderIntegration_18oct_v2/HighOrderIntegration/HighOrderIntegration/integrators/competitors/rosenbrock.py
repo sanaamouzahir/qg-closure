@@ -13,7 +13,7 @@ class ROS3P(Integrator):
     b = [2.0, 0.5773502691896258, 0.4226497308103742]
     alpha = [0.0, 1.0, 1.0]; gam = [7.886751345948129e-01, -0.2113248654051871, -1.077350269189626]
     def step(self, t, h):
-        un = self.hist[-1][1]; ft = self._ft(un, t); I = np.eye(self.n); Ln = self._L(un)
+        un = self.hist[-1][1]; ft = self._ft(un, t); I = self._eye(); Ln = self._L(un)
         dense = self.lin.name == 'dense'
         if dense:
             J = self._jac(un, t); A = I / (h * self.g) - J
@@ -28,7 +28,7 @@ class ROS3P(Integrator):
     bhat = [2.113248654051871, 1.0, 0.4226497308103742]      # Lang-Verwer embedded order-2 weights
     order_est = 2
     def step_est(self, t, h):
-        un = self.hist[-1][1]; ft = self._ft(un, t); I = np.eye(self.n); Ln = self._L(un)
+        un = self.hist[-1][1]; ft = self._ft(un, t); I = self._eye(); Ln = self._L(un)
         dense = self.lin.name == 'dense'
         if dense:
             J = self._jac(un, t); A = I / (h * self.g) - J

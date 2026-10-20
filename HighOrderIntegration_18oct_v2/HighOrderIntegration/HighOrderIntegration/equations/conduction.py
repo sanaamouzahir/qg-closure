@@ -25,6 +25,11 @@ class Diffusive1D(Equation):
     def cond(self, u): return op.diffusion(u, self.kappa(u), self.dx, self.diff_order, self.kmode)
     def admissible(self, u): return bool(np.all(np.isfinite(u)) and np.all(np.real(u) > 0))
     def f(self, u, t): return self.cond(u)
+    @property
+    def jac_bw(self):
+        """diff2: 3-point flux stencil (bw 1); diff4: 4th-order flux + divergence (bw 3); any convection (upw5: faces from
+        cells i-2..i+2, divergence -> i-3..i+2; cen4 + 6th-order dissipation: i-3..i+3) widens it to 3 (checked by test)"""
+        return max(1 if self.diff_order == 2 else 3, 3 if getattr(self, 'conv', None) else 0)
     def f_stiff(self, u, t): return self.cond(u)              # the conduction term: what every L variant linearises
     # ---- the split operator ----
     def _L_exact(self, u):

@@ -1,5 +1,7 @@
 """exponential competitors: ETDRK4, exponential Adams (EAM4, EAB3, EAM3), HEM2 (polynomial Hermite member), EXPRB43."""
-import numpy as np, math
+import numpy as np
+import math
+from ...equations.banded_operator import BandedOperator, is_operator
 from fractions import Fraction as Fr
 from ..base import Integrator
 from ..linear.solvers import newton
@@ -52,9 +54,12 @@ class ExpMultistep(Integrator, _Split):
         self.name = kw.get('name', ('HEM' if hermite else ('EAM' if self.implicit else 'EAB')) + str(len(self.nodes) - (1 if self.implicit else 0)))
         self.order = len(self.coeffs) + (0 if self.implicit or hermite else 0)
     def step(self, t, h):
-        un = self.hist[-1][1]; Ln = self.L_scale * self._L(un); I = np.eye(self.n)
+        un = self.hist[-1][1]; Ln = self.L_scale * self._L(un); I = self._eye()
         phis = self.lin.phi_matrices(h * Ln, self.kmax); A = self.lin.phi_apply
-        W = _weights(phis, self.coeffs, h)       # dense weight matrices (for the chord Jacobian only)
+        Wbox = []                                 # dense weight matrices, formed lazily (dense Newton path only, v5)
+        def W_of(j):
+            if not Wbox: Wbox.append(_weights(self.lin.phi_dense(phis), self.coeffs, h))
+            return Wbox[0][j]
         wdict = [{k + 1: h * float(ck) * math.factorial(k) for k, ck in enumerate(c)} for c in self.coeffs]
         R = A(phis, {0: 1.0}, un)
         for j, s in enumerate(self.nodes):
@@ -63,7 +68,7 @@ class ExpMultistep(Integrator, _Split):
                 R = R + A(phis, wdict[j], fj - self._Lv(Ln, uj))
         if not self.implicit:
             return R
-        j1 = self.nodes.index(1); W1 = W[j1]; Wd = W[-1] if self.hermite else None; tn1 = t + h
+        j1 = self.nodes.index(1); tn1 = t + h
         Fbox = [None, None]     # f cached at the Newton iterate (16 Oct fix: it was re-evaluated per Krylov vector)
         def G(u):
             fu = self._f(u, tn1); Fbox[0] = u; Fbox[1] = fu; Nu = fu - self._Lv(Ln, u); g = u - A(phis, wdict[j1], Nu) - R
@@ -71,8 +76,8 @@ class ExpMultistep(Integrator, _Split):
                 Nd = self._jvp(u, fu, tn1) - self._Lv(Ln, fu) + self._ft(u, tn1); g = g - A(phis, wdict[-1], h * Nd)
             return g
         def Jg(u):
-            J = self._jac(u, tn1); JmL = J - Ln; Jm = I - W1 @ JmL
-            if self.hermite: Jm = Jm - h * (Wd @ (JmL @ J))
+            J = self._jac(u, tn1); JmL = J - Ln; Jm = I - W_of(j1) @ JmL
+            if self.hermite: Jm = Jm - h * (W_of(-1) @ (JmL @ J))
             return Jm
         def jmv(u, v):
             Jv = self._jvp(u, v, tn1); out = v - A(phis, wdict[j1], Jv - self._Lv(Ln, v))
@@ -110,7 +115,10 @@ class EXPRB43(Integrator):
         Jn = self._jac(un, t); fn = self._f(un, t)
         if not aut:   # augment: w = [u; t], F(w) = [f(u,t); 1], J_aug = [[J, f_t],[0, 0]]
             ftn = self._ft(un, t); n = self.n
-            Ja = np.zeros((n + 1, n + 1)); Ja[:n, :n] = Jn; Ja[:n, n] = ftn
+            if is_operator(Jn):       # v5: the augmented Jacobian stays an operator (the f_t column as explicit corner entries)
+                Ja = Jn.embed(n + 1) + BandedOperator(n + 1, {}, {(i, n): ftn[i] for i in range(n)})
+            else:
+                Ja = np.zeros((n + 1, n + 1)); Ja[:n, :n] = Jn; Ja[:n, n] = ftn
             Fa = lambda w: np.concatenate([self._f(w[:n], w[n]), [1.0]])
             wn = np.concatenate([un, [t]]); Fn = np.concatenate([fn, [1.0]])
         else:

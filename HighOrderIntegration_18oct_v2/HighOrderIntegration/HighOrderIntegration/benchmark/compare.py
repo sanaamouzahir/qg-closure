@@ -26,6 +26,9 @@ from ..io.naming import parse_label
 from .. import paths
 from .cost import cost_at, steady_rows, COUNTED, WALL_REPORTED, dt_max
 TARGETS = (1e-3, 1e-6, 1e-8)
+# R16 (Sanaa 19 Oct): SANAA5-ML-clean = the 18 Oct estimator (bit-identical to estimator3's) + another predictor: not a
+# separate arm. Its rows are left out of every table (counted in the table header). The registry key stays (D.5.3 check).
+DROPPED_ARMS = ('SANAA5-ML-clean',)
 
 def by_setting(rows):
     """physics + M + T (T is in the label tail, so it is added explicitly: runs of one setting at two T never merge)"""
@@ -54,7 +57,8 @@ def _cell(rows, t, key='cost', digits=0):
 
 def table(group, ours='SANAA5-ML', ref='ARK3', out=None):
     refs = [x for x in (ref.split(',') if isinstance(ref, str) else ref) if x]
-    rows = read_rows(paths.rows_dir(group)); be = sorted({str(r.get('backend', '?')) for r in rows})
+    rows = read_rows(paths.rows_dir(group)); nd = sum(r['scheme'] in DROPPED_ARMS for r in rows)
+    rows = [r for r in rows if r['scheme'] not in DROPPED_ARMS]; be = sorted({str(r.get('backend', '?')) for r in rows})
     L = [f'# {group}: cost at target error (back-end {",".join(be)})', '',
          'cost = C_5 (solve = 5 f), cost1d = C_1 (solve = 1 f), cost3d = solve 5 f with ML at the 3-D price (3000 flops per '
          'f-point; cost and cost1d use 30). steady = start removed. '
@@ -63,7 +67,8 @@ def table(group, ours='SANAA5-ML', ref='ARK3', out=None):
          + 'dt_max = bisected stability limit ((cap) = coarsest rung already stable); dt_stable_rung = largest stable ladder step. '
          '[stab] = cost set by a stability limit (a coarser ladder step failed); [floor] = cost set by '
          'the coarsest ladder step (not a stability limit). — = target not reached / not reconstructable. '
-         'ETDRK4 / EXPRB43 (dense phi-functions) are run only to M = 512.', '']
+         'EXPRB43 on F5 (dense Jacobian) is run only to M = 512 (v5: sparse phi-actions, stencil Jacobians).'
+         + (f' Rows of {", ".join(DROPPED_ARMS)} left out ({nd}; R16: not a separate arm).' if nd else ''), '']
     head = ['scheme', 'target'] + list(COUNTED) + [f'steady({k})' for k in COUNTED] + (['wall'] if WALL_REPORTED else []) + ['dt_max', 'dt_stable_rung']
     for setting, rs in sorted(by_setting(rows).items()):
         schemes = sorted({r['scheme'] for r in rs}); st_rows = {k: steady_rows(rs, key=k) for k in COUNTED}

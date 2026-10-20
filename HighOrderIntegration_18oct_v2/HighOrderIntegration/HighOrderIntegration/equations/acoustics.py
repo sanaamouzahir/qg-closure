@@ -1,6 +1,7 @@
 """equations/acoustics.py — DEFERRED: linear acoustics and the acoustic low-Mach heater (stiff hyperbolic part outside L).
 Kept for later; not in the ensemble (ported from bench1d/problems.py)."""
 import numpy as np
+from . import operators as op
 from .base import Equation as Problem
 
 class Acoustics1D(Problem):
@@ -21,9 +22,8 @@ class Acoustics1D(Problem):
         u, p = w[:self.M], w[self.M:]
         return np.concatenate([-self.c * self.dx1(p), -self.c * self.dx1(u) + self.eps * self.dxx(p)])
     def L(self, w):
-        M = self.M; Lm = np.zeros((2 * M, 2 * M)); e = np.eye(M)
-        Lm[M:, M:] = self.eps * np.column_stack([self.dxx(e[:, j]) for j in range(M)])
-        return Lm
+        M = self.M; B = op.banded_jacobian(lambda v: self.eps * self.dxx(v), M, 2)     # the diffusion block (linear), operator form (v5)
+        return B.embed(2 * M, offset=M)
 
 class LowMachHeater1D(Acoustics1D):
     """P5 (added 15 Oct, 21:40): stiff acoustics OUTSIDE L. u_t + c p_x = 0,  p_t + c u_x = eps p_xx + S g(x)(1 - e^{-t/tau}),

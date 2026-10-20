@@ -44,7 +44,7 @@ SPLIT=train bash scripts/orcd_generate.sbatch            # plan only (train = 10
 SPLIT=train CHUNK=0 bash scripts/orcd_generate.sbatch    # submit chunk 0; the next one when it has drained
 SPLIT=val CHUNK=all bash scripts/orcd_generate.sbatch    # 24 settings
 SPLIT=T1 CHUNK=all bash scripts/orcd_generate.sbatch     # test-group records -> data/test/<group>/: T1 (26), T2 (6), T3 (6, M 2048/4096, 12 h), T5 (36), T6 (6, inexact L: evaluation only)
-python -m HighOrderIntegration.ml.training.datasets qc train     # finished / failed / missing; empty runs per (family, M, Nt); exit 3 = R3 STOP
+python -m HighOrderIntegration.ml.training.datasets qc train     # finished / failed / missing; empty runs per (family, M, Nt); exit 3 = R3 STOP, 4 = failed/missing/pending runs
 python -m HighOrderIntegration.ml.validation.leak_audit --on-disk   # fails on overlap AND on a missing or empty data root
 ```
 Test records are evaluation-only: every loader takes `role=` (default `train`); a training-side role touching data/test raises `TestDataAccess`; only `evaluate.py` (`role='eval'`) reads them.

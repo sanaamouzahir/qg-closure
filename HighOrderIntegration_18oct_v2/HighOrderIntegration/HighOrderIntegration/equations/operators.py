@@ -81,17 +81,28 @@ def advective_flux_div(q, a_face, dx, scheme='upw5'):
     return out
 
 # ---------------- Jacobians by complex-step colouring ----------------
-def banded_jacobian(jvp, n, bw, dtype=float):
-    """dense n x n matrix of a periodic banded operator with half-bandwidth bw, from 2 bw + 1 tangent evaluations
-    (comb vectors e_r + e_{r+p} + ..., p = 2 bw + 1): exact to round-off for any stencil, no analytic derivatives."""
-    p = next(q for q in range(2 * bw + 1, n + 1) if n % q == 0)      # periodic wrap: the comb period must divide n
-    J = np.zeros((n, n), dtype=dtype)
+def comb_period(n, bw):
+    """the number of tangent evaluations banded_jacobian needs: the smallest period p >= 2 bw + 1 that divides n (periodic wrap);
+    p = 2 bw + 1 exactly when 2 bw + 1 divides n, else the next divisor (n a power of two, bw = 1: p = 4; bw = 3: p = 8)"""
+    if bw < 0 or 2 * bw + 1 > n: raise ValueError(f'comb_period: stencil width 2 bw + 1 = {2 * bw + 1} exceeds n = {n} (bw = {bw}); use the dense Jacobian')
+    return next(q for q in range(2 * bw + 1, n + 1) if n % q == 0)      # q = n always qualifies, so next() cannot be exhausted
+
+def banded_jacobian(jvp, n, bw, dtype=float, dense=False):
+    """the periodic banded operator (half-bandwidth bw) of a stencil, from 2 bw + 1 tangent evaluations (comb vectors
+    e_r + e_{r+p} + ..., p = 2 bw + 1): exact to round-off for any stencil, no analytic derivatives. Returns a
+    BandedOperator (v5: O(n) storage and matvec; dense=True gives the old dense n x n array)."""
+    from .banded_operator import BandedOperator
+    p = comb_period(n, bw)
+    diags = {d: np.zeros(n, dtype=dtype) for d in range(-bw, bw + 1)}; corners = {}
     for r in range(p):
         e = np.zeros(n); e[r::p] = 1.0; col = jvp(e)
         for j in range(r, n, p):
             for k in range(-bw, bw + 1):
-                J[(j + k) % n, j] = col[(j + k) % n]
-    return J
+                i = j + k                                     # entry (i, j) = A[i, i + (j - i)]: diagonal offset d = j - i = -k
+                if 0 <= i < n: diags[-k][i] = col[i]
+                else: corners[(i % n, j)] = col[i % n]        # periodic wrap: an explicit corner entry
+    A = BandedOperator(n, diags, corners, dtype=dtype)
+    return A.toarray() if dense else A
 
 def jvp_complex(fun, u, v, h=1e-30):
     return np.imag(fun(u.astype(complex) + 1j * h * v)) / h

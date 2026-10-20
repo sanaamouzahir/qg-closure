@@ -33,6 +33,11 @@ REGISTRY = {
     'SANAA5-ML-clean': lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3_clean', pred='ml3', pred_model='small_h3_clean', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw),
     'SANAA5-VS': lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3', pred='ml3', pred_model='small_h3', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, varstep=True, **kw),
     'SANAA5-auto': lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3', pred='auto', pred_model='small_h3', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw),
+    # the four arms of the ML study (19 Oct): same scheme, theta = 0.2, same options; only the two switches differ
+    'SANAA5-num': lambda p, **kw: RHEM3(p, solver='hybrid', pred='quintic', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw),
+    'SANAA5-mlPred': lambda p, **kw: RHEM3(p, solver='hybrid', pred='ml3', pred_model='small_h3', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw),
+    # ML only: the learned predictor with no rational fallback and no ML-off window (the admissibility guard and the rational first step stay)
+    'SANAA5-ML-only': lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3', pred='ml3', pred_model='small_h3', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, pred_fallback=False, **kw),
     'SANAA5-mlEst': lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3', pred='quintic', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw),
     'SANAA-mlT': lambda p, **kw: RHEM2(p, E='deg3', solver='hybrid', est='ml', pred='ml', pred_size='tiny', L_at='iterate', rho_first=False, est_check=32, first_step='estimate', **kw),
     'SANAA-mlM': lambda p, **kw: RHEM2(p, E='deg3', solver='hybrid', est='ml', pred='ml', pred_size='medium', L_at='iterate', **kw),

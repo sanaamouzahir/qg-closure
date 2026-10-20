@@ -276,7 +276,9 @@ Goal: the four figures of `specs/PLOT_CONVENTIONS_TEST.md` and their tables, on 
 
 ### E.2 Schemes
 - `FIGURE_SET` = SANAA5-ML, ARK3, ARK3-NI, ETDRK4, EXPRB43, ROS3P, SDIRK3, BDF4, SSPRK3 — on every setting of E.1.
-- ETDRK4 / EXPRB43 only to $M = 512$ (dense $\varphi$-functions); say so in every caption. No Krylov-$\varphi$ this round.
+- ETDRK4 and EXPRB43 run on the full ladder since v5 (sparse $\varphi$-action; stencil Jacobian by comb probing on the local
+  families, decision 19 Oct 14:46). EXPRB43 on F5 still forms the dense Jacobian ($n$ tangents, global coupling): there it
+  stops at $M = 512$; say so in the caption.
 - rHEM3 (exact components) and SANAA-ML (order 4) on T0 only, for the tables (not on the figures).
 - ARK3-NI is the new comparator: ARS(3,4,3) with Newton on the full stiff term in every implicit stage (`competitors/
   imex.py::ARK3NI`). It has no $M$-dependent stability limit; it is solved by the same Newton–GMRES as SDIRK3 and BDF4
@@ -338,7 +340,7 @@ Goal: the four figures of `specs/PLOT_CONVENTIONS_TEST.md` and their tables, on 
 
 ### G.2 Acceptance criteria (a result enters a report only when all hold)
 1. Every row file has `cost`, `cost1d`, `wall`, `sigma`, `spec`, `backend`, and `rejected_regime` set; no row is
-   missing for a (setting, $M$, scheme) that the plan lists (missing ETDRK4/EXPRB43 beyond $M = 512$ is expected).
+   missing for a (setting, $M$, scheme) that the plan lists (missing EXPRB43 beyond $M = 512$ on F5 only is expected).
 2. The ladder of every scheme reaches the floor $10^{-9}$ or $N_t = 2^{15}$; no "not reached" cell for a scheme that
    is stable somewhere on the ladder, except at the floor end.
 3. Every figure has its companion CSV and every CSV row names its source row file.
@@ -356,7 +358,7 @@ Goal: the four figures of `specs/PLOT_CONVENTIONS_TEST.md` and their tables, on 
 - Open items the campaign could not settle, with the reason.
 
 ### G.4 Still open (not blocking the campaign)
-- Operator form of $L$ (dense $L$ is formed at every $M$: 134 MB at $M = 4096$); the banded back-end removes the
-  dense LU, not the dense matrix.
+- (Closed 19 Oct, v5) Operator form of $L$ and the sparse $\varphi$-action: `equations/banded_operator.py`,
+  `linear/banded.py`; no dense $n \times n$ array on the banded path; `tests/test_operator.py`.
 - Order under the $L$-refresh policy (proof), tight-solve vs production stop rule for SANAA-5 on all nine settings,
   dimension-agnostic features, the literature review.

@@ -142,3 +142,29 @@ def test_qc_r3_r3b_empty_runs():
     finally:
         REGISTRY.pop('_stub', None); _Stub.empty_at = (); _Stub.first_step = True
         for k in names: splits.SPLITS.pop(k, None)
+
+class _FailStub(_Stub):
+    """stand-in scheme whose run raises (a failed run: meta finished = false)"""
+    def advance(self, u0, dt, T, start='ramp'): raise RuntimeError('stub failure')
+
+def test_qc_exit_code_nonzero_on_failed_missing_pending():
+    """stage-3b review (19 Oct): qc exits 3 on STOP, 4 on failed / missing / pending runs, 0 only when complete and clean"""
+    assert (datasets.QC_OK, datasets.QC_STOP, datasets.QC_INCOMPLETE) == (0, 3, 4)
+    f3 = ('F3', dict(M=64, case='sindecay', mean=2.5, amp=1.2, kappa0=0.2, n_exp=0.0), (4, 8))
+    f1 = ('F1', dict(M=64), (4, 8)); names = []
+    def split(name, setting): _fake_split(name, [setting]); names.append(name)
+    try:
+        with _roots():
+            REGISTRY['_stub'] = _Stub; REGISTRY['_fail'] = _FailStub
+            split('_q0', f3); datasets.generate_setting(*f3, '_q0', '_stub', False)
+            assert datasets.qc_exit_code(datasets.qc('_q0')) == 0                                  # complete, clean
+            split('_q1', f3); assert datasets.qc_exit_code(datasets.qc('_q1')) == 4                # nothing on disk: missing
+            split('_q2', f3); datasets.generate_setting(f3[0], f3[1], (4,), '_q2', '_stub', False)
+            q = datasets.qc('_q2'); assert sum(q['missing'].values()) == 1 and datasets.qc_exit_code(q) == 4   # one rung pending
+            split('_q3', f3); datasets.generate_setting(*f3, '_q3', '_fail', False)
+            q = datasets.qc('_q3'); assert sum(q['failed'].values()) == 2 and datasets.qc_exit_code(q) == 4    # failed runs
+            split('_q4', f1); _Stub.empty_at = (4,); datasets.generate_setting(*f1, '_q4', '_stub', False)
+            assert datasets.qc_exit_code(datasets.qc('_q4')) == 3                                  # STOP wins (empty run in F1)
+    finally:
+        REGISTRY.pop('_stub', None); REGISTRY.pop('_fail', None); _Stub.empty_at = (); _Stub.first_step = True
+        for k in names: splits.SPLITS.pop(k, None)

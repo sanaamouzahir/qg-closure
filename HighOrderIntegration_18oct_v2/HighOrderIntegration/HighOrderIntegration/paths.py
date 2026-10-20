@@ -4,7 +4,10 @@ import os
 ROOT = os.environ.get('HOI_ROOT') or os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 PKG_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 DATA = os.environ.get('HOI_DATA') or os.path.join(ROOT, 'data'); MODELS = os.environ.get('HOI_MODELS') or os.path.join(PKG_ROOT, 'models'); RESULTS = os.environ.get('HOI_RESULTS') or os.path.join(ROOT, 'results')
-def model_path(name): return os.path.join(MODELS, name, 'weights.pkl')
+# HOI_NET_MAP (19 Oct night, R18/R19): 'estimator3=estimator3_v2,predictor3_small_h3=predictor3_v2' points the five SANAA arms
+# (registry: est_model estimator3, pred_model small_h3) at the v2 nets without new registry keys; unset = no change.
+NET_MAP = dict(kv.split('=', 1) for kv in os.environ.get('HOI_NET_MAP', '').split(',') if '=' in kv)
+def model_path(name): return os.path.join(MODELS, NET_MAP.get(name, name), 'weights.pkl')
 # Legacy splits (legacy_*) live under their OWN data root. They reuse train/val run labels on purpose (same physics, same
 # role), so keeping them out of DATA keeps the strict on-disk leak audit meaningful. Override with HOI_DATA_LEGACY.
 DATA_LEGACY = os.environ.get('HOI_DATA_LEGACY') or os.path.join(ROOT, 'data_legacy')

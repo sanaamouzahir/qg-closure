@@ -14,7 +14,7 @@ class _Split:
 class SBDF2(Integrator, _Split):
     name = 'SBDF2'; family = 'imex'; order = 2; nhist = 1
     def step(self, t, h):
-        (tn, un), (tm, um) = self.hist[-1], self.hist[-2]; Ln = self._split(un); I = np.eye(self.n)
+        (tn, un), (tm, um) = self.hist[-1], self.hist[-2]; Ln = self._split(un); I = self._eye()
         Nn, Nm = self._N(Ln, un, tn), self._N(Ln, um, tm)
         rhs = (4 * un - um) / 3 + 2 / 3 * h * (2 * Nn - Nm)
         return self.lin.heat_solve(I - 2 / 3 * h * Ln, rhs)
@@ -22,7 +22,7 @@ class SBDF2(Integrator, _Split):
 class CNAB2(Integrator, _Split):
     name = 'CNAB2'; family = 'imex'; order = 2; nhist = 1
     def step(self, t, h):
-        (tn, un), (tm, um) = self.hist[-1], self.hist[-2]; Ln = self._split(un); I = np.eye(self.n)
+        (tn, un), (tm, um) = self.hist[-1], self.hist[-2]; Ln = self._split(un); I = self._eye()
         Nn, Nm = self._N(Ln, un, tn), self._N(Ln, um, tm)
         rhs = un + 0.5 * h * self._Lv(Ln, un) + h * (1.5 * Nn - 0.5 * Nm)
         return self.lin.heat_solve(I - 0.5 * h * Ln, rhs)
@@ -36,7 +36,7 @@ class ARK3(Integrator, _Split):
     AE = [[0, 0, 0, 0], [g, 0, 0, 0], [0.3212788860, 0.3966543747, 0, 0], [-0.105858296, 0.5529291479, 0.5529291479, 0]]
     cn = [0, g, (1 + g) / 2, 1.0]; b = [0, b1, b2, g]
     def step(self, t, h):
-        un = self.hist[-1][1]; Ln = self._split(un); I = np.eye(self.n); g = self.g
+        un = self.hist[-1][1]; Ln = self._split(un); I = self._eye(); g = self.g
         U = [un]; NN = [self._N(Ln, un, t)]; LU = [self._Lv(Ln, un)]
         for i in range(1, 4):
             rhs = un + h * sum(self.AE[i][j] * NN[j] for j in range(i)) + h * sum(self.AI[i][j] * LU[j] for j in range(1, i))
@@ -47,7 +47,7 @@ class ARK3(Integrator, _Split):
     def step_est(self, t, h):
         """the step plus an embedded second-order estimate: bhat on the same stages with bhat_3 = 0, sum bhat = 1,
         sum bhat c = 1/2 (one linear combination of vectors already in hand; no extra stage)."""
-        un = self.hist[-1][1]; Ln = self._split(un); I = np.eye(self.n); g = self.g
+        un = self.hist[-1][1]; Ln = self._split(un); I = self._eye(); g = self.g
         U = [un]; NN = [self._N(Ln, un, t)]; LU = [self._Lv(Ln, un)]
         for i in range(1, 4):
             rhs = un + h * sum(self.AE[i][j] * NN[j] for j in range(i)) + h * sum(self.AI[i][j] * LU[j] for j in range(1, i))
@@ -71,7 +71,7 @@ class ARK3NI(Integrator, _Split):
     name = 'ARK3-NI'; family = 'imex'; order = 3; nhist = 0
     g = ARK3.g; AI = ARK3.AI; AE = ARK3.AE; cn = ARK3.cn; b = ARK3.b
     def _stages(self, t, h):
-        un = self.hist[-1][1]; Ln = self._split(un); I = np.eye(self.n); g = self.g
+        un = self.hist[-1][1]; Ln = self._split(un); I = self._eye(); g = self.g
         fs0 = self._fs(un, t); U = [un]; S = [fs0]; NN = [self._f(un, t) - fs0]
         for i in range(1, 4):
             base = un + h * sum(self.AE[i][j] * NN[j] for j in range(i)) + h * sum(self.AI[i][j] * S[j] for j in range(1, i))
@@ -85,10 +85,10 @@ class ARK3NI(Integrator, _Split):
             fsi = self._fs(Ui, ti); U.append(Ui); S.append(fsi); NN.append(self._f(Ui, ti) - fsi)
         return un, U, S, NN
     def _jac_stiff(self, u, t):
-        """dense Jacobian of f_stiff (dense backend only; charged n tangents like _jac)"""
-        self.c.nJ += self.n; n = u.size; J = np.empty((n, n))
+        """dense Jacobian of f_stiff (dense backend only; charged the n tangents it evaluates)"""
+        n = u.size; J = np.empty((n, n))
         for j in range(n):
-            e = np.zeros(n); e[j] = 1.0; J[:, j] = self.p.jvp_stiff(u, e, t)
+            e = np.zeros(n); e[j] = 1.0; J[:, j] = self.p.jvp_stiff(u, e, t); self.c.nJ += 1     # one tangent per evaluation (measured)
         return J
     def step(self, t, h):
         un, U, S, NN = self._stages(t, h)

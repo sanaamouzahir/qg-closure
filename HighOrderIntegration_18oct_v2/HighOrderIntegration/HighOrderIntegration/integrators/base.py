@@ -3,23 +3,64 @@ constant-step advance (exact / ramp / practical start), adaptive advance, counte
 A scheme touches the equation ONLY through the counted primitives. Ported from bench1d/core.py."""
 import numpy as np, math, time
 from .linear.solvers import DenseExact, KrylovRational, newton
+from ..equations.banded_operator import BandedOperator, as_dense
+from ..equations import operators as op
 
 class Counters:
-    FIELDS = ('nf', 'nJ', 'nL', 'nS', 'nphi', 'nlin', 'nnewton', 'njacref', 'nkry', 'nsteps', 'nfail', 'npicard', 'nswitch', 'npredguard', 'nSJ', 'nrampsteps', 'nMAC', 'npredfb', 'nmloff', 'nfirstest', 'nfirstnewton', 'nV', 'nVfail', 'nSdirect', 'nsubfb', 'nLrefresh', 'ninadm', 'nautosw', 'nexactstart', 'nstarthalve', 'nsmoothstart', 'cost_start', 'nrej', 'nregrid', 'nstartrej', 'nvarstep')
+    FIELDS = ('nf', 'nJ', 'nL', 'nS', 'nphi', 'nlin', 'nnewton', 'njacref', 'nkry', 'nsteps', 'nfail', 'npicard', 'nswitch', 'npredguard', 'nSJ', 'nrampsteps', 'nMAC', 'npredfb', 'nmloff', 'nfirstest', 'nfirstnewton', 'nV', 'nVfail', 'nSdirect', 'nsubfb', 'nLrefresh', 'ninadm', 'nautosw', 'nexactstart', 'nstarthalve', 'nsmoothstart', 'cost_start', 'nrej', 'nregrid', 'nstartrej', 'nvarstep', 'nkryphi', 'nft', 'w_ft', 'nfft', 'nrfft', 'nNN', 'nfeat')
+    # R13 (Sanaa, 19 Oct night): count the REQUEST exactly, price it by MEASUREMENT. nphi = phi-action requests (exact);
+    # nkryphi = Krylov vectors the phi-actions built (RECORD ONLY, never priced); nNN = network forward passes (exact),
+    # nMAC = their multiply-accumulates (exact). Measured per run: t_f, t_phi, t_NN (perf_counter around every f, phi-action
+    # and network forward) -> w_phi = mean t_phi / mean t_f, w_NN = mean t_NN / mean t_f (row fields, as_dict).
+    # follow-up (R13, 20 Oct): the ML features' FFTs are their own exact counters (nfft complex, nrfft real, length n) with a
+    # measured time t_fft -> w_fft = mean t_fft per transform / mean t_f; the rest of the run-time feature construction
+    # (est_features / pred_channels*, FFTs excluded) is counted in nfeat and timed in t_feat -> w_feat. nMAC = network layers only.
+    TIMERS = ('t_f', 't_phi', 't_NN', 't_fft', 't_feat')
     def __init__(self):
         for k in self.FIELDS: setattr(self, k, 0)
+        for k in self.TIMERS: setattr(self, k, 0.0)
         self.wall = 0.0
-    FLOPS_PER_F_POINT_1D = 30.0      # the conduction right-hand side: ~30 flops per point (harshest currency for ML)
-    FLOPS_PER_F_POINT_3D = 3000.0    # declared 3-D compressible right-hand side (WENO5 + viscous), per point
-    def cost(self, r_heat=5.0, wL=0.5, n=None, flops_per_f_point=None):
-        """counted cost in f-equivalents; ML inference (nMAC multiply-accumulates) is converted at 2 flops per MAC
-        and divided by the cost of one f evaluation (n points * flops_per_f_point). n = problem size (needed only if nMAC>0)."""
-        c = self.nf + self.nJ + wL * self.nL + r_heat * self.nS
-        if self.nMAC and n:
-            c += 2.0 * self.nMAC / (n * (flops_per_f_point or self.FLOPS_PER_F_POINT_1D))
+        self.w_ft = 1.0     # PRICE (not a count) of one f_t evaluation in f-units; set from Equation.ft_cost by Integrator.__init__
+        # shadow tallies of the FROZEN 18 Oct work measure (decision_work; not FIELDS, never recorded or priced)
+        self._nf18 = 0.0; self._jac_extra = 0; self._mac_extra = 0
+    FLOPS_PER_F_POINT_1D = 30.0      # the conduction right-hand side: ~30 flops per point (decision_work only; prices live in cost.PRICES)
+    def measured_weights(self):
+        """w_phi = mean t_phi / mean t_f and w_NN = mean t_NN / mean t_f of THIS run (R13); 0.0 when the run made no phi-action /
+        no network forward (the term is then 0 x anything), nan when it made one but timed no f (cannot be measured)"""
+        mf = self.t_f / self.nf if self.nf else float('nan')
+        w_phi = (self.t_phi / self.nphi) / mf if self.nphi else 0.0
+        w_NN = (self.t_NN / self.nNN) / mf if self.nNN else 0.0
+        nt = self.nfft + self.nrfft
+        w_fft = (self.t_fft / nt) / mf if nt else 0.0
+        w_feat = (self.t_feat / self.nfeat) / mf if self.nfeat else 0.0
+        return dict(w_phi=w_phi, w_NN=w_NN, w_fft=w_fft, w_feat=w_feat)
+    def row(self, n):
+        """the counters + measured weights as a row dict (what cost.reprice reads)"""
+        d = self.as_dict(); d['n'] = n; return d
+    def cost(self, price, n=None):
+        """the cost of this run under a price dict (benchmark/cost.py::PRICES; strict: every key required). The ONE formula is
+        cost.reprice; there are no default weights here (review: no second source of truth)."""
+        from ..benchmark.cost import reprice
+        return reprice(self.row(n), price)
+    priced = cost
+    # the 18 Oct C_5 work measure, FROZEN for scheme decisions (w_f, w_J, w_L, r_heat, flops per f-point); not a price
+    DECISION_WEIGHTS_18OCT = (1.0, 1.0, 0.5, 5.0, 30.0)
+    def decision_work(self, n=None):
+        """the work measure a scheme DECISION may read (pred='auto' switch in rhem2.step), FROZEN at the 18 Oct C_5 formula
+        and arithmetic: nf (with f_t accumulated at ft_cost, as the 18 Oct nf was) + nJ (a dense Jacobian = n tangents) +
+        0.5 nL + 5 nS + 2 nMAC / (30 n) (estimator MACs incl. the 18 Oct '+12 n' FFT estimate). Rule (v5 merge, 19 Oct):
+        decisions never depend on accounting, so no change of counting convention or price (PRICES, reprice, R13, the v5
+        counters) can change what a scheme does. Never a reported cost."""
+        _, _, wL, rh, fpp = self.DECISION_WEIGHTS_18OCT
+        nMAC = self.nMAC + self._mac_extra
+        c = self._nf18 + (self.nJ + self._jac_extra) + wL * self.nL + rh * self.nS
+        if nMAC and n: c += 2.0 * nMAC / (n * fpp)
         return c
+    START_COUNTERS = ('nf', 'nft', 'nJ', 'nL', 'nS', 'nphi', 'nNN', 'nMAC', 'nfft', 'nrfft', 'nfeat')      # the priced counters, snapshotted at the end of the start (start_counts)
     def as_dict(self):
-        d = {k: getattr(self, k) for k in self.FIELDS}; d['wall'] = self.wall; return d
+        d = {k: getattr(self, k) for k in self.FIELDS}; d['wall'] = self.wall
+        for k in self.TIMERS: d[k] = getattr(self, k)
+        d.update(self.measured_weights()); return d
     def __repr__(self):
         return ' '.join(f"{k}={getattr(self, k)}" for k in self.FIELDS)
 
@@ -46,18 +87,46 @@ class Integrator:
     name = 'base'; family = 'base'; order = 0; nhist = 0
     def __init__(self, problem, backend=DenseExact, **opts):
         self.p = problem; self.c = Counters(); self.lin = backend(self.c); self.opts = opts
+        self.c.w_ft = float(getattr(problem, 'ft_cost', 1.0))   # declared price of one f_t (a complex-step f: 1; a prescribed source: 0.1)
         self.n = problem.n
     # ---- counted primitives (the only way to touch the problem) ----
     def _f(self, u, t):
-        self.c.nf += 1; return self.p.f(u, t)
+        self.c.nf += 1; self.c._nf18 += 1; t0 = time.perf_counter(); out = self.p.f(u, t); self.c.t_f += time.perf_counter() - t0; return out
+    def _nn(self, net, x):
+        """one forward pass of a learned component inside the scheme: counted (nNN += 1) and timed (t_NN; R13: n_MAC exact,
+        w_NN = mean t_NN / mean t_f measured per run). Diagnostic re-evaluations outside the scheme are not counted."""
+        t0 = time.perf_counter(); out = net.forward(x); self.c.t_NN += time.perf_counter() - t0; self.c.nNN += 1; return out
+    def _feat(self, fn, *a, **k):
+        """run-time feature construction of a learned component: counted (nfeat += 1) and timed (t_feat, the FFTs inside are
+        timed separately in t_fft and subtracted)"""
+        t0 = time.perf_counter(); f0 = self.c.t_fft; out = fn(*a, **k)
+        self.c.t_feat += (time.perf_counter() - t0) - (self.c.t_fft - f0); self.c.nfeat += 1; return out
     def _jvp(self, u, v, t):
         self.c.nJ += 1; return self.p.jvp(u, v, t)
     def _jac(self, u, t):
-        self.c.nJ += self.n; return self.p.jac(u, t)       # a dense Jacobian costs n tangents
+        """the Jacobian; n_J is charged the tangents ACTUALLY evaluated (merge rule, 19 Oct: measured, not declared): p =
+        comb_period(n, bw) for a comb-probed stencil Jacobian, n for the dense one (Equation.jac: one jvp per column). An
+        equation with an analytic jac (equations/scalar.py, n = 1) evaluates no tangent but one analytic Jacobian: it is
+        charged 1 (what it evaluates; Sanaa ruling 19 Oct)."""
+        bw = getattr(self.p, 'jac_bw', None); calls = [0]
+        if bw is not None:
+            def jv(v):
+                calls[0] += 1; return self.p.jvp(u, v, t)
+            J = op.banded_jacobian(jv, self.n, bw)
+            self.c.nJ += calls[0]; self.c._jac_extra += self.n - calls[0]; return self._form(J)
+        p = self.p; own = 'jvp' in vars(p); orig = p.jvp
+        def counted(*a, **k):
+            calls[0] += 1; return orig(*a, **k)
+        p.jvp = counted
+        try: J = p.jac(u, t)
+        finally:
+            if own: p.jvp = orig
+            else: del p.jvp
+        k = calls[0] if calls[0] else 1; self.c.nJ += k; self.c._jac_extra += self.n - k; return self._form(J)
     # the nonlinear stiff part on its own (ARK3-NI): an evaluation is charged one f (the conduction stencil is the bulk of f
     # on the conduction families), its tangent one J — the same price as the full right-hand side, i.e. conservative for ARK3-NI
     def _fs(self, u, t):
-        self.c.nf += 1; return self.p.f_stiff(u, t)
+        self.c.nf += 1; self.c._nf18 += 1; return self.p.f_stiff(u, t)
     def _jvps(self, u, v, t):
         self.c.nJ += 1; return self.p.jvp_stiff(u, v, t)
     def _chord(self, un): return un if self.opts.get('chord', False) else None   # default: full Newton (tangent at the iterate); chord=True freezes at u_n with refresh
@@ -66,14 +135,24 @@ class Integrator:
         return extrap if self.p.admissible(extrap) else un.copy()
     def _ft(self, u, t):
         if getattr(self.p, 'autonomous', True): return np.zeros_like(u)
-        self.c.nf += getattr(self.p, 'ft_cost', 1.0); return self.p.ft(u, t)      # ft_cost: a prescribed source's time derivative has no spatial operator (Heater1D: 0.1 f)
+        self.c.nft += 1; self.c._nf18 += self.c.w_ft; return self.p.ft(u, t)      # an integer count; priced at w_ft = Equation.ft_cost f (v5 merge: nf was charged 0.1 here, a fractional 'count')
     def _diffusivity(self, u):
         """coefficient field of the stiff operator (ML features and records only, never counted): Equation.diffusivity(u) when
         defined, else the 18 Oct convention kappa0 u^3"""
         if hasattr(self.p, 'diffusivity'): return self.p.diffusivity(u)
         return getattr(self.p, 'k0', 1.0) * u ** 3
     def _L(self, u):
-        return self.p.L(u)                                   # forming L is free (it is a stencil); applying it is counted
+        return self._form(self.p.L(u))                       # forming L is free (it is a stencil); applying it is counted
+    def _form(self, A):
+        """the storage a back-end works in (record-identity fix, v5 merge 19 Oct): the operator form (BandedOperator) only on
+        a back-end that declares operator_form (Banded); every other back-end (DenseExact, KrylovRational, multigrid) gets
+        the dense matrix, exactly as before v5, so its matvecs L @ v, J @ v run the same dense arithmetic as the 18 Oct tree
+        and the generator's records (Krylov at M < 2048) are bit-identical to the pre-v5 data. A layout choice, never a count."""
+        return A if getattr(self.lin, 'operator_form', False) else as_dense(A)
+    def _eye(self):
+        """the identity as an operator (v5): I - g h L stays an operator for an operator L, and becomes dense arithmetic
+        against a dense Jacobian (the dense Newton paths) — never an n x n allocation per step"""
+        return BandedOperator.eye(self.n) if getattr(self.lin, 'operator_form', False) else np.eye(self.n)   # dense back-ends: as before v5
     def _Lv(self, L, v):
         self.c.nL += 1; return L @ v
     # ---- driver ----
@@ -100,8 +179,11 @@ class Integrator:
         elif start == 'exact': self.hist = self.start(t0, u0, dt)
         else: self.hist = self.practical_start(t0, u0, dt)
         t = self.hist[-1][0]; nsteps = Nst - int(round((t - t0) / dt))
-        self.c.cost_start = self.c.cost(n=self.n)      # counted cost of the start-up (ramp / history), for the marginal cost per step
-        self.c.cost_start1d = self.c.cost(r_heat=1.0, n=self.n)     # the same in C_1 (solve = 1 f); not a row field (FIELDS), read by benchmark/group.py
+        # the start-up's own counters (ramp / history), measured here; every currency of the start is reprice() of them
+        # (protocols.run_one writes them as nf_start ... nMAC_start and cost_start* = reprice; merge rule, 19 Oct)
+        self.c.start_counts = {k: getattr(self.c, k) for k in Counters.START_COUNTERS}
+        from ..benchmark.cost import PRICES
+        self.c.cost_start = self.c.cost(PRICES['cost'], n=self.n)      # C_5 of the start (a FIELDS entry: also in meta.json)
         for k in range(nsteps):
             h = min(dt, T - t)
             u_new = self.step(t, h)

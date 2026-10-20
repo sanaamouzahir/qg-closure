@@ -114,12 +114,13 @@ class RHEM3(RHEM2):
         if pmode == 'quintic': uP = uQ
         elif pmode == 'ml3':
             from ...ml.features import pred_channels3
-            ch, sQ = pred_channels3(uq, um, un, fq, fm, fn, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
+            ch, sQ = self._feat(pred_channels3, uq, um, un, fq, fm, fn, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
             net, meta = self._ml_pred; self.c.nMAC += meta['macs_per_point'] * self.n
-            uP = uQ + sQ * net.forward(ch[meta['channels']][None, :, :])[0, 0]
+            uP = uQ + sQ * self._nn(net, ch[meta['channels']][None, :, :])[0, 0]
         else: uP = rational_pred()
         def guard(v): return (not self.p.admissible(v)) or np.linalg.norm(v - un) > 3.0 * np.linalg.norm(un - um) + 0.5 * np.linalg.norm(un)
-        if guard(uP) and free_pred: uP = rational_pred(); self.c.npredfb += 1; free_pred = False
+        fb_ok = self.opts.get('pred_fallback', True)        # False (19 Oct, 'ML only' arm): no rational fallback, no ML-off window
+        if guard(uP) and free_pred and fb_ok: uP = rational_pred(); self.c.npredfb += 1; free_pred = False
         if guard(uP): uP = self._guess(2 * un - um, un); self.c.npredguard += 1
         uP0 = uP
         # ---- first step: embedded estimate at the predictor ----
@@ -133,7 +134,9 @@ class RHEM3(RHEM2):
         use_stop = thE1 is not None and self.e_prev is not None
         kw = dict(tol=self.opts.get('newton_tol', 1e-9), counters=self.c, precond=None, jmv=jmv, chord_at=None, fixed_iters=self.opts.get('corrections'), stop_fn=None, trace=[])
         picard_rate = self.opts.get('picard_rate', 0.5); solver = self.opts.get('solver', 'hybrid')
+        stop = {}      # RECORD-ONLY diagnostics of the stop (R19, 19 Oct night): written into the step record, never read by the scheme
         def corrections(uP, fb_on_switch=False):
+            stop.clear()
             if not use_stop or solver == 'newton': return newton(G, Jg, uP, self.lin, **kw)[0]
             d = S[0]; L = d['L']; u = uP.copy(); nu = 1.0 + np.linalg.norm(u); g = G(u); nd_prev = 0.0; mode = 'picard'; self.lin.begin_newton(Jg, None, jmv)
             refreshed = 0; m_and = int(self.opts.get('anderson', 0)); AR, AF, r_prev, F_prev = [], [], None, None
@@ -164,11 +167,13 @@ class RHEM3(RHEM2):
                 else:
                     du = self.lin.newton_solve(G, Jg, u, g, None, jmv, None); rate = min(1.0, self.crate) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
                 u = u + du; nd = np.linalg.norm(du); self._last_delta = nd
+                if it == 0: stop['rate0'] = float(rate); stop['nd1'] = float(nd)
                 if it == 1:
                     if mode == 'picard': self.crate_p = max(0.3 * self.crate_p, rate)
                     else: self.crate = max(0.3 * self.crate, rate)
                 if not np.all(np.isfinite(u)): raise RuntimeError('corrections diverged')
-                if rate * nd <= theta * self.e_prev or nd <= kw['tol'] * nu: return u
+                if rate * nd <= theta * self.e_prev or nd <= kw['tol'] * nu:
+                    stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); return u
                 # L refreshed at the iterate before the next correction: always ('iterate') or only when this correction did not
                 # contract fast ('adaptive': rate > refresh_rate; a refresh costs ~7 L-applications of set-up)
                 La = self.opts.get('L_at', 'iterate')
@@ -200,7 +205,7 @@ class RHEM3(RHEM2):
                 if not np.all(np.isfinite(uP)): uP = rational_pred(); uP0 = uP
                 S[0] = setup(self._L(uP)); u = newton(G, Jg, uP, self.lin, **kw)[0]
             else: u = solve_from(uP, False)
-        if pmode == 'ml3' or self.opts.get('pred') in ('ml3', 'auto'):
+        if (pmode == 'ml3' or self.opts.get('pred') in ('ml3', 'auto')) and self.opts.get('pred_fallback', True):
             hist = getattr(self, '_fb_hist', []); hist.append(1 if self.c.npredfb > fb0 else 0); self._fb_hist = hist[-8:]
             if sum(self._fb_hist) >= 4 and getattr(self, '_ml_off', 0) == 0: self._ml_off = 8; self._fb_hist = []
         # ---- embedded estimate at the accepted state ----
@@ -216,9 +221,9 @@ class RHEM3(RHEM2):
                 alpha = ALPHA[0] * d['Nq'] + ALPHA[1] * d['Nm'] + ALPHA[2] * d['Nn'] + ALPHA[3] * h * d['Ndn'] + ALPHA[4] * Nu + ALPHA[5] * h * Ndu
             if self.opts.get('est', 'exact') == 'ml' and uniform:
                 from ...ml.features import est_features
-                feats, eb, es = est_features(alpha, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0), ewom=self.EWom[0])
-                net, meta = self._ml_est; self.c.nMAC += meta['macs'] + 12 * alpha.size
-                self.e_prev = float(eb * 10 ** min(0.0, net.forward(((feats - meta['mu']) / meta['sd'])[None, :])[0, 0])); self.e_log.append((tn1, self.e_prev))
+                feats, eb, es = self._feat(est_features, alpha, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0), ewom=self.EWom[0], counters=self.c)   # counts its FFTs
+                net, meta = self._ml_est; self.c.nMAC += meta['macs']; self.c._mac_extra += 12 * alpha.size      # MLP forward pass only (Sanaa ruling 19 Oct); _mac_extra: decision_work only
+                self.e_prev = float(eb * 10 ** min(0.0, self._nn(net, ((feats - meta['mu']) / meta['sd'])[None, :])[0, 0])); self.e_log.append((tn1, self.e_prev))
                 if (self._nest % int(self.opts.get('est_check', 32))) == 0:
                     itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, alpha, 1.0)]))); self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev))
             else:
@@ -228,6 +233,9 @@ class RHEM3(RHEM2):
             if rec is not None:
                 rec.append(dict(h=h, t=tn, un=un.copy(), um=um.copy(), uq=uq.copy(), fn=fn.copy(), fm=fm.copy(), fq=fq.copy(), uP=uP0.copy(), u1=u.copy(), alpha=alpha.copy(),
                                 e_sharp=self.e_prev, e_bound=float(self.EWom[0] * h * np.linalg.norm(alpha)), kappa=self._diffusivity(un).copy(), upp=Jfn.copy(),
-                                dx=getattr(self.p, 'dx', 1.0), ncorr=0))
+                                dx=getattr(self.p, 'dx', 1.0), ncorr=0,
+                                # R19 record-only stop diagnostics (nan when the step was not stopped by the rate test: Newton path, 60 passes)
+                                rate0=stop.get('rate0', np.nan), npass=stop.get('npass', -1), nd1=stop.get('nd1', np.nan),
+                                e_prev_used=stop.get('e_prev_used', np.nan), theta=float(theta)))
         return u
 

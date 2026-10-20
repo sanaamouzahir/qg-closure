@@ -15,7 +15,12 @@ Inputs (formats as written by the trainers today):
           and numpy train_predictor.py), models/<name>/manifest.json: 'best_epoch' (0-based index into the history),
           'kind'. Also tolerated: {'train': [...], 'val': [...]}. A model dir without history.json is skipped and named.
   eval    evaluate.py --out CSV: split, kind, model, family, M, Nt, rms_log, max_log, med_ratio, max_ratio,
-          med_quintic_ratio, count, skipped (a CSV may hold one kind only; several CSVs are concatenated).
+          med_quintic_ratio, count, skipped, and the adopted predictor metric (Sanaa R16) tolq_<med|p95|frac_lt1|max_start|
+          max_later|n|n_no_eprev|n_excl_00> (+ rat_tolq_* for the rational predictor). Predictor panels draw the adopted
+          metric; a CSV without tolq_* columns (written before R16) falls back to the median / max ratio panels, and the
+          caption says so. Rows of DROPPED_MODELS (R16: the 18 Oct 'clean' estimator is the same weights as estimator3, and
+          its predictor-only arm is not a separate arm) are removed from every figure and table, and counted in the caption.
+          (A CSV may hold one kind only; several CSVs are concatenated.)
   accept  D.5 rule (coordinator 19 Oct): numpy-JAX gap <= 1e-12 before the onset epoch; from the onset on, gap <= 10 x
           the one-ulp control gap; plus the 5-seed band (not drawn). Inputs: $HOI_MODELS/D5_fixed_epoch_<net>.csv (epoch,
           numpy_train, jax_train, rel_train, numpy_val, jax_val, rel_val, ctrl_gap_train, ctrl_gap_val) and
@@ -48,8 +53,18 @@ EQ = {'F1': r'u_t=(\kappa_0u^{n}u_x)_x+S\,g(x)\,(1-e^{-t/\tau})', 'F2': r'u_t=(\
 # evaluate.py columns -> (row label of the panel grid, y-axis label)
 EVAL_Y = (('estimator', 'rms_log', r'$\mathrm{rms}\,|\log_{10}\hat e-\log_{10}e|$'),
           ('estimator', 'max_log', r'$\max\,|\log_{10}\hat e-\log_{10}e|$'),
-          ('predictor', 'med_ratio', r'$\mathrm{med}\,\|u^{\mathrm{ML}}-u_{n+1}\|/\|u^{\mathrm{rat}}-u_{n+1}\|$'),
-          ('predictor', 'max_ratio', r'$\max\,\|u^{\mathrm{ML}}-u_{n+1}\|/\|u^{\mathrm{rat}}-u_{n+1}\|$'))
+          ('predictor', 'tolq_med', r'$\mathrm{med}\,q,\ q=\|u^{\mathrm{ML}}-u_1\|/(0.1\,e_{\mathrm{prev}})$'),
+          ('predictor', 'tolq_p95', r'$p_{95}\,q$'),
+          ('predictor', 'tolq_frac_lt1', r'$\mathrm{fraction}\ q<1$'),
+          ('predictor', 'tolq_max_later', r'$\max\,q\ (k\geq 3)$'),
+          ('predictor', 'tolq_max_start', r'$\max\,q\ (k<3)$'))
+# pre-R16 CSVs (no tolq_* column): the ratio panels
+EVAL_Y_LEGACY = (('predictor', 'med_ratio', r'$\mathrm{med}\,\|u^{\mathrm{ML}}-u_{n+1}\|/\|u^{\mathrm{rat}}-u_{n+1}\|$'),
+                 ('predictor', 'max_ratio', r'$\max\,\|u^{\mathrm{ML}}-u_{n+1}\|/\|u^{\mathrm{rat}}-u_{n+1}\|$'))
+LINEAR_Y = ('tolq_frac_lt1',)          # a fraction in [0, 1] (zeros are meaningful): linear axis
+# R16 (Sanaa 19 Oct): the 18 Oct 'clean' estimator is bit-identical to estimator3 and SANAA5-ML-clean differs only in its
+# predictor: not a separate arm. Dropped from every evaluation figure and table (counted in the caption).
+DROPPED_MODELS = ('estimator3_clean', 'predictor3_small_h3_clean')
 
 # ---------------------------------------------------------------- helpers
 STAGES = ('training', 'validation', 'testing')
@@ -187,12 +202,28 @@ def curves(srcs, name=None, root=None):
 
 # ================================================================ eval
 def load_eval(csvs):
-    rows = []
+    """rows of the CSVs; rows of DROPPED_MODELS are removed and counted (load_eval.dropped)"""
+    rows = []; load_eval.dropped = collections.Counter()
     for f in csvs:
         with open(f, newline='') as fh:
-            for r in csv.DictReader(fh): r['_src'] = f; rows.append(r)
+            for r in csv.DictReader(fh):
+                if r.get('model') in DROPPED_MODELS: load_eval.dropped[r['model']] += 1; continue
+                r['_src'] = f; rows.append(r)
+    if load_eval.dropped: print('  eval: dropped (R16, not a separate arm):', dict(load_eval.dropped))
     if not rows: raise ValueError(f'eval: no rows in {list(csvs)}')
     return rows
+load_eval.dropped = collections.Counter()
+
+def _has(rows, col):
+    return any(r.get(col) not in (None, '') for r in rows)
+
+def eval_metrics(rows):
+    """the panel rows for these CSV rows: EVAL_Y entries whose kind is present; the predictor rows use the adopted metric
+    when its columns are present, else the legacy ratio panels"""
+    ys = [y for y in EVAL_Y if any(r.get('kind') == y[0] for r in rows) and (y[0] != 'predictor' or _has(rows, y[1]))]
+    if any(r.get('kind') == 'predictor' for r in rows) and not any(y[0] == 'predictor' for y in ys):
+        ys += [y for y in EVAL_Y_LEGACY if _has(rows, y[1])]
+    return ys
 
 def _cell(r):
     return (r.get('split', ''), r['family'], int(float(r['M'])), int(float(r['Nt'])))
@@ -203,7 +234,10 @@ def write_table(rows, path):
     def fmt(v):
         x = _f(v); return '' if v in (None, '') else ('nan' if not math.isfinite(x) else f'{x:.4g}')
     with open(path, 'w', encoding='utf-8') as fh:
-        for kind, cols in (('estimator', ('rms_log', 'max_log')), ('predictor', ('med_ratio', 'max_ratio', 'med_quintic_ratio'))):
+        pcols = ('tolq_med', 'tolq_p95', 'tolq_frac_lt1', 'tolq_max_start', 'tolq_max_later', 'tolq_n', 'tolq_n_no_eprev', 'tolq_n_excl_00',
+                 'rat_tolq_med', 'rat_tolq_frac_lt1', 'med_ratio', 'max_ratio', 'med_quintic_ratio')
+        pcols = tuple(c for c in pcols if _has(rows, c))
+        for kind, cols in (('estimator', ('rms_log', 'max_log')), ('predictor', pcols)):
             rs = sorted((r for r in rows if r.get('kind') == kind), key=lambda r: _cell(r) + (r['model'],))
             if not rs: continue
             fh.write(f'## {kind}\n\n| split | family | M | Nt | model | ' + ' | '.join(cols) + ' | count | skipped |\n|' + '---|' * (7 + len(cols)) + '\n')
@@ -212,7 +246,11 @@ def write_table(rows, path):
                 fh.write(f"| {s} | {fam} | {M} | {Nt} | {r['model']} | " + ' | '.join(fmt(r.get(c)) for c in cols) + f" | {r.get('count', '')} | {r.get('skipped', '')} |\n")
             fh.write('\n')
         fh.write('Every (split, family, M, Nt, model) cell of the input CSV is a row; no pooled value. nan = no finite record in the cell '
-                 '(count 0; skipped = records with a non-finite feature, channel or target).\n')
+                 '(count 0; skipped = records with a non-finite feature, channel or target). Predictor: tolq = ||u_ML - u_1|| / (0.1 e_prev) '
+                 '(R16 predictor error in stop-tolerance units; R19: an accuracy measure, not a pass count): median, p95, fraction < 1, max over start-up records (k < 3) and later records, '
+                 'n used, n without e_prev, n excluded as near-0/0 (rational error < max(1e-10 ||u_1||, tol_eff), tol_eff = max(0.1 e_prev, 1e-9 (1 + ||u_1||))); rat_tolq = the same for the '
+                 'rational predictor; med/max_ratio = ||u_ML - u_1|| / ||u_rat - u_1|| (kept for reference).'
+                 + (f" Dropped (R16, not a separate arm): {dict(load_eval.dropped)}." if load_eval.dropped else '') + '\n')
     print('wrote', path); return path
 
 def fig_eval(rows, name, root=None):
@@ -222,7 +260,7 @@ def fig_eval(rows, name, root=None):
     groups = collections.defaultdict(list)
     for r in rows: groups[(r.get('split', ''), r['family'])].append(r)
     for (split, fam), rs in sorted(groups.items()):
-        ys = [y for y in EVAL_Y if any(r.get('kind') == y[0] for r in rs)]
+        ys = eval_metrics(rs)
         Ms = sorted({int(float(r['M'])) for r in rs})
         fig, axes = plt.subplots(len(ys), len(Ms), figsize=(max(3.2 * len(Ms), 5.0), 2.6 * len(ys) + 0.5), squeeze=False, constrained_layout=True)
         csv_rows, notes, present, n_fin = [], [], [], 0
@@ -233,13 +271,16 @@ def fig_eval(rows, name, root=None):
                 for m in models:
                     cell = sorted(((int(float(r['Nt'])), _f(r.get(col)), r) for r in rs if r['model'] == m and r.get('kind') == kind and int(float(r['M'])) == M), key=lambda t: t[0])
                     if not cell: continue
-                    x, y, nf, npos = _finite_pos([c[0] for c in cell], [c[1] for c in cell], f'{split} {fam} M={M} {m} {col}')
+                    logy = col not in LINEAR_Y
+                    x, y, nf, npos = _finite_pos([c[0] for c in cell], [c[1] for c in cell], f'{split} {fam} M={M} {m} {col}', log_y=logy)
                     if nf or npos: notes.append(f'{m}, M={M}, {col}: {nf} cell(s) without a finite value' + (f', {npos} non-positive' if npos else '') + ' (no point drawn; the table lists them)')
                     csv_rows += [(split, fam, M, Nt, m, kind, col, _f(v), r.get('count', ''), r.get('skipped', ''), r['_src']) for Nt, v, r in cell]
                     if len(x):
-                        n_fin += len(x); _series(ax, *_gapped([c[0] for c in cell], [c[1] for c in cell]), hue[m])
+                        n_fin += len(x); _series(ax, *_gapped([c[0] for c in cell], [c[1] for c in cell], log_y=logy), hue[m])
                         if m not in present: present.append(m)
-                ax.set_xscale('log', base=2); ax.set_yscale('log')
+                ax.set_xscale('log', base=2)
+                if col in LINEAR_Y: ax.set_ylim(-0.03, 1.03)
+                else: ax.set_yscale('log')
                 if Nts:
                     ax.set_xlim(min(Nts) / 1.4, max(Nts) * 1.4); ax.set_xticks(Nts); ax.set_xticklabels([str(n) for n in Nts])
                     ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
@@ -253,10 +294,16 @@ def fig_eval(rows, name, root=None):
         fig.suptitle('$' + EQ.get(fam, fam) + '$', fontsize=10)
         cap = (f"Per-cell evaluation (evaluate.py) on split {split}, family {fam}. Columns: resolution M; x: number of steps Nt (log2). "
                + ' '.join({'rms_log': 'Estimator rows: rms and max of the log10 error of the estimated local error (min(0, net) - log10(e_sharp/e_bound)).',
-                           'med_ratio': 'Predictor rows: median and max over records of |u_ML - u_{n+1}| / |u_rational - u_{n+1}|.'}[c] for _, c, _ in ys if c in ('rms_log', 'med_ratio'))
+                           'tolq_med': 'Predictor rows (R16 predictor error in stop-tolerance units, an accuracy measure, not a pass count, R19): q = |u_ML - u_1| / (0.1 e_prev), e_prev = the estimate the corrector stop rule uses on '
+                                       'that step; median, p95, fraction of records with q < 1 (linear axis), max over later records (k >= 3) and over start-up records '
+                                       '(k < 3, history holds a ramp-built level); records without e_prev and near-0/0 records (rational error < max(1e-10 |u_1|, '
+                                       'tol_eff), tol_eff = max(0.1 e_prev, 1e-9 (1 + |u_1|))) are excluded and counted in the table.',
+                           'med_ratio': 'Predictor rows: median and max over records of |u_ML - u_{n+1}| / |u_rational - u_{n+1}| (CSV written before R16: '
+                                        'no adopted-metric columns).'}[c] for _, c, _ in ys if c in ('rms_log', 'tolq_med', 'med_ratio'))
                + f" One line per model ({', '.join(models)}), same hue on every figure of this call; an isolated point is a short horizontal tick. "
                "Each point is one (family, M, Nt, model) cell; nothing is pooled. The full table (with the plain quintic's median ratio, "
-               "count and skipped) is md/<name>/table.md of the same stage. " + (' '.join(notes) if notes else 'No cell dropped.'))
+               "count and skipped) is md/<name>/table.md of the same stage. " + (' '.join(notes) if notes else 'No cell dropped.')
+               + (f" Rows dropped (R16, not a separate arm): {dict(load_eval.dropped)}." if load_eval.dropped else ''))
         outs.append(_save(fig, stage_of_split(split), name, f'eval_{split or "split"}_{fam}'.replace(',', '+'), cap,
                           ['split', 'family', 'M', 'Nt', 'model', 'kind', 'metric', 'value', 'count', 'skipped', 'source'], csv_rows, root))
     return outs

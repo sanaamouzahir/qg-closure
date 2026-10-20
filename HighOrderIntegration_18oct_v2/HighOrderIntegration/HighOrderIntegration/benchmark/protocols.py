@@ -11,8 +11,11 @@
   * (18 Oct 18:55) every row carries BOTH currencies: `cost` (solve = 5 f, the 3-D price) and `cost1d` (solve = 1 f,
     the 1-D price), the stiffness number `sigma` = max_t 4 kappa_max / dx^2 of the run (from the reference solution),
     and `spec`, the equation spec string that rebuilds the equation (benchmark/run.py parse_spec);
-  * the linear back-end is Banded by default (direct cyclic-banded solves, O(M bw^2) per solve; L is still formed dense; HOI_BACKEND=krylov restores the dense
-    KrylovRational back-end — the counts are identical, only wall time and memory differ).
+  * the linear back-end is Banded by default (direct cyclic-banded solves, O(M bw^2) per solve; L and the banded Jacobian in
+    operator form); HOI_BACKEND=krylov restores the dense KrylovRational back-end (dense L / J, the 673d8444 arithmetic);
+    the two agree under rule R15 (errors to round-off, counts identical or one flipped step decision, listed);
+  * R13 rows also carry q_loc / dt_cap (convective contraction envelope, F3/F4/F6), reason (why a rung is unstable or
+    rejected; unstable rungs are kept as rows) and the reference provenance (ref_kind, ref_path, ref_rtol, ref_atol).
 Ported from bench1d/runner.py (18 Oct) with the run-label convention and one CSV per run."""
 import os, time, math, json, inspect, numpy as np
 from ..integrators.registry import REGISTRY
@@ -23,6 +26,7 @@ from ..equations.base import rel_err
 from ..io.naming import run_label
 from ..io.records import write_row
 from .. import paths
+from .cost import PRICES, START_KEY, reprice
 
 RAMP = (1 / 16, 1 / 16, 1 / 8, 1 / 4, 1 / 2)
 START = os.environ.get('HOI_START', 'ramp')
@@ -47,15 +51,50 @@ def run_one(equation, name, Nt, backend=None, start=None, T=None, opts=None, rec
     row = dict(label=run_label(equation, Nt=Nt), family=equation.family, equation=equation.name, n=equation.n, M=getattr(equation, 'M', equation.n),
                scheme=name, N=Nt, Nt=Nt, dt=dt, T=T, err=err, stable=bool(np.isfinite(err)), fail=getattr(s, 'err_msg', ''), **s.c.as_dict())
     row['rejected_regime'] = bool(row.get('nsubfb', 0) > 0.5 * max(row.get('nsteps', 0), 1))
-    row['cost'] = s.c.cost(n=equation.n)
-    row['cost3d'] = s.c.cost(n=equation.n, flops_per_f_point=Counters.FLOPS_PER_F_POINT_3D)
-    row['cost1d'] = s.c.cost(r_heat=1.0, n=equation.n)       # 1-D price: a tridiagonal solve ~ one f (decision 18 Oct 18:55)
+    row.update(envelope_fields(equation, dt)); row['reason'] = unstable_reason(row)       # unstable rungs are KEPT as rows (R13)
+    row.update(ref_provenance(equation))
+    for key, price in PRICES.items(): row[key] = reprice(row, price)     # the currencies, from the row's own measured counters
+    row.update(start_fields(s.c, equation.n))
     row['sigma'] = stiffness_number(equation, T); row['spec'] = equation_spec(equation); row['backend'] = s.lin.name
     ck = getattr(s, 'e_check', [])
     if ck:
         lr = np.log10([max(l, 1e-300) / max(e, 1e-300) for _, e, l in ck]); row['est_rms_log'] = float(np.sqrt(np.mean(lr ** 2))); row['est_max_log'] = float(np.abs(lr).max())
     row['params'] = json.dumps(equation.params, default=str)
     return row
+
+def envelope_fields(equation, h):
+    """q_loc (the contraction factor of SANAA-5's corrections from the reference, benchmark/envelope.py) and dt_cap (the step
+    with q_loc = 1) for F3/F4/F6 with diff2 + upw5; None elsewhere (R13 additions, 19 Oct night)"""
+    from . import envelope
+    if not envelope.applies(equation): return dict(q_loc=None, dt_cap=None)
+    return dict(q_loc=envelope.q_loc(equation, h), dt_cap=envelope.dt_cap(equation))
+
+def unstable_reason(row):
+    """why a rung is not a usable stable point ('' when it is): the failure message, else the error test, else the rejected
+    regime; q_loc >= 1 is appended (convection outside the contraction envelope)"""
+    why = []
+    if not row['stable']: why.append(row.get('fail') or 'non-finite final state or error > 10')
+    if row.get('rejected_regime'): why.append(f"rejected regime: {row.get('nsubfb')} of {row.get('nsteps')} steps redone")
+    if why and row.get('q_loc') is not None and row['q_loc'] >= 1.0: why.append(f"q_loc = {row['q_loc']:.3g} >= 1 (outside the contraction envelope)")
+    return '; '.join(why)
+
+def ref_provenance(equation):
+    """where the reference of this row comes from (R13 / comparator plan item 6): kind, path, tolerance"""
+    if getattr(equation, 'n_exp', None) == 0 and getattr(equation, 'case', None) == 'sindecay':
+        return dict(ref_kind='cole_hopf', ref_path='', ref_rtol=None, ref_atol=None)
+    src = getattr(equation, '_ref_source', '')
+    return dict(ref_kind='radau', ref_path=src or 'computed in-run (equations/base.py Equation.reference)', ref_rtol=REF_RTOL, ref_atol=1e-13)
+
+def start_fields(c, n):
+    """the start's measured counters (nf_start .. nMAC_start, Counters.start_counts at the end of the start) and its cost in
+    every currency = reprice of them (START_KEY). A run that failed before its start ended has no start counters: the
+    start costs are nan (measured unknown, never a default) and steady_rows drops the row (merge rule, 19 Oct)."""
+    sc = getattr(c, 'start_counts', None); out = {}
+    if sc is None: return {k: float('nan') for k in START_KEY.values()}
+    for k, v in sc.items(): out[k + '_start'] = v
+    srow = dict(out, n=n, w_ft=c.w_ft, **c.measured_weights())      # the run's measured w_phi, w_NN (R13) price the start too
+    for key, price in PRICES.items(): out[START_KEY[key]] = reprice(srow, price, suffix='_start')
+    return out
 
 def run_adaptive(equation, name, tol, backend=None, T=None, opts=None, h0=None):
     T = equation.T if T is None else T; backend = BACKEND if backend is None else backend
@@ -67,8 +106,9 @@ def run_adaptive(equation, name, tol, backend=None, T=None, opts=None, h0=None):
     if not np.isfinite(err) or err > 10: err = np.inf
     row = dict(label=run_label(equation, tol=tol), family=equation.family, equation=equation.name, n=equation.n, M=getattr(equation, 'M', equation.n),
                scheme=name, tol=tol, N=0, Nt=0, dt=float('nan'), T=T, err=err, stable=bool(np.isfinite(err)), fail=getattr(s, 'err_msg', ''), **s.c.as_dict())
-    row['cost'] = s.c.cost(n=equation.n); row['cost3d'] = s.c.cost(n=equation.n, flops_per_f_point=Counters.FLOPS_PER_F_POINT_3D)
-    row['cost1d'] = s.c.cost(r_heat=1.0, n=equation.n); row['sigma'] = stiffness_number(equation, T); row['spec'] = equation_spec(equation); row['backend'] = s.lin.name
+    for key, price in PRICES.items(): row[key] = reprice(row, price)
+    row['sigma'] = stiffness_number(equation, T); row['spec'] = equation_spec(equation); row['backend'] = s.lin.name
+    row['reason'] = unstable_reason(row); row.update(ref_provenance(equation))
     row['params'] = json.dumps(equation.params, default=str)
     return row
 

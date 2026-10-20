@@ -37,6 +37,12 @@ def _grid(family, ladder, M_list, **axes):
             kw = dict(zip(keys, vals)); kw['M'] = M; out.append((family, kw, ladder))
     return out
 
+# The training / validation DATA keep the end time they were generated with on 673d8444 (frozen deploy): the F4 default T
+# became 5 on 19 Oct (Sanaa: saturated two-plateau regime and fronts), so the F4 train / val settings PIN the data time
+# T = 2 explicitly (labels, records and leak-audit keys unchanged: T is in the run label as _t2). simulation_settings()
+# drops this data-only pin, so the a-posteriori validation simulations run the F4 val physics to the new default T = 5.
+DATA_T = {'F4': 2.0}
+
 # ------------------------------------------------------------------ training grids (PROPOSED) ------------------------------
 def train_settings():
     S = []
@@ -52,8 +58,8 @@ def train_settings():
         S += _grid('F3', LADDER_A, TRAIN_M, case=(case,), n_exp=EXPONENTS, **grid)
     S += _grid('F3', LADDER_B, TRAIN_M, case=('smooth',), mean=(1.5,), amp=(0.35, 0.65), kappa0=(0.015, 0.03, 0.05), n_exp=EXPONENTS)      # convection-dominated
     # F4 bistable Burgers (KH analogue): growth rate r (a-1)(2-a), viscosity, perturbation
-    S += _grid('F4', LADDER_A, TRAIN_M, r=(2.0, 8.0), a=(1.3, 1.6), eps=(0.02, 0.1), kappa0=(0.02, 0.1), n_exp=(0.0, 1.0, 3.0))
-    S += _grid('F4', LADDER_B, TRAIN_M, r=(4.0,), a=(1.4, 1.5), eps=(0.05,), kappa0=(0.05,), n_exp=(0.7,))
+    S += _grid('F4', LADDER_A, TRAIN_M, r=(2.0, 8.0), a=(1.3, 1.6), eps=(0.02, 0.1), kappa0=(0.02, 0.1), n_exp=(0.0, 1.0, 3.0), T=(DATA_T['F4'],))
+    S += _grid('F4', LADDER_B, TRAIN_M, r=(4.0,), a=(1.4, 1.5), eps=(0.05,), kappa0=(0.05,), n_exp=(0.7,), T=(DATA_T['F4'],))
     # F6 advection by a decaying velocity (passive scalar in a Taylor-Green field)
     S += _grid('F6', LADDER_A, TRAIN_M, A=(0.5, 2.0), nu=(0.2, 1.0), b=(0.3, 0.6), kappa0=(0.02, 0.2), n_exp=EXPONENTS)
     # F5 is NOT in training (T5: equation transfer)
@@ -70,7 +76,7 @@ def val_settings():
         S += [('F3', dict(M=M, case='smooth', mean=1.4, amp=0.45, kappa0=0.15, n_exp=n), LADDER_ALL) for n in (0.0, 3.0)]
         S += [('F3', dict(M=M, case='steep', mean=1.15, amp=0.85, steep=2.8, kappa0=0.25, n_exp=1.0), LADDER_ALL)]
         S += [('F3', dict(M=M, case='sindecay', mean=2.5, amp=1.2, kappa0=0.2, n_exp=0.0), LADDER_ALL)]
-        S += [('F4', dict(M=M, r=3.0, a=1.45, eps=0.07, kappa0=0.07, n_exp=1.0), LADDER_ALL)]
+        S += [('F4', dict(M=M, r=3.0, a=1.45, eps=0.07, kappa0=0.07, n_exp=1.0, T=DATA_T['F4']), LADDER_ALL)]
         S += [('F6', dict(M=M, A=1.0, nu=0.5, b=0.5, kappa0=0.05, n_exp=1.0), LADDER_ALL)]
     return S
 
@@ -105,6 +111,8 @@ def test_settings():
     T['T7'] = [('F1', dict(M=128, S=55.0, tau=0.055, width=0.45, kappa0=1.1), ('tol', 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9)),
                ('F2', dict(M=256, A=3.2, width=0.45, kappa0=1.1), ('tol', 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9)),
                ('F4', dict(M=128, r=5.0, a=1.35, eps=0.04, kappa0=0.04, n_exp=1.0), ('tol', 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8))]
+    # T7 extended to M = 1024 (Sanaa R13 / comparator-lane spec §4, 19 Oct night): the same three physics at M = 512 and 1024
+    T['T7'] += [(fam, dict(kw, M=M), lad) for fam, kw, lad in list(T['T7']) for M in (512, 1024)]
     return T
 
 # ------------------------------------------------------------------ legacy (18 Oct data families, for the regression tests) ---
@@ -132,6 +140,11 @@ def legacy_settings(split):
     return L
 
 SPLITS = {'train': train_settings, 'val': val_settings}
+def simulation_settings(split):
+    """the settings of a split for SIMULATIONS that are not its data (the a-posteriori validation lane): the data-only time
+    pin DATA_T removed, so every family runs to its current default T (F4: 5). Data generation, loaders, QC and the leak
+    audit keep settings(split)."""
+    return [(f, {k: v for k, v in kw.items() if not (k == 'T' and f in DATA_T and v == DATA_T[f])}, lad) for f, kw, lad in settings(split)]
 def settings(split):
     if split in SPLITS: return SPLITS[split]()
     if split.startswith('legacy_'): return legacy_settings(split)

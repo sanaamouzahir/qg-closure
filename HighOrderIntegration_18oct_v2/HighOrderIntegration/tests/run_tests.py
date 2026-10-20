@@ -24,7 +24,7 @@ for fn in sorted(os.listdir(HERE)):
             names, values, ids = f._params
             cases = [((v if isinstance(v, tuple) else (v,)), f"{name}[{ids[i] if ids else i}]") for i, v in enumerate(values)]
         for args, label in cases:
-            if sel and sel not in label: continue
+            if sel and sel not in label and sel not in fn: continue
             try: f(*args); passed += 1; print(f'  ok   {fn}::{label}')
             except Exception: failed += 1; print(f'  FAIL {fn}::{label}\n' + traceback.format_exc())
 print(f'{passed} passed, {failed} failed ({time.time() - t0:.0f}s)'); sys.exit(1 if failed else 0)
