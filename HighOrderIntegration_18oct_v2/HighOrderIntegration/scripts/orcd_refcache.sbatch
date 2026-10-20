@@ -8,7 +8,7 @@
 #SBATCH --output=logs/refcache_%A_%a.out
 # The reference of every comparator setting with M >= MMIN (512, R13), once per setting (benchmark/refcache.py):
 # Radau IIA rtol 1e-12 (banded sparse Jacobian; dense on F5) + the floor solve at rtol 1e-10, written with its provenance to
-# $HOI_ROOT/results/testing/pkl/ref_cache/. Cole-Hopf settings (F3 sindecay n=0) store the Radau check beside the series.
+# $HOI_ROOT/results/testing/pkl/ref_cache/. Cole-Hopf settings (F3 sindecay n=0): Radau is the reference (ruling 2026-10-20); the series is an extra in the meta.
 # Not a timing job: 8 threads for the LU only. REVIEW BEFORE RUN; pilot one index first.
 # usage (from the repo root):
 #   mkdir -p logs

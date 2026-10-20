@@ -65,9 +65,9 @@ def test_banded_radau_reference_and_floor():
 
 def test_cole_hopf_reference_provenance():
     p = BurgersConduction1D(M=64, case='sindecay', mean=2.0, amp=1.0, kappa0=0.2, n_exp=0.0)
-    prov = refcache.prepare(p)
-    assert prov['ref_kind'] == 'cole_hopf' and prov['ref_rtol'] is None and np.isfinite(prov['ref_semidisc_dist']) and prov['ref_floor'] < 1e-12
-    assert np.array_equal(p.ref_at(p.T), p.cole_hopf(p.T))
+    prov = refcache.prepare(p)                         # Sanaa ruling 2026-10-20 (option A): Radau is the error reference here too
+    assert prov['ref_kind'] == 'radau' and prov['ref_rtol'] == 1e-12 and np.isfinite(prov['ref_semidisc_dist']) and 0 < prov['ref_floor'] < 1e-8
+    assert np.array_equal(p.ref_at(p.T), p.cole_hopf(p.T))           # the equation's own ref_at still returns the series (recorded extra)
 
 def test_cache_required_at_M512_and_roundtrip(env, monkeypatch):
     with pytest.raises(FileNotFoundError): refcache.prepare(Heater1D(M=512))

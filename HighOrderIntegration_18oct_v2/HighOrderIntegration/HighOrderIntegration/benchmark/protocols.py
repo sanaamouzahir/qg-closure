@@ -16,13 +16,17 @@
     the two agree under rule R15 (errors to round-off, counts identical or one flipped step decision, listed);
   * R13 rows also carry q_loc / dt_cap (convective contraction envelope, F3/F4/F6), reason (why a rung is unstable or
     rejected; unstable rungs are kept as rows) and the reference provenance (ref_kind, ref_path, ref_rtol, ref_atol).
+  * (Sanaa ruling 2026-10-20, option A) F3 sindecay n = 0 is no exception: its ERROR reference is the same semi-discrete
+    Radau (rtol 1e-12, atol 1e-13; time error only), so the ladder stop sees the Radau-based error. The exact Cole-Hopf
+    series (BurgersConduction1D.cole_hopf) is kept as a recorded extra on those rows only: err_coleHopf (the run's error
+    against the series) and ref_coleHopf_dist (||Radau(T) - CH(T)|| / ||CH(T)||, the spatial error). Every other row is unchanged.
 Ported from bench1d/runner.py (18 Oct) with the run-label convention and one CSV per run."""
 import os, time, math, json, inspect, numpy as np
 from ..integrators.registry import REGISTRY
 from ..integrators.linear.solvers import KrylovRational
 from ..integrators.linear.banded import Banded
 from ..integrators.base import Counters
-from ..equations.base import rel_err
+from ..equations.base import rel_err, Equation
 from ..io.naming import run_label
 from ..io.records import write_row
 from .. import paths
@@ -33,6 +37,25 @@ START = os.environ.get('HOI_START', 'ramp')
 BACKEND = {'banded': Banded, 'krylov': KrylovRational}[os.environ.get('HOI_BACKEND', 'banded')]
 FLOOR = float(os.environ.get('HOI_FLOOR', 1e-9))
 REF_RTOL = 1e-12
+
+def has_cole_hopf(equation):
+    """F3 sindecay with n = 0: the exact Cole-Hopf series exists (recorded extra only; Sanaa ruling 2026-10-20, option A)"""
+    return (getattr(equation, 'family', None) == 'F3' and getattr(equation, 'case', None) == 'sindecay'
+            and float(getattr(equation, 'n_exp', 1.0)) == 0.0)
+
+def error_ref(equation, T):
+    """the ERROR reference of a benchmark row at T: the semi-discrete Radau (Equation.reference, rtol 1e-12; the cache that
+    refcache.prepare installs) for the Cole-Hopf settings, whose own ref_at returns the series; equation.ref_at elsewhere (unchanged)"""
+    return Equation.ref_at(equation, T) if has_cole_hopf(equation) else equation.ref_at(T)
+
+def cole_hopf_fields(equation, u, T):
+    """the recorded Cole-Hopf extras of a row: {} unless has_cole_hopf; err_coleHopf (inf when the run failed, as err),
+    ref_coleHopf_dist = ||Radau(T) - CH(T)|| / ||CH(T)||"""
+    if not has_cole_hopf(equation): return {}
+    ch = equation.cole_hopf(T)
+    e = np.inf if u is None else rel_err(u, ch)
+    if not np.isfinite(e) or e > 10: e = np.inf
+    return dict(err_coleHopf=float(e), ref_coleHopf_dist=float(rel_err(error_ref(equation, T), ch)))
 
 def run_one(equation, name, Nt, backend=None, start=None, T=None, opts=None, record=None):
     """one constant-step run -> one row (dict). record: a list to collect training records (SANAA classes only)."""
@@ -46,13 +69,13 @@ def run_one(equation, name, Nt, backend=None, start=None, T=None, opts=None, rec
         u = s.advance(equation.u0(), dt, T, start=start)
     except Exception as e:
         u = None; s.c.nfail += 1; s.err_msg = str(e)[:80]
-    err = np.inf if u is None else rel_err(u, equation.ref_at(T))
+    err = np.inf if u is None else rel_err(u, error_ref(equation, T))
     if not np.isfinite(err) or err > 10: err = np.inf
     row = dict(label=run_label(equation, Nt=Nt), family=equation.family, equation=equation.name, n=equation.n, M=getattr(equation, 'M', equation.n),
                scheme=name, N=Nt, Nt=Nt, dt=dt, T=T, err=err, stable=bool(np.isfinite(err)), fail=getattr(s, 'err_msg', ''), **s.c.as_dict())
     row['rejected_regime'] = bool(row.get('nsubfb', 0) > 0.5 * max(row.get('nsteps', 0), 1))
     row.update(envelope_fields(equation, dt)); row['reason'] = unstable_reason(row)       # unstable rungs are KEPT as rows (R13)
-    row.update(ref_provenance(equation))
+    row.update(ref_provenance(equation)); row.update(cole_hopf_fields(equation, u, T))
     for key, price in PRICES.items(): row[key] = reprice(row, price)     # the currencies, from the row's own measured counters
     row.update(start_fields(s.c, equation.n))
     row['sigma'] = stiffness_number(equation, T); row['spec'] = equation_spec(equation); row['backend'] = s.lin.name
@@ -79,9 +102,8 @@ def unstable_reason(row):
     return '; '.join(why)
 
 def ref_provenance(equation):
-    """where the reference of this row comes from (R13 / comparator plan item 6): kind, path, tolerance"""
-    if getattr(equation, 'n_exp', None) == 0 and getattr(equation, 'case', None) == 'sindecay':
-        return dict(ref_kind='cole_hopf', ref_path='', ref_rtol=None, ref_atol=None)
+    """where the reference of this row comes from (R13 / comparator plan item 6): kind, path, tolerance. Radau for every
+    setting, F3 sindecay n = 0 included (Sanaa ruling 2026-10-20, option A; the Cole-Hopf series is cole_hopf_fields)"""
     src = getattr(equation, '_ref_source', '')
     return dict(ref_kind='radau', ref_path=src or 'computed in-run (equations/base.py Equation.reference)', ref_rtol=REF_RTOL, ref_atol=1e-13)
 
@@ -102,13 +124,13 @@ def run_adaptive(equation, name, tol, backend=None, T=None, opts=None, h0=None):
     if opts: s.opts.update(opts)
     try: u = s.advance_adaptive(equation.u0(), T, tol, h0=h0)
     except Exception as e: u = None; s.c.nfail += 1; s.err_msg = str(e)[:80]
-    err = np.inf if u is None else rel_err(u, equation.ref_at(T))
+    err = np.inf if u is None else rel_err(u, error_ref(equation, T))
     if not np.isfinite(err) or err > 10: err = np.inf
     row = dict(label=run_label(equation, tol=tol), family=equation.family, equation=equation.name, n=equation.n, M=getattr(equation, 'M', equation.n),
                scheme=name, tol=tol, N=0, Nt=0, dt=float('nan'), T=T, err=err, stable=bool(np.isfinite(err)), fail=getattr(s, 'err_msg', ''), **s.c.as_dict())
     for key, price in PRICES.items(): row[key] = reprice(row, price)
     row['sigma'] = stiffness_number(equation, T); row['spec'] = equation_spec(equation); row['backend'] = s.lin.name
-    row['reason'] = unstable_reason(row); row.update(ref_provenance(equation))
+    row['reason'] = unstable_reason(row); row.update(ref_provenance(equation)); row.update(cole_hopf_fields(equation, u, T))
     row['params'] = json.dumps(equation.params, default=str)
     return row
 

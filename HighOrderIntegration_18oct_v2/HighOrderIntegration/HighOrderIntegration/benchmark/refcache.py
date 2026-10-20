@@ -5,13 +5,14 @@ Reference = scipy Radau IIA (order 5, L-stable) on the identical semi-discretisa
 dense output; the error of a run is therefore the time error only. The Radau Jacobian is the exact banded one (comb
 probing of Equation.jvp, operators.banded_jacobian, passed to Radau as a sparse matrix, so Radau factors it with a sparse
 LU) on every family with a stencil Jacobian (jac_bw); dense (Equation.jac, n tangents) on F5 (global coupling).
-Exception: F3 sindecay with n = 0 has the exact Cole-Hopf (Bessel series) solution, and BurgersConduction1D.ref_at already
-returns it; its row reference is that series (ref_kind 'cole_hopf'). NOTE: that is the PDE solution, not the semi-discrete
-one, so those errors include the spatial error; the distance Radau(semi-discrete) vs Cole-Hopf is recorded (ref_semidisc_dist).
+F3 sindecay with n = 0 (exact Cole-Hopf Bessel series, BurgersConduction1D.cole_hopf) is NOT an exception any more (Sanaa
+ruling 2026-10-20, option A): its error reference is this same Radau (ref_kind 'radau', time error only). The series is kept
+as a recorded extra: the cache meta stores coleHopf_floor (series truncation ||CH_200(T) - CH_400(T)|| / ||CH_400(T)||),
+coleHopf_hash and semidisc_dist = ||Radau(T) - CH_200(T)|| / ||CH_200(T)||; the rows carry err_coleHopf and ref_coleHopf_dist
+(protocols.cole_hopf_fields). A cache file written before the ruling (meta kind 'cole_hopf') is refused: rebuild it.
 Floor: a second Radau at rtol 1e-10 (atol 1e-11); ref_floor := ||y_12(T) - y_10(T)|| / ||y_12(T)|| (measured, not assumed).
-For Cole-Hopf: the series truncation, ||CH_200(T) - CH_400(T)|| / ||CH_400(T)||.
-Provenance (row fields): ref_kind, ref_path (cache file | 'in-memory' | 'analytic'), ref_solver, ref_rtol, ref_atol,
-ref_floor, ref_hash (sha256 of u_ref(T), float64), ref_semidisc_dist (Cole-Hopf rows only).
+Provenance (row fields): ref_kind, ref_path (cache file | 'in-memory'), ref_solver, ref_rtol, ref_atol,
+ref_floor, ref_hash (sha256 of u_ref(T), float64), ref_semidisc_dist (Cole-Hopf settings only, nan elsewhere).
 Cache: settings with M >= REF_CACHE_MMIN (512): one file per setting, built by the cache job (orcd_refcache.sbatch) and
 reused by every scheme; a missing file at M >= 512 is an error unless HOI_REF_INLINE=1. Below 512 the reference is computed
 in the task's process (both solves) and kept in memory.
@@ -21,7 +22,7 @@ in the task's process (both solves) and kept in memory.
 import os, sys, time, pickle, hashlib, math, numpy as np, scipy
 from ..ml.training import splits
 from ..io.naming import physics_label
-from .protocols import equation_spec, REF_RTOL
+from .protocols import equation_spec, REF_RTOL, has_cole_hopf
 from .. import paths
 
 ATOL = 1e-13                      # Equation.reference default
@@ -34,7 +35,8 @@ def cache_path(eq, rtol=REF_RTOL):
     return os.path.join(d, f"{physics_label(eq)}__N{getattr(eq, 'M', eq.n)}_t{float(eq.T):g}_rtol{rtol:g}.pkl")
 
 def kind(eq):
-    return 'cole_hopf' if (eq.family == 'F3' and getattr(eq, 'case', None) == 'sindecay' and float(getattr(eq, 'n_exp', 1.0)) == 0.0) else 'radau'
+    """the error-reference kind: 'radau' for every setting (Sanaa ruling 2026-10-20, option A; has_cole_hopf marks the extra)"""
+    return 'radau'
 
 def _to_sparse(A):
     """BandedOperator (A[i, i + d] = diags[d][i], plus explicit corner entries) -> scipy csc"""
@@ -69,16 +71,17 @@ def _meta(eq):
                 u0_sha256=hashlib.sha256(u0.tobytes()).hexdigest(), scipy=scipy.__version__, numpy=np.__version__)
 
 def compute(eq):
-    """(the rtol 1e-12 OdeSolution or None, meta with floor / solver / hash): both Radau solves; Cole-Hopf: the series"""
+    """(the rtol 1e-12 OdeSolution, meta with floor / solver / hash): both Radau solves (the error reference of every
+    setting); Cole-Hopf settings also record the series (coleHopf_floor, coleHopf_hash, semidisc_dist) as an extra"""
     m = _meta(eq); m['kind'] = kind(eq)
     sol, solver = radau(eq); s10, _ = radau(eq, FLOOR_RTOL, FLOOR_ATOL); yT = sol.sol(eq.T)
     m.update(solver=solver, nfev=int(sol.nfev), njev=int(sol.njev), nlu=int(sol.nlu), nsteps=int(len(sol.t) - 1), wall_s=float(sol.wall_s),
              wall_floor_s=float(s10.wall_s), radau_floor=_rel(yT, s10.sol(eq.T)), radau_hash=_hash(yT))
-    if m['kind'] == 'cole_hopf':
+    m.update(floor=m['radau_floor'], hash=m['radau_hash'], semidisc_dist=math.nan, solver_ref=solver)
+    if has_cole_hopf(eq):
         c200, c400 = eq.cole_hopf(eq.T, 200), eq.cole_hopf(eq.T, 400)
-        m.update(floor=_rel(c200, c400), hash=_hash(c200), semidisc_dist=_rel(yT, c200),
-                 solver_ref='Cole-Hopf Bessel series, 200 terms, Galilean shift (BurgersConduction1D.cole_hopf)')
-    else: m.update(floor=m['radau_floor'], hash=m['radau_hash'], semidisc_dist=math.nan, solver_ref=solver)
+        m.update(coleHopf_floor=_rel(c200, c400), coleHopf_hash=_hash(c200), semidisc_dist=_rel(yT, c200),
+                 coleHopf_solver='Cole-Hopf Bessel series, 200 terms, Galilean shift (BurgersConduction1D.cole_hopf)')
     if not (np.all(np.isfinite(yT)) and np.isfinite(m['floor'])): raise RuntimeError(f'reference not finite for {physics_label(eq)} M={eq.n}')
     return sol, m
 
@@ -99,6 +102,7 @@ def install(eq):
     want = _meta(eq); got = d['meta']
     bad = [k for k in want if got.get(k) != want[k]]
     if bad: raise RuntimeError(f'reference cache {p} does not match the equation in {bad}')
+    if got.get('kind') != 'radau': raise RuntimeError(f"reference cache {p} has kind {got.get('kind')!r} (written before the 2026-10-20 Radau ruling): delete and rebuild it")
     if not hasattr(eq, '_cache'): eq._cache = {}
     eq._cache[KEY(eq)] = d['sol']; eq._ref_source = p; d['meta']['path'] = p; return d['meta']
 
@@ -112,9 +116,8 @@ def prepare(eq, mmin=None):
         sol, m = compute(eq); m['path'] = 'in-memory'
         if not hasattr(eq, '_cache'): eq._cache = {}
         eq._cache[KEY(eq)] = sol; eq._ref_source = 'in-memory (benchmark/refcache.compute)'
-    ch = m['kind'] == 'cole_hopf'
-    return dict(ref_kind=m['kind'], ref_path='analytic (' + m['path'] + ' for the Radau check)' if ch else m['path'], ref_solver=m['solver_ref'],
-                ref_rtol=None if ch else m['rtol'], ref_atol=None if ch else m['atol'], ref_floor=m['floor'], ref_hash=m['hash'],
+    return dict(ref_kind=m['kind'], ref_path=m['path'], ref_solver=m['solver_ref'],
+                ref_rtol=m['rtol'], ref_atol=m['atol'], ref_floor=m['floor'], ref_hash=m['hash'],
                 ref_radau_floor=m['radau_floor'], ref_semidisc_dist=m['semidisc_dist'], ref_scipy=m['scipy'])
 
 def settings(groups, Mmin=None):

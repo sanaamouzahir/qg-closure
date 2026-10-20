@@ -22,7 +22,8 @@ Forced rerun (Sanaa R6: wall rows at M >= 512 are redone after the v5 banded sol
 overwrites every rung of settings with M >= <M> (and redoes the bisection); unset = resume as above.
 References (comparator-lane spec §1, R13): refcache.prepare installs the setting's reference before the ladder - the cache file
 at M >= 512 (orcd_refcache.sbatch; missing = error), else Radau computed in the task (banded Jacobian; dense on F5) with the
-floor solve at rtol 1e-10; F3 sindecay n = 0 uses the Cole-Hopf series. Its provenance goes on every row.
+floor solve at rtol 1e-10; F3 sindecay n = 0 too (Sanaa ruling 2026-10-20, option A: Radau error reference; the Cole-Hopf series is
+recorded beside it as err_coleHopf / ref_coleHopf_dist). Its provenance goes on every row.
 Measurements (comparator-lane spec §0/§2/§3; benchmark/instrument.py): every row = the minimum-wall run of REPEATS timed runs
 after WARMUP discarded ones (counts identical across runs, checked), with the per-primitive timers t_*, the measured weights,
 the timer overhead, the start-up wall, q_loc, the environment and the net manifest; the final state .npz under
