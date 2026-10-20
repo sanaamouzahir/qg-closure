@@ -22,8 +22,10 @@ def read_records(path_dir):
 def write_row(path, row):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     keys = list(row.keys())
-    with open(path, 'w', newline='') as fh:
+    tmp = f'{path}.tmp{os.getpid()}'                # atomic (20 Oct): a preempted / killed task never leaves a truncated row that a
+    with open(tmp, 'w', newline='') as fh:          # resubmission would read as a finished rung; the bytes written are unchanged
         w = csv.DictWriter(fh, fieldnames=keys); w.writeheader(); w.writerow({k: row[k] for k in keys})
+    os.replace(tmp, path)
 
 def read_rows(directory):
     """every <label>__<integrator>.csv in a results group, as dicts with numeric fields converted"""

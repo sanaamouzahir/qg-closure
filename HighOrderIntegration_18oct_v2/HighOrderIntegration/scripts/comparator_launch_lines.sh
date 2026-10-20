@@ -24,6 +24,11 @@ GROUP=T6 SCHEMES="$COMP" sbatch --array=0-59%50  scripts/orcd_benchmark.sbatch  
 GROUP=T7 SCHEMES="ARK3 ARK3-NI ROS3P rHEM3 SANAA5-num" sbatch --array=0-44%50 scripts/orcd_benchmark.sbatch   # 45 (adaptive; refs M >= 512 cached)
 GROUP=T3sweep SCHEMES="$COMP" sbatch --array=0-287%50 scripts/orcd_benchmark.sbatch                        # 288 (refs M >= 512 cached first)
 GROUP=T3 SCHEMES="$COMP" sbatch --array=0-19%50 scripts/orcd_benchmark.sbatch                              # 20 (the 2 new F3 sindecay settings)
+# ---- 2b. PER-SETTING mode (Sanaa, 20 Oct): M <= 256, one task = one setting x all its schemes, one process, in-task reference ----
+#   (mit_normal, 1 CPU, 4G, 12 h: scripts/orcd_benchmark_setting.sbatch; finished schemes are skipped on resubmission)
+for G in T0campaign T1 T2 T4 T5 T6; do N=$(python3 -m HighOrderIntegration.benchmark.group count-settings $G "$COMP" 256); GROUP=$G SCHEMES="$COMP" sbatch --array=0-$((N-1)) --time=<2x estimate> scripts/orcd_benchmark_setting.sbatch; done   # 9+26+6+5+36+6
+GROUP=T7 SCHEMES="ARK3 ARK3-NI ROS3P rHEM3 SANAA5-num" sbatch --array=0-2 --time=<2x estimate> scripts/orcd_benchmark_setting.sbatch   # 3
+GROUP=T3sweep SCHEMES="$COMP" sbatch --array=0-9 --time=<2x estimate> scripts/orcd_benchmark_setting.sbatch                            # 10 (M <= 256 of 29)
 # a task that hits 12 h: resubmit the same index (finished rungs are kept):  GROUP=... SCHEMES=... sbatch --array=<i> scripts/orcd_benchmark.sbatch
 # timing reruns at M >= 512 on exclusive nodes (spec §3):  HOI_RERUN_MMIN=512 GROUP=T3sweep SCHEMES="$COMP" sbatch --exclusive --array=<indices> scripts/orcd_benchmark.sbatch
 

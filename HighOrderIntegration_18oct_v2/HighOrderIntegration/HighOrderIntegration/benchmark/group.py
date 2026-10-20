@@ -5,6 +5,10 @@ per array task. Replaces the heredoc of scripts/orcd_benchmark.sbatch and script
   python -m HighOrderIntegration.benchmark.group list  <group> "<schemes>"                  -> index, scheme, setting, ladder
   python -m HighOrderIntegration.benchmark.group run   <group> "<schemes>" <index>          -> rows of pair <index>
   python -m HighOrderIntegration.benchmark.group all   <group> "<schemes>"                  -> every pair, serially
+  per-setting mode (Sanaa, 20 Oct; one task = one setting, ALL its schemes in one process, one reference; see run_setting):
+  python -m HighOrderIntegration.benchmark.group count-settings <group> "<schemes>" [Mmax]   -> number of setting tasks
+  python -m HighOrderIntegration.benchmark.group list-settings  <group> "<schemes>" [Mmax]   -> task, setting index, setting, schemes
+  python -m HighOrderIntegration.benchmark.group run-setting    <group> "<schemes>" <index> [Mmax]   -> rows of every scheme
 
 Ladder (Sanaa ruling, 18 Oct evening; supersedes the 18:30 splits-ladder ruling): every constant-step benchmark runs the
 CAMPAIGN ladder Nt = Nmin, 2 Nmin, ... <= Nmax with (Nmin, Nmax) = splits.CAMPAIGN_LADDER = (4, 2^15), whatever ladder the
@@ -33,7 +37,7 @@ Start fields (v5 merge, 19 Oct): every constant-step row carries the start's own
 nL_start, nS_start, nMAC_start (Counters.start_counts, snapshotted by Integrator.advance at the end of the start) and
 cost_start / cost_start1d / cost_start3d = cost.reprice of them (protocols.start_fields); no start cost is derived from
 another currency or assumed. With them cost.steady_rows forms the steady cost exactly in every currency."""
-import os, sys, csv, math, json, numpy as np
+import os, sys, csv, math, json, time, numpy as np
 from ..ml.training import splits
 from ..integrators import registry
 from .protocols import run_one, run_adaptive, save_row, save_limit, stability_limit, FLOOR
@@ -115,6 +119,8 @@ def measured_row(eq, scheme, run, group=None, refprov=None, adaptive=False):
     row['n_repeats'] = len(timed); row['repeat_counts_identical'] = all(_counts_equal(runs[0][0], x[0]) for x in runs)
     row.update(instrument.env_fields()); row['net_manifest'] = instrument.manifest_hash(loaded); row.update(refprov or {})
     row.setdefault('q_loc', None); row.setdefault('dt_cap', None)             # adaptive rows: no envelope (core: constant-step rows)
+    if 'rejected_regime' not in row:               # adaptive rows (protocols.run_adaptive sets none; check_row requires it, 20 Oct):
+        row['rejected_regime'] = bool(float(row.get('nsubfb') or 0) > 0.5 * max(int(row.get('nsteps') or 0), 1))   # run_one's definition
     bw = getattr(eq, 'jac_bw', None); row['jac_bw'] = -1 if bw is None else int(bw)
     ns = int(row.get('nsteps') or 0); nJs = row.get('nJ_start')
     row['nJ_per_step'] = (float(row['nJ']) - float(nJs)) / ns if (ns > 0 and nJs is not None and np.isfinite(float(nJs))) else math.nan
@@ -145,17 +151,23 @@ def _save_checked(r, group):
     p = save_row(r, group); instrument.check_row(r); return p      # the row is on disk first; a failed checklist then stops the task loudly
 
 def run_pair(group, setting, scheme, verbose=True, floor=None):
-    fam, kw, lad = setting; eq = splits.make_equation(fam, kw); floor = FLOOR if floor is None else floor
+    fam, kw, lad = setting; eq = splits.make_equation(fam, kw)
     refprov = refcache.prepare(eq)                                   # cache at M >= 512 (else computed here), floor + provenance
     if verbose: print(f"  reference {refprov['ref_kind']} {refprov['ref_path']} floor {refprov['ref_floor']:.2e}", flush=True)
+    _scheme_ladder(group, eq, lad, scheme, refprov, verbose=verbose, floor=floor)
+
+def _scheme_ladder(group, eq, lad, scheme, refprov, verbose=True, floor=None):
+    """the rows of one scheme on one setting whose reference is installed in eq (refprov = refcache.prepare(eq)): the CAMPAIGN
+    ladder + the bisection, or the tolerances of an adaptive setting. Shared by run_pair (per-pair mode) and run_setting
+    (per-setting mode), so both write the same rows, states, snapshots and limits."""
+    floor = FLOOR if floor is None else floor
     os.makedirs(paths.rows_dir(group), exist_ok=True)
     if lad and lad[0] == 'tol':
         for tol in lad[1:]:
             r = run_adaptive_counted(eq, scheme, tol, group=group, refprov=refprov); p = _save_checked(r, group)
             if verbose: print(f'  {scheme} tol={tol:g} err={r["err"]:.2e} C={r["cost"]:.0f} -> {os.path.basename(p)}', flush=True)
         return
-    M = int(getattr(eq, 'M', eq.n)); mmin = os.environ.get('HOI_RERUN_MMIN', '').strip()
-    rerun = bool(mmin) and M >= int(mmin)
+    M = int(getattr(eq, 'M', eq.n)); rerun = _rerun(M)
     nbelow = 0; rows = []; all_kept = True
     for Nt in campaign_ladder():
         path = _row_path(run_label(eq, Nt=Nt), scheme, group)
@@ -167,16 +179,107 @@ def run_pair(group, setting, scheme, verbose=True, floor=None):
             nbelow += 1
             if nbelow >= 2: break                                    # spec §1: stop at two stable rungs below the floor
     lp = limit_path(group, physics_label(eq), M, scheme)
-    if all_kept and os.path.exists(lp):
+    if all_kept and _limit_ok(lp):
         if verbose: print(f'  {scheme:16s} limit kept -> {os.path.basename(lp)}', flush=True)
         return
     lim = stability_limit(eq, scheme, rows); p = save_limit(lim, eq, scheme, group)
     if verbose: print(f'  {scheme:16s} dt_max={lim["dt_max"]:.4e} capped={lim["capped"]} -> {os.path.basename(p)}', flush=True)
 
+def _limit_ok(lp):
+    """a limits file that exists AND parses (a killed / preempted task may have left a truncated one: then the bisection is redone)"""
+    if not os.path.exists(lp): return False
+    try:
+        with open(lp) as fh: return 'dt_max' in json.load(fh)
+    except (ValueError, OSError): return False
+
+def _rerun(M):
+    mmin = os.environ.get('HOI_RERUN_MMIN', '').strip()
+    return bool(mmin) and M >= int(mmin)
+
+# ---------------- per-setting mode (Sanaa, 20 Oct): one task = one setting x ALL its schemes, one process ----------------
+# Spec §3 "one process, one back-end, one build for all schemes": the equation is built once and its reference (refcache.prepare:
+# the cache at M >= 512, else Radau + the floor solve in the process) is installed ONCE and shared by every scheme; each scheme
+# then runs _scheme_ladder, the per-pair code path, so the rows / states / snapshots / limits are the same files with the same
+# non-timing values as the per-pair mode. A scheme that raises is recorded as a failure row (results/testing/csv/failures/
+# <group>/, NOT in the rows folder, so no table reads it) and the task goes on with the next scheme; the command exits 1 at the
+# end when any scheme failed. A scheme that finished gets a done marker (results/testing/json/done/<group>/; a failure row of
+# the same scheme is then superseded: the marker names it); a resubmitted task skips the marked schemes (and builds no
+# reference when all are marked), the others resume rung by rung as in the per-pair mode. HOI_RERUN_MMIN forces a rerun
+# regardless of the marker, as it does for the rungs.
+def setting_tasks(group, schemes, mmax=None):
+    """[(setting index, setting, [schemes])]: the settings of pairs(group, schemes) (same exclusions) in splits order, each with
+    its paired schemes in the given order; mmax keeps only the settings with M <= mmax (e.g. 256: no reference cache needed)"""
+    out = {}; order = []
+    for i, st, s in pairs(group, schemes):
+        if mmax is not None and int(st[1].get('M', 128)) > int(mmax): continue
+        if i not in out: out[i] = (st, []); order.append(i)
+        out[i][1].append(s)
+    return [(i, out[i][0], out[i][1]) for i in order]
+
+def _setting_file(kind, group, eq, scheme):
+    ext, sub = {'done': ('json', 'done'), 'failure': ('csv', 'failures')}[kind]
+    return os.path.join(paths.results_dir('testing', ext, sub, group), f"{physics_label(eq)}__N{int(getattr(eq, 'M', eq.n))}__{scheme}.{ext}")
+
+def done_path(group, eq, scheme): return _setting_file('done', group, eq, scheme)
+def failure_path(group, eq, scheme): return _setting_file('failure', group, eq, scheme)
+
+def _write_failure(group, eq, scheme, index, exc, tb):
+    from ..io.records import write_row
+    row = dict(group=group, setting_index=index, label=physics_label(eq), family=eq.family, M=int(getattr(eq, 'M', eq.n)), scheme=scheme,
+               error_type=type(exc).__name__, error=str(exc)[:2000], traceback=tb[-4000:], time=time.strftime('%Y-%m-%d %H:%M:%S'))
+    row.update(instrument.env_fields()); p = failure_path(group, eq, scheme); write_row(p, row); return p
+
+def run_setting(group, setting, schemes, verbose=True, floor=None, index=None):
+    """every scheme of one setting in this process (per-setting mode); returns [(scheme, failure-row path)] of the failed ones"""
+    import traceback
+    fam, kw, lad = setting; eq = splits.make_equation(fam, kw); M = int(getattr(eq, 'M', eq.n)); rerun = _rerun(M)
+    todo = [s for s in schemes if rerun or not os.path.exists(done_path(group, eq, s))]
+    for s in schemes:
+        if s not in todo and verbose: print(f'  {s:16s} done (marker kept) -> skipped', flush=True)
+    if not todo: return []
+    failed = []
+    try: refprov = refcache.prepare(eq)                              # ONE reference for all schemes of the setting
+    except Exception as e:
+        tb = traceback.format_exc(); print(tb, file=sys.stderr, flush=True)
+        return [(s, _write_failure(group, eq, s, index, e, tb)) for s in todo]
+    if verbose: print(f"  reference {refprov['ref_kind']} {refprov['ref_path']} floor {refprov['ref_floor']:.2e}", flush=True)
+    for s in todo:
+        t0 = time.perf_counter()
+        try: _scheme_ladder(group, eq, lad, s, refprov, verbose=verbose, floor=floor)
+        except Exception as e:
+            tb = traceback.format_exc(); print(f'  {s:16s} FAILED: {type(e).__name__}: {e}\n{tb}', file=sys.stderr, flush=True)
+            failed.append((s, _write_failure(group, eq, s, index, e, tb))); continue
+        fp = failure_path(group, eq, s); dp = done_path(group, eq, s); os.makedirs(os.path.dirname(dp), exist_ok=True)
+        tmp = f'{dp}.tmp{os.getpid()}'
+        with open(tmp, 'w') as fh:
+            json.dump(dict(group=group, setting_index=index, label=physics_label(eq), M=M, scheme=s, wall_s=time.perf_counter() - t0,
+                           git_hash=instrument.git_hash(), time=time.strftime('%Y-%m-%d %H:%M:%S'),
+                           supersedes_failure=fp if os.path.exists(fp) else '', node=instrument.env_fields()['node'], cpu_model=instrument.cpu_model()), fh)
+        os.replace(tmp, dp)                                          # atomic: a marker exists only for a finished scheme
+        if verbose: print(f'  {s:16s} done in {time.perf_counter() - t0:.0f} s', flush=True)
+    return failed
+
+def _mmax(argv, k):
+    return int(argv[k]) if len(argv) > k and argv[k] not in ('', 'all') else None
+
 def main(argv):
     cmd, group, schemes = argv[0], argv[1], argv[2].split()
     for s in schemes:
         if s not in registry.REGISTRY: raise SystemExit(f'unknown scheme {s!r} (not in integrators/registry.py)')
+    if cmd in ('count-settings', 'list-settings', 'run-setting'):     # per-setting mode: <index> = setting task, optional [Mmax]
+        S = setting_tasks(group, schemes, _mmax(argv, 4 if cmd == 'run-setting' else 3))
+        if cmd == 'count-settings': print(len(S)); return
+        if cmd == 'list-settings':
+            for k, (i, (fam, kw, lad), ss) in enumerate(S): print(k, i, fam, kw, ' '.join(ss))
+            return
+        k = int(argv[3])
+        if not 0 <= k < len(S): raise SystemExit(f'index {k} out of range: group {group} has {len(S)} settings with these schemes')
+        i, st, ss = S[k]; print(f'setting task {k}/{len(S)}: setting {i} {st[0]} {st[1]} schemes [{" ".join(ss)}]', flush=True)
+        failed = run_setting(group, st, ss, index=i)
+        if failed:
+            print(f'setting task {k}: {len(failed)} of {len(ss)} schemes FAILED: ' + ', '.join(f'{s} -> {p}' for s, p in failed), file=sys.stderr, flush=True)
+            raise SystemExit(1)
+        return
     P = pairs(group, schemes)
     if cmd == 'count': print(len(P))
     elif cmd == 'list':

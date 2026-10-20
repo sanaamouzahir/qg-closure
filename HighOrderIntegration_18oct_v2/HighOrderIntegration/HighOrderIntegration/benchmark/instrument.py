@@ -84,6 +84,11 @@ def hook_wall(s, snapshot_times=None):
     def advance(*a, **k):
         s._t_adv0 = time.perf_counter(); u = orig_adv(*a, **k); s._u_final = u; return u
     s.advance = advance
+    if hasattr(s, 'advance_adaptive'):            # adaptive rows (T7): the same entry time and final state (20 Oct: the state .npz was empty)
+        orig_ada = s.advance_adaptive
+        def advance_adaptive(*a, **k):
+            s._t_adv0 = time.perf_counter(); u = orig_ada(*a, **k); s._u_final = u; return u
+        s.advance_adaptive = advance_adaptive
     if snapshot_times is not None:
         s._snaps = {}; tt = np.asarray(snapshot_times, float); orig_step = s.step
         def step(t, h):
@@ -144,10 +149,27 @@ def git_hash():
         except Exception: h = ''
     _GIT = h or 'unknown'; return _GIT
 
+_CPU = None
+def cpu_model():
+    """the CPU model of this node (/proc/cpuinfo 'model name', else platform.processor()): wall times on mixed partitions
+    (mit_normal + mit_preemptable, Sanaa 20 Oct) must be attributable per node and per CPU"""
+    global _CPU
+    if _CPU is None:
+        m = ''
+        try:
+            with open('/proc/cpuinfo') as fh:
+                for line in fh:
+                    if line.lower().startswith('model name'): m = line.split(':', 1)[1].strip(); break
+        except OSError: pass
+        if not m:
+            import platform; m = platform.processor() or platform.machine()
+        _CPU = m or 'unknown'
+    return _CPU
+
 def env_fields():
     d = dict(git_hash=git_hash(), node=socket.gethostname(), slurm_job=os.environ.get('SLURM_JOB_ID', ''),
              slurm_task=os.environ.get('SLURM_ARRAY_JOB_ID', '') + ('_' + os.environ['SLURM_ARRAY_TASK_ID'] if 'SLURM_ARRAY_TASK_ID' in os.environ else ''), seed=0,
-             net_map=os.environ.get('HOI_NET_MAP', ''))
+             net_map=os.environ.get('HOI_NET_MAP', ''), cpu_model=cpu_model())
     for v in THREAD_VARS: d['threads_' + v.split('_')[0].lower()] = os.environ.get(v, '')
     return d
 
@@ -189,7 +211,7 @@ def check_row(row, expect_backend=None, expect_git=None, raise_on_fail=True):
     for v in THREAD_VARS:
         key = 'threads_' + v.split('_')[0].lower()
         if str(g(key)) != '1': bad.append(f'{v} = {g(key)!r}, expected 1')
-    for k in ('ref_kind', 'ref_path', 'ref_solver', 'ref_rtol', 'ref_floor', 'ref_hash', 'net_manifest', 'node', 'seed', 'q_loc', 'stable', 'reason', 'rejected_regime'):
+    for k in ('ref_kind', 'ref_path', 'ref_solver', 'ref_rtol', 'ref_floor', 'ref_hash', 'net_manifest', 'node', 'cpu_model', 'seed', 'q_loc', 'stable', 'reason', 'rejected_regime'):
         if k not in row: bad.append(f'{k} missing')
     if str(sch).startswith(('SANAA', 'rHEM')):        # the arm tables carry the guard counters per rung (R17)
         for k in ('npredfb', 'npredguard', 'nmloff', 'nsubfb'):
