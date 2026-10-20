@@ -14,7 +14,8 @@ Floor: a second Radau at rtol 1e-10 (atol 1e-11); ref_floor := ||y_12(T) - y_10(
 Provenance (row fields): ref_kind, ref_path (cache file | 'in-memory'), ref_solver, ref_rtol, ref_atol,
 ref_floor, ref_hash (sha256 of u_ref(T), float64), ref_semidisc_dist (Cole-Hopf settings only, nan elsewhere).
 Cache: settings with M >= REF_CACHE_MMIN (512): one file per setting, built by the cache job (orcd_refcache.sbatch) and
-reused by every scheme; a missing file at M >= 512 is an error unless HOI_REF_INLINE=1. Below 512 the reference is computed
+reused by every scheme; folder = HOI_REF_DIR if set, else RESULTS/testing/pkl/ref_cache. The meta also records host,
+git_hash and built_utc (provenance only, never part of the validity check on load). A missing file at M >= 512 is an error unless HOI_REF_INLINE=1. Below 512 the reference is computed
 in the task's process (both solves) and kept in memory.
 
   python -m HighOrderIntegration.benchmark.refcache list  <group[,group...]> [Mmin=512]
@@ -31,7 +32,7 @@ REF_CACHE_MMIN = int(os.environ.get('HOI_REF_CACHE_MMIN', 512))
 KEY = lambda eq: ('ref', eq.T, REF_RTOL)
 
 def cache_path(eq, rtol=REF_RTOL):
-    d = paths.results_dir('testing', 'pkl', 'ref_cache')
+    d = os.environ.get('HOI_REF_DIR') or paths.results_dir('testing', 'pkl', 'ref_cache')   # HOI_REF_DIR: cache folder override (mseas bundle: data/benchmark/references)
     return os.path.join(d, f"{physics_label(eq)}__N{getattr(eq, 'M', eq.n)}_t{float(eq.T):g}_rtol{rtol:g}.pkl")
 
 def kind(eq):
@@ -70,10 +71,18 @@ def _meta(eq):
     return dict(spec=equation_spec(eq), n=int(eq.n), T=float(eq.T), rtol=float(REF_RTOL), atol=ATOL,
                 u0_sha256=hashlib.sha256(u0.tobytes()).hexdigest(), scipy=scipy.__version__, numpy=np.__version__)
 
+def _build_provenance():
+    """where / from which code / when the reference was built (host, code commit, UTC ISO date). Recorded in the meta
+    only: these keys are NOT in _meta, so install() never compares them (a cache built elsewhere stays valid)"""
+    import socket, datetime
+    from .instrument import git_hash          # same commit source as the rows: HOI_GIT_HASH > DEPLOYED_COMMIT.txt > git
+    return dict(host=socket.gethostname(), git_hash=git_hash(),
+                built_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'))
+
 def compute(eq):
     """(the rtol 1e-12 OdeSolution, meta with floor / solver / hash): both Radau solves (the error reference of every
     setting); Cole-Hopf settings also record the series (coleHopf_floor, coleHopf_hash, semidisc_dist) as an extra"""
-    m = _meta(eq); m['kind'] = kind(eq)
+    m = _meta(eq); m['kind'] = kind(eq); m.update(_build_provenance())
     sol, solver = radau(eq); s10, _ = radau(eq, FLOOR_RTOL, FLOOR_ATOL); yT = sol.sol(eq.T)
     m.update(solver=solver, nfev=int(sol.nfev), njev=int(sol.njev), nlu=int(sol.nlu), nsteps=int(len(sol.t) - 1), wall_s=float(sol.wall_s),
              wall_floor_s=float(s10.wall_s), radau_floor=_rel(yT, s10.sol(eq.T)), radau_hash=_hash(yT))

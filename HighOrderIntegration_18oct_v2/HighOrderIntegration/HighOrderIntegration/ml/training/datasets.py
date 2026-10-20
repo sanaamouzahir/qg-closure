@@ -57,9 +57,18 @@ def assert_role(split, role, folders=()):
 RECORD_TEST_GROUPS = ('T1', 'T2', 'T3', 'T5', 'T6')
 BANDED_FROM_M = 2048          # train / val at M >= 2048: Banded back-end (dense LU is O(M^3)); below it KrylovRational, AS FROZEN (the
                               # 673d8444 data; counts agree with Banded only up to rule R15: one flipped step decision at most)
+DATA_BACKEND_ENV = 'HOI_DATA_BACKEND'      # train / val back-end switch: '' / 'frozen' (default) = the frozen choice above;
+DATA_BACKENDS = ('', 'frozen', 'banded')   # 'banded' = Banded (v5) at every M (mseas bundle, Sanaa 20 Oct); default unchanged
+def data_backend_mode():
+    """$HOI_DATA_BACKEND, validated: '' (unset) / 'frozen' = the frozen Krylov-below-2048 choice, 'banded' = Banded at every M"""
+    v = os.environ.get(DATA_BACKEND_ENV, '').strip().lower()
+    if v not in DATA_BACKENDS: raise ValueError(f'{DATA_BACKEND_ENV}={v!r}: one of {DATA_BACKENDS[1:]} (unset = frozen)')
+    return v or 'frozen'
 def generator_backend(split, M):
     """the linear back-end of a record run. Test groups (data/test/<group>) ALWAYS use Banded with the banded Jacobian (R9:
-    test records are v5 runs). Train / val keep the frozen choice: Krylov below BANDED_FROM_M, Banded at or above it."""
+    test records are v5 runs). Train / val keep the frozen choice: Krylov below BANDED_FROM_M, Banded at or above it,
+    unless $HOI_DATA_BACKEND=banded (then Banded at every M). meta.json records the back-end the run actually used."""
+    if data_backend_mode() == 'banded': return Banded
     return Banded if (paths.is_test_split(split) or M >= BANDED_FROM_M) else KrylovRational
 def check_record_split(split, allow_parked=False):
     if paths.is_test_split(split) and split not in RECORD_TEST_GROUPS and not allow_parked:
@@ -143,7 +152,7 @@ def generate_setting(family, kw, ladder, split, scheme='rHEM3', verbose=True, re
         recs = [{k: r[k] for k in RECORD_KEYS if k in r} for r in rec] if ok else []
         if ok and not recs: err = 'empty run: ' + empty_reason(s.c.as_dict())      # R3(a): finished, 0 records -> the reason
         meta = dict(label=label, split=split, family=family, equation=eq.name, params=eq.params, kwargs=kw, M=eq.M if hasattr(eq, 'M') else eq.n, n=eq.n, Nt=Nt, dt=dt, T=eq.T,
-                    scheme=scheme, backend=backend.__name__, theta_gen=(s.opts.get('E1', 0.1) if hasattr(s, 'opts') else None),   # generator's correction stop theta (rhem3.py default 0.1)
+                    scheme=scheme, backend=(type(s.lin).__name__ if hasattr(s, 'lin') else backend.__name__), theta_gen=(s.opts.get('E1', 0.1) if hasattr(s, 'opts') else None),   # generator's correction stop theta (rhem3.py default 0.1)
                     stop_bound=sb, picard_rate=(s.opts.get('picard_rate', 0.5) if hasattr(s, 'opts') else None), finished=bool(ok), fail=err, nrecords=len(recs), counters=s.c.as_dict(), wall=time.time() - t0, record_fields=dict(kind=family, N=Nt, label=label),
                     attempt=(prev.get('attempt', 1) + 1) if prev else 1, previous_fails=(prev.get('previous_fails', []) + [prev.get('fail', '')]) if prev else [])
         if ndot:      # ndot.npz before meta.json: a folder with meta.json is complete (resumable generation)
@@ -272,7 +281,8 @@ def qc(split):
     Nt >= 16: allowed only in F3 / F4, with EVERY step rejected in first-step mode (nsubfb == nfirstest == nsteps) and a
     finer rung of the same setting with records (R3b); anything else is STOP. A rung not on disk yet is 'pending': listed,
     not a STOP (a complete split has none). The full empty-run list is printed and written to
-    <data root>/<split>.qc_empty.tsv (never truncated). Spec C.4's "> 2 % dropped records in a family = stop" counts
+    <data root>/<split>.qc_empty.tsv (never truncated; ALWAYS written, header only when there is no empty run, so no stale
+    list survives). The tables are also saved as CSV in qc_dir(split) (write_qc_tables). Spec C.4's "> 2 % dropped records in a family = stop" counts
     records dropped INSIDE COMPLETED runs (clean(), rejected steps), never empty runs; empty runs are judged here only.
     Returns ... stop = [reasons] (the CLI exits 3 when non-empty)."""
     import collections
@@ -326,13 +336,13 @@ def qc(split):
     if rows:
         print(f'empty runs ({len(rows)}: finished, 0 records) -- family M Nt label verdict reason:')
         for r in rows: print('  ' + '\t'.join(str(x) for x in r))
-        try:
-            tsv = os.path.join(paths.data_root(split), f'{split}.qc_empty.tsv'); os.makedirs(os.path.dirname(tsv), exist_ok=True)
-            with open(tsv, 'w') as fh:
-                fh.write('family\tM\tNt\tlabel\tverdict\treason\n')
-                for r in rows: fh.write('\t'.join(str(x) for x in r) + '\n')
-            print(f'  full list written to {tsv}')
-        except OSError as e: print(f'  (could not write the empty-run list: {e})')
+    try:      # ALWAYS written (header only when there is no empty run): an older list never survives a clean qc
+        tsv = os.path.join(paths.data_root(split), f'{split}.qc_empty.tsv'); os.makedirs(os.path.dirname(tsv), exist_ok=True)
+        with open(tsv, 'w') as fh:
+            fh.write('family\tM\tNt\tlabel\tverdict\treason\n')
+            for r in rows: fh.write('\t'.join(str(x) for x in r) + '\n')
+        print(f'  empty-run list ({len(rows)} runs) written to {tsv}')
+    except OSError as e: print(f'  (could not write the empty-run list: {e})')
     if empty3:
         print('empty runs per (family, M, Nt) [R3 b]: empty / finished runs')
         for k3 in sorted(empty3): print(f'  {k3[0]} M={k3[1]:5d} Nt={k3[2]:4d}: {empty3[k3]:4d} / {runs3[k3]:4d} ({100.0 * empty3[k3] / runs3[k3]:.0f} %)')
@@ -342,8 +352,36 @@ def qc(split):
         print(f'STOP (rulings R3 / R3b, {len(stop)}):', *stop, sep='\n  ')
     elif empty3: print('R3 / R3b: every empty run is allowed (or pending): OK')
     empty_table = {f'{k[0]}|M{k[1]}|Nt{k[2]}': dict(empty=empty3[k], finished=runs3[k]) for k in sorted(runs3)}
+    write_qc_tables(split, done, empty, failed, missing, nrec, nexp, nsub, runs3, empty3, rows)
     return dict(done=dict(done), failed=dict(failed), missing=dict(missing), records=dict(nrec), fails=[lab for lab, _ in fails], fail_messages=dict(fails), expected=expected, empty=dict(empty), empties=empties,
                 empty_table=empty_table, next_rung=next_rung, stop=stop)
+
+QC_DIR_ENV = 'HOI_QC_DIR'
+def qc_dir(split):
+    """where qc saves its tables: $HOI_QC_DIR, else <parent of the data root>/qc (next to HOI_DATA)"""
+    return os.environ.get(QC_DIR_ENV) or os.path.join(os.path.dirname(os.path.normpath(paths.data_root(split))), 'qc')
+
+def write_qc_tables(split, done, empty, failed, missing, nrec, nexp, nsub, runs3, empty3, rows):
+    """the qc tables as CSV in qc_dir(split), every file rewritten on every qc (no stale table survives):
+    <split>_qc_family_M.csv (done / empty / failed / missing per (family, M)), <split>_qc_records.csv (records per family vs
+    Nt - 3 per finished run, steps redone by substeps), <split>_qc_empty_family_M_Nt.csv (empty / finished runs per
+    (family, M, Nt)), <split>_qc_empty_runs.tsv (the empty-run list, header only when there is none)"""
+    import csv
+    try:
+        d = qc_dir(split); os.makedirs(d, exist_ok=True)
+        def w(name, header, body, delim=','):
+            with open(os.path.join(d, name), 'w', newline='') as fh:
+                cw = csv.writer(fh, delimiter=delim, lineterminator='\n'); cw.writerow(header); cw.writerows(body)
+        keys = sorted(set(done) | set(failed) | set(missing))
+        w(f'{split}_qc_family_M.csv', ['family', 'M', 'done', 'empty', 'failed', 'missing'],
+          [(k[0], k[1], done[k], empty[k], failed[k], missing[k]) for k in keys])
+        w(f'{split}_qc_records.csv', ['family', 'records', 'possible', 'substep_redone'],
+          [(f, nrec[f], nexp[f], nsub[f]) for f in sorted(set(nexp) | set(nrec))])
+        w(f'{split}_qc_empty_family_M_Nt.csv', ['family', 'M', 'Nt', 'empty', 'finished'],
+          [(k[0], k[1], k[2], empty3[k], runs3[k]) for k in sorted(runs3)])
+        w(f'{split}_qc_empty_runs.tsv', ['family', 'M', 'Nt', 'label', 'verdict', 'reason'], rows, delim='\t')
+        print(f'  qc tables written to {d}')
+    except OSError as e: print(f'  (could not write the qc tables: {e})')
 
 QC_OK, QC_STOP, QC_INCOMPLETE = 0, 3, 4
 
