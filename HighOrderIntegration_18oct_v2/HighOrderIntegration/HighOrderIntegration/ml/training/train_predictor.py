@@ -10,16 +10,26 @@ from ..features import pred_channels3, quintic_u, record_inputs3
 from ..models import Conv1dP, Net, train
 from . import datasets
 
-def build(recs, feat_meta=None, target='u1'):
+VARIANTS = ('yscaled', 'hinge')       # F3 (Sanaa 20 Oct): predictor3_v2_yscaled, predictor3_v2_hinge (same net and inputs as v2)
+HINGE_TOL_FACTOR = 0.1                # hinge: r = ||u_ML - u1|| / (0.1 e_prev)  (ML2_SPEC ML-1b; predmetric.TOL_FACTOR)
+
+def build(recs, feat_meta=None, target='u1', variant=None):
     """feat_meta: None (default, the v2 channels) or {'features': 'reg', 'reg_mu': ..., 'reg_sd': ...} (ML-1c; reg_mu None =
     raw regime channels, for the normalisation fit). The reg path needs records read with 'e_prev' in keys (iter_records).
-    target: the record field of the corrected state (default 'u1', the production target; 'u1_tight' = ML-1e)"""
+    target: the record field of the corrected state (default 'u1', the production target; 'u1_tight' = ML-1e)
+    variant (F3, default None = the v2 target, unchanged; records need iter_records(prev_link=True) and a finite
+    predecessor field, the caller filters): 'yscaled' -> y' = (u1 - u_Q) / e_b,prev, e_b,prev = r['_ebprev'] (the previous
+    record's e_bound, same run); inference u_P = u_Q + e_b,prev CNN. 'hinge' -> the v2 y = (u1 - u_Q)/s_Q stacked with the
+    constant row c = s_Q / (0.1 e_prev), e_prev = r['_eprev'] (the previous record's e_sharp), shape (2, n); inference = v2."""
+    if variant is not None and variant not in VARIANTS: raise ValueError(f'build: unknown variant {variant!r} (known: {VARIANTS})')
     X, Y = [], []
     for r in recs:
         if feat_meta is not None: ch, sQ = record_inputs3(r, feat_meta)
         else: ch, sQ = pred_channels3(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h']), r['kappa'], float(r['dx']))
         uQ = quintic_u(r['uq'], r['um'], r['un'], r['fq'], r['fm'], r['fn'], float(r['h']))
-        X.append(ch); Y.append(((r[target] - uQ) / sQ)[None, :])
+        if variant is None: X.append(ch); Y.append(((r[target] - uQ) / sQ)[None, :]); continue
+        if variant == 'yscaled': X.append(ch); Y.append(((r[target] - uQ) / float(r['_ebprev']))[None, :]); continue
+        y = (r[target] - uQ) / sQ; X.append(ch); Y.append(np.stack([y, np.full(y.shape, float(sQ) / (HINGE_TOL_FACTOR * float(r['_eprev'])))]))
     return X, Y
 
 def _stack(X, Y):

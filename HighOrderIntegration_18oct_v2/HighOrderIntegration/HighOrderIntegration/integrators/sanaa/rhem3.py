@@ -23,6 +23,7 @@ def _check_pred_net(path, net, meta):
     P = _pk.load(open(path, 'rb'))['params']; Q = net.params()
     if len(P) != len(Q) or any(np.shape(p) != q.shape for p, q in zip(P, Q)): raise ValueError(f'{path}: parameter shapes do not fit the {meta.get("arch")!r} stack')
     if meta.get('macs_per_point') != net.macs_per_point(): raise ValueError(f'{path}: meta macs_per_point {meta.get("macs_per_point")} != network {net.macs_per_point()}')
+    if meta.get('target_scale') is not None: raise ValueError(f'{path}: predictor with target_scale={meta.get("target_scale")!r} (F3 yscaled: u_P = u_Q + e_b,prev CNN) is not wired into the scheme; a-priori evaluation only (ml/validation/prev_eval.py)')
 
 STOP_BOUNDS = ('q', 'exact')          # rHEM3 option stop_bound (default 'q')
 STOP_BOUND_CODE = {'q': 0.0, 'exact': 1.0}     # the record field 'stop_bound' (records.npz holds numbers only)

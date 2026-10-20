@@ -410,7 +410,25 @@ def _regime_eprev(z, idx, source):
     return out
 _EST_CACHE = {}
 
-def iter_records(split, families=None, per_setting=None, keys=None, clean_records=True, select=None, stats=None, role='train', attach=None, e_prev_source=None):
+def _prev_link(z, idx):
+    """F3 variants (yscaled / hinge, 20 Oct): for the raw records idx of ONE run (npz z of one run folder, raw run order =
+    the step order the scheme wrote): (_k, _eprev, _ebprev) per index. _k, _eprev = predmetric.annotate (the ONE predecessor
+    rule: the previous record of the SAME run is the previous constant step, t_prev + h_prev == t, h_prev == h; e_sharp <= 0
+    or non-finite is missing); _ebprev = the e_bound of that same linked predecessor (<= 0 or non-finite: missing). nan =
+    no previous record: the first record of the run, or the record after a redone step (its predecessor's record was
+    deleted, so the time chain has a gap; the scheme then also runs in first-step mode with the rational predictor).
+    One npz = one run, so runs can never mix."""
+    from ..validation import predmetric
+    t, h, es, eb = z['t'], z['h'], z['e_sharp'], z['e_bound']; n = t.shape[0]
+    lite = predmetric.annotate([dict(t=t[i], h=h[i], e_sharp=es[i]) for i in range(n)])
+    out = {}
+    for i in idx:
+        b = float(eb[i - 1]) if (i > 0 and predmetric.linked(lite[i - 1], lite[i])) else math.nan
+        out[i] = (lite[i]['_k'], lite[i]['_eprev'], b if (math.isfinite(b) and b > 0) else math.nan)
+    return out
+
+def iter_records(split, families=None, per_setting=None, keys=None, clean_records=True, select=None, stats=None, role='train', attach=None, e_prev_source=None,
+                 prev_link=False):
     """stream the records of one or more splits ('a,b' or a list), ONE run folder at a time (never the whole split in memory).
     Order: splits as given, families sorted, run folders sorted — the order of load_many, so the same data give the same
     arrays as the numpy trainers. A folder is read only if meta.json says finished and records.npz exists; each npz key is
@@ -425,7 +443,10 @@ def iter_records(split, families=None, per_setting=None, keys=None, clean_record
     BEFORE per_setting / select / clean (counted as records_dropped_tight).
     e_prev_source (ML-1c, default None = unchanged): 'exact' or an estimator model name -> every record also gets _k, _eprev
     (predmetric.annotate on the raw run order, before any subsample/clean), e_prev_in (the regime channel's input) and
-    _kwargs (the setting, to rebuild the equation for the convection speed)."""
+    _kwargs (the setting, to rebuild the equation for the convection speed).
+    prev_link (F3 variants yscaled / hinge, default False = unchanged): every record also gets _k, _eprev (e_sharp of the
+    linked predecessor in its run) and _ebprev (e_bound of the same predecessor), from _prev_link on the raw run order,
+    before any subsample / clean; nan where the record has no previous record."""
     assert_role(split, role, folders=(select or ()))      # test-data gate (datacoder, R2): before any read
     st = stats if stats is not None else {}
     for k in ('folders', 'unfinished', 'no_records', 'records_raw', 'records_dropped_by_clean', 'records_yielded'): st.setdefault(k, 0)
@@ -462,12 +483,15 @@ def iter_records(split, families=None, per_setting=None, keys=None, clean_record
                 if select is not None: idx = sorted(i for i in select[d] if i < n and (attach is None or OK[i]))
                 if want_ep:
                     with np.load(rp) as z: ep = _regime_eprev(z, list(idx), e_prev_source)
+                if prev_link:
+                    with np.load(rp) as z: pl = _prev_link(z, list(idx))
                 extra = dict(meta.get('record_fields', {})); extra.update(M=int(meta['M']), split=sp, _folder=d)
                 if want_ep: extra['_kwargs'] = meta.get('kwargs', {})       # the setting, to rebuild the equation (convection speed)
                 recs = []
                 for i in idx:
                     r = {k: arr[k][i] for k in names}; r.update(extra); r['_idx'] = int(i)
                     if want_ep: r['_k'], r['_eprev'], r['e_prev_in'] = ep[i]
+                    if prev_link: r['_k'], r['_eprev'], r['_ebprev'] = pl[i]
                     recs.append(r)
                 if clean_records and select is None:
                     kept = clean(recs); st['records_dropped_by_clean'] += len(recs) - len(kept); recs = kept
@@ -518,7 +542,8 @@ def balanced_subsample(records, K, seed=0, policy='redistribute', bucket=bucket_
         chosen += [v[i] for i in pick]; balance[f'{b[0]}|M{b[1]}|Nt{b[2]}'] = dict(available=len(v), taken=t)
     return [recs[p] for p in sorted(chosen)], balance
 
-def load_for_training(split, families=None, max_records=None, seed=0, policy='redistribute', keys=None, role='train', exclude_M=None, target='u1', e_prev_source=None):
+def load_for_training(split, families=None, max_records=None, seed=0, policy='redistribute', keys=None, role='train', exclude_M=None, target='u1', e_prev_source=None,
+                      prev_link=False):
     """records for a trainer as a stream (one folder at a time). max_records None: every clean record. Otherwise two
     passes: (1) index of the clean records (reads un, um, u1 only) -> balanced_subsample; (2) stream only the chosen ones.
     Returns (record iterator, info dict, balance table or None). role: a training-side role only (gate, R2).
@@ -529,6 +554,7 @@ def load_for_training(split, families=None, max_records=None, seed=0, policy='re
     if role not in TRAINING_ROLES: raise ValueError(f'load_for_training is a training path: role must be one of {TRAINING_ROLES}, got {role!r}')
     assert_role(split, role)
     ep_kw = {} if e_prev_source is None else dict(e_prev_source=e_prev_source)      # ML-1c; default call unchanged
+    if prev_link: ep_kw['prev_link'] = True        # F3 variants: _eprev / _ebprev attached; the K selection (pass 1) is v2's
     ex = sorted({int(m) for m in (exclude_M or ())}); keep = lambda r: int(r['M']) not in ex
     if target not in ('u1', 'u1_tight'): raise ValueError(f"load_for_training: target must be 'u1' or 'u1_tight', got {target!r}")
     ak = {} if target == 'u1' else dict(attach=target)          # default: exactly the production calls

@@ -223,14 +223,14 @@ def test_resume_refuses_changed_ml2_options():
             assert mismatch(st3, ps, H, Hv, batch=32, config_extra=dict(base, size=sz, arch=a)), sz           # config alone
         # the trainers pass the real options through to fit (source check: the call sites)
         for f, needles in (('train_estimator_jax.py', ('config_extra=resume_config(loss, uw, seed, perm_seed)', 'dict(under_weight=uw)')),
-                           ('train_predictor_jax.py', ('config_extra=resume_config(size_req, size, features, e_prev_est, target, seed)',))):
+                           ('train_predictor_jax.py', ('config_extra=resume_config(size_req, size, features, e_prev_est, target, seed, **({} if variant is None else dict(variant=variant, hinge_lambda=hl)))',))):
             src = open(os.path.join(HERE, '..', 'HighOrderIntegration', 'ml', 'training', f)).read()
             for n in needles: assert n in src, (f, n)
 
 def test_d5_scope_manifest_line():
     """R20a: a run with an ML2 opt-in records 'D.5 scope: default path; option <x> not acceptance-tested'; defaults record nothing"""
     from HighOrderIntegration.ml.training.train_estimator_jax import d5_scope, D5_SCOPE_OPTIONS
-    assert list(D5_SCOPE_OPTIONS) == acc.CARRY_NOT_COVERED == ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes']
+    assert list(D5_SCOPE_OPTIONS) == acc.CARRY_NOT_COVERED == ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes', 'predictor variant']
     assert d5_scope(**{k: None for k in D5_SCOPE_OPTIONS}) == ''
     s = d5_scope(**{'loss/under_weight': 'asym (under_weight 3.0)', 'target': None})
     assert s == 'D.5 scope: default path; option loss/under_weight=asym (under_weight 3.0) not acceptance-tested', s
@@ -426,7 +426,7 @@ def test_carry_forward_marker():
             assert c['to_code_sha256'] == fp['code_sha256'] and c['to_commit'] == m['commit'] == 'feedbeef12345'
             assert set(c['tests']) == {'training without resume bit-identical to 673d8444', 'resume bit-identical to an uninterrupted run',
                                        'default-path training bit-identical to 673d8444 (stored golden bytes, R20a)'}
-            assert c['scope'] == 'default path' and c['not_covered'] == ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes']
+            assert c['scope'] == 'default path' and c['not_covered'] == ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes', 'predictor variant']
             assert 'R20a' in c['scope_ruling']
             assert c['golden_comparison']['ruling'] == acc.R20C == 'R20c: relative tolerance 1e-10 (Sanaa 2026-10-20)'
             assert m['curves'] == om['curves'] and acc.marker_problems() == [], acc.marker_problems()

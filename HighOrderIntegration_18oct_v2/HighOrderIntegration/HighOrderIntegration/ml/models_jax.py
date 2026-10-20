@@ -173,10 +173,21 @@ def _asym_sq(d, under_weight):
     = log10(e_hat/e), so d < 0 is an underestimate (e_hat < e)."""
     return jnp.where(d < 0, under_weight, 1.0) * d * d
 
-def make_step(spec, b1=0.9, b2=0.999, eps=1e-8, wd=1e-6, under_weight=None):
+def _hinge_per_record(out, yb, lam):
+    """F3 variant 'hinge' (ML-1b, Sanaa 20 Oct): per record (axis 0) of a predictor batch, yb = (B, 2, n) with yb[:, 0] =
+    the v2 target y = (u1 - u_Q)/s_Q and yb[:, 1] = c = s_Q / (0.1 e_prev) (constant along the grid). Since u_ML - u1 =
+    s_Q (net - y) exactly, r = ||u_ML - u1||_2 / (0.1 e_prev) = c ||net - y||_2 (plain Euclidean over the grid). Returns
+    max(0, r - 1)^2 + lam * mean over the cells of (net - y)^2 (the v2 per-cell MSE term), one value per record. The
+    square root is guarded at ||net - y|| = 0 (value 0, gradient 0)."""
+    d = out - yb[:, :1]; c = yb[:, 1, 0]
+    s = jnp.sum(d * d, axis=(1, 2)); nrm = jnp.where(s > 0, jnp.sqrt(jnp.where(s > 0, s, 1.0)), 0.0)
+    return jnp.maximum(0.0, c * nrm - 1.0) ** 2 + lam * jnp.mean(d * d, axis=(1, 2))
+
+def make_step(spec, b1=0.9, b2=0.999, eps=1e-8, wd=1e-6, under_weight=None, hinge_lambda=None):
     """jitted (params, m, v, t, lr, xb, yb) -> (params, m, v, loss). loss = mean over ALL elements of the batch output,
     so its gradient is the numpy seed 2 diff / diff.size. t is the step count AFTER increment (numpy: t += 1 first).
-    under_weight None (default): plain MSE, the v2 code path unchanged. A number: the asymmetric squared error _asym_sq."""
+    under_weight None (default): plain MSE, the v2 code path unchanged. A number: the asymmetric squared error _asym_sq.
+    hinge_lambda None (default): unchanged. A number (F3 'hinge'): loss = mean over the batch's records of _hinge_per_record."""
     def loss_fn(params, xb, yb):
         d = forward(params, xb, spec) - yb
         return jnp.mean(d * d)
@@ -184,6 +195,11 @@ def make_step(spec, b1=0.9, b2=0.999, eps=1e-8, wd=1e-6, under_weight=None):
         w = float(under_weight)
         def loss_fn(params, xb, yb):          # noqa: F811 (ML-2b option)
             return jnp.mean(_asym_sq(forward(params, xb, spec) - yb, w))
+    if hinge_lambda is not None:
+        if under_weight is not None: raise ValueError('make_step: under_weight and hinge_lambda are exclusive')
+        lam = float(hinge_lambda)
+        def loss_fn(params, xb, yb):          # noqa: F811 (F3 'hinge' option)
+            return jnp.mean(_hinge_per_record(forward(params, xb, spec), yb, lam))
     @jax.jit
     def step(params, m, v, t, lr, xb, yb):
         loss, g = jax.value_and_grad(loss_fn)(params, xb, yb)
@@ -196,9 +212,10 @@ def make_step(spec, b1=0.9, b2=0.999, eps=1e-8, wd=1e-6, under_weight=None):
         return new_p, new_m, new_v, loss
     return step
 
-def make_sse(spec, under_weight=None):
+def make_sse(spec, under_weight=None, hinge_lambda=None):
     """jitted sum of squared errors (for exact chunked validation MSE); under_weight as in make_step (the val metric
-    then uses the same asymmetric weight as the training loss)"""
+    then uses the same asymmetric weight as the training loss). hinge_lambda (F3 'hinge'): the SUM over records of
+    _hinge_per_record (divide by the record count: group_mse(per_record=True))"""
     @jax.jit
     def sse(params, x, y):
         d = forward(params, x, spec) - y
@@ -208,15 +225,22 @@ def make_sse(spec, under_weight=None):
         @jax.jit
         def sse(params, x, y):                # noqa: F811 (ML-2b option)
             return jnp.sum(_asym_sq(forward(params, x, spec) - y, w))
+    if hinge_lambda is not None:
+        if under_weight is not None: raise ValueError('make_sse: under_weight and hinge_lambda are exclusive')
+        lam = float(hinge_lambda)
+        @jax.jit
+        def sse(params, x, y):                # noqa: F811 (F3 'hinge' option)
+            return jnp.sum(_hinge_per_record(forward(params, x, spec), y, lam))
     return sse
 
-def group_mse(params, groups, sse, chunk=512):
-    """per-group MSE over all elements, computed in chunks (exact: sum / count)"""
+def group_mse(params, groups, sse, chunk=512, per_record=False):
+    """per-group MSE over all elements, computed in chunks (exact: sum / count). per_record (F3 'hinge'): sum / number of
+    records (the sse is then a sum of per-record losses)"""
     out = []
     for X, Y in groups:
         s = 0.0
         for i in range(0, len(X), chunk): s += float(sse(params, jnp.asarray(X[i:i + chunk]), jnp.asarray(Y[i:i + chunk])))
-        out.append(s / Y.size)
+        out.append(s / (len(Y) if per_record else Y.size))
     return out
 
 class NonFiniteLoss(RuntimeError): pass
@@ -243,7 +267,8 @@ def load_state(path):
     with open(path, 'rb') as fh: return pickle.load(fh)
 
 def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e-6, patience=40, lr_drop_epoch=80, lr_drop=0.3,
-        on_improve=None, log=None, under_weight=None, state_path=None, resume=False, on_epoch=None, data_sha=None, config_extra=None):
+        on_improve=None, log=None, under_weight=None, state_path=None, resume=False, on_epoch=None, data_sha=None, config_extra=None,
+        hinge_lambda=None):
     """the numpy training loop (models.train / train_predictor.main) on jax:
       * every epoch, groups in the given order; inside a group rng.permutation(len) and consecutive batches (the short
         last batch is its own Adam step with its own mean); one Adam state across groups;
@@ -263,8 +288,12 @@ def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e
     The config also holds under_weight, the layer spec, and config_extra (a dict of trainer-level options that change
     training: loss name, features, e_prev_est, target, sizes; R20a). Without state_path no state is written and, with
     under_weight None, the loop is that of commit 673d8444 (same arithmetic, same order).
-    under_weight (ML-2b; default None = MSE, bit-identical to the v2 path): asymmetric loss for training AND val selection."""
-    step = make_step(spec, wd=wd, under_weight=under_weight); sse = make_sse(spec, under_weight=under_weight)
+    under_weight (ML-2b; default None = MSE, bit-identical to the v2 path): asymmetric loss for training AND val selection.
+    hinge_lambda (F3 'hinge', ML-1b; default None = unchanged): the per-record hinge + lam MSE loss (_hinge_per_record) for
+    training AND val selection (val = unweighted mean over val groups of the per-group mean over records); the targets are
+    then (N, 2, n) groups (y and c, train_predictor.build variant 'hinge')."""
+    hk = {} if hinge_lambda is None else dict(hinge_lambda=hinge_lambda)          # default: exactly the earlier calls
+    step = make_step(spec, wd=wd, under_weight=under_weight, **hk); sse = make_sse(spec, under_weight=under_weight, **hk)
     cfg = None
     if state_path is not None:
         cfg = dict(version=STATE_VERSION, shapes=[list(s) for s in shapes(spec)], batch=int(batch), epochs=int(epochs), lr0=float(lr), wd=float(wd),
@@ -273,6 +302,7 @@ def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e
                    under_weight=None if under_weight is None else float(under_weight), spec=repr(spec),
                    extra=None if config_extra is None else {str(k): (v if isinstance(v, (str, int, float, bool, type(None))) else repr(v))
                                                             for k, v in sorted(config_extra.items())})
+        if hinge_lambda is not None: cfg['hinge_lambda'] = float(hinge_lambda)        # only when set: a default state's config is unchanged
     p = to_device(params); st = adam_init(p); m, v, t = st['m'], st['v'], 0
     best, best_p, best_ep, bad, hist = np.inf, None, -1, 0, []
     ep0, finished, segments = 0, False, []
@@ -306,7 +336,7 @@ def fit(params, spec, groups, val_groups, rng, batch, epochs=400, lr=2e-3, wd=1e
             k = int(np.argmax(~np.isfinite(L)))
             raise NonFiniteLoss(f'non-finite training loss at epoch {ep}, batch {k} of {len(L)} (loss {L[k]}); aborting — check the targets/features of that batch')
         tl = float(np.sum(L * np.array(sizes)) / max(np.sum(sizes), 1))
-        vg = group_mse(p, val_groups, sse); vl = float(np.mean(vg))
+        vg = group_mse(p, val_groups, sse, **({} if hinge_lambda is None else dict(per_record=True))); vl = float(np.mean(vg))
         if not np.isfinite(vl): raise NonFiniteLoss(f'non-finite validation loss at epoch {ep} (per group {vg}); aborting')
         hist.append((tl, vl))
         if vl < best - 1e-12:

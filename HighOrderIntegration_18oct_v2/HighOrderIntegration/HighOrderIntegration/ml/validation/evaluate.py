@@ -73,6 +73,7 @@ def predictor_cells(name, recs):
     here when missing: then k and e_prev come from the order of recs, which must be the stored step order)."""
     if recs and '_eprev' not in recs[0]: predmetric.annotate(recs)
     net, meta = load_net(name); CH = list(meta.get('channels', range(10))); reg = meta.get('features') == REG_FEATURES
+    if meta.get('target_scale') is not None: raise ValueError(f'{name}: target_scale={meta["target_scale"]!r} (F3 yscaled) needs e_b,prev: evaluate it with ml/validation/prev_eval.py')
     if reg and recs and 'e_prev_in' not in recs[0]: raise ValueError(f'{name} is an ML-1c regime net: read the records with datasets.iter_records(e_prev_source=...) (--regime-records)')
     noep = collections.Counter()
     agg = collections.defaultdict(list); skip = collections.Counter(); qml = collections.defaultdict(list); qrat = collections.defaultdict(list); pe = collections.defaultdict(list)

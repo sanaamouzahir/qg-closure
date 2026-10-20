@@ -477,7 +477,7 @@ CARRY_SCOPE = 'default path'                       # R20a: the carry covers the 
 CARRY_SCOPE_RULING = 'Supervisor R20a 2026-10-20 (under R19 autonomy; Sanaa may overrule)'
 R20C = 'R20c: relative tolerance 1e-10 (Sanaa 2026-10-20)'                   # replaces R20b (<= 4 ulp)
 def CARRY_REPORT_FILE(): return _p('D5_carry_r20c_report.json')                 # written by the R20a test, read by carry
-CARRY_NOT_COVERED = ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes']   # ML2 opt-ins NOT acceptance-tested
+CARRY_NOT_COVERED = ['loss/under_weight', 'features/e_prev_est', 'target', 'predictor sizes', 'predictor variant']   # ML2 opt-ins NOT acceptance-tested
 
 def _run_carry_tests():
     """run the CARRY_TESTS of this tree with pytest in a subprocess -> (ok, output tail). ok needs exit 0, every node passed

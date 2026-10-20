@@ -64,6 +64,10 @@
 #   NAME=v2_s24 SIZE=s24 PRED_ONLY=1 sbatch scripts/orcd_train.sbatch     (also s8; s180 = predictor3_v2, s60 = predictor3_v2_tiny2: reused)
 #   NAME=v2_reg FEATURES=reg PRED_ONLY=1 sbatch scripts/orcd_train.sbatch  ML-1c regime channels (arm SANAA5-ML-reg; predictor
 #                                    only: the arm reuses estimator3_v2). FEATURES and PRED_ONLY default off (unchanged run).
+# F3 predictor variants (Sanaa 20 Oct; predictor only, the estimator stays estimator3_v2; VARIANT unset = unchanged run):
+#   NAME=v2_yscaled VARIANT=yscaled PRED_ONLY=1 sbatch scripts/orcd_train.sbatch   -> predictor3_v2_yscaled (target (u1-u_Q)/e_b,prev)
+#   NAME=v2_hinge   VARIANT=hinge   PRED_ONLY=1 sbatch scripts/orcd_train.sbatch   -> predictor3_v2_hinge (hinge in the stop unit
+#                                    + HINGE_LAMBDA (default 1.0) x v2 MSE). Both exclude records without a previous record.
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"; mkdir -p logs
 VENV=${VENV:-/home/sanaamz/Stable_implicit_ML_augmented_time_integration_scheme/env}
@@ -113,10 +117,11 @@ X=(--balance "$B" --seed "$S"); [ "$K" = all ] || X+=(--max-records "$K")
 [ -z "${FAMILIES:-}" ] || X+=(--families "$FAMILIES"); [ -z "${EXCLUDE_M:-}" ] || X+=(--exclude-M "$EXCLUDE_M")
 if [ "${FRESH:-0}" = 1 ]; then X+=(--fresh); elif [ "${RESUME:-1}" = 1 ]; then X+=(--resume); fi
 P=(); [ -z "${FEATURES:-}" ] || P+=(--features "$FEATURES")
+[ -z "${VARIANT:-}" ] || P+=(--variant "$VARIANT" --hinge-lambda "${HINGE_LAMBDA:-1.0}")
 [ -z "${TARGET:-}" ] || [ "$TARGET" = u1 ] || { export HOI_DATA_TIGHT=${HOI_DATA_TIGHT:-$HOI_ROOT/data_tight}; P+=(--target "$TARGET"); }
 XE=(); [ -z "${EST_LOSS:-}" ] || XE+=(--loss "$EST_LOSS" --under-weight "${UNDER_WEIGHT:-3}")
 [ "${PRED_ONLY:-0}" = 1 ] && [ "${EST_ONLY:-0}" = 1 ] && { echo "REFUSED: PRED_ONLY=1 and EST_ONLY=1 train nothing"; exit 1; }
-echo "train NAME=$NAME SIZE=${SIZE:-small} FEATURES=${FEATURES:-} TARGET=${TARGET:-u1} args: ${X[*]} predictor extra: ${P[*]:-} estimator extra: ${XE[*]:-} pred_only=${PRED_ONLY:-0} est_only=${EST_ONLY:-0}"
+echo "train NAME=$NAME SIZE=${SIZE:-small} FEATURES=${FEATURES:-} VARIANT=${VARIANT:-} TARGET=${TARGET:-u1} args: ${X[*]} predictor extra: ${P[*]:-} estimator extra: ${XE[*]:-} pred_only=${PRED_ONLY:-0} est_only=${EST_ONLY:-0}"
 [ "${PRED_ONLY:-0}" = 1 ] || python -m HighOrderIntegration.ml.training.train_estimator_jax "estimator3_${NAME}" --train train --val val "${X[@]}" ${XE[@]+"${XE[@]}"}
 [ "${EST_ONLY:-0}" = 1 ] && { echo "EST_ONLY=1: predictor not trained"; exit 0; }
 python -m HighOrderIntegration.ml.training.train_predictor_jax "predictor3_${NAME}" --size "${SIZE:-small}" --train train --val val "${X[@]}" ${P[@]+"${P[@]}"}
