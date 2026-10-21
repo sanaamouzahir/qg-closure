@@ -1,0 +1,102 @@
+"""ml/validation/fullT.py (Sanaa 20 Oct): full-T validation runs, v2 ML arm vs SANAA-5 exact (rHEM3), measured cost (step_profile).
+The ML-arm checks need the v2 nets (HOI_MODELS with estimator3_v2, predictor3_v2) and are skipped without them."""
+import os, json, math, numpy as np, pytest
+from HighOrderIntegration import paths
+from HighOrderIntegration.integrators.registry import REGISTRY
+from HighOrderIntegration.equations.base import rel_err, Equation
+from HighOrderIntegration.ml.validation import fullT as FT
+from HighOrderIntegration.ml.validation.aposteriori import _pred_errors
+from HighOrderIntegration.benchmark import protocols
+
+HAVE_V2 = os.path.exists(paths.model_path('estimator3_v2')) and os.path.exists(paths.model_path('predictor3_v2'))
+needs_v2 = pytest.mark.skipif(not HAVE_V2, reason='v2 nets not under HOI_MODELS')
+ARMS_AVAILABLE = ('ML', 'exact') if HAVE_V2 else ('exact',)
+
+@pytest.fixture
+def small(monkeypatch, tmp_path):
+    """M = 128 (the other validation M), results into a temporary root, 2 repeats"""
+    monkeypatch.setattr(FT, 'M', 128); monkeypatch.setattr(paths, 'RESULTS', str(tmp_path)); monkeypatch.setattr(FT, 'REPEATS', 2)
+    for v in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'): monkeypatch.setenv(v, '1')
+    return tmp_path
+
+def test_settings_are_the_first_validation_setting_and_arms():
+    for fam in FT.FAMILIES:
+        f, kw = FT.setting(fam); assert f == fam and kw['M'] == 512
+    assert FT.setting('F4')[1]['T'] == 2.0 and FT.equation('F4').T == 2.0          # the validation data's T, not the T = 5 default
+    assert FT.setting('F3')[1]['case'] == 'smooth' and FT.setting('F3')[1]['n_exp'] == 0.0
+    assert FT.ARMS == {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3'} and set(FT.NT_CHOICE) == set(FT.FAMILIES)
+    for fam, nt in FT.NT_CHOICE.items():
+        assert nt in (4, 6, 8, 12, 16, 24, 32, 48, 64, 96) and set(FT.NT_REJECTED[fam]) == {n for n in (4, 6, 8, 12, 16, 24, 32, 48, 64, 96) if n < nt}
+
+@pytest.mark.parametrize('arm', ARMS_AVAILABLE)
+def test_picard_rate_is_the_only_option_added(arm):
+    eq = FT.equation('F1')
+    base = REGISTRY[FT.ARMS[arm]](eq, backend=protocols.BACKEND); s = FT.make(arm, eq, 0.9)
+    assert 'picard_rate' not in base.opts and s.opts['picard_rate'] == 0.9                 # defaults unchanged; the option is set
+    assert {k: v for k, v in s.opts.items() if k != 'picard_rate'} == base.opts
+    assert s.opts.get('stop_bound', 'q') == 'q'
+    assert s.opts.get('E1', 0.1) == {'ML': 0.2, 'exact': 0.1}[arm]
+
+@pytest.mark.parametrize('arm', ARMS_AVAILABLE)
+def test_picard_rate_reaches_the_rho_test(arm, small):
+    """rho > picard_rate decides the L refresh (rhem3 corrections): picard_rate 0 refreshes on every contracting pass after the
+    first, so the refresh count must move with the option on both arms"""
+    eq = FT.equation('F3')
+    def refreshes(pr):
+        _, s, _, _, _, _ = FT.simulate(arm, eq, 24, pr, False); return s.c.nLrefresh, s.c.nnewton
+    r0, r5 = refreshes(0.0), refreshes(0.5)
+    assert r0[0] > r5[0], (r0, r5)
+
+@pytest.mark.parametrize('arm', ARMS_AVAILABLE)
+def test_explicit_default_rate_is_bit_identical_to_no_option(arm, small):
+    eq = FT.equation('F3')
+    s0 = REGISTRY[FT.ARMS[arm]](eq, backend=protocols.BACKEND); u0 = s0.advance(eq.u0(), eq.T / 24, eq.T, start='ramp')
+    u, s, st, _, _, fail = FT.simulate(arm, eq, 24, 0.5, False)
+    assert not fail and np.array_equal(u, u0)
+    for k in ('nf', 'nJ', 'nL', 'nS', 'nNN', 'nMAC', 'nnewton', 'npicard', 'nLrefresh', 'npredfb', 'nsubfb', 'nsteps'): assert getattr(s.c, k) == getattr(s0.c, k), k
+
+@pytest.mark.parametrize('arm', ARMS_AVAILABLE)
+def test_measured_cost_positive_finite_and_additive(arm, small):
+    row, u = FT.run('F1', arm, 0.5, Nt=8)
+    assert row['timer_coverage'] == 'ok' and row['same_as_instrumented'] and row['nS_in_phi'] == 0
+    for k in ('Cmeas', 'Cmeas_start', 'Cmeas_nostart', 'Cwall', 'wall', 'wall_start', 'wall_nostart'):
+        assert math.isfinite(row[k]) and row[k] > 0, (k, row[k])
+    assert math.isclose(row['Cmeas_start'] + row['Cmeas_nostart'], row['Cmeas'], rel_tol=1e-12)
+    # the definition: sum_k count_k * tau_k / tau_f, tau = per-call times of the run
+    tot = sum(row[c] * row[f'us_per_{k}'] for k, c in (('f', 'nf'), ('ft', 'nft'), ('J', 'nJ'), ('L', 'nL'), ('S', 'nS'), ('NN', 'nNN'), ('feat', 'nfeat')) if row[c])
+    tot += (row['nfft'] + row['nrfft']) * row['us_per_fft'] if (row['nfft'] + row['nrfft']) else 0.0
+    assert math.isclose(tot / row['us_per_f'], row['Cmeas'], rel_tol=1e-9)
+    assert row['nsteps'] == 8 - 3 and row['picard_rate'] == row['picard_rate_opt'] == 0.5
+
+def test_error_columns(small, monkeypatch):
+    """err_ML_vs_exact = ||u_A(T) - u_B(T)|| / ||u_B(T)|| from the stored states, err_vs_radau against Radau rtol 1e-12"""
+    if not HAVE_V2: monkeypatch.setattr(FT, 'ARMS', {'ML': 'SANAA5-num', 'exact': 'rHEM3'})   # the definition, any two arms
+    FT.reference('F1')
+    uA = FT.run('F1', 'ML', 0.9, Nt=8)[1]; uB = FT.run('F1', 'exact', 0.9, Nt=8)[1]
+    out = FT.table(); rows = json.load(open(out['json']))
+    assert len(rows) == 2 and {r['arm'] for r in rows} == {'ML', 'exact'}
+    want = float(np.linalg.norm(uA - uB) / np.linalg.norm(uB)); assert 0 < want < 1e-2
+    for r in rows: assert math.isclose(r['err_ML_vs_exact'], want, rel_tol=1e-12)
+    uref = Equation.reference(FT.equation('F1'), FT.equation('F1').T).sol(FT.equation('F1').T)
+    eA = {r['arm']: r['err_vs_radau'] for r in rows}
+    assert math.isclose(eA['ML'], rel_err(uA, uref), rel_tol=1e-9) and math.isclose(eA['exact'], rel_err(uB, uref), rel_tol=1e-9)
+    assert FT.ml_vs_exact(None, uB) != FT.ml_vs_exact(None, uB)        # nan when a state is missing
+
+@needs_v2
+def test_pred_used_agrees_with_the_record_rule(small):
+    """pred_used (hook: net called, no fallback, no substep redo on the step) == aposteriori's bit-for-bit record rule"""
+    eq = FT.equation('F6')
+    for Nt in (12, 24):
+        rec = []; s = REGISTRY['SANAA5-ML-v2'](eq, backend=protocols.BACKEND, record=rec, picard_rate=0.5)
+        st = FT._hooks(s); s.advance(eq.u0(), eq.T / Nt, eq.T, start='ramp')
+        assert st['pred_used'] == _pred_errors(s, rec)[2]
+
+def test_nonfinite_guard_stops_the_run(small, monkeypatch):
+    eq = FT.equation('F1'); s = FT.make('exact', eq, 0.5); st = FT._hooks(s)
+    orig = type(s).step; n = [0]
+    def bad(self, t, h):
+        n[0] += 1; u = orig(self, t, h); return u * np.nan if n[0] == 2 else u
+    monkeypatch.setattr(type(s), 'step', bad)
+    s2 = FT.make('exact', eq, 0.5); st2 = FT._hooks(s2)
+    with pytest.raises(FT.NonFiniteState): s2.advance(eq.u0(), eq.T / 8, eq.T, start='ramp')
+    assert n[0] == 2                                                         # stopped at the first non-finite state
