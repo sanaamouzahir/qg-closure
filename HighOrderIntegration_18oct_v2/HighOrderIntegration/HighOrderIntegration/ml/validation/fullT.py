@@ -41,6 +41,7 @@ FINITENESS GUARD (L018): every accepted step and the start history are checked; 
   python -m HighOrderIntegration.ml.validation.fullT ref <family>                    Radau reference at T (npz/fullT/ref__<family>.npz)
   python -m HighOrderIntegration.ml.validation.fullT run <family> <ML|exact> <picard_rate> [Nt=<n>] [M=<n> | --M <n>]
   python -m HighOrderIntegration.ml.validation.fullT table [M=<n>]
+  python -m HighOrderIntegration.ml.validation.fullT trace <family> <arm> <picard_rate> [Nt=<n>] [M=<n>]   pass-by-pass trace (csv/fullT/trace/)
   (every command takes M=<n>, default 512; M != 512 writes to the folders fullT_M<n>, so the M = 512 results are untouched)
 Outputs: results/validation/{csv,json}/fullT/<family>__<arm>__pr<rate>.{csv,json}, states results/validation/npz/fullT/,
 table results/validation/{csv,json,md}/fullT/fullT_table.*"""
@@ -58,7 +59,13 @@ from ... import paths
 FAMILIES = ('F1', 'F2', 'F3', 'F4', 'F6')
 M = 512                 # the grid of the runs (CLI M=<n> / --M <n>; Sanaa 20 Oct: 1024 as well). Default 512 = the original runs
 VAL_M = 512             # the validation setting is looked up at this M; any other M = the same physics on that grid
-ARMS = {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3'}
+ARMS = {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3',
+        # attribution arms (Sanaa 20 Oct), theta 0.2 like the ML arm: mlPred = the v2 predictor + the exact embedded estimate;
+        # mlEst = the v2 estimator + the QUINTIC action-free predictor (the registry's SANAA5-mlEst predictor; not the rational one)
+        'mlPred': 'SANAA5-mlPred', 'mlEst': 'SANAA5-mlEst-v2'}
+# SANAA5-mlPred names the 18 Oct predictor (pred_model 'small_h3'); its v2 net is selected HERE, at construction only (the
+# HOI_NET_MAP mechanism, paths.NET_MAP, applied in-process and restored), so no environment variable can leak into other arms
+ARM_NET_MAP = {'mlPred': {'predictor3_small_h3': 'predictor3_v2'}}
 PICARD_RATES = (0.5, 0.9)
 NT_CHOICE = {'F1': 6, 'F2': 6, 'F3': 24, 'F4': 48, 'F6': 12}       # probe, 20 Oct (laptop, 49a1d373 code + v2 nets)
 NT_REJECTED = {      # why the smaller ladder Nt failed the rule (probe output, 20 Oct)
@@ -86,8 +93,19 @@ def equation(family):
     fam, kw = setting(family); return splits.make_equation(fam, kw)
 
 def make(arm, eq, picard_rate):
-    """a fresh integrator of the arm on the v5 back-end; picard_rate is the ONLY option added to the registry entry"""
-    return REGISTRY[ARMS[arm]](eq, backend=Banded, picard_rate=float(picard_rate))
+    """a fresh integrator of the arm on the v5 back-end; picard_rate is the ONLY option added to the registry entry (the nets of
+    the arm: ARM_NET_MAP during construction, where rhem3 loads them)"""
+    old = dict(paths.NET_MAP); paths.NET_MAP.update(ARM_NET_MAP.get(arm, {}))
+    try: return REGISTRY[ARMS[arm]](eq, backend=Banded, picard_rate=float(picard_rate))
+    finally: paths.NET_MAP.clear(); paths.NET_MAP.update(old)
+
+def nets_of(arm, s):
+    """the model folders the arm's integrator loaded ('' = none): estimator, predictor"""
+    m = dict(paths.NET_MAP, **ARM_NET_MAP.get(arm, {}))
+    est = m.get(s.opts['est_model'], s.opts['est_model']) if s.opts.get('est') == 'ml' else ''
+    pm = f"predictor3_{s.opts.get('pred_model')}"
+    pred = m.get(pm, pm) if s.opts.get('pred') == 'ml3' else ''
+    return est, pred
 
 def _dir(ext): return paths.results_dir('validation', ext, 'fullT' if M == 512 else f'fullT_M{M}')     # M = 512: unchanged folder
 def _tag(family, arm, pr): return f'{family}__{arm}__pr{float(pr):g}'
@@ -172,7 +190,8 @@ def run(family, arm, picard_rate, Nt=None, write=True, repeats=None):
     def same(x):
         ux = x[0]; return SP.counter_values(x[1].c) == c and x[2]['pred_used'] == st['pred_used'] and ((u is None and ux is None) or (u is not None and ux is not None and np.array_equal(u, ux)))
     all_same = all(same(x) for x in I[1:] + P)
-    row = dict(family=family, arm=arm, scheme=ARMS[arm], physics=physics_label(eq), params=json.dumps(setting(family)[1]),
+    en, pn = nets_of(arm, s)
+    row = dict(family=family, arm=arm, scheme=ARMS[arm], est_net=en, pred_net=pn, physics=physics_label(eq), params=json.dumps(setting(family)[1]),
                M=M, n=eq.n, Nt=Nt, dt=eq.T / Nt, T=float(eq.T), picard_rate=pr, picard_rate_opt=s.opts.get('picard_rate'),
                theta=float(s.opts.get('E1', 0.1)), stop_bound=s.opts.get('stop_bound', 'q'), backend=s.lin.name,
                jac_bw=getattr(eq, 'jac_bw', None))
@@ -269,19 +288,102 @@ def input_cost_nostart(r):
     if nft: c += nft * float(r['us_per_fft'])
     return c / float(r['us_per_f']) if c else 0.0
 
+# ------------------------------------------------------------------ pass-by-pass trace (diagnostic; OFF by default) ---------
+STOP_TEST = "if fac * nd <= theta * self.e_prev or nd <= kw['tol'] * nu:"      # rhem3.py corrections(): the stop test of a pass
+
+def _stop_line():
+    """(file, line) of the stop test in rhem3 corrections(), found in the source (no line number hard-coded)"""
+    from ...integrators.sanaa import rhem3 as R3
+    import inspect
+    lines, start = inspect.getsourcelines(R3.RHEM3._step_core)
+    hits = [start + i for i, l in enumerate(lines) if l.strip() == STOP_TEST]
+    if len(hits) != 1: raise RuntimeError(f'stop test found {len(hits)} times in rhem3 _step_core (expected 1)')
+    return R3.__file__, hits[0]
+
+def trace(family, arm, picard_rate, Nt=None, write=True):
+    """a SEPARATE, untimed run of one case with a pass-by-pass trace (run() and its outputs are untouched).
+    sys.settrace on rhem3's corrections() reads, at the stop test of every pass k: rate_k (the contraction rate of the stop
+    test: pass 0 = min(1, carried rate), then ||du_k|| / ||du_{k-1}||), rho_picard (the ratio of the refresh test
+    `rho > picard_rate`, Picard mode), ||du_k||, the stop factor (= rate_k for stop_bound 'q'), theta * e_prev and the e_prev
+    used, the Picard/Newton mode, the refreshes so far, whether the pass stopped. Per accepted step: the attempts
+    (corrections() calls; 2 = the predictor fell back to rational), ||u_P - u_accepted|| / ||u_accepted - u_n|| of the first and
+    last attempt, the events (predictor fallback, ML off, substep fallback, L refresh, Newton switch, guard), and the estimate e
+    produced at the end of the step with, for an ML estimator, the exact e_sharp of the same step (est_check = 1 in this run
+    only: the exact estimate is computed beside the ML one, the trajectory is unchanged; trace_same_traj compares the final
+    state with an untraced run). Writes results/validation/csv/fullT/trace/<tag>__passes.csv, __steps.csv, __meta.json."""
+    eq = equation(family); Nt = int(Nt or NT_CHOICE[family]); pr = float(picard_rate)
+    u_ref_run = simulate(arm, eq, Nt, pr, False)[0]                     # untraced run of the same case (trajectory check)
+    s = make(arm, eq, pr); ml_est = s.opts.get('est') == 'ml'
+    if ml_est: s.opts['est_check'] = 1
+    _hooks(s); fname, line = _stop_line(); fname = os.path.normcase(os.path.abspath(fname))
+    passes, steps = [], []; cur = dict(step=-1, attempts=[], t=None, h=None)
+    def local(frame, event, arg):
+        if event == 'line' and frame.f_lineno == line:
+            L = frame.f_locals; ep = float(L['self'].e_prev)
+            nd, fac, th = float(L['nd']), float(L['fac']), float(L['theta'])
+            stop = fac * nd <= th * ep or nd <= L['kw']['tol'] * float(L['nu'])
+            passes.append(dict(step=cur['step'], t=cur['t'], attempt=len(cur['attempts']) - 1, k=int(L['it']), mode=L['mode'],
+                               rate_k=float(L['srate']), rho_picard=float(L['rho']) if 'rho' in L else math.nan, du_norm=nd, stop_factor=fac,
+                               theta=th, e_prev_used=ep, threshold=th * ep, lhs=fac * nd, stopped=bool(stop),
+                               stopped_by=('rate' if fac * nd <= th * ep else 'floor') if stop else '', refreshed_so_far=int(L['refreshed']),
+                               picard_rate=float(L['picard_rate']), exception=''))
+        elif event == 'exception' and passes and passes[-1]['step'] == cur['step']:
+            passes[-1]['exception'] = getattr(arg[0], '__name__', str(arg[0]))
+        return local
+    def glob(frame, event, arg):
+        if event == 'call' and frame.f_code.co_name == 'corrections' and os.path.normcase(os.path.abspath(frame.f_code.co_filename)) == fname:
+            cur['attempts'].append(np.array(frame.f_locals['uP'], dtype=float, copy=True)); return local
+        return None
+    stp = s.step
+    def step(t, h):
+        cur['step'] += 1; cur['attempts'] = []; cur['t'] = float(t); cur['h'] = float(h)
+        c0 = {k: int(getattr(s.c, k)) for k in ('npredfb', 'nmloff', 'nsubfb', 'nLrefresh', 'nswitch', 'npredguard')}; nl0 = len(s.e_log); nc0 = len(s.e_check)
+        un = np.array(s.hist[-1][1], copy=True)
+        u = stp(t, h)
+        inc = float(np.linalg.norm(u - un)); d = [float(np.linalg.norm(a - u)) for a in cur['attempts']]
+        ev = {k: int(getattr(s.c, k)) - c0[k] for k in c0}
+        e_out = s.e_log[-1][1] if len(s.e_log) > nl0 else math.nan
+        e_sh = (s.e_check[-1][1] if len(s.e_check) > nc0 else math.nan) if ml_est else e_out
+        sp = [x for x in passes if x['step'] == cur['step']]
+        steps.append(dict(step=cur['step'], t=cur['t'], h=cur['h'], n_attempts=len(d), n_passes=len(sp),
+                          n_passes_last_attempt=sum(1 for x in sp if x['attempt'] == len(d) - 1),
+                          stop_pass=(sp[-1]['k'] if sp and sp[-1]['stopped'] else -1), stop_by=(sp[-1]['stopped_by'] if sp else ''),
+                          e_prev_used=(sp[0]['e_prev_used'] if sp else math.nan), threshold=(sp[0]['threshold'] if sp else math.nan),
+                          pred_dist_first=(d[0] / inc if d and inc > 0 else math.nan), pred_dist_last=(d[-1] / inc if d and inc > 0 else math.nan),
+                          pred_dist_first_abs=(d[0] if d else math.nan), inc_norm=inc, e_out=e_out, e_sharp_out=e_sh,
+                          e_ratio=(e_out / e_sh if (math.isfinite(e_sh) and e_sh > 0) else math.nan),
+                          ev_predfb=ev['npredfb'], ev_mloff=ev['nmloff'], ev_subfb=ev['nsubfb'], ev_Lrefresh=ev['nLrefresh'], ev_switch=ev['nswitch'], ev_guard=ev['npredguard']))
+        return u
+    s.step = step
+    sys.settrace(glob)
+    try: u = s.advance(eq.u0(), eq.T / Nt, eq.T, start='ramp'); fail = ''
+    except Exception as e: u = None; fail = f'{type(e).__name__}: {str(e)[:120]}'
+    finally: sys.settrace(None)
+    same = bool(u is not None and u_ref_run is not None and np.array_equal(u, u_ref_run))
+    meta = dict(family=family, arm=arm, scheme=ARMS[arm], est_net=nets_of(arm, s)[0], pred_net=nets_of(arm, s)[1], Nt=Nt, M=M, T=float(eq.T),
+                picard_rate=pr, theta=float(s.opts.get('E1', 0.1)), trace_same_traj=same, fail=fail, n_steps=len(steps), n_passes=len(passes),
+                commit=INS.git_hash(), node=socket.gethostname())
+    if write:
+        d = os.path.join(_dir('csv'), 'trace'); os.makedirs(d, exist_ok=True); tag = _tag(family, arm, pr)
+        for name, rows_ in (('passes', passes), ('steps', steps)):
+            with open(os.path.join(d, f'{tag}__{name}.csv'), 'w', newline='') as fh:
+                if rows_: w = csv.DictWriter(fh, fieldnames=list(rows_[0])); w.writeheader(); w.writerows(rows_)
+        with open(os.path.join(d, f'{tag}__meta.json'), 'w') as fh: json.dump(meta, fh, indent=1)
+    return meta, steps, passes
+
 def ml_vs_exact(u_ml, u_ex):
     """||u_ML(T) - u_exact(T)||_2 / ||u_exact(T)||_2 (nan when either state is missing or non-finite)"""
     if u_ml is None or u_ex is None or u_ml.size == 0 or u_ex.size == 0 or not (np.all(np.isfinite(u_ml)) and np.all(np.isfinite(u_ex))): return math.nan
     return float(np.linalg.norm(u_ml - u_ex) / np.linalg.norm(u_ex))
 
-TABLE_COLS = ('family', 'Nt', 'arm', 'scheme', 'picard_rate', 'theta', 'dt', 'T', 'err_ML_vs_exact', 'err_vs_radau', 'stable', 'reason',
+TABLE_COLS = ('family', 'Nt', 'arm', 'scheme', 'picard_rate', 'theta', 'dt', 'T', 'err_ML_vs_exact', 'err_arm_vs_exact', 'err_vs_radau', 'stable', 'reason',
               'Cmeas', 'Cmeas_start', 'Cmeas_nostart', 'Cmeas_input_nostart', 'Cmeas_nostart_noinput', 'Cwall', 'Cwall_nostart', 'wall', 'wall_start', 'wall_nostart', 'wall_min', 'wall_nostart_min',
               'wall_instr', 'passes_per_step', 'picard_per_step', 'npredfb', 'nmloff', 'nsubfb', 'nrej', 'nstartrej', 'ninadm', 'nfail',
               'pred_used', 'pred_calls', 'est_used', 'nsteps',
               'nf', 'nft', 'nJ', 'nL', 'nS', 'nSJ', 'nlin', 'nphi', 'nNN', 'nMAC', 'nfeat', 'nfft', 'nrfft', 'nS_in_phi',
               'nf_start', 'nJ_start', 'nL_start', 'nS_start', 'nNN_start', 'nfeat_start',
               'us_per_f', 'us_per_ft', 'us_per_J', 'us_per_L', 'us_per_S', 'us_per_SJ', 'us_per_lin', 'us_per_phi', 'us_per_NN', 'us_per_feat', 'us_per_fft',
-              't_other_s', 'timer_coverage', 'same_as_instrumented', 'repeats', 'backend', 'jac_bw', 'stop_bound', 'threads', 'node', 'cpu_model', 'gpu_type', 'commit', 'slurm_job', 'params')
+              't_other_s', 'timer_coverage', 'same_as_instrumented', 'repeats', 'est_net', 'pred_net', 'backend', 'jac_bw', 'stop_bound', 'threads', 'node', 'cpu_model', 'gpu_type', 'commit', 'slurm_job', 'params')
 
 def _num(v):
     try: return float(v)
@@ -296,10 +398,11 @@ def table():
                 p = os.path.join(_dir('json'), f'{_tag(fam, arm, pr)}.json')
                 if not os.path.exists(p): continue
                 r = json.load(open(p)); z = np.load(os.path.join(_dir('npz'), f'{_tag(fam, arm, pr)}.npz')); st[arm] = (r, z['u'])
-            if 'ML' in st and 'exact' in st:
-                a, b = st['ML'][0], st['exact'][0]
-                if int(a['Nt']) != int(b['Nt']) or float(a['T']) != float(b['T']) or int(a['M']) != int(b['M']):
-                    raise SystemExit(f"{fam} pr {pr}: ML and exact rows differ in Nt/T/M ({a['Nt']}/{a['T']}/{a['M']} vs {b['Nt']}/{b['T']}/{b['M']})")
+            if 'exact' in st:
+                b = st['exact'][0]
+                for an, (a, _) in st.items():
+                    if int(a['Nt']) != int(b['Nt']) or float(a['T']) != float(b['T']) or int(a['M']) != int(b['M']):
+                        raise SystemExit(f"{fam} pr {pr}: {an} and exact rows differ in Nt/T/M ({a['Nt']}/{a['T']}/{a['M']} vs {b['Nt']}/{b['T']}/{b['M']})")
             e = ml_vs_exact(st['ML'][1], st['exact'][1]) if ('ML' in st and 'exact' in st) else math.nan
             rp = os.path.join(_dir('npz'), f'ref__{fam}.npz'); uref = None
             if os.path.exists(rp):
@@ -309,6 +412,7 @@ def table():
             for arm in ARMS:
                 if arm not in st: continue
                 r, u = st[arm]; r['err_ML_vs_exact'] = e
+                r['err_arm_vs_exact'] = ml_vs_exact(u, st['exact'][1]) if 'exact' in st else math.nan      # this row's arm vs the exact arm (0 on the exact row)
                 r['Cmeas_input_nostart'] = input_cost_nostart(r); r['Cmeas_nostart_noinput'] = float(r['Cmeas_nostart']) - r['Cmeas_input_nostart']
                 if r.get('rejected_regime') and r['stable']: r['stable'] = False; r['reason'] = r['reason'] or 'rejected regime'   # rows of d7c9ed07 (stable without rr)
                 if not r.get('same_as_instrumented', True) and 'tau invalid' not in r['reason']: r['reason'] = (r['reason'] + '; ' if r['reason'] else '') + 'counts/state differ between repeats: tau invalid'
@@ -339,7 +443,7 @@ def main(argv):
     if '--M' in argv: j = argv.index('--M'); argv[j:j + 2] = [f'M={argv[j + 1]}']
     cmd = argv[0]; kv = dict(a.split('=', 1) for a in argv[1:] if '=' in a); pos = [a for a in argv[1:] if '=' not in a]
     if 'M' in kv: M = int(kv['M'])
-    if cmd in ('run', 'probe') and any(os.environ.get(v, '') != '1' for v in INS.THREAD_VARS):
+    if cmd in ('run', 'probe', 'trace') and any(os.environ.get(v, '') != '1' for v in INS.THREAD_VARS):
         raise SystemExit('threads must be 1: export OMP_NUM_THREADS=MKL_NUM_THREADS=OPENBLAS_NUM_THREADS=1')
     if cmd == 'run':
         fam, arm, pr = pos[0], pos[1], float(pos[2])
@@ -347,6 +451,8 @@ def main(argv):
         r, _ = run(fam, arm, pr, kv.get('Nt'))
         print(f"{fam} {arm} pr={pr:g} Nt={r['Nt']} stable={r['stable']} err_radau={r['err_vs_radau']:.3e} Cmeas={r['Cmeas']:.1f} "
               f"(start {r['Cmeas_start']:.1f}) wall={r['wall']:.3f}s pred_used={r['pred_used']} est_used={r['est_used']} cov={r['timer_coverage']}", flush=True)
+    elif cmd == 'trace':
+        m = trace(pos[0], pos[1], float(pos[2]), kv.get('Nt'))[0]; print('trace', json.dumps(m), flush=True)
     elif cmd == 'ref': reference(pos[0]); print('ref', pos[0], 'done', flush=True)
     elif cmd == 'probe': print('CHOSEN', pos[0], probe(pos[0])[0])
     elif cmd == 'table': print(table())

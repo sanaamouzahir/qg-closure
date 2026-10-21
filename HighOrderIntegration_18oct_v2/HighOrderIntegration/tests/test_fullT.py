@@ -24,7 +24,7 @@ def test_settings_are_the_first_validation_setting_and_arms():
         f, kw = FT.setting(fam); assert f == fam and kw['M'] == 512
     assert FT.setting('F4')[1]['T'] == 2.0 and FT.equation('F4').T == 2.0          # the validation data's T, not the T = 5 default
     assert FT.setting('F3')[1]['case'] == 'smooth' and FT.setting('F3')[1]['n_exp'] == 0.0
-    assert FT.ARMS == {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3'} and set(FT.NT_CHOICE) == set(FT.FAMILIES)
+    assert FT.ARMS == {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3', 'mlPred': 'SANAA5-mlPred', 'mlEst': 'SANAA5-mlEst-v2'} and set(FT.NT_CHOICE) == set(FT.FAMILIES)
     for fam, nt in FT.NT_CHOICE.items():
         assert nt in (4, 6, 8, 12, 16, 24, 32, 48, 64, 96) and set(FT.NT_REJECTED[fam]) == {n for n in (4, 6, 8, 12, 16, 24, 32, 48, 64, 96) if n < nt}
 
@@ -117,3 +117,25 @@ def test_input_cost_column():
     r = dict(nfeat=10, nfeat_start=0, nfft=4, nrfft=6, nfft_start=0, nrfft_start=0, us_per_feat=30.0, us_per_fft=5.0, us_per_f=100.0)
     assert math.isclose(FT.input_cost_nostart(r), (10 * 30 + 10 * 5) / 100)
     assert FT.input_cost_nostart(dict(r, nfeat=0, nfft=0, nrfft=0)) == 0.0
+
+@needs_v2
+def test_attribution_arms_load_the_v2_nets_only_where_named():
+    """mlPred = v2 predictor + exact estimate; mlEst = v2 estimator + quintic predictor; theta 0.2; the net map does not leak"""
+    import pickle
+    eq = FT.equation('F1'); a, b = FT.make('mlPred', eq, 0.5), FT.make('mlEst', eq, 0.5)
+    P = pickle.load(open(paths.model_path('predictor3_v2'), 'rb'))['params']
+    assert all(np.array_equal(x, y) for x, y in zip(a._ml_pred[0].params(), P)) and not hasattr(a, '_ml_est') and a.opts.get('est', 'exact') == 'exact'
+    E = pickle.load(open(paths.model_path('estimator3_v2'), 'rb'))['params']
+    assert all(np.array_equal(x, y) for x, y in zip(b._ml_est[0].params(), E)) and not hasattr(b, '_ml_pred') and b.opts['pred'] == 'quintic'
+    assert a.opts['E1'] == b.opts['E1'] == 0.2 and 'predictor3_small_h3' not in paths.NET_MAP
+    assert FT.nets_of('mlPred', a) == ('', 'predictor3_v2') and FT.nets_of('mlEst', b) == ('estimator3_v2', '')
+
+@pytest.mark.parametrize('arm', ARMS_AVAILABLE)
+def test_trace_is_consistent_and_off_by_default(arm, small):
+    meta, steps, passes = FT.trace('F6', arm, 0.9, Nt=12)
+    assert meta['trace_same_traj'] and len(steps) == 12 - 3
+    _, s, _, _, _, _ = FT.simulate(arm, FT.equation('F6'), 12, 0.9, False)
+    assert s.c.nsubfb == 0 and sum(x['n_passes'] for x in steps) == len(passes)
+    for x in steps: assert x['stop_pass'] >= 0 and math.isclose(x['threshold'], x['e_prev_used'] * meta['theta'])
+    for p in passes: assert p['stopped'] == (p['lhs'] <= p['threshold'] or p['stopped_by'] == 'floor')
+    assert not os.path.exists(os.path.join(FT._dir('csv'), 'trace', 'never'))       # nothing else written by run()
