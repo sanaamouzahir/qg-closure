@@ -16,7 +16,7 @@ STAGES (each a separate CLI call of this module; the job script orders them)
            price_arm_nets('SANAA5-ML-v2', <the run's equation>, <table>) (subcommand `netprices`, one subprocess per (F, M)).
   runs     the pool (nnpred_nnest_runs.run_pool, single-threaded subprocesses): first the Radau reference per (F, M)
            (fullT.reference, kept when present), then one task per (F, M, Nt, arm, picard_rate) (subcommand `cell`).
-           A cell: 1 discarded warm-up run + R runs (fresh integrator each), each with its ledger active (PathLedger: the
+           A cell: 1 discarded warm-up run + R = 3 runs (wall = median of the R) (fresh integrator each), each with its ledger active (PathLedger: the
            Ledger API counts, keyed by the full component PATH so nested components are separable; innermost component =
            the standard ledger counts, which are what is priced). Counts, final state and pred_used must agree across runs.
            Writes json/cells/<tag>.json (counts by path and by innermost component + key, old Counters FIELDS, walls,
@@ -51,7 +51,7 @@ NT = {'F1': 6, 'F2': 6, 'F3': 24, 'F4': 48, 'F6': 12}          # == ml/validatio
 ARMS = ('ML', 'exact')
 PICARD_RATES = (0.5, 0.9)
 M_DEFAULT = (512, 1024, 2048); M_2048 = 2048; M_MIN = 512     # 2048 on by default (Sanaa 21 Oct); --with-2048 kept as a no-op alias
-REPEATS = 5
+REPEATS = 3                     # Sanaa ruling 21 Oct: 1 warm-up discarded + 3 timed runs, wall = MEDIAN
 OLD_RATIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'recost_v2_fullT_old_ratios.csv')
 THREAD_ENV = {'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1'}
 PKG = 'HighOrderIntegration'
@@ -246,7 +246,7 @@ def cell(F, M, arm, pr, Nt, out, price_dir, repeats=REPEATS):
                passes=int(s.c.nnewton), passes_per_step=(s.c.nnewton - cs.get('nnewton', 0)) / ns, npicard=int(s.c.npicard),
                nsteps=int(s.c.nsteps), pred_used=int(st['pred_used']), est_used=int(st['est_calls']),
                Cmeas=pr_out['Cmeas'], Cmeas_def=G.LEDGER_DEF, Cmeas_source=G.CMEAS_SOURCE_LEDGER, T_model=pr_out['T_model'],
-               wall=wall, wall_min=float(np.min(walls)), coverage=LG.coverage(pr_out['T_model'], wall), repeats=int(repeats),
+               wall=wall, wall_min=float(np.min(walls)), coverage=LG.coverage(pr_out['T_model'], wall), repeats=int(repeats), wall_rule=f'warmup1_median{int(repeats)}',
                repeats_identical=bool(same), price_table=bp, price_table_sha256=bsha, price_table_has_nn=has_supp)
     row.update({k: v for k, v in pr_out.items() if k.startswith(('T_', 'C_')) and k != 'T_model'})
     row.update(pcost)
@@ -262,7 +262,8 @@ def cell(F, M, arm, pr, Nt, out, price_dir, repeats=REPEATS):
         w = csv.DictWriter(fh, fieldnames=list(row)); w.writeheader(); w.writerow(row)
     os.replace(cp + '.tmp', cp)
     doc = dict(row=row, counts_by_path={f'{p}|{k}': n for (p, k), n in sorted(pc.items())},
-               counts_by_component={f'{c}|{k}': n for (c, k), n in sorted(inn.items())}, walls=walls)
+               counts_by_component={f'{c}|{k}': n for (c, k), n in sorted(inn.items())}, walls=walls,
+               wall_rule=f'warmup1_median{int(repeats)}', wall_def='median of the timed runs (warm-up discarded)')
     with open(jp + '.tmp', 'w') as fh: json.dump(doc, fh, indent=1, default=str)
     os.replace(jp + '.tmp', jp)
     print(f"{t0}: Cmeas {row['Cmeas']:.1f} wall {wall:.4f} s coverage {row['coverage']:.3f} passes/step {row['passes_per_step']:.3f} "

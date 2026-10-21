@@ -280,7 +280,8 @@ def _read_row(path):
     with open(path, newline='') as fh: r = next(csv.DictReader(fh))
     err = float(r['err']); return dict(err=err, N=int(r['N']), dt=float(r['dt']), stable=r['stable'] == 'True', rejected_regime=r.get('rejected_regime') == 'True')
 
-REPEATS = int(os.environ.get('HOI_TIMING_REPEATS', 3)); WARMUP = int(os.environ.get('HOI_TIMING_WARMUP', 1))   # spec §3: warm-up discarded, 3 repeats, minimum
+REPEATS = int(os.environ.get('HOI_TIMING_REPEATS', 3)); WARMUP = int(os.environ.get('HOI_TIMING_WARMUP', 1))   # Sanaa ruling 21 Oct: 1 warm-up discarded, 3 timed repeats, MEDIAN wall
+WALL_RULE = f'warmup{WARMUP}_median{max(REPEATS, 1)}'
 SNAPSHOT_GROUPS = ('T0campaign',); SNAPSHOT_MMAX = 512; NSNAP = 65                                            # spec §2: snapshots on T0campaign, M <= 512 only
 _TIMING_EXCLUDE = ('wall', 'w_ft')
 
@@ -308,8 +309,8 @@ def _counts_equal(a, b):
     return all(same(a.get(k), b.get(k)) for k in Counters.FIELDS if k not in _TIMING_EXCLUDE) and same(a['err'], b['err'])
 
 def measured_row(eq, scheme, run, group=None, refprov=None, adaptive=False):
-    """one benchmark row with the comparator-lane measurements: WARMUP discarded runs + REPEATS timed runs (the minimum
-    wall is reported, its timers / weights with it; the counts must agree across all runs), the reference provenance,
+    """one benchmark row with the comparator-lane measurements: WARMUP discarded runs + REPEATS timed runs (the MEDIAN-wall
+    run is reported, its timers / weights with it -- for an odd REPEATS its wall IS the median; even: upper-middle run; the counts must agree across all runs), the reference provenance,
     the environment, the net manifest, the final state (.npz) and on T0campaign M <= 512 the 65 snapshots (q_loc / dt_cap /
     reason come from protocols.run_one, v5 core)"""
     M = int(getattr(eq, 'M', eq.n)); snap = (not adaptive) and group in SNAPSHOT_GROUPS and M <= SNAPSHOT_MMAX
@@ -317,10 +318,11 @@ def measured_row(eq, scheme, run, group=None, refprov=None, adaptive=False):
     for k in range(nrun):
         runs.append(_instrumented(scheme, run, times if k == nrun - 1 else None))
     timed = runs[WARMUP:]
-    best = min(timed, key=lambda x: float(x[0]['wall'])); row, s, T, loaded = best; row = dict(row)
+    order = sorted(range(len(timed)), key=lambda i: float(timed[i][0]['wall'])); best = timed[order[len(order) // 2]]   # median-wall run
+    row, s, T, loaded = best; row = dict(row)
     row.update(instrument.timing_fields(s, T, row))
     row['wall_reps'] = json.dumps([float(x[0]['wall']) for x in timed]); row['wall_warmup'] = float(runs[0][0]['wall']) if WARMUP else math.nan
-    row['n_repeats'] = len(timed); row['repeat_counts_identical'] = all(_counts_equal(runs[0][0], x[0]) for x in runs)
+    row['n_repeats'] = len(timed); row['wall_rule'] = f'warmup{WARMUP}_median{len(timed)}'; row['repeat_counts_identical'] = all(_counts_equal(runs[0][0], x[0]) for x in runs)
     row.update(instrument.env_fields()); row['net_manifest'] = instrument.manifest_hash(loaded); row.update(refprov or {})
     tth = torch_threads1(); row['threads_torch'] = '-' if tth is None else tth
     # new-definition cost (cost lane): the reported run's exact ledger priced with the shared (family, M) table (HOI_PRICE_DIR);

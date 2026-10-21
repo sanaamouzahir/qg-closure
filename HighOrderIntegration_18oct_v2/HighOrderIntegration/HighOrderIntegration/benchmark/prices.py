@@ -90,9 +90,25 @@ def time_call(fn, n_warm=None, n_trials=None, min_batch_s=None):
                 q75_s=float(np.quantile(a, 0.75)), K_per_batch=int(K), n_trials=n_trials, n_warm=n_warm)
 
 # ------------------------------------------------------------------ problem / state -------------------------------------------
+def _parse_spec(spec):
+    """verbatim copy of benchmark/run.py parse_spec (commit ecd3d78f, lines 15-24; only the FAMILIES import is moved inside, lazy
+    as before): 'Family:key=value,...' -> FAMILIES[Family](**kw), ints then floats then strings. Copied so the price CLI does not
+    import benchmark/run.py, which the mseas bundle does not ship (cost lane v1b, 21 Oct). Keep in sync with run.py
+    (tests/test_import_gate.py checks the two agree)."""
+    from ..equations import FAMILIES
+    fam, _, kv = spec.partition(':'); kw = {}
+    for item in filter(None, kv.split(',')):
+        k, v = item.split('=')
+        try: v = int(v)
+        except ValueError:
+            try: v = float(v)
+            except ValueError: pass
+        kw[k] = v
+    return FAMILIES[fam](**kw)
+
 def build_problem(family, M):
     """the base family constructor (equations.FAMILIES, or benchmark.run.parse_spec for a full spec) at size M"""
-    from .run import parse_spec
+    parse_spec = _parse_spec          # v1b: no import of benchmark.run (absent from the mseas bundle)
     spec = family if ':' in family else family + ':'
     spec = spec + (',' if not spec.endswith(':') else '') + f'M={int(M)}'
     return parse_spec(spec)

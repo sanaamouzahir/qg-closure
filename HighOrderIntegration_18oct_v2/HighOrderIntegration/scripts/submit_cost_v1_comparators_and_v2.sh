@@ -88,7 +88,7 @@ stage_plan() {   # python pool
 
 # ---------------------------------------------------------------- job side (run by SGE)
 if [ "${MODE:-}" = job ]; then
-  MS="$(dec "${MS_HEX:-}")"; GROUPS_="$(dec "${GROUPS_HEX:-}")"; SCHEMES="$(dec "${SCHEMES_HEX:-}")"; STAGE="${STAGE:-all}"; REPEATS="${REPEATS:-5}"
+  MS="$(dec "${MS_HEX:-}")"; GROUPS_="$(dec "${GROUPS_HEX:-}")"; SCHEMES="$(dec "${SCHEMES_HEX:-}")"; STAGE="${STAGE:-all}"; REPEATS="${REPEATS:-3}"
   [ -n "$MS" ] && [ -n "$GROUPS_" ] && [ -n "$SCHEMES" ] || die "job started without MS_HEX / GROUPS_HEX / SCHEMES_HEX"
   THREADS=1
   unset HOI_BACKEND HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA_TRAIN HOI_DATA_VAL HOI_DATA_LEGACY HOI_DATA_TIGHT HOI_NET_MAP HOI_RERUN_MMIN HOI_TIMING_REPEATS HOI_TIMING_WARMUP HOI_PRICE_DIR HOI_PRICE_FAMILY_KEY
@@ -119,7 +119,7 @@ fi
 
 # ---------------------------------------------------------------- submitter (run by hand)
 QUEUE="${QUEUE:-ib.q}"; PE="${PE:-smp}"; NSLOTS_ARG=""; DRY_RUN=0; W2048=0
-MS="512,1024,2048"; GROUPS_="$DEFAULT_GROUPS"; SCHEMES="$DEFAULT_SCHEMES"; STAGE=all; REPEATS=5
+MS="512,1024,2048"; GROUPS_="$DEFAULT_GROUPS"; SCHEMES="$DEFAULT_SCHEMES"; STAGE=all; REPEATS=3
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
 usage() { sed -n '3,26p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
