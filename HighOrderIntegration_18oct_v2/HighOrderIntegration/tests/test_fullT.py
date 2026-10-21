@@ -100,3 +100,9 @@ def test_nonfinite_guard_stops_the_run(small, monkeypatch):
     s2 = FT.make('exact', eq, 0.5); st2 = FT._hooks(s2)
     with pytest.raises(FT.NonFiniteState): s2.advance(eq.u0(), eq.T / 8, eq.T, start='ramp')
     assert n[0] == 2                                                         # stopped at the first non-finite state
+
+def test_table_refuses_pairs_at_different_Nt(small, monkeypatch):
+    """review fix 3a: err_ML_vs_exact pairs only rows of the same Nt / T / M"""
+    if not HAVE_V2: monkeypatch.setattr(FT, 'ARMS', {'ML': 'SANAA5-num', 'exact': 'rHEM3'})
+    FT.run('F1', 'ML', 0.5, Nt=8); FT.run('F1', 'exact', 0.5, Nt=12)
+    with pytest.raises(SystemExit, match='differ in Nt'): FT.table()

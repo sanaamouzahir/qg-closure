@@ -7,7 +7,9 @@ ARMS (registry keys; nothing else is set but picard_rate)
   exact  = rHEM3        : exact embedded estimate, rational predictor, theta = 0.1 (the scheme that generated the training data)
   picard_rate (the refresh rule: rhem3.py corrections(), `rho > picard_rate` -> L refreshed at the iterate) is passed through
   the integrator options (constructor keyword -> Integrator.opts -> rhem3 `self.opts.get('picard_rate', 0.5)`), the SAME value
-  for both arms. stop_bound stays at its default 'q'.
+  for both arms. stop_bound stays at its default 'q'. The same option (existing behaviour, review 20 Oct) also sets the ML arm's
+  predictor-fallback threshold rho > max(picard_rate, 2 crate_p) (so npredfb depends on it) and, in the one-step member of the ramp
+  start and of the substep fallback, when a substep is halved.
 
 Nt RULE (probe): the smallest Nt of the validation ladder LADDER_ALL at which the ML arm, for EVERY refresh rule of
 PICARD_RATES, (1) used the predictor net on >= 1 accepted step (pred_used > 0), (2) used the ML estimate (est_used > 0),
@@ -207,8 +209,9 @@ def run(family, arm, picard_rate, Nt=None, write=True, repeats=None):
         e = rel_err(u, ref['u']) if finite else math.inf
         row['err_vs_radau'] = float(e) if (np.isfinite(e) and e <= 10) else math.inf
     else: row['err_vs_radau'] = math.nan
-    row['stable'] = bool(finite and not fail and s.c.nfail == 0 and (math.isnan(row['err_vs_radau']) or math.isfinite(row['err_vs_radau'])))
-    row['reason'] = '' if row['stable'] and not rr else (fail or ('rejected regime' if rr else 'unstable'))
+    row['stable'] = bool(finite and not fail and s.c.nfail == 0 and not rr and (math.isnan(row['err_vs_radau']) or math.isfinite(row['err_vs_radau'])))
+    row['reason'] = '' if row['stable'] else (fail or ('rejected regime' if rr else 'unstable'))
+    if not all_same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between repeats: tau invalid'
     row.update(node=socket.gethostname(), cpu_model=INS.cpu_model(), gpu_type=gpu_type(), commit=INS.git_hash(),
                threads='/'.join(os.environ.get(v, '-') for v in INS.THREAD_VARS), slurm_job=os.environ.get('SLURM_JOB_ID', ''),
                net_map=os.environ.get('HOI_NET_MAP', ''), models=paths.MODELS)
@@ -278,11 +281,21 @@ def table():
                 p = os.path.join(_dir('json'), f'{_tag(fam, arm, pr)}.json')
                 if not os.path.exists(p): continue
                 r = json.load(open(p)); z = np.load(os.path.join(_dir('npz'), f'{_tag(fam, arm, pr)}.npz')); st[arm] = (r, z['u'])
+            if 'ML' in st and 'exact' in st:
+                a, b = st['ML'][0], st['exact'][0]
+                if int(a['Nt']) != int(b['Nt']) or float(a['T']) != float(b['T']) or int(a['M']) != int(b['M']):
+                    raise SystemExit(f"{fam} pr {pr}: ML and exact rows differ in Nt/T/M ({a['Nt']}/{a['T']}/{a['M']} vs {b['Nt']}/{b['T']}/{b['M']})")
             e = ml_vs_exact(st['ML'][1], st['exact'][1]) if ('ML' in st and 'exact' in st) else math.nan
-            rp = os.path.join(_dir('npz'), f'ref__{fam}.npz'); uref = np.load(rp)['u'] if os.path.exists(rp) else None
+            rp = os.path.join(_dir('npz'), f'ref__{fam}.npz'); uref = None
+            if os.path.exists(rp):
+                z = np.load(rp); uref = z['u']
+                for r_, _ in st.values():
+                    if not (int(z['M']) == int(r_['M']) and float(z['T']) == float(r_['T'])): raise SystemExit(f'{rp}: reference M/T {int(z["M"])}/{float(z["T"])} != run {r_["M"]}/{r_["T"]}')
             for arm in ARMS:
                 if arm not in st: continue
                 r, u = st[arm]; r['err_ML_vs_exact'] = e
+                if r.get('rejected_regime') and r['stable']: r['stable'] = False; r['reason'] = r['reason'] or 'rejected regime'   # rows of d7c9ed07 (stable without rr)
+                if not r.get('same_as_instrumented', True) and 'tau invalid' not in r['reason']: r['reason'] = (r['reason'] + '; ' if r['reason'] else '') + 'counts/state differ between repeats: tau invalid'
                 if uref is not None:                       # recomputed from the stored states: the run order vs `ref` does not matter
                     er = rel_err(u, uref) if (u.size and np.all(np.isfinite(u))) else math.inf
                     r['err_vs_radau'] = float(er) if (np.isfinite(er) and er <= 10) else math.inf
