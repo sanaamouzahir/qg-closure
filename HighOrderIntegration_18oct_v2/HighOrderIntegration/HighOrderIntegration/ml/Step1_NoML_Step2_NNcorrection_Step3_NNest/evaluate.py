@@ -42,7 +42,14 @@ skips the (arm, label) pairs already in the CSV; a partial last line (killed wri
 are folded in. Failed rows (err = inf) count as done (deterministic failures are not re-run).
 
   python -m HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.evaluate ladder   rows.csv --M 1024 [--families F3,F4] [--workers W] [--arms '...']
-  python -m ... evaluate adaptive rows_tol.csv --M 1024 --tols 1e-4,1e-6,1e-8 [--workers W] [--arms ...]
+  python -m ... evaluate adaptive rows_tol.csv --M 1024 --tols 1e-4,1e-6,1e-8 --with-adaptive [--workers W] [--arms ...]
+
+B8 (Sanaa rulings, 21 Oct, binding): FIXED-dt ladders only: `adaptive` refuses to run without --with-adaptive (code path kept).
+References: ladder / adaptive never BUILD a Radau reference (REF_BUILD False on the CLI unless --allow-ref-build): a cached one
+(benchmark/refcache.install, HOI_REF_DIR) is used; none -> err empty, ref_status / status 'no_ref', cost columns kept.
+Stability attribution per row: passes_per_step = (nnewton after the start) / nsteps (rhem3: one nnewton per correction pass),
+q_map / q_iter (Q_DEF, from rhem3's record-only pass_trace on the instrumented run), fb_<counter> fallback counts; summarize
+writes one table per (family, setting, M): <csv-prefix>_attribution_<F>_M<M>_<sha8(setting)>.csv with nn_converges_base_fails.
   python -m ... evaluate summarize rows.csv [rows_tol.csv] [--base base] [--csv-prefix <dir>/summary_M1024]
   python -m ... evaluate figure rows.csv out.png [--arms base,est,NE] [--tol rows_tol.csv]
   python -m ... evaluate figure rows.csv fig_M1024 --png-dir <png dir> --pdf-dir <pdf dir> [--tol rows_tol.csv]
@@ -248,24 +255,105 @@ def _threads_field(tth):
 
 NOT_COMPUTED = 'not computed (PRICES_REQUIRED off: tests only)'
 
+# ---- B8 (Sanaa rulings, 21 Oct): references are READ, never built, in the fullT evaluation (the CLI sets REF_BUILD = False
+# unless --allow-ref-build). A setting whose Radau reference is not in the refcache (benchmark/refcache.install: HOI_REF_DIR /
+# the comparator job's cache) gets err empty and ref_status 'no_ref'; its cost columns are kept. The library default (True)
+# keeps the old behaviour (protocols.error_ref: Equation.reference may solve Radau in-process) for the tests / small M.
+REF_BUILD = True
+
+class NoReference(Exception):
+    """raised instead of building a Radau reference while REF_BUILD is off"""
+
+def _ref_guard(eq):
+    """REF_BUILD off: install the cached reference of eq if a refcache file exists (refcache.install: load + validate only, never
+    compute), then shadow eq.reference so that any later solve raises NoReference. Analytic references (eq.ref_at overrides that
+    never call reference) are untouched. Returns 'refcache' | 'missing' | 'build_allowed'."""
+    if REF_BUILD and os.environ.get('HOI_REF_NOBUILD', '') != '1': return 'build_allowed'     # env: pool workers (any start method)
+    st = getattr(eq, '_b8_ref_state', None)
+    if st is not None: return st
+    from ...benchmark import refcache as RC
+    st = 'refcache' if RC.install(eq) is not None else 'missing'
+    cached = eq.reference
+    def _no_build(T=None, rtol=1e-12, atol=1e-13):
+        key = ('ref', eq.T if T is None else T, rtol)
+        if key in getattr(eq, '_cache', {}): return eq._cache[key]
+        raise NoReference(f'no reference cache for {run_label(eq, Nt=1)} (fullT never builds Radau references)')
+    eq.reference = _no_build; eq._b8_ref_state = st; eq._b8_ref_orig = cached
+    return st
+
+# ---- B8 stability attribution (record only: pass_trace is the rhem3 opt that appends one tuple per correction pass,
+# (t_n, k, mode, rate, |du_k| applied, threshold, refreshed); it never feeds back into the scheme)
+FALLBACK_FIELDS = ('nswitch', 'nfirstnewton', 'npredfb', 'npredguard', 'nmloff', 'nsubfb', 'nLrefresh')
+Q_DEF = ('q_map = median over correction attempts (main steps) of the median over passes k >= 1 of the rate rhem3 records '
+         '(base: |Phi(u_k) - u_k| / |du_{k-1}|, the Picard residual ratio; NN arms: the secant |Phi\'| estimate, i.e. the BASE map); '
+         'q_iter = the same medians of |du_k| / |du_{k-1}| of the APPLIED updates (the corrected iteration; equals q_map for base)')
+
+def _q_stats(trace):
+    """(q_map, q_iter, attempts used) from pass_trace tuples: attempts split where k restarts at 0"""
+    att, cur = [], []
+    for e in trace:
+        if e[1] == 0 and cur: att.append(cur); cur = []
+        cur.append(e)
+    if cur: att.append(cur)
+    qm, qi = [], []
+    for a in att:
+        r = [e[3] for e in a[1:] if e[2] == 'picard' and np.isfinite(e[3])]
+        d = [a[j][4] / a[j - 1][4] for j in range(1, len(a)) if a[j - 1][4] > 0 and np.isfinite(a[j][4])]
+        if r: qm.append(float(np.median(r)))
+        if d: qi.append(float(np.median(d)))
+    md = lambda v: float(np.median(v)) if v else np.nan
+    return md(qm), md(qi), len(att)
+
+def _attach_trace(s):
+    """instrumented run only: a pass_trace list in s.opts (rhem schemes) and an instance wrapper of s.step that notes nnewton and
+    the trace length at the first main step (after the start: Counters.start_counts set by _advance). Returns the probe dict."""
+    pr = dict(trace=None, nn0=None, tr0=0)
+    if not hasattr(s, 'opts') or not str(type(s).__name__).startswith('RHEM'): return pr
+    pr['trace'] = []; s.opts['pass_trace'] = pr['trace']; orig = s.step
+    def step(t, h):
+        if pr['nn0'] is None and hasattr(s.c, 'start_counts'): pr['nn0'] = s.c.nnewton; pr['tr0'] = len(pr['trace'])
+        return orig(t, h)
+    s.step = step
+    return pr
+
+def attribution_fields(c, pr):
+    """the row's attribution columns: passes_per_step = (nnewton after the start) / nsteps (rhem3 counts nnewton once per
+    correction pass; npicard + nnewton would double count), q_map / q_iter (Q_DEF), the fallback counts"""
+    nn0 = pr['nn0'] if pr['nn0'] is not None else 0
+    out = dict(passes_per_step=(c['nnewton'] - nn0) / c['nsteps'] if c.get('nsteps') else np.nan, nnewton_start=nn0)
+    if pr['trace'] is not None:
+        qm, qi, na = _q_stats(pr['trace'][pr['tr0']:]); out.update(q_map=qm, q_iter=qi, q_attempts=na)
+    else: out.update(q_map=np.nan, q_iter=np.nan, q_attempts=0)
+    out.update({f'fb_{k}': c.get(k, 0) for k in FALLBACK_FIELDS})
+    return out
+
 def timed_run(eq, scheme, opts, mode, it, arm=None):
     """one rung (ladder: it = N_t; adaptive: it = tol) -> row: instrumented run (counts, tau, Cmeas_olddef, error) + uninstrumented
     run (wall, and its exact ledger -> the new-definition Cmeas / T_model / coverage / per-component columns)"""
+    refst = _ref_guard(eq)
     s = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); BG.torch_threads1(); T = SP.instrument(s)
     if hasattr(s, '_nn_infer') and '_nn_infer' not in vars(s):     # the v3 (torch) net forward of rhem3: counted nNN like _nn, but
         SP._set(T, s, '_nn_infer', T.wrap(s._nn_infer, 'NN', SP.COUNTER['NN']))   # step_profile.instrument does not wrap it
+    probe = _attach_trace(s)
     u, fail, wall_instr = _advance(s, eq, mode, it); T.uninstall()
     c = SP.counter_values(s.c); tt, nn, _ = T.snapshot(); tau = SP.per_call(tt, c)
     s2 = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); tth = BG.torch_threads1(); u2, _, wall = _advance(s2, eq, mode, it)
     same = SP.counter_values(s2.c) == c and ((u is None and u2 is None) or (u is not None and u2 is not None and np.array_equal(u, u2)))
-    err = np.inf if u is None else rel_err(u, PR.error_ref(eq, eq.T))
-    if not np.isfinite(err) or err > 10: err = np.inf
+    ref_status = 'ok'
+    if u is None: err = np.inf
+    else:
+        try: err = rel_err(u, PR.error_ref(eq, eq.T))
+        except NoReference: err = None; ref_status = 'no_ref'
+    if err is not None and (not np.isfinite(err) or err > 10): err = np.inf
+    stable = (u is not None) if err is None else bool(np.isfinite(err))
     row = dict(label=run_label(eq, Nt=it) if mode == 'ladder' else run_label(eq, tol=it), family=eq.family, equation=eq.name, n=eq.n,
                M=getattr(eq, 'M', eq.n), scheme=scheme, Nt=it if mode == 'ladder' else 0, dt=eq.T / it if mode == 'ladder' else np.nan,
-               T=float(eq.T), tol=np.nan if mode == 'ladder' else it, err=float(err), stable=bool(np.isfinite(err)), fail=fail)
+               T=float(eq.T), tol=np.nan if mode == 'ladder' else it, err=None if err is None else float(err), stable=stable, fail=fail,
+               ref_status=ref_status, ref_source=refst, status='no_ref' if ref_status == 'no_ref' else ('ok' if stable else 'failed'))
     row.update({k: c[k] for k in COUNT_FIELDS})
-    row['rejected_regime'] = bool(c['nsubfb'] > 0.5 * max(c['nsteps'], 1))
-    why = ([fail or 'non-finite final state or error > 10'] if not row['stable'] else []) + ([f"rejected regime: {c['nsubfb']} of {c['nsteps']} steps redone"] if row['rejected_regime'] else [])
+    row.update(attribution_fields(c, probe))
+    row['rejected_regime']= bool(c['nsubfb'] > 0.5 * max(c['nsteps'], 1))
+    why = ([fail or 'non-finite final state or error > 10'] if not row['stable'] else []) + (['no_ref: no cached Radau reference (err not computed; fullT builds none)'] if ref_status == 'no_ref' else []) +([f"rejected regime: {c['nsubfb']} of {c['nsteps']} steps redone"] if row['rejected_regime'] else [])
     row['reason'] = '; '.join(why)
     row['Cmeas_olddef'] = SP.measured_cost(c, tau); row['wall'] = wall; row['wall_instr'] = wall_instr   # OLD definition (step_profile): label only
     for k in SP.KEYS: row[f'us_per_{k}'] = 1e6 * tau[k] if math.isfinite(tau[k]) else np.nan
@@ -308,7 +396,7 @@ def _unit(mode, key, scheme, opts, f, kw, items, M, done, verbose, sink=None, fl
         if sink is not None: sink.append(row)
         if verbose:
             tag = f"Nt={it:3d}" if mode == 'ladder' else f"tol={it:.0e}"
-            print(f"{key:6s} {f} M={M} {tag} err={row.get('err', np.inf):.2e} Cmeas={row.get('Cmeas', np.nan):.1f} wall={row.get('wall', np.nan):.3f}s steps={row.get('nsteps', 0)} passes/step={row.get('npicard', 0) / max(row.get('nsteps', 1), 1):.2f} fb={row.get('nsubfb', 0)} cov={row.get('timer_coverage', '-')} ({time.time() - t0:.0f}s)", flush=True)
+            print(f"{key:6s} {f} M={M} {tag} err={_x(row, 'err'):.2e}{' (no_ref)' if row.get('ref_status') == 'no_ref' else ''} Cmeas={row.get('Cmeas', np.nan):.1f} wall={row.get('wall', np.nan):.3f}s steps={row.get('nsteps', 0)} passes/step={_x(row, 'passes_per_step'):.2f} q_map={_x(row, 'q_map'):.2f} q_iter={_x(row, 'q_iter'):.2f} fb={row.get('nsubfb', 0)} cov={row.get('timer_coverage', '-')} ({time.time() - t0:.0f}s)", flush=True)
     return rows
 
 def _unit_star(a): return _unit(*a)
@@ -432,6 +520,30 @@ def stability_limits(rows):
                         rejected_regime=sum(1 for r in g if r.get('rejected_regime')), dt_max_stable=dmax(stab), dt_max_formula=dmax(form)))
     return out
 
+ATTR_COLS = ('family', 'setting', 'M', 'arm', 'scheme_name', 'Nt', 'dt', 'status', 'stable', 'rejected_regime', 'err', 'ref_status',
+             'passes_per_step', 'q_map', 'q_iter', 'q_attempts') + tuple(f'fb_{k}' for k in FALLBACK_FIELDS) + ('Cmeas', 'wall', 'base_stable', 'nn_converges_base_fails')
+
+def attribution_tables(rows, base='base'):
+    """B8 stability attribution: {(family, setting, M): rows (one per arm x rung, every arm incl. base)}, never pooled.
+    nn_converges_base_fails = (arm != base) and arm stable and the base row at the same (family, setting, M, Nt) is not stable"""
+    out = {}
+    for (fam, st, M), g in _group(rows, ('family', 'setting', 'M')).items():
+        bstab = {r.get('Nt'): bool(r.get('stable')) for r in g if r.get('arm') == base}
+        t = []
+        for r in sorted(g, key=lambda r: (str(r.get('arm')) != base, str(r.get('arm')), _x(r, 'Nt', 0.0))):
+            d = {k: r.get(k) for k in ATTR_COLS[:-2]}
+            if d.get('status') is None: d['status'] = 'ok' if r.get('stable') else 'failed'
+            if d.get('passes_per_step') is None and _x(r, 'nsteps', 0.0) > 0: d['passes_per_step'] = _x(r, 'nnewton') / _x(r, 'nsteps')   # pre-B8 row: incl. start passes
+            b = bstab.get(r.get('Nt')); d['base_stable'] = b
+            d['nn_converges_base_fails'] = bool(r.get('arm') != base and bool(r.get('stable')) and b is False)
+            t.append(d)
+        out[(fam, st, M)] = t
+    return out
+
+def _attr_path(prefix, key):
+    fam, st, M = key; h = __import__('hashlib').sha256(str(st).encode()).hexdigest()[:8]
+    return f'{prefix}_attribution_{fam}_M{M}_{h}.csv'
+
 def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
     """the tables as lists of dicts: equal_error, pass_limited, stability, stability_limits, order, adaptive (None without
     rows_tol); csv_prefix: also written to <csv_prefix>_<table>.csv"""
@@ -497,7 +609,8 @@ def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
         acols = ('Cmeas_ratio', 'wall_ratio', 'steps_ratio', 'err_over_tol', 'err_over_tol_base')
         adap = [dict(family=k[0], arm=k[1], tol=k[2], **{c: _nanmean([r[c] for r in g]) for c in acols}) for k, g in _group(L, ('family', 'arm', 'tol')).items()]
     tables = dict(equal_error=equal, pass_limited=passlim, stability=stab, stability_limits=limits, order=order, adaptive=adap)
-    _check_no_declared(tables)
+    attr = attribution_tables(allrows, base)
+    _check_no_declared(tables); _check_no_declared({f'attribution {k}': t for k, t in attr.items()})
     if print_:
         print(f"rows: {len(dk)} kept, {nrej} rejected-regime rows excluded from the equal-error medians, {len(allrows) - len(df)} unstable rows")
         print('\n== cost at equal error / base (median over base rungs, mean over settings): Cmeas, wall; err ratio at the same N_t ==\n' + _fmt(equal, 3))
@@ -512,6 +625,10 @@ def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
             if t is None: continue
             p = f'{csv_prefix}_{name}.csv'; _write_table(p, t)
             if print_: print('wrote', p)
+        for k, t in attr.items():                          # B8: one attribution table per (family, setting, M)
+            p = _attr_path(csv_prefix, k); _write_table(p, t)
+            if print_: print('wrote', p, '(stability attribution)')
+    tables['attribution'] = attr
     return tables
 
 def _fmt(t, nd):
@@ -752,6 +869,12 @@ def main(a):
                 added = BG.price_arm_nets(scheme, splits.make_equation(f, kw), tp, opts=o)
                 print(f'  prices {f} M={m}: arm {key} nets/features appended: {added or "none new"}', flush=True)
         return 0
+    # B8 (Sanaa rulings, 21 Oct): fixed-dt ladders only -- the adaptive stage needs --with-adaptive; references are read from the
+    # refcache only (never built) unless --allow-ref-build
+    if cmd == 'adaptive' and '--with-adaptive' not in a:
+        raise SystemExit('evaluate adaptive: disabled by default (Sanaa, 21 Oct: fixed-dt ladders only); pass --with-adaptive to run it')
+    global REF_BUILD
+    REF_BUILD = '--allow-ref-build' in a; os.environ['HOI_REF_NOBUILD'] = '0' if REF_BUILD else '1'
     if cmd in ('ladder', 'adaptive', 'compare'): M = check_group_M(group, opt('--M', 512, int), allow, f'evaluate {cmd}')
     if cmd == 'ladder': return ladder(a[1], opt('--arms', DEFAULT_ARMS), M, fam, workers=W, group=group)
     elif cmd == 'adaptive': return adaptive(a[1], opt('--arms', DEFAULT_ARMS), M, [float(x) for x in opt('--tols', '1e-4,1e-5,1e-6,1e-7,1e-8').split(',')], fam, workers=W, group=group)

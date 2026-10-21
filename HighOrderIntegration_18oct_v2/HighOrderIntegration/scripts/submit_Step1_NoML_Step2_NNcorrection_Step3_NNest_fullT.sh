@@ -4,8 +4,13 @@
 # rHEM3-base. ONE qsub, ONE qstat line: no array (-t), no second job, no -hold_jid. One CPU job on ib.q holding N slots of one
 # node (-pe smp N); the pool of N single-threaded workers lives inside evaluate.py (--workers N). For each M of --M, each group G:
 #   ladder    : evaluate ladder   --group G -> csv/rows_<G>_M<M>.csv     (every arm on every setting of G at M, full N_t ladder)
-#   adaptive  : evaluate adaptive --group G -> csv/rows_tol_<G>_M<M>.csv (constant-tolerance runs at --tols; groups of
-#               --adaptive-groups only, default val)
+#   adaptive  : OFF BY DEFAULT (Sanaa, 21 Oct: fixed-dt ladders only). With --with-adaptive: evaluate adaptive --group G
+#               --with-adaptive -> csv/rows_tol_<G>_M<M>.csv (constant-tolerance runs at --tols; groups of --adaptive-groups, default val)
+#   references: Radau references are READ from the refcache only (HOI_REF_DIR of env.sh, incl. the comparator job's); never
+#               built: this script never sets HOI_REF_INLINE (unset in the job) and exports HOI_REF_NOBUILD=1; a setting without a
+#               cached reference gets err empty, status no_ref (cost columns kept)
+#   summarize also writes csv/summary_<G>_M<M>_attribution_<F>_M<M>_<sha8>.csv: one stability-attribution table per
+#               (family, setting, M): passes/step, q_map, q_iter, fallback counts, err, Cmeas, wall, nn_converges_base_fails
 #   summarize : evaluate summarize -> csv/summary_<G>_M<M>_{equal_error,pass_limited,stability,adaptive}.csv
 #   compare   : test groups only. Inventory of the comparator rows dir of G (paths.rows_dir(G) under HOI_RESULTS of env.sh):
 #               csv/comparator_inventory_<G>_M<M>.csv (expected vs done settings, row files, per scheme); then evaluate compare
@@ -23,7 +28,8 @@
 #   bash scripts/submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_fullT.sh --dry-run   # print the ONE qsub line + stage plan
 #   bash scripts/submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_fullT.sh             # submit
 #   ... --M 512,1024,2048          resolutions (default 512,1024,2048; every M >= 512)
-#   ... --groups val,T1hiM,T5hiM   (default; allowed: val, T1hiM, T5hiM)     --adaptive-groups val (default)
+#   ... --groups val,T1hiM,T5hiM   (default; allowed: val, T1hiM, T5hiM)
+#   ... --with-adaptive            (off by default) run the adaptive stage too   --adaptive-groups val (default; needs --with-adaptive)
 #   ... --allow-resolution-check-256   (off by default) the single resolution check, T1 + T5 at M = 256
 #   ... --comparators '<schemes>'  expected comparator set for the inventory (default the round-2 COMP set)
 #   ... --arms '<spec>'            default 'base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1'
@@ -187,7 +193,7 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
   tl="${FAMILIES:+_fam-${FAMILIES//,/-}}"
   [ -n "$FAMILIES" ] && fam=(--families "$FAMILIES")
   cell="${G}_M$M"; rows="$RES/csv/rows_$cell.csv"; rtol="$RES/csv/rows_tol_$cell.csv"; tg="${cell}_arms-$sa${tl}_cost-ledger1"
-  case ",$ADAPT_GROUPS," in *",$G,"*) adapt=1 ;; esac
+  [ "$WITH_ADAPT" = 1 ] && case ",$ADAPT_GROUPS," in *",$G,"*) adapt=1 ;; esac      # B8: adaptive only with --with-adaptive
   [ "$M" -lt 512 ] && adapt=0                                  # the resolution check is ladder-only
   add() { PLAN_TAG+=("$1"); PLAN_NAME+=("$2"); PLAN_DEP+=("$3"); PLAN_REQ+=("$4"); PLAN_TEE+=("$5"); PLAN_KIND+=("$6")
           PLAN_GROUP+=("$G"); PLAN_M+=("$M"); PLAN_CMD+=("$(printf '%q ' "${A[@]}")"); }
@@ -197,7 +203,7 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
   add "$lt" "ladder_$cell" "" "" "" ladder
   if [ "$adapt" = 1 ]; then
     at="fullT_adaptive_${tg}_tols-$st"
-    A=("$py" -m "$PKGMOD.evaluate" adaptive "$rtol" --M "$M" --group "$G" --tols "$TOLS" --arms "$ARMS" --workers "$pool" "${fam[@]}" "${pr[@]}")
+    A=("$py" -m "$PKGMOD.evaluate" adaptive "$rtol" --M "$M" --group "$G" --with-adaptive --tols "$TOLS" --arms "$ARMS" --workers "$pool" "${fam[@]}" "${pr[@]}")
     add "$at" "adaptive_$cell" "" "" "" adaptive
     A=("$py" -m "$PKGMOD.evaluate" summarize "$rows" "$rtol" --csv-prefix "$RES/csv/summary_$cell")
     add "fullT_summarize_${tg}_tols-$st" "summarize_$cell" "$lt $at" "$rows $rtol" "" summarize
@@ -220,7 +226,7 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
 if [ "${MODE:-}" = job ]; then
   MS="$(dec "${MS_HEX:-}")"; ARMS="$(dec "${ARMS_HEX:-}")"; TOLS="$(dec "${TOLS_HEX:-}")"; FAMILIES="$(dec "${FAMILIES_HEX:-}")"; FORCE="${FORCE:-0}"
   GROUPS_="$(dec "${GROUPS_HEX:-}")"; ADAPT_GROUPS="$(dec "${ADAPT_HEX:-}")"; COMP="$(dec "${COMP_HEX:-}")"; RC256="${RC256:-0}"
-  PRICE_DIR="$(dec "${PRICE_DIR_HEX:-}")"; PFK="$(dec "${PFK_HEX:-}")"; STAGE="${STAGE:-all}"
+  PRICE_DIR="$(dec "${PRICE_DIR_HEX:-}")"; PFK="$(dec "${PFK_HEX:-}")"; STAGE="${STAGE:-all}"; WITH_ADAPT="${WITH_ADAPT:-0}"
   [ -n "$PRICE_DIR" ] || die "job started without PRICE_DIR_HEX"
   [ -n "$MS" ] && [ -n "$ARMS" ] && [ -n "$TOLS" ] && [ -n "$GROUPS_" ] && [ -n "$COMP" ] || die "job started without MS_HEX / ARMS_HEX / TOLS_HEX / GROUPS_HEX / COMP_HEX"
   for m in ${MS//,/ }; do [ $((10#$m)) -ge 512 ] || die "M=$m < 512 in the job's M list (256 only through --allow-resolution-check-256)"; done
@@ -229,6 +235,9 @@ if [ "${MODE:-}" = job ]; then
   # the ones it owns (HOI_BACKEND / HOI_EXPECT_BACKEND / HOI_DATA_BACKEND = banded, HOI_DATA_TRAIN / HOI_DATA_VAL, HOI_REF_DIR)
   unset HOI_BACKEND HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA_TRAIN HOI_DATA_VAL HOI_DATA_LEGACY HOI_DATA_TIGHT HOI_NET_MAP
   source "$BUNDLE/scripts/env.sh"                 # cd to the bundle, HOI_* paths, threads 1, commit, venv, $PYTHON
+  # B8: references are never built by this job (evaluate reads the refcache only; missing -> status no_ref)
+  [ -n "${HOI_REF_INLINE:-}" ] && echo "WARNING: env.sh set HOI_REF_INLINE=$HOI_REF_INLINE: unset (fullT never builds references)"
+  unset HOI_REF_INLINE; export HOI_REF_NOBUILD=1
   export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
   # matplotlib cache: node-local $TMPDIR, else a folder under the results log dir (never the shared home cache)
   if [ -n "${TMPDIR:-}" ]; then MPLCONFIGDIR="$TMPDIR/mpl"; else MPLCONFIGDIR="$LOGDIR/mpl_cache_${JOB_ID:-$$}"; fi
@@ -238,7 +247,7 @@ if [ "${MODE:-}" = job ]; then
   check_arms "$ARMS"
   POOL="${NSLOTS:-${SLOTS:-1}}"
   hoi_banner "MODE=$MODE kind=$KIND" "M=$MS" "arms=$ARMS" "nets=${NETS:-none}" "tols=$TOLS" "families=${FAMILIES:-all}" \
-             "groups=$GROUPS_" "adaptive groups=${ADAPT_GROUPS:-none}" "resolution check 256=$RC256" "comparators=$COMP" \
+             "groups=$GROUPS_" "with adaptive=$WITH_ADAPT" "adaptive groups=${ADAPT_GROUPS:-none}" "resolution check 256=$RC256" "comparators=$COMP" \
              "pool=$POOL (NSLOTS=${NSLOTS:-unset})" "force=$FORCE" "HOI_DATA=$HOI_DATA" "HOI_MODELS=$HOI_MODELS" \
              "stage=$STAGE" "price dir=$PRICE_DIR" "price family key=${PFK:-identity}"
   # imports + versions: torch (v3 nets load in the scheme), matplotlib (figure)
@@ -353,9 +362,9 @@ fi
 QUEUE="${QUEUE:-ib.q}"; PE="${PE:-smp}"; SLOTS="${SLOTS:-24}"; VMEM="${VMEM:-}"; DRY_RUN=0; FORCE=0
 MS="512,1024,2048"; ARMS="$DEFAULT_ARMS"; TOLS="$DEFAULT_TOLS"; FAMILIES=""
 GROUPS_="$DEFAULT_GROUPS"; ADAPT_GROUPS="val"; COMP="$DEFAULT_COMP"; RC256=0; LOOP_NET="n2_v3_loop1"
-STAGE=all; PRICE_DIR="$RES/prices"; PFK=""
+STAGE=all; PRICE_DIR="$RES/prices"; PFK=""; WITH_ADAPT=0; ADAPT_SET=0
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-usage() { sed -n '3,42p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,48p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -366,7 +375,8 @@ while [ $# -gt 0 ]; do
     --tols)     need "$@"; TOLS="$2"; shift 2 ;;
     --families) need "$@"; FAMILIES="$2"; shift 2 ;;
     --groups)   need "$@"; GROUPS_="$2"; shift 2 ;;
-    --adaptive-groups) [ $# -ge 2 ] || die "--adaptive-groups needs a value ('' = none)"; ADAPT_GROUPS="$2"; shift 2 ;;
+    --adaptive-groups) [ $# -ge 2 ] || die "--adaptive-groups needs a value ('' = none)"; ADAPT_GROUPS="$2"; ADAPT_SET=1; shift 2 ;;
+    --with-adaptive) WITH_ADAPT=1; shift ;;
     --comparators) need "$@"; COMP="$2"; shift 2 ;;
     --allow-resolution-check-256) RC256=1; shift ;;
     --loop-net) need "$@"; LOOP_NET="$2"; shift 2 ;;
@@ -387,6 +397,8 @@ case "$SLOTS" in ''|*[!0-9]*|0) die "--slots must be a positive integer" ;; esac
 for m in ${MS//,/ }; do [ $((10#$m)) -ge 512 ] || die "--M $m: every M must be >= 512 (Sanaa, 21 Oct; default 512,1024,2048). M = 256 enters only through --allow-resolution-check-256 (T1, T5, evaluation only)"; done
 [[ "$GROUPS_" =~ ^[A-Za-z0-9]+(,[A-Za-z0-9]+)*$ ]] || die "--groups takes a comma list, e.g. val,T1hiM,T5hiM"
 for g in ${GROUPS_//,/ }; do case "$g" in val|T1hiM|T5hiM) ;; T1|T5) die "--groups $g: T1 / T5 enter only through --allow-resolution-check-256 (M = 256)" ;; *) die "--groups $g: allowed val, T1hiM, T5hiM" ;; esac; done
+[ "$ADAPT_SET" = 1 ] && [ "$WITH_ADAPT" != 1 ] && [ -n "$ADAPT_GROUPS" ] && die "--adaptive-groups needs --with-adaptive (adaptive is off by default: fixed-dt ladders only)"
+[ "$WITH_ADAPT" = 1 ] || ADAPT_GROUPS=""
 [ -z "$ADAPT_GROUPS" ] || [[ "$ADAPT_GROUPS" =~ ^[A-Za-z0-9]+(,[A-Za-z0-9]+)*$ ]] || die "--adaptive-groups takes a comma list, e.g. val"
 for g in ${ADAPT_GROUPS//,/ }; do case ",$GROUPS_," in *",$g,"*) ;; *) die "--adaptive-groups $g is not in --groups $GROUPS_" ;; esac; done
 [[ "$COMP" =~ ^[A-Za-z0-9_.+-]+( [A-Za-z0-9_.+-]+)*$ ]] || die "--comparators takes a space-separated scheme list"
@@ -413,7 +425,7 @@ if [ "$LOOP_NET" != none ]; then
 fi
 check_arms "$ARMS"
 MEM=(); [ -n "$VMEM" ] && MEM=(-l "h_vmem=$VMEM")
-VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK")"
+VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,WITH_ADAPT=$WITH_ADAPT,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK")"
 Q=(qsub -N "${RUN}_${KIND}" -pe "$PE" "$SLOTS" -q "$QUEUE" "${MEM[@]}" -o "$LOGDIR/${RUN}_${KIND}.\$JOB_ID.log" -j y -cwd -V -v "$VARS" -terse "$SELF")
 # the ONE-job rule (Sanaa, 21 Oct): no array, no hold, exactly one qsub in this file's submit path
 case " ${Q[*]} " in *" -t "*|*" -hold_jid "*) echo "ERROR: internal: the qsub line has -t or -hold_jid" >&2; exit 3 ;; esac
@@ -423,7 +435,8 @@ echo "=================================================================="
 echo "${RUN}_${KIND}  (ONE job, one qstat line)"
 echo "  bundle   : $BUNDLE   commit $(head -1 "$BUNDLE/DEPLOYED_COMMIT.txt")"
 echo "  M        : $MS   tols $TOLS   families ${FAMILIES:-all}   force $FORCE"
-echo "  groups   : $GROUPS_   adaptive on: ${ADAPT_GROUPS:-none}"
+echo "  groups   : $GROUPS_   adaptive: $([ "$WITH_ADAPT" = 1 ] && echo "ON (--with-adaptive) on ${ADAPT_GROUPS:-none}" || echo "OFF (fixed-dt ladders only; --with-adaptive)")"
+echo "  refs     : refcache only, never built (HOI_REF_INLINE unset, HOI_REF_NOBUILD=1; missing -> status no_ref)"
 echo "  res-check: $([ "$RC256" = 1 ] && echo "ON: T1 and T5 at M = 256 (evaluation only, existing comparator rows)" || echo "off (--allow-resolution-check-256)")"
 echo "  compare  : $COMP"
 echo "  stage    : $STAGE   (stage 0 = price tables, ALONE before the evaluation; prices dir $PRICE_DIR; family key ${PFK:-identity})"
