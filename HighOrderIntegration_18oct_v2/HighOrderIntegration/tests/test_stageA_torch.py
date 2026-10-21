@@ -146,6 +146,16 @@ def test_pack_matches_numpy_build():
             rp = os.path.join(runs[0][2], 'records.npz'); st = os.stat(rp); os.utime(rp, ns=(st.st_atime_ns, st.st_mtime_ns + 10 ** 9))
             P.pack('np', 'train', 0, 2, dtype='float32', kmax=4); assert json.load(open(mk))['fingerprint'] != fp0
             P.pack('np', 'train', 0, 2, dtype='float64', kmax=4); assert json.load(open(mk))['dtype'] == 'float64'
+            # a float32 overflow is dropped AND counted per cell, and flagged (> 0.1 %) in precision.csv (coordinator 20 Oct)
+            for fam, lab, d, eq in runs:
+                with np.load(os.path.join(d, 'records.npz')) as zz: z = {k: zz[k] for k in zz.files}
+                z['Jf1'][0] *= 1e300; np.savez_compressed(os.path.join(d, 'records.npz'), **z)
+            for t in range(2): P.pack('np', 'train', t, 2, dtype='float32', kmax=4)
+            assert P.finalize('np', 'train', check_complete=False) == 4
+            idx = json.load(open(os.path.join(P.lane_dir('np', 'train'), 'index.json')))
+            assert idx['dropped_overflow'] == 2 and idx['nsamples'] == 8 and idx['drop_flagged'] == 2, (idx['dropped_overflow'], idx['nsamples'], idx['drop_flagged'])
+            rows = open(os.path.join(P.lane_dir('np', 'train'), 'precision.csv')).read().splitlines()
+            assert 'dropped_overflow' in rows[0] and all('DROP_FLAG' in r for r in rows[1:])
         finally:
             paths.DATA = old; os.environ.pop('HOI_STAGEA_PACK', None)
 

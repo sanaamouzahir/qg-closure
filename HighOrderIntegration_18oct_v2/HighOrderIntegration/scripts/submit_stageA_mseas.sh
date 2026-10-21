@@ -114,7 +114,7 @@ if [ -n "${MODE:-}" ]; then
         case "$RC" in
           0) echo "finalize $SPLIT: rc 0 = ok" ;;
           3) echo "finalize $SPLIT: rc 3 = pack tasks missing -> resubmit: bash scripts/submit_stageA.sh --only pack,index,np,passnet (done tasks are skipped)" ;;
-          4) echo "finalize $SPLIT: rc 4 = PRECISION FLAGGED -> read data/stageA/packed/<lane>/$SPLIT/precision.csv (Sanaa's call)" ;;
+          4) echo "finalize $SPLIT: rc 4 = PRECISION or DROP (>0.1 %) FLAGGED -> read data/stageA/packed/<lane>/$SPLIT/precision.csv (Sanaa's call)" ;;
           5) echo "finalize $SPLIT: rc 5 = GENERATION INCOMPLETE (missing or never-retried runs): no index.json, the trainers will refuse -> resubmit: bash scripts/submit_stageA.sh (finished runs and up-to-date pack tasks are skipped)" ;;
           *) echo "finalize $SPLIT: rc $RC = finalize itself failed (see the traceback above)" ;;
         esac

@@ -164,13 +164,14 @@ def pack(lane, split, task, ntasks, dtype='float32', kmax=8, force=False):
         X, Y, C, K, meta, sk = res; nskip += sk
         if len(X) == 0: continue
         ri = len(table); table.append(dict(family=fam, label=lab, M=int(meta.get('M', 0)), Nt=int(meta.get('Nt', 0)), n=int(X[0].shape[1]), count=len(X)))
-        key = f"{fam}|{meta.get('M')}|{meta.get('Nt')}"; pr = prec.setdefault(key, dict(family=fam, M=meta.get('M'), Nt=meta.get('Nt'), samples=0, y_rel=0.0, x_rel=0.0, y_nonfinite=0, x_nonfinite=0, dropped_nonfinite=0, ustar_unconverged=0))
+        key = f"{fam}|{meta.get('M')}|{meta.get('Nt')}"; pr = prec.setdefault(key, dict(family=fam, M=meta.get('M'), Nt=meta.get('Nt'), samples=0, y_rel=0.0, x_rel=0.0, y_nonfinite=0, x_nonfinite=0, dropped_nonfinite=0, dropped_overflow=0, ustar_unconverged=0))
         ures = meta.get('_ustar_res') or [np.nan] * len(X)
         for x, y, c, k, ur in zip(X, Y, C, K, ures):
             xv = x[:NVAR[lane]]
-            if not (np.all(np.isfinite(x)) and np.all(np.isfinite(y)) and np.all(np.isfinite(c))
-                    and np.all(np.isfinite(xv.astype(dt))) and np.all(np.isfinite(y.astype(dt)))):
-                pr['dropped_nonfinite'] += 1; continue          # non-finite in float64 OR after the storage cast (overflow): one such sample turns the MSE NaN
+            if not (np.all(np.isfinite(x)) and np.all(np.isfinite(y)) and np.all(np.isfinite(c))):
+                pr['dropped_nonfinite'] += 1; continue          # non-finite already in float64: one such sample turns the MSE NaN (dropped, COUNTED)
+            if not (np.all(np.isfinite(xv.astype(dt))) and np.all(np.isfinite(y.astype(dt)))):
+                pr['dropped_overflow'] = pr.get('dropped_overflow', 0) + 1; continue     # finite in float64, overflows the storage dtype (dropped, COUNTED)
             if lane == 'passnet' and np.isfinite(ur) and ur > 1e-10: pr['ustar_unconverged'] += 1     # u* not converged to ~pass_tight (59-pass cap): counted, kept
             ey, fy = _relerr(y.astype(dt), y); ex, fx = _relerr(xv.astype(dt), xv)
             pr['samples'] += 1; pr['y_rel'] = max(pr['y_rel'], ey); pr['x_rel'] = max(pr['x_rel'], ex); pr['y_nonfinite'] += fy; pr['x_nonfinite'] += fx
@@ -182,9 +183,17 @@ def pack(lane, split, task, ntasks, dtype='float32', kmax=8, force=False):
     ns = sum(p['count'] for p in W.parts)
     print(f'{lane}/{split} task {task}/{ntasks}: {len(runs)} run folders, {len(table)} with samples, {ns} samples in {len(W.parts)} parts, '
           f'{nskip} records without Jf1 skipped, {nmissing} folders without {"records.npz" if lane == "np" else "passes_meta.json"} ({time.time() - t0:.0f}s)', flush=True)
+    dn = sum(p['dropped_nonfinite'] for p in prec.values()); do = sum(p.get('dropped_overflow', 0) for p in prec.values())
+    print(f'  dropped samples: {dn} non-finite in float64, {do} overflowing {dt.name}; kept {ns}', flush=True)
     flagged = [p for p in prec.values() if p['y_rel'] > FLAG_REL or p['y_nonfinite']]
     for p in flagged: print(f"  PRECISION FLAG {p['family']} M={p['M']} Nt={p['Nt']}: target rel err {p['y_rel']:.2e} (non-finite {p['y_nonfinite']})", flush=True)
+    for p in prec.values():
+        if _drop_frac(p) > DROP_FLAG: print(f"  DROP FLAG {p['family']} M={p['M']} Nt={p['Nt']}: {p['dropped_nonfinite'] + p.get('dropped_overflow', 0)} of {p['samples'] + p['dropped_nonfinite'] + p.get('dropped_overflow', 0)} samples dropped ({100 * _drop_frac(p):.2f} %)", flush=True)
     return 0
+
+DROP_FLAG = 1e-3        # a (family, M, Nt) cell dropping more than 0.1 % of its samples is FLAGGED (coordinator 20 Oct)
+def _drop_frac(q):
+    d = q.get('dropped_nonfinite', 0) + q.get('dropped_overflow', 0); return d / max(1, q.get('samples', 0) + d)
 
 def finalize(lane, split, ntasks=None, check_complete=True):
     """merge the done markers of (lane, split) into index.json and precision.csv; returns an exit code: 0 ok, 3 pack tasks missing /
@@ -218,29 +227,32 @@ def finalize(lane, split, ntasks=None, check_complete=True):
         off = len(runs); runs += i['runs']
         for p in i['parts']: parts.append(dict(p, run_offset=off))
         for p in i['precision']:
-            k = (p['family'], p['M'], p['Nt']); q = prec.setdefault(k, dict(p, samples=0, y_rel=0.0, x_rel=0.0, y_nonfinite=0, x_nonfinite=0, dropped_nonfinite=0, ustar_unconverged=0))
+            k = (p['family'], p['M'], p['Nt']); q = prec.setdefault(k, dict(p, samples=0, y_rel=0.0, x_rel=0.0, y_nonfinite=0, x_nonfinite=0, dropped_nonfinite=0, dropped_overflow=0, ustar_unconverged=0))
             q['samples'] += p['samples']; q['y_rel'] = max(q['y_rel'], p['y_rel']); q['x_rel'] = max(q['x_rel'], p['x_rel'])
             q['y_nonfinite'] += p['y_nonfinite']; q['x_nonfinite'] += p['x_nonfinite']
-            for f in ('dropped_nonfinite', 'ustar_unconverged'): q[f] = q.get(f, 0) + p.get(f, 0)
+            for f in ('dropped_nonfinite', 'dropped_overflow', 'ustar_unconverged'): q[f] = q.get(f, 0) + p.get(f, 0)
     C = [np.load(os.path.join(out, f"{p['stem']}_C.npy")) for p in parts]; C = np.concatenate(C) if C else np.zeros((0, NCST[lane]))
     flagged = [q for q in prec.values() if q['y_rel'] > FLAG_REL or q['y_nonfinite']]
-    idx = dict(commit=os.environ.get('HOI_GIT_HASH', ''), pack_commits=sorted({i.get('commit', '') for i in infos}), lane=lane, split=split, ntasks=int(nt), missing_tasks=missing, dtype=dts.pop(), kmax=kms.pop(), nvar=NVAR[lane], ncst=NCST[lane],
+    dflag = [q for q in prec.values() if _drop_frac(q) > DROP_FLAG]
+    ndn = sum(q.get('dropped_nonfinite', 0) for q in prec.values()); ndo = sum(q.get('dropped_overflow', 0) for q in prec.values())
+    idx = dict(dropped_nonfinite=ndn, dropped_overflow=ndo, drop_flagged=len(dflag), drop_flag_frac=DROP_FLAG, commit=os.environ.get('HOI_GIT_HASH', ''), pack_commits=sorted({i.get('commit', '') for i in infos}), lane=lane, split=split, ntasks=int(nt), missing_tasks=missing, dtype=dts.pop(), kmax=kms.pop(), nvar=NVAR[lane], ncst=NCST[lane],
                nsamples=int(sum(p['count'] for p in parts)), runs=runs, parts=parts,
                const_stats_all=dict(mu=C.mean(0).tolist() if len(C) else None, sd=(C.std(0) + 1e-12).tolist() if len(C) else None),
                skipped_no_Jf1=sum(i['skipped_no_Jf1'] for i in infos), runs_without_files=sum(i['runs_without_files'] for i in infos),
                precision_flag_rel=FLAG_REL, precision_flagged=len(flagged), date=time.strftime('%Y-%m-%d %H:%M'))
     json.dump(idx, open(os.path.join(out, 'index.json'), 'w'), indent=1, default=float)
     with open(os.path.join(out, 'precision.csv'), 'w') as fh:
-        fh.write('family,M,Nt,samples,target_max_rel_err,input_max_rel_err,target_nonfinite,input_nonfinite,dropped_nonfinite,ustar_unconverged,flag\n')
+        fh.write('family,M,Nt,samples,target_max_rel_err,input_max_rel_err,target_nonfinite,input_nonfinite,dropped_nonfinite,dropped_overflow,drop_frac,ustar_unconverged,flag\n')
         for k in sorted(prec, key=lambda k: (str(k[0]), int(k[1] or 0), int(k[2] or 0))):
-            q = prec[k]; fl = 'FLAG' if (q['y_rel'] > FLAG_REL or q['y_nonfinite']) else ''
-            fh.write(f"{q['family']},{q['M']},{q['Nt']},{q['samples']},{q['y_rel']:.3e},{q['x_rel']:.3e},{q['y_nonfinite']},{q['x_nonfinite']},{q.get('dropped_nonfinite', 0)},{q.get('ustar_unconverged', 0)},{fl}\n")
+            q = prec[k]; fl = ' '.join(x for x in ('FLAG' if (q['y_rel'] > FLAG_REL or q['y_nonfinite']) else '', 'DROP_FLAG' if _drop_frac(q) > DROP_FLAG else '') if x)
+            fh.write(f"{q['family']},{q['M']},{q['Nt']},{q['samples']},{q['y_rel']:.3e},{q['x_rel']:.3e},{q['y_nonfinite']},{q['x_nonfinite']},{q.get('dropped_nonfinite', 0)},{q.get('dropped_overflow', 0)},{_drop_frac(q):.2e},{q.get('ustar_unconverged', 0)},{fl}\n")
     print(f"{lane}/{split}: {idx['nsamples']} samples, {len(parts)} parts, {len(runs)} runs, dtype {idx['dtype']}, kmax {idx['kmax']}; "
-          f"missing tasks {missing or 'none'}; {idx['skipped_no_Jf1']} records without Jf1; {sum(q.get('dropped_nonfinite', 0) for q in prec.values())} non-finite samples dropped; "
+          f"missing tasks {missing or 'none'}; {idx['skipped_no_Jf1']} records without Jf1; {ndn} samples dropped as non-finite in float64 and {ndo} as overflowing {idx['dtype']} ({len(dflag)} cells above {100 * DROP_FLAG:g} % dropped); "
           f"{sum(q.get('ustar_unconverged', 0) for q in prec.values())} pass samples with u* residual > 1e-10; precision: {len(flagged)} of {len(prec)} (family, M, Nt) cells above {FLAG_REL:g}")
     for q in flagged: print(f"  PRECISION FLAG {q['family']} M={q['M']} Nt={q['Nt']}: target rel err {q['y_rel']:.2e} (non-finite {q['y_nonfinite']})")
+    for q in dflag: print(f"  DROP FLAG {q['family']} M={q['M']} Nt={q['Nt']}: {100 * _drop_frac(q):.2f} % of the samples dropped ({q.get('dropped_nonfinite', 0)} non-finite, {q.get('dropped_overflow', 0)} overflow)")
     print('  wrote', os.path.join(out, 'index.json'), 'and precision.csv')
-    return 4 if flagged else 0
+    return 4 if (flagged or dflag) else 0
 
 if __name__ == '__main__':
     a = sys.argv[1:]; opt = lambda k, d: a[a.index(k) + 1] if k in a else d

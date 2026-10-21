@@ -77,7 +77,7 @@ if [ -n "${SLURM_JOB_ID:-}" ] && [ -n "${MODE:-}" ]; then
       python3 -m HighOrderIntegration.ml.training.stageA_pack finalize all val --ntasks "$PVAL" || R2=$?
       for lane in np passnet; do for sp in train val; do echo "---- $lane/$sp precision.csv"; head -60 "$HOI_STAGEA_PACK/$lane/$sp/precision.csv" 2>/dev/null || echo "(missing)"; done; done
       for r in $R1 $R2; do case "$r" in 0|4) ;; *) RC=$r ;; esac; done
-      if [ "$RC" = 0 ] && { [ "$R1" = 4 ] || [ "$R2" = 4 ]; }; then echo "WARNING: PRECISION FLAGGED (rc 4): training not blocked; read precision.csv"; fi
+      if [ "$RC" = 0 ] && { [ "$R1" = 4 ] || [ "$R2" = 4 ]; }; then echo "WARNING: PRECISION or DROP (>0.1 % of a cell) FLAGGED (rc 4): training not blocked; read precision.csv (drop counts per cell)"; fi
       ;;
     np|passnet)
       NET=np3; ARCH=small; [ "$MODE" = passnet ] && { NET=passnet3; ARCH=dil4; }
