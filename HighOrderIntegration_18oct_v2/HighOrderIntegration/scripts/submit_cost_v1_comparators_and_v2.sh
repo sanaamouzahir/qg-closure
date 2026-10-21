@@ -41,10 +41,30 @@ DEFAULT_SCHEMES='ARK3 ARK3-NI ETDRK4 EXPRB43 ROS3P SDIRK3 BDF4 SSPRK3 rHEM3 SANA
 PYFILES="HighOrderIntegration/benchmark/recost_v2_fullT.py HighOrderIntegration/benchmark/recost_v2_fullT_old_ratios.csv
 HighOrderIntegration/ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/comparators.py HighOrderIntegration/ml/validation/fullT.py
 HighOrderIntegration/benchmark/group.py HighOrderIntegration/benchmark/ledger.py HighOrderIntegration/benchmark/prices.py
-HighOrderIntegration/benchmark/perf_plots.py HighOrderIntegration/integrators/base.py HighOrderIntegration/integrators/sanaa/rhem3.py
+HighOrderIntegration/benchmark/perf_plots.py HighOrderIntegration/benchmark/import_gate.py HighOrderIntegration/integrators/base.py HighOrderIntegration/integrators/sanaa/rhem3.py
 HighOrderIntegration/integrators/registry.py"
 
 die() { echo "ERROR: $*" >&2; exit 2; }
+# stage(-1) IMPORT GATE (cost lane v1b, 21 Oct): import every package module the job can reach (MODULES of
+# benchmark/import_gate.py = the static import closure, lazy imports included) before any stage; the 21 Oct job died in stage 0
+# on a lazy import of a module the bundle lacked. Job side: any failure is fatal. Dry run: a missing torch is a warning only.
+import_gate() {   # $1 python, $2 job|dry
+  local py="$1" opt=""
+  [ -f "$BUNDLE/HighOrderIntegration/benchmark/import_gate.py" ] || die "stage(-1) import gate: HighOrderIntegration/benchmark/import_gate.py is missing from $BUNDLE"
+  [ "$2" = dry ] && opt="--torch-optional"
+  echo "---------------- stage(-1) import gate: $py -m HighOrderIntegration.benchmark.import_gate $opt"
+  ( cd "$BUNDLE" && OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg "$py" -m HighOrderIntegration.benchmark.import_gate $opt ) \
+    || die "stage(-1) import gate FAILED (the failing module is named above): no stage is started"
+}
+gate_python() {   # dry run: the venv python, else the first working python here (with a warning)
+  local c
+  for c in "$VENV/bin/python3" "$VENV/bin/python"; do [ -x "$c" ] && { echo "$c"; return 0; }; done
+  for c in "${PYTHON:-}" python3 python; do
+    [ -n "$c" ] && command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1 && {
+      echo "WARNING: venv python not found under '$VENV': the import gate runs with $(command -v "$c") (dry run only)" >&2; echo "$c"; return 0; }
+  done
+  return 1
+}
 enc() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 dec() { local h="$1" out="" c i; for ((i = 0; i < ${#h}; i += 2)); do printf -v c '%b' "\\x${h:i:2}"; out="$out$c"; done; printf '%s' "$out"; }
 CR=$'\r'
@@ -103,6 +123,7 @@ if [ "${MODE:-}" = job ]; then
   mkdir -p "$OUT/json" "$LOGDIR"
   echo "script   : sha256 $(sha256sum "$SELF" | cut -c1-64) $SELF (bundle copy); $(sha256sum "$0" | cut -c1-64) $0 (spooled copy)"
   echo "sha256 of the files the job runs:"; (cd "$BUNDLE" && sha256sum $PYFILES) | sed 's/^/  /'
+  import_gate "$PYTHON" job            # stage(-1): before stage 0
   stage_plan "$PYTHON" "$POOL"
   rc=0
   for i in "${!STAGE_NAMES[@]}"; do
@@ -176,6 +197,8 @@ echo "  results  : $OUT/   prices $PRICE_DIR/"
 echo "=================================================================="
 echo "${Q[*]}"
 if [ "$DRY_RUN" = 1 ]; then
+  GPY="$(gate_python)" || die "dry run: no python found for the stage(-1) import gate"
+  import_gate "$GPY" dry
   stage_plan python3 "$NSLOTS_ARG"
   echo "job-side stage plan (in order):"
   for i in "${!STAGE_NAMES[@]}"; do echo "  [stage ${STAGE_NAMES[$i]}] ${STAGE_CMDS[$i]}"; done

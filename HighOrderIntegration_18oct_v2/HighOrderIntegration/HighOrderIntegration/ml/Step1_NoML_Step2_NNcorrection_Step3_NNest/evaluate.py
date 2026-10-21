@@ -10,7 +10,7 @@ Each rung = two runs of a fresh integrator, the fullT convention (ml/validation/
   1. instrumented (benchmark/step_profile.instrument before advance): counts c, per-call times tau = SP.per_call(t, c),
      Cmeas = SP.measured_cost(c, tau) (f-units; the single cost source, L009), the error at T vs the Radau reference
      (protocols.error_ref, rel L2; inf when the run fails or the error is > 10), us_per_<key>, timer_coverage
-  2. uninstrumented: wall = perf_counter seconds of advance() / advance_adaptive() alone (no reference, no timers);
+  2. uninstrumented (1 warm-up discarded + 3 timed, wall = MEDIAN, wall_rule / wall_reps): wall = perf_counter seconds of advance() / advance_adaptive() alone (no reference, no timers);
      same_as_instrumented = identical counters and final state (else tau is not valid for this rung: flagged)
 No declared-price currency is written (no cost / cost1d / cost3d / costm / C_5 / C_1 / cost_meas_noNN).
 Row fields: label family equation n M scheme arm arm_opts setting Nt dt T tol err stable rejected_regime fail reason, the
@@ -21,8 +21,8 @@ counts of the wall run (Counters.led) and the shared (family, M) price table <pr
 'F6=F1,...' maps a family to another table). With it: T_model, coverage = T_model / wall, T_<comp> / C_<comp>,
 C_gmres_bookkeeping, C_phi_internal, Cmeas_def = ledger_v1, Cmeas_source, price_table, price_table_sha256, ledger_json (sidecar
 <out root>/json/ledger/ledger_<arm>__<label>.json: the per-(component, key) counts), ledger_same_as_instrumented. The
-step_profile value of before is kept as Cmeas_olddef (OLD definition, never in a ratio with Cmeas). wall is unchanged (one
-uninstrumented run; the ledger counts during it too: dict increments only). A missing table or an unpriced key raises.
+step_profile value of before is kept as Cmeas_olddef (OLD definition, never in a ratio with Cmeas). wall = median of 3
+uninstrumented runs after 1 warm-up (the median run's ledger is priced; the ledger counts during it too: dict increments only). A missing table or an unpriced key raises.
 
 Summaries (summarize): per family and arm
   * cost at equal error / base: for every base rung (e_b, C_b) the arm's cost at e_b by log-log interpolation along its ladder,
@@ -66,8 +66,8 @@ compare: the v3 arm rows of (group, M) joined with the comparator rows (benchmar
 <rows dir>/<label>__<scheme>.csv) by run label; per (family, setting, M, Nt) tables, never pooled. Comparator Cmeas is
 recomputed with step_profile.measured_cost from the row's own counters and timers only where every priced primitive it used
 has an exclusive timer in the row (see comparator_cmeas); else NaN with the reason in Cmeas_source. Comparator wall is
-Counters.wall of the minimum of 3 instrumented repeats (benchmark/instrument timers installed); arm wall is one uninstrumented
-run: wall_def says which (the two are not the same measurement)."""
+Counters.wall of the median of 3 instrumented repeats after 1 warm-up (benchmark/instrument timers installed); arm wall is the
+median of 3 uninstrumented runs after 1 warm-up: wall_def says which (the two are not the same measurement)."""
 import os, sys, csv, json, time, re, math, numpy as np
 from ...benchmark import protocols as PR
 from ...benchmark import step_profile as SP
@@ -327,9 +327,11 @@ def attribution_fields(c, pr):
     out.update({f'fb_{k}': c.get(k, 0) for k in FALLBACK_FIELDS})
     return out
 
+WALL_REPEATS = int(os.environ.get('HOI_TIMING_REPEATS', 3)); WALL_WARMUP = int(os.environ.get('HOI_TIMING_WARMUP', 1))   # Sanaa ruling 21 Oct
+
 def timed_run(eq, scheme, opts, mode, it, arm=None):
-    """one rung (ladder: it = N_t; adaptive: it = tol) -> row: instrumented run (counts, tau, Cmeas_olddef, error) + uninstrumented
-    run (wall, and its exact ledger -> the new-definition Cmeas / T_model / coverage / per-component columns)"""
+    """one rung (ladder: it = N_t; adaptive: it = tol) -> row: instrumented run (counts, tau, Cmeas_olddef, error) + WALL_WARMUP discarded +
+    WALL_REPEATS uninstrumented runs (wall = their median, and the median run's exact ledger -> the new-definition Cmeas / T_model / coverage / per-component columns)"""
     refst = _ref_guard(eq)
     s = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); BG.torch_threads1(); T = SP.instrument(s)
     if hasattr(s, '_nn_infer') and '_nn_infer' not in vars(s):     # the v3 (torch) net forward of rhem3: counted nNN like _nn, but
@@ -337,8 +339,21 @@ def timed_run(eq, scheme, opts, mode, it, arm=None):
     probe = _attach_trace(s)
     u, fail, wall_instr = _advance(s, eq, mode, it); T.uninstall()
     c = SP.counter_values(s.c); tt, nn, _ = T.snapshot(); tau = SP.per_call(tt, c)
-    s2 = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); tth = BG.torch_threads1(); u2, _, wall = _advance(s2, eq, mode, it)
-    same = SP.counter_values(s2.c) == c and ((u is None and u2 is None) or (u is not None and u2 is not None and np.array_equal(u, u2)))
+    # wall (Sanaa ruling 21 Oct): WALL_WARMUP discarded + WALL_REPEATS timed uninstrumented runs (fresh integrator each), wall =
+    # the MEDIAN; the median-wall run's integrator (s2) is the reported one (odd repeats: its wall IS the median). Counts, ledger
+    # and final state must agree across all runs and with the instrumented run (same_as_instrumented / wall_repeats_identical)
+    tth = None
+    for _ in range(WALL_WARMUP):
+        sw = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); tth = BG.torch_threads1(); _advance(sw, eq, mode, it)
+    WR = []
+    for _ in range(max(WALL_REPEATS, 1)):
+        sr = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); tth = BG.torch_threads1(); ur, _, wr = _advance(sr, eq, mode, it)
+        WR.append((sr, ur, wr))
+    _eq = lambda a, b: (a is None and b is None) or (a is not None and b is not None and np.array_equal(a, b))
+    rep_same = all(SP.counter_values(x[0].c) == SP.counter_values(WR[0][0].c) and x[0].c.led.counts == WR[0][0].c.led.counts
+                   and _eq(x[1], WR[0][1]) for x in WR[1:])
+    walls = [x[2] for x in WR]; s2, u2, wall = WR[sorted(range(len(WR)), key=lambda i: walls[i])[len(WR) // 2]]
+    same = SP.counter_values(s2.c) == c and _eq(u, u2)
     ref_status = 'ok'
     if u is None: err = np.inf
     else:
@@ -359,7 +374,9 @@ def timed_run(eq, scheme, opts, mode, it, arm=None):
     for k in SP.KEYS: row[f'us_per_{k}'] = 1e6 * tau[k] if math.isfinite(tau[k]) else np.nan
     bad = SP.coverage(nn, c); row['timer_coverage'] = 'ok' if not bad else 'MISMATCH ' + '; '.join(f'{k}: timed {a} counted {b}' for k, a, b in bad)
     row['same_as_instrumented'] = bool(same); row['backend'] = s.lin.name
-    row['threads'] = _threads_field(BG.torch_threads1() if tth is None else tth)
+    row['wall_reps'] = json.dumps([float(w) for w in walls]); row['wall_rule'] = f'warmup{WALL_WARMUP}_median{len(walls)}'
+    row['wall_repeats_identical'] = bool(rep_same)
+    row['threads'] = _threads_field(BG.torch_threads1() if tth is None else tth) + f"/{row['wall_rule']}"   # provenance: wall rule
     # NEW definition (cost lane): the wall run's exact ledger x the shared (family, M) price table; PricingError propagates
     try:
         row.update(BG.ledger_cost_fields(s2.c.led, eq.family, row['M'], wall, f"{arm or scheme}__{row['label']}", _ledger_dir(),
@@ -369,6 +386,7 @@ def timed_run(eq, scheme, opts, mode, it, arm=None):
         row.update(Cmeas=np.nan, Cmeas_def='', Cmeas_source=NOT_COMPUTED)
     row['ledger_same_as_instrumented'] = bool(s.c.led.counts == s2.c.led.counts)
     if not same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between the instrumented and the wall run: tau invalid'
+    if not rep_same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between the timed wall repeats'
     return row
 
 def _below(r, floor):
@@ -698,8 +716,8 @@ def figure(rows, out, arms=None, rows_tol=None, png_dir=None, pdf_dir=None):
 # = t_S / (nS + nlin + nSJ); tau_phi = (t_phi - nS_in_phi tau_S) / nphi (the inner solves are priced once, under S);
 # tau_fft = t_fft / (nfft + nrfft); others t_k / n_k. A counted primitive without its timer -> NaN with the reason.
 CMP_TIMES = dict(f='t_f', ft='t_ft', J='t_J', L='t_L', NN='t_NN', feat='t_feat')     # step_profile key -> row column (direct)
-WALL_DEF_ARM = 'v3 arm: one uninstrumented run on this job node, perf_counter around advance() (s)'
-WALL_DEF_CMP = ('comparator: Counters.wall of the reported instrumented repeat (wall_reps), on the node / cpu_model in its row (s); '
+WALL_DEF_ARM = 'v3 arm: median of 3 uninstrumented runs after 1 discarded warm-up (wall_rule), on this job node, perf_counter around advance() (s)'
+WALL_DEF_CMP = ('comparator: Counters.wall of the median-wall instrumented repeat of 3 after 1 warm-up (wall_reps, wall_rule), on the node / cpu_model in its row (s); '
                 'cross-hardware vs the arms where the nodes differ -- Cmeas is the comparable cost')
 
 def comparator_cmeas(r):

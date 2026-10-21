@@ -63,6 +63,26 @@ DEFAULT_GROUPS='val,T1hiM,T5hiM'
 DEFAULT_COMP='ARK3 ARK3-NI ETDRK4 EXPRB43 ROS3P SDIRK3 BDF4 SSPRK3 rHEM3 SANAA5-num'   # V3_R2_LANES item 4
 
 die() { echo "ERROR: $*" >&2; exit 2; }
+# stage(-1) IMPORT GATE (cost lane v1b, 21 Oct): import every package module the job can reach (MODULES of
+# benchmark/import_gate.py = the static import closure, lazy imports included) before any stage; the 21 Oct job died in stage 0
+# on a lazy import of a module the bundle lacked. Job side: any failure is fatal. Dry run: a missing torch is a warning only.
+import_gate() {   # $1 python, $2 job|dry
+  local py="$1" opt=""
+  [ -f "$BUNDLE/HighOrderIntegration/benchmark/import_gate.py" ] || die "stage(-1) import gate: HighOrderIntegration/benchmark/import_gate.py is missing from $BUNDLE"
+  [ "$2" = dry ] && opt="--torch-optional"
+  echo "---------------- stage(-1) import gate: $py -m HighOrderIntegration.benchmark.import_gate $opt"
+  ( cd "$BUNDLE" && OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MPLBACKEND=Agg "$py" -m HighOrderIntegration.benchmark.import_gate $opt ) \
+    || die "stage(-1) import gate FAILED (the failing module is named above): no stage is started"
+}
+gate_python() {   # dry run: the venv python, else the first working python here (with a warning)
+  local c
+  for c in "$VENV/bin/python3" "$VENV/bin/python"; do [ -x "$c" ] && { echo "$c"; return 0; }; done
+  for c in "${PYTHON:-}" python3 python; do
+    [ -n "$c" ] && command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1 && {
+      echo "WARNING: venv python not found under '$VENV': the import gate runs with $(command -v "$c") (dry run only)" >&2; echo "$c"; return 0; }
+  done
+  return 1
+}
 # qsub -v splits its value on commas: lists and the arm spec travel hex-encoded
 enc() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
 dec() { local h="$1" out="" c i; for ((i = 0; i < ${#h}; i += 2)); do printf -v c '%b' "\\x${h:i:2}"; out="$out$c"; done; printf '%s' "$out"; }
@@ -255,6 +275,7 @@ if [ "${MODE:-}" = job ]; then
   "$PYTHON" -c 'import sys, importlib
 for m in sys.argv[1:]:
     print("import   :", m, importlib.import_module(m).__version__)' $MODS || die "python import of ($MODS) failed"
+  import_gate "$PYTHON" job            # stage(-1): before stage 0
   mkdir -p "$RES/csv" "$RES/png" "$RES/pdf" "$JSONDIR" "$LOGDIR"
   # provenance: commit + sha256 of every .py of the package, of the bundle copy of this script and of the copy SGE runs ($0)
   TMPD="${TMPDIR:-/tmp}"; SHAF="$TMPD/hoi_${RUN}_${KIND}_${JOB_ID:-$$}.sha"
@@ -464,6 +485,8 @@ if [ "$DRY_RUN" = 1 ]; then
       done
     else echo "  comparators $G: ${CMPDIR[$G]} ABSENT (compare is skipped and logged until the comparator job writes it)"; fi
   done
+  GPY="$(gate_python)" || die "dry run: no python found for the stage(-1) import gate"
+  import_gate "$GPY" dry
   plan python3 "$SLOTS"
   for i in "${!PLAN_TAG[@]}"; do
     t="${PLAN_TAG[$i]}"; s=""
