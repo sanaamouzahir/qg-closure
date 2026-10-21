@@ -100,7 +100,7 @@ if [ -n "${SLURM_JOB_ID:-}" ] && [ -n "${MODE:-}" ]; then
         SBW=$(python3 -c 'import json, sys; print(int(bool(json.load(open(sys.argv[1])).get("stopped_by_wall"))))' "$HOI_MODELS/$NET/manifest.json" 2>/dev/null || echo 0)
         if [ "$SBW" = 1 ]; then
           if [ "$RESUBMIT_N" -lt "$MAX_RESUBMITS" ]; then
-            NID=$(sbatch --parsable --job-name="hoi-sA-$MODE" --partition=mit_normal_gpu --gres=gpu:1 --cpus-per-task=$(( WORKERS + 1 )) --mem=32G --time=06:00:00 \
+            NID=$(sbatch --parsable --job-name="hoi-sA-$MODE" --partition=mit_normal_gpu --gres=gpu:1 --cpus-per-task=$(( WORKERS + 1 )) --mem=32G --time=06:00:00 ${GPU_EXCLUDE:+--exclude=$GPU_EXCLUDE} \
                   --export=ALL,MODE=$MODE,RESUME=1,RESUBMIT_N=$(( RESUBMIT_N + 1 )) "$SELF")
             echo "stopped by the wall budget: resubmitted with --resume as job $NID (resubmit $(( RESUBMIT_N + 1 )) of $MAX_RESUBMITS)"
           else echo "stopped by the wall budget and MAX_RESUBMITS=$MAX_RESUBMITS reached: best weights so far are exported"; fi
@@ -121,9 +121,9 @@ for f in HighOrderIntegration/ml/training/stageA_pack.py HighOrderIntegration/ml
   [ -f "$f" ] || { echo "ERROR: $ROOTDIR/$f missing: run from the deploy root" >&2; exit 2; }; done
 mkdir -p logs "$HOI_DATA" "$HOI_STAGEA_PACK" "$HOI_MODELS"
 NT=$(( NTRAIN + NVAL )); NP=$(( PTRAIN + PVAL ))
-EXP="ALL,NTRAIN=$NTRAIN,NVAL=$NVAL,PTRAIN=$PTRAIN,PVAL=$PVAL,PACK_DTYPE=$PACK_DTYPE,PACK_KMAX=$PACK_KMAX,KMAX=$KMAX,WORKERS=$WORKERS,TRAIN_DTYPE=$TRAIN_DTYPE,MAX_HOURS=$MAX_HOURS,MAX_RESUBMITS=$MAX_RESUBMITS,HOI_MODELS=$HOI_MODELS,HOI_ROOT=$HOI_ROOT"
+EXP="ALL,NTRAIN=$NTRAIN,NVAL=$NVAL,PTRAIN=$PTRAIN,PVAL=$PVAL,PACK_DTYPE=$PACK_DTYPE,PACK_KMAX=$PACK_KMAX,KMAX=$KMAX,WORKERS=$WORKERS,TRAIN_DTYPE=$TRAIN_DTYPE,MAX_HOURS=$MAX_HOURS,MAX_RESUBMITS=$MAX_RESUBMITS,HOI_MODELS=$HOI_MODELS,HOI_ROOT=$HOI_ROOT${GPU_EXCLUDE:+,GPU_EXCLUDE=$GPU_EXCLUDE}"
 CPU=(--partition=mit_normal,mit_preemptable --requeue --cpus-per-task=1)
-GPU=(--partition=mit_normal_gpu --gres=gpu:1 --cpus-per-task=$(( WORKERS + 1 )) --mem=32G --time=06:00:00)
+GPU=(--partition=mit_normal_gpu --gres=gpu:1 --cpus-per-task=$(( WORKERS + 1 )) --mem=32G --time=06:00:00 ${GPU_EXCLUDE:+--exclude=$GPU_EXCLUDE})   # GPU_EXCLUDE: nodes whose CUDA init fails (20 Oct: node3006)
 dep() { local l="" p; for p in "$@"; do [ "$p" = - ] || l="${l:+$l:}$p"; done; [ -n "$HOLD" ] && l="${l:+$l:}$HOLD"; [ -n "$l" ] && echo "--dependency=afterok:$l"; }
 sub() {  # sub <name> <mode> <sbatch args...> -> ID
   local name="$1" mode="$2"; shift 2
