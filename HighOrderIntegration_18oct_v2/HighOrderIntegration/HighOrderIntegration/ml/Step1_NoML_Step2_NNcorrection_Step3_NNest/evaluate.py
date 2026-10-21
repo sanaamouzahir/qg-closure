@@ -1,0 +1,628 @@
+"""evaluate.py — THE evaluation of this generation's arms against the reference rHEM3-base: constant-step ladders, adaptive
+(constant-tolerance) runs, the summaries and the figures. One CSV of rows per campaign, resumable.
+
+Arms are registry schemes with options, written  key=scheme[:opt=val,opt=val]  and separated by ';' (the registry's own arms
+need no options):   base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1
+
+What is reported (Sanaa, 21 Oct, binding): error at T, observed order (error vs dt), stability limits, and cost as Cmeas and
+wall ONLY, at M >= 512 (the CLI refuses M < 512; the library functions stay callable at small M for the tests).
+Each rung = two runs of a fresh integrator, the fullT convention (ml/validation/fullT.py) with repeats = 1, no warm-up:
+  1. instrumented (benchmark/step_profile.instrument before advance): counts c, per-call times tau = SP.per_call(t, c),
+     Cmeas = SP.measured_cost(c, tau) (f-units; the single cost source, L009), the error at T vs the Radau reference
+     (protocols.error_ref, rel L2; inf when the run fails or the error is > 10), us_per_<key>, timer_coverage
+  2. uninstrumented: wall = perf_counter seconds of advance() / advance_adaptive() alone (no reference, no timers);
+     same_as_instrumented = identical counters and final state (else tau is not valid for this rung: flagged)
+No declared-price currency is written (no cost / cost1d / cost3d / costm / C_5 / C_1 / cost_meas_noNN).
+Row fields: label family equation n M scheme arm arm_opts setting Nt dt T tol err stable rejected_regime fail reason, the
+integrator counters (Counters.FIELDS), Cmeas wall wall_instr us_per_<k> timer_coverage same_as_instrumented backend threads.
+
+Summaries (summarize): per family and arm
+  * cost at equal error / base: for every base rung (e_b, C_b) the arm's cost at e_b by log-log interpolation along its ladder,
+    ratio median over the rungs, mean over the settings (Cmeas, wall)
+  * pass-limited rungs (base passes/step > 2.5), same N_t: mean ratios of passes, Cmeas, wall, error (median, max)
+  * stability extension (hers): the coarsest rung without the sub-step fallback and the fallback counts over the ladder
+  * stability limits, per arm x setting (all rows): rungs, stable (finite error at T), unstable, rejected-regime, dt_max_stable,
+    dt_max_formula (stable and not in the rejected regime)
+  * observed order, per arm x setting: least-squares slope of log err_T vs log dt over the stable, non-rejected rungs, and the
+    number of rungs used (nan below two)
+  * adaptive runs: Cmeas and wall at each tolerance / base, steps, error / tolerance
+Figures (figure): Cmeas and wall vs error per family, one colour per arm, hollow markers for rejected-regime rungs; the
+adaptive runs as Cmeas vs tolerance. Math labels only.
+
+Resume: every row is appended to the CSV the moment it exists (workers: the moment its (arm, setting) unit ends); a restart
+skips the (arm, label) pairs already in the CSV; a partial last line (killed write) is dropped; rows of a legacy '<out>.part'
+are folded in. Failed rows (err = inf) count as done (deterministic failures are not re-run).
+
+  python -m HighOrderIntegration.ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.evaluate ladder   rows.csv --M 1024 [--families F3,F4] [--workers W] [--arms '...']
+  python -m ... evaluate adaptive rows_tol.csv --M 1024 --tols 1e-4,1e-6,1e-8 [--workers W] [--arms ...]
+  python -m ... evaluate summarize rows.csv [rows_tol.csv] [--base base] [--csv-prefix <dir>/summary_M1024]
+  python -m ... evaluate figure rows.csv out.png [--arms base,est,NE] [--tol rows_tol.csv]
+  python -m ... evaluate figure rows.csv fig_M1024 --png-dir <png dir> --pdf-dir <pdf dir> [--tol rows_tol.csv]
+  python -m ... evaluate compare rows.csv --group T1hiM --M 1024 --comparators <rows dir of the group> --csv-prefix <dir>/<stem> [--png-dir D --pdf-dir D]
+
+Groups (round 2, 21 Oct): ladder / adaptive / compare take --group val (default: the behaviour above) | T1hiM | T5hiM | T1 | T5.
+A test group runs the CAMPAIGN ladder of benchmark/group.py (Nt = 4, 8, ... <= 2^15, stopped after two stable non-rejected
+rungs with err <= FLOOR), the ladder its comparator rows ran, so arms and comparators share N_t; val keeps its splits ladder.
+adaptive on a test group uses the group's own tolerances where it defines them ('tol' settings), else --tols.
+M gate: M >= M_MIN (512) always, with ONE exception: --allow-resolution-check-256 admits M = 256 on T1 / T5 only (their
+M = 256 settings, whose comparator rows exist); T1 / T5 are refused at every other M (use T1hiM / T5hiM); M < 256 never.
+
+compare: the v3 arm rows of (group, M) joined with the comparator rows (benchmark/group.py: one CSV per (run label, scheme),
+<rows dir>/<label>__<scheme>.csv) by run label; per (family, setting, M, Nt) tables, never pooled. Comparator Cmeas is
+recomputed with step_profile.measured_cost from the row's own counters and timers only where every priced primitive it used
+has an exclusive timer in the row (see comparator_cmeas); else NaN with the reason in Cmeas_source. Comparator wall is
+Counters.wall of the minimum of 3 instrumented repeats (benchmark/instrument timers installed); arm wall is one uninstrumented
+run: wall_def says which (the two are not the same measurement)."""
+import os, sys, csv, json, time, re, math, numpy as np
+from ...benchmark import protocols as PR
+from ...benchmark import step_profile as SP
+from ...equations.base import rel_err
+from ...integrators.registry import REGISTRY
+from ...integrators.base import Counters
+from ...io.naming import run_label
+from ..training import splits
+from .data import settings_for
+
+DEFAULT_ARMS = 'base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1'   # the README v3 arms
+M_MIN = 512                     # the reported resolutions (Sanaa, 21 Oct): the CLI refuses M < M_MIN
+COUNT_FIELDS = tuple(k for k in Counters.FIELDS if k not in ('cost_start', 'w_ft'))     # counts only (no price, no cost)
+
+def check_M(Ms, what):
+    """the CLI gate: every M >= M_MIN, else SystemExit with the reason"""
+    bad = [m for m in Ms if m < M_MIN]
+    if bad: raise SystemExit(f'{what}: M = {bad} refused: v3 reports M >= {M_MIN} only (Sanaa, 21 Oct)')
+    return Ms
+
+GROUPS = ('val', 'T1hiM', 'T5hiM', 'T1', 'T5')           # the --group values of the CLI contract (round 2, 21 Oct)
+CHECK256_GROUPS = ('T1', 'T5'); M_CHECK = 256              # the one resolution check below M_MIN (comparator rows exist at 256)
+
+def check_group_M(group, M, allow256=False, what='evaluate'):
+    """the CLI gate of (group, M): group in GROUPS; M >= M_MIN, except M = 256 with allow256 on T1 / T5 only; T1 / T5 only at 256"""
+    if group not in GROUPS: raise SystemExit(f'{what}: --group {group!r} refused: one of {GROUPS}')
+    if allow256 and M == M_CHECK:
+        if group not in CHECK256_GROUPS: raise SystemExit(f'{what}: --allow-resolution-check-256 is for groups {CHECK256_GROUPS} only, not {group!r}')
+        return M
+    if group in CHECK256_GROUPS:
+        raise SystemExit(f'{what}: group {group} is evaluated at M = {M_CHECK} only, with --allow-resolution-check-256 (use {group}hiM for M >= {M_MIN})')
+    return check_M([M], what)[0]
+
+def group_settings(group, M, families=None, mode='ladder'):
+    """(family, kwargs, ladder) of a group at M: val via data.settings_for (unchanged); a test group: its settings at exactly
+    that M (no M substitution); ladder mode drops 'tol' settings, adaptive mode keeps them"""
+    if group == 'val': return settings_for('val', [M], families)
+    S = [(f, kw, l) for f, kw, l in splits.settings(group) if int(kw.get('M', 128)) == int(M) and (not families or f in families)]
+    return [x for x in S if mode == 'adaptive' or not (x[2] and x[2][0] == 'tol')]
+
+def campaign_items(group, lad):
+    """(rungs, stop floor) of a ladder setting: a test group -> group.campaign_ladder() with group.py's floor stop; val -> its ladder"""
+    if group == 'val': return tuple(lad), None
+    from ...benchmark.group import campaign_ladder
+    return tuple(campaign_ladder()), PR.FLOOR
+
+def parse_arms(spec):
+    """'key=scheme[:opt=val,opt=val];key=...' (arms separated by ';', options by ',') -> {key: (scheme, opts)}"""
+    arms = {}
+    for item in [x.strip() for x in spec.split(';') if x.strip()]:
+        key, rest = item.split('=', 1); scheme, _, opts = rest.partition(':'); kw = {}
+        for o in [x for x in opts.split(',') if x]:
+            k, v = o.split('='); kw[k.strip()] = _val(v.strip())
+        arms[key.strip()] = (scheme.strip(), kw)
+    return arms
+
+def _val(v):
+    try: return int(v)
+    except ValueError:
+        try: return float(v)
+        except ValueError: return v
+
+# ------------------------------------------------------------------------------------------------------------------------ CSV I/O
+_INT = re.compile(r'^[+-]?\d+$')
+
+def _parse(v):
+    """one CSV cell -> None ('' ), bool ('True'/'False'), int, float (incl. inf / nan) or the string"""
+    if v is None or v == '': return None
+    if v in ('True', 'False'): return v == 'True'
+    if _INT.match(v): return int(v)
+    try: return float(v)
+    except ValueError: return v
+
+def _cell(v):
+    """one row value -> its CSV text (numpy scalars as Python numbers, floats at full precision, containers as JSON)"""
+    if v is None: return ''
+    if isinstance(v, np.generic): v = v.item()
+    if isinstance(v, bool): return 'True' if v else 'False'
+    if isinstance(v, float): return repr(v)
+    if isinstance(v, (dict, list, tuple)): return json.dumps(v, default=str)
+    if isinstance(v, np.ndarray): return json.dumps(v.tolist(), default=str)
+    return str(v)
+
+def _read_raw(path):
+    """(header, rows as dicts of strings) of a CSV, ([], []) when it does not exist"""
+    if not os.path.exists(path): return [], []
+    with open(path, newline='') as fh:
+        r = csv.DictReader(fh); rows = list(r); return list(r.fieldnames or []), rows
+
+def read_rows(path):
+    """the rows of a CSV as dicts with numbers / booleans parsed (the pandas-free read_csv of this module)"""
+    return [{k: _parse(v) for k, v in r.items()} for r in _read_raw(path)[1]]
+
+class RowSink:
+    """the campaign CSV, append-as-produced: a row whose keys are all in the header is appended (flushed, fsynced); a row with
+    new keys rewrites the file atomically with the widened header (old rows keep their text, new cells empty). On open, a
+    partial last line (killed write) is dropped and rows of a legacy '<out>.part' are folded in, then the .part is removed."""
+    def __init__(self, path):
+        self.path = path; d = os.path.dirname(os.path.abspath(path)); os.makedirs(d, exist_ok=True)
+        self._drop_partial_line()
+        self.header, self.raw = _read_raw(path)
+        part = path + '.part'
+        if os.path.exists(part):
+            ph, prow = _read_raw(part); have = {(r.get('arm'), r.get('label')) for r in self.raw}
+            add = [r for r in prow if (r.get('arm'), r.get('label')) not in have]
+            if add:
+                self.header += [k for k in ph if k not in self.header]; self.raw += add; self._rewrite()
+            os.remove(part)
+    def _drop_partial_line(self):
+        """a job killed mid-write can leave a last line without its newline: drop it (that row is re-run), rewrite atomically"""
+        if not os.path.exists(self.path): return
+        with open(self.path, 'rb') as fh: b = fh.read()
+        if not b or b.endswith(b'\n'): return
+        keep = b[:b.rfind(b'\n') + 1]; tmp = f'{self.path}.tmp{os.getpid()}'
+        with open(tmp, 'wb') as fh: fh.write(keep); fh.flush(); os.fsync(fh.fileno())
+        os.replace(tmp, self.path)
+    def done(self): return {(r.get('arm'), r.get('label')) for r in self.raw}
+    def _rewrite(self):
+        tmp = f'{self.path}.tmp{os.getpid()}'
+        with open(tmp, 'w', newline='') as fh:
+            w = csv.DictWriter(fh, fieldnames=self.header, restval=''); w.writeheader()
+            for r in self.raw: w.writerow({k: r.get(k, '') for k in self.header})
+            fh.flush(); os.fsync(fh.fileno())
+        os.replace(tmp, self.path)
+    def append(self, row):
+        srow = {k: _cell(v) for k, v in row.items()}; new = [k for k in srow if k not in self.header]
+        self.raw.append(srow)
+        if new or not os.path.exists(self.path): self.header += new; self._rewrite(); return
+        with open(self.path, 'a', newline='') as fh:
+            csv.DictWriter(fh, fieldnames=self.header, restval='').writerow(srow); fh.flush(); os.fsync(fh.fileno())
+
+# ------------------------------------------------------------------------------------------------------------------------ runs
+def _advance(s, eq, mode, it):
+    """(u(T) or None, failure text, seconds of advance alone); a failed run counts nfail, as protocols.run_one"""
+    fail = ''; t0 = time.perf_counter()
+    try:
+        u = s.advance(eq.u0(), eq.T / it, eq.T, start=PR.START) if mode == 'ladder' else s.advance_adaptive(eq.u0(), eq.T, it)
+        if u is None: fail = 'advance returned None (non-finite or blow-up guard)'
+    except Exception as e:
+        u = None; s.c.nfail += 1; fail = f'{type(e).__name__}: {str(e)[:120]}'
+    return u, fail, time.perf_counter() - t0
+
+def timed_run(eq, scheme, opts, mode, it):
+    """one rung (ladder: it = N_t; adaptive: it = tol) -> row: instrumented run (counts, tau, Cmeas, error) + uninstrumented run (wall)"""
+    s = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); T = SP.instrument(s)
+    if hasattr(s, '_nn_infer') and '_nn_infer' not in vars(s):     # the v3 (torch) net forward of rhem3: counted nNN like _nn, but
+        SP._set(T, s, '_nn_infer', T.wrap(s._nn_infer, 'NN', SP.COUNTER['NN']))   # step_profile.instrument does not wrap it
+    u, fail, wall_instr = _advance(s, eq, mode, it); T.uninstall()
+    c = SP.counter_values(s.c); tt, nn, _ = T.snapshot(); tau = SP.per_call(tt, c)
+    s2 = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); u2, _, wall = _advance(s2, eq, mode, it)
+    same = SP.counter_values(s2.c) == c and ((u is None and u2 is None) or (u is not None and u2 is not None and np.array_equal(u, u2)))
+    err = np.inf if u is None else rel_err(u, PR.error_ref(eq, eq.T))
+    if not np.isfinite(err) or err > 10: err = np.inf
+    row = dict(label=run_label(eq, Nt=it) if mode == 'ladder' else run_label(eq, tol=it), family=eq.family, equation=eq.name, n=eq.n,
+               M=getattr(eq, 'M', eq.n), scheme=scheme, Nt=it if mode == 'ladder' else 0, dt=eq.T / it if mode == 'ladder' else np.nan,
+               T=float(eq.T), tol=np.nan if mode == 'ladder' else it, err=float(err), stable=bool(np.isfinite(err)), fail=fail)
+    row.update({k: c[k] for k in COUNT_FIELDS})
+    row['rejected_regime'] = bool(c['nsubfb'] > 0.5 * max(c['nsteps'], 1))
+    why = ([fail or 'non-finite final state or error > 10'] if not row['stable'] else []) + ([f"rejected regime: {c['nsubfb']} of {c['nsteps']} steps redone"] if row['rejected_regime'] else [])
+    row['reason'] = '; '.join(why)
+    row['Cmeas'] = SP.measured_cost(c, tau); row['wall'] = wall; row['wall_instr'] = wall_instr
+    for k in SP.KEYS: row[f'us_per_{k}'] = 1e6 * tau[k] if math.isfinite(tau[k]) else np.nan
+    bad = SP.coverage(nn, c); row['timer_coverage'] = 'ok' if not bad else 'MISMATCH ' + '; '.join(f'{k}: timed {a} counted {b}' for k, a, b in bad)
+    row['same_as_instrumented'] = bool(same); row['backend'] = s.lin.name
+    row['threads'] = '/'.join(os.environ.get(v, '-') for v in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'))
+    if not same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between the instrumented and the wall run: tau invalid'
+    return row
+
+def _below(r, floor):
+    """group.py's ladder-stop test: a stable, non-rejected rung with err <= floor"""
+    e = _x(r, 'err')
+    return bool(r.get('stable')) and not bool(r.get('rejected_regime')) and np.isfinite(e) and e <= floor
+
+def _unit(mode, key, scheme, opts, f, kw, items, M, done, verbose, sink=None, floor=None):
+    """one (arm, setting) unit: every rung (ladder: N_t; adaptive: tol) not in done -> rows (appended to sink at once if given).
+    floor (ladder on a test group): stop after two rungs below it, group.py's rule; rungs already in done (a dict) count too"""
+    eq = splits.make_equation(f, kw); rows = []; nbelow = 0
+    for it in items:
+        if floor is not None and nbelow >= 2: break
+        lab = run_label(eq, Nt=it) if mode == 'ladder' else run_label(eq, tol=it)
+        if (key, lab) in done:
+            if floor is not None and isinstance(done, dict) and _below(done[(key, lab)], floor): nbelow += 1
+            continue
+        t0 = time.time()
+        try: row = timed_run(eq, scheme, opts, mode, it)
+        except Exception as e: row = dict(label=lab, err=np.inf, stable=False, fail=f'{type(e).__name__}: {str(e)[:120]}', M=getattr(eq, 'M', eq.n))
+        row.update(arm=key, scheme_name=scheme, arm_opts=json.dumps(opts), family=f, setting=json.dumps(kw), wall_run=time.time() - t0)
+        rows.append(row)
+        if floor is not None and _below(row, floor): nbelow += 1
+        if sink is not None: sink.append(row)
+        if verbose:
+            tag = f"Nt={it:3d}" if mode == 'ladder' else f"tol={it:.0e}"
+            print(f"{key:6s} {f} M={M} {tag} err={row.get('err', np.inf):.2e} Cmeas={row.get('Cmeas', np.nan):.1f} wall={row.get('wall', np.nan):.3f}s steps={row.get('nsteps', 0)} passes/step={row.get('npicard', 0) / max(row.get('nsteps', 1), 1):.2f} fb={row.get('nsubfb', 0)} cov={row.get('timer_coverage', '-')} ({time.time() - t0:.0f}s)", flush=True)
+    return rows
+
+def _unit_star(a): return _unit(*a)
+
+def _campaign(mode, out, arms, M, per_setting, families, verbose, workers, group='val'):
+    arms = parse_arms(arms) if isinstance(arms, str) else arms
+    sink = RowSink(out)
+    done = {(r.get('arm'), r.get('label')): {k: _parse(r.get(k)) for k in ('err', 'stable', 'rejected_regime')} for r in sink.raw}
+    if verbose and os.environ.get('OMP_NUM_THREADS') != '1': print('warning: OMP_NUM_THREADS != 1 (Cmeas per-call times and wall may carry BLAS thread contention)', flush=True)
+    units = []
+    for f, kw, lad in group_settings(group, M, families, mode):
+        floor = None
+        if mode == 'ladder': items, floor = campaign_items(group, lad)
+        else: items = tuple(lad[1:]) if (group != 'val' and lad and lad[0] == 'tol') else tuple(per_setting)
+        eq = splits.make_equation(f, kw)
+        for key, (scheme, opts) in arms.items():
+            labs = [(it, run_label(eq, Nt=it) if mode == 'ladder' else run_label(eq, tol=it)) for it in items]
+            todo = [it for it, lab in labs if (key, lab) not in done]
+            if floor is not None and sum(1 for _, lab in labs if (key, lab) in done and _below(done[(key, lab)], floor)) >= 2: todo = []
+            if todo: units.append((mode, key, scheme, opts, f, kw, tuple(items if floor is not None else todo), M, done, verbose, None, floor))
+    if verbose: print(f"{mode} group={group} M={M}: {len(units)} (arm, setting) units to run, {len(done)} rows already in {out}; workers={workers}", flush=True)
+    if workers > 1 and len(units) > 1:
+        from multiprocessing import Pool
+        with Pool(workers) as pool:
+            for rows in pool.imap_unordered(_unit_star, units):
+                for r in rows: sink.append(r)
+    else:
+        for u in units: _unit(*u[:10], sink=sink, floor=u[11])
+    return read_rows(out)
+
+def ladder(out, arms, M, families=None, verbose=True, workers=1, group='val'):
+    """every arm on every setting of group at M (default: the validation settings), every rung of its ladder -> rows appended
+    to out (resumes by (arm, label)); returns the CSV's rows (list of dicts)"""
+    return _campaign('ladder', out, arms, M, None, families, verbose, workers, group)
+
+def adaptive(out, arms, M, tols=(1e-4, 1e-5, 1e-6, 1e-7, 1e-8), families=None, verbose=True, workers=1, group='val'):
+    """constant-tolerance runs (the step controller picks h from the estimate): the larger admissible h of an arm shows as fewer steps"""
+    return _campaign('adaptive', out, arms, M, tols, families, verbose, workers, group)
+
+# ------------------------------------------------------------------------------------------------------------------------ summaries
+def _x(r, k, default=np.nan):
+    """a row field as a float (missing / empty / non-numeric -> default)"""
+    v = r.get(k)
+    if v is None or isinstance(v, str): return default
+    return float(v)
+
+def _rows(rows):
+    return read_rows(rows) if isinstance(rows, str) else [dict(r) for r in rows]
+
+def _group(rows, keys):
+    """{key tuple: rows} in sorted key order (pandas groupby order)"""
+    g = {}
+    for r in rows: g.setdefault(tuple(r.get(k) for k in keys), []).append(r)
+    return {k: g[k] for k in sorted(g, key=lambda t: tuple(str(x) if not isinstance(x, (int, float)) else x for x in t))}
+
+def _nanmean(v):
+    """pandas mean: NaN / None skipped, all-NaN -> NaN"""
+    v = np.asarray([x for x in v if x is not None], dtype=float); v = v[~np.isnan(v)]
+    return float(v.mean()) if v.size else np.nan
+
+def _nanagg(v, fn):
+    v = np.asarray(v, dtype=float); v = v[~np.isnan(v)]
+    if fn == 'sum': return float(v.sum())
+    return float(getattr(v, fn)()) if v.size else np.nan
+
+def _cost_at(sub, err_target, col):
+    s = sorted(sub, key=lambda r: _x(r, 'err'))
+    if len(s) < 2: return np.nan
+    with np.errstate(divide='ignore', invalid='ignore'):
+        e = np.log([_x(r, 'err') for r in s]); c = np.log([_x(r, col) for r in s])
+    if not (e.min() <= np.log(err_target) <= e.max()): return np.nan
+    return float(np.exp(np.interp(np.log(err_target), e, c)))
+
+COSTS = ('Cmeas', 'wall')
+
+def order_table(rows):
+    """observed order per arm x setting: least-squares slope of log err_T vs log dt over the stable, non-rejected rungs"""
+    out = []
+    for (fam, st, arm), g in _group(rows, ('family', 'setting', 'arm')).items():
+        ok = [r for r in g if r.get('stable') and not r.get('rejected_regime') and _x(r, 'err') > 0 and np.isfinite(_x(r, 'err')) and _x(r, 'dt') > 0]
+        dts = np.array([_x(r, 'dt') for r in ok]); es = np.array([_x(r, 'err') for r in ok])
+        p = float(np.polyfit(np.log(dts), np.log(es), 1)[0]) if len(ok) >= 2 and np.ptp(dts) > 0 else np.nan
+        out.append(dict(family=fam, setting=st, arm=arm, order=p, n_rungs_used=len(ok), dt_min=float(dts.min()) if len(ok) else np.nan,
+                        dt_max=float(dts.max()) if len(ok) else np.nan, err_min=float(es.min()) if len(ok) else np.nan, err_max=float(es.max()) if len(ok) else np.nan))
+    return out
+
+def stability_limits(rows):
+    """per arm x setting over ALL rows: rungs, stable (finite error at T), unstable, rejected-regime, dt_max_stable, dt_max_formula"""
+    out = []
+    for (fam, st, arm), g in _group(rows, ('family', 'setting', 'arm')).items():
+        stab = [r for r in g if r.get('stable')]; form = [r for r in stab if not r.get('rejected_regime')]
+        dmax = lambda L: max((_x(r, 'dt') for r in L if np.isfinite(_x(r, 'dt'))), default=np.nan)
+        out.append(dict(family=fam, setting=st, arm=arm, rungs=len(g), stable=len(stab), unstable=len(g) - len(stab),
+                        rejected_regime=sum(1 for r in g if r.get('rejected_regime')), dt_max_stable=dmax(stab), dt_max_formula=dmax(form)))
+    return out
+
+def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
+    """the tables as lists of dicts: equal_error, pass_limited, stability, stability_limits, order, adaptive (None without
+    rows_tol); csv_prefix: also written to <csv_prefix>_<table>.csv"""
+    allrows = _rows(rows); df = [r for r in allrows if np.isfinite(_x(r, 'err'))]
+    for r in df:
+        ns = max(_x(r, 'nsteps', 0.0), 1.0); r['passes'] = _x(r, 'npicard') / ns; r['fb_frac'] = _x(r, 'nsubfb') / ns
+    dk = [r for r in df if not bool(r.get('rejected_regime'))]; nrej = len(df) - len(dk)
+    # 1. cost at equal error
+    L = []
+    for (fam, st), g in _group(dk, ('family', 'setting')).items():
+        b = [r for r in g if r['arm'] == base]
+        for arm in sorted({r['arm'] for r in g} - {base}):
+            a = [r for r in g if r['arm'] == arm]; row = dict(family=fam, setting=st, arm=arm)
+            for col in COSTS:
+                ratios = [_cost_at(a, _x(bb, 'err'), col) / _x(bb, col) for bb in b]; ratios = [x for x in ratios if np.isfinite(x)]
+                row[col + '_ratio'] = float(np.median(ratios)) if ratios else np.nan
+            m = [_x(ra, 'err') / _x(rb, 'err') for ra in a for rb in b if ra.get('Nt') == rb.get('Nt')]
+            row['err_ratio'] = float(np.median(m)) if m else np.nan
+            L.append(row)
+    ecols = ('Cmeas_ratio', 'wall_ratio', 'err_ratio')
+    equal = [dict(family=k[0], arm=k[1], **{c: _nanmean([r[c] for r in g]) for c in ecols}) for k, g in _group(L, ('family', 'arm')).items()]
+    # 2. pass-limited rungs
+    passlim = []
+    for fam in sorted({r['family'] for r in dk}):
+        b = [r for r in dk if r['family'] == fam and r['arm'] == base]
+        for arm in sorted({r['arm'] for r in dk} - {base}):
+            m = [(rb, ra) for rb in b for ra in dk if ra['family'] == fam and ra['arm'] == arm and ra['label'] == rb['label']]
+            m = [(rb, ra) for rb, ra in m if rb['passes'] > 2.5]
+            if m:
+                er = np.array([_x(ra, 'err') / _x(rb, 'err') for rb, ra in m]); ern = er[~np.isnan(er)]      # pandas: NaN skipped
+                passlim.append(dict(family=fam, arm=arm, rungs=len(m), passes=_nanmean([ra['passes'] / rb['passes'] for rb, ra in m]),
+                                    Cmeas=_nanmean([_x(ra, 'Cmeas') / _x(rb, 'Cmeas') for rb, ra in m]),
+                                    wall=_nanmean([_x(ra, 'wall') / _x(rb, 'wall') for rb, ra in m]),
+                                    err_med=float(np.median(ern)) if ern.size else np.nan, err_max=float(ern.max()) if ern.size else np.nan))
+    # 3. stability extension (hers): coarsest rung without the sub-step fallback, fallbacks over the ladder (finite-error rows)
+    L = []
+    for (fam, st), g in _group(df, ('family', 'setting')).items():
+        for arm in sorted({r['arm'] for r in g}):
+            h = [r for r in g if r['arm'] == arm]; ok = [_x(r, 'Nt') for r in h if r['fb_frac'] <= 0.5]; ok = [v for v in ok if np.isfinite(v)]
+            L.append(dict(family=fam, setting=st, arm=arm, Nt_min_converging=int(min(ok)) if ok else np.nan,
+                          fallback_steps=int(sum(_x(r, 'nsubfb', 0.0) for r in h)), steps=int(sum(_x(r, 'nsteps', 0.0) for r in h))))
+    stab = []
+    for k, g in _group(L, ('family', 'arm')).items():
+        row = dict(family=k[0], arm=k[1])
+        for c in ('Nt_min_converging', 'fallback_steps', 'steps'):
+            for fn in ('min', 'max', 'sum'): row[f'{c}_{fn}'] = _nanagg([r[c] for r in g], fn)
+        stab.append(row)
+    # 4. stability limits and observed order, per arm x setting
+    limits = stability_limits(allrows); order = order_table(allrows)
+    # 5. adaptive
+    adap = None
+    if rows_tol is not None:
+        dt = [r for r in _rows(rows_tol) if np.isfinite(_x(r, 'err'))]; L = []
+        for (fam, st, tol), g in _group(dt, ('family', 'setting', 'tol')).items():
+            b = [r for r in g if r['arm'] == base]
+            if len(b) != 1: continue
+            b = b[0]
+            for a in [r for r in g if r['arm'] != base]:
+                L.append(dict(family=fam, arm=a['arm'], tol=tol, Cmeas_ratio=_x(a, 'Cmeas') / _x(b, 'Cmeas'), wall_ratio=_x(a, 'wall') / _x(b, 'wall'),
+                              steps_ratio=_x(a, 'nsteps') / max(_x(b, 'nsteps'), 1), err_over_tol=_x(a, 'err') / tol, err_over_tol_base=_x(b, 'err') / tol))
+        acols = ('Cmeas_ratio', 'wall_ratio', 'steps_ratio', 'err_over_tol', 'err_over_tol_base')
+        adap = [dict(family=k[0], arm=k[1], tol=k[2], **{c: _nanmean([r[c] for r in g]) for c in acols}) for k, g in _group(L, ('family', 'arm', 'tol')).items()]
+    tables = dict(equal_error=equal, pass_limited=passlim, stability=stab, stability_limits=limits, order=order, adaptive=adap)
+    if print_:
+        print(f"rows: {len(dk)} kept, {nrej} rejected-regime rows excluded from the equal-error medians, {len(allrows) - len(df)} unstable rows")
+        print('\n== cost at equal error / base (median over base rungs, mean over settings): Cmeas, wall; err ratio at the same N_t ==\n' + _fmt(equal, 3))
+        print('\n== pass-limited rungs (base passes/step > 2.5), same N_t, ratios arm/base ==\n' + _fmt(passlim, 3))
+        print('\n== stability extension: coarsest rung without sub-step fallback; fallback steps over the ladder ==\n' + _fmt(stab, None))
+        print('\n== stability limits per arm x setting: stable / unstable rungs, dt_max ==\n' + _fmt(limits, 6))
+        print('\n== observed order per arm x setting: slope of log err_T vs log dt over the stable non-rejected rungs ==\n' + _fmt(order, 3))
+        if adap is not None: print('\n== adaptive runs: ratios arm/base at each tolerance ==\n' + _fmt(adap, 3))
+    if csv_prefix:
+        os.makedirs(os.path.dirname(os.path.abspath(csv_prefix)), exist_ok=True)
+        for name, t in tables.items():
+            if t is None: continue
+            p = f'{csv_prefix}_{name}.csv'; cols = list(t[0].keys()) if t else []
+            with open(p, 'w', newline='') as fh:
+                w = csv.DictWriter(fh, fieldnames=cols); w.writeheader()
+                for r in t: w.writerow({k: _cell(v) for k, v in r.items()})
+            if print_: print('wrote', p)
+    return tables
+
+def _fmt(t, nd):
+    """a table (list of dicts) as aligned text, floats rounded to nd digits"""
+    if not t: return '(none)'
+    cols = list(t[0].keys())
+    def s(v):
+        if isinstance(v, float) and nd is not None and np.isfinite(v): return f'{round(v, nd)}'
+        return str(v)
+    cells = [[s(r.get(c)) for c in cols] for r in t]; wd = [max(len(c), *(len(x[i]) for x in cells)) for i, c in enumerate(cols)]
+    return '\n'.join(['  '.join(c.rjust(w) for c, w in zip(cols, wd))] + ['  '.join(x.rjust(w) for x, w in zip(row, wd)) for row in cells])
+
+# -------------------------------------------------------------------------------------------------------------------------- figures
+LABELS = {'base': r'$\mathrm{rHEM3}$', 'est': r'$\mathrm{rHEM3}+\mathcal{N}_{3}$', 'N': r'$\mathrm{rHEM3}+\mathcal{N}_{2}$', 'NE': r'$\mathrm{rHEM3}+\mathcal{N}_{2}+\mathcal{N}_{3}$'}
+YLAB = {'Cmeas': r'$C_{\mathrm{meas}}$', 'wall': r'$t_{\mathrm{wall}}\ [\mathrm{s}]$'}
+
+def _targets(out, png_dir=None, pdf_dir=None):
+    """the files a figure is written to: <png_dir>/<stem>.png and / or <pdf_dir>/<stem>.pdf (each extension in its own folder);
+    without dirs, out itself (must end in .png or .pdf)"""
+    stem, ext = os.path.splitext(os.path.basename(out))
+    if png_dir or pdf_dir:
+        if ext.lower() not in ('', '.png', '.pdf'): stem += ext
+        return [os.path.join(d, stem + e) for d, e in ((png_dir, '.png'), (pdf_dir, '.pdf')) if d]
+    if ext.lower() not in ('.png', '.pdf'): raise ValueError(f'figure: {out!r} needs a .png / .pdf extension, or give --png-dir / --pdf-dir with a stem')
+    return [out]
+
+def figure(rows, out, arms=None, rows_tol=None, png_dir=None, pdf_dir=None):
+    """the cost-vs-error figure (Cmeas and wall); returns the list of files written"""
+    import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
+    df = [r for r in _rows(rows) if np.isfinite(_x(r, 'err'))]; arms = arms or sorted({r['arm'] for r in df})
+    cm = plt.cm.tab10 if len(arms) <= 10 else plt.cm.tab20                 # compare: arms + 10 comparators (tab10 clips past 10)
+    col = {a: cm(i) for i, a in enumerate(arms)}; mk = dict(zip(arms, ['o', 's', 'x', 'P', '^', 'v', 'D', '*', 'h', '<']))
+    fams = sorted({r['family'] for r in df}); ncol = max(len(fams), 1); nrow = 3 if rows_tol is not None else 2
+    fig, axes = plt.subplots(nrow, ncol, figsize=(3.6 * ncol, 3.6 * nrow), squeeze=False); M0 = _x(df[0], 'M', 0.0) if df else 0.0; M = int(M0) if np.isfinite(M0) else 0
+    dt = _rows(rows_tol) if rows_tol is not None else None
+    for j, fam in enumerate(fams):
+        for i, c in enumerate(COSTS):
+            ax = axes[i, j]
+            for a in arms:
+                g = [r for r in df if r['family'] == fam and r['arm'] == a]
+                for k, (st, h) in enumerate(_group(g, ('setting',)).items()):
+                    h = sorted(h, key=lambda r: _x(r, 'Nt')); full = np.array([not bool(r.get('rejected_regime')) for r in h], bool)
+                    e = np.array([_x(r, 'err') for r in h]); y = np.array([_x(r, c) for r in h])
+                    ax.loglog(e[full], y[full], marker=mk.get(a, 'o'), ms=4, lw=0.9, color=col[a], label=LABELS.get(a, a) if k == 0 else None)
+                    ax.loglog(e[~full], y[~full], marker=mk.get(a, 'o'), ms=4, lw=0, mfc='none', color=col[a])
+            ax.set_xlabel(r'$\|u_{N}-u(T)\|_2/\|u(T)\|_2$'); ax.set_ylabel(YLAB[c]); ax.grid(True, which='both', lw=0.3, alpha=0.5); ax.invert_xaxis()
+            if i == 0: ax.set_title(r'$\mathrm{%s},\ M=%d$' % (fam, M))
+        if dt is not None:
+            ax = axes[2, j]
+            for a in arms:
+                g = sorted([r for r in dt if r['family'] == fam and r['arm'] == a], key=lambda r: _x(r, 'tol'))
+                if g: ax.loglog([_x(r, 'tol') for r in g], [_x(r, 'Cmeas') for r in g], marker=mk.get(a, 'o'), ms=4, lw=0.9, color=col[a])
+            ax.set_xlabel(r'$\mathrm{tol}$'); ax.set_ylabel(YLAB['Cmeas']); ax.grid(True, which='both', lw=0.3, alpha=0.5); ax.invert_xaxis()
+    if fams: axes[0, 0].legend(fontsize=7, loc='lower left')
+    fig.text(0.5, 0.004, r'hollow markers: $n_{\mathrm{subfb}} > \frac{1}{2} n_{\mathrm{steps}}$', ha='center', fontsize=8)
+    fig.tight_layout(rect=(0, 0.02, 1, 1)); written = []
+    for p in _targets(out, png_dir, pdf_dir):
+        os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True); fig.savefig(p, dpi=150); written.append(p)
+    plt.close(fig); return written
+
+# -------------------------------------------------------------------------------------------------------------------------- compare
+# Comparator rows (benchmark/group.py -> protocols.save_row + group.measured_row) carry the integrator counters
+# (Counters.FIELDS), the core timers t_f t_phi t_NN t_fft t_feat (t_feat already excludes its FFTs; t_phi INCLUSIVE of the
+# solves inside the phi-action), the benchmark/instrument exclusive timers t_ft t_J t_L t_S (its 'S' bucket also holds the
+# lin_solve and chordJ-preconditioner solves that step_profile keeps apart as 'lin' / 'SJ', counted nlin / nSJ) and
+# nS_in_phi. step_profile.measured_cost(counts, tau) = sum_k n_k tau_k / tau_f, so with tau_k = (exclusive seconds of k) / n_k
+# it is (sum of exclusive primitive seconds) / tau_f -- the arms' Cmeas. Mapping (comparator_cmeas): tau_S = tau_lin = tau_SJ
+# = t_S / (nS + nlin + nSJ); tau_phi = (t_phi - nS_in_phi tau_S) / nphi (the inner solves are priced once, under S);
+# tau_fft = t_fft / (nfft + nrfft); others t_k / n_k. A counted primitive without its timer -> NaN with the reason.
+CMP_TIMES = dict(f='t_f', ft='t_ft', J='t_J', L='t_L', NN='t_NN', feat='t_feat')     # step_profile key -> row column (direct)
+WALL_DEF_ARM = 'v3 arm: one uninstrumented run on this job node, perf_counter around advance() (s)'
+WALL_DEF_CMP = ('comparator: Counters.wall of the reported instrumented repeat (wall_reps), on the node / cpu_model in its row (s); '
+                'cross-hardware vs the arms where the nodes differ -- Cmeas is the comparable cost')
+
+def comparator_cmeas(r):
+    """(Cmeas, source) of one comparator row: step_profile.measured_cost(counts, per-call times) from the row's own counters and
+    timers (mapping above); (nan, the reason) when a counted primitive has no timer. Never a declared price."""
+    c = {k: int(_x(r, k, 0.0)) if np.isfinite(_x(r, k, 0.0)) else 0 for k in SP.COUNT_COLS}
+    tau = {}
+    def need(col):
+        t = _x(r, col)
+        if not np.isfinite(t) or t < 0: raise KeyError(col)
+        return t
+    try:
+        for k, col in CMP_TIMES.items():
+            n = c.get(SP.COUNTER[k], 0)
+            if n: tau[k] = need(col) / n
+        nsl = c['nS'] + c['nlin'] + c['nSJ']
+        if nsl:
+            tau['S'] = tau['lin'] = tau['SJ'] = need('t_S') / nsl
+        if c['nphi']:
+            inner = _x(r, 'nS_in_phi', 0.0); inner = inner if np.isfinite(inner) else 0.0
+            tp = need('t_phi') - inner * tau.get('S', 0.0)
+            if tp < 0: return np.nan, f'n/a: t_phi ({_x(r, "t_phi"):.3g} s) < nS_in_phi x tau_S: exclusive phi time negative'
+            tau['phi'] = tp / c['nphi']
+        nfft = c['nfft'] + c['nrfft']
+        if nfft: tau['fft'] = need('t_fft') / nfft
+    except KeyError as e:
+        return np.nan, f'n/a: a counted primitive has no timer {e.args[0]} in the row'
+    if 'f' not in tau or not tau['f'] > 0: return np.nan, 'n/a: no f calls / t_f'
+    return float(SP.measured_cost(c, tau)), 'step_profile.measured_cost(row counters, row timers: S-bucket incl. lin/SJ, phi minus inner solves)'
+
+def read_comparator_rows(d, M=None):
+    """every <label>__<scheme>.csv under d (one row each, benchmark/group.py), as dicts; constant-step rows (Nt > 0) at M"""
+    out = []
+    if not os.path.isdir(d): raise SystemExit(f'compare: comparator rows dir {d!r} does not exist')
+    for fn in sorted(os.listdir(d)):
+        if not fn.endswith('.csv'): continue
+        for r in read_rows(os.path.join(d, fn)):
+            if _x(r, 'Nt', 0.0) > 0 and (M is None or int(_x(r, 'M', -1)) == int(M)): out.append(r)
+    return out
+
+def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=None, families=None, print_=True):
+    """v3 arm rows (CSV path or list) of group at M joined with the comparator rows (dir) of the same (family, setting, M, Nt)
+    by run label. Returns dict of tables: cells (one row per method x rung), order, stability_limits, equal_error (each v3 arm
+    vs each comparator, per setting). Never pooled."""
+    S = group_settings(group, M, families, 'ladder'); arm_rows = [r for r in _rows(rows) if int(_x(r, 'M', -1)) == int(M)]
+    phys = {}                                                         # physics label + M + T -> setting (family, kwargs json)
+    for f, kw, _ in S:
+        eq = splits.make_equation(f, kw); lab = run_label(eq, Nt=1); phys[lab[:lab.rfind('_Nt')] + lab[lab.rfind('_t'):]] = (f, json.dumps(kw))
+    def key(label):
+        i = label.rfind('_Nt'); j = label.rfind('_t')
+        return label[:i] + label[j:] if i >= 0 and j > i else None
+    cells = []; nskip = 0
+    for r in arm_rows:
+        st = phys.get(key(str(r.get('label', ''))))
+        if st is None: nskip += 1; continue
+        cells.append(dict(family=st[0], setting=st[1], M=int(M), Nt=r.get('Nt'), dt=r.get('dt'), method=r.get('arm'), kind='v3_arm', scheme=r.get('scheme_name', r.get('scheme')),
+                          label=r.get('label'), err=_x(r, 'err', np.inf), stable=bool(r.get('stable')), rejected_regime=bool(r.get('rejected_regime')),
+                          Cmeas=_x(r, 'Cmeas'), Cmeas_source='evaluate.timed_run (step_profile.measured_cost)', wall=_x(r, 'wall'), wall_def=WALL_DEF_ARM,
+                          node=r.get('node', ''), threads=r.get('threads')))
+    comp = read_comparator_rows(comparators, M); ncomp_skip = 0
+    for r in comp:
+        st = phys.get(key(str(r.get('label', ''))))
+        if st is None: ncomp_skip += 1; continue
+        cm, src = comparator_cmeas(r)
+        cells.append(dict(family=st[0], setting=st[1], M=int(M), Nt=r.get('Nt'), dt=r.get('dt'), method=r.get('scheme'), kind='comparator', scheme=r.get('scheme'),
+                          label=r.get('label'), err=_x(r, 'err', np.inf), stable=bool(r.get('stable')), rejected_regime=bool(r.get('rejected_regime')),
+                          Cmeas=cm, Cmeas_source=src, wall=_x(r, 'wall'), wall_def=WALL_DEF_CMP,
+                          node=r.get('node'), threads=r.get('threads_omp')))
+    cells.sort(key=lambda c: (c['family'], c['setting'], c['kind'] != 'v3_arm', str(c['method']), _x(c, 'Nt', 0.0)))
+    if print_: print(f'compare {group} M={M}: {len(arm_rows) - nskip} arm rows, {len(comp) - ncomp_skip} comparator rows joined '
+                     f'({nskip} arm / {ncomp_skip} comparator rows outside the group settings at this M skipped)', flush=True)
+    as_arm = [dict(c, arm=c['method']) for c in cells]               # order / limits per method x setting (same code as the arms)
+    order = order_table(as_arm); limits = stability_limits(as_arm)
+    for t in (order, limits):
+        for r in t: r['method'] = r.pop('arm')
+    # cost at equal error, per setting: for every stable non-rejected comparator rung (e_c, C_c), the arm's cost at e_c by
+    # log-log interpolation along its own stable non-rejected rungs, / C_c; median over the comparator rungs
+    ok = lambda c: c['stable'] and not c['rejected_regime'] and np.isfinite(c['err']) and c['err'] > 0
+    eqerr = []
+    for (fam, st), g in _group([c for c in as_arm if ok(c)], ('family', 'setting')).items():
+        arms_ = sorted({c['method'] for c in g if c['kind'] == 'v3_arm'}); comps = sorted({c['method'] for c in g if c['kind'] == 'comparator'})
+        for a in arms_:
+            A = [c for c in g if c['method'] == a]
+            for cp in comps:
+                B = [c for c in g if c['method'] == cp]; row = dict(family=fam, setting=st, M=int(M), arm=a, comparator=cp, comparator_rungs=len(B))
+                for col in COSTS:
+                    rat = [_cost_at(A, b['err'], col) / b[col] for b in B if np.isfinite(_x(b, col)) and _x(b, col) > 0]
+                    rat = [x for x in rat if np.isfinite(x)]
+                    row[f'{col}_ratio_arm_over_comp'] = float(np.median(rat)) if rat else np.nan; row[f'{col}_rungs_used'] = len(rat)
+                eqerr.append(row)
+    tables = dict(cells=cells, order=order, stability_limits=limits, equal_error=eqerr)
+    if print_:
+        print('# wall: ' + WALL_DEF_ARM + ' | ' + WALL_DEF_CMP + ' -- NOT the same measurement; compare walls with that in mind')
+        nn = sum(1 for c in cells if c['kind'] == 'comparator' and not np.isfinite(c['Cmeas']))
+        print(f'# comparator Cmeas: {nn} of {sum(1 for c in cells if c["kind"] == "comparator")} comparator rows have no Cmeas-compatible timer split (Cmeas_source says why)')
+        print('\n== order per method x setting ==\n' + _fmt(order, 3)); print('\n== stability per method x setting ==\n' + _fmt(limits, 6))
+        print('\n== cost at equal error, arm / comparator, per setting ==\n' + _fmt(eqerr, 3))
+    if csv_prefix:
+        os.makedirs(os.path.dirname(os.path.abspath(csv_prefix)), exist_ok=True)
+        for name, t in tables.items():
+            p = f'{csv_prefix}_{name}.csv'; cols = list(t[0].keys()) if t else []
+            with open(p, 'w', newline='') as fh:
+                w = csv.DictWriter(fh, fieldnames=cols); w.writeheader()
+                for r in t: w.writerow({k: _cell(v) for k, v in r.items()})
+            if print_: print('wrote', p)
+    if png_dir or pdf_dir:
+        stem = os.path.basename(csv_prefix) if csv_prefix else f'compare_{group}_M{M}'
+        fig_rows = [dict(c, arm=c['method']) for c in cells]
+        methods = sorted({c['method'] for c in cells if c['kind'] == 'v3_arm'}) + sorted({c['method'] for c in cells if c['kind'] == 'comparator'})
+        if fig_rows:
+            w = figure(fig_rows, stem, methods, png_dir=png_dir, pdf_dir=pdf_dir)
+            if print_: print('wrote', w)
+    return tables
+
+def main(a):
+    """the CLI (argv list without the program name); the M / group gate runs before any work"""
+    if not a: raise SystemExit(__doc__)
+    cmd = a[0]; opt = lambda k, d, f=str: f(a[a.index(k) + 1]) if k in a else d
+    fam = opt('--families', None); fam = fam.split(',') if fam else None; W = opt('--workers', 1, int)
+    group = opt('--group', 'val'); allow = '--allow-resolution-check-256' in a
+    if cmd in ('ladder', 'adaptive', 'compare'): M = check_group_M(group, opt('--M', 512, int), allow, f'evaluate {cmd}')
+    if cmd == 'ladder': return ladder(a[1], opt('--arms', DEFAULT_ARMS), M, fam, workers=W, group=group)
+    elif cmd == 'adaptive': return adaptive(a[1], opt('--arms', DEFAULT_ARMS), M, [float(x) for x in opt('--tols', '1e-4,1e-5,1e-6,1e-7,1e-8').split(',')], fam, workers=W, group=group)
+    elif cmd == 'compare':
+        if '--comparators' not in a or '--group' not in a: raise SystemExit('evaluate compare: --group and --comparators <rows dir of the group> are required')
+        return compare(a[1], group, M, opt('--comparators', None), opt('--csv-prefix', None), opt('--png-dir', None), opt('--pdf-dir', None), fam)
+    elif cmd == 'summarize': return summarize(a[1], a[2] if len(a) > 2 and not a[2].startswith('--') else None, base=opt('--base', 'base'), csv_prefix=opt('--csv-prefix', None))
+    elif cmd == 'figure':
+        arms = opt('--arms', None); print('wrote', figure(a[1], a[2], arms.split(',') if arms else None, opt('--tol', None), opt('--png-dir', None), opt('--pdf-dir', None)))
+    else: raise SystemExit(f'evaluate: command must be ladder / adaptive / compare / summarize / figure, got {cmd!r}')
+
+if __name__ == '__main__': main(sys.argv[1:])

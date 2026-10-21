@@ -113,7 +113,20 @@ def test_settings():
                ('F4', dict(M=128, r=5.0, a=1.35, eps=0.04, kappa0=0.04, n_exp=1.0), ('tol', 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8))]
     # T7 extended to M = 1024 (Sanaa R13 / comparator-lane spec §4, 19 Oct night): the same three physics at M = 512 and 1024
     T['T7'] += [(fam, dict(kw, M=M), lad) for fam, kw, lad in list(T['T7']) for M in (512, 1024)]
+    # v3 round 2 (21 Oct): the T1 / T5 physics exactly (same kwargs, same exponents; their M = 128 duplicates collapsed) at
+    # M = 512, 1024, 2048, on the CAMPAIGN ladder -- the ladder the existing T1 / T5 comparator rows ran (group.py runs
+    # campaign_ladder() whatever the setting carries; evaluate.py uses it for every test group), so arms and comparators share Nt
+    T['T1hiM'] = _hiM(T['T1']); T['T5hiM'] = _hiM(T['T5'])
     return T
+
+HIM_M = (512, 1024, 2048)
+def _hiM(group):
+    """the distinct physics of a group (M dropped, first-seen order) at every M of HIM_M, campaign ladder"""
+    phys = []
+    for fam, kw, _ in group:
+        p = (fam, {k: v for k, v in kw.items() if k != 'M'})
+        if p not in phys: phys.append(p)
+    return [(fam, dict(kw, M=M), CAMPAIGN_LADDER) for M in HIM_M for fam, kw in phys]
 
 # ------------------------------------------------------------------ legacy (18 Oct data families, for the regression tests) ---
 def legacy_settings(split):

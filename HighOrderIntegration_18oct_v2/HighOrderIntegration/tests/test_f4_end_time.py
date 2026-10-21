@@ -35,7 +35,7 @@ def test_test_groups_inherit_t5():
     for g, S in T.items():
         for f, kw, _ in S:
             if f == 'F4': n += 1; assert splits.make_equation(f, kw).T == 5.0, g
-    assert n == 6                                                                         # T1 (2 settings), T2 (1), T7 (3: M 128, 512, 1024 - T7 extended to M = 1024, R13)
+    assert n == 9                                                                         # T1 (2 settings), T2 (1), T7 (3: M 128, 512, 1024 - T7 extended to M = 1024, R13), T1hiM (3: M 512, 1024, 2048; v3 r2)
 
 def test_t2_and_t5_rows_never_share_a_label_or_a_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, 'RESULTS', str(tmp_path))
