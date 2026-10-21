@@ -106,3 +106,14 @@ def test_table_refuses_pairs_at_different_Nt(small, monkeypatch):
     if not HAVE_V2: monkeypatch.setattr(FT, 'ARMS', {'ML': 'SANAA5-num', 'exact': 'rHEM3'})
     FT.run('F1', 'ML', 0.5, Nt=8); FT.run('F1', 'exact', 0.5, Nt=12)
     with pytest.raises(SystemExit, match='differ in Nt'): FT.table()
+
+def test_M_option_default_unchanged_and_separate_folder(monkeypatch):
+    """M option (Sanaa 20 Oct, M = 1024 runs): default 512 = the original setting and folder; any other M changes only M and the folder"""
+    assert FT.M == 512 and FT._dir('json').endswith(os.path.join('json', 'fullT'))
+    s512 = FT.setting('F4')[1]; monkeypatch.setattr(FT, 'M', 1024); s1024 = FT.setting('F4')[1]
+    assert s1024 == dict(s512, M=1024) and FT.equation('F4').n == 1024 and FT._dir('json').endswith(os.path.join('json', 'fullT_M1024'))
+
+def test_input_cost_column():
+    r = dict(nfeat=10, nfeat_start=0, nfft=4, nrfft=6, nfft_start=0, nrfft_start=0, us_per_feat=30.0, us_per_fft=5.0, us_per_f=100.0)
+    assert math.isclose(FT.input_cost_nostart(r), (10 * 30 + 10 * 5) / 100)
+    assert FT.input_cost_nostart(dict(r, nfeat=0, nfft=0, nrfft=0)) == 0.0

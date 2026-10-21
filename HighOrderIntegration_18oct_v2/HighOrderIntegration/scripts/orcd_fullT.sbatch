@@ -13,7 +13,7 @@
 # usage (from the deploy root, i.e. the folder holding HighOrderIntegration/; logs/ is created here):
 #   ARM=ML    PR=0.5        HOI_MODELS=<dir with estimator3_v2, predictor3_v2> sbatch scripts/orcd_fullT.sbatch
 #   ARM=exact PR=0.5 REFS=1 HOI_MODELS=<same> sbatch scripts/orcd_fullT.sbatch     # REFS=1: + the 5 Radau references, AFTER the runs
-#   (ARM unset = both arms)
+#   (ARM unset = both arms; M=<n> = the grid, default 512; M != 512 writes to results/validation/*/fullT_M<n>)
 # then the table (anywhere the results are): python3 -m HighOrderIntegration.ml.validation.fullT table
 set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"; mkdir -p logs
@@ -26,14 +26,14 @@ ROOT_REAL=$(realpath -m "$HOI_ROOT")
 if [ -z "$ROOT_REAL" ] || [ "$ROOT_REAL" = "/" ]; then echo "refusing HOI_ROOT=$HOI_ROOT (resolves to '$ROOT_REAL')" >&2; exit 2; fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 for f in estimator3_v2 predictor3_v2; do test -f "$HOI_MODELS/$f/weights.pkl" || { echo "missing $HOI_MODELS/$f/weights.pkl" >&2; exit 2; }; done
-echo "job=$SLURM_JOB_ID node=$(hostname) ARM=${ARM:-ML exact} PR=$PR REFS=${REFS:-0} HOI_ROOT=$ROOT_REAL HOI_MODELS=$HOI_MODELS python=$(command -v python3) gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | tr '\n' ';')"
+echo "job=$SLURM_JOB_ID node=$(hostname) ARM=${ARM:-ML exact} PR=$PR M=${M:-512} REFS=${REFS:-0} HOI_ROOT=$ROOT_REAL HOI_MODELS=$HOI_MODELS python=$(command -v python3) gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | tr '\n' ';')"
 nbad=0
 for fam in F1 F2 F3 F4 F6; do
   for arm in ${ARM:-ML exact}; do
-    python3 -m HighOrderIntegration.ml.validation.fullT run "$fam" "$arm" "$PR" || { echo "RUN FAILED $fam $arm $PR"; nbad=$((nbad+1)); }
+    python3 -m HighOrderIntegration.ml.validation.fullT run "$fam" "$arm" "$PR" M="${M:-512}" || { echo "RUN FAILED $fam $arm $PR"; nbad=$((nbad+1)); }
   done
 done
 if [ "${REFS:-0}" = "1" ]; then
-  for fam in F1 F2 F3 F4 F6; do python3 -m HighOrderIntegration.ml.validation.fullT ref "$fam" || { echo "REF FAILED $fam"; nbad=$((nbad+1)); }; done
+  for fam in F1 F2 F3 F4 F6; do python3 -m HighOrderIntegration.ml.validation.fullT ref "$fam" M="${M:-512}" || { echo "REF FAILED $fam"; nbad=$((nbad+1)); }; done
 fi
 echo "done: $nbad failed"; exit $(( nbad > 0 ))

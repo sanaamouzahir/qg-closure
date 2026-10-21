@@ -39,8 +39,9 @@ FINITENESS GUARD (L018): every accepted step and the start history are checked; 
 
   python -m HighOrderIntegration.ml.validation.fullT probe <family>                  Nt rule (prints, writes json/fullT/probe_<family>.json)
   python -m HighOrderIntegration.ml.validation.fullT ref <family>                    Radau reference at T (npz/fullT/ref__<family>.npz)
-  python -m HighOrderIntegration.ml.validation.fullT run <family> <ML|exact> <picard_rate> [Nt=<n>]
-  python -m HighOrderIntegration.ml.validation.fullT table
+  python -m HighOrderIntegration.ml.validation.fullT run <family> <ML|exact> <picard_rate> [Nt=<n>] [M=<n> | --M <n>]
+  python -m HighOrderIntegration.ml.validation.fullT table [M=<n>]
+  (every command takes M=<n>, default 512; M != 512 writes to the folders fullT_M<n>, so the M = 512 results are untouched)
 Outputs: results/validation/{csv,json}/fullT/<family>__<arm>__pr<rate>.{csv,json}, states results/validation/npz/fullT/,
 table results/validation/{csv,json,md}/fullT/fullT_table.*"""
 import os, sys, csv, json, math, time, socket, subprocess, numpy as np
@@ -55,7 +56,8 @@ from ...benchmark import instrument as INS
 from ... import paths
 
 FAMILIES = ('F1', 'F2', 'F3', 'F4', 'F6')
-M = 512
+M = 512                 # the grid of the runs (CLI M=<n> / --M <n>; Sanaa 20 Oct: 1024 as well). Default 512 = the original runs
+VAL_M = 512             # the validation setting is looked up at this M; any other M = the same physics on that grid
 ARMS = {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3'}
 PICARD_RATES = (0.5, 0.9)
 NT_CHOICE = {'F1': 6, 'F2': 6, 'F3': 24, 'F4': 48, 'F6': 12}       # probe, 20 Oct (laptop, 49a1d373 code + v2 nets)
@@ -74,9 +76,10 @@ class NonFiniteState(RuntimeError):
     pass
 
 def setting(family):
-    """(family, kwargs) of the FIRST validation setting of the family at M = 512 (splits.settings('val') order)"""
+    """(family, kwargs) of the FIRST validation setting of the family at VAL_M = 512 (splits.settings('val') order), on the
+    grid M (M = 512: the setting itself; any other M: the same physics with only M changed)"""
     for fam, kw, _ in splits.settings('val'):
-        if fam == family and kw.get('M') == M: return fam, dict(kw)
+        if fam == family and kw.get('M') == VAL_M: return fam, dict(kw, M=M)
     raise KeyError(family)
 
 def equation(family):
@@ -86,7 +89,7 @@ def make(arm, eq, picard_rate):
     """a fresh integrator of the arm on the v5 back-end; picard_rate is the ONLY option added to the registry entry"""
     return REGISTRY[ARMS[arm]](eq, backend=Banded, picard_rate=float(picard_rate))
 
-def _dir(ext): return paths.results_dir('validation', ext, 'fullT')
+def _dir(ext): return paths.results_dir('validation', ext, 'fullT' if M == 512 else f'fullT_M{M}')     # M = 512: unchanged folder
 def _tag(family, arm, pr): return f'{family}__{arm}__pr{float(pr):g}'
 
 def gpu_type():
@@ -190,7 +193,7 @@ def run(family, arm, picard_rate, Nt=None, write=True, repeats=None):
     row['Cmeas'] = SP.measured_cost(c, tau)
     if cs:
         row['Cmeas_start'] = SP.measured_cost(cs, tau); row['Cmeas_nostart'] = SP.measured_cost(_sub(c, cs), tau)
-        for k in ('nf', 'nJ', 'nL', 'nS', 'nNN', 'nfeat', 'nnewton'): row[f'{k}_start'] = int(cs[k])
+        for k in ('nf', 'nJ', 'nL', 'nS', 'nNN', 'nfeat', 'nfft', 'nrfft', 'nnewton'): row[f'{k}_start'] = int(cs[k])
     else: row['Cmeas_start'] = row['Cmeas_nostart'] = math.nan
     row['timer_coverage'] = 'ok' if not (bad := SP.coverage(nn, c)) else 'MISMATCH ' + '; '.join(f'{k}: timed {a} counted {b}' for k, a, b in bad)
     row['t_timed_s'] = float(sum(tt.values())); row['t_other_s'] = w['wall'] - row['t_timed_s']
@@ -254,17 +257,29 @@ def probe(family, write=True):
             return Nt, log
     return None, log
 
+def input_cost_nostart(r):
+    """the measured cost of the ML INPUT BUILDING after the start (f-units): (feature constructions nfeat x tau_feat + transforms
+    (nfft + nrfft) x tau_fft) / tau_f, the post-start counts, the run's own per-call times (the same tau as Cmeas). 0 for a run
+    without features (the exact arm). Rows written before the *_start fft counters existed: the start's fft count is taken as 0
+    (the ramp start builds no ML input: nfeat_start = 0 is checked)."""
+    nfe = int(r['nfeat']) - int(r.get('nfeat_start', 0)); nft = int(r['nfft']) + int(r['nrfft']) - int(r.get('nfft_start', 0)) - int(r.get('nrfft_start', 0))
+    if 'nfft_start' not in r and int(r.get('nfeat_start', 0)) != 0: return math.nan
+    c = 0.0
+    if nfe: c += nfe * float(r['us_per_feat'])
+    if nft: c += nft * float(r['us_per_fft'])
+    return c / float(r['us_per_f']) if c else 0.0
+
 def ml_vs_exact(u_ml, u_ex):
     """||u_ML(T) - u_exact(T)||_2 / ||u_exact(T)||_2 (nan when either state is missing or non-finite)"""
     if u_ml is None or u_ex is None or u_ml.size == 0 or u_ex.size == 0 or not (np.all(np.isfinite(u_ml)) and np.all(np.isfinite(u_ex))): return math.nan
     return float(np.linalg.norm(u_ml - u_ex) / np.linalg.norm(u_ex))
 
 TABLE_COLS = ('family', 'Nt', 'arm', 'scheme', 'picard_rate', 'theta', 'dt', 'T', 'err_ML_vs_exact', 'err_vs_radau', 'stable', 'reason',
-              'Cmeas', 'Cmeas_start', 'Cmeas_nostart', 'Cwall', 'Cwall_nostart', 'wall', 'wall_start', 'wall_nostart', 'wall_min', 'wall_nostart_min',
+              'Cmeas', 'Cmeas_start', 'Cmeas_nostart', 'Cmeas_input_nostart', 'Cmeas_nostart_noinput', 'Cwall', 'Cwall_nostart', 'wall', 'wall_start', 'wall_nostart', 'wall_min', 'wall_nostart_min',
               'wall_instr', 'passes_per_step', 'picard_per_step', 'npredfb', 'nmloff', 'nsubfb', 'nrej', 'nstartrej', 'ninadm', 'nfail',
               'pred_used', 'pred_calls', 'est_used', 'nsteps',
               'nf', 'nft', 'nJ', 'nL', 'nS', 'nSJ', 'nlin', 'nphi', 'nNN', 'nMAC', 'nfeat', 'nfft', 'nrfft', 'nS_in_phi',
-              'nf_start', 'nJ_start', 'nL_start', 'nS_start', 'nNN_start',
+              'nf_start', 'nJ_start', 'nL_start', 'nS_start', 'nNN_start', 'nfeat_start',
               'us_per_f', 'us_per_ft', 'us_per_J', 'us_per_L', 'us_per_S', 'us_per_SJ', 'us_per_lin', 'us_per_phi', 'us_per_NN', 'us_per_feat', 'us_per_fft',
               't_other_s', 'timer_coverage', 'same_as_instrumented', 'repeats', 'backend', 'jac_bw', 'stop_bound', 'threads', 'node', 'cpu_model', 'gpu_type', 'commit', 'slurm_job', 'params')
 
@@ -294,6 +309,7 @@ def table():
             for arm in ARMS:
                 if arm not in st: continue
                 r, u = st[arm]; r['err_ML_vs_exact'] = e
+                r['Cmeas_input_nostart'] = input_cost_nostart(r); r['Cmeas_nostart_noinput'] = float(r['Cmeas_nostart']) - r['Cmeas_input_nostart']
                 if r.get('rejected_regime') and r['stable']: r['stable'] = False; r['reason'] = r['reason'] or 'rejected regime'   # rows of d7c9ed07 (stable without rr)
                 if not r.get('same_as_instrumented', True) and 'tau invalid' not in r['reason']: r['reason'] = (r['reason'] + '; ' if r['reason'] else '') + 'counts/state differ between repeats: tau invalid'
                 if uref is not None:                       # recomputed from the stored states: the run order vs `ref` does not matter
@@ -318,7 +334,11 @@ def table():
 
 def main(argv):
     if not argv: raise SystemExit(__doc__)
+    global M
+    argv = list(argv)
+    if '--M' in argv: j = argv.index('--M'); argv[j:j + 2] = [f'M={argv[j + 1]}']
     cmd = argv[0]; kv = dict(a.split('=', 1) for a in argv[1:] if '=' in a); pos = [a for a in argv[1:] if '=' not in a]
+    if 'M' in kv: M = int(kv['M'])
     if cmd in ('run', 'probe') and any(os.environ.get(v, '') != '1' for v in INS.THREAD_VARS):
         raise SystemExit('threads must be 1: export OMP_NUM_THREADS=MKL_NUM_THREADS=OPENBLAS_NUM_THREADS=1')
     if cmd == 'run':
