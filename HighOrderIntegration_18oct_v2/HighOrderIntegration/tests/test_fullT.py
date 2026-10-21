@@ -24,7 +24,7 @@ def test_settings_are_the_first_validation_setting_and_arms():
         f, kw = FT.setting(fam); assert f == fam and kw['M'] == 512
     assert FT.setting('F4')[1]['T'] == 2.0 and FT.equation('F4').T == 2.0          # the validation data's T, not the T = 5 default
     assert FT.setting('F3')[1]['case'] == 'smooth' and FT.setting('F3')[1]['n_exp'] == 0.0
-    assert FT.ARMS == {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3', 'mlPred': 'SANAA5-mlPred', 'mlEst': 'SANAA5-mlEst-v2'} and set(FT.NT_CHOICE) == set(FT.FAMILIES)
+    assert FT.ARMS == {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3', 'mlPred': 'SANAA5-mlPred', 'mlEst': 'SANAA5-mlEst-v2', 'noML': 'SANAA5-noML', 'mlEstR': 'SANAA5-noML', 'num': 'SANAA5-num'} and set(FT.NT_CHOICE) == set(FT.FAMILIES)
     for fam, nt in FT.NT_CHOICE.items():
         assert nt in (4, 6, 8, 12, 16, 24, 32, 48, 64, 96) and set(FT.NT_REJECTED[fam]) == {n for n in (4, 6, 8, 12, 16, 24, 32, 48, 64, 96) if n < nt}
 
@@ -139,3 +139,15 @@ def test_trace_is_consistent_and_off_by_default(arm, small):
     for x in steps: assert x['stop_pass'] >= 0 and math.isclose(x['threshold'], x['e_prev_used'] * meta['theta'])
     for p in passes: assert p['stopped'] == (p['lhs'] <= p['threshold'] or p['stopped_by'] == 'floor')
     assert not os.path.exists(os.path.join(FT._dir('csv'), 'trace', 'never'))       # nothing else written by run()
+
+def test_two_by_two_arms_at_theta_02():
+    """the 2 x 2 on the rational base at theta 0.2 + the quintic base: predictor / estimator / theta of every arm"""
+    eq = FT.equation('F1'); want = dict(noML=('rational', 'exact'), num=('quintic', 'exact'), mlPred=('ml3', 'exact'), ML=('ml3', 'ml'), mlEstR=('rational', 'ml'), mlEst=('quintic', 'ml'))
+    for arm, (pred, est) in want.items():
+        if est == 'ml' or pred == 'ml3':
+            if not HAVE_V2: continue
+        s = FT.make(arm, eq, 0.5)
+        assert (s.opts.get('pred', 'rational'), s.opts.get('est', 'exact'), s.opts['E1']) == (pred, est, 0.2), arm
+    if HAVE_V2:
+        a, b = FT.make('mlEstR', eq, 0.5), FT.make('noML', eq, 0.5)
+        assert {k: v for k, v in a.opts.items() if k not in ('est', 'est_model')} == b.opts and FT.nets_of('mlEstR', a) == ('estimator3_v2', '')

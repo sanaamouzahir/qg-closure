@@ -62,7 +62,12 @@ VAL_M = 512             # the validation setting is looked up at this M; any oth
 ARMS = {'ML': 'SANAA5-ML-v2', 'exact': 'rHEM3',
         # attribution arms (Sanaa 20 Oct), theta 0.2 like the ML arm: mlPred = the v2 predictor + the exact embedded estimate;
         # mlEst = the v2 estimator + the QUINTIC action-free predictor (the registry's SANAA5-mlEst predictor; not the rational one)
-        'mlPred': 'SANAA5-mlPred', 'mlEst': 'SANAA5-mlEst-v2'}
+        'mlPred': 'SANAA5-mlPred', 'mlEst': 'SANAA5-mlEst-v2',
+        # the clean 2 x 2 at theta 0.2 on the RATIONAL base (Sanaa 20 Oct): noML = rational + exact estimate (the exact arm at the
+        # ML theta); mlEstR = rational + the v2 estimator (SANAA5-noML with est='ml', est_model='estimator3_v2': ARM_OPTS);
+        # with mlPred (net, falling back to rational) and ML. num = quintic + exact estimate (what the quintic base alone does).
+        'noML': 'SANAA5-noML', 'mlEstR': 'SANAA5-noML', 'num': 'SANAA5-num'}
+ARM_OPTS = {'mlEstR': dict(est='ml', est_model='estimator3_v2')}     # options an arm adds to its registry entry (besides picard_rate)
 # SANAA5-mlPred names the 18 Oct predictor (pred_model 'small_h3'); its v2 net is selected HERE, at construction only (the
 # HOI_NET_MAP mechanism, paths.NET_MAP, applied in-process and restored), so no environment variable can leak into other arms
 ARM_NET_MAP = {'mlPred': {'predictor3_small_h3': 'predictor3_v2'}}
@@ -96,7 +101,7 @@ def make(arm, eq, picard_rate):
     """a fresh integrator of the arm on the v5 back-end; picard_rate is the ONLY option added to the registry entry (the nets of
     the arm: ARM_NET_MAP during construction, where rhem3 loads them)"""
     old = dict(paths.NET_MAP); paths.NET_MAP.update(ARM_NET_MAP.get(arm, {}))
-    try: return REGISTRY[ARMS[arm]](eq, backend=Banded, picard_rate=float(picard_rate))
+    try: return REGISTRY[ARMS[arm]](eq, backend=Banded, picard_rate=float(picard_rate), **ARM_OPTS.get(arm, {}))
     finally: paths.NET_MAP.clear(); paths.NET_MAP.update(old)
 
 def nets_of(arm, s):
@@ -191,7 +196,7 @@ def run(family, arm, picard_rate, Nt=None, write=True, repeats=None):
         ux = x[0]; return SP.counter_values(x[1].c) == c and x[2]['pred_used'] == st['pred_used'] and ((u is None and ux is None) or (u is not None and ux is not None and np.array_equal(u, ux)))
     all_same = all(same(x) for x in I[1:] + P)
     en, pn = nets_of(arm, s)
-    row = dict(family=family, arm=arm, scheme=ARMS[arm], est_net=en, pred_net=pn, physics=physics_label(eq), params=json.dumps(setting(family)[1]),
+    row = dict(family=family, arm=arm, scheme=ARMS[arm], arm_opts=json.dumps(ARM_OPTS.get(arm, {})), predictor=s.opts.get('pred', 'rational'), estimator=s.opts.get('est', 'exact'), est_net=en, pred_net=pn, physics=physics_label(eq), params=json.dumps(setting(family)[1]),
                M=M, n=eq.n, Nt=Nt, dt=eq.T / Nt, T=float(eq.T), picard_rate=pr, picard_rate_opt=s.opts.get('picard_rate'),
                theta=float(s.opts.get('E1', 0.1)), stop_bound=s.opts.get('stop_bound', 'q'), backend=s.lin.name,
                jac_bw=getattr(eq, 'jac_bw', None))
@@ -360,7 +365,7 @@ def trace(family, arm, picard_rate, Nt=None, write=True):
     except Exception as e: u = None; fail = f'{type(e).__name__}: {str(e)[:120]}'
     finally: sys.settrace(None)
     same = bool(u is not None and u_ref_run is not None and np.array_equal(u, u_ref_run))
-    meta = dict(family=family, arm=arm, scheme=ARMS[arm], est_net=nets_of(arm, s)[0], pred_net=nets_of(arm, s)[1], Nt=Nt, M=M, T=float(eq.T),
+    meta = dict(family=family, arm=arm, scheme=ARMS[arm], predictor=s.opts.get('pred', 'rational'), estimator=s.opts.get('est', 'exact'), est_net=nets_of(arm, s)[0], pred_net=nets_of(arm, s)[1], Nt=Nt, M=M, T=float(eq.T),
                 picard_rate=pr, theta=float(s.opts.get('E1', 0.1)), trace_same_traj=same, fail=fail, n_steps=len(steps), n_passes=len(passes),
                 commit=INS.git_hash(), node=socket.gethostname())
     if write:
@@ -376,7 +381,7 @@ def ml_vs_exact(u_ml, u_ex):
     if u_ml is None or u_ex is None or u_ml.size == 0 or u_ex.size == 0 or not (np.all(np.isfinite(u_ml)) and np.all(np.isfinite(u_ex))): return math.nan
     return float(np.linalg.norm(u_ml - u_ex) / np.linalg.norm(u_ex))
 
-TABLE_COLS = ('family', 'Nt', 'arm', 'scheme', 'picard_rate', 'theta', 'dt', 'T', 'err_ML_vs_exact', 'err_arm_vs_exact', 'err_vs_radau', 'stable', 'reason',
+TABLE_COLS = ('family', 'Nt', 'arm', 'scheme', 'arm_opts', 'predictor', 'estimator', 'picard_rate', 'theta', 'dt', 'T', 'err_ML_vs_exact', 'err_arm_vs_exact', 'err_vs_radau', 'stable', 'reason',
               'Cmeas', 'Cmeas_start', 'Cmeas_nostart', 'Cmeas_input_nostart', 'Cmeas_nostart_noinput', 'Cwall', 'Cwall_nostart', 'wall', 'wall_start', 'wall_nostart', 'wall_min', 'wall_nostart_min',
               'wall_instr', 'passes_per_step', 'picard_per_step', 'npredfb', 'nmloff', 'nsubfb', 'nrej', 'nstartrej', 'ninadm', 'nfail',
               'pred_used', 'pred_calls', 'est_used', 'nsteps',
