@@ -5,6 +5,7 @@ imports EVERY package module the two jobs can reach, before any stage runs, so a
 seconds with its name instead of hours in:
   scripts/submit_cost_v1_comparators_and_v2.sh                         (prices CLI, recost_v2_fullT, comparators, group, perf_plots, ledger)
   scripts/submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_fullT.sh    (evaluate and everything it calls)
+  scripts/submit_recost_old_bigM.sh                                    (recost_old_bigM driver + summary)
 
   python -m HighOrderIntegration.benchmark.import_gate                 # static closure of the deployed files (exit 2 if a module
                                                                        # any import names is absent), then import every module
@@ -25,6 +26,8 @@ PKG = 'HighOrderIntegration'
 # the modules the two job scripts execute (python -m targets + the inline python of the scripts)
 ENTRIES = [
     'HighOrderIntegration.benchmark.recost_v2_fullT',
+    'HighOrderIntegration.benchmark.recost_old_bigM',            # scripts/submit_recost_old_bigM.sh (recost lane)
+    'HighOrderIntegration.benchmark.recost_old_bigM_summary',
     'HighOrderIntegration.benchmark.prices',
     'HighOrderIntegration.benchmark.group',
     'HighOrderIntegration.benchmark.perf_plots',
@@ -49,6 +52,8 @@ MODULES = [
     'HighOrderIntegration.benchmark.perf_plots',
     'HighOrderIntegration.benchmark.prices',
     'HighOrderIntegration.benchmark.protocols',
+    'HighOrderIntegration.benchmark.recost_old_bigM',
+    'HighOrderIntegration.benchmark.recost_old_bigM_summary',
     'HighOrderIntegration.benchmark.recost_v2_fullT',
     'HighOrderIntegration.benchmark.refcache',
     'HighOrderIntegration.benchmark.stability_regions',
