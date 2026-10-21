@@ -249,3 +249,43 @@ def ndot_target(rec):
     """the ML-3 net target of one pass record: the remainder tangent (J - L) f = Jf - Lf (f_t stays exact; G's full
     Ndot = Jf + ft - Lf, rhem3.py G)"""
     return rec['Jf'] - rec['Lf']
+
+# ------------------------------------------------------------------ Stage A nets (20 Oct): ML-NP (step 1) and ML-N (step 2a) ----------
+def _velocity_field(eq, t, n):
+    """the advective velocity of the family at time t, cell-centred, or None (conduction families; Burgers: the state itself is
+    the velocity and is already an input through (u - u_n))"""
+    if hasattr(eq, 'a_face'):
+        af = np.asarray(eq.a_face(t)); return 0.5 * (af + np.roll(af, 1)) if af.size == n else None
+    return None
+
+def np_channels(Nq, Nm, Nn, hNdn, kappa, vel, h, dx, consts=None):
+    """ML-NP inputs (8 channels), the two cubic extrapolations of the rational predictor and their scale.
+    N^P_cubic = -1/2 Nq + 3 Nm - 3/2 Nn + 3 hNdn   (cubic through N_{n-2}, N_{n-1}, N_n, Ndot_n: coefficients.PRED3_N)
+    N^P_quad  = Nq - 3 Nm + 3 Nn                    (quadratic through the three N levels, exact to degree 2)
+    s_N = max|N^P_cubic - N^P_quad|, the third-derivative scale of N: the cubic's own O(h^4) remainder up to one power of h.
+    Channels: the three N levels and hNdn relative to Nn in units of s_N, the cubic/quadratic difference in units of s_N,
+    kappa/kappa_max, |vel|/max|vel| (zeros without a prescribed velocity), two constants log10 h and log10(4 h kappa_max/dx^2)
+    standardised by consts = (mu, sd) when given (FEATURES_v3 rule), else divided by 3 and 5."""
+    n = Nn.size
+    NPc = -0.5 * Nq + 3.0 * Nm - 1.5 * Nn + 3.0 * hNdn; NPq = Nq - 3.0 * Nm + 3.0 * Nn
+    hNdPc = -1.25 * Nq + 7.0 * Nm - 5.75 * Nn + 5.5 * hNdn
+    sN = max(float(np.abs(NPc - NPq).max()), 1e-300)
+    v = np.zeros(n) if vel is None else np.abs(vel) / (np.abs(vel).max() + 1e-300)
+    c = np.array([np.log10(h), np.log10(4.0 * h * kappa.max() / dx ** 2 + 1e-300)])
+    c = (c - consts[0]) / consts[1] if consts is not None else c / np.array([3.0, 5.0])
+    ch = np.stack([(Nq - Nn) / sN, (Nm - Nn) / sN, hNdn / sN, (NPc - NPq) / sN, kappa / (kappa.max() + 1e-300), v, np.full(n, c[0]), np.full(n, c[1])])
+    return ch, NPc, hNdPc, sN
+
+def pass_channels(dup, dup_prev, u, un, kappa, vel, h, dx, consts=None):
+    """ML-N inputs (8 channels) and the scale s = max|dup| of the Picard increment.
+    Channels: dup/s, dup_prev/s (zeros on the first pass), (u - u_n)/s_u with s_u = max|u - u_n|, kappa/kappa_max,
+    |vel|/max|vel|, three constants log10 h, log10(4 h kappa_max/dx^2), log10 C with C = max|vel| h/dx (the convective number;
+    -12 without a prescribed velocity); standardised by consts when given."""
+    n = u.size; s = max(float(np.abs(dup).max()), 1e-300); su = max(float(np.abs(u - un).max()), 1e-300)
+    vmax = 0.0 if vel is None else float(np.abs(vel).max())
+    v = np.zeros(n) if vel is None else np.abs(vel) / (vmax + 1e-300)
+    c = np.array([np.log10(h), np.log10(4.0 * h * kappa.max() / dx ** 2 + 1e-300), np.log10(vmax * h / dx + 1e-12)])
+    c = (c - consts[0]) / consts[1] if consts is not None else c / np.array([3.0, 5.0, 3.0])
+    dp = np.zeros(n) if dup_prev is None else dup_prev / s
+    ch = np.stack([dup / s, dp, (u - un) / su, kappa / (kappa.max() + 1e-300), v, np.full(n, c[0]), np.full(n, c[1]), np.full(n, c[2])])
+    return ch, s

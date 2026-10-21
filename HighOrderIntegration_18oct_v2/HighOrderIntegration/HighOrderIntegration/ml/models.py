@@ -153,3 +153,18 @@ def train(net, X, Y, Xv, Yv, epochs=200, batch=64, lr=2e-3, wd=1e-6, patience=30
         if ep == 80: opt.lr *= 0.3
     for p, q in zip(net.params(), best[1]): p[...] = q
     return best[0], hist
+
+# ------------------------------------------------------------------ Stage A (20 Oct): architectures by name, and a loader -------
+def build_arch(arch, cin, cout=1, rng=None):
+    """the named architectures of the Stage A nets (manifest field 'arch'). 'dil4': four periodic convolutions with dilations
+    1, 2, 4, 8 (receptive field 31 cells: the slow-mode correction of ML-N is a smoothing operator with a range of ~20 cells);
+    'small': the predictor's 3-layer net; both take cout outputs (ML-NP: 2, N^P and h Ndot^P)."""
+    rng = rng or np.random.default_rng(0)
+    if arch == 'dil4': return Net([Conv1dP(cin, 4, 3, rng, dil=1), Conv1dP(4, 4, 3, rng, dil=2), Conv1dP(4, 4, 3, rng, dil=4), Conv1dP(4, cout, 3, rng, act='none', dil=8)])
+    if arch == 'small': return Net([Conv1dP(cin, 4, 3, rng), Conv1dP(4, 4, 3, rng), Conv1dP(4, cout, 3, rng, act='none')])
+    raise ValueError(arch)
+
+def load_net(path):
+    """(net, meta) from a weights file whose meta carries 'arch', 'cin', 'cout' (Stage A nets)"""
+    d = pickle.load(open(path, 'rb')); meta = d['meta']
+    net = build_arch(meta['arch'], meta['cin'], meta.get('cout', 1)); net.load(path); return net, meta

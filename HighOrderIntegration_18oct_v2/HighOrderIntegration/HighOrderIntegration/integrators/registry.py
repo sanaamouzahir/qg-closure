@@ -27,6 +27,12 @@ REGISTRY = {
     'SANAA-auto': lambda p, **kw: RHEM2(p, E='deg3', solver='hybrid', est='ml', est_model='estimator_all', pred='auto', pred_model='tiny2_all', L_at='iterate', rho_first=False, est_check=32, first_step='estimate', **kw),
     # three-step order-5 member (17 Oct, night)
     'rHEM3': lambda p, **kw: RHEM3(p, solver='hybrid', **kw),
+    # Stage A arms (20 Oct): rHEM3 is the base; one ML insertion each, everything else exact. Base settings: 0.9 rate rule, exact stop bound.
+    'rHEM3-base': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact'), **kw}),   # kw may override (fullT passes picard_rate)
+    'rHEM3-NP': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact', pred='ml-np', pred_model='np3'), **kw}),                 # step 1: ML-NP (kw may override the model)
+    'rHEM3-N': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact', pass_net='passnet3'), **kw}),                             # step 2a: ML-N
+    'rHEM3-est': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact', est='ml', est_model='estimator3_v2', est_check=32, E1=0.2), **kw}),   # step 3: ML-2 (v2 estimator, ML_V3_PROGRAMME 2) + theta 0.2
+    'rHEM3-NPN': lambda p, **kw: RHEM3(p, **{**dict(solver='hybrid', picard_rate=0.9, stop_bound='exact', pred='ml-np', pred_model='np3', pass_net='passnet3', est='ml', est_model='estimator3_v2', est_check=32, E1=0.2), **kw}),   # Stage B: all three (v2 estimator)
     'rHEM3-quintic': lambda p, **kw: RHEM3(p, solver='hybrid', pred='quintic', **kw),
     'rHEM3-newton': lambda p, **kw: RHEM3(p, solver='newton', E1=None, **kw),
     'SANAA5-ML': lambda p, **kw: RHEM3(p, solver='hybrid', est='ml', est_model='estimator3', pred='ml3', pred_model='small_h3', L_at='iterate', est_check=32, first_step='estimate', E1=0.2, **kw),

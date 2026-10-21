@@ -94,7 +94,10 @@ STOP_RECORD_KEYS = ('rate0', 'npass', 'nd1', 'e_prev_used', 'theta')
 # fields: stop_bound = 0 ('q', the default) or 1 ('exact', q/(1-q) with the 0.9 cap), rate_stop = the rate the test used at
 # the accepting pass, stop_fac = its multiplier of ||du||. Records written before have none of them.
 STOP_BOUND_RECORD_KEYS = ('stop_bound', 'rate_stop', 'stop_fac')
-RECORD_KEYS = RECORD_KEYS_673D + STOP_RECORD_KEYS + STOP_BOUND_RECORD_KEYS
+# Stage A (20 Oct): Jf1 = J(u1) f(u1) + f_t(u1, t_{n+1}), the tangent at the accepted state, for the ML-NP target h Ndot(u1)
+# (ml/training/train_np.py). APPENDED like the fields above; records written before have none of it.
+STAGEA_RECORD_KEYS = ('Jf1',)
+RECORD_KEYS = RECORD_KEYS_673D + STOP_RECORD_KEYS + STOP_BOUND_RECORD_KEYS + STAGEA_RECORD_KEYS
 
 NDOT_ROOT_NAME = 'data_ndot'
 NDOT_KEYS = ('k', 'u', 'f', 'Lf', 'Jf', 'ft', 'kappa', 't', 'h', 'dx', 'e_prev', 'theta', 'Lfresh')

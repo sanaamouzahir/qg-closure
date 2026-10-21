@@ -53,6 +53,10 @@ class RHEM3(RHEM2):
         # theta, floor and 60-pass cap.
         sb = self.opts.get('stop_bound', 'q')
         if sb not in STOP_BOUNDS: raise ValueError(f'stop_bound={sb!r}: one of {STOP_BOUNDS}')
+        if self.opts.get('pred') == 'ml-np' or self.opts.get('pass_net'):          # Stage A nets (20 Oct): ML-NP (step 1), ML-N (step 2a)
+            from ...ml.models import load_net
+            if self.opts.get('pred') == 'ml-np': self._ml_np = load_net(model_path(self.opts.get('pred_model', 'np3')))
+            if self.opts.get('pass_net'): self._ml_pass = load_net(model_path(self.opts['pass_net']))
         if self.opts.get('est') == 'ml' or self.opts.get('pred') == 'ml3':
             import pickle as _pk
             from ...ml.models import Dense, Net, Conv1dP
@@ -129,7 +133,7 @@ class RHEM3(RHEM2):
             C = coeffs(*ratios_key(w1, w2)); EW1, EW0, EWm1, EWm2, EWd = C['EW1'], C['EW0'], C['EWm1'], C['EWm2'], C['EWd']
             ALPHA, PREDN, PREDND, QUIN, EWOM = C['ALPHA'], C['PRED_N'], C['PRED_ND'], C['QUINTIC'], [C['EWom']]; uniform = False; self.c.nvarstep += 1
         thE1 = self.opts.get('E1', 0.1); theta = thE1 if thE1 is not None else 0.1
-        L_un = self._L(un); S = [None]; S0 = [None]; fb0 = self.c.npredfb
+        L_un = self._L(un); S = [None]; S0 = [None]; fb0 = self.c.npredfb; self._pass_buf = []; self._dup_prev = None   # Stage A: per-pass records, previous Picard increment
         fform = self.opts.get('fform', True)
         class _D(dict):
             # N-vectors (N_k = f_k - L u_k, Ndot_n = (Jf + f_t)_n - L f_n) formed only when a path needs them (rational predictor, first-step estimate, record)
@@ -193,6 +197,13 @@ class RHEM3(RHEM2):
             d = setup0(); S[0] = d
             NP = self._comb([([PREDN[0]], d['Nq'], 1.0), ([PREDN[1]], d['Nm'], 1.0), ([PREDN[2]], d['Nn'], 1.0), ([PREDN[3]], d['Ndn'], h)])[0]
             hNdP = self._comb([([PREDND[0]], d['Nq'], 1.0), ([PREDND[1]], d['Nm'], 1.0), ([PREDND[2]], d['Nn'], 1.0), ([PREDND[3]], d['Ndn'], h)])[0]
+            if self.opts.get('pred') == 'ml-np' and uniform:
+                # ML-NP (Stage A, step 1): the net corrects the cubic extrapolations of N and h Ndot; the E^-1 action below is unchanged
+                from ...ml.features import np_channels, _velocity_field
+                net, meta = self._ml_np
+                ch, NPc, hNdPc, sN = self._feat(lambda: np_channels(d['Nq'], d['Nm'], d['Nn'], h * d['Ndn'], self._diffusivity(un), _velocity_field(self.p, tn1, self.n), h, getattr(self.p, 'dx', 1.0), meta.get('consts')))   # whole build timed (t_feat)
+                out = self._nn(net, ch[None, :, :])[0]; self.c.nMAC += meta['macs_per_point'] * self.n
+                NP = NP + sN * out[0]; hNdP = hNdP + sN * out[1]
             itol('pred'); return d['Einv'].apply(d['r'] + self._horner(d['Xv'], self._comb([(EW1, NP, h), (EWd, hNdP, h)])))
         pmode = self.opts.get('pred', 'rational')
         if pmode == 'auto': pmode = self._auto_choice()
@@ -237,6 +248,9 @@ class RHEM3(RHEM2):
         sbound = self.opts.get('stop_bound', 'q')
         def corrections(uP, fb_on_switch=False):
             stop.clear()
+            # Stage A data lane: the passes of an abandoned attempt (other L, other start) are not paired with this attempt's u*
+            tmode = self.opts.get('pass_tight') is not None and self.opts.get('record_passes') is not None
+            if tmode: self._pass_buf = []; self._tight_res = np.nan
             if not use_stop or solver == 'newton': return newton(G, Jg, uP, self.lin, **kw)[0]
             d = S[0]; L = d['L']; u = uP.copy(); nu = 1.0 + np.linalg.norm(u); g = G(u); nd_prev = 0.0; mode = 'picard'; self.lin.begin_newton(Jg, None, jmv)
             refreshed = 0; m_and = int(self.opts.get('anderson', 0)); AR, AF, r_prev, F_prev = [], [], None, None
@@ -245,6 +259,10 @@ class RHEM3(RHEM2):
                 if mode == 'picard':
                     dup = -g; ndp = np.linalg.norm(dup); rho = (ndp / nd_prev if nd_prev > 0 else 0.0) if it > 0 else 0.0
                     if solver == 'hybrid' and rho > picard_rate:
+                        if tmode and nd_prev <= 1e3 * self.opts['pass_tight'] * nu:
+                            # data lane: a rate test failing within 1e3 x pass_tight of the fixed point is round-off, not divergence:
+                            # the iterate is u* (its residual is recorded as ustar_res); production runs never take this branch
+                            self._tight_res = nd_prev / nu; return u
                         # fallback to the rational predictor only when the iteration is clearly worse than its usual contraction
                         # (a slow rate that the carried rate already shows is the iteration's, not the predictor's)
                         if fb_on_switch and rho > max(picard_rate, 2.0 * self.crate_p): self._fb_reason = ('rate', it, rho); raise _PredFallback()
@@ -257,6 +275,16 @@ class RHEM3(RHEM2):
                             mode = 'newton'; self.c.nswitch += 1
                 if mode == 'picard':
                     du = dup; self.c.npicard += 1; rate = min(1.0, self.crate_p) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
+                    if self.opts.get('record_passes') is not None:
+                        # per-pass record (Stage A data lane): the iterate, the Picard increment, the previous increment; u* is added at the end of the step
+                        self._pass_buf.append(dict(t=float(tn), k=it, u=u.copy(), dup=dup.copy(), dup_prev=(None if it == 0 else self._pass_buf[-1]['dup']), rate=float(rate)))
+                    if self.opts.get('pass_net'):
+                        # ML-N (Stage A, step 2a): the net corrects the Picard increment towards the Newton correction (I - Phi')^-1 dup
+                        from ...ml.features import pass_channels, _velocity_field
+                        net, meta = self._ml_pass
+                        ch, sc = self._feat(lambda: pass_channels(dup, (None if it == 0 else self._dup_prev), u, un, self._diffusivity(u), _velocity_field(self.p, tn1, self.n), h, getattr(self.p, 'dx', 1.0), meta.get('consts')))   # whole build timed
+                        du = dup + sc * self._nn(net, ch[None, :, :])[0, 0]; self.c.nMAC += meta['macs_per_point'] * self.n
+                    self._dup_prev = dup
                     if m_and > 0:                   # Anderson(m) mixing of the functional iteration (vector operations only, no extra actions)
                         r_k = dup; F_k = u + dup
                         if r_prev is not None:
@@ -267,6 +295,7 @@ class RHEM3(RHEM2):
                 else:
                     du = self.lin.newton_solve(G, Jg, u, g, None, jmv, None); rate = min(1.0, self.crate) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
                 u = u + du; nd = np.linalg.norm(du); self._last_delta = nd
+                if self.opts.get('pass_trace') is not None: self.opts['pass_trace'].append((float(tn), it, mode, float(rate), float(nd), float(theta * self.e_prev), refreshed))   # Stage A evaluation (off by default)
                 srate = rate                # the rate of the stop test, the same in both bounds (first pass: min(1, carried rate))
                 fac = stop_factor(srate, sbound)
                 if it == 0: stop['rate0'] = float(srate); stop['nd1'] = float(nd)
@@ -274,7 +303,10 @@ class RHEM3(RHEM2):
                     if mode == 'picard': self.crate_p = max(0.3 * self.crate_p, rate)
                     else: self.crate = max(0.3 * self.crate, rate)
                 if not np.all(np.isfinite(u)): raise RuntimeError('corrections diverged')
-                if fac * nd <= theta * self.e_prev or nd <= kw['tol'] * nu:
+                tight = self.opts.get('pass_tight')        # data lane (Stage A): converge well past the production stop so u* is the fixed point
+                if tight is not None and self.opts.get('record_passes') is not None:
+                    if nd <= tight * nu or it >= 58: self._tight_res = nd / nu; return u     # ustar_res > pass_tight: the 59-pass cap hit (recorded, not hidden)
+                elif fac * nd <= theta * self.e_prev or nd <= kw['tol'] * nu:
                     stop['npass'] = it + 1; stop['e_prev_used'] = float(self.e_prev); stop['rate_stop'] = float(srate); stop['stop_fac'] = float(fac); return u
                 # L refreshed at the iterate before the next correction: always ('iterate') or only when this correction did not
                 # contract fast ('adaptive': rate > refresh_rate; a refresh costs ~7 L-applications of set-up)
@@ -341,7 +373,14 @@ class RHEM3(RHEM2):
                                 e_prev_used=stop.get('e_prev_used', np.nan), theta=float(theta),
                                 # stop_bound (20 Oct): 0 = 'q', 1 = 'exact'; rate_stop = the (uncapped) rate the test used at the
                                 # accepting pass; stop_fac = its multiplier of ||du|| (rate, or q/(1-q)); nan when not stopped by the test
-                                stop_bound=STOP_BOUND_CODE[sbound], rate_stop=stop.get('rate_stop', np.nan), stop_fac=stop.get('stop_fac', np.nan)))
+                                stop_bound=STOP_BOUND_CODE[sbound], rate_stop=stop.get('rate_stop', np.nan), stop_fac=stop.get('stop_fac', np.nan),
+                                Jf1=Jfu.copy()))          # Jf1 (Stage A, 20 Oct): the tangent at u1, for the ML-NP target h Ndot(u1)
                 if passes is not None: rec[-1]['ndot_passes'] = passes      # not a RECORD_KEYS field: records.npz is unchanged
+            prec = self.opts.get('record_passes')
+            if prec is not None and uniform:
+                for q in self._pass_buf:
+                    prec.append(dict(q, h=h, t_step=float(tn), ustar=u.copy(), un=un.copy(), kappa=self._diffusivity(q['u']).copy(), dx=getattr(self.p, 'dx', 1.0), npass=len(self._pass_buf),
+                                     ustar_res=float(getattr(self, '_tight_res', np.nan))))
+            self._pass_buf = []
         return u
 
