@@ -82,6 +82,9 @@ if [ -n "${SLURM_JOB_ID:-}" ] && [ -n "${MODE:-}" ]; then
     np|passnet)
       NET=np3; ARCH=small; [ "$MODE" = passnet ] && { NET=passnet3; ARCH=dil4; }
       python3 -c 'import torch, numpy; print("torch", torch.__version__, "cuda", torch.cuda.is_available(), torch.cuda.device_count(), "numpy", numpy.__version__)'
+      # GPU gate (coordinator 20 Oct): a GPU job without a working CUDA must not train on the CPU silently
+      python3 -c 'import sys, torch; ok = torch.cuda.is_available() and float(torch.zeros(3, device="cuda").sum()) == 0.0; sys.exit(0 if ok else 3)' \
+        || { echo "ERROR: torch.cuda is not available on $(hostname) (venv $VENV): exit 3, nothing trained" >&2; exit 3; }
       nvidia-smi -L 2>/dev/null || true
       mkdir -p "$HOI_MODELS"
       if [ "$RESUME" != 1 ] && [ -e "$HOI_MODELS/$NET" ]; then BK="$HOI_MODELS/$NET.prev_$(date -u +%Y%m%dT%H%M%SZ)"; mv "$HOI_MODELS/$NET" "$BK"; echo "previous net moved to $BK"; fi
