@@ -12,6 +12,11 @@
 #               -> csv/compare_<G>_M<M>_*.csv + png/ pdf/. Missing (scheme, M) cells are logged, compare runs on what exists,
 #               and its done marker is NOT written until every comparator cell is complete (the next job re-runs compare).
 #   figure    : evaluate figure -> png/fig_<G>_M<M>.png, pdf/fig_<G>_M<M>.pdf
+#   prices    : STAGE 0 (cost lane), first and ALONE: evaluate prices -> the price table of every (family, M) the job needs
+#               ($PRICE_DIR/csv/prices_<F>_M<M>.csv, benchmark/prices.py, sequential, single thread); tables the comparator job
+#               already measured are REUSED, a missing one is measured with the same protocol. Every arm row then carries the
+#               new-definition Cmeas (ledger counts x price table), T_model, coverage, T_/C_<comp>, price_table(+sha256).
+#               Old-definition rows of an earlier job are moved to <rows>_olddef.csv and rerun (stage tags carry _cost-ledger1).
 #   --allow-resolution-check-256 adds groups T1 and T5 at M = 256 only (evaluation only: ladder, summarize, compare against
 #   the EXISTING T1 / T5 comparator rows in place, figure; comparators are never regenerated). --M itself refuses M < 512.
 # Usage (from anywhere; the job works from the bundle root):
@@ -26,6 +31,10 @@
 #                                  models/<NAME> holds a finished torch net (manifest.json + weights.pt); else logged + skipped; 'none' = off
 #   ... --tols 1e-4,1e-5,1e-6,1e-7,1e-8   (default)      --families F3,F4 (ladder/adaptive passthrough, default all)
 #   ... --slots 24 --pe smp --queue ib.q   (defaults; ibamd.q is refused; -l h_vmem only with --vmem 8G)
+#   ... --stage all|prices|eval    (default all = stage 0 prices then the evaluation; prices = stage 0 only; eval = no stage 0)
+#   ... --price-dir DIR            (default $RES/prices = $BUNDLE/data/comparators/testing/Step1_NoML_Step2_NNcorrection_Step3_NNest/prices,
+#                                  the SAME dir scripts/submit_cost_v1_comparators_and_v2.sh writes; tables reused, a missing one measured
+#                                  here with the same protocol)   --price-family-key 'F6=F1,...'
 #   ... --force                    rerun a stage whose done marker exists (evaluate still skips (arm, label) rows already in the CSV)
 #   VENV=<venv> ...                (default /gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env)
 # Every net named in --arms (keys *_net / *_model) must exist under models/ before the qsub.
@@ -160,27 +169,35 @@ PY
 plan() {
   local py="$1" pool="$2" M G
   PLAN_TAG=(); PLAN_NAME=(); PLAN_CMD=(); PLAN_DEP=(); PLAN_REQ=(); PLAN_TEE=(); PLAN_KIND=(); PLAN_GROUP=(); PLAN_M=()
+  if [ "$STAGE" = all ] || [ "$STAGE" = prices ]; then      # stage 0: ALONE, sequential, before any pool (no done marker check)
+    local A=("$py" -m "$PKGMOD.evaluate" prices --groups "$GROUPS_" --M "$MS" --price-dir "$PRICE_DIR" --arms "$ARMS")
+    [ -n "$PFK" ] && A+=(--price-family-key "$PFK"); [ -n "$FAMILIES" ] && A+=(--families "$FAMILIES"); [ "$RC256" = 1 ] && A+=(--allow-resolution-check-256)
+    PLAN_TAG+=("fullT_prices"); PLAN_NAME+=("prices_stage0"); PLAN_DEP+=(""); PLAN_REQ+=(""); PLAN_TEE+=(""); PLAN_KIND+=(prices)
+    PLAN_GROUP+=("-"); PLAN_M+=("$MS"); PLAN_CMD+=("$(printf '%q ' "${A[@]}")")
+  fi
+  [ "$STAGE" = prices ] && return 0
   for M in ${MS//,/ }; do for G in ${GROUPS_//,/ }; do plan_cell "$py" "$pool" "$G" "$M" ""; done; done
   if [ "$RC256" = 1 ]; then for G in T1 T5; do plan_cell "$py" "$pool" "$G" 256 --allow-resolution-check-256; done; fi
 }
 plan_cell() {   # py pool group M [--allow-resolution-check-256]
-  local py="$1" pool="$2" G="$3" M="$4" xf=() fam=() A sa st sc tl tg rows rtol cell adapt=0 ftol=() lt at
+  local py="$1" pool="$2" G="$3" M="$4" xf=() fam=() A sa st sc tl tg rows rtol cell adapt=0 ftol=() lt at pr=()
   [ -n "$5" ] && xf=("$5")
+  pr=(--price-dir "$PRICE_DIR"); [ -n "$PFK" ] && pr+=(--price-family-key "$PFK")
   sa="$(short_sha "$ARMS")"; st="$(short_sha "$TOLS")"; sc="$(short_sha "$COMP")"
   tl="${FAMILIES:+_fam-${FAMILIES//,/-}}"
   [ -n "$FAMILIES" ] && fam=(--families "$FAMILIES")
-  cell="${G}_M$M"; rows="$RES/csv/rows_$cell.csv"; rtol="$RES/csv/rows_tol_$cell.csv"; tg="${cell}_arms-$sa$tl"
+  cell="${G}_M$M"; rows="$RES/csv/rows_$cell.csv"; rtol="$RES/csv/rows_tol_$cell.csv"; tg="${cell}_arms-$sa${tl}_cost-ledger1"
   case ",$ADAPT_GROUPS," in *",$G,"*) adapt=1 ;; esac
   [ "$M" -lt 512 ] && adapt=0                                  # the resolution check is ladder-only
   add() { PLAN_TAG+=("$1"); PLAN_NAME+=("$2"); PLAN_DEP+=("$3"); PLAN_REQ+=("$4"); PLAN_TEE+=("$5"); PLAN_KIND+=("$6")
           PLAN_GROUP+=("$G"); PLAN_M+=("$M"); PLAN_CMD+=("$(printf '%q ' "${A[@]}")"); }
   # ======================= PYTHON INVOCATIONS (the only place the v3 evaluate CLI is spelled out; V3_R2_LANES item 3) =============
   lt="fullT_ladder_$tg"
-  A=("$py" -m "$PKGMOD.evaluate" ladder "$rows" --M "$M" --group "$G" "${xf[@]}" --arms "$ARMS" --workers "$pool" "${fam[@]}")
+  A=("$py" -m "$PKGMOD.evaluate" ladder "$rows" --M "$M" --group "$G" "${xf[@]}" --arms "$ARMS" --workers "$pool" "${fam[@]}" "${pr[@]}")
   add "$lt" "ladder_$cell" "" "" "" ladder
   if [ "$adapt" = 1 ]; then
     at="fullT_adaptive_${tg}_tols-$st"
-    A=("$py" -m "$PKGMOD.evaluate" adaptive "$rtol" --M "$M" --group "$G" --tols "$TOLS" --arms "$ARMS" --workers "$pool" "${fam[@]}")
+    A=("$py" -m "$PKGMOD.evaluate" adaptive "$rtol" --M "$M" --group "$G" --tols "$TOLS" --arms "$ARMS" --workers "$pool" "${fam[@]}" "${pr[@]}")
     add "$at" "adaptive_$cell" "" "" "" adaptive
     A=("$py" -m "$PKGMOD.evaluate" summarize "$rows" "$rtol" --csv-prefix "$RES/csv/summary_$cell")
     add "fullT_summarize_${tg}_tols-$st" "summarize_$cell" "$lt $at" "$rows $rtol" "" summarize
@@ -203,6 +220,8 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
 if [ "${MODE:-}" = job ]; then
   MS="$(dec "${MS_HEX:-}")"; ARMS="$(dec "${ARMS_HEX:-}")"; TOLS="$(dec "${TOLS_HEX:-}")"; FAMILIES="$(dec "${FAMILIES_HEX:-}")"; FORCE="${FORCE:-0}"
   GROUPS_="$(dec "${GROUPS_HEX:-}")"; ADAPT_GROUPS="$(dec "${ADAPT_HEX:-}")"; COMP="$(dec "${COMP_HEX:-}")"; RC256="${RC256:-0}"
+  PRICE_DIR="$(dec "${PRICE_DIR_HEX:-}")"; PFK="$(dec "${PFK_HEX:-}")"; STAGE="${STAGE:-all}"
+  [ -n "$PRICE_DIR" ] || die "job started without PRICE_DIR_HEX"
   [ -n "$MS" ] && [ -n "$ARMS" ] && [ -n "$TOLS" ] && [ -n "$GROUPS_" ] && [ -n "$COMP" ] || die "job started without MS_HEX / ARMS_HEX / TOLS_HEX / GROUPS_HEX / COMP_HEX"
   for m in ${MS//,/ }; do [ $((10#$m)) -ge 512 ] || die "M=$m < 512 in the job's M list (256 only through --allow-resolution-check-256)"; done
   THREADS=1
@@ -220,7 +239,8 @@ if [ "${MODE:-}" = job ]; then
   POOL="${NSLOTS:-${SLOTS:-1}}"
   hoi_banner "MODE=$MODE kind=$KIND" "M=$MS" "arms=$ARMS" "nets=${NETS:-none}" "tols=$TOLS" "families=${FAMILIES:-all}" \
              "groups=$GROUPS_" "adaptive groups=${ADAPT_GROUPS:-none}" "resolution check 256=$RC256" "comparators=$COMP" \
-             "pool=$POOL (NSLOTS=${NSLOTS:-unset})" "force=$FORCE" "HOI_DATA=$HOI_DATA" "HOI_MODELS=$HOI_MODELS"
+             "pool=$POOL (NSLOTS=${NSLOTS:-unset})" "force=$FORCE" "HOI_DATA=$HOI_DATA" "HOI_MODELS=$HOI_MODELS" \
+             "stage=$STAGE" "price dir=$PRICE_DIR" "price family key=${PFK:-identity}"
   # imports + versions: torch (v3 nets load in the scheme), matplotlib (figure)
   MODS="numpy scipy torch matplotlib"
   "$PYTHON" -c 'import sys, importlib
@@ -285,7 +305,7 @@ PY
   for i in "${!PLAN_TAG[@]}"; do
     tag="${PLAN_TAG[$i]}"; nm="${PLAN_NAME[$i]}"; cmd="${PLAN_CMD[$i]}"; tee_to="${PLAN_TEE[$i]}"
     forced=0; for dp in ${PLAN_DEP[$i]}; do [ -n "${RAN[$dp]:-}" ] && forced=1; done
-    if [ -f "$JSONDIR/done_$tag.json" ] && [ "$FORCE" != 1 ] && [ "$forced" = 0 ]; then
+    if [ "${PLAN_KIND[$i]}" != prices ] && [ -f "$JSONDIR/done_$tag.json" ] && [ "$FORCE" != 1 ] && [ "$forced" = 0 ]; then
       echo "skip     : $nm (done marker json/done_$tag.json; --force reruns)"; continue
     fi
     miss=""; for f in ${PLAN_REQ[$i]}; do [ -f "$f" ] || miss="$miss $f"; done
@@ -316,6 +336,9 @@ PY
     echo "---------------- $(date -u '+%Y-%m-%dT%H:%M:%SZ') $nm exit=$rc"
     RAN[$tag]=1
     [ "$rc" -gt "$RCMAX" ] && RCMAX=$rc
+    if [ "${PLAN_KIND[$i]}" = prices ] && [ "$rc" -ne 0 ]; then   # no priced rows without the tables: stop the job
+      write_json "$JSONDIR/provenance_${nm}_${JOB_ID:-$$}.json" "$nm" failed "$rc" "$cmd"; echo "ERROR: stage 0 (prices) failed: nothing evaluated"; break
+    fi
     if [ "$rc" -eq 0 ] && [ "$inv" -eq 4 ]; then
       [ "$RCMAX" -lt 4 ] && RCMAX=4
       write_json "$JSONDIR/provenance_${nm}_${JOB_ID:-$$}.json" "$nm" partial_comparators 4 "$cmd"
@@ -330,8 +353,9 @@ fi
 QUEUE="${QUEUE:-ib.q}"; PE="${PE:-smp}"; SLOTS="${SLOTS:-24}"; VMEM="${VMEM:-}"; DRY_RUN=0; FORCE=0
 MS="512,1024,2048"; ARMS="$DEFAULT_ARMS"; TOLS="$DEFAULT_TOLS"; FAMILIES=""
 GROUPS_="$DEFAULT_GROUPS"; ADAPT_GROUPS="val"; COMP="$DEFAULT_COMP"; RC256=0; LOOP_NET="n2_v3_loop1"
+STAGE=all; PRICE_DIR="$RES/prices"; PFK=""
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-usage() { sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,42p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -350,6 +374,9 @@ while [ $# -gt 0 ]; do
     --pe)       need "$@"; PE="$2"; shift 2 ;;
     --queue)    need "$@"; QUEUE="$2"; shift 2 ;;
     --vmem)     need "$@"; VMEM="$2"; shift 2 ;;
+    --stage)    need "$@"; STAGE="$2"; shift 2 ;;
+    --price-dir) need "$@"; PRICE_DIR="$2"; shift 2 ;;
+    --price-family-key) need "$@"; PFK="$2"; shift 2 ;;
     -h|--help)  usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
@@ -365,6 +392,9 @@ for g in ${ADAPT_GROUPS//,/ }; do case ",$GROUPS_," in *",$g,"*) ;; *) die "--ad
 [[ "$COMP" =~ ^[A-Za-z0-9_.+-]+( [A-Za-z0-9_.+-]+)*$ ]] || die "--comparators takes a space-separated scheme list"
 [[ "$TOLS" =~ ^[0-9.eE+-]+(,[0-9.eE+-]+)*$ ]] || die "--tols takes a comma list of numbers, e.g. 1e-4,1e-6"
 [ -z "$FAMILIES" ] || [[ "$FAMILIES" =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]] || die "--families takes a comma list, e.g. F3,F4"
+case "$STAGE" in all|prices|eval) ;; *) die "--stage must be all, prices or eval (got '$STAGE')" ;; esac
+[ -z "$PFK" ] || [[ "$PFK" =~ ^[A-Za-z0-9_]+=[A-Za-z0-9_]+(,[A-Za-z0-9_]+=[A-Za-z0-9_]+)*$ ]] || die "--price-family-key takes family=table pairs, e.g. F6=F1,F5=F5"
+[[ "$PRICE_DIR" == /* ]] || die "--price-dir must be an absolute path (got '$PRICE_DIR')"
 [ -f "$VENV/bin/activate" ] || die "VENV='$VENV' has no bin/activate"
 for f in "$SELF" "$BUNDLE/scripts/env.sh" "$BUNDLE/DEPLOYED_COMMIT.txt" "$BUNDLE/HighOrderIntegration/ml/$RUN/evaluate.py" \
          "$BUNDLE/HighOrderIntegration/integrators/registry.py"; do
@@ -383,7 +413,7 @@ if [ "$LOOP_NET" != none ]; then
 fi
 check_arms "$ARMS"
 MEM=(); [ -n "$VMEM" ] && MEM=(-l "h_vmem=$VMEM")
-VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256"
+VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK")"
 Q=(qsub -N "${RUN}_${KIND}" -pe "$PE" "$SLOTS" -q "$QUEUE" "${MEM[@]}" -o "$LOGDIR/${RUN}_${KIND}.\$JOB_ID.log" -j y -cwd -V -v "$VARS" -terse "$SELF")
 # the ONE-job rule (Sanaa, 21 Oct): no array, no hold, exactly one qsub in this file's submit path
 case " ${Q[*]} " in *" -t "*|*" -hold_jid "*) echo "ERROR: internal: the qsub line has -t or -hold_jid" >&2; exit 3 ;; esac
@@ -396,6 +426,7 @@ echo "  M        : $MS   tols $TOLS   families ${FAMILIES:-all}   force $FORCE"
 echo "  groups   : $GROUPS_   adaptive on: ${ADAPT_GROUPS:-none}"
 echo "  res-check: $([ "$RC256" = 1 ] && echo "ON: T1 and T5 at M = 256 (evaluation only, existing comparator rows)" || echo "off (--allow-resolution-check-256)")"
 echo "  compare  : $COMP"
+echo "  stage    : $STAGE   (stage 0 = price tables, ALONE before the evaluation; prices dir $PRICE_DIR; family key ${PFK:-identity})"
 echo "  arms     : $ARMS"
 echo "  nets     : ${NETS:-none}"
 echo "  slots    : -pe $PE $SLOTS on $QUEUE (evaluate pool of $SLOTS single-threaded workers)"
@@ -423,7 +454,8 @@ if [ "$DRY_RUN" = 1 ]; then
   plan python3 "$SLOTS"
   for i in "${!PLAN_TAG[@]}"; do
     t="${PLAN_TAG[$i]}"; s=""
-    [ -f "$JSONDIR/done_$t.json" ] && [ "$FORCE" != 1 ] && s="   [SKIP if inputs unchanged: done marker exists]"
+    [ "${PLAN_KIND[$i]}" != prices ] && [ -f "$JSONDIR/done_$t.json" ] && [ "$FORCE" != 1 ] && s="   [SKIP if inputs unchanged: done marker exists]"
+    [ "${PLAN_KIND[$i]}" = prices ] && s="   (stage 0: ALONE, sequential, single thread; tables present are reused)"
     [ -n "${PLAN_TEE[$i]}" ] && s="   (stdout also -> ${PLAN_TEE[$i]})$s"
     [ "${PLAN_KIND[$i]}" = compare ] && echo "  [inventory_${PLAN_GROUP[$i]}_M${PLAN_M[$i]}] comparator inventory -> $RES/csv/comparator_inventory_${PLAN_GROUP[$i]}_M${PLAN_M[$i]}.csv (done marker withheld while incomplete)"
     echo "  [${PLAN_NAME[$i]}] ${PLAN_CMD[$i]}$s"

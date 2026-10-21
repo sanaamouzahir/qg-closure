@@ -21,7 +21,13 @@ def ndot_mode(p, L_at='iterate'):
     return 'exact'
 
 def remainder_tangent(p, u, f, t):
-    """(J - L) f of the 'stencil' families, exact (module docstring)"""
+    """(J - L) f of the 'stencil' families, exact (module docstring). Cost lane: charged atomic 'jrem' on the active
+    ledger (no-op without one), only when it evaluates (not when it raises)."""
+    from ...benchmark import ledger as _ledger
+    with _ledger.suppress(): r = _remainder_tangent(p, u, f, t)
+    _ledger.charge('jrem'); return r
+
+def _remainder_tangent(p, u, f, t):
     from ...equations.burgers import BurgersConduction1D, BistableBurgers1D
     from ...equations.advection import Advection1D
     if isinstance(p, Advection1D):

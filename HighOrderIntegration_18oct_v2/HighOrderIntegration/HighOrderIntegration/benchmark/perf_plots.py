@@ -434,6 +434,86 @@ def make_group(group, root=None):
     print(f'{group}: {len(T)} rows ({nm} with a measured cost), {len(outs)} figures -> {os.path.dirname(out(group, "x", "png"))}', flush=True)
     return outs
 
+# ================================================================== cost lane v1 (Sanaa 21 Oct): Cmeas + wall ONLY
+# plot_cost_v1 is THE plot / table path of the new-cost (ledger) outputs: error vs Cmeas and error vs wall, observed order and
+# stability per (family, setting, M, method). No C_5 / C_1 / costm / declared currency anywhere (default, not a flag); never
+# pooled; no annotations on the canvas (axis labels + legend only; the setting is in the file stem and the tables).
+# The older v2 path above (make_group: meas / wall / C_5 / C_1 panels) is left as it was: the running v2 job
+# (nnpred_nnest_runs stage 3) and tests/test_nnpred_nnest_runs.py read it.
+COST_V1_COLS = ('family', 'setting', 'M', 'Nt', 'dt', 'method', 'kind', 'label', 'err', 'stable', 'rejected_regime', 'Cmeas', 'Cmeas_def',
+                'Cmeas_source', 'Cmeas_olddef', 'wall', 'T_model', 'coverage', 'price_table', 'price_table_sha256', 'ledger_json', 'node')
+COST_V1_DECLARED = ('C_5', 'C_1', 'costm', 'cost', 'cost1d', 'cost3d', 'cost_meas_noNN')
+
+def _cost_v1_rows(rows_csv):
+    """rows from a CSV path, a directory of per-row CSVs (benchmark/group.py rows dir), or a list of either"""
+    from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    srcs = rows_csv if isinstance(rows_csv, (list, tuple)) else [rows_csv]; out = []
+    for src in srcs:
+        if os.path.isdir(src):
+            for fn in sorted(os.listdir(src)):
+                if fn.endswith('.csv'): out += E.read_rows(os.path.join(src, fn))
+        else: out += E.read_rows(src)
+    return [E.cost_def_normalize(r) for r in out]
+
+def _setting_of(r):
+    """the setting key of a row: its 'setting' (kwargs json) when present, else its run label without _Nt<k> / _tol<k>"""
+    st = r.get('setting')
+    if isinstance(st, str) and st: return st
+    lab = str(r.get('label', '')); i = lab.rfind('_Nt'); j = lab.rfind('_t')
+    return lab[:i] + lab[j:] if i >= 0 and j > i else lab
+
+def plot_cost_v1(rows_csv, out_root):
+    """rows (CSV path / rows dir / list) -> <out_root>/csv/cost_v1_cells.csv (one line per (family, setting, M, Nt, method)),
+    cost_v1_order.csv, cost_v1_stability.csv, and per (family, setting, M) the figure err vs Cmeas | err vs wall in
+    <out_root>/png/ and <out_root>/pdf/ (stem cost_v1_<family>__<setting>__N<M>). Cmeas = the new (ledger_v1) definition only:
+    old-definition rows have Cmeas empty (Cmeas_olddef kept in the table, never plotted). Returns dict(tables=..., files=[...])."""
+    from ..ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import evaluate as E
+    R = _cost_v1_rows(rows_csv); cells = []
+    for r in R:
+        if not (E._x(r, 'Nt', 0.0) > 0): continue                       # constant-step rungs (tolerance rows are not on an Nt axis)
+        cells.append(dict(family=r.get('family'), setting=_setting_of(r), M=int(E._x(r, 'M', -1)), Nt=r.get('Nt'), dt=r.get('dt'),
+                          method=r.get('arm') or r.get('scheme'), kind='arm' if r.get('arm') else 'scheme', label=r.get('label'),
+                          err=E._x(r, 'err', np.inf), stable=bool(r.get('stable')), rejected_regime=bool(r.get('rejected_regime')),
+                          Cmeas=E._x(r, 'Cmeas'), Cmeas_def=r.get('Cmeas_def'), Cmeas_source=r.get('Cmeas_source') if r.get('Cmeas_def') == 'ledger_v1' else 'old definition',
+                          Cmeas_olddef=E._x(r, 'Cmeas_olddef'), wall=E._x(r, 'wall'), T_model=E._x(r, 'T_model'), coverage=E._x(r, 'coverage'),
+                          price_table=r.get('price_table', ''), price_table_sha256=r.get('price_table_sha256', ''), ledger_json=r.get('ledger_json', ''),
+                          node=r.get('node', '')))
+    cells.sort(key=lambda c: (str(c['family']), str(c['setting']), c['M'], str(c['method']), E._x(c, 'Nt', 0.0)))
+    key3 = lambda c: (c['family'], c['setting'], c['M'])
+    as_arm = [dict(c, arm=c['method'], setting=json.dumps([c['setting'], c['M']])) for c in cells]
+    order = E.order_table(as_arm); stab = E.stability_limits(as_arm)
+    for t in (order, stab):
+        for r in t:
+            r['method'] = r.pop('arm'); st, M = json.loads(r['setting']); r['setting'] = st; r['M'] = M
+    tables = dict(cells=cells, order=order, stability=stab)
+    for name, t in tables.items():
+        bad = sorted({k for r in t for k in r if k in COST_V1_DECLARED})
+        if bad: raise ValueError(f'plot_cost_v1: declared-currency column(s) {bad} in table {name}')
+    os.makedirs(os.path.join(out_root, 'csv'), exist_ok=True); files = []
+    for name, t in tables.items():
+        pth = os.path.join(out_root, 'csv', f'cost_v1_{name}.csv'); E._write_table(pth, t); files.append(pth)
+    groups = {}
+    for c in cells: groups.setdefault(key3(c), []).append(c)
+    labels = {'Cmeas': r'$C_{\mathrm{meas}}$', 'wall': r'$t_{\mathrm{wall}}\ [\mathrm{s}]$'}
+    for (fam, st, M), g in sorted(groups.items(), key=lambda kv: tuple(str(x) for x in kv[0])):
+        fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.6), squeeze=False)
+        methods = sorted({c['method'] for c in g}, key=str); cm = plt.cm.tab10 if len(methods) <= 10 else plt.cm.tab20
+        for k, col in enumerate(('Cmeas', 'wall')):
+            ax = axes[0, k]
+            for i, m in enumerate(methods):
+                h = sorted([c for c in g if c['method'] == m and c['stable'] and not c['rejected_regime'] and _fin(c['err']) and c['err'] > 0
+                            and _fin(c[col]) and c[col] > 0], key=lambda c: E._x(c, 'Nt', 0.0))
+                if h: ax.loglog([c['err'] for c in h], [c[col] for c in h], marker='o', ms=3.5, lw=1.0, color=HUE.get(m, cm(i)), label=str(m))
+            ax.set_xlabel(r'$\|u_{N}-u(T)\|_2/\|u(T)\|_2$'); ax.set_ylabel(labels[col]); ax.grid(True, which='both', lw=0.3, alpha=0.5); ax.invert_xaxis()
+        if any(ax.get_legend_handles_labels()[0] for ax in axes[0]): axes[0, 0].legend(fontsize=6.5, loc='best')
+        fig.tight_layout()
+        safe = ''.join(ch if (ch.isalnum() or ch in '._-') else '_' for ch in f'{fam}__{st}__N{M}')[:180]
+        for ext in ('png', 'pdf'):
+            d = os.path.join(out_root, ext); os.makedirs(d, exist_ok=True); fp = os.path.join(d, f'cost_v1_{safe}.{ext}')
+            fig.savefig(fp, dpi=150); files.append(fp)
+        plt.close(fig)
+    return dict(tables=tables, files=files)
+
 if __name__ == '__main__':
     a = [x for x in sys.argv[1:]]
     if '--arms' in a: j = a.index('--arms'); del a[j:j + 2]          # accepted for symmetry with the driver; every scheme with rows is drawn

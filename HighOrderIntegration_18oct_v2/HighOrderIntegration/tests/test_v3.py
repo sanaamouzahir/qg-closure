@@ -76,10 +76,11 @@ def test_generation_training_evaluation_end_to_end():
             # evaluation: ladder + adaptive on one validation parameter set at M=32, the summaries, the figure
             E.settings_for = lambda split, Ms=None, families=None: [('F4', TINY[1][1], (8, 16))]
             rows = os.path.join(td, 'rows.csv'); arms = 'base=rHEM3-base;NE=rHEM3-est:pass_net=n2_t,est_model=n3_t,E1=0.1'
+            E.PRICES_REQUIRED = False                                                                  # cost lane: no price tables in this test
             df = E.ladder(rows, arms, 32, verbose=False); assert len(df) == 4 and {r['arm'] for r in df} == {'base', 'NE'}
             BANNED = {'cost', 'cost1d', 'cost3d', 'costm', 'cost_meas', 'cost_wall', 'cost_meas_noNN', 'C_5', 'C_1'}
             assert all(not (BANNED & set(r)) for r in df), [sorted(BANNED & set(r)) for r in df]                          # R3b-3: Cmeas + wall only
-            bad = [(r['arm'], r['Nt'], r['Cmeas'], r['wall'], r['timer_coverage'], r['same_as_instrumented']) for r in df if np.isfinite(r['err']) and not (r['Cmeas'] > 0 and r['wall'] > 0 and r['timer_coverage'] == 'ok' and r['same_as_instrumented'])]
+            bad = [(r['arm'], r['Nt'], r['Cmeas_olddef'], r['wall'], r['timer_coverage'], r['same_as_instrumented']) for r in df if np.isfinite(r['err']) and not (r['Cmeas_olddef'] > 0 and r['wall'] > 0 and r['timer_coverage'] == 'ok' and r['same_as_instrumented'])]
             assert not bad, bad
             assert len(E.ladder(rows, arms, 32, verbose=False)) == 4                                                       # resume: nothing re-run
             dt = E.adaptive(os.path.join(td, 'rows_tol.csv'), arms, 32, tols=(1e-4,), verbose=False); assert len(dt) == 2
@@ -203,8 +204,8 @@ def test_compare_synthetic(monkeypatch):
         t = E.compare(arms, 'T1hiM', 32, cdir, pre, png, pdf, print_=False)
         cells = t['cells']; assert len(cells) == 12 and {c['method'] for c in cells} == {'base', 'ARK3', 'ETDRK4'}
         ark = [c for c in cells if c['method'] == 'ARK3']
-        assert all(abs(c['Cmeas'] - 16 * c['Nt']) < 1e-9 for c in ark)          # (t_f + t_S) / tau_f = (1e-3 + 6e-4) Nt / 1e-4
-        assert all(np.isnan(c['Cmeas']) and 't_J' in c['Cmeas_source'] for c in cells if c['method'] == 'ETDRK4')
+        assert all(abs(c['Cmeas_olddef'] - 16 * c['Nt']) < 1e-9 and np.isnan(c['Cmeas']) for c in ark)   # cost lane: old rows = old definition          # (t_f + t_S) / tau_f = (1e-3 + 6e-4) Nt / 1e-4
+        assert all(np.isnan(c['Cmeas_olddef']) and 't_J' in c['Cmeas_olddef_source'] for c in cells if c['method'] == 'ETDRK4')
         o = {r['method']: r for r in t['order']}; assert abs(o['base']['order'] - 3) < 1e-9 and abs(o['ARK3']['order'] - 3) < 1e-9
         assert {r['method']: r['stable'] for r in t['stability_limits']} == {'base': 4, 'ARK3': 4, 'ETDRK4': 4}
         ee = {r['comparator']: r for r in t['equal_error'] if r['arm'] == 'base'}

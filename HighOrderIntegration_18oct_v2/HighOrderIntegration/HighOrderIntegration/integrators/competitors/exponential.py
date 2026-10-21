@@ -5,7 +5,8 @@ from ...equations.banded_operator import BandedOperator, is_operator
 from fractions import Fraction as Fr
 from ..base import Integrator
 from ..linear.solvers import newton
-from .imex import _Split
+from .imex import _Split, _vec, _opc
+from ...benchmark import ledger as LG
 from ..sanaa.coefficients import two_step, E_LOCKED, E_DEG3_RATIONAL, deg3_family, estimator
 
 def _lagrange_coeffs(nodes, hermite_node=None):
@@ -33,6 +34,7 @@ class ETDRK4(Integrator, _Split):
     def step(self, t, h):
         un = self.hist[-1][1]; Ln = self._split(un)
         ph2 = self.lin.phi_matrices(0.5 * h * Ln, 2); ph1 = self.lin.phi_matrices(h * Ln, 3); A = self.lin.phi_apply
+        _opc('scale', Ln, 2); _vec('axpy', un.size, 10)     # 0.5 h L, h L; a: 1, b: 2, c: 3, u_{n+1}: 4 (the 4 N: in _N)
         Nn = self._N(Ln, un, t)
         a = A(ph2, {0: 1.0}, un) + 0.5 * h * A(ph2, {1: 1.0}, Nn); Na = self._N(Ln, a, t + h / 2)
         b = a + h * A(ph2, {2: 1.0}, Na - Nn); Nb = self._N(Ln, b, t + h / 2)
@@ -54,8 +56,9 @@ class ExpMultistep(Integrator, _Split):
         self.name = kw.get('name', ('HEM' if hermite else ('EAM' if self.implicit else 'EAB')) + str(len(self.nodes) - (1 if self.implicit else 0)))
         self.order = len(self.coeffs) + (0 if self.implicit or hermite else 0)
     def step(self, t, h):
-        un = self.hist[-1][1]; Ln = self.L_scale * self._L(un); I = self._eye()
+        un = self.hist[-1][1]; Ln = self.L_scale * self._L(un); I = self._eye(); n = un.size
         phis = self.lin.phi_matrices(h * Ln, self.kmax); A = self.lin.phi_apply
+        _opc('scale', Ln, 2)                               # L_scale * L, h * L
         Wbox = []                                 # dense weight matrices, formed lazily (dense Newton path only, v5)
         def W_of(j):
             if not Wbox: Wbox.append(_weights(self.lin.phi_dense(phis), self.coeffs, h))
@@ -64,15 +67,17 @@ class ExpMultistep(Integrator, _Split):
         R = A(phis, {0: 1.0}, un)
         for j, s in enumerate(self.nodes):
             if s <= 0:
-                tj, uj = self.hist[-1 + s]; fj = self._f(uj, tj)
+                tj, uj = self.hist[-1 + s]; fj = self._f(uj, tj); _vec('axpy', n, 2)
                 R = R + A(phis, wdict[j], fj - self._Lv(Ln, uj))
         if not self.implicit:
             return R
         j1 = self.nodes.index(1); tn1 = t + h
         Fbox = [None, None]     # f cached at the Newton iterate (16 Oct fix: it was re-evaluated per Krylov vector)
         def G(u):
+            _vec('axpy', n, 3, comp='newton')
             fu = self._f(u, tn1); Fbox[0] = u; Fbox[1] = fu; Nu = fu - self._Lv(Ln, u); g = u - A(phis, wdict[j1], Nu) - R
             if self.hermite:
+                _vec('axpy', n, 3, comp='newton'); _vec('scale', n, comp='newton')
                 Nd = self._jvp(u, fu, tn1) - self._Lv(Ln, fu) + self._ft(u, tn1); g = g - A(phis, wdict[-1], h * Nd)
             return g
         def Jg(u):
@@ -80,14 +85,19 @@ class ExpMultistep(Integrator, _Split):
             if self.hermite: Jm = Jm - h * (W_of(-1) @ (JmL @ J))
             return Jm
         def jmv(u, v):
+            _vec('axpy', n, 2, comp='newton')
             Jv = self._jvp(u, v, tn1); out = v - A(phis, wdict[j1], Jv - self._Lv(Ln, v))
             if self.hermite:
                 JJv = self._jvp(u, Jv, tn1)
                 if hasattr(self.p, 'hvp'):
+                    if Fbox[0] is not None: _vec('vop', n, comp='newton')     # np.array_equal
                     f0 = Fbox[1] if (Fbox[0] is not None and np.array_equal(Fbox[0], u)) else self._f(u, tn1)
                     self.c.nJ += 1; JJv = JJv + self.p.hvp(u, v, f0, tn1)
+                    LG.charge('jv'); _vec('axpy', n, comp='newton')            # the Hessian term = one tangent (as nJ)
+                _vec('axpy', n, 2, comp='newton'); _vec('scale', n, comp='newton')
                 out = out - A(phis, wdict[-1], h * (JJv - self._Lv(Ln, Jv)))
             return out
+        if len(self.hist) > 1: _vec('axpy', n)              # the guess 2 un - u_{n-1}
         u, _ = newton(G, Jg, self._guess(2 * un - self.hist[-2][1], un) if len(self.hist) > 1 else un, self.lin, tol=self.opts.get('newton_tol', 1e-9), counters=self.c, precond=None, jmv=jmv, chord_at=self._chord(un))
         return u
 
@@ -116,13 +126,20 @@ class EXPRB43(Integrator):
         if not aut:   # augment: w = [u; t], F(w) = [f(u,t); 1], J_aug = [[J, f_t],[0, 0]]
             ftn = self._ft(un, t); n = self.n
             if is_operator(Jn):       # v5: the augmented Jacobian stays an operator (the f_t column as explicit corner entries)
-                Ja = Jn.embed(n + 1) + BandedOperator(n + 1, {}, {(i, n): ftn[i] for i in range(n)})
+                with LG.atomic(f'aug_build[n={n}]'):
+                    Ja = Jn.embed(n + 1) + BandedOperator(n + 1, {}, {(i, n): ftn[i] for i in range(n)})
             else:
-                Ja = np.zeros((n + 1, n + 1)); Ja[:n, :n] = Jn; Ja[:n, n] = ftn
+                with LG.atomic(f'aug_build_dense[n={n}]'):
+                    Ja = np.zeros((n + 1, n + 1)); Ja[:n, :n] = Jn; Ja[:n, n] = ftn
             Fa = lambda w: np.concatenate([self._f(w[:n], w[n]), [1.0]])
             wn = np.concatenate([un, [t]]); Fn = np.concatenate([fn, [1.0]])
         else:
             Ja, Fa, wn, Fn = Jn, (lambda w: self._f(w, t)), un, fn
+        na = wn.size
+        # counted: the concatenations (wn, Fn, Fa x 2) when augmented; 11 axpy (g0 1, U2 1, D2 2, U3 2, D3 2, w1 3); 0.5 h Ja
+        # and h Ja; the 3 raw Ja @ w: a BandedOperator @ charges bmatvec itself (lane B2), a dense Ja is charged here
+        _vec('axpy', na, 11); _vec('vop', na, 0 if aut else 4); _opc('scale', Ja, 2)
+        if not is_operator(Ja): LG.charge(f'dense_matvec[n={na}]', 3)
         gn = lambda w: Fa(w) - Ja @ w
         ph2 = self.lin.phi_matrices(0.5 * h * Ja, 1); ph1 = self.lin.phi_matrices(h * Ja, 4); A = self.lin.phi_apply
         g0 = Fn - Ja @ wn

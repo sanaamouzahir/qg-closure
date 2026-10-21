@@ -15,6 +15,14 @@ Each rung = two runs of a fresh integrator, the fullT convention (ml/validation/
 No declared-price currency is written (no cost / cost1d / cost3d / costm / C_5 / C_1 / cost_meas_noNN).
 Row fields: label family equation n M scheme arm arm_opts setting Nt dt T tol err stable rejected_regime fail reason, the
 integrator counters (Counters.FIELDS), Cmeas wall wall_instr us_per_<k> timer_coverage same_as_instrumented backend threads.
+COST DEFINITION (cost lane, Ledger API v1, 21 Oct): Cmeas is the NEW definition = sum_k n_k pi_k / pi_f from the exact ledger
+counts of the wall run (Counters.led) and the shared (family, M) price table <price dir>/csv/prices_<table>_M<M>.csv
+(benchmark/prices.py, stage 0 of the job: `evaluate prices`; --price-dir, default <out root>/prices; --price-family-key
+'F6=F1,...' maps a family to another table). With it: T_model, coverage = T_model / wall, T_<comp> / C_<comp>,
+C_gmres_bookkeeping, C_phi_internal, Cmeas_def = ledger_v1, Cmeas_source, price_table, price_table_sha256, ledger_json (sidecar
+<out root>/json/ledger/ledger_<arm>__<label>.json: the per-(component, key) counts), ledger_same_as_instrumented. The
+step_profile value of before is kept as Cmeas_olddef (OLD definition, never in a ratio with Cmeas). wall is unchanged (one
+uninstrumented run; the ledger counts during it too: dict increments only). A missing table or an unpriced key raises.
 
 Summaries (summarize): per family and arm
   * cost at equal error / base: for every base rung (e_b, C_b) the arm's cost at e_b by log-log interpolation along its ladder,
@@ -62,6 +70,7 @@ from ...integrators.base import Counters
 from ...io.naming import run_label
 from ..training import splits
 from .data import settings_for
+from ...benchmark import group as BG      # cost lane: ledger_cost_fields, price tables, torch_threads1 (no torch import)
 
 DEFAULT_ARMS = 'base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1'   # the README v3 arms
 M_MIN = 512                     # the reported resolutions (Sanaa, 21 Oct): the CLI refuses M < M_MIN
@@ -195,14 +204,59 @@ def _advance(s, eq, mode, it):
         u = None; s.c.nfail += 1; fail = f'{type(e).__name__}: {str(e)[:120]}'
     return u, fail, time.perf_counter() - t0
 
-def timed_run(eq, scheme, opts, mode, it):
-    """one rung (ladder: it = N_t; adaptive: it = tol) -> row: instrumented run (counts, tau, Cmeas, error) + uninstrumented run (wall)"""
-    s = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); T = SP.instrument(s)
+PRICES_REQUIRED = True        # tests only may set False: rows then carry Cmeas = nan, Cmeas_source 'not computed' (never on the CLI)
+
+def out_root(out):
+    """the results root of a rows CSV: <root>/csv/rows.csv -> <root>; else the CSV's folder"""
+    d = os.path.dirname(os.path.abspath(out))
+    return os.path.dirname(d) if os.path.basename(d) == 'csv' else d
+
+def _ledger_dir():
+    return os.environ.get('HOI_LEDGER_DIR') or os.path.join(os.getcwd(), 'json', 'ledger')
+
+def cost_setup(out, needs, price_dir=None):
+    """the price dir of a campaign (price_dir, else HOI_PRICE_DIR, else <out root>/prices) and the ledger sidecar dir
+    <out root>/json/ledger, exported to the environment (worker processes inherit them); SystemExit naming every missing
+    (family, M) table (run stage 0 first: evaluate prices / --stage prices) unless PRICES_REQUIRED is off (tests)"""
+    pd = price_dir or os.environ.get('HOI_PRICE_DIR', '').strip() or os.path.join(out_root(out), 'prices')
+    os.environ['HOI_PRICE_DIR'] = pd; os.environ['HOI_LEDGER_DIR'] = os.path.join(out_root(out), 'json', 'ledger')
+    miss = [(f, M, BG.price_table_path(pd, f, M)) for f, M in needs if not os.path.isfile(BG.price_table_path(pd, f, M))]
+    if miss and PRICES_REQUIRED:
+        raise SystemExit('evaluate: price table(s) missing (run stage 0 first: evaluate prices ... / --stage prices): ' + '; '.join(f'{f} M={M}: {p}' for f, M, p in miss))
+    return pd
+
+def move_olddef_rows(out, verbose=True):
+    """rows of an earlier job on the OLD cost definition (no Cmeas_def = ledger_v1) are moved to <out stem>_olddef.csv (kept,
+    labelled) and removed from out, so the resume reruns them with the ledger; returns how many were moved"""
+    if not os.path.exists(out): return 0
+    hdr, raw = _read_raw(out); old = [r for r in raw if r.get('Cmeas_def') != BG.LEDGER_DEF]
+    if not old: return 0
+    keep = [r for r in raw if r.get('Cmeas_def') == BG.LEDGER_DEF]; bak = os.path.splitext(out)[0] + '_olddef.csv'
+    bh, braw = _read_raw(bak); cols = list(bh) + [k for k in hdr if k not in bh]
+    for path, rows_, cl in ((bak, braw + old, cols), (out, keep, hdr)):
+        tmp = f'{path}.tmp{os.getpid()}'
+        with open(tmp, 'w', newline='') as fh:
+            w = csv.DictWriter(fh, fieldnames=cl, restval=''); w.writeheader()
+            for r in rows_: w.writerow({k: r.get(k, '') for k in cl})
+            fh.flush(); os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    if verbose: print(f'{len(old)} old-definition row(s) moved {out} -> {bak} (rerun with the ledger cost)', flush=True)
+    return len(old)
+
+def _threads_field(tth):
+    return '/'.join(os.environ.get(v, '-') for v in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')) + '/torch=' + ('-' if tth is None else str(tth))
+
+NOT_COMPUTED = 'not computed (PRICES_REQUIRED off: tests only)'
+
+def timed_run(eq, scheme, opts, mode, it, arm=None):
+    """one rung (ladder: it = N_t; adaptive: it = tol) -> row: instrumented run (counts, tau, Cmeas_olddef, error) + uninstrumented
+    run (wall, and its exact ledger -> the new-definition Cmeas / T_model / coverage / per-component columns)"""
+    s = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); BG.torch_threads1(); T = SP.instrument(s)
     if hasattr(s, '_nn_infer') and '_nn_infer' not in vars(s):     # the v3 (torch) net forward of rhem3: counted nNN like _nn, but
         SP._set(T, s, '_nn_infer', T.wrap(s._nn_infer, 'NN', SP.COUNTER['NN']))   # step_profile.instrument does not wrap it
     u, fail, wall_instr = _advance(s, eq, mode, it); T.uninstall()
     c = SP.counter_values(s.c); tt, nn, _ = T.snapshot(); tau = SP.per_call(tt, c)
-    s2 = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); u2, _, wall = _advance(s2, eq, mode, it)
+    s2 = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); tth = BG.torch_threads1(); u2, _, wall = _advance(s2, eq, mode, it)
     same = SP.counter_values(s2.c) == c and ((u is None and u2 is None) or (u is not None and u2 is not None and np.array_equal(u, u2)))
     err = np.inf if u is None else rel_err(u, PR.error_ref(eq, eq.T))
     if not np.isfinite(err) or err > 10: err = np.inf
@@ -213,11 +267,19 @@ def timed_run(eq, scheme, opts, mode, it):
     row['rejected_regime'] = bool(c['nsubfb'] > 0.5 * max(c['nsteps'], 1))
     why = ([fail or 'non-finite final state or error > 10'] if not row['stable'] else []) + ([f"rejected regime: {c['nsubfb']} of {c['nsteps']} steps redone"] if row['rejected_regime'] else [])
     row['reason'] = '; '.join(why)
-    row['Cmeas'] = SP.measured_cost(c, tau); row['wall'] = wall; row['wall_instr'] = wall_instr
+    row['Cmeas_olddef'] = SP.measured_cost(c, tau); row['wall'] = wall; row['wall_instr'] = wall_instr   # OLD definition (step_profile): label only
     for k in SP.KEYS: row[f'us_per_{k}'] = 1e6 * tau[k] if math.isfinite(tau[k]) else np.nan
     bad = SP.coverage(nn, c); row['timer_coverage'] = 'ok' if not bad else 'MISMATCH ' + '; '.join(f'{k}: timed {a} counted {b}' for k, a, b in bad)
     row['same_as_instrumented'] = bool(same); row['backend'] = s.lin.name
-    row['threads'] = '/'.join(os.environ.get(v, '-') for v in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'))
+    row['threads'] = _threads_field(BG.torch_threads1() if tth is None else tth)
+    # NEW definition (cost lane): the wall run's exact ledger x the shared (family, M) price table; PricingError propagates
+    try:
+        row.update(BG.ledger_cost_fields(s2.c.led, eq.family, row['M'], wall, f"{arm or scheme}__{row['label']}", _ledger_dir(),
+                                         extra=dict(arm=arm, scheme=scheme, mode=mode)))
+    except BG.PricingError:
+        if PRICES_REQUIRED: raise
+        row.update(Cmeas=np.nan, Cmeas_def='', Cmeas_source=NOT_COMPUTED)
+    row['ledger_same_as_instrumented'] = bool(s.c.led.counts == s2.c.led.counts)
     if not same: row['reason'] = (row['reason'] + '; ' if row['reason'] else '') + 'counts/state differ between the instrumented and the wall run: tau invalid'
     return row
 
@@ -237,7 +299,8 @@ def _unit(mode, key, scheme, opts, f, kw, items, M, done, verbose, sink=None, fl
             if floor is not None and isinstance(done, dict) and _below(done[(key, lab)], floor): nbelow += 1
             continue
         t0 = time.time()
-        try: row = timed_run(eq, scheme, opts, mode, it)
+        try: row = timed_run(eq, scheme, opts, mode, it, arm=key)
+        except BG.PricingError: raise                                   # cost lane: never a silent failure row (a resume would skip it)
         except Exception as e: row = dict(label=lab, err=np.inf, stable=False, fail=f'{type(e).__name__}: {str(e)[:120]}', M=getattr(eq, 'M', eq.n))
         row.update(arm=key, scheme_name=scheme, arm_opts=json.dumps(opts), family=f, setting=json.dumps(kw), wall_run=time.time() - t0)
         rows.append(row)
@@ -252,6 +315,8 @@ def _unit_star(a): return _unit(*a)
 
 def _campaign(mode, out, arms, M, per_setting, families, verbose, workers, group='val'):
     arms = parse_arms(arms) if isinstance(arms, str) else arms
+    cost_setup(out, BG.price_needs(group_settings(group, M, families, mode)))
+    move_olddef_rows(out, verbose)
     sink = RowSink(out)
     done = {(r.get('arm'), r.get('label')): {k: _parse(r.get(k)) for k in ('err', 'stable', 'rejected_regime')} for r in sink.raw}
     if verbose and os.environ.get('OMP_NUM_THREADS') != '1': print('warning: OMP_NUM_THREADS != 1 (Cmeas per-call times and wall may carry BLAS thread contention)', flush=True)
@@ -312,6 +377,7 @@ def _nanagg(v, fn):
     return float(getattr(v, fn)()) if v.size else np.nan
 
 def _cost_at(sub, err_target, col):
+    sub = [r for r in sub if np.isfinite(_x(r, col)) and _x(r, col) > 0]       # old-definition rows carry Cmeas = nan: never interpolated
     s = sorted(sub, key=lambda r: _x(r, 'err'))
     if len(s) < 2: return np.nan
     with np.errstate(divide='ignore', invalid='ignore'):
@@ -320,6 +386,30 @@ def _cost_at(sub, err_target, col):
     return float(np.exp(np.interp(np.log(err_target), e, c)))
 
 COSTS = ('Cmeas', 'wall')
+
+def cost_def_normalize(r):
+    """a row read from any CSV generation: a row without Cmeas_def = ledger_v1 is OLD DEFINITION -> Cmeas emptied (nan), the
+    old value moved to Cmeas_olddef, Cmeas_def = 'old definition'. So no ratio can mix the two definitions."""
+    if r.get('Cmeas_def') == BG.LEDGER_DEF: return r
+    if r.get('Cmeas_olddef') is None and r.get('Cmeas') is not None: r['Cmeas_olddef'] = r.get('Cmeas')
+    r['Cmeas'] = np.nan; r['Cmeas_def'] = BG.OLD_DEF
+    return r
+
+def _check_no_declared(tables):
+    """C_5 / C_1 / costm / declared currencies never in a v3 output table (Sanaa's rule): raise when one appears"""
+    for name, t in tables.items():
+        bad = sorted({k for r in (t or []) for k in r if k in BG.DECLARED})
+        if bad: raise ValueError(f'v3 output table {name!r} carries declared-currency column(s) {bad}')
+
+def _write_table(p, t):
+    """a table (list of dicts) as CSV; header = union of the keys in first-seen order (rows may differ: old vs new definition)"""
+    cols = []
+    for r in t:
+        for k in r:
+            if k not in cols: cols.append(k)
+    with open(p, 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=cols, restval=''); w.writeheader()
+        for r in t: w.writerow({k: _cell(v) for k, v in r.items()})
 
 def order_table(rows):
     """observed order per arm x setting: least-squares slope of log err_T vs log dt over the stable, non-rejected rungs"""
@@ -345,7 +435,9 @@ def stability_limits(rows):
 def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
     """the tables as lists of dicts: equal_error, pass_limited, stability, stability_limits, order, adaptive (None without
     rows_tol); csv_prefix: also written to <csv_prefix>_<table>.csv"""
-    allrows = _rows(rows); df = [r for r in allrows if np.isfinite(_x(r, 'err'))]
+    allrows = [cost_def_normalize(r) for r in _rows(rows)]; df = [r for r in allrows if np.isfinite(_x(r, 'err'))]
+    nold = sum(1 for r in allrows if r.get('Cmeas_def') != BG.LEDGER_DEF)
+    if nold and print_: print(f'# {nold} row(s) on the old cost definition: Cmeas empty (Cmeas_olddef kept), excluded from every Cmeas ratio (never mixed)')
     for r in df:
         ns = max(_x(r, 'nsteps', 0.0), 1.0); r['passes'] = _x(r, 'npicard') / ns; r['fb_frac'] = _x(r, 'nsubfb') / ns
     dk = [r for r in df if not bool(r.get('rejected_regime'))]; nrej = len(df) - len(dk)
@@ -394,7 +486,7 @@ def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
     # 5. adaptive
     adap = None
     if rows_tol is not None:
-        dt = [r for r in _rows(rows_tol) if np.isfinite(_x(r, 'err'))]; L = []
+        dt = [cost_def_normalize(r) for r in _rows(rows_tol) if np.isfinite(_x(r, 'err'))]; L = []
         for (fam, st, tol), g in _group(dt, ('family', 'setting', 'tol')).items():
             b = [r for r in g if r['arm'] == base]
             if len(b) != 1: continue
@@ -405,6 +497,7 @@ def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
         acols = ('Cmeas_ratio', 'wall_ratio', 'steps_ratio', 'err_over_tol', 'err_over_tol_base')
         adap = [dict(family=k[0], arm=k[1], tol=k[2], **{c: _nanmean([r[c] for r in g]) for c in acols}) for k, g in _group(L, ('family', 'arm', 'tol')).items()]
     tables = dict(equal_error=equal, pass_limited=passlim, stability=stab, stability_limits=limits, order=order, adaptive=adap)
+    _check_no_declared(tables)
     if print_:
         print(f"rows: {len(dk)} kept, {nrej} rejected-regime rows excluded from the equal-error medians, {len(allrows) - len(df)} unstable rows")
         print('\n== cost at equal error / base (median over base rungs, mean over settings): Cmeas, wall; err ratio at the same N_t ==\n' + _fmt(equal, 3))
@@ -417,10 +510,7 @@ def summarize(rows, rows_tol=None, base='base', print_=True, csv_prefix=None):
         os.makedirs(os.path.dirname(os.path.abspath(csv_prefix)), exist_ok=True)
         for name, t in tables.items():
             if t is None: continue
-            p = f'{csv_prefix}_{name}.csv'; cols = list(t[0].keys()) if t else []
-            with open(p, 'w', newline='') as fh:
-                w = csv.DictWriter(fh, fieldnames=cols); w.writeheader()
-                for r in t: w.writerow({k: _cell(v) for k, v in r.items()})
+            p = f'{csv_prefix}_{name}.csv'; _write_table(p, t)
             if print_: print('wrote', p)
     return tables
 
@@ -476,7 +566,6 @@ def figure(rows, out, arms=None, rows_tol=None, png_dir=None, pdf_dir=None):
                 if g: ax.loglog([_x(r, 'tol') for r in g], [_x(r, 'Cmeas') for r in g], marker=mk.get(a, 'o'), ms=4, lw=0.9, color=col[a])
             ax.set_xlabel(r'$\mathrm{tol}$'); ax.set_ylabel(YLAB['Cmeas']); ax.grid(True, which='both', lw=0.3, alpha=0.5); ax.invert_xaxis()
     if fams: axes[0, 0].legend(fontsize=7, loc='lower left')
-    fig.text(0.5, 0.004, r'hollow markers: $n_{\mathrm{subfb}} > \frac{1}{2} n_{\mathrm{steps}}$', ha='center', fontsize=8)
     fig.tight_layout(rect=(0, 0.02, 1, 1)); written = []
     for p in _targets(out, png_dir, pdf_dir):
         os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True); fig.savefig(p, dpi=150); written.append(p)
@@ -524,6 +613,17 @@ def comparator_cmeas(r):
     if 'f' not in tau or not tau['f'] > 0: return np.nan, 'n/a: no f calls / t_f'
     return float(SP.measured_cost(c, tau)), 'step_profile.measured_cost(row counters, row timers: S-bucket incl. lin/SJ, phi minus inner solves)'
 
+COST_COL_FIXED = ('T_model', 'coverage', 'C_gmres_bookkeeping', 'C_phi_internal', 'price_table', 'price_table_sha256', 'ledger_json')
+
+def _cost_cols(r):
+    """the new-definition columns of a row (T_model, coverage, T_<comp> / C_<comp>, bookkeeping, price table, sidecar); {} on
+    an old-definition row. Never a declared currency (BG.DECLARED)."""
+    if r.get('Cmeas_def') != BG.LEDGER_DEF: return {}
+    out = {k: r.get(k) for k in COST_COL_FIXED}
+    for k in r:
+        if (k.startswith('T_') or k.startswith('C_')) and k not in out and k not in BG.DECLARED: out[k] = r.get(k)
+    return out
+
 def read_comparator_rows(d, M=None):
     """every <label>__<scheme>.csv under d (one row each, benchmark/group.py), as dicts; constant-step rows (Nt > 0) at M"""
     out = []
@@ -538,7 +638,7 @@ def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=
     """v3 arm rows (CSV path or list) of group at M joined with the comparator rows (dir) of the same (family, setting, M, Nt)
     by run label. Returns dict of tables: cells (one row per method x rung), order, stability_limits, equal_error (each v3 arm
     vs each comparator, per setting). Never pooled."""
-    S = group_settings(group, M, families, 'ladder'); arm_rows = [r for r in _rows(rows) if int(_x(r, 'M', -1)) == int(M)]
+    S = group_settings(group, M, families, 'ladder'); arm_rows = [cost_def_normalize(r) for r in _rows(rows) if int(_x(r, 'M', -1)) == int(M)]
     phys = {}                                                         # physics label + M + T -> setting (family, kwargs json)
     for f, kw, _ in S:
         eq = splits.make_equation(f, kw); lab = run_label(eq, Nt=1); phys[lab[:lab.rfind('_Nt')] + lab[lab.rfind('_t'):]] = (f, json.dumps(kw))
@@ -551,17 +651,20 @@ def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=
         if st is None: nskip += 1; continue
         cells.append(dict(family=st[0], setting=st[1], M=int(M), Nt=r.get('Nt'), dt=r.get('dt'), method=r.get('arm'), kind='v3_arm', scheme=r.get('scheme_name', r.get('scheme')),
                           label=r.get('label'), err=_x(r, 'err', np.inf), stable=bool(r.get('stable')), rejected_regime=bool(r.get('rejected_regime')),
-                          Cmeas=_x(r, 'Cmeas'), Cmeas_source='evaluate.timed_run (step_profile.measured_cost)', wall=_x(r, 'wall'), wall_def=WALL_DEF_ARM,
-                          node=r.get('node', ''), threads=r.get('threads')))
+                          Cmeas=_x(r, 'Cmeas'), Cmeas_def=r.get('Cmeas_def'), Cmeas_source=r.get('Cmeas_source') if r.get('Cmeas_def') == BG.LEDGER_DEF else BG.OLD_DEF,
+                          Cmeas_olddef=_x(r, 'Cmeas_olddef'), Cmeas_olddef_source='evaluate.timed_run (step_profile.measured_cost)',
+                          wall=_x(r, 'wall'), wall_def=WALL_DEF_ARM, node=r.get('node', ''), threads=r.get('threads'), **_cost_cols(r)))
     comp = read_comparator_rows(comparators, M); ncomp_skip = 0
     for r in comp:
         st = phys.get(key(str(r.get('label', ''))))
         if st is None: ncomp_skip += 1; continue
-        cm, src = comparator_cmeas(r)
+        cm, src = comparator_cmeas(r); new = r.get('Cmeas_def') == BG.LEDGER_DEF   # Cmeas_olddef: from the row's own timers
         cells.append(dict(family=st[0], setting=st[1], M=int(M), Nt=r.get('Nt'), dt=r.get('dt'), method=r.get('scheme'), kind='comparator', scheme=r.get('scheme'),
                           label=r.get('label'), err=_x(r, 'err', np.inf), stable=bool(r.get('stable')), rejected_regime=bool(r.get('rejected_regime')),
-                          Cmeas=cm, Cmeas_source=src, wall=_x(r, 'wall'), wall_def=WALL_DEF_CMP,
-                          node=r.get('node'), threads=r.get('threads_omp')))
+                          Cmeas=_x(r, 'Cmeas') if new else np.nan, Cmeas_def=BG.LEDGER_DEF if new else BG.OLD_DEF,
+                          Cmeas_source=r.get('Cmeas_source') if new else BG.OLD_DEF, Cmeas_olddef=cm, Cmeas_olddef_source=src,
+                          wall=_x(r, 'wall'), wall_def=WALL_DEF_CMP, node=r.get('node'),
+                          threads=f"{r.get('threads_omp')}/torch={r.get('threads_torch') or '-'}", **(_cost_cols(r) if new else {})))
     cells.sort(key=lambda c: (c['family'], c['setting'], c['kind'] != 'v3_arm', str(c['method']), _x(c, 'Nt', 0.0)))
     if print_: print(f'compare {group} M={M}: {len(arm_rows) - nskip} arm rows, {len(comp) - ncomp_skip} comparator rows joined '
                      f'({nskip} arm / {ncomp_skip} comparator rows outside the group settings at this M skipped)', flush=True)
@@ -572,7 +675,7 @@ def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=
     # cost at equal error, per setting: for every stable non-rejected comparator rung (e_c, C_c), the arm's cost at e_c by
     # log-log interpolation along its own stable non-rejected rungs, / C_c; median over the comparator rungs
     ok = lambda c: c['stable'] and not c['rejected_regime'] and np.isfinite(c['err']) and c['err'] > 0
-    eqerr = []
+    eqerr = []; mixed_log = []
     for (fam, st), g in _group([c for c in as_arm if ok(c)], ('family', 'setting')).items():
         arms_ = sorted({c['method'] for c in g if c['kind'] == 'v3_arm'}); comps = sorted({c['method'] for c in g if c['kind'] == 'comparator'})
         for a in arms_:
@@ -580,24 +683,32 @@ def compare(rows, group, M, comparators, csv_prefix=None, png_dir=None, pdf_dir=
             for cp in comps:
                 B = [c for c in g if c['method'] == cp]; row = dict(family=fam, setting=st, M=int(M), arm=a, comparator=cp, comparator_rungs=len(B))
                 for col in COSTS:
-                    rat = [_cost_at(A, b['err'], col) / b[col] for b in B if np.isfinite(_x(b, col)) and _x(b, col) > 0]
+                    A_, B_ = A, B
+                    if col == 'Cmeas':                                   # never mix cost definitions in a ratio: skip + log the reason
+                        A_ = [c for c in A if c.get('Cmeas_def') == BG.LEDGER_DEF]; B_ = [c for c in B if c.get('Cmeas_def') == BG.LEDGER_DEF]
+                        nsk = len(A) - len(A_) + len(B) - len(B_)
+                        row['Cmeas_def_skip'] = f'{nsk} rung(s) not on the {BG.LEDGER_DEF} definition skipped (old definition: never mixed)' if nsk else ''
+                        if nsk: mixed_log.append(f'{fam} {st} {a} vs {cp}: ' + row['Cmeas_def_skip'])
+                    rat = [_cost_at(A_, b['err'], col) / b[col] for b in B_ if np.isfinite(_x(b, col)) and _x(b, col) > 0]
                     rat = [x for x in rat if np.isfinite(x)]
                     row[f'{col}_ratio_arm_over_comp'] = float(np.median(rat)) if rat else np.nan; row[f'{col}_rungs_used'] = len(rat)
                 eqerr.append(row)
     tables = dict(cells=cells, order=order, stability_limits=limits, equal_error=eqerr)
+    _check_no_declared(tables)
     if print_:
+        nold = sum(1 for c in cells if c.get('Cmeas_def') != BG.LEDGER_DEF)
+        print(f'# cost definition: Cmeas = {BG.LEDGER_DEF} (ledger counts x shared price table); {nold} of {len(cells)} cells on the old definition '
+              f'(Cmeas empty, Cmeas_olddef kept, Cmeas_source = {BG.OLD_DEF!r}); Cmeas ratios use {BG.LEDGER_DEF} cells only')
+        for m in mixed_log: print('# Cmeas ratio skip: ' + m)
         print('# wall: ' + WALL_DEF_ARM + ' | ' + WALL_DEF_CMP + ' -- NOT the same measurement; compare walls with that in mind')
-        nn = sum(1 for c in cells if c['kind'] == 'comparator' and not np.isfinite(c['Cmeas']))
-        print(f'# comparator Cmeas: {nn} of {sum(1 for c in cells if c["kind"] == "comparator")} comparator rows have no Cmeas-compatible timer split (Cmeas_source says why)')
+        nn = sum(1 for c in cells if c['kind'] == 'comparator' and not np.isfinite(_x(c, 'Cmeas_olddef')))
+        print(f'# comparator Cmeas_olddef: {nn} of {sum(1 for c in cells if c["kind"] == "comparator")} comparator rows have no old-definition timer split (Cmeas_olddef_source says why)')
         print('\n== order per method x setting ==\n' + _fmt(order, 3)); print('\n== stability per method x setting ==\n' + _fmt(limits, 6))
         print('\n== cost at equal error, arm / comparator, per setting ==\n' + _fmt(eqerr, 3))
     if csv_prefix:
         os.makedirs(os.path.dirname(os.path.abspath(csv_prefix)), exist_ok=True)
         for name, t in tables.items():
-            p = f'{csv_prefix}_{name}.csv'; cols = list(t[0].keys()) if t else []
-            with open(p, 'w', newline='') as fh:
-                w = csv.DictWriter(fh, fieldnames=cols); w.writeheader()
-                for r in t: w.writerow({k: _cell(v) for k, v in r.items()})
+            p = f'{csv_prefix}_{name}.csv'; _write_table(p, t)
             if print_: print('wrote', p)
     if png_dir or pdf_dir:
         stem = os.path.basename(csv_prefix) if csv_prefix else f'compare_{group}_M{M}'
@@ -614,6 +725,33 @@ def main(a):
     cmd = a[0]; opt = lambda k, d, f=str: f(a[a.index(k) + 1]) if k in a else d
     fam = opt('--families', None); fam = fam.split(',') if fam else None; W = opt('--workers', 1, int)
     group = opt('--group', 'val'); allow = '--allow-resolution-check-256' in a
+    BG.torch_threads1()                                                   # lazy: only when torch is already imported (timed_run repeats it)
+    if '--price-dir' in a: os.environ['HOI_PRICE_DIR'] = os.path.abspath(opt('--price-dir', None))
+    if '--price-family-key' in a: BG.parse_family_key(opt('--price-family-key', '')); os.environ['HOI_PRICE_FAMILY_KEY'] = opt('--price-family-key', '')
+    if cmd == 'prices':           # stage 0: the price tables every (family, M) of the groups needs, measured ALONE, sequentially
+        if '--price-dir' not in a: raise SystemExit('evaluate prices: --price-dir is required')
+        groups = opt('--groups', group).split(','); Ms = [int(x) for x in str(opt('--M', '512')).split(',')]; need = []
+        for g in groups:
+            for m in Ms: need += BG.price_needs(group_settings(g, check_group_M(g, m, False, 'evaluate prices'), fam, 'adaptive'))
+        if allow:
+            for g in CHECK256_GROUPS: need += BG.price_needs(group_settings(g, check_group_M(g, M_CHECK, True, 'evaluate prices'), fam, 'adaptive'))
+        need = sorted(set(need)); pd = os.environ['HOI_PRICE_DIR']; print(f'stage 0 (prices): {len(need)} (family, M) cells -> {pd}', flush=True)
+        BG.measure_prices_stage0(need, pd, dry_run='--dry-run' in a)
+        # the arms' nn[...] / feat[...] keys (v3 nets): appended to the same tables by the shared helper (benchmark.group.price_arm_nets)
+        arms = parse_arms(opt('--arms', DEFAULT_ARMS)); sts = []
+        for g in groups:
+            for m in Ms: sts += group_settings(g, m, fam, 'adaptive')
+        if allow:
+            for g in CHECK256_GROUPS: sts += group_settings(g, M_CHECK, fam, 'adaptive')
+        first = {}
+        for f, kw, _ in sts: first.setdefault((f, int(kw.get('M', 128))), kw)
+        for (f, m), kw in sorted(first.items()):
+            for key, (scheme, o) in arms.items():
+                tp = BG.price_table_path(pd, f, m)
+                if '--dry-run' in a: print(f'  prices {f} M={m}: + nets/features of arm {key} ({scheme}) via price_arm_nets', flush=True); continue
+                added = BG.price_arm_nets(scheme, splits.make_equation(f, kw), tp, opts=o)
+                print(f'  prices {f} M={m}: arm {key} nets/features appended: {added or "none new"}', flush=True)
+        return 0
     if cmd in ('ladder', 'adaptive', 'compare'): M = check_group_M(group, opt('--M', 512, int), allow, f'evaluate {cmd}')
     if cmd == 'ladder': return ladder(a[1], opt('--arms', DEFAULT_ARMS), M, fam, workers=W, group=group)
     elif cmd == 'adaptive': return adaptive(a[1], opt('--arms', DEFAULT_ARMS), M, [float(x) for x in opt('--tols', '1e-4,1e-5,1e-6,1e-7,1e-8').split(',')], fam, workers=W, group=group)
@@ -623,6 +761,6 @@ def main(a):
     elif cmd == 'summarize': return summarize(a[1], a[2] if len(a) > 2 and not a[2].startswith('--') else None, base=opt('--base', 'base'), csv_prefix=opt('--csv-prefix', None))
     elif cmd == 'figure':
         arms = opt('--arms', None); print('wrote', figure(a[1], a[2], arms.split(',') if arms else None, opt('--tol', None), opt('--png-dir', None), opt('--pdf-dir', None)))
-    else: raise SystemExit(f'evaluate: command must be ladder / adaptive / compare / summarize / figure, got {cmd!r}')
+    else: raise SystemExit(f'evaluate: command must be prices / ladder / adaptive / compare / summarize / figure, got {cmd!r}')
 
 if __name__ == '__main__': main(sys.argv[1:])

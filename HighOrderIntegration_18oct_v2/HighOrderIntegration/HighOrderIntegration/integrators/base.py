@@ -5,6 +5,8 @@ import numpy as np, math, time
 from .linear.solvers import DenseExact, KrylovRational, newton
 from ..equations.banded_operator import BandedOperator, as_dense
 from ..equations import operators as op
+from ..benchmark import ledger as _ledger
+from ..benchmark.ledger import Ledger, net_key, feat_key
 
 class Counters:
     FIELDS = ('nf', 'nJ', 'nL', 'nS', 'nphi', 'nlin', 'nnewton', 'njacref', 'nkry', 'nsteps', 'nfail', 'npicard', 'nswitch', 'npredguard', 'nSJ', 'nrampsteps', 'nMAC', 'npredfb', 'nmloff', 'nfirstest', 'nfirstnewton', 'nV', 'nVfail', 'nSdirect', 'nsubfb', 'nLrefresh', 'ninadm', 'nautosw', 'nexactstart', 'nstarthalve', 'nsmoothstart', 'cost_start', 'nrej', 'nregrid', 'nstartrej', 'nvarstep', 'nkryphi', 'nft', 'w_ft', 'nfft', 'nrfft', 'nNN', 'nfeat', 'nJrem')
@@ -25,6 +27,8 @@ class Counters:
         self.w_ft = 1.0     # PRICE (not a count) of one f_t evaluation in f-units; set from Equation.ft_cost by Integrator.__init__
         # shadow tallies of the FROZEN 18 Oct work measure (decision_work; not FIELDS, never recorded or priced)
         self._nf18 = 0.0; self._jac_extra = 0; self._mac_extra = 0
+        # cost lane (Ledger API v1, 21 Oct): exact per-(component, key) primitive counts; NOT in FIELDS (rows unchanged)
+        self.led = Ledger(); self.led_start = None
     FLOPS_PER_F_POINT_1D = 30.0      # the conduction right-hand side: ~30 flops per point (decision_work only; prices live in cost.PRICES)
     def measured_weights(self):
         """w_phi = mean t_phi / mean t_f and w_NN = mean t_NN / mean t_f of THIS run (R13); 0.0 when the run made no phi-action /
@@ -113,58 +117,82 @@ class Integrator:
         self.n = problem.n
     # ---- counted primitives (the only way to touch the problem) ----
     def _f(self, u, t):
-        self.c.nf += 1; self.c._nf18 += 1; t0 = time.perf_counter(); out = self.p.f(u, t); self.c.t_f += time.perf_counter() - t0; return out
+        self.c.nf += 1; self.c._nf18 += 1
+        with self.c.led.atomic('f'):
+            t0 = time.perf_counter(); out = self.p.f(u, t); self.c.t_f += time.perf_counter() - t0
+        return out
     def _nn(self, net, x):
         """one forward pass of a learned component inside the scheme: counted (nNN += 1) and timed (t_NN; R13: n_MAC exact,
         w_NN = mean t_NN / mean t_f measured per run). Diagnostic re-evaluations outside the scheme are not counted."""
-        t0 = time.perf_counter(); out = net.forward(x); self.c.t_NN += time.perf_counter() - t0; self.c.nNN += 1; return out
+        with self.c.led.atomic(net_key(net)):
+            t0 = time.perf_counter(); out = net.forward(x); self.c.t_NN += time.perf_counter() - t0
+        self.c.nNN += 1; return out
     def _feat(self, fn, *a, **k):
         """run-time feature construction of a learned component: counted (nfeat += 1) and timed (t_feat, the FFTs inside are
         timed separately in t_fft and subtracted)"""
-        t0 = time.perf_counter(); f0 = self.c.t_fft; out = fn(*a, **k)
-        self.c.t_feat += (time.perf_counter() - t0) - (self.c.t_fft - f0); self.c.nfeat += 1; return out
+        led = self.c.led
+        with led.component('feat'):          # composite: inner f / L / jv / fft charged as themselves, plus the residual key
+            t0 = time.perf_counter(); f0 = self.c.t_fft; out = fn(*a, **k)
+            self.c.t_feat += (time.perf_counter() - t0) - (self.c.t_fft - f0)
+            led.charge(feat_key(fn))
+        self.c.nfeat += 1; return out
     def _jvp(self, u, v, t):
-        self.c.nJ += 1; return self.p.jvp(u, v, t)
+        self.c.nJ += 1
+        with self.c.led.atomic('jv'): return self.p.jvp(u, v, t)
     def _jac(self, u, t):
         """the Jacobian; n_J is charged the tangents ACTUALLY evaluated (merge rule, 19 Oct: measured, not declared): p =
         comb_period(n, bw) for a comb-probed stencil Jacobian, n for the dense one (Equation.jac: one jvp per column). An
         equation with an analytic jac (equations/scalar.py, n = 1) evaluates no tangent but one analytic Jacobian: it is
         charged 1 (what it evaluates; Sanaa ruling 19 Oct)."""
+        led = self.c.led
+        with led.component('jacbuild'): return self._jac_body(u, t, led)
+    def _jac_body(self, u, t, led):
         bw = getattr(self.p, 'jac_bw', None); calls = [0]
         if bw is not None:
             def jv(v):
-                calls[0] += 1; return self.p.jvp(u, v, t)
+                calls[0] += 1
+                with led.atomic('jv'): return self.p.jvp(u, v, t)
             J = op.banded_jacobian(jv, self.n, bw)
+            led.charge(f'jac_assemble[bw={int(bw)}]')       # the assembly residual of banded_jacobian (comb scatter), once per build
             self.c.nJ += calls[0]; self.c._jac_extra += self.n - calls[0]; return self._form(J)
         p = self.p; own = 'jvp' in vars(p); orig = p.jvp
         def counted(*a, **k):
-            calls[0] += 1; return orig(*a, **k)
+            calls[0] += 1
+            with led.atomic('jv'): return orig(*a, **k)
         p.jvp = counted
         try: J = p.jac(u, t)
         finally:
             if own: p.jvp = orig
             else: del p.jvp
+        led.charge(f'jac_assemble[dense,n={int(self.n)}]' if calls[0] else 'jac_analytic')   # Equation.jac column stack / analytic jac (n = 1)
         k = calls[0] if calls[0] else 1; self.c.nJ += k; self.c._jac_extra += self.n - k; return self._form(J)
     # the nonlinear stiff part on its own (ARK3-NI): an evaluation is charged one f (the conduction stencil is the bulk of f
     # on the conduction families), its tangent one J — the same price as the full right-hand side, i.e. conservative for ARK3-NI
     def _fs(self, u, t):
-        self.c.nf += 1; self.c._nf18 += 1; return self.p.f_stiff(u, t)
+        self.c.nf += 1; self.c._nf18 += 1
+        with self.c.led.atomic('f_stiff'): return self.p.f_stiff(u, t)
     def _jvps(self, u, v, t):
-        self.c.nJ += 1; return self.p.jvp_stiff(u, v, t)
+        self.c.nJ += 1
+        with self.c.led.atomic('jv_stiff'): return self.p.jvp_stiff(u, v, t)
     def _chord(self, un): return un if self.opts.get('chord', False) else None   # default: full Newton (tangent at the iterate); chord=True freezes at u_n with refresh
     def _guess(self, extrap, un):
         """initial guess for an implicit solve: the extrapolation if admissible, else u_n."""
         return extrap if self.p.admissible(extrap) else un.copy()
     def _ft(self, u, t):
         if getattr(self.p, 'autonomous', True): return np.zeros_like(u)
-        self.c.nft += 1; self.c._nf18 += self.c.w_ft; return self.p.ft(u, t)      # an integer count; priced at w_ft = Equation.ft_cost f (v5 merge: nf was charged 0.1 here, a fractional 'count')
+        self.c.nft += 1; self.c._nf18 += self.c.w_ft
+        with self.c.led.atomic('f_t'): return self.p.ft(u, t)     # an integer count; priced at w_ft = Equation.ft_cost f (v5 merge: nf was charged 0.1 here, a fractional 'count')
     def _diffusivity(self, u):
         """coefficient field of the stiff operator (ML features and records only, never counted): Equation.diffusivity(u) when
         defined, else the 18 Oct convention kappa0 u^3"""
-        if hasattr(self.p, 'diffusivity'): return self.p.diffusivity(u)
-        return getattr(self.p, 'k0', 1.0) * u ** 3
+        with self.c.led.atomic('kappa'):     # cost lane: charged (atomic) — run-time feature builds call it
+            if hasattr(self.p, 'diffusivity'): return self.p.diffusivity(u)
+            return getattr(self.p, 'k0', 1.0) * u ** 3
     def _L(self, u):
-        return self._form(self.p.L(u))                       # forming L is free (it is a stencil); applying it is counted
+        led = self.c.led
+        with led.suppress(): A = self.p.L(u)                 # atomic 'L_form[...]': the key (bandwidth) is known only after the call
+        led.charge(f'L_form[bw={int(A.bw)}]' if isinstance(A, BandedOperator) else f'L_form[dense,n={int(self.n)}]')
+        return self._form(A)                                 # _form is a layout choice, free
     def _form(self, A):
         """the storage a back-end works in (record-identity fix, v5 merge 19 Oct): the operator form (BandedOperator) only on
         a back-end that declares operator_form (Banded); every other back-end (DenseExact, KrylovRational, multigrid) gets
@@ -176,7 +204,8 @@ class Integrator:
         against a dense Jacobian (the dense Newton paths) — never an n x n allocation per step"""
         return BandedOperator.eye(self.n) if getattr(self.lin, 'operator_form', False) else np.eye(self.n)   # dense back-ends: as before v5
     def _Lv(self, L, v):
-        self.c.nL += 1; return L @ v
+        self.c.nL += 1
+        with self.c.led.atomic('L_apply'): return L @ v
     # ---- driver ----
     def start(self, t0, u0, dt):
         """Default 'exact start': the first nhist levels are taken from the reference solution at t0, t0+dt, ...,
@@ -185,25 +214,30 @@ class Integrator:
         for k in range(1, self.nhist + 1):
             hist.append((t0 + k * dt, self.p.ref_at(t0 + k * dt)))
         return hist
-    def advance(self, u0, dt, T, t0=0.0, start='exact', guard=1e6):
-        """Constant-step integration from t0 to T (last step shortened to land on T). Returns u(T)."""
+    def advance(self, *a, **k):
+        """Constant-step integration from t0 to T (last step shortened to land on T). Returns u(T). Runs under the
+        counters' ledger (cost lane: low-level code charges ledger.active()); the integration is _advance."""
+        with _ledger.activate(self.c.led): return self._advance(*a, **k)
+    def _advance(self, u0, dt, T, t0=0.0, start='exact', guard=1e6):
         Nst = int(round((T - t0) / dt))
         assert abs(Nst * dt - (T - t0)) < 1e-9 * (T - t0), "advance: (T - t0)/dt must be an integer (constant-step multistep formulas)"
         self.dt = dt
         tic = time.perf_counter()
-        if start == 'ramp' and self.nhist == 0:
-            # ramp protocol for one-step schemes: the first step [t0, t0 + dt] is taken as the substeps dt/16, dt/16, dt/8, dt/4, dt/2
-            # (the same ramp the multistep schemes use to build their history), then constant steps
-            self.hist = [(t0, u0.copy())]; t = t0; hs = [dt / 16, dt / 16, dt / 8, dt / 4, dt / 2]
-            for hh in hs:
-                u_new = self.step(t, hh); t += hh; self.hist = [(t, u_new)]
-            self.c.nrampsteps += len(hs)
-        elif start == 'exact': self.hist = self.start(t0, u0, dt)
-        else: self.hist = self.practical_start(t0, u0, dt)
+        with self.c.led.component('start'):
+            if start == 'ramp' and self.nhist == 0:
+                # ramp protocol for one-step schemes: the first step [t0, t0 + dt] is taken as the substeps dt/16, dt/16, dt/8, dt/4, dt/2
+                # (the same ramp the multistep schemes use to build their history), then constant steps
+                self.hist = [(t0, u0.copy())]; t = t0; hs = [dt / 16, dt / 16, dt / 8, dt / 4, dt / 2]
+                for hh in hs:
+                    u_new = self.step(t, hh); t += hh; self.hist = [(t, u_new)]
+                self.c.nrampsteps += len(hs)
+            elif start == 'exact': self.hist = self.start(t0, u0, dt)
+            else: self.hist = self.practical_start(t0, u0, dt)
         t = self.hist[-1][0]; nsteps = Nst - int(round((t - t0) / dt))
         # the start-up's own counters (ramp / history), measured here; every currency of the start is reprice() of them
         # (protocols.run_one writes them as nf_start ... nMAC_start and cost_start* = reprice; merge rule, 19 Oct)
         self.c.start_counts = {k: getattr(self.c, k) for k in Counters.START_COUNTERS}
+        self.c.led_start = self.c.led.snapshot()          # cost lane: the ledger at the end of the start
         from ..benchmark.cost import PRICES
         self.c.cost_start = self.c.cost(PRICES['cost'], n=self.n)      # C_5 of the start (a FIELDS entry: also in meta.json)
         for k in range(nsteps):
@@ -224,7 +258,10 @@ class Integrator:
     def regrid(self, h_new):
         """multistep schemes: re-grid the history to the new spacing (interpolation); one-step schemes: nothing."""
         pass
-    def advance_adaptive(self, u0, T, tol, t0=0.0, h0=None, hmax=None, hmin=None, safety=0.9, fac_max=3.0, fac_min=0.2, guard=1e6, keep=10, dead=(0.85, 1.4)):
+    def advance_adaptive(self, *a, **k):
+        """advance_adaptive under the counters' ledger (cost lane); the integration is _advance_adaptive (docstring there)"""
+        with _ledger.activate(self.c.led): return self._advance_adaptive(*a, **k)
+    def _advance_adaptive(self, u0, T, tol, t0=0.0, h0=None, hmax=None, hmin=None, safety=0.9, fac_max=3.0, fac_min=0.2, guard=1e6, keep=10, dead=(0.85, 1.4)):
         """Constant-tolerance integration: local error estimate e of each step against tol * (1 + ||u||) (2-norms);
         accept if e <= that, step factor safety * (bound / e)^(1/(p_est + 1)) clipped to [fac_min, fac_max], hmax = T/4.
         Multistep schemes build their history with their ramp at h0 and re-grid it (interpolation) whenever h changes.
@@ -237,7 +274,8 @@ class Integrator:
         hmin = 1e-12 * (T - t0) if hmin is None else hmin
         tic = time.perf_counter(); self.dt = h
         self.opts['adapt_tol'] = tol; self.opts['adapt_T'] = T - t0; nrestart = 0
-        if self.nhist > 0: h = self._start_adaptive(t0, u0, h, hmin)
+        if self.nhist > 0:
+            with self.c.led.component('start'): h = self._start_adaptive(t0, u0, h, hmin)
         else: self.hist = [(t0, u0.copy())]
         t = self.hist[-1][0]; fresh = True
         while t < T - 1e-12 * (T - t0):
@@ -267,7 +305,8 @@ class Integrator:
                     # costs a few small steps, a too-large one costs another whole start.
                     h = h / fac * (fac_min if (not ok or e is None or e == 0) else min(0.5, max(0.05, (bound / e) ** (1.0 / 3))))
                     nrestart += 1; self.c.nstartrej += 1; self.e_prev = None; self._fc = {}; e_acc = None
-                    h = self._start_adaptive(t0, u0, h, hmin); t = self.hist[-1][0]
+                    with self.c.led.component('start'): h = self._start_adaptive(t0, u0, h, hmin)
+                    t = self.hist[-1][0]
                 continue
             fresh = False
         self.c.wall += time.perf_counter() - tic

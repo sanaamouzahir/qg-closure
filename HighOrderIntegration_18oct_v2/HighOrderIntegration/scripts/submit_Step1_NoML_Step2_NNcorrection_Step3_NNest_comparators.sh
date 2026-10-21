@@ -9,6 +9,9 @@
 #      on disk are kept, a pair with its done marker is skipped; a failing pair is recorded, the others go on)
 #      -> rows in data/comparators/testing/csv/rows/<group>/ (beside the T1 / T5 rows; evaluate compare reads them in place)
 #   3. summary: done / skipped / failed / excluded per group x M x scheme
+#   STAGE 0 (cost lane, before 1.): the price table of every (family, M) the pending pairs need, measured by
+#      benchmark/prices.py ALONE (sequential, single thread: OMP/MKL/OPENBLAS = 1, torch 1) -> $RES/prices/csv/prices_<F>_M<M>.csv
+#      (a table present is reused; the fullT job reuses the same files). Every row then carries the new-definition Cmeas.
 # Usage (from anywhere; the job works from the bundle root):
 #   bash scripts/submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_comparators.sh --dry-run   # plan (pair counts) + the ONE qsub line
 #   bash scripts/submit_Step1_NoML_Step2_NNcorrection_Step3_NNest_comparators.sh             # submit
@@ -16,6 +19,9 @@
 #   ... --schemes 'ARK3 ARK3-NI ETDRK4 EXPRB43 ROS3P SDIRK3 BDF4 SSPRK3 rHEM3 SANAA5-num'   (default; EXPRB43 x F5 M > 512 excluded by group.pairs)
 #   ... --M 512,1024,2048          (default; every M must be >= 512)
 #   ... --slots 24 --pe smp --queue ib.q   (defaults; ibamd.q is refused; -l h_vmem only with --vmem 8G)
+#   ... --stage all|prices|pool    (default all = stage 0 prices, then the pool; prices = stage 0 only; pool = no stage 0)
+#   ... --price-dir DIR            (default $RES/prices)   --price-family-key 'F6=F1,...' (default identity)
+#   ... --rerun-256-comparators    (default off) also rerun the T1 / T5 M = 256 comparator pairs with the new counters
 #   VENV=<venv> ...                (default /gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env)
 # Driver outputs: $BUNDLE/data/comparators/testing/Step1_NoML_Step2_NNcorrection_Step3_NNest/{csv,json,log}/
 #   csv/comparators_{plan,summary,failures}.csv, json/provenance_comparators_<job>.json, log/comparators/{ref,pair}/<task>.log
@@ -35,7 +41,8 @@ DEFAULT_SCHEMES='ARK3 ARK3-NI ETDRK4 EXPRB43 ROS3P SDIRK3 BDF4 SSPRK3 rHEM3 SANA
 # python files the job runs (sha256 into the log and json/)
 PYFILES="HighOrderIntegration/ml/$RUN/comparators.py HighOrderIntegration/benchmark/group.py HighOrderIntegration/benchmark/refcache.py
 HighOrderIntegration/benchmark/protocols.py HighOrderIntegration/benchmark/instrument.py HighOrderIntegration/benchmark/nnpred_nnest_runs.py
-HighOrderIntegration/ml/training/splits.py HighOrderIntegration/integrators/registry.py HighOrderIntegration/integrators/sanaa/rhem3.py"
+HighOrderIntegration/ml/training/splits.py HighOrderIntegration/integrators/registry.py HighOrderIntegration/integrators/sanaa/rhem3.py
+HighOrderIntegration/benchmark/ledger.py HighOrderIntegration/benchmark/prices.py"
 
 die() { echo "ERROR: $*" >&2; exit 2; }
 # qsub -v splits its value on commas: lists travel hex-encoded
@@ -63,16 +70,31 @@ check_args() {
   done
 }
 # the ONE python invocation of the job (shared by --dry-run and the job)
-drv_cmd() {   # python pool dry
-  DRV_A=("$1" -m "$DRVMOD" run --groups "$GROUPS_" --schemes "$SCHEMES" --M "$MS" --pool "$2" --out "$RES")
+drv_cmd() {   # python pool dry [stage]
+  DRV_A=("$1" -m "$DRVMOD" run --groups "$GROUPS_" --schemes "$SCHEMES" --M "$MS" --pool "$2" --out "$RES" --stage "${4:-pool}" --price-dir "$PRICE_DIR")
+  [ -n "$PFK" ] && DRV_A+=(--price-family-key "$PFK")
+  [ "$RR256" = 1 ] && DRV_A+=(--rerun-256-comparators)
   [ "$3" = 1 ] && DRV_A+=(--dry-run)
   return 0
+}
+# the stage plan (shared by --dry-run and the job): stage 0 prices ALONE (pool 1), then the pool
+stage_plan() {   # python pool
+  STAGE_NAMES=(); STAGE_CMDS=()
+  if [ "$STAGE" = all ] || [ "$STAGE" = prices ]; then drv_cmd "$1" 1 0 prices; STAGE_NAMES+=(prices); STAGE_CMDS+=("$(printf '%q ' "${DRV_A[@]}")"); fi
+  if [ "$STAGE" = all ] || [ "$STAGE" = pool ]; then drv_cmd "$1" "$2" 0 pool; STAGE_NAMES+=(pool); STAGE_CMDS+=("$(printf '%q ' "${DRV_A[@]}")"); fi
+  return 0
+}
+check_cost_args() {
+  case "$STAGE" in all|prices|pool) ;; *) die "--stage must be all, prices or pool (got '$STAGE')" ;; esac
+  [ -z "$PFK" ] || [[ "$PFK" =~ ^[A-Za-z0-9_]+=[A-Za-z0-9_]+(,[A-Za-z0-9_]+=[A-Za-z0-9_]+)*$ ]] || die "--price-family-key takes family=table pairs, e.g. F6=F1,F5=F5"
+  [[ "$PRICE_DIR" == /* ]] || die "--price-dir must be an absolute path (got '$PRICE_DIR')"
 }
 
 # ---------------------------------------------------------------- job side (run by SGE)
 if [ "${MODE:-}" = job ]; then
   MS="$(dec "${MS_HEX:-}")"; GROUPS_="$(dec "${GROUPS_HEX:-}")"; SCHEMES="$(dec "${SCHEMES_HEX:-}")"
-  [ -n "$MS" ] && [ -n "$GROUPS_" ] && [ -n "$SCHEMES" ] || die "job started without MS_HEX / GROUPS_HEX / SCHEMES_HEX"
+  PRICE_DIR="$(dec "${PRICE_DIR_HEX:-}")"; PFK="$(dec "${PFK_HEX:-}")"; STAGE="${STAGE:-all}"; RR256="${RR256:-0}"
+  [ -n "$MS" ] && [ -n "$GROUPS_" ] && [ -n "$SCHEMES" ] && [ -n "$PRICE_DIR" ] || die "job started without MS_HEX / GROUPS_HEX / SCHEMES_HEX / PRICE_DIR_HEX"
   THREADS=1
   # -V carried the submit shell's environment: drop HOI_* switches that would silently change the runs; env.sh re-sets its own
   unset HOI_BACKEND HOI_START HOI_FLOOR HOI_REF_INLINE HOI_DATA_TRAIN HOI_DATA_VAL HOI_DATA_LEGACY HOI_DATA_TIGHT HOI_NET_MAP HOI_RERUN_MMIN HOI_TIMING_REPEATS HOI_TIMING_WARMUP
@@ -81,8 +103,10 @@ if [ "${MODE:-}" = job ]; then
   PYTHON="${PYTHON:-python3}"; export PYTHON
   crlf_check
   check_args
+  check_cost_args
   POOL="${NSLOTS:-${SLOTS:-1}}"
   echo "MODE=$MODE kind=$KIND  M=$MS  groups=$GROUPS_  schemes=$SCHEMES  pool=$POOL (NSLOTS=${NSLOTS:-unset})"
+  echo "stage=$STAGE  price dir=$PRICE_DIR  price family key=${PFK:-identity}  rerun-256-comparators=$RR256"
   echo "HOI_RESULTS=${HOI_RESULTS:-unset}  HOI_REF_DIR=${HOI_REF_DIR:-unset}  HOI_GIT_HASH=${HOI_GIT_HASH:-unset}  python=$(command -v "$PYTHON")"
   "$PYTHON" -c 'import numpy, scipy; print("import   : numpy", numpy.__version__, "scipy", scipy.__version__)' || die "python import of numpy/scipy failed"
   mkdir -p "$RES/csv" "$JSONDIR" "$LOGDIR"
@@ -92,7 +116,8 @@ if [ "${MODE:-}" = job ]; then
   echo "script   : sha256 $SPOOL_SHA $0 (the copy SGE runs)"
   [ "$SELF_SHA" = "$SPOOL_SHA" ] || echo "WARNING: the bundle copy of this script differs from the copy SGE runs (edited after the qsub)"
   SHAS="$(cd "$BUNDLE" && sha256sum $PYFILES)"; echo "sha256 of the .py files the job runs:"; echo "$SHAS" | sed 's/^/  /'
-  drv_cmd "$PYTHON" "$POOL" 0
+  stage_plan "$PYTHON" "$POOL"
+  DRV_A=(); for c in "${STAGE_CMDS[@]}"; do DRV_A+=("$c" ';'); done          # provenance: the stage commands
   PJ="$JSONDIR/provenance_${KIND}_${JOB_ID:-$$}.json"
   write_json() {   # status rc
     SHAS="$SHAS" CMD="$(printf '%q ' "${DRV_A[@]}")" SELF_SHA="$SELF_SHA" SPOOL_SHA="$SPOOL_SHA" MS="$MS" GROUPS_="$GROUPS_" SCHEMES="$SCHEMES" POOL="$POOL" \
@@ -114,9 +139,13 @@ os.replace(tmp, p)
 PY
   }
   write_json started -1
-  echo "---------------- $(date -u '+%Y-%m-%dT%H:%M:%SZ') comparators"; echo "+ $(printf '%q ' "${DRV_A[@]}")"
-  set +e; "${DRV_A[@]}"; rc=$?; set -e
-  echo "---------------- $(date -u '+%Y-%m-%dT%H:%M:%SZ') comparators exit=$rc"
+  rc=0
+  for i in "${!STAGE_NAMES[@]}"; do      # stage 0 (prices) runs ALONE, single-threaded, before the pool starts; a failure stops the job
+    echo "---------------- $(date -u '+%Y-%m-%dT%H:%M:%SZ') comparators stage ${STAGE_NAMES[$i]}"; echo "+ ${STAGE_CMDS[$i]}"
+    set +e; eval "${STAGE_CMDS[$i]}"; rc=$?; set -e
+    echo "---------------- $(date -u '+%Y-%m-%dT%H:%M:%SZ') comparators stage ${STAGE_NAMES[$i]} exit=$rc"
+    [ "$rc" -eq 0 ] || break
+  done
   if [ "$rc" -eq 0 ]; then write_json done 0; else write_json failed "$rc"; fi
   echo "done: $(date -u '+%Y-%m-%dT%H:%M:%SZ') exit=$rc  summary: $RES/csv/comparators_summary.csv"; exit $rc
 fi
@@ -124,6 +153,7 @@ fi
 # ---------------------------------------------------------------- submitter (run by hand)
 QUEUE="${QUEUE:-ib.q}"; PE="${PE:-smp}"; SLOTS="${SLOTS:-24}"; VMEM="${VMEM:-}"; DRY_RUN=0
 MS="512,1024,2048"; GROUPS_="$DEFAULT_GROUPS"; SCHEMES="$DEFAULT_SCHEMES"
+STAGE=all; PRICE_DIR="$RES/prices"; PFK=""; RR256=0
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
 usage() { sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
@@ -137,6 +167,10 @@ while [ $# -gt 0 ]; do
     --pe)       need "$@"; PE="$2"; shift 2 ;;
     --queue)    need "$@"; QUEUE="$2"; shift 2 ;;
     --vmem)     need "$@"; VMEM="$2"; shift 2 ;;
+    --stage)    need "$@"; STAGE="$2"; shift 2 ;;
+    --price-dir) need "$@"; PRICE_DIR="$2"; shift 2 ;;
+    --price-family-key) need "$@"; PFK="$2"; shift 2 ;;
+    --rerun-256-comparators) RR256=1; shift ;;
     -h|--help)  usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
@@ -148,9 +182,10 @@ for f in "$SELF" "$BUNDLE/scripts/env.sh" "$BUNDLE/DEPLOYED_COMMIT.txt" "$DRV" "
   [ -f "$f" ] || die "$f is missing"
 done
 check_args
+check_cost_args
 crlf_check
 MEM=(); [ -n "$VMEM" ] && MEM=(-l "h_vmem=$VMEM")
-VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,MS_HEX=$(enc "$MS"),GROUPS_HEX=$(enc "$GROUPS_"),SCHEMES_HEX=$(enc "$SCHEMES")"
+VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,MS_HEX=$(enc "$MS"),GROUPS_HEX=$(enc "$GROUPS_"),SCHEMES_HEX=$(enc "$SCHEMES"),STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK"),RR256=$RR256"
 Q=(qsub -N "${RUN}_${KIND}" -pe "$PE" "$SLOTS" -q "$QUEUE" "${MEM[@]}" -o "$LOGDIR/${RUN}_${KIND}.\$JOB_ID.log" -j y -cwd -V -v "$VARS" -terse "$SELF")
 # the ONE-job rule (Sanaa, 21 Oct): no array, no hold, exactly one qsub in this file's submit path
 case " ${Q[*]} " in *" -t "*|*" -hold_jid "*) echo "ERROR: internal: the qsub line has -t or -hold_jid" >&2; exit 3 ;; esac
@@ -162,6 +197,8 @@ echo "  bundle   : $BUNDLE   commit $(head -1 "$BUNDLE/DEPLOYED_COMMIT.txt")"
 echo "  groups   : $GROUPS_   M $MS"
 echo "  schemes  : $SCHEMES"
 echo "  slots    : -pe $PE $SLOTS on $QUEUE (pool of $SLOTS single-threaded workers: references first, then pairs)"
+echo "  stage    : $STAGE   (stage 0 = price tables, measured ALONE before the pool; prices dir $PRICE_DIR; family key ${PFK:-identity})"
+echo "  M=256    : $([ "$RR256" = 1 ] && echo "RERUN T1 / T5 comparators at M = 256 with the new counters" || echo "not rerun (old rows labelled 'old definition'; --rerun-256-comparators)")"
 echo "  memory   : ${VMEM:+h_vmem=$VMEM}${VMEM:-not requested (queue default)}"
 echo "  venv     : $VENV"
 echo "  rows     : $BUNDLE/data/comparators/testing/csv/rows/<group>/   references: $BUNDLE/data/benchmark/references/"
@@ -171,11 +208,13 @@ cd "$BUNDLE"
 echo "${Q[*]}"
 if [ "$DRY_RUN" = 1 ]; then
   PY="$VENV/bin/python3"; [ -x "$PY" ] || PY="$VENV/bin/python"
-  drv_cmd python3 "$SLOTS" 0
-  echo "job-side command (pool = \$NSLOTS = $SLOTS):"; echo "  $(printf '%q ' "${DRV_A[@]}")"
+  stage_plan python3 "$SLOTS"
+  echo "job-side stage plan (in order; stage 0 alone before the pool; pool = \$NSLOTS = $SLOTS):"
+  for i in "${!STAGE_NAMES[@]}"; do echo "  [stage ${STAGE_NAMES[$i]}] ${STAGE_CMDS[$i]}"; done
   echo "plan (pairs per group x M x scheme; skipped = done marker on disk; nothing is run):"
+  PA=(plan --groups "$GROUPS_" --schemes "$SCHEMES" --M "$MS" --stage "$STAGE" --price-dir "$PRICE_DIR"); [ -n "$PFK" ] && PA+=(--price-family-key "$PFK"); [ "$RR256" = 1 ] && PA+=(--rerun-256-comparators)
   ( export HOI_RESULTS="$BUNDLE/data/comparators" HOI_REF_DIR="$BUNDLE/data/benchmark/references" OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-    "$PY" -m "$DRVMOD" plan --groups "$GROUPS_" --schemes "$SCHEMES" --M "$MS" ) || die "plan failed (see above)"
+    "$PY" -m "$DRVMOD" "${PA[@]}" ) || die "plan failed (see above)"
   echo "(dry run: nothing submitted; qsub calls that would be made: 1)"
   exit 0
 fi

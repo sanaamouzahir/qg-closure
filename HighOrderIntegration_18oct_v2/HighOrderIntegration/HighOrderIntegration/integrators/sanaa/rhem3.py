@@ -6,7 +6,8 @@ from time import perf_counter as _pc
 from ..base import Integrator, StartTooCoarse, hermite_quintic
 from ..linear.solvers import newton, KrylovRational
 from ...paths import model_path
-from .rhem2 import RHEM2, _PredFallback, _polymat
+from .rhem2 import RHEM2, _PredFallback, _polymat, _V, _opscale, _admissible, _push, _pop
+from ...benchmark import ledger as LG
 from .coefficients import HEM3, ALPHA3, PRED3_N, PRED3_ND, QUINTIC
 
 def _net_from_layers(path, size, layers, cin, rng):
@@ -56,6 +57,8 @@ def _is_v3_model(name):
 def _v3_load(name):
     """(net, meta) of a v3 model; imports the v3 package's models module (torch) here, lazily"""
     from ...ml.Step1_NoML_Step2_NNcorrection_Step3_NNest import models as _v3m
+    import torch
+    torch.set_num_threads(1)         # cost lane (coordinator order): single-threaded net forward, as the price table measures it
     return _v3m.load_net(name)
 
 PASS_FILL_KEYS = ('delta', 'corr', 'scale', 'bound', 'thr', 'refreshed', 't_pass', 'q_in')   # per-pass fields filled in after the update
@@ -75,11 +78,18 @@ class RHEM3(RHEM2):
         zN = C * (-F * (1 - np.exp(-1j * th))); zL = -4 * D * np.sin(th / 2) ** 2
         pv = lambda c, x: sum(ci * x ** i for i, ci in enumerate(c))
         lam = zN * (pv(_H['EW1'], zL) / pv(_H['E'], zL) + pv(_H['EWd'], zL) / pv(_H['E'], zL) * (zL + zN))
+        # cost: rfft + irfft (both 'rfft[n]'); ~45 elementwise ops on n/2 + 1 (complex) points ~ 23 length-n vops (approximate;
+        # experiment, off by default); a_face (atomic) when the family has one; |a|, mean, mean(kappa): 3 vops
+        if LG.active() is not None:
+            LG.charge(f'rfft[n={n}]', 2); _V('vop', n, 26)
+            if hasattr(self.p, 'a_face'): LG.charge('a_face')
         return np.fft.irfft(np.fft.rfft(dup) / (1.0 - lam), n=n)
     def _nn_infer(self, net, x):
         """one forward pass of a v3 (torch) net: counted and timed exactly like Integrator._nn (nNN += 1, t_NN), so w_NN and the
         R13 cost identity hold for v3 nets too"""
-        t0 = _pc(); out = net.infer(x); self.c.t_NN += _pc() - t0; self.c.nNN += 1; return out
+        with LG.atomic(LG.net_key(net)):
+            t0 = _pc(); out = net.infer(x); self.c.t_NN += _pc() - t0
+        self.c.nNN += 1; return out
     def step(self, t, h):
         """RHEM2.step plus: the pass records of a step that rhem2 then rejects (inadmissible state / exception -> sub-step
         fallback) are removed, as rhem2 removes its step records (record_passes: accepted steps only)"""
@@ -157,13 +167,15 @@ class RHEM3(RHEM2):
             import time as _time
             from .remainder import remainder_tangent
             t0 = _time.perf_counter(); r = remainder_tangent(self.p, u, fu, t); self.c.t_Jrem += _time.perf_counter() - t0; self.c.nJrem += 1
+            _V('axpy', u.size)                                  # jrem itself is charged in remainder.remainder_tangent
             return r + ftu
         from ...ml.features import ndot_inputs
         net = self._ndot; x, s_out, fmacs = self._feat(ndot_inputs, self.p, u, fu, t, self._diffusivity(u), net.meta['channels'])   # counted nfeat, timed (R13)
         y = self._nn(net, x[None])[0, 0]
         self.c.nMAC += net.macs_per_point() * u.size          # n_MAC = network layers only (the inputs are nfeat)
-        r = s_out * y
-        if not np.all(np.isfinite(r)): self.ndot_fallbacks = getattr(self, 'ndot_fallbacks', 0) + 1; return self._jvp(u, fu, t) + ftu - self._Lv(L, fu)
+        r = s_out * y; _V('scale', u.size); _V('vop', u.size)
+        if not np.all(np.isfinite(r)): self.ndot_fallbacks = getattr(self, 'ndot_fallbacks', 0) + 1; _V('axpy', u.size, 2); return self._jvp(u, fu, t) + ftu - self._Lv(L, fu)
+        _V('axpy', u.size)
         return r + ftu
     def _ndot_record(self, k, u, fu, jv, ftu, L, t, h, theta):
         """one pass of the ML-3 record (record_ndot=True; never counted, never changes the run): the state u^(k), f, L f with
@@ -199,15 +211,15 @@ class RHEM3(RHEM2):
             def __getitem__(me, k):
                 if k in ('Nn', 'Nm', 'Nq', 'Ndn') and not dict.__contains__(me, k):
                     L = dict.__getitem__(me, 'L')
-                    me['Nn'] = fn - self._Lv(L, un); me['Nm'] = fm - self._Lv(L, um); me['Nq'] = fq - self._Lv(L, uq); me['Ndn'] = Jfn - self._Lv(L, fn)
+                    me['Nn'] = fn - self._Lv(L, un); me['Nm'] = fm - self._Lv(L, um); me['Nq'] = fq - self._Lv(L, uq); me['Ndn'] = Jfn - self._Lv(L, fn); _V('axpy', self.n, 4)
                 return dict.__getitem__(me, k)
         def setup(L):
-            Xv = lambda v: h * self._Lv(L, v); Einv = self.lin.inv_op(E, h * L)
+            Xv = lambda v: h * self._Lv(L, v); _opscale(L, self.n); Einv = self.lin.inv_op(E, h * L)
             if fform:
                 # r = P(X) u_n + h EW0(X) N_n + h EWm1 N_m + h EWm2 N_q with N_k = f_k - X u_k / h: one Horner of degree 2 (2 L-applications)
                 r = self._horner(Xv, self._comb([(P, un, 1.0), (EW0, fn, h), ([0.0] + list(EW0), un, -1.0), (EWm1, fm, h), ([0.0] + list(EWm1), um, -1.0), (EWm2, fq, h), ([0.0] + list(EWm2), uq, -1.0)]))
                 return _D(L=L, Xv=Xv, Einv=Einv, r=r)
-            Nn, Nm, Nq = fn - self._Lv(L, un), fm - self._Lv(L, um), fq - self._Lv(L, uq); Ndn = Jfn - self._Lv(L, fn)
+            Nn, Nm, Nq = fn - self._Lv(L, un), fm - self._Lv(L, um), fq - self._Lv(L, uq); Ndn = Jfn - self._Lv(L, fn); _V('axpy', self.n, 4)
             r = self._horner(Xv, self._comb([(P, un, 1.0), (EW0, Nn, h), (EWm1, Nm, h), (EWm2, Nq, h)]))
             return _D(L=L, Xv=Xv, Einv=Einv, Nn=Nn, Nm=Nm, Nq=Nq, Ndn=Ndn, r=r)
         def setup0():
@@ -224,29 +236,31 @@ class RHEM3(RHEM2):
         Fbox = [None]
         passes = [] if (self.opts.get('record_ndot') and self.opts.get('record') is not None) else None     # ML-3 records (off by default)
         def G(u):
+            with LG.component('pass'): return G_(u)
+        def G_(u):
             d = S[0]; L, Xv = d['L'], d['Xv']
             if self._ndot_on:   # ML-3 arm: Ndot = (J - L) f [net] + f_t [exact]; no tangent, and in the f-form no L f term
                 fu = self._f(u, tn1); Fbox[0] = fu; Nd = self._ndot_eval(u, fu, tn1, L)
-                itol('corr')
+                itol('corr'); _V('axpy', u.size, 2)             # r + Horner; u - E^-1(.)
                 if fform: return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, fu, h), ([0.0] + list(EW1), u, -1.0), (EWd, Nd, h * h)])))
-                Nu = fu - self._Lv(L, u)
+                Nu = fu - self._Lv(L, u); _V('axpy', u.size)
                 return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, Nu, h), (EWd, Nd, h * h)])))
             if passes is not None:
-                fu = self._f(u, tn1); Fbox[0] = fu; jv = self._jvp(u, fu, tn1); ftu = self._ft(u, tn1); Jfu = jv + ftu
+                fu = self._f(u, tn1); Fbox[0] = fu; jv = self._jvp(u, fu, tn1); ftu = self._ft(u, tn1); Jfu = jv + ftu; _V('axpy', u.size)
                 passes.append(self._ndot_record(len(passes), u, fu, jv, ftu, L, tn1, h, theta))
             else:
-                fu = self._f(u, tn1); Fbox[0] = fu; Jfu = self._jvp(u, fu, tn1) + self._ft(u, tn1)
-            itol('corr')
+                fu = self._f(u, tn1); Fbox[0] = fu; Jfu = self._jvp(u, fu, tn1) + self._ft(u, tn1); _V('axpy', u.size)
+            itol('corr'); _V('axpy', u.size, 2)                 # r + Horner; u - E^-1(.)
             if fform:   # h EW1(X) N(u) + h^2 EWd(X) Ndot(u) with N = f - X u / h, Ndot = (Jf + f_t) - X f / h: one Horner of degree 3 (3 L-applications instead of 4)
                 return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, fu, h), ([0.0] + list(EW1), u, -1.0), (EWd, Jfu, h * h), ([0.0] + list(EWd), fu, -h)])))
-            Nu = fu - self._Lv(L, u); Ndu = Jfu - self._Lv(L, fu)
+            Nu = fu - self._Lv(L, u); Ndu = Jfu - self._Lv(L, fu); _V('axpy', u.size, 2)
             return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, Nu, h), (EWd, Ndu, h * h)])))
         def jmv(u, v):
             d = S[0]; L, Xv = d['L'], d['Xv']
             Jv = self._jvp(u, v, tn1); terms = [(EW1, Jv - self._Lv(L, v), h)]
-            Ndv = self._jvp(u, Jv, tn1) - self._Lv(L, Jv)
+            Ndv = self._jvp(u, Jv, tn1) - self._Lv(L, Jv); _V('axpy', v.size, 3)   # J v - L v; Ndv; v - E^-1(.)
             if hasattr(self.p, 'hvp'):
-                f0 = Fbox[0] if Fbox[0] is not None else self._f(u, tn1); self.c.nJ += 1; _t0 = _pc(); Ndv = Ndv + self.p.hvp(u, v, f0, tn1)
+                f0 = Fbox[0] if Fbox[0] is not None else self._f(u, tn1); self.c.nJ += 1; _t0 = _pc(); Ndv = Ndv + self.p.hvp(u, v, f0, tn1); _V('axpy', v.size)
                 if hasattr(self.c, 't_J'): self.c.t_J += _pc() - _t0       # v3 timer; Counters here has no t_J (dormant: no equation defines hvp)
             terms.append((EWd, Ndv, h * h))
             if hasattr(self.lin, 'tol'): self.lin.direct = True
@@ -254,6 +268,8 @@ class RHEM3(RHEM2):
         Jg = None
         # ---- predictor ----
         def rational_pred():
+            with LG.component('pred'): return rational_pred_()
+        def rational_pred_():
             d = setup0(); S[0] = d
             NP = self._comb([([PREDN[0]], d['Nq'], 1.0), ([PREDN[1]], d['Nm'], 1.0), ([PREDN[2]], d['Nn'], 1.0), ([PREDN[3]], d['Ndn'], h)])[0]
             hNdP = self._comb([([PREDND[0]], d['Nq'], 1.0), ([PREDND[1]], d['Nm'], 1.0), ([PREDND[2]], d['Nn'], 1.0), ([PREDND[3]], d['Ndn'], h)])[0]
@@ -263,19 +279,21 @@ class RHEM3(RHEM2):
                 net, meta = self._ml_np
                 ch, NPc, hNdPc, sN = self._feat(lambda: np_channels(d['Nq'], d['Nm'], d['Nn'], h * d['Ndn'], self._diffusivity(un), _velocity_field(self.p, tn1, self.n), h, getattr(self.p, 'dx', 1.0), meta.get('consts')))   # whole build timed (t_feat)
                 out = self._nn(net, ch[None, :, :])[0]; self.c.nMAC += meta['macs_per_point'] * self.n
-                NP = NP + sN * out[0]; hNdP = hNdP + sN * out[1]
-            itol('pred'); return d['Einv'].apply(d['r'] + self._horner(d['Xv'], self._comb([(EW1, NP, h), (EWd, hNdP, h)])))
+                NP = NP + sN * out[0]; hNdP = hNdP + sN * out[1]; _V('axpy', self.n, 2)
+            itol('pred'); _V('axpy', self.n)                    # r + Horner
+            return d['Einv'].apply(d['r'] + self._horner(d['Xv'], self._comb([(EW1, NP, h), (EWd, hNdP, h)])))
         pmode = self.opts.get('pred', 'rational')
         if pmode == 'auto': pmode = self._auto_choice()
         if self.e_prev is None or thE1 is None: pmode = 'rational'
         if pmode == 'ml3' and getattr(self, '_ml_off', 0) > 0: self._ml_off -= 1; pmode = 'rational'; self.c.nmloff += 1
         if pmode == 'ml3' and not uniform: pmode = 'quintic'
         free_pred = pmode in ('quintic', 'ml3')
+        _pd_ = _push('pred'); _V('axpy', self.n, 5); _V('scale', self.n)     # uQ: 6 weighted levels
         uQ = QUIN[0] * uq + QUIN[1] * h * fq + QUIN[2] * um + QUIN[3] * h * fm + QUIN[4] * un + QUIN[5] * h * fn
         # pred_given (ML-1e tight-target regeneration only; default None = production path unchanged): the corrections start
         # from this given state (a record's stored predictor uP, already guarded in production), not from a predictor
         pgiven = self.opts.get('pred_given')
-        if pgiven is not None: uP = np.array(pgiven, dtype=float); free_pred = False
+        if pgiven is not None: uP = np.array(pgiven, dtype=float); free_pred = False; _V('vop', self.n)
         elif pmode == 'quintic': uP = uQ
         elif pmode == 'ml3':
             from ...ml.features import pred_channels3, pred_inputs3, convection_speed, REG_FEATURES
@@ -287,11 +305,19 @@ class RHEM3(RHEM2):
             if self.opts.get('feat_probe') is not None: self.opts['feat_probe'].append(dict(t=float(tn), h=float(h), ch=ch[meta['channels']].copy()))   # test hook (off by default)
             self.c.nMAC += meta['macs_per_point'] * self.n
             uP = uQ + sQ * self._nn(net, ch[meta['channels']][None, :, :])[0, 0]
+            _V('vop', self.n, len(meta['channels'])); _V('axpy', self.n)    # channel selection (copy); uQ + sQ net
         else: uP = rational_pred()
-        def guard(v): return (not self.p.admissible(v)) or np.linalg.norm(v - un) > 3.0 * np.linalg.norm(un - um) + 0.5 * np.linalg.norm(un)
+        def guard(v):
+            if not _admissible(self.p, v): return True
+            _V('axpy', self.n, 2); _V('norm', self.n, 3)
+            return np.linalg.norm(v - un) > 3.0 * np.linalg.norm(un - um) + 0.5 * np.linalg.norm(un)
         fb_ok = self.opts.get('pred_fallback', True)        # False (19 Oct, 'ML only' arm): no rational fallback, no ML-off window
         if guard(uP) and free_pred and fb_ok: uP = rational_pred(); self.c.npredfb += 1; free_pred = False
-        if pgiven is None and guard(uP): uP = self._guess(2 * un - um, un); self.c.npredguard += 1
+        if pgiven is None and guard(uP):
+            _V('axpy', self.n)
+            with LG.atomic('admissible'): uP = self._guess(2 * un - um, un)
+            self.c.npredguard += 1
+        _pop(_pd_)
         uP0 = uP
         # ---- first step: embedded estimate at the predictor ----
         first_est = False
@@ -299,6 +325,7 @@ class RHEM3(RHEM2):
             d = S[0] if S[0] is not None else setup0(); S[0] = d; L = d['L']
             fP = self._f(uP, tn1); NP_ = fP - self._Lv(L, uP); NdP_ = self._jvp(uP, fP, tn1) + self._ft(uP, tn1) - self._Lv(L, fP)
             aP = ALPHA[0] * d['Nq'] + ALPHA[1] * d['Nm'] + ALPHA[2] * d['Nn'] + ALPHA[3] * h * d['Ndn'] + ALPHA[4] * NP_ + ALPHA[5] * h * NdP_
+            _V('axpy', self.n, 8); _V('scale', self.n, 2); _V('norm', self.n)   # NP_, NdP_ (2), aP (5 + 1 scale); h E^-1(.), its norm
             if hasattr(self.lin, 'tol'): self.lin.direct = False; self.lin.tol = 1e-3; self.lin.atol = 0.0
             self.e_prev = float(np.linalg.norm(h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, aP, 1.0)]))))); self.c.nfirstest += 1; first_est = True
         use_stop = thE1 is not None and self.e_prev is not None
@@ -315,12 +342,13 @@ class RHEM3(RHEM2):
             if self.opts.get('record_passes') is not None: self._pass_buf = []
             if tmode: self._tight_res = np.nan
             if not use_stop or solver == 'newton': return newton(G, Jg, uP, self.lin, **kw)[0]
-            d = S[0]; L = d['L']; u = uP.copy(); nu = 1.0 + np.linalg.norm(u); g = G(u); nd_prev = 0.0; mode = 'picard'; self.lin.begin_newton(Jg, None, jmv)
+            d = S[0]; L = d['L']; u = uP.copy(); nu = 1.0 + np.linalg.norm(u); _V('vop', u.size); _V('norm', u.size); g = G(u); nd_prev = 0.0; mode = 'picard'; self.lin.begin_newton(Jg, None, jmv)
             refreshed = 0; m_and = int(self.opts.get('anderson', 0)); AR, AF, r_prev, F_prev = [], [], None, None
             for it in range(60):
                 self.c.nnewton += 1
                 if mode == 'picard':
                     dup = -g; ndp = np.linalg.norm(dup); rho = (ndp / nd_prev if nd_prev > 0 else 0.0) if it > 0 else 0.0
+                    _V('scale', u.size); _V('norm', u.size)
                     if solver == 'hybrid' and rho > picard_rate:
                         if tmode and nd_prev <= 1e3 * self.opts['pass_tight'] * nu:
                             # data lane: a rate test failing within 1e3 x pass_tight of the fixed point is round-off, not divergence:
@@ -333,16 +361,19 @@ class RHEM3(RHEM2):
                             # quasi-Newton: with L = J(u) at the current iterate the functional iteration contracts again
                             # (for conduction J - L is then only the source part); the functional path stays action-only
                             refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); L = S[0]['L']; g = G(u); dup = -g; ndp = np.linalg.norm(dup); AR, AF, r_prev, F_prev = [], [], None, None
+                            _V('scale', u.size); _V('norm', u.size)
                         elif not self.opts.get('newton_switch', False): raise RuntimeError('corrections do not contract')     # production: rejected step -> substep fallback
                         else:
                             mode = 'newton'; self.c.nswitch += 1
                 if mode == 'picard':
                     du = dup; self.c.npicard += 1; rate = min(1.0, self.crate_p) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
+                    if it > 0 and nd_prev > 0: _V('norm', u.size)
                     if self._pass_rules and it > 0:
                         # ML-N (21 Oct): secant estimate of |Phi'| along the applied update, dup_k - dup_{k-1} = (Phi' - I) delta_{k-1}:
                         # q = |dup_k - dup_{k-1} + delta_{k-1}| / |delta_{k-1}|; equals the residual ratio for a pure Picard update and is
                         # NOT contaminated by the net (the residual ratio under the net measures the net, not Phi: F3 stopped 2x early, error 20x)
                         dl = self._du_prev; rate = float(np.linalg.norm(dup - self._dup_prev + dl) / max(np.linalg.norm(dl), 1e-300)); rate = min(rate, 1.0)
+                        _V('axpy', u.size, 2); _V('norm', u.size, 2)
                         self._q_meas = rate
                     if self.opts.get('record_passes') is not None:
                         # per-pass record (data lane): the iterate, the Picard increment, the previous increment, the rate; the applied update,
@@ -358,26 +389,32 @@ class RHEM3(RHEM2):
                             from ...ml.Step1_NoML_Step2_NNcorrection_Step3_NNest.features import pass_channels as _pc_v3, velocity_field as _vf_v3
                             qin = rate if it > 0 else getattr(self, '_q_meas', 1e-3); q_in = max(float(qin), 1e-3)     # the q of the channels and of s (features.pass_channels floors at 1e-3)
                             ch, sc = self._feat(lambda: _pc_v3(dup, (None if it == 0 else self._dup_prev), u, un, self._diffusivity(u), _vf_v3(self.p, tn1, self.n), h, getattr(self.p, 'dx', 1.0), meta.get('consts'), rate=qin))   # whole build timed (t_feat)
-                            corr = sc * self._nn_infer(net, ch)[0]
+                            corr = sc * self._nn_infer(net, ch)[0]; _V('scale', u.size)
                         else:
                             from ...ml.features import pass_channels, _velocity_field
                             ch, sc = self._feat(lambda: pass_channels(dup, (None if it == 0 else self._dup_prev), u, un, self._diffusivity(u), _velocity_field(self.p, tn1, self.n), h, getattr(self.p, 'dx', 1.0), meta.get('consts')))   # whole build timed
-                            corr = sc * self._nn(net, ch[None, :, :])[0, 0]; q_in = float(rate)     # v2 net: no rate input; the rate this pass used
+                            corr = sc * self._nn(net, ch[None, :, :])[0, 0]; q_in = float(rate); _V('scale', u.size)     # v2 net: no rate input; the rate this pass used
                         du = dup + corr; self._net_corr = float(np.linalg.norm(corr)); self.c.nMAC += meta['macs_per_point'] * self.n
+                        _V('axpy', u.size); _V('norm', u.size)
                     self._dup_prev = dup
                     if self.opts.get('spectral_newton', False):
                         # EXPERIMENT (20 Oct, off by default): quasi-Newton on the Picard increment by the frozen-coefficient symbol of the pass map
                         du = self._spectral_newton(dup, u, h)
                     if m_and > 0:                   # Anderson(m) mixing of the functional iteration (vector operations only, no extra actions)
-                        r_k = dup; F_k = u + dup
+                        r_k = dup; F_k = u + dup; _V('axpy', u.size)
                         if r_prev is not None:
                             AR.append(r_k - r_prev); AF.append(F_k - F_prev); AR, AF = AR[-m_and:], AF[-m_and:]
-                            gam = np.linalg.lstsq(np.array(AR).T, r_k, rcond=None)[0]; u_new = F_k - np.array(AF).T @ gam
-                            if np.all(np.isfinite(u_new)): du = u_new - u
+                            # cost: 2 differences; stack copies of AR, AF (m vops each); lstsq on the n x m system (own key
+                            # lstsq[n=N,m=M], atomic); AF^T gam = m axpy; F_k - (.); isfinite; u_new - u
+                            ma = len(AR); _V('axpy', u.size, 2 + ma + 1); _V('vop', u.size, 2 * ma + 1)
+                            with LG.atomic(f'lstsq[n={u.size},m={ma}]'): gam = np.linalg.lstsq(np.array(AR).T, r_k, rcond=None)[0]
+                            u_new = F_k - np.array(AF).T @ gam
+                            if np.all(np.isfinite(u_new)): du = u_new - u; _V('axpy', u.size)
                         r_prev, F_prev = r_k, F_k
                 else:
                     du = self.lin.newton_solve(G, Jg, u, g, None, jmv, None); rate = min(1.0, self.crate) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
-                u = u + du; nd = np.linalg.norm(du); self._last_delta = nd
+                    if it > 0 and nd_prev > 0: _V('norm', u.size)
+                u = u + du; nd = np.linalg.norm(du); self._last_delta = nd; _V('axpy', u.size); _V('norm', u.size); _V('vop', u.size)   # update, its norm, isfinite
                 if mode == 'picard': self._du_prev = du          # the APPLIED update (after net / spectral / Anderson): the secant's delta_{k-1}
                 if self.opts.get('pass_trace') is not None: self.opts['pass_trace'].append((float(tn), it, mode, float(rate), float(nd), float(theta * self.e_prev), refreshed))   # Stage A evaluation (off by default)
                 srate = rate                # the rate of the stop test, the same in both bounds (first pass: min(1, carried rate))
@@ -409,6 +446,7 @@ class RHEM3(RHEM2):
                 nd_prev = nd_t; g = G(u)           # nd_t == nd unless the ML-N stop rules are on
             return u
         def solve_from(uP, fb):
+            _V('vop', self.n)
             if self.opts.get('L_at', 'iterate') in ('pred', 'iterate', 'adaptive') and np.all(np.isfinite(uP)):
                 try:
                     S[0] = setup(self._L(uP)); return corrections(uP, fb)
@@ -438,16 +476,17 @@ class RHEM3(RHEM2):
             hist = getattr(self, '_fb_hist', []); hist.append(1 if self.c.npredfb > fb0 else 0); self._fb_hist = hist[-8:]
             if sum(self._fb_hist) >= 4 and getattr(self, '_ml_off', 0) == 0: self._ml_off = 8; self._fb_hist = []
         # ---- embedded estimate at the accepted state ----
+        _V('vop', self.n); _ed_ = _push('est')
         if np.all(np.isfinite(u)):
             d = S[0]; L = d['L']; fu = self._fval(u, tn1); Jfu = self._Jf_ft(u, tn1)
             self._nest = getattr(self, '_nest', 0) + 1
             if fform:   # alpha = sum c_k N_k + ...: the f-part minus L applied once to the u-part (1 L-application instead of 2 + the four N-vectors)
                 a_f = ALPHA[0] * fq + ALPHA[1] * fm + ALPHA[2] * fn + ALPHA[3] * h * Jfn + ALPHA[4] * fu + ALPHA[5] * h * Jfu
                 a_u = ALPHA[0] * uq + ALPHA[1] * um + ALPHA[2] * un + ALPHA[3] * h * fn + ALPHA[4] * u + ALPHA[5] * h * fu
-                alpha = a_f - self._Lv(L, a_u)
+                alpha = a_f - self._Lv(L, a_u); _V('axpy', self.n, 11); _V('scale', self.n, 2)
             else:
                 Nu = fu - self._Lv(L, u); Ndu = Jfu - self._Lv(L, fu)
-                alpha = ALPHA[0] * d['Nq'] + ALPHA[1] * d['Nm'] + ALPHA[2] * d['Nn'] + ALPHA[3] * h * d['Ndn'] + ALPHA[4] * Nu + ALPHA[5] * h * Ndu
+                alpha = ALPHA[0] * d['Nq'] + ALPHA[1] * d['Nm'] + ALPHA[2] * d['Nn'] + ALPHA[3] * h * d['Ndn'] + ALPHA[4] * Nu + ALPHA[5] * h * Ndu; _V('axpy', self.n, 7); _V('scale', self.n)
             if self.opts.get('est', 'exact') == 'ml' and uniform and self._v3_est:
                 # v3 N_3 (features E-9 of the v3 package; same 9 scalars as the v2 est_features). Its 3 FFTs are not counted separately
                 # (the v3 features take no counters): their time is inside t_feat (nfeat), never double-priced
@@ -456,17 +495,18 @@ class RHEM3(RHEM2):
                 net, meta = self._ml_est; self.c.nMAC += meta['macs']; self.c._mac_extra += 12 * alpha.size      # MLP forward pass only (Sanaa ruling 19 Oct); _mac_extra: decision_work only
                 self.e_prev = float(eb * 10 ** min(0.0, self._nn_infer(net, (feats - np.asarray(meta['mu'])) / np.asarray(meta['sd'])))); self.e_log.append((tn1, self.e_prev))
                 if (self._nest % int(self.opts.get('est_check', 32))) == 0:
-                    itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, alpha, 1.0)]))); self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev))
+                    itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, alpha, 1.0)]))); self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev)); _V('scale', self.n); _V('norm', self.n)
             elif self.opts.get('est', 'exact') == 'ml' and uniform:
                 from ...ml.features import est_features
                 feats, eb, es = self._feat(est_features, alpha, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0), ewom=self.EWom[0], counters=self.c)   # counts its FFTs
                 net, meta = self._ml_est; self.c.nMAC += meta['macs']; self.c._mac_extra += 12 * alpha.size      # MLP forward pass only (Sanaa ruling 19 Oct); _mac_extra: decision_work only
                 self.e_prev = float(eb * 10 ** min(0.0, self._nn(net, ((feats - meta['mu']) / meta['sd'])[None, :])[0, 0])); self.e_log.append((tn1, self.e_prev))
                 if (self._nest % int(self.opts.get('est_check', 32))) == 0:
-                    itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, alpha, 1.0)]))); self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev))
+                    itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, alpha, 1.0)]))); self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev)); _V('scale', self.n); _V('norm', self.n)
             else:
                 itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(EWOM, alpha, 1.0)])))
-                self.e_prev = float(np.linalg.norm(e_vec)); self.e_log.append((tn1, self.e_prev))
+                self.e_prev = float(np.linalg.norm(e_vec)); self.e_log.append((tn1, self.e_prev)); _V('scale', self.n); _V('norm', self.n)
+            _pop(_ed_)       # the records below are data-lane bookkeeping (never counted)
             rec = self.opts.get('record')
             if rec is not None:
                 rec.append(dict(h=h, t=tn, un=un.copy(), um=um.copy(), uq=uq.copy(), fn=fn.copy(), fm=fm.copy(), fq=fq.copy(), uP=uP0.copy(), u1=u.copy(), alpha=alpha.copy(),
@@ -493,5 +533,6 @@ class RHEM3(RHEM2):
                     prec.append(dict(q, h=h, t_step=float(tn), ustar=u.copy(), un=un.copy(), kappa=self._diffusivity(q['u']).copy(), dx=getattr(self.p, 'dx', 1.0), npass=len(self._pass_buf),
                                      ustar_res=float(getattr(self, '_tight_res', np.nan)), e_prev=ep, vel=(np.zeros(self.n) if vel is None else vel.copy()), crate_start=float(self._crate_start)))
             self._pass_buf = []
+        _pop(_ed_)
         return u
 

@@ -14,6 +14,12 @@ consts exist).
 """
 import numpy as np
 from ...integrators.sanaa.coefficients import two_step, estimator, E_DEG3_RATIONAL
+from ...benchmark import ledger as LG
+
+def _V(kind, n, k=1):
+    """cost lane: k length-n vector ops kind[n=n] on the active ledger (current component; counting only; convention of
+    ml/features._V)"""
+    if k and LG.active() is not None: LG.charge(f'{kind}[n={int(n)}]', int(k))
 
 FEATURES_VERSION = {'N2': 'A-N.2', 'N3': 'E-9'}
 _E = np.array(E_DEG3_RATIONAL); _EWom = np.array(estimator(E_DEG3_RATIONAL, two_step(E_DEG3_RATIONAL)))
@@ -26,7 +32,9 @@ def velocity_field(eq, t, n):
     """|a(x, t)| at the cell centres for an equation with a prescribed velocity (F6: eq.a_face), else None (Burgers' velocity is the
     state itself and is already an input through u - u_n)."""
     if hasattr(eq, 'a_face'):
-        af = np.asarray(eq.a_face(t)); return 0.5 * (af + np.roll(af, 1)) if af.size == n else None
+        with LG.atomic('a_face'): af = np.asarray(eq.a_face(t))
+        if af.size == n: _V('vop', n); _V('axpy', n); _V('scale', n)     # roll, add, 0.5 *
+        return 0.5 * (af + np.roll(af, 1)) if af.size == n else None
     return None
 
 def pass_channels(dup, dup_prev, u, un, kappa, vel, h, dx, consts=None, rate=1.0):
@@ -41,6 +49,9 @@ def pass_channels(dup, dup_prev, u, un, kappa, vel, h, dx, consts=None, rate=1.0
     c = (c - np.asarray(consts[0])) / np.asarray(consts[1]) if consts is not None else c / np.array([3.0, 5.0, 3.0, 3.0])
     dp = np.zeros(n) if dup_prev is None else dup_prev / sd
     ch = np.stack([dup / sd, dp, (u - un) / su, kappa / (kappa.max() + 1e-300), v, np.full(n, c[0]), np.full(n, c[1]), np.full(n, c[2]), np.full(n, c[3])])
+    # sd (abs, max); su (axpy, abs, max); vel (abs, max; v: abs + scale, or zeros); kappa max x2; dp (scale or zeros);
+    # channels (1 axpy, 3 scales); 4 fulls; stack of 9
+    _V('axpy', n, 2); _V('scale', n, 4 + (0 if vel is None else 1)); _V('vop', n, 4 + (1 if vel is None else 3) + 2 + (0 if dup_prev is not None else 1) + 4 + 9)
     return ch, s
 
 def spectral_estimate(alpha, h, kappa_mean, dx):
@@ -48,6 +59,9 @@ def spectral_estimate(alpha, h, kappa_mean, dx):
     lambda_k = -4 kappa_mean/dx^2 sin^2(k dx/2) the eigenvalues of the periodic conduction operator (two FFTs)."""
     n = alpha.size; k = np.arange(n); lam = -4.0 * kappa_mean / dx ** 2 * np.sin(np.pi * k / n) ** 2
     w = _pv(_EWom, h * lam) / _pv(_E, h * lam)
+    # cost (coordinator order): fft + ifft = 2 x fft[n]; k, lam (3 scale + sin, square), h lam twice (2 scale), the two
+    # polynomials (one vop + one axpy per coefficient), their ratio, w * F, .real, norm
+    LG.charge(f'fft[n={n}]', 2); _V('scale', n, 5); _V('vop', n, 3 + len(_EWom) + len(_E) + 3); _V('axpy', n, len(_EWom) + len(_E)); _V('norm', n)
     return h * np.linalg.norm(np.fft.ifft(w * np.fft.fft(alpha)).real)
 
 def est_features(alpha, h, kappa, dx, ewom=None):
@@ -56,6 +70,8 @@ def est_features(alpha, h, kappa, dx, ewom=None):
     n = alpha.size; eb = (ewom if ewom is not None else _EWom[0]) * h * np.linalg.norm(alpha) + 1e-300
     es = spectral_estimate(alpha, h, float(np.mean(kappa)), dx) + 1e-300
     ah = np.abs(np.fft.rfft(alpha)) ** 2; tot = ah.sum() + 1e-300; m = ah.size
+    # cost: rfft[n]; norm(alpha) x2; mean(kappa); |.|^2 + sum + band sums; kappa max, mean; |alpha| max (2)
+    LG.charge(f'rfft[n={n}]'); _V('norm', n, 2); _V('vop', n, 7)
     bands = [ah[:m // 8].sum() / tot, ah[m // 8:m // 4].sum() / tot, ah[m // 4:m // 2].sum() / tot]
     xmax = h * 4.0 * kappa.max() / dx ** 2; xmean = h * 4.0 * kappa.mean() / dx ** 2
     f = np.array([np.log10(eb), np.log10(es / eb), np.log10(h), np.log10(xmax + 1e-12), np.log10(xmean + 1e-12),

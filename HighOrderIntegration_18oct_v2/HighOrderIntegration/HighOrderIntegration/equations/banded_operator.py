@@ -8,6 +8,7 @@ I = BandedOperator.eye(n) stays an operator (that is how every shifted system of
 np.asarray(A) / A.toarray() gives the dense matrix (only the dense back-end and the tests do that).
 __array_ufunc__ = None makes numpy defer to these operators in mixed expressions instead of building an object array."""
 import numpy as np
+from ..benchmark import ledger as LG
 
 class BandedOperator:
     __array_ufunc__ = None
@@ -48,6 +49,16 @@ class BandedOperator:
         return BandedOperator(n_new, diags, {(i + offset, j + offset): c for (i, j), c in self.corners.items()}, dtype=self.dtype)
     # ---- the product ----
     def __matmul__(self, v):
+        """ledger: atomic bmatvec[bw=B,r|c] per 1-D product (r|c = result dtype); a 2-D v (n x ncol) is charged ncol x
+        bmatvec[bw=B,r|c] (one per column; an upper bound of the vectorised price). Nested inside L_apply etc. it is
+        suppressed by the enclosing atomic."""
+        L = LG.active()
+        if L is None: return self._matmul(v)
+        va = np.asarray(v)
+        rc = 'c' if np.issubdtype(np.result_type(self.dtype, va.dtype), np.complexfloating) else 'r'
+        L.charge(f'bmatvec[bw={self.bw},{rc}]', 1 if va.ndim != 2 else int(va.shape[1]))
+        with L.suppress(): return self._matmul(v)
+    def _matmul(self, v):
         v = np.asarray(v); out_dtype = np.result_type(self.dtype, v.dtype)
         if v.ndim == 1:
             out = np.zeros(self.n, dtype=out_dtype)

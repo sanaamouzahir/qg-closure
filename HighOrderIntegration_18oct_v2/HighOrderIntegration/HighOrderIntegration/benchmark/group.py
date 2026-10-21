@@ -48,6 +48,208 @@ from . import refcache, instrument
 from .cost import limit_path
 from ..io.naming import physics_label
 
+# ---------------- cost lane (Ledger API v1, Sanaa 21 Oct): the NEW-definition cost columns of every row ----------------
+# Cmeas = sum_k n_k pi_k / pi_f from the run's exact ledger counts (Counters.led) and the shared (family, M) price table
+# <price dir>/csv/prices_<table>_M<M>.csv (benchmark/prices.py, stage 0 of the job); T_model = sum_k n_k pi_k (s); coverage =
+# T_model / wall (wall = today's definition, unchanged; the ledger also counts during that run: dict increments only);
+# T_<comp> / C_<comp>, C_gmres_bookkeeping, C_phi_internal; price_table + price_table_sha256; the per-(component, key) counts go
+# to a sidecar json (ledger_json column), never into columns. Unpriced key / non-finite count -> PricingError (price_run).
+# Channel to worker processes: HOI_PRICE_DIR (price dir) and HOI_PRICE_FAMILY_KEY ('F6=F1,...': family -> table name).
+LEDGER_DEF = 'ledger_v1'
+CMEAS_SOURCE_LEDGER = 'ledger.price_run(exact ledger counts, shared price table)'
+OLD_DEF = 'old definition'
+DECLARED = ('C_5', 'C_1', 'costm', 'cost', 'cost1d', 'cost3d', 'cost_meas_noNN')     # never in v3 outputs (Sanaa's rule)
+_PRICE_CACHE = {}
+
+class PricingError(RuntimeError):
+    """a row cannot be priced (missing table, unpriced key, non-finite count): never a silent failure row"""
+
+def parse_family_key(spec):
+    """'F6=F1,F5=F5d' -> {'F6': 'F1', 'F5': 'F5d'} (family -> price-table name); '' / None -> {} (identity)"""
+    out = {}
+    for item in [x.strip() for x in str(spec or '').split(',') if x.strip()]:
+        if '=' not in item: raise ValueError(f'--price-family-key: {item!r} is not family=table')
+        k, v = item.split('=', 1); out[k.strip()] = v.strip()
+    return out
+
+def price_table_name(family, mapping=None):
+    m = parse_family_key(os.environ.get('HOI_PRICE_FAMILY_KEY', '')) if mapping is None else mapping
+    return m.get(family, family)
+
+def price_table_path(price_dir, family, M, mapping=None):
+    return os.path.join(price_dir, 'csv', f'prices_{price_table_name(family, mapping)}_M{int(M)}.csv')
+
+def _file_sha256(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for b in iter(lambda: fh.read(1 << 20), b''): h.update(b)
+    return h.hexdigest()
+
+def load_price_table(price_dir, family, M, mapping=None):
+    """(prices {key: s}, csv path, sha256) of (family, M); PricingError when the table is missing"""
+    from . import ledger as LG
+    p = price_table_path(price_dir, family, M, mapping)
+    if not os.path.isfile(p): raise PricingError(f'price table missing for family {family} M={M}: {p} (run stage 0: --stage prices)')
+    sha = _file_sha256(p); hit = _PRICE_CACHE.get(p)
+    if hit is None or hit[1] != sha:
+        hit = (LG.load_prices(price_table_name(family, mapping), int(M), price_dir), sha); _PRICE_CACHE[p] = hit
+    return hit[0], p, sha
+
+def ledger_cost_fields(led, family, M, wall, run_id, sidecar_dir, price_dir=None, mapping=None, extra=None):
+    """the new-definition cost columns of one run from its Ledger (or {(comp, key): n}); writes the sidecar json
+    <sidecar_dir>/ledger_<run_id>.json (counts per component and per key, price table, sha). Raises PricingError."""
+    from . import ledger as LG
+    price_dir = price_dir or os.environ.get('HOI_PRICE_DIR', '').strip()
+    if not price_dir: raise PricingError('no price dir (--price-dir / HOI_PRICE_DIR unset): the new-definition Cmeas cannot be computed')
+    prices, p, sha = load_price_table(price_dir, family, M, mapping)
+    counts = led.counts if isinstance(led, LG.Ledger) else dict(led)
+    try: pr = LG.price_run(counts, prices)
+    except ValueError as e: raise PricingError(f'{run_id}: {e} (price table {p})') from e
+    out = {k: v for k, v in pr.items() if not k.startswith('n_')}
+    out['coverage'] = LG.coverage(out['T_model'], wall) if wall is not None else float('nan')
+    out.update(Cmeas_def=LEDGER_DEF, Cmeas_source=CMEAS_SOURCE_LEDGER, price_table=os.path.basename(p), price_table_sha256=sha)
+    bad = [k for k in out if k in DECLARED]
+    if bad: raise PricingError(f'internal: declared-currency column(s) {bad} in the new-definition cost fields')
+    by_comp = {}
+    for ck, n in counts.items():
+        comp, key = ck if isinstance(ck, tuple) else ('main', ck); by_comp.setdefault(comp, {})[key] = int(n)
+    tot = {}
+    for d in by_comp.values():
+        for k, n in d.items(): tot[k] = tot.get(k, 0) + n
+    doc = dict(run_id=str(run_id), family=family, M=int(M), definition=LEDGER_DEF, price_table=p, price_table_sha256=sha,
+               counts_by_component=by_comp, totals_by_key=tot, Cmeas=out['Cmeas'], T_model=out['T_model'], wall=wall, coverage=out['coverage'])
+    doc.update(extra or {})
+    os.makedirs(sidecar_dir, exist_ok=True)
+    safe = ''.join(ch if (ch.isalnum() or ch in '._-') else '_' for ch in str(run_id))
+    sp = os.path.join(sidecar_dir, f'ledger_{safe}.json'); tmp = f'{sp}.tmp{os.getpid()}'
+    with open(tmp, 'w') as fh: json.dump(doc, fh, indent=1, sort_keys=True, default=str)
+    os.replace(tmp, sp); out['ledger_json'] = sp
+    return out
+
+def torch_threads1():
+    """torch.set_num_threads(1) when torch is already imported (lazy: never imports it); torch's thread count, or None"""
+    t = sys.modules.get('torch')
+    if t is None: return None
+    if t.get_num_threads() != 1: t.set_num_threads(1)
+    return int(t.get_num_threads())
+
+def price_needs(settings_list):
+    """sorted unique (family, M) of a [(family, kwargs, ladder)] list"""
+    return sorted({(f, int(kw.get('M', 128))) for f, kw, _ in settings_list})
+
+PRICE_CLI_PROTOCOL = ('--state', 'u0', '--gmres-m-max', '1000')   # the SAME protocol as the combined job's stage 0 (scripts/submit_cost_v1_comparators_and_v2.sh)
+PRICE_THREAD_ENV = {'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1'}
+
+def measure_prices_stage0(needs, price_dir, mapping=None, python=None, dry_run=False, echo=print, runner=None):
+    """stage 0: for every (family, M) of needs whose table is missing, run benchmark/prices.py's CLI ALONE (sequential, one
+    process at a time, single-threaded env) -> <price_dir>/csv/prices_<table>_M<M>.csv; tables present are reused (same
+    protocol). Returns [(table, M, status)]; SystemExit on a failed measurement."""
+    import subprocess
+    py = python or os.environ.get('PYTHON') or sys.executable; seen = set(); out = []
+    env = dict(os.environ); env.update(PRICE_THREAD_ENV)
+    for fam, M in needs:
+        t = price_table_name(fam, mapping)
+        if (t, M) in seen: continue
+        seen.add((t, M)); p = price_table_path(price_dir, fam, M, mapping)
+        if os.path.isfile(p): out.append((t, M, 'present')); echo(f'  prices {t} M={M}: present {p}', flush=True); continue
+        argv = [py, '-m', 'HighOrderIntegration.benchmark.prices', '--family', t, '--M', str(int(M)), '--out', price_dir] + list(PRICE_CLI_PROTOCOL)
+        if dry_run: out.append((t, M, 'to measure')); echo(f'  prices {t} M={M}: to measure: {" ".join(argv)}', flush=True); continue
+        echo(f'  prices {t} M={M}: measuring (alone, single thread): {" ".join(argv)}', flush=True)
+        rc = (runner or (lambda a, e: subprocess.run(a, env=e).returncode))(argv, env)
+        if rc != 0 or not os.path.isfile(p): raise SystemExit(f'stage 0 (prices): {t} M={M} failed (rc {rc}); no table at {p}')
+        out.append((t, M, 'measured'))
+    return out
+
+ML_SCHEME_TOKENS = ('-ML', 'mlEst', 'mlPred', '-est', 'NN')     # scheme names whose registry builder may load nets / feature builders
+
+def is_ml_scheme(name):
+    return any(t in str(name) for t in ML_SCHEME_TOKENS)
+
+def price_arm_nets(scheme_name, problem, out_table, opts=None, nsteps=8, protocol=None):
+    """the nn[<net_key>] / feat[<feat_key>] prices of one arm, APPENDED to the (family, M) price table out_table
+    (<dir>/csv/prices_<table>_M<M>.csv). The arm is built through the registry as the run builds it (opts = its arm options),
+    advanced nsteps constant steps from problem.u0() with Integrator._nn / _nn_infer / _feat wrapped to CAPTURE the first call
+    of every key (the net + its real input; the builder + its real arguments + its inner ledger counts), then
+    prices.time_call times them with the shared protocol (single thread; feat residual = build - inner counts x out_table prices) and the
+    new rows (keys not already in out_table) are appended. Key names: ledger.net_key(net) / ledger.feat_key(fn), the run's own.
+    Returns the list of appended keys ([] when every captured key is already priced)."""
+    import copy, tempfile, re as _re
+    from . import ledger as LG, prices as PZ, protocols as PRO
+    m = _re.match(r'^prices_(.+)_M(\d+)\.csv$', os.path.basename(out_table))
+    if not m: raise ValueError(f'price_arm_nets: {out_table!r} is not .../csv/prices_<table>_M<M>.csv')
+    table, M = m.group(1), int(m.group(2)); root = os.path.dirname(os.path.dirname(os.path.abspath(out_table)))
+    have = set()
+    if os.path.isfile(out_table):
+        with open(out_table, newline='') as fh: have = {r['key'] for r in csv.DictReader(fh)}
+    s = registry.REGISTRY[scheme_name](problem, backend=PRO.BACKEND, **(opts or {})); torch_threads1()
+    nets, feats = {}, {}
+    o_nn, o_feat, o_inf = s._nn, s._feat, getattr(s, '_nn_infer', None)
+    def nn(net, x):
+        k = LG.net_key(net)
+        if k not in nets: nets[k] = (lambda xx, net=net: net.forward(xx), copy.deepcopy(x))
+        return o_nn(net, x)
+    def nn_inf(net, x):
+        k = LG.net_key(net)
+        if k not in nets: nets[k] = (lambda xx, net=net: net.infer(xx), copy.deepcopy(x))     # RHEM3._nn_infer's forward exactly
+        return o_inf(net, x)
+    def feat(fn, *a, **kw):
+        k = LG.feat_key(fn); before = s.c.led.totals_by_key(); out = o_feat(fn, *a, **kw)
+        if k not in feats:
+            after = s.c.led.totals_by_key(); inner = {kk: after.get(kk, 0) - before.get(kk, 0) for kk in after}
+            inner[k] = inner.get(k, 0) - 1; inner = {kk: v for kk, v in inner.items() if v > 0}
+            aa = copy.deepcopy(a); kk_ = copy.deepcopy(kw)
+            feats[k] = (lambda *args, fn=fn, kk_=kk_: fn(*args, **kk_), aa, inner)
+        return out
+    s._nn, s._feat = nn, feat
+    if o_inf is not None: s._nn_infer = nn_inf
+    dt = float(problem.T) / 256.0
+    u = s.advance(problem.u0(), dt, nsteps * dt, start=PRO.START)
+    if u is None: raise RuntimeError(f'price_arm_nets: {scheme_name} advance returned None on {table} M={M}')
+    want = sorted(k for k in list(nets) + list(feats) if k not in have)
+    if not want: return []
+    inner_keys = sorted({kk for k, (_, _, inner) in feats.items() if k in want for kk in inner})
+    # B7 fix (21 Oct): time directly with the shared protocol. The old path re-ran measure_prices in a scratch dir, which (a) took
+    # the 'ref' state (inline Radau / FileNotFoundError at M >= 512 without a refcache) and (b) subtracted SCRATCH inner prices,
+    # not the out_table ones the runs are priced with. Inner prices now come from out_table (PricingError when one is missing).
+    proto = dict(n_warm=PZ.N_WARM, n_trials=PZ.N_TRIALS, min_batch_s=PZ.MIN_BATCH_S); proto.update(protocol or {})
+    tab = LG.load_prices(table, M, root) if os.path.isfile(out_table) else {}
+    lack = [kk for kk in inner_keys if kk not in tab]
+    if lack: raise PricingError(f'price_arm_nets: {scheme_name}: feature inner keys not in {out_table}: {lack}')
+    import socket; node = socket.gethostname(); Q = ('median_s', 'min_s', 'max_s', 'q25_s', 'q75_s'); rows = {}; warns = {}
+    for k in want:
+        if k in nets:
+            fwd, xin = nets[k]; torch_threads1(); fwd(xin); r = PZ.time_call(lambda: fwd(xin), **proto); warn = ''
+            if not (math.isfinite(r['median_s']) and r['median_s'] > 0): raise PricingError(f'price_arm_nets: {k}: bad price {r}')
+        else:
+            build, args, inner = feats[k]; build(*args); r = PZ.time_call(lambda: build(*args), **proto)
+            inner_s = sum(float(c) * tab[kk] for kk, c in inner.items()); warn = ''
+            for q in Q: r[q] = r[q] - inner_s
+            if r['median_s'] < 0: warn = f'negative residual {r["median_s"]:.3e} s clipped to 0'; warns[k] = warn
+            for q in Q: r[q] = max(r[q], 0.0)
+            if not all(math.isfinite(r[q]) for q in Q): raise PricingError(f'price_arm_nets: {k}: non-finite residual')
+        r.update(key=k, node=node, warning=warn); rows[k] = r
+    prov = PZ.provenance(dict(family=table, M=M, protocol=proto, warnings=warns, torch_threads1=torch_threads1(),
+                              inner={k: dict(feats[k][2]) for k in want if k in feats}))
+    add = [rows[k] for k in want]
+    cols = list(PZ.COLUMNS); old = []
+    if os.path.isfile(out_table):
+        with open(out_table, newline='') as fh: old = list(csv.DictReader(fh))
+    tmp = f'{out_table}.tmp{os.getpid()}'; os.makedirs(os.path.dirname(out_table), exist_ok=True)
+    with open(tmp, 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=cols, restval=''); w.writeheader()
+        for r in old: w.writerow({c: r.get(c, '') for c in cols})
+        for r in add: w.writerow({c: (repr(r[c]) if isinstance(r.get(c), float) else r.get(c, '')) for c in cols})
+    os.replace(tmp, out_table)
+    jp = os.path.join(root, 'json', f'prices_{table}_M{M}.json'); doc = {}
+    if os.path.isfile(jp):
+        with open(jp) as fh: doc = json.load(fh)
+    doc.setdefault('arm_nets', []).append(dict(scheme=scheme_name, opts=opts or {}, keys=want, inner=inner_keys, provenance=prov))
+    os.makedirs(os.path.dirname(jp), exist_ok=True)
+    with open(jp + '.tmp', 'w') as fh: json.dump(doc, fh, indent=1, default=str)
+    os.replace(jp + '.tmp', jp)
+    return want
+
 DENSE_CAP = {'EXPRB43': ('F5',)}; DENSE_CAP_MAX_M = 512      # (scheme, families) with a dense n x n object left: only to M = 512 (v5, 19 Oct)
 
 def campaign_ladder():
@@ -93,6 +295,7 @@ def _instrumented(scheme, run, snapshot_times=None):
         rhem2.model_path = rhem3.model_path = mp
         try: s = make(p, **kw)
         finally: rhem2.model_path, rhem3.model_path = orig
+        torch_threads1()                            # lazy: torch is imported by the net load inside make (v3 nets) -> 1 thread
         T = instrument.Timers(); instrument.install(s, T); instrument.hook_wall(s, snapshot_times); box.update(s=s, T=T); return s
     registry.REGISTRY[scheme] = factory
     try: row = run()
@@ -119,6 +322,17 @@ def measured_row(eq, scheme, run, group=None, refprov=None, adaptive=False):
     row['wall_reps'] = json.dumps([float(x[0]['wall']) for x in timed]); row['wall_warmup'] = float(runs[0][0]['wall']) if WARMUP else math.nan
     row['n_repeats'] = len(timed); row['repeat_counts_identical'] = all(_counts_equal(runs[0][0], x[0]) for x in runs)
     row.update(instrument.env_fields()); row['net_manifest'] = instrument.manifest_hash(loaded); row.update(refprov or {})
+    tth = torch_threads1(); row['threads_torch'] = '-' if tth is None else tth
+    # new-definition cost (cost lane): the reported run's exact ledger priced with the shared (family, M) table (HOI_PRICE_DIR);
+    # wall stays Counters.wall of the reported instrumented repeat (today's definition)
+    if os.environ.get('HOI_PRICE_DIR', '').strip():
+        same_led = all(x[1].c.led.counts == runs[0][1].c.led.counts for x in runs)
+        rid = f"{row['label']}__{scheme}"; sd = paths.results_dir('testing', 'json', 'ledger', group or 'nogroup')
+        row.update(ledger_cost_fields(s.c.led, eq.family, M, float(row['wall']), rid, sd,
+                                      extra=dict(scheme=scheme, group=group, ledger_repeats_identical=same_led)))
+        row['ledger_repeats_identical'] = same_led
+    else:
+        row.update(Cmeas=math.nan, Cmeas_def='', Cmeas_source='not computed: HOI_PRICE_DIR unset (no price table)')
     row.setdefault('q_loc', None); row.setdefault('dt_cap', None)             # adaptive rows: no envelope (core: constant-step rows)
     if 'rejected_regime' not in row:               # adaptive rows (protocols.run_adaptive sets none; check_row requires it, 20 Oct):
         row['rejected_regime'] = bool(float(row.get('nsubfb') or 0) > 0.5 * max(int(row.get('nsteps') or 0), 1))   # run_one's definition

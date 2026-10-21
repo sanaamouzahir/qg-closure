@@ -2,12 +2,65 @@
 action, production start (ramp, one-step member), functional corrections with L refresh and the estimator-coupled stop
 rule, substep fallback, ML hooks (est='ml', pred='ml'). Ported from bench1d/schemes.py (18 Oct)."""
 import numpy as np, math, sys, os
+from contextlib import contextmanager
 from fractions import Fraction as Fr
 from ..base import Integrator, StartTooCoarse, hermite_quintic
 from ..linear.solvers import newton, KrylovRational
 from ..competitors.imex import _Split
 from ...paths import model_path
 from .coefficients import two_step, one_step, E_LOCKED, E_DEG3_RATIONAL, deg3_family, estimator
+from ...benchmark import ledger as LG
+
+# ---- cost lane (Ledger API v1.1, 21 Oct): counting only, never touches the numerics ----
+# Vector-op convention: each binary vector +/- = 1 axpy (a scalar factor of an operand folded in), a scalar * vector not
+# folded into an add = 1 scale, np.linalg.norm = 1 norm, any other length-n elementwise op / copy / reduction = 1 vop.
+# The scheme's vector algebra (Picard / Horner / G assembly / predictor / estimate / guard / history) is charged to the
+# component 'newton' when the current component is 'main' or 'gmres' (the GMRES matvec jmv is the scheme's operator, not
+# GMRES bookkeeping); inside 'start', 'einv', 'feat', ... it stays in that component.
+_NEWTON_FROM = ('main', 'gmres')
+
+def _V(kind, n, k=1):
+    """charge k vector ops kind[n=n] (kind in dot, axpy, caxpy, norm, scale, vop) to the scheme-algebra component"""
+    L = LG.active()
+    if L is None or not k: return
+    key = f'{kind}[n={int(n)}]'
+    if L._comp[-1] in _NEWTON_FROM:
+        with L.component('newton'): L.charge(key, int(k))
+    else: L.charge(key, int(k))
+
+def _opscale(A, n, comp='einv'):
+    """charge s * A for an operator A (a BandedOperator: one length-n scale per stored diagonal; a dense matrix: n of them),
+    to component comp (default 'einv': the h L argument of inv_op is E^-1 set-up work)"""
+    L = LG.active()
+    if L is None: return
+    nd = len(A.diags) if hasattr(A, 'diags') else (A.shape[0] if getattr(A, 'ndim', 0) == 2 else 1)
+    if comp is None: _V('scale', n, nd)
+    else:
+        with L.component(comp): _V('scale', n, nd)
+
+@contextmanager
+def _comp_guard():
+    """restore the ledger's component stack on exit (the predictor / estimate regions of _step_core open a component with
+    _push and close it with _pop on the normal path; an exception in between must not leave it open)"""
+    L = LG.active(); depth = len(L._comp) if L is not None else 0
+    try: yield
+    finally:
+        if L is not None and len(L._comp) > depth: del L._comp[depth:]
+
+def _push(name):
+    """open component name on the active ledger (no generator: safe to leave open on an exception, _comp_guard truncates);
+    returns the depth to _pop to"""
+    L = LG.active()
+    if L is None: return None
+    d = len(L._comp); L._comp.append(name); return d
+
+def _pop(depth):
+    L = LG.active()
+    if L is not None and depth is not None: del L._comp[depth:]
+
+def _admissible(p, v):
+    """p.admissible(v) charged atomic 'admissible' (the call itself is unchanged)"""
+    with LG.atomic('admissible'): return p.admissible(v)
 
 def _polymat(coeffs, X):
     """sum_i c_i X^i for a dense X (Horner)."""
@@ -80,7 +133,7 @@ class RHEM2(Integrator, _Split):
     def _Jf_ft(self, u, t):
         """J(u) f(u) + f_t(u): the L-independent part of Ndot."""
         k = float(t); fu = self._fval(u, t)
-        if self._fc[k][1] is None: self._fc[k][1] = self._jvp(u, fu, t) + self._ft(u, t)
+        if self._fc[k][1] is None: self._fc[k][1] = self._jvp(u, fu, t) + self._ft(u, t); _V('axpy', self.n)
         return self._fc[k][1]
     # ---- practical start: u_1 from the one-step member (Padé (2,2) Hermite-Obreschkoff form, same E), one full step or two half-steps ----
     def _one_step(self, u0, t0, h, prev=None, depth=0):
@@ -89,7 +142,8 @@ class RHEM2(Integrator, _Split):
         rejection, depth <= 4); the halves are counted like any other substep (nrampsteps, nstarthalve)."""
         try:
             u = self._one_step_solve(u0, t0, h, prev=prev)
-            if np.all(np.isfinite(u)) and self.p.admissible(u): return u
+            _V('vop', self.n)                                   # isfinite (admissible: atomic, only when finite)
+            if np.all(np.isfinite(u)) and _admissible(self.p, u): return u
             raise RuntimeError('start: inadmissible state')
         except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError) as e:
             if depth >= 4: raise
@@ -105,13 +159,16 @@ class RHEM2(Integrator, _Split):
         num1 = one_step(self.Ecoef); P1, EW1_, EW0_, EWd0, EWd1 = (num1[k] for k in ('P', 'EW1', 'EW0', 'EWd0', 'EWd1'))
         t1 = t0 + h; f0 = self._fval(u0, t0); Ndf0 = self._Jf_ft(u0, t0)
         def setup(Lraw):   # (f, u) form: r = P u0 + h EW0 N0 + h^2 EWd0 Ndot0 with N0 = f0 - X u0 / h, Ndot0 = (Jf + f_t)0 - X f0 / h: one Horner
-            L = self.L_scale * Lraw; Xv = lambda v: h * self._Lv(L, v); Einv = self.lin.inv_op(self.Ecoef, h * L)
+            L = self.L_scale * Lraw; _opscale(Lraw, self.n, None); Xv = lambda v: h * self._Lv(L, v); _opscale(L, self.n); Einv = self.lin.inv_op(self.Ecoef, h * L)
             r = self._horner(Xv, self._comb([(P1, u0, 1.0), (EW0_, f0, h), ([0.0] + list(EW0_), u0, -1.0), (EWd0, Ndf0, h * h), ([0.0] + list(EWd0), f0, -h)]))
             return dict(L=L, Xv=Xv, Einv=Einv, r=r)
         S = [setup(self._L(u0))]; Fbox = [None]
         def G(u):
+            with LG.component('pass'): return G_(u)
+        def G_(u):
             L, Xv, Einv, r = S[0]['L'], S[0]['Xv'], S[0]['Einv'], S[0]['r']
             fu = self._f(u, t1); Fbox[0] = fu; Jfu = self._jvp(u, fu, t1) + self._ft(u, t1)
+            _V('axpy', u.size, 3)                               # J f + f_t; r + Horner; u - E^-1(.)
             return u - Einv.apply(r + self._horner(Xv, self._comb([(EW1_, fu, h), ([0.0] + list(EW1_), u, -1.0), (EWd1, Jfu, h * h), ([0.0] + list(EWd1), fu, -h)])))
         def Jg(u):
             L, Einv = S[0]['L'], S[0]['Einv']
@@ -121,18 +178,20 @@ class RHEM2(Integrator, _Split):
             L, Xv, Einv = S[0]['L'], S[0]['Xv'], S[0]['Einv']
             Jv = self._jvp(u, v, t1); Ndv = self._jvp(u, Jv, t1) - self._Lv(L, Jv)
             if hasattr(self.p, 'hvp'):
-                f0_ = Fbox[0] if Fbox[0] is not None else self._f(u, t1); self.c.nJ += 1; Ndv = Ndv + self.p.hvp(u, v, f0_, t1)
+                f0_ = Fbox[0] if Fbox[0] is not None else self._f(u, t1); self.c.nJ += 1; Ndv = Ndv + self.p.hvp(u, v, f0_, t1); _V('axpy', v.size)
+            _V('axpy', v.size, 3)                               # Ndv; J v - L v; v - E^-1(.)
             return v - Einv.apply(self._horner(Xv, self._comb([(EW1_, Jv - self._Lv(L, v), h), (EWd1, Ndv, h * h)])))
         sg = self.opts.get('start_guess', 'auto')
         if sg == 'auto':   # Taylor-2 unless its second-order term is not small against the first (a stiff transient: the explicit series overshoots) -> rational guess
             sg = 'taylor2' if np.linalg.norm(0.5 * h * h * Ndf0) <= 0.2 * np.linalg.norm(h * f0) + 1e-12 * (1.0 + np.linalg.norm(u0)) else 'rational'
+            _V('scale', u0.size, 2); _V('norm', u0.size, 3)
         if sg == 'rational':
             # the one-step member with the old-level N, Ndot in place of the new ones (one action): exact for constant N, and the
             # stiff part goes through E^-1 P (no explicit-Taylor overshoot on a stiff transient)
-            d = S[0]
+            d = S[0]; _V('axpy', u0.size)
             uP = d['Einv'].apply(d['r'] + self._horner(d['Xv'], self._comb([(EW1_, f0, h), ([0.0] + list(EW1_), u0, -1.0), (EWd1, Ndf0, h * h), ([0.0] + list(EWd1), f0, -h)])))
-        elif sg == 'euler': uP = u0 + h * f0
-        else: uP = u0 + h * f0 + 0.5 * h * h * Ndf0                     # Taylor-2 guess: u_tt = Jf + f_t is already in hand
+        elif sg == 'euler': uP = u0 + h * f0; _V('axpy', u0.size)
+        else: uP = u0 + h * f0 + 0.5 * h * h * Ndf0; _V('axpy', u0.size, 2)                    # Taylor-2 guess: u_tt = Jf + f_t is already in hand
         if prev is not None and sg in ('hermite', 'quartic'):
             # extrapolation through the previous level too: quartic through (u_p, f_p) at t_p and (u_0, f_0, u_tt0) at t_0 (unequal spacing)
             tp, up = prev; fp = self._fval(up, tp); H = t0 - tp; se = 1.0 + h / H
@@ -140,8 +199,8 @@ class RHEM2(Integrator, _Split):
             if sg == 'hermite': A = A[:4, :4]; rhs = [up, H * fp, u0, H * f0]; pw = se ** np.arange(4)
             else: rhs = [up, H * fp, u0, H * f0, H * H * Ndf0]; pw = se ** np.arange(5)
             w = np.linalg.solve(A.T, pw)                                   # weights of the extrapolation value on the data
-            uP = sum(wi * ri for wi, ri in zip(w, rhs))
-        uP = self._guess(uP, u0)
+            uP = sum(wi * ri for wi, ri in zip(w, rhs)); _V('axpy', u0.size, len(rhs))
+        with LG.atomic('admissible'): uP = self._guess(uP, u0)
         if self.opts.get('start_solver', 'production') == 'newton':      # the old damped dense Newton (n tangents per iteration)
             return newton(G, Jg, uP, self.lin, tol=self.opts.get('newton_tol', 1e-9), counters=self.c, precond=None, jmv=jmv, chord_at=None)[0]
         tol = self.opts.get('start_tol', 1e-7); picard_rate = self.opts.get('picard_rate', 0.5); max_refresh = self.opts.get('start_max_refresh', 3)
@@ -149,11 +208,12 @@ class RHEM2(Integrator, _Split):
         if not hasattr(self, '_kry'):
             from ..linear.solvers import KrylovRational
             self._kry = self.lin if isinstance(self.lin, KrylovRational) else KrylovRational(self.c, rtol=1e-6, restart=40, maxiter=2)   # bounded effort: at most 80 Krylov vectors per Newton solve
-        u = uP.copy(); nu = 1.0 + np.linalg.norm(u); g = G(u); nd_prev = 0.0; mode = 'picard'; refreshed = 0; want_refresh = False; stalls = 0
+        u = uP.copy(); nu = 1.0 + np.linalg.norm(u); _V('vop', u.size); _V('norm', u.size); g = G(u); nd_prev = 0.0; mode = 'picard'; refreshed = 0; want_refresh = False; stalls = 0
         for it in range(60):
             self.c.nnewton += 1
             if mode == 'picard':
                 du = -g; nd = np.linalg.norm(du); rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0     # no contraction evidence yet at it = 0
+                _V('scale', u.size); _V('norm', u.size)
                 if it > 0 and rate > picard_rate and refreshed >= max_refresh:
                     if not self.opts.get('start_newton', False): raise RuntimeError('start: functional corrections do not contract')   # -> the substep is halved
                     mode = 'newton'; self.c.nswitch += 1
@@ -163,10 +223,10 @@ class RHEM2(Integrator, _Split):
             if mode == 'newton':
                 try: du = self._kry.newton_solve(G, None, u, g, None, jmv, None)
                 except RuntimeError: raise RuntimeError('start: Newton-GMRES failed')      # the caller halves the substep
-                nd = np.linalg.norm(du); rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
+                nd = np.linalg.norm(du); rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0; _V('norm', u.size)
                 stalls = stalls + 1 if (nd_prev > 0 and nd > 0.9 * nd_prev) else 0
                 if stalls >= 3: raise RuntimeError('start: Newton stalled')
-            u = u + du
+            u = u + du; _V('axpy', u.size); _V('vop', u.size)
             if not np.all(np.isfinite(u)): raise RuntimeError('start corrections diverged')
             if min(1.0, rate) * nd <= tol * nu: return u
             if want_refresh: refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self._L(u)); want_refresh = False
@@ -190,17 +250,17 @@ class RHEM2(Integrator, _Split):
             # the order-4 one-step member ~ |u(2 substeps) - u(1 step)| / 15 against the error-per-unit-step budget
             # tol (1 + |u|) (2 h_sub / T); too coarse -> the whole start is redone at a smaller step (StartTooCoarse)
             u_big = self._one_step(u0, t0, hs[0] + hs[1], prev=None); self.c.nrampsteps += 1
-            err = np.linalg.norm(us[2] - u_big) / 15.0; budget = atol * (1.0 + np.linalg.norm(u0)) * (hs[0] + hs[1]) / self.opts.get('adapt_T', 1.0)
+            err = np.linalg.norm(us[2] - u_big) / 15.0; budget = atol * (1.0 + np.linalg.norm(u0)) * (hs[0] + hs[1]) / self.opts.get('adapt_T', 1.0); _V('axpy', u0.size); _V('norm', u0.size, 2)
             if err > budget: raise StartTooCoarse(err / budget)
         # no start-up transient at this step: both substeps converged in <= 2 corrections without a halving, and the solution
         # advanced linearly (the change over the second substep within 10% of the change over the first: a decaying transient
         # decelerates, a growing one accelerates)
-        d1, d2 = np.linalg.norm(us[1] - us[0]), np.linalg.norm(us[2] - us[1]); ratio = d2 / d1 if d1 > 0 else 1.0
+        d1, d2 = np.linalg.norm(us[1] - us[0]), np.linalg.norm(us[2] - us[1]); ratio = d2 / d1 if d1 > 0 else 1.0; _V('axpy', u0.size, 2); _V('norm', u0.size, 2)
         smooth = adaptive and (self.c.nnewton - c0) <= 4 and self.c.nstarthalve == h0 and abs(ratio - 1.0) <= self.opts.get('smooth_tol', 0.1)
         if smooth: self.c.nsmoothstart += 1
         us_ramp = list(us)
         for hh in ([t0 + dt - t] if smooth else hs[2:]): un_ = self._one_step(u, t, hh, prev=prev); prev = (t, u); u = un_; t += hh; self.c.nrampsteps += 1; us_ramp.append(u)
-        levels = [(t0, u0.copy()), (t0 + dt, u)]
+        levels = [(t0, u0.copy()), (t0 + dt, u)]; _V('vop', u0.size)
         if self.opts.get('start_half', 'onestep') == 'scheme' and skip == 1 and not smooth and self.opts.get('E1', 0.1) is not None:
             # the levels after the ramp are formed by the multistep scheme ITSELF at the half step dt/2 (order p, ~2 corrections
             # per step) instead of pairs of one-step-member solves (order 4, 3-4 corrections each): the ramp's last two states
@@ -250,13 +310,19 @@ class RHEM2(Integrator, _Split):
         for c, v, a in terms:
             for i, ci in enumerate(c):
                 w = (a * ci) * v; out[i] = w if out[i] is None else out[i] + w
+        if LG.active() is not None:     # first entry of a slot: 1 scale; every further entry: 1 axpy (its scale folded); an empty slot: 1 vop (zeros)
+            n_ = np.size(terms[0][1]); ne = sum(len(c) for c, _, _ in terms); nfill = sum(o is not None for o in out)
+            _V('scale', n_, nfill); _V('axpy', n_, ne - nfill); _V('vop', n_, d - nfill)
         return [np.zeros_like(terms[0][1]) if o is None else o for o in out]
     def _horner(self, Xv, cs):
         """sum_i X^i c_i by Horner: deg L-applications."""
         out = cs[-1]
         for c in reversed(cs[:-1]): out = Xv(out) + c
+        _V('axpy', np.size(cs[-1]), len(cs) - 1)              # h (L out) + c: one axpy per Horner level (the L-application is L_apply)
         return out
     def step(self, t, h):
+        with _comp_guard(): return self._step_body(t, h)
+    def _step_body(self, t, h):
         """the production step with a robustness fallback: if the corrections fail (solver exception or a non-finite state),
         the macro-step is redone as a ramp of substeps of the one-step member (h/16, h/16, h/8, h/4, h/2): the history
         stays uniform (only u(t+h) is produced), the cost is counted. A production code's step rejection, without
@@ -267,7 +333,10 @@ class RHEM2(Integrator, _Split):
         rec = self.opts.get('record'); nrec0 = len(rec) if rec is not None else 0
         try:
             k0 = self.c.nnewton; u = self._step_core(t, h); self._auto_record(self.c.decision_work(self.n) - c0, self.c.nnewton - k0)
-            if np.all(np.isfinite(u)) and np.linalg.norm(u) <= 1e6 * (1 + np.linalg.norm(self.hist[-1][1])) and self.p.admissible(u): return u
+            _V('vop', u.size)
+            if np.all(np.isfinite(u)):
+                _V('norm', u.size, 2)
+                if np.linalg.norm(u) <= 1e6 * (1 + np.linalg.norm(self.hist[-1][1])) and _admissible(self.p, u): return u
             self.c.ninadm += 1                        # an inadmissible accepted state (e.g. u <= 0 with kappa = u^3) is a rejected step
         except (RuntimeError, ValueError, np.linalg.LinAlgError, FloatingPointError): pass
         if rec is not None: del rec[nrec0:]            # training records: accepted steps only
@@ -296,7 +365,7 @@ class RHEM2(Integrator, _Split):
             if tau < ts[0] - 1e-12 * h_new: raise RuntimeError('regrid: new history outside the stored span')
             j = min(range(1, len(ts) - 1), key=lambda m: abs(ts[m] - tau))          # middle node of the three-level stencil
             from ..base import hermite_quintic
-            new.append((tau, hermite_quintic(ts[j - 1:j + 2], us[j - 1:j + 2], fs[j - 1:j + 2], tau)))
+            new.append((tau, hermite_quintic(ts[j - 1:j + 2], us[j - 1:j + 2], fs[j - 1:j + 2], tau))); _V('axpy', hist[-1][1].size, 6)   # 6 weighted data (python sum)
         new.reverse(); self.hist = new; self.c.nregrid += 1
         if self.e_prev is not None: self.e_prev *= (h_new / h_old) ** self.opts.get('regrid_exp', self.order + 1)
         self._fc = {k: v for k, v in self._fc.items() if k in tuple(float(x[0]) for x in new)}
@@ -347,36 +416,39 @@ class RHEM2(Integrator, _Split):
             # N-vectors formed only when a path needs them (rational predictor, first-step estimate, Newton matrix, record)
             def __getitem__(me, k):
                 if k in ('Nn', 'Nm', 'Ndn') and not dict.__contains__(me, k):
-                    L = dict.__getitem__(me, 'L'); me['Nn'] = fn - self._Lv(L, un); me['Nm'] = fm - self._Lv(L, um); me['Ndn'] = self._Jf_ft(un, tn) - self._Lv(L, fn)
+                    L = dict.__getitem__(me, 'L'); me['Nn'] = fn - self._Lv(L, un); me['Nm'] = fm - self._Lv(L, um); me['Ndn'] = self._Jf_ft(un, tn) - self._Lv(L, fn); _V('axpy', self.n, 3)
                 return dict.__getitem__(me, k)
         def setup(L):
             """everything that depends on the frozen L: X-action, E^{-1} action, split data, the known right-hand side."""
             Xv = lambda v: h * self._Lv(L, v)
-            Einv = self.lin.inv_op(self.Ecoef, h * L)
+            _opscale(L, self.n); Einv = self.lin.inv_op(self.Ecoef, h * L)
             if fform:   # r = P(X) u_n + h EW0(X) N_n + h EWm(X) N_m with N_k = f_k - X u_k / h: one Horner (2 L-applications instead of 4)
                 r = self._horner(Xv, self._comb([(P, un, 1.0), (EW0, fn, h), ([0.0] + list(EW0), un, -1.0), (EWm, fm, h), ([0.0] + list(EWm), um, -1.0)]))
                 return _D(L=L, Xv=Xv, Einv=Einv, r=r)
-            Nn, Nm = fn - self._Lv(L, un), fm - self._Lv(L, um)
+            Nn, Nm = fn - self._Lv(L, un), fm - self._Lv(L, um); _V('axpy', self.n, 2)
             if self.opts.get('stale_Nm', False) and getattr(self, '_L_prev', None) is not None:
-                Nm = fm - self._Lv(self._L_prev, um)          # ablation: N_{n-1} left as computed with the PREVIOUS step's L (an implementation slip)
+                Nm = fm - self._Lv(self._L_prev, um); _V('axpy', self.n)          # ablation: N_{n-1} left as computed with the PREVIOUS step's L (an implementation slip)
             Ndn = (self._Jf_ft(un, tn) - self._Lv(L, fn)) if herm else None
+            if herm: _V('axpy', self.n)
             r = self._horner(Xv, self._comb([(P, un, 1.0), (EW0, Nn, h), (EWm, Nm, h)]))
             return _D(L=L, Xv=Xv, Einv=Einv, Nn=Nn, Nm=Nm, Ndn=Ndn, r=r)
-        L_un = self.L_scale * self._L(un); S0 = [None]
+        L_un = self.L_scale * self._L(un); S0 = [None]; _opscale(L_un, self.n, None)
         def setup0():
             if S0[0] is None: S0[0] = setup(L_un)
             return S0[0]
         S = [None]; ncorr0 = self.c.nnewton; act_pair = [None, None]
         Fbox = [None]
         def G(u):
+            with LG.component('pass'): return G_(u)
+        def G_(u):
             d = S[0]; L, Xv = d['L'], d['Xv']
             fu = self._f(u, tn1); Fbox[0] = fu
             if fform:   # h EW1(X) N(u) + h^2 EWd(X) Ndot(u) in the (f, u) form: one Horner of degree 3 (3 L-applications instead of 4)
-                Jfu = self._jvp(u, fu, tn1) + self._ft(u, tn1); itol('corr')
+                Jfu = self._jvp(u, fu, tn1) + self._ft(u, tn1); itol('corr'); _V('axpy', u.size, 3)   # J f + f_t; r + Horner; u - E^-1(.)
                 return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb([(EW1, fu, h), ([0.0] + list(EW1), u, -1.0), (EWd, Jfu, h * h), ([0.0] + list(EWd), fu, -h)])))
-            Nu = fu - self._Lv(L, u); terms = [(EW1, Nu, h)]
+            Nu = fu - self._Lv(L, u); terms = [(EW1, Nu, h)]; _V('axpy', u.size, 3)
             if herm:
-                Nd = self._jvp(u, fu, tn1) - self._Lv(L, fu) + self._ft(u, tn1); terms.append((EWd, Nd, h * h))
+                Nd = self._jvp(u, fu, tn1) - self._Lv(L, fu) + self._ft(u, tn1); terms.append((EWd, Nd, h * h)); _V('axpy', u.size, 2)
             itol('corr'); return u - d['Einv'].apply(d['r'] + self._horner(Xv, self._comb(terms)))
         def Jg(u):        # dense Newton matrix (dense backend only; forming it is not charged beyond the n tangents of J)
             d = S[0]; L, X = d['L'], h * d['L']; I = self._eye()
@@ -386,12 +458,12 @@ class RHEM2(Integrator, _Split):
             return I - d['Einv'].mat @ M
         def jmv(u, v):    # Krylov tangent: 2 (+1 Hessian) tangents, ~4 L-applications, ONE action
             d = S[0]; L, Xv = d['L'], d['Xv']
-            Jv = self._jvp(u, v, tn1); terms = [(EW1, Jv - self._Lv(L, v), h)]
+            Jv = self._jvp(u, v, tn1); terms = [(EW1, Jv - self._Lv(L, v), h)]; _V('axpy', v.size, 2)   # J v - L v; v - E^-1(.)
             if herm:
-                Ndv = self._jvp(u, Jv, tn1) - self._Lv(L, Jv)
+                Ndv = self._jvp(u, Jv, tn1) - self._Lv(L, Jv); _V('axpy', v.size)
                 if hess and hasattr(self.p, 'hvp'):   # (dJ/du . v) f(u): exact Hessian-vector product, one tangent
                     f0 = Fbox[0] if Fbox[0] is not None else self._f(u, tn1)
-                    self.c.nJ += 1; Ndv = Ndv + self.p.hvp(u, v, f0, tn1)
+                    self.c.nJ += 1; Ndv = Ndv + self.p.hvp(u, v, f0, tn1); _V('axpy', v.size)
                 terms.append((EWd, Ndv, h * h))
             if hasattr(self.lin, 'tol'): self.lin.direct = True    # inside GMRES the action must be an exact linear operator: direct solves
             return v - d['Einv'].apply(self._horner(Xv, self._comb(terms)))
@@ -420,25 +492,30 @@ class RHEM2(Integrator, _Split):
         if pmode in ('ml', 'ml1') and getattr(self, '_ml_off', 0) > 0: self._ml_off -= 1; pmode = 'rational'; self.c.nmloff += 1
         fb0 = self.c.npredfb
         def rational_pred():
+            with LG.component('pred'): return rational_pred_()
+        def rational_pred_():
             """the production predictor: explicit Hermite extrapolation of N through the rational weights, one action."""
             d = setup0(); S[0] = d
             if herm:
                 NP = d['Nm'] + 2 * h * d['Ndn']; hNdP = 2 * d['Nm'] - 2 * d['Nn'] + 3 * h * d['Ndn']
                 sP = self._comb([(EW1, NP, h), (EWd, hNdP, h)])
                 vin = d['r'] + self._horner(d['Xv'], sP); itol('pred'); uPr = d['Einv'].apply(vin); act_pair[0], act_pair[1] = vin.copy(), uPr.copy()
+                _V('axpy', self.n, 4); _V('vop', self.n, 2)        # NP, hNdP (2), r + Horner; two copies
             else:
-                sP = self._comb([(EW1, 2 * d['Nn'] - d['Nm'], h)])
+                sP = self._comb([(EW1, 2 * d['Nn'] - d['Nm'], h)]); _V('axpy', self.n, 2)
                 itol('pred'); uPr = d['Einv'].apply(d['r'] + self._horner(d['Xv'], sP))
             return uPr
         free_pred = pmode in ('ml', 'ml1', 'quartic', 'hermite_u')      # action-free predictors fall back to the rational one (below)
+        _pd_ = _push('pred')
         if pmode == 'ml':
             # learned predictor v2 (ml/ML_PLAN.md): tiny periodic CNN on 10 channels predicts the residual of the
             # action-free O(h^5) predictor u_Q = u_H - 2D in units of the curvature defect s_E; no action, no new f
             from ...ml.features import pred_channels2
-            Ndn_un = self._Jf_ft(un, tn) - self._Lv(L_un, fn)              # one L-application instead of the full set-up at u_n
+            Ndn_un = self._Jf_ft(un, tn) - self._Lv(L_un, fn); _V('axpy', self.n)   # one L-application instead of the full set-up at u_n
             ch, uQ, sE = self._feat(pred_channels2, un, um, fn, fm, self._Jf_ft(un, tn), Ndn_un, h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
             net, meta = self._ml_pred; self.c.nMAC += meta['macs_per_point'] * self.n
             out = self._nn(net, ch[meta['channels']][None, :, :])[0, 0]; uP = uQ + sE * out
+            _V('vop', self.n, len(meta['channels']) + 7); _V('axpy', self.n, 5); _V('norm', self.n, 3)   # channel select; uP; diag: s_max, out_max, out_rms, dQ, dlin, dP
             self._ml_diag = dict(sE=sE, s_max=float(np.abs(un - um).max()), out_max=float(np.abs(out).max()), out_rms=float(np.sqrt(np.mean(out ** 2))),
                                  dQ=float(np.linalg.norm(uQ - un)), dlin=float(np.linalg.norm(un - um)), dP=float(np.linalg.norm(uP - un)))
         elif pmode == 'ml1':
@@ -446,21 +523,26 @@ class RHEM2(Integrator, _Split):
             from ...ml.features import pred_channels
             ch, sc = self._feat(pred_channels, un, um, fn, fm, setup0()['Ndn'], h, self._diffusivity(un), getattr(self.p, 'dx', 1.0))
             net, meta = self._ml_pred; self.c.nMAC += meta['macs_per_point'] * self.n
-            uP = un + sc * self._nn(net, ch[None, :, :])[0, 0]
+            uP = un + sc * self._nn(net, ch[None, :, :])[0, 0]; _V('axpy', self.n)
         elif pmode == 'quartic':
             # action-free O(h^5) predictor: cubic Hermite of u corrected by its curvature defect (uses the cached u_tt = J f + f_t)
             from ...ml.features import quartic_u
             uP = quartic_u(un, um, fn, fm, self._Jf_ft(un, tn), h)
         elif pmode == 'hermite_u':
-            uP = 5 * um - 4 * un + h * (2 * fm + 4 * fn)      # cubic Hermite through (t_{n-1}, u_{n-1}, f_{n-1}), (t_n, u_n, f_n) evaluated at t_{n+1}
+            uP = 5 * um - 4 * un + h * (2 * fm + 4 * fn); _V('axpy', self.n, 3); _V('scale', self.n, 2)      # cubic Hermite through (t_{n-1}, u_{n-1}, f_{n-1}), (t_n, u_n, f_n) evaluated at t_{n+1}
         else:
             uP = rational_pred()
         def guard(uP):
-            return (not self.p.admissible(uP)) or np.linalg.norm(uP - un) > 3.0 * np.linalg.norm(un - um) + 0.5 * np.linalg.norm(un)
+            if not _admissible(self.p, uP): return True
+            _V('axpy', self.n, 2); _V('norm', self.n, 3)
+            return np.linalg.norm(uP - un) > 3.0 * np.linalg.norm(un - um) + 0.5 * np.linalg.norm(un)
         if guard(uP) and free_pred and self.opts.get('pred_fallback', True):
             uP = rational_pred(); self.c.npredfb += 1; free_pred = False
         if guard(uP):
-            uP = self._guess(2 * un - um, un); self.c.npredguard = getattr(self.c, 'npredguard', 0) + 1
+            _V('axpy', self.n)
+            with LG.atomic('admissible'): uP = self._guess(2 * un - um, un)
+            self.c.npredguard = getattr(self.c, 'npredguard', 0) + 1
+        _pop(_pd_)
         uP0 = uP
         # ---- stop rule (shared by every correction mode) ----
         thE1 = self.opts.get('E1', 0.1); trace = []
@@ -478,6 +560,7 @@ class RHEM2(Integrator, _Split):
             d = S[0] if S[0] is not None else setup0(); S[0] = d; L = d['L']
             fP = self._f(uP, tn1); NP = fP - self._Lv(L, uP); NdP = self._jvp(uP, fP, tn1) + self._ft(uP, tn1) - self._Lv(L, fP)
             aP = h * d['Ndn'] + 0.25 * d['Nm'] + d['Nn'] - 1.25 * NP + 0.5 * h * NdP
+            _V('axpy', self.n, 7); _V('scale', self.n); _V('norm', self.n)     # NP, NdP (2), aP (4); h E^-1(.), its norm
             if hasattr(self.lin, 'tol') and self.opts.get('inner_tol', 'fixed') == 'est': self.lin.direct = False; self.lin.tol = 1e-3; self.lin.atol = 0.0   # one-digit estimate: relative 1e-3 is plenty
             self.e_prev = float(np.linalg.norm(h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(self.EWom, aP, 1.0)]))))); self.c.nfirstest += 1
             first_est = True
@@ -490,17 +573,19 @@ class RHEM2(Integrator, _Split):
         def GE(u):        # E-form residual (the lanes' production form): E(X) u - [r + s(u)]; polynomial applications only
             d = S[0]; L, Xv = d['L'], d['Xv']
             fu = self._f(u, tn1); Fbox[0] = fu; Nu = fu - self._Lv(L, u); terms = [(EW1, Nu, h)]
+            _V('axpy', u.size, 3); _V('scale', u.size, len(self.Ecoef))
             if herm:
-                Nd = self._jvp(u, fu, tn1) - self._Lv(L, fu) + self._ft(u, tn1); terms.append((EWd, Nd, h * h))
+                Nd = self._jvp(u, fu, tn1) - self._Lv(L, fu) + self._ft(u, tn1); terms.append((EWd, Nd, h * h)); _V('axpy', u.size, 2)
             return self._horner(Xv, [c * u for c in self.Ecoef]) - (d['r'] + self._horner(Xv, self._comb(terms)))
         def jmvE(u, v):
             d = S[0]; L, Xv = d['L'], d['Xv']
             Jv = self._jvp(u, v, tn1); terms = [(EW1, Jv - self._Lv(L, v), h)]
+            _V('axpy', v.size, 2); _V('scale', v.size, len(self.Ecoef))
             if herm:
-                Ndv = self._jvp(u, Jv, tn1) - self._Lv(L, Jv)
+                Ndv = self._jvp(u, Jv, tn1) - self._Lv(L, Jv); _V('axpy', v.size)
                 if hess and hasattr(self.p, 'hvp'):
                     f0 = Fbox[0] if Fbox[0] is not None else self._f(u, tn1)
-                    self.c.nJ += 1; Ndv = Ndv + self.p.hvp(u, v, f0, tn1)
+                    self.c.nJ += 1; Ndv = Ndv + self.p.hvp(u, v, f0, tn1); _V('axpy', v.size)
                 terms.append((EWd, Ndv, h * h))
             return self._horner(Xv, [c * v for c in self.Ecoef]) - self._horner(Xv, self._comb(terms))
         def fallback_precond(u):
@@ -521,14 +606,15 @@ class RHEM2(Integrator, _Split):
             if not use_stop or solver == 'newton':
                 if acP is None: return newton(G, Jg, uP, self.lin, **kw)[0]
                 kwP = dict(kw); kwP['precond'] = fallback_precond(uP); return newton(G, Jg, uP, self.lin, **kwP)[0]
-            d = S[0]; L = d['L']; u = uP.copy(); nu = 1.0 + np.linalg.norm(u); g = G(u); nd_prev = 0.0
+            d = S[0]; L = d['L']; u = uP.copy(); nu = 1.0 + np.linalg.norm(u); _V('vop', u.size); _V('norm', u.size); g = G(u); nd_prev = 0.0
             mode = 'picard'; self.lin.begin_newton(Jg, None, jmv); pcN = None; refreshed = 0
             for it in range(60):
                 self.c.nnewton += 1
                 if mode == 'picard':
-                    dup = -g; ndp = np.linalg.norm(dup)
+                    dup = -g; ndp = np.linalg.norm(dup); _V('scale', u.size); _V('norm', u.size)
                     if (it == 0 and self.opts.get('rho_first', True)) or (it > 0 and not self.opts.get('rho_first_only', True)):
                         rho = W1SUP * h * np.linalg.norm(self._jvp(u, dup, tn1) - self._Lv(L, dup)) / ndp if ndp > 0 else 0.0     # tangent-based local contraction bound
+                        if ndp > 0: _V('axpy', u.size); _V('norm', u.size)
                     elif it == 0:
                         rho = 0.0                                              # tangent-free: no switch at it = 0 (decided by the observed rate at it = 1); the stop rule uses the carried rate
                     else:
@@ -539,6 +625,7 @@ class RHEM2(Integrator, _Split):
                         if fb_on_switch and rho > max(picard_rate, 2.0 * self.crate_p): self._fb_reason = ('rate', it, rho); raise _PredFallback()     # action-free predictor too poor: redo the step from the rational predictor
                         if self.opts.get('L_at', 'pred') in ('iterate', 'adaptive') and refreshed < self.opts.get('max_refresh', 3) and it > 0:
                             refreshed += 1; self.c.nLrefresh += 1; S[0] = setup(self.L_scale * self._L(u)); L = S[0]['L']; g = G(u); dup = -g; ndp = np.linalg.norm(dup)   # quasi-Newton: refresh L at the iterate first
+                            _opscale(L, self.n, None); _V('scale', u.size); _V('norm', u.size)
                         elif not self.opts.get('newton_switch', False): raise RuntimeError('corrections do not contract')     # production: rejected step -> substep fallback
                         else: mode = 'newton'; self.c.nswitch += 1; pcN = fallback_precond(u)
                 if mode == 'picard':
@@ -547,21 +634,23 @@ class RHEM2(Integrator, _Split):
                 else:
                     du = self.lin.newton_solve(G, Jg, u, g, pcN, jmv, None)
                     rate = min(1.0, self.crate) if it == 0 else (np.linalg.norm(du) / nd_prev if nd_prev > 0 else 1.0)
-                u = u + du; nd = np.linalg.norm(du); self._last_delta = nd
+                if it > 0 and nd_prev > 0: _V('norm', u.size)
+                u = u + du; nd = np.linalg.norm(du); self._last_delta = nd; _V('axpy', u.size); _V('norm', u.size); _V('vop', u.size)   # update, its norm, isfinite
                 if it == 1:
                     if mode == 'picard': self.crate_p = max(0.3 * self.crate_p, rate)
                     else: self.crate = max(0.3 * self.crate, rate)
                 if not np.all(np.isfinite(u)): raise RuntimeError('corrections diverged')
                 if rate * nd <= thE1 * self.e_prev or nd <= kw['tol'] * nu: return u
                 if self.opts.get('L_at', 'pred') == 'iterate' and mode == 'picard':
-                    S[0] = setup(self.L_scale * self._L(u)); L = S[0]['L']          # L refreshed at the current iterate (free in the counted model but for n_L)
+                    S[0] = setup(self.L_scale * self._L(u)); L = S[0]['L']; _opscale(L, self.n, None)          # L refreshed at the current iterate (free in the counted model but for n_L)
                 nd_prev = nd; g = G(u)
             return u
         # ---- L at the predicted state (W-property: order independent of L; J - L drops to O(h^3)) ----
         def solve_from(uP, fb):
+            _V('vop', self.n)
             if self.opts.get('L_at', 'pred') in ('pred', 'iterate') and np.all(np.isfinite(uP)):
                 try:
-                    S[0] = setup(self.L_scale * self._L(uP))                  # the u_n set-up is not needed on this path (16 Oct: it was formed and discarded, 6 L per step)
+                    S[0] = setup(self.L_scale * self._L(uP)); _opscale(S[0]['L'], self.n, None)                  # the u_n set-up is not needed on this path (16 Oct: it was formed and discarded, 6 L per step)
                     return corrections(uP, fb)
                 except _PredFallback: raise
                 except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
@@ -588,7 +677,7 @@ class RHEM2(Integrator, _Split):
                 if not self.opts.get('first_newton', False): raise RuntimeError('first step: corrections did not contract')
                 self.e_prev = None; kw['stop_fn'] = None; self.c.nfirstnewton += 1
                 if hasattr(self.lin, 'tol'): self.lin.direct = True
-                S[0] = setup(self.L_scale * self._L(uP)); u = newton(G, Jg, uP, self.lin, **kw)[0]
+                S[0] = setup(self.L_scale * self._L(uP)); _opscale(S[0]['L'], self.n, None); u = newton(G, Jg, uP, self.lin, **kw)[0]
             else:
                 u = solve_from(uP, False)
         if self.opts.get('pred') in ('ml', 'ml1'):
@@ -597,6 +686,8 @@ class RHEM2(Integrator, _Split):
         if not use_stop and thE1 is not None and len(trace) >= 2 and trace[0] > 0: self.crate = trace[1] / trace[0]   # seed the rate
         self._L_prev = S[0]['L']
         # ---- embedded error estimate at the accepted state (sharp form, one action); its f and Jf are the next level's ----
+        _V('vop', self.n)
+        _ed_ = _push('est')
         if herm and np.all(np.isfinite(u)):
             d = S[0]; L = d['L']
             fu = self._fval(u, tn1); Jfu = self._Jf_ft(u, tn1)
@@ -604,9 +695,10 @@ class RHEM2(Integrator, _Split):
             if fform:   # alpha in the (f, u) form: one L-application (instead of 2 + the three N-vectors)
                 Jfn_ = self._Jf_ft(un, tn)
                 alpha = (h * Jfn_ + 0.25 * fm + fn - 1.25 * fu + 0.5 * h * Jfu) - self._Lv(L, h * fn + 0.25 * um + un - 1.25 * u + 0.5 * h * fu)
+                _V('axpy', self.n, 9)
             else:
                 Nu = fu - self._Lv(L, u); Ndu = Jfu - self._Lv(L, fu)
-                alpha = h * d['Ndn'] + 0.25 * d['Nm'] + d['Nn'] - 1.25 * Nu + 0.5 * h * Ndu
+                alpha = h * d['Ndn'] + 0.25 * d['Nm'] + d['Nn'] - 1.25 * Nu + 0.5 * h * Ndu; _V('axpy', self.n, 6)
             if self.opts.get('est', 'exact') == 'ml':
                 # learned estimate: MLP on 9 cheap features (two FFTs + norms), no action; exact estimate every est_check steps for the log
                 from ...ml.features import est_features
@@ -617,10 +709,10 @@ class RHEM2(Integrator, _Split):
                 self.e_prev = float(eb * 10 ** min(0.0, self._nn(net, ((feats - meta['mu']) / meta['sd'])[None, :])[0, 0])); self.e_log.append((tn1, self.e_prev))   # e_sharp <= e_bound always (|E^-1| <= 1 on the left half-plane): clip
                 if (self._nest % int(self.opts.get('est_check', 8))) == 0:
                     itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(self.EWom, alpha, 1.0)])))
-                    self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev))
+                    self.e_check.append((tn1, float(np.linalg.norm(e_vec)), self.e_prev)); _V('scale', self.n); _V('norm', self.n)
             elif self.e_prev is None or (self._nest % int(self.opts.get('est_every', 1))) == 0:
                 itol('est'); e_vec = h * d['Einv'].apply(self._horner(d['Xv'], self._comb([(self.EWom, alpha, 1.0)])))
-                self.e_prev = float(np.linalg.norm(e_vec)); self.e_log.append((tn1, self.e_prev))
+                self.e_prev = float(np.linalg.norm(e_vec)); self.e_log.append((tn1, self.e_prev)); _V('scale', self.n); _V('norm', self.n)
             rec = self.opts.get('record')
             if rec is not None:        # training data for the ML components (ml/ML_PLAN.md): one tuple per accepted step
                 d0 = setup0()
@@ -628,6 +720,7 @@ class RHEM2(Integrator, _Split):
                                 uP=uP0.copy(), u1=u.copy(), alpha=alpha.copy(), e_sharp=self.e_prev, e_bound=float(self.EWom[0] * h * np.linalg.norm(alpha)),
                                 kappa=self._diffusivity(un).copy(), upp=self._Jf_ft(un, tn).copy(), dx=getattr(self.p, 'dx', 1.0), ncorr=self.c.nnewton - ncorr0,
                                 act_in=act_pair[0], act_out=act_pair[1]))
+        _pop(_ed_)
         return u
 
 
