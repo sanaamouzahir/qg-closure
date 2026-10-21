@@ -129,6 +129,33 @@ def prepare(eq, mmin=None):
                 ref_rtol=m['rtol'], ref_atol=m['atol'], ref_floor=m['floor'], ref_hash=m['hash'],
                 ref_radau_floor=m['radau_floor'], ref_semidisc_dist=m['semidisc_dist'], ref_scipy=m['scipy'])
 
+def build_ref_m256(eq, T=None, **kw):
+    """v3 fullT M = 256 resolution check (Sanaa 21 Oct): the reference built in-job EXACTLY as the old M = 256 comparator rows
+    did (benchmark/group.py run_pair / per-setting -> prepare -> compute at M < REF_CACHE_MMIN: Radau IIA rtol REF_RTOL 1e-12,
+    atol 1e-13, exact banded sparse Jacobian (dense on F5), dense output, floor solve rtol 1e-10 / atol 1e-11) - this calls
+    compute(eq) via build(eq), never re-implements it - then stores it at cache_path(eq) (atomic tmp + os.replace, the file
+    install() / evaluate._ref_guard read with no build) and installs it into eq._cache[KEY(eq)].
+    Refuses (ValueError) unless M == 256, or T given and != eq.T (the cache is keyed on eq.T). A file already present is read,
+    never recomputed. HOI_REF_NOBUILD / REF_BUILD are evaluate.py-side guards on eq.reference; this path never calls
+    eq.reference, so it needs no bypass and leaves the env untouched. Returns (OdeSolution, meta) with meta['path'] the cache file.
+    Never deletes a reference file (rule 2026-10-13): a stale / mismatching file raises; move it to quarantine/ by hand.
+    Call it ONCE per setting from the single pre-Pool caller (pool workers then read the file with no build).
+    The cache folder (HOI_REF_DIR, else results/testing/pkl/ref_cache) must be writable: checked BEFORE the Radau solve
+    (PermissionError naming the folder, so the job fails before spending the solve). kw: none accepted (TypeError)."""
+    if kw: raise TypeError(f'build_ref_m256: unknown keyword(s) {sorted(kw)}')
+    M = int(getattr(eq, 'M', eq.n))
+    if M != 256: raise ValueError(f'build_ref_m256 refused: M = {M} != 256 (only the v3 fullT M = 256 resolution check builds in-job)')
+    if T is not None and float(T) != float(eq.T): raise ValueError(f'build_ref_m256 refused: T = {T} != eq.T = {eq.T} (cache keyed on eq.T)')
+    p = cache_path(eq)
+    if not os.path.exists(p):
+        d = os.path.dirname(p); os.makedirs(d, exist_ok=True)
+        if not os.access(d, os.W_OK): raise PermissionError(f'build_ref_m256: reference folder {d} is not writable (set HOI_REF_DIR to a writable folder)')
+    build(eq)                                                       # present -> kept; else compute(eq) + atomic write
+    try: m = install(eq)                                            # validates the meta against eq, fills eq._cache[KEY(eq)]
+    except RuntimeError as e: raise RuntimeError(f'{e} (build_ref_m256: move the stale file to quarantine/, then rerun)') from e
+    if m is None: raise RuntimeError(f'build_ref_m256: cache {p} missing after build')
+    return eq._cache[KEY(eq)], m
+
 def settings(groups, Mmin=None):
     """[(group, setting index, setting)] over a comma list of groups, M >= Mmin, one entry per cache file"""
     Mmin = REF_CACHE_MMIN if Mmin is None else Mmin; out = []; seen = set()

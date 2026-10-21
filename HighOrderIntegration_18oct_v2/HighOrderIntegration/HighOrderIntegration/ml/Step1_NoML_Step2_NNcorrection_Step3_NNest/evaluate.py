@@ -47,6 +47,13 @@ are folded in. Failed rows (err = inf) count as done (deterministic failures are
 B8 (Sanaa rulings, 21 Oct, binding): FIXED-dt ladders only: `adaptive` refuses to run without --with-adaptive (code path kept).
 References: ladder / adaptive never BUILD a Radau reference (REF_BUILD False on the CLI unless --allow-ref-build): a cached one
 (benchmark/refcache.install, HOI_REF_DIR) is used; none -> err empty, ref_status / status 'no_ref', cost columns kept.
+z2c (Sanaa rulings, 21 Oct, binding): (1) the ONE build exception: M == 256 with --allow-resolution-check-256 (T1 / T5; env
+HOI_REF_BUILD256) builds the reference in-job via refcache.build_ref_m256 (the old M = 256 comparator rows' compute path) into the
+refcache, once per setting before the pool (a failure aborts the stage); M >= 512 never builds. (2) --group val is compared with
+the rHEM3 base arm, never Radau: err_vs_base = ||u_arm(T) - u_base(T)|| / ||u_base(T)|| (base row 0), ref_source 'rHEM3_base',
+ref_status 'vs_base', err empty (val summaries: attribution + stability tables; order / equal-error need a Radau err). (3) a
+no_ref cell stops at noref_nt_cap (--no-ref-cap rhem3|comparators|ladder, default rhem3; hard max 2^14), logged ('NOREF CAP')
+and written to the row's stop_reason -- never the campaign ladder to 2^15.
 Stability attribution per row: passes_per_step = (nnewton after the start) / nsteps (rhem3: one nnewton per correction pass),
 q_map / q_iter (Q_DEF, from rhem3's record-only pass_trace on the instrumented run), fb_<counter> fallback counts; summarize
 writes one table per (family, setting, M): <csv-prefix>_attribution_<F>_M<M>_<sha8(setting)>.csv with nn_converges_base_fails.
@@ -250,6 +257,24 @@ def move_olddef_rows(out, verbose=True):
     if verbose: print(f'{len(old)} old-definition row(s) moved {out} -> {bak} (rerun with the ledger cost)', flush=True)
     return len(old)
 
+def move_prez2c_val_rows(out, verbose=True):
+    """val (z2c ruling 2): rows of an earlier job that were compared with Radau (ref_status != 'vs_base') are moved to
+    <out stem>_prez2c.csv (kept, labelled) and removed from out, so the resume reruns them against the base arm"""
+    if not os.path.exists(out): return 0
+    hdr, raw = _read_raw(out); old = [r for r in raw if r.get('ref_status') != 'vs_base']
+    if not old: return 0
+    keep = [r for r in raw if r.get('ref_status') == 'vs_base']; bak = os.path.splitext(out)[0] + '_prez2c.csv'
+    bh, braw = _read_raw(bak); cols = list(bh) + [k for k in hdr if k not in bh]
+    for path, rows_, cl in ((bak, braw + old, cols), (out, keep, hdr)):
+        tmp = f'{path}.tmp{os.getpid()}'
+        with open(tmp, 'w', newline='') as fh:
+            w = csv.DictWriter(fh, fieldnames=cl, restval=''); w.writeheader()
+            for r in rows_: w.writerow({k: r.get(k, '') for k in cl})
+            fh.flush(); os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    if verbose: print(f'{len(old)} pre-z2c val row(s) (Radau-referenced) moved {out} -> {bak} (rerun against the rHEM3 base arm)', flush=True)
+    return len(old)
+
 def _threads_field(tth):
     return '/'.join(os.environ.get(v, '-') for v in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS')) + '/torch=' + ('-' if tth is None else str(tth))
 
@@ -272,7 +297,8 @@ def _ref_guard(eq):
     st = getattr(eq, '_b8_ref_state', None)
     if st is not None: return st
     from ...benchmark import refcache as RC
-    st = 'refcache' if RC.install(eq) is not None else 'missing'
+    if _ref256_allowed(eq): st = ensure_ref256(eq)                 # z2c ruling 1: M = 256 resolution check only
+    else: st = 'refcache' if RC.install(eq) is not None else 'missing'   # M >= 512 (and everything else): read only, never build
     cached = eq.reference
     def _no_build(T=None, rtol=1e-12, atol=1e-13):
         key = ('ref', eq.T if T is None else T, rtol)
@@ -280,6 +306,98 @@ def _ref_guard(eq):
         raise NoReference(f'no reference cache for {run_label(eq, Nt=1)} (fullT never builds Radau references)')
     eq.reference = _no_build; eq._b8_ref_state = st; eq._b8_ref_orig = cached
     return st
+
+# ---- z2c (Sanaa rulings, 21 Oct, binding) ------------------------------------------------------------------------------------
+# Ruling 1: the no-build guard is lifted ONLY when M == 256 AND --allow-resolution-check-256 is on (the CLI sets REF256_ENV = '1'
+# only for group T1 / T5 at M = 256). The reference is then built in-job by benchmark/refcache.build_ref_m256 -- the old M = 256
+# comparator rows' path (prepare -> compute: Radau IIA rtol 1e-12 / atol 1e-13 + the floor solve), cached at
+# refcache.cache_path so every later stage / worker reads it with refcache.install. Every M >= 512 cell stays read-only.
+REF256_ENV = 'HOI_REF_BUILD256'
+
+def _ref256_allowed(eq):
+    return os.environ.get(REF256_ENV, '') == '1' and int(getattr(eq, 'M', eq.n)) == M_CHECK
+
+def ensure_ref256(eq):
+    """M = 256 resolution check only: install the cached reference of eq, else build + cache it (refcache.build_ref_m256) and
+    install it. Returns 'refcache' (already cached) | 'built256'. RuntimeError outside the M = 256 resolution check."""
+    if not _ref256_allowed(eq):
+        raise RuntimeError(f'ensure_ref256 refused: M = {getattr(eq, "M", eq.n)}, {REF256_ENV} = {os.environ.get(REF256_ENV, "")!r} '
+                           f'(only M = {M_CHECK} with --allow-resolution-check-256 builds a reference)')
+    from ...benchmark import refcache as RC
+    if RC.install(eq) is not None: return 'refcache'
+    RC.build_ref_m256(eq)
+    if RC.install(eq) is None: raise RuntimeError(f'ensure_ref256: no cache file {RC.cache_path(eq)} after build_ref_m256')
+    return 'built256'
+
+# Ruling 2: the validation group is compared with SANAA exact = the rHEM3 base arm (never Radau). base runs first; its u(T) per
+# rung is kept at <out root>/state/base_uT/<label>.npy (empty array = base failed); every arm row carries
+# err_vs_base = ||u_arm(T) - u_base(T)|| / ||u_base(T)|| (base row 0), ref_source 'rHEM3_base', ref_status 'vs_base', err empty.
+VAL_BASE_KEY = 'base'; VAL_REF_SOURCE = 'rHEM3_base'
+
+def _shadow_no_ref(eq):
+    """val: any reference solve on eq raises NoReference (no install, no build: the Radau path is never touched)"""
+    def _no(T=None, rtol=1e-12, atol=1e-13): raise NoReference('val compares against the rHEM3 base arm: no Radau reference')
+    eq.reference = _no
+
+def _base_state_path(state_dir, lab): return os.path.join(state_dir, f'{lab}.npy')
+
+def _save_state(p, u):
+    os.makedirs(os.path.dirname(p), exist_ok=True); tmp = f'{p}.tmp{os.getpid()}.npy'
+    np.save(tmp, np.zeros(0) if u is None else np.asarray(u)); os.replace(tmp, p)
+
+def _load_state(p):
+    """(present, u or None): an empty array marks a failed base run"""
+    if not os.path.exists(p): return False, None
+    a = np.load(p); return True, (None if a.size == 0 else a)
+
+# Ruling 3: a cell without a reference (no_ref) never walks the campaign ladder to 2^15 (the comparator ladder itself is
+# group.campaign_ladder() = 4 .. 2^15 with the floor stop, so "its range" must be read from the rows it produced). The no_ref cap
+# of a setting (policy --no-ref-cap, env NOREF_CAP_ENV for pool workers; default 'rhem3'):
+#   rhem3       : the max Nt the rHEM3 comparator row reached for the same physics label / M / T (compare()'s label join), else
+#   comparators : the max Nt over the comparator rows of that setting EXCLUDING SSPRK3 (explicit: it runs to 2^15), else
+#   ladder      : the setting's own declared ladder max (splits: LADDER_ALL <= 96); val: max of its ladder (always).
+# ('comparators' skips the rHEM3 step, 'ladder' goes straight to the ladder max.) Always clipped to NOREF_NT_HARD_MAX = 2^14
+# (the hard guard: never the full campaign ladder). The rung at the cap gets stop_reason; the stop is logged ('NOREF CAP:').
+NOREF_CAP_MODES = ('rhem3', 'comparators', 'ladder'); NOREF_CAP_ENV = 'HOI_NOREF_CAP'
+NOREF_CAP_RHEM3 = 'rHEM3'; NOREF_CAP_EXCLUDE = ('SSPRK3',)
+NOREF_NT_HARD_MAX = splits.CAMPAIGN_LADDER[1] // 2
+
+def _setting_key(label):
+    i = label.rfind('_Nt'); j = label.rfind('_t')
+    return label[:i] + label[j:] if i >= 0 and j > i else None
+
+def _ladder_max(lad):
+    """the max of a setting's declared FINITE ladder; the campaign ladder (4, 2^15: T1hiM / T5hiM, T0campaign ...) or none ->
+    max(splits.LADDER_ALL) = 96 (the campaign ladder is no range: it is what the cap exists to stop)"""
+    v = [int(x) for x in (lad or ()) if not isinstance(x, str)]
+    if not v or tuple(lad) == tuple(splits.CAMPAIGN_LADDER) or max(v) > max(splits.LADDER_ALL + (128, 256, 512, 1024)): return max(splits.LADDER_ALL)
+    return max(v)
+
+def noref_nt_cap(group, eq, lad=None, mode=None, rows_dir=None):
+    """(cap, source text) of the no_ref rung cap of eq in group (Ruling 3 above); lad = the setting's declared ladder"""
+    mode = mode or os.environ.get(NOREF_CAP_ENV, '') or 'rhem3'
+    if mode not in NOREF_CAP_MODES: raise ValueError(f'no-ref cap policy {mode!r}: one of {NOREF_CAP_MODES}')
+    if group == 'val': cap, src = _ladder_max(lad), 'val: max of its own ladder'
+    else:
+        from ... import paths
+        from ...io.naming import parse_label
+        d = rows_dir or paths.rows_dir(group); want = _setting_key(run_label(eq, Nt=1)); nts = {}
+        if os.path.isdir(d):
+            for fn in os.listdir(d):
+                if not fn.endswith('.csv') or '__' not in fn: continue
+                lab, sch = fn[:-4].rsplit('__', 1)
+                if _setting_key(lab) != want: continue
+                nt = parse_label(lab).get('Nt')
+                if nt: nts.setdefault(sch, []).append(int(nt))
+        cap = None
+        if mode == 'rhem3' and nts.get(NOREF_CAP_RHEM3):
+            cap, src = max(nts[NOREF_CAP_RHEM3]), f'rhem3: max Nt of the {NOREF_CAP_RHEM3} comparator rows in {d}'
+        if cap is None and mode in ('rhem3', 'comparators'):
+            v = [n for s, L in nts.items() if s not in NOREF_CAP_EXCLUDE for n in L]
+            if v: cap, src = max(v), f'comparators: max Nt of the comparator rows (excl. {"/".join(NOREF_CAP_EXCLUDE)}) in {d}' + (' (no rHEM3 row)' if mode == 'rhem3' else '')
+        if cap is None: cap, src = _ladder_max(lad), ("ladder: the setting's declared finite ladder max (LADDER_ALL when it carries the campaign ladder)" + (f' (no usable comparator rows in {d})' if mode != 'ladder' else ''))
+    if cap > NOREF_NT_HARD_MAX: cap, src = NOREF_NT_HARD_MAX, src + f' -> clipped to the hard max {NOREF_NT_HARD_MAX}'
+    return int(cap), src
 
 # ---- B8 stability attribution (record only: pass_trace is the rhem3 opt that appends one tuple per correction pass,
 # (t_n, k, mode, rate, |du_k| applied, threshold, refreshed); it never feeds back into the scheme)
@@ -329,10 +447,13 @@ def attribution_fields(c, pr):
 
 WALL_REPEATS = int(os.environ.get('HOI_TIMING_REPEATS', 3)); WALL_WARMUP = int(os.environ.get('HOI_TIMING_WARMUP', 1))   # Sanaa ruling 21 Oct
 
-def timed_run(eq, scheme, opts, mode, it, arm=None):
+def timed_run(eq, scheme, opts, mode, it, arm=None, vs_base=None):
     """one rung (ladder: it = N_t; adaptive: it = tol) -> row: instrumented run (counts, tau, Cmeas_olddef, error) + WALL_WARMUP discarded +
-    WALL_REPEATS uninstrumented runs (wall = their median, and the median run's exact ledger -> the new-definition Cmeas / T_model / coverage / per-component columns)"""
-    refst = _ref_guard(eq)
+    WALL_REPEATS uninstrumented runs (wall = their median, and the median run's exact ledger -> the new-definition Cmeas / T_model / coverage / per-component columns).
+    vs_base (val, z2c ruling 2): dict(is_base, u_base, state_path) -> no Radau at all (no _ref_guard, no refcache, no error_ref);
+    err_vs_base vs the rHEM3 base arm's u(T) (is_base: this run IS the base: err_vs_base 0, its u(T) saved to state_path)"""
+    if vs_base is not None: _shadow_no_ref(eq); refst = VAL_REF_SOURCE
+    else: refst = _ref_guard(eq)
     s = REGISTRY[scheme](eq, backend=PR.BACKEND, **opts); BG.torch_threads1(); T = SP.instrument(s)
     if hasattr(s, '_nn_infer') and '_nn_infer' not in vars(s):     # the v3 (torch) net forward of rhem3: counted nNN like _nn, but
         SP._set(T, s, '_nn_infer', T.wrap(s._nn_infer, 'NN', SP.COUNTER['NN']))   # step_profile.instrument does not wrap it
@@ -355,7 +476,16 @@ def timed_run(eq, scheme, opts, mode, it, arm=None):
     walls = [x[2] for x in WR]; s2, u2, wall = WR[sorted(range(len(WR)), key=lambda i: walls[i])[len(WR) // 2]]
     same = SP.counter_values(s2.c) == c and _eq(u, u2)
     ref_status = 'ok'
-    if u is None: err = np.inf
+    if vs_base is not None:                        # val (z2c ruling 2): the exact is the base arm, never Radau; err stays empty
+        err = None; ref_status = 'vs_base'
+        if vs_base.get('is_base'):
+            ev = 0.0 if u is not None else np.inf
+            if vs_base.get('state_path'): _save_state(vs_base['state_path'], u)
+        elif u is None: ev = np.inf
+        elif vs_base.get('u_base') is None: ev = np.nan
+        else: ev = float(rel_err(u, vs_base['u_base']))
+        if np.isfinite(ev) and ev > 10: ev = np.inf
+    elif u is None: err = np.inf
     else:
         try: err = rel_err(u, PR.error_ref(eq, eq.T))
         except NoReference: err = None; ref_status = 'no_ref'
@@ -365,10 +495,11 @@ def timed_run(eq, scheme, opts, mode, it, arm=None):
                M=getattr(eq, 'M', eq.n), scheme=scheme, Nt=it if mode == 'ladder' else 0, dt=eq.T / it if mode == 'ladder' else np.nan,
                T=float(eq.T), tol=np.nan if mode == 'ladder' else it, err=None if err is None else float(err), stable=stable, fail=fail,
                ref_status=ref_status, ref_source=refst, status='no_ref' if ref_status == 'no_ref' else ('ok' if stable else 'failed'))
+    if vs_base is not None: row['err_vs_base'] = ev
     row.update({k: c[k] for k in COUNT_FIELDS})
     row.update(attribution_fields(c, probe))
     row['rejected_regime']= bool(c['nsubfb'] > 0.5 * max(c['nsteps'], 1))
-    why = ([fail or 'non-finite final state or error > 10'] if not row['stable'] else []) + (['no_ref: no cached Radau reference (err not computed; fullT builds none)'] if ref_status == 'no_ref' else []) +([f"rejected regime: {c['nsubfb']} of {c['nsteps']} steps redone"] if row['rejected_regime'] else [])
+    why = ([fail or 'non-finite final state or error > 10'] if not row['stable'] else []) + (['no_ref: no cached Radau reference (err not computed; fullT builds none)'] if ref_status == 'no_ref' else []) +(['base arm failed at this rung: err_vs_base undefined'] if vs_base is not None and not vs_base.get('is_base') and vs_base.get('u_base') is None else []) +([f"rejected regime: {c['nsubfb']} of {c['nsteps']} steps redone"] if row['rejected_regime'] else [])
     row['reason'] = '; '.join(why)
     row['Cmeas_olddef'] = SP.measured_cost(c, tau); row['wall'] = wall; row['wall_instr'] = wall_instr   # OLD definition (step_profile): label only
     for k in SP.KEYS: row[f'us_per_{k}'] = 1e6 * tau[k] if math.isfinite(tau[k]) else np.nan
@@ -394,27 +525,57 @@ def _below(r, floor):
     e = _x(r, 'err')
     return bool(r.get('stable')) and not bool(r.get('rejected_regime')) and np.isfinite(e) and e <= floor
 
-def _unit(mode, key, scheme, opts, f, kw, items, M, done, verbose, sink=None, floor=None):
+def _vs_base_ctx(vsb, key, eq, mode, it, lab):
+    """val (z2c ruling 2): the vs_base dict of one rung. Base: where to save u(T). Other arms: u_base(T) loaded from the base
+    state file; missing (a base row of an earlier job) -> one plain base run (fresh integrator, no timers, no reference), saved"""
+    p = _base_state_path(vsb['state_dir'], lab)
+    if key == vsb['base_key']: return dict(is_base=True, state_path=p)
+    have, ub = _load_state(p)
+    if not have:
+        bs, bo = vsb['base_scheme']
+        _shadow_no_ref(eq); ub, _, _ = _advance(REGISTRY[bs](eq, backend=PR.BACKEND, **bo), eq, mode, it); _save_state(p, ub)
+    return dict(is_base=False, u_base=ub)
+
+def _unit(mode, key, scheme, opts, f, kw, items, M, done, verbose, sink=None, floor=None, group=None, lad=None, vsb=None):
     """one (arm, setting) unit: every rung (ladder: N_t; adaptive: tol) not in done -> rows (appended to sink at once if given).
-    floor (ladder on a test group): stop after two rungs below it, group.py's rule; rungs already in done (a dict) count too"""
-    eq = splits.make_equation(f, kw); rows = []; nbelow = 0
+    floor (ladder on a test group): stop after two rungs below it, group.py's rule; rungs already in done (a dict) count too.
+    z2c ruling 3: once a rung is no_ref, no rung above noref_nt_cap(group, setting) runs (the rung at the cap gets stop_reason;
+    cells with a reference keep the floor stop only). vsb (val, ruling 2): dict(base_key, base_scheme, state_dir) -> err_vs_base"""
+    eq = splits.make_equation(f, kw); rows = []; nbelow = 0; noref = False; cap = None
+    def capped(it, row=None):
+        nonlocal cap
+        if not noref or mode != 'ladder': return False
+        if cap is None: cap = noref_nt_cap(group or 'val', eq, lad)
+        if it < cap[0] or it >= max(items): return False
+        why = f'NOREF CAP: no reference -> ladder stopped at Nt = {it} (cap {cap[0]}: {cap[1]}; never the campaign ladder to {splits.CAMPAIGN_LADDER[1]})'
+        if row is not None: row['stop_reason'] = why
+        if verbose: print(f'{key:6s} {f} M={M} {why}', flush=True)
+        return True
     for it in items:
         if floor is not None and nbelow >= 2: break
+        if noref and mode == 'ladder' and cap is not None and it > cap[0]:          # hard guard: never past the cap
+            print(f'{key:6s} {f} M={M} NOREF CAP (hard guard): Nt = {it} > cap {cap[0]} not run', flush=True); break
         lab = run_label(eq, Nt=it) if mode == 'ladder' else run_label(eq, tol=it)
         if (key, lab) in done:
-            if floor is not None and isinstance(done, dict) and _below(done[(key, lab)], floor): nbelow += 1
+            dr = done[(key, lab)] if isinstance(done, dict) else {}
+            if floor is not None and isinstance(done, dict) and _below(dr, floor): nbelow += 1
+            if (dr or {}).get('ref_status') == 'no_ref': noref = True
+            if capped(it): break
             continue
         t0 = time.time()
-        try: row = timed_run(eq, scheme, opts, mode, it, arm=key)
+        try: row = timed_run(eq, scheme, opts, mode, it, arm=key, vs_base=_vs_base_ctx(vsb, key, eq, mode, it, lab) if vsb else None)
         except BG.PricingError: raise                                   # cost lane: never a silent failure row (a resume would skip it)
         except Exception as e: row = dict(label=lab, err=np.inf, stable=False, fail=f'{type(e).__name__}: {str(e)[:120]}', M=getattr(eq, 'M', eq.n))
         row.update(arm=key, scheme_name=scheme, arm_opts=json.dumps(opts), family=f, setting=json.dumps(kw), wall_run=time.time() - t0)
         rows.append(row)
         if floor is not None and _below(row, floor): nbelow += 1
+        if row.get('ref_status') == 'no_ref': noref = True
+        stop = capped(it, row)
         if sink is not None: sink.append(row)
         if verbose:
             tag = f"Nt={it:3d}" if mode == 'ladder' else f"tol={it:.0e}"
-            print(f"{key:6s} {f} M={M} {tag} err={_x(row, 'err'):.2e}{' (no_ref)' if row.get('ref_status') == 'no_ref' else ''} Cmeas={row.get('Cmeas', np.nan):.1f} wall={row.get('wall', np.nan):.3f}s steps={row.get('nsteps', 0)} passes/step={_x(row, 'passes_per_step'):.2f} q_map={_x(row, 'q_map'):.2f} q_iter={_x(row, 'q_iter'):.2f} fb={row.get('nsubfb', 0)} cov={row.get('timer_coverage', '-')} ({time.time() - t0:.0f}s)", flush=True)
+            print(f"{key:6s} {f} M={M} {tag} err={_x(row, 'err'):.2e}{' (no_ref)' if row.get('ref_status') == 'no_ref' else ''}{(' err_vs_base=%.2e' % _x(row, 'err_vs_base')) if 'err_vs_base' in row else ''} Cmeas={row.get('Cmeas', np.nan):.1f} wall={row.get('wall', np.nan):.3f}s steps={row.get('nsteps', 0)} passes/step={_x(row, 'passes_per_step'):.2f} q_map={_x(row, 'q_map'):.2f} q_iter={_x(row, 'q_iter'):.2f} fb={row.get('nsubfb', 0)} cov={row.get('timer_coverage', '-')} ({time.time() - t0:.0f}s)", flush=True)
+        if stop: break
     return rows
 
 def _unit_star(a): return _unit(*a)
@@ -423,9 +584,23 @@ def _campaign(mode, out, arms, M, per_setting, families, verbose, workers, group
     arms = parse_arms(arms) if isinstance(arms, str) else arms
     cost_setup(out, BG.price_needs(group_settings(group, M, families, mode)))
     move_olddef_rows(out, verbose)
+    if group == 'val': move_prez2c_val_rows(out, verbose)
     sink = RowSink(out)
-    done = {(r.get('arm'), r.get('label')): {k: _parse(r.get(k)) for k in ('err', 'stable', 'rejected_regime')} for r in sink.raw}
+    done = {(r.get('arm'), r.get('label')): {k: _parse(r.get(k)) for k in ('err', 'stable', 'rejected_regime', 'ref_status')} for r in sink.raw}
     if verbose and os.environ.get('OMP_NUM_THREADS') != '1': print('warning: OMP_NUM_THREADS != 1 (Cmeas per-call times and wall may carry BLAS thread contention)', flush=True)
+    vsb = None
+    if group == 'val':                                   # z2c ruling 2: exact = the rHEM3 base arm (never Radau); base runs first
+        if VAL_BASE_KEY not in arms: raise SystemExit(f'evaluate {mode} --group val: arm {VAL_BASE_KEY!r} (the rHEM3 base, the exact of val) is required')
+        vsb = dict(base_key=VAL_BASE_KEY, base_scheme=arms[VAL_BASE_KEY], state_dir=os.path.join(out_root(out), 'state', 'base_uT'))
+    if os.environ.get(REF256_ENV, '') == '1' and int(M) == M_CHECK and group in CHECK256_GROUPS:
+        for f, kw, _ in group_settings(group, M, families, mode):    # z2c ruling 1: the M = 256 references, built ONCE, before the pool
+            eq = splits.make_equation(f, kw)
+            try:
+                st = ensure_ref256(eq)
+                if verbose: print(f'reference M={M_CHECK} {f} {kw}: {st}', flush=True)
+            except Exception as e:                       # abort: a reference failure must never become an "unstable" row
+                raise SystemExit(f'evaluate {mode} {group} M={M_CHECK}: reference build FAILED for {f} {kw}: {type(e).__name__}: {e} '
+                                 f'(refcache.build_ref_m256; HOI_REF_DIR={os.environ.get("HOI_REF_DIR", "(default)")} must be writable); nothing run')
     units = []
     for f, kw, lad in group_settings(group, M, families, mode):
         floor = None
@@ -436,15 +611,17 @@ def _campaign(mode, out, arms, M, per_setting, families, verbose, workers, group
             labs = [(it, run_label(eq, Nt=it) if mode == 'ladder' else run_label(eq, tol=it)) for it in items]
             todo = [it for it, lab in labs if (key, lab) not in done]
             if floor is not None and sum(1 for _, lab in labs if (key, lab) in done and _below(done[(key, lab)], floor)) >= 2: todo = []
-            if todo: units.append((mode, key, scheme, opts, f, kw, tuple(items if floor is not None else todo), M, done, verbose, None, floor))
+            if todo: units.append((mode, key, scheme, opts, f, kw, tuple(items if floor is not None else todo), M, done, verbose, None, floor, group, lad, vsb))
     if verbose: print(f"{mode} group={group} M={M}: {len(units)} (arm, setting) units to run, {len(done)} rows already in {out}; workers={workers}", flush=True)
-    if workers > 1 and len(units) > 1:
-        from multiprocessing import Pool
-        with Pool(workers) as pool:
-            for rows in pool.imap_unordered(_unit_star, units):
-                for r in rows: sink.append(r)
-    else:
-        for u in units: _unit(*u[:10], sink=sink, floor=u[11])
+    phases = [units] if vsb is None else [[u for u in units if u[1] == VAL_BASE_KEY], [u for u in units if u[1] != VAL_BASE_KEY]]
+    for ph in phases:                                    # val: phase 1 = base (saves u_base(T)), phase 2 = the other arms
+        if workers > 1 and len(ph) > 1:
+            from multiprocessing import Pool
+            with Pool(workers) as pool:
+                for rows in pool.imap_unordered(_unit_star, ph):
+                    for r in rows: sink.append(r)
+        else:
+            for u in ph: _unit(*u[:10], sink=sink, floor=u[11], group=u[12], lad=u[13], vsb=u[14])
     return read_rows(out)
 
 def ladder(out, arms, M, families=None, verbose=True, workers=1, group='val'):
@@ -539,7 +716,7 @@ def stability_limits(rows):
     return out
 
 ATTR_COLS = ('family', 'setting', 'M', 'arm', 'scheme_name', 'Nt', 'dt', 'status', 'stable', 'rejected_regime', 'err', 'ref_status',
-             'passes_per_step', 'q_map', 'q_iter', 'q_attempts') + tuple(f'fb_{k}' for k in FALLBACK_FIELDS) + ('Cmeas', 'wall', 'base_stable', 'nn_converges_base_fails')
+             'passes_per_step', 'q_map', 'q_iter', 'q_attempts') + tuple(f'fb_{k}' for k in FALLBACK_FIELDS) + ('err_vs_base', 'ref_source', 'stop_reason', 'Cmeas', 'wall', 'base_stable', 'nn_converges_base_fails')
 
 def attribution_tables(rows, base='base'):
     """B8 stability attribution: {(family, setting, M): rows (one per arm x rung, every arm incl. base)}, never pooled.
@@ -893,7 +1070,12 @@ def main(a):
         raise SystemExit('evaluate adaptive: disabled by default (Sanaa, 21 Oct: fixed-dt ladders only); pass --with-adaptive to run it')
     global REF_BUILD
     REF_BUILD = '--allow-ref-build' in a; os.environ['HOI_REF_NOBUILD'] = '0' if REF_BUILD else '1'
+    capm = opt('--no-ref-cap', 'rhem3')                                   # z2c ruling 3: the no_ref rung cap policy
+    if capm not in NOREF_CAP_MODES: raise SystemExit(f'evaluate: --no-ref-cap {capm!r}: one of {NOREF_CAP_MODES}')
+    os.environ[NOREF_CAP_ENV] = capm
     if cmd in ('ladder', 'adaptive', 'compare'): M = check_group_M(group, opt('--M', 512, int), allow, f'evaluate {cmd}')
+    # z2c ruling 1: the no-build guard is lifted ONLY at M = 256 with --allow-resolution-check-256 (T1 / T5); never at M >= 512
+    os.environ[REF256_ENV] = '1' if (cmd in ('ladder', 'adaptive') and allow and group in CHECK256_GROUPS and M == M_CHECK) else '0'
     if cmd == 'ladder': return ladder(a[1], opt('--arms', DEFAULT_ARMS), M, fam, workers=W, group=group)
     elif cmd == 'adaptive': return adaptive(a[1], opt('--arms', DEFAULT_ARMS), M, [float(x) for x in opt('--tols', '1e-4,1e-5,1e-6,1e-7,1e-8').split(',')], fam, workers=W, group=group)
     elif cmd == 'compare':

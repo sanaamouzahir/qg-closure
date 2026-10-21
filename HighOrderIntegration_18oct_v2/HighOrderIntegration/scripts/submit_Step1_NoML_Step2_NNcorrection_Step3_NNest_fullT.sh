@@ -8,7 +8,12 @@
 #               --with-adaptive -> csv/rows_tol_<G>_M<M>.csv (constant-tolerance runs at --tols; groups of --adaptive-groups, default val)
 #   references: Radau references are READ from the refcache only (HOI_REF_DIR of env.sh, incl. the comparator job's); never
 #               built: this script never sets HOI_REF_INLINE (unset in the job) and exports HOI_REF_NOBUILD=1; a setting without a
-#               cached reference gets err empty, status no_ref (cost columns kept)
+#               cached reference gets err empty, status no_ref (cost columns kept). z2c (Sanaa, 21 Oct): ONE exception -- with
+#               --allow-resolution-check-256, T1 / T5 at M = 256 build their Radau reference in-job (refcache.build_ref_m256, the
+#               old M = 256 comparator rows' path) into the refcache (HOI_REF_DIR must be writable); M >= 512 never builds.
+#               val is compared with the rHEM3 base arm (err_vs_base; no Radau at all). A no_ref cell stops at the no-ref cap
+#               (--no-ref-cap rhem3|comparators|ladder, default rhem3: the rHEM3 comparator rows' max Nt of that setting; hard
+#               max 2^14), never the campaign ladder to 2^15; the stop is logged and written to the row's stop_reason
 #   summarize also writes csv/summary_<G>_M<M>_attribution_<F>_M<M>_<sha8>.csv: one stability-attribution table per
 #               (family, setting, M): passes/step, q_map, q_iter, fallback counts, err, Cmeas, wall, nn_converges_base_fails
 #   summarize : evaluate summarize -> csv/summary_<G>_M<M>_{equal_error,pass_limited,stability,adaptive}.csv
@@ -31,6 +36,7 @@
 #   ... --groups val,T1hiM,T5hiM   (default; allowed: val, T1hiM, T5hiM)
 #   ... --with-adaptive            (off by default) run the adaptive stage too   --adaptive-groups val (default; needs --with-adaptive)
 #   ... --allow-resolution-check-256   (off by default) the single resolution check, T1 + T5 at M = 256
+#   ... --no-ref-cap rhem3|comparators|ladder   (default rhem3) the Nt cap of a cell without a reference (evaluate --no-ref-cap)
 #   ... --comparators '<schemes>'  expected comparator set for the inventory (default the round-2 COMP set)
 #   ... --arms '<spec>'            default 'base=rHEM3-base;est=rHEM3-est:est_model=n3_v3,E1=0.1;NE=rHEM3-est:pass_net=n2_v3,est_model=n3_v3,E1=0.1'
 #   ... --loop-net n2_v3_loop1     (default) appends arm NEloop=rHEM3-est:pass_net=<NAME>,est_model=n3_v3,E1=0.1 when
@@ -219,7 +225,7 @@ plan_cell() {   # py pool group M [--allow-resolution-check-256]
           PLAN_GROUP+=("$G"); PLAN_M+=("$M"); PLAN_CMD+=("$(printf '%q ' "${A[@]}")"); }
   # ======================= PYTHON INVOCATIONS (the only place the v3 evaluate CLI is spelled out; V3_R2_LANES item 3) =============
   lt="fullT_ladder_$tg"
-  A=("$py" -m "$PKGMOD.evaluate" ladder "$rows" --M "$M" --group "$G" "${xf[@]}" --arms "$ARMS" --workers "$pool" "${fam[@]}" "${pr[@]}")
+  A=("$py" -m "$PKGMOD.evaluate" ladder "$rows" --M "$M" --group "$G" "${xf[@]}" --arms "$ARMS" --workers "$pool" "${fam[@]}" "${pr[@]}" --no-ref-cap "$NOREF_CAP")
   add "$lt" "ladder_$cell" "" "" "" ladder
   if [ "$adapt" = 1 ]; then
     at="fullT_adaptive_${tg}_tols-$st"
@@ -247,6 +253,7 @@ if [ "${MODE:-}" = job ]; then
   MS="$(dec "${MS_HEX:-}")"; ARMS="$(dec "${ARMS_HEX:-}")"; TOLS="$(dec "${TOLS_HEX:-}")"; FAMILIES="$(dec "${FAMILIES_HEX:-}")"; FORCE="${FORCE:-0}"
   GROUPS_="$(dec "${GROUPS_HEX:-}")"; ADAPT_GROUPS="$(dec "${ADAPT_HEX:-}")"; COMP="$(dec "${COMP_HEX:-}")"; RC256="${RC256:-0}"
   PRICE_DIR="$(dec "${PRICE_DIR_HEX:-}")"; PFK="$(dec "${PFK_HEX:-}")"; STAGE="${STAGE:-all}"; WITH_ADAPT="${WITH_ADAPT:-0}"
+  NOREF_CAP="${NOREF_CAP:-rhem3}"
   [ -n "$PRICE_DIR" ] || die "job started without PRICE_DIR_HEX"
   [ -n "$MS" ] && [ -n "$ARMS" ] && [ -n "$TOLS" ] && [ -n "$GROUPS_" ] && [ -n "$COMP" ] || die "job started without MS_HEX / ARMS_HEX / TOLS_HEX / GROUPS_HEX / COMP_HEX"
   for m in ${MS//,/ }; do [ $((10#$m)) -ge 512 ] || die "M=$m < 512 in the job's M list (256 only through --allow-resolution-check-256)"; done
@@ -383,9 +390,9 @@ fi
 QUEUE="${QUEUE:-ib.q}"; PE="${PE:-smp}"; SLOTS="${SLOTS:-24}"; VMEM="${VMEM:-}"; DRY_RUN=0; FORCE=0
 MS="512,1024,2048"; ARMS="$DEFAULT_ARMS"; TOLS="$DEFAULT_TOLS"; FAMILIES=""
 GROUPS_="$DEFAULT_GROUPS"; ADAPT_GROUPS="val"; COMP="$DEFAULT_COMP"; RC256=0; LOOP_NET="n2_v3_loop1"
-STAGE=all; PRICE_DIR="$RES/prices"; PFK=""; WITH_ADAPT=0; ADAPT_SET=0
+STAGE=all; PRICE_DIR="$RES/prices"; PFK=""; WITH_ADAPT=0; ADAPT_SET=0; NOREF_CAP=rhem3
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-usage() { sed -n '3,48p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,54p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -400,6 +407,7 @@ while [ $# -gt 0 ]; do
     --with-adaptive) WITH_ADAPT=1; shift ;;
     --comparators) need "$@"; COMP="$2"; shift 2 ;;
     --allow-resolution-check-256) RC256=1; shift ;;
+    --no-ref-cap) need "$@"; NOREF_CAP="$2"; shift 2 ;;
     --loop-net) need "$@"; LOOP_NET="$2"; shift 2 ;;
     --slots)    need "$@"; SLOTS="$2"; shift 2 ;;
     --pe)       need "$@"; PE="$2"; shift 2 ;;
@@ -425,6 +433,7 @@ for g in ${ADAPT_GROUPS//,/ }; do case ",$GROUPS_," in *",$g,"*) ;; *) die "--ad
 [[ "$COMP" =~ ^[A-Za-z0-9_.+-]+( [A-Za-z0-9_.+-]+)*$ ]] || die "--comparators takes a space-separated scheme list"
 [[ "$TOLS" =~ ^[0-9.eE+-]+(,[0-9.eE+-]+)*$ ]] || die "--tols takes a comma list of numbers, e.g. 1e-4,1e-6"
 [ -z "$FAMILIES" ] || [[ "$FAMILIES" =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]] || die "--families takes a comma list, e.g. F3,F4"
+case "$NOREF_CAP" in rhem3|comparators|ladder) ;; *) die "--no-ref-cap must be rhem3, comparators or ladder (got '$NOREF_CAP')" ;; esac
 case "$STAGE" in all|prices|eval) ;; *) die "--stage must be all, prices or eval (got '$STAGE')" ;; esac
 [ -z "$PFK" ] || [[ "$PFK" =~ ^[A-Za-z0-9_]+=[A-Za-z0-9_]+(,[A-Za-z0-9_]+=[A-Za-z0-9_]+)*$ ]] || die "--price-family-key takes family=table pairs, e.g. F6=F1,F5=F5"
 [[ "$PRICE_DIR" == /* ]] || die "--price-dir must be an absolute path (got '$PRICE_DIR')"
@@ -446,7 +455,7 @@ if [ "$LOOP_NET" != none ]; then
 fi
 check_arms "$ARMS"
 MEM=(); [ -n "$VMEM" ] && MEM=(-l "h_vmem=$VMEM")
-VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,WITH_ADAPT=$WITH_ADAPT,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK")"
+VARS="HOI_BUNDLE=$BUNDLE,VENV=$VENV,THREADS=1,MODE=job,SLOTS=$SLOTS,FORCE=$FORCE,MS_HEX=$(enc "$MS"),ARMS_HEX=$(enc "$ARMS"),TOLS_HEX=$(enc "$TOLS"),FAMILIES_HEX=$(enc "$FAMILIES"),GROUPS_HEX=$(enc "$GROUPS_"),ADAPT_HEX=$(enc "$ADAPT_GROUPS"),COMP_HEX=$(enc "$COMP"),RC256=$RC256,NOREF_CAP=$NOREF_CAP,WITH_ADAPT=$WITH_ADAPT,STAGE=$STAGE,PRICE_DIR_HEX=$(enc "$PRICE_DIR"),PFK_HEX=$(enc "$PFK")"
 Q=(qsub -N "${RUN}_${KIND}" -pe "$PE" "$SLOTS" -q "$QUEUE" "${MEM[@]}" -o "$LOGDIR/${RUN}_${KIND}.\$JOB_ID.log" -j y -cwd -V -v "$VARS" -terse "$SELF")
 # the ONE-job rule (Sanaa, 21 Oct): no array, no hold, exactly one qsub in this file's submit path
 case " ${Q[*]} " in *" -t "*|*" -hold_jid "*) echo "ERROR: internal: the qsub line has -t or -hold_jid" >&2; exit 3 ;; esac
@@ -457,8 +466,9 @@ echo "${RUN}_${KIND}  (ONE job, one qstat line)"
 echo "  bundle   : $BUNDLE   commit $(head -1 "$BUNDLE/DEPLOYED_COMMIT.txt")"
 echo "  M        : $MS   tols $TOLS   families ${FAMILIES:-all}   force $FORCE"
 echo "  groups   : $GROUPS_   adaptive: $([ "$WITH_ADAPT" = 1 ] && echo "ON (--with-adaptive) on ${ADAPT_GROUPS:-none}" || echo "OFF (fixed-dt ladders only; --with-adaptive)")"
-echo "  refs     : refcache only, never built (HOI_REF_INLINE unset, HOI_REF_NOBUILD=1; missing -> status no_ref)"
-echo "  res-check: $([ "$RC256" = 1 ] && echo "ON: T1 and T5 at M = 256 (evaluation only, existing comparator rows)" || echo "off (--allow-resolution-check-256)")"
+echo "  refs     : refcache only, never built at M >= 512 (HOI_REF_INLINE unset, HOI_REF_NOBUILD=1; missing -> status no_ref, Nt cap --no-ref-cap $NOREF_CAP)"
+echo "  val      : exact = the rHEM3 base arm (err_vs_base), no Radau"
+echo "  res-check: $([ "$RC256" = 1 ] && echo "ON: T1 and T5 at M = 256 (evaluation only, existing comparator rows; M = 256 Radau refs built in-job into the refcache)" || echo "off (--allow-resolution-check-256)")"
 echo "  compare  : $COMP"
 echo "  stage    : $STAGE   (stage 0 = price tables, ALONE before the evaluation; prices dir $PRICE_DIR; family key ${PFK:-identity})"
 echo "  arms     : $ARMS"
