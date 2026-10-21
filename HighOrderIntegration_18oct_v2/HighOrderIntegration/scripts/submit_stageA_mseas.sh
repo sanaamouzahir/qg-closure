@@ -131,8 +131,8 @@ if [ -n "${MODE:-}" ]; then
       if [ "$ANY3" = 1 ]; then finish "tasks missing"; exit 3; fi
       if [ "$ANY4" = 1 ]; then
         echo "########################################################################################"
-        echo "WARNING: PRECISION FLAGGED by finalize (rc 4). Training is NOT blocked (this job exits 0)."
-        echo "WARNING: read $HOI_STAGEA_PACK/<lane>/<split>/precision.csv -- Sanaa's call (repack with PACK_DTYPE=float64?)"
+        echo "WARNING: PRECISION or DROP (>0.1 % of a cell) FLAGGED by finalize (rc 4). Training is NOT blocked (this job exits 0)."
+        echo "WARNING: read $HOI_STAGEA_PACK/<lane>/<split>/precision.csv (precision + drop counts per cell) -- Sanaa's call (repack with PACK_DTYPE=float64?)"
         echo "########################################################################################"
         finish "precision flagged"; exit 0
       fi
