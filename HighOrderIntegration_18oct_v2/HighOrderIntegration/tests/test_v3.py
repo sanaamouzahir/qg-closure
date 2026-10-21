@@ -80,12 +80,16 @@ def test_generation_training_evaluation_end_to_end():
             df = E.ladder(rows, arms, 32, verbose=False); assert len(df) == 4 and {r['arm'] for r in df} == {'base', 'NE'}
             BANNED = {'cost', 'cost1d', 'cost3d', 'costm', 'cost_meas', 'cost_wall', 'cost_meas_noNN', 'C_5', 'C_1'}
             assert all(not (BANNED & set(r)) for r in df), [sorted(BANNED & set(r)) for r in df]                          # R3b-3: Cmeas + wall only
-            bad = [(r['arm'], r['Nt'], r['Cmeas_olddef'], r['wall'], r['timer_coverage'], r['same_as_instrumented']) for r in df if np.isfinite(r['err']) and not (r['Cmeas_olddef'] > 0 and r['wall'] > 0 and r['timer_coverage'] == 'ok' and r['same_as_instrumented'])]
+            bad = [(r['arm'], r['Nt'], r['Cmeas_olddef'], r['wall'], r['timer_coverage'], r['same_as_instrumented']) for r in df if r['stable'] and not (r['Cmeas_olddef'] > 0 and r['wall'] > 0 and r['timer_coverage'] == 'ok' and r['same_as_instrumented'])]
             assert not bad, bad
+            # z2c ruling 2: val is compared with the rHEM3 base arm (err_vs_base, base row 0), never Radau (err empty)
+            assert all(r['ref_source'] == 'rHEM3_base' and r['ref_status'] == 'vs_base' and r['err'] is None for r in df)
+            assert all(r['err_vs_base'] == 0.0 for r in df if r['arm'] == 'base') and all(np.isfinite(r['err_vs_base']) for r in df if r['arm'] == 'NE')
             assert len(E.ladder(rows, arms, 32, verbose=False)) == 4                                                       # resume: nothing re-run
             dt = E.adaptive(os.path.join(td, 'rows_tol.csv'), arms, 32, tols=(1e-4,), verbose=False); assert len(dt) == 2
             S = E.summarize(rows, os.path.join(td, 'rows_tol.csv'), print_=False, csv_prefix=os.path.join(td, 'csv', 'summary'))
-            assert set(S) == {'equal_error', 'pass_limited', 'stability', 'stability_limits', 'order', 'adaptive'} and len(S['stability']) and len(S['order']) == 2 and len(S['stability_limits']) == 2
+            assert set(S) == {'equal_error', 'pass_limited', 'stability', 'stability_limits', 'order', 'adaptive', 'attribution'} and len(S['order']) == 2 and len(S['stability_limits']) == 2
+            assert S['attribution'] and all('err_vs_base' in r for t in S['attribution'].values() for r in t)        # val: no Radau err -> attribution + stability tables
             assert all(os.path.exists(os.path.join(td, 'csv', f'summary_{t}.csv')) for t in ('stability', 'stability_limits', 'order', 'equal_error'))
             E.figure(rows, os.path.join(td, 'fig.png'), rows_tol=os.path.join(td, 'rows_tol.csv')); assert os.path.exists(os.path.join(td, 'fig.png'))
             w = E.figure(rows, 'fig_M32', rows_tol=os.path.join(td, 'rows_tol.csv'), png_dir=os.path.join(td, 'png'), pdf_dir=os.path.join(td, 'pdf'))

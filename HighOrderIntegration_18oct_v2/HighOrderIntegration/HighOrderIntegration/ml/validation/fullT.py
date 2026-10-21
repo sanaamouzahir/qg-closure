@@ -294,7 +294,9 @@ def input_cost_nostart(r):
     return c / float(r['us_per_f']) if c else 0.0
 
 # ------------------------------------------------------------------ pass-by-pass trace (diagnostic; OFF by default) ---------
-STOP_TEST = "if fac * nd <= theta * self.e_prev or nd <= kw['tol'] * nu:"      # rhem3.py corrections(): the stop test of a pass
+STOP_TEST = "elif bound <= theta * self.e_prev or nd_t <= kw['tol'] * nu:"      # rhem3.py corrections(): the stop test of a pass
+# (v3 round 2 rhem3: bound = fac * nd_t (+ the net term on the ML-N pass rules), nd_t = nd off those rules: the old
+# `fac * nd <= theta * e_prev or nd <= tol * nu` exactly on every non-v3 arm; the trace reads bound / nd_t, diagnostic only)
 
 def _stop_line():
     """(file, line) of the stop test in rhem3 corrections(), found in the source (no line number hard-coded)"""
@@ -326,11 +328,12 @@ def trace(family, arm, picard_rate, Nt=None, write=True):
         if event == 'line' and frame.f_lineno == line:
             L = frame.f_locals; ep = float(L['self'].e_prev)
             nd, fac, th = float(L['nd']), float(L['fac']), float(L['theta'])
-            stop = fac * nd <= th * ep or nd <= L['kw']['tol'] * float(L['nu'])
+            lhs, ndt = float(L['bound']), float(L['nd_t'])
+            stop = lhs <= th * ep or ndt <= L['kw']['tol'] * float(L['nu'])
             passes.append(dict(step=cur['step'], t=cur['t'], attempt=len(cur['attempts']) - 1, k=int(L['it']), mode=L['mode'],
                                rate_k=float(L['srate']), rho_picard=float(L['rho']) if 'rho' in L else math.nan, du_norm=nd, stop_factor=fac,
-                               theta=th, e_prev_used=ep, threshold=th * ep, lhs=fac * nd, stopped=bool(stop),
-                               stopped_by=('rate' if fac * nd <= th * ep else 'floor') if stop else '', refreshed_so_far=int(L['refreshed']),
+                               theta=th, e_prev_used=ep, threshold=th * ep, lhs=lhs, stopped=bool(stop),
+                               stopped_by=('rate' if lhs <= th * ep else 'floor') if stop else '', refreshed_so_far=int(L['refreshed']),
                                picard_rate=float(L['picard_rate']), exception=''))
         elif event == 'exception' and passes and passes[-1]['step'] == cur['step']:
             passes[-1]['exception'] = getattr(arg[0], '__name__', str(arg[0]))
