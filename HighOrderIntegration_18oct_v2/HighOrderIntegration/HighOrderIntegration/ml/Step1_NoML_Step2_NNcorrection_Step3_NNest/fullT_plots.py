@@ -17,11 +17,13 @@ from ...benchmark.figures import equation_title
 from ...io.naming import run_label
 from ..training import splits
 
-ARM_LABELS = {'base': 'SANAA-5 exact', 'est': 'SANAA-5 + ML error estimate',
-              'NE': 'SANAA-5 + ML increment correction + ML error estimate',
-              'NEloop': 'SANAA-5 + ML increment correction + ML error estimate, trained in the loop'}
+ARM_LABELS = {'base': 'SANAA exact', 'est': 'SANAA + NN3',                       # Sanaa's legend names (22 Oct, binding)
+              'NE': 'SANAA + NN2 + NN3 (out-of-loop training)',
+              'NEloop': 'SANAA + NN2 + NN3 (in-loop training)'}
 # comparator ids that are internal codes -> plain words (published scheme names are kept as they are)
-COMPARATOR_LABELS = {'rHEM3': 'SANAA-5 exact, comparator run', 'SANAA5-num': 'SANAA-5 + numerical error estimate'}
+# SANAA5-num (integrators/registry.py:43) = RHEM3 hybrid with the numerical QUINTIC predictor (pred='quintic'), theta E1 = 0.2, the exact
+# error estimate, no ML -- not an error-estimate variant
+COMPARATOR_LABELS = {'rHEM3': 'SANAA exact, comparator run', 'SANAA5-num': 'SANAA + quintic predictor'}
 # none of these is a perf_plots.HUE colour or a tab10 / tab20 colour (the fallback of plot_cost_v1): tests/test_fullT_plots.py
 ARM_HUE = {ARM_LABELS['base']: '#002db3', ARM_LABELS['est']: '#ff1493', ARM_LABELS['NE']: '#ffc400', ARM_LABELS['NEloop']: '#00d084'}
 # a renamed comparator keeps its comparator-plot colour

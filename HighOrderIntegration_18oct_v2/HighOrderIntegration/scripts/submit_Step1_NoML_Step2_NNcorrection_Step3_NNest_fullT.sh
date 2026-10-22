@@ -46,7 +46,8 @@
 #                                  models/<NAME> holds a finished torch net (manifest.json + weights.pt); else logged + skipped; 'none' = off
 #   ... --tols 1e-4,1e-5,1e-6,1e-7,1e-8   (default)      --families F3,F4 (ladder/adaptive passthrough, default all)
 #   ... --slots 24 --pe smp --queue ib.q   (defaults; ibamd.q is refused; -l h_vmem only with --vmem 8G)
-#   ... --stage all|prices|eval    (default all = stage 0 prices then the evaluation; prices = stage 0 only; eval = no stage 0)
+#   ... --stage all|prices|eval|plots  (default all = stage 0 prices then the evaluation; prices = stage 0 only; eval = no stage 0;
+#                                  plots = REPLOT ONLY: summarize / compare / figure from the existing rows, no simulation, no prices)
 #   ... --price-dir DIR            (default $RES/prices = $BUNDLE/data/comparators/testing/Step1_NoML_Step2_NNcorrection_Step3_NNest/prices,
 #                                  the SAME dir scripts/submit_cost_v1_comparators_and_v2.sh writes; tables reused, a missing one measured
 #                                  here with the same protocol)   --price-family-key 'F6=F1,...'
@@ -337,6 +338,20 @@ plan() {
   [ "$STAGE" = prices ] && return 0
   for M in ${MS//,/ }; do for G in ${GROUPS_//,/ }; do plan_cell "$py" "$pool" "$G" "$M" ""; done; done
   if [ "$RC256" = 1 ]; then for G in T1 T5; do plan_cell "$py" "$pool" "$G" 256 --allow-resolution-check-256; done; fi
+  [ "$STAGE" = plots ] && plan_keep_plots
+  return 0
+}
+# --stage plots (replot only, 22 Oct): keep ONLY the summarize / compare / figure stages, from the rows already on disk; no stage 0,
+# no coverage, no ladder / adaptive (no simulation, no timing, no price table touched); their done markers are ignored (FORCE=1)
+plan_keep_plots() {
+  local i k T=() N=() C=() D=() R=() E=() K=() G=() Mm=()
+  for i in "${!PLAN_TAG[@]}"; do
+    k="${PLAN_KIND[$i]}"; case "$k" in summarize|compare|figure) ;; *) continue ;; esac
+    T+=("${PLAN_TAG[$i]}"); N+=("${PLAN_NAME[$i]}"); C+=("${PLAN_CMD[$i]}"); D+=(""); R+=("${PLAN_REQ[$i]}"); E+=("${PLAN_TEE[$i]}")
+    K+=("$k"); G+=("${PLAN_GROUP[$i]}"); Mm+=("${PLAN_M[$i]}")
+  done
+  PLAN_TAG=("${T[@]}"); PLAN_NAME=("${N[@]}"); PLAN_CMD=("${C[@]}"); PLAN_DEP=("${D[@]}"); PLAN_REQ=("${R[@]}"); PLAN_TEE=("${E[@]}")
+  PLAN_KIND=("${K[@]}"); PLAN_GROUP=("${G[@]}"); PLAN_M=("${Mm[@]}")
 }
 plan_cell() {   # py pool group M [--allow-resolution-check-256]
   local py="$1" pool="$2" G="$3" M="$4" xf=() fam=() A sa st sc tl tg rows rtol cell adapt=0 ftol=() lt at pr=()
@@ -530,7 +545,7 @@ MS="512,1024,2048"; ARMS="$DEFAULT_ARMS"; TOLS="$DEFAULT_TOLS"; FAMILIES=""
 GROUPS_="$DEFAULT_GROUPS"; ADAPT_GROUPS="val"; COMP="$DEFAULT_COMP"; RC256=0; LOOP_NET="n2_v3_loop1"
 STAGE=all; PRICE_DIR="$RES/prices"; PFK=""; WITH_ADAPT=0; ADAPT_SET=0; NOREF_CAP=rhem3
 VENV="${VENV:-/gdata/projects/ml_scope/Closure_modeling/QG-closure/qg-env}"
-usage() { sed -n '3,57p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,58p' "$0" | sed 's/^# \{0,1\}//'; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -572,7 +587,8 @@ for g in ${ADAPT_GROUPS//,/ }; do case ",$GROUPS_," in *",$g,"*) ;; *) die "--ad
 [[ "$TOLS" =~ ^[0-9.eE+-]+(,[0-9.eE+-]+)*$ ]] || die "--tols takes a comma list of numbers, e.g. 1e-4,1e-6"
 [ -z "$FAMILIES" ] || [[ "$FAMILIES" =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]] || die "--families takes a comma list, e.g. F3,F4"
 case "$NOREF_CAP" in rhem3|comparators|ladder) ;; *) die "--no-ref-cap must be rhem3, comparators or ladder (got '$NOREF_CAP')" ;; esac
-case "$STAGE" in all|prices|eval) ;; *) die "--stage must be all, prices or eval (got '$STAGE')" ;; esac
+case "$STAGE" in all|prices|eval|plots) ;; *) die "--stage must be all, prices, eval or plots (got '$STAGE')" ;; esac
+[ "$STAGE" = plots ] && FORCE=1      # replot only: the summarize / compare / figure done markers are ignored
 [ -z "$PFK" ] || [[ "$PFK" =~ ^[A-Za-z0-9_]+=[A-Za-z0-9_]+(,[A-Za-z0-9_]+=[A-Za-z0-9_]+)*$ ]] || die "--price-family-key takes family=table pairs, e.g. F6=F1,F5=F5"
 [[ "$PRICE_DIR" == /* ]] || die "--price-dir must be an absolute path (got '$PRICE_DIR')"
 [ -f "$VENV/bin/activate" ] || die "VENV='$VENV' has no bin/activate"
@@ -647,6 +663,7 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "  [${PLAN_NAME[$i]}] ${PLAN_CMD[$i]}$s"
   done
   # the coverage preflight against the real price dir now (tables read only; nets loaded, no timing); never fatal in a dry run
+  if [ "$STAGE" != plots ]; then   # replot only: no price table is read or touched
   echo "price coverage now (gate python $GPY, price dir $PRICE_DIR; the job re-runs it after stage 0):"
   CV=("$GPY" -m "$PKGMOD.evaluate" price-coverage --groups "$GROUPS_" --M "$MS" --price-dir "$PRICE_DIR" --arms "$ARMS" --static-only)   # login node: static enumeration, no time step
   [ -n "$PFK" ] && CV+=(--price-family-key "$PFK"); [ -n "$FAMILIES" ] && CV+=(--families "$FAMILIES"); [ "$RC256" = 1 ] && CV+=(--allow-resolution-check-256)
@@ -660,6 +677,7 @@ if [ "$DRY_RUN" = 1 ]; then
     3) echo "  price coverage: WOULD FAIL (rc 3: keys missing, listed above; stage 0 of the job appends them, the job-side preflight re-checks)" ;;
     *) echo "  price coverage: could not be checked here (rc $cvrc; the job-side preflight is authoritative)" ;;
   esac
+  fi
   echo "(dry run: nothing submitted; qsub calls that would be made: 1)"
   exit 0
 fi
