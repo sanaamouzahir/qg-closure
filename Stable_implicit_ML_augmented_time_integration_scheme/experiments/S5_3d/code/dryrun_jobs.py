@@ -134,6 +134,15 @@ def check(slurm):
                     miss.append(f)
         res.append(("sha list %s" % lst, not miss, ",".join(miss)[:160]))
     for kind, tgt, sub in entry_points(txt, slurm):
+        if kind != "module" and os.sep + "tests" + os.sep in os.path.abspath(tgt):
+            # a test run INSIDE the job on the GPU node (jax by design, no CLI): it must compile; --help does not apply
+            try:
+                compile(open(tgt, encoding="utf-8").read(), tgt, "exec")
+                res.append(("test compiles (runs on the GPU node, jax by design): %s" % os.path.relpath(tgt, ROOT),
+                            True, ""))
+            except SyntaxError as ex:
+                res.append(("test compiles: %s" % os.path.relpath(tgt, ROOT), False, str(ex)[:160]))
+            continue
         ok, msg = probe(kind, tgt, sub)
         name = (tgt if kind == "module" else os.path.relpath(tgt, ROOT)) + (" " + sub if sub else "")
         if ok:
