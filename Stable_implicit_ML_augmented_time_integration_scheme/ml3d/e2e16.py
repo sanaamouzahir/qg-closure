@@ -39,14 +39,14 @@ def main(out, toy=False, steps=4, epochs=3, rungs=None, log=sys.stdout):
     def runs(split):
         R = splits3d.runs_of(split)
         return [(s, M) for s, M, _ in R if rungs is None or M in rungs]
-    # 1 data
+    # 1 data (one process per (setting, rung): ml3d/ctxguard.py)
     t1 = time.time()
+    prob_name = 'toy' if toy else 'ctx16'
+    gk = dict(max_steps=steps, crop=8, ncrop=2, pass_first=10, pass_every=1, field_every=1)
     st = []
     for split in (tr, va):
-        for s, M in runs(split):
-            d, status = D.generate_run(s, M, split, root, max_steps=steps, crop=8, ncrop=2, problem=fac,
-                                       pass_first=10, pass_every=1, field_every=1)
-            st.append((split, s['case'], M, status))
+        for d, rc in D.generate(split, root, problem=prob_name, isolate=True, **gk):
+            st.append((split, d, rc))
     summ['stages']['data'] = dict(wall_s=time.time() - t1, runs=st, counts={sp: D.count(sp, root) for sp in (tr, va)})
     print('== data:', summ['stages']['data']['counts'], file=log, flush=True)
     # 2 train
@@ -65,12 +65,11 @@ def main(out, toy=False, steps=4, epochs=3, rungs=None, log=sys.stdout):
                                            macs=mp1['macs_per_point']))
     print('== train:', summ['stages']['train'], file=log, flush=True)
     nets = {k: models3d.load_net(os.path.join(models, n)) for k, n in (('N2', 'n2_e2e'), ('N3', 'n3_e2e'), ('P1', 'p1_e2e'))}
-    # 3 in-loop data (one run of the training split with N_2 in the pass loop)
+    # 3 in-loop data (the first training run again with N_2 in the pass loop; its own process)
     t1 = time.time()
     s0, M0 = runs(tr)[0]
-    d, status = D.generate_run(s0, M0, tr, root, max_steps=steps, crop=8, ncrop=2, problem=fac, netobj=nets['N2'],
-                               pass_first=10, pass_every=1, field_every=1)
-    summ['stages']['inloop_data'] = dict(wall_s=time.time() - t1, run=d, status=status, counts=D.count(tr + '_loop', root))
+    out3 = D.generate(tr, root, net='n2_e2e', models=models, problem=prob_name, isolate=True, limit=1, **gk)
+    summ['stages']['inloop_data'] = dict(wall_s=time.time() - t1, run=out3, counts=D.count(tr + '_loop', root))
     print('== in-loop data:', summ['stages']['inloop_data'], file=log, flush=True)
     # 4 evaluate
     t1 = time.time()
@@ -81,7 +80,8 @@ def main(out, toy=False, steps=4, epochs=3, rungs=None, log=sys.stdout):
              E.write(ev, 'apriori_N3_' + va, a3, E.N3_COLS, 'Estimator net, a priori (validation)'),
              E.write(ev, 'apriori_P1_' + va, ap, E.P1_COLS, 'Predictor net, a priori (validation)')]
     sv, Mv = runs(va)[0]
-    loop = E.inloop([(sv, Mv)], fac, nets, max_steps=steps)
+    loop = [r for r in E.inloop_isolated(va, models, {'N2': 'n2_e2e', 'N3': 'n3_e2e', 'P1': 'p1_e2e'}, ev,
+                                          problem=prob_name, max_steps=steps, rungs=[Mv])]
     files.append(E.write(ev, 'inloop_' + va, loop, E.LOOP_COLS, 'Nets in the loop vs the scheme without nets (validation)'))
     summ['stages']['evaluate'] = dict(wall_s=time.time() - t1, files=files,
                                       inloop=[{k: r.get(k) for k in E.LOOP_COLS} for r in loop])

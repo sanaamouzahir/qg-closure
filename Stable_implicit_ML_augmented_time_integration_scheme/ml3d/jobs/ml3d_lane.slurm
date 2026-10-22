@@ -21,6 +21,9 @@
 #   loopdata    ml3d.v3.data generate train | val with the N2 net in the pass loop -> train_loop | val_loop
 #   train_loop  N2 retrained with the in-loop records (--loop)
 #   inloop      the nets in the loop vs the scheme without nets on val, per (case, N, rung, arm)
+#   arms        the ML arms run exactly like the S5 comparator rows (error at T vs the RK3 reference, f, wall, compile),
+#               one process per case (ARM_CASES, default the six non-shock 64^3 E31 cases); rows -> $RES/arms
+# Every data / in-loop run is its own python process (the adapter caches compiled solves per process: ml3d/ctxguard.py).
 # Gates (each a STOP, exit non-zero): sha256 of every ml3d / integrators file against ml3d/jobs/SHA256.txt (written on
 # the laptop by ml3d/jobs/make_sha.sh after the last edit), the leak audit, GPU visible to JAX.
 set -u
@@ -62,6 +65,9 @@ for st in $STAGES; do
                 run $PY -B -m ml3d.v3.data generate val --root $ML3D_DATA --net ${N2}_full --models $ML3D_MODELS ;;
     train_loop) run $PY -B -m ml3d.v3.train N2 ${N2}_full_loop --arch dil4 --variant full --rate-weight --loop $R ;;
     inloop)     run $PY -B -m ml3d.v3.evaluate inloop val --n2 ${N2}_full --n3 $N3 --p1 $P1 --out $RES/inloop --max-steps 20 ;;
+    arms)       for c in ${ARM_CASES:-TGVL_64 KHr_64 SLABprm_64 H1_64 Q1a_64 HOT_64}; do
+                  run timeout 90m $PY -B -m ml3d.v3.arms run --case $c --arms rhem3_N2,rhem3_N3,rhem3_P1,rhem3_all                       --models $ML3D_MODELS --n2 ${N2}_full --n3 $N3 --p1 $P1 --out $RES/arms --repeats 3
+                done ;;
     *)          echo "== unknown stage $st"; exit 7 ;;
   esac
   echo "== stage $st done  $(date)"

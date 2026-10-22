@@ -22,7 +22,7 @@ Arms: 'base' (no net), 'N2' (pass net), 'N3' (est='ml'), 'P1' (pred='ml3'), 'all
 
   python -B -m ml3d.v3.evaluate apriori <split> --root DATA --models MODELS [--n2 NAME] [--n3 NAME] [--p1 NAME] --out DIR
   python -B -m ml3d.v3.evaluate inloop <split> --models MODELS [--n2 ..] [--n3 ..] [--p1 ..] --out DIR [--cases ..]
-        [--max-steps 20]   (ORCD GPU: E31 contexts)"""
+        [--max-steps 20] [--problem e31|ctx16|toy] [--arms base,N2,N3,P1,all]   (one process per (setting, rung))"""
 import json
 import os
 import sys
@@ -177,6 +177,9 @@ def run_arm(prob, fields, u0, t0, dt, t_end, rule, arm, nets, scheme_opts=None):
     t1 = time.perf_counter()
     res = march3.march(sch, u0, t0, dt, t_end, start=rule)
     wall = time.perf_counter() - t1
+    if hasattr(prob, 'ops'):
+        from ml3d import ctxguard
+        ctxguard.assert_caches_current(prob.ops)
     three = [r for r in res['records'] if r.get('kind') == 'three_step' and r.get('status') == 'accepted']
     np_ = [r.get('npass') or 0 for r in three]
     tot = sch.led.totals_by_key()
@@ -213,6 +216,35 @@ def inloop(settings_runs, factory, nets, arms=ARMS, scheme_opts=None, max_steps=
             if arm == 'base':
                 base['u'] = u
             rows.append(dict(case=s['case'], label=lab, N=s['N'], rung=M, dt=float(dt), **r))
+    return rows
+
+
+def inloop_isolated(split, models, names, out, problem='e31', cases=None, max_steps=20, arms=ARMS, timeout_s=None,
+                    rungs=None):
+    """the in-loop table with ONE process per (setting, rung) (`python -B -m ml3d.v3.evaluate inloop-one ...`; see
+    ml3d/ctxguard.py); names = {'N2': model name, 'N3': .., 'P1': ..}; returns the rows of every run"""
+    import subprocess
+    os.makedirs(out, exist_ok=True)
+    rows = []
+    for s, M, lab in splits3d.runs_of(split):
+        if (cases and s['case'] not in cases) or (rungs and M not in rungs):
+            continue
+        f = os.path.join(out, 'inloop_one_%s.json' % lab)
+        cmd = [sys.executable, '-B', '-m', 'ml3d.v3.evaluate', 'inloop-one', split, '--label', lab, '--problem', problem,
+               '--out', out, '--max-steps', str(max_steps), '--arms', ','.join(arms)]
+        if models:
+            cmd += ['--models', models]
+        for k, v in (names or {}).items():
+            if v:
+                cmd += ['--' + k.lower(), v]
+        try:
+            rc = subprocess.run(cmd, cwd=SI, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'), timeout=timeout_s).returncode
+        except subprocess.TimeoutExpired:
+            rc = 'timeout'
+        if os.path.exists(f):
+            rows += json.load(open(f))
+        else:
+            rows.append(dict(case=s['case'], label=lab, N=s['N'], rung=M, arm='-', status='process exit %s' % rc))
     return rows
 
 
@@ -256,6 +288,9 @@ LOOP_COLS = ['case', 'N', 'rung', 'arm', 'status', 'steps', 'passes_mean', 'pass
 
 
 def _cli(a):
+    if not a or a[0] in ('-h', '--help') or '--help' in a:
+        print(__doc__)
+        raise SystemExit(0)
     cmd, split = a[0], a[1]
 
     def opt(k, d, f=str):
@@ -278,14 +313,24 @@ def _cli(a):
         if nets['P1']:
             print(write(out, 'apriori_P1_' + split, apriori_p1(nets['P1'], split, root, cs), P1_COLS,
                         'Predictor net, a priori, split ' + split))
-    elif cmd == 'inloop':
-        from ml3d.v3 import data as D
-        R = [(s, M) for s, M, _ in splits3d.runs_of(split) if not cs or s['case'] in cs]
-        rows = inloop(R, D.make_problem, {k: v for k, v in nets.items() if v is not None},
-                      max_steps=opt('--max-steps', 20, int))
+    elif cmd == 'inloop':                                 # one process per (setting, rung)
+        rows = inloop_isolated(split, models, {k: opt('--' + k.lower(), None) for k in ('N2', 'N3', 'P1')}, out,
+                               problem=opt('--problem', 'e31'), cases=cs, max_steps=opt('--max-steps', 20, int),
+                               arms=tuple(opt('--arms', ','.join(ARMS)).split(',')))
         print(write(out, 'inloop_' + split, rows, LOOP_COLS, 'Nets in the loop vs the scheme without nets, split ' + split))
+    elif cmd == 'inloop-one':                             # one run in THIS process (spawned by inloop)
+        from ml3d.v3 import data as D
+        lab = opt('--label', None)
+        R = [(s, M) for s, M, l2 in splits3d.runs_of(split) if l2 == lab]
+        if not R:
+            raise SystemExit('inloop-one: no run %r in split %s' % (lab, split))
+        rows = inloop(R, D.factory(opt('--problem', 'e31')), {k: v for k, v in nets.items() if v is not None},
+                      arms=tuple(opt('--arms', ','.join(ARMS)).split(',')), max_steps=opt('--max-steps', 20, int))
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, 'inloop_one_%s.json' % lab), 'w') as fh:
+            json.dump(rows, fh, indent=1, default=str)
     else:
-        raise SystemExit('commands: apriori | inloop')
+        raise SystemExit('commands: apriori | inloop | inloop-one')
 
 
 if __name__ == '__main__':

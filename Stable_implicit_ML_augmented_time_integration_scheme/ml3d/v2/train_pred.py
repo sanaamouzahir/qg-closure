@@ -102,6 +102,9 @@ def main(name, root, models, arch='small', variant='full', train_split='train', 
 
 
 def _cli(a):
+    if not a or a[0] in ('-h', '--help') or '--help' in a:
+        print(__doc__)
+        raise SystemExit(0)
     from ml3d import fit3d
     fit3d.deterministic_env()
     name = a[0]

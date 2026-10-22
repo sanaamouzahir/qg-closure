@@ -1,0 +1,99 @@
+"""ml3d/v3/arms.py -- the ML arms of the three-step scheme run exactly like the S5 comparator rows (experiments/S5_3d/code/
+s5_run.py, imported read-only): the same case object (E31 64^3 context or the 16^3 wiring context, the same RK3
+reference), the same cell() measurement (one cold run that compiles and observes the errors at every reference point,
+then `repeats` timed runs, wall = median, compile = cold - wall, ledger identical over repeats), the same row schema and
+the same output file <case>__<arm>.json -- so s5_run.py `table` and ml3d/perf3d.py read comparators and ML arms alike.
+
+Arms (the scheme rhem3 with nets; nets from <models>/<name>):
+  rhem3_N2   the pass-correction net in the pass loop        rhem3_N3   the learned estimate (est='ml')
+  rhem3_P1   the learned predictor (pred='ml3')              rhem3_all  the three together
+One process per case (the case context's compiled kernels are per process: ml3d/ctxguard.py).
+
+  python -B -m ml3d.v3.arms run --case TGVL_64 --arms rhem3_N2,rhem3_all --models DIR --n2 NAME --n3 NAME --p1 NAME
+                                --out DIR [--M 10,5] [--cend 200] [--repeats 3]"""
+import json
+import os
+import sys
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SI = os.path.dirname(os.path.dirname(HERE))
+S5CODE = os.path.join(SI, 'experiments', 'S5_3d', 'code')
+for _d in (SI, S5CODE):
+    if _d not in sys.path:
+        sys.path.insert(0, _d)
+
+ARM_KW = {'rhem3_N2': ('N2',), 'rhem3_N3': ('N3',), 'rhem3_P1': ('P1',), 'rhem3_all': ('N2', 'N3', 'P1')}
+
+
+def _opts(fields, nets, arm):
+    kw = dict(fields=fields)
+    for k in ARM_KW[arm]:
+        n = nets.get(k)
+        if n is None:
+            raise ValueError('arm %s needs the %s net' % (arm, k))
+        if k == 'N2':
+            kw['pass_net'] = n
+        elif k == 'N3':
+            kw.update(est_net=n, est='ml')
+        else:
+            kw.update(pred_net=n, pred='ml3')
+    return kw
+
+
+def run(case_name, arms, models, names, out, M=None, cend=None, repeats=3):
+    import s5_run as S5
+    from ml3d import ctxguard, models3d
+    from ml3d.fields3d import Fields
+    os.makedirs(out, exist_ok=True)
+    t0w = time.perf_counter()
+    case = S5.Case(case_name)
+    ctxguard.fresh_context_caches(case.cx.ops)
+    fields = Fields.from_context(case.cx, case.prob.w)
+    nets = {k: models3d.load_net(os.path.join(models, v)) for k, v in names.items() if v}
+    if cend:
+        case.spec = dict(case.spec, cend=float(cend))
+    Ms = M or case.spec['M']
+    import jax
+    for arm in arms:
+        opts = _opts(fields, nets, arm)
+        S5.RUNNERS[arm] = (lambda c, m, obs=None, _o=opts: S5.run_rhem3(c, m, obs=obs, opts=dict(_o, start=c.spec['start'])))
+        res = dict(case=case_name, scheme=arm, rows=[], job=os.environ.get('SLURM_JOB_ID'),
+                   node=os.environ.get('SLURMD_NODENAME'), info=case.info, gpu=str(jax.devices()[0].device_kind),
+                   jax=jax.__version__, x64=bool(jax.config.read('jax_enable_x64')), name=case.spec['name'],
+                   nets={k: dict(name=v.meta.get('name'), kind=v.meta.get('kind'), macs=v.meta.get('macs_per_point',
+                                                                                             v.meta.get('macs')))
+                         for k, v in nets.items() if k in ARM_KW[arm]})
+        for m in Ms:
+            try:
+                row = S5.cell(case, arm, m, repeats)
+            except Exception as ex:                          # noqa: BLE001  one rung's failure is a row
+                row = dict(case=case_name, scheme=arm, M=m, status='error:%s' % type(ex).__name__, error=str(ex)[:2000],
+                           traceback=traceback.format_exc()[-4000:])
+            res['rows'].append(row)
+            print('== %s %s x%s: %s  err_T %s  f %s  wall %s' % (case_name, arm, m, row.get('status'), row.get('err_T'),
+                                                                  row.get('f_count'), row.get('wall_s')), flush=True)
+            json.dump(S5.jsonable(res), open(os.path.join(out, '%s__%s.json' % (case_name, arm)), 'w'), indent=1)
+        S5.orders(res['rows'])
+        ctxguard.assert_caches_current(case.cx.ops)
+        res['wall_total_s'] = time.perf_counter() - t0w
+        json.dump(S5.jsonable(res), open(os.path.join(out, '%s__%s.json' % (case_name, arm)), 'w'), indent=1)
+    return 0
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    if not a or a[0] in ('-h', '--help') or '--help' in a:
+        print(__doc__)
+        sys.exit(0)
+
+    def opt(k, d, f=str):
+        return f(a[a.index(k) + 1]) if k in a else d
+    if not a or a[0] != 'run':
+        raise SystemExit(__doc__)
+    Mv = opt('--M', None)
+    sys.exit(run(opt('--case', None), opt('--arms', 'rhem3_all').split(','), opt('--models', os.environ.get('ML3D_MODELS')),
+                 {k: opt('--' + k.lower(), None) for k in ('N2', 'N3', 'P1')}, opt('--out', None),
+                 M=[float(x) if '.' in x else int(x) for x in Mv.split(',')] if Mv else None, cend=opt('--cend', None),
+                 repeats=opt('--repeats', 3, int)))

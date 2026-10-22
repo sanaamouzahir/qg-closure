@@ -22,6 +22,7 @@ Records whose float64 values are non-finite or overflow float32 are dropped and 
   python -B -m ml3d.v3.train N2 <name> --root DATA --models MODELS [--arch dil4] [--variant full|sep] [--train train]
         [--val val] [--loop] [--rate-weight] [--cases tgv,kh] [--per-run 6] [--kmax 6] [--epochs 120] [--seed 0]
         [--schedule step3|drop80|cosine|constant] [--device auto|gpu|cpu] [--resume | --fresh]
+        [--floor-rule both|step|pass|none] [--q-source rate|q_in]
   python -B -m ml3d.v3.train N3 <name> --root DATA --models MODELS [--per-run 40] [--epochs 400] [--recompute] ...
 --loop: the '<split>_loop' records are added to both training and validation."""
 import os
@@ -116,9 +117,11 @@ def floor_excluded(r, rule='both'):
     return {'both': st or pa, 'step': st, 'pass': pa, 'none': False}[rule]
 
 
-def consts_n2(rows, kmax=None, floor_rule='both'):
-    """(mu, sd) of the 4 constants over the training rows (raw values as stored, before standardisation)"""
-    C = [r['craw'] for r in rows if (kmax is None or int(r['k']) <= kmax) and float(r['rate']) < 0.999
+def consts_n2(rows, kmax=None, floor_rule='both', q_source='rate'):
+    """(mu, sd) of the 4 constants over the training rows (raw values as stored, before standardisation; with q_source
+    'q_in' the log10 q column follows row_q)"""
+    C = [np.concatenate([np.asarray(r['craw'], dtype=float)[:3], [np.log10(max(row_q(r, q_source)[0], 1e-3))]])
+         for r in rows if (kmax is None or int(r['k']) <= kmax) and float(r['rate']) < 0.999
          and not floor_excluded(r, floor_rule)]
     C = np.array(C, dtype=np.float64)
     if not len(C):
@@ -129,20 +132,38 @@ def consts_n2(rows, kmax=None, floor_rule='both'):
     return C.mean(0), C.std(0) + 1e-12
 
 
-def build_n2(rows, consts, kmax=None, dropped=None, floor_rule='both'):
+Q_SOURCES = ('rate', 'q_in')
+
+
+def row_q(r, q_source='rate'):
+    """the contraction rate a pass row is trained with.  'rate' (default, 1-D parity): r['rate'] (on pass 0 the carried
+    min(1, crate_p)); 'q_in': the rate the scheme actually FED the net (the last measured secant rate on pass 0), recorded
+    only when a net was in the loop -- NaN otherwise, then 'rate' is used (counted).  Decision for Sanaa."""
+    if q_source == 'q_in':
+        qi = float(r.get('q_in', float('nan')))
+        if np.isfinite(qi):
+            return qi, True
+    return float(r['rate']), False
+
+
+def build_n2(rows, consts, kmax=None, dropped=None, floor_rule='both', q_source='rate'):
     """(X list (17, c, c, c), C list (4,), Y list (5, c, c, c), Q array, N array) -- one sample per crop"""
     X, C, Y, Q, Ns = [], [], [], [], []
     nbad = nfloor = 0
     for r in rows:
         if kmax is not None and int(r['k']) > kmax:
             continue
-        q = float(r['rate'])
-        if q >= 0.999:
+        q, used_qin = row_q(r, q_source)
+        if float(r['rate']) >= 0.999:                     # the placeholder pass (1-D rule), whatever the q source
             continue
+        if q_source == 'q_in' and not used_qin and dropped is not None:
+            dropped['q_in_missing'] = dropped.get('q_in_missing', 0) + 1
         if floor_excluded(r, floor_rule):
             nfloor += 1
             continue
         sc = _row_scales(r, q)
+        if q_source == 'q_in':                            # the raw constant log10 q follows the q actually used
+            sc['craw'] = np.concatenate([np.asarray(r['craw'], dtype=float)[:3], [np.log10(max(q, 1e-3))]])
         dx = tuple(r['dx'])
         for j in range(r['u'].shape[0]):
             dp = None if r['dup_prev'] is None else r['dup_prev'][j].astype(np.float64)
@@ -202,17 +223,17 @@ def _model_dir(models, name):
 
 def train_n2(name, root, models, arch='dil4', variant='full', train_split='train', val_split='val', cases=None, Ns=None,
              per_run=6, kmax=6, epochs=120, rate_weight=True, loop=False, seed=0, schedule='step3', device='auto',
-             resume=False, fresh=False, floor_rule='both', log=sys.stdout):
+             resume=False, fresh=False, floor_rule='both', q_source='rate', log=sys.stdout):
     from ml3d import fit3d, models3d
     tr_s = ','.join([train_split] + ([train_split + '_loop'] if loop else []))
     va_s = ','.join([val_split] + ([val_split + '_loop'] if loop else []))
     print(leak3d.check_training(tr_s, va_s), file=log, flush=True)
     tr = load_passes(tr_s, root, cases, Ns, per_run, kmax, seed)
     va = load_passes(va_s, root, cases, Ns, per_run, kmax, seed)
-    consts = consts_n2(tr, kmax, floor_rule)
+    consts = consts_n2(tr, kmax, floor_rule, q_source)
     dtr, dva = {}, {}
-    X, C, Y, Q, N_ = build_n2(tr, consts, kmax, dtr, floor_rule)
-    Xv, Cv, Yv, Qv, Nv = build_n2(va, consts, kmax, dva, floor_rule)
+    X, C, Y, Q, N_ = build_n2(tr, consts, kmax, dtr, floor_rule, q_source)
+    Xv, Cv, Yv, Qv, Nv = build_n2(va, consts, kmax, dva, floor_rule, q_source)
     print('N2 %s: dropped train %s, val %s' % (name, dtr, dva), file=log, flush=True)
     if not X:
         raise ValueError('N2 %s: empty training set (%d rows read from %s)' % (name, len(tr), tr_s))
@@ -244,7 +265,7 @@ def train_n2(name, root, models, arch='dil4', variant='full', train_split='train
                 data=dict(train=tr_s, val=va_s, cases=cases, N=Ns, per_run=per_run, kmax=kmax, loop=loop, n_train=len(X),
                           n_val=len(Xv), n_dropped_train=dtr.get('nonfinite', 0), n_dropped_val=dva.get('nonfinite', 0),
                           n_floor_bad_train=dtr.get('floor_bad', 0), n_floor_bad_val=dva.get('floor_bad', 0), root=root,
-                          floor_rule=floor_rule),
+                          floor_rule=floor_rule, q_source=q_source, n_q_in_missing_train=dtr.get('q_in_missing', 0)),
                 epochs=epochs, best_epoch=info['best_epoch'], best_val=info['best_val'], history=info['history'],
                 band_table=bt, seed=seed, train_device=info['device'], xla_flags=info['xla_flags'], tf32=dict(note='JAX/XLA: no TF32 switch; XLA_FLAGS recorded', xla_flags=info['xla_flags']), schedule=schedule,
                 date=time.strftime('%Y-%m-%d %H:%M'), complete=True)
@@ -331,6 +352,9 @@ def train_n3(name, root, models, train_split='train', val_split='val', cases=Non
 
 
 def _cli(a):
+    if not a or a[0] in ('-h', '--help') or '--help' in a:
+        print(__doc__)
+        raise SystemExit(0)
     from ml3d import fit3d
     fit3d.deterministic_env()
     kind, name = a[0], a[1]
@@ -349,7 +373,7 @@ def _cli(a):
     if kind == 'N2':
         train_n2(name, root, models, opt('--arch', 'dil4'), opt('--variant', 'full'), per_run=opt('--per-run', 6, int),
                  kmax=opt('--kmax', 6, int), epochs=opt('--epochs', 120, int), rate_weight='--rate-weight' in a,
-                 loop='--loop' in a, floor_rule=opt('--floor-rule', 'both'), **kw)
+                 loop='--loop' in a, floor_rule=opt('--floor-rule', 'both'), q_source=opt('--q-source', 'rate'), **kw)
     elif kind == 'N3':
         train_n3(name, root, models, per_run=opt('--per-run', 40, int), epochs=opt('--epochs', 400, int),
                  recompute='--recompute' in a, **kw)

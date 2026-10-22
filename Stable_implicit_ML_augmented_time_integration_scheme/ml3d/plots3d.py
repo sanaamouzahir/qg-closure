@@ -238,6 +238,9 @@ def all_plots(models, out, names=None, eval_dir=None, root=None, split=None):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
+    if not a or a[0] in ('-h', '--help') or '--help' in a:
+        print(__doc__)
+        sys.exit(0)
 
     def opt(k, d, f=str):
         return f(a[a.index(k) + 1]) if k in a else d

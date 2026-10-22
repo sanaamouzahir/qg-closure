@@ -43,6 +43,7 @@ def test_generate_records_jax():
         m = R.meta
         assert m['finished'] and m['n_pass_records'] > 0 and m['n_step_records'] >= 2 and m['n_field_records'] >= 1
         assert m['opts']['stop_bound'] == 'exact' and m['opts']['L_at'] == 'iterate' and m['opts']['pass_tight'] == 1e-12
+        assert m['opts']['fallback'] == 'measured' and m['opts']['newton_switch'] is False and m['opts']['picard_rate'] == 0.9
         S = R.step_scalars()
         k_rows = [R.pass_row(i) for i in range(R.n_pass)]
         assert all(np.isfinite(r['ustar_res']) and r['ustar_res'] <= 1e-11 for r in k_rows)
@@ -93,6 +94,49 @@ def test_inloop_option_and_eval_jax():
         assert by['N3']['n_NN'] > 0
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_fail_unconverged_switch():
+    """the data lane's switch (numpy, no scheme run): a step whose tight loop ended unconverged (ustar_res > FAIL_FACTOR x
+    tight) is recorded and accepted with the switch OFF (the 1-D rule), and raises StepFail with it ON (march3 then halves
+    dt and restarts); the attempt's records are dropped.  (With the 1-D base options a NON-contracting tight loop already
+    fails inside the scheme -- newton_switch False -- so the switch only matters for loops that end at the pass cap while
+    still contracting.)"""
+    from ml3d.v3 import data as D
+    from ml3d.fields3d import Fields, synthetic_state
+    from integrators.scheme import rhem2 as R2
+
+    class W:
+        def __init__(self):
+            self.n = 0
+
+        def append_pass(self, *a, **k):
+            self.n += 1
+
+        def append_step(self, *a, **k):
+            pass
+    N = 6
+    fl = Fields.from_constants(5.0 / 3.0, 1.0, lambda T: 0.02 * T ** 3, (1.0 / N,) * 3, w=np.ones((5, 1, 1, 1)))
+    u = synthetic_state(N, 1)
+
+    def passes(res):
+        return [dict(k=k, u=u, un=u, ustar=u, dup=1e-6 * u, rate=0.5, h=1e-3, thr=1e-6, ustar_res=res, kappa=fl.kappa(u))
+                for k in range(3)]
+    for on in (False, True):
+        w = W()
+        lane = D._Lane(w, fl, [], passes(1e-6), 10, 1, 1, fail_unconverged=on, tight=1e-12)
+        if on:
+            try:
+                lane.on_step({'t': 0.1}, {}, u)
+                raise AssertionError('switch ON did not fail the step')
+            except R2.StepFail as ex:
+                assert 'tight pass loop not converged' in str(ex) and lane.prec == [] and w.n == 0
+        else:
+            lane.on_step({'t': 0.1}, {}, u)
+            assert lane.n_unconverged == 1 and w.n == 3 and lane.unconverged[0]['ustar_res'] == 1e-6
+    lane = D._Lane(W(), fl, [], passes(1e-13), 10, 1, 1, fail_unconverged=True, tight=1e-12)
+    lane.on_step({'t': 0.1}, {}, u)                       # converged (<= FAIL_FACTOR x tight): no failure
+    assert lane.n_unconverged == 0
 
 
 if __name__ == '__main__':

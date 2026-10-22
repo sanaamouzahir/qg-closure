@@ -69,6 +69,9 @@ def check_training(train_csv, val_csv):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
+    if '--help' in a or '-h' in a:
+        print(__doc__)
+        sys.exit(0)
     root = None
     if '--on-disk' in a:
         i = a.index('--on-disk')

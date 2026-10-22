@@ -45,9 +45,11 @@ def ctx16_factory(s, M, max_steps=6):
     from integrators.rhs import jaxfluids_heat as JH
     from ml3d.fields3d import Fields
     name = s['ref']
+    from ml3d import ctxguard
     if name not in _CTX:
         _CTX[name] = ctx16.make_ctx(name, N=int(s['N']))
     cx = _CTX[name]
+    ctxguard.fresh_context_caches(cx.ops)
     u0, t0, h = cx.S.u, float(cx.S.t), float(cx.S.h_rk3)
     prob = JH.Prob3D(cx, cx.norm_weights)
     fields = Fields.from_context(cx, prob.w)

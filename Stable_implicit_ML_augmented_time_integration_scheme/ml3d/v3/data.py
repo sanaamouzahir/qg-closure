@@ -22,13 +22,19 @@ Written per run (ml3d/io3d.py layout), in <root>/<split>/<case>/<run_label>/:
   trace.npz   the pass trace of the stop rule (if the scheme keeps one)
   meta.json   setting, rung, dt, window, options, counters, ledger totals, the Fields constants, wall, device, code sha256,
               the loop net's manifest, record counts, finished flag (resumable: a finished run is skipped)
+--fail-unconverged (switch, default OFF = the 1-D rule): a step whose tight pass loop ends at the scheme's pass cap without
+converging (last update > FAIL_FACTOR x tight) raises StepFail instead of being accepted, so march3 halves dt and restarts
+(the production restart rule); OFF: the step is accepted, recorded in meta.unconverged, its passes flagged by the floor rules.
 Context builder (ORCD GPU only): settings with an E31 case id (splits3d source 'e31') go through the production prelude of
 integrators/tests/gpu/identity_3d.py (e31_run_x4r2_v3: REFMODE legacy off, recon UPWIND5, setup_process, make_ctx31,
 forbid_rk3; Prob3D with norm_weights(Z, u0)); settings from P3 / P1 case folders or not yet built are REFUSED with that
 reason (no builder exists yet: plan section 3.2).  Envelope: acoustic CFL of u0 > ACFL_MAX -> not run (recorded).
 
   python -B -m ml3d.v3.data generate <split> --root DIR [--cases tgv,kh] [--net NAME --models DIR] [--tight 1e-12]
-                                       [--max-steps 40] [--limit K] [--crop 32 --ncrop 8]
+                                       [--problem e31|ctx16|toy] [--inprocess] [--run-timeout S]   (one process per run)
+                                       [--fallback measured|predicted] [--newton-switch 0|1] [--L-at iterate|pred]
+  python -B -m ml3d.v3.data one <split> --label RUN_LABEL --root DIR [...]                         (one run, this process)
+                                       [--max-steps 40] [--limit K] [--crop 32 --ncrop 8] [--fail-unconverged]
   python -B -m ml3d.v3.data count <split> --root DIR
 Run from the SI root (so that `integrators` and `ml3d` import).  Never on a login node (jax)."""
 import hashlib
@@ -47,8 +53,15 @@ if SI not in sys.path:
 from ml3d import features3d as F3  # noqa: E402
 from ml3d import io3d, splits3d  # noqa: E402
 
-BASE_OPTS = dict(stop_bound='exact', picard_rate=0.9, L_at='iterate')   # L_at 'iterate': the 1-D nets' data (decision for Sanaa)
+# the 1-D data lane's base options (HOI v3 data.BASE_OPTS = picard_rate 0.9 + stop_bound 'exact', with the 1-D rhem3
+# defaults they rely on): the MEASURED-rate rule (fallback 'measured': the pass rate is the measured ratio, the L refresh
+# on a slow pass, no predicted-rho tangent per pass) and newton_switch False (a pass loop that does not contract fails the
+# step -> StepFail -> dt halved, as the 1-D sub-step fallback); L re-formed at every iterate (L_at 'iterate', as the 1-D
+# records; decision D-B2).  Without fallback='measured' the 3-D default 'predicted' rule would apply and picard_rate would
+# be inert (Agent A's review, 2026-10-22).  Every option is recorded in meta.json (opts).
+BASE_OPTS = dict(stop_bound='exact', picard_rate=0.9, L_at='iterate', fallback='measured', newton_switch=False)
 PASS_FIRST, PASS_EVERY, FIELD_EVERY = 10, 4, 5
+FAIL_FACTOR = 1e3      # a tight data loop counts as unconverged when its last update > FAIL_FACTOR x tight (1 + |u|)
 EWOM = F3.EWOM_RHEM3
 
 
@@ -73,6 +86,13 @@ def keep_fields(i, every=FIELD_EVERY):
 
 
 # ------------------------------------------------------------------------------------------------ the case context
+# ---- case contexts and the adapter's compiled-kernel caches.  integrators/rhs/jaxfluids_heat.L3D caches the energy-row
+# kernels by MODE only (closing over the FIRST context's heat residual) and x3_heatpc by dx only: a second context in the
+# same process would solve the first context's (I - g dt L) (found 2026-10-22: predictor arm 3.3e-2 from base instead of
+# 3.6e-8).  Two defences: ml3d/ctxguard.py empties those caches whenever a new context is built (fresh_context_caches) and
+# asserts after each run that every cached kernel belongs to the current context (assert_caches_current); and generate /
+# evaluate run every (setting, rung) in its own process by default.
+
 def make_problem(s, M, max_steps=40):
     """(prob, fields, u0, t0, dt, t_end, start rule, info) of one setting at rung M (ORCD GPU only)"""
     if s['source'] != 'e31':
@@ -93,6 +113,8 @@ def make_problem(s, M, max_steps=40):
         raise RuntimeError('no GPU visible to JAX')
     cx = R31.make_ctx31(case)
     R31.forbid_rk3(cx)
+    from ml3d import ctxguard
+    ctxguard.fresh_context_caches(cx.ops)
     h, u0, t0 = cx.S.h_rk3, cx.S.u, cx.S.t
     dt = M * h
     c31 = R31.CASES31.get(case, {})
@@ -120,8 +142,11 @@ def load_loop_net(net, models):
 class _Lane:
     """the march callbacks: drain the scheme's record lists after each accepted step into the writer"""
 
-    def __init__(self, W, fields, rec, prec, pass_first, pass_every, field_every):
+    def __init__(self, W, fields, rec, prec, pass_first, pass_every, field_every, fail_unconverged=False, tight=1e-12):
         self.W, self.fields, self.rec, self.prec = W, fields, rec, prec
+        self.fail_unconverged, self.tight = bool(fail_unconverged), float(tight)
+        self.n_unconverged = 0
+        self.unconverged = []
         self.i = 0
         self.pf, self.pe, self.fe = pass_first, pass_every, field_every
         self.n_floor_bad = 0
@@ -138,6 +163,20 @@ class _Lane:
 
     def on_step(self, S, rec_, u_prev):
         fl, i = self.fields, self.i
+        # the tight data loop of this step: converged to its fixed point (ustar_res <= FAIL_FACTOR x tight), or stopped at the
+        # scheme's 59-pass cap without converging (the 1-D rule accepts and records it; decision D-B8)
+        res = [float(q.get('ustar_res', float('nan'))) for q in self.prec]
+        bad = [x for x in res if np.isfinite(x) and x > FAIL_FACTOR * self.tight]
+        if bad:
+            self.n_unconverged += 1
+            self.unconverged.append(dict(step_index=i, t=float(S['t']), ustar_res=max(bad), npass=len(self.prec),
+                                         rates_last=[float(q.get('rate', float('nan'))) for q in self.prec[-3:]]))
+            if self.fail_unconverged:
+                from integrators.scheme import rhem2 as R2
+                del self.rec[:]
+                del self.prec[:]
+                raise R2.StepFail('data lane: tight pass loop not converged (ustar_res %.2e > %.0e x tight after %d passes)'
+                                  % (max(bad), FAIL_FACTOR, len(res)))
         for r in list(self.rec):
             xp = F3.xp_of(r['alpha'])
             kap = r['kappa']
@@ -173,7 +212,7 @@ class _Lane:
 
 def generate_run(s, M, split, root, tight=1e-12, net=None, models=None, max_steps=40, crop=32, ncrop=8, seed=0,
                  pass_first=PASS_FIRST, pass_every=PASS_EVERY, field_every=FIELD_EVERY, verbose=True, problem=None,
-                 netobj=None, scheme_opts=None):
+                 netobj=None, scheme_opts=None, fail_unconverged=False):
     """one (setting, rung) run.  problem: a callable (s, M, max_steps) -> the make_problem tuple, to run a context other
     than the E31 builder (the 16^3 laptop context, the toy problem); netobj: an already-loaded loop net (else `net` is
     loaded from `models`); scheme_opts: extra RHEM3 options over BASE_OPTS (recorded)."""
@@ -187,11 +226,13 @@ def generate_run(s, M, split, root, tight=1e-12, net=None, models=None, max_step
         netobj = load_loop_net(net, models)
     return run_problem(d, dict(label=label, split=split_out, setting=s, rung=M, info=info), prob, fields, u0, t0, dt, t_end,
                        rule, tight=tight, netobj=netobj, crop=crop, ncrop=ncrop, seed=seed, pass_first=pass_first,
-                       pass_every=pass_every, field_every=field_every, scheme_opts=scheme_opts, verbose=verbose)
+                       pass_every=pass_every, field_every=field_every, scheme_opts=scheme_opts, verbose=verbose,
+                       fail_unconverged=fail_unconverged)
 
 
 def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, netobj=None, crop=32, ncrop=8, seed=0,
-                pass_first=PASS_FIRST, pass_every=PASS_EVERY, field_every=FIELD_EVERY, scheme_opts=None, verbose=True):
+                pass_first=PASS_FIRST, pass_every=PASS_EVERY, field_every=FIELD_EVERY, scheme_opts=None, verbose=True,
+                fail_unconverged=False):
     """the generating run on a given problem: RHEM3 + march3, the records drained into the run folder d"""
     from integrators.scheme import march3, rhem3
     t0w = time.time()
@@ -209,7 +250,7 @@ def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, ne
     rec, prec, trace = [], [], []
     sch = rhem3.RHEM3(prob, fields=fields, pass_net=netobj, record=rec, record_passes=prec, trace=trace, pass_tight=tight,
                       start=rule, **opts)
-    lane = _Lane(W, fields, rec, prec, pass_first, pass_every, field_every)
+    lane = _Lane(W, fields, rec, prec, pass_first, pass_every, field_every, fail_unconverged, tight)
     status, err, halv = 'error', '', None
     try:
         res = march3.march(sch, u0, t0, dt, t_end, start=rule, on_start=lane.on_start, on_step=lane.on_step,
@@ -219,11 +260,15 @@ def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, ne
     except Exception as ex:                               # noqa: BLE001  recorded; the run is not finished
         err = '%s: %s' % (type(ex).__name__, str(ex)[:300])
     W.write_trace(trace)
+    if hasattr(prob, 'ops'):
+        from ml3d import ctxguard
+        ctxguard.assert_caches_current(prob.ops)
     ok = status in ('ok', 'ok_halved')
     led = getattr(sch, 'led', None)
     meta.update(status=status, fail=err, halvings=halv, counters=dict(getattr(sch, 'cnt').d),
                 ledger=led.totals_by_key() if led is not None and hasattr(led, 'totals_by_key') else None,
-                n_floor_bad=lane.n_floor_bad, n_floor_pass_bad=lane.n_floor_pass_bad, n_pass_dropped_subsample=lane.n_pass_dropped,
+                n_floor_bad=lane.n_floor_bad, n_floor_pass_bad=lane.n_floor_pass_bad,
+                n_unconverged_steps=lane.n_unconverged, unconverged=lane.unconverged, fail_unconverged=bool(fail_unconverged), n_pass_dropped_subsample=lane.n_pass_dropped,
                 loop_net=None if netobj is None else netobj.meta, wall=time.time() - t0w, device=_device_kind(),
                 dt=float(dt), t0=float(t0), t_end=float(t_end))
     W.finalize(meta, finished=ok)
@@ -242,19 +287,66 @@ def _device_kind():
         return None
 
 
-def generate(split, root, cases=None, net=None, models=None, tight=1e-12, limit=None, **kw):
+def factory(name):
+    """the problem builder by name: 'e31' (make_problem, ORCD), 'ctx16' / 'toy' (ml3d/laptop.py)"""
+    if name in (None, 'e31'):
+        return make_problem
+    from ml3d import laptop
+    return {'ctx16': laptop.ctx16_factory, 'toy': laptop.toy_factory}[name]
+
+
+def generate(split, root, cases=None, net=None, models=None, tight=1e-12, limit=None, problem='e31', isolate=True,
+             timeout_s=None, **kw):
+    """every run of a split; isolate=True (default): ONE process per (setting, rung) (`python -B -m ml3d.v3.data one ...`),
+    the cache guard ml3d/ctxguard.py is active either way; isolate=False: every run in this process"""
     R = [(s, M, lab) for s, M, lab in splits3d.runs_of(split) if not cases or s['case'] in cases]
     if limit:
         R = R[:int(limit)]
-    print('%s%s: %d runs' % (split, '_loop (%s)' % net if net else '', len(R)), flush=True)
+    print('%s%s: %d runs%s' % (split, '_loop (%s)' % net if net else '', len(R), ' (one process each)' if isolate else ''),
+          flush=True)
     out = []
     for s, M, lab in R:
+        if isolate:
+            out.append(_spawn_one(split, root, lab, net, models, tight, problem, timeout_s, **kw))
+            continue
         try:
-            out.append(generate_run(s, M, split, root, tight, net, models, **kw))
+            out.append(generate_run(s, M, split, root, tight, net, models, problem=factory(problem), **kw))
         except NotImplementedError as ex:
             print('  %s: REFUSED: %s' % (lab, ex), flush=True)
             out.append((None, 'refused'))
     return out
+
+
+_PASS_OPTS = ('max_steps', 'crop', 'ncrop', 'pass_first', 'pass_every', 'field_every')
+_SCHEME_FLAGS = {'fallback': '--fallback', 'newton_switch': '--newton-switch', 'L_at': '--L-at'}
+
+
+def _spawn_one(split, root, lab, net, models, tight, problem, timeout_s=None, fail_unconverged=False, **kw):
+    import subprocess
+    cmd = [sys.executable, '-B', '-m', 'ml3d.v3.data', 'one', split, '--root', root, '--label', lab, '--tight', repr(tight),
+           '--problem', problem or 'e31']
+    if net:
+        cmd += ['--net', net, '--models', models]
+    for k in _PASS_OPTS:
+        if kw.get(k) is not None:
+            cmd += ['--' + k.replace('_', '-'), str(kw[k])]
+    if fail_unconverged:
+        cmd.append('--fail-unconverged')
+    for k, v in (kw.get('scheme_opts') or {}).items():
+        cmd += [_SCHEME_FLAGS[k], ('1' if v else '0') if isinstance(v, bool) else str(v)]
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
+    try:
+        p = subprocess.run(cmd, cwd=SI, env=env, timeout=timeout_s)
+        rc = p.returncode
+    except subprocess.TimeoutExpired:
+        rc = 'timeout'
+    d = None
+    for s, M, l2 in splits3d.runs_of(split):
+        if l2 == lab:
+            so = split if not net or split.endswith('_loop') else split + '_loop'
+            d = os.path.join(root, so, s['case'], lab)
+    print('  %s: process exit %s, finished %s' % (lab, rc, io3d.is_finished(d) if d else None), flush=True)
+    return d, rc
 
 
 def count(split, root):
@@ -270,6 +362,9 @@ def count(split, root):
 
 
 def _cli(a):
+    if not a or a[0] in ('-h', '--help') or '--help' in a:
+        print(__doc__)
+        raise SystemExit(0)
     cmd, split = a[0], a[1]
 
     def opt(k, d, f=str):
@@ -277,16 +372,40 @@ def _cli(a):
     root = opt('--root', os.environ.get('ML3D_DATA'))
     if not root:
         raise SystemExit('--root (or env ML3D_DATA) is required')
+    so = {}
+    if '--fallback' in a:
+        so['fallback'] = opt('--fallback', 'measured')
+    if '--newton-switch' in a:
+        so['newton_switch'] = opt('--newton-switch', '0') in ('1', 'true', 'True', 'on')
+    if '--L-at' in a:
+        so['L_at'] = opt('--L-at', 'iterate')
+    kw = dict(max_steps=opt('--max-steps', 40, int), crop=opt('--crop', 32, int), ncrop=opt('--ncrop', 8, int),
+              scheme_opts=so or None,
+              pass_first=opt('--pass-first', PASS_FIRST, int), pass_every=opt('--pass-every', PASS_EVERY, int),
+              field_every=opt('--field-every', FIELD_EVERY, int), fail_unconverged='--fail-unconverged' in a)
+    net, models = opt('--net', None), opt('--models', os.environ.get('ML3D_MODELS'))
     if cmd == 'generate':
         cs = opt('--cases', None)
-        generate(split, root, cs.split(',') if cs else None, net=opt('--net', None),
-                 models=opt('--models', os.environ.get('ML3D_MODELS')), tight=opt('--tight', 1e-12, float),
-                 limit=opt('--limit', None, int), max_steps=opt('--max-steps', 40, int), crop=opt('--crop', 32, int),
-                 ncrop=opt('--ncrop', 8, int))
+        generate(split, root, cs.split(',') if cs else None, net=net, models=models, tight=opt('--tight', 1e-12, float),
+                 limit=opt('--limit', None, int), problem=opt('--problem', 'e31'), isolate='--inprocess' not in a,
+                 timeout_s=opt('--run-timeout', None, float), **kw)
+    elif cmd == 'one':                                    # one (setting, rung) in THIS process (spawned by generate)
+        lab = opt('--label', None)
+        R = [(s, M) for s, M, l2 in splits3d.runs_of(split) if l2 == lab]
+        if not R:
+            raise SystemExit('one: no run %r in split %s' % (lab, split))
+        s, M = R[0]
+        try:
+            d, st = generate_run(s, M, split, root, opt('--tight', 1e-12, float), net, models,
+                                 problem=factory(opt('--problem', 'e31')), **kw)
+        except NotImplementedError as ex:
+            print('  %s: REFUSED: %s' % (lab, ex), flush=True)
+            raise SystemExit(9)
+        raise SystemExit(0 if st in ('ok', 'ok_halved', 'skipped (finished)') else 2)
     elif cmd == 'count':
         print(json.dumps(count(split, root)))
     else:
-        raise SystemExit('commands: generate | count')
+        raise SystemExit('commands: generate | one | count')
 
 
 if __name__ == '__main__':
