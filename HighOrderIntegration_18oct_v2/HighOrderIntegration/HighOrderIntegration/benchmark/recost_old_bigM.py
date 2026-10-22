@@ -331,7 +331,7 @@ def stage_prices(out, rows, price_src, dry_run=False, runner=None):
     if not dry_run:
         lack = [(f, M) for f, M in needs if not os.path.isfile(G.price_table_path(pdir, f, M, mp))]
         if lack: raise SystemExit(f'stage 0: tables still missing in OUT/prices: {lack}')
-    print(f'== stage 0 done: {len(log)} tables ({", ".join(f"{a} {sum(1 for e in log if e["action"] == a)}" for a in ("kept", "copy", "measure"))}), '
+    print(f'== stage 0 done: {len(log)} tables ({", ".join(a + " " + str(sum(1 for e in log if e["action"] == a)) for a in ("kept", "copy", "measure"))}), '
           f'{len(ml)} nn/feat appends ({len(fails)} failed, non-fatal); shared dir unchanged ({len(before)} files checked)', flush=True)
     return 0
 
