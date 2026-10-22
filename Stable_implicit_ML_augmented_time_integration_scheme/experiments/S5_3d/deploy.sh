@@ -5,6 +5,9 @@
 #   experiments/S5_3d/deploy.sh                           build, send, verify (the coordinator runs this, never an agent)
 #   options: --wt <git worktree root> (default: the worktree this script sits in)
 #            --ref <commit> (default HEAD)   --paths "<p1> <p2> ..." (SI-relative; default: integrators ml3d experiments/S5_3d)
+#            --sim-home <WSL dir>   TEST ONLY: run the remote half locally under WSL with HOME = that dir (no ssh)
+#            --manifest-mode text|binary   TEST ONLY: manifest line format ("<h>  <f>" default, or sha256sum's "<h> *<f>")
+#   Runs from any directory, including the subst drive V: (it cd's to a C: directory before calling wsl.exe).
 #
 # What it does:
 #   1. payload = every file tracked at <ref> under the paths, read with `git -C <wt> show <ref>:<path>` (the committed
@@ -22,17 +25,29 @@ WT="$(cd "$HERE/../../.." && pwd)"
 REF=HEAD
 PATHS="integrators ml3d experiments/S5_3d"
 DRY=0
+SIM_HOME=""
+MMODE=text
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --wt) WT="$2"; shift ;;
     --ref) REF="$2"; shift ;;
     --paths) PATHS="$2"; shift ;;
+    --sim-home) SIM_HOME="$2"; shift ;;
+    --manifest-mode) MMODE="$2"; shift ;;
     *) echo "deploy.sh: unknown option $1" >&2; exit 64 ;;
   esac
   shift
 done
 COMMIT=$(git -C "$WT" rev-parse "$REF")
+# one manifest line, in GNU text mode "<hash>  <file>" by default.  (Git Bash's sha256sum writes "<hash> *<file>",
+# binary mode: the remote loop once kept that '*' as part of the file name -- the 22 Oct deploy failure.  The remote
+# side now strips it and `sha256sum -c` accepts both forms; --manifest-mode binary exercises that path in the test.)
+man_line() {
+  local h
+  h=$(sha256sum < "$STAGE/payload/$1" | cut -c1-64)
+  if [ "$MMODE" = binary ]; then printf '%s *%s\n' "$h" "$1"; else printf '%s  %s\n' "$h" "$1"; fi
+}
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/payload"
@@ -53,7 +68,7 @@ for f in "${LIST[@]}"; do
     echo "REFUSE CR bytes in $rel" >&2
     BAD=1
   fi
-  (cd "$STAGE/payload" && sha256sum "$rel") >> "$STAGE/payload/MANIFEST.sha256"
+  man_line "$rel" >> "$STAGE/payload/MANIFEST.sha256"
 done
 [ $BAD -eq 0 ] || { echo "deploy.sh: refused (CR bytes)"; exit 2; }
 # the deployed tree's provenance (read by code/envsnap.py on ORCD): commit + build time, shipped and sha-checked like
@@ -62,7 +77,7 @@ printf 'commit %s
 built_utc %s
 files %s
 ' "$COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${#LIST[@]}" > "$STAGE/payload/DEPLOY_COMMIT.txt"
-(cd "$STAGE/payload" && sha256sum DEPLOY_COMMIT.txt) >> "$STAGE/payload/MANIFEST.sha256"
+man_line DEPLOY_COMMIT.txt >> "$STAGE/payload/MANIFEST.sha256"
 DIRTY=$(git -C "$WT" diff --name-only "$COMMIT" -- $(for p in $PATHS; do printf '%s ' "$SI_REL/$p"; done) || true)
 echo "== commit $COMMIT  ($(git -C "$WT" log -1 --format=%s "$COMMIT" | cut -c1-100))"
 echo "== payload: ${#LIST[@]} files under: $PATHS"
@@ -79,9 +94,18 @@ if [ $DRY -eq 1 ]; then
   exit 0
 fi
 STAMP=$(date +%Y%m%d_%H%M%S)_${COMMIT:0:8}
-REMOTE='set -e; T=$HOME/.s5_deploy/'"$STAMP"'; D=$HOME/'"$SI_REL"'; mkdir -p $T; base64 -d | tar -C $T -xzf -;
+REMOTE='set -e; H=${S5_DEPLOY_HOME:-$HOME}; T=$H/.s5_deploy/'"$STAMP"'; D=$H/'"$SI_REL"'; mkdir -p $T; base64 -d | tar -C $T -xzf -;
 cd $T; sha256sum -c --quiet MANIFEST.sha256 || { echo "STAGED SHA MISMATCH"; exit 3; };
-while read -r h f; do mkdir -p "$D/$(dirname "$f")"; cp -p "$f" "$D/$f"; done < MANIFEST.sha256;
+while read -r h f; do f=${f#\*}; mkdir -p "$D/$(dirname "$f")"; cp -p "$f" "$D/$f"; done < MANIFEST.sha256;
 cd $D; sha256sum -c --quiet $T/MANIFEST.sha256 || { echo "IN-PLACE SHA MISMATCH"; exit 3; }; cp $T/MANIFEST.sha256 $D/DEPLOY_MANIFEST.sha256;
 echo "DEPLOY OK $(wc -l < $T/MANIFEST.sha256) files, commit '"$COMMIT"'"'
-base64 -w0 "$STAGE/payload.tgz" | wsl.exe -e bash -c "ssh orcdw '$REMOTE'"
+base64 -w0 "$STAGE/payload.tgz" > "$STAGE/payload.b64"
+# wsl.exe inherits the cwd and cannot translate a subst drive (V:): run it from a C: directory
+CDIR=/c
+[ -n "${USERPROFILE:-}" ] && CDIR=$(cygpath -u "$USERPROFILE" 2>/dev/null || echo /c)
+cd "$CDIR" || cd /c
+if [ -n "$SIM_HOME" ]; then
+  wsl.exe -e bash -c "export S5_DEPLOY_HOME='$SIM_HOME'; $REMOTE" < "$STAGE/payload.b64"
+else
+  wsl.exe -e bash -c "ssh orcdw '$REMOTE'" < "$STAGE/payload.b64"
+fi
