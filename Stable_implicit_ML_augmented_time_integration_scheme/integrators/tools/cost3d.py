@@ -57,6 +57,14 @@ def price(counts, prices, wall=None):
     out["f_start"] = sum(n for (c, k), n in counts.items() if k == "f" and c == "start")   # the start apart (1-D
     out.setdefault("T_start", 0.0)                                                         # cost_start); Cmeas and
     out.setdefault("C_start", 0.0)                                                         # T_model include it
+    # Sanaa 22 Oct (the 1-D main_plots_v3_adjusted.py rule): C_adj = Cmeas - C_start - C_refresh, T_adj likewise.
+    # C_refresh = the sticky ledger component 'refresh' (the redundant work of the main steps' slow-pass L refreshes,
+    # three-step scheme under the 1-D rules); a scheme without a start ramp / refreshes (RK3, ARK3) has C_adj = Cmeas
+    out.setdefault("T_refresh", 0.0)
+    out.setdefault("C_refresh", 0.0)
+    out["C_adj"] = out["Cmeas"] - out["C_start"] - out["C_refresh"]
+    out["T_adj"] = out["T_model"] - out["T_start"] - out["T_refresh"]
+    out["f_refresh"] = sum(n for (c, k), n in counts.items() if k == "f" and c == "refresh")
     return out
 
 

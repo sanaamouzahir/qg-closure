@@ -60,6 +60,26 @@ def test_same_as_1d():
     print("same counts as the 1-D ledger:", sorted(a.items()))
 
 
+def test_sticky_component():
+    """inside a sticky component every nested component keeps its name (all the block's work is charged to it);
+    outside, the innermost component wins as before"""
+    L = LG.Ledger()
+    with L.component('pass'):
+        with L.component('einv'):
+            L.charge('solve_r')
+    with L.component('refresh', sticky=True):
+        L.charge('L_form[3d]')
+        with L.component('einv'):
+            L.charge('solve_r', 2)
+            with L.component('pass'):
+                L.charge('f')
+    L.charge('f')
+    t = L.totals_by_comp()
+    assert t['einv'] == {'solve_r': 1} and t['refresh'] == {'L_form[3d]': 1, 'solve_r': 2, 'f': 1}, t
+    assert t['main'] == {'f': 1} and 'pass' not in t, t
+    print('sticky component ok:', t)
+
+
 def test_price_run():
     L = LG.Ledger()
     L.charge('f', 10)
@@ -108,6 +128,7 @@ def test_keys():
 if __name__ == "__main__":
     test_semantics()
     test_same_as_1d()
+    test_sticky_component()
     test_price_run()
     test_keys()
     print("ALL PASS")

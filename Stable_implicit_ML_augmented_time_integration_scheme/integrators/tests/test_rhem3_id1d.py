@@ -292,6 +292,50 @@ def _steps_until_fail(stepper, k):
     return us, None, ""
 
 
+def test_rules1d_refresh_and_start_cost(k=6):
+    """the ledger components of C_adj = Cmeas - C_start - C_refresh (rules '1d', Sanaa 22 Oct; the 1-D definition, HOI
+    benchmark/main_plots_v3_adjusted.py): every slow-pass refresh of an ACCEPTED main step charges its redundant work (L
+    formed again + the E^-1 set-up + r, one G(u), dup and its norm) to the sticky component 'refresh' -- exactly one
+    L_form and one f per refresh; a rejected attempt's refreshes move to 'refresh_rejected' (not deducted); the whole
+    start ramp, its solves included, is 'start'.  The data-lane cells never refresh in an accepted step (their refreshes
+    are all in attempts that fall back), so the accepted case uses picard_rate 0.35 (3-D side only: a counting test)."""
+    from integrators.scheme import rhem3 as P3
+    from integrators.tools import cost3d as CO
+    H3, DE, FAM, as_dense = _hoi()
+
+    def run(h, **kw):
+        eq = FAM["F4"](M=32)
+        sch = P3.RHEM3(Prob1D(eq, as_dense), rules="1d", **kw)
+        S, _ = sch.start_ramp1d(np.array(eq.u0()), 0.0, h)
+        n_acc = 0
+        for _ in range(k):
+            S, rec = sch.step(S, h)
+            n_acc += len(rec.get("Lrefresh_at") or [])
+        byc = sch.led.totals_by_comp()
+        prices = {kk: 1e-3 for dd in byc.values() for kk in dd}
+        c = CO.price({(cc, kk): n for cc, dd in byc.items() for kk, n in dd.items()}, prices)
+        return n_acc, byc, c, sch
+    n_acc, byc, c, sch = run(0.1, picard_rate=0.35)
+    ref, start = byc.get("refresh", {}), byc.get("start", {})
+    lf_ref = sum(v for kk, v in ref.items() if kk.startswith("L_form"))
+    assert n_acc > 0 and lf_ref == n_acc and ref.get("f", 0) == n_acc, (n_acc, lf_ref, ref)
+    assert ref.get("solve_r", 0) > 0 and ref.get("solve_c", 0) > 0, ref     # the redone G(u)'s E^-1 action is in it
+    assert start.get("solve_r", 0) > 0 and start.get("f", 0) > 0, start       # the start's solves are in 'start'
+    assert c["C_refresh"] > 0 and c["C_start"] > 0 and c["C_adj"] < c["Cmeas"], c
+    assert abs(c["C_adj"] - (c["Cmeas"] - c["C_start"] - c["C_refresh"])) < 1e-9 * c["Cmeas"]
+    assert abs(c["T_adj"] - (c["T_model"] - c["T_start"] - c["T_refresh"])) < 1e-12 * c["T_model"]
+    print("accepted-step refreshes: %d; L_form[refresh] %d, f[refresh] %d; unit prices: Cmeas %.0f, C_start %.0f, "
+          "C_refresh %.0f, C_adj %.0f" % (n_acc, lf_ref, ref.get("f", 0), c["Cmeas"], c["C_start"], c["C_refresh"],
+                                         c["C_adj"]))
+    n2, byc2, c2, sch2 = run(0.2)                     # every step falls back: its refreshes are rejected-attempt work
+    assert sch2.cnt.d["n_subfb"] > 0 and n2 == 0 and not any((byc2.get("refresh") or {}).values()), byc2
+    assert byc2.get("refresh_rejected"), byc2
+    assert c2["C_refresh"] == 0 and abs(c2["C_adj"] - (c2["Cmeas"] - c2["C_start"])) < 1e-9 * c2["Cmeas"]
+    print("all steps redone (%d sub-step fallbacks): refresh {} , refresh_rejected L_form %d -> C_refresh 0"
+          % (sch2.cnt.d["n_subfb"], sum(v for kk, v in byc2["refresh_rejected"].items() if kk.startswith("L_form"))))
+    return c
+
+
 def test_rules1d_constants():
     """rules '1d': start tolerance 1e-7 as the 1-D start_tol default (HOI rhem2.py:206 opts.get('start_tol', 1e-7)), at
     most 3 start refreshes, no Newton anywhere (newton_switch False, estimate first step, no tight Newton step)"""
@@ -451,6 +495,7 @@ if __name__ == "__main__":
     test_production_rules_1d()
     test_rules1d_identity()
     test_rules1d_constants()
+    test_rules1d_refresh_and_start_cost()
     test_rules1d_run_failure()
     try:
         test_jax_variant()

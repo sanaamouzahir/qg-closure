@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH -p mit_normal_gpu
 #SBATCH --gres=gpu:l40s:1
+#SBATCH --exclude=node3006          # CUDA init fails on this node (21 + 22 Oct: three jobs)
 #SBATCH -c 8
 #SBATCH --mem=96G
 #SBATCH -J s5_diag
@@ -29,10 +30,10 @@ echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_P
 chk() { local f=$1 want=$2 got; got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (code/stamp.py)
 chk $D/experiments/S5_3d/code/s5_run.py 0db32318ea1d1fd269ccd0c9279a81b4da8bf2e6243644074e077ffb6472ef6a
-chk $D/integrators/scheme/rhem3.py 2b6abb536d44583e3898bbffa5c4b6fb55adf4cb15043cc8eb91c1921b9a493c
+chk $D/integrators/scheme/rhem3.py ac6ec012a9c300e044c61d5f17d54a8a5b4dbd7fe85cfb056aa609aee85410bf
 chk $D/integrators/scheme/march3.py e10644b43ac73ec8f088e9d844ccaa83e4361e3f9e833fcd0cfbe079633a05fd
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
-chk $D/integrators/tools/ledger3d.py 8e52b162bc942361cf2c2e7d23570b8fd35053c573586c63a04f52f851d62bce
+chk $D/integrators/tools/ledger3d.py 7f2d13e5e986e3fb270f8a607ed6254753ec3b13550015dc7c2401768f98e8f4
 chk $D/integrators/rhs/jaxfluids_heat.py a30176d1ed70f71b4fdacd76987e94968ffdddfd64142a7c9d1f7119efa70a1f
 chk $D/integrators/baseline/rk3.py 068a6bd86961a1aa84cda204424ae704b989695c9156715ff8440d291dc36dab
 chk $D/integrators/baseline/ark3.py 8f581a2c61d32abb3971fbd6e2368bfa279789208be76e1853253b9797000d53

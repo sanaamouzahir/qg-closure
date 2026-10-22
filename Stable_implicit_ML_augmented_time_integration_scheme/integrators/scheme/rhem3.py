@@ -193,6 +193,11 @@ START_REFRESH_RATE_1D = 0.2    # start_refresh_rate
 SUBSTEP_SIZES_1D = (1.0 / 16, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2)
 
 
+def _nullctx():
+    import contextlib
+    return contextlib.nullcontext()
+
+
 def _solve_strict(E, blocks, order, extra_order_at_zero=True):
     """HOI integrators/sanaa/coefficients._solve_strict, statement for statement (the numerators of a member)"""
     import numpy as np
@@ -644,6 +649,10 @@ class RHEM3(R2.RHEM2):
             self.last_bad = {"t": float(S["t"] + dt), "reason": reason, "u_bad": self._last_iter, "u_good": S["u"],
                              "passes": list((self._att or {}).get("corr") or [])}
         self._att = None
+        # the rejected attempt's slow-pass refreshes are NOT the redundant refresh work of a main step (C_refresh counts
+        # the accepted main steps only, as the 1-D definition; 1-D cannot separate them in a run with sub-step
+        # fallbacks and deducts none there): they move to 'refresh_rejected' (still in Cmeas / C_adj)
+        self.led.relabel(l0, "refresh", "refresh_rejected")
         if self.record is not None:                      # training records: accepted formula steps only
             del self.record[nrec0:]
         if self.record_passes is not None:
@@ -761,7 +770,7 @@ class RHEM3(R2.RHEM2):
         self._den = "Q23"
         hs = [dt / 16, dt / 16, dt / 8, dt / 4, dt / 2]
         u, t = u0, t0
-        with self.led.component("start"):
+        with self.led.component("start", sticky=True):
             for hh in hs:
                 u = self._onestep_1d(u, t, hh)
                 t += hh
@@ -1170,11 +1179,16 @@ class RHEM3(R2.RHEM2):
                         refreshed += 1
                         st.setdefault("Lref_at", []).append((int(it), float(rho)))
                         self.cnt.d["n_Lrefresh"] += 1
-                        Sd[0] = setup(u)
-                        g = G(u)
-                        dup = -g
-                        ndp = p.norm(dup)
-                        self._V("scale", n)
+                        # the REDUNDANT work of a slow-pass refresh (Sanaa 22 Oct, C_adj = Cmeas - C_start - C_refresh;
+                        # the 1-D definition, HOI benchmark/main_plots_v3_adjusted.py:7-14 REFRESH_MULTISET: L formed
+                        # again + the E^-1 set-up + r (setup), one G(u), dup = -g and its norm), all of it charged to the
+                        # sticky component 'refresh' under the 1-D rules; same keys, only the component differs
+                        with self.led.component("refresh", sticky=True) if o["rules"] == "1d" else _nullctx():
+                            Sd[0] = setup(u)
+                            g = G(u)
+                            dup = -g
+                            ndp = p.norm(dup)
+                            self._V("scale", n)
                     elif not o["newton_switch"]:
                         raise _NoContract("corrections do not contract")
                     else:
@@ -1466,7 +1480,7 @@ class RHEM3(R2.RHEM2):
         self._den = "E3"
         if self.o["newton"] == "off":                     # every start solve by Picard (no Newton anywhere)
             try:
-                with self.led.component("start"):
+                with self.led.component("start", sticky=True):
                     S1, S2, recs = self._start_rule_picard(rule, u0, t0, dt)
             finally:
                 self._den = "Q23"
@@ -1474,7 +1488,7 @@ class RHEM3(R2.RHEM2):
                  "t": t0 + 2.0 * dt, "e_prev": None, "crate": 1.0, "crate_p": 1.0}
             return S, recs
         try:
-            with self.led.component("start"):
+            with self.led.component("start", sticky=True):
                 S1, recs = R2.RHEM2.start_rule(self, rule, u0, t0, dt)
                 try:
                     S2, r2 = R2.RHEM2.step(self, S1, dt, tight=True)
@@ -1498,7 +1512,7 @@ class RHEM3(R2.RHEM2):
 
     def exact_history(self, u0, u1, u2, t0, dt):
         """the 'exact' start: three given levels at t0, t0 + dt, t0 + 2 dt (f and J f + f_t evaluated, counted)"""
-        with self.led.component("start"):
+        with self.led.component("start", sticky=True):
             f0, f1, f2 = self.f(u0, t0), self.f(u1, t0 + dt), self.f(u2, t0 + 2.0 * dt)
             Jf2 = self.jvp(u2, f2, t0 + 2.0 * dt) + self.ft(u2, t0 + 2.0 * dt)
         S = {"u": u2, "um": u1, "uq": u0, "f": f2, "fm": f1, "fq": f0, "Jf": Jf2, "t": t0 + 2.0 * dt, "e_prev": None,

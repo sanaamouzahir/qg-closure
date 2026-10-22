@@ -44,12 +44,13 @@ VECTOR_KINDS = ('axpy', 'scale', 'norm', 'dot', 'vop', 'caxpy')
 
 
 class Ledger:
-    __slots__ = ('counts', '_comp', '_supp')
+    __slots__ = ('counts', '_comp', '_supp', '_sticky')
 
     def __init__(self):
         self.counts = {}          # {(comp, key): int}
         self._comp = [MAIN]
         self._supp = 0
+        self._sticky = []
 
     def charge(self, key, k=1):
         if self._supp:
@@ -75,12 +76,22 @@ class Ledger:
         self.counts[ck] = self.counts.get(ck, 0) + k
 
     @contextmanager
-    def component(self, name):
+    def component(self, name, sticky=False):
+        """charges inside go to `name` (the innermost component wins), EXCEPT inside a sticky component: there every
+        nested component() keeps the sticky name, so ALL work of that block (its solves' 'einv', its passes' 'pass', ...)
+        is charged to it.  Sticky: 'start' (the start ramp) and 'refresh' (a slow-pass L refresh of a main step), so
+        C_start and C_refresh are exact from the ledger (the 1-D main_plots_v3_adjusted had to deduce their nested parts)"""
+        if self._sticky:
+            name = self._sticky[-1]
         self._comp.append(name)
+        if sticky:
+            self._sticky.append(name)
         try:
             yield self
         finally:
             self._comp.pop()
+            if sticky:
+                self._sticky.pop()
 
     @contextmanager
     def atomic(self, key):
@@ -102,6 +113,18 @@ class Ledger:
 
     def snapshot(self):
         return dict(self.counts)
+
+    def relabel(self, snap, src, dst):
+        """move every count charged to component src since snapshot snap to component dst (same keys, same totals)"""
+        for (c, k), n in list(self.counts.items()):
+            if c != src:
+                continue
+            d = n - snap.get((c, k), 0)
+            if d > 0:
+                self.counts[(c, k)] = n - d
+                self.counts[(dst, k)] = self.counts.get((dst, k), 0) + d
+                if self.counts[(c, k)] == 0:
+                    del self.counts[(c, k)]
 
     def diff(self, snap):
         """counts since snapshot snap ({(comp, key): n}, zero entries dropped)"""
@@ -178,9 +201,9 @@ def _null():
     yield None
 
 
-def component(name):
+def component(name, sticky=False):
     L = _ACTIVE[0]
-    return _null() if L is None else L.component(name)
+    return _null() if L is None else L.component(name, sticky=sticky)
 
 
 def atomic(key):
