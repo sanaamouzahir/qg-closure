@@ -1,15 +1,36 @@
 """S5 cost lane in 3-D (the 3-D analogue of HOI benchmark/prices.py + step_profile.py + the Cmeas parts of recost):
 
-    python s5_cost.py prices  --case C --out ROOT [--state u0|ref:<c>|mid] [--nets]   price table of (case, N, GPU)
-    python s5_cost.py recost  --runs DIR --prices ROOT --out DIR [--strict]           Cmeas of every S5 row from its ledger
-    python s5_cost.py profile --case C --scheme rhem3|ark3 --M m --out DIR            per-step measured cost profile
+    python s5_cost.py prices  --case C [--state u0|ref:<c>|mid]                       price table of (case, N, GPU)
+    python s5_cost.py netprices --case C[,C2..] --models-root DIR [--names a,b] [--replace]
+                                                                                      the TRAINED nets' rows, appended
+    python s5_cost.py scaling --case C --N 32,64,128                                  one case's prices at each N
+    python s5_cost.py scaling-report                                                  scaling table (md + csv), PNG + caption
+    python s5_cost.py recost  --runs DIR [--strict]                                   Cmeas of every S5 row from its ledger
+    python s5_cost.py profile --case C --scheme rhem3|ark3 --M m                      per-step measured cost profile
     python s5_cost.py keys    --case C                                                  the key-coverage check (one context)
+Every command takes --root R (default: experiments/S5_3d; alias --out) and --campaign C (default step_profile_20261022)
+and writes by the folder rule <what>/<campaign>/<sub>:
+    R/prices/C/<case>/N<size>/{csv,json}     one price table per (case, N, GPU model) + its json (raw timings, fits,
+                                             provenance); the scaling tables (<case>_scaling) sit in the same folders
+    R/tables/C/scaling/{md,csv}              SCALING_TABLE.md / .csv + the per-case scaling_<case>.csv (finished marker)
+    R/plots/C/scaling/{png,md}               component_scaling.png + captions.md
+    R/costs/C/recost/{md,json}               RECOST_TABLE.md + RECOST.json
+    R/profiles/C/<case>/{json,md}            PROFILE__<case>__<scheme>__x<M>.json / .md
+    R/logs/C/                                the Slurm log (s5_cost.slurm)
 
 prices   tools/prices3d.build_price_table at the case's state (u0, a reference state ref:<c>, or 'mid' = the reference
-         at the middle of the S5 window, the plan's "realistic state"): every primitive key, every vector-op key of the
-         state size, the solves (converged, real and complex pole of the three-step scheme), and with --nets the net and
-         feature keys of ml3d/nnprice (untrained nets of every default architecture unless ML3D_PRICE_NETS names model
-         folders).  One CSV per (case, N, GPU model): <ROOT>/csv/prices3d_<case>_N<N>_<gpu>.csv.
+         at the middle of the S5 window, the plan's "realistic state"): every component BY ITSELF -- primitives, vector
+         ops of the state size, the FFT, the solves split into per-GMRES-iteration / per-solve overhead / set-up of a new
+         shift (both poles of the three-step scheme), and the three feature builds (net of kappa / speed).  No net rows:
+         the arms' nets are priced after training by `netprices` under their manifest names (--untrained-nets adds
+         untrained default architectures, for studies only).  One CSV per (case, N, GPU model).
+netprices  after training: loads the trained nets from their model folders (manifest + weights) and APPENDS one
+         nn[<manifest name>] row per net to each case's existing table (the names the arms charge); a key the table
+         already holds is skipped (resume-safe; --replace re-measures); a not-yet-trained name is skipped and reported;
+         refuses a table measured on another GPU model; several cases = one python process per case.
+scaling  the same components on the case's mid-window state at its own N and Fourier-resampled to the other N
+         (ctx16.resample_state / context_at); scaling-report: the table (time per call and t / t_f per N, exponent of
+         t ~ (N^3)^p), one PNG (median over the cases, range as a band) and its caption.
 recost   for every row of every S5 JSON in --runs: its ledger counts x the price table of (case, N, the run's GPU) ->
          Cmeas, T_model, the per-component C_<comp>, f count, and coverage = T_model / wall (wall = the run's median of 3
          after one warm-up).  Price-coverage preflight per row: a counted key without a price refuses that row ('refused:
@@ -36,7 +57,51 @@ import s5_run as S5  # noqa: E402  (sets the deterministic XLA flag; jax-free at
 from integrators.tools import cost3d as CO  # noqa: E402
 from integrators.tools import ledger3d as LG  # noqa: E402
 
+S5DIR = os.path.dirname(CODE)
+CAMPAIGN = "step_profile_20261022"
+
+
+def outdirs(a):
+    """the folder rule <what>/<campaign>/<sub> under --root (experiments/S5_3d)"""
+    R, C = a.root, a.campaign
+    parts = os.path.normpath(os.path.abspath(R)).replace("\\", "/").split("/")
+    if any(x in parts for x in ("prices", "tables", "plots", "costs", "profiles", "logs", "probes")):
+        sys.exit("== STOP: --root/--out is the experiments/S5_3d folder (outputs go to <what>/%s/<sub> under it), "
+                 "not %s" % (C, R))
+    return {"prices": os.path.join(R, "prices", C), "tables": os.path.join(R, "tables", C, "scaling"),
+            "plots": os.path.join(R, "plots", C, "scaling"), "costs": os.path.join(R, "costs", C, "recost"),
+            "profiles": os.path.join(R, "profiles", C), "logs": os.path.join(R, "logs", C)}
+
+
+def _tables_of(a, case):
+    import glob
+    return glob.glob(os.path.join(outdirs(a)["prices"], case, "N*", "csv", "prices3d_%s_N*_*.csv" % case))
+
+
+def _atomic_text(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
+COVERAGE_OK = (0.8, 1.25)       # T_model / wall outside this band is flagged (the plan's consistency check)
+
+
+def coverage_flag(cov):
+    try:
+        cov = float(cov)
+    except (TypeError, ValueError):
+        return "-"
+    if cov != cov:
+        return "-"
+    return "ok" if COVERAGE_OK[0] <= cov <= COVERAGE_OK[1] else "FLAG"
+
+
 MID = {"TGVL_64": 100, "KHr_64": 100, "SLABprm_64": 100, "H1_64": 452, "Q1a_64": 335, "HOT_64": 800,
+       # 128^3: the reference save point nearest the middle of the case's window (REF__<key>.json points)
+       "TGVL_128": 200, "KHr_128": 820, "H1_128": 4500, "Q1a_128": 1350, "HOT_128": 6200,
        "TGV16": 12, "SLAB16": 12}
 
 
@@ -57,19 +122,281 @@ def state_of(case, how):
 
 def cmd_prices(a):
     from integrators.tools import prices3d as PR
+    have = _tables_of(a, a.case)
+    if have and not a.force:                                 # finished marker: the table exists (written atomically)
+        print("== SKIP (finished): %s" % ", ".join(have))
+        return 0
     case = S5.Case(a.case)
     u, desc = state_of(case, a.state)
-    extra = {}
-    if a.nets:
-        from ml3d import nnprice
-        extra = nnprice.price_callables(case.prob, u, h=case.h)
+    from ml3d import nnprice
+    extra = nnprice.feature_price_calls(case.prob, u, h=case.h, fields=_fields(case))
+    if a.untrained_nets:
+        extra.update(nnprice.net_price_calls(case.prob, u, nnprice.untrained_default_nets(), h=case.h,
+                                             fields=_fields(case)))
     N = int(u.shape[-1])
     path, pr = PR.build_price_table(case.prob, u, case.spec["M"][0] * case.h if case.spec["M"] else case.h, a.case, N,
-                                    a.out, fields=_fields(case), extra=extra,
+                                    outdirs(a)["prices"], fields=_fields(case), extra=extra,
                                     note="state = %s" % desc)
     print("== price table %s (%d keys, state %s): f %.3g ms" % (path, len([k for k in pr if not k.startswith("_")]), desc,
                                                                1e3 * pr["f"]))
     return 0
+
+
+def _model_dirs(a):
+    """the model folders: --models (explicit folders) or --models-root + --names; a name whose folder (manifest) does not
+    exist yet is skipped and reported (e.g. the in-loop net before train_loop)"""
+    if a.models:
+        return [d.strip() for d in a.models.split(",") if d.strip()], []
+    dirs, missing = [], []
+    for nm in [x.strip() for x in a.names.split(",") if x.strip()]:
+        d = os.path.join(a.models_root, nm)
+        (dirs if os.path.exists(os.path.join(d, "manifest.json")) else missing).append(d)
+    return dirs, missing
+
+
+def cmd_netprices(a):
+    """the trained nets' prices: append one nn[<manifest name>] row per net to each case's 64^3 table (after training,
+    same GPU model).  Resume-safe: a key the table already holds is skipped (re-measured only with --replace); several
+    cases -> one python process per case (each builds its own context)."""
+    import subprocess
+    cases = [c.strip() for c in a.case.split(",") if c.strip()]
+    if len(cases) > 1:
+        rc = 0
+        for c in cases:
+            argv = [sys.executable, "-B", os.path.abspath(__file__), "netprices", "--case", c, "--state", a.state,
+                    "--root", a.root, "--campaign", a.campaign] + (["--models", a.models] if a.models else
+                                       ["--models-root", a.models_root, "--names", a.names]) + (
+                ["--replace"] if a.replace else [])
+            r = subprocess.run(argv)
+            print("== netprices %s exit %d" % (c, r.returncode), flush=True)
+            rc = rc or r.returncode
+        return rc
+    from integrators.tools import prices3d as PR
+    from ml3d import nnprice
+    from integrators.tools import ledger3d as LGx
+    c = cases[0]
+    have = _tables_of(a, c)
+    if len(have) != 1:
+        print("== STOP: %d price tables of %s under %s (build it first with `prices`)" % (len(have), c,
+                                                                                      outdirs(a)["prices"]))
+        return 2
+    dirs, missing = _model_dirs(a)
+    for d in missing:
+        print("== not yet trained (skipped): %s" % d)
+    if not dirs:
+        print("== no trained net to price for %s" % c)
+        return 0
+    priced = set(LGx.load_prices(have[0]))
+    nets = nnprice.load_trained(dirs)
+    todo = [n for n in nets if a.replace or nnprice.net_key(n) not in priced]
+    for n in nets:
+        if n not in todo:
+            print("== already priced (skipped): %s" % nnprice.net_key(n))
+    if not todo:
+        return 0
+    case = S5.Case(c)
+    u, desc = state_of(case, a.state)
+    calls = nnprice.net_price_calls(case.prob, u, todo, h=case.h, fields=_fields(case))
+    try:
+        pr = PR.append_rows(have[0], calls, c, int(u.shape[-1]), case.h, note="trained nets, state = %s" % desc,
+                            replace=a.replace)
+    except ValueError as ex:
+        print("== STOP: %s" % ex)
+        return 3
+    print("== appended to %s: %s" % (have[0], ", ".join("%s %.3g ms" % (k, 1e3 * v) for k, v in sorted(pr.items()))))
+    return 0
+
+
+LABELS = {   # plain words + formulas for the canvases (no code names)
+    "f": r"$f(u)$", "jv": r"$J(u)\,v$", "hv": r"$H(u)[v]\,w$", "L_apply": r"$L\,v$", "L_form[3d]": r"form $L$ at a new point",
+    "admissible": r"admissibility test", "kappa": r"$\kappa/(\rho c_v)$ field", "speed": r"$|u|+c$ field",
+    "gmres_it_r": r"one GMRES iteration, real shift", "gmres_it_c": r"one GMRES iteration, complex shift",
+    "solve_r": r"solve overhead, real shift", "solve_c": r"solve overhead, complex shift",
+    "solve_setup_r": r"new shift set-up, real", "solve_setup_c": r"new shift set-up, complex",
+    "feat[pass_channels]": r"inputs of the pass-correction net", "feat[est_features]": r"inputs of the estimator",
+    "feat[pred_channels3]": r"inputs of the predictor",
+}
+
+
+def _label(k):
+    if k in LABELS:
+        return LABELS[k]
+    for kind, lab in (("axpy", r"$y \leftarrow a x + y$"), ("scale", r"$x \leftarrow a x$"), ("norm", r"$\|x\|$"),
+                      ("dot", r"$\langle x, y\rangle$"), ("vop", r"elementwise test")):
+        if k.startswith(kind + "["):
+            return lab
+    if k.startswith("rfft3"):
+        return r"3-D real FFT"
+    if k.startswith("nn["):
+        nm = k[3:-1]
+        kind = {"N2": "pass-correction net", "P1": "predictor net", "N3": "estimator net"}.get(nm.split("_")[0], "net")
+        var = " (axis-separable)" if nm.endswith("sep") else (" ($3^3$ kernels)" if nm.endswith("full") else "")
+        return "forward pass, %s%s" % (kind, var)
+    return k
+
+
+def _canon(k):
+    """the size-independent name of a key (vector ops / FFT carry their size in the key)"""
+    return k.split("[n=")[0] if "[n=" in k else (k.split("[N=")[0] if "[N=" in k else k)
+
+
+def cmd_scaling(a):
+    """one case: its mid-window state (64^3 cases; the wiring cases' own state) priced at its own N and Fourier-resampled
+    to the other N (ctx16.resample_state / context_at): every component by itself at each N (one price table per N,
+    label <case>_scaling), the per-case summary md/scaling_<case>.json (the finished marker).  scaling-report merges
+    the cases into md/SCALING_TABLE.md, one PNG and its caption."""
+    import numpy as np
+    import ctx16
+    import kcache
+    from integrators.rhs import jaxfluids_heat as JH
+    from integrators.tools import prices3d as PR
+    from ml3d import nnprice
+    from ml3d.fields3d import Fields
+    Ns = [int(x) for x in a.N.split(",")]
+    jp = os.path.join(outdirs(a)["tables"], "csv", "scaling_%s.csv" % a.case)
+    if os.path.exists(jp):                                   # finished marker: a rerun skips
+        print("== SKIP (finished): %s" % jp)
+        return 0
+    base = S5.Case(a.case)
+    u_mid, desc = state_of(base, "mid")
+    N0 = int(u_mid.shape[-1])
+    dt = (base.spec["M"][0] if base.spec["M"] else 1.0) * base.h
+    rows, clipped = {}, {}
+    for N in Ns:
+        if N == N0:
+            cx, prob, u = base.cx, base.prob, u_mid
+            kcache.new_context(cx.ops)
+            clipped[N] = 0
+        else:
+            uN, nclip = ctx16.resample_state(np.asarray(u_mid), N, float(base.cx.gas[0]))
+            cx = ctx16.context_at(base.cx, uN, N)
+            prob = JH.Prob3D(cx, cx.norm_weights)
+            u = cx.S.u
+            clipped[N] = nclip
+        fields = Fields.from_context(cx, prob.w)
+        extra = nnprice.feature_price_calls(prob, u, h=base.h, fields=fields)
+        extra.update(nnprice.net_price_calls(prob, u, nnprice.untrained_default_nets(), h=base.h, fields=fields))
+        path, pr = PR.build_price_table(prob, u, dt, "%s_scaling" % a.case, N, outdirs(a)["prices"], fields=fields,
+                                        extra=extra, group=a.case,
+                                        note="scaling: %s %s, %s at N = %d (%d cells clipped)" % (
+                                            a.case, desc, "own grid" if N == N0 else "Fourier-resampled", N, clipped[N]))
+        rows[N] = {_canon(k): v for k, v in pr.items() if not k.startswith("_")}
+        print("== %s N = %d: %d keys, f %.3g ms, clipped %d -> %s" % (a.case, N, len(rows[N]), 1e3 * rows[N]["f"],
+                                                                       clipped[N], path), flush=True)
+    lines = ["case,state,N_source,N,clipped_cells,key,median_s"]
+    for N in Ns:
+        for k in sorted(rows[N]):
+            lines.append('%s,"%s",%d,%d,%d,"%s",%r' % (a.case, desc, N0, N, clipped[N], k, float(rows[N][k])))
+    _atomic_text(jp, "\n".join(lines) + "\n")
+    return 0
+
+
+def _read_scaling(path):
+    import csv
+    d = None
+    with open(path, newline="") as fh:
+        for r in csv.DictReader(fh):
+            if d is None:
+                d = {"case": r["case"], "state": r["state"], "N_source": int(r["N_source"]), "clipped_cells": {},
+                     "prices_s": {}}
+            N = int(r["N"])
+            d["clipped_cells"][N] = int(r["clipped_cells"])
+            d["prices_s"].setdefault(N, {})[r["key"]] = float(r["median_s"])
+    return d
+
+
+def cmd_scaling_report(a):
+    """md/scaling_<case>.json of every case -> md/SCALING_TABLE.md (per case: time per call and t / t_f at each N, the
+    exponent p of t ~ (N^3)^p), png/scaling/component_scaling.png (per component, the median over the cases at each N)
+    and md/captions.md"""
+    import glob
+    T = outdirs(a)["tables"]
+    docs = [_read_scaling(p_) for p_ in sorted(glob.glob(os.path.join(T, "csv", "scaling_*.csv")))]
+    docs = [d for d in docs if d]
+    if not docs:
+        print("== no scaling results under %s" % T)
+        return 2
+    C = ["case,component,key," + ",".join("N%d_ms,N%d_t_over_f" % (n, n) for n in sorted(
+        set(int(n) for d in docs for n in d["prices_s"]))) + ",p"]
+    L = ["# Per-component price against the grid size", "",
+         "Each component timed by itself (one warm call, then the median of three rounds of eleven synchronised "
+         "timings). Columns: time per call (ms) and in units of one f at each N; p = the exponent of t ~ (N^3)^p "
+         "between the smallest and the largest N (1 = linear in the number of cells).", ""]
+    med = {}
+    for d in docs:
+        Ns = sorted(int(n) for n in d["prices_s"])
+        R = {int(n): v for n, v in d["prices_s"].items()}
+        keys = sorted(set.intersection(*[set(R[n]) for n in Ns]))
+        n0, n1 = Ns[0], Ns[-1]
+        L += ["## %s (state: %s; source grid %d; resampled cells clipped %s)" % (d["case"], d["state"], d["N_source"],
+                                                                                d["clipped_cells"]), "",
+              "| component | " + " | ".join("N=%d ms | t/t_f" % n for n in Ns) + " | p |",
+              "|---|" + "---|---|" * len(Ns) + "---|"]
+        for k in keys:
+            t0, t1 = R[n0][k], R[n1][k]
+            pexp = math.log(t1 / t0) / math.log((n1 / n0) ** 3) if t0 > 0 and t1 > 0 and n1 != n0 else float("nan")
+            L.append("| %s | " % _label(k).replace("|", "\\|") + " | ".join(
+                "%.4g | %.3g" % (1e3 * R[n][k], R[n][k] / R[n]["f"]) for n in Ns) + " | %.2f |" % pexp)
+            C.append('%s,"%s","%s",' % (d["case"], _label(k), k) + ",".join(
+                "%.6g,%.6g" % (1e3 * R[n][k], R[n][k] / R[n]["f"]) for n in Ns) + ",%.4f" % pexp)
+            for n in Ns:
+                med.setdefault(k, {}).setdefault(n, []).append(R[n][k])
+        L.append("")
+    _atomic_text(os.path.join(T, "md", "SCALING_TABLE.md"), "\n".join(L) + "\n")
+    _atomic_text(os.path.join(T, "csv", "SCALING_TABLE.csv"), "\n".join(C) + "\n")
+    print("\n".join(L))
+    try:
+        _scaling_plot(a, med, [d["case"] for d in docs])
+    except ImportError as ex:
+        print("== no plot (%s): the table is complete" % ex)
+    return 0
+
+
+def _scaling_plot(a, med, cases):
+    import statistics
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    keys = sorted(med)
+    groups = [("primitives", ["f", "jv", "hv", "L_apply", "L_form[3d]", "kappa", "speed", "admissible"]),
+              ("shifted solves", [k for k in keys if k.startswith(("gmres_it", "solve"))]),
+              ("vector operations and FFT", [k for k in keys if k in ("axpy", "scale", "norm", "dot", "vop", "rfft3")]),
+              ("features and nets", [k for k in keys if k.startswith(("feat[", "nn["))])]
+    fig, axs = plt.subplots(2, 2, figsize=(12, 9))
+    for ax, (title, ks) in zip(axs.ravel(), groups):
+        for k in ks:
+            if k not in med:
+                continue
+            Ns = sorted(med[k])
+            x = [n ** 3 for n in Ns]
+            ym = [1e3 * statistics.median(med[k][n]) for n in Ns]
+            lo = [1e3 * min(med[k][n]) for n in Ns]
+            hi = [1e3 * max(med[k][n]) for n in Ns]
+            line, = ax.loglog(x, ym, marker="o", label=_label(k))
+            ax.fill_between(x, lo, hi, color=line.get_color(), alpha=0.15)
+        if "f" in med:
+            Ns = sorted(med["f"])
+            x = [n ** 3 for n in Ns]
+            f0 = 1e3 * statistics.median(med["f"][Ns[0]])
+            ax.loglog(x, [f0 * xi / x[0] for xi in x], "k:", lw=1, label=r"$\propto N^3$")
+        ax.set_xlabel(r"number of cells $N^3$")
+        ax.set_ylabel(r"time per call (ms)")
+        ax.set_title(title)
+        ax.legend(fontsize=7)
+    fig.suptitle(r"Step 1: cost of each component versus grid size, $t_k(N^3)$")
+    fig.tight_layout()
+    d = os.path.join(outdirs(a)["plots"], "png")
+    os.makedirs(d, exist_ok=True)
+    fig.savefig(os.path.join(d, "component_scaling.png"), dpi=130)
+    cap = os.path.join(outdirs(a)["plots"], "md", "captions.md")
+    _atomic_text(cap, 
+        "## component_scaling.png\n\nPer-call time of every priced component against the number of cells N^3, each "
+        "component measured by itself (one warm call, then the median of three rounds of eleven device-synchronised "
+        "timings). Lines: the median over the cases (%s); bands: their range. The states are each case's mid-window "
+        "reference, Fourier-resampled to the other grid sizes. The dotted line is proportional to N^3, anchored at one f "
+        "at the smallest N. The cost of a run is the sum over components of its counted calls times these prices.\n"
+        % ", ".join(cases))
+    print("== plot %s" % os.path.join(d, "component_scaling.png"))
 
 
 def _fields(case):
@@ -97,12 +424,13 @@ def cmd_recost(a):
             try:
                 key = (r["case"], CO.grid_of(r["case"]), dev)
                 if key not in tables:
-                    tp = CO.find_table(a.prices, key[0], key[1], dev)
-                    tables[key] = (tp, CO.load_prices(tp), CO.solve_its_of(tp))
-                tp, pr, its = tables[key]
-                c = CO.cost_row(r, pr, solve_its=its)
-                o.update({k: c[k] for k in c if k.startswith(("C", "T_", "coverage", "solve_iteration"))})
+                    tp = CO.find_table(a.prices or outdirs(a)["prices"], key[0], key[1], dev)
+                    tables[key] = (tp, CO.load_prices(tp))
+                tp, pr = tables[key]
+                c = CO.cost_row(r, pr)
+                o.update({k: c[k] for k in c if k.startswith(("C", "T_", "coverage"))})
                 o["price_table"] = tp
+                o["coverage_flag"] = coverage_flag(o.get("coverage"))
                 o["cost_status"] = "ok"
             except CO.PriceCoverageError as ex:
                 o["cost_status"] = "refused: %s" % ex
@@ -111,24 +439,30 @@ def cmd_recost(a):
                 o["cost_status"] = "error: %s: %s" % (type(ex).__name__, str(ex)[:300])
                 refused += 1
             out.append(o)
-    os.makedirs(a.out, exist_ok=True)
-    json.dump(S5.jsonable(out), open(os.path.join(a.out, "RECOST.json"), "w"), indent=1)
+    O = outdirs(a)["costs"]
+    os.makedirs(os.path.join(O, "json"), exist_ok=True)
+    S5.write_json_atomic(os.path.join(O, "json", "RECOST.json"), out)
     L = ["# S5 measured cost per (case, scheme, M)", "",
          "Cmeas = sum of ledger counts x measured prices of (case, N, GPU model) / price of one f. Coverage = priced model "
          "time / measured wall (median of 3 after one warm-up). f = the exact f count.", "",
-         "Shifted solves are priced per solve and rescaled to the run's mean GMRES iterations per solve (Cmeas); the "
-         "plain per-solve figure is Cmeas (per solve).", "",
-         "| case | scheme | M | dt | Nt | error at T | f | Cmeas | Cmeas (per solve) | C einv | C pass | C newton | C est | "
-         "C start | wall s | coverage | cost status |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         "Shifted solves: counted GMRES iterations x the per-iteration price + a per-solve overhead + the set-ups of new "
+         "shifts. T_model = sum of counts x prices (s): the cost, independent of node load; the wall is shown, never used "
+         "as the cost.", "",
+         "| case | scheme | M | dt | Nt | error at T | f | Cmeas | T_model s | C einv | C pass | C newton | C est | "
+         "C start | wall s | coverage | coverage in 0.8-1.25 | cost status |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for o in out:
-        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             o.get("case"), o.get("scheme"), CO.fmt(o.get("M"), "%g"), CO.fmt(o.get("dt")), CO.fmt(o.get("Nt"), "%d"),
             CO.fmt(o.get("err_T")), CO.fmt(o.get("f_count"), "%d"), CO.fmt(o.get("Cmeas"), "%.1f"),
-            CO.fmt(o.get("Cmeas_per_solve"), "%.1f"),
+            CO.fmt(o.get("T_model"), "%.3g"),
             CO.fmt(o.get("C_einv"), "%.1f"), CO.fmt(o.get("C_pass"), "%.1f"), CO.fmt(o.get("C_newton"), "%.1f"),
             CO.fmt(o.get("C_est"), "%.1f"), CO.fmt(o.get("C_start"), "%.1f"), CO.fmt(o.get("wall_s"), "%.2f"),
-            CO.fmt(o.get("coverage"), "%.2f"), o.get("cost_status")))
-    open(os.path.join(a.out, "RECOST_TABLE.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
+            CO.fmt(o.get("coverage"), "%.2f"), o.get("coverage_flag", "-"), o.get("cost_status")))
+    nflag = sum(1 for o in out if o.get("coverage_flag") == "FLAG")
+    L += ["", "Rows with coverage outside 0.8-1.25: %d of %d priced." % (
+        nflag, sum(1 for o in out if o.get("cost_status") == "ok"))]
+    _atomic_text(os.path.join(O, "md", "RECOST_TABLE.md"), "\n".join(L) + "\n")
     print("\n".join(L))
     return 1 if (a.strict and refused) else 0
 
@@ -141,12 +475,18 @@ def cmd_profile(a):
     import jax
     case = S5.Case(a.case)
     M = float(a.M) if "." in a.M else int(a.M)
-    dt = M * case.h
-    nint = max(3, int(math.floor(case.spec["cend"] / M + 1e-9)))
+    stem = "PROFILE__%s__%s__x%s" % (a.case, a.scheme, ("%g" % M).replace(".", "p"))
+    P = os.path.join(outdirs(a)["profiles"], a.case)
+    p_out = os.path.join(P, "json", stem + ".json")
+    if os.path.exists(p_out):                                # finished marker: a rerun skips this profile
+        print("== SKIP (finished): %s" % p_out)
+        return 0
+    nint, dt, _ = S5.rung(case, M, 3 if a.scheme == "rhem3" else 1)
     if a.scheme == "rhem3":
         S5.run_rhem3(case, M)                            # cold: compiles every primitive and kernel (not profiled)
         from integrators.scheme import rhem3 as R3, march3 as M3
-        sch = R3.RHEM3(case.prob, timing=True)
+        o3, start3 = S5.scheme_rules(case)                 # the S5 arms' rules (default: the 1-D data-lane rules)
+        sch = R3.RHEM3(case.prob, timing=True, **o3)
         timer, led = sch.timer, sch.led
     else:
         S5.run_ark3(case, M)
@@ -174,7 +514,7 @@ def cmd_profile(a):
             case.prob.take()
             LG.block(S["u"])
             snap(rec.get("kind"), S["t"])
-        res = M3.march(sch, case.u0, case.t0, dt, case.t0 + nint * dt, start=case.spec["start"], on_start=on_start,
+        res = M3.march(sch, case.u0, case.t0, dt, case.t0 + nint * dt, start=start3, on_start=on_start,
                        on_step=on_step, on_fail=lambda ex, info: case.prob.take())
         status = res["status"]
     else:
@@ -198,9 +538,18 @@ def cmd_profile(a):
            "tau_per_call_s": tau, "tau_f_s": tau_f, "steps": steps, "info": case.info,
            "note": "per-call prices measured IN this run (synced timers); t_other = host control flow, vector algebra, "
                    "Arnoldi bookkeeping (the untimed rest)"}
-    os.makedirs(a.out, exist_ok=True)
-    p = os.path.join(a.out, "PROFILE__%s__%s__x%s.json" % (a.case, a.scheme, ("%g" % M).replace(".", "p")))
-    json.dump(S5.jsonable(out), open(p, "w"), indent=1)
+    p = p_out
+    md = ["# Step profile: %s, %s, M = %g (dt = %.6g), %s" % (a.case, a.scheme, M, dt, out["gpu"]), "",
+          "Per step: the measured step time, the share timed by the per-component timers, Cmeas_step = sum of counts x "
+          "the per-call prices measured in this run / one f, Cwall_step = step time / one f.", "",
+          "| step | kind | t | step s | timed share | Cmeas_step | Cwall_step |", "|---|---|---|---|---|---|---|"]
+    for i, s_ in enumerate(steps):
+        md.append("| %d | %s | %.6g | %.4f | %s | %s | %s |" % (
+            i, s_["kind"], s_["t"], s_["t_step_s"], CO.fmt(s_.get("timed_share"), "%.2f"),
+            CO.fmt(s_.get("Cmeas_step"), "%.1f"), CO.fmt(s_.get("Cwall_step"), "%.1f")))
+    _atomic_text(os.path.join(P, "md", stem + ".md"), "\n".join(md) + "\n")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    S5.write_json_atomic(p, out)                              # the json last: it is the finished marker
     body = [s for s in steps if s["kind"] not in ("start",)]
     for s in steps:
         print("== %-10s t %.5g  t_step %.3f s  timed %.0f%%  Cmeas_step %s  Cwall_step %s" % (
@@ -211,6 +560,25 @@ def cmd_profile(a):
             sum(s["Cmeas_step"] for s in body) / len(body), sum(s["Cwall_step"] for s in body) / len(body), 1e3 * tau_f))
     print("== profile written:", p)
     return 0 if str(status).startswith("ok") else 1
+
+
+class CountingFields:
+    """the run's Fields with a call count on kappa / speed (every other attribute is the wrapped object's)"""
+
+    def __init__(self, f):
+        self._f = f
+        self.n = {"kappa": 0, "speed": 0}
+
+    def __getattr__(self, k):
+        return getattr(self._f, k)
+
+    def kappa(self, u):
+        self.n["kappa"] += 1
+        return self._f.kappa(u)
+
+    def speed(self, u):
+        self.n["speed"] += 1
+        return self._f.speed(u)
 
 
 def charged_keys(case, nsteps=3):
@@ -228,7 +596,9 @@ def charged_keys(case, nsteps=3):
         sch = R3.RHEM3(case.prob, **kw)
         r = M3.march(sch, case.u0, case.t0, dt, t_end, start=case.spec["start"], on_step=lambda S, rec, u: case.prob.take(),
                      on_start=lambda S, recs: case.prob.take(), on_fail=lambda ex, info: case.prob.take())
-        keys[tag] = {"status": r["status"], "keys": sorted(sch.led.totals_by_key())}
+        tot = sch.led.totals_by_key()
+        keys[tag] = {"status": r["status"], "keys": sorted(tot),
+                     "_totals": {"kappa": tot.get("kappa", 0), "speed": tot.get("speed", 0)}}
 
     run3("rhem3 defaults")
     run3("rhem3 measured fallback, L at every iterate", fallback="measured", L_at="iterate", pred="quintic")
@@ -238,7 +608,11 @@ def charged_keys(case, nsteps=3):
                                                                                    name="P1_small_full"))
     nets["est_net"].meta.setdefault("mu", [0.0] * 9)      # untrained: identity standardisation (keys only, no numbers)
     nets["est_net"].meta.setdefault("sd", [1.0] * 9)
-    run3("rhem3 with pass / estimator / predictor nets", fields=fields, est="ml", pred="ml3", **nets)
+    cf = CountingFields(fields)
+    run3("rhem3 with pass / estimator / predictor nets", fields=cf, est="ml", pred="ml3", **nets)
+    led = keys["rhem3 with pass / estimator / predictor nets"]
+    led["field_calls"] = dict(cf.n)                       # every kappa / speed evaluation of the run ...
+    led["field_charges"] = dict(led.pop("_totals"))       # ... must be one charged 'kappa' / 'speed' (none inside feat)
     sch = A3.ARK3(case.prob)
     r = A3.march(sch, case.u0, case.t0, dt, nsteps, on_step=lambda k, t, u: case.prob.take())
     keys["ark3"] = {"status": r["status"], "keys": sorted(sch.led.totals_by_key())}
@@ -248,23 +622,56 @@ def charged_keys(case, nsteps=3):
 
 
 def priced_keys(case, nets):
+    """(priced key set, field evaluations made INSIDE the feat[...] price callables): a feat[...] price must contain no
+    kappa / speed evaluation, which have their own keys (no double pricing)"""
     from integrators.tools import prices3d as PR
     from ml3d import nnprice
-    extra = nnprice.price_callables(case.prob, case.u0, nets=list(nets.values()), h=case.h)
-    k, _ = PR.price_keys(case.prob, case.u0, case.h, fields=_fields(case), extra=extra)
-    return set(k)
+    cf = CountingFields(_fields(case))
+    extra = nnprice.price_callables(case.prob, case.u0, nets=list(nets.values()), h=case.h, fields=cf)
+    k, solve_keys = PR.price_keys(case.prob, case.u0, case.h, fields=_fields(case), extra=extra)
+    k = set(k) | set(solve_keys)
+    inside = {}
+    for key, fn in extra.items():
+        if key.startswith("feat["):
+            n0 = dict(cf.n)
+            LG.block(fn())
+            inside[key] = {f: cf.n[f] - n0[f] for f in cf.n}
+    return set(k), inside
 
 
 def cmd_keys(a):
     case = S5.Case(a.case)
     ch, nets = charged_keys(case)
-    pk = priced_keys(case, nets)
+    pk, inside = priced_keys(case, nets)
     bad = {}
     for tag, d in ch.items():
+        d.pop("_totals", None)
         miss = sorted(k for k in d["keys"] if k not in pk and k not in LG.INFO_KEYS)
         print("== %-45s %s: %d keys, unpriced %s" % (tag, d["status"], len(d["keys"]), miss or "none"))
         if miss:
             bad[tag] = miss
+        if "field_calls" in d:                            # scheme side: no field evaluation outside its own key
+            same = d["field_calls"] == d["field_charges"]
+            print("== no double pricing (scheme): kappa / speed evaluations %s == charged %s: %s"
+                  % (d["field_calls"], d["field_charges"], same))
+            if not same:
+                bad[tag + " double pricing"] = d["field_calls"]
+    # the solves are priced per iteration: every solving path charges GMRES iterations (priced) beside its overheads,
+    # the V-cycle count stays informational, and no iteration rescaling exists in the cost code
+    sv = [t for t, d in ch.items() if any(k.startswith("solve_") for k in d["keys"])]
+    per_it = all(any(k.startswith("gmres_it_") for k in ch[t]["keys"]) for t in sv)
+    inner_priced = all(k in pk for k in ("gmres_it_r", "gmres_it_c", "solve_setup_r", "solve_setup_c"))
+    vinfo = all(k in LG.INFO_KEYS and k not in pk for k in ("vcycle_r", "vcycle_c"))
+    noscale = not hasattr(CO, "iteration_scaled")
+    print("== solves priced per iteration: GMRES iterations charged on every solving path %s, iteration / set-up keys "
+          "priced %s, V-cycles informational only %s, no iteration rescaling %s" % (per_it, inner_priced, vinfo, noscale))
+    if not (per_it and inner_priced and vinfo and noscale):
+        bad["solve pricing"] = dict(per_it=per_it, inner_priced=inner_priced, vinfo=vinfo, noscale=noscale)
+    dbl = {k: v for k, v in inside.items() if any(v.values())}
+    print("== no double pricing (prices): kappa / speed evaluations inside the feat[...] price callables %s: %s"
+          % (inside, "none" if not dbl else dbl))
+    if dbl:
+        bad["feat prices"] = dbl
     print("== priced keys:", sorted(pk))
     return 1 if bad else 0
 
@@ -275,22 +682,37 @@ def main():
     p = sp.add_parser("prices")
     p.add_argument("--case", required=True, choices=sorted(S5.CASES))
     p.add_argument("--state", default="mid")
-    p.add_argument("--nets", action="store_true")
-    p.add_argument("--out", required=True)
+    p.add_argument("--untrained-nets", action="store_true", help="add untrained default nets (studies only)")
+    p.add_argument("--force", action="store_true", help="re-measure even when a table of this case exists")
     r = sp.add_parser("recost")
     r.add_argument("--runs", required=True)
-    r.add_argument("--prices", required=True)
-    r.add_argument("--out", required=True)
+    r.add_argument("--prices", default="", help="price root (default: <root>/prices/<campaign>)")
     r.add_argument("--strict", action="store_true")
     q = sp.add_parser("profile")
     q.add_argument("--case", required=True, choices=sorted(S5.CASES))
     q.add_argument("--scheme", default="rhem3", choices=("rhem3", "ark3"))
     q.add_argument("--M", required=True)
-    q.add_argument("--out", required=True)
+    n = sp.add_parser("netprices")
+    n.add_argument("--case", required=True, help="a case, or a comma-separated list (one process per case)")
+    n.add_argument("--models", default="", help="comma-separated trained model folders (manifest + weights)")
+    n.add_argument("--models-root", default=os.environ.get("ML3D_MODELS", ""), help="folder holding the model folders")
+    n.add_argument("--names", default="n2_dil4_full,n2_dil4_sep,n2_dil4_full_loop,n3_v1,est2_v1,p1_small",
+                   help="model folder names under --models-root (a not-yet-trained one is skipped)")
+    n.add_argument("--state", default="mid")
+    n.add_argument("--replace", action="store_true")
+    g = sp.add_parser("scaling")
+    g.add_argument("--case", required=True, choices=sorted(S5.CASES))
+    g.add_argument("--N", default="32,64,128")
+    gr = sp.add_parser("scaling-report")
     k = sp.add_parser("keys")
     k.add_argument("--case", required=True, choices=sorted(S5.CASES))
+    for x in (p, r, q, n, g, gr, k):
+        x.add_argument("--root", "--out", dest="root", default=S5DIR,
+                       help="experiments/S5_3d (outputs by the rule <what>/<campaign>/<sub>)")
+        x.add_argument("--campaign", default=CAMPAIGN)
     a = ap.parse_args()
-    sys.exit({"prices": cmd_prices, "recost": cmd_recost, "profile": cmd_profile, "keys": cmd_keys}[a.cmd](a))
+    sys.exit({"prices": cmd_prices, "recost": cmd_recost, "profile": cmd_profile, "keys": cmd_keys,
+              "netprices": cmd_netprices, "scaling": cmd_scaling, "scaling-report": cmd_scaling_report}[a.cmd](a))
 
 
 if __name__ == "__main__":

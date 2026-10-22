@@ -153,6 +153,10 @@ OPTIONS = {
     "first": "tight",              # first three-step step after a start: 'tight' (damped Newton) | 'estimate' (1-D)
     "tight_guess": "pred",         # 'pred' | 'u_n'  (Newton guess on the tight step)
     "cap_action": "fail",          # 60 passes reached: 'fail' (StepFail) | 'accept' (1-D: keep the last iterate)
+    "newton": "on",                # 'on' | 'off' (Sanaa 2026-10-22): 'off' = no Newton anywhere (passes, start, first
+                                   # step): Picard with L at the iterate; StepFail on non-contraction (see NO_NEWTON)
+    "slow_passes": 2,              # newton 'off': this many consecutive passes with a measured rate > picard_rate fail
+    "rules": "3d",                 # '3d' | '1d' (Sanaa 2026-10-22, refined): '1d' = the 1-D data lane EXACTLY (RULES_1D)
     "check_admissible": True,      # admissibility after every pass (3-D production); False = the 1-D loop
     "newton_tol": 1e-9,
     "est": "exact",                # 'exact' | 'ml' (needs est_net)
@@ -162,9 +166,103 @@ OPTIONS = {
 }
 
 
+# Sanaa 2026-10-22: the option set of every S5 arm and of the ml3d lane (data generation and runs): NO Newton anywhere,
+# L re-formed once per OUTER Picard pass at the current iterate (never per inner Krylov iteration), the 1-D stop rule
+# q/(1-q)|d| <= theta e_prev; a step whose passes do not contract (measured rate > 0.9 on two consecutive passes, or 60
+# passes above tolerance) fails -> the production halving rule (scheme/march3.py: dt halved, at most 3 times)
+NO_NEWTON = {"newton": "off", "L_at": "iterate", "fallback": "measured", "picard_rate": 0.9, "stop_bound": "exact",
+             "cap_action": "fail"}
+
+
+# Sanaa 2026-10-22 (refined ruling): the 1-D data lane EXACTLY (HOI ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/data.py:
+# REGISTRY['rHEM3'] = RHEM3(solver='hybrid') + BASE_OPTS(picard_rate 0.9, stop_bound 'exact'), advance(start='ramp')):
+# rational predictor, first step = estimate at the predictor then Picard, L re-formed at the iterate after every pass +
+# the slow-rate refresh (rate > 0.9: refresh L at the iterate, redo the pass, at most max_refresh = 3), theta 0.1, pass
+# cap 60 (the iterate kept), NO Newton anywhere; a step whose passes do not contract (or that ends non-finite /
+# inadmissible / blown up) is REDONE as one-step-member sub-steps h/16, h/16, h/8, h/4, h/2 (Picard, L refreshed; a
+# failing sub-step halved, depth <= 4; counter n_subfb, e_prev reset, no records); start 'ramp1d' (march3) = the 1-D
+# _ramp_history(t0, u0, dt, 3).  The one difference: the shifted solves are MG-GMRES to 1e-10 (1-D: exact, banded).
+RULES_1D = {"rules": "1d", "pred": "rational", "first": "estimate", "L_at": "iterate", "fallback": "measured",
+            "newton_switch": False, "picard_rate": 0.9, "stop_bound": "exact", "cap_action": "accept",
+            "check_admissible": False}       # Newton never runs: measured rule + newton_switch False + no tight steps
+START_TOL_1D = 1e-7            # 1-D _one_step_solve start_tol
+START_MAX_REFRESH_1D = 3       # start_max_refresh
+START_REFRESH_RATE_1D = 0.2    # start_refresh_rate
+SUBSTEP_SIZES_1D = (1.0 / 16, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2)
+
+
+def _solve_strict(E, blocks, order, extra_order_at_zero=True):
+    """HOI integrators/sanaa/coefficients._solve_strict, statement for statement (the numerators of a member)"""
+    import numpy as np
+
+    def _pmul(a, b):
+        out = [0.0] * (len(a) + len(b) - 1)
+        for i, ai in enumerate(a):
+            for j, bj in enumerate(b):
+                out[i + j] += ai * bj
+        return out
+    sizes = [d + 1 for _, d, _, _ in blocks]
+    nunk = sum(sizes)
+    D = len(E) + 2
+    rows, rhs = [], []
+    kmax = order + 1 if extra_order_at_zero else order
+    for k in range(kmax):
+        def u(s_):
+            return [s_ ** k if k > 0 else 1.0]
+
+        def N(s_):
+            return [(k * s_ ** (k - 1) if k >= 1 else 0.0), -(s_ ** k if k > 0 else 1.0)]
+
+        def Nd(s_):
+            return [(k * (k - 1) * s_ ** (k - 2) if k >= 2 else 0.0), -(k * s_ ** (k - 1) if k >= 1 else 0.0)]
+        A = np.zeros((D, nunk))
+        off = 0
+        for (name, d, s_, kind), n in zip(blocks, sizes):
+            mult = {'u': u, 'N': N, 'Nd': Nd}[kind](s_)
+            for i in range(n):
+                for j, mj in enumerate(mult):
+                    if i + j < D:
+                        A[i + j, off + i] -= mj
+            off += n
+        b = np.zeros(D)
+        for i, v in enumerate(_pmul(list(E), u(1))):
+            b[i] = -v
+        if k < order:
+            rows.append(A)
+            rhs.append(b)
+        else:
+            rows.append(A[:1])
+            rhs.append(b[:1])
+    A = np.vstack(rows)
+    b = np.concatenate(rhs)
+    sol, _, rank, _ = np.linalg.lstsq(A, b, rcond=None)
+    resid = np.linalg.norm(A @ sol - b)
+    if rank < nunk or resid > 1e-9:
+        raise ValueError("strict-accuracy system not uniquely solvable (rank %d/%d, residual %.1e)" % (rank, nunk, resid))
+    out, off = {}, 0
+    for (name, d, s_, kind), n in zip(blocks, sizes):
+        out[name] = [float(v) for v in sol[off:off + n]]
+        off += n
+    return out
+
+
+def one_step_1d(E):
+    """HOI coefficients.one_step(E): the one-step member's numerators for the denominator E (the 1-D start member of
+    rHEM3 uses E = the Pade (2,3) denominator)"""
+    blocks = [('P', 4, 0.0, 'u'), ('EW1', 4, 1.0, 'N'), ('EW0', 3, 0.0, 'N'), ('EWd0', 2, 0.0, 'Nd'), ('EWd1', 3, 1.0, 'Nd')]
+    return _solve_strict(E, blocks, order=4)
+
+
+ONE1D = one_step_1d(C3["E"])
+
+
+class _OneStepFail(Exception):
+    """the 1-D RuntimeError of a one-step-member solve (-> the sub-step is halved)"""
+
+
 class Counters3(R2.Counters):
     KEYS = R2.Counters.KEYS + ("n_pass", "n_Lrefresh", "n_Lform", "n_predfb", "n_predguard", "n_firstest", "n_NN",
-                               "n_MAC", "n_feat", "n_est_check")
+                               "n_MAC", "n_feat", "n_est_check", "n_subfb", "n_starthalve", "n_rampsteps", "n_inadm")
 
 
 def _size(a):
@@ -217,8 +315,11 @@ class RHEM3(R2.RHEM2):
         for k in opts:
             if k not in OPTIONS:
                 raise ValueError("RHEM3: unknown option %r (offered: %s)" % (k, ", ".join(sorted(OPTIONS))))
+        if opts.get("rules") == "1d":                    # the 1-D data-lane option set, explicit options on top
+            opts = dict(RULES_1D, **opts)
         self.o = dict(OPTIONS, **opts)
         o = self.o
+        assert o["rules"] in ("3d", "1d"), o["rules"]
         assert o["pred"] in ("rational", "quintic", "ml3"), o["pred"]
         assert o["stop_bound"] in STOP_BOUNDS, o["stop_bound"]
         assert o["fallback"] in ("predicted", "measured"), o["fallback"]
@@ -226,6 +327,7 @@ class RHEM3(R2.RHEM2):
         assert o["first"] in ("tight", "estimate"), o["first"]
         assert o["tight_guess"] in ("pred", "u_n"), o["tight_guess"]
         assert o["cap_action"] in ("fail", "accept"), o["cap_action"]
+        assert o["newton"] in ("on", "off"), o["newton"]
         assert o["est"] in ("exact", "ml"), o["est"]
         if o["pred"] == "ml3":
             assert pred_net is not None, "pred='ml3' needs pred_net"
@@ -244,6 +346,7 @@ class RHEM3(R2.RHEM2):
         self.e_log, self.e_check = [], []
         self._nest = 0
         self._q_meas = None
+        self.noncontract = []                            # newton 'off': every non-contraction event (t, loop, pass, rate)
         self._kern = self._build_kernels()
 
     # ------------------------------------------------------------------------------------------- kernels (jitted on jax)
@@ -299,14 +402,13 @@ class RHEM3(R2.RHEM2):
         kind = "c" if cplx else "r"
         ss = getattr(self.prob_raw, "solves", None)
         n0 = len(ss) if isinstance(ss, list) else None
+        fresh = LG.setup_is_fresh(self.L, g, dt)
         with self.led.component("einv"):
             with self.led.atomic("solve_" + kind):
                 w = self.timer.time("solve_" + kind, R2.RHEM2.solve, self, g, v, dt, tan)
             ss = getattr(self.prob_raw, "solves", None)
-            if n0 is not None and isinstance(ss, list) and len(ss) > n0:
-                s = ss[-1]
-                self.led.info("vcycle_" + kind, int(s.get("vcycles") or 0))
-                self.led.info("gmres_it_" + kind, int(s.get("vcycles") or 0) if not s.get("fixed") else 0)
+            rec = ss[-1] if (n0 is not None and isinstance(ss, list) and len(ss) > n0) else None
+            LG.charge_solve_inner(self.led, kind, rec, fresh)
         return w
 
     def kappa(self, u):
@@ -498,6 +600,8 @@ class RHEM3(R2.RHEM2):
         t0w = time.perf_counter()
         self._att = None
         base = {"kind": "three_step", "t": S["t"] + dt, "t_from": S["t"], "dt": dt, "tight": bool(tight)}
+        if self.o["rules"] == "1d":
+            return self._step_1d(S, dt, s0, l0, t0w)
         try:
             S2, rec = self._step_body(S, dt, tight)
         except StepFail as ex:
@@ -508,6 +612,166 @@ class RHEM3(R2.RHEM2):
         rec["ledger"] = _ckeys(self.led.diff(l0))
         rec["wall_s"] = time.perf_counter() - t0w
         return S2, rec
+
+    def _step_1d(self, S, dt, s0, l0, t0w):
+        """1-D RHEM2._step_body: the formula step; on failure (no contraction, a non-finite / blown-up / inadmissible
+        state) the macro step is redone as one-step-member sub-steps (SUBSTEP_SIZES_1D x dt); the history stays uniform"""
+        p, xp = self.p, self.p.xp
+        nrec0 = len(self.record) if self.record is not None else 0
+        npr0 = len(self.record_passes) if self.record_passes is not None else 0
+        reason = None
+        try:
+            S2, rec = self._step_body(S, dt, False)
+            u = S2["u"]
+            ok = bool(xp.all(xp.isfinite(u)))
+            if ok and p.norm(u) <= 1e6 * (1.0 + p.norm(S["u"])) and p.admissible(u):
+                rec.update(self.cnt.diff(s0))
+                rec["ledger"] = _ckeys(self.led.diff(l0))
+                rec["wall_s"] = time.perf_counter() - t0w
+                rec["substep_fallback"] = False
+                return S2, rec
+            self.cnt.d["n_inadm"] += 1
+            reason = "accepted state non-finite, blown up or inadmissible"
+        except StepFail as ex:
+            reason = str(ex)
+        self._att = None
+        if self.record is not None:                      # training records: accepted formula steps only
+            del self.record[nrec0:]
+        if self.record_passes is not None:
+            del self.record_passes[npr0:]
+        self.cnt.d["n_subfb"] += 1
+        un, tt = S["u"], S["t"]
+        u = un
+        self._den = "Q23"
+        for frac in SUBSTEP_SIZES_1D:
+            u = self._onestep_1d(u, tt, frac * dt)
+            tt += frac * dt
+            self.cnt.d["n_rampsteps"] += 1
+        t1 = S["t"] + dt
+        f1 = self.f(u, t1)
+        Jf1 = self.jvp(u, f1, t1) + self.ft(u, t1)
+        lst = getattr(self, "_last_st", None) or {}          # the 1-D carried rates live on the scheme: the failed
+        S2 = {"u": u, "um": un, "uq": S["um"], "f": f1, "fm": S["f"], "fq": S["fm"], "Jf": Jf1, "t": t1,   # attempt's
+              "e_prev": None, "crate": lst.get("crate", S.get("crate", 1.0)),                          # updates stay
+              "crate_p": lst.get("crate_p", S.get("crate_p", 1.0))}
+        rec = {"t": t1, "dt": dt, "status": "accepted", "kind": "three_step_substep_fallback", "t_from": S["t"],
+               "substep_fallback": True, "fallback_reason": reason, "e_est": None, "npass": 0, "stop": "substeps",
+               "modes": [], "rho": [], "rates": []}
+        rec.update(self.cnt.diff(s0))
+        rec["ledger"] = _ckeys(self.led.diff(l0))
+        rec["wall_s"] = time.perf_counter() - t0w
+        return S2, rec
+
+    # ------------------------------------------------------------------------------------------- the 1-D start member
+    def _onestep_1d(self, u0, t0, h, depth=0):
+        """1-D RHEM2._one_step: one step of the one-step member (Pade (2,3) denominator, numerators one_step_1d) solved by
+        _onestep_1d_solve; a failed or inadmissible solve halves the sub-step (depth <= 4), counted n_starthalve"""
+        p, xp = self.p, self.p.xp
+        try:
+            u = self._onestep_1d_solve(u0, t0, h)
+            if bool(xp.all(xp.isfinite(u))) and p.admissible(u):
+                return u
+            raise _OneStepFail("start: inadmissible state")
+        except (_OneStepFail, FloatingPointError, ValueError) as ex:
+            if depth >= 4:
+                raise self._fail("one-step member failed after 4 halvings at t %.6g (%s)" % (t0, ex),
+                                 {"k": None, "mode": "one_step", "dt": h})
+            self.cnt.d["n_starthalve"] += 1
+            uh = self._onestep_1d(u0, t0, 0.5 * h, depth=depth + 1)
+            return self._onestep_1d(uh, t0 + 0.5 * h, 0.5 * h, depth=depth + 1)
+
+    def _onestep_1d_solve(self, u0, t0, h):
+        """1-D RHEM2._one_step_solve, solver 'production' without start_newton: f-form residual of the one-step member;
+        guess 'auto' (Taylor-2 unless its second-order term is not small, then the rational guess, one action);
+        Picard passes, L refreshed at the iterate on pass 0 and when the rate exceeds 0.2 (at most 3 refreshes); stop
+        min(1, rate) |du| <= 1e-7 (1 + |u^P|); a rate above picard_rate after the refreshes, or 60 passes -> _OneStepFail"""
+        p, o = self.p, self.o
+        O = ONE1D
+        P1, EW1_, EW0_, EWd0, EWd1 = O["P"], O["EW1"], O["EW0"], O["EWd0"], O["EWd1"]
+        t1 = t0 + h
+        f0 = self.f(u0, t0)
+        Ndf0 = self.jvp(u0, f0, t0) + self.ft(u0, t0)
+        box = {}
+
+        def setup(Lu):
+            self.setL(Lu)
+            box["r"] = self._hornerX(h, self._comb([(P1, u0, 1.0), (EW0_, f0, h), ([0.0] + list(EW0_), u0, -1.0),
+                                                    (EWd0, Ndf0, h * h), ([0.0] + list(EWd0), f0, -h)]))
+
+        def G(u):
+            fu = self.f(u, t1)
+            Jfu = self.jvp(u, fu, t1) + self.ft(u, t1)
+            return u - self.einv(box["r"] + self._hornerX(h, self._comb(
+                [(EW1_, fu, h), ([0.0] + list(EW1_), u, -1.0), (EWd1, Jfu, h * h), ([0.0] + list(EWd1), fu, -h)])), h)
+        setup(u0)
+        if p.norm(0.5 * h * h * Ndf0) <= 0.2 * p.norm(h * f0) + 1e-12 * (1.0 + p.norm(u0)):
+            uP = u0 + h * f0 + 0.5 * h * h * Ndf0
+        else:
+            uP = self.einv(box["r"] + self._hornerX(h, self._comb(
+                [(EW1_, f0, h), ([0.0] + list(EW1_), u0, -1.0), (EWd1, Ndf0, h * h), ([0.0] + list(EWd1), f0, -h)])), h)
+        if not p.admissible(uP):
+            uP = u0
+        u = uP
+        nu = 1.0 + p.norm(u)
+        g = G(u)
+        nd_prev, refreshed, want_refresh = 0.0, 0, False
+        for it in range(PASS_CAP):
+            du = -1.0 * g
+            nd = p.norm(du)
+            rate = nd / nd_prev if it > 0 and nd_prev > 0 else 1.0
+            if it > 0 and rate > o["picard_rate"] and refreshed >= START_MAX_REFRESH_1D:
+                self.noncontract.append({"t": float(t1), "loop": "one-step member", "pass": it, "rate": float(rate),
+                                         "rule": "rate > %g after %d refreshes" % (o["picard_rate"], refreshed)})
+                raise _OneStepFail("start: functional corrections do not contract")
+            elif refreshed < START_MAX_REFRESH_1D and ((it > 0 and rate > START_REFRESH_RATE_1D) or it == 0):
+                want_refresh = True
+            self.cnt.d["n_corr"] += 1
+            self.cnt.d["n_corr_func"] += 1
+            u = u + du
+            if not bool(p.xp.all(p.xp.isfinite(u))):
+                raise _OneStepFail("start corrections diverged")
+            if min(1.0, rate) * nd <= START_TOL_1D * nu:
+                return u
+            if want_refresh:
+                refreshed += 1
+                self.cnt.d["n_Lrefresh"] += 1
+                setup(u)
+                want_refresh = False
+            nd_prev = nd
+            g = G(u)
+        raise _OneStepFail("start corrections did not converge in %d iterations" % PASS_CAP)
+
+    def start_ramp1d(self, u0, t0, dt):
+        """the 1-D practical start of the three-level member (RHEM2._ramp_history(t0, u0, dt, 3), defaults K = 4,
+        start_skip 1, start_ramp 'fixed', start_half 'onestep', start_halves True): one-step-member sub-steps dt/16, dt/16,
+        dt/8, dt/4, dt/2 to t0 + dt, then two macro steps of two half-steps each; the levels t0 + dt, t0 + 2 dt, t0 + 3 dt.
+        Returns (S at t0 + 3 dt, records)."""
+        s0, t0w = self.cnt.snap(), time.perf_counter()
+        self._den = "Q23"
+        hs = [dt / 16, dt / 16, dt / 8, dt / 4, dt / 2]
+        u, t = u0, t0
+        with self.led.component("start"):
+            for hh in hs:
+                u = self._onestep_1d(u, t, hh)
+                t += hh
+                self.cnt.d["n_rampsteps"] += 1
+            levels = [(t0, u0), (t0 + dt, u)]
+            for k in range(2):
+                tk = t0 + (k + 1) * dt
+                uk = levels[-1][1]
+                uh = self._onestep_1d(uk, tk, 0.5 * dt)
+                uk2 = self._onestep_1d(uh, tk + 0.5 * dt, 0.5 * dt)
+                self.cnt.d["n_rampsteps"] += 2
+                levels.append((tk + dt, uk2))
+            (tq, uq), (tm, um), (tn, un) = levels[-3:]
+            fq, fm, fn = self.f(uq, tq), self.f(um, tm), self.f(un, tn)
+            Jfn = self.jvp(un, fn, tn) + self.ft(un, tn)
+        rec = {"start": "ramp1d", "start_rule": "ramp1d", "kind": "start_ramp1d", "status": "accepted", "t": tn,
+               "levels_t": [tq, tm, tn], "wall_s": time.perf_counter() - t0w}
+        rec.update(self.cnt.diff(s0))
+        S = {"u": un, "um": um, "uq": uq, "f": fn, "fm": fm, "fq": fq, "Jf": Jfn, "t": tn, "e_prev": None,
+             "crate": 1.0, "crate_p": 1.0}
+        return S, [rec]
 
     def _fail3(self, msg, info):
         return self._fail(msg, info)
@@ -524,7 +788,7 @@ class RHEM3(R2.RHEM2):
         if first and o["first"] == "tight":
             tight = True
         E, P, EW1, EW0, EWm1, EWm2, EWd, EWOM = (HEM3[k] for k in ("E", "P", "EW1", "EW0", "EWm1", "EWm2", "EWd", "EWom"))
-        st = {"e_prev": e_prev, "crate_p": crate_p, "crate": crate, "q_meas": self._q_meas, "pass_buf": [],
+        st = self._last_st = {"e_prev": e_prev, "crate_p": crate_p, "crate": crate, "q_meas": self._q_meas, "pass_buf": [],
               "dup_prev": None, "du_prev": None, "net_corr": 0.0, "tight_res": float("nan"), "stop": {}}
         e_prev_step = e_prev
         crate_start = crate_p
@@ -646,7 +910,23 @@ class RHEM3(R2.RHEM2):
         uP0 = uP
 
         # ---------------- tight first step (3-D production) ----------------
-        if tight:
+        if tight and o["newton"] == "off":
+            # the first three-step step after a start, tight WITHOUT Newton: Picard passes, L at the iterate every pass,
+            # to |d| <= 1e-9 (1 + |u^P|) (theta = 0 removes the estimate test; e_prev is a placeholder never used)
+            Sd[0] = setup(uP)
+            stt = dict(st, e_prev=1.0, stop={})
+            keep = (o["L_at"], o["newton_tol"])
+            o["L_at"], o["newton_tol"] = "iterate", TIGHT
+            try:
+                u = self._passes(uP, False, stt, Sd, setup, use, G, un, h, tn, tn1, 0.0, what="first three-step step")
+            finally:
+                o["L_at"], o["newton_tol"] = keep
+            crate_p = stt["crate_p"]
+            st["pass_buf"], st["tight_res"] = stt["pass_buf"], stt["tight_res"]
+            ninfo = {"corr": stt.get("hist", []), "stop": "tight_picard"}
+            npass_step = stt.get("npass_step", 0)
+            stop_kind = "tight_picard"
+        elif tight:
             d = setup(uP)
             Sd[0] = d
             with self.led.component("newton"):
@@ -793,8 +1073,10 @@ class RHEM3(R2.RHEM2):
                 raise _PredFallback()
             raise
 
-    def _passes(self, uP, fb_on_switch, st, Sd, setup, use, G, un, h, tn, tn1, theta):
-        """the 1-D corrections loop (rhem3._step_core.corrections), with the 3-D 'predicted' Newton switch"""
+    def _passes(self, uP, fb_on_switch, st, Sd, setup, use, G, un, h, tn, tn1, theta, what="passes"):
+        """the 1-D corrections loop (rhem3._step_core.corrections), with the 3-D 'predicted' Newton switch; newton
+        'off': Picard only, StepFail when the measured rate exceeds picard_rate on `slow_passes` consecutive passes or at
+        the pass cap above tolerance (both recorded in self.noncontract)"""
         p, xp, o = self.p, self.p.xp, self.o
         n = _size(uP)
         st["stop"].clear()
@@ -814,8 +1096,10 @@ class RHEM3(R2.RHEM2):
         n_newton = 0
         picard_rate = o["picard_rate"]
         La = o["L_at"]
+        noN = o["newton"] == "off"
+        slow = 0
         st["refreshed"] = 0
-        self._att = {"loop": "passes", "corr": hist, "fail_corr": None}
+        self._att = {"loop": what, "corr": hist, "fail_corr": None}
         for it in range(PASS_CAP):
             self.cnt.d["n_corr"] += 1
             rho_pred = None
@@ -826,7 +1110,22 @@ class RHEM3(R2.RHEM2):
                 ndp = p.norm(dup)
                 self._V("scale", n)
                 rho = (ndp / nd_prev if nd_prev > 0 else 0.0) if it > 0 else 0.0
-                if o["fallback"] == "predicted":
+                if noN:
+                    if it > 0 and rho > picard_rate:
+                        if tmode and nd_prev <= 1e3 * self.pass_tight * nu:
+                            st["tight_res"] = nd_prev / nu
+                            st["npass_step"] = it
+                            return u
+                        slow += 1
+                        if slow >= int(o["slow_passes"]):
+                            ev = {"t": float(tn1), "loop": what, "pass": it, "rate": float(rho),
+                                  "rule": "rate > %g on %d consecutive passes" % (picard_rate, slow)}
+                            self.noncontract.append(ev)
+                            raise self._fail3("%s do not contract: %s (pass %d, rate %.3g)" % (what, ev["rule"], it, rho),
+                                              dict(ev, k=it, mode=mode))
+                    else:
+                        slow = 0
+                elif o["fallback"] == "predicted":
                     if ndp > 0.0:
                         self.cnt.d["n_rho"] += 1
                         with self.led.component("pass"):
@@ -972,9 +1271,168 @@ class RHEM3(R2.RHEM2):
         st["npass_step"] = PASS_CAP
         st["refreshed"] = refreshed
         st["stop"]["kind"] = "cap"
-        if o["cap_action"] == "accept":
+        if noN:
+            self.noncontract.append({"t": float(tn1), "loop": what, "pass": PASS_CAP, "rate": float("nan"),
+                                     "rule": "%d passes above tolerance" % PASS_CAP})
+        if o["cap_action"] == "accept" and not noN:
             return u
         raise self._fail3("no convergence in %d passes" % PASS_CAP, {"k": None, "mode": "cap_reached", "cap": PASS_CAP})
+
+    # ------------------------------------------------------------------------------------------- start without Newton
+    def _picard_tight(self, uP, t1, dt, W1, Wd, rterms_fn, what):
+        """a start solve WITHOUT Newton: Picard passes u <- u - G(u) (N-form residual of the given member), L re-formed at
+        the current iterate before every pass, to |d| <= 1e-9 (1 + |u^P|); StepFail when the measured rate exceeds
+        picard_rate on `slow_passes` consecutive passes or after PASS_CAP passes (recorded in self.noncontract).
+        rterms_fn(): the member's right side terms at the CURRENT L (they depend on L through N = f - L u)."""
+        p, o = self.p, self.o
+        u = uP
+        nu = 1.0 + p.norm(uP)
+        nd_prev, slow = 0.0, 0
+        hist = []
+        self._att = {"loop": what, "corr": hist, "fail_corr": None}
+        for k in range(PASS_CAP):
+            self.setL(u)                                 # L at the current iterate, once per pass
+            r = self.horner(rterms_fn(), dt)
+            G, _ = self.resid(u, t1, dt, r, W1, Wd)
+            d = -1.0 * G
+            nd = p.norm(d)
+            rate = nd / nd_prev if (k > 0 and nd_prev > 0) else 0.0
+            if k > 0 and rate > o["picard_rate"]:
+                slow += 1
+                if slow >= int(o["slow_passes"]):
+                    ev = {"t": float(t1), "loop": what, "pass": k, "rate": float(rate),
+                          "rule": "rate > %g on %d consecutive passes" % (o["picard_rate"], slow)}
+                    self.noncontract.append(ev)
+                    raise self._fail("%s does not contract: %s (pass %d, rate %.3g)" % (what, ev["rule"], k, rate),
+                                     dict(ev, k=k, mode="picard"))
+            else:
+                slow = 0
+            u = u + d
+            self.cnt.d["n_corr"] += 1
+            self.cnt.d["n_corr_func"] += 1
+            self.cnt.d["n_pass"] += 1
+            hist.append({"k": k, "mode": "picard", "du": nd, "rate": rate, "gmres_its": 0})
+            if not bool(p.xp.all(p.xp.isfinite(u))):
+                raise self._fail("%s diverged at pass %d" % (what, k), {"k": k, "mode": "picard"})
+            if not p.admissible(u):
+                raise self._fail("%s: inadmissible iterate at pass %d" % (what, k), {"k": k, "mode": "picard", "du": nd})
+            if nd <= TIGHT * nu:
+                return u, {"corr": hist, "stop": "tight_picard"}
+            nd_prev = nd
+        ev = {"t": float(t1), "loop": what, "pass": PASS_CAP, "rate": float("nan"),
+              "rule": "%d passes above tolerance" % PASS_CAP}
+        self.noncontract.append(ev)
+        raise self._fail("%s: %s" % (what, ev["rule"]), dict(ev, k=None, mode="cap_reached"))
+
+    def _member_picard(self, u0, t0, dt, f0=None, Jf0=None):
+        """one step of the two-step package's one-step member (its coefficients S_*, E3 denominator), solved WITHOUT
+        Newton (the 1-D _one_step_solve 'production' path without start_newton): predictor = rhem2.start's family
+        predictor at L(u0) (admissible, else u0), then _picard_tight"""
+        C, p = R2.C, self.p
+        s0, t0w = self.cnt.snap(), time.perf_counter()
+        t1 = t0 + dt
+        if f0 is None:
+            f0 = self.f(u0, t0)
+            Jf0 = self.jvp(u0, f0, t0) + p.ft(u0, t0)
+        self.setL(u0)
+        N0, Nd0 = f0 - self.Lap(u0), Jf0 - self.Lap(f0)
+        uP = self.weighted([(C["S_P"], 1.0, u0), (C["S_W0"], dt, N0), (C["S_Wd0"], dt * dt, Nd0),
+                            (C["S_W1"], dt, N0 + dt * Nd0), (C["S_Wd1"], dt * dt, Nd0)], dt)
+        guard = "family_predictor"
+        if not p.admissible(uP):
+            uP, guard = u0, "u0"
+
+        def rterms():
+            return [(C["S_P"], 1.0, u0), (C["S_W0"], dt, f0 - self.Lap(u0)), (C["S_Wd0"], dt * dt, Jf0 - self.Lap(f0))]
+        try:
+            u1, info = self._picard_tight(uP, t1, dt, C["S_W1"], C["S_Wd1"], rterms, "start one-step member")
+        except StepFail as ex:
+            self._attempt_record(ex, s0, t0w, {"kind": "start_one_step", "t": t1, "t_from": t0, "dt": dt, "tight": True,
+                                               "start": "one-step", "guard": guard, "newton": "off"})
+            raise
+        self._att = None
+        f1 = self.f(u1, t1)
+        Jf1 = self.jvp(u1, f1, t1) + p.ft(u1, t1)
+        rec = {"t": t1, "dt": dt, "guard": guard, "tight": True, "start": "one-step", "e_est": None, "newton": info,
+               "n_corr_step": len(info["corr"]), "status": "accepted", "kind": "start_one_step", "t_from": t0,
+               "wall_s": time.perf_counter() - t0w, "solver": "picard (newton off)"}
+        rec.update(self.cnt.diff(s0))
+        S = {"u": u1, "um": u0, "f": f1, "fm": f0, "Jf": Jf1, "t": t1, "e_prev": None, "crate": 1.0, "crate_p": 1.0}
+        return S, rec
+
+    def _two_step_picard(self, S, dt):
+        """the tight two-step step of the start (rhem2.step's predictor and guard, E3 coefficients), solved WITHOUT
+        Newton by _picard_tight"""
+        C, p = R2.C, self.p
+        s0, t0w = self.cnt.snap(), time.perf_counter()
+        un, um, fn, fm, Jfn, t = S["u"], S["um"], S["f"], S["fm"], S["Jf"], S["t"]
+        t1 = t + dt
+        self.setL(un)
+        Nn, Nm, Ndn = fn - self.Lap(un), fm - self.Lap(um), Jfn - self.Lap(fn)
+        rterms0 = [(C["P"], 1.0, un), (C["EW0"], dt, Nn), (C["EWm"], dt, Nm)]
+        NP = Nm + 2.0 * dt * Ndn
+        hNP = 2.0 * Nm - 2.0 * Nn + 3.0 * dt * Ndn
+        uP = self.weighted(rterms0 + [(C["EW1"], dt, NP), (C["EWd"], dt, hNP)], dt)
+        guard = "hermite"
+        lim = 3.0 * p.norm(un - um) + 0.5 * p.norm(un)
+        if not p.admissible(uP) or not (p.norm(uP - un) <= lim):
+            ul = 2.0 * un - um
+            uP, guard = (ul, "linear") if p.admissible(ul) else (un, "u_n")
+
+        def rterms():
+            return [(C["P"], 1.0, un), (C["EW0"], dt, fn - self.Lap(un)), (C["EWm"], dt, fm - self.Lap(um))]
+        try:
+            u1, info = self._picard_tight(uP, t1, dt, C["EW1"], C["EWd"], rterms, "start two-step step")
+        except StepFail as ex:
+            self._attempt_record(ex, s0, t0w, {"kind": "two_step", "t": t1, "t_from": t, "dt": dt, "tight": True,
+                                               "guard": guard, "newton": "off"})
+            raise
+        self._att = None
+        f1 = self.f(u1, t1)
+        Jf1 = self.jvp(u1, f1, t1) + p.ft(u1, t1)
+        rec = {"t": t1, "dt": dt, "guard": guard, "tight": True, "status": "accepted", "kind": "two_step", "t_from": t,
+               "newton": info, "n_corr_step": len(info["corr"]), "wall_s": time.perf_counter() - t0w,
+               "solver": "picard (newton off)"}
+        rec.update(self.cnt.diff(s0))
+        S2 = {"u": u1, "um": un, "f": f1, "fm": fn, "Jf": Jf1, "t": t1, "e_prev": None, "crate": 1.0, "crate_p": 1.0}
+        return S2, rec
+
+    def _start_rule_picard(self, rule, u0, t0, dt):
+        """the start rules ('half2' | 'onestep' | 'ramp<K>') with every member solved WITHOUT Newton; then the tight
+        two-step step; returns (S1 at t0 + dt, S2 at t0 + 2 dt, records)"""
+        recs = []
+        if rule == "onestep":
+            sizes = [dt]
+        elif rule == "half2":
+            sizes = [0.5 * dt, 0.5 * dt]
+        else:
+            K = int(rule[4:])
+            h = dt / 2.0 ** K
+            sizes = [h] + [h * 2.0 ** k for k in range(K)]
+        S, f0 = None, None
+        try:
+            for i, sz in enumerate(sizes):
+                if S is None:
+                    S, rk = self._member_picard(u0, t0, sz)
+                    f0 = S["fm"]
+                else:
+                    S, rk = self._member_picard(S["u"], S["t"], sz, f0=S["f"], Jf0=S["Jf"])
+                rk["start_rule"], rk["start_part"] = rule, "one-step member %d of %d (size dt/%g)" % (i + 1, len(sizes),
+                                                                                                    dt / sz)
+                recs.append(rk)
+            S1 = dict(S)
+            S1.update(um=u0, fm=f0, t=t0 + dt, e_prev=None, crate=1.0, crate_p=1.0)
+            S2, r2 = self._two_step_picard(S1, dt)
+        except StepFail as ex:
+            disc = []
+            for r_ in recs:
+                r_ = dict(r_)
+                r_.update(status="discarded_substep", discarded_by=str(ex))
+                disc.append(r_)
+            ex.records[:0] = disc
+            raise
+        r2["start_rule"], r2["start_part"] = rule, "two-step tight step to t0 + 2 dt"
+        return S1, S2, recs + [r2]
 
     # ------------------------------------------------------------------------------------------- start (three levels)
     def start_rule3(self, rule, u0, t0, dt):
@@ -983,6 +1441,15 @@ class RHEM3(R2.RHEM2):
         assert rule == "half2" or rule == "onestep" or (rule.startswith("ramp") and rule[4:].isdigit()), \
             ("three-step start rules: half2 | onestep | ramp<K>", rule)
         self._den = "E3"
+        if self.o["newton"] == "off":                     # every start solve by Picard (no Newton anywhere)
+            try:
+                with self.led.component("start"):
+                    S1, S2, recs = self._start_rule_picard(rule, u0, t0, dt)
+            finally:
+                self._den = "Q23"
+            S = {"u": S2["u"], "um": S2["um"], "uq": u0, "f": S2["f"], "fm": S2["fm"], "fq": S1["fm"], "Jf": S2["Jf"],
+                 "t": t0 + 2.0 * dt, "e_prev": None, "crate": 1.0, "crate_p": 1.0}
+            return S, recs
         try:
             with self.led.component("start"):
                 S1, recs = R2.RHEM2.start_rule(self, rule, u0, t0, dt)

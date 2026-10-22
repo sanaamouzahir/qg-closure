@@ -2,6 +2,9 @@
 restart rule of scheme/march.py (which is unchanged and drives the two-step scheme).
 
   (re)start  S, recs = sch.start_rule3(start, u_last, t_last, dt)  -> three levels at t, t + dt, t + 2 dt
+             start 'ramp1d': S, recs = sch.start_ramp1d(u_last, t_last, dt) -> levels t + dt, t + 2 dt, t + 3 dt (the 1-D
+             practical start; with rules '1d' a failing step is redone by sub-steps inside the scheme, so a StepFail
+             reaching this loop means a sub-step failed even after 4 halvings)
              (or the given-history start sch.exact_history(u0, u1, u2, t0, dt), first attempt only)
   steps      while S["t"] < t_end - 0.5 dt:  S, rec = sch.step(S, dt, tight=<first three-step step after a start and
              sch.o['first'] == 'tight'>)
@@ -35,7 +38,10 @@ def march(sch, u0, t0, dt, t_end, start="half2", max_halvings=MAX_HALVINGS, exac
                 if exact_u is not None and not halvings:
                     S, srecs = sch.exact_history(u0, exact_u[0], exact_u[1], t0, dt)
                 else:
-                    S, srecs = sch.start_rule3(start, last["u"], last["t"], dt)
+                    if start == "ramp1d":                    # the 1-D practical start: levels t + dt, t + 2 dt, t + 3 dt
+                        S, srecs = sch.start_ramp1d(last["u"], last["t"], dt)
+                    else:
+                        S, srecs = sch.start_rule3(start, last["u"], last["t"], dt)
                     for r_ in srecs:
                         r_["start"] = r_.get("start_rule")
                 records.extend(srecs)

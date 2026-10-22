@@ -50,7 +50,8 @@ CASES = {
     "HOT_64": {"M": [200, 100], "cend": 1600, "start": "ramp4", "name": "hot conduction bump 64^3 (unit dt_cond)"},
     "TGV16": {"M": [4, 2], "cend": 24, "start": "half2", "name": "Taylor-Green 16^3 (laptop wiring)"},
     "SLAB16": {"M": [4, 2], "cend": 24, "start": "half2", "name": "hot slab 16^3 (laptop wiring)"},
-    # 128^3 twins: price tables only (cost lane, s5_cost.slurm); no S5 run configuration (M empty). No slab at 128^3.
+    # 128^3 twins: price tables only, on request; NOT in any default job list (Sanaa: scope = the 6 linear-weight 64^3
+    # cases).  No S5 run configuration (M empty).
     "TGVL_128": {"M": [], "cend": 200, "start": "half2", "name": "Taylor-Green 128^3 (prices only)"},
     "KHr_128": {"M": [], "cend": 200, "start": "half2", "name": "Kelvin-Helmholtz 128^3 (prices only)"},
     "H1_128": {"M": [], "cend": 9000, "start": "half2", "name": "strong heater 128^3 (prices only)"},
@@ -178,6 +179,23 @@ class Case:
 
 
 # ------------------------------------------------------------------------------------------------ one run of a scheme
+def rung(case, M, minimum=1):
+    """every rung lands EXACTLY on the window end T = c_end h: Nt = max(minimum, round(c_end / M)) constant steps of
+    dt = T / Nt (the effective M = c_end / Nt is recorded; a constant dt is kept for the multistep schemes)"""
+    cend = float(case.spec["cend"])
+    Nt = max(int(minimum), int(round(cend / float(M))))
+    dt = cend * case.h / Nt
+    return Nt, dt, cend / Nt
+
+
+def write_json_atomic(path, obj):
+    """never a half-written result: write <path>.tmp.<pid>, then rename over path"""
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with open(tmp, "w") as fh:
+        json.dump(jsonable(obj), fh, indent=1)
+    os.replace(tmp, path)
+
+
 def _block(u):
     from integrators.tools import ledger3d as LG
     return LG.block(u)
@@ -193,20 +211,38 @@ def _start_summary(recs):
     return out
 
 
+# Sanaa 2026-10-22 (refined ruling): the S5 arms run the 1-D data-lane rules EXACTLY (rhem3.RULES_1D: rational predictor,
+# first step = estimate, L at the iterate + slow-rate refresh <= 3, no Newton, cap 60 with the iterate kept, a step
+# that fails is redone by one-step-member sub-steps) with the 1-D ramp start ('ramp1d').  The earlier 'no Newton +
+# halving' rules (rhem3.NO_NEWTON with the case's own start) stay as an option: S5_RULES=nonewton.
+S5_RULES = os.environ.get("S5_RULES", "1d")
+
+
+def scheme_rules(case):
+    """(option set, start rule) of the three-step arms"""
+    from integrators.scheme import rhem3 as R3
+    if S5_RULES == "1d":
+        return dict(R3.RULES_1D), "ramp1d"
+    if S5_RULES == "nonewton":
+        return dict(R3.NO_NEWTON), case.spec["start"]
+    raise ValueError("S5_RULES must be 1d or nonewton, not %r" % S5_RULES)
+
+
 def run_rhem3(case, M, obs=None, opts=None, oracle=False):
     from integrators.scheme import rhem3 as R3, march3 as M3
     prob = case.prob
-    dt = M * case.h
-    nint = max(3, int(math.floor(case.spec["cend"] / M + 1e-9)))
-    t_end = case.t0 + nint * M * case.h
-    sch = R3.RHEM3(prob, **(opts or {}))
+    nint, dt, Meff = rung(case, M, 3)
+    t_end = case.t0 + nint * dt
+    o, start = scheme_rules(case)
+    o.update(opts or {})
+    sch = R3.RHEM3(prob, **o)
     steps = []
     starts = []
     exact_u = None
     if oracle:                                               # the reference states at t0 + M h and t0 + 2 M h
-        u1, u2 = case.ref_state(M), case.ref_state(2 * M)
+        u1, u2 = case.ref_state(Meff), case.ref_state(2 * Meff)
         if u1 is None or u2 is None:
-            raise ValueError("oracle start: no reference state at c = %s and / or %s" % (M, 2 * M))
+            raise ValueError("oracle start: no reference state at c = %s and / or %s" % (Meff, 2 * Meff))
         exact_u = (u1, u2)
 
     def on_step(S, rec, u_prev):
@@ -222,7 +258,7 @@ def run_rhem3(case, M, obs=None, opts=None, oracle=False):
             obs(S["t"], S["u"])
 
     t1 = time.perf_counter()
-    res = M3.march(sch, case.u0, case.t0, dt, t_end, start=case.spec["start"], on_step=on_step, on_start=on_start,
+    res = M3.march(sch, case.u0, case.t0, dt, t_end, start=start, on_step=on_step, on_start=on_start,
                    on_fail=lambda ex, info: prob.take(), exact_u=exact_u)
     _block(res["u"])
     wall = time.perf_counter() - t1
@@ -239,7 +275,12 @@ def run_rhem3(case, M, obs=None, opts=None, oracle=False):
            "rho_pred_range": [min(rho), max(rho)] if rho else None,
            "e_est": [r.get("e_est") for r in three], "counters": dict(sch.cnt.d),
            "ledger": sch.led.totals_by_key(), "ledger_by_comp": sch.led.totals_by_comp(),
-           "retraces": sch.retrace.retraced(), "kernel_traces": dict(sch.retrace.traces)}
+           "retraces": sch.retrace.retraced(), "kernel_traces": dict(sch.retrace.traces),
+           "rules": S5_RULES, "start": start if exact_u is None else "exact_history",
+           "nsubfb": int(sch.cnt.d.get("n_subfb", 0)), "nLrefresh": int(sch.cnt.d.get("n_Lrefresh", 0)),
+           "nswitch": int(sch.cnt.d.get("n_switch", 0)),
+           "newton": sch.o["newton"], "L_at": sch.o["L_at"], "noncontract": list(sch.noncontract),
+           "scheme_options": {k: sch.o[k] for k in sorted(sch.o)}}
     return res["u"], res["t"], wall, out
 
 
@@ -248,8 +289,7 @@ def run_rk3(case, M, obs=None):
     from integrators.baseline import rk3 as RK
     from integrators.tools import ledger3d as LG
     prob = case.prob
-    dt = M * case.h
-    n = int(math.floor(case.spec["cend"] / M + 1e-9))
+    n, dt, _ = rung(case, M, 1)
     if getattr(case, "_rk3_step", None) is None:            # one jitted step per process: compiled in the warm-up run
         case._rk3_step = RK.make_rk3(prob._f, jit=jax.jit)  # only (a new jit wrapper per run would recompile every run)
     step = case._rk3_step
@@ -258,22 +298,22 @@ def run_rk3(case, M, obs=None):
     u = case.u0
     for k in range(1, n + 1):
         u = step(u, dt)
-        led.charge("f", RK.F_PER_STEP)
-        led.charge(LG.vkey("axpy", u.size), 6)
+        RK.count_step(led, u.size)                           # component by component (f, axpy, scale per stage)
         if obs is not None:
             obs(case.t0 + k * dt, u)
     _block(u)
     wall = time.perf_counter() - t1
     ok = bool(jax.numpy.all(jax.numpy.isfinite(u)))
     return u, case.t0 + n * dt, wall, {"status": "ok" if ok else "nonfinite", "steps": n, "ledger": led.totals_by_key(),
-                                       "halvings": 0}
+                                       "ledger_by_comp": led.totals_by_comp(), "halvings": 0,
+                                       "fused_step": "the step runs as ONE jitted kernel; its cost = the counted "
+                                                     "components x prices, the measured wall is the fused wall"}
 
 
 def run_ark3(case, M, obs=None):
     from integrators.baseline import ark3 as A3
     prob = case.prob
-    dt = M * case.h
-    n = int(math.floor(case.spec["cend"] / M + 1e-9))
+    n, dt, _ = rung(case, M, 1)
     sch = A3.ARK3(prob)
 
     def on_step(k, t, u):
@@ -290,14 +330,14 @@ def run_ark3(case, M, obs=None):
 
 
 def run_rhem3_tight(case, M, obs=None):
-    """diagnostic: the three-step scheme with every pass loop converged (theta = 0: stop only at |du| <= 1e-12 (1 + |u|),
-    cap 60 passes, the iterate kept at the cap and counted in passes_at_cap); start and first step tight as always"""
-    return run_rhem3(case, M, obs=obs, opts={"theta": 0.0, "newton_tol": 1e-12, "cap_action": "accept"})
+    """diagnostic: the three-step scheme with every pass loop converged (theta = 0: stop only at |du| <= 1e-11 (1 + |u|));
+    the S5 rules otherwise (1-D rules: 60 passes -> the iterate kept; no Newton)"""
+    return run_rhem3(case, M, obs=obs, opts={"theta": 0.0, "newton_tol": 1e-11})
 
 
 def run_rhem3_oracle(case, M, obs=None):
     """diagnostic: the three-step scheme from the exact history (the reference states at t0, t0 + M h, t0 + 2 M h): no
-    start error; the first three-step step is tight"""
+    start error; the first step follows the S5 rules (1-D rules: estimate at the predictor, then Picard)"""
     return run_rhem3(case, M, obs=obs, oracle=True)
 
 
@@ -305,9 +345,8 @@ def run_rhem2(case, M, obs=None):
     """control: the production two-step scheme (scheme/rhem2.py + scheme/march.py, every switch off) at the same rung"""
     from integrators.scheme import addons as PA, march as PM
     prob = case.prob
-    dt = M * case.h
-    nint = max(3, int(math.floor(case.spec["cend"] / M + 1e-9)))
-    t_end = case.t0 + nint * M * case.h
+    nint, dt, _ = rung(case, M, 3)
+    t_end = case.t0 + nint * dt
     sch = PA.build(prob)
     steps, starts = [], []
 
@@ -351,9 +390,11 @@ def cell(case, scheme, M, repeats):
     """one (case, scheme, M): warm-up + timed repeats, errors at every reference point the march passes, the row"""
     import numpy as np
     run = RUNNERS[scheme]
-    dt = M * case.h
+    Nt, dt, Meff = rung(case, M, 3 if scheme.startswith("rhem") else 1)
+    T = case.t0 + float(case.spec["cend"]) * case.h
     acfl = float(case.smax(case.u0)) * dt / min(case.dx)
-    row = {"case": case.name, "scheme": scheme, "M": M, "dt_over_h": M, "dt": dt, "h_rk3": case.h,
+    row = {"case": case.name, "scheme": scheme, "M": M, "M_requested": M, "M_effective": Meff, "Nt_planned": Nt,
+           "dt_over_h": Meff, "dt": dt, "last_step": dt, "h_rk3": case.h, "T": T,
            "acoustic_cfl_u0": acfl, "cend": case.spec["cend"]}
     if acfl > ACFL_MAX:
         row["status"] = "not_run:outside_envelope_acoustic_cfl"
@@ -391,6 +432,8 @@ def cell(case, scheme, M, repeats):
     row["kernel_cache_entries_checked"] = kcache.check(case.cx.ops)    # every cached kernel belongs to this context
     cT = (t - case.t0) / case.h
     row["Nt"] = int(round((t - case.t0) / dt)) if dt > 0 else None
+    row["end_time_minus_T"] = t - T
+    row["lands_on_T"] = abs(t - T) <= 1e-12 * max(1.0, abs(T))
     row["c_T"] = cT
     row["err_T"] = errs.get(int(round(cT))) if abs(cT - round(cT)) < 1e-6 else None
     try:
@@ -424,7 +467,16 @@ def run_case(a):
             while acfl(Ms[0]) > ACFL_MAX and Ms[0] > 1e-3:
                 Ms = [m / 2.0 for m in Ms]
             res["M_requested"], res["M_used"] = req, Ms
+        cdir = os.path.join(a.out, "cells")
+        os.makedirs(cdir, exist_ok=True)
         for M in Ms:
+            cp = os.path.join(cdir, "%s__%s__x%s.json" % (a.case, a.scheme, ("%g" % M).replace(".", "p")))
+            if os.path.exists(cp):                           # a finished cell: its JSON is the marker; never redone
+                row = json.load(open(cp))
+                row["resumed_from"] = cp
+                res["rows"].append(row)
+                print("== %s %s x%s: SKIP (finished: %s)" % (a.case, a.scheme, M, row.get("status")), flush=True)
+                continue
             try:
                 row = cell(case, a.scheme, M, a.repeats)
             except Exception as ex:                          # noqa: BLE001  one rung's failure is a row
@@ -432,11 +484,13 @@ def run_case(a):
                        else "error:%s" % type(ex).__name__)
                 row = {"case": a.case, "scheme": a.scheme, "M": M, "status": st_,
                        "error": str(ex)[:2000], "traceback": traceback.format_exc()[-4000:]}
+            if not str(row.get("status", "")).startswith("error"):   # an exception is retried on the next run
+                write_json_atomic(cp, row)
             res["rows"].append(row)
             print("== %s %s x%s: %s  err_T %s  f %s  wall %s  compile %s" % (
                 a.case, a.scheme, M, row.get("status"), row.get("err_T"), row.get("f_count"), row.get("wall_s"),
                 row.get("compile_s")), flush=True)
-            json.dump(jsonable(res), open(os.path.join(a.out, "%s__%s.json" % (a.case, a.scheme)), "w"), indent=1)
+            write_json_atomic(os.path.join(a.out, "%s__%s.json" % (a.case, a.scheme)), res)
         orders(res["rows"])
     except Exception as ex:                                  # noqa: BLE001
         res["status"] = "error:%s" % type(ex).__name__
@@ -444,7 +498,7 @@ def run_case(a):
         res["traceback"] = traceback.format_exc()[-4000:]
         print("== %s %s: CASE ERROR %s" % (a.case, a.scheme, res["error"][:300]), flush=True)
     res["wall_total_s"] = time.perf_counter() - t0w
-    json.dump(jsonable(res), open(os.path.join(a.out, "%s__%s.json" % (a.case, a.scheme)), "w"), indent=1)
+    write_json_atomic(os.path.join(a.out, "%s__%s.json" % (a.case, a.scheme)), res)
     return 0 if res.get("status") is None else 1
 
 
@@ -468,8 +522,9 @@ def orders(rows):
         if c not in r1["errors"] or c not in r2["errors"]:
             continue
         e1, e2 = r1["errors"][c], r2["errors"][c]
-        p = math.log(e1 / e2) / math.log(r1["M"] / r2["M"]) if e1 > 0 and e2 > 0 and r1["M"] != r2["M"] else None
-        r2["order_vs_prev"] = {"c": c, "M_prev": r1["M"], "e_prev": e1, "e": e2, "p": p}
+        m1, m2 = r1.get("M_effective", r1["M"]), r2.get("M_effective", r2["M"])
+        p = math.log(e1 / e2) / math.log(m1 / m2) if e1 > 0 and e2 > 0 and m1 != m2 else None
+        r2["order_vs_prev"] = {"c": c, "M_prev": m1, "M": m2, "e_prev": e1, "e": e2, "p": p}
 
 
 def _mcol(r):
@@ -481,6 +536,9 @@ def _mcol(r):
         return "-"
     if r.get("halvings") and Mu is not None and abs(Mu - M) > 1e-9 * abs(M):
         return "%g (ran %g)" % (M, Mu)
+    Me = r.get("M_effective")
+    if Me is not None and abs(Me - M) > 1e-9 * abs(M):
+        return "%g (eff %.4g)" % (M, Me)
     return "%g" % M
 
 
@@ -498,8 +556,9 @@ def table(a):
          "p = ln(e_prev / e) / ln(M_prev / M) at the largest common reference time. Wall = median of the timed runs "
          "after one warm-up; compile = cold wall - wall. e_ref = |h/4 - h/8| of the reference at T where it exists.",
          "", "| case | scheme | M | dt | Nt | acoustic CFL | error at T | order | e_ref (h4-h8) | f | passes/step "
-             "(mean, max) | Newton fallbacks | halvings | rho range | wall s | compile s | status |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "(mean, max) | sub-step fallbacks | L refreshes | Newton switches | halvings | rho range | wall s | compile s "
+             "| status |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
 
     def g(x, f="%.3g"):
         try:
@@ -511,11 +570,11 @@ def table(a):
         er = (r.get("e_ref_T") or {}).get("e_h4_vs_h8")
         orr = (r.get("order_vs_prev") or {}).get("p")
         rr = r.get("rho_pred_range")
-        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             r.get("case"), r.get("scheme"), _mcol(r), g(r.get("dt")), g(r.get("Nt"), "%d"),
             g(r.get("acoustic_cfl_u0"), "%.2f"), g(r.get("err_T")), ("n/a" if (r.get("order_vs_prev") or {}).get("note") else g(orr, "%.2f")), g(er), g(r.get("f_count"), "%d"),
-            ("%.1f, %d" % (sum(pp) / len(pp), max(pp))) if pp else "-", g(r.get("newton_fallbacks"), "%d"),
-            g(r.get("halvings"), "%d"), ("%.2g-%.2g" % tuple(rr)) if rr else "-", g(r.get("wall_s"), "%.2f"),
+            ("%.1f, %d" % (sum(pp) / len(pp), max(pp))) if pp else "-", g(r.get("nsubfb"), "%d"),
+            g(r.get("nLrefresh"), "%d"), g(r.get("nswitch", r.get("newton_fallbacks")), "%d"), g(r.get("halvings"), "%d"), ("%.2g-%.2g" % tuple(rr)) if rr else "-", g(r.get("wall_s"), "%.2f"),
             g(r.get("compile_s"), "%.1f"), r.get("status")))
     open(os.path.join(a.out, "S5_TABLE.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
     print("\n".join(L))

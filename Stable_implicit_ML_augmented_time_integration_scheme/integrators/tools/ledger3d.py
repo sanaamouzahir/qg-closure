@@ -9,11 +9,16 @@ touches the numerics.
 
 3-D keys (the 1-D names where one exists):
   f  jv  hv  L_apply  L_form[3d]  admissible  kappa  speed     one call each (atomic)
-  solve_r  solve_c                                            one converged shifted solve (I - g dt L) w = v (atomic; real /
-                                                              complex shift), priced per solve at a converged state
-  vcycle_r vcycle_c gmres_it_r gmres_it_c                     INFORMATIONAL counts inside the solves (V-cycles, GMRES
-                                                              iterations): listed in INFO_KEYS, never priced (no double
-                                                              pricing); price_run skips them and reports them
+  solve_r  solve_c                                            one shifted solve (I - g dt L) w = v (atomic; real /
+                                                              complex shift): priced as the PER-SOLVE OVERHEAD only
+  gmres_it_r gmres_it_c                                       one GMRES iteration inside a solve (one V-cycle + one
+                                                              operator application + its orthogonalisation): PRICED, the
+                                                              measured count of the run enters the cost exactly
+  solve_setup_r solve_setup_c                                 the set-up of a new (shift, dt) on a new L (the Jacobi
+                                                              diagonal of the multigrid): PRICED, charged when it happens
+  vcycle_r vcycle_c                                           INFORMATIONAL (= the GMRES iterations, one V-cycle each):
+                                                              never priced (no double pricing)
+  (gmres_it_* and solve_setup_* are INNER_KEYS: counted with info() even inside the atomic solve call, and priced)
   <kind>[n=<n>]   kind in axpy scale norm dot vop             length-n vector operations (n = number of float64 entries)
   rfft3[N=<N>]                                                one real 3-D FFT of an N^3 field
   feat[<builder>]  nn[<name>]                                 a feature build (residual of its inner charges) / a net forward
@@ -33,7 +38,8 @@ from contextlib import contextmanager
 MAIN = 'main'
 COMPONENTS = ('main', 'start', 'pred', 'pass', 'newton', 'gmres', 'einv', 'est', 'feat')
 GMRES_BOOKKEEPING_PREFIXES = ('dot[', 'axpy[', 'caxpy[', 'norm[', 'scale[', 'gmres_small[')
-INFO_KEYS = ('vcycle_r', 'vcycle_c', 'gmres_it_r', 'gmres_it_c')
+INFO_KEYS = ('vcycle_r', 'vcycle_c')                     # informational, never priced
+INNER_KEYS = ('gmres_it_r', 'gmres_it_c', 'solve_setup_r', 'solve_setup_c')   # inside a solve, PRICED
 VECTOR_KINDS = ('axpy', 'scale', 'norm', 'dot', 'vop', 'caxpy')
 
 
@@ -59,9 +65,9 @@ class Ledger:
         c[ck] = c.get(ck, 0) + k
 
     def info(self, key, k=1):
-        """an INFORMATIONAL count (INFO_KEYS): recorded even inside an atomic call (it describes the inside of that call),
-        never priced"""
-        assert key in INFO_KEYS, key
+        """a count recorded even inside an atomic call (it describes the inside of that call): INFO_KEYS (never priced)
+        or INNER_KEYS (priced: the solve's iterations and set-ups, the solve key itself is its overhead only)"""
+        assert key in INFO_KEYS or key in INNER_KEYS, key
         k = int(k)
         if k < 0:
             raise ValueError('ledger.info(%r): negative count %d' % (key, k))
@@ -121,6 +127,26 @@ class Ledger:
 
     def __repr__(self):
         return 'Ledger(%r)' % (self.totals_by_key(),)
+
+
+def charge_solve_inner(led, kind, rec, fresh_setup):
+    """the PRICED inner counts of one shifted solve (kind 'r' | 'c'): its GMRES iterations (one V-cycle each; a fixed-cycle
+    solve counts its stationary cycles as iterations), the set-up of a new (shift, dt) when it happened, and the
+    informational V-cycle count.  rec: the adapter's per-solve record (prob.solves[-1]) or None (no record: nothing)"""
+    if fresh_setup:
+        led.info("solve_setup_" + kind, 1)
+    if rec is None:
+        return
+    its = int(rec.get("vcycles") or 0)
+    led.info("gmres_it_" + kind, its)
+    led.info("vcycle_" + kind, its)
+
+
+def setup_is_fresh(L, g, dt):
+    """True when L (rhs/jaxfluids_heat.L3D) has not yet set up the shift g at dt: its cache L.dS keyed (complex(g),
+    float(dt)) (read only; an adapter without that cache never charges a set-up)"""
+    dS = getattr(L, "dS", None)
+    return isinstance(dS, dict) and (complex(g), float(dt)) not in dS
 
 
 # ---- module-level active ledger (low-level code with no handle) ----
@@ -227,10 +253,18 @@ def feat_key(fn):
 
 
 # ---- price side ----
-def price_table_path(root, case, N, gpu):
-    """<root>/csv/prices3d_<case>_N<N>_<gpu>.csv (one table per (case, resolution, GPU model))"""
+def price_table_path(root, case, N, gpu, group=None):
+    """<root>/<group or case>/N<N>/csv/prices3d_<case>_N<N>_<gpu>.csv: one table per (case, resolution, GPU model).
+    The folder rule <what>/<campaign>/<sub>: root = .../prices/<campaign>, sub = <case>/N<size>/{csv, json}; group puts
+    a table under another case's folder (the scaling tables <case>_scaling sit under <case>/N<size>)."""
     g = ''.join(c if c.isalnum() else '_' for c in str(gpu))
-    return os.path.join(root, 'csv', 'prices3d_%s_N%d_%s.csv' % (case, int(N), g))
+    return os.path.join(root, str(group or case), 'N%d' % int(N), 'csv', 'prices3d_%s_N%d_%s.csv' % (case, int(N), g))
+
+
+def price_json_path(csv_path):
+    """the json beside a price table: <...>/N<N>/csv/<name>.csv -> <...>/N<N>/json/<name>.json"""
+    d, b = os.path.split(csv_path)
+    return os.path.join(os.path.dirname(d), 'json', os.path.splitext(b)[0] + '.json')
 
 
 def load_prices(path):

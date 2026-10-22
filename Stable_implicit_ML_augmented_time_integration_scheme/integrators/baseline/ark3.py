@@ -78,12 +78,12 @@ class ARK3:
         self.c["n_S_real"] += 1
         ss = getattr(self.p, "solves", None)
         n0 = len(ss) if isinstance(ss, list) else None
+        fresh = LG.setup_is_fresh(L, G, h)
         with self.led.atomic("solve_r"):
             w, _ = self.timer.time("solve_r", L.solve, G, v, h)
         ss = getattr(self.p, "solves", None)
-        if n0 is not None and isinstance(ss, list) and len(ss) > n0:
-            self.led.info("vcycle_r", int(ss[-1].get("vcycles") or 0))
-            self.led.info("gmres_it_r", int(ss[-1].get("vcycles") or 0) if not ss[-1].get("fixed") else 0)
+        rec = ss[-1] if (n0 is not None and isinstance(ss, list) and len(ss) > n0) else None
+        LG.charge_solve_inner(self.led, "r", rec, fresh)
         return w
 
     def _V(self, kind, n, k=1):

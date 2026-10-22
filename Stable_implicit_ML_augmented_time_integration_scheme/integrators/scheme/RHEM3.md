@@ -25,11 +25,27 @@ Status: the 1-D identity test passes on the laptop (numpy). Nothing has run on t
 | 15 | records (off) | `record` (step records, the 1-D RECORD_KEYS + stop fields) and `record_passes` (the 1-D PASS_KEYS + `Lfresh`), accepted steps only. `pass_tight=tol` runs every pass loop to the fixed point (the data lane's u*) | 1-D data lane |
 | 16 | counting | rhem2-compatible counters (+ n_pass, n_Lrefresh, n_Lform, n_predfb, n_predguard, n_NN, n_MAC, n_feat). The `tools/ledger3d` Ledger charges every primitive by (component, key), including the vector operations and the solves, with their V-cycles as informational counts. `timing=True` runs the device-synchronised per-key timers; the timed walls run with `timing=False` | plan §5.4 |
 
+## The S5 and data-lane rules: the 1-D data lane, exactly (`rules='1d'`, start `'ramp1d'`)
+
+Sanaa 2026-10-22: the S5 arms, the stability probe and the 3-D data lane run the scheme exactly as the 1-D data generation does (HOI `ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/data.py`: `REGISTRY['rHEM3']` = RHEM3(solver 'hybrid') with picard_rate 0.9, stop_bound 'exact', `advance(start='ramp')`). Option set `rhem3.RULES_1D`; the S5 driver uses it by default (`S5_RULES=1d`).
+
+- **Predictor:** rational (one E⁻¹ action).
+- **First step after the start:** the estimate at the predictor, then Picard passes (`first='estimate'`).
+- **L:** re-formed at the iterate after every pass (`L_at='iterate'`). If a pass's rate exceeds 0.9, L is refreshed at the iterate and the pass redone, at most 3 times (counter `n_Lrefresh`).
+- **Stop:** (q/(1 − q))‖δ_k‖ ≤ θ e_prev, q capped at 0.9, θ = 0.1. Pass cap 60; at the cap the iterate is kept (`cap_action='accept'`).
+- **Newton: never.** `newton_switch=False`; no tight Newton first step. Every row records `nswitch` = 0.
+- **A step that fails** (passes that stop contracting after the refreshes, a non-finite or blown-up result, an inadmissible state) is **redone by sub-steps** of the one-step member: h/16, h/16, h/8, h/4, h/2, each solved by Picard with L refreshed (start tolerance 1e-7, refresh rate 0.2, at most 3 refreshes). A failing sub-step is halved, at most 4 times; after that the step fails (StepFail). The history stays uniform; the failed step leaves no records; e_prev is reset; counter `n_subfb`.
+- **Start `ramp1d`:** one-step-member sub-steps dt/16, dt/16, dt/8, dt/4, dt/2 to t₀ + dt, then 2 macro steps of two half-steps each. The first three-step step starts from the levels t₀ + dt, t₀ + 2dt, t₀ + 3dt.
+- **Tight data mode** (`pass_tight=1e-12` with `record_passes`): every pass loop to ‖δ‖ ≤ 10⁻¹²(1 + ‖u‖), cap 59 passes, early return on a failed rate test within 10³ × that tolerance.
+- **The one difference from 1-D:** the shifted solves are multigrid-GMRES to true relative residual 10⁻¹⁰ (1-D: exact, banded).
+- **The earlier rule** ("no Newton + halving": `rhem3.NO_NEWTON`, a failing step fails and `march3` halves Δt, with the case's own start) stays as an option: `S5_RULES=nonewton`. It is not the default.
+
 ## Why the control flow is host-driven
 Every stop test, guard and switch reads a float on the host. The GMRES Arnoldi steps (the inner shifted solves in `L3D` and the outer Newton GMRES) keep their Hessenberg on the host. This is exactly how the production two-step scheme and `L3D` run. A fully traced step would need `lax.while_loop` rewrites of both GMRES. The 3-D costs would then no longer be those of the verified production machinery. The pure vector kernels are jitted with h and the weights as traced arguments, so changing Δt does not retrace: the quintic extrapolation, the α parts and the pole combination. Their traces are counted (`retrace`). The primitives are prob's own jitted functions.
 
 ## Identity and checks (laptop, numpy)
 - `tests/test_rhem3_id1d.py`, the 1-D identity. The 3-D code is driven through its problem interface by a 1-D equation of the 1-D package, from the same three-level history, with the 1-D rules switched on. Over 10 steps it matches the 1-D `rhem3.py` to 5e-16–8e-16 relative per state, with the identical pass trace. The cells are Burgers–conduction (rational and quintic predictor, L at the predictor and at every iterate) and the ramped heater, with f_t present. A weight change of 1e-9 is detected.
+- `test_rules1d_identity` (same file): the 3-D code in `rules='1d'` with start `ramp1d` against the 1-D data-lane scheme (solver hybrid, picard_rate 0.9, stop_bound exact, ramp start, sub-step fallback on, DenseExact), 6 steps from the same u₀, pass_tight off and on (with record_passes). Four cells: smooth h = 0.04, smooth h = 0.3, steep h = 0.3, smooth h = 0.1 tight. Start levels agree to 5.5e-16–9.9e-16, step states to 4.9e-16–3.6e-15, the pass traces are identical (23–222 passes), and the counters are equal: L refreshes 7–52, sub-step fallbacks 3 on the steep cell, Newton switches 0 everywhere.
 - With the 3-D production rules on the 1-D problem (start half2, tight first step, predicted switch), the observed order between h and h/2 is 5.0.
 - `tests/test_rhem3_hooks.py`: a zero pass net reproduces the plain scheme exactly; the learned estimate never exceeds the bound; records carry every key; a failed attempt leaves no records.
 - `tests/test_ledger3d.py`: the ledger semantics equal the 1-D ledger's; price_run.
@@ -37,6 +53,6 @@ Every stop test, guard and switch reads a float on the host. The GMRES Arnoldi s
 ## OPEN — needs Sanaa
 - **OPEN-A, default fallback.** The plan recommends the two-step production rule ('predicted', ρ > 0.5). The 1-D data lane uses the measured-rate rule at 0.9. Both are built. W₁(0) = 307/540 is used as the contraction factor of the predicted rate; that sup|W₁| = W₁(0) holds on Re x ≤ 0 is proven for the two-step member, **not for the Padé (2,3) member**.
 - **OPEN-B, pass cap.** 60 passes (1-D) is the default, and reaching it fails the step (3-D rule; 1-D accepts the iterate). The two-step scheme caps at 10 corrections.
-- **OPEN-C, the start.** half2 + one tight two-step step + a tight first three-step step is the plan's recommendation (D9). The 1-D ramp of one-step solves to three levels is not ported.
+- **OPEN-C, the start.** CLOSED for S5 and the data lane by the 22 Oct ruling: the 1-D ramp (`ramp1d`) is ported and is their default. half2 + one tight two-step step stays available for the production-rule option.
 - **OPEN-D, L at the predictor vs at every iterate.** The 3-D default is L at the predictor. The 1-D data and the 1-D nets were made with L at every iterate, so the passes the nets see differ unless the data lane runs with `L_at='iterate'`.
 - **OPEN-E, net call signature.** The pass and predictor nets are called as `net.infer(x, c)`, with c the 4 constants (FiLM). The estimator net is called as `net.infer(z)`.

@@ -3,7 +3,6 @@
 #SBATCH --gres=gpu:l40s:1
 #SBATCH -c 8
 #SBATCH --mem=96G
-#SBATCH -t 06:00:00
 #SBATCH -J s5_comp
 #SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/logs/%x.%j.log
 # S5 comparators: RK3 (M in {1, 1.25, 1.5, 2, 3}) and ARK3 (the case rungs) on the same cases as s5_rhem3.slurm,
@@ -17,19 +16,19 @@ set -u
 D=~/Stable_implicit_ML_augmented_time_integration_scheme
 S=$D/experiments/S5_3d
 PY=$D/env/bin/python
-RES=$S/results/${SLURM_JOB_ID}
+RES=$S/results/${S5_TAG:-comparators}      # a FIXED folder: a resubmission resumes in it (finished cells skipped)
 cd $S
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_PARTITION}"
 chk() { local f=$1 want=$2 got; got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (code/stamp.py)
-chk $D/experiments/S5_3d/code/s5_run.py ab611d08c7ca0142dbfe6cc191f05b26aa798a7a05b6b8da993068cc2872bb5b
-chk $D/integrators/scheme/rhem3.py c172c028694d97251d7217bfa433263b0e33f1d3153bc1c84ef361d989a8192b
-chk $D/integrators/scheme/march3.py 210695675ddd2399109b675dcf47fb287f1bf9c86b345537ecc7fbd8d9dc8e6c
+chk $D/experiments/S5_3d/code/s5_run.py ccb3b067ec643a7dcae49be4bfe18ec8c21d15f1b405d8c92cc5f034ff18be53
+chk $D/integrators/scheme/rhem3.py 13a14be6225c2c4e0d6c7ac3e6b95163111c51549ed92a0369a3f8eddbcc7d36
+chk $D/integrators/scheme/march3.py b22060273bce9d13cb6c5f30042672ee389bf87a6ede4eafe5a72996c55efad3
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
-chk $D/integrators/tools/ledger3d.py 634ab56339502f641e6ad45e9fac54546d3553e45379c0450c38a8ebe90985d2
+chk $D/integrators/tools/ledger3d.py 8e52b162bc942361cf2c2e7d23570b8fd35053c573586c63a04f52f851d62bce
 chk $D/integrators/rhs/jaxfluids_heat.py a30176d1ed70f71b4fdacd76987e94968ffdddfd64142a7c9d1f7119efa70a1f
-chk $D/integrators/baseline/rk3.py b42ed893396191ab26745b79ec542f411e45f451dfbc3883f158c07bebbca758
-chk $D/integrators/baseline/ark3.py a8bc8966e26effa074447e415c700b8092a317adf37ae20a07dea0343a0c68b4
+chk $D/integrators/baseline/rk3.py 068a6bd86961a1aa84cda204424ae704b989695c9156715ff8440d291dc36dab
+chk $D/integrators/baseline/ark3.py 8f581a2c61d32abb3971fbd6e2368bfa279789208be76e1853253b9797000d53
 chk $D/integrators/tests/gpu/identity_3d.py 589ca9874a75587fac8a729a88ecd4a8739674041a330930c5a629700c849009
 chk $D/integrators/weights/rhem3_Q23.json be7f263fcfa4f3db6f75e35e46fdfba2eeea7a23901529178f0fa1f8b02c1596
 chk $D/integrators/weights/rhem2_E3.json f4a60f0b504bb128e9e54fa30b9e7322530b5f539b453ad45deab2a457106f9b

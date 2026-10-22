@@ -34,6 +34,24 @@ def difference_rhs(fa, fb):
 
 
 F_PER_STEP = 3                                           # f evaluations per RK3 step (E2 M9 cost law)
+# the components of ONE step (Shu-Osher form above), per stage: (f, axpy, scale) on the state size n
+#   stage 1  u1 = u + dt f(u)                       f, 1 axpy
+#   stage 2  u2 = 3/4 u + 1/4 (u1 + dt f(u1))       f, 2 axpy, 1 scale
+#   stage 3  u+ = u/3 + 2/3 (u2 + dt f(u2))         f, 2 axpy, 1 scale
+STAGE_OPS = ((1, 1, 0), (1, 2, 1), (1, 2, 1))
+
+
+def count_step(led, n):
+    """charge one RK3 step to a tools/ledger3d Ledger component by component (components stage1..3), as the three-step
+    scheme and ARK3 are counted; the cost of a jitted (fused) step is then sum n_k pi_k of these components, and the
+    fused step's own wall is reported apart, never as the cost"""
+    from integrators.tools import ledger3d as LG
+    for i, (nf, nax, nsc) in enumerate(STAGE_OPS, 1):
+        with led.component("stage%d" % i):
+            led.charge("f", nf)
+            led.charge(LG.vkey("axpy", n), nax)
+            if nsc:
+                led.charge(LG.vkey("scale", n), nsc)
 
 
 def march(step, u, dt, n, on_step=None):

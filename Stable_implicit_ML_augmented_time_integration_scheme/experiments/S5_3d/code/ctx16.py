@@ -138,3 +138,70 @@ def smax_fn(cx):
         c = jnp.sqrt(jnp.where(p > 0, g * p / rho, jnp.nan))
         return jnp.max(c + jnp.sqrt(v2))
     return jax.jit(smax)
+
+
+# ------------------------------------------------------------------------------------------------ resampled contexts
+def resample_state(u, N, gamma, floor_frac=0.5):
+    """Fourier resampling of a periodic conservative state (5, n, n, n) to (5, N, N, N): the modes |k_d| < min(n, N)/2 are
+    copied (the Nyquist plane dropped), amplitudes rescaled by (N/n)^3.  Positivity: density and pressure are clipped to
+    floor_frac x their minima in the source state (the velocity kept, the energy rebuilt); returns (u_N, n_clipped).
+    Used ONLY to build price states at another N: the price of a call does not depend on the values, the solves are
+    priced per iteration."""
+    import numpy as np
+    a = np.asarray(u, dtype=np.float64)
+    n = a.shape[-1]
+    m = min(n, int(N))
+    A = np.fft.fftn(a, axes=(1, 2, 3))
+    src = list(range(0, m // 2)) + list(range(n - m // 2 + 1, n))
+    dst = list(range(0, m // 2)) + list(range(int(N) - m // 2 + 1, int(N)))
+    B = np.zeros((a.shape[0], N, N, N), dtype=complex)
+    B[np.ix_(range(a.shape[0]), dst, dst, dst)] = A[np.ix_(range(a.shape[0]), src, src, src)]
+    out = np.real(np.fft.ifftn(B, axes=(1, 2, 3))) * (float(N) / n) ** 3
+
+    def prim(x):
+        rho = x[0]
+        vel = x[1:4] / rho
+        p = (gamma - 1.0) * (x[4] - 0.5 * rho * np.sum(vel * vel, axis=0))
+        return rho, vel, p
+    rho0, _, p0 = prim(a)
+    rho, vel, p = prim(out)
+    rmin, pmin = floor_frac * rho0.min(), floor_frac * p0.min()
+    bad = (rho < rmin) | (p < pmin) | ~np.isfinite(p)
+    nclip = int(bad.sum())
+    if nclip:
+        rho = np.where(rho < rmin, rmin, rho)
+        vel = np.where(np.isfinite(vel), vel, 0.0)
+        p = np.where((p < pmin) | ~np.isfinite(p), pmin, p)
+        out = np.concatenate([rho[None], rho[None] * vel, (p / (gamma - 1.0) + 0.5 * rho * np.sum(vel * vel, axis=0))[None]])
+    return out, nclip
+
+
+def context_at(cx, uN, N):
+    """the case context of `cx` rebuilt at N cells per axis around the state uN (same case and numerical setups, the
+    case's t and h_RK3, linear upwind-5 as the source context's): a shallow copy of cx.S with the case's cells set to N,
+    new operators (e6_core.Ops), the stale-kernel guard called.  Works for every state class that builds its residual
+    from (case, num, t, h_rk3) (the E31 LinState and ctx16's State16)."""
+    import copy as _copy
+    import e6_core as C
+    import e6_scheme as S6
+    import jax.numpy as jnp
+    S = _copy.copy(cx.S)
+    S.case = _copy.deepcopy(cx.S.case)
+    for ax in ("x", "y", "z"):
+        S.case["domain"][ax]["cells"] = int(N)
+    S.grid = int(N)
+    S.u = jnp.asarray(uN)
+    ops = C.Ops(S)
+    assert ops.sc is not None, ops.scalar_error
+    C.install_temperature_jvp(ops.sc)
+    import kcache
+    kcache.new_context(ops)
+    out = Ctx16()
+    out.case_name, out.N, out.S, out.ops = getattr(cx, "case_name", "resampled"), int(N), S, ops
+    out.gas = (ops.sc.g, ops.sc.R)
+    out.S6 = S6
+    out.norm_weights = S6.Norm(S.u).w
+    out.recon_info = getattr(cx, "recon_info", None)
+    out.info = {"N": int(N), "h_rk3": S.h_rk3, "t0": S.t, "dx": [float(x) for x in ops.sc.dx],
+                "declared": "state Fourier-resampled from the source context's state (price state only)"}
+    return out

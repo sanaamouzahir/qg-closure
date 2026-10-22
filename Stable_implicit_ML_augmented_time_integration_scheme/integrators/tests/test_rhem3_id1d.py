@@ -255,6 +255,81 @@ def test_jax_variant():
     assert not sch.retrace.retraced(), sch.retrace.traces
 
 
+RULES1D_CELLS = [   # (family, kwargs, h, pass_tight): a plain cell, the slow-rate L refresh, sub-step fallbacks, tight
+    ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.04, None),
+    ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.3, None),
+    ("F3", dict(M=32, case="steep", mean=1.15, amp=0.85, steep=2.8, kappa0=0.25, n_exp=1.0), 0.3, None),
+    ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.1, 1e-12),
+]
+
+
+def _hoi_data_lane(H3, DE, eq, u0, h, k, tight):
+    """the 1-D data-lane scheme: REGISTRY['rHEM3'] (solver 'hybrid') + BASE_OPTS (picard_rate 0.9, stop_bound 'exact'),
+    practical start 'ramp' (advance(start='ramp') protocol), record_passes + pass_tight when tight"""
+    tr, prec = [], []
+    kw = dict(solver="hybrid", picard_rate=0.9, stop_bound="exact", pass_trace=tr)
+    if tight is not None:
+        kw.update(record_passes=prec, pass_tight=tight)
+    s = H3(eq, backend=DE, **kw)
+    s.hist = s.practical_start(0.0, u0, h)
+    s.dt = h
+    levels = [np.array(v) for _, v in s.hist]
+    t = s.hist[-1][0]
+    us = []
+    for _ in range(k):
+        u = s.step(t, h)
+        t = t + h
+        s.hist.append((t, u))
+        s.hist = s.hist[-3:]
+        us.append(np.array(u))
+    c = s.c
+    return levels, us, tr, {"nsubfb": c.nsubfb, "nLrefresh": c.nLrefresh, "nswitch": c.nswitch,
+                            "nstarthalve": c.nstarthalve, "nfirstnewton": c.nfirstnewton}, prec
+
+
+def _port_rules1d(eq, as_dense, u0, h, k, tight):
+    from integrators.scheme import rhem3 as P3
+    tr, prec = [], []
+    kw = dict(rules="1d", trace=tr)
+    if tight is not None:
+        kw.update(record_passes=prec, pass_tight=tight)
+    sch = P3.RHEM3(Prob1D(eq, as_dense), **kw)
+    S, _ = sch.start_ramp1d(u0, 0.0, h)
+    levels = [np.asarray(S[k_]) for k_ in ("uq", "um", "u")]
+    us = []
+    for _ in range(k):
+        S, rec = sch.step(S, h)
+        us.append(np.asarray(S["u"]))
+    c = sch.cnt.d
+    return levels, us, tr, {"nsubfb": c["n_subfb"], "nLrefresh": c["n_Lrefresh"], "nswitch": c["n_switch"],
+                            "nstarthalve": c["n_starthalve"], "nfirstnewton": 0}, prec
+
+
+def test_rules1d_identity(k=6):
+    """the 3-D code in rules='1d' (start 'ramp1d') against the 1-D data-lane scheme from the same u0: start levels, every
+    step state, the pass trace (mode, pass index, refreshes; rates / norms rounding-scaled) and the counters (sub-step
+    fallbacks, L refreshes, start halvings; Newton switches 0 on both sides)"""
+    H3, DE, FAM, as_dense = _hoi()
+    out = []
+    for fam, kw, h, tight in RULES1D_CELLS:
+        eq = FAM[fam](**kw)
+        u0 = np.array(eq.u0())
+        la, ua, ta, ca, pa = _hoi_data_lane(H3, DE, eq, u0, h, k, tight)
+        lb, ub, tb, cb, pb = _port_rules1d(eq, as_dense, u0, h, k, tight)
+        dl = max(float(np.linalg.norm(a - b) / np.linalg.norm(a)) for a, b in zip(la, lb))
+        d, same, r = compare(ua, ta, ub, tb)
+        print("rules 1d %s %s h=%g tight=%s: start levels %.2e, steps %.2e, trace identical %s (%d passes), "
+              "rates/norms %.1e, counters 1-D %s / 3-D %s, pass records %d / %d"
+              % (fam, kw.get("case"), h, tight, dl, d, same, len(ta), r, ca, cb, len(pa), len(pb)))
+        assert dl <= TOL and d <= 1e-11, (fam, kw.get("case"), h, dl, d)
+        assert same and r <= 1e-11, (fam, h, same, r)
+        assert ca == cb and ca["nswitch"] == 0 and ca["nfirstnewton"] == 0, (ca, cb)
+        assert len(pa) == len(pb), (len(pa), len(pb))
+        out.append((h, ca))
+    assert any(c["nsubfb"] > 0 for _, c in out), "no cell exercised the sub-step fallback"
+    return out
+
+
 def test_production_rules_1d():
     """the 3-D production configuration (defaults: start half2 by the two-step package, one tight two-step step, tight
     first three-step step, L at the predictor, 'predicted' Newton switch, exact stop bound) on the 1-D problem: the march
@@ -287,6 +362,7 @@ if __name__ == "__main__":
     test_ledger_consistency()
     test_mutation_detected()
     test_production_rules_1d()
+    test_rules1d_identity()
     try:
         test_jax_variant()
     except SkipTest as ex:

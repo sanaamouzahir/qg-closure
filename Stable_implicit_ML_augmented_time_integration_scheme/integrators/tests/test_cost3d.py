@@ -49,14 +49,26 @@ def test_coverage_and_price():
     print("coverage preflight + Cmeas ok: Cmeas %.2f, coverage %.3f" % (c["Cmeas"], c["coverage"]))
 
 
-def test_iteration_scaled():
-    row = {"ledger_by_comp": {"einv": {"solve_r": 10, "vcycle_r": 120, "solve_c": 10, "vcycle_c": 60}, "main": {"f": 5}},
-           "wall_s": 1.0}
-    pr = {"f": 0.01, "solve_r": 0.06, "solve_c": 0.12}
-    c = CO.cost_row(row, pr, solve_its={"solve_r": 6, "solve_c": 6})
-    assert abs(c["solve_iteration_ratio"]["r"] - 2.0) < 1e-12 and abs(c["solve_iteration_ratio"]["c"] - 1.0) < 1e-12
-    assert abs(c["Cmeas"] - (5 + 10 * 12 + 10 * 12)) < 1e-9 and abs(c["Cmeas_per_solve"] - (5 + 60 + 120)) < 1e-9, c
-    print("iteration-scaled solve prices ok: Cmeas %.1f vs per-solve %.1f" % (c["Cmeas"], c["Cmeas_per_solve"]))
+def test_solves_priced_per_iteration():
+    """the solve keys: overhead per solve + measured GMRES iterations x per-iteration price + set-ups; the V-cycle count is
+    informational (never priced: no double pricing); no iteration rescaling exists"""
+    row = {"ledger_by_comp": {"einv": {"solve_r": 10, "gmres_it_r": 120, "vcycle_r": 120, "solve_setup_r": 2,
+                                       "solve_c": 10, "gmres_it_c": 60, "vcycle_c": 60, "solve_setup_c": 2},
+                              "main": {"f": 5}}, "wall_s": 1.0}
+    pr = {"f": 0.01, "solve_r": 0.002, "gmres_it_r": 0.004, "solve_setup_r": 0.05,
+          "solve_c": 0.003, "gmres_it_c": 0.008, "solve_setup_c": 0.06}
+    c = CO.cost_row(row, pr)
+    want = (5 * 0.01 + 10 * 0.002 + 120 * 0.004 + 2 * 0.05 + 10 * 0.003 + 60 * 0.008 + 2 * 0.06) / 0.01
+    assert abs(c["Cmeas"] - want) < 1e-9, (c["Cmeas"], want)
+    assert c["n_vcycle_r"] == 120 and "vcycle_r" not in pr
+    del pr["gmres_it_r"]
+    try:
+        CO.cost_row(row, pr)
+        raise AssertionError("an unpriced GMRES-iteration key was accepted")
+    except CO.PriceCoverageError as ex:
+        assert "gmres_it_r" in str(ex)
+    assert not hasattr(CO, "iteration_scaled") and not hasattr(CO, "solve_its_of")
+    print("solves priced per iteration ok: Cmeas %.1f" % c["Cmeas"])
 
 
 def test_find_table():
@@ -88,7 +100,7 @@ def test_grid():
 
 if __name__ == "__main__":
     test_coverage_and_price()
-    test_iteration_scaled()
+    test_solves_priced_per_iteration()
     test_find_table()
     test_grid()
     print("ALL PASS")

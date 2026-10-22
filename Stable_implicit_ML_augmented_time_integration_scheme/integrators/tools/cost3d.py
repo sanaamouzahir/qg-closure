@@ -5,9 +5,11 @@ benchmark/recost_v2_fullT.py / recost_old_bigM.py and of benchmark/ledger.price_
                                         pi_k = the measured price of key k for (case, N, GPU model) (tools/prices3d.py +
                                         ml3d/nnprice.py), pi_f = the price of one f
     coverage = T_model / wall           T_model = sum_k n_k pi_k (s); wall = the run's measured wall (1 warm-up + median of
-                                        3, device-synced); printed beside every Cmeas (expected >= 0.8: the untimed rest is
-                                        host-side control flow, Arnoldi bookkeeping, Python)
-Price coverage preflight: every counted key must have a price (INFO_KEYS excepted: they are counts inside a priced call);
+                                        3, device-synced); printed beside every Cmeas, NEVER used as the cost (the cost is
+                                        counts x prices measured component by component: independent of node load)
+The shifted solves are priced per GMRES iteration (key gmres_it_<r|c>, the run's measured count), plus a per-solve
+overhead (solve_<r|c>) and the set-up of each new shift (solve_setup_<r|c>): no iteration rescaling.
+Price coverage preflight: every counted key must have a price (INFO_KEYS excepted: the V-cycle counts, equal to the priced GMRES iterations);
 `missing_prices` lists the holes and `require_coverage` refuses (PriceCoverageError) before any number is formed.
 Price tables are per (case, N, GPU model) and a run is priced only with a table of ITS GPU model (find_table checks the
 table's gpu column against the run's device kind).  Pure python (csv / json), no jax.
@@ -55,41 +57,15 @@ def price(counts, prices, wall=None):
     return out
 
 
-def iteration_scaled(prices, counts, solve_its):
-    """the solve prices rescaled to the run's mean GMRES iterations per solve: pi_solve_k x (its_run_k / its_priced_k),
-    k = r | c (its_run from the informational vcycle_<k> / solve_<k> counts; its_priced = the priced solve's own count,
-    the price table's solve_its column).  A shifted solve is one MG-GMRES run whose cost is ~ linear in its iterations,
-    so the per-solve price of a converged solve at the price state is exact only for runs whose solves take as many
-    iterations.  Returns (new prices, {k: ratio})"""
-    tot = {}
-    for (_, key), n in counts.items():
-        tot[key] = tot.get(key, 0) + n
-    out, ratio = dict(prices), {}
-    for k in ("r", "c"):
-        ns, nv, ip = tot.get("solve_" + k, 0), tot.get("vcycle_" + k, 0), solve_its.get("solve_" + k)
-        if ns and nv and ip and "solve_" + k in prices:
-            ratio[k] = (nv / ns) / float(ip)
-            out["solve_" + k] = prices["solve_" + k] * ratio[k]
-    return out, ratio
-
-
-def solve_its_of(path):
-    """{solve_r: its, solve_c: its} from a prices3d table (column solve_its)"""
-    out = {}
-    for r in table_rows(path):
-        if r.get("key") in ("solve_r", "solve_c") and r.get("solve_its") not in (None, ""):
-            out[r["key"]] = float(r["solve_its"])
-    return out
-
-
 def table_rows(path):
     with open(path, newline="") as fh:
         return list(csv.DictReader(fh))
 
 
 def find_table(root, case, N, device_kind=None):
-    """the price table of (case, N) under root/csv whose gpu column names the run's device kind (exactly one)"""
-    pat = os.path.join(root, "csv", "prices3d_%s_N%d_*.csv" % (case, int(N)))
+    """the price table of (case, N) under root/<case>/N<N>/csv (root = prices/<campaign>) whose gpu column names the
+    run's device kind (exactly one)"""
+    pat = os.path.join(root, str(case), "N%d" % int(N), "csv", "prices3d_%s_N%d_*.csv" % (case, int(N)))
     cands = sorted(glob.glob(pat))
     if device_kind:
         keep = []
@@ -123,19 +99,11 @@ def grid_of(case):
     return int(tail)
 
 
-def cost_row(row, prices, solve_its=None):
-    """the cost columns of one S5 row (Cmeas, T_model, coverage against the row's median wall, per component).  With
-    solve_its (the price table's iterations of its priced solves): Cmeas uses iteration-scaled solve prices, and the
-    plain per-solve figures are kept as Cmeas_per_solve / coverage_per_solve."""
-    counts = counts_of(row)
-    plain = price(counts, prices, wall=row.get("wall_s"))
-    if not solve_its:
-        return plain
-    pr2, ratio = iteration_scaled(prices, counts, solve_its)
-    out = price(counts, pr2, wall=row.get("wall_s"))
-    out["Cmeas_per_solve"], out["coverage_per_solve"] = plain["Cmeas"], plain["coverage"]
-    out["solve_iteration_ratio"] = ratio
-    return out
+def cost_row(row, prices):
+    """the cost columns of one S5 row: Cmeas = sum_k n_k pi_k / pi_f, T_model = sum_k n_k pi_k (seconds), per-component
+    C_<comp>, f count, coverage = T_model / the row's median wall.  The shifted solves enter as their counted GMRES
+    iterations x the per-iteration price + one per-solve overhead per solve + their set-ups (no rescaling of any kind)."""
+    return price(counts_of(row), prices, wall=row.get("wall_s"))
 
 
 def fmt(x, f="%.3g"):

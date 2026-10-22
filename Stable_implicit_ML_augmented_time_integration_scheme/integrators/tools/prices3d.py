@@ -1,16 +1,29 @@
-"""integrators.tools.prices3d -- the per-key price table of the 3-D lane: one measured price (seconds) for every key the
-ledger (tools/ledger3d.py) counts, per (case, resolution N, GPU model), so that Cmeas = sum_k n_k pi_k / pi_f.
+"""integrators.tools.prices3d -- the per-key price table of the 3-D lane, measured COMPONENT BY COMPONENT (the 1-D rule):
+one price (seconds per call) for every key the ledger (tools/ledger3d.py) counts, per (case, resolution N, GPU model), so
+that the cost of any run is   T_model = sum_k n_k pi_k (s),   Cmeas = T_model / pi_f   (never a wall).
 
-Protocol (the rhs.jaxfluids_heat._unit_costs protocol, extended to every key): one warm call (compiles), then 11 timed
-calls per round, 3 interleaved rounds (a drift hits every key alike), price = median over rounds of the per-round median;
-every timer stops after jax.block_until_ready on the output (ledger3d.block).  The state is a fixed realistic one (the
-caller passes it; the plan: the reference at mid-window) and the vector v = f(u0).
-Shifted solves are priced per CONVERGED solve at that state (keys solve_r / solve_c; the V-cycle and GMRES-iteration
-counts of the priced solve are written beside the price; the run's own V-cycle counts are informational, ledger3d.INFO_KEYS).
-Nets and feature builders are priced through `extra`: {key: zero-argument callable} (ml3d's price hook supplies the
-nn[<name>] and feat[<builder>] entries), each timed by the same protocol.
-CSV (the 1-D price-table columns key, median_s, plus provenance): <out_root>/csv/prices3d_<case>_N<N>_<gpu>.csv.
-ORCD GPU only (jax); pure python at import.
+Keys and how each is measured, each BY ITSELF at a fixed realistic state u0 with v = f(u0):
+  f, jv, hv, L_apply, admissible, kappa, speed       one call
+  L_form[3d]                                         forming L at a new point (the adapter's Lmake, without set-ups)
+  axpy / scale / norm / dot / vop [n = 5 N^3]        one vector operation of the state size
+  rfft3[N=N]                                         one real 3-D FFT of an N^3 field
+  solve_setup_<r|c>                                  the set-up of a new shift on a NEW L (L3D._setup: the multigrid's
+                                                     Jacobi diagonal), timed on fresh L objects
+  gmres_it_<r|c>, solve_<r|c>                        the shifted solve (I - g dt L) w = v split as t = a + b k by a least-
+                                                     squares fit over converged solves at several dt (k = their GMRES
+                                                     iterations): b = the price of ONE GMRES iteration (one V-cycle, one
+                                                     operator application, its orthogonalisation), a = the per-solve
+                                                     overhead (right side, energy-row reduction, final true residual);
+                                                     the fit's points and residual are written beside the price
+  feat[<builder>], nn[<net>]                         through `extra` (ml3d/nnprice.py): one feature build on precomputed
+                                                     kappa / speed fields (net of them), one forward pass of a net
+Protocol (the rhs.jaxfluids_heat._unit_costs protocol): one warm call (compiles), then 11 timed calls per round, 3
+interleaved rounds, price = median of the round medians; every timer stops after jax.block_until_ready on the output.
+CSV columns: key, median_s, round_medians_s, n_timings, gpu, case, N, dt, detail, note
+(<out_root>/<case>/N<N>/csv/prices3d_<case>_N<N>_<gpu>.csv, out_root = experiments/S5_3d/prices/<campaign>), written
+atomically, with a json beside it (<case>/N<N>/json/<same name>.json: every row with its raw round medians and the
+solve fits, plus provenance: node, GPU, platform, time, Slurm job, sha256 of the pricing code); append_rows adds rows
+(e.g. the trained nets after training) and refuses a duplicate key unless replace=True.  ORCD GPU (jax); pure python at import.
 """
 import csv
 import os
@@ -21,6 +34,11 @@ from integrators.tools import ledger3d as LG
 
 N_UNIT = 11
 ROUNDS = 3
+COLUMNS = ["key", "median_s", "round_medians_s", "n_timings", "gpu", "case", "N", "dt", "detail", "note"]
+SOLVE_KEYS = ("solve_r", "solve_c", "gmres_it_r", "gmres_it_c", "solve_setup_r", "solve_setup_c")
+SOLVE_DT_MULTS = (0.25, 1.0, 4.0, 16.0)
+SOLVE_REPS = 5
+SETUP_REPS = 5
 
 
 def _median(xs):
@@ -46,17 +64,19 @@ def gpu_model():
         return "cpu:%s" % platform.processor()
 
 
-def price_keys(prob, u0, dt, fields=None, extra=None, G1=None, G2=None):
-    """{key: callable} for every primitive key at the state u0 (callables return device arrays)."""
-    from integrators.scheme import rhem3 as R3
-    g1 = R3.G1 if G1 is None else G1
-    g2 = R3.G2 if G2 is None else G2
+def grid_of_state(u0):
+    return int(round((u0.size // u0.shape[0]) ** (1.0 / 3.0))) if getattr(u0, "ndim", 1) == 4 else None
+
+
+def price_keys(prob, u0, dt, fields=None, extra=None):
+    """({key: callable}, SOLVE_KEYS): every non-solve key at the state u0 (callables return device arrays); the solve
+    keys are measured by solve_prices"""
     xp = prob.xp
     f0 = prob.f(u0, 0.0)
     LG.block(f0)
     L = prob.Lmake(u0)
     n = int(u0.size)
-    N = int(round((u0.size // u0.shape[0]) ** (1.0 / 3.0))) if getattr(u0, "ndim", 1) == 4 else None
+    N = grid_of_state(u0)
     a = 0.3
     keys = {
         "f": lambda: prob.f(u0, 0.0),
@@ -76,19 +96,9 @@ def price_keys(prob, u0, dt, fields=None, extra=None, G1=None, G2=None):
         keys["speed"] = lambda: fields.speed(u0)
     if N is not None:
         keys[LG.fft_key(N)] = lambda: xp.fft.rfftn(u0[4])
-    solve_info = {}
-
-    def solver(g, kind):
-        def run():
-            w, its = L.solve(g, f0, dt)
-            solve_info[kind] = its
-            return w
-        return run
-    keys["solve_r"] = solver(g1, "r")
-    keys["solve_c"] = solver(g2, "c")
     for k, fn in (extra or {}).items():
         keys[k] = fn
-    return keys, solve_info
+    return keys, SOLVE_KEYS
 
 
 def measure(keys):
@@ -102,22 +112,134 @@ def measure(keys):
     return {k: (_median(v), v) for k, v in rounds.items()}
 
 
-def build_price_table(prob, u0, dt, case, N, out_root, fields=None, extra=None, note=""):
-    """measure every key and write the CSV; returns (path, {key: median_s})"""
-    keys, solve_info = price_keys(prob, u0, dt, fields=fields, extra=extra)
-    t0 = time.perf_counter()
-    res = measure(keys)
-    gpu = gpu_model()
-    path = LG.price_table_path(out_root, case, N, gpu)
+def fit_overhead_per_iteration(points):
+    """least squares t = a + b k over (k, t) points: (a, b, note).  Degenerate spread or a non-positive slope: b = the
+    median of t / k, a = 0, and the note says so"""
+    ks = [float(k) for k, _ in points]
+    ts = [float(t) for _, t in points]
+    m = len(points)
+    mk, mt = sum(ks) / m, sum(ts) / m
+    var = sum((k - mk) ** 2 for k in ks)
+    if var > 0:
+        b = sum((k - mk) * (t - mt) for k, t in zip(ks, ts)) / var
+        a = mt - b * mk
+        if b > 0 and a >= 0:
+            res = max(abs(t - (a + b * k)) / t for k, t in zip(ks, ts) if t > 0)
+            return a, b, "fit over %d dt: max rel residual %.2g" % (m, res)
+        if b > 0:
+            return 0.0, mt / mk, "fit gave a negative overhead: overhead 0, slope = mean t / mean k"
+    pos = [t / k for k, t in zip(ks, ts) if k > 0]
+    return 0.0, (_median(pos) if pos else mt), "no iteration spread over the dt points: overhead 0, slope = median t / k"
+
+
+def solve_prices(prob, u0, dt, g, kind, mults=SOLVE_DT_MULTS, reps=SOLVE_REPS, setup_reps=SETUP_REPS):
+    """rows {solve_<kind>: overhead, gmres_it_<kind>: per iteration, solve_setup_<kind>: set-up} (median_s, detail)"""
+    f0 = prob.f(u0, 0.0)
+    LG.block(f0)
+    L = prob.Lmake(u0)
+    pts, raw = [], []
+    for mlt in mults:
+        dtm = float(dt) * mlt
+        w, its = L.solve(g, f0, dtm)                     # warm: compiles + this L's set-up of (g, dtm)
+        LG.block(w)
+        ts = []
+        for _ in range(int(reps)):
+            t1 = time.perf_counter()
+            w, its = L.solve(g, f0, dtm)
+            LG.block(w)
+            ts.append(time.perf_counter() - t1)
+        pts.append((int(its), _median(ts)))
+        raw.append("dt x%g: %d its %.4g s" % (mlt, int(its), _median(ts)))
+    a, b, note = fit_overhead_per_iteration(pts)
+    st = []
+    for i in range(int(setup_reps) + 1):                 # the set-up of a new shift on a new L (first one = compile)
+        Lf = prob.Lmake(u0)
+        t1 = time.perf_counter()
+        LG.block(Lf._setup(g, float(dt)))
+        if i:
+            st.append(time.perf_counter() - t1)
+    detail = "; ".join(raw) + " | " + note
+    return {"solve_" + kind: (a, [a], detail), "gmres_it_" + kind: (b, [b], detail),
+            "solve_setup_" + kind: (_median(st), st, "fresh L x %d" % len(st))}
+
+
+def _provenance():
+    import hashlib
+    here = os.path.dirname(os.path.abspath(__file__))
+    sha = {}
+    for f in ("prices3d.py", "ledger3d.py"):
+        try:
+            sha[f] = hashlib.sha256(open(os.path.join(here, f), "rb").read()).hexdigest()
+        except OSError:
+            sha[f] = None
+    return {"node": platform.node(), "platform": platform.platform(), "python": platform.python_version(),
+            "written_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "slurm_job": os.environ.get("SLURM_JOB_ID"), "code_sha256": sha,
+            "protocol": "one warm call, then %d rounds of %d synchronised calls; price = median of the round medians"
+                        % (ROUNDS, N_UNIT)}
+
+
+def _write(path, rows):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(["key", "median_s", "round_medians_s", "n_timings", "gpu", "case", "N", "dt", "solve_its", "note"])
-        for k in sorted(res):
-            med, rr = res[k]
-            its = solve_info.get(k[-1]) if k in ("solve_r", "solve_c") else ""
-            w.writerow([k, repr(med), ";".join(repr(x) for x in rr), N_UNIT * ROUNDS, gpu, case, int(N), repr(float(dt)),
-                        its, note])
+    tmp = "%s.tmp.%d" % (path, os.getpid())                # atomic: a killed job never leaves a half table
+    with open(tmp, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=COLUMNS)
+        w.writeheader()
+        for r in rows:
+            w.writerow({c: r.get(c, "") for c in COLUMNS})
+    import json
+    jp = LG.price_json_path(path)                          # the json twin: rows (raw round medians, fits) + provenance
+    os.makedirs(os.path.dirname(jp), exist_ok=True)
+    jt = "%s.tmp.%d" % (jp, os.getpid())
+    with open(jt, "w") as fh:
+        json.dump({"table": os.path.basename(path), "rows": rows, "provenance": _provenance()}, fh, indent=1)
+    os.replace(jt, jp)
+    os.replace(tmp, path)                                  # the csv last: it is the finished marker
+
+
+def _rows(res, gpu, case, N, dt, note, n_timings):
+    out = []
+    for k in sorted(res):
+        med, rr, *det = res[k]
+        out.append({"key": k, "median_s": repr(float(med)), "round_medians_s": ";".join(repr(float(x)) for x in rr),
+                    "n_timings": n_timings, "gpu": gpu, "case": case, "N": int(N), "dt": repr(float(dt)),
+                    "detail": det[0] if det else "", "note": note})
+    return out
+
+
+def build_price_table(prob, u0, dt, case, N, out_root, fields=None, extra=None, note="", poles=None, group=None):
+    """measure every key (solves by solve_prices at the three-step scheme's poles) and write the CSV; returns
+    (path, {key: median_s})"""
+    from integrators.scheme import rhem3 as R3
+    g1, g2 = poles if poles is not None else (R3.G1, R3.G2)
+    keys, _ = price_keys(prob, u0, dt, fields=fields, extra=extra)
+    t0 = time.perf_counter()
+    res = {k: (m, rr) for k, (m, rr) in measure(keys).items()}
+    res.update(solve_prices(prob, u0, dt, g1, "r"))
+    res.update(solve_prices(prob, u0, dt, g2, "c"))
+    gpu = gpu_model()
+    path = LG.price_table_path(out_root, case, N, gpu, group=group)
+    _write(path, _rows(res, gpu, case, N, dt, note, N_UNIT * ROUNDS))
     out = {k: v[0] for k, v in res.items()}
     out["_measure_wall_s"] = time.perf_counter() - t0
     return path, out
+
+
+def append_rows(path, keys, case, N, dt, note="", replace=False):
+    """measure {key: callable} by the same protocol and add the rows to an existing table (atomic); a key already in the
+    table is refused unless replace=True (then its row is replaced)"""
+    with open(path, newline="") as fh:
+        old = list(csv.DictReader(fh))
+    have = set(r["key"] for r in old)
+    dup = sorted(set(keys) & have)
+    if dup and not replace:
+        raise ValueError("%s: keys already priced: %s (replace=True to re-measure)" % (path, dup))
+    gpu = gpu_model()
+    if old and old[0].get("gpu") and old[0]["gpu"] != gpu:
+        raise ValueError("%s was measured on %s, this node is %s: prices of one table come from one GPU model"
+                         % (path, old[0]["gpu"], gpu))
+    res = measure(keys)
+    new = _rows(res, gpu, case, N, dt, note, N_UNIT * ROUNDS)
+    keep = [r for r in old if r["key"] not in keys]
+    _write(path, keep + new)
+    return {k: v[0] for k, v in res.items()}

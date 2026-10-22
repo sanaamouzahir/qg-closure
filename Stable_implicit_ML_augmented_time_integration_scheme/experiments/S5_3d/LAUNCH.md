@@ -1,75 +1,148 @@
 # Launch order: the 3-D JAX-Fluids lane on ORCD
 
-Every job below is ONE Slurm submission that loops over its cases inside. Submit them one at a time, and wait for each to finish before the next: the account may have at most 5 jobs at once, and this lane uses one.
+**Scope (Sanaa).** Only the six linear-weight (upwind-5) 64³ cases:
+- strong heater H1_64;
+- weak heater Q1a_64;
+- hot conduction bump HOT_64;
+- Taylor–Green TGVL_64;
+- Kelvin–Helmholtz, lowest stiffness, KHr_64;
+- slab with pressure SLABprm_64.
 
-All commands run on ORCD, from `~/Stable_implicit_ML_augmented_time_integration_scheme`, reached only through `wsl.exe -e bash -c 'ssh orcdw "..."'`. Never start JAX on the login node; the jobs start it on the GPU node.
+The WENO paths stay in the code but are in no default job list. The 128³ cases are used only for the price tables of the cost job (stage 2).
 
-Every script was dry-run on the laptop by `python -B experiments/S5_3d/code/dryrun_jobs.py`, which checks:
-- LF-only bytes and `bash -n`;
-- the Slurm header (one L40S on mit_normal_gpu; the plots job is CPU-only);
-- the log-folder comment;
+Every job below is ONE Slurm submission that loops over its cases inside. Submit them one at a time and wait for each to finish before the next. The account may have at most 5 jobs at once, and this lane uses one.
+
+All commands run on ORCD, from `~/Stable_implicit_ML_augmented_time_integration_scheme`, reached only through `wsl.exe -e bash -c 'ssh orcdw "..."'`. Never start JAX on the login node.
+
+How a run is priced: see `PRICING.md`. In short, counts × component prices; the wall is reported, never used as the cost.
+
+## How the three-step scheme runs: the 1-D data-lane rules
+
+Every three-step arm (S5 runs, diagnostics, step profiles, the stability probe, the data lane) runs the scheme exactly as the 1-D data generation does (`integrators/scheme/RHEM3.md`, section "The S5 and data-lane rules"):
+- rational predictor; the first step = the estimate at the predictor, then Picard passes;
+- L re-formed at the iterate after every pass, plus up to 3 refreshes when a pass is slow (rate > 0.9);
+- no Newton anywhere; at 60 passes the iterate is kept;
+- a step that fails is redone by one-step sub-steps h/16, h/16, h/8, h/4, h/2 (halved at most 4 times);
+- the 1-D ramp start: levels at t₀ + dt, t₀ + 2dt, t₀ + 3dt.
+
+Every row records the sub-step fallbacks (`nsubfb`), the L refreshes (`nLrefresh`) and the Newton switches (`nswitch`, always 0). The one difference from 1-D: the shifted solves are multigrid-GMRES to 10⁻¹⁰, not exact.
+
+The earlier rule (no Newton; a failing step halves Δt) remains an option: add `S5_RULES=nonewton` to the `--export` of a job.
+
+## Time limit: UNKNOWN, read it on ORCD before the first launch
+
+No script sets `--time` / `-t`, so the partition's default limit applies. That default is **UNKNOWN**. Read it on ORCD before launching:
+
+    scontrol show partition mit_normal_gpu | grep -i -E 'DefaultTime|MaxTime'
+
+It was deliberately not read while these scripts were prepared. Every job is resume-safe (next section), so a job stopped by the limit loses at most the cell or rung it was running.
+
+## Resuming: submit exactly the same sbatch line again
+
+| job | writes to | what a rerun skips |
+|---|---|---|
+| `s5_rhem3` | `results/rhem3/` | every finished (case, scheme, M) cell |
+| `s5_comparators` | `results/comparators/` | every finished cell |
+| `s5_diag` | `results_diag/main/` | every finished cell |
+| `s5_cost` | `prices/`, `tables/`, `plots/`, `costs/`, `profiles/` `…/step_profile_20261022/` | a price table that exists; a scaling case whose `scaling_<case>.csv` exists; a profile whose json exists. The key check and the re-pricing are cheap and always rerun |
+| `s5_probe` | `probes/stability_20261022/` | every finished rung; a recorded failure ends that case's ladder |
+| `ml3d_lane` | its pool | every finished stage item (B's job) |
+
+- A finished cell's marker is its JSON `cells/<case>__<scheme>__x<M>.json`. It is written only when the cell completed (status ok, ok_halved, not_run or failed_step). A cell that raised an exception has no marker and is retried.
+- `S5_TAG=<name>` puts `s5_rhem3` / `s5_comparators` / `s5_diag` results in another folder.
+- Every result is written atomically (to `<file>.tmp.<pid>`, then renamed), so a killed job never leaves a half-written file.
+
+## Rungs land exactly on T
+
+Every rung of every scheme (three-step, two-step, RK3, ARK3) takes Nt = round(c_end / M) constant steps of dt = T / Nt, so every march ends exactly on the window end T. Each row records:
+- M_requested and M_effective = c_end / Nt;
+- Nt and last_step (= dt, constant);
+- t_end − T.
+
+Orders use M_effective.
+
+## Folders of the cost and probe jobs (rule `<what>/<campaign>/<sub>`, under `experiments/S5_3d/`)
+
+| folder | holds |
+|---|---|
+| `prices/step_profile_20261022/<case>/N<size>/{csv,json}` | one price table per (case, N, GPU model); the json has the raw timings, the solve fits and the provenance. The scaling tables (`<case>_scaling`) sit in the same folders |
+| `tables/step_profile_20261022/scaling/{md,csv}` | the scaling table (time per call and t/t_f at N = 32, 64, 128, exponent p) |
+| `plots/step_profile_20261022/scaling/{png,md}` | one PNG of every component against N³, and its caption |
+| `costs/step_profile_20261022/recost/{md,json}` | Cmeas, T_model, coverage and the share per component for every re-priced row |
+| `profiles/step_profile_20261022/<case>/{json,md}` | the step profile of one rung per case |
+| `logs/step_profile_20261022/` | the cost job's Slurm log |
+| `probes/stability_20261022/<case>/{json,md}` | one json per rung, the summary json and md |
+| `logs/stability_20261022/` | the probe job's Slurm log |
+
+## Laptop dry run
+
+`python -B experiments/S5_3d/code/dryrun_jobs.py` checks every script:
+- LF only, `bash -n`, the Slurm header (one L40S on mit_normal_gpu; plots on CPU), the log-folder comment;
 - the sha256 gates are current;
-- every python entry point answers `--help`, or at least imports, without loading JAX;
-- for the two ML jobs, their own `DRYRUN=1` mode.
+- every python entry point answers `--help`, or imports, without loading JAX;
+- the ML jobs' own `DRYRUN=1` mode.
 
 ## 0. Deploy (before any job)
 
 - Commit first.
-- If the ML jobs will run: `bash ml3d/jobs/make_sha.sh` from the SI root, then commit `ml3d/jobs/SHA256.txt`.
-- Then, from the laptop: `bash experiments/S5_3d/deploy.sh --dry-run`. It lists the committed files and their sha256 and sends nothing.
-- Then `bash experiments/S5_3d/deploy.sh`.
-- The deploy ships only committed bytes. It refuses any file with CR bytes. It checks every sha256 after unpacking and again in place, and prints `DEPLOY OK <n> files`.
-- Re-run `python -B experiments/S5_3d/code/stamp.py` after any edit to a gated file. Commit and deploy again before resubmitting a job.
+- If the ML jobs will run: `mkdir -p ml3d/jobs/logs && bash ml3d/jobs/make_sha.sh` from the SI root, then commit `ml3d/jobs/SHA256.txt`.
+- Then `bash experiments/S5_3d/deploy.sh --dry-run` (list and sha256 only, sends nothing), then `bash experiments/S5_3d/deploy.sh`.
+- It ships committed bytes only, refuses CR bytes, checks every sha256 after unpacking and again in place, and prints `DEPLOY OK <n> files`.
+- Re-run `python -B experiments/S5_3d/code/stamp.py` after any edit to a gated file, then commit and deploy again.
 
-## 1. Diagnose the low orders: `s5_diag.slurm` (about 1–2 h)
+## 1. Stability probe: `s5_probe.slurm`
+
+    cd experiments/S5_3d && mkdir -p logs/stability_20261022 && sbatch s5_probe.slurm
+
+- Per case: the three-step scheme under the 1-D rules, from t₀ with the 1-D ramp start, then 20 steps of dt = M h_RK3.
+- Ladders: Taylor–Green 40, 60, 80, 98, 120, 150, 190; Kelvin–Helmholtz 30, 50, 75, 94, 118, 150; slab 10, 20, 25, 32, 40, 50; strong heater 754, 940, 1180, 1470, 1840, 2300; weak heater 135, 170, 210, 265, 330, 410; hot bump 2450, 3000, 3750, 4700, 5900. When every listed rung completes, the ladder grows by ×1.25 (at most 4 more rungs).
+- A rung fails when a step fails even after its sub-steps, the state is not finite, or sub-steps ran on more than 25 % of the steps. The case's ladder stops at its first failure.
+- Per rung: status, steps done, sub-step fallbacks, L refreshes, passes per step, acoustic CFL at t₀, wall, and the error against the RK3 reference where a reference point falls on the march.
+- `probes/stability_20261022/<case>/md/summary.md`: the largest completed M, the first failing M and its reason. These fix the production rungs of the data lane.
+
+## 2. Diagnose the low orders: `s5_diag.slurm`
 
     cd experiments/S5_3d && mkdir -p logs && sbatch s5_diag.slurm
 
-Each 64³ case runs four ways at the same step sizes, once each, with errors taken against the RK3 reference at every saved time:
-- the production two-step scheme, as the control;
-- the three-step scheme as in the first job;
-- the three-step scheme with every correction loop solved to 1e-12, which removes the solver error;
-- the three-step scheme started from the exact reference states, which removes the start error.
+Each 64³ case runs four ways at the same rungs, once each, with errors against the RK3 reference:
+- the production two-step scheme (the control);
+- the three-step scheme under the 1-D rules;
+- the same with every correction loop converged to 1e-11 (no solver error);
+- the same started from the exact reference states (no start error).
 
-The heaters get a third, larger step size. Every start sub-step records how its Newton solve stopped (converged, or accepted at the round-off floor).
+The heaters get a third rung. `results_diag/main/S5_TABLE.md` shows whether the start, the step or the solver causes the low orders.
 
-Results go to `experiments/S5_3d/results_diag/<job>/S5_TABLE.md`. The table answers whether the low orders come from the start, the step itself, or the solver.
+## 3. Prices, scaling, re-pricing and profiles: `s5_cost.slurm`
 
-## 2. Cost tables and re-pricing: `s5_cost.slurm` (about 2–3 h)
+    cd experiments/S5_3d && mkdir -p logs/step_profile_20261022 && sbatch --export=ALL,S5_RUNS=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/results/26560873 s5_cost.slurm
 
-    cd experiments/S5_3d && mkdir -p logs && sbatch --export=ALL,S5_RUNS=$HOME/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/results/26560873 s5_cost.slurm
+`S5_RUNS` defaults to `results/rhem3`; the first job's results are in `results/26560873`. Stages:
+- **0. Gates and key coverage.** sha256 gates, the JAX-free preflight, a GPU check, then the key-coverage test: every key any 3-D path charges is priced, solves are priced per GMRES iteration, and nothing is priced twice. Any failure is a STOP.
+- **1. Price tables, the six 64³ cases,** at the reference state in the middle of the window, every component measured by itself (`PRICING.md`). The trained nets are NOT in these tables: the ML lane's `price` stage appends them after training (section 5).
+- **2. Price tables, five 128³ cases** (Taylor–Green, Kelvin–Helmholtz, both heaters, hot bump; the slab has no 128³ state), at the 128³ reference state nearest the middle of each window.
+- **3. Scaling** at N = 32, 64, 128: each 64³ case's mid-window state, Fourier-resampled to 32³ and 128³. Then the scaling table, one PNG and its caption.
+- **4. Re-pricing of `S5_RUNS`** (Cmeas and T_model from the exact counts; any row with an unpriced key is refused; coverage = T_model/wall per row), then the step profiles at 64³ (first S5 rung of each case).
 
-- It first checks that every key any 3-D scheme can charge has a price, and stops if one does not.
-- It measures the price tables of the six 64³ cases (mid-window state) and five 128³ cases (initial state), including the nets.
-- It re-prices the saved runs of job 26560873: Cmeas from their exact counts, with coverage = priced time / measured wall printed per row.
-- It profiles one step size per 64³ case, step by step.
-- Results: `results_cost/<job>/recost/RECOST_TABLE.md`, `prices/csv/`, `profile/`.
-
-## 3. Comparators: `s5_comparators.slurm` (about 3–5 h)
+## 4. Comparators: `s5_comparators.slurm`
 
     cd experiments/S5_3d && mkdir -p logs && sbatch s5_comparators.slurm
 
-- RK3 runs at M = 1, 1.25, 1.5, 2, 3 times the RK3 step; ARK3 runs at the case step sizes. Same six cases, same references.
-- Wall time is 1 warm-up plus the median of 3 runs, with compile time kept separate.
-- Results: `results/<job>/S5_TABLE.md`. Re-price them with step 2's `recost` command: `--runs <that folder> --prices <the step-2 prices folder>`.
+- RK3 at M = 1, 1.25, 1.5, 2, 3 (RK3 counted per component), and ARK3 at the case rungs. Same six cases and references; every rung lands on T.
+- Results: `results/comparators/`. Re-price them by resubmitting step 3 with `S5_RUNS=.../results/comparators`.
 
-## 4. The ML lane: `ml3d/jobs/ml3d_lane.slurm` (one stage set per submission; resubmitting continues where it stopped)
+## 5. The ML lane: `ml3d/jobs/ml3d_lane.slurm` (B's job; one stage set per submission; the same command resumes)
 
-    mkdir -p ml3d/jobs/logs && STAGES="data train apriori" sbatch ml3d/jobs/ml3d_lane.slurm
-    STAGES="loopdata train_loop inloop" sbatch ml3d/jobs/ml3d_lane.slurm
-    STAGES="arms" sbatch ml3d/jobs/ml3d_lane.slurm
+    mkdir -p ml3d/jobs/logs && bash ml3d/jobs/make_sha.sh
+    PRICE_CLI="<cmd>" STAGES="data train price apriori" sbatch ml3d/jobs/ml3d_lane.slurm
+    PRICE_CLI="<cmd>" STAGES="loopdata train_loop price inloop arms" sbatch ml3d/jobs/ml3d_lane.slurm
 
 - **Gates:** the code must match `ml3d/jobs/SHA256.txt`, the leak audit must pass, and a GPU must be visible.
-- **data:** the data generator writes step and pass records from 64³ runs solved to their fixed point.
-- **train:** fits the pass-correction net (full and separable), the estimator, the older estimator and the Step-1 predictor.
-- **apriori:** a-priori validation tables.
-- **loopdata / train_loop / inloop:** in-loop data and retraining, then the in-loop evaluation.
-- **arms:** the ML arms run exactly like the S5 rows.
-- Before the data stage, see the review note on its scheme options (the review findings section of the report).
+- **`price` stage** (the trained nets' prices, after training, before the arms). `<cmd>` is:
 
-## 5. Plots: `ml3d/jobs/ml3d_plots.slurm` (CPU, mit_normal)
+      $PY -B experiments/S5_3d/code/s5_cost.py netprices --case TGVL_64,KHr_64,SLABprm_64,Q1a_64,H1_64,HOT_64 --models-root $ML3D_MODELS --out experiments/S5_3d
 
-    MODELS=<models> DATA=<data> EVAL=<lane results> ROWS="<s5 rows> <arms rows>" OUT=<plots> sbatch ml3d/jobs/ml3d_plots.slurm
+  `--out` is the `experiments/S5_3d` folder itself; the rows go into `prices/step_profile_20261022/<case>/N64/`. It appends one `nn[<manifest name>]` row per trained net (the keys the arms charge) to each case's 64³ table. A net already priced is skipped; a net not yet trained is skipped and reported. It needs the cost job's stage 1 tables first. Without these rows, the re-pricing of the arms refuses them.
 
-- Training artefacts, network inputs, fields, and comparator-style performance plots.
-- PNG only, with captions in Markdown.
+## 6. Plots: `ml3d/jobs/ml3d_plots.slurm` (CPU, mit_normal)
+
+    MODELS=... DATA=... EVAL=... ROWS="..." OUT=... sbatch ml3d/jobs/ml3d_plots.slurm
