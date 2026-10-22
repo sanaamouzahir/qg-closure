@@ -182,7 +182,8 @@ def context_at(cx, uN, N):
     new operators (e6_core.Ops), the stale-kernel guard called.  Works for every state class that builds its residual
     from (case, num, t, h_rk3) (the E31 LinState and ctx16's State16)."""
     import copy as _copy
-    import e6_core as C
+    _paths()                                  # E6 code dir on sys.path, as for the 16^3 contexts (ORCD job 26623829 stage
+    import e6_core as C                       # 3: "No module named e6_scheme" when the source context was an E31 one)
     import e6_scheme as S6
     import jax.numpy as jnp
     S = _copy.copy(cx.S)

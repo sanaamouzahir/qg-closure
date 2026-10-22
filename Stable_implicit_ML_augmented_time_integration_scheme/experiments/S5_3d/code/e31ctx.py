@@ -71,3 +71,24 @@ def context(runner, case):
     cx = R31.make_ctx31(case)
     R31.forbid_rk3(cx)
     return R31, cx
+
+
+RUNNER = "e31_run_x4r2_v3"
+
+
+def preload_runner():
+    """import the E31 production runner while jax is NOT yet imported (its module-level assert requires that; ORCD job
+    26623829 stage 4 died on it when an entry point had imported jax before building the context).  Called at import of
+    this module, which s5_run.py imports first thing.  Returns the module, or None when the E31 code is absent (16^3
+    wiring trees) or jax is already imported (then context() reports it)."""
+    if RUNNER in sys.modules:
+        return sys.modules[RUNNER]
+    if "jax" in sys.modules or not os.path.isdir(E31C):
+        return None
+    if E31C not in sys.path:
+        sys.path.insert(0, E31C)
+    import importlib
+    return importlib.import_module(RUNNER)
+
+
+preload_runner()

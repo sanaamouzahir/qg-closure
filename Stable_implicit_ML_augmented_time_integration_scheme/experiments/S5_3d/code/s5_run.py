@@ -37,6 +37,8 @@ GPU_DIR = os.path.join(ROOT, "integrators", "tests", "gpu")
 for _d in (ROOT, CODE):
     if _d not in sys.path:
         sys.path.insert(0, _d)
+import e31ctx  # noqa: E402,F401  (imports the E31 production runner NOW, before any jax import: the runner asserts
+#                 that jax is not yet imported -- ORCD job 26623829 stage 4, 22 Oct)
 
 # one configuration per case: rungs M (the second = the first / 2 for an observed order), the end time c_end (in units of
 # h_RK3 from t0; a reference point of the case), the start rule.  Rungs and windows chosen from the E31 ladders and the
