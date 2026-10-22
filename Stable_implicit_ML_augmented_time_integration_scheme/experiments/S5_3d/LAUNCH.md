@@ -22,7 +22,9 @@ Every three-step arm (S5 runs, diagnostics, step profiles, the stability probe, 
 - rational predictor; the first step = the estimate at the predictor, then Picard passes;
 - L re-formed at the iterate after every pass, plus up to 3 refreshes when a pass is slow (rate > 0.9);
 - no Newton anywhere; at 60 passes the iterate is kept;
-- a step that fails is redone by one-step sub-steps h/16, h/16, h/8, h/4, h/2 (halved at most 4 times);
+- a step that fails is redone by one-step sub-steps h/16, h/16, h/8, h/4, h/2 (halved at most 4 times); if a sub-step still fails, the RUN fails (status `failed_run` with the reason), as in 1-D: no dt halving, no restart;
+- a run with sub-step fallbacks on more than half of its steps is in the **rejected regime** (the 1-D definition): it counts for dt_max_stable, not for dt_max_formula, and gives no order. The S5 table ends with both limits per (case, scheme);
+- the start is included in the cost and also shown apart (f start, C start, T_start), as the 1-D cost_start;
 - the 1-D ramp start: levels at t₀ + dt, t₀ + 2dt, t₀ + 3dt.
 
 Every row records the sub-step fallbacks (`nsubfb`), the L refreshes (`nLrefresh`) and the Newton switches (`nswitch`, always 0). The one difference from 1-D: the shifted solves are multigrid-GMRES to 10⁻¹⁰, not exact.
@@ -48,7 +50,7 @@ It was deliberately not read while these scripts were prepared. Every job is res
 | `s5_probe` | `probes/stability_probe_20261022/` | every finished rung; a recorded failure ends that case's ladder |
 | `ml3d_lane` | its pool | every finished stage item (B's job) |
 
-- A finished cell's marker is its JSON `cells/<case>__<scheme>__x<M>.json`. It is written only when the cell completed (status ok, ok_halved, not_run or failed_step). A cell that raised an exception has no marker and is retried.
+- A finished cell's marker is its JSON `cells/<case>__<scheme>__x<M>.json`. It is written only when the cell completed (status ok, ok_halved, not_run, failed_step or failed_run). A cell that raised an exception has no marker and is retried.
 - `S5_TAG=<name>` puts `s5_rhem3` / `s5_comparators` / `s5_diag` results in another folder.
 - Every result is written atomically (to `<file>.tmp.<pid>`, then renamed), so a killed job never leaves a half-written file.
 
@@ -96,11 +98,12 @@ Orders use M_effective.
 
 - Per case: the three-step scheme under the 1-D rules, from t₀ with the 1-D ramp start, then 20 steps of dt = M h_RK3.
 - Ladders: Taylor–Green 40, 60, 80, 98, 120, 150, 190; Kelvin–Helmholtz 30, 50, 75, 94, 118, 150; slab 10, 20, 25, 32, 40, 50; strong heater 754, 940, 1180, 1470, 1840, 2300; weak heater 135, 170, 210, 265, 330, 410; hot bump 2450, 3000, 3750, 4700, 5900. When every listed rung completes, the ladder grows by ×1.25 (at most 4 more rungs).
-- A rung fails when a step fails even after its sub-steps, the state is not finite, or sub-steps ran on more than 25 % of the steps. The case's ladder stops at its first failure.
+- A rung fails when the run fails (a sub-step still failing after 4 halvings, the blow-up guard, or a crash), its state is not finite, or it does not complete. The case's ladder stops at its first failing rung.
+- A rung in the rejected regime (sub-step fallbacks on more than half of its steps, the 1-D definition) is NOT a failure: the ladder climbs past it. It counts for dt_max_stable, not for dt_max_formula.
 - Per rung: status, steps done, sub-step fallbacks, L refreshes, passes per step, acoustic CFL at t₀, wall. Per step: the cheap log below.
 - **Cheap logs only (Sanaa 2026-10-22).** The probe reads NO reference file: its preflight runs with `--no-refs`, its cases are built without references, and no error against the reference is computed. No extras: no estimate-versus-true-error check, no residual history of slow steps, no per-pass residual norms.
 - **Failure dumps are ON** (`--dumps on`, passed explicitly by the job; Sanaa 22 Oct); `--dumps off` disables them.
-- `probes/stability_probe_20261022/<case>/md/summary.md`: the largest completed M, the first failing M and its reason. These fix the production rungs of the data lane.
+- `probes/stability_probe_20261022/<case>/md/summary.md`: dt_max_stable (the largest completed, finite M) and dt_max_formula (the largest such M not in the rejected regime), as M and dt; the rejected-regime rungs marked; the first failing M and its reason. These fix the production rungs of the data lane.
 
 ### What the probe and the cost job record, and what it costs
 

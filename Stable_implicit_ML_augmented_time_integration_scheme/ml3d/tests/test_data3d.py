@@ -115,8 +115,11 @@ def test_actual_rung_after_halving_jax():
             Ma = 2.0 * m['dt_final'] / m['dt']
             assert Ma < 2.0 and abs(m['rung_actual'] - Ma) < 1e-12 and m['run_label_actual'].endswith('_M%g' % Ma)
             assert m['rung_planned'] == 2 and os.path.basename(d) == m['label'] and st in ('ok_halved', 'failed_step')
-        else:
-            assert m['rung_actual'] == 2
+        else:                                            # rules '1d' (march3): no halving; a sub-step failing after 4
+            assert m['rung_actual'] == 2 and m['dt_final'] == m['dt']   # halvings fails the RUN ('failed_run')
+            assert st in ('ok', 'failed_run', 'error'), st
+            assert (st != 'failed_run') or m.get('fail_reason')
+        assert m['rejected_regime'] == (m['nsubfb'] > 0.5 * max(m['nsteps'], 1))
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

@@ -5,6 +5,9 @@
 #   experiments/S5_3d/deploy.sh                           build, send, verify (the coordinator runs this, never an agent)
 #   options: --wt <git worktree root> (default: the worktree this script sits in)
 #            --ref <commit> (default HEAD)   --paths "<p1> <p2> ..." (SI-relative; default: integrators ml3d experiments/S5_3d)
+#            --dest <dir relative to $HOME>   deploy into $HOME/<dest>/Stable_implicit_ML_augmented_time_integration_scheme/
+#                     (a SEPARATE tree, e.g. --dest s5_trees/1c4e3bbc, so a running job's tree is never overwritten);
+#                     staging then goes to $HOME/<dest>/.s5_deploy/<stamp>/.  Must be relative, no '..', chars [A-Za-z0-9._/-]
 #            --sim-home <WSL dir>   TEST ONLY: run the remote half locally under WSL with HOME = that dir (no ssh)
 #            --manifest-mode text|binary   TEST ONLY: manifest line format ("<h>  <f>" default, or sha256sum's "<h> *<f>")
 #   Runs from any directory, including the subst drive V: (it cd's to a C: directory before calling wsl.exe).
@@ -27,6 +30,7 @@ PATHS="integrators ml3d experiments/S5_3d"
 DRY=0
 SIM_HOME=""
 MMODE=text
+DEST=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -35,10 +39,23 @@ while [ $# -gt 0 ]; do
     --paths) PATHS="$2"; shift ;;
     --sim-home) SIM_HOME="$2"; shift ;;
     --manifest-mode) MMODE="$2"; shift ;;
+    --dest) DEST="$2"; shift ;;
     *) echo "deploy.sh: unknown option $1" >&2; exit 64 ;;
   esac
   shift
 done
+if [ -n "$DEST" ]; then
+  case "$DEST" in
+    /*|~*) echo "deploy.sh: --dest must be relative to \$HOME: $DEST" >&2; exit 64 ;;
+  esac
+  case "/$DEST/" in
+    */../*|*/./*) echo "deploy.sh: --dest must not contain '..' or '.' components: $DEST" >&2; exit 64 ;;
+  esac
+  if ! printf '%s' "$DEST" | grep -Eq '^[A-Za-z0-9._/-]+$'; then
+    echo "deploy.sh: --dest has characters outside [A-Za-z0-9._/-]: $DEST" >&2; exit 64
+  fi
+  DEST="${DEST%/}"
+fi
 COMMIT=$(git -C "$WT" rev-parse "$REF")
 # one manifest line, in GNU text mode "<hash>  <file>" by default.  (Git Bash's sha256sum writes "<hash> *<file>",
 # binary mode: the remote loop once kept that '*' as part of the file name -- the 22 Oct deploy failure.  The remote
@@ -94,11 +111,13 @@ if [ $DRY -eq 1 ]; then
   exit 0
 fi
 STAMP=$(date +%Y%m%d_%H%M%S)_${COMMIT:0:8}
-REMOTE='set -e; H=${S5_DEPLOY_HOME:-$HOME}; T=$H/.s5_deploy/'"$STAMP"'; D=$H/'"$SI_REL"'; mkdir -p $T; base64 -d | tar -C $T -xzf -;
+if [ -n "$DEST" ]; then BASE_EXPR='$H/'"$DEST"; else BASE_EXPR='$H'; fi
+if [ -n "$DEST" ]; then echo "== destination: \$HOME/$DEST/$SI_REL (separate tree)"; else echo "== destination: \$HOME/$SI_REL"; fi
+REMOTE='set -e; H=${S5_DEPLOY_HOME:-$HOME}; B='"$BASE_EXPR"'; T=$B/.s5_deploy/'"$STAMP"'; D=$B/'"$SI_REL"'; mkdir -p $T; base64 -d | tar -C $T -xzf -;
 cd $T; sha256sum -c --quiet MANIFEST.sha256 || { echo "STAGED SHA MISMATCH"; exit 3; };
 while read -r h f; do f=${f#\*}; mkdir -p "$D/$(dirname "$f")"; cp -p "$f" "$D/$f"; done < MANIFEST.sha256;
 cd $D; sha256sum -c --quiet $T/MANIFEST.sha256 || { echo "IN-PLACE SHA MISMATCH"; exit 3; }; cp $T/MANIFEST.sha256 $D/DEPLOY_MANIFEST.sha256;
-echo "DEPLOY OK $(wc -l < $T/MANIFEST.sha256) files, commit '"$COMMIT"'"'
+echo "DEPLOY OK $(wc -l < $T/MANIFEST.sha256) files, commit '"$COMMIT"' into $D"'
 base64 -w0 "$STAGE/payload.tgz" > "$STAGE/payload.b64"
 # wsl.exe inherits the cwd and cannot translate a subst drive (V:): run it from a C: directory
 CDIR=/c

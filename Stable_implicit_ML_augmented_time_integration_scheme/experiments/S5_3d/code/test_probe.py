@@ -28,11 +28,22 @@ PROBE = os.path.join(HERE, "s5_probe.py")
 
 def test_ladder_logic():
     import s5_probe as P
-    ok = {"status": "ok", "finite": True, "nsubfb": 5}
-    assert P.failure_reason(ok, 20) is None                              # 5 of 20 = 25 %: not more than 25 %
-    assert "sub-step" in P.failure_reason(dict(ok, nsubfb=6), 20)
-    assert "status" in P.failure_reason(dict(ok, status="failed_step"), 20)
+    import s5_run as S5
+    ok = {"status": "ok", "finite": True, "nsubfb": 5, "steps_done": 20}
+    assert P.failure_reason(ok, 20) is None
+    assert P.failure_reason(dict(ok, nsubfb=20), 20) is None              # the rejected regime is NOT a failure
+    assert "failed_run" in P.failure_reason(dict(ok, status="failed_run", fail_reason="x"), 20)
     assert "non-finite" in P.failure_reason(dict(ok, finite=False), 20)
+    assert "not completed" in P.failure_reason(dict(ok, steps_done=19), 20)
+    # the 1-D regime rule (HOI protocols.py:76): nsubfb > 0.5 max(nsteps, 1)
+    assert not S5.rejected_regime(10, 20) and S5.rejected_regime(11, 20) and S5.rejected_regime(1, 0)
+    # climbing past a rejected-regime rung; dt_max_stable counts it, dt_max_formula does not; a failure stops
+    done = {10.0: {"failure": None, "rejected_regime": False}, 20.0: {"failure": None, "rejected_regime": True},
+            25.0: {"failure": None, "rejected_regime": True}}
+    assert P.next_rungs([10, 20, 25, 32], done, 0) == [32]               # climbed past the rejected rungs
+    assert P.limits(done) == (25.0, 10.0), P.limits(done)
+    done[32.0] = {"failure": "status failed_run: x", "rejected_regime": False}
+    assert P.next_rungs([10, 20, 25, 32, 40], done, 2) == [] and P.limits(done) == (25.0, 10.0)
     assert P.next_rungs([10, 20], {}, 2) == [10, 20, 25.0, 31.25]
     assert P.next_rungs([10, 20], {10.0: {"failure": None}}, 1) == [20, 25.0]
     assert P.next_rungs([10, 20, 30], {10.0: {"failure": None}, 20.0: {"failure": "x"}}, 3) == []
@@ -113,6 +124,8 @@ def test_probe_16(root=None):
     d = os.path.join(root, "probes", "test_probe_fail", "TGV16")
     s = json.load(open(os.path.join(d, "json", "summary.json")))
     assert s["first_failing_M"] == 2 and s["rungs"][0]["dump"], s["rungs"][0].get("failure")
+    assert s["rungs"][0]["status"] == "failed_run" and s["rungs"][0]["fail_reason"], s["rungs"][0]["status"]
+    assert s["M_max_stable"] is None and s["M_max_formula"] is None, s
     dd = os.path.join(d, "dumps", "M2")
     rs = json.load(open(os.path.join(dd, "reason.json")))
     import numpy as np

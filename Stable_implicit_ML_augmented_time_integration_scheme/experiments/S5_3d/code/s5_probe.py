@@ -6,16 +6,20 @@ Per rung M (dt = M h_RK3 exactly): the three-step scheme with rules '1d' (integr
 predictor, first step = estimate, L at the iterate + slow-rate refresh <= 3, no Newton, pass cap 60 with the iterate
 kept, a failing step redone by one-step-member sub-steps h/16, h/16, h/8, h/4, h/2) from the case's t0 with the 1-D ramp
 start ('ramp1d': levels t0 + dt, t0 + 2 dt, t0 + 3 dt), then --steps three-step steps (t_end = t0 + (3 + steps) dt).
-The march may not halve (max_halvings 0): a step that fails even after its sub-step fallback ends the rung.
+No dt halving (the 1-D rule, march3 under rules '1d'): a sub-step that still fails after 4 halvings fails the RUN
+(status 'failed_run' with its reason).
 
-A rung FAILS when: the march status is not 'ok' (a step failed after its sub-steps), or the end state is not finite, or
-the sub-step fallback ran on more than 25 % of the steps.  The ladder runs the given rungs in order and stops at the
-first failure; when every given rung completes it grows by x 1.25 from the last one, at most --extend more rungs.
+A rung FAILS when the run failed (failed_run or a crash), its end state is not finite, or it did not complete its steps.
+The ladder runs the given rungs in order and stops at the first failing rung; when every given rung completes it grows
+by x 1.25 from the last one, at most --extend more rungs.  A rung in the REJECTED REGIME (the 1-D definition, HOI
+benchmark/protocols.py:76: sub-step fallbacks on more than half of the post-start steps, nsubfb > 0.5 nsteps) is NOT a
+failure: the ladder climbs past it; it counts for dt_max_stable and not for dt_max_formula (HOI
+ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/evaluate.py:712-720).
 
 Per rung: status, steps done, sub-step fallbacks, L refreshes, Newton switches (0 by construction), passes per step
 (mean, max), the acoustic CFL at t0, wall.  The probe reads NO reference file (Sanaa 2026-10-22: cheap logs only; no
-error against the reference, no extras).  Summary: largest completed M, first failing M and
-its reason.
+error against the reference, no extras).  Summary: dt_max_stable and dt_max_formula (as M and dt), the rejected-regime
+rungs, the first failing M and its reason.
 
 Outputs (folder rule <what>/<campaign>/<sub>, campaign stability_probe_20261022):
     R/probes/<campaign>/<case>/json/rung_M<M>.json     one per rung, written atomically (the finished marker)
@@ -37,7 +41,6 @@ import s5_run as S5  # noqa: E402  (deterministic XLA flag; jax-free at import)
 
 CAMPAIGN = "stability_probe_20261022"
 GROW = 1.25
-SUBFB_FRAC = 0.25
 # Sanaa 2026-10-22: the probe ladders (start at the two-step scheme's limits, grow until the first failure)
 LADDERS = {"TGVL_64": [40, 60, 80, 98, 120, 150, 190], "KHr_64": [30, 50, 75, 94, 118, 150],
            "SLABprm_64": [10, 20, 25, 32, 40, 50], "H1_64": [754, 940, 1180, 1470, 1840, 2300],
@@ -59,13 +62,16 @@ def _load(path):
 
 
 def failure_reason(row, steps):
-    """None when the rung completed, else the reason (the probe's failure rule)"""
+    """None when the rung completed, else the reason.  Sanaa 2026-10-22, the 1-D rules: the ladder stops only at a rung
+    that FAILS -- the run failed (status failed_run: a sub-step still failing after 4 halvings, or the blow-up guard; or
+    a crash), a non-finite end state, or a run that did not complete its steps.  A rung in the rejected regime (sub-step
+    fallbacks on more than half of the steps) is NOT a failure: the ladder climbs past it (see rejected_regime)."""
     if row.get("status") != "ok":
-        return "status %s" % row.get("status")
+        return "status %s%s" % (row.get("status"), (": " + str(row["fail_reason"])[:160]) if row.get("fail_reason") else "")
     if not row.get("finite", False):
         return "non-finite end state"
-    if row.get("nsubfb", 0) > SUBFB_FRAC * steps:
-        return "sub-step fallback on %d of %d steps (> %d %%)" % (row["nsubfb"], steps, int(100 * SUBFB_FRAC))
+    if int(row.get("steps_done") or 0) < int(steps):
+        return "not completed: %s of %d steps" % (row.get("steps_done"), int(steps))
     return None
 
 
@@ -175,7 +181,7 @@ def run_rung(case, M, steps, out_dir=None, stats=None, inject_nan_after=None, du
                        on_start=on_start, on_fail=lambda ex, info: (case.prob.take(), st.begin()))
         u = res["u"]
         row.update(status=res["status"], t_reached=float(res["t"]),
-                   fail=[h["reason"] for h in res["halvings"]],
+                   fail=[h["reason"] for h in res["halvings"]], fail_reason=res.get("fail_reason"),
                    finite=bool(jnp.all(jnp.isfinite(u))))
     except Exception as ex:                                  # noqa: BLE001  (a crash ends the rung, it is recorded)
         row.update(status="error", error="%s: %s" % (type(ex).__name__, str(ex)[:400]),
@@ -193,15 +199,33 @@ def run_rung(case, M, steps, out_dir=None, stats=None, inject_nan_after=None, du
     if stats is not None:
         row["compile"] = stats.take()                        # compile events of this rung (jax.monitoring)
     row["failure"] = failure_reason(row, steps)
+    # the 1-D rejected regime (HOI benchmark/protocols.py:76): nsubfb > 0.5 nsteps, nsteps = the post-start steps
+    row["nsteps"] = row["steps_done"]
+    row["rejected_regime"] = S5.rejected_regime(row["nsubfb"], row["steps_done"])
     if row["failure"] and out_dir is not None and dumps:
         row["dump"] = failure_dump(out_dir, M, row, last_good, sch, trace)
     return row
 
 
+def limits(done):
+    """the 1-D definitions (HOI ml/Step1_NoML_Step2_NNcorrection_Step3_NNest/evaluate.py:712-720 stability_limits):
+    dt_max_stable = the largest M of a completed, finite rung (rejected-regime rungs included); dt_max_formula = the
+    largest M of such a rung NOT in the rejected regime (protocols.py:76: nsubfb > 0.5 nsteps)"""
+    stab = [M for M, r in done.items() if not r.get("failure")]
+    form = [M for M in stab if not done[M].get("rejected_regime")]
+    return (max(stab) if stab else None), (max(form) if form else None)
+
+
 def summary(case_name, ladder, done, steps, out_dir, proc=None):
     ok = sorted(M for M, r in done.items() if not r.get("failure"))
     bad = sorted((M, r) for M, r in done.items() if r.get("failure"))
+    m_st, m_fo = limits(done)
+    h = next((r.get("h_rk3") for r in done.values() if r.get("h_rk3")), None)
     s = {"case": case_name, "ladder": ladder, "steps": steps, "rules": "1d", "start": "ramp1d",
+         "M_max_stable": m_st, "M_max_formula": m_fo,
+         "dt_max_stable": (m_st * h) if (m_st is not None and h) else None,
+         "dt_max_formula": (m_fo * h) if (m_fo is not None and h) else None,
+         "rejected_regime_M": sorted(M for M, r in done.items() if r.get("rejected_regime") and not r.get("failure")),
          "largest_completed_M": ok[-1] if ok else None,
          "first_failing_M": bad[0][0] if bad else None, "first_failure_reason": bad[0][1]["failure"] if bad else None,
          "rungs": [done[M] for M in sorted(done)], "process": proc}
@@ -212,18 +236,22 @@ def summary(case_name, ladder, done, steps, out_dir, proc=None):
     L = ["# Stability probe: %s" % case_name, "",
          "The three-step scheme under the 1-D data-lane rules (no Newton; a failing step is redone by sub-steps) from "
          "t0 with the 1-D ramp start, then %d steps of dt = M h_RK3. A rung fails when a step fails after its "
-         "sub-steps, the end state is not finite, or sub-steps ran on more than %d %% of the steps." % (
-             steps, int(100 * SUBFB_FRAC)), "",
+         "sub-steps (the run fails, as in 1-D), the end state is not finite, or the run does not complete. A rung in the "
+         "rejected regime (sub-step fallbacks on more than half of the steps, the 1-D definition) is climbed past: it "
+         "counts for dt_max_stable, not for dt_max_formula." % steps, "",
+         "dt_max_stable: M = **%s** (dt %s). dt_max_formula: M = **%s** (dt %s). Rejected-regime rungs: %s." % (
+             g(s["M_max_stable"], "%g"), g(s["dt_max_stable"]), g(s["M_max_formula"], "%g"), g(s["dt_max_formula"]),
+             ", ".join("%g" % M for M in s["rejected_regime_M"]) or "none"), "",
          "Largest completed M: **%s**. First failing M: **%s** (%s)." % (
              g(s["largest_completed_M"], "%g"), g(s["first_failing_M"], "%g"), s["first_failure_reason"] or "none"), "",
          "| M | dt | acoustic CFL | status | steps done | sub-step fallbacks | L refreshes | Newton switches | passes "
-         "(mean, max) | wall s | verdict |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+         "(mean, max) | rejected regime | wall s | verdict |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in s["rungs"]:
-        L.append("| %g | %s | %s | %s | %d | %d | %d | %d | %s | %s | %s |" % (
+        L.append("| %g | %s | %s | %s | %d | %d | %d | %d | %s | %s | %s | %s |" % (
             r["M"], g(r["dt"]), g(r["acoustic_cfl_t0"], "%.2f"), r["status"], r["steps_done"], r["nsubfb"],
             r["nLrefresh"], r["nswitch"],
             ("%.1f, %d" % (r["passes_mean"], r["passes_max"])) if r.get("passes_mean") is not None else "-",
-            g(r.get("wall_s"), "%.1f"), "fails: " + r["failure"] if r["failure"] else "completed"))
+            "YES" if r.get("rejected_regime") else "no", g(r.get("wall_s"), "%.1f"), "fails: " + r["failure"] if r["failure"] else "completed"))
     path = os.path.join(out_dir, "md", "summary.md")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "%s.tmp.%d" % (path, os.getpid())

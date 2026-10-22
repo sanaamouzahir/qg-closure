@@ -11,7 +11,11 @@ restart rule of scheme/march.py (which is unchanged and drives the two-step sche
   StepFail   the attempt's records are kept; dt <- dt / 2; restart from the last accepted state with the SAME start rule;
              more than max_halvings halvings -> status 'failed_step' (MAX_HALVINGS = 3, as the two-step march)
 Callbacks (optional, never change the numerics): on_start(S, recs), on_step(S, rec, u_prev), on_fail(ex, info).
-Returns {status ('ok' | 'ok_halved' | 'failed_step'), S, u, t, records, halvings, dt_final}.
+  rules '1d' (Sanaa 2026-10-22, the 1-D rule): NO dt halving and NO restart.  A failing step is redone inside the
+             scheme by sub-steps; a sub-step that still fails after 4 halvings (the 1-D _one_step depth <= 4) raises
+             StepFail, and the RUN fails: status 'failed_run' with the reason, as the 1-D run_one (advance raises ->
+             the run fails, err inf).  The halving restart above applies to the '3d' rules only.
+Returns {status ('ok' | 'ok_halved' | 'failed_step' | 'failed_run'), S, u, t, records, halvings, dt_final, fail_reason}.
 """
 import os
 import sys
@@ -28,6 +32,8 @@ def march(sch, u0, t0, dt, t_end, start="half2", max_halvings=MAX_HALVINGS, exac
           on_step=None, on_fail=None):
     """exact_u: (u1, u2) = the states at t0 + dt and t0 + 2 dt for the given-history start (first attempt only)"""
     records, halvings = [], []
+    rules_1d = getattr(sch, "o", {}).get("rules") == "1d"
+    fail_reason = None
     last = {"t": t0, "u": u0}
     S = None
     first3 = True
@@ -62,9 +68,13 @@ def march(sch, u0, t0, dt, t_end, start="half2", max_halvings=MAX_HALVINGS, exac
             records.extend(ex.records)
             info = {"fail": str(ex), "t_last_accepted": last["t"], "dt": dt}
             records.append(info)
-            halvings.append({"reason": str(ex), "dt_before": dt, "t_last_accepted": last["t"]})
             if on_fail is not None:
                 on_fail(ex, info)
+            if rules_1d:                                     # the 1-D rule: the run fails, no halving, no restart
+                status = "failed_run"
+                fail_reason = str(ex)
+                break
+            halvings.append({"reason": str(ex), "dt_before": dt, "t_last_accepted": last["t"]})
             if len(halvings) > max_halvings:
                 status = "failed_step"
                 break
@@ -73,4 +83,4 @@ def march(sch, u0, t0, dt, t_end, start="half2", max_halvings=MAX_HALVINGS, exac
     if status == "ok" and halvings:
         status = "ok_halved"
     return {"status": status, "S": S, "u": last["u"], "t": last["t"], "records": records, "halvings": halvings,
-            "dt_final": dt}
+            "dt_final": dt, "fail_reason": fail_reason}

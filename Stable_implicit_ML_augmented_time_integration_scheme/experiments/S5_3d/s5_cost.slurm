@@ -44,9 +44,9 @@ cd $S
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_PARTITION}  runs ${RUNS}"
 chk() { local f=$1 want=$2 got; got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (code/stamp.py)
-chk $D/experiments/S5_3d/code/s5_run.py bddfe0e8fdaca21879bd1d2b70c69829b84a1ae6a92aba9146e570acfca248a4
-chk $D/integrators/scheme/rhem3.py 7ce38cc588ec752b2715e64dc035a588aa13939dcc467f8b1d0bb851485bd141
-chk $D/integrators/scheme/march3.py b22060273bce9d13cb6c5f30042672ee389bf87a6ede4eafe5a72996c55efad3
+chk $D/experiments/S5_3d/code/s5_run.py 85307d28839927ccb825d33d5e82564d0a660096b51e255828beaf6d2601ca7d
+chk $D/integrators/scheme/rhem3.py 2b6abb536d44583e3898bbffa5c4b6fb55adf4cb15043cc8eb91c1921b9a493c
+chk $D/integrators/scheme/march3.py e10644b43ac73ec8f088e9d844ccaa83e4361e3f9e833fcd0cfbe079633a05fd
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
 chk $D/integrators/tools/ledger3d.py 8e52b162bc942361cf2c2e7d23570b8fd35053c573586c63a04f52f851d62bce
 chk $D/integrators/rhs/jaxfluids_heat.py a30176d1ed70f71b4fdacd76987e94968ffdddfd64142a7c9d1f7119efa70a1f
@@ -57,9 +57,9 @@ chk $D/experiments/S5_3d/code/e31ctx.py a6be6b539053357bdf7e21ffa44041b488424866
 chk $D/integrators/weights/rhem3_Q23.json be7f263fcfa4f3db6f75e35e46fdfba2eeea7a23901529178f0fa1f8b02c1596
 chk $D/integrators/weights/rhem2_E3.json f4a60f0b504bb128e9e54fa30b9e7322530b5f539b453ad45deab2a457106f9b
 chk $D/integrators/weights/SHA256.txt 8ebc6b263546db548ea85e305cf20e2e2c7ba1ea1959c8b207c962885a41865a
-chk $D/experiments/S5_3d/code/s5_cost.py 82f1128164ab4fa5a7f850a77e15685f1102410109adc7b192ab718a1f7f671d
+chk $D/experiments/S5_3d/code/s5_cost.py 698eac26a323e24f4e12d5d76dd01f2acdfd1c865a677d694b5b32b83fb195f0
 chk $D/experiments/S5_3d/code/ctx16.py 6aee42d18e961ee120e9fcaab7964080714bb7a53789d562a98aa85746b2b6a2
-chk $D/integrators/tools/cost3d.py 1b54c890c27fcf36740737280678a4dc38a101db4428ea047e71122ef9b59eb8
+chk $D/integrators/tools/cost3d.py ae175bd6f16fbbe556d3f52d2be34b7032154400ae3deffb7bb673c994a8adbd
 chk $D/integrators/tools/prices3d.py 24018bf6689da3ca4ea078d14d0e3613e153b84dee463fb6f578d0fe5e165794
 chk $D/integrators/tests/test_price_keys3d.py 697607122021554f4ed44d3941ec003f762635edb7f88d4dd287840f8bf991cd
 chk $D/ml3d/nnprice.py 3d913543f6732031e60a40efe13475dbe08710821d2c29a1d7599bbb76caee72

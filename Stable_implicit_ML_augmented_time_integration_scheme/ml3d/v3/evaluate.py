@@ -194,16 +194,21 @@ def run_arm(prob, fields, u0, t0, dt, t_end, rule, arm, nets, scheme_opts=None):
         from ml3d import ctxguard
         ctxguard.assert_caches_current(prob.ops)
     three = [r for r in res['records'] if r.get('kind') == 'three_step' and r.get('status') == 'accepted']
+    macro = [r for r in res['records'] if r.get('status') == 'accepted'
+             and r.get('kind') in ('three_step', 'three_step_substep_fallback')]   # the post-start macro steps
     np_ = [r.get('npass') or 0 for r in three]
     tot = sch.led.totals_by_key()
     c = sch.cnt.d
     from ml3d.v3.arms import manifest_of
+    from ml3d.v3 import data as D
     man = {k: manifest_of(nets[k]) for k in ARM_SLOTS[arm] if nets.get(k) is not None}
     return dict(arm=arm, net_manifests=man, scheme_opts=so, newton_mode=newton_mode, start=rule,
                 counters_1d=schemeopts.counters_1d(dict(sch.cnt.d)), status=res['status'], u=res['u'], t=res['t'], steps=len(three),
                 passes_mean=float(np.mean(np_)) if np_ else None, passes_max=int(max(np_)) if np_ else None,
                 n_f=c.get('n_f'), n_J=c.get('n_J'), solves_r=tot.get('solve_r', 0), solves_c=tot.get('solve_c', 0),
-                n_NN=c.get('n_NN', 0), n_predfb=c.get('n_predfb', 0), halvings=len(res['halvings']), wall_s=wall)
+                n_NN=c.get('n_NN', 0), n_predfb=c.get('n_predfb', 0), halvings=len(res['halvings']), wall_s=wall,
+                nsteps=len(macro), nsubfb=c.get('n_subfb', 0), fail_reason=res.get('fail_reason'),
+                rejected_regime=D.rejected_regime(c.get('n_subfb', 0), len(macro)))
 
 
 def inloop(settings_runs, factory, nets, arms=ARMS, scheme_opts=None, max_steps=20):
@@ -337,7 +342,7 @@ N3_COLS = ['case', 'N', 'rung', 'steps', 'ratio_min', 'ratio_median', 'ratio_max
 P1_COLS = ['case', 'N', 'rung', 'steps', 'gain_vs_quintic_median', 'gain_vs_quintic_max', 'share_better_than_quintic',
            'gain_vs_recorded_median']
 LOOP_COLS = ['case', 'N', 'rung', 'arm', 'status', 'steps', 'passes_mean', 'passes_max', 'n_f', 'n_J', 'solves_r',
-             'solves_c', 'n_NN', 'n_predfb', 'halvings', 'err_vs_base', 'wall_s']
+             'solves_c', 'n_NN', 'n_predfb', 'nsubfb', 'rejected_regime', 'halvings', 'err_vs_base', 'wall_s', 'fail_reason']
 
 
 def _cli(a):

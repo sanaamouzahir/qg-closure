@@ -72,6 +72,8 @@ def test_slurm_entry_points_reach_every_e31_context():
     env = dict(os.environ, S5_TEST_STOP_AT_CONTEXT="1", PYTHONDONTWRITEBYTECODE="1")
     if not os.path.isdir(os.path.join(os.path.dirname(os.path.dirname(S5)), "E31_lock_scheme")):   # sparse laptop tree:
         env.setdefault("S5_EXPERIMENTS", LAPTOP_EXP)          # the read-only main tree holds the E31 reference files
+    # the probe job runs its code from a separate tree (S5_CODE_ROOT; here: this worktree's SI root, as deploy --dest gives)
+    env["S5_CODE_ROOT"] = os.path.dirname(os.path.dirname(S5))
     n = 0
     try:
         for job in ("s5_probe.slurm", "s5_cost.slurm"):
@@ -116,6 +118,24 @@ def test_16_cubed_real_runs():
         shutil.rmtree(root, ignore_errors=True)
 
 
+def test_probe_code_root_vs_outputs():
+    """the probe job: code + sha gates from CODE_ROOT (= $S5_CODE_ROOT, default the main tree), env / E31 paths /
+    OUTPUTS from the main tree -- so a separately deployed code tree never overwrites the main tree"""
+    txt = open(os.path.join(S5, "s5_probe.slurm"), encoding="utf-8").read()
+    for need in ('MAIN=$HOME/Stable_implicit_ML_augmented_time_integration_scheme', 'CODE_ROOT=${S5_CODE_ROOT:-$MAIN}',
+                 'D=$CODE_ROOT', 'C=$CODE_ROOT/experiments/S5_3d', 'S=$MAIN/experiments/S5_3d', 'PY=$MAIN/env/bin/python',
+                 'export S5_EXPERIMENTS=$MAIN/experiments INTEGRATORS_EXPERIMENTS=$MAIN/experiments', 'cd $C'):
+        assert need in txt, need
+    chks = re.findall(r"^chk (\S+) [0-9a-f]{64}$", txt, flags=re.M)
+    assert all(c.startswith("$D/") for c in chks), [c for c in chks if not c.startswith("$D/")]
+    for ln in txt.splitlines():
+        if "$PY -B code/" in ln and "--root" in ln:
+            assert re.search(r"--root \$S[ ;]", ln), ln         # outputs to the MAIN tree
+    assert re.search(r"#SBATCH -o /home/%u/Stable_implicit_ML_augmented_time_integration_scheme/experiments/S5_3d/logs/"
+                     r"stability_probe_20261022/", txt), "SBATCH log not in the main tree"
+    print("== probe slurm: code + %d sha gates from CODE_ROOT, env / E31 / outputs from MAIN" % len(chks))
+
+
 def test_wrappers_fail_on_any_failed_stage():
     for job in ("s5_probe.slurm", "s5_cost.slurm", "s5_rhem3.slurm", "s5_comparators.slurm", "s5_diag.slurm"):
         txt = open(os.path.join(S5, job), encoding="utf-8").read()
@@ -128,6 +148,7 @@ def test_wrappers_fail_on_any_failed_stage():
 
 if __name__ == "__main__":
     test_wrappers_fail_on_any_failed_stage()
+    test_probe_code_root_vs_outputs()
     test_slurm_entry_points_reach_every_e31_context()
     test_16_cubed_real_runs()
     print("ALL PASS")

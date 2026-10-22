@@ -28,9 +28,9 @@ cd $S
 echo "== host $(hostname)  $(date)  job ${SLURM_JOB_ID}  partition ${SLURM_JOB_PARTITION}"
 chk() { local f=$1 want=$2 got; got=$(sha256sum "$f" | cut -d' ' -f1); [ "$got" = "$want" ] || { echo "== STOP $f is $got, not $want"; exit 4; }; echo "== sha ok $f"; }
 #SHA-BEGIN (code/stamp.py)
-chk $D/experiments/S5_3d/code/s5_run.py bddfe0e8fdaca21879bd1d2b70c69829b84a1ae6a92aba9146e570acfca248a4
-chk $D/integrators/scheme/rhem3.py 7ce38cc588ec752b2715e64dc035a588aa13939dcc467f8b1d0bb851485bd141
-chk $D/integrators/scheme/march3.py b22060273bce9d13cb6c5f30042672ee389bf87a6ede4eafe5a72996c55efad3
+chk $D/experiments/S5_3d/code/s5_run.py 85307d28839927ccb825d33d5e82564d0a660096b51e255828beaf6d2601ca7d
+chk $D/integrators/scheme/rhem3.py 2b6abb536d44583e3898bbffa5c4b6fb55adf4cb15043cc8eb91c1921b9a493c
+chk $D/integrators/scheme/march3.py e10644b43ac73ec8f088e9d844ccaa83e4361e3f9e833fcd0cfbe079633a05fd
 chk $D/integrators/scheme/rhem2.py fea291b2259f7890d142370e5b30e771a23398e4533e95aea9fa463679342bf2
 chk $D/integrators/tools/ledger3d.py 8e52b162bc942361cf2c2e7d23570b8fd35053c573586c63a04f52f851d62bce
 chk $D/integrators/rhs/jaxfluids_heat.py a30176d1ed70f71b4fdacd76987e94968ffdddfd64142a7c9d1f7119efa70a1f

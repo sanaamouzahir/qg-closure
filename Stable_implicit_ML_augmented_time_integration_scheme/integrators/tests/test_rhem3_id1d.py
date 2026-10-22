@@ -260,7 +260,94 @@ RULES1D_CELLS = [   # (family, kwargs, h, pass_tight): a plain cell, the slow-ra
     ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.3, None),
     ("F3", dict(M=32, case="steep", mean=1.15, amp=0.85, steep=2.8, kappa0=0.25, n_exp=1.0), 0.3, None),
     ("F3", dict(M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0), 0.1, 1e-12),
+    # the REJECTED REGIME: every step redone by sub-steps (6 of 6), with sub-step halvings (n_starthalve 11)
+    ("F3", dict(M=32, case="steep", mean=1.15, amp=0.85, steep=2.8, kappa0=0.25, n_exp=1.0), 1.0, None),
 ]
+
+
+class PoisonEq:
+    """the same 1-D equation, but f is non-finite for t > t_bad: from that time on every solve fails, so the step falls
+    back to sub-steps, every sub-step halves 4 times and still fails, and the RUN fails (the 1-D rule) -- identically in
+    both codes (they evaluate the same eq.f).  Every other attribute is the wrapped equation's."""
+
+    def __init__(self, eq, t_bad):
+        self._eq, self._tb = eq, float(t_bad)
+
+    def __getattr__(self, k):
+        return getattr(self._eq, k)
+
+    def f(self, u, t, *a, **kw):
+        r = np.asarray(self._eq.f(u, t, *a, **kw))
+        return r * np.nan if float(t) > self._tb else r
+
+
+def _steps_until_fail(stepper, k):
+    """run k steps; (states before the failure, index of the failing step or None, exception text)"""
+    us = []
+    for j in range(k):
+        try:
+            us.append(stepper())
+        except Exception as ex:                                   # noqa: BLE001  (the run fails)
+            return us, j, "%s: %s" % (type(ex).__name__, str(ex)[:160])
+    return us, None, ""
+
+
+def test_rules1d_constants():
+    """rules '1d': start tolerance 1e-7 as the 1-D start_tol default (HOI rhem2.py:206 opts.get('start_tol', 1e-7)), at
+    most 3 start refreshes, no Newton anywhere (newton_switch False, estimate first step, no tight Newton step)"""
+    from integrators.scheme import rhem3 as P3
+    assert P3.START_TOL_1D == 1e-7 and P3.START_MAX_REFRESH_1D == 3
+    o = dict(P3.OPTIONS, **P3.RULES_1D)
+    assert o["newton_switch"] is False and o["first"] == "estimate" and o["rules"] == "1d", o
+    print("rules 1d constants: start_tol %g, start refreshes <= %d, newton_switch %s, first %s"
+          % (P3.START_TOL_1D, P3.START_MAX_REFRESH_1D, o["newton_switch"], o["first"]))
+
+
+def test_rules1d_run_failure(k=5, h=0.04):
+    """a fallback that still fails after 4 halvings fails the RUN in both codes, at the same step, with the same states
+    before it and the same counters (sub-step fallbacks, sub-step halvings); march3 under rules '1d' then reports
+    status 'failed_run' with the reason and does NOT halve dt"""
+    from integrators.scheme import rhem3 as P3, march3 as M3
+    H3, DE, FAM, as_dense = _hoi()
+    base = FAM["F3"](M=32, case="smooth", mean=1.4, amp=0.45, kappa0=0.15, n_exp=3.0)
+    t_bad = 3 * h + 2 * h + 1e-9 * h                 # start levels t0 + h, 2h, 3h; steps to 4h, 5h fine; 6h poisoned
+    eq = PoisonEq(base, t_bad)
+    u0 = np.array(base.u0())
+    s = H3(eq, backend=DE, solver="hybrid", picard_rate=0.9, stop_bound="exact")
+    s.hist = s.practical_start(0.0, u0, h)
+    s.dt = h
+    st = {"t": s.hist[-1][0]}
+
+    def hoi_step():
+        u = s.step(st["t"], h)
+        if not np.all(np.isfinite(u)):                # 1-D advance (base.py:246): a non-finite step result fails the run
+            raise RuntimeError("non-finite step result")
+        st["t"] += h
+        s.hist.append((st["t"], u))
+        s.hist = s.hist[-3:]
+        return np.array(u)
+    ua, ja, ea = _steps_until_fail(hoi_step, k)
+    sch = P3.RHEM3(Prob1D(eq, as_dense), rules="1d")
+    S0, _ = sch.start_ramp1d(u0, 0.0, h)
+    box = {"S": S0}
+
+    def port_step():
+        box["S"], _rec = sch.step(box["S"], h)
+        return np.asarray(box["S"]["u"])
+    ub, jb, eb = _steps_until_fail(port_step, k)
+    ca = {"nsubfb": s.c.nsubfb, "nstarthalve": s.c.nstarthalve}
+    cb = {"nsubfb": sch.cnt.d["n_subfb"], "nstarthalve": sch.cnt.d["n_starthalve"]}
+    d = max([float(np.linalg.norm(a - b) / np.linalg.norm(a)) for a, b in zip(ua, ub)] or [0.0])
+    print("run failure: 1-D fails at step %s (%s); 3-D fails at step %s (%s); states before %.2e; counters 1-D %s / 3-D %s"
+          % (ja, ea[:70], jb, eb[:70], d, ca, cb))
+    assert ja is not None and ja == jb == 2, (ja, jb)
+    assert len(ua) == len(ub) and d <= 1e-11 and ca == cb, (d, ca, cb)
+    sch2 = P3.RHEM3(Prob1D(eq, as_dense), rules="1d")
+    res = M3.march(sch2, u0, 0.0, h, (3 + k) * h, start="ramp1d")
+    assert res["status"] == "failed_run" and res["fail_reason"] and not res["halvings"] and res["dt_final"] == h, res
+    assert abs(res["t"] - 5 * h) < 1e-12, res["t"]
+    print("march3 rules '1d': status %s at t = %.3g (no halving): %s" % (res["status"], res["t"], res["fail_reason"][:90]))
+    return ja
 
 
 def _hoi_data_lane(H3, DE, eq, u0, h, k, tight):
@@ -363,6 +450,8 @@ if __name__ == "__main__":
     test_mutation_detected()
     test_production_rules_1d()
     test_rules1d_identity()
+    test_rules1d_constants()
+    test_rules1d_run_failure()
     try:
         test_jax_variant()
     except SkipTest as ex:

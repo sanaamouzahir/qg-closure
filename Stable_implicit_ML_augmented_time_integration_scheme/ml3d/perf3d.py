@@ -81,6 +81,9 @@ def price_rows(rows, price_root):
             path, pr, its = cache[key]
             c = CO.cost_row(r, pr, its)
             r['Cmeas'], r['coverage'], r['price_table'] = c.get('Cmeas'), c.get('coverage'), os.path.basename(path)
+            for k in ('f_start', 'C_start', 'T_start'):      # the start apart (1-D cost_start); totals still include it
+                if r.get(k) is None and c.get(k) is not None:
+                    r[k] = c.get(k)
         except Exception as ex:                              # noqa: BLE001  recorded, never silent
             r['Cmeas_note'] = '%s: %s' % (type(ex).__name__, str(ex)[:160])
     return rows
@@ -95,8 +98,51 @@ def perf_table(rows):
                       err=r.get('err_T') if ok else None, f=r.get('f_count') if ok else None,
                       wall=r.get('wall_s') if ok else None, Cmeas=r.get('Cmeas') if ok else None, status=r.get('status'),
                       coverage=r.get('coverage'), Cmeas_note=r.get('Cmeas_note'),
-                      compile_s=r.get('compile_s'), halvings=r.get('halvings')))
+                      compile_s=r.get('compile_s'), halvings=r.get('halvings'),
+                      f_start=r.get('f_start'), C_start=r.get('C_start'), T_start=r.get('T_start'),
+                      nsteps=r.get('nsteps'), nsubfb=r.get('nsubfb'), rejected_regime=r.get('rejected_regime'),
+                      stable=r.get('stable') if 'stable' in r else _is_stable(r), fail_reason=r.get('fail_reason'),
+                      h_rk3=r.get('h_rk3')))
     return T
+
+
+def _s5():
+    """Agent A's s5_run (the single source of the 1-D stability rules); None if it cannot be imported here"""
+    try:
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        p = os.path.join(here, 'experiments', 'S5_3d', 'code')
+        if p not in sys.path:
+            sys.path.insert(0, p)
+        import s5_run
+        return s5_run
+    except Exception:                                    # noqa: BLE001  (s5_run refuses an import after jax)
+        return None
+
+
+def _is_stable(r):
+    S = _s5()
+    if S is not None:
+        return S.is_stable(r)
+    e = r.get('err_T')
+    return str(r.get('status', '')).startswith('ok') and (e is None or (_fin(e) and e <= 10.0))
+
+
+def stability_limits(T):
+    """per (case, scheme): dt_max_stable (rejected-regime rungs included) and dt_max_formula (excluded) -- s5_run's
+    stability_limits (the 1-D evaluate.stability_limits)"""
+    S = _s5()
+    if S is not None:
+        return S.stability_limits(T)
+    out = []
+    for k in sorted({(t['case'], t['scheme']) for t in T if t.get('dt') is not None}, key=str):
+        g = [t for t in T if (t['case'], t['scheme']) == k and t.get('dt') is not None]
+        st = [t for t in g if t.get('stable')]
+        fo = [t for t in st if not t.get('rejected_regime')]
+        out.append(dict(case=k[0], scheme=k[1], rungs=len(g), stable=len(st), unstable=len(g) - len(st),
+                        rejected_regime=sum(1 for t in g if t.get('rejected_regime')),
+                        dt_max_stable=max((float(t['dt']) for t in st), default=float('nan')),
+                        dt_max_formula=max((float(t['dt']) for t in fo), default=float('nan'))))
+    return out
 
 
 def _plt():
@@ -132,13 +178,18 @@ def fig_err_vs(T, case, cur, case_words):
 
 
 def md_table(T, case):
-    cols = ['scheme', 'M', 'dt', 'Nt', 'err', 'f', 'wall', 'Cmeas', 'coverage', 'compile_s', 'halvings', 'status', 'Cmeas_note']
+    cols = ['scheme', 'M', 'dt', 'Nt', 'err', 'f', 'f_start', 'wall', 'Cmeas', 'C_start', 'T_start', 'coverage', 'compile_s',
+            'nsteps', 'nsubfb', 'rejected_regime', 'stable', 'halvings', 'status', 'fail_reason', 'Cmeas_note']
     lines = ['| ' + ' | '.join(cols) + ' |', '|' + '---|' * len(cols)]
     for t in sorted([t for t in T if t['case'] == case], key=lambda t: (ORDER.index(t['scheme']) if t['scheme'] in ORDER
                                                                        else 99, -(t['M'] or 0))):
         lines.append('| ' + ' | '.join(('%.3g' % t[c]) if isinstance(t[c], float) else ('-' if t[c] is None else str(t[c]))
                                        for c in cols) + ' |')
     return '\n'.join(lines) + '\n'
+
+
+def _g(v):
+    return '%.3g' % v if _fin(v) else '-'
 
 
 def make(dirs, out, sub='performance_20261022', price_root=None):
@@ -155,7 +206,15 @@ def make(dirs, out, sub='performance_20261022', price_root=None):
         os.makedirs(png, exist_ok=True)
         os.makedirs(md, exist_ok=True)
         words = names.get(case) or 'case'
-        tab[case] = ['# Performance rows, %s (one line per scheme and rung; never pooled)\n' % words, md_table(T, case)]
+        lim = [x for x in stability_limits(T) if x['case'] == case]
+        tab[case] = ['# Performance rows, %s (one line per scheme and rung; never pooled)\n' % words, md_table(T, case),
+                     '\n## Stability limits (1-D rules: dt_max_stable includes rejected-regime rungs, dt_max_formula '
+                     'excludes them)\n',
+                     '| scheme | rungs | stable | unstable | rejected regime | dt_max_stable | dt_max_formula |',
+                     '|---|---|---|---|---|---|---|'] + [
+            '| %s | %s | %s | %s | %s | %s | %s |' % (x['scheme'], x['rungs'], x['stable'], x['unstable'],
+                                                     x['rejected_regime'], _g(x['dt_max_stable']), _g(x['dt_max_formula']))
+            for x in lim]
         caps[case] = []
         for cur in ('f', 'wall', 'Cmeas'):
             fig = fig_err_vs(T, case, cur, words)

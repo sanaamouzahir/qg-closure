@@ -54,6 +54,9 @@ def price(counts, prices, wall=None):
     out = LG.price_run(counts, prices)
     out["coverage"] = LG.coverage(out["T_model"], wall) if wall is not None else float("nan")
     out["f_count"] = sum(n for (c, k), n in counts.items() if k == "f")
+    out["f_start"] = sum(n for (c, k), n in counts.items() if k == "f" and c == "start")   # the start apart (1-D
+    out.setdefault("T_start", 0.0)                                                         # cost_start); Cmeas and
+    out.setdefault("C_start", 0.0)                                                         # T_model include it
     return out
 
 

@@ -197,6 +197,53 @@ def rung(case, M, minimum=1):
     return Nt, dt, cend / Nt
 
 
+def rejected_regime(nsubfb, nsteps):
+    """the 1-D rejected-regime rule, verbatim (HOI benchmark/protocols.py:76 run_one, group.py:585):
+    rejected_regime = nsubfb > 0.5 * max(nsteps, 1), nsteps = the accepted post-start macro steps (integrators/base.py:236-250:
+    the steps after the start, a step redone by sub-steps included)"""
+    return bool(float(nsubfb or 0) > 0.5 * max(int(nsteps or 0), 1))
+
+
+def is_stable(row):
+    """the 1-D 'stable' (protocols.run_one): the run completed and its error at T is finite and <= 10 (err > 10 -> inf);
+    here: status ok, a finite end state, and err_T finite and <= 10 where a reference point falls on T"""
+    if not str(row.get("status", "")).startswith("ok") or not row.get("finite_end", True):
+        return False
+    e = row.get("err_T")
+    if e is None:
+        return True
+    try:
+        e = float(e)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(e) and e <= 10.0
+
+
+def stability_limits(rows):
+    """per (case, scheme) over ALL rows, as the 1-D evaluate.stability_limits (evaluate.py:712-720): rungs, stable,
+    unstable, rejected_regime, dt_max_stable (largest dt of a stable rung, rejected-regime rungs INCLUDED) and
+    dt_max_formula (largest dt of a stable rung NOT in the rejected regime); here also as M = dt / h_RK3"""
+    out = []
+    keys = []
+    for r in rows:
+        k = (r.get("case"), r.get("scheme"))
+        if k not in keys and r.get("dt") is not None:
+            keys.append(k)
+    for k in keys:
+        g = [r for r in rows if (r.get("case"), r.get("scheme")) == k and r.get("dt") is not None]
+        stab = [r for r in g if r.get("stable")]
+        form = [r for r in stab if not r.get("rejected_regime")]
+
+        def dmax(L):
+            return max((float(r["dt"]) for r in L), default=float("nan"))
+        h = g[0].get("h_rk3")
+        out.append({"case": k[0], "scheme": k[1], "rungs": len(g), "stable": len(stab), "unstable": len(g) - len(stab),
+                    "rejected_regime": sum(1 for r in g if r.get("rejected_regime")), "dt_max_stable": dmax(stab),
+                    "dt_max_formula": dmax(form),
+                    "M_max_stable": dmax(stab) / h if h else None, "M_max_formula": dmax(form) / h if h else None})
+    return out
+
+
 def write_json_atomic(path, obj):
     """never a half-written result: write <path>.tmp.<pid>, then rename over path"""
     tmp = "%s.tmp.%d" % (path, os.getpid())
@@ -273,6 +320,8 @@ def run_rhem3(case, M, obs=None, opts=None, oracle=False):
     wall = time.perf_counter() - t1
     three = [r for r in steps if r.get("kind") == "three_step"]
     rho = [x for r in three for x in (r.get("rho") or []) if x is not None]
+    nsub = int(sch.cnt.d.get("n_subfb", 0))
+    byc = sch.led.totals_by_comp()
     out = {"status": res["status"], "halvings": len(res["halvings"]), "halving_reasons": [h["reason"] for h in
                                                                                          res["halvings"]],
            "dt_final": res["dt_final"], "M_used": res["dt_final"] / case.h, "t_end": res["t"],
@@ -286,7 +335,10 @@ def run_rhem3(case, M, obs=None, opts=None, oracle=False):
            "ledger": sch.led.totals_by_key(), "ledger_by_comp": sch.led.totals_by_comp(),
            "retraces": sch.retrace.retraced(), "kernel_traces": dict(sch.retrace.traces),
            "rules": S5_RULES, "start": start if exact_u is None else "exact_history",
-           "nsubfb": int(sch.cnt.d.get("n_subfb", 0)), "nLrefresh": int(sch.cnt.d.get("n_Lrefresh", 0)),
+           "nsubfb": nsub, "nLrefresh": int(sch.cnt.d.get("n_Lrefresh", 0)),
+           "nsteps": len(steps), "rejected_regime": rejected_regime(nsub, len(steps)),
+           "fail_reason": res.get("fail_reason"),
+           "f_start": int((byc.get("start") or {}).get("f", 0)),
            "nswitch": int(sch.cnt.d.get("n_switch", 0)),
            "newton": sch.o["newton"], "L_at": sch.o["L_at"], "noncontract": list(sch.noncontract),
            "scheme_options": {k: sch.o[k] for k in sorted(sch.o)}}
@@ -447,6 +499,10 @@ def cell(case, scheme, M, repeats):
     row["lands_on_T"] = abs(t - T) <= 1e-12 * max(1.0, abs(T))
     row["c_T"] = cT
     row["err_T"] = errs.get(int(round(cT))) if abs(cT - round(cT)) < 1e-6 else None
+    row["finite_end"] = bool(np.all(np.isfinite(np.asarray(u))))
+    row.setdefault("rejected_regime", False)                 # schemes without a sub-step fallback (RK3, ARK3, two-step)
+    row.setdefault("nsteps", row.get("steps"))
+    row["stable"] = is_stable(row)
     try:
         row["e_ref_T"] = case.err_ref(int(round(cT)))
     except Exception as ex:                                  # noqa: BLE001
@@ -516,7 +572,8 @@ def run_case(a):
 def orders(rows):
     """observed order between adjacent rungs at the END time T both reached: p = ln(e1/e2) / ln(M1/M2); no order when
     the two rungs end at different reference times (e.g. an RK3 rung whose steps do not land on the window end)"""
-    ok = [r for r in rows if isinstance(r.get("errors"), dict) and r["errors"]]
+    ok = [r for r in rows if isinstance(r.get("errors"), dict) and r["errors"]
+          and r.get("stable", True) and not r.get("rejected_regime")]      # 1-D: no order from rejected-regime rungs
     for r in rows:
         r.pop("order_vs_prev", None)
     for r1, r2 in zip(ok, ok[1:]):
@@ -567,9 +624,9 @@ def table(a):
          "p = ln(e_prev / e) / ln(M_prev / M) at the largest common reference time. Wall = median of the timed runs "
          "after one warm-up; compile = cold wall - wall. e_ref = |h/4 - h/8| of the reference at T where it exists.",
          "", "| case | scheme | M | dt | Nt | acoustic CFL | error at T | order | e_ref (h4-h8) | f | passes/step "
-             "(mean, max) | sub-step fallbacks | L refreshes | Newton switches | halvings | rho range | wall s | compile s "
-             "| status |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+             "(mean, max) | f (start) | sub-step fallbacks | rejected regime | L refreshes | Newton switches | halvings | rho range "
+             "| wall s | compile s | status |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
 
     def g(x, f="%.3g"):
         try:
@@ -581,12 +638,24 @@ def table(a):
         er = (r.get("e_ref_T") or {}).get("e_h4_vs_h8")
         orr = (r.get("order_vs_prev") or {}).get("p")
         rr = r.get("rho_pred_range")
-        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             r.get("case"), r.get("scheme"), _mcol(r), g(r.get("dt")), g(r.get("Nt"), "%d"),
             g(r.get("acoustic_cfl_u0"), "%.2f"), g(r.get("err_T")), ("n/a" if (r.get("order_vs_prev") or {}).get("note") else g(orr, "%.2f")), g(er), g(r.get("f_count"), "%d"),
-            ("%.1f, %d" % (sum(pp) / len(pp), max(pp))) if pp else "-", g(r.get("nsubfb"), "%d"),
+            ("%.1f, %d" % (sum(pp) / len(pp), max(pp))) if pp else "-", g(r.get("f_start"), "%d"), g(r.get("nsubfb"), "%d"),
+            ("YES" if r.get("rejected_regime") else "no") if "rejected_regime" in r else "-",
             g(r.get("nLrefresh"), "%d"), g(r.get("nswitch", r.get("newton_fallbacks")), "%d"), g(r.get("halvings"), "%d"), ("%.2g-%.2g" % tuple(rr)) if rr else "-", g(r.get("wall_s"), "%.2f"),
-            g(r.get("compile_s"), "%.1f"), r.get("status")))
+            g(r.get("compile_s"), "%.1f"), str(r.get("status")) + (": %s" % r["fail_reason"][:80] if r.get("fail_reason") else "")))
+    lim = stability_limits(rows)
+    L += ["", "## Step-size limits per (case, scheme) (the 1-D definitions)", "",
+          "Rejected regime: sub-step fallbacks on more than half of the post-start steps (nsubfb > 0.5 nsteps). Such rungs "
+          "count for dt_max_stable but not for dt_max_formula, and give no order.", "",
+          "| case | scheme | rungs | stable | unstable | rejected regime | M_max stable | M_max formula | dt_max stable | "
+          "dt_max formula |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for o in lim:
+        L.append("| %s | %s | %d | %d | %d | %d | %s | %s | %s | %s |" % (
+            o["case"], o["scheme"], o["rungs"], o["stable"], o["unstable"], o["rejected_regime"],
+            g(o["M_max_stable"], "%.4g"), g(o["M_max_formula"], "%.4g"), g(o["dt_max_stable"]), g(o["dt_max_formula"])))
+    write_json_atomic(os.path.join(a.out, "S5_LIMITS.json"), lim)
     open(os.path.join(a.out, "S5_TABLE.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
     print("\n".join(L))
     return 0

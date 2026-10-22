@@ -428,13 +428,14 @@ def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, ne
     lane = _Lane(W, fields, rec, prec, save, fail_unconverged, tight, selector=sel, keep_inrun=keep_inrun, stats=stats)
     global LAST_LANE
     LAST_LANE = lane
-    status, err, halv, dt_final = 'error', '', None, float(dt)
+    status, err, halv, dt_final, fail_reason = 'error', '', None, float(dt), None
     try:
         res = march3.march(sch, u0, t0, dt, t_end, start=rule, on_start=lane.on_start, on_step=lane.on_step,
                            on_fail=lane.on_fail)
         status = res['status']
         halv = res['halvings']
         dt_final = float(res['dt_final'])
+        fail_reason = res.get('fail_reason')             # rules '1d': a sub-step failing after 4 halvings -> 'failed_run'
     except Exception as ex:                               # noqa: BLE001  recorded; the run is not finished
         err = '%s: %s' % (type(ex).__name__, str(ex)[:300])
     lane.finish()
@@ -444,7 +445,9 @@ def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, ne
         ctxguard.assert_caches_current(prob.ops)
     ok = status in ('ok', 'ok_halved')
     led = getattr(sch, 'led', None)
-    meta.update(status=status, fail=err, halvings=halv, counters=dict(getattr(sch, 'cnt').d),
+    nsub = int(dict(getattr(sch, 'cnt').d).get('n_subfb', 0))
+    meta.update(status=status, fail=err, fail_reason=fail_reason, halvings=halv, nsteps=lane.i, nsubfb=nsub,
+                rejected_regime=rejected_regime(nsub, lane.i), counters=dict(getattr(sch, 'cnt').d),
                 ledger=led.totals_by_key() if led is not None and hasattr(led, 'totals_by_key') else None,
                 n_floor_bad=lane.n_floor_bad, n_floor_pass_bad=lane.n_floor_pass_bad,
                 counters_1d=schemeopts.counters_1d(dict(getattr(sch, 'cnt').d)),
@@ -470,6 +473,12 @@ def run_problem(d, meta0, prob, fields, u0, t0, dt, t_end, rule, tight=1e-12, ne
             meta.get('label'), W.n_pass, W.n_step, W.n_field, status, (' ' + err) if err else '', time.time() - t0w),
             flush=True)
     return d, status
+
+
+def rejected_regime(nsubfb, nsteps):
+    """the 1-D rejected-regime rule (HOI benchmark/protocols.py:76; Agent A's s5_run.rejected_regime, same formula):
+    nsubfb > 0.5 max(nsteps, 1), nsteps = the post-start macro steps (a step redone by sub-steps included)"""
+    return bool(float(nsubfb or 0) > 0.5 * max(int(nsteps or 0), 1))
 
 
 def _device_kind():

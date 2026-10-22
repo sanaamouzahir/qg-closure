@@ -71,6 +71,23 @@ def test_solves_priced_per_iteration():
     print("solves priced per iteration ok: Cmeas %.1f" % c["Cmeas"])
 
 
+def test_start_cost_apart_and_included():
+    """the start (ledger component 'start') is INCLUDED in Cmeas / T_model / f and also reported apart (C_start, T_start,
+    f_start), as the 1-D cost_start"""
+    row = {"ledger_by_comp": {"start": {"f": 20, "solve_r": 6, "gmres_it_r": 30, "solve_setup_r": 1},
+                              "einv": {"solve_r": 10, "gmres_it_r": 50, "solve_setup_r": 1}, "main": {"f": 40}},
+           "wall_s": 1.0}
+    pr = {"f": 0.01, "solve_r": 0.002, "gmres_it_r": 0.004, "solve_setup_r": 0.05}
+    c = CO.cost_row(row, pr)
+    t_start = 20 * 0.01 + 6 * 0.002 + 30 * 0.004 + 0.05
+    t_all = t_start + 10 * 0.002 + 50 * 0.004 + 0.05 + 40 * 0.01
+    assert abs(c["T_start"] - t_start) < 1e-12 and abs(c["C_start"] - t_start / 0.01) < 1e-9, c
+    assert abs(c["T_model"] - t_all) < 1e-12 and abs(c["Cmeas"] - t_all / 0.01) < 1e-9, c
+    assert c["f_start"] == 20 and c["f_count"] == 60, c
+    print("start cost: included (Cmeas %.1f) and apart (C_start %.1f, f_start %d)" % (c["Cmeas"], c["C_start"],
+                                                                                       c["f_start"]))
+
+
 def test_find_table():
     d = tempfile.mkdtemp()
     try:
@@ -101,6 +118,7 @@ def test_grid():
 if __name__ == "__main__":
     test_coverage_and_price()
     test_solves_priced_per_iteration()
+    test_start_cost_apart_and_included()
     test_find_table()
     test_grid()
     print("ALL PASS")

@@ -637,8 +637,10 @@ class RHEM3(R2.RHEM2):
             reason = "accepted state non-finite, blown up or inadmissible"
             self.last_bad = {"t": float(S["t"] + dt), "reason": reason, "u_bad": u, "u_good": S["u"],
                              "passes": list((self._att or {}).get("corr") or [])}
-        except StepFail as ex:
-            reason = str(ex)
+        except (StepFail, ValueError, FloatingPointError) as ex:     # 1-D RHEM2.step (rhem2.py:341) also falls back on a
+            reason = "%s: %s" % (type(ex).__name__, ex)              # solver exception (LinAlgError is a ValueError);
+            # RuntimeError is NOT caught (1-D catches it as its no-contraction signal; here that is StepFail, and on the
+            # GPU a RuntimeError is how XLA reports OOM / device errors, which must not be retried as sub-steps)
             self.last_bad = {"t": float(S["t"] + dt), "reason": reason, "u_bad": self._last_iter, "u_good": S["u"],
                              "passes": list((self._att or {}).get("corr") or [])}
         self._att = None
@@ -654,6 +656,8 @@ class RHEM3(R2.RHEM2):
             u = self._onestep_1d(u, tt, frac * dt)
             tt += frac * dt
             self.cnt.d["n_rampsteps"] += 1
+        if not bool(xp.all(xp.isfinite(u))) or p.norm(u) > 1e6 * (1.0 + p.norm(un)):   # 1-D advance guard (base.py:246):
+            raise StepFail("run failed: the sub-step result is non-finite or blown up (|u| > 1e6 (1 + |u_n|))")  # run fails
         t1 = S["t"] + dt
         f1 = self.f(u, t1)
         Jf1 = self.jvp(u, f1, t1) + self.ft(u, t1)

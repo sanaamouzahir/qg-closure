@@ -448,7 +448,7 @@ def cmd_recost(a):
         dev = d.get("gpu")
         for r in d.get("rows", []):
             o = {k: r.get(k) for k in ("case", "scheme", "M", "dt", "Nt", "err_T", "wall_s", "compile_s", "status",
-                                         "f_count")}
+                                         "f_count", "stable", "rejected_regime", "nsteps", "nsubfb")}
             o["gpu"] = dev
             if not str(r.get("status", "")).startswith("ok") or not (r.get("ledger") or r.get("ledger_by_comp")):
                 o["cost_status"] = "not priced: run status %s" % r.get("status")
@@ -481,17 +481,20 @@ def cmd_recost(a):
          "Shifted solves: counted GMRES iterations x the per-iteration price + a per-solve overhead + the set-ups of new "
          "shifts. T_model = sum of counts x prices (s): the cost, independent of node load; the wall is shown, never used "
          "as the cost.", "",
-         "| case | scheme | M | dt | Nt | error at T | f | Cmeas | T_model s | C einv | C pass | C newton | C est | "
-         "C start | wall s | coverage | coverage in 0.8-1.25 | cost status |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         "The start (the 1-D ramp of one-step sub-steps) is INCLUDED in f, Cmeas and T_model, and shown apart in the "
+         "start columns (as the 1-D cost_start).", "",
+         "| case | scheme | M | dt | Nt | error at T | f | Cmeas | T_model s | f start | C start | T_start s | C einv | "
+         "C pass | C newton | C est | wall s | coverage | coverage in 0.8-1.25 | rejected regime | cost status |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for o in out:
-        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
-            o.get("case"), o.get("scheme"), CO.fmt(o.get("M"), "%g"), CO.fmt(o.get("dt")), CO.fmt(o.get("Nt"), "%d"),
-            CO.fmt(o.get("err_T")), CO.fmt(o.get("f_count"), "%d"), CO.fmt(o.get("Cmeas"), "%.1f"),
-            CO.fmt(o.get("T_model"), "%.3g"),
-            CO.fmt(o.get("C_einv"), "%.1f"), CO.fmt(o.get("C_pass"), "%.1f"), CO.fmt(o.get("C_newton"), "%.1f"),
-            CO.fmt(o.get("C_est"), "%.1f"), CO.fmt(o.get("C_start"), "%.1f"), CO.fmt(o.get("wall_s"), "%.2f"),
-            CO.fmt(o.get("coverage"), "%.2f"), o.get("coverage_flag", "-"), o.get("cost_status")))
+        L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |"
+                 % (o.get("case"), o.get("scheme"), CO.fmt(o.get("M"), "%g"), CO.fmt(o.get("dt")),
+                    CO.fmt(o.get("Nt"), "%d"), CO.fmt(o.get("err_T")), CO.fmt(o.get("f_count"), "%d"),
+                    CO.fmt(o.get("Cmeas"), "%.1f"), CO.fmt(o.get("T_model"), "%.3g"), CO.fmt(o.get("f_start"), "%d"),
+                    CO.fmt(o.get("C_start"), "%.1f"), CO.fmt(o.get("T_start"), "%.3g"),
+                    CO.fmt(o.get("C_einv"), "%.1f"), CO.fmt(o.get("C_pass"), "%.1f"), CO.fmt(o.get("C_newton"), "%.1f"),
+                    CO.fmt(o.get("C_est"), "%.1f"), CO.fmt(o.get("wall_s"), "%.2f"), CO.fmt(o.get("coverage"), "%.2f"),
+                    o.get("coverage_flag", "-"), ("YES" if o.get("rejected_regime") else "no"), o.get("cost_status")))
     nflag = sum(1 for o in out if o.get("coverage_flag") == "FLAG")
     L += ["", "Rows with coverage outside 0.8-1.25: %d of %d priced." % (
         nflag, sum(1 for o in out if o.get("cost_status") == "ok"))]
