@@ -164,7 +164,7 @@ def spectral_estimate(alpha, h, kappa_mean, dx, w=None, poly='as_1d', xp=None):
                          + (4.0 / float(dx[2]) ** 2) * xp.sin(math.pi * k3 / shp[2]) ** 2)
     W = _pv(EW, h * lam) / _pv(E, h * lam)
     W0 = EW[0] / E[0]
-    aE = xp.fft.irfftn(W * xp.fft.rfftn(alpha[ENERGY]), s=shp)
+    aE = xp.fft.irfftn(W * xp.fft.rfftn(alpha[ENERGY], axes=(0, 1, 2)), s=shp, axes=(0, 1, 2))
     filt = xp.concatenate([W0 * alpha[:ENERGY], aE[None], W0 * alpha[ENERGY + 1:]], axis=0)
     return h * wnorm(filt, w, xp)
 
