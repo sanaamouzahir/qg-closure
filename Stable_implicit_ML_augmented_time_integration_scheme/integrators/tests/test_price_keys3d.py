@@ -37,7 +37,8 @@ def test_every_charged_key_is_priced(case="TGV16"):
     lines = [ln for ln in r.stdout.splitlines() if ln.startswith("==")]
     print("\n".join(lines))
     assert r.returncode == 0, ("unpriced keys or a failed path", lines, r.stderr[-2000:])
-    assert sum("unpriced none" in ln for ln in lines) == 5, lines
+    assert sum("unpriced none" in ln for ln in lines) == 7, lines   # 5 three-step paths (incl. the 1-D rules) + ARK3 + RK3
+    assert any(ln.startswith("== rhem3 1-D rules, ramp1d start") for ln in lines), lines
     assert any("no double pricing (scheme)" in ln and ln.endswith("True") for ln in lines), lines
     assert any("no double pricing (prices)" in ln and ln.endswith(": none") for ln in lines), lines
     sv = [ln for ln in lines if "solves priced per iteration" in ln]

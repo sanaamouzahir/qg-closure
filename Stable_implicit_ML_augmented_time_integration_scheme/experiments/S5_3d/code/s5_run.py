@@ -84,9 +84,12 @@ def jsonable(o):
 class Case:
     """the case behind one run: prob, u0, t0, h, err(c, u), err_ref(c), smax"""
 
-    def __init__(self, name):
+    def __init__(self, name, refs=True):
+        """refs False (the stability probe, Sanaa 2026-10-22): no reference file is checked or read, and the 16^3
+        wiring reference is not computed; err / err_ref / ref_state then return None"""
         self.name = name
         self.spec = CASES[name]
+        self.use_refs = bool(refs)
         if name.endswith("16"):
             self._ctx16()
         else:
@@ -96,7 +99,8 @@ class Case:
         sys.path.insert(0, GPU_DIR)
         import identity_3d as ID
         from integrators.rhs import jaxfluids_heat as JH
-        ID.check_ref_files()
+        if self.use_refs:
+            ID.check_ref_files()
         R31, cx = ID.context("e31_run_x4r2_v3", self.name)
         import kcache
         kcache.new_context(cx.ops)                           # stale-kernel guard for multi-context processes
@@ -111,13 +115,15 @@ class Case:
 
     def ref_state(self, c):
         """the reference state at t0 + c h_RK3 (c integer), or None when the reference holds no file there"""
-        if abs(c - round(c)) > 1e-9:
+        if not self.use_refs or abs(c - round(c)) > 1e-9:
             return None
         if hasattr(self, "R31"):
             return self.R31.load_ref(self.name, int(round(c)), self.u0.shape)
         return self.refs.get(int(round(c)))
 
     def err(self, c, u):
+        if not self.use_refs:
+            return None
         if hasattr(self, "R31"):
             return self.R31.err_at(self.name, c, u)
         uref = self.refs.get(int(round(c))) if abs(c - round(c)) < 1e-9 else None
@@ -164,6 +170,10 @@ class Case:
         self.smax = ctx16.smax_fn(cx)
         self.dx = cx.info["dx"]
         self.info = dict(cx.info, recon=cx.recon_info["flag"], context="ctx16 (laptop wiring)", N=int(self.u0.shape[-1]))
+        if not self.use_refs:
+            self.refs = {}
+            self.info["reference"] = None
+            return
         step = RK.make_rk3(cx.ops._f, jit=jax.jit)
         t1 = time.perf_counter()
         u, refs = self.u0, {0: self.u0}
@@ -583,22 +593,25 @@ def table(a):
     return 0
 
 
-def preflight():
+def preflight(refs=True):
     sys.path.insert(0, GPU_DIR)
     import identity_3d as ID
-    ID.check_ref_files()
+    if refs:
+        ID.check_ref_files()
     from integrators.scheme import rhem3, march3  # noqa: F401
     from integrators.baseline import rk3, ark3  # noqa: F401
     from integrators.tools import ledger3d  # noqa: F401
     assert "jax" not in sys.modules, "a module imported jax at import time"
-    print("== preflight ok: E31 reference files sha-checked; rhem3 / march3 / rk3 / ark3 / ledger3d import jax-free")
+    print("== preflight ok: %s; rhem3 / march3 / rk3 / ark3 / ledger3d import jax-free"
+          % ("E31 reference files sha-checked" if refs else "NO reference file read (--no-refs)"))
     return 0
 
 
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
-    sp.add_parser("preflight")
+    pf = sp.add_parser("preflight")
+    pf.add_argument("--no-refs", action="store_true", help="do not read or sha-check any reference file (the probe)")
     r = sp.add_parser("run")
     r.add_argument("--case", required=True, choices=sorted(CASES))
     r.add_argument("--scheme", default="rhem3", choices=sorted(RUNNERS))
@@ -610,7 +623,7 @@ def main():
     t.add_argument("--out", required=True)
     a = ap.parse_args()
     if a.cmd == "preflight":
-        sys.exit(preflight())
+        sys.exit(preflight(refs=not a.no_refs))
     if a.cmd == "table":
         sys.exit(table(a))
     sys.exit(run_case(a))

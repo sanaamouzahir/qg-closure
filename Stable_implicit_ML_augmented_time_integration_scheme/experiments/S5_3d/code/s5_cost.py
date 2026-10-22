@@ -105,6 +105,30 @@ MID = {"TGVL_64": 100, "KHr_64": 100, "SLABprm_64": 100, "H1_64": 452, "Q1a_64":
        "TGV16": 12, "SLAB16": 12}
 
 
+def scaling_fit(Ns, ts):
+    """least squares log t = c + p log(N^3) over every N: (p, rms residual in log10 units; nan with < 2 points)"""
+    pts = [(math.log10(float(n) ** 3), math.log10(t)) for n, t in zip(Ns, ts) if t > 0]
+    if len(pts) < 2:
+        return float("nan"), float("nan")
+    mx = sum(x for x, _ in pts) / len(pts)
+    my = sum(y for _, y in pts) / len(pts)
+    vx = sum((x - mx) ** 2 for x, _ in pts)
+    if vx <= 0:
+        return float("nan"), float("nan")
+    pe = sum((x - mx) * (y - my) for x, y in pts) / vx
+    c0 = my - pe * mx
+    rms = math.sqrt(sum((y - (c0 + pe * x)) ** 2 for x, y in pts) / len(pts))
+    return pe, rms
+
+
+def state_t(case, how):
+    """t of the state a table is measured on (None when it is not a listed reference point)"""
+    if how == "u0":
+        return float(case.t0)
+    c = MID.get(case.name) if how == "mid" else int(how.split(":", 1)[1])
+    return None if c is None else float(case.t0 + c * case.h)
+
+
 def state_of(case, how):
     if how == "u0":
         return case.u0, "u0 (t0)"
@@ -134,9 +158,10 @@ def cmd_prices(a):
         extra.update(nnprice.net_price_calls(case.prob, u, nnprice.untrained_default_nets(), h=case.h,
                                              fields=_fields(case)))
     N = int(u.shape[-1])
+    st_ = {"t": state_t(case, a.state) if desc.startswith("reference") else float(case.t0), "description": desc}
     path, pr = PR.build_price_table(case.prob, u, case.spec["M"][0] * case.h if case.spec["M"] else case.h, a.case, N,
                                     outdirs(a)["prices"], fields=_fields(case), extra=extra,
-                                    note="state = %s" % desc)
+                                    note="state = %s" % desc, state=st_)
     print("== price table %s (%d keys, state %s): f %.3g ms" % (path, len([k for k in pr if not k.startswith("_")]), desc,
                                                                1e3 * pr["f"]))
     return 0
@@ -223,7 +248,7 @@ def _label(k):
         return LABELS[k]
     for kind, lab in (("axpy", r"$y \leftarrow a x + y$"), ("scale", r"$x \leftarrow a x$"), ("norm", r"$\|x\|$"),
                       ("dot", r"$\langle x, y\rangle$"), ("vop", r"elementwise test")):
-        if k.startswith(kind + "["):
+        if k == kind or k.startswith(kind + "["):
             return lab
     if k.startswith("rfft3"):
         return r"3-D real FFT"
@@ -231,7 +256,11 @@ def _label(k):
         nm = k[3:-1]
         kind = {"N2": "pass-correction net", "P1": "predictor net", "N3": "estimator net"}.get(nm.split("_")[0], "net")
         var = " (axis-separable)" if nm.endswith("sep") else (" ($3^3$ kernels)" if nm.endswith("full") else "")
-        return "forward pass, %s%s" % (kind, var)
+        import re
+        dil = re.search(r"dil(\d+)", nm.lower())
+        dil = (", dilations up to %s" % dil.group(1)) if dil else ""
+        loop = ", trained in the loop" if "loop" in nm.lower() else ""
+        return "forward pass, %s%s%s%s" % (kind, var, dil, loop)
     return k
 
 
@@ -276,7 +305,11 @@ def cmd_scaling(a):
         fields = Fields.from_context(cx, prob.w)
         extra = nnprice.feature_price_calls(prob, u, h=base.h, fields=fields)
         extra.update(nnprice.net_price_calls(prob, u, nnprice.untrained_default_nets(), h=base.h, fields=fields))
+        st_ = {"t": state_t(base, "mid"), "description": "%s, %s" % (desc, "own grid" if N == N0 else
+                                                                         "Fourier-resampled to N = %d" % N),
+               "clipped_cells": clipped[N]}
         path, pr = PR.build_price_table(prob, u, dt, "%s_scaling" % a.case, N, outdirs(a)["prices"], fields=fields,
+                                        state=st_,
                                         extra=extra, group=a.case,
                                         note="scaling: %s %s, %s at N = %d (%d cells clipped)" % (
                                             a.case, desc, "own grid" if N == N0 else "Fourier-resampled", N, clipped[N]))
@@ -311,34 +344,34 @@ def cmd_scaling_report(a):
     and md/captions.md"""
     import glob
     T = outdirs(a)["tables"]
-    docs = [_read_scaling(p_) for p_ in sorted(glob.glob(os.path.join(T, "csv", "scaling_*.csv")))]
+    docs = [_read_scaling(p_) for p_ in sorted(glob.glob(os.path.join(T, "csv", "scaling_*.csv")))
+            if os.path.basename(p_).startswith("scaling_")]      # case-sensitive: not SCALING_TABLE.csv (Windows glob)
     docs = [d for d in docs if d]
     if not docs:
         print("== no scaling results under %s" % T)
         return 2
     C = ["case,component,key," + ",".join("N%d_ms,N%d_t_over_f" % (n, n) for n in sorted(
-        set(int(n) for d in docs for n in d["prices_s"]))) + ",p"]
+        set(int(n) for d in docs for n in d["prices_s"]))) + ",p,p_fit_rms_log10"]
     L = ["# Per-component price against the grid size", "",
          "Each component timed by itself (one warm call, then the median of three rounds of eleven synchronised "
          "timings). Columns: time per call (ms) and in units of one f at each N; p = the exponent of t ~ (N^3)^p "
-         "between the smallest and the largest N (1 = linear in the number of cells).", ""]
+         "from a least-squares fit of log t against log N^3 over every N (1 = linear in the number of cells); fit "
+         "residual = the rms misfit of that line in decades.", ""]
     med = {}
     for d in docs:
         Ns = sorted(int(n) for n in d["prices_s"])
         R = {int(n): v for n, v in d["prices_s"].items()}
         keys = sorted(set.intersection(*[set(R[n]) for n in Ns]))
-        n0, n1 = Ns[0], Ns[-1]
         L += ["## %s (state: %s; source grid %d; resampled cells clipped %s)" % (d["case"], d["state"], d["N_source"],
                                                                                 d["clipped_cells"]), "",
-              "| component | " + " | ".join("N=%d ms | t/t_f" % n for n in Ns) + " | p |",
-              "|---|" + "---|---|" * len(Ns) + "---|"]
+              "| component | " + " | ".join("N=%d ms | t/t_f" % n for n in Ns) + " | p | fit residual |",
+              "|---|" + "---|---|" * len(Ns) + "---|---|"]
         for k in keys:
-            t0, t1 = R[n0][k], R[n1][k]
-            pexp = math.log(t1 / t0) / math.log((n1 / n0) ** 3) if t0 > 0 and t1 > 0 and n1 != n0 else float("nan")
+            pexp, prms = scaling_fit(Ns, [R[n][k] for n in Ns])
             L.append("| %s | " % _label(k).replace("|", "\\|") + " | ".join(
-                "%.4g | %.3g" % (1e3 * R[n][k], R[n][k] / R[n]["f"]) for n in Ns) + " | %.2f |" % pexp)
+                "%.4g | %.3g" % (1e3 * R[n][k], R[n][k] / R[n]["f"]) for n in Ns) + " | %.2f | %.2g |" % (pexp, prms))
             C.append('%s,"%s","%s",' % (d["case"], _label(k), k) + ",".join(
-                "%.6g,%.6g" % (1e3 * R[n][k], R[n][k] / R[n]["f"]) for n in Ns) + ",%.4f" % pexp)
+                "%.6g,%.6g" % (1e3 * R[n][k], R[n][k] / R[n]["f"]) for n in Ns) + ",%.4f,%.4g" % (pexp, prms))
             for n in Ns:
                 med.setdefault(k, {}).setdefault(n, []).append(R[n][k])
         L.append("")

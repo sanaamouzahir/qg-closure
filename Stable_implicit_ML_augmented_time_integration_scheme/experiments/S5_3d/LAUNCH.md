@@ -45,7 +45,7 @@ It was deliberately not read while these scripts were prepared. Every job is res
 | `s5_comparators` | `results/comparators/` | every finished cell |
 | `s5_diag` | `results_diag/main/` | every finished cell |
 | `s5_cost` | `prices/`, `tables/`, `plots/`, `costs/`, `profiles/` `…/step_profile_20261022/` | a price table that exists; a scaling case whose `scaling_<case>.csv` exists; a profile whose json exists. The key check and the re-pricing are cheap and always rerun |
-| `s5_probe` | `probes/stability_20261022/` | every finished rung; a recorded failure ends that case's ladder |
+| `s5_probe` | `probes/stability_probe_20261022/` | every finished rung; a recorded failure ends that case's ladder |
 | `ml3d_lane` | its pool | every finished stage item (B's job) |
 
 - A finished cell's marker is its JSON `cells/<case>__<scheme>__x<M>.json`. It is written only when the cell completed (status ok, ok_halved, not_run or failed_step). A cell that raised an exception has no marker and is retried.
@@ -71,8 +71,8 @@ Orders use M_effective.
 | `costs/step_profile_20261022/recost/{md,json}` | Cmeas, T_model, coverage and the share per component for every re-priced row |
 | `profiles/step_profile_20261022/<case>/{json,md}` | the step profile of one rung per case |
 | `logs/step_profile_20261022/` | the cost job's Slurm log |
-| `probes/stability_20261022/<case>/{json,md}` | one json per rung, the summary json and md |
-| `logs/stability_20261022/` | the probe job's Slurm log |
+| `probes/stability_probe_20261022/<case>/{json,md,dumps}` | per rung a json and the per-step log (jsonl), the summary json and md; failure dumps only with `--dumps on` |
+| `logs/stability_probe_20261022/` | the probe job's Slurm log |
 
 ## Laptop dry run
 
@@ -92,13 +92,30 @@ Orders use M_effective.
 
 ## 1. Stability probe: `s5_probe.slurm`
 
-    cd experiments/S5_3d && mkdir -p logs/stability_20261022 && sbatch s5_probe.slurm
+    cd experiments/S5_3d && mkdir -p logs/stability_probe_20261022 && sbatch s5_probe.slurm
 
 - Per case: the three-step scheme under the 1-D rules, from t₀ with the 1-D ramp start, then 20 steps of dt = M h_RK3.
 - Ladders: Taylor–Green 40, 60, 80, 98, 120, 150, 190; Kelvin–Helmholtz 30, 50, 75, 94, 118, 150; slab 10, 20, 25, 32, 40, 50; strong heater 754, 940, 1180, 1470, 1840, 2300; weak heater 135, 170, 210, 265, 330, 410; hot bump 2450, 3000, 3750, 4700, 5900. When every listed rung completes, the ladder grows by ×1.25 (at most 4 more rungs).
 - A rung fails when a step fails even after its sub-steps, the state is not finite, or sub-steps ran on more than 25 % of the steps. The case's ladder stops at its first failure.
-- Per rung: status, steps done, sub-step fallbacks, L refreshes, passes per step, acoustic CFL at t₀, wall, and the error against the RK3 reference where a reference point falls on the march.
-- `probes/stability_20261022/<case>/md/summary.md`: the largest completed M, the first failing M and its reason. These fix the production rungs of the data lane.
+- Per rung: status, steps done, sub-step fallbacks, L refreshes, passes per step, acoustic CFL at t₀, wall. Per step: the cheap log below.
+- **Cheap logs only (Sanaa 2026-10-22).** The probe reads NO reference file: its preflight runs with `--no-refs`, its cases are built without references, and no error against the reference is computed. No extras: no estimate-versus-true-error check, no residual history of slow steps, no per-pass residual norms.
+- **Failure dumps are OFF** (`--dumps off`, passed explicitly by the job) until Sanaa rules on them; `--dumps on` writes them.
+- `probes/stability_probe_20261022/<case>/md/summary.md`: the largest completed M, the first failing M and its reason. These fix the production rungs of the data lane.
+
+### What the probe and the cost job record, and what it costs
+
+| record | file | cost |
+|---|---|---|
+| per step: t, dt, step index, passes, q per pass, median q and its band, e_est, e_bound, sub-step fallbacks, L refreshes and their triggers (pass, rate), floor flags | `probes/.../<case>/json/steps_M<M>.jsonl` | cheap: values the step already has |
+| per step: the step wall (synchronised) | same | cheap: one device sync per step, which a probe run accepts (a priced run does not sync per step) |
+| per step: GMRES iterations of each shifted solve (= its V-cycles, one per iteration), real or complex, the largest true residual | same | cheap: the solver already logs them |
+| per step: min ρ, min p, min E; the acoustic CFL; drift of total mass, momentum (3) and energy relative to t₀ | same | cheap: 3 minima, 1 maximum, 5 sums over the grid, on the host |
+| per step: predictor error ‖u_P − u*‖ | same | cheap: one extra norm (the scheme's `step_diag` switch; never on a priced run) |
+| per step: stop-rule margin θ e_prev / bound at the accepting pass | same | cheap: values the step already has |
+| failure dump (only with `--dumps on`; default OFF): last good state, first bad state when there is one (float64), reason, pass trace | `probes/.../<case>/dumps/M<M>/` | disk only on failure (2 states of 5N³ doubles, 10 MB at 64³) |
+| per rung: compile seconds per jitted kernel (JAX monitoring events), retrace counts per kernel | `json/rung_M<M>.json` | cheap: listener on events JAX emits anyway |
+| per case process: context build seconds and its compile events, peak GPU memory | `json/summary.json` (`process`) | cheap |
+| per job, start and end: node, job, GPU model / clocks / temperature / memory / driver, jax / jaxlib / jax-fluids versions and commit, XLA flags, sha256 of every code file, the deployed commit | `logs/<campaign>/env_<job>_{start,end}.json` | cheap: one nvidia-smi call, ~100 file hashes |
 
 ## 2. Diagnose the low orders: `s5_diag.slurm`
 

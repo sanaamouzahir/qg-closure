@@ -27,7 +27,8 @@ def stamp(slurm):
 
 COST_EXTRA = ["experiments/S5_3d/code/s5_cost.py", "experiments/S5_3d/code/ctx16.py", "integrators/tools/cost3d.py",
               "integrators/tools/prices3d.py", "integrators/tests/test_price_keys3d.py", "ml3d/nnprice.py",
-              "ml3d/models3d.py", "ml3d/features3d.py", "ml3d/fields3d.py"]
+              "ml3d/models3d.py", "ml3d/features3d.py", "ml3d/fields3d.py",
+              "experiments/S5_3d/code/envsnap.py"]
 
 
 def stamp_list(slurm, files):
@@ -40,7 +41,8 @@ def stamp_list(slurm, files):
         GATED = keep
 
 
-PROBE_EXTRA = ["experiments/S5_3d/code/s5_probe.py", "experiments/S5_3d/code/kcache.py"]
+PROBE_EXTRA = ["experiments/S5_3d/code/s5_probe.py", "experiments/S5_3d/code/kcache.py", "experiments/S5_3d/code/jaxstats.py",
+               "experiments/S5_3d/code/envsnap.py", "ml3d/stepslog.py"]
 
 if __name__ == "__main__":
     for s, extra in (("s5_rhem3.slurm", []), ("s5_comparators.slurm", []), ("s5_cost.slurm", COST_EXTRA),

@@ -46,13 +46,35 @@ def _median(xs):
     return xs[len(xs) // 2]
 
 
-def _time_once(fn, n=N_UNIT):
+def _time_batch(fn, n=N_UNIT):
+    """n synchronised calls: (median, every timing)"""
     ts = []
     for _ in range(n):
         t1 = time.perf_counter()
         LG.block(fn())
         ts.append(time.perf_counter() - t1)
-    return _median(ts)
+    return _median(ts), ts
+
+
+def _time_once(fn, n=N_UNIT):
+    return _time_batch(fn, n)[0]
+
+
+def _q(xs, f):
+    xs = sorted(xs)
+    i = f * (len(xs) - 1)
+    lo = int(i)
+    hi = min(lo + 1, len(xs) - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (i - lo)
+
+
+def spread(raw):
+    """every timing of a key (all rounds x calls): n, min, max, IQR (linear-interpolated quartiles)"""
+    xs = [t for r in raw for t in r]
+    if not xs:
+        return {}
+    return {"n": len(xs), "min_s": min(xs), "max_s": max(xs), "q25_s": _q(xs, 0.25), "q75_s": _q(xs, 0.75),
+            "iqr_s": _q(xs, 0.75) - _q(xs, 0.25)}
 
 
 def gpu_model():
@@ -101,14 +123,21 @@ def price_keys(prob, u0, dt, fields=None, extra=None):
     return keys, SOLVE_KEYS
 
 
-def measure(keys):
-    """{key: (median_s, per-round medians)}: warm call each, then ROUNDS interleaved rounds of N_UNIT timings"""
+def measure(keys, raw_out=None):
+    """{key: (median_s, per-round medians)}: warm call each, then ROUNDS interleaved rounds of N_UNIT timings.
+    raw_out (dict): receives {key: {"raw_s": ROUNDS lists of N_UNIT timings, "calls_per_batch", + spread()}}"""
     for fn in keys.values():
         LG.block(fn())
     rounds = {k: [] for k in keys}
+    raws = {k: [] for k in keys}
     for _ in range(ROUNDS):
         for k, fn in keys.items():
-            rounds[k].append(_time_once(fn))
+            m, ts = _time_batch(fn)
+            rounds[k].append(m)
+            raws[k].append(ts)
+    if raw_out is not None:
+        for k in keys:
+            raw_out[k] = dict({"raw_s": raws[k], "calls_per_batch": N_UNIT, "batches": ROUNDS}, **spread(raws[k]))
     return {k: (_median(v), v) for k, v in rounds.items()}
 
 
@@ -132,12 +161,18 @@ def fit_overhead_per_iteration(points):
     return 0.0, (_median(pos) if pos else mt), "no iteration spread over the dt points: overhead 0, slope = median t / k"
 
 
-def solve_prices(prob, u0, dt, g, kind, mults=SOLVE_DT_MULTS, reps=SOLVE_REPS, setup_reps=SETUP_REPS):
+def fit_details(points, a, b):
+    """per fit point: GMRES iterations k, measured t, fitted a + b k, relative residual"""
+    return [{"its": int(k), "t_s": float(t), "fit_s": a + b * k, "rel_residual": ((t - (a + b * k)) / t) if t > 0 else None}
+            for k, t in points]
+
+
+def solve_prices(prob, u0, dt, g, kind, mults=SOLVE_DT_MULTS, reps=SOLVE_REPS, setup_reps=SETUP_REPS, raw_out=None):
     """rows {solve_<kind>: overhead, gmres_it_<kind>: per iteration, solve_setup_<kind>: set-up} (median_s, detail)"""
     f0 = prob.f(u0, 0.0)
     LG.block(f0)
     L = prob.Lmake(u0)
-    pts, raw = [], []
+    pts, raw, per = [], [], []
     for mlt in mults:
         dtm = float(dt) * mlt
         w, its = L.solve(g, f0, dtm)                     # warm: compiles + this L's set-up of (g, dtm)
@@ -150,6 +185,9 @@ def solve_prices(prob, u0, dt, g, kind, mults=SOLVE_DT_MULTS, reps=SOLVE_REPS, s
             ts.append(time.perf_counter() - t1)
         pts.append((int(its), _median(ts)))
         raw.append("dt x%g: %d its %.4g s" % (mlt, int(its), _median(ts)))
+        sv = getattr(prob, "solves", None)
+        rel = sv[-1].get("rel_true") if sv else None
+        per.append({"dt_mult": mlt, "dt": dtm, "its": int(its), "rel_true": rel, "raw_s": ts, "median_s": _median(ts)})
     a, b, note = fit_overhead_per_iteration(pts)
     st = []
     for i in range(int(setup_reps) + 1):                 # the set-up of a new shift on a new L (first one = compile)
@@ -159,6 +197,14 @@ def solve_prices(prob, u0, dt, g, kind, mults=SOLVE_DT_MULTS, reps=SOLVE_REPS, s
         if i:
             st.append(time.perf_counter() - t1)
     detail = "; ".join(raw) + " | " + note
+    if hasattr(prob, "take"):
+        prob.take()                                      # the price runs' solve log is not a run's
+    if raw_out is not None:
+        fit = {"shift": str(g), "a_overhead_s": a, "b_per_iteration_s": b, "rule": note, "points": fit_details(pts, a, b),
+               "per_dt": per}
+        raw_out["solve_" + kind] = dict(fit, **spread([x["raw_s"] for x in per]))
+        raw_out["gmres_it_" + kind] = raw_out["solve_" + kind]
+        raw_out["solve_setup_" + kind] = dict({"raw_s": [st], "calls_per_batch": len(st), "batches": 1}, **spread([st]))
     return {"solve_" + kind: (a, [a], detail), "gmres_it_" + kind: (b, [b], detail),
             "solve_setup_" + kind: (_median(st), st, "fresh L x %d" % len(st))}
 
@@ -179,7 +225,7 @@ def _provenance():
                         % (ROUNDS, N_UNIT)}
 
 
-def _write(path, rows):
+def _write(path, rows, meta=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = "%s.tmp.%d" % (path, os.getpid())                # atomic: a killed job never leaves a half table
     with open(tmp, "w", newline="") as fh:
@@ -192,7 +238,8 @@ def _write(path, rows):
     os.makedirs(os.path.dirname(jp), exist_ok=True)
     jt = "%s.tmp.%d" % (jp, os.getpid())
     with open(jt, "w") as fh:
-        json.dump({"table": os.path.basename(path), "rows": rows, "provenance": _provenance()}, fh, indent=1)
+        json.dump(dict({"table": os.path.basename(path), "rows": rows, "provenance": _provenance()}, **(meta or {})),
+                  fh, indent=1)
     os.replace(jt, jp)
     os.replace(tmp, path)                                  # the csv last: it is the finished marker
 
@@ -207,19 +254,34 @@ def _rows(res, gpu, case, N, dt, note, n_timings):
     return out
 
 
-def build_price_table(prob, u0, dt, case, N, out_root, fields=None, extra=None, note="", poles=None, group=None):
-    """measure every key (solves by solve_prices at the three-step scheme's poles) and write the CSV; returns
-    (path, {key: median_s})"""
+def state_info(u0, case=None, t=None):
+    """the state a table was measured on: case, N, t, shape, sha256 of its float64 bytes"""
+    import hashlib
+    import numpy as np
+    a = np.ascontiguousarray(np.asarray(u0, dtype=np.float64))
+    return {"case": case, "N": grid_of_state(u0), "t": t, "shape": list(a.shape),
+            "sha256_float64": hashlib.sha256(a.tobytes()).hexdigest()}
+
+
+def build_price_table(prob, u0, dt, case, N, out_root, fields=None, extra=None, note="", poles=None, group=None,
+                      state=None):
+    """measure every key (solves by solve_prices at the three-step scheme's poles) and write the CSV (+ json: every
+    raw timing, spreads, the solve fits with their points and residuals, the state); returns (path, {key: median_s})"""
     from integrators.scheme import rhem3 as R3
     g1, g2 = poles if poles is not None else (R3.G1, R3.G2)
     keys, _ = price_keys(prob, u0, dt, fields=fields, extra=extra)
     t0 = time.perf_counter()
-    res = {k: (m, rr) for k, (m, rr) in measure(keys).items()}
-    res.update(solve_prices(prob, u0, dt, g1, "r"))
-    res.update(solve_prices(prob, u0, dt, g2, "c"))
+    raw = {}
+    res = {k: (m, rr) for k, (m, rr) in measure(keys, raw).items()}
+    res.update(solve_prices(prob, u0, dt, g1, "r", raw_out=raw))
+    res.update(solve_prices(prob, u0, dt, g2, "c", raw_out=raw))
     gpu = gpu_model()
     path = LG.price_table_path(out_root, case, N, gpu, group=group)
-    _write(path, _rows(res, gpu, case, N, dt, note, N_UNIT * ROUNDS))
+    rows = _rows(res, gpu, case, N, dt, note, N_UNIT * ROUNDS)
+    for r in rows:
+        r["timings"] = raw.get(r["key"])
+    st = dict(state_info(u0, case), **(state or {}))
+    _write(path, rows, {"state": st})
     out = {k: v[0] for k, v in res.items()}
     out["_measure_wall_s"] = time.perf_counter() - t0
     return path, out
@@ -238,8 +300,20 @@ def append_rows(path, keys, case, N, dt, note="", replace=False):
     if old and old[0].get("gpu") and old[0]["gpu"] != gpu:
         raise ValueError("%s was measured on %s, this node is %s: prices of one table come from one GPU model"
                          % (path, old[0]["gpu"], gpu))
-    res = measure(keys)
+    raw = {}
+    res = measure(keys, raw)
     new = _rows(res, gpu, case, N, dt, note, N_UNIT * ROUNDS)
-    keep = [r for r in old if r["key"] not in keys]
-    _write(path, keep + new)
+    for r in new:
+        r["timings"] = raw.get(r["key"])
+    import json
+    jp = LG.price_json_path(path)                        # keep the json rows (raw timings) of the untouched keys
+    try:
+        jd = json.load(open(jp))
+    except (OSError, ValueError):
+        jd = {}
+    jrows = {r["key"]: r for r in jd.get("rows", [])}
+    keep = [jrows.get(r["key"], r) for r in old if r["key"] not in keys]
+    meta = {k: v for k, v in jd.items() if k not in ("table", "rows", "provenance")}
+    meta.setdefault("appended", []).append({"keys": sorted(keys), "note": note, "provenance": _provenance()})
+    _write(path, keep + new, meta)
     return {k: v[0] for k, v in res.items()}

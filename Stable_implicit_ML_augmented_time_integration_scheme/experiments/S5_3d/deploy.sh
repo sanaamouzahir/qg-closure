@@ -56,6 +56,13 @@ for f in "${LIST[@]}"; do
   (cd "$STAGE/payload" && sha256sum "$rel") >> "$STAGE/payload/MANIFEST.sha256"
 done
 [ $BAD -eq 0 ] || { echo "deploy.sh: refused (CR bytes)"; exit 2; }
+# the deployed tree's provenance (read by code/envsnap.py on ORCD): commit + build time, shipped and sha-checked like
+# every payload file; the remote side also keeps the manifest in place as DEPLOY_MANIFEST.sha256
+printf 'commit %s
+built_utc %s
+files %s
+' "$COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${#LIST[@]}" > "$STAGE/payload/DEPLOY_COMMIT.txt"
+(cd "$STAGE/payload" && sha256sum DEPLOY_COMMIT.txt) >> "$STAGE/payload/MANIFEST.sha256"
 DIRTY=$(git -C "$WT" diff --name-only "$COMMIT" -- $(for p in $PATHS; do printf '%s ' "$SI_REL/$p"; done) || true)
 echo "== commit $COMMIT  ($(git -C "$WT" log -1 --format=%s "$COMMIT" | cut -c1-100))"
 echo "== payload: ${#LIST[@]} files under: $PATHS"
@@ -75,6 +82,6 @@ STAMP=$(date +%Y%m%d_%H%M%S)_${COMMIT:0:8}
 REMOTE='set -e; T=$HOME/.s5_deploy/'"$STAMP"'; D=$HOME/'"$SI_REL"'; mkdir -p $T; base64 -d | tar -C $T -xzf -;
 cd $T; sha256sum -c --quiet MANIFEST.sha256 || { echo "STAGED SHA MISMATCH"; exit 3; };
 while read -r h f; do mkdir -p "$D/$(dirname "$f")"; cp -p "$f" "$D/$f"; done < MANIFEST.sha256;
-cd $D; sha256sum -c --quiet $T/MANIFEST.sha256 || { echo "IN-PLACE SHA MISMATCH"; exit 3; };
+cd $D; sha256sum -c --quiet $T/MANIFEST.sha256 || { echo "IN-PLACE SHA MISMATCH"; exit 3; }; cp $T/MANIFEST.sha256 $D/DEPLOY_MANIFEST.sha256;
 echo "DEPLOY OK $(wc -l < $T/MANIFEST.sha256) files, commit '"$COMMIT"'"'
 base64 -w0 "$STAGE/payload.tgz" | wsl.exe -e bash -c "ssh orcdw '$REMOTE'"

@@ -161,6 +161,8 @@ OPTIONS = {
     "newton_tol": 1e-9,
     "est": "exact",                # 'exact' | 'ml' (needs est_net)
     "est_check": 32,
+    "step_diag": False,            # True: the step record also carries pred_err = |u_P - u*| (one extra, uncounted norm:
+                                   # a diagnostic of the probe / data logs, never on a priced run)
     "pass_secant": None,           # None: secant rate rules on iff a pass net is on (1-D v3 rule)
     "start": "half2",
 }
@@ -620,6 +622,7 @@ class RHEM3(R2.RHEM2):
         nrec0 = len(self.record) if self.record is not None else 0
         npr0 = len(self.record_passes) if self.record_passes is not None else 0
         reason = None
+        self._last_iter = None
         try:
             S2, rec = self._step_body(S, dt, False)
             u = S2["u"]
@@ -632,8 +635,12 @@ class RHEM3(R2.RHEM2):
                 return S2, rec
             self.cnt.d["n_inadm"] += 1
             reason = "accepted state non-finite, blown up or inadmissible"
+            self.last_bad = {"t": float(S["t"] + dt), "reason": reason, "u_bad": u, "u_good": S["u"],
+                             "passes": list((self._att or {}).get("corr") or [])}
         except StepFail as ex:
             reason = str(ex)
+            self.last_bad = {"t": float(S["t"] + dt), "reason": reason, "u_bad": self._last_iter, "u_good": S["u"],
+                             "passes": list((self._att or {}).get("corr") or [])}
         self._att = None
         if self.record is not None:                      # training records: accepted formula steps only
             del self.record[nrec0:]
@@ -1027,6 +1034,14 @@ class RHEM3(R2.RHEM2):
                "krylov_per_corr": [c.get("gmres_its") for c in ninfo["corr"]], "crate_p": crate_p, "crate_n": crate,
                "refreshed": st.get("refreshed", 0), "L_at": o["L_at"], "fallback": o["fallback"]}
         rec.update({k: st["stop"].get(k, float("nan")) for k in ("rate0", "nd1", "rate_stop", "stop_fac")})
+        cl = ninfo["corr"]
+        rec["pass_bounds"] = [float(c.get("bound", float("nan"))) for c in cl]
+        rec["pass_thr"] = float(cl[-1]["thr"]) if cl and "thr" in cl[-1] else float("nan")
+        bl = rec["pass_bounds"][-1] if rec["pass_bounds"] else float("nan")
+        rec["stop_margin"] = (rec["pass_thr"] / bl) if (stop_kind == "theta" and bl > 0) else float("nan")
+        rec["Lrefresh_at"] = list(st.get("Lref_at", []))
+        if o["step_diag"]:
+            rec["pred_err"] = float(p.norm(u - uP0))
         rec["stop_bound"] = STOP_BOUND_CODE[o["stop_bound"]]
         rec["theta"] = theta
         if self.record is not None:
@@ -1082,6 +1097,7 @@ class RHEM3(R2.RHEM2):
         st["stop"].clear()
         st["pass_buf"] = []
         st["hist"] = hist = []
+        st["Lref_at"] = []                                   # (pass k, measured rate) of every slow-rate L refresh
         tmode = self.pass_tight is not None and self.record_passes is not None
         if tmode:
             st["tight_res"] = float("nan")
@@ -1148,6 +1164,7 @@ class RHEM3(R2.RHEM2):
                         raise _PredFallback()
                     if La in ("iterate", "adaptive") and refreshed < o["max_refresh"] and (ndp < nd_prev * 4 or refreshed == 0):
                         refreshed += 1
+                        st.setdefault("Lref_at", []).append((int(it), float(rho)))
                         self.cnt.d["n_Lrefresh"] += 1
                         Sd[0] = setup(u)
                         g = G(u)
@@ -1215,6 +1232,7 @@ class RHEM3(R2.RHEM2):
                 self.cnt.d["n_corr_newton"] += 1
                 rate = min(1.0, st["crate"]) if it == 0 else (p.norm(du) / nd_prev if nd_prev > 0 else 1.0)
             u = u + du
+            self._last_iter = u                              # reference only (no copy): the failure dump's bad state
             nd = p.norm(du)
             self._V("axpy", n)
             self._V("vop", n)
@@ -1237,7 +1255,8 @@ class RHEM3(R2.RHEM2):
                                           t_pass=time.perf_counter() - st["pass_buf"][-1].pop("t_pass0"), q_in=float(q_in))
             hist.append({"k": it, "mode": mode, "rho": rho_pred, "rho_meas": None if mode != "picard" else
                          (ndp / nd_prev if (it > 0 and nd_prev > 0) else 0.0), "du": nd, "rate": rate,
-                         "gmres_its": gi["its"] if gi else 0, "switch": sw, "bound": bound})
+                         "gmres_its": gi["its"] if gi else 0, "switch": sw, "bound": bound,
+                         "thr": float(theta * e_prev)})
             if it == 0:
                 st["stop"]["rate0"] = float(srate)
                 st["stop"]["nd1"] = float(nd)

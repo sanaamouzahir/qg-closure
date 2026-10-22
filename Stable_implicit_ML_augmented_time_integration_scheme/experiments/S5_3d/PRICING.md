@@ -48,6 +48,14 @@ where n_k is the counted number of calls of component k and π_k is its measured
 
 `--out` (alias `--root`) is the `experiments/S5_3d` folder; the rows go into the 64³ tables `prices/step_profile_20261022/<case>/N64/csv/`. A key the table already holds is skipped (resume-safe; `--replace` re-measures); a net not yet trained is skipped and reported; a table measured on another GPU model is refused. One python process per case.
 
+**What each price table's json holds** (`prices/<campaign>/<case>/N<size>/json/`, beside the csv):
+- every raw timing: 3 rounds × 11 synchronised calls per key (`timings.raw_s`), the calls per batch, n, min, max, the quartiles and the IQR;
+- the state the prices were measured on: case, N, t, shape and the sha256 of its float64 bytes (and, for a scaling table, whether it is Fourier-resampled and how many cells were clipped);
+- per shifted solve kind: the fit coefficients a (overhead) and b (per iteration), the rule used, and per fit point (Δt multiple) the GMRES iterations, the true residual, the raw timings, the fitted time and the relative residual;
+- provenance: node, platform, time, Slurm job, sha256 of the pricing code; appended net rows add an `appended` entry.
+
+The scaling table gives, per component, the least-squares exponent p of t ∝ (N³)^p over every N and its rms residual (in decades). The re-pricing json gives the coverage T_model / wall and its flag per re-priced run. All of this is cheap: the timings are taken anyway, and only kept.
+
 **Folders** (rule `<what>/<campaign>/<sub>`, campaign `step_profile_20261022`, under `experiments/S5_3d/`):
 - `prices/step_profile_20261022/<case>/N<size>/{csv,json}`: the table, and its json (every row with the raw round medians, the solve fits, and the provenance: node, GPU, time, Slurm job, sha256 of the pricing code);
 - `tables/step_profile_20261022/scaling/{md,csv}`, `plots/step_profile_20261022/scaling/{png,md}`;

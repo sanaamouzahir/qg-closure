@@ -7,6 +7,11 @@
     a recorded failure;
   * TGV16 and SLAB16 (small ladders, few steps): every rung recorded (rules '1d', start 'ramp1d', Newton switches 0),
     summary json + md written, a rerun skips every finished rung and leaves no .tmp file;
+  * every rung writes json/steps_M<M>.jsonl: one line for the start and one per step, every ml3d.stepslog column;
+  * no reference is read: no error fields, ref_err / e_ratio null on every step line;
+  * a non-finite state injected after step 2 (test-only flag) fails the rung; with --dumps on it writes the dump (last_good.npy float64,
+    first_bad.npy when the failing step produced a state, reason.json with the error / reason and the pass trace);
+  * the same failure with the default --dumps off writes no dump;
   * a rung forced to fail (the sub-step threshold at its limit is simulated on a recorded row) stops the ladder.
 """
 import glob
@@ -63,6 +68,25 @@ def test_probe_16(root=None):
                 assert k in r, (case, k)
             if not r["failure"]:
                 assert r["steps_done"] == 4 and r["status"] == "ok", r
+        from ml3d import stepslog
+        for r in s["rungs"]:                                              # the per-step log: start + every step
+            lines_ = open(os.path.join(d, "json", "steps_M%s.jsonl" % ("%g" % r["M"]).replace(".", "p"))).read().splitlines()
+            rows = [json.loads(x) for x in lines_ if x.strip()]
+            assert len(rows) == 1 + r["steps_done"], (len(rows), r["steps_done"])
+            assert rows[0]["kind"] == "start_ramp1d" and all(x["kind"] == "three_step" for x in rows[1:]), rows[0]
+            for x in rows:
+                assert set(stepslog.COLUMNS) <= set(x), sorted(set(stepslog.COLUMNS) - set(x))
+            for x in rows[1:]:
+                assert x["wall_s"] > 0 and x["n_solves"] > 0 and x["res_true_max"] <= 1e-9, x
+                assert x["min_rho"] > 0 and x["min_p"] > 0 and x["acfl"] > 0 and x["pred_err"] is not None, x
+                assert abs(x["drift_mass"]) < 1e-10, x["drift_mass"]
+            print("   %s M %g: %d step lines; step wall %.2f s; GMRES its %s; drift mass %.1e; stop margin %s"
+                  % (case, r["M"], len(rows), rows[-1]["wall_s"], rows[-1]["gmres_its"], rows[-1]["drift_mass"],
+                     rows[-1]["stop_margin"]))
+            assert r.get("compile") is not None and "kernel_traces" in r, sorted(r)
+            assert not any(k in r for k in ("err_end", "errors")), "the probe reads no reference"
+            assert all(x["ref_err"] is None and x["e_ratio"] is None for x in rows)
+        assert s["process"] is None or "peak_memory" in s["process"]
         n_rungs = len(s["rungs"])
         assert n_rungs >= 1
         failed = [r for r in s["rungs"] if r["failure"]]
@@ -80,6 +104,30 @@ def test_probe_16(root=None):
             json.dump(last, open(p, "w"))
             code, lines, err = _run(root, case, ladder + ",8", 4, 1)
             assert code == 0 and not any(ln.startswith("== %s M" % case) for ln in lines), lines
+    # a failure (a non-finite state injected after step 2, test-only flag) -> the dump
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    r = subprocess.run([sys.executable, "-B", PROBE, "--case", "TGV16", "--ladder", "2", "--steps", "4", "--extend", "0",
+                        "--root", root, "--campaign", "test_probe_fail", "--inject-nan-after", "2", "--dumps", "on"],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr[-2000:]
+    d = os.path.join(root, "probes", "test_probe_fail", "TGV16")
+    s = json.load(open(os.path.join(d, "json", "summary.json")))
+    assert s["first_failing_M"] == 2 and s["rungs"][0]["dump"], s["rungs"][0].get("failure")
+    dd = os.path.join(d, "dumps", "M2")
+    rs = json.load(open(os.path.join(dd, "reason.json")))
+    import numpy as np
+    ug = np.load(os.path.join(dd, "last_good.npy"))
+    assert ug.dtype == np.float64 and np.all(np.isfinite(ug)) and rs["step_index_last_good"] == 2, rs
+    assert rs["failure"] and (rs["error"] or rs["scheme_reason"]) and rs["pass_trace_tail"], rs   # first_bad: if any
+    print("== failure dump: %s; reason %s; files %s; %d trace lines" % (dd, rs["failure"], rs["files"],
+                                                                      len(rs["pass_trace_tail"])))
+    r = subprocess.run([sys.executable, "-B", PROBE, "--case", "TGV16", "--ladder", "2", "--steps", "4", "--extend", "0",
+                        "--root", root, "--campaign", "test_probe_nodump", "--inject-nan-after", "2"],
+                       capture_output=True, text=True, env=env)                  # default --dumps off: no dump
+    d = os.path.join(root, "probes", "test_probe_nodump", "TGV16")
+    s = json.load(open(os.path.join(d, "json", "summary.json")))
+    assert r.returncode == 0 and s["first_failing_M"] == 2 and not os.path.exists(os.path.join(d, "dumps")), s
+    print("== dumps off (default): failure recorded, no dump written")
     left = glob.glob(os.path.join(root, "**", "*.tmp.*"), recursive=True)
     assert not left, left
     print("probe ok: rungs recorded, summaries written, reruns resume, a failure stops the ladder")
